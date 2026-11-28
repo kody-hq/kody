@@ -273,17 +273,25 @@ async function deserializeWorkerLoaderModules(input: {
 	const wasmShas = Object.values(input.modules).flatMap((module) =>
 		typeof module !== 'string' && module.wasm ? [module.wasm.sha256] : [],
 	)
+	const artifactRecordReads = new Map<
+		string,
+		Promise<WasmModuleRecords | null>
+	>()
 	const wasmBytes =
 		wasmShas.length > 0
 			? await hydrateWasmModuleRecords({
 					env: input.env,
 					records: input.wasmModules,
 					shas: wasmShas,
-					readArtifactRecords: async (kvKey) => {
-						const stored = await getBundleArtifactsKv(input.env).get<{
-							wasmModules?: WasmModuleRecords
-						}>(kvKey, 'json')
-						return stored?.wasmModules ?? null
+					readArtifactRecords: (kvKey) => {
+						let read = artifactRecordReads.get(kvKey)
+						if (!read) {
+							read = getBundleArtifactsKv(input.env)
+								.get<{ wasmModules?: WasmModuleRecords }>(kvKey, 'json')
+								.then((stored) => stored?.wasmModules ?? null)
+							artifactRecordReads.set(kvKey, read)
+						}
+						return read
 					},
 				})
 			: null
