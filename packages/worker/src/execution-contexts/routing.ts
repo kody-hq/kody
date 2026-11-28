@@ -76,6 +76,8 @@ export type RoutingAttempt = {
 		| 'queued'
 		| 'expired'
 		| 'paused'
+		/** Committed, then the context dropped before the run did any work. */
+		| 'lost'
 	reason?: string
 }
 
@@ -257,6 +259,18 @@ export type RoutingOutcome =
 			metadata: ExecutionContextRunMetadata
 	  }
 	| { kind: 'pending'; runId: string; metadata: ExecutionContextRunMetadata }
+
+/**
+ * Pure: a committed run whose context dropped may go to a later target only
+ * when it did no work (no Kody call, no log line) and the caller's routing
+ * left one, such as Kody cloud at the end of the chain.
+ */
+export function lostRunCanMoveOn(input: {
+	didWork: boolean
+	laterTargets: ReadonlyArray<unknown>
+}) {
+	return !input.didWork && input.laterTargets.length > 0
+}
 
 /** Pure: the ordered targets a run may try, before availability probes. */
 export function planTargets(input: {
@@ -691,10 +705,23 @@ export async function routeExecute(input: {
 			})
 			continue
 		}
-		attempts.push({ target: row.id, name: row.name, outcome: 'ran' })
+		const ranAttempt: RoutingAttempt = {
+			target: row.id,
+			name: row.name,
+			outcome: 'ran',
+		}
+		attempts.push(ranAttempt)
 		const ran = metadata(row, false)
 		const cancel = (reason: EcpCancelReason) =>
 			stub.cancel({ runId: input.runId, reason }).catch(() => {})
+		const lostResult = (): RoutingOutcome => ({
+			kind: 'ran',
+			result: failure(
+				`${row.name} stopped answering while running this run, so its outcome is unknown. Kody did not retry it.`,
+				'execution_context_lost',
+			),
+			metadata: ran,
+		})
 		const onAbort = () => void cancel('caller_cancelled')
 		input.signal?.addEventListener('abort', onAbort, { once: true })
 		try {
@@ -722,15 +749,24 @@ export async function routeExecute(input: {
 						metadata: ran,
 					}
 				case 'lost':
-				case 'unknown':
-					return {
-						kind: 'ran',
-						result: failure(
-							`${row.name} stopped answering while running this run, so its outcome is unknown. Kody did not retry it.`,
-							'execution_context_lost',
-						),
-						metadata: ran,
+					// The context dropped before the run called Kody or logged
+					// anything, so a later target (Kody cloud) can still take it.
+					if (
+						lostRunCanMoveOn({
+							didWork: settled.didWork,
+							laterTargets: targets.slice(targets.indexOf(target) + 1),
+						})
+					) {
+						ranAttempt.outcome = 'lost'
+						ranAttempt.reason = 'before_start'
+						continue
 					}
+					if (!settled.didWork) {
+						await stub.recordLostRun({ runId: input.runId })
+					}
+					return lostResult()
+				case 'unknown':
+					return lostResult()
 				case 'pending':
 					return { kind: 'pending', runId: input.runId, metadata: ran }
 			}

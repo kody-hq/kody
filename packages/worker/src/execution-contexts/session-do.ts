@@ -360,6 +360,9 @@ export function summarizeRunFailure(result: ExecutionContextRunResult): {
 const lostSummary =
 	'The execution context disconnected after the run started and did not report a result (execution_context_lost).'
 
+const lostBeforeStartSummary =
+	'The execution context disconnected before the run did any work and did not report a result (execution_context_lost).'
+
 function cancelledSummary(reason: string) {
 	return `The run was cancelled (${reason}).`
 }
@@ -447,6 +450,13 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			error_summary TEXT,
 			PRIMARY KEY (run_id, attempt)
 		)`)
+		try {
+			// When the run first called Kody or sent a log line. NULL on a lost
+			// run means it did no work the platform saw.
+			sql.exec(`ALTER TABLE runs ADD COLUMN activity_at INTEGER`)
+		} catch {
+			// Column already present.
+		}
 		for (const column of ['failure_reason', 'error_summary'] as const) {
 			try {
 				sql.exec(`ALTER TABLE history ADD COLUMN ${column} TEXT`)
@@ -905,6 +915,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				return
 			}
 			case 'run.log':
+				this.#markRunActivity(runId)
 				return
 			case 'run.result':
 				await this.#onRunResult(ws, frame)
@@ -1649,6 +1660,52 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	}
 
 	/** First terminal state wins; every later one is recorded, not returned. */
+	#markRunActivity(runId: string) {
+		this.ctx.storage.sql.exec(
+			`UPDATE runs SET activity_at = ? WHERE run_id = ? AND activity_at IS NULL`,
+			Date.now(),
+			runId,
+		)
+	}
+
+	#runDidWork(runId: string) {
+		return (
+			this.ctx.storage.sql
+				.exec<{ activity_at: number | null }>(
+					`SELECT activity_at FROM runs WHERE run_id = ?`,
+					runId,
+				)
+				.toArray()[0]?.activity_at != null
+		)
+	}
+
+	/**
+	 * Ends a committed run whose context is gone. A run that did no work can
+	 * still go to Kody cloud, so while a caller is waiting on it the run
+	 * record is left for that caller (`recordLostRun` when it does not fall
+	 * back).
+	 */
+	async #loseRun(run: RunRow) {
+		const didWork = this.#runDidWork(run.run_id)
+		const callerWaiting = (this.#resultWaiters.get(run.run_id)?.length ?? 0) > 0
+		const ended = this.#finishRun(run.run_id, 'lost', {
+			failureReason: 'execution_context_lost',
+			errorSummary: didWork ? lostSummary : lostBeforeStartSummary,
+		})
+		if (!ended) return
+		if (didWork || !callerWaiting) {
+			await this.#finishRunRecord(run, { lost: true })
+		}
+	}
+
+	/** Writes the lost run record a waiting caller was left to settle. */
+	async recordLostRun(input: { runId: string }) {
+		const run = this.#run(input.runId)
+		if (run?.state !== 'lost') return { recorded: false }
+		await this.#finishRunRecord(run, { lost: true })
+		return { recorded: true }
+	}
+
 	#finishRun(
 		runId: string,
 		state: 'succeeded' | 'failed' | 'cancelled' | 'lost',
@@ -1815,14 +1872,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		}
 		for (const run of committed) {
 			if (held.has(run.run_id)) continue
-			if (
-				this.#finishRun(run.run_id, 'lost', {
-					failureReason: 'execution_context_lost',
-					errorSummary: lostSummary,
-				})
-			) {
-				await this.#finishRunRecord(run, { lost: true })
-			}
+			await this.#loseRun(run)
 		}
 	}
 
@@ -1945,7 +1995,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		| { state: 'pending' }
 		| { state: 'succeeded' | 'failed'; result: ExecutionContextRunResult }
 		| { state: 'cancelled'; reason: string | null }
-		| { state: 'lost' }
+		| { state: 'lost'; didWork: boolean }
 		| { state: 'unknown' }
 	> {
 		const read = () => {
@@ -1963,7 +2013,10 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				case 'cancelled':
 					return { state: 'cancelled' as const, reason: run.cancel_reason }
 				case 'lost':
-					return { state: 'lost' as const }
+					return {
+						state: 'lost' as const,
+						didWork: this.#runDidWork(run.run_id),
+					}
 				default:
 					return null
 			}
@@ -2310,6 +2363,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			return { ok: false, code: 'lease_ended' }
 		}
 		if (now > run.deadline) return { ok: false, code: 'lease_ended' }
+		this.#markRunActivity(run.run_id)
 		return {
 			ok: true,
 			lease: JSON.parse(run.lease_json) as ExecutionContextLease,
@@ -2599,14 +2653,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			await Promise.all(records)
 		}
 		for (const run of stale) {
-			if (
-				this.#finishRun(run.run_id, 'lost', {
-					failureReason: 'execution_context_lost',
-					errorSummary: lostSummary,
-				})
-			) {
-				await this.#finishRunRecord(run, { lost: true })
-			}
+			await this.#loseRun(run)
 		}
 		nextState(runDispatchState, 'dispatched', { type: 'ABORT' })
 		this.ctx.storage.sql.exec(

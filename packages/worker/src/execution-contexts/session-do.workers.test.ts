@@ -1073,7 +1073,7 @@ test('a live session reports when it last heard from the daemon', async () => {
 test('a reconnecting daemon ends the committed runs it no longer holds at once', async () => {
 	const ecid = 'ec_reconnect'
 	const first = await connect(ecid, {
-		status: { acceptingRuns: true, running: 0, maxConcurrent: 4 },
+		status: { acceptingRuns: true, running: 0, maxConcurrent: 5 },
 	})
 	const commit = async (runId: string) => {
 		const dispatching = first.stub.dispatch({
@@ -1088,6 +1088,8 @@ test('a reconnecting daemon ends the committed runs it no longer holds at once',
 		await first.next('run.commit')
 	}
 	await commit('run_dropped')
+	await commit('run_dropped_after_logging')
+	await first.send('run.log', { runId: 'run_dropped_after_logging', lines: [] })
 	await commit('run_finished_offline')
 	await commit('run_still_held')
 	await commit('run_cancelled_offline')
@@ -1110,7 +1112,14 @@ test('a reconnecting daemon ends the committed runs it no longer holds at once',
 	})
 	expect(
 		await second.stub.awaitResult({ runId: 'run_dropped', waitMs: 0 }),
-	).toEqual({ state: 'lost' })
+	).toEqual({ state: 'lost', didWork: false })
+	// A run that logged had started work, so nothing may run it again.
+	expect(
+		await second.stub.awaitResult({
+			runId: 'run_dropped_after_logging',
+			waitMs: 0,
+		}),
+	).toEqual({ state: 'lost', didWork: true })
 	expect(
 		await second.stub.awaitResult({ runId: 'run_finished_offline', waitMs: 0 }),
 	).toMatchObject({
