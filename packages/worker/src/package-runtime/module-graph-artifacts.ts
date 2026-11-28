@@ -158,6 +158,12 @@ function materializeArtifactModuleSource(input: {
 	)
 }
 
+export function hasWasmArtifactModules(modules: WorkerLoaderModules) {
+	return Object.values(modules).some(
+		(module) => typeof module !== 'string' && module.wasm !== undefined,
+	)
+}
+
 export async function materializePublishedArtifactModules(input: {
 	artifactPrefix: string
 	modules: WorkerLoaderModules

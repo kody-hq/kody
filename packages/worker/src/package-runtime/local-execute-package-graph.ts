@@ -391,6 +391,14 @@ export async function buildUnsignedLocalExecutePackageGraph(input: {
 			(a?.sourceId ?? left).localeCompare(b?.sourceId ?? right)
 		)
 	})
+	const wasmModulePath = [...modulesByName.keys()].find((path) =>
+		path.endsWith('.wasm'),
+	)
+	if (wasmModulePath) {
+		throw new Error(
+			`"${wasmModulePath}" is WebAssembly, which execute --local cannot run yet. Run it without --local.`,
+		)
+	}
 	await assertLocalExecuteModuleGraphIsClosed(
 		modulesByName,
 		staticImports,

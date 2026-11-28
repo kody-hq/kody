@@ -11,6 +11,7 @@ import type { ModuleImportNodesCache } from '#worker/package-runtime/import-spec
 import { collectModuleExportNames } from '#worker/package-runtime/module-export-names.ts'
 import {
 	linkedArtifactPrefix,
+	hasWasmArtifactModules,
 	materializeDependencyArtifactModules,
 } from '#worker/package-runtime/module-graph-artifacts.ts'
 import { resolveCurrentDynamicPackageArtifact } from '#worker/package-runtime/module-graph-hydration.ts'
@@ -129,6 +130,11 @@ async function linkDependency(input: {
 		sourceId: artifact.sourceId,
 		publishedCommit: artifact.publishedCommit,
 	})
+	if (hasWasmArtifactModules(artifact.modules)) {
+		throw new Error(
+			`${specifier} uses WebAssembly, which CLI builds cannot link yet. Publish with a cloud build.`,
+		)
+	}
 	const modules = await materializeDependencyArtifactModules({
 		artifactPrefix,
 		modules: artifact.modules,
