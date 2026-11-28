@@ -35,7 +35,10 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { integrationUsableInOrgSql } from './connected.ts'
-import { persistUserOauthAppClientSecret } from './credentials.ts'
+import {
+	persistUserOauthAppClientSecret,
+	renameIntegrationConnection,
+} from './credentials.ts'
 import {
 	pinnedConnectionName,
 	resolvePinnedConnectTarget,
@@ -636,4 +639,30 @@ test('a plain reconnect link for a pinned connection goes back through the org a
 			name: saved.integrationName,
 		}),
 	).resolves.toBeNull()
+})
+
+test('reconnecting a renamed pinned connection refreshes it under its new name', async () => {
+	const t = await setup()
+	const saved = await t.connect('ann', t.orgs.acme)
+	if (!saved.ok) throw new Error(saved.error)
+	const annHome = t.personalOf('ann')
+	await renameIntegrationConnection({
+		env: t.env,
+		userId: annHome,
+		credentialId: saved.credentialId,
+		fromName: saved.integrationName,
+		toName: 'renamed-github',
+	})
+	const again = await t.connect('ann', t.orgs.acme)
+	expect(again).toMatchObject({
+		ok: true,
+		credentialId: saved.credentialId,
+		integrationName: 'renamed-github',
+	})
+	const { results } = await t.db
+		.prepare(`SELECT id, name FROM user_integrations WHERE user_id = ?`)
+		.bind(annHome)
+		.all()
+	expect(results).toEqual([{ id: saved.credentialId, name: 'renamed-github' }])
+	expect(await t.usableIn(annHome, t.orgs.acme.id)).toBe(1)
 })

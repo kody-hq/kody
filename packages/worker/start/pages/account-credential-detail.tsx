@@ -15,6 +15,7 @@ import {
 } from './account-management-components.tsx'
 import { CredentialHostsEditor } from './account-credential-hosts-editor.tsx'
 import { CredentialEditAction } from './account-credential-edit.tsx'
+import { CredentialRenameEditor } from './account-credential-rename.tsx'
 import { CredentialFillPlacementEditor } from './account-credential-fill-placement-editor.tsx'
 import { RecordChips, recordBodyCss } from './record-table.tsx'
 import {
@@ -737,6 +738,16 @@ export function renderCredentialDetail(input: {
 			) : null}
 
 			<p css={mutedCss}>Values never appear here.</p>
+
+			{credential.kind === 'oauth' || credential.kind === 'mcp' ? (
+				<CredentialRenameEditor
+					key={`rename-${credential.id}`}
+					credentialId={credential.id}
+					orgSlug={input.editOrgSlug}
+					name={credential.name}
+					kind={credential.kind}
+				/>
+			) : null}
 
 			<CredentialEditAction
 				key={credential.id}
