@@ -1,6 +1,12 @@
 import type { ModuleImportNodesCache } from '#worker/package-runtime/import-specifiers.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
+	findPackageWasmExternalProblems,
+	PackageWasmExternalError,
+	readPackageWasmExternals,
+	storePackageWasmExternals,
+} from '#worker/package-runtime/package-wasm-externals.ts'
+import {
 	getPackageAppAssetsDirectory,
 	getPackageAppClientEntryPath,
 	listPackageSubscriptions,
@@ -44,6 +50,10 @@ import {
 	formatWasmImportsMessage,
 } from './unresolved-relative-imports.ts'
 import { isPackageWasmModulesEnabledForOwner } from '#worker/package-runtime/package-wasm-flag.ts'
+import { packageWasmPackageMaxBytes } from '#worker/package-runtime/package-wasm-bundle-plugin.ts'
+import { resolveRelativeModulePath } from '#worker/package-runtime/module-graph-paths.ts'
+import { snapshotStringToBytes } from '#universal/package-file-media.ts'
+import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'
 import {
 	collectStaticKodyPackageImportsFromFiles,
 	isTypeDeclarationFilePath,
@@ -2405,20 +2415,67 @@ export async function runRepoChecks(input: {
 				files: sourceFiles,
 				entryPoints: bundleTargets.map((target) => target.path),
 			}))
+		const wasmExternals = readPackageWasmExternals(manifest)
 		const wasmImportsGateResult = async () => {
 			if (bundleTargets.length === 0) return null
 			const { wasm } = await getUnbundleableImports()
-			if (wasm.length === 0) return null
+			if (wasm.length === 0 && wasmExternals.length === 0) return null
 			if (
-				bundleContext &&
-				(await isPackageWasmModulesEnabledForOwner(
+				!bundleContext ||
+				!(await isPackageWasmModulesEnabledForOwner(
 					bundleContext.env.APP_DB,
 					bundleContext.userId,
 				))
 			) {
-				return null
+				return {
+					ok: false,
+					message:
+						wasm.length > 0
+							? formatWasmImportsMessage(wasm)
+							: 'kody.wasm is in early access and not enabled for this package owner.',
+				}
 			}
-			return { ok: false, message: formatWasmImportsMessage(wasm) }
+			if (wasmExternals.length === 0) return null
+			const problems = findPackageWasmExternalProblems({
+				externals: wasmExternals,
+				sourceFiles,
+			})
+			if (problems.length > 0) {
+				return { ok: false, message: problems.join('\n') }
+			}
+			let externalByteSizes: Map<string, number>
+			try {
+				externalByteSizes = await storePackageWasmExternals({
+					env: bundleContext.env,
+					externals: wasmExternals,
+				})
+			} catch (error) {
+				if (error instanceof PackageWasmExternalError) {
+					return { ok: false, message: error.message }
+				}
+				throw error
+			}
+			// Each bundle caps its own Wasm; this caps the package across
+			// entry points, counting each distinct binary once.
+			const byteSizes = new Map(externalByteSizes)
+			for (const { importer, specifier } of wasm) {
+				const path = resolveRelativeModulePath(importer, specifier)
+				const content = path == null ? undefined : sourceFiles[path]
+				if (path == null || content == null) continue
+				const bytes = snapshotStringToBytes(content, path)
+				byteSizes.set(await sha256Hex(bytes), bytes.byteLength)
+			}
+			const totalBytes = [...byteSizes.values()].reduce(
+				(sum, size) => sum + size,
+				0,
+			)
+			if (totalBytes > packageWasmPackageMaxBytes) {
+				return {
+					ok: false,
+					message: `The package's WebAssembly is ${totalBytes} bytes, over the ${packageWasmPackageMaxBytes} byte limit per package.`,
+				}
+			}
+			return null
 		}
 
 		const cheapBundleCheckResult = async (): Promise<{

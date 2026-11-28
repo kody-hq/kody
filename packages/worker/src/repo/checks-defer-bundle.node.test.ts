@@ -1,3 +1,4 @@
+import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 
@@ -293,6 +294,167 @@ test('deferred bundle check lets .wasm imports through when the owning org has p
 		'user-123',
 	)
 	expectNoBundleBuilds()
+})
+
+const wasmExternal = {
+	url: 'https://cdn.example.com/engine.wasm',
+	sha256: 'a'.repeat(64),
+}
+
+test('kody.wasm is refused when the owning org does not have package Wasm', async () => {
+	const files = new Map<string, string>([
+		[
+			'package.json',
+			packageJson(
+				'deferred-wasm-external-off',
+				{ wasm: { './engine.wasm': wasmExternal } },
+				{ '.': './src/index.ts' },
+			),
+		],
+		...docs,
+		['src/index.ts', 'export default async () => 1\n'],
+		['src/job.ts', 'export default async () => ({ ok: true })\n'],
+	])
+	const { result } = await runDeferred(files, { APP_DB: {} } as Env)
+	const bundle = result.results.find((entry) => entry.kind === 'bundle')
+	expect(bundle).toMatchObject({ ok: false })
+	expect(bundle?.message).toContain('kody.wasm is in early access')
+})
+
+test('kody.wasm refuses a path that is also a repo file before fetching', async () => {
+	mockModule.isPackageWasmModulesEnabledForOwner.mockResolvedValueOnce(true)
+	const files = new Map<string, string>([
+		[
+			'package.json',
+			packageJson(
+				'deferred-wasm-external-dup',
+				{ wasm: { './src/add.wasm': wasmExternal } },
+				{ '.': './src/index.ts' },
+			),
+		],
+		...docs,
+		[
+			'src/index.ts',
+			"import add from './add.wasm'\nexport default async () => add\n",
+		],
+		['src/add.wasm', '\0asm\x01\0\0\0'],
+		['src/job.ts', 'export default async () => ({ ok: true })\n'],
+	])
+	const { result } = await runDeferred(files, { APP_DB: {} } as Env)
+	const bundle = result.results.find((entry) => entry.kind === 'bundle')
+	expect(bundle).toMatchObject({ ok: false })
+	expect(bundle?.message).toContain(
+		'kody.wasm "src/add.wasm" is also a file in the package',
+	)
+})
+
+test('kody.wasm counts every external toward the per-package limit', async () => {
+	mockModule.isPackageWasmModulesEnabledForOwner.mockResolvedValueOnce(true)
+	const externals = Object.fromEntries(
+		['a', 'b', 'c'].map((name) => [
+			`./src/${name}.wasm`,
+			{ url: `https://cdn.example.com/${name}.wasm`, sha256: name.repeat(64) },
+		]),
+	)
+	const files = new Map<string, string>([
+		[
+			'package.json',
+			packageJson(
+				'deferred-wasm-external-total',
+				{ wasm: externals },
+				{
+					'.': './src/a.ts',
+					'./b': './src/b.ts',
+					'./c': './src/c.ts',
+				},
+			),
+		],
+		...docs,
+		...['a', 'b', 'c'].map(
+			(name) =>
+				[
+					`src/${name}.ts`,
+					`import m from './${name}.wasm'\nexport default async () => m\n`,
+				] as [string, string],
+		),
+		['src/job.ts', 'export default async () => ({ ok: true })\n'],
+	])
+	const bucket = { head: vi.fn(async () => ({ size: 12 * 1024 * 1024 })) }
+	const { result } = await runDeferred(files, {
+		APP_DB: {},
+		PACKAGE_WASM: bucket,
+	} as unknown as Env)
+	const bundle = result.results.find((entry) => entry.kind === 'bundle')
+	expect(bundle).toMatchObject({ ok: false })
+	expect(bundle?.message).toContain(
+		`The package's WebAssembly is ${3 * 12 * 1024 * 1024} bytes, over the`,
+	)
+})
+
+async function runWasmTotalCase(input: { externalMatchesRepo: boolean }) {
+	mockModule.isPackageWasmModulesEnabledForOwner.mockResolvedValueOnce(true)
+	const mib = 1024 * 1024
+	// A 7 MiB repo binary plus three externals (7, 10 and 10 MiB). When the
+	// 7 MiB external is the repo binary, the package holds 27 MiB of distinct
+	// Wasm; otherwise 34 MiB.
+	const repoBytes = new Uint8Array(7 * mib)
+	repoBytes.set([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0])
+	const repoWasm = Buffer.from(repoBytes).toString('latin1')
+	const repoSha256 = await sha256Hex(repoBytes)
+	const sameSha256 = input.externalMatchesRepo ? repoSha256 : 'd'.repeat(64)
+	const files = new Map<string, string>([
+		[
+			'package.json',
+			packageJson(
+				'deferred-wasm-external-total-dedupe',
+				{
+					wasm: {
+						'./src/same.wasm': {
+							url: 'https://cdn.example.com/same.wasm',
+							sha256: sameSha256,
+						},
+						'./src/other.wasm': wasmExternal,
+						'./src/third.wasm': {
+							url: 'https://cdn.example.com/third.wasm',
+							sha256: 'c'.repeat(64),
+						},
+					},
+				},
+				{ '.': './src/index.ts' },
+			),
+		],
+		...docs,
+		[
+			'src/index.ts',
+			"import a from './add.wasm'\nimport b from './other.wasm'\nexport default async () => [a, b]\n",
+		],
+		['src/add.wasm', repoWasm],
+		['src/job.ts', 'export default async () => ({ ok: true })\n'],
+	])
+	const bucket = {
+		head: vi.fn(async (key: string) => ({
+			size: (key.includes(sameSha256) ? 7 : 10) * mib,
+		})),
+	}
+	const { result } = await runDeferred(files, {
+		APP_DB: {},
+		PACKAGE_WASM: bucket,
+	} as unknown as Env)
+	return result.results.find((entry) => entry.kind === 'bundle')
+}
+
+test('kody.wasm counts a binary that is also a repo file once toward the package limit', async () => {
+	expect(await runWasmTotalCase({ externalMatchesRepo: true })).toEqual(
+		deferredBundle,
+	)
+})
+
+test('repo .wasm files count toward the package limit with kody.wasm externals', async () => {
+	const bundle = await runWasmTotalCase({ externalMatchesRepo: false })
+	expect(bundle).toMatchObject({ ok: false })
+	expect(bundle?.message).toContain(
+		`The package's WebAssembly is ${34 * 1024 * 1024} bytes, over the`,
+	)
 })
 
 test('deferred bundle check still typechecks in an isolate and does not start bundle-chunk isolates', async () => {

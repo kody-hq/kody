@@ -2192,8 +2192,10 @@ old caches on activate.
 
 Server `.wasm` imports are in early access per org. There, the Worker graph
 (`kody.app.entry`, exports, jobs) can statically import a package `.wasm` file
-as a `WebAssembly.Module`: `import engine from './engine.wasm'`. Publish refuses
-non-Wasm bytes, shared memory, and modules over 16 MiB (32 MiB per package).
+as a `WebAssembly.Module`: `import engine from './engine.wasm'`. Repo files stay
+under the 10 MiB file limit; list bigger binaries in `kody.wasm` (see
+`guide:package_authoring`). Publish refuses non-Wasm bytes, shared memory, and
+modules over 16 MiB (32 MiB per package).
 
 Elsewhere (other orgs, `kody.app.client`, ad hoc `execute`) publish and
 `kody dev check` fail with

@@ -312,6 +312,31 @@ parameterize identifiers, use secrets or integrations instead of hardcoded
 credentials, rename examples, strip PII, and keep a private fork for personal
 wiring. Wait for explicit go-ahead before flipping public.
 
+## `kody.wasm` (external WebAssembly)
+
+Where server `.wasm` imports are enabled, a binary too big for the repo (or
+published by someone else) can come from a pinned https URL instead:
+
+```json
+{
+	"kody": {
+		"wasm": {
+			"./vendor/engine.wasm": {
+				"url": "https://cdn.example.com/engine-1.2.3.wasm",
+				"sha256": "<64 lowercase hex characters>"
+			}
+		}
+	}
+}
+```
+
+Code imports it like a repo file: `import engine from './vendor/engine.wasm'`.
+Publish fetches the URL once (no credentials, public hosts only, 15 second
+timeout, 16 MiB cap), checks the bytes against `sha256`, and stores them; later
+publishes with the same `sha256` reuse the stored copy. The path must not also
+exist in the repo. `target` defaults to `"server"`, the only value supported so
+far.
+
 ## Work that does not fit a Worker isolate
 
 Package checks and publish rebuilds bundle every declared npm dependency inside

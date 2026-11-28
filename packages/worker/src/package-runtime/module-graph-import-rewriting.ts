@@ -1,5 +1,9 @@
 import { publishedArtifactNeedsPackageBindingRebuild } from './pre-binding-artifact-repair.ts'
 import {
+	loadPackageWasmExternalFiles,
+	readPackageWasmExternals,
+} from './package-wasm-externals.ts'
+import {
 	collectTopLevelFetchCollisionNames,
 	rewriteGlobalObjectFetchReads,
 } from './rewrite-local-execute-secret-fetch.ts'
@@ -857,6 +861,8 @@ export async function prepareKodyGraphFiles(input: {
 	entryPoint: string
 	rootPackageId?: string | null
 	linkKodyPackageImports?: boolean
+	/** Request-scoped object; graphs sharing it share external Wasm reads. */
+	wasmExternalScope?: object
 }): Promise<PreparedKodyGraph> {
 	const files: Record<string, string> = {
 		[runtimeModulePath]: createRuntimeModuleSource(),
@@ -865,25 +871,57 @@ export async function prepareKodyGraphFiles(input: {
 		[runtimeModulePath, 'runtime'],
 	])
 	const rootPackage = readRootPackage(input.sourceFiles)
+	// `kody.wasm` externals join the tree as files, so the Wasm plugin treats
+	// them like repo `.wasm` files. Empty placeholders let the reachability
+	// walk see them; only reachable ones are read from R2 (publish checks
+	// stored them first).
+	const wasmExternals = rootPackage
+		? readPackageWasmExternals(rootPackage.manifest).filter(
+				(external) => !(external.path in input.sourceFiles),
+			)
+		: []
+	const graphFiles =
+		wasmExternals.length === 0
+			? input.sourceFiles
+			: {
+					...Object.fromEntries(
+						wasmExternals.map((external) => [external.path, '']),
+					),
+					...input.sourceFiles,
+				}
 	const entryPoint =
 		resolveWorkspaceSourceFilePath({
-			files: input.sourceFiles,
+			files: graphFiles,
 			path: input.entryPoint,
 		}) ?? normalizePackageWorkspacePath(input.entryPoint)
 	const importNodesCache: ModuleImportNodesCache = new Map()
 	const reachableRootFiles = await collectReachableSourceFilePaths({
-		files: input.sourceFiles,
+		files: graphFiles,
 		entryPoint,
 		rootPackage,
 		importNodesCache,
 	})
+	const reachableWasmExternals = wasmExternals.filter((external) =>
+		reachableRootFiles.has(external.path),
+	)
+	const sourceFiles =
+		reachableWasmExternals.length === 0
+			? input.sourceFiles
+			: {
+					...input.sourceFiles,
+					...(await loadPackageWasmExternalFiles({
+						env: input.env,
+						externals: reachableWasmExternals,
+						scope: input.wasmExternalScope ?? {},
+					})),
+				}
 	const state: RewriteState = {
 		env: input.env,
 		baseUrl: input.baseUrl,
 		userId: input.userId,
 		files,
 		moduleRoles,
-		sourceFiles: input.sourceFiles,
+		sourceFiles: sourceFiles,
 		rootPackage,
 		rootPackageId: input.rootPackageId?.trim() || null,
 		linkKodyPackageImports: input.linkKodyPackageImports === true,
@@ -896,7 +934,7 @@ export async function prepareKodyGraphFiles(input: {
 		importNodesCache,
 		prefetchedPublishedArtifacts: new Map(),
 	}
-	for (const [filePath, content] of Object.entries(input.sourceFiles)) {
+	for (const [filePath, content] of Object.entries(sourceFiles)) {
 		const normalizedSourcePath = normalizePackageWorkspacePath(filePath)
 		if (
 			isBundlerRootConfigPath(normalizedSourcePath) ||
@@ -980,7 +1018,7 @@ export async function getOrPrepareKodyGraphFiles(
 	})
 	const existing = cache.get(key)
 	if (existing) return await existing
-	const pending = prepareKodyGraphFiles(input)
+	const pending = prepareKodyGraphFiles({ ...input, wasmExternalScope: cache })
 	cache.set(key, pending)
 	try {
 		return await pending

@@ -1124,6 +1124,20 @@ export const packageMachineNeedsSchema = z
 		}
 	})
 
+/**
+ * A `.wasm` file fetched once at publish from a pinned https URL instead of
+ * living in the repo. The key is the workspace path code imports.
+ */
+export const packageWasmExternalSchema = z.object({
+	url: z.string().refine((value) => value.startsWith('https://'), {
+		message: 'kody.wasm url must use https.',
+	}),
+	sha256: z.string().regex(/^[0-9a-f]{64}$/, {
+		message: 'kody.wasm sha256 must be 64 lowercase hex characters.',
+	}),
+	target: z.enum(['server', 'client', 'both']).default('server'),
+})
+
 export const authoredPackageKodySchema = z.object({
 	id: z.string().regex(kodyPackageIdPattern).optional(),
 	// No max here: this schema is shared by load/parse. Enforce
@@ -1157,6 +1171,14 @@ export const authoredPackageKodySchema = z.object({
 	jobs: z.record(z.string().min(1), packageJobDefinitionSchema).optional(),
 	webhooks: packageWebhooksSchema.optional(),
 	publish: packagePublishDefinitionSchema.optional(),
+	wasm: z
+		.record(
+			z.string().regex(/\.wasm$/, {
+				message: 'kody.wasm keys are workspace paths ending in .wasm.',
+			}),
+			packageWasmExternalSchema,
+		)
+		.optional(),
 })
 
 export type AuthoredPackageKody = Omit<
