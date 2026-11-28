@@ -142,15 +142,14 @@ export type LocalExecutePackageGraphOperationId = Extract<
 /**
  * Old CLIs cannot load Wasm from a package graph, so a graph with a Wasm
  * module answers an update prompt unless the client listed `wasm-modules`.
+ * Graph modules are ES module source today; a Wasm module carries `wasm`.
  */
 function assertClientCanLoadPackageGraph(input: {
-	modules: Array<{ name: string }>
+	modules: Array<{ name: string; wasm?: unknown }>
 	clientCapabilities: ReadonlySet<string> | undefined
 }) {
 	if (input.clientCapabilities?.has(wasmModulesClientCapability)) return
-	const wasmModule = input.modules.find((module) =>
-		module.name.endsWith('.wasm'),
-	)
+	const wasmModule = input.modules.find((module) => module.wasm !== undefined)
 	if (!wasmModule) return
 	throw invalidRequest(
 		`Package graph module "${wasmModule.name}" is WebAssembly, which this CLI cannot load. Update @kodycodes/cli and try again.`,
