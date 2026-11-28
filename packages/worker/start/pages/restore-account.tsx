@@ -24,7 +24,7 @@ const deletionDateFormat = new Intl.DateTimeFormat('en-US', {
 })
 
 /** The UTC calendar day the deleted account is removed for good. */
-export function formatAccountDeletionDate(iso: string) {
+function formatAccountDeletionDate(iso: string) {
 	return deletionDateFormat.format(new Date(iso))
 }
 
