@@ -472,3 +472,40 @@ test('a failed JSON hop throws KodyGatewayError that may have reached the origin
 	})
 	expect(String((error as Error).message)).not.toContain('upload_id')
 })
+
+test('a Request string body around 512 KiB is read once and forwarded whole', async () => {
+	const placeholder = '{{secret:demoToken}}'
+	for (const size of [524_287, 524_288, 524_289, 1_048_576]) {
+		const filled = loadShim()
+		await filled.__kodyGatewayFetch(
+			new Request('https://api.example.com/upload', {
+				method: 'POST',
+				headers: { 'content-type': 'text/plain' },
+				body: placeholder + 'x'.repeat(size - placeholder.length),
+			}),
+		)
+		expect(filled.nativeCalls).toHaveLength(0)
+		expect(filled.jsonHops).toHaveLength(1)
+		const sent = filled.__kodyBase64ToBytes(
+			filled.jsonHops[0]!.request.bodyBase64 ?? '',
+		)
+		expect(sent.byteLength).toBe(size)
+		expect(new TextDecoder().decode(sent.subarray(0, placeholder.length))).toBe(
+			placeholder,
+		)
+
+		const plain = loadShim()
+		await plain.__kodyGatewayFetch(
+			new Request('https://api.example.com/upload', {
+				method: 'POST',
+				headers: { 'content-type': 'text/plain' },
+				body: 'x'.repeat(size),
+			}),
+		)
+		expect(plain.jsonHops).toHaveLength(0)
+		expect(plain.streamHops).toHaveLength(0)
+		expect(plain.nativeCalls).toHaveLength(1)
+		const { input } = plain.nativeCalls[0] as { input: Request }
+		expect((await bodyBytes(input.body)).byteLength).toBe(size)
+	}
+})

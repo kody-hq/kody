@@ -25,6 +25,7 @@ import {
 import {
 	batchHasPlaceholders,
 	createPlaceholderFillStream,
+	EmptiedBodyError,
 	type PlaceholderReferenceBatch,
 	type PlaceholderStreamBodyFormat,
 } from '#mcp/secrets/placeholder-stream-fill.ts'
@@ -959,7 +960,10 @@ export async function expandSecretPlaceholders(input: {
 }
 
 export function asCallerFacingBodyFillError(error: unknown) {
-	if (error instanceof EncodedPlaceholderError) {
+	if (
+		error instanceof EncodedPlaceholderError ||
+		error instanceof EmptiedBodyError
+	) {
 		return new McpCallerError(error.message, { cause: error })
 	}
 	return error

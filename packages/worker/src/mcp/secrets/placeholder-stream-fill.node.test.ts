@@ -1,6 +1,9 @@
 import { expect, test } from 'vitest'
 import { EncodedPlaceholderError } from './encoded-placeholder.ts'
-import { createPlaceholderFillStream } from './placeholder-stream-fill.ts'
+import {
+	createPlaceholderFillStream,
+	EmptiedBodyError,
+} from './placeholder-stream-fill.ts'
 
 function encode(text: string) {
 	return new TextEncoder().encode(text)
@@ -299,4 +302,32 @@ test('stream fill multipart keeps nested placeholders in part values literal', a
 	expect(body).toContain('Bearer prefix-{{secret:apiKey}}')
 	expect(body).not.toContain('api-key-value')
 	await fill.done
+})
+
+test('stream fill forwards bodies around 512 KiB byte for byte', async () => {
+	for (const size of [524_287, 524_288, 524_289, 1_048_576]) {
+		const placeholder = '{{secret:token}}'
+		const pad = 'x'.repeat(size - placeholder.length)
+		const fill = createPlaceholderFillStream({
+			source: new Blob([`${placeholder}${pad}`]).stream(),
+			format: 'text',
+			replacements: new Map([[placeholder, 's3cret']]),
+			resolve: async () => [],
+		})
+		const body = await readAll(fill.stream)
+		await fill.done
+		expect(body.byteLength).toBe(size - placeholder.length + 's3cret'.length)
+		expect(decode(body.subarray(0, 6))).toBe('s3cret')
+	}
+})
+
+test('stream fill fails loudly instead of forwarding a non-empty body empty', async () => {
+	const fill = createPlaceholderFillStream({
+		source: chunkedStream(['{{secret:token}}']),
+		format: 'text',
+		replacements: new Map([['{{secret:token}}', '']]),
+		resolve: async () => [],
+	})
+	await expect(readAll(fill.stream)).rejects.toBeInstanceOf(EmptiedBodyError)
+	await expect(fill.done).rejects.toThrow(/would have forwarded it empty/)
 })

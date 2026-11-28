@@ -607,8 +607,8 @@ async function __kodyStreamHoldsPlaceholder(stream) {
 			}
 		}
 	} finally {
-		// A cloned body is a tee branch, and cancelling one branch settles only
-		// after the other is cancelled too, so this must not be awaited.
+		// Only Blob streams are probed (each read is its own copy); the cancel
+		// is not awaited so a slow source cannot stall the hop decision.
 		reader.cancel().catch(() => {});
 	}
 }
@@ -1029,22 +1029,23 @@ async function __kodyGatewayFetchCall(input, init, packageBinding) {
 					reuseOriginal = false;
 				} else {
 					// String, bytes, and URLSearchParams become streams inside a
-					// Request. A clone is scanned chunk by chunk to decide the hop,
-					// and only a hop buffers the body. Otherwise the original Request
-					// is forwarded so cache, credentials, and redirect replay stay
-					// intact. Caller ReadableStream bodies are handled above.
-					// Blob-backed Requests are handled via __kodyTrackedRequestBlob.
-					if (
-						urlOrHeaderHop ||
-						(__kodyBodyIsFillSite(headers, resolutionMode) &&
-							(await __kodyStreamHoldsPlaceholder(merged.clone().body)))
-					) {
-						// Read the Request itself: a second clone would leave an
-						// unread tee branch holding a full copy.
-						bodyBytes = new Uint8Array(await merged.arrayBuffer());
-					}
+					// Request. The body is read once and scanned in place; a cancelled
+					// clone probe could leave the forwarded branch short or empty.
+					// Without a hop the bytes go back on a copy of the Request, so
+					// cache, credentials, and redirect replay stay intact. Caller
+					// ReadableStream bodies are handled above. Blob-backed Requests
+					// are handled via __kodyTrackedRequestBlob.
 					reuseOriginal = false;
-					preservedRequest = merged;
+					if (urlOrHeaderHop || __kodyBodyIsFillSite(headers, resolutionMode)) {
+						const bytes = new Uint8Array(await merged.arrayBuffer());
+						if (urlOrHeaderHop || __kodyBytesHoldPlaceholder(bytes)) {
+							bodyBytes = bytes;
+						} else {
+							preservedRequest = new Request(merged, { body: bytes });
+						}
+					} else {
+						preservedRequest = merged;
+					}
 				}
 			} else {
 				preservedRequest = merged;
