@@ -1,3 +1,4 @@
+import { readClientCapabilities } from './client-capabilities.ts'
 import {
 	formatServerTimingHeader,
 	pushServerTiming,
@@ -339,6 +340,7 @@ async function handleOperation(input: {
 	}
 	if (input.loopbackExports) ctx.loopbackExports = input.loopbackExports
 	ctx.clientIp = getRequestIp(input.request)
+	ctx.clientCapabilities = readClientCapabilities(input.request.headers)
 	const resolved = resolveApiOperation(
 		matchedOperation,
 		await getStaticRegistry(),

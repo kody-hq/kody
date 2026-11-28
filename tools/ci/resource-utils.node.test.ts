@@ -104,6 +104,7 @@ const productionArgs = (outConfigPath: string) => ({
 	emailBlobsBucketName: 'kody-email-blobs',
 	repoSessionBlobsBucketName: 'kody-repo-session-blobs',
 	fileBlobsBucketName: 'kody-file-blobs',
+	packageWasmBucketName: 'kody-package-wasm',
 	operatorBackupsBucketName: 'kody-operator-backups',
 })
 
@@ -262,6 +263,7 @@ test('writeGeneratedWranglerConfig preserves migrations and copies environment a
 		{ binding: 'COMMUNITY_ASSETS', bucket_name: 'kody-community-assets' },
 		{ binding: 'EMAIL_BLOBS', bucket_name: 'kody-email-blobs' },
 		{ binding: 'REPO_SESSION_BLOBS', bucket_name: 'kody-repo-session-blobs' },
+		{ binding: 'PACKAGE_WASM', bucket_name: 'kody-package-wasm' },
 		{ binding: 'FILE_BLOBS', bucket_name: 'kody-file-blobs' },
 		{ binding: 'OPERATOR_BACKUPS', bucket_name: 'kody-operator-backups' },
 	])
@@ -292,6 +294,7 @@ test('writeGeneratedWranglerConfig preserves migrations and copies environment a
 		emailBlobsBucketName: 'kody-pr-123-email-blobs',
 		repoSessionBlobsBucketName: 'kody-pr-123-repo-session-blobs',
 		fileBlobsBucketName: 'kody-pr-123-file-blobs',
+		packageWasmBucketName: 'kody-pr-123-package-wasm',
 		operatorBackupsBucketName: 'kody-pr-123-operator-backups',
 		queueBindings: [
 			{
@@ -331,6 +334,7 @@ test('writeGeneratedWranglerConfig preserves migrations and copies environment a
 			binding: 'REPO_SESSION_BLOBS',
 			bucket_name: 'kody-pr-123-repo-session-blobs',
 		},
+		{ binding: 'PACKAGE_WASM', bucket_name: 'kody-pr-123-package-wasm' },
 		{ binding: 'FILE_BLOBS', bucket_name: 'kody-pr-123-file-blobs' },
 		{
 			binding: 'OPERATOR_BACKUPS',

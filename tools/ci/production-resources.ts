@@ -12,6 +12,7 @@ import {
 	ensureR2Bucket,
 	ensureR2BucketLifecycle,
 	packageRunStagingLifecyclePolicy,
+	packageWasmStagingLifecyclePolicy,
 	fail,
 	isValidBareHostname,
 	listCloudflareQueues,
@@ -62,6 +63,7 @@ type ResolvedProductionBindings = {
 	emailBlobsBucketName: string
 	repoSessionBlobsBucketName: string
 	fileBlobsBucketName: string
+	packageWasmBucketName: string
 	operatorBackupsBucketName: string
 	capabilityVectorIndexName: string
 	emailDeliveryQueueName: string
@@ -500,6 +502,11 @@ async function resolveProductionBindings({
 		binding: 'FILE_BLOBS',
 		wranglerConfigPath,
 	})
+	const packageWasmBucketName = readProductionR2BucketName({
+		r2Buckets,
+		binding: 'PACKAGE_WASM',
+		wranglerConfigPath,
+	})
 	const operatorBackupsBucketName = readProductionR2BucketName({
 		r2Buckets,
 		binding: 'OPERATOR_BACKUPS',
@@ -627,6 +634,7 @@ async function resolveProductionBindings({
 		emailBlobsBucketName,
 		repoSessionBlobsBucketName,
 		fileBlobsBucketName,
+		packageWasmBucketName,
 		operatorBackupsBucketName,
 		committedUserEmailDomain,
 		committedSystemEmailDomain,
@@ -692,6 +700,15 @@ async function ensureProductionResources(options: CliOptions) {
 	})
 	const fileBlobs = await ensureR2Bucket({
 		name: bindings.fileBlobsBucketName,
+		dryRun: options.dryRun,
+	})
+	const packageWasm = await ensureR2Bucket({
+		name: bindings.packageWasmBucketName,
+		dryRun: options.dryRun,
+	})
+	ensureR2BucketLifecycle({
+		name: packageWasm.name,
+		policy: packageWasmStagingLifecyclePolicy,
 		dryRun: options.dryRun,
 	})
 	const operatorBackups = await ensureR2Bucket({
@@ -938,6 +955,7 @@ async function ensureProductionResources(options: CliOptions) {
 		emailBlobsBucketName: emailBlobs.name,
 		repoSessionBlobsBucketName: repoSessionBlobs.name,
 		fileBlobsBucketName: fileBlobs.name,
+		packageWasmBucketName: packageWasm.name,
 		operatorBackupsBucketName: operatorBackups.name,
 		workerVars: {
 			APP_BASE_URL: process.env.APP_BASE_URL,

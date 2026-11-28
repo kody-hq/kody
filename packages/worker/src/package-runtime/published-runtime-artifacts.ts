@@ -3,6 +3,14 @@ import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { repoRelativeSourceFiles } from '#worker/repo/published-source-files.ts'
 import {
+	hydrateWasmModuleRecords,
+	PackageWasmWriterDisabledError,
+	wasmModuleRecordsForTemplate,
+	writeWasmModuleRecord,
+	type SerializedWasmModuleRef,
+	type WasmModuleRecords,
+} from './package-wasm-modules.ts'
+import {
 	restoreLinkedArtifactGroups,
 	storeLinkedArtifactGroups,
 } from './linked-artifact-store.ts'
@@ -102,6 +110,7 @@ type SerializedWorkerLoaderModule =
 			text?: string
 			dataBase64?: string
 			json?: object
+			wasm?: SerializedWasmModuleRef
 	  }
 
 export type PublishedSourceSnapshot = {
@@ -174,6 +183,8 @@ type StoredPublishedBundleArtifact = Omit<
 	'modules'
 > & {
 	modules: Record<string, SerializedWorkerLoaderModule>
+	/** Bytes or pointers for every `{ wasm: { sha256 } }` module entry. */
+	wasmModules?: WasmModuleRecords
 	/**
 	 * Present on platform-injection-built artifacts from before decision
 	 * 0057. Readers reject those payloads so Remix-injected modules stop
@@ -211,35 +222,73 @@ function getBundleArtifactsKv(env: Env) {
 	return kv
 }
 
-function serializeWorkerLoaderModules(
-	modules: WorkerLoaderModules,
-): Record<string, SerializedWorkerLoaderModule> {
-	return Object.fromEntries(
-		Object.entries(modules).map(([path, module]) => {
-			if (typeof module === 'string') {
-				return [path, module]
+async function serializeWorkerLoaderModules(input: {
+	env: Env
+	modules: WorkerLoaderModules
+	allowWasmModules: boolean
+}): Promise<{
+	modules: Record<string, SerializedWorkerLoaderModule>
+	wasmModules: WasmModuleRecords
+}> {
+	const wasmModules: WasmModuleRecords = {}
+	const entries: Array<[string, SerializedWorkerLoaderModule]> = []
+	for (const [path, module] of Object.entries(input.modules)) {
+		if (typeof module === 'string') {
+			entries.push([path, module])
+			continue
+		}
+		let wasm: SerializedWasmModuleRef | undefined
+		if (module.wasm !== undefined) {
+			if (!input.allowWasmModules) {
+				throw new PackageWasmWriterDisabledError(path)
 			}
-			return [
-				path,
-				{
-					...(module.js !== undefined ? { js: module.js } : {}),
-					...(module.cjs !== undefined ? { cjs: module.cjs } : {}),
-					...(module.text !== undefined ? { text: module.text } : {}),
-					...(module.data !== undefined
-						? { dataBase64: bytesToBase64(new Uint8Array(module.data)) }
-						: {}),
-					...(module.json !== undefined ? { json: module.json } : {}),
-				} satisfies SerializedWorkerLoaderModule,
-			]
-		}),
-	)
+			wasm = await writeWasmModuleRecord({
+				env: input.env,
+				bytes: module.wasm,
+				records: wasmModules,
+			})
+		}
+		entries.push([
+			path,
+			{
+				...(module.js !== undefined ? { js: module.js } : {}),
+				...(module.cjs !== undefined ? { cjs: module.cjs } : {}),
+				...(module.text !== undefined ? { text: module.text } : {}),
+				...(module.data !== undefined
+					? { dataBase64: bytesToBase64(new Uint8Array(module.data)) }
+					: {}),
+				...(module.json !== undefined ? { json: module.json } : {}),
+				...(wasm ? { wasm } : {}),
+			} satisfies SerializedWorkerLoaderModule,
+		])
+	}
+	return { modules: Object.fromEntries(entries), wasmModules }
 }
 
-function deserializeWorkerLoaderModules(
-	modules: Record<string, SerializedWorkerLoaderModule>,
-): WorkerLoaderModules {
+async function deserializeWorkerLoaderModules(input: {
+	env: Env
+	modules: Record<string, SerializedWorkerLoaderModule>
+	wasmModules: WasmModuleRecords | undefined
+}): Promise<WorkerLoaderModules> {
+	const wasmShas = Object.values(input.modules).flatMap((module) =>
+		typeof module !== 'string' && module.wasm ? [module.wasm.sha256] : [],
+	)
+	const wasmBytes =
+		wasmShas.length > 0
+			? await hydrateWasmModuleRecords({
+					env: input.env,
+					records: input.wasmModules,
+					shas: wasmShas,
+					readArtifactRecords: async (kvKey) => {
+						const stored = await getBundleArtifactsKv(input.env).get<{
+							wasmModules?: WasmModuleRecords
+						}>(kvKey, 'json')
+						return stored?.wasmModules ?? null
+					},
+				})
+			: null
 	return Object.fromEntries(
-		Object.entries(modules).map(([path, module]) => {
+		Object.entries(input.modules).map(([path, module]) => {
 			if (typeof module === 'string') {
 				return [path, module]
 			}
@@ -253,6 +302,9 @@ function deserializeWorkerLoaderModules(
 						? { data: base64ToBytes(module.dataBase64).buffer }
 						: {}),
 					...(module.json !== undefined ? { json: module.json } : {}),
+					...(module.wasm !== undefined
+						? { wasm: wasmBytes!.get(module.wasm.sha256)! }
+						: {}),
 				},
 			]
 		}),
@@ -731,6 +783,12 @@ export async function writePublishedBundleArtifact(input: {
 	env: Env
 	artifact: PublishedBundleArtifact
 	kvKey?: string
+	/**
+	 * Wasm writer gate. Off until the org-scoped package Wasm flag wires it;
+	 * readers ship first so every deployed worker can hydrate what writers
+	 * store.
+	 */
+	allowWasmModules?: boolean
 }) {
 	const kvKey =
 		input.kvKey ??
@@ -742,23 +800,42 @@ export async function writePublishedBundleArtifact(input: {
 			entryPoint: input.artifact.entryPoint,
 		})
 	const kv = getBundleArtifactsKv(input.env)
+	const serializedModules = await serializeWorkerLoaderModules({
+		env: input.env,
+		modules: input.artifact.modules,
+		allowWasmModules: input.allowWasmModules === true,
+	})
 	const { modules, linkedArtifacts } = await storeLinkedArtifactGroups({
 		kv,
 		sourceId: input.artifact.sourceId,
 		publishedCommit: input.artifact.publishedCommit,
-		modules: serializeWorkerLoaderModules(input.artifact.modules),
+		modules: serializedModules.modules,
 	})
-	const serialized = JSON.stringify({
+	const hasWasmModules = Object.keys(serializedModules.wasmModules).length > 0
+	const stored = {
 		...input.artifact,
 		modules,
 		...(linkedArtifacts.length > 0 ? { linkedArtifacts } : {}),
-	})
+	}
+	const serialized = JSON.stringify(
+		hasWasmModules
+			? { ...stored, wasmModules: serializedModules.wasmModules }
+			: stored,
+	)
 	await Promise.all([
 		kv.put(kvKey, serialized),
 		writePackageAppWorkerTemplatePart({
 			kv,
 			artifact: input.artifact,
-			serialized,
+			serialized: hasWasmModules
+				? JSON.stringify({
+						...stored,
+						wasmModules: wasmModuleRecordsForTemplate({
+							records: serializedModules.wasmModules,
+							artifactKvKey: kvKey,
+						}),
+					})
+				: serialized,
 		}),
 	])
 	return kvKey
@@ -862,7 +939,7 @@ export async function readPackageAppWorkerTemplate(input: {
 			? kv.get(buildPackageAppClientPointerKvKey(identity), 'json')
 			: null,
 	])
-	const app = await parseStoredPublishedBundleArtifact(storedApp)
+	const app = await parseStoredPublishedBundleArtifact(input.env, storedApp)
 	const appMatches =
 		app?.kind === 'app' &&
 		app.sourceId === input.sourceId &&
@@ -891,6 +968,7 @@ export async function readPublishedBundleArtifact(input: {
 }) {
 	const kv = getBundleArtifactsKv(input.env)
 	return await parseStoredPublishedBundleArtifact(
+		input.env,
 		await restoreLinkedArtifactGroups({
 			kv,
 			stored: await kv.get(input.kvKey, 'json'),
@@ -899,6 +977,7 @@ export async function readPublishedBundleArtifact(input: {
 }
 
 async function parseStoredPublishedBundleArtifact(
+	env: Env,
 	stored: unknown,
 ): Promise<PublishedBundleArtifact | null> {
 	if (!stored || typeof stored !== 'object') return null
@@ -922,7 +1001,11 @@ async function parseStoredPublishedBundleArtifact(
 					sourceId: artifact.packageContext.sourceId ?? artifact.sourceId,
 				}
 			: null,
-		modules: deserializeWorkerLoaderModules(artifact.modules),
+		modules: await deserializeWorkerLoaderModules({
+			env,
+			modules: artifact.modules,
+			wasmModules: artifact.wasmModules,
+		}),
 		createdAt: artifact.createdAt,
 		...(artifact.packageBindingRewrite === undefined
 			? {}

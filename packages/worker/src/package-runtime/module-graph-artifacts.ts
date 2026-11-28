@@ -144,6 +144,11 @@ function materializeArtifactModuleSource(input: {
 	if (input.module.json !== undefined) {
 		return JSON.stringify(input.module.json)
 	}
+	if (input.module.wasm !== undefined) {
+		throw new Error(
+			`Saved package published bundle module "${input.modulePath}" is a Wasm module, which import composition cannot carry yet.`,
+		)
+	}
 	throw new Error(
 		`Saved package published bundle module "${input.modulePath}" uses an unsupported artifact module shape for import composition.`,
 	)

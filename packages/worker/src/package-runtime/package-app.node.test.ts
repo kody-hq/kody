@@ -958,6 +958,36 @@ test('createPackageAppWorkerId changes when compatibility settings change', asyn
 	expect(dateChangedId).not.toBe(flagsChangedId)
 })
 
+test('createPackageAppWorkerId hashes typed byte modules instead of falling back to one-off loads', async () => {
+	const bytes = (values: Array<number>) => new Uint8Array(values).buffer
+	const idFor = (modules: Record<string, unknown>) =>
+		createPackageAppWorkerId({
+			cacheKey: 'typed-module-cache-key',
+			workerOptions: {
+				...createDynamicWorkerCompatibilityOptions(),
+				mainModule: 'package-app-entry.js',
+				modules: {
+					'package-app-entry.js': { js: 'export default {}' },
+					...modules,
+				} as never,
+			},
+		})
+
+	const wasmId = await idFor({
+		'add.wasm': { wasm: bytes([0, 97, 115, 109, 1, 0, 0, 0]) },
+	})
+	expect(wasmId).toMatch(/^package-app-/)
+	expect(
+		await idFor({ 'add.wasm': { wasm: bytes([0, 97, 115, 109, 1, 0, 0, 0]) } }),
+	).toBe(wasmId)
+	expect(
+		await idFor({ 'add.wasm': { wasm: bytes([0, 97, 115, 109, 1, 0, 0, 1]) } }),
+	).not.toBe(wasmId)
+	expect(
+		await idFor({ 'add.wasm': { data: bytes([0, 97, 115, 109, 1, 0, 0, 0]) } }),
+	).not.toBe(wasmId)
+})
+
 test('buildPackageAppWorker treats a prior-commit identity artifact as a miss while published_commit has advanced', async () => {
 	const { env } = createPackageAppTestEnv()
 	const freshSource = {

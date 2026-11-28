@@ -79,6 +79,8 @@ export type ApiInvocationContext = {
 	waitUntil?: (promise: Promise<unknown>) => void
 	/** The HTTP caller's IP, when the request came over HTTP. */
 	clientIp?: string | null
+	/** Module kinds the HTTP client can load (`x-kody-client-capabilities`). */
+	clientCapabilities?: ReadonlySet<string>
 	/** Worker entrypoint exports for hosted execute loopback. */
 	loopbackExports?: Cloudflare.Exports
 	/** Memoized per invocation; resolves on first flag-gated check. */

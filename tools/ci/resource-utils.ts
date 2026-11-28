@@ -1023,6 +1023,26 @@ export const packageRunStagingLifecyclePolicy: R2LifecyclePolicyDocument = {
 	],
 }
 
+/**
+ * Publish stages Wasm uploads under `staging/` before copying them to their
+ * content-addressed key; abandoned staging objects expire after two days.
+ */
+export const packageWasmStagingLifecyclePolicy: R2LifecyclePolicyDocument = {
+	rules: [
+		{
+			id: 'expire-package-wasm-staging',
+			enabled: true,
+			conditions: { prefix: 'staging/' },
+			deleteObjectsTransition: {
+				condition: { type: 'Age', maxAge: 2 * 86_400 },
+			},
+			abortMultipartUploadsTransition: {
+				condition: { type: 'Age', maxAge: 2 * 86_400 },
+			},
+		},
+	],
+}
+
 export function ensureR2BucketLifecycle({
 	name,
 	policy,
@@ -3054,6 +3074,7 @@ export async function writeGeneratedWranglerConfig({
 	emailBlobsBucketName,
 	repoSessionBlobsBucketName,
 	fileBlobsBucketName,
+	packageWasmBucketName,
 	operatorBackupsBucketName,
 	artifactsNamespace,
 	workerVars,
@@ -3079,6 +3100,7 @@ export async function writeGeneratedWranglerConfig({
 	emailBlobsBucketName: string
 	repoSessionBlobsBucketName: string
 	fileBlobsBucketName: string
+	packageWasmBucketName: string
 	operatorBackupsBucketName: string
 	/** When set, rewrites env ARTIFACTS binding + ARTIFACTS_NAMESPACE var. */
 	artifactsNamespace?: string
@@ -3268,6 +3290,13 @@ export async function writeGeneratedWranglerConfig({
 		r2Buckets,
 		binding: 'FILE_BLOBS',
 		bucketName: fileBlobsBucketName,
+		baseConfigPath,
+		envName,
+	})
+	setGeneratedR2BucketName({
+		r2Buckets,
+		binding: 'PACKAGE_WASM',
+		bucketName: packageWasmBucketName,
 		baseConfigPath,
 		envName,
 	})
