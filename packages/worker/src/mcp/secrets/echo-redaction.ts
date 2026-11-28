@@ -5,8 +5,8 @@
  *
  * A strong value (long and varied) is redacted wherever it appears. A weak
  * one (short or repetitive, like a PIN) is redacted only where it stands
- * alone between delimiters, so it cannot rewrite the digits of an unrelated
- * id or timestamp; the response then carries
+ * alone between delimiters (and, in a JSON body, only inside a string), so it
+ * cannot rewrite the digits of an unrelated id or timestamp or break JSON; the response then carries
  * {@link secretRedactionWarningHeaderName}.
  */
 import { redactedSecretText } from './execution-secret-redactor.ts'
@@ -22,7 +22,7 @@ const minSubstringRedactionDistinctCharacters = 5
 export const secretRedactionWarningHeaderName =
 	'x-kody-secret-redaction-warning'
 
-export const secretRedactionWarning = `A credential filled into this request is shorter than ${minSubstringRedactionLength} characters or has fewer than ${minSubstringRedactionDistinctCharacters} distinct characters, so the gateway redacted it from the response only where it stands alone (a whole header value, query value, word, or JSON string), not inside longer values such as ids or timestamps. Use a longer, random credential for full echo redaction.`
+export const secretRedactionWarning = `A credential filled into this request is shorter than ${minSubstringRedactionLength} characters or has fewer than ${minSubstringRedactionDistinctCharacters} distinct characters, so the gateway redacted it from the response only where it stands alone (a whole header value, path segment, query value, or word; in a JSON body, only inside a string), not inside longer values such as ids, numbers, or timestamps. Use a longer, random credential for full echo redaction.`
 
 /**
  * True when `value` is too short or repetitive to redact inside other text
@@ -63,11 +63,42 @@ type EchoForm = {
  * headers, query strings, and JSON. `.`, `:`, `-`, `/`, and alphanumerics do
  * not, so ids, decimals, dates, times, and paths stay whole.
  */
-const standaloneDelimiters = new Set(' \t\r\n\f\v"\'`,;=&?()[]{}<>|\\')
+const bodyDelimiters = new Set(' \t\r\n\f\v"\'`,;=&?()[]{}<>|\\')
 
-/** `undefined` is the start or end of the text. */
-function isStandaloneDelimiter(char: string | undefined) {
-	return char === undefined || standaloneDelimiters.has(char)
+/**
+ * Headers and URLs also end a value at `/`, so a weak value echoed as a whole
+ * path segment (a redirect `Location`, say) is redacted there.
+ */
+const urlDelimiters = new Set([...bodyDelimiters, '/'])
+
+/**
+ * JSON string state at a byte offset, so weak values in a JSON body are
+ * redacted only inside strings, where the marker stays valid JSON.
+ */
+type JsonStringState = { inString: boolean; escaped: boolean }
+
+/** Advances `state` over `text[0, end)`, marking bytes inside a string. */
+function advanceJsonState(
+	state: JsonStringState,
+	text: string,
+	end: number,
+	inside?: Uint8Array,
+) {
+	for (let index = 0; index < end; index += 1) {
+		const char = text[index]
+		if (!state.inString) {
+			if (char === '"') state.inString = true
+			continue
+		}
+		if (state.escaped) state.escaped = false
+		else if (char === '\\') state.escaped = true
+		else if (char === '"') {
+			state.inString = false
+			continue
+		}
+		if (inside) inside[index] = 1
+	}
+	return state
 }
 
 /**
@@ -115,30 +146,45 @@ function redactBinary(input: {
 	before: string | undefined
 	final: boolean
 	replacementFor: (form: string) => string
+	delimiters: ReadonlySet<string>
+	/** Set for JSON bodies: 1 where a byte is inside a string. */
+	insideJsonString?: Uint8Array
 }) {
-	const { text, forms, before, final } = input
+	const { text, forms, before, final, delimiters, insideJsonString } = input
 	const longest = Math.max(0, ...forms.map((form) => form.text.length))
+	const isDelimiter = (char: string | undefined) =>
+		char === undefined || delimiters.has(char)
 	let output = ''
 	let position = 0
-	const acceptableIndex = (form: EchoForm) => {
-		let index = text.indexOf(form.text, position)
+	const acceptableIndex = (form: EchoForm, from: number) => {
+		let index = text.indexOf(form.text, from)
 		while (index !== -1 && form.standaloneOnly) {
 			const end = index + form.text.length
 			// Undecided until the next byte arrives; the caller waits for it.
 			if (!final && end >= text.length) return index
 			const previous = index > 0 ? text[index - 1] : before
-			if (isStandaloneDelimiter(previous) && isStandaloneDelimiter(text[end])) {
+			const inString =
+				!insideJsonString ||
+				(insideJsonString[index] === 1 && insideJsonString[end - 1] === 1)
+			if (inString && isDelimiter(previous) && isDelimiter(text[end])) {
 				return index
 			}
 			index = text.indexOf(form.text, index + 1)
 		}
 		return index
 	}
+	// A form's next acceptable index depends only on the source text, so it is
+	// found once and searched again only after a replacement passes it.
+	const nextIndex = forms.map((form) => acceptableIndex(form, 0))
 	for (;;) {
 		let matchAt = -1
 		let matched = ''
-		for (const form of forms) {
-			const index = acceptableIndex(form)
+		for (const [formIndex, form] of forms.entries()) {
+			let index = nextIndex[formIndex]!
+			if (index !== -1 && index < position) {
+				index = acceptableIndex(form, position)
+				nextIndex[formIndex] = index
+			}
 			if (index !== -1 && (matchAt === -1 || index < matchAt)) {
 				matchAt = index
 				matched = form.text
@@ -168,21 +214,30 @@ function redactBinary(input: {
  */
 function createFormRedactionStream(
 	forms: ReadonlyArray<EchoForm>,
-	options: { preserveLength?: boolean } = {},
+	options: { preserveLength?: boolean; json?: boolean } = {},
 ): TransformStream<Uint8Array, Uint8Array> {
 	const redactionText = bytesToBinary(encoder.encode(redactedSecretText))
 	const replacementFor = (form: string) =>
 		options.preserveLength ? '*'.repeat(form.length) : redactionText
 	let carry = ''
 	let before: string | undefined
+	let jsonState: JsonStringState = { inString: false, escaped: false }
 	const drain = (text: string, final: boolean) => {
+		let insideJsonString: Uint8Array | undefined
+		if (options.json) {
+			insideJsonString = new Uint8Array(text.length)
+			advanceJsonState({ ...jsonState }, text, text.length, insideJsonString)
+		}
 		const { output, consumed } = redactBinary({
 			text,
 			forms,
 			before,
 			final,
 			replacementFor,
+			delimiters: bodyDelimiters,
+			insideJsonString,
 		})
+		if (options.json) jsonState = advanceJsonState(jsonState, text, consumed)
 		if (consumed > 0) before = text[consumed - 1]
 		carry = text.slice(consumed)
 		return output
@@ -202,7 +257,7 @@ function createFormRedactionStream(
 /** {@link createFormRedactionStream} for `values` and their echoed forms. */
 export function createEchoRedactionStream(
 	values: Iterable<string>,
-	options: { preserveLength?: boolean } = {},
+	options: { preserveLength?: boolean; json?: boolean } = {},
 ) {
 	return createFormRedactionStream(echoedForms(values), options)
 }
@@ -215,6 +270,7 @@ function redactText(text: string, forms: ReadonlyArray<EchoForm>) {
 		before: undefined,
 		final: true,
 		replacementFor: () => redactedSecretText,
+		delimiters: urlDelimiters,
 	})
 	return output === binary
 		? text
@@ -227,6 +283,11 @@ function redactEverywhere(text: string, forms: ReadonlyArray<EchoForm>) {
 		text,
 		forms.map((form) => ({ ...form, standaloneOnly: false })),
 	)
+}
+
+function isJsonResponse(response: Response) {
+	const type = response.headers.get('content-type')?.split(';')[0]?.trim()
+	return type != null && /^application\/(?:[\w.-]+\+)?json$/i.test(type)
 }
 
 function isRangeResponse(response: Response) {
@@ -278,7 +339,10 @@ export function redactEchoedSecrets(
 	if (response.body && !preserveLength) headers.delete('content-length')
 	const redacted = new Response(
 		response.body?.pipeThrough(
-			createFormRedactionStream(forms, { preserveLength }),
+			createFormRedactionStream(forms, {
+				preserveLength,
+				json: isJsonResponse(response),
+			}),
 		) ?? null,
 		{
 			status: response.status,

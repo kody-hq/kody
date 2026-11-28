@@ -228,3 +228,68 @@ test('the redaction warning header is set only by the gateway and only for weak 
 	const none = redactEchoedSecrets(upstream(), [])
 	expect(none.headers.has(secretRedactionWarningHeaderName)).toBe(false)
 })
+
+test('in a JSON body a weak secret is redacted only inside strings, so JSON stays valid', async () => {
+	const body = JSON.stringify({
+		codes: [1234, 5],
+		pin: '1234',
+		note: 'pin 1234 ok',
+		nested: { 1234: [1234] },
+	})
+	const response = redactEchoedSecrets(
+		new Response(body, {
+			headers: { 'content-type': 'application/json; charset=utf-8' },
+		}),
+		['1234'],
+	)
+	const parsed = JSON.parse(await response.text())
+	expect(parsed).toEqual({
+		codes: [1234, 5],
+		pin: '[REDACTED SECRET]',
+		note: 'pin [REDACTED SECRET] ok',
+		nested: { '[REDACTED SECRET]': [1234] },
+	})
+})
+
+test('a JSON string that spans chunks keeps its string state', async () => {
+	const body = '{"a":"x \\" 1234 \\" y","b":[1234]}'
+	const bytes = encoder.encode(body)
+	for (let split = 0; split <= bytes.length; split += 1) {
+		const stream = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(bytes.subarray(0, split))
+				controller.enqueue(bytes.subarray(split))
+				controller.close()
+			},
+		}).pipeThrough(createEchoRedactionStream(['1234'], { json: true }))
+		expect(JSON.parse(await new Response(stream).text())).toEqual({
+			a: 'x " [REDACTED SECRET] " y',
+			b: [1234],
+		})
+	}
+})
+
+test('a weak secret echoed as a path segment in a header or URL is redacted', () => {
+	const response = redactEchoedSecrets(
+		new Response(null, {
+			status: 302,
+			headers: { location: '/v1/1234/items?at=2026-11-28T12:34:56' },
+		}),
+		['1234'],
+	)
+	expect(response.headers.get('location')).toBe(
+		'/v1/[REDACTED SECRET]/items?at=2026-11-28T12:34:56',
+	)
+})
+
+test('redaction stays linear when weak matches are mostly embedded', async () => {
+	const body = encoder.encode(
+		Array.from({ length: 20_000 }, (_, index) =>
+			index % 2 ? '"1234"' : '91234',
+		).join(','),
+	)
+	const started = performance.now()
+	const output = text(await redactChunks([body], ['1234', '12']))
+	expect(performance.now() - started).toBeLessThan(2000)
+	expect(output.split('[REDACTED SECRET]')).toHaveLength(10_001)
+})

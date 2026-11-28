@@ -99,9 +99,10 @@ references.
   `[REDACTED SECRET]` before your code reads the response. A value of 12 or more
   characters with at least 5 distinct characters is redacted wherever it
   appears. A shorter or repetitive value (a PIN, say) is redacted only where it
-  stands alone: a whole header, query, or form value, a word, or a whole JSON
-  string. It is left alone inside longer text such as ids, timestamps, numbers,
-  and paths, so redaction cannot corrupt JSON. The response then carries an
+  stands alone: a whole header, query, or form value, a word, or a header or URL
+  path segment. In a JSON body it is redacted only inside strings. It is left
+  alone inside longer text such as ids, timestamps, numbers, and body paths, so
+  redaction cannot corrupt JSON. The response then carries an
   `x-kody-secret-redaction-warning` header, and sandboxed runs write that
   warning to the run log.
 - Request bodies of any size are filled as they stream; a body is never sent
