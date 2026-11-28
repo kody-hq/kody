@@ -383,6 +383,23 @@ export async function listOauthAppsWithConnectionCounts(input: {
 	}))
 }
 
+/** The name of a member's live connection pinned to an org app, if any. */
+export async function getPinnedConnectionName(input: {
+	db: D1Database
+	userId: string
+	appOwnerId: string
+	appSlug: string
+}): Promise<string | null> {
+	const row = await input.db
+		.prepare(
+			`SELECT name FROM user_integrations
+			WHERE user_id = ? AND app_owner_id = ? AND app_slug = ?${andLiveDeletedAtSql()}`,
+		)
+		.bind(input.userId, input.appOwnerId, input.appSlug)
+		.first<{ name: string }>()
+	return row?.name ?? null
+}
+
 export async function countConnectionsForApp(input: {
 	db: D1Database
 	userId: string
