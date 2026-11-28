@@ -294,6 +294,24 @@ async function listUnverifiedAccountsPage(input: {
 	return results ?? []
 }
 
+async function appendReplacementForSkippedAccount(input: {
+	db: D1Database
+	ageCutoff: string
+	retryBackoffCutoff: string
+	page: Array<UnverifiedAccountRow>
+	skipped: number
+}) {
+	if (input.skipped > unverifiedAccountPurgeMaxSkippedPerRun) return
+	const [next] = await listUnverifiedAccountsPage({
+		db: input.db,
+		ageCutoff: input.ageCutoff,
+		retryBackoffCutoff: input.retryBackoffCutoff,
+		batchSize: 1,
+		excludeDbUserIds: input.page.map((queued) => queued.id),
+	})
+	if (next) input.page.push(next)
+}
+
 async function claimUnverifiedAccountForPurge(input: {
 	db: D1Database
 	dbUserId: number
@@ -350,12 +368,15 @@ export async function listUnverifiedAccountPurgeCandidates(input: {
 	candidates: Array<UnverifiedAccountPurgeCandidate>
 }> {
 	const now = input.now ?? new Date()
+	const cutoffs = purgeCutoffs(now)
 	const page = await listUnverifiedAccountsPage({
 		db: input.env.APP_DB,
-		...purgeCutoffs(now),
+		...cutoffs,
 		batchSize: input.batchSize ?? unverifiedAccountPurgeBatchSize,
 	})
 	const candidates: Array<UnverifiedAccountPurgeCandidate> = []
+	let skipped = 0
+	// Same read-past as the purge, so the preview lists every account it visits.
 	for (const account of page) {
 		let blockedAsSoleOwner = false
 		try {
@@ -366,6 +387,13 @@ export async function listUnverifiedAccountPurgeCandidates(input: {
 		} catch (error) {
 			if (!(error instanceof UserDeleteBlockedSoleOwnerError)) throw error
 			blockedAsSoleOwner = true
+			skipped += 1
+			await appendReplacementForSkippedAccount({
+				db: input.env.APP_DB,
+				...cutoffs,
+				page,
+				skipped,
+			})
 		}
 		candidates.push({
 			stableUserId: account.stable_user_id,
@@ -403,7 +431,7 @@ export async function pruneUnverifiedAccounts(input: {
 	})
 	result.scanned = page.length
 	let skipped = 0
-	// The loop appends a replacement for each skipped account.
+	// Replacements appended for skipped accounts are visited in this same pass.
 	for (const account of page) {
 		if (Date.now() - startedAtMs >= timeBudgetMs) {
 			result.timeBudgetExhausted = true
@@ -443,19 +471,14 @@ export async function pruneUnverifiedAccounts(input: {
 				})
 			}
 			skipped += 1
-			if (skipped <= unverifiedAccountPurgeMaxSkippedPerRun) {
-				const [next] = await listUnverifiedAccountsPage({
-					db: input.env.APP_DB,
-					ageCutoff,
-					retryBackoffCutoff,
-					batchSize: 1,
-					excludeDbUserIds: page.map((queued) => queued.id),
-				})
-				if (next) {
-					page.push(next)
-					result.scanned += 1
-				}
-			}
+			await appendReplacementForSkippedAccount({
+				db: input.env.APP_DB,
+				ageCutoff,
+				retryBackoffCutoff,
+				page,
+				skipped,
+			})
+			result.scanned = page.length
 			continue
 		}
 		const claim = await claimUnverifiedAccountForPurge({

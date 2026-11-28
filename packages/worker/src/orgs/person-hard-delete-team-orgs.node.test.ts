@@ -429,8 +429,15 @@ test('blocked sole Owners at the head of the page do not stop the unverified-acc
 	})
 	const eligible = h.person('eligible')
 
+	const preview = await listUnverifiedAccountPurgeCandidates({
+		env: h.env,
+		now,
+	})
 	const result = await pruneUnverifiedAccounts({ env: h.env, now })
 
+	expect(preview.candidates.map((candidate) => candidate.stableUserId)).toEqual(
+		result.outcomes.map((outcome) => outcome.stableUserId),
+	)
 	expect(result.purged).toBe(1)
 	expect(h.personExists(eligible.stableUserId)).toBe(false)
 	expect(blocked.map((person) => h.personExists(person.stableUserId))).toEqual(
