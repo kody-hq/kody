@@ -1,0 +1,304 @@
+/** @jsxImportSource @emotion/react */
+import { useCallback, useRef, useState, type CSSProperties } from 'react'
+import { useServerFn } from '@tanstack/react-start'
+import type { CSSObject } from '@emotion/react'
+import {
+	leaveAccountRecovery,
+	restoreDeletedAccount,
+} from '#start/server/auth-mutations'
+import { colors } from '#universal/styles/tokens.ts'
+import { Button } from '../components/button.tsx'
+import { SiteLink } from '../components/site-link.tsx'
+import { useHydrated } from '../components/use-hydrated.ts'
+import {
+	formMessageCss,
+	renderLoginVisualPanel,
+	renderMobileBrand,
+} from './login-sections.tsx'
+
+type PendingAction = 'restore' | 'sign-out' | 'new-account'
+
+const deletionDateFormat = new Intl.DateTimeFormat('en-US', {
+	dateStyle: 'long',
+	timeZone: 'UTC',
+})
+
+/** The UTC calendar day the deleted account is removed for good. */
+export function formatAccountDeletionDate(iso: string) {
+	return deletionDateFormat.format(new Date(iso))
+}
+
+/**
+ * Shown to a person who signed in to an account they deleted. They hold no
+ * session here: the only ways forward are restoring, signing out, or (for a
+ * provider sign-in) releasing the deleted account to start a new one.
+ */
+export function RestoreAccountPage(props: {
+	csrf: string
+	email: string
+	username: string
+	deletionDate: string
+	canStartNewAccount: boolean
+}) {
+	const restore = useServerFn(restoreDeletedAccount)
+	const leave = useServerFn(leaveAccountRecovery)
+	const hydrated = useHydrated()
+	const lifecycle = useRef<AbortController | null>(null)
+	const trackLifecycle = useCallback((node: HTMLDivElement | null) => {
+		if (!node) return
+		const controller = new AbortController()
+		lifecycle.current = controller
+		return () => controller.abort()
+	}, [])
+	const [pending, setPending] = useState<PendingAction | null>(null)
+	const [error, setError] = useState<string | null>(null)
+	const [confirmingNewAccount, setConfirmingNewAccount] = useState(false)
+	const busy = !hydrated || pending !== null
+
+	async function run(action: PendingAction) {
+		if (pending) return
+		setPending(action)
+		setError(null)
+		try {
+			const signal = lifecycle.current?.signal
+			const payload =
+				action === 'restore'
+					? await restore({ signal, data: { csrf: props.csrf } })
+					: await leave({
+							signal,
+							data: {
+								csrf: props.csrf,
+								startNewAccount: action === 'new-account',
+							},
+						})
+			if (!payload) return
+			if (payload.successful && typeof payload.redirectTo === 'string') {
+				window.location.assign(payload.redirectTo)
+				return
+			}
+			setError(
+				typeof payload.error === 'string'
+					? payload.error
+					: 'Something went wrong. Please try again.',
+			)
+			setPending(null)
+		} catch {
+			if (lifecycle.current?.signal.aborted) return
+			setError('Network error. Please try again.')
+			setPending(null)
+		}
+	}
+
+	return (
+		<div ref={trackLifecycle} css={layoutCss}>
+			{renderLoginVisualPanel('returning')}
+			<div css={panelCss}>
+				{renderMobileBrand()}
+				<div css={cardCss}>
+					<header
+						data-rise
+						style={{ '--rise': '0' } as CSSProperties}
+						css={headCss}
+					>
+						<h1>Restore your account?</h1>
+						<p data-testid="restore-account-summary">
+							You deleted the account for <strong>{props.email}</strong>. It is
+							scheduled for permanent deletion on{' '}
+							<strong>
+								<time dateTime={props.deletionDate}>
+									{formatAccountDeletionDate(props.deletionDate)}
+								</time>
+							</strong>
+							.
+						</p>
+						<p>
+							Restore it to get back your packages, secrets, and settings. Until
+							you do, you are not signed in.
+						</p>
+					</header>
+
+					<div
+						data-rise
+						style={{ '--rise': '1' } as CSSProperties}
+						css={actionsCss}
+					>
+						{error ? (
+							<p role="alert" data-tone="error" css={formMessageCss}>
+								{error}
+							</p>
+						) : null}
+						<Button
+							type="button"
+							variant="primary"
+							size="lg"
+							disabled={busy}
+							aria-busy={pending === 'restore'}
+							onClick={() => void run('restore')}
+						>
+							{pending === 'restore' ? 'Restoring…' : 'Restore my account'}
+						</Button>
+						<Button
+							type="button"
+							variant="secondary"
+							size="lg"
+							disabled={busy}
+							aria-busy={pending === 'sign-out'}
+							onClick={() => void run('sign-out')}
+						>
+							{pending === 'sign-out' ? 'Signing out…' : 'Sign out'}
+						</Button>
+					</div>
+
+					{props.canStartNewAccount ? (
+						<footer
+							data-rise
+							style={{ '--rise': '2' } as CSSProperties}
+							css={footCss}
+						>
+							{confirmingNewAccount ? (
+								<>
+									<p>
+										Starting a new account gives up @{props.username} and
+										everything in it for good. This cannot be undone.
+									</p>
+									<div css={confirmRowCss}>
+										<Button
+											type="button"
+											variant="danger"
+											size="sm"
+											disabled={busy}
+											aria-busy={pending === 'new-account'}
+											onClick={() => void run('new-account')}
+										>
+											{pending === 'new-account'
+												? 'Starting over…'
+												: 'Give it up and start new'}
+										</Button>
+										<Button
+											type="button"
+											variant="ghost"
+											size="sm"
+											disabled={busy}
+											onClick={() => setConfirmingNewAccount(false)}
+										>
+											Cancel
+										</Button>
+									</div>
+								</>
+							) : (
+								<p>
+									Want a fresh start instead?{' '}
+									<button
+										type="button"
+										disabled={busy}
+										css={linkButtonCss}
+										onClick={() => setConfirmingNewAccount(true)}
+									>
+										Start a new account
+									</button>
+									.
+								</p>
+							)}
+						</footer>
+					) : null}
+				</div>
+				<div css={cornerCss}>
+					<SiteLink href="/">&larr; Back to Kody</SiteLink>
+				</div>
+			</div>
+		</div>
+	)
+}
+
+const mobileMq = '@media (max-width: 900px)'
+
+const layoutCss: CSSObject = {
+	display: 'grid',
+	gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
+	width: '100%',
+	[mobileMq]: { gridTemplateColumns: '1fr' },
+}
+
+const panelCss: CSSObject = {
+	display: 'flex',
+	flexDirection: 'column',
+	justifyContent: 'center',
+	gap: '2rem',
+	padding: 'clamp(1.5rem, 4vw, 3rem)',
+	position: 'relative',
+	backgroundColor: colors.surface,
+	[mobileMq]: {
+		justifyContent: 'flex-start',
+		paddingTop: 'clamp(1.75rem, 6vw, 2.75rem)',
+	},
+}
+
+const cardCss: CSSObject = {
+	width: 'min(100%, 400px)',
+	marginInline: 'auto',
+	display: 'flex',
+	flexDirection: 'column',
+	gap: '1.7rem',
+}
+
+const headCss: CSSObject = {
+	'& h1': {
+		margin: 0,
+		fontSize: 'clamp(1.9rem, 3vw, 2.3rem)',
+		fontWeight: 760,
+		letterSpacing: '-0.025em',
+		lineHeight: 1.05,
+	},
+	'& p': { margin: '0.75rem 0 0', color: colors.textMuted },
+	'& strong': { color: colors.text, overflowWrap: 'anywhere' },
+	[mobileMq]: { textAlign: 'center' },
+}
+
+const actionsCss: CSSObject = {
+	display: 'flex',
+	flexDirection: 'column',
+	gap: '0.75rem',
+}
+
+const footCss: CSSObject = {
+	borderTop: `1px solid ${colors.border}`,
+	paddingTop: '1.3rem',
+	'& p': {
+		margin: 0,
+		fontSize: '0.95rem',
+		color: colors.textMuted,
+		textAlign: 'center',
+	},
+}
+
+const confirmRowCss: CSSObject = {
+	display: 'flex',
+	flexWrap: 'wrap',
+	justifyContent: 'center',
+	gap: '0.6rem',
+	marginTop: '0.9rem',
+}
+
+const linkButtonCss: CSSObject = {
+	appearance: 'none',
+	border: 0,
+	padding: 0,
+	background: 'none',
+	font: 'inherit',
+	color: colors.primaryText,
+	textDecoration: 'underline',
+	textDecorationThickness: '1.5px',
+	textUnderlineOffset: '3px',
+	cursor: 'pointer',
+	'&:disabled': { cursor: 'default', opacity: 0.7 },
+}
+
+const cornerCss: CSSObject = {
+	position: 'absolute',
+	top: 'clamp(1rem, 2.5vw, 1.8rem)',
+	right: 'clamp(1rem, 2.5vw, 1.8rem)',
+	fontSize: '0.92rem',
+	'& > a': { color: colors.textMuted, textDecoration: 'none' },
+	'& > a:hover': { color: colors.text },
+	[mobileMq]: { display: 'none' },
+}

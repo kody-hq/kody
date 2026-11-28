@@ -2,6 +2,10 @@ import { personalOrgIdFromUserRow } from '#worker/orgs/personal-org-id.ts'
 import { findSoftDeletedAccountsHoldingEmail } from '#worker/identity/deleted-account-identity-release.ts'
 import { createDeletedAccountReleaseVerification } from '#app/email-claim-release.ts'
 import { authOperationResult } from './auth-operation-result.ts'
+import {
+	findRestorableDeletedAccountByEmail,
+	startAccountRecovery,
+} from './account-recovery-operations.ts'
 import { enum_, object, parseSafe, string } from 'remix/data-schema'
 import {
 	createAuthCookie,
@@ -810,6 +814,33 @@ export async function authenticateWebsite({
 		)
 	} else {
 		await verifyPassword(normalizedPassword, dummyPasswordHash)
+	}
+	if (userRecord?.deleted_at) {
+		// A correct password for a deleted account opens the restore page,
+		// never a session. A wrong one reads as any other failed sign-in.
+		const restorable = await findRestorableDeletedAccountByEmail(
+			env.APP_DB,
+			normalizedEmail,
+		)
+		if (
+			restorable &&
+			restorable.id === userRecord.id &&
+			(await verifyPassword(normalizedPassword, userRecord.password_hash))
+		) {
+			const headers = new Headers()
+			for (const cookie of await startAccountRecovery({
+				env,
+				request,
+				account: restorable,
+				proof: 'password',
+			})) {
+				headers.append('Set-Cookie', cookie)
+			}
+			return authOperationResult(
+				{ ok: true, mode: normalizedMode, accountRestoreRequired: true },
+				{ headers },
+			)
+		}
 	}
 	if (!liveUserRecord || !passwordValid) {
 		void logAuditEvent({

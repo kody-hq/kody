@@ -183,7 +183,13 @@ export async function loginDocumentPost({ request }: { request: Request }) {
 		)
 	}
 	// Same landing as the in-page submit (`resolvePasswordAuthRedirect`).
-	const data = result.data as { requiresTwoFactor?: unknown }
+	const data = result.data as {
+		requiresTwoFactor?: unknown
+		accountRestoreRequired?: unknown
+	}
+	if (data.accountRestoreRequired === true) {
+		return seeOther('/restore-account', cookies)
+	}
 	if (data.requiresTwoFactor === true) {
 		return seeOther(
 			redirectTo
