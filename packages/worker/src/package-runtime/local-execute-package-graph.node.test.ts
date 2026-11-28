@@ -1,6 +1,7 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi, beforeEach } from 'vitest'
 import type * as PublishedBundleArtifactsModule from './published-bundle-artifacts.ts'
+import type { WorkerLoaderModule } from '#worker/worker-loader-types.ts'
 import {
 	moduleGraphMockModule as mockModule,
 	createSavedPackageRecord,
@@ -103,7 +104,7 @@ function makeArtifactHit(input: {
 	artifactName: string
 	entryPoint: string
 	mainModule: string
-	modules: Record<string, string>
+	modules: Record<string, WorkerLoaderModule>
 }) {
 	return {
 		row: { id: `artifact-${input.artifactName}` },
