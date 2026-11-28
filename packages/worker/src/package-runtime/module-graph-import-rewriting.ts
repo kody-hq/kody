@@ -1,5 +1,9 @@
 import { publishedArtifactNeedsPackageBindingRebuild } from './pre-binding-artifact-repair.ts'
 import {
+	loadPackageWasmExternalFiles,
+	readPackageWasmExternals,
+} from './package-wasm-externals.ts'
+import {
 	collectTopLevelFetchCollisionNames,
 	rewriteGlobalObjectFetchReads,
 } from './rewrite-local-execute-secret-fetch.ts'
@@ -865,14 +869,29 @@ export async function prepareKodyGraphFiles(input: {
 		[runtimeModulePath, 'runtime'],
 	])
 	const rootPackage = readRootPackage(input.sourceFiles)
+	// `kody.wasm` externals join the tree as files, so the Wasm plugin treats
+	// them like repo `.wasm` files. Publish checks stored them first.
+	const wasmExternals = rootPackage
+		? readPackageWasmExternals(rootPackage.manifest)
+		: []
+	const sourceFiles =
+		wasmExternals.length === 0
+			? input.sourceFiles
+			: {
+					...(await loadPackageWasmExternalFiles({
+						env: input.env,
+						externals: wasmExternals,
+					})),
+					...input.sourceFiles,
+				}
 	const entryPoint =
 		resolveWorkspaceSourceFilePath({
-			files: input.sourceFiles,
+			files: sourceFiles,
 			path: input.entryPoint,
 		}) ?? normalizePackageWorkspacePath(input.entryPoint)
 	const importNodesCache: ModuleImportNodesCache = new Map()
 	const reachableRootFiles = await collectReachableSourceFilePaths({
-		files: input.sourceFiles,
+		files: sourceFiles,
 		entryPoint,
 		rootPackage,
 		importNodesCache,
@@ -883,7 +902,7 @@ export async function prepareKodyGraphFiles(input: {
 		userId: input.userId,
 		files,
 		moduleRoles,
-		sourceFiles: input.sourceFiles,
+		sourceFiles: sourceFiles,
 		rootPackage,
 		rootPackageId: input.rootPackageId?.trim() || null,
 		linkKodyPackageImports: input.linkKodyPackageImports === true,
@@ -896,7 +915,7 @@ export async function prepareKodyGraphFiles(input: {
 		importNodesCache,
 		prefetchedPublishedArtifacts: new Map(),
 	}
-	for (const [filePath, content] of Object.entries(input.sourceFiles)) {
+	for (const [filePath, content] of Object.entries(sourceFiles)) {
 		const normalizedSourcePath = normalizePackageWorkspacePath(filePath)
 		if (
 			isBundlerRootConfigPath(normalizedSourcePath) ||

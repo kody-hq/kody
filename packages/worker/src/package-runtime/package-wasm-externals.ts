@@ -1,0 +1,210 @@
+import { bytesToSnapshotString } from '#universal/package-file-media.ts'
+import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import { hasWasmBinaryHeader } from '@kody-internal/shared/wasm-binary.ts'
+import { assertPublicHttpsUrl } from '#worker/mcp/events/ssrf.ts'
+import { normalizePackageWorkspacePath } from '#worker/package-registry/manifest.ts'
+import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
+import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'
+import { packageWasmModuleMaxBytes } from './package-wasm-bundle-plugin.ts'
+import {
+	assertPackageWasmSha256Allowed,
+	buildPackageWasmR2Key,
+	getPackageWasmBucket,
+	readPackageWasmObject,
+} from './package-wasm-modules.ts'
+
+export type PackageWasmExternal = {
+	path: string
+	url: string
+	sha256: string
+	target: 'server' | 'client' | 'both'
+}
+
+export class PackageWasmExternalError extends Error {
+	override name = 'PackageWasmExternalError'
+}
+
+export const packageWasmFetchTimeoutMs = 15_000
+const packageWasmFetchMaxRedirects = 5
+
+export function readPackageWasmExternals(
+	manifest: AuthoredPackageJson,
+): Array<PackageWasmExternal> {
+	return Object.entries(manifest.kody.wasm ?? {}).map(([path, entry]) => ({
+		path: normalizePackageWorkspacePath(path),
+		...entry,
+	}))
+}
+
+/**
+ * Publish-time problems with `kody.wasm` that need no network: a path that
+ * is also a repo file (which bytes would win is ambiguous) and browser
+ * targets, which arrive with client Wasm support.
+ */
+export function findPackageWasmExternalProblems(input: {
+	externals: ReadonlyArray<PackageWasmExternal>
+	sourceFiles: Record<string, string>
+}): Array<string> {
+	const sourcePaths = new Set(
+		Object.keys(input.sourceFiles).map(normalizePackageWorkspacePath),
+	)
+	return input.externals.flatMap((external) => {
+		if (sourcePaths.has(external.path)) {
+			return [
+				`kody.wasm "${external.path}" is also a file in the package; remove the file or the kody.wasm entry.`,
+			]
+		}
+		if (external.target !== 'server') {
+			return [
+				`kody.wasm "${external.path}" has target "${external.target}"; only "server" is supported so far.`,
+			]
+		}
+		return []
+	})
+}
+
+/**
+ * Makes every external's bytes exist as a content-addressed `PACKAGE_WASM`
+ * object. An object already stored under the pinned hash is reused without a
+ * fetch; otherwise the bytes are fetched, verified against the pin in memory,
+ * and written once (R2 checks the hash again on put).
+ */
+export async function storePackageWasmExternals(input: {
+	env: Env
+	externals: ReadonlyArray<PackageWasmExternal>
+}) {
+	const bucket = getPackageWasmBucket(input.env)
+	for (const external of input.externals) {
+		try {
+			assertPackageWasmSha256Allowed(external.sha256)
+		} catch (error) {
+			throw new PackageWasmExternalError(
+				`kody.wasm "${external.path}": ${getErrorMessage(error)}`,
+			)
+		}
+		const key = buildPackageWasmR2Key(external.sha256)
+		if (await bucket.head(key)) continue
+		const bytes = await fetchPackageWasmExternal(external)
+		await bucket.put(key, bytes, {
+			sha256: external.sha256,
+			customMetadata: { sourceUrl: external.url },
+		})
+	}
+}
+
+/** Reads stored externals as snapshot strings, the form bundler files use. */
+export async function loadPackageWasmExternalFiles(input: {
+	env: Env
+	externals: ReadonlyArray<PackageWasmExternal>
+}): Promise<Record<string, string>> {
+	const files: Record<string, string> = {}
+	for (const external of input.externals) {
+		if (external.target === 'client') continue
+		const bytes = await readPackageWasmObject({
+			env: input.env,
+			key: buildPackageWasmR2Key(external.sha256),
+			sha256: external.sha256,
+		})
+		files[external.path] = bytesToSnapshotString(
+			new Uint8Array(bytes),
+			external.path,
+		)
+	}
+	return files
+}
+
+/**
+ * Fetches one external over https with no credentials, revalidating every
+ * redirect hop, bounded by a timeout and the per-module size cap, and
+ * checks the bytes against the pinned SHA-256.
+ */
+export async function fetchPackageWasmExternal(input: {
+	path: string
+	url: string
+	sha256: string
+}): Promise<Uint8Array> {
+	const fail = (message: string): never => {
+		throw new PackageWasmExternalError(`kody.wasm "${input.path}": ${message}`)
+	}
+	const validate = (value: string) =>
+		assertPublicHttpsUrl(
+			value,
+			'url',
+			(message) =>
+				new PackageWasmExternalError(`kody.wasm "${input.path}" ${message}`),
+		)
+	const signal = AbortSignal.timeout(packageWasmFetchTimeoutMs)
+	try {
+		let url = validate(input.url)
+		let response: Response
+		for (let hop = 0; ; hop++) {
+			response = await fetch(url, {
+				redirect: 'manual',
+				signal,
+				headers: { accept: 'application/wasm' },
+			})
+			if (response.status < 300 || response.status >= 400) break
+			const location = response.headers.get('location')
+			await response.body?.cancel()
+			if (!location) fail(`${url.href} redirected without a Location.`)
+			if (hop >= packageWasmFetchMaxRedirects) {
+				fail(
+					`${input.url} redirected more than ${packageWasmFetchMaxRedirects} times.`,
+				)
+			}
+			url = validate(new URL(location!, url).href)
+		}
+		if (!response.ok) {
+			await response.body?.cancel()
+			fail(`fetching ${url.href} returned HTTP ${response.status}.`)
+		}
+		const bytes = await readCappedBody(response, () =>
+			fail(
+				`${url.href} is over the ${packageWasmModuleMaxBytes} byte limit per WebAssembly module.`,
+			),
+		)
+		const actual = await sha256Hex(bytes)
+		if (actual !== input.sha256) {
+			fail(`${url.href} has sha256 ${actual}, not the pinned ${input.sha256}.`)
+		}
+		if (!hasWasmBinaryHeader(bytes)) {
+			fail(`${url.href} is not a WebAssembly binary.`)
+		}
+		return bytes
+	} catch (error) {
+		if (signal.aborted && !(error instanceof PackageWasmExternalError)) {
+			fail(
+				`fetching ${input.url} timed out after ${packageWasmFetchTimeoutMs / 1000} seconds.`,
+			)
+		}
+		throw error
+	}
+}
+
+async function readCappedBody(response: Response, onOverCap: () => never) {
+	const declared = Number(response.headers.get('content-length') ?? '0')
+	if (declared > packageWasmModuleMaxBytes) {
+		await response.body?.cancel()
+		onOverCap()
+	}
+	const chunks: Array<Uint8Array> = []
+	let total = 0
+	const reader = response.body?.getReader()
+	while (reader) {
+		const { done, value } = await reader.read()
+		if (done) break
+		total += value.byteLength
+		if (total > packageWasmModuleMaxBytes) {
+			await reader.cancel()
+			onOverCap()
+		}
+		chunks.push(value)
+	}
+	const bytes = new Uint8Array(total)
+	let offset = 0
+	for (const chunk of chunks) {
+		bytes.set(chunk, offset)
+		offset += chunk.byteLength
+	}
+	return bytes
+}

@@ -295,6 +295,58 @@ test('deferred bundle check lets .wasm imports through when the owning org has p
 	expectNoBundleBuilds()
 })
 
+const wasmExternal = {
+	url: 'https://cdn.example.com/engine.wasm',
+	sha256: 'a'.repeat(64),
+}
+
+test('kody.wasm is refused when the owning org does not have package Wasm', async () => {
+	const files = new Map<string, string>([
+		[
+			'package.json',
+			packageJson(
+				'deferred-wasm-external-off',
+				{ wasm: { './engine.wasm': wasmExternal } },
+				{ '.': './src/index.ts' },
+			),
+		],
+		...docs,
+		['src/index.ts', 'export default async () => 1\n'],
+		['src/job.ts', 'export default async () => ({ ok: true })\n'],
+	])
+	const { result } = await runDeferred(files, { APP_DB: {} } as Env)
+	const bundle = result.results.find((entry) => entry.kind === 'bundle')
+	expect(bundle).toMatchObject({ ok: false })
+	expect(bundle?.message).toContain('kody.wasm is in early access')
+})
+
+test('kody.wasm refuses a path that is also a repo file before fetching', async () => {
+	mockModule.isPackageWasmModulesEnabledForOwner.mockResolvedValueOnce(true)
+	const files = new Map<string, string>([
+		[
+			'package.json',
+			packageJson(
+				'deferred-wasm-external-dup',
+				{ wasm: { './src/add.wasm': wasmExternal } },
+				{ '.': './src/index.ts' },
+			),
+		],
+		...docs,
+		[
+			'src/index.ts',
+			"import add from './add.wasm'\nexport default async () => add\n",
+		],
+		['src/add.wasm', '\0asm\x01\0\0\0'],
+		['src/job.ts', 'export default async () => ({ ok: true })\n'],
+	])
+	const { result } = await runDeferred(files, { APP_DB: {} } as Env)
+	const bundle = result.results.find((entry) => entry.kind === 'bundle')
+	expect(bundle).toMatchObject({ ok: false })
+	expect(bundle?.message).toContain(
+		'kody.wasm "src/add.wasm" is also a file in the package',
+	)
+})
+
 test('deferred bundle check still typechecks in an isolate and does not start bundle-chunk isolates', async () => {
 	const files = new Map<string, string>([
 		[

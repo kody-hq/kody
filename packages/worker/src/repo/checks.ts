@@ -1,6 +1,12 @@
 import type { ModuleImportNodesCache } from '#worker/package-runtime/import-specifiers.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
+	findPackageWasmExternalProblems,
+	PackageWasmExternalError,
+	readPackageWasmExternals,
+	storePackageWasmExternals,
+} from '#worker/package-runtime/package-wasm-externals.ts'
+import {
 	getPackageAppAssetsDirectory,
 	getPackageAppClientEntryPath,
 	listPackageSubscriptions,
@@ -2405,20 +2411,46 @@ export async function runRepoChecks(input: {
 				files: sourceFiles,
 				entryPoints: bundleTargets.map((target) => target.path),
 			}))
+		const wasmExternals = readPackageWasmExternals(manifest)
 		const wasmImportsGateResult = async () => {
 			if (bundleTargets.length === 0) return null
 			const { wasm } = await getUnbundleableImports()
-			if (wasm.length === 0) return null
+			if (wasm.length === 0 && wasmExternals.length === 0) return null
 			if (
-				bundleContext &&
-				(await isPackageWasmModulesEnabledForOwner(
+				!bundleContext ||
+				!(await isPackageWasmModulesEnabledForOwner(
 					bundleContext.env.APP_DB,
 					bundleContext.userId,
 				))
 			) {
-				return null
+				return {
+					ok: false,
+					message:
+						wasm.length > 0
+							? formatWasmImportsMessage(wasm)
+							: 'kody.wasm is in early access and not enabled for this package owner.',
+				}
 			}
-			return { ok: false, message: formatWasmImportsMessage(wasm) }
+			if (wasmExternals.length === 0) return null
+			const problems = findPackageWasmExternalProblems({
+				externals: wasmExternals,
+				sourceFiles,
+			})
+			if (problems.length > 0) {
+				return { ok: false, message: problems.join('\n') }
+			}
+			try {
+				await storePackageWasmExternals({
+					env: bundleContext.env,
+					externals: wasmExternals,
+				})
+			} catch (error) {
+				if (error instanceof PackageWasmExternalError) {
+					return { ok: false, message: error.message }
+				}
+				throw error
+			}
+			return null
 		}
 
 		const cheapBundleCheckResult = async (): Promise<{
