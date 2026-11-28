@@ -2397,12 +2397,17 @@ export async function runRepoChecks(input: {
 
 		// Package Wasm is an org-scoped flag on the package owner. Fails
 		// closed: no owner, or a flag read error, keeps `.wasm` rejected.
-		const wasmImportsGateResult = async () => {
-			if (bundleTargets.length === 0) return null
-			const { wasm } = await collectUnbundleableImports({
+		let unbundleableImports:
+			| ReturnType<typeof collectUnbundleableImports>
+			| undefined
+		const getUnbundleableImports = () =>
+			(unbundleableImports ??= collectUnbundleableImports({
 				files: sourceFiles,
 				entryPoints: bundleTargets.map((target) => target.path),
-			})
+			}))
+		const wasmImportsGateResult = async () => {
+			if (bundleTargets.length === 0) return null
+			const { wasm } = await getUnbundleableImports()
 			if (wasm.length === 0) return null
 			if (
 				bundleContext &&
@@ -2437,10 +2442,7 @@ export async function runRepoChecks(input: {
 				// could never resolve before promotion.
 				// `.wasm` imports pass the gate in runBundlePhase; the rebuild's
 				// Wasm plugin validates their bytes.
-				const { unresolved } = await collectUnbundleableImports({
-					files: sourceFiles,
-					entryPoints: bundleTargets.map((target) => target.path),
-				})
+				const { unresolved } = await getUnbundleableImports()
 				if (unresolved.length > 0) {
 					return {
 						ok: false,
