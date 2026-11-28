@@ -80,19 +80,62 @@ async function appBundleError(sourceFiles: Record<string, string>) {
 }
 
 test(
-	'app entry .wasm imports fail with the import and a workaround, not esbuild bytes',
+	'app entry .wasm imports bundle as a content-addressed Wasm module',
+	{ timeout: 60_000 },
+	async () => {
+		silenceIncidentalRuntimeWarnings()
+		const bundle = await buildKodyAppBundle({
+			env,
+			baseUrl: 'https://kody.dev',
+			userId: 'user-wasm-imports',
+			sourceFiles: appSourceFiles(
+				"import add from './add.wasm'\nexport default { fetch: () => new Response(String(add)) }\n",
+			),
+			entryPoint: 'src/app.ts',
+		})
+		const wasmModules = Object.entries(bundle.modules).filter(([path]) =>
+			path.endsWith('.wasm'),
+		)
+		expect(wasmModules).toHaveLength(1)
+		const [path, module] = wasmModules[0]!
+		expect(path).toMatch(/\.__kody_wasm__\/[0-9a-f]{64}\.wasm$/)
+		expect(new Uint8Array((module as { wasm: ArrayBuffer }).wasm)).toEqual(
+			Uint8Array.from(addWasm, (char) => char.charCodeAt(0)),
+		)
+		const mainModule = bundle.modules[bundle.mainModule]
+		expect(
+			String(typeof mainModule === 'string' ? mainModule : mainModule?.js),
+		).toContain('.__kody_wasm__/')
+	},
+)
+
+test(
+	'dynamic .wasm imports fail with a static import hint',
+	{ timeout: 60_000 },
+	async () => {
+		const message = await appBundleError(
+			appSourceFiles(
+				"export default { fetch: async () => new Response(String(await import('./add.wasm'))) }\n",
+			),
+		)
+		expect(message).toContain('Cannot import "./add.wasm"')
+		expect(message).toContain('must be a static import')
+	},
+)
+
+test(
+	'.wasm imports that are not WebAssembly fail before the loader compiles them',
 	{ timeout: 60_000 },
 	async () => {
 		const message = await appBundleError(
 			appSourceFiles(
 				"import add from './add.wasm'\nexport default { fetch: () => new Response(String(add)) }\n",
+				{ 'src/add.wasm': 'export default 1\n' },
 			),
 		)
-		expect(message).toContain('Cannot import "./add.wasm"')
-		expect(message).toContain('.wasm imports are not supported')
-		expect(message).toContain('kody.app.assets')
-		expect(message).toContain('src/app.ts')
-		expect(message).not.toContain('Unexpected')
+		expect(message).toContain(
+			'Cannot import "./add.wasm": Not a WebAssembly binary',
+		)
 	},
 )
 

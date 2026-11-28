@@ -7,6 +7,14 @@ const mockModule = vi.hoisted(() => ({
 	buildKodyAppBundle: vi.fn(),
 	buildKodyImportableModuleBundle: vi.fn(),
 	buildKodyModuleBundle: vi.fn(),
+	isPackageWasmModulesEnabledForOwner: vi.fn(
+		async (..._args: Array<unknown>) => false,
+	),
+}))
+
+vi.mock('#worker/package-runtime/package-wasm-flag.ts', () => ({
+	isPackageWasmModulesEnabledForOwner: (...args: Array<unknown>) =>
+		mockModule.isPackageWasmModulesEnabledForOwner(...args),
 }))
 
 vi.mock('#worker/worker-bundler-modules.ts', () => ({
@@ -235,6 +243,33 @@ test('deferred bundle check refuses .wasm imports with the import site and a wor
 	expect(bundle?.message).not.toContain('kody:@kody/engine')
 	expect(bundle?.message).toContain('kody.app.assets')
 	expect(bundle?.message).not.toContain('could not be resolved')
+	expectNoBundleBuilds()
+})
+
+test('deferred bundle check lets .wasm imports through when the owning org has package Wasm', async () => {
+	mockModule.isPackageWasmModulesEnabledForOwner.mockResolvedValueOnce(true)
+	const files = new Map<string, string>([
+		[
+			'package.json',
+			packageJson('deferred-wasm-on', {}, { '.': './src/index.ts' }),
+		],
+		...docs,
+		[
+			'src/index.ts',
+			"import add from './add.wasm'\nexport default async () => add\n",
+		],
+		['src/add.wasm', '\0asm\x01\0\0\0'],
+		['src/job.ts', 'export default async () => ({ ok: true })\n'],
+	])
+	const env = { APP_DB: {} } as Env
+	const { result } = await runDeferred(files, env)
+	expect(result.results.find((entry) => entry.kind === 'bundle')).toEqual(
+		deferredBundle,
+	)
+	expect(mockModule.isPackageWasmModulesEnabledForOwner).toHaveBeenCalledWith(
+		env.APP_DB,
+		'user-123',
+	)
 	expectNoBundleBuilds()
 })
 

@@ -1,8 +1,30 @@
 import { base64ToBytes, bytesToBase64 } from '@kody-internal/shared/base64.ts'
+import {
+	readWasmBinaryInfo,
+	type WasmExportEntry,
+	type WasmImportEntry,
+} from '@kody-internal/shared/wasm-binary.ts'
 import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'
 
 /** Inline Wasm bytes ride in the artifact KV value up to this size. */
 export const packageWasmInlineModuleMaxBytes = 4 * 1024 * 1024
+/** Inline Wasm across one artifact; past it, modules go to R2. */
+export const packageWasmInlinePackageMaxBytes = 8 * 1024 * 1024
+
+/**
+ * Wasm sha256s that never publish or load. Add a hash here (and deploy) to
+ * pull a known-bad module everywhere at once.
+ */
+const deniedPackageWasmSha256 = new Set<string>([])
+
+export function assertPackageWasmSha256Allowed(
+	sha256: string,
+	denied: ReadonlySet<string> = deniedPackageWasmSha256,
+) {
+	if (denied.has(sha256)) {
+		throw new Error(`Package Wasm module ${sha256} is blocked.`)
+	}
+}
 
 /**
  * Where a Wasm module's bytes live. `artifact` appears only in package-app
@@ -18,21 +40,15 @@ export type WasmModuleRecord = {
 	sha256: string
 	byteSize: number
 	storage: WasmModuleStorage
+	/** Read from the bytes at publish, for review and policy. */
+	imports?: Array<WasmImportEntry>
+	exports?: Array<WasmExportEntry>
 }
 
 export type WasmModuleRecords = Record<string, WasmModuleRecord>
 
 /** Serialized artifact module entry: a pointer into `wasmModules`. */
 export type SerializedWasmModuleRef = { sha256: string }
-
-export class PackageWasmWriterDisabledError extends Error {
-	constructor(modulePath: string) {
-		super(
-			`Wasm module "${modulePath}" cannot be published: package Wasm modules are not enabled.`,
-		)
-		this.name = 'PackageWasmWriterDisabledError'
-	}
-}
 
 /** Content-addressed key for a final Wasm object in `PACKAGE_WASM`. */
 export function buildPackageWasmR2Key(sha256: string) {
@@ -84,11 +100,23 @@ export async function writeWasmModuleRecord(input: {
 }): Promise<SerializedWasmModuleRef> {
 	const sha256 = await sha256Hex(input.bytes)
 	if (input.records[sha256]) return { sha256 }
+	assertPackageWasmSha256Allowed(sha256)
+	const { imports, exports } = readWasmBinaryInfo(new Uint8Array(input.bytes))
 	const byteSize = input.bytes.byteLength
-	if (byteSize <= packageWasmInlineModuleMaxBytes) {
+	const inlineBytes = Object.values(input.records).reduce(
+		(sum, record) =>
+			record.storage.kind === 'inline' ? sum + record.byteSize : sum,
+		0,
+	)
+	if (
+		byteSize <= packageWasmInlineModuleMaxBytes &&
+		inlineBytes + byteSize <= packageWasmInlinePackageMaxBytes
+	) {
 		input.records[sha256] = {
 			sha256,
 			byteSize,
+			imports,
+			exports,
 			storage: {
 				kind: 'inline',
 				base64: bytesToBase64(new Uint8Array(input.bytes)),
@@ -98,7 +126,13 @@ export async function writeWasmModuleRecord(input: {
 	}
 	const key = buildPackageWasmR2Key(sha256)
 	await getPackageWasmBucket(input.env).put(key, input.bytes, { sha256 })
-	input.records[sha256] = { sha256, byteSize, storage: { kind: 'r2', key } }
+	input.records[sha256] = {
+		sha256,
+		byteSize,
+		imports,
+		exports,
+		storage: { kind: 'r2', key },
+	}
 	return { sha256 }
 }
 
@@ -136,6 +170,7 @@ export async function hydrateWasmModuleRecords(input: {
 	const wanted = [...new Set(input.shas)]
 	const entries = await Promise.all(
 		wanted.map(async (sha256) => {
+			assertPackageWasmSha256Allowed(sha256)
 			const record = input.records?.[sha256]
 			if (!record) {
 				throw new Error(

@@ -4,7 +4,6 @@ import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { repoRelativeSourceFiles } from '#worker/repo/published-source-files.ts'
 import {
 	hydrateWasmModuleRecords,
-	PackageWasmWriterDisabledError,
 	wasmModuleRecordsForTemplate,
 	writeWasmModuleRecord,
 	type SerializedWasmModuleRef,
@@ -225,7 +224,6 @@ function getBundleArtifactsKv(env: Env) {
 async function serializeWorkerLoaderModules(input: {
 	env: Env
 	modules: WorkerLoaderModules
-	allowWasmModules: boolean
 }): Promise<{
 	modules: Record<string, SerializedWorkerLoaderModule>
 	wasmModules: WasmModuleRecords
@@ -239,9 +237,6 @@ async function serializeWorkerLoaderModules(input: {
 		}
 		let wasm: SerializedWasmModuleRef | undefined
 		if (module.wasm !== undefined) {
-			if (!input.allowWasmModules) {
-				throw new PackageWasmWriterDisabledError(path)
-			}
 			wasm = await writeWasmModuleRecord({
 				env: input.env,
 				bytes: module.wasm,
@@ -791,12 +786,6 @@ export async function writePublishedBundleArtifact(input: {
 	env: Env
 	artifact: PublishedBundleArtifact
 	kvKey?: string
-	/**
-	 * Wasm writer gate. Off until the org-scoped package Wasm flag wires it;
-	 * readers ship first so every deployed worker can hydrate what writers
-	 * store.
-	 */
-	allowWasmModules?: boolean
 }) {
 	const kvKey =
 		input.kvKey ??
@@ -811,7 +800,6 @@ export async function writePublishedBundleArtifact(input: {
 	const serializedModules = await serializeWorkerLoaderModules({
 		env: input.env,
 		modules: input.artifact.modules,
-		allowWasmModules: input.allowWasmModules === true,
 	})
 	const { modules, linkedArtifacts } = await storeLinkedArtifactGroups({
 		kv,

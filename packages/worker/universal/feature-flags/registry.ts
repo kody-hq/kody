@@ -130,9 +130,9 @@ export const featureFlagDefinitions = [
 		reviewBy: '2027-03-01',
 		defaultEnabled: false,
 		description:
-			'Lets publish store WebAssembly modules in package artifacts. Enable per org with an org override; readers in every Worker already hydrate stored Wasm, so turning it off never strands a published package.',
-		// Intentionally no successMetric yet: publish wiring lands with the
-		// server import support that reads this flag.
+			'Lets packages owned by an org publish `.wasm` imports (server bundles). Enable per org with an org override on the owning org; readers in every Worker hydrate stored Wasm, so turning it off never strands a published package.',
+		// Intentionally no successMetric yet: the production probe decides
+		// whether the flag widens past the first org.
 	},
 	{
 		key: 'profiles',
@@ -273,6 +273,8 @@ export const executionContextsFlagKey =
 export const profilesFlagKey = 'profiles' satisfies FeatureFlagKey
 
 export const publishOffloadFlagKey = 'publish-offload' satisfies FeatureFlagKey
+export const packageWasmModulesFlagKey =
+	'package-wasm-modules' satisfies FeatureFlagKey
 
 export const credentialNeedEnforcementFlagKey =
 	'credential-need-enforcement' satisfies FeatureFlagKey

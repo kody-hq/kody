@@ -43,6 +43,7 @@ import {
 	formatUnresolvedRelativeImportsMessage,
 	formatWasmImportsMessage,
 } from './unresolved-relative-imports.ts'
+import { isPackageWasmModulesEnabledForOwner } from '#worker/package-runtime/package-wasm-flag.ts'
 import {
 	collectStaticKodyPackageImportsFromFiles,
 	isTypeDeclarationFilePath,
@@ -2394,6 +2395,27 @@ export async function runRepoChecks(input: {
 			return value
 		}
 
+		// Package Wasm is an org-scoped flag on the package owner. Fails
+		// closed: no owner, or a flag read error, keeps `.wasm` rejected.
+		const wasmImportsGateResult = async () => {
+			if (bundleTargets.length === 0) return null
+			const { wasm } = await collectUnbundleableImports({
+				files: sourceFiles,
+				entryPoints: bundleTargets.map((target) => target.path),
+			})
+			if (wasm.length === 0) return null
+			if (
+				bundleContext &&
+				(await isPackageWasmModulesEnabledForOwner(
+					bundleContext.env.APP_DB,
+					bundleContext.userId,
+				))
+			) {
+				return null
+			}
+			return { ok: false, message: formatWasmImportsMessage(wasm) }
+		}
+
 		const cheapBundleCheckResult = async (): Promise<{
 			ok: boolean
 			message: string
@@ -2413,21 +2435,16 @@ export async function runRepoChecks(input: {
 			) {
 				// Rebuild runs after the tip moves, so refuse imports esbuild
 				// could never resolve before promotion.
-				const { unresolved, wasm } = await collectUnbundleableImports({
+				// `.wasm` imports pass the gate in runBundlePhase; the rebuild's
+				// Wasm plugin validates their bytes.
+				const { unresolved } = await collectUnbundleableImports({
 					files: sourceFiles,
 					entryPoints: bundleTargets.map((target) => target.path),
 				})
-				if (unresolved.length > 0 || wasm.length > 0) {
+				if (unresolved.length > 0) {
 					return {
 						ok: false,
-						message: [
-							unresolved.length > 0
-								? formatUnresolvedRelativeImportsMessage(unresolved)
-								: '',
-							formatWasmImportsMessage(wasm),
-						]
-							.filter(Boolean)
-							.join(' '),
+						message: formatUnresolvedRelativeImportsMessage(unresolved),
 					}
 				}
 				return {
@@ -2449,6 +2466,8 @@ export async function runRepoChecks(input: {
 			message: string
 			failureOrigin?: RepoCheckFailureOrigin
 		}> => {
+			const wasmGate = await wasmImportsGateResult()
+			if (wasmGate) return wasmGate
 			if (input.deferBundleCheckToRebuild === true) {
 				return await cheapBundleCheckResult()
 			}
