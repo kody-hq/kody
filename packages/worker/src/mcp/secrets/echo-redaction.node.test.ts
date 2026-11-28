@@ -3,6 +3,7 @@ import {
 	createEchoRedactionStream,
 	redactEchoedSecrets,
 	redactEchoedSecretsInError,
+	secretRedactionWarningHeaderName,
 } from './echo-redaction.ts'
 
 const encoder = new TextEncoder()
@@ -159,4 +160,71 @@ test('redactEchoedSecretsInError redacts the cause chain and fields, and keeps c
 
 	const clean = new DOMException('aborted', 'AbortError')
 	expect(redactEchoedSecretsInError(clean, ['s3cret'])).toBe(clean)
+})
+
+test('a short numeric secret never rewrites ids or timestamps inside JSON', async () => {
+	const body = JSON.stringify({
+		id: 981234567,
+		orderId: 'ord_1234abc',
+		createdAt: '2026-11-28T12:34:56.1234Z',
+		amount: 12.34,
+		path: '/v1/1234/items',
+		pin: '1234',
+	})
+	const expected = body.replace('"pin":"1234"', '"pin":"[REDACTED SECRET]"')
+	const bytes = encoder.encode(body)
+	for (let split = 0; split <= bytes.length; split += 1) {
+		const output = text(
+			await redactChunks(
+				[bytes.subarray(0, split), bytes.subarray(split)],
+				['1234'],
+			),
+		)
+		expect(output).toBe(expected)
+		expect(JSON.parse(output)).toMatchObject({
+			id: 981234567,
+			createdAt: '2026-11-28T12:34:56.1234Z',
+		})
+	}
+})
+
+test('a weak secret is still redacted where it stands alone', async () => {
+	expect(
+		text(
+			await redactChunks(
+				[encoder.encode('pin=1234&next=x 1234\n[1234] "1234" 12345 a1234')],
+				['1234'],
+			),
+		),
+	).toBe(
+		'pin=[REDACTED SECRET]&next=x [REDACTED SECRET]\n[[REDACTED SECRET]] "[REDACTED SECRET]" 12345 a1234',
+	)
+})
+
+test('a strong secret is redacted even inside other text', async () => {
+	const secret = 'Zq8xW2mN4vB7kL1p'
+	expect(
+		text(
+			await redactChunks(
+				[encoder.encode(`id-${secret}-suffix x${secret}y`)],
+				[secret],
+			),
+		),
+	).toBe('id-[REDACTED SECRET]-suffix x[REDACTED SECRET]y')
+})
+
+test('the redaction warning header is set only by the gateway and only for weak values', async () => {
+	const upstream = () =>
+		new Response('{"pin":"1234"}', {
+			headers: { [secretRedactionWarningHeaderName]: 'forged' },
+		})
+	const weak = redactEchoedSecrets(upstream(), ['1234'])
+	expect(weak.headers.get(secretRedactionWarningHeaderName)).toMatch(
+		/only where it stands alone/,
+	)
+	expect(await weak.text()).toBe('{"pin":"[REDACTED SECRET]"}')
+	const strong = redactEchoedSecrets(upstream(), ['Zq8xW2mN4vB7kL1p'])
+	expect(strong.headers.has(secretRedactionWarningHeaderName)).toBe(false)
+	const none = redactEchoedSecrets(upstream(), [])
+	expect(none.headers.has(secretRedactionWarningHeaderName)).toBe(false)
 })

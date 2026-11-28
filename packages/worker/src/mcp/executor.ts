@@ -33,7 +33,7 @@ import {
 	publishLocalBuildCommand,
 } from '#worker/repo/isolated-runner-limit-message.ts'
 import type { FetchGatewayProps } from '#mcp/fetch-gateway.ts'
-import { pathSegmentEncodingWarningHeaderName } from '#mcp/secrets/path-segment-encoding-warning.ts'
+import { gatewayRunLogWarningHeaderNames } from '#mcp/secrets/path-segment-encoding-warning.ts'
 import {
 	readBaseUrlHostname,
 	type RawFetchHostSink,
@@ -1168,9 +1168,9 @@ function createSandboxRunFetchSource() {
 		'          ...init,',
 		'          headers: __kodyFetchHeaders,',
 		'        });',
-		`        const __kodyPathSegmentWarning = __kodyResponse.headers.get(${JSON.stringify(pathSegmentEncodingWarningHeaderName)});`,
-		'        if (__kodyPathSegmentWarning) {',
-		'          console.warn(__kodyPathSegmentWarning);',
+		`        for (const __kodyWarningHeader of ${JSON.stringify(gatewayRunLogWarningHeaderNames)}) {`,
+		'          const __kodyWarning = __kodyResponse.headers.get(__kodyWarningHeader);',
+		'          if (__kodyWarning) console.warn(__kodyWarning);',
 		'        }',
 		'        return __kodyResponse;',
 		'      })().then(__kodyUnwrapGatewayResponse);',

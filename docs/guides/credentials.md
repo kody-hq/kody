@@ -96,7 +96,17 @@ references.
   token hosts; a connection to a built-in app keeps the hosts Kody sets for it.
   Each change is recorded in the org audit log. Agents cannot edit hosts.
 - If the remote service echoes the value back, the gateway replaces it with
-  `[REDACTED SECRET]` before your code reads the response.
+  `[REDACTED SECRET]` before your code reads the response. A value of 12 or more
+  characters with at least 5 distinct characters is redacted wherever it
+  appears. A shorter or repetitive value (a PIN, say) is redacted only where it
+  stands alone: a whole header, query, or form value, a word, or a whole JSON
+  string. It is left alone inside longer text such as ids, timestamps, numbers,
+  and paths, so redaction cannot corrupt JSON. The response then carries an
+  `x-kody-secret-redaction-warning` header, and sandboxed runs write that
+  warning to the run log.
+- Request bodies of any size are filled as they stream; a body is never sent
+  empty. If the gateway would forward a non-empty body with no bytes, the fetch
+  fails with an error naming the body size instead.
 - `{{integration-token:name}}` works the same way for an OAuth connection, on
   the integration's own hosts.
 
