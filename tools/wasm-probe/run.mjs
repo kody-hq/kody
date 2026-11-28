@@ -137,12 +137,26 @@ async function typeInfo(name) {
 let schemaCache
 async function datasetSchema() {
 	if (schemaCache) return schemaCache
-	const account = await typeInfo('Account')
+	const root = await cf.graphql('{ __schema { queryType { name } } }')
+	const queryType = await typeInfo(
+		root.data?.__schema?.queryType?.name ?? 'Query',
+	)
+	const viewerType = unwrap(
+		queryType.fields?.find((f) => f.name === 'viewer')?.type,
+	)
+	const viewer = viewerType ? await typeInfo(viewerType) : {}
+	const accountType = unwrap(
+		viewer.fields?.find((f) => f.name === 'accounts')?.type,
+	)
+	const account = accountType ? await typeInfo(accountType) : {}
 	const field = account.fields?.find((f) => f.name === datasetField)
-	if (!field)
+	if (!field) {
 		return (schemaCache = {
-			error: account.error ?? `${datasetField} not on Account`,
+			error: `${datasetField} not found`,
+			typeNames: { viewerType, accountType },
+			detail: [queryType.error, viewer.error, account.error].filter(Boolean),
 		})
+	}
 	const filterArg = field.args.find((a) => a.name === 'filter')
 	const filterType = unwrap(filterArg?.type)
 	const row = await typeInfo(unwrap(field.type))
@@ -232,6 +246,7 @@ async function analyticsChecks() {
 
 async function pollDeletedScriptAnalytics() {
 	const polls = []
+	if ((await datasetSchema()).error) return polls
 	for (let i = 0; i < 12; i += 1) {
 		await new Promise((r) => setTimeout(r, 60_000))
 		const counts = await dynamicCounts(recentFilter({ scriptName }))
