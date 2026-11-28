@@ -103,8 +103,8 @@ const loadedExternalFiles = new WeakMap<object, Map<string, Promise<string>>>()
 
 /**
  * Reads stored externals as snapshot strings, the form bundler files use.
- * `scope` (the publish's source tree) shares one string per binary across
- * the entry points of a publish.
+ * Reads sharing a request-scoped `scope` (the request's prepare cache) share
+ * one string per binary, released with the request.
  */
 export async function loadPackageWasmExternalFiles(input: {
 	env: Env

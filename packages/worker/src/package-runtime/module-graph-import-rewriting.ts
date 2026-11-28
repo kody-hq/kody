@@ -861,6 +861,8 @@ export async function prepareKodyGraphFiles(input: {
 	entryPoint: string
 	rootPackageId?: string | null
 	linkKodyPackageImports?: boolean
+	/** Request-scoped object; graphs sharing it share external Wasm reads. */
+	wasmExternalScope?: object
 }): Promise<PreparedKodyGraph> {
 	const files: Record<string, string> = {
 		[runtimeModulePath]: createRuntimeModuleSource(),
@@ -910,7 +912,7 @@ export async function prepareKodyGraphFiles(input: {
 					...(await loadPackageWasmExternalFiles({
 						env: input.env,
 						externals: reachableWasmExternals,
-						scope: input.sourceFiles,
+						scope: input.wasmExternalScope ?? {},
 					})),
 				}
 	const state: RewriteState = {
@@ -1016,7 +1018,7 @@ export async function getOrPrepareKodyGraphFiles(
 	})
 	const existing = cache.get(key)
 	if (existing) return await existing
-	const pending = prepareKodyGraphFiles(input)
+	const pending = prepareKodyGraphFiles({ ...input, wasmExternalScope: cache })
 	cache.set(key, pending)
 	try {
 		return await pending

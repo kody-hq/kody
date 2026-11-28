@@ -164,7 +164,7 @@ test('store writes fetched bytes under the content address with the source url',
 	)
 })
 
-test('graph prep reads only reachable externals, once per source tree', async () => {
+test('graph prep reads only reachable externals, once per request scope', async () => {
 	const used = await external()
 	const unusedSha256 = 'b'.repeat(64)
 	const sourceFiles = {
@@ -186,6 +186,7 @@ test('graph prep reads only reachable externals, once per source tree', async ()
 		arrayBuffer: async () => wasmBytes.slice().buffer,
 	}))
 	const env = { PACKAGE_WASM: { get } } as unknown as Env
+	const wasmExternalScope = {}
 	const prepare = (entryPoint: string) =>
 		prepareKodyGraphFiles({
 			env,
@@ -193,6 +194,7 @@ test('graph prep reads only reachable externals, once per source tree', async ()
 			userId: 'user-1',
 			sourceFiles,
 			entryPoint,
+			wasmExternalScope,
 		})
 	const [a, b] = await Promise.all([prepare('src/a.ts'), prepare('src/b.ts')])
 	expect(get).toHaveBeenCalledTimes(1)
