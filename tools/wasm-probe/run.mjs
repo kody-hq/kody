@@ -459,15 +459,9 @@ async function runProbe() {
 }
 
 async function runBilling() {
-	const { date, scriptName: target, expected } = config.billing
-	const counts = await dynamicCounts({ date, scriptName: target })
-	results.billingRead = {
-		date,
-		scriptName: target,
-		expected,
-		errors: counts.errors,
-		rows: counts.rows,
-	}
+	const { date } = config.billing
+	const counts = await dynamicCounts({ date }, ['date'])
+	results.billingRead = { date, errors: counts.errors, rows: counts.rows }
 	results.sweep = await sweepProbeWorkers(cf, {})
 }
 
@@ -666,6 +660,11 @@ function renderMarkdown() {
 		'',
 	]
 	if (results.fatal) lines.push(`**Fatal:** ${results.fatal}`, '')
+	if (results.billingRead)
+		lines.push(
+			`**Next-day billing read:** account-wide \`distinctDynamicWorkerCount\` for ${results.billingRead.date} UTC = ${results.billingRead.rows?.[0]?.count ?? 'n/a'}${results.billingRead.errors ? ` (errors: ${results.billingRead.errors.join('; ')})` : ''}`,
+			'',
+		)
 	if (mode === 'followup') renderFollowup(lines)
 	if (mode === 'probe' && results.basic) {
 		const b = results.basic.body ?? {}

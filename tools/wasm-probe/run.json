@@ -1,5 +1,5 @@
 {
-	"mode": "followup",
+	"mode": "billing",
 	"keepWorker": false,
-	"billing": null
+	"billing": { "date": "2026-11-28" }
 }
