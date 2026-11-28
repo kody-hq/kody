@@ -117,7 +117,8 @@ export default {
 	busy: (topIterations) => `
 import mod from './busy.wasm'
 const inst = new WebAssembly.Instance(mod, {})
-const topResult = ${Number(topIterations) || 0} > 0 ? inst.exports.busy(${Number(topIterations) || 0}) : 0
+let topResult = 0
+for (let left = ${Number(topIterations) || 0}; left > 0; left -= 1e9) topResult = inst.exports.busy(Math.min(left, 1e9))
 export default {
 	fetch(request) {
 		const n = Number(new URL(request.url).searchParams.get('n') || 0)

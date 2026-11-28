@@ -181,7 +181,7 @@ async function datasetSchema() {
 	return schemaCache
 }
 
-async function dynamicCounts(filter) {
+async function dynamicCounts(filter, wanted = ['date', 'scriptName']) {
 	const schema = await datasetSchema()
 	if (!schema.filterType)
 		return { errors: [schema.error ?? 'no filter type'], rows: null }
@@ -189,7 +189,7 @@ async function dynamicCounts(filter) {
 		Array.isArray(schema.rowFields?.dimensions)
 			? schema.rowFields.dimensions
 			: []
-	).filter((d) => ['date', 'scriptName'].includes(d))
+	).filter((d) => wanted.includes(d))
 	const query = `query($accountTag: string!, $filter: ${schema.filterType}) {
 	viewer { accounts(filter: { accountTag: $accountTag }) {
 		${datasetField}(limit: 10000, filter: $filter) {
@@ -210,6 +210,9 @@ async function dynamicCounts(filter) {
 		rows:
 			rows?.map((row) => ({
 				date: row.dimensions?.date ?? filter.date ?? null,
+				...(row.dimensions?.datetimeMinute
+					? { minute: row.dimensions.datetimeMinute }
+					: {}),
 				scriptName: row.dimensions?.scriptName ?? filter.scriptName ?? null,
 				count: row.uniq?.distinctDynamicWorkerCount,
 			})) ?? null,
@@ -472,6 +475,189 @@ async function runCleanup() {
 	results.sweep = await sweepProbeWorkers(cf, {})
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const minuteIso = (ms) => new Date(ms).toISOString().replace('.000Z', 'Z')
+const minuteStart = () => minuteIso(Math.floor(Date.now() / 60000) * 60000)
+async function nextMinute() {
+	await sleep(60000 - (Date.now() % 60000) + 1500)
+}
+
+async function calibrate() {
+	await call({ scenario: 'busy', id: 'busy-cal', topIterations: 0 })
+	const n = 2e8
+	let best = Infinity
+	for (let i = 0; i < 3; i += 1) {
+		const r = await call({
+			scenario: 'busy',
+			id: 'busy-cal',
+			topIterations: 0,
+			query: `?n=${n}`,
+		})
+		if (r.ok) best = Math.min(best, r.ms)
+	}
+	return { iterations: n, bestMs: best, iterationsPerMs: Math.round(n / best) }
+}
+
+async function minuteBuckets(fromIso, toIso) {
+	const counts = await dynamicCounts(
+		{ datetimeMinute_geq: fromIso, datetimeMinute_leq: toIso },
+		['datetimeMinute'],
+	)
+	return {
+		errors: counts.errors,
+		byMinute: Object.fromEntries(
+			(counts.rows ?? []).map((row) => [
+				minuteIso(Date.parse(row.minute)),
+				row.count,
+			]),
+		),
+	}
+}
+
+async function runFollowup() {
+	const deployed = await deployProbe()
+	probeEndpoint = deployed.endpoint
+	const m = {}
+	await nextMinute()
+	await nextMinute()
+	m.quietBefore = minuteStart()
+	await nextMinute()
+	m.sameId60 = minuteStart()
+	for (let i = 0; i < 60; i += 1)
+		await call({ scenario: 'hello', id: 'bill-same' })
+	await nextMinute()
+	m.quietMiddle = minuteStart()
+	await nextMinute()
+	m.distinctIds60 = minuteStart()
+	for (let i = 0; i < 60; i += 1)
+		await call({ scenario: 'hello', id: `bill-distinct-${i}` })
+	await nextMinute()
+	m.quietAfter = minuteStart()
+	await nextMinute()
+	results.billingMinutes = m
+
+	results.calibration = await calibrate()
+	results.startup = []
+	for (const targetMs of [1000, 2000, 5000, 10000, 20000]) {
+		const topIterations = Math.round(
+			results.calibration.iterationsPerMs * targetMs,
+		)
+		const r = await call({
+			scenario: 'busy',
+			id: `startup2-${targetMs}`,
+			topIterations,
+			timeoutMs: 90000,
+		})
+		results.startup.push({
+			targetMs,
+			topIterations,
+			ok: r.ok,
+			ms: r.ms,
+			clientMs: r.clientMs,
+			detail: r.ok ? 'ok' : short(r),
+		})
+		if (!r.ok) break
+	}
+
+	const holdId = 'hold2-data-32'
+	const first = await call({
+		scenario: 'size',
+		padKind: 'data',
+		mib: 32,
+		id: holdId,
+		timeoutMs: 30000,
+	})
+	results.hold = {
+		mib: 32,
+		maxHeld: first.ok ? 1 : 0,
+		error: first.ok ? null : short(first),
+	}
+	for (let i = 0; first.ok && i < 40; i += 1) {
+		const r = await call({
+			scenario: 'size',
+			padKind: 'data',
+			mib: 32,
+			id: holdId,
+			query: '?hold=1',
+			timeoutMs: 30000,
+		})
+		if (!r.ok) {
+			results.hold.error = short(r)
+			break
+		}
+		results.hold.maxHeld = Math.max(results.hold.maxHeld, r.body.held)
+	}
+
+	const from = minuteIso(Date.parse(m.quietBefore) - 60000)
+	const to = m.quietAfter
+	for (let i = 0; i < 10; i += 1) {
+		results.minuteReadBeforeDelete = await minuteBuckets(from, to)
+		if (
+			Object.keys(m).every(
+				(k) =>
+					m[k] in results.minuteReadBeforeDelete.byMinute ||
+					k.startsWith('quiet'),
+			)
+		)
+			break
+		await sleep(60000)
+	}
+	results.dailyBeforeDelete = await dynamicCounts(recentFilter(), ['date'])
+	results.sweepAll = await sweepProbeWorkers(cf, {})
+	results.deletedAt = new Date().toISOString()
+	await sleep(10 * 60000)
+	results.minuteReadAfterDelete = await minuteBuckets(from, to)
+	results.dailyAfterDelete = await dynamicCounts(recentFilter(), ['date'])
+}
+
+function renderFollowup(lines) {
+	const m = results.billingMinutes ?? {}
+	const before = results.minuteReadBeforeDelete?.byMinute ?? {}
+	const after = results.minuteReadAfterDelete?.byMinute ?? {}
+	lines.push(
+		'**7. Billing shape (account-wide `distinctDynamicWorkerCount` per minute; the dataset has no per-script dimension)**',
+		'',
+	)
+	lines.push(
+		'| Minute (UTC) | Probe traffic | Count before delete | Count 10 min after delete |',
+		'| --- | --- | --- | --- |',
+	)
+	const label = {
+		quietBefore: 'none',
+		sameId60: '1 id x 60 calls',
+		quietMiddle: 'none',
+		distinctIds60: '60 ids x 1 call',
+		quietAfter: 'none',
+	}
+	for (const [k, minute] of Object.entries(m))
+		lines.push(
+			`| ${minute} | ${label[k]} | ${before[minute] ?? 0} | ${after[minute] ?? 0} |`,
+		)
+	const daily = (r) =>
+		(r?.rows ?? []).map((row) => `${row.date}: ${row.count}`).join(', ')
+	lines.push(
+		'',
+		`Daily before delete: ${daily(results.dailyBeforeDelete)} · after: ${daily(results.dailyAfterDelete)}`,
+		'',
+	)
+	lines.push(
+		'**6. Startup limit (top-level `busy()` after top-level instantiate, chunked under i32)**',
+		'',
+		'| Target ms (request-time calibration) | OK | Parent ms | Detail |',
+		'| --- | --- | --- | --- |',
+	)
+	for (const s of results.startup ?? [])
+		lines.push(
+			`| ${s.targetMs} | ${s.ok} | ${s.ms} | ${String(s.detail).slice(0, 200)} |`,
+		)
+	lines.push('', `Calibration: ${JSON.stringify(results.calibration)}`, '')
+	const h = results.hold ?? {}
+	lines.push(
+		`**5. Memory:** held ${h.maxHeld} x 32 MiB data-padded instances in one isolate${h.error ? `, then: ${String(h.error).slice(0, 300)}` : ' (no failure within 41)'}`,
+		'',
+	)
+}
+
 function renderMarkdown() {
 	const lines = [
 		`### Wasm production probe: \`${mode}\``,
@@ -480,6 +666,7 @@ function renderMarkdown() {
 		'',
 	]
 	if (results.fatal) lines.push(`**Fatal:** ${results.fatal}`, '')
+	if (mode === 'followup') renderFollowup(lines)
 	if (mode === 'probe' && results.basic) {
 		const b = results.basic.body ?? {}
 		lines.push('| Check | Result |', '| --- | --- |')
@@ -587,6 +774,7 @@ try {
 	if (mode === 'permissions') await runPermissions()
 	else if (mode === 'probe') await runProbe()
 	else if (mode === 'billing') await runBilling()
+	else if (mode === 'followup') await runFollowup()
 	else if (mode === 'cleanup') await runCleanup()
 	else throw new Error(`unknown mode ${mode}`)
 } catch (error) {
@@ -616,7 +804,7 @@ await writeFile('wasm-probe-results.json', JSON.stringify(results, null, 2))
 if (env.GITHUB_STEP_SUMMARY)
 	await appendFile(env.GITHUB_STEP_SUMMARY, `${markdown}\n`)
 await postComment(env.PROBE_PR, markdown)
-if (mode === 'probe' || mode === 'billing') {
+if (mode === 'probe' || mode === 'billing' || mode === 'followup') {
 	const phase1a = await findPhase1aPr()
 	results.phase1aPr = phase1a
 	if (phase1a) await postComment(phase1a, markdown)
