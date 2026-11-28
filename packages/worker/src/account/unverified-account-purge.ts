@@ -35,6 +35,12 @@ export { shouldRunRetentionCron as shouldRunUnverifiedAccountPurgeCron }
 export const unverifiedAccountPurgeDays = 7
 export const unverifiedAccountPurgeBatchSize = 5
 /**
+ * How many skipped accounts one run reads past. A skipped account keeps its
+ * place at the head of the oldest-first page, so without this a page of them
+ * would keep every newer account from being purged.
+ */
+const unverifiedAccountPurgeMaxSkippedPerRun = 40
+/**
  * Total wall-clock budget for one unverified-account purge run. Matches the
  * retention lane: each hourly tick deletes bounded batches until the eligible
  * set is drained or this budget is exhausted.
@@ -259,8 +265,15 @@ async function listUnverifiedAccountsPage(input: {
 	ageCutoff: string
 	retryBackoffCutoff: string
 	batchSize: number
+	excludeDbUserIds?: ReadonlyArray<number>
 }) {
-	const conditions = unverifiedAccountSqlConditions().join('\n			AND ')
+	const excluded = input.excludeDbUserIds ?? []
+	const conditions = [
+		...unverifiedAccountSqlConditions(),
+		...(excluded.length > 0
+			? [`id NOT IN (${excluded.map(() => '?').join(', ')})`]
+			: []),
+	].join('\n			AND ')
 	const { results } = await runD1WithRetry(() =>
 		input.db
 			.prepare(
@@ -270,7 +283,12 @@ async function listUnverifiedAccountsPage(input: {
 				ORDER BY (deleting_at IS NULL) DESC, datetime(created_at) ASC, id ASC
 				LIMIT ?`,
 			)
-			.bind(input.ageCutoff, input.retryBackoffCutoff, input.batchSize)
+			.bind(
+				input.ageCutoff,
+				input.retryBackoffCutoff,
+				...excluded,
+				input.batchSize,
+			)
 			.all<UnverifiedAccountRow>(),
 	)
 	return results ?? []
@@ -384,6 +402,8 @@ export async function pruneUnverifiedAccounts(input: {
 		batchSize,
 	})
 	result.scanned = page.length
+	let skipped = 0
+	// The loop appends a replacement for each skipped account.
 	for (const account of page) {
 		if (Date.now() - startedAtMs >= timeBudgetMs) {
 			result.timeBudgetExhausted = true
@@ -421,6 +441,20 @@ export async function pruneUnverifiedAccounts(input: {
 					userId: account.stable_user_id,
 					error: auditError,
 				})
+			}
+			skipped += 1
+			if (skipped <= unverifiedAccountPurgeMaxSkippedPerRun) {
+				const [next] = await listUnverifiedAccountsPage({
+					db: input.env.APP_DB,
+					ageCutoff,
+					retryBackoffCutoff,
+					batchSize: 1,
+					excludeDbUserIds: page.map((queued) => queued.id),
+				})
+				if (next) {
+					page.push(next)
+					result.scanned += 1
+				}
 			}
 			continue
 		}

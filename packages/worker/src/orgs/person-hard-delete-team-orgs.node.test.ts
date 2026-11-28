@@ -419,6 +419,25 @@ test('the unverified-account purge preview marks a blocked sole Owner', async ()
 	expect(h.auditReasons('unverified_account_purge_skipped')).toEqual([])
 })
 
+test('blocked sole Owners at the head of the page do not stop the unverified-account purge', async () => {
+	const h = createHarness()
+	const teammate = h.person('teammate', { verified: true })
+	const blocked = Array.from({ length: 6 }, (_, index) => {
+		const person = h.person(`blocked-${index}`)
+		h.teamOrg(person.stableUserId, [[teammate.stableUserId, 'member']])
+		return person
+	})
+	const eligible = h.person('eligible')
+
+	const result = await pruneUnverifiedAccounts({ env: h.env, now })
+
+	expect(result.purged).toBe(1)
+	expect(h.personExists(eligible.stableUserId)).toBe(false)
+	expect(blocked.map((person) => h.personExists(person.stableUserId))).toEqual(
+		blocked.map(() => true),
+	)
+})
+
 test('a soft-deleted team org that had another member keeps its restore window', async () => {
 	const h = createHarness()
 	const person = h.person('stale')
