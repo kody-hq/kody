@@ -38,7 +38,7 @@ const inputSchema = z
 			.min(1)
 			.optional()
 			.describe(
-				'New name for a user-scope secret, OAuth connection, or MCP server. Secrets and OAuth connections use letters, numbers, dots, underscores, and hyphens; MCP servers use lowercase letters, numbers, and dashes. The name must be free in the org (OAuth connections and MCP servers share one namespace). Renames in place: the credential id, value or tokens, grants, package credential mappings, and history stay attached. Name-based references ({{secret:<old name>}} and {{integration-token:<old name>}} placeholders, --credential key=<old name> picks, and code) do not follow; the response says what to update. Vault bindings are named by their provider id and cannot be renamed. Send it on its own, not with provider, inject, or placement.',
+				'New name for a user-scope secret, OAuth connection, or MCP server. Secrets use letters, numbers, dots, underscores, and hyphens; OAuth connections use lowercase letters, numbers, dots, underscores, and hyphens; MCP servers use lowercase letters, numbers, and dashes. The name must be free in the org (OAuth connections and MCP servers share one namespace). Renames in place: the credential id, value or tokens, grants, package credential mappings, and history stay attached. Name-based references ({{secret:<old name>}} and {{integration-token:<old name>}} placeholders, --credential key=<old name> picks, and code) do not follow; the response says what to update. Vault bindings are named by their provider id and cannot be renamed. Send it on its own, not with provider, inject, or placement.',
 			),
 		provider: credentialProviderSchema
 			.nullable()

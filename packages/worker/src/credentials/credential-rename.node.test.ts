@@ -197,6 +197,24 @@ test('renaming refuses a name another connection or MCP server already uses', as
 			audit: null,
 		}),
 	).rejects.toThrow('is not a valid connection name')
+	await expect(
+		renameOrgCredential({
+			env,
+			orgId,
+			credential: await credential(env, id),
+			name: 'Work-Google',
+			audit: null,
+		}),
+	).rejects.toThrow('is not a valid connection name')
+	await expect(
+		renameOrgCredential({
+			env,
+			orgId,
+			credential: await credential(env, id),
+			name: 'kody-sealed.abc',
+			audit: null,
+		}),
+	).rejects.toThrow('reserves for sealed tokens')
 	await expect(credential(env, id)).resolves.toMatchObject({ name: 'first' })
 })
 

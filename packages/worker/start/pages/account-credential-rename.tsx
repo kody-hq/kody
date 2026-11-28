@@ -57,7 +57,7 @@ export function CredentialRenameEditor(props: {
 					description={
 						props.kind === 'mcp'
 							? 'Lowercase letters, numbers, and dashes. Must be free in this org.'
-							: 'Letters, numbers, dots, underscores, and hyphens. Must be free in this org.'
+							: 'Lowercase letters, numbers, dots, underscores, and hyphens. Must be free in this org.'
 					}
 				>
 					<Input

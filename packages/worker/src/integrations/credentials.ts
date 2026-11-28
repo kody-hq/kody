@@ -27,6 +27,8 @@ import {
 } from '#worker/credentials/credential-audit.ts'
 import type { OrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
+import { canonicalIntegrationName } from '#mcp/capabilities/integrations/integration-shared.ts'
+import { isSealedTokenName } from '#worker/credentials/sealed-token.ts'
 
 type CredentialEnv = Pick<Env, 'APP_DB' | 'SECRET_STORE_KEY'>
 
@@ -115,7 +117,7 @@ export async function persistIntegrationTokens(input: {
 }
 
 /** The names an `{{integration-token:<name>}}` placeholder can reference. */
-const integrationNamePattern = /^[a-zA-Z0-9._-]{1,100}$/
+const integrationNamePattern = /^[a-z0-9._-]{1,100}$/
 
 /**
  * Renames an OAuth connection in place. Its id stays, so grants, package
@@ -130,9 +132,17 @@ export async function renameIntegrationConnection(input: {
 	toName: string
 }): Promise<void> {
 	const toName = input.toName.trim()
-	if (!integrationNamePattern.test(toName)) {
+	if (
+		!integrationNamePattern.test(toName) ||
+		canonicalIntegrationName(toName) !== toName
+	) {
 		throw new McpCallerError(
-			`"${toName}" is not a valid connection name. Use 1–100 letters, numbers, dots, underscores, or hyphens so an {{integration-token:name}} placeholder can reference it.`,
+			`"${toName}" is not a valid connection name. Use 1–100 lowercase letters, numbers, dots, underscores, or hyphens, starting and ending with a letter, number, dot, or underscore, so an {{integration-token:name}} placeholder can reference it.`,
+		)
+	}
+	if (isSealedTokenName(toName)) {
+		throw new McpCallerError(
+			`"${toName}" starts with a prefix Kody reserves for sealed tokens. Pick another name.`,
 		)
 	}
 	if (toName === input.fromName) return

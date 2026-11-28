@@ -405,7 +405,9 @@ needs reconnecting. A rename needs Write on the credential and is recorded as
 Rules for the new name:
 
 - Secrets: letters, numbers, dots, underscores, hyphens; unique in the scope.
-- OAuth connections: the same characters, up to 100.
+- OAuth connections: lowercase letters, numbers, dots, underscores, hyphens, up
+  to 100, not starting or ending with a hyphen. The `kody-sealed.` prefix is
+  reserved.
 - MCP servers: lowercase letters, numbers, and dashes, up to 64.
 - OAuth connections and MCP servers share one namespace in the org, so a name
   either already uses is refused.
