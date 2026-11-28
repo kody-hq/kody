@@ -77,7 +77,10 @@ const urlDelimiters = new Set([...bodyDelimiters, '/'])
  */
 type JsonStringState = { inString: boolean; escaped: boolean }
 
-/** Advances `state` over `text[0, end)`, marking bytes inside a string. */
+/**
+ * Advances `state` over `text[0, end)`, marking bytes inside a string: 1 for a
+ * literal, 2 for an escape's backslash, 3 for the escaped byte.
+ */
 function advanceJsonState(
 	state: JsonStringState,
 	text: string,
@@ -90,13 +93,18 @@ function advanceJsonState(
 			if (char === '"') state.inString = true
 			continue
 		}
-		if (state.escaped) state.escaped = false
-		else if (char === '\\') state.escaped = true
-		else if (char === '"') {
+		let mark = 1
+		if (state.escaped) {
+			state.escaped = false
+			mark = 3
+		} else if (char === '\\') {
+			state.escaped = true
+			mark = 2
+		} else if (char === '"') {
 			state.inString = false
 			continue
 		}
-		if (inside) inside[index] = 1
+		if (inside) inside[index] = mark
 	}
 	return state
 }
@@ -147,7 +155,7 @@ function redactBinary(input: {
 	final: boolean
 	replacementFor: (form: string) => string
 	delimiters: ReadonlySet<string>
-	/** Set for JSON bodies: 1 where a byte is inside a string. */
+	/** Set for JSON bodies: the marks of {@link advanceJsonState}. */
 	insideJsonString?: Uint8Array
 }) {
 	const { text, forms, before, final, delimiters, insideJsonString } = input
@@ -163,9 +171,13 @@ function redactBinary(input: {
 			// Undecided until the next byte arrives; the caller waits for it.
 			if (!final && end >= text.length) return index
 			const previous = index > 0 ? text[index - 1] : before
+			// In JSON, a match may not split an escape sequence.
+			const startMark = insideJsonString?.[index]
+			const endMark = insideJsonString?.[end - 1]
 			const inString =
 				!insideJsonString ||
-				(insideJsonString[index] === 1 && insideJsonString[end - 1] === 1)
+				((startMark === 1 || startMark === 2) &&
+					(endMark === 1 || endMark === 3))
 			if (inString && isDelimiter(previous) && isDelimiter(text[end])) {
 				return index
 			}
@@ -262,7 +274,11 @@ export function createEchoRedactionStream(
 	return createFormRedactionStream(echoedForms(values), options)
 }
 
-function redactText(text: string, forms: ReadonlyArray<EchoForm>) {
+function redactText(
+	text: string,
+	forms: ReadonlyArray<EchoForm>,
+	delimiters: ReadonlySet<string> = bodyDelimiters,
+) {
 	const binary = bytesToBinary(encoder.encode(text))
 	const { output } = redactBinary({
 		text: binary,
@@ -270,7 +286,7 @@ function redactText(text: string, forms: ReadonlyArray<EchoForm>) {
 		before: undefined,
 		final: true,
 		replacementFor: () => redactedSecretText,
-		delimiters: urlDelimiters,
+		delimiters,
 	})
 	return output === binary
 		? text
@@ -294,11 +310,27 @@ function isRangeResponse(response: Response) {
 	return response.status === 206 || response.headers.has('content-range')
 }
 
+/** Headers whose value is a URL, so `/` ends a path segment. */
+const urlHeaderNames = new Set(['location', 'content-location'])
+
+/** Byte counts the body depends on; only strong values are redacted there. */
+const framingHeaderNames = new Set(['content-length', 'content-range'])
+
 function redactHeaders(headers: Headers, forms: ReadonlyArray<EchoForm>) {
 	const next = new Headers()
+	const strongForms = forms.filter((form) => !form.standaloneOnly)
 	for (const [name, value] of headers) {
 		if (name === 'set-cookie') continue
-		next.set(name, redactText(value, forms))
+		next.set(
+			name,
+			framingHeaderNames.has(name)
+				? redactText(value, strongForms)
+				: redactText(
+						value,
+						forms,
+						urlHeaderNames.has(name) ? urlDelimiters : bodyDelimiters,
+					),
+		)
 	}
 	for (const cookie of headers.getSetCookie()) {
 		next.append('set-cookie', redactText(cookie, forms))
@@ -341,7 +373,9 @@ export function redactEchoedSecrets(
 		response.body?.pipeThrough(
 			createFormRedactionStream(forms, {
 				preserveLength,
-				json: isJsonResponse(response),
+				// A byte range can start inside a string, so its JSON state is
+				// unknown; it falls back to delimiters.
+				json: !preserveLength && isJsonResponse(response),
 			}),
 		) ?? null,
 		{
@@ -353,7 +387,7 @@ export function redactEchoedSecrets(
 		},
 	)
 	return withLanding(redacted, {
-		url: redactText(response.url, forms),
+		url: redactText(response.url, forms, urlDelimiters),
 		redirected: response.redirected,
 	})
 }

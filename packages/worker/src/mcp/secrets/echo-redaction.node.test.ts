@@ -293,3 +293,47 @@ test('redaction stays linear when weak matches are mostly embedded', async () =>
 	expect(performance.now() - started).toBeLessThan(2000)
 	expect(output.split('[REDACTED SECRET]')).toHaveLength(10_001)
 })
+
+test('a weak secret never splits a JSON escape sequence', async () => {
+	const body = '{"a":"x\\n","b":"n","c":"\\\\n"}'
+	const response = redactEchoedSecrets(
+		new Response(body, { headers: { 'content-type': 'application/json' } }),
+		['n'],
+	)
+	expect(JSON.parse(await response.text())).toEqual({
+		a: 'x\n',
+		b: '[REDACTED SECRET]',
+		c: '\\[REDACTED SECRET]',
+	})
+})
+
+test('a range of a JSON body that starts inside a string still masks a weak secret', async () => {
+	const response = redactEchoedSecrets(
+		new Response('1234","b":[1234]}', {
+			status: 206,
+			headers: {
+				'content-type': 'application/json',
+				'content-range': 'bytes 6-22/1234',
+				'content-length': '17',
+			},
+		}),
+		['1234'],
+	)
+	expect(await response.text()).toBe('****","b":[****]}')
+	expect(response.headers.get('content-range')).toBe('bytes 6-22/1234')
+	expect(response.headers.get('content-length')).toBe('17')
+})
+
+test('a weak secret does not rewrite media types or other non-URL headers', () => {
+	const response = redactEchoedSecrets(
+		new Response(null, {
+			headers: {
+				'content-type': 'application/1234',
+				'x-echo': '1234',
+			},
+		}),
+		['1234'],
+	)
+	expect(response.headers.get('content-type')).toBe('application/1234')
+	expect(response.headers.get('x-echo')).toBe('[REDACTED SECRET]')
+})
