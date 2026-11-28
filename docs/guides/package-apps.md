@@ -2190,13 +2190,16 @@ old caches on activate.
 
 ### WebAssembly
 
-Package bundles do not support `.wasm` imports (`import mod from './x.wasm'`),
-in the Worker graph (`kody.app.entry`, exports, jobs) or in `kody.app.client`.
-Publish and `kody dev check` fail with
+Server `.wasm` imports are in early access per org. There, the Worker graph
+(`kody.app.entry`, exports, jobs) can statically import a package `.wasm` file
+as a `WebAssembly.Module`: `import engine from './engine.wasm'`. Publish refuses
+non-Wasm bytes, shared memory, and modules over 16 MiB (32 MiB per package).
+
+Elsewhere (other orgs, `kody.app.client`, ad hoc `execute`) publish and
+`kody dev check` fail with
 `Cannot import "./x.wasm": .wasm imports are not supported ...`, naming the
-importing file. Workers also block compiling WebAssembly from bytes at runtime
-(`WebAssembly.compile`/`instantiate` on an `ArrayBuffer`), so a server-side WASM
-library cannot load its binary either.
+importing file. Workers also block compiling WebAssembly from bytes at runtime,
+so a server-side WASM library cannot load its binary either.
 
 Run the WebAssembly in the browser instead: put the `.wasm` file in the
 `kody.app.assets` directory, render

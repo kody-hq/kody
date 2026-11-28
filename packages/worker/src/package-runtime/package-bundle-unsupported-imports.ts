@@ -1,6 +1,6 @@
 import { rootSourcePrefix } from './module-graph-paths.ts'
 
-type BundleSide = 'worker' | 'client' | 'any'
+type BundleSide = 'worker' | 'client' | 'execute' | 'any'
 
 type UnsupportedImportsPluginBuild = {
 	onResolve(
@@ -34,6 +34,9 @@ export function unsupportedWasmImportMessage(input: {
 	specifier: string
 	side: BundleSide
 }) {
+	if (input.side === 'execute') {
+		return `Cannot import "${input.specifier}": WebAssembly is only available through a published package; import one that uses it.`
+	}
 	const where =
 		input.side === 'client'
 			? 'browser client'

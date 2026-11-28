@@ -370,9 +370,21 @@ test('an artifact stored with its linked dependency modules inline still reads',
 	expect(loaded?.modules).toEqual(artifact.modules)
 })
 
-const wasmBytes = (seed: number, size = 8) => {
+// A valid module of exactly `size` bytes: the header, then one custom
+// section padded to fill the rest and ending in `seed`.
+const wasmBytes = (seed: number, size = 16) => {
 	const bytes = new Uint8Array(size)
-	bytes.set([0, 97, 115, 109, 1, 0, 0, 0].slice(0, size))
+	bytes.set([0, 97, 115, 109, 1, 0, 0, 0])
+	const leb: Array<number> = []
+	for (let length = size - 14; ; length >>>= 7) {
+		leb.push((length & 0x7f) | (length >= 0x80 ? 0x80 : 0))
+		if (length < 0x80) break
+	}
+	while (leb.length < 5) {
+		leb[leb.length - 1]! |= 0x80
+		leb.push(0)
+	}
+	bytes.set([0, ...leb, 1, 0x78], 8)
 	bytes[size - 1] = seed
 	return bytes.buffer
 }
@@ -406,29 +418,17 @@ function wasmAppArtifact(wasm: ArrayBuffer) {
 	})
 }
 
-test('the Wasm writer stays off unless a caller opts in', async () => {
-	const { env, store } = fakeWasmEnv()
-	await expect(
-		writePublishedBundleArtifact({
-			env,
-			artifact: wasmAppArtifact(wasmBytes(1)),
-		}),
-	).rejects.toThrow('package Wasm modules are not enabled')
-	expect(store.size).toBe(0)
-})
-
 test('inline Wasm modules round-trip and the template copy stores a pointer, not bytes', async () => {
 	const { env, store } = fakeWasmEnv()
 	const artifact = wasmAppArtifact(wasmBytes(2))
 	const kvKey = await writePublishedBundleArtifact({
 		env,
 		artifact,
-		allowWasmModules: true,
 	})
 	const stored = JSON.parse(store.get(kvKey)!)
 	const sha256 = stored.modules['add.wasm'].wasm.sha256
 	expect(stored.wasmModules[sha256]).toMatchObject({
-		byteSize: 8,
+		byteSize: 16,
 		storage: { kind: 'inline' },
 	})
 	const templateKey = [...store.keys()].find((key) =>
@@ -464,7 +464,6 @@ test('Wasm modules over the inline limit are read from PACKAGE_WASM by content a
 	const kvKey = await writePublishedBundleArtifact({
 		env,
 		artifact,
-		allowWasmModules: true,
 	})
 	const stored = JSON.parse(store.get(kvKey)!)
 	const sha256 = stored.modules['add.wasm'].wasm.sha256
@@ -493,7 +492,6 @@ test('reading an R2-backed Wasm artifact without PACKAGE_WASM fails loudly', asy
 	const kvKey = await writePublishedBundleArtifact({
 		env,
 		artifact: wasmAppArtifact(wasmBytes(4, 4 * 1024 * 1024 + 1)),
-		allowWasmModules: true,
 	})
 	const { env: kvOnly } = fakeKvEnv()
 	const kv = (kvOnly as unknown as { BUNDLE_ARTIFACTS_KV: KVNamespace })
@@ -518,7 +516,6 @@ test('a linked dependency that uses Wasm carries its typed module through linked
 	const kvKey = await writePublishedBundleArtifact({
 		env,
 		artifact,
-		allowWasmModules: true,
 	})
 	const stored = JSON.parse(store.get(kvKey)!)
 	expect(stored.linkedArtifacts).toHaveLength(1)

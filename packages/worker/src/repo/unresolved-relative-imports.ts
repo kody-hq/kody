@@ -62,16 +62,17 @@ export async function collectUnbundleableImports(input: {
 				wasm.push({ importer: filePath, specifier })
 				continue
 			}
-			if (node.kind !== 'static') continue
 			if (!specifier.startsWith('./') && !specifier.startsWith('../')) continue
 			if (/[?#]/.test(specifier)) continue
 			const resolved = resolveWorkspaceSourceFilePath({
 				files: input.files,
 				path: joinPath(dirname(filePath), specifier),
 			})
+			// esbuild bundles literal `import()` targets too, so walk them for
+			// `.wasm`; only static imports must resolve.
 			if (resolved) {
 				stack.push(resolved)
-			} else {
+			} else if (node.kind === 'static') {
 				unresolved.push({ importer: filePath, specifier })
 			}
 		}

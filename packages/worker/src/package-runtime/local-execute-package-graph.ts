@@ -95,6 +95,7 @@ export class LocalExecutePackageGraphError extends Error {
 		| 'package_import_unpublished'
 		| 'unsupported_dynamic_package_import'
 		| 'package_graph_resource_limit'
+		| 'unsupported_wasm_module'
 
 	constructor(
 		code: LocalExecutePackageGraphError['code'],
@@ -286,6 +287,18 @@ export async function buildUnsignedLocalExecutePackageGraph(input: {
 			createPackageImportProxySource({
 				targetPath: createRelativeImportSpecifier(specifier, targetPath),
 			}),
+		)
+	}
+
+	// Runs after import resolution so an unpublished export reports that first.
+	// Remove when: the CLI builds Wasm graphs (Phase 3a, wasm-modules).
+	const wasmModulePath = Object.keys(prepared.files).find((path) =>
+		path.endsWith('.wasm'),
+	)
+	if (wasmModulePath) {
+		throw new LocalExecutePackageGraphError(
+			'unsupported_wasm_module',
+			`"${wasmModulePath}" is WebAssembly, which execute --local cannot run yet. Run it without --local.`,
 		)
 	}
 

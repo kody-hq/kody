@@ -242,7 +242,11 @@ async function maybeEnsurePublishedArtifactTarget(input: {
 	)
 	if (
 		Object.values(artifact.artifact.modules).some(
-			(module) => typeof module !== 'string' && typeof module.js !== 'string',
+			// Wasm attaches as-is; other typed modules need a rebundle.
+			(module) =>
+				typeof module !== 'string' &&
+				typeof module.js !== 'string' &&
+				module.wasm === undefined,
 		)
 	) {
 		input.state.hasTypedPublishedArtifactModules = true

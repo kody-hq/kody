@@ -9,6 +9,8 @@ import { servingArtifactCommitForSource } from '#worker/repo/serving-commit.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import { importWorkerBundler } from '#worker/worker-bundler-modules.ts'
 import type { RuntimeBundle } from './runtime-bundle-types.ts'
+import { dirname } from './module-graph-path-basics.ts'
+import { snapshotStringToBytes } from '#universal/package-file-media.ts'
 import {
 	createRelativeImportSpecifier,
 	joinPath,
@@ -36,6 +38,11 @@ import {
 } from './package-bundle-node-modules.ts'
 import { createPackageAppJsxBundleOptions } from './package-app-tsconfig.ts'
 import { createUnsupportedImportsPlugin } from './package-bundle-unsupported-imports.ts'
+import {
+	type BundledWasmModule,
+	bundledWasmModulePath,
+	createWasmModulesPlugin,
+} from './package-wasm-bundle-plugin.ts'
 import {
 	createAppEntrypointSource,
 	createExecuteEntrypointSource,
@@ -170,7 +177,7 @@ function splitAttachedPublishedArtifactModules(
 	moduleRoles: PreparedKodyGraph['moduleRoles'],
 ) {
 	const bundlerFiles: Record<string, string> = {}
-	const attachedModules: Record<string, string> = {}
+	const attachedModules: WorkerLoaderModules = {}
 	for (const [modulePath, source] of Object.entries(files)) {
 		if (moduleRoles.get(modulePath) !== 'published-artifact') {
 			bundlerFiles[modulePath] = source
@@ -178,7 +185,11 @@ function splitAttachedPublishedArtifactModules(
 		}
 		const normalized = normalizeWorkspaceModulePath(modulePath)
 		if (isKodyRuntimeModulePath(normalized)) continue
-		attachedModules[normalized] = source
+		// Composition carries Wasm bytes as a latin1 snapshot string, like
+		// binary source files; attach them as the `{ wasm }` module they were.
+		attachedModules[normalized] = normalized.endsWith('.wasm')
+			? { wasm: snapshotStringToBytes(source, normalized).slice().buffer }
+			: source
 	}
 	return { bundlerFiles, attachedModules }
 }
@@ -189,8 +200,11 @@ async function createWorkerBundle(input: {
 	sourceFiles?: Record<string, string>
 	linkKodyPackageImports?: boolean
 	attachedModulePaths?: ReadonlySet<string>
+	/** Ad hoc execute code gets no `.wasm` imports of its own (published packages only). */
+	rejectWasmImports?: boolean
 }) {
 	const snapshotFiles = input.sourceFiles ?? input.files
+	const wasmModules = new Map<string, BundledWasmModule>()
 	assertNoPlatformSuppliedNodeModules({
 		snapshotFiles,
 		bundlerFiles: input.files,
@@ -198,13 +212,24 @@ async function createWorkerBundle(input: {
 	})
 	// Keep the experimental bundler out of the Worker's top-level deploy graph.
 	const { createWorker } = await importWorkerBundler()
-	return await createWorker({
+	const bundle = await createWorker({
 		files: input.files,
 		entryPoint: input.entryPoint,
 		target: executeModuleTarget,
 		...createPackageAppJsxBundleOptions(snapshotFiles),
 		__dangerouslyUseEsBuildPluginsDoNotUseOrYouWillBeFired: [
-			createUnsupportedImportsPlugin({ files: input.files, side: 'worker' }),
+			...(input.rejectWasmImports
+				? []
+				: [
+						createWasmModulesPlugin({
+							files: input.files,
+							collected: wasmModules,
+						}),
+					]),
+			createUnsupportedImportsPlugin({
+				files: input.files,
+				side: input.rejectWasmImports ? 'execute' : 'worker',
+			}),
 			kodyRuntimeExternalsPlugin,
 			...(input.linkKodyPackageImports ? [kodyLinkedPackageImportsPlugin] : []),
 			...(input.attachedModulePaths?.size
@@ -213,6 +238,18 @@ async function createWorkerBundle(input: {
 			createNodeModulesResolutionPlugin(input.files),
 		],
 	})
+	if (wasmModules.size === 0) return bundle
+	const modules: WorkerLoaderModules = {
+		...(bundle.modules as WorkerLoaderModules),
+	}
+	for (const module of wasmModules.values()) {
+		modules[
+			joinPath(dirname(bundle.mainModule), bundledWasmModulePath(module.sha256))
+		] = {
+			wasm: module.bytes.slice().buffer,
+		}
+	}
+	return { ...bundle, modules }
 }
 
 function serializePreparedFilesRecord(files: Record<string, string>) {
@@ -345,6 +382,7 @@ export async function buildKodyModuleBundle(input: {
 			sourceFiles: input.sourceFiles,
 			linkKodyPackageImports: input.linkKodyPackageImports,
 			attachedModulePaths,
+			rejectWasmImports: input.bundleContext === 'ad-hoc-execute',
 		})
 		const emittedModules: WorkerLoaderModules = {
 			...(bundle.modules as WorkerLoaderModules),
