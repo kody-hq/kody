@@ -6,6 +6,7 @@ import {
 	packageBoundRuntimeCreatorNames,
 	packageBoundRuntimeExportNames,
 } from './package-bound-runtime-exports.ts'
+import { gatewayRunLogWarningHeaderNames } from '#mcp/secrets/path-segment-encoding-warning.ts'
 import { packageSpecifierPrefix } from './package-import-resolution.ts'
 import {
 	decodePathKey,
@@ -167,7 +168,13 @@ export function __kodyCreatePackageBoundFetch(packageId) {
 			}
 			return __kodyReflectApply(__kodyCapturedGlobalFetch, undefined, [input, init]);
 		}
-		return binding.fetch(input, init);
+		return binding.fetch(input, init).then((response) => {
+			for (const name of ${JSON.stringify(gatewayRunLogWarningHeaderNames)}) {
+				const warning = response.headers.get(name);
+				if (warning) console.warn(warning);
+			}
+			return response;
+		});
 	};
 }
 export function __kodyCreatePackageBoundKody(packageId) {
