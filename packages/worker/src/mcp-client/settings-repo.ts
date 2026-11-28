@@ -156,7 +156,11 @@ export async function updateMcpServerSettingRow(input: {
 	return (result.meta.changes ?? 0) > 0
 }
 
-/** Writes only the name, and only while the row still has `fromName`. */
+/**
+ * A rename writes only the name, so it never replays a stale enabled or url
+ * value from the read that preceded it; the `fromName` guard refuses a
+ * concurrent rename.
+ */
 export async function renameMcpServerSettingRow(input: {
 	db: D1Database
 	userId: string
