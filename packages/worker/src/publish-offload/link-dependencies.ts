@@ -130,7 +130,7 @@ async function linkDependency(input: {
 		sourceId: artifact.sourceId,
 		publishedCommit: artifact.publishedCommit,
 	})
-	// Phase 3a (CLI Wasm support) retires this guard.
+	// Remove when: the CLI builds Wasm graphs (Phase 3a, wasm-modules).
 	if (hasWasmArtifactModules(artifact.modules)) {
 		throw new PublishBuildVerificationError(
 			`${specifier} uses WebAssembly, which CLI builds cannot link yet. Publish with a cloud build.`,

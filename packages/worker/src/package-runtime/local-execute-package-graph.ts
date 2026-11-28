@@ -290,8 +290,8 @@ export async function buildUnsignedLocalExecutePackageGraph(input: {
 		)
 	}
 
-	// Phase 3a (CLI Wasm support) retires this guard. It runs after import
-	// resolution so an unpublished export reports that first.
+	// Runs after import resolution so an unpublished export reports that first.
+	// Remove when: the CLI builds Wasm graphs (Phase 3a, wasm-modules).
 	const wasmModulePath = Object.keys(prepared.files).find((path) =>
 		path.endsWith('.wasm'),
 	)
