@@ -246,6 +246,28 @@ test('deferred bundle check refuses .wasm imports with the import site and a wor
 	expectNoBundleBuilds()
 })
 
+test('deferred bundle check finds .wasm imports inside lazily imported modules', async () => {
+	const files = new Map<string, string>([
+		[
+			'package.json',
+			packageJson('deferred-wasm-lazy', {}, { '.': './src/index.ts' }),
+		],
+		...docs,
+		[
+			'src/index.ts',
+			"export default async () => (await import('./lazy.ts')).default\n",
+		],
+		['src/lazy.ts', "import add from './add.wasm'\nexport default add\n"],
+		['src/add.wasm', '\0asm\x01\0\0\0'],
+		['src/job.ts', 'export default async () => ({ ok: true })\n'],
+	])
+	const { result } = await runDeferred(files)
+	const bundle = result.results.find((entry) => entry.kind === 'bundle')
+	expect(bundle).toMatchObject({ ok: false })
+	expect(bundle?.message).toContain('Imported from "src/lazy.ts"')
+	expectNoBundleBuilds()
+})
+
 test('deferred bundle check lets .wasm imports through when the owning org has package Wasm', async () => {
 	mockModule.isPackageWasmModulesEnabledForOwner.mockResolvedValueOnce(true)
 	const files = new Map<string, string>([
