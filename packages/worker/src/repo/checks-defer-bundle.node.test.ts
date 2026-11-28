@@ -1,3 +1,4 @@
+import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 
@@ -388,6 +389,48 @@ test('kody.wasm counts every external toward the per-package limit', async () =>
 	expect(bundle?.message).toContain(
 		`The package's WebAssembly is ${3 * 12 * 1024 * 1024} bytes, over the`,
 	)
+})
+
+test('kody.wasm counts a binary that is also a repo file once toward the package limit', async () => {
+	mockModule.isPackageWasmModulesEnabledForOwner.mockResolvedValueOnce(true)
+	const repoWasm = '\0asm\x01\0\0\0'
+	const repoSha256 = await sha256Hex(new TextEncoder().encode(repoWasm))
+	const files = new Map<string, string>([
+		[
+			'package.json',
+			packageJson(
+				'deferred-wasm-external-dedupe',
+				{
+					wasm: {
+						'./src/same.wasm': {
+							url: 'https://cdn.example.com/same.wasm',
+							sha256: repoSha256,
+						},
+						'./src/other.wasm': wasmExternal,
+					},
+				},
+				{ '.': './src/index.ts' },
+			),
+		],
+		...docs,
+		[
+			'src/index.ts',
+			"import a from './add.wasm'\nimport b from './other.wasm'\nexport default async () => [a, b]\n",
+		],
+		['src/add.wasm', repoWasm],
+		['src/job.ts', 'export default async () => ({ ok: true })\n'],
+	])
+	const bucket = {
+		head: vi.fn(async (key: string) => ({
+			size: (key.includes(repoSha256) ? 20 : 12) * 1024 * 1024,
+		})),
+	}
+	const { result } = await runDeferred(files, {
+		APP_DB: {},
+		PACKAGE_WASM: bucket,
+	} as unknown as Env)
+	const bundle = result.results.find((entry) => entry.kind === 'bundle')
+	expect(bundle?.message ?? '').not.toContain('limit per package')
 })
 
 test('deferred bundle check still typechecks in an isolate and does not start bundle-chunk isolates', async () => {

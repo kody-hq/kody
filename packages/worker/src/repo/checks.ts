@@ -52,6 +52,8 @@ import {
 import { isPackageWasmModulesEnabledForOwner } from '#worker/package-runtime/package-wasm-flag.ts'
 import { packageWasmPackageMaxBytes } from '#worker/package-runtime/package-wasm-bundle-plugin.ts'
 import { resolveRelativeModulePath } from '#worker/package-runtime/module-graph-paths.ts'
+import { snapshotStringToBytes } from '#universal/package-file-media.ts'
+import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'
 import {
 	collectStaticKodyPackageImportsFromFiles,
 	isTypeDeclarationFilePath,
@@ -2454,19 +2456,19 @@ export async function runRepoChecks(input: {
 				throw error
 			}
 			// Each bundle caps its own Wasm; this caps the package across
-			// entry points.
-			const repoWasmByteSizes = new Map<string, number>()
+			// entry points, counting each distinct binary once.
+			const byteSizes = new Map(externalByteSizes)
 			for (const { importer, specifier } of wasm) {
 				const path = resolveRelativeModulePath(importer, specifier)
 				const content = path == null ? undefined : sourceFiles[path]
-				if (path != null && content != null) {
-					repoWasmByteSizes.set(path, content.length)
-				}
+				if (path == null || content == null) continue
+				const bytes = snapshotStringToBytes(content, path)
+				byteSizes.set(await sha256Hex(bytes), bytes.byteLength)
 			}
-			const totalBytes = [
-				...externalByteSizes.values(),
-				...repoWasmByteSizes.values(),
-			].reduce((sum, size) => sum + size, 0)
+			const totalBytes = [...byteSizes.values()].reduce(
+				(sum, size) => sum + size,
+				0,
+			)
 			if (totalBytes > packageWasmPackageMaxBytes) {
 				return {
 					ok: false,
