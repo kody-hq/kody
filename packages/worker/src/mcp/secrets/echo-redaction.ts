@@ -310,8 +310,13 @@ function isRangeResponse(response: Response) {
 	return response.status === 206 || response.headers.has('content-range')
 }
 
-/** Headers whose value is a URL, so `/` ends a path segment. */
-const urlHeaderNames = new Set(['location', 'content-location'])
+/** Headers whose value holds URLs, so `/` ends a path segment. */
+const urlHeaderNames = new Set([
+	'location',
+	'content-location',
+	'link',
+	'refresh',
+])
 
 /** Byte counts the body depends on; only strong values are redacted there. */
 const framingHeaderNames = new Set(['content-length', 'content-range'])

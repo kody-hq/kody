@@ -337,3 +337,35 @@ test('a weak secret does not rewrite media types or other non-URL headers', () =
 	expect(response.headers.get('content-type')).toBe('application/1234')
 	expect(response.headers.get('x-echo')).toBe('[REDACTED SECRET]')
 })
+
+test('JSON escape state survives a chunk that ends at the backslash', async () => {
+	const bytes = encoder.encode('{"a":"x\\n","b":"n","c":"\\\\n"}')
+	for (let split = 0; split <= bytes.length; split += 1) {
+		const stream = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(bytes.subarray(0, split))
+				controller.enqueue(bytes.subarray(split))
+				controller.close()
+			},
+		}).pipeThrough(createEchoRedactionStream(['n'], { json: true }))
+		expect(JSON.parse(await new Response(stream).text())).toEqual({
+			a: 'x\n',
+			b: '[REDACTED SECRET]',
+			c: '\\[REDACTED SECRET]',
+		})
+	}
+})
+
+test('a weak secret echoed as a path segment in a Link header is redacted', () => {
+	const response = redactEchoedSecrets(
+		new Response(null, {
+			headers: {
+				link: '<https://api.example.com/v1/1234/items?page=2>; rel="next"',
+			},
+		}),
+		['1234'],
+	)
+	expect(response.headers.get('link')).toBe(
+		'<https://api.example.com/v1/[REDACTED SECRET]/items?page=2>; rel="next"',
+	)
+})
