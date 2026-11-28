@@ -228,7 +228,9 @@ old name and fail until you update them. The `credentialUpdate` response returns
 `rename.known_references` for the settings Kody stores by name (webhook
 verification secrets, secret provider door keys). Kody does not index package or
 execute source, so search your packages for the old name too. Send `name` on its
-own call, not with `provider`, `inject`, or `placement`.
+own call, not with `provider`, `inject`, or `placement`. OAuth connections and
+MCP servers rename the same way; see
+[Renaming a credential](./credentials.md#renaming-a-credential).
 
 ## Where to go next
 

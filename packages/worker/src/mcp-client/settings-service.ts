@@ -26,6 +26,7 @@ import {
 	resolveMcpClientMetadataUrl,
 } from './client-id-metadata.ts'
 import { createMcpClientHubClient } from './hub-client.ts'
+import { isIntegrationNameTaken } from '#worker/integrations/repo.ts'
 import {
 	allowedPackagesAuditChange,
 	credentialAuditActions,
@@ -378,6 +379,54 @@ export async function setMcpServerEnabled(input: {
 			},
 		})
 	}
+	return toMetadata(row)
+}
+
+/**
+ * Renames a saved server in place. Its id stays, so grants, package
+ * credential mappings, OAuth state, and history follow.
+ */
+export async function renameMcpServer(input: {
+	env: Env
+	userId: OwnerId
+	id: string
+	name: string
+}): Promise<McpServerSettingMetadata> {
+	const name = validateNameOrThrow(input.name)
+	const existing = await getMcpServerSettingRowById({
+		db: input.env.APP_DB,
+		userId: input.userId,
+		id: input.id,
+	})
+	if (!existing) {
+		throw new McpCallerError(mcpServerSettingNotFoundMessage)
+	}
+	if (existing.name === name) return toMetadata(existing)
+	if (
+		await isIntegrationNameTaken({
+			db: input.env.APP_DB,
+			userId: input.userId,
+			name,
+		})
+	) {
+		throw new McpCallerError(
+			`An OAuth connection or MCP server named "${name}" already exists in this org. Pick another name.`,
+		)
+	}
+	const row = {
+		...existing,
+		name,
+		updated_at: new Date().toISOString(),
+	} satisfies McpServerSettingRow
+	const updated = await updateMcpServerSettingRow({ db: input.env.APP_DB, row })
+	if (!updated) {
+		throw new McpCallerError(mcpServerSettingNotFoundMessage)
+	}
+	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
+	await createMcpClientHubClient({
+		env: input.env,
+		userId: input.userId,
+	}).renameServer({ serverId: existing.id, name })
 	return toMetadata(row)
 }
 

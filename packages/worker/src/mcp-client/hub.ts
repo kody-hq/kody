@@ -721,6 +721,16 @@ class McpClientHubBase extends DurableObject<Env> {
 		return await this.finishConnectResult(input.serverId, before)
 	}
 
+	/** Relabels a registered server; its id and stored OAuth state stay. */
+	async renameServer(input: { serverId: string; name: string }): Promise<void> {
+		await this.ensureRestored()
+		this.ctx.storage.sql.exec(
+			'UPDATE cf_agents_mcp_servers SET name = ? WHERE id = ?',
+			input.name,
+			input.serverId,
+		)
+	}
+
 	async removeServer(input: { serverId: string }): Promise<void> {
 		await this.ensureRestored()
 		await this.manager.removeServer(input.serverId)

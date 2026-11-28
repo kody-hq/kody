@@ -70,6 +70,7 @@ export type McpClientHubClient = {
 	}): Promise<McpServerConnectResult>
 	refreshServer(input: { serverId: string }): Promise<McpServerConnectResult>
 	removeServer(input: { serverId: string }): Promise<void>
+	renameServer(input: { serverId: string; name: string }): Promise<void>
 	setPreRegisteredOAuthClient(input: {
 		serverId: string
 		callbackUrl: string
@@ -166,6 +167,9 @@ export function createMcpClientHubClient(
 		},
 		async removeServer(removeInput) {
 			await operation(() => stub.removeServer(removeInput))
+		},
+		async renameServer(renameInput) {
+			await operation(() => stub.renameServer(renameInput))
 		},
 		async setPreRegisteredOAuthClient(clientInput) {
 			const change = await operation(() =>

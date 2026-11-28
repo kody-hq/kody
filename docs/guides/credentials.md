@@ -379,6 +379,48 @@ publish, or change it, and sharing Contribute or Manage warns by credential
 name. An Owner can allow a specific collaborator per grant. See
 [Unmappable credentials](./package-sharing.md#unmappable-credentials).
 
+## Renaming a credential
+
+Secrets, OAuth connections, and MCP servers rename in place. Rename a secret by
+editing **Name** on its page; rename an OAuth connection or MCP server with
+**Rename** on its credential page. Or call `credentialUpdate` with the
+credential id and a new `name`:
+
+```json
+{
+	"operationId": "credentialUpdate",
+	"params": {
+		"credential_id": "cred_…",
+		"name": "work-google"
+	}
+}
+```
+
+The credential keeps its id, so grants, package credential mappings, trigger
+overrides, `--credential key=id:<credential id>` picks, read history, and audit
+history stay attached. OAuth tokens and MCP OAuth state carry over; nothing
+needs reconnecting. A rename needs Write on the credential and is recorded as
+`credential.renamed` in the audit log.
+
+Rules for the new name:
+
+- Secrets: letters, numbers, dots, underscores, hyphens; unique in the scope.
+- OAuth connections: the same characters, up to 100.
+- MCP servers: lowercase letters, numbers, and dashes, up to 64.
+- OAuth connections and MCP servers share one namespace in the org, so a name
+  either already uses is refused.
+
+References by name do not follow, and there is no alias for the old name:
+`{{secret:<old name>}}` and `{{integration-token:<old name>}}` placeholders,
+`--credential key=<old name>` picks, and package or execute code that names the
+credential fail until you update them. Pick by id
+(`--credential key=id:<credential id>`) in scripts so a rename, or a new
+credential that later takes the old name, never changes what they resolve to.
+
+Vault bindings cannot be renamed: their name is the provider id that the
+provider package declares (`kody.secretProvider.id`), which is also the
+`{{secret/<provider>:ref}}` prefix.
+
 ## Each kind through `credential()`
 
 ### Key
@@ -390,8 +432,8 @@ tool (`credentialUpdate`). Changing inject or widening placement is refused from
 `execute` (hosted or `--local`), package, and app code, with a link to the
 credential's page; narrowing placement and setting the provider still work
 there. `credentialUpdate` also renames a Key in place with `name`; see
-[Renaming a secret](./secrets.md#renaming-a-secret). `credentialList` returns
-each credential's `id`:
+[Renaming a credential](#renaming-a-credential). `credentialList` returns each
+credential's `id`:
 
 ```json
 {

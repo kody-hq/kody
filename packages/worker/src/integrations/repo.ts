@@ -914,6 +914,75 @@ export async function updateIntegrationCredentialCiphertexts(input: {
 	return { written: result.meta.changes > 0 }
 }
 
+/** Live connection names and MCP server names share the by-name namespace. */
+export async function isIntegrationNameTaken(input: {
+	db: D1Database
+	userId: string
+	name: string
+}): Promise<boolean> {
+	// Soft-deleted connection rows keep their primary key, so they block too.
+	const row = await input.db
+		.prepare(
+			`SELECT 1 AS taken FROM user_integrations WHERE user_id = ? AND name = ?
+			UNION ALL
+			SELECT 1 AS taken FROM mcp_server_settings
+			WHERE user_id = ? AND name = ?${andLiveDeletedAtSql()}
+			LIMIT 1`,
+		)
+		.bind(input.userId, input.name, input.userId, input.name)
+		.first<{ taken: number }>()
+	return row != null
+}
+
+/**
+ * Renames a connection row in place with its tokens re-sealed under the new
+ * name. The write lands only while the row still has the name and tokens the
+ * caller read and no refresh lease is held, so a concurrent refresh or
+ * reconnect is never overwritten.
+ */
+export async function renameIntegrationConnectionRow(input: {
+	db: D1Database
+	userId: string
+	credentialId: string
+	fromName: string
+	toName: string
+	before: {
+		accessTokenEncrypted: string | null
+		refreshTokenEncrypted: string | null
+	}
+	after: {
+		accessTokenEncrypted: string | null
+		refreshTokenEncrypted: string | null
+	}
+}): Promise<{ written: boolean }> {
+	const now = new Date().toISOString()
+	const result = await input.db
+		.prepare(
+			`UPDATE user_integrations
+			SET name = ?, access_token_encrypted = ?, refresh_token_encrypted = ?,
+				updated_at = ?
+			WHERE user_id = ? AND id = ? AND name = ?
+				AND access_token_encrypted IS ? AND refresh_token_encrypted IS ?
+				AND (token_refresh_lease_id IS NULL
+					OR token_refresh_lease_expires_at IS NULL
+					OR token_refresh_lease_expires_at <= ?)${andLiveDeletedAtSql()}`,
+		)
+		.bind(
+			input.toName,
+			input.after.accessTokenEncrypted,
+			input.after.refreshTokenEncrypted,
+			now,
+			input.userId,
+			input.credentialId,
+			input.fromName,
+			input.before.accessTokenEncrypted,
+			input.before.refreshTokenEncrypted,
+			now,
+		)
+		.run()
+	return { written: result.meta.changes > 0 }
+}
+
 export async function getOauthAppClientSecretCiphertext(input: {
 	db: D1Database
 	userId: string

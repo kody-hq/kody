@@ -15,6 +15,8 @@ import {
 	getOauthAppClientSecretCiphertext,
 	clearIntegrationAuthFailure,
 	getIntegrationRefreshTokenCiphertextForLease,
+	isIntegrationNameTaken,
+	renameIntegrationConnectionRow,
 	updateIntegrationCredentialCiphertexts,
 	updateOauthAppClientSecretCiphertext,
 } from './repo.ts'
@@ -24,6 +26,7 @@ import {
 	recordCredentialAudit,
 } from '#worker/credentials/credential-audit.ts'
 import type { OrgAuditWriter } from '#worker/orgs/org-audit.ts'
+import { McpCallerError } from '#mcp/caller-error.ts'
 
 type CredentialEnv = Pick<Env, 'APP_DB' | 'SECRET_STORE_KEY'>
 
@@ -108,6 +111,90 @@ export async function persistIntegrationTokens(input: {
 		})
 	} catch {
 		// Clearing last-failure is best-effort; token persist must still succeed.
+	}
+}
+
+/** The names an `{{integration-token:<name>}}` placeholder can reference. */
+const integrationNamePattern = /^[a-zA-Z0-9._-]{1,100}$/
+
+/**
+ * Renames an OAuth connection in place. Its id stays, so grants, package
+ * credential mappings, and history follow. The tokens are sealed to the
+ * connection name, so they are re-sealed under the new one in the same write.
+ */
+export async function renameIntegrationConnection(input: {
+	env: CredentialEnv
+	userId: OwnerId
+	credentialId: string
+	fromName: string
+	toName: string
+}): Promise<void> {
+	const toName = input.toName.trim()
+	if (!integrationNamePattern.test(toName)) {
+		throw new McpCallerError(
+			`"${toName}" is not a valid connection name. Use 1–100 letters, numbers, dots, underscores, or hyphens so an {{integration-token:name}} placeholder can reference it.`,
+		)
+	}
+	if (toName === input.fromName) return
+	if (
+		await isIntegrationNameTaken({
+			db: input.env.APP_DB,
+			userId: input.userId,
+			name: toName,
+		})
+	) {
+		throw new McpCallerError(
+			`An OAuth connection or MCP server named "${toName}" already exists in this org. Pick another name.`,
+		)
+	}
+	const before = await getIntegrationCredentialCiphertexts({
+		db: input.env.APP_DB,
+		userId: input.userId,
+		name: input.fromName,
+	})
+	if (!before || before.credentialId !== input.credentialId) {
+		throw new McpCallerError('No credential with that id in this org.')
+	}
+	const fromContext = userIntegrationCredentialContext(
+		input.userId,
+		input.fromName,
+	)
+	const toContext = userIntegrationCredentialContext(input.userId, toName)
+	const accessTokenEncrypted = before.accessTokenEncrypted
+		? await encryptUserOauthAccessToken(
+				input.env,
+				await decryptUserOauthAccessToken(
+					input.env,
+					before.accessTokenEncrypted,
+					fromContext,
+				),
+				toContext,
+			)
+		: null
+	const refreshTokenEncrypted = before.refreshTokenEncrypted
+		? await encryptUserOauthRefreshToken(
+				input.env,
+				await decryptUserOauthRefreshToken(
+					input.env,
+					before.refreshTokenEncrypted,
+					fromContext,
+				),
+				toContext,
+			)
+		: null
+	const { written } = await renameIntegrationConnectionRow({
+		db: input.env.APP_DB,
+		userId: input.userId,
+		credentialId: input.credentialId,
+		fromName: input.fromName,
+		toName,
+		before,
+		after: { accessTokenEncrypted, refreshTokenEncrypted },
+	})
+	if (!written) {
+		throw new McpCallerError(
+			'The connection changed while renaming it (a token refresh or reconnect). Try the rename again.',
+		)
 	}
 }
 

@@ -21,12 +21,7 @@ import { requireMcpRequest } from '#mcp/capabilities/meta/require-user.ts'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { resolveCallerSecretAuthority } from '#mcp/secrets/secret-authority.ts'
-import {
-	assertPlaceholderSecretName,
-	listKnownSecretNameReferences,
-	secretRenameNameReferencesNote,
-} from '#mcp/secrets/secret-name-references.ts'
-import { findSecret, renameSecret } from '#mcp/secrets/service.ts'
+import { renameOrgCredential } from '#worker/credentials/credential-rename.ts'
 import { assertCredentialSecurityEditAllowed } from './credential-security-edit.ts'
 
 const inputSchema = z
@@ -43,7 +38,7 @@ const inputSchema = z
 			.min(1)
 			.optional()
 			.describe(
-				'New name for a user-scope secret (letters, numbers, dots, underscores, hyphens; unique in the account). Renames in place: the credential id, value, grants, package credential mappings, and history stay attached. {{secret:<old name>}} placeholders and code that names the secret do not follow; the response lists the known ones. Send it on its own, not with provider, inject, or placement.',
+				'New name for a user-scope secret, OAuth connection, or MCP server. Secrets and OAuth connections use letters, numbers, dots, underscores, and hyphens; MCP servers use lowercase letters, numbers, and dashes. The name must be free in the org (OAuth connections and MCP servers share one namespace). Renames in place: the credential id, value or tokens, grants, package credential mappings, and history stay attached. Name-based references ({{secret:<old name>}} and {{integration-token:<old name>}} placeholders, --credential key=<old name> picks, and code) do not follow; the response says what to update. Vault bindings are named by their provider id and cannot be renamed. Send it on its own, not with provider, inject, or placement.',
 			),
 		provider: credentialProviderSchema
 			.nullable()
@@ -107,7 +102,7 @@ const outputSchema = z.object({
 		})
 		.optional()
 		.describe(
-			'Present when the call renamed a secret: stored settings that still use the previous name, and what else to update.',
+			'Present when the call renamed a credential: stored settings that still use the previous name, and what else to update.',
 		),
 })
 
@@ -118,7 +113,7 @@ export const credentialUpdateCapability = defineDomainCapability(
 		contextRuns: 'deny',
 		orgPermission: 'none',
 		description:
-			"Rename a user-scope secret in place, or set a credential's provider, inject, and/or fill placement: which package credential needs it can satisfy, where a scoped `credential(key)` client puts its value, and which request parts placeholders may fill (headers, query, path, body). The gateway enforces placement; query, path, and body fill only after the owner opts in on the credential page, because the host may store the value (parts a credential filled before enforcement stay opted in). Works for user-scope secrets, OAuth connections, MCP servers (provider/inject only), and vault bindings (placement only) by credential id; needs Write on that credential and is audited. Renames keep the credential id and value; name-based references ({{secret:<name>}} placeholders, code that names the secret) do not follow, and the response lists the known ones. Never takes or returns a value. Widening placement or changing inject is website-only from execute (hosted or --local), package, and app code; those calls are refused with the credential's page URL.",
+			"Rename a user-scope secret, OAuth connection, or MCP server in place, or set a credential's provider, inject, and/or fill placement: which package credential needs it can satisfy, where a scoped `credential(key)` client puts its value, and which request parts placeholders may fill (headers, query, path, body). The gateway enforces placement; query, path, and body fill only after the owner opts in on the credential page, because the host may store the value (parts a credential filled before enforcement stay opted in). Works for user-scope secrets, OAuth connections, MCP servers (provider/inject only), and vault bindings (placement only) by credential id; needs Write on that credential and is audited. Renames keep the credential id, so grants, package credential mappings, and id picks follow; name-based references (placeholders, name picks, code) do not, and the response says what to update. Vault bindings cannot be renamed. Never takes or returns a value. Widening placement or changing inject is website-only from execute (hosted or --local), package, and app code; those calls are refused with the credential's page URL.",
 		keywords: [
 			'credential',
 			'provider',
@@ -163,31 +158,11 @@ export const credentialUpdateCapability = defineDomainCapability(
 				credentialResource(request.org.id, credential),
 			)
 			if (parsed.name !== undefined) {
-				if (credential.kind !== 'secret') {
-					throw new McpCallerError(
-						'Only secrets can be renamed. Integrations, MCP servers, and vault bindings keep the name they were connected with.',
-					)
-				}
-				const previousName = credential.name
-				const accountSecret = await findSecret({
+				const renamed = await renameOrgCredential({
 					env: ctx.env,
-					userId: orgId,
-					name: previousName,
-					scope: 'user',
-					includeExpired: true,
-				})
-				if (accountSecret.credentialId !== credential.id) {
-					throw new McpCallerError(
-						'Only account secrets can be renamed with credentialUpdate. Rename a package secret from its page on the website.',
-					)
-				}
-				assertPlaceholderSecretName(parsed.name)
-				const renamed = await renameSecret({
-					env: ctx.env,
-					userId: orgId,
-					scope: 'user',
-					fromName: previousName,
-					toName: parsed.name,
+					orgId,
+					credential,
+					name: parsed.name,
 					audit: orgAuditWriterFromRequest(ctx.env, request),
 				})
 				const fields = await readCredentialFields({
@@ -202,16 +177,9 @@ export const credentialUpdateCapability = defineDomainCapability(
 					inject: fields.inject,
 					placement: fields.placement,
 					rename: {
-						previous_name: previousName,
-						known_references:
-							previousName === renamed.name
-								? []
-								: await listKnownSecretNameReferences({
-										db: ctx.env.APP_DB,
-										orgId,
-										name: previousName,
-									}),
-						note: secretRenameNameReferencesNote,
+						previous_name: renamed.previousName,
+						known_references: renamed.knownReferences,
+						note: renamed.note,
 					},
 				}
 			}
