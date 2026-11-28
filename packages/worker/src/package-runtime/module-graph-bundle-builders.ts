@@ -226,7 +226,10 @@ async function createWorkerBundle(input: {
 							collected: wasmModules,
 						}),
 					]),
-			createUnsupportedImportsPlugin({ files: input.files, side: 'worker' }),
+			createUnsupportedImportsPlugin({
+				files: input.files,
+				side: input.rejectWasmImports ? 'execute' : 'worker',
+			}),
 			kodyRuntimeExternalsPlugin,
 			...(input.linkKodyPackageImports ? [kodyLinkedPackageImportsPlugin] : []),
 			...(input.attachedModulePaths?.size

@@ -3,6 +3,7 @@ import { expect, test } from 'vitest'
 import {
 	buildKodyAppBundle,
 	buildKodyAppClientBundle,
+	buildKodyModuleBundle,
 } from '#worker/package-runtime/module-graph.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
 
@@ -188,5 +189,32 @@ test(
 			),
 		)
 		expect(message).toBeNull()
+	},
+)
+
+test(
+	'ad hoc execute .wasm imports point at published packages',
+	{ timeout: 60_000 },
+	async () => {
+		silenceIncidentalRuntimeWarnings()
+		const message = await buildKodyModuleBundle({
+			env,
+			baseUrl: 'https://kody.dev',
+			userId: 'user-wasm-imports',
+			sourceFiles: {
+				'src/run.ts':
+					"import add from './add.wasm'\nexport default () => String(add)\n",
+				'src/add.wasm': addWasm,
+			},
+			entryPoint: 'src/run.ts',
+			bundleContext: 'ad-hoc-execute',
+		}).then(
+			() => null,
+			(error: unknown) =>
+				error instanceof Error ? error.message : String(error),
+		)
+		expect(message).toContain(
+			'WebAssembly is only available through a published package',
+		)
 	},
 )
