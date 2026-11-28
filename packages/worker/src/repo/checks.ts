@@ -28,7 +28,6 @@ import {
 	buildKodyAppClientBundle,
 	buildKodyImportableModuleBundle,
 	buildKodyModuleBundle,
-	type PreparedKodyGraphCache,
 } from '#worker/package-runtime/module-graph.ts'
 import {
 	collectReachableSourceFilePaths,
@@ -956,7 +955,6 @@ export async function validatePackageBundles(input: {
 	entryPoints: Array<PackageBundleTarget>
 }) {
 	const failures: Array<string> = []
-	const prepareCache: PreparedKodyGraphCache = new Map()
 	for (const target of input.entryPoints) {
 		try {
 			if (target.bundleKind === 'app') {
@@ -967,7 +965,6 @@ export async function validatePackageBundles(input: {
 					sourceFiles: input.sourceFiles,
 					entryPoint: target.path,
 					cacheKey: null,
-					prepareCache,
 				})
 			} else if (target.bundleKind === 'client') {
 				await buildKodyAppClientBundle({
@@ -981,7 +978,6 @@ export async function validatePackageBundles(input: {
 					userId: input.userId,
 					sourceFiles: input.sourceFiles,
 					entryPoint: target.path,
-					prepareCache,
 				})
 			} else if (target.bundleKind === 'importable') {
 				await buildKodyImportableModuleBundle({
@@ -990,7 +986,6 @@ export async function validatePackageBundles(input: {
 					userId: input.userId,
 					sourceFiles: input.sourceFiles,
 					entryPoint: target.path,
-					prepareCache,
 				})
 			} else {
 				const exhaustive: never = target.bundleKind
