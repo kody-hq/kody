@@ -13,8 +13,16 @@ import {
 import { colors, spacing, typography } from '#universal/styles/tokens.ts'
 import type { EmailVerificationOutcome } from '#universal/token-outcomes.ts'
 import { useShellData } from '../routes/__root.tsx'
+import { buildPendingVerificationPath } from '#client/routes/pending-verification-path.ts'
 
-export function VerifyEmailRoute({ data }: { data: EmailVerificationOutcome }) {
+export function VerifyEmailRoute({
+	data,
+	redirectTo = null,
+}: {
+	data: EmailVerificationOutcome
+	/** Post-verify destination to carry into the resend page. */
+	redirectTo?: string | null
+}) {
 	const isEmailChange = data.ok && data.kind === 'email_change'
 	const isEmailClaimRelease = data.ok && data.kind === 'email_claim_release'
 	const isEmailDestination = data.kind === 'email_destination'
@@ -112,7 +120,11 @@ export function VerifyEmailRoute({ data }: { data: EmailVerificationOutcome }) {
 					}}
 				>
 					{offersResend ? (
-						<Button href="/pending-verification" variant="primary" size="md">
+						<Button
+							href={buildPendingVerificationPath(redirectTo)}
+							variant="primary"
+							size="md"
+						>
 							Resend verification email
 						</Button>
 					) : null}
