@@ -68,6 +68,9 @@ test('previewBranchWorkerName reads the bare worker name from any branch-preview
 	expect(
 		previewBranchWorkerName('kody-branch-local-execute-parity-0092-audit-db'),
 	).toBe('kody-branch-local-execute-parity-0092')
+	expect(
+		previewBranchWorkerName('kody-branch-teams-rehearsal-package-wasm'),
+	).toBe('kody-branch-teams-rehearsal')
 
 	for (const name of [
 		'kody',

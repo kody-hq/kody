@@ -67,6 +67,7 @@ const previewDerivedNameSuffixes = [
 	'-audit-db',
 	'-jobs-db',
 	'-bundle-artifacts-kv',
+	'-package-wasm',
 	'-community-assets',
 	'-repo-session-blobs',
 	'-operator-backups',
