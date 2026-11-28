@@ -84,8 +84,10 @@ test('a new user signs up, verifies email from the message, and reaches MCP conn
 				.filter({ hasText: "can't change this later" }),
 		).toHaveCount(1)
 		await expect(
-			page.getByText('Submit again to create your account.', { exact: true }),
-		).toBeVisible()
+			page
+				.getByRole('status')
+				.filter({ hasText: /^Submit again to create your account\.$/ }),
+		).toHaveCount(1)
 		await page.getByRole('button', { name: 'Yes, create account' }).click()
 
 		await expect(page).toHaveURL(
