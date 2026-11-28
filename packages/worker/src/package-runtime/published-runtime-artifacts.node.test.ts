@@ -393,6 +393,9 @@ function fakeWasmEnv() {
 	const { store, env } = fakeKvEnv()
 	const objects = new Map<string, ArrayBuffer>()
 	const bucket = {
+		async head(key: string) {
+			return objects.has(key) ? {} : null
+		},
 		async put(key: string, value: ArrayBuffer) {
 			objects.set(key, value.slice(0))
 		},

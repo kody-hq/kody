@@ -125,7 +125,12 @@ export async function writeWasmModuleRecord(input: {
 		return { sha256 }
 	}
 	const key = buildPackageWasmR2Key(sha256)
-	await getPackageWasmBucket(input.env).put(key, input.bytes, { sha256 })
+	const bucket = getPackageWasmBucket(input.env)
+	// Keys are immutable and content-addressed; keep the first write's
+	// metadata (a `kody.wasm` source URL).
+	if (!(await bucket.head(key))) {
+		await bucket.put(key, input.bytes, { sha256 })
+	}
 	input.records[sha256] = {
 		sha256,
 		byteSize,
