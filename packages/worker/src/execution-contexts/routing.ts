@@ -212,6 +212,7 @@ const passPhrases: Record<RoutingAttempt['outcome'], string> = {
 	queued: 'was queued',
 	expired: 'did not take it before the queue expired',
 	paused: 'was paused',
+	lost: 'dropped before the run did any work',
 }
 
 function describePass(attempt: RoutingAttempt) {
@@ -758,7 +759,6 @@ export async function routeExecute(input: {
 						})
 					) {
 						ranAttempt.outcome = 'lost'
-						ranAttempt.reason = 'before_start'
 						continue
 					}
 					if (!settled.didWork) {

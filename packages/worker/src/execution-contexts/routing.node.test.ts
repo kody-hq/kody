@@ -600,3 +600,16 @@ test('a run lost before it did any work moves on only when routing left a later 
 		lostRunCanMoveOn({ didWork: false, laterTargets: needsFs.slice(1) }),
 	).toBe(false)
 })
+
+test('a cloud fallback after a lost run says the context dropped before any work', () => {
+	expect(
+		describeCloudFallback({
+			id: 'ec_box',
+			name: 'build-box',
+			fellBackToCloud: true,
+			attempts: [{ target: 'ec_box', name: 'build-box', outcome: 'lost' }],
+		}),
+	).toBe(
+		'Ran on Kody cloud after build-box dropped before the run did any work.',
+	)
+})
