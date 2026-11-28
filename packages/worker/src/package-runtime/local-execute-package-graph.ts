@@ -199,17 +199,6 @@ export async function buildUnsignedLocalExecutePackageGraph(input: {
 		throw mapPrepareFailure(error, staticImports)
 	}
 
-	// Phase 3a (CLI Wasm support) retires this guard.
-	const wasmModulePath = Object.keys(prepared.files).find((path) =>
-		path.endsWith('.wasm'),
-	)
-	if (wasmModulePath) {
-		throw new LocalExecutePackageGraphError(
-			'unsupported_wasm_module',
-			`"${wasmModulePath}" is WebAssembly, which execute --local cannot run yet. Run it without --local.`,
-		)
-	}
-
 	const modulesByName = new Map<string, string>()
 	const runtimeModulePaths: Array<string> = []
 	for (const [modulePath, source] of Object.entries(prepared.files)) {
@@ -298,6 +287,18 @@ export async function buildUnsignedLocalExecutePackageGraph(input: {
 			createPackageImportProxySource({
 				targetPath: createRelativeImportSpecifier(specifier, targetPath),
 			}),
+		)
+	}
+
+	// Phase 3a (CLI Wasm support) retires this guard. It runs after import
+	// resolution so an unpublished export reports that first.
+	const wasmModulePath = Object.keys(prepared.files).find((path) =>
+		path.endsWith('.wasm'),
+	)
+	if (wasmModulePath) {
+		throw new LocalExecutePackageGraphError(
+			'unsupported_wasm_module',
+			`"${wasmModulePath}" is WebAssembly, which execute --local cannot run yet. Run it without --local.`,
 		)
 	}
 

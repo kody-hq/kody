@@ -1804,6 +1804,60 @@ export default async () => hello()`
 	} satisfies Partial<LocalExecutePackageGraphError>)
 })
 
+test('buildLocalExecutePackageGraph rejects a published dependency that bundles Wasm', async () => {
+	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
+	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
+		makeLoadedSource({
+			exports: { './advance': './src/advance.ts' },
+			files: { 'src/advance.ts': 'export default async function advance() {}' },
+		}),
+	)
+	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
+		makeArtifactHit({
+			artifactName: './advance',
+			entryPoint: 'src/advance.ts',
+			mainModule: 'dist/advance.js',
+			modules: {
+				'dist/advance.js':
+					'import engine from "./engine.wasm";\nexport default async function advance() { return engine }\n',
+				'dist/engine.wasm': {
+					wasm: new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]).buffer,
+				},
+			},
+		}),
+	)
+	await expect(
+		buildLocalExecutePackageGraph({
+			...graphInput,
+			code: `import advance from 'kody:@kentcdodds/example-package/advance'
+export default async function main() { return typeof advance }`,
+		}),
+	).rejects.toMatchObject({
+		code: 'unsupported_wasm_module',
+	} satisfies Partial<LocalExecutePackageGraphError>)
+})
+
+test('buildLocalExecutePackageGraph reports a missing artifact before unused Wasm in the source snapshot', async () => {
+	const code = `import hello from 'kody:@kentcdodds/example-package/hello'
+export default async () => hello()`
+	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
+	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(null)
+	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
+		makeLoadedSource({
+			exports: { './hello': './src/hello.ts' },
+			files: {
+				'src/hello.ts': 'export default function hello() { return "hi" }',
+				'vendor/engine.wasm': '\0asm',
+			},
+		}),
+	)
+	await expect(
+		buildLocalExecutePackageGraph({ ...graphInput, code }),
+	).rejects.toMatchObject({
+		code: 'package_import_unpublished',
+	} satisfies Partial<LocalExecutePackageGraphError>)
+})
+
 test('buildLocalExecutePackageGraph surfaces transient D1 unavailability instead of blaming the imports', async () => {
 	const exportInProgress = new Error(
 		'D1_ERROR: Currently processing a long-running export',
