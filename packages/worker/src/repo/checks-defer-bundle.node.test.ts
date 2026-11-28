@@ -393,8 +393,13 @@ test('kody.wasm counts every external toward the per-package limit', async () =>
 
 test('kody.wasm counts a binary that is also a repo file once toward the package limit', async () => {
 	mockModule.isPackageWasmModulesEnabledForOwner.mockResolvedValueOnce(true)
-	const repoWasm = '\0asm\x01\0\0\0'
-	const repoSha256 = await sha256Hex(new TextEncoder().encode(repoWasm))
+	const mib = 1024 * 1024
+	// 7 MiB repo binary, the same bytes as one external, plus two 10 MiB
+	// externals: 27 MiB distinct, 34 MiB if the shared binary counted twice.
+	const repoBytes = new Uint8Array(7 * mib)
+	repoBytes.set([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0])
+	const repoWasm = Buffer.from(repoBytes).toString('latin1')
+	const repoSha256 = await sha256Hex(repoBytes)
 	const files = new Map<string, string>([
 		[
 			'package.json',
@@ -407,6 +412,10 @@ test('kody.wasm counts a binary that is also a repo file once toward the package
 							sha256: repoSha256,
 						},
 						'./src/other.wasm': wasmExternal,
+						'./src/third.wasm': {
+							url: 'https://cdn.example.com/third.wasm',
+							sha256: 'c'.repeat(64),
+						},
 					},
 				},
 				{ '.': './src/index.ts' },
@@ -422,15 +431,16 @@ test('kody.wasm counts a binary that is also a repo file once toward the package
 	])
 	const bucket = {
 		head: vi.fn(async (key: string) => ({
-			size: (key.includes(repoSha256) ? 20 : 12) * 1024 * 1024,
+			size: (key.includes(repoSha256) ? 7 : 10) * mib,
 		})),
 	}
 	const { result } = await runDeferred(files, {
 		APP_DB: {},
 		PACKAGE_WASM: bucket,
 	} as unknown as Env)
-	const bundle = result.results.find((entry) => entry.kind === 'bundle')
-	expect(bundle?.message ?? '').not.toContain('limit per package')
+	expect(result.results.find((entry) => entry.kind === 'bundle')).toEqual(
+		deferredBundle,
+	)
 })
 
 test('deferred bundle check still typechecks in an isolate and does not start bundle-chunk isolates', async () => {
