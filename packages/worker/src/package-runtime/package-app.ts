@@ -1,3 +1,9 @@
+import * as Sentry from '@sentry/cloudflare'
+import type { WorkerLoaderModule } from '#worker/worker-loader-types.ts'
+import {
+	sha256Hex,
+	workerLoaderModuleBytes,
+} from '#worker/publish-offload/module-hashes.ts'
 import {
 	createIntrinsicChangeDetectorSource,
 	normalizeChangedIntrinsicNames,
@@ -3714,6 +3720,27 @@ export function materializePackageAppWorkerOptions(
 	} as PackageAppWorkerOptions
 }
 
+/**
+ * Last-resort path for a package app without a stable worker id. Every call
+ * starts a new billed Dynamic Worker, so it logs and alerts each time.
+ */
+function loadPackageAppWithoutWorkerId(input: {
+	env: Env
+	packageId: string
+	workerOptions: Parameters<Env['APP_LOADER']['load']>[0]
+}) {
+	console.error('package-app-served-without-worker-id', {
+		packageId: input.packageId,
+	})
+	Sentry.withScope((scope) => {
+		scope.setLevel('error')
+		scope.setFingerprint(['package-app-served-without-worker-id'])
+		scope.setTag('package_app.worker_id', 'missing')
+		Sentry.captureMessage('Package app served without a worker id')
+	})
+	return input.env.APP_LOADER.load(input.workerOptions)
+}
+
 export async function createPackageAppWorkerId(input: {
 	cacheKey: string
 	workerOptions: Pick<
@@ -3721,14 +3748,22 @@ export async function createPackageAppWorkerId(input: {
 		'modules' | 'compatibilityDate' | 'compatibilityFlags' | 'mainModule'
 	>
 }) {
-	const moduleEntries = Object.entries(input.workerOptions.modules ?? {})
-	if (
-		moduleEntries.some(([, moduleValue]) => typeof moduleValue !== 'string')
-	) {
-		// Non-string modules cannot be hashed deterministically; fall back to
-		// one-off loads for those workers.
-		return null
-	}
+	// Typed modules (`data`, `wasm`, ...) hash by their tagged bytes so every
+	// package app keeps a stable loader id. Returning null here would push the
+	// app onto `APP_LOADER.load()`, one billed Dynamic Worker per request.
+	const moduleEntries = await Promise.all(
+		Object.entries(input.workerOptions.modules ?? {}).map(
+			async ([modulePath, moduleValue]) =>
+				[
+					modulePath,
+					typeof moduleValue === 'string'
+						? moduleValue
+						: `sha256:${await sha256Hex(
+								workerLoaderModuleBytes(moduleValue as WorkerLoaderModule),
+							)}`,
+				] as const,
+		),
+	)
 	const sortedModuleEntries = [...moduleEntries].sort(([left], [right]) =>
 		left.localeCompare(right),
 	)
@@ -4702,9 +4737,14 @@ export async function buildPackageAppWorker(input: {
 						usageTailProps ? [createPackageAppUsageTail(usageTailProps)] : null,
 					)
 				})
-			: input.env.APP_LOADER.load(
-					materializePackageAppWorkerOptions(build.template, requestVisit),
-				)
+			: loadPackageAppWithoutWorkerId({
+					env: input.env,
+					packageId: input.savedPackage.id,
+					workerOptions: materializePackageAppWorkerOptions(
+						build.template,
+						requestVisit,
+					),
+				})
 		if (build.workerId) {
 			schedulePackageAppUniqueWorkerDay({
 				env: input.env,

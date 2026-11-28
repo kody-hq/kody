@@ -707,6 +707,7 @@ function localContext(person: Person): ApiInvocationContext {
 		principal: { kind: 'mcp' },
 		getFeatureFlags: async () => ({
 			'demo-indicator': false,
+			'package-wasm-modules': false,
 			'files-workspace': false,
 			'd1-replica-reads': false,
 			profiles: false,

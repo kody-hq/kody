@@ -12,6 +12,7 @@ import {
 	synthesizeLocalExecutePackageGraphEntry,
 } from '#worker/package-runtime/local-execute-package-graph.ts'
 import { ApiError, invalidRequest } from './errors.ts'
+import { wasmModulesClientCapability } from './client-capabilities.ts'
 import {
 	parseNativeInput,
 	requireLocalExecuteHttpPrincipal,
@@ -138,6 +139,24 @@ export type LocalExecutePackageGraphOperationId = Extract<
 	'localExecutePackageGraph'
 >
 
+/**
+ * Old CLIs cannot load Wasm from a package graph, so a graph with a Wasm
+ * module answers an update prompt unless the client listed `wasm-modules`.
+ * Graph modules are ES module source today; a Wasm module carries `wasm`.
+ */
+function assertClientCanLoadPackageGraph(input: {
+	modules: Array<{ name: string; wasm?: unknown }>
+	clientCapabilities: ReadonlySet<string> | undefined
+}) {
+	if (input.clientCapabilities?.has(wasmModulesClientCapability)) return
+	const wasmModule = input.modules.find((module) => module.wasm !== undefined)
+	if (!wasmModule) return
+	throw invalidRequest(
+		`Package graph module "${wasmModule.name}" is WebAssembly, which this CLI cannot load. Update @kodycodes/cli and try again.`,
+		{ code: 'client_capability_required' },
+	)
+}
+
 export const localExecutePackageGraphOperationDefinitions: Record<
 	LocalExecutePackageGraphOperationId,
 	NativeApiOperationDefinition
@@ -172,6 +191,10 @@ export const localExecutePackageGraphOperationDefinitions: Record<
 							request: ctx.callerContext.request,
 						}),
 				)
+				assertClientCanLoadPackageGraph({
+					modules: graph.modules,
+					clientCapabilities: ctx.clientCapabilities,
+				})
 				const packageIds = Object.keys(graph.packageBindings)
 				if (
 					ctx.principal.kind === 'execution-context-run' &&

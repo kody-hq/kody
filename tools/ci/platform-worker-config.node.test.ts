@@ -128,6 +128,7 @@ function buildMainGeneratedConfig(envName: string) {
 			'COMMUNITY_ASSETS',
 			'EMAIL_BLOBS',
 			'REPO_SESSION_BLOBS',
+			'PACKAGE_WASM',
 			'FILE_BLOBS',
 			'OPERATOR_BACKUPS',
 		].map((binding) => ({

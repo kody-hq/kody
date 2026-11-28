@@ -160,6 +160,7 @@ function createContext(db: D1Database): ApiInvocationContext {
 			'files-workspace': false,
 			'd1-replica-reads': false,
 			'demo-indicator': false,
+			'package-wasm-modules': false,
 			profiles: false,
 			'mcp-events-extension': false,
 			'package-credential-suppliers': false,

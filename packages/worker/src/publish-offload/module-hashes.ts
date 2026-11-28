@@ -19,6 +19,14 @@ export async function sha256Hex(bytes: Uint8Array | ArrayBuffer | string) {
 	).join('')
 }
 
+function prefixedBytes(kind: string, bytes: ArrayBuffer) {
+	const prefix = encoder.encode(`${kind}\0`)
+	const out = new Uint8Array(prefix.byteLength + bytes.byteLength)
+	out.set(prefix, 0)
+	out.set(new Uint8Array(bytes), prefix.byteLength)
+	return out
+}
+
 /** The one representation a module is hashed and size-capped as. */
 export function workerLoaderModuleBytes(module: WorkerLoaderModule) {
 	if (typeof module === 'string') return encoder.encode(`js\0${module}`)
@@ -32,11 +40,10 @@ export function workerLoaderModuleBytes(module: WorkerLoaderModule) {
 		return encoder.encode(`json\0${JSON.stringify(module.json)}`)
 	}
 	if (module.data instanceof ArrayBuffer) {
-		const prefix = encoder.encode('data\0')
-		const out = new Uint8Array(prefix.byteLength + module.data.byteLength)
-		out.set(prefix, 0)
-		out.set(new Uint8Array(module.data), prefix.byteLength)
-		return out
+		return prefixedBytes('data', module.data)
+	}
+	if (module.wasm instanceof ArrayBuffer) {
+		return prefixedBytes('wasm', module.wasm)
 	}
 	throw new Error('Unsupported worker loader module shape.')
 }

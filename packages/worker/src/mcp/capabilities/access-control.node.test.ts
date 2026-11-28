@@ -66,6 +66,7 @@ function createFlagMap(enabled: boolean): CallerFeatureFlags {
 		'files-workspace': false,
 		'd1-replica-reads': false,
 		'demo-indicator': enabled,
+		'package-wasm-modules': false,
 		profiles: false,
 		'mcp-events-extension': false,
 		'package-credential-suppliers': false,

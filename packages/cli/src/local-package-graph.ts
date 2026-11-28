@@ -36,6 +36,14 @@ const esModuleLexerReady = initEsModuleLexer()
  *
  * Platform tracking: https://github.com/kody-hq/kody/issues/2808
  */
+/**
+ * Module kinds this CLI can embed from a package graph. Origin refuses to
+ * send a module kind the client did not list (a CLI without `wasm-modules`
+ * never receives Wasm), so add a kind only once local execute can load it.
+ */
+export const packageGraphClientCapabilitiesHeader = 'x-kody-client-capabilities'
+export const packageGraphClientCapabilities = 'esm-modules'
+
 export const localPackageGraphPath = 'v1/local-execute/package-graph'
 
 /** Linked from user-facing errors when the package-graph API is missing or blocked. */
@@ -924,6 +932,7 @@ export async function fetchLocalPackageGraph(
 				'content-type': 'application/json',
 				authorization: `Bearer ${input.token}`,
 				'user-agent': `${cliName}/${readPackageVersion()}`,
+				[packageGraphClientCapabilitiesHeader]: packageGraphClientCapabilities,
 			},
 			body: JSON.stringify({
 				code: requestCode,

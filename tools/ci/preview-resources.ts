@@ -25,6 +25,7 @@ import {
 	ensureR2Bucket,
 	ensureR2BucketLifecycle,
 	packageRunStagingLifecyclePolicy,
+	packageWasmStagingLifecyclePolicy,
 	fail,
 	isWranglerNotFoundOutput,
 	listD1Databases,
@@ -215,6 +216,11 @@ export function buildPreviewResourceNames(workerName: string) {
 		'-file-blobs',
 		maxLen,
 	)
+	const packageWasmBucketName = truncateWithSuffix(
+		workerName,
+		'-package-wasm',
+		maxLen,
+	)
 	const operatorBackupsBucketName = truncateWithSuffix(
 		workerName,
 		operatorBackupsSuffix,
@@ -249,6 +255,7 @@ export function buildPreviewResourceNames(workerName: string) {
 		emailBlobsBucketName,
 		repoSessionBlobsBucketName,
 		fileBlobsBucketName,
+		packageWasmBucketName,
 		operatorBackupsBucketName,
 		webhookDispatchQueueName,
 		webhookDispatchDeadLetterQueueName,
@@ -558,6 +565,7 @@ async function ensurePreviewResources(options: CliOptions) {
 		emailBlobsBucketName,
 		repoSessionBlobsBucketName,
 		fileBlobsBucketName,
+		packageWasmBucketName,
 		operatorBackupsBucketName,
 		webhookDispatchQueueName,
 		webhookDispatchDeadLetterQueueName,
@@ -613,6 +621,15 @@ async function ensurePreviewResources(options: CliOptions) {
 	})
 	const fileBlobs = await ensureR2Bucket({
 		name: fileBlobsBucketName,
+		dryRun: options.dryRun,
+	})
+	const packageWasm = await ensureR2Bucket({
+		name: packageWasmBucketName,
+		dryRun: options.dryRun,
+	})
+	ensureR2BucketLifecycle({
+		name: packageWasm.name,
+		policy: packageWasmStagingLifecyclePolicy,
 		dryRun: options.dryRun,
 	})
 	const operatorBackups = await ensureR2Bucket({
@@ -711,6 +728,7 @@ async function ensurePreviewResources(options: CliOptions) {
 		emailBlobsBucketName: emailBlobs.name,
 		repoSessionBlobsBucketName: repoSessionBlobs.name,
 		fileBlobsBucketName: fileBlobs.name,
+		packageWasmBucketName: packageWasm.name,
 		operatorBackupsBucketName: operatorBackups.name,
 		artifactsNamespace,
 		workerVars: {
@@ -848,6 +866,7 @@ export async function cleanupPreviewResources(options: PreviewCleanupOptions) {
 		emailBlobsBucketName,
 		repoSessionBlobsBucketName,
 		fileBlobsBucketName,
+		packageWasmBucketName,
 		operatorBackupsBucketName,
 		artifactsNamespace,
 	} = buildPreviewResourceNames(options.workerName)
@@ -865,6 +884,7 @@ export async function cleanupPreviewResources(options: PreviewCleanupOptions) {
 		[emailBlobsBucketName, 'r2'] as const,
 		[repoSessionBlobsBucketName, 'r2'] as const,
 		[fileBlobsBucketName, 'r2'] as const,
+		[packageWasmBucketName, 'r2'] as const,
 		[operatorBackupsBucketName, 'r2'] as const,
 		...queuePlan.queueNames.map((name) => [name, 'queue'] as const),
 		[artifactsNamespace, 'artifacts'] as const,
@@ -943,6 +963,7 @@ export async function cleanupPreviewResources(options: PreviewCleanupOptions) {
 		emailBlobsBucketName,
 		repoSessionBlobsBucketName,
 		fileBlobsBucketName,
+		packageWasmBucketName,
 		operatorBackupsBucketName,
 	]) {
 		await attempt(`r2 ${name}`, async () => {

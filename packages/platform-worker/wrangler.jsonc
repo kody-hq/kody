@@ -296,6 +296,11 @@
 					"binding": "REPO_SESSION_BLOBS",
 					"bucket_name": "kody-repo-session-blobs",
 				},
+				// Published package Wasm bytes, read when hydrating artifacts.
+				{
+					"binding": "PACKAGE_WASM",
+					"bucket_name": "kody-package-wasm",
+				},
 				{
 					"binding": "FILE_BLOBS",
 					"bucket_name": "kody-file-blobs",
@@ -540,6 +545,11 @@
 				{
 					"binding": "REPO_SESSION_BLOBS",
 					"bucket_name": "kody-preview-repo-session-blobs",
+				},
+				// Published package Wasm bytes, read when hydrating artifacts.
+				{
+					"binding": "PACKAGE_WASM",
+					"bucket_name": "kody-preview-package-wasm",
 				},
 				{
 					"binding": "FILE_BLOBS",

@@ -124,6 +124,17 @@ export const featureFlagDefinitions = [
 		// admin notice), not to move a product metric.
 	},
 	{
+		key: 'package-wasm-modules',
+		removeWhen:
+			'Direct WebAssembly imports in packages ship to every org; delete the flag and the publish gate.',
+		reviewBy: '2027-03-01',
+		defaultEnabled: false,
+		description:
+			'Lets publish store WebAssembly modules in package artifacts. Enable per org with an org override; readers in every Worker already hydrate stored Wasm, so turning it off never strands a published package.',
+		// Intentionally no successMetric yet: publish wiring lands with the
+		// server import support that reads this flag.
+	},
+	{
 		key: 'profiles',
 		removeWhen: 'Profiles graduate (ADR 0092); delete the flag and gate sites.',
 		reviewBy: '2027-02-01',
