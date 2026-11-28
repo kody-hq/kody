@@ -8,6 +8,7 @@ import {
 	storePackageWasmExternals,
 } from './package-wasm-externals.ts'
 import { packageWasmModuleMaxBytes } from './package-wasm-bundle-plugin.ts'
+import { prepareKodyGraphFiles } from './module-graph-import-rewriting.ts'
 
 const wasmBytes = Uint8Array.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0])
 const url = 'https://cdn.example.com/engine-1.2.3.wasm'
@@ -136,11 +137,13 @@ test('fetch stops reading past the per-module cap', async () => {
 
 test('store reuses an object already stored under the pinned hash', async () => {
 	const fetchMock = stubFetch()
-	const bucket = { head: vi.fn(async () => ({})), put: vi.fn() }
-	await storePackageWasmExternals({
+	const bucket = { head: vi.fn(async () => ({ size: 16 })), put: vi.fn() }
+	const entry = await external()
+	const byteSizes = await storePackageWasmExternals({
 		env: { PACKAGE_WASM: bucket } as unknown as Env,
-		externals: [await external()],
+		externals: [entry],
 	})
+	expect(byteSizes).toEqual(new Map([[entry.sha256, 16]]))
 	expect(fetchMock).not.toHaveBeenCalled()
 	expect(bucket.put).not.toHaveBeenCalled()
 })
@@ -149,13 +152,58 @@ test('store writes fetched bytes under the content address with the source url',
 	stubFetch(new Response(wasmBytes))
 	const bucket = { head: vi.fn(async () => null), put: vi.fn() }
 	const entry = await external()
-	await storePackageWasmExternals({
+	const byteSizes = await storePackageWasmExternals({
 		env: { PACKAGE_WASM: bucket } as unknown as Env,
 		externals: [entry],
 	})
+	expect(byteSizes).toEqual(new Map([[entry.sha256, wasmBytes.byteLength]]))
 	expect(bucket.put).toHaveBeenCalledWith(
 		`sha256/${entry.sha256.slice(0, 2)}/${entry.sha256}.wasm`,
 		wasmBytes,
 		{ sha256: entry.sha256, customMetadata: { sourceUrl: url } },
 	)
+})
+
+test('graph prep reads only reachable externals, once per source tree', async () => {
+	const used = await external()
+	const unusedSha256 = 'b'.repeat(64)
+	const sourceFiles = {
+		'package.json': JSON.stringify({
+			name: '@demo/wasm',
+			kody: {
+				description: 'demo',
+				exports: { '.': './src/a.ts', './b': './src/b.ts' },
+				wasm: {
+					'./vendor/engine.wasm': { url, sha256: used.sha256 },
+					'./vendor/unused.wasm': { url, sha256: unusedSha256 },
+				},
+			},
+		}),
+		'src/a.ts': "import m from '../vendor/engine.wasm'\nexport default m\n",
+		'src/b.ts': "import m from '../vendor/engine.wasm'\nexport default m\n",
+	}
+	const get = vi.fn(async () => ({
+		arrayBuffer: async () => wasmBytes.slice().buffer,
+	}))
+	const env = { PACKAGE_WASM: { get } } as unknown as Env
+	const prepare = (entryPoint: string) =>
+		prepareKodyGraphFiles({
+			env,
+			baseUrl: 'https://kody.test',
+			userId: 'user-1',
+			sourceFiles,
+			entryPoint,
+		})
+	const [a, b] = await Promise.all([prepare('src/a.ts'), prepare('src/b.ts')])
+	expect(get).toHaveBeenCalledTimes(1)
+	expect(get).toHaveBeenCalledWith(
+		`sha256/${used.sha256.slice(0, 2)}/${used.sha256}.wasm`,
+	)
+	for (const prepared of [a, b]) {
+		const paths = Object.keys(prepared.files)
+		expect(paths.some((path) => path.endsWith('vendor/engine.wasm'))).toBe(true)
+		expect(paths.some((path) => path.endsWith('vendor/unused.wasm'))).toBe(
+			false,
+		)
+	}
 })

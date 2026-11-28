@@ -347,6 +347,49 @@ test('kody.wasm refuses a path that is also a repo file before fetching', async 
 	)
 })
 
+test('kody.wasm counts every external toward the per-package limit', async () => {
+	mockModule.isPackageWasmModulesEnabledForOwner.mockResolvedValueOnce(true)
+	const externals = Object.fromEntries(
+		['a', 'b', 'c'].map((name) => [
+			`./src/${name}.wasm`,
+			{ url: `https://cdn.example.com/${name}.wasm`, sha256: name.repeat(64) },
+		]),
+	)
+	const files = new Map<string, string>([
+		[
+			'package.json',
+			packageJson(
+				'deferred-wasm-external-total',
+				{ wasm: externals },
+				{
+					'.': './src/a.ts',
+					'./b': './src/b.ts',
+					'./c': './src/c.ts',
+				},
+			),
+		],
+		...docs,
+		...['a', 'b', 'c'].map(
+			(name) =>
+				[
+					`src/${name}.ts`,
+					`import m from './${name}.wasm'\nexport default async () => m\n`,
+				] as [string, string],
+		),
+		['src/job.ts', 'export default async () => ({ ok: true })\n'],
+	])
+	const bucket = { head: vi.fn(async () => ({ size: 12 * 1024 * 1024 })) }
+	const { result } = await runDeferred(files, {
+		APP_DB: {},
+		PACKAGE_WASM: bucket,
+	} as unknown as Env)
+	const bundle = result.results.find((entry) => entry.kind === 'bundle')
+	expect(bundle).toMatchObject({ ok: false })
+	expect(bundle?.message).toContain(
+		`The package's WebAssembly is ${3 * 12 * 1024 * 1024} bytes, over the`,
+	)
+})
+
 test('deferred bundle check still typechecks in an isolate and does not start bundle-chunk isolates', async () => {
 	const files = new Map<string, string>([
 		[

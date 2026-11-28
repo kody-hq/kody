@@ -72,8 +72,9 @@ export function findPackageWasmExternalProblems(input: {
 export async function storePackageWasmExternals(input: {
 	env: Env
 	externals: ReadonlyArray<PackageWasmExternal>
-}) {
+}): Promise<Map<string, number>> {
 	const bucket = getPackageWasmBucket(input.env)
+	const byteSizes = new Map<string, number>()
 	for (const external of input.externals) {
 		try {
 			assertPackageWasmSha256Allowed(external.sha256)
@@ -83,32 +84,54 @@ export async function storePackageWasmExternals(input: {
 			)
 		}
 		const key = buildPackageWasmR2Key(external.sha256)
-		if (await bucket.head(key)) continue
+		const existing = await bucket.head(key)
+		if (existing) {
+			byteSizes.set(external.sha256, existing.size)
+			continue
+		}
 		const bytes = await fetchPackageWasmExternal(external)
 		await bucket.put(key, bytes, {
 			sha256: external.sha256,
 			customMetadata: { sourceUrl: external.url },
 		})
+		byteSizes.set(external.sha256, bytes.byteLength)
 	}
+	return byteSizes
 }
 
-/** Reads stored externals as snapshot strings, the form bundler files use. */
+const loadedExternalFiles = new WeakMap<object, Map<string, Promise<string>>>()
+
+/**
+ * Reads stored externals as snapshot strings, the form bundler files use.
+ * `scope` (the publish's source tree) shares one string per binary across
+ * the entry points of a publish.
+ */
 export async function loadPackageWasmExternalFiles(input: {
 	env: Env
 	externals: ReadonlyArray<PackageWasmExternal>
+	scope: object
 }): Promise<Record<string, string>> {
+	let loaded = loadedExternalFiles.get(input.scope)
+	if (!loaded) {
+		loaded = new Map()
+		loadedExternalFiles.set(input.scope, loaded)
+	}
 	const files: Record<string, string> = {}
 	for (const external of input.externals) {
 		if (external.target === 'client') continue
-		const bytes = await readPackageWasmObject({
-			env: input.env,
-			key: buildPackageWasmR2Key(external.sha256),
-			sha256: external.sha256,
-		})
-		files[external.path] = bytesToSnapshotString(
-			new Uint8Array(bytes),
-			external.path,
-		)
+		let content = loaded.get(external.sha256)
+		if (!content) {
+			content = readPackageWasmObject({
+				env: input.env,
+				key: buildPackageWasmR2Key(external.sha256),
+				sha256: external.sha256,
+			}).then((bytes) =>
+				bytesToSnapshotString(new Uint8Array(bytes), external.path),
+			)
+			loaded.set(external.sha256, content)
+			content.catch(() => loaded.delete(external.sha256))
+		}
+		files[external.path] = await content
 	}
 	return files
 }

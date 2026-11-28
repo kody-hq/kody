@@ -50,6 +50,8 @@ import {
 	formatWasmImportsMessage,
 } from './unresolved-relative-imports.ts'
 import { isPackageWasmModulesEnabledForOwner } from '#worker/package-runtime/package-wasm-flag.ts'
+import { packageWasmPackageMaxBytes } from '#worker/package-runtime/package-wasm-bundle-plugin.ts'
+import { resolveRelativeModulePath } from '#worker/package-runtime/module-graph-paths.ts'
 import {
 	collectStaticKodyPackageImportsFromFiles,
 	isTypeDeclarationFilePath,
@@ -2439,8 +2441,9 @@ export async function runRepoChecks(input: {
 			if (problems.length > 0) {
 				return { ok: false, message: problems.join('\n') }
 			}
+			let externalByteSizes: Map<string, number>
 			try {
-				await storePackageWasmExternals({
+				externalByteSizes = await storePackageWasmExternals({
 					env: bundleContext.env,
 					externals: wasmExternals,
 				})
@@ -2449,6 +2452,26 @@ export async function runRepoChecks(input: {
 					return { ok: false, message: error.message }
 				}
 				throw error
+			}
+			// Each bundle caps its own Wasm; this caps the package across
+			// entry points.
+			const repoWasmByteSizes = new Map<string, number>()
+			for (const { importer, specifier } of wasm) {
+				const path = resolveRelativeModulePath(importer, specifier)
+				const content = path == null ? undefined : sourceFiles[path]
+				if (path != null && content != null) {
+					repoWasmByteSizes.set(path, content.length)
+				}
+			}
+			const totalBytes = [
+				...externalByteSizes.values(),
+				...repoWasmByteSizes.values(),
+			].reduce((sum, size) => sum + size, 0)
+			if (totalBytes > packageWasmPackageMaxBytes) {
+				return {
+					ok: false,
+					message: `The package's WebAssembly is ${totalBytes} bytes, over the ${packageWasmPackageMaxBytes} byte limit per package.`,
+				}
 			}
 			return null
 		}
