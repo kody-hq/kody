@@ -9,6 +9,7 @@ const repo = vi.hoisted(() => ({
 	getMcpServerSettingRowByName: vi.fn(),
 	insertMcpServerSettingRow: vi.fn(),
 	updateMcpServerSettingRow: vi.fn(),
+	renameMcpServerSettingRow: vi.fn(),
 	deleteMcpServerSettingRow: vi.fn(),
 	listMcpServerSettingRows: vi.fn(),
 	updateMcpServerSettingUsageRow: vi.fn(),

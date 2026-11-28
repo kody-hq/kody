@@ -140,20 +140,38 @@ export async function updateMcpServerSettingRow(input: {
 	const result = await input.db
 		.prepare(
 			`UPDATE mcp_server_settings
-			SET name = ?,
-				url = ?,
+			SET url = ?,
 				enabled = ?,
 				updated_at = ?
 			WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}`,
 		)
 		.bind(
-			input.row.name,
 			input.row.url,
 			input.row.enabled ? 1 : 0,
 			input.row.updated_at ?? now,
 			input.row.user_id,
 			input.row.id,
 		)
+		.run()
+	return (result.meta.changes ?? 0) > 0
+}
+
+/** Writes only the name, and only while the row still has `fromName`. */
+export async function renameMcpServerSettingRow(input: {
+	db: D1Database
+	userId: string
+	id: string
+	fromName: string
+	toName: string
+	updatedAt: string
+}): Promise<boolean> {
+	const result = await input.db
+		.prepare(
+			`UPDATE mcp_server_settings
+			SET name = ?, updated_at = ?
+			WHERE user_id = ? AND id = ? AND name = ?${andLiveDeletedAtSql()}`,
+		)
+		.bind(input.toName, input.updatedAt, input.userId, input.id, input.fromName)
 		.run()
 	return (result.meta.changes ?? 0) > 0
 }

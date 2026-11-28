@@ -55,6 +55,7 @@ import {
 	listMcpServerSettingRows,
 	updateMcpServerSettingLastErrorRow,
 	updateMcpServerSettingRow,
+	renameMcpServerSettingRow,
 	updateMcpServerSettingUsageRow,
 } from './settings-repo.ts'
 import type {
@@ -401,7 +402,15 @@ export async function renameMcpServer(input: {
 	if (!existing) {
 		throw new McpCallerError(mcpServerSettingNotFoundMessage)
 	}
-	if (existing.name === name) return toMetadata(existing)
+	const hub = createMcpClientHubClient({
+		env: input.env,
+		userId: input.userId,
+	})
+	if (existing.name === name) {
+		// Repairs the hub label when an earlier rename saved the name first.
+		await hub.renameServer({ serverId: existing.id, name })
+		return toMetadata(existing)
+	}
 	if (
 		await isIntegrationNameTaken({
 			db: input.env.APP_DB,
@@ -418,15 +427,21 @@ export async function renameMcpServer(input: {
 		name,
 		updated_at: new Date().toISOString(),
 	} satisfies McpServerSettingRow
-	const updated = await updateMcpServerSettingRow({ db: input.env.APP_DB, row })
+	const updated = await renameMcpServerSettingRow({
+		db: input.env.APP_DB,
+		userId: input.userId,
+		id: existing.id,
+		fromName: existing.name,
+		toName: name,
+		updatedAt: row.updated_at,
+	})
 	if (!updated) {
-		throw new McpCallerError(mcpServerSettingNotFoundMessage)
+		throw new McpCallerError(
+			'The server changed while renaming it. Try the rename again.',
+		)
 	}
 	invalidateEnabledMcpServerRefsCache({ userId: input.userId })
-	await createMcpClientHubClient({
-		env: input.env,
-		userId: input.userId,
-	}).renameServer({ serverId: existing.id, name })
+	await hub.renameServer({ serverId: existing.id, name })
 	return toMetadata(row)
 }
 
