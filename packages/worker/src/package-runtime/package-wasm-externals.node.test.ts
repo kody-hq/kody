@@ -26,7 +26,9 @@ async function external(bytes: Uint8Array = wasmBytes) {
 }
 
 function stubFetch(...responses: Array<Response>) {
-	const fetchMock = vi.fn(async () => responses.shift()!)
+	const fetchMock = vi.fn(async (_input: URL, _init?: RequestInit) =>
+		responses.shift()!,
+	)
 	vi.stubGlobal('fetch', fetchMock)
 	return fetchMock
 }
