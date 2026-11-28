@@ -272,6 +272,7 @@ test('native account and session reads batch user/role, flag, and organization r
 		'files-workspace': false,
 		'd1-replica-reads': false,
 		'demo-indicator': true,
+		'package-wasm-modules': false,
 		profiles: true,
 		'mcp-events-extension': false,
 		'package-credential-suppliers': false,

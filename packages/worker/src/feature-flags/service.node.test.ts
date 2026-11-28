@@ -316,6 +316,7 @@ const registryKeys = [
 	'files-workspace',
 	'd1-replica-reads',
 	'demo-indicator',
+	'package-wasm-modules',
 	'mcp-events-extension',
 	'package-credential-suppliers',
 	'repo-push-queue',
