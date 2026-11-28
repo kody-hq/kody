@@ -391,25 +391,27 @@ test('kody.wasm counts every external toward the per-package limit', async () =>
 	)
 })
 
-test('kody.wasm counts a binary that is also a repo file once toward the package limit', async () => {
+async function runWasmTotalCase(input: { externalMatchesRepo: boolean }) {
 	mockModule.isPackageWasmModulesEnabledForOwner.mockResolvedValueOnce(true)
 	const mib = 1024 * 1024
-	// 7 MiB repo binary, the same bytes as one external, plus two 10 MiB
-	// externals: 27 MiB distinct, 34 MiB if the shared binary counted twice.
+	// A 7 MiB repo binary plus three externals (7, 10 and 10 MiB). When the
+	// 7 MiB external is the repo binary, the package holds 27 MiB of distinct
+	// Wasm; otherwise 34 MiB.
 	const repoBytes = new Uint8Array(7 * mib)
 	repoBytes.set([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0])
 	const repoWasm = Buffer.from(repoBytes).toString('latin1')
 	const repoSha256 = await sha256Hex(repoBytes)
+	const sameSha256 = input.externalMatchesRepo ? repoSha256 : 'd'.repeat(64)
 	const files = new Map<string, string>([
 		[
 			'package.json',
 			packageJson(
-				'deferred-wasm-external-dedupe',
+				'deferred-wasm-external-total-dedupe',
 				{
 					wasm: {
 						'./src/same.wasm': {
 							url: 'https://cdn.example.com/same.wasm',
-							sha256: repoSha256,
+							sha256: sameSha256,
 						},
 						'./src/other.wasm': wasmExternal,
 						'./src/third.wasm': {
@@ -431,15 +433,27 @@ test('kody.wasm counts a binary that is also a repo file once toward the package
 	])
 	const bucket = {
 		head: vi.fn(async (key: string) => ({
-			size: (key.includes(repoSha256) ? 7 : 10) * mib,
+			size: (key.includes(sameSha256) ? 7 : 10) * mib,
 		})),
 	}
 	const { result } = await runDeferred(files, {
 		APP_DB: {},
 		PACKAGE_WASM: bucket,
 	} as unknown as Env)
-	expect(result.results.find((entry) => entry.kind === 'bundle')).toEqual(
+	return result.results.find((entry) => entry.kind === 'bundle')
+}
+
+test('kody.wasm counts a binary that is also a repo file once toward the package limit', async () => {
+	expect(await runWasmTotalCase({ externalMatchesRepo: true })).toEqual(
 		deferredBundle,
+	)
+})
+
+test('repo .wasm files count toward the package limit with kody.wasm externals', async () => {
+	const bundle = await runWasmTotalCase({ externalMatchesRepo: false })
+	expect(bundle).toMatchObject({ ok: false })
+	expect(bundle?.message).toContain(
+		`The package's WebAssembly is ${34 * 1024 * 1024} bytes, over the`,
 	)
 })
 
