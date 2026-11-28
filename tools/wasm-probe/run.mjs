@@ -116,7 +116,8 @@ function short(result) {
 }
 
 const datasetField = 'workersInvocationsByOwnerAndScriptGroups'
-const typeRef = '{ name kind ofType { name kind ofType { name kind } } }'
+const typeRef =
+	'{ name kind ofType { name kind ofType { name kind ofType { name kind ofType { name } } } } }'
 const typeQuery = `query($name: String!) { __type(name: $name) { fields { name args { name type ${typeRef} } type ${typeRef} } inputFields { name } } }`
 
 function unwrap(type) {
@@ -438,6 +439,7 @@ async function runProbe() {
 		results.hold.push({ mib, maxHeld, error })
 	}
 
+	results.analytics = await analyticsChecks()
 	results.billing = {
 		date: isoDate(Date.now()),
 		expectedDistinctDynamicWorkers: calledIds.size,

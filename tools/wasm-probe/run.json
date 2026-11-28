@@ -1,6 +1,10 @@
 {
-	"mode": "permissions",
-	"keepWorker": false,
-	"deletedScriptsToRead": ["kody-wasm-probe-46178097218"],
+	"mode": "probe",
+	"keepWorker": true,
+	"deletedScriptsToRead": [
+		"kody-wasm-probe-46178097218",
+		"kody-wasm-probe-46178557070",
+		"kody-wasm-probe-46180016663"
+	],
 	"billing": null
 }
