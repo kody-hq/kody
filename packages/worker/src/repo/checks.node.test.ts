@@ -1,6 +1,6 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import type * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 
@@ -106,26 +106,32 @@ function findCheck(result: RepoCheckRun, kind: string) {
 }
 
 function setupDefaultBundleMocks() {
-	mockModule.buildKodyAppBundle.mockResolvedValue({
-		mainModule: 'dist/app.js',
-		modules: {
-			'dist/app.js':
-				'export default { async fetch() { return new Response("ok") } }',
-		},
-		dependencies: [],
-	})
-	mockModule.buildKodyModuleBundle.mockResolvedValue({
-		mainModule: 'dist/module.js',
-		modules: {
-			'dist/module.js': 'export default async function run() { return "ok" }',
-		},
-		dependencies: [],
-	})
-	mockModule.buildKodyImportableModuleBundle.mockResolvedValue({
-		mainModule: 'dist/importable.js',
-		modules: { 'dist/importable.js': 'export const ready = true' },
-		dependencies: [],
-	})
+	mockModule.buildKodyAppBundle.mockReturnValue(
+		Effect.succeed({
+			mainModule: 'dist/app.js',
+			modules: {
+				'dist/app.js':
+					'export default { async fetch() { return new Response("ok") } }',
+			},
+			dependencies: [],
+		}),
+	)
+	mockModule.buildKodyModuleBundle.mockReturnValue(
+		Effect.succeed({
+			mainModule: 'dist/module.js',
+			modules: {
+				'dist/module.js': 'export default async function run() { return "ok" }',
+			},
+			dependencies: [],
+		}),
+	)
+	mockModule.buildKodyImportableModuleBundle.mockReturnValue(
+		Effect.succeed({
+			mainModule: 'dist/importable.js',
+			modules: { 'dist/importable.js': 'export const ready = true' },
+			dependencies: [],
+		}),
+	)
 }
 
 async function runChecks(

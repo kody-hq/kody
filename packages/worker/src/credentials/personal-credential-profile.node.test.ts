@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
@@ -34,20 +35,17 @@ vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof AuthorizeModule>()
 	return {
 		...actual,
-		computeEffectivePermissions: async ({
-			request,
-		}: {
-			request: RequestContext
-		}) => ({
-			orgId: request.org.id,
-			permissions: new Set(),
-			isOwner: false,
-			resourcePermissions: new Map(),
-			credentialScopes: null,
-			profileChain: request.credential.profileId
-				? (chains.get(request.credential.profileId) ?? null)
-				: null,
-		}),
+		computeEffectivePermissions: ({ request }: { request: RequestContext }) =>
+			Effect.sync(() => ({
+				orgId: request.org.id,
+				permissions: new Set(),
+				isOwner: false,
+				resourcePermissions: new Map(),
+				credentialScopes: null,
+				profileChain: request.credential.profileId
+					? (chains.get(request.credential.profileId) ?? null)
+					: null,
+			})),
 	}
 })
 

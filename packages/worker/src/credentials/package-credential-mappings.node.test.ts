@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import type { CredentialMappingChange } from '#universal/credential-contracts.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
@@ -40,12 +41,16 @@ vi.mock('#worker/jobs/manager-client.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof ManagerClient>()
 	return {
 		...actual,
-		syncJobManagerAlarm: async (
+		syncJobManagerAlarm: (
 			input: Parameters<typeof actual.syncJobManagerAlarm>[0],
-		) => {
-			if (alarm.fail) throw new Error('alarm sync failed')
-			return await runEdge(actual.syncJobManagerAlarm(input))
-		},
+		) =>
+			Effect.tryPromise({
+				try: async () => {
+					if (alarm.fail) throw new Error('alarm sync failed')
+					return await runEdge(actual.syncJobManagerAlarm(input))
+				},
+				catch: (error) => error,
+			}),
 	}
 })
 

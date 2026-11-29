@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 
@@ -38,21 +39,27 @@ const manifest = JSON.stringify({
 })
 
 test('runRepoChecks fails publish when root README.md or AGENTS.md is missing or empty', async () => {
-	mockModule.buildKodyAppBundle.mockResolvedValue({
-		mainModule: 'dist/app.js',
-		modules: { 'dist/app.js': 'export default {}' },
-		dependencies: [],
-	})
-	mockModule.buildKodyModuleBundle.mockResolvedValue({
-		mainModule: 'dist/module.js',
-		modules: { 'dist/module.js': 'export default async function run() {}' },
-		dependencies: [],
-	})
-	mockModule.buildKodyImportableModuleBundle.mockResolvedValue({
-		mainModule: 'dist/importable.js',
-		modules: { 'dist/importable.js': 'export const ready = true' },
-		dependencies: [],
-	})
+	mockModule.buildKodyAppBundle.mockReturnValue(
+		Effect.succeed({
+			mainModule: 'dist/app.js',
+			modules: { 'dist/app.js': 'export default {}' },
+			dependencies: [],
+		}),
+	)
+	mockModule.buildKodyModuleBundle.mockReturnValue(
+		Effect.succeed({
+			mainModule: 'dist/module.js',
+			modules: { 'dist/module.js': 'export default async function run() {}' },
+			dependencies: [],
+		}),
+	)
+	mockModule.buildKodyImportableModuleBundle.mockReturnValue(
+		Effect.succeed({
+			mainModule: 'dist/importable.js',
+			modules: { 'dist/importable.js': 'export const ready = true' },
+			dependencies: [],
+		}),
+	)
 
 	const cases: Array<[Record<string, string>, string]> = [
 		[{}, 'README.md and AGENTS.md'],

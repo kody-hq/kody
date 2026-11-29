@@ -10,7 +10,7 @@ import type * as EntitySources from './entity-sources.ts'
 import type * as IdentityIcon from './identity-icon.ts'
 
 const mockModule = vi.hoisted(() => ({
-	getSavedPackageById: vi.fn(async () => null as unknown),
+	getSavedPackageById: vi.fn(() => Effect.succeed(null as unknown)),
 	getEntitySourceById: vi.fn(),
 	updateEntitySource: vi.fn<
 		(
@@ -50,11 +50,11 @@ const mockModule = vi.hoisted(() => ({
 	writePublishedPublishChecksVersion: vi.fn<
 		typeof PublishedRuntimeArtifacts.writePublishedPublishChecksVersion
 	>(() => Effect.succeed(undefined)),
-	storePublishedCredentialNeeds: vi.fn(
-		async (_input?: unknown) => null as unknown,
+	storePublishedCredentialNeeds: vi.fn((_input?: unknown) =>
+		Effect.succeed(null as unknown),
 	),
-	storePublishedCredentialStamp: vi.fn(
-		async (_input?: unknown) => null as unknown,
+	storePublishedCredentialStamp: vi.fn((_input?: unknown) =>
+		Effect.succeed(null as unknown),
 	),
 	loadLockedSavedPackage: vi.fn<typeof PublishLock.loadLockedSavedPackage>(() =>
 		Effect.succeed(null),
@@ -62,13 +62,15 @@ const mockModule = vi.hoisted(() => ({
 	requireCredentialNeedsApproval: vi.fn<
 		typeof NeedsApproval.requireCredentialNeedsApproval
 	>(() => Effect.succeed(null)),
-	syncActiveCommunityListingToPublishedCommit: vi.fn(
-		async (_input?: unknown) => 'skipped' as const,
+	syncActiveCommunityListingToPublishedCommit: vi.fn((_input?: unknown) =>
+		Effect.succeed('skipped' as const),
 	),
-	recordPackageAppPublisher: vi.fn(async (_input: unknown) => {}),
-	recordPackageAppPublisherUnknown: vi.fn(async (_input: unknown) => {}),
+	recordPackageAppPublisher: vi.fn((_input: unknown) => Effect.sync(() => {})),
+	recordPackageAppPublisherUnknown: vi.fn((_input: unknown) =>
+		Effect.sync(() => {}),
+	),
 	resolvePackageAppPublishingPerson: vi.fn(
-		async (input: { personId: string | null }) => input.personId,
+		(input: { personId: string | null }) => Effect.succeed(input.personId),
 	),
 }))
 
@@ -77,7 +79,7 @@ vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
 		mockModule.recordPackageAppPublisher(input),
 	recordPackageAppPublisherUnknown: (input: unknown) =>
 		mockModule.recordPackageAppPublisherUnknown(input),
-	packageAppProfileIsCurrent: async () => true,
+	packageAppProfileIsCurrent: () => Effect.succeed(true),
 	resolvePackageAppPublishingPerson: (input: { personId: string | null }) =>
 		mockModule.resolvePackageAppPublishingPerson(input),
 }))
@@ -265,9 +267,11 @@ function setupPublish(sourceOverrides: Record<string, unknown> = {}) {
 	mockModule.deletePublishedSourceSnapshot.mockReturnValue(
 		Effect.succeed(undefined),
 	)
-	mockModule.loadPublishedSourceSnapshot.mockResolvedValue({
-		files: { 'package.json': '{}' },
-	})
+	mockModule.loadPublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed({
+			files: { 'package.json': '{}' },
+		}),
+	)
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(false)
 	mockModule.publishedPublishChecksAreCurrent.mockReturnValue(
 		Effect.succeed(true),
@@ -275,13 +279,15 @@ function setupPublish(sourceOverrides: Record<string, unknown> = {}) {
 	mockModule.writePublishedPublishChecksVersion.mockReturnValue(
 		Effect.succeed(undefined),
 	)
-	mockModule.storePublishedCredentialNeeds.mockResolvedValue(null)
-	mockModule.storePublishedCredentialStamp.mockResolvedValue(null)
+	mockModule.storePublishedCredentialNeeds.mockReturnValue(Effect.succeed(null))
+	mockModule.storePublishedCredentialStamp.mockReturnValue(Effect.succeed(null))
 	mockModule.loadLockedSavedPackage.mockReturnValue(Effect.succeed(null))
 	mockModule.requireCredentialNeedsApproval.mockReturnValue(
 		Effect.succeed(null),
 	)
-	mockModule.getEntitySourceById.mockResolvedValue(source(sourceOverrides))
+	mockModule.getEntitySourceById.mockReturnValue(
+		Effect.succeed(source(sourceOverrides)),
+	)
 }
 
 function publish(
@@ -305,7 +311,7 @@ function publish(
 
 test('publishes an external fast-forward ref after checks pass', async () => {
 	setupPublish({ external_check_until: '2026-05-04T04:00:00.000Z' })
-	mockModule.runRepoChecks.mockResolvedValue(passingChecks)
+	mockModule.runRepoChecks.mockReturnValue(Effect.succeed(passingChecks))
 	const phaseTimings = { clone_ms: 9 }
 
 	const published = await publish({
@@ -345,7 +351,9 @@ test('publishes an external fast-forward ref after checks pass', async () => {
 		'package.json': '{"name":"@scope/demo"}',
 		'src/index.ts': 'export default async () => null',
 	}
-	mockModule.runRepoChecks.mockResolvedValue({ ...passingChecks, sourceFiles })
+	mockModule.runRepoChecks.mockReturnValue(
+		Effect.succeed({ ...passingChecks, sourceFiles }),
+	)
 
 	const withRuntimeArtifacts = await publish({ env: kvEnv, files: undefined })
 
@@ -365,10 +373,12 @@ test('publishes an external fast-forward ref after checks pass', async () => {
 	)
 	setupPublish()
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
-	mockModule.runRepoChecks.mockResolvedValue({
-		...passingChecks,
-		sourceFiles: { ...sourceFiles, 'public/mark.png': utf8Corrupted },
-	})
+	mockModule.runRepoChecks.mockReturnValue(
+		Effect.succeed({
+			...passingChecks,
+			sourceFiles: { ...sourceFiles, 'public/mark.png': utf8Corrupted },
+		}),
+	)
 	const binarySafe = await publish({
 		env: kvEnv,
 		files: { ...sourceFiles, 'public/mark.png': pngLatin1 },
@@ -384,7 +394,7 @@ test('publishes an external fast-forward ref after checks pass', async () => {
 test('publish snapshot, credential scans, and finalize skip .kodyignore matches', async () => {
 	setupPublish()
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
-	mockModule.runRepoChecks.mockResolvedValue(passingChecks)
+	mockModule.runRepoChecks.mockReturnValue(Effect.succeed(passingChecks))
 	const files = {
 		'package.json': '{"name":"@example/demo"}',
 		'.kodyignore': 'fixtures/\n',
@@ -415,7 +425,7 @@ test('publish snapshot, credential scans, and finalize skip .kodyignore matches'
 test('clone-path publish matches .kodyignore against the repo-relative source root', async () => {
 	setupPublish({ source_root: '/packages/demo/' })
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
-	mockModule.runRepoChecks.mockResolvedValue(passingChecks)
+	mockModule.runRepoChecks.mockReturnValue(Effect.succeed(passingChecks))
 	const files = {
 		'README.md': '# repo\n',
 		'packages/demo/package.json': '{"name":"@example/demo"}',
@@ -440,13 +450,15 @@ test('workspace-path publish stores check files keyed from the repo root', async
 		manifest_path: 'packages/demo/package.json',
 	})
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
-	mockModule.runRepoChecks.mockResolvedValue({
-		...passingChecks,
-		sourceFiles: {
-			'package.json': '{"name":"@example/demo"}',
-			'src/index.ts': 'export default async () => null',
-		},
-	})
+	mockModule.runRepoChecks.mockReturnValue(
+		Effect.succeed({
+			...passingChecks,
+			sourceFiles: {
+				'package.json': '{"name":"@example/demo"}',
+				'src/index.ts': 'export default async () => null',
+			},
+		}),
+	)
 
 	await expect(
 		publish({ env: kvEnv, files: undefined }),
@@ -495,14 +507,18 @@ test('same-commit republish re-runs checks when stored checker version is stale'
 		Effect.succeed(false),
 	)
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
-	mockModule.storePublishedCredentialStamp.mockResolvedValue({
-		stamp: { version: 1, keys: [], depStamps: [], stampHash: 'hash' },
-		files: { 'package.json': JSON.stringify(manifest) },
-	})
-	mockModule.runRepoChecks.mockResolvedValue({
-		...passingChecks,
-		sourceFiles: { 'package.json': JSON.stringify(manifest) },
-	})
+	mockModule.storePublishedCredentialStamp.mockReturnValue(
+		Effect.succeed({
+			stamp: { version: 1, keys: [], depStamps: [], stampHash: 'hash' },
+			files: { 'package.json': JSON.stringify(manifest) },
+		}),
+	)
+	mockModule.runRepoChecks.mockReturnValue(
+		Effect.succeed({
+			...passingChecks,
+			sourceFiles: { 'package.json': JSON.stringify(manifest) },
+		}),
+	)
 
 	const result = await publish({
 		newCommit: 'commit-old',
@@ -538,22 +554,26 @@ test('same-commit republish re-runs checks when stored checker version is stale'
 test('storage failure after the pointer advances leaves the commit unsealed and a same-commit retry finishes it', async () => {
 	setupPublish()
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
-	mockModule.storePublishedCredentialStamp.mockResolvedValue({
-		stamp: { version: 1, keys: [], depStamps: [], stampHash: 'hash' },
-		files: { 'package.json': JSON.stringify(manifest) },
-	})
-	mockModule.runRepoChecks.mockResolvedValue({
-		...passingChecks,
-		sourceFiles: { 'package.json': JSON.stringify(manifest) },
-	})
+	mockModule.storePublishedCredentialStamp.mockReturnValue(
+		Effect.succeed({
+			stamp: { version: 1, keys: [], depStamps: [], stampHash: 'hash' },
+			files: { 'package.json': JSON.stringify(manifest) },
+		}),
+	)
+	mockModule.runRepoChecks.mockReturnValue(
+		Effect.succeed({
+			...passingChecks,
+			sourceFiles: { 'package.json': JSON.stringify(manifest) },
+		}),
+	)
 	// The pointer write lands, then the isolate dies: projection fails and the
 	// revert cannot run, so published_commit stays on the new commit.
 	mockModule.updateEntitySource.mockResolvedValueOnce(true)
 	mockModule.revertEntitySourcePublishedCommitTo.mockRejectedValueOnce(
 		new Error('storage unavailable'),
 	)
-	mockModule.refreshSavedPackageProjection.mockRejectedValueOnce(
-		new Error('storage unavailable'),
+	mockModule.refreshSavedPackageProjection.mockReturnValueOnce(
+		Effect.fail(new Error('storage unavailable')),
 	)
 
 	await expect(
@@ -574,16 +594,22 @@ test('storage failure after the pointer advances leaves the commit unsealed and 
 	mockModule.publishedPublishChecksAreCurrent.mockReturnValue(
 		Effect.succeed(false),
 	)
-	mockModule.storePublishedCredentialStamp.mockResolvedValue({
-		stamp: { version: 1, keys: [], depStamps: [], stampHash: 'hash' },
-		files: { 'package.json': JSON.stringify(manifest) },
-	})
-	mockModule.runRepoChecks.mockResolvedValue({
-		...passingChecks,
-		sourceFiles: { 'package.json': JSON.stringify(manifest) },
-	})
+	mockModule.storePublishedCredentialStamp.mockReturnValue(
+		Effect.succeed({
+			stamp: { version: 1, keys: [], depStamps: [], stampHash: 'hash' },
+			files: { 'package.json': JSON.stringify(manifest) },
+		}),
+	)
+	mockModule.runRepoChecks.mockReturnValue(
+		Effect.succeed({
+			...passingChecks,
+			sourceFiles: { 'package.json': JSON.stringify(manifest) },
+		}),
+	)
 	mockModule.updateEntitySource.mockResolvedValue(true)
-	mockModule.refreshSavedPackageProjection.mockResolvedValue(undefined)
+	mockModule.refreshSavedPackageProjection.mockReturnValue(
+		Effect.succeed(undefined),
+	)
 
 	await expect(
 		publish({
@@ -612,13 +638,17 @@ test('finalize seals the checker version only after projection succeeds', async 
 		Effect.succeed('snapshot-key'),
 	)
 	mockModule.updateEntitySource.mockResolvedValue(true)
-	mockModule.storePublishedCredentialStamp.mockResolvedValue({
-		stamp: { version: 1, keys: [], depStamps: [], stampHash: 'hash' },
-		files: { 'package.json': '{}' },
-	})
-	mockModule.refreshSavedPackageProjection.mockImplementation(async () => {
-		callOrder.push('refreshSavedPackageProjection')
-	})
+	mockModule.storePublishedCredentialStamp.mockReturnValue(
+		Effect.succeed({
+			stamp: { version: 1, keys: [], depStamps: [], stampHash: 'hash' },
+			files: { 'package.json': '{}' },
+		}),
+	)
+	mockModule.refreshSavedPackageProjection.mockImplementation(() =>
+		Effect.sync(() => {
+			callOrder.push('refreshSavedPackageProjection')
+		}),
+	)
 	mockModule.writePublishedPublishChecksVersion.mockImplementation(() =>
 		Effect.sync(() => {
 			callOrder.push('writePublishedPublishChecksVersion')
@@ -644,14 +674,16 @@ test('same-commit republish with stale checker returns checks_failed when checks
 	mockModule.publishedPublishChecksAreCurrent.mockReturnValue(
 		Effect.succeed(false),
 	)
-	mockModule.runRepoChecks.mockResolvedValue({
-		ok: false,
-		results: [
-			{ kind: 'credential-patterns', ok: false, message: 'stamp failed' },
-		],
-		manifest,
-		sourceFiles: { 'package.json': JSON.stringify(manifest) },
-	})
+	mockModule.runRepoChecks.mockReturnValue(
+		Effect.succeed({
+			ok: false,
+			results: [
+				{ kind: 'credential-patterns', ok: false, message: 'stamp failed' },
+			],
+			manifest,
+			sourceFiles: { 'package.json': JSON.stringify(manifest) },
+		}),
+	)
 
 	await expect(
 		publish({
@@ -689,12 +721,14 @@ test('non-fast-forward publish requires allowForce, destructive confirmation, an
 		allowForce: true,
 		destructiveOverwriteConfirmed: true,
 	}
-	mockModule.loadPublishedSourceSnapshot.mockResolvedValueOnce(null)
+	mockModule.loadPublishedSourceSnapshot.mockReturnValueOnce(
+		Effect.succeed(null),
+	)
 	await expect(publish(confirmed)).rejects.toThrow(
 		'Stop and report this source recovery problem',
 	)
 
-	mockModule.runRepoChecks.mockResolvedValue(passingChecks)
+	mockModule.runRepoChecks.mockReturnValue(Effect.succeed(passingChecks))
 	await expect(publish(confirmed)).resolves.toEqual(
 		expect.objectContaining({
 			status: 'published',
@@ -732,14 +766,16 @@ test('rechecks fast-forward against the latest source row before publishing', as
 
 test('check failure leaves D1 untouched', async () => {
 	setupPublish()
-	mockModule.runRepoChecks.mockResolvedValue({
-		ok: false,
-		results: [
-			{ kind: 'manifest', ok: true, message: 'ok' },
-			{ kind: 'typecheck', ok: false, message: 'bad type' },
-		],
-		manifest,
-	})
+	mockModule.runRepoChecks.mockReturnValue(
+		Effect.succeed({
+			ok: false,
+			results: [
+				{ kind: 'manifest', ok: true, message: 'ok' },
+				{ kind: 'typecheck', ok: false, message: 'bad type' },
+			],
+			manifest,
+		}),
+	)
 
 	await expect(publish({ files: {}, runId: 'run-1' })).resolves.toEqual({
 		status: 'checks_failed',
@@ -752,9 +788,9 @@ test('check failure leaves D1 untouched', async () => {
 
 test('publishFromExternalRef fails when projection refresh fails after commit', async () => {
 	setupPublish()
-	mockModule.runRepoChecks.mockResolvedValue(passingChecks)
-	mockModule.refreshSavedPackageProjection.mockRejectedValueOnce(
-		new Error('projection failed'),
+	mockModule.runRepoChecks.mockReturnValue(Effect.succeed(passingChecks))
+	mockModule.refreshSavedPackageProjection.mockReturnValueOnce(
+		Effect.fail(new Error('projection failed')),
 	)
 
 	await expect(publish()).rejects.toThrow('projection failed')
@@ -771,8 +807,8 @@ test('publishFromExternalRef fails when projection refresh fails after commit', 
 	).not.toHaveBeenCalled()
 
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
-	mockModule.refreshSavedPackageProjection.mockRejectedValueOnce(
-		new Error('projection unavailable'),
+	mockModule.refreshSavedPackageProjection.mockReturnValueOnce(
+		Effect.fail(new Error('projection unavailable')),
 	)
 
 	await expect(publish({ env: kvEnv })).rejects.toThrow(
@@ -788,8 +824,8 @@ test('same-commit finalize keeps the live snapshot when projection fails', async
 		Effect.succeed('snapshot-key'),
 	)
 	mockModule.deletePublishedSourceSnapshot.mockClear()
-	mockModule.refreshSavedPackageProjection.mockRejectedValueOnce(
-		new Error('projection unavailable'),
+	mockModule.refreshSavedPackageProjection.mockReturnValueOnce(
+		Effect.fail(new Error('projection unavailable')),
 	)
 
 	await expect(
@@ -818,8 +854,8 @@ test('same-commit finalize keeps the live snapshot when projection fails', async
 test('finalize reverts the previous pointer after projection failure when it still owns the pointer', async () => {
 	setupPublish()
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
-	mockModule.refreshSavedPackageProjection.mockRejectedValueOnce(
-		new Error('projection unavailable'),
+	mockModule.refreshSavedPackageProjection.mockReturnValueOnce(
+		Effect.fail(new Error('projection unavailable')),
 	)
 	mockModule.revertEntitySourcePublishedCommitTo.mockClear()
 	mockModule.revertEntitySourcePublishedCommitTo.mockResolvedValueOnce(true)
@@ -853,8 +889,8 @@ test('finalize reverts the previous pointer after projection failure when it sti
 test('finalize leaves a concurrent pointer alone after projection failure', async () => {
 	setupPublish()
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(true)
-	mockModule.refreshSavedPackageProjection.mockRejectedValueOnce(
-		new Error('projection unavailable'),
+	mockModule.refreshSavedPackageProjection.mockReturnValueOnce(
+		Effect.fail(new Error('projection unavailable')),
 	)
 	let livePublishedCommit: string | null = 'commit-concurrent'
 	mockModule.revertEntitySourcePublishedCommitTo.mockClear()
@@ -903,7 +939,9 @@ test('finalize writes the published snapshot before flipping published_commit', 
 		callOrder.push('updateEntitySource')
 		return true
 	})
-	mockModule.refreshSavedPackageProjection.mockResolvedValue(undefined)
+	mockModule.refreshSavedPackageProjection.mockReturnValue(
+		Effect.succeed(undefined),
+	)
 
 	await finalizePublishedEntitySource({
 		env: kvEnv,
@@ -926,7 +964,9 @@ test('finalize writes the published snapshot before flipping published_commit', 
 test('finalize forwards actorUserId into listing auto-follow sync', async () => {
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(false)
 	mockModule.updateEntitySource.mockResolvedValue(true)
-	mockModule.refreshSavedPackageProjection.mockResolvedValue(undefined)
+	mockModule.refreshSavedPackageProjection.mockReturnValue(
+		Effect.succeed(undefined),
+	)
 	mockModule.syncActiveCommunityListingToPublishedCommit.mockClear()
 
 	await finalizePublishedEntitySource({
@@ -952,17 +992,23 @@ test('finalize forwards actorUserId into listing auto-follow sync', async () => 
 test('finalize records who published a package before the new code serves', async () => {
 	const callOrder: Array<string> = []
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(false)
-	mockModule.recordPackageAppPublisher.mockImplementation(async () => {
-		callOrder.push('recordPackageAppPublisher')
-	})
-	mockModule.recordPackageAppPublisherUnknown.mockImplementation(async () => {
-		callOrder.push('recordPackageAppPublisherUnknown')
-	})
+	mockModule.recordPackageAppPublisher.mockImplementation(() =>
+		Effect.sync(() => {
+			callOrder.push('recordPackageAppPublisher')
+		}),
+	)
+	mockModule.recordPackageAppPublisherUnknown.mockImplementation(() =>
+		Effect.sync(() => {
+			callOrder.push('recordPackageAppPublisherUnknown')
+		}),
+	)
 	mockModule.updateEntitySource.mockImplementation(async () => {
 		callOrder.push('updateEntitySource')
 		return true
 	})
-	mockModule.refreshSavedPackageProjection.mockResolvedValue(undefined)
+	mockModule.refreshSavedPackageProjection.mockReturnValue(
+		Effect.succeed(undefined),
+	)
 	const finalize = (extra: {
 		actorUserId?: string
 		publisherUnknown?: boolean
@@ -999,8 +1045,8 @@ test('finalize records who published a package before the new code serves', asyn
 	// requester noted for the commit changes while the profile reconciles.
 	mockModule.resolvePackageAppPublishingPerson.mockClear()
 	mockModule.resolvePackageAppPublishingPerson
-		.mockResolvedValueOnce('member-3')
-		.mockResolvedValueOnce('member-2')
+		.mockReturnValueOnce(Effect.succeed('member-3'))
+		.mockReturnValueOnce(Effect.succeed('member-2'))
 	mockModule.recordPackageAppPublisher.mockClear()
 	await finalize({ actorUserId: 'org-1' })
 	expect(mockModule.resolvePackageAppPublishingPerson).toHaveBeenCalledTimes(1)
@@ -1009,8 +1055,8 @@ test('finalize records who published a package before the new code serves', asyn
 		expect.objectContaining({ personId: 'member-3' }),
 	)
 
-	mockModule.recordPackageAppPublisher.mockRejectedValueOnce(
-		new Error('d1 down'),
+	mockModule.recordPackageAppPublisher.mockReturnValueOnce(
+		Effect.die(new Error('d1 down')),
 	)
 	callOrder.length = 0
 	await expect(finalize({ actorUserId: 'member-1' })).rejects.toThrow('d1 down')
@@ -1049,8 +1095,8 @@ test('finalize deletes the orphan snapshot when the pointer flip fails', async (
 		new Error('d1 unavailable'),
 	)
 	// Pointer never moved — live row still on the previous tip.
-	mockModule.getEntitySourceById.mockResolvedValueOnce(
-		source({ published_commit: 'commit-old' }),
+	mockModule.getEntitySourceById.mockReturnValueOnce(
+		Effect.succeed(source({ published_commit: 'commit-old' })),
 	)
 	mockModule.deletePublishedSourceSnapshot.mockClear()
 
@@ -1082,8 +1128,8 @@ test('finalize keeps the snapshot when a concurrent pointer flip already landed'
 		new Error('d1 unavailable'),
 	)
 	// Another writer already advertised commit-new.
-	mockModule.getEntitySourceById.mockResolvedValueOnce(
-		source({ published_commit: 'commit-new' }),
+	mockModule.getEntitySourceById.mockReturnValueOnce(
+		Effect.succeed(source({ published_commit: 'commit-new' })),
 	)
 	mockModule.deletePublishedSourceSnapshot.mockClear()
 
@@ -1104,7 +1150,7 @@ test('finalize keeps the snapshot when a concurrent pointer flip already landed'
 
 test('locked package finishes checks then withholds published_commit unless allowLockedPublish', async () => {
 	setupPublish()
-	mockModule.runRepoChecks.mockResolvedValue(passingChecks)
+	mockModule.runRepoChecks.mockReturnValue(Effect.succeed(passingChecks))
 	mockModule.loadLockedSavedPackage.mockReturnValue(
 		Effect.succeed({
 			id: 'package-1',
@@ -1158,7 +1204,7 @@ test('locked package finishes checks then withholds published_commit unless allo
 
 test('changed credential needs pause the publish unless the owner approved them', async () => {
 	setupPublish()
-	mockModule.runRepoChecks.mockResolvedValue(passingChecks)
+	mockModule.runRepoChecks.mockReturnValue(Effect.succeed(passingChecks))
 	const approval = {
 		requestId: 'request-1',
 		packageId: 'package-1',
@@ -1212,12 +1258,14 @@ test('locked package with failing checks answers checks_failed, never locked or 
 		message:
 			'Credential stamp publish gate (issue #3836 phase 1):\nPublish failed. src/index.ts uses |scope=',
 	}
-	mockModule.runRepoChecks.mockResolvedValue({
-		ok: false,
-		results: [{ kind: 'manifest', ok: true, message: 'ok' }, stampFailure],
-		manifest,
-		sourceFiles: {},
-	})
+	mockModule.runRepoChecks.mockReturnValue(
+		Effect.succeed({
+			ok: false,
+			results: [{ kind: 'manifest', ok: true, message: 'ok' }, stampFailure],
+			manifest,
+			sourceFiles: {},
+		}),
+	)
 	mockModule.loadLockedSavedPackage.mockReturnValue(
 		Effect.succeed({
 			id: 'package-1',

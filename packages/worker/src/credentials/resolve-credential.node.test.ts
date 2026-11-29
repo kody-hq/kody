@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 /**
  * Real-boundary coverage for the credential door: migrated APP_DB and
@@ -74,7 +75,7 @@ const integrationHooks = vi.hoisted(() => ({
 }))
 
 vi.mock('#mcp/secrets/secret-providers/declared-provider.ts', () => ({
-	readDeclaredSecretProviderId: async () => '1password',
+	readDeclaredSecretProviderId: () => Effect.succeed('1password'),
 }))
 
 const valueReads = vi.hoisted(() => [] as Array<string>)
@@ -83,12 +84,16 @@ vi.mock('#mcp/secrets/crypto.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('#mcp/secrets/crypto.ts')>()
 	return {
 		...actual,
-		decryptSecretValue: async (
+		decryptSecretValue: (
 			...args: Parameters<typeof actual.decryptSecretValue>
-		) => {
-			valueReads.push('secret')
-			return await runEdge(actual.decryptSecretValue(...args))
-		},
+		) =>
+			Effect.tryPromise({
+				try: async () => {
+					valueReads.push('secret')
+					return await runEdge(actual.decryptSecretValue(...args))
+				},
+				catch: (error) => error,
+			}),
 	}
 })
 
@@ -99,21 +104,25 @@ vi.mock('#worker/integrations/token-refresh.ts', async (importOriginal) => {
 		>()
 	return {
 		...actual,
-		refreshIntegrationTokens: async (
+		refreshIntegrationTokens: (
 			...args: Parameters<typeof actual.refreshIntegrationTokens>
-		) => {
-			const during = integrationHooks.duringRefresh
-			if (!during)
-				return await runEdge(actual.refreshIntegrationTokens(...args))
-			integrationHooks.duringRefresh = null
-			await during()
-			return {
-				refreshed: false,
-				skippedReason: 'refresh_not_applicable',
-				refreshedAt: null,
-				refreshTokenRotated: false,
-			} as const
-		},
+		) =>
+			Effect.tryPromise({
+				try: async () => {
+					const during = integrationHooks.duringRefresh
+					if (!during)
+						return await runEdge(actual.refreshIntegrationTokens(...args))
+					integrationHooks.duringRefresh = null
+					await during()
+					return {
+						refreshed: false,
+						skippedReason: 'refresh_not_applicable',
+						refreshedAt: null,
+						refreshTokenRotated: false,
+					} as const
+				},
+				catch: (error) => error,
+			}),
 	}
 })
 
@@ -122,13 +131,17 @@ vi.mock('#worker/integrations/credentials.ts', async (importOriginal) => {
 		await importOriginal<typeof import('#worker/integrations/credentials.ts')>()
 	return {
 		...actual,
-		resolveIntegrationAccessToken: async (
+		resolveIntegrationAccessToken: (
 			...args: Parameters<typeof actual.resolveIntegrationAccessToken>
-		) => {
-			valueReads.push('integration-token')
-			await integrationHooks.beforeTokenRead?.()
-			return await runEdge(actual.resolveIntegrationAccessToken(...args))
-		},
+		) =>
+			Effect.tryPromise({
+				try: async () => {
+					valueReads.push('integration-token')
+					await integrationHooks.beforeTokenRead?.()
+					return await runEdge(actual.resolveIntegrationAccessToken(...args))
+				},
+				catch: (error) => error,
+			}),
 	}
 })
 

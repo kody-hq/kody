@@ -72,16 +72,14 @@ const packageAppRuntimeMock = vi.hoisted(() => ({
 	resolveCredential: vi.fn(),
 	beginRunRecord: vi.fn(),
 	finishRunRecord: vi.fn(
-		async (
-			..._args: Parameters<typeof RunRecordsServiceModule.finishRunRecord>
-		) => {},
+		(..._args: Parameters<typeof RunRecordsServiceModule.finishRunRecord>) =>
+			Effect.sync(() => {}),
 	),
 	getCapabilityRegistryForContext: vi.fn(
-		async (
-			..._args: Parameters<typeof Registry.getCapabilityRegistryForContext>
-		) => ({
-			capabilityMap: {},
-		}),
+		(..._args: Parameters<typeof Registry.getCapabilityRegistryForContext>) =>
+			Effect.succeed({
+				capabilityMap: {},
+			}),
 	),
 	packageEventDispatches: [] as Array<{
 		runPackageContext: unknown
@@ -466,9 +464,11 @@ function createPackageAppRuntimeBridgeForTest(input?: {
 
 test('buildPackageAppWorker serves an artifactName-null artifact hit and reuses built options with a fresh stub per request', async () => {
 	const { env, loader } = createPackageAppTestEnv()
-	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-		makeArtifact(
-			'export default { fetch() { return new Response("cached") } }',
+	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(
+			makeArtifact(
+				'export default { fetch() { return new Response("cached") } }',
+			),
 		),
 	)
 	const buildInput = makeBuildInput(env, 'artifact-hit', {
@@ -730,8 +730,8 @@ test('buildPackageAppWorker claims the unique Dynamic Worker day with its surfac
 	failing.loader.get.mockImplementation(() => {
 		throw new Error('loader-get-failed')
 	})
-	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-		makeArtifact(),
+	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(makeArtifact()),
 	)
 
 	try {
@@ -773,8 +773,8 @@ test('buildPackageAppWorker claims the unique Dynamic Worker day with its surfac
 
 test('package app worker gets the app location of each package it can act as', async () => {
 	const { env, loader } = createPackageAppTestEnv()
-	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-		makeArtifact(),
+	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(makeArtifact()),
 	)
 	const packageApps = {
 		'package-run-apps': {
@@ -800,9 +800,11 @@ test('package app worker gets the app location of each package it can act as', a
 
 test('package app worker exposes its public mount and records fetch query and response status', async () => {
 	const { env, loader } = createPackageAppTestEnv()
-	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-		makeArtifact(
-			'export default { fetch() { return new Response("ok", { status: 201 }) } }',
+	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(
+			makeArtifact(
+				'export default { fetch() { return new Response("ok", { status: 201 }) } }',
+			),
 		),
 	)
 
@@ -849,8 +851,10 @@ test('package app worker exposes its public mount and records fetch query and re
 
 test('package app public mount uses the name leaf when kodyId diverges', async () => {
 	const { env, loader } = createPackageAppTestEnv()
-	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-		makeArtifact('export default { fetch() { return new Response("ok") } }'),
+	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(
+			makeArtifact('export default { fetch() { return new Response("ok") } }'),
+		),
 	)
 
 	await runEdge(
@@ -903,8 +907,10 @@ test('package app worker exposes the fingerprinted client module URL when kody.a
 		},
 	}
 	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockImplementation(
-		async (input: { kind: string }) =>
-			input.kind === 'app-client' ? clientArtifact : appArtifact,
+		(input: { kind: string }) =>
+			Effect.succeed(
+				input.kind === 'app-client' ? clientArtifact : appArtifact,
+			),
 	)
 	const baseManifest = createPackageAppTestManifest()
 
@@ -1032,17 +1038,23 @@ test('buildPackageAppWorker treats a prior-commit identity artifact as a miss wh
 		...createPackageAppTestSource(),
 		published_commit: 'commit-2',
 	}
-	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-		makeArtifact(
-			'export default { fetch() { return new Response("stale") } }',
-			{ publishedCommit: 'commit-1' },
+	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(
+			makeArtifact(
+				'export default { fetch() { return new Response("stale") } }',
+				{ publishedCommit: 'commit-1' },
+			),
 		),
 	)
-	packageAppRuntimeMock.buildKodyAppBundle.mockResolvedValue(freshBundle)
-	packageAppRuntimeMock.persistPublishedBundleArtifact.mockResolvedValue(
-		'bundle-artifact:v1:source-1:commit-2:app:_:app.js',
+	packageAppRuntimeMock.buildKodyAppBundle.mockReturnValue(
+		Effect.succeed(freshBundle),
 	)
-	packageAppRuntimeMock.getEntitySourceById.mockResolvedValue(freshSource)
+	packageAppRuntimeMock.persistPublishedBundleArtifact.mockReturnValue(
+		Effect.succeed('bundle-artifact:v1:source-1:commit-2:app:_:app.js'),
+	)
+	packageAppRuntimeMock.getEntitySourceById.mockReturnValue(
+		Effect.succeed(freshSource),
+	)
 
 	await runEdge(
 		buildPackageAppWorker(
@@ -1073,14 +1085,18 @@ test('an app artifact rebuild persists artifactName null using the fresh source 
 		published_commit: 'commit-2',
 	}
 	const freshManifest = createPackageAppTestManifest('fresh.js')
-	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-		null,
+	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(null),
 	)
-	packageAppRuntimeMock.buildKodyAppBundle.mockResolvedValue(freshBundle)
-	packageAppRuntimeMock.persistPublishedBundleArtifact.mockResolvedValue(
-		'bundle-artifact:v1:source-1:commit-2:app:_:fresh.js',
+	packageAppRuntimeMock.buildKodyAppBundle.mockReturnValue(
+		Effect.succeed(freshBundle),
 	)
-	packageAppRuntimeMock.getEntitySourceById.mockResolvedValue(freshSource)
+	packageAppRuntimeMock.persistPublishedBundleArtifact.mockReturnValue(
+		Effect.succeed('bundle-artifact:v1:source-1:commit-2:app:_:fresh.js'),
+	)
+	packageAppRuntimeMock.getEntitySourceById.mockReturnValue(
+		Effect.succeed(freshSource),
+	)
 
 	await runEdge(
 		buildPackageAppWorker(
@@ -1117,11 +1133,15 @@ test('a visitor pinned to an older approved commit rebuilds without saving over 
 		published_commit: 'commit-2',
 		serving_commit: 'commit-2',
 	}
-	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-		null,
+	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(null),
 	)
-	packageAppRuntimeMock.buildKodyAppBundle.mockResolvedValue(freshBundle)
-	packageAppRuntimeMock.getEntitySourceById.mockResolvedValue(servingSource)
+	packageAppRuntimeMock.buildKodyAppBundle.mockReturnValue(
+		Effect.succeed(freshBundle),
+	)
+	packageAppRuntimeMock.getEntitySourceById.mockReturnValue(
+		Effect.succeed(servingSource),
+	)
 
 	await runEdge(
 		buildPackageAppWorker(
@@ -1142,13 +1162,17 @@ test('a visitor pinned to an older approved commit rebuilds without saving over 
 
 test('buildPackageAppWorker rejects persisting artifacts for a source owned by another user', async () => {
 	const { env } = createPackageAppTestEnv()
-	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-		null,
+	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(null),
 	)
-	packageAppRuntimeMock.buildKodyAppBundle.mockResolvedValue(freshBundle)
+	packageAppRuntimeMock.buildKodyAppBundle.mockReturnValue(
+		Effect.succeed(freshBundle),
+	)
 	// Rebuild always loads the current source row. The lookup finds nothing
 	// for this user, so persist must not run.
-	packageAppRuntimeMock.getEntitySourceById.mockResolvedValue(null)
+	packageAppRuntimeMock.getEntitySourceById.mockReturnValue(
+		Effect.succeed(null),
+	)
 
 	await expect(
 		runEdge(
@@ -1166,14 +1190,16 @@ test('buildPackageAppWorker rejects persisting artifacts for a source owned by a
 
 test('buildPackageAppWorker skips published artifact lookup when publishedCommit is null', async () => {
 	const { env } = createPackageAppTestEnv()
-	packageAppRuntimeMock.buildKodyAppBundle.mockResolvedValue({
-		mainModule: 'dist/app.js',
-		modules: {
-			'dist/app.js':
-				'export default { fetch() { return new Response("draft") } }',
-		},
-		dependencies: [],
-	})
+	packageAppRuntimeMock.buildKodyAppBundle.mockReturnValue(
+		Effect.succeed({
+			mainModule: 'dist/app.js',
+			modules: {
+				'dist/app.js':
+					'export default { fetch() { return new Response("draft") } }',
+			},
+			dependencies: [],
+		}),
+	)
 
 	await runEdge(
 		buildPackageAppWorker(
@@ -1196,21 +1222,25 @@ test('buildPackageAppWorker skips published artifact lookup when publishedCommit
 
 test('package app runtime bridge returns opaque secret refs and merges metadata via waitUntil', async () => {
 	const opaqueRef = buildSecretPlaceholder({ name: 'apiToken', scope: 'user' })
-	packageAppRuntimeMock.resolveCredential.mockResolvedValue({
-		alias: 'api-token',
-		name: 'apiToken',
-		ref: opaqueRef,
-		scope: 'user',
-		packageId: 'package-1',
-		kodyId: 'demo',
-	})
+	packageAppRuntimeMock.resolveCredential.mockReturnValue(
+		Effect.succeed({
+			alias: 'api-token',
+			name: 'apiToken',
+			ref: opaqueRef,
+			scope: 'user',
+			packageId: 'package-1',
+			kodyId: 'demo',
+		}),
+	)
 	let resolveFinish: (() => void) | undefined
 	const finishGate = new Promise<void>((resolve) => {
 		resolveFinish = resolve
 	})
-	packageAppRuntimeMock.finishRunRecord.mockImplementation(async () => {
-		await finishGate
-	})
+	packageAppRuntimeMock.finishRunRecord.mockImplementation(() =>
+		Effect.promise(async () => {
+			await finishGate
+		}),
+	)
 	const { bridge, waitUntilTasks } = createPackageAppRuntimeBridgeForTest()
 	const runHandle = {
 		id: 'run-1',
@@ -1273,14 +1303,16 @@ test('package app runtime bridge returns opaque secret refs and merges metadata 
 
 test('package app secret mounts ignore author-selected packageId and forged authority fields', async () => {
 	const ref = buildSecretPlaceholder({ name: 'apiToken', scope: 'user' })
-	packageAppRuntimeMock.resolveCredential.mockResolvedValue({
-		alias: 'api-token',
-		name: 'apiToken',
-		ref,
-		scope: 'user',
-		packageId: 'package-1',
-		kodyId: 'demo',
-	})
+	packageAppRuntimeMock.resolveCredential.mockReturnValue(
+		Effect.succeed({
+			alias: 'api-token',
+			name: 'apiToken',
+			ref,
+			scope: 'user',
+			packageId: 'package-1',
+			kodyId: 'demo',
+		}),
+	)
 	const { bridge } = createPackageAppRuntimeBridgeForTest({
 		packageStorageGrantIds: ['package-1', 'pkg-a'],
 	})
@@ -1496,8 +1528,8 @@ test('buildPackageAppWorker mints request-bound loopback bindings on every loade
 	// Loopback fetchers are bound to the request that creates them; a cached
 	// build's fetcher fails "Cannot perform I/O on behalf of a different request".
 	const { env, loader } = createPackageAppTestEnv()
-	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-		makeArtifact(),
+	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(makeArtifact()),
 	)
 	packageAppRuntimeMock.packageAppRuntimeBridge.mockClear()
 	const buildInput = makeBuildInput(env, 'per-request-bindings')
@@ -1552,8 +1584,8 @@ test("buildPackageAppWorker never reuses one visitor's request context or creden
 	// Visitors share one worker per app commit per mount; identity and binding
 	// come per request from the visit ticket, never another visitor's.
 	const { env, loader } = createPackageAppTestEnv()
-	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-		makeArtifact(),
+	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(makeArtifact()),
 	)
 	packageAppRuntimeMock.packageAppRuntimeBridge.mockClear()
 	const key = 'visitor-isolation'
@@ -1657,8 +1689,8 @@ test('buildPackageAppWorker keeps one worker id per app commit per mount across 
 		...env,
 		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
 	} as unknown as Env
-	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-		makeArtifact(),
+	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(makeArtifact()),
 	)
 	packageAppRuntimeMock.packageAppRuntimeBridge.mockClear()
 	const key = 'stable-across-expiry'
@@ -1742,24 +1774,26 @@ test('buildPackageAppWorker passes packageStorage grant ids from root, static, a
 	// serving it is logged.
 	silenceExpectedConsoleWarns([/pre_binding_bundle_served_without_source/])
 	const { env, loader } = createPackageAppTestEnv()
-	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockResolvedValue(
-		makeArtifact(undefined, {
-			dependencies: [
-				{
-					sourceId: 'dep-source',
-					publishedCommit: 'dep-commit',
-					kodyId: 'dep',
-					packageId: 'static-dep-package',
-				},
-			],
-			dynamicDependencies: [
-				{
-					specifier: 'kody:@scope/dynamic/default',
-					packageName: '@scope/dynamic',
-					exportName: 'default',
-				},
-			],
-		}),
+	packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(
+			makeArtifact(undefined, {
+				dependencies: [
+					{
+						sourceId: 'dep-source',
+						publishedCommit: 'dep-commit',
+						kodyId: 'dep',
+						packageId: 'static-dep-package',
+					},
+				],
+				dynamicDependencies: [
+					{
+						specifier: 'kody:@scope/dynamic/default',
+						packageName: '@scope/dynamic',
+						exportName: 'default',
+					},
+				],
+			}),
+		),
 	)
 	packageAppRuntimeMock.hydrateKodyRuntimeModules.mockImplementation(
 		({ modules }) =>

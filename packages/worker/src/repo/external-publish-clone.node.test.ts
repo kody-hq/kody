@@ -1,5 +1,5 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import type * as Effect from 'effect/Effect'
 import type git from 'isomorphic-git'
 import { expect, test, vi } from 'vitest'
 import { isWorkspaceSqliteTooBigMessage } from './external-publish-clone.ts'
@@ -17,10 +17,9 @@ const gitMocks = vi.hoisted(() => ({
 	checkout: vi.fn(
 		async (..._args: Parameters<typeof git.checkout>) => undefined,
 	),
-	listFiles: vi.fn(async (..._args: Parameters<typeof git.listFiles>) => [
-		'package.json',
-		'src/index.ts',
-	]),
+	listFiles: vi.fn((..._args: Parameters<typeof git.listFiles>) =>
+		Effect.succeed(['package.json', 'src/index.ts']),
+	),
 	fetch: vi.fn(async (..._args: Parameters<typeof git.fetch>) => undefined),
 	readCommit: vi.fn(
 		async (
@@ -32,22 +31,25 @@ const gitMocks = vi.hoisted(() => ({
 }))
 
 vi.mock('./isomorphic-git-lazy.ts', () => ({
-	loadIsomorphicGit: async () => ({
-		git: {
-			clone: (...args: Parameters<typeof git.clone>) => gitMocks.clone(...args),
-			log: (...args: Parameters<typeof git.log>) => gitMocks.log(...args),
-			isDescendent: (...args: Parameters<typeof git.isDescendent>) =>
-				gitMocks.isDescendent(...args),
-			checkout: (...args: Parameters<typeof git.checkout>) =>
-				gitMocks.checkout(...args),
-			listFiles: (...args: Parameters<typeof git.listFiles>) =>
-				gitMocks.listFiles(...args),
-			fetch: (...args: Parameters<typeof git.fetch>) => gitMocks.fetch(...args),
-			readCommit: (...args: Parameters<typeof git.readCommit>) =>
-				gitMocks.readCommit(...args),
-		},
-		http: {},
-	}),
+	loadIsomorphicGit: () =>
+		Effect.sync(() => ({
+			git: {
+				clone: (...args: Parameters<typeof git.clone>) =>
+					gitMocks.clone(...args),
+				log: (...args: Parameters<typeof git.log>) => gitMocks.log(...args),
+				isDescendent: (...args: Parameters<typeof git.isDescendent>) =>
+					gitMocks.isDescendent(...args),
+				checkout: (...args: Parameters<typeof git.checkout>) =>
+					gitMocks.checkout(...args),
+				listFiles: (...args: Parameters<typeof git.listFiles>) =>
+					gitMocks.listFiles(...args),
+				fetch: (...args: Parameters<typeof git.fetch>) =>
+					gitMocks.fetch(...args),
+				readCommit: (...args: Parameters<typeof git.readCommit>) =>
+					gitMocks.readCommit(...args),
+			},
+			http: {},
+		})),
 }))
 
 vi.mock('./artifacts-git-retry.ts', () => ({
@@ -149,9 +151,11 @@ test('cloneExternalPublishWorkspace clones into ephemeral FS and exposes publish
 	await runEdge(cloned.releaseGitObjects())
 	// After `.git` is gone, glob/collectFiles must use the cached path list —
 	// a live `git.listFiles` would fail without an index (Bugbot on #4374).
-	gitMocks.listFiles.mockImplementation(async () => {
-		throw new Error('git.listFiles must not run after releaseGitObjects')
-	})
+	gitMocks.listFiles.mockImplementation(() =>
+		Effect.promise(async () => {
+			throw new Error('git.listFiles must not run after releaseGitObjects')
+		}),
+	)
 	await expect(
 		cloned.filesystem.readFile('/repo/.git/objects/pack/pack.pack'),
 	).rejects.toMatchObject({ code: 'ENOENT' })
@@ -182,7 +186,7 @@ test('cloneExternalPublishWorkspace clones into ephemeral FS and exposes publish
 
 test('releaseGitObjects warms the path cache before dropping .git', async () => {
 	gitMocks.listFiles.mockClear()
-	gitMocks.listFiles.mockResolvedValueOnce(['only.ts'])
+	gitMocks.listFiles.mockReturnValueOnce(Effect.succeed(['only.ts']))
 	const cloned = await runEdge(
 		cloneExternalPublishWorkspace({
 			remote:
@@ -196,9 +200,11 @@ test('releaseGitObjects warms the path cache before dropping .git', async () => 
 	expect(gitMocks.listFiles).not.toHaveBeenCalled()
 	await runEdge(cloned.releaseGitObjects())
 	expect(gitMocks.listFiles).toHaveBeenCalledTimes(1)
-	gitMocks.listFiles.mockImplementation(async () => {
-		throw new Error('git.listFiles must not run after releaseGitObjects')
-	})
+	gitMocks.listFiles.mockImplementation(() =>
+		Effect.promise(async () => {
+			throw new Error('git.listFiles must not run after releaseGitObjects')
+		}),
+	)
 	await expect(cloned.workspace.glob('**/*')).resolves.toEqual([
 		{ path: '/repo/only.ts', type: 'file' },
 	])
@@ -207,7 +213,7 @@ test('releaseGitObjects warms the path cache before dropping .git', async () => 
 test('collectFiles refuses trees over the publish snapshot ceiling', async () => {
 	const { externalPublishSnapshotMaxTotalBytes } =
 		await import('./external-publish-clone.ts')
-	gitMocks.listFiles.mockResolvedValueOnce(['big.bin'])
+	gitMocks.listFiles.mockReturnValueOnce(Effect.succeed(['big.bin']))
 	const cloned = await runEdge(
 		cloneExternalPublishWorkspace({
 			remote:
@@ -233,12 +239,14 @@ test('collectFiles refuses trees over the publish snapshot ceiling', async () =>
 test('collectFiles skips .kodyignore matches before reading or counting them', async () => {
 	const { externalPublishSnapshotMaxTotalBytes } =
 		await import('./external-publish-clone.ts')
-	gitMocks.listFiles.mockResolvedValueOnce([
-		'package.json',
-		'.kodyignore',
-		'fixtures/big.bin',
-		'src/index.ts',
-	])
+	gitMocks.listFiles.mockReturnValueOnce(
+		Effect.succeed([
+			'package.json',
+			'.kodyignore',
+			'fixtures/big.bin',
+			'src/index.ts',
+		]),
+	)
 	const cloned = await runEdge(
 		cloneExternalPublishWorkspace({
 			remote:
@@ -274,7 +282,9 @@ test('collectFiles keeps PNG magic byte-identical (no UTF-8 replacement)', async
 		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
 	])
 
-	gitMocks.listFiles.mockResolvedValueOnce(['package.json', 'public/mark.png'])
+	gitMocks.listFiles.mockReturnValueOnce(
+		Effect.succeed(['package.json', 'public/mark.png']),
+	)
 
 	const cloned = await runEdge(
 		cloneExternalPublishWorkspace({
@@ -303,7 +313,9 @@ test('publish workspace lists binary-only asset files and sizes them by their re
 	const png = Uint8Array.from([
 		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0xfe, 0x80, 0x00,
 	])
-	gitMocks.listFiles.mockResolvedValueOnce(['package.json', 'icons/mark.png'])
+	gitMocks.listFiles.mockReturnValueOnce(
+		Effect.succeed(['package.json', 'icons/mark.png']),
+	)
 	const cloned = await runEdge(
 		cloneExternalPublishWorkspace({
 			remote:
@@ -314,7 +326,9 @@ test('publish workspace lists binary-only asset files and sizes them by their re
 		}),
 	)
 	await cloned.filesystem.writeFileBytes('/repo/icons/mark.png', png)
-	gitMocks.listFiles.mockResolvedValueOnce(['package.json', 'icons/mark.png'])
+	gitMocks.listFiles.mockReturnValueOnce(
+		Effect.succeed(['package.json', 'icons/mark.png']),
+	)
 	const listed = await cloned.workspace.glob('repo/**/*')
 	expect(listed.map((file) => file.path)).toContain('/repo/icons/mark.png')
 	// The lossy UTF-8 read is 3 bytes per replaced byte; stat is the truth.

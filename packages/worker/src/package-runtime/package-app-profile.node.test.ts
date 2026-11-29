@@ -46,8 +46,8 @@ import {
 const flag = vi.hoisted(() => ({ enabled: true, off: new Set<string>() }))
 
 vi.mock('#worker/profiles/flag.ts', () => ({
-	isProfilesEnabledFor: async (_db: unknown, personId: string) =>
-		flag.enabled && !flag.off.has(personId),
+	isProfilesEnabledFor: (_db: unknown, personId: string) =>
+		Effect.sync(() => flag.enabled && !flag.off.has(personId)),
 }))
 
 const savedApp = vi.hoisted(() => ({ hasApp: false, isInternetVisible: false }))
@@ -57,12 +57,16 @@ vi.mock('#worker/package-registry/repo.ts', async (importOriginal) => {
 		await importOriginal<typeof import('#worker/package-registry/repo.ts')>()
 	return {
 		...actual,
-		getSavedPackageById: async (
+		getSavedPackageById: (
 			...args: Parameters<typeof actual.getSavedPackageById>
 		) =>
-			savedApp.hasApp
-				? { hasApp: true, isInternetVisible: savedApp.isInternetVisible }
-				: await runEdge(actual.getSavedPackageById(...args)),
+			Effect.tryPromise({
+				try: async () =>
+					savedApp.hasApp
+						? { hasApp: true, isInternetVisible: savedApp.isInternetVisible }
+						: await runEdge(actual.getSavedPackageById(...args)),
+				catch: (error) => error,
+			}),
 	}
 })
 
@@ -73,10 +77,11 @@ vi.mock(
 		...(await importOriginal<
 			typeof import('#worker/package-capabilities/compute-package-capability-set.ts')
 		>()),
-		computePackageCapabilitySet: async () => ({
-			capabilitySet: { entries: [] },
-			dependencySnapshot: { dependencies: [] },
-		}),
+		computePackageCapabilitySet: () =>
+			Effect.succeed({
+				capabilitySet: { entries: [] },
+				dependencySnapshot: { dependencies: [] },
+			}),
 	}),
 )
 

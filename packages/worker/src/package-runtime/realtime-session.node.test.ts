@@ -24,10 +24,7 @@ vi.mock('#worker/orgs/is-personal-org.ts', () => ({
 vi.mock('./package-app-authority.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('./package-app-authority.ts')>()),
 	loadPackageAppRunsAs: (...args: Array<unknown>) =>
-		Effect.tryPromise({
-			try: async () => mockModule.loadPackageAppRunsAs(...args),
-			catch: (error) => error,
-		}),
+		Effect.sync(() => mockModule.loadPackageAppRunsAs(...args)),
 }))
 
 vi.mock('#mcp/context.ts', () => ({
@@ -59,21 +56,20 @@ vi.mock('#worker/package-registry/source.ts', () => ({
 
 vi.mock('./package-app.ts', () => ({
 	buildPackageAppWorker: (...args: Array<unknown>) =>
-		Effect.tryPromise({
-			try: async () => mockModule.buildPackageAppWorker(...args),
-			catch: (error) => error,
-		}),
+		Effect.sync(() => mockModule.buildPackageAppWorker(...args)),
 }))
 
 const { resolvePackageAppWorkerBuildInput, resolvePackageAppWorkerCacheKey } =
 	await import('./realtime-session.ts')
 
 beforeEach(() => {
-	mockModule.loadPackageAppRunsAs.mockResolvedValue({
-		status: 'ready',
-		personId: 'person-1',
-		role: 'member',
-	})
+	mockModule.loadPackageAppRunsAs.mockReturnValue(
+		Effect.succeed({
+			status: 'ready',
+			personId: 'person-1',
+			role: 'member',
+		}),
+	)
 })
 
 const binding = {
@@ -89,21 +85,23 @@ test('resolvePackageAppWorkerCacheKey encodes binding identity and published com
 		APP_DB: {} as D1Database,
 	} as Env
 
-	mockModule.isPersonalOrg.mockResolvedValue(false)
+	mockModule.isPersonalOrg.mockReturnValue(Effect.succeed(false))
 	mockModule.getEntitySourceById.mockReset()
-	mockModule.getEntitySourceById.mockResolvedValue({
-		id: 'source-1',
-		user_id: ownerIdFromStored('user-1'),
-		entity_kind: 'package',
-		entity_id: 'package-1',
-		repo_id: 'repo-1',
-		published_commit: 'commit-2',
-		indexed_commit: 'commit-2',
-		manifest_path: 'package.json',
-		source_root: '/',
-		created_at: '2026-04-20T00:00:00.000Z',
-		updated_at: '2026-04-20T00:00:00.000Z',
-	})
+	mockModule.getEntitySourceById.mockReturnValue(
+		Effect.succeed({
+			id: 'source-1',
+			user_id: ownerIdFromStored('user-1'),
+			entity_kind: 'package',
+			entity_id: 'package-1',
+			repo_id: 'repo-1',
+			published_commit: 'commit-2',
+			indexed_commit: 'commit-2',
+			manifest_path: 'package.json',
+			source_root: '/',
+			created_at: '2026-04-20T00:00:00.000Z',
+			updated_at: '2026-04-20T00:00:00.000Z',
+		}),
+	)
 
 	const publishedCommitCacheKey = await runEdge(
 		resolvePackageAppWorkerCacheKey({
@@ -127,19 +125,21 @@ test('resolvePackageAppWorkerCacheKey encodes binding identity and published com
 	expect(mockModule.getEntitySourceById).toHaveBeenCalledWith({}, 'source-1')
 
 	mockModule.getEntitySourceById.mockReset()
-	mockModule.getEntitySourceById.mockResolvedValue({
-		id: 'source-1',
-		user_id: ownerIdFromStored('user-1'),
-		entity_kind: 'package',
-		entity_id: 'package-1',
-		repo_id: 'repo-1',
-		published_commit: null,
-		indexed_commit: null,
-		manifest_path: 'package.json',
-		source_root: '/',
-		created_at: '2026-04-20T00:00:00.000Z',
-		updated_at: '2026-04-20T00:00:00.000Z',
-	})
+	mockModule.getEntitySourceById.mockReturnValue(
+		Effect.succeed({
+			id: 'source-1',
+			user_id: ownerIdFromStored('user-1'),
+			entity_kind: 'package',
+			entity_id: 'package-1',
+			repo_id: 'repo-1',
+			published_commit: null,
+			indexed_commit: null,
+			manifest_path: 'package.json',
+			source_root: '/',
+			created_at: '2026-04-20T00:00:00.000Z',
+			updated_at: '2026-04-20T00:00:00.000Z',
+		}),
+	)
 
 	const unpublishedCacheKey = await runEdge(
 		resolvePackageAppWorkerCacheKey({
@@ -163,20 +163,22 @@ test('resolvePackageAppWorkerCacheKey encodes binding identity and published com
 })
 
 test('resolvePackageAppWorkerCacheKey keys a held app on the commit everyone runs', async () => {
-	mockModule.isPersonalOrg.mockResolvedValue(false)
+	mockModule.isPersonalOrg.mockReturnValue(Effect.succeed(false))
 	mockModule.getEntitySourceById.mockReset()
-	mockModule.getEntitySourceById.mockResolvedValue({
-		id: 'source-1',
-		user_id: ownerIdFromStored('user-1'),
-		entity_kind: 'package',
-		entity_id: 'package-1',
-		repo_id: 'repo-1',
-		published_commit: 'held-commit',
-		serving_commit: 'served-commit',
-		held_commit: 'held-commit',
-		manifest_path: 'package.json',
-		source_root: '/',
-	})
+	mockModule.getEntitySourceById.mockReturnValue(
+		Effect.succeed({
+			id: 'source-1',
+			user_id: ownerIdFromStored('user-1'),
+			entity_kind: 'package',
+			entity_id: 'package-1',
+			repo_id: 'repo-1',
+			published_commit: 'held-commit',
+			serving_commit: 'served-commit',
+			held_commit: 'held-commit',
+			manifest_path: 'package.json',
+			source_root: '/',
+		}),
+	)
 
 	const cacheKey = await runEdge(
 		resolvePackageAppWorkerCacheKey({
@@ -200,13 +202,15 @@ test('resolvePackageAppWorkerCacheKey keys a held app on the commit everyone run
 })
 
 test('resolvePackageAppWorkerCacheKey changes with the runs-as person and their role, and refuses with nobody to run as', async () => {
-	mockModule.isPersonalOrg.mockResolvedValue(false)
+	mockModule.isPersonalOrg.mockReturnValue(Effect.succeed(false))
 	mockModule.getEntitySourceById.mockReset()
-	mockModule.getEntitySourceById.mockResolvedValue({
-		id: 'source-1',
-		user_id: ownerIdFromStored('user-1'),
-		published_commit: 'commit-2',
-	})
+	mockModule.getEntitySourceById.mockReturnValue(
+		Effect.succeed({
+			id: 'source-1',
+			user_id: ownerIdFromStored('user-1'),
+			published_commit: 'commit-2',
+		}),
+	)
 	const resolve = () =>
 		runEdge(
 			resolvePackageAppWorkerCacheKey({
@@ -216,23 +220,27 @@ test('resolvePackageAppWorkerCacheKey changes with the runs-as person and their 
 		)
 	const asMember = await resolve()
 
-	mockModule.loadPackageAppRunsAs.mockResolvedValue({
-		status: 'ready',
-		personId: 'person-1',
-		role: 'admin',
-	})
+	mockModule.loadPackageAppRunsAs.mockReturnValue(
+		Effect.succeed({
+			status: 'ready',
+			personId: 'person-1',
+			role: 'admin',
+		}),
+	)
 	const asAdmin = await resolve()
-	mockModule.loadPackageAppRunsAs.mockResolvedValue({
-		status: 'ready',
-		personId: 'person-2',
-		role: 'admin',
-	})
+	mockModule.loadPackageAppRunsAs.mockReturnValue(
+		Effect.succeed({
+			status: 'ready',
+			personId: 'person-2',
+			role: 'admin',
+		}),
+	)
 	const asOther = await resolve()
 	// A personal org that becomes a team org must rebuild, or its hooks keep
 	// the former owner as their visitor.
-	mockModule.isPersonalOrg.mockResolvedValue(true)
+	mockModule.isPersonalOrg.mockReturnValue(Effect.succeed(true))
 	const asPersonalOrg = await resolve()
-	mockModule.isPersonalOrg.mockResolvedValue(false)
+	mockModule.isPersonalOrg.mockReturnValue(Effect.succeed(false))
 	expect(new Set([asMember, asAdmin, asOther, asPersonalOrg]).size).toBe(4)
 	expect(mockModule.loadPackageAppRunsAs).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -240,10 +248,12 @@ test('resolvePackageAppWorkerCacheKey changes with the runs-as person and their 
 		}),
 	)
 
-	mockModule.loadPackageAppRunsAs.mockResolvedValue({
-		status: 'unavailable',
-		reason: 'person-unavailable',
-	})
+	mockModule.loadPackageAppRunsAs.mockReturnValue(
+		Effect.succeed({
+			status: 'unavailable',
+			reason: 'person-unavailable',
+		}),
+	)
 	await expect(resolve()).rejects.toMatchObject({
 		name: 'PackageAppRunsAsUnavailableError',
 		reason: 'person-unavailable',
@@ -251,31 +261,37 @@ test('resolvePackageAppWorkerCacheKey changes with the runs-as person and their 
 })
 
 async function hookCallerContextFor(personalOrg: boolean) {
-	mockModule.isPersonalOrg.mockResolvedValue(personalOrg)
-	mockModule.loadPackageAppRunsAs.mockResolvedValue({
-		status: 'ready',
-		personId: 'person-1',
-		role: 'admin',
-		email: 'person@example.com',
-		username: 'person',
-		displayName: 'Person',
-		request: { org: { slug: 'acme' } },
-	})
-	mockModule.getSavedPackageById.mockResolvedValue({
-		id: 'package-1',
-		kodyId: 'example',
-		name: '@acme/example',
-		sourceId: 'source-1',
-		hasApp: true,
-	})
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue({
-		source: {
-			published_commit: 'commit-2',
-			manifest_path: 'package.json',
-			source_root: '/',
-		},
-		files: {},
-	})
+	mockModule.isPersonalOrg.mockReturnValue(Effect.succeed(personalOrg))
+	mockModule.loadPackageAppRunsAs.mockReturnValue(
+		Effect.succeed({
+			status: 'ready',
+			personId: 'person-1',
+			role: 'admin',
+			email: 'person@example.com',
+			username: 'person',
+			displayName: 'Person',
+			request: { org: { slug: 'acme' } },
+		}),
+	)
+	mockModule.getSavedPackageById.mockReturnValue(
+		Effect.succeed({
+			id: 'package-1',
+			kodyId: 'example',
+			name: '@acme/example',
+			sourceId: 'source-1',
+			hasApp: true,
+		}),
+	)
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed({
+			source: {
+				published_commit: 'commit-2',
+				manifest_path: 'package.json',
+				source_root: '/',
+			},
+			files: {},
+		}),
+	)
 	mockModule.createMcpCallerContext.mockReset()
 	const buildInput = await runEdge(
 		resolvePackageAppWorkerBuildInput({

@@ -1,4 +1,4 @@
-import * as Effect from 'effect/Effect'
+import type * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	personIdFromStored,

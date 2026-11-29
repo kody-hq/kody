@@ -47,12 +47,13 @@ vi.mock('#mcp/run-kody-registry.ts', () => ({
 }))
 
 vi.mock('#worker/identity/background-mcp-user.ts', () => ({
-	resolveBackgroundMcpUser: async (_db: D1Database, userId: string) => ({
-		userId,
-		email: `${userId}@example.com`,
-		username: userId,
-		displayName: userId,
-	}),
+	resolveBackgroundMcpUser: (_db: D1Database, userId: string) =>
+		Effect.succeed({
+			userId,
+			email: `${userId}@example.com`,
+			username: userId,
+			displayName: userId,
+		}),
 }))
 
 vi.mock('#worker/run-records/service.ts', () => ({
@@ -77,12 +78,10 @@ vi.mock('#worker/run-records/service.ts', () => ({
 				},
 			]),
 		),
-	setWorkflowProjectionProgress: async (input: {
-		id: string
-		progress: unknown
-	}) => {
-		reportedRunProgress.push({ id: input.id, progress: input.progress })
-	},
+	setWorkflowProjectionProgress: (input: { id: string; progress: unknown }) =>
+		Effect.sync(() => {
+			reportedRunProgress.push({ id: input.id, progress: input.progress })
+		}),
 	getWorkflowProjection: (...args: Array<unknown>) =>
 		runRecordMocks.getWorkflowProjection(
 			...(args as [{ env: Env; userId: string; id: string }]),

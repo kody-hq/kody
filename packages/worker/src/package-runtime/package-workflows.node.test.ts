@@ -87,12 +87,14 @@ vi.mock('#mcp/run-kody-registry.ts', () => ({
 }))
 
 const backgroundUserMocks = vi.hoisted(() => ({
-	resolveBackgroundMcpUser: vi.fn(async (_db: D1Database, userId: string) => ({
-		userId,
-		email: `${userId}@example.com`,
-		username: userId,
-		displayName: userId,
-	})),
+	resolveBackgroundMcpUser: vi.fn((_db: D1Database, userId: string) =>
+		Effect.succeed({
+			userId,
+			email: `${userId}@example.com`,
+			username: userId,
+			displayName: userId,
+		}),
+	),
 }))
 
 vi.mock('#worker/identity/background-mcp-user.ts', () => ({
@@ -112,7 +114,9 @@ vi.mock('#worker/run-records/service.ts', () => ({
 			typeof RunRecordsServiceModule.closeStoppedWorkflowAttemptRuns
 		>
 	) => runRecordMocks.closeStoppedWorkflowAttemptRuns(...args),
-	updateRunErrorTriage: vi.fn(async () => ({ ok: true as const, run: {} })),
+	updateRunErrorTriage: vi.fn(() =>
+		Effect.succeed({ ok: true as const, run: {} }),
+	),
 	upsertWorkflowProjection: (...args: Array<unknown>) =>
 		runRecordMocks.upsertWorkflowProjection(
 			...(args as [
@@ -628,8 +632,8 @@ test('suspended owners fail inline and package workflow steps once without retri
 		invocationMocks.invokePackageExport.mockReset()
 		// The inline path resolves the owner itself; the package path gets the
 		// structured 403 that module execution returns for a suspended owner.
-		backgroundUserMocks.resolveBackgroundMcpUser.mockRejectedValueOnce(
-			new AccountSuspendedError(),
+		backgroundUserMocks.resolveBackgroundMcpUser.mockReturnValueOnce(
+			Effect.die(new AccountSuspendedError()),
 		)
 		invocationMocks.invokePackageExport.mockReturnValueOnce(
 			Effect.succeed({
@@ -1526,7 +1530,9 @@ test('a durable publish routes its build in its own step and publishes with the 
 		package_id: 'package-1',
 		context: 'laptop',
 	})
-	publishRunMocks.routeDurablePublishBuild.mockResolvedValueOnce('build-1')
+	publishRunMocks.routeDurablePublishBuild.mockReturnValueOnce(
+		Effect.succeed('build-1'),
+	)
 	await run()
 	expect(publishRunMocks.routeDurablePublishBuild).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -1562,7 +1568,9 @@ test('a durable publish routes its build in its own step and publishes with the 
 
 test('a durable publish routed to Kody cloud publishes without a build id', async () => {
 	const { run, invoke } = await queuePublishRun({ package_id: 'package-1' })
-	publishRunMocks.routeDurablePublishBuild.mockResolvedValueOnce(null)
+	publishRunMocks.routeDurablePublishBuild.mockReturnValueOnce(
+		Effect.succeed(null),
+	)
 	await run()
 	expect(invoke.mock.calls[0]?.[3]).toEqual({
 		package_id: 'package-1',
@@ -1587,8 +1595,10 @@ test('a durable publish whose routing is refused fails once with the refusal and
 	const { created, run, attempts, invoke } = await queuePublishRun({
 		context: 'laptop',
 	})
-	publishRunMocks.routeDurablePublishBuild.mockRejectedValueOnce(
-		new Error('Package "demo" is bound to execution context "laptop"'),
+	publishRunMocks.routeDurablePublishBuild.mockReturnValueOnce(
+		Effect.fail(
+			new Error('Package "demo" is bound to execution context "laptop"'),
+		),
 	)
 	await expect(run()).rejects.toBeInstanceOf(NonRetryableError)
 	expect(attempts.get('route publish build')).toBe(1)
@@ -1603,8 +1613,8 @@ test('a durable publish whose owner was suspended before routing fails once off 
 	const { created, run, attempts, invoke } = await queuePublishRun({
 		context: 'laptop',
 	})
-	publishRunMocks.routeDurablePublishBuild.mockRejectedValueOnce(
-		new AccountSuspendedError(),
+	publishRunMocks.routeDurablePublishBuild.mockReturnValueOnce(
+		Effect.fail(new AccountSuspendedError()),
 	)
 	const failure = await run().catch((caught: unknown) => caught)
 	if (!(failure instanceof NonRetryableError)) {
@@ -1666,10 +1676,12 @@ async function queueReconciledPush(lineage: RequestLineage) {
 
 test('a reconciled push run publishes in one native step and completes', async () => {
 	const { created, run, step } = await queueReconciledPush(reconcileLineage)
-	publishRunMocks.publishReconciledPush.mockResolvedValueOnce({
-		status: 'published',
-		commit: 'commit-new',
-	})
+	publishRunMocks.publishReconciledPush.mockReturnValueOnce(
+		Effect.succeed({
+			status: 'published',
+			commit: 'commit-new',
+		}),
+	)
 	await expect(run()).resolves.toEqual({
 		status: 'published',
 		commit: 'commit-new',
@@ -1692,8 +1704,8 @@ test('a reconciled push run publishes in one native step and completes', async (
 
 test('a reconciled push run that dies backs its head off and fails without a second publish', async () => {
 	const { created, run, attempts } = await queueReconciledPush(reconcileLineage)
-	publishRunMocks.publishReconciledPush.mockRejectedValue(
-		new Error('step timed out'),
+	publishRunMocks.publishReconciledPush.mockReturnValue(
+		Effect.fail(new Error('step timed out')),
 	)
 	const failure = await run().catch((error: unknown) => error)
 	if (!(failure instanceof Error)) throw new Error('Expected a failure.')
@@ -1716,7 +1728,7 @@ test('a reconciled push over the publish snapshot limit fails once as a caller e
 	// What the RepoSession RPC hands back: a plain Error that kept its name.
 	const rpcError = new Error(tooLarge)
 	rpcError.name = new McpCallerError(tooLarge).name
-	publishRunMocks.publishReconciledPush.mockRejectedValue(rpcError)
+	publishRunMocks.publishReconciledPush.mockReturnValue(Effect.fail(rpcError))
 	const failure = await run().catch((error: unknown) => error)
 	if (!(failure instanceof Error)) throw new Error('Expected a failure.')
 	expect(failure.message).toBe(tooLarge)
@@ -1731,10 +1743,12 @@ test('a reconciled push over the publish snapshot limit fails once as a caller e
 
 test('a reconciled push run that did not publish fails so the same head can be dispatched again', async () => {
 	const { created, run } = await queueReconciledPush(reconcileLineage)
-	publishRunMocks.publishReconciledPush.mockResolvedValueOnce({
-		status: 'checks_failed',
-		commit: 'commit-new',
-	})
+	publishRunMocks.publishReconciledPush.mockReturnValueOnce(
+		Effect.succeed({
+			status: 'checks_failed',
+			commit: 'commit-new',
+		}),
+	)
 	await expect(run()).rejects.toBeInstanceOf(NonRetryableError)
 	// The publish already recorded the failed head.
 	expect(publishRunMocks.backOffReconciledPush).not.toHaveBeenCalled()

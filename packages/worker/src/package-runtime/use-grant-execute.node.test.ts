@@ -37,18 +37,22 @@ vi.mock('#worker/package-runtime/module-graph.ts', async () => {
 	)
 	return {
 		...actual,
-		buildKodyModuleBundle: vi.fn(async () => ({
-			mainModule: 'entry.js',
-			modules: {
-				'entry.js':
-					'export default async function main() { return { pong: true } }',
-			},
-			dependencies: [],
-		})),
-		hydrateKodyRuntimeModules: vi.fn(async (input: { modules: unknown }) => ({
-			modules: input.modules,
-			dynamicDependencyPackageIds: [],
-		})),
+		buildKodyModuleBundle: vi.fn(() =>
+			Effect.succeed({
+				mainModule: 'entry.js',
+				modules: {
+					'entry.js':
+						'export default async function main() { return { pong: true } }',
+				},
+				dependencies: [],
+			}),
+		),
+		hydrateKodyRuntimeModules: vi.fn((input: { modules: unknown }) =>
+			Effect.succeed({
+				modules: input.modules,
+				dynamicDependencyPackageIds: [],
+			}),
+		),
 	}
 })
 

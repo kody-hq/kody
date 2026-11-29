@@ -174,7 +174,9 @@ test('persistForkedArtifactRepoContents writes the full rewritten tree on loopba
 
 test('persistForkedArtifactRepoContents syncs only changed files on production remotes', async () => {
 	mockDestRemote(productionRemote, 'commit-origin')
-	mockModule.syncArtifactSourceSnapshot.mockResolvedValue('commit-edited')
+	mockModule.syncArtifactSourceSnapshot.mockReturnValue(
+		Effect.succeed('commit-edited'),
+	)
 
 	await expect(persist({})).resolves.toEqual({
 		copiedOriginCommit: 'commit-origin',
@@ -207,7 +209,9 @@ test('persistForkedArtifactRepoContents stamps dest HEAD and rewrites only dest 
 		Effect.fail(new Error('tree unavailable')),
 	)
 	vi.spyOn(console, 'warn').mockImplementation(() => {})
-	mockModule.syncArtifactSourceSnapshot.mockResolvedValue('commit-rewritten')
+	mockModule.syncArtifactSourceSnapshot.mockReturnValue(
+		Effect.succeed('commit-rewritten'),
+	)
 	const pinManifest = '{"name":"@jane/demo","version":"1.0.0"}'
 
 	await expect(
@@ -265,7 +269,9 @@ test('persistForkedArtifactRepoContents renames emits topics across dest HEAD fi
 			'README.md': '# untouched',
 		}),
 	)
-	mockModule.syncArtifactSourceSnapshot.mockResolvedValue('commit-rewritten')
+	mockModule.syncArtifactSourceSnapshot.mockReturnValue(
+		Effect.succeed('commit-rewritten'),
+	)
 
 	await persist({ originCommit: 'commit-pin', targetKodyId: 'github' })
 
@@ -304,7 +310,9 @@ test('persistForkedArtifactRepoContents rewrites and scans dest HEAD files for t
 			'src/odd.ts': 'const name = "\\u0040kody/github"\n',
 		}),
 	)
-	mockModule.syncArtifactSourceSnapshot.mockResolvedValue('commit-rewritten')
+	mockModule.syncArtifactSourceSnapshot.mockReturnValue(
+		Effect.succeed('commit-rewritten'),
+	)
 
 	await expect(
 		persist({

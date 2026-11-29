@@ -56,9 +56,10 @@ vi.mock('./package-app-authority.ts', async (importOriginal) => {
 })
 
 vi.mock('#mcp/capabilities/registry.ts', () => ({
-	getCapabilityRegistryForContext: async () => ({
-		capabilityMap: { integrationGet: { name: 'integrationGet' } },
-	}),
+	getCapabilityRegistryForContext: () =>
+		Effect.succeed({
+			capabilityMap: { integrationGet: { name: 'integrationGet' } },
+		}),
 }))
 
 vi.mock('#mcp/capabilities/integrations/integration-runtime-config.ts', () => ({

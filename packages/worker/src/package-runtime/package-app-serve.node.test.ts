@@ -140,26 +140,28 @@ const mockModule = vi.hoisted(() => ({
 	createWorker: vi.fn(),
 	packageRealtimeConnect: vi.fn(),
 	beginRunRecord: vi.fn((..._args: Array<unknown>): unknown => undefined),
-	finishRunRecord: vi.fn(async (..._args: Array<unknown>) => true),
-	loadPublishedCredentialNeeds: vi.fn(
-		async (..._args: Array<unknown>) => [] as Array<unknown>,
+	finishRunRecord: vi.fn((..._args: Array<unknown>) => Effect.succeed(true)),
+	loadPublishedCredentialNeeds: vi.fn((..._args: Array<unknown>) =>
+		Effect.succeed([] as Array<unknown>),
 	),
 	isPackageCredentialSuppliersEnabled: vi.fn(
-		async (
+		(
 			_input: Parameters<
 				typeof CredentialSuppliersFlag.isPackageCredentialSuppliersEnabled
 			>[0],
-		) => false,
+		) => Effect.succeed(false),
 	),
 	findLivePackageAppOauthGrant: vi.fn(
 		async (..._args: Array<unknown>): Promise<unknown> => null,
 	),
 	createPackageAppVisitorPersonalRequest: vi.fn(
-		async (_input: { visitor: unknown }) => null,
+		(_input: { visitor: unknown }) => Effect.succeed(null),
 	),
-	openCredentialClient: vi.fn(async (..._args: Array<unknown>) => ({
-		token: 'credential-handle',
-	})),
+	openCredentialClient: vi.fn((..._args: Array<unknown>) =>
+		Effect.succeed({
+			token: 'credential-handle',
+		}),
+	),
 	resolveCachedArtifactSourceHead: vi.fn(
 		async (
 			..._args: Array<unknown>
@@ -189,10 +191,7 @@ vi.mock(
 		return {
 			...actual,
 			recordPackageAppCookieFindings: (...args: Array<unknown>) =>
-				Effect.tryPromise({
-					try: async () => cookieWarningMock.record(...args),
-					catch: (error) => error,
-				}),
+				Effect.sync(() => cookieWarningMock.record(...args)),
 		}
 	},
 )
@@ -275,11 +274,9 @@ vi.mock(
 					typeof actual.createPackageAppVisitorPersonalRequest
 				>
 			) =>
-				Effect.tryPromise({
-					try: async () =>
-						mockModule.createPackageAppVisitorPersonalRequest(...args),
-					catch: (error) => error,
-				}),
+				Effect.sync(() =>
+					mockModule.createPackageAppVisitorPersonalRequest(...args),
+				),
 		}
 	},
 )
@@ -291,16 +288,11 @@ vi.mock('#worker/package-runtime/published-bundle-artifacts.ts', async () => {
 	return {
 		...actual,
 		loadPublishedBundleArtifactByIdentity: (...args: Array<unknown>) =>
-			Effect.tryPromise({
-				try: async () =>
-					mockModule.loadPublishedBundleArtifactByIdentity(...args),
-				catch: (error) => error,
-			}),
+			Effect.sync(() =>
+				mockModule.loadPublishedBundleArtifactByIdentity(...args),
+			),
 		persistPublishedBundleArtifact: (...args: Array<unknown>) =>
-			Effect.tryPromise({
-				try: async () => mockModule.persistPublishedBundleArtifact(...args),
-				catch: (error) => error,
-			}),
+			Effect.sync(() => mockModule.persistPublishedBundleArtifact(...args)),
 	}
 })
 
@@ -332,17 +324,11 @@ vi.mock('#worker/package-runtime/package-app.ts', () => ({
 	createPackageAppCallerContext: (input: {
 		user: { userId: string; email: string; displayName: string }
 	}) =>
-		Effect.tryPromise({
-			try: async () => ({
-				user: input.user,
-			}),
-			catch: (error) => error,
+		Effect.succeed({
+			user: input.user,
 		}),
 	buildPackageAppWorker: (...args: Array<unknown>) =>
-		Effect.tryPromise({
-			try: async () => mockModule.buildPackageAppWorker(...args),
-			catch: (error) => error,
-		}),
+		Effect.sync(() => mockModule.buildPackageAppWorker(...args)),
 }))
 
 type FixtureOptions = {
@@ -400,43 +386,55 @@ function createFixture(options: FixtureOptions = {}) {
 
 function seedFixture(options?: FixtureOptions) {
 	const fixture = createFixture(options)
-	mockModule.isPackageCredentialSuppliersEnabled.mockResolvedValue(false)
-	mockModule.loadPublishedCredentialNeeds.mockResolvedValue([])
+	mockModule.isPackageCredentialSuppliersEnabled.mockReturnValue(
+		Effect.succeed(false),
+	)
+	mockModule.loadPublishedCredentialNeeds.mockReturnValue(Effect.succeed([]))
 	mockModule.findLivePackageAppOauthGrant.mockResolvedValue(null)
-	mockModule.openCredentialClient.mockResolvedValue({
-		token: 'credential-handle',
-	})
-	mockModule.getSavedPackageById.mockResolvedValue(null)
+	mockModule.openCredentialClient.mockReturnValue(
+		Effect.succeed({
+			token: 'credential-handle',
+		}),
+	)
+	mockModule.getSavedPackageById.mockReturnValue(Effect.succeed(null))
 	mockModule.resolveSavedPackageRef.mockImplementation(
-		async (_db: unknown, input: { userId: string; ref: string }) =>
-			input.userId === fixture.savedPackage.userId &&
-			input.ref === fixture.savedPackage.kodyId
-				? fixture.savedPackage
-				: null,
+		(_db: unknown, input: { userId: string; ref: string }) =>
+			Effect.succeed(
+				input.userId === fixture.savedPackage.userId &&
+					input.ref === fixture.savedPackage.kodyId
+					? fixture.savedPackage
+					: null,
+			),
 	)
 	mockModule.getEntitySourceById.mockImplementation(
-		async (_db: unknown, sourceId: string) =>
-			sourceId === fixture.source.id ? fixture.source : null,
+		(_db: unknown, sourceId: string) =>
+			Effect.succeed(sourceId === fixture.source.id ? fixture.source : null),
 	)
 	mockModule.loadPublishedEntityManifest.mockImplementation(
-		async (input: { sourceId: string }) => {
-			if (input.sourceId !== fixture.source.id) {
-				throw new Error(`No manifest for ${input.sourceId}`)
-			}
-			return { source: fixture.source, content: fixture.manifestContent }
-		},
-	)
-	mockModule.buildPackageAppWorker.mockResolvedValue({
-		entrypointName: 'PackageAppWorker',
-		visit: { ticket: null, nonce: null },
-		stub: {
-			getEntrypoint: () => ({
-				async fetch() {
-					return new Response('ok')
+		(input: { sourceId: string }) =>
+			Effect.tryPromise({
+				try: async () => {
+					if (input.sourceId !== fixture.source.id) {
+						throw new Error(`No manifest for ${input.sourceId}`)
+					}
+					return { source: fixture.source, content: fixture.manifestContent }
 				},
+				catch: (error) => error,
 			}),
-		},
-	})
+	)
+	mockModule.buildPackageAppWorker.mockReturnValue(
+		Effect.succeed({
+			entrypointName: 'PackageAppWorker',
+			visit: { ticket: null, nonce: null },
+			stub: {
+				getEntrypoint: () => ({
+					async fetch() {
+						return new Response('ok')
+					},
+				}),
+			},
+		}),
+	)
 	return fixture
 }
 
@@ -586,31 +584,37 @@ test('an unconfirmed outside visitor cannot start an app request or realtime ses
 
 function optionalOnlyExecutorNeeds() {
 	seedFixture()
-	mockModule.isPackageCredentialSuppliersEnabled.mockResolvedValue(true)
-	mockModule.loadPublishedCredentialNeeds.mockResolvedValue([
-		{
-			key: 'calendar',
-			kind: 'oauth',
-			provider: 'google',
-			description: 'Read the calendar',
-			supplier: 'executor',
-			required: false,
-			multiple: false,
-		},
-	])
+	mockModule.isPackageCredentialSuppliersEnabled.mockReturnValue(
+		Effect.succeed(true),
+	)
+	mockModule.loadPublishedCredentialNeeds.mockReturnValue(
+		Effect.succeed([
+			{
+				key: 'calendar',
+				kind: 'oauth',
+				provider: 'google',
+				description: 'Read the calendar',
+				supplier: 'executor',
+				required: false,
+				multiple: false,
+			},
+		]),
+	)
 	const appRequests: Array<Request> = []
-	mockModule.buildPackageAppWorker.mockResolvedValue({
-		entrypointName: 'PackageAppWorker',
-		visit: { ticket: null, nonce: null },
-		stub: {
-			getEntrypoint: () => ({
-				async fetch(request: Request) {
-					appRequests.push(request)
-					return new Response('ok')
-				},
-			}),
-		},
-	})
+	mockModule.buildPackageAppWorker.mockReturnValue(
+		Effect.succeed({
+			entrypointName: 'PackageAppWorker',
+			visit: { ticket: null, nonce: null },
+			stub: {
+				getEntrypoint: () => ({
+					async fetch(request: Request) {
+						appRequests.push(request)
+						return new Response('ok')
+					},
+				}),
+			},
+		}),
+	)
 	return appRequests
 }
 
@@ -621,24 +625,30 @@ const outsiderPerson = {
 
 test('required executor credentials redirect visitors to consent before serving app content', async () => {
 	seedFixture()
-	mockModule.isPackageCredentialSuppliersEnabled.mockResolvedValue(true)
-	mockModule.loadPublishedCredentialNeeds.mockResolvedValue([
-		{
-			key: 'calendar',
-			kind: 'oauth',
-			provider: 'google',
-			description: 'Read the calendar',
-			supplier: 'executor',
-			required: true,
-			multiple: false,
-		},
-	])
-	mockModule.openCredentialClient.mockRejectedValue(
-		new CredentialClientError({
-			code: 'credential_unbound',
-			message: 'No credential is mapped.',
-			retryWith: [],
-		}),
+	mockModule.isPackageCredentialSuppliersEnabled.mockReturnValue(
+		Effect.succeed(true),
+	)
+	mockModule.loadPublishedCredentialNeeds.mockReturnValue(
+		Effect.succeed([
+			{
+				key: 'calendar',
+				kind: 'oauth',
+				provider: 'google',
+				description: 'Read the calendar',
+				supplier: 'executor',
+				required: true,
+				multiple: false,
+			},
+		]),
+	)
+	mockModule.openCredentialClient.mockReturnValue(
+		Effect.die(
+			new CredentialClientError({
+				code: 'credential_unbound',
+				message: 'No credential is mapped.',
+				retryWith: [],
+			}),
+		),
 	)
 
 	const response = await serveHelloWorld()
@@ -658,24 +668,30 @@ test('required executor credentials redirect visitors to consent before serving 
 
 test('required executor consent redirect identifies the app on a user-subdomain mount', async () => {
 	seedFixture()
-	mockModule.isPackageCredentialSuppliersEnabled.mockResolvedValue(true)
-	mockModule.loadPublishedCredentialNeeds.mockResolvedValue([
-		{
-			key: 'calendar',
-			kind: 'oauth',
-			provider: 'google',
-			description: 'Read the calendar',
-			supplier: 'executor',
-			required: true,
-			multiple: false,
-		},
-	])
-	mockModule.openCredentialClient.mockRejectedValue(
-		new CredentialClientError({
-			code: 'credential_unbound',
-			message: 'No credential is mapped.',
-			retryWith: [],
-		}),
+	mockModule.isPackageCredentialSuppliersEnabled.mockReturnValue(
+		Effect.succeed(true),
+	)
+	mockModule.loadPublishedCredentialNeeds.mockReturnValue(
+		Effect.succeed([
+			{
+				key: 'calendar',
+				kind: 'oauth',
+				provider: 'google',
+				description: 'Read the calendar',
+				supplier: 'executor',
+				required: true,
+				multiple: false,
+			},
+		]),
+	)
+	mockModule.openCredentialClient.mockReturnValue(
+		Effect.die(
+			new CredentialClientError({
+				code: 'credential_unbound',
+				message: 'No credential is mapped.',
+				retryWith: [],
+			}),
+		),
 	)
 
 	const response = await serveHelloWorld({ mount: 'user-subdomain' })
@@ -689,18 +705,22 @@ test('required executor consent redirect identifies the app on a user-subdomain 
 
 test('optional-only executor needs send a member without a grant to consent once', async () => {
 	seedFixture()
-	mockModule.isPackageCredentialSuppliersEnabled.mockResolvedValue(true)
-	mockModule.loadPublishedCredentialNeeds.mockResolvedValue([
-		{
-			key: 'calendar',
-			kind: 'oauth',
-			provider: 'google',
-			description: 'Read the calendar',
-			supplier: 'executor',
-			required: false,
-			multiple: false,
-		},
-	])
+	mockModule.isPackageCredentialSuppliersEnabled.mockReturnValue(
+		Effect.succeed(true),
+	)
+	mockModule.loadPublishedCredentialNeeds.mockReturnValue(
+		Effect.succeed([
+			{
+				key: 'calendar',
+				kind: 'oauth',
+				provider: 'google',
+				description: 'Read the calendar',
+				supplier: 'executor',
+				required: false,
+				multiple: false,
+			},
+		]),
+	)
 
 	const first = await serveHelloWorld()
 	expect(first.status).toBe(302)
@@ -780,18 +800,22 @@ test('a signed-out visitor with optional-only executor needs is served without c
 
 test('an agent visit gets the consent link, or a profile grant error when the need opens for the person alone', async () => {
 	seedFixture()
-	mockModule.isPackageCredentialSuppliersEnabled.mockResolvedValue(true)
-	mockModule.loadPublishedCredentialNeeds.mockResolvedValue([
-		{
-			key: 'calendar',
-			kind: 'oauth',
-			provider: 'google',
-			description: 'Read the calendar',
-			supplier: 'executor',
-			required: true,
-			multiple: false,
-		},
-	])
+	mockModule.isPackageCredentialSuppliersEnabled.mockReturnValue(
+		Effect.succeed(true),
+	)
+	mockModule.loadPublishedCredentialNeeds.mockReturnValue(
+		Effect.succeed([
+			{
+				key: 'calendar',
+				kind: 'oauth',
+				provider: 'google',
+				description: 'Read the calendar',
+				supplier: 'executor',
+				required: true,
+				multiple: false,
+			},
+		]),
+	)
 	const unbound = new CredentialClientError({
 		code: 'credential_unbound',
 		message: 'No credential is mapped.',
@@ -801,7 +825,7 @@ test('an agent visit gets the consent link, or a profile grant error when the ne
 		await serveHelloWorld({ dispatch: { agent: true }, profileId: 'profile-1' })
 
 	// Nothing usable is mapped even for the person: they must consent again.
-	mockModule.openCredentialClient.mockRejectedValue(unbound)
+	mockModule.openCredentialClient.mockReturnValue(Effect.die(unbound))
 	const consent = await serve()
 	expect(consent.status).toBe(403)
 	expect(consent.headers.get('X-Kody-Visitor-Consent')).toBe('required')
@@ -813,8 +837,8 @@ test('an agent visit gets the consent link, or a profile grant error when the ne
 
 	// The need opens for the person, so only the profile lacks the credential.
 	mockModule.openCredentialClient.mockReset()
-	mockModule.openCredentialClient.mockRejectedValueOnce(unbound)
-	mockModule.openCredentialClient.mockResolvedValue({} as never)
+	mockModule.openCredentialClient.mockReturnValueOnce(Effect.die(unbound))
+	mockModule.openCredentialClient.mockReturnValue(Effect.succeed({} as never))
 	mockModule.createPackageAppVisitorPersonalRequest.mockClear()
 	const denied = await serve()
 	expect(denied.status).toBe(403)
@@ -836,24 +860,30 @@ test('an agent visit gets the consent link, or a profile grant error when the ne
 
 test('required executor credential failures do not redirect non-GET requests', async () => {
 	seedFixture()
-	mockModule.isPackageCredentialSuppliersEnabled.mockResolvedValue(true)
-	mockModule.loadPublishedCredentialNeeds.mockResolvedValue([
-		{
-			key: 'calendar',
-			kind: 'oauth',
-			provider: 'google',
-			description: 'Read the calendar',
-			supplier: 'executor',
-			required: true,
-			multiple: false,
-		},
-	])
-	mockModule.openCredentialClient.mockRejectedValue(
-		new CredentialClientError({
-			code: 'credential_unbound',
-			message: 'No credential is mapped.',
-			retryWith: [],
-		}),
+	mockModule.isPackageCredentialSuppliersEnabled.mockReturnValue(
+		Effect.succeed(true),
+	)
+	mockModule.loadPublishedCredentialNeeds.mockReturnValue(
+		Effect.succeed([
+			{
+				key: 'calendar',
+				kind: 'oauth',
+				provider: 'google',
+				description: 'Read the calendar',
+				supplier: 'executor',
+				required: true,
+				multiple: false,
+			},
+		]),
+	)
+	mockModule.openCredentialClient.mockReturnValue(
+		Effect.die(
+			new CredentialClientError({
+				code: 'credential_unbound',
+				message: 'No credential is mapped.',
+				retryWith: [],
+			}),
+		),
 	)
 	consoleError.mockImplementation(() => {})
 
@@ -887,15 +917,18 @@ function stubFreshSource(
 	manifestContent: string,
 	files: Record<string, string>,
 ) {
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue({
-		source,
-		manifest: JSON.parse(manifestContent),
-		files: {
-			'package.json': manifestContent,
-			'src/app.ts': 'export default { fetch() { return new Response("ok") } }',
-			...files,
-		},
-	})
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed({
+			source,
+			manifest: JSON.parse(manifestContent),
+			files: {
+				'package.json': manifestContent,
+				'src/app.ts':
+					'export default { fetch() { return new Response("ok") } }',
+				...files,
+			},
+		}),
+	)
 }
 
 function seedClientAndAssets() {
@@ -908,20 +941,22 @@ function seedClientAndAssets() {
 		},
 	})
 	mockModule.loadPublishedBundleArtifactByIdentity.mockImplementation(
-		async (input: { kind: string; entryPoint: string }) =>
-			input.kind === 'app-client' && input.entryPoint === 'src/client.ts'
-				? {
-						row: {
-							id: 'row-client',
-							publishedCommit: fixture.source.published_commit,
-						},
-						artifact: {
-							mainModule: clientModuleName,
-							modules: { [clientModuleName]: 'export const hello = "hi"' },
-							publishedCommit: fixture.source.published_commit,
-						},
-					}
-				: null,
+		(input: { kind: string; entryPoint: string }) =>
+			Effect.succeed(
+				input.kind === 'app-client' && input.entryPoint === 'src/client.ts'
+					? {
+							row: {
+								id: 'row-client',
+								publishedCommit: fixture.source.published_commit,
+							},
+							artifact: {
+								mainModule: clientModuleName,
+								modules: { [clientModuleName]: 'export const hello = "hi"' },
+								publishedCommit: fixture.source.published_commit,
+							},
+						}
+					: null,
+			),
 	)
 	stubFreshSource(fixture.source, fixture.manifestContent, {
 		'src/client.ts': 'export const hello = "hi"',
@@ -987,23 +1022,25 @@ test('package-app serve filters response cookies and inbound cookies by package 
 	const fixture = seedFixture()
 	const prefix = await runEdge(packageAppCookiePrefix(fixture.savedPackage.id))
 	let appCookie: string | null = null
-	mockModule.buildPackageAppWorker.mockResolvedValue({
-		entrypointName: 'PackageAppWorker',
-		visit: { ticket: null, nonce: null },
-		stub: {
-			getEntrypoint: () => ({
-				async fetch(request: Request) {
-					appCookie = request.headers.get('Cookie')
-					return new Response('ok', {
-						headers: [
-							['Set-Cookie', `${prefix}a=1; Path=/; HttpOnly`],
-							['Set-Cookie', 'other=1; Path=/'],
-						],
-					})
-				},
-			}),
-		},
-	})
+	mockModule.buildPackageAppWorker.mockReturnValue(
+		Effect.succeed({
+			entrypointName: 'PackageAppWorker',
+			visit: { ticket: null, nonce: null },
+			stub: {
+				getEntrypoint: () => ({
+					async fetch(request: Request) {
+						appCookie = request.headers.get('Cookie')
+						return new Response('ok', {
+							headers: [
+								['Set-Cookie', `${prefix}a=1; Path=/; HttpOnly`],
+								['Set-Cookie', 'other=1; Path=/'],
+							],
+						})
+					},
+				}),
+			},
+		}),
+	)
 	consoleWarn.mockImplementation(() => {})
 	const response = await serveHelloWorld({
 		init: {
@@ -1026,22 +1063,24 @@ test('package-app serve adds HttpOnly to author auth cookies and records a findi
 	const fixture = seedFixture()
 	const prefix = await runEdge(packageAppCookiePrefix(fixture.savedPackage.id))
 	cookieWarningMock.record.mockClear()
-	mockModule.buildPackageAppWorker.mockResolvedValue({
-		entrypointName: 'PackageAppWorker',
-		visit: { ticket: null, nonce: null },
-		stub: {
-			getEntrypoint: () => ({
-				async fetch() {
-					return new Response('ok', {
-						headers: [
-							['Set-Cookie', `${prefix}session=x; Path=/`],
-							['Set-Cookie', 'session=x; Path=/'],
-						],
-					})
-				},
-			}),
-		},
-	})
+	mockModule.buildPackageAppWorker.mockReturnValue(
+		Effect.succeed({
+			entrypointName: 'PackageAppWorker',
+			visit: { ticket: null, nonce: null },
+			stub: {
+				getEntrypoint: () => ({
+					async fetch() {
+						return new Response('ok', {
+							headers: [
+								['Set-Cookie', `${prefix}session=x; Path=/`],
+								['Set-Cookie', 'session=x; Path=/'],
+							],
+						})
+					},
+				}),
+			},
+		}),
+	)
 	consoleWarn.mockImplementation(() => {})
 	consoleWarn.mockClear()
 
@@ -1078,22 +1117,24 @@ test('package-app serve honors client-readable cookies and protects other auth c
 	})
 	const prefix = await runEdge(packageAppCookiePrefix(fixture.savedPackage.id))
 	cookieWarningMock.record.mockClear()
-	mockModule.buildPackageAppWorker.mockResolvedValue({
-		entrypointName: 'PackageAppWorker',
-		visit: { ticket: null, nonce: null },
-		stub: {
-			getEntrypoint: () => ({
-				async fetch() {
-					return new Response('ok', {
-						headers: [
-							['Set-Cookie', `${prefix}theme-session=dark; Path=/`],
-							['Set-Cookie', `${prefix}sessionToken=token; Path=/`],
-						],
-					})
-				},
-			}),
-		},
-	})
+	mockModule.buildPackageAppWorker.mockReturnValue(
+		Effect.succeed({
+			entrypointName: 'PackageAppWorker',
+			visit: { ticket: null, nonce: null },
+			stub: {
+				getEntrypoint: () => ({
+					async fetch() {
+						return new Response('ok', {
+							headers: [
+								['Set-Cookie', `${prefix}theme-session=dark; Path=/`],
+								['Set-Cookie', `${prefix}sessionToken=token; Path=/`],
+							],
+						})
+					},
+				}),
+			},
+		}),
+	)
 	consoleWarn.mockImplementation(() => {})
 	consoleWarn.mockClear()
 
@@ -1126,19 +1167,21 @@ test('package-app serve honors client-readable cookies and protects other auth c
 test('package-app serve drops unprefixed auth cookies without a finding', async () => {
 	seedFixture()
 	cookieWarningMock.record.mockClear()
-	mockModule.buildPackageAppWorker.mockResolvedValue({
-		entrypointName: 'PackageAppWorker',
-		visit: { ticket: null, nonce: null },
-		stub: {
-			getEntrypoint: () => ({
-				async fetch() {
-					return new Response('ok', {
-						headers: { 'Set-Cookie': 'session=x; Path=/' },
-					})
-				},
-			}),
-		},
-	})
+	mockModule.buildPackageAppWorker.mockReturnValue(
+		Effect.succeed({
+			entrypointName: 'PackageAppWorker',
+			visit: { ticket: null, nonce: null },
+			stub: {
+				getEntrypoint: () => ({
+					async fetch() {
+						return new Response('ok', {
+							headers: { 'Set-Cookie': 'session=x; Path=/' },
+						})
+					},
+				}),
+			},
+		}),
+	)
 	consoleWarn.mockImplementation(() => {})
 	consoleWarn.mockClear()
 
@@ -1207,7 +1250,7 @@ test('websocket upgrade responses skip Server-Timing and keep the paired socket'
 test('package-app host permanent-308s a retired slug to the current leaf', async () => {
 	const fixture = createFixture({ kodyId: 'new-app' })
 	mockModule.resolveSavedPackageRef.mockImplementation(
-		async (
+		(
 			_db: unknown,
 			input: {
 				userId: string
@@ -1215,14 +1258,15 @@ test('package-app host permanent-308s a retired slug to the current leaf', async
 				match?: string
 				followRedirects?: boolean
 			},
-		) => {
-			if (input.userId !== fixture.savedPackage.userId) return null
-			if (input.ref === 'new-app') return fixture.savedPackage
-			if (input.ref === 'old-app' && input.followRedirects) {
-				return fixture.savedPackage
-			}
-			return null
-		},
+		) =>
+			Effect.sync(() => {
+				if (input.userId !== fixture.savedPackage.userId) return null
+				if (input.ref === 'new-app') return fixture.savedPackage
+				if (input.ref === 'old-app' && input.followRedirects) {
+					return fixture.savedPackage
+				}
+				return null
+			}),
 	)
 
 	const redirected = await serveHelloWorld({
@@ -1236,22 +1280,26 @@ test('package-app host permanent-308s a retired slug to the current leaf', async
 	expect(redirected.headers.get('Cache-Control')).toBe('no-store')
 	expect(mockModule.buildPackageAppWorker).not.toHaveBeenCalled()
 
-	mockModule.buildPackageAppWorker.mockResolvedValue({
-		entrypointName: 'PackageAppWorker',
-		visit: { ticket: null, nonce: null },
-		stub: {
-			getEntrypoint: () => ({
-				async fetch() {
-					return new Response('ok')
-				},
-			}),
-		},
-	})
-	mockModule.getEntitySourceById.mockResolvedValue(fixture.source)
-	mockModule.loadPublishedEntityManifest.mockResolvedValue({
-		source: fixture.source,
-		content: fixture.manifestContent,
-	})
+	mockModule.buildPackageAppWorker.mockReturnValue(
+		Effect.succeed({
+			entrypointName: 'PackageAppWorker',
+			visit: { ticket: null, nonce: null },
+			stub: {
+				getEntrypoint: () => ({
+					async fetch() {
+						return new Response('ok')
+					},
+				}),
+			},
+		}),
+	)
+	mockModule.getEntitySourceById.mockReturnValue(Effect.succeed(fixture.source))
+	mockModule.loadPublishedEntityManifest.mockReturnValue(
+		Effect.succeed({
+			source: fixture.source,
+			content: fixture.manifestContent,
+		}),
+	)
 	const current = await serveHelloWorld({ kodyId: 'new-app' })
 	expect(current.status).toBe(200)
 	expect(await current.text()).toBe('ok')
@@ -1261,20 +1309,21 @@ test('package-app 308 Location uses the name leaf when kodyId diverges', async (
 	const fixture = createFixture({ kodyId: 'stale-kody-id' })
 	fixture.savedPackage.name = '@demo-user/canonical-leaf'
 	mockModule.resolveSavedPackageRef.mockImplementation(
-		async (
+		(
 			_db: unknown,
 			input: {
 				userId: string
 				ref: string
 				followRedirects?: boolean
 			},
-		) => {
-			if (input.userId !== fixture.savedPackage.userId) return null
-			if (input.ref === 'diverged-old-app' && input.followRedirects) {
-				return fixture.savedPackage
-			}
-			return null
-		},
+		) =>
+			Effect.sync(() => {
+				if (input.userId !== fixture.savedPackage.userId) return null
+				if (input.ref === 'diverged-old-app' && input.followRedirects) {
+					return fixture.savedPackage
+				}
+				return null
+			}),
 	)
 
 	const redirected = await serveHelloWorld({ kodyId: 'diverged-old-app' })
@@ -1406,11 +1455,15 @@ test('/_assets/ repairs a missing published client artifact from fresh source an
 	// the D1 row) have moved on to a republish that renamed the entry.
 	const freshSource = { ...fixture.source, published_commit: 'commit-2' }
 	mockModule.getEntitySourceById.mockImplementation(
-		async (_db: unknown, sourceId: string) =>
-			sourceId === fixture.source.id ? freshSource : null,
+		(_db: unknown, sourceId: string) =>
+			Effect.succeed(sourceId === fixture.source.id ? freshSource : null),
 	)
-	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(null)
-	mockModule.persistPublishedBundleArtifact.mockResolvedValue('kv-key')
+	mockModule.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(null),
+	)
+	mockModule.persistPublishedBundleArtifact.mockReturnValue(
+		Effect.succeed('kv-key'),
+	)
 	mockModule.createWorker.mockResolvedValue({
 		mainModule: 'bundle.js',
 		modules: { 'bundle.js': 'console.log("rebuilt");\n' },
@@ -1464,7 +1517,9 @@ test('/_assets/ treats a client entry removed by a republish as no client', asyn
 		kodyId: removedKodyId,
 		app: { entry: './src/app.ts', client: './src/client.ts' },
 	})
-	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(null)
+	mockModule.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(null),
+	)
 	stubFreshSource(
 		fixture.source,
 		withApp(fixture.manifestContent, { entry: './src/app.ts' }),
@@ -1498,21 +1553,23 @@ test('/_assets/ is a 404 for apps without client or assets and author fetch stil
 
 test('OPTIONS that the app answers is forwarded unchanged', async () => {
 	seedFixture({ kodyId: 'options-handled-app' })
-	mockModule.buildPackageAppWorker.mockResolvedValue({
-		entrypointName: 'PackageAppWorker',
-		visit: { ticket: null, nonce: null },
-		stub: {
-			getEntrypoint: () => ({
-				async fetch(request: Request) {
-					expect(request.method).toBe('OPTIONS')
-					return new Response(null, {
-						status: 204,
-						headers: { 'access-control-allow-origin': '*' },
-					})
-				},
-			}),
-		},
-	})
+	mockModule.buildPackageAppWorker.mockReturnValue(
+		Effect.succeed({
+			entrypointName: 'PackageAppWorker',
+			visit: { ticket: null, nonce: null },
+			stub: {
+				getEntrypoint: () => ({
+					async fetch(request: Request) {
+						expect(request.method).toBe('OPTIONS')
+						return new Response(null, {
+							status: 204,
+							headers: { 'access-control-allow-origin': '*' },
+						})
+					},
+				}),
+			},
+		}),
+	)
 
 	const response = await serveHelloWorld({
 		kodyId: 'options-handled-app',
@@ -1526,23 +1583,25 @@ test('OPTIONS that the app answers is forwarded unchanged', async () => {
 test('an OPTIONS handler throw becomes a 204, not the package-entrypoint page', async () => {
 	consoleError.mockImplementation(() => {})
 	seedFixture({ kodyId: 'options-throw-app' })
-	mockModule.buildPackageAppWorker.mockResolvedValue({
-		entrypointName: 'PackageAppWorker',
-		visit: { ticket: null, nonce: null },
-		stub: {
-			getEntrypoint: () => ({
-				async fetch() {
-					return new Response(null, {
-						status: 500,
-						headers: {
-							[packageAppRuntimeErrorHeader]: '1',
-							[packageAppRuntimeRunIdHeader]: 'run-options-1',
-						},
-					})
-				},
-			}),
-		},
-	})
+	mockModule.buildPackageAppWorker.mockReturnValue(
+		Effect.succeed({
+			entrypointName: 'PackageAppWorker',
+			visit: { ticket: null, nonce: null },
+			stub: {
+				getEntrypoint: () => ({
+					async fetch() {
+						return new Response(null, {
+							status: 500,
+							headers: {
+								[packageAppRuntimeErrorHeader]: '1',
+								[packageAppRuntimeRunIdHeader]: 'run-options-1',
+							},
+						})
+					},
+				}),
+			},
+		}),
+	)
 
 	const response = await serveHelloWorld({
 		kodyId: 'options-throw-app',
@@ -1564,23 +1623,25 @@ test('an OPTIONS handler throw becomes a 204, not the package-entrypoint page', 
 test('a tagged runtime throw becomes the package-entrypoint page with the run id', async () => {
 	consoleError.mockImplementation(() => {})
 	seedFixture({ kodyId: 'runtime-throw-app' })
-	mockModule.buildPackageAppWorker.mockResolvedValue({
-		entrypointName: 'PackageAppWorker',
-		visit: { ticket: null, nonce: null },
-		stub: {
-			getEntrypoint: () => ({
-				async fetch() {
-					return new Response(null, {
-						status: 500,
-						headers: {
-							[packageAppRuntimeErrorHeader]: '1',
-							[packageAppRuntimeRunIdHeader]: 'run-thrown-1',
-						},
-					})
-				},
-			}),
-		},
-	})
+	mockModule.buildPackageAppWorker.mockReturnValue(
+		Effect.succeed({
+			entrypointName: 'PackageAppWorker',
+			visit: { ticket: null, nonce: null },
+			stub: {
+				getEntrypoint: () => ({
+					async fetch() {
+						return new Response(null, {
+							status: 500,
+							headers: {
+								[packageAppRuntimeErrorHeader]: '1',
+								[packageAppRuntimeRunIdHeader]: 'run-thrown-1',
+							},
+						})
+					},
+				}),
+			},
+		}),
+	)
 
 	const response = await serveHelloWorld({
 		kodyId: 'runtime-throw-app',
@@ -1608,17 +1669,19 @@ test('an entrypoint rejection records an owner-visible error run and shows its i
 	// entry, app try/catch never runs). The host records the run instead.
 	consoleError.mockImplementation(() => {})
 	seedFixture({ kodyId: 'entrypoint-reject-app' })
-	mockModule.buildPackageAppWorker.mockResolvedValue({
-		entrypointName: 'PackageAppWorker',
-		visit: { ticket: null, nonce: null },
-		stub: {
-			getEntrypoint: () => ({
-				async fetch() {
-					throw new Error('internal platform detail')
-				},
-			}),
-		},
-	})
+	mockModule.buildPackageAppWorker.mockReturnValue(
+		Effect.succeed({
+			entrypointName: 'PackageAppWorker',
+			visit: { ticket: null, nonce: null },
+			stub: {
+				getEntrypoint: () => ({
+					async fetch() {
+						throw new Error('internal platform detail')
+					},
+				}),
+			},
+		}),
+	)
 	mockModule.beginRunRecord.mockImplementation((...args: Array<unknown>) => ({
 		id: 'host-run-1',
 		context: (args[0] as { context: unknown }).context,
@@ -1689,20 +1752,22 @@ test('an entrypoint rejection records an owner-visible error run and shows its i
 
 test('author 200 responses that set the runtime-error header stay successful', async () => {
 	seedFixture({ kodyId: 'author-marker-app' })
-	mockModule.buildPackageAppWorker.mockResolvedValue({
-		entrypointName: 'PackageAppWorker',
-		visit: { ticket: null, nonce: null },
-		stub: {
-			getEntrypoint: () => ({
-				async fetch() {
-					return new Response('ok', {
-						status: 200,
-						headers: { [packageAppRuntimeErrorHeader]: '1' },
-					})
-				},
-			}),
-		},
-	})
+	mockModule.buildPackageAppWorker.mockReturnValue(
+		Effect.succeed({
+			entrypointName: 'PackageAppWorker',
+			visit: { ticket: null, nonce: null },
+			stub: {
+				getEntrypoint: () => ({
+					async fetch() {
+						return new Response('ok', {
+							status: 200,
+							headers: { [packageAppRuntimeErrorHeader]: '1' },
+						})
+					},
+				}),
+			},
+		}),
+	)
 
 	const response = await serveHelloWorld({ kodyId: 'author-marker-app' })
 	expect(response.status).toBe(200)
@@ -1716,9 +1781,11 @@ test('author 200 responses that set the runtime-error header stay successful', a
 test('synthetic host-setup failures return JSON with the underlying cause', async () => {
 	consoleError.mockImplementation(() => {})
 	seedFixture({ kodyId: 'prep-fail-app' })
-	mockModule.buildPackageAppWorker.mockRejectedValueOnce(
-		new Error(
-			'kody.app.runtime was removed; every package app is a fetch handler',
+	mockModule.buildPackageAppWorker.mockReturnValueOnce(
+		Effect.fail(
+			new Error(
+				'kody.app.runtime was removed; every package app is a fetch handler',
+			),
 		),
 	)
 
@@ -1753,8 +1820,8 @@ test('an app past the monthly include with no credits gets a 429 pause page, not
 			current: limit + 1,
 			creditsStatus: 'add_credits',
 		} as ConstructorParameters<typeof ComputeOverageLimitError>[0])
-	mockModule.buildPackageAppWorker.mockRejectedValueOnce(
-		overage('unique_worker_days', 350),
+	mockModule.buildPackageAppWorker.mockReturnValueOnce(
+		Effect.fail(overage('unique_worker_days', 350)),
 	)
 
 	const html = await serveHelloWorld({ kodyId: 'include-used-up-app' })
@@ -1766,8 +1833,8 @@ test('an app past the monthly include with no credits gets a 429 pause page, not
 	expect(page).toContain('Copy prompt for your agent')
 	expect(consoleError).not.toHaveBeenCalled()
 
-	mockModule.buildPackageAppWorker.mockRejectedValueOnce(
-		overage('durable_object_rows_read', 5_000_000_000),
+	mockModule.buildPackageAppWorker.mockReturnValueOnce(
+		Effect.fail(overage('durable_object_rows_read', 5_000_000_000)),
 	)
 	const json = await serveHelloWorld({
 		kodyId: 'include-used-up-app',
@@ -1786,7 +1853,7 @@ test('missing published runtime bundle returns 503 without reporting a host-setu
 	const pending = new Error(
 		'Saved package app "runtime-bundle-pending-app" declares npm dependencies ("kleur") but no published runtime bundle artifact is available yet. Republish the package so Kody can install dependencies and persist a fresh runtime bundle artifact.',
 	)
-	mockModule.buildPackageAppWorker.mockRejectedValueOnce(pending)
+	mockModule.buildPackageAppWorker.mockReturnValueOnce(Effect.fail(pending))
 
 	const html = await serveHelloWorld({ kodyId: 'runtime-bundle-pending-app' })
 	expect(html.status).toBe(503)
@@ -1810,7 +1877,7 @@ test('missing published runtime bundle returns 503 without reporting a host-setu
 		expect.anything(),
 	)
 
-	mockModule.buildPackageAppWorker.mockRejectedValueOnce(pending)
+	mockModule.buildPackageAppWorker.mockReturnValueOnce(Effect.fail(pending))
 	const json = await serveHelloWorld({
 		kodyId: 'runtime-bundle-pending-app',
 		dispatch: { synthetic: true },
@@ -1883,11 +1950,13 @@ test('VCS probe paths 404 before building the package-app worker', async () => {
 })
 
 function seedAppResponse(response: () => Response) {
-	mockModule.buildPackageAppWorker.mockResolvedValueOnce({
-		entrypointName: 'PackageAppWorker',
-		visit: { ticket: null, nonce: null },
-		stub: { getEntrypoint: () => ({ fetch: async () => response() }) },
-	})
+	mockModule.buildPackageAppWorker.mockReturnValueOnce(
+		Effect.succeed({
+			entrypointName: 'PackageAppWorker',
+			visit: { ticket: null, nonce: null },
+			stub: { getEntrypoint: () => ({ fetch: async () => response() }) },
+		}),
+	)
 }
 
 const htmlPage = { headers: { accept: 'text/html' } }
@@ -1896,8 +1965,10 @@ const headCommit = 'f'.repeat(40)
 test('a never-published package returns 503 "not published yet" without a host-setup report', async () => {
 	consoleError.mockImplementation(() => {})
 	seedFixture({ kodyId: 'never-published-app' })
-	mockModule.loadPublishedEntityManifest.mockRejectedValueOnce(
-		new PackageSourceNotPublishedError('source-never-published-app'),
+	mockModule.loadPublishedEntityManifest.mockReturnValueOnce(
+		Effect.fail(
+			new PackageSourceNotPublishedError('source-never-published-app'),
+		),
 	)
 
 	const page = await serveHelloWorld({
@@ -1913,8 +1984,10 @@ test('a never-published package returns 503 "not published yet" without a host-s
 		expect.anything(),
 	)
 
-	mockModule.loadPublishedEntityManifest.mockRejectedValueOnce(
-		new PackageSourceNotPublishedError('source-never-published-app'),
+	mockModule.loadPublishedEntityManifest.mockReturnValueOnce(
+		Effect.fail(
+			new PackageSourceNotPublishedError('source-never-published-app'),
+		),
 	)
 	const json = await serveHelloWorld({
 		kodyId: 'never-published-app',
@@ -1984,10 +2057,12 @@ function seedPublishedAppAheadOfServing(kodyId: string) {
 	const fixture = seedFixture({ kodyId })
 	const servedManifest = JSON.parse(fixture.manifestContent)
 	delete servedManifest.kody.app
-	mockModule.loadPublishedEntityManifest.mockResolvedValue({
-		source: fixture.source,
-		content: JSON.stringify(servedManifest),
-	})
+	mockModule.loadPublishedEntityManifest.mockReturnValue(
+		Effect.succeed({
+			source: fixture.source,
+			content: JSON.stringify(servedManifest),
+		}),
+	)
 	return fixture
 }
 

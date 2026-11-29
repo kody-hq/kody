@@ -216,7 +216,9 @@ test('memoized builders build an export and the jobs on its entry once', async (
 	]
 	const built = await Promise.all(
 		targets.map((target) =>
-			buildPublishedPackageArtifactTargetBundle({ ...builders, target }),
+			runEdge(
+				buildPublishedPackageArtifactTargetBundle({ ...builders, target }),
+			),
 		),
 	)
 	expect(calls.sort()).toEqual([

@@ -42,16 +42,11 @@ vi.mock('#worker/package-invocations/module-artifacts.ts', () => ({
 
 vi.mock('#worker/package-runtime/package-app.ts', () => ({
 	buildPackageAppWorker: (...args: Array<unknown>) =>
-		Effect.tryPromise({
-			try: async () => runtimeForwardMock.buildPackageAppWorker(...args),
-			catch: (error) => error,
-		}),
+		Effect.sync(() => runtimeForwardMock.buildPackageAppWorker(...args)),
 	createPackageAppCallerContext: (...args: Array<unknown>) =>
-		Effect.tryPromise({
-			try: async () =>
-				runtimeForwardMock.createPackageAppCallerContext(...args),
-			catch: (error) => error,
-		}),
+		Effect.sync(() =>
+			runtimeForwardMock.createPackageAppCallerContext(...args),
+		),
 }))
 
 const { servePackageAppRequest } = await import('./package-app-serve.ts')
@@ -119,8 +114,8 @@ test('servePackageAppRequest stays local when PackageAppRuntimeBridge is availab
 		fetch: vi.fn(),
 		servePackageApp: runtimeForwardMock.servePackageApp,
 	})
-	runtimeForwardMock.resolveSavedPackageForPackageAppSlug.mockResolvedValue(
-		null,
+	runtimeForwardMock.resolveSavedPackageForPackageAppSlug.mockReturnValue(
+		Effect.succeed(null),
 	)
 
 	const response = await runEdge(

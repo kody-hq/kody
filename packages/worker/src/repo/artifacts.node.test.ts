@@ -13,13 +13,14 @@ const gitMocks = vi.hoisted(() => ({
 }))
 
 vi.mock('./isomorphic-git-lazy.ts', () => ({
-	loadIsomorphicGit: async () => ({
-		git: {
-			listServerRefs: (...args: Array<unknown>) =>
-				gitMocks.listServerRefs(...args),
-		},
-		http: {},
-	}),
+	loadIsomorphicGit: () =>
+		Effect.sync(() => ({
+			git: {
+				listServerRefs: (...args: Array<unknown>) =>
+					gitMocks.listServerRefs(...args),
+			},
+			http: {},
+		})),
 }))
 
 const {

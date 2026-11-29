@@ -128,18 +128,22 @@ function createEnv(upload: unknown | null) {
 
 async function run(upload: unknown | null) {
 	mockModule.resolveOwnedPackageSource.mockReset()
-	mockModule.resolveOwnedPackageSource.mockRejectedValue(
-		new Error('Package not found.'),
+	mockModule.resolveOwnedPackageSource.mockReturnValue(
+		Effect.fail(new Error('Package not found.')),
 	)
 	mockModule.runPackageCheckArtifactBuild.mockReset()
 	mockModule.runPackageCheckArtifactBuild.mockImplementation(
-		async (input: {
+		(input: {
 			onChunkDone?: (progress: { done: number; total: number }) => unknown
-		}) => {
-			await input.onChunkDone?.({ done: 1, total: 2 })
-			await input.onChunkDone?.({ done: 2, total: 2 })
-			return { kind: 'bundle', ok: true, message: 'Built 2 artifacts.' }
-		},
+		}) =>
+			Effect.tryPromise({
+				try: async () => {
+					await input.onChunkDone?.({ done: 1, total: 2 })
+					await input.onChunkDone?.({ done: 2, total: 2 })
+					return { kind: 'bundle', ok: true, message: 'Built 2 artifacts.' }
+				},
+				catch: (error) => error,
+			}),
 	)
 	const harness = createEnv(upload)
 	const steps: Array<string> = []
