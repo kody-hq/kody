@@ -396,6 +396,8 @@ test('reconcileArtifactsPushes dispatches one durable publish run for a pushed H
 		workflowName: reconciledPushPublishWorkflowName,
 		durableCode: reconciledPushPublishWorkflowCode,
 		enqueuedCommit: 'commit-new',
+		// A commit pushed again after it was replaced publishes again.
+		rerunComplete: true,
 		durableParams: {
 			source_id: 'source-package',
 			package_id: 'pkg-1',

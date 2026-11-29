@@ -80,6 +80,10 @@ export async function dispatchReconciledPushPublish(input: {
 		],
 		workflowName: reconciledPushPublishWorkflowName,
 		enqueuedCommit: input.commit,
+		// Reconcile only dispatches a HEAD that is not published, so a run
+		// that already published this commit is stale: the commit was
+		// replaced since and pushed again.
+		rerunComplete: true,
 		durableCode: reconciledPushPublishWorkflowCode,
 		durableParams: {
 			source_id: source.id,
