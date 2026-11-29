@@ -186,6 +186,7 @@ test('resolvePackageAppWorkerCacheKey keys a held app on the commit everyone run
 })
 
 test('resolvePackageAppWorkerCacheKey changes with the runs-as person and their role, and refuses with nobody to run as', async () => {
+	mockModule.isPersonalOrg.mockResolvedValue(false)
 	mockModule.getEntitySourceById.mockReset()
 	mockModule.getEntitySourceById.mockResolvedValue({
 		id: 'source-1',
