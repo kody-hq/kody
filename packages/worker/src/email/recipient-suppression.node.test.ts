@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -58,10 +59,12 @@ test('a hard bounce suppresses later verification sends until a delivery clears 
 		recordVerificationSuppression: true,
 		fetchImpl,
 	})
-	const suppressed = await loadVerificationRecipientHardBounce({
-		db,
-		recipient: 'ada@example.com',
-	})
+	const suppressed = await runEdge(
+		loadVerificationRecipientHardBounce({
+			db,
+			recipient: 'ada@example.com',
+		}),
+	)
 	expect(suppressed).toMatchObject({
 		recipient: 'ada@example.com',
 		scope: 'verification',
@@ -76,10 +79,12 @@ test('a hard bounce suppresses later verification sends until a delivery clears 
 		fetchImpl,
 	})
 	expect(
-		await loadVerificationRecipientHardBounce({
-			db,
-			recipient: "o'brien@company.com",
-		}),
+		await runEdge(
+			loadVerificationRecipientHardBounce({
+				db,
+				recipient: "o'brien@company.com",
+			}),
+		),
 	).toMatchObject({
 		recipient: "o'brien@company.com",
 		scope: 'verification',
@@ -100,10 +105,12 @@ test('a hard bounce suppresses later verification sends until a delivery clears 
 		fetchImpl,
 	})
 	expect(
-		await loadVerificationRecipientHardBounce({
-			db,
-			recipient: 'ada@example.com',
-		}),
+		await runEdge(
+			loadVerificationRecipientHardBounce({
+				db,
+				recipient: 'ada@example.com',
+			}),
+		),
 	).toMatchObject({
 		recipient: 'ada@example.com',
 		scope: 'verification',
@@ -117,9 +124,11 @@ test('a hard bounce suppresses later verification sends until a delivery clears 
 		fetchImpl,
 	})
 	expect(
-		await loadVerificationRecipientHardBounce({
-			db,
-			recipient: 'ada@example.com',
-		}),
+		await runEdge(
+			loadVerificationRecipientHardBounce({
+				db,
+				recipient: 'ada@example.com',
+			}),
+		),
 	).toBeNull()
 })

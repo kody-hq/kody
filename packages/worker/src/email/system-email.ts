@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { outboundCause, r2 } from '@kody-internal/shared/effect/outbound.ts'
+import { emailD1 as d1 } from './outbound-d1.ts'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import { systemEmailOwnerId } from './email-owner.ts'
 import { maxRawMimeBytes } from './parser.ts'
@@ -120,25 +124,27 @@ export function resolveSystemEmailInboundLocal(
 	return systemEmailInboundAliasMap.get(normalized) ?? null
 }
 
-export async function ensureSystemEmailInbox(input: {
+export const ensureSystemEmailInbox = Effect.fn(
+	'system-email.ensureSystemEmailInbox',
+)(function* (input: {
 	db: D1Database
 	localPart: SystemEmailLocal
 	domain: string
-}): Promise<ProvisionedSystemEmailInbox | null> {
+}) {
 	const localPart = input.localPart.trim().toLowerCase() as SystemEmailLocal
 	const address = buildPlatformEmailAddress({
 		username: localPart,
 		domain: input.domain,
 	})
 
-	const readExisting = async () => {
-		const existingAddress = await getEmailInboxAddressByAddress({
+	const readExisting = Effect.fn('system-email.readExisting')(function* () {
+		const existingAddress = yield* getEmailInboxAddressByAddress({
 			db: input.db,
 			address,
 		})
 		if (!existingAddress) return null
 		if (existingAddress.userId !== systemEmailOwnerId) {
-			await deleteEmailInboxAddressById({
+			yield* deleteEmailInboxAddressById({
 				db: input.db,
 				addressId: existingAddress.id,
 			})
@@ -147,47 +153,57 @@ export async function ensureSystemEmailInbox(input: {
 		if (!existingAddress.enabled) {
 			return { conflict: true as const }
 		}
-		const inbox = await getEmailInboxById({
+		const inbox = yield* getEmailInboxById({
 			db: input.db,
 			userId: systemEmailOwnerId,
 			id: existingAddress.inboxId,
 		})
 		if (!inbox?.enabled) return { conflict: true as const }
 		return { conflict: false as const, inbox, address: existingAddress }
-	}
+	})
 
-	const existing = await readExisting()
+	const existing = yield* readExisting()
 	if (existing) {
-		return existing.conflict
-			? null
-			: { inbox: existing.inbox, address: existing.address }
+		return (
+			existing.conflict
+				? null
+				: { inbox: existing.inbox, address: existing.address }
+		) satisfies ProvisionedSystemEmailInbox | null
 	}
 
-	let inbox = await getEmailInboxByName({
+	const foundInbox = yield* getEmailInboxByName({
 		db: input.db,
 		userId: systemEmailOwnerId,
 		name: localPart,
 	})
-	if (!inbox) {
-		try {
-			inbox = await createEmailInbox({
+	let inbox: NonNullable<typeof foundInbox>
+	if (foundInbox) {
+		inbox = foundInbox
+	} else {
+		const attempt1 = yield* Effect.result(
+			createEmailInbox({
 				db: input.db,
 				userId: systemEmailOwnerId,
 				name: localPart,
 				description: `Operator-owned system inbox for ${address}`,
-			})
-		} catch (error) {
-			inbox = await getEmailInboxByName({
+			}).pipe(Effect.catchDefect(Effect.fail)),
+		)
+		if (attempt1._tag === 'Failure') {
+			const error = attempt1.failure
+			const racedInbox = yield* getEmailInboxByName({
 				db: input.db,
 				userId: systemEmailOwnerId,
 				name: localPart,
 			})
-			if (!inbox) throw error
+			if (!racedInbox) return yield* Effect.fail(error)
+			inbox = racedInbox
+		} else {
+			inbox = attempt1.success
 		}
 	}
 
-	try {
-		const created = await createEmailInboxAddress({
+	return yield* Effect.gen(function* () {
+		const created = yield* createEmailInboxAddress({
 			db: input.db,
 			inboxId: inbox.id,
 			userId: systemEmailOwnerId,
@@ -195,33 +211,49 @@ export async function ensureSystemEmailInbox(input: {
 			localPart,
 			domain: input.domain,
 		})
-		return { inbox, address: created }
-	} catch (error) {
-		const raced = await readExisting()
-		if (raced) {
-			return raced.conflict
-				? null
-				: { inbox: raced.inbox, address: raced.address }
-		}
-		throw error
-	}
-}
+		return {
+			inbox,
+			address: created,
+		} satisfies ProvisionedSystemEmailInbox | null
+	})
+		.pipe(Effect.catchDefect((defect) => Effect.fail(defect)))
+		.pipe(
+			Effect.catch((error) =>
+				Effect.gen(function* () {
+					const raced = yield* readExisting()
+					if (raced) {
+						return (
+							raced.conflict
+								? null
+								: { inbox: raced.inbox, address: raced.address }
+						) satisfies ProvisionedSystemEmailInbox | null
+					}
+					return yield* Effect.fail(error)
+				}),
+			),
+		)
+})
 
-export function systemEmailDayKey(now = new Date()) {
+export function systemEmailDayKey(now: Date) {
 	return utcDayKey(now)
 }
 
-export async function consumeSystemEmailDailyReceive(input: {
+export const consumeSystemEmailDailyReceive = Effect.fn(
+	'system-email.consumeSystemEmailDailyReceive',
+)(function* (input: {
 	db: D1Database
 	localPart: SystemEmailLocal
 	now?: Date
 	limit?: number
 }) {
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const limit = input.limit ?? systemEmailLimits.maxReceivesPerDay
-	const row = await input.db
-		.prepare(
-			`INSERT INTO system_email_daily_counters (
+	const row = yield* Effect.gen(function* () {
+		const outboundArg0 = systemEmailDayKey(now)
+		return yield* d1('system-email.consumeSystemEmailDailyReceive.first', () =>
+			input.db
+				.prepare(
+					`INSERT INTO system_email_daily_counters (
 				local_part, day, count, updated_at
 			) VALUES (?, ?, 1, ?)
 			ON CONFLICT(local_part, day) DO UPDATE SET
@@ -229,11 +261,13 @@ export async function consumeSystemEmailDailyReceive(input: {
 				updated_at = excluded.updated_at
 			WHERE count < ?
 			RETURNING count`,
-		)
-		.bind(input.localPart, systemEmailDayKey(now), now.toISOString(), limit)
-		.first<{ count: number }>()
+				)
+				.bind(input.localPart, outboundArg0, now.toISOString(), limit)
+				.first<{ count: number }>(),
+		).pipe(Effect.mapError(outboundCause))
+	})
 	return row ? Number(row.count) : null
-}
+})
 
 /**
  * Atomically refund one previously consumed system-inbox daily receive for
@@ -241,23 +275,30 @@ export async function consumeSystemEmailDailyReceive(input: {
  * refund cannot touch another system inbox's counter. Pass the same `now`
  * (day key) as the matching `consumeSystemEmailDailyReceive` call.
  */
-export async function refundSystemEmailDailyReceive(input: {
+export const refundSystemEmailDailyReceive = Effect.fn(
+	'system-email.refundSystemEmailDailyReceive',
+)(function* (input: {
 	db: D1Database
 	localPart: SystemEmailLocal
 	now?: Date
-}): Promise<void> {
-	const now = input.now ?? new Date()
-	await input.db
-		.prepare(
-			`UPDATE system_email_daily_counters
+}) {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+	yield* Effect.gen(function* () {
+		const outboundArg0 = systemEmailDayKey(now)
+		return yield* d1('system-email.refundSystemEmailDailyReceive.run', () =>
+			input.db
+				.prepare(
+					`UPDATE system_email_daily_counters
 			SET count = MAX(0, count - 1),
 				updated_at = ?
 			WHERE local_part = ?
 				AND day = ?`,
-		)
-		.bind(now.toISOString(), input.localPart, systemEmailDayKey(now))
-		.run()
-}
+				)
+				.bind(now.toISOString(), input.localPart, outboundArg0)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+	})
+})
 
 /**
  * Counter key for operator sends. Sends share the daily-counter table with
@@ -268,17 +309,22 @@ function systemEmailSendCounterKey(localPart: SystemEmailLocal) {
 	return `send:${localPart}`
 }
 
-export async function consumeSystemEmailDailySend(input: {
+export const consumeSystemEmailDailySend = Effect.fn(
+	'system-email.consumeSystemEmailDailySend',
+)(function* (input: {
 	db: D1Database
 	localPart: SystemEmailLocal
 	now?: Date
 	limit?: number
 }) {
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const limit = input.limit ?? systemEmailLimits.maxSendsPerDay
-	const row = await input.db
-		.prepare(
-			`INSERT INTO system_email_daily_counters (
+	const row = yield* Effect.gen(function* () {
+		const outboundArg0 = systemEmailDayKey(now)
+		return yield* d1('system-email.consumeSystemEmailDailySend.first', () =>
+			input.db
+				.prepare(
+					`INSERT INTO system_email_daily_counters (
 				local_part, day, count, updated_at
 			) VALUES (?, ?, 1, ?)
 			ON CONFLICT(local_part, day) DO UPDATE SET
@@ -286,64 +332,79 @@ export async function consumeSystemEmailDailySend(input: {
 				updated_at = excluded.updated_at
 			WHERE count < ?
 			RETURNING count`,
-		)
-		.bind(
-			systemEmailSendCounterKey(input.localPart),
-			systemEmailDayKey(now),
-			now.toISOString(),
-			limit,
-		)
-		.first<{ count: number }>()
+				)
+				.bind(
+					systemEmailSendCounterKey(input.localPart),
+					outboundArg0,
+					now.toISOString(),
+					limit,
+				)
+				.first<{ count: number }>(),
+		).pipe(Effect.mapError(outboundCause))
+	})
 	return row ? Number(row.count) : null
-}
+})
 
 /**
  * Atomically refund one consumed operator send (floors at zero) so a failed
  * provider call does not permanently spend the day's budget. Pass the same
  * `now` (day key) as the matching consume call.
  */
-export async function refundSystemEmailDailySend(input: {
+export const refundSystemEmailDailySend = Effect.fn(
+	'system-email.refundSystemEmailDailySend',
+)(function* (input: {
 	db: D1Database
 	localPart: SystemEmailLocal
 	now?: Date
-}): Promise<void> {
-	const now = input.now ?? new Date()
-	await input.db
-		.prepare(
-			`UPDATE system_email_daily_counters
+}) {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+	yield* Effect.gen(function* () {
+		const outboundArg0 = systemEmailDayKey(now)
+		return yield* d1('system-email.refundSystemEmailDailySend.run', () =>
+			input.db
+				.prepare(
+					`UPDATE system_email_daily_counters
 			SET count = MAX(0, count - 1),
 				updated_at = ?
 			WHERE local_part = ?
 				AND day = ?`,
-		)
-		.bind(
-			now.toISOString(),
-			systemEmailSendCounterKey(input.localPart),
-			systemEmailDayKey(now),
-		)
-		.run()
-}
+				)
+				.bind(
+					now.toISOString(),
+					systemEmailSendCounterKey(input.localPart),
+					outboundArg0,
+				)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+	})
+})
 
-export async function countStoredSystemEmailMessages(input: {
-	db: D1Database
-}) {
-	await assertSystemEmailGraphAuthority(input.db)
-	const row = await input.db
-		.prepare(
-			`SELECT COUNT(*) AS count
+export const countStoredSystemEmailMessages = Effect.fn(
+	'system-email.countStoredSystemEmailMessages',
+)(function* (input: { db: D1Database }) {
+	yield* assertSystemEmailGraphAuthority(input.db)
+	const row = yield* d1(
+		'system-email.countStoredSystemEmailMessages.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT COUNT(*) AS count
 			FROM system_email_messages
 			WHERE direction = 'inbound'`,
-		)
-		.first<{ count: number }>()
+				)
+				.first<{ count: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return Number(row?.count ?? 0)
-}
+})
 
 type SystemEmailMessageCursor = {
 	createdAt: string
 	id: string
 }
 
-async function listSystemEmailMessages(input: {
+const listSystemEmailMessages = Effect.fn(
+	'system-email.listSystemEmailMessages',
+)(function* (input: {
 	db: D1Database
 	before?: string
 	/**
@@ -355,7 +416,7 @@ async function listSystemEmailMessages(input: {
 	offset?: number
 	limit: number
 }) {
-	await assertSystemEmailGraphAuthority(input.db)
+	yield* assertSystemEmailGraphAuthority(input.db)
 	const where = [`direction = 'inbound'`]
 	const bindings: Array<string | number> = []
 	if (input.before) {
@@ -371,25 +432,29 @@ async function listSystemEmailMessages(input: {
 		)
 	}
 	const offset = input.offset ?? 0
-	const result = await input.db
-		.prepare(
-			`SELECT id, created_at
+	const result = yield* d1('system-email.listSystemEmailMessages.all', () =>
+		input.db
+			.prepare(
+				`SELECT id, created_at
 			FROM system_email_messages
 			WHERE ${where.join(' AND ')}
 			ORDER BY created_at DESC, id DESC
 			LIMIT ? OFFSET ?`,
-		)
-		.bind(...bindings, input.limit, offset)
-		.all<{ id: string; created_at: string }>()
+			)
+			.bind(...bindings, input.limit, offset)
+			.all<{ id: string; created_at: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return result.results ?? []
-}
+})
 
-async function deleteSystemEmailMessagesByIds(input: {
+const deleteSystemEmailMessagesByIds = Effect.fn(
+	'system-email.deleteSystemEmailMessagesByIds',
+)(function* (input: {
 	db: D1Database
 	blobs: R2Bucket
 	messageIds: ReadonlyArray<string>
 }) {
-	await assertSystemEmailGraphAuthority(input.db)
+	yield* assertSystemEmailGraphAuthority(input.db)
 	const result = {
 		deletedMessages: 0,
 		deletedRawMimeBlobs: 0,
@@ -406,24 +471,32 @@ async function deleteSystemEmailMessagesByIds(input: {
 			index + systemEmailDeleteIdsMaxParameters,
 		)
 		const chunkPlaceholders = messageIds.map(() => '?').join(', ')
-		const { results } = await input.db
-			.prepare(
-				`SELECT id, raw_mime_key
+		const { results } = yield* d1(
+			'system-email.deleteSystemEmailMessagesByIds.all',
+			() =>
+				input.db
+					.prepare(
+						`SELECT id, raw_mime_key
 				FROM system_email_messages
 				WHERE id IN (${chunkPlaceholders})`,
-			)
-			.bind(...messageIds)
-			.all<{ id: string; raw_mime_key: string | null }>()
+					)
+					.bind(...messageIds)
+					.all<{ id: string; raw_mime_key: string | null }>(),
+		).pipe(Effect.mapError(outboundCause))
 		const blobRows = results ?? []
-		const attachmentRows = await input.db
-			.prepare(
-				`SELECT storage_key
+		const attachmentRows = yield* d1(
+			'system-email.deleteSystemEmailMessagesByIds.all',
+			() =>
+				input.db
+					.prepare(
+						`SELECT storage_key
 				FROM system_email_attachments
 				WHERE message_id IN (${chunkPlaceholders})
 					AND storage_key IS NOT NULL`,
-			)
-			.bind(...messageIds)
-			.all<{ storage_key: string }>()
+					)
+					.bind(...messageIds)
+					.all<{ storage_key: string }>(),
+		).pipe(Effect.mapError(outboundCause))
 		const attachmentBlobKeys = (attachmentRows.results ?? []).map(
 			(row) => row.storage_key,
 		)
@@ -439,13 +512,19 @@ async function deleteSystemEmailMessagesByIds(input: {
 				...blobRows.map((row) => emailRawMimeKey(systemEmailOwnerId, row.id)),
 				...attachmentBlobKeys,
 			]
-			try {
-				await input.blobs.delete(blobKeys)
-				result.deletedRawMimeBlobs += blobRows.filter(
-					(row) => row.raw_mime_key !== null,
-				).length
-				result.deletedAttachmentBlobs += attachmentBlobKeys.length
-			} catch (error) {
+			const attempt3 = yield* Effect.result(
+				Effect.gen(function* () {
+					yield* r2('system-email.deleteSystemEmailMessagesByIds.delete', () =>
+						input.blobs.delete(blobKeys),
+					).pipe(Effect.mapError(outboundCause))
+					result.deletedRawMimeBlobs += blobRows.filter(
+						(row) => row.raw_mime_key !== null,
+					).length
+					result.deletedAttachmentBlobs += attachmentBlobKeys.length
+				}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+			)
+			if (attempt3._tag === 'Failure') {
+				const error = attempt3.failure
 				result.blobDeleteErrors += blobRows.length
 				deletableIds = messageIds.filter((id) => !blobRowIds.has(id))
 				console.warn('system-email-raw-mime-blob-delete-failed', error)
@@ -453,11 +532,11 @@ async function deleteSystemEmailMessagesByIds(input: {
 		}
 		if (deletableIds.length === 0) continue
 		const placeholders = deletableIds.map(() => '?').join(', ')
-		const tombstones = await systemInboundDedupeTombstoneStatements({
+		const tombstones = yield* systemInboundDedupeTombstoneStatements({
 			db: input.db,
 			messageIds: deletableIds,
 		})
-		const deletes = await commitSystemEmailAuthorityBatch({
+		const deletes = yield* commitSystemEmailAuthorityBatch({
 			db: input.db,
 			statements: [
 				...tombstones,
@@ -491,7 +570,7 @@ async function deleteSystemEmailMessagesByIds(input: {
 		)
 	}
 	return result
-}
+})
 
 export type SystemEmailRetentionResult = {
 	deletedMessages: number
@@ -511,17 +590,19 @@ export type SystemEmailRetentionResult = {
 	warnings: Array<'authority-row-delete-skipped'>
 }
 
-export async function pruneSystemEmailRetention(input: {
+export const pruneSystemEmailRetention = Effect.fn(
+	'system-email.pruneSystemEmailRetention',
+)(function* (input: {
 	db: D1Database
 	/** EMAIL_BLOBS bucket; raw-MIME blobs are deleted before their rows. */
 	blobs: R2Bucket
 	now?: Date
 	timeBudgetMs?: number
 }) {
-	await assertSystemEmailGraphAuthority(input.db)
-	const now = input.now ?? new Date()
+	yield* assertSystemEmailGraphAuthority(input.db)
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const timeBudgetMs = input.timeBudgetMs ?? systemEmailPruneTimeBudgetMs
-	const deadlineMs = Date.now() + timeBudgetMs
+	const deadlineMs = (yield* Clock.currentTimeMillis) + timeBudgetMs
 	const cutoff = new Date(
 		now.getTime() - systemEmailLimits.retentionDays * 24 * 60 * 60 * 1000,
 	)
@@ -561,7 +642,9 @@ export async function pruneSystemEmailRetention(input: {
 	let ageCursor: SystemEmailMessageCursor | null = null
 	let selectedInBatch = 0
 	do {
-		const oldMessages = await listSystemEmailMessages({
+		const oldMessages: Effect.Success<
+			ReturnType<typeof listSystemEmailMessages>
+		> = yield* listSystemEmailMessages({
 			db: input.db,
 			before: cutoffIso,
 			cursor: ageCursor,
@@ -572,7 +655,7 @@ export async function pruneSystemEmailRetention(input: {
 		if (!lastMessage) break
 		ageCursor = { createdAt: lastMessage.created_at, id: lastMessage.id }
 		addMessageDelete(
-			await deleteSystemEmailMessagesByIds({
+			yield* deleteSystemEmailMessagesByIds({
 				db: input.db,
 				blobs: input.blobs,
 				messageIds: oldMessages.map((message) => message.id),
@@ -580,16 +663,16 @@ export async function pruneSystemEmailRetention(input: {
 		)
 	} while (
 		selectedInBatch >= systemEmailLimits.pruneBatchSize &&
-		Date.now() < deadlineMs
+		(yield* Clock.currentTimeMillis) < deadlineMs
 	)
 
-	const overCapMessages = await listSystemEmailMessages({
+	const overCapMessages = yield* listSystemEmailMessages({
 		db: input.db,
 		offset: systemEmailLimits.maxStoredMessages,
 		limit: systemEmailLimits.pruneBatchSize,
 	})
 	addMessageDelete(
-		await deleteSystemEmailMessagesByIds({
+		yield* deleteSystemEmailMessagesByIds({
 			db: input.db,
 			blobs: input.blobs,
 			messageIds: overCapMessages.map((message) => message.id),
@@ -598,21 +681,25 @@ export async function pruneSystemEmailRetention(input: {
 
 	let deletedEventsInBatch = 0
 	do {
-		const eventRows = await input.db
-			.prepare(
-				`SELECT id
+		const eventRows = yield* d1(
+			'system-email.pruneSystemEmailRetention.all',
+			() =>
+				input.db
+					.prepare(
+						`SELECT id
 				FROM system_email_delivery_events
 				WHERE created_at < ?
 				ORDER BY created_at ASC, id ASC
 				LIMIT ?`,
-			)
-			.bind(cutoffIso, systemEmailDeleteIdsMaxParameters)
-			.all<{ id: string }>()
+					)
+					.bind(cutoffIso, systemEmailDeleteIdsMaxParameters)
+					.all<{ id: string }>(),
+		).pipe(Effect.mapError(outboundCause))
 		const eventIds = (eventRows.results ?? []).map((row) => row.id)
 		deletedEventsInBatch = eventIds.length
 		if (eventIds.length > 0) {
 			const placeholders = eventIds.map(() => '?').join(', ')
-			const deletes = await commitSystemEmailAuthorityBatch({
+			const deletes = yield* commitSystemEmailAuthorityBatch({
 				db: input.db,
 				statements: [
 					input.db
@@ -628,17 +715,21 @@ export async function pruneSystemEmailRetention(input: {
 		result.deletedDeliveryEvents += deletedEventsInBatch
 	} while (
 		deletedEventsInBatch >= systemEmailDeleteIdsMaxParameters &&
-		Date.now() < deadlineMs
+		(yield* Clock.currentTimeMillis) < deadlineMs
 	)
 
-	const counterDelete = await input.db
-		.prepare(`DELETE FROM system_email_daily_counters WHERE day < ?`)
-		.bind(cutoffDay)
-		.run()
+	const counterDelete = yield* d1(
+		'system-email.pruneSystemEmailRetention.run',
+		() =>
+			input.db
+				.prepare(`DELETE FROM system_email_daily_counters WHERE day < ?`)
+				.bind(cutoffDay)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
 	result.deletedCounters = counterDelete.meta.changes ?? 0
 	let deletedInBatch = 0
 	do {
-		deletedInBatch = await pruneSystemEmailSends({
+		deletedInBatch = yield* pruneSystemEmailSends({
 			db: input.db,
 			now,
 			limit: systemEmailLimits.pruneBatchSize,
@@ -646,10 +737,10 @@ export async function pruneSystemEmailRetention(input: {
 		result.deletedSendRecords += deletedInBatch
 	} while (
 		deletedInBatch >= systemEmailLimits.pruneBatchSize &&
-		Date.now() < deadlineMs
+		(yield* Clock.currentTimeMillis) < deadlineMs
 	)
 	do {
-		deletedInBatch = await pruneSystemEmailSendKeys({
+		deletedInBatch = yield* pruneSystemEmailSendKeys({
 			db: input.db,
 			now,
 			limit: systemEmailLimits.pruneBatchSize,
@@ -657,10 +748,10 @@ export async function pruneSystemEmailRetention(input: {
 		result.deletedSendKeys += deletedInBatch
 	} while (
 		deletedInBatch >= systemEmailLimits.pruneBatchSize &&
-		Date.now() < deadlineMs
+		(yield* Clock.currentTimeMillis) < deadlineMs
 	)
 	do {
-		deletedInBatch = await pruneRecipientSuppressionTracking({
+		deletedInBatch = yield* pruneRecipientSuppressionTracking({
 			db: input.db,
 			now,
 			limit: systemEmailLimits.pruneBatchSize,
@@ -668,13 +759,16 @@ export async function pruneSystemEmailRetention(input: {
 		result.deletedSuppressionTracking += deletedInBatch
 	} while (
 		deletedInBatch >= systemEmailLimits.pruneBatchSize &&
-		Date.now() < deadlineMs
+		(yield* Clock.currentTimeMillis) < deadlineMs
 	)
 
-	if (Date.now() < deadlineMs) {
-		const threadRows = await input.db
-			.prepare(
-				`SELECT id FROM system_email_threads
+	if ((yield* Clock.currentTimeMillis) < deadlineMs) {
+		const threadRows = yield* d1(
+			'system-email.pruneSystemEmailRetention.all',
+			() =>
+				input.db
+					.prepare(
+						`SELECT id FROM system_email_threads
 				WHERE NOT EXISTS (
 						SELECT 1 FROM system_email_messages
 						WHERE system_email_messages.thread_id =
@@ -682,13 +776,14 @@ export async function pruneSystemEmailRetention(input: {
 					)
 				ORDER BY created_at ASC, id ASC
 				LIMIT ?`,
-			)
-			.bind(systemEmailDeleteIdsMaxParameters)
-			.all<{ id: string }>()
+					)
+					.bind(systemEmailDeleteIdsMaxParameters)
+					.all<{ id: string }>(),
+		).pipe(Effect.mapError(outboundCause))
 		const threadIds = (threadRows.results ?? []).map((row) => row.id)
 		if (threadIds.length === 0) return result
 		const placeholders = threadIds.map(() => '?').join(', ')
-		const deletes = await commitSystemEmailAuthorityBatch({
+		const deletes = yield* commitSystemEmailAuthorityBatch({
 			db: input.db,
 			statements: [
 				input.db
@@ -703,4 +798,4 @@ export async function pruneSystemEmailRetention(input: {
 	}
 
 	return result
-}
+})

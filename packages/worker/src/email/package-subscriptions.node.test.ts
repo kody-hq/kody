@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
@@ -117,11 +118,13 @@ test('delivery updates fan out only through the stored message owner', async () 
 		},
 	}
 	const dispatch = () =>
-		dispatchEmailDeliverySubscriptionEvents({
-			env,
-			message: message as never,
-			providerEvent: providerEvent as never,
-		})
+		runEdge(
+			dispatchEmailDeliverySubscriptionEvents({
+				env,
+				message: message as never,
+				providerEvent: providerEvent as never,
+			}),
+		)
 
 	await dispatch()
 	expect(mocks.listSavedPackagesByUserId).toHaveBeenCalledWith(env.APP_DB, {
@@ -202,15 +205,17 @@ test('accepted inbound messages dispatch email.message.received with classificat
 		'inbound-notifier',
 		inboundEmailReceiptTopic,
 	)
-	await dispatchInboundEmailSubscriptionEvents({
-		env,
-		userId: ownerIdFromStored('user-1'),
-		message: inboundMessageFixture({
-			id: 'accepted-1',
-			classification: 'accepted',
-			classificationReason: null,
-		}) as never,
-	})
+	await runEdge(
+		dispatchInboundEmailSubscriptionEvents({
+			env,
+			userId: ownerIdFromStored('user-1'),
+			message: inboundMessageFixture({
+				id: 'accepted-1',
+				classification: 'accepted',
+				classificationReason: null,
+			}) as never,
+		}),
+	)
 
 	expect(mocks.invokePackageSubscription).toHaveBeenCalledTimes(1)
 	expect(mocks.invokePackageSubscription).toHaveBeenCalledWith(
@@ -257,15 +262,17 @@ test('quarantined inbound messages dispatch email.message.quarantined and not re
 		'inbound-notifier',
 		inboundEmailQuarantinedTopic,
 	)
-	await dispatchInboundEmailSubscriptionEvents({
-		env,
-		userId: ownerIdFromStored('user-1'),
-		message: inboundMessageFixture({
-			id: 'quarantined-1',
-			classification: 'quarantined',
-			classificationReason: 'Sender matched quarantine rule spam.example.',
-		}) as never,
-	})
+	await runEdge(
+		dispatchInboundEmailSubscriptionEvents({
+			env,
+			userId: ownerIdFromStored('user-1'),
+			message: inboundMessageFixture({
+				id: 'quarantined-1',
+				classification: 'quarantined',
+				classificationReason: 'Sender matched quarantine rule spam.example.',
+			}) as never,
+		}),
+	)
 
 	expect(mocks.invokePackageSubscription).toHaveBeenCalledTimes(1)
 	expect(mocks.invokePackageSubscription).toHaveBeenCalledWith(

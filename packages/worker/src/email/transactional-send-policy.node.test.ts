@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import {
 	categoryForTransactionalEmailKind,
@@ -83,24 +84,28 @@ test('gate holds holdable mail for active rejecting providers', async () => {
 		},
 	} as unknown as D1Database
 
-	const held = await gateTransactionalSend({
-		db,
-		recipient: 'accounts+kody@coderunr.net',
-		category: 'holdable',
-		now,
-	})
+	const held = await runEdge(
+		gateTransactionalSend({
+			db,
+			recipient: 'accounts+kody@coderunr.net',
+			category: 'holdable',
+			now,
+		}),
+	)
 	expect(held).toMatchObject({
 		allowed: false,
 		code: 'provider_hold',
 		providerKey: 'messagingengine.com',
 	})
 
-	const essential = await gateTransactionalSend({
-		db,
-		recipient: 'accounts+kody@coderunr.net',
-		category: 'essential',
-		now,
-	})
+	const essential = await runEdge(
+		gateTransactionalSend({
+			db,
+			recipient: 'accounts+kody@coderunr.net',
+			category: 'essential',
+			now,
+		}),
+	)
 	expect(essential).toEqual({ allowed: true })
 })
 
@@ -131,32 +136,38 @@ test('password reset kinds stop on a hard bounce and do not read the verificatio
 		},
 	} as unknown as D1Database
 
-	const reset = await gateTransactionalSend({
-		db,
-		recipient: 'ada@example.com',
-		category: 'essential',
-		kind: 'password_reset',
-	})
+	const reset = await runEdge(
+		gateTransactionalSend({
+			db,
+			recipient: 'ada@example.com',
+			category: 'essential',
+			kind: 'password_reset',
+		}),
+	)
 	expect(reset).toMatchObject({
 		allowed: false,
 		code: 'recipient_hard_bounce',
 	})
-	const confirmed = await gateTransactionalSend({
-		db,
-		recipient: 'ada@example.com',
-		category: 'essential',
-		kind: 'password_reset_confirmed',
-	})
+	const confirmed = await runEdge(
+		gateTransactionalSend({
+			db,
+			recipient: 'ada@example.com',
+			category: 'essential',
+			kind: 'password_reset_confirmed',
+		}),
+	)
 	expect(confirmed).toMatchObject({
 		allowed: false,
 		code: 'recipient_hard_bounce',
 	})
-	const verification = await gateTransactionalSend({
-		db,
-		recipient: 'ada@example.com',
-		category: 'essential',
-		kind: 'email_verification',
-	})
+	const verification = await runEdge(
+		gateTransactionalSend({
+			db,
+			recipient: 'ada@example.com',
+			category: 'essential',
+			kind: 'email_verification',
+		}),
+	)
 	expect(verification).toEqual({ allowed: true })
 	expect(queries.join('\n')).not.toMatch(/_rate_limits|verify-email:recipient/)
 })
@@ -176,12 +187,14 @@ test('password reset hard-bounce lookup fails open when the table is missing', a
 		},
 	} as unknown as D1Database
 	expect(
-		await gateTransactionalSend({
-			db,
-			recipient: 'ada@example.com',
-			category: 'essential',
-			kind: 'password_reset',
-		}),
+		await runEdge(
+			gateTransactionalSend({
+				db,
+				recipient: 'ada@example.com',
+				category: 'essential',
+				kind: 'password_reset',
+			}),
+		),
 	).toEqual({ allowed: true })
 })
 
@@ -201,11 +214,13 @@ test('gate fails open when policy tables are missing', async () => {
 	} as unknown as D1Database
 	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 	expect(
-		await gateTransactionalSend({
-			db,
-			recipient: 'ada@example.com',
-			category: 'holdable',
-		}),
+		await runEdge(
+			gateTransactionalSend({
+				db,
+				recipient: 'ada@example.com',
+				category: 'holdable',
+			}),
+		),
 	).toEqual({ allowed: true })
 	warn.mockRestore()
 })

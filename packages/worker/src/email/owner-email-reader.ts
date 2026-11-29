@@ -1,3 +1,8 @@
+import * as Effect from 'effect/Effect'
+import {
+	outboundCause,
+	durableObject,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { mailboxRpc, type MailboxEnv } from './mailbox-client.ts'
 import {
@@ -31,18 +36,24 @@ function ownerMailbox(input: OwnerReadBase) {
 	return mailboxRpc({ env: input.env, userId: input.ownerId })
 }
 
-export async function getOwnerEmailMessageById(
-	input: OwnerReadBase & { messageId: string },
-): Promise<EmailMessageRecord | null> {
-	const message = await ownerMailbox(input).getMessage({
-		messageId: input.messageId,
-	})
-	return message
-		? mailboxMessageToEmailMessageRecord(message, input.ownerId)
-		: null
-}
+export const getOwnerEmailMessageById = Effect.fn(
+	'owner-email-reader.getOwnerEmailMessageById',
+)(function* (input: OwnerReadBase & { messageId: string }) {
+	const message = yield* durableObject(
+		'owner-email-reader.getOwnerEmailMessageById.getMessage',
+		() =>
+			ownerMailbox(input).getMessage({
+				messageId: input.messageId,
+			}),
+	).pipe(Effect.mapError(outboundCause))
+	return (
+		message ? mailboxMessageToEmailMessageRecord(message, input.ownerId) : null
+	) satisfies EmailMessageRecord | null
+})
 
-export async function listOwnerEmailMessages(
+export const listOwnerEmailMessages = Effect.fn(
+	'owner-email-reader.listOwnerEmailMessages',
+)(function* (
 	input: OwnerReadBase & {
 		inboxId?: string | null
 		inboxIds?: ReadonlyArray<string> | null
@@ -53,23 +64,29 @@ export async function listOwnerEmailMessages(
 		view?: EmailMessageView | null
 		limit: number
 	},
-): Promise<Array<EmailMessageRecord>> {
-	const listed = await ownerMailbox(input).listMessages({
-		inboxId: input.inboxId,
-		inboxIds: input.inboxIds,
-		direction: input.direction,
-		processingStatus: input.processingStatus,
-		deliveryStatus: input.deliveryStatus,
-		classification: input.classification,
-		view: input.view,
-		limit: input.limit,
-	})
+) {
+	const listed = yield* durableObject(
+		'owner-email-reader.listOwnerEmailMessages.listMessages',
+		() =>
+			ownerMailbox(input).listMessages({
+				inboxId: input.inboxId,
+				inboxIds: input.inboxIds,
+				direction: input.direction,
+				processingStatus: input.processingStatus,
+				deliveryStatus: input.deliveryStatus,
+				classification: input.classification,
+				view: input.view,
+				limit: input.limit,
+			}),
+	).pipe(Effect.mapError(outboundCause))
 	return listed.messages.map((message) =>
 		mailboxMessageToEmailMessageRecord(message, input.ownerId),
-	)
-}
+	) satisfies Array<EmailMessageRecord>
+})
 
-export async function searchOwnerEmailMessages(
+export const searchOwnerEmailMessages = Effect.fn(
+	'owner-email-reader.searchOwnerEmailMessages',
+)(function* (
 	input: OwnerReadBase & {
 		query: string
 		inboxId?: string | null
@@ -81,24 +98,30 @@ export async function searchOwnerEmailMessages(
 		view?: EmailMessageView | null
 		limit: number
 	},
-): Promise<Array<EmailMessageRecord>> {
-	const searched = await ownerMailbox(input).searchMessages({
-		query: input.query,
-		inboxId: input.inboxId,
-		inboxIds: input.inboxIds,
-		direction: input.direction,
-		processingStatus: input.processingStatus,
-		deliveryStatus: input.deliveryStatus,
-		classification: input.classification,
-		view: input.view,
-		limit: input.limit,
-	})
+) {
+	const searched = yield* durableObject(
+		'owner-email-reader.searchOwnerEmailMessages.searchMessages',
+		() =>
+			ownerMailbox(input).searchMessages({
+				query: input.query,
+				inboxId: input.inboxId,
+				inboxIds: input.inboxIds,
+				direction: input.direction,
+				processingStatus: input.processingStatus,
+				deliveryStatus: input.deliveryStatus,
+				classification: input.classification,
+				view: input.view,
+				limit: input.limit,
+			}),
+	).pipe(Effect.mapError(outboundCause))
 	return searched.messages.map((message) =>
 		mailboxMessageToEmailMessageRecord(message, input.ownerId),
-	)
-}
+	) satisfies Array<EmailMessageRecord>
+})
 
-export async function listOwnerEmailMessagesPage(
+export const listOwnerEmailMessagesPage = Effect.fn(
+	'owner-email-reader.listOwnerEmailMessagesPage',
+)(function* (
 	input: OwnerReadBase & {
 		query: string
 		view: EmailMessageView
@@ -106,104 +129,136 @@ export async function listOwnerEmailMessagesPage(
 		pageSize: number
 		offset: number
 	},
-): Promise<{ total: number; messages: Array<EmailMessageRecord> }> {
+) {
 	const mailbox = ownerMailbox(input)
 	const filters = {
 		view: input.view,
 		query: input.query || null,
 		inboxIds: input.inboxIds,
 	}
-	const [{ total }, listed] = await Promise.all([
-		mailbox.countMessages(filters),
-		input.query
-			? mailbox.searchMessages({
-					query: input.query,
-					view: input.view,
-					inboxIds: input.inboxIds,
-					limit: input.pageSize,
-					offset: input.offset,
-				})
-			: mailbox.listMessages({
-					view: input.view,
-					inboxIds: input.inboxIds,
-					limit: input.pageSize,
-					offset: input.offset,
-				}),
-	])
+	const [{ total }, listed] = yield* Effect.all(
+		[
+			durableObject(
+				'owner-email-reader.listOwnerEmailMessagesPage.countMessages',
+				() => mailbox.countMessages(filters),
+			).pipe(Effect.mapError(outboundCause)),
+			durableObject(
+				'owner-email-reader.listOwnerEmailMessagesPage.listMessages',
+				() =>
+					input.query
+						? mailbox.searchMessages({
+								query: input.query,
+								view: input.view,
+								inboxIds: input.inboxIds,
+								limit: input.pageSize,
+								offset: input.offset,
+							})
+						: mailbox.listMessages({
+								view: input.view,
+								inboxIds: input.inboxIds,
+								limit: input.pageSize,
+								offset: input.offset,
+							}),
+			).pipe(Effect.mapError(outboundCause)),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return {
 		total,
 		messages: listed.messages.map((message) =>
 			mailboxMessageToEmailMessageRecord(message, input.ownerId),
 		),
-	}
-}
+	} satisfies { total: number; messages: Array<EmailMessageRecord> }
+})
 
-export async function listOwnerEmailAttachmentsForMessage(
-	input: OwnerReadBase & { messageId: string },
-): Promise<Array<EmailAttachmentRecord>> {
-	const attachments = await ownerMailbox(input).listAttachmentsForMessage({
-		messageId: input.messageId,
-	})
-	return attachments.map(mailboxAttachmentToEmailAttachmentRecord)
-}
+export const listOwnerEmailAttachmentsForMessage = Effect.fn(
+	'owner-email-reader.listOwnerEmailAttachmentsForMessage',
+)(function* (input: OwnerReadBase & { messageId: string }) {
+	const attachments = yield* durableObject(
+		'owner-email-reader.listOwnerEmailAttachmentsForMessage.listAttachmentsForMessage',
+		() =>
+			ownerMailbox(input).listAttachmentsForMessage({
+				messageId: input.messageId,
+			}),
+	).pipe(Effect.mapError(outboundCause))
+	return attachments.map(
+		mailboxAttachmentToEmailAttachmentRecord,
+	) satisfies Array<EmailAttachmentRecord>
+})
 
-export async function getOwnerEmailAttachmentRecordById(
-	input: OwnerReadBase & { attachmentId: string },
-): Promise<EmailAttachmentRecord | null> {
-	const attachment = await ownerMailbox(input).getAttachment({
-		attachmentId: input.attachmentId,
-	})
-	return attachment
-		? mailboxAttachmentToEmailAttachmentRecord(attachment)
-		: null
-}
+export const getOwnerEmailAttachmentRecordById = Effect.fn(
+	'owner-email-reader.getOwnerEmailAttachmentRecordById',
+)(function* (input: OwnerReadBase & { attachmentId: string }) {
+	const attachment = yield* durableObject(
+		'owner-email-reader.getOwnerEmailAttachmentRecordById.getAttachment',
+		() =>
+			ownerMailbox(input).getAttachment({
+				attachmentId: input.attachmentId,
+			}),
+	).pipe(Effect.mapError(outboundCause))
+	return (
+		attachment ? mailboxAttachmentToEmailAttachmentRecord(attachment) : null
+	) satisfies EmailAttachmentRecord | null
+})
 
-export async function getOwnerEmailAttachmentById(
+export const getOwnerEmailAttachmentById = Effect.fn(
+	'owner-email-reader.getOwnerEmailAttachmentById',
+)(function* (
 	input: OwnerReadBase & {
 		blobs: R2Bucket
 		attachmentId: string
 	},
 ) {
-	const attachment = await getOwnerEmailAttachmentRecordById(input)
+	const attachment = yield* getOwnerEmailAttachmentRecordById(input)
 	if (!attachment) return null
-	const message = await getOwnerEmailMessageById({
+	const message = yield* getOwnerEmailMessageById({
 		...input,
 		messageId: attachment.messageId,
 	})
-	return loadEmailAttachmentContent({
+	return yield* loadEmailAttachmentContent({
 		blobs: input.blobs,
 		attachment,
 		message,
 	})
-}
+})
 
-export async function listOwnerEmailDeliveryEvents(
+export const listOwnerEmailDeliveryEvents = Effect.fn(
+	'owner-email-reader.listOwnerEmailDeliveryEvents',
+)(function* (
 	input: OwnerReadBase & {
 		messageId?: string | null
 		eventType?: EmailDeliveryEventType | null
 		limit: number
 	},
-): Promise<Array<EmailDeliveryEventRecord>> {
-	const events = await ownerMailbox(input).listDeliveryEvents({
-		messageId: input.messageId,
-		eventType: input.eventType,
-		limit: input.limit,
-	})
+) {
+	const events = yield* durableObject(
+		'owner-email-reader.listOwnerEmailDeliveryEvents.listDeliveryEvents',
+		() =>
+			ownerMailbox(input).listDeliveryEvents({
+				messageId: input.messageId,
+				eventType: input.eventType,
+				limit: input.limit,
+			}),
+	).pipe(Effect.mapError(outboundCause))
 	return events.map((event) =>
 		mailboxDeliveryEventToEmailDeliveryEventRecord(event, input.ownerId),
-	)
-}
+	) satisfies Array<EmailDeliveryEventRecord>
+})
 
-export async function loadOwnerEmailRawMime(
+export const loadOwnerEmailRawMime = Effect.fn(
+	'owner-email-reader.loadOwnerEmailRawMime',
+)(function* (
 	input: OwnerReadBase & {
 		blobs: R2Bucket
 		messageId: string
 	},
-): Promise<string | null> {
-	const message = await getOwnerEmailMessageById(input)
-	if (!message) return null
-	return loadRawMime({ blobs: input.blobs, message })
-}
+) {
+	const message = yield* getOwnerEmailMessageById(input)
+	if (!message) return null satisfies string | null
+	return (yield* loadRawMime({ blobs: input.blobs, message })) satisfies
+		| string
+		| null
+})
 
 export {
 	mailboxAttachmentToEmailAttachmentRecord,

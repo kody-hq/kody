@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	InboundRawMimeTooLargeError,
@@ -39,21 +40,26 @@ test('direct raw MIME reads reject only unsurvivable messages', async () => {
 	Object.defineProperty(accepted, 'rawSize', {
 		value: maxSurvivableInboundRawBytes,
 	})
-	await expect(readForwardableEmailRawMime(accepted)).resolves.toContain(
-		'At ceiling',
-	)
+	await expect(
+		runEdge(readForwardableEmailRawMime(accepted)),
+	).resolves.toContain('At ceiling')
 
 	const message = createMessage('Subject: Too large\r\n\r\nBody')
 	Object.defineProperty(message, 'rawSize', {
 		value: maxSurvivableInboundRawBytes + 1,
 	})
-	await expect(readForwardableEmailRawMime(message)).rejects.toBeInstanceOf(
-		InboundRawMimeTooLargeError,
-	)
 	await expect(
-		parseForwardableEmailMessage(createMessage('Subject: Oversized\n\nbody'), {
-			maxRawSize: 5,
-		}),
+		runEdge(readForwardableEmailRawMime(message)),
+	).rejects.toBeInstanceOf(InboundRawMimeTooLargeError)
+	await expect(
+		runEdge(
+			parseForwardableEmailMessage(
+				createMessage('Subject: Oversized\n\nbody'),
+				{
+					maxRawSize: 5,
+				},
+			),
+		),
 	).rejects.toBeInstanceOf(InboundRawMimeTooLargeError)
 })
 
@@ -78,7 +84,7 @@ test('parseForwardableEmailMessage extracts content and attachments', async () =
 		'',
 	].join('\r\n')
 
-	const parsed = await parseForwardableEmailMessage(createMessage(raw))
+	const parsed = await runEdge(parseForwardableEmailMessage(createMessage(raw)))
 
 	expect(parsed).toMatchObject({
 		envelopeFrom: 'sender@example.com',
@@ -120,9 +126,11 @@ test('parseForwardableEmailMessage extracts content and attachments', async () =
 		'--b--',
 		'',
 	].join('\r\n')
-	const reduced = await parseForwardableEmailMessage(createMessage(oversized), {
-		maxKeptBytes: 4_096,
-	})
+	const reduced = await runEdge(
+		parseForwardableEmailMessage(createMessage(oversized), {
+			maxKeptBytes: 4_096,
+		}),
+	)
 	expect(reduced.textBody).toContain('Please see the invoice.')
 	expect(reduced.rawMime).not.toContain(oversizedPdf)
 	expect(reduced.attachments).toEqual([
@@ -145,7 +153,7 @@ test('parseForwardableEmailMessage keeps only Cloudflare Authentication-Results'
 		'Body',
 	].join('\r\n')
 	await expect(
-		parseForwardableEmailMessage(createMessage(forgedOnly)),
+		runEdge(parseForwardableEmailMessage(createMessage(forgedOnly))),
 	).resolves.toMatchObject({ authResults: null })
 
 	// Leftmost stamp wins; a later Cloudflare-looking stamp is not trusted.
@@ -160,7 +168,7 @@ test('parseForwardableEmailMessage keeps only Cloudflare Authentication-Results'
 		'Body',
 	].join('\r\n')
 	await expect(
-		parseForwardableEmailMessage(createMessage(forgedFirst)),
+		runEdge(parseForwardableEmailMessage(createMessage(forgedFirst))),
 	).resolves.toMatchObject({ authResults: null })
 
 	const cloudflareFirst = [
@@ -174,7 +182,7 @@ test('parseForwardableEmailMessage keeps only Cloudflare Authentication-Results'
 		'Body',
 	].join('\r\n')
 	await expect(
-		parseForwardableEmailMessage(createMessage(cloudflareFirst)),
+		runEdge(parseForwardableEmailMessage(createMessage(cloudflareFirst))),
 	).resolves.toMatchObject({
 		authResults: 'mx.cloudflare.net; spf=fail; dkim=fail; dmarc=fail',
 	})
@@ -183,9 +191,11 @@ test('parseForwardableEmailMessage keeps only Cloudflare Authentication-Results'
 test('a From address is never read out of a malformed or multi-mailbox From', async () => {
 	const fromOf = async (from: string) =>
 		(
-			await parseForwardableEmailMessage(
-				createMessage(
-					`From: ${from}\r\nTo: support@example.com\r\nSubject: Hi\r\nMessage-ID: <m@example.com>\r\n\r\nBody`,
+			await runEdge(
+				parseForwardableEmailMessage(
+					createMessage(
+						`From: ${from}\r\nTo: support@example.com\r\nSubject: Hi\r\nMessage-ID: <m@example.com>\r\n\r\nBody`,
+					),
 				),
 			)
 		).headerFrom

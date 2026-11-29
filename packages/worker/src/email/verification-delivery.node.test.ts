@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -49,13 +50,15 @@ function register(
 	providerMessageId: string,
 	extra: { recipient?: string; kind?: string } = {},
 ) {
-	return registerTransactionalEmailDelivery({
-		db,
-		providerMessageId,
-		userId: 1,
-		recipient: 'blocked@example.com',
-		...extra,
-	})
+	return runEdge(
+		registerTransactionalEmailDelivery({
+			db,
+			providerMessageId,
+			userId: 1,
+			recipient: 'blocked@example.com',
+			...extra,
+		}),
+	)
 }
 
 function record(
@@ -65,13 +68,15 @@ function record(
 	eventTimestamp: string,
 	smtpResponse?: string,
 ) {
-	return recordTransactionalEmailDeliveryEvent({
-		db,
-		providerMessageId,
-		deliveryStatus,
-		eventTimestamp,
-		smtpResponse,
-	})
+	return runEdge(
+		recordTransactionalEmailDeliveryEvent({
+			db,
+			providerMessageId,
+			deliveryStatus,
+			eventTimestamp,
+			smtpResponse,
+		}),
+	)
 }
 
 function readUserDelivery(db: D1Database) {
@@ -149,10 +154,12 @@ test('transactional verification delivery records bounce status and stops matchi
 	const db = await createDeliveryTestDb()
 	await register(db, 'cf-message-1')
 	expect(
-		await lookupTransactionalEmailDelivery({
-			db,
-			providerMessageId: 'cf-message-1',
-		}),
+		await runEdge(
+			lookupTransactionalEmailDelivery({
+				db,
+				providerMessageId: 'cf-message-1',
+			}),
+		),
 	).toMatchObject({
 		user_id: 1,
 		kind: 'email_verification',
@@ -213,10 +220,14 @@ test('a newer verification send retires older provider ids and ignores stale eve
 	await register(db, 'cf-old')
 	await register(db, 'cf-new')
 	expect(
-		await lookupTransactionalEmailDelivery({ db, providerMessageId: 'cf-old' }),
+		await runEdge(
+			lookupTransactionalEmailDelivery({ db, providerMessageId: 'cf-old' }),
+		),
 	).toBeNull()
 	expect(
-		await lookupTransactionalEmailDelivery({ db, providerMessageId: 'cf-new' }),
+		await runEdge(
+			lookupTransactionalEmailDelivery({ db, providerMessageId: 'cf-new' }),
+		),
 	).toMatchObject({ provider_message_id: 'cf-new' })
 
 	expect(
@@ -243,13 +254,15 @@ test('a newer verification send retires older provider ids and ignores stale eve
 test('an immediate bounce still wins over a later worker-clock accepted stamp', async () => {
 	const db = await createDeliveryTestDb()
 	await register(db, 'cf-immediate-bounce')
-	await setUserEmailVerificationDelivery({
-		db,
-		userId: 1,
-		status: 'accepted',
-		class: null,
-		at: '2026-08-27T23:21:00.000Z',
-	})
+	await runEdge(
+		setUserEmailVerificationDelivery({
+			db,
+			userId: 1,
+			status: 'accepted',
+			class: null,
+			at: '2026-08-27T23:21:00.000Z',
+		}),
+	)
 	expect(
 		await record(
 			db,
@@ -268,32 +281,38 @@ test('an immediate bounce still wins over a later worker-clock accepted stamp', 
 test('destination verification lifecycle matches the index without clobbering signup delivery columns', async () => {
 	const db = await createDeliveryTestDb()
 	await register(db, 'cf-signup', { kind: transactionalEmailVerificationKind })
-	await setUserEmailVerificationDelivery({
-		db,
-		userId: 1,
-		status: 'accepted',
-		class: null,
-		at: '2026-09-17T02:00:00.000Z',
-	})
+	await runEdge(
+		setUserEmailVerificationDelivery({
+			db,
+			userId: 1,
+			status: 'accepted',
+			class: null,
+			at: '2026-09-17T02:00:00.000Z',
+		}),
+	)
 	await register(db, 'cf-destination', {
 		recipient: 'pager@example.com',
 		kind: transactionalEmailDestinationVerificationKind,
 	})
 
 	expect(
-		await lookupTransactionalEmailDelivery({
-			db,
-			providerMessageId: 'cf-signup',
-		}),
+		await runEdge(
+			lookupTransactionalEmailDelivery({
+				db,
+				providerMessageId: 'cf-signup',
+			}),
+		),
 	).toMatchObject({
 		kind: transactionalEmailVerificationKind,
 		recipient: 'blocked@example.com',
 	})
 	expect(
-		await lookupTransactionalEmailDelivery({
-			db,
-			providerMessageId: 'cf-destination',
-		}),
+		await runEdge(
+			lookupTransactionalEmailDelivery({
+				db,
+				providerMessageId: 'cf-destination',
+			}),
+		),
 	).toMatchObject({
 		kind: transactionalEmailDestinationVerificationKind,
 		recipient: 'pager@example.com',
@@ -333,13 +352,15 @@ test('destination verification lifecycle matches the index without clobbering si
 
 test('password reset lifecycle matches the index without clobbering signup delivery columns', async () => {
 	const db = await createDeliveryTestDb()
-	await setUserEmailVerificationDelivery({
-		db,
-		userId: 1,
-		status: 'accepted',
-		class: null,
-		at: '2026-09-17T02:00:00.000Z',
-	})
+	await runEdge(
+		setUserEmailVerificationDelivery({
+			db,
+			userId: 1,
+			status: 'accepted',
+			class: null,
+			at: '2026-09-17T02:00:00.000Z',
+		}),
+	)
 	await register(db, 'cf-reset', { kind: transactionalPasswordResetKind })
 	expect(
 		transactionalKindRecordsHardBounce(transactionalPasswordResetKind),

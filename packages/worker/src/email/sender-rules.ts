@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import { emailD1 as d1 } from './outbound-d1.ts'
 import type {
 	EmailSenderRuleEffect,
 	EmailSenderRuleKind,
@@ -22,9 +26,9 @@ export class EmailSenderRuleLimitError extends Error {
 	}
 }
 
-function nowIso() {
-	return new Date().toISOString()
-}
+const nowIso = Effect.fn('sender-rules.nowIso')(function* () {
+	return new Date(yield* Clock.currentTimeMillis).toISOString()
+})
 
 function normalizeSenderRuleValue(value: string) {
 	return value.trim().toLowerCase()
@@ -76,96 +80,118 @@ function mapSenderRuleRow(row: Record<string, unknown>): EmailSenderRuleRecord {
 	}
 }
 
-export async function listEmailSenderRules(input: {
-	db: D1Database
-	userId: string
-}): Promise<Array<EmailSenderRuleRecord>> {
-	const result = await input.db
-		.prepare(
-			`SELECT *
+export const listEmailSenderRules = Effect.fn(
+	'sender-rules.listEmailSenderRules',
+)(function* (input: { db: D1Database; userId: string }) {
+	const result = yield* d1('sender-rules.listEmailSenderRules.all', () =>
+		input.db
+			.prepare(
+				`SELECT *
 			FROM email_sender_rules
 			WHERE user_id = ?${andLiveDeletedAtSql()}
 			ORDER BY created_at ASC, id ASC`,
-		)
-		.bind(input.userId)
-		.all<Record<string, unknown>>()
-	return (result.results ?? []).map(mapSenderRuleRow)
-}
+			)
+			.bind(input.userId)
+			.all<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
+	return (result.results ?? []).map(
+		mapSenderRuleRow,
+	) satisfies Array<EmailSenderRuleRecord>
+})
 
-export async function upsertEmailSenderRule(input: {
+export const upsertEmailSenderRule = Effect.fn(
+	'sender-rules.upsertEmailSenderRule',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	kind: EmailSenderRuleKind
 	value: string
 	effect: EmailSenderRuleEffect
 	note?: string
-}): Promise<EmailSenderRuleRecord> {
+}) {
 	const value = normalizeSenderRuleValue(input.value)
-	assertValidSenderRuleValue(input.kind, value)
+	yield* Effect.try({
+		try: () => assertValidSenderRuleValue(input.kind, value),
+		catch: (error) => error,
+	})
 	const note = input.note ?? ''
-	const timestamp = nowIso()
+	const timestamp = yield* nowIso()
 
-	const existing = await input.db
-		.prepare(
-			`SELECT *
+	const existing = yield* d1('sender-rules.upsertEmailSenderRule.first', () =>
+		input.db
+			.prepare(
+				`SELECT *
 			FROM email_sender_rules
 			WHERE user_id = ?
 				AND kind = ?
 				AND value = ?
 			${andLiveDeletedAtSql()} LIMIT 1`,
-		)
-		.bind(input.userId, input.kind, value)
-		.first<Record<string, unknown>>()
+			)
+			.bind(input.userId, input.kind, value)
+			.first<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 
 	if (existing) {
-		await input.db
-			.prepare(
-				`UPDATE email_sender_rules
+		yield* d1('sender-rules.upsertEmailSenderRule.run', () =>
+			input.db
+				.prepare(
+					`UPDATE email_sender_rules
 				SET effect = ?,
 					note = ?,
 					updated_at = ?
 				WHERE id = ?
 					AND user_id = ?${andLiveDeletedAtSql()}`,
-			)
-			.bind(input.effect, note, timestamp, String(existing['id']), input.userId)
-			.run()
+				)
+				.bind(
+					input.effect,
+					note,
+					timestamp,
+					String(existing['id']),
+					input.userId,
+				)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
 		return mapSenderRuleRow({
 			...existing,
 			effect: input.effect,
 			note,
 			updated_at: timestamp,
-		})
+		}) satisfies EmailSenderRuleRecord
 	}
 
 	// The cap is enforced inside the INSERT itself so concurrent upserts
 	// cannot race past a separate count check.
 	const id = crypto.randomUUID()
-	const inserted = await input.db
-		.prepare(
-			`INSERT INTO email_sender_rules (
+	const inserted = yield* d1('sender-rules.upsertEmailSenderRule.run', () =>
+		input.db
+			.prepare(
+				`INSERT INTO email_sender_rules (
 				id, user_id, kind, value, effect, note, created_at, updated_at
 			)
 			SELECT ?, ?, ?, ?, ?, ?, ?, ?
 			WHERE (
 				SELECT COUNT(*) FROM email_sender_rules WHERE user_id = ?
 			) < ?`,
-		)
-		.bind(
-			id,
-			input.userId,
-			input.kind,
-			value,
-			input.effect,
-			note,
-			timestamp,
-			timestamp,
-			input.userId,
-			maxEmailSenderRulesPerUser,
-		)
-		.run()
+			)
+			.bind(
+				id,
+				input.userId,
+				input.kind,
+				value,
+				input.effect,
+				note,
+				timestamp,
+				timestamp,
+				input.userId,
+				maxEmailSenderRulesPerUser,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
 	if (Number(inserted.meta.changes ?? 0) === 0) {
-		throw new EmailSenderRuleLimitError(
-			`Sender rule limit reached: at most ${String(maxEmailSenderRulesPerUser)} rules per user.`,
+		return yield* Effect.fail(
+			new EmailSenderRuleLimitError(
+				`Sender rule limit reached: at most ${String(maxEmailSenderRulesPerUser)} rules per user.`,
+			),
 		)
 	}
 
@@ -178,62 +204,78 @@ export async function upsertEmailSenderRule(input: {
 		note,
 		createdAt: timestamp,
 		updatedAt: timestamp,
-	}
-}
+	} satisfies EmailSenderRuleRecord
+})
 
-export async function deleteEmailSenderRule(input: {
-	db: D1Database
-	userId: string
-	ruleId: string
-}): Promise<boolean> {
-	const result = await input.db
-		.prepare(
-			`DELETE FROM email_sender_rules
+export const deleteEmailSenderRule = Effect.fn(
+	'sender-rules.deleteEmailSenderRule',
+)(function* (input: { db: D1Database; userId: string; ruleId: string }) {
+	const result = yield* d1('sender-rules.deleteEmailSenderRule.run', () =>
+		input.db
+			.prepare(
+				`DELETE FROM email_sender_rules
 			WHERE id = ?
 				AND user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.ruleId, input.userId)
-		.run()
-	return Number(result.meta.changes ?? 0) > 0
-}
+			)
+			.bind(input.ruleId, input.userId)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	return (Number(result.meta.changes ?? 0) > 0) satisfies boolean
+})
 
-export async function evaluateEmailSenderRules(input: {
-	db: D1Database
-	userId: string
-	senderAddress: string
-}): Promise<{
-	effect: EmailSenderRuleEffect
-	rule: EmailSenderRuleRecord
-} | null> {
+export const evaluateEmailSenderRules = Effect.fn(
+	'sender-rules.evaluateEmailSenderRules',
+)(function* (input: { db: D1Database; userId: string; senderAddress: string }) {
 	const senderAddress = normalizeSenderRuleValue(input.senderAddress)
-	if (!senderAddress) return null
+	if (!senderAddress)
+		return null satisfies {
+			effect: EmailSenderRuleEffect
+			rule: EmailSenderRuleRecord
+		} | null
 
-	const addressRule = await input.db
-		.prepare(
-			`SELECT *
+	const addressRule = yield* d1(
+		'sender-rules.evaluateEmailSenderRules.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT *
 			FROM email_sender_rules
 			WHERE user_id = ?
 				AND kind = 'address'
 				AND value = ?
 			${andLiveDeletedAtSql()} LIMIT 1`,
-		)
-		.bind(input.userId, senderAddress)
-		.first<Record<string, unknown>>()
+				)
+				.bind(input.userId, senderAddress)
+				.first<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (addressRule) {
 		const rule = mapSenderRuleRow(addressRule)
-		return { effect: rule.effect, rule }
+		return { effect: rule.effect, rule } satisfies {
+			effect: EmailSenderRuleEffect
+			rule: EmailSenderRuleRecord
+		} | null
 	}
 
 	const atIndex = senderAddress.lastIndexOf('@')
 	if (atIndex <= 0 || atIndex === senderAddress.length - 1) {
-		return null
+		return null satisfies {
+			effect: EmailSenderRuleEffect
+			rule: EmailSenderRuleRecord
+		} | null
 	}
 	const senderDomain = senderAddress.slice(atIndex + 1)
-	if (!senderDomain) return null
+	if (!senderDomain)
+		return null satisfies {
+			effect: EmailSenderRuleEffect
+			rule: EmailSenderRuleRecord
+		} | null
 
-	const domainRule = await input.db
-		.prepare(
-			`SELECT *
+	const domainRule = yield* d1(
+		'sender-rules.evaluateEmailSenderRules.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT *
 			FROM email_sender_rules
 			WHERE user_id = ?
 				AND kind = 'domain'
@@ -242,11 +284,19 @@ export async function evaluateEmailSenderRules(input: {
 					OR ? LIKE '%.' || value
 				)${andLiveDeletedAtSql()}
 			ORDER BY length(value) DESC, id ASC LIMIT 1`,
-		)
-		.bind(input.userId, senderDomain, senderDomain)
-		.first<Record<string, unknown>>()
-	if (!domainRule) return null
+				)
+				.bind(input.userId, senderDomain, senderDomain)
+				.first<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
+	if (!domainRule)
+		return null satisfies {
+			effect: EmailSenderRuleEffect
+			rule: EmailSenderRuleRecord
+		} | null
 
 	const rule = mapSenderRuleRow(domainRule)
-	return { effect: rule.effect, rule }
-}
+	return { effect: rule.effect, rule } satisfies {
+		effect: EmailSenderRuleEffect
+		rule: EmailSenderRuleRecord
+	} | null
+})

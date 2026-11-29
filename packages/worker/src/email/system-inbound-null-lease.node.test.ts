@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -120,24 +121,27 @@ test('NULL system lease timestamps remain due and reclaimable', async () => {
 	}
 	const db = createD1FromSqlite(sqlite)
 
-	expect(await listDueSystemInboundEffects({ db, now, limit: 10 })).toEqual([
-		{ id: subscription.deliveryId },
-		{ id: usage.deliveryId },
-	])
 	expect(
-		await claimSystemInboundSubscriptionEffect({
-			db,
-			deliveryId: subscription.deliveryId,
-			finalizationToken: undefined,
-			now,
-		}),
+		await runEdge(listDueSystemInboundEffects({ db, now, limit: 10 })),
+	).toEqual([{ id: subscription.deliveryId }, { id: usage.deliveryId }])
+	expect(
+		await runEdge(
+			claimSystemInboundSubscriptionEffect({
+				db,
+				deliveryId: subscription.deliveryId,
+				finalizationToken: undefined,
+				now,
+			}),
+		),
 	).toEqual(expect.any(String))
 	expect(
-		await claimSystemInboundDeliveryStorage({
-			db,
-			delivery: storage,
-			expectedAttachmentCount: 0,
-			now,
-		}),
+		await runEdge(
+			claimSystemInboundDeliveryStorage({
+				db,
+				delivery: storage,
+				expectedAttachmentCount: 0,
+				now,
+			}),
+		),
 	).toMatchObject({ claimed: true })
 })

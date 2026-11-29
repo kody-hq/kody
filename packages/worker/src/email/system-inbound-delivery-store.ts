@@ -1,3 +1,12 @@
+import * as Effect from 'effect/Effect'
+import { emailD1 as d1 } from './outbound-d1.ts'
+import {
+	outboundCause,
+	r2,
+	outbound,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { sqlSourcesOf, nextState } from '@kody-internal/shared/state-machine.ts'
 import { inboundSubscriptionEffectState } from './inbound-subscription-effect-state.ts'
 import { inboundDedupePointerState } from './inbound-dedupe-pointer-state.ts'
@@ -57,12 +66,16 @@ type DeliveryRow = {
 	detail_json: string
 }
 
-async function assertSystemDelivery(db: D1Database, delivery: InboundDelivery) {
-	await assertSystemEmailGraphAuthority(db)
+const assertSystemDelivery = Effect.fn(
+	'system-inbound-delivery-store.assertSystemDelivery',
+)(function* (db: D1Database, delivery: InboundDelivery) {
+	yield* assertSystemEmailGraphAuthority(db)
 	if (delivery.userId !== systemEmailOwnerId) {
-		throw new Error('System inbound delivery writes require system:email.')
+		return yield* Effect.fail(
+			new Error('System inbound delivery writes require system:email.'),
+		)
 	}
-}
+})
 
 function parseDelivery(row: DeliveryRow | null): InboundDelivery | null {
 	return parseInboundDeliveryDetailJson(row?.detail_json)
@@ -123,61 +136,65 @@ export function systemInboundDedupeExpiry(now: Date) {
 	return new Date(now.getTime() + inboundDeliveryDedupeWindowMs).toISOString()
 }
 
-export async function getSystemInboundDelivery(input: {
-	db: D1Database
-	deliveryId: string
-}) {
-	await assertSystemEmailGraphAuthority(input.db)
-	const row = await input.db
-		.prepare(
-			`SELECT event_type, detail_json
+export const getSystemInboundDelivery = Effect.fn(
+	'system-inbound-delivery-store.getSystemInboundDelivery',
+)(function* (input: { db: D1Database; deliveryId: string }) {
+	yield* assertSystemEmailGraphAuthority(input.db)
+	const row = yield* d1(
+		'system-inbound-delivery-store.getSystemInboundDelivery.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT event_type, detail_json
 			FROM system_email_delivery_events
 			WHERE id = ? AND provider = ?
 			LIMIT 1`,
-		)
-		.bind(input.deliveryId, systemInboundProvider)
-		.first<DeliveryRow>()
+				)
+				.bind(input.deliveryId, systemInboundProvider)
+				.first<DeliveryRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	return parseDelivery(row)
-}
+})
 
-export async function getSystemInboundDeliveryWindow(input: {
-	db: D1Database
-	fingerprint: string
-	now: Date
-}) {
-	await assertSystemEmailGraphAuthority(input.db)
-	const row = await input.db
-		.prepare(
-			`SELECT event_type, detail_json
+export const getSystemInboundDeliveryWindow = Effect.fn(
+	'system-inbound-delivery-store.getSystemInboundDeliveryWindow',
+)(function* (input: { db: D1Database; fingerprint: string; now: Date }) {
+	yield* assertSystemEmailGraphAuthority(input.db)
+	const row = yield* d1(
+		'system-inbound-delivery-store.getSystemInboundDeliveryWindow.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT event_type, detail_json
 			FROM system_email_delivery_events
 			WHERE id = ? AND provider = ? AND dedupe_expires_at > ?
 			LIMIT 1`,
-		)
-		.bind(
-			systemInboundDedupePointerId(input.fingerprint),
-			systemInboundDedupeProvider,
-			input.now.toISOString(),
-		)
-		.first<DeliveryRow>()
+				)
+				.bind(
+					systemInboundDedupePointerId(input.fingerprint),
+					systemInboundDedupeProvider,
+					input.now.toISOString(),
+				)
+				.first<DeliveryRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	return parseDelivery(row)
-}
+})
 
-export async function claimSystemInboundDeliveryWindow(input: {
-	db: D1Database
-	delivery: InboundDelivery
-	now: Date
-}) {
-	await assertSystemDelivery(input.db, input.delivery)
+export const claimSystemInboundDeliveryWindow = Effect.fn(
+	'system-inbound-delivery-store.claimSystemInboundDeliveryWindow',
+)(function* (input: { db: D1Database; delivery: InboundDelivery; now: Date }) {
+	yield* assertSystemDelivery(input.db, input.delivery)
 	const pointerId = systemInboundDedupePointerId(input.delivery.fingerprint)
 	nextState(inboundDedupePointerState, 'pending', { type: 'RESET_WINDOW' })
 	nextState(inboundDedupePointerState, 'rejected', { type: 'RESET_WINDOW' })
-	try {
-		await commitSystemInboundEventMutation({
-			db: input.db,
-			eventId: pointerId,
-			dedicated: input.db
-				.prepare(
-					`INSERT INTO system_email_delivery_events (
+	const attempt1 = yield* Effect.result(
+		Effect.gen(function* () {
+			yield* commitSystemInboundEventMutation({
+				db: input.db,
+				eventId: pointerId,
+				dedicated: input.db
+					.prepare(
+						`INSERT INTO system_email_delivery_events (
 					id, message_id, inbox_id, event_type, provider, provider_event_id,
 					detail_json, created_at, state, fingerprint, dedupe_expires_at,
 					updated_at
@@ -191,27 +208,30 @@ export async function claimSystemInboundDeliveryWindow(input: {
 					dedupe_expires_at = excluded.dedupe_expires_at,
 					updated_at = excluded.updated_at
 				WHERE system_email_delivery_events.dedupe_expires_at <= ?`,
-				)
-				.bind(
-					pointerId,
-					input.delivery.inboxId,
-					systemInboundDedupeProvider,
-					pointerId,
-					JSON.stringify(input.delivery),
-					input.now.toISOString(),
-					input.delivery.fingerprint,
-					input.delivery.dedupeExpiresAt,
-					input.now.toISOString(),
-					input.now.toISOString(),
-				),
-		})
-	} catch (error) {
-		const committed = await getSystemInboundDeliveryPointer({
+					)
+					.bind(
+						pointerId,
+						input.delivery.inboxId,
+						systemInboundDedupeProvider,
+						pointerId,
+						JSON.stringify(input.delivery),
+						input.now.toISOString(),
+						input.delivery.fingerprint,
+						input.delivery.dedupeExpiresAt,
+						input.now.toISOString(),
+						input.now.toISOString(),
+					),
+			})
+		}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+	)
+	if (attempt1._tag === 'Failure') {
+		const error = attempt1.failure
+		const committed = yield* getSystemInboundDeliveryPointer({
 			db: input.db,
 			eventId: pointerId,
 			provider: systemInboundDedupeProvider,
-		}).catch(() => null)
-		if (!committed) throw error
+		}).pipe(Effect.catch(() => Effect.sync(() => null)))
+		if (!committed) return yield* Effect.fail(error)
 		console.warn(
 			'system-inbound-dedupe-window-claim-recovered',
 			pointerId,
@@ -219,49 +239,55 @@ export async function claimSystemInboundDeliveryWindow(input: {
 		)
 		return committed
 	}
-	const claimed = await getSystemInboundDeliveryPointer({
+	const claimed = yield* getSystemInboundDeliveryPointer({
 		db: input.db,
 		eventId: pointerId,
 		provider: systemInboundDedupeProvider,
 	})
 	if (!claimed) {
-		throw new Error('Failed to resolve the system inbound dedupe window.')
+		return yield* Effect.fail(
+			new Error('Failed to resolve the system inbound dedupe window.'),
+		)
 	}
 	return claimed
-}
+})
 
-async function getSystemInboundDeliveryPointer(input: {
-	db: D1Database
-	eventId: string
-	provider: string
-}) {
-	await assertSystemEmailGraphAuthority(input.db)
-	const row = await input.db
-		.prepare(
-			`SELECT event_type, detail_json
+const getSystemInboundDeliveryPointer = Effect.fn(
+	'system-inbound-delivery-store.getSystemInboundDeliveryPointer',
+)(function* (input: { db: D1Database; eventId: string; provider: string }) {
+	yield* assertSystemEmailGraphAuthority(input.db)
+	const row = yield* d1(
+		'system-inbound-delivery-store.getSystemInboundDeliveryPointer.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT event_type, detail_json
 			FROM system_email_delivery_events
 			WHERE id = ? AND provider = ?
 			LIMIT 1`,
-		)
-		.bind(input.eventId, input.provider)
-		.first<DeliveryRow>()
+				)
+				.bind(input.eventId, input.provider)
+				.first<DeliveryRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	return parseDelivery(row)
-}
+})
 
-export async function chargeSystemInboundDeliveryOnce(input: {
+export const chargeSystemInboundDeliveryOnce = Effect.fn(
+	'system-inbound-delivery-store.chargeSystemInboundDeliveryOnce',
+)(function* (input: {
 	db: D1Database
 	delivery: InboundDelivery
 	localPart: SystemEmailLocal
 	limit: number
 	now: Date
 }) {
-	await assertSystemDelivery(input.db, input.delivery)
-	const refusedWindow = await getSystemInboundDeliveryWindow({
+	yield* assertSystemDelivery(input.db, input.delivery)
+	const refusedWindow = yield* getSystemInboundDeliveryWindow({
 		db: input.db,
 		fingerprint: input.delivery.fingerprint,
 		now: input.now,
 	})
-	const existing = await getSystemInboundDelivery({
+	const existing = yield* getSystemInboundDelivery({
 		db: input.db,
 		deliveryId: input.delivery.deliveryId,
 	})
@@ -278,14 +304,15 @@ export async function chargeSystemInboundDeliveryOnce(input: {
 	const pointerId = systemInboundDedupePointerId(input.delivery.fingerprint)
 	const operationToken = crypto.randomUUID()
 	const operationTimestamp = input.now.toISOString()
-	try {
-		await commitSystemInboundEventMutation({
-			db: input.db,
-			eventId: input.delivery.deliveryId,
-			before: [
-				input.db
-					.prepare(
-						`INSERT INTO system_email_daily_counters (
+	const attempt2 = yield* Effect.result(
+		Effect.gen(function* () {
+			yield* commitSystemInboundEventMutation({
+				db: input.db,
+				eventId: input.delivery.deliveryId,
+				before: [
+					input.db
+						.prepare(
+							`INSERT INTO system_email_daily_counters (
 					local_part, day, count, updated_at, operation_token
 				)
 				SELECT ?, ?, 1, ?, ?
@@ -307,24 +334,24 @@ export async function chargeSystemInboundDeliveryOnce(input: {
 						SELECT 1 FROM system_email_delivery_events
 						WHERE id = ? AND provider = ? AND state = 'rejected'
 					)`,
-					)
-					.bind(
-						input.localPart,
-						input.delivery.quotaDay,
-						operationTimestamp,
-						operationToken,
-						input.delivery.deliveryId,
-						pointerId,
-						systemInboundDedupeProvider,
-						input.limit,
-						input.delivery.deliveryId,
-						pointerId,
-						systemInboundDedupeProvider,
-					),
-			],
-			dedicated: input.db
-				.prepare(
-					`INSERT OR IGNORE INTO system_email_delivery_events (
+						)
+						.bind(
+							input.localPart,
+							input.delivery.quotaDay,
+							operationTimestamp,
+							operationToken,
+							input.delivery.deliveryId,
+							pointerId,
+							systemInboundDedupeProvider,
+							input.limit,
+							input.delivery.deliveryId,
+							pointerId,
+							systemInboundDedupeProvider,
+						),
+				],
+				dedicated: input.db
+					.prepare(
+						`INSERT OR IGNORE INTO system_email_delivery_events (
 					id, message_id, inbox_id, event_type, provider, provider_event_id,
 					detail_json, created_at, state, fingerprint, dedupe_expires_at,
 					updated_at
@@ -338,38 +365,41 @@ export async function chargeSystemInboundDeliveryOnce(input: {
 					SELECT 1 FROM system_email_delivery_events
 					WHERE id = ? AND provider = ? AND state = 'rejected'
 				)`,
-				)
-				.bind(
-					input.delivery.deliveryId,
-					input.delivery.inboxId,
-					systemInboundProvider,
-					input.delivery.deliveryId,
-					JSON.stringify(input.delivery),
-					input.now.toISOString(),
-					input.delivery.fingerprint,
-					input.delivery.dedupeExpiresAt,
-					input.now.toISOString(),
-					input.localPart,
-					input.delivery.quotaDay,
-					operationToken,
-					pointerId,
-					systemInboundDedupeProvider,
-				),
-		})
-	} catch (error) {
-		const committed = await getSystemInboundDelivery({
+					)
+					.bind(
+						input.delivery.deliveryId,
+						input.delivery.inboxId,
+						systemInboundProvider,
+						input.delivery.deliveryId,
+						JSON.stringify(input.delivery),
+						input.now.toISOString(),
+						input.delivery.fingerprint,
+						input.delivery.dedupeExpiresAt,
+						input.now.toISOString(),
+						input.localPart,
+						input.delivery.quotaDay,
+						operationToken,
+						pointerId,
+						systemInboundDedupeProvider,
+					),
+			})
+		}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+	)
+	if (attempt2._tag === 'Failure') {
+		const error = attempt2.failure
+		const committed = yield* getSystemInboundDelivery({
 			db: input.db,
 			deliveryId: input.delivery.deliveryId,
-		}).catch(() => null)
-		if (!committed) throw error
+		}).pipe(Effect.catch(() => Effect.sync(() => null)))
+		if (!committed) return yield* Effect.fail(error)
 		return { delivery: committed, overLimit: false as const }
 	}
-	const committed = await getSystemInboundDelivery({
+	const committed = yield* getSystemInboundDelivery({
 		db: input.db,
 		deliveryId: input.delivery.deliveryId,
 	})
 	if (committed) return { delivery: committed, overLimit: false as const }
-	const refused = await getSystemInboundDeliveryWindow({
+	const refused = yield* getSystemInboundDeliveryWindow({
 		db: input.db,
 		fingerprint: input.delivery.fingerprint,
 		now: input.now,
@@ -378,23 +408,25 @@ export async function chargeSystemInboundDeliveryOnce(input: {
 		return { delivery: refused, overLimit: false as const }
 	}
 	return { delivery: null, overLimit: true as const }
-}
+})
 
-export async function claimSystemInboundDeliveryStorage(input: {
+export const claimSystemInboundDeliveryStorage = Effect.fn(
+	'system-inbound-delivery-store.claimSystemInboundDeliveryStorage',
+)(function* (input: {
 	db: D1Database
 	delivery: InboundDelivery
 	expectedAttachmentCount: number
 	usageStartedAt?: string
 	now?: Date
 }) {
-	await assertSystemDelivery(input.db, input.delivery)
-	const now = input.now ?? new Date()
+	yield* assertSystemDelivery(input.db, input.delivery)
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const storageLease = crypto.randomUUID()
 	const storageLeaseAt = now.toISOString()
 	const expiredBefore = new Date(
 		now.getTime() - inboundStorageLeaseMs,
 	).toISOString()
-	const { dedicatedResult } = await commitSystemInboundEventMutation({
+	const { dedicatedResult } = yield* commitSystemInboundEventMutation({
 		db: input.db,
 		eventId: input.delivery.deliveryId,
 		dedicated: input.db
@@ -448,7 +480,7 @@ export async function claimSystemInboundDeliveryStorage(input: {
 				input.delivery.messageId,
 			),
 	})
-	const delivery = await getSystemInboundDelivery({
+	const delivery = yield* getSystemInboundDelivery({
 		db: input.db,
 		deliveryId: input.delivery.deliveryId,
 	})
@@ -456,15 +488,14 @@ export async function claimSystemInboundDeliveryStorage(input: {
 		claimed: Number(dedicatedResult?.meta.changes ?? 0) > 0,
 		delivery,
 	}
-}
+})
 
-export async function releaseSystemInboundDeliveryStorage(input: {
-	db: D1Database
-	delivery: InboundDelivery
-}) {
-	await assertSystemDelivery(input.db, input.delivery)
+export const releaseSystemInboundDeliveryStorage = Effect.fn(
+	'system-inbound-delivery-store.releaseSystemInboundDeliveryStorage',
+)(function* (input: { db: D1Database; delivery: InboundDelivery }) {
+	yield* assertSystemDelivery(input.db, input.delivery)
 	if (!input.delivery.storageLease) return
-	await commitSystemInboundEventMutation({
+	yield* commitSystemInboundEventMutation({
 		db: input.db,
 		eventId: input.delivery.deliveryId,
 		dedicated: input.db
@@ -479,19 +510,21 @@ export async function releaseSystemInboundDeliveryStorage(input: {
 				WHERE id = ? AND state IN ${deliveryStoringToPendingGuard} AND storage_lease = ?`,
 			)
 			.bind(
-				new Date().toISOString(),
+				new Date(yield* Clock.currentTimeMillis).toISOString(),
 				input.delivery.deliveryId,
 				input.delivery.storageLease,
 			),
 	})
-}
+})
 
-export async function markSystemInboundDeliveryRejected(input: {
+export const markSystemInboundDeliveryRejected = Effect.fn(
+	'system-inbound-delivery-store.markSystemInboundDeliveryRejected',
+)(function* (input: {
 	db: D1Database
 	delivery: InboundDelivery
 	reason: string
 }) {
-	await assertSystemDelivery(input.db, input.delivery)
+	yield* assertSystemDelivery(input.db, input.delivery)
 	if (
 		input.delivery.state !== 'received' &&
 		input.delivery.state !== 'rejected'
@@ -505,7 +538,7 @@ export async function markSystemInboundDeliveryRejected(input: {
 	delete detail.storageLease
 	delete detail.storageLeaseAt
 	const expectedLease = input.delivery.storageLease ?? null
-	const { dedicatedResult } = await commitSystemInboundEventMutation({
+	const { dedicatedResult } = yield* commitSystemInboundEventMutation({
 		db: input.db,
 		eventId: input.delivery.deliveryId,
 		dedicated: input.db
@@ -519,7 +552,7 @@ export async function markSystemInboundDeliveryRejected(input: {
 			)
 			.bind(
 				JSON.stringify(detail),
-				new Date().toISOString(),
+				new Date(yield* Clock.currentTimeMillis).toISOString(),
 				input.delivery.deliveryId,
 				input.delivery.state,
 				input.delivery.fingerprint,
@@ -528,36 +561,42 @@ export async function markSystemInboundDeliveryRejected(input: {
 			),
 	})
 	if (Number(dedicatedResult?.meta.changes ?? 0) > 0) return true
-	const current = await getSystemInboundDelivery({
+	const current = yield* getSystemInboundDelivery({
 		db: input.db,
 		deliveryId: input.delivery.deliveryId,
 	})
 	if (current?.state === 'rejected') return true
 	if (
 		current?.state === 'received' &&
-		(await getSystemEmailMessageById({
+		(yield* getSystemEmailMessageById({
 			db: input.db,
 			messageId: current.messageId,
 		}))
 	) {
 		return false
 	}
-	throw new InboundDeliveryLeaseLostError(
-		'System inbound rejection lost a state race.',
+	return yield* Effect.fail(
+		new InboundDeliveryLeaseLostError(
+			'System inbound rejection lost a state race.',
+		),
 	)
-}
+})
 
-export async function markSystemInboundDeliveryReceived(input: {
+export const markSystemInboundDeliveryReceived = Effect.fn(
+	'system-inbound-delivery-store.markSystemInboundDeliveryReceived',
+)(function* (input: {
 	db: D1Database
 	delivery: InboundDelivery
 	usageDurationMs: number
 	usageMonth: string
 	usageBytes: number
 }) {
-	await assertSystemDelivery(input.db, input.delivery)
+	yield* assertSystemDelivery(input.db, input.delivery)
 	if (!input.delivery.storageLease) {
-		throw new InboundDeliveryLeaseLostError(
-			'System inbound finalization requires a storage lease.',
+		return yield* Effect.fail(
+			new InboundDeliveryLeaseLostError(
+				'System inbound finalization requires a storage lease.',
+			),
 		)
 	}
 	nextState(inboundDeliveryState, 'storing', { type: 'RECEIVE' })
@@ -578,8 +617,8 @@ export async function markSystemInboundDeliveryReceived(input: {
 	}
 	delete detail.storageLease
 	delete detail.storageLeaseAt
-	const now = new Date().toISOString()
-	const { dedicatedResult } = await commitSystemInboundEventMutation({
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	const { dedicatedResult } = yield* commitSystemInboundEventMutation({
 		db: input.db,
 		eventId: input.delivery.deliveryId,
 		dedicated: input.db
@@ -606,31 +645,35 @@ export async function markSystemInboundDeliveryReceived(input: {
 			),
 	})
 	if (Number(dedicatedResult?.meta.changes ?? 0) > 0) return detail
-	const current = await getSystemInboundDelivery({
+	const current = yield* getSystemInboundDelivery({
 		db: input.db,
 		deliveryId: input.delivery.deliveryId,
 	})
 	if (current?.state === 'received') return current
-	throw new InboundDeliveryLeaseLostError(
-		'System inbound storage lease was lost before finalization.',
+	return yield* Effect.fail(
+		new InboundDeliveryLeaseLostError(
+			'System inbound storage lease was lost before finalization.',
+		),
 	)
-}
+})
 
-export async function pruneSystemExpiredInboundDedupePointers(input: {
-	db: D1Database
-	now?: Date
-	limit?: number
-}) {
-	await assertSystemEmailGraphAuthority(input.db)
-	const now = input.now ?? new Date()
-	const rows = await input.db
-		.prepare(
-			`SELECT id FROM system_email_delivery_events
+export const pruneSystemExpiredInboundDedupePointers = Effect.fn(
+	'system-inbound-delivery-store.pruneSystemExpiredInboundDedupePointers',
+)(function* (input: { db: D1Database; now?: Date; limit?: number }) {
+	yield* assertSystemEmailGraphAuthority(input.db)
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+	const rows = yield* d1(
+		'system-inbound-delivery-store.pruneSystemExpiredInboundDedupePointers.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT id FROM system_email_delivery_events
 			WHERE provider = ? AND dedupe_expires_at <= ?
 			ORDER BY created_at ASC, id ASC LIMIT ?`,
-		)
-		.bind(systemInboundDedupeProvider, now.toISOString(), input.limit ?? 20)
-		.all<{ id: string }>()
+				)
+				.bind(systemInboundDedupeProvider, now.toISOString(), input.limit ?? 20)
+				.all<{ id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	const ids = (rows.results ?? []).map((row) => row.id)
 	if (ids.length === 0) return 0
 	const mutations = ids.map((id) => ({
@@ -642,7 +685,7 @@ export async function pruneSystemExpiredInboundDedupePointers(input: {
 			)
 			.bind(id, systemInboundDedupeProvider, now.toISOString()),
 	}))
-	const { mutationResults } = await commitSystemInboundEventMutations({
+	const { mutationResults } = yield* commitSystemInboundEventMutations({
 		db: input.db,
 		mutations,
 	})
@@ -650,7 +693,7 @@ export async function pruneSystemExpiredInboundDedupePointers(input: {
 		(total, result) => total + Number(result.dedicated?.meta.changes ?? 0),
 		0,
 	)
-}
+})
 
 function parsedAttachmentSize(
 	content: string | ArrayBuffer | Uint8Array<ArrayBufferLike>,
@@ -660,16 +703,14 @@ function parsedAttachmentSize(
 		: content.byteLength
 }
 
-async function deferSystemReconciliation(input: {
-	db: D1Database
-	deliveryId: string
-	now: Date
-}) {
-	await assertSystemEmailGraphAuthority(input.db)
+const deferSystemReconciliation = Effect.fn(
+	'system-inbound-delivery-store.deferSystemReconciliation',
+)(function* (input: { db: D1Database; deliveryId: string; now: Date }) {
+	yield* assertSystemEmailGraphAuthority(input.db)
 	const retryAt = new Date(
 		input.now.getTime() + inboundReconciliationRetryMs,
 	).toISOString()
-	await commitSystemInboundEventMutation({
+	yield* commitSystemInboundEventMutation({
 		db: input.db,
 		eventId: input.deliveryId,
 		dedicated: input.db
@@ -681,49 +722,72 @@ async function deferSystemReconciliation(input: {
 			)
 			.bind(retryAt, retryAt, input.now.toISOString(), input.deliveryId),
 	})
-}
+})
 
-async function recoverSystemDelivery(input: {
+const recoverSystemDelivery = Effect.fn(
+	'system-inbound-delivery-store.recoverSystemDelivery',
+)(function* (input: {
 	db: D1Database
 	blobs: R2Bucket
 	delivery: InboundDelivery
 	now: Date
 }) {
-	const message = await getSystemEmailMessageById({
+	const message = yield* getSystemEmailMessageById({
 		db: input.db,
 		messageId: input.delivery.messageId,
 	})
-	if (!message?.rawMimeKey) return false
+	const rawMimeKey = message?.rawMimeKey
+	if (!rawMimeKey) return false
 	if (
-		message.rawMimeKey !==
-		emailRawMimeKey(systemEmailOwnerId, input.delivery.messageId)
+		rawMimeKey !== emailRawMimeKey(systemEmailOwnerId, input.delivery.messageId)
 	) {
-		throw new Error('System inbound raw MIME key is outside its namespace.')
+		return yield* Effect.fail(
+			new Error('System inbound raw MIME key is outside its namespace.'),
+		)
 	}
-	const object = await input.blobs.get(message.rawMimeKey)
+	const object = yield* r2(
+		'system-inbound-delivery-store.recoverSystemDelivery.get',
+		() => input.blobs.get(rawMimeKey),
+	).pipe(Effect.mapError(outboundCause))
 	if (!object) return false
-	const PostalMime = await loadPostalMime()
-	const parsed = await PostalMime.parse(await object.text(), {
-		attachmentEncoding: 'arraybuffer',
+	const PostalMime = yield* legacy(
+		'system-inbound-delivery-store.recoverSystemDelivery.loadPostalMime',
+		() => loadPostalMime(),
+	)
+	const parsed = yield* Effect.gen(function* () {
+		const outboundArg0 = yield* r2(
+			'system-inbound-delivery-store.recoverSystemDelivery.text',
+			() => object.text(),
+		).pipe(Effect.mapError(outboundCause))
+		return yield* outbound(
+			'system-inbound-delivery-store.recoverSystemDelivery.parse',
+			() =>
+				PostalMime.parse(outboundArg0, {
+					attachmentEncoding: 'arraybuffer',
+				}),
+			{ timeout: '30 seconds' },
+		).pipe(Effect.mapError(outboundCause))
 	})
-	const claim = await claimSystemInboundDeliveryStorage({
+	const claim = yield* claimSystemInboundDeliveryStorage({
 		db: input.db,
 		delivery: input.delivery,
 		expectedAttachmentCount: parsed.attachments.length,
 		usageStartedAt: input.delivery.usageStartedAt,
 		now: input.now,
 	})
-	if (!claim.claimed || !claim.delivery?.storageLease) {
-		return claim.delivery?.state === 'received'
+	const delivery = claim.delivery
+	const storageLease = delivery?.storageLease
+	if (!claim.claimed || !delivery || !storageLease) {
+		return delivery?.state === 'received'
 	}
-	try {
-		await insertSystemEmailAttachments({
+	return yield* Effect.gen(function* () {
+		yield* insertSystemEmailAttachments({
 			db: input.db,
 			messageId: message.id,
 			ignoreConflicts: true,
 			inboundDeliveryFence: {
-				deliveryId: claim.delivery.deliveryId,
-				storageLease: claim.delivery.storageLease,
+				deliveryId: delivery.deliveryId,
+				storageLease,
 			},
 			attachments: parsed.attachments.map((attachment, index) => ({
 				id: `${message.id}:attachment:${index}`,
@@ -736,51 +800,64 @@ async function recoverSystemDelivery(input: {
 				storageKey: null,
 			})),
 		})
-		const attachments = await listSystemEmailAttachments({
+		const attachments = yield* listSystemEmailAttachments({
 			db: input.db,
 			messageId: message.id,
 		})
 		if (attachments.length !== parsed.attachments.length) {
-			throw new InboundDeliveryLeaseLostError(
-				'System attachment recovery was incomplete.',
+			return yield* Effect.fail(
+				new InboundDeliveryLeaseLostError(
+					'System attachment recovery was incomplete.',
+				),
 			)
 		}
-		await markSystemInboundDeliveryReceived({
+		yield* markSystemInboundDeliveryReceived({
 			db: input.db,
-			delivery: claim.delivery,
-			usageDurationMs: claim.delivery.usageStartedAt
-				? input.now.getTime() - Date.parse(claim.delivery.usageStartedAt)
+			delivery,
+			usageDurationMs: delivery.usageStartedAt
+				? input.now.getTime() - Date.parse(delivery.usageStartedAt)
 				: 0,
 			usageMonth: (message.receivedAt ?? message.createdAt).slice(0, 7),
 			usageBytes: message.rawSize ?? 0,
 		})
 		return true
-	} catch (error) {
-		await releaseSystemInboundDeliveryStorage({
-			db: input.db,
-			delivery: claim.delivery,
-		}).catch(() => undefined)
-		throw error
-	}
-}
+	})
+		.pipe(Effect.catchDefect((defect) => Effect.fail(defect)))
+		.pipe(
+			Effect.catch((error) =>
+				Effect.gen(function* () {
+					yield* releaseSystemInboundDeliveryStorage({
+						db: input.db,
+						delivery,
+					}).pipe(Effect.catch(() => Effect.sync(() => undefined)))
+					return yield* Effect.fail(error)
+				}),
+			),
+		)
+})
 
-export async function reconcileSystemStaleInboundDeliveries(input: {
+export const reconcileSystemStaleInboundDeliveries = Effect.fn(
+	'system-inbound-delivery-store.reconcileSystemStaleInboundDeliveries',
+)(function* (input: {
 	db: D1Database
 	blobs: R2Bucket
 	now?: Date
 	deadlineMs?: number
 }) {
-	await assertSystemEmailGraphAuthority(input.db)
-	const now = input.now ?? new Date()
+	yield* assertSystemEmailGraphAuthority(input.db)
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const cutoff = new Date(
 		now.getTime() - staleInboundDeliveryAgeMs,
 	).toISOString()
 	const leaseExpiredBefore = new Date(
 		now.getTime() - inboundStorageLeaseMs,
 	).toISOString()
-	const rows = await input.db
-		.prepare(
-			`SELECT event_type, detail_json
+	const rows = yield* d1(
+		'system-inbound-delivery-store.reconcileSystemStaleInboundDeliveries.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT event_type, detail_json
 			FROM system_email_delivery_events
 			WHERE provider = ? AND event_type = 'receive_started'
 				AND created_at < ?
@@ -798,65 +875,73 @@ export async function reconcileSystemStaleInboundDeliveries(input: {
 					OR (state = 'orphan-cleaned' AND cleanup_retry_at <= ?)
 				)
 			ORDER BY created_at ASC, id ASC LIMIT ?`,
-		)
-		.bind(
-			systemInboundProvider,
-			cutoff,
-			now.toISOString(),
-			leaseExpiredBefore,
-			leaseExpiredBefore,
-			now.toISOString(),
-			staleBatchSize,
-		)
-		.all<DeliveryRow>()
+				)
+				.bind(
+					systemInboundProvider,
+					cutoff,
+					now.toISOString(),
+					leaseExpiredBefore,
+					leaseExpiredBefore,
+					now.toISOString(),
+					staleBatchSize,
+				)
+				.all<DeliveryRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	let recovered = 0
 	let cleaned = 0
 	let budgetExhausted = false
 	for (const row of rows.results ?? []) {
-		if (input.deadlineMs != null && Date.now() >= input.deadlineMs) {
+		if (
+			input.deadlineMs != null &&
+			(yield* Clock.currentTimeMillis) >= input.deadlineMs
+		) {
 			budgetExhausted = true
 			break
 		}
 		const delivery = parseDelivery(row)
 		if (!delivery || delivery.userId !== systemEmailOwnerId) continue
-		const message = await getSystemEmailMessageById({
+		const message = yield* getSystemEmailMessageById({
 			db: input.db,
 			messageId: delivery.messageId,
 		})
 		if (message) {
-			try {
-				if (
-					await recoverSystemDelivery({
-						db: input.db,
-						blobs: input.blobs,
-						delivery,
-						now,
-					})
-				) {
-					recovered += 1
-				} else {
-					await deferSystemReconciliation({
-						db: input.db,
-						deliveryId: delivery.deliveryId,
-						now,
-					})
-				}
-			} catch (error) {
+			const attempt4 = yield* Effect.result(
+				Effect.gen(function* () {
+					if (
+						yield* recoverSystemDelivery({
+							db: input.db,
+							blobs: input.blobs,
+							delivery,
+							now,
+						})
+					) {
+						recovered += 1
+					} else {
+						yield* deferSystemReconciliation({
+							db: input.db,
+							deliveryId: delivery.deliveryId,
+							now,
+						})
+					}
+				}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+			)
+			if (attempt4._tag === 'Failure') {
+				const error = attempt4.failure
 				console.warn(
 					'inbound-email-partial-delivery-recovery-failed',
 					delivery.deliveryId,
 					error,
 				)
-				await deferSystemReconciliation({
+				yield* deferSystemReconciliation({
 					db: input.db,
 					deliveryId: delivery.deliveryId,
 					now,
-				}).catch(() => undefined)
+				}).pipe(Effect.catch(() => Effect.sync(() => undefined)))
 			}
 			continue
 		}
 		const cleanupLease = crypto.randomUUID()
-		const { dedicatedResult } = await commitSystemInboundEventMutation({
+		const { dedicatedResult } = yield* commitSystemInboundEventMutation({
 			db: input.db,
 			eventId: delivery.deliveryId,
 			dedicated: input.db
@@ -897,9 +982,16 @@ export async function reconcileSystemStaleInboundDeliveries(input: {
 		})
 		if (Number(dedicatedResult?.meta.changes ?? 0) === 0) continue
 		let deleteFailed = false
-		try {
-			await input.blobs.delete(delivery.rawMimeKey)
-		} catch (error) {
+		const attempt5 = yield* Effect.result(
+			Effect.gen(function* () {
+				yield* r2(
+					'system-inbound-delivery-store.reconcileSystemStaleInboundDeliveries.delete',
+					() => input.blobs.delete(delivery.rawMimeKey),
+				).pipe(Effect.mapError(outboundCause))
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+		)
+		if (attempt5._tag === 'Failure') {
+			const error = attempt5.failure
 			deleteFailed = true
 			console.warn(
 				'inbound-email-orphan-blob-delete-failed',
@@ -913,7 +1005,7 @@ export async function reconcileSystemStaleInboundDeliveries(input: {
 					? inboundReconciliationRetryMs
 					: inboundOrphanVerificationMs),
 		).toISOString()
-		await commitSystemInboundEventMutation({
+		yield* commitSystemInboundEventMutation({
 			db: input.db,
 			eventId: delivery.deliveryId,
 			dedicated: input.db
@@ -946,4 +1038,4 @@ export async function reconcileSystemStaleInboundDeliveries(input: {
 		cleaned,
 		...(budgetExhausted ? { budgetExhausted: true as const } : {}),
 	}
-}
+})

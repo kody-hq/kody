@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
@@ -48,10 +49,12 @@ const appDb = {
 
 test('a failed Mailbox hint refresh after a reconciled owner counts that owner once', async () => {
 	consoleWarn.mockImplementation(() => {})
-	const result = await sweepStaleInboundDeliveries({
-		env: { APP_DB: appDb } as Env,
-		now: new Date('2026-08-03T12:00:00.000Z'),
-	})
+	const result = await runEdge(
+		sweepStaleInboundDeliveries({
+			env: { APP_DB: appDb } as Env,
+			now: new Date('2026-08-03T12:00:00.000Z'),
+		}),
+	)
 	expect(result).toMatchObject({ usersProcessed: 1, recovered: 1, errors: 1 })
 	expect(mocks.deferInboundDueOwner).toHaveBeenCalledWith(
 		expect.objectContaining({ userId: ownerIdFromStored('user-1') }),

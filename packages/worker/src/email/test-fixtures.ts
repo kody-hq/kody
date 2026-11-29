@@ -1,7 +1,10 @@
+// effect-edge: the test fixture implements the ForwardableEmailMessage callbacks
 /**
  * Shared fixtures for email test suites.
  */
 
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 export type TestForwardableEmailMessage = ForwardableEmailMessage & {
 	rejectedReason: string | null
 }
@@ -96,11 +99,11 @@ export function createForwardableEmailMessage(input: {
 		setReject(reason: string) {
 			this.rejectedReason = reason
 		},
-		async forward() {
-			return { messageId: 'unused-forward' }
+		forward() {
+			return runEdge(Effect.succeed({ messageId: 'unused-forward' }))
 		},
-		async reply() {
-			return { messageId: 'unused-reply' }
+		reply() {
+			return runEdge(Effect.succeed({ messageId: 'unused-reply' }))
 		},
 	}
 }

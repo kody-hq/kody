@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { systemEmailOwnerId } from './email-owner.ts'
@@ -9,7 +10,7 @@ import {
 import { ensureEmailTestSchema } from './test-schema.ts'
 
 test('admin system email list stays one row when an inbox has several domain addresses', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	const inboxId = `kody-inbox-${crypto.randomUUID()}`
 	const messageId = `kody-message-${crypto.randomUUID()}`
 	const now = '2026-08-19T00:00:00.000Z'
@@ -36,25 +37,29 @@ test('admin system email list stays one row when an inbox has several domain add
 			),
 		),
 	])
-	await insertSystemEmailMessage({
-		db: env.APP_DB,
-		message: {
-			id: messageId,
-			inboxId,
-			fromAddress: 'no-reply@accounts.google.com',
-			toAddresses: ['kody@kody.codes'],
-			subject: 'Security alert',
-			rawSize: 13746,
-			processingStatus: 'stored',
-			receivedAt: now,
-		},
-	})
+	await runEdge(
+		insertSystemEmailMessage({
+			db: env.APP_DB,
+			message: {
+				id: messageId,
+				inboxId,
+				fromAddress: 'no-reply@accounts.google.com',
+				toAddresses: ['kody@kody.codes'],
+				subject: 'Security alert',
+				rawSize: 13746,
+				processingStatus: 'stored',
+				receivedAt: now,
+			},
+		}),
+	)
 
-	const list = await listSystemEmailAdminMessages({
-		db: env.APP_DB,
-		pageSize: 25,
-		offset: 0,
-	})
+	const list = await runEdge(
+		listSystemEmailAdminMessages({
+			db: env.APP_DB,
+			pageSize: 25,
+			offset: 0,
+		}),
+	)
 	expect(list.total).toBe(1)
 	expect(list.rows).toHaveLength(1)
 	expect(list.rows[0]).toMatchObject({
@@ -65,10 +70,12 @@ test('admin system email list stays one row when an inbox has several domain add
 		to_addresses_json: '["kody@kody.codes"]',
 	})
 
-	const detail = await getSystemEmailAdminMessageRow({
-		db: env.APP_DB,
-		messageId,
-	})
+	const detail = await runEdge(
+		getSystemEmailAdminMessageRow({
+			db: env.APP_DB,
+			messageId,
+		}),
+	)
 	expect(detail).toMatchObject({
 		id: messageId,
 		inbox_local_part: 'kody',

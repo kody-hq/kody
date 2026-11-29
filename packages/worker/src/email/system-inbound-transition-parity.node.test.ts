@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -58,75 +59,96 @@ test('dedicated system inbound transitions stay behaviorally exhaustive', async 
 	const now = new Date('2026-08-03T00:00:00.000Z')
 	const charge = async (target: InboundDelivery, at = now) =>
 		(
-			await chargeSystemInboundDeliveryOnce({
-				db,
-				delivery: target,
-				localPart: 'support',
-				limit: 100,
-				now: at,
-			})
+			await runEdge(
+				chargeSystemInboundDeliveryOnce({
+					db,
+					delivery: target,
+					localPart: 'support',
+					limit: 100,
+					now: at,
+				}),
+			)
 		).delivery!
 	const claim = async (target: InboundDelivery) =>
 		(
-			await claimSystemInboundDeliveryStorage({
-				db,
-				delivery: target,
-				expectedAttachmentCount: 0,
-				now,
-			})
+			await runEdge(
+				claimSystemInboundDeliveryStorage({
+					db,
+					delivery: target,
+					expectedAttachmentCount: 0,
+					now,
+				}),
+			)
 		).delivery!
 	const stateOf = async (target: InboundDelivery) =>
-		(await getSystemInboundDelivery({ db, deliveryId: target.deliveryId }))
-			?.state
+		(
+			await runEdge(
+				getSystemInboundDelivery({ db, deliveryId: target.deliveryId }),
+			)
+		)?.state
 
 	const rejected = delivery('rejected', now)
-	await claimSystemInboundDeliveryWindow({ db, delivery: rejected, now })
+	await runEdge(
+		claimSystemInboundDeliveryWindow({ db, delivery: rejected, now }),
+	)
 	const firstClaim = await claim(await charge(rejected))
-	await releaseSystemInboundDeliveryStorage({ db, delivery: firstClaim })
-	const released = await getSystemInboundDelivery({
-		db,
-		deliveryId: rejected.deliveryId,
-	})
+	await runEdge(
+		releaseSystemInboundDeliveryStorage({ db, delivery: firstClaim }),
+	)
+	const released = await runEdge(
+		getSystemInboundDelivery({
+			db,
+			deliveryId: rejected.deliveryId,
+		}),
+	)
 	const retryClaim = await claim(released!)
-	await markSystemInboundDeliveryRejected({
-		db,
-		delivery: retryClaim,
-		reason: 'dedicated rejection',
-	})
+	await runEdge(
+		markSystemInboundDeliveryRejected({
+			db,
+			delivery: retryClaim,
+			reason: 'dedicated rejection',
+		}),
+	)
 
 	const received = delivery('received', now)
 	const receivedClaim = await claim(await charge(received))
-	await insertSystemEmailMessage({
-		db,
-		inboundDeliveryFence: {
-			deliveryId: receivedClaim.deliveryId,
-			storageLease: receivedClaim.storageLease!,
-		},
-		message: {
-			id: received.messageId,
-			inboxId: received.inboxId,
-			fromAddress: received.envelopeFrom,
-			processingStatus: 'stored',
-			rawMimeKey: received.rawMimeKey,
-			receivedAt: now.toISOString(),
-		},
-	})
-	await markSystemInboundDeliveryReceived({
-		db,
-		delivery: receivedClaim,
-		usageDurationMs: 12,
-		usageMonth: '2026-08',
-		usageBytes: 34,
-	})
+	await runEdge(
+		insertSystemEmailMessage({
+			db,
+			inboundDeliveryFence: {
+				deliveryId: receivedClaim.deliveryId,
+				storageLease: receivedClaim.storageLease!,
+			},
+			message: {
+				id: received.messageId,
+				inboxId: received.inboxId,
+				fromAddress: received.envelopeFrom,
+				processingStatus: 'stored',
+				rawMimeKey: received.rawMimeKey,
+				receivedAt: now.toISOString(),
+			},
+		}),
+	)
+	await runEdge(
+		markSystemInboundDeliveryReceived({
+			db,
+			delivery: receivedClaim,
+			usageDurationMs: 12,
+			usageMonth: '2026-08',
+			usageBytes: 34,
+		}),
+	)
 
 	const staleNow = new Date('2026-07-01T00:00:00.000Z')
 	const stale = delivery('stale', staleNow)
 	await charge(stale, staleNow)
-	const reconciliation = await reconcileSystemStaleInboundDeliveries({
-		db,
-		blobs: { delete: async () => undefined } as unknown as R2Bucket,
-		now,
-	})
+	const reconciliation = await runEdge(
+		reconcileSystemStaleInboundDeliveries({
+			db,
+			blobs: { delete: async () => undefined } as unknown as R2Bucket,
+			now,
+		}),
+	)
 	const receivedProjection = await db
 		.prepare(
 			`SELECT needs_effect_reconcile

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { userEmailVerificationFailedTopic } from '#worker/identity/email-verification-failed-subscription-event.ts'
 
@@ -33,18 +34,20 @@ test('verification delivery notify fans the admin event via waitUntil without bl
 	} as unknown as Env
 	const waitUntil = vi.fn()
 
-	await notifyAdminsOfVerificationDeliveryFailure({
-		env,
-		event: {
-			userId: 9,
-			kind: 'email_verification',
-			recipient: 'ada@example.com',
-			status: 'bounced',
-			class: 'sender_block',
-			alreadyTerminal: false,
-		},
-		waitUntil,
-	})
+	await runEdge(
+		notifyAdminsOfVerificationDeliveryFailure({
+			env,
+			event: {
+				userId: 9,
+				kind: 'email_verification',
+				recipient: 'ada@example.com',
+				status: 'bounced',
+				class: 'sender_block',
+				alreadyTerminal: false,
+			},
+			waitUntil,
+		}),
+	)
 
 	expect(
 		mocks.dispatchUserEmailVerificationFailedSubscriptionEvent,

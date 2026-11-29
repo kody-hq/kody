@@ -1,9 +1,13 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 
 const mocks = vi.hoisted(() => ({
-	dispatchUserEmailOutboundPausedSubscriptionEvent: vi.fn(async () => []),
+	dispatchUserEmailOutboundPausedSubscriptionEvent: vi.fn(() =>
+		Effect.succeed([]),
+	),
 }))
 
 vi.mock('./outbound-paused-package-subscriptions.ts', () => ({
@@ -16,7 +20,7 @@ const { applyOutboundEmailAbusePause } = await import('./outbound-abuse.ts')
 test('outbound pause notify does not wait for package fan-out when waitUntil is provided', async () => {
 	consoleWarn.mockImplementation(() => {})
 	mocks.dispatchUserEmailOutboundPausedSubscriptionEvent.mockImplementationOnce(
-		() => new Promise(() => {}),
+		() => Effect.never,
 	)
 	const first = vi.fn().mockResolvedValue({
 		username: 'ada',
@@ -37,13 +41,15 @@ test('outbound pause notify does not wait for package fan-out when waitUntil is 
 	} as unknown as Env
 
 	await expect(
-		applyOutboundEmailAbusePause({
-			env,
-			userId: ownerIdFromStored('user-1'),
-			deliveryStatus: 'complained',
-			eventRecorded: true,
-			waitUntil,
-		}),
+		runEdge(
+			applyOutboundEmailAbusePause({
+				env,
+				userId: ownerIdFromStored('user-1'),
+				deliveryStatus: 'complained',
+				eventRecorded: true,
+				waitUntil,
+			}),
+		),
 	).resolves.toEqual({ paused: true })
 	expect(waitUntil).toHaveBeenCalledWith(expect.any(Promise))
 	expect(consoleWarn).toHaveBeenCalledWith('email-outbound-paused', {

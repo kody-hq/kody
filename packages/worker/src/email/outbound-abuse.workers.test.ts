@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
@@ -91,14 +92,16 @@ async function seedProviderMessage(input: {
 		ownerId: ownerIdFromStored(input.userId),
 		message,
 	})
-	await upsertOutboundProviderIndexRow({
-		db: env.APP_DB,
-		providerMessageId: input.providerMessageId,
-		userId: ownerIdFromStored(input.userId),
-		messageId: message.id,
-		inboxId: null,
-		now: input.sentAt,
-	})
+	await runEdge(
+		upsertOutboundProviderIndexRow({
+			db: env.APP_DB,
+			providerMessageId: input.providerMessageId,
+			userId: ownerIdFromStored(input.userId),
+			messageId: message.id,
+			inboxId: null,
+			now: input.sentAt,
+		}),
+	)
 }
 
 function pause(
@@ -107,13 +110,15 @@ function pause(
 	eventRecorded: boolean,
 	now?: Date,
 ) {
-	return applyOutboundEmailAbusePause({
-		env,
-		userId: ownerIdFromStored(userId),
-		deliveryStatus,
-		eventRecorded,
-		now,
-	})
+	return runEdge(
+		applyOutboundEmailAbusePause({
+			env,
+			userId: ownerIdFromStored(userId),
+			deliveryStatus,
+			eventRecorded,
+			now,
+		}),
+	)
 }
 
 async function readPauseTimestamp(stableUserId: string) {
@@ -127,7 +132,7 @@ async function readPauseTimestamp(stableUserId: string) {
 
 test('a spam complaint pauses outbound email once and blocks further sends', async () => {
 	consoleWarn.mockImplementation(() => {})
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	const account = await seedVerifiedAccount('complainer')
 	const userId = account.stableUserId
 	const providerMessageId = `provider-${crypto.randomUUID()}`
@@ -159,22 +164,24 @@ test('a spam complaint pauses outbound email once and blocks further sends', asy
 	expect(await readPauseTimestamp(userId)).toBe(pausedAt)
 
 	await expect(
-		sendOutboundEmail({
-			env: {
-				...env,
-				APP_BASE_URL: platformBaseUrl,
-				EMAIL: {
-					async send() {
-						throw new Error('Paused accounts must not reach the provider.')
+		runEdge(
+			sendOutboundEmail({
+				env: {
+					...env,
+					APP_BASE_URL: platformBaseUrl,
+					EMAIL: {
+						async send() {
+							throw new Error('Paused accounts must not reach the provider.')
+						},
 					},
 				},
-			},
-			userId: ownerIdFromStored(userId),
-			accountEmail: account.email,
-			recipientPolicy: 'self',
-			subject: 'Blocked while paused',
-			text: 'Body',
-		}),
+				userId: ownerIdFromStored(userId),
+				accountEmail: account.email,
+				recipientPolicy: 'self',
+				subject: 'Blocked while paused',
+				text: 'Body',
+			}),
+		),
 	).rejects.toThrow(emailOutboundPausedMessage)
 
 	// Delivered events and unpersisted complaint signals must not pause. The
@@ -195,7 +202,7 @@ test('a spam complaint pauses outbound email once and blocks further sends', asy
 
 test('bounces below the daily threshold do not pause; reaching it does', async () => {
 	consoleWarn.mockImplementation(() => {})
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	const { stableUserId } = await seedVerifiedAccount('bouncer')
 	const now = new Date()
 

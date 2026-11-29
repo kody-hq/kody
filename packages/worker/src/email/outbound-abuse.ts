@@ -1,3 +1,4 @@
+// effect-edge: background notification is registered with waitUntil
 /**
  * Automatic outbound-email abuse pause.
  *
@@ -11,6 +12,14 @@
  * admin users page.
  */
 
+import * as Effect from 'effect/Effect'
+import { emailD1 as d1 } from './outbound-d1.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Clock from 'effect/Clock'
+import {
+	outboundCause,
+	durableObject,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import { joinAppUrl } from '#worker/app-base-url.ts'
@@ -45,7 +54,9 @@ type OutboundAbuseEnv = Pick<
  * queue messages and duplicate provider events can never re-pause or
  * re-notify. Returns whether this call performed the pause transition.
  */
-export async function applyOutboundEmailAbusePause(input: {
+export const applyOutboundEmailAbusePause = Effect.fn(
+	'outbound-abuse.applyOutboundEmailAbusePause',
+)(function* (input: {
 	env: OutboundAbuseEnv
 	/** Stable MCP userId of the account that sent the message. */
 	userId: OwnerId
@@ -60,8 +71,8 @@ export async function applyOutboundEmailAbusePause(input: {
 	eventRecorded: boolean
 	now?: Date
 	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<{ paused: boolean }> {
-	const now = input.now ?? new Date()
+}) {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	switch (input.deliveryStatus) {
 		case 'complained': {
 			// A freshly recorded complaint always pauses. A replayed or
@@ -69,25 +80,26 @@ export async function applyOutboundEmailAbusePause(input: {
 			// real persisted complaint event backs it (crash recovery
 			// between recording and pausing), never on its own.
 			if (!input.eventRecorded) {
-				const complaintsToday = await countProviderDeliveryEventsToday({
+				const complaintsToday = yield* countProviderDeliveryEventsToday({
 					env: input.env,
 					userId: input.userId,
 					eventType: 'complained',
 					now,
 				})
-				if (complaintsToday < 1) return { paused: false }
+				if (complaintsToday < 1)
+					return { paused: false } satisfies { paused: boolean }
 			}
 			break
 		}
 		case 'bounced': {
-			const bouncesToday = await countProviderDeliveryEventsToday({
+			const bouncesToday = yield* countProviderDeliveryEventsToday({
 				env: input.env,
 				userId: input.userId,
 				eventType: 'bounced',
 				now,
 			})
 			if (bouncesToday < outboundEmailBouncePauseThresholdPerDay) {
-				return { paused: false }
+				return { paused: false } satisfies { paused: boolean }
 			}
 			break
 		}
@@ -95,53 +107,65 @@ export async function applyOutboundEmailAbusePause(input: {
 		case 'deferred':
 		case 'failed':
 		case 'rejected':
-			return { paused: false }
+			return { paused: false } satisfies { paused: boolean }
 		default: {
 			const exhaustive: never = input.deliveryStatus
-			throw new Error(`Unsupported delivery status: ${String(exhaustive)}`)
+			return yield* Effect.fail(
+				new Error(`Unsupported delivery status: ${String(exhaustive)}`),
+			)
 		}
 	}
 
-	const result = await input.env.APP_DB.prepare(
-		`UPDATE orgs
+	const result = yield* d1(
+		'outbound-abuse.applyOutboundEmailAbusePause.run',
+		() =>
+			input.env.APP_DB.prepare(
+				`UPDATE orgs
 		 SET email_outbound_paused_at = ?, updated_at = ?
 		 WHERE id = ? AND email_outbound_paused_at IS NULL${andLiveDeletedAtSql()}`,
-	)
-		.bind(now.toISOString(), now.toISOString(), input.userId)
-		.run()
+			)
+				.bind(now.toISOString(), now.toISOString(), input.userId)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
 	const paused = Number(result.meta.changes ?? 0) > 0
 	if (paused) {
 		console.warn('email-outbound-paused', {
 			deliveryStatus: input.deliveryStatus,
 		})
-		await notifyAdminsOfOutboundEmailPause({
+		yield* notifyAdminsOfOutboundEmailPause({
 			env: input.env,
 			userId: input.userId,
 			deliveryStatus: input.deliveryStatus,
 			waitUntil: input.waitUntil,
 		})
 	}
-	return { paused }
-}
+	return { paused } satisfies { paused: boolean }
+})
 
-async function countProviderDeliveryEventsToday(input: {
+const countProviderDeliveryEventsToday = Effect.fn(
+	'outbound-abuse.countProviderDeliveryEventsToday',
+)(function* (input: {
 	env: OutboundAbuseEnv
 	userId: OwnerId
 	eventType: EmailDeliveryStatus
 	now: Date
 }) {
 	const dayStart = `${utcDayKey(input.now)}T00:00:00.000Z`
-	const result = await mailboxRpc({
-		env: input.env,
-		userId: input.userId,
-	}).countDeliveryEvents({
-		ownerId: input.userId,
-		eventType: input.eventType,
-		provider: 'cloudflare-email',
-		createdAtGte: dayStart,
-	})
+	const result = yield* durableObject(
+		'outbound-abuse.countProviderDeliveryEventsToday.countDeliveryEvents',
+		() =>
+			mailboxRpc({
+				env: input.env,
+				userId: input.userId,
+			}).countDeliveryEvents({
+				ownerId: input.userId,
+				eventType: input.eventType,
+				provider: 'cloudflare-email',
+				createdAtGte: dayStart,
+			}),
+	).pipe(Effect.mapError(outboundCause))
 	return result.count
-}
+})
 
 /**
  * Best-effort operator notification: fans `user.email_outbound.paused` to
@@ -149,20 +173,26 @@ async function countProviderDeliveryEventsToday(input: {
  * processing — the pause itself is already committed and the admin users
  * page shows the paused state.
  */
-async function notifyAdminsOfOutboundEmailPause(input: {
+const notifyAdminsOfOutboundEmailPause = Effect.fn(
+	'outbound-abuse.notifyAdminsOfOutboundEmailPause',
+)(function* (input: {
 	env: OutboundAbuseEnv
 	userId: OwnerId
 	deliveryStatus: EmailDeliveryStatus
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
-	try {
+	return yield* Effect.gen(function* () {
 		if (!isUserEmailOutboundPausedReason(input.deliveryStatus)) return
-		const pausedUser = await input.env.APP_DB.prepare(
-			`SELECT username, email FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
-		)
-			.bind(input.userId)
-			.first<{ username: string; email: string }>()
-		const dispatchPromise = dispatchUserEmailOutboundPausedSubscriptionEvent({
+		const pausedUser = yield* d1(
+			'outbound-abuse.notifyAdminsOfOutboundEmailPause.first',
+			() =>
+				input.env.APP_DB.prepare(
+					`SELECT username, email FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
+				)
+					.bind(input.userId)
+					.first<{ username: string; email: string }>(),
+		).pipe(Effect.mapError(outboundCause))
+		const dispatchEffect = dispatchUserEmailOutboundPausedSubscriptionEvent({
 			env: input.env,
 			event: buildUserEmailOutboundPausedEvent({
 				user: {
@@ -176,21 +206,34 @@ async function notifyAdminsOfOutboundEmailPause(input: {
 					env: input.env,
 					path: pausedUser ? `/admin/users/${input.userId}` : '/admin/users',
 				}),
-				occurredAt: new Date().toISOString(),
+				occurredAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
 			}),
 			waitUntil: input.waitUntil,
-		}).catch((error) => {
-			console.warn('email-outbound-paused-subscription-dispatch-failed', error)
-		})
+		}).pipe(
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					console.warn(
+						'email-outbound-paused-subscription-dispatch-failed',
+						error,
+					)
+				}),
+			),
+		)
 		// Do not await fan-out on the queue path: a hung invoke can time out
 		// the consumer after the pause is already committed, and retries skip
 		// this notify because the pause write is a no-op.
 		if (input.waitUntil) {
-			input.waitUntil(dispatchPromise)
+			input.waitUntil(runEdge(dispatchEffect))
 			return
 		}
-		await dispatchPromise
-	} catch (error) {
-		console.warn('email-outbound-pause-notification-failed', error)
-	}
-}
+		yield* dispatchEffect
+	})
+		.pipe(Effect.catchDefect((defect) => Effect.fail(defect)))
+		.pipe(
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					console.warn('email-outbound-pause-notification-failed', error)
+				}),
+			),
+		)
+})

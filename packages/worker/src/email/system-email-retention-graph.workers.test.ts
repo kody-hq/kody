@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import {
@@ -9,7 +10,7 @@ import { emailRawMimeKey } from './blob-keys.ts'
 import { ensureEmailTestSchema } from './test-schema.ts'
 
 test('orphan-thread retention respects its deadline and one bounded batch', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	await env.APP_DB.prepare(
 		`WITH RECURSIVE sequence(value) AS (
 			VALUES(0) UNION ALL SELECT value + 1 FROM sequence WHERE value < 59
@@ -21,18 +22,22 @@ test('orphan-thread retention respects its deadline and one bounded batch', asyn
 			CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 		FROM sequence`,
 	).run()
-	const expired = await pruneSystemEmailRetention({
-		db: env.APP_DB,
-		blobs: env.EMAIL_BLOBS,
-		timeBudgetMs: 0,
-	})
+	const expired = await runEdge(
+		pruneSystemEmailRetention({
+			db: env.APP_DB,
+			blobs: env.EMAIL_BLOBS,
+			timeBudgetMs: 0,
+		}),
+	)
 	expect(expired.deletedThreads).toBe(0)
 
-	const bounded = await pruneSystemEmailRetention({
-		db: env.APP_DB,
-		blobs: env.EMAIL_BLOBS,
-		timeBudgetMs: 10_000,
-	})
+	const bounded = await runEdge(
+		pruneSystemEmailRetention({
+			db: env.APP_DB,
+			blobs: env.EMAIL_BLOBS,
+			timeBudgetMs: 10_000,
+		}),
+	)
 	expect(bounded.deletedThreads).toBe(40)
 	expect(
 		await env.APP_DB.prepare(
@@ -43,7 +48,7 @@ test('orphan-thread retention respects its deadline and one bounded batch', asyn
 })
 
 test('system email retention prunes dedicated authority and preserves fresh rows', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	const now = new Date('2026-07-06T12:00:00.000Z')
 	const old = new Date(
 		now.getTime() - (systemEmailLimits.retentionDays + 1) * 24 * 60 * 60 * 1000,
@@ -102,11 +107,13 @@ test('system email retention prunes dedicated authority and preserves fresh rows
 	)
 		.bind(systemEmailLimits.maxStoredMessages, fresh, fresh)
 		.run()
-	const result = await pruneSystemEmailRetention({
-		db: env.APP_DB,
-		blobs: env.EMAIL_BLOBS,
-		now,
-	})
+	const result = await runEdge(
+		pruneSystemEmailRetention({
+			db: env.APP_DB,
+			blobs: env.EMAIL_BLOBS,
+			now,
+		}),
+	)
 
 	expect(result).toMatchObject({
 		deletedMessages: 2,

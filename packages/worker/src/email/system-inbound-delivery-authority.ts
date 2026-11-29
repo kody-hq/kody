@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import {
 	claimSystemInboundDeliveryStorage as claimInboundDeliveryStorage,
 	claimSystemInboundDeliveryWindow as claimInboundDeliveryWindow,
@@ -10,61 +11,59 @@ import {
 import type { InboundDelivery } from './inbound-delivery.ts'
 import { systemEmailOwnerId } from './email-owner.ts'
 
-function assertSystemInboundOwner(userId: string) {
-	if (userId !== systemEmailOwnerId) {
-		throw new Error(
-			'Dedicated D1 inbound delivery mutations are restricted to system:email.',
-		)
-	}
-}
-
 function assertSystemInboundDelivery(delivery: InboundDelivery) {
-	assertSystemInboundOwner(delivery.userId)
+	return delivery.userId === systemEmailOwnerId
+		? Effect.void
+		: Effect.fail(
+				new Error(
+					'Dedicated D1 inbound delivery mutations are restricted to system:email.',
+				),
+			)
 }
 
-export async function claimSystemInboundDeliveryWindow(
-	input: Parameters<typeof claimInboundDeliveryWindow>[0],
-) {
-	assertSystemInboundDelivery(input.delivery)
-	return await claimInboundDeliveryWindow(input)
-}
+export const claimSystemInboundDeliveryWindow = Effect.fn(
+	'system-inbound-delivery-authority.claimSystemInboundDeliveryWindow',
+)(function* (input: Parameters<typeof claimInboundDeliveryWindow>[0]) {
+	yield* assertSystemInboundDelivery(input.delivery)
+	return yield* claimInboundDeliveryWindow(input)
+})
 
-export async function claimSystemInboundDeliveryStorage(
-	input: Parameters<typeof claimInboundDeliveryStorage>[0],
-) {
-	assertSystemInboundDelivery(input.delivery)
-	return await claimInboundDeliveryStorage(input)
-}
+export const claimSystemInboundDeliveryStorage = Effect.fn(
+	'system-inbound-delivery-authority.claimSystemInboundDeliveryStorage',
+)(function* (input: Parameters<typeof claimInboundDeliveryStorage>[0]) {
+	yield* assertSystemInboundDelivery(input.delivery)
+	return yield* claimInboundDeliveryStorage(input)
+})
 
-export async function releaseSystemInboundDeliveryStorage(
-	input: Parameters<typeof releaseInboundDeliveryStorage>[0],
-) {
-	assertSystemInboundDelivery(input.delivery)
-	return await releaseInboundDeliveryStorage(input)
-}
+export const releaseSystemInboundDeliveryStorage = Effect.fn(
+	'system-inbound-delivery-authority.releaseSystemInboundDeliveryStorage',
+)(function* (input: Parameters<typeof releaseInboundDeliveryStorage>[0]) {
+	yield* assertSystemInboundDelivery(input.delivery)
+	return yield* releaseInboundDeliveryStorage(input)
+})
 
-export async function markSystemInboundDeliveryRejected(
-	input: Parameters<typeof markInboundDeliveryRejected>[0],
-) {
-	assertSystemInboundDelivery(input.delivery)
-	return await markInboundDeliveryRejected(input)
-}
+export const markSystemInboundDeliveryRejected = Effect.fn(
+	'system-inbound-delivery-authority.markSystemInboundDeliveryRejected',
+)(function* (input: Parameters<typeof markInboundDeliveryRejected>[0]) {
+	yield* assertSystemInboundDelivery(input.delivery)
+	return yield* markInboundDeliveryRejected(input)
+})
 
-export async function markSystemInboundDeliveryReceived(
-	input: Parameters<typeof markInboundDeliveryReceived>[0],
-) {
-	assertSystemInboundDelivery(input.delivery)
-	return await markInboundDeliveryReceived(input)
-}
+export const markSystemInboundDeliveryReceived = Effect.fn(
+	'system-inbound-delivery-authority.markSystemInboundDeliveryReceived',
+)(function* (input: Parameters<typeof markInboundDeliveryReceived>[0]) {
+	yield* assertSystemInboundDelivery(input.delivery)
+	return yield* markInboundDeliveryReceived(input)
+})
 
-export async function pruneSystemExpiredInboundDedupePointers(
-	input: Parameters<typeof pruneExpiredInboundDedupePointers>[0],
-) {
-	return await pruneExpiredInboundDedupePointers(input)
-}
+export const pruneSystemExpiredInboundDedupePointers = Effect.fn(
+	'system-inbound-delivery-authority.pruneSystemExpiredInboundDedupePointers',
+)(function* (input: Parameters<typeof pruneExpiredInboundDedupePointers>[0]) {
+	return yield* pruneExpiredInboundDedupePointers(input)
+})
 
-export async function reconcileSystemStaleInboundDeliveries(
-	input: Parameters<typeof reconcileStaleInboundDeliveries>[0],
-) {
-	return await reconcileStaleInboundDeliveries(input)
-}
+export const reconcileSystemStaleInboundDeliveries = Effect.fn(
+	'system-inbound-delivery-authority.reconcileSystemStaleInboundDeliveries',
+)(function* (input: Parameters<typeof reconcileStaleInboundDeliveries>[0]) {
+	return yield* reconcileStaleInboundDeliveries(input)
+})

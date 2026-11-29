@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -62,13 +63,15 @@ function providerEvent(input: {
 test('a password reset hard bounce records suppression and a delivery clears it', async () => {
 	const { db, userId } = await createDb()
 	const recipient = 'ada@example.com'
-	await registerTransactionalEmailDelivery({
-		db,
-		providerMessageId: 'cf-reset-1',
-		userId,
-		recipient,
-		kind: 'password_reset',
-	})
+	await runEdge(
+		registerTransactionalEmailDelivery({
+			db,
+			providerMessageId: 'cf-reset-1',
+			userId,
+			recipient,
+			kind: 'password_reset',
+		}),
+	)
 	const bounced = await processCloudflareEmailDeliveryEvent({
 		env: { APP_DB: db },
 		fetchImpl: stubMxFetch,
@@ -83,20 +86,22 @@ test('a password reset hard bounce records suppression and a delivery clears it'
 	})
 	expect(bounced.outcome).toBe('recorded_transactional')
 	expect(
-		await loadVerificationRecipientHardBounce({ db, recipient }),
+		await runEdge(loadVerificationRecipientHardBounce({ db, recipient })),
 	).toMatchObject({
 		recipient,
 		scope: 'verification',
 		lastStatus: 'bounced',
 	})
 
-	await registerTransactionalEmailDelivery({
-		db,
-		providerMessageId: 'cf-reset-2',
-		userId,
-		recipient,
-		kind: 'password_reset_confirmed',
-	})
+	await runEdge(
+		registerTransactionalEmailDelivery({
+			db,
+			providerMessageId: 'cf-reset-2',
+			userId,
+			recipient,
+			kind: 'password_reset_confirmed',
+		}),
+	)
 	const delivered = await processCloudflareEmailDeliveryEvent({
 		env: { APP_DB: db },
 		fetchImpl: stubMxFetch,
@@ -109,20 +114,22 @@ test('a password reset hard bounce records suppression and a delivery clears it'
 	})
 	expect(delivered.outcome).toBe('recorded_transactional')
 	expect(
-		await loadVerificationRecipientHardBounce({ db, recipient }),
+		await runEdge(loadVerificationRecipientHardBounce({ db, recipient })),
 	).toBeNull()
 })
 
 test('a late password reset bounce after delivery does not re-suppress', async () => {
 	const { db, userId } = await createDb()
 	const recipient = 'ada@example.com'
-	await registerTransactionalEmailDelivery({
-		db,
-		providerMessageId: 'cf-reset-late',
-		userId,
-		recipient,
-		kind: 'password_reset',
-	})
+	await runEdge(
+		registerTransactionalEmailDelivery({
+			db,
+			providerMessageId: 'cf-reset-late',
+			userId,
+			recipient,
+			kind: 'password_reset',
+		}),
+	)
 	const delivered = await processCloudflareEmailDeliveryEvent({
 		env: { APP_DB: db },
 		fetchImpl: stubMxFetch,
@@ -164,7 +171,7 @@ test('a late password reset bounce after delivery does not re-suppress', async (
 	})
 	expect(bounced.outcome).toBe('stale_transactional')
 	expect(
-		await loadVerificationRecipientHardBounce({ db, recipient }),
+		await runEdge(loadVerificationRecipientHardBounce({ db, recipient })),
 	).toBeNull()
 })
 
@@ -184,9 +191,11 @@ test('a mailbox bounce does not record verification suppression', async () => {
 	})
 	expect(result.outcome).toBe('unmatched')
 	expect(
-		await loadVerificationRecipientHardBounce({
-			db,
-			recipient: 'ada@example.com',
-		}),
+		await runEdge(
+			loadVerificationRecipientHardBounce({
+				db,
+				recipient: 'ada@example.com',
+			}),
+		),
 	).toBeNull()
 })

@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import { emailD1 as d1 } from './outbound-d1.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 
 /**
@@ -51,26 +54,36 @@ function mapIndexRow(
 	}
 }
 
-export async function getOutboundProviderIndexRow(input: {
+export const getOutboundProviderIndexRow = Effect.fn(
+	'outbound-provider-index.getOutboundProviderIndexRow',
+)(function* (input: {
 	db: D1Database
 	provider?: string
 	providerMessageId: string
-}): Promise<EmailOutboundProviderIndexRow | null> {
+}) {
 	const provider = input.provider ?? emailOutboundProviderCloudflare
-	const row = await input.db
-		.prepare(
-			`SELECT *
+	const row = yield* d1(
+		'outbound-provider-index.getOutboundProviderIndexRow.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT *
 			FROM email_outbound_provider_index
 			WHERE provider = ?
 				AND provider_message_id = ?
 			LIMIT 1`,
-		)
-		.bind(provider, input.providerMessageId)
-		.first<Record<string, unknown>>()
-	return row ? mapIndexRow(row) : null
-}
+				)
+				.bind(provider, input.providerMessageId)
+				.first<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
+	return (
+		row ? mapIndexRow(row) : null
+	) satisfies EmailOutboundProviderIndexRow | null
+})
 
-export async function upsertOutboundProviderIndexRow(input: {
+export const upsertOutboundProviderIndexRow = Effect.fn(
+	'outbound-provider-index.upsertOutboundProviderIndexRow',
+)(function* (input: {
 	db: D1Database
 	provider?: string
 	providerMessageId: string
@@ -78,11 +91,12 @@ export async function upsertOutboundProviderIndexRow(input: {
 	messageId: string
 	inboxId: string | null
 	now: string
-}): Promise<void> {
+}) {
 	const provider = input.provider ?? emailOutboundProviderCloudflare
-	await input.db
-		.prepare(
-			`INSERT INTO email_outbound_provider_index (
+	yield* d1('outbound-provider-index.upsertOutboundProviderIndexRow.run', () =>
+		input.db
+			.prepare(
+				`INSERT INTO email_outbound_provider_index (
 				provider, provider_message_id, user_id, message_id, inbox_id,
 				created_at, updated_at
 			) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -91,71 +105,80 @@ export async function upsertOutboundProviderIndexRow(input: {
 				message_id = excluded.message_id,
 				inbox_id = excluded.inbox_id,
 				updated_at = excluded.updated_at`,
-		)
-		.bind(
-			provider,
-			input.providerMessageId,
-			input.userId,
-			input.messageId,
-			input.inboxId,
-			input.now,
-			input.now,
-		)
-		.run()
-}
+			)
+			.bind(
+				provider,
+				input.providerMessageId,
+				input.userId,
+				input.messageId,
+				input.inboxId,
+				input.now,
+				input.now,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function deleteOutboundProviderIndexByMessageId(input: {
-	db: D1Database
-	messageId: string
-}): Promise<number> {
-	const result = await input.db
-		.prepare(
-			`DELETE FROM email_outbound_provider_index
+export const deleteOutboundProviderIndexByMessageId = Effect.fn(
+	'outbound-provider-index.deleteOutboundProviderIndexByMessageId',
+)(function* (input: { db: D1Database; messageId: string }) {
+	const result = yield* d1(
+		'outbound-provider-index.deleteOutboundProviderIndexByMessageId.run',
+		() =>
+			input.db
+				.prepare(
+					`DELETE FROM email_outbound_provider_index
 			WHERE message_id = ?`,
-		)
-		.bind(input.messageId)
-		.run()
-	return Number(result.meta.changes ?? 0)
-}
+				)
+				.bind(input.messageId)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
+	return Number(result.meta.changes ?? 0) satisfies number
+})
 
-export async function deleteOutboundProviderIndexByMessageIds(input: {
-	db: D1Database
-	messageIds: ReadonlyArray<string>
-}): Promise<number> {
-	if (input.messageIds.length === 0) return 0
+export const deleteOutboundProviderIndexByMessageIds = Effect.fn(
+	'outbound-provider-index.deleteOutboundProviderIndexByMessageIds',
+)(function* (input: { db: D1Database; messageIds: ReadonlyArray<string> }) {
+	if (input.messageIds.length === 0) return 0 satisfies number
 	let deleted = 0
 	const chunkSize = 100
 	for (let index = 0; index < input.messageIds.length; index += chunkSize) {
 		const chunk = input.messageIds.slice(index, index + chunkSize)
-		const results = await input.db.batch(
-			chunk.map((messageId) =>
-				input.db
-					.prepare(
-						`DELETE FROM email_outbound_provider_index
+		const results = yield* d1(
+			'outbound-provider-index.deleteOutboundProviderIndexByMessageIds.batch',
+			() =>
+				input.db.batch(
+					chunk.map((messageId) =>
+						input.db
+							.prepare(
+								`DELETE FROM email_outbound_provider_index
 						WHERE message_id = ?`,
-					)
-					.bind(messageId),
-			),
-		)
+							)
+							.bind(messageId),
+					),
+				),
+		).pipe(Effect.mapError(outboundCause))
 		deleted += results.reduce(
 			(total, result) => total + Number(result.meta.changes ?? 0),
 			0,
 		)
 	}
-	return deleted
-}
+	return deleted satisfies number
+})
 
 /**
  * Read-only structural report over the thin reverse index.
  */
-export async function loadOutboundProviderIndexHealthReport(input: {
-	db: D1Database
-	userId?: string
-}): Promise<OutboundProviderIndexHealthReport> {
+export const loadOutboundProviderIndexHealthReport = Effect.fn(
+	'outbound-provider-index.loadOutboundProviderIndexHealthReport',
+)(function* (input: { db: D1Database; userId?: string }) {
 	const userId = input.userId ?? null
-	const row = await input.db
-		.prepare(
-			`SELECT
+	const row = yield* d1(
+		'outbound-provider-index.loadOutboundProviderIndexHealthReport.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT
 				COUNT(*) AS index_count,
 				COUNT(DISTINCT user_id) AS distinct_owner_count,
 				COALESCE(SUM(
@@ -170,13 +193,14 @@ export async function loadOutboundProviderIndexHealthReport(input: {
 				), 0) AS malformed_count
 			FROM email_outbound_provider_index
 			WHERE ?1 IS NULL OR user_id = ?1`,
-		)
-		.bind(userId)
-		.first<{
-			index_count: number
-			distinct_owner_count: number
-			malformed_count: number
-		}>()
+				)
+				.bind(userId)
+				.first<{
+					index_count: number
+					distinct_owner_count: number
+					malformed_count: number
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 
 	const indexCount = Number(row?.index_count ?? 0)
 	const distinctOwnerCount = Number(row?.distinct_owner_count ?? 0)
@@ -185,5 +209,5 @@ export async function loadOutboundProviderIndexHealthReport(input: {
 		indexCount,
 		distinctOwnerCount,
 		malformedCount,
-	})
-}
+	}) satisfies OutboundProviderIndexHealthReport
+})

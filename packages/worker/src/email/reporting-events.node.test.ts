@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
@@ -11,12 +12,14 @@ test('email reporting writes a compact indexed delivery data point', () => {
 		} as unknown as AnalyticsEngineDataset,
 	}
 
-	recordEmailReportingEvent(env, {
-		userId: ownerIdFromStored('user-1'),
-		eventType: 'email_delivery',
-		outcome: 'bounced',
-		timestamp: '2026-07-31T00:00:00.000Z',
-	})
+	runEdge(
+		recordEmailReportingEvent(env, {
+			userId: ownerIdFromStored('user-1'),
+			eventType: 'email_delivery',
+			outcome: 'bounced',
+			timestamp: '2026-07-31T00:00:00.000Z',
+		}),
+	)
 
 	expect(writeDataPoint).toHaveBeenCalledOnce()
 	expect(writeDataPoint).toHaveBeenCalledWith({
@@ -29,28 +32,32 @@ test('email reporting writes a compact indexed delivery data point', () => {
 test('email reporting never throws when the binding is absent or fails', () => {
 	consoleWarn.mockImplementation(() => {})
 	expect(() =>
-		recordEmailReportingEvent(
-			{},
-			{
-				userId: ownerIdFromStored('user-1'),
-				eventType: 'email_send',
-			},
+		runEdge(
+			recordEmailReportingEvent(
+				{},
+				{
+					userId: ownerIdFromStored('user-1'),
+					eventType: 'email_send',
+				},
+			),
 		),
 	).not.toThrow()
 	expect(() =>
-		recordEmailReportingEvent(
-			{
-				EMAIL_EVENTS: {
-					writeDataPoint() {
-						throw new Error('analytics unavailable')
-					},
-				} as unknown as AnalyticsEngineDataset,
-			},
-			{
-				userId: ownerIdFromStored('user-1'),
-				eventType: 'email_delivery',
-				outcome: 'failed',
-			},
+		runEdge(
+			recordEmailReportingEvent(
+				{
+					EMAIL_EVENTS: {
+						writeDataPoint() {
+							throw new Error('analytics unavailable')
+						},
+					} as unknown as AnalyticsEngineDataset,
+				},
+				{
+					userId: ownerIdFromStored('user-1'),
+					eventType: 'email_delivery',
+					outcome: 'failed',
+				},
+			),
 		),
 	).not.toThrow()
 	expect(consoleWarn).toHaveBeenCalledTimes(1)

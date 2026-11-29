@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { outboundCause, r2 } from '@kody-internal/shared/effect/outbound.ts'
+import { emailD1 as d1 } from './outbound-d1.ts'
 import {
 	boundedEmailBody,
 	emailRawMimeKey,
@@ -44,9 +48,9 @@ type DeleteSystemEmailMessageByIdResult = {
 	}>
 }
 
-function nowIso() {
-	return new Date().toISOString()
-}
+const nowIso = Effect.fn('system-email-graph-store.nowIso')(function* () {
+	return new Date(yield* Clock.currentTimeMillis).toISOString()
+})
 
 function messageSelect(columns = 'message.*') {
 	return `SELECT ${columns}, '${systemEmailOwnerId}' AS user_id
@@ -61,93 +65,113 @@ function messageRecord(row: Record<string, unknown>): EmailMessageRecord {
 	return mapMessageRow({ ...row, user_id: systemEmailOwnerId })
 }
 
-export async function getSystemEmailMessageById(input: {
-	db: D1Database
-	messageId: string
-}) {
-	await assertSystemEmailGraphAuthority(input.db)
-	const row = await input.db
-		.prepare(
-			`${messageSelect()}
+export const getSystemEmailMessageById = Effect.fn(
+	'system-email-graph-store.getSystemEmailMessageById',
+)(function* (input: { db: D1Database; messageId: string }) {
+	yield* assertSystemEmailGraphAuthority(input.db)
+	const row = yield* d1(
+		'system-email-graph-store.getSystemEmailMessageById.first',
+		() =>
+			input.db
+				.prepare(
+					`${messageSelect()}
 			WHERE message.id = ?
 			LIMIT 1`,
-		)
-		.bind(input.messageId)
-		.first<Record<string, unknown>>()
+				)
+				.bind(input.messageId)
+				.first<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row ? messageRecord(row) : null
-}
+})
 
-export async function countSystemEmailMessages(input: {
-	db: D1Database
-	direction?: 'inbound' | 'outbound'
-}) {
-	await assertSystemEmailGraphAuthority(input.db)
-	const row = await input.db
-		.prepare(
-			`SELECT COUNT(*) AS count
+export const countSystemEmailMessages = Effect.fn(
+	'system-email-graph-store.countSystemEmailMessages',
+)(function* (input: { db: D1Database; direction?: 'inbound' | 'outbound' }) {
+	yield* assertSystemEmailGraphAuthority(input.db)
+	const row = yield* d1(
+		'system-email-graph-store.countSystemEmailMessages.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT COUNT(*) AS count
 			FROM system_email_messages
 			WHERE (? IS NULL OR direction = ?)`,
-		)
-		.bind(input.direction ?? null, input.direction ?? null)
-		.first<{ count: number }>()
+				)
+				.bind(input.direction ?? null, input.direction ?? null)
+				.first<{ count: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return Number(row?.count ?? 0)
-}
+})
 
-export async function listSystemEmailMessages(input: {
+export const listSystemEmailMessages = Effect.fn(
+	'system-email-graph-store.listSystemEmailMessages',
+)(function* (input: {
 	db: D1Database
 	inboxId?: string | null
 	classification?: EmailClassification | null
 	limit: number
 }) {
-	await assertSystemEmailGraphAuthority(input.db)
-	const result = await input.db
-		.prepare(
-			`${messageSelect()}
+	yield* assertSystemEmailGraphAuthority(input.db)
+	const result = yield* d1(
+		'system-email-graph-store.listSystemEmailMessages.all',
+		() =>
+			input.db
+				.prepare(
+					`${messageSelect()}
 			WHERE (? IS NULL OR message.inbox_id = ?)
 				AND (? IS NULL OR message.classification = ?)
 			ORDER BY message.created_at DESC, message.id DESC
 			LIMIT ?`,
-		)
-		.bind(
-			input.inboxId ?? null,
-			input.inboxId ?? null,
-			input.classification ?? null,
-			input.classification ?? null,
-			input.limit,
-		)
-		.all<Record<string, unknown>>()
+				)
+				.bind(
+					input.inboxId ?? null,
+					input.inboxId ?? null,
+					input.classification ?? null,
+					input.classification ?? null,
+					input.limit,
+				)
+				.all<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.results ?? []).map(messageRecord)
-}
+})
 
-export async function findSystemEmailThreadForInboundMessage(input: {
+export const findSystemEmailThreadForInboundMessage = Effect.fn(
+	'system-email-graph-store.findSystemEmailThreadForInboundMessage',
+)(function* (input: {
 	db: D1Database
 	inboxId?: string | null
 	references: Array<string>
 	inReplyToHeader?: string | null
 }) {
-	await assertSystemEmailGraphAuthority(input.db)
+	yield* assertSystemEmailGraphAuthority(input.db)
 	const ids = [
 		...input.references,
 		...(input.inReplyToHeader ? [input.inReplyToHeader] : []),
 	].filter(Boolean)
 	for (const id of ids) {
-		const row = await input.db
-			.prepare(
-				`SELECT thread.*, '${systemEmailOwnerId}' AS user_id
+		const row = yield* d1(
+			'system-email-graph-store.findSystemEmailThreadForInboundMessage.first',
+			() =>
+				input.db
+					.prepare(
+						`SELECT thread.*, '${systemEmailOwnerId}' AS user_id
 				FROM system_email_threads thread
 				JOIN system_email_messages message ON message.thread_id = thread.id
 				WHERE (? IS NULL OR thread.inbox_id = ?)
 					AND message.message_id_header = ?
 				LIMIT 1`,
-			)
-			.bind(input.inboxId ?? null, input.inboxId ?? null, id)
-			.first<Record<string, unknown>>()
+					)
+					.bind(input.inboxId ?? null, input.inboxId ?? null, id)
+					.first<Record<string, unknown>>(),
+		).pipe(Effect.mapError(outboundCause))
 		if (row) return threadRecord(row)
 	}
 	return null
-}
+})
 
-export async function createSystemEmailThread(input: {
+export const createSystemEmailThread = Effect.fn(
+	'system-email-graph-store.createSystemEmailThread',
+)(function* (input: {
 	db: D1Database
 	id?: string
 	inboxId?: string | null
@@ -157,8 +181,8 @@ export async function createSystemEmailThread(input: {
 	ignoreConflict?: boolean
 	inboundDeliveryFence?: SystemInboundDeliveryFence
 }) {
-	await assertSystemEmailGraphAuthority(input.db)
-	const timestamp = nowIso()
+	yield* assertSystemEmailGraphAuthority(input.db)
+	const timestamp = yield* nowIso()
 	const row = {
 		id: input.id ?? crypto.randomUUID(),
 		inbox_id: input.inboxId ?? null,
@@ -199,29 +223,35 @@ export async function createSystemEmailThread(input: {
 			systemEmailOwnerId,
 			...(fence ? systemInboundDeliveryFenceBinds(fence) : []),
 		)
-	const [insertResult] = await commitSystemEmailAuthorityBatch({
+	const [insertResult] = yield* commitSystemEmailAuthorityBatch({
 		db: input.db,
 		statements: [dedicated],
 	})
 	if (Number(insertResult?.meta.changes ?? 0) === 0) {
 		if (input.ignoreConflict) {
-			const existing = await input.db
-				.prepare(
-					`SELECT *, '${systemEmailOwnerId}' AS user_id
+			const existing = yield* d1(
+				'system-email-graph-store.createSystemEmailThread.first',
+				() =>
+					input.db
+						.prepare(
+							`SELECT *, '${systemEmailOwnerId}' AS user_id
 					FROM system_email_threads
 					WHERE id = ?
 					LIMIT 1`,
-				)
-				.bind(row.id)
-				.first<Record<string, unknown>>()
+						)
+						.bind(row.id)
+						.first<Record<string, unknown>>(),
+			).pipe(Effect.mapError(outboundCause))
 			if (existing) return threadRecord(existing)
 		}
-		throw new Error(
-			'System email thread insert rejected an invalid operator-owned inbox reference.',
+		return yield* Effect.fail(
+			new Error(
+				'System email thread insert rejected an invalid operator-owned inbox reference.',
+			),
 		)
 	}
 	return threadRecord(row)
-}
+})
 
 type SystemInboundDeliveryFence = Omit<EmailInboundDeliveryFence, 'userId'>
 
@@ -279,13 +309,15 @@ type SystemInboundMessageInput = {
 	sentAt?: string | null
 }
 
-export async function insertSystemEmailMessage(input: {
+export const insertSystemEmailMessage = Effect.fn(
+	'system-email-graph-store.insertSystemEmailMessage',
+)(function* (input: {
 	db: D1Database
 	inboundDeliveryFence?: SystemInboundDeliveryFence
 	message: SystemInboundMessageInput
 }) {
-	await assertSystemEmailGraphAuthority(input.db)
-	const timestamp = nowIso()
+	yield* assertSystemEmailGraphAuthority(input.db)
+	const timestamp = yield* nowIso()
 	const row = {
 		id: input.message.id ?? crypto.randomUUID(),
 		direction: 'inbound' as const,
@@ -361,24 +393,30 @@ export async function insertSystemEmailMessage(input: {
 			row.thread_id,
 			...(fence ? systemInboundDeliveryFenceBinds(fence) : []),
 		)
-	const [insertResult] = await commitSystemEmailAuthorityBatch({
+	const [insertResult] = yield* commitSystemEmailAuthorityBatch({
 		db: input.db,
 		statements: [dedicated],
 	})
 	if (Number(insertResult?.meta.changes ?? 0) === 0) {
 		if (fence) {
-			throw new Error(
-				'Inbound delivery storage lease was lost before system message insert.',
+			return yield* Effect.fail(
+				new Error(
+					'Inbound delivery storage lease was lost before system message insert.',
+				),
 			)
 		}
-		throw new Error(
-			'System email message insert rejected an invalid dedicated reference.',
+		return yield* Effect.fail(
+			new Error(
+				'System email message insert rejected an invalid dedicated reference.',
+			),
 		)
 	}
 	return messageRecord(row)
-}
+})
 
-export async function insertSystemEmailAttachments(input: {
+export const insertSystemEmailAttachments = Effect.fn(
+	'system-email-graph-store.insertSystemEmailAttachments',
+)(function* (input: {
 	db: D1Database
 	messageId: string
 	ignoreConflicts?: boolean
@@ -394,9 +432,9 @@ export async function insertSystemEmailAttachments(input: {
 		storageKey?: string | null
 	}>
 }) {
-	await assertSystemEmailGraphAuthority(input.db)
+	yield* assertSystemEmailGraphAuthority(input.db)
 	if (input.attachments.length === 0) return
-	const timestamp = nowIso()
+	const timestamp = yield* nowIso()
 	const prefix = input.ignoreConflicts ? 'INSERT OR IGNORE' : 'INSERT'
 	const fence = input.inboundDeliveryFence
 	const deliveryFenceSql = fence ? systemInboundDeliveryFenceSql() : '1'
@@ -433,83 +471,103 @@ export async function insertSystemEmailAttachments(input: {
 			)
 		statements.push(dedicated)
 	}
-	const results = await commitSystemEmailAuthorityBatch({
+	const results = yield* commitSystemEmailAuthorityBatch({
 		db: input.db,
 		statements,
 	})
 	for (const [index, result] of results.entries()) {
 		if (Number(result?.meta.changes ?? 0) > 0) continue
-		const existing = await input.db
-			.prepare(
-				`SELECT message_id FROM system_email_attachments
+		const existing = yield* d1(
+			'system-email-graph-store.insertSystemEmailAttachments.first',
+			() =>
+				input.db
+					.prepare(
+						`SELECT message_id FROM system_email_attachments
 				WHERE id = ? LIMIT 1`,
-			)
-			.bind(attachmentIds[index])
-			.first<{ message_id: string }>()
+					)
+					.bind(attachmentIds[index])
+					.first<{ message_id: string }>(),
+		).pipe(Effect.mapError(outboundCause))
 		if (input.ignoreConflicts && existing?.message_id === input.messageId) {
 			if (!fence) continue
-			const currentFence = await input.db
-				.prepare(
-					`SELECT 1 AS present FROM system_email_delivery_events
+			const currentFence = yield* d1(
+				'system-email-graph-store.insertSystemEmailAttachments.first',
+				() =>
+					input.db
+						.prepare(
+							`SELECT 1 AS present FROM system_email_delivery_events
 					WHERE id = ? AND state = 'storing' AND storage_lease = ?
 					LIMIT 1`,
-				)
-				.bind(fence.deliveryId, fence.storageLease)
-				.first<{ present: number }>()
+						)
+						.bind(fence.deliveryId, fence.storageLease)
+						.first<{ present: number }>(),
+			).pipe(Effect.mapError(outboundCause))
 			if (currentFence) continue
 		}
 		if (fence) {
-			throw new Error(
-				'Inbound delivery storage lease was lost before system attachment insert.',
+			return yield* Effect.fail(
+				new Error(
+					'Inbound delivery storage lease was lost before system attachment insert.',
+				),
 			)
 		}
-		throw new Error(
-			'System email attachment insert rejected an invalid dedicated reference.',
+		return yield* Effect.fail(
+			new Error(
+				'System email attachment insert rejected an invalid dedicated reference.',
+			),
 		)
 	}
-}
+})
 
-export async function listSystemEmailAttachments(input: {
-	db: D1Database
-	messageId: string
-}) {
-	await assertSystemEmailGraphAuthority(input.db)
-	const result = await input.db
-		.prepare(
-			`SELECT *
+export const listSystemEmailAttachments = Effect.fn(
+	'system-email-graph-store.listSystemEmailAttachments',
+)(function* (input: { db: D1Database; messageId: string }) {
+	yield* assertSystemEmailGraphAuthority(input.db)
+	const result = yield* d1(
+		'system-email-graph-store.listSystemEmailAttachments.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT *
 			FROM system_email_attachments
 			WHERE message_id = ?
 			ORDER BY created_at ASC, id ASC`,
-		)
-		.bind(input.messageId)
-		.all<Record<string, unknown>>()
+				)
+				.bind(input.messageId)
+				.all<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.results ?? []).map(mapAttachmentRow)
-}
+})
 
-export async function getSystemEmailAttachmentById(input: {
-	db: D1Database
-	attachmentId: string
-}) {
-	await assertSystemEmailGraphAuthority(input.db)
-	const row = await input.db
-		.prepare(
-			`SELECT attachment.*
+export const getSystemEmailAttachmentById = Effect.fn(
+	'system-email-graph-store.getSystemEmailAttachmentById',
+)(function* (input: { db: D1Database; attachmentId: string }) {
+	yield* assertSystemEmailGraphAuthority(input.db)
+	const row = yield* d1(
+		'system-email-graph-store.getSystemEmailAttachmentById.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT attachment.*
 			FROM system_email_attachments attachment
 			WHERE attachment.id = ?
 			LIMIT 1`,
-		)
-		.bind(input.attachmentId)
-		.first<Record<string, unknown>>()
+				)
+				.bind(input.attachmentId)
+				.first<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row ? mapAttachmentRow(row) : null
-}
+})
 
-export async function touchSystemEmailThread(input: {
+export const touchSystemEmailThread = Effect.fn(
+	'system-email-graph-store.touchSystemEmailThread',
+)(function* (input: {
 	db: D1Database
 	threadId: string
 	lastMessageAt?: string | null
 }) {
-	await assertSystemEmailGraphAuthority(input.db)
-	const updatedAt = nowIso()
+	yield* assertSystemEmailGraphAuthority(input.db)
+	const updatedAt = yield* nowIso()
 	const lastMessageAt = input.lastMessageAt ?? updatedAt
 	const dedicated = input.db
 		.prepare(
@@ -518,13 +576,15 @@ export async function touchSystemEmailThread(input: {
 				WHERE id = ?`,
 		)
 		.bind(lastMessageAt, updatedAt, input.threadId)
-	await commitSystemEmailAuthorityBatch({
+	yield* commitSystemEmailAuthorityBatch({
 		db: input.db,
 		statements: [dedicated],
 	})
-}
+})
 
-export async function updateSystemEmailMessageClassification(input: {
+export const updateSystemEmailMessageClassification = Effect.fn(
+	'system-email-graph-store.updateSystemEmailMessageClassification',
+)(function* (input: {
 	db: D1Database
 	messageId: string
 	classification?: EmailClassification
@@ -533,8 +593,8 @@ export async function updateSystemEmailMessageClassification(input: {
 	archived?: boolean
 	now?: string
 }) {
-	await assertSystemEmailGraphAuthority(input.db)
-	const updatedAt = input.now ?? nowIso()
+	yield* assertSystemEmailGraphAuthority(input.db)
+	const updatedAt = input.now ?? (yield* nowIso())
 	const assignments: Array<string> = []
 	const values: Array<string | null> = []
 	if (input.classification !== undefined) {
@@ -546,8 +606,10 @@ export async function updateSystemEmailMessageClassification(input: {
 		values.push(input.archived ? updatedAt : null)
 	}
 	if (assignments.length === 0) {
-		throw new Error(
-			'System email message update requires classification or archived.',
+		return yield* Effect.fail(
+			new Error(
+				'System email message update requires classification or archived.',
+			),
 		)
 	}
 	const dedicated = input.db
@@ -557,22 +619,23 @@ export async function updateSystemEmailMessageClassification(input: {
 				WHERE id = ? AND direction = 'inbound'`,
 		)
 		.bind(...values, updatedAt, input.messageId)
-	const [updateResult] = await commitSystemEmailAuthorityBatch({
+	const [updateResult] = yield* commitSystemEmailAuthorityBatch({
 		db: input.db,
 		statements: [dedicated],
 	})
 	return Number(updateResult?.meta.changes ?? 0) > 0
-}
+})
 
-export async function deleteEmptySystemEmailThreads(input: {
-	db: D1Database
-	before: string
-	limit: number
-}) {
-	await assertSystemEmailGraphAuthority(input.db)
-	const rows = await input.db
-		.prepare(
-			`SELECT thread.id
+export const deleteEmptySystemEmailThreads = Effect.fn(
+	'system-email-graph-store.deleteEmptySystemEmailThreads',
+)(function* (input: { db: D1Database; before: string; limit: number }) {
+	yield* assertSystemEmailGraphAuthority(input.db)
+	const rows = yield* d1(
+		'system-email-graph-store.deleteEmptySystemEmailThreads.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT thread.id
 			FROM system_email_threads thread
 			WHERE thread.created_at < ?
 				AND NOT EXISTS (
@@ -581,9 +644,10 @@ export async function deleteEmptySystemEmailThreads(input: {
 				)
 			ORDER BY thread.created_at ASC, thread.id ASC
 			LIMIT ?`,
-		)
-		.bind(input.before, input.limit)
-		.all<{ id: string }>()
+				)
+				.bind(input.before, input.limit)
+				.all<{ id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	const ids = (rows.results ?? []).map((row) => row.id)
 	if (ids.length === 0) return 0
 	const statements = ids.map((id) =>
@@ -596,7 +660,7 @@ export async function deleteEmptySystemEmailThreads(input: {
 			)
 			.bind(id, id),
 	)
-	const results = await commitSystemEmailAuthorityBatch({
+	const results = yield* commitSystemEmailAuthorityBatch({
 		db: input.db,
 		statements,
 	})
@@ -604,14 +668,12 @@ export async function deleteEmptySystemEmailThreads(input: {
 		(total, result) => total + Number(result?.meta.changes ?? 0),
 		0,
 	)
-}
+})
 
-export async function deleteSystemEmailMessageById(input: {
-	db: D1Database
-	blobs: R2Bucket
-	messageId: string
-}): Promise<DeleteSystemEmailMessageByIdResult> {
-	const message = await getSystemEmailMessageById(input)
+export const deleteSystemEmailMessageById = Effect.fn(
+	'system-email-graph-store.deleteSystemEmailMessageById',
+)(function* (input: { db: D1Database; blobs: R2Bucket; messageId: string }) {
+	const message = yield* getSystemEmailMessageById(input)
 	if (!message) {
 		return {
 			messageFound: false,
@@ -619,23 +681,27 @@ export async function deleteSystemEmailMessageById(input: {
 			attachmentsSeen: 0,
 			externalAttachmentsSeen: 0,
 			blobDeletions: [],
-		}
+		} satisfies DeleteSystemEmailMessageByIdResult
 	}
-	const attachments = await listSystemEmailAttachments(input)
+	const attachments = yield* listSystemEmailAttachments(input)
 	// Linked rows (any provider) plus unlinked system-inbound charged events
 	// (message_id still NULL until markSystemInboundDeliveryReceived). Dedupe
 	// pointers stay for tombstoning.
-	const deliveryEvents = await input.db
-		.prepare(
-			`SELECT id FROM system_email_delivery_events
+	const deliveryEvents = yield* d1(
+		'system-email-graph-store.deleteSystemEmailMessageById.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT id FROM system_email_delivery_events
 			WHERE message_id = ?
 				OR (
 					provider = ?
 					AND json_extract(detail_json, '$.messageId') = ?
 				)`,
-		)
-		.bind(input.messageId, systemInboundProvider, input.messageId)
-		.all<{ id: string }>()
+				)
+				.bind(input.messageId, systemInboundProvider, input.messageId)
+				.all<{ id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	const inventory = [
 		{
 			key: emailRawMimeKey(systemEmailOwnerId, input.messageId),
@@ -649,20 +715,29 @@ export async function deleteSystemEmailMessageById(input: {
 	]
 	const blobDeletions: DeleteSystemEmailMessageByIdResult['blobDeletions'] = []
 	for (const entry of inventory) {
-		try {
-			await input.blobs.delete(entry.key)
-			blobDeletions.push({ ...entry, deleted: true })
-		} catch (error) {
+		const attempt1 = yield* Effect.result(
+			Effect.gen(function* () {
+				yield* r2(
+					'system-email-graph-store.deleteSystemEmailMessageById.delete',
+					() => input.blobs.delete(entry.key),
+				).pipe(Effect.mapError(outboundCause))
+				blobDeletions.push({ ...entry, deleted: true })
+			}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+		)
+		if (attempt1._tag === 'Failure') {
+			const error = attempt1.failure
 			console.warn('email-blob-delete-failed', entry.key, error)
 			blobDeletions.push({ ...entry, deleted: false })
 		}
 	}
 	if (blobDeletions.some((entry) => !entry.deleted)) {
-		throw new Error(
-			'System email blob deletion failed before authoritative row delete.',
+		return yield* Effect.fail(
+			new Error(
+				'System email blob deletion failed before authoritative row delete.',
+			),
 		)
 	}
-	const tombstones = await systemInboundDedupeTombstoneStatements({
+	const tombstones = yield* systemInboundDedupeTombstoneStatements({
 		db: input.db,
 		messageIds: [input.messageId],
 	})
@@ -696,7 +771,7 @@ export async function deleteSystemEmailMessageById(input: {
 				.bind(message.threadId, message.threadId),
 		)
 	}
-	await commitSystemEmailAuthorityBatch({
+	yield* commitSystemEmailAuthorityBatch({
 		db: input.db,
 		statements,
 	})
@@ -708,8 +783,8 @@ export async function deleteSystemEmailMessageById(input: {
 			(attachment) => attachment.storageKind === 'external',
 		).length,
 		blobDeletions,
-	}
-}
+	} satisfies DeleteSystemEmailMessageByIdResult
+})
 
 export type SystemEmailAdminListRow = Record<string, unknown>
 
@@ -725,14 +800,16 @@ const adminSystemInboxJoin = `LEFT JOIN email_inboxes AS inbox
 	ON inbox.id = message.inbox_id
 	AND inbox.user_id = ?`
 
-export async function listSystemEmailAdminMessages(input: {
+export const listSystemEmailAdminMessages = Effect.fn(
+	'system-email-graph-store.listSystemEmailAdminMessages',
+)(function* (input: {
 	db: D1Database
 	pageSize: number
 	offset: number
 	/** Defaults to `inbox` (hides spam and archived mail). */
 	view?: EmailMessageView
 }) {
-	await assertSystemEmailGraphAuthority(input.db)
+	yield* assertSystemEmailGraphAuthority(input.db)
 	const where = [
 		`message.direction = 'inbound'`,
 		...emailMessageViewSqlClauses(
@@ -740,17 +817,21 @@ export async function listSystemEmailAdminMessages(input: {
 			'message.',
 		),
 	].join(' AND ')
-	const [total, rows] = await Promise.all([
-		input.db
-			.prepare(
-				`SELECT COUNT(*) AS total
+	const [total, rows] = yield* Effect.all(
+		[
+			d1('system-email-graph-store.listSystemEmailAdminMessages.first', () =>
+				input.db
+					.prepare(
+						`SELECT COUNT(*) AS total
 				FROM system_email_messages AS message
 				WHERE ${where}`,
-			)
-			.first<{ total: number }>(),
-		input.db
-			.prepare(
-				`SELECT message.id, inbox.name AS inbox_local_part,
+					)
+					.first<{ total: number }>(),
+			).pipe(Effect.mapError(outboundCause)),
+			d1('system-email-graph-store.listSystemEmailAdminMessages.all', () =>
+				input.db
+					.prepare(
+						`SELECT message.id, inbox.name AS inbox_local_part,
 					message.from_address, message.envelope_from, message.subject,
 					message.processing_status, message.raw_size, message.received_at,
 					message.created_at, message.to_addresses_json,
@@ -761,32 +842,38 @@ export async function listSystemEmailAdminMessages(input: {
 				WHERE ${where}
 				ORDER BY message.created_at DESC, message.id DESC
 				LIMIT ? OFFSET ?`,
-			)
-			.bind(systemEmailOwnerId, input.pageSize, input.offset)
-			.all<SystemEmailAdminListRow>(),
-	])
+					)
+					.bind(systemEmailOwnerId, input.pageSize, input.offset)
+					.all<SystemEmailAdminListRow>(),
+			).pipe(Effect.mapError(outboundCause)),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return {
 		total: Number(total?.total ?? 0),
 		rows: rows.results ?? [],
 	}
-}
+})
 
-export async function getSystemEmailAdminMessageRow(input: {
-	db: D1Database
-	messageId: string
-}) {
-	await assertSystemEmailGraphAuthority(input.db)
-	return await input.db
-		.prepare(
-			`SELECT message.*, inbox.name AS inbox_local_part
+export const getSystemEmailAdminMessageRow = Effect.fn(
+	'system-email-graph-store.getSystemEmailAdminMessageRow',
+)(function* (input: { db: D1Database; messageId: string }) {
+	yield* assertSystemEmailGraphAuthority(input.db)
+	return yield* d1(
+		'system-email-graph-store.getSystemEmailAdminMessageRow.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT message.*, inbox.name AS inbox_local_part
 			FROM system_email_messages AS message
 			${adminSystemInboxJoin}
 			WHERE message.id = ?
 			LIMIT 1`,
-		)
-		.bind(systemEmailOwnerId, input.messageId)
-		.first<Record<string, unknown>>()
-}
+				)
+				.bind(systemEmailOwnerId, input.messageId)
+				.first<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 export function systemEmailAttachmentRecords(
 	rows: ReadonlyArray<Record<string, unknown>>,

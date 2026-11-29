@@ -1,3 +1,9 @@
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+import * as Clock from 'effect/Clock'
+import { outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import { emailD1 as d1 } from './outbound-d1.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	maxRestorableTextColumnBytes,
@@ -23,9 +29,9 @@ import {
 } from './types.ts'
 
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
-function nowIso() {
-	return new Date().toISOString()
-}
+const nowIso = Effect.fn('repo.nowIso')(function* () {
+	return new Date(yield* Clock.currentTimeMillis).toISOString()
+})
 
 export const emailBodyTruncationNotice =
 	'\n[truncated for backup-safe storage; the full message is retained in the raw MIME object]'
@@ -59,17 +65,17 @@ export { emailAttachmentBlobKey, emailRawMimeKey }
 
 // One corrupt stored row must not fail an entire list/search response, so
 // the record parser degrades to an empty shape on malformed JSON.
+const decodeJson = Schema.decodeUnknownOption(
+	Schema.fromJsonString(Schema.Unknown),
+)
+
 function parseOptionalJsonRecord(value: string | null) {
 	if (!value) return null
-	try {
-		const parsed = JSON.parse(value) as unknown
-		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-			return null
-		}
-		return parsed as Record<string, unknown>
-	} catch {
+	const parsed = Option.getOrNull(decodeJson(value))
+	if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
 		return null
 	}
+	return parsed as Record<string, unknown>
 }
 
 function mapInboxRow(row: Record<string, unknown>): EmailInboxRecord {
@@ -249,57 +255,64 @@ export function mapAttachmentRow(
 	}
 }
 
-export async function createEmailInbox(input: {
-	db: D1Database
-	userId: string
-	name: string
-	description?: string | null
-	packageId?: string | null
-}) {
-	const timestamp = nowIso()
-	const row = {
-		id: crypto.randomUUID(),
-		user_id: input.userId,
-		package_id: input.packageId ?? null,
-		name: input.name,
-		description: input.description ?? null,
-		enabled: 1,
-		created_at: timestamp,
-		updated_at: timestamp,
-	}
-	await input.db
-		.prepare(
-			`INSERT INTO email_inboxes (
+export const createEmailInbox = Effect.fn('repo.createEmailInbox')(
+	function* (input: {
+		db: D1Database
+		userId: string
+		name: string
+		description?: string | null
+		packageId?: string | null
+	}) {
+		const timestamp = yield* nowIso()
+		const row = {
+			id: crypto.randomUUID(),
+			user_id: input.userId,
+			package_id: input.packageId ?? null,
+			name: input.name,
+			description: input.description ?? null,
+			enabled: 1,
+			created_at: timestamp,
+			updated_at: timestamp,
+		}
+		yield* d1('repo.createEmailInbox.run', () =>
+			input.db
+				.prepare(
+					`INSERT INTO email_inboxes (
 				id, user_id, package_id, name, description, enabled, created_at, updated_at
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		)
-		.bind(
-			row.id,
-			row.user_id,
-			row.package_id,
-			row.name,
-			row.description,
-			row.enabled,
-			row.created_at,
-			row.updated_at,
-		)
-		.run()
-	return mapInboxRow(row)
-}
+				)
+				.bind(
+					row.id,
+					row.user_id,
+					row.package_id,
+					row.name,
+					row.description,
+					row.enabled,
+					row.created_at,
+					row.updated_at,
+				)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+		return mapInboxRow(row)
+	},
+)
 
-export async function deleteEmailInboxAddressById(input: {
-	db: D1Database
-	addressId: string
-}) {
-	await input.db
-		.prepare(
-			`DELETE FROM email_inbox_addresses WHERE id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.addressId)
-		.run()
-}
+export const deleteEmailInboxAddressById = Effect.fn(
+	'repo.deleteEmailInboxAddressById',
+)(function* (input: { db: D1Database; addressId: string }) {
+	yield* d1('repo.deleteEmailInboxAddressById.run', () =>
+		input.db
+			.prepare(
+				`DELETE FROM email_inbox_addresses WHERE id = ?${andLiveDeletedAtSql()}`,
+			)
+			.bind(input.addressId)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function createEmailInboxAddress(input: {
+export const createEmailInboxAddress = Effect.fn(
+	'repo.createEmailInboxAddress',
+)(function* (input: {
 	db: D1Database
 	inboxId: string
 	userId: string
@@ -307,7 +320,7 @@ export async function createEmailInboxAddress(input: {
 	localPart: string
 	domain: string
 }) {
-	const timestamp = nowIso()
+	const timestamp = yield* nowIso()
 	const row = {
 		id: crypto.randomUUID(),
 		inbox_id: input.inboxId,
@@ -319,115 +332,120 @@ export async function createEmailInboxAddress(input: {
 		created_at: timestamp,
 		updated_at: timestamp,
 	}
-	await input.db
-		.prepare(
-			`INSERT INTO email_inbox_addresses (
+	yield* d1('repo.createEmailInboxAddress.run', () =>
+		input.db
+			.prepare(
+				`INSERT INTO email_inbox_addresses (
 				id, inbox_id, user_id, address, local_part, domain, enabled, created_at, updated_at
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		)
-		.bind(
-			row.id,
-			row.inbox_id,
-			row.user_id,
-			row.address,
-			row.local_part,
-			row.domain,
-			row.enabled,
-			row.created_at,
-			row.updated_at,
-		)
-		.run()
+			)
+			.bind(
+				row.id,
+				row.inbox_id,
+				row.user_id,
+				row.address,
+				row.local_part,
+				row.domain,
+				row.enabled,
+				row.created_at,
+				row.updated_at,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return mapInboxAddressRow(row)
-}
+})
 
-export async function listEmailInboxesForUser(input: {
-	db: D1Database
-	userId: string
-}) {
-	const result = await input.db
-		.prepare(
-			`SELECT *
+export const listEmailInboxesForUser = Effect.fn(
+	'repo.listEmailInboxesForUser',
+)(function* (input: { db: D1Database; userId: string }) {
+	const result = yield* d1('repo.listEmailInboxesForUser.all', () =>
+		input.db
+			.prepare(
+				`SELECT *
 			FROM email_inboxes
 			WHERE user_id = ?${andLiveDeletedAtSql()}
 			ORDER BY created_at DESC, id DESC`,
-		)
-		.bind(input.userId)
-		.all<Record<string, unknown>>()
+			)
+			.bind(input.userId)
+			.all<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.results ?? []).map(mapInboxRow)
-}
+})
 
-export async function listEmailInboxAddressesForUser(input: {
-	db: D1Database
-	userId: string
-}) {
-	const result = await input.db
-		.prepare(
-			`SELECT *
+export const listEmailInboxAddressesForUser = Effect.fn(
+	'repo.listEmailInboxAddressesForUser',
+)(function* (input: { db: D1Database; userId: string }) {
+	const result = yield* d1('repo.listEmailInboxAddressesForUser.all', () =>
+		input.db
+			.prepare(
+				`SELECT *
 			FROM email_inbox_addresses
 			WHERE user_id = ?${andLiveDeletedAtSql()}
 			ORDER BY created_at DESC, id DESC`,
-		)
-		.bind(input.userId)
-		.all<Record<string, unknown>>()
+			)
+			.bind(input.userId)
+			.all<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.results ?? []).map(mapInboxAddressRow)
-}
+})
 
 /**
  * Read the row holding a (globally unique) address regardless of its
  * enabled state, so callers can distinguish "address free" from "address
  * held but disabled" instead of tripping the unique constraint.
  */
-export async function getEmailInboxAddressByAddress(input: {
-	db: D1Database
-	address: string
-}) {
-	const row = await input.db
-		.prepare(
-			`SELECT *
+export const getEmailInboxAddressByAddress = Effect.fn(
+	'repo.getEmailInboxAddressByAddress',
+)(function* (input: { db: D1Database; address: string }) {
+	const row = yield* d1('repo.getEmailInboxAddressByAddress.first', () =>
+		input.db
+			.prepare(
+				`SELECT *
 			FROM email_inbox_addresses
 			WHERE address = ?
 			${andLiveDeletedAtSql()} LIMIT 1`,
-		)
-		.bind(input.address)
-		.first<Record<string, unknown>>()
+			)
+			.bind(input.address)
+			.first<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row ? mapInboxAddressRow(row) : null
-}
+})
 
-export async function getEmailInboxById(input: {
-	db: D1Database
-	userId?: string
-	id: string
-}) {
-	const row = await input.db
-		.prepare(
-			`SELECT *
+export const getEmailInboxById = Effect.fn('repo.getEmailInboxById')(
+	function* (input: { db: D1Database; userId?: string; id: string }) {
+		const row = yield* d1('repo.getEmailInboxById.first', () =>
+			input.db
+				.prepare(
+					`SELECT *
 			FROM email_inboxes
 			WHERE id = ?
 				AND (? IS NULL OR user_id = ?)
 			${andLiveDeletedAtSql()} LIMIT 1`,
-		)
-		.bind(input.id, input.userId ?? null, input.userId ?? null)
-		.first<Record<string, unknown>>()
-	return row ? mapInboxRow(row) : null
-}
+				)
+				.bind(input.id, input.userId ?? null, input.userId ?? null)
+				.first<Record<string, unknown>>(),
+		).pipe(Effect.mapError(outboundCause))
+		return row ? mapInboxRow(row) : null
+	},
+)
 
-export async function getEmailInboxByName(input: {
-	db: D1Database
-	userId: string
-	name: string
-}) {
-	const row = await input.db
-		.prepare(
-			`SELECT *
+export const getEmailInboxByName = Effect.fn('repo.getEmailInboxByName')(
+	function* (input: { db: D1Database; userId: string; name: string }) {
+		const row = yield* d1('repo.getEmailInboxByName.first', () =>
+			input.db
+				.prepare(
+					`SELECT *
 			FROM email_inboxes
 			WHERE user_id = ?
 				AND name = ?
 			${andLiveDeletedAtSql()} LIMIT 1`,
-		)
-		.bind(input.userId, input.name)
-		.first<Record<string, unknown>>()
-	return row ? mapInboxRow(row) : null
-}
+				)
+				.bind(input.userId, input.name)
+				.first<Record<string, unknown>>(),
+		).pipe(Effect.mapError(outboundCause))
+		return row ? mapInboxRow(row) : null
+	},
+)
 
 function mapSenderIdentityRow(
 	row: Record<string, unknown>,
@@ -444,23 +462,23 @@ function mapSenderIdentityRow(
 	}
 }
 
-async function getSenderIdentityByEmail(input: {
-	db: D1Database
-	userId: string
-	email: string
-}) {
-	const row = await input.db
-		.prepare(
-			`SELECT *
+const getSenderIdentityByEmail = Effect.fn('repo.getSenderIdentityByEmail')(
+	function* (input: { db: D1Database; userId: string; email: string }) {
+		const row = yield* d1('repo.getSenderIdentityByEmail.first', () =>
+			input.db
+				.prepare(
+					`SELECT *
 			FROM email_sender_identities
 			WHERE user_id = ?
 				AND email = ?
 			${andLiveDeletedAtSql()} LIMIT 1`,
-		)
-		.bind(input.userId, input.email)
-		.first<Record<string, unknown>>()
-	return row ? mapSenderIdentityRow(row) : null
-}
+				)
+				.bind(input.userId, input.email)
+				.first<Record<string, unknown>>(),
+		).pipe(Effect.mapError(outboundCause))
+		return row ? mapSenderIdentityRow(row) : null
+	},
+)
 
 /**
  * Ensure the platform-assigned sender identity row
@@ -468,37 +486,43 @@ async function getSenderIdentityByEmail(input: {
  * Platform provisioning is the only writer; identities are always verified.
  * Race-tolerant with signup / first-inbound concurrency via ON CONFLICT.
  */
-export async function ensurePlatformSenderIdentity(input: {
+export const ensurePlatformSenderIdentity = Effect.fn(
+	'repo.ensurePlatformSenderIdentity',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	email: string
 	domain: string
-}): Promise<EmailSenderIdentityRecord> {
-	const existing = await getSenderIdentityByEmail(input)
-	if (existing) return existing
-	const timestamp = nowIso()
-	await input.db
-		.prepare(
-			`INSERT INTO email_sender_identities (
+}) {
+	const existing = yield* getSenderIdentityByEmail(input)
+	if (existing) return existing satisfies EmailSenderIdentityRecord
+	const timestamp = yield* nowIso()
+	yield* d1('repo.ensurePlatformSenderIdentity.run', () =>
+		input.db
+			.prepare(
+				`INSERT INTO email_sender_identities (
 				id, user_id, email, domain, status, verified_at, created_at, updated_at
 			) VALUES (?, ?, ?, ?, 'verified', ?, ?, ?)
 			ON CONFLICT(user_id, email) DO UPDATE SET
 				domain = excluded.domain,
 				updated_at = excluded.updated_at`,
-		)
-		.bind(
-			crypto.randomUUID(),
-			input.userId,
-			input.email,
-			input.domain,
-			timestamp,
-			timestamp,
-			timestamp,
-		)
-		.run()
-	const persisted = await getSenderIdentityByEmail(input)
+			)
+			.bind(
+				crypto.randomUUID(),
+				input.userId,
+				input.email,
+				input.domain,
+				timestamp,
+				timestamp,
+				timestamp,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+	const persisted = yield* getSenderIdentityByEmail(input)
 	if (!persisted) {
-		throw new Error('Failed to provision the platform sender identity.')
+		return yield* Effect.fail(
+			new Error('Failed to provision the platform sender identity.'),
+		)
 	}
-	return persisted
-}
+	return persisted satisfies EmailSenderIdentityRecord
+})

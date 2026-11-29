@@ -1,8 +1,7 @@
-import {
-	IllegalStateTransitionError,
-	sqlSourcesOf,
-	nextState,
-} from '@kody-internal/shared/state-machine.ts'
+import * as Effect from 'effect/Effect'
+import { outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import { emailD1 as d1 } from './outbound-d1.ts'
+import { sqlSourcesOf, nextState } from '@kody-internal/shared/state-machine.ts'
 import { inboundSubscriptionEffectState } from './inbound-subscription-effect-state.ts'
 import { systemEmailOwnerId } from './email-owner.ts'
 import type { InboundDelivery } from './inbound-delivery.ts'
@@ -26,18 +25,19 @@ const reclaimProcessingEffectGuard = sqlSourcesOf(
 	['processing'],
 )
 
-export async function listDueSystemInboundEffects(input: {
-	db: D1Database
-	now: Date
-	limit: number
-}) {
-	await assertSystemEmailGraphAuthority(input.db)
+export const listDueSystemInboundEffects = Effect.fn(
+	'system-inbound-effect-store.listDueSystemInboundEffects',
+)(function* (input: { db: D1Database; now: Date; limit: number }) {
+	yield* assertSystemEmailGraphAuthority(input.db)
 	const expiredBefore = new Date(
 		input.now.getTime() - inboundEffectLeaseMs,
 	).toISOString()
-	const rows = await input.db
-		.prepare(
-			`SELECT id FROM system_email_delivery_events
+	const rows = yield* d1(
+		'system-inbound-effect-store.listDueSystemInboundEffects.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT id FROM system_email_delivery_events
 			WHERE provider = ? AND event_type = 'received'
 				AND needs_effect_reconcile = 1 AND fingerprint IS NOT NULL
 				AND (
@@ -68,33 +68,36 @@ export async function listDueSystemInboundEffects(input: {
 			ORDER BY COALESCE(
 				usage_effect_retry_at, subscription_effect_retry_at, created_at
 			), id LIMIT ?`,
-		)
-		.bind(
-			systemInboundProvider,
-			input.now.toISOString(),
-			expiredBefore,
-			input.now.toISOString(),
-			expiredBefore,
-			input.limit,
-		)
-		.all<{ id: string }>()
+				)
+				.bind(
+					systemInboundProvider,
+					input.now.toISOString(),
+					expiredBefore,
+					input.now.toISOString(),
+					expiredBefore,
+					input.limit,
+				)
+				.all<{ id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return rows.results ?? []
-}
+})
 
-export async function claimSystemInboundSubscriptionEffect(input: {
+export const claimSystemInboundSubscriptionEffect = Effect.fn(
+	'system-inbound-effect-store.claimSystemInboundSubscriptionEffect',
+)(function* (input: {
 	db: D1Database
 	deliveryId: string
 	finalizationToken: string | undefined
 	now: Date
 }) {
-	await assertSystemEmailGraphAuthority(input.db)
+	yield* assertSystemEmailGraphAuthority(input.db)
 	nextState(inboundSubscriptionEffectState, 'pending', { type: 'CLAIM' })
 	nextState(inboundSubscriptionEffectState, 'processing', { type: 'CLAIM' })
 	const lease = crypto.randomUUID()
 	const expiredBefore = new Date(
 		input.now.getTime() - inboundEffectLeaseMs,
 	).toISOString()
-	const { dedicatedResult } = await commitSystemInboundEventMutation({
+	const { dedicatedResult } = yield* commitSystemInboundEventMutation({
 		db: input.db,
 		eventId: input.deliveryId,
 		dedicated: input.db
@@ -139,19 +142,21 @@ export async function claimSystemInboundSubscriptionEffect(input: {
 			),
 	})
 	return Number(dedicatedResult?.meta.changes ?? 0) > 0 ? lease : null
-}
+})
 
-export async function completeSystemInboundSubscriptionEffect(input: {
+export const completeSystemInboundSubscriptionEffect = Effect.fn(
+	'system-inbound-effect-store.completeSystemInboundSubscriptionEffect',
+)(function* (input: {
 	db: D1Database
 	deliveryId: string
 	lease: string
 	now: Date
 	detailField?: string
 }) {
-	await assertSystemEmailGraphAuthority(input.db)
+	yield* assertSystemEmailGraphAuthority(input.db)
 	nextState(inboundSubscriptionEffectState, 'processing', { type: 'COMPLETE' })
 	const path = input.detailField ?? '$.subscriptionEffectCompletedAt'
-	const { dedicatedResult } = await commitSystemInboundEventMutation({
+	const { dedicatedResult } = yield* commitSystemInboundEventMutation({
 		db: input.db,
 		eventId: input.deliveryId,
 		dedicated: input.db
@@ -188,9 +193,11 @@ export async function completeSystemInboundSubscriptionEffect(input: {
 			),
 	})
 	return Number(dedicatedResult?.meta.changes ?? 0) > 0
-}
+})
 
-export async function failSystemInboundSubscriptionEffect(input: {
+export const failSystemInboundSubscriptionEffect = Effect.fn(
+	'system-inbound-effect-store.failSystemInboundSubscriptionEffect',
+)(function* (input: {
 	db: D1Database
 	deliveryId: string
 	lease: string
@@ -199,31 +206,14 @@ export async function failSystemInboundSubscriptionEffect(input: {
 	deadLettered: boolean
 	now: Date
 }) {
-	await assertSystemEmailGraphAuthority(input.db)
+	yield* assertSystemEmailGraphAuthority(input.db)
 	nextState(inboundSubscriptionEffectState, 'processing', {
-		type: (() => {
-			switch ((input.deadLettered ? 'dead-letter' : 'pending') as string) {
-				case 'pending':
-					return 'RESET' as const
-				case 'processing':
-					return 'CLAIM' as const
-				case 'complete':
-					return 'COMPLETE' as const
-				case 'dead-letter':
-					return 'DEAD_LETTER' as const
-				default:
-					throw new IllegalStateTransitionError(
-						inboundSubscriptionEffectState.id,
-						'processing',
-						{ type: String(input.deadLettered ? 'dead-letter' : 'pending') },
-					)
-			}
-		})(),
+		type: input.deadLettered ? 'DEAD_LETTER' : 'RESET',
 	})
 	const retryAt = input.deadLettered
 		? null
 		: new Date(input.now.getTime() + inboundEffectRetryMs).toISOString()
-	const { dedicatedResult } = await commitSystemInboundEventMutation({
+	const { dedicatedResult } = yield* commitSystemInboundEventMutation({
 		db: input.db,
 		eventId: input.deliveryId,
 		dedicated: input.db
@@ -273,9 +263,11 @@ export async function failSystemInboundSubscriptionEffect(input: {
 			),
 	})
 	return Number(dedicatedResult?.meta.changes ?? 0) > 0
-}
+})
 
-export async function recordSystemInboundUsageEffect(input: {
+export const recordSystemInboundUsageEffect = Effect.fn(
+	'system-inbound-effect-store.recordSystemInboundUsageEffect',
+)(function* (input: {
 	db: D1Database
 	delivery: InboundDelivery
 	usageMonth: string
@@ -284,7 +276,7 @@ export async function recordSystemInboundUsageEffect(input: {
 	now: Date
 	includeRollup: boolean
 }) {
-	await assertSystemEmailGraphAuthority(input.db)
+	yield* assertSystemEmailGraphAuthority(input.db)
 	const before: Array<D1PreparedStatement> = []
 	if (input.includeRollup) {
 		before.push(
@@ -321,7 +313,7 @@ export async function recordSystemInboundUsageEffect(input: {
 				),
 		)
 	}
-	await commitSystemInboundEventMutation({
+	yield* commitSystemInboundEventMutation({
 		db: input.db,
 		eventId: input.delivery.deliveryId,
 		before,
@@ -361,16 +353,18 @@ export async function recordSystemInboundUsageEffect(input: {
 				input.delivery.finalizationToken ?? null,
 			),
 	})
-}
+})
 
-export async function listSystemInboundUsageRows(input: {
-	db: D1Database
-	months: [string, string]
-}) {
-	await assertSystemEmailGraphAuthority(input.db)
-	const result = await input.db
-		.prepare(
-			`SELECT
+export const listSystemInboundUsageRows = Effect.fn(
+	'system-inbound-effect-store.listSystemInboundUsageRows',
+)(function* (input: { db: D1Database; months: [string, string] }) {
+	yield* assertSystemEmailGraphAuthority(input.db)
+	const result = yield* d1(
+		'system-inbound-effect-store.listSystemInboundUsageRows.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT
 				? AS user_id,
 				'email_received' AS metric,
 				usage_month AS month,
@@ -385,18 +379,19 @@ export async function listSystemInboundUsageRows(input: {
 				AND usage_effect_recorded_at IS NOT NULL
 				AND usage_month IN (?, ?)
 			GROUP BY usage_month`,
-		)
-		.bind(systemEmailOwnerId, systemInboundProvider, ...input.months)
-		.all<{
-			user_id: string
-			metric: string
-			month: string
-			event_count: number
-			error_count: number
-			caught_count: number
-			total_duration_ms: number
-			total_cpu_ms: number
-			total_bytes: number
-		}>()
+				)
+				.bind(systemEmailOwnerId, systemInboundProvider, ...input.months)
+				.all<{
+					user_id: string
+					metric: string
+					month: string
+					event_count: number
+					error_count: number
+					caught_count: number
+					total_duration_ms: number
+					total_cpu_ms: number
+					total_bytes: number
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	return result.results ?? []
-}
+})

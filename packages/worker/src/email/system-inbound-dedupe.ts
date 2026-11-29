@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import { outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import { emailD1 as d1 } from './outbound-d1.ts'
+import * as Clock from 'effect/Clock'
 import { nextState } from '@kody-internal/shared/state-machine.ts'
 import { inboundDedupePointerState } from './inbound-dedupe-pointer-state.ts'
 
@@ -14,19 +18,18 @@ export function systemInboundDedupePointerId(fingerprint: string) {
  * Do not derive ids from historical charged fingerprints: after the 48h window
  * expires, the same fingerprint pointer can be claimed by a newer delivery.
  */
-export async function listSystemInboundDedupePointerIdsForMessages(input: {
-	db: D1Database
-	messageIds: ReadonlyArray<string>
-}): Promise<Array<string>> {
-	const owned = await listSystemInboundDedupePointersOwnedByMessages(input)
-	return [...new Set(owned.map((row) => row.pointerId))]
-}
+export const listSystemInboundDedupePointerIdsForMessages = Effect.fn(
+	'system-inbound-dedupe.listSystemInboundDedupePointerIdsForMessages',
+)(function* (input: { db: D1Database; messageIds: ReadonlyArray<string> }) {
+	const owned = yield* listSystemInboundDedupePointersOwnedByMessages(input)
+	return [...new Set(owned.map((row) => row.pointerId))] satisfies Array<string>
+})
 
-async function listSystemInboundDedupePointersOwnedByMessages(input: {
-	db: D1Database
-	messageIds: ReadonlyArray<string>
-}): Promise<Array<{ pointerId: string; messageId: string }>> {
-	if (input.messageIds.length === 0) return []
+const listSystemInboundDedupePointersOwnedByMessages = Effect.fn(
+	'system-inbound-dedupe.listSystemInboundDedupePointersOwnedByMessages',
+)(function* (input: { db: D1Database; messageIds: ReadonlyArray<string> }) {
+	if (input.messageIds.length === 0)
+		return [] satisfies Array<{ pointerId: string; messageId: string }>
 	const statements = input.messageIds.map((messageId) =>
 		input.db
 			.prepare(
@@ -37,7 +40,10 @@ async function listSystemInboundDedupePointersOwnedByMessages(input: {
 			)
 			.bind(systemInboundDedupeProvider, messageId),
 	)
-	const batches = await input.db.batch(statements)
+	const batches = yield* d1(
+		'system-inbound-dedupe.listSystemInboundDedupePointersOwnedByMessages.batch',
+		() => input.db.batch(statements),
+	).pipe(Effect.mapError(outboundCause))
 	const owned: Array<{ pointerId: string; messageId: string }> = []
 	for (let index = 0; index < input.messageIds.length; index += 1) {
 		const messageId = input.messageIds[index]
@@ -48,8 +54,8 @@ async function listSystemInboundDedupePointersOwnedByMessages(input: {
 			owned.push({ pointerId: row.id, messageId })
 		}
 	}
-	return owned
-}
+	return owned satisfies Array<{ pointerId: string; messageId: string }>
+})
 
 export function tombstoneSystemInboundDedupePointerStatement(input: {
 	db: D1Database
@@ -80,14 +86,18 @@ export function tombstoneSystemInboundDedupePointerStatement(input: {
 		)
 }
 
-export async function systemInboundDedupeTombstoneStatements(input: {
+export const systemInboundDedupeTombstoneStatements = Effect.fn(
+	'system-inbound-dedupe.systemInboundDedupeTombstoneStatements',
+)(function* (input: {
 	db: D1Database
 	messageIds: ReadonlyArray<string>
 	now?: Date
-}): Promise<Array<D1PreparedStatement>> {
-	const owned = await listSystemInboundDedupePointersOwnedByMessages(input)
-	if (owned.length === 0) return []
-	const now = (input.now ?? new Date()).toISOString()
+}) {
+	const owned = yield* listSystemInboundDedupePointersOwnedByMessages(input)
+	if (owned.length === 0) return [] satisfies Array<D1PreparedStatement>
+	const now = (
+		input.now ?? new Date(yield* Clock.currentTimeMillis)
+	).toISOString()
 	return owned.map(({ pointerId, messageId }) =>
 		tombstoneSystemInboundDedupePointerStatement({
 			db: input.db,
@@ -95,5 +105,5 @@ export async function systemInboundDedupeTombstoneStatements(input: {
 			messageId,
 			now,
 		}),
-	)
-}
+	) satisfies Array<D1PreparedStatement>
+})

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { expect, test } from 'vitest'
@@ -43,7 +44,7 @@ async function seedVerifiedAccount(input: { email: string }) {
 
 test('sendOutboundEmail mirrors outbound message graph into Mailbox on success', async () => {
 	silenceIncidentalRuntimeWarnings()
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	const accountEmail = `mailbox-sent-${crypto.randomUUID()}@example.com`
 	const userId = testStableUserIdFromEmail(accountEmail)
 	await seedVerifiedAccount({ email: accountEmail })
@@ -58,21 +59,23 @@ test('sendOutboundEmail mirrors outbound message graph into Mailbox on success',
 		},
 	}
 
-	const result = await sendOutboundEmail({
-		env: sendEnv,
-		userId: ownerIdFromStored(userId),
-		accountEmail,
-		recipientPolicy: 'self',
-		subject: 'Mailbox mirror sent',
-		text: 'Mirrored body',
-		attachments: [
-			{
-				filename: 'note.pdf',
-				contentType: 'application/pdf',
-				contentBase64: bytesToBase64(pdfBytes),
-			},
-		],
-	})
+	const result = await runEdge(
+		sendOutboundEmail({
+			env: sendEnv,
+			userId: ownerIdFromStored(userId),
+			accountEmail,
+			recipientPolicy: 'self',
+			subject: 'Mailbox mirror sent',
+			text: 'Mirrored body',
+			attachments: [
+				{
+					filename: 'note.pdf',
+					contentType: 'application/pdf',
+					contentBase64: bytesToBase64(pdfBytes),
+				},
+			],
+		}),
+	)
 
 	expect(result.status).toBe('sent')
 	expect(result.message.threadId).toBeTruthy()
@@ -118,7 +121,7 @@ test('sendOutboundEmail mirrors outbound message graph into Mailbox on success',
 
 test('sendOutboundEmail mirrors failed outbound graph into Mailbox', async () => {
 	silenceIncidentalRuntimeWarnings(['cloudflare-email-api-failed'])
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	const accountEmail = `mailbox-fail-${crypto.randomUUID()}@example.com`
 	const userId = testStableUserIdFromEmail(accountEmail)
 	await seedVerifiedAccount({ email: accountEmail })
@@ -135,21 +138,23 @@ test('sendOutboundEmail mirrors failed outbound graph into Mailbox', async () =>
 		{ onUnhandledFrame: 'bypass' },
 	)
 
-	const result = await sendOutboundEmail({
-		env: {
-			...env,
-			APP_BASE_URL: platformBaseUrl,
-			EMAIL: undefined as unknown as SendEmail,
-			CLOUDFLARE_ACCOUNT_ID: 'account-123',
-			CLOUDFLARE_API_BASE_URL: 'https://api.cloudflare.test',
-			CLOUDFLARE_API_TOKEN: 'token-123',
-		},
-		userId: ownerIdFromStored(userId),
-		accountEmail,
-		recipientPolicy: 'self',
-		subject: 'Mailbox mirror failed',
-		text: 'Body',
-	})
+	const result = await runEdge(
+		sendOutboundEmail({
+			env: {
+				...env,
+				APP_BASE_URL: platformBaseUrl,
+				EMAIL: undefined as unknown as SendEmail,
+				CLOUDFLARE_ACCOUNT_ID: 'account-123',
+				CLOUDFLARE_API_BASE_URL: 'https://api.cloudflare.test',
+				CLOUDFLARE_API_TOKEN: 'token-123',
+			},
+			userId: ownerIdFromStored(userId),
+			accountEmail,
+			recipientPolicy: 'self',
+			subject: 'Mailbox mirror failed',
+			text: 'Body',
+		}),
+	)
 
 	expect(result.status).toBe('failed')
 	expect(result.error).toBe('provider down')

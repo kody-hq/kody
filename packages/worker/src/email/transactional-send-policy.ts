@@ -8,6 +8,8 @@
  *   static MX seed as fallback).
  */
 
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { sendCloudflareEmail } from '#app/email/cloudflare-email.ts'
 import type { OutboundEmail } from '@kody-internal/shared/outbound-email.ts'
 import {
@@ -113,18 +115,20 @@ function isPasswordResetKind(kind: string | undefined) {
 	)
 }
 
-export async function gateTransactionalSend(input: {
+export const gateTransactionalSend = Effect.fn(
+	'transactional-send-policy.gateTransactionalSend',
+)(function* (input: {
 	db: D1Database
 	recipient: string
 	category: TransactionalEmailCategory
 	kind?: string
 	now?: Date
 	fetchImpl?: typeof fetch
-}): Promise<TransactionalSendGateResult> {
+}) {
 	// Fail open when policy tables are missing or the lookup errors: a broken
 	// gate must not take down essential or holdable transactional mail.
-	try {
-		const suppression = await loadRecipientSuppression({
+	return yield* Effect.gen(function* () {
+		const suppression = yield* loadRecipientSuppression({
 			db: input.db,
 			recipient: input.recipient,
 		})
@@ -133,7 +137,7 @@ export async function gateTransactionalSend(input: {
 				allowed: false,
 				code: 'recipient_suppressed',
 				message: recipientSuppressedMessage,
-			}
+			} satisfies TransactionalSendGateResult
 		}
 		// Signup verification reads the same row through the verification
 		// send block (verification-email-cap.ts), which returns its own 409.
@@ -146,10 +150,10 @@ export async function gateTransactionalSend(input: {
 				code: 'recipient_hard_bounce',
 				message:
 					'Password reset email was not sent because this address previously hard-bounced.',
-			}
+			} satisfies TransactionalSendGateResult
 		}
 
-		const cooldown = await assertEmailRecipientSendable({
+		const cooldown = yield* assertEmailRecipientSendable({
 			db: input.db,
 			recipient: input.recipient,
 			now: input.now,
@@ -160,14 +164,14 @@ export async function gateTransactionalSend(input: {
 				code: 'recipient_cooldown',
 				message: cooldown.message,
 				cooldownUntil: cooldown.cooldownUntil,
-			}
+			} satisfies TransactionalSendGateResult
 		}
 
 		if (input.category === 'essential') {
-			return { allowed: true }
+			return { allowed: true } satisfies TransactionalSendGateResult
 		}
 
-		const rejectingProvider = await findActiveRejectingProviderForRecipient({
+		const rejectingProvider = yield* findActiveRejectingProviderForRecipient({
 			db: input.db,
 			recipient: input.recipient,
 			now: input.now,
@@ -179,24 +183,30 @@ export async function gateTransactionalSend(input: {
 				code: 'provider_hold',
 				message: emailProviderHoldMessage,
 				providerKey: rejectingProvider,
-			}
+			} satisfies TransactionalSendGateResult
 		}
-		return { allowed: true }
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error)
-		// Pre-migration schemas, stripped test doubles, and missing `.first`
-		// stubs must not take down mail. Unexpected errors still warn.
-		if (
-			error instanceof TypeError ||
-			/no such table/i.test(message) ||
-			/\.first is not a function/i.test(message)
-		) {
-			return { allowed: true }
-		}
-		console.warn('transactional-send-gate-failed', error)
-		return { allowed: true }
-	}
-}
+		return { allowed: true } satisfies TransactionalSendGateResult
+	})
+		.pipe(Effect.catchDefect((defect) => Effect.fail(defect)))
+		.pipe(
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					const message = error instanceof Error ? error.message : String(error)
+					// Pre-migration schemas, stripped test doubles, and missing `.first`
+					// stubs must not take down mail. Unexpected errors still warn.
+					if (
+						error instanceof TypeError ||
+						/no such table/i.test(message) ||
+						/\.first is not a function/i.test(message)
+					) {
+						return { allowed: true } satisfies TransactionalSendGateResult
+					}
+					console.warn('transactional-send-gate-failed', error)
+					return { allowed: true } satisfies TransactionalSendGateResult
+				}),
+			),
+		)
+})
 
 type CloudflareConfig = {
 	accountId?: string
@@ -222,7 +232,9 @@ export type GatedTransactionalSendResult =
  * outcomes look like a skipped send so callers that already treat
  * `ok: false` as non-throwing keep working.
  */
-export async function sendGatedTransactionalEmail(input: {
+export const sendGatedTransactionalEmail = Effect.fn(
+	'transactional-send-policy.sendGatedTransactionalEmail',
+)(function* (input: {
 	db: D1Database
 	config: CloudflareConfig
 	category: TransactionalEmailCategory
@@ -236,7 +248,7 @@ export async function sendGatedTransactionalEmail(input: {
 		>
 	now?: Date
 	fetchImpl?: typeof fetch
-}): Promise<GatedTransactionalSendResult> {
+}) {
 	const recipients = (
 		Array.isArray(input.message.to) ? input.message.to : [input.message.to]
 	).filter(Boolean)
@@ -244,11 +256,11 @@ export async function sendGatedTransactionalEmail(input: {
 		return {
 			ok: false,
 			error: 'Transactional email requires a recipient.',
-		}
+		} satisfies GatedTransactionalSendResult
 	}
 
 	for (const recipient of recipients) {
-		const gate = await gateTransactionalSend({
+		const gate = yield* gateTransactionalSend({
 			db: input.db,
 			recipient,
 			category: input.category,
@@ -270,12 +282,15 @@ export async function sendGatedTransactionalEmail(input: {
 			code: gate.code,
 			providerKey: gate.providerKey,
 			cooldownUntil: gate.cooldownUntil,
-		}
+		} satisfies GatedTransactionalSendResult
 	}
 
-	const result = await sendCloudflareEmail(input.config, input.message)
+	const result = yield* legacy(
+		'transactional-send-policy.sendGatedTransactionalEmail.sendCloudflareEmail',
+		() => sendCloudflareEmail(input.config, input.message),
+	)
 	if (result.ok) {
-		await recordSystemEmailSends({
+		yield* recordSystemEmailSends({
 			db: input.db,
 			providerMessageId: result.messageId,
 			recipients,
@@ -284,7 +299,7 @@ export async function sendGatedTransactionalEmail(input: {
 			now: input.now,
 		})
 	}
-	return result
-}
+	return result satisfies GatedTransactionalSendResult
+})
 
 export { emailProviderHoldMessage, emailRecipientCooldownBlockedMessage }

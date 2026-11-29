@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import {
@@ -26,16 +27,20 @@ function dbWithMarker(
 
 test('USER writes require the authority marker while system writes are unaffected', async () => {
 	await expect(
-		assertUserEmailGraphAuthority({
-			db: dbWithMarker(null),
-			ownerId: ownerIdFromStored('user-1'),
-		}),
+		runEdge(
+			assertUserEmailGraphAuthority({
+				db: dbWithMarker(null),
+				ownerId: ownerIdFromStored('user-1'),
+			}),
+		),
 	).rejects.toThrow(/cutover marker is missing/)
 	await expect(
-		assertUserEmailGraphAuthority({
-			db: dbWithMarker(null),
-			ownerId: ownerIdFromStored('system:email'),
-		}),
+		runEdge(
+			assertUserEmailGraphAuthority({
+				db: dbWithMarker(null),
+				ownerId: ownerIdFromStored('system:email'),
+			}),
+		),
 	).resolves.toBeUndefined()
 	const db = dbWithMarker({
 		owner_count: 12,
@@ -43,11 +48,18 @@ test('USER writes require the authority marker while system writes are unaffecte
 		dropped_at: '2026-08-03T15:00:00.000Z',
 	})
 	await expect(
-		assertUserEmailGraphAuthority({ db, ownerId: ownerIdFromStored('user-1') }),
+		runEdge(
+			assertUserEmailGraphAuthority({
+				db,
+				ownerId: ownerIdFromStored('user-1'),
+			}),
+		),
 	).resolves.toBeUndefined()
-	await expect(loadUserEmailGraphAuthorityMarker(db)).resolves.toEqual({
-		ownerCount: 12,
-		frozenAt: '2026-08-03T00:00:00.000Z',
-		droppedAt: '2026-08-03T15:00:00.000Z',
-	})
+	await expect(runEdge(loadUserEmailGraphAuthorityMarker(db))).resolves.toEqual(
+		{
+			ownerCount: 12,
+			frozenAt: '2026-08-03T00:00:00.000Z',
+			droppedAt: '2026-08-03T15:00:00.000Z',
+		},
+	)
 })

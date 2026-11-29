@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { handleInboundEmail } from './inbound.ts'
@@ -201,7 +202,7 @@ test(
 		// The subscription runtime warns on optional lookups (e.g. MCP server
 		// refs) whose tables are not part of this test's schema.
 		silenceIncidentalRuntimeWarnings()
-		await ensureEmailTestSchema(env.APP_DB)
+		await runEdge(ensureEmailTestSchema(env.APP_DB))
 		await ensureUsageRollupsTestSchema(env.APP_DB)
 		await ensurePackageSubscriptionTestSchema(env.APP_DB)
 		await ensureRbacTestSchema(env.APP_DB)
@@ -227,10 +228,12 @@ test(
 		using _kv = useBundleKv(bundleKv)
 
 		await deliverSystemMailAndDrain('postmaster', 'Delivery report')
-		const [stored] = await listSystemEmailMessages({
-			db: env.APP_DB,
-			limit: 1,
-		})
+		const [stored] = await runEdge(
+			listSystemEmailMessages({
+				db: env.APP_DB,
+				limit: 1,
+			}),
+		)
 		if (!stored) throw new Error('Expected stored system message')
 
 		// The keyed idempotency ledger lives in each owner's RunLog DO now.

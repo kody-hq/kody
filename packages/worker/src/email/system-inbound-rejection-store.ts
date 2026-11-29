@@ -1,10 +1,13 @@
+import * as Effect from 'effect/Effect'
 import { assertSystemEmailGraphAuthority } from './system-email-authority.ts'
 import { systemEmailOwnerId } from './email-owner.ts'
 import { commitSystemInboundEventMutations } from './system-inbound-delivery-transaction.ts'
 
 const systemInboundProvider = 'cloudflare-email-routing'
 
-export async function recordBoundedSystemEmailRejection(input: {
+export const recordBoundedSystemEmailRejection = Effect.fn(
+	'system-inbound-rejection-store.recordBoundedSystemEmailRejection',
+)(function* (input: {
 	db: D1Database
 	inboxId: string
 	recipient: string
@@ -13,7 +16,7 @@ export async function recordBoundedSystemEmailRejection(input: {
 	now: Date
 	detailLimit: number
 }) {
-	await assertSystemEmailGraphAuthority(input.db)
+	yield* assertSystemEmailGraphAuthority(input.db)
 	const day = input.now.toISOString().slice(0, 10)
 	const aggregateId = `email-rejections:${input.inboxId}:${day}`
 	const detailId = crypto.randomUUID()
@@ -26,7 +29,7 @@ export async function recordBoundedSystemEmailRejection(input: {
 		last_phase: input.phase,
 		last_at: now,
 	})
-	const { mutationResults } = await commitSystemInboundEventMutations({
+	const { mutationResults } = yield* commitSystemInboundEventMutations({
 		db: input.db,
 		mutations: [
 			{
@@ -107,9 +110,9 @@ export async function recordBoundedSystemEmailRejection(input: {
 		(aggregateResult?.results?.[0] as { count?: unknown } | undefined)?.count,
 	)
 	if (!Number.isSafeInteger(count) || count < 1) {
-		throw new Error(
-			'System email rejection aggregate returned an invalid count.',
+		return yield* Effect.fail(
+			new Error('System email rejection aggregate returned an invalid count.'),
 		)
 	}
 	return count
-}
+})

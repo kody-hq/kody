@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
@@ -20,19 +21,21 @@ test('sendViaCloudflareEmailProvider prefers the EMAIL binding and skips REST', 
 		{ onUnhandledFrame: 'bypass' },
 	)
 	const send = vi.fn(async () => ({ messageId: 'binding-1' }))
-	const result = await sendViaCloudflareEmailProvider({
-		env: {
-			EMAIL: { send } as unknown as SendEmail,
-			CLOUDFLARE_ACCOUNT_ID: mockAccountId,
-			CLOUDFLARE_API_BASE_URL: 'https://api.cloudflare.test',
-			CLOUDFLARE_API_TOKEN: 'token',
-		},
-		from: 'owner@inbox.example.com',
-		to: ['pager@example.com'],
-		subject: 'Verify',
-		html: '<p>Verify</p>',
-		text: 'Verify',
-	})
+	const result = await runEdge(
+		sendViaCloudflareEmailProvider({
+			env: {
+				EMAIL: { send } as unknown as SendEmail,
+				CLOUDFLARE_ACCOUNT_ID: mockAccountId,
+				CLOUDFLARE_API_BASE_URL: 'https://api.cloudflare.test',
+				CLOUDFLARE_API_TOKEN: 'token',
+			},
+			from: 'owner@inbox.example.com',
+			to: ['pager@example.com'],
+			subject: 'Verify',
+			html: '<p>Verify</p>',
+			text: 'Verify',
+		}),
+	)
 	expect(result).toEqual({ messageId: 'binding-1', via: 'binding' })
 	expect(send).toHaveBeenCalledOnce()
 	expect(send).toHaveBeenCalledWith(
@@ -60,19 +63,21 @@ test('sendViaCloudflareEmailProvider falls back to REST when the binding throws'
 	const send = vi.fn(async () => {
 		throw new Error('binding unavailable')
 	})
-	const result = await sendViaCloudflareEmailProvider({
-		env: {
-			EMAIL: { send } as unknown as SendEmail,
-			CLOUDFLARE_ACCOUNT_ID: mockAccountId,
-			CLOUDFLARE_API_BASE_URL: 'https://api.cloudflare.test',
-			CLOUDFLARE_API_TOKEN: 'token',
-		},
-		from: 'owner@inbox.example.com',
-		to: ['pager@example.com'],
-		subject: 'Verify',
-		html: '<p>Verify</p>',
-		text: 'Verify',
-	})
+	const result = await runEdge(
+		sendViaCloudflareEmailProvider({
+			env: {
+				EMAIL: { send } as unknown as SendEmail,
+				CLOUDFLARE_ACCOUNT_ID: mockAccountId,
+				CLOUDFLARE_API_BASE_URL: 'https://api.cloudflare.test',
+				CLOUDFLARE_API_TOKEN: 'token',
+			},
+			from: 'owner@inbox.example.com',
+			to: ['pager@example.com'],
+			subject: 'Verify',
+			html: '<p>Verify</p>',
+			text: 'Verify',
+		}),
+	)
 	expect(result).toEqual({
 		messageId: 'rest-after-binding-fail',
 		via: 'rest',
@@ -107,31 +112,35 @@ test('sendViaCloudflareEmailProvider falls back to REST and rejects permanent bo
 		{ onUnhandledFrame: 'bypass' },
 	)
 	await expect(
-		sendViaCloudflareEmailProvider({
-			env: {
-				CLOUDFLARE_ACCOUNT_ID: mockAccountId,
-				CLOUDFLARE_API_BASE_URL: 'https://api.cloudflare.test',
-				CLOUDFLARE_API_TOKEN: 'token',
-			},
-			from: 'owner@inbox.example.com',
-			to: ['pager@example.com'],
-			subject: 'Verify',
-			html: '<p>Verify</p>',
-			text: 'Verify',
-		}),
+		runEdge(
+			sendViaCloudflareEmailProvider({
+				env: {
+					CLOUDFLARE_ACCOUNT_ID: mockAccountId,
+					CLOUDFLARE_API_BASE_URL: 'https://api.cloudflare.test',
+					CLOUDFLARE_API_TOKEN: 'token',
+				},
+				from: 'owner@inbox.example.com',
+				to: ['pager@example.com'],
+				subject: 'Verify',
+				html: '<p>Verify</p>',
+				text: 'Verify',
+			}),
+		),
 	).rejects.toThrow(/permanently bounced/)
 })
 
 test('sendViaCloudflareEmailProvider surfaces a skipped credential error', async () => {
 	await expect(
-		sendViaCloudflareEmailProvider({
-			env: {},
-			from: 'owner@inbox.example.com',
-			to: ['pager@example.com'],
-			subject: 'Verify',
-			html: '<p>Verify</p>',
-			text: 'Verify',
-		}),
+		runEdge(
+			sendViaCloudflareEmailProvider({
+				env: {},
+				from: 'owner@inbox.example.com',
+				to: ['pager@example.com'],
+				subject: 'Verify',
+				html: '<p>Verify</p>',
+				text: 'Verify',
+			}),
+		),
 	).rejects.toBeInstanceOf(CloudflareEmailProviderSkippedError)
 })
 
@@ -154,18 +163,20 @@ test('sendViaCloudflareEmailProvider sends Cc on the REST fallback and only fail
 		],
 		{ onUnhandledFrame: 'bypass' },
 	)
-	const result = await sendViaCloudflareEmailProvider({
-		env: {
-			CLOUDFLARE_ACCOUNT_ID: mockAccountId,
-			CLOUDFLARE_API_BASE_URL: 'https://api.cloudflare.test',
-			CLOUDFLARE_API_TOKEN: 'token',
-		},
-		from: 'owner@inbox.example.com',
-		to: ['dan@example.com'],
-		cc: ['carol@example.com'],
-		subject: 'Re: Kickoff',
-		text: 'Thanks',
-	})
+	const result = await runEdge(
+		sendViaCloudflareEmailProvider({
+			env: {
+				CLOUDFLARE_ACCOUNT_ID: mockAccountId,
+				CLOUDFLARE_API_BASE_URL: 'https://api.cloudflare.test',
+				CLOUDFLARE_API_TOKEN: 'token',
+			},
+			from: 'owner@inbox.example.com',
+			to: ['dan@example.com'],
+			cc: ['carol@example.com'],
+			subject: 'Re: Kickoff',
+			text: 'Thanks',
+		}),
+	)
 	expect(result).toEqual({ messageId: 'rest-cc', via: 'rest' })
 	expect(bodies[0]).toMatchObject({
 		to: 'dan@example.com',

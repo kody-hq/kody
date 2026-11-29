@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { recordUsage } from '#worker/usage/record-usage.ts'
 import { normalizeEmailAddress, normalizeSubject } from './address.ts'
 import { RetryableInboundStorageError } from './email-raw-mime-store.ts'
@@ -46,32 +49,40 @@ function warnRejectionAuditWriteFailed(error: unknown) {
 	console.warn('email-rejection-audit-write-failed', error)
 }
 
-async function cleanupSystemInboundDurability(input: {
-	env: Pick<Env, 'APP_DB' | 'EMAIL_BLOBS'>
-}) {
-	try {
-		await reconcileSystemStaleInboundDeliveries({
-			db: input.env.APP_DB,
-			blobs: input.env.EMAIL_BLOBS,
-		})
-		await pruneSystemExpiredInboundDedupePointers({
-			db: input.env.APP_DB,
-		})
-		await deleteEmptySystemEmailThreads({
-			db: input.env.APP_DB,
-			before: new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString(),
-			limit: 20,
-		})
-	} catch (error) {
+const cleanupSystemInboundDurability = Effect.fn(
+	'system-inbound-email.cleanupSystemInboundDurability',
+)(function* (input: { env: Pick<Env, 'APP_DB' | 'EMAIL_BLOBS'> }) {
+	const attempt1 = yield* Effect.result(
+		Effect.gen(function* () {
+			yield* reconcileSystemStaleInboundDeliveries({
+				db: input.env.APP_DB,
+				blobs: input.env.EMAIL_BLOBS,
+			})
+			yield* pruneSystemExpiredInboundDedupePointers({
+				db: input.env.APP_DB,
+			})
+			yield* deleteEmptySystemEmailThreads({
+				db: input.env.APP_DB,
+				before: new Date(
+					(yield* Clock.currentTimeMillis) - 48 * 60 * 60 * 1000,
+				).toISOString(),
+				limit: 20,
+			})
+		}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+	)
+	if (attempt1._tag === 'Failure') {
+		const error = attempt1.failure
 		console.warn(
 			'inbound-email-durability-cleanup-failed',
 			systemEmailOwnerId,
 			error,
 		)
 	}
-}
+})
 
-export async function handleSystemInboundEmail(input: {
+export const handleSystemInboundEmail = Effect.fn(
+	'system-inbound-email.handleSystemInboundEmail',
+)(function* (input: {
 	message: ForwardableEmailMessage
 	env: Pick<
 		Env,
@@ -88,8 +99,8 @@ export async function handleSystemInboundEmail(input: {
 	systemDomain: string
 	ctx?: ExecutionContext
 }) {
-	await assertSystemEmailGraphAuthority(input.env.APP_DB)
-	const provisioned = await ensureSystemEmailInbox({
+	yield* assertSystemEmailGraphAuthority(input.env.APP_DB)
+	const provisioned = yield* ensureSystemEmailInbox({
 		db: input.env.APP_DB,
 		localPart: input.localPart,
 		domain: input.systemDomain,
@@ -99,26 +110,35 @@ export async function handleSystemInboundEmail(input: {
 		return
 	}
 	const { inbox } = provisioned
-	const receiveStartedAtMs = Date.now()
-	const recordReceiveUsage = async (recordInput: {
+	const receiveStartedAtMs = yield* Clock.currentTimeMillis
+	const recordReceiveUsage = Effect.fn(
+		'system-inbound-email.recordReceiveUsage',
+	)(function* (recordInput: {
 		entityId?: string | null
 		outcome: 'success' | 'error'
-	}) => {
-		await recordUsage(input.env, {
-			userId: systemEmailOwnerId,
-			eventType: 'email_received',
-			entityId: recordInput.entityId ?? null,
-			bytes: input.message.rawSize,
-			durationMs: Date.now() - receiveStartedAtMs,
-			outcome: recordInput.outcome,
-			actorUserId: '',
-			automationSource: 'email',
+	}) {
+		yield* Effect.gen(function* () {
+			const outboundArg0 = yield* Clock.currentTimeMillis
+			return yield* legacy(
+				'system-inbound-email.recordReceiveUsage.recordUsage',
+				() =>
+					recordUsage(input.env, {
+						userId: systemEmailOwnerId,
+						eventType: 'email_received',
+						entityId: recordInput.entityId ?? null,
+						bytes: input.message.rawSize,
+						durationMs: outboundArg0 - receiveStartedAtMs,
+						outcome: recordInput.outcome,
+						actorUserId: '',
+						automationSource: 'email',
+					}),
+			)
 		})
-	}
+	})
 
 	const systemSenderAddress = normalizeEmailAddress(input.message.from)
 	if (systemSenderAddress) {
-		const senderRule = await evaluateEmailSenderRules({
+		const senderRule = yield* evaluateEmailSenderRules({
 			db: input.env.APP_DB,
 			userId: systemEmailOwnerId,
 			senderAddress: systemSenderAddress,
@@ -126,7 +146,7 @@ export async function handleSystemInboundEmail(input: {
 		if (senderRule?.effect === 'block') {
 			const reason = 'Message rejected by recipient policy.'
 			input.message.setReject(reason)
-			await recordBoundedEmailRejectionEvent({
+			yield* recordBoundedEmailRejectionEvent({
 				env: input.env,
 				db: input.env.APP_DB,
 				userId: systemEmailOwnerId,
@@ -134,15 +154,19 @@ export async function handleSystemInboundEmail(input: {
 				recipient: input.recipient,
 				reason,
 				phase: 'sender-policy',
-			}).catch(warnRejectionAuditWriteFailed)
-			await recordReceiveUsage({ outcome: 'error' })
+			}).pipe(
+				Effect.catch((error) =>
+					Effect.sync(() => warnRejectionAuditWriteFailed(error)),
+				),
+			)
+			yield* recordReceiveUsage({ outcome: 'error' })
 			return
 		}
 	}
 
 	if (input.message.rawSize > maxSurvivableInboundRawBytes) {
 		input.message.setReject('Recipient mailbox is over quota.')
-		await recordBoundedEmailRejectionEvent({
+		yield* recordBoundedEmailRejectionEvent({
 			env: input.env,
 			db: input.env.APP_DB,
 			userId: systemEmailOwnerId,
@@ -150,21 +174,26 @@ export async function handleSystemInboundEmail(input: {
 			recipient: input.recipient,
 			reason: `Inbound email raw MIME is too large (${input.message.rawSize} bytes, max ${maxSurvivableInboundRawBytes}).`,
 			phase: 'size',
-		}).catch(warnRejectionAuditWriteFailed)
-		await recordReceiveUsage({ outcome: 'error' })
+		}).pipe(
+			Effect.catch((error) =>
+				Effect.sync(() => warnRejectionAuditWriteFailed(error)),
+			),
+		)
+		yield* recordReceiveUsage({ outcome: 'error' })
 		return
 	}
 
-	await cleanupSystemInboundDurability({ env: input.env })
-	let prepared
-	try {
-		prepared = await readAndPrepareForwardableEmailRawMime(input.message, {
+	yield* cleanupSystemInboundDurability({ env: input.env })
+	const attempt2 = yield* Effect.result(
+		readAndPrepareForwardableEmailRawMime(input.message, {
 			maxKeptBytes: systemEmailLimits.maxMessageBytes,
-		})
-	} catch (error) {
+		}).pipe(Effect.catchDefect(Effect.fail)),
+	)
+	if (attempt2._tag === 'Failure') {
+		const error = attempt2.failure
 		if (error instanceof InboundRawMimeTooLargeError) {
 			input.message.setReject('Recipient mailbox is over quota.')
-			await recordBoundedEmailRejectionEvent({
+			yield* recordBoundedEmailRejectionEvent({
 				env: input.env,
 				db: input.env.APP_DB,
 				userId: systemEmailOwnerId,
@@ -172,26 +201,37 @@ export async function handleSystemInboundEmail(input: {
 				recipient: input.recipient,
 				reason: error.message,
 				phase: 'size',
-			}).catch(warnRejectionAuditWriteFailed)
-			await recordReceiveUsage({ outcome: 'error' })
+			}).pipe(
+				Effect.catch((error) =>
+					Effect.sync(() => warnRejectionAuditWriteFailed(error)),
+				),
+			)
+			yield* recordReceiveUsage({ outcome: 'error' })
 			return
 		}
-		throw new RetryableInboundStorageError(
-			'Failed to read inbound raw MIME; delivery should be retried.',
-			error,
+		return yield* Effect.fail(
+			new RetryableInboundStorageError(
+				'Failed to read inbound raw MIME; delivery should be retried.',
+				error,
+			),
 		)
 	}
-	const quotaNow = new Date()
-	const candidateDelivery = await buildInboundDelivery({
-		userId: systemEmailOwnerId,
-		inboxId: inbox.id,
-		recipient: input.recipient,
-		envelopeFrom: input.message.from,
-		rawMime: prepared.rawMime,
-		quotaDay: systemInboundQuotaDay(quotaNow),
-		now: quotaNow,
-	})
-	const activeWindow = await getSystemInboundDeliveryWindow({
+	const prepared = attempt2.success
+	const quotaNow = new Date(yield* Clock.currentTimeMillis)
+	const candidateDelivery = yield* legacy(
+		'system-inbound-email.handleSystemInboundEmail.buildInboundDelivery',
+		() =>
+			buildInboundDelivery({
+				userId: systemEmailOwnerId,
+				inboxId: inbox.id,
+				recipient: input.recipient,
+				envelopeFrom: input.message.from,
+				rawMime: prepared.rawMime,
+				quotaDay: systemInboundQuotaDay(quotaNow),
+				now: quotaNow,
+			}),
+	)
+	const activeWindow = yield* getSystemInboundDeliveryWindow({
 		db: input.env.APP_DB,
 		fingerprint: candidateDelivery.fingerprint,
 		now: quotaNow,
@@ -203,17 +243,17 @@ export async function handleSystemInboundEmail(input: {
 		return
 	}
 	let delivery = activeWindow ?? candidateDelivery
-	let existingDelivery = await getSystemInboundDelivery({
+	let existingDelivery = yield* getSystemInboundDelivery({
 		db: input.env.APP_DB,
 		deliveryId: delivery.deliveryId,
 	})
 	if (!existingDelivery) {
-		const storedMessages = await countStoredSystemEmailMessages({
+		const storedMessages = yield* countStoredSystemEmailMessages({
 			db: input.env.APP_DB,
 		})
 		if (storedMessages >= systemEmailLimits.maxStoredMessages) {
 			input.message.setReject('Recipient mailbox is over quota.')
-			await recordBoundedEmailRejectionEvent({
+			yield* recordBoundedEmailRejectionEvent({
 				env: input.env,
 				db: input.env.APP_DB,
 				userId: systemEmailOwnerId,
@@ -221,18 +261,26 @@ export async function handleSystemInboundEmail(input: {
 				recipient: input.recipient,
 				reason: `System inbox stored-message cap ${systemEmailLimits.maxStoredMessages} reached.`,
 				phase: 'system-limit',
-			}).catch(warnRejectionAuditWriteFailed)
-			await recordReceiveUsage({ outcome: 'error' })
+			}).pipe(
+				Effect.catch((error) =>
+					Effect.sync(() => warnRejectionAuditWriteFailed(error)),
+				),
+			)
+			yield* recordReceiveUsage({ outcome: 'error' })
 			return
 		}
-		const receivesToday = await readSystemInboundReceiveCount({
-			db: input.env.APP_DB,
-			localPart: input.localPart,
-			day: systemInboundQuotaDay(quotaNow),
-		})
+		const receivesToday = yield* legacy(
+			'system-inbound-email.handleSystemInboundEmail.readSystemInboundReceiveCount',
+			() =>
+				readSystemInboundReceiveCount({
+					db: input.env.APP_DB,
+					localPart: input.localPart,
+					day: systemInboundQuotaDay(quotaNow),
+				}),
+		)
 		if (receivesToday >= systemEmailLimits.maxReceivesPerDay) {
 			input.message.setReject('Recipient mailbox is over quota.')
-			await recordBoundedEmailRejectionEvent({
+			yield* recordBoundedEmailRejectionEvent({
 				env: input.env,
 				db: input.env.APP_DB,
 				userId: systemEmailOwnerId,
@@ -240,13 +288,17 @@ export async function handleSystemInboundEmail(input: {
 				recipient: input.recipient,
 				reason: `System inbox daily receive cap ${systemEmailLimits.maxReceivesPerDay} reached for ${input.localPart}.`,
 				phase: 'system-limit',
-			}).catch(warnRejectionAuditWriteFailed)
-			await recordReceiveUsage({ outcome: 'error' })
+			}).pipe(
+				Effect.catch((error) =>
+					Effect.sync(() => warnRejectionAuditWriteFailed(error)),
+				),
+			)
+			yield* recordReceiveUsage({ outcome: 'error' })
 			return
 		}
 	}
 	if (!activeWindow) {
-		delivery = await claimSystemInboundDeliveryWindow({
+		delivery = yield* claimSystemInboundDeliveryWindow({
 			db: input.env.APP_DB,
 			delivery: candidateDelivery,
 			now: quotaNow,
@@ -261,7 +313,7 @@ export async function handleSystemInboundEmail(input: {
 			!existingDelivery ||
 			existingDelivery.deliveryId !== delivery.deliveryId
 		) {
-			existingDelivery = await getSystemInboundDelivery({
+			existingDelivery = yield* getSystemInboundDelivery({
 				db: input.env.APP_DB,
 				deliveryId: delivery.deliveryId,
 			})
@@ -269,7 +321,7 @@ export async function handleSystemInboundEmail(input: {
 	}
 	const claim = existingDelivery
 		? { delivery: existingDelivery, overLimit: false as const }
-		: await chargeSystemInboundDeliveryOnce({
+		: yield* chargeSystemInboundDeliveryOnce({
 				db: input.env.APP_DB,
 				delivery: {
 					...delivery,
@@ -281,7 +333,7 @@ export async function handleSystemInboundEmail(input: {
 			})
 	if (claim.overLimit || !claim.delivery) {
 		input.message.setReject('Recipient mailbox is over quota.')
-		await recordBoundedEmailRejectionEvent({
+		yield* recordBoundedEmailRejectionEvent({
 			env: input.env,
 			db: input.env.APP_DB,
 			userId: systemEmailOwnerId,
@@ -289,8 +341,12 @@ export async function handleSystemInboundEmail(input: {
 			recipient: input.recipient,
 			reason: `System inbox daily receive cap ${systemEmailLimits.maxReceivesPerDay} reached for ${input.localPart}.`,
 			phase: 'system-limit',
-		}).catch(warnRejectionAuditWriteFailed)
-		await recordReceiveUsage({ outcome: 'error' })
+		}).pipe(
+			Effect.catch((error) =>
+				Effect.sync(() => warnRejectionAuditWriteFailed(error)),
+			),
+		)
+		yield* recordReceiveUsage({ outcome: 'error' })
 		return
 	}
 	const claimedDelivery = claim.delivery
@@ -301,45 +357,60 @@ export async function handleSystemInboundEmail(input: {
 		return
 	}
 	if (claimedDelivery.state === 'received') {
-		const existing = await getSystemEmailMessageById({
+		const existing = yield* getSystemEmailMessageById({
 			db: input.env.APP_DB,
 			messageId: claimedDelivery.messageId,
 		})
 		if (existing) {
-			await scheduleInboundDeliveryEffects({
-				env: input.env,
-				userId: systemEmailOwnerId,
-				deliveryId: claimedDelivery.deliveryId,
-				durationMs: Date.now() - receiveStartedAtMs,
-				ctx: input.ctx,
-				logLabel: 'System inbound email effect reconciliation failed',
+			yield* Effect.gen(function* () {
+				const outboundArg0 = yield* Clock.currentTimeMillis
+				return yield* legacy(
+					'system-inbound-email.handleSystemInboundEmail.scheduleInboundDeliveryEffects',
+					() =>
+						scheduleInboundDeliveryEffects({
+							env: input.env,
+							userId: systemEmailOwnerId,
+							deliveryId: claimedDelivery.deliveryId,
+							durationMs: outboundArg0 - receiveStartedAtMs,
+							ctx: input.ctx,
+							logLabel: 'System inbound email effect reconciliation failed',
+						}),
+				)
 			})
 			return
 		}
 	}
-	let parsed
-	try {
-		parsed = mergePreparedInboundParse(
-			await parseForwardableEmailRawMime(input.message, prepared.rawMime),
-			prepared,
-		)
-	} catch (error) {
+	const attempt3 = yield* Effect.result(
+		Effect.gen(function* () {
+			return mergePreparedInboundParse(
+				yield* parseForwardableEmailRawMime(input.message, prepared.rawMime),
+				prepared,
+			)
+		}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+	)
+	if (attempt3._tag === 'Failure') {
+		const error = attempt3.failure
 		const reason =
 			error instanceof Error ? error.message : 'Failed to parse inbound email.'
-		const transitioned = await markSystemInboundDeliveryRejected({
+		const transitioned = yield* markSystemInboundDeliveryRejected({
 			db: input.env.APP_DB,
 			delivery: claimedDelivery,
 			reason,
-		}).catch((transitionError: unknown) => {
-			warnRejectionAuditWriteFailed(transitionError)
-			throw transitionError
-		})
+		}).pipe(
+			Effect.catch((transitionError: unknown) =>
+				Effect.gen(function* () {
+					warnRejectionAuditWriteFailed(transitionError)
+					return yield* Effect.fail(transitionError)
+				}),
+			),
+		)
 		if (transitioned) input.message.setReject(reason)
 		if (!transitioned) return
-		await recordReceiveUsage({ outcome: 'error' })
+		yield* recordReceiveUsage({ outcome: 'error' })
 		return
 	}
-	const storageClaim = await claimSystemInboundDeliveryStorage({
+	const parsed = attempt3.success
+	const storageClaim = yield* claimSystemInboundDeliveryStorage({
 		db: input.env.APP_DB,
 		delivery: claimedDelivery,
 		expectedAttachmentCount: parsed.attachments.length,
@@ -347,47 +418,67 @@ export async function handleSystemInboundEmail(input: {
 	})
 	if (!storageClaim.claimed) {
 		if (storageClaim.delivery?.state === 'received') return
-		throw new RetryableInboundStorageError(
-			'Inbound delivery is already being stored; retry the stable delivery.',
+		return yield* Effect.fail(
+			new RetryableInboundStorageError(
+				'Inbound delivery is already being stored; retry the stable delivery.',
+			),
 		)
 	}
 	if (!storageClaim.delivery) {
-		throw new RetryableInboundStorageError(
-			'Inbound delivery storage lease disappeared after it was claimed.',
+		return yield* Effect.fail(
+			new RetryableInboundStorageError(
+				'Inbound delivery storage lease disappeared after it was claimed.',
+			),
 		)
 	}
 	const storageDelivery = storageClaim.delivery
-	let storedResult
-	try {
-		storedResult = await storeIdempotentSystemInboundEmail({
+	const attempt4 = yield* Effect.result(
+		Effect.gen(function* () {
+			return yield* storeIdempotentSystemInboundEmail({
+				db: input.env.APP_DB,
+				blobs: input.env.EMAIL_BLOBS,
+				delivery: storageDelivery,
+				parsed,
+				subjectNormalized: normalizeSubject(parsed.subject),
+				now: new Date(yield* Clock.currentTimeMillis).toISOString(),
+			})
+		}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+	)
+	if (attempt4._tag === 'Failure') {
+		const error = attempt4.failure
+		yield* releaseSystemInboundDeliveryStorage({
 			db: input.env.APP_DB,
-			blobs: input.env.EMAIL_BLOBS,
 			delivery: storageDelivery,
-			parsed,
-			subjectNormalized: normalizeSubject(parsed.subject),
-			now: new Date().toISOString(),
-		})
-	} catch (error) {
-		await releaseSystemInboundDeliveryStorage({
-			db: input.env.APP_DB,
-			delivery: storageDelivery,
-		}).catch((releaseError) => {
-			console.error(
-				'inbound-email-storage-lease-release-failed',
-				storageDelivery.deliveryId,
-				releaseError,
-			)
-		})
-		throw error
+		}).pipe(
+			Effect.catch((releaseError) =>
+				Effect.sync(() => {
+					console.error(
+						'inbound-email-storage-lease-release-failed',
+						storageDelivery.deliveryId,
+						releaseError,
+					)
+				}),
+			),
+		)
+		return yield* Effect.fail(error)
 	}
+	const storedResult = attempt4.success
 	if (!storedResult.wonFinalization) return
-	await scheduleInboundDeliveryEffects({
-		env: input.env,
-		userId: systemEmailOwnerId,
-		deliveryId: storedResult.finalizedDelivery.deliveryId,
-		expectedFinalizationToken: storedResult.finalizedDelivery.finalizationToken,
-		durationMs: Date.now() - receiveStartedAtMs,
-		ctx: input.ctx,
-		logLabel: 'System inbound email effect dispatch failed',
+	yield* Effect.gen(function* () {
+		const outboundArg0 = yield* Clock.currentTimeMillis
+		return yield* legacy(
+			'system-inbound-email.handleSystemInboundEmail.scheduleInboundDeliveryEffects',
+			() =>
+				scheduleInboundDeliveryEffects({
+					env: input.env,
+					userId: systemEmailOwnerId,
+					deliveryId: storedResult.finalizedDelivery.deliveryId,
+					expectedFinalizationToken:
+						storedResult.finalizedDelivery.finalizationToken,
+					durationMs: outboundArg0 - receiveStartedAtMs,
+					ctx: input.ctx,
+					logLabel: 'System inbound email effect dispatch failed',
+				}),
+		)
 	})
-}
+})
