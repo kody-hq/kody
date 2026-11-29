@@ -180,6 +180,21 @@ export function createUploadedTargetBuilders(
 	}
 }
 
+/** The org flag publish checks apply to `.wasm` imports, for uploaded builds. */
+async function assertUploadedWasmAllowed(input: {
+	modules: WorkerLoaderModules
+	isAllowed: () => Promise<boolean>
+}) {
+	const wasmPath = Object.entries(input.modules).find(
+		([, module]) => typeof module !== 'string' && module.wasm !== undefined,
+	)?.[0]
+	if (wasmPath && !(await input.isAllowed())) {
+		throw new PublishBuildVerificationError(
+			`"${wasmPath}" is WebAssembly, which needs WebAssembly support (early access) for this package's org.`,
+		)
+	}
+}
+
 /**
  * Publish offload commit step, run on the RepoSession that owns the publish:
  * verify the sealed upload against the pushed commit, link the Kody
@@ -188,28 +203,6 @@ export function createUploadedTargetBuilders(
  * here, but verification, linking and writes still use Kody compute. The caller
  * advances `serving_commit` only after this returns ok.
  */
-/** The org flag publish checks apply to `.wasm` imports, for uploaded builds. */
-async function assertUploadedWasmAllowed(input: {
-	env: Env
-	ownerId: string
-	modules: WorkerLoaderModules
-}) {
-	const wasmPath = Object.entries(input.modules).find(
-		([, module]) => typeof module !== 'string' && module.wasm !== undefined,
-	)?.[0]
-	if (
-		wasmPath &&
-		!(await isPackageWasmModulesEnabledForOwner(
-			input.env.APP_DB,
-			input.ownerId,
-		))
-	) {
-		throw new PublishBuildVerificationError(
-			`"${wasmPath}" is WebAssembly, which needs WebAssembly support (early access) for this package's org.`,
-		)
-	}
-}
-
 export async function persistUploadedPublishBuild(input: {
 	env: Env
 	buildId: string
@@ -303,6 +296,12 @@ export async function persistUploadedPublishBuild(input: {
 			uploaded: document.targets,
 		})
 		const ownPackageId = input.savedPackage.id
+		let wasmAllowed: Promise<boolean> | undefined
+		const isWasmAllowed = () =>
+			(wasmAllowed ??= isPackageWasmModulesEnabledForOwner(
+				input.env.APP_DB,
+				input.userId,
+			))
 		const bucket = input.env.REPO_SESSION_BLOBS
 		const prepared = new Map<
 			PublishedPackageArtifactBuildTarget,
@@ -358,11 +357,7 @@ export async function persistUploadedPublishBuild(input: {
 				uploaded,
 			})
 			endStep('read-modules')
-			await assertUploadedWasmAllowed({
-				env: input.env,
-				ownerId: input.userId,
-				modules,
-			})
+			await assertUploadedWasmAllowed({ modules, isAllowed: isWasmAllowed })
 			const { referencedLinkedImports } = await verifyUploadedTargetModules({
 				uploaded,
 				modules,
