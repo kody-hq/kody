@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import type { CapabilityContext } from '#mcp/capabilities/types.ts'
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
@@ -201,7 +203,9 @@ export function createPackageCodemodNextStep(result: {
 	}
 }
 
-export async function runFleetPackageCodemodStep(
+export const runFleetPackageCodemodStep = Effect.fn(
+	'package-codemod-shared.runFleetPackageCodemodStep',
+)(function* (
 	ctx: CapabilityContext,
 	input: {
 		codemodId: string
@@ -214,7 +218,10 @@ export async function runFleetPackageCodemodStep(
 		revertOfRunId?: string
 	},
 ) {
-	const user = requireMcpUser(ctx.callerContext)
+	const user = yield* Effect.try({
+		try: () => requireMcpUser(ctx.callerContext),
+		catch: (error) => error,
+	})
 	const packageIds = input.filters?.packageIds ?? input.packageIds
 	const scope = input.filters?.scope
 	const excludePackageIds = input.filters?.excludePackageIds
@@ -232,21 +239,23 @@ export async function runFleetPackageCodemodStep(
 					...(scope != null ? { scope } : {}),
 				}
 			: undefined
-	const result = await runPackageCodemodStep({
-		env: ctx.env,
-		baseUrl: ctx.callerContext.baseUrl,
-		initiatedByUserId: user.userId,
-		codemodId: input.codemodId,
-		mode: input.mode,
-		scope: { kind: 'fleet' },
-		filters,
-		runId: input.runId,
-		cursor: input.cursor,
-		limit: input.limit,
-		revertOfRunId: input.revertOfRunId,
-	})
+	const result = yield* legacy('runPackageCodemodStep', () =>
+		runPackageCodemodStep({
+			env: ctx.env,
+			baseUrl: ctx.callerContext.baseUrl,
+			initiatedByUserId: user.userId,
+			codemodId: input.codemodId,
+			mode: input.mode,
+			scope: { kind: 'fleet' },
+			filters,
+			runId: input.runId,
+			cursor: input.cursor,
+			limit: input.limit,
+			revertOfRunId: input.revertOfRunId,
+		}),
+	)
 	return {
 		...result,
 		nextStep: createPackageCodemodNextStep(result),
 	}
-}
+})

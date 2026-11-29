@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { buildPackageCapabilityApprovalUrl } from '#worker/package-capabilities/capability-approval-url.ts'
 import {
@@ -56,19 +58,23 @@ export function buildHeldForApprovalPublishStatus(input: {
  * live. A failed read throws: reporting a held publish as published is worse
  * than failing the call, and a retry of the same commit reads it again.
  */
-export async function loadHeldForApprovalPublishStatus(input: {
+export const loadHeldForApprovalPublishStatus = Effect.fn(
+	'held-for-approval-publish-status.loadHeldForApprovalPublishStatus',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	ownerUserId: string
 	ownerScope: string
 	packageId: string
 	kodyId: string
-}): Promise<HeldForApprovalPublishStatus | null> {
-	const held = await loadHeldForApproval({
-		env: input.env,
-		packageId: input.packageId,
-		ownerUserId: input.ownerUserId,
-	})
+}): Effect.fn.Return<HeldForApprovalPublishStatus | null, unknown> {
+	const held = yield* legacy('loadHeldForApproval', () =>
+		loadHeldForApproval({
+			env: input.env,
+			packageId: input.packageId,
+			ownerUserId: input.ownerUserId,
+		}),
+	)
 	if (!held) return null
 	return buildHeldForApprovalPublishStatus({
 		held,
@@ -76,4 +82,4 @@ export async function loadHeldForApprovalPublishStatus(input: {
 		ownerScope: input.ownerScope,
 		kodyId: input.kodyId,
 	})
-}
+})

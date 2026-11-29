@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -19,7 +20,10 @@ vi.mock('#worker/repo/entity-sources.ts', () => ({
 
 vi.mock('#mcp/capabilities/packages/resolve-package-source.ts', () => ({
 	resolveOwnedPackageSource: (...args: Array<unknown>) =>
-		mockModule.resolveOwnedPackageSource(...args),
+		Effect.tryPromise({
+			try: () => mockModule.resolveOwnedPackageSource(...args),
+			catch: (error) => error,
+		}),
 }))
 
 vi.mock('#worker/package-registry/user-scope.ts', () => ({

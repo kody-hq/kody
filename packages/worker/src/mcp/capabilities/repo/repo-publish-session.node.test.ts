@@ -72,7 +72,10 @@ vi.mock(
 	async (importOriginal) => ({
 		...(await importOriginal<typeof HeldForApprovalNoticeModule>()),
 		loadHeldForApprovalPublishStatus: (...args: Array<unknown>) =>
-			mockModule.loadHeldForApprovalPublishStatus(...args),
+			Effect.tryPromise({
+				try: () => mockModule.loadHeldForApprovalPublishStatus(...args),
+				catch: (error) => error,
+			}),
 	}),
 )
 

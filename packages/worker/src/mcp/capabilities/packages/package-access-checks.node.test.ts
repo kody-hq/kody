@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -48,7 +49,7 @@ vi.mock('./create-stub-package.ts', () => ({
 	createStubSavedPackage: (input: {
 		owner: { ownerUserId: string; ownerScope: string }
 		kodyId: string
-	}) => stubWriter.create(input),
+	}) => Effect.promise(() => stubWriter.create(input)),
 }))
 
 vi.mock('#worker/repo/source-safety-policy.ts', async (importOriginal) => {

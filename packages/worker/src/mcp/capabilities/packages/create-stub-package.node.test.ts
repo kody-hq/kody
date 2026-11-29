@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -83,12 +84,14 @@ function create(
 	},
 ) {
 	resetMocks()
-	return createStubSavedPackage({
-		env: { APP_DB: {} } as Env,
-		baseUrl: 'https://heykody.dev',
-		owner,
-		...args,
-	})
+	return Effect.runPromise(
+		createStubSavedPackage({
+			env: { APP_DB: {} } as Env,
+			baseUrl: 'https://heykody.dev',
+			owner,
+			...args,
+		}),
+	)
 }
 
 test('createStubSavedPackage rejects invalid kody ids and registers stubs for personal and org scopes', async () => {
@@ -222,12 +225,14 @@ test('createStubSavedPackage rejects invalid kody ids and registers stubs for pe
 test('createStubSavedPackage skips Kit sync when the actor was already stamped', async () => {
 	resetMocks()
 	mockModule.insertSavedPackage.mockResolvedValueOnce(false)
-	await createStubSavedPackage({
-		env: { APP_DB: {} } as Env,
-		baseUrl: 'https://example.test',
-		owner,
-		kodyId: 'already-activated',
-	})
+	await Effect.runPromise(
+		createStubSavedPackage({
+			env: { APP_DB: {} } as Env,
+			baseUrl: 'https://example.test',
+			owner,
+			kodyId: 'already-activated',
+		}),
+	)
 	expect(mockModule.insertSavedPackage).toHaveBeenCalled()
 	expect(mockModule.scheduleKitSubscriberSync).not.toHaveBeenCalled()
 })

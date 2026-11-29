@@ -1,3 +1,7 @@
+import * as Cause from 'effect/Cause'
+import * as DateTime from 'effect/DateTime'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -85,7 +89,9 @@ export function buildStubPackageFiles(input: {
 	}
 }
 
-export async function createStubSavedPackage(input: {
+export const createStubSavedPackage = Effect.fn(
+	'create-stub-package.createStubSavedPackage',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	owner: PackageOwnerContext
@@ -97,34 +103,49 @@ export async function createStubSavedPackage(input: {
 		ownerScope: input.owner.ownerScope,
 		action: 'create',
 	})
-	await assertWithinEntitlement({
-		db: input.env.APP_DB,
-		userId: input.owner.ownerUserId,
-		email: packageOwnerEntitlementEmail(input.owner),
-		resource: 'saved_packages',
-	})
+	yield* legacy('assertWithinEntitlement', () =>
+		assertWithinEntitlement({
+			db: input.env.APP_DB,
+			userId: input.owner.ownerUserId,
+			email: packageOwnerEntitlementEmail(input.owner),
+			resource: 'saved_packages',
+		}),
+	)
 	const name = `@${input.owner.ownerScope}/${kodyId}`
 	const description = input.description?.trim() || defaultStubPackageDescription
-	try {
-		assertKodyDescriptionLength(description)
-	} catch (error) {
-		// Oversized taglines are caller-fixable. Wrap so handler failures stay
-		// off Sentry even if the packageGetGitRemote schema max is bypassed.
-		throw new McpCallerError(getErrorMessage(error), { cause: error })
-	}
-	return await createSavedPackageFromFiles({
+	yield* Effect.gen(function* () {
+		yield* Effect.try({
+			try: () => assertKodyDescriptionLength(description),
+			catch: (error) => error,
+		})
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(cause)
+
+				// Oversized taglines are caller-fixable. Wrap so handler failures stay
+				// off Sentry even if the packageGetGitRemote schema max is bypassed.
+				return yield* Effect.fail(
+					new McpCallerError(getErrorMessage(error), { cause: error }),
+				)
+			}),
+		),
+	)
+	return yield* createSavedPackageFromFiles({
 		env: input.env,
 		baseUrl: input.baseUrl,
 		owner: input.owner,
 		files: buildStubPackageFiles({ name, description }),
 	})
-}
+})
 
 /**
  * Publish `files` as a new private saved package owned by `owner`, then
  * refresh its projection (which syncs any `kody.jobs` into job rows).
  */
-export async function createSavedPackageFromFiles(input: {
+export const createSavedPackageFromFiles = Effect.fn(
+	'create-stub-package.createSavedPackageFromFiles',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	owner: PackageOwnerContext
@@ -133,7 +154,9 @@ export async function createSavedPackageFromFiles(input: {
 	const { files } = input
 	const packageJsonContent = files['package.json']
 	if (!packageJsonContent) {
-		throw new Error('Package files are missing package.json.')
+		return yield* Effect.fail(
+			new Error('Package files are missing package.json.'),
+		)
 	}
 	const manifest = parseAuthoredPackageJson({
 		content: packageJsonContent,
@@ -141,44 +164,50 @@ export async function createSavedPackageFromFiles(input: {
 		expectedPackageScope: input.owner.ownerScope,
 	})
 	const packageId = crypto.randomUUID()
-	const ensuredSource = await ensureEntitySource({
-		db: input.env.APP_DB,
-		env: input.env,
-		userId: input.owner.ownerUserId,
-		entityKind: 'package',
-		entityId: packageId,
-		sourceRoot: '/',
-		manifestPath: 'package.json',
-		requirePersistence: true,
-	})
-	await syncArtifactSourceSnapshot({
-		env: input.env,
-		userId: input.owner.ownerUserId,
-		baseUrl: input.baseUrl,
-		sourceId: ensuredSource.id,
-		bootstrapAccess: ensuredSource.bootstrapAccess ?? null,
-		files,
-	})
-	const now = new Date().toISOString()
-	const stamped = await insertSavedPackage(
-		input.env.APP_DB,
-		{
-			id: packageId,
-			user_id: input.owner.ownerUserId,
-			name: manifest.name,
-			description: manifest.kody.description,
-			tags_json: JSON.stringify(manifest.kody.tags ?? []),
-			search_text: manifest.kody.searchText ?? null,
-			source_id: ensuredSource.id,
-			has_app: manifest.kody.app ? 1 : 0,
-			has_skills: 0,
-			hidden: 0,
-			is_private: 1,
-			created_at: now,
-			updated_at: now,
-		},
-		input.env,
-		{ actorUserId: input.owner.actorUserId },
+	const ensuredSource = yield* legacy('ensureEntitySource', () =>
+		ensureEntitySource({
+			db: input.env.APP_DB,
+			env: input.env,
+			userId: input.owner.ownerUserId,
+			entityKind: 'package',
+			entityId: packageId,
+			sourceRoot: '/',
+			manifestPath: 'package.json',
+			requirePersistence: true,
+		}),
+	)
+	yield* legacy('syncArtifactSourceSnapshot', () =>
+		syncArtifactSourceSnapshot({
+			env: input.env,
+			userId: input.owner.ownerUserId,
+			baseUrl: input.baseUrl,
+			sourceId: ensuredSource.id,
+			bootstrapAccess: ensuredSource.bootstrapAccess ?? null,
+			files,
+		}),
+	)
+	const now = DateTime.formatIso(yield* DateTime.now)
+	const stamped = yield* legacy('insertSavedPackage', () =>
+		insertSavedPackage(
+			input.env.APP_DB,
+			{
+				id: packageId,
+				user_id: input.owner.ownerUserId,
+				name: manifest.name,
+				description: manifest.kody.description,
+				tags_json: JSON.stringify(manifest.kody.tags ?? []),
+				search_text: manifest.kody.searchText ?? null,
+				source_id: ensuredSource.id,
+				has_app: manifest.kody.app ? 1 : 0,
+				has_skills: 0,
+				hidden: 0,
+				is_private: 1,
+				created_at: now,
+				updated_at: now,
+			},
+			input.env,
+			{ actorUserId: input.owner.actorUserId },
+		),
 	)
 	if (stamped) {
 		scheduleKitSubscriberSync({
@@ -186,24 +215,28 @@ export async function createSavedPackageFromFiles(input: {
 			stableUserId: input.owner.actorUserId,
 		})
 	}
-	await upsertSavedPackageVector(input.env, {
-		packageId,
-		userId: input.owner.ownerUserId,
-		embedText: buildSavedPackageEmbedText(manifest),
-	})
-	await refreshSavedPackageProjection({
-		env: input.env,
-		baseUrl: input.baseUrl,
-		userId: input.owner.ownerUserId,
-		actorUserId: input.owner.actorUserId,
-		userEmail: packageOwnerEntitlementEmail(input.owner),
-		packageId,
-		sourceId: ensuredSource.id,
-		firstPublish: true,
-		creatorUserId: input.owner.actorUserId,
-		audit: optionalOrgAuditWriter(input.env, {
-			userId: input.owner.actorUserId,
+	yield* legacy('upsertSavedPackageVector', () =>
+		upsertSavedPackageVector(input.env, {
+			packageId,
+			userId: input.owner.ownerUserId,
+			embedText: buildSavedPackageEmbedText(manifest),
 		}),
-	})
+	)
+	yield* legacy('refreshSavedPackageProjection', () =>
+		refreshSavedPackageProjection({
+			env: input.env,
+			baseUrl: input.baseUrl,
+			userId: input.owner.ownerUserId,
+			actorUserId: input.owner.actorUserId,
+			userEmail: packageOwnerEntitlementEmail(input.owner),
+			packageId,
+			sourceId: ensuredSource.id,
+			firstPublish: true,
+			creatorUserId: input.owner.actorUserId,
+			audit: optionalOrgAuditWriter(input.env, {
+				userId: input.owner.actorUserId,
+			}),
+		}),
+	)
 	return { packageId, kodyId: manifest.kody.id, name: manifest.name }
-}
+})

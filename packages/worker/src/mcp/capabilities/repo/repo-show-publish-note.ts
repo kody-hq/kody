@@ -93,17 +93,15 @@ const repoShowPublishNoteEffect = Effect.fn(
 						userId: owner.ownerUserId,
 					}),
 				)
-			: (yield* legacy('resolveOwnedPackageSource', () =>
-					resolveOwnedPackageSource({
-						db: ctx.env.APP_DB,
-						userId: owner.ownerUserId,
-						ownerScope: owner.ownerScope,
-						args: {
-							package_id: args.package_id,
-							kody_id: args.kody_id,
-						},
-					}),
-				)).source
+			: (yield* resolveOwnedPackageSource({
+					db: ctx.env.APP_DB,
+					userId: owner.ownerUserId,
+					ownerScope: owner.ownerScope,
+					args: {
+						package_id: args.package_id,
+						kody_id: args.kody_id,
+					},
+				})).source
 	if (!source) {
 		return yield* Effect.fail(
 			new McpCallerError('Repo source was not found for this user.'),

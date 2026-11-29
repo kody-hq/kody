@@ -1,8 +1,11 @@
-/**
- * What `appFetch` and `appOpenLink` share: find the app an address names,
- * run the one visit check for the calling credential, and report a consent
- * only the person can give.
- */
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { packageAppOauthPaths } from '#universal/package-app-oauth-paths.ts'
 import { resolveHostedPackageAppLocation } from '@kody-internal/shared/public-urls.ts'
 import {
@@ -36,47 +39,53 @@ function appNotFound(label: string) {
 	)
 }
 
-async function resolveRequestedApp(
-	ctx: Pick<CapabilityContext, 'env' | 'callerContext'>,
-	args: { app?: string; package_id?: string },
-): Promise<AppAddress & { label: string }> {
-	if (args.app !== undefined) {
-		const address = await resolveAppAddress({
-			env: ctx.env,
-			address: args.app,
-			appBaseUrl: ctx.callerContext.baseUrl,
-		})
-		return { ...address, label: `at "${args.app}"` }
-	}
-	const label = `with package_id "${args.package_id}"`
-	const saved = await getSavedPackageByIdInAnyOrg(
-		ctx.env.APP_DB,
-		args.package_id ?? '',
-	)
-	const org = saved ? await getOrgById(ctx.env.APP_DB, saved.userId) : null
-	if (!saved || !org) throw appNotFound(label)
-	return {
-		ownerHandle: org.slug,
-		appSlug: getPackageNameLeaf(saved.name),
-		path: null,
-		label,
-	}
-}
+const resolveRequestedApp = Effect.fn('app-visit-target.resolveRequestedApp')(
+	function* (
+		ctx: Pick<CapabilityContext, 'env' | 'callerContext'>,
+		args: { app?: string; package_id?: string },
+	): Effect.fn.Return<AppAddress & { label: string }, unknown> {
+		const { app } = args
+		if (app !== undefined) {
+			const address = yield* legacy('resolveAppAddress', () =>
+				resolveAppAddress({
+					env: ctx.env,
+					address: app,
+					appBaseUrl: ctx.callerContext.baseUrl,
+				}),
+			)
+			return { ...address, label: `at "${args.app}"` }
+		}
+		const label = `with package_id "${args.package_id}"`
+		const saved = yield* legacy('getSavedPackageByIdInAnyOrg', () =>
+			getSavedPackageByIdInAnyOrg(ctx.env.APP_DB, args.package_id ?? ''),
+		)
+		const org = saved
+			? yield* legacy('getOrgById', () =>
+					getOrgById(ctx.env.APP_DB, saved.userId),
+				)
+			: null
+		if (!saved || !org) return yield* Effect.fail(appNotFound(label))
+		return {
+			ownerHandle: org.slug,
+			appSlug: getPackageNameLeaf(saved.name),
+			path: null,
+			label,
+		}
+	},
+)
 
 function normalizeAppPath(capabilityName: string, path: string | undefined) {
 	const trimmed = path?.trim() ?? ''
 	if (!trimmed || trimmed === '/') return '/'
 	const pathOnly = trimmed.split(/[?#]/, 1)[0] ?? ''
 	for (const segment of pathOnly.split(/[\\/]/)) {
-		let decoded: string
-		try {
-			decoded = decodeURIComponent(segment)
-		} catch {
+		const decoded = Result.try(() => decodeURIComponent(segment))
+		if (decoded._tag === 'Failure') {
 			throw new McpCallerError(
 				`${capabilityName} path contains invalid percent encoding.`,
 			)
 		}
-		if (decoded === '..') {
+		if (decoded.success === '..') {
 			throw new McpCallerError(
 				`${capabilityName} path must not contain parent traversal segments.`,
 			)
@@ -91,21 +100,31 @@ function normalizeAppPath(capabilityName: string, path: string | undefined) {
  * chain and token scopes (ADR 0062). Throws when the caller cannot run it
  * or the person still owes "Run as me".
  */
-export async function resolveAppVisitTarget(
+export const resolveAppVisitTarget = Effect.fn(
+	'app-visit-target.resolveAppVisitTarget',
+)(function* (
 	ctx: Pick<CapabilityContext, 'env' | 'callerContext'>,
 	args: { app?: string; package_id?: string; path?: string },
 	capabilityName: string,
 	runtimeCallerErrorMessage: string,
 ) {
-	const user = requireMcpUser(ctx.callerContext)
+	const user = yield* Effect.try({
+		try: () => requireMcpUser(ctx.callerContext),
+		catch: (error) => error,
+	})
 	requireInteractiveMcpCaller(ctx.callerContext, runtimeCallerErrorMessage)
-	const callerRequest = requireMcpRequest(ctx.callerContext)
+	const callerRequest = yield* Effect.try({
+		try: () => requireMcpRequest(ctx.callerContext),
+		catch: (error) => error,
+	})
 	if (!callerRequest.actor) {
-		throw new McpCallerError(
-			`${capabilityName} needs a signed-in caller, who the app acts as.`,
+		return yield* Effect.fail(
+			new McpCallerError(
+				`${capabilityName} needs a signed-in caller, who the app acts as.`,
+			),
 		)
 	}
-	const requested = await resolveRequestedApp(ctx, args)
+	const requested = yield* resolveRequestedApp(ctx, args)
 	// Validate the path before the access check so traversal and encoding
 	// errors fail closed without warming any cache.
 	const restPath = normalizeAppPath(
@@ -114,13 +133,16 @@ export async function resolveAppVisitTarget(
 	)
 	const restPathOnly = restPath.split(/[?#]/, 1)[0] || '/'
 
-	const visit = await authorizeAppVisit({
-		env: ctx.env,
-		callerRequest,
-		ownerHandle: requested.ownerHandle,
-		appSlug: requested.appSlug,
-	})
-	if (visit.kind === 'not-found') throw appNotFound(requested.label)
+	const visit = yield* legacy('authorizeAppVisit', () =>
+		authorizeAppVisit({
+			env: ctx.env,
+			callerRequest,
+			ownerHandle: requested.ownerHandle,
+			appSlug: requested.appSlug,
+		}),
+	)
+	if (visit.kind === 'not-found')
+		return yield* Effect.fail(appNotFound(requested.label))
 	if (visit.kind === 'forbidden') {
 		// The person can run it but this credential cannot: say which
 		// layer to fix. Anything else reads the same as a missing app.
@@ -131,12 +153,12 @@ export async function resolveAppVisitTarget(
 				code === 'profile_inactive' ||
 				code === 'credential_scope')
 		) {
-			throw visit.error
+			return yield* Effect.fail(visit.error)
 		}
-		throw appNotFound(requested.label)
+		return yield* Effect.fail(appNotFound(requested.label))
 	}
 	const app = visit.app
-	if (!app?.hasApp) throw appNotFound(requested.label)
+	if (!app?.hasApp) return yield* Effect.fail(appNotFound(requested.label))
 	const appSlug = visit.retiredSlug
 		? getPackageNameLeaf(app.name)
 		: requested.appSlug
@@ -175,7 +197,7 @@ export async function resolveAppVisitTarget(
 				packagePath: { ...packagePath, restPath: '/' },
 			}).toString(),
 		})
-	if (visit.needsRunConsent) throw runConsentRequired()
+	if (visit.needsRunConsent) return yield* Effect.fail(runConsentRequired())
 
 	return {
 		callerRequest,
@@ -199,29 +221,39 @@ export async function resolveAppVisitTarget(
 		},
 		runConsentRequired,
 	}
-}
+})
 
-export type AppVisitTarget = Awaited<ReturnType<typeof resolveAppVisitTarget>>
+export type AppVisitTarget = Effect.Success<
+	ReturnType<typeof resolveAppVisitTarget>
+>
 
 /**
  * Throw `app_consent_required` when a served response says the person still
  * owes "Run as me" or a required visitor credential. Agents never give
  * either, so the caller gets the link to hand to the person.
  */
-export async function assertAppVisitConsent(
+export const assertAppVisitConsent = Effect.fn(
+	'app-visit-target.assertAppVisitConsent',
+)(function* (
 	target: Pick<AppVisitTarget, 'appLabel' | 'runConsentRequired'>,
 	response: Response,
 	requestUrl: string,
 ) {
 	if (response.headers.get(packageAppRunConsentRequiredHeader) === 'required') {
-		throw target.runConsentRequired()
+		return yield* Effect.fail(target.runConsentRequired())
 	}
 	if (
 		response.headers.get(packageAppVisitorConsentRequiredHeader) !== 'required'
 	) {
 		return
 	}
-	const refusal = (await response.json().catch(() => null)) as {
+	const refusal = (yield* outbound(
+		'app-visit-target.body.json',
+		() => response.json(),
+		{ timeout: Duration.infinity },
+	)
+		.pipe(Effect.mapError(outboundCause))
+		.pipe(Effect.catch(() => Effect.succeed(null)))) as {
 		need?: unknown
 		consent_url?: unknown
 	} | null
@@ -237,12 +269,16 @@ export async function assertAppVisitConsent(
 		consentUrl.origin !== expected.origin ||
 		consentUrl.pathname !== expected.pathname
 	) {
-		throw new Error('App consent refusal carried no valid consent link.')
+		return yield* Effect.fail(
+			new Error('App consent refusal carried no valid consent link.'),
+		)
 	}
-	throw new AppConsentRequiredError({
-		consent: 'visitor_need',
-		app: target.appLabel,
-		consentUrl: consentUrl.toString(),
-		need: typeof refusal?.need === 'string' ? refusal?.need : null,
-	})
-}
+	return yield* Effect.fail(
+		new AppConsentRequiredError({
+			consent: 'visitor_need',
+			app: target.appLabel,
+			consentUrl: consentUrl.toString(),
+			need: typeof refusal?.need === 'string' ? refusal?.need : null,
+		}),
+	)
+})

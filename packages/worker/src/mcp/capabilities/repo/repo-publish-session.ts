@@ -495,14 +495,12 @@ const loadHeldForApprovalStatusForSource = Effect.fn(
 		}),
 	)
 	if (!savedPackage) return null
-	return yield* legacy('loadHeldForApprovalPublishStatus', () =>
-		loadHeldForApprovalPublishStatus({
-			env: input.env,
-			baseUrl: input.baseUrl,
-			ownerUserId: input.ownerUserId,
-			ownerScope: input.ownerScope,
-			packageId: savedPackage.id,
-			kodyId: savedPackage.kodyId,
-		}),
-	)
+	return yield* loadHeldForApprovalPublishStatus({
+		env: input.env,
+		baseUrl: input.baseUrl,
+		ownerUserId: input.ownerUserId,
+		ownerScope: input.ownerScope,
+		packageId: savedPackage.id,
+		kodyId: savedPackage.kodyId,
+	})
 })

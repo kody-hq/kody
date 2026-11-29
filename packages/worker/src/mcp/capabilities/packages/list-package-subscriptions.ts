@@ -1,3 +1,11 @@
+// effect-edge: MCP capability handler must return a Promise
+import type {
+	CapabilityContext,
+	InferCapabilitySchema,
+} from '#mcp/capabilities/types.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -23,6 +31,100 @@ const packageSubscriptionSchema = z.object({
 	handler: z.string(),
 	description: z.string().nullable(),
 	filters: z.record(z.string(), z.unknown()).nullable(),
+})
+
+const packageSubscriptionsListInputSchema = z.object({
+	topic: z
+		.string()
+		.min(1)
+		.optional()
+		.describe(
+			'Optional exact event topic filter such as "email.message.received", "repo.pushed", "run.error.recorded", "integration.auth.failed", "integration.auth.succeeded", "mcp.server.disconnected", "community.fork.upstream_updated", "follow.published", "follow.pushed", "credential.rotated", "package.updated", "membership.created", "platform.feedback.submitted", "community.activity.recorded", "community.listing.published", "status.incident.opened", "fleet.package_owner_error_spike", "fleet.users_affected.elevated", "fleet.users_affected.resolved", "fleet.entitlement.crossed", "session.stuck_pattern.crossed", "session.category.merged", "auth.denial.burst", "email.delivery.burst", "d1.replica_reads.alert", "user.created", "user.deleted", "user.guest_claimed", "user.email_verification.failed", "user.email_verification.stalled", "user.email_outbound.paused", or "email.system-message.sent".',
+		),
+})
+
+const packageSubscriptionsListEffect = Effect.fn(
+	'list-package-subscriptions.packageSubscriptionsList',
+)(function* (
+	args: InferCapabilitySchema<typeof packageSubscriptionsListInputSchema>,
+	ctx: CapabilityContext,
+) {
+	yield* Effect.try({
+		try: () => requireMcpUser(ctx.callerContext),
+		catch: (error) => error,
+	})
+	const ownerId = ownerIdFromCaller(ctx.callerContext)
+	const access = yield* legacy('computeEffectivePermissions', () =>
+		computeEffectivePermissions({
+			env: ctx.env,
+			request: requireMcpRequest(ctx.callerContext),
+		}),
+	)
+	const packages = (yield* legacy('listSavedPackagesByUserId', () =>
+		listSavedPackagesByUserId(ctx.env.APP_DB, { userId: ownerId }),
+	)).filter(
+		(savedPackage) =>
+			checkPermission(access, 'package:read', packageResource(savedPackage))
+				.allowed,
+	)
+	const loadedManifests = yield* Effect.forEach(
+		packages,
+		(savedPackage) =>
+			Effect.gen(function* () {
+				return {
+					savedPackage,
+					loaded: yield* legacy('loadPackageManifestBySourceId', () =>
+						loadPackageManifestBySourceId({
+							env: ctx.env,
+							baseUrl: ctx.callerContext.baseUrl,
+							userId: ownerId,
+							sourceId: savedPackage.sourceId,
+						}),
+					).pipe(
+						Effect.catch((error) =>
+							Effect.sync(() => {
+								console.warn(
+									'Failed to load package manifest for subscriptions',
+									{
+										packageId: savedPackage.id,
+										sourceId: savedPackage.sourceId,
+										error,
+									},
+								)
+								return null
+							}),
+						),
+					),
+				}
+			}),
+		{ concurrency: 'unbounded' },
+	)
+	const subscriptions: Array<z.infer<typeof packageSubscriptionSchema>> = []
+	for (const { savedPackage, loaded } of loadedManifests) {
+		if (!loaded) continue
+		const declared = loaded.manifest.kody.subscriptions ?? {}
+		for (const [topic, definition] of Object.entries(declared)) {
+			if (args.topic && args.topic !== topic) continue
+			subscriptions.push({
+				package_id: savedPackage.id,
+				kody_id: savedPackage.kodyId,
+				slug: savedPackage.kodyId,
+				name: savedPackage.name,
+				topic,
+				handler: definition.handler,
+				description: definition.description ?? null,
+				filters: definition.filters ?? null,
+			})
+		}
+	}
+	return {
+		subscriptions: subscriptions.sort((left, right) => {
+			return (
+				left.topic.localeCompare(right.topic) ||
+				left.kody_id.localeCompare(right.kody_id)
+			)
+		}),
+	}
 })
 
 export const listPackageSubscriptionsCapability = defineDomainCapability(
@@ -130,76 +232,10 @@ export const listPackageSubscriptionsCapability = defineDomainCapability(
 		readOnly: true,
 		idempotent: true,
 		destructive: false,
-		inputSchema: z.object({
-			topic: z
-				.string()
-				.min(1)
-				.optional()
-				.describe(
-					'Optional exact event topic filter such as "email.message.received", "repo.pushed", "run.error.recorded", "integration.auth.failed", "integration.auth.succeeded", "mcp.server.disconnected", "community.fork.upstream_updated", "follow.published", "follow.pushed", "credential.rotated", "package.updated", "membership.created", "platform.feedback.submitted", "community.activity.recorded", "community.listing.published", "status.incident.opened", "fleet.package_owner_error_spike", "fleet.users_affected.elevated", "fleet.users_affected.resolved", "fleet.entitlement.crossed", "session.stuck_pattern.crossed", "session.category.merged", "auth.denial.burst", "email.delivery.burst", "d1.replica_reads.alert", "user.created", "user.deleted", "user.guest_claimed", "user.email_verification.failed", "user.email_verification.stalled", "user.email_outbound.paused", or "email.system-message.sent".',
-				),
-		}),
+		inputSchema: packageSubscriptionsListInputSchema,
 		outputSchema: z.object({
 			subscriptions: z.array(packageSubscriptionSchema),
 		}),
-		async handler(args, ctx) {
-			requireMcpUser(ctx.callerContext)
-			const ownerId = ownerIdFromCaller(ctx.callerContext)
-			const access = await computeEffectivePermissions({
-				env: ctx.env,
-				request: requireMcpRequest(ctx.callerContext),
-			})
-			const packages = (
-				await listSavedPackagesByUserId(ctx.env.APP_DB, { userId: ownerId })
-			).filter(
-				(savedPackage) =>
-					checkPermission(access, 'package:read', packageResource(savedPackage))
-						.allowed,
-			)
-			const loadedManifests = await Promise.all(
-				packages.map(async (savedPackage) => ({
-					savedPackage,
-					loaded: await loadPackageManifestBySourceId({
-						env: ctx.env,
-						baseUrl: ctx.callerContext.baseUrl,
-						userId: ownerId,
-						sourceId: savedPackage.sourceId,
-					}).catch((error) => {
-						console.warn('Failed to load package manifest for subscriptions', {
-							packageId: savedPackage.id,
-							sourceId: savedPackage.sourceId,
-							error,
-						})
-						return null
-					}),
-				})),
-			)
-			const subscriptions: Array<z.infer<typeof packageSubscriptionSchema>> = []
-			for (const { savedPackage, loaded } of loadedManifests) {
-				if (!loaded) continue
-				const declared = loaded.manifest.kody.subscriptions ?? {}
-				for (const [topic, definition] of Object.entries(declared)) {
-					if (args.topic && args.topic !== topic) continue
-					subscriptions.push({
-						package_id: savedPackage.id,
-						kody_id: savedPackage.kodyId,
-						slug: savedPackage.kodyId,
-						name: savedPackage.name,
-						topic,
-						handler: definition.handler,
-						description: definition.description ?? null,
-						filters: definition.filters ?? null,
-					})
-				}
-			}
-			return {
-				subscriptions: subscriptions.sort((left, right) => {
-					return (
-						left.topic.localeCompare(right.topic) ||
-						left.kody_id.localeCompare(right.kody_id)
-					)
-				}),
-			}
-		},
+		handler: (args, ctx) => runEdge(packageSubscriptionsListEffect(args, ctx)),
 	},
 )

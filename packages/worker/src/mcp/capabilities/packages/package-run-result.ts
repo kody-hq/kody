@@ -1,3 +1,16 @@
+// effect-edge: MCP capability handler must return a Promise
+import type {
+	CapabilityContext,
+	InferCapabilitySchema,
+} from '#mcp/capabilities/types.ts'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -8,6 +21,88 @@ import {
 } from '#mcp/capabilities/meta/require-user.ts'
 import { resolvePackageOwnerContext } from '#worker/package-registry/package-owner.ts'
 import { packageRunResultKey } from '#worker/repo/package-check-upload.ts'
+
+const packageRunResultInputSchema = z.object({
+	workflow_id: z
+		.string()
+		.min(1)
+		.describe('`workflow_id` from the dispatched packageCheck or publish.'),
+})
+
+const packageRunResultEffect = Effect.fn('package-run-result.packageRunResult')(
+	function* (
+		args: InferCapabilitySchema<typeof packageRunResultInputSchema>,
+		ctx: CapabilityContext,
+	) {
+		const user = yield* Effect.try({
+			try: () => requireMcpUser(ctx.callerContext),
+			catch: (error) => error,
+		})
+		const owner = yield* legacy('resolvePackageOwnerContext', () =>
+			resolvePackageOwnerContext(ctx.env, {
+				user,
+				request: requireMcpRequest(ctx.callerContext),
+			}),
+		)
+		const { getPackageRunForUser } = yield* legacy(
+			'import:package-workflows',
+			() => import('#worker/package-runtime/package-workflows.ts'),
+		)
+		// package:read follows package runs only: any other workflow run
+		// stays behind job:read (workflowRunList).
+		const run = yield* legacy('getPackageRunForUser', () =>
+			getPackageRunForUser({
+				env: ctx.env,
+				userId: owner.ownerUserId,
+				id: args.workflow_id,
+			}),
+		)
+		const state = {
+			status: run?.status ?? null,
+			progress: run?.progress ?? null,
+			last_error: run?.lastError ?? null,
+		}
+		// Read after the status: a run seen terminal has already stored its
+		// result. The key embeds the owner, so another account's run id finds
+		// nothing.
+		const object = yield* outbound(
+			'package-run-result.artifact.get',
+			() =>
+				ctx.env.REPO_SESSION_BLOBS.get(
+					packageRunResultKey(owner.ownerUserId, args.workflow_id),
+				),
+			{ timeout: Duration.infinity },
+		).pipe(Effect.mapError(outboundCause))
+		if (!object) {
+			return { available: false, kind: null, result: null, ...state }
+		}
+		const stored = (yield* outbound(
+			'package-run-result.artifact.json',
+			() => object.json(),
+			{ timeout: Duration.infinity },
+		).pipe(Effect.mapError(outboundCause))) as Record<string, unknown>
+		if (stored['kind'] === 'packagePublishExternalPush') {
+			return {
+				available: true,
+				kind: 'packagePublishExternalPush' as const,
+				result: (stored['result'] ?? {}) as Record<string, unknown>,
+				...state,
+			}
+		}
+		if (stored['kind'] === 'packageCheck') {
+			const { kind: _kind, ...result } = stored
+			return {
+				available: true,
+				kind: 'packageCheck' as const,
+				result,
+				...state,
+			}
+		}
+		return yield* Effect.fail(
+			new McpCallerError('Stored run result has an unknown kind.'),
+		)
+	},
+)
 
 export const packageRunResultCapability = defineDomainCapability(
 	capabilityDomainNames.packages,
@@ -21,12 +116,7 @@ export const packageRunResultCapability = defineDomainCapability(
 		readOnly: true,
 		idempotent: true,
 		destructive: false,
-		inputSchema: z.object({
-			workflow_id: z
-				.string()
-				.min(1)
-				.describe('`workflow_id` from the dispatched packageCheck or publish.'),
-		}),
+		inputSchema: packageRunResultInputSchema,
 		outputSchema: z.object({
 			available: z.boolean(),
 			kind: z
@@ -57,54 +147,6 @@ export const packageRunResultCapability = defineDomainCapability(
 				.nullable()
 				.describe('Why the run errored; null otherwise.'),
 		}),
-		async handler(args, ctx) {
-			const user = requireMcpUser(ctx.callerContext)
-			const owner = await resolvePackageOwnerContext(ctx.env, {
-				user,
-				request: requireMcpRequest(ctx.callerContext),
-			})
-			const { getPackageRunForUser } =
-				await import('#worker/package-runtime/package-workflows.ts')
-			// package:read follows package runs only: any other workflow run
-			// stays behind job:read (workflowRunList).
-			const run = await getPackageRunForUser({
-				env: ctx.env,
-				userId: owner.ownerUserId,
-				id: args.workflow_id,
-			})
-			const state = {
-				status: run?.status ?? null,
-				progress: run?.progress ?? null,
-				last_error: run?.lastError ?? null,
-			}
-			// Read after the status: a run seen terminal has already stored its
-			// result. The key embeds the owner, so another account's run id finds
-			// nothing.
-			const object = await ctx.env.REPO_SESSION_BLOBS.get(
-				packageRunResultKey(owner.ownerUserId, args.workflow_id),
-			)
-			if (!object) {
-				return { available: false, kind: null, result: null, ...state }
-			}
-			const stored = (await object.json()) as Record<string, unknown>
-			if (stored['kind'] === 'packagePublishExternalPush') {
-				return {
-					available: true,
-					kind: 'packagePublishExternalPush' as const,
-					result: (stored['result'] ?? {}) as Record<string, unknown>,
-					...state,
-				}
-			}
-			if (stored['kind'] === 'packageCheck') {
-				const { kind: _kind, ...result } = stored
-				return {
-					available: true,
-					kind: 'packageCheck' as const,
-					result,
-					...state,
-				}
-			}
-			throw new McpCallerError('Stored run result has an unknown kind.')
-		},
+		handler: (args, ctx) => runEdge(packageRunResultEffect(args, ctx)),
 	},
 )

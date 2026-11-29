@@ -1,3 +1,13 @@
+// effect-edge: MCP capability handler must return a Promise
+import type {
+	CapabilityContext,
+	InferCapabilitySchema,
+} from '#mcp/capabilities/types.ts'
+import * as Cause from 'effect/Cause'
+import * as DateTime from 'effect/DateTime'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { assertProfileCanPublishImports } from '#worker/profiles/publish-imports.ts'
 import {
 	optionalOrgAuditWriter,
@@ -94,24 +104,26 @@ import {
 	loadHeldForApprovalPublishStatus,
 } from './held-for-approval-publish-status.ts'
 
-function parseSavedPackageManifest(input: {
-	content: string
-	expectedPackageScope: string
-}) {
-	try {
-		const manifest = parseAuthoredPackageJson({
-			content: input.content,
-			manifestPath: 'package.json',
-			expectedPackageScope: input.expectedPackageScope,
-		})
-		assertKodyDescriptionLength(manifest.kody.description)
-		return manifest
-	} catch (error) {
-		// Caller-authored package.json mistakes (wrong kody.dependencies shape,
-		// scope mismatches, etc.) — keep them off Sentry via McpCallerError.
-		throw new McpCallerError(getErrorMessage(error), { cause: error })
-	}
-}
+const parseSavedPackageManifest = Effect.fn(
+	'save-package.parseSavedPackageManifest',
+)(function* (input: { content: string; expectedPackageScope: string }) {
+	return yield* Effect.try({
+		try: () => {
+			const manifest = parseAuthoredPackageJson({
+				content: input.content,
+				manifestPath: 'package.json',
+				expectedPackageScope: input.expectedPackageScope,
+			})
+			assertKodyDescriptionLength(manifest.kody.description)
+			return manifest
+		},
+		catch: (error) => {
+			// Caller-authored package.json mistakes (wrong kody.dependencies shape,
+			// scope mismatches, etc.) — keep them off Sentry via McpCallerError.
+			return new McpCallerError(getErrorMessage(error), { cause: error })
+		},
+	})
+})
 
 const inputSchema = z
 	.object({
@@ -161,24 +173,30 @@ function normalizeFiles(files: Array<z.infer<typeof packageFileSchema>>) {
 	return next
 }
 
-async function rollBackNewPackageSave(input: {
-	env: Env
-	userId: Parameters<typeof deleteSavedPackageProjection>[0]['userId']
-	actorUserId: string
-	packageId: string
-}) {
-	try {
-		await deleteSavedPackageProjection({ ...input, audit: null })
-	} catch (error) {
-		console.warn(
-			JSON.stringify({
-				message: 'package save rollback failed',
-				packageId: input.packageId,
-				error: getErrorMessage(error),
-			}),
+const rollBackNewPackageSave = Effect.fn('save-package.rollBackNewPackageSave')(
+	function* (input: {
+		env: Env
+		userId: Parameters<typeof deleteSavedPackageProjection>[0]['userId']
+		actorUserId: string
+		packageId: string
+	}) {
+		yield* legacy('deleteSavedPackageProjection', () =>
+			deleteSavedPackageProjection({ ...input, audit: null }),
+		).pipe(
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					console.warn(
+						JSON.stringify({
+							message: 'package save rollback failed',
+							packageId: input.packageId,
+							error: getErrorMessage(error),
+						}),
+					)
+				}),
+			),
 		)
-	}
-}
+	},
+)
 
 export function buildPackageSaveNextSteps(input: {
 	packageId: string
@@ -245,6 +263,512 @@ function buildSavedPackageUniqueConstraintCallerMessage(input: {
 	return `A saved package named "${input.name}" already exists. Change package.json#name, or call packageSave with that package's package_id to update it.`
 }
 
+const packageSaveEffect = Effect.fn('save-package.packageSave')(function* (
+	args: InferCapabilitySchema<typeof inputSchema>,
+	ctx: CapabilityContext,
+) {
+	const user = yield* Effect.try({
+		try: () => requireMcpUser(ctx.callerContext),
+		catch: (error) => error,
+	})
+	const owner = yield* legacy('resolvePackageOwnerContext', () =>
+		resolvePackageOwnerContext(ctx.env, {
+			user,
+			request: requireMcpRequest(ctx.callerContext),
+		}),
+	)
+	let files = normalizeFiles(args.files)
+	let packageJsonContent = files['package.json']
+	if (!packageJsonContent) {
+		return yield* Effect.fail(
+			new McpCallerError('Saved packages require a root package.json file.'),
+		)
+	}
+	const expectedPackageScope = owner.ownerScope
+	const lookupManifest = yield* parseSavedPackageManifest({
+		content: packageJsonContent,
+		expectedPackageScope,
+	})
+	const { package_id } = args
+	let existing =
+		package_id !== undefined
+			? yield* legacy('getSavedPackageById', () =>
+					getSavedPackageById(ctx.env.APP_DB, {
+						userId: owner.ownerUserId,
+						packageId: package_id,
+					}),
+				)
+			: yield* legacy('resolveSavedPackageRef', () =>
+					resolveSavedPackageRef(ctx.env.APP_DB, {
+						userId: owner.ownerUserId,
+						ref: lookupManifest.kody.id,
+						match: 'slug',
+					}),
+				)
+	if (!existing && package_id !== undefined) {
+		const byKodyId = yield* legacy('resolveSavedPackageRef', () =>
+			resolveSavedPackageRef(ctx.env.APP_DB, {
+				userId: owner.ownerUserId,
+				ref: lookupManifest.kody.id,
+				match: 'slug',
+			}),
+		)
+		if (byKodyId) {
+			return yield* Effect.fail(
+				new McpCallerError(
+					buildSavedPackageIdMismatchMessage({
+						requestedPackageId: package_id,
+						existingKodyId: byKodyId.kodyId,
+						existingPackageId: byKodyId.id,
+					}),
+				),
+			)
+		}
+	}
+	const authorizeCtx = {
+		env: ctx.env,
+		request: ctx.callerContext.request,
+	}
+	if (existing) {
+		yield* legacy('authorizePackageWrite', () =>
+			authorizePackageWrite(authorizeCtx, {
+				id: existing.id,
+				userId: existing.userId,
+				label: existing.name,
+			}),
+		)
+	} else {
+		yield* legacy('authorizePackageCreate', () =>
+			authorizePackageCreate(authorizeCtx),
+		)
+	}
+	if (!existing) {
+		yield* legacy('assertWithinEntitlement', () =>
+			assertWithinEntitlement({
+				db: ctx.env.APP_DB,
+				userId: owner.ownerUserId,
+				email: packageOwnerEntitlementEmail(owner),
+				resource: 'saved_packages',
+			}),
+		)
+		packageJsonContent = injectDefaultPrivateField(packageJsonContent)
+		files = { ...files, 'package.json': packageJsonContent }
+	}
+	// Gate on the final file set (after injectDefaultPrivateField) so the
+	// exact bytes handed to syncArtifactSourceSnapshot are what was checked.
+	const oversizedFile = findOversizedRepoSourceFile(Object.entries(files))
+	if (oversizedFile) {
+		return yield* Effect.fail(
+			new McpCallerError(buildRepoLargeFileMessage(oversizedFile)),
+		)
+	}
+	const manifest = yield* parseSavedPackageManifest({
+		content: packageJsonContent,
+		expectedPackageScope,
+	})
+	const packageId = existing?.id ?? args.package_id ?? crypto.randomUUID()
+	const nameOwner = yield* legacy('getSavedPackageByName', () =>
+		getSavedPackageByName(ctx.env.APP_DB, {
+			userId: owner.ownerUserId,
+			name: manifest.name,
+		}),
+	)
+	if (nameOwner && nameOwner.id !== packageId) {
+		return yield* Effect.fail(
+			new McpCallerError(
+				buildSavedPackageNameCollisionMessage({
+					name: manifest.name,
+					existingKodyId: nameOwner.kodyId,
+					existingPackageId: nameOwner.id,
+				}),
+			),
+		)
+	}
+	yield* legacy('assertProfileCanPublishImports', () =>
+		assertProfileCanPublishImports({
+			env: ctx.env,
+			request: ctx.callerContext.request,
+			ownerUserId: owner.ownerUserId,
+			packageName: lookupManifest.name,
+			dependencies: lookupManifest.kody.dependencies,
+		}),
+	)
+	const canonicalExistingSource =
+		existing == null
+			? null
+			: yield* legacy('getEntitySourceByEntity', () =>
+					getEntitySourceByEntity(ctx.env.APP_DB, {
+						userId: owner.ownerUserId,
+						entityKind: 'package',
+						entityId: packageId,
+					}),
+				)
+	const ensuredSource = yield* legacy('ensureEntitySource', () =>
+		ensureEntitySource({
+			db: ctx.env.APP_DB,
+			env: ctx.env,
+			userId: owner.ownerUserId,
+			entityKind: 'package',
+			entityId: packageId,
+			sourceRoot: '/',
+			manifestPath: 'package.json',
+			requirePersistence: true,
+		}),
+	)
+	const priorManifestContent =
+		existing == null
+			? null
+			: yield* legacy('loadPriorPackageManifestContent', () =>
+					loadPriorPackageManifestContent({
+						env: ctx.env,
+						userId: owner.ownerUserId,
+						source:
+							canonicalExistingSource?.id === ensuredSource.id
+								? canonicalExistingSource
+								: ensuredSource,
+					}),
+				)
+	yield* Effect.gen(function* () {
+		yield* Effect.try({
+			try: () =>
+				assertPackagePrivateVisibilityChangeAllowed({
+					beforeContent: priorManifestContent,
+					afterContent: packageJsonContent,
+					isNewPackage: existing == null,
+					operation: 'packageSave',
+					confirmed: args.confirm_private_visibility_change,
+				}),
+			catch: (error) => error,
+		})
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(cause)
+
+				const message = getErrorMessage(error)
+				if (isPrivateVisibilityChangeConfirmationMessage(message)) {
+					return yield* Effect.fail(
+						new McpCallerError(message, { cause: error }),
+					)
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+	if (existing) {
+		yield* legacy('assertPackageSourceOverwriteAllowed', () =>
+			assertPackageSourceOverwriteAllowed({
+				env: ctx.env,
+				userId: owner.ownerUserId,
+				source:
+					canonicalExistingSource?.id === ensuredSource.id
+						? canonicalExistingSource
+						: ensuredSource,
+				operation: 'packageSave',
+				confirmed: args.confirm_destructive_overwrite,
+			}),
+		).pipe(
+			Effect.catch((error) =>
+				Effect.gen(function* () {
+					const message = getErrorMessage(error)
+					// Shared policy helpers throw plain Errors; reclassify the
+					// confirmation gate so agents see McpCallerError and Sentry
+					// does not open platform-bug issues (KODY issue 7661329778).
+					if (isDestructiveOverwriteConfirmationMessage(message)) {
+						return yield* Effect.fail(
+							new McpCallerError(message, { cause: error }),
+						)
+					}
+					return yield* Effect.fail(error)
+				}),
+			),
+		)
+	}
+	yield* legacy('reportCapabilityProgress', () =>
+		reportCapabilityProgress(ctx.reportProgress, {
+			progress: 1,
+			total: 4,
+			message: 'Syncing your package source — filing bits into the vault…',
+		}),
+	)
+	yield* legacy('syncArtifactSourceSnapshot', () =>
+		syncArtifactSourceSnapshot({
+			env: ctx.env,
+			userId: owner.ownerUserId,
+			baseUrl: ctx.callerContext.baseUrl,
+			sourceId: ensuredSource.id,
+			bootstrapAccess: ensuredSource.bootstrapAccess ?? null,
+			files,
+			destructiveOverwriteConfirmed: args.confirm_destructive_overwrite,
+			privateVisibilityChangeConfirmed: args.confirm_private_visibility_change,
+			requestedByUserId: ctx.callerContext.user?.userId ?? null,
+		}),
+	).pipe(
+		Effect.catch((error) =>
+			Effect.gen(function* () {
+				if (error instanceof PackageCredentialNeedsApprovalError) {
+					const message = createCredentialNeedsApprovalMessage({
+						packageName: error.approval.packageName,
+						changes: error.approval.changes,
+						approvalUrl: buildPackageCapabilityApprovalUrl({
+							baseUrl: ctx.callerContext.baseUrl,
+							username: owner.ownerScope,
+							kodyId: error.approval.kodyId,
+						}),
+					})
+					const bundle = yield* legacy('bundlePausedPublishes', () =>
+						bundlePausedPublishes({
+							viewer: optionalApprovalViewerForCaller(ctx),
+							ownerUserId: owner.ownerUserId,
+						}),
+					)
+					return yield* Effect.fail(
+						new McpCallerError(
+							bundle
+								? `${message} ${pausedPublishBundleMessage(bundle)}`
+								: message,
+							{ cause: error },
+						),
+					)
+				}
+				if (isPackagePublishLockedError(error)) {
+					return yield* Effect.fail(
+						new McpCallerError(
+							createPackagePublishLockedMessage({
+								packageName: error.packageName,
+								approvalUrl: buildPackagePublishApprovalUrl({
+									baseUrl: ctx.callerContext.baseUrl,
+									username: owner.ownerScope,
+									kodyId: existing?.kodyId ?? manifest.kody.id,
+									commit: error.pendingCommit,
+								}),
+							}),
+							{ cause: error },
+						),
+					)
+				}
+				// Failed publish/repo checks (typecheck, docs, …) are caller
+				// package bugs. Subclass identity may not survive RepoSession
+				// DO RPC on the bootstrap path — match name / JSRPC prefix.
+				// KODY-96.
+				if (isRepoChecksFailedError(error)) {
+					return yield* Effect.fail(
+						new McpCallerError(repoChecksFailedCallerMessage(error), {
+							cause: error,
+						}),
+					)
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+	if (!existing) {
+		const now = DateTime.formatIso(yield* DateTime.now)
+		yield* Effect.gen(function* () {
+			// Stamp happens here; projection refresh below sees an existing
+			// row and will not Kit-sync. Sync now when the actor was newly
+			// activated.
+			const stamped = yield* legacy('insertSavedPackage', () =>
+				insertSavedPackage(
+					ctx.env.APP_DB,
+					{
+						id: packageId,
+						user_id: owner.ownerUserId,
+						name: manifest.name,
+						description: manifest.kody.description,
+						tags_json: JSON.stringify(manifest.kody.tags ?? []),
+						search_text: manifest.kody.searchText ?? null,
+						source_id: ensuredSource.id,
+						has_app: manifest.kody.app ? 1 : 0,
+						has_skills: 0,
+						hidden: 0,
+						is_private: 1,
+						created_at: now,
+						updated_at: now,
+					},
+					ctx.env,
+					{ actorUserId: owner.actorUserId },
+				),
+			)
+			if (stamped) {
+				scheduleKitSubscriberSync({
+					env: ctx.env,
+					stableUserId: owner.actorUserId,
+				})
+			}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					const error = Cause.squash(cause)
+					const message = getErrorMessage(error)
+					// Pre-check covers the common path; this catches races where
+					// another create won the (user_id, name) or (user_id, kody_id)
+					// unique index between lookup and insert. Drop only the source
+					// this invocation just created so a retry does not orphan it.
+					if (isSavedPackageUniqueConstraintMessage(message)) {
+						yield* legacy('deleteEntitySource', () =>
+							deleteEntitySource(ctx.env, {
+								id: ensuredSource.id,
+								userId: owner.ownerUserId,
+							}),
+						)
+						return yield* Effect.fail(
+							new McpCallerError(
+								buildSavedPackageUniqueConstraintCallerMessage({
+									name: manifest.name,
+									kodyId: manifest.kody.id,
+									message,
+								}),
+								{ cause: error },
+							),
+						)
+					}
+					return yield* Effect.fail(error)
+				}),
+			),
+		)
+	}
+	yield* legacy('reportCapabilityProgress', () =>
+		reportCapabilityProgress(ctx.reportProgress, {
+			progress: 2,
+			total: 4,
+			message:
+				'Publishing the saved-package projection — jobs, artifacts, and a tidy D1 row…',
+		}),
+	)
+	const refreshed = yield* legacy('refreshSavedPackageProjection', () =>
+		refreshSavedPackageProjection({
+			env: ctx.env,
+			baseUrl: ctx.callerContext.baseUrl,
+			userId: owner.ownerUserId,
+			actorUserId: owner.actorUserId,
+			actorCredential: ctx.callerContext.request?.credential ?? null,
+			userEmail: packageOwnerEntitlementEmail(owner),
+			packageId,
+			sourceId: ensuredSource.id,
+			waitUntil: ctx.waitUntil,
+			firstPublish: !existing,
+			creatorUserId: owner.actorUserId,
+			creatorProfileId: ctx.callerContext.request?.credential.profileId ?? null,
+			audit: optionalOrgAuditWriter(
+				ctx.env,
+				ctx.callerContext.request ?? null,
+				orgAuditCauseFromCaller(ctx.callerContext),
+			),
+		}),
+	).pipe(
+		Effect.catch((error: unknown) =>
+			Effect.gen(function* () {
+				// A first save that fails projection (for example the plan's job
+				// interval floor) must not leave a half-created package behind:
+				// a retry with the fix would then hit the overwrite refusal.
+				if (!existing) {
+					yield* rollBackNewPackageSave({
+						env: ctx.env,
+						userId: owner.ownerUserId,
+						actorUserId: owner.actorUserId,
+						packageId,
+					})
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+	const saved = refreshed.record
+	yield* legacy('reportCapabilityProgress', () =>
+		reportCapabilityProgress(ctx.reportProgress, {
+			progress: 3,
+			total: 4,
+			message: 'Checking pending secret approvals — no spoilers, just gates…',
+		}),
+	)
+	const publishedFiles = refreshed.files ?? files
+	const pendingSecretApprovals = yield* legacy(
+		'buildPendingPackageSecretApprovalsSummary',
+		() =>
+			buildPendingPackageSecretApprovalsSummary({
+				env: ctx.env,
+				baseUrl: ctx.callerContext.baseUrl,
+				userId: owner.ownerUserId,
+				orgSlug: secretPageOrgSlugFromCaller(ctx.callerContext),
+				packageId: saved.id,
+				kodyId: saved.kodyId,
+				secretMounts: manifest.kody.secretMounts,
+				files,
+				storageContext: {
+					sessionId: null,
+					appId: null,
+					packageId: saved.id,
+					storageId: null,
+				},
+			}),
+	)
+	// Warning is best-effort: never fail save after persistence.
+	const allowedPackagesPublishNotice = yield* legacy(
+		'buildCredentialAllowedPackagesPublishWarningNotice',
+		() =>
+			buildCredentialAllowedPackagesPublishWarningNotice({
+				env: ctx.env,
+				baseUrl: ctx.callerContext.baseUrl,
+				userId: owner.ownerUserId,
+				orgSlug: secretPageOrgSlugFromCaller(ctx.callerContext),
+				packageId: saved.id,
+				packageDisplayName: saved.name,
+				kodyId: saved.kodyId,
+				// An existing package keeps files this save omits, so scan the
+				// published set the projection loaded.
+				files: publishedFiles,
+				slots: manifest.kody.credentials,
+			}),
+	).pipe(Effect.catch(() => Effect.succeed(null)))
+	const held = yield* loadHeldForApprovalPublishStatus({
+		env: ctx.env,
+		baseUrl: ctx.callerContext.baseUrl,
+		ownerUserId: owner.ownerUserId,
+		ownerScope: owner.ownerScope,
+		packageId: saved.id,
+		kodyId: saved.kodyId,
+	})
+	yield* legacy('reportCapabilityProgress', () =>
+		reportCapabilityProgress(ctx.reportProgress, {
+			progress: 4,
+			total: 4,
+			message: 'Package save complete — ready when you are.',
+		}),
+	)
+	return {
+		package_id: saved.id,
+		kody_id: saved.kodyId,
+		slug: saved.kodyId,
+		name: saved.name,
+		description: saved.description,
+		tags: saved.tags,
+		has_app: saved.hasApp,
+		hidden: saved.hidden,
+		visibility: saved.isPrivate ? ('private' as const) : ('public' as const),
+		internet_visible: saved.isInternetVisible,
+		locked_at: saved.lockedAt ?? null,
+		source_id: saved.sourceId,
+		created_at: saved.createdAt,
+		updated_at: saved.updatedAt,
+		pending_secret_package_approvals: pendingSecretApprovals,
+		...(held
+			? { status: 'held_for_approval' as const, ...held }
+			: { status: 'published' as const }),
+		next_steps: buildPackageSaveNextSteps({
+			packageId: saved.id,
+			pendingSecretApprovalsGuidance: pendingSecretApprovals
+				? formatPendingPackageSecretApprovalsGuidance(pendingSecretApprovals)
+				: null,
+			credentialPatternsNotice: yield* legacy(
+				'credentialPatternNoticeForFiles',
+				() => credentialPatternNoticeForFiles(publishedFiles),
+			),
+			allowedPackagesPublishNotice,
+		}),
+	}
+})
+
 export const savePackageCapability = defineDomainCapability(
 	capabilityDomainNames.packages,
 	{
@@ -289,421 +813,6 @@ export const savePackageCapability = defineDomainCapability(
 					'Set with held_for_approval: what is held and how to approve.',
 				),
 		}),
-		async handler(args, ctx) {
-			const user = requireMcpUser(ctx.callerContext)
-			const owner = await resolvePackageOwnerContext(ctx.env, {
-				user,
-				request: requireMcpRequest(ctx.callerContext),
-			})
-			let files = normalizeFiles(args.files)
-			let packageJsonContent = files['package.json']
-			if (!packageJsonContent) {
-				throw new McpCallerError(
-					'Saved packages require a root package.json file.',
-				)
-			}
-			const expectedPackageScope = owner.ownerScope
-			const lookupManifest = parseSavedPackageManifest({
-				content: packageJsonContent,
-				expectedPackageScope,
-			})
-			let existing =
-				args.package_id !== undefined
-					? await getSavedPackageById(ctx.env.APP_DB, {
-							userId: owner.ownerUserId,
-							packageId: args.package_id,
-						})
-					: await resolveSavedPackageRef(ctx.env.APP_DB, {
-							userId: owner.ownerUserId,
-							ref: lookupManifest.kody.id,
-							match: 'slug',
-						})
-			if (!existing && args.package_id !== undefined) {
-				const byKodyId = await resolveSavedPackageRef(ctx.env.APP_DB, {
-					userId: owner.ownerUserId,
-					ref: lookupManifest.kody.id,
-					match: 'slug',
-				})
-				if (byKodyId) {
-					throw new McpCallerError(
-						buildSavedPackageIdMismatchMessage({
-							requestedPackageId: args.package_id,
-							existingKodyId: byKodyId.kodyId,
-							existingPackageId: byKodyId.id,
-						}),
-					)
-				}
-			}
-			const authorizeCtx = {
-				env: ctx.env,
-				request: ctx.callerContext.request,
-			}
-			if (existing) {
-				await authorizePackageWrite(authorizeCtx, {
-					id: existing.id,
-					userId: existing.userId,
-					label: existing.name,
-				})
-			} else {
-				await authorizePackageCreate(authorizeCtx)
-			}
-			if (!existing) {
-				await assertWithinEntitlement({
-					db: ctx.env.APP_DB,
-					userId: owner.ownerUserId,
-					email: packageOwnerEntitlementEmail(owner),
-					resource: 'saved_packages',
-				})
-				packageJsonContent = injectDefaultPrivateField(packageJsonContent)
-				files = { ...files, 'package.json': packageJsonContent }
-			}
-			// Gate on the final file set (after injectDefaultPrivateField) so the
-			// exact bytes handed to syncArtifactSourceSnapshot are what was checked.
-			const oversizedFile = findOversizedRepoSourceFile(Object.entries(files))
-			if (oversizedFile) {
-				throw new McpCallerError(buildRepoLargeFileMessage(oversizedFile))
-			}
-			const manifest = parseSavedPackageManifest({
-				content: packageJsonContent,
-				expectedPackageScope,
-			})
-			const packageId = existing?.id ?? args.package_id ?? crypto.randomUUID()
-			const nameOwner = await getSavedPackageByName(ctx.env.APP_DB, {
-				userId: owner.ownerUserId,
-				name: manifest.name,
-			})
-			if (nameOwner && nameOwner.id !== packageId) {
-				throw new McpCallerError(
-					buildSavedPackageNameCollisionMessage({
-						name: manifest.name,
-						existingKodyId: nameOwner.kodyId,
-						existingPackageId: nameOwner.id,
-					}),
-				)
-			}
-			await assertProfileCanPublishImports({
-				env: ctx.env,
-				request: ctx.callerContext.request,
-				ownerUserId: owner.ownerUserId,
-				packageName: lookupManifest.name,
-				dependencies: lookupManifest.kody.dependencies,
-			})
-			const canonicalExistingSource =
-				existing == null
-					? null
-					: await getEntitySourceByEntity(ctx.env.APP_DB, {
-							userId: owner.ownerUserId,
-							entityKind: 'package',
-							entityId: packageId,
-						})
-			const ensuredSource = await ensureEntitySource({
-				db: ctx.env.APP_DB,
-				env: ctx.env,
-				userId: owner.ownerUserId,
-				entityKind: 'package',
-				entityId: packageId,
-				sourceRoot: '/',
-				manifestPath: 'package.json',
-				requirePersistence: true,
-			})
-			const priorManifestContent =
-				existing == null
-					? null
-					: await loadPriorPackageManifestContent({
-							env: ctx.env,
-							userId: owner.ownerUserId,
-							source:
-								canonicalExistingSource?.id === ensuredSource.id
-									? canonicalExistingSource
-									: ensuredSource,
-						})
-			try {
-				assertPackagePrivateVisibilityChangeAllowed({
-					beforeContent: priorManifestContent,
-					afterContent: packageJsonContent,
-					isNewPackage: existing == null,
-					operation: 'packageSave',
-					confirmed: args.confirm_private_visibility_change,
-				})
-			} catch (error) {
-				const message = getErrorMessage(error)
-				if (isPrivateVisibilityChangeConfirmationMessage(message)) {
-					throw new McpCallerError(message, { cause: error })
-				}
-				throw error
-			}
-			if (existing) {
-				try {
-					await assertPackageSourceOverwriteAllowed({
-						env: ctx.env,
-						userId: owner.ownerUserId,
-						source:
-							canonicalExistingSource?.id === ensuredSource.id
-								? canonicalExistingSource
-								: ensuredSource,
-						operation: 'packageSave',
-						confirmed: args.confirm_destructive_overwrite,
-					})
-				} catch (error) {
-					const message = getErrorMessage(error)
-					// Shared policy helpers throw plain Errors; reclassify the
-					// confirmation gate so agents see McpCallerError and Sentry
-					// does not open platform-bug issues (KODY issue 7661329778).
-					if (isDestructiveOverwriteConfirmationMessage(message)) {
-						throw new McpCallerError(message, { cause: error })
-					}
-					throw error
-				}
-			}
-			await reportCapabilityProgress(ctx.reportProgress, {
-				progress: 1,
-				total: 4,
-				message: 'Syncing your package source — filing bits into the vault…',
-			})
-			try {
-				await syncArtifactSourceSnapshot({
-					env: ctx.env,
-					userId: owner.ownerUserId,
-					baseUrl: ctx.callerContext.baseUrl,
-					sourceId: ensuredSource.id,
-					bootstrapAccess: ensuredSource.bootstrapAccess ?? null,
-					files,
-					destructiveOverwriteConfirmed: args.confirm_destructive_overwrite,
-					privateVisibilityChangeConfirmed:
-						args.confirm_private_visibility_change,
-					requestedByUserId: ctx.callerContext.user?.userId ?? null,
-				})
-			} catch (error) {
-				if (error instanceof PackageCredentialNeedsApprovalError) {
-					const message = createCredentialNeedsApprovalMessage({
-						packageName: error.approval.packageName,
-						changes: error.approval.changes,
-						approvalUrl: buildPackageCapabilityApprovalUrl({
-							baseUrl: ctx.callerContext.baseUrl,
-							username: owner.ownerScope,
-							kodyId: error.approval.kodyId,
-						}),
-					})
-					const bundle = await bundlePausedPublishes({
-						viewer: optionalApprovalViewerForCaller(ctx),
-						ownerUserId: owner.ownerUserId,
-					})
-					throw new McpCallerError(
-						bundle
-							? `${message} ${pausedPublishBundleMessage(bundle)}`
-							: message,
-						{ cause: error },
-					)
-				}
-				if (isPackagePublishLockedError(error)) {
-					throw new McpCallerError(
-						createPackagePublishLockedMessage({
-							packageName: error.packageName,
-							approvalUrl: buildPackagePublishApprovalUrl({
-								baseUrl: ctx.callerContext.baseUrl,
-								username: owner.ownerScope,
-								kodyId: existing?.kodyId ?? manifest.kody.id,
-								commit: error.pendingCommit,
-							}),
-						}),
-						{ cause: error },
-					)
-				}
-				// Failed publish/repo checks (typecheck, docs, …) are caller
-				// package bugs. Subclass identity may not survive RepoSession
-				// DO RPC on the bootstrap path — match name / JSRPC prefix.
-				// KODY-96.
-				if (isRepoChecksFailedError(error)) {
-					throw new McpCallerError(repoChecksFailedCallerMessage(error), {
-						cause: error,
-					})
-				}
-				throw error
-			}
-			if (!existing) {
-				const now = new Date().toISOString()
-				try {
-					// Stamp happens here; projection refresh below sees an existing
-					// row and will not Kit-sync. Sync now when the actor was newly
-					// activated.
-					const stamped = await insertSavedPackage(
-						ctx.env.APP_DB,
-						{
-							id: packageId,
-							user_id: owner.ownerUserId,
-							name: manifest.name,
-							description: manifest.kody.description,
-							tags_json: JSON.stringify(manifest.kody.tags ?? []),
-							search_text: manifest.kody.searchText ?? null,
-							source_id: ensuredSource.id,
-							has_app: manifest.kody.app ? 1 : 0,
-							has_skills: 0,
-							hidden: 0,
-							is_private: 1,
-							created_at: now,
-							updated_at: now,
-						},
-						ctx.env,
-						{ actorUserId: owner.actorUserId },
-					)
-					if (stamped) {
-						scheduleKitSubscriberSync({
-							env: ctx.env,
-							stableUserId: owner.actorUserId,
-						})
-					}
-				} catch (error) {
-					const message = getErrorMessage(error)
-					// Pre-check covers the common path; this catches races where
-					// another create won the (user_id, name) or (user_id, kody_id)
-					// unique index between lookup and insert. Drop only the source
-					// this invocation just created so a retry does not orphan it.
-					if (isSavedPackageUniqueConstraintMessage(message)) {
-						await deleteEntitySource(ctx.env, {
-							id: ensuredSource.id,
-							userId: owner.ownerUserId,
-						})
-						throw new McpCallerError(
-							buildSavedPackageUniqueConstraintCallerMessage({
-								name: manifest.name,
-								kodyId: manifest.kody.id,
-								message,
-							}),
-							{ cause: error },
-						)
-					}
-					throw error
-				}
-			}
-			await reportCapabilityProgress(ctx.reportProgress, {
-				progress: 2,
-				total: 4,
-				message:
-					'Publishing the saved-package projection — jobs, artifacts, and a tidy D1 row…',
-			})
-			const refreshed = await refreshSavedPackageProjection({
-				env: ctx.env,
-				baseUrl: ctx.callerContext.baseUrl,
-				userId: owner.ownerUserId,
-				actorUserId: owner.actorUserId,
-				actorCredential: ctx.callerContext.request?.credential ?? null,
-				userEmail: packageOwnerEntitlementEmail(owner),
-				packageId,
-				sourceId: ensuredSource.id,
-				waitUntil: ctx.waitUntil,
-				firstPublish: !existing,
-				creatorUserId: owner.actorUserId,
-				creatorProfileId:
-					ctx.callerContext.request?.credential.profileId ?? null,
-				audit: optionalOrgAuditWriter(
-					ctx.env,
-					ctx.callerContext.request ?? null,
-					orgAuditCauseFromCaller(ctx.callerContext),
-				),
-			}).catch(async (error: unknown) => {
-				// A first save that fails projection (for example the plan's job
-				// interval floor) must not leave a half-created package behind:
-				// a retry with the fix would then hit the overwrite refusal.
-				if (!existing) {
-					await rollBackNewPackageSave({
-						env: ctx.env,
-						userId: owner.ownerUserId,
-						actorUserId: owner.actorUserId,
-						packageId,
-					})
-				}
-				throw error
-			})
-			const saved = refreshed.record
-			await reportCapabilityProgress(ctx.reportProgress, {
-				progress: 3,
-				total: 4,
-				message: 'Checking pending secret approvals — no spoilers, just gates…',
-			})
-			const publishedFiles = refreshed.files ?? files
-			const pendingSecretApprovals =
-				await buildPendingPackageSecretApprovalsSummary({
-					env: ctx.env,
-					baseUrl: ctx.callerContext.baseUrl,
-					userId: owner.ownerUserId,
-					orgSlug: secretPageOrgSlugFromCaller(ctx.callerContext),
-					packageId: saved.id,
-					kodyId: saved.kodyId,
-					secretMounts: manifest.kody.secretMounts,
-					files,
-					storageContext: {
-						sessionId: null,
-						appId: null,
-						packageId: saved.id,
-						storageId: null,
-					},
-				})
-			let allowedPackagesPublishNotice: string | null = null
-			try {
-				allowedPackagesPublishNotice =
-					await buildCredentialAllowedPackagesPublishWarningNotice({
-						env: ctx.env,
-						baseUrl: ctx.callerContext.baseUrl,
-						userId: owner.ownerUserId,
-						orgSlug: secretPageOrgSlugFromCaller(ctx.callerContext),
-						packageId: saved.id,
-						packageDisplayName: saved.name,
-						kodyId: saved.kodyId,
-						// An existing package keeps files this save omits, so scan the
-						// published set the projection loaded.
-						files: publishedFiles,
-						slots: manifest.kody.credentials,
-					})
-			} catch {
-				// Warning is best-effort: never fail save after persistence.
-				allowedPackagesPublishNotice = null
-			}
-			const held = await loadHeldForApprovalPublishStatus({
-				env: ctx.env,
-				baseUrl: ctx.callerContext.baseUrl,
-				ownerUserId: owner.ownerUserId,
-				ownerScope: owner.ownerScope,
-				packageId: saved.id,
-				kodyId: saved.kodyId,
-			})
-			await reportCapabilityProgress(ctx.reportProgress, {
-				progress: 4,
-				total: 4,
-				message: 'Package save complete — ready when you are.',
-			})
-			return {
-				package_id: saved.id,
-				kody_id: saved.kodyId,
-				slug: saved.kodyId,
-				name: saved.name,
-				description: saved.description,
-				tags: saved.tags,
-				has_app: saved.hasApp,
-				hidden: saved.hidden,
-				visibility: saved.isPrivate
-					? ('private' as const)
-					: ('public' as const),
-				internet_visible: saved.isInternetVisible,
-				locked_at: saved.lockedAt ?? null,
-				source_id: saved.sourceId,
-				created_at: saved.createdAt,
-				updated_at: saved.updatedAt,
-				pending_secret_package_approvals: pendingSecretApprovals,
-				...(held
-					? { status: 'held_for_approval' as const, ...held }
-					: { status: 'published' as const }),
-				next_steps: buildPackageSaveNextSteps({
-					packageId: saved.id,
-					pendingSecretApprovalsGuidance: pendingSecretApprovals
-						? formatPendingPackageSecretApprovalsGuidance(
-								pendingSecretApprovals,
-							)
-						: null,
-					credentialPatternsNotice:
-						await credentialPatternNoticeForFiles(publishedFiles),
-					allowedPackagesPublishNotice,
-				}),
-			}
-		},
+		handler: (args, ctx) => runEdge(packageSaveEffect(args, ctx)),
 	},
 )

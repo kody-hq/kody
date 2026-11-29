@@ -62,17 +62,15 @@ const requirePackageTarget = Effect.fn(
 	{ source: EntitySourceRow; resolvedTarget: RepoResolvedTarget },
 	unknown
 > {
-	const resolved = yield* legacy('resolveOwnedPackageSource', () =>
-		resolveOwnedPackageSource({
-			db: input.db,
-			userId: input.userId,
-			ownerScope: input.ownerScope,
-			args:
-				'package_id' in input.target
-					? { package_id: input.target.package_id }
-					: { kody_id: input.target.kody_id },
-		}),
-	)
+	const resolved = yield* resolveOwnedPackageSource({
+		db: input.db,
+		userId: input.userId,
+		ownerScope: input.ownerScope,
+		args:
+			'package_id' in input.target
+				? { package_id: input.target.package_id }
+				: { kody_id: input.target.kody_id },
+	})
 	return {
 		source: resolved.source,
 		resolvedTarget: {

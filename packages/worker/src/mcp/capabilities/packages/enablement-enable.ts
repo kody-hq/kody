@@ -1,3 +1,11 @@
+// effect-edge: MCP capability handler must return a Promise
+import type {
+	CapabilityContext,
+	InferCapabilitySchema,
+} from '#mcp/capabilities/types.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { orgAuditCauseFromCaller } from '#worker/orgs/org-audit.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -31,6 +39,57 @@ const enablementJobSchema = z.object({
 		.describe('Plain-language explanation when the job did not turn on.'),
 })
 
+const enablementEnableInputSchema = z
+	.object({
+		packageId: z
+			.string()
+			.min(1)
+			.optional()
+			.describe(packageIdLookupDescription),
+		kodyId: packageKodyIdOptionalCamelInput(),
+		triggerKind: enablementTriggerKindSchema,
+		triggerName: z
+			.string()
+			.min(1)
+			.describe('Job name, subscription topic, or webhook name.'),
+	})
+	.refine((input) => Boolean(input.packageId ?? input.kodyId), {
+		message: 'Provide packageId or leftover kodyId. Prefer packageId.',
+		path: ['packageId'],
+	})
+
+const enablementEnableEffect = Effect.fn('enablement-enable.enablementEnable')(
+	function* (
+		args: InferCapabilitySchema<typeof enablementEnableInputSchema>,
+		ctx: CapabilityContext,
+	) {
+		const { enablement, job } = yield* legacy(
+			'enableTriggerWithJobForCaller',
+			() =>
+				enableTriggerWithJobForCaller({
+					env: ctx.env,
+					baseUrl: ctx.callerContext.baseUrl,
+					request: requireMcpRequest(ctx.callerContext),
+					packageIdOrKodyId: args.packageId ?? args.kodyId ?? '',
+					kind: args.triggerKind,
+					name: args.triggerName,
+					cause: orgAuditCauseFromCaller(ctx.callerContext),
+				}),
+		)
+		return {
+			enablement: toEnablementOutput(enablement),
+			job: job
+				? {
+						job_id: job.jobId,
+						state: job.state,
+						missing_permission: job.missingPermission,
+						message: job.message,
+					}
+				: null,
+		}
+	},
+)
+
 export const enablementEnableCapability = defineDomainCapability(
 	capabilityDomainNames.packages,
 	{
@@ -53,24 +112,7 @@ export const enablementEnableCapability = defineDomainCapability(
 		readOnly: false,
 		idempotent: false,
 		destructive: false,
-		inputSchema: z
-			.object({
-				packageId: z
-					.string()
-					.min(1)
-					.optional()
-					.describe(packageIdLookupDescription),
-				kodyId: packageKodyIdOptionalCamelInput(),
-				triggerKind: enablementTriggerKindSchema,
-				triggerName: z
-					.string()
-					.min(1)
-					.describe('Job name, subscription topic, or webhook name.'),
-			})
-			.refine((input) => Boolean(input.packageId ?? input.kodyId), {
-				message: 'Provide packageId or leftover kodyId. Prefer packageId.',
-				path: ['packageId'],
-			}),
+		inputSchema: enablementEnableInputSchema,
 		outputSchema: z.object({
 			enablement: enablementSchema,
 			job: enablementJobSchema
@@ -79,27 +121,6 @@ export const enablementEnableCapability = defineDomainCapability(
 					'For a cron enablement, what happened to its job. Null for other triggers.',
 				),
 		}),
-		async handler(args, ctx) {
-			const { enablement, job } = await enableTriggerWithJobForCaller({
-				env: ctx.env,
-				baseUrl: ctx.callerContext.baseUrl,
-				request: requireMcpRequest(ctx.callerContext),
-				packageIdOrKodyId: args.packageId ?? args.kodyId ?? '',
-				kind: args.triggerKind,
-				name: args.triggerName,
-				cause: orgAuditCauseFromCaller(ctx.callerContext),
-			})
-			return {
-				enablement: toEnablementOutput(enablement),
-				job: job
-					? {
-							job_id: job.jobId,
-							state: job.state,
-							missing_permission: job.missingPermission,
-							message: job.message,
-						}
-					: null,
-			}
-		},
+		handler: (args, ctx) => runEdge(enablementEnableEffect(args, ctx)),
 	},
 )
