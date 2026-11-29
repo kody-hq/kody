@@ -11,9 +11,9 @@ export type InternetVisibleConfirmStep = {
 }
 
 /**
- * The extra confirm step before turning on internet-visible. Null when the
- * switch needs no warning: the app is already internet-visible, or it is not
- * listed on Community and uses nothing as the owner.
+ * The extra confirm step before turning on internet-visible. A Community
+ * listing alone calls for it: owners read "listed" as "already public", but
+ * listing shares only the source, while this lets strangers run the app.
  */
 export function internetVisibleConfirmStep(
 	packageDetail: Pick<

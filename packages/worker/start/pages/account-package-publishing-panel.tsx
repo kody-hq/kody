@@ -116,8 +116,9 @@ export function PackagePublishingPanel(input: {
 			title="Public release"
 			description={
 				<span data-testid="package-public-release-intro">
-					Which version is live? It stays on the last reviewed commit until you
-					publish a newer one.
+					{packageDetail.lockedAt
+						? 'Which version is live? It stays on the last reviewed commit until you publish a newer one.'
+						: 'Which version is live? The newest published commit. With the publish lock on, it stays on the last reviewed commit until you publish a newer one.'}
 				</span>
 			}
 		>

@@ -187,7 +187,7 @@ export function AccountPackageOwnerDetails(props: {
 		}
 		if (internetVisible && ownerDataWarning && !ownerDataConfirmed) {
 			setInternetVisibleMessage(
-				'Confirm that anyone on the internet could use this app as the owner before continuing.',
+				'Confirm that anyone on the internet could use this app as the person it runs as before continuing.',
 			)
 			return
 		}
@@ -648,7 +648,7 @@ function PackageOwnerDataWarning(props: {
 				>
 					This package is listed on Community, which only shares its source.
 					Internet-visible is different: anyone on the internet can use the app
-					as the owner, without signing in.
+					as the person it runs as, usually the owner, without signing in.
 				</p>
 			) : null}
 			{exposure?.known ? (
@@ -686,8 +686,8 @@ function PackageOwnerDataWarning(props: {
 					}}
 				/>
 				<span>
-					I understand anyone on the internet can use this app as the owner
-					without signing in.
+					I understand anyone on the internet can use this app as the person it
+					runs as, usually the owner, without signing in.
 				</span>
 			</label>
 		</div>
