@@ -8,9 +8,9 @@ type RecipientRow = {
 	stable_user_id: string
 	email: string
 	username: string
-	whats_new_email_opt_in: number
-	whats_new_email_opt_in_updated_at: string | null
-	whats_new_email_opt_in_source:
+	marketing_email_opt_in: number
+	marketing_email_opt_in_updated_at: string | null
+	marketing_email_opt_in_source:
 		| 'signup'
 		| 'settings'
 		| 'email_link'
@@ -29,7 +29,7 @@ function parseDeliveryCursor(value: string) {
 	}
 }
 
-export async function listWhatsNewDeliveryEvents(input: {
+export async function listMarketingDeliveryEvents(input: {
 	db: D1Database
 	since?: string
 	cursor?: string
@@ -40,7 +40,7 @@ export async function listWhatsNewDeliveryEvents(input: {
 		.prepare(
 			`SELECT provider_message_id, recipient, last_status AS event, last_status_at AS occurred_at
 		 FROM system_email_sends
-		 WHERE kind = 'whats_new' AND last_status IS NOT NULL AND last_status_at IS NOT NULL
+		 WHERE kind = 'marketing' AND last_status IS NOT NULL AND last_status_at IS NOT NULL
 		 AND last_status_at >= ?
 		 AND (last_status_at, provider_message_id, recipient) > (?, ?, ?)
 		 ORDER BY last_status_at, provider_message_id, recipient LIMIT ?`,
@@ -71,7 +71,7 @@ export async function listWhatsNewDeliveryEvents(input: {
 	}
 }
 
-type RecipientSource = RecipientRow['whats_new_email_opt_in_source']
+type RecipientSource = RecipientRow['marketing_email_opt_in_source']
 
 type Recipient = {
 	stable_user_id: string
@@ -92,7 +92,7 @@ type Recipient = {
  * reports the `newsletter_page` source (the `users` column stores it as
  * `email_link`, matched back to the sign-up by its confirmation time).
  */
-export async function listWhatsNewRecipients(input: {
+export async function listMarketingRecipients(input: {
 	db: D1Database
 	audience: 'opted-in' | 'all-users'
 	cursor?: string
@@ -106,27 +106,27 @@ export async function listWhatsNewRecipients(input: {
 		input.db
 			.prepare(
 				`SELECT u.stable_user_id, u.email, u.username,
-				u.whats_new_email_opt_in, u.whats_new_email_opt_in_updated_at, u.whats_new_email_opt_in_source,
+				u.marketing_email_opt_in, u.marketing_email_opt_in_updated_at, u.marketing_email_opt_in_source,
 				s.confirmed_at AS signup_confirmed_at
 			 FROM users u
 			 LEFT JOIN newsletter_signups s
 				ON s.email = u.email AND s.status = 'confirmed'
 				AND s.source = 'newsletter_page'
-				AND (u.whats_new_email_opt_in_updated_at IS NULL
-					OR u.whats_new_email_opt_in_updated_at = s.confirmed_at)
+				AND (u.marketing_email_opt_in_updated_at IS NULL
+					OR u.marketing_email_opt_in_updated_at = s.confirmed_at)
 			 WHERE u.deleted_at IS NULL AND u.deleting_at IS NULL
 				AND u.email_verified_at IS NOT NULL
 				AND u.stable_user_id > ?
-				${optedInOnly ? 'AND (u.whats_new_email_opt_in = 1 OR s.id IS NOT NULL)' : ''}
+				${optedInOnly ? 'AND (u.marketing_email_opt_in = 1 OR s.id IS NOT NULL)' : ''}
 			 ORDER BY u.stable_user_id LIMIT ?`,
 			)
 			.bind(cursor, input.limit + 1),
 		input.db
 			.prepare(
 				`SELECT s.stable_id AS stable_user_id, s.email, '' AS username,
-				CASE s.status WHEN 'confirmed' THEN 1 ELSE 0 END AS whats_new_email_opt_in,
-				s.updated_at AS whats_new_email_opt_in_updated_at,
-				s.source AS whats_new_email_opt_in_source,
+				CASE s.status WHEN 'confirmed' THEN 1 ELSE 0 END AS marketing_email_opt_in,
+				s.updated_at AS marketing_email_opt_in_updated_at,
+				s.source AS marketing_email_opt_in_source,
 				NULL AS signup_confirmed_at
 			 FROM newsletter_signups s
 			 WHERE s.status IN (${optedInOnly ? "'confirmed'" : "'confirmed', 'unsubscribed'"})
@@ -151,17 +151,17 @@ export async function listWhatsNewRecipients(input: {
 				stable_user_id: row.stable_user_id,
 				email: row.email,
 				username: row.username,
-				opted_in: carried || row.whats_new_email_opt_in === 1,
+				opted_in: carried || row.marketing_email_opt_in === 1,
 				opt_in_updated_at: carried
 					? row.signup_confirmed_at
-					: row.whats_new_email_opt_in_updated_at,
+					: row.marketing_email_opt_in_updated_at,
 				opt_in_source: carried
 					? 'newsletter_page'
-					: row.whats_new_email_opt_in_source,
+					: row.marketing_email_opt_in_source,
 				unsubscribed:
 					!carried &&
-					row.whats_new_email_opt_in === 0 &&
-					row.whats_new_email_opt_in_updated_at !== null,
+					row.marketing_email_opt_in === 0 &&
+					row.marketing_email_opt_in_updated_at !== null,
 			}
 		}),
 		next_cursor:
@@ -178,7 +178,7 @@ const signupResubscribeGuard = sqlSourcesOf(
 	'RESUBSCRIBE',
 )
 
-export async function setWhatsNewOptIn(input: {
+export async function setMarketingOptIn(input: {
 	db: D1Database
 	stable_user_id: string
 	opted_in: boolean
@@ -199,7 +199,7 @@ export async function setWhatsNewOptIn(input: {
 	const flag = input.opted_in ? 1 : 0
 	const userRow = await input.db
 		.prepare(
-			`UPDATE users SET whats_new_email_opt_in = ?, whats_new_email_opt_in_updated_at = ?, whats_new_email_opt_in_source = ?
+			`UPDATE users SET marketing_email_opt_in = ?, marketing_email_opt_in_updated_at = ?, marketing_email_opt_in_source = ?
 		 WHERE stable_user_id = ? AND deleted_at IS NULL AND deleting_at IS NULL
 		 RETURNING stable_user_id, email`,
 		)
@@ -258,7 +258,7 @@ export async function setWhatsNewOptIn(input: {
 		} else {
 			await input.db
 				.prepare(
-					`UPDATE users SET whats_new_email_opt_in = 0, whats_new_email_opt_in_updated_at = ?, whats_new_email_opt_in_source = ?
+					`UPDATE users SET marketing_email_opt_in = 0, marketing_email_opt_in_updated_at = ?, marketing_email_opt_in_source = ?
 			 WHERE email = ? AND email_verified_at IS NOT NULL AND deleted_at IS NULL AND deleting_at IS NULL`,
 				)
 				.bind(updatedAt, input.source, row.email)
@@ -286,7 +286,7 @@ async function newerStoredChoice(
 	const stored =
 		(await db
 			.prepare(
-				`SELECT stable_user_id, whats_new_email_opt_in AS opted_in, whats_new_email_opt_in_updated_at AS updated_at, whats_new_email_opt_in_source AS source
+				`SELECT stable_user_id, marketing_email_opt_in AS opted_in, marketing_email_opt_in_updated_at AS updated_at, marketing_email_opt_in_source AS source
 		 FROM users
 		 WHERE stable_user_id = ? AND deleted_at IS NULL AND deleting_at IS NULL`,
 			)

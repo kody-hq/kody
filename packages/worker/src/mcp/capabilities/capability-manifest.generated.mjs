@@ -30118,9 +30118,9 @@ export const capabilityManifest = {
 					"outputTypeDefinition": "type AdminSystemEmailSendOutput = {\n\tfrom: string\n\tto: Array<string>\n\tprovider_message_id: string | null\n}"
 				},
 				{
-					"name": "adminWhatsNewRecipientList",
+					"name": "adminMarketingRecipientList",
 					"domain": "admin",
-					"description": "List verified, live users for What's New in Kody emails. Site admins only.",
+					"description": "List the marketing email opt-in list: verified, live users plus confirmed public sign-ups. Off unless the person opted in. Site admins only.",
 					"keywords": [],
 					"readOnly": true,
 					"idempotent": true,
@@ -30233,13 +30233,13 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminWhatsNewRecipientListInput = {\n\taudience: \"opted-in\" | \"all-users\"\n\t/** Stable users.stable_user_id. */\n\tcursor?: string\n\tlimit?: number\n}",
-					"outputTypeDefinition": "type AdminWhatsNewRecipientListOutput = {\n\tusers: Array<{\n\t/** Stable users.stable_user_id. */\n\tstable_user_id: string\n\topted_in: boolean\n\topt_in_updated_at: string | null\n\topt_in_source: \"signup\" | \"settings\" | \"email_link\" | \"admin\" | \"newsletter_page\" | null\n\temail: string\n\tusername: string\n\tunsubscribed: boolean\n}>\n\tnext_cursor: string | null\n}"
+					"inputTypeDefinition": "type AdminMarketingRecipientListInput = {\n\taudience: \"opted-in\" | \"all-users\"\n\t/** Stable users.stable_user_id. */\n\tcursor?: string\n\tlimit?: number\n}",
+					"outputTypeDefinition": "type AdminMarketingRecipientListOutput = {\n\tusers: Array<{\n\t/** Stable users.stable_user_id. */\n\tstable_user_id: string\n\topted_in: boolean\n\topt_in_updated_at: string | null\n\topt_in_source: \"signup\" | \"settings\" | \"email_link\" | \"admin\" | \"newsletter_page\" | null\n\temail: string\n\tusername: string\n\tunsubscribed: boolean\n}>\n\tnext_cursor: string | null\n}"
 				},
 				{
-					"name": "adminWhatsNewOptInSet",
+					"name": "adminMarketingOptInSet",
 					"domain": "admin",
-					"description": "Set or clear a user's What's New in Kody email consent. Site admins only.",
+					"description": "Set or clear a recipient's marketing email opt-in. Site admins only.",
 					"keywords": [],
 					"readOnly": false,
 					"idempotent": false,
@@ -30323,13 +30323,13 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminWhatsNewOptInSetInput = {\n\t/** Stable users.stable_user_id. */\n\tstable_user_id: string\n\topted_in: boolean\n\tsource?: \"email_link\" | \"admin\"\n\t/** When the person made the choice, if it was recorded elsewhere first. Defaults to now. Not in the future. A choice older than the saved one is not applied, and the saved one is returned. */\n\toccurred_at?: string\n}",
-					"outputTypeDefinition": "type AdminWhatsNewOptInSetOutput = {\n\t/** Stable users.stable_user_id. */\n\tstable_user_id: string\n\topted_in: boolean\n\topt_in_updated_at: string\n\topt_in_source: \"signup\" | \"settings\" | \"email_link\" | \"admin\" | \"newsletter_page\" | null\n}"
+					"inputTypeDefinition": "type AdminMarketingOptInSetInput = {\n\t/** Stable users.stable_user_id. */\n\tstable_user_id: string\n\topted_in: boolean\n\tsource?: \"email_link\" | \"admin\"\n\t/** When the person made the choice, if it was recorded elsewhere first. Defaults to now. Not in the future. A choice older than the saved one is not applied, and the saved one is returned. */\n\toccurred_at?: string\n}",
+					"outputTypeDefinition": "type AdminMarketingOptInSetOutput = {\n\t/** Stable users.stable_user_id. */\n\tstable_user_id: string\n\topted_in: boolean\n\topt_in_updated_at: string\n\topt_in_source: \"signup\" | \"settings\" | \"email_link\" | \"admin\" | \"newsletter_page\" | null\n}"
 				},
 				{
-					"name": "adminWhatsNewEmailSend",
+					"name": "adminMarketingEmailSend",
 					"domain": "admin",
-					"description": "Send one What's New in Kody email from news@. Site admins only; the package manages consent and signed unsubscribe links. Pass idempotency_key (stable per campaign and recipient) so a retry after a lost response returns the original result instead of sending again.",
+					"description": "Send one marketing email from news@ to an opted-in recipient. Site admins only; the package manages consent and signed unsubscribe links. Pass idempotency_key (stable per campaign and recipient) so a retry after a lost response returns the original result instead of sending again.",
 					"keywords": [],
 					"readOnly": false,
 					"idempotent": false,
@@ -30423,13 +30423,13 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminWhatsNewEmailSendInput = {\n\tto: string\n\tsubject: string\n\thtml?: string\n\ttext?: string\n\t/** Custom headers Cloudflare Email Sending accepts, such as List-Unsubscribe or X-*. Headers with their own field (Reply-To, From, To, Cc, Bcc, Subject) or that Cloudflare generates (Message-ID, Date) are rejected. */\n\theaders?: Record<string, string>\n\t/** Stable per campaign and recipient. Reserved before the daily counter or Cloudflare is touched. A retry of a sent key returns the stored result with replayed true and sends nothing. A retry of an attempt that never finished is refused as outcome unknown and sends nothing. A key that failed before reaching Cloudflare can be retried. Reusing a key for another recipient is refused. Keys expire after 90 days. */\n\tidempotency_key?: string\n}",
-					"outputTypeDefinition": "type AdminWhatsNewEmailSendOutput = {\n\tfrom: string\n\tto: Array<string>\n\tprovider_message_id: string | null\n\t/** The system_email_sends composite key encoded as JSON [provider_message_id, recipient]; null if the provider returned no message ID. */\n\tsend_id: string | null\n\t/** True when idempotency_key matched an earlier finished send; nothing was sent by this call. */\n\treplayed: boolean\n}"
+					"inputTypeDefinition": "type AdminMarketingEmailSendInput = {\n\tto: string\n\tsubject: string\n\thtml?: string\n\ttext?: string\n\t/** Custom headers Cloudflare Email Sending accepts, such as List-Unsubscribe or X-*. Headers with their own field (Reply-To, From, To, Cc, Bcc, Subject) or that Cloudflare generates (Message-ID, Date) are rejected. */\n\theaders?: Record<string, string>\n\t/** Stable per campaign and recipient. Reserved before the daily counter or Cloudflare is touched. A retry of a sent key returns the stored result with replayed true and sends nothing. A retry of an attempt that never finished is refused as outcome unknown and sends nothing. A key that failed before reaching Cloudflare can be retried. Reusing a key for another recipient is refused. Keys expire after 90 days. */\n\tidempotency_key?: string\n}",
+					"outputTypeDefinition": "type AdminMarketingEmailSendOutput = {\n\tfrom: string\n\tto: Array<string>\n\tprovider_message_id: string | null\n\t/** The system_email_sends composite key encoded as JSON [provider_message_id, recipient]; null if the provider returned no message ID. */\n\tsend_id: string | null\n\t/** True when idempotency_key matched an earlier finished send; nothing was sent by this call. */\n\treplayed: boolean\n}"
 				},
 				{
-					"name": "adminWhatsNewDeliveryEventList",
+					"name": "adminMarketingDeliveryEventList",
 					"domain": "admin",
-					"description": "List the latest matched delivery report per newsletter send, retained for 90 days. This is a mutable status snapshot, not a complete event history. Site admins only.",
+					"description": "List the latest matched delivery report per marketing email send, retained for 90 days. This is a mutable status snapshot, not a complete event history. Site admins only.",
 					"keywords": [],
 					"readOnly": true,
 					"idempotent": true,
@@ -30512,8 +30512,8 @@ export const capabilityManifest = {
 						],
 						"additionalProperties": false
 					},
-					"inputTypeDefinition": "type AdminWhatsNewDeliveryEventListInput = {\n\tsince?: string\n\tcursor?: string\n\tlimit?: number\n}",
-					"outputTypeDefinition": "type AdminWhatsNewDeliveryEventListOutput = {\n\tevents: Array<{\n\tprovider_message_id: string\n\trecipient: string\n\tevent: \"delivered\" | \"deferred\" | \"bounced\" | \"failed\" | \"rejected\" | \"complained\"\n\toccurred_at: string\n}>\n\tnext_cursor: string | null\n}"
+					"inputTypeDefinition": "type AdminMarketingDeliveryEventListInput = {\n\tsince?: string\n\tcursor?: string\n\tlimit?: number\n}",
+					"outputTypeDefinition": "type AdminMarketingDeliveryEventListOutput = {\n\tevents: Array<{\n\tprovider_message_id: string\n\trecipient: string\n\tevent: \"delivered\" | \"deferred\" | \"bounced\" | \"failed\" | \"rejected\" | \"complained\"\n\toccurred_at: string\n}>\n\tnext_cursor: string | null\n}"
 				},
 				{
 					"name": "adminSystemEmailSendList",
@@ -58338,8 +58338,9 @@ export const capabilityManifest = {
 						"artifacts push",
 						"platform.feedback.submitted",
 						"platform feedback submitted",
-						"whats_new.consent.changed",
+						"marketing.consent.changed",
 						"newsletter consent changed",
+						"marketing consent changed",
 						"community.activity.recorded",
 						"community activity recorded",
 						"community.listing.published",

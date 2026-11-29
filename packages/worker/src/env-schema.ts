@@ -322,7 +322,7 @@ export const EnvSchema = object({
 	// analytics script is rendered.
 	FATHOM_SITE_ID: optionalNonEmptyStringSchema,
 	// Comma-separated org ids whose packages receive first-party admin events
-	// (`whats_new.consent.changed`, `d1.replica_reads.alert`) in addition to
+	// (`marketing.consent.changed`, `d1.replica_reads.alert`) in addition to
 	// site admins' own packages. Payloads can carry subscriber emails, so only
 	// first-party orgs belong here.
 	FIRST_PARTY_ORG_IDS: optionalNonEmptyStringSchema,

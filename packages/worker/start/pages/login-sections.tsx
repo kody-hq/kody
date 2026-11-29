@@ -282,8 +282,8 @@ export function AuthForm(
 			) : null}
 			{props.isSignup ? (
 				<label css={rememberCss}>
-					<Checkbox name="whatsNewEmailOptIn" css={rememberInputCss} />
-					<span>Send me What's New in Kody emails</span>
+					<Checkbox name="marketingEmailOptIn" css={rememberInputCss} />
+					<span>Send me Kody marketing emails, like What's New in Kody</span>
 				</label>
 			) : (
 				<label css={rememberCss}>

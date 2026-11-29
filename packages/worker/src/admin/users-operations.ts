@@ -1,4 +1,4 @@
-import { recordWhatsNewVerifiedAccount } from '#worker/newsletter/consent-outbox.ts'
+import { recordMarketingVerifiedAccount } from '#worker/newsletter/consent-outbox.ts'
 import { onEmailVerified } from '#worker/identity/email-verified.ts'
 import { adminOperationResult } from './operation-result.ts'
 import {
@@ -377,7 +377,7 @@ export async function verifyAdminUserEmail(input: {
 		await markAdminUserEmailVerified(input.env.APP_DB, {
 			stableUserId: targetStableUserId,
 		})
-		await recordWhatsNewVerifiedAccount({
+		await recordMarketingVerifiedAccount({
 			env: input.env,
 			stableUserId: targetStableUserId,
 		})

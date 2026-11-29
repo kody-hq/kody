@@ -444,11 +444,11 @@ export async function authenticateWebsite({
 					last_active_at: createdAt,
 					...(typeof body === 'object' &&
 					body !== null &&
-					(body as Record<string, unknown>).whatsNewEmailOptIn === true
+					(body as Record<string, unknown>).marketingEmailOptIn === true
 						? {
-								whats_new_email_opt_in: 1,
-								whats_new_email_opt_in_updated_at: createdAt,
-								whats_new_email_opt_in_source: 'signup',
+								marketing_email_opt_in: 1,
+								marketing_email_opt_in_updated_at: createdAt,
+								marketing_email_opt_in_source: 'signup',
 							}
 						: {}),
 				},
