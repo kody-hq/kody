@@ -382,6 +382,18 @@ test('packageSecurityAuditRecord will not pass reviewability on minified source'
 			createCtx(),
 		),
 	).rejects.toThrow(/reviewability cannot be pass/)
+	await expect(
+		packageSecurityAuditRecordCapability.handler(
+			{
+				...validArgs,
+				criteria: packageSecurityAuditGrades({
+					reviewability: { grade: 'not_applicable' },
+				}),
+				metadata: { source_coverage: 'minified' },
+			},
+			createCtx(),
+		),
+	).rejects.toThrow(/reviewability cannot be not_applicable/)
 	expect(mockModule.insertPackageSecurityAudit).not.toHaveBeenCalled()
 
 	const result = await packageSecurityAuditRecordCapability.handler(

@@ -359,9 +359,13 @@ export const packageSecurityAuditRecordCapability = defineDomainCapability(
 			const reviewability = args.criteria.find(
 				(criterion) => criterion.id === 'reviewability',
 			)
-			if (sourceCoverage === 'minified' && reviewability?.grade === 'pass') {
+			if (
+				sourceCoverage === 'minified' &&
+				(reviewability?.grade === 'pass' ||
+					reviewability?.grade === 'not_applicable')
+			) {
 				throw new McpCallerError(
-					'source_coverage is minified, so reviewability cannot be pass. Grade reviewability not_checked (or fail with evidence and a fix) and record again.',
+					`source_coverage is minified, so reviewability cannot be ${reviewability.grade}. Grade reviewability not_checked (or fail with evidence and a fix) and record again.`,
 				)
 			}
 			const grades: Array<PackageSecurityAuditGrade> = args.criteria.map(

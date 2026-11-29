@@ -1352,11 +1352,12 @@ await kody.packageSecurityAuditRecord({
 Optional `metadata` is self-reported: `model`, `harness_name`,
 `harness_version`, `started_at`, and `source_coverage` (`full_source`,
 `partial`, `minified`, or `unknown`). Anything left out is stored as `unknown`.
-With `source_coverage: 'minified'`, `reviewability` cannot be `pass`. The server
-fills the rest: rubric version, the verified commit and fingerprint, the package
-version when a community listing has one, the recorded time, who recorded it,
-and the reviewer (`agent` for an MCP or OAuth client, `user` for a signed-in web
-session, otherwise `unknown` with the request source).
+With `source_coverage: 'minified'`, `reviewability` must be `not_checked` or
+`fail`. The server fills the rest: rubric version, the verified commit and
+fingerprint, the package version when a community listing has one, the recorded
+time, who recorded it, and the reviewer (`agent` for an MCP or OAuth client,
+`user` for a signed-in web session, otherwise `unknown` with the request
+source).
 
 The capability rejects a commit or fingerprint that no longer matches the
 current version, rejects a record missing any criterion, and redacts
