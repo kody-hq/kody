@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -9,7 +11,7 @@ import { mintWebhookUrlForUser } from '#worker/webhooks/service.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import {
 	mintedWebhookHandleSchema,
-	requirePackageRef,
+	packageRefError,
 	toMintedWebhookCapability,
 	webhookPackageRefSchema,
 } from './shared.ts'
@@ -49,14 +51,12 @@ export const webhookUrlMintCapability = defineDomainCapability(
 					),
 			})
 			.superRefine((input, ctx) => {
-				try {
-					requirePackageRef(input)
-				} catch (error) {
+				const message = packageRefError(input)
+				if (message) {
 					ctx.addIssue({
 						code: 'custom',
 						path: ['packageId'],
-						message:
-							error instanceof Error ? error.message : 'Invalid package ref.',
+						message,
 					})
 				}
 				if (input.createInstance && !input.instanceLabel?.trim()) {
@@ -70,22 +70,26 @@ export const webhookUrlMintCapability = defineDomainCapability(
 		outputSchema: z.object({
 			webhook: mintedWebhookHandleSchema,
 		}),
-		async handler(args, ctx) {
-			const user = requireMcpUser(ctx.callerContext)
-			const minted = await mintWebhookUrlForUser({
-				env: ctx.env,
-				request: requireMcpRequest(ctx.callerContext),
-				userId: ownerIdFromCaller(ctx.callerContext),
-				email: user.email,
-				username: user.username,
-				packageId: args.packageId,
-				kodyId: args.kodyId,
-				webhookName: args.webhookName,
-				requestUrl: ctx.callerContext.baseUrl,
-				createInstance: args.createInstance,
-				instanceLabel: args.instanceLabel,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const user = requireMcpUser(ctx.callerContext)
+				const minted = yield* legacy('mintWebhookUrlForUser', () =>
+					mintWebhookUrlForUser({
+						env: ctx.env,
+						request: requireMcpRequest(ctx.callerContext),
+						userId: ownerIdFromCaller(ctx.callerContext),
+						email: user.email,
+						username: user.username,
+						packageId: args.packageId,
+						kodyId: args.kodyId,
+						webhookName: args.webhookName,
+						requestUrl: ctx.callerContext.baseUrl,
+						createInstance: args.createInstance,
+						instanceLabel: args.instanceLabel,
+					}),
+				)
+				return { webhook: toMintedWebhookCapability(minted) }
 			})
-			return { webhook: toMintedWebhookCapability(minted) }
 		},
 	},
 )

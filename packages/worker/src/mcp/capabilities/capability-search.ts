@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import * as Duration from 'effect/Duration'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { CapabilitySpec } from './types.ts'
 import {
 	CAPABILITY_EMBEDDING_DIMENSIONS,
@@ -139,7 +146,9 @@ function toDetail(spec: CapabilitySpec): CapabilityDetailRow {
 	return row
 }
 
-export async function searchCapabilities(input: {
+export const searchCapabilities = Effect.fn(
+	'capabilitySearch.searchCapabilities',
+)(function* (input: {
 	env: Env
 	query: string
 	limit: number
@@ -156,7 +165,7 @@ export async function searchCapabilities(input: {
 	 * once and pass the vector here to avoid a second Workers AI round-trip.
 	 */
 	queryVector?: ReadonlyArray<number>
-}): Promise<{ matches: Array<CapabilitySearchHit>; offline: boolean }> {
+}) {
 	const q = input.query.trim()
 	const specs = input.specs
 	const ids = Object.keys(specs)
@@ -206,14 +215,19 @@ export async function searchCapabilities(input: {
 	} else {
 		const index = getCapabilityVectorIndex(input.env)
 		if (!index) {
-			throw new Error(
-				'CAPABILITY_VECTOR_INDEX binding is required for capability search outside offline mode.',
+			return yield* Effect.fail(
+				new Error(
+					'CAPABILITY_VECTOR_INDEX binding is required for capability search outside offline mode.',
+				),
 			)
 		}
 		const vectorIndex = index
 		// Clone at the Vectorize boundary — Workers may mutate the query array.
 		const qVec = [
-			...(input.queryVector ?? (await embedTextForVectorize(input.env, q))),
+			...(input.queryVector ??
+				(yield* legacy('embedTextForVectorize', () =>
+					embedTextForVectorize(input.env, q),
+				))),
 		]
 		const topK = Math.min(Math.max(ids.length, input.limit * 5), 100)
 		const vectorScoreMap = new Map<string, number>()
@@ -221,12 +235,17 @@ export async function searchCapabilities(input: {
 			input.vectorMetadataFilter,
 		)
 
-		const vecMatches = await vectorIndex.query(qVec, {
-			topK,
-			namespace: BUILTIN_VECTOR_NAMESPACE,
-			returnMetadata: 'none',
-			filter,
-		})
+		const vecMatches = yield* outbound(
+			'capabilitySearch.vectorIndex.query',
+			() =>
+				vectorIndex.query(qVec, {
+					topK,
+					namespace: BUILTIN_VECTOR_NAMESPACE,
+					returnMetadata: 'none',
+					filter,
+				}),
+			{ timeout: Duration.infinity },
+		).pipe(Effect.mapError(outboundCause))
 		const fromIndex: Array<string> = []
 		const seen = new Set<string>()
 		for (const match of vecMatches.matches) {
@@ -304,4 +323,4 @@ export async function searchCapabilities(input: {
 	})
 
 	return { matches, offline }
-}
+})

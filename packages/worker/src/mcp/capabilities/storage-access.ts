@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
@@ -77,34 +79,44 @@ export function authorizeCapabilityStorageId(input: {
  * the permission; when it does not, leave the bucket reachable so non-package
  * UUID buckets keep working.
  */
-export async function authorizePackageBucketAccess(input: {
+export const authorizePackageBucketAccess = Effect.fn(
+	'storage-access.authorizePackageBucketAccess',
+)(function* (input: {
 	env: Env
 	callerContext: McpCallerContext
 	storageId: string
 	permission: 'package:read' | 'package:write'
 }) {
 	const packageId = packageIdFromStorageId(input.storageId)
-	if (!packageId) return
+	if (!packageId) return undefined
 	const ownerId = ownerIdFromCaller(input.callerContext)
-	const saved = await getSavedPackageById(input.env.APP_DB, {
-		userId: ownerId,
-		packageId,
-	})
+	const saved = yield* legacy('getSavedPackageById', () =>
+		getSavedPackageById(input.env.APP_DB, {
+			userId: ownerId,
+			packageId,
+		}),
+	)
 	if (!saved) {
 		if (packageIdFromCanonicalPackageStorageId(input.storageId)) {
-			throw new McpCallerError(
-				`Saved package for storage bucket "${input.storageId}" was not found.`,
+			return yield* Effect.fail(
+				new McpCallerError(
+					`Saved package for storage bucket "${input.storageId}" was not found.`,
+				),
 			)
 		}
-		return
+		return undefined
 	}
 	const authorizeCtx = {
 		env: input.env,
 		request: input.callerContext.request,
 	}
 	if (input.permission === 'package:read') {
-		await authorize(authorizeCtx, 'package:read', packageResource(saved))
-		return
+		yield* legacy('authorize', () =>
+			authorize(authorizeCtx, 'package:read', packageResource(saved)),
+		)
+		return undefined
 	}
-	await authorizePackageWrite(authorizeCtx, saved)
-}
+	yield* legacy('authorizePackageWrite', () =>
+		authorizePackageWrite(authorizeCtx, saved),
+	)
+})

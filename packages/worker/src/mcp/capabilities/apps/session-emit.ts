@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import {
@@ -20,22 +22,23 @@ export const sessionEmitCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema: sessionEmitInputSchema,
 		outputSchema: sessionEmitOutputSchema,
-		async handler(args, ctx) {
-			const realtimeContext = await requirePackageRealtimeContext({
-				env: ctx.env,
-				callerContext: ctx.callerContext,
-				explicitPackageId: args.package_id,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const realtimeContext = yield* requirePackageRealtimeContext({
+					env: ctx.env,
+					callerContext: ctx.callerContext,
+					explicitPackageId: args.package_id,
+				})
+				const result = yield* legacy('emit', () =>
+					realtimeContext.realtime.emit(args.session_id, args.data),
+				)
+				return {
+					delivered: result?.delivered === true,
+					...(typeof result?.reason === 'string'
+						? { reason: result.reason }
+						: {}),
+				}
 			})
-			const result = await realtimeContext.realtime.emit(
-				args.session_id,
-				args.data,
-			)
-			return {
-				delivered: result?.delivered === true,
-				...(typeof result?.reason === 'string'
-					? { reason: result.reason }
-					: {}),
-			}
 		},
 	},
 )

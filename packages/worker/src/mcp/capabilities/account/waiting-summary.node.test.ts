@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -76,21 +77,22 @@ test('waitingSummary requires auth and stays self-scoped', async () => {
 	})
 
 	await expect(
-		waitingSummaryCapability.handler(
-			{},
-			{
-				env,
-				callerContext: createMcpCallerContext({
-					source: { kind: 'mcp-oauth' },
-					baseUrl: 'https://example.com/',
-				}),
-			},
+		runCapabilityEffect(
+			waitingSummaryCapability.handler(
+				{},
+				{
+					env,
+					callerContext: createMcpCallerContext({
+						source: { kind: 'mcp-oauth' },
+						baseUrl: 'https://example.com/',
+					}),
+				},
+			),
 		),
 	).rejects.toThrow(/Authenticated MCP user/)
 
-	const dismissed = await waitingSummaryCapability.handler(
-		{},
-		{ env, callerContext },
+	const dismissed = await runCapabilityEffect(
+		waitingSummaryCapability.handler({}, { env, callerContext }),
 	)
 	expect(dismissed.waiting_url).toBe('https://example.com/@waiting/-/waiting')
 	expect(dismissed.items.every((item) => item.kind === 'first-use')).toBe(true)
@@ -108,12 +110,14 @@ test('waitingSummary requires auth and stays self-scoped', async () => {
 		emailVerified: false,
 		dismissedOnboarding: true,
 	})
-	const unverified = await waitingSummaryCapability.handler(
-		{},
-		{
-			env: { APP_DB: unverifiedDb.db } as Env,
-			callerContext,
-		},
+	const unverified = await runCapabilityEffect(
+		waitingSummaryCapability.handler(
+			{},
+			{
+				env: { APP_DB: unverifiedDb.db } as Env,
+				callerContext,
+			},
+		),
 	)
 	expect(unverified.items[0]).toMatchObject({
 		id: 'verify-email',
@@ -130,18 +134,20 @@ test('waitingSummary requires auth and stays self-scoped', async () => {
 			.map((item) => item.id),
 	).toEqual(dismissed.items.map((item) => item.id))
 
-	const missing = await waitingSummaryCapability.handler(
-		{},
-		{
-			env: {
-				APP_DB: createWaitingTestDb({
-					email,
-					emailVerified: true,
-					missingUser: true,
-				}).db,
-			} as Env,
-			callerContext,
-		},
+	const missing = await runCapabilityEffect(
+		waitingSummaryCapability.handler(
+			{},
+			{
+				env: {
+					APP_DB: createWaitingTestDb({
+						email,
+						emailVerified: true,
+						missingUser: true,
+					}).db,
+				} as Env,
+				callerContext,
+			},
+		),
 	)
 	expect(missing).toEqual({
 		count: 0,

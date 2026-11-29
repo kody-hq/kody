@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -43,9 +44,11 @@ function createContext() {
 test('emailMessageList scopes the read to the signed-in owner', async () => {
 	const context = createContext()
 	mocks.listOwnerEmailMessages.mockResolvedValue([])
-	await emailMessageListCapability.handler(
-		{ classification: 'quarantined', limit: 10 },
-		context,
+	await runCapabilityEffect(
+		emailMessageListCapability.handler(
+			{ classification: 'quarantined', limit: 10 },
+			context,
+		),
 	)
 	expect(mocks.listOwnerEmailMessages).toHaveBeenCalledWith(
 		expect.objectContaining({

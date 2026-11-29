@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -45,28 +49,43 @@ export const packageAppCustomHostnameSyncCapability = defineDomainCapability(
 			verification: packageAppCustomHostnameVerificationSchema,
 			setup: packageAppCustomHostnameSetupSchema,
 		}),
-		async handler(args, ctx) {
-			const request = requireMcpRequest(ctx.callerContext)
-			if (!args.hostname && !args.id) {
-				throw new McpCallerError('Pass hostname or id.')
-			}
-			await resolvePackageAppCustomHostnameActingUserId({
-				db: ctx.env.APP_DB,
-				stableUserId: request.actor?.userId,
-			})
-			try {
-				return await syncPackageAppCustomHostname({
-					env: ctx.env,
-					orgId: request.org.id,
-					hostname: args.hostname,
-					id: args.id,
-				})
-			} catch (error) {
-				if (error instanceof PackageAppCustomHostnameError) {
-					throw new McpCallerError(error.message)
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const request = requireMcpRequest(ctx.callerContext)
+				if (!args.hostname && !args.id) {
+					return yield* Effect.fail(new McpCallerError('Pass hostname or id.'))
 				}
-				throw error
-			}
+				yield* resolvePackageAppCustomHostnameActingUserId({
+					db: ctx.env.APP_DB,
+					stableUserId: request.actor?.userId,
+				})
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							return yield* legacy('syncPackageAppCustomHostname', () =>
+								syncPackageAppCustomHostname({
+									env: ctx.env,
+									orgId: request.org.id,
+									hostname: args.hostname,
+									id: args.id,
+								}),
+							)
+						}),
+					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						if (error instanceof PackageAppCustomHostnameError) {
+							return yield* Effect.fail(new McpCallerError(error.message))
+						}
+						return yield* Effect.fail(error)
+					} else {
+						return tryExit.value
+					}
+				}
+			})
 		},
 	},
 )

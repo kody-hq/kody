@@ -1,3 +1,12 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Duration from 'effect/Duration'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
 import {
 	executionContextListDefaultLimit,
 	executionContextListMaxLimit,
@@ -77,20 +86,36 @@ const machineAccessSurface = [
 	'execution_context:execute',
 ] as const satisfies ReadonlyArray<OrgPermission>
 
-async function machineAccessScope(
+const machineAccessScope: (
 	ctx: CapabilityContext,
-): Promise<MachineAccessScope> {
-	try {
-		await authorize(
-			{ env: ctx.env, request: ctx.callerContext.request ?? null },
-			'execution_context:manage_access',
+) => Effect.Effect<MachineAccessScope, unknown> = Effect.fn(
+	'execution-contexts.capabilities.machineAccessScope',
+)(function* (ctx: CapabilityContext) {
+	{
+		const tryExit = yield* Effect.exit(
+			Effect.gen(function* () {
+				yield* legacy('authorize', () =>
+					authorize(
+						{ env: ctx.env, request: ctx.callerContext.request ?? null },
+						'execution_context:manage_access',
+					),
+				)
+				return {}
+			}),
 		)
-		return {}
-	} catch (error) {
-		if (!(error instanceof AuthorizationError)) throw error
-		return { withoutManageAccess: true }
+		if (Exit.isFailure(tryExit)) {
+			if (Cause.hasInterrupts(tryExit.cause))
+				return yield* Effect.failCause(tryExit.cause)
+			const error = Cause.squash(tryExit.cause)
+
+			if (!(error instanceof AuthorizationError))
+				return yield* Effect.fail(error)
+			return { withoutManageAccess: true }
+		} else {
+			return tryExit.value
+		}
 	}
-}
+})
 
 const chainEntrySchema = z.discriminatedUnion('kind', [
 	z.object({ kind: z.literal('context'), id: z.string().min(1) }),
@@ -131,8 +156,13 @@ export const executionContextListCapability = defineDomainCapability(domain, {
 				`Contexts per page, ${executionContextListDefaultLimit} by default and at most ${executionContextListMaxLimit}.`,
 			),
 	}),
-	async handler(args, ctx) {
-		return await listContexts(await caller(ctx), args)
+	handler(args, ctx) {
+		return Effect.gen(function* () {
+			return yield* Effect.gen(function* () {
+				const awaited1 = yield* legacy('caller', () => caller(ctx))
+				return yield* legacy('listContexts', () => listContexts(awaited1, args))
+			})
+		})
 	},
 })
 
@@ -147,8 +177,15 @@ export const executionContextGetCapability = defineDomainCapability(domain, {
 	idempotent: true,
 	destructive: false,
 	inputSchema: z.object({ id: idSchema }),
-	async handler(args, ctx) {
-		return await getContextDetail(await caller(ctx), args.id)
+	handler(args, ctx) {
+		return Effect.gen(function* () {
+			return yield* Effect.gen(function* () {
+				const awaited1 = yield* legacy('caller', () => caller(ctx))
+				return yield* legacy('getContextDetail', () =>
+					getContextDetail(awaited1, args.id),
+				)
+			})
+		})
 	},
 })
 
@@ -228,21 +265,25 @@ export const executionContextUpdateCapability = defineDomainCapability(domain, {
 				'The team this machine is for (null clears). Grants nothing: Kody flags the machine when its login is not an agent profile assigned to that team. Needs Manage.',
 			),
 	}),
-	async handler(args, ctx) {
-		const resolved = await caller(ctx)
-		const teamId =
-			args.team_slug === undefined
-				? undefined
-				: args.team_slug === null
-					? null
-					: await resolveTeamId(ctx.env.APP_DB, resolved.orgId, {
-							teamId: null,
-							teamSlug: args.team_slug,
-						})
-		return await updateContext(resolved, args.id, {
-			...(args.name ? { name: args.name } : {}),
-			...(args.grant ? { grant: args.grant as never } : {}),
-			...(teamId !== undefined ? { teamId } : {}),
+	handler(args, ctx) {
+		return Effect.gen(function* () {
+			const resolved = yield* legacy('caller', () => caller(ctx))
+			const teamId =
+				args.team_slug === undefined
+					? undefined
+					: args.team_slug === null
+						? null
+						: yield* resolveTeamId(ctx.env.APP_DB, resolved.orgId, {
+								teamId: null,
+								teamSlug: args.team_slug,
+							})
+			return yield* legacy('updateContext', () =>
+				updateContext(resolved, args.id, {
+					...(args.name ? { name: args.name } : {}),
+					...(args.grant ? { grant: args.grant as never } : {}),
+					...(teamId !== undefined ? { teamId } : {}),
+				}),
+			)
 		})
 	},
 })
@@ -258,8 +299,15 @@ export const executionContextRevokeCapability = defineDomainCapability(domain, {
 	idempotent: true,
 	destructive: true,
 	inputSchema: z.object({ id: idSchema }),
-	async handler(args, ctx) {
-		return await revokeContext(await caller(ctx), args.id)
+	handler(args, ctx) {
+		return Effect.gen(function* () {
+			return yield* Effect.gen(function* () {
+				const awaited1 = yield* legacy('caller', () => caller(ctx))
+				return yield* legacy('revokeContext', () =>
+					revokeContext(awaited1, args.id),
+				)
+			})
+		})
 	},
 })
 
@@ -280,8 +328,15 @@ export const executionContextDeleteCapability = defineDomainCapability(domain, {
 	idempotent: false,
 	destructive: true,
 	inputSchema: z.object({ id: idSchema }),
-	async handler(args, ctx) {
-		return await deleteContext(await caller(ctx), args.id)
+	handler(args, ctx) {
+		return Effect.gen(function* () {
+			return yield* Effect.gen(function* () {
+				const awaited1 = yield* legacy('caller', () => caller(ctx))
+				return yield* legacy('deleteContext', () =>
+					deleteContext(awaited1, args.id),
+				)
+			})
+		})
 	},
 })
 
@@ -296,8 +351,13 @@ export const executionContextOptInCapability = defineDomainCapability(domain, {
 	idempotent: true,
 	destructive: false,
 	inputSchema: z.object({ id: idSchema }),
-	async handler(args, ctx) {
-		return await optIn(await caller(ctx), args.id)
+	handler(args, ctx) {
+		return Effect.gen(function* () {
+			return yield* Effect.gen(function* () {
+				const awaited1 = yield* legacy('caller', () => caller(ctx))
+				return yield* legacy('optIn', () => optIn(awaited1, args.id))
+			})
+		})
 	},
 })
 
@@ -312,8 +372,13 @@ export const executionContextOptOutCapability = defineDomainCapability(domain, {
 	idempotent: true,
 	destructive: false,
 	inputSchema: z.object({ id: idSchema }),
-	async handler(args, ctx) {
-		return await optOut(await caller(ctx), args.id)
+	handler(args, ctx) {
+		return Effect.gen(function* () {
+			return yield* Effect.gen(function* () {
+				const awaited1 = yield* legacy('caller', () => caller(ctx))
+				return yield* legacy('optOut', () => optOut(awaited1, args.id))
+			})
+		})
 	},
 })
 
@@ -330,8 +395,15 @@ export const executionContextShareListCapability = defineDomainCapability(
 		idempotent: true,
 		destructive: false,
 		inputSchema: z.object({ id: idSchema }),
-		async handler(args, ctx) {
-			return await getSharing(await caller(ctx), args.id)
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				return yield* Effect.gen(function* () {
+					const awaited1 = yield* legacy('caller', () => caller(ctx))
+					return yield* legacy('getSharing', () =>
+						getSharing(awaited1, args.id),
+					)
+				})
+			})
 		},
 	},
 )
@@ -363,43 +435,47 @@ export const executionContextShareSetCapability = defineDomainCapability(
 				),
 			all_members: z.boolean().optional(),
 		}),
-		async handler(args, ctx) {
-			const resolved = await caller(ctx)
-			const add: Array<{
-				subject: { type: 'user' | 'team'; id: string }
-				preset: 'use' | 'contribute' | 'manage'
-				commands?: boolean
-			}> = []
-			if (args.team_slug || args.team_id) {
-				add.push({
-					subject: {
-						type: 'team',
-						id: await resolveTeamId(ctx.env.APP_DB, resolved.orgId, {
-							teamId: args.team_id ?? null,
-							teamSlug: args.team_slug ?? null,
-						}),
-					},
-					preset: args.preset,
-					...(args.commands ? { commands: true } : {}),
-				})
-			} else if (args.username || args.user_id) {
-				add.push({
-					subject: {
-						type: 'user',
-						id: await resolvePersonId(ctx.env.APP_DB, {
-							userId: args.user_id ?? null,
-							username: args.username ?? null,
-						}),
-					},
-					preset: args.preset,
-					...(args.commands ? { commands: true } : {}),
-				})
-			}
-			return await setSharing(resolved, args.id, {
-				add,
-				...(args.all_members === undefined
-					? {}
-					: { allMembers: args.all_members }),
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const resolved = yield* legacy('caller', () => caller(ctx))
+				const add: Array<{
+					subject: { type: 'user' | 'team'; id: string }
+					preset: 'use' | 'contribute' | 'manage'
+					commands?: boolean
+				}> = []
+				if (args.team_slug || args.team_id) {
+					add.push({
+						subject: {
+							type: 'team',
+							id: yield* resolveTeamId(ctx.env.APP_DB, resolved.orgId, {
+								teamId: args.team_id ?? null,
+								teamSlug: args.team_slug ?? null,
+							}),
+						},
+						preset: args.preset,
+						...(args.commands ? { commands: true } : {}),
+					})
+				} else if (args.username || args.user_id) {
+					add.push({
+						subject: {
+							type: 'user',
+							id: yield* resolvePersonId(ctx.env.APP_DB, {
+								userId: args.user_id ?? null,
+								username: args.username ?? null,
+							}),
+						},
+						preset: args.preset,
+						...(args.commands ? { commands: true } : {}),
+					})
+				}
+				return yield* legacy('setSharing', () =>
+					setSharing(resolved, args.id, {
+						add,
+						...(args.all_members === undefined
+							? {}
+							: { allMembers: args.all_members }),
+					}),
+				)
 			})
 		},
 	},
@@ -418,8 +494,15 @@ export const executionContextShareRemoveCapability = defineDomainCapability(
 		idempotent: true,
 		destructive: true,
 		inputSchema: z.object({ id: idSchema, grant_id: z.string().min(1) }),
-		async handler(args, ctx) {
-			return await removeShare(await caller(ctx), args.id, args.grant_id)
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				return yield* Effect.gen(function* () {
+					const awaited1 = yield* legacy('caller', () => caller(ctx))
+					return yield* legacy('removeShare', () =>
+						removeShare(awaited1, args.id, args.grant_id),
+					)
+				})
+			})
 		},
 	},
 )
@@ -436,12 +519,16 @@ export const executionContextMachineAccessListCapability =
 		idempotent: true,
 		destructive: false,
 		inputSchema: z.object({ id: idSchema }),
-		async handler(args, ctx) {
-			return await listMachineAccess(
-				await caller(ctx),
-				args.id,
-				await machineAccessScope(ctx),
-			)
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				return yield* Effect.gen(function* () {
+					const awaited1 = yield* legacy('caller', () => caller(ctx))
+					const awaited2 = yield* machineAccessScope(ctx)
+					return yield* legacy('listMachineAccess', () =>
+						listMachineAccess(awaited1, args.id, awaited2),
+					)
+				})
+			})
 		},
 	})
 
@@ -471,47 +558,56 @@ export const executionContextMachineAccessGrantCapability =
 				.optional()
 				.describe('One of your own profiles (profileList).'),
 		}),
-		async handler(args, ctx) {
-			const resolved = await caller(ctx)
-			const chosen = [
-				args.everyone,
-				args.team_slug ?? args.team_id,
-				args.username ?? args.user_id,
-				args.profile_id,
-			].filter((value) => value !== undefined)
-			if (chosen.length !== 1) {
-				throw new ExecutionContextError({
-					status: 400,
-					code: 'invalid_request',
-					message:
-						'Name exactly one of a person (username or user_id), a team (team_slug or team_id), everyone: true, or one of your profiles (profile_id).',
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const resolved = yield* legacy('caller', () => caller(ctx))
+				const chosen = [
+					args.everyone,
+					args.team_slug ?? args.team_id,
+					args.username ?? args.user_id,
+					args.profile_id,
+				].filter((value) => value !== undefined)
+				if (chosen.length !== 1) {
+					return yield* Effect.fail(
+						new ExecutionContextError({
+							status: 400,
+							code: 'invalid_request',
+							message:
+								'Name exactly one of a person (username or user_id), a team (team_slug or team_id), everyone: true, or one of your profiles (profile_id).',
+						}),
+					)
+				}
+				const subject = args.profile_id
+					? ({ type: 'profile', id: args.profile_id } as const)
+					: args.everyone
+						? ({ type: 'org', id: resolved.orgId } as const)
+						: args.team_slug || args.team_id
+							? ({
+									type: 'team',
+									id: yield* resolveTeamId(ctx.env.APP_DB, resolved.orgId, {
+										teamId: args.team_id ?? null,
+										teamSlug: args.team_slug ?? null,
+									}),
+								} as const)
+							: ({
+									type: 'user',
+									id: yield* resolvePersonId(ctx.env.APP_DB, {
+										userId: args.user_id ?? null,
+										username: args.username ?? null,
+									}),
+								} as const)
+				return yield* Effect.gen(function* () {
+					const awaited1 = yield* machineAccessScope(ctx)
+					return yield* legacy('grantMachineAccess', () =>
+						grantMachineAccess(
+							resolved,
+							args.id,
+							{ kind: args.kind, name: args.name, subject },
+							awaited1,
+						),
+					)
 				})
-			}
-			const subject = args.profile_id
-				? ({ type: 'profile', id: args.profile_id } as const)
-				: args.everyone
-					? ({ type: 'org', id: resolved.orgId } as const)
-					: args.team_slug || args.team_id
-						? ({
-								type: 'team',
-								id: await resolveTeamId(ctx.env.APP_DB, resolved.orgId, {
-									teamId: args.team_id ?? null,
-									teamSlug: args.team_slug ?? null,
-								}),
-							} as const)
-						: ({
-								type: 'user',
-								id: await resolvePersonId(ctx.env.APP_DB, {
-									userId: args.user_id ?? null,
-									username: args.username ?? null,
-								}),
-							} as const)
-			return await grantMachineAccess(
-				resolved,
-				args.id,
-				{ kind: args.kind, name: args.name, subject },
-				await machineAccessScope(ctx),
-			)
+			})
 		},
 	})
 
@@ -527,13 +623,16 @@ export const executionContextMachineAccessRevokeCapability =
 		idempotent: true,
 		destructive: true,
 		inputSchema: z.object({ id: idSchema, grant_id: z.string().min(1) }),
-		async handler(args, ctx) {
-			return await revokeMachineAccess(
-				await caller(ctx),
-				args.id,
-				args.grant_id,
-				await machineAccessScope(ctx),
-			)
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				return yield* Effect.gen(function* () {
+					const awaited1 = yield* legacy('caller', () => caller(ctx))
+					const awaited2 = yield* machineAccessScope(ctx)
+					return yield* legacy('revokeMachineAccess', () =>
+						revokeMachineAccess(awaited1, args.id, args.grant_id, awaited2),
+					)
+				})
+			})
 		},
 	})
 
@@ -557,11 +656,18 @@ export const executionContextMachineAccessPackagesSetCapability =
 				.max(maxMachineAccessPackages)
 				.describe('Saved package ids (packageGet package_id). [] lifts it.'),
 		}),
-		async handler(args, ctx) {
-			return await setMachineAccessPackages(await caller(ctx), args.id, {
-				kind: args.kind,
-				name: args.name,
-				packageIds: args.package_ids,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				return yield* Effect.gen(function* () {
+					const awaited1 = yield* legacy('caller', () => caller(ctx))
+					return yield* legacy('setMachineAccessPackages', () =>
+						setMachineAccessPackages(awaited1, args.id, {
+							kind: args.kind,
+							name: args.name,
+							packageIds: args.package_ids,
+						}),
+					)
+				})
 			})
 		},
 	})
@@ -578,8 +684,15 @@ export const executionContextShellSuggestionsCapability =
 		idempotent: true,
 		destructive: false,
 		inputSchema: z.object({ id: idSchema }),
-		async handler(args, ctx) {
-			return await suggestShellNarrowing(await caller(ctx), args.id)
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				return yield* Effect.gen(function* () {
+					const awaited1 = yield* legacy('caller', () => caller(ctx))
+					return yield* legacy('suggestShellNarrowing', () =>
+						suggestShellNarrowing(awaited1, args.id),
+					)
+				})
+			})
 		},
 	})
 
@@ -594,8 +707,15 @@ export const executionContextAttachCapability = defineDomainCapability(domain, {
 	idempotent: true,
 	destructive: false,
 	inputSchema: z.object({ id: idSchema, org_id: z.string().min(1) }),
-	async handler(args, ctx) {
-		return await attachContext(await caller(ctx), args.id, args.org_id)
+	handler(args, ctx) {
+		return Effect.gen(function* () {
+			return yield* Effect.gen(function* () {
+				const awaited1 = yield* legacy('caller', () => caller(ctx))
+				return yield* legacy('attachContext', () =>
+					attachContext(awaited1, args.id, args.org_id),
+				)
+			})
+		})
 	},
 })
 
@@ -610,8 +730,15 @@ export const executionContextDetachCapability = defineDomainCapability(domain, {
 	idempotent: true,
 	destructive: true,
 	inputSchema: z.object({ id: idSchema, org_id: z.string().min(1) }),
-	async handler(args, ctx) {
-		return await detachContext(await caller(ctx), args.id, args.org_id)
+	handler(args, ctx) {
+		return Effect.gen(function* () {
+			return yield* Effect.gen(function* () {
+				const awaited1 = yield* legacy('caller', () => caller(ctx))
+				return yield* legacy('detachContext', () =>
+					detachContext(awaited1, args.id, args.org_id),
+				)
+			})
+		})
 	},
 })
 
@@ -635,9 +762,14 @@ export const executionContextRunListCapability = defineDomainCapability(
 			outcome: z.string().min(1).optional(),
 			since: z.coerce.number().int().optional(),
 		}),
-		async handler(args, ctx) {
-			const { id, ...rest } = args
-			return await listRuns(await caller(ctx), id, rest)
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const { id, ...rest } = args
+				return yield* Effect.gen(function* () {
+					const awaited1 = yield* legacy('caller', () => caller(ctx))
+					return yield* legacy('listRuns', () => listRuns(awaited1, id, rest))
+				})
+			})
 		},
 	},
 )
@@ -670,8 +802,15 @@ export const executionContextRunCancelCapability = defineDomainCapability(
 					'The runId to cancel (from execute or executionContextRunList).',
 				),
 		}),
-		async handler(args, ctx) {
-			return await cancelContextRun(await caller(ctx), args.id, args.run_id)
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				return yield* Effect.gen(function* () {
+					const awaited1 = yield* legacy('caller', () => caller(ctx))
+					return yield* legacy('cancelContextRun', () =>
+						cancelContextRun(awaited1, args.id, args.run_id),
+					)
+				})
+			})
 		},
 	},
 )
@@ -693,9 +832,14 @@ export const executionContextAuditListCapability = defineDomainCapability(
 			cursor: z.coerce.number().int().optional(),
 			limit: z.coerce.number().int().min(1).max(100).optional(),
 		}),
-		async handler(args, ctx) {
-			const { id, ...rest } = args
-			return await listAudit(await caller(ctx), id, rest)
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const { id, ...rest } = args
+				return yield* Effect.gen(function* () {
+					const awaited1 = yield* legacy('caller', () => caller(ctx))
+					return yield* legacy('listAudit', () => listAudit(awaited1, id, rest))
+				})
+			})
 		},
 	},
 )
@@ -710,8 +854,13 @@ export const executionChainGetCapability = defineDomainCapability(domain, {
 	idempotent: true,
 	destructive: false,
 	inputSchema: z.object({}),
-	async handler(_args, ctx) {
-		return await chainResponse(await caller(ctx))
+	handler(_args, ctx) {
+		return Effect.gen(function* () {
+			return yield* Effect.gen(function* () {
+				const awaited1 = yield* legacy('caller', () => caller(ctx))
+				return yield* legacy('chainResponse', () => chainResponse(awaited1))
+			})
+		})
 	},
 })
 
@@ -735,10 +884,17 @@ export const executionChainSetCapability = defineDomainCapability(domain, {
 			),
 		ifMatch: z.string().nullable(),
 	}),
-	async handler(args, ctx) {
-		return await setChain(await caller(ctx), {
-			entries: args.entries,
-			ifMatch: args.ifMatch,
+	handler(args, ctx) {
+		return Effect.gen(function* () {
+			return yield* Effect.gen(function* () {
+				const awaited1 = yield* legacy('caller', () => caller(ctx))
+				return yield* legacy('setChain', () =>
+					setChain(awaited1, {
+						entries: args.entries,
+						ifMatch: args.ifMatch,
+					}),
+				)
+			})
 		})
 	},
 })
@@ -759,12 +915,15 @@ export const executionContextNoticeDismissCapability = defineDomainCapability(
 			id: idSchema,
 			fingerprint: z.string().min(1),
 		}),
-		async handler(args, ctx) {
-			return await dismissContextNotice(
-				await caller(ctx),
-				args.id,
-				args.fingerprint,
-			)
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				return yield* Effect.gen(function* () {
+					const awaited1 = yield* legacy('caller', () => caller(ctx))
+					return yield* legacy('dismissContextNotice', () =>
+						dismissContextNotice(awaited1, args.id, args.fingerprint),
+					)
+				})
+			})
 		},
 	},
 )
@@ -792,39 +951,53 @@ export const executionContextSharePreviewCapability = defineDomainCapability(
 				.optional()
 				.describe('Preview sharing with everyone in the org.'),
 		}),
-		async handler(args, ctx) {
-			const resolved = await caller(ctx)
-			const db = ctx.env.APP_DB
-			let userIds: Array<string> = []
-			if (args.all_members) {
-				const members = await db
-					.prepare(
-						`SELECT user_id FROM org_memberships WHERE org_id = ? AND deleted_at IS NULL LIMIT 201`,
-					)
-					.bind(resolved.orgId)
-					.all<{ user_id: string }>()
-				userIds = members.results.map((row) => row.user_id)
-			} else if (args.team_slug || args.team_id) {
-				const teamId = await resolveTeamId(db, resolved.orgId, {
-					teamId: args.team_id ?? null,
-					teamSlug: args.team_slug ?? null,
-				})
-				const members = await db
-					.prepare(
-						`SELECT user_id FROM team_members WHERE team_id = ? AND deleted_at IS NULL`,
-					)
-					.bind(teamId)
-					.all<{ user_id: string }>()
-				userIds = members.results.map((row) => row.user_id)
-			} else if (args.username || args.user_id) {
-				userIds = [
-					await resolvePersonId(db, {
-						userId: args.user_id ?? null,
-						username: args.username ?? null,
-					}),
-				]
-			}
-			return await previewShare(resolved, args.id, userIds)
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const resolved = yield* legacy('caller', () => caller(ctx))
+				const db = ctx.env.APP_DB
+				let userIds: Array<string> = []
+				if (args.all_members) {
+					const members = yield* outbound(
+						'execution-contexts.capabilities.all',
+						() =>
+							db
+								.prepare(
+									`SELECT user_id FROM org_memberships WHERE org_id = ? AND deleted_at IS NULL LIMIT 201`,
+								)
+								.bind(resolved.orgId)
+								.all<{ user_id: string }>(),
+						{ timeout: Duration.infinity },
+					).pipe(Effect.mapError(outboundCause))
+					userIds = members.results.map((row) => row.user_id)
+				} else if (args.team_slug || args.team_id) {
+					const teamId = yield* resolveTeamId(db, resolved.orgId, {
+						teamId: args.team_id ?? null,
+						teamSlug: args.team_slug ?? null,
+					})
+					const members = yield* outbound(
+						'execution-contexts.capabilities.all',
+						() =>
+							db
+								.prepare(
+									`SELECT user_id FROM team_members WHERE team_id = ? AND deleted_at IS NULL`,
+								)
+								.bind(teamId)
+								.all<{ user_id: string }>(),
+						{ timeout: Duration.infinity },
+					).pipe(Effect.mapError(outboundCause))
+					userIds = members.results.map((row) => row.user_id)
+				} else if (args.username || args.user_id) {
+					userIds = [
+						yield* resolvePersonId(db, {
+							userId: args.user_id ?? null,
+							username: args.username ?? null,
+						}),
+					]
+				}
+				return yield* legacy('previewShare', () =>
+					previewShare(resolved, args.id, userIds),
+				)
+			})
 		},
 	},
 )
@@ -853,10 +1026,17 @@ export const executionContextPauseCapability = defineDomainCapability(domain, {
 			.optional()
 			.describe('Also cancel runs in flight (default: they finish).'),
 	}),
-	async handler(args, ctx) {
-		return await pauseContext(await caller(ctx), args.id, {
-			reason: args.reason ?? null,
-			cancelRuns: args.cancel_runs === true,
+	handler(args, ctx) {
+		return Effect.gen(function* () {
+			return yield* Effect.gen(function* () {
+				const awaited1 = yield* legacy('caller', () => caller(ctx))
+				return yield* legacy('pauseContext', () =>
+					pauseContext(awaited1, args.id, {
+						reason: args.reason ?? null,
+						cancelRuns: args.cancel_runs === true,
+					}),
+				)
+			})
 		})
 	},
 })
@@ -872,8 +1052,15 @@ export const executionContextResumeCapability = defineDomainCapability(domain, {
 	idempotent: true,
 	destructive: false,
 	inputSchema: z.object({ id: idSchema }),
-	async handler(args, ctx) {
-		return await resumeContext(await caller(ctx), args.id)
+	handler(args, ctx) {
+		return Effect.gen(function* () {
+			return yield* Effect.gen(function* () {
+				const awaited1 = yield* legacy('caller', () => caller(ctx))
+				return yield* legacy('resumeContext', () =>
+					resumeContext(awaited1, args.id),
+				)
+			})
+		})
 	},
 })
 
@@ -890,8 +1077,15 @@ export const executionContextDaemonStatusCapability = defineDomainCapability(
 		idempotent: true,
 		destructive: false,
 		inputSchema: z.object({ id: idSchema }),
-		async handler(args, ctx) {
-			return await daemonStatus(await caller(ctx), args.id)
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				return yield* Effect.gen(function* () {
+					const awaited1 = yield* legacy('caller', () => caller(ctx))
+					return yield* legacy('daemonStatus', () =>
+						daemonStatus(awaited1, args.id),
+					)
+				})
+			})
 		},
 	},
 )
@@ -909,8 +1103,15 @@ export const executionContextDaemonRestartCapability = defineDomainCapability(
 		idempotent: false,
 		destructive: false,
 		inputSchema: z.object({ id: idSchema }),
-		async handler(args, ctx) {
-			return await daemonRestart(await caller(ctx), args.id)
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				return yield* Effect.gen(function* () {
+					const awaited1 = yield* legacy('caller', () => caller(ctx))
+					return yield* legacy('daemonRestart', () =>
+						daemonRestart(awaited1, args.id),
+					)
+				})
+			})
 		},
 	},
 )
@@ -928,8 +1129,15 @@ export const executionContextDaemonUpdateCapability = defineDomainCapability(
 		idempotent: false,
 		destructive: false,
 		inputSchema: z.object({ id: idSchema }),
-		async handler(args, ctx) {
-			return await daemonUpdate(await caller(ctx), args.id)
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				return yield* Effect.gen(function* () {
+					const awaited1 = yield* legacy('caller', () => caller(ctx))
+					return yield* legacy('daemonUpdate', () =>
+						daemonUpdate(awaited1, args.id),
+					)
+				})
+			})
 		},
 	},
 )
@@ -957,12 +1165,19 @@ export const executionContextDaemonConfigCapability = defineDomainCapability(
 			max_concurrent: z.number().int().min(1).max(8).optional(),
 			auto_update: z.enum(['on', 'off']).optional(),
 		}),
-		async handler(args, ctx) {
-			return await daemonConfig(await caller(ctx), args.id, {
-				...(args.max_concurrent !== undefined
-					? { maxConcurrent: args.max_concurrent }
-					: {}),
-				...(args.auto_update ? { autoUpdate: args.auto_update } : {}),
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				return yield* Effect.gen(function* () {
+					const awaited1 = yield* legacy('caller', () => caller(ctx))
+					return yield* legacy('daemonConfig', () =>
+						daemonConfig(awaited1, args.id, {
+							...(args.max_concurrent !== undefined
+								? { maxConcurrent: args.max_concurrent }
+								: {}),
+							...(args.auto_update ? { autoUpdate: args.auto_update } : {}),
+						}),
+					)
+				})
 			})
 		},
 	},
@@ -984,12 +1199,19 @@ export const executionContextDaemonLogsCapability = defineDomainCapability(
 			id: idSchema,
 			lines: z.number().int().min(1).max(500).optional(),
 		}),
-		async handler(args, ctx) {
-			return await daemonLogs(
-				await caller(ctx),
-				args.id,
-				args.lines ? { lines: args.lines } : {},
-			)
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				return yield* Effect.gen(function* () {
+					const awaited1 = yield* legacy('caller', () => caller(ctx))
+					return yield* legacy('daemonLogs', () =>
+						daemonLogs(
+							awaited1,
+							args.id,
+							args.lines ? { lines: args.lines } : {},
+						),
+					)
+				})
+			})
 		},
 	},
 )

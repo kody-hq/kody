@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -99,70 +101,82 @@ export const emailReplyCapability = defineDomainCapability(
 				}
 			}),
 		outputSchema: emailReplyOutputSchema,
-		async handler(args, ctx) {
-			const user = await requireVerifiedEmailAccountUser(ctx)
-			const originalRecord = await mailboxRpc({
-				env: ctx.env,
-				userId: emailOwnerOrgId(ctx, user),
-			}).getMessage({
-				messageId: args.message_id,
-			})
-			const original = originalRecord
-				? mailboxMessageToEmailMessageRecord(
-						originalRecord,
-						emailOwnerOrgId(ctx, user),
-					)
-				: null
-			if (!original)
-				throw new McpCallerError(`Email message not found: ${args.message_id}`)
-			for (const permission of ['email:read', 'email:send'] as const) {
-				await authorizeEmailMessageInbox({
-					env: ctx.env,
-					request: ctx.callerContext.request,
-					ownerId: emailOwnerOrgId(ctx, user),
-					message: original,
-					permission,
-				})
-			}
-			// The recipient is derived from the stored message inside
-			// sendOutboundEmail; this capability never chooses it.
-			const result = await sendOutboundEmail({
-				env: ctx.env,
-				userId: emailOwnerOrgId(ctx, user),
-				actorPersonId: user.userId,
-				request: ctx.callerContext.request,
-				accountEmail: user.email,
-				recipientPolicy: 'reply',
-				replyToMessageId: original.id,
-				replyAll: args.reply_all
-					? { dropRecipients: args.drop_recipients ?? [] }
-					: null,
-				from: args.from ?? null,
-				subject: original.subject?.toLowerCase().startsWith('re:')
-					? original.subject
-					: `Re: ${original.subject ?? '(no subject)'}`,
-				text: args.text ?? null,
-				html: args.html ?? null,
-				attachments: toOutboundEmailAttachments(args.attachments),
-				inReplyToHeader: original.messageIdHeader ?? null,
-				references: Array.from(
-					new Set([
-						...stringArray(original.references),
-						...(original.messageIdHeader ? [original.messageIdHeader] : []),
-					]),
-				),
-				threadId: original.threadId,
-				inboxId: original.inboxId,
-			})
-			if (result.status === 'failed') {
-				throw new Error(
-					`Email reply delivery failed: ${result.error ?? 'Unknown provider error.'}`,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const user = yield* requireVerifiedEmailAccountUser(ctx)
+				const originalRecord = yield* legacy('getMessage', () =>
+					mailboxRpc({
+						env: ctx.env,
+						userId: emailOwnerOrgId(ctx, user),
+					}).getMessage({
+						messageId: args.message_id,
+					}),
 				)
-			}
-			return {
-				...toMessageSummary(result.message),
-				cc_addresses: stringArray(result.message.ccAddresses),
-			}
+				const original = originalRecord
+					? mailboxMessageToEmailMessageRecord(
+							originalRecord,
+							emailOwnerOrgId(ctx, user),
+						)
+					: null
+				if (!original)
+					return yield* Effect.fail(
+						new McpCallerError(`Email message not found: ${args.message_id}`),
+					)
+				for (const permission of ['email:read', 'email:send'] as const) {
+					yield* legacy('authorizeEmailMessageInbox', () =>
+						authorizeEmailMessageInbox({
+							env: ctx.env,
+							request: ctx.callerContext.request,
+							ownerId: emailOwnerOrgId(ctx, user),
+							message: original,
+							permission,
+						}),
+					)
+				}
+				// The recipient is derived from the stored message inside
+				// sendOutboundEmail; this capability never chooses it.
+				const result = yield* legacy('sendOutboundEmail', () =>
+					sendOutboundEmail({
+						env: ctx.env,
+						userId: emailOwnerOrgId(ctx, user),
+						actorPersonId: user.userId,
+						request: ctx.callerContext.request,
+						accountEmail: user.email,
+						recipientPolicy: 'reply',
+						replyToMessageId: original.id,
+						replyAll: args.reply_all
+							? { dropRecipients: args.drop_recipients ?? [] }
+							: null,
+						from: args.from ?? null,
+						subject: original.subject?.toLowerCase().startsWith('re:')
+							? original.subject
+							: `Re: ${original.subject ?? '(no subject)'}`,
+						text: args.text ?? null,
+						html: args.html ?? null,
+						attachments: toOutboundEmailAttachments(args.attachments),
+						inReplyToHeader: original.messageIdHeader ?? null,
+						references: Array.from(
+							new Set([
+								...stringArray(original.references),
+								...(original.messageIdHeader ? [original.messageIdHeader] : []),
+							]),
+						),
+						threadId: original.threadId,
+						inboxId: original.inboxId,
+					}),
+				)
+				if (result.status === 'failed') {
+					return yield* Effect.fail(
+						new Error(
+							`Email reply delivery failed: ${result.error ?? 'Unknown provider error.'}`,
+						),
+					)
+				}
+				return {
+					...toMessageSummary(result.message),
+					cc_addresses: stringArray(result.message.ccAddresses),
+				}
+			})
 		},
 	},
 )

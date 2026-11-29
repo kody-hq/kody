@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import {
 	authorize,
@@ -21,81 +23,96 @@ type IntegrationPermission = Extract<OrgPermission, `integration:${string}`>
  * connection is checked against a target no grant names, so only org-wide
  * holders pass.
  */
-export async function authorizeIntegration(
+export const authorizeIntegration = Effect.fn(
+	'integrations.authorize-integration.authorizeIntegration',
+)(function* (
 	ctx: CapabilityContext,
 	permission: IntegrationPermission,
 	name: string,
 ) {
 	const request = requireMcpRequest(ctx.callerContext)
-	const credentialId = await findIntegrationCredentialId({
-		env: ctx.env,
-		userId: ownerIdFromCaller(ctx.callerContext),
-		name,
-	})
-	await authorize(
-		{ env: ctx.env, request },
-		permission,
-		credentialId
-			? credentialResource(request.org.id, { id: credentialId, name })
-			: missingCredentialResource(request.org.id, name),
+	const credentialId = yield* legacy('findIntegrationCredentialId', () =>
+		findIntegrationCredentialId({
+			env: ctx.env,
+			userId: ownerIdFromCaller(ctx.callerContext),
+			name,
+		}),
 	)
-}
+	yield* legacy('authorize', () =>
+		authorize(
+			{ env: ctx.env, request },
+			permission,
+			credentialId
+				? credentialResource(request.org.id, { id: credentialId, name })
+				: missingCredentialResource(request.org.id, name),
+		),
+	)
+})
 
 /**
  * Connecting under `name` creates the connection when none exists yet
  * (`integration:create`) and replaces it otherwise (`integration:write`).
  */
-export async function authorizeIntegrationConnect(
-	ctx: CapabilityContext,
-	name: string,
-) {
-	const credentialId = await findIntegrationCredentialId({
-		env: ctx.env,
-		userId: ownerIdFromCaller(ctx.callerContext),
-		name,
-	})
-	if (credentialId) {
-		await authorizeIntegration(ctx, 'integration:write', name)
-		return
-	}
-	await authorize(
-		{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-		'integration:create',
+export const authorizeIntegrationConnect = Effect.fn(
+	'integrations.authorize-integration.authorizeIntegrationConnect',
+)(function* (ctx: CapabilityContext, name: string) {
+	const credentialId = yield* legacy('findIntegrationCredentialId', () =>
+		findIntegrationCredentialId({
+			env: ctx.env,
+			userId: ownerIdFromCaller(ctx.callerContext),
+			name,
+		}),
 	)
-}
+	if (credentialId) {
+		yield* authorizeIntegration(ctx, 'integration:write', name)
+		return undefined
+	}
+	yield* legacy('authorize', () =>
+		authorize(
+			{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
+			'integration:create',
+		),
+	)
+})
 
 /** An MCP server's row id is its credential id. */
-export async function authorizeMcpServer(
+export const authorizeMcpServer = Effect.fn(
+	'integrations.authorize-integration.authorizeMcpServer',
+)(function* (
 	ctx: CapabilityContext,
 	permission: IntegrationPermission,
 	server: { id: string; name: string },
 ) {
 	const request = requireMcpRequest(ctx.callerContext)
-	await authorize(
-		{ env: ctx.env, request },
-		permission,
-		credentialResource(request.org.id, server),
+	yield* legacy('authorize', () =>
+		authorize(
+			{ env: ctx.env, request },
+			permission,
+			credentialResource(request.org.id, server),
+		),
 	)
-}
+})
 
-export async function loadIntegrationListScope(
-	ctx: CapabilityContext,
-	permission: IntegrationPermission,
-) {
-	return await loadResourceListScope(
-		{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-		permission,
-		'credential',
+export const loadIntegrationListScope = Effect.fn(
+	'integrations.authorize-integration.loadIntegrationListScope',
+)(function* (ctx: CapabilityContext, permission: IntegrationPermission) {
+	return yield* legacy('loadResourceListScope', () =>
+		loadResourceListScope(
+			{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
+			permission,
+			'credential',
+		),
 	)
-}
+})
 
 /** OAuth app registrations are org-wide configuration, not one connection. */
-export async function authorizeIntegrationOrgWide(
-	ctx: CapabilityContext,
-	permission: IntegrationPermission,
-) {
-	await authorizeOrgWide(
-		{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-		permission,
+export const authorizeIntegrationOrgWide = Effect.fn(
+	'integrations.authorize-integration.authorizeIntegrationOrgWide',
+)(function* (ctx: CapabilityContext, permission: IntegrationPermission) {
+	yield* legacy('authorizeOrgWide', () =>
+		authorizeOrgWide(
+			{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
+			permission,
+		),
 	)
-}
+})

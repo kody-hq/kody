@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -21,9 +22,8 @@ test('codingGuideGet serves public bundled guides and hides admin-only docs from
 	const publicGuides = guides.filter((guide) => !guide.adminOnly)
 	expect(publicGuides.length).toBeLessThan(guides.length)
 	for (const guide of publicGuides) {
-		const result = await kodyOfficialGuideCapability.handler(
-			{ guide: guide.id },
-			ctx,
+		const result = await runCapabilityEffect(
+			kodyOfficialGuideCapability.handler({ guide: guide.id }, ctx),
 		)
 		expect(result.title).toBe(guide.title)
 		// Body is served without the frontmatter block. Oversized guides
@@ -41,31 +41,36 @@ test('codingGuideGet serves public bundled guides and hides admin-only docs from
 		}
 	}
 
-	const section = await kodyOfficialGuideCapability.handler(
-		{ guide: 'package_subscriptions', section: 'repo.pushed' },
-		ctx,
+	const section = await runCapabilityEffect(
+		kodyOfficialGuideCapability.handler(
+			{ guide: 'package_subscriptions', section: 'repo.pushed' },
+			ctx,
+		),
 	)
 	expect(section.bodyMode).toBe('section')
 	expect(section.section?.slug).toBe('repo.pushed')
 	expect(section.body).toContain('type RepoPushedEvent')
 	expect(section.body).not.toContain('type FleetEntitlementCrossedEvent')
 
-	const missingError = await kodyOfficialGuideCapability
-		.handler({ guide: 'definitely_not_a_guide' }, ctx)
-		.then(
-			() => {
-				throw new Error('expected missing guide to reject')
-			},
-			(error: unknown) => error,
-		)
-	const hiddenAdminError = await kodyOfficialGuideCapability
-		.handler({ guide: 'admin_events' }, ctx)
-		.then(
-			() => {
-				throw new Error('expected admin guide to reject for anonymous callers')
-			},
-			(error: unknown) => error,
-		)
+	const missingError = await runCapabilityEffect(
+		kodyOfficialGuideCapability.handler(
+			{ guide: 'definitely_not_a_guide' },
+			ctx,
+		),
+	).then(
+		() => {
+			throw new Error('expected missing guide to reject')
+		},
+		(error: unknown) => error,
+	)
+	const hiddenAdminError = await runCapabilityEffect(
+		kodyOfficialGuideCapability.handler({ guide: 'admin_events' }, ctx),
+	).then(
+		() => {
+			throw new Error('expected admin guide to reject for anonymous callers')
+		},
+		(error: unknown) => error,
+	)
 	expect(missingError).toBeInstanceOf(McpCallerError)
 	expect(hiddenAdminError).toBeInstanceOf(McpCallerError)
 	expect((missingError as Error).message).toBe(
@@ -76,13 +81,17 @@ test('codingGuideGet serves public bundled guides and hides admin-only docs from
 	)
 	expect(toApiError(missingError).status).toBe(404)
 	await expect(
-		kodyOfficialGuideCapability.handler({ guide: 'search' }, ctx),
+		runCapabilityEffect(
+			kodyOfficialGuideCapability.handler({ guide: 'search' }, ctx),
+		),
 	).rejects.toThrow('Did you mean `guide:search_and_execute`?')
 	expect(
 		(
-			await kodyOfficialGuideCapability.handler(
-				{ guide: 'package-authoring' },
-				ctx,
+			await runCapabilityEffect(
+				kodyOfficialGuideCapability.handler(
+					{ guide: 'package-authoring' },
+					ctx,
+				),
 			)
 		).title,
 	).toBe(guides.find((guide) => guide.id === 'package_authoring')?.title)
@@ -90,30 +99,34 @@ test('codingGuideGet serves public bundled guides and hides admin-only docs from
 		'admin_events',
 	)
 
-	const adminResult = await kodyOfficialGuideCapability.handler(
-		{ guide: 'admin_events' },
-		{
-			env: {} as Env,
-			callerContext: createMcpCallerContext({
-				source: { kind: 'mcp-oauth' },
-				baseUrl: 'https://kody.example',
-				user: {
-					userId: personIdFromStored('admin-1'),
-					email: 'admin@example.com',
-					displayName: 'Admin',
-					roles: ['admin'],
-				},
-			}),
-		},
+	const adminResult = await runCapabilityEffect(
+		kodyOfficialGuideCapability.handler(
+			{ guide: 'admin_events' },
+			{
+				env: {} as Env,
+				callerContext: createMcpCallerContext({
+					source: { kind: 'mcp-oauth' },
+					baseUrl: 'https://kody.example',
+					user: {
+						userId: personIdFromStored('admin-1'),
+						email: 'admin@example.com',
+						displayName: 'Admin',
+						roles: ['admin'],
+					},
+				}),
+			},
+		),
 	)
 	expect(adminResult.title).toBe('Admin events')
 	expect(adminResult.body).toContain('fleet.entitlement.crossed')
 })
 
 test('codingGuideGet focuses line anchors and rejects lines past the end', async () => {
-	const line = await kodyOfficialGuideCapability.handler(
-		{ guide: 'package_authoring', section: 'L1' },
-		ctx,
+	const line = await runCapabilityEffect(
+		kodyOfficialGuideCapability.handler(
+			{ guide: 'package_authoring', section: 'L1' },
+			ctx,
+		),
 	)
 	expect(line.bodyMode).toBe('lines')
 	expect(line.section).toBeNull()
@@ -121,15 +134,19 @@ test('codingGuideGet focuses line anchors and rejects lines past the end', async
 	expect(line.body).toContain('1|')
 
 	await expect(
-		kodyOfficialGuideCapability.handler(
-			{ guide: 'package_authoring', section: 'L999999' },
-			ctx,
+		runCapabilityEffect(
+			kodyOfficialGuideCapability.handler(
+				{ guide: 'package_authoring', section: 'L999999' },
+				ctx,
+			),
 		),
 	).rejects.toThrow(/past the end/)
 	await expect(
-		kodyOfficialGuideCapability.handler(
-			{ guide: 'package_authoring', section: 'not-a-heading' },
-			ctx,
+		runCapabilityEffect(
+			kodyOfficialGuideCapability.handler(
+				{ guide: 'package_authoring', section: 'not-a-heading' },
+				ctx,
+			),
 		),
 	).rejects.toThrow(McpCallerError)
 })

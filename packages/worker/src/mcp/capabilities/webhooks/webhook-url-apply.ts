@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -139,37 +143,63 @@ function assertInteractiveHttpApplyCaller(callerContext: {
 	}
 }
 
-async function assertHttpApplyDestinationApproved(input: {
+const assertHttpApplyDestinationApproved: (input: {
 	env: Env
 	userId: ReturnType<typeof ownerIdFromCaller>
 	orgSlug: string | null
 	handle: string
 	destination: HttpApplyDestinationInput
 	baseUrl: string
-}): Promise<{ credentialId: string | null }> {
-	try {
-		const gate = await requireWebhookApplyDestinationGrantOrPending({
-			env: input.env,
-			userId: input.userId,
-			orgSlug: input.orgSlug,
-			handle: input.handle,
-			destination: input.destination,
-			baseUrl: input.baseUrl,
-		})
-		if (gate.status === 'granted') {
-			return { credentialId: gate.credentialId }
-		}
-		throw new McpCallerError(gate.message)
-	} catch (error) {
-		if (error instanceof McpCallerError) throw error
-		throw new McpCallerError(
-			error instanceof Error
-				? error.message
-				: 'Unable to check webhook apply approval.',
-			{ cause: error },
+}) => Effect.Effect<{ credentialId: string | null }, unknown> = Effect.fn(
+	'webhooks.webhook-url-apply.assertHttpApplyDestinationApproved',
+)(function* (input: {
+	env: Env
+	userId: ReturnType<typeof ownerIdFromCaller>
+	orgSlug: string | null
+	handle: string
+	destination: HttpApplyDestinationInput
+	baseUrl: string
+}) {
+	{
+		const tryExit = yield* Effect.exit(
+			Effect.gen(function* () {
+				const gate = yield* legacy(
+					'requireWebhookApplyDestinationGrantOrPending',
+					() =>
+						requireWebhookApplyDestinationGrantOrPending({
+							env: input.env,
+							userId: input.userId,
+							orgSlug: input.orgSlug,
+							handle: input.handle,
+							destination: input.destination,
+							baseUrl: input.baseUrl,
+						}),
+				)
+				if (gate.status === 'granted') {
+					return { credentialId: gate.credentialId }
+				}
+				return yield* Effect.fail(new McpCallerError(gate.message))
+			}),
 		)
+		if (Exit.isFailure(tryExit)) {
+			if (Cause.hasInterrupts(tryExit.cause))
+				return yield* Effect.failCause(tryExit.cause)
+			const error = Cause.squash(tryExit.cause)
+
+			if (error instanceof McpCallerError) return yield* Effect.fail(error)
+			return yield* Effect.fail(
+				new McpCallerError(
+					error instanceof Error
+						? error.message
+						: 'Unable to check webhook apply approval.',
+					{ cause: error },
+				),
+			)
+		} else {
+			return tryExit.value
+		}
 	}
-}
+})
 
 function toApplyDestination(
 	destination: z.infer<typeof webhookUrlApplyDestinationSchema>,
@@ -208,31 +238,35 @@ export const webhookUrlApplyCapability = defineDomainCapability(
 			destination: webhookUrlApplyDestinationSchema,
 		}),
 		outputSchema: webhookUrlApplyResultSchema,
-		async handler(args, ctx) {
-			const user = requireMcpUser(ctx.callerContext)
-			assertInteractiveHttpApplyCaller(ctx.callerContext)
-			const userId = ownerIdFromCaller(ctx.callerContext)
-			const approved = await assertHttpApplyDestinationApproved({
-				env: ctx.env,
-				userId,
-				orgSlug: ctx.callerContext.request?.org.slug?.trim() || null,
-				handle: args.handle,
-				destination: args.destination,
-				baseUrl: ctx.callerContext.baseUrl,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const user = requireMcpUser(ctx.callerContext)
+				assertInteractiveHttpApplyCaller(ctx.callerContext)
+				const userId = ownerIdFromCaller(ctx.callerContext)
+				const approved = yield* assertHttpApplyDestinationApproved({
+					env: ctx.env,
+					userId,
+					orgSlug: ctx.callerContext.request?.org.slug?.trim() || null,
+					handle: args.handle,
+					destination: args.destination,
+					baseUrl: ctx.callerContext.baseUrl,
+				})
+				const applied = yield* legacy('applyWebhookUrlForUser', () =>
+					applyWebhookUrlForUser({
+						env: ctx.env,
+						request: requireMcpRequest(ctx.callerContext),
+						userId,
+						email: user.email,
+						username: user.username,
+						handle: args.handle,
+						destination: toApplyDestination(args.destination),
+						requestUrl: ctx.callerContext.baseUrl,
+						waitUntil: ctx.waitUntil,
+						expectedAuthCredentialId: approved.credentialId,
+					}),
+				)
+				return toAppliedWebhookCapability(applied)
 			})
-			const applied = await applyWebhookUrlForUser({
-				env: ctx.env,
-				request: requireMcpRequest(ctx.callerContext),
-				userId,
-				email: user.email,
-				username: user.username,
-				handle: args.handle,
-				destination: toApplyDestination(args.destination),
-				requestUrl: ctx.callerContext.baseUrl,
-				waitUntil: ctx.waitUntil,
-				expectedAuthCredentialId: approved.credentialId,
-			})
-			return toAppliedWebhookCapability(applied)
 		},
 	},
 )

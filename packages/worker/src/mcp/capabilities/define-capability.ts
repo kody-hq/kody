@@ -1,3 +1,7 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	entitlementEmailForOwner,
 	ownerIdFromCaller,
@@ -16,6 +20,7 @@ import {
 import { McpCallerError } from '#mcp/caller-error.ts'
 import type {
 	Capability,
+	CapabilityContext,
 	CapabilityDefinition,
 	CapabilityJsonSchema,
 	CapabilityOutput,
@@ -140,195 +145,259 @@ export function defineCapability<
 		get outputTypeDefinition() {
 			return derived().outputTypeDefinition
 		},
-		async handler(args, ctx) {
-			const startedAt = performance.now()
-			const { baseUrl, hasUser, userId, storageId } = callerContextFields(
-				ctx.callerContext,
-			)
-			const mcpCallerFields = {
-				baseUrl,
-				hasUser,
-				userId,
-				...(storageId ? { storageId } : {}),
-			}
-			assertContextRunAllowed(
-				ctx.callerContext.request,
-				definition.name,
-				definition.contextRuns,
-			)
-			if (definition.requiresLivePerson === true) {
-				assertLivePerson(ctx.callerContext.request, definition.name)
-			}
-			await assertCallerCanAccessCapability(ctx.callerContext, definition, {
-				env: ctx.env,
-			})
-			await assertGuestCapabilityAllowed({
-				env: ctx.env,
-				callerContext: ctx.callerContext,
-				capabilityName: definition.name,
-				readOnly: definition.readOnly === true,
-				args,
-			})
-			const siteAccessTrigger = requiresSiteAccess(definition)
-				? siteAccessActorTriggerOf(ctx.callerContext)
-				: null
-			if (siteAccessTrigger) {
-				await assertTriggeredRunCanAccessSiteCapability({
-					env: ctx.env,
-					callerContext: ctx.callerContext,
-					capability: definition,
-					trigger: siteAccessTrigger,
-				})
-			}
-			await authorizeSurface(
-				{ env: ctx.env, request: ctx.callerContext.request },
-				definition.orgPermission,
-			)
-			if (definition.walletGuard) {
-				const ownerId = ownerIdFromCaller(ctx.callerContext)
-				await enforceWalletGuard({
-					env: ctx.env,
-					ownerId,
-					email: entitlementEmailForOwner(ctx.callerContext, ownerId),
-					actorUserId: walletGuardActorUserId(ctx.callerContext.request),
-					guard: definition.walletGuard,
-				})
-			}
-
-			const invoke = async (): Promise<CapabilityOutput<TOutputSchema>> => {
-				const unknownInputFields = findUnknownInputFields(inputFields(), args)
-				let parsedArgs: InferCapabilitySchema<TInputSchema>
-				try {
-					if (
-						unknownInputFields.length > 0 &&
-						capabilityRejectsUnknownInputFields({
-							readOnly: definition.readOnly === true,
-							domain: definition.domain,
-						})
-					) {
-						throw new UnknownInputFieldsError(
-							unknownInputFieldsMessage(
-								unknownInputFields,
-								inputFields() ?? [],
-							),
-						)
-					}
-					parsedArgs = inputParser(args) as InferCapabilitySchema<TInputSchema>
-				} catch (error) {
-					const callerError = createCapabilityValidationError(
-						error,
-						definition.name,
-						'input',
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const startedAt = yield* Clock.monotonicTimeNanos
+				const duration = () =>
+					Clock.monotonicTimeNanos.pipe(
+						Effect.map((now) => Math.round(Number(now - startedAt) / 1e6)),
 					)
-					const { errorName, errorMessage } = errorFields(callerError)
-					logMcpEvent({
-						category: 'mcp',
-						tool: 'capability',
-						capabilityName: definition.name,
-						domain: definition.domain,
-						capabilitySource: source,
-						outcome: 'failure',
-						durationMs: Math.round(performance.now() - startedAt),
-						...mcpCallerFields,
-						failurePhase: 'parse_input',
-						errorName,
-						errorMessage,
-						cause: callerError,
-					})
-					throw callerError
+				const { baseUrl, hasUser, userId, storageId } = callerContextFields(
+					ctx.callerContext,
+				)
+				const mcpCallerFields = {
+					baseUrl,
+					hasUser,
+					userId,
+					...(storageId ? { storageId } : {}),
 				}
-
-				const livePersonRule = definition.requiresLivePerson
-				if (
-					typeof livePersonRule === 'function' &&
-					(await livePersonRule(parsedArgs, ctx))
-				) {
+				assertContextRunAllowed(
+					ctx.callerContext.request,
+					definition.name,
+					definition.contextRuns,
+				)
+				if (definition.requiresLivePerson === true) {
 					assertLivePerson(ctx.callerContext.request, definition.name)
 				}
-
-				let result: Awaited<ReturnType<typeof definition.handler>>
-				try {
-					result = await definition.handler(parsedArgs, ctx)
-				} catch (error) {
-					const { errorName, errorMessage } = errorFields(error)
-					logMcpEvent({
-						category: 'mcp',
-						tool: 'capability',
-						capabilityName: definition.name,
-						domain: definition.domain,
-						capabilitySource: source,
-						outcome: 'failure',
-						durationMs: Math.round(performance.now() - startedAt),
-						...mcpCallerFields,
-						failurePhase: 'handler',
-						errorName,
-						errorMessage,
-						cause: error,
-					})
-					throw error
-				}
-
-				try {
-					const finalized = (
-						outputParser ? outputParser(result) : result
-					) as CapabilityOutput<TOutputSchema>
-					logMcpEvent({
-						category: 'mcp',
-						tool: 'capability',
-						capabilityName: definition.name,
-						domain: definition.domain,
-						capabilitySource: source,
-						outcome: 'success',
-						durationMs: Math.round(performance.now() - startedAt),
-						...mcpCallerFields,
-						...(unknownInputFields.length > 0
-							? { ignoredInputFields: unknownInputFields.slice(0, 20) }
-							: {}),
-					})
-					// After output parse so leftover-param hints are not stripped by
-					// the capability output schema. Behavior for name/package_id
-					// callers is unchanged.
-					return attachKodyIdDeprecationHint(
-						parsedArgs,
-						finalized,
-					) as CapabilityOutput<TOutputSchema>
-				} catch (error) {
-					const validationError = createCapabilityValidationError(
-						error,
-						definition.name,
-						'output',
-					)
-					const { errorName, errorMessage } = errorFields(validationError)
-					logMcpEvent({
-						category: 'mcp',
-						tool: 'capability',
-						capabilityName: definition.name,
-						domain: definition.domain,
-						capabilitySource: source,
-						outcome: 'failure',
-						durationMs: Math.round(performance.now() - startedAt),
-						...mcpCallerFields,
-						failurePhase: 'parse_output',
-						errorName,
-						errorMessage,
-						cause: validationError,
-					})
-					throw validationError
-				}
-			}
-
-			if (!siteAccessTrigger) return await invoke()
-			return await auditTriggeredSiteCapabilityCall(
-				{
+				yield* assertCallerCanAccessCapability(ctx.callerContext, definition, {
 					env: ctx.env,
-					callerContext: ctx.callerContext,
-					capabilityName: definition.name,
-					trigger: siteAccessTrigger,
-				},
-				invoke,
-			)
+				})
+				yield* legacy('assertGuestCapabilityAllowed', () =>
+					assertGuestCapabilityAllowed({
+						env: ctx.env,
+						callerContext: ctx.callerContext,
+						capabilityName: definition.name,
+						readOnly: definition.readOnly === true,
+						args,
+					}),
+				)
+				const siteAccessTrigger = requiresSiteAccess(definition)
+					? siteAccessActorTriggerOf(ctx.callerContext)
+					: null
+				if (siteAccessTrigger) {
+					yield* assertTriggeredRunCanAccessSiteCapability({
+						env: ctx.env,
+						callerContext: ctx.callerContext,
+						capability: definition,
+						trigger: siteAccessTrigger,
+					})
+				}
+				yield* legacy('authorizeSurface', () =>
+					authorizeSurface(
+						{ env: ctx.env, request: ctx.callerContext.request },
+						definition.orgPermission,
+					),
+				)
+				const guard = definition.walletGuard
+				if (guard) {
+					const ownerId = ownerIdFromCaller(ctx.callerContext)
+					yield* legacy('enforceWalletGuard', () =>
+						enforceWalletGuard({
+							env: ctx.env,
+							ownerId,
+							email: entitlementEmailForOwner(ctx.callerContext, ownerId),
+							actorUserId: walletGuardActorUserId(ctx.callerContext.request),
+							guard,
+						}),
+					)
+				}
+
+				const invoke = Effect.fn('defineCapability.invoke')(function* () {
+					const unknownInputFields = findUnknownInputFields(inputFields(), args)
+					const parse = Effect.gen(function* () {
+						if (
+							unknownInputFields.length > 0 &&
+							capabilityRejectsUnknownInputFields(
+								{
+									readOnly: definition.readOnly === true,
+									domain: definition.domain,
+								},
+								yield* Clock.currentTimeMillis,
+							)
+						) {
+							return yield* Effect.fail(
+								new UnknownInputFieldsError(
+									unknownInputFieldsMessage(
+										unknownInputFields,
+										inputFields() ?? [],
+									),
+								),
+							)
+						}
+						return yield* Effect.try({
+							try: () =>
+								inputParser(args) as InferCapabilitySchema<TInputSchema>,
+							catch: (error) => error,
+						})
+					})
+					const parsedArgs = yield* parse.pipe(
+						Effect.catch((error) =>
+							Effect.gen(function* () {
+								const callerError = createCapabilityValidationError(
+									error,
+									definition.name,
+									'input',
+								)
+								const { errorName, errorMessage } = errorFields(callerError)
+								logMcpEvent({
+									category: 'mcp',
+									tool: 'capability',
+									capabilityName: definition.name,
+									domain: definition.domain,
+									capabilitySource: source,
+									outcome: 'failure',
+									durationMs: yield* duration(),
+									...mcpCallerFields,
+									failurePhase: 'parse_input',
+									errorName,
+									errorMessage,
+									cause: callerError,
+								})
+								return yield* Effect.fail(callerError)
+							}),
+						),
+					)
+
+					const livePersonRule = definition.requiresLivePerson
+					if (typeof livePersonRule === 'function') {
+						const required = livePersonRule(parsedArgs, ctx)
+						if (Effect.isEffect(required) ? yield* required : required) {
+							assertLivePerson(ctx.callerContext.request, definition.name)
+						}
+					}
+
+					const result = yield* invokeCapabilityDefinition(
+						definition,
+						parsedArgs,
+						ctx,
+					).pipe(
+						Effect.catchCause((cause) =>
+							Effect.gen(function* () {
+								if (Cause.hasInterrupts(cause))
+									return yield* Effect.failCause(cause)
+								const error = Cause.squash(cause)
+								const { errorName, errorMessage } = errorFields(error)
+								logMcpEvent({
+									category: 'mcp',
+									tool: 'capability',
+									capabilityName: definition.name,
+									domain: definition.domain,
+									capabilitySource: source,
+									outcome: 'failure',
+									durationMs: yield* duration(),
+									...mcpCallerFields,
+									failurePhase: 'handler',
+									errorName,
+									errorMessage,
+									cause: error,
+								})
+								return yield* Effect.fail(error)
+							}),
+						),
+					)
+
+					const finalize = Effect.gen(function* () {
+						const finalized = yield* Effect.try({
+							try: () =>
+								(outputParser
+									? outputParser(result)
+									: result) as CapabilityOutput<TOutputSchema>,
+							catch: (error) => error,
+						})
+						logMcpEvent({
+							category: 'mcp',
+							tool: 'capability',
+							capabilityName: definition.name,
+							domain: definition.domain,
+							capabilitySource: source,
+							outcome: 'success',
+							durationMs: yield* duration(),
+							...mcpCallerFields,
+							...(unknownInputFields.length > 0
+								? { ignoredInputFields: unknownInputFields.slice(0, 20) }
+								: {}),
+						})
+						// After output parse so leftover-param hints are not stripped by
+						// the capability output schema. Behavior for name/package_id
+						// callers is unchanged.
+						return attachKodyIdDeprecationHint(
+							parsedArgs,
+							finalized,
+						) as CapabilityOutput<TOutputSchema>
+					})
+					return yield* finalize.pipe(
+						Effect.catchCause((cause) =>
+							Effect.gen(function* () {
+								if (Cause.hasInterrupts(cause))
+									return yield* Effect.failCause(cause)
+								const validationError = createCapabilityValidationError(
+									Cause.squash(cause),
+									definition.name,
+									'output',
+								)
+								const { errorName, errorMessage } = errorFields(validationError)
+								logMcpEvent({
+									category: 'mcp',
+									tool: 'capability',
+									capabilityName: definition.name,
+									domain: definition.domain,
+									capabilitySource: source,
+									outcome: 'failure',
+									durationMs: yield* duration(),
+									...mcpCallerFields,
+									failurePhase: 'parse_output',
+									errorName,
+									errorMessage,
+									cause: validationError,
+								})
+								return yield* Effect.fail(validationError)
+							}),
+						),
+					)
+				})
+
+				if (!siteAccessTrigger) return yield* invoke()
+				return yield* auditTriggeredSiteCapabilityCall(
+					{
+						env: ctx.env,
+						callerContext: ctx.callerContext,
+						capabilityName: definition.name,
+						trigger: siteAccessTrigger,
+					},
+					invoke,
+				)
+			})
 		},
 	}
+}
+
+function invokeCapabilityDefinition<
+	TInput extends CapabilitySchemaDefinition,
+	TOutput extends CapabilitySchemaDefinition | undefined,
+>(
+	definition: CapabilityDefinition<TInput, TOutput>,
+	args: InferCapabilitySchema<TInput>,
+	ctx: CapabilityContext,
+) {
+	return Effect.suspend(() => {
+		const result = definition.handler(args, ctx)
+		return Effect.isEffect(result)
+			? result
+			: legacy(
+					`capabilityDefinition.${definition.name}`,
+					() => result as PromiseLike<CapabilityOutput<TOutput>>,
+				)
+	})
 }
 
 function livePersonMode(
@@ -355,7 +424,7 @@ const unknownInputFieldsRejectedEverywhereAt = Date.parse(
 
 export function capabilityRejectsUnknownInputFields(
 	capability: { readOnly: boolean; domain: string },
-	now = Date.now(),
+	now = Clock.Clock.defaultValue().currentTimeMillisUnsafe(),
 ) {
 	return (
 		capability.readOnly ||

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
 import { z } from 'zod'
 import { rateCommunityListing } from '#worker/community/service.ts'
@@ -42,23 +44,27 @@ export const communityRateCapability = defineDomainCapability(
 			listing_id: z.string(),
 			rated: z.literal(true),
 		}),
-		async handler(args, ctx) {
-			const user = requireMcpUser(ctx.callerContext)
-			await rateCommunityListing({
-				env: ctx.env,
-				// The rating is person-keyed (not personal org).
-				userId: personalOrgId(user.userId),
-				// communityFork keys the fork by the bound org.
-				forkOwnerId: ownerIdFromCaller(ctx.callerContext),
-				listingId: args.listing_id,
-				stars: args.stars,
-				adaptationEffort: args.adaptation_effort,
-				note: args.note,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const user = requireMcpUser(ctx.callerContext)
+				yield* legacy('rateCommunityListing', () =>
+					rateCommunityListing({
+						env: ctx.env,
+						// The rating is person-keyed (not personal org).
+						userId: personalOrgId(user.userId),
+						// communityFork keys the fork by the bound org.
+						forkOwnerId: ownerIdFromCaller(ctx.callerContext),
+						listingId: args.listing_id,
+						stars: args.stars,
+						adaptationEffort: args.adaptation_effort,
+						note: args.note,
+					}),
+				)
+				return {
+					listing_id: args.listing_id,
+					rated: true as const,
+				}
 			})
-			return {
-				listing_id: args.listing_id,
-				rated: true as const,
-			}
 		},
 	},
 )

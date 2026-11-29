@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -246,7 +247,9 @@ test('webhook capabilities expose mint once and never leak secrets on list', asy
 	})
 
 	const ctx = createCapabilityContext()
-	const listed = await webhookListCapability.handler({}, ctx)
+	const listed = await runCapabilityEffect(
+		webhookListCapability.handler({}, ctx),
+	)
 	expect(listed.webhooks[0]).toMatchObject({
 		minted: true,
 		approved: false,
@@ -266,7 +269,9 @@ test('webhook capabilities expose mint once and never leak secrets on list', asy
 	expect(listed.webhooks[1]?.challenge).toBeNull()
 	expect(JSON.stringify(listed)).not.toContain('secret-once')
 
-	const minted = await webhookUrlMintCapability.handler(sentry, ctx)
+	const minted = await runCapabilityEffect(
+		webhookUrlMintCapability.handler(sentry, ctx),
+	)
 	expect(minted.webhook.handle).toBe('whh_ep-1')
 	expect(minted.webhook.url_host).toBe('heykody.dev')
 	expect(minted.webhook).not.toHaveProperty('url')
@@ -275,7 +280,9 @@ test('webhook capabilities expose mint once and never leak secrets on list', asy
 		'https://heykody.dev/@owner/sentry-bridge/approve-credentials?enable=webhook%3Asentry%3Aep-1',
 	)
 
-	const rotated = await webhookUrlRotateCapability.handler(sentry, ctx)
+	const rotated = await runCapabilityEffect(
+		webhookUrlRotateCapability.handler(sentry, ctx),
+	)
 	expect(rotated.webhook.handle).toBe('whh_ep-1')
 	expect(rotated.webhook.previous_url_active_until).toBe(
 		'2026-07-25T01:00:00.000Z',
@@ -317,9 +324,11 @@ test('webhook capabilities expose mint once and never leak secrets on list', asy
 		credentialId: null,
 	})
 	await expect(
-		webhookUrlApplyCapability.handler(
-			{ handle: 'whh_ep-1', destination: githubHooksDestination },
-			ctx,
+		runCapabilityEffect(
+			webhookUrlApplyCapability.handler(
+				{ handle: 'whh_ep-1', destination: githubHooksDestination },
+				ctx,
+			),
 		),
 	).resolves.toMatchObject({
 		ok: true,
@@ -366,7 +375,9 @@ test('webhook capabilities expose mint once and never leak secrets on list', asy
 		),
 	).toEqual([])
 
-	const deliveries = await webhookDeliveryListCapability.handler(sentry, ctx)
+	const deliveries = await runCapabilityEffect(
+		webhookDeliveryListCapability.handler(sentry, ctx),
+	)
 	expect(deliveries.deliveries).toMatchObject([
 		{ id: 'del-1', outcome: 'delivered', http_status: 202 },
 	])
@@ -393,9 +404,11 @@ test('webhookDeliveryList pushes the name filter, round-trips outcomes, and trea
 		),
 		nextCursor: null,
 	})
-	const page = await webhookDeliveryListCapability.handler(
-		{ kodyId: 'sentry-bridge', webhookName: 'alpha', limit },
-		ctx,
+	const page = await runCapabilityEffect(
+		webhookDeliveryListCapability.handler(
+			{ kodyId: 'sentry-bridge', webhookName: 'alpha', limit },
+			ctx,
+		),
 	)
 	expect(page.deliveries).toHaveLength(limit)
 	expect(page.deliveries.every((row) => row.webhook_name === 'alpha')).toBe(
@@ -426,9 +439,8 @@ test('webhookDeliveryList pushes the name filter, round-trips outcomes, and trea
 		),
 		nextCursor: null,
 	})
-	const outcomes = await webhookDeliveryListCapability.handler(
-		{ ...sentry, limit: 50 },
-		ctx,
+	const outcomes = await runCapabilityEffect(
+		webhookDeliveryListCapability.handler({ ...sentry, limit: 50 }, ctx),
 	)
 	expect(outcomes.deliveries.map((row) => [row.id, row.outcome])).toEqual([
 		['delivered-1', 'delivered'],
@@ -473,7 +485,9 @@ test('webhookDeliveryList pushes the name filter, round-trips outcomes, and trea
 		),
 		nextCursor: null,
 	})
-	const lifecycle = await webhookDeliveryListCapability.handler(sentry, ctx)
+	const lifecycle = await runCapabilityEffect(
+		webhookDeliveryListCapability.handler(sentry, ctx),
+	)
 	expect(
 		lifecycle.deliveries.map((row) => [
 			row.id,
@@ -494,9 +508,11 @@ test('webhookDeliveryList pushes the name filter, round-trips outcomes, and trea
 	mockModule.getWebhookEndpointByKey.mockClear()
 	mockModule.resolveSavedPackage.mockResolvedValue(null)
 	await expect(
-		webhookDeliveryListCapability.handler(
-			{ packageId: 'missing-pkg', webhookName: 'sentry' },
-			ctx,
+		runCapabilityEffect(
+			webhookDeliveryListCapability.handler(
+				{ packageId: 'missing-pkg', webhookName: 'sentry' },
+				ctx,
+			),
 		),
 	).rejects.toBeInstanceOf(McpCallerError)
 	expect(mockModule.getWebhookEndpointByKey).not.toHaveBeenCalled()
@@ -505,7 +521,7 @@ test('webhookDeliveryList pushes the name filter, round-trips outcomes, and trea
 	mockSavedWebhook()
 	mockModule.getWebhookEndpointByKey.mockResolvedValue(null)
 	await expect(
-		webhookDeliveryListCapability.handler(sentry, ctx),
+		runCapabilityEffect(webhookDeliveryListCapability.handler(sentry, ctx)),
 	).rejects.toBeInstanceOf(McpCallerError)
 	expect(mockModule.listRunRecords).not.toHaveBeenCalled()
 })
@@ -542,9 +558,9 @@ test('webhookUrlApply http destination requires owner website approval before ou
 	})
 	const input = { handle: 'whh_ep-1', destination }
 
-	const approvalRequired = await webhookUrlApplyCapability
-		.handler(input, createCapabilityContext())
-		.catch((error: unknown) => error)
+	const approvalRequired = await runCapabilityEffect(
+		webhookUrlApplyCapability.handler(input, createCapabilityContext()),
+	).catch((error: unknown) => error)
 	expect(approvalRequired).toBeInstanceOf(Error)
 	expect(String(approvalRequired)).toMatch(/approval_url:/)
 	expect(String(approvalRequired)).toContain('/connect/webhook-apply')
@@ -552,9 +568,11 @@ test('webhookUrlApply http destination requires owner website approval before ou
 	expect(mockModule.applyWebhookUrlForUser).not.toHaveBeenCalled()
 
 	await expect(
-		webhookUrlApplyCapability.handler(
-			input,
-			createCapabilityContext('background'),
+		runCapabilityEffect(
+			webhookUrlApplyCapability.handler(
+				input,
+				createCapabilityContext('background'),
+			),
 		),
 	).rejects.toThrow(/interactive/)
 	expect(mockModule.applyWebhookUrlForUser).not.toHaveBeenCalled()
@@ -572,7 +590,9 @@ test('webhookUrlApply http destination requires owner website approval before ou
 		error: null,
 	})
 	await expect(
-		webhookUrlApplyCapability.handler(input, createCapabilityContext()),
+		runCapabilityEffect(
+			webhookUrlApplyCapability.handler(input, createCapabilityContext()),
+		),
 	).resolves.toEqual({
 		ok: true,
 		url_host: 'heykody.dev',
@@ -615,16 +635,18 @@ test('webhookUrlApply binds the approval link to the caller org', async () => {
 			},
 		}),
 	}
-	await webhookUrlApplyCapability.handler(
-		{
-			handle: 'whh_ep-1',
-			destination: {
-				type: 'http',
-				url: 'https://hooks.example/register',
-				body: '{"url":"{{webhookUrl}}"}',
+	await runCapabilityEffect(
+		webhookUrlApplyCapability.handler(
+			{
+				handle: 'whh_ep-1',
+				destination: {
+					type: 'http',
+					url: 'https://hooks.example/register',
+					body: '{"url":"{{webhookUrl}}"}',
+				},
 			},
-		},
-		teamCtx,
+			teamCtx,
+		),
 	)
 	expect(
 		approvalMock.requireWebhookApplyDestinationGrantOrPending,

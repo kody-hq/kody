@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
@@ -26,23 +28,29 @@ export const accountExportManifestCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema: emptyCapabilityInputSchema,
 		outputSchema: accountExportManifestOutputSchema,
-		async handler(_args, ctx: CapabilityContext) {
-			const user = requireMcpUser(ctx.callerContext)
-			// GDPR export is always the personal account — never a bound team org.
-			const ownerUserId = personalOrgIdForPerson(user)
-			const personUserId = user.userId
-			const dbUserId = await resolveAccountExportDbUserId({
-				env: ctx.env,
-				personUserId,
-				email: user.email,
+		handler(_args, ctx: CapabilityContext) {
+			return Effect.gen(function* () {
+				const user = requireMcpUser(ctx.callerContext)
+				// GDPR export is always the personal account — never a bound team org.
+				const ownerUserId = personalOrgIdForPerson(user)
+				const personUserId = user.userId
+				const dbUserId = yield* legacy('resolveAccountExportDbUserId', () =>
+					resolveAccountExportDbUserId({
+						env: ctx.env,
+						personUserId,
+						email: user.email,
+					}),
+				)
+				const manifest = yield* legacy('createAccountExportManifest', () =>
+					createAccountExportManifest({
+						env: ctx.env,
+						dbUserId,
+						ownerUserId,
+						personUserId,
+					}),
+				)
+				return { manifest }
 			})
-			const manifest = await createAccountExportManifest({
-				env: ctx.env,
-				dbUserId,
-				ownerUserId,
-				personUserId,
-			})
-			return { manifest }
 		},
 	},
 )

@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { authorizeGrantTarget } from './shared.ts'
 
@@ -10,6 +11,8 @@ test('accessGrant refuses to add a machine access grant before it reads anything
 		},
 	} as unknown as Parameters<typeof authorizeGrantTarget>[0]
 	await expect(
-		authorizeGrantTarget(ctx, 'machine_capability', 'mc_1'),
+		runCapabilityEffect(
+			authorizeGrantTarget(ctx, 'machine_capability', 'mc_1'),
+		),
 	).rejects.toThrow('accessGrant does not add machine access grants.')
 })

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { getUserSocialRowByStableId } from '#worker/community/profile-repo.ts'
 import {
@@ -66,36 +68,45 @@ export const communityProfileUpdateCapability = defineDomainCapability(
 				},
 			),
 		outputSchema: communityProfileOutputSchema,
-		async handler(args, ctx) {
-			const user = requireMcpUser(ctx.callerContext)
-			const socialRow = await getUserSocialRowByStableId(
-				ctx.env.APP_DB,
-				user.userId,
-			)
-			if (!socialRow) {
-				throw new Error(
-					'Community profile not found for the authenticated user.',
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const user = requireMcpUser(ctx.callerContext)
+				const socialRow = yield* legacy('getUserSocialRowByStableId', () =>
+					getUserSocialRowByStableId(ctx.env.APP_DB, user.userId),
 				)
-			}
+				if (!socialRow) {
+					return yield* Effect.fail(
+						new Error(
+							'Community profile not found for the authenticated user.',
+						),
+					)
+				}
 
-			await updateCommunityProfile({
-				env: ctx.env,
-				numericUserId: socialRow.id,
-				displayName: args.display_name,
-				bio: args.bio,
-				visibility: args.visibility,
-			})
+				yield* legacy('updateCommunityProfile', () =>
+					updateCommunityProfile({
+						env: ctx.env,
+						numericUserId: socialRow.id,
+						displayName: args.display_name,
+						bio: args.bio,
+						visibility: args.visibility,
+					}),
+				)
 
-			const profile = await getCommunityProfileByStableId({
-				env: ctx.env,
-				stableUserId: user.userId,
-				includePrivate: true,
+				const profile = yield* legacy('getCommunityProfileByStableId', () =>
+					getCommunityProfileByStableId({
+						env: ctx.env,
+						stableUserId: user.userId,
+						includePrivate: true,
+					}),
+				)
+				if (!profile) {
+					return yield* Effect.fail(
+						new Error('Community profile not found after update.'),
+					)
+				}
+				const { baseUrl } = callerContextFields(ctx.callerContext)
+				return toCommunityProfileOutput(profile, baseUrl)
 			})
-			if (!profile) {
-				throw new Error('Community profile not found after update.')
-			}
-			const { baseUrl } = callerContextFields(ctx.callerContext)
-			return toCommunityProfileOutput(profile, baseUrl)
 		},
 	},
 )

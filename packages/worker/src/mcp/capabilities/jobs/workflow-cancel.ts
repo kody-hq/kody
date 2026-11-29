@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Duration from 'effect/Duration'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
@@ -57,47 +64,60 @@ export const workflowCancelCapability = defineDomainCapability(
 				.nullable(),
 			message: z.string(),
 		}),
-		async handler(args, ctx) {
-			requireMcpUser(ctx.callerContext)
-			await authorizeOrgWide(
-				{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-				'job:execute',
-			)
-			const { cancelWorkflowRunForUser } =
-				await import('#worker/package-runtime/package-workflows.ts')
-			const result = await cancelWorkflowRunForUser({
-				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
-				workflowRunId: args.id,
-			})
-			switch (result.outcome) {
-				case 'not_found':
-					throw new Error(
-						`Workflow run "${args.id}" was not found for the current user.`,
-					)
-				case 'already_terminal':
-					return {
-						id: result.run.id,
-						cancelled: false,
-						already_terminal: true,
-						status: result.run.status,
-						message: `Workflow run already finished with status "${result.run.status}"; cancellation is a no-op.`,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				requireMcpUser(ctx.callerContext)
+				yield* legacy('authorizeOrgWide', () =>
+					authorizeOrgWide(
+						{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
+						'job:execute',
+					),
+				)
+				const { cancelWorkflowRunForUser } = yield* outbound(
+					'jobs.workflow-cancel.call',
+					() => import('#worker/package-runtime/package-workflows.ts'),
+					{ timeout: Duration.infinity },
+				).pipe(Effect.mapError(outboundCause))
+				const result = yield* legacy('cancelWorkflowRunForUser', () =>
+					cancelWorkflowRunForUser({
+						env: ctx.env,
+						userId: ownerIdFromCaller(ctx.callerContext),
+						workflowRunId: args.id,
+					}),
+				)
+				switch (result.outcome) {
+					case 'not_found':
+						return yield* Effect.fail(
+							new Error(
+								`Workflow run "${args.id}" was not found for the current user.`,
+							),
+						)
+					case 'already_terminal':
+						return {
+							id: result.run.id,
+							cancelled: false,
+							already_terminal: true,
+							status: result.run.status,
+							message: `Workflow run already finished with status "${result.run.status}"; cancellation is a no-op.`,
+						}
+					case 'cancelled':
+						return {
+							id: result.run.id,
+							cancelled: true,
+							already_terminal: false,
+							status: result.run.status,
+							message: 'Workflow run cancelled.',
+						}
+					default: {
+						const exhaustive: never = result
+						return yield* Effect.fail(
+							new Error(
+								`Unhandled cancelWorkflowRunForUser outcome: ${JSON.stringify(exhaustive)}`,
+							),
+						)
 					}
-				case 'cancelled':
-					return {
-						id: result.run.id,
-						cancelled: true,
-						already_terminal: false,
-						status: result.run.status,
-						message: 'Workflow run cancelled.',
-					}
-				default: {
-					const exhaustive: never = result
-					throw new Error(
-						`Unhandled cancelWorkflowRunForUser outcome: ${JSON.stringify(exhaustive)}`,
-					)
 				}
-			}
+			})
 		},
 	},
 )

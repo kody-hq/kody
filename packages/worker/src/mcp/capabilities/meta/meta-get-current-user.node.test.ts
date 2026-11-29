@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -29,9 +30,11 @@ test('metaGetCurrentUser accepts an empty email for a team org caller', async ()
 		source: { kind: 'schedule', jobId: 'job-1' },
 		user: teamOrgUser,
 	})
-	const result = await metaGetCurrentUserCapability.handler(
-		{},
-		{ env: { APP_DB: db } as Env, callerContext },
+	const result = await runCapabilityEffect(
+		metaGetCurrentUserCapability.handler(
+			{},
+			{ env: { APP_DB: db } as Env, callerContext },
+		),
 	)
 	expect(result.email).toBe('')
 	expect(result.org).toEqual({
@@ -58,16 +61,18 @@ test('metaGetCurrentUser reports a member sender only while that account is live
 		.run()
 
 	const currentUser = (source: RequestSource) =>
-		metaGetCurrentUserCapability.handler(
-			{},
-			{
-				env: { APP_DB: db } as Env,
-				callerContext: createMcpCallerContext({
-					baseUrl: 'https://example.com',
-					source,
-					user: teamOrgUser,
-				}),
-			},
+		runCapabilityEffect(
+			metaGetCurrentUserCapability.handler(
+				{},
+				{
+					env: { APP_DB: db } as Env,
+					callerContext: createMcpCallerContext({
+						baseUrl: 'https://example.com',
+						source,
+						user: teamOrgUser,
+					}),
+				},
+			),
 		)
 	const memberEmail: RequestSource = {
 		kind: 'inbound-email',

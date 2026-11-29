@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
@@ -56,66 +58,80 @@ export const integrationSaveCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx: CapabilityContext) {
-			requireMcpUser(ctx.callerContext)
-			const existing = await getIntegration({
-				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
-				name: args.name,
-			})
-			if (existing) {
-				await authorizeIntegration(ctx, 'integration:write', existing.name)
-			} else {
-				await authorize(
-					{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-					'integration:create',
-				)
-			}
-			// A partial merge onto a platform (built-in) connection would
-			// silently convert it to a user-lane app and break host-side
-			// refresh; only its requested scopes change here.
-			if (existing?.platform === true) {
-				return {
-					integration: await savePlatformConnectionScopes({
-						ctx,
-						existing,
-						args,
+		handler(args, ctx: CapabilityContext) {
+			return Effect.gen(function* () {
+				requireMcpUser(ctx.callerContext)
+				const existing = yield* legacy('getIntegration', () =>
+					getIntegration({
+						env: ctx.env,
+						userId: ownerIdFromCaller(ctx.callerContext),
+						name: args.name,
 					}),
+				)
+				if (existing) {
+					yield* authorizeIntegration(ctx, 'integration:write', existing.name)
+				} else {
+					yield* legacy('authorize', () =>
+						authorize(
+							{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
+							'integration:create',
+						),
+					)
 				}
-			}
-			const config = existing
-				? mergeIntegrationConfig(existing, args)
-				: createNewIntegrationConfig(args)
-			if (existing) {
-				assertIntegrationSaveKeepsApprovedHosts({
-					name: existing.name,
-					current: existing,
-					next: config,
-				})
-			}
-			const integration = await upsertIntegration({
-				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
-				config,
-				...(args.accountLabel !== undefined
-					? { accountLabel: args.accountLabel }
-					: {}),
-				...(args.logoBase64 !== undefined
-					? { logoBase64: args.logoBase64 }
-					: {}),
-				waitUntil: ctx.waitUntil,
-				audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+				// A partial merge onto a platform (built-in) connection would
+				// silently convert it to a user-lane app and break host-side
+				// refresh; only its requested scopes change here.
+				if (existing?.platform === true) {
+					return {
+						integration: yield* savePlatformConnectionScopes({
+							ctx,
+							existing,
+							args,
+						}),
+					}
+				}
+				const config = existing
+					? mergeIntegrationConfig(existing, args)
+					: createNewIntegrationConfig(args)
+				if (existing) {
+					assertIntegrationSaveKeepsApprovedHosts({
+						name: existing.name,
+						current: existing,
+						next: config,
+					})
+				}
+				const integration = yield* legacy('upsertIntegration', () =>
+					upsertIntegration({
+						env: ctx.env,
+						userId: ownerIdFromCaller(ctx.callerContext),
+						config,
+						...(args.accountLabel !== undefined
+							? { accountLabel: args.accountLabel }
+							: {}),
+						...(args.logoBase64 !== undefined
+							? { logoBase64: args.logoBase64 }
+							: {}),
+						waitUntil: ctx.waitUntil,
+						audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+					}),
+				)
+				return { integration }
 			})
-			return { integration }
 		},
 	},
 )
 
-async function savePlatformConnectionScopes(input: {
+const savePlatformConnectionScopes: (input: {
 	ctx: CapabilityContext
 	existing: IntegrationConfig
 	args: z.infer<typeof inputSchema>
-}): Promise<IntegrationConfig> {
+}) => Effect.Effect<IntegrationConfig, unknown> = Effect.fn(
+	'integrations.integration-save.savePlatformConnectionScopes',
+)(function* (input: {
+	ctx: CapabilityContext
+	existing: IntegrationConfig
+	args: z.infer<typeof inputSchema>
+}) {
 	const { existing, args, ctx } = input
 	const reconnectHref = `/connect/oauth?provider=${encodeURIComponent(existing.name)}`
 	const { name: _name, authorization, ...rest } = args
@@ -142,52 +158,66 @@ async function savePlatformConnectionScopes(input: {
 			...changedAuthorizationFields.map((key) => `authorization.${key}`),
 			...(authorization ? [] : ['authorization (required)']),
 		]
-		throw new McpCallerError(
-			`Integration "${existing.name}" is a platform (built-in) connection. integrationSave only changes its authorization.scopes; it cannot change ${blocked.join(', ')}. Pass authorization with the current authorizeUrl and the full scope list.`,
+		return yield* Effect.fail(
+			new McpCallerError(
+				`Integration "${existing.name}" is a platform (built-in) connection. integrationSave only changes its authorization.scopes; it cannot change ${blocked.join(', ')}. Pass authorization with the current authorizeUrl and the full scope list.`,
+			),
 		)
 	}
 	const ownerId = ownerIdFromCaller(ctx.callerContext)
-	const joined = await getJoinedIntegration({
-		env: ctx.env,
-		userId: ownerId,
-		name: existing.name,
-	})
+	const joined = yield* legacy('getJoinedIntegration', () =>
+		getJoinedIntegration({
+			env: ctx.env,
+			userId: ownerId,
+			name: existing.name,
+		}),
+	)
 	if (joined?.lane !== 'platform') {
-		throw new McpCallerError(
-			`Integration "${existing.name}" is no longer a platform connection. Call integrationGet and try again.`,
+		return yield* Effect.fail(
+			new McpCallerError(
+				`Integration "${existing.name}" is no longer a platform connection. Call integrationGet and try again.`,
+			),
 		)
 	}
-	let scopes: Array<string>
-	try {
-		scopes = assertScopesAllowedForPlatformApp(joined.app, authorization.scopes)
-	} catch (error) {
-		throw new McpCallerError(
-			`${error instanceof Error ? error.message : 'Scopes not allowed.'} Supported scopes: ${joined.app.allowedScopes.join(', ') || 'none'}.`,
-		)
-	}
+	const scopes = yield* Effect.try({
+		try: () =>
+			assertScopesAllowedForPlatformApp(joined.app, authorization.scopes),
+		catch: (error) =>
+			new McpCallerError(
+				`${error instanceof Error ? error.message : 'Scopes not allowed.'} Supported scopes: ${joined.app.allowedScopes.join(', ') || 'none'}.`,
+			),
+	})
 	if (scopes.length === 0) {
-		throw new McpCallerError(
-			`Integration "${existing.name}" needs at least one scope. Some providers reuse the previous grant when no scope is requested, so an empty list would not narrow the token.`,
+		return yield* Effect.fail(
+			new McpCallerError(
+				`Integration "${existing.name}" needs at least one scope. Some providers reuse the previous grant when no scope is requested, so an empty list would not narrow the token.`,
+			),
 		)
 	}
-	await updatePlatformIntegrationRequestedScopes({
-		db: ctx.env.APP_DB,
-		userId: ownerId,
-		name: joined.connection.name,
-		scopes,
-	})
-	const saved = await getIntegration({
-		env: ctx.env,
-		userId: ownerId,
-		name: joined.connection.name,
-	})
+	yield* legacy('updatePlatformIntegrationRequestedScopes', () =>
+		updatePlatformIntegrationRequestedScopes({
+			db: ctx.env.APP_DB,
+			userId: ownerId,
+			name: joined.connection.name,
+			scopes,
+		}),
+	)
+	const saved = yield* legacy('getIntegration', () =>
+		getIntegration({
+			env: ctx.env,
+			userId: ownerId,
+			name: joined.connection.name,
+		}),
+	)
 	if (!saved) {
-		throw new Error(
-			`Failed to update scopes on platform integration "${existing.name}". Reconnect at ${reconnectHref}.`,
+		return yield* Effect.fail(
+			new Error(
+				`Failed to update scopes on platform integration "${existing.name}". Reconnect at ${reconnectHref}.`,
+			),
 		)
 	}
 	return saved
-}
+})
 
 function createNewIntegrationConfig(
 	args: z.infer<typeof inputSchema>,

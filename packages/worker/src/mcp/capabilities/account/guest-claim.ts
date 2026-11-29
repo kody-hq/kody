@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
@@ -17,31 +19,41 @@ import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { requireMcpUser } from '#mcp/capabilities/meta/require-user.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 
-async function requireGuest(ctx: {
-	env: Env
-	callerContext: { user?: { userId: string } | null }
-}) {
-	const user = requireMcpUser(ctx.callerContext as never)
-	const guest = await readGuestAccountByPerson(ctx.env.APP_DB, user.userId)
-	if (!guest || guest.claimedAt) {
-		throw new McpCallerError(
-			'This account is not a guest account, so there is nothing to claim.',
+const requireGuest = Effect.fn('account.guest-claim.requireGuest')(
+	function* (ctx: {
+		env: Env
+		callerContext: { user?: { userId: string } | null }
+	}) {
+		const user = requireMcpUser(ctx.callerContext as never)
+		const guest = yield* legacy('readGuestAccountByPerson', () =>
+			readGuestAccountByPerson(ctx.env.APP_DB, user.userId),
 		)
-	}
-	return guest
-}
+		if (!guest || guest.claimedAt) {
+			return yield* Effect.fail(
+				new McpCallerError(
+					'This account is not a guest account, so there is nothing to claim.',
+				),
+			)
+		}
+		return guest
+	},
+)
 
-async function requireGuestClaimUrl(
+const requireGuestClaimUrl = Effect.fn(
+	'account.guest-claim.requireGuestClaimUrl',
+)(function* (
 	env: Env,
 	baseUrl: string,
-	guest: Awaited<ReturnType<typeof requireGuest>>,
+	guest: Effect.Success<ReturnType<typeof requireGuest>>,
 ) {
-	const claimUrl = await readGuestClaimUrl(env, baseUrl, guest)
+	const claimUrl = yield* legacy('readGuestClaimUrl', () =>
+		readGuestClaimUrl(env, baseUrl, guest),
+	)
 	if (!claimUrl) {
-		throw new Error('Guest claim link is unavailable.')
+		return yield* Effect.fail(new Error('Guest claim link is unavailable.'))
 	}
 	return claimUrl
-}
+})
 
 function asCallerError(error: unknown, claimUrl: string): never {
 	if (error instanceof GuestClaimCodeError) {
@@ -112,35 +124,46 @@ export const guestClaimStartCapability = defineDomainCapability(
 				),
 			dev_code: z.string().optional(),
 		}),
-		async handler(args, ctx) {
-			const guest = await requireGuest(ctx)
-			const baseUrl = getAppBaseUrl({
-				env: ctx.env,
-				requestUrl: ctx.callerContext.baseUrl,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const guest = yield* requireGuest(ctx)
+				const baseUrl = getAppBaseUrl({
+					env: ctx.env,
+					requestUrl: ctx.callerContext.baseUrl,
+				})
+				const claimUrl = yield* requireGuestClaimUrl(ctx.env, baseUrl, guest)
+				const started = yield* legacy('startGuestClaim', () =>
+					startGuestClaim({
+						env: ctx.env,
+						guest,
+						email: args.email,
+						username: args.username ?? null,
+						merge: args.merge ?? false,
+						requestUrl: baseUrl,
+					}),
+				).pipe(
+					Effect.catch((error: unknown) =>
+						Effect.try({
+							try: () => asCallerError(error, claimUrl),
+							catch: (error) => error,
+						}),
+					),
+				)
+				const accepted =
+					started.codeDelivery === 'accepted'
+						? `Kody's mail provider accepted the code email${started.providerMessageId ? ` (message ${started.providerMessageId})` : ''}; delivery to the inbox is not confirmed yet. `
+						: ''
+				return {
+					code_sent_to: started.email,
+					mode: started.mode,
+					code_expires_at: started.expiresAt,
+					next_step: `${accepted}Ask the person for the 6-digit code Kody emailed to ${started.email}, then call ${guestClaimFinishCapabilityName} with it. If it has not arrived within a few minutes (check spam), send them claim_url instead.`,
+					claim_url: claimUrl,
+					provider_message_id: started.providerMessageId,
+					code_delivery: started.codeDelivery,
+					...(started.devCode ? { dev_code: started.devCode } : {}),
+				}
 			})
-			const claimUrl = await requireGuestClaimUrl(ctx.env, baseUrl, guest)
-			const started = await startGuestClaim({
-				env: ctx.env,
-				guest,
-				email: args.email,
-				username: args.username ?? null,
-				merge: args.merge ?? false,
-				requestUrl: baseUrl,
-			}).catch((error: unknown) => asCallerError(error, claimUrl))
-			const accepted =
-				started.codeDelivery === 'accepted'
-					? `Kody's mail provider accepted the code email${started.providerMessageId ? ` (message ${started.providerMessageId})` : ''}; delivery to the inbox is not confirmed yet. `
-					: ''
-			return {
-				code_sent_to: started.email,
-				mode: started.mode,
-				code_expires_at: started.expiresAt,
-				next_step: `${accepted}Ask the person for the 6-digit code Kody emailed to ${started.email}, then call ${guestClaimFinishCapabilityName} with it. If it has not arrived within a few minutes (check spam), send them claim_url instead.`,
-				claim_url: claimUrl,
-				provider_message_id: started.providerMessageId,
-				code_delivery: started.codeDelivery,
-				...(started.devCode ? { dev_code: started.devCode } : {}),
-			}
 		},
 	},
 )
@@ -167,35 +190,48 @@ export const guestClaimFinishCapability = defineDomainCapability(
 			account_url: z.string(),
 			message: z.string(),
 		}),
-		async handler(args, ctx) {
-			const guest = await requireGuest(ctx)
-			const baseUrl = getAppBaseUrl({
-				env: ctx.env,
-				requestUrl: ctx.callerContext.baseUrl,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const guest = yield* requireGuest(ctx)
+				const baseUrl = getAppBaseUrl({
+					env: ctx.env,
+					requestUrl: ctx.callerContext.baseUrl,
+				})
+				const result = yield* legacy('finishGuestClaim', () =>
+					finishGuestClaim({
+						env: ctx.env,
+						guest,
+						code: args.code,
+						baseUrl,
+						method: 'agent',
+					}),
+				).pipe(
+					Effect.catch((error: unknown) =>
+						Effect.gen(function* () {
+							const claimUrl = yield* requireGuestClaimUrl(
+								ctx.env,
+								baseUrl,
+								guest,
+							)
+							return yield* Effect.try({
+								try: () => asCallerError(error, claimUrl),
+								catch: (error) => error,
+							})
+						}),
+					),
+				)
+				return {
+					claimed: true as const,
+					mode: result.mode,
+					username: result.username,
+					renamed_packages: result.renamedPackages,
+					account_url: `${baseUrl.replace(/\/+$/, '')}/account`,
+					message:
+						result.mode === 'merge'
+							? `Claimed into ${result.username}. Everything moved over and this connection keeps working.`
+							: `Claimed as ${result.username}. The $5 welcome credits are in and this connection keeps working.`,
+				}
 			})
-			const result = await finishGuestClaim({
-				env: ctx.env,
-				guest,
-				code: args.code,
-				baseUrl,
-				method: 'agent',
-			}).catch(async (error: unknown) =>
-				asCallerError(
-					error,
-					await requireGuestClaimUrl(ctx.env, baseUrl, guest),
-				),
-			)
-			return {
-				claimed: true as const,
-				mode: result.mode,
-				username: result.username,
-				renamed_packages: result.renamedPackages,
-				account_url: `${baseUrl.replace(/\/+$/, '')}/account`,
-				message:
-					result.mode === 'merge'
-						? `Claimed into ${result.username}. Everything moved over and this connection keeps working.`
-						: `Claimed as ${result.username}. The $5 welcome credits are in and this connection keeps working.`,
-			}
 		},
 	},
 )

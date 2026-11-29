@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -45,14 +46,18 @@ test('getCapabilityRegistryForContext filters admin capabilities by current call
 		},
 	})
 
-	const adminRegistry = await getCapabilityRegistryForContext({
-		env,
-		callerContext: adminContext,
-	})
-	const regularRegistry = await getCapabilityRegistryForContext({
-		env,
-		callerContext: regularContext,
-	})
+	const adminRegistry = await runCapabilityEffect(
+		getCapabilityRegistryForContext({
+			env,
+			callerContext: adminContext,
+		}),
+	)
+	const regularRegistry = await runCapabilityEffect(
+		getCapabilityRegistryForContext({
+			env,
+			callerContext: regularContext,
+		}),
+	)
 
 	expect(adminRegistry.capabilityMap.adminUserList).toBeDefined()
 	expect(
@@ -65,7 +70,7 @@ test('getCapabilityRegistryForContext filters admin capabilities by current call
 })
 
 test('member, role, and invite changes need a live person; site-admin tools do not', async () => {
-	const registry = await getStaticRegistry()
+	const registry = await runCapabilityEffect(getStaticRegistry())
 	const missing = registry.capabilityList
 		.filter(
 			(capability) =>
@@ -160,14 +165,18 @@ test('getCapabilityRegistryForContext synthesizes MCP tools for the bound org, n
 		},
 	})
 
-	const teamRegistry = await getCapabilityRegistryForContext({
-		env,
-		callerContext: teamBound,
-	})
-	const personalRegistry = await getCapabilityRegistryForContext({
-		env,
-		callerContext: personalBound,
-	})
+	const teamRegistry = await runCapabilityEffect(
+		getCapabilityRegistryForContext({
+			env,
+			callerContext: teamBound,
+		}),
+	)
+	const personalRegistry = await runCapabilityEffect(
+		getCapabilityRegistryForContext({
+			env,
+			callerContext: personalBound,
+		}),
+	)
 
 	const capabilityName = mcpServerCapabilityId({
 		ref: { name: teamServerName },

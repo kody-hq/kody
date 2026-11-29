@@ -1,3 +1,7 @@
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -22,14 +26,14 @@ const emailDeliveryEventSchema = z.object({
 	created_at: z.string(),
 })
 
+const decodeDetail = Schema.decodeUnknownOption(
+	Schema.fromJsonString(Schema.Unknown),
+)
+
 function parseDetail(value: string) {
-	try {
-		const parsed = JSON.parse(value) as unknown
-		if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-			return parsed as Record<string, unknown>
-		}
-	} catch {
-		// Corrupt historical detail must not fail the whole event list.
+	const parsed = Option.getOrUndefined(decodeDetail(value))
+	if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+		return parsed as Record<string, unknown>
 	}
 	return {}
 }
@@ -62,44 +66,53 @@ export const emailDeliveryEventListCapability = defineDomainCapability(
 		outputSchema: z.object({
 			events: z.array(emailDeliveryEventSchema),
 		}),
-		async handler(args, ctx) {
-			const user = await requireVerifiedEmailAccountUser(ctx)
-			const authorization = {
-				env: ctx.env,
-				request: ctx.callerContext.request,
-			}
-			if (args.message_id) {
-				// Events of one message need read on that message's inbox.
-				await authorizeEmailMessageChange({
-					...authorization,
-					ownerId: emailOwnerOrgId(ctx, user),
-					messageId: args.message_id,
-					permission: 'email:read',
-				})
-			} else {
-				// Events across the whole mailbox need read org-wide.
-				await authorizeOrgWide(authorization, 'email:read')
-			}
-			const events = await listOwnerEmailDeliveryEvents({
-				env: ctx.env,
-				ownerId: emailOwnerOrgId(ctx, user),
-				messageId: args.message_id ?? null,
-				eventType: args.event_type ?? null,
-				limit: args.limit,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const user = yield* requireVerifiedEmailAccountUser(ctx)
+				const authorization = {
+					env: ctx.env,
+					request: ctx.callerContext.request,
+				}
+				const messageId = args.message_id
+				if (messageId) {
+					// Events of one message need read on that message's inbox.
+					yield* legacy('authorizeEmailMessageChange', () =>
+						authorizeEmailMessageChange({
+							...authorization,
+							ownerId: emailOwnerOrgId(ctx, user),
+							messageId,
+							permission: 'email:read',
+						}),
+					)
+				} else {
+					// Events across the whole mailbox need read org-wide.
+					yield* legacy('authorizeOrgWide', () =>
+						authorizeOrgWide(authorization, 'email:read'),
+					)
+				}
+				const events = yield* legacy('listOwnerEmailDeliveryEvents', () =>
+					listOwnerEmailDeliveryEvents({
+						env: ctx.env,
+						ownerId: emailOwnerOrgId(ctx, user),
+						messageId: args.message_id ?? null,
+						eventType: args.event_type ?? null,
+						limit: args.limit,
+					}),
+				)
+				return {
+					events: events.map((event) => ({
+						id: event.id,
+						message_id: event.messageId,
+						inbox_id: event.inboxId,
+						event_type: event.eventType,
+						provider: event.provider,
+						provider_message_id: event.providerMessageId,
+						provider_event_id: event.providerEventId,
+						detail: parseDetail(event.detailJson),
+						created_at: event.createdAt,
+					})),
+				}
 			})
-			return {
-				events: events.map((event) => ({
-					id: event.id,
-					message_id: event.messageId,
-					inbox_id: event.inboxId,
-					event_type: event.eventType,
-					provider: event.provider,
-					provider_message_id: event.providerMessageId,
-					provider_event_id: event.providerEventId,
-					detail: parseDetail(event.detailJson),
-					created_at: event.createdAt,
-				})),
-			}
 		},
 	},
 )

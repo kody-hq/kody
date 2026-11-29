@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import {
 	personIdFromStored,
@@ -71,22 +72,28 @@ test('storage capabilities keep a package out of another package bucket', async 
 	const ctx = { env, callerContext } as never
 
 	await expect(
-		storageExportCapability.handler({ storage_id: victimBucket }, ctx),
-	).rejects.toThrow(McpCallerError)
-	await expect(
-		storageQueryCapability.handler(
-			{ storage_id: victimBucket, query: 'select name from secrets' },
-			ctx,
+		runCapabilityEffect(
+			storageExportCapability.handler({ storage_id: victimBucket }, ctx),
 		),
 	).rejects.toThrow(McpCallerError)
 	await expect(
-		storageQueryCapability.handler(
-			{
-				storage_id: victimBucket,
-				query: 'delete from secrets',
-				writable: true,
-			},
-			ctx,
+		runCapabilityEffect(
+			storageQueryCapability.handler(
+				{ storage_id: victimBucket, query: 'select name from secrets' },
+				ctx,
+			),
+		),
+	).rejects.toThrow(McpCallerError)
+	await expect(
+		runCapabilityEffect(
+			storageQueryCapability.handler(
+				{
+					storage_id: victimBucket,
+					query: 'delete from secrets',
+					writable: true,
+				},
+				ctx,
+			),
 		),
 	).rejects.toThrow(McpCallerError)
 
@@ -123,7 +130,9 @@ test('storage capabilities keep a package out of another package bucket', async 
 		value: 'ok',
 	})
 	await expect(
-		storageExportCapability.handler({ storage_id: ownBucket }, ctx),
+		runCapabilityEffect(
+			storageExportCapability.handler({ storage_id: ownBucket }, ctx),
+		),
 	).resolves.toMatchObject({
 		storage_id: ownBucket,
 		export: { entries: [{ key: 'mine', value: 'ok' }] },

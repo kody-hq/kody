@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { callerHasRole } from '#mcp/capabilities/access-control.ts'
@@ -122,39 +124,43 @@ export const kodyOfficialGuideCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx: CapabilityContext) {
-			const { guides } = await importGuideCatalog()
-			const { guide, aliasSection } = resolveVisibleCatalogGuide(
-				guides,
-				args.guide,
-				{ includeAdmin: callerHasRole(ctx.callerContext, 'admin') },
-			)
-			const section = args.section ?? aliasSection
-			const resolved = resolveMarkdownDocument({
-				markdown: guide.body,
-				maxChars,
-				entityRef: `guide:${guide.id}`,
-				...(section ? { section } : {}),
+		handler(args, ctx: CapabilityContext) {
+			return Effect.gen(function* () {
+				const { guides } = yield* legacy('importGuideCatalog', () =>
+					importGuideCatalog(),
+				)
+				const { guide, aliasSection } = resolveVisibleCatalogGuide(
+					guides,
+					args.guide,
+					{ includeAdmin: callerHasRole(ctx.callerContext, 'admin') },
+				)
+				const section = args.section ?? aliasSection
+				const resolved = resolveMarkdownDocument({
+					markdown: guide.body,
+					maxChars,
+					entityRef: `guide:${guide.id}`,
+					...(section ? { section } : {}),
+				})
+				return {
+					title: guide.title,
+					body: resolved.markdown,
+					bodyMode: resolved.mode,
+					section: resolved.selected
+						? {
+								title: resolved.selected.title,
+								slug: resolved.selected.slug,
+							}
+						: null,
+					lines: resolved.lines,
+					sections: resolved.headings
+						.filter((heading) => heading.level >= 2)
+						.map((heading) => ({
+							title: heading.title,
+							slug: heading.slug,
+							level: heading.level,
+						})),
+				}
 			})
-			return {
-				title: guide.title,
-				body: resolved.markdown,
-				bodyMode: resolved.mode,
-				section: resolved.selected
-					? {
-							title: resolved.selected.title,
-							slug: resolved.selected.slug,
-						}
-					: null,
-				lines: resolved.lines,
-				sections: resolved.headings
-					.filter((heading) => heading.level >= 2)
-					.map((heading) => ({
-						title: heading.title,
-						slug: heading.slug,
-						level: heading.level,
-					})),
-			}
 		},
 	},
 )

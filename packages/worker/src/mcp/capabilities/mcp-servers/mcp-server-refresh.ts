@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -32,27 +34,31 @@ export const mcpServerRefreshCapability = defineDomainCapability(
 			server: z.string().min(1).describe('The saved MCP server id or name.'),
 		}),
 		outputSchema,
-		async handler(args: { server: string }, ctx: CapabilityContext) {
-			requireMcpUser(ctx.callerContext)
-			const setting = await resolveMcpServerSetting({
-				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
-				server: args.server,
+		handler(args: { server: string }, ctx: CapabilityContext) {
+			return Effect.gen(function* () {
+				requireMcpUser(ctx.callerContext)
+				const setting = yield* resolveMcpServerSetting({
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					server: args.server,
+				})
+				yield* authorizeMcpServer(ctx, 'integration:write', setting)
+				const hub = createMcpClientHubClient({
+					env: ctx.env,
+					userId: ownerIdFromCaller(ctx.callerContext),
+					waitUntil: ctx.waitUntil,
+				})
+				const result = yield* legacy('refreshServer', () =>
+					hub.refreshServer({ serverId: setting.id }),
+				)
+				return {
+					id: setting.id,
+					name: setting.name,
+					state: result.state,
+					toolCount: result.toolCount,
+					error: result.error,
+				}
 			})
-			await authorizeMcpServer(ctx, 'integration:write', setting)
-			const hub = createMcpClientHubClient({
-				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
-				waitUntil: ctx.waitUntil,
-			})
-			const result = await hub.refreshServer({ serverId: setting.id })
-			return {
-				id: setting.id,
-				name: setting.name,
-				state: result.state,
-				toolCount: result.toolCount,
-				error: result.error,
-			}
 		},
 	},
 )

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ecpMaxChainContexts } from '@kody-internal/shared/execution-context-protocol/index.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { z } from 'zod'
@@ -42,55 +44,73 @@ const targetSchema = z.object({
 })
 type Target = z.infer<typeof targetSchema>
 
-function notFound(message: string): never {
-	throw new ExecutionContextError({ status: 404, code: 'not_found', message })
+function notFound(message: string) {
+	return Effect.fail(
+		new ExecutionContextError({ status: 404, code: 'not_found', message }),
+	)
 }
 
 /** The automation in the caller's org, as declared in its package. */
-async function loadTarget(ctx: CapabilityContext, target: Target) {
-	const caller = await requireExecutionContextsCaller(ctx)
+const loadTarget = Effect.fn(
+	'execution-contexts.automation-execution.loadTarget',
+)(function* (ctx: CapabilityContext, target: Target) {
+	const caller = yield* legacy('requireExecutionContextsCaller', () =>
+		requireExecutionContextsCaller(ctx),
+	)
 	const orgId = caller.orgId
-	if (target.kind === 'job') {
-		if (!target.jobId) notFound('Pass jobId for kind "job".')
-		const row = await jobsData(caller.env).getJobById({
-			userId: ownerIdFromStored(orgId),
-			jobId: target.jobId,
-		})
-		if (!row) notFound(`Job "${target.jobId}" was not found in this org.`)
-		const declared = await loadDeclaredAutomation({
-			env: caller.env,
-			orgId,
-			sourceId: row.record.sourceId,
-			target: {
-				kind: 'job',
-				name: row.record.name,
-				jobId: row.record.id,
-			},
-		})
+	const kind = target.kind
+	if (kind === 'job') {
+		const jobId = target.jobId
+		if (!jobId) return yield* notFound('Pass jobId for kind "job".')
+		const row = yield* legacy('getJobById', () =>
+			jobsData(caller.env).getJobById({
+				userId: ownerIdFromStored(orgId),
+				jobId,
+			}),
+		)
+		if (!row)
+			return yield* notFound(`Job "${jobId}" was not found in this org.`)
+		const declared = yield* legacy('loadDeclaredAutomation', () =>
+			loadDeclaredAutomation({
+				env: caller.env,
+				orgId,
+				sourceId: row.record.sourceId,
+				target: {
+					kind: 'job',
+					name: row.record.name,
+					jobId: row.record.id,
+				},
+			}),
+		)
 		return {
 			caller,
 			targetId: automationTargetId({ kind: 'job', jobId: row.record.id }),
 			declared,
 		}
 	}
-	if (!target.packageId || !target.name) {
-		notFound(`Pass packageId and name for kind "${target.kind}".`)
+	const { packageId, name } = target
+	if (!packageId || !name) {
+		return yield* notFound(`Pass packageId and name for kind "${target.kind}".`)
 	}
-	const savedPackage = await resolveSavedPackageRef(caller.env.APP_DB, {
-		userId: orgId,
-		ref: target.packageId,
-	})
+	const savedPackage = yield* legacy('resolveSavedPackageRef', () =>
+		resolveSavedPackageRef(caller.env.APP_DB, {
+			userId: orgId,
+			ref: packageId,
+		}),
+	)
 	if (!savedPackage) {
-		notFound(`Package "${target.packageId}" was not found in this org.`)
+		return yield* notFound(`Package "${packageId}" was not found in this org.`)
 	}
-	const declared = await loadDeclaredAutomation({
-		env: caller.env,
-		orgId,
-		sourceId: savedPackage.sourceId,
-		target: { kind: target.kind, name: target.name },
-	})
+	const declared = yield* legacy('loadDeclaredAutomation', () =>
+		loadDeclaredAutomation({
+			env: caller.env,
+			orgId,
+			sourceId: savedPackage.sourceId,
+			target: { kind, name },
+		}),
+	)
 	if (!declared.found) {
-		notFound(
+		return yield* notFound(
 			`Package "${savedPackage.kodyId}" does not declare ${target.kind} "${target.name}".`,
 		)
 	}
@@ -99,37 +119,38 @@ async function loadTarget(ctx: CapabilityContext, target: Target) {
 		targetId: automationTargetId({
 			kind: target.kind,
 			packageId: savedPackage.id,
-			name: target.name,
+			name,
 		}),
 		declared,
 	}
-}
+})
 
-async function describe(ctx: CapabilityContext, target: Target) {
-	const loaded = await loadTarget(ctx, target)
-	const override = await getAutomationExecutionOverride(
-		loaded.caller.env.APP_DB,
-		{
-			orgId: loaded.caller.orgId,
+const describe = Effect.fn('execution-contexts.automation-execution.describe')(
+	function* (ctx: CapabilityContext, target: Target) {
+		const loaded = yield* loadTarget(ctx, target)
+		const override = yield* legacy('getAutomationExecutionOverride', () =>
+			getAutomationExecutionOverride(loaded.caller.env.APP_DB, {
+				orgId: loaded.caller.orgId,
+				kind: target.kind,
+				targetId: loaded.targetId,
+			}),
+		)
+		const declared = parseAutomationExecution(loaded.declared.declared)
+		return {
 			kind: target.kind,
 			targetId: loaded.targetId,
-		},
-	)
-	const declared = parseAutomationExecution(loaded.declared.declared)
-	return {
-		kind: target.kind,
-		targetId: loaded.targetId,
-		declared,
-		override: override?.execution ?? null,
-		overrideUpdatedAt: override?.updatedAt ?? null,
-		effective: override?.execution ?? declared,
-		contextRunnable: loaded.declared.exportKey !== null,
-		queueDefaults: {
-			defaultMinutes: automationQueueDefaultMinutes,
-			maxMinutes: automationQueueMaxMinutes,
-		},
-	}
-}
+			declared,
+			override: override?.execution ?? null,
+			overrideUpdatedAt: override?.updatedAt ?? null,
+			effective: override?.execution ?? declared,
+			contextRunnable: loaded.declared.exportKey !== null,
+			queueDefaults: {
+				defaultMinutes: automationQueueDefaultMinutes,
+				maxMinutes: automationQueueMaxMinutes,
+			},
+		}
+	},
+)
 
 export const automationExecutionGetCapability = defineDomainCapability(domain, {
 	name: 'automationExecutionGet',
@@ -148,8 +169,10 @@ export const automationExecutionGetCapability = defineDomainCapability(domain, {
 	idempotent: true,
 	destructive: false,
 	inputSchema: targetSchema,
-	async handler(args, ctx) {
-		return await describe(ctx, args)
+	handler(args, ctx) {
+		return Effect.gen(function* () {
+			return yield* describe(ctx, args)
+		})
 	},
 })
 
@@ -173,23 +196,29 @@ export const automationExecutionSetCapability = defineDomainCapability(domain, {
 	inputSchema: targetSchema.extend({
 		execution: automationExecutionSchema.nullable(),
 	}),
-	async handler(args, ctx) {
-		const { execution, ...target } = args
-		const loaded = await loadTarget(ctx, target)
-		if (execution && loaded.declared.exportKey === null) {
-			throw new ExecutionContextError({
-				status: 400,
-				code: 'invalid_request',
-				message: `This ${target.kind}'s handler is not a package export, so an execution context cannot import it. Export it from the package first.`,
-			})
-		}
-		await setAutomationExecutionOverride(loaded.caller.env.APP_DB, {
-			orgId: loaded.caller.orgId,
-			kind: target.kind,
-			targetId: loaded.targetId,
-			execution,
-			userId: loaded.caller.userId,
+	handler(args, ctx) {
+		return Effect.gen(function* () {
+			const { execution, ...target } = args
+			const loaded = yield* loadTarget(ctx, target)
+			if (execution && loaded.declared.exportKey === null) {
+				return yield* Effect.fail(
+					new ExecutionContextError({
+						status: 400,
+						code: 'invalid_request',
+						message: `This ${target.kind}'s handler is not a package export, so an execution context cannot import it. Export it from the package first.`,
+					}),
+				)
+			}
+			yield* legacy('setAutomationExecutionOverride', () =>
+				setAutomationExecutionOverride(loaded.caller.env.APP_DB, {
+					orgId: loaded.caller.orgId,
+					kind: target.kind,
+					targetId: loaded.targetId,
+					execution,
+					userId: loaded.caller.userId,
+				}),
+			)
+			return yield* describe(ctx, target)
 		})
-		return await describe(ctx, target)
 	},
 })

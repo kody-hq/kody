@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -30,32 +34,51 @@ export const emailDestinationAddCapability = defineDomainCapability(
 			created: z.boolean(),
 			message: z.string(),
 		}),
-		async handler(args, ctx) {
-			const user = await requireVerifiedEmailAccountUser(ctx)
-			const account = await loadEmailDestinationAccount({
-				db: ctx.env.APP_DB,
-				stableUserId: user.userId,
-			})
-			if (!account) {
-				throw new Error('Account was not found.')
-			}
-			try {
-				const result = await createEmailDestinationVerification({
-					env: ctx.env,
-					userId: account.id,
-					email: args.email,
-					requestUrl: ctx.callerContext.baseUrl,
-				})
-				return {
-					destination: toEmailDestination(result.destination),
-					created: result.created,
-					message: result.created
-						? 'Verification email sent. The address cannot receive emailSend mail until it is verified.'
-						: 'Verification email resent. The address cannot receive emailSend mail until it is verified.',
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const user = yield* requireVerifiedEmailAccountUser(ctx)
+				const account = yield* legacy('loadEmailDestinationAccount', () =>
+					loadEmailDestinationAccount({
+						db: ctx.env.APP_DB,
+						stableUserId: user.userId,
+					}),
+				)
+				if (!account) {
+					return yield* Effect.fail(new Error('Account was not found.'))
 				}
-			} catch (error) {
-				mapEmailDestinationError(error)
-			}
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							const result = yield* legacy(
+								'createEmailDestinationVerification',
+								() =>
+									createEmailDestinationVerification({
+										env: ctx.env,
+										userId: account.id,
+										email: args.email,
+										requestUrl: ctx.callerContext.baseUrl,
+									}),
+							)
+							return {
+								destination: toEmailDestination(result.destination),
+								created: result.created,
+								message: result.created
+									? 'Verification email sent. The address cannot receive emailSend mail until it is verified.'
+									: 'Verification email resent. The address cannot receive emailSend mail until it is verified.',
+							}
+						}),
+					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						mapEmailDestinationError(error)
+					} else {
+						return tryExit.value
+					}
+				}
+			})
 		},
 	},
 )

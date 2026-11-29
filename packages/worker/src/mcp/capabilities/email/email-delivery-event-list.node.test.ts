@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -61,9 +62,11 @@ test('emailDeliveryEventList returns parsed events scoped to the signed-in user'
 	])
 
 	const context = createContext()
-	const result = await emailDeliveryEventListCapability.handler(
-		{ message_id: 'message-1', event_type: 'bounced', limit: 10 },
-		context,
+	const result = await runCapabilityEffect(
+		emailDeliveryEventListCapability.handler(
+			{ message_id: 'message-1', event_type: 'bounced', limit: 10 },
+			context,
+		),
 	)
 
 	expect(mocks.listOwnerEmailDeliveryEvents).toHaveBeenCalledWith({

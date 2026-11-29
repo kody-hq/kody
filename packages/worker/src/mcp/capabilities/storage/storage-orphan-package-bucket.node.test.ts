@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -74,9 +75,11 @@ test('storageExport denies exact package: buckets when the saved package row is 
 	})
 
 	await expect(
-		storageExportCapability.handler(
-			{ storage_id: buildPackageStorageId(gonePackageId) },
-			createContext() as never,
+		runCapabilityEffect(
+			storageExportCapability.handler(
+				{ storage_id: buildPackageStorageId(gonePackageId) },
+				createContext() as never,
+			),
 		),
 	).rejects.toSatisfy(
 		(error: unknown) =>
@@ -98,12 +101,14 @@ test('storageQuery denies exact package: buckets when the saved package row is m
 	})
 
 	await expect(
-		storageQueryCapability.handler(
-			{
-				storage_id: buildPackageStorageId(gonePackageId),
-				query: 'SELECT 1',
-			},
-			createContext() as never,
+		runCapabilityEffect(
+			storageQueryCapability.handler(
+				{
+					storage_id: buildPackageStorageId(gonePackageId),
+					query: 'SELECT 1',
+				},
+				createContext() as never,
+			),
 		),
 	).rejects.toSatisfy(
 		(error: unknown) =>
@@ -124,9 +129,11 @@ test('storageExport keeps plain UUID buckets reachable when no package row exist
 	})
 
 	await expect(
-		storageExportCapability.handler(
-			{ storage_id: plainUuidBucket },
-			createContext() as never,
+		runCapabilityEffect(
+			storageExportCapability.handler(
+				{ storage_id: plainUuidBucket },
+				createContext() as never,
+			),
 		),
 	).resolves.toMatchObject({
 		storage_id: plainUuidBucket,
@@ -147,9 +154,11 @@ test('storageQuery keeps plain UUID buckets reachable when no package row exists
 	})
 
 	await expect(
-		storageQueryCapability.handler(
-			{ storage_id: plainUuidBucket, query: 'SELECT 1 AS ok' },
-			createContext() as never,
+		runCapabilityEffect(
+			storageQueryCapability.handler(
+				{ storage_id: plainUuidBucket, query: 'SELECT 1 AS ok' },
+				createContext() as never,
+			),
 		),
 	).resolves.toMatchObject({
 		storage_id: plainUuidBucket,

@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -34,7 +35,9 @@ function createContext(roles: Array<string>) {
 
 test('admin community activity list enforces admin role, filters, paginates, and returns only activity metadata', async () => {
 	await expect(
-		adminCommunityActivityListCapability.handler({}, createContext(['user'])),
+		runCapabilityEffect(
+			adminCommunityActivityListCapability.handler({}, createContext(['user'])),
+		),
 	).rejects.toThrow('lacks required role "admin"')
 	expect(mocks.listCommunityActivityForAdmin).not.toHaveBeenCalled()
 	expect(logAuditEventSpy).toHaveBeenCalledWith(
@@ -65,14 +68,16 @@ test('admin community activity list enforces admin role, filters, paginates, and
 		],
 	})
 
-	const result = await adminCommunityActivityListCapability.handler(
-		{
-			page: 2,
-			pageSize: 2,
-			kind: 'rating',
-			listing_id: 'listing-1',
-		},
-		createContext(['admin']),
+	const result = await runCapabilityEffect(
+		adminCommunityActivityListCapability.handler(
+			{
+				page: 2,
+				pageSize: 2,
+				kind: 'rating',
+				listing_id: 'listing-1',
+			},
+			createContext(['admin']),
+		),
 	)
 
 	expect(mocks.listCommunityActivityForAdmin).toHaveBeenCalledWith({

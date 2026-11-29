@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import type * as UnmappableCredentialsModule from '#worker/credentials/package-unmappable-credentials.ts'
 import type * as PackageRegistryRepoModule from '#worker/package-registry/repo.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -90,9 +91,11 @@ function bobCanWrite() {
 }
 
 test('granting Contribute on a package with unmappable credentials saves with a named warning', async () => {
-	const result = await packageCollaboratorSetCapability.handler(
-		{ package_id: 'demo-package', username: 'bob', preset: 'contribute' },
-		collaboratorCapabilityContext(seed, 'ada', 'owner'),
+	const result = await runCapabilityEffect(
+		packageCollaboratorSetCapability.handler(
+			{ package_id: 'demo-package', username: 'bob', preset: 'contribute' },
+			collaboratorCapabilityContext(seed, 'ada', 'owner'),
+		),
 	)
 	expect(result.collaborator.preset).toBe('contribute')
 	expect(result.collaborator.allow_changes_despite_unmappable_credentials).toBe(
@@ -107,29 +110,35 @@ test('granting Contribute on a package with unmappable credentials saves with a 
 })
 
 test('Use grants and packages without unmappable credentials get no warning', async () => {
-	const use = await packageCollaboratorSetCapability.handler(
-		{ package_id: 'demo-package', username: 'bob', preset: 'use' },
-		collaboratorCapabilityContext(seed, 'ada', 'owner'),
+	const use = await runCapabilityEffect(
+		packageCollaboratorSetCapability.handler(
+			{ package_id: 'demo-package', username: 'bob', preset: 'use' },
+			collaboratorCapabilityContext(seed, 'ada', 'owner'),
+		),
 	)
 	expect(use.warnings).toEqual([])
 	mocks.locked.clear()
-	const contribute = await packageCollaboratorSetCapability.handler(
-		{ package_id: 'demo-package', username: 'bob', preset: 'contribute' },
-		collaboratorCapabilityContext(seed, 'ada', 'owner'),
+	const contribute = await runCapabilityEffect(
+		packageCollaboratorSetCapability.handler(
+			{ package_id: 'demo-package', username: 'bob', preset: 'contribute' },
+			collaboratorCapabilityContext(seed, 'ada', 'owner'),
+		),
 	)
 	expect(contribute.warnings).toEqual([])
 	expect(await bobCanWrite()).toBe(true)
 })
 
 test('an Owner can allow one collaborator to change it anyway, and turn it back off', async () => {
-	const allowed = await packageCollaboratorSetCapability.handler(
-		{
-			package_id: 'demo-package',
-			username: 'bob',
-			preset: 'contribute',
-			allow_changes_despite_unmappable_credentials: true,
-		},
-		collaboratorCapabilityContext(seed, 'ada', 'owner'),
+	const allowed = await runCapabilityEffect(
+		packageCollaboratorSetCapability.handler(
+			{
+				package_id: 'demo-package',
+				username: 'bob',
+				preset: 'contribute',
+				allow_changes_despite_unmappable_credentials: true,
+			},
+			collaboratorCapabilityContext(seed, 'ada', 'owner'),
+		),
 	)
 	expect(
 		allowed.collaborator.allow_changes_despite_unmappable_credentials,
@@ -138,19 +147,23 @@ test('an Owner can allow one collaborator to change it anyway, and turn it back 
 	expect(await bobCanWrite()).toBe(true)
 
 	// Changing the preset keeps the choice; false turns it off.
-	await packageCollaboratorSetCapability.handler(
-		{ package_id: 'demo-package', username: 'bob', preset: 'manage' },
-		collaboratorCapabilityContext(seed, 'ada', 'owner'),
+	await runCapabilityEffect(
+		packageCollaboratorSetCapability.handler(
+			{ package_id: 'demo-package', username: 'bob', preset: 'manage' },
+			collaboratorCapabilityContext(seed, 'ada', 'owner'),
+		),
 	)
 	expect(await bobCanWrite()).toBe(true)
-	await packageCollaboratorSetCapability.handler(
-		{
-			package_id: 'demo-package',
-			username: 'bob',
-			preset: 'manage',
-			allow_changes_despite_unmappable_credentials: false,
-		},
-		collaboratorCapabilityContext(seed, 'ada', 'owner'),
+	await runCapabilityEffect(
+		packageCollaboratorSetCapability.handler(
+			{
+				package_id: 'demo-package',
+				username: 'bob',
+				preset: 'manage',
+				allow_changes_despite_unmappable_credentials: false,
+			},
+			collaboratorCapabilityContext(seed, 'ada', 'owner'),
+		),
 	)
 	expect(await bobCanWrite()).toBeInstanceOf(Error)
 })
@@ -164,14 +177,16 @@ test('only an org Owner can turn the allow option on', async () => {
 		preset: 'manage',
 	})
 	await expect(
-		packageCollaboratorSetCapability.handler(
-			{
-				package_id: 'demo-package',
-				username: 'bob',
-				preset: 'contribute',
-				allow_changes_despite_unmappable_credentials: true,
-			},
-			collaboratorCapabilityContext(seed, 'dan', null),
+		runCapabilityEffect(
+			packageCollaboratorSetCapability.handler(
+				{
+					package_id: 'demo-package',
+					username: 'bob',
+					preset: 'contribute',
+					allow_changes_despite_unmappable_credentials: true,
+				},
+				collaboratorCapabilityContext(seed, 'dan', null),
+			),
 		),
 	).rejects.toThrow(/Only an org Owner/)
 })
@@ -192,9 +207,11 @@ test('existing write grants are locked with no grandfathering, and the list show
 		preset: 'use',
 	})
 	expect(await bobCanWrite()).toBeInstanceOf(Error)
-	const list = await packageCollaboratorListCapability.handler(
-		{ package_id: 'demo-package' },
-		collaboratorCapabilityContext(seed, 'ada', 'owner'),
+	const list = await runCapabilityEffect(
+		packageCollaboratorListCapability.handler(
+			{ package_id: 'demo-package' },
+			collaboratorCapabilityContext(seed, 'ada', 'owner'),
+		),
 	)
 	const bob = list.collaborators.find((row) => row.grant_id === 'grant-bob')
 	const designTeam = list.collaborators.find(
@@ -210,29 +227,33 @@ test('existing write grants are locked with no grandfathering, and the list show
 
 test('accessGrant returns the same warning and accepts the allow option', async () => {
 	const ctx = collaboratorCapabilityContext(seed, 'ada', 'owner')
-	const result = await accessGrantCapability.handler(
-		{
-			resource_type: 'package',
-			resource_id: 'pkg-1',
-			subject_type: 'team',
-			team_slug: 'design',
-			preset: 'contribute',
-			allow_changes_despite_unmappable_credentials: true,
-		},
-		ctx,
-	)
-	expect(result.grant.allow_changes_despite_unmappable_credentials).toBe(true)
-	expect(result.warnings[0]).toContain('"Prod DB"')
-	await expect(
+	const result = await runCapabilityEffect(
 		accessGrantCapability.handler(
 			{
 				resource_type: 'package',
 				resource_id: 'pkg-1',
-				subject_type: 'org',
+				subject_type: 'team',
+				team_slug: 'design',
 				preset: 'contribute',
 				allow_changes_despite_unmappable_credentials: true,
 			},
 			ctx,
+		),
+	)
+	expect(result.grant.allow_changes_despite_unmappable_credentials).toBe(true)
+	expect(result.warnings[0]).toContain('"Prod DB"')
+	await expect(
+		runCapabilityEffect(
+			accessGrantCapability.handler(
+				{
+					resource_type: 'package',
+					resource_id: 'pkg-1',
+					subject_type: 'org',
+					preset: 'contribute',
+					allow_changes_despite_unmappable_credentials: true,
+				},
+				ctx,
+			),
 		),
 	).rejects.toThrow(/per person or team/)
 })

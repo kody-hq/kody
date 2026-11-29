@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -71,33 +73,37 @@ export const metaMemoryVerifyCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema: memoryVerifyInputSchema,
 		outputSchema,
-		async handler(args, ctx: CapabilityContext) {
-			const { auth, scope } = await personalMemoryReadScope(ctx)
-			const result = await verifyMemoryCandidate({
-				env: ctx.env,
-				userId: auth.userId,
-				scope,
-				candidate: {
-					category: args.category ?? null,
-					subject: args.subject,
-					summary: args.summary,
-					details: args.details ?? null,
-					tags: args.tags ?? null,
-					sourceUris: args.source_uris ?? null,
-					dedupeKey: args.dedupe_key ?? null,
-				},
-				limit: args.limit,
-				conversationId: args.conversation_id ?? null,
-				includeSuppressedInConversation:
-					args.include_suppressed_in_conversation ?? false,
+		handler(args, ctx: CapabilityContext) {
+			return Effect.gen(function* () {
+				const { auth, scope } = yield* personalMemoryReadScope(ctx)
+				const result = yield* legacy('verifyMemoryCandidate', () =>
+					verifyMemoryCandidate({
+						env: ctx.env,
+						userId: auth.userId,
+						scope,
+						candidate: {
+							category: args.category ?? null,
+							subject: args.subject,
+							summary: args.summary,
+							details: args.details ?? null,
+							tags: args.tags ?? null,
+							sourceUris: args.source_uris ?? null,
+							dedupeKey: args.dedupe_key ?? null,
+						},
+						limit: args.limit,
+						conversationId: args.conversation_id ?? null,
+						includeSuppressedInConversation:
+							args.include_suppressed_in_conversation ?? false,
+					}),
+				)
+				return {
+					candidate: formatCandidate(result.candidate),
+					related_memories: result.relatedMemories.map((match) =>
+						formatMemoryMatch(match.memory, match.score),
+					),
+					recommended_actions: recommendedActions,
+				}
 			})
-			return {
-				candidate: formatCandidate(result.candidate),
-				related_memories: result.relatedMemories.map((match) =>
-					formatMemoryMatch(match.memory, match.score),
-				),
-				recommended_actions: recommendedActions,
-			}
 		},
 	},
 )

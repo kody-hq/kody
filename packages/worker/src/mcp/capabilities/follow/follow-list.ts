@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -39,26 +41,35 @@ export const followListCapability = defineDomainCapability(
 					'Newest first, at most 20. Events no enabled package subscription in this org handled.',
 				),
 		}),
-		async handler(_args, ctx) {
-			requireMcpUser(ctx.callerContext)
-			const followerOrgId = ownerIdFromCaller(ctx.callerContext)
-			const [follows, updates] = await Promise.all([
-				listFollowsForOrg({ db: ctx.env.APP_DB, followerOrgId }),
-				listFollowRecentUpdates(ctx.env.APP_DB, {
-					followerOrgId,
-					limit: followListRecentUpdatesLimit,
-				}),
-			])
-			return {
-				follows,
-				recent_updates: updates.map((update) => ({
-					name: update.targetName,
-					kind: update.targetKind,
-					event: update.detail.event,
-					occurred_at: update.occurredAt,
-					summary: describeFollowRecentUpdate(update.detail),
-				})),
-			}
+		handler(_args, ctx) {
+			return Effect.gen(function* () {
+				requireMcpUser(ctx.callerContext)
+				const followerOrgId = ownerIdFromCaller(ctx.callerContext)
+				const [follows, updates] = yield* Effect.all(
+					[
+						legacy('listFollowsForOrg', () =>
+							listFollowsForOrg({ db: ctx.env.APP_DB, followerOrgId }),
+						),
+						legacy('listFollowRecentUpdates', () =>
+							listFollowRecentUpdates(ctx.env.APP_DB, {
+								followerOrgId,
+								limit: followListRecentUpdatesLimit,
+							}),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return {
+					follows,
+					recent_updates: updates.map((update) => ({
+						name: update.targetName,
+						kind: update.targetKind,
+						event: update.detail.event,
+						occurred_at: update.occurredAt,
+						summary: describeFollowRecentUpdate(update.detail),
+					})),
+				}
+			})
 		},
 	},
 )

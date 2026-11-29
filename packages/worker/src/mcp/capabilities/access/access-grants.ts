@@ -1,3 +1,8 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
@@ -58,7 +63,7 @@ import {
 	toAccessGrantPayload,
 } from './shared.ts'
 
-async function resolveGrantSubject(
+const resolveGrantSubject: (
 	db: D1Database,
 	orgId: string,
 	input: {
@@ -67,54 +72,77 @@ async function resolveGrantSubject(
 		username?: string
 		team_slug?: string
 	},
-): Promise<GrantSubject> {
+) => Effect.Effect<GrantSubject, unknown> = Effect.fn(
+	'access.access-grants.resolveGrantSubject',
+)(function* (
+	db: D1Database,
+	orgId: string,
+	input: {
+		subject_type: GrantSubjectType
+		subject_id?: string
+		username?: string
+		team_slug?: string
+	},
+) {
 	const subjectType = input.subject_type
 	switch (subjectType) {
 		case 'user':
 			if (input.team_slug) {
-				throw new McpCallerError('team_slug is only for a team subject.')
+				return yield* Effect.fail(
+					new McpCallerError('team_slug is only for a team subject.'),
+				)
 			}
 			return {
 				type: 'user',
-				id: await resolvePersonId(db, {
+				id: yield* resolvePersonId(db, {
 					userId: input.subject_id,
 					username: input.username,
 				}),
 			}
 		case 'team':
 			if (input.username) {
-				throw new McpCallerError('username is only for a user subject.')
+				return yield* Effect.fail(
+					new McpCallerError('username is only for a user subject.'),
+				)
 			}
 			return {
 				type: 'team',
-				id: await resolveTeamId(db, orgId, {
+				id: yield* resolveTeamId(db, orgId, {
 					teamId: input.subject_id,
 					teamSlug: input.team_slug,
 				}),
 			}
 		case 'org':
 			if (input.username || input.team_slug) {
-				throw new McpCallerError(
-					'An org subject is everyone in this organization; omit username and team_slug.',
+				return yield* Effect.fail(
+					new McpCallerError(
+						'An org subject is everyone in this organization; omit username and team_slug.',
+					),
 				)
 			}
 			if (input.subject_id && input.subject_id !== orgId) {
-				throw new McpCallerError(
-					'An org subject can only be the organization this request is bound to. Omit subject_id or pass this organization id.',
+				return yield* Effect.fail(
+					new McpCallerError(
+						'An org subject can only be the organization this request is bound to. Omit subject_id or pass this organization id.',
+					),
 				)
 			}
-			if (await isPersonalOrg(db, orgId)) {
-				throw new McpCallerError(
-					'A personal organization has no other members. Grant a user instead.',
+			if (yield* legacy('isPersonalOrg', () => isPersonalOrg(db, orgId))) {
+				return yield* Effect.fail(
+					new McpCallerError(
+						'A personal organization has no other members. Grant a user instead.',
+					),
 				)
 			}
 			return { type: 'org', id: orgId }
 		default: {
 			const exhaustive: never = subjectType
-			throw new Error(`Unknown grant subject: ${String(exhaustive)}`)
+			return yield* Effect.fail(
+				new Error(`Unknown grant subject: ${String(exhaustive)}`),
+			)
 		}
 	}
-}
+})
 
 function profileGrantPayload(
 	profileId: string,
@@ -138,7 +166,9 @@ function profileGrantPayload(
  * A grant to an existing profile takes the checks `profileCreate` runs on
  * its grants instead of manage access on the resource (ADR 0092).
  */
-async function grantResourceToExistingProfile(
+const grantResourceToExistingProfile = Effect.fn(
+	'access.access-grants.grantResourceToExistingProfile',
+)(function* (
 	ctx: CapabilityContext,
 	input: {
 		profileId: string
@@ -148,7 +178,7 @@ async function grantResourceToExistingProfile(
 		permissions: Array<OrgPermission> | null
 	},
 ) {
-	const family = await grantTargetFamily(
+	const family = yield* grantTargetFamily(
 		ctx,
 		input.resourceType,
 		input.resourceId,
@@ -159,44 +189,63 @@ async function grantResourceToExistingProfile(
 	let permissions: ReadonlyArray<OrgPermission> = input.permissions ?? []
 	if (family === 'org') {
 		if (input.preset) {
-			throw new McpCallerError(
-				'Grant presets do not apply to the org resource. Pass an explicit permission list.',
+			return yield* Effect.fail(
+				new McpCallerError(
+					'Grant presets do not apply to the org resource. Pass an explicit permission list.',
+				),
 			)
 		}
 	} else {
-		try {
-			permissions = resolveGrantPermissions({
-				family,
-				preset: input.preset,
-				permissions: input.permissions,
-			})
-		} catch (error) {
-			throw new McpCallerError(
-				error instanceof Error ? error.message : 'Invalid grant permissions.',
+		{
+			const tryExit = yield* Effect.exit(
+				Effect.gen(function* () {
+					permissions = resolveGrantPermissions({
+						family,
+						preset: input.preset,
+						permissions: input.permissions,
+					})
+				}),
 			)
+			if (Exit.isFailure(tryExit)) {
+				if (Cause.hasInterrupts(tryExit.cause))
+					return yield* Effect.failCause(tryExit.cause)
+				const error = Cause.squash(tryExit.cause)
+
+				return yield* Effect.fail(
+					new McpCallerError(
+						error instanceof Error
+							? error.message
+							: 'Invalid grant permissions.',
+					),
+				)
+			}
 		}
 	}
-	const caller = await requireProfilesCaller(ctx)
-	const { grantId, profile } = await grantToProfile(caller, {
-		profileId: input.profileId,
-		grant: {
-			resourceType: input.resourceType,
-			resourceId: input.resourceId,
-			permissions,
-		},
-		preset: input.preset,
-		label: `${input.resourceType} ${input.resourceId}`,
-	})
+	const caller = yield* legacy('requireProfilesCaller', () =>
+		requireProfilesCaller(ctx),
+	)
+	const { grantId, profile } = yield* legacy('grantToProfile', () =>
+		grantToProfile(caller, {
+			profileId: input.profileId,
+			grant: {
+				resourceType: input.resourceType,
+				resourceId: input.resourceId,
+				permissions,
+			},
+			preset: input.preset,
+			label: `${input.resourceType} ${input.resourceId}`,
+		}),
+	)
 	const saved = profile.grants.find((grant) => grant.grantId === grantId)
 	const payload = saved ? profileGrantPayload(profile.id, saved) : null
-	if (!payload) throw new Error('Grant was not saved.')
+	if (!payload) return yield* Effect.fail(new Error('Grant was not saved.'))
 	return payload
-}
+})
 
-function readGrantExpiry(value: string | null | undefined) {
+function readGrantExpiry(value: string | null | undefined, now: number) {
 	if (value == null) return value
 	const expiresAt = new Date(value)
-	if (expiresAt.getTime() <= Date.now()) {
+	if (expiresAt.getTime() <= now) {
 		throw new McpCallerError(
 			'expires_at must be in the future. Revoke the grant with accessRevoke to end it now.',
 		)
@@ -210,43 +259,46 @@ export const accessGrantCapability = defineDomainCapability(
 		name: 'accessGrant',
 		contextRuns: 'deny',
 		orgPermission: 'none',
-		requiresLivePerson: async (args, ctx) => {
-			if (args.resource_type !== 'org' || args.subject_type === 'profile')
-				return false
-			if (
-				grantChangesMemberOrBilling({
-					resourceType: args.resource_type,
-					permissions: args.permissions,
-				})
-			) {
-				return true
-			}
-			const request = ctx.callerContext.request
-			if (!request) return true
-			// The write replaces this subject's grant, so dropping member or billing
-			// permissions it already holds is a change too. Authorize first so only
-			// a caller who could make the write learns what the subject holds.
-			await authorizeGrantTarget(ctx, 'org', args.resource_id)
-			const subject = await resolveGrantSubject(
-				ctx.env.APP_DB,
-				request.org.id,
-				{
-					subject_type: args.subject_type,
-					subject_id: args.subject_id,
-					username: args.username,
-					team_slug: args.team_slug,
-				},
-			)
-			const existing = await listGrants({
-				db: ctx.env.APP_DB,
-				orgId: request.org.id,
-				resourceType: 'org',
-				resourceId: args.resource_id,
-				subjectType: subject.type,
-				subjectId: subject.id,
-			})
-			return existing.some(grantChangesMemberOrBilling)
-		},
+		requiresLivePerson: (args, ctx) =>
+			Effect.gen(function* () {
+				if (args.resource_type !== 'org' || args.subject_type === 'profile')
+					return false
+				if (
+					grantChangesMemberOrBilling({
+						resourceType: args.resource_type,
+						permissions: args.permissions,
+					})
+				) {
+					return true
+				}
+				const request = ctx.callerContext.request
+				if (!request) return true
+				// The write replaces this subject's grant, so dropping member or billing
+				// permissions it already holds is a change too. Authorize first so only
+				// a caller who could make the write learns what the subject holds.
+				yield* authorizeGrantTarget(ctx, 'org', args.resource_id)
+				const subject = yield* resolveGrantSubject(
+					ctx.env.APP_DB,
+					request.org.id,
+					{
+						subject_type: args.subject_type,
+						subject_id: args.subject_id,
+						username: args.username,
+						team_slug: args.team_slug,
+					},
+				)
+				const existing = yield* legacy('listGrants', () =>
+					listGrants({
+						db: ctx.env.APP_DB,
+						orgId: request.org.id,
+						resourceType: 'org',
+						resourceId: args.resource_id,
+						subjectType: subject.type,
+						subjectId: subject.id,
+					}),
+				)
+				return existing.some(grantChangesMemberOrBilling)
+			}),
 		description:
 			'Grant a user, a team, or everyone in this organization (subject_type org) Use, Contribute, or Manage on a resource in the organization this request is bound to, or pass an explicit permission list instead of a preset. Secrets, integrations, MCP servers, and vault bindings use resource_type credential with the credential_id from secretList, integrationList, mcpServerList, or secretProviderList; the grant follows the credential, not its name. resource_type secret or integration with a name still works: the name resolves to its credential once, when the grant is made. Organization grants use resource_type org and this organization id; besides org-level permissions they may carry the read-only package:read, app:read, job:read, integration:read, or email:read for org-wide reads, and for a user or team the package and app manage permissions (package:execute, package:write, package:publish, package:delete, package:manage_access, app:execute, app:manage_access), which cover every current and future package and app. Other families get no write, execute, or use org-wide. Org-wide package:write and package:publish still stop at a package with unmappable credentials unless a grant on that package allows changes. You need manage access on that resource (or member:write for an organization grant). Only an Owner can put org:write, org:delete, member:write, member:delete, or any package or app manage permission on an organization grant.',
 		keywords: ['grant', 'access', 'permission', 'share', 'preset'],
@@ -298,116 +350,144 @@ export const accessGrantCapability = defineDomainCapability(
 					'Share-time warnings, e.g. the package has unmappable credentials this grant could make its code use. The grant was still saved.',
 				),
 		}),
-		async handler(args, ctx) {
-			try {
-				const permissions = readPermissionList(args.permissions)
-				const expiresAt = readGrantExpiry(args.expires_at)
-				requirePresetOrPermissions({
-					preset: args.preset,
-					permissions,
-				})
-				const target = await resolveGrantTarget(ctx, {
-					type: args.resource_type,
-					id: args.resource_id,
-				})
-				if (args.subject_type === 'profile') {
-					if (!args.subject_id || args.username || args.team_slug) {
-						throw new McpCallerError(
-							'A profile subject takes subject_id, the profile id (prf_...) from profileList; omit username and team_slug.',
-						)
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							const permissions = readPermissionList(args.permissions)
+							const expiresAt = readGrantExpiry(
+								args.expires_at,
+								yield* Clock.currentTimeMillis,
+							)
+							requirePresetOrPermissions({
+								preset: args.preset,
+								permissions,
+							})
+							const target = yield* resolveGrantTarget(ctx, {
+								type: args.resource_type,
+								id: args.resource_id,
+							})
+							if (args.subject_type === 'profile') {
+								if (!args.subject_id || args.username || args.team_slug) {
+									return yield* Effect.fail(
+										new McpCallerError(
+											'A profile subject takes subject_id, the profile id (prf_...) from profileList; omit username and team_slug.',
+										),
+									)
+								}
+								if (expiresAt) {
+									return yield* Effect.fail(
+										new McpCallerError(
+											'A profile grant has no expiry of its own. Shorten the profile expiry with profileUpdate, or revoke the grant with accessRevoke.',
+										),
+									)
+								}
+								if (args.allow_changes_despite_unmappable_credentials) {
+									return yield* Effect.fail(
+										new McpCallerError(
+											'allow_changes_despite_unmappable_credentials is not available for a profile subject.',
+										),
+									)
+								}
+								const grant = yield* grantResourceToExistingProfile(ctx, {
+									profileId: args.subject_id,
+									resourceType: target.resourceType,
+									resourceId: target.resourceId,
+									preset: args.preset ?? null,
+									permissions,
+								})
+								const warnings = yield* unmappableCredentialGrantWarnings({
+									env: ctx.env,
+									orgId: requireMcpRequest(ctx.callerContext).org.id,
+									resourceType: grant.resource_type,
+									resourceId: grant.resource_id,
+									permissions: grant.permissions,
+									changesAllowed: false,
+									request: requireMcpRequest(ctx.callerContext),
+								})
+								return { grant, warnings }
+							}
+							const scoped = yield* authorizeGrantTarget(
+								ctx,
+								target.resourceType,
+								target.resourceId,
+							)
+							const resolved = yield* resolveAuthorizedGrantPermissions(ctx, {
+								family: scoped.family,
+								preset: args.preset,
+								permissions,
+							})
+							const subject = yield* resolveGrantSubject(
+								scoped.db,
+								scoped.request.org.id,
+								{
+									subject_type: args.subject_type,
+									subject_id: args.subject_id,
+									username: args.username,
+									team_slug: args.team_slug,
+								},
+							)
+							yield* assertCanSetUnmappableCredentialChanges(ctx, {
+								resourceType: target.resourceType,
+								resourceId: target.resourceId,
+								subjectType: subject.type,
+								allow: args.allow_changes_despite_unmappable_credentials,
+							})
+							const written = yield* legacy('upsertGrant', () =>
+								upsertGrant({
+									db: scoped.db,
+									orgId: scoped.request.org.id,
+									resourceType: target.resourceType,
+									resourceId: target.resourceId,
+									family: scoped.family,
+									subject,
+									preset: args.preset ?? null,
+									permissions: args.preset ? null : [...resolved],
+									createdByUserId: scoped.user.userId,
+									...(expiresAt === undefined ? {} : { expiresAt }),
+									...(args.allow_changes_despite_unmappable_credentials ===
+									undefined
+										? {}
+										: {
+												allowUnmappableCredentialChanges:
+													args.allow_changes_despite_unmappable_credentials,
+											}),
+									audit: orgAuditWriterFromRequest(ctx.env, scoped.request),
+								}),
+							)
+							const grant = yield* legacy('getGrantById', () =>
+								getGrantById({
+									db: scoped.db,
+									orgId: scoped.request.org.id,
+									grantId: written.id,
+								}),
+							)
+							if (!grant)
+								return yield* Effect.fail(new Error('Grant was not saved.'))
+							const warnings = yield* unmappableCredentialGrantWarnings({
+								env: ctx.env,
+								orgId: scoped.request.org.id,
+								resourceType: grant.resourceType,
+								resourceId: grant.resourceId,
+								permissions: grant.permissions,
+								changesAllowed: grant.allowUnmappableCredentialChanges,
+								request: scoped.request,
+							})
+							return { grant: toAccessGrantPayload(grant), warnings }
+						}),
+					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						rethrowAccessError(error)
+					} else {
+						return tryExit.value
 					}
-					if (expiresAt) {
-						throw new McpCallerError(
-							'A profile grant has no expiry of its own. Shorten the profile expiry with profileUpdate, or revoke the grant with accessRevoke.',
-						)
-					}
-					if (args.allow_changes_despite_unmappable_credentials) {
-						throw new McpCallerError(
-							'allow_changes_despite_unmappable_credentials is not available for a profile subject.',
-						)
-					}
-					const grant = await grantResourceToExistingProfile(ctx, {
-						profileId: args.subject_id,
-						resourceType: target.resourceType,
-						resourceId: target.resourceId,
-						preset: args.preset ?? null,
-						permissions,
-					})
-					const warnings = await unmappableCredentialGrantWarnings({
-						env: ctx.env,
-						orgId: requireMcpRequest(ctx.callerContext).org.id,
-						resourceType: grant.resource_type,
-						resourceId: grant.resource_id,
-						permissions: grant.permissions,
-						changesAllowed: false,
-						request: requireMcpRequest(ctx.callerContext),
-					})
-					return { grant, warnings }
 				}
-				const scoped = await authorizeGrantTarget(
-					ctx,
-					target.resourceType,
-					target.resourceId,
-				)
-				const resolved = await resolveAuthorizedGrantPermissions(ctx, {
-					family: scoped.family,
-					preset: args.preset,
-					permissions,
-				})
-				const subject = await resolveGrantSubject(
-					scoped.db,
-					scoped.request.org.id,
-					{
-						subject_type: args.subject_type,
-						subject_id: args.subject_id,
-						username: args.username,
-						team_slug: args.team_slug,
-					},
-				)
-				await assertCanSetUnmappableCredentialChanges(ctx, {
-					resourceType: target.resourceType,
-					resourceId: target.resourceId,
-					subjectType: subject.type,
-					allow: args.allow_changes_despite_unmappable_credentials,
-				})
-				const written = await upsertGrant({
-					db: scoped.db,
-					orgId: scoped.request.org.id,
-					resourceType: target.resourceType,
-					resourceId: target.resourceId,
-					family: scoped.family,
-					subject,
-					preset: args.preset ?? null,
-					permissions: args.preset ? null : [...resolved],
-					createdByUserId: scoped.user.userId,
-					...(expiresAt === undefined ? {} : { expiresAt }),
-					...(args.allow_changes_despite_unmappable_credentials === undefined
-						? {}
-						: {
-								allowUnmappableCredentialChanges:
-									args.allow_changes_despite_unmappable_credentials,
-							}),
-					audit: orgAuditWriterFromRequest(ctx.env, scoped.request),
-				})
-				const grant = await getGrantById({
-					db: scoped.db,
-					orgId: scoped.request.org.id,
-					grantId: written.id,
-				})
-				if (!grant) throw new Error('Grant was not saved.')
-				const warnings = await unmappableCredentialGrantWarnings({
-					env: ctx.env,
-					orgId: scoped.request.org.id,
-					resourceType: grant.resourceType,
-					resourceId: grant.resourceId,
-					permissions: grant.permissions,
-					changesAllowed: grant.allowUnmappableCredentialChanges,
-					request: scoped.request,
-				})
-				return { grant: toAccessGrantPayload(grant), warnings }
-			} catch (error) {
-				rethrowAccessError(error)
-			}
+			})
 		},
 	},
 )
@@ -418,18 +498,21 @@ export const accessRevokeCapability = defineDomainCapability(
 		name: 'accessRevoke',
 		contextRuns: 'deny',
 		orgPermission: 'none',
-		requiresLivePerson: async (args, ctx) => {
-			const request = ctx.callerContext.request
-			if (!request) return true
-			const grant = await getGrantById({
-				db: ctx.env.APP_DB,
-				orgId: request.org.id,
-				grantId: args.grant_id,
-			})
-			if (!grant || !grantChangesMemberOrBilling(grant)) return false
-			await authorizeGrantTarget(ctx, 'org', grant.resourceId)
-			return true
-		},
+		requiresLivePerson: (args, ctx) =>
+			Effect.gen(function* () {
+				const request = ctx.callerContext.request
+				if (!request) return true
+				const grant = yield* legacy('getGrantById', () =>
+					getGrantById({
+						db: ctx.env.APP_DB,
+						orgId: request.org.id,
+						grantId: args.grant_id,
+					}),
+				)
+				if (!grant || !grantChangesMemberOrBilling(grant)) return false
+				yield* authorizeGrantTarget(ctx, 'org', grant.resourceId)
+				return true
+			}),
 		description:
 			'Revoke one live grant in the organization this request is bound to. You need manage access on that grant resource (or member:write for an organization grant). A profile grant (subject_type profile) is revoked by the person the profile acts for, or a profile above it.',
 		keywords: ['grant', 'revoke', 'access', 'remove'],
@@ -443,43 +526,77 @@ export const accessRevokeCapability = defineDomainCapability(
 			grant_id: z.string(),
 			revoked: z.literal(true),
 		}),
-		async handler(args, ctx) {
-			try {
-				requireMcpUser(ctx.callerContext)
-				const request = requireMcpRequest(ctx.callerContext)
-				const db = ctx.env.APP_DB
-				const grant = await getGrantById({
-					db,
-					orgId: request.org.id,
-					grantId: args.grant_id,
-				})
-				const profileGrant = grant
-					? null
-					: await findLiveProfileGrant(db, {
-							orgId: request.org.id,
-							grantId: args.grant_id,
-						})
-				if (profileGrant) {
-					await revokeProfileGrant(
-						await requireProfilesCaller(ctx),
-						profileGrant,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							requireMcpUser(ctx.callerContext)
+							const request = requireMcpRequest(ctx.callerContext)
+							const db = ctx.env.APP_DB
+							const grant = yield* legacy('getGrantById', () =>
+								getGrantById({
+									db,
+									orgId: request.org.id,
+									grantId: args.grant_id,
+								}),
+							)
+							const profileGrant = grant
+								? null
+								: yield* legacy('findLiveProfileGrant', () =>
+										findLiveProfileGrant(db, {
+											orgId: request.org.id,
+											grantId: args.grant_id,
+										}),
+									)
+							if (profileGrant) {
+								yield* Effect.gen(function* () {
+									const awaited1 = yield* legacy('requireProfilesCaller', () =>
+										requireProfilesCaller(ctx),
+									)
+									return yield* legacy('revokeProfileGrant', () =>
+										revokeProfileGrant(awaited1, profileGrant),
+									)
+								})
+								return {
+									grant_id: profileGrant.grantId,
+									revoked: true as const,
+								}
+							}
+							if (!grant || !isGrantResourceType(grant.resourceType)) {
+								return yield* Effect.fail(
+									new McpCallerError(
+										'Grant was not found in this organization.',
+									),
+								)
+							}
+							yield* authorizeGrantRevoke(
+								ctx,
+								grant.resourceType,
+								grant.resourceId,
+							)
+							yield* legacy('softDeleteGrant', () =>
+								softDeleteGrant({
+									db,
+									orgId: request.org.id,
+									grantId: grant.id,
+									audit: orgAuditWriterFromRequest(ctx.env, request),
+								}),
+							)
+							return { grant_id: grant.id, revoked: true as const }
+						}),
 					)
-					return { grant_id: profileGrant.grantId, revoked: true as const }
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						rethrowAccessError(error)
+					} else {
+						return tryExit.value
+					}
 				}
-				if (!grant || !isGrantResourceType(grant.resourceType)) {
-					throw new McpCallerError('Grant was not found in this organization.')
-				}
-				await authorizeGrantRevoke(ctx, grant.resourceType, grant.resourceId)
-				await softDeleteGrant({
-					db,
-					orgId: request.org.id,
-					grantId: grant.id,
-					audit: orgAuditWriterFromRequest(ctx.env, request),
-				})
-				return { grant_id: grant.id, revoked: true as const }
-			} catch (error) {
-				rethrowAccessError(error)
-			}
+			})
 		},
 	},
 )
@@ -514,92 +631,121 @@ export const accessListCapability = defineDomainCapability(
 		outputSchema: z.object({
 			grants: z.array(accessGrantSchema),
 		}),
-		async handler(args, ctx) {
-			try {
-				const { db, request } = await requireOrgPermission(ctx, 'member:read')
-				let legacyFamily: 'secret' | 'integration' | null = null
-				let resourceType: GrantResourceType | undefined
-				if (
-					args.resource_type === 'secret' ||
-					args.resource_type === 'integration'
-				) {
-					legacyFamily = args.resource_type
-					resourceType = 'credential'
-				} else {
-					resourceType = args.resource_type
-				}
-				if (args.subject_type === 'profile') {
-					const resourceIds = args.resource_id
-						? new Set(
-								legacyFamily
-									? await findCredentialIdsByLegacyName(db, request.org.id, {
-											type: legacyFamily,
-											name: args.resource_id,
-										})
-									: [args.resource_id],
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							const { db, request } = yield* requireOrgPermission(
+								ctx,
+								'member:read',
 							)
-						: null
-					const profiles = await listProfiles(
-						await requireProfilesCaller(ctx),
-						{
-							allMembers: false,
-						},
-					)
-					return {
-						grants: profiles
-							.filter(
-								(profile) => !args.subject_id || profile.id === args.subject_id,
-							)
-							.flatMap((profile) =>
-								profile.grants.flatMap((grant) => {
-									if (resourceType && grant.resourceType !== resourceType)
-										return []
-									if (resourceIds && !resourceIds.has(grant.resourceId))
-										return []
-									if (
-										legacyFamily &&
-										!grant.permissions.some((permission) =>
-											permission.startsWith(`${legacyFamily}:`),
+							let legacyFamily: 'secret' | 'integration' | null = null
+							let resourceType: GrantResourceType | undefined
+							if (
+								args.resource_type === 'secret' ||
+								args.resource_type === 'integration'
+							) {
+								legacyFamily = args.resource_type
+								resourceType = 'credential'
+							} else {
+								resourceType = args.resource_type
+							}
+							const resourceId = args.resource_id
+							if (args.subject_type === 'profile') {
+								const resourceIds = resourceId
+									? new Set(
+											legacyFamily
+												? yield* legacy('findCredentialIdsByLegacyName', () =>
+														findCredentialIdsByLegacyName(db, request.org.id, {
+															type: legacyFamily,
+															name: resourceId,
+														}),
+													)
+												: [resourceId],
 										)
+									: null
+								const profiles = yield* Effect.gen(function* () {
+									const awaited1 = yield* legacy('requireProfilesCaller', () =>
+										requireProfilesCaller(ctx),
 									)
-										return []
-									const payload = profileGrantPayload(profile.id, grant)
-									return payload ? [payload] : []
-								}),
-							),
+									return yield* legacy('listProfiles', () =>
+										listProfiles(awaited1, {
+											allMembers: false,
+										}),
+									)
+								})
+								return {
+									grants: profiles
+										.filter(
+											(profile) =>
+												!args.subject_id || profile.id === args.subject_id,
+										)
+										.flatMap((profile) =>
+											profile.grants.flatMap((grant) => {
+												if (resourceType && grant.resourceType !== resourceType)
+													return []
+												if (resourceIds && !resourceIds.has(grant.resourceId))
+													return []
+												if (
+													legacyFamily &&
+													!grant.permissions.some((permission) =>
+														permission.startsWith(`${legacyFamily}:`),
+													)
+												)
+													return []
+												const payload = profileGrantPayload(profile.id, grant)
+												return payload ? [payload] : []
+											}),
+										),
+								}
+							}
+							const filter = {
+								db,
+								orgId: request.org.id,
+								resourceType,
+								subjectType: args.subject_type,
+								subjectId: args.subject_id,
+							}
+							const grants =
+								legacyFamily && resourceId
+									? (yield* Effect.forEach(
+											yield* legacy('findCredentialIdsByLegacyName', () =>
+												findCredentialIdsByLegacyName(db, request.org.id, {
+													type: legacyFamily,
+													name: resourceId,
+												}),
+											),
+											(resourceId) =>
+												legacy('listGrants', () =>
+													listGrants({ ...filter, resourceId }),
+												),
+											{ concurrency: 'unbounded' },
+										)).flat()
+									: yield* legacy('listGrants', () =>
+											listGrants({ ...filter, resourceId: args.resource_id }),
+										)
+							const listed = legacyFamily
+								? grants.filter((grant) =>
+										grant.permissions.some((permission) =>
+											permission.startsWith(`${legacyFamily}:`),
+										),
+									)
+								: grants
+							return { grants: listed.map(toAccessGrantPayload) }
+						}),
+					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						rethrowAccessError(error)
+					} else {
+						return tryExit.value
 					}
 				}
-				const filter = {
-					db,
-					orgId: request.org.id,
-					resourceType,
-					subjectType: args.subject_type,
-					subjectId: args.subject_id,
-				}
-				const grants =
-					legacyFamily && args.resource_id
-						? (
-								await Promise.all(
-									(
-										await findCredentialIdsByLegacyName(db, request.org.id, {
-											type: legacyFamily,
-											name: args.resource_id,
-										})
-									).map((resourceId) => listGrants({ ...filter, resourceId })),
-								)
-							).flat()
-						: await listGrants({ ...filter, resourceId: args.resource_id })
-				const listed = legacyFamily
-					? grants.filter((grant) =>
-							grant.permissions.some((permission) =>
-								permission.startsWith(`${legacyFamily}:`),
-							),
-						)
-					: grants
-				return { grants: listed.map(toAccessGrantPayload) }
-			} catch (error) {
-				rethrowAccessError(error)
-			}
+			})
 		},
 	},
 )

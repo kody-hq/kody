@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -82,44 +84,48 @@ export const integrationDeviceConnectStartCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx: CapabilityContext) {
-			const user = requireMcpUser(ctx.callerContext)
-			const request = requireMcpRequest(ctx.callerContext)
-			await authorizeIntegrationConnect(
-				ctx,
-				canonicalIntegrationName(args.provider),
-			)
-			const started = await startIntegrationDeviceConnect({
-				env: ctx.env,
-				request,
-				mcpUser: user,
-				provider: args.provider,
-				platformAppSlug: args.platformAppSlug,
-				tokenUrl: args.tokenUrl,
-				apiBaseUrl: args.apiBaseUrl ?? null,
-				authorizeUrl: args.authorizeUrl,
-				deviceAuthorizationUrl: args.deviceAuthorizationUrl,
-				clientId: args.clientId,
-				clientSecret: args.clientSecret,
-				usePkce: args.usePkce ?? null,
-				scopes: args.scopes ?? [],
-				scopeSeparator: args.scopeSeparator ?? null,
-				extraAuthorizeParams: args.extraAuthorizeParams ?? {},
-				allowedHosts: args.allowedHosts ?? [],
-				tokenExchangeStyle: args.tokenExchangeStyle ?? null,
+		handler(args, ctx: CapabilityContext) {
+			return Effect.gen(function* () {
+				const user = requireMcpUser(ctx.callerContext)
+				const request = requireMcpRequest(ctx.callerContext)
+				yield* authorizeIntegrationConnect(
+					ctx,
+					canonicalIntegrationName(args.provider),
+				)
+				const started = yield* legacy('startIntegrationDeviceConnect', () =>
+					startIntegrationDeviceConnect({
+						env: ctx.env,
+						request,
+						mcpUser: user,
+						provider: args.provider,
+						platformAppSlug: args.platformAppSlug,
+						tokenUrl: args.tokenUrl,
+						apiBaseUrl: args.apiBaseUrl ?? null,
+						authorizeUrl: args.authorizeUrl,
+						deviceAuthorizationUrl: args.deviceAuthorizationUrl,
+						clientId: args.clientId,
+						clientSecret: args.clientSecret,
+						usePkce: args.usePkce ?? null,
+						scopes: args.scopes ?? [],
+						scopeSeparator: args.scopeSeparator ?? null,
+						extraAuthorizeParams: args.extraAuthorizeParams ?? {},
+						allowedHosts: args.allowedHosts ?? [],
+						tokenExchangeStyle: args.tokenExchangeStyle ?? null,
+					}),
+				)
+				if (!started.ok) {
+					return yield* Effect.fail(new McpCallerError(started.error))
+				}
+				return {
+					ok: true as const,
+					sessionId: started.sessionId,
+					userCode: started.userCode,
+					verificationUri: started.verificationUri,
+					verificationUriComplete: started.verificationUriComplete,
+					expiresIn: started.expiresIn,
+					interval: started.interval,
+				}
 			})
-			if (!started.ok) {
-				throw new McpCallerError(started.error)
-			}
-			return {
-				ok: true as const,
-				sessionId: started.sessionId,
-				userCode: started.userCode,
-				verificationUri: started.verificationUri,
-				verificationUriComplete: started.verificationUriComplete,
-				expiresIn: started.expiresIn,
-				interval: started.interval,
-			}
 		},
 	},
 )

@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -55,16 +56,18 @@ test('webhookSyntheticDispatch returns synthetic run metadata and rejects runtim
 		result: { ok: true },
 	})
 
-	const requestResult = await webhookSyntheticDispatchCapability.handler(
-		{
-			kodyId: 'sentry-bridge',
-			webhookName: 'sentry',
-			request: {
-				json: { action: 'created' },
-				headers: { 'content-type': 'application/json' },
+	const requestResult = await runCapabilityEffect(
+		webhookSyntheticDispatchCapability.handler(
+			{
+				kodyId: 'sentry-bridge',
+				webhookName: 'sentry',
+				request: {
+					json: { action: 'created' },
+					headers: { 'content-type': 'application/json' },
+				},
 			},
-		},
-		createCtx() as never,
+			createCtx() as never,
+		),
 	)
 
 	expect(requestResult).toMatchObject({
@@ -105,18 +108,20 @@ test('webhookSyntheticDispatch returns synthetic run metadata and rejects runtim
 		result: { routed: true },
 	})
 
-	const paramsResult = await webhookSyntheticDispatchCapability.handler(
-		{
-			packageId: 'pkg-1',
-			webhookName: 'message-created',
-			params: {
-				route: 'discord',
-				dryRun: true,
-				params: { text: 'hi' },
-				synthetic: true,
+	const paramsResult = await runCapabilityEffect(
+		webhookSyntheticDispatchCapability.handler(
+			{
+				packageId: 'pkg-1',
+				webhookName: 'message-created',
+				params: {
+					route: 'discord',
+					dryRun: true,
+					params: { text: 'hi' },
+					synthetic: true,
+				},
 			},
-		},
-		createCtx() as never,
+			createCtx() as never,
+		),
 	)
 
 	expect(paramsResult.input_mode).toBe('params')
@@ -166,9 +171,11 @@ test('webhookSyntheticDispatch returns synthetic run metadata and rejects runtim
 	]
 	for (const { ctx, error } of refusedCallers) {
 		await expect(
-			webhookSyntheticDispatchCapability.handler(
-				{ kodyId: 'demo', webhookName: 'hook', params: { ok: true } },
-				ctx as never,
+			runCapabilityEffect(
+				webhookSyntheticDispatchCapability.handler(
+					{ kodyId: 'demo', webhookName: 'hook', params: { ok: true } },
+					ctx as never,
+				),
 			),
 		).rejects.toThrow(error)
 	}

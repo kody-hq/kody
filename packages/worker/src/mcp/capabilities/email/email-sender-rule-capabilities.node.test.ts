@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -80,14 +81,16 @@ test('emailSenderRuleSet/list/delete scopes to the mailbox owner org and maps do
 	mocks.listEmailSenderRules.mockResolvedValueOnce([rule])
 	mocks.deleteEmailSenderRule.mockResolvedValueOnce(true)
 
-	const setResult = await emailSenderRuleSetCapability.handler(
-		{
-			kind: 'domain',
-			value: 'Spam.Example',
-			effect: 'block',
-			note: 'junk',
-		},
-		{ env, callerContext: createUserContext() },
+	const setResult = await runCapabilityEffect(
+		emailSenderRuleSetCapability.handler(
+			{
+				kind: 'domain',
+				value: 'Spam.Example',
+				effect: 'block',
+				note: 'junk',
+			},
+			{ env, callerContext: createUserContext() },
+		),
 	)
 	expect(mocks.upsertEmailSenderRule).toHaveBeenCalledWith({
 		db: env.APP_DB,
@@ -107,9 +110,11 @@ test('emailSenderRuleSet/list/delete scopes to the mailbox owner org and maps do
 		updated_at: '2026-07-01T00:00:00.000Z',
 	})
 
-	const listResult = await emailSenderRuleListCapability.handler(
-		{},
-		{ env, callerContext: createUserContext() },
+	const listResult = await runCapabilityEffect(
+		emailSenderRuleListCapability.handler(
+			{},
+			{ env, callerContext: createUserContext() },
+		),
 	)
 	expect(mocks.listEmailSenderRules).toHaveBeenCalledWith({
 		db: env.APP_DB,
@@ -117,9 +122,11 @@ test('emailSenderRuleSet/list/delete scopes to the mailbox owner org and maps do
 	})
 	expect(listResult.rules).toEqual([setResult.rule])
 
-	const deleteResult = await emailSenderRuleDeleteCapability.handler(
-		{ rule_id: 'rule-1' },
-		{ env, callerContext: createUserContext() },
+	const deleteResult = await runCapabilityEffect(
+		emailSenderRuleDeleteCapability.handler(
+			{ rule_id: 'rule-1' },
+			{ env, callerContext: createUserContext() },
+		),
 	)
 	expect(mocks.deleteEmailSenderRule).toHaveBeenCalledWith({
 		db: env.APP_DB,
@@ -132,15 +139,15 @@ test('emailSenderRuleSet/list/delete scopes to the mailbox owner org and maps do
 	mocks.upsertEmailSenderRule.mockRejectedValueOnce(
 		new EmailSenderRuleValidationError('validation-failed'),
 	)
-	const validationError = await emailSenderRuleSetCapability
-		.handler(
+	const validationError = await runCapabilityEffect(
+		emailSenderRuleSetCapability.handler(
 			{ kind: 'domain', value: 'not a domain', effect: 'block' },
 			{ env, callerContext: createUserContext() },
-		)
-		.then(
-			() => null,
-			(error: unknown) => error,
-		)
+		),
+	).then(
+		() => null,
+		(error: unknown) => error,
+	)
 	expect(validationError).toBeInstanceOf(Error)
 	expect(validationError).not.toBeInstanceOf(EmailSenderRuleValidationError)
 	expect((validationError as Error).message).toBe('validation-failed')
@@ -149,17 +156,21 @@ test('emailSenderRuleSet/list/delete scopes to the mailbox owner org and maps do
 		new EmailSenderRuleLimitError('limit-reached'),
 	)
 	await expect(
-		emailSenderRuleSetCapability.handler(
-			{ kind: 'address', value: 'a@example.com', effect: 'allow' },
-			{ env, callerContext: createUserContext() },
+		runCapabilityEffect(
+			emailSenderRuleSetCapability.handler(
+				{ kind: 'address', value: 'a@example.com', effect: 'allow' },
+				{ env, callerContext: createUserContext() },
+			),
 		),
 	).rejects.toThrow('limit-reached')
 
 	mocks.deleteEmailSenderRule.mockResolvedValueOnce(false)
 	await expect(
-		emailSenderRuleDeleteCapability.handler(
-			{ rule_id: 'other-user-rule' },
-			{ env, callerContext: createUserContext() },
+		runCapabilityEffect(
+			emailSenderRuleDeleteCapability.handler(
+				{ rule_id: 'other-user-rule' },
+				{ env, callerContext: createUserContext() },
+			),
 		),
 	).rejects.toThrow('Email sender rule not found: other-user-rule')
 	expect(mocks.deleteEmailSenderRule).toHaveBeenLastCalledWith({

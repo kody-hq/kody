@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { loadResourceListScope } from '#worker/authorization/authorize.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -43,55 +45,70 @@ export const jobGetCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema: jobGetInputSchema,
 		outputSchema: jobGetOutputSchema,
-		async handler(args, ctx) {
-			requireMcpUser(ctx.callerContext)
-			const jobId = resolveJobGetId(args)
-			await authorizeJob({
-				env: ctx.env,
-				callerContext: ctx.callerContext,
-				permission: 'job:read',
-				jobId,
-			})
-			const [inspection, scope] = await Promise.all([
-				getJobInspection({
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				requireMcpUser(ctx.callerContext)
+				const jobId = resolveJobGetId(args)
+				yield* authorizeJob({
 					env: ctx.env,
-					userId: ownerIdFromCaller(ctx.callerContext),
+					callerContext: ctx.callerContext,
+					permission: 'job:read',
 					jobId,
-					includeCode: args.includeCode ?? false,
-				}),
-				loadResourceListScope(
-					{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-					'job:read',
-					'job',
-				),
-			])
-			const recentPage = await listRunRecords({
-				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
-				filter: { jobId, surface: 'job' },
-				limit: 10,
+				})
+				const [inspection, scope] = yield* Effect.all(
+					[
+						legacy('getJobInspection', () =>
+							getJobInspection({
+								env: ctx.env,
+								userId: ownerIdFromCaller(ctx.callerContext),
+								jobId,
+								includeCode: args.includeCode ?? false,
+							}),
+						),
+						legacy('loadResourceListScope', () =>
+							loadResourceListScope(
+								{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
+								'job:read',
+								'job',
+							),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				const recentPage = yield* legacy('listRunRecords', () =>
+					listRunRecords({
+						env: ctx.env,
+						userId: ownerIdFromCaller(ctx.callerContext),
+						filter: { jobId, surface: 'job' },
+						limit: 10,
+					}),
+				)
+				const recentRuns = recentPage.runs.flatMap((run) => {
+					const formatted = formatJobRecentRunFromRecord(run)
+					return formatted ? [formatted] : []
+				})
+				const enablementHint = yield* legacy(
+					'resolveCronJobEnablementHint',
+					() =>
+						resolveCronJobEnablementHint({
+							env: ctx.env,
+							orgId: ownerIdFromCaller(ctx.callerContext),
+							jobId: inspection.job.id,
+							jobName: inspection.job.name,
+							enabled: inspection.job.enabled,
+						}),
+				)
+				return {
+					job: buildJobInspectionOutput(inspection.job, {
+						recentRuns,
+						enablementHint,
+					}),
+					alarm: buildJobManagerDebugOutput(inspection.alarm, scope),
+					...(inspection.source
+						? { source: buildJobSourceInspectionOutput(inspection.source) }
+						: {}),
+				}
 			})
-			const recentRuns = recentPage.runs.flatMap((run) => {
-				const formatted = formatJobRecentRunFromRecord(run)
-				return formatted ? [formatted] : []
-			})
-			const enablementHint = await resolveCronJobEnablementHint({
-				env: ctx.env,
-				orgId: ownerIdFromCaller(ctx.callerContext),
-				jobId: inspection.job.id,
-				jobName: inspection.job.name,
-				enabled: inspection.job.enabled,
-			})
-			return {
-				job: buildJobInspectionOutput(inspection.job, {
-					recentRuns,
-					enablementHint,
-				}),
-				alarm: buildJobManagerDebugOutput(inspection.alarm, scope),
-				...(inspection.source
-					? { source: buildJobSourceInspectionOutput(inspection.source) }
-					: {}),
-			}
 		},
 	},
 )

@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -68,9 +69,11 @@ test('communityFork stores the fork under the personal org when it differs from 
 	// New signups mint a personal org id distinct from the person id
 	// (#3053). The fork must land in the org that packageList and
 	// repoOpenSession read, not under the person id.
-	await communityForkCapability.handler(
-		{ listing_id: 'listing-1' },
-		createContext({ personalOrgId: personalOrgIdValue }),
+	await runCapabilityEffect(
+		communityForkCapability.handler(
+			{ listing_id: 'listing-1' },
+			createContext({ personalOrgId: personalOrgIdValue }),
+		),
 	)
 
 	expect(mocks.forkCommunityListing).toHaveBeenCalledTimes(1)
@@ -101,9 +104,11 @@ test('communityFork keeps legacy equal-id personal orgs working', async () => {
 		filesCount: 3,
 		files: {},
 	})
-	await communityForkCapability.handler(
-		{ listing_id: 'listing-1' },
-		createContext({}),
+	await runCapabilityEffect(
+		communityForkCapability.handler(
+			{ listing_id: 'listing-1' },
+			createContext({}),
+		),
 	)
 
 	expect(mocks.forkCommunityListing).toHaveBeenCalledWith(
@@ -134,9 +139,11 @@ test('communityFork returns an existing fork with already_forked and a message',
 		alreadyForked: true,
 		message: 'You already forked this listing as "@adwin/google".',
 	})
-	const result = await communityForkCapability.handler(
-		{ listing_id: 'listing-1' },
-		createContext({}),
+	const result = await runCapabilityEffect(
+		communityForkCapability.handler(
+			{ listing_id: 'listing-1' },
+			createContext({}),
+		),
 	)
 	expect(result).toMatchObject({
 		fork_id: 'fork-1',
@@ -164,9 +171,11 @@ test('communityFork returns an existing fork with already_forked and a message',
 		files: {},
 	})
 	expect(
-		await communityForkCapability.handler(
-			{ listing_id: 'listing-1', kody_id: 'google-2' },
-			createContext({}),
+		await runCapabilityEffect(
+			communityForkCapability.handler(
+				{ listing_id: 'listing-1', kody_id: 'google-2' },
+				createContext({}),
+			),
 		),
 	).toMatchObject({
 		files_count: 3,

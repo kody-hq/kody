@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { builtinDomainModuleLoaders } from './builtin-domains.ts'
 
@@ -45,7 +47,7 @@ test('listing, filtering, and search specs load no domain module; dispatch loads
 	}
 	const storageModule = await import('./storage/domain.ts')
 	const { getStaticRegistry } = await import('./registry.ts')
-	const registry = await getStaticRegistry()
+	const registry = await runCapabilityEffect(getStaticRegistry())
 	expect(Object.keys(registry.capabilitySpecs).length).toBeGreaterThan(300)
 	expect(
 		Object.keys(registry.capabilityToolDescriptors).length,
@@ -54,9 +56,11 @@ test('listing, filtering, and search specs load no domain module; dispatch loads
 
 	const realCapability = storageModule.storageDomain.capabilities[0]!
 	const result = { ok: true }
-	vi.spyOn(realCapability, 'handler').mockResolvedValue(result)
+	vi.spyOn(realCapability, 'handler').mockReturnValue(Effect.succeed(result))
 	await expect(
-		registry.capabilityMap[realCapability.name]!.handler({}, {} as never),
+		runCapabilityEffect(
+			registry.capabilityMap[realCapability.name]!.handler({}, {} as never),
+		),
 	).resolves.toBe(result)
 	expect(evaluatedDomains).toEqual([])
 	for (const name of Object.keys(domainModulePaths))

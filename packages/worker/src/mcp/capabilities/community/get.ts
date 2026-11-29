@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { communityListingCategories } from '#universal/community-categories.ts'
 import { getCommunityListingWithAggregates } from '#worker/community/service.ts'
@@ -62,54 +64,59 @@ export const communityGetCapability = defineDomainCapability(
 			content_warning: z.string(),
 			fork_instructions: z.string(),
 		}),
-		async handler(args, ctx) {
-			requireMcpUser(ctx.callerContext)
-			const { baseUrl } = callerContextFields(ctx.callerContext)
-			const listing = await getCommunityListingWithAggregates({
-				env: ctx.env,
-				listingId: args.listing_id,
-				includeDelisted: false,
-			})
-			if (!listing) {
-				// Missing / delisted listing ids are routine agent turns, not
-				// platform defects — keep them on mcp-event and out of Sentry.
-				throw new McpCallerError('Catalog entry not found.')
-			}
-			const ownerUsername = resolveCommunityOwnerUsername(listing.name)
-			const ownerRow = await getUserSocialRowByUsername(
-				ctx.env.APP_DB,
-				ownerUsername,
-			)
-			const ownerProfilePublic = ownerRow?.profile_visibility === 'public'
-			return {
-				listing_id: listing.id,
-				name: listing.name,
-				kody_id: listing.kodyId,
-				description: listing.description,
-				tags: listing.tags,
-				category: listing.category,
-				license: listing.license,
-				version: listing.version ?? null,
-				pinned_commit: listing.pinnedCommit,
-				status: listing.status,
-				trusted: listing.trusted,
-				featured: listing.featured,
-				owner_username: ownerUsername,
-				owner_profile_url: ownerProfilePublic
-					? buildCommunityOwnerProfileUrl(baseUrl, ownerUsername)
-					: null,
-				public_url: buildCommunityPublicUrl(baseUrl, {
-					listingId: listing.id,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				requireMcpUser(ctx.callerContext)
+				const { baseUrl } = callerContextFields(ctx.callerContext)
+				const listing = yield* legacy('getCommunityListingWithAggregates', () =>
+					getCommunityListingWithAggregates({
+						env: ctx.env,
+						listingId: args.listing_id,
+						includeDelisted: false,
+					}),
+				)
+				if (!listing) {
+					// Missing / delisted listing ids are routine agent turns, not
+					// platform defects — keep them on mcp-event and out of Sentry.
+					return yield* Effect.fail(
+						new McpCallerError('Catalog entry not found.'),
+					)
+				}
+				const ownerUsername = resolveCommunityOwnerUsername(listing.name)
+				const ownerRow = yield* legacy('getUserSocialRowByUsername', () =>
+					getUserSocialRowByUsername(ctx.env.APP_DB, ownerUsername),
+				)
+				const ownerProfilePublic = ownerRow?.profile_visibility === 'public'
+				return {
+					listing_id: listing.id,
 					name: listing.name,
-					kodyId: listing.kodyId,
-					ownerUsername,
-				}),
-				published_at: listing.publishedAt,
-				...toCommunityListingAggregatesOutput(listing),
-				readme_untrusted: listing.readmeContent,
-				content_warning: communityContentWarning,
-				fork_instructions: communityGetForkInstructions,
-			}
+					kody_id: listing.kodyId,
+					description: listing.description,
+					tags: listing.tags,
+					category: listing.category,
+					license: listing.license,
+					version: listing.version ?? null,
+					pinned_commit: listing.pinnedCommit,
+					status: listing.status,
+					trusted: listing.trusted,
+					featured: listing.featured,
+					owner_username: ownerUsername,
+					owner_profile_url: ownerProfilePublic
+						? buildCommunityOwnerProfileUrl(baseUrl, ownerUsername)
+						: null,
+					public_url: buildCommunityPublicUrl(baseUrl, {
+						listingId: listing.id,
+						name: listing.name,
+						kodyId: listing.kodyId,
+						ownerUsername,
+					}),
+					published_at: listing.publishedAt,
+					...toCommunityListingAggregatesOutput(listing),
+					readme_untrusted: listing.readmeContent,
+					content_warning: communityContentWarning,
+					fork_instructions: communityGetForkInstructions,
+				}
+			})
 		},
 	},
 )

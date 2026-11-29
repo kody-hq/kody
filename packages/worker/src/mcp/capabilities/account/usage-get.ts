@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Clock from 'effect/Clock'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -79,91 +82,103 @@ export const usageGetCapability = defineDomainCapability(
 			resources: z.array(usageResourceSchema),
 			warnings: z.array(usageResourceSchema),
 		}),
-		async handler(_args, ctx) {
-			requireMcpUser(ctx.callerContext)
-			const db = ctx.env.APP_DB
-			const ownerId = ownerIdFromCaller(ctx.callerContext)
-			const entitlement = await getUserEntitlement(db, {
-				userId: ownerId,
-				email: entitlementEmailForOwner(ctx.callerContext, ownerId),
-			})
-			const [snapshot, computeOverage] = await Promise.all([
-				readEntitlementUsageSnapshot({
-					db,
-					env: ctx.env,
-					usageUserId: ownerId,
-					entitlement,
-				}),
-				readAccountComputeOverage({
-					db,
-					stableUserId: ownerId,
-					plan: entitlement.plan,
-					ladder: entitlement.ladder,
-					creditWallet: entitlement.creditWallet,
-					limitOverrides: entitlement.limitOverrides,
-					now: new Date(),
-				}),
-			])
-			const mapRow = (row: {
-				resource: string
-				label: string
-				group: 'monthly' | 'daily' | 'counts' | 'storage' | 'limits'
-				kind: 'counter' | 'per_unit_max'
-				whatCounts: string
-				howToReduce: string
-				current: number
-				limit: number
-				percentOfLimit: number | null
-				overEightyPercent: boolean
-				week?: {
+		handler(_args, ctx) {
+			return Effect.gen(function* () {
+				requireMcpUser(ctx.callerContext)
+				const db = ctx.env.APP_DB
+				const ownerId = ownerIdFromCaller(ctx.callerContext)
+				const entitlement = yield* legacy('getUserEntitlement', () =>
+					getUserEntitlement(db, {
+						userId: ownerId,
+						email: entitlementEmailForOwner(ctx.callerContext, ownerId),
+					}),
+				)
+				const now = new Date(yield* Clock.currentTimeMillis)
+				const [snapshot, computeOverage] = yield* Effect.all(
+					[
+						legacy('readEntitlementUsageSnapshot', () =>
+							readEntitlementUsageSnapshot({
+								db,
+								env: ctx.env,
+								usageUserId: ownerId,
+								entitlement,
+							}),
+						),
+						legacy('readAccountComputeOverage', () =>
+							readAccountComputeOverage({
+								db,
+								stableUserId: ownerId,
+								plan: entitlement.plan,
+								ladder: entitlement.ladder,
+								creditWallet: entitlement.creditWallet,
+								limitOverrides: entitlement.limitOverrides,
+								now,
+							}),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				const mapRow = (row: {
+					resource: string
+					label: string
+					group: 'monthly' | 'daily' | 'counts' | 'storage' | 'limits'
+					kind: 'counter' | 'per_unit_max'
+					whatCounts: string
+					howToReduce: string
 					current: number
 					limit: number
 					percentOfLimit: number | null
 					overEightyPercent: boolean
+					week?: {
+						current: number
+						limit: number
+						percentOfLimit: number | null
+						overEightyPercent: boolean
+					}
+					storageByKind?: Array<{
+						kind: 'package' | 'job' | 'execute' | 'repo_session' | 'unknown'
+						label: string
+						bytes: number
+						count: number
+					}>
+				}) => ({
+					resource: row.resource,
+					label: row.label,
+					group: row.group,
+					kind: row.kind,
+					whatCounts: row.whatCounts,
+					howToReduce: row.howToReduce,
+					current: row.current,
+					limit: row.limit,
+					percent: row.percentOfLimit,
+					overEightyPercent: row.overEightyPercent,
+					...(row.week
+						? {
+								week: {
+									current: row.week.current,
+									limit: row.week.limit,
+									percent: row.week.percentOfLimit,
+									overEightyPercent: row.week.overEightyPercent,
+								},
+							}
+						: {}),
+					...(row.storageByKind ? { storageByKind: row.storageByKind } : {}),
+				})
+				const computeRows = toComputeOverageUsageRows(computeOverage)
+				return {
+					plan: snapshot.plan,
+					day: snapshot.today,
+					weekStart: snapshot.weekStart,
+					resources: [
+						...computeRows.map(mapRow),
+						...snapshot.resources.map(mapRow),
+					],
+					warnings: [
+						...computeOverageUsageWarningRows(computeOverage).map(mapRow),
+						...snapshot.warnings.map(mapRow),
+					],
 				}
-				storageByKind?: Array<{
-					kind: 'package' | 'job' | 'execute' | 'repo_session' | 'unknown'
-					label: string
-					bytes: number
-					count: number
-				}>
-			}) => ({
-				resource: row.resource,
-				label: row.label,
-				group: row.group,
-				kind: row.kind,
-				whatCounts: row.whatCounts,
-				howToReduce: row.howToReduce,
-				current: row.current,
-				limit: row.limit,
-				percent: row.percentOfLimit,
-				overEightyPercent: row.overEightyPercent,
-				...(row.week
-					? {
-							week: {
-								current: row.week.current,
-								limit: row.week.limit,
-								percent: row.week.percentOfLimit,
-								overEightyPercent: row.week.overEightyPercent,
-							},
-						}
-					: {}),
-				...(row.storageByKind ? { storageByKind: row.storageByKind } : {}),
 			})
-			const computeRows = toComputeOverageUsageRows(computeOverage)
-			return {
-				plan: snapshot.plan,
-				day: snapshot.today,
-				weekStart: snapshot.weekStart,
-				resources: [
-					...computeRows.map(mapRow),
-					...snapshot.resources.map(mapRow),
-				],
-				warnings: [
-					...computeOverageUsageWarningRows(computeOverage).map(mapRow),
-					...snapshot.warnings.map(mapRow),
-				],
-			}
 		},
 	},
 )

@@ -1,3 +1,4 @@
+import type * as Effect from 'effect/Effect'
 import type { WalletGuardName } from '#universal/wallet-guards.ts'
 import type { JsonSchemaToolDescriptor } from '@cloudflare/codemode'
 import { z, type ZodType } from 'zod'
@@ -126,7 +127,7 @@ export type CapabilityDefinition<
 		| ((
 				args: InferCapabilitySchema<TInputSchema>,
 				ctx: CapabilityContext,
-		  ) => boolean | Promise<boolean>)
+		  ) => boolean | Effect.Effect<boolean, unknown>)
 	/** Site-admin role (separate from org permissions). */
 	requiredRole?: RoleName
 	/** Site-admin permission (separate from org permissions). */
@@ -139,7 +140,7 @@ export type CapabilityDefinition<
 	handler: (
 		args: InferCapabilitySchema<TInputSchema>,
 		ctx: CapabilityContext,
-	) => Promise<CapabilityOutput<TOutputSchema>>
+	) => Effect.Effect<CapabilityOutput<TOutputSchema>, unknown>
 }
 
 export type CapabilityOutput<TOutputSchema> =
@@ -173,7 +174,7 @@ export type Capability<TResult = CapabilityResult> = {
 	handler: (
 		args: Record<string, unknown>,
 		ctx: CapabilityContext,
-	) => Promise<TResult>
+	) => Effect.Effect<TResult, unknown>
 }
 
 export type CapabilitySpec = {

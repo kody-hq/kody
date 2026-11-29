@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -97,12 +98,14 @@ test('emailSend forwards optional attachments and rejects invalid attachment sha
 		message: sentMessage(),
 	})
 
-	const withoutAttachments = await emailSendCapability.handler(
-		{
-			subject: 'Hello',
-			text: 'Body',
-		},
-		createContext(),
+	const withoutAttachments = await runCapabilityEffect(
+		emailSendCapability.handler(
+			{
+				subject: 'Hello',
+				text: 'Body',
+			},
+			createContext(),
+		),
 	)
 	expect(withoutAttachments).toMatchObject({
 		provider_message_id: 'provider-1',
@@ -125,20 +128,22 @@ test('emailSend forwards optional attachments and rejects invalid attachment sha
 		}),
 	)
 
-	await emailSendCapability.handler(
-		{
-			to: ['user@example.com', 'phone@example.com'],
-			subject: 'Report',
-			text: 'Report attached.',
-			attachments: [
-				{
-					filename: 'report.csv',
-					content_type: 'text/csv',
-					content_base64: 'bmFtZSx0b3RhbA==',
-				},
-			],
-		},
-		createContext(),
+	await runCapabilityEffect(
+		emailSendCapability.handler(
+			{
+				to: ['user@example.com', 'phone@example.com'],
+				subject: 'Report',
+				text: 'Report attached.',
+				attachments: [
+					{
+						filename: 'report.csv',
+						content_type: 'text/csv',
+						content_base64: 'bmFtZSx0b3RhbA==',
+					},
+				],
+			},
+			createContext(),
+		),
 	)
 	expect(mocks.sendOutboundEmail).toHaveBeenLastCalledWith(
 		expect.objectContaining({
@@ -164,12 +169,12 @@ test('emailSend forwards optional attachments and rejects invalid attachment sha
 		})),
 	]
 	for (const attachments of invalidAttachmentLists) {
-		const error = await emailSendCapability
-			.handler(
+		const error = await runCapabilityEffect(
+			emailSendCapability.handler(
 				{ subject: 'Hello', text: 'Body', attachments } as never,
 				createContext(),
-			)
-			.catch((caught: unknown) => caught)
+			),
+		).catch((caught: unknown) => caught)
 		expect(error).toBeInstanceOf(McpCallerError)
 		expect((error as Error).message).toContain(
 			'Invalid input for capability "emailSend"',
@@ -186,13 +191,15 @@ test('emailSend forwards an explicit from alias to the outbound sender', async (
 		providerMessageId: 'provider-2',
 		message: sentMessage('outbound-2'),
 	})
-	await emailSendCapability.handler(
-		{
-			subject: 'Hello',
-			text: 'Body',
-			from: 'examplebot+support@inbox.kody.codes',
-		},
-		createContext(),
+	await runCapabilityEffect(
+		emailSendCapability.handler(
+			{
+				subject: 'Hello',
+				text: 'Body',
+				from: 'examplebot+support@inbox.kody.codes',
+			},
+			createContext(),
+		),
 	)
 	expect(mocks.sendOutboundEmail).toHaveBeenLastCalledWith(
 		expect.objectContaining({
@@ -213,12 +220,12 @@ function sentryEventFor(error: Error) {
 test('emailSend by an unverified account is a caller error kept off Sentry', async () => {
 	mocks.sendOutboundEmail.mockClear()
 	mocks.captureException.mockClear()
-	const error = await emailSendCapability
-		.handler(
+	const error = await runCapabilityEffect(
+		emailSendCapability.handler(
 			{ subject: 'Daily triage', text: 'Body' },
 			createContext({ emailVerifiedAt: null }),
-		)
-		.catch((caught: unknown) => caught)
+		),
+	).catch((caught: unknown) => caught)
 	expect(error).toBeInstanceOf(McpCallerError)
 	expect((error as Error).message).toBe(
 		'Account email is not verified. Open the verification link sent to your account email, or resend it from /pending-verification or /account.',
@@ -232,9 +239,12 @@ test('emailSend platform failures still reach Sentry', async () => {
 	mocks.captureException.mockClear()
 	const platformFailure = new Error('Mailbox RPC failed.')
 	mocks.sendOutboundEmail.mockRejectedValueOnce(platformFailure)
-	const error = await emailSendCapability
-		.handler({ subject: 'Daily triage', text: 'Body' }, createContext())
-		.catch((caught: unknown) => caught)
+	const error = await runCapabilityEffect(
+		emailSendCapability.handler(
+			{ subject: 'Daily triage', text: 'Body' },
+			createContext(),
+		),
+	).catch((caught: unknown) => caught)
 	expect(error).toBe(platformFailure)
 	expect(sentryEventFor(platformFailure)).not.toBeNull()
 	expect(mocks.captureException).toHaveBeenCalledWith(platformFailure)

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -14,7 +16,7 @@ import {
 	type WebhookDeliveryState,
 } from '#worker/webhooks/types.ts'
 import {
-	requirePackageRef,
+	packageRefError,
 	toDeliveryCapability,
 	webhookDeliverySchema,
 	webhookPackageRefSchema,
@@ -147,63 +149,75 @@ export const webhookDeliveryListCapability = defineDomainCapability(
 				limit: z.number().int().min(1).max(50).optional(),
 			})
 			.superRefine((input, ctx) => {
-				try {
-					requirePackageRef(input)
-				} catch (error) {
+				const message = packageRefError(input)
+				if (message) {
 					ctx.addIssue({
 						code: 'custom',
 						path: ['packageId'],
-						message:
-							error instanceof Error ? error.message : 'Invalid package ref.',
+						message,
 					})
 				}
 			}),
 		outputSchema: z.object({
 			deliveries: z.array(webhookDeliverySchema),
 		}),
-		async handler(args, ctx) {
-			requireMcpUser(ctx.callerContext)
-			const webhookName = args.webhookName.trim()
-			const packageIdOrKodyId = (args.packageId ?? args.kodyId ?? '').trim()
-			const savedPackage = await resolveSavedPackage({
-				db: ctx.env.APP_DB,
-				userId: ownerIdFromCaller(ctx.callerContext),
-				packageIdOrKodyId,
-			})
-			if (!savedPackage) {
-				throw new McpCallerError(
-					`Saved package "${packageIdOrKodyId}" was not found for this user.`,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				requireMcpUser(ctx.callerContext)
+				const webhookName = args.webhookName.trim()
+				const packageIdOrKodyId = (args.packageId ?? args.kodyId ?? '').trim()
+				const savedPackage = yield* legacy('resolveSavedPackage', () =>
+					resolveSavedPackage({
+						db: ctx.env.APP_DB,
+						userId: ownerIdFromCaller(ctx.callerContext),
+						packageIdOrKodyId,
+					}),
 				)
-			}
-			await authorize(
-				{ env: ctx.env, request: ctx.callerContext.request },
-				'package:read',
-				packageResource(savedPackage),
-			)
-			const mint = await getWebhookEndpointByKey({
-				db: ctx.env.APP_DB,
-				userId: ownerIdFromCaller(ctx.callerContext),
-				packageId: savedPackage.id,
-				webhookName,
-			})
-			if (!mint) {
-				throw new McpCallerError(
-					'Webhook URL has not been minted. Call webhookUrlMint first.',
+				if (!savedPackage) {
+					return yield* Effect.fail(
+						new McpCallerError(
+							`Saved package "${packageIdOrKodyId}" was not found for this user.`,
+						),
+					)
+				}
+				yield* legacy('authorize', () =>
+					authorize(
+						{ env: ctx.env, request: ctx.callerContext.request },
+						'package:read',
+						packageResource(savedPackage),
+					),
 				)
-			}
-			const limit = args.limit ?? 25
-			const page = await listRunRecords({
-				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
-				filter: {
-					surface: 'webhook',
-					packageId: savedPackage.id,
-					name: webhookName,
-				},
-				limit,
+				const mint = yield* legacy('getWebhookEndpointByKey', () =>
+					getWebhookEndpointByKey({
+						db: ctx.env.APP_DB,
+						userId: ownerIdFromCaller(ctx.callerContext),
+						packageId: savedPackage.id,
+						webhookName,
+					}),
+				)
+				if (!mint) {
+					return yield* Effect.fail(
+						new McpCallerError(
+							'Webhook URL has not been minted. Call webhookUrlMint first.',
+						),
+					)
+				}
+				const limit = args.limit ?? 25
+				const page = yield* legacy('listRunRecords', () =>
+					listRunRecords({
+						env: ctx.env,
+						userId: ownerIdFromCaller(ctx.callerContext),
+						filter: {
+							surface: 'webhook',
+							packageId: savedPackage.id,
+							name: webhookName,
+						},
+						limit,
+					}),
+				)
+				const deliveries = page.runs.map(toDeliveryFromRunRecord)
+				return { deliveries }
 			})
-			const deliveries = page.runs.map(toDeliveryFromRunRecord)
-			return { deliveries }
 		},
 	},
 )

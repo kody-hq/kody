@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Duration from 'effect/Duration'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { statesOf } from '@kody-internal/shared/state-machine.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import {
@@ -74,36 +81,48 @@ type GrantTargetType = z.infer<typeof grantTargetTypeSchema>
  * the grant is stored under `credential`. A name that names more than one
  * credential is refused rather than narrowed to one of them.
  */
-export async function resolveGrantTarget(
+export const resolveGrantTarget: (
 	ctx: CapabilityContext,
 	target: { type: GrantTargetType; id: string },
-): Promise<{ resourceType: GrantResourceType; resourceId: string }> {
-	switch (target.type) {
+) => Effect.Effect<
+	{ resourceType: GrantResourceType; resourceId: string },
+	unknown
+> = Effect.fn('access.shared.resolveGrantTarget')(function* (
+	ctx: CapabilityContext,
+	target: { type: GrantTargetType; id: string },
+) {
+	const type = target.type
+	switch (type) {
 		case 'secret':
 		case 'integration': {
 			const request = requireMcpRequest(ctx.callerContext)
-			const credentialIds = await findCredentialIdsByLegacyName(
-				ctx.env.APP_DB,
-				request.org.id,
-				{ type: target.type, name: target.id },
+			const credentialIds = yield* legacy('findCredentialIdsByLegacyName', () =>
+				findCredentialIdsByLegacyName(ctx.env.APP_DB, request.org.id, {
+					type,
+					name: target.id,
+				}),
 			)
 			const [credentialId, ...others] = credentialIds
 			if (!credentialId) {
-				throw new McpCallerError(
-					`No ${target.type} named "${target.id}" in this organization. Pass resource_type credential with the credential_id from secretList, integrationList, mcpServerList, or secretProviderList.`,
+				return yield* Effect.fail(
+					new McpCallerError(
+						`No ${target.type} named "${target.id}" in this organization. Pass resource_type credential with the credential_id from secretList, integrationList, mcpServerList, or secretProviderList.`,
+					),
 				)
 			}
 			if (others.length > 0) {
-				throw new McpCallerError(
-					`${target.id} names more than one integration; pass resource_type credential with the credential_id from integrationList or mcpServerList.`,
+				return yield* Effect.fail(
+					new McpCallerError(
+						`${target.id} names more than one integration; pass resource_type credential with the credential_id from integrationList or mcpServerList.`,
+					),
 				)
 			}
 			return { resourceType: 'credential', resourceId: credentialId }
 		}
 		default:
-			return { resourceType: target.type, resourceId: target.id }
+			return { resourceType: type, resourceId: target.id }
 	}
-}
+})
 
 /** Org membership roles, including Admin (Owner authority without `org:delete`). */
 export const orgRoleSchema = z.enum(['owner', 'admin', 'member', 'billing'])
@@ -216,15 +235,16 @@ export function rethrowAccessError(error: unknown): never {
 	throw new McpCallerError('Access change failed.')
 }
 
-export async function requireOrgPermission(
-	ctx: CapabilityContext,
-	permission: OrgPermission,
-) {
+export const requireOrgPermission = Effect.fn(
+	'access.shared.requireOrgPermission',
+)(function* (ctx: CapabilityContext, permission: OrgPermission) {
 	const user = requireMcpUser(ctx.callerContext)
 	const request = requireMcpRequest(ctx.callerContext)
-	await authorize({ env: ctx.env, request }, permission)
+	yield* legacy('authorize', () =>
+		authorize({ env: ctx.env, request }, permission),
+	)
 	return { user, request, db: ctx.env.APP_DB }
-}
+})
 
 export function manageAccessPermission(
 	resourceType: OrgResourceType,
@@ -276,26 +296,34 @@ type GrantChangeContext = {
 	}
 }
 
-async function grantTargetCheck(
+const grantTargetCheck: (
 	ctx: GrantChangeContext,
 	orgId: OwnerId,
 	resourceType: GrantResourceType,
 	resourceId: string,
 	purpose: 'grant' | 'revoke',
-): Promise<GrantTargetCheck> {
+) => Effect.Effect<GrantTargetCheck, unknown> = Effect.fn(
+	'access.shared.grantTargetCheck',
+)(function* (
+	ctx: GrantChangeContext,
+	orgId: OwnerId,
+	resourceType: GrantResourceType,
+	resourceId: string,
+	purpose: 'grant' | 'revoke',
+) {
 	switch (resourceType) {
 		case 'org':
 			if (resourceId !== orgId) {
-				throw new McpCallerError(
-					'An org grant uses this organization id as resource_id.',
+				return yield* Effect.fail(
+					new McpCallerError(
+						'An org grant uses this organization id as resource_id.',
+					),
 				)
 			}
 			return { family: 'org', permission: 'member:write' }
 		case 'credential': {
-			const credential = await getOrgCredential(
-				ctx.env.APP_DB,
-				orgId,
-				resourceId,
+			const credential = yield* legacy('getOrgCredential', () =>
+				getOrgCredential(ctx.env.APP_DB, orgId, resourceId),
 			)
 			if (!credential || (purpose === 'grant' && !credential.live)) {
 				if (purpose === 'revoke') {
@@ -303,8 +331,10 @@ async function grantTargetCheck(
 					// leftover grant needs the organization-level access permission.
 					return { family: 'org', permission: 'member:write' }
 				}
-				throw new McpCallerError(
-					'Credential was not found in this organization. Pass the credential_id from secretList, integrationList, mcpServerList, or secretProviderList.',
+				return yield* Effect.fail(
+					new McpCallerError(
+						'Credential was not found in this organization. Pass the credential_id from secretList, integrationList, mcpServerList, or secretProviderList.',
+					),
 				)
 			}
 			const family = credentialPermissionFamily(credential.kind)
@@ -315,12 +345,13 @@ async function grantTargetCheck(
 			}
 		}
 		case 'file': {
-			const file = await fileStoreRpc(ctx.env, orgId).metadata(
-				orgId,
-				resourceId,
+			const file = yield* legacy('metadata', () =>
+				fileStoreRpc(ctx.env, orgId).metadata(orgId, resourceId),
 			)
 			if (!file?.revisionId && purpose === 'grant')
-				throw new McpCallerError('File was not found in this organization.')
+				return yield* Effect.fail(
+					new McpCallerError('File was not found in this organization.'),
+				)
 			return {
 				family: 'file',
 				permission: 'file:manage_access',
@@ -332,8 +363,10 @@ async function grantTargetCheck(
 			// executionContextShareSet, which only the operator or a Manage
 			// holder may call (decision 13b). Removing a share stays here.
 			if (purpose === 'grant') {
-				throw new McpCallerError(
-					'Share an execution context with executionContextShareSet; accessGrant does not add execution context grants.',
+				return yield* Effect.fail(
+					new McpCallerError(
+						'Share an execution context with executionContextShareSet; accessGrant does not add execution context grants.',
+					),
 				)
 			}
 			return {
@@ -346,11 +379,13 @@ async function grantTargetCheck(
 			// ceiling, the shell and host folders stay with the operator), so
 			// accessGrant never adds one. Removing a grant stays here.
 			if (purpose === 'grant') {
-				throw new McpCallerError(
-					'accessGrant does not add machine access grants.',
+				return yield* Effect.fail(
+					new McpCallerError('accessGrant does not add machine access grants.'),
 				)
 			}
-			const capability = await getMachineCapability(ctx.env.APP_DB, resourceId)
+			const capability = yield* legacy('getMachineCapability', () =>
+				getMachineCapability(ctx.env.APP_DB, resourceId),
+			)
 			// The capability is gone: revoking a leftover grant needs the
 			// organization-level access permission.
 			if (!capability) return { family: 'org', permission: 'member:write' }
@@ -380,10 +415,12 @@ async function grantTargetCheck(
 			}
 		default: {
 			const exhaustive: never = resourceType
-			throw new Error(`Unhandled grant resource type: ${String(exhaustive)}`)
+			return yield* Effect.fail(
+				new Error(`Unhandled grant resource type: ${String(exhaustive)}`),
+			)
 		}
 	}
-}
+})
 
 /**
  * Check the permission that allows changing who can use a resource, and
@@ -391,85 +428,102 @@ async function grantTargetCheck(
  * grants use member:write; every other type uses manage_access on that
  * resource. A credential must exist and be live in the organization.
  */
-export async function authorizeGrantTarget(
+export const authorizeGrantTarget = Effect.fn(
+	'access.shared.authorizeGrantTarget',
+)(function* (
 	ctx: GrantChangeContext,
 	resourceType: GrantResourceType,
 	resourceId: string,
 ) {
-	return await authorizeGrantChange(ctx, resourceType, resourceId, 'grant')
-}
+	return yield* authorizeGrantChange(ctx, resourceType, resourceId, 'grant')
+})
 
 /**
  * Like `authorizeGrantTarget`, for revoking. A grant on a credential that no
  * longer exists can still be revoked with member:write.
  */
-export async function authorizeGrantRevoke(
+export const authorizeGrantRevoke = Effect.fn(
+	'access.shared.authorizeGrantRevoke',
+)(function* (
 	ctx: GrantChangeContext,
 	resourceType: GrantResourceType,
 	resourceId: string,
 ) {
-	return await authorizeGrantChange(ctx, resourceType, resourceId, 'revoke')
-}
+	return yield* authorizeGrantChange(ctx, resourceType, resourceId, 'revoke')
+})
 
 /**
  * Resolves the target's permission family without checking manage access.
  * The profile grant path separately checks the caller's and parent profiles'
  * permissions (ADR 0092).
  */
-export async function grantTargetFamily(
-	ctx: GrantChangeContext,
-	resourceType: GrantResourceType,
-	resourceId: string,
-) {
-	const request = requireMcpRequest(ctx.callerContext)
-	if (resourceType === 'memory') {
-		await assertMemoryGrantsAllowedOnOrg(ctx.env.APP_DB, request.org.id)
-	}
-	// A profile may get run access the person it acts for already holds, as
-	// profileCreate allows; the caller-holds check covers the context itself.
-	if (resourceType === 'execution_context') return resourceType
-	const check = await grantTargetCheck(
-		ctx,
-		request.org.id,
-		resourceType,
-		resourceId,
-		'grant',
-	)
-	return check.family
-}
-
-async function authorizeGrantChange(
-	ctx: GrantChangeContext,
-	resourceType: GrantResourceType,
-	resourceId: string,
-	purpose: 'grant' | 'revoke',
-) {
-	const user = requireMcpUser(ctx.callerContext)
-	const request = requireMcpRequest(ctx.callerContext)
-	if (purpose === 'grant' && resourceType === 'memory') {
-		await assertMemoryGrantsAllowedOnOrg(ctx.env.APP_DB, request.org.id)
-	}
-	const check = await grantTargetCheck(
-		ctx,
-		request.org.id,
-		resourceType,
-		resourceId,
-		purpose,
-	)
-	if (resourceType === 'file') {
-		const { fileCollaborationAccess } =
-			await import('#worker/files/collaboration-access.ts')
-		const { access } = await fileCollaborationAccess(
-			ctx.env,
-			request,
+export const grantTargetFamily = Effect.fn('access.shared.grantTargetFamily')(
+	function* (
+		ctx: GrantChangeContext,
+		resourceType: GrantResourceType,
+		resourceId: string,
+	) {
+		const request = requireMcpRequest(ctx.callerContext)
+		if (resourceType === 'memory') {
+			yield* legacy('assertMemoryGrantsAllowedOnOrg', () =>
+				assertMemoryGrantsAllowedOnOrg(ctx.env.APP_DB, request.org.id),
+			)
+		}
+		// A profile may get run access the person it acts for already holds, as
+		// profileCreate allows; the caller-holds check covers the context itself.
+		if (resourceType === 'execution_context') return resourceType
+		const check = yield* grantTargetCheck(
+			ctx,
+			request.org.id,
+			resourceType,
 			resourceId,
+			'grant',
 		)
-		if (!access.manage)
-			throw new McpCallerError('File access management is required.')
-	} else
-		await authorize({ env: ctx.env, request }, check.permission, check.resource)
-	return { user, request, db: ctx.env.APP_DB, family: check.family }
-}
+		return check.family
+	},
+)
+
+const authorizeGrantChange = Effect.fn('access.shared.authorizeGrantChange')(
+	function* (
+		ctx: GrantChangeContext,
+		resourceType: GrantResourceType,
+		resourceId: string,
+		purpose: 'grant' | 'revoke',
+	) {
+		const user = requireMcpUser(ctx.callerContext)
+		const request = requireMcpRequest(ctx.callerContext)
+		if (purpose === 'grant' && resourceType === 'memory') {
+			yield* legacy('assertMemoryGrantsAllowedOnOrg', () =>
+				assertMemoryGrantsAllowedOnOrg(ctx.env.APP_DB, request.org.id),
+			)
+		}
+		const check = yield* grantTargetCheck(
+			ctx,
+			request.org.id,
+			resourceType,
+			resourceId,
+			purpose,
+		)
+		if (resourceType === 'file') {
+			const { fileCollaborationAccess } = yield* outbound(
+				'access.shared.call',
+				() => import('#worker/files/collaboration-access.ts'),
+				{ timeout: Duration.infinity },
+			).pipe(Effect.mapError(outboundCause))
+			const { access } = yield* legacy('fileCollaborationAccess', () =>
+				fileCollaborationAccess(ctx.env, request, resourceId),
+			)
+			if (!access.manage)
+				return yield* Effect.fail(
+					new McpCallerError('File access management is required.'),
+				)
+		} else
+			yield* legacy('authorize', () =>
+				authorize({ env: ctx.env, request }, check.permission, check.resource),
+			)
+		return { user, request, db: ctx.env.APP_DB, family: check.family }
+	},
+)
 
 /**
  * Org-level permissions that need Owner authority to put on an org grant.
@@ -511,7 +565,9 @@ export function grantChangesMemberOrBilling(input: {
  * an organization grant includes any of `ownerOnlyOrgGrantPermissions`.
  * Admin may grant those except `org:delete`, which stays Owner-only.
  */
-export async function resolveAuthorizedGrantPermissions(
+export const resolveAuthorizedGrantPermissions = Effect.fn(
+	'access.shared.resolveAuthorizedGrantPermissions',
+)(function* (
 	ctx: GrantChangeContext,
 	input: {
 		family: OrgResourceType | 'org'
@@ -521,18 +577,18 @@ export async function resolveAuthorizedGrantPermissions(
 		alreadyHeld?: ReadonlyArray<OrgPermission>
 	},
 ) {
-	let permissions: ReadonlyArray<OrgPermission>
-	try {
-		permissions = resolveGrantPermissions({
-			family: input.family,
-			preset: input.preset ?? null,
-			permissions: input.permissions,
-		})
-	} catch (error) {
-		throw new McpCallerError(
-			error instanceof Error ? error.message : 'Invalid grant permissions.',
-		)
-	}
+	const permissions = yield* Effect.try({
+		try: () =>
+			resolveGrantPermissions({
+				family: input.family,
+				preset: input.preset ?? null,
+				permissions: input.permissions,
+			}),
+		catch: (error) =>
+			new McpCallerError(
+				error instanceof Error ? error.message : 'Invalid grant permissions.',
+			),
+	})
 	if (input.family !== 'org') return permissions
 	const ownerOnly = permissions.filter(
 		(permission) =>
@@ -541,22 +597,26 @@ export async function resolveAuthorizedGrantPermissions(
 	)
 	if (ownerOnly.length === 0) return permissions
 	const request = requireMcpRequest(ctx.callerContext)
-	const access = await computeEffectivePermissions({
-		env: ctx.env,
-		request,
-	})
+	const access = yield* legacy('computeEffectivePermissions', () =>
+		computeEffectivePermissions({
+			env: ctx.env,
+			request,
+		}),
+	)
 	// An Admin holds every Owner permission but org:delete, so it may hand
 	// out the rest.
 	const allowed = access.isOwner
 		? true
 		: hasOwnerAuthority(access) && !ownerOnly.includes('org:delete')
 	if (!allowed) {
-		throw new McpCallerError(
-			`Only an Owner can grant ${ownerOnly.join(', ')} on an organization.`,
+		return yield* Effect.fail(
+			new McpCallerError(
+				`Only an Owner can grant ${ownerOnly.join(', ')} on an organization.`,
+			),
 		)
 	}
 	return permissions
-}
+})
 
 export function readPermissionList(values: Array<string> | undefined) {
 	if (!values) return null
@@ -580,84 +640,127 @@ export function requirePresetOrPermissions(input: {
 	}
 }
 
-export async function requireLiveOrg(db: D1Database, orgId: string) {
-	const row = await db
-		.prepare(
-			`SELECT id, slug, display_name
+export const requireLiveOrg = Effect.fn('access.shared.requireLiveOrg')(
+	function* (db: D1Database, orgId: string) {
+		const row = yield* outbound(
+			'access.shared.first',
+			() =>
+				db
+					.prepare(
+						`SELECT id, slug, display_name
 			 FROM orgs
 			 WHERE id = ? AND deleted_at IS NULL`,
-		)
-		.bind(orgId)
-		.first<{ id: string; slug: string; display_name: string | null }>()
-	if (!row) throw new McpCallerError('Organization was not found.')
-	return row
-}
-
-export async function resolvePersonId(
-	db: D1Database,
-	input: { userId?: string | null; username?: string | null },
-) {
-	const userId = input.userId?.trim() ?? ''
-	const username = input.username?.trim() ?? ''
-	if (userId && username) {
-		throw new McpCallerError('Pass user_id or username, not both.')
-	}
-	if (userId) return userId
-	if (!username) throw new McpCallerError('Pass user_id or username.')
-	const normalized = normalizeUsername(username)
-	const formatError = getUsernameFormatValidationError(normalized)
-	if (formatError) throw new McpCallerError(formatError)
-	const row = await db
-		.prepare(
-			`SELECT stable_user_id FROM users WHERE username = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(normalized)
-		.first<{ stable_user_id: string }>()
-	if (!row?.stable_user_id) {
-		throw new McpCallerError(`No user named "${normalized}".`)
-	}
-	return row.stable_user_id
-}
-
-export async function resolveTeamId(
-	db: D1Database,
-	orgId: string,
-	input: { teamId?: string | null; teamSlug?: string | null },
-) {
-	const teamId = input.teamId?.trim() ?? ''
-	const teamSlug = input.teamSlug?.trim() ?? ''
-	if (teamId && teamSlug) {
-		throw new McpCallerError('Pass team_id or team_slug, not both.')
-	}
-	if (teamId) {
-		const row = await db
-			.prepare(
-				`SELECT id FROM teams
-				 WHERE id = ? AND org_id = ? AND deleted_at IS NULL`,
+					)
+					.bind(orgId)
+					.first<{ id: string; slug: string; display_name: string | null }>(),
+			{ timeout: Duration.infinity },
+		).pipe(Effect.mapError(outboundCause))
+		if (!row)
+			return yield* Effect.fail(
+				new McpCallerError('Organization was not found.'),
 			)
-			.bind(teamId, orgId)
-			.first<{ id: string }>()
+		return row
+	},
+)
+
+export const resolvePersonId = Effect.fn('access.shared.resolvePersonId')(
+	function* (
+		db: D1Database,
+		input: { userId?: string | null; username?: string | null },
+	) {
+		const userId = input.userId?.trim() ?? ''
+		const username = input.username?.trim() ?? ''
+		if (userId && username) {
+			return yield* Effect.fail(
+				new McpCallerError('Pass user_id or username, not both.'),
+			)
+		}
+		if (userId) return userId
+		if (!username)
+			return yield* Effect.fail(new McpCallerError('Pass user_id or username.'))
+		const normalized = normalizeUsername(username)
+		const formatError = getUsernameFormatValidationError(normalized)
+		if (formatError) return yield* Effect.fail(new McpCallerError(formatError))
+		const row = yield* outbound(
+			'access.shared.first',
+			() =>
+				db
+					.prepare(
+						`SELECT stable_user_id FROM users WHERE username = ?${andLiveDeletedAtSql()}`,
+					)
+					.bind(normalized)
+					.first<{ stable_user_id: string }>(),
+			{ timeout: Duration.infinity },
+		).pipe(Effect.mapError(outboundCause))
+		if (!row?.stable_user_id) {
+			return yield* Effect.fail(
+				new McpCallerError(`No user named "${normalized}".`),
+			)
+		}
+		return row.stable_user_id
+	},
+)
+
+export const resolveTeamId = Effect.fn('access.shared.resolveTeamId')(
+	function* (
+		db: D1Database,
+		orgId: string,
+		input: { teamId?: string | null; teamSlug?: string | null },
+	) {
+		const teamId = input.teamId?.trim() ?? ''
+		const teamSlug = input.teamSlug?.trim() ?? ''
+		if (teamId && teamSlug) {
+			return yield* Effect.fail(
+				new McpCallerError('Pass team_id or team_slug, not both.'),
+			)
+		}
+		if (teamId) {
+			const row = yield* outbound(
+				'access.shared.first',
+				() =>
+					db
+						.prepare(
+							`SELECT id FROM teams
+				 WHERE id = ? AND org_id = ? AND deleted_at IS NULL`,
+						)
+						.bind(teamId, orgId)
+						.first<{ id: string }>(),
+				{ timeout: Duration.infinity },
+			).pipe(Effect.mapError(outboundCause))
+			if (!row) {
+				return yield* Effect.fail(
+					new McpCallerError('Team was not found in this organization.'),
+				)
+			}
+			return row.id
+		}
+		if (!teamSlug)
+			return yield* Effect.fail(
+				new McpCallerError('Pass team_id or team_slug.'),
+			)
+		const slug = normalizeUsername(teamSlug)
+		const formatError = getUsernameFormatValidationError(slug)
+		if (formatError) return yield* Effect.fail(new McpCallerError(formatError))
+		const row = yield* outbound(
+			'access.shared.first',
+			() =>
+				db
+					.prepare(
+						`SELECT id FROM teams
+			 WHERE org_id = ? AND slug = ? AND deleted_at IS NULL`,
+					)
+					.bind(orgId, slug)
+					.first<{ id: string }>(),
+			{ timeout: Duration.infinity },
+		).pipe(Effect.mapError(outboundCause))
 		if (!row) {
-			throw new McpCallerError('Team was not found in this organization.')
+			return yield* Effect.fail(
+				new McpCallerError('Team was not found in this organization.'),
+			)
 		}
 		return row.id
-	}
-	if (!teamSlug) throw new McpCallerError('Pass team_id or team_slug.')
-	const slug = normalizeUsername(teamSlug)
-	const formatError = getUsernameFormatValidationError(slug)
-	if (formatError) throw new McpCallerError(formatError)
-	const row = await db
-		.prepare(
-			`SELECT id FROM teams
-			 WHERE org_id = ? AND slug = ? AND deleted_at IS NULL`,
-		)
-		.bind(orgId, slug)
-		.first<{ id: string }>()
-	if (!row) {
-		throw new McpCallerError('Team was not found in this organization.')
-	}
-	return row.id
-}
+	},
+)
 
 export function generateInviteToken() {
 	const bytes = new Uint8Array(32)
@@ -665,9 +768,11 @@ export function generateInviteToken() {
 	return toHex(bytes)
 }
 
-export async function hashInviteToken(token: string) {
-	return await sha256Hex(token.trim())
-}
+export const hashInviteToken = Effect.fn('access.shared.hashInviteToken')(
+	function* (token: string) {
+		return yield* legacy('sha256Hex', () => sha256Hex(token.trim()))
+	},
+)
 
 export function inviteAcceptPrompt(input: { orgSlug: string; token: string }) {
 	return `You are invited to the ${input.orgSlug} organization. Call inviteAccept with this token: ${input.token}. The token is shown once and cannot be looked up later.`

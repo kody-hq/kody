@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { resolveTeamId } from '#worker/mcp/capabilities/access/shared.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -87,16 +89,23 @@ export const profileCreateCapability = defineDomainCapability(domain, {
 		expires_at: expiresAtSchema.optional(),
 		grants: z.array(grantSchema).max(50).optional(),
 	}),
-	async handler(args, ctx) {
-		return await createProfile(await caller(ctx), {
-			name: args.name,
-			parentProfileId: args.parent_profile_id ?? null,
-			expiresAt: args.expires_at ?? null,
-			grants: (args.grants ?? []).map((grant) => ({
-				resourceType: grant.resource_type,
-				resourceId: grant.resource_id,
-				permissions: grant.permissions.filter(isOrgPermission),
-			})),
+	handler(args, ctx) {
+		return Effect.gen(function* () {
+			return yield* Effect.gen(function* () {
+				const awaited1 = yield* legacy('caller', () => caller(ctx))
+				return yield* legacy('createProfile', () =>
+					createProfile(awaited1, {
+						name: args.name,
+						parentProfileId: args.parent_profile_id ?? null,
+						expiresAt: args.expires_at ?? null,
+						grants: (args.grants ?? []).map((grant) => ({
+							resourceType: grant.resource_type,
+							resourceId: grant.resource_id,
+							permissions: grant.permissions.filter(isOrgPermission),
+						})),
+					}),
+				)
+			})
 		})
 	},
 })
@@ -118,12 +127,19 @@ export const profileListCapability = defineDomainCapability(domain, {
 			.optional()
 			.describe('Owners only: list every profile in the org.'),
 	}),
-	async handler(args, ctx) {
-		return {
-			profiles: await listProfiles(await caller(ctx), {
-				allMembers: args.all_members === true,
-			}),
-		}
+	handler(args, ctx) {
+		return Effect.gen(function* () {
+			return {
+				profiles: yield* Effect.gen(function* () {
+					const awaited1 = yield* legacy('caller', () => caller(ctx))
+					return yield* legacy('listProfiles', () =>
+						listProfiles(awaited1, {
+							allMembers: args.all_members === true,
+						}),
+					)
+				}),
+			}
+		})
 	},
 })
 
@@ -139,8 +155,15 @@ export const profileGetCapability = defineDomainCapability(domain, {
 	idempotent: true,
 	destructive: false,
 	inputSchema: z.object({ profile_id: idSchema }),
-	async handler(args, ctx) {
-		return await getProfile(await caller(ctx), args.profile_id)
+	handler(args, ctx) {
+		return Effect.gen(function* () {
+			return yield* Effect.gen(function* () {
+				const awaited1 = yield* legacy('caller', () => caller(ctx))
+				return yield* legacy('getProfile', () =>
+					getProfile(awaited1, args.profile_id),
+				)
+			})
+		})
 	},
 })
 
@@ -167,21 +190,27 @@ export const profileUpdateCapability = defineDomainCapability(domain, {
 				'The team this agent profile is for (null clears). Grants nothing; an execution context for that team logged in as this profile then reads as set up correctly.',
 			),
 	}),
-	async handler(args, ctx) {
-		const resolved = await caller(ctx)
-		const assignedTeamId =
-			args.team_slug === undefined
-				? undefined
-				: args.team_slug === null
-					? null
-					: await resolveTeamId(ctx.env.APP_DB, resolved.orgId, {
-							teamId: null,
-							teamSlug: args.team_slug,
-						})
-		return await updateProfile(resolved, {
-			profileId: args.profile_id,
-			...(args.expires_at !== undefined ? { expiresAt: args.expires_at } : {}),
-			...(assignedTeamId !== undefined ? { assignedTeamId } : {}),
+	handler(args, ctx) {
+		return Effect.gen(function* () {
+			const resolved = yield* legacy('caller', () => caller(ctx))
+			const assignedTeamId =
+				args.team_slug === undefined
+					? undefined
+					: args.team_slug === null
+						? null
+						: yield* resolveTeamId(ctx.env.APP_DB, resolved.orgId, {
+								teamId: null,
+								teamSlug: args.team_slug,
+							})
+			return yield* legacy('updateProfile', () =>
+				updateProfile(resolved, {
+					profileId: args.profile_id,
+					...(args.expires_at !== undefined
+						? { expiresAt: args.expires_at }
+						: {}),
+					...(assignedTeamId !== undefined ? { assignedTeamId } : {}),
+				}),
+			)
 		})
 	},
 })
@@ -198,9 +227,16 @@ export const profileRevokeCapability = defineDomainCapability(domain, {
 	idempotent: true,
 	destructive: true,
 	inputSchema: z.object({ profile_id: idSchema }),
-	async handler(args, ctx) {
-		return await revokeProfile(await caller(ctx), {
-			profileId: args.profile_id,
+	handler(args, ctx) {
+		return Effect.gen(function* () {
+			return yield* Effect.gen(function* () {
+				const awaited1 = yield* legacy('caller', () => caller(ctx))
+				return yield* legacy('revokeProfile', () =>
+					revokeProfile(awaited1, {
+						profileId: args.profile_id,
+					}),
+				)
+			})
 		})
 	},
 })

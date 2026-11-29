@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	optionalOrgAuditWriter,
 	orgAuditCauseFromCaller,
@@ -69,42 +71,52 @@ export const metaMemoryDeleteCapability = defineDomainCapability(
 				),
 		}),
 		outputSchema,
-		async handler(args, ctx: CapabilityContext) {
-			if (!args.verified_by_agent) {
-				throw new Error(
-					'Agents must run metaMemoryVerify before calling metaMemoryDelete. Set verified_by_agent=true only after review.',
+		handler(args, ctx: CapabilityContext) {
+			return Effect.gen(function* () {
+				if (!args.verified_by_agent) {
+					return yield* Effect.fail(
+						new Error(
+							'Agents must run metaMemoryVerify before calling metaMemoryDelete. Set verified_by_agent=true only after review.',
+						),
+					)
+				}
+				const auth = yield* authorizePersonalMemory(
+					ctx,
+					'memory:delete',
+					args.memory_id,
 				)
-			}
-			const auth = await authorizePersonalMemory(
-				ctx,
-				'memory:delete',
-				args.memory_id,
-			)
-			const existing = await getMemory({
-				env: ctx.env,
-				userId: auth.userId,
-				memoryId: args.memory_id,
+				const existing = yield* legacy('getMemory', () =>
+					getMemory({
+						env: ctx.env,
+						userId: auth.userId,
+						memoryId: args.memory_id,
+					}),
+				)
+				if (!existing) {
+					return yield* Effect.fail(
+						new Error(getMemoryMutationNotFoundMessage(args.memory_id)),
+					)
+				}
+				const memory = yield* legacy('deleteMemory', () =>
+					deleteMemory({
+						env: ctx.env,
+						userId: auth.userId,
+						memoryId: args.memory_id,
+						force: args.force ?? false,
+						audit: optionalOrgAuditWriter(
+							ctx.env,
+							ctx.callerContext.request ?? null,
+							orgAuditCauseFromCaller(ctx.callerContext),
+						),
+					}),
+				)
+				return {
+					ok: true,
+					force: args.force ?? false,
+					memory: formatMemoryRecord(memory),
+					guidance: `${verifyFirstGuidance} Use soft delete by default; reserve force=true for records that should be removed permanently.`,
+				}
 			})
-			if (!existing) {
-				throw new Error(getMemoryMutationNotFoundMessage(args.memory_id))
-			}
-			const memory = await deleteMemory({
-				env: ctx.env,
-				userId: auth.userId,
-				memoryId: args.memory_id,
-				force: args.force ?? false,
-				audit: optionalOrgAuditWriter(
-					ctx.env,
-					ctx.callerContext.request ?? null,
-					orgAuditCauseFromCaller(ctx.callerContext),
-				),
-			})
-			return {
-				ok: true,
-				force: args.force ?? false,
-				memory: formatMemoryRecord(memory),
-				guidance: `${verifyFirstGuidance} Use soft delete by default; reserve force=true for records that should be removed permanently.`,
-			}
 		},
 	},
 )

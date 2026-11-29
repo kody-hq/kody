@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import {
@@ -33,11 +34,13 @@ export const jobUpdateCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema: jobUpdateInputSchema,
 		outputSchema: jobViewOutputSchema,
-		async handler(args: JobUpdateCapabilityInput, ctx) {
-			return updateJobFromArgs({
-				env: ctx.env,
-				callerContext: ctx.callerContext,
-				args,
+		handler(args: JobUpdateCapabilityInput, ctx) {
+			return Effect.gen(function* () {
+				return yield* updateJobFromArgs({
+					env: ctx.env,
+					callerContext: ctx.callerContext,
+					args,
+				})
 			})
 		},
 	},

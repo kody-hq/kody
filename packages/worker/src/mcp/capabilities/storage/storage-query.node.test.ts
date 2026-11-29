@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -86,15 +87,17 @@ test('storageQuery wraps Durable Object SQL caller mistakes and rethrows platfor
 	)
 
 	await expect(
-		storageQueryCapability.handler(
-			{
-				storage_id: 'storage-1',
-				query: 'SELECT * FROM articles',
-			},
-			{
-				env: {} as Env,
-				callerContext: createCallerContext(),
-			} as never,
+		runCapabilityEffect(
+			storageQueryCapability.handler(
+				{
+					storage_id: 'storage-1',
+					query: 'SELECT * FROM articles',
+				},
+				{
+					env: {} as Env,
+					callerContext: createCallerContext(),
+				} as never,
+			),
 		),
 	).rejects.toSatisfy(
 		(error: unknown) =>
@@ -110,16 +113,18 @@ test('storageQuery wraps Durable Object SQL caller mistakes and rethrows platfor
 	)
 
 	await expect(
-		storageQueryCapability.handler(
-			{
-				storage_id: 'storage-1',
-				query: 'INSERT INTO probe_t (parent_id) VALUES (99)',
-				writable: true,
-			},
-			{
-				env: {} as Env,
-				callerContext: createCallerContext(),
-			} as never,
+		runCapabilityEffect(
+			storageQueryCapability.handler(
+				{
+					storage_id: 'storage-1',
+					query: 'INSERT INTO probe_t (parent_id) VALUES (99)',
+					writable: true,
+				},
+				{
+					env: {} as Env,
+					callerContext: createCallerContext(),
+				} as never,
+			),
 		),
 	).rejects.toSatisfy(
 		(error: unknown) =>
@@ -132,15 +137,17 @@ test('storageQuery wraps Durable Object SQL caller mistakes and rethrows platfor
 	mockModule.sqlQuery.mockRejectedValueOnce(new Error(ceilingMessage))
 
 	await expect(
-		storageQueryCapability.handler(
-			{
-				storage_id: 'storage-1',
-				query: 'SELECT * FROM huge',
-			},
-			{
-				env: {} as Env,
-				callerContext: createCallerContext(),
-			} as never,
+		runCapabilityEffect(
+			storageQueryCapability.handler(
+				{
+					storage_id: 'storage-1',
+					query: 'SELECT * FROM huge',
+				},
+				{
+					env: {} as Env,
+					callerContext: createCallerContext(),
+				} as never,
+			),
 		),
 	).rejects.toSatisfy(
 		(error: unknown) =>
@@ -153,15 +160,17 @@ test('storageQuery wraps Durable Object SQL caller mistakes and rethrows platfor
 	mockModule.sqlQuery.mockRejectedValueOnce(platformError)
 
 	await expect(
-		storageQueryCapability.handler(
-			{
-				storage_id: 'storage-1',
-				query: 'SELECT 1',
-			},
-			{
-				env: {} as Env,
-				callerContext: createCallerContext(),
-			} as never,
+		runCapabilityEffect(
+			storageQueryCapability.handler(
+				{
+					storage_id: 'storage-1',
+					query: 'SELECT 1',
+				},
+				{
+					env: {} as Env,
+					callerContext: createCallerContext(),
+				} as never,
+			),
 		),
 	).rejects.toBe(platformError)
 })
@@ -172,15 +181,17 @@ test('storageQuery denies package runtimes buckets their package does not own', 
 	mockModule.sqlQuery.mockClear()
 
 	await expect(
-		storageQueryCapability.handler(
-			{
-				storage_id: buildPackageStorageId(victimPackageId),
-				query: 'SELECT * FROM secrets',
-			},
-			{
-				env: {} as Env,
-				callerContext: createPackageCallerContext(packageId),
-			} as never,
+		runCapabilityEffect(
+			storageQueryCapability.handler(
+				{
+					storage_id: buildPackageStorageId(victimPackageId),
+					query: 'SELECT * FROM secrets',
+				},
+				{
+					env: {} as Env,
+					callerContext: createPackageCallerContext(packageId),
+				} as never,
+			),
 		),
 	).rejects.toSatisfy(
 		(error: unknown) =>
@@ -203,15 +214,17 @@ test('storageQuery denies package runtimes buckets their package does not own', 
 		rowsWritten: 0,
 		truncated: false,
 	})
-	const ownBucketResult = await storageQueryCapability.handler(
-		{
-			storage_id: buildPackageStorageId(packageId),
-			query: 'SELECT id FROM notes',
-		},
-		{
-			env: {} as Env,
-			callerContext: createPackageCallerContext(packageId),
-		} as never,
+	const ownBucketResult = await runCapabilityEffect(
+		storageQueryCapability.handler(
+			{
+				storage_id: buildPackageStorageId(packageId),
+				query: 'SELECT id FROM notes',
+			},
+			{
+				env: {} as Env,
+				callerContext: createPackageCallerContext(packageId),
+			} as never,
+		),
 	)
 	expect(ownBucketResult.storage_id).toBe(buildPackageStorageId(packageId))
 	expect(mockModule.authorizePackageWrite).toHaveBeenCalled()
@@ -236,38 +249,40 @@ test('writable storageQuery entitlements use the bound org, not the personal pla
 		truncated: false,
 	})
 
-	await storageQueryCapability.handler(
-		{
-			storage_id: buildPackageStorageId(packageId),
-			query: 'INSERT INTO notes (body) VALUES (?)',
-			params: ['hello'],
-			writable: true,
-		},
-		{
-			env: {} as Env,
-			callerContext: createMcpCallerContext({
-				source: { kind: 'mcp-oauth' },
-				baseUrl: 'https://example.com',
-				executionOrigin: 'background',
-				user: {
-					userId: personIdFromStored('user-1'),
-					email: 'user@example.com',
-					displayName: 'User',
-				},
-				orgBinding: {
-					org: { id: teamOrgId, slug: 'acme' },
-					// Owner compiles without APP_DB; the entitlement args are
-					// what this regression asserts.
-					role: 'owner',
-				},
-				storageContext: {
-					sessionId: null,
-					appId: packageId,
-					packageId,
-					storageId: buildPackageStorageId(packageId),
-				},
-			}),
-		} as never,
+	await runCapabilityEffect(
+		storageQueryCapability.handler(
+			{
+				storage_id: buildPackageStorageId(packageId),
+				query: 'INSERT INTO notes (body) VALUES (?)',
+				params: ['hello'],
+				writable: true,
+			},
+			{
+				env: {} as Env,
+				callerContext: createMcpCallerContext({
+					source: { kind: 'mcp-oauth' },
+					baseUrl: 'https://example.com',
+					executionOrigin: 'background',
+					user: {
+						userId: personIdFromStored('user-1'),
+						email: 'user@example.com',
+						displayName: 'User',
+					},
+					orgBinding: {
+						org: { id: teamOrgId, slug: 'acme' },
+						// Owner compiles without APP_DB; the entitlement args are
+						// what this regression asserts.
+						role: 'owner',
+					},
+					storageContext: {
+						sessionId: null,
+						appId: packageId,
+						packageId,
+						storageId: buildPackageStorageId(packageId),
+					},
+				}),
+			} as never,
+		),
 	)
 
 	expect(mockModule.writeStorageWithinEntitlement).toHaveBeenCalledWith(

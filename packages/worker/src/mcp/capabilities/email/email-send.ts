@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -57,29 +59,33 @@ export const emailSendCapability = defineDomainCapability(
 			status: z.string(),
 			error: z.string().nullable(),
 		}),
-		async handler(args, ctx) {
-			const user = await requireVerifiedEmailAccountUser(ctx)
-			const result = await sendOutboundEmail({
-				env: ctx.env,
-				userId: emailOwnerOrgId(ctx, user),
-				actorPersonId: user.userId,
-				request: ctx.callerContext.request,
-				accountEmail: user.email,
-				recipientPolicy: 'self',
-				to: args.to ?? null,
-				subject: args.subject,
-				text: args.text ?? null,
-				html: args.html ?? null,
-				from: args.from ?? null,
-				replyTo: args.reply_to ?? null,
-				attachments: toOutboundEmailAttachments(args.attachments),
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const user = yield* requireVerifiedEmailAccountUser(ctx)
+				const result = yield* legacy('sendOutboundEmail', () =>
+					sendOutboundEmail({
+						env: ctx.env,
+						userId: emailOwnerOrgId(ctx, user),
+						actorPersonId: user.userId,
+						request: ctx.callerContext.request,
+						accountEmail: user.email,
+						recipientPolicy: 'self',
+						to: args.to ?? null,
+						subject: args.subject,
+						text: args.text ?? null,
+						html: args.html ?? null,
+						from: args.from ?? null,
+						replyTo: args.reply_to ?? null,
+						attachments: toOutboundEmailAttachments(args.attachments),
+					}),
+				)
+				return {
+					message: toMessageSummary(result.message),
+					provider_message_id: result.providerMessageId,
+					status: result.status,
+					error: result.error,
+				}
 			})
-			return {
-				message: toMessageSummary(result.message),
-				provider_message_id: result.providerMessageId,
-				status: result.status,
-				error: result.error,
-			}
 		},
 	},
 )

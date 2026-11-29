@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import {
@@ -25,34 +27,43 @@ export const emailInboxListCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema: emptyCapabilityInputSchema,
 		outputSchema: emailInboxListSchema,
-		async handler(_args, ctx) {
-			const user = await requireVerifiedEmailAccountUser(ctx)
-			const ownerId = emailOwnerOrgId(ctx, user)
-			const [inboxes, addresses] = await Promise.all([
-				listEmailInboxesForUser({ db: ctx.env.APP_DB, userId: ownerId }),
-				listEmailInboxAddressesForUser({
-					db: ctx.env.APP_DB,
-					userId: ownerId,
-				}),
-			])
-			return {
-				inboxes: inboxes.map((inbox) => ({
-					id: inbox.id,
-					name: inbox.name,
-					description: inbox.description,
-					enabled: inbox.enabled,
-					addresses: addresses
-						.filter((address) => address.inboxId === inbox.id)
-						.map((address) => ({
-							id: address.id,
-							address: address.address,
-							enabled: address.enabled,
-							created_at: address.createdAt,
-						})),
-					created_at: inbox.createdAt,
-					updated_at: inbox.updatedAt,
-				})),
-			}
+		handler(_args, ctx) {
+			return Effect.gen(function* () {
+				const user = yield* requireVerifiedEmailAccountUser(ctx)
+				const ownerId = emailOwnerOrgId(ctx, user)
+				const [inboxes, addresses] = yield* Effect.all(
+					[
+						legacy('listEmailInboxesForUser', () =>
+							listEmailInboxesForUser({ db: ctx.env.APP_DB, userId: ownerId }),
+						),
+						legacy('listEmailInboxAddressesForUser', () =>
+							listEmailInboxAddressesForUser({
+								db: ctx.env.APP_DB,
+								userId: ownerId,
+							}),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return {
+					inboxes: inboxes.map((inbox) => ({
+						id: inbox.id,
+						name: inbox.name,
+						description: inbox.description,
+						enabled: inbox.enabled,
+						addresses: addresses
+							.filter((address) => address.inboxId === inbox.id)
+							.map((address) => ({
+								id: address.id,
+								address: address.address,
+								enabled: address.enabled,
+								created_at: address.createdAt,
+							})),
+						created_at: inbox.createdAt,
+						updated_at: inbox.updatedAt,
+					})),
+				}
+			})
 		},
 	},
 )

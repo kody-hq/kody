@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Clock from 'effect/Clock'
 import { retiredOrgPermissionNames } from '@kody-internal/shared/org-permissions.ts'
 import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
 import { z } from 'zod'
@@ -141,67 +144,81 @@ export const cliCredentialBootstrapCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx: CapabilityContext) {
-			if (!ctx.openApiPrincipal || ctx.localExecuteHop) {
-				throw new McpCallerError(cliCredentialBootstrapExecuteRefusal)
-			}
-			const user = requireMcpUser(ctx.callerContext)
-			const input = inputSchema.parse(args ?? {})
-			const storageContext = ctx.callerContext.storageContext
-			if (storageContext?.packageId || storageContext?.appId) {
-				throw new McpCallerError(
-					'cliCredentialBootstrap cannot run inside saved-package, job, webhook, or app runtimes. Call it from the MCP api tool or the Open API.',
-				)
-			}
-			if (ctx.callerContext.request?.credential.profileId) {
-				throw new McpCallerError(
-					'cliCredentialBootstrap is not available to a profile. Mint a profile token with tokenCreate (profile_id) or profileHandoff instead.',
-				)
-			}
-			const parentToken =
-				ctx.openApiPrincipal?.kind === 'token'
-					? ctx.openApiPrincipal.token
-					: undefined
-			const credentialScopes = ctx.callerContext.request?.credential.scopes
-			// A child never exceeds its parent: an API token caps scopes and
-			// absolute expiry; a session that narrows scopes caps scopes.
-			const parent = parentToken
-				? {
-						scopes: parentToken.scopes,
-						maxExpiresAt: parentToken.max_expires_at,
-					}
-				: credentialScopes
+		handler(args, ctx: CapabilityContext) {
+			return Effect.gen(function* () {
+				if (!ctx.openApiPrincipal || ctx.localExecuteHop) {
+					return yield* Effect.fail(
+						new McpCallerError(cliCredentialBootstrapExecuteRefusal),
+					)
+				}
+				const user = requireMcpUser(ctx.callerContext)
+				const input = inputSchema.parse(args ?? {})
+				const storageContext = ctx.callerContext.storageContext
+				if (storageContext?.packageId || storageContext?.appId) {
+					return yield* Effect.fail(
+						new McpCallerError(
+							'cliCredentialBootstrap cannot run inside saved-package, job, webhook, or app runtimes. Call it from the MCP api tool or the Open API.',
+						),
+					)
+				}
+				if (ctx.callerContext.request?.credential.profileId) {
+					return yield* Effect.fail(
+						new McpCallerError(
+							'cliCredentialBootstrap is not available to a profile. Mint a profile token with tokenCreate (profile_id) or profileHandoff instead.',
+						),
+					)
+				}
+				const parentToken =
+					ctx.openApiPrincipal?.kind === 'token'
+						? ctx.openApiPrincipal.token
+						: undefined
+				const credentialScopes = ctx.callerContext.request?.credential.scopes
+				// A child never exceeds its parent: an API token caps scopes and
+				// absolute expiry; a session that narrows scopes caps scopes.
+				const parent = parentToken
 					? {
-							scopes: credentialScopes,
-							maxExpiresAt: new Date(
-								Date.now() + apiTokenPolicy.maxMaxLifetimeSeconds * 1000,
-							).toISOString(),
+							scopes: parentToken.scopes,
+							maxExpiresAt: parentToken.max_expires_at,
 						}
-					: undefined
-			// An org-bound parent token must not widen into a user-owned child.
-			const orgBoundParent =
-				parentToken?.org_binding === 'org' ? parentToken : undefined
-			return mintCliCredentialBootstrap({
-				db: ctx.env.APP_DB,
-				// person-keyed (not personal org): api_tokens.user_id is the person
-				userId: personalOrgId(user.userId),
-				orgId: orgBoundParent
-					? orgBoundParent.org_id
-					: (ctx.callerContext.request?.org.id ?? personalOrgIdForPerson(user)),
-				...(orgBoundParent ? { orgBinding: 'org' as const } : {}),
-				...(input.name === undefined ? {} : { name: input.name }),
-				...(input.scopes === undefined ? {} : { scopes: input.scopes }),
-				...(input.lifetime === undefined ? {} : { lifetime: input.lifetime }),
-				...(input.idle_ttl_seconds === undefined
-					? {}
-					: { idleTtlSeconds: input.idle_ttl_seconds }),
-				...(input.max_lifetime_seconds === undefined
-					? {}
-					: { maxLifetimeSeconds: input.max_lifetime_seconds }),
-				...(input.redeem_ttl_seconds === undefined
-					? {}
-					: { redeemTtlSeconds: input.redeem_ttl_seconds }),
-				...(parent ? { parent } : {}),
+					: credentialScopes
+						? {
+								scopes: credentialScopes,
+								maxExpiresAt: new Date(
+									(yield* Clock.currentTimeMillis) +
+										apiTokenPolicy.maxMaxLifetimeSeconds * 1000,
+								).toISOString(),
+							}
+						: undefined
+				// An org-bound parent token must not widen into a user-owned child.
+				const orgBoundParent =
+					parentToken?.org_binding === 'org' ? parentToken : undefined
+				return yield* legacy('mintCliCredentialBootstrap', () =>
+					mintCliCredentialBootstrap({
+						db: ctx.env.APP_DB,
+						// person-keyed (not personal org): api_tokens.user_id is the person
+						userId: personalOrgId(user.userId),
+						orgId: orgBoundParent
+							? orgBoundParent.org_id
+							: (ctx.callerContext.request?.org.id ??
+								personalOrgIdForPerson(user)),
+						...(orgBoundParent ? { orgBinding: 'org' as const } : {}),
+						...(input.name === undefined ? {} : { name: input.name }),
+						...(input.scopes === undefined ? {} : { scopes: input.scopes }),
+						...(input.lifetime === undefined
+							? {}
+							: { lifetime: input.lifetime }),
+						...(input.idle_ttl_seconds === undefined
+							? {}
+							: { idleTtlSeconds: input.idle_ttl_seconds }),
+						...(input.max_lifetime_seconds === undefined
+							? {}
+							: { maxLifetimeSeconds: input.max_lifetime_seconds }),
+						...(input.redeem_ttl_seconds === undefined
+							? {}
+							: { redeemTtlSeconds: input.redeem_ttl_seconds }),
+						...(parent ? { parent } : {}),
+					}),
+				)
 			})
 		},
 	},

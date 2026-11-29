@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Duration from 'effect/Duration'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -108,103 +115,118 @@ export const metaListCapabilitiesCapability = defineDomainCapability(
 				),
 		}),
 		outputSchema,
-		async handler(
+		handler(
 			args: { domain?: string; detail?: boolean },
 			ctx: CapabilityContext,
 		) {
-			// Avoid a module cycle: registry -> builtin domains -> meta domain -> this file.
-			const { getCapabilityRegistryForContext } =
-				await import('#mcp/capabilities/registry.ts')
-			const { filterCapabilityRegistryMcpServersForCaller } =
-				await import('#mcp/capabilities/access-control.ts')
-			const { listVisibleEnabledMcpServerRefsCached } =
-				await import('#worker/mcp-client/settings-service.ts')
-			const runtimeRegistry = await getCapabilityRegistryForContext({
-				env: ctx.env,
-				callerContext: ctx.callerContext,
-			})
-			// Match registry synthesis: MCP servers are org-owned, so visibility
-			// must use the bound org (ownerIdFromCaller), not the personal org.
-			// Otherwise team tools appear in the runtime registry but get filtered
-			// out of metaListCapabilities / discovery.
-			const ownerId = ownerIdFromCaller(ctx.callerContext) || null
-			const registry = ownerId
-				? filterCapabilityRegistryMcpServersForCaller(
-						runtimeRegistry,
-						new Set(
-							(
-								await listVisibleEnabledMcpServerRefsCached({
-									env: ctx.env,
-									userId: ownerId,
-									packageId: ctx.callerContext.storageContext?.packageId,
-								}).catch(() => [])
-							).map((ref) => ref.serverId),
-						),
-					)
-				: runtimeRegistry
-			if (!args.domain) {
-				const domains = buildDomainIndexMatches({
-					capabilityDomains: registry.capabilityDomains ?? [],
-					capabilitySpecs: registry.capabilitySpecs,
-				}).map((domain) => {
-					if (domain.type !== 'domain') {
-						throw new Error('Domain index contained a non-domain match.')
-					}
-					return {
-						id: domain.name,
-						description: domain.description,
-						capabilityCount: domain.capabilityCount,
-						sampleCapabilities: domain.sampleCapabilities,
-					}
+			return Effect.gen(function* () {
+				// Avoid a module cycle: registry -> builtin domains -> meta domain -> this file.
+				const { getCapabilityRegistryForContext } = yield* outbound(
+					'meta.meta-list-capabilities.call',
+					() => import('#mcp/capabilities/registry.ts'),
+					{ timeout: Duration.infinity },
+				).pipe(Effect.mapError(outboundCause))
+				const { filterCapabilityRegistryMcpServersForCaller } = yield* outbound(
+					'meta.meta-list-capabilities.call',
+					() => import('#mcp/capabilities/access-control.ts'),
+					{ timeout: Duration.infinity },
+				).pipe(Effect.mapError(outboundCause))
+				const { listVisibleEnabledMcpServerRefsCached } = yield* outbound(
+					'meta.meta-list-capabilities.call',
+					() => import('#worker/mcp-client/settings-service.ts'),
+					{ timeout: Duration.infinity },
+				).pipe(Effect.mapError(outboundCause))
+				const runtimeRegistry = yield* getCapabilityRegistryForContext({
+					env: ctx.env,
+					callerContext: ctx.callerContext,
 				})
-				return {
-					total: domains.length,
-					domains,
+				// Match registry synthesis: MCP servers are org-owned, so visibility
+				// must use the bound org (ownerIdFromCaller), not the personal org.
+				// Otherwise team tools appear in the runtime registry but get filtered
+				// out of metaListCapabilities / discovery.
+				const ownerId = ownerIdFromCaller(ctx.callerContext) || null
+				const registry = ownerId
+					? filterCapabilityRegistryMcpServersForCaller(
+							runtimeRegistry,
+							new Set(
+								(yield* legacy('listVisibleEnabledMcpServerRefsCached', () =>
+									listVisibleEnabledMcpServerRefsCached({
+										env: ctx.env,
+										userId: ownerId,
+										packageId: ctx.callerContext.storageContext?.packageId,
+									}),
+								).pipe(
+									Effect.catch(() =>
+										Effect.try({ try: () => [], catch: (error) => error }),
+									),
+								)).map((ref) => ref.serverId),
+							),
+						)
+					: runtimeRegistry
+				if (!args.domain) {
+					const domains = buildDomainIndexMatches({
+						capabilityDomains: registry.capabilityDomains ?? [],
+						capabilitySpecs: registry.capabilitySpecs,
+					}).map((domain) => {
+						if (domain.type !== 'domain') {
+							throw new Error('Domain index contained a non-domain match.')
+						}
+						return {
+							id: domain.name,
+							description: domain.description,
+							capabilityCount: domain.capabilityCount,
+							sampleCapabilities: domain.sampleCapabilities,
+						}
+					})
+					return {
+						total: domains.length,
+						domains,
+					}
 				}
-			}
-			const allCapabilities = Object.values(registry.capabilitySpecs)
-				.map((spec) =>
-					args.detail
-						? {
-								name: spec.name,
-								domain: spec.domain,
-								description: spec.description,
-								keywords: spec.keywords,
-								readOnly: spec.readOnly,
-								idempotent: spec.idempotent,
-								destructive: spec.destructive,
-								source: spec.source,
-								...(spec.mcpServer ? { mcpServer: spec.mcpServer } : {}),
-								requiredInputFields: spec.requiredInputFields,
-								inputTypeDefinition: spec.inputTypeDefinition,
-								...(spec.outputTypeDefinition
-									? { outputTypeDefinition: spec.outputTypeDefinition }
-									: {}),
-								inputFields: spec.inputFields,
-								outputFields: spec.outputFields,
-							}
-						: {
-								name: spec.name,
-								domain: spec.domain,
-								description: spec.description,
-								keywords: spec.keywords,
-								readOnly: spec.readOnly,
-								idempotent: spec.idempotent,
-								destructive: spec.destructive,
-								source: spec.source,
-								...(spec.mcpServer ? { mcpServer: spec.mcpServer } : {}),
-								requiredInputFields: spec.requiredInputFields,
-							},
+				const allCapabilities = Object.values(registry.capabilitySpecs)
+					.map((spec) =>
+						args.detail
+							? {
+									name: spec.name,
+									domain: spec.domain,
+									description: spec.description,
+									keywords: spec.keywords,
+									readOnly: spec.readOnly,
+									idempotent: spec.idempotent,
+									destructive: spec.destructive,
+									source: spec.source,
+									...(spec.mcpServer ? { mcpServer: spec.mcpServer } : {}),
+									requiredInputFields: spec.requiredInputFields,
+									inputTypeDefinition: spec.inputTypeDefinition,
+									...(spec.outputTypeDefinition
+										? { outputTypeDefinition: spec.outputTypeDefinition }
+										: {}),
+									inputFields: spec.inputFields,
+									outputFields: spec.outputFields,
+								}
+							: {
+									name: spec.name,
+									domain: spec.domain,
+									description: spec.description,
+									keywords: spec.keywords,
+									readOnly: spec.readOnly,
+									idempotent: spec.idempotent,
+									destructive: spec.destructive,
+									source: spec.source,
+									...(spec.mcpServer ? { mcpServer: spec.mcpServer } : {}),
+									requiredInputFields: spec.requiredInputFields,
+								},
+					)
+					.sort(compareCapabilities)
+				const filteredCapabilities = applyDomainFilter(
+					allCapabilities,
+					args.domain,
 				)
-				.sort(compareCapabilities)
-			const filteredCapabilities = applyDomainFilter(
-				allCapabilities,
-				args.domain,
-			)
-			return {
-				total: filteredCapabilities.length,
-				capabilities: filteredCapabilities,
-			}
+				return {
+					total: filteredCapabilities.length,
+					capabilities: filteredCapabilities,
+				}
+			})
 		},
 	},
 )

@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	personIdFromStored,
 	ownerIdFromStored,
@@ -95,27 +96,31 @@ function meterStub(env: Env, userId: string) {
 test('usageTrendGet requires a signed-in user', async () => {
 	const { env } = createTrendEnv()
 	await expect(
-		usageTrendGetCapability.handler(
-			{},
-			{
-				env,
-				callerContext: createMcpCallerContext({
-					source: { kind: 'mcp-oauth' },
-					baseUrl: 'https://example.com',
-				}),
-			},
+		runCapabilityEffect(
+			usageTrendGetCapability.handler(
+				{},
+				{
+					env,
+					callerContext: createMcpCallerContext({
+						source: { kind: 'mcp-oauth' },
+						baseUrl: 'https://example.com',
+					}),
+				},
+			),
 		),
 	).rejects.toThrow(/Authenticated MCP user/)
 })
 
 test('usageTrendGet returns a zero-filled retention window when empty', async () => {
 	const { env, stableUserId } = createTrendEnv()
-	const result = await usageTrendGetCapability.handler(
-		{},
-		{
-			env,
-			callerContext: callerContext(stableUserId),
-		},
+	const result = await runCapabilityEffect(
+		usageTrendGetCapability.handler(
+			{},
+			{
+				env,
+				callerContext: callerContext(stableUserId),
+			},
+		),
 	)
 
 	expect(result.retentionDays).toBe(userMeterDailyCounterRetentionDays)
@@ -255,12 +260,14 @@ test('usageTrendGet maps partial days and monthly rollups for the signed-in user
 		createdAt: liveNow.toISOString(),
 	})
 
-	const capabilityResult = await usageTrendGetCapability.handler(
-		{},
-		{
-			env: liveEnv.env,
-			callerContext: callerContext(liveEnv.stableUserId),
-		},
+	const capabilityResult = await runCapabilityEffect(
+		usageTrendGetCapability.handler(
+			{},
+			{
+				env: liveEnv.env,
+				callerContext: callerContext(liveEnv.stableUserId),
+			},
+		),
 	)
 	expect(
 		capabilityResult.days.find((day) => day.day === liveYesterday),
@@ -282,24 +289,26 @@ test('usageTrendGet on a team-bound connection reads the team org meter', async 
 	await admitExecuteCalls(env, stableUserId, now, 2)
 	await admitExecuteCalls(env, teamOrgId, now, 6)
 
-	const result = await usageTrendGetCapability.handler(
-		{},
-		{
-			env,
-			callerContext: createMcpCallerContext({
-				source: { kind: 'mcp-oauth' },
-				baseUrl: 'https://example.com',
-				user: {
-					userId: personIdFromStored(stableUserId),
-					email,
-					displayName: 'Usage Trend',
-				},
-				orgBinding: {
-					org: { id: ownerIdFromStored(teamOrgId), slug: 'usage-trend-team' },
-					role: 'owner',
-				},
-			}),
-		},
+	const result = await runCapabilityEffect(
+		usageTrendGetCapability.handler(
+			{},
+			{
+				env,
+				callerContext: createMcpCallerContext({
+					source: { kind: 'mcp-oauth' },
+					baseUrl: 'https://example.com',
+					user: {
+						userId: personIdFromStored(stableUserId),
+						email,
+						displayName: 'Usage Trend',
+					},
+					orgBinding: {
+						org: { id: ownerIdFromStored(teamOrgId), slug: 'usage-trend-team' },
+						role: 'owner',
+					},
+				}),
+			},
+		),
 	)
 	expect(result.days.find((day) => day.day === utcDayKey(now))?.execute).toBe(6)
 })

@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -90,13 +91,15 @@ function outboundMessage(overrides: Record<string, unknown>) {
 
 test('emailReply gates unverified accounts, surfaces failed delivery, and forwards attachments', async () => {
 	await expect(
-		emailReplyCapability.handler(
-			{
-				message_id: 'inbound-1',
-				from: 'kody@heykody.dev',
-				text: 'Reply body',
-			},
-			createContext({ emailVerifiedAt: null }),
+		runCapabilityEffect(
+			emailReplyCapability.handler(
+				{
+					message_id: 'inbound-1',
+					from: 'kody@heykody.dev',
+					text: 'Reply body',
+				},
+				createContext({ emailVerifiedAt: null }),
+			),
 		),
 	).rejects.toThrow(/Account email is not verified/)
 	expect(mocks.sendOutboundEmail).not.toHaveBeenCalled()
@@ -114,12 +117,14 @@ test('emailReply gates unverified accounts, surfaces failed delivery, and forwar
 	})
 
 	await expect(
-		emailReplyCapability.handler(
-			{
-				message_id: 'inbound-1',
-				text: 'Reply body',
-			},
-			createContext(),
+		runCapabilityEffect(
+			emailReplyCapability.handler(
+				{
+					message_id: 'inbound-1',
+					text: 'Reply body',
+				},
+				createContext(),
+			),
 		),
 	).rejects.toThrow(
 		'Email reply delivery failed: Invalid email address: Invalid input',
@@ -150,19 +155,21 @@ test('emailReply gates unverified accounts, surfaces failed delivery, and forwar
 		}),
 	})
 
-	await emailReplyCapability.handler(
-		{
-			message_id: 'inbound-1',
-			text: 'Reply body',
-			attachments: [
-				{
-					filename: 'notes.txt',
-					content_type: 'text/plain',
-					content_base64: 'aGVsbG8=',
-				},
-			],
-		},
-		createContext(),
+	await runCapabilityEffect(
+		emailReplyCapability.handler(
+			{
+				message_id: 'inbound-1',
+				text: 'Reply body',
+				attachments: [
+					{
+						filename: 'notes.txt',
+						content_type: 'text/plain',
+						content_base64: 'aGVsbG8=',
+					},
+				],
+			},
+			createContext(),
+		),
 	)
 	expect(mocks.sendOutboundEmail).toHaveBeenLastCalledWith(
 		expect.objectContaining({
@@ -195,13 +202,15 @@ test('emailReply forwards an explicit from alias and dedupes References', async 
 			sentAt: '2026-05-13T07:30:16.000Z',
 		}),
 	})
-	await emailReplyCapability.handler(
-		{
-			message_id: 'inbound-1',
-			text: 'Reply body',
-			from: 'examplebot+support@inbox.kody.codes',
-		},
-		createContext(),
+	await runCapabilityEffect(
+		emailReplyCapability.handler(
+			{
+				message_id: 'inbound-1',
+				text: 'Reply body',
+				from: 'examplebot+support@inbox.kody.codes',
+			},
+			createContext(),
+		),
 	)
 	expect(mocks.sendOutboundEmail).toHaveBeenLastCalledWith(
 		expect.objectContaining({
@@ -213,9 +222,11 @@ test('emailReply forwards an explicit from alias and dedupes References', async 
 	)
 
 	// Omitted from defers to the alias the original was sent to.
-	await emailReplyCapability.handler(
-		{ message_id: 'inbound-1', text: 'Reply body' },
-		createContext(),
+	await runCapabilityEffect(
+		emailReplyCapability.handler(
+			{ message_id: 'inbound-1', text: 'Reply body' },
+			createContext(),
+		),
 	)
 	expect(mocks.sendOutboundEmail).toHaveBeenLastCalledWith(
 		expect.objectContaining({ from: null }),
@@ -237,14 +248,16 @@ test('emailReply reply_all forwards drop_recipients and returns the recorded Cc'
 			sentAt: '2026-05-13T07:30:16.000Z',
 		}),
 	})
-	const result = await emailReplyCapability.handler(
-		{
-			message_id: 'inbound-1',
-			text: 'Reply body',
-			reply_all: true,
-			drop_recipients: ['erin@example.com'],
-		},
-		createContext(),
+	const result = await runCapabilityEffect(
+		emailReplyCapability.handler(
+			{
+				message_id: 'inbound-1',
+				text: 'Reply body',
+				reply_all: true,
+				drop_recipients: ['erin@example.com'],
+			},
+			createContext(),
+		),
 	)
 	expect(mocks.sendOutboundEmail).toHaveBeenLastCalledWith(
 		expect.objectContaining({
@@ -257,9 +270,11 @@ test('emailReply reply_all forwards drop_recipients and returns the recorded Cc'
 		cc_addresses: ['carol@example.com'],
 	})
 
-	await emailReplyCapability.handler(
-		{ message_id: 'inbound-1', text: 'Reply body' },
-		createContext(),
+	await runCapabilityEffect(
+		emailReplyCapability.handler(
+			{ message_id: 'inbound-1', text: 'Reply body' },
+			createContext(),
+		),
 	)
 	expect(mocks.sendOutboundEmail).toHaveBeenLastCalledWith(
 		expect.objectContaining({ replyAll: null }),
@@ -271,27 +286,31 @@ test('emailReply input refuses caller recipients and Bcc, and drop_recipients wi
 	mocks.sendOutboundEmail.mockClear()
 	for (const key of ['to', 'cc', 'bcc']) {
 		await expect(
-			emailReplyCapability.handler(
-				{
-					message_id: 'inbound-1',
-					text: 'Reply body',
-					reply_all: true,
-					[key]: ['eve@example.com'],
-				} as never,
-				createContext(),
+			runCapabilityEffect(
+				emailReplyCapability.handler(
+					{
+						message_id: 'inbound-1',
+						text: 'Reply body',
+						reply_all: true,
+						[key]: ['eve@example.com'],
+					} as never,
+					createContext(),
+				),
 			),
 		).rejects.toThrow(
 			/recipients come only from the stored message, and Bcc is never used/,
 		)
 	}
 	await expect(
-		emailReplyCapability.handler(
-			{
-				message_id: 'inbound-1',
-				text: 'Reply body',
-				drop_recipients: ['dan@example.com'],
-			},
-			createContext(),
+		runCapabilityEffect(
+			emailReplyCapability.handler(
+				{
+					message_id: 'inbound-1',
+					text: 'Reply body',
+					drop_recipients: ['dan@example.com'],
+				},
+				createContext(),
+			),
 		),
 	).rejects.toThrow(/drop_recipients only applies with reply_all: true/)
 	expect(mocks.sendOutboundEmail).not.toHaveBeenCalled()

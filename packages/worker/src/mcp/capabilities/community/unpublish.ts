@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { authorizePackageWrite } from '#worker/authorization/authorize.ts'
@@ -36,45 +38,59 @@ export const communityUnpublishCapability = defineDomainCapability(
 			listing_id: z.string(),
 			unpublished: z.literal(true),
 		}),
-		async handler(args, ctx) {
-			const user = requireMcpUser(ctx.callerContext)
-			const owner = await resolvePackageOwnerContext(ctx.env, {
-				user,
-				request: requireMcpRequest(ctx.callerContext),
-			})
-			const listing = await getCommunityListingById(ctx.env.APP_DB, {
-				listingId: args.listing_id,
-				includeDelisted: true,
-			})
-			if (!listing || listing.ownerUserId !== owner.ownerUserId) {
-				throw new McpCallerError(
-					`Catalog entry "${args.listing_id}" was not found.`,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const user = requireMcpUser(ctx.callerContext)
+				const owner = yield* legacy('resolvePackageOwnerContext', () =>
+					resolvePackageOwnerContext(ctx.env, {
+						user,
+						request: requireMcpRequest(ctx.callerContext),
+					}),
 				)
-			}
-			await authorizePackageWrite(
-				{ env: ctx.env, request: ctx.callerContext.request },
-				{
-					id: listing.packageId,
-					userId: listing.ownerUserId,
-					label: listing.name,
-				},
-				'package:publish',
-			)
-			if (args.confirm_name.trim() !== listing.kodyId) {
-				throw new McpCallerError(
-					`Making this package private unlists it from /community and 404s public URLs. Existing forks keep their copies. Confirm with the user, then pass confirm_name: "${listing.kodyId}" (the package slug).`,
+				const listing = yield* legacy('getCommunityListingById', () =>
+					getCommunityListingById(ctx.env.APP_DB, {
+						listingId: args.listing_id,
+						includeDelisted: true,
+					}),
 				)
-			}
-			await unpublishCommunityListing({
-				env: ctx.env,
-				userId: owner.ownerUserId,
-				actorUserId: owner.actorUserId,
-				listingId: args.listing_id,
+				if (!listing || listing.ownerUserId !== owner.ownerUserId) {
+					return yield* Effect.fail(
+						new McpCallerError(
+							`Catalog entry "${args.listing_id}" was not found.`,
+						),
+					)
+				}
+				yield* legacy('authorizePackageWrite', () =>
+					authorizePackageWrite(
+						{ env: ctx.env, request: ctx.callerContext.request },
+						{
+							id: listing.packageId,
+							userId: listing.ownerUserId,
+							label: listing.name,
+						},
+						'package:publish',
+					),
+				)
+				if (args.confirm_name.trim() !== listing.kodyId) {
+					return yield* Effect.fail(
+						new McpCallerError(
+							`Making this package private unlists it from /community and 404s public URLs. Existing forks keep their copies. Confirm with the user, then pass confirm_name: "${listing.kodyId}" (the package slug).`,
+						),
+					)
+				}
+				yield* legacy('unpublishCommunityListing', () =>
+					unpublishCommunityListing({
+						env: ctx.env,
+						userId: owner.ownerUserId,
+						actorUserId: owner.actorUserId,
+						listingId: args.listing_id,
+					}),
+				)
+				return {
+					listing_id: args.listing_id,
+					unpublished: true as const,
+				}
 			})
-			return {
-				listing_id: args.listing_id,
-				unpublished: true as const,
-			}
 		},
 	},
 )

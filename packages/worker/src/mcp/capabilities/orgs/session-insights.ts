@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Clock from 'effect/Clock'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -36,22 +39,26 @@ type CapabilityContext = {
 	callerContext: Parameters<typeof requireMcpRequest>[0]
 }
 
-async function ownerFor(
+const ownerFor: (
 	ctx: CapabilityContext,
 	scope: SessionInsightsScope,
-): Promise<SessionInsightsOwner> {
+) => Effect.Effect<SessionInsightsOwner, unknown> = Effect.fn(
+	'orgs.session-insights.ownerFor',
+)(function* (ctx: CapabilityContext, scope: SessionInsightsScope) {
 	const request = requireMcpRequest(ctx.callerContext)
 	if (scope === 'org') {
-		await authorize({ env: ctx.env, request }, 'org:write')
+		yield* legacy('authorize', () =>
+			authorize({ env: ctx.env, request }, 'org:write'),
+		)
 		return { orgId: request.org.id }
 	}
 	if (!request.actor) {
-		throw new McpCallerError(
-			'Your own session insights need a signed-in person.',
+		return yield* Effect.fail(
+			new McpCallerError('Your own session insights need a signed-in person.'),
 		)
 	}
 	return { orgId: request.org.id, userId: request.actor.userId }
-}
+})
 
 const entrySchema = z.object({
 	category_id: z.string(),
@@ -104,44 +111,48 @@ export const sessionInsightsGetCapability = defineDomainCapability(
 				}),
 			),
 		}),
-		async handler(args, ctx) {
-			const owner = await ownerFor(ctx, args.scope)
-			const view = await loadSessionInsights(ctx.env.APP_DB, {
-				owner,
-				now: new Date(),
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const owner = yield* ownerFor(ctx, args.scope)
+				const now = new Date(yield* Clock.currentTimeMillis)
+				const view = yield* legacy('loadSessionInsights', () =>
+					loadSessionInsights(ctx.env.APP_DB, {
+						owner,
+						now,
+					}),
+				)
+				return {
+					session_analytics: yield* legacy('loadOrgSessionAnalyticsState', () =>
+						loadOrgSessionAnalyticsState(ctx.env.APP_DB, owner.orgId),
+					),
+					scope: args.scope,
+					window_days: view.windowDays,
+					summary: {
+						sessions: view.summary.sessions,
+						linked_sessions: view.summary.linkedSessions,
+						ended_without_errors: view.summary.endedWithoutErrors,
+						stuck: view.summary.stuck,
+						recovered: view.summary.recovered,
+						nudged_sessions: view.summary.nudgedSessions,
+					},
+					entries: view.entries.map((entry) => ({
+						category_id: entry.categoryId,
+						category: entry.categoryName,
+						outcome: entry.outcome,
+						stuck_kind: entry.stuckKind,
+						stuck_tool: entry.stuckTool,
+						sessions: entry.sessions,
+						calls: entry.calls,
+						errors: entry.errors,
+					})),
+					clients: view.clients.map((client) => ({
+						client: client.clientName,
+						sessions: client.sessions,
+						ended_without_errors: client.endedWithoutErrors,
+						stuck: client.stuck,
+					})),
+				}
 			})
-			return {
-				session_analytics: await loadOrgSessionAnalyticsState(
-					ctx.env.APP_DB,
-					owner.orgId,
-				),
-				scope: args.scope,
-				window_days: view.windowDays,
-				summary: {
-					sessions: view.summary.sessions,
-					linked_sessions: view.summary.linkedSessions,
-					ended_without_errors: view.summary.endedWithoutErrors,
-					stuck: view.summary.stuck,
-					recovered: view.summary.recovered,
-					nudged_sessions: view.summary.nudgedSessions,
-				},
-				entries: view.entries.map((entry) => ({
-					category_id: entry.categoryId,
-					category: entry.categoryName,
-					outcome: entry.outcome,
-					stuck_kind: entry.stuckKind,
-					stuck_tool: entry.stuckTool,
-					sessions: entry.sessions,
-					calls: entry.calls,
-					errors: entry.errors,
-				})),
-				clients: view.clients.map((client) => ({
-					client: client.clientName,
-					sessions: client.sessions,
-					ended_without_errors: client.endedWithoutErrors,
-					stuck: client.stuck,
-				})),
-			}
 		},
 	},
 )
@@ -178,25 +189,31 @@ export const sessionInsightsDeleteCapability = defineDomainCapability(
 			scope: z.enum(sessionInsightsScopes),
 			deleted_rows: z.number(),
 		}),
-		async handler(args, ctx) {
-			if ((args.entry === undefined) === (args.all !== true)) {
-				throw new McpCallerError('Pass exactly one of entry or all: true.')
-			}
-			const owner = await ownerFor(ctx, args.scope)
-			const deleted = await deleteSessionInsights(ctx.env.APP_DB, {
-				owner,
-				...(args.entry
-					? {
-							entry: {
-								categoryId: args.entry.category_id,
-								outcome: args.entry.outcome,
-								stuckKind: args.entry.stuck_kind ?? null,
-								stuckTool: args.entry.stuck_tool ?? null,
-							},
-						}
-					: {}),
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				if ((args.entry === undefined) === (args.all !== true)) {
+					return yield* Effect.fail(
+						new McpCallerError('Pass exactly one of entry or all: true.'),
+					)
+				}
+				const owner = yield* ownerFor(ctx, args.scope)
+				const deleted = yield* legacy('deleteSessionInsights', () =>
+					deleteSessionInsights(ctx.env.APP_DB, {
+						owner,
+						...(args.entry
+							? {
+									entry: {
+										categoryId: args.entry.category_id,
+										outcome: args.entry.outcome,
+										stuckKind: args.entry.stuck_kind ?? null,
+										stuckTool: args.entry.stuck_tool ?? null,
+									},
+								}
+							: {}),
+					}),
+				)
+				return { scope: args.scope, deleted_rows: deleted.deletedRows }
 			})
-			return { scope: args.scope, deleted_rows: deleted.deletedRows }
 		},
 	},
 )
@@ -237,46 +254,60 @@ export const packageSessionInsightsCapability = defineDomainCapability(
 				)
 				.optional(),
 		}),
-		async handler(args, ctx) {
-			const request = requireMcpRequest(ctx.callerContext)
-			const savedPackage = await getSavedPackageById(ctx.env.APP_DB, {
-				userId: request.org.id,
-				packageId: args.package_id,
-			})
-			const access = savedPackage
-				? await computeEffectivePermissions({ env: ctx.env, request })
-				: null
-			if (
-				!savedPackage ||
-				!access ||
-				!checkPermission(access, 'package:read', packageResource(savedPackage))
-					.allowed
-			) {
-				throw new McpCallerError('Package was not found in this organization.')
-			}
-			const insights = await loadPackageSessionInsights(ctx.env.APP_DB, {
-				packageId: savedPackage.id,
-				now: new Date(),
-			})
-			if (!insights.available) {
-				return {
-					available: false,
-					window_days: insights.windowDays,
-					min_sessions: insights.minSessions,
-					min_orgs: insights.minOrgs,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const request = requireMcpRequest(ctx.callerContext)
+				const savedPackage = yield* legacy('getSavedPackageById', () =>
+					getSavedPackageById(ctx.env.APP_DB, {
+						userId: request.org.id,
+						packageId: args.package_id,
+					}),
+				)
+				const access = savedPackage
+					? yield* legacy('computeEffectivePermissions', () =>
+							computeEffectivePermissions({ env: ctx.env, request }),
+						)
+					: null
+				if (
+					!savedPackage ||
+					!access ||
+					!checkPermission(
+						access,
+						'package:read',
+						packageResource(savedPackage),
+					).allowed
+				) {
+					return yield* Effect.fail(
+						new McpCallerError('Package was not found in this organization.'),
+					)
 				}
-			}
-			return {
-				available: true,
-				window_days: insights.windowDays,
-				sessions: insights.sessions,
-				orgs: insights.orgs,
-				ended_without_errors: insights.endedWithoutErrors,
-				stuck_kinds: insights.stuckKinds.map((kind) => ({
-					stuck_kind: kind.stuckKind,
-					sessions: kind.sessions,
-				})),
-			}
+				const now = new Date(yield* Clock.currentTimeMillis)
+				const insights = yield* legacy('loadPackageSessionInsights', () =>
+					loadPackageSessionInsights(ctx.env.APP_DB, {
+						packageId: savedPackage.id,
+						now,
+					}),
+				)
+				if (!insights.available) {
+					return {
+						available: false,
+						window_days: insights.windowDays,
+						min_sessions: insights.minSessions,
+						min_orgs: insights.minOrgs,
+					}
+				}
+				return {
+					available: true,
+					window_days: insights.windowDays,
+					sessions: insights.sessions,
+					orgs: insights.orgs,
+					ended_without_errors: insights.endedWithoutErrors,
+					stuck_kinds: insights.stuckKinds.map((kind) => ({
+						stuck_kind: kind.stuckKind,
+						sessions: kind.sessions,
+					})),
+				}
+			})
 		},
 	},
 )

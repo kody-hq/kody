@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -38,27 +42,37 @@ const connectedPersonSchema = z.object({
 		.describe('What they approved, in the consent screen wording.'),
 })
 
-async function loadTarget(ctx: CapabilityContext, packageId: string) {
-	const loaded = await loadConnectedPeopleTarget({
-		env: ctx.env,
-		request: requireMcpRequest(ctx.callerContext),
-		packageIdOrKodyId: packageId,
-	})
-	switch (loaded.kind) {
-		case 'ok':
-			return loaded.target
-		case 'not_found':
-			throw new McpCallerError('Package was not found in this organization.')
-		case 'forbidden':
-			throw new McpCallerError(
-				'You need Manage on this package to see who signed in to its app.',
-			)
-		case 'no_app':
-			throw new McpCallerError(
-				'This package has no app, so nobody can sign in to it with Kody.',
-			)
-	}
-}
+const loadTarget = Effect.fn('access.package-app-connected-people.loadTarget')(
+	function* (ctx: CapabilityContext, packageId: string) {
+		const loaded = yield* legacy('loadConnectedPeopleTarget', () =>
+			loadConnectedPeopleTarget({
+				env: ctx.env,
+				request: requireMcpRequest(ctx.callerContext),
+				packageIdOrKodyId: packageId,
+			}),
+		)
+		switch (loaded.kind) {
+			case 'ok':
+				return loaded.target
+			case 'not_found':
+				return yield* Effect.fail(
+					new McpCallerError('Package was not found in this organization.'),
+				)
+			case 'forbidden':
+				return yield* Effect.fail(
+					new McpCallerError(
+						'You need Manage on this package to see who signed in to its app.',
+					),
+				)
+			case 'no_app':
+				return yield* Effect.fail(
+					new McpCallerError(
+						'This package has no app, so nobody can sign in to it with Kody.',
+					),
+				)
+		}
+	},
+)
 
 export const packageAppConnectedPeopleListCapability = defineDomainCapability(
 	capabilityDomainNames.access,
@@ -98,37 +112,52 @@ export const packageAppConnectedPeopleListCapability = defineDomainCapability(
 			page: z.number().int(),
 			page_size: z.number().int(),
 		}),
-		async handler(args, ctx) {
-			try {
-				const target = await loadTarget(ctx, args.package_id)
-				const view = await listPackageAppConnectedPeople({
-					env: ctx.env,
-					target,
-					page: args.page,
-					pageSize: args.page_size,
-				})
-				return {
-					package: {
-						id: view.package.id,
-						kody_id: view.package.kodyId,
-						name: view.package.name,
-					},
-					people: view.people.map((person) => ({
-						grant_id: person.grantId,
-						username: person.username,
-						display_name: person.displayName,
-						profile_path: person.profileHref,
-						connected_at: person.connectedAt,
-						last_used_at: person.lastUsedAt,
-						allows: person.allows,
-					})),
-					total: view.total,
-					page: view.page,
-					page_size: view.pageSize,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							const target = yield* loadTarget(ctx, args.package_id)
+							const view = yield* legacy('listPackageAppConnectedPeople', () =>
+								listPackageAppConnectedPeople({
+									env: ctx.env,
+									target,
+									page: args.page,
+									pageSize: args.page_size,
+								}),
+							)
+							return {
+								package: {
+									id: view.package.id,
+									kody_id: view.package.kodyId,
+									name: view.package.name,
+								},
+								people: view.people.map((person) => ({
+									grant_id: person.grantId,
+									username: person.username,
+									display_name: person.displayName,
+									profile_path: person.profileHref,
+									connected_at: person.connectedAt,
+									last_used_at: person.lastUsedAt,
+									allows: person.allows,
+								})),
+								total: view.total,
+								page: view.page,
+								page_size: view.pageSize,
+							}
+						}),
+					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						rethrowAccessError(error)
+					} else {
+						return tryExit.value
+					}
 				}
-			} catch (error) {
-				rethrowAccessError(error)
-			}
+			})
 		},
 	},
 )
@@ -160,24 +189,43 @@ export const packageAppConnectedPersonRevokeCapability = defineDomainCapability(
 			grant_id: z.string(),
 			revoked: z.literal(true),
 		}),
-		async handler(args, ctx) {
-			try {
-				const target = await loadTarget(ctx, args.package_id)
-				const revoked = await revokePackageAppConnectedPerson({
-					env: ctx.env,
-					target,
-					grantId: args.grant_id,
-					audit: { email: ctx.callerContext.user?.email },
-				})
-				if (!revoked) {
-					throw new McpCallerError(
-						'That person is no longer signed in to this app.',
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							const target = yield* loadTarget(ctx, args.package_id)
+							const revoked = yield* legacy(
+								'revokePackageAppConnectedPerson',
+								() =>
+									revokePackageAppConnectedPerson({
+										env: ctx.env,
+										target,
+										grantId: args.grant_id,
+										audit: { email: ctx.callerContext.user?.email },
+									}),
+							)
+							if (!revoked) {
+								return yield* Effect.fail(
+									new McpCallerError(
+										'That person is no longer signed in to this app.',
+									),
+								)
+							}
+							return { grant_id: args.grant_id.trim(), revoked: true as const }
+						}),
 					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						rethrowAccessError(error)
+					} else {
+						return tryExit.value
+					}
 				}
-				return { grant_id: args.grant_id.trim(), revoked: true as const }
-			} catch (error) {
-				rethrowAccessError(error)
-			}
+			})
 		},
 	},
 )

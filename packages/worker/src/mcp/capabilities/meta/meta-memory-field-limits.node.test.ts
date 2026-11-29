@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type * as MemoryService from '#mcp/memory/service.ts'
 import { expect, test, vi } from 'vitest'
@@ -60,12 +61,12 @@ test('metaMemoryVerify and metaMemoryUpsert reject oversize subject, summary, an
 	] as const
 	for (const [capability, base] of capabilities) {
 		for (const [field, maxLength] of fieldLimits) {
-			const error = await capability
-				.handler(
+			const error = await runCapabilityEffect<unknown, unknown>(
+				capability.handler(
 					{ ...base, [field]: 'x'.repeat(maxLength + 1) },
 					createSignedInCapabilityContext(),
-				)
-				.catch((caught: unknown) => caught)
+				),
+			).catch((caught: unknown) => caught)
 			expect(error).toBeInstanceOf(McpCallerError)
 			expect((error as Error).message).toContain(
 				`Invalid input for capability "${capability.name}".`,

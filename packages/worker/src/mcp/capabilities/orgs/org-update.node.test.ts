@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -72,29 +73,33 @@ test('orgUpdate changes a team org display name, keeps the handle permanent, and
 		stableUserId: ada,
 		username: 'ada',
 	})
-	const created = await orgCreateCapability.handler(
-		{ slug: 'zeta-co', display_name: 'Zeta Co' },
-		{
-			env: { APP_DB: db, AUDIT_DB: createAuditTestDb() } as Env,
-			callerContext: createMcpCallerContext({
-				source: { kind: 'mcp-oauth' },
-				baseUrl: 'https://heykody.dev',
-				user: {
-					userId: personIdFromStored(ada),
-					email: 'ada@example.com',
-					displayName: 'Ada',
-					username: 'ada',
-				},
-			}),
-		},
+	const created = await runCapabilityEffect(
+		orgCreateCapability.handler(
+			{ slug: 'zeta-co', display_name: 'Zeta Co' },
+			{
+				env: { APP_DB: db, AUDIT_DB: createAuditTestDb() } as Env,
+				callerContext: createMcpCallerContext({
+					source: { kind: 'mcp-oauth' },
+					baseUrl: 'https://heykody.dev',
+					user: {
+						userId: personIdFromStored(ada),
+						email: 'ada@example.com',
+						displayName: 'Ada',
+						username: 'ada',
+					},
+				}),
+			},
+		),
 	)
-	const updated = await orgUpdateCapability.handler(
-		{ display_name: 'Zeta Company' },
-		context({
-			db,
-			userId: ada,
-			org: { id: created.org.id, slug: created.org.slug, role: 'owner' },
-		}),
+	const updated = await runCapabilityEffect(
+		orgUpdateCapability.handler(
+			{ display_name: 'Zeta Company' },
+			context({
+				db,
+				userId: ada,
+				org: { id: created.org.id, slug: created.org.slug, role: 'owner' },
+			}),
+		),
 	)
 	expect(updated.org).toEqual({
 		id: created.org.id,
@@ -108,13 +113,15 @@ test('orgUpdate changes a team org display name, keeps the handle permanent, and
 	})
 
 	await expect(
-		orgUpdateCapability.handler(
-			{ slug: 'zeta-company' },
-			context({
-				db,
-				userId: ada,
-				org: { id: created.org.id, slug: created.org.slug, role: 'owner' },
-			}),
+		runCapabilityEffect(
+			orgUpdateCapability.handler(
+				{ slug: 'zeta-company' },
+				context({
+					db,
+					userId: ada,
+					org: { id: created.org.id, slug: created.org.slug, role: 'owner' },
+				}),
+			),
 		),
 	).rejects.toThrow(/permanent/)
 	expect(
@@ -125,13 +132,15 @@ test('orgUpdate changes a team org display name, keeps the handle permanent, and
 	).toEqual({ slug: 'zeta-co' })
 
 	await expect(
-		orgUpdateCapability.handler(
-			{ display_name: 'Ada Org' },
-			context({
-				db,
-				userId: ada,
-				org: { id: ada, slug: 'ada', role: 'owner' },
-			}),
+		runCapabilityEffect(
+			orgUpdateCapability.handler(
+				{ display_name: 'Ada Org' },
+				context({
+					db,
+					userId: ada,
+					org: { id: ada, slug: 'ada', role: 'owner' },
+				}),
+			),
 		),
 	).rejects.toBeInstanceOf(McpCallerError)
 })
@@ -154,13 +163,15 @@ test('orgUpdate requires an input field', async () => {
 		.prepare(`SELECT id FROM orgs WHERE slug = 'zeta'`)
 		.first<{ id: string }>()
 	await expect(
-		orgUpdateCapability.handler(
-			{},
-			context({
-				db,
-				userId: ada,
-				org: { id: org!.id, slug: 'zeta', role: 'owner' },
-			}),
+		runCapabilityEffect(
+			orgUpdateCapability.handler(
+				{},
+				context({
+					db,
+					userId: ada,
+					org: { id: org!.id, slug: 'zeta', role: 'owner' },
+				}),
+			),
 		),
 	).rejects.toBeInstanceOf(McpCallerError)
 })
@@ -190,28 +201,32 @@ test('orgCreate defaults to a public page and accepts private; orgUpdate toggles
 			username: 'ada',
 		},
 	})
-	const open = await orgCreateCapability.handler(
-		{ slug: 'acme-team' },
-		{ env, callerContext: signedInAda },
+	const open = await runCapabilityEffect(
+		orgCreateCapability.handler(
+			{ slug: 'acme-team' },
+			{ env, callerContext: signedInAda },
+		),
 	)
 	expect(open.org.profile_visibility).toBe('public')
 	// The free plan allows one team org next to the personal one, so the
 	// private create runs as the second person.
-	const closed = await orgCreateCapability.handler(
-		{ slug: 'acme-private', profile_visibility: 'private' },
-		{
-			env,
-			callerContext: createMcpCallerContext({
-				source: { kind: 'mcp-oauth' },
-				baseUrl: 'https://heykody.dev',
-				user: {
-					userId: personIdFromStored(bea),
-					email: 'bea3@example.com',
-					displayName: 'Bea',
-					username: 'bea',
-				},
-			}),
-		},
+	const closed = await runCapabilityEffect(
+		orgCreateCapability.handler(
+			{ slug: 'acme-private', profile_visibility: 'private' },
+			{
+				env,
+				callerContext: createMcpCallerContext({
+					source: { kind: 'mcp-oauth' },
+					baseUrl: 'https://heykody.dev',
+					user: {
+						userId: personIdFromStored(bea),
+						email: 'bea3@example.com',
+						displayName: 'Bea',
+						username: 'bea',
+					},
+				}),
+			},
+		),
 	)
 	expect(closed.org.profile_visibility).toBe('private')
 
@@ -223,9 +238,11 @@ test('orgCreate defaults to a public page and accepts private; orgUpdate toggles
 			org: { id: open.org.id, slug: 'acme-team', role: 'owner' },
 		}).callerContext,
 	}
-	const updated = await orgUpdateCapability.handler(
-		{ profile_visibility: 'private' },
-		ownerContext,
+	const updated = await runCapabilityEffect(
+		orgUpdateCapability.handler(
+			{ profile_visibility: 'private' },
+			ownerContext,
+		),
 	)
 	expect(updated.org).toMatchObject({
 		slug: 'acme-team',
@@ -255,16 +272,18 @@ test('orgCreate defaults to a public page and accepts private; orgUpdate toggles
 		.bind(open.org.id)
 		.run()
 	await expect(
-		orgUpdateCapability.handler(
-			{ profile_visibility: 'public' },
-			{
-				env,
-				callerContext: context({
-					db,
-					userId: bea,
-					org: { id: open.org.id, slug: 'acme-team', role: 'member' },
-				}).callerContext,
-			},
+		runCapabilityEffect(
+			orgUpdateCapability.handler(
+				{ profile_visibility: 'public' },
+				{
+					env,
+					callerContext: context({
+						db,
+						userId: bea,
+						org: { id: open.org.id, slug: 'acme-team', role: 'member' },
+					}).callerContext,
+				},
+			),
 		),
 	).rejects.toThrow(/org:write/)
 	expect(
@@ -289,36 +308,40 @@ test('orgUpdate lets an Owner set member permissions on a team org and audits it
 		.bind(ada)
 		.run()
 	await provisionPersonalOrg(db, { stableUserId: ada, username: 'ada' })
-	const created = await orgCreateCapability.handler(
-		{ slug: 'member-perms' },
-		{
-			env,
-			callerContext: createMcpCallerContext({
-				source: { kind: 'mcp-oauth' },
-				baseUrl: 'https://heykody.dev',
-				user: {
-					userId: personIdFromStored(ada),
-					email: 'ada-member-perms@example.com',
-					displayName: 'Ada',
-					username: 'ada',
-				},
-			}),
-		},
+	const created = await runCapabilityEffect(
+		orgCreateCapability.handler(
+			{ slug: 'member-perms' },
+			{
+				env,
+				callerContext: createMcpCallerContext({
+					source: { kind: 'mcp-oauth' },
+					baseUrl: 'https://heykody.dev',
+					user: {
+						userId: personIdFromStored(ada),
+						email: 'ada-member-perms@example.com',
+						displayName: 'Ada',
+						username: 'ada',
+					},
+				}),
+			},
+		),
 	)
 	const org = { id: created.org.id, slug: 'member-perms' }
-	const updated = await orgUpdateCapability.handler(
-		{
-			members_can_create_packages: true,
-			members_can_create_credentials: false,
-		},
-		{
-			env,
-			callerContext: context({
-				db,
-				userId: ada,
-				org: { ...org, role: 'owner' },
-			}).callerContext,
-		},
+	const updated = await runCapabilityEffect(
+		orgUpdateCapability.handler(
+			{
+				members_can_create_packages: true,
+				members_can_create_credentials: false,
+			},
+			{
+				env,
+				callerContext: context({
+					db,
+					userId: ada,
+					org: { ...org, role: 'owner' },
+				}).callerContext,
+			},
+		),
 	)
 	expect(updated.org).toMatchObject({
 		members_can_create_packages: true,
@@ -346,27 +369,31 @@ test('orgUpdate lets an Owner set member permissions on a team org and audits it
 		.bind(org.id, bea, new Date().toISOString())
 		.run()
 	await expect(
-		orgUpdateCapability.handler(
-			{ members_can_create_credentials: true },
-			{
-				env,
-				callerContext: context({
-					db,
-					userId: bea,
-					org: { ...org, role: 'member' },
-				}).callerContext,
-			},
+		runCapabilityEffect(
+			orgUpdateCapability.handler(
+				{ members_can_create_credentials: true },
+				{
+					env,
+					callerContext: context({
+						db,
+						userId: bea,
+						org: { ...org, role: 'member' },
+					}).callerContext,
+				},
+			),
 		),
 	).rejects.toThrow(/org:write/)
 
 	await expect(
-		orgUpdateCapability.handler(
-			{ members_can_create_packages: true },
-			context({
-				db,
-				userId: ada,
-				org: { id: ada, slug: 'ada', role: 'owner' },
-			}),
+		runCapabilityEffect(
+			orgUpdateCapability.handler(
+				{ members_can_create_packages: true },
+				context({
+					db,
+					userId: ada,
+					org: { id: ada, slug: 'ada', role: 'owner' },
+				}),
+			),
 		),
 	).rejects.toBeInstanceOf(McpCallerError)
 })
@@ -384,33 +411,37 @@ test('orgUpdate turns usage warnings off for team and personal orgs, with an aud
 		.bind(ada)
 		.run()
 	await provisionPersonalOrg(db, { stableUserId: ada, username: 'ada' })
-	const team = await orgCreateCapability.handler(
-		{ slug: 'usage-warn' },
-		{
-			env,
-			callerContext: createMcpCallerContext({
-				source: { kind: 'mcp-oauth' },
-				baseUrl: 'https://heykody.dev',
-				user: {
-					userId: personIdFromStored(ada),
-					email: 'ada-usage-warnings@example.com',
-					displayName: 'Ada',
-					username: 'ada',
-				},
-			}),
-		},
-	)
-	const call = (org: { id: string; slug: string }, enabled: boolean) =>
-		orgUpdateCapability.handler(
-			{ usage_warnings: enabled },
+	const team = await runCapabilityEffect(
+		orgCreateCapability.handler(
+			{ slug: 'usage-warn' },
 			{
 				env,
-				callerContext: context({
-					db,
-					userId: ada,
-					org: { ...org, role: 'owner' },
-				}).callerContext,
+				callerContext: createMcpCallerContext({
+					source: { kind: 'mcp-oauth' },
+					baseUrl: 'https://heykody.dev',
+					user: {
+						userId: personIdFromStored(ada),
+						email: 'ada-usage-warnings@example.com',
+						displayName: 'Ada',
+						username: 'ada',
+					},
+				}),
 			},
+		),
+	)
+	const call = (org: { id: string; slug: string }, enabled: boolean) =>
+		runCapabilityEffect(
+			orgUpdateCapability.handler(
+				{ usage_warnings: enabled },
+				{
+					env,
+					callerContext: context({
+						db,
+						userId: ada,
+						org: { ...org, role: 'owner' },
+					}).callerContext,
+				},
+			),
 		)
 	const teamOrg = { id: team.org.id, slug: 'usage-warn' }
 	expect((await call(teamOrg, false)).org).toMatchObject({

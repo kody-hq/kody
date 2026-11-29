@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -43,45 +47,77 @@ export const resourceRestoreCapability = defineDomainCapability(
 		orgPermission: 'none',
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			const user = requireMcpUser(ctx.callerContext)
-			const request = requireMcpRequest(ctx.callerContext)
-			const scopes = request.credential.scopes
-			if (scopes && !scopes.includes('org:write')) {
-				throw new McpCallerError('This credential is not scoped for org:write.')
-			}
-			try {
-				await assertActorCanRestoreSoftDeletedOrg({
-					db: ctx.env.APP_DB,
-					orgId: args.orgId as OwnerId,
-					actorUserId: user.userId,
-				})
-			} catch (error) {
-				if (
-					error instanceof Error &&
-					error.message === 'org_restore_forbidden'
-				) {
-					throw new McpCallerError(
-						'Only an Owner of the soft-deleted organization can restore its resources.',
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const user = requireMcpUser(ctx.callerContext)
+				const request = requireMcpRequest(ctx.callerContext)
+				const scopes = request.credential.scopes
+				if (scopes && !scopes.includes('org:write')) {
+					return yield* Effect.fail(
+						new McpCallerError('This credential is not scoped for org:write.'),
 					)
 				}
-				throw error
-			}
-			try {
-				return await restoreResourceRow({
-					env: ctx.env,
-					orgId: args.orgId as OwnerId,
-					resourceType: args.resourceType,
-					resourceId: args.resourceId,
-				})
-			} catch (error) {
-				if (error instanceof OrgRestoreWindowExpiredError) {
-					throw new McpCallerError(
-						'The 30-day restore window for this organization has expired.',
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							yield* legacy('assertActorCanRestoreSoftDeletedOrg', () =>
+								assertActorCanRestoreSoftDeletedOrg({
+									db: ctx.env.APP_DB,
+									orgId: args.orgId as OwnerId,
+									actorUserId: user.userId,
+								}),
+							)
+						}),
 					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						if (
+							error instanceof Error &&
+							error.message === 'org_restore_forbidden'
+						) {
+							return yield* Effect.fail(
+								new McpCallerError(
+									'Only an Owner of the soft-deleted organization can restore its resources.',
+								),
+							)
+						}
+						return yield* Effect.fail(error)
+					}
 				}
-				throw error
-			}
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							return yield* legacy('restoreResourceRow', () =>
+								restoreResourceRow({
+									env: ctx.env,
+									orgId: args.orgId as OwnerId,
+									resourceType: args.resourceType,
+									resourceId: args.resourceId,
+								}),
+							)
+						}),
+					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						if (error instanceof OrgRestoreWindowExpiredError) {
+							return yield* Effect.fail(
+								new McpCallerError(
+									'The 30-day restore window for this organization has expired.',
+								),
+							)
+						}
+						return yield* Effect.fail(error)
+					} else {
+						return tryExit.value
+					}
+				}
+			})
 		},
 	},
 )

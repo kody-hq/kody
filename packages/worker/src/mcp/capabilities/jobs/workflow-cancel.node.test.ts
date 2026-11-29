@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -32,9 +33,11 @@ test('workflowRunCancel maps service outcomes for the signed-in user', async () 
 		outcome: 'not_found',
 	})
 	await expect(
-		workflowCancelCapability.handler(
-			{ id: 'dynwf-missing' },
-			{ env, callerContext },
+		runCapabilityEffect(
+			workflowCancelCapability.handler(
+				{ id: 'dynwf-missing' },
+				{ env, callerContext },
+			),
 		),
 	).rejects.toThrow('was not found for the current user')
 	expect(mockModule.cancelWorkflowRunForUser).toHaveBeenCalledWith({
@@ -50,9 +53,11 @@ test('workflowRunCancel maps service outcomes for the signed-in user', async () 
 			status: 'cancelled',
 		},
 	})
-	const cancelled = await workflowCancelCapability.handler(
-		{ id: 'dynwf-123' },
-		{ env, callerContext },
+	const cancelled = await runCapabilityEffect(
+		workflowCancelCapability.handler(
+			{ id: 'dynwf-123' },
+			{ env, callerContext },
+		),
 	)
 	expect(cancelled).toEqual({
 		id: 'dynwf-123',
@@ -69,9 +74,11 @@ test('workflowRunCancel maps service outcomes for the signed-in user', async () 
 			status: 'complete',
 		},
 	})
-	const alreadyTerminal = await workflowCancelCapability.handler(
-		{ id: 'dynwf-done' },
-		{ env, callerContext },
+	const alreadyTerminal = await runCapabilityEffect(
+		workflowCancelCapability.handler(
+			{ id: 'dynwf-done' },
+			{ env, callerContext },
+		),
 	)
 	expect(alreadyTerminal).toMatchObject({
 		id: 'dynwf-done',

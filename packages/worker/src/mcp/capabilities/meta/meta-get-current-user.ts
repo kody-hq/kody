@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Duration from 'effect/Duration'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -58,26 +65,41 @@ const outputSchema = z.object({
  * belong to. A suspended or removed account falls back to the runtime identity
  * instead of failing the read.
  */
-async function loadActingMember(
+const loadActingMember: (
 	db: D1Database,
 	request: RequestContext,
 	runtimeUser: McpUserContext,
-): Promise<McpUserContext | null> {
+) => Effect.Effect<McpUserContext | null, unknown> = Effect.fn(
+	'meta.meta-get-current-user.loadActingMember',
+)(function* (
+	db: D1Database,
+	request: RequestContext,
+	runtimeUser: McpUserContext,
+) {
 	const actor = request.actor
 	if (!actor || actor.userId === runtimeUser.userId || !request.membership) {
 		return null
 	}
-	const row = await db
-		.prepare(
-			`SELECT email, username, display_name
+	const row = yield* outbound(
+		'meta.meta-get-current-user.first',
+		() =>
+			db
+				.prepare(
+					`SELECT email, username, display_name
 			 FROM users
 			 WHERE stable_user_id = ?
 			   AND suspended_at IS NULL
 			   AND deleting_at IS NULL${andLiveDeletedAtSql()}
 			 LIMIT 1`,
-		)
-		.bind(actor.userId)
-		.first<{ email: string; username: string; display_name: string | null }>()
+				)
+				.bind(actor.userId)
+				.first<{
+					email: string
+					username: string
+					display_name: string | null
+				}>(),
+		{ timeout: Duration.infinity },
+	).pipe(Effect.mapError(outboundCause))
 	if (!row) return null
 	return {
 		...runtimeUser,
@@ -85,7 +107,7 @@ async function loadActingMember(
 		email: row.email,
 		displayName: row.display_name?.trim() || resolveDisplayName(row),
 	}
-}
+})
 
 export const metaGetCurrentUserCapability = defineDomainCapability(
 	capabilityDomainNames.meta,
@@ -112,28 +134,36 @@ export const metaGetCurrentUserCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema: emptyCapabilityInputSchema,
 		outputSchema,
-		async handler(_args, ctx: CapabilityContext) {
-			const runtimeUser = requireMcpUser(ctx.callerContext)
-			const request = requireMcpRequest(ctx.callerContext)
-			const user =
-				(await loadActingMember(ctx.env.APP_DB, request, runtimeUser)) ??
-				runtimeUser
-			const username =
-				request.actor?.username ??
-				(await getMcpUserPackageScope(ctx.env.APP_DB, user))
-			const personal = await isPersonalOrg(ctx.env.APP_DB, request.org.id)
-			return {
-				user_id: user.userId,
-				username,
-				email: user.email,
-				display_name: user.displayName,
-				org: {
-					slug: request.org.slug ?? username,
-					personal,
-					kind: personal ? ('personal' as const) : ('team' as const),
-				},
-				profile: await loadRunningProfile(ctx.env.APP_DB, request),
-			}
+		handler(_args, ctx: CapabilityContext) {
+			return Effect.gen(function* () {
+				const runtimeUser = requireMcpUser(ctx.callerContext)
+				const request = requireMcpRequest(ctx.callerContext)
+				const user =
+					(yield* loadActingMember(ctx.env.APP_DB, request, runtimeUser)) ??
+					runtimeUser
+				const username =
+					request.actor?.username ??
+					(yield* legacy('getMcpUserPackageScope', () =>
+						getMcpUserPackageScope(ctx.env.APP_DB, user),
+					))
+				const personal = yield* legacy('isPersonalOrg', () =>
+					isPersonalOrg(ctx.env.APP_DB, request.org.id),
+				)
+				return {
+					user_id: user.userId,
+					username,
+					email: user.email,
+					display_name: user.displayName,
+					org: {
+						slug: request.org.slug ?? username,
+						personal,
+						kind: personal ? ('personal' as const) : ('team' as const),
+					},
+					profile: yield* legacy('loadRunningProfile', () =>
+						loadRunningProfile(ctx.env.APP_DB, request),
+					),
+				}
+			})
 		},
 	},
 )

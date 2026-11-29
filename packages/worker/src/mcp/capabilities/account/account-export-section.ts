@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -53,36 +55,42 @@ export const accountExportSectionCapability = defineDomainCapability(
 				.describe('Opaque cursor from a previous accountExportSection page.'),
 		}),
 		outputSchema: accountExportSectionOutputSchema,
-		async handler(args, ctx: CapabilityContext) {
-			const user = requireMcpUser(ctx.callerContext)
-			// GDPR export is always the personal account — never a bound team org.
-			const ownerUserId = personalOrgIdForPerson(user)
-			const personUserId = user.userId
-			const dbUserId = await resolveAccountExportDbUserId({
-				env: ctx.env,
-				personUserId,
-				email: user.email,
+		handler(args, ctx: CapabilityContext) {
+			return Effect.gen(function* () {
+				const user = requireMcpUser(ctx.callerContext)
+				// GDPR export is always the personal account — never a bound team org.
+				const ownerUserId = personalOrgIdForPerson(user)
+				const personUserId = user.userId
+				const dbUserId = yield* legacy('resolveAccountExportDbUserId', () =>
+					resolveAccountExportDbUserId({
+						env: ctx.env,
+						personUserId,
+						email: user.email,
+					}),
+				)
+				const result = yield* legacy('readAccountExportSection', () =>
+					readAccountExportSection({
+						env: ctx.env,
+						dbUserId,
+						ownerUserId,
+						personUserId,
+						section: args.section,
+						table: args.table,
+						storageId: args.storage_id,
+						kind: args.kind,
+						pageSize: args.page_size,
+						startAfter: args.start_after,
+					}),
+				)
+				return {
+					section: result.section,
+					items: result.items,
+					truncated: result.truncated,
+					next_start_after: result.nextStartAfter,
+					page_size: result.pageSize,
+					warnings: result.warnings,
+				}
 			})
-			const result = await readAccountExportSection({
-				env: ctx.env,
-				dbUserId,
-				ownerUserId,
-				personUserId,
-				section: args.section,
-				table: args.table,
-				storageId: args.storage_id,
-				kind: args.kind,
-				pageSize: args.page_size,
-				startAfter: args.start_after,
-			})
-			return {
-				section: result.section,
-				items: result.items,
-				truncated: result.truncated,
-				next_start_after: result.nextStartAfter,
-				page_size: result.pageSize,
-				warnings: result.warnings,
-			}
 		},
 	},
 )

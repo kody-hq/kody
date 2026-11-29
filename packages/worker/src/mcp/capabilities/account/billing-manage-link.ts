@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -63,25 +65,32 @@ export const billingManageLinkCapability = defineDomainCapability(
 					.describe('Why there is no link for this caller, in plain words.'),
 			}),
 		]),
-		async handler(args, ctx) {
-			const user = requireMcpUser(ctx.callerContext)
-			const request = requireMcpRequest(ctx.callerContext)
-			requireInteractiveMcpCaller(ctx.callerContext, runtimeCallerErrorMessage)
-			const access = await resolveBillingOrgAccess({
-				env: ctx.env,
-				userId: user.userId,
-				requestForOrg: (binding) =>
-					binding.org.id === request.org.id ? request : null,
-				org: args.org ?? request.org.slug,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const user = requireMcpUser(ctx.callerContext)
+				const request = requireMcpRequest(ctx.callerContext)
+				requireInteractiveMcpCaller(
+					ctx.callerContext,
+					runtimeCallerErrorMessage,
+				)
+				const access = yield* legacy('resolveBillingOrgAccess', () =>
+					resolveBillingOrgAccess({
+						env: ctx.env,
+						userId: user.userId,
+						requestForOrg: (binding) =>
+							binding.org.id === request.org.id ? request : null,
+						org: args.org ?? request.org.slug,
+					}),
+				)
+				if (!access.ok) return { ok: false as const, reason: access.reason }
+				const { slug } = access
+				return {
+					ok: true as const,
+					url: orgBillingPageUrl(slug, ctx.callerContext.baseUrl),
+					org: slug,
+					message: `Open this link to manage billing for @${slug}. To move from an older plan, switch to current Pro there.`,
+				}
 			})
-			if (!access.ok) return { ok: false as const, reason: access.reason }
-			const { slug } = access
-			return {
-				ok: true as const,
-				url: orgBillingPageUrl(slug, ctx.callerContext.baseUrl),
-				org: slug,
-				message: `Open this link to manage billing for @${slug}. To move from an older plan, switch to current Pro there.`,
-			}
 		},
 	},
 )

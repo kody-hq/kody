@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -111,7 +112,9 @@ test('mcp-server tool and availability failures throw McpCallerError', async () 
 	const capability = synthesized?.domain.capabilities[0]
 	expect(capability).toBeDefined()
 
-	const protocolError = await capability!.handler({}, createContext()).then(
+	const protocolError = await runCapabilityEffect(
+		capability!.handler({}, createContext()),
+	).then(
 		() => null,
 		(thrown: unknown) => thrown,
 	)
@@ -133,7 +136,9 @@ test('mcp-server tool and availability failures throw McpCallerError', async () 
 		error: null,
 	})
 
-	const disconnected = await capability!.handler({}, createContext()).then(
+	const disconnected = await runCapabilityEffect(
+		capability!.handler({}, createContext()),
+	).then(
 		() => null,
 		(thrown: unknown) => thrown,
 	)
@@ -144,7 +149,9 @@ test('mcp-server tool and availability failures throw McpCallerError', async () 
 	mocks.assertCanUseMcpServer.mockRejectedValueOnce(
 		new McpCallerError('package-locked'),
 	)
-	const denied = await capability!.handler({}, createContext()).then(
+	const denied = await runCapabilityEffect(
+		capability!.handler({}, createContext()),
+	).then(
 		() => null,
 		(thrown: unknown) => thrown,
 	)
@@ -154,7 +161,9 @@ test('mcp-server tool and availability failures throw McpCallerError', async () 
 	mocks.callTool.mockResolvedValueOnce({
 		content: Array.from({ length: 33 }, () => ({ type: 'text', text: 'x' })),
 	})
-	const rejected = await capability!.handler({}, createContext()).then(
+	const rejected = await runCapabilityEffect(
+		capability!.handler({}, createContext()),
+	).then(
 		() => null,
 		(thrown: unknown) => thrown,
 	)

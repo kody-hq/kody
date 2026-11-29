@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -40,19 +42,23 @@ export const integrationGetCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx: CapabilityContext) {
-			requireMcpUser(ctx.callerContext)
-			await authorizeIntegration(
-				ctx,
-				'integration:read',
-				canonicalIntegrationName(args.name),
-			)
-			const integration = await getIntegration({
-				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
-				name: args.name,
+		handler(args, ctx: CapabilityContext) {
+			return Effect.gen(function* () {
+				requireMcpUser(ctx.callerContext)
+				yield* authorizeIntegration(
+					ctx,
+					'integration:read',
+					canonicalIntegrationName(args.name),
+				)
+				const integration = yield* legacy('getIntegration', () =>
+					getIntegration({
+						env: ctx.env,
+						userId: ownerIdFromCaller(ctx.callerContext),
+						name: args.name,
+					}),
+				)
+				return { integration }
 			})
-			return { integration }
 		},
 	},
 )

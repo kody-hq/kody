@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
 import {
 	entitlementEmailForOwner,
 	ownerIdFromCaller,
@@ -73,80 +77,102 @@ export const storageQueryCapability = defineDomainCapability(
 				),
 		}),
 		outputSchema,
-		async handler(args, ctx: CapabilityContext) {
-			requireMcpUser(ctx.callerContext)
-			const storageId = authorizeCapabilityStorageId({
-				callerContext: ctx.callerContext,
-				capabilityName: 'storageQuery',
-				storageId: args.storage_id,
-			})
-			await authorizePackageBucketAccess({
-				env: ctx.env,
-				callerContext: ctx.callerContext,
-				storageId,
-				permission: 'package:write',
-			})
-			const ownerId = ownerIdFromCaller(ctx.callerContext)
-			const writable = args.writable ?? false
-			const runner = storageRunnerRpc({
-				env: ctx.env,
-				userId: ownerId,
-				storageId,
-			})
-			try {
-				const result =
-					writable && !isReadOnlyStorageSqlQuery(args.query)
-						? await writeStorageWithinEntitlement({
-								env: ctx.env,
-								userId: ownerId,
-								email: entitlementEmailForOwner(ctx.callerContext, ownerId),
-								storageId,
-								method: 'sqlQueryWithinLimit',
-								write: (maxDatabaseBytes) =>
-									runner.sqlQueryWithinLimit({
-										query: args.query,
-										params: args.params,
-										maxDatabaseBytes,
-									}),
-								legacyRequested: () =>
-									estimateEntitlementStorageSqlWriteBytes({
-										query: args.query,
-										params: args.params,
-									}),
-								legacyWrite: () =>
-									runner.sqlQuery({
-										query: args.query,
-										params: args.params,
-										writable,
-									}),
-							})
-						: await runner.sqlQuery({
+		handler(args, ctx: CapabilityContext) {
+			return Effect.gen(function* () {
+				requireMcpUser(ctx.callerContext)
+				const storageId = authorizeCapabilityStorageId({
+					callerContext: ctx.callerContext,
+					capabilityName: 'storageQuery',
+					storageId: args.storage_id,
+				})
+				yield* authorizePackageBucketAccess({
+					env: ctx.env,
+					callerContext: ctx.callerContext,
+					storageId,
+					permission: 'package:write',
+				})
+				const ownerId = ownerIdFromCaller(ctx.callerContext)
+				const writable = args.writable ?? false
+				const runner = storageRunnerRpc({
+					env: ctx.env,
+					userId: ownerId,
+					storageId,
+				})
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							const result =
+								writable && !isReadOnlyStorageSqlQuery(args.query)
+									? yield* legacy('writeStorageWithinEntitlement', () =>
+											writeStorageWithinEntitlement({
+												env: ctx.env,
+												userId: ownerId,
+												email: entitlementEmailForOwner(
+													ctx.callerContext,
+													ownerId,
+												),
+												storageId,
+												method: 'sqlQueryWithinLimit',
+												write: (maxDatabaseBytes) =>
+													runner.sqlQueryWithinLimit({
+														query: args.query,
+														params: args.params,
+														maxDatabaseBytes,
+													}),
+												legacyRequested: () =>
+													estimateEntitlementStorageSqlWriteBytes({
+														query: args.query,
+														params: args.params,
+													}),
+												legacyWrite: () =>
+													runner.sqlQuery({
+														query: args.query,
+														params: args.params,
+														writable,
+													}),
+											}),
+										)
+									: yield* legacy('sqlQuery', () =>
+											runner.sqlQuery({
+												query: args.query,
+												params: args.params,
+												writable,
+											}),
+										)
+							return {
+								ok: true as const,
+								storage_id: storageId,
 								query: args.query,
-								params: args.params,
+								columns: result.columns,
+								rows: result.rows,
+								row_count: result.rowCount,
+								rows_read: result.rowsRead,
+								rows_written: result.rowsWritten,
+								truncated: result.truncated,
+								warning: result.warning ?? null,
 								writable,
-							})
-				return {
-					ok: true as const,
-					storage_id: storageId,
-					query: args.query,
-					columns: result.columns,
-					rows: result.rows,
-					row_count: result.rowCount,
-					rows_read: result.rowsRead,
-					rows_written: result.rowsWritten,
-					truncated: result.truncated,
-					warning: result.warning ?? null,
-					writable,
+							}
+						}),
+					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						// User SQL / policy mistakes against their bucket — keep them on
+						// mcp-event and out of Sentry (KODY-CLOUDFLARE-44).
+						const message = getErrorMessage(error)
+						if (isUserStorageSqlCallerMessage(message)) {
+							return yield* Effect.fail(
+								new McpCallerError(message, { cause: error }),
+							)
+						}
+						return yield* Effect.fail(error)
+					} else {
+						return tryExit.value
+					}
 				}
-			} catch (error) {
-				// User SQL / policy mistakes against their bucket — keep them on
-				// mcp-event and out of Sentry (KODY-CLOUDFLARE-44).
-				const message = getErrorMessage(error)
-				if (isUserStorageSqlCallerMessage(message)) {
-					throw new McpCallerError(message, { cause: error })
-				}
-				throw error
-			}
+			})
 		},
 	},
 )

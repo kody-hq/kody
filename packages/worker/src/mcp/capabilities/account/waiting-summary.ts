@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -54,36 +56,40 @@ export const waitingSummaryCapability = defineDomainCapability(
 			waiting_url: z.string(),
 			items: z.array(waitingItemSchema),
 		}),
-		async handler(_args, ctx) {
-			const user = requireMcpUser(ctx.callerContext)
-			const origin = ctx.callerContext.baseUrl.replace(/\/+$/, '')
-			const items = await deriveWaitingItemsForStableUser({
-				env: ctx.env,
-				personId: user.userId,
-				orgId: ctx.callerContext.request?.org.id ?? null,
-				email: user.email,
-				waitUntil: ctx.waitUntil,
+		handler(_args, ctx) {
+			return Effect.gen(function* () {
+				const user = requireMcpUser(ctx.callerContext)
+				const origin = ctx.callerContext.baseUrl.replace(/\/+$/, '')
+				const items = yield* legacy('deriveWaitingItemsForStableUser', () =>
+					deriveWaitingItemsForStableUser({
+						env: ctx.env,
+						personId: user.userId,
+						orgId: ctx.callerContext.request?.org.id ?? null,
+						email: user.email,
+						waitUntil: ctx.waitUntil,
+					}),
+				)
+				const orgSlug =
+					ctx.callerContext.request?.org.slug?.trim() ||
+					user.username?.trim() ||
+					''
+				return {
+					count: items.length,
+					waiting_url: orgSlug
+						? `${origin}${orgResourcePath(orgSlug, 'waiting')}`
+						: `${origin}/account`,
+					items: items.map((item) => ({
+						id: item.id,
+						kind: item.kind,
+						title: item.title,
+						why: item.why,
+						who: item.who,
+						do_label: item.doLabel,
+						href: new URL(item.href, origin).href,
+						severity: item.severity,
+					})),
+				}
 			})
-			const orgSlug =
-				ctx.callerContext.request?.org.slug?.trim() ||
-				user.username?.trim() ||
-				''
-			return {
-				count: items.length,
-				waiting_url: orgSlug
-					? `${origin}${orgResourcePath(orgSlug, 'waiting')}`
-					: `${origin}/account`,
-				items: items.map((item) => ({
-					id: item.id,
-					kind: item.kind,
-					title: item.title,
-					why: item.why,
-					who: item.who,
-					do_label: item.doLabel,
-					href: new URL(item.href, origin).href,
-					severity: item.severity,
-				})),
-			}
 		},
 	},
 )

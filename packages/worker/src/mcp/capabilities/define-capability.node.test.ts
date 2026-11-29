@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { z } from 'zod'
@@ -25,7 +27,7 @@ function createCapabilityContext() {
 }
 
 test('Zod capability validation failures identify the capability, fields, and repair path', async () => {
-	const inputHandler = vi.fn(async () => ({ package_id: 'github' }))
+	const inputHandler = vi.fn(() => Effect.succeed({ package_id: 'github' }))
 	const inputCapability = defineCapability({
 		name: 'packageGet',
 		orgPermission: 'none',
@@ -37,9 +39,9 @@ test('Zod capability validation failures identify the capability, fields, and re
 		handler: inputHandler,
 	})
 
-	const inputError = await inputCapability
-		.handler({ kody_id: 'github' }, createCapabilityContext())
-		.catch((error: unknown) => error)
+	const inputError = await runCapabilityEffect(
+		inputCapability.handler({ kody_id: 'github' }, createCapabilityContext()),
+	).catch((error: unknown) => error)
 
 	expect(inputError).toBeInstanceOf(McpCallerError)
 	expect(inputError).toMatchObject({
@@ -47,7 +49,9 @@ test('Zod capability validation failures identify the capability, fields, and re
 	})
 	expect(inputHandler).not.toHaveBeenCalled()
 
-	const outputHandler = vi.fn(async () => ({ package_id: 123 }) as never)
+	const outputHandler = vi.fn(() =>
+		Effect.succeed({ package_id: 123 } as never),
+	)
 	const outputCapability = defineCapability({
 		name: 'packageSave',
 		orgPermission: 'none',
@@ -59,9 +63,12 @@ test('Zod capability validation failures identify the capability, fields, and re
 		handler: outputHandler,
 	})
 
-	const outputError = await outputCapability
-		.handler({ package_id: 'github' }, createCapabilityContext())
-		.catch((error: unknown) => error)
+	const outputError = await runCapabilityEffect(
+		outputCapability.handler(
+			{ package_id: 'github' },
+			createCapabilityContext(),
+		),
+	).catch((error: unknown) => error)
 
 	expect(outputHandler).toHaveBeenCalledOnce()
 	expect(outputError).toBeInstanceOf(Error)
@@ -80,7 +87,7 @@ test('builtin identifiers reject snake_case while MCP tool names may use it', ()
 			domain: 'packages',
 			description: 'Get a package.',
 			inputSchema: z.object({}),
-			handler: async () => ({}),
+			handler: () => Effect.succeed({}),
 		}),
 	).toThrow(/camelCase/)
 
@@ -92,7 +99,7 @@ test('builtin identifiers reject snake_case while MCP tool names may use it', ()
 			domain: 'packages',
 			description: 'Get a package.',
 			inputSchema: z.object({}),
-			handler: async () => ({}),
+			handler: () => Effect.succeed({}),
 		}),
 	).toThrow(/JavaScript identifier/)
 
@@ -104,7 +111,7 @@ test('builtin identifiers reject snake_case while MCP tool names may use it', ()
 		description: 'Create an issue.',
 		source: 'mcp-server',
 		inputSchema: z.object({}),
-		handler: async () => ({}),
+		handler: () => Effect.succeed({}),
 	})
 	expect(() =>
 		defineDomain({
@@ -130,7 +137,7 @@ test('leftover kody_id input schemas mark deprecated in JSON Schema', () => {
 			package_id: z.string(),
 			name: z.string(),
 		}),
-		handler: async () => ({ package_id: 'pkg-1', name: '@owner/demo' }),
+		handler: () => Effect.succeed({ package_id: 'pkg-1', name: '@owner/demo' }),
 	})
 	const properties = capability.inputSchema.properties as Record<
 		string,
@@ -157,12 +164,11 @@ test('successful leftover kody_id calls attach a deprecation hint after output p
 			package_id: z.string(),
 			name: z.string(),
 		}),
-		handler: async () => ({ package_id: 'pkg-1', name: '@owner/demo' }),
+		handler: () => Effect.succeed({ package_id: 'pkg-1', name: '@owner/demo' }),
 	})
 
-	const withHint = await capability.handler(
-		{ kody_id: 'demo' },
-		createCapabilityContext(),
+	const withHint = await runCapabilityEffect(
+		capability.handler({ kody_id: 'demo' }, createCapabilityContext()),
 	)
 	expect(withHint).toMatchObject({
 		package_id: 'pkg-1',
@@ -173,15 +179,14 @@ test('successful leftover kody_id calls attach a deprecation hint after output p
 		(withHint as Record<string, unknown>)[kodyIdDeprecationField],
 	).toContain('package_id: "pkg-1"')
 
-	const withoutHint = await capability.handler(
-		{ package_id: 'pkg-1' },
-		createCapabilityContext(),
+	const withoutHint = await runCapabilityEffect(
+		capability.handler({ package_id: 'pkg-1' }, createCapabilityContext()),
 	)
 	expect(withoutHint).toEqual({ package_id: 'pkg-1', name: '@owner/demo' })
 })
 
 test('the dispatch gate checks the declared org permission before the handler runs', async () => {
-	const handler = vi.fn(async () => ({}))
+	const handler = vi.fn(() => Effect.succeed({}))
 	const gated = defineCapability({
 		name: 'gatedCapability',
 		orgPermission: 'package:read',
@@ -200,13 +205,13 @@ test('the dispatch gate checks the declared org permission before the handler ru
 		}),
 	}
 
-	await expect(gated.handler({}, anonymous)).rejects.toBeInstanceOf(
-		AuthorizationError,
-	)
+	await expect(
+		runCapabilityEffect(gated.handler({}, anonymous)),
+	).rejects.toBeInstanceOf(AuthorizationError)
 	expect(handler).not.toHaveBeenCalled()
-	await expect(gated.handler({}, createCapabilityContext())).resolves.toEqual(
-		{},
-	)
+	await expect(
+		runCapabilityEffect(gated.handler({}, createCapabilityContext())),
+	).resolves.toEqual({})
 	expect(handler).toHaveBeenCalledTimes(1)
 })
 
@@ -214,9 +219,11 @@ function defineUnknownFieldCapability(options: {
 	readOnly: boolean
 	domain: 'packages' | 'admin'
 }) {
-	const handler = vi.fn(async (args: { package_id: string }) => ({
-		package_id: args.package_id,
-	}))
+	const handler = vi.fn((args: { package_id: string }) =>
+		Effect.succeed({
+			package_id: args.package_id,
+		}),
+	)
 	const capability = defineCapability({
 		name: 'packageThing',
 		orgPermission: 'none',
@@ -240,12 +247,12 @@ test('a read-only capability rejects an unknown input field and names the closes
 		domain: 'packages',
 	})
 
-	const error = await capability
-		.handler(
+	const error = await runCapabilityEffect(
+		capability.handler(
 			{ package_id: 'github', Limit: 5 } as never,
 			createCapabilityContext(),
-		)
-		.catch((caught: unknown) => caught)
+		),
+	).catch((caught: unknown) => caught)
 
 	expect(error).toBeInstanceOf(McpCallerError)
 	expect((error as Error).message).toBe(
@@ -265,9 +272,11 @@ test('an admin capability that writes rejects an unknown input field', async () 
 	})
 
 	await expect(
-		capability.handler(
-			{ package_id: 'github', packageId: 'github' } as never,
-			createCapabilityContext(),
+		runCapabilityEffect(
+			capability.handler(
+				{ package_id: 'github', packageId: 'github' } as never,
+				createCapabilityContext(),
+			),
 		),
 	).rejects.toThrow('packageId is not a parameter; did you mean package_id?')
 	expect(handler).not.toHaveBeenCalled()
@@ -283,9 +292,11 @@ test('a writing capability logs dropped field names until the rejection date, th
 	try {
 		vi.setSystemTime(new Date('2026-12-13T23:59:00-07:00'))
 		await expect(
-			capability.handler(
-				{ package_id: 'github', extra: 'secret-value' } as never,
-				createCapabilityContext(),
+			runCapabilityEffect(
+				capability.handler(
+					{ package_id: 'github', extra: 'secret-value' } as never,
+					createCapabilityContext(),
+				),
 			),
 		).resolves.toEqual({ package_id: 'github' })
 		expect(handler).toHaveBeenCalledWith(
@@ -305,9 +316,11 @@ test('a writing capability logs dropped field names until the rejection date, th
 
 		vi.setSystemTime(new Date('2026-12-14T00:00:00-07:00'))
 		await expect(
-			capability.handler(
-				{ package_id: 'github', extra: 'secret-value' } as never,
-				createCapabilityContext(),
+			runCapabilityEffect(
+				capability.handler(
+					{ package_id: 'github', extra: 'secret-value' } as never,
+					createCapabilityContext(),
+				),
 			),
 		).rejects.toThrow('extra is not a parameter.')
 		expect(handler).toHaveBeenCalledTimes(1)

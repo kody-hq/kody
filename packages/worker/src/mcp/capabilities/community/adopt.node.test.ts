@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -112,9 +113,11 @@ test('communityForkAdopt returns a website adoption link and never adopts', asyn
 	mockAdoptLookup()
 
 	await expect(
-		communityForkAdoptCapability.handler(
-			{ package_id: 'pkg-1' },
-			createContext(),
+		runCapabilityEffect(
+			communityForkAdoptCapability.handler(
+				{ package_id: 'pkg-1' },
+				createContext(),
+			),
 		),
 	).resolves.toMatchObject({
 		status: 'approval_required',
@@ -149,9 +152,11 @@ test('communityForkAdopt returns a website adoption link and never adopts', asyn
 		adoptedAt: '2026-07-21T12:00:00.000Z',
 	})
 	await expect(
-		communityForkAdoptCapability.handler(
-			{ kody_id: 'demo-fork' },
-			createContext(),
+		runCapabilityEffect(
+			communityForkAdoptCapability.handler(
+				{ kody_id: 'demo-fork' },
+				createContext(),
+			),
 		),
 	).resolves.toMatchObject({
 		status: 'already_adopted',
@@ -166,9 +171,11 @@ test('communityForkAdopt returns a website adoption link and never adopts', asyn
 		),
 	)
 	await expect(
-		communityForkAdoptCapability.handler(
-			{ package_id: 'pkg-self' },
-			createContext(),
+		runCapabilityEffect(
+			communityForkAdoptCapability.handler(
+				{ package_id: 'pkg-self' },
+				createContext(),
+			),
 		),
 	).rejects.toThrow(/already self-authored/)
 	expect(mocks.adoptCommunityFork).not.toHaveBeenCalled()
@@ -182,9 +189,11 @@ test('communityForkAdopt refuses package runtime and background callers', async 
 		{ executionOrigin: 'interactive', appId: 'app-1' },
 	] as const) {
 		await expect(
-			communityForkAdoptCapability.handler(
-				{ package_id: 'pkg-1' },
-				createContext('user-alice', overrides),
+			runCapabilityEffect(
+				communityForkAdoptCapability.handler(
+					{ package_id: 'pkg-1' },
+					createContext('user-alice', overrides),
+				),
 			),
 		).rejects.toThrow(
 			'communityForkAdopt is unavailable from package runtime contexts',

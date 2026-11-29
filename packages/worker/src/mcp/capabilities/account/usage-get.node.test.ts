@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -120,28 +121,30 @@ async function readUsage(
 	input: Parameters<typeof createUsageEnv>[0],
 	options: { boundToTeam?: boolean } = {},
 ) {
-	const result = await usageGetCapability.handler(
-		{},
-		{
-			env: createUsageEnv(input),
-			callerContext: createMcpCallerContext({
-				source: { kind: 'mcp-oauth' },
-				baseUrl: 'https://example.com',
-				user: {
-					userId: personIdFromStored(testStableUserIdFromEmail(email)),
-					email,
-					displayName: 'Usage',
-				},
-				...(options.boundToTeam
-					? {
-							orgBinding: {
-								org: { id: teamOrgId, slug: teamOrgSlug },
-								role: 'owner' as const,
-							},
-						}
-					: {}),
-			}),
-		},
+	const result = await runCapabilityEffect(
+		usageGetCapability.handler(
+			{},
+			{
+				env: createUsageEnv(input),
+				callerContext: createMcpCallerContext({
+					source: { kind: 'mcp-oauth' },
+					baseUrl: 'https://example.com',
+					user: {
+						userId: personIdFromStored(testStableUserIdFromEmail(email)),
+						email,
+						displayName: 'Usage',
+					},
+					...(options.boundToTeam
+						? {
+								orgBinding: {
+									org: { id: teamOrgId, slug: teamOrgSlug },
+									role: 'owner' as const,
+								},
+							}
+						: {}),
+				}),
+			},
+		),
 	)
 	expect(result.weekStart).toMatch(/^\d{4}-\d{2}-\d{2}$/)
 	return {
@@ -153,15 +156,17 @@ async function readUsage(
 
 test('usageGet returns self-scoped entitlement snapshot', async () => {
 	await expect(
-		usageGetCapability.handler(
-			{},
-			{
-				env: createUsageEnv({ plan: 'pro' }),
-				callerContext: createMcpCallerContext({
-					source: { kind: 'mcp-oauth' },
-					baseUrl: 'https://example.com',
-				}),
-			},
+		runCapabilityEffect(
+			usageGetCapability.handler(
+				{},
+				{
+					env: createUsageEnv({ plan: 'pro' }),
+					callerContext: createMcpCallerContext({
+						source: { kind: 'mcp-oauth' },
+						baseUrl: 'https://example.com',
+					}),
+				},
+			),
 		),
 	).rejects.toThrow(/Authenticated MCP user/)
 

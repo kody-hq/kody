@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { authorizeOrgWide } from '#worker/authorization/authorize.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
@@ -116,42 +118,50 @@ export const runUpdateBulkCapability = defineDomainCapability(
 		destructive: false,
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			requireMcpUser(ctx.callerContext)
-			await authorizeOrgWide(
-				{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
-				'job:write',
-			)
-			const errorTriage = args.triage === 'open' ? null : args.triage
-			const result = await bulkUpdateRunErrorTriage({
-				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
-				runIds: args.run_ids ?? null,
-				filter: args.filter
-					? {
-							surface: args.filter.surface ?? null,
-							packageId: args.filter.package_id ?? null,
-							jobId: args.filter.job_id ?? null,
-							name: args.filter.name ?? null,
-							errorName: args.filter.error_name ?? null,
-							errorMessage: args.filter.error_message ?? null,
-							errorTriage: args.filter.error_triage ?? null,
-						}
-					: null,
-				errorTriage,
-				triageNote: args.note,
-				limit: args.limit ?? null,
-				dryRun: args.dry_run ?? false,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				requireMcpUser(ctx.callerContext)
+				yield* legacy('authorizeOrgWide', () =>
+					authorizeOrgWide(
+						{ env: ctx.env, request: requireMcpRequest(ctx.callerContext) },
+						'job:write',
+					),
+				)
+				const errorTriage = args.triage === 'open' ? null : args.triage
+				const result = yield* legacy('bulkUpdateRunErrorTriage', () =>
+					bulkUpdateRunErrorTriage({
+						env: ctx.env,
+						userId: ownerIdFromCaller(ctx.callerContext),
+						runIds: args.run_ids ?? null,
+						filter: args.filter
+							? {
+									surface: args.filter.surface ?? null,
+									packageId: args.filter.package_id ?? null,
+									jobId: args.filter.job_id ?? null,
+									name: args.filter.name ?? null,
+									errorName: args.filter.error_name ?? null,
+									errorMessage: args.filter.error_message ?? null,
+									errorTriage: args.filter.error_triage ?? null,
+								}
+							: null,
+						errorTriage,
+						triageNote: args.note,
+						limit: args.limit ?? null,
+						dryRun: args.dry_run ?? false,
+					}),
+				)
+				if ('reason' in result) {
+					return yield* Effect.fail(
+						new McpCallerError('Run history is unavailable.'),
+					)
+				}
+				return {
+					matched_run_ids: result.matchedRunIds,
+					updated_count: result.updatedCount,
+					has_more: result.hasMore,
+					dry_run: args.dry_run ?? false,
+				}
 			})
-			if ('reason' in result) {
-				throw new McpCallerError('Run history is unavailable.')
-			}
-			return {
-				matched_run_ids: result.matchedRunIds,
-				updated_count: result.updatedCount,
-				has_more: result.hasMore,
-				dry_run: args.dry_run ?? false,
-			}
 		},
 	},
 )

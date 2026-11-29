@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { communityListingCategories } from '#universal/community-categories.ts'
 import {
@@ -68,41 +70,45 @@ export const communitySearchCapability = defineDomainCapability(
 			guidance: z.string(),
 			matches: z.array(communitySearchMatchSchema),
 		}),
-		async handler(args, ctx) {
-			requireMcpUser(ctx.callerContext)
-			const listings = await searchCommunityListings({
-				env: ctx.env,
-				query: args.query,
-				limit: args.limit ?? 10,
-				sort: args.sort ?? defaultCommunityListingSort,
-				category: args.category,
-			})
-			const noMatches = Boolean(args.query.trim()) && listings.length === 0
-			return {
-				outcome: noMatches ? ('no_matches' as const) : ('matches' as const),
-				guidance: noMatches
-					? `${communitySearchNoMatchGuidance} ${communitySearchGuidance}`
-					: communitySearchGuidance,
-				matches: listings.map((listing) => ({
-					listing_id: listing.id,
-					name: listing.name,
-					kody_id: listing.kodyId,
-					description: listing.description,
-					tags: listing.tags,
-					category: listing.category,
-					version: listing.version ?? null,
-					owner_anonymous: true as const,
-					trusted: listing.trusted,
-					relevance: listing.relevance,
-					published_at: listing.publishedAt,
-					...toCommunityListingAggregatesOutput(listing),
-					public_url: buildCommunityPublicUrl(ctx.callerContext.baseUrl, {
-						listingId: listing.id,
-						name: listing.name,
-						kodyId: listing.kodyId,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				requireMcpUser(ctx.callerContext)
+				const listings = yield* legacy('searchCommunityListings', () =>
+					searchCommunityListings({
+						env: ctx.env,
+						query: args.query,
+						limit: args.limit ?? 10,
+						sort: args.sort ?? defaultCommunityListingSort,
+						category: args.category,
 					}),
-				})),
-			}
+				)
+				const noMatches = Boolean(args.query.trim()) && listings.length === 0
+				return {
+					outcome: noMatches ? ('no_matches' as const) : ('matches' as const),
+					guidance: noMatches
+						? `${communitySearchNoMatchGuidance} ${communitySearchGuidance}`
+						: communitySearchGuidance,
+					matches: listings.map((listing) => ({
+						listing_id: listing.id,
+						name: listing.name,
+						kody_id: listing.kodyId,
+						description: listing.description,
+						tags: listing.tags,
+						category: listing.category,
+						version: listing.version ?? null,
+						owner_anonymous: true as const,
+						trusted: listing.trusted,
+						relevance: listing.relevance,
+						published_at: listing.publishedAt,
+						...toCommunityListingAggregatesOutput(listing),
+						public_url: buildCommunityPublicUrl(ctx.callerContext.baseUrl, {
+							listingId: listing.id,
+							name: listing.name,
+							kodyId: listing.kodyId,
+						}),
+					})),
+				}
+			})
 		},
 	},
 )

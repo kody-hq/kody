@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -36,31 +38,39 @@ export const emailMessageDeleteCapability = defineDomainCapability(
 			deleted: z.literal(true),
 			message_id: z.string(),
 		}),
-		async handler(args, ctx) {
-			const user = await requireVerifiedEmailAccountUser(ctx)
-			const ownerId = emailOwnerOrgId(ctx, user)
-			const message = await authorizeEmailMessageChange({
-				env: ctx.env,
-				request: ctx.callerContext.request,
-				ownerId,
-				messageId: args.message_id,
-				permission: 'email:delete',
-			})
-			const deleted = message
-				? await deleteEmailMessage({
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const user = yield* requireVerifiedEmailAccountUser(ctx)
+				const ownerId = emailOwnerOrgId(ctx, user)
+				const message = yield* legacy('authorizeEmailMessageChange', () =>
+					authorizeEmailMessageChange({
 						env: ctx.env,
-						db: ctx.env.APP_DB,
-						userId: ownerId,
+						request: ctx.callerContext.request,
+						ownerId,
 						messageId: args.message_id,
-					})
-				: false
-			if (!deleted) {
-				throw new McpCallerError(`Email message not found: ${args.message_id}`)
-			}
-			return {
-				deleted: true as const,
-				message_id: args.message_id,
-			}
+						permission: 'email:delete',
+					}),
+				)
+				const deleted = message
+					? yield* legacy('deleteEmailMessage', () =>
+							deleteEmailMessage({
+								env: ctx.env,
+								db: ctx.env.APP_DB,
+								userId: ownerId,
+								messageId: args.message_id,
+							}),
+						)
+					: false
+				if (!deleted) {
+					return yield* Effect.fail(
+						new McpCallerError(`Email message not found: ${args.message_id}`),
+					)
+				}
+				return {
+					deleted: true as const,
+					message_id: args.message_id,
+				}
+			})
 		},
 	},
 )

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -26,17 +28,23 @@ export const emailSenderRuleDeleteCapability = defineDomainCapability(
 		outputSchema: z.object({
 			deleted: z.literal(true),
 		}),
-		async handler(args, ctx) {
-			const user = await requireVerifiedEmailAccountUser(ctx)
-			const deleted = await deleteEmailSenderRule({
-				db: ctx.env.APP_DB,
-				userId: emailOwnerOrgId(ctx, user),
-				ruleId: args.rule_id,
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const user = yield* requireVerifiedEmailAccountUser(ctx)
+				const deleted = yield* legacy('deleteEmailSenderRule', () =>
+					deleteEmailSenderRule({
+						db: ctx.env.APP_DB,
+						userId: emailOwnerOrgId(ctx, user),
+						ruleId: args.rule_id,
+					}),
+				)
+				if (!deleted) {
+					return yield* Effect.fail(
+						new McpCallerError(`Email sender rule not found: ${args.rule_id}`),
+					)
+				}
+				return { deleted: true as const }
 			})
-			if (!deleted) {
-				throw new McpCallerError(`Email sender rule not found: ${args.rule_id}`)
-			}
-			return { deleted: true as const }
 		},
 	},
 )

@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -61,33 +65,51 @@ export const packageAppCustomHostnameAddCapability = defineDomainCapability(
 			setup: packageAppCustomHostnameSetupSchema,
 			billing_note: z.string().nullable(),
 		}),
-		async handler(args, ctx) {
-			const request = requireMcpRequest(ctx.callerContext)
-			if (!request.actor) {
-				throw new McpCallerError(
-					'Custom hostnames must be added by a person with org:write.',
-				)
-			}
-			await resolvePackageAppCustomHostnameActingUserId({
-				db: ctx.env.APP_DB,
-				stableUserId: request.actor.userId,
-			})
-			try {
-				return await addPackageAppCustomHostname({
-					env: ctx.env,
-					orgId: request.org.id,
-					createdByUserId: request.actor.userId,
-					bindingKind: args.binding_kind,
-					hostname: args.hostname,
-					packageId: args.package_id,
-					sslMethod: args.ssl_method,
-				})
-			} catch (error) {
-				if (error instanceof PackageAppCustomHostnameError) {
-					throw new McpCallerError(error.message)
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				const request = requireMcpRequest(ctx.callerContext)
+				const actor = request.actor
+				if (!actor) {
+					return yield* Effect.fail(
+						new McpCallerError(
+							'Custom hostnames must be added by a person with org:write.',
+						),
+					)
 				}
-				throw error
-			}
+				yield* resolvePackageAppCustomHostnameActingUserId({
+					db: ctx.env.APP_DB,
+					stableUserId: actor.userId,
+				})
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							return yield* legacy('addPackageAppCustomHostname', () =>
+								addPackageAppCustomHostname({
+									env: ctx.env,
+									orgId: request.org.id,
+									createdByUserId: actor.userId,
+									bindingKind: args.binding_kind,
+									hostname: args.hostname,
+									packageId: args.package_id,
+									sslMethod: args.ssl_method,
+								}),
+							)
+						}),
+					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						if (error instanceof PackageAppCustomHostnameError) {
+							return yield* Effect.fail(new McpCallerError(error.message))
+						}
+						return yield* Effect.fail(error)
+					} else {
+						return tryExit.value
+					}
+				}
+			})
 		},
 	},
 )

@@ -1,7 +1,4 @@
-/**
- * accessGrant / accessList / accessRevoke with subject_type profile: an
- * existing agent profile gets a grant with the checks profileCreate uses.
- */
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -111,7 +108,9 @@ async function setup() {
 		}),
 	})
 	const owner = ctx(ownerId, 'owneruser', 'owner')
-	const listed = await secretListCapability.handler({ scope: 'user' }, owner)
+	const listed = await runCapabilityEffect(
+		secretListCapability.handler({ scope: 'user' }, owner),
+	)
 	const credentialId = listed.secrets.find(
 		(secret) => secret.name === 'apiKey',
 	)?.credential_id
@@ -135,12 +134,14 @@ async function createProfile(
 	parentProfileId?: string,
 ) {
 	const profile = profileIdSchema.parse(
-		await profileCreateCapability.handler(
-			{
-				name,
-				...(parentProfileId ? { parent_profile_id: parentProfileId } : {}),
-			},
-			ctx,
+		await runCapabilityEffect(
+			profileCreateCapability.handler(
+				{
+					name,
+					...(parentProfileId ? { parent_profile_id: parentProfileId } : {}),
+				},
+				ctx,
+			),
 		),
 	)
 	return profile.id
@@ -151,15 +152,17 @@ const profileIdSchema = z.object({ id: z.string() })
 test('accessGrant gives an existing profile a credential, and accessList and accessRevoke see it', async () => {
 	const { owner, credentialId } = await setup()
 	const profileId = await createProfile(owner, 'release-bot')
-	const { grant } = await accessGrantCapability.handler(
-		{
-			resource_type: 'credential',
-			resource_id: credentialId,
-			subject_type: 'profile',
-			subject_id: profileId,
-			preset: 'use',
-		},
-		owner,
+	const { grant } = await runCapabilityEffect(
+		accessGrantCapability.handler(
+			{
+				resource_type: 'credential',
+				resource_id: credentialId,
+				subject_type: 'profile',
+				subject_id: profileId,
+				preset: 'use',
+			},
+			owner,
+		),
 	)
 	expect(grant).toMatchObject({
 		resource_type: 'credential',
@@ -168,23 +171,31 @@ test('accessGrant gives an existing profile a credential, and accessList and acc
 		subject_id: profileId,
 		permissions: ['secret:use'],
 	})
-	const listed = await accessListCapability.handler(
-		{ subject_type: 'profile', subject_id: profileId },
-		owner,
+	const listed = await runCapabilityEffect(
+		accessListCapability.handler(
+			{ subject_type: 'profile', subject_id: profileId },
+			owner,
+		),
 	)
 	expect(listed.grants).toEqual([grant])
 	// Person grants stay listed without profile grants.
-	const people = await accessListCapability.handler(
-		{ resource_type: 'credential', resource_id: credentialId },
-		owner,
+	const people = await runCapabilityEffect(
+		accessListCapability.handler(
+			{ resource_type: 'credential', resource_id: credentialId },
+			owner,
+		),
 	)
 	expect(people.grants.some((row) => row.id === grant.id)).toBe(false)
 	await expect(
-		accessRevokeCapability.handler({ grant_id: grant.id }, owner),
+		runCapabilityEffect(
+			accessRevokeCapability.handler({ grant_id: grant.id }, owner),
+		),
 	).resolves.toEqual({ grant_id: grant.id, revoked: true })
-	const after = await accessListCapability.handler(
-		{ subject_type: 'profile', subject_id: profileId },
-		owner,
+	const after = await runCapabilityEffect(
+		accessListCapability.handler(
+			{ subject_type: 'profile', subject_id: profileId },
+			owner,
+		),
 	)
 	expect(after.grants).toEqual([])
 })
@@ -195,15 +206,17 @@ test('a profile grant needs the caller to hold each permission, the profile to b
 	const ownersProfile = await createProfile(owner, 'owner-bot')
 	const membersProfile = await createProfile(member, 'member-bot')
 	const grantTo = (subjectId: string, caller = owner) =>
-		accessGrantCapability.handler(
-			{
-				resource_type: 'credential',
-				resource_id: credentialId,
-				subject_type: 'profile',
-				subject_id: subjectId,
-				permissions: ['secret:use'],
-			},
-			caller,
+		runCapabilityEffect(
+			accessGrantCapability.handler(
+				{
+					resource_type: 'credential',
+					resource_id: credentialId,
+					subject_type: 'profile',
+					subject_id: subjectId,
+					permissions: ['secret:use'],
+				},
+				caller,
+			),
 		)
 	await expect(grantTo(membersProfile, member)).rejects.toMatchObject({
 		code: 'profile_grant_exceeds_caller',
@@ -219,24 +232,30 @@ test('a profile grant needs the caller to hold each permission, the profile to b
 	await expect(grantTo(child)).resolves.toMatchObject({
 		grant: { subject_id: child },
 	})
-	const { grants } = await accessListCapability.handler(
-		{ subject_type: 'profile', subject_id: ownersProfile },
-		owner,
+	const { grants } = await runCapabilityEffect(
+		accessListCapability.handler(
+			{ subject_type: 'profile', subject_id: ownersProfile },
+			owner,
+		),
 	)
 	await expect(
-		accessRevokeCapability.handler({ grant_id: grants[0]!.id }, member),
+		runCapabilityEffect(
+			accessRevokeCapability.handler({ grant_id: grants[0]!.id }, member),
+		),
 	).rejects.toMatchObject({ code: 'not_allowed' })
 	await expect(
-		accessGrantCapability.handler(
-			{
-				resource_type: 'credential',
-				resource_id: credentialId,
-				subject_type: 'profile',
-				subject_id: ownersProfile,
-				preset: 'use',
-				expires_at: '2099-01-01T00:00:00Z',
-			},
-			owner,
+		runCapabilityEffect(
+			accessGrantCapability.handler(
+				{
+					resource_type: 'credential',
+					resource_id: credentialId,
+					subject_type: 'profile',
+					subject_id: ownersProfile,
+					preset: 'use',
+					expires_at: '2099-01-01T00:00:00Z',
+				},
+				owner,
+			),
 		),
 	).rejects.toThrow('A profile grant has no expiry of its own.')
 })
@@ -244,15 +263,17 @@ test('a profile grant needs the caller to hold each permission, the profile to b
 test('accessGrant gives an existing profile profile:manage on the org, as profileCreate allows', async () => {
 	const { owner, orgId } = await setup()
 	const profileId = await createProfile(owner, 'manager-bot')
-	const { grant } = await accessGrantCapability.handler(
-		{
-			resource_type: 'org',
-			resource_id: orgId,
-			subject_type: 'profile',
-			subject_id: profileId,
-			permissions: ['profile:manage', 'org:read'],
-		},
-		owner,
+	const { grant } = await runCapabilityEffect(
+		accessGrantCapability.handler(
+			{
+				resource_type: 'org',
+				resource_id: orgId,
+				subject_type: 'profile',
+				subject_id: profileId,
+				permissions: ['profile:manage', 'org:read'],
+			},
+			owner,
+		),
 	)
 	expect(grant).toMatchObject({
 		resource_type: 'org',
@@ -264,15 +285,17 @@ test('accessGrant gives an existing profile profile:manage on the org, as profil
 test('a repeated permission is stored once on a profile grant', async () => {
 	const { owner, credentialId } = await setup()
 	const profileId = await createProfile(owner, 'repeat-bot')
-	const { grant } = await accessGrantCapability.handler(
-		{
-			resource_type: 'credential',
-			resource_id: credentialId,
-			subject_type: 'profile',
-			subject_id: profileId,
-			permissions: ['secret:use', 'secret:use'],
-		},
-		owner,
+	const { grant } = await runCapabilityEffect(
+		accessGrantCapability.handler(
+			{
+				resource_type: 'credential',
+				resource_id: credentialId,
+				subject_type: 'profile',
+				subject_id: profileId,
+				permissions: ['secret:use', 'secret:use'],
+			},
+			owner,
+		),
 	)
 	expect(grant.permissions).toEqual(['secret:use'])
 })
@@ -288,15 +311,17 @@ test('accessGrant gives an existing profile run access on an execution context t
 		.bind(orgId, ownerId, now)
 		.run()
 	const profileId = await createProfile(owner, 'runner-bot')
-	const { grant } = await accessGrantCapability.handler(
-		{
-			resource_type: 'execution_context',
-			resource_id: 'ec_mac',
-			subject_type: 'profile',
-			subject_id: profileId,
-			permissions: ['execution_context:command'],
-		},
-		owner,
+	const { grant } = await runCapabilityEffect(
+		accessGrantCapability.handler(
+			{
+				resource_type: 'execution_context',
+				resource_id: 'ec_mac',
+				subject_type: 'profile',
+				subject_id: profileId,
+				permissions: ['execution_context:command'],
+			},
+			owner,
+		),
 	)
 	expect(grant).toMatchObject({
 		resource_type: 'execution_context',
@@ -310,15 +335,17 @@ test('a profile grant refuses a permission of the wrong credential family', asyn
 	const { owner, credentialId } = await setup()
 	const profileId = await createProfile(owner, 'family-bot')
 	await expect(
-		accessGrantCapability.handler(
-			{
-				resource_type: 'credential',
-				resource_id: credentialId,
-				subject_type: 'profile',
-				subject_id: profileId,
-				permissions: ['integration:use'],
-			},
-			owner,
+		runCapabilityEffect(
+			accessGrantCapability.handler(
+				{
+					resource_type: 'credential',
+					resource_id: credentialId,
+					subject_type: 'profile',
+					subject_id: profileId,
+					permissions: ['integration:use'],
+				},
+				owner,
+			),
 		),
 	).rejects.toThrow('Permission integration:use cannot be granted on secret.')
 })

@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import * as Effect from 'effect/Effect'
 import {
 	CAPABILITY_EMBEDDING_DIMENSIONS,
 	deterministicEmbedding,
@@ -73,14 +74,16 @@ test('capability Vectorize stays builtin-scoped, query-embed-only, and lexical-o
 			{ id: 'capability_noise_a', score: 0.41 },
 		],
 	)
-	const result = await searchCapabilities({
-		env,
-		query,
-		limit: 3,
-		detail: false,
-		specs,
-		vectorMetadataFilter: { domain: { $eq: 'meta' } },
-	})
+	const result = await Effect.runPromise(
+		searchCapabilities({
+			env,
+			query,
+			limit: 3,
+			detail: false,
+			specs,
+			vectorMetadataFilter: { domain: { $eq: 'meta' } },
+		}),
+	)
 	expect(embeddedTexts).toEqual([query])
 	expect(capturedFilters[0]).toMatchObject({
 		domain: { $eq: 'meta' },
@@ -94,19 +97,21 @@ test('capability Vectorize stays builtin-scoped, query-embed-only, and lexical-o
 		'package_pkg-1',
 	)
 
-	const lexical = await searchCapabilities({
-		env: onlineEnv([{ id: 'weak_vector_hit', score: 0.22 }]).env,
-		query: 'check whether sonos speakers are playing status',
-		limit: 2,
-		detail: false,
-		specs: {
-			weak_vector_hit: spec('weak_vector_hit', 'barely related helper'),
-			strong_lexical_only: spec(
-				'strong_lexical_only',
-				'sonos player status playing speakers check whether live playback state',
-			),
-		},
-	})
+	const lexical = await Effect.runPromise(
+		searchCapabilities({
+			env: onlineEnv([{ id: 'weak_vector_hit', score: 0.22 }]).env,
+			query: 'check whether sonos speakers are playing status',
+			limit: 2,
+			detail: false,
+			specs: {
+				weak_vector_hit: spec('weak_vector_hit', 'barely related helper'),
+				strong_lexical_only: spec(
+					'strong_lexical_only',
+					'sonos player status playing speakers check whether live playback state',
+				),
+			},
+		}),
+	)
 	const lexicalOnly = lexical.matches.find(
 		(match) => match.name === 'strong_lexical_only',
 	)
@@ -125,18 +130,20 @@ test('offline capability search returns matches without Vectorize', async () => 
 		AI: {} as Ai,
 	} as unknown as Env
 
-	const oauthGuide = await searchCapabilities({
-		env,
-		query: 'oauth redirect uri provider registration',
-		limit: 1,
-		detail: false,
-		specs: {
-			oauth_setup_guide: spec(
-				'oauth_setup_guide',
-				'Guide for configuring OAuth redirect URIs.',
-			),
-		},
-	})
+	const oauthGuide = await Effect.runPromise(
+		searchCapabilities({
+			env,
+			query: 'oauth redirect uri provider registration',
+			limit: 1,
+			detail: false,
+			specs: {
+				oauth_setup_guide: spec(
+					'oauth_setup_guide',
+					'Guide for configuring OAuth redirect URIs.',
+				),
+			},
+		}),
+	)
 
 	expect(oauthGuide.offline).toBe(true)
 	expect(oauthGuide.matches.map((match) => match.name)).toEqual([

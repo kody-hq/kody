@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Exit from 'effect/Exit'
+import * as Cause from 'effect/Cause'
 import { endMemberExecutionContextLeases } from '#worker/execution-contexts/service.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -26,11 +30,14 @@ import {
 const personalOrgTeamWriteMessage =
 	'Teams belong to team organizations. Create a team organization to group people.'
 
-async function assertTeamOrg(db: D1Database, orgId: string) {
-	if (await isPersonalOrg(db, orgId)) {
-		throw new McpCallerError(personalOrgTeamWriteMessage)
+const assertTeamOrg = Effect.fn('access.teams.assertTeamOrg')(function* (
+	db: D1Database,
+	orgId: string,
+) {
+	if (yield* legacy('isPersonalOrg', () => isPersonalOrg(db, orgId))) {
+		return yield* Effect.fail(new McpCallerError(personalOrgTeamWriteMessage))
 	}
-}
+})
 
 const teamSummarySchema = z.object({
 	id: z.string(),
@@ -56,22 +63,40 @@ export const teamListCapability = defineDomainCapability(
 		outputSchema: z.object({
 			teams: z.array(teamSummarySchema),
 		}),
-		async handler(_args, ctx) {
-			try {
-				const { request, db } = await requireOrgPermission(ctx, 'team:read')
-				const teams = await listTeams(db, request.org.id)
-				return {
-					teams: teams.map((team) => ({
-						id: team.id,
-						slug: team.slug,
-						name: team.name,
-						description: team.description,
-						member_count: team.memberCount,
-					})),
+		handler(_args, ctx) {
+			return Effect.gen(function* () {
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							const { request, db } = yield* requireOrgPermission(
+								ctx,
+								'team:read',
+							)
+							const teams = yield* legacy('listTeams', () =>
+								listTeams(db, request.org.id),
+							)
+							return {
+								teams: teams.map((team) => ({
+									id: team.id,
+									slug: team.slug,
+									name: team.name,
+									description: team.description,
+									member_count: team.memberCount,
+								})),
+							}
+						}),
+					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						rethrowAccessError(error)
+					} else {
+						return tryExit.value
+					}
 				}
-			} catch (error) {
-				rethrowAccessError(error)
-			}
+			})
 		},
 	},
 )
@@ -100,37 +125,56 @@ export const teamCreateCapability = defineDomainCapability(
 				name: z.string(),
 			}),
 		}),
-		async handler(args, ctx) {
-			try {
-				const { user, request, db } = await requireOrgPermission(
-					ctx,
-					'team:write',
-				)
-				await assertTeamOrg(db, request.org.id)
-				const slug = normalizeUsername(args.slug)
-				const formatError = getUsernameFormatValidationError(slug)
-				if (formatError) throw new McpCallerError(formatError)
-				const name = args.name.trim()
-				if (!name) throw new McpCallerError('Team name is required.')
-				const created = await createTeam({
-					db,
-					orgId: request.org.id,
-					slug,
-					name,
-					description: args.description,
-					createdByUserId: user.userId,
-					audit: orgAuditWriterFromRequest(ctx.env, request),
-				})
-				return {
-					team: {
-						id: created.id,
-						slug: created.slug,
-						name,
-					},
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							const { user, request, db } = yield* requireOrgPermission(
+								ctx,
+								'team:write',
+							)
+							yield* assertTeamOrg(db, request.org.id)
+							const slug = normalizeUsername(args.slug)
+							const formatError = getUsernameFormatValidationError(slug)
+							if (formatError)
+								return yield* Effect.fail(new McpCallerError(formatError))
+							const name = args.name.trim()
+							if (!name)
+								return yield* Effect.fail(
+									new McpCallerError('Team name is required.'),
+								)
+							const created = yield* legacy('createTeam', () =>
+								createTeam({
+									db,
+									orgId: request.org.id,
+									slug,
+									name,
+									description: args.description,
+									createdByUserId: user.userId,
+									audit: orgAuditWriterFromRequest(ctx.env, request),
+								}),
+							)
+							return {
+								team: {
+									id: created.id,
+									slug: created.slug,
+									name,
+								},
+							}
+						}),
+					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						rethrowAccessError(error)
+					} else {
+						return tryExit.value
+					}
 				}
-			} catch (error) {
-				rethrowAccessError(error)
-			}
+			})
 		},
 	},
 )
@@ -158,33 +202,48 @@ export const teamMemberAddCapability = defineDomainCapability(
 			team_id: z.string(),
 			user_id: z.string(),
 		}),
-		async handler(args, ctx) {
-			try {
-				const { user, request, db } = await requireOrgPermission(
-					ctx,
-					'team:write',
-				)
-				await assertTeamOrg(db, request.org.id)
-				const teamId = await resolveTeamId(db, request.org.id, {
-					teamId: args.team_id,
-					teamSlug: args.team_slug,
-				})
-				const userId = await resolvePersonId(db, {
-					userId: args.user_id,
-					username: args.username,
-				})
-				await addTeamMember({
-					db,
-					orgId: request.org.id,
-					teamId,
-					userId,
-					addedByUserId: user.userId,
-					audit: orgAuditWriterFromRequest(ctx.env, request),
-				})
-				return { team_id: teamId, user_id: userId }
-			} catch (error) {
-				rethrowAccessError(error)
-			}
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							const { user, request, db } = yield* requireOrgPermission(
+								ctx,
+								'team:write',
+							)
+							yield* assertTeamOrg(db, request.org.id)
+							const teamId = yield* resolveTeamId(db, request.org.id, {
+								teamId: args.team_id,
+								teamSlug: args.team_slug,
+							})
+							const userId = yield* resolvePersonId(db, {
+								userId: args.user_id,
+								username: args.username,
+							})
+							yield* legacy('addTeamMember', () =>
+								addTeamMember({
+									db,
+									orgId: request.org.id,
+									teamId,
+									userId,
+									addedByUserId: user.userId,
+									audit: orgAuditWriterFromRequest(ctx.env, request),
+								}),
+							)
+							return { team_id: teamId, user_id: userId }
+						}),
+					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						rethrowAccessError(error)
+					} else {
+						return tryExit.value
+					}
+				}
+			})
 		},
 	},
 )
@@ -213,33 +272,57 @@ export const teamMemberRemoveCapability = defineDomainCapability(
 			user_id: z.string(),
 			removed: z.literal(true),
 		}),
-		async handler(args, ctx) {
-			try {
-				const { request, db } = await requireOrgPermission(ctx, 'team:write')
-				await assertTeamOrg(db, request.org.id)
-				const teamId = await resolveTeamId(db, request.org.id, {
-					teamId: args.team_id,
-					teamSlug: args.team_slug,
-				})
-				const userId = await resolvePersonId(db, {
-					userId: args.user_id,
-					username: args.username,
-				})
-				await removeTeamMember({
-					db,
-					orgId: request.org.id,
-					teamId,
-					userId,
-					audit: orgAuditWriterFromRequest(ctx.env, request),
-				})
-				await endMemberExecutionContextLeases(ctx.env, {
-					orgId: request.org.id,
-					userId,
-				})
-				return { team_id: teamId, user_id: userId, removed: true as const }
-			} catch (error) {
-				rethrowAccessError(error)
-			}
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							const { request, db } = yield* requireOrgPermission(
+								ctx,
+								'team:write',
+							)
+							yield* assertTeamOrg(db, request.org.id)
+							const teamId = yield* resolveTeamId(db, request.org.id, {
+								teamId: args.team_id,
+								teamSlug: args.team_slug,
+							})
+							const userId = yield* resolvePersonId(db, {
+								userId: args.user_id,
+								username: args.username,
+							})
+							yield* legacy('removeTeamMember', () =>
+								removeTeamMember({
+									db,
+									orgId: request.org.id,
+									teamId,
+									userId,
+									audit: orgAuditWriterFromRequest(ctx.env, request),
+								}),
+							)
+							yield* legacy('endMemberExecutionContextLeases', () =>
+								endMemberExecutionContextLeases(ctx.env, {
+									orgId: request.org.id,
+									userId,
+								}),
+							)
+							return {
+								team_id: teamId,
+								user_id: userId,
+								removed: true as const,
+							}
+						}),
+					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						rethrowAccessError(error)
+					} else {
+						return tryExit.value
+					}
+				}
+			})
 		},
 	},
 )
@@ -266,34 +349,54 @@ export const teamDeleteCapability = defineDomainCapability(
 			slug: z.string(),
 			deleted: z.literal(true),
 		}),
-		async handler(args, ctx) {
-			try {
-				const { request, db } = await requireOrgPermission(ctx, 'team:write')
-				await assertTeamOrg(db, request.org.id)
-				const teamId = await resolveTeamId(db, request.org.id, {
-					teamId: args.team_id,
-					teamSlug: args.team_slug,
-				})
-				const deleted = await deleteTeam({
-					db,
-					orgId: request.org.id,
-					teamId,
-					audit: orgAuditWriterFromRequest(ctx.env, request),
-				})
-				for (const userId of deleted.memberUserIds) {
-					await endMemberExecutionContextLeases(ctx.env, {
-						orgId: request.org.id,
-						userId,
-					})
+		handler(args, ctx) {
+			return Effect.gen(function* () {
+				{
+					const tryExit = yield* Effect.exit(
+						Effect.gen(function* () {
+							const { request, db } = yield* requireOrgPermission(
+								ctx,
+								'team:write',
+							)
+							yield* assertTeamOrg(db, request.org.id)
+							const teamId = yield* resolveTeamId(db, request.org.id, {
+								teamId: args.team_id,
+								teamSlug: args.team_slug,
+							})
+							const deleted = yield* legacy('deleteTeam', () =>
+								deleteTeam({
+									db,
+									orgId: request.org.id,
+									teamId,
+									audit: orgAuditWriterFromRequest(ctx.env, request),
+								}),
+							)
+							for (const userId of deleted.memberUserIds) {
+								yield* legacy('endMemberExecutionContextLeases', () =>
+									endMemberExecutionContextLeases(ctx.env, {
+										orgId: request.org.id,
+										userId,
+									}),
+								)
+							}
+							return {
+								team_id: deleted.id,
+								slug: deleted.slug,
+								deleted: true as const,
+							}
+						}),
+					)
+					if (Exit.isFailure(tryExit)) {
+						if (Cause.hasInterrupts(tryExit.cause))
+							return yield* Effect.failCause(tryExit.cause)
+						const error = Cause.squash(tryExit.cause)
+
+						rethrowAccessError(error)
+					} else {
+						return tryExit.value
+					}
 				}
-				return {
-					team_id: deleted.id,
-					slug: deleted.slug,
-					deleted: true as const,
-				}
-			} catch (error) {
-				rethrowAccessError(error)
-			}
+			})
 		},
 	},
 )

@@ -1,3 +1,4 @@
+import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import {
 	collaboratorCapabilityContext,
@@ -65,9 +66,11 @@ test('lists team, member, and outside collaborators', async () => {
 		subjectId: collaboratorPeople.erin.personId,
 		preset: 'use',
 	})
-	const result = await packageCollaboratorListCapability.handler(
-		{ package_id: 'demo-package' },
-		collaboratorCapabilityContext(seed, 'ada', 'owner'),
+	const result = await runCapabilityEffect(
+		packageCollaboratorListCapability.handler(
+			{ package_id: 'demo-package' },
+			collaboratorCapabilityContext(seed, 'ada', 'owner'),
+		),
 	)
 
 	expect(result.package).toEqual({
@@ -125,9 +128,11 @@ test('an outside collaborator with Manage can list; Use cannot', async () => {
 		preset: 'use',
 	})
 
-	const listed = await packageCollaboratorListCapability.handler(
-		{ package_id: 'pkg-1' },
-		collaboratorCapabilityContext(seed, 'dan', null),
+	const listed = await runCapabilityEffect(
+		packageCollaboratorListCapability.handler(
+			{ package_id: 'pkg-1' },
+			collaboratorCapabilityContext(seed, 'dan', null),
+		),
 	)
 	expect(listed.collaborators.map((row) => row.username)).toEqual([
 		'dan',
@@ -135,9 +140,11 @@ test('an outside collaborator with Manage can list; Use cannot', async () => {
 	])
 
 	await expect(
-		packageCollaboratorListCapability.handler(
-			{ package_id: 'pkg-1' },
-			collaboratorCapabilityContext(seed, 'erin', null),
+		runCapabilityEffect(
+			packageCollaboratorListCapability.handler(
+				{ package_id: 'pkg-1' },
+				collaboratorCapabilityContext(seed, 'erin', null),
+			),
 		),
 	).rejects.toThrow(/manage_access/)
 })
@@ -152,9 +159,11 @@ async function auditActions(seed: PackageCollaboratorsSeed) {
 test('set adds a team and a member by slug and username, then changes a preset', async () => {
 	const seed = await createSeed()
 	const ctx = collaboratorCapabilityContext(seed, 'ada', 'owner')
-	const team = await packageCollaboratorSetCapability.handler(
-		{ package_id: 'demo-package', team_slug: 'design', preset: 'contribute' },
-		ctx,
+	const team = await runCapabilityEffect(
+		packageCollaboratorSetCapability.handler(
+			{ package_id: 'demo-package', team_slug: 'design', preset: 'contribute' },
+			ctx,
+		),
 	)
 	expect(team.collaborator).toMatchObject({
 		kind: 'team',
@@ -162,9 +171,11 @@ test('set adds a team and a member by slug and username, then changes a preset',
 		team_name: 'Design',
 		preset: 'contribute',
 	})
-	const member = await packageCollaboratorSetCapability.handler(
-		{ package_id: 'pkg-1', username: 'bob', preset: 'use' },
-		ctx,
+	const member = await runCapabilityEffect(
+		packageCollaboratorSetCapability.handler(
+			{ package_id: 'pkg-1', username: 'bob', preset: 'use' },
+			ctx,
+		),
 	)
 	expect(member.collaborator).toMatchObject({
 		kind: 'member',
@@ -172,17 +183,26 @@ test('set adds a team and a member by slug and username, then changes a preset',
 		preset: 'use',
 		permissions: ['package:execute', 'package:read'],
 	})
-	const changed = await packageCollaboratorSetCapability.handler(
-		{ package_id: 'pkg-1', username: 'bob', preset: 'manage' },
-		ctx,
+	const changed = await runCapabilityEffect(
+		packageCollaboratorSetCapability.handler(
+			{ package_id: 'pkg-1', username: 'bob', preset: 'manage' },
+			ctx,
+		),
 	)
 	expect(changed.collaborator).toMatchObject({
 		grant_id: member.collaborator.grant_id,
 		preset: 'manage',
 	})
-	const blankTeam = await packageCollaboratorSetCapability.handler(
-		{ package_id: 'pkg-1', team_slug: '  ', username: ' bob ', preset: 'use' },
-		ctx,
+	const blankTeam = await runCapabilityEffect(
+		packageCollaboratorSetCapability.handler(
+			{
+				package_id: 'pkg-1',
+				team_slug: '  ',
+				username: ' bob ',
+				preset: 'use',
+			},
+			ctx,
+		),
 	)
 	expect(blankTeam.collaborator).toMatchObject({
 		kind: 'member',
@@ -200,9 +220,11 @@ test('set adds a team and a member by slug and username, then changes a preset',
 test('set adds a person outside the org as an outside Read collaborator', async () => {
 	const seed = await createSeed()
 	const ctx = collaboratorCapabilityContext(seed, 'ada', 'owner')
-	const result = await packageCollaboratorSetCapability.handler(
-		{ package_id: 'pkg-1', username: 'dan', preset: 'read' },
-		ctx,
+	const result = await runCapabilityEffect(
+		packageCollaboratorSetCapability.handler(
+			{ package_id: 'pkg-1', username: 'dan', preset: 'read' },
+			ctx,
+		),
 	)
 	expect(result.collaborator).toMatchObject({
 		kind: 'outside',
@@ -215,13 +237,15 @@ test('set adds a person outside the org as an outside Read collaborator', async 
 test('set takes an advanced permission list instead of a preset', async () => {
 	const seed = await createSeed()
 	const ctx = collaboratorCapabilityContext(seed, 'ada', 'owner')
-	const result = await packageCollaboratorSetCapability.handler(
-		{
-			package_id: 'pkg-1',
-			username: 'dan',
-			permissions: ['package:read', 'package:write'],
-		},
-		ctx,
+	const result = await runCapabilityEffect(
+		packageCollaboratorSetCapability.handler(
+			{
+				package_id: 'pkg-1',
+				username: 'dan',
+				permissions: ['package:read', 'package:write'],
+			},
+			ctx,
+		),
 	)
 	expect(result.collaborator).toMatchObject({
 		preset: null,
@@ -233,43 +257,53 @@ test('set refuses owners and ambiguous subjects', async () => {
 	const seed = await createSeed()
 	const ctx = collaboratorCapabilityContext(seed, 'ada', 'owner')
 	await expect(
-		packageCollaboratorSetCapability.handler(
-			{ package_id: 'pkg-1', username: 'ada', preset: 'use' },
-			ctx,
+		runCapabilityEffect(
+			packageCollaboratorSetCapability.handler(
+				{ package_id: 'pkg-1', username: 'ada', preset: 'use' },
+				ctx,
+			),
 		),
 	).rejects.toThrow(/Owners and Admins already have full access/)
 	await expect(
-		packageCollaboratorSetCapability.handler(
-			{
-				package_id: 'pkg-1',
-				username: 'bob',
-				team_slug: 'design',
-				preset: 'use',
-			},
-			ctx,
+		runCapabilityEffect(
+			packageCollaboratorSetCapability.handler(
+				{
+					package_id: 'pkg-1',
+					username: 'bob',
+					team_slug: 'design',
+					preset: 'use',
+				},
+				ctx,
+			),
 		),
 	).rejects.toThrow(/exactly one/)
 	await expect(
-		packageCollaboratorSetCapability.handler(
-			{ package_id: 'pkg-1', preset: 'use' },
-			ctx,
+		runCapabilityEffect(
+			packageCollaboratorSetCapability.handler(
+				{ package_id: 'pkg-1', preset: 'use' },
+				ctx,
+			),
 		),
 	).rejects.toThrow(/exactly one/)
 	await expect(
-		packageCollaboratorSetCapability.handler(
-			{
-				package_id: 'pkg-1',
-				username: 'dan',
-				preset: 'manage',
-				permissions: ['package:read'],
-			},
-			ctx,
+		runCapabilityEffect(
+			packageCollaboratorSetCapability.handler(
+				{
+					package_id: 'pkg-1',
+					username: 'dan',
+					preset: 'manage',
+					permissions: ['package:read'],
+				},
+				ctx,
+			),
 		),
 	).rejects.toThrow(/not both/)
 	await expect(
-		packageCollaboratorSetCapability.handler(
-			{ package_id: 'pkg-1', user_id: 'no-such-user', preset: 'read' },
-			ctx,
+		runCapabilityEffect(
+			packageCollaboratorSetCapability.handler(
+				{ package_id: 'pkg-1', user_id: 'no-such-user', preset: 'read' },
+				ctx,
+			),
 		),
 	).rejects.toThrow(/No user with that user_id/)
 	expect(await auditActions(seed)).toEqual([])
@@ -286,15 +320,19 @@ test('set and remove need manage access on the package', async () => {
 	})
 	const bob = collaboratorCapabilityContext(seed, 'bob', 'member')
 	await expect(
-		packageCollaboratorSetCapability.handler(
-			{ package_id: 'pkg-1', team_slug: 'design', preset: 'use' },
-			bob,
+		runCapabilityEffect(
+			packageCollaboratorSetCapability.handler(
+				{ package_id: 'pkg-1', team_slug: 'design', preset: 'use' },
+				bob,
+			),
 		),
 	).rejects.toThrow(/manage_access/)
 	await expect(
-		packageCollaboratorRemoveCapability.handler(
-			{ package_id: 'pkg-1', grant_id: 'grant-bob' },
-			bob,
+		runCapabilityEffect(
+			packageCollaboratorRemoveCapability.handler(
+				{ package_id: 'pkg-1', grant_id: 'grant-bob' },
+				bob,
+			),
 		),
 	).rejects.toThrow(/manage_access/)
 })
@@ -317,20 +355,23 @@ test('remove revokes a grant on this package only', async () => {
 	})
 	const ctx = collaboratorCapabilityContext(seed, 'ada', 'owner')
 	await expect(
-		packageCollaboratorRemoveCapability.handler(
-			{ package_id: 'pkg-1', grant_id: 'grant-other' },
-			ctx,
+		runCapabilityEffect(
+			packageCollaboratorRemoveCapability.handler(
+				{ package_id: 'pkg-1', grant_id: 'grant-other' },
+				ctx,
+			),
 		),
 	).rejects.toThrow(/no longer has access to this package/)
 	expect(
-		await packageCollaboratorRemoveCapability.handler(
-			{ package_id: 'demo-package', grant_id: 'grant-dan' },
-			ctx,
+		await runCapabilityEffect(
+			packageCollaboratorRemoveCapability.handler(
+				{ package_id: 'demo-package', grant_id: 'grant-dan' },
+				ctx,
+			),
 		),
 	).toEqual({ grant_id: 'grant-dan', removed: true })
-	const listed = await packageCollaboratorListCapability.handler(
-		{ package_id: 'pkg-1' },
-		ctx,
+	const listed = await runCapabilityEffect(
+		packageCollaboratorListCapability.handler({ package_id: 'pkg-1' }, ctx),
 	)
 	expect(listed.collaborators).toEqual([])
 	expect(await auditActions(seed)).toEqual(['grant.revoked'])

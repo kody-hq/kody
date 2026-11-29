@@ -289,10 +289,6 @@ export function mergeIntegrationConfig(
 }
 
 function isHttpUrl(raw: string) {
-	try {
-		const url = new URL(raw)
-		return url.protocol === 'http:' || url.protocol === 'https:'
-	} catch {
-		return false
-	}
+	const url = URL.parse(raw)
+	return url?.protocol === 'http:' || url?.protocol === 'https:'
 }

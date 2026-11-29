@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { filesWorkspaceOverride } from '#worker/files/feature.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { auditDatabaseFromEnv } from '#worker/audit-log.ts'
@@ -20,7 +22,7 @@ import {
 	getFeatureFlagEvaluationsForUser,
 	type FeatureFlagEvaluation,
 } from '#worker/feature-flags/service.ts'
-import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
+import { createCapabilityCache } from './capability-cache.ts'
 import {
 	type McpAuthDenialReason,
 	recordMcpAuthDenial,
@@ -84,19 +86,6 @@ function disabledFeatureFlags(): CallerFeatureFlags {
 	) as Record<FeatureFlagKey, boolean>
 }
 
-async function resolveFeatureFlagUserId(
-	db: D1Database,
-	stableUserId: string,
-): Promise<number | null> {
-	const row = await db
-		.prepare(
-			`SELECT id FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(stableUserId)
-		.first<{ id: number }>()
-	return row?.id ?? null
-}
-
 type CallerFeatureFlagResolution =
 	| {
 			status: 'ok'
@@ -116,16 +105,16 @@ export const callerFeatureFlagEvaluationTtlMs = 15_000
 
 const callerFeatureFlagEvaluationCaches = new WeakMap<
 	D1Database,
-	PromiseLruCache<CallerFeatureFlagResolution>
+	ReturnType<typeof createCapabilityCache<CallerFeatureFlagResolution, unknown>>
 >()
 
 function callerFeatureFlagEvaluationCache(db: D1Database) {
 	let cache = callerFeatureFlagEvaluationCaches.get(db)
 	if (!cache) {
-		cache = new PromiseLruCache<CallerFeatureFlagResolution>({
-			ttlMs: callerFeatureFlagEvaluationTtlMs,
-			limit: 500,
-		})
+		cache = createCapabilityCache<CallerFeatureFlagResolution, unknown>(
+			callerFeatureFlagEvaluationTtlMs,
+			500,
+		)
 		callerFeatureFlagEvaluationCaches.set(db, cache)
 	}
 	return cache
@@ -133,12 +122,12 @@ function callerFeatureFlagEvaluationCache(db: D1Database) {
 
 const callerFeatureFlagResolutions = new WeakMap<
 	McpCallerContext,
-	Promise<CallerFeatureFlagResolution>
+	Effect.Effect<CallerFeatureFlagResolution>
 >()
 
 const callerFeatureFlagMaps = new WeakMap<
 	McpCallerContext,
-	Promise<CallerFeatureFlags>
+	Effect.Effect<CallerFeatureFlags>
 >()
 
 class UnresolvedFeatureFlagUser extends Error {
@@ -158,64 +147,84 @@ const callerFeatureFlagReadRetry = {
 	jitter: true,
 } as const
 
-async function loadFreshCallerFeatureFlagResolution(
-	env: Env,
-	stableUserId: string,
-	orgId: string | null,
-): Promise<CallerFeatureFlagResolution> {
-	const userId = await runD1WithRetry(
-		() => resolveFeatureFlagUserId(env.APP_DB, stableUserId),
-		callerFeatureFlagReadRetry,
+const loadFreshCallerFeatureFlagResolution = Effect.fn(
+	'accessControl.loadFreshCallerFeatureFlagResolution',
+)(function* (env: Env, stableUserId: string, orgId: string | null) {
+	const row = yield* legacy('runD1WithRetry.resolveFeatureFlagUserId', () =>
+		runD1WithRetry(
+			() =>
+				env.APP_DB.prepare(
+					`SELECT id FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
+				)
+					.bind(stableUserId)
+					.first<{ id: number }>(),
+			callerFeatureFlagReadRetry,
+		),
 	)
+	const userId = row?.id ?? null
 	// Do not cache this. A users row can appear in the same TTL window.
-	if (userId === null) throw new UnresolvedFeatureFlagUser()
-	const evaluations = await runD1WithRetry(
+	if (userId === null)
+		return yield* Effect.fail(new UnresolvedFeatureFlagUser())
+	const evaluations = yield* legacy(
+		'runD1WithRetry.getFeatureFlagEvaluationsForUser',
 		() =>
-			getFeatureFlagEvaluationsForUser(
-				env.APP_DB,
-				userId,
-				orgId ? { orgId } : null,
+			runD1WithRetry(
+				() =>
+					getFeatureFlagEvaluationsForUser(
+						env.APP_DB,
+						userId,
+						orgId ? { orgId } : null,
+					),
+				callerFeatureFlagReadRetry,
 			),
-		callerFeatureFlagReadRetry,
 	)
-	await recordFeatureFlagExposures(env, {
+	yield* legacy('recordFeatureFlagExposures', () =>
+		recordFeatureFlagExposures(env, {
+			stableUserId,
+			evaluations,
+		}),
+	)
+	return {
+		status: 'ok',
 		stableUserId,
 		evaluations,
-	})
-	return { status: 'ok', stableUserId, evaluations }
-}
+	} satisfies CallerFeatureFlagResolution
+})
 
-async function loadCallerFeatureFlagResolution(
-	env: Env,
-	callerContext: McpCallerContext,
-): Promise<CallerFeatureFlagResolution> {
-	let promise = callerFeatureFlagResolutions.get(callerContext)
-	if (!promise) {
-		promise = (async (): Promise<CallerFeatureFlagResolution> => {
-			if (!env.APP_DB) return { status: 'anonymous' }
-			const stableUserId = callerContext.user?.userId?.trim()
-			if (!stableUserId) return { status: 'anonymous' }
-			// Org rows apply to the org the call runs in (the request
-			// context org), so the same person can see different values in
-			// different orgs and the cache is keyed by both.
-			const orgId = callerContext.request?.org.id?.trim() || null
-			try {
-				return await callerFeatureFlagEvaluationCache(env.APP_DB).getOrCreate({
-					cacheKey: orgId ? `${stableUserId}\u0000${orgId}` : stableUserId,
-					create: () =>
+const loadCallerFeatureFlagResolution = Effect.fn(
+	'accessControl.loadCallerFeatureFlagResolution',
+)(function* (env: Env, callerContext: McpCallerContext) {
+	let cached = callerFeatureFlagResolutions.get(callerContext)
+	if (!cached) {
+		cached = yield* Effect.cached(
+			Effect.gen(function* (): Effect.fn.Return<CallerFeatureFlagResolution> {
+				if (!env.APP_DB) return { status: 'anonymous' }
+				const stableUserId = callerContext.user?.userId?.trim()
+				if (!stableUserId) return { status: 'anonymous' }
+				// Org rows apply to the org the call runs in (the request
+				// context org), so the same person can see different values in
+				// different orgs and the cache is keyed by both.
+				const orgId = callerContext.request?.org.id?.trim() || null
+				return yield* callerFeatureFlagEvaluationCache(env.APP_DB)
+					.getOrCreate(
+						orgId ? `${stableUserId}\u0000${orgId}` : stableUserId,
 						loadFreshCallerFeatureFlagResolution(env, stableUserId, orgId),
-				})
-			} catch (error) {
-				if (error instanceof UnresolvedFeatureFlagUser) {
-					return { status: 'unresolved' }
-				}
-				return { status: 'failed', cause: error }
-			}
-		})()
-		callerFeatureFlagResolutions.set(callerContext, promise)
+					)
+					.pipe(
+						Effect.catch((error) =>
+							Effect.succeed<CallerFeatureFlagResolution>(
+								error instanceof UnresolvedFeatureFlagUser
+									? { status: 'unresolved' }
+									: { status: 'failed', cause: error },
+							),
+						),
+					)
+			}),
+		)
+		callerFeatureFlagResolutions.set(callerContext, cached)
 	}
-	return await promise
-}
+	return yield* cached
+})
 
 function flagsFromResolution(
 	resolution: CallerFeatureFlagResolution,
@@ -231,26 +240,24 @@ function flagsFromResolution(
  * context and the short TTL cache with `resolveCallerFeatureFlags`, including
  * the exposure write when that cache entry is filled.
  */
-export async function resolveCallerFeatureFlagEvaluations(
-	env: Env,
-	callerContext: McpCallerContext,
-): Promise<Record<FeatureFlagKey, FeatureFlagEvaluation> | null> {
-	const resolution = await loadCallerFeatureFlagResolution(env, callerContext)
+export const resolveCallerFeatureFlagEvaluations = Effect.fn(
+	'accessControl.resolveCallerFeatureFlagEvaluations',
+)(function* (env: Env, callerContext: McpCallerContext) {
+	const resolution = yield* loadCallerFeatureFlagResolution(env, callerContext)
 	return resolution.status === 'ok' ? resolution.evaluations : null
-}
+})
 
 /**
  * The error when this request's flag read threw (D1 or evaluation), else
  * null. Anonymous callers and unknown stable ids are fail-closed, not
  * failures. A failure must refuse execute before any worker loads.
  */
-export async function callerFeatureFlagEvaluationFailure(
-	env: Env,
-	callerContext: McpCallerContext,
-): Promise<{ cause: unknown } | null> {
-	const resolution = await loadCallerFeatureFlagResolution(env, callerContext)
+export const callerFeatureFlagEvaluationFailure = Effect.fn(
+	'accessControl.callerFeatureFlagEvaluationFailure',
+)(function* (env: Env, callerContext: McpCallerContext) {
+	const resolution = yield* loadCallerFeatureFlagResolution(env, callerContext)
 	return resolution.status === 'failed' ? { cause: resolution.cause } : null
-}
+})
 
 /**
  * The error execute refuses with when the flag read failed. A D1 storage
@@ -285,25 +292,26 @@ export function callerFeatureFlagEvaluationError(cause: unknown): Error {
  * id cannot be resolved to a `users.id`, and evaluation failures get every
  * flag off. Failures are not cached, so the next request retries.
  */
-export async function resolveCallerFeatureFlags(
-	env: Env,
-	callerContext: McpCallerContext,
-): Promise<CallerFeatureFlags> {
-	let promise = callerFeatureFlagMaps.get(callerContext)
-	if (!promise) {
-		promise = loadCallerFeatureFlagResolution(env, callerContext).then(
-			(resolution) => {
-				const flags = flagsFromResolution(resolution)
-				const override = filesWorkspaceOverride(env)
-				return override !== undefined && callerContext.user
-					? { ...flags, 'files-workspace': override }
-					: flags
-			},
+export const resolveCallerFeatureFlags = Effect.fn(
+	'accessControl.resolveCallerFeatureFlags',
+)(function* (env: Env, callerContext: McpCallerContext) {
+	let cached = callerFeatureFlagMaps.get(callerContext)
+	if (!cached) {
+		cached = yield* Effect.cached(
+			loadCallerFeatureFlagResolution(env, callerContext).pipe(
+				Effect.map((resolution) => {
+					const flags = flagsFromResolution(resolution)
+					const override = filesWorkspaceOverride(env)
+					return override !== undefined && callerContext.user
+						? { ...flags, 'files-workspace': override }
+						: flags
+				}),
+			),
 		)
-		callerFeatureFlagMaps.set(callerContext, promise)
+		callerFeatureFlagMaps.set(callerContext, cached)
 	}
-	return await promise
-}
+	return yield* cached
+})
 
 /**
  * Whether site-admin role/permission checks should key on `request.actor`
@@ -408,7 +416,9 @@ export function callerCanAccessCapability(
 	return true
 }
 
-export async function assertCallerCanAccessCapability(
+export const assertCallerCanAccessCapability = Effect.fn(
+	'accessControl.assertCallerCanAccessCapability',
+)(function* (
 	callerContext: McpCallerContext,
 	capability: CapabilityAccessRequirement,
 	options: {
@@ -418,7 +428,7 @@ export async function assertCallerCanAccessCapability(
 ) {
 	let featureFlags = options.featureFlags
 	if (capability.featureFlag && featureFlags == null && options.env) {
-		featureFlags = await resolveCallerFeatureFlags(options.env, callerContext)
+		featureFlags = yield* resolveCallerFeatureFlags(options.env, callerContext)
 	}
 
 	if (callerCanAccessCapability(callerContext, capability, featureFlags)) {
@@ -429,15 +439,17 @@ export async function assertCallerCanAccessCapability(
 	const denial = describeCapabilityDenial(callerContext, user, capability)
 	// A denial is the one signal we would have that a principal is walking the
 	// capability surface, so it is recorded even though it is not an error.
-	await recordMcpAuthDenial({
-		db: options.env ? auditDatabaseFromEnv(options.env) : undefined,
-		action: 'mcp_capability_denied',
-		reason: denial.reason,
-		email: callerContext.user?.email,
-		path: capability.name,
-	})
-	throw new Error(denial.message)
-}
+	yield* legacy('recordMcpAuthDenial', () =>
+		recordMcpAuthDenial({
+			db: options.env ? auditDatabaseFromEnv(options.env) : undefined,
+			action: 'mcp_capability_denied',
+			reason: denial.reason,
+			email: callerContext.user?.email,
+			path: capability.name,
+		}),
+	)
+	return yield* Effect.fail(new Error(denial.message))
+})
 
 function describeCapabilityDenial(
 	callerContext: McpCallerContext,

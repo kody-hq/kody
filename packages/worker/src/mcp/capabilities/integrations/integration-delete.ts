@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
@@ -38,20 +40,24 @@ export const integrationDeleteCapability = defineDomainCapability(
 		destructive: true,
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx: CapabilityContext) {
-			requireMcpUser(ctx.callerContext)
-			await authorizeIntegration(
-				ctx,
-				'integration:delete',
-				canonicalIntegrationName(args.name),
-			)
-			const deleted = await deleteIntegration({
-				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
-				name: args.name,
-				audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+		handler(args, ctx: CapabilityContext) {
+			return Effect.gen(function* () {
+				requireMcpUser(ctx.callerContext)
+				yield* authorizeIntegration(
+					ctx,
+					'integration:delete',
+					canonicalIntegrationName(args.name),
+				)
+				const deleted = yield* legacy('deleteIntegration', () =>
+					deleteIntegration({
+						env: ctx.env,
+						userId: ownerIdFromCaller(ctx.callerContext),
+						name: args.name,
+						audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+					}),
+				)
+				return { deleted }
 			})
-			return { deleted }
 		},
 	},
 )

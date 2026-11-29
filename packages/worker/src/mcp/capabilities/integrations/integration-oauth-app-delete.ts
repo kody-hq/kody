@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { orgAuditWriterFromCaller } from '#worker/orgs/org-audit.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { z } from 'zod'
@@ -36,14 +38,18 @@ export const integrationOauthAppDeleteCapability = defineDomainCapability(
 		destructive: true,
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx: CapabilityContext) {
-			requireMcpUser(ctx.callerContext)
-			await authorizeIntegrationOrgWide(ctx, 'integration:delete')
-			return deleteOauthAppWithConnections({
-				env: ctx.env,
-				userId: ownerIdFromCaller(ctx.callerContext),
-				slug: args.slug,
-				audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+		handler(args, ctx: CapabilityContext) {
+			return Effect.gen(function* () {
+				requireMcpUser(ctx.callerContext)
+				yield* authorizeIntegrationOrgWide(ctx, 'integration:delete')
+				return yield* legacy('deleteOauthAppWithConnections', () =>
+					deleteOauthAppWithConnections({
+						env: ctx.env,
+						userId: ownerIdFromCaller(ctx.callerContext),
+						slug: args.slug,
+						audit: orgAuditWriterFromCaller(ctx.env, ctx.callerContext),
+					}),
+				)
 			})
 		},
 	},
