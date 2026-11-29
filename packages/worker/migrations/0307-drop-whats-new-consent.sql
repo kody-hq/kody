@@ -18,7 +18,7 @@ FROM system_email_send_keys
 WHERE kind = 'whats_new';
 DELETE FROM system_email_send_keys WHERE kind = 'whats_new';
 
--- Rows left here were copied by 0305 and delivered from the marketing outbox.
+-- Every row left here has its marketing_consent_outbox copy from 0305.
 DROP TABLE whats_new_consent_outbox;
 
 ALTER TABLE users DROP COLUMN whats_new_email_opt_in_source;
