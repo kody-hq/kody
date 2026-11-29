@@ -429,7 +429,7 @@ name a caller passes in (`secretName: "otherKey"`) is checked when the package
 uses it: an undeclared name is refused at run time. For the example above, these
 slots pass (the `|scope=package` placeholder still fails):
 
-````json
+```json
 "kody": {
   "credentials": {
     "exampleApiKey": {
@@ -442,12 +442,13 @@ slots pass (the `|scope=package` placeholder still fails):
     }
   }
 }
-``` A manifest that still declares
-`kody.secretMounts`, with no `packageSecrets.get` in the new source, does not
-fail the gate: the check stays `ok: true` and notes the aliases kept for stale
-static dependents. Removing a mount or deleting its secret breaks those
-dependents; publish warnings name them. Callers pick which saved credential
-fills each slot with the execute `credentials` call map
+```
+
+A manifest that still declares `kody.secretMounts`, with no `packageSecrets.get`
+in the new source, does not fail the gate: the check stays `ok: true` and notes
+the aliases kept for stale static dependents. Removing a mount or deleting its
+secret breaks those dependents; publish warnings name them. Callers pick which
+saved credential fills each slot with the execute `credentials` call map
 (`{ "SLOT": "credential-name" }` or CLI `--credential SLOT=name`) or a
 stored/trigger mapping — never choose the credential name at runtime inside
 package code. Literal `kody.mcp.SERVER` names are stamped as `kind: "mcp"`
@@ -461,7 +462,7 @@ of them:
 
 ```bash
 node tools/credential-pattern-report.ts .tmp/scan/
-````
+```
 
 It takes any number of files or directories. A directory reads its `.json` files
 in natural order (`step-2.json` before `step-10.json`). When a package appears
