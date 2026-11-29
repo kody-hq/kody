@@ -1,3 +1,23 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
+import {
+	isLoginExchangeBodyPlacement,
+	mergePackageCredentialScans,
+	scanPackageCredentials,
+	type CredentialReference,
+	type PackageCredentialScan,
+} from '#worker/credentials/credential-inventory-scan.ts'
+import {
+	collectCredentialStampPasses,
+	collectServerRuntimeModulePaths,
+	type CredentialStampPasses,
+	credentialStampConversionFixGuidance,
+	mergeCredentialStampIntoManifestFiles,
+	mergeCredentialStampPasses,
+	mergeLegacyCredentialFindings,
+	omitOversizedClientCredentialStampModules,
+	sealCredentialStamp,
+} from '#worker/credentials/credential-stamp.ts'
 import { findFetchBodiesMissingSecretResolution } from '#worker/credentials/fetch-body-secret-resolution.ts'
 import {
 	adoptScannableModulePlan,
@@ -18,27 +38,10 @@ import {
 	type LegacyCredentialPattern,
 	legacyCredentialPatternFromMessage,
 } from '#worker/package-codemods/codemods/0010-detect-legacy-credential-patterns.ts'
+import type { PackageCodemodFinding } from '#worker/package-codemods/types.ts'
 import {
-	collectCredentialStampPasses,
-	collectServerRuntimeModulePaths,
-	type CredentialStampPasses,
-	credentialStampConversionFixGuidance,
-	mergeCredentialStampIntoManifestFiles,
-	mergeCredentialStampPasses,
-	mergeLegacyCredentialFindings,
-	omitOversizedClientCredentialStampModules,
-	sealCredentialStamp,
-} from '#worker/credentials/credential-stamp.ts'
-import {
-	isLoginExchangeBodyPlacement,
-	mergePackageCredentialScans,
-	scanPackageCredentials,
-	type CredentialReference,
-	type PackageCredentialScan,
-} from '#worker/credentials/credential-inventory-scan.ts'
-import {
-	type PackageCredentialSlotKind,
 	type PackageCredentialSlot,
+	type PackageCredentialSlotKind,
 	packageCredentialSlotKindValues,
 } from '#worker/package-registry/types.ts'
 import {
@@ -46,7 +49,6 @@ import {
 	secretMountsKeptCompatNote,
 } from '#worker/package-runtime/secret-mount-compat.ts'
 import { credentialScanSizeLimitMessage } from './isolated-runner-limit-message.ts'
-import type { PackageCodemodFinding } from '#worker/package-codemods/types.ts'
 import { normalizeRepoWorkspacePath } from './manifest.ts'
 
 const credentialPatternCheckLabel = `codemod ${detectLegacyCredentialPatternsCodemodId}`
@@ -204,6 +206,7 @@ function readDeclaredCredentialSlots(
 ): Record<string, PackageCredentialSlot> | undefined {
 	if (manifestSource == null) return undefined
 	let parsed: unknown
+	// effect-check: allow sync JSON.parse on untrusted manifest
 	try {
 		parsed = JSON.parse(manifestSource)
 	} catch {
@@ -275,30 +278,36 @@ const credentialScanTextEncoder = new TextEncoder()
  * stops at the limit, so an oversized tree is refused for the cost of one
  * partial parse instead of resetting the runner part way through the scans.
  */
-async function credentialScanSizeLimitFailure(
-	sourceFiles: Record<string, string>,
-) {
-	try {
-		await scannableModuleIndex(sourceFiles, {
+const credentialScanSizeLimitFailure = Effect.fn(
+	'repo.credentialScanSizeLimitFailure',
+)(function* (sourceFiles: Record<string, string>) {
+	return yield* legacy('credentials.scannableModuleIndex', () =>
+		scannableModuleIndex(sourceFiles, {
 			maxAstNodes: credentialScanMaxAstNodes,
-		})
-		return null
-	} catch (error) {
-		if (!(error instanceof ScannableModuleAstLimitError)) throw error
-		return credentialScanSizeLimitMessage({
-			moduleCount: error.moduleCount,
-			maxAstNodes: error.maxAstNodes,
-			largest: [...error.modules]
-				.sort((left, right) => right.astNodes - left.astNodes)
-				.slice(0, largestCredentialScanModulesShown)
-				.map(({ path }) => ({
-					path,
-					bytes: credentialScanTextEncoder.encode(sourceFiles[path]!)
-						.byteLength,
-				})),
-		})
-	}
-}
+		}),
+	).pipe(
+		Effect.as(null as string | null),
+		Effect.catch((error) => {
+			if (!(error instanceof ScannableModuleAstLimitError)) {
+				return Effect.fail(error)
+			}
+			return Effect.succeed(
+				credentialScanSizeLimitMessage({
+					moduleCount: error.moduleCount,
+					maxAstNodes: error.maxAstNodes,
+					largest: [...error.modules]
+						.sort((left, right) => right.astNodes - left.astNodes)
+						.slice(0, largestCredentialScanModulesShown)
+						.map(({ path }) => ({
+							path,
+							bytes: credentialScanTextEncoder.encode(sourceFiles[path]!)
+								.byteLength,
+						})),
+				}),
+			)
+		}),
+	)
+})
 
 /**
  * The modules one part of a credential scan reads: the walk's modules, plus
@@ -349,98 +358,112 @@ export type CredentialTreeChunk = {
  * trees give each chunk its own isolate so no walk nears the CPU limit.
  */
 export type CredentialTreeScanner = {
-	plan(): Promise<CredentialTreeScanPlan>
+	plan(): Effect.Effect<CredentialTreeScanPlan, unknown>
 	/**
 	 * The parts of the scan in `requests` order. A scanner may answer a
 	 * request with several parts, one per module, in `visit` order.
 	 */
 	chunks(
 		requests: ReadonlyArray<CredentialTreeChunkRequest>,
-	): Promise<Array<CredentialTreeChunk>>
+	): Effect.Effect<Array<CredentialTreeChunk>, unknown>
 }
 
 /** A rough node count for a module the index did not parse. */
 const sourceCharactersPerAstNode = 4
 
-async function planCredentialTreeView(
-	files: Record<string, string>,
-	serverPaths: ReadonlyArray<string>,
-	maxChunkAstNodes: number,
-): Promise<CredentialTreeViewPlan> {
-	const plan = await planScannableModules(files)
-	const listed = new Set(plan.modulePaths)
-	const units = [
-		...plan.visit,
-		...serverPaths
-			.filter((path) => !listed.has(path) && files[path] != null)
-			.map((path) => ({
-				path,
-				astNodes: Math.ceil(files[path]!.length / sourceCharactersPerAstNode),
-				constants: [],
-			})),
-	].sort((left, right) =>
-		left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
-	)
-	const chunks: Array<ScannableModulePlan['visit']> = [[]]
-	let chunkAstNodes = 0
-	for (const unit of units) {
-		const chunk = chunks.at(-1)!
-		if (chunk.length > 0 && chunkAstNodes + unit.astNodes > maxChunkAstNodes) {
-			chunks.push([unit])
-			chunkAstNodes = unit.astNodes
-		} else {
-			chunk.push(unit)
-			chunkAstNodes += unit.astNodes
+const planCredentialTreeView = Effect.fn('repo.planCredentialTreeView')(
+	function* (
+		files: Record<string, string>,
+		serverPaths: ReadonlyArray<string>,
+		maxChunkAstNodes: number,
+	): Effect.fn.Return<CredentialTreeViewPlan, unknown> {
+		const plan = yield* legacy('credentials.planScannableModules', () =>
+			planScannableModules(files),
+		)
+		const listed = new Set(plan.modulePaths)
+		const units = [
+			...plan.visit,
+			...serverPaths
+				.filter((path) => !listed.has(path) && files[path] != null)
+				.map((path) => ({
+					path,
+					astNodes: Math.ceil(files[path]!.length / sourceCharactersPerAstNode),
+					constants: [],
+				})),
+		].sort((left, right) =>
+			left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
+		)
+		const chunks: Array<ScannableModulePlan['visit']> = [[]]
+		let chunkAstNodes = 0
+		for (const unit of units) {
+			const chunk = chunks.at(-1)!
+			if (
+				chunk.length > 0 &&
+				chunkAstNodes + unit.astNodes > maxChunkAstNodes
+			) {
+				chunks.push([unit])
+				chunkAstNodes = unit.astNodes
+			} else {
+				chunk.push(unit)
+				chunkAstNodes += unit.astNodes
+			}
 		}
-	}
-	return {
-		modulePaths: plan.modulePaths,
-		serverPaths: [...serverPaths],
-		chunks,
-	}
-}
+		return {
+			modulePaths: plan.modulePaths,
+			serverPaths: [...serverPaths],
+			chunks,
+		}
+	},
+)
 
 /**
  * Plan the credential scan of `files`: refuse an oversized tree, else split
  * its modules into chunks of at most `maxChunkAstNodes` syntax nodes (one
  * module larger than that is a chunk of its own).
  */
-export async function planCredentialTreeScan(
-	files: Record<string, string>,
-	maxChunkAstNodes = Number.POSITIVE_INFINITY,
-): Promise<CredentialTreeScanPlan> {
-	const sizeLimitMessage = await credentialScanSizeLimitFailure(files)
-	if (sizeLimitMessage) return { sizeLimitMessage }
-	const serverPaths = await collectServerRuntimeModulePaths(files)
-	const stampFiles = omitOversizedClientCredentialStampModules(
-		files,
-		serverPaths,
-	)
-	return {
-		stamp: await planCredentialTreeView(
-			stampFiles,
-			[...serverPaths].sort(),
-			maxChunkAstNodes,
-		),
-		// The stamp scan left oversized client modules out, so the findings that
-		// cover every module need their own walk of the full tree.
-		full:
-			stampFiles === files
-				? null
-				: await planCredentialTreeView(files, [], maxChunkAstNodes),
-	}
-}
+export const planCredentialTreeScan = Effect.fn('repo.planCredentialTreeScan')(
+	function* (
+		files: Record<string, string>,
+		maxChunkAstNodes = Number.POSITIVE_INFINITY,
+	): Effect.fn.Return<CredentialTreeScanPlan, unknown> {
+		const sizeLimitMessage = yield* credentialScanSizeLimitFailure(files)
+		if (sizeLimitMessage) return { sizeLimitMessage }
+		const serverPaths = yield* legacy(
+			'credentials.collectServerRuntimeModulePaths',
+			() => collectServerRuntimeModulePaths(files),
+		)
+		const stampFiles = omitOversizedClientCredentialStampModules(
+			files,
+			serverPaths,
+		)
+		return {
+			stamp: yield* planCredentialTreeView(
+				stampFiles,
+				[...serverPaths].sort(),
+				maxChunkAstNodes,
+			),
+			// The stamp scan left oversized client modules out, so the findings that
+			// cover every module need their own walk of the full tree.
+			full:
+				stampFiles === files
+					? null
+					: yield* planCredentialTreeView(files, [], maxChunkAstNodes),
+		}
+	},
+)
 
 /** Walk one chunk of a planned credential scan of `files`. */
-export async function scanCredentialTreeChunk(
+export const scanCredentialTreeChunk = Effect.fn(
+	'repo.scanCredentialTreeChunk',
+)(function* (
 	files: Record<string, string>,
 	request: CredentialTreeChunkRequest,
-): Promise<CredentialTreeChunk> {
-	return await scanCredentialTreeChunkView(
+): Effect.fn.Return<CredentialTreeChunk, unknown> {
+	return yield* scanCredentialTreeChunkView(
 		credentialTreeChunkViewFiles(files, request),
 		request,
 	)
-}
+})
 
 /** The files a chunk's view walks; the same for every chunk of one view. */
 function credentialTreeChunkViewFiles(
@@ -459,10 +482,12 @@ function credentialTreeChunkViewFiles(
 		: tree
 }
 
-async function scanCredentialTreeChunkView(
+const scanCredentialTreeChunkView = Effect.fn(
+	'repo.scanCredentialTreeChunkView',
+)(function* (
 	viewFiles: Record<string, string>,
 	request: CredentialTreeChunkRequest,
-): Promise<CredentialTreeChunk> {
+): Effect.fn.Return<CredentialTreeChunk, unknown> {
 	adoptScannableModulePlan(viewFiles, {
 		modulePaths: request.modulePaths,
 		visit: request.visit,
@@ -480,65 +505,71 @@ async function scanCredentialTreeChunkView(
 	}
 	if (request.view === 'stamp') {
 		return {
-			stamp: await collectCredentialStampPasses(
-				viewFiles,
-				new Set(request.serverPaths),
+			stamp: yield* legacy('credentials.collectCredentialStampPasses', () =>
+				collectCredentialStampPasses(viewFiles, new Set(request.serverPaths)),
 			),
 			full: null,
 			fetchBodyHits,
 		}
 	}
-	const [inventory, legacyFindings] = await shareModulePasses(viewFiles, [
+	const [inventory, legacyFindings] = yield* legacy(
+		'credentials.shareModulePasses',
 		() =>
-			scanPackageCredentials({
-				files: viewFiles,
-				slots: undefined,
-				sites: true,
-			}),
-		() =>
-			detectLegacyCredentialPatternsCodemod.detect(viewFiles, {
-				packageName: readPackageName(viewFiles),
-			}),
-	])
+			shareModulePasses(viewFiles, [
+				() =>
+					scanPackageCredentials({
+						files: viewFiles,
+						slots: undefined,
+						sites: true,
+					}),
+				() =>
+					detectLegacyCredentialPatternsCodemod.detect(viewFiles, {
+						packageName: readPackageName(viewFiles),
+					}),
+			]),
+	)
 	return { stamp: null, full: { inventory, legacyFindings }, fetchBodyHits }
-}
+})
 
 /**
  * Walk the modules of one chunk one at a time and answer each on its own,
  * in `request.visit` order. The parts merge into the same result as one
  * walk of the chunk, and each can be kept for the next scan of its module.
  */
-export async function scanCredentialTreeChunkModules(
+export const scanCredentialTreeChunkModules = Effect.fn(
+	'repo.scanCredentialTreeChunkModules',
+)(function* (
 	files: Record<string, string>,
 	request: CredentialTreeChunkRequest,
-): Promise<Array<CredentialTreeChunk>> {
+): Effect.fn.Return<Array<CredentialTreeChunk>, unknown> {
 	// Measured once: the stamp view encodes every large client module to
 	// decide what it leaves out.
 	const viewFiles = credentialTreeChunkViewFiles(files, request)
 	const parts: Array<CredentialTreeChunk> = []
 	for (const module of request.visit) {
 		parts.push(
-			await scanCredentialTreeChunkView(viewFiles, {
+			yield* scanCredentialTreeChunkView(viewFiles, {
 				...request,
 				visit: [module],
 			}),
 		)
 	}
 	return parts
-}
+})
 
 function inProcessCredentialTreeScanner(
 	files: Record<string, string>,
 ): CredentialTreeScanner {
 	return {
 		plan: () => planCredentialTreeScan(files),
-		async chunks(requests) {
-			const results: Array<CredentialTreeChunk> = []
-			for (const request of requests) {
-				results.push(await scanCredentialTreeChunk(files, request))
-			}
-			return results
-		},
+		chunks: (requests) =>
+			Effect.gen(function* () {
+				const results: Array<CredentialTreeChunk> = []
+				for (const request of requests) {
+					results.push(yield* scanCredentialTreeChunk(files, request))
+				}
+				return results
+			}),
 	}
 }
 
@@ -555,16 +586,18 @@ function requireChunkPart<Part>(part: Part | null): Part {
  * server-runtime entry graphs. Auto-writes missing `kody.credentials` keys
  * from the stamp and fails when any stamped key lacks a description.
  */
-export async function buildCredentialPatternCheck(
+export const buildCredentialPatternCheck = Effect.fn(
+	'repo.buildCredentialPatternCheck',
+)(function* (
 	sourceFiles: Record<string, string>,
 	options: {
 		secretProviders?: ResolvedSecretProviderSlots
 		/** Defaults to walking every module in this process. */
 		scanner?: CredentialTreeScanner
 	} = {},
-): Promise<CredentialPatternCheckResult> {
+): Effect.fn.Return<CredentialPatternCheckResult, unknown> {
 	const scanner = options.scanner ?? inProcessCredentialTreeScanner(sourceFiles)
-	const plan = await scanner.plan()
+	const plan = yield* scanner.plan()
 	if ('sizeLimitMessage' in plan) {
 		return {
 			kind: 'credentials',
@@ -590,55 +623,59 @@ export async function buildCredentialPatternCheck(
 			})),
 		)
 	/** `manifest` is set when `files` differs from the planned tree by it. */
-	const scanTree = async (files: Record<string, string>, manifest?: string) => {
-		const stampChunks = await scanView('stamp', plan.stamp, manifest)
-		const stamp = sealCredentialStamp(
-			files['package.json'],
-			mergeCredentialStampPasses(
-				stampChunks.map((chunk) => requireChunkPart(chunk.stamp)),
-			),
-			options.secretProviders
-				? { secretProviders: options.secretProviders }
-				: {},
-		)
-		// The stamp walk already covers every module for these, unless it left
-		// oversized client modules out. Then the full view's walk covers the tree.
-		const fullChunks = plan.full
-			? await scanView('full', plan.full, manifest)
-			: null
-		const fullParts = fullChunks?.map((chunk) => requireChunkPart(chunk.full))
-		const inventory = fullParts
-			? mergePackageCredentialScans(fullParts.map((part) => part.inventory))
-			: stamp.scan
-		const legacyFindings = fullParts
-			? mergeLegacyCredentialFindings(
-					fullParts.map((part) => part.legacyFindings),
-				)
-			: stamp.legacyFindings
-		const moduleOrder = new Map(
-			(plan.full ?? plan.stamp).modulePaths.map((path, index) => [path, index]),
-		)
-		return {
-			stamp,
-			legacyFindings,
-			placeholderCount: Object.values(inventory.placeholders).reduce(
-				(total, count) => total + count,
-				0,
-			),
-			typeHintLines: credentialTypeHintLines(files, inventory),
-			requestPlacementHits: secretPlaceholderRequestPlacementsOf(inventory),
-			// Chunks answer in sorted module order; the notice lists modules
-			// in walk order. The sort is stable, so lines keep their order.
-			fetchBodyHits: (fullChunks ?? stampChunks)
-				.flatMap((chunk) => chunk.fetchBodyHits)
-				.sort(
-					(left, right) =>
-						(moduleOrder.get(left.path) ?? 0) -
-						(moduleOrder.get(right.path) ?? 0),
+	const scanTree = (files: Record<string, string>, manifest?: string) =>
+		Effect.gen(function* () {
+			const stampChunks = yield* scanView('stamp', plan.stamp, manifest)
+			const stamp = sealCredentialStamp(
+				files['package.json'],
+				mergeCredentialStampPasses(
+					stampChunks.map((chunk) => requireChunkPart(chunk.stamp)),
 				),
-		}
-	}
-	const preliminary = await scanTree(sourceFiles)
+				options.secretProviders
+					? { secretProviders: options.secretProviders }
+					: {},
+			)
+			// The stamp walk already covers every module for these, unless it left
+			// oversized client modules out. Then the full view's walk covers the tree.
+			const fullChunks = plan.full
+				? yield* scanView('full', plan.full, manifest)
+				: null
+			const fullParts = fullChunks?.map((chunk) => requireChunkPart(chunk.full))
+			const inventory = fullParts
+				? mergePackageCredentialScans(fullParts.map((part) => part.inventory))
+				: stamp.scan
+			const legacyFindings = fullParts
+				? mergeLegacyCredentialFindings(
+						fullParts.map((part) => part.legacyFindings),
+					)
+				: stamp.legacyFindings
+			const moduleOrder = new Map(
+				(plan.full ?? plan.stamp).modulePaths.map((path, index) => [
+					path,
+					index,
+				]),
+			)
+			return {
+				stamp,
+				legacyFindings,
+				placeholderCount: Object.values(inventory.placeholders).reduce(
+					(total, count) => total + count,
+					0,
+				),
+				typeHintLines: credentialTypeHintLines(files, inventory),
+				requestPlacementHits: secretPlaceholderRequestPlacementsOf(inventory),
+				// Chunks answer in sorted module order; the notice lists modules
+				// in walk order. The sort is stable, so lines keep their order.
+				fetchBodyHits: (fullChunks ?? stampChunks)
+					.flatMap((chunk) => chunk.fetchBodyHits)
+					.sort(
+						(left, right) =>
+							(moduleOrder.get(left.path) ?? 0) -
+							(moduleOrder.get(right.path) ?? 0),
+					),
+			}
+		})
+	const preliminary = yield* scanTree(sourceFiles)
 	const merged = mergeCredentialStampIntoManifestFiles(
 		sourceFiles,
 		preliminary.stamp.keys,
@@ -655,7 +692,7 @@ export async function buildCredentialPatternCheck(
 	} =
 		merged.addedKeys.length === 0
 			? preliminary
-			: await scanTree(merged.files, merged.files['package.json'])
+			: yield* scanTree(merged.files, merged.files['package.json'])
 	const deprecation = placeholderCount
 		? [
 				`Deprecated credential placeholders: ${placeholderCount} in the scanned source. Declare needs in kody.credentials and call credential(key).`,
@@ -768,7 +805,7 @@ export async function buildCredentialPatternCheck(
 		requestPlacementHits,
 		fetchBodyHits,
 	}
-}
+})
 
 function secretMountCompatLine(sourceFiles: Record<string, string>) {
 	const aliases = readSecretMountAliases(sourceFiles['package.json'])
@@ -777,6 +814,7 @@ function secretMountCompatLine(sourceFiles: Record<string, string>) {
 }
 
 function readPackageName(sourceFiles: Record<string, string>) {
+	// effect-check: allow sync JSON.parse on untrusted manifest
 	try {
 		const name: unknown = JSON.parse(sourceFiles['package.json'] ?? '').name
 		return typeof name === 'string' ? name : ''
@@ -789,10 +827,9 @@ function readPackageName(sourceFiles: Record<string, string>) {
  * The findings for a published file set, or null when there are none. Repo
  * paths are scoped to `sourceRoot` the way `runRepoChecks` reads them.
  */
-export async function credentialPatternNoticeForFiles(
-	files: Record<string, string>,
-	sourceRoot = '',
-) {
+export const credentialPatternNoticeForFiles = Effect.fn(
+	'repo.credentialPatternNoticeForFiles',
+)(function* (files: Record<string, string>, sourceRoot = '') {
 	const root = normalizeRepoWorkspacePath(sourceRoot).replace(/\/+$/, '')
 	const scoped = root
 		? Object.fromEntries(
@@ -802,9 +839,9 @@ export async function credentialPatternNoticeForFiles(
 			)
 		: files
 	return credentialPatternFindingsNotice([
-		await buildCredentialPatternCheck(scoped),
+		yield* buildCredentialPatternCheck(scoped),
 	])
-}
+})
 
 /** The credentials check message when it found something, for publish output. */
 export function credentialPatternFindingsNotice(

@@ -1,5 +1,6 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import { runRepoChecks, type RepoCheckRunResult } from './checks.ts'
+import * as Effect from 'effect/Effect'
+import { runRepoChecks } from './checks.ts'
 import type { RepoCheckStep } from './isolated-runner-limit-message.ts'
 import type { PublishPhaseTimings } from './publish-phase-timing.ts'
 
@@ -16,7 +17,9 @@ import type { PublishPhaseTimings } from './publish-phase-timing.ts'
  * Community install and platform codemods are not authoring publishes and
  * keep calling `runRepoChecks` with their own relaxed options.
  */
-export async function runAuthoringPublishChecks(input: {
+export const runAuthoringPublishChecks = Effect.fn(
+	'repo.runAuthoringPublishChecks',
+)(function* (input: {
 	workspace: Parameters<typeof runRepoChecks>[0]['workspace']
 	manifestPath: string
 	sourceRoot: string
@@ -34,10 +37,10 @@ export async function runAuthoringPublishChecks(input: {
 	 */
 	deferBundleCheckToRebuild?: boolean
 	typecheckRanOffWorker?: boolean
-	onStep?: (step: RepoCheckStep) => Promise<void>
+	onStep?: (step: RepoCheckStep) => Effect.Effect<void, unknown>
 	kodyIgnoredDeclarationFiles?: Array<string>
-}): Promise<RepoCheckRunResult> {
-	return await runRepoChecks({
+}) {
+	return yield* runRepoChecks({
 		workspace: input.workspace,
 		manifestPath: input.manifestPath,
 		sourceRoot: input.sourceRoot,
@@ -60,4 +63,4 @@ export async function runAuthoringPublishChecks(input: {
 			? { typecheckRanOffWorker: true }
 			: {}),
 	})
-}
+})

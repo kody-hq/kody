@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -97,23 +98,28 @@ async function runDeferred(files: Map<string, string>, env = {} as Env) {
 		languageService: { dispose: vi.fn(), getSemanticDiagnostics },
 	})
 	const phaseTimings: PublishPhaseTimings = {}
-	const result = await runRepoChecks({
-		workspace: {
-			async readFile(path: string) {
-				return files.get(path) ?? null
+	const result = await runEdge(
+		runRepoChecks({
+			workspace: {
+				async readFile(path: string) {
+					return files.get(path) ?? null
+				},
+				async glob() {
+					return Array.from(files.keys()).map((path) => ({
+						path,
+						type: 'file',
+					}))
+				},
 			},
-			async glob() {
-				return Array.from(files.keys()).map((path) => ({ path, type: 'file' }))
-			},
-		},
-		manifestPath: 'package.json',
-		sourceRoot: '/',
-		env,
-		baseUrl: 'https://kody.dev',
-		userId: ownerIdFromStored('user-123'),
-		phaseTimings,
-		deferBundleCheckToRebuild: true,
-	})
+			manifestPath: 'package.json',
+			sourceRoot: '/',
+			env,
+			baseUrl: 'https://kody.dev',
+			userId: ownerIdFromStored('user-123'),
+			phaseTimings,
+			deferBundleCheckToRebuild: true,
+		}),
+	)
 	return { result, phaseTimings, getSemanticDiagnostics }
 }
 

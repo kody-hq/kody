@@ -1,7 +1,9 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 
 const loadOrgBindingForOrg = vi.fn()
@@ -107,13 +109,15 @@ function seedCrossOrgPackage(input?: {
 		credentialScopes: new Set(['package:read', 'package:write']),
 	})
 	viewerCanReadSavedPackage.mockResolvedValue(true)
-	getEntitySourceByEntity.mockResolvedValue({
-		id: sourceId,
-		user_id: resourceOwnerId,
-		entity_kind: 'package',
-		entity_id: packageId,
-		repo_id: repoId,
-	})
+	getEntitySourceByEntity.mockImplementation(() =>
+		Effect.succeed({
+			id: sourceId,
+			user_id: resourceOwnerId,
+			entity_kind: 'package',
+			entity_id: packageId,
+			repo_id: repoId,
+		}),
+	)
 	getUserRepoByName.mockResolvedValue(null)
 }
 
@@ -136,14 +140,16 @@ test('resolveGitHttpTargetAccess authorizes by resource-owner membership across 
 	resetMocks()
 	seedCrossOrgPackage()
 
-	const access = await resolveGitHttpTargetAccess({
-		env: { APP_DB: {} } as Env,
-		viewer: { userId: viewerUserId, username: 'viewer' },
-		ownerHandle: 'kody',
-		repoName: 'issue-triage',
-		scopes: ['package:read', 'package:write'],
-		needWrite: false,
-	})
+	const access = await runEdge(
+		resolveGitHttpTargetAccess({
+			env: { APP_DB: {} } as Env,
+			viewer: { userId: viewerUserId, username: 'viewer' },
+			ownerHandle: 'kody',
+			repoName: 'issue-triage',
+			scopes: ['package:read', 'package:write'],
+			needWrite: false,
+		}),
+	)
 
 	expect(access).toMatchObject({
 		ownerHandle: 'kody',
@@ -178,14 +184,16 @@ test('resolveGitHttpTargetAccess returns null when the viewer is not in the reso
 	computeEffectivePermissions.mockResolvedValue(null)
 	viewerCanReadSavedPackage.mockResolvedValue(false)
 
-	const access = await resolveGitHttpTargetAccess({
-		env: { APP_DB: {} } as Env,
-		viewer: { userId: viewerUserId, username: 'viewer' },
-		ownerHandle: 'kody',
-		repoName: 'issue-triage',
-		scopes: ['package:read', 'package:write'],
-		needWrite: false,
-	})
+	const access = await runEdge(
+		resolveGitHttpTargetAccess({
+			env: { APP_DB: {} } as Env,
+			viewer: { userId: viewerUserId, username: 'viewer' },
+			ownerHandle: 'kody',
+			repoName: 'issue-triage',
+			scopes: ['package:read', 'package:write'],
+			needWrite: false,
+		}),
+	)
 
 	expect(access).toBeNull()
 	expect(loadOrgBindingForOrg).toHaveBeenCalledWith(
@@ -199,14 +207,16 @@ test('resolveGitHttpTargetAccess still resolves cross-org package write when mem
 	resetMocks()
 	seedCrossOrgPackage({ repoName: 'clef' })
 
-	const access = await resolveGitHttpTargetAccess({
-		env: { APP_DB: {} } as Env,
-		viewer: { userId: viewerUserId, username: 'viewer' },
-		ownerHandle: 'kody',
-		repoName: 'clef',
-		scopes: ['package:read', 'package:write'],
-		needWrite: true,
-	})
+	const access = await runEdge(
+		resolveGitHttpTargetAccess({
+			env: { APP_DB: {} } as Env,
+			viewer: { userId: viewerUserId, username: 'viewer' },
+			ownerHandle: 'kody',
+			repoName: 'clef',
+			scopes: ['package:read', 'package:write'],
+			needWrite: true,
+		}),
+	)
 
 	expect(access).toMatchObject({
 		ownerHandle: 'kody',

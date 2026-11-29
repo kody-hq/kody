@@ -1,3 +1,10 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
 import {
 	buildArtifactsGitAuth,
 	buildAuthenticatedArtifactsRemote,
@@ -10,6 +17,8 @@ import {
 } from './artifacts-git-retry.ts'
 import { createEphemeralGitWorkspace } from './ephemeral-git-workspace.ts'
 import { loadIsomorphicGit } from './isomorphic-git-lazy.ts'
+
+const gitOperationTimeout = Duration.seconds(30)
 
 export type ArtifactCommitSummary = {
 	commit: string
@@ -29,66 +38,93 @@ export type ArtifactCommitsAfter = {
  * commit), newest first. A null `after` lists from the root. Null when the
  * repo has no git remote to read (local loopback Artifacts).
  */
-export async function listArtifactCommitsAfter(input: {
+export const listArtifactCommitsAfter = Effect.fn(
+	'repo.listArtifactCommitsAfter',
+)(function* (input: {
 	env: Env
 	repoId: string
 	head: string
 	after: string | null
 	limit: number
-}): Promise<ArtifactCommitsAfter | null> {
-	const repo = await resolveExistingArtifactSourceRepo(input.env, input.repoId)
+}) {
+	const repo = yield* resolveExistingArtifactSourceRepo(input.env, input.repoId)
 	if (!repo) return null
-	const info = await repo.info()
+	const info = yield* repo.info()
 	if (!info?.remote || isSnapshotOnlyArtifactsRemote(input.env, info.remote))
 		return null
 
-	const token = await repo.createToken('read', 300)
+	const token = yield* repo.createToken('read', 300)
 	const remote = buildAuthenticatedArtifactsRemote({
 		remote: info.remote,
 		token: token.plaintext,
 	})
 	const auth = buildArtifactsGitAuth({ token: token.plaintext })
-	const { git, http } = await loadIsomorphicGit()
+	const { git, http } = yield* legacy('worker.loadIsomorphicGit', () =>
+		loadIsomorphicGit(),
+	)
 	const depth = input.limit + 1
-	try {
-		return await runArtifactsGitWithRetry(async () => {
+	return yield* runArtifactsGitWithRetry(() =>
+		Effect.gen(function* () {
 			const workspace = createEphemeralGitWorkspace()
-			await git.init({ fs: workspace.fs, dir: workspace.dir })
-			await git.addRemote({
-				fs: workspace.fs,
-				dir: workspace.dir,
-				remote: 'origin',
-				url: remote,
-			})
-			await git.fetch({
-				fs: workspace.fs,
-				http,
-				dir: workspace.dir,
-				remote: 'origin',
-				ref: input.head,
-				depth,
-				singleBranch: true,
-				tags: false,
-				onAuth() {
-					return auth
-				},
-			})
-			const log = await git.log({
-				fs: workspace.fs,
-				dir: workspace.dir,
-				ref: input.head,
-				depth,
-			})
+			yield* outbound(
+				'git.init',
+				() => git.init({ fs: workspace.fs, dir: workspace.dir }),
+				{ timeout: gitOperationTimeout },
+			).pipe(Effect.mapError(outboundCause))
+			yield* outbound(
+				'git.addRemote',
+				() =>
+					git.addRemote({
+						fs: workspace.fs,
+						dir: workspace.dir,
+						remote: 'origin',
+						url: remote,
+					}),
+				{ timeout: gitOperationTimeout },
+			).pipe(Effect.mapError(outboundCause))
+			yield* outbound(
+				'git.fetch',
+				() =>
+					git.fetch({
+						fs: workspace.fs,
+						http,
+						dir: workspace.dir,
+						remote: 'origin',
+						ref: input.head,
+						depth,
+						singleBranch: true,
+						tags: false,
+						onAuth() {
+							return auth
+						},
+					}),
+				{ timeout: gitOperationTimeout },
+			).pipe(Effect.mapError(outboundCause))
+			const log = yield* outbound(
+				'git.log',
+				() =>
+					git.log({
+						fs: workspace.fs,
+						dir: workspace.dir,
+						ref: input.head,
+						depth,
+					}),
+				{ timeout: gitOperationTimeout },
+			).pipe(Effect.mapError(outboundCause))
 			return commitsAfter(log, input.after, input.limit)
-		})
-	} catch (error) {
-		throw wrapArtifactsGitHttpError({
-			operation: 'git fetch',
-			remote: info.remote,
-			error,
-		})
-	}
-}
+		}),
+	).pipe(
+		Effect.catch((error) =>
+			Effect.fail(
+				wrapArtifactsGitHttpError({
+					operation: 'git fetch',
+					remote: info.remote,
+					error,
+				}),
+			),
+		),
+	)
+})
 
 export function commitsAfter(
 	log: ReadonlyArray<{

@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -46,11 +48,12 @@ function memoryStore() {
 	let entries: CredentialScanCacheEntries = {}
 	let writes = 0
 	return {
-		read: async () => structuredClone(entries),
-		write: async (next: CredentialScanCacheEntries) => {
-			entries = structuredClone(next)
-			writes += 1
-		},
+		read: () => Effect.sync(() => structuredClone(entries)),
+		write: (next: CredentialScanCacheEntries) =>
+			Effect.sync(() => {
+				entries = structuredClone(next)
+				writes += 1
+			}),
 		writes: () => writes,
 		size: () => Object.keys(entries).length,
 	}
@@ -67,20 +70,21 @@ async function check(
 		scanner: {
 			// Like the isolates, the plan and each walk read their own copy.
 			plan: () => planCredentialTreeScan({ ...files }, 1),
-			async modules(requests: ReadonlyArray<CredentialTreeChunkRequest>) {
-				const answers = []
-				for (const request of requests) {
-					walked.push(...request.visit.map((module) => module.path))
-					answers.push(
-						await scanCredentialTreeChunkModules({ ...files }, request),
-					)
-				}
-				return answers
-			},
+			modules: (requests: ReadonlyArray<CredentialTreeChunkRequest>) =>
+				Effect.gen(function* () {
+					const answers = []
+					for (const request of requests) {
+						walked.push(...request.visit.map((module) => module.path))
+						answers.push(
+							yield* scanCredentialTreeChunkModules({ ...files }, request),
+						)
+					}
+					return answers
+				}),
 		},
 	})
-	const result = await buildCredentialPatternCheck(files, { scanner })
-	await scanner.save()
+	const result = await runEdge(buildCredentialPatternCheck(files, { scanner }))
+	await runEdge(scanner.save())
 	return { result, walked }
 }
 
@@ -89,7 +93,9 @@ test('a cached scan reports what an uncached scan reports and walks nothing twic
 	const store = memoryStore()
 
 	const first = await check(files, store)
-	expect(first.result).toEqual(await buildCredentialPatternCheck(files))
+	expect(first.result).toEqual(
+		await runEdge(buildCredentialPatternCheck(files)),
+	)
 	expect(first.result.stampKeys).toEqual(['API_TOKEN', 'BILLING'])
 	expect(first.walked.sort()).toEqual([
 		'src/billing.ts',
@@ -119,15 +125,13 @@ test('a check whose scan fails keeps the stored results for the retry', async ()
 		store,
 		scanner: {
 			plan: () => planCredentialTreeScan({ ...changed }, 1),
-			modules: async () => {
-				throw new Error('isolate died')
-			},
+			modules: () => Effect.fail(new Error('isolate died')),
 		},
 	})
 	await expect(
-		buildCredentialPatternCheck(changed, { scanner }),
+		runEdge(buildCredentialPatternCheck(changed, { scanner })),
 	).rejects.toThrow('isolate died')
-	await scanner.save()
+	await runEdge(scanner.save())
 	expect(store.size()).toBe(stored)
 
 	// The retry walks only the module that changed.
@@ -145,7 +149,7 @@ test('a check that fails on a later batch keeps both the stored results and the 
 			"import { credential } from 'kody:runtime'\nexport const billing = () => credential('API_TOKEN')\n",
 		'src/index.ts': `${packageTree()['src/index.ts']}\nexport const extra = 1\n`,
 	})
-	const plan = await planCredentialTreeScan({ ...changed }, 1)
+	const plan = await runEdge(planCredentialTreeScan({ ...changed }, 1))
 	if ('sizeLimitMessage' in plan) throw new Error(plan.sizeLimitMessage)
 	const batches = plan.stamp.chunks.map((visit) => [
 		{
@@ -165,23 +169,25 @@ test('a check that fails on a later batch keeps both the stored results and the 
 		sourceFiles: changed,
 		store,
 		scanner: {
-			plan: async () => plan,
-			async modules(requests: ReadonlyArray<CredentialTreeChunkRequest>) {
-				calls += 1
-				if (calls > 1) throw new Error('isolate died')
-				return await Promise.all(
-					requests.map((request) =>
-						scanCredentialTreeChunkModules({ ...changed }, request),
-					),
-				)
-			},
+			plan: () => Effect.succeed(plan),
+			modules: (requests: ReadonlyArray<CredentialTreeChunkRequest>) =>
+				Effect.gen(function* () {
+					calls += 1
+					if (calls > 1) return yield* Effect.fail(new Error('isolate died'))
+					return yield* Effect.forEach(
+						requests,
+						(request) =>
+							scanCredentialTreeChunkModules({ ...changed }, request),
+						{ concurrency: 'unbounded' },
+					)
+				}),
 		},
 	})
-	await scanner.chunks(changedBatches[0]!)
-	await expect(scanner.chunks(changedBatches[1]!)).rejects.toThrow(
+	await runEdge(scanner.chunks(changedBatches[0]!))
+	await expect(runEdge(scanner.chunks(changedBatches[1]!))).rejects.toThrow(
 		'isolate died',
 	)
-	await scanner.save()
+	await runEdge(scanner.save())
 
 	// The retry walks only the batch that failed: not the unchanged module,
 	// and not the module the failed check had already scanned.
@@ -189,7 +195,9 @@ test('a check that fails on a later batch keeps both the stored results and the 
 	expect([...new Set(retry.walked)]).toEqual(
 		changedBatches[1]![0]!.visit.map((module) => module.path),
 	)
-	expect(retry.result).toEqual(await buildCredentialPatternCheck(changed))
+	expect(retry.result).toEqual(
+		await runEdge(buildCredentialPatternCheck(changed)),
+	)
 })
 
 test('a changed module is walked again and its old result is dropped', async () => {
@@ -204,7 +212,7 @@ test('a changed module is walked again and its old result is dropped', async () 
 	const { result, walked } = await check(changed, store)
 
 	expect(walked).toEqual(['src/billing.ts'])
-	expect(result).toEqual(await buildCredentialPatternCheck(changed))
+	expect(result).toEqual(await runEdge(buildCredentialPatternCheck(changed)))
 	expect(result.ok).toBe(false)
 	expect(result.message).toContain('src/billing.ts')
 	expect(store.size()).toBe(kept)
@@ -220,7 +228,7 @@ test('a constant that changes in one module rescans the module that reads it', a
 	const { result, walked } = await check(renamed, store)
 
 	expect(walked.sort()).toEqual(['src/index.ts', 'src/names.ts'])
-	expect(result).toEqual(await buildCredentialPatternCheck(renamed))
+	expect(result).toEqual(await runEdge(buildCredentialPatternCheck(renamed)))
 })
 
 test('a module that becomes server reachable, a new module, and a changed package.json each rescan', async () => {
@@ -236,7 +244,9 @@ test('a module that becomes server reachable, a new module, and a changed packag
 	}
 	const afterReach = await check(reached, store)
 	expect(afterReach.walked).toContain('src/loose.ts')
-	expect(afterReach.result).toEqual(await buildCredentialPatternCheck(reached))
+	expect(afterReach.result).toEqual(
+		await runEdge(buildCredentialPatternCheck(reached)),
+	)
 	expect(afterReach.result.ok).toBe(false)
 
 	const added = { ...reached, 'src/extra.ts': 'export const extra = 1\n' }
@@ -284,5 +294,5 @@ test('the cache version is raised whenever the scanner sources change', () => {
 	expect({
 		version: credentialScanCacheVersion,
 		fingerprint: scannerSourceFingerprint(),
-	}).toEqual({ version: 4, fingerprint: '601fb6a74413af65' })
+	}).toEqual({ version: 5, fingerprint: '7eb3ccfcd0347714' })
 })

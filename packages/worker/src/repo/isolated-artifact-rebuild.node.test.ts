@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type { PublishedPackageArtifactBuildTarget } from '#worker/package-runtime/package-artifact-targets.ts'
@@ -60,7 +61,7 @@ test('runner touches staging TTL, fans out one target chunk per throwaway DO, an
 	if (!runner) throw new Error('expected runner')
 
 	const stagingKey = `${isolatedArtifactRebuildStagingKeyPrefix}user-1:stage-1`
-	await runner.touch(stagingKey)
+	await runEdge(runner.touch(stagingKey))
 	expect(get).toHaveBeenCalledWith(stagingKey, 'text')
 	expect(put).toHaveBeenCalledWith(
 		stagingKey,
@@ -81,10 +82,12 @@ test('runner touches staging TTL, fans out one target chunk per throwaway DO, an
 		publishedCommit: 'commit-1',
 		targets: [target],
 	}
-	const outcome = await runner.run({
-		...runInput,
-		baseUrl: 'https://kody.test',
-	})
+	const outcome = await runEdge(
+		runner.run({
+			...runInput,
+			baseUrl: 'https://kody.test',
+		}),
+	)
 	expect(outcome.ok).toBe(true)
 	expect(idFromName).toHaveBeenCalledWith(
 		expect.stringMatching(/^isolated-artifact-rebuild-user-1-/),
@@ -99,7 +102,7 @@ test('runner touches staging TTL, fans out one target chunk per throwaway DO, an
 			"Durable Object's isolate exceeded its memory limit and was reset.",
 		),
 	)
-	const resetOutcome = await runner.run(runInput)
+	const resetOutcome = await runEdge(runner.run(runInput))
 	expect(resetOutcome.ok).toBe(false)
 	expect(resetOutcome.message).toContain('memory or CPU limits')
 	expect(resetOutcome.message).toContain(
@@ -113,11 +116,11 @@ test('runner touches staging TTL, fans out one target chunk per throwaway DO, an
 	runIsolatedArtifactRebuild.mockRejectedValueOnce(
 		new Error('Durable Object reset because its code was updated.'),
 	)
-	await expect(runner.run(runInput)).rejects.toThrow(
+	await expect(runEdge(runner.run(runInput))).rejects.toThrow(
 		'Durable Object reset because its code was updated.',
 	)
 
-	await runner.discard(stagingKey)
+	await runEdge(runner.discard(stagingKey))
 	expect(del).toHaveBeenCalledWith(stagingKey)
 })
 
@@ -259,7 +262,7 @@ test('the reuse scan spreads a 65-artifact package over throwaway isolates and m
 		source: { id: 'source-1', manifest_path: 'package.json', source_root: '/' },
 		targets,
 	}
-	const outcome = await runner.reuseScan(request)
+	const outcome = await runEdge(runner.reuseScan(request))
 	expect(
 		runIsolatedArtifactReuseScan.mock.calls.map(
 			([chunk]) => chunk.targets.length,
@@ -284,7 +287,7 @@ test('the reuse scan spreads a 65-artifact package over throwaway isolates and m
 			"Durable Object's isolate exceeded its memory limit and was reset.",
 		),
 	)
-	const reset = await runner.reuseScan(request)
+	const reset = await runEdge(runner.reuseScan(request))
 	expect(reset.ok).toBe(false)
 	expect(reset.ok ? '' : reset.message).toContain('memory or CPU limits')
 })

@@ -1,4 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import type * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 
@@ -61,7 +63,7 @@ import { maxRepoSourceFileBytes } from './large-file-policy.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 
-type RepoCheckRun = Awaited<ReturnType<typeof runRepoChecks>>
+type RepoCheckRun = Effect.Success<ReturnType<typeof runRepoChecks>>
 
 const ready = 'export const ready = true\n'
 const moduleCheckPath = '.__kody_repo_module_check__.ts'
@@ -161,17 +163,19 @@ async function runChecks(
 	const glob = vi.fn(async (_pattern: string) =>
 		Array.from(files.keys()).map((path) => ({ path, type: 'file' })),
 	)
-	const result = await runRepoChecks({
-		workspace: {
-			async readFile(path: string) {
-				return files.get(path) ?? null
+	const result = await runEdge(
+		runRepoChecks({
+			workspace: {
+				async readFile(path: string) {
+					return files.get(path) ?? null
+				},
+				glob,
 			},
-			glob,
-		},
-		manifestPath: 'package.json',
-		sourceRoot: '/',
-		...input,
-	})
+			manifestPath: 'package.json',
+			sourceRoot: '/',
+			...input,
+		}),
+	)
 	return {
 		result,
 		glob,
@@ -363,14 +367,16 @@ test('runRepoSourceWalkChecks counts .kodyignore matches for plain repos', async
 			(_, index) => [`fixtures/case-${index}.txt`, `${index}\n`] as const,
 		),
 	])
-	const result = await runRepoSourceWalkChecks({
-		workspace: {
-			readFile: async (path) => files.get(path) ?? null,
-			glob: async () =>
-				Array.from(files.keys(), (path) => ({ path, type: 'file' })),
-		},
-		sourceRoot: '/',
-	})
+	const result = await runEdge(
+		runRepoSourceWalkChecks({
+			workspace: {
+				readFile: async (path) => files.get(path) ?? null,
+				glob: async () =>
+					Array.from(files.keys(), (path) => ({ path, type: 'file' })),
+			},
+			sourceRoot: '/',
+		}),
+	)
 
 	expect(result.ok).toBe(false)
 	expect(result.message).toContain('file publish check limit')
@@ -733,18 +739,23 @@ test('runRepoChecks returns typecheck failure for formatDiagnostics path(line,co
 	mockModule.createTypescriptLanguageService.mockRejectedValue(
 		new Error(message),
 	)
-	const result = await runRepoChecks({
-		workspace: {
-			async readFile(path: string) {
-				return files.get(path) ?? null
+	const result = await runEdge(
+		runRepoChecks({
+			workspace: {
+				async readFile(path: string) {
+					return files.get(path) ?? null
+				},
+				async glob() {
+					return Array.from(files.keys()).map((path) => ({
+						path,
+						type: 'file',
+					}))
+				},
 			},
-			async glob() {
-				return Array.from(files.keys()).map((path) => ({ path, type: 'file' }))
-			},
-		},
-		manifestPath: 'package.json',
-		sourceRoot: '/',
-	})
+			manifestPath: 'package.json',
+			sourceRoot: '/',
+		}),
+	)
 	expect(result.ok).toBe(false)
 	expect(findCheck(result, 'typecheck')).toEqual({
 		kind: 'typecheck',
@@ -1245,15 +1256,16 @@ function credentialScanPhases(
 		sourceFiles: Record<string, string>
 	}
 	if (request.phase === 'credentials-plan') {
-		return planCredentialTreeScan(
-			sourceFiles,
-			request.maxChunkAstNodes as number,
+		return runEdge(
+			planCredentialTreeScan(sourceFiles, request.maxChunkAstNodes as number),
 		).then((credentialPlan) => ({ ok: true, message: '', credentialPlan }))
 	}
 	if (request.phase === 'credentials-chunk') {
-		return scanCredentialTreeChunkModules(
-			sourceFiles,
-			request.chunk as CredentialTreeChunkRequest,
+		return runEdge(
+			scanCredentialTreeChunkModules(
+				sourceFiles,
+				request.chunk as CredentialTreeChunkRequest,
+			),
 		).then((credentialChunkModules) => ({
 			ok: true,
 			message: '',
@@ -1314,7 +1326,9 @@ test('large source trees run the credential stamp scan in chunks, each in its ow
 		new Set(namespace.idFromName.mock.calls.map(([name]) => name)).size,
 	).toBe(phaseRequests.length)
 
-	const inProcess = await buildCredentialPatternCheck(Object.fromEntries(files))
+	const inProcess = await runEdge(
+		buildCredentialPatternCheck(Object.fromEntries(files)),
+	)
 	expect(findCheck(result, 'credentials')).toMatchObject({
 		ok: true,
 		message: inProcess.message,
@@ -1434,17 +1448,19 @@ test('the request-placement scan comes from the isolated credential chunks, not 
 		return {
 			ok: true,
 			message: '',
-			credentialChunkModules: await scanCredentialTreeChunkModules(
-				{
-					...Object.fromEntries(
-						chunk.visit.map((module) => [module.path, 'export {}\n']),
-					),
-					'package.json': manifest('large-tree-package', {
-						credentials: { apiKey: { description: 'API key.' } },
-					}),
-					'src/index.ts': placement,
-				},
-				chunk,
+			credentialChunkModules: await runEdge(
+				scanCredentialTreeChunkModules(
+					{
+						...Object.fromEntries(
+							chunk.visit.map((module) => [module.path, 'export {}\n']),
+						),
+						'package.json': manifest('large-tree-package', {
+							credentials: { apiKey: { description: 'API key.' } },
+						}),
+						'src/index.ts': placement,
+					},
+					chunk,
+				),
 			),
 		}
 	})
@@ -1953,14 +1969,18 @@ test('credentialPatternNoticeForFiles reads repo paths under the source root', a
 		'packages/app/src/send.ts': "export const h = { a: '{{secret:T}}' }",
 		'other/src/x.ts': "export const h = { a: '{{secret:X}}' }",
 	}
-	const notice = await credentialPatternNoticeForFiles(files, '/packages/app/')
+	const notice = await runEdge(
+		credentialPatternNoticeForFiles(files, '/packages/app/'),
+	)
 	expect(notice).toMatch(/Credential stamp/)
 	expect(notice).toMatch(/T/)
 	expect(notice).not.toContain('other/')
 	expect(
-		await credentialPatternNoticeForFiles({
-			'package.json': manifest('clean'),
-		}),
+		await runEdge(
+			credentialPatternNoticeForFiles({
+				'package.json': manifest('clean'),
+			}),
+		),
 	).toMatch(/Credential stamp is empty/)
 })
 

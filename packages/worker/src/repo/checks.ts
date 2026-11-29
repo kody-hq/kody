@@ -1,3 +1,9 @@
+// effect-edge: timePublishExternalPushPhase callback requires Promise
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import type { ModuleImportNodesCache } from '#worker/package-runtime/import-specifiers.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
@@ -214,20 +220,22 @@ export function formatFailedRepoCheckMessages(
  */
 export function createSnapshotFilesWorkspace(files: Record<string, string>) {
 	return {
-		async readFile(path: string) {
+		readFile(path: string) {
 			const normalized = normalizeRepoWorkspacePath(path)
-			return Object.hasOwn(files, normalized)
-				? (files[normalized] ?? null)
-				: null
+			return Promise.resolve(
+				Object.hasOwn(files, normalized) ? (files[normalized] ?? null) : null,
+			)
 		},
-		async stat() {
-			return null
+		stat() {
+			return Promise.resolve(null)
 		},
-		async glob() {
-			return Object.keys(files).map((path) => ({
-				path,
-				type: 'file' as const,
-			}))
+		glob() {
+			return Promise.resolve(
+				Object.keys(files).map((path) => ({
+					path,
+					type: 'file' as const,
+				})),
+			)
 		},
 	}
 }
@@ -275,21 +283,57 @@ export const repoChecksSourceMaxTotalBytes = 15 * 1024 * 1024
  */
 export const repoChecksCloudBuildMaxRuntimeSourceBytes = 8 * 1024 * 1024
 
-async function loadWorkerBundlerSnapshotTools() {
-	// Keep the experimental bundler out of the Worker's top-level deploy graph.
-	const { createFileSystemSnapshot } = await importWorkerBundler()
+function sourceFilesAsyncIterable(
+	sourceFiles: Record<string, string>,
+): AsyncIterable<readonly [string, string]> {
+	const entries = Object.entries(sourceFiles)
 	return {
-		createFileSystemSnapshot,
+		[Symbol.asyncIterator]() {
+			let index = 0
+			return {
+				next() {
+					if (index < entries.length) {
+						const [path, content] = entries[index]!
+						index += 1
+						return Promise.resolve({
+							done: false as const,
+							value: [path, content] as const,
+						})
+					}
+					return Promise.resolve({
+						done: true as const,
+						value: undefined,
+					})
+				},
+			}
+		},
 	}
 }
 
-async function loadWorkerBundlerTypescriptTools() {
-	const { createTypescriptLanguageService } =
-		await importWorkerBundlerTypescript()
+const loadWorkerBundlerSnapshotTools = Effect.fn(
+	'repo.loadWorkerBundlerSnapshotTools',
+)(function* () {
+	// Keep the experimental bundler out of the Worker's top-level deploy graph.
+	const { createFileSystemSnapshot } = yield* legacy(
+		'worker.importWorkerBundler',
+		() => importWorkerBundler(),
+	)
+	return {
+		createFileSystemSnapshot,
+	}
+})
+
+const loadWorkerBundlerTypescriptTools = Effect.fn(
+	'repo.loadWorkerBundlerTypescriptTools',
+)(function* () {
+	const { createTypescriptLanguageService } = yield* legacy(
+		'worker.importWorkerBundlerTypescript',
+		() => importWorkerBundlerTypescript(),
+	)
 	return {
 		createTypescriptLanguageService,
 	}
-}
+})
 
 type RepoChecksFileSystem = {
 	read(path: string): string | null
@@ -351,7 +395,9 @@ function createRepoChecksFileSystem(input: {
 			}
 			return Array.from(listed)
 		},
-		async flush() {},
+		flush() {
+			return Promise.resolve()
+		},
 	} satisfies RepoChecksFileSystem
 }
 
@@ -373,7 +419,9 @@ function buildRepoChecksTsconfig(baseConfigContent: string | null) {
 	})
 }
 
-async function* workspaceFilesForSnapshot(input: {
+const collectWorkspaceSnapshotFiles = Effect.fn(
+	'repo.collectWorkspaceSnapshotFiles',
+)(function* (input: {
 	workspace: {
 		glob(pattern: string): Promise<Array<{ path: string; type: string }>>
 		readFile(path: string): Promise<string | null>
@@ -394,13 +442,20 @@ async function* workspaceFilesForSnapshot(input: {
 		input.applyKodyIgnore === false
 			? null
 			: createKodyIgnoreMatcher(
-					await input.workspace.readFile(
-						normalizedRoot === ''
-							? kodyIgnoreFileName
-							: `${normalizedRoot}/${kodyIgnoreFileName}`,
+					yield* legacy('repo.workspace.readFile', () =>
+						input.workspace.readFile(
+							normalizedRoot === ''
+								? kodyIgnoreFileName
+								: `${normalizedRoot}/${kodyIgnoreFileName}`,
+						),
 					),
 				)
-	const files = await input.workspace.glob(pattern)
+	const files = yield* legacy('repo.workspace.glob', () =>
+		input.workspace.glob(pattern),
+	)
+	const collected: Record<string, string> = {}
+	let fileCount = 0
+	let totalBytes = 0
 	for (const file of files) {
 		if (file.type !== 'file') continue
 		const normalizedPath = normalizeRepoWorkspacePath(file.path)
@@ -415,18 +470,51 @@ async function* workspaceFilesForSnapshot(input: {
 			input.onKodyIgnored?.(relativePath)
 			continue
 		}
-		const content = await input.workspace.readFile(file.path)
+		const content = yield* legacy('repo.workspace.readFile', () =>
+			input.workspace.readFile(file.path),
+		)
 		if (content == null) continue
 		// Prefer the filesystem's byte size: readFile UTF-8-decodes binary
 		// blobs lossily, so re-encoding the string can overstate a binary
 		// file's size by up to 3x.
 		const stats = input.workspace.stat
-			? await input.workspace.stat(file.path)
+			? yield* legacy('repo.workspace.stat', () =>
+					input.workspace.stat!(file.path),
+				)
 			: null
-		const byteLength = stats?.size ?? encoder.encode(content).byteLength
-		yield [relativePath, content, byteLength] as const
+		const fileBytes = stats?.size ?? encoder.encode(content).byteLength
+		fileCount += 1
+		if (fileCount > repoChecksSourceMaxFiles) {
+			return {
+				ok: false as const,
+				message: `Repo checks aborted: source root "${normalizedRoot || '/'}" contains more than the ${repoChecksSourceMaxFiles}-file publish check limit. Remove files that should not be published (for example build output, vendored dependencies, or data files) and run the checks again.`,
+			}
+		}
+		if (fileBytes > maxRepoSourceFileBytes) {
+			return {
+				ok: false as const,
+				message: `Repo checks aborted: ${buildRepoLargeFileMessage({
+					path: relativePath,
+					byteLength: fileBytes,
+				})}`,
+			}
+		}
+		totalBytes += fileBytes
+		if (totalBytes > repoChecksSourceMaxTotalBytes) {
+			return {
+				ok: false as const,
+				message: `Repo checks aborted: source root "${normalizedRoot || '/'}" exceeds the ${repoChecksSourceMaxTotalBytes}-byte (${Math.round(repoChecksSourceMaxTotalBytes / (1024 * 1024))} MiB) publish check limit. Remove or shrink large files that should not be published (for example build output, vendored dependencies, or data files) and run the checks again.`,
+			}
+		}
+		collected[relativePath] = content
 	}
-}
+	return {
+		ok: true as const,
+		collected,
+		fileCount,
+		totalBytes,
+	}
+})
 
 type TypecheckDiagnostic = {
 	messageText: unknown
@@ -466,9 +554,9 @@ function isTypescriptLanguageServiceCallerErrorMessage(message: string) {
 	)
 }
 
-async function createRepoChecksTypescriptLanguageService(input: {
-	fileSystem: RepoChecksFileSystem
-}): Promise<
+const createRepoChecksTypescriptLanguageService = Effect.fn(
+	'repo.createRepoChecksTypescriptLanguageService',
+)(function* (input: { fileSystem: RepoChecksFileSystem }): Effect.fn.Return<
 	| {
 			ok: true
 			fileSystem: {
@@ -479,27 +567,30 @@ async function createRepoChecksTypescriptLanguageService(input: {
 				getSemanticDiagnostics(path: string): Array<TypecheckDiagnostic>
 			}
 	  }
-	| { ok: false; message: string }
+	| { ok: false; message: string },
+	unknown
 > {
 	const { createTypescriptLanguageService } =
-		await loadWorkerBundlerTypescriptTools()
-	try {
-		const created = await createTypescriptLanguageService({
+		yield* loadWorkerBundlerTypescriptTools()
+	return yield* legacy('worker-bundler.createTypescriptLanguageService', () =>
+		createTypescriptLanguageService({
 			fileSystem: input.fileSystem,
-		})
-		return {
-			ok: true,
+		}),
+	).pipe(
+		Effect.map((created) => ({
+			ok: true as const,
 			fileSystem: created.fileSystem,
 			languageService: created.languageService,
-		}
-	} catch (error) {
-		const message = getErrorMessage(error).trimEnd()
-		if (isTypescriptLanguageServiceCallerErrorMessage(message)) {
-			return { ok: false, message }
-		}
-		throw error
-	}
-}
+		})),
+		Effect.catch((error) => {
+			const message = getErrorMessage(error).trimEnd()
+			if (isTypescriptLanguageServiceCallerErrorMessage(message)) {
+				return Effect.succeed({ ok: false as const, message })
+			}
+			return Effect.fail(error)
+		}),
+	)
+})
 
 function flattenDiagnosticMessageText(messageText: unknown): string {
 	if (typeof messageText === 'string') return messageText
@@ -910,25 +1001,33 @@ function getDeclaredStaticKodyPackageDependencies(
 	return listKodyPackageDependencyNames(manifest.kody.dependencies)
 }
 
-async function getImportedStaticKodyPackageDependencies(input: {
+const getImportedStaticKodyPackageDependencies = Effect.fn(
+	'repo.getImportedStaticKodyPackageDependencies',
+)(function* (input: {
 	manifest: AuthoredPackageJson
 	sourceFiles: Record<string, string>
 }) {
+	const imports = yield* legacy(
+		'package-runtime.collectStaticKodyPackageImportsFromFiles',
+		() => collectStaticKodyPackageImportsFromFiles(input.sourceFiles),
+	)
 	return Array.from(
 		new Set(
-			(await collectStaticKodyPackageImportsFromFiles(input.sourceFiles))
+			imports
 				.map((imported) => imported.packageName)
 				.filter((packageName) => packageName !== input.manifest.name),
 		),
 	).sort((left, right) => left.localeCompare(right))
-}
+})
 
-async function validateStaticKodyPackageDependencyDeclarations(input: {
+const validateStaticKodyPackageDependencyDeclarations = Effect.fn(
+	'repo.validateStaticKodyPackageDependencyDeclarations',
+)(function* (input: {
 	manifest: AuthoredPackageJson
 	sourceFiles: Record<string, string>
 }) {
 	const declared = getDeclaredStaticKodyPackageDependencies(input.manifest)
-	const imported = await getImportedStaticKodyPackageDependencies(input)
+	const imported = yield* getImportedStaticKodyPackageDependencies(input)
 	const missing = imported.filter(
 		(packageName) => !declared.includes(packageName),
 	)
@@ -956,7 +1055,7 @@ async function validateStaticKodyPackageDependencyDeclarations(input: {
 		ok: false,
 		message: `package.json#kody.dependencies must match direct static kody:@ imports (${details.join('; ')}).`,
 	}
-}
+})
 
 /** Browser Wasm past this size gets a review note: every first visit downloads it. */
 const clientWasmWarningBytes = 2 * 1024 * 1024
@@ -968,63 +1067,90 @@ function clientWasmSizeWarning(path: string, byteSize: number) {
 	return `Note: browser WebAssembly ${path} is ${byteSize} bytes, and each visitor downloads it the first time the app loads it.`
 }
 
-export async function validatePackageBundles(input: {
-	env: Env
-	baseUrl: string
-	userId: string
-	sourceFiles: Record<string, string>
-	entryPoints: Array<PackageBundleTarget>
-}) {
-	const failures: Array<string> = []
-	for (const target of input.entryPoints) {
-		try {
-			if (target.bundleKind === 'app') {
-				await buildKodyAppBundle({
-					env: input.env,
-					baseUrl: input.baseUrl,
-					userId: input.userId,
-					sourceFiles: input.sourceFiles,
-					entryPoint: target.path,
-					cacheKey: null,
-				})
-			} else if (target.bundleKind === 'client') {
-				await buildKodyAppClientBundle({
-					env: input.env,
-					sourceFiles: input.sourceFiles,
-					entryPoint: target.path,
-				})
-			} else if (target.bundleKind === 'callable') {
-				await buildKodyModuleBundle({
-					env: input.env,
-					baseUrl: input.baseUrl,
-					userId: input.userId,
-					sourceFiles: input.sourceFiles,
-					entryPoint: target.path,
-				})
-			} else if (target.bundleKind === 'importable') {
-				await buildKodyImportableModuleBundle({
-					env: input.env,
-					baseUrl: input.baseUrl,
-					userId: input.userId,
-					sourceFiles: input.sourceFiles,
-					entryPoint: target.path,
-				})
-			} else {
-				const exhaustive: never = target.bundleKind
-				throw new Error(`Unsupported package bundle target kind: ${exhaustive}`)
-			}
-		} catch (error) {
-			failures.push(`${target.path}: ${getErrorMessage(error)}`)
-		}
+function buildPackageBundleTarget(
+	input: {
+		env: Env
+		baseUrl: string
+		userId: string
+		sourceFiles: Record<string, string>
+	},
+	target: PackageBundleTarget,
+): Effect.Effect<unknown, unknown> {
+	if (target.bundleKind === 'app') {
+		return legacy('package-runtime.buildKodyAppBundle', () =>
+			buildKodyAppBundle({
+				env: input.env,
+				baseUrl: input.baseUrl,
+				userId: input.userId,
+				sourceFiles: input.sourceFiles,
+				entryPoint: target.path,
+				cacheKey: null,
+			}),
+		)
 	}
-	return {
-		ok: failures.length === 0,
-		message:
-			failures.length === 0
-				? `Bundled ${input.entryPoints.length} package target(s) successfully.`
-				: failures.join('\n'),
+	if (target.bundleKind === 'client') {
+		return legacy('package-runtime.buildKodyAppClientBundle', () =>
+			buildKodyAppClientBundle({
+				env: input.env,
+				sourceFiles: input.sourceFiles,
+				entryPoint: target.path,
+			}),
+		)
 	}
+	if (target.bundleKind === 'callable') {
+		return legacy('package-runtime.buildKodyModuleBundle', () =>
+			buildKodyModuleBundle({
+				env: input.env,
+				baseUrl: input.baseUrl,
+				userId: input.userId,
+				sourceFiles: input.sourceFiles,
+				entryPoint: target.path,
+			}),
+		)
+	}
+	if (target.bundleKind === 'importable') {
+		return legacy('package-runtime.buildKodyImportableModuleBundle', () =>
+			buildKodyImportableModuleBundle({
+				env: input.env,
+				baseUrl: input.baseUrl,
+				userId: input.userId,
+				sourceFiles: input.sourceFiles,
+				entryPoint: target.path,
+			}),
+		)
+	}
+	const exhaustive: never = target.bundleKind
+	return Effect.fail(
+		new Error(`Unsupported package bundle target kind: ${exhaustive}`),
+	)
 }
+
+export const validatePackageBundles = Effect.fn('repo.validatePackageBundles')(
+	function* (input: {
+		env: Env
+		baseUrl: string
+		userId: string
+		sourceFiles: Record<string, string>
+		entryPoints: Array<PackageBundleTarget>
+	}) {
+		const failures: Array<string> = []
+		for (const target of input.entryPoints) {
+			const exit = yield* Effect.exit(buildPackageBundleTarget(input, target))
+			if (Exit.isFailure(exit)) {
+				failures.push(
+					`${target.path}: ${getErrorMessage(Cause.squash(exit.cause))}`,
+				)
+			}
+		}
+		return {
+			ok: failures.length === 0,
+			message:
+				failures.length === 0
+					? `Bundled ${input.entryPoints.length} package target(s) successfully.`
+					: failures.join('\n'),
+		}
+	},
+)
 
 const typecheckableSourceFilePattern = /\.(?:[cm]?ts|tsx)$/
 
@@ -1064,7 +1190,9 @@ function isUnavailablePackageTypesDiagnostic(diagnostic: TypecheckDiagnostic) {
 	)
 }
 
-async function collectReachableTypecheckSourceFiles(input: {
+const collectReachableTypecheckSourceFiles = Effect.fn(
+	'repo.collectReachableTypecheckSourceFiles',
+)(function* (input: {
 	sourceFiles: Record<string, string>
 	targets: Array<PackageTypecheckTarget>
 }) {
@@ -1072,18 +1200,23 @@ async function collectReachableTypecheckSourceFiles(input: {
 	const paths = new Set<string>()
 	const importNodesCache: ModuleImportNodesCache = new Map()
 	for (const target of input.targets) {
-		for (const path of await collectReachableSourceFilePaths({
-			files: input.sourceFiles,
-			entryPoint: target.path,
-			rootPackage,
-			includeTypeOnly: true,
-			importNodesCache,
-		})) {
+		const reachable = yield* legacy(
+			'package-runtime.collectReachableSourceFilePaths',
+			() =>
+				collectReachableSourceFilePaths({
+					files: input.sourceFiles,
+					entryPoint: target.path,
+					rootPackage,
+					includeTypeOnly: true,
+					importNodesCache,
+				}),
+		)
+		for (const path of reachable) {
 			if (typecheckableSourceFilePattern.test(path)) paths.add(path)
 		}
 	}
 	return Array.from(paths).sort((left, right) => left.localeCompare(right))
-}
+})
 
 /**
  * Without a package tsconfig.json, publish checks only the callable
@@ -1251,15 +1384,19 @@ const lintPassedMessage =
 const scannableModuleFilePattern = /\.(?:[cm]?[jt]s|[jt]sx)$/
 const maxAmbientStorageReportedFiles = 5
 
-async function moduleImportsAmbientStorage(source: string, filePath: string) {
-	let parsed: ModuleAstNode
-	try {
-		parsed = (await parseModuleSource(source, {
+const moduleImportsAmbientStorage = Effect.fn(
+	'repo.moduleImportsAmbientStorage',
+)(function* (source: string, filePath: string) {
+	const parsedOrNull = yield* legacy('module-source.parseModuleSource', () =>
+		parseModuleSource(source, {
 			filePath,
-		})) as unknown as ModuleAstNode
-	} catch {
-		return false
-	}
+		}),
+	).pipe(
+		Effect.map((parsed) => parsed as unknown as ModuleAstNode),
+		Effect.catch(() => Effect.succeed(null)),
+	)
+	if (parsedOrNull === null) return false
+	const parsed = parsedOrNull
 	const program = parsed.program as { body?: Array<ModuleAstNode> } | undefined
 	const body =
 		program?.body ?? (parsed.body as Array<ModuleAstNode> | undefined)
@@ -1289,22 +1426,22 @@ async function moduleImportsAmbientStorage(source: string, filePath: string) {
 		}
 	}
 	return false
-}
+})
 
-export async function collectAmbientStorageImportFiles(
-	sourceFiles: Record<string, string>,
-) {
+export const collectAmbientStorageImportFiles = Effect.fn(
+	'repo.collectAmbientStorageImportFiles',
+)(function* (sourceFiles: Record<string, string>) {
 	const filePaths: Array<string> = []
 	for (const [filePath, source] of Object.entries(sourceFiles)) {
 		if (!scannableModuleFilePattern.test(filePath)) continue
 		if (isTypeDeclarationFilePath(filePath)) continue
 		if (!source.includes('kody:runtime')) continue
-		if (await moduleImportsAmbientStorage(source, filePath)) {
+		if (yield* moduleImportsAmbientStorage(source, filePath)) {
 			filePaths.push(filePath)
 		}
 	}
 	return filePaths.sort((left, right) => left.localeCompare(right))
-}
+})
 
 /**
  * Storage prescription lint rule (failing): saved-package source must use
@@ -1357,21 +1494,28 @@ function formatKodyIgnoredDeclarationNote(input: {
 	)
 }
 
-async function buildLintCheck(sourceFiles: Record<string, string>): Promise<{
-	ok: boolean
-	message: string
-}> {
+const buildLintCheck = Effect.fn('repo.buildLintCheck')(function* (
+	sourceFiles: Record<string, string>,
+): Effect.fn.Return<
+	{
+		ok: boolean
+		message: string
+	},
+	unknown
+> {
 	// Permanent authoring guard: unsupported invocation forms fail every
 	// publish with the replacement named. Runtime teaching errors provide the
 	// same guidance when these forms reach execution.
 	const removedUsageFailure = formatRemovedInvocationUsageFailure(
-		await collectDeprecatedInvocationUsage(sourceFiles),
+		yield* legacy('package-runtime.collectDeprecatedInvocationUsage', () =>
+			collectDeprecatedInvocationUsage(sourceFiles),
+		),
 	)
 	if (removedUsageFailure) {
 		return { ok: false, message: removedUsageFailure }
 	}
 	const ambientStorageFiles =
-		await collectAmbientStorageImportFiles(sourceFiles)
+		yield* collectAmbientStorageImportFiles(sourceFiles)
 	if (ambientStorageFiles.length === 0) {
 		return { ok: true, message: lintPassedMessage }
 	}
@@ -1391,13 +1535,15 @@ async function buildLintCheck(sourceFiles: Record<string, string>): Promise<{
 			"bucket in the package's own runtime and keeps working when the code is statically imported into " +
 			'another context. Ambient `storage` is not a kody:runtime export.',
 	}
-}
+})
 
 /**
  * Publish offload: the same typecheck a cloud publish runs, for a builder
  * outside the worker (CLI or execution context) that has the whole tree.
  */
-export async function runPackageTypecheckForSourceTree(input: {
+export const runPackageTypecheckForSourceTree = Effect.fn(
+	'repo.runPackageTypecheckForSourceTree',
+)(function* (input: {
 	sourceFiles: Record<string, string>
 	manifest: AuthoredPackageJson
 }) {
@@ -1409,28 +1555,27 @@ export async function runPackageTypecheckForSourceTree(input: {
 	if (targets.length === 0) {
 		return { ok: true, message: 'No typecheck targets.' }
 	}
-	return await runPackageTypecheckLanguageService({
+	return yield* runPackageTypecheckLanguageService({
 		sourceFiles: input.sourceFiles,
 		targets,
 	})
-}
+})
 
 /**
  * The expensive half of the typecheck check: a TypeScript language service
  * over the full source snapshot. Exported so throwaway check-phase isolates
  * can run it against KV-staged source files (see isolated-check-phases.ts).
  */
-export async function runPackageTypecheckLanguageService(input: {
+export const runPackageTypecheckLanguageService = Effect.fn(
+	'repo.runPackageTypecheckLanguageService',
+)(function* (input: {
 	sourceFiles: Record<string, string>
 	targets: Array<PackageTypecheckTarget>
-}): Promise<{ ok: boolean; message: string }> {
-	const { createFileSystemSnapshot } = await loadWorkerBundlerSnapshotTools()
-	const snapshot = await createFileSystemSnapshot(
-		(async function* () {
-			for (const [path, content] of Object.entries(input.sourceFiles)) {
-				yield [path, content] as const
-			}
-		})(),
+}): Effect.fn.Return<{ ok: boolean; message: string }, unknown> {
+	const { createFileSystemSnapshot } = yield* loadWorkerBundlerSnapshotTools()
+	const snapshot = yield* legacy(
+		'worker-bundler.createFileSystemSnapshot',
+		() => createFileSystemSnapshot(sourceFilesAsyncIterable(input.sourceFiles)),
 	)
 	const typecheckFileSystem = createRepoChecksFileSystem({
 		fileSystem: snapshot,
@@ -1446,18 +1591,18 @@ export async function runPackageTypecheckLanguageService(input: {
 		repoChecksSyntheticTsconfigPath,
 		buildRepoChecksTsconfig(baseTsconfig),
 	)
-	const created = await createRepoChecksTypescriptLanguageService({
+	const created = yield* createRepoChecksTypescriptLanguageService({
 		fileSystem: typecheckFileSystem,
 	})
 	if (!created.ok) {
 		return created
 	}
 	const { fileSystem, languageService } = created
-	try {
+	return yield* Effect.gen(function* () {
 		const reachableSourceFilePaths =
 			baseTsconfig == null
 				? undefined
-				: await collectReachableTypecheckSourceFiles({
+				: yield* collectReachableTypecheckSourceFiles({
 						sourceFiles: input.sourceFiles,
 						targets: input.targets,
 					})
@@ -1480,39 +1625,32 @@ export async function runPackageTypecheckLanguageService(input: {
 				? `No semantic diagnostics for ${input.targets.length} package runtime entrypoint(s) across ${reachableSourceFilePaths.length} reachable source file(s).`
 				: `Default exports of ${input.targets.length} callable package runtime entrypoint(s) type-check as invocable functions. ${sourceFilesNotTypecheckedMessage}`,
 		}
-	} finally {
+	}).pipe(
 		// Release the compiler program before anything else allocates.
-		languageService.dispose()
-	}
-}
+		Effect.ensuring(Effect.sync(() => languageService.dispose())),
+	)
+})
 
-async function mapPool<T, R>(
+const mapPool = Effect.fn('repo.mapPool')(function* <T, R>(
 	items: ReadonlyArray<T>,
 	concurrency: number,
-	mapper: (item: T) => Promise<R>,
-): Promise<Array<R>> {
+	mapper: (item: T) => Effect.Effect<R, unknown>,
+): Effect.fn.Return<Array<R>, unknown> {
 	if (items.length === 0) return []
 	const limit = Math.max(1, Math.min(concurrency, items.length))
+	// Every item runs even after one fails; the first failure is reported.
+	const exits = yield* Effect.forEach(
+		items,
+		(item) => Effect.exit(mapper(item)),
+		{ concurrency: limit },
+	)
 	const results: Array<R> = []
-	let nextIndex = 0
-	let firstError: unknown
-	async function worker() {
-		while (nextIndex < items.length) {
-			const index = nextIndex
-			nextIndex += 1
-			const item = items[index]
-			if (item === undefined) return
-			try {
-				results[index] = await mapper(item)
-			} catch (error) {
-				firstError ??= error
-			}
-		}
+	for (const exit of exits) {
+		if (Exit.isFailure(exit)) return yield* Effect.failCause(exit.cause)
+		results.push(exit.value)
 	}
-	await Promise.all(Array.from({ length: limit }, () => worker()))
-	if (firstError !== undefined) throw firstError
 	return results
-}
+})
 
 function platformFailureOrigin(
 	outcomes: ReadonlyArray<{
@@ -1527,48 +1665,52 @@ function platformFailureOrigin(
 		: {}
 }
 
-async function runChunkedBundleValidation(input: {
-	runner: IsolatedCheckPhaseRunner
-	stagingKey: string
-	baseUrl: string
-	userId: string
-	entryPoints: Array<PackageBundleTarget>
-}) {
-	const chunks: Array<Array<PackageBundleTarget>> = []
-	for (
-		let start = 0;
-		start < input.entryPoints.length;
-		start += isolatedBundleChunkSize
-	) {
-		chunks.push(input.entryPoints.slice(start, start + isolatedBundleChunkSize))
-	}
-	// Each chunk runs in its own throwaway isolate. Cap how many of those
-	// isolates one check request starts together so a many-export package
-	// cannot stampede Durable Object capacity.
-	const outcomes = await mapPool(
-		chunks,
-		isolatedBundleChunkConcurrency,
-		(bundleTargets) =>
-			input.runner.run({
-				phase: 'bundle-chunk',
-				stagingKey: input.stagingKey,
-				baseUrl: input.baseUrl,
-				userId: input.userId,
-				bundleTargets,
-			}),
-	)
-	const failures = outcomes
-		.filter((outcome) => !outcome.ok)
-		.map((outcome) => outcome.message)
-	return {
-		ok: failures.length === 0,
-		message:
-			failures.length === 0
-				? `Bundled ${input.entryPoints.length} package target(s) successfully.`
-				: failures.join('\n'),
-		...platformFailureOrigin(outcomes),
-	}
-}
+const runChunkedBundleValidation = Effect.fn('repo.runChunkedBundleValidation')(
+	function* (input: {
+		runner: IsolatedCheckPhaseRunner
+		stagingKey: string
+		baseUrl: string
+		userId: string
+		entryPoints: Array<PackageBundleTarget>
+	}) {
+		const chunks: Array<Array<PackageBundleTarget>> = []
+		for (
+			let start = 0;
+			start < input.entryPoints.length;
+			start += isolatedBundleChunkSize
+		) {
+			chunks.push(
+				input.entryPoints.slice(start, start + isolatedBundleChunkSize),
+			)
+		}
+		// Each chunk runs in its own throwaway isolate. Cap how many of those
+		// isolates one check request starts together so a many-export package
+		// cannot stampede Durable Object capacity.
+		const outcomes = yield* mapPool(
+			chunks,
+			isolatedBundleChunkConcurrency,
+			(bundleTargets: Array<PackageBundleTarget>) =>
+				input.runner.run({
+					phase: 'bundle-chunk',
+					stagingKey: input.stagingKey,
+					baseUrl: input.baseUrl,
+					userId: input.userId,
+					bundleTargets,
+				}),
+		)
+		const failures = outcomes
+			.filter((outcome) => !outcome.ok)
+			.map((outcome) => outcome.message)
+		return {
+			ok: failures.length === 0,
+			message:
+				failures.length === 0
+					? `Bundled ${input.entryPoints.length} package target(s) successfully.`
+					: failures.join('\n'),
+			...platformFailureOrigin(outcomes),
+		}
+	},
+)
 
 /**
  * One language service over every target of a large package can use most of
@@ -1576,51 +1718,58 @@ async function runChunkedBundleValidation(input: {
  * to run. Each chunk typechecks only the files its own targets reach, in its
  * own throwaway isolate.
  */
-async function runChunkedTypecheck(input: {
-	runner: IsolatedCheckPhaseRunner
-	stagingKey: string
-	userId: string
-	targets: Array<PackageTypecheckTarget>
-}) {
-	const chunks: Array<Array<PackageTypecheckTarget>> = []
-	for (
-		let start = 0;
-		start < input.targets.length;
-		start += isolatedTypecheckChunkSize
-	) {
-		chunks.push(input.targets.slice(start, start + isolatedTypecheckChunkSize))
-	}
-	if (chunks.length <= 1) {
-		return await input.runner.run({
-			phase: 'typecheck',
-			stagingKey: input.stagingKey,
-			userId: input.userId,
-			typecheckTargets: input.targets,
-		})
-	}
-	const outcomes = await mapPool(
-		chunks,
-		isolatedBundleChunkConcurrency,
-		(typecheckTargets) =>
-			input.runner.run({
+const runChunkedTypecheck = Effect.fn('repo.runChunkedTypecheck')(
+	function* (input: {
+		runner: IsolatedCheckPhaseRunner
+		stagingKey: string
+		userId: string
+		targets: Array<PackageTypecheckTarget>
+	}): Effect.fn.Return<
+		{ ok: boolean; message: string; failureOrigin?: RepoCheckFailureOrigin },
+		unknown
+	> {
+		const chunks: Array<Array<PackageTypecheckTarget>> = []
+		for (
+			let start = 0;
+			start < input.targets.length;
+			start += isolatedTypecheckChunkSize
+		) {
+			chunks.push(
+				input.targets.slice(start, start + isolatedTypecheckChunkSize),
+			)
+		}
+		if (chunks.length <= 1) {
+			return yield* input.runner.run({
 				phase: 'typecheck',
 				stagingKey: input.stagingKey,
 				userId: input.userId,
-				typecheckTargets,
-			}),
-	)
-	const failures = outcomes
-		.filter((outcome) => !outcome.ok)
-		.map((outcome) => outcome.message)
-	return {
-		ok: failures.length === 0,
-		message:
-			failures.length === 0
-				? `No semantic diagnostics for ${input.targets.length} package runtime entrypoint(s), typechecked in ${chunks.length} chunk(s).`
-				: Array.from(new Set(failures)).join('\n'),
-		...platformFailureOrigin(outcomes),
-	}
-}
+				typecheckTargets: input.targets,
+			})
+		}
+		const outcomes = yield* mapPool(
+			chunks,
+			isolatedBundleChunkConcurrency,
+			(typecheckTargets: Array<PackageTypecheckTarget>) =>
+				input.runner.run({
+					phase: 'typecheck',
+					stagingKey: input.stagingKey,
+					userId: input.userId,
+					typecheckTargets,
+				}),
+		)
+		const failures = outcomes
+			.filter((outcome) => !outcome.ok)
+			.map((outcome) => outcome.message)
+		return {
+			ok: failures.length === 0,
+			message:
+				failures.length === 0
+					? `No semantic diagnostics for ${input.targets.length} package runtime entrypoint(s), typechecked in ${chunks.length} chunk(s).`
+					: Array.from(new Set(failures)).join('\n'),
+			...platformFailureOrigin(outcomes),
+		}
+	},
+)
 
 /**
  * `kody.credentials` needs (ADR 0068): a key the package and a dependency
@@ -1628,61 +1777,75 @@ async function runChunkedTypecheck(input: {
  * provider slugs get an informational note. Null when there is nothing to
  * say. Without env (offline checks) only the package's own needs are read.
  */
-async function buildCredentialNeedsCheck(input: {
-	env?: Env
-	userId?: string
-	sourceId?: string
-	manifest: AuthoredPackageJson
-	sourceFiles: Record<string, string>
-}): Promise<RepoCheckResult | null> {
-	const notes = credentialNeedKeyNotes(input.manifest.kody.credentials)
-	let conflicts: Array<string> = []
-	if (input.env && input.userId) {
-		try {
-			const closure = await computeCredentialNeedsClosure({
-				env: input.env,
-				userId: input.userId,
-				manifest: input.manifest,
-				files: input.sourceFiles,
-			})
-			conflicts = closure.conflicts
-			const republished =
-				conflicts.length === 0
-					? await republishedNeedsNote({
-							env: input.env,
-							userId: input.userId,
-							sourceId: input.sourceId ?? null,
-							packageName: input.manifest.name,
-							needs: closure.needs,
-						})
-					: null
-			if (republished) notes.push(republished)
-		} catch (error) {
-			// A lookup failure is not a conflict: note it and let publish go on.
-			notes.push(
-				`Dependency credential needs were not checked: ${getErrorMessage(error)}`,
+const buildCredentialNeedsCheck = Effect.fn('repo.buildCredentialNeedsCheck')(
+	function* (input: {
+		env?: Env
+		userId?: string
+		sourceId?: string
+		manifest: AuthoredPackageJson
+		sourceFiles: Record<string, string>
+	}): Effect.fn.Return<RepoCheckResult | null, unknown> {
+		const notes = credentialNeedKeyNotes(input.manifest.kody.credentials)
+		let conflicts: Array<string> = []
+		const env = input.env
+		const userId = input.userId
+		if (env && userId) {
+			yield* Effect.gen(function* () {
+				const closure = yield* legacy(
+					'credentials.computeCredentialNeedsClosure',
+					() =>
+						computeCredentialNeedsClosure({
+							env,
+							userId,
+							manifest: input.manifest,
+							files: input.sourceFiles,
+						}),
+				)
+				conflicts = closure.conflicts
+				const republished =
+					conflicts.length === 0
+						? yield* legacy('enablements.republishedNeedsNote', () =>
+								republishedNeedsNote({
+									env,
+									userId,
+									sourceId: input.sourceId ?? null,
+									packageName: input.manifest.name,
+									needs: closure.needs,
+								}),
+							)
+						: null
+				if (republished) notes.push(republished)
+			}).pipe(
+				Effect.catch((error) => {
+					// A lookup failure is not a conflict: note it and let publish go on.
+					notes.push(
+						`Dependency credential needs were not checked: ${getErrorMessage(error)}`,
+					)
+					return Effect.void
+				}),
 			)
 		}
-	}
-	if (conflicts.length > 0) {
+		if (conflicts.length > 0) {
+			return {
+				kind: 'manifest',
+				ok: false,
+				message: [
+					'kody.credentials needs conflict with a dependency:',
+					...conflicts,
+				].join('\n'),
+			}
+		}
+		if (notes.length === 0) return null
 		return {
 			kind: 'manifest',
-			ok: false,
+			ok: true,
 			message: [
-				'kody.credentials needs conflict with a dependency:',
-				...conflicts,
+				'kody.credentials notes (publish is unaffected):',
+				...notes,
 			].join('\n'),
 		}
-	}
-	if (notes.length === 0) return null
-	return {
-		kind: 'manifest',
-		ok: true,
-		message: ['kody.credentials notes (publish is unaffected):', ...notes].join(
-			'\n',
-		),
-	}
-}
+	},
+)
 
 /**
  * Above this much JS/TS source, the credential stamp scan runs in throwaway
@@ -1717,6 +1880,7 @@ function credentialScanSourceBytes(sourceFiles: Record<string, string>) {
 }
 
 function credentialScanPackageName(sourceFiles: Record<string, string>) {
+	// effect-check: allow sync JSON.parse on untrusted manifest
 	try {
 		const parsed: unknown = JSON.parse(sourceFiles['package.json'] ?? '')
 		const name = (parsed as { name?: unknown } | null)?.name
@@ -1744,132 +1908,147 @@ function isolatedCredentialTreeScanner(input: {
 }): CredentialTreeModuleScanner {
 	const { runner, stagingKey, userId } = input
 	return {
-		async plan() {
-			const outcome = await runner.run({
-				phase: 'credentials-plan',
-				stagingKey,
-				userId,
-				maxChunkAstNodes: isolatedCredentialScanChunkAstNodes,
-			})
-			if (!outcome.credentialPlan) {
-				throw new IsolatedCredentialScanFailure(outcome)
-			}
-			return outcome.credentialPlan
-		},
+		plan: () =>
+			Effect.gen(function* () {
+				const outcome = yield* runner.run({
+					phase: 'credentials-plan',
+					stagingKey,
+					userId,
+					maxChunkAstNodes: isolatedCredentialScanChunkAstNodes,
+				})
+				if (!outcome.credentialPlan) {
+					return yield* Effect.fail(new IsolatedCredentialScanFailure(outcome))
+				}
+				return outcome.credentialPlan
+			}),
 		modules: (requests) =>
 			mapPool(
 				requests,
 				isolatedCredentialScanChunkConcurrency,
-				async (chunk) => {
-					const outcome = await runner.run({
-						phase: 'credentials-chunk',
-						stagingKey,
-						userId,
-						chunk,
-					})
-					if (!outcome.credentialChunkModules) {
-						throw new IsolatedCredentialScanFailure(outcome)
-					}
-					return outcome.credentialChunkModules
-				},
+				(chunk: (typeof requests)[number]) =>
+					Effect.gen(function* () {
+						const outcome = yield* runner.run({
+							phase: 'credentials-chunk',
+							stagingKey,
+							userId,
+							chunk,
+						})
+						if (!outcome.credentialChunkModules) {
+							return yield* Effect.fail(
+								new IsolatedCredentialScanFailure(outcome),
+							)
+						}
+						return outcome.credentialChunkModules
+					}),
 			),
 	}
 }
 
-async function runCredentialPatternCheck(input: {
-	sourceFiles: Record<string, string>
-	env?: Env
-	userId?: string
-	secretProviders?: ResolvedSecretProviderSlots
-}): Promise<CredentialPatternCheckResult> {
-	const options = input.secretProviders
-		? { secretProviders: input.secretProviders }
-		: {}
-	const runner =
-		input.env &&
-		input.userId &&
-		credentialScanSourceBytes(input.sourceFiles) >=
-			isolatedCredentialScanMinSourceBytes
-			? createIsolatedCheckPhaseRunner(input.env)
-			: null
-	const cacheKv = input.env?.BUNDLE_ARTIFACTS_KV
-	if (!runner || !input.userId || !cacheKv) {
-		return await buildCredentialPatternCheck(input.sourceFiles, options)
-	}
-	const stagingKey = await runner.stage({
-		userId: input.userId,
-		sourceFiles: input.sourceFiles,
-	})
-	// Only this cloud check fills and reads the cache, with results its own
-	// isolates produced. A module whose result is not held is walked again.
-	const scanner = cachedCredentialTreeScanner({
-		sourceFiles: input.sourceFiles,
-		scanner: isolatedCredentialTreeScanner({
-			runner,
-			stagingKey,
+const runCredentialPatternCheck = Effect.fn('repo.runCredentialPatternCheck')(
+	function* (input: {
+		sourceFiles: Record<string, string>
+		env?: Env
+		userId?: string
+		secretProviders?: ResolvedSecretProviderSlots
+	}): Effect.fn.Return<CredentialPatternCheckResult, unknown> {
+		const options = input.secretProviders
+			? { secretProviders: input.secretProviders }
+			: {}
+		const runner =
+			input.env &&
+			input.userId &&
+			credentialScanSourceBytes(input.sourceFiles) >=
+				isolatedCredentialScanMinSourceBytes
+				? createIsolatedCheckPhaseRunner(input.env)
+				: null
+		const cacheKv = input.env?.BUNDLE_ARTIFACTS_KV
+		if (!runner || !input.userId || !cacheKv) {
+			return yield* buildCredentialPatternCheck(input.sourceFiles, options)
+		}
+		const stagingKey = yield* runner.stage({
 			userId: input.userId,
-		}),
-		store: await kvCredentialScanCacheStore({
-			kv: cacheKv,
-			userId: input.userId,
-			packageName: credentialScanPackageName(input.sourceFiles),
-		}),
-	})
-	try {
-		return await buildCredentialPatternCheck(input.sourceFiles, {
+			sourceFiles: input.sourceFiles,
+		})
+		// Only this cloud check fills and reads the cache, with results its own
+		// isolates produced. A module whose result is not held is walked again.
+		const scanner = cachedCredentialTreeScanner({
+			sourceFiles: input.sourceFiles,
+			scanner: isolatedCredentialTreeScanner({
+				runner,
+				stagingKey,
+				userId: input.userId,
+			}),
+			store: yield* kvCredentialScanCacheStore({
+				kv: cacheKv,
+				userId: input.userId,
+				packageName: credentialScanPackageName(input.sourceFiles),
+			}),
+		})
+		return yield* buildCredentialPatternCheck(input.sourceFiles, {
 			...options,
 			scanner,
-		})
-	} catch (error) {
-		if (!(error instanceof IsolatedCredentialScanFailure)) throw error
-		return {
-			kind: 'credentials',
-			ok: false,
-			message: error.outcome.message,
-			...platformFailureOrigin([error.outcome]),
-			sourceFiles: input.sourceFiles,
-			stampKeys: [],
-		}
-	} finally {
-		await Promise.all([scanner.save(), runner.discard(stagingKey)])
-	}
-}
+		}).pipe(
+			Effect.catch((error) => {
+				if (!(error instanceof IsolatedCredentialScanFailure)) {
+					return Effect.fail(error)
+				}
+				return Effect.succeed({
+					kind: 'credentials',
+					ok: false,
+					message: error.outcome.message,
+					...platformFailureOrigin([error.outcome]),
+					sourceFiles: input.sourceFiles,
+					stampKeys: [],
+				} satisfies CredentialPatternCheckResult)
+			}),
+			Effect.ensuring(
+				Effect.all([scanner.save(), runner.discard(stagingKey)], {
+					concurrency: 'unbounded',
+				}).pipe(Effect.orDie),
+			),
+		)
+	},
+)
 
 /**
  * Warns when the published version of this app runs on a capability
  * allowance the source being checked does not declare (ADR 0089).
  */
-async function loadCapabilityAllowanceCheck(input: {
+const loadCapabilityAllowanceCheck = Effect.fn(
+	'repo.loadCapabilityAllowanceCheck',
+)(function* (input: {
 	env?: Env
 	userId?: string
 	sourceId?: string
 	manifest: AuthoredPackageJson
 }) {
-	if (
-		!input.manifest.kody.app ||
-		typeof input.env?.APP_DB?.prepare !== 'function'
-	) {
+	const db = input.env?.APP_DB
+	if (!input.manifest.kody.app || typeof db?.prepare !== 'function') {
 		return null
 	}
-	try {
-		const allowance = await loadPublishedCapabilityAllowance(input.env.APP_DB, {
+	return yield* legacy('package-runtime.loadPublishedCapabilityAllowance', () =>
+		loadPublishedCapabilityAllowance(db, {
 			sourceId: input.sourceId ?? null,
 			ownerId: input.userId ?? null,
 			packageName: input.manifest.name,
-		})
-		return buildCapabilityAllowanceCheck({
-			allowance,
-			declared: declaredPackageCapabilities(input.manifest),
-		})
-	} catch (error) {
-		if (!/no such table/i.test(String(error))) {
-			console.warn('capability-allowance-check-failed', error)
-		}
-		return null
-	}
-}
+		}),
+	).pipe(
+		Effect.map((allowance) =>
+			buildCapabilityAllowanceCheck({
+				allowance,
+				declared: declaredPackageCapabilities(input.manifest),
+			}),
+		),
+		Effect.catch((error) => {
+			if (!/no such table/i.test(String(error))) {
+				console.warn('capability-allowance-check-failed', error)
+			}
+			return Effect.succeed(null)
+		}),
+	)
+})
 
-export async function runRepoChecks(input: {
+export const runRepoChecks = Effect.fn('repo.runRepoChecks')(function* (input: {
 	workspace: {
 		readFile(path: string): Promise<string | null>
 		glob(pattern: string): Promise<Array<{ path: string; type: string }>>
@@ -1921,7 +2100,7 @@ export async function runRepoChecks(input: {
 	 * Called before each coarse step so the caller can record it durably and
 	 * name the step if the isolate hits its memory or CPU limit.
 	 */
-	onStep?: (step: RepoCheckStep) => Promise<void>
+	onStep?: (step: RepoCheckStep) => Effect.Effect<void, unknown>
 	/**
 	 * Source-root-relative `.d.ts` paths `.kodyignore` already removed from
 	 * `workspace` before it was staged, warned about like walk-time skips.
@@ -1933,8 +2112,10 @@ export async function runRepoChecks(input: {
 	 * themselves, and its findings never fail a check.
 	 */
 	followCapabilityImports?: boolean
-}): Promise<RepoCheckRunResult> {
-	const manifestContent = await input.workspace.readFile(input.manifestPath)
+}): Effect.fn.Return<RepoCheckRunResult, unknown> {
+	const manifestContent = yield* legacy('repo.workspace.readFile', () =>
+		input.workspace.readFile(input.manifestPath),
+	)
 	if (manifestContent == null) {
 		// Caller-authored source mistake (missing package.json). Return a failed
 		// check instead of throwing so MCP publish surfaces checks_failed and
@@ -1952,15 +2133,21 @@ export async function runRepoChecks(input: {
 			sourceFiles: {},
 		}
 	}
-	let manifest: AuthoredPackageJson
-	try {
-		manifest = parseAuthoredPackageJson({
-			content: manifestContent,
-			manifestPath: input.manifestPath,
-			expectedPackageScope: input.expectedPackageScope,
-		})
-		assertKodyDescriptionLength(manifest.kody.description)
-	} catch (error) {
+	const manifestExit = yield* Effect.exit(
+		Effect.try({
+			try: () => {
+				const parsed = parseAuthoredPackageJson({
+					content: manifestContent,
+					manifestPath: input.manifestPath,
+					expectedPackageScope: input.expectedPackageScope,
+				})
+				assertKodyDescriptionLength(parsed.kody.description)
+				return parsed
+			},
+			catch: (error) => error,
+		}),
+	)
+	if (Exit.isFailure(manifestExit)) {
 		// Invalid package.json shape (e.g. kody.dependencies values other than
 		// "*") is a caller fix — keep it on the check result path, not as an
 		// exception.
@@ -1970,13 +2157,14 @@ export async function runRepoChecks(input: {
 				{
 					kind: 'manifest',
 					ok: false,
-					message: getErrorMessage(error),
+					message: getErrorMessage(Cause.squash(manifestExit.cause)),
 				},
 			],
 			manifest: null,
 			sourceFiles: {},
 		}
 	}
+	const manifest = manifestExit.value
 	const results: Array<RepoCheckResult> = [
 		{
 			kind: 'manifest',
@@ -1989,78 +2177,24 @@ export async function runRepoChecks(input: {
 		/\/+$/,
 		'',
 	)
-	await input.onStep?.('source-walk')
+	if (input.onStep) yield* input.onStep('source-walk')
 	const kodyIgnoredDeclarationFiles = [
 		...(input.kodyIgnoredDeclarationFiles ?? []),
 	]
-	const sourceWalk = await (async () => {
-		const collected: Record<string, string> = {}
-		let fileCount = 0
-		let totalBytes = 0
-		for await (const [path, content, fileBytes] of workspaceFilesForSnapshot({
-			workspace: input.workspace,
-			root: sourceRoot,
-			onKodyIgnored: (path) => {
-				if (isTypeDeclarationFilePath(path)) {
-					kodyIgnoredDeclarationFiles.push(path)
-				}
-			},
-		})) {
-			fileCount += 1
-			if (fileCount > repoChecksSourceMaxFiles) {
-				return {
-					ok: false as const,
-					message: `Repo checks aborted: source root "${sourceRoot || '/'}" contains more than the ${repoChecksSourceMaxFiles}-file publish check limit. Remove files that should not be published (for example build output, vendored dependencies, or data files) and run the checks again.`,
-				}
+	const walked = yield* collectWorkspaceSnapshotFiles({
+		workspace: input.workspace,
+		root: sourceRoot,
+		onKodyIgnored: (path) => {
+			if (isTypeDeclarationFilePath(path)) {
+				kodyIgnoredDeclarationFiles.push(path)
 			}
-			if (fileBytes > maxRepoSourceFileBytes) {
-				return {
-					ok: false as const,
-					message: `Repo checks aborted: ${buildRepoLargeFileMessage({
-						path,
-						byteLength: fileBytes,
-					})}`,
-				}
-			}
-			totalBytes += fileBytes
-			if (totalBytes > repoChecksSourceMaxTotalBytes) {
-				return {
-					ok: false as const,
-					message: `Repo checks aborted: source root "${sourceRoot || '/'}" exceeds the ${repoChecksSourceMaxTotalBytes}-byte (${Math.round(repoChecksSourceMaxTotalBytes / (1024 * 1024))} MiB) publish check limit. Remove or shrink large files that should not be published (for example build output, vendored dependencies, or data files) and run the checks again.`,
-				}
-			}
-			collected[path] = content
-		}
-		// Reachable runtime source is at most the whole tree, so most packages
-		// skip the import scan.
-		if (
-			input.typecheckRanOffWorker !== true &&
-			totalBytes > repoChecksCloudBuildMaxRuntimeSourceBytes
-		) {
-			const { runtime } = publishSizeHints({
-				files: collected,
-				runtimeOnly: true,
-			})
-			if (runtime.bytes > repoChecksCloudBuildMaxRuntimeSourceBytes) {
-				return {
-					ok: false as const,
-					message: cloudBuildRuntimeSourceTooLargeMessage({
-						runtime,
-						maxBytes: repoChecksCloudBuildMaxRuntimeSourceBytes,
-					}),
-				}
-			}
-		}
-		return {
-			ok: true as const,
-			collected,
-		}
-	})()
-	if (!sourceWalk.ok) {
+		},
+	})
+	if (!walked.ok) {
 		results.push({
 			kind: 'bundle',
 			ok: false,
-			message: sourceWalk.message,
+			message: walked.message,
 		})
 		return toRepoCheckRunResult({
 			results,
@@ -2068,22 +2202,50 @@ export async function runRepoChecks(input: {
 			sourceFiles: {},
 		})
 	}
-	let sourceFiles = sourceWalk.collected
+	// Reachable runtime source is at most the whole tree, so most packages
+	// skip the import scan.
+	if (
+		input.typecheckRanOffWorker !== true &&
+		walked.totalBytes > repoChecksCloudBuildMaxRuntimeSourceBytes
+	) {
+		const { runtime } = publishSizeHints({
+			files: walked.collected,
+			runtimeOnly: true,
+		})
+		if (runtime.bytes > repoChecksCloudBuildMaxRuntimeSourceBytes) {
+			results.push({
+				kind: 'bundle',
+				ok: false,
+				message: cloudBuildRuntimeSourceTooLargeMessage({
+					runtime,
+					maxBytes: repoChecksCloudBuildMaxRuntimeSourceBytes,
+				}),
+			})
+			return toRepoCheckRunResult({
+				results,
+				manifest,
+				sourceFiles: {},
+			})
+		}
+	}
+	let sourceFiles = walked.collected
 	// Before any gate that returns early, so owners see it while fixing others.
 	// May auto-write missing kody.credentials keys into sourceFiles (never
 	// overwrites descriptions). Hard-fails on unstampable patterns / server eval
 	// / missing descriptions (issue #3836 phase 1) unless the caller opts out
 	// (community install / platform codemods).
-	await input.onStep?.('credentials')
+	if (input.onStep) yield* input.onStep('credentials')
 	const secretProviders =
 		input.env && input.userId
-			? await resolveSecretProviderSlots({
-					env: input.env,
-					userId: input.userId,
-					files: sourceFiles,
-				})
+			? yield* legacy('credentials.resolveSecretProviderSlots', () =>
+					resolveSecretProviderSlots({
+						env: input.env!,
+						userId: input.userId!,
+						files: sourceFiles,
+					}),
+				)
 			: undefined
-	const credentialPatternCheck = await runCredentialPatternCheck({
+	const credentialPatternCheck = yield* runCredentialPatternCheck({
 		sourceFiles,
 		env: input.env,
 		userId: input.userId,
@@ -2113,7 +2275,7 @@ export async function runRepoChecks(input: {
 	// The isolated credentials phase already parsed every module, so it
 	// returns these hits too; this isolate never re-parses the whole tree.
 	const placementNotice = credentialCheckOk
-		? await secretPlaceholderRequestPlacementNotice({
+		? yield* secretPlaceholderRequestPlacementNotice({
 				sourceFiles,
 				mode: enforceCredentialStamp
 					? secretPlaceholderRequestPlacementPublishMode
@@ -2127,7 +2289,7 @@ export async function runRepoChecks(input: {
 			})
 		: null
 	const fetchBodyWarning = credentialCheckOk
-		? await fetchBodySecretResolutionNotice(
+		? yield* fetchBodySecretResolutionNotice(
 				sourceFiles,
 				credentialPatternCheck.fetchBodyHits,
 			)
@@ -2151,8 +2313,8 @@ export async function runRepoChecks(input: {
 	) {
 		return toRepoCheckRunResult({ results, manifest, sourceFiles })
 	}
-	await input.onStep?.('package-checks')
-	const credentialNeedsCheck = await buildCredentialNeedsCheck({
+	if (input.onStep) yield* input.onStep('package-checks')
+	const credentialNeedsCheck = yield* buildCredentialNeedsCheck({
 		env: input.env,
 		userId: input.userId,
 		...(input.sourceId ? { sourceId: input.sourceId } : {}),
@@ -2165,7 +2327,7 @@ export async function runRepoChecks(input: {
 			return toRepoCheckRunResult({ results, manifest, sourceFiles })
 		}
 	}
-	const capabilityDeclarationCheck = await buildCapabilityDeclarationCheck({
+	const capabilityDeclarationCheck = yield* buildCapabilityDeclarationCheck({
 		manifest,
 		sourceFiles,
 		...(input.followCapabilityImports !== false &&
@@ -2182,7 +2344,7 @@ export async function runRepoChecks(input: {
 			: {}),
 	})
 	if (capabilityDeclarationCheck) results.push(capabilityDeclarationCheck)
-	const capabilityAllowanceCheck = await loadCapabilityAllowanceCheck({
+	const capabilityAllowanceCheck = yield* loadCapabilityAllowanceCheck({
 		env: input.env,
 		userId: input.userId,
 		sourceId: input.sourceId,
@@ -2197,7 +2359,9 @@ export async function runRepoChecks(input: {
 			sourceFiles,
 			clientDeclared: getPackageAppClientEntryPath(manifest) !== null,
 		}),
-		await validatePackageAppGraphSeparation({ manifest, sourceFiles }),
+		yield* legacy('package-runtime.validatePackageAppGraphSeparation', () =>
+			validatePackageAppGraphSeparation({ manifest, sourceFiles }),
+		),
 	]
 	const failedPackageAppSurfaceCheck = packageAppSurfaceChecks.find(
 		(check) => !check.ok,
@@ -2229,10 +2393,14 @@ export async function runRepoChecks(input: {
 			})
 		}
 	}
-	const skillsCheck = await validatePackageSkills({
-		files: sourceFiles,
-		kodyId: manifest.name,
-	})
+	const skillsCheck = yield* legacy(
+		'package-registry.validatePackageSkills',
+		() =>
+			validatePackageSkills({
+				files: sourceFiles,
+				kodyId: manifest.name,
+			}),
+	)
 	results.push({
 		kind: 'skills',
 		ok: skillsCheck.ok,
@@ -2245,22 +2413,19 @@ export async function runRepoChecks(input: {
 			sourceFiles,
 		})
 	}
-	await input.onStep?.('lint')
-	const lintCheck = await buildLintCheck(sourceFiles)
-	await input.onStep?.('bundle')
-	const { createFileSystemSnapshot } = await loadWorkerBundlerSnapshotTools()
-	const snapshot = await createFileSystemSnapshot(
-		(async function* () {
-			for (const [path, content] of Object.entries(sourceFiles)) {
-				yield [path, content] as const
-			}
-		})(),
+	if (input.onStep) yield* input.onStep('lint')
+	const lintCheck = yield* buildLintCheck(sourceFiles)
+	if (input.onStep) yield* input.onStep('bundle')
+	const { createFileSystemSnapshot } = yield* loadWorkerBundlerSnapshotTools()
+	const snapshot = yield* legacy(
+		'worker-bundler.createFileSystemSnapshot',
+		() => createFileSystemSnapshot(sourceFilesAsyncIterable(sourceFiles)),
 	)
 
 	const packageJson = snapshot.read('package.json')
 	const declaredNpmDependencies = parseDeclaredNpmDependencies(packageJson)
 	const staticKodyDependencyCheck =
-		await validateStaticKodyPackageDependencyDeclarations({
+		yield* validateStaticKodyPackageDependencyDeclarations({
 			manifest,
 			sourceFiles,
 		})
@@ -2273,13 +2438,17 @@ export async function runRepoChecks(input: {
 		input.userId &&
 		getDeclaredStaticKodyPackageDependencies(manifest).length > 0
 	) {
-		const graph = await loadReachableStaticKodyDependencyEdges({
-			env: input.env,
-			baseUrl: input.baseUrl ?? input.sourceRoot,
-			userId: input.userId,
-			rootPackageName: manifest.name,
-			rootDependencies: getDeclaredStaticKodyPackageDependencies(manifest),
-		})
+		const graph = yield* legacy(
+			'package-registry.loadReachableStaticKodyDependencyEdges',
+			() =>
+				loadReachableStaticKodyDependencyEdges({
+					env: input.env!,
+					baseUrl: input.baseUrl ?? input.sourceRoot,
+					userId: input.userId!,
+					rootPackageName: manifest.name,
+					rootDependencies: getDeclaredStaticKodyPackageDependencies(manifest),
+				}),
+		)
 		if (!graph.ok) {
 			staticKodyDependencyOk = false
 			staticKodyDependencyMessage = graph.message
@@ -2297,12 +2466,16 @@ export async function runRepoChecks(input: {
 		}
 	}
 	const bundleTargets = collectPackageBundleTargets(manifest)
-	const barePackageImportCheck = await validateBarePackageImportDeclarations({
-		manifest,
-		sourceFiles,
-		entryPoints: bundleTargets,
-		declaredDependencies: declaredNpmDependencies,
-	})
+	const barePackageImportCheck = yield* legacy(
+		'package-runtime.validateBarePackageImportDeclarations',
+		() =>
+			validateBarePackageImportDeclarations({
+				manifest,
+				sourceFiles,
+				entryPoints: bundleTargets,
+				declaredDependencies: declaredNpmDependencies,
+			}),
+	)
 	results.push({
 		kind: 'dependencies',
 		ok: staticKodyDependencyOk && barePackageImportCheck.ok,
@@ -2371,100 +2544,107 @@ export async function runRepoChecks(input: {
 		isolatedRunner &&
 		bundleContext &&
 		(wantsLanguageServiceTypecheck || wantsFullBundleValidation)
-			? await isolatedRunner.stage({
+			? yield* isolatedRunner.stage({
 					userId: bundleContext.userId,
 					sourceFiles,
 				})
 			: null
 
-	let typecheckResult: RepoCheckResult
 	let wasmLabels: Array<string> = []
-	let bundleCheckResult: {
-		ok: boolean
-		message: string
-		failureOrigin?: RepoCheckFailureOrigin
-	}
-	try {
-		const runTypecheckPhase = async (): Promise<RepoCheckResult> => {
-			const { value } = await timePublishExternalPushPhase(
-				{ phase: 'checks/typecheck', timings: input.phaseTimings },
-				async () => {
-					if (input.typecheckRanOffWorker === true) {
-						return {
-							kind: 'typecheck' as const,
-							ok: true,
-							message:
-								'Typecheck ran on the publish builder for this exact tree.',
-						}
-					}
-					if (missingTypecheckTargets.length > 0) {
-						return {
-							kind: 'typecheck' as const,
-							ok: false,
-							message: `Typecheck skipped because package runtime entrypoint(s) are missing from the repo session snapshot: ${missingTypecheckTargets
-								.map((path) => `"${path}"`)
-								.join(', ')}.`,
-						}
-					}
-					const callableTargetsMissingDefaultExport =
-						await collectEntrypointsMissingDefaultExport({
-							snapshot,
-							targets: typecheckTargets.filter(
-								(target) => target.kind === 'callable',
-							),
-						})
-					if (callableTargetsMissingDefaultExport.length > 0) {
-						return {
-							kind: 'typecheck' as const,
-							ok: false,
-							message: formatMissingDefaultExportMessage(
-								callableTargetsMissingDefaultExport,
-							),
-						}
-					}
-					if (typecheckTargets.length === 0) {
-						return {
-							kind: 'typecheck' as const,
-							ok: true,
-							message:
-								packageTypecheckTargets.length === 0
-									? 'No package runtime entrypoint(s) to typecheck.'
-									: sourceFilesNotTypecheckedMessage,
-						}
-					}
-					const outcome =
-						isolatedRunner && stagingKey && bundleContext
-							? await runChunkedTypecheck({
-									runner: isolatedRunner,
-									stagingKey,
-									userId: bundleContext.userId,
-									targets: typecheckTargets,
-								})
-							: await runPackageTypecheckLanguageService({
-									sourceFiles,
-									targets: typecheckTargets,
-								})
-					return { kind: 'typecheck' as const, ...outcome }
-				},
+	const runTypecheckPhase = (): Effect.Effect<RepoCheckResult, unknown> =>
+		Effect.gen(function* () {
+			const { value } = yield* legacy('repo.timePublishExternalPushPhase', () =>
+				timePublishExternalPushPhase(
+					{ phase: 'checks/typecheck', timings: input.phaseTimings },
+					() =>
+						runEdge(
+							Effect.gen(function* () {
+								if (input.typecheckRanOffWorker === true) {
+									return {
+										kind: 'typecheck' as const,
+										ok: true,
+										message:
+											'Typecheck ran on the publish builder for this exact tree.',
+									}
+								}
+								if (missingTypecheckTargets.length > 0) {
+									return {
+										kind: 'typecheck' as const,
+										ok: false,
+										message: `Typecheck skipped because package runtime entrypoint(s) are missing from the repo session snapshot: ${missingTypecheckTargets
+											.map((path) => `"${path}"`)
+											.join(', ')}.`,
+									}
+								}
+								const callableTargetsMissingDefaultExport = yield* legacy(
+									'repo.collectEntrypointsMissingDefaultExport',
+									() =>
+										collectEntrypointsMissingDefaultExport({
+											snapshot,
+											targets: typecheckTargets.filter(
+												(target) => target.kind === 'callable',
+											),
+										}),
+								)
+								if (callableTargetsMissingDefaultExport.length > 0) {
+									return {
+										kind: 'typecheck' as const,
+										ok: false,
+										message: formatMissingDefaultExportMessage(
+											callableTargetsMissingDefaultExport,
+										),
+									}
+								}
+								if (typecheckTargets.length === 0) {
+									return {
+										kind: 'typecheck' as const,
+										ok: true,
+										message:
+											packageTypecheckTargets.length === 0
+												? 'No package runtime entrypoint(s) to typecheck.'
+												: sourceFilesNotTypecheckedMessage,
+									}
+								}
+								const outcome =
+									isolatedRunner && stagingKey && bundleContext
+										? yield* runChunkedTypecheck({
+												runner: isolatedRunner,
+												stagingKey,
+												userId: bundleContext.userId,
+												targets: typecheckTargets,
+											})
+										: yield* runPackageTypecheckLanguageService({
+												sourceFiles,
+												targets: typecheckTargets,
+											})
+								return { kind: 'typecheck' as const, ...outcome }
+							}),
+						),
+				),
 			)
 			return value
-		}
+		})
 
-		// Package Wasm is an org-scoped flag on the package owner. Fails
-		// closed: no owner, or a flag read error, keeps `.wasm` rejected.
-		let unbundleableImports:
-			| ReturnType<typeof collectUnbundleableImports>
-			| undefined
-		const getUnbundleableImports = () =>
-			(unbundleableImports ??= collectUnbundleableImports({
-				files: sourceFiles,
-				entryPoints: bundleTargets.map((target) => target.path),
-			}))
-		const wasmExternals = readPackageWasmExternals(manifest)
-		const wasmProvenance = readPackageWasmProvenance(manifest)
-		const wasmImportsGateResult = async () => {
+	// Package Wasm is an org-scoped flag on the package owner. Fails
+	// closed: no owner, or a flag read error, keeps `.wasm` rejected.
+	let unbundleableImports:
+		| ReturnType<typeof collectUnbundleableImports>
+		| undefined
+	const getUnbundleableImports = () =>
+		legacy(
+			'repo.collectUnbundleableImports',
+			() =>
+				(unbundleableImports ??= collectUnbundleableImports({
+					files: sourceFiles,
+					entryPoints: bundleTargets.map((target) => target.path),
+				})),
+		)
+	const wasmExternals = readPackageWasmExternals(manifest)
+	const wasmProvenance = readPackageWasmProvenance(manifest)
+	const wasmImportsGateResult = () =>
+		Effect.gen(function* () {
 			if (bundleTargets.length === 0) return null
-			const { wasm } = await getUnbundleableImports()
+			const { wasm } = yield* getUnbundleableImports()
 			if (wasm.length === 0 && wasmExternals.length === 0) {
 				const problems = findPackageWasmProvenanceProblems({
 					manifest,
@@ -2476,9 +2656,13 @@ export async function runRepoChecks(input: {
 			}
 			if (
 				!bundleContext ||
-				!(await isPackageWasmModulesEnabledForOwner(
-					bundleContext.env.APP_DB,
-					bundleContext.userId,
+				!(yield* legacy(
+					'package-runtime.isPackageWasmModulesEnabledForOwner',
+					() =>
+						isPackageWasmModulesEnabledForOwner(
+							bundleContext.env.APP_DB,
+							bundleContext.userId,
+						),
 				))
 			) {
 				return {
@@ -2499,7 +2683,10 @@ export async function runRepoChecks(input: {
 			if (problems.length > 0) {
 				return { ok: false, message: problems.join('\n') }
 			}
-			const denied = await loadPackageWasmDeniedSha256s(bundleContext.env)
+			const denied = yield* legacy(
+				'package-runtime.loadPackageWasmDeniedSha256s',
+				() => loadPackageWasmDeniedSha256s(bundleContext.env),
+			)
 			const blockedMessage = (origin: string, sha256: string) =>
 				`${origin}: Package Wasm module ${sha256} is blocked.`
 			const blockedExternal = wasmExternals.find((external) =>
@@ -2516,17 +2703,22 @@ export async function runRepoChecks(input: {
 			}
 			let binaries = new Map<string, PackageWasmBinaryLabelInfo>()
 			if (wasmExternals.length > 0) {
-				try {
-					binaries = await storePackageWasmExternals({
-						env: bundleContext.env,
-						externals: wasmExternals,
-					})
-				} catch (error) {
+				const storedExit = yield* Effect.exit(
+					legacy('package-runtime.storePackageWasmExternals', () =>
+						storePackageWasmExternals({
+							env: bundleContext.env,
+							externals: wasmExternals,
+						}),
+					),
+				)
+				if (Exit.isFailure(storedExit)) {
+					const error = Cause.squash(storedExit.cause)
 					if (error instanceof PackageWasmExternalError) {
 						return { ok: false, message: error.message }
 					}
-					throw error
+					return yield* Effect.failCause(storedExit.cause)
 				}
+				binaries = storedExit.value
 			}
 			const labels = wasmExternals.flatMap((external) => {
 				const info = binaries.get(external.sha256)!
@@ -2557,7 +2749,9 @@ export async function runRepoChecks(input: {
 				if (path == null || content == null || labeledPaths.has(path)) continue
 				labeledPaths.add(path)
 				const bytes = snapshotStringToBytes(content, path)
-				const sha256 = await sha256Hex(bytes)
+				const sha256 = yield* legacy('publish-offload.sha256Hex', () =>
+					sha256Hex(bytes),
+				)
 				if (denied.has(sha256)) {
 					return { ok: false, message: blockedMessage(path, sha256) }
 				}
@@ -2594,12 +2788,16 @@ export async function runRepoChecks(input: {
 			}
 			wasmLabels = labels
 			return null
-		}
+		})
 
-		const cheapBundleCheckResult = async (): Promise<{
+	const cheapBundleCheckResult = (): Effect.Effect<
+		{
 			ok: boolean
 			message: string
-		}> => {
+		},
+		unknown
+	> =>
+		Effect.gen(function* () {
 			if (missingBundleTargets.length > 0) {
 				return {
 					ok: false,
@@ -2617,7 +2815,7 @@ export async function runRepoChecks(input: {
 				// could never resolve before promotion.
 				// `.wasm` imports pass the gate in runBundlePhase; the rebuild's
 				// Wasm plugin validates their bytes.
-				const { unresolved } = await getUnbundleableImports()
+				const { unresolved } = yield* getUnbundleableImports()
 				if (unresolved.length > 0) {
 					return {
 						ok: false,
@@ -2636,76 +2834,90 @@ export async function runRepoChecks(input: {
 					targetCount: bundleTargets.length,
 				}),
 			}
-		}
+		})
 
-		const runBundlePhase = async (): Promise<{
+	const runBundlePhase = (): Effect.Effect<
+		{
 			ok: boolean
 			message: string
 			failureOrigin?: RepoCheckFailureOrigin
-		}> => {
-			const wasmGate = await wasmImportsGateResult()
+		},
+		unknown
+	> =>
+		Effect.gen(function* () {
+			const wasmGate = yield* wasmImportsGateResult()
 			if (wasmGate) return wasmGate
 			if (input.deferBundleCheckToRebuild === true) {
-				return await cheapBundleCheckResult()
+				return yield* cheapBundleCheckResult()
 			}
-			const { value } = await timePublishExternalPushPhase(
-				{ phase: 'checks/bundle', timings: input.phaseTimings },
-				async () => {
-					if (missingBundleTargets.length > 0) {
-						return await cheapBundleCheckResult()
-					}
-					if (!bundleContext) {
-						return await cheapBundleCheckResult()
-					}
-					if (isolatedRunner && stagingKey) {
-						return await runChunkedBundleValidation({
-							runner: isolatedRunner,
-							stagingKey,
-							baseUrl: bundleContext.baseUrl,
-							userId: bundleContext.userId,
-							entryPoints: bundleTargets,
-						})
-					}
-					return await validatePackageBundles({
-						...bundleContext,
-						sourceFiles,
-						entryPoints: bundleTargets,
-					})
-				},
+			const { value } = yield* legacy('repo.timePublishExternalPushPhase', () =>
+				timePublishExternalPushPhase(
+					{ phase: 'checks/bundle', timings: input.phaseTimings },
+					() =>
+						runEdge(
+							Effect.gen(function* () {
+								if (missingBundleTargets.length > 0) {
+									return yield* cheapBundleCheckResult()
+								}
+								if (!bundleContext) {
+									return yield* cheapBundleCheckResult()
+								}
+								if (isolatedRunner && stagingKey) {
+									return yield* runChunkedBundleValidation({
+										runner: isolatedRunner,
+										stagingKey,
+										baseUrl: bundleContext.baseUrl,
+										userId: bundleContext.userId,
+										entryPoints: bundleTargets,
+									})
+								}
+								return yield* validatePackageBundles({
+									...bundleContext,
+									sourceFiles,
+									entryPoints: bundleTargets,
+								})
+							}),
+						),
+				),
 			)
 			return value
-		}
+		})
 
-		// Isolated phases use separate throwaway isolates, so overlapping them
-		// (and overlapping bundle chunks) does not stack DO heap the way the
-		// inline fallback would. Keep the inline path sequential: typecheck
-		// first so its disposable heap never sits on top of resident
-		// esbuild-wasm memory. When bundle validation is deferred to rebuild,
-		// do not start bundle-chunk isolates or time checks/bundle.
-		if (isolatedRunner && stagingKey && wantsFullBundleValidation) {
-			const typecheckPromise = runTypecheckPhase()
-			const bundlePromise = runBundlePhase()
-			const [typecheckSettled, bundleSettled] = await Promise.allSettled([
-				typecheckPromise,
-				bundlePromise,
-			])
-			if (typecheckSettled.status === 'rejected') {
-				throw typecheckSettled.reason
+	// Isolated phases use separate throwaway isolates, so overlapping them
+	// (and overlapping bundle chunks) does not stack DO heap the way the
+	// inline fallback would. Keep the inline path sequential: typecheck
+	// first so its disposable heap never sits on top of resident
+	// esbuild-wasm memory. When bundle validation is deferred to rebuild,
+	// do not start bundle-chunk isolates or time checks/bundle.
+	const { typecheckResult, bundleCheckResult } = yield* Effect.gen(
+		function* () {
+			if (isolatedRunner && stagingKey && wantsFullBundleValidation) {
+				const [typecheckExit, bundleExit] = yield* Effect.all(
+					[Effect.exit(runTypecheckPhase()), Effect.exit(runBundlePhase())],
+					{ concurrency: 'unbounded' },
+				)
+				if (Exit.isFailure(typecheckExit)) {
+					return yield* Effect.failCause(typecheckExit.cause)
+				}
+				if (Exit.isFailure(bundleExit)) {
+					return yield* Effect.failCause(bundleExit.cause)
+				}
+				return {
+					typecheckResult: typecheckExit.value,
+					bundleCheckResult: bundleExit.value,
+				}
 			}
-			if (bundleSettled.status === 'rejected') {
-				throw bundleSettled.reason
-			}
-			typecheckResult = typecheckSettled.value
-			bundleCheckResult = bundleSettled.value
-		} else {
-			typecheckResult = await runTypecheckPhase()
-			bundleCheckResult = await runBundlePhase()
-		}
-	} finally {
-		if (isolatedRunner && stagingKey) {
-			await isolatedRunner.discard(stagingKey)
-		}
-	}
+			const typecheckResult = yield* runTypecheckPhase()
+			const bundleCheckResult = yield* runBundlePhase()
+			return { typecheckResult, bundleCheckResult }
+		},
+	).pipe(
+		Effect.ensuring(
+			isolatedRunner && stagingKey
+				? isolatedRunner.discard(stagingKey).pipe(Effect.orDie)
+				: Effect.void,
+		),
+	)
 	results.push({
 		kind: 'bundle',
 		ok: bundleCheckResult.ok,
@@ -2740,7 +2952,7 @@ export async function runRepoChecks(input: {
 		manifest,
 		sourceFiles,
 	})
-}
+})
 
 type RepoSourceWalkWorkspace = {
 	readFile(path: string): Promise<string | null>
@@ -2752,62 +2964,43 @@ type RepoSourceWalkWorkspace = {
  * Plain-repo publish gate: walk the source tree and enforce per-file and
  * aggregate size limits only (no manifest, bundle, typecheck, or lint).
  */
-export async function runRepoSourceWalkChecks(input: {
+export const runRepoSourceWalkChecks = Effect.fn(
+	'repo.runRepoSourceWalkChecks',
+)(function* (input: {
 	workspace: RepoSourceWalkWorkspace
 	sourceRoot: string
-}): Promise<{
-	ok: boolean
-	message: string
-	sourceFiles: Record<string, string>
-}> {
+}): Effect.fn.Return<
+	{
+		ok: boolean
+		message: string
+		sourceFiles: Record<string, string>
+	},
+	unknown
+> {
 	const sourceRoot = normalizeRepoWorkspacePath(input.sourceRoot).replace(
 		/\/+$/,
 		'',
 	)
-	const collected: Record<string, string> = {}
-	let fileCount = 0
-	let totalBytes = 0
 	// Plain repos push the whole tree, so `.kodyignore` must not shrink
 	// what this size gate counts.
-	for await (const [path, content, fileBytes] of workspaceFilesForSnapshot({
+	const walked = yield* collectWorkspaceSnapshotFiles({
 		workspace: input.workspace,
 		root: sourceRoot,
 		applyKodyIgnore: false,
-	})) {
-		fileCount += 1
-		if (fileCount > repoChecksSourceMaxFiles) {
-			return {
-				ok: false,
-				message: `Repo checks aborted: source root "${sourceRoot || '/'}" contains more than the ${repoChecksSourceMaxFiles}-file publish check limit. Remove files that should not be published (for example build output, vendored dependencies, or data files) and run the checks again.`,
-				sourceFiles: {},
-			}
+	})
+	if (!walked.ok) {
+		return {
+			ok: false,
+			message: walked.message,
+			sourceFiles: {},
 		}
-		if (fileBytes > maxRepoSourceFileBytes) {
-			return {
-				ok: false,
-				message: `Repo checks aborted: ${buildRepoLargeFileMessage({
-					path,
-					byteLength: fileBytes,
-				})}`,
-				sourceFiles: {},
-			}
-		}
-		totalBytes += fileBytes
-		if (totalBytes > repoChecksSourceMaxTotalBytes) {
-			return {
-				ok: false,
-				message: `Repo checks aborted: source root "${sourceRoot || '/'}" exceeds the ${repoChecksSourceMaxTotalBytes}-byte (${Math.round(repoChecksSourceMaxTotalBytes / (1024 * 1024))} MiB) publish check limit. Remove or shrink large files that should not be published (for example build output, vendored dependencies, or data files) and run the checks again.`,
-				sourceFiles: {},
-			}
-		}
-		collected[path] = content
 	}
 	return {
 		ok: true,
-		message: `Validated ${fileCount} source file(s) within size limits.`,
-		sourceFiles: collected,
+		message: `Validated ${walked.fileCount} source file(s) within size limits.`,
+		sourceFiles: walked.collected,
 	}
-}
+})
 
 /**
  * Credential placeholders a fetch puts in a request body, URL, or query.
@@ -2815,7 +3008,9 @@ export async function runRepoSourceWalkChecks(input: {
  * `fail` mode a placeholder blocks only when the publishing org's credential
  * does not already allow that part; one it allows only warns.
  */
-async function secretPlaceholderRequestPlacementNotice(input: {
+const secretPlaceholderRequestPlacementNotice = Effect.fn(
+	'repo.secretPlaceholderRequestPlacementNotice',
+)(function* (input: {
 	sourceFiles: Record<string, string>
 	mode: SecretPlaceholderRequestPlacementMode
 	/** Already found by the isolated credentials phase. */
@@ -2823,18 +3018,24 @@ async function secretPlaceholderRequestPlacementNotice(input: {
 	db?: D1Database
 	ownerId?: string
 	baseUrl?: string
-}): Promise<{ blocks: boolean; message: string } | null> {
+}): Effect.fn.Return<{ blocks: boolean; message: string } | null, unknown> {
 	const hits =
 		input.hits ??
-		(await findSecretPlaceholderRequestPlacements(input.sourceFiles))
+		(yield* legacy('credentials.findSecretPlaceholderRequestPlacements', () =>
+			findSecretPlaceholderRequestPlacements(input.sourceFiles),
+		))
 	const split =
 		input.mode === 'fail' && input.db && input.ownerId && input.baseUrl
-			? await partitionSecretPlaceholderRequestPlacementHits({
-					db: input.db,
-					ownerId: input.ownerId,
-					baseUrl: input.baseUrl,
-					hits,
-				})
+			? yield* legacy(
+					'credentials.partitionSecretPlaceholderRequestPlacementHits',
+					() =>
+						partitionSecretPlaceholderRequestPlacementHits({
+							db: input.db!,
+							ownerId: input.ownerId!,
+							baseUrl: input.baseUrl!,
+							hits,
+						}),
+				)
 			: { blocked: [...hits], allowed: [] }
 	const message = formatSecretPlaceholderRequestPlacementNotice({
 		hits: split.blocked,
@@ -2844,27 +3045,34 @@ async function secretPlaceholderRequestPlacementNotice(input: {
 	return message
 		? { blocks: input.mode === 'fail' && split.blocked.length > 0, message }
 		: null
-}
+})
 
 /**
  * Advisory publish note. Omitted when the credential stamp gate already
  * failed, so that failure stays the message authors fix first.
  */
-async function fetchBodySecretResolutionNotice(
+const fetchBodySecretResolutionNotice = Effect.fn(
+	'repo.fetchBodySecretResolutionNotice',
+)(function* (
 	sourceFiles: Record<string, string>,
 	hits?: ReadonlyArray<{ path: string; line: number }>,
-): Promise<string | null> {
+): Effect.fn.Return<string | null, unknown> {
 	return formatFetchBodySecretResolutionWarning(
-		hits ?? (await findFetchBodySecretResolutionHits(sourceFiles)),
+		hits ?? (yield* findFetchBodySecretResolutionHits(sourceFiles)),
 	)
-}
+})
 
 /** Every fetch whose body the gateway would still scan, by module and line. */
-export async function findFetchBodySecretResolutionHits(
+export const findFetchBodySecretResolutionHits = Effect.fn(
+	'repo.findFetchBodySecretResolutionHits',
+)(function* (
 	sourceFiles: Record<string, string>,
-): Promise<Array<{ path: string; line: number }>> {
+): Effect.fn.Return<Array<{ path: string; line: number }>, unknown> {
 	const hits: Array<{ path: string; line: number }> = []
-	for (const path of await listScannableModulePaths(sourceFiles)) {
+	const paths = yield* legacy('credentials.listScannableModulePaths', () =>
+		listScannableModulePaths(sourceFiles),
+	)
+	for (const path of paths) {
 		const source = sourceFiles[path]
 		if (typeof source !== 'string') continue
 		for (const hit of findFetchBodiesMissingSecretResolution(source)) {
@@ -2872,4 +3080,4 @@ export async function findFetchBodySecretResolutionHits(
 		}
 	}
 	return hits
-}
+})

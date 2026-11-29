@@ -1,3 +1,5 @@
+// effect-edge: in-memory filesystem adapter for isomorphic-git must return Promises
+import * as DateTime from 'effect/DateTime'
 import { createIsomorphicGitFs } from './isomorphic-git-fs.ts'
 
 type EphemeralGitFileSystem = Parameters<typeof createIsomorphicGitFs>[0]
@@ -57,11 +59,12 @@ export function createEphemeralGitWorkspace() {
 	}
 	function storedStat(path: string, followSymlink: boolean) {
 		const normalized = normalizeFsPath(path)
+		const now = DateTime.toDateUtc(DateTime.nowUnsafe())
 		if (normalized === '/') {
 			return {
 				type: 'directory' as const,
 				size: 0,
-				mtime: new Date(),
+				mtime: now,
 			}
 		}
 		const target = symlinkTargets.get(normalized)
@@ -69,7 +72,7 @@ export function createEphemeralGitWorkspace() {
 			return {
 				type: 'symlink' as const,
 				size: textEncoder.encode(target).byteLength,
-				mtime: new Date(),
+				mtime: now,
 			}
 		}
 		if (target != null) {
@@ -86,7 +89,7 @@ export function createEphemeralGitWorkspace() {
 		return {
 			type: isDirectory ? ('directory' as const) : ('file' as const),
 			size: store.get(normalized)?.byteLength ?? 0,
-			mtime: new Date(),
+			mtime: now,
 		}
 	}
 	const filesystem: EphemeralGitFileSystem = {

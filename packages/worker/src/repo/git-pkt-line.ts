@@ -5,6 +5,10 @@
 
 const flushPkt = '0000'
 const textEncoder = new TextEncoder()
+import * as Deferred from 'effect/Deferred'
+import type * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+
 const textDecoder = new TextDecoder()
 
 export function encodeGitPktLine(payload: string): string {
@@ -360,18 +364,18 @@ export function readReceivePackPushedOids(
  */
 export function observeReceivePackPushedOids(
 	body: ReadableStream<Uint8Array>,
-): { body: ReadableStream<Uint8Array>; pushedOids: Promise<Array<string>> } {
-	let settle: (oids: Array<string>) => void = () => {}
-	const pushedOids = new Promise<Array<string>>((resolve) => {
-		settle = resolve
-	})
+): {
+	body: ReadableStream<Uint8Array>
+	pushedOids: Effect.Effect<Array<string>>
+} {
+	const deferred = Deferred.makeUnsafe<Array<string>>()
 	let buffered = new Uint8Array(0)
 	let done = false
 	const finish = (oids: Array<string>) => {
 		if (done) return
 		done = true
 		buffered = new Uint8Array(0)
-		settle(oids)
+		Deferred.doneUnsafe(deferred, Exit.succeed(oids))
 	}
 	const observer = new TransformStream<Uint8Array, Uint8Array>({
 		transform(chunk, controller) {
@@ -392,5 +396,8 @@ export function observeReceivePackPushedOids(
 			finish([])
 		},
 	})
-	return { body: body.pipeThrough(observer), pushedOids }
+	return {
+		body: body.pipeThrough(observer),
+		pushedOids: Deferred.await(deferred),
+	}
 }

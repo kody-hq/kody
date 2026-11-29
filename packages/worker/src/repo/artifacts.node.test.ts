@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import {
 	consoleInfo,
@@ -155,8 +157,10 @@ test('artifacts REST client scopes API paths to configured or stored namespaces'
 	})
 
 	await expect(
-		getArtifactsBinding(withArtifactsNamespace(restEnv, 'preview')).get(
-			'repo-1',
+		runEdge(
+			getArtifactsBinding(withArtifactsNamespace(restEnv, 'preview')).get(
+				'repo-1',
+			),
 		),
 	).resolves.toMatchObject({ status: 'ready' })
 	expect(fetchMock).toHaveBeenCalledTimes(1)
@@ -170,10 +174,12 @@ test('artifacts REST client scopes API paths to configured or stored namespaces'
 			: undefined
 	})
 	await expect(
-		getArtifactsBinding(
-			withArtifactsNamespace(restEnv, 'preview'),
-			' stored ',
-		).get('repo-1'),
+		runEdge(
+			getArtifactsBinding(
+				withArtifactsNamespace(restEnv, 'preview'),
+				' stored ',
+			).get('repo-1'),
+		),
 	).resolves.toMatchObject({ status: 'ready' })
 	expect(storedFetch).toHaveBeenCalledTimes(1)
 	expect(getArtifactsNamespace({} as Env)).toBe('default')
@@ -209,8 +215,10 @@ test('artifacts REST client supports get, create, token, and delete operations',
 	})
 
 	const binding = getArtifactsBinding(restEnv)
-	await expect(binding.get('repo-1')).resolves.toEqual({ status: 'not_found' })
-	await expect(binding.create('repo-1')).resolves.toMatchObject({
+	await expect(runEdge(binding.get('repo-1'))).resolves.toEqual({
+		status: 'not_found',
+	})
+	await expect(runEdge(binding.create('repo-1'))).resolves.toMatchObject({
 		id: 'repo_1',
 		name: 'repo-1',
 		defaultBranch: 'main',
@@ -218,20 +226,20 @@ test('artifacts REST client supports get, create, token, and delete operations',
 		token: 'art_v1_create?expires=1760000000',
 	})
 
-	const repo = await resolveArtifactSourceRepo(restEnv, 'repo-1')
-	await expect(repo.info()).resolves.toMatchObject({
+	const repo = await runEdge(resolveArtifactSourceRepo(restEnv, 'repo-1'))
+	await expect(runEdge(repo.info())).resolves.toMatchObject({
 		id: 'repo_1',
 		name: 'repo-1',
 		defaultBranch: 'main',
 		remote: remoteFor('repo-1'),
 	})
-	await expect(repo.createToken('read', 120)).resolves.toEqual({
+	await expect(runEdge(repo.createToken('read', 120))).resolves.toEqual({
 		id: 'tok_1',
 		plaintext: 'art_v1_read?expires=1760000100',
 		scope: 'read',
 		expiresAt: '2026-10-09T08:55:00.000Z',
 	})
-	await expect(binding.delete('repo-1')).resolves.toEqual({
+	await expect(runEdge(binding.delete('repo-1'))).resolves.toEqual({
 		id: 'repo_1',
 		alreadyDeleted: false,
 	})
@@ -266,7 +274,7 @@ test('ensureArtifactRepoReady uses the create result, recovers from concurrent c
 		return undefined
 	})
 	await expect(
-		ensureArtifactRepoReady(restEnv, 'repo-new'),
+		runEdge(ensureArtifactRepoReady(restEnv, 'repo-new')),
 	).resolves.toMatchObject({
 		recreated: true,
 		bootstrapAccess: {
@@ -296,7 +304,7 @@ test('ensureArtifactRepoReady uses the create result, recovers from concurrent c
 		return undefined
 	})
 	await expect(
-		ensureArtifactRepoReady(restEnv, 'repo-1'),
+		runEdge(ensureArtifactRepoReady(restEnv, 'repo-1')),
 	).resolves.toMatchObject({
 		recreated: false,
 		repo: expect.any(Object),
@@ -315,9 +323,9 @@ test('ensureArtifactRepoReady uses the create result, recovers from concurrent c
 		}
 		return undefined
 	})
-	await expect(ensureArtifactRepoReady(restEnv, 'repo-1')).rejects.toThrow(
-		'Different conflict',
-	)
+	await expect(
+		runEdge(ensureArtifactRepoReady(restEnv, 'repo-1')),
+	).rejects.toThrow('Different conflict')
 	expect(conflictFetch).toHaveBeenCalledTimes(2)
 })
 
@@ -345,7 +353,7 @@ test('ensureArtifactRepoReady retries create when conflict leaves get not_found'
 		return undefined
 	})
 	await expect(
-		ensureArtifactRepoReady(restEnv, 'repo-ghost'),
+		runEdge(ensureArtifactRepoReady(restEnv, 'repo-ghost')),
 	).resolves.toMatchObject({
 		recreated: true,
 		bootstrapAccess: {
@@ -367,27 +375,29 @@ test('artifacts REST client error paths and missing source repos', async () => {
 			: undefined,
 	)
 	await expect(
-		resolveExistingArtifactSourceRepo(restEnv, 'repo-1'),
+		runEdge(resolveExistingArtifactSourceRepo(restEnv, 'repo-1')),
 	).resolves.toBe(null)
-	await expect(resolveArtifactSourceHead(restEnv, 'repo-1')).resolves.toEqual({
+	await expect(
+		runEdge(resolveArtifactSourceHead(restEnv, 'repo-1')),
+	).resolves.toEqual({
 		branch: 'main',
 		commit: null,
 	})
 	expect(missingRepoFetch).toHaveBeenCalledTimes(2)
 
 	mockFetch(() => apiResponse(null, { status: 500 }))
-	await expect(getArtifactsBinding(restEnv).get('repo-1')).rejects.toThrow(
-		/Artifacts API request failed \(500\)/,
-	)
+	await expect(
+		runEdge(getArtifactsBinding(restEnv).get('repo-1')),
+	).rejects.toThrow(/Artifacts API request failed \(500\)/)
 
 	const invalidTokenFetch = mockFetch((method, url) =>
 		method === 'POST' && url.pathname.endsWith('/repos')
 			? apiResponse(createdRepo('repo-1', 'art_v1_missing_expiry'))
 			: undefined,
 	)
-	await expect(getArtifactsBinding(restEnv).create('repo-1')).rejects.toThrow(
-		/parseable expires timestamp/,
-	)
+	await expect(
+		runEdge(getArtifactsBinding(restEnv).create('repo-1')),
+	).rejects.toThrow(/parseable expires timestamp/)
 	expect(invalidTokenFetch).toHaveBeenCalledTimes(1)
 })
 
@@ -401,21 +411,23 @@ test('resolveArtifactDefaultBranchHead reuses a provided token and still works w
 		scope: 'read',
 		expiresAt: '2026-10-09T08:55:00.000Z',
 	}
-	const createToken = vi.fn<ArtifactRepoHandle['createToken']>(
-		async () => readToken,
+	const createToken = vi.fn<ArtifactRepoHandle['createToken']>(() =>
+		Effect.succeed(readToken),
 	)
-	const info = vi.fn(async () => ({
-		id: 'repo_1',
-		name: 'repo-1',
-		description: null,
-		defaultBranch: 'main',
-		createdAt: '2026-04-17T00:00:00.000Z',
-		updatedAt: '2026-04-17T00:00:00.000Z',
-		lastPushAt: null,
-		source: null,
-		readOnly: false,
-		remote: remoteFor('repo-1'),
-	}))
+	const info = vi.fn(() =>
+		Effect.succeed({
+			id: 'repo_1',
+			name: 'repo-1',
+			description: null,
+			defaultBranch: 'main',
+			createdAt: '2026-04-17T00:00:00.000Z',
+			updatedAt: '2026-04-17T00:00:00.000Z',
+			lastPushAt: null,
+			source: null,
+			readOnly: false,
+			remote: remoteFor('repo-1'),
+		}),
+	)
 	const repo = { info, createToken }
 	const head = (commit: string) => ({
 		remote: remoteFor('repo-1'),
@@ -423,9 +435,9 @@ test('resolveArtifactDefaultBranchHead reuses a provided token and still works w
 		commit,
 	})
 
-	await expect(resolveArtifactDefaultBranchHead({ repo })).resolves.toEqual(
-		head('abc123'),
-	)
+	await expect(
+		runEdge(resolveArtifactDefaultBranchHead({ repo })),
+	).resolves.toEqual(head('abc123'))
 	expect(createToken).toHaveBeenCalledTimes(1)
 	expect(createToken).toHaveBeenCalledWith('read', 300)
 	expect(gitMocks.listServerRefs).toHaveBeenCalledWith(
@@ -436,26 +448,30 @@ test('resolveArtifactDefaultBranchHead reuses a provided token and still works w
 		}),
 	)
 
-	const knownInfo = await info()
+	const knownInfo = await runEdge(info())
 	createToken.mockClear()
 	info.mockClear()
 	gitMocks.listServerRefs.mockClear()
 	await expect(
-		resolveArtifactDefaultBranchHead({
-			repo,
-			token: 'art_v1_reused_write',
-			info: knownInfo,
-		}),
+		runEdge(
+			resolveArtifactDefaultBranchHead({
+				repo,
+				token: 'art_v1_reused_write',
+				info: knownInfo,
+			}),
+		),
 	).resolves.toEqual(head('abc123'))
 	expect(createToken).not.toHaveBeenCalled()
 	expect(info).not.toHaveBeenCalled()
 	expect(gitMocks.listServerRefs).toHaveBeenCalledTimes(1)
 
-	// @ts-expect-error createToken omits plaintext to exercise runtime validation
-	createToken.mockResolvedValueOnce({ ...readToken, plaintext: undefined })
-	await expect(resolveArtifactDefaultBranchHead({ repo })).rejects.toThrow(
-		'Artifacts createToken result is missing plaintext.',
+	createToken.mockReturnValueOnce(
+		// @ts-expect-error createToken omits plaintext to exercise runtime validation
+		Effect.succeed({ ...readToken, plaintext: undefined }),
 	)
+	await expect(
+		runEdge(resolveArtifactDefaultBranchHead({ repo })),
+	).rejects.toThrow('Artifacts createToken result is missing plaintext.')
 	expect(gitMocks.listServerRefs).toHaveBeenCalledTimes(1)
 
 	gitMocks.listServerRefs.mockReset()
@@ -472,9 +488,9 @@ test('resolveArtifactDefaultBranchHead reuses a provided token and still works w
 			}),
 		)
 		.mockResolvedValueOnce([{ ref: 'refs/heads/main', oid: 'retried-oid' }])
-	await expect(resolveArtifactDefaultBranchHead({ repo })).resolves.toEqual(
-		head('retried-oid'),
-	)
+	await expect(
+		runEdge(resolveArtifactDefaultBranchHead({ repo })),
+	).resolves.toEqual(head('retried-oid'))
 	expect(gitMocks.listServerRefs).toHaveBeenCalledTimes(2)
 })
 
@@ -498,11 +514,11 @@ test('native createToken maps token when JSRPC omits plaintext and defers to RES
 		},
 	} as unknown as Env
 
-	const result = await getArtifactsBinding(env).get('repo-1')
+	const result = await runEdge(getArtifactsBinding(env).get('repo-1'))
 	if (result.status !== 'ready') {
 		throw new Error('expected native repo to be ready')
 	}
-	await expect(result.repo.createToken('read', 120)).resolves.toEqual({
+	await expect(runEdge(result.repo.createToken('read', 120))).resolves.toEqual({
 		id: 'tok_native',
 		plaintext: 'art_v2_read?expires=1760000100',
 		scope: 'read',
@@ -511,7 +527,7 @@ test('native createToken maps token when JSRPC omits plaintext and defers to RES
 	expect(nativeCreateToken).toHaveBeenCalledWith('read', 120)
 
 	nativeCreateToken.mockResolvedValueOnce({ id: 'tok_empty', scope: 'read' })
-	await expect(result.repo.createToken('read', 120)).rejects.toThrow(
+	await expect(runEdge(result.repo.createToken('read', 120))).rejects.toThrow(
 		'Artifacts native createToken failed: Artifacts createToken result is missing plaintext.',
 	)
 
@@ -526,17 +542,19 @@ test('native createToken maps token when JSRPC omits plaintext and defers to RES
 			: undefined,
 	)
 	nativeCreateToken.mockClear()
-	const hybrid = await getArtifactsBinding({
-		...env,
-		CLOUDFLARE_ACCOUNT_ID: 'acct',
-		CLOUDFLARE_API_TOKEN: 'mock-email-token',
-		CLOUDFLARE_API_BASE_URL: 'https://kody-pr-42-mock-cloudflare.example',
-		CLOUDFLARE_ARTIFACTS_API_TOKEN: 'real-artifacts-token',
-	} as unknown as Env).get('repo-1')
+	const hybrid = await runEdge(
+		getArtifactsBinding({
+			...env,
+			CLOUDFLARE_ACCOUNT_ID: 'acct',
+			CLOUDFLARE_API_TOKEN: 'mock-email-token',
+			CLOUDFLARE_API_BASE_URL: 'https://kody-pr-42-mock-cloudflare.example',
+			CLOUDFLARE_ARTIFACTS_API_TOKEN: 'real-artifacts-token',
+		} as unknown as Env).get('repo-1'),
+	)
 	if (hybrid.status !== 'ready') {
 		throw new Error('expected hybrid native repo to be ready')
 	}
-	await expect(hybrid.repo.createToken('read', 120)).resolves.toEqual({
+	await expect(runEdge(hybrid.repo.createToken('read', 120))).resolves.toEqual({
 		id: 'tok_rest',
 		plaintext: 'art_v1_rest?expires=1760000100',
 		scope: 'read',
@@ -583,11 +601,13 @@ test('native ARTIFACTS with a mock API base and no Artifacts token skips REST cr
 		CLOUDFLARE_API_TOKEN: 'mock-email-token',
 		CLOUDFLARE_API_BASE_URL: 'https://kody-pr-42-mock-cloudflare.example',
 	} as unknown as Env)
-	const result = await binding.get('repo-1')
+	const result = await runEdge(binding.get('repo-1'))
 	if (result.status !== 'ready') {
 		throw new Error('expected native repo to be ready')
 	}
-	await expect(result.repo.createToken('read', 120)).resolves.toMatchObject({
+	await expect(
+		runEdge(result.repo.createToken('read', 120)),
+	).resolves.toMatchObject({
 		id: 'tok_native',
 		plaintext: 'art_v2_read?expires=1760000100',
 	})
@@ -675,11 +695,11 @@ test('getArtifactsBinding prefers the native ARTIFACTS binding for the env names
 	} as unknown as Env
 	const binding = getArtifactsBinding(env)
 
-	await expect(binding.get('repo-native')).resolves.toEqual({
+	await expect(runEdge(binding.get('repo-native'))).resolves.toEqual({
 		status: 'not_found',
 	})
 	await expect(
-		ensureArtifactRepoReady(env, 'repo-native', binding),
+		runEdge(ensureArtifactRepoReady(env, 'repo-native', binding)),
 	).resolves.toMatchObject({
 		recreated: true,
 		bootstrapAccess: {
@@ -704,11 +724,11 @@ test('getArtifactsBinding prefers the native ARTIFACTS binding for the env names
 		token: 'art_v2_native?expires=1760000000',
 		tokenExpiresAt: undefined,
 	}))
-	await expect(binding.get('repo-native-duck')).resolves.toEqual({
+	await expect(runEdge(binding.get('repo-native-duck'))).resolves.toEqual({
 		status: 'not_found',
 	})
 	await expect(
-		ensureArtifactRepoReady(env, 'repo-native-duck', binding),
+		runEdge(ensureArtifactRepoReady(env, 'repo-native-duck', binding)),
 	).resolves.toMatchObject({
 		recreated: true,
 		bootstrapAccess: {
@@ -723,9 +743,9 @@ test('getArtifactsBinding prefers the native ARTIFACTS binding for the env names
 	nativeGet.mockImplementation(async () => {
 		throw new Error('git: repository not found on the remote')
 	})
-	await expect(binding.get('repo-unrelated-not-found')).rejects.toThrow(
-		/git: repository not found/,
-	)
+	await expect(
+		runEdge(binding.get('repo-unrelated-not-found')),
+	).rejects.toThrow(/git: repository not found/)
 
 	// ALREADY_EXISTS on create after a NOT_FOUND get re-reads the ready repo.
 	let existsGets = 0
@@ -743,7 +763,7 @@ test('getArtifactsBinding prefers the native ARTIFACTS binding for the env names
 		}
 	})
 	await expect(
-		ensureArtifactRepoReady(env, 'repo-native-exists', binding),
+		runEdge(ensureArtifactRepoReady(env, 'repo-native-exists', binding)),
 	).resolves.toMatchObject({ recreated: false, repo: expect.any(Object) })
 	expect(nativeCreate).toHaveBeenCalledTimes(1)
 	expect(existsGets).toBeGreaterThan(1)
@@ -753,7 +773,10 @@ test('artifacts REST skips logging successful calls', async () => {
 	consoleWarn.mockImplementation(() => {})
 	mockFetch(() => apiResponse(null, { headers: { 'cf-ray': 'revoke-ray-ok' } }))
 
-	await getArtifactsBinding(restEnv).repo('repo-1').revokeToken?.('art_v1_ok')
+	const revoke = getArtifactsBinding(restEnv)
+		.repo('repo-1')
+		.revokeToken?.('art_v1_ok')
+	if (revoke) await runEdge(revoke)
 
 	const calls = [...consoleInfo.mock.calls, ...consoleWarn.mock.calls]
 	expect(calls.filter((call) => call[0] === 'artifacts-rest')).toEqual([])
@@ -772,9 +795,12 @@ test('artifacts REST failure logs keep cfRay and redact plaintext tokens', async
 		})
 	})
 
-	await expect(
-		getArtifactsBinding(restEnv).repo('repo-1').revokeToken?.(plaintext),
-	).rejects.toThrow('Internal error')
+	const revoke = getArtifactsBinding(restEnv)
+		.repo('repo-1')
+		.revokeToken?.(plaintext)
+	await expect(revoke ? runEdge(revoke) : Promise.resolve()).rejects.toThrow(
+		'Internal error',
+	)
 
 	const logged = consoleWarn.mock.calls.filter(
 		(call) => call[0] === 'artifacts-rest',
@@ -807,10 +833,12 @@ test('artifacts REST client forks a repo without sending file contents', async (
 	})
 
 	await expect(
-		getArtifactsBinding(restEnv).fork('package-origin', 'package-dest', {
-			readOnly: false,
-			defaultBranchOnly: true,
-		}),
+		runEdge(
+			getArtifactsBinding(restEnv).fork('package-origin', 'package-dest', {
+				readOnly: false,
+				defaultBranchOnly: true,
+			}),
+		),
 	).resolves.toMatchObject({
 		id: 'package_dest',
 		name: 'package-dest',
@@ -885,13 +913,13 @@ test('native binding delete treats a repo that is already gone as deleted', asyn
 	} as unknown as Env
 	const binding = getArtifactsBinding(env)
 
-	await expect(binding.delete('repo-gone')).resolves.toEqual({
+	await expect(runEdge(binding.delete('repo-gone'))).resolves.toEqual({
 		id: null,
 		alreadyDeleted: true,
 	})
 
 	nativeDelete.mockImplementationOnce(async () => true)
-	await expect(binding.delete('repo-live')).resolves.toEqual({
+	await expect(runEdge(binding.delete('repo-live'))).resolves.toEqual({
 		id: null,
 		alreadyDeleted: false,
 	})
@@ -899,5 +927,7 @@ test('native binding delete treats a repo that is already gone as deleted', asyn
 	nativeDelete.mockImplementationOnce(async () => {
 		throw new Error('ArtifactsError: Memory limit exceeded')
 	})
-	await expect(binding.delete('repo-busy')).rejects.toThrow('Memory limit')
+	await expect(runEdge(binding.delete('repo-busy'))).rejects.toThrow(
+		'Memory limit',
+	)
 })

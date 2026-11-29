@@ -19,6 +19,7 @@ export function createKodyIgnoreMatcher(
 	return (relativePath) => {
 		const path = relativePath.replace(/^\/+/, '')
 		if (path === '' || neverIgnored.has(path)) return false
+		// effect-check: allow sync matcher.ignores() throws on invalid relative paths
 		try {
 			return matcher.ignores(path)
 		} catch {

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { getHeapStatistics } from 'node:v8'
 import { expect, test, vi } from 'vitest'
 import type * as ModuleSource from '#worker/module-source.ts'
@@ -106,7 +107,7 @@ test('credential stamp scan reads a ~3 MB package one module at a time', async (
 
 test('credential publish gate refuses a tree over its syntax node limit with a clear failure', async () => {
 	const files = generatedPackage()
-	const result = await buildCredentialPatternCheck(files)
+	const result = await runEdge(buildCredentialPatternCheck(files))
 
 	expect(result.ok).toBe(false)
 	expect(result.sourceFiles).toBe(files)

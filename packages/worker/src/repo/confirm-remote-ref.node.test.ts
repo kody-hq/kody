@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import {
 	confirmRemoteRefAtCommit,
@@ -15,19 +17,25 @@ test('toFullBranchRef keeps full refs and prefixes branch names', () => {
 test('confirmRemoteRefAtCommit resolves once the ref shows the commit, retrying read-after-write lag', async () => {
 	const listRefs = vi
 		.fn()
-		.mockResolvedValueOnce([{ ref: 'refs/heads/main', oid: 'old' }])
-		.mockResolvedValueOnce([{ ref: 'refs/heads/main', oid: 'new' }])
-	const sleep = vi.fn(async () => undefined)
+		.mockReturnValueOnce(
+			Effect.succeed([{ ref: 'refs/heads/main', oid: 'old' }]),
+		)
+		.mockReturnValueOnce(
+			Effect.succeed([{ ref: 'refs/heads/main', oid: 'new' }]),
+		)
+	const sleep = vi.fn(() => Effect.void)
 	await expect(
-		confirmRemoteRefAtCommit({
-			remote,
-			token: 'token',
-			ref: 'main',
-			commit: 'new',
-			delaysMs: [5, 5],
-			sleep,
-			listRefs,
-		}),
+		runEdge(
+			confirmRemoteRefAtCommit({
+				remote,
+				token: 'token',
+				ref: 'main',
+				commit: 'new',
+				delaysMs: [5, 5],
+				sleep,
+				listRefs,
+			}),
+		),
 	).resolves.toBeUndefined()
 	expect(listRefs).toHaveBeenCalledTimes(2)
 	expect(listRefs).toHaveBeenCalledWith({
@@ -39,19 +47,23 @@ test('confirmRemoteRefAtCommit resolves once the ref shows the commit, retrying 
 })
 
 test('confirmRemoteRefAtCommit throws with the observed tip when the ref never reaches the commit', async () => {
-	const listRefs = vi.fn(async () => [
-		{ ref: 'refs/heads/main', oid: 'old' },
-		{ ref: 'refs/heads/main-other', oid: 'new' },
-	])
-	const error = await confirmRemoteRefAtCommit({
-		remote,
-		token: 'token',
-		ref: 'main',
-		commit: 'new',
-		delaysMs: [1, 1],
-		sleep: async () => undefined,
-		listRefs,
-	}).catch((caught: unknown) => caught)
+	const listRefs = vi.fn(() =>
+		Effect.succeed([
+			{ ref: 'refs/heads/main', oid: 'old' },
+			{ ref: 'refs/heads/main-other', oid: 'new' },
+		]),
+	)
+	const error = await runEdge(
+		confirmRemoteRefAtCommit({
+			remote,
+			token: 'token',
+			ref: 'main',
+			commit: 'new',
+			delaysMs: [1, 1],
+			sleep: () => Effect.void,
+			listRefs,
+		}),
+	).catch((caught: unknown) => caught)
 	expect(error).toBeInstanceOf(RemoteRefNotConfirmedError)
 	expect(error).toMatchObject({
 		ref: 'refs/heads/main',
@@ -62,32 +74,34 @@ test('confirmRemoteRefAtCommit throws with the observed tip when the ref never r
 })
 
 test('confirmRemoteRefAtCommit fails closed when the ref listing keeps failing or the ref is missing', async () => {
-	const failing = vi.fn(async () => {
-		throw new Error('HTTP Error: 500')
-	})
-	const failed = await confirmRemoteRefAtCommit({
-		remote,
-		token: 'token',
-		ref: 'main',
-		commit: 'new',
-		delaysMs: [1],
-		sleep: async () => undefined,
-		listRefs: failing,
-	}).catch((caught: unknown) => caught)
+	const failing = vi.fn(() => Effect.fail(new Error('HTTP Error: 500')))
+	const failed = await runEdge(
+		confirmRemoteRefAtCommit({
+			remote,
+			token: 'token',
+			ref: 'main',
+			commit: 'new',
+			delaysMs: [1],
+			sleep: () => Effect.void,
+			listRefs: failing,
+		}),
+	).catch((caught: unknown) => caught)
 	expect(failed).toBeInstanceOf(RemoteRefNotConfirmedError)
 	expect((failed as Error).cause).toBeInstanceOf(Error)
 	expect(((failed as Error).cause as Error).message).toContain(
 		'HTTP Error: 500',
 	)
 
-	const missing = await confirmRemoteRefAtCommit({
-		remote,
-		token: 'token',
-		ref: 'main',
-		commit: 'new',
-		delaysMs: [],
-		sleep: async () => undefined,
-		listRefs: vi.fn(async () => []),
-	}).catch((caught: unknown) => caught)
+	const missing = await runEdge(
+		confirmRemoteRefAtCommit({
+			remote,
+			token: 'token',
+			ref: 'main',
+			commit: 'new',
+			delaysMs: [],
+			sleep: () => Effect.void,
+			listRefs: vi.fn(() => Effect.succeed([])),
+		}),
+	).catch((caught: unknown) => caught)
 	expect(missing).toMatchObject({ observedCommit: null })
 })

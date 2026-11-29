@@ -1,4 +1,6 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import type * as PublishLock from '#worker/package-registry/package-publish-lock.ts'
 import type * as NeedsApproval from '#worker/credentials/credential-needs-approval.ts'
@@ -10,11 +12,17 @@ import type * as IdentityIcon from './identity-icon.ts'
 const mockModule = vi.hoisted(() => ({
 	getSavedPackageById: vi.fn(async () => null as unknown),
 	getEntitySourceById: vi.fn(),
-	updateEntitySource: vi.fn<typeof EntitySources.updateEntitySource>(
-		async () => true,
-	),
+	updateEntitySource: vi.fn<
+		(
+			...args: Parameters<typeof EntitySources.updateEntitySource>
+		) => Promise<boolean>
+	>(async () => true),
 	revertEntitySourcePublishedCommitTo: vi.fn<
-		typeof EntitySources.revertEntitySourcePublishedCommitTo
+		(
+			...args: Parameters<
+				typeof EntitySources.revertEntitySourcePublishedCommitTo
+			>
+		) => Promise<boolean>
 	>(async () => true),
 	runRepoChecks: vi.fn(),
 	writePublishedSourceSnapshot: vi.fn<
@@ -29,7 +37,9 @@ const mockModule = vi.hoisted(() => ({
 		typeof CommunityIcon.refreshCommunityIconForPackagePublish
 	>(async () => undefined),
 	refreshIdentityIconForSource: vi.fn<
-		typeof IdentityIcon.refreshIdentityIconForSource
+		(
+			...args: Parameters<typeof IdentityIcon.refreshIdentityIconForSource>
+		) => Promise<void>
 	>(async () => undefined),
 	hasPublishedRuntimeArtifacts: vi.fn<
 		typeof PublishedRuntimeArtifacts.hasPublishedRuntimeArtifacts
@@ -84,19 +94,37 @@ vi.mock(
 
 vi.mock('./entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>
-		mockModule.getEntitySourceById(...args),
+		Effect.tryPromise({
+			try: () => Promise.resolve(mockModule.getEntitySourceById(...args)),
+			catch: (error) => error,
+		}),
 	updateEntitySource: (
 		...args: Parameters<typeof EntitySources.updateEntitySource>
-	) => mockModule.updateEntitySource(...args),
+	) =>
+		Effect.tryPromise({
+			try: () => Promise.resolve(mockModule.updateEntitySource(...args)),
+			catch: (error) => error,
+		}),
 	revertEntitySourcePublishedCommitTo: (
 		...args: Parameters<
 			typeof EntitySources.revertEntitySourcePublishedCommitTo
 		>
-	) => mockModule.revertEntitySourcePublishedCommitTo(...args),
+	) =>
+		Effect.tryPromise({
+			try: () =>
+				Promise.resolve(
+					mockModule.revertEntitySourcePublishedCommitTo(...args),
+				),
+			catch: (error) => error,
+		}),
 }))
 
 vi.mock('./checks.ts', () => ({
-	runRepoChecks: (...args: Array<unknown>) => mockModule.runRepoChecks(...args),
+	runRepoChecks: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => Promise.resolve(mockModule.runRepoChecks(...args)),
+			catch: (error) => error,
+		}),
 }))
 
 vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', () => ({
@@ -175,7 +203,12 @@ vi.mock('#worker/community/community-icon.ts', () => ({
 vi.mock('#worker/repo/identity-icon.ts', () => ({
 	refreshIdentityIconForSource: (
 		...args: Parameters<typeof IdentityIcon.refreshIdentityIconForSource>
-	) => mockModule.refreshIdentityIconForSource(...args),
+	) =>
+		Effect.tryPromise({
+			try: () =>
+				Promise.resolve(mockModule.refreshIdentityIconForSource(...args)),
+			catch: (error) => error,
+		}),
 }))
 
 vi.mock('#worker/community/sync-active-community-listing.ts', () => ({
@@ -196,8 +229,18 @@ vi.mock(
 	},
 )
 
-const { finalizePublishedEntitySource, publishFromExternalRef } =
-	await import('./external-publish.ts')
+const {
+	finalizePublishedEntitySource: finalizePublishedEntitySourceEffect,
+	publishFromExternalRef: publishFromExternalRefEffect,
+} = await import('./external-publish.ts')
+
+const finalizePublishedEntitySource = (
+	...args: Parameters<typeof finalizePublishedEntitySourceEffect>
+) => runEdge(finalizePublishedEntitySourceEffect(...args))
+
+const publishFromExternalRef = (
+	...args: Parameters<typeof publishFromExternalRefEffect>
+) => runEdge(publishFromExternalRefEffect(...args))
 
 const manifest = {
 	name: '@scope/demo',

@@ -1,3 +1,6 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as DateTime from 'effect/DateTime'
+import * as Effect from 'effect/Effect'
 import {
 	CloudflareApiError,
 	createCloudflareRestClient,
@@ -60,9 +63,9 @@ export function resetArtifactsRepoEventsQueueIdCache() {
 	cachedArtifactsRepoEventsQueueId = undefined
 }
 
-async function resolveArtifactsRepoEventsQueueId(
-	env: Env,
-): Promise<string | null> {
+const resolveArtifactsRepoEventsQueueId = Effect.fn(
+	'repo.resolveArtifactsRepoEventsQueueId',
+)(function* (env: Env) {
 	if (cachedArtifactsRepoEventsQueueId) {
 		return cachedArtifactsRepoEventsQueueId
 	}
@@ -73,15 +76,19 @@ async function resolveArtifactsRepoEventsQueueId(
 	let page = 1
 	let totalPages = 1
 	do {
-		const response = await client.rawRequest({
-			method: 'GET',
-			path: `/client/v4/accounts/${encodeURIComponent(accountId)}/queues`,
-			query: { page: String(page), per_page: '100' },
-		})
+		const response = yield* legacy('cloudflare-rest.rawRequest', () =>
+			client.rawRequest({
+				method: 'GET',
+				path: `/client/v4/accounts/${encodeURIComponent(accountId)}/queues`,
+				query: { page: String(page), per_page: '100' },
+			}),
+		)
 		if (response.status >= 400) {
-			throw new CloudflareApiError(
-				`Failed to list Cloudflare Queues (${response.status}).`,
-				{ status: response.status },
+			return yield* Effect.fail(
+				new CloudflareApiError(
+					`Failed to list Cloudflare Queues (${response.status}).`,
+					{ status: response.status },
+				),
 			)
 		}
 		const result = readCloudflareResult<Array<CloudflareQueueListItem>>(
@@ -111,70 +118,78 @@ async function resolveArtifactsRepoEventsQueueId(
 		page += 1
 	} while (page <= totalPages)
 	return null
-}
+})
 
-async function listEventSubscriptions(env: Env, accountId: string) {
-	const client = createCloudflareRestClient(env)
-	const subscriptions: Array<CloudflareEventSubscription> = []
-	let page = 1
-	let totalPages = 1
-	do {
-		const response = await client.rawRequest({
-			method: 'GET',
-			path: `/client/v4/accounts/${encodeURIComponent(accountId)}/event_subscriptions/subscriptions`,
-			query: { page: String(page), per_page: '100' },
-		})
-		if (response.status >= 400) {
-			throw new CloudflareApiError(
-				`Failed to list Cloudflare event subscriptions (${response.status}).`,
-				{ status: response.status },
+const listEventSubscriptions = Effect.fn('repo.listEventSubscriptions')(
+	function* (env: Env, accountId: string) {
+		const client = createCloudflareRestClient(env)
+		const subscriptions: Array<CloudflareEventSubscription> = []
+		let page = 1
+		let totalPages = 1
+		do {
+			const response = yield* legacy('cloudflare-rest.rawRequest', () =>
+				client.rawRequest({
+					method: 'GET',
+					path: `/client/v4/accounts/${encodeURIComponent(accountId)}/event_subscriptions/subscriptions`,
+					query: { page: String(page), per_page: '100' },
+				}),
 			)
-		}
-		const result = readCloudflareResult<Array<CloudflareEventSubscription>>(
-			response.body,
-		)
-		if (Array.isArray(result)) {
-			subscriptions.push(...result)
-		}
-		const info =
-			response.body &&
-			typeof response.body === 'object' &&
-			!Array.isArray(response.body)
-				? (response.body as Record<string, unknown>)['result_info']
-				: null
-		totalPages =
-			info && typeof info === 'object' && !Array.isArray(info)
-				? Math.max(
-						1,
-						Number((info as Record<string, unknown>)['total_pages'] ?? 1),
-					)
-				: 1
-		page += 1
-	} while (page <= totalPages)
-	return subscriptions
-}
+			if (response.status >= 400) {
+				return yield* Effect.fail(
+					new CloudflareApiError(
+						`Failed to list Cloudflare event subscriptions (${response.status}).`,
+						{ status: response.status },
+					),
+				)
+			}
+			const result = readCloudflareResult<Array<CloudflareEventSubscription>>(
+				response.body,
+			)
+			if (Array.isArray(result)) {
+				subscriptions.push(...result)
+			}
+			const info =
+				response.body &&
+				typeof response.body === 'object' &&
+				!Array.isArray(response.body)
+					? (response.body as Record<string, unknown>)['result_info']
+					: null
+			totalPages =
+				info && typeof info === 'object' && !Array.isArray(info)
+					? Math.max(
+							1,
+							Number((info as Record<string, unknown>)['total_pages'] ?? 1),
+						)
+					: 1
+			page += 1
+		} while (page <= totalPages)
+		return subscriptions
+	},
+)
 
-async function artifactsEventSubscriptionExists(input: {
-	env: Env
-	accountId: string
-	subscriptionId: string
-}) {
+const artifactsEventSubscriptionExists = Effect.fn(
+	'repo.artifactsEventSubscriptionExists',
+)(function* (input: { env: Env; accountId: string; subscriptionId: string }) {
 	const client = createCloudflareRestClient(input.env)
-	const response = await client.rawRequest({
-		method: 'GET',
-		path: `/client/v4/accounts/${encodeURIComponent(input.accountId)}/event_subscriptions/subscriptions/${encodeURIComponent(input.subscriptionId)}`,
-	})
+	const response = yield* legacy('cloudflare-rest.rawRequest', () =>
+		client.rawRequest({
+			method: 'GET',
+			path: `/client/v4/accounts/${encodeURIComponent(input.accountId)}/event_subscriptions/subscriptions/${encodeURIComponent(input.subscriptionId)}`,
+		}),
+	)
 	if (response.status === 404) return false
 	if (response.status >= 400) {
-		throw new CloudflareApiError(
-			`Failed to read Cloudflare event subscription (${response.status}).`,
-			{ status: response.status },
+		return yield* Effect.fail(
+			new CloudflareApiError(
+				`Failed to read Cloudflare event subscription (${response.status}).`,
+				{ status: response.status },
+			),
 		)
 	}
 	return (
 		readCloudflareResult<CloudflareEventSubscription>(response.body) != null
 	)
-}
+})
 
 function sameStringSet(
 	left: ReadonlyArray<string>,
@@ -233,7 +248,9 @@ function isCurrentPushSubscription(input: {
 	}
 }
 
-async function createArtifactsPushSubscription(input: {
+const createArtifactsPushSubscription = Effect.fn(
+	'repo.createArtifactsPushSubscription',
+)(function* (input: {
 	env: Env
 	accountId: string
 	name: string
@@ -254,32 +271,40 @@ async function createArtifactsPushSubscription(input: {
 		destination: { type: 'queues.queue', queue_id: input.queueId },
 		events: [...input.events],
 	}
-	const response = await client.rawRequest({
-		method: 'POST',
-		path: `/client/v4/accounts/${encodeURIComponent(input.accountId)}/event_subscriptions/subscriptions`,
-		body: createBody,
-	})
+	const response = yield* legacy('cloudflare-rest.rawRequest', () =>
+		client.rawRequest({
+			method: 'POST',
+			path: `/client/v4/accounts/${encodeURIComponent(input.accountId)}/event_subscriptions/subscriptions`,
+			body: createBody,
+		}),
+	)
 	if (response.status < 400) {
 		const result = readCloudflareResult<CloudflareEventSubscription>(
 			response.body,
 		)
 		if (!result?.id) {
-			throw new Error(
-				`Cloudflare created Artifacts push event subscription without an id: ${input.name}`,
+			return yield* Effect.fail(
+				new Error(
+					`Cloudflare created Artifacts push event subscription without an id: ${input.name}`,
+				),
 			)
 		}
 		return result.id
 	}
 	if (!isEventSubscriptionNameConflict(response.status, response.body)) {
-		throw new CloudflareApiError(
-			`Failed to create Artifacts push event subscription (${response.status}).`,
-			{ status: response.status },
+		return yield* Effect.fail(
+			new CloudflareApiError(
+				`Failed to create Artifacts push event subscription (${response.status}).`,
+				{ status: response.status },
+			),
 		)
 	}
-	return await reuseOrRepairArtifactsPushSubscription(input)
-}
+	return yield* reuseOrRepairArtifactsPushSubscription(input)
+})
 
-async function reuseOrRepairArtifactsPushSubscription(input: {
+const reuseOrRepairArtifactsPushSubscription = Effect.fn(
+	'repo.reuseOrRepairArtifactsPushSubscription',
+)(function* (input: {
 	env: Env
 	accountId: string
 	name: string
@@ -288,14 +313,19 @@ async function reuseOrRepairArtifactsPushSubscription(input: {
 	queueId: string
 	events: ReadonlyArray<string>
 }) {
-	const subscriptions = await listEventSubscriptions(input.env, input.accountId)
+	const subscriptions = yield* listEventSubscriptions(
+		input.env,
+		input.accountId,
+	)
 	const existing = subscriptions.find(
 		(subscription) => subscription.name === input.name,
 	)
 	if (!existing) {
-		throw new CloudflareApiError(
-			`Artifacts push event subscription name conflict but no existing subscription named ${input.name}.`,
-			{ status: 409 },
+		return yield* Effect.fail(
+			new CloudflareApiError(
+				`Artifacts push event subscription name conflict but no existing subscription named ${input.name}.`,
+				{ status: 409 },
+			),
 		)
 	}
 	const { sourceIsCurrent, isCurrent } = isCurrentPushSubscription({
@@ -311,33 +341,39 @@ async function reuseOrRepairArtifactsPushSubscription(input: {
 	if (!sourceIsCurrent) {
 		// Truncated subscription names can collide across repos. Never delete a
 		// source-mismatched subscription to make room for this one.
-		throw new CloudflareApiError(
-			`Artifacts push event subscription ${input.name} belongs to a different source.`,
-			{ status: 409 },
+		return yield* Effect.fail(
+			new CloudflareApiError(
+				`Artifacts push event subscription ${input.name} belongs to a different source.`,
+				{ status: 409 },
+			),
 		)
 	}
 	const client = createCloudflareRestClient(input.env)
-	const response = await client.rawRequest({
-		method: 'PATCH',
-		path: `/client/v4/accounts/${encodeURIComponent(input.accountId)}/event_subscriptions/subscriptions/${encodeURIComponent(existing.id)}`,
-		body: {
-			name: input.name,
-			enabled: true,
-			destination: { type: 'queues.queue', queue_id: input.queueId },
-			events: [...input.events],
-		},
-	})
+	const response = yield* legacy('cloudflare-rest.rawRequest', () =>
+		client.rawRequest({
+			method: 'PATCH',
+			path: `/client/v4/accounts/${encodeURIComponent(input.accountId)}/event_subscriptions/subscriptions/${encodeURIComponent(existing.id)}`,
+			body: {
+				name: input.name,
+				enabled: true,
+				destination: { type: 'queues.queue', queue_id: input.queueId },
+				events: [...input.events],
+			},
+		}),
+	)
 	if (response.status >= 400) {
-		throw new CloudflareApiError(
-			`Failed to update Artifacts push event subscription (${response.status}).`,
-			{ status: response.status },
+		return yield* Effect.fail(
+			new CloudflareApiError(
+				`Failed to update Artifacts push event subscription (${response.status}).`,
+				{ status: response.status },
+			),
 		)
 	}
 	const result = readCloudflareResult<CloudflareEventSubscription>(
 		response.body,
 	)
 	return result?.id ?? existing.id
-}
+})
 
 /**
  * Ensure a repository-level Cloudflare Artifacts push event subscription exists
@@ -347,30 +383,34 @@ async function reuseOrRepairArtifactsPushSubscription(input: {
  * Best-effort: missing Queues credentials, the destination queue, or Cloudflare
  * API failures return without throwing so source creation still succeeds.
  */
-export async function ensureArtifactsRepoPushSubscription(input: {
+export const ensureArtifactsRepoPushSubscription = Effect.fn(
+	'repo.ensureArtifactsRepoPushSubscription',
+)(function* (input: {
 	env: Env
 	userId: string
 	sourceId: string
 	repoName: string
-}): Promise<{ subscriptionId: string | null; skipped: boolean }> {
-	try {
-		return await ensureArtifactsRepoPushSubscriptionUnsafe(input)
-	} catch (error) {
-		console.warn('artifacts-push-subscription-ensure-failed', {
-			sourceId: input.sourceId,
-			repoName: input.repoName,
-			error,
-		})
-		return { subscriptionId: null, skipped: true }
-	}
-}
+}) {
+	return yield* ensureArtifactsRepoPushSubscriptionUnsafe(input).pipe(
+		Effect.catch((error) => {
+			console.warn('artifacts-push-subscription-ensure-failed', {
+				sourceId: input.sourceId,
+				repoName: input.repoName,
+				error,
+			})
+			return Effect.succeed({ subscriptionId: null, skipped: true })
+		}),
+	)
+})
 
-async function ensureArtifactsRepoPushSubscriptionUnsafe(input: {
+const ensureArtifactsRepoPushSubscriptionUnsafe = Effect.fn(
+	'repo.ensureArtifactsRepoPushSubscriptionUnsafe',
+)(function* (input: {
 	env: Env
 	userId: string
 	sourceId: string
 	repoName: string
-}): Promise<{ subscriptionId: string | null; skipped: boolean }> {
+}) {
 	const repoName = input.repoName.trim()
 	if (!repoName || isSessionArtifactRepoName(repoName)) {
 		return { subscriptionId: null, skipped: true }
@@ -381,19 +421,19 @@ async function ensureArtifactsRepoPushSubscriptionUnsafe(input: {
 	const accountId = input.env.CLOUDFLARE_ACCOUNT_ID?.trim()
 	if (!accountId) return { subscriptionId: null, skipped: true }
 
-	const existingSource = await getEntitySourceById(
+	const existingSource = yield* getEntitySourceById(
 		input.env.APP_DB,
 		input.sourceId,
 	)
 	if (!existingSource || existingSource.user_id !== input.userId) {
 		return { subscriptionId: null, skipped: true }
 	}
-	const stored = await getArtifactsPushSubscriptionBySourceId(
+	const stored = yield* getArtifactsPushSubscriptionBySourceId(
 		input.env.APP_DB,
 		input.sourceId,
 	)
 	if (stored?.subscription_id) {
-		const stillExists = await artifactsEventSubscriptionExists({
+		const stillExists = yield* artifactsEventSubscriptionExists({
 			env: input.env,
 			accountId,
 			subscriptionId: stored.subscription_id,
@@ -401,24 +441,24 @@ async function ensureArtifactsRepoPushSubscriptionUnsafe(input: {
 		if (stillExists) {
 			return { subscriptionId: stored.subscription_id, skipped: false }
 		}
-		await deleteArtifactsPushSubscriptionBySourceId(input.env.APP_DB, {
+		yield* deleteArtifactsPushSubscriptionBySourceId(input.env.APP_DB, {
 			sourceId: input.sourceId,
 			userId: input.userId,
 		})
 	}
 
-	const queueId = await resolveArtifactsRepoEventsQueueId(input.env)
+	const queueId = yield* resolveArtifactsRepoEventsQueueId(input.env)
 	if (!queueId) {
 		return { subscriptionId: null, skipped: true }
 	}
-	if (!(await sourceStillOwned(input.env, input.sourceId, input.userId))) {
+	if (!(yield* sourceStillOwned(input.env, input.sourceId, input.userId))) {
 		return { subscriptionId: null, skipped: true }
 	}
 
 	const namespace = getArtifactsNamespace(input.env)
 	const name = buildPushSubscriptionName({ namespace, repoName })
 	const events = [...pushEventTypes]
-	const subscriptionId = await createArtifactsPushSubscription({
+	const subscriptionId = yield* createArtifactsPushSubscription({
 		env: input.env,
 		accountId,
 		name,
@@ -427,17 +467,17 @@ async function ensureArtifactsRepoPushSubscriptionUnsafe(input: {
 		queueId,
 		events,
 	})
-	if (!(await sourceStillOwned(input.env, input.sourceId, input.userId))) {
-		await deleteArtifactsRepoPushSubscription({
+	if (!(yield* sourceStillOwned(input.env, input.sourceId, input.userId))) {
+		yield* deleteArtifactsRepoPushSubscription({
 			env: input.env,
 			subscriptionId,
 			repoName,
-		}).catch(() => {})
+		}).pipe(Effect.catch(() => Effect.void))
 		return { subscriptionId: null, skipped: true }
 	}
 
-	const now = new Date().toISOString()
-	await upsertArtifactsPushSubscription(input.env.APP_DB, {
+	const now = DateTime.formatIso(yield* DateTime.now)
+	yield* upsertArtifactsPushSubscription(input.env.APP_DB, {
 		source_id: input.sourceId,
 		user_id: input.userId,
 		repo_id: repoName,
@@ -446,18 +486,24 @@ async function ensureArtifactsRepoPushSubscriptionUnsafe(input: {
 		updated_at: now,
 	})
 	return { subscriptionId, skipped: false }
-}
+})
 
-async function sourceStillOwned(env: Env, sourceId: string, userId: string) {
-	const source = await getEntitySourceById(env.APP_DB, sourceId)
+const sourceStillOwned = Effect.fn('repo.sourceStillOwned')(function* (
+	env: Env,
+	sourceId: string,
+	userId: string,
+) {
+	const source = yield* getEntitySourceById(env.APP_DB, sourceId)
 	return source != null && source.user_id === userId
-}
+})
 
-export async function deleteArtifactsRepoPushSubscription(input: {
+export const deleteArtifactsRepoPushSubscription = Effect.fn(
+	'repo.deleteArtifactsRepoPushSubscription',
+)(function* (input: {
 	env: Env
 	subscriptionId?: string | null
 	repoName?: string | null
-}): Promise<boolean> {
+}) {
 	const accountId = input.env.CLOUDFLARE_ACCOUNT_ID?.trim()
 	const apiToken = input.env.CLOUDFLARE_API_TOKEN?.trim()
 	if (!accountId || !apiToken) return false
@@ -470,22 +516,26 @@ export async function deleteArtifactsRepoPushSubscription(input: {
 			namespace,
 			repoName: input.repoName.trim(),
 		})
-		const subscriptions = await listEventSubscriptions(input.env, accountId)
+		const subscriptions = yield* listEventSubscriptions(input.env, accountId)
 		subscriptionId =
 			subscriptions.find((entry) => entry.name === name)?.id ?? null
 	}
 	if (!subscriptionId) return false
 
-	const response = await client.rawRequest({
-		method: 'DELETE',
-		path: `/client/v4/accounts/${encodeURIComponent(accountId)}/event_subscriptions/subscriptions/${encodeURIComponent(subscriptionId)}`,
-	})
+	const response = yield* legacy('cloudflare-rest.rawRequest', () =>
+		client.rawRequest({
+			method: 'DELETE',
+			path: `/client/v4/accounts/${encodeURIComponent(accountId)}/event_subscriptions/subscriptions/${encodeURIComponent(subscriptionId)}`,
+		}),
+	)
 	if (response.status === 404) return false
 	if (response.status >= 400) {
-		throw new CloudflareApiError(
-			`Failed to delete Artifacts push event subscription (${response.status}).`,
-			{ status: response.status },
+		return yield* Effect.fail(
+			new CloudflareApiError(
+				`Failed to delete Artifacts push event subscription (${response.status}).`,
+				{ status: response.status },
+			),
 		)
 	}
 	return true
-}
+})

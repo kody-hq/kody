@@ -1,4 +1,10 @@
+import {
+	durableObject,
+	kv,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
+import * as Effect from 'effect/Effect'
 import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
 import type { PackageBundleTarget, PackageTypecheckTarget } from './checks.ts'
 import type {
@@ -7,11 +13,11 @@ import type {
 	CredentialTreeScanPlan,
 } from './credential-pattern-check.ts'
 import {
+	authoringCheckRunnerLimitLead,
+	isolatedCheckRunnerLimitMessage,
 	isRepoCheckStep,
 	repoCheckStepLabel,
 	repoCheckStepResourceLimitAdvice,
-	isolatedCheckRunnerLimitMessage,
-	authoringCheckRunnerLimitLead,
 	resourceLimitVarianceNote,
 	type RepoCheckStep,
 } from './isolated-runner-limit-message.ts'
@@ -71,6 +77,7 @@ export type IsolatedCheckPhaseRequest =
 	| {
 			phase: 'typecheck'
 			stagingKey: string
+			baseUrl?: string
 			userId: string
 			typecheckTargets: Array<PackageTypecheckTarget>
 	  }
@@ -127,9 +134,11 @@ export type IsolatedCheckPhaseRunner = {
 	stage(input: {
 		userId: string
 		sourceFiles: Record<string, string>
-	}): Promise<string>
-	run(request: IsolatedCheckPhaseRequest): Promise<IsolatedCheckPhaseOutcome>
-	discard(stagingKey: string): Promise<void>
+	}): Effect.Effect<string, unknown>
+	run(
+		request: IsolatedCheckPhaseRequest,
+	): Effect.Effect<IsolatedCheckPhaseOutcome, unknown>
+	discard(stagingKey: string): Effect.Effect<void, unknown>
 }
 
 function isDurableObjectResourceLimitResetError(error: unknown) {
@@ -193,45 +202,55 @@ export function createIsolatedCheckPhaseRunner(
 	)?.BUNDLE_ARTIFACTS_KV
 	if (!namespace || !stagingKv) return null
 	return {
-		async stage(input) {
-			const stagingKey = isolatedCheckStagingKeyForUser(input.userId)
-			await stagingKv.put(
-				stagingKey,
-				JSON.stringify({ sourceFiles: input.sourceFiles }),
-				{
-					expirationTtl: stagingTtlSeconds,
-				},
-			)
-			return stagingKey
-		},
-		async run(request) {
-			// A fresh, user-namespaced id per phase invocation puts every heavy
-			// phase in its own isolate. The instance never touches its Durable
-			// Object storage, so nothing persists for the random name.
-			const stub = namespace.get(
-				namespace.idFromName(
-					`isolated-check-phase-${request.userId}-${crypto.randomUUID()}`,
+		stage: (input) =>
+			Effect.gen(function* () {
+				const stagingKey = isolatedCheckStagingKeyForUser(input.userId)
+				yield* kv('repo.isolatedCheckPhases.stage', () =>
+					stagingKv.put(
+						stagingKey,
+						JSON.stringify({ sourceFiles: input.sourceFiles }),
+						{
+							expirationTtl: stagingTtlSeconds,
+						},
+					),
+				).pipe(Effect.mapError(outboundCause))
+				return stagingKey
+			}),
+		run: (request) =>
+			Effect.gen(function* () {
+				// A fresh, user-namespaced id per phase invocation puts every heavy
+				// phase in its own isolate. The instance never touches its Durable
+				// Object storage, so nothing persists for the random name.
+				const stub = namespace.get(
+					namespace.idFromName(
+						`isolated-check-phase-${request.userId}-${crypto.randomUUID()}`,
+					),
+				) as unknown as IsolatedCheckPhaseStub
+				return yield* durableObject('repoSession.runIsolatedCheckPhase', () =>
+					stub.runIsolatedCheckPhase(request),
+				).pipe(
+					Effect.mapError(outboundCause),
+					Effect.catch((error) => {
+						if (isDurableObjectResourceLimitResetError(error)) {
+							return Effect.succeed({
+								ok: false,
+								message: `${isolatedCheckRunnerLimitMessage(phaseLabel(request))} ${repoCheckStepResourceLimitAdvice(phaseStep(request))}`,
+							} satisfies IsolatedCheckPhaseOutcome)
+						}
+						return Effect.fail(error)
+					}),
+				)
+			}),
+		discard: (stagingKey) =>
+			kv('repo.isolatedCheckPhases.discard', () =>
+				stagingKv.delete(stagingKey),
+			).pipe(
+				Effect.catch(
+					() =>
+						// Best effort: the staging entry expires via its TTL anyway.
+						Effect.void,
 				),
-			) as unknown as IsolatedCheckPhaseStub
-			try {
-				return await stub.runIsolatedCheckPhase(request)
-			} catch (error) {
-				if (isDurableObjectResourceLimitResetError(error)) {
-					return {
-						ok: false,
-						message: `${isolatedCheckRunnerLimitMessage(phaseLabel(request))} ${repoCheckStepResourceLimitAdvice(phaseStep(request))}`,
-					}
-				}
-				throw error
-			}
-		},
-		async discard(stagingKey) {
-			try {
-				await stagingKv.delete(stagingKey)
-			} catch {
-				// Best effort: the staging entry expires via its TTL anyway.
-			}
-		},
+			),
 	}
 }
 
@@ -260,13 +279,15 @@ export function authoringChecksResourceLimitMessage(
  * Best effort: an instance on an older deploy may not have the method, and
  * the step only sharpens the message.
  */
-export async function readLastCheckStep(stub: {
-	takeLastCheckStep?: () => Promise<unknown>
-}): Promise<RepoCheckStep | null> {
-	try {
-		const recorded = await stub.takeLastCheckStep?.()
-		return isRepoCheckStep(recorded) ? recorded : null
-	} catch {
-		return null
-	}
-}
+export const readLastCheckStep = Effect.fn('repo.readLastCheckStep')(
+	function* (stub: { takeLastCheckStep?: () => Promise<unknown> }) {
+		const takeLastCheckStep = stub.takeLastCheckStep
+		if (!takeLastCheckStep) return null
+		return yield* durableObject('repoSession.takeLastCheckStep', () =>
+			takeLastCheckStep.call(stub),
+		).pipe(
+			Effect.map((recorded) => (isRepoCheckStep(recorded) ? recorded : null)),
+			Effect.catch(() => Effect.succeed(null)),
+		)
+	},
+)

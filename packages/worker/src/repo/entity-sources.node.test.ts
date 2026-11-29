@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -115,9 +116,11 @@ test('source deletion removes only its repo-session storage inventory', async ()
 	})
 
 	await expect(
-		deleteEntitySource(
-			{ APP_DB: db, REPO_SESSION_INDEX: indexEnv.REPO_SESSION_INDEX },
-			{ id: 'source-a', userId: ownerIdFromStored('user-a') },
+		runEdge(
+			deleteEntitySource(
+				{ APP_DB: db, REPO_SESSION_INDEX: indexEnv.REPO_SESSION_INDEX },
+				{ id: 'source-a', userId: ownerIdFromStored('user-a') },
+			),
 		),
 	).resolves.toBe(true)
 	expect(
@@ -179,18 +182,22 @@ test('external reconcile selects token-pending packages and the daily backstop c
 	const db = createD1FromSqlite(sqlite)
 	const before = '2026-05-04T01:55:00.000Z'
 
-	const initial = await listEntitySourcesForExternalReconcile(db, {
-		before,
-		limit: 50,
-	})
+	const initial = await runEdge(
+		listEntitySourcesForExternalReconcile(db, {
+			before,
+			limit: 50,
+		}),
+	)
 	expect(initial.map((row) => row.id)).toEqual(['pending'])
 
 	const tokenExpiresAt = '2026-05-04T03:00:00.000Z'
-	await markEntitySourcePendingExternalReconcile(db, {
-		id: 'dormant',
-		userId: ownerIdFromStored('user-1'),
-		tokenExpiresAt,
-	})
+	await runEdge(
+		markEntitySourcePendingExternalReconcile(db, {
+			id: 'dormant',
+			userId: ownerIdFromStored('user-1'),
+			tokenExpiresAt,
+		}),
+	)
 	const marked = sqlite
 		.prepare(
 			`SELECT external_check_until
@@ -204,17 +211,21 @@ test('external reconcile selects token-pending packages and the daily backstop c
 		).toISOString(),
 	)
 
-	const afterMint = await listEntitySourcesForExternalReconcile(db, {
-		before,
-		limit: 50,
-	})
+	const afterMint = await runEdge(
+		listEntitySourcesForExternalReconcile(db, {
+			before,
+			limit: 50,
+		}),
+	)
 	expect(afterMint.map((row) => row.id)).toEqual(['dormant', 'pending'])
 
-	const dailyBackstop = await listEntitySourcesForExternalReconcile(db, {
-		before,
-		limit: 50,
-		includeAll: true,
-	})
+	const dailyBackstop = await runEdge(
+		listEntitySourcesForExternalReconcile(db, {
+			before,
+			limit: 50,
+			includeAll: true,
+		}),
+	)
 	expect(dailyBackstop.map((row) => row.id)).toEqual(['dormant', 'pending'])
 })
 
@@ -247,15 +258,17 @@ test('revertEntitySourcePublishedCommitTo only reverts the commit it was given',
 		}
 
 	expect(
-		await revertEntitySourcePublishedCommitTo(db, {
-			id: 'source-1',
-			userId: ownerIdFromStored('user-1'),
-			failedCommit: 'commit-failed',
-			previousCommit: null,
-			manifestPath: 'previous/package.json',
-			sourceRoot: '/previous',
-			externalCheckUntil: null,
-		}),
+		await runEdge(
+			revertEntitySourcePublishedCommitTo(db, {
+				id: 'source-1',
+				userId: ownerIdFromStored('user-1'),
+				failedCommit: 'commit-failed',
+				previousCommit: null,
+				manifestPath: 'previous/package.json',
+				sourceRoot: '/previous',
+				externalCheckUntil: null,
+			}),
+		),
 	).toBe(true)
 	expect(readSource()).toMatchObject({
 		published_commit: null,
@@ -273,15 +286,17 @@ test('revertEntitySourcePublishedCommitTo only reverts the commit it was given',
 		WHERE id = 'source-1'
 	`)
 	expect(
-		await revertEntitySourcePublishedCommitTo(db, {
-			id: 'source-1',
-			userId: ownerIdFromStored('user-1'),
-			failedCommit: 'commit-failed',
-			previousCommit: 'commit-previous',
-			manifestPath: 'previous/package.json',
-			sourceRoot: '/previous',
-			externalCheckUntil: null,
-		}),
+		await runEdge(
+			revertEntitySourcePublishedCommitTo(db, {
+				id: 'source-1',
+				userId: ownerIdFromStored('user-1'),
+				failedCommit: 'commit-failed',
+				previousCommit: 'commit-previous',
+				manifestPath: 'previous/package.json',
+				sourceRoot: '/previous',
+				externalCheckUntil: null,
+			}),
+		),
 	).toBe(false)
 	expect(readSource()).toMatchObject({
 		published_commit: 'commit-concurrent',
@@ -307,15 +322,17 @@ test('listEntitySourcesByIds batches ids into IN queries and skips missing rows'
 	const queries: Array<string> = []
 	const db = createD1FromSqlite(sqlite, { queries, maxBindings: 100 })
 
-	expect(await listEntitySourcesByIds(db, [])).toEqual([])
+	expect(await runEdge(listEntitySourcesByIds(db, []))).toEqual([])
 	expect(queries).toEqual([])
 
-	const loaded = await listEntitySourcesByIds(db, [
-		'source-b',
-		'source-missing',
-		'source-a',
-		'source-b',
-	])
+	const loaded = await runEdge(
+		listEntitySourcesByIds(db, [
+			'source-b',
+			'source-missing',
+			'source-a',
+			'source-b',
+		]),
+	)
 	expect(loaded.map((row) => row.id).sort()).toEqual(['source-a', 'source-b'])
 	expect(loaded.find((row) => row.id === 'source-a')?.entity_id).toBe(
 		'package-source-a',
@@ -325,7 +342,7 @@ test('listEntitySourcesByIds batches ids into IN queries and skips missing rows'
 	])
 
 	const manyIds = Array.from({ length: 101 }, (_, index) => `missing-${index}`)
-	await listEntitySourcesByIds(db, manyIds)
+	await runEdge(listEntitySourcesByIds(db, manyIds))
 	expect(
 		queries.filter((query) => query.includes('WHERE id IN (')).length,
 	).toBe(3)
@@ -354,27 +371,33 @@ test('listEntitySourcesByIdsForUser scopes by user_id and skips other users', as
 	const db = createD1FromSqlite(sqlite, { queries, maxBindings: 100 })
 
 	expect(
-		await listEntitySourcesByIdsForUser(db, {
-			userId: ownerIdFromStored('user-1'),
-			ids: [],
-		}),
+		await runEdge(
+			listEntitySourcesByIdsForUser(db, {
+				userId: ownerIdFromStored('user-1'),
+				ids: [],
+			}),
+		),
 	).toEqual([])
 	expect(queries).toEqual([])
 
-	const loaded = await listEntitySourcesByIdsForUser(db, {
-		userId: ownerIdFromStored('user-1'),
-		ids: ['source-mine', 'source-theirs', 'source-missing', 'source-mine'],
-	})
+	const loaded = await runEdge(
+		listEntitySourcesByIdsForUser(db, {
+			userId: ownerIdFromStored('user-1'),
+			ids: ['source-mine', 'source-theirs', 'source-missing', 'source-mine'],
+		}),
+	)
 	expect(loaded.map((row) => row.id)).toEqual(['source-mine'])
 	expect(queries).toEqual([
 		'SELECT * FROM entity_sources WHERE user_id = ? AND id IN (?, ?, ?) AND deleted_at IS NULL',
 	])
 
 	const manyIds = Array.from({ length: 100 }, (_, index) => `missing-${index}`)
-	await listEntitySourcesByIdsForUser(db, {
-		userId: ownerIdFromStored('user-1'),
-		ids: manyIds,
-	})
+	await runEdge(
+		listEntitySourcesByIdsForUser(db, {
+			userId: ownerIdFromStored('user-1'),
+			ids: manyIds,
+		}),
+	)
 	expect(
 		queries.filter((query) => query.includes('WHERE user_id = ? AND id IN ('))
 			.length,
@@ -405,11 +428,13 @@ test('reverting a failed publish only moves the pointer while the failed commit 
 
 	// A newer publish already owns the pointer: leave it alone.
 	expect(
-		await revertEntitySourcePublishedCommit(db, {
-			id: 'source-1',
-			userId,
-			failedCommit: 'commit-other',
-		}),
+		await runEdge(
+			revertEntitySourcePublishedCommit(db, {
+				id: 'source-1',
+				userId,
+				failedCommit: 'commit-other',
+			}),
+		),
 	).toBeNull()
 	expect(readPointer()).toBe('commit-failed')
 
@@ -417,11 +442,13 @@ test('reverting a failed publish only moves the pointer while the failed commit 
 	for (const pointer of ['serving_commit', 'held_commit']) {
 		sqlite.exec(`UPDATE entity_sources SET ${pointer} = 'commit-failed'`)
 		expect(
-			await revertEntitySourcePublishedCommit(db, {
-				id: 'source-1',
-				userId,
-				failedCommit: 'commit-failed',
-			}),
+			await runEdge(
+				revertEntitySourcePublishedCommit(db, {
+					id: 'source-1',
+					userId,
+					failedCommit: 'commit-failed',
+				}),
+			),
 		).toBeNull()
 		expect(readPointer()).toBe('commit-failed')
 		sqlite.exec(`UPDATE entity_sources SET ${pointer} = NULL`)
@@ -429,11 +456,13 @@ test('reverting a failed publish only moves the pointer while the failed commit 
 
 	// Until the first build succeeds there is no built commit to restore.
 	const revertFailed = () =>
-		revertEntitySourcePublishedCommit(db, {
-			id: 'source-1',
-			userId,
-			failedCommit: 'commit-failed',
-		})
+		runEdge(
+			revertEntitySourcePublishedCommit(db, {
+				id: 'source-1',
+				userId,
+				failedCommit: 'commit-failed',
+			}),
+		)
 	expect(await revertFailed()).toBeNull()
 	expect(readPointer()).toBe('commit-failed')
 
@@ -443,11 +472,13 @@ test('reverting a failed publish only moves the pointer while the failed commit 
 	expect(await revertFailed()).toBeNull()
 	expect(readPointer()).toBe('commit-newer')
 	expect(
-		await revertEntitySourcePublishedCommit(db, {
-			id: 'source-1',
-			userId,
-			failedCommit: 'commit-newer',
-		}),
+		await runEdge(
+			revertEntitySourcePublishedCommit(db, {
+				id: 'source-1',
+				userId,
+				failedCommit: 'commit-newer',
+			}),
+		),
 	).toBe('commit-good')
 	expect(readPointer()).toBe('commit-good')
 
@@ -474,14 +505,14 @@ test('readEntitySourceById sees a publish that lands after the request first rea
 	const commits = await runWithRequestContext(
 		new Request('https://kody.test/@kent/notes/icon/pub-1'),
 		async () => {
-			const before = await getEntitySourceById(db, 'source-1')
+			const before = await runEdge(getEntitySourceById(db, 'source-1'))
 			sqlite.exec(
 				`UPDATE entity_sources SET published_commit = 'pub-2' WHERE id = 'source-1'`,
 			)
 			return [
 				before?.published_commit,
-				(await getEntitySourceById(db, 'source-1'))?.published_commit,
-				(await readEntitySourceById(db, 'source-1'))?.published_commit,
+				(await runEdge(getEntitySourceById(db, 'source-1')))?.published_commit,
+				(await runEdge(readEntitySourceById(db, 'source-1')))?.published_commit,
 			]
 		},
 	)

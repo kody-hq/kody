@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 
 const mockModule = vi.hoisted(() => ({
@@ -74,21 +75,23 @@ test('runRepoChecks fails publish when root README.md or AGENTS.md is missing or
 		mockModule.createFileSystemSnapshot.mockResolvedValue({
 			read: vi.fn((path: string) => files.get(path) ?? null),
 		})
-		const result = await runRepoChecks({
-			workspace: {
-				async readFile(path: string) {
-					return files.get(path) ?? null
+		const result = await runEdge(
+			runRepoChecks({
+				workspace: {
+					async readFile(path: string) {
+						return files.get(path) ?? null
+					},
+					async glob() {
+						return Array.from(files.keys()).map((path) => ({
+							path,
+							type: 'file',
+						}))
+					},
 				},
-				async glob() {
-					return Array.from(files.keys()).map((path) => ({
-						path,
-						type: 'file',
-					}))
-				},
-			},
-			manifestPath: 'package.json',
-			sourceRoot: '/',
-		})
+				manifestPath: 'package.json',
+				sourceRoot: '/',
+			}),
+		)
 		expect([message, result.ok, result.results]).toEqual([
 			message,
 			false,

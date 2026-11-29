@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import type * as Effect from 'effect/Effect'
 import type git from 'isomorphic-git'
 import { expect, test, vi } from 'vitest'
 import { isWorkspaceSqliteTooBigMessage } from './external-publish-clone.ts'
@@ -49,8 +51,8 @@ vi.mock('./isomorphic-git-lazy.ts', () => ({
 }))
 
 vi.mock('./artifacts-git-retry.ts', () => ({
-	runArtifactsGitWithRetry: async <T>(operation: () => Promise<T>) =>
-		await operation(),
+	runArtifactsGitWithRetry: <A, E>(operation: () => Effect.Effect<A, E>) =>
+		operation(),
 	wrapArtifactsGitHttpError: (input: {
 		operation: string
 		remote: string
@@ -84,12 +86,15 @@ test('cloneExternalPublishWorkspace clones into ephemeral FS and exposes publish
 	gitMocks.log.mockResolvedValueOnce([{ oid: 'commit-head' }])
 	gitMocks.isDescendent.mockResolvedValueOnce(true)
 
-	const cloned = await cloneExternalPublishWorkspace({
-		remote: 'https://acct.artifacts.cloudflare.net/git/default/source-repo.git',
-		token: 'art_token',
-		branch: 'main',
-		checkoutCommit: 'commit-new',
-	})
+	const cloned = await runEdge(
+		cloneExternalPublishWorkspace({
+			remote:
+				'https://acct.artifacts.cloudflare.net/git/default/source-repo.git',
+			token: 'art_token',
+			branch: 'main',
+			checkoutCommit: 'commit-new',
+		}),
+	)
 
 	expect(gitMocks.clone).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -109,10 +114,12 @@ test('cloneExternalPublishWorkspace clones into ephemeral FS and exposes publish
 	expect(cloned.headCommit).toBe('commit-head')
 	expect(cloned.dir).toBe('/repo')
 	await expect(
-		cloned.isAncestorCommit({
-			ancestor: 'commit-old',
-			descendant: 'commit-new',
-		}),
+		runEdge(
+			cloned.isAncestorCommit({
+				ancestor: 'commit-old',
+				descendant: 'commit-new',
+			}),
+		),
 	).resolves.toBe(true)
 	expect(gitMocks.isDescendent).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -131,7 +138,7 @@ test('cloneExternalPublishWorkspace clones into ephemeral FS and exposes publish
 	await expect(cloned.workspace.readFile('/repo/package.json')).resolves.toBe(
 		'{"name":"@kody/x"}',
 	)
-	await expect(cloned.collectFiles()).resolves.toEqual({
+	await expect(runEdge(cloned.collectFiles())).resolves.toEqual({
 		files: {
 			'package.json': '{"name":"@kody/x"}',
 			'src/index.ts': 'export const ok = true\n',
@@ -139,7 +146,7 @@ test('cloneExternalPublishWorkspace clones into ephemeral FS and exposes publish
 		ignoredPaths: [],
 	})
 	expect(gitMocks.listFiles).toHaveBeenCalledTimes(1)
-	await cloned.releaseGitObjects()
+	await runEdge(cloned.releaseGitObjects())
 	// After `.git` is gone, glob/collectFiles must use the cached path list —
 	// a live `git.listFiles` would fail without an index (Bugbot on #4374).
 	gitMocks.listFiles.mockImplementation(async () => {
@@ -164,7 +171,7 @@ test('cloneExternalPublishWorkspace clones into ephemeral FS and exposes publish
 	await expect(cloned.workspace.glob('repo/src/**/*')).resolves.toEqual([
 		{ path: '/repo/src/index.ts', type: 'file' },
 	])
-	await expect(cloned.collectFiles()).resolves.toEqual({
+	await expect(runEdge(cloned.collectFiles())).resolves.toEqual({
 		files: {
 			'package.json': '{"name":"@kody/x"}',
 			'src/index.ts': 'export const ok = true\n',
@@ -176,15 +183,18 @@ test('cloneExternalPublishWorkspace clones into ephemeral FS and exposes publish
 test('releaseGitObjects warms the path cache before dropping .git', async () => {
 	gitMocks.listFiles.mockClear()
 	gitMocks.listFiles.mockResolvedValueOnce(['only.ts'])
-	const cloned = await cloneExternalPublishWorkspace({
-		remote: 'https://acct.artifacts.cloudflare.net/git/default/source-repo.git',
-		token: 'art_token',
-		branch: 'main',
-		checkoutCommit: 'commit-head',
-	})
+	const cloned = await runEdge(
+		cloneExternalPublishWorkspace({
+			remote:
+				'https://acct.artifacts.cloudflare.net/git/default/source-repo.git',
+			token: 'art_token',
+			branch: 'main',
+			checkoutCommit: 'commit-head',
+		}),
+	)
 	await cloned.filesystem.writeFile('/repo/only.ts', 'export {}\n')
 	expect(gitMocks.listFiles).not.toHaveBeenCalled()
-	await cloned.releaseGitObjects()
+	await runEdge(cloned.releaseGitObjects())
 	expect(gitMocks.listFiles).toHaveBeenCalledTimes(1)
 	gitMocks.listFiles.mockImplementation(async () => {
 		throw new Error('git.listFiles must not run after releaseGitObjects')
@@ -198,17 +208,22 @@ test('collectFiles refuses trees over the publish snapshot ceiling', async () =>
 	const { externalPublishSnapshotMaxTotalBytes } =
 		await import('./external-publish-clone.ts')
 	gitMocks.listFiles.mockResolvedValueOnce(['big.bin'])
-	const cloned = await cloneExternalPublishWorkspace({
-		remote: 'https://acct.artifacts.cloudflare.net/git/default/source-repo.git',
-		token: 'art_token',
-		branch: 'main',
-		checkoutCommit: 'commit-head',
-	})
+	const cloned = await runEdge(
+		cloneExternalPublishWorkspace({
+			remote:
+				'https://acct.artifacts.cloudflare.net/git/default/source-repo.git',
+			token: 'art_token',
+			branch: 'main',
+			checkoutCommit: 'commit-head',
+		}),
+	)
 	await cloned.filesystem.writeFileBytes(
 		'/repo/big.bin',
 		new Uint8Array(externalPublishSnapshotMaxTotalBytes + 1),
 	)
-	const failure = await cloned.collectFiles().catch((error: unknown) => error)
+	const failure = await runEdge(cloned.collectFiles()).catch(
+		(error: unknown) => error,
+	)
 	expect(failure).toBeInstanceOf(McpCallerError)
 	expect(getErrorMessage(failure)).toMatch(
 		/^packagePublishExternalPush refused to materialize this package tip: .* over the 32 MiB publish snapshot limit .* then push and publish again\.$/,
@@ -224,12 +239,15 @@ test('collectFiles skips .kodyignore matches before reading or counting them', a
 		'fixtures/big.bin',
 		'src/index.ts',
 	])
-	const cloned = await cloneExternalPublishWorkspace({
-		remote: 'https://acct.artifacts.cloudflare.net/git/default/source-repo.git',
-		token: 'art_token',
-		branch: 'main',
-		checkoutCommit: 'commit-head',
-	})
+	const cloned = await runEdge(
+		cloneExternalPublishWorkspace({
+			remote:
+				'https://acct.artifacts.cloudflare.net/git/default/source-repo.git',
+			token: 'art_token',
+			branch: 'main',
+			checkoutCommit: 'commit-head',
+		}),
+	)
 	await cloned.filesystem.writeFile('/repo/package.json', '{"name":"@kody/x"}')
 	await cloned.filesystem.writeFile('/repo/.kodyignore', 'fixtures/\n')
 	await cloned.filesystem.writeFile('/repo/src/index.ts', 'export {}\n')
@@ -237,7 +255,9 @@ test('collectFiles skips .kodyignore matches before reading or counting them', a
 		'/repo/fixtures/big.bin',
 		new Uint8Array(externalPublishSnapshotMaxTotalBytes + 1),
 	)
-	await expect(cloned.collectFiles({ sourceRoot: '/' })).resolves.toEqual({
+	await expect(
+		runEdge(cloned.collectFiles({ sourceRoot: '/' })),
+	).resolves.toEqual({
 		files: {
 			'package.json': '{"name":"@kody/x"}',
 			'.kodyignore': 'fixtures/\n',
@@ -256,12 +276,15 @@ test('collectFiles keeps PNG magic byte-identical (no UTF-8 replacement)', async
 
 	gitMocks.listFiles.mockResolvedValueOnce(['package.json', 'public/mark.png'])
 
-	const cloned = await cloneExternalPublishWorkspace({
-		remote: 'https://acct.artifacts.cloudflare.net/git/default/source-repo.git',
-		token: 'art_token',
-		branch: 'main',
-		checkoutCommit: 'commit-head',
-	})
+	const cloned = await runEdge(
+		cloneExternalPublishWorkspace({
+			remote:
+				'https://acct.artifacts.cloudflare.net/git/default/source-repo.git',
+			token: 'art_token',
+			branch: 'main',
+			checkoutCommit: 'commit-head',
+		}),
+	)
 
 	await cloned.filesystem.writeFile('/repo/package.json', '{"name":"@kody/x"}')
 	await cloned.filesystem.writeFileBytes('/repo/public/mark.png', pngMagic)
@@ -270,7 +293,7 @@ test('collectFiles keeps PNG magic byte-identical (no UTF-8 replacement)', async
 	const utf8Decoded = await cloned.filesystem.readFile('/repo/public/mark.png')
 	expect(utf8Decoded.charCodeAt(0)).toBe(0xfffd)
 
-	const { files: collected } = await cloned.collectFiles()
+	const { files: collected } = await runEdge(cloned.collectFiles())
 	expect([
 		...snapshotStringToBytes(collected['public/mark.png']!, 'public/mark.png'),
 	]).toEqual([...pngMagic])
@@ -281,12 +304,15 @@ test('publish workspace lists binary-only asset files and sizes them by their re
 		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0xfe, 0x80, 0x00,
 	])
 	gitMocks.listFiles.mockResolvedValueOnce(['package.json', 'icons/mark.png'])
-	const cloned = await cloneExternalPublishWorkspace({
-		remote: 'https://acct.artifacts.cloudflare.net/git/default/source-repo.git',
-		token: 'art_token',
-		branch: 'main',
-		checkoutCommit: 'commit-head',
-	})
+	const cloned = await runEdge(
+		cloneExternalPublishWorkspace({
+			remote:
+				'https://acct.artifacts.cloudflare.net/git/default/source-repo.git',
+			token: 'art_token',
+			branch: 'main',
+			checkoutCommit: 'commit-head',
+		}),
+	)
 	await cloned.filesystem.writeFileBytes('/repo/icons/mark.png', png)
 	gitMocks.listFiles.mockResolvedValueOnce(['package.json', 'icons/mark.png'])
 	const listed = await cloned.workspace.glob('repo/**/*')
@@ -308,12 +334,15 @@ test('checkout of an unknown full SHA is not a clone or backup failure', async (
 			{ name: 'CommitNotFetchedError', code: 'CommitNotFetchedError' },
 		),
 	)
-	const error = await cloneExternalPublishWorkspace({
-		remote: 'https://acct.artifacts.cloudflare.net/git/default/source-repo.git',
-		token: 'art_token',
-		branch: 'main',
-		checkoutCommit: commit,
-	}).catch((caught: unknown) => caught)
+	const error = await runEdge(
+		cloneExternalPublishWorkspace({
+			remote:
+				'https://acct.artifacts.cloudflare.net/git/default/source-repo.git',
+			token: 'art_token',
+			branch: 'main',
+			checkoutCommit: commit,
+		}),
+	).catch((caught: unknown) => caught)
 	expect(error).toBeInstanceOf(Error)
 	expect((error as Error).message).toContain(
 		'was not found in the package source',
@@ -328,24 +357,28 @@ test('checkout keeps a storage failure distinct from a clone failure', async () 
 		new Error('string or blob too big: SQLITE_TOOBIG'),
 	)
 	await expect(
-		cloneExternalPublishWorkspace({
-			remote:
-				'https://acct.artifacts.cloudflare.net/git/default/source-repo.git',
-			token: 'art_token',
-			branch: 'main',
-			checkoutCommit: '0123456789abcdef0123456789abcdef01234567',
-		}),
+		runEdge(
+			cloneExternalPublishWorkspace({
+				remote:
+					'https://acct.artifacts.cloudflare.net/git/default/source-repo.git',
+				token: 'art_token',
+				branch: 'main',
+				checkoutCommit: '0123456789abcdef0123456789abcdef01234567',
+			}),
+		),
 	).rejects.toThrow('string or blob too big: SQLITE_TOOBIG')
 
 	gitMocks.clone.mockRejectedValueOnce(new Error('HTTP Error: 500'))
 	await expect(
-		cloneExternalPublishWorkspace({
-			remote:
-				'https://acct.artifacts.cloudflare.net/git/default/source-repo.git',
-			token: 'art_token',
-			branch: 'main',
-			checkoutCommit: '0123456789abcdef0123456789abcdef01234567',
-		}),
+		runEdge(
+			cloneExternalPublishWorkspace({
+				remote:
+					'https://acct.artifacts.cloudflare.net/git/default/source-repo.git',
+				token: 'art_token',
+				branch: 'main',
+				checkoutCommit: '0123456789abcdef0123456789abcdef01234567',
+			}),
+		),
 	).rejects.toThrow(/Artifacts git clone failed/)
 })
 
@@ -375,21 +408,26 @@ test('a shallow clone deepens until it reaches the requested commit and the ance
 	})
 	gitMocks.isDescendent.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
 
-	const cloned = await cloneExternalPublishWorkspace({
-		remote: 'https://acct.artifacts.cloudflare.net/git/default/source-repo.git',
-		token: 'art_token',
-		branch: 'main',
-		checkoutCommit: 'commit-older',
-	})
+	const cloned = await runEdge(
+		cloneExternalPublishWorkspace({
+			remote:
+				'https://acct.artifacts.cloudflare.net/git/default/source-repo.git',
+			token: 'art_token',
+			branch: 'main',
+			checkoutCommit: 'commit-older',
+		}),
+	)
 	expect(gitMocks.fetch).toHaveBeenCalledTimes(1)
 	expect(gitMocks.fetch).toHaveBeenLastCalledWith(
 		expect.objectContaining({ ref: 'main', singleBranch: true, depth: 16 }),
 	)
 	await expect(
-		cloned.isAncestorCommit({
-			ancestor: 'commit-old',
-			descendant: 'commit-older',
-		}),
+		runEdge(
+			cloned.isAncestorCommit({
+				ancestor: 'commit-old',
+				descendant: 'commit-older',
+			}),
+		),
 	).resolves.toBe(true)
 	expect(gitMocks.fetch).toHaveBeenCalledTimes(2)
 	expect(gitMocks.fetch).toHaveBeenLastCalledWith(
@@ -399,10 +437,12 @@ test('a shallow clone deepens until it reaches the requested commit and the ance
 	// Full history and still no ancestor: not a fast-forward, no more fetches.
 	gitMocks.isDescendent.mockResolvedValueOnce(false)
 	await expect(
-		cloned.isAncestorCommit({
-			ancestor: 'commit-other',
-			descendant: 'commit-older',
-		}),
+		runEdge(
+			cloned.isAncestorCommit({
+				ancestor: 'commit-other',
+				descendant: 'commit-older',
+			}),
+		),
 	).resolves.toBe(false)
 	expect(gitMocks.fetch).toHaveBeenCalledTimes(2)
 	gitMocks.fetch.mockReset()

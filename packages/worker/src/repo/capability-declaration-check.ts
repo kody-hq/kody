@@ -1,9 +1,16 @@
+// effect-edge: scanPackageAppImportClosure loadPackage callback requires Promise
 /**
  * Warn-only publish check that a package declares the Kody capabilities its
  * own modules call (ADR 0089). Publish and `kody dev check` both run it through
  * `runRepoChecks`. It never fails a check until the rollout switch flips.
  * With a package loader it also walks the static import closure.
  */
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
 import {
 	listScannableModulePaths,
 	parseModule,
@@ -43,18 +50,23 @@ export function declaredPackageCapabilities(
 	return new Set(declaredCapabilitiesOf(manifest))
 }
 
-export async function findCapabilityDeclarationGaps(input: {
+export const findCapabilityDeclarationGaps = Effect.fn(
+	'repo.findCapabilityDeclarationGaps',
+)(function* (input: {
 	manifest: Pick<AuthoredPackageJson, 'kody'>
 	sourceFiles: Record<string, string>
-}): Promise<Array<CapabilityDeclarationFinding>> {
+}): Effect.fn.Return<Array<CapabilityDeclarationFinding>, unknown> {
 	const declared = declaredPackageCapabilities(input.manifest)
 	const findings: Array<CapabilityDeclarationFinding> = []
-	for (const path of (
-		await listScannableModulePaths(input.sourceFiles)
-	).sort()) {
+	const paths = (yield* legacy('credentials.listScannableModulePaths', () =>
+		listScannableModulePaths(input.sourceFiles),
+	)).sort()
+	for (const path of paths) {
 		const source = input.sourceFiles[path]
 		if (typeof source !== 'string') continue
-		const parsed = await parseModule(source)
+		const parsed = yield* legacy('credentials.parseModule', () =>
+			parseModule(source),
+		)
 		if (!parsed) continue
 		const calls = collectModuleKodyCalls(parsed)
 		const undeclared = [...calls.names]
@@ -71,7 +83,7 @@ export async function findCapabilityDeclarationGaps(input: {
 		}
 	}
 	return findings
-}
+})
 
 /**
  * The package's own declaration plus the declarations of every package its
@@ -81,7 +93,9 @@ export async function findCapabilityDeclarationGaps(input: {
  * declarations (`effectivePackageAppCapabilities`); older bundles that never
  * recorded those declarations still use the app's list alone.
  */
-export async function computeCapabilityClosure(input: {
+export const computeCapabilityClosure = Effect.fn(
+	'repo.computeCapabilityClosure',
+)(function* (input: {
 	manifest: Pick<AuthoredPackageJson, 'kody' | 'name'>
 	sourceFiles: Record<string, string>
 	loadPackage: ClosurePackageLoader
@@ -89,26 +103,38 @@ export async function computeCapabilityClosure(input: {
 	const selfId = `self:${input.manifest.name}`
 	const own = declaredPackageCapabilities(input.manifest)
 	const imported = new Set<string>()
-	const closure = await scanPackageAppImportClosure({
-		appPackageId: selfId,
-		appFiles: input.sourceFiles,
-		loadPackage: async (packageName) => {
-			if (packageName === input.manifest.name) {
-				return {
-					id: selfId,
-					files: {},
-					manifest: input.manifest as AuthoredPackageJson,
-				}
-			}
-			const loaded = await input.loadPackage(packageName)
-			if (loaded) {
-				for (const name of declaredPackageCapabilities(loaded.manifest)) {
-					imported.add(name)
-				}
-			}
-			return loaded
-		},
-	})
+	const closure = yield* legacy(
+		'package-codemods.scanPackageAppImportClosure',
+		() =>
+			scanPackageAppImportClosure({
+				appPackageId: selfId,
+				appFiles: input.sourceFiles,
+				loadPackage: (packageName) =>
+					runEdge(
+						Effect.gen(function* () {
+							if (packageName === input.manifest.name) {
+								return {
+									id: selfId,
+									files: {},
+									manifest: input.manifest as AuthoredPackageJson,
+								}
+							}
+							const loaded = yield* legacy(
+								'repo.capabilityClosure.loadPackage',
+								() => input.loadPackage(packageName),
+							)
+							if (loaded) {
+								for (const name of declaredPackageCapabilities(
+									loaded.manifest,
+								)) {
+									imported.add(name)
+								}
+							}
+							return loaded
+						}),
+					),
+			}),
+	)
 	const effective = new Set([...own, ...imported])
 	const covering = input.manifest.kody.app ? own : effective
 	const needed = new Set([
@@ -122,14 +148,14 @@ export async function computeCapabilityClosure(input: {
 			covering.size === 0 ? closure.computedCalls + closure.mcpCalls : 0,
 		unresolvedImports: closure.unresolvedImports,
 	}
-}
+})
 
-async function findClosureGaps(input: {
+const findClosureGaps = Effect.fn('repo.findClosureGaps')(function* (input: {
 	manifest: Pick<AuthoredPackageJson, 'kody' | 'name'>
 	sourceFiles: Record<string, string>
 	loadPackage: ClosurePackageLoader
-}): Promise<Array<CapabilityDeclarationFinding>> {
-	const closure = await computeCapabilityClosure(input)
+}): Effect.fn.Return<Array<CapabilityDeclarationFinding>, unknown> {
+	const closure = yield* computeCapabilityClosure(input)
 	const findings: Array<CapabilityDeclarationFinding> = []
 	if (closure.uncovered.length > 0) {
 		findings.push({ kind: 'closure-undeclared', names: closure.uncovered })
@@ -147,7 +173,7 @@ async function findClosureGaps(input: {
 		})
 	}
 	return findings
-}
+})
 
 function formatFinding(finding: CapabilityDeclarationFinding) {
 	if (finding.kind === 'undeclared') {
@@ -170,52 +196,57 @@ function formatFinding(finding: CapabilityDeclarationFinding) {
 	return `- \`${finding.path}\` picks ${finding.calls} capability name(s) at run time (a computed \`kody[...]\` call or \`kody.mcp\`), and the package declares no capabilities that could cover them.`
 }
 
-export async function buildCapabilityDeclarationCheck(input: {
+export const buildCapabilityDeclarationCheck = Effect.fn(
+	'repo.buildCapabilityDeclarationCheck',
+)(function* (input: {
 	manifest: Pick<AuthoredPackageJson, 'kody' | 'name'>
 	sourceFiles: Record<string, string>
 	/** Without one (offline checks) only the package's own modules are read. */
 	loadPackage?: ClosurePackageLoader
 	closureBudgetMs?: number
 }) {
-	const findings = await findCapabilityDeclarationGaps(input)
+	const findings = yield* findCapabilityDeclarationGaps(input)
 	if (input.loadPackage) {
 		const budgetMs = input.closureBudgetMs ?? closureBudgetMs
-		const deadline = Date.now() + budgetMs
+		const startedAt = yield* Clock.currentTimeMillis
+		const deadline = startedAt + budgetMs
 		const loadPackage = input.loadPackage
 		let overBudget = false
 		// Past the deadline, stop loading packages; a failed load counts as an
 		// unresolved import instead of discarding what was already found.
-		const boundedLoader: ClosurePackageLoader = async (packageName) => {
-			if (overBudget || Date.now() > deadline) {
-				overBudget = true
-				return null
-			}
-			try {
-				return await loadPackage(packageName)
-			} catch {
-				return null
-			}
+		const boundedLoader: ClosurePackageLoader = (packageName) =>
+			runEdge(
+				Effect.gen(function* () {
+					const now = yield* Clock.currentTimeMillis
+					if (overBudget || now > deadline) {
+						overBudget = true
+						return null
+					}
+					return yield* legacy('repo.capabilityClosure.loadPackage', () =>
+						loadPackage(packageName),
+					).pipe(Effect.catch(() => Effect.succeed(null)))
+				}),
+			)
+		const closureResult = yield* findClosureGaps({
+			...input,
+			loadPackage: boundedLoader,
+		}).pipe(
+			Effect.timeoutOption(Duration.millis(budgetMs)),
+			Effect.catch(() =>
+				Effect.succeed(
+					Option.some<Array<CapabilityDeclarationFinding>>([
+						{ kind: 'closure-unresolved', imports: 1 },
+					]),
+				),
+			),
+		)
+		if (Option.isSome(closureResult)) {
+			findings.push(...closureResult.value)
+		} else {
+			overBudget = true
 		}
-		let timer: ReturnType<typeof setTimeout> | undefined
-		const timedOut = new Promise<'timeout'>((resolve) => {
-			timer = setTimeout(() => {
-				overBudget = true
-				resolve('timeout')
-			}, budgetMs)
-		})
-		try {
-			const closure = await Promise.race([
-				findClosureGaps({ ...input, loadPackage: boundedLoader }),
-				timedOut,
-			])
-			if (closure !== 'timeout') findings.push(...closure)
-			if (closure === 'timeout' || overBudget) {
-				findings.push({ kind: 'closure-timeout' })
-			}
-		} catch {
-			findings.push({ kind: 'closure-unresolved', imports: 1 })
-		} finally {
-			clearTimeout(timer)
+		if (Option.isNone(closureResult) || overBudget) {
+			findings.push({ kind: 'closure-timeout' })
 		}
 	}
 	if (findings.length === 0) return null
@@ -231,4 +262,4 @@ export async function buildCapabilityDeclarationCheck(input: {
 			`Add each capability these modules and their imports call to ${list}. Apps that import this package will need them, and publish will start failing on these once the rollout switch flips (ADR 0089).`,
 		].join('\n'),
 	}
-}
+})

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import type * as ModuleSource from '#worker/module-source.ts'
 import { credentialStampMaxModuleScanBytes } from '#worker/credentials/credential-stamp.ts'
@@ -65,7 +66,7 @@ function parsesPerModule(files: Record<string, string>) {
 test('the publish credential check parses each module twice, however many scans read it', async () => {
 	parses.clear()
 	const files = packageWithCommittedBuild()
-	const result = await buildCredentialPatternCheck(files)
+	const result = await runEdge(buildCredentialPatternCheck(files))
 
 	expect(result.ok).toBe(true)
 	expect(result.stampKeys).toEqual(['EXAMPLE_TOKEN'])
@@ -92,7 +93,7 @@ test('an oversized client module costs one more index and walk, not one per scan
 		{ 'dist/client/big.js': oversizedModule() },
 		{ serverImportsExtraFiles: false },
 	)
-	const result = await buildCredentialPatternCheck(files)
+	const result = await runEdge(buildCredentialPatternCheck(files))
 
 	expect(result.ok).toBe(true)
 	expect(result.stampKeys).toEqual(['EXAMPLE_TOKEN'])
@@ -104,7 +105,7 @@ test('an oversized server module is walked with the stamp like any other module'
 	const files = packageWithCommittedBuild({
 		'dist/server/big.js': oversizedModule(),
 	})
-	const result = await buildCredentialPatternCheck(files)
+	const result = await runEdge(buildCredentialPatternCheck(files))
 
 	expect(result.ok).toBe(true)
 	expect(result.stampKeys).toEqual(['EXAMPLE_TOKEN'])
