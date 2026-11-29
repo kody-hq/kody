@@ -453,9 +453,11 @@ export async function publishFromExternalRef(input: {
 	const sameCommitRepublish = source.published_commit === input.newCommit
 	// Publishing the live commit again reconciles an app's profile with what
 	// it needs now: a new publisher, or a credential saved since its publish.
+	// Reconciling needs the person publishing; admin repairs carry none.
 	const appProfileStale =
 		sameCommitRepublish &&
 		source.entity_kind === 'package' &&
+		Boolean(input.requestedByUserId) &&
 		(
 			await getSavedPackageById(input.env.APP_DB, {
 				userId: source.user_id,

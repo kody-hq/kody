@@ -532,10 +532,22 @@ test('same-commit republish of an app reconciles its profile even when checks ar
 		sourceFiles: { 'package.json': JSON.stringify(manifest) },
 	})
 
+	// An admin repair has no publisher to reconcile as, so it stays a no-op.
+	await expect(
+		publish({
+			newCommit: 'commit-old',
+			files: { 'package.json': JSON.stringify(manifest) },
+			requestedByUserId: null,
+		}),
+	).resolves.toEqual({
+		status: 'already_published',
+		published_commit: 'commit-old',
+	})
 	// A credential saved since the last publish changes what the app needs.
 	const result = await publish({
 		newCommit: 'commit-old',
 		files: { 'package.json': JSON.stringify(manifest) },
+		requestedByUserId: 'person-1',
 	})
 	expect(result).toMatchObject({
 		status: 'already_published',
