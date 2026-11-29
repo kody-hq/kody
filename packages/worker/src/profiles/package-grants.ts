@@ -88,7 +88,8 @@ export async function grantResourceToProfile(input: {
 		profileId: input.profileId,
 	})
 	const self = chain.at(-1)
-	if (!self || self.id !== input.profileId) {
+	// A package app's hidden profile gets access only from publish.
+	if (!self || self.id !== input.profileId || self.package_app_id) {
 		throw new McpCallerError('No profile with that id in this organization.')
 	}
 	if (self.acting_user_id !== request.actor.userId) {
@@ -230,6 +231,7 @@ export async function listPackageProfileGrants(input: {
 			 JOIN profiles p ON p.id = g.subject_id AND p.org_id = g.org_id
 			 JOIN grant_permissions gp ON gp.grant_id = g.id
 			 WHERE g.org_id = ? AND g.subject_type = 'profile'
+			   AND p.package_app_id IS NULL
 			   AND g.resource_type = 'package' AND g.resource_id = ?
 			   AND g.deleted_at IS NULL
 			 ORDER BY p.name ASC, g.id ASC, gp.permission ASC`,
