@@ -1,3 +1,9 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { kv, d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -84,16 +90,19 @@ const changeGrantSql = `g.resource_type = 'package'
 			AND gp.permission IN ('package:write', 'package:publish')
 	)`
 
-export async function scanUnmappableCredentialLockReportStep(input: {
+export const scanUnmappableCredentialLockReportStep = Effect.fn(
+	'admin-unmappable-credential-lock-report.scanUnmappableCredentialLockReportStep',
+)(function* (input: {
 	env: Env
 	state: ReportState
 	limit: number
 	now?: string
 }) {
-	const now = input.now ?? new Date().toISOString()
+	const now =
+		input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()
 	const packages =
-		(
-			await input.env.APP_DB.prepare(
+		(yield* d1('admin-unmappable-credential-lock-report.select_grants', () =>
+			input.env.APP_DB.prepare(
 				`SELECT DISTINCT g.resource_id AS package_id
 				FROM grants g
 				WHERE g.deleted_at IS NULL AND ${changeGrantSql} AND g.resource_id > ?
@@ -101,13 +110,13 @@ export async function scanUnmappableCredentialLockReportStep(input: {
 				LIMIT ?`,
 			)
 				.bind(now, input.state.cursor ?? '', input.limit + 1)
-				.all<{ package_id: string }>()
-		).results ?? []
+				.all<{ package_id: string }>(),
+		)).results ?? []
 	const page = packages.slice(0, input.limit).map((row) => row.package_id)
 	if (page.length > 0) {
 		const grants =
-			(
-				await input.env.APP_DB.prepare(
+			(yield* d1('admin-unmappable-credential-lock-report.select_grants2', () =>
+				input.env.APP_DB.prepare(
 					`SELECT g.org_id AS org_id, g.resource_id AS package_id,
 						g.subject_type AS subject_type, g.subject_id AS subject_id,
 						g.allow_unmappable_credential_changes AS allowed
@@ -116,8 +125,8 @@ export async function scanUnmappableCredentialLockReportStep(input: {
 						AND g.resource_id IN (${page.map(() => '?').join(', ')})`,
 				)
 					.bind(now, ...page)
-					.all<GrantRow>()
-			).results ?? []
+					.all<GrantRow>(),
+			)).results ?? []
 		const packageIdsByOrg = new Map<string, Set<string>>()
 		for (const grant of grants) {
 			const ids = packageIdsByOrg.get(grant.org_id) ?? new Set<string>()
@@ -126,11 +135,13 @@ export async function scanUnmappableCredentialLockReportStep(input: {
 		}
 		const counts = input.state.counts
 		for (const [orgId, packageIds] of packageIdsByOrg) {
-			const unmappable = await loadPackageUnmappableCredentials({
-				env: input.env,
-				orgId,
-				packageIds: [...packageIds],
-			})
+			const unmappable = yield* legacy('loadPackageUnmappableCredentials', () =>
+				loadPackageUnmappableCredentials({
+					env: input.env,
+					orgId,
+					packageIds: [...packageIds],
+				}),
+			)
 			for (const packageId of packageIds) {
 				counts.packagesScanned += 1
 				const credentials = unmappable.get(packageId) ?? []
@@ -158,7 +169,7 @@ export async function scanUnmappableCredentialLockReportStep(input: {
 	}
 	input.state.complete = packages.length <= input.limit
 	return input.state
-}
+})
 
 export const adminUnmappableCredentialLockReportCapability =
 	defineDomainCapability(capabilityDomainNames.admin, {
@@ -178,43 +189,61 @@ export const adminUnmappableCredentialLockReportCapability =
 		],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			return await auditAdminCapabilityInvocation(
-				ctx,
-				'adminUnmappableCredentialLockReport',
-				async () => {
-					await resolveActingAdminPerson(ctx)
-					const runId = args.runId ?? crypto.randomUUID()
-					const key = `${reportKeyPrefix}${runId}`
-					const current = args.runId
-						? await ctx.env.BUNDLE_ARTIFACTS_KV.get<ReportState>(key, 'json')
-						: null
-					if (args.runId && !current) {
-						throw new Error(
-							'Unmappable credential lock report run was not found.',
-						)
-					}
-					const state: ReportState = current ?? {
-						cursor: null,
-						complete: false,
-						counts: emptyCounts(),
-					}
-					if (!state.complete) {
-						await scanUnmappableCredentialLockReportStep({
-							env: ctx.env,
-							state,
-							limit: args.limit,
-						})
-						await ctx.env.BUNDLE_ARTIFACTS_KV.put(key, JSON.stringify(state), {
-							expirationTtl: reportTtlSeconds,
-						})
-					}
-					return { runId, complete: state.complete, counts: state.counts }
-				},
-				{
-					successReason: (result) =>
-						`complete=${String(result.complete)};packagesLocked=${String(result.counts.packagesLocked)};collaboratorsLocked=${String(result.counts.collaboratorsLocked)}`,
-				},
+		handler(args, ctx) {
+			return runEdge(
+				Effect.gen(function* () {
+					return yield* auditAdminCapabilityInvocation(
+						ctx,
+						'adminUnmappableCredentialLockReport',
+						Effect.gen(function* () {
+							yield* resolveActingAdminPerson(ctx)
+							const runId = args.runId ?? crypto.randomUUID()
+							const key = `${reportKeyPrefix}${runId}`
+							const current = args.runId
+								? yield* kv(
+										'admin-unmappable-credential-lock-report.get_report_state',
+										() =>
+											ctx.env.BUNDLE_ARTIFACTS_KV.get<ReportState>(key, 'json'),
+									)
+								: null
+							if (args.runId && !current) {
+								return yield* Effect.fail(
+									new Error(
+										'Unmappable credential lock report run was not found.',
+									),
+								)
+							}
+							const state: ReportState = current ?? {
+								cursor: null,
+								complete: false,
+								counts: emptyCounts(),
+							}
+							if (!state.complete) {
+								yield* scanUnmappableCredentialLockReportStep({
+									env: ctx.env,
+									state,
+									limit: args.limit,
+								})
+								yield* kv(
+									'admin-unmappable-credential-lock-report.put_report_state',
+									() =>
+										ctx.env.BUNDLE_ARTIFACTS_KV.put(
+											key,
+											JSON.stringify(state),
+											{
+												expirationTtl: reportTtlSeconds,
+											},
+										),
+								)
+							}
+							return { runId, complete: state.complete, counts: state.counts }
+						}),
+						{
+							successReason: (result) =>
+								`complete=${String(result.complete)};packagesLocked=${String(result.counts.packagesLocked)};collaboratorsLocked=${String(result.counts.collaboratorsLocked)}`,
+						},
+					)
+				}),
 			)
 		},
 	})

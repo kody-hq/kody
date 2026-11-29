@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import {
 	cleanupOrphanedPackageStorageBuckets,
@@ -58,36 +62,44 @@ export const adminOrphanPackageStorageCleanupCapability =
 			skipped_count: z.number().int().nonnegative(),
 			orphans: z.array(orphanedBucketSchema),
 		}),
-		async handler(args, ctx) {
-			const apply = args.apply === true
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminOrphanPackageStorageCleanup',
-				async () => {
-					const result = await cleanupOrphanedPackageStorageBuckets({
-						env: ctx.env,
-						apply,
-						limit: args.limit,
-					})
-					return {
-						applied: result.applied,
-						cleared_count: result.clearedCount,
-						failed_count: result.failedCount,
-						skipped_count: result.skippedCount,
-						orphans: result.orphans.map((orphan) => ({
-							user_id: orphan.userId,
-							storage_id: orphan.storageId,
-							package_id: orphan.packageId,
-							estimated_bytes: orphan.estimatedBytes,
-						})),
-					}
-				},
-				{
-					resultOf: (result) =>
-						result.failed_count > 0 ? 'failure' : 'success',
-					successReason: (result) =>
-						`applied=${result.applied ? 1 : 0};cleared=${result.cleared_count};failed=${result.failed_count};skipped=${result.skipped_count};orphans=${result.orphans.length}`,
-				},
+		handler(args, ctx) {
+			return runEdge(
+				Effect.gen(function* () {
+					const apply = args.apply === true
+					return yield* auditAdminCapabilityInvocation(
+						ctx,
+						'adminOrphanPackageStorageCleanup',
+						Effect.gen(function* () {
+							const result = yield* legacy(
+								'cleanupOrphanedPackageStorageBuckets',
+								() =>
+									cleanupOrphanedPackageStorageBuckets({
+										env: ctx.env,
+										apply,
+										limit: args.limit,
+									}),
+							)
+							return {
+								applied: result.applied,
+								cleared_count: result.clearedCount,
+								failed_count: result.failedCount,
+								skipped_count: result.skippedCount,
+								orphans: result.orphans.map((orphan) => ({
+									user_id: orphan.userId,
+									storage_id: orphan.storageId,
+									package_id: orphan.packageId,
+									estimated_bytes: orphan.estimatedBytes,
+								})),
+							}
+						}),
+						{
+							resultOf: (result) =>
+								result.failed_count > 0 ? 'failure' : 'success',
+							successReason: (result) =>
+								`applied=${result.applied ? 1 : 0};cleared=${result.cleared_count};failed=${result.failed_count};skipped=${result.skipped_count};orphans=${result.orphans.length}`,
+						},
+					)
+				}),
 			)
 		},
 	})

@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import {
 	cleanupMemberlessTeamOrgs,
@@ -77,41 +81,45 @@ export const adminMemberlessTeamOrgsCleanupCapability = defineDomainCapability(
 			purged_org_ids: z.array(z.string()),
 			failures: z.array(z.object({ org_id: z.string(), error: z.string() })),
 		}),
-		async handler(args, ctx) {
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminMemberlessTeamOrgsCleanup',
-				async () => {
-					const actor = await resolveActingAdminPerson(ctx)
-					const result = await cleanupMemberlessTeamOrgs({
-						env: ctx.env,
-						dryRun: args.dryRun,
-						limit: args.limit,
-						orgIds: args.org_ids,
-						actorUserId: actor.stableUserId,
-						actorUsername: actor.username,
-					})
-					return {
-						dryRun: result.dryRun,
-						total: result.total,
-						orgs: result.orgs.map((org) => ({
-							org_id: org.orgId,
-							slug: org.slug,
-							created_at: org.createdAt,
-							creator_deleted: org.creatorDeleted,
-							package_count: org.packageCount,
-						})),
-						purged_org_ids: result.purgedOrgIds,
-						failures: result.failures.map((failure) => ({
-							org_id: failure.orgId,
-							error: failure.error,
-						})),
-					}
-				},
-				{
-					successReason: (result) =>
-						`dryRun=${result.dryRun ? 1 : 0};total=${result.total};purged=${result.purged_org_ids.length};failed=${result.failures.length}`,
-				},
+		handler(args, ctx) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminMemberlessTeamOrgsCleanup',
+					Effect.gen(function* () {
+						const actor = yield* resolveActingAdminPerson(ctx)
+						const result = yield* legacy('cleanupMemberlessTeamOrgs', () =>
+							cleanupMemberlessTeamOrgs({
+								env: ctx.env,
+								dryRun: args.dryRun,
+								limit: args.limit,
+								orgIds: args.org_ids,
+								actorUserId: actor.stableUserId,
+								actorUsername: actor.username,
+							}),
+						)
+						return {
+							dryRun: result.dryRun,
+							total: result.total,
+							orgs: result.orgs.map((org) => ({
+								org_id: org.orgId,
+								slug: org.slug,
+								created_at: org.createdAt,
+								creator_deleted: org.creatorDeleted,
+								package_count: org.packageCount,
+							})),
+							purged_org_ids: result.purgedOrgIds,
+							failures: result.failures.map((failure) => ({
+								org_id: failure.orgId,
+								error: failure.error,
+							})),
+						}
+					}),
+					{
+						successReason: (result) =>
+							`dryRun=${result.dryRun ? 1 : 0};total=${result.total};purged=${result.purged_org_ids.length};failed=${result.failures.length}`,
+					},
+				),
 			)
 		},
 	},

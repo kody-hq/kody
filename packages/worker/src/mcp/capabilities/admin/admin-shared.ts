@@ -1,3 +1,11 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	d1,
+	OutboundCallError,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { z } from 'zod'
 import {
 	parseOwnerId,
@@ -217,57 +225,84 @@ function getErrorReason(error: unknown) {
 	return 'unknown_error'
 }
 
-async function resolveAuditActorEmail(
-	ctx: CapabilityContext,
-): Promise<string | undefined> {
-	const callerEmail = ctx.callerContext.user?.email?.trim()
-	if (callerEmail) return callerEmail
-	try {
-		return (await resolveActingAdminPerson(ctx)).email
-	} catch {
-		return undefined
-	}
-}
+/**
+ * Recover from anything the wrapped effect raised (typed failure or thrown
+ * defect), matching a `try`/`catch` around the same code: outbound failures
+ * surface their original cause. Interrupts propagate.
+ */
+const thrownError = (error: unknown) =>
+	error instanceof OutboundCallError ? outboundCause(error) : error
 
-export async function auditAdminCapabilityInvocation<TResult>(
+export const catchThrown =
+	<A2, E2, R2>(onError: (error: unknown) => Effect.Effect<A2, E2, R2>) =>
+	<A, E, R>(
+		self: Effect.Effect<A, E, R>,
+	): Effect.Effect<A | A2, E | E2, R | R2> =>
+		self.pipe(
+			Effect.catchCause((cause): Effect.Effect<A2, E | E2, R2> =>
+				Cause.hasInterruptsOnly(cause)
+					? Effect.failCause(cause)
+					: onError(thrownError(Cause.squash(cause))),
+			),
+		)
+
+const resolveAuditActorEmail = Effect.fn('admin-shared.resolveAuditActorEmail')(
+	function* (ctx: CapabilityContext) {
+		const callerEmail = ctx.callerContext.user?.email?.trim()
+		if (callerEmail) return callerEmail
+		return yield* resolveActingAdminPerson(ctx).pipe(
+			Effect.map((person): string | undefined => person.email),
+			Effect.catchCause(() => Effect.succeed(undefined)),
+		)
+	},
+)
+
+export const auditAdminCapabilityInvocation = Effect.fn(
+	'admin-shared.auditAdminCapabilityInvocation',
+)(function* <TResult, E>(
 	ctx: CapabilityContext,
 	capabilityName: string,
-	run: () => Promise<TResult>,
+	run: Effect.Effect<TResult, E>,
 	options: {
 		successReason?: (result: TResult) => string
 		/** A resolved result that reports its own failure (default: success). */
 		resultOf?: (result: TResult) => 'success' | 'failure'
 		skipSuccessAudit?: (result: TResult) => boolean
 	} = {},
-): Promise<TResult> {
-	const actorEmail = await resolveAuditActorEmail(ctx)
-	try {
-		const result = await run()
-		if (!options.skipSuccessAudit?.(result)) {
-			await logAuditEvent({
+) {
+	const actorEmail = yield* resolveAuditActorEmail(ctx)
+	const logAudit = (input: { result: 'success' | 'failure'; reason: string }) =>
+		legacy('logAuditEvent', () =>
+			logAuditEvent({
 				db: auditDatabaseFromEnv(ctx.env),
 				category: 'admin',
 				action: capabilityName,
-				result: options.resultOf?.(result) ?? 'success',
+				result: input.result,
 				email: actorEmail,
 				path: '/mcp',
+				reason: input.reason,
+			}),
+		)
+	return yield* Effect.gen(function* () {
+		const result = yield* run
+		if (!options.skipSuccessAudit?.(result)) {
+			yield* logAudit({
+				result: options.resultOf?.(result) ?? 'success',
 				reason: options.successReason?.(result) ?? 'mcp_admin_capability',
 			})
 		}
 		return result
-	} catch (error) {
-		await logAuditEvent({
-			db: auditDatabaseFromEnv(ctx.env),
-			category: 'admin',
-			action: capabilityName,
-			result: 'failure',
-			email: actorEmail,
-			path: '/mcp',
-			reason: getErrorReason(error),
-		})
-		throw error
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Cause.hasInterruptsOnly(cause)
+				? Effect.failCause(cause)
+				: logAudit({
+						result: 'failure',
+						reason: getErrorReason(thrownError(Cause.squash(cause))),
+					}).pipe(Effect.andThen(Effect.failCause(cause))),
+		),
+	)
+})
 
 export function buildCreatedUserAuditReason(input: {
 	stableUserId: string
@@ -285,24 +320,30 @@ export function buildCreatedUserAuditReason(input: {
  * team-org `jobRunNow`), resolve that actor; otherwise the authenticated MCP
  * caller.
  */
-export async function resolveActingAdminPerson(
-	ctx: CapabilityContext,
-): Promise<ActingAdminPerson> {
+export const resolveActingAdminPerson = Effect.fn(
+	'admin-shared.resolveActingAdminPerson',
+)(function* (ctx: CapabilityContext) {
 	const actor = ctx.callerContext.request?.actor
 	const stableUserId =
 		shouldDeferSiteAccessToActor(ctx.callerContext) && actor
 			? String(actor.userId).trim()
 			: requireMcpUser(ctx.callerContext).userId.trim()
 	if (!stableUserId) {
-		throw new Error('Authenticated admin account was not found.')
+		return yield* Effect.fail(
+			new Error('Authenticated admin account was not found.'),
+		)
 	}
-	const row = await ctx.env.APP_DB.prepare(
-		`SELECT id, email, username FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
+	const row = yield* d1('admin-shared.select_users', () =>
+		ctx.env.APP_DB.prepare(
+			`SELECT id, email, username FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
+		)
+			.bind(stableUserId)
+			.first<{ id: number; email: string; username: string }>(),
 	)
-		.bind(stableUserId)
-		.first<{ id: number; email: string; username: string }>()
 	if (!row) {
-		throw new Error('Authenticated admin account was not found.')
+		return yield* Effect.fail(
+			new Error('Authenticated admin account was not found.'),
+		)
 	}
 	return {
 		usersId: row.id,
@@ -310,10 +351,10 @@ export async function resolveActingAdminPerson(
 		email: row.email,
 		username: row.username,
 	}
-}
+})
 
-export async function resolveActingAdminUserId(
-	ctx: CapabilityContext,
-): Promise<number> {
-	return (await resolveActingAdminPerson(ctx)).usersId
-}
+export const resolveActingAdminUserId = Effect.fn(
+	'admin-shared.resolveActingAdminUserId',
+)(function* (ctx: CapabilityContext) {
+	return (yield* resolveActingAdminPerson(ctx)).usersId
+})

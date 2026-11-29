@@ -1,3 +1,8 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -69,15 +74,17 @@ type PackageRow = {
  * liveness as listPackageScopeSecretMetadata; disconnected rows hold no value
  * and are left out.
  */
-export async function buildPackageScopedSecretReport(input: {
-	db: D1Database
-	packageLimit: number
-	now?: string
-}): Promise<PackageScopedSecretReport> {
-	const now = input.now ?? new Date().toISOString()
-	const { results } = await input.db
-		.prepare(
-			`SELECT b.user_id AS org_id, b.binding_key AS package_id,
+export const buildPackageScopedSecretReport = Effect.fn(
+	'admin-package-scoped-secret-report.buildPackageScopedSecretReport',
+)(function* (input: { db: D1Database; packageLimit: number; now?: string }) {
+	const now =
+		input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+	const { results } = yield* d1(
+		'admin-package-scoped-secret-report.select_secret_buckets',
+		() =>
+			input.db
+				.prepare(
+					`SELECT b.user_id AS org_id, b.binding_key AS package_id,
 				p.kody_id AS package_kody_id, COUNT(*) AS secrets
 			FROM secret_buckets b
 			JOIN secret_entries e ON e.bucket_id = b.id
@@ -88,9 +95,10 @@ export async function buildPackageScopedSecretReport(input: {
 				AND e.encrypted_value != ''${andLiveDeletedAtSql('b')}${andLiveDeletedAtSql('e')}
 			GROUP BY b.user_id, b.binding_key, p.kody_id
 			ORDER BY secrets DESC, org_id ASC, package_id ASC`,
-		)
-		.bind(now)
-		.all<PackageRow>()
+				)
+				.bind(now)
+				.all<PackageRow>(),
+	)
 	const rows = results ?? []
 	const orgs = new Map<string, { packages: number; secrets: number }>()
 	let secrets = 0
@@ -125,7 +133,7 @@ export async function buildPackageScopedSecretReport(input: {
 			secrets: Number(row.secrets),
 		})),
 	}
-}
+})
 
 export const adminPackageScopedSecretReportCapability = defineDomainCapability(
 	capabilityDomainNames.admin,
@@ -147,20 +155,25 @@ export const adminPackageScopedSecretReportCapability = defineDomainCapability(
 		],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			await resolveActingAdminPerson(ctx)
-			return await auditAdminCapabilityInvocation(
-				ctx,
-				'adminPackageScopedSecretReport',
-				async () =>
-					await buildPackageScopedSecretReport({
-						db: ctx.env.APP_DB,
-						packageLimit: args.packageLimit,
-					}),
-				{
-					successReason: (result) =>
-						`orgs=${String(result.totals.orgs)};packages=${String(result.totals.packages)};secrets=${String(result.totals.secrets)}`,
-				},
+		handler(args, ctx) {
+			return runEdge(
+				Effect.gen(function* () {
+					yield* resolveActingAdminPerson(ctx)
+					return yield* auditAdminCapabilityInvocation(
+						ctx,
+						'adminPackageScopedSecretReport',
+						Effect.gen(function* () {
+							return yield* buildPackageScopedSecretReport({
+								db: ctx.env.APP_DB,
+								packageLimit: args.packageLimit,
+							})
+						}),
+						{
+							successReason: (result) =>
+								`orgs=${String(result.totals.orgs)};packages=${String(result.totals.packages)};secrets=${String(result.totals.secrets)}`,
+						},
+					)
+				}),
 			)
 		},
 	},

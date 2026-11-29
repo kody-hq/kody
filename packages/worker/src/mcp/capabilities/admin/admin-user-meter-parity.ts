@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { loadAdminUserMeterParityReport } from '#worker/admin/user-meter-parity.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
@@ -92,21 +96,27 @@ export const adminUserMeterParityCapability = defineDomainCapability(
 		],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminUserMeterParity',
-				async () => ({
-					report: await loadAdminUserMeterParityReport({
-						db: ctx.env.APP_DB,
-						env: ctx.env,
-						jobs: jobsData(ctx.env),
-						stableUserId: args.stable_user_id,
+		handler(args, ctx) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminUserMeterParity',
+					Effect.gen(function* () {
+						return {
+							report: yield* legacy('loadAdminUserMeterParityReport', () =>
+								loadAdminUserMeterParityReport({
+									db: ctx.env.APP_DB,
+									env: ctx.env,
+									jobs: jobsData(ctx.env),
+									stableUserId: args.stable_user_id,
+								}),
+							),
+						}
 					}),
-				}),
-				{
-					successReason: () => `target_stable_user_id=${args.stable_user_id}`,
-				},
+					{
+						successReason: () => `target_stable_user_id=${args.stable_user_id}`,
+					},
+				),
 			)
 		},
 	},

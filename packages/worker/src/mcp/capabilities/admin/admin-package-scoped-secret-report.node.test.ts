@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -31,10 +32,12 @@ test('package-scoped secret report counts only live package buckets with a value
 			VALUES ('b-b', 'live', 'v');
 	`)
 
-	const report = await buildPackageScopedSecretReport({
-		db: createD1FromSqlite(sqlite),
-		packageLimit: 2,
-	})
+	const report = await Effect.runPromise(
+		buildPackageScopedSecretReport({
+			db: createD1FromSqlite(sqlite),
+			packageLimit: 2,
+		}),
+	)
 
 	expect(report).toEqual({
 		totals: { orgs: 2, packages: 3, secrets: 4, orphanedPackages: 1 },

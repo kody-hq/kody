@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { z } from 'zod'
 import {
 	featureFlagKeys,
@@ -122,29 +124,35 @@ export function assertFeatureFlagKey(key: string): FeatureFlagKey {
 	return key
 }
 
-export async function resolveTargetUser(
+export const resolveTargetUser = Effect.fn(
+	'feature-flag-shared.resolveTargetUser',
+)(function* (
 	db: D1Database,
 	input: { stableUserId?: string; username?: string },
-): Promise<{ dbUserId: number; stableUserId: string }> {
+) {
 	if (input.stableUserId !== undefined && input.username !== undefined) {
-		throw new McpCallerError(
-			'Provide either stableUserId or username, not both.',
+		return yield* Effect.fail(
+			new McpCallerError('Provide either stableUserId or username, not both.'),
 		)
 	}
 	if (input.stableUserId !== undefined) {
 		const stableUserId = parsePersonId(input.stableUserId)
 		if (!stableUserId) {
-			throw new McpCallerError('stableUserId must be a valid stable user id.')
-		}
-		const row = await db
-			.prepare(
-				`SELECT id, stable_user_id FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
+			return yield* Effect.fail(
+				new McpCallerError('stableUserId must be a valid stable user id.'),
 			)
-			.bind(stableUserId)
-			.first<{ id: number; stable_user_id: string }>()
+		}
+		const row = yield* d1('feature-flag-shared.select_users', () =>
+			db
+				.prepare(
+					`SELECT id, stable_user_id FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
+				)
+				.bind(stableUserId)
+				.first<{ id: number; stable_user_id: string }>(),
+		)
 		if (!row) {
-			throw new McpCallerError(
-				`User not found for stableUserId ${stableUserId}.`,
+			return yield* Effect.fail(
+				new McpCallerError(`User not found for stableUserId ${stableUserId}.`),
 			)
 		}
 		return { dbUserId: row.id, stableUserId: row.stable_user_id }
@@ -152,53 +160,70 @@ export async function resolveTargetUser(
 	if (input.username !== undefined) {
 		const username = input.username.trim().toLowerCase()
 		if (!username) {
-			throw new McpCallerError('username must not be empty.')
-		}
-		const row = await db
-			.prepare(
-				`SELECT id, stable_user_id FROM users WHERE username = ?${andLiveDeletedAtSql()}`,
+			return yield* Effect.fail(
+				new McpCallerError('username must not be empty.'),
 			)
-			.bind(username)
-			.first<{ id: number; stable_user_id: string }>()
+		}
+		const row = yield* d1('feature-flag-shared.select_users2', () =>
+			db
+				.prepare(
+					`SELECT id, stable_user_id FROM users WHERE username = ?${andLiveDeletedAtSql()}`,
+				)
+				.bind(username)
+				.first<{ id: number; stable_user_id: string }>(),
+		)
 		if (!row) {
-			throw new McpCallerError(`User not found for username "${username}".`)
+			return yield* Effect.fail(
+				new McpCallerError(`User not found for username "${username}".`),
+			)
 		}
 		return { dbUserId: row.id, stableUserId: row.stable_user_id }
 	}
-	throw new McpCallerError('Provide either stableUserId or username.')
-}
+	return yield* Effect.fail(
+		new McpCallerError('Provide either stableUserId or username.'),
+	)
+})
 
-export async function resolveTargetOrg(
-	db: D1Database,
-	input: { orgId?: string; org?: string },
-): Promise<{ orgId: string; slug: string }> {
+export const resolveTargetOrg = Effect.fn(
+	'feature-flag-shared.resolveTargetOrg',
+)(function* (db: D1Database, input: { orgId?: string; org?: string }) {
 	if (input.orgId !== undefined && input.org !== undefined) {
-		throw new McpCallerError('Provide either orgId or org, not both.')
+		return yield* Effect.fail(
+			new McpCallerError('Provide either orgId or org, not both.'),
+		)
 	}
 	if (input.orgId === undefined && input.org === undefined) {
-		throw new McpCallerError('Provide either orgId or org.')
+		return yield* Effect.fail(
+			new McpCallerError('Provide either orgId or org.'),
+		)
 	}
 	const byId = input.orgId !== undefined
 	const value = byId
 		? (input.orgId ?? '').trim()
 		: (input.org ?? '').trim().replace(/^@/, '').toLowerCase()
 	if (!value) {
-		throw new McpCallerError(
-			byId ? 'orgId must not be empty.' : 'org must not be empty.',
+		return yield* Effect.fail(
+			new McpCallerError(
+				byId ? 'orgId must not be empty.' : 'org must not be empty.',
+			),
 		)
 	}
-	const row = await db
-		.prepare(
-			`SELECT id, slug FROM orgs WHERE ${byId ? 'id' : 'slug'} = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(value)
-		.first<{ id: string; slug: string }>()
+	const row = yield* d1('feature-flag-shared.select_orgs', () =>
+		db
+			.prepare(
+				`SELECT id, slug FROM orgs WHERE ${byId ? 'id' : 'slug'} = ?${andLiveDeletedAtSql()}`,
+			)
+			.bind(value)
+			.first<{ id: string; slug: string }>(),
+	)
 	if (!row) {
-		throw new McpCallerError(
-			byId
-				? `Organization not found for orgId ${value}.`
-				: `Organization not found for org "${value}".`,
+		return yield* Effect.fail(
+			new McpCallerError(
+				byId
+					? `Organization not found for orgId ${value}.`
+					: `Organization not found for org "${value}".`,
+			),
 		)
 	}
 	return { orgId: row.id, slug: row.slug }
-}
+})

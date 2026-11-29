@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -43,30 +47,41 @@ const repoEvaluationSchema = z.object({
 	repoOverride: z.boolean(),
 })
 
-async function getRepoSourceByRepoId(db: D1Database, repoId: string) {
-	const repo = await getUserRepoByIdInAnyOrg(db, repoId)
+const getRepoSourceByRepoId = Effect.fn(
+	'admin-feature-flag-repo-override.getRepoSourceByRepoId',
+)(function* (db: D1Database, repoId: string) {
+	const repo = yield* legacy('getUserRepoByIdInAnyOrg', () =>
+		getUserRepoByIdInAnyOrg(db, repoId),
+	)
 	if (!repo) return null
-	return await getEntitySourceByEntity(db, {
-		userId: repo.userId,
-		entityKind: 'repo',
-		entityId: repo.id,
-	})
-}
+	return yield* legacy('getEntitySourceByEntity', () =>
+		getEntitySourceByEntity(db, {
+			userId: repo.userId,
+			entityKind: 'repo',
+			entityId: repo.id,
+		}),
+	)
+})
 
 function repoIdForSource(source: EntitySourceRow) {
 	return source.entity_kind === 'repo' ? source.entity_id : null
 }
 
-async function requireLiveSource(db: D1Database, id: string) {
+const requireLiveSource = Effect.fn(
+	'admin-feature-flag-repo-override.requireLiveSource',
+)(function* (db: D1Database, id: string) {
 	const source =
-		(await getEntitySourceById(db, id)) ?? (await getRepoSourceByRepoId(db, id))
+		(yield* legacy('getEntitySourceById', () => getEntitySourceById(db, id))) ??
+		(yield* getRepoSourceByRepoId(db, id))
 	if (!source) {
-		throw new McpCallerError(
-			`No live repo source with source id or repo_id ${id}.`,
+		return yield* Effect.fail(
+			new McpCallerError(
+				`No live repo source with source id or repo_id ${id}.`,
+			),
 		)
 	}
 	return source
-}
+})
 
 const overrideInputSchema = z
 	.object({
@@ -131,50 +146,64 @@ export const adminFeatureFlagRepoOverrideCapability = defineDomainCapability(
 			evaluation: repoEvaluationSchema,
 			repoOverrides: z.array(repoOverrideSchema),
 		}),
-		async handler(args, ctx: CapabilityContext) {
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminFeatureFlagRepoOverride',
-				async () => {
-					const key = assertFeatureFlagKey(args.key)
-					const db = ctx.env.APP_DB
-					const source = await requireLiveSource(db, args.sourceId)
-					const clear = args.clear === true
-					if (clear) {
-						const cleared = await clearFeatureFlagRepoOverride(db, {
-							key,
-							sourceId: source.id,
-						})
-						if (!cleared) {
-							throw new McpCallerError(
-								`No repo override exists for feature flag "${key}" and source ${source.id}.`,
+		handler(args, ctx: CapabilityContext) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminFeatureFlagRepoOverride',
+					Effect.gen(function* () {
+						const key = assertFeatureFlagKey(args.key)
+						const db = ctx.env.APP_DB
+						const source = yield* requireLiveSource(db, args.sourceId)
+						const clear = args.clear === true
+						if (clear) {
+							const cleared = yield* legacy(
+								'clearFeatureFlagRepoOverride',
+								() =>
+									clearFeatureFlagRepoOverride(db, {
+										key,
+										sourceId: source.id,
+									}),
+							)
+							if (!cleared) {
+								return yield* Effect.fail(
+									new McpCallerError(
+										`No repo override exists for feature flag "${key}" and source ${source.id}.`,
+									),
+								)
+							}
+						} else {
+							const admin = yield* resolveActingAdminPerson(ctx)
+							yield* legacy('setFeatureFlagRepoOverride', () =>
+								setFeatureFlagRepoOverride(db, {
+									key,
+									sourceId: source.id,
+									enabled: args.enabled === true,
+									updatedByStableUserId: admin.stableUserId,
+								}),
 							)
 						}
-					} else {
-						const admin = await resolveActingAdminPerson(ctx)
-						await setFeatureFlagRepoOverride(db, {
+						return {
 							key,
 							sourceId: source.id,
-							enabled: args.enabled === true,
-							updatedByStableUserId: admin.stableUserId,
-						})
-					}
-					return {
-						key,
-						sourceId: source.id,
-						repoId: repoIdForSource(source),
-						cleared: clear,
-						evaluation: await evaluateRepoFeatureFlag(db, key, {
-							sourceId: source.id,
-							ownerId: source.user_id,
-						}),
-						repoOverrides: await listFeatureFlagRepoOverrides(db, key),
-					}
-				},
-				{
-					successReason: ({ key, sourceId, cleared, evaluation }) =>
-						`key=${key};source=${sourceId};cleared=${cleared};enabled=${evaluation.enabled}`,
-				},
+							repoId: repoIdForSource(source),
+							cleared: clear,
+							evaluation: yield* legacy('evaluateRepoFeatureFlag', () =>
+								evaluateRepoFeatureFlag(db, key, {
+									sourceId: source.id,
+									ownerId: source.user_id,
+								}),
+							),
+							repoOverrides: yield* legacy('listFeatureFlagRepoOverrides', () =>
+								listFeatureFlagRepoOverrides(db, key),
+							),
+						}
+					}),
+					{
+						successReason: ({ key, sourceId, cleared, evaluation }) =>
+							`key=${key};source=${sourceId};cleared=${cleared};enabled=${evaluation.enabled}`,
+					},
+				),
 			)
 		},
 	},
@@ -212,29 +241,35 @@ export const adminFeatureFlagRepoCheckCapability = defineDomainCapability(
 			evaluation: repoEvaluationSchema,
 			repoOverrides: z.array(repoOverrideSchema),
 		}),
-		async handler(args, ctx: CapabilityContext) {
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminFeatureFlagRepoCheck',
-				async () => {
-					const key = assertFeatureFlagKey(args.key)
-					const db = ctx.env.APP_DB
-					const source = await requireLiveSource(db, args.sourceId)
-					return {
-						key,
-						sourceId: source.id,
-						repoId: repoIdForSource(source),
-						evaluation: await evaluateRepoFeatureFlag(db, key, {
+		handler(args, ctx: CapabilityContext) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminFeatureFlagRepoCheck',
+					Effect.gen(function* () {
+						const key = assertFeatureFlagKey(args.key)
+						const db = ctx.env.APP_DB
+						const source = yield* requireLiveSource(db, args.sourceId)
+						return {
+							key,
 							sourceId: source.id,
-							ownerId: source.user_id,
-						}),
-						repoOverrides: await listFeatureFlagRepoOverrides(db, key),
-					}
-				},
-				{
-					successReason: ({ key, sourceId, evaluation }) =>
-						`key=${key};source=${sourceId};enabled=${evaluation.enabled}`,
-				},
+							repoId: repoIdForSource(source),
+							evaluation: yield* legacy('evaluateRepoFeatureFlag', () =>
+								evaluateRepoFeatureFlag(db, key, {
+									sourceId: source.id,
+									ownerId: source.user_id,
+								}),
+							),
+							repoOverrides: yield* legacy('listFeatureFlagRepoOverrides', () =>
+								listFeatureFlagRepoOverrides(db, key),
+							),
+						}
+					}),
+					{
+						successReason: ({ key, sourceId, evaluation }) =>
+							`key=${key};source=${sourceId};enabled=${evaluation.enabled}`,
+					},
+				),
 			)
 		},
 	},

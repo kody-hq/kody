@@ -1,3 +1,8 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import {
 	d1StorageReconciliationBatchSize,
@@ -58,30 +63,38 @@ export const adminUserMeterStorageReconcileCapability = defineDomainCapability(
 		],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			const batchSize = args.batch_size ?? d1StorageReconciliationBatchSize
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminUserMeterStorageReconcile',
-				async () => {
-					const now = new Date()
-					const result = await reconcileD1StorageBytes({
-						db: ctx.env.APP_DB,
-						env: ctx.env,
-						jobs: jobsData(ctx.env),
-						batchSize,
-						now,
-					})
-					return {
-						...result,
-						batchSize,
-						completedAt: new Date().toISOString(),
-					}
-				},
-				{
-					successReason: (result) =>
-						`scanned=${result.scanned};updated=${result.updated};failed=${result.failed};deferred=${result.deferred};batch_size=${result.batchSize}`,
-				},
+		handler(args, ctx) {
+			return runEdge(
+				Effect.gen(function* () {
+					const batchSize = args.batch_size ?? d1StorageReconciliationBatchSize
+					return yield* auditAdminCapabilityInvocation(
+						ctx,
+						'adminUserMeterStorageReconcile',
+						Effect.gen(function* () {
+							const now = new Date(yield* Clock.currentTimeMillis)
+							const result = yield* legacy('reconcileD1StorageBytes', () =>
+								reconcileD1StorageBytes({
+									db: ctx.env.APP_DB,
+									env: ctx.env,
+									jobs: jobsData(ctx.env),
+									batchSize,
+									now,
+								}),
+							)
+							return {
+								...result,
+								batchSize,
+								completedAt: new Date(
+									yield* Clock.currentTimeMillis,
+								).toISOString(),
+							}
+						}),
+						{
+							successReason: (result) =>
+								`scanned=${result.scanned};updated=${result.updated};failed=${result.failed};deferred=${result.deferred};batch_size=${result.batchSize}`,
+						},
+					)
+				}),
 			)
 		},
 	},

@@ -1,3 +1,8 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -102,23 +107,29 @@ export const adminWebhookVerificationScanCapability = defineDomainCapability(
 		],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminWebhookVerificationScan',
-				async () =>
-					scanWebhookVerification({
-						env: ctx.env,
-						since:
-							args.since ??
-							new Date(Date.now() - runLogRetentionMs).toISOString(),
-						includeSignature: args.includeSignature,
-						includeDisabled: args.includeDisabled,
+		handler(args, ctx) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminWebhookVerificationScan',
+					Effect.gen(function* () {
+						const nowMs = yield* Clock.currentTimeMillis
+						return yield* legacy('scanWebhookVerification', () =>
+							scanWebhookVerification({
+								env: ctx.env,
+								since:
+									args.since ??
+									new Date(nowMs - runLogRetentionMs).toISOString(),
+								includeSignature: args.includeSignature,
+								includeDisabled: args.includeDisabled,
+							}),
+						)
 					}),
-				{
-					successReason: (result) =>
-						`endpoints=${String(result.endpointsScanned)};implicit_url_secret=${String(result.totals.implicit_url_secret)};owners=${String(result.totals.implicitUrlSecretOwners)}`,
-				},
+					{
+						successReason: (result) =>
+							`endpoints=${String(result.endpointsScanned)};implicit_url_secret=${String(result.totals.implicit_url_secret)};owners=${String(result.totals.implicitUrlSecretOwners)}`,
+					},
+				),
 			)
 		},
 	},

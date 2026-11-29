@@ -1,3 +1,13 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import {
+	catchThrown,
+	adminMutationCapabilityAccess,
+	auditAdminCapabilityInvocation,
+	resolveActingAdminPerson,
+} from './admin-shared.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -19,11 +29,6 @@ import {
 	orgAuditWriterForPerson,
 	orgAuditWriterFromRequest,
 } from '#worker/orgs/org-audit.ts'
-import {
-	adminMutationCapabilityAccess,
-	auditAdminCapabilityInvocation,
-	resolveActingAdminPerson,
-} from './admin-shared.ts'
 import { adminOrgTargetSchema } from './org-limit-override-shared.ts'
 
 const inputSchema = z.intersection(
@@ -78,49 +83,61 @@ export const adminOrgCreditGrantCapability = defineDomainCapability(
 		keywords: ['admin', 'org', 'organization', 'credits', 'wallet', 'grant'],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			const admin = await resolveActingAdminPerson(ctx)
-			const audit = ctx.callerContext.request
-				? orgAuditWriterFromRequest(ctx.env, ctx.callerContext.request)
-				: orgAuditWriterForPerson(ctx.env, {
-						userId: admin.stableUserId,
-						username: admin.username,
-					})
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminOrgCreditGrant',
-				async () => {
-					try {
-						return await grantAdminCreditsToOrg({
-							env: ctx.env,
-							audit: {
-								...audit,
-								actorUserId: audit.actorUserId ?? admin.stableUserId,
-							},
-							target: { orgId: args.orgId, org: args.org },
-							grantedBy: {
-								stableUserId: admin.stableUserId,
-								email: admin.email,
-							},
-							amountCents: args.amountCents,
-							reason: args.reason,
-							idempotencyKey: args.idempotencyKey,
-							platformAudit: false,
-						})
-					} catch (error) {
-						if (
-							error instanceof AdminOrgLimitOverrideError ||
-							error instanceof AdminOrgBillingMutationError
-						) {
-							throw new McpCallerError(error.message, { cause: error })
-						}
-						throw error
-					}
-				},
-				{
-					successReason: (result) =>
-						`org_id=${result.orgId};amount_cents=${result.amountCents};entry_id=${result.entryId};replayed=${result.replayed};reason=${args.reason}`,
-				},
+		handler(args, ctx) {
+			return runEdge(
+				Effect.gen(function* () {
+					const admin = yield* resolveActingAdminPerson(ctx)
+					const audit = ctx.callerContext.request
+						? orgAuditWriterFromRequest(ctx.env, ctx.callerContext.request)
+						: orgAuditWriterForPerson(ctx.env, {
+								userId: admin.stableUserId,
+								username: admin.username,
+							})
+					return yield* auditAdminCapabilityInvocation(
+						ctx,
+						'adminOrgCreditGrant',
+						Effect.gen(function* () {
+							return yield* Effect.gen(function* () {
+								return yield* legacy('grantAdminCreditsToOrg', () =>
+									grantAdminCreditsToOrg({
+										env: ctx.env,
+										audit: {
+											...audit,
+											actorUserId: audit.actorUserId ?? admin.stableUserId,
+										},
+										target: { orgId: args.orgId, org: args.org },
+										grantedBy: {
+											stableUserId: admin.stableUserId,
+											email: admin.email,
+										},
+										amountCents: args.amountCents,
+										reason: args.reason,
+										idempotencyKey: args.idempotencyKey,
+										platformAudit: false,
+									}),
+								)
+							}).pipe(
+								catchThrown((error) =>
+									Effect.gen(function* () {
+										if (
+											error instanceof AdminOrgLimitOverrideError ||
+											error instanceof AdminOrgBillingMutationError
+										) {
+											return yield* Effect.fail(
+												new McpCallerError(error.message, { cause: error }),
+											)
+										}
+										return yield* Effect.fail(error)
+									}),
+								),
+							)
+						}),
+						{
+							successReason: (result) =>
+								`org_id=${result.orgId};amount_cents=${result.amountCents};entry_id=${result.entryId};replayed=${result.replayed};reason=${args.reason}`,
+						},
+					)
+				}),
 			)
 		},
 	},

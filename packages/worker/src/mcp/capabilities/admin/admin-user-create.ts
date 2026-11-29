@@ -1,3 +1,14 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import {
+	catchThrown,
+	adminMutationCapabilityAccess,
+	auditAdminCapabilityInvocation,
+	buildCreatedUserAuditReason,
+	stableUserIdSchema,
+} from './admin-shared.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
@@ -7,12 +18,6 @@ import {
 import { scheduleUserCreatedEvent } from '#worker/identity/schedule-user-lifecycle-event.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
-import {
-	adminMutationCapabilityAccess,
-	auditAdminCapabilityInvocation,
-	buildCreatedUserAuditReason,
-	stableUserIdSchema,
-} from './admin-shared.ts'
 
 const inputSchema = z.object({
 	email: z
@@ -53,47 +58,52 @@ export const adminUserCreateCapability = defineDomainCapability(
 		keywords: ['admin', 'user', 'create', 'account', 'email', 'password setup'],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminUserCreate',
-				async () => {
-					let createdUser: Awaited<
-						ReturnType<typeof adminCreateUserWithPasswordSetup>
-					>
-					try {
-						createdUser = await adminCreateUserWithPasswordSetup({
-							db: ctx.env.APP_DB,
+		handler(args, ctx) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminUserCreate',
+					Effect.gen(function* () {
+						const createdUser: Awaited<
+							ReturnType<typeof adminCreateUserWithPasswordSetup>
+						> = yield* legacy('adminCreateUserWithPasswordSetup', () =>
+							adminCreateUserWithPasswordSetup({
+								db: ctx.env.APP_DB,
+								env: ctx.env,
+								email: args.email,
+								username: args.username,
+								setupLinkOrigin: ctx.callerContext.baseUrl,
+							}),
+						).pipe(
+							catchThrown((error) =>
+								Effect.gen(function* () {
+									if (error instanceof AdminCreateUserError) {
+										return yield* Effect.fail(new McpCallerError(error.message))
+									}
+									return yield* Effect.fail(error)
+								}),
+							),
+						)
+						scheduleUserCreatedEvent({
 							env: ctx.env,
-							email: args.email,
-							username: args.username,
-							setupLinkOrigin: ctx.callerContext.baseUrl,
+							user: {
+								id: createdUser.stableUserId,
+								username: createdUser.username,
+								email: createdUser.email,
+							},
+							source: 'admin',
 						})
-					} catch (error) {
-						if (error instanceof AdminCreateUserError) {
-							throw new McpCallerError(error.message)
-						}
-						throw error
-					}
-					scheduleUserCreatedEvent({
-						env: ctx.env,
-						user: {
-							id: createdUser.stableUserId,
-							username: createdUser.username,
-							email: createdUser.email,
-						},
-						source: 'admin',
-					})
-					const { userId: _userId, ...boundaryUser } = createdUser
-					return { createdUser: boundaryUser }
-				},
-				{
-					successReason: ({ createdUser }) =>
-						buildCreatedUserAuditReason({
-							stableUserId: createdUser.stableUserId,
-							email: createdUser.email,
-						}),
-				},
+						const { userId: _userId, ...boundaryUser } = createdUser
+						return { createdUser: boundaryUser }
+					}),
+					{
+						successReason: ({ createdUser }) =>
+							buildCreatedUserAuditReason({
+								stableUserId: createdUser.stableUserId,
+								email: createdUser.email,
+							}),
+					},
+				),
 			)
 		},
 	},

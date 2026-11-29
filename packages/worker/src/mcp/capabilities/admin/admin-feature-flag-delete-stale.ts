@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -73,34 +77,50 @@ export const adminFeatureFlagDeleteStaleCapability = defineDomainCapability(
 		],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx: CapabilityContext) {
-			const dryRun = args.dryRun === true
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminFeatureFlagDeleteStale',
-				async () => {
-					const flags = await listFeatureFlagsForAdmin(ctx.env.APP_DB)
-					const flag = flags.find((entry) => entry.key === args.key) ?? null
-					const deleted = dryRun
-						? await countStaleFeatureFlagRows(ctx.env.APP_DB, args.key)
-						: await deleteStaleFeatureFlagWithAudit({
-								env: ctx.env,
-								key: args.key,
-								actorEmail: (await resolveActingAdminPerson(ctx)).email,
-								path: '/mcp',
-							})
-					if (!deleted || totalStaleFeatureFlagRows(deleted) === 0) {
-						throw new McpCallerError(
-							`Stale feature flag "${args.key}" not found.`,
-						)
-					}
-					return { key: args.key, dryRun, deleted, flag }
-				},
-				{
-					// A real delete records `feature_flag_delete_stale` itself.
-					skipSuccessAudit: () => !dryRun,
-					successReason: ({ key }) => `dry_run;key=${key}`,
-				},
+		handler(args, ctx: CapabilityContext) {
+			return runEdge(
+				Effect.gen(function* () {
+					const dryRun = args.dryRun === true
+					return yield* auditAdminCapabilityInvocation(
+						ctx,
+						'adminFeatureFlagDeleteStale',
+						Effect.gen(function* () {
+							const flags = yield* legacy('listFeatureFlagsForAdmin', () =>
+								listFeatureFlagsForAdmin(ctx.env.APP_DB),
+							)
+							const flag = flags.find((entry) => entry.key === args.key) ?? null
+							const deleted = dryRun
+								? yield* legacy('countStaleFeatureFlagRows', () =>
+										countStaleFeatureFlagRows(ctx.env.APP_DB, args.key),
+									)
+								: yield* resolveActingAdminPerson(ctx).pipe(
+										Effect.flatMap((admin) =>
+											legacy('deleteStaleFeatureFlagWithAudit', () =>
+												deleteStaleFeatureFlagWithAudit({
+													env: ctx.env,
+													key: args.key,
+													actorEmail: admin.email,
+													path: '/mcp',
+												}),
+											),
+										),
+									)
+							if (!deleted || totalStaleFeatureFlagRows(deleted) === 0) {
+								return yield* Effect.fail(
+									new McpCallerError(
+										`Stale feature flag "${args.key}" not found.`,
+									),
+								)
+							}
+							return { key: args.key, dryRun, deleted, flag }
+						}),
+						{
+							// A real delete records `feature_flag_delete_stale` itself.
+							skipSuccessAudit: () => !dryRun,
+							successReason: ({ key }) => `dry_run;key=${key}`,
+						},
+					)
+				}),
 			)
 		},
 	},

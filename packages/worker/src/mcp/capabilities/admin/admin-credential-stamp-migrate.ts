@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -83,26 +87,33 @@ export const adminCredentialStampMigrateCapability = defineDomainCapability(
 		tags: ['codemod', 'credentials'],
 		inputSchema,
 		outputSchema: packageCodemodStepResultSchema,
-		async handler(args, ctx) {
-			const dryRun = args.dryRun !== false
-			const packageIds = args.packageIds ?? args.filters?.packageIds
-			return await auditAdminCapabilityInvocation(
-				ctx,
-				'adminCredentialStampMigrate',
-				async () =>
-					await runFleetPackageCodemodStep(ctx, {
-						codemodId: credentialStampConvertCodemodId,
-						mode: dryRun ? 'dry-run' : 'apply',
-						packageIds,
-						filters: args.filters,
-						runId: args.runId,
-						cursor: args.cursor,
-						limit: args.limit,
-					}),
-				{
-					successReason: (result) =>
-						`dry_run=${dryRun};codemod=${result.codemodId};run=${result.runId};mode=${result.mode}`,
-				},
+		handler(args, ctx) {
+			return runEdge(
+				Effect.gen(function* () {
+					const dryRun = args.dryRun !== false
+					const packageIds = args.packageIds ?? args.filters?.packageIds
+					return yield* auditAdminCapabilityInvocation(
+						ctx,
+						'adminCredentialStampMigrate',
+						Effect.gen(function* () {
+							return yield* legacy('runFleetPackageCodemodStep', () =>
+								runFleetPackageCodemodStep(ctx, {
+									codemodId: credentialStampConvertCodemodId,
+									mode: dryRun ? 'dry-run' : 'apply',
+									packageIds,
+									filters: args.filters,
+									runId: args.runId,
+									cursor: args.cursor,
+									limit: args.limit,
+								}),
+							)
+						}),
+						{
+							successReason: (result) =>
+								`dry_run=${dryRun};codemod=${result.codemodId};run=${result.runId};mode=${result.mode}`,
+						},
+					)
+				}),
 			)
 		},
 	},

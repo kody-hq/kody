@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { planNames } from '#universal/plans.ts'
 import { loadAdminOrgUsageData } from '#worker/admin/org-usage-data.ts'
@@ -148,16 +152,24 @@ export const adminOrgUsageCapability = defineDomainCapability(
 		],
 		inputSchema: adminOrgTargetSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			return auditAdminCapabilityInvocation(ctx, 'adminOrgUsage', async () => {
-				const data = await loadAdminOrgUsageData(ctx.env, {
-					orgId: args.orgId,
-					org: args.org,
-				})
-				if (!data) return { usage: null }
-				const { ok: _ok, ...usage } = data
-				return { usage }
-			})
+		handler(args, ctx) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminOrgUsage',
+					Effect.gen(function* () {
+						const data = yield* legacy('loadAdminOrgUsageData', () =>
+							loadAdminOrgUsageData(ctx.env, {
+								orgId: args.orgId,
+								org: args.org,
+							}),
+						)
+						if (!data) return { usage: null }
+						const { ok: _ok, ...usage } = data
+						return { usage }
+					}),
+				),
+			)
 		},
 	},
 )

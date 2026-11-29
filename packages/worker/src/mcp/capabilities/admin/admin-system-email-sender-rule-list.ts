@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
@@ -40,20 +44,24 @@ export const adminSystemEmailSenderRuleListCapability = defineDomainCapability(
 		],
 		inputSchema: emptyCapabilityInputSchema,
 		outputSchema,
-		async handler(_args, ctx) {
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminSystemEmailSenderRuleList',
-				async () => {
-					const rules = await listEmailSenderRules({
-						db: ctx.env.APP_DB,
-						userId: systemEmailOwnerId,
-					})
-					return {
-						ownerId: systemEmailOwnerId,
-						rules: rules.map(toSenderRule),
-					}
-				},
+		handler(_args, ctx) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminSystemEmailSenderRuleList',
+					Effect.gen(function* () {
+						const rules = yield* legacy('listEmailSenderRules', () =>
+							listEmailSenderRules({
+								db: ctx.env.APP_DB,
+								userId: systemEmailOwnerId,
+							}),
+						)
+						return {
+							ownerId: systemEmailOwnerId,
+							rules: rules.map(toSenderRule),
+						}
+					}),
+				),
 			)
 		},
 	},

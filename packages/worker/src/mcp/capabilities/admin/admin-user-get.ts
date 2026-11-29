@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { loadAdminUserByTarget } from '#worker/admin/users-data.ts'
 import { listAdminUserOrgMemberships } from '#worker/admin/orgs-data.ts'
@@ -53,29 +57,36 @@ export const adminUserGetCapability = defineDomainCapability(
 		keywords: ['admin', 'user', 'account', 'roles', 'lookup', 'rbac'],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			return auditAdminCapabilityInvocation(ctx, 'adminUserGet', async () => {
-				const user = await loadAdminUserByTarget(ctx.env.APP_DB, args)
-				if (!user) return { user: null }
-				const orgs = await listAdminUserOrgMemberships(
-					ctx.env.APP_DB,
-					user.stableUserId,
-				)
-				return {
-					user: {
-						...user,
-						orgs: orgs.map((org) => ({
-							orgId: org.orgId,
-							slug: org.slug,
-							displayName: org.displayName,
-							kind: org.kind,
-							role: org.role,
-							effectivePlan: org.effectivePlan,
-							deleted: org.orgDeletedAt !== null,
-						})),
-					},
-				}
-			})
+		handler(args, ctx) {
+			return runEdge(
+				auditAdminCapabilityInvocation(
+					ctx,
+					'adminUserGet',
+					Effect.gen(function* () {
+						const user = yield* legacy('loadAdminUserByTarget', () =>
+							loadAdminUserByTarget(ctx.env.APP_DB, args),
+						)
+						if (!user) return { user: null }
+						const orgs = yield* legacy('listAdminUserOrgMemberships', () =>
+							listAdminUserOrgMemberships(ctx.env.APP_DB, user.stableUserId),
+						)
+						return {
+							user: {
+								...user,
+								orgs: orgs.map((org) => ({
+									orgId: org.orgId,
+									slug: org.slug,
+									displayName: org.displayName,
+									kind: org.kind,
+									role: org.role,
+									effectivePlan: org.effectivePlan,
+									deleted: org.orgDeletedAt !== null,
+								})),
+							},
+						}
+					}),
+				),
+			)
 		},
 	},
 )

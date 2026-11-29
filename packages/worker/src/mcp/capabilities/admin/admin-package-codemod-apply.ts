@@ -1,3 +1,7 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import {
@@ -32,24 +36,31 @@ export const adminPackageCodemodApplyCapability = defineDomainCapability(
 		tags: ['codemod'],
 		inputSchema: adminPackageCodemodStepInputSchema,
 		outputSchema: packageCodemodStepResultSchema,
-		async handler(args, ctx) {
-			return await auditAdminCapabilityInvocation(
-				ctx,
-				'adminPackageCodemodApply',
-				async () =>
-					await runFleetPackageCodemodStep(ctx, {
-						codemodId: args.codemodId,
-						mode: 'apply',
-						packageIds: args.packageIds,
-						filters: args.filters,
-						runId: args.runId,
-						cursor: args.cursor,
-						limit: args.limit,
-					}),
-				{
-					successReason: (result) =>
-						`codemod=${result.codemodId};run=${result.runId}`,
-				},
+		handler(args, ctx) {
+			return runEdge(
+				Effect.gen(function* () {
+					return yield* auditAdminCapabilityInvocation(
+						ctx,
+						'adminPackageCodemodApply',
+						Effect.gen(function* () {
+							return yield* legacy('runFleetPackageCodemodStep', () =>
+								runFleetPackageCodemodStep(ctx, {
+									codemodId: args.codemodId,
+									mode: 'apply',
+									packageIds: args.packageIds,
+									filters: args.filters,
+									runId: args.runId,
+									cursor: args.cursor,
+									limit: args.limit,
+								}),
+							)
+						}),
+						{
+							successReason: (result) =>
+								`codemod=${result.codemodId};run=${result.runId}`,
+						},
+					)
+				}),
 			)
 		},
 	},

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -52,6 +53,8 @@ test('counts unknown-publisher apps, split personal and team', async () => {
 	app('no-app', 'org-team', { unknown: 1 }, 0)
 
 	expect(
-		await buildPackageAppUnknownPublisherReport(createD1FromSqlite(sqlite)),
+		await Effect.runPromise(
+			buildPackageAppUnknownPublisherReport(createD1FromSqlite(sqlite)),
+		),
 	).toEqual({ unknownPublisherApps: 2, personalOrgApps: 1, teamOrgApps: 1 })
 })

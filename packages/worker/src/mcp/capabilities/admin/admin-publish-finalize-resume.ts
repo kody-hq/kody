@@ -1,3 +1,12 @@
+// effect-edge: capability handlers return Promises to the MCP capability registry
+import {
+	catchThrown,
+	adminMutationCapabilityAccess,
+	auditAdminCapabilityInvocation,
+} from './admin-shared.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { z } from 'zod'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
@@ -17,10 +26,6 @@ import {
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { readPublishGitNoteFromArtifactsRepo } from '#worker/repo/publish-git-notes.ts'
 import { repoSessionRpc } from '#worker/repo/repo-session-rpc.ts'
-import {
-	adminMutationCapabilityAccess,
-	auditAdminCapabilityInvocation,
-} from './admin-shared.ts'
 
 const outcomeSchema = z.object({
 	packageId: z.string(),
@@ -105,146 +110,175 @@ function rebuiltOutcome<State extends object>(
 	}
 }
 
-async function resumePackage(input: {
-	env: Env
-	baseUrl: string
-	packageId: string
-	dryRun: boolean
-	maxTargets?: number
-}): Promise<Outcome> {
-	const savedPackage = await getSavedPackageByIdInAnyOrg(
-		input.env.APP_DB,
-		input.packageId,
-	)
-	const base = {
-		packageId: input.packageId,
-		ownerUserId: savedPackage?.userId ?? null,
-		sourceId: savedPackage?.sourceId ?? null,
-		publishedCommit: null,
-	}
-	const source = savedPackage
-		? await getEntitySourceById(input.env.APP_DB, savedPackage.sourceId)
-		: null
-	if (!savedPackage || !source || source.entity_kind !== 'package') {
-		return { ...base, outcome: 'skipped_not_found' }
-	}
-	const publishedCommit = source.published_commit
-	if (!publishedCommit) return { ...base, outcome: 'skipped_unpublished' }
-	const withCommit = { ...base, publishedCommit }
-	try {
-		// Only the live tip is finished; the source itself is never moved. A
-		// published-only codemod publish lives on kody-published, not HEAD.
-		const head = await resolveArtifactSourceHead(input.env, source.repo_id)
-		const branch =
-			head.commit === publishedCommit
-				? null
-				: (await resolveArtifactSourceKodyPublishedTip(
-							input.env,
-							source.repo_id,
-					  )) === publishedCommit
-					? kodyPublishedBranchName
-					: undefined
-		if (branch === undefined) {
-			return { ...withCommit, outcome: 'skipped_head_differs' }
+const resumePackage = Effect.fn('admin-publish-finalize-resume.resumePackage')(
+	function* (input: {
+		env: Env
+		baseUrl: string
+		packageId: string
+		dryRun: boolean
+		maxTargets?: number
+	}): Effect.fn.Return<Outcome, unknown> {
+		const savedPackage = yield* legacy('getSavedPackageByIdInAnyOrg', () =>
+			getSavedPackageByIdInAnyOrg(input.env.APP_DB, input.packageId),
+		)
+		const base = {
+			packageId: input.packageId,
+			ownerUserId: savedPackage?.userId ?? null,
+			sourceId: savedPackage?.sourceId ?? null,
+			publishedCommit: null,
 		}
-		const ownerUserId = source.user_id
-		const sealed = await publishedPublishChecksAreCurrent({
-			env: input.env,
-			sourceId: source.id,
-			publishedCommit,
-		})
-		const jobs = await jobsData(input.env).listJobsForUser({
-			userId: ownerUserId,
-		})
-		const staleJobCount = jobs.filter(
-			(row) =>
-				row.source_id === source.id &&
-				row.record.publishedCommit !== publishedCommit,
-		).length
-		const publishNoteFound = (
-			await readPublishGitNoteFromArtifactsRepo({
-				env: input.env,
-				repoId: source.repo_id,
-				commitOid: publishedCommit,
-			})
-		).found
-		const sessionId = `admin-publish-resume-${source.id}`
-		const state = { ...withCommit, sealed, staleJobCount, publishNoteFound }
-		if (input.dryRun) {
-			const { unbuiltCount } =
-				await countUnbuiltPublishedPackageArtifactTargets({
+		const source = savedPackage
+			? yield* legacy('getEntitySourceById', () =>
+					getEntitySourceById(input.env.APP_DB, savedPackage.sourceId),
+				)
+			: null
+		if (!savedPackage || !source || source.entity_kind !== 'package') {
+			return { ...base, outcome: 'skipped_not_found' }
+		}
+		const publishedCommit = source.published_commit
+		if (!publishedCommit) return { ...base, outcome: 'skipped_unpublished' }
+		const withCommit = { ...base, publishedCommit }
+		return yield* Effect.gen(function* (): Effect.fn.Return<Outcome, unknown> {
+			// Only the live tip is finished; the source itself is never moved. A
+			// published-only codemod publish lives on kody-published, not HEAD.
+			const head = yield* legacy('resolveArtifactSourceHead', () =>
+				resolveArtifactSourceHead(input.env, source.repo_id),
+			)
+			const branch =
+				head.commit === publishedCommit
+					? null
+					: (yield* legacy('resolveArtifactSourceKodyPublishedTip', () =>
+								resolveArtifactSourceKodyPublishedTip(
+									input.env,
+									source.repo_id,
+								),
+						  )) === publishedCommit
+						? kodyPublishedBranchName
+						: undefined
+			if (branch === undefined) {
+				return { ...withCommit, outcome: 'skipped_head_differs' }
+			}
+			const ownerUserId = source.user_id
+			const sealed = yield* legacy('publishedPublishChecksAreCurrent', () =>
+				publishedPublishChecksAreCurrent({
 					env: input.env,
-					rpcSessionId: sessionId,
+					sourceId: source.id,
+					publishedCommit,
+				}),
+			)
+			const jobs = yield* legacy('listJobsForUser', () =>
+				jobsData(input.env).listJobsForUser({
+					userId: ownerUserId,
+				}),
+			)
+			const staleJobCount = jobs.filter(
+				(row) =>
+					row.source_id === source.id &&
+					row.record.publishedCommit !== publishedCommit,
+			).length
+			const publishNoteFound = (yield* legacy(
+				'readPublishGitNoteFromArtifactsRepo',
+				() =>
+					readPublishGitNoteFromArtifactsRepo({
+						env: input.env,
+						repoId: source.repo_id,
+						commitOid: publishedCommit,
+					}),
+			)).found
+			const sessionId = `admin-publish-resume-${source.id}`
+			const state = { ...withCommit, sealed, staleJobCount, publishNoteFound }
+			if (input.dryRun) {
+				const { unbuiltCount } = yield* legacy(
+					'countUnbuiltPublishedPackageArtifactTargets',
+					() =>
+						countUnbuiltPublishedPackageArtifactTargets({
+							env: input.env,
+							rpcSessionId: sessionId,
+							sourceId: source.id,
+							userId: ownerUserId,
+							publishedCommit,
+						}),
+				)
+				return {
+					...state,
+					unbuiltArtifactTargetCount: unbuiltCount,
+					outcome:
+						sealed &&
+						staleJobCount === 0 &&
+						publishNoteFound &&
+						unbuiltCount === 0
+							? 'complete'
+							: 'incomplete',
+				}
+			}
+			// Sealed, attributed, and noted: checks already passed for this commit,
+			// so only the artifact rebuild is missing. Re-running checks would add
+			// nothing and can hit the isolate CPU limit on large trees.
+			if (sealed && staleJobCount === 0 && publishNoteFound) {
+				const rebuild = yield* legacy(
+					'rebuildPublishedPackageArtifactsViaRepoSession',
+					() =>
+						rebuildPublishedPackageArtifactsViaRepoSession({
+							env: input.env,
+							rpcSessionId: sessionId,
+							sourceId: source.id,
+							userId: ownerUserId,
+							publishedCommit,
+							baseUrl: input.baseUrl,
+							maxTargets: input.maxTargets,
+						}),
+				)
+				return rebuiltOutcome(state, rebuild)
+			}
+			const result = yield* legacy('publishFromExternalRef', () =>
+				repoSessionRpc(input.env, sessionId).publishFromExternalRef({
+					sessionId,
 					sourceId: source.id,
 					userId: ownerUserId,
-					publishedCommit,
-				})
-			return {
-				...state,
-				unbuiltArtifactTargetCount: unbuiltCount,
-				outcome:
-					sealed &&
-					staleJobCount === 0 &&
-					publishNoteFound &&
-					unbuiltCount === 0
-						? 'complete'
-						: 'incomplete',
+					newCommit: publishedCommit,
+					...(branch ? { branch } : {}),
+					expectedHead: publishedCommit,
+					allowForce: false,
+					baseUrl: input.baseUrl,
+					rebuildPackageArtifacts: false,
+					requestedByUserId: null,
+					deferBundleCheckToRebuild: true,
+					resumeFinalize: true,
+				}),
+			)
+			if (result.status !== 'already_published') {
+				return {
+					...state,
+					outcome: 'failed',
+					error: `Resume returned ${result.status}${describeResumeFailure(result)}`,
+				}
 			}
-		}
-		// Sealed, attributed, and noted: checks already passed for this commit,
-		// so only the artifact rebuild is missing. Re-running checks would add
-		// nothing and can hit the isolate CPU limit on large trees.
-		if (sealed && staleJobCount === 0 && publishNoteFound) {
-			const rebuild = await rebuildPublishedPackageArtifactsViaRepoSession({
-				env: input.env,
-				rpcSessionId: sessionId,
-				sourceId: source.id,
-				userId: ownerUserId,
-				publishedCommit,
-				baseUrl: input.baseUrl,
-				maxTargets: input.maxTargets,
-			})
+			const rebuild = yield* legacy(
+				'rebuildPublishedPackageArtifactsViaRepoSession',
+				() =>
+					rebuildPublishedPackageArtifactsViaRepoSession({
+						env: input.env,
+						rpcSessionId: sessionId,
+						sourceId: source.id,
+						userId: ownerUserId,
+						publishedCommit,
+						baseUrl: input.baseUrl,
+						...(result.force_artifact_rebuild ? { force: true } : {}),
+						maxTargets: input.maxTargets,
+					}),
+			)
 			return rebuiltOutcome(state, rebuild)
-		}
-		const result = await repoSessionRpc(
-			input.env,
-			sessionId,
-		).publishFromExternalRef({
-			sessionId,
-			sourceId: source.id,
-			userId: ownerUserId,
-			newCommit: publishedCommit,
-			...(branch ? { branch } : {}),
-			expectedHead: publishedCommit,
-			allowForce: false,
-			baseUrl: input.baseUrl,
-			rebuildPackageArtifacts: false,
-			requestedByUserId: null,
-			deferBundleCheckToRebuild: true,
-			resumeFinalize: true,
-		})
-		if (result.status !== 'already_published') {
-			return {
-				...state,
-				outcome: 'failed',
-				error: `Resume returned ${result.status}${describeResumeFailure(result)}`,
-			}
-		}
-		const rebuild = await rebuildPublishedPackageArtifactsViaRepoSession({
-			env: input.env,
-			rpcSessionId: sessionId,
-			sourceId: source.id,
-			userId: ownerUserId,
-			publishedCommit,
-			baseUrl: input.baseUrl,
-			...(result.force_artifact_rebuild ? { force: true } : {}),
-			maxTargets: input.maxTargets,
-		})
-		return rebuiltOutcome(state, rebuild)
-	} catch (error) {
-		return { ...withCommit, outcome: 'failed', error: getErrorMessage(error) }
-	}
-}
+		}).pipe(
+			catchThrown((error) =>
+				Effect.sync((): Outcome => ({
+					...withCommit,
+					outcome: 'failed',
+					error: getErrorMessage(error),
+				})),
+			),
+		)
+	},
+)
 
 export const adminPublishFinalizeResumeCapability = defineDomainCapability(
 	capabilityDomainNames.admin,
@@ -269,30 +303,34 @@ export const adminPublishFinalizeResumeCapability = defineDomainCapability(
 		],
 		inputSchema,
 		outputSchema,
-		async handler(args, ctx) {
-			const dryRun = args.dryRun !== false
-			return auditAdminCapabilityInvocation(
-				ctx,
-				'adminPublishFinalizeResume',
-				async () => {
-					const outcomes: Array<Outcome> = []
-					for (const packageId of args.packageIds) {
-						outcomes.push(
-							await resumePackage({
-								env: ctx.env,
-								baseUrl: ctx.callerContext.baseUrl,
-								packageId,
-								dryRun,
-								maxTargets: args.maxTargets,
-							}),
-						)
-					}
-					return { dryRun, outcomes }
-				},
-				{
-					successReason: (result) =>
-						`dry_run=${result.dryRun};${result.outcomes.map((entry) => `${entry.packageId}=${entry.outcome}`).join(',')}`,
-				},
+		handler(args, ctx) {
+			return runEdge(
+				Effect.gen(function* () {
+					const dryRun = args.dryRun !== false
+					return yield* auditAdminCapabilityInvocation(
+						ctx,
+						'adminPublishFinalizeResume',
+						Effect.gen(function* () {
+							const outcomes: Array<Outcome> = []
+							for (const packageId of args.packageIds) {
+								outcomes.push(
+									yield* resumePackage({
+										env: ctx.env,
+										baseUrl: ctx.callerContext.baseUrl,
+										packageId,
+										dryRun,
+										maxTargets: args.maxTargets,
+									}),
+								)
+							}
+							return { dryRun, outcomes }
+						}),
+						{
+							successReason: (result) =>
+								`dry_run=${result.dryRun};${result.outcomes.map((entry) => `${entry.packageId}=${entry.outcome}`).join(',')}`,
+						},
+					)
+				}),
 			)
 		},
 	},
