@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -41,9 +42,11 @@ beforeEach(() => {
 })
 
 test('anonymous visitors run the commit of the served approval', async () => {
-	mockModule.getServedPackageCapabilityApproval.mockResolvedValue({
-		publishedCommit: 'commit-a',
-	})
+	mockModule.getServedPackageCapabilityApproval.mockReturnValue(
+		Effect.succeed({
+			publishedCommit: 'commit-a',
+		}),
+	)
 
 	await expect(resolve(createSavedPackage('pkg-current'))).resolves.toBe(
 		'commit-a',
@@ -59,7 +62,9 @@ test('anonymous visitors run the commit of the served approval', async () => {
 })
 
 test('no approval and not internet-visible both resolve to null', async () => {
-	mockModule.getServedPackageCapabilityApproval.mockResolvedValue(null)
+	mockModule.getServedPackageCapabilityApproval.mockReturnValue(
+		Effect.succeed(null),
+	)
 	await expect(resolve(createSavedPackage('pkg-unapproved'))).resolves.toBe(
 		null,
 	)
@@ -75,9 +80,11 @@ test('no approval and not internet-visible both resolve to null', async () => {
 
 test('the lookup is cached per app until an approval write drops it', async () => {
 	const savedPackage = createSavedPackage('pkg-invalidate')
-	mockModule.getServedPackageCapabilityApproval.mockResolvedValue({
-		publishedCommit: 'commit-a',
-	})
+	mockModule.getServedPackageCapabilityApproval.mockReturnValue(
+		Effect.succeed({
+			publishedCommit: 'commit-a',
+		}),
+	)
 	await expect(resolve(savedPackage)).resolves.toBe('commit-a')
 	await expect(resolve(savedPackage)).resolves.toBe('commit-a')
 	expect(mockModule.getServedPackageCapabilityApproval).toHaveBeenCalledTimes(1)

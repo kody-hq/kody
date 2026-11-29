@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { resolvePackageAppOauthClient } from '#app/package-app-oauth-client-resolve.ts'
@@ -20,8 +21,11 @@ async function seedOwnerWithApp(input?: {
 	packageId?: string
 }) {
 	await ensureRbacTestSchema(env.APP_DB)
-	await ensureOrgsTestSchema(env.APP_DB)
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
 	await ensurePackageSubscriptionTestSchema(env.APP_DB)
+	await runEdge(
+		ensureUsersTestSchema({ db: env.APP_DB, columns: ['email_verified_at'] }),
+	)
 	await seedAccount({
 		db: env.APP_DB,
 		email: ownerEmail,

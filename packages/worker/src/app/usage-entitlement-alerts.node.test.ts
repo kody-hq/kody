@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -16,7 +17,7 @@ const loadFleetEntitlementCrossingSnapshots =
 			db: D1Database
 			env: Env
 			now: Date
-		}) => Promise<Array<FleetEntitlementCrossingSnapshot>>
+		}) => Effect.Effect<Array<FleetEntitlementCrossingSnapshot>>
 	>()
 
 vi.mock('#worker/admin/fleet-usage-insights.ts', () => ({
@@ -31,7 +32,7 @@ vi.mock('#worker/admin/fleet-usage-insights.ts', () => ({
 
 const dispatchFleetEntitlementCrossingSubscriptionEvent = vi.fn<
 	typeof fleetEntitlementCrossingSubscriptions.dispatchFleetEntitlementCrossingSubscriptionEvent
->(async () => [])
+>(() => Effect.sync(() => []))
 
 vi.mock('#worker/usage/fleet-entitlement-crossing-subscriptions.ts', () => ({
 	dispatchFleetEntitlementCrossingSubscriptionEvent: (
@@ -106,7 +107,9 @@ function snapshot(input: {
 }
 
 function setSnapshots(...snapshots: Array<FleetEntitlementCrossingSnapshot>) {
-	loadFleetEntitlementCrossingSnapshots.mockResolvedValue(snapshots)
+	loadFleetEntitlementCrossingSnapshots.mockReturnValue(
+		Effect.succeed(snapshots),
+	)
 }
 
 function createEnv(kv?: KVNamespace) {
@@ -161,7 +164,7 @@ test('fleet entitlement crossings emit once per threshold, then rematch after a 
 		shouldRunUsageEntitlementAlertCron(new Date('2026-08-24T12:05:00.000Z')),
 	).toBe(false)
 
-	loadFleetEntitlementCrossingSnapshots.mockResolvedValueOnce([])
+	loadFleetEntitlementCrossingSnapshots.mockReturnValueOnce(Effect.succeed([]))
 	expect(
 		await runEdge(
 			emitFleetEntitlementCrossingEvents({ env: createEnv(createKv().kv) }),
@@ -263,8 +266,8 @@ test('runtime duration crossings emit once per UTC month and daily resources key
 	})
 
 	// A failed fan-out does not count as a new crossing.
-	dispatchFleetEntitlementCrossingSubscriptionEvent.mockRejectedValueOnce(
-		new Error('fan-out failed'),
+	dispatchFleetEntitlementCrossingSubscriptionEvent.mockReturnValueOnce(
+		Effect.fail(new Error('fan-out failed')),
 	)
 	setSnapshots(
 		snapshot({

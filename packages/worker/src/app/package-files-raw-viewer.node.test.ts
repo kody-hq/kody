@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type * as CloudflareWorkers from 'cloudflare:workers'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -61,8 +62,8 @@ test('raw viewer defers to the session cookie when no Authorization is sent', as
 })
 
 test('raw viewer uses a package:read token and reads as anonymous without it', async () => {
-	mockModule.authenticateApiRequest.mockResolvedValue(
-		tokenContext(['package:read']),
+	mockModule.authenticateApiRequest.mockReturnValue(
+		Effect.succeed(tokenContext(['package:read'])),
 	)
 	const request = rawRequest({ Authorization: 'Bearer kody_at_abc_def' })
 	expect(await runEdge(resolvePackageFileRawViewer({ env, request }))).toEqual({
@@ -75,8 +76,8 @@ test('raw viewer uses a package:read token and reads as anonymous without it', a
 		expect.not.objectContaining({ allowMcpOauth: true }),
 	)
 
-	mockModule.authenticateApiRequest.mockResolvedValue(
-		tokenContext(['org:execute']),
+	mockModule.authenticateApiRequest.mockReturnValue(
+		Effect.succeed(tokenContext(['org:execute'])),
 	)
 	expect(await runEdge(resolvePackageFileRawViewer({ env, request }))).toEqual({
 		kind: 'token',
@@ -85,8 +86,10 @@ test('raw viewer uses a package:read token and reads as anonymous without it', a
 		orgId: null,
 	})
 
-	mockModule.authenticateApiRequest.mockResolvedValue(
-		tokenContext(['package:read'], { org_binding: 'org', org_id: 'team-a' }),
+	mockModule.authenticateApiRequest.mockReturnValue(
+		Effect.succeed(
+			tokenContext(['package:read'], { org_binding: 'org', org_id: 'team-a' }),
+		),
 	)
 	expect(await runEdge(resolvePackageFileRawViewer({ env, request }))).toEqual({
 		kind: 'token',
@@ -102,7 +105,7 @@ test('raw viewer reports invalid credentials instead of reading as anonymous', a
 		code: 'unauthorized',
 		message: 'Invalid API token.',
 	})
-	mockModule.authenticateApiRequest.mockRejectedValue(error)
+	mockModule.authenticateApiRequest.mockReturnValue(Effect.fail(error))
 	expect(
 		await runEdge(
 			resolvePackageFileRawViewer({

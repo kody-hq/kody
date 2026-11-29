@@ -54,10 +54,10 @@ const mockModule = vi.hoisted(() => ({
 	loadPackageSourceBySourceId:
 		vi.fn<typeof packageSource.loadPackageSourceBySourceId>(),
 	highlightMarkdownFences: vi.fn<typeof highlightCode.highlightMarkdownFences>(
-		async () => [],
+		() => Effect.sync(() => []),
 	),
-	highlightSnippets: vi.fn<typeof highlightCode.highlightSnippets>(
-		async () => [],
+	highlightSnippets: vi.fn<typeof highlightCode.highlightSnippets>(() =>
+		Effect.sync(() => []),
 	),
 	readArtifactFileAtCommit:
 		vi.fn<typeof artifactFile.readArtifactFileAtCommit>(),
@@ -272,21 +272,23 @@ function publishListing({
 	viewerUserId = null as string | null,
 	profileVisibility = 'public' as ProfileVisibility,
 } = {}) {
-	mockModule.getCommunityListingById.mockResolvedValue(listing)
-	mockModule.getUserSocialRowByUsername.mockResolvedValue(
-		ownerSocialRow(profileVisibility),
+	mockModule.getCommunityListingById.mockReturnValue(Effect.succeed(listing))
+	mockModule.getUserSocialRowByUsername.mockReturnValue(
+		Effect.succeed(ownerSocialRow(profileVisibility)),
 	)
-	mockModule.getEntitySourceById.mockResolvedValue(entitySource)
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: headCommit,
-	})
-	mockModule.readPublishedSourceSnapshot.mockResolvedValue(
-		files && publishedSnapshot(files),
+	mockModule.getEntitySourceById.mockReturnValue(Effect.succeed(entitySource))
+	mockModule.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({
+			branch: 'main',
+			commit: headCommit,
+		}),
 	)
-	mockModule.readArtifactSourceSnapshot.mockResolvedValue(null)
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(
-		viewerUserId ? viewer(viewerUserId) : null,
+	mockModule.readPublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed(files && publishedSnapshot(files)),
+	)
+	mockModule.readArtifactSourceSnapshot.mockReturnValue(Effect.succeed(null))
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed(viewerUserId ? viewer(viewerUserId) : null),
 	)
 }
 
@@ -382,19 +384,27 @@ function publishPlainRepo({
 			ownerPackage: plainRepoOwnerPackage({ isPrivate }),
 		}),
 	)
-	mockModule.getEntitySourceById.mockResolvedValue(plainRepoEntitySource)
-	mockModule.getEntitySourceByEntity.mockResolvedValue(plainRepoEntitySource)
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: headCommit,
-	})
-	mockModule.readPublishedSourceSnapshot.mockResolvedValue(null)
-	mockModule.readArtifactSourceSnapshot.mockResolvedValue({
-		published_commit: headCommit,
-		files,
-	})
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(
-		viewerIsOwner ? viewer('owner-1') : null,
+	mockModule.getEntitySourceById.mockReturnValue(
+		Effect.succeed(plainRepoEntitySource),
+	)
+	mockModule.getEntitySourceByEntity.mockReturnValue(
+		Effect.succeed(plainRepoEntitySource),
+	)
+	mockModule.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({
+			branch: 'main',
+			commit: headCommit,
+		}),
+	)
+	mockModule.readPublishedSourceSnapshot.mockReturnValue(Effect.succeed(null))
+	mockModule.readArtifactSourceSnapshot.mockReturnValue(
+		Effect.succeed({
+			published_commit: headCommit,
+			files,
+		}),
+	)
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed(viewerIsOwner ? viewer('owner-1') : null),
 	)
 }
 
@@ -515,12 +525,14 @@ test('package page README images opt in for listing README and only matching own
 test('community raw 404s a hex that only has the listing pin snapshot', async () => {
 	const missingHex = 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef'
 	publishListing({ files: null })
-	mockModule.readPublishedSourceSnapshot.mockImplementation(async (input) =>
-		input.publishedCommit === 'abc123'
-			? publishedSnapshot({ 'logo.png': png })
-			: null,
+	mockModule.readPublishedSourceSnapshot.mockImplementation((input) =>
+		Effect.succeed(
+			input.publishedCommit === 'abc123'
+				? publishedSnapshot({ 'logo.png': png })
+				: null,
+		),
 	)
-	mockModule.readArtifactFileAtCommit.mockResolvedValue(null)
+	mockModule.readArtifactFileAtCommit.mockReturnValue(Effect.succeed(null))
 
 	expect(await loadTree('logo.png', missingHex)).toBeNull()
 	expect(await loadRaw('logo.png', missingHex)).toEqual({
@@ -587,12 +599,14 @@ test('plain repo tree loads live HEAD via entity_sources.repo_id for guests', as
 
 test('plain repo files fall back to Artifacts HEAD tree when publish snapshots are empty', async () => {
 	publishPlainRepo()
-	mockModule.readPublishedSourceSnapshot.mockResolvedValue(null)
-	mockModule.readArtifactSourceSnapshot.mockResolvedValue(null)
-	mockModule.readArtifactTreeAtCommit.mockResolvedValue({
-		'README.md': '# From HEAD\n',
-		'package.json': '{"name":"notes"}\n',
-	})
+	mockModule.readPublishedSourceSnapshot.mockReturnValue(Effect.succeed(null))
+	mockModule.readArtifactSourceSnapshot.mockReturnValue(Effect.succeed(null))
+	mockModule.readArtifactTreeAtCommit.mockReturnValue(
+		Effect.succeed({
+			'README.md': '# From HEAD\n',
+			'package.json': '{"name":"notes"}\n',
+		}),
+	)
 	const data = await runEdge(
 		loadPlainRepoFilesData({
 			env,
@@ -626,13 +640,15 @@ test('plain repo files fall back to Artifacts HEAD tree when publish snapshots a
 })
 
 test('loadOwnerPackageReadme prefers the published snapshot when present', async () => {
-	mockModule.getEntitySourceById.mockResolvedValue(entitySource)
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue({
-		source: entitySource,
-		manifest: { name: 'sentry', version: '1.0.0' },
-		files: { 'README.md': '# Published README\n' },
-		snapshotCreatedAt: '2026-01-01T00:00:00.000Z',
-	} as never)
+	mockModule.getEntitySourceById.mockReturnValue(Effect.succeed(entitySource))
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed({
+			source: entitySource,
+			manifest: { name: 'sentry', version: '1.0.0' },
+			files: { 'README.md': '# Published README\n' },
+			snapshotCreatedAt: '2026-01-01T00:00:00.000Z',
+		} as never),
+	)
 	const readme = await runEdge(
 		loadOwnerPackageReadme({
 			env,
@@ -649,16 +665,20 @@ test('loadOwnerPackageReadme prefers the published snapshot when present', async
 })
 
 test('loadOwnerPackageReadme does not fall through to HEAD when published snapshot has no README', async () => {
-	mockModule.getEntitySourceById.mockResolvedValue(entitySource)
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue({
-		source: entitySource,
-		manifest: { name: 'sentry', version: '1.0.0' },
-		files: { 'package.json': '{"name":"sentry"}\n' },
-		snapshotCreatedAt: '2026-01-01T00:00:00.000Z',
-	} as never)
-	mockModule.readArtifactTreeAtCommit.mockResolvedValue({
-		'README.md': '# Secret HEAD README\n',
-	})
+	mockModule.getEntitySourceById.mockReturnValue(Effect.succeed(entitySource))
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed({
+			source: entitySource,
+			manifest: { name: 'sentry', version: '1.0.0' },
+			files: { 'package.json': '{"name":"sentry"}\n' },
+			snapshotCreatedAt: '2026-01-01T00:00:00.000Z',
+		} as never),
+	)
+	mockModule.readArtifactTreeAtCommit.mockReturnValue(
+		Effect.succeed({
+			'README.md': '# Secret HEAD README\n',
+		}),
+	)
 	const readme = await runEdge(
 		loadOwnerPackageReadme({
 			env,
@@ -672,13 +692,15 @@ test('loadOwnerPackageReadme does not fall through to HEAD when published snapsh
 })
 
 test('loadOwnerPackageReadme does not fall through to HEAD when published snapshot load fails', async () => {
-	mockModule.getEntitySourceById.mockResolvedValue(entitySource)
-	mockModule.loadPackageSourceBySourceId.mockRejectedValue(
-		new Error('R2 timeout'),
+	mockModule.getEntitySourceById.mockReturnValue(Effect.succeed(entitySource))
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.fail(new Error('R2 timeout')),
 	)
-	mockModule.readArtifactTreeAtCommit.mockResolvedValue({
-		'README.md': '# Secret HEAD README\n',
-	})
+	mockModule.readArtifactTreeAtCommit.mockReturnValue(
+		Effect.succeed({
+			'README.md': '# Secret HEAD README\n',
+		}),
+	)
 	const readme = await runEdge(
 		loadOwnerPackageReadme({
 			env,
@@ -697,7 +719,7 @@ test('plain repo private raw marks isPrivate when the page is private', async ()
 		viewerIsOwner: true,
 		isPrivate: true,
 	})
-	mockModule.readArtifactFileAtCommit.mockResolvedValue(pngBytes)
+	mockModule.readArtifactFileAtCommit.mockReturnValue(Effect.succeed(pngBytes))
 	const result = await runEdge(
 		loadAccessiblePackageFileRaw({
 			env,
@@ -795,24 +817,30 @@ function publishPrivateSkillsPackage({ viewerIsOwner = true } = {}) {
 			}),
 		}),
 	)
-	mockModule.getSavedPackageById.mockResolvedValue(privateSkillsPackage)
-	mockModule.getEntitySourceById.mockResolvedValue(entitySource)
-	mockModule.getUserSocialRowByUsername.mockResolvedValue(
-		ownerSocialRow('public'),
+	mockModule.getSavedPackageById.mockReturnValue(
+		Effect.succeed(privateSkillsPackage),
 	)
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'abc123',
-	})
-	mockModule.readPublishedSourceSnapshot.mockResolvedValue(
-		publishedSnapshot({
-			'README.md': '# Skills\n',
-			'src/skill-get.ts': skillGetSource,
+	mockModule.getEntitySourceById.mockReturnValue(Effect.succeed(entitySource))
+	mockModule.getUserSocialRowByUsername.mockReturnValue(
+		Effect.succeed(ownerSocialRow('public')),
+	)
+	mockModule.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({
+			branch: 'main',
+			commit: 'abc123',
 		}),
 	)
-	mockModule.readArtifactFileAtCommit.mockResolvedValue(null)
-	mockModule.readAuthenticatedAppUser.mockResolvedValue(
-		viewerIsOwner ? viewer('owner-1') : null,
+	mockModule.readPublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed(
+			publishedSnapshot({
+				'README.md': '# Skills\n',
+				'src/skill-get.ts': skillGetSource,
+			}),
+		),
+	)
+	mockModule.readArtifactFileAtCommit.mockReturnValue(Effect.succeed(null))
+	mockModule.readAuthenticatedAppUser.mockReturnValue(
+		Effect.succeed(viewerIsOwner ? viewer('owner-1') : null),
 	)
 }
 
@@ -907,10 +935,12 @@ test('an org-bound token reads another org like a signed-out visitor', async () 
 
 test('files above the raw size cap get no Raw link', async () => {
 	publishPrivateSkillsPackage()
-	mockModule.readPublishedSourceSnapshot.mockResolvedValue(
-		publishedSnapshot({
-			'data/large.csv': 'a'.repeat(maxPackageFilePreviewBytes + 1),
-		}),
+	mockModule.readPublishedSourceSnapshot.mockReturnValue(
+		Effect.succeed(
+			publishedSnapshot({
+				'data/large.csv': 'a'.repeat(maxPackageFilePreviewBytes + 1),
+			}),
+		),
 	)
 	expect(
 		await runEdge(

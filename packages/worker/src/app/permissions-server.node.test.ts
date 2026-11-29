@@ -31,12 +31,14 @@ async function setupRbac(users: Array<{ id: number; roles: Array<RoleName> }>) {
 				VALUES (?, ?, ?, ?, 'unused')`,
 			)
 			.run(id, `user-${id}`, email, stableUserId)
-		await provisionPersonalOrg(db, {
-			stableUserId,
-			username: `user-${id}`,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId,
+				username: `user-${id}`,
+			}),
+		)
 		for (const roleName of roles) {
-			await assignUserRole({ db, userId: id, roleName })
+			await runEdge(assignUserRole({ db, userId: id, roleName }))
 		}
 	}
 	return { sqlite, db }
@@ -54,22 +56,22 @@ test('assignUserRole grants role permissions and getUserRolesAndPermissions unio
 		{ id: 3, roles: [] },
 	])
 
-	expect(await getUserRolesAndPermissions(db, 1)).toEqual({
+	expect(await runEdge(getUserRolesAndPermissions(db, 1))).toEqual({
 		roles: ['user'],
 		permissions: [...ownPermissions].sort(),
 	})
-	expect(await getUserRolesAndPermissions(db, 2)).toEqual({
+	expect(await runEdge(getUserRolesAndPermissions(db, 2))).toEqual({
 		roles: ['admin', 'user'],
 		permissions: [...anyPermissions, ...ownPermissions].sort(),
 	})
-	expect(await getUserRolesAndPermissions(db, 3)).toEqual({
+	expect(await runEdge(getUserRolesAndPermissions(db, 3))).toEqual({
 		roles: [],
 		permissions: [],
 	})
 
 	// Role membership still resolves when a role has no permission rows.
 	sqlite.exec(`DELETE FROM role_permissions`)
-	expect(await getUserRolesAndPermissions(db, 2)).toEqual({
+	expect(await runEdge(getUserRolesAndPermissions(db, 2))).toEqual({
 		roles: ['admin', 'user'],
 		permissions: [],
 	})
@@ -85,13 +87,15 @@ test('requireUserWithPermission and requireUserWithRole enforce auth and authori
 	const adminEnv = await makeEnv(['admin'])
 	const userOnlyEnv = await makeEnv(['user'])
 	const email = 'user-1@example.com'
-	const cookie = await createAuthCookie(
-		{
-			stableUserId: testStableUserIdFromEmail(email),
-			email,
-			rememberMe: false,
-		},
-		false,
+	const cookie = await runEdge(
+		createAuthCookie(
+			{
+				stableUserId: testStableUserIdFromEmail(email),
+				email,
+				rememberMe: false,
+			},
+			false,
+		),
 	)
 	const request = (path: string, headers: Record<string, string> = {}) =>
 		new Request(`https://example.com${path}`, { headers })

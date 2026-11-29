@@ -208,17 +208,17 @@ export const openVerifiedNoMcpCampaignEvent = Effect.fn(
 			return false
 		}
 		yield* upsertUsageCampaign({
-				db: input.env.APP_DB,
-				userId: input.userId,
-				state: 'VerifiedNoMcp',
-				enteredAt: persisted.enteredAt ?? now.toISOString(),
-				sendCount: persisted.sendCount,
-				lastSentAt: persisted.lastSentAt,
-				origin: 'event',
-				coolingTerminal: persisted.coolingTerminal,
-				everActivated: persisted.everActivated,
-				now,
-			})
+			db: input.env.APP_DB,
+			userId: input.userId,
+			state: 'VerifiedNoMcp',
+			enteredAt: persisted.enteredAt ?? now.toISOString(),
+			sendCount: persisted.sendCount,
+			lastSentAt: persisted.lastSentAt,
+			origin: 'event',
+			coolingTerminal: persisted.coolingTerminal,
+			everActivated: persisted.everActivated,
+			now,
+		})
 		return true
 	}).pipe(
 		Effect.catchCause((cause) =>
@@ -252,26 +252,26 @@ export const recordVerifiedNoMcpCampaignSend = Effect.fn(
 			return false
 		}
 		const claimed = yield* claimUsageCampaignSend({
-					db: input.env.APP_DB,
-					userId: input.userId,
-					state: 'VerifiedNoMcp',
-					template: 'verified_no_mcp',
-					sendIndex: 1,
-					now,
-				})
+			db: input.env.APP_DB,
+			userId: input.userId,
+			state: 'VerifiedNoMcp',
+			template: 'verified_no_mcp',
+			sendIndex: 1,
+			now,
+		})
 		if (!claimed) return false
 		yield* upsertUsageCampaign({
-				db: input.env.APP_DB,
-				userId: input.userId,
-				state: 'VerifiedNoMcp',
-				enteredAt: persisted.enteredAt ?? now.toISOString(),
-				sendCount: Math.max(persisted.sendCount, 1),
-				lastSentAt: now.toISOString(),
-				origin: 'event',
-				coolingTerminal: persisted.coolingTerminal,
-				everActivated: persisted.everActivated,
-				now,
-			})
+			db: input.env.APP_DB,
+			userId: input.userId,
+			state: 'VerifiedNoMcp',
+			enteredAt: persisted.enteredAt ?? now.toISOString(),
+			sendCount: Math.max(persisted.sendCount, 1),
+			lastSentAt: now.toISOString(),
+			origin: 'event',
+			coolingTerminal: persisted.coolingTerminal,
+			everActivated: persisted.everActivated,
+			now,
+		})
 		return true
 	}).pipe(
 		Effect.catchCause((cause) =>
@@ -326,13 +326,16 @@ const evaluateAndMaybeSendOneUser = Effect.fn(
 	now: Date
 }): Effect.fn.Return<boolean, unknown> {
 	return yield* Effect.gen(function* () {
-		const existing = yield* readUsageCampaign(input.env.APP_DB, input.user.stable_user_id)
+		const existing = yield* readUsageCampaign(
+			input.env.APP_DB,
+			input.user.stable_user_id,
+		)
 		const persisted = campaignRowToPersisted(existing)
 		const snapshot = yield* gatherUsageCampaignSnapshot({
-					env: input.env,
-					user: input.user,
-					now: input.now,
-				})
+			env: input.env,
+			user: input.user,
+			now: input.now,
+		})
 		const decision = evaluateUsageCampaign(snapshot, persisted)
 		if (decision.action !== 'send') {
 			yield* persistDecision({
@@ -347,9 +350,9 @@ const evaluateAndMaybeSendOneUser = Effect.fn(
 		}
 		if (
 			yield* isTipsEmailsOptedOut({
-					db: input.env.APP_DB,
-					userId: input.user.stable_user_id,
-				})
+				db: input.env.APP_DB,
+				userId: input.user.stable_user_id,
+			})
 		) {
 			yield* persistDecision({
 				db: input.env.APP_DB,
@@ -399,13 +402,13 @@ const sendClaimedCampaignEmail = Effect.fn(
 	if (template == null || sendIndex == null) return false
 
 	const claimed = yield* claimUsageCampaignSend({
-			db: input.env.APP_DB,
-			userId: input.user.stable_user_id,
-			state: input.decision.state,
-			template,
-			sendIndex,
-			now: input.now,
-		})
+		db: input.env.APP_DB,
+		userId: input.user.stable_user_id,
+		state: input.decision.state,
+		template,
+		sendIndex,
+		now: input.now,
+	})
 	if (!claimed) {
 		// Ledger UNIQUE already holds this send (overlapping sweep or a
 		// later re-entry after LimitAware). Persist evaluation so
@@ -430,11 +433,11 @@ const sendClaimedCampaignEmail = Effect.fn(
 	})
 	if (!unsubscribe) {
 		yield* releaseUsageCampaignSend({
-				db: input.env.APP_DB,
-				userId: input.user.stable_user_id,
-				state: input.decision.state,
-				sendIndex,
-			})
+			db: input.env.APP_DB,
+			userId: input.user.stable_user_id,
+			state: input.decision.state,
+			sendIndex,
+		})
 		return false
 	}
 	const shareUrl = campaignReferralShareUrl(
@@ -443,11 +446,11 @@ const sendClaimedCampaignEmail = Effect.fn(
 	)
 	if (template === 'advocate_referral_testimonial' && shareUrl == null) {
 		yield* releaseUsageCampaignSend({
-				db: input.env.APP_DB,
-				userId: input.user.stable_user_id,
-				state: input.decision.state,
-				sendIndex,
-			})
+			db: input.env.APP_DB,
+			userId: input.user.stable_user_id,
+			state: input.decision.state,
+			sendIndex,
+		})
 		return false
 	}
 	const org = yield* getOrgById(input.env.APP_DB, input.user.stable_user_id)
@@ -474,27 +477,29 @@ const sendClaimedCampaignEmail = Effect.fn(
 					: template === 'cooling'
 						? 'cooling_home'
 						: 'advocate_referral'
-	let sendResult!: Awaited<ReturnType<typeof sendGatedTransactionalEmail>>
+	let sendResult!: Effect.Success<
+		ReturnType<typeof sendGatedTransactionalEmail>
+	>
 	{
 		const outcome4 = yield* Effect.gen(function* () {
 			sendResult = yield* sendGatedTransactionalEmail({
-						db: input.env.APP_DB,
-						config: {
-							accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-							apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-							apiToken: input.env.CLOUDFLARE_API_TOKEN,
-						},
-						category: 'holdable',
-						kind: campaignKind,
-						message: {
-							to: input.user.email,
-							from: input.emailConfig.fromEmail,
-							subject: email.subject,
-							html: email.html,
-							text: email.text,
-							headers: unsubscribe?.headers,
-						},
-					})
+				db: input.env.APP_DB,
+				config: {
+					accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+					apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+					apiToken: input.env.CLOUDFLARE_API_TOKEN,
+				},
+				category: 'holdable',
+				kind: campaignKind,
+				message: {
+					to: input.user.email,
+					from: input.emailConfig.fromEmail,
+					subject: email.subject,
+					html: email.html,
+					text: email.text,
+					headers: unsubscribe?.headers,
+				},
+			})
 		}).pipe(
 			Effect.catchCause((cause) =>
 				Effect.gen(function* () {
@@ -505,11 +510,11 @@ const sendClaimedCampaignEmail = Effect.fn(
 						error,
 					})
 					yield* releaseUsageCampaignSend({
-							db: input.env.APP_DB,
-							userId: input.user.stable_user_id,
-							state: input.decision.state,
-							sendIndex,
-						})
+						db: input.env.APP_DB,
+						userId: input.user.stable_user_id,
+						state: input.decision.state,
+						sendIndex,
+					})
 					return ['return', false] as const
 				}),
 			),
@@ -522,11 +527,11 @@ const sendClaimedCampaignEmail = Effect.fn(
 			reason: sendResult.error ?? 'unconfigured',
 		})
 		yield* releaseUsageCampaignSend({
-				db: input.env.APP_DB,
-				userId: input.user.stable_user_id,
-				state: input.decision.state,
-				sendIndex,
-			})
+			db: input.env.APP_DB,
+			userId: input.user.stable_user_id,
+			state: input.decision.state,
+			sendIndex,
+		})
 		return false
 	}
 
@@ -557,19 +562,19 @@ const persistDecision = Effect.fn('user-usage-campaign-emails.persistDecision')(
 			sent: input.sent,
 		})
 		yield* upsertUsageCampaign({
-				db: input.db,
-				userId: input.userId,
-				state: row.state,
-				enteredAt: row.enteredAt,
-				sendCount: row.sendCount,
-				lastSentAt: row.lastSentAt,
-				origin: row.origin,
-				coolingTerminal: row.coolingTerminal,
-				everActivated: row.everActivated,
-				firstActivatedAt: row.firstActivatedAt,
-				advocateSentAt: row.advocateSentAt,
-				now: input.now,
-			})
+			db: input.db,
+			userId: input.userId,
+			state: row.state,
+			enteredAt: row.enteredAt,
+			sendCount: row.sendCount,
+			lastSentAt: row.lastSentAt,
+			origin: row.origin,
+			coolingTerminal: row.coolingTerminal,
+			everActivated: row.everActivated,
+			firstActivatedAt: row.firstActivatedAt,
+			advocateSentAt: row.advocateSentAt,
+			now: input.now,
+		})
 	},
 )
 
@@ -578,10 +583,10 @@ const mintCampaignUnsubscribe = Effect.fn(
 )(function* (input: { env: Env; appBaseUrl: string; userId: string }) {
 	return yield* Effect.gen(function* () {
 		const url = yield* mintTipsUnsubscribeUrl({
-				env: input.env,
-				appBaseUrl: input.appBaseUrl,
-				userId: input.userId,
-			})
+			env: input.env,
+			appBaseUrl: input.appBaseUrl,
+			userId: input.userId,
+		})
 		return {
 			unsubscribe: { label: tipsUnsubscribeLabel, url },
 			headers: tipsUnsubscribeHeaders(url),

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -5,7 +6,7 @@ import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type * as cloudflareEmail from '#app/email/cloudflare-email.ts'
 
 const sendCloudflareEmail = vi.fn<typeof cloudflareEmail.sendCloudflareEmail>(
-	async () => ({ ok: true }),
+	() => Effect.sync(() => ({ ok: true })),
 )
 
 vi.mock('#app/email/cloudflare-email.ts', () => ({
@@ -124,10 +125,12 @@ test('account emails reserve the KV claim before sending and release it on send 
 		order.push('put')
 		return originalPut(...args)
 	}
-	sendCloudflareEmail.mockImplementation(async () => {
-		order.push('send')
-		return { ok: true }
-	})
+	sendCloudflareEmail.mockImplementation(() =>
+		Effect.sync(() => {
+			order.push('send')
+			return { ok: true }
+		}),
+	)
 	const env = createEnv(kv)
 
 	expect(
@@ -143,9 +146,7 @@ test('account emails reserve the KV claim before sending and release it on send 
 	).toBe(true)
 	expect(order).toEqual(['put', 'send'])
 
-	sendCloudflareEmail.mockImplementation(async () => {
-		throw new Error('smtp down')
-	})
+	sendCloudflareEmail.mockReturnValue(Effect.fail(new Error('smtp down')))
 	consoleWarn.mockImplementation(() => {})
 	expect(
 		await runEdge(

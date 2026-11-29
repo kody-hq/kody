@@ -13,10 +13,12 @@ const publicLocation = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/package-app-public-url.ts', () => ({
-	resolvePublicPackageAppLocation: async () =>
-		publicLocation.hostedUrl
-			? { hostedUrl: publicLocation.hostedUrl, appBasePath: '' }
-			: null,
+	resolvePublicPackageAppLocation: () =>
+		Effect.succeed(
+			publicLocation.hostedUrl
+				? { hostedUrl: publicLocation.hostedUrl, appBasePath: '' }
+				: null,
+		),
 }))
 
 vi.mock('#app/package-app-internet-visible.ts', () => ({
@@ -29,9 +31,10 @@ vi.mock('#app/package-app-owner.ts', () => ({
 }))
 
 vi.mock('#worker/package-invocations/module-artifacts.ts', () => ({
-	resolveSavedPackageForPackageAppSlug: async () => ({
-		savedPackage: { id: 'pkg-demo', hasApp: true, sourceId: 'src-demo' },
-	}),
+	resolveSavedPackageForPackageAppSlug: () =>
+		Effect.succeed({
+			savedPackage: { id: 'pkg-demo', hasApp: true, sourceId: 'src-demo' },
+		}),
 }))
 
 const desktopManifest = vi.hoisted(() => ({
@@ -39,18 +42,19 @@ const desktopManifest = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/package-registry/source.ts', () => ({
-	loadPackageManifestBySourceId: async () => ({
-		manifest: {
-			kody: {
-				app: {
-					entry: './src/app.ts',
-					...(desktopManifest.desktop
-						? { desktop: desktopManifest.desktop }
-						: {}),
+	loadPackageManifestBySourceId: () =>
+		Effect.succeed({
+			manifest: {
+				kody: {
+					app: {
+						entry: './src/app.ts',
+						...(desktopManifest.desktop
+							? { desktop: desktopManifest.desktop }
+							: {}),
+					},
 				},
 			},
-		},
-	}),
+		}),
 }))
 
 const listing: PublicCommunityListing = {

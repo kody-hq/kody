@@ -14,10 +14,12 @@ import { canReadOrgRunHistory } from './run-history-access.ts'
 
 async function setup() {
 	const db = createD1FromSqlite(new DatabaseSync(':memory:'))
-	await ensureOrgsTestSchema(db)
+	await runEdge(ensureOrgsTestSchema(db))
 	const ownerId = testStableUserIdFromEmail('owner@example.com')
 	const orgSlug = `u${ownerId.slice(0, 8)}`
-	await provisionPersonalOrg(db, { stableUserId: ownerId, username: orgSlug })
+	await runEdge(
+		provisionPersonalOrg(db, { stableUserId: ownerId, username: orgSlug }),
+	)
 	const env = { APP_DB: db } as unknown as Env
 	async function grant(input: {
 		subjectId: string

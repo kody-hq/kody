@@ -1,3 +1,6 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
+import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { env, exports } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { ensureAuditEventsTestSchema } from '#worker/test-support/audit-events-test-schema.ts'
@@ -61,19 +64,25 @@ async function seedOwnerSessionCookie() {
 	]) {
 		await env.APP_DB.prepare(statement).run()
 	}
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
+	await runEdge(
+		ensureUsersTestSchema({ db: env.APP_DB, columns: ['email_verified_at'] }),
+	)
 	await seedAccount({
 		db: env.APP_DB,
 		email: ownerEmail,
 		username: ownerUsername,
 	})
 	setAuthSessionSecret(env.COOKIE_SECRET)
-	const setCookie = await createAuthCookie(
-		{
-			stableUserId: testStableUserIdFromEmail(ownerEmail),
-			email: ownerEmail,
-			rememberMe: false,
-		},
-		true,
+	const setCookie = await runEdge(
+		createAuthCookie(
+			{
+				stableUserId: testStableUserIdFromEmail(ownerEmail),
+				email: ownerEmail,
+				rememberMe: false,
+			},
+			true,
+		),
 	)
 	return setCookie.split(';')[0] ?? ''
 }
@@ -212,12 +221,14 @@ test('a profile package owns every path on the owner host except /-/', async () 
 	// links and legacy redirects for them go to their own hosts.
 	const siblingOrigin = `https://demo--${ownerUsername}.packages.isolated.test`
 	expect(
-		await resolvePublicPackageAppLocation({
-			env,
-			username: ownerUsername,
-			kodyId: 'demo',
-			restPath: '/x',
-		}),
+		await runEdge(
+			resolvePublicPackageAppLocation({
+				env,
+				username: ownerUsername,
+				kodyId: 'demo',
+				restPath: '/x',
+			}),
+		),
 	).toEqual({ hostedUrl: `${siblingOrigin}/x`, appBasePath: '' })
 	const apexSibling = await workerFetch(
 		`https://packages.isolated.test/@${ownerUsername}/packages/demo/x?tab=1`,
@@ -237,11 +248,13 @@ test('a profile package owns every path on the owner host except /-/', async () 
 	await deleteProfilePackage()
 	expect(
 		(
-			await resolvePublicPackageAppLocation({
-				env,
-				username: ownerUsername,
-				kodyId: 'demo',
-			})
+			await runEdge(
+				resolvePublicPackageAppLocation({
+					env,
+					username: ownerUsername,
+					kodyId: 'demo',
+				}),
+			)
 		)?.hostedUrl,
 	).toBe(`https://demo--${ownerUsername}.packages.isolated.test/`)
 	const bareAfter = await workerFetch(`${profileOrigin}/`)

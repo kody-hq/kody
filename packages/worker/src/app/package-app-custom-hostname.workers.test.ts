@@ -1,3 +1,6 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
+import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { env, exports } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { ensureAuditEventsTestSchema } from '#worker/test-support/audit-events-test-schema.ts'
@@ -39,6 +42,9 @@ async function workerFetch(url: string | URL, init: RequestInit = {}) {
 }
 
 async function seedOwnerSessionCookie() {
+	await runEdge(
+		ensureUsersTestSchema({ db: env.APP_DB, columns: ['email_verified_at'] }),
+	)
 	await ensureAuditEventsTestSchema(env.AUDIT_DB)
 	await ensureRbacTestSchema(env.APP_DB)
 	await ensurePackageSubscriptionTestSchema(env.APP_DB)
@@ -70,18 +76,24 @@ async function seedOwnerSessionCookie() {
 		username: ownerUsername,
 	})
 	setAuthSessionSecret(env.COOKIE_SECRET)
-	const setCookie = await createAuthCookie(
-		{
-			stableUserId: testStableUserIdFromEmail(ownerEmail),
-			email: ownerEmail,
-			rememberMe: false,
-		},
-		true,
+	const setCookie = await runEdge(
+		createAuthCookie(
+			{
+				stableUserId: testStableUserIdFromEmail(ownerEmail),
+				email: ownerEmail,
+				rememberMe: false,
+			},
+			true,
+		),
 	)
 	return setCookie.split(';')[0] ?? ''
 }
 
 async function ensureCustomHostnameSchema() {
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
+	await runEdge(
+		ensureUsersTestSchema({ db: env.APP_DB, columns: ['email_verified_at'] }),
+	)
 	// Workers-unit D1 starts empty; suites create the tables they touch.
 	// Production applies migration 0128. CREATE IF NOT EXISTS covers both.
 	await env.APP_DB.prepare(
@@ -201,13 +213,15 @@ test('anonymous and signed-in outsiders are not redirected to an app custom host
 	})
 	setAuthSessionSecret(env.COOKIE_SECRET)
 	const outsiderCookie = (
-		await createAuthCookie(
-			{
-				stableUserId: testStableUserIdFromEmail(outsiderEmail),
-				email: outsiderEmail,
-				rememberMe: false,
-			},
-			true,
+		await runEdge(
+			createAuthCookie(
+				{
+					stableUserId: testStableUserIdFromEmail(outsiderEmail),
+					email: outsiderEmail,
+					rememberMe: false,
+				},
+				true,
+			),
 		)
 	).split(';')[0]
 
@@ -371,15 +385,17 @@ test('internet-visible apps skip an org-level custom hostname and go to the subd
 	await expect(robots.text()).resolves.toBe('User-agent: *\nAllow: /\n')
 
 	// Session-gated apps still hand off to the org domain.
-	const memberSession = await createAuthCookie(
-		{
-			stableUserId: testStableUserIdFromEmail(
-				accessFixture.people.member.email,
-			),
-			email: accessFixture.people.member.email,
-			rememberMe: false,
-		},
-		true,
+	const memberSession = await runEdge(
+		createAuthCookie(
+			{
+				stableUserId: testStableUserIdFromEmail(
+					accessFixture.people.member.email,
+				),
+				email: accessFixture.people.member.email,
+				rememberMe: false,
+			},
+			true,
+		),
 	)
 	const privateEntry = await workerFetch(
 		`${appOrigin}/@${orgSlug}/packages/${privateApp.slug}`,

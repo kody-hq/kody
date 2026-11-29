@@ -148,7 +148,9 @@ test('host-wide pre-per-app cookie names are ignored', async () => {
 		path: '/',
 		secure: true,
 		secrets: [
-			await sha256Base64Url(`kody-package-app-session:v2:${cookieSecret}`),
+			await runEdge(
+				sha256Base64Url(`kody-package-app-session:v2:${cookieSecret}`),
+			),
 		],
 	})
 	const legacyPair =

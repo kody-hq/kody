@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { env, exports } from 'cloudflare:workers'
 import { beforeEach, expect, test } from 'vitest'
@@ -68,19 +69,21 @@ async function mintLink(input: {
 	now?: number
 }) {
 	const url = new URL(input.path ?? '/', input.origin ?? privateOrigin)
-	const { token } = await createPackageAppOpenLinkToken({
-		env,
-		claims: {
-			stableUserId: testStableUserIdFromEmail(
-				accessFixture.people[input.person].email,
-			),
-			username: orgSlug,
-			kodyId: input.slug ?? privateApp.slug,
-			host: url.host,
-			credential: input.credential ?? unnarrowed,
-		},
-		now: input.now,
-	})
+	const { token } = await runEdge(
+		createPackageAppOpenLinkToken({
+			env,
+			claims: {
+				stableUserId: testStableUserIdFromEmail(
+					accessFixture.people[input.person].email,
+				),
+				username: orgSlug,
+				kodyId: input.slug ?? privateApp.slug,
+				host: url.host,
+				credential: input.credential ?? unnarrowed,
+			},
+			now: input.now,
+		}),
+	)
 	url.searchParams.set(packageAppOpenLinkQueryParam, token)
 	return url
 }
@@ -299,7 +302,7 @@ test('revoking the API token ends the visit its link opened', async () => {
 	expect(live.openLink).toBeNull()
 	expect(live.status).toBe(500)
 
-	await revokeApiToken({ db: env.APP_DB, userId, tokenId: token.id })
+	await runEdge(revokeApiToken({ db: env.APP_DB, userId, tokenId: token.id }))
 
 	// The session is gone for the page and for Sign in with Kody's `/me`.
 	const visit = await open(`${privateOrigin}/`, cookie)

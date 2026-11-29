@@ -53,10 +53,11 @@ export const loadProfileData = Effect.fn('profile-data.loadProfileData')(
 		const cacheKey = `${username}:${JSON.stringify(resource)}`
 		let pending = byUsername.get(cacheKey)
 		if (!pending) {
-			pending = yield* Effect.cached(
+			const cached = yield* Effect.cached(
 				loadProfileDataUncached(env, request, username, options, resource),
 			)
-			byUsername.set(cacheKey, pending)
+			byUsername.set(cacheKey, cached)
+			return yield* cached
 		}
 		return yield* pending
 	},
@@ -71,14 +72,14 @@ const resolveProfileOwnerOrgId = Effect.fn(
 	'profile-data.resolveProfileOwnerOrgId',
 )(function* (input: { env: Env; username: string; personId: string }) {
 	const identity = yield* findPublicOwnerIdentityByHandle({
-				db: input.env.APP_DB,
-				handle: input.username,
-			})
+		db: input.env.APP_DB,
+		handle: input.username,
+	})
 	if (identity) return identity.ownerId
 	return yield* loadPersonalOrgIdForPerson(
-			input.env.APP_DB,
-			personIdFromStored(input.personId),
-		)
+		input.env.APP_DB,
+		personIdFromStored(input.personId),
+	)
 })
 
 function isPublicProfileRepository(pkg: PublicProfilePackage) {
@@ -135,24 +136,22 @@ const loadTeamOrgProfileData = Effect.fn('profile-data.loadTeamOrgProfileData')(
 		resource: { query: string; limit?: number }
 	}): Effect.fn.Return<ProfileLoaderData | null, unknown> {
 		const org = yield* getCommunityTeamOrgProfileBySlug({
-					env: input.env,
-					slug: input.username,
-				})
+			env: input.env,
+			slug: input.username,
+		})
 		if (!org || org.visibility !== 'public') return null
 		const serverQuery =
 			input.resource.limit == null
 				? undefined
 				: input.resource.query || undefined
 		const repositories = yield* listProfileRepositories({
-					env: input.env,
-					ownerStableUserId: org.orgId,
-					ownerUsername: org.slug,
-					...(serverQuery ? { query: serverQuery } : {}),
-					...(input.resource.limit == null
-						? {}
-						: { limit: input.resource.limit }),
-					includePrivate: false,
-				})
+			env: input.env,
+			ownerStableUserId: org.orgId,
+			ownerUsername: org.slug,
+			...(serverQuery ? { query: serverQuery } : {}),
+			...(input.resource.limit == null ? {} : { limit: input.resource.limit }),
+			includePrivate: false,
+		})
 		return {
 			ok: true,
 			ownerKind: 'org',
@@ -198,10 +197,10 @@ const loadProfileDataUncached = Effect.fn(
 
 	const user = yield* readAuthenticatedAppUser(request, env, options)
 	const profile = yield* getCommunityProfileByUsername({
-				env,
-				username,
-				includePrivate: true,
-			})
+		env,
+		username,
+		includePrivate: true,
+	})
 	if (!profile)
 		return yield* loadTeamOrgProfileData({
 			env,
@@ -236,30 +235,30 @@ const loadProfileDataUncached = Effect.fn(
 	const [repositories, activity, access] = yield* Effect.all(
 		[
 			listProfileRepositories({
-					env,
-					ownerStableUserId: ownerOrgId,
-					ownerUsername: profile.username,
-					...(serverQuery ? { query: serverQuery } : {}),
-					...(includePrivate || packageLimit == null
-						? {}
-						: { limit: packageLimit }),
-					includePrivate,
-				}),
+				env,
+				ownerStableUserId: ownerOrgId,
+				ownerUsername: profile.username,
+				...(serverQuery ? { query: serverQuery } : {}),
+				...(includePrivate || packageLimit == null
+					? {}
+					: { limit: packageLimit }),
+				includePrivate,
+			}),
 			getProfileActivity({
-					env,
-					actorUserId: profile.userId,
-					limit: defaultProfileActivityLimit,
-					isSelf,
-				}),
+				env,
+				actorUserId: profile.userId,
+				limit: defaultProfileActivityLimit,
+				isSelf,
+			}),
 			binding && user
 				? computeEffectivePermissions({
-							env,
-							request: deriveRequestContext({
-								user: user.mcpUser,
-								source: { kind: 'session' },
-								orgBinding: binding,
-							}),
-						})
+						env,
+						request: deriveRequestContext({
+							user: user.mcpUser,
+							source: { kind: 'session' },
+							orgBinding: binding,
+						}),
+					})
 				: Effect.succeed(null),
 		],
 		{ concurrency: 'unbounded' },

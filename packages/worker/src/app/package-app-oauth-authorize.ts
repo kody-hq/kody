@@ -343,14 +343,17 @@ export const loadConsentPackageMeta = Effect.fn(
 		if (org) {
 			publisherDisplayName = org.displayName || input.orgUsername
 			const lookup = yield* resolveSavedPackageForPackageAppSlug({
-						db: input.env.APP_DB,
-						userId: org.userId,
-						slug: input.kodyId,
-					})
+				db: input.env.APP_DB,
+				userId: org.userId,
+				slug: input.kodyId,
+			})
 			if (lookup) {
 				packageName = getPackageNameLeaf(lookup.savedPackage.name)
 				internetVisible = lookup.savedPackage.isInternetVisible
-				const source = yield* getEntitySourceById(input.env.APP_DB, lookup.savedPackage.sourceId)
+				const source = yield* getEntitySourceById(
+					input.env.APP_DB,
+					lookup.savedPackage.sourceId,
+				)
 				iconUrl = resolvePackageListIconUrl({
 					username: input.orgUsername,
 					kodyId: input.kodyId,
@@ -391,12 +394,15 @@ const loadConsentBilling = Effect.fn(
 	if (input.internetVisible) return { payer: 'publisher' }
 	return yield* Effect.gen(function* () {
 		const binding = yield* loadOrgBindingForSlug(
-				input.env.APP_DB,
-				input.personId,
-				input.orgUsername,
-			)
+			input.env.APP_DB,
+			input.personId,
+			input.orgUsername,
+		)
 		if (!binding) return { payer: 'publisher' } as const
-		const personal = yield* loadOrgBindingForPerson(input.env.APP_DB, input.personId)
+		const personal = yield* loadOrgBindingForPerson(
+			input.env.APP_DB,
+			input.personId,
+		)
 		const billing = decidePackageAppBilling({
 			ownerId: binding.org.id,
 			visitor: { role: binding.role },
@@ -533,16 +539,16 @@ export const parseAndValidateAuthorizeRequest = Effect.fn(
 	let credentialNeeds: Array<SavedCredentialNeed> = []
 	if (needKeys.length > 0) {
 		const { manifest } = yield* loadInvokeManifestBySourceId({
-					env: input.env,
-					userId: resolved.org.userId,
-					sourceId: resolved.savedPackage.sourceId,
-				})
+			env: input.env,
+			userId: resolved.org.userId,
+			sourceId: resolved.savedPackage.sourceId,
+		})
 		const allCredentialNeeds = yield* loadPublishedCredentialNeeds({
-					env: input.env,
-					userId: resolved.org.userId,
-					sourceId: resolved.savedPackage.sourceId,
-					request: input.request,
-				})
+			env: input.env,
+			userId: resolved.org.userId,
+			sourceId: resolved.savedPackage.sourceId,
+			request: input.request,
+		})
 		credentialNeeds = savedCredentialNeeds(allCredentialNeeds)
 		const declared = manifest.kody.app?.visitorNeeds ?? {}
 		for (const key of needKeys) {
@@ -638,7 +644,7 @@ const loadExecutorNeedConsentData = Effect.fn(
 )(function* (input: {
 	env: Env
 	request: Request
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 	needs: ReadonlyArray<SavedCredentialNeed>
 	scopes: ReadonlyArray<PackageAppOauthScope>
 	kodyId: string
@@ -655,9 +661,9 @@ const loadExecutorNeedConsentData = Effect.fn(
 	if (needs.length === 0) return []
 	const usable = liveUsableCredentials(
 		yield* listUsableCredentials({
-				env: input.env,
-				request: input.user.request,
-			}),
+			env: input.env,
+			request: input.user.request,
+		}),
 	)
 	const candidateIds = new Set(
 		needs.flatMap(({ need }) =>
@@ -760,14 +766,14 @@ const loadExecutorNeedConsentData = Effect.fn(
 				)
 				const recommended = current ?? ranked[0]
 				const createUrl = yield* buildNeedCreateUrl({
-							db: input.env.APP_DB,
-							baseUrl,
-							orgSlug: input.user.request.org.slug,
-							key: need.key,
-							provider: need.provider,
-							need,
-							packageKodyId: input.kodyId,
-						})
+					db: input.env.APP_DB,
+					baseUrl,
+					orgSlug: input.user.request.org.slug,
+					key: need.key,
+					provider: need.provider,
+					need,
+					packageKodyId: input.kodyId,
+				})
 				return {
 					key: need.key,
 					description: need.description,
@@ -810,16 +816,18 @@ function deviceResultPath(result: 'approved' | 'denied' | null) {
 		: `${oauthPaths.device}?error=not_found`
 }
 
-function logDeviceDecision(input: {
+const logDeviceDecision = Effect.fn(
+	'package-app-oauth-authorize.logDeviceDecision',
+)(function* (input: {
 	env: Env
 	request: Request
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 	row: DeviceAuthorizationRow
 	approved?: boolean
 	denied?: boolean
 }) {
 	const ok = input.approved ?? input.denied ?? false
-	void logAuditEvent({
+	yield* logAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'oauth',
 		action: 'device_verify',
@@ -828,8 +836,8 @@ function logDeviceDecision(input: {
 		ip: getRequestIp(input.request) ?? undefined,
 		clientId: input.row.client_id,
 		reason: ok ? (input.denied ? 'denied' : undefined) : 'not_pending',
-	})
-}
+	}).pipe(Effect.forkDetach)
+})
 
 export const handlePackageAppOauthAuthorizeRequest = Effect.fn(
 	'package-app-oauth-authorize.handlePackageAppOauthAuthorizeRequest',
@@ -869,11 +877,11 @@ export const handlePackageAppOauthAuthorizeRequest = Effect.fn(
 			return yield* redirectToLoginWhenUnauthenticated(request, env)
 		}
 		const found = yield* findPendingPackageAppDeviceAuthorization({
-					request,
-					env,
-					user: { personId: approver.mcpUser.userId, email: approver.email },
-					userCode: deviceUserCode,
-				})
+			request,
+			env,
+			user: { personId: approver.mcpUser.userId, email: approver.email },
+			userCode: deviceUserCode,
+		})
 		if (found.kind !== 'found') {
 			const devicePage = new URL(oauthPaths.device, request.url)
 			devicePage.searchParams.set('user_code', deviceUserCode)
@@ -1048,11 +1056,11 @@ export const handlePackageAppOauthAuthorizeRequest = Effect.fn(
 				})
 			}
 			const denied = yield* decidePackageAppDeviceAuthorization(env.APP_DB, {
-						id: deviceRow.id,
-						decision: 'denied',
-						userId: user.mcpUser.userId,
-					})
-			logDeviceDecision({ env, request, user, row: deviceRow, denied })
+				id: deviceRow.id,
+				decision: 'denied',
+				userId: user.mcpUser.userId,
+			})
+			yield* logDeviceDecision({ env, request, user, row: deviceRow, denied })
 			return seeOther(deviceResultPath(denied ? 'denied' : null))
 		}
 		if (decision === 'deny') {
@@ -1121,12 +1129,12 @@ export const handlePackageAppOauthAuthorizeRequest = Effect.fn(
 		})
 		if (deviceRow) {
 			const approved = yield* decidePackageAppDeviceAuthorization(env.APP_DB, {
-						id: deviceRow.id,
-						decision: 'approved',
-						userId: user.mcpUser.userId,
-						approvedScope: [...selectedScopes].join(' '),
-					})
-			logDeviceDecision({ env, request, user, row: deviceRow, approved })
+				id: deviceRow.id,
+				decision: 'approved',
+				userId: user.mcpUser.userId,
+				approvedScope: [...selectedScopes].join(' '),
+			})
+			yield* logDeviceDecision({ env, request, user, row: deviceRow, approved })
 			return seeOther(deviceResultPath(approved ? 'approved' : null))
 		}
 		return yield* issueCodeAndRedirect({

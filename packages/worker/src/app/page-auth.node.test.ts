@@ -51,13 +51,15 @@ function authFixture() {
 	} as unknown as Env
 	async function request() {
 		setAuthSessionSecret(secret)
-		const cookie = await createAuthCookie(
-			{
-				stableUserId,
-				email: 'page-auth@example.com',
-				rememberMe: false,
-			},
-			true,
+		const cookie = await runEdge(
+			createAuthCookie(
+				{
+					stableUserId,
+					email: 'page-auth@example.com',
+					rememberMe: false,
+				},
+				true,
+			),
 		)
 		return new Request('https://example.com/_serverFn/read-account', {
 			headers: { Cookie: cookie },

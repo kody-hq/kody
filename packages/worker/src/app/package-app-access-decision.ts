@@ -1,3 +1,5 @@
+// effect-edge: deferred work is registered with ExecutionContext.waitUntil
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import { d1, kv, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
@@ -132,20 +134,22 @@ export function logPackageAppAccessEvent(input: {
 	reason: string
 }) {
 	void deferWork('package-app-access-audit-failed', () =>
-		logAuditEvent({
-			db: auditDatabaseFromEnv(input.env),
-			category: 'auth',
-			action:
-				input.outcome === 'ticket-minted'
-					? 'package_app_ticket_mint'
-					: input.outcome === 'open-link-exchanged'
-						? 'package_app_open_link_exchange'
-						: 'package_app_access_denied',
-			result: input.outcome === 'denied' ? 'failure' : 'success',
-			email: input.visitorEmail,
-			path: new URL(input.request.url).pathname,
-			reason: `${input.orgHandle}/${input.appSlug}: ${input.reason}`,
-		}),
+		runEdge(
+			logAuditEvent({
+				db: auditDatabaseFromEnv(input.env),
+				category: 'auth',
+				action:
+					input.outcome === 'ticket-minted'
+						? 'package_app_ticket_mint'
+						: input.outcome === 'open-link-exchanged'
+							? 'package_app_open_link_exchange'
+							: 'package_app_access_denied',
+				result: input.outcome === 'denied' ? 'failure' : 'success',
+				email: input.visitorEmail,
+				path: new URL(input.request.url).pathname,
+				reason: `${input.orgHandle}/${input.appSlug}: ${input.reason}`,
+			}),
+		),
 	)
 }
 

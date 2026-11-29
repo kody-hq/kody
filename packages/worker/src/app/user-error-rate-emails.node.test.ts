@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -7,7 +8,7 @@ import type * as runRecordsService from '#worker/run-records/service.ts'
 import type { RunRecord } from '#worker/run-records/types.ts'
 
 const sendCloudflareEmail = vi.fn<typeof cloudflareEmail.sendCloudflareEmail>(
-	async () => ({ ok: true }),
+	() => Effect.sync(() => ({ ok: true })),
 )
 
 vi.mock('#app/email/cloudflare-email.ts', () => ({
@@ -16,8 +17,8 @@ vi.mock('#app/email/cloudflare-email.ts', () => ({
 	) => sendCloudflareEmail(...args),
 }))
 
-const listRunRecords = vi.fn<typeof runRecordsService.listRunRecords>(
-	async () => ({ runs: [], nextCursor: null }),
+const listRunRecords = vi.fn<typeof runRecordsService.listRunRecords>(() =>
+	Effect.sync(() => ({ runs: [], nextCursor: null })),
 )
 
 vi.mock('#worker/run-records/service.ts', () => ({
@@ -28,7 +29,7 @@ vi.mock('#worker/run-records/service.ts', () => ({
 
 const getSavedPackageByIdInAnyOrg = vi.fn<
 	typeof packageRepo.getSavedPackageByIdInAnyOrg
->(async () => null)
+>(() => Effect.sync(() => null))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	getSavedPackageByIdInAnyOrg: (
@@ -177,7 +178,9 @@ test('error-rate emails skip below-threshold users and claim once per month', as
 
 test('error-rate sweep joins usage rollups by personal org id when distinct from person id', async () => {
 	sendCloudflareEmail.mockClear()
-	listRunRecords.mockResolvedValueOnce({ runs: [], nextCursor: null })
+	listRunRecords.mockReturnValueOnce(
+		Effect.succeed({ runs: [], nextCursor: null }),
+	)
 	const personId = 'person-distinct'
 	const orgId = 'org-distinct'
 	expect(personId).not.toBe(orgId)
@@ -251,22 +254,28 @@ test('the email names each failing package export, its error, and its run', asyn
 			errorMessage: 'Secret "clerkReviewUserId" is in the request body.',
 			...overrides,
 		}) as RunRecord
-	listRunRecords.mockResolvedValueOnce({
-		runs: [
-			failed({ id: 'run-1' }),
-			failed({ id: 'run-older', errorMessage: 'older failure' }),
-			failed({
-				id: 'run-2',
-				surface: 'export',
-				name: './sync',
-				errorMessage: `x${'y'.repeat(400)}`,
-			}),
-		],
-		nextCursor: null,
-	})
-	getSavedPackageByIdInAnyOrg.mockResolvedValue({
-		name: '@ada/tickets',
-	} as Awaited<ReturnType<typeof packageRepo.getSavedPackageByIdInAnyOrg>>)
+	listRunRecords.mockReturnValueOnce(
+		Effect.succeed({
+			runs: [
+				failed({ id: 'run-1' }),
+				failed({ id: 'run-older', errorMessage: 'older failure' }),
+				failed({
+					id: 'run-2',
+					surface: 'export',
+					name: './sync',
+					errorMessage: `x${'y'.repeat(400)}`,
+				}),
+			],
+			nextCursor: null,
+		}),
+	)
+	getSavedPackageByIdInAnyOrg.mockReturnValue(
+		Effect.succeed({
+			name: '@ada/tickets',
+		} as Effect.Success<
+			ReturnType<typeof packageRepo.getSavedPackageByIdInAnyOrg>
+		>),
+	)
 	const { kv } = createKv()
 	await runEdge(
 		sendUserErrorRateEmails({
@@ -297,5 +306,5 @@ test('the email names each failing package export, its error, and its run', asyn
 	expect(payload.text).not.toContain('older failure')
 	expect(payload.text).not.toContain('y'.repeat(300))
 	getSavedPackageByIdInAnyOrg.mockReset()
-	getSavedPackageByIdInAnyOrg.mockResolvedValue(null)
+	getSavedPackageByIdInAnyOrg.mockReturnValue(Effect.succeed(null))
 })

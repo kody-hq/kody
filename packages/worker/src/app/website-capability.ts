@@ -7,7 +7,7 @@ import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import type { OrgBinding } from '#worker/orgs/repo.ts'
 
 type WebsiteUser = NonNullable<
-	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
 export type WebsiteCapabilityCaller = {

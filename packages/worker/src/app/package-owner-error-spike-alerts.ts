@@ -2,7 +2,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	outbound,
 	outboundCause,
@@ -27,7 +26,7 @@ import {
 import { buildPackageOwnerErrorSpikeEvent } from '#worker/usage/package-owner-error-spike-subscription-event.ts'
 import { dispatchPackageOwnerErrorSpikeSubscriptionEvent } from '#worker/usage/package-owner-error-spike-subscriptions.ts'
 
-export type PackageOwnerErrorSpikeAlertResult = Awaited<
+export type PackageOwnerErrorSpikeAlertResult = Effect.Success<
 	ReturnType<typeof refreshPackageOwnerErrorSpikes>
 >
 
@@ -49,29 +48,25 @@ export const refreshPackageOwnerErrorSpikesAndMaybeAlert = Effect.fn(
 }): Effect.fn.Return<PackageOwnerErrorSpikeAlertResult, unknown> {
 	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	return yield* refreshPackageOwnerErrorSpikes({
+		env: input.env,
+		now,
+		onAlert: ({
+			ownerId,
+			window,
+			state,
+		}: {
+			ownerId: string
+			window: PackageOwnerSpikeWindow
+			state: PackageOwnerSpikeState
+		}) =>
+			notifyPackageOwnerErrorSpike({
 				env: input.env,
+				ownerId,
+				window,
+				state,
 				now,
-				onAlert: ({
-					ownerId,
-					window,
-					state,
-				}: {
-					ownerId: string
-					window: PackageOwnerSpikeWindow
-					state: PackageOwnerSpikeState
-				}) =>
-					runEdge(
-						Effect.gen(function* () {
-							yield* notifyPackageOwnerErrorSpike({
-								env: input.env,
-								ownerId,
-								window,
-								state,
-								now,
-							})
-						}),
-					),
-			})
+			}),
+	})
 })
 
 const notifyPackageOwnerErrorSpike = Effect.fn(
@@ -138,22 +133,22 @@ const notifyPackageOwnerErrorSpike = Effect.fn(
 			attempted += 1
 			yield* Effect.gen(function* () {
 				const sendResult = yield* sendGatedTransactionalEmail({
-							db,
-							config: {
-								accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-								apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-								apiToken: input.env.CLOUDFLARE_API_TOKEN,
-							},
-							category: 'holdable',
-							kind: 'package_owner_error_spike',
-							message: {
-								to: recipient.email,
-								from: emailConfig.fromEmail,
-								subject: email.subject,
-								html: email.html,
-								text: email.text,
-							},
-						})
+					db,
+					config: {
+						accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+						apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+						apiToken: input.env.CLOUDFLARE_API_TOKEN,
+					},
+					category: 'holdable',
+					kind: 'package_owner_error_spike',
+					message: {
+						to: recipient.email,
+						from: emailConfig.fromEmail,
+						subject: email.subject,
+						html: email.html,
+						text: email.text,
+					},
+				})
 				if (sendResult.ok) {
 					delivered += 1
 				} else {
@@ -189,27 +184,27 @@ const notifyPackageOwnerErrorSpike = Effect.fn(
 	// recipients). Do not throw here or the next hour re-emails the owner.
 	yield* Effect.gen(function* () {
 		yield* dispatchPackageOwnerErrorSpikeSubscriptionEvent({
-					env: input.env as Pick<
-						Env,
-						'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'
-					>,
-					event: buildPackageOwnerErrorSpikeEvent({
-						eventId: `${ownerToken}:${input.window.windowEnd}`,
-						insightsUrl,
-						activityUrl,
-						environment: resolveFleetPackageErrorRateEnvironment(input.env),
-						observedAt: input.now.toISOString(),
-						ownerUsername: username,
-						windowStart: input.window.windowStart,
-						windowEnd: input.window.windowEnd,
-						events: input.window.events,
-						errors: input.window.errors,
-						rate: input.window.rate,
-						spikeStartedAt,
-						packages: input.window.packages,
-						byMetric: input.window.byMetric,
-					}),
-				})
+			env: input.env as Pick<
+				Env,
+				'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'
+			>,
+			event: buildPackageOwnerErrorSpikeEvent({
+				eventId: `${ownerToken}:${input.window.windowEnd}`,
+				insightsUrl,
+				activityUrl,
+				environment: resolveFleetPackageErrorRateEnvironment(input.env),
+				observedAt: input.now.toISOString(),
+				ownerUsername: username,
+				windowStart: input.window.windowStart,
+				windowEnd: input.window.windowEnd,
+				events: input.window.events,
+				errors: input.window.errors,
+				rate: input.window.rate,
+				spikeStartedAt,
+				packages: input.window.packages,
+				byMetric: input.window.byMetric,
+			}),
+		})
 	}).pipe(
 		Effect.catchCause((cause) =>
 			Effect.gen(function* () {

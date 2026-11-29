@@ -6,7 +6,9 @@ import { loadPackageMappingScopeForRequest } from '#worker/credentials/package-m
 import { loadOrgBindingForSlug } from '#worker/orgs/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 
-type AppUser = NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+type AppUser = NonNullable<
+	Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>
+>
 
 /**
  * The mapping scope for `/profiles/:username/packages/:kodyId/…` as the
@@ -24,16 +26,20 @@ export const loadPackageMappingScopeForViewer = Effect.fn(
 	kodyId: string
 }): Effect.fn.Return<PackageMappingScope | null, unknown> {
 	const { env, user } = input
-	const binding = yield* loadOrgBindingForSlug(env.APP_DB, user.mcpUser.userId, input.username)
+	const binding = yield* loadOrgBindingForSlug(
+		env.APP_DB,
+		user.mcpUser.userId,
+		input.username,
+	)
 	if (!binding) return null
 	return yield* loadPackageMappingScopeForRequest({
-				env,
-				baseUrl: getAppBaseUrl({ env, requestUrl: input.request.url }),
-				request: deriveRequestContext({
-					user: user.mcpUser,
-					source: { kind: 'session' },
-					orgBinding: binding,
-				}),
-				packageIdOrKodyId: input.kodyId,
-			})
+		env,
+		baseUrl: getAppBaseUrl({ env, requestUrl: input.request.url }),
+		request: deriveRequestContext({
+			user: user.mcpUser,
+			source: { kind: 'session' },
+			orgBinding: binding,
+		}),
+		packageIdOrKodyId: input.kodyId,
+	})
 })

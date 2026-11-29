@@ -18,7 +18,7 @@ async function createEnv() {
 async function createEnvWithSqlite() {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
+	await runEdge(ensureOrgsTestSchema(db))
 	const now = '2026-01-01T00:00:00.000Z'
 	sqlite
 		.prepare(

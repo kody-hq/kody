@@ -61,7 +61,7 @@ test('package-app OAuth codes are single-use, PKCE-bound, and redirect-bound', a
 	const env = createTestEnv()
 	const verifier = 'test-verifier-value-32chars-minimum!!'
 	const challenge = await runEdge(createS256CodeChallenge(verifier))
-	expect(challenge).toBe(await sha256Base64Url(verifier))
+	expect(challenge).toBe(await runEdge(sha256Base64Url(verifier)))
 
 	const minted = await runEdge(
 		mintPackageAppOauthCode({

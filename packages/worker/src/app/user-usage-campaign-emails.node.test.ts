@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -16,7 +17,7 @@ import type { UsageCampaignCandidate } from '#worker/usage/campaign-inputs.ts'
 import type * as cloudflareEmail from '#app/email/cloudflare-email.ts'
 
 const sendCloudflareEmail = vi.fn<typeof cloudflareEmail.sendCloudflareEmail>(
-	async () => ({ ok: true }),
+	() => Effect.sync(() => ({ ok: true })),
 )
 const gatherUsageCampaignSnapshot = vi.fn()
 
@@ -121,8 +122,10 @@ function mockSnapshots(
 	byUser: Record<string, Partial<UsageCampaignSnapshot>> = {},
 ) {
 	gatherUsageCampaignSnapshot.mockImplementation(
-		async (input: { user: UsageCampaignCandidate }) =>
-			snapshot({ now: at, ...byUser[input.user.stable_user_id] }),
+		(input: { user: UsageCampaignCandidate }) =>
+			Effect.succeed(
+				snapshot({ now: at, ...byUser[input.user.stable_user_id] }),
+			),
 	)
 }
 
@@ -187,8 +190,12 @@ test('campaign sweep seeds without mailing, then event-origin sends are ledger-i
 	mockSnapshots(now, paid)
 	expect(await sweep(env, now)).toEqual(noSends(3))
 	expect(sendCloudflareEmail).not.toHaveBeenCalled()
-	expect((await readUsageCampaign(db, 'user-seed'))?.origin).toBe('seed')
-	expect((await readUsageCampaign(db, 'user-paid'))?.state).toBe('Paid')
+	expect((await runEdge(readUsageCampaign(db, 'user-seed')))?.origin).toBe(
+		'seed',
+	)
+	expect((await runEdge(readUsageCampaign(db, 'user-paid')))?.state).toBe(
+		'Paid',
+	)
 
 	const recordEvent = () =>
 		runEdge(
@@ -200,7 +207,7 @@ test('campaign sweep seeds without mailing, then event-origin sends are ledger-i
 		)
 	expect(await recordEvent()).toBe(true)
 	expect(await recordEvent()).toBe(false)
-	expect(await listUsageCampaignSends(db, 'user-event')).toEqual([
+	expect(await runEdge(listUsageCampaignSends(db, 'user-event'))).toEqual([
 		expect.objectContaining({
 			state: 'VerifiedNoMcp',
 			template: 'verified_no_mcp',
@@ -227,8 +234,12 @@ test('campaign sweep seeds without mailing, then event-origin sends are ledger-i
 	expect(payload.headers?.['List-Unsubscribe-Post']).toBe(
 		'List-Unsubscribe=One-Click',
 	)
-	expect(await listUsageCampaignSends(db, 'user-event')).toHaveLength(2)
-	expect((await readUsageCampaign(db, 'user-event'))?.send_count).toBe(2)
+	expect(await runEdge(listUsageCampaignSends(db, 'user-event'))).toHaveLength(
+		2,
+	)
+	expect((await runEdge(readUsageCampaign(db, 'user-event')))?.send_count).toBe(
+		2,
+	)
 
 	expect(await sweep(env, later)).toEqual(noSends(3))
 	expect(sendCloudflareEmail).not.toHaveBeenCalled()
@@ -243,7 +254,9 @@ test('campaign sweep seeds without mailing, then event-origin sends are ledger-i
 		},
 	})
 	expect(await sweep(env, later)).toEqual(noSends(3))
-	expect((await readUsageCampaign(db, 'user-event'))?.state).toBe('Activated')
+	expect((await runEdge(readUsageCampaign(db, 'user-event')))?.state).toBe(
+		'Activated',
+	)
 	expect(sendCloudflareEmail).not.toHaveBeenCalled()
 })
 
@@ -261,22 +274,24 @@ test('failed campaign sends release the ledger claim so a later sweep can retry'
 		}),
 	)
 	const connected = { firstMcpConnectedAt: '2026-09-08T00:00:00.000Z' }
-	gatherUsageCampaignSnapshot.mockResolvedValue(
-		snapshot({ ...connected, now: later }),
+	gatherUsageCampaignSnapshot.mockReturnValue(
+		Effect.succeed(snapshot({ ...connected, now: later })),
 	)
 	await sweep(env, later)
 	expect(sendCloudflareEmail).not.toHaveBeenCalled()
-	expect((await readUsageCampaign(db, 'user-retry'))?.state).toBe(
+	expect((await runEdge(readUsageCampaign(db, 'user-retry')))?.state).toBe(
 		'ConnectedNoPackage',
 	)
 
-	gatherUsageCampaignSnapshot.mockResolvedValue(
-		snapshot({ ...connected, now: due }),
+	gatherUsageCampaignSnapshot.mockReturnValue(
+		Effect.succeed(snapshot({ ...connected, now: due })),
 	)
-	sendCloudflareEmail.mockResolvedValueOnce({
-		ok: false,
-		error: 'unconfigured',
-	})
+	sendCloudflareEmail.mockReturnValueOnce(
+		Effect.succeed({
+			ok: false,
+			error: 'unconfigured',
+		}),
+	)
 	consoleWarn.mockImplementation(() => {})
 	expect(await runEdge(sendUserUsageCampaignEmails({ env, now: due }))).toEqual(
 		noSends(),
@@ -285,11 +300,11 @@ test('failed campaign sends release the ledger claim so a later sweep can retry'
 		'usage-campaign-send-skipped',
 		expect.objectContaining({ reason: 'unconfigured' }),
 	)
-	expect(await listUsageCampaignSends(db, 'user-retry')).toEqual(
+	expect(await runEdge(listUsageCampaignSends(db, 'user-retry'))).toEqual(
 		onlyVerifiedNoMcpSend,
 	)
 
-	sendCloudflareEmail.mockResolvedValueOnce({ ok: true })
+	sendCloudflareEmail.mockReturnValueOnce(Effect.succeed({ ok: true }))
 	expect(await runEdge(sendUserUsageCampaignEmails({ env, now: due }))).toEqual(
 		notified(),
 	)
@@ -297,7 +312,7 @@ test('failed campaign sends release the ledger claim so a later sweep can retry'
 		subject: string
 	}
 	expect(keep.subject).toBe('Keep what Cursor just figured out')
-	expect(await listUsageCampaignSends(db, 'user-retry')).toEqual([
+	expect(await runEdge(listUsageCampaignSends(db, 'user-retry'))).toEqual([
 		...onlyVerifiedNoMcpSend,
 		expect.objectContaining({
 			state: 'ConnectedNoPackage',
@@ -325,10 +340,12 @@ test('tips opt-out skips campaign mail and does not consume a send slot', async 
 			now,
 		}),
 	)
-	gatherUsageCampaignSnapshot.mockResolvedValue(snapshot({ now: later }))
+	gatherUsageCampaignSnapshot.mockReturnValue(
+		Effect.succeed(snapshot({ now: later })),
+	)
 	expect(await sweep(env, later)).toEqual(noSends())
 	expect(sendCloudflareEmail).not.toHaveBeenCalled()
-	expect(await listUsageCampaignSends(db, 'user-opted')).toEqual(
+	expect(await runEdge(listUsageCampaignSends(db, 'user-opted'))).toEqual(
 		onlyVerifiedNoMcpSend,
 	)
 })
@@ -340,31 +357,37 @@ test('a lost send-ledger race does not persist a stale campaign row', async () =
 		packageAt: '2026-07-01T00:00:00.000Z',
 	})
 	const enteredAt = new Date('2026-09-06T11:00:00.000Z')
-	await upsert(db, 'user-race', {
-		state: 'Cooling',
-		enteredAt: enteredAt.toISOString(),
-		now: enteredAt,
-	})
-	expect(
-		await claimUsageCampaignSend({
-			db,
-			userId: ownerIdFromStored('user-race'),
+	await runEdge(
+		upsert(db, 'user-race', {
 			state: 'Cooling',
-			template: 'cooling',
-			sendIndex: 1,
+			enteredAt: enteredAt.toISOString(),
 			now: enteredAt,
 		}),
+	)
+	expect(
+		await runEdge(
+			claimUsageCampaignSend({
+				db,
+				userId: ownerIdFromStored('user-race'),
+				state: 'Cooling',
+				template: 'cooling',
+				sendIndex: 1,
+				now: enteredAt,
+			}),
+		),
 	).toBe(true)
-	const before = await readUsageCampaign(db, 'user-race')
-	gatherUsageCampaignSnapshot.mockResolvedValue(
-		snapshot({
-			firstSavedPackageAt: '2026-07-01T00:00:00.000Z',
-			lastActiveAt: '2026-07-01T00:00:00.000Z',
-		}),
+	const before = await runEdge(readUsageCampaign(db, 'user-race'))
+	gatherUsageCampaignSnapshot.mockReturnValue(
+		Effect.succeed(
+			snapshot({
+				firstSavedPackageAt: '2026-07-01T00:00:00.000Z',
+				lastActiveAt: '2026-07-01T00:00:00.000Z',
+			}),
+		),
 	)
 	expect(await sweep(env, now)).toEqual(noSends())
 	expect(sendCloudflareEmail).not.toHaveBeenCalled()
-	const after = await readUsageCampaign(db, 'user-race')
+	const after = await runEdge(readUsageCampaign(db, 'user-race'))
 	expect(after?.send_count).toBe(0)
 	expect(after?.last_sent_at).toBeNull()
 	expect(after?.last_evaluated_at).toBe(now.toISOString())
@@ -392,32 +415,40 @@ test('campaign upsert keeps verify-time event rows over later seeds and never cl
 		origin: 'event',
 		last_sent_at: now.toISOString(),
 	}
-	expect(await readUsageCampaign(db, 'user-verify')).toMatchObject(eventRow)
+	expect(await runEdge(readUsageCampaign(db, 'user-verify'))).toMatchObject(
+		eventRow,
+	)
 
 	const sweepAt = new Date('2026-09-07T12:00:05.000Z')
-	await upsert(db, 'user-verify', {
-		enteredAt: sweepAt.toISOString(),
-		origin: 'seed',
-		now: sweepAt,
-	})
-	expect(await readUsageCampaign(db, 'user-verify')).toMatchObject({
+	await runEdge(
+		upsert(db, 'user-verify', {
+			enteredAt: sweepAt.toISOString(),
+			origin: 'seed',
+			now: sweepAt,
+		}),
+	)
+	expect(await runEdge(readUsageCampaign(db, 'user-verify'))).toMatchObject({
 		...eventRow,
 		last_evaluated_at: sweepAt.toISOString(),
 	})
 
-	await upsert(db, 'user-sticky', {
-		state: 'Cooling',
-		sendCount: 1,
-		lastSentAt: now.toISOString(),
-		coolingTerminal: true,
-		everActivated: true,
-	})
-	await upsert(db, 'user-sticky', {
-		state: 'Activated',
-		enteredAt: sweepAt.toISOString(),
-		now: sweepAt,
-	})
-	expect(await readUsageCampaign(db, 'user-sticky')).toMatchObject({
+	await runEdge(
+		upsert(db, 'user-sticky', {
+			state: 'Cooling',
+			sendCount: 1,
+			lastSentAt: now.toISOString(),
+			coolingTerminal: true,
+			everActivated: true,
+		}),
+	)
+	await runEdge(
+		upsert(db, 'user-sticky', {
+			state: 'Activated',
+			enteredAt: sweepAt.toISOString(),
+			now: sweepAt,
+		}),
+	)
+	expect(await runEdge(readUsageCampaign(db, 'user-sticky'))).toMatchObject({
 		state: 'Activated',
 		cooling_terminal: 1,
 		ever_activated: 1,
@@ -430,17 +461,21 @@ test('failed unsubscribe mint releases the claim and does not send campaign mail
 		email: 'mint@example.com',
 	})
 	env.COOKIE_SECRET = ''
-	await upsert(db, 'user-mint', {
-		enteredAt: '2026-09-01T00:00:00.000Z',
-		sendCount: 1,
-		lastSentAt: now.toISOString(),
-	})
-	await claimVerifiedNoMcp(db, 'user-mint')
-	gatherUsageCampaignSnapshot.mockResolvedValue(snapshot({ now: later }))
+	await runEdge(
+		upsert(db, 'user-mint', {
+			enteredAt: '2026-09-01T00:00:00.000Z',
+			sendCount: 1,
+			lastSentAt: now.toISOString(),
+		}),
+	)
+	await runEdge(claimVerifiedNoMcp(db, 'user-mint'))
+	gatherUsageCampaignSnapshot.mockReturnValue(
+		Effect.succeed(snapshot({ now: later })),
+	)
 	consoleWarn.mockImplementation(() => {})
 	expect(await sweep(env, later)).toEqual(noSends())
 	expect(sendCloudflareEmail).not.toHaveBeenCalled()
-	expect(await listUsageCampaignSends(db, 'user-mint')).toEqual(
+	expect(await runEdge(listUsageCampaignSends(db, 'user-mint'))).toEqual(
 		onlyVerifiedNoMcpSend,
 	)
 	expect(consoleWarn).toHaveBeenCalledWith(

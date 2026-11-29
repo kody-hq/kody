@@ -336,10 +336,11 @@ export const loadResolvedRequestAuth = Effect.fn(
 	request: Request,
 	env: Env,
 ): Effect.fn.Return<ResolvedRequestAuth, unknown> {
-	let pending = requestAuthStore.get(request)
+	const pending = requestAuthStore.get(request)
 	if (!pending) {
-		pending = yield* Effect.cached(resolveRequestAuth(request, env))
-		requestAuthStore.set(request, pending)
+		const cached = yield* Effect.cached(resolveRequestAuth(request, env))
+		requestAuthStore.set(request, cached)
+		return yield* cached
 	}
 	return yield* pending
 })
