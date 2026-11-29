@@ -965,7 +965,7 @@ const clientWasmCspNote =
 	"Note: the browser client loads WebAssembly; if the app sends a Content-Security-Policy, its script-src needs 'wasm-unsafe-eval'."
 
 function clientWasmSizeWarning(path: string, byteSize: number) {
-	return `Note: browser WebAssembly ${path} is ${byteSize} bytes, and every first-time visitor downloads it.`
+	return `Note: browser WebAssembly ${path} is ${byteSize} bytes, and each visitor downloads it the first time the app loads it.`
 }
 
 export async function validatePackageBundles(input: {

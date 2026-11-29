@@ -2287,10 +2287,10 @@ and the SHA-256 as the ETag; `kody dev` serves it with `no-store`. A plain
 `import x from './x.wasm'` in the client is an error that names `?url`, because
 a browser bundle cannot hold a compiled module. Browser Wasm shares the server
 checks and the 16 MiB per module and 32 MiB per package caps, and publish checks
-note any browser binary over 2 MiB, which every first visit downloads.
-`kody.wasm` entries with `target: "client"` or `"both"` work in the client the
-same way. If your app sends a `Content-Security-Policy`, its `script-src` needs
-`'wasm-unsafe-eval'` for the browser to compile Wasm.
+note any browser binary over 2 MiB, which each visitor downloads the first time
+the app loads it. `kody.wasm` entries with `target: "client"` or `"both"` work
+in the client the same way. If your app sends a `Content-Security-Policy`, its
+`script-src` needs `'wasm-unsafe-eval'` for the browser to compile Wasm.
 
 ## Same-origin proxy
 
