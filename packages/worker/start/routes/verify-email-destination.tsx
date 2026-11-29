@@ -1,12 +1,11 @@
-import { effectRoute } from '../effect-route.ts'
 /** @jsxImportSource @emotion/react */
-import { verifyEmailDestinationHead } from '#start/server/action-page-http'
+import { verifyEmailDestinationHeadRoute } from '#start/server/action-page-http'
 import { createFileRoute } from '@tanstack/react-router'
 import { loadVerifyEmailDestination } from '#start/server/action-page'
 import { VerifyEmailRoute } from '../pages/verify-email.tsx'
 
 export const Route = createFileRoute('/verify-email-destination')({
-	server: { handlers: { HEAD: effectRoute(verifyEmailDestinationHead) } },
+	server: { handlers: { HEAD: verifyEmailDestinationHeadRoute } },
 	preload: false,
 	staleTime: Infinity,
 	shouldReload: false,

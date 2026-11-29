@@ -11,6 +11,7 @@ import { createMcpCallerContext } from '#mcp/context.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { insertSavedPackage } from '#worker/package-registry/repo.ts'
+import { buildPublishedSourceManifestSnapshotKvKey } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { resolveGitHttpTargetAccess } from '#worker/repo/git-http-target.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
@@ -331,16 +332,29 @@ test('a private fork reads HEAD from origin git when no snapshot API or KV snaps
 test('a private fork checks the expected commit against the tree it resolved, not the preferred HEAD', async () => {
 	const seeded = await seed()
 	const sourceId = `source-${seeded.packageId}`
+	const publishedCommit = 'commit-1'
+	const files = noteFiles('# published')
+	const manifestKey = buildPublishedSourceManifestSnapshotKvKey({
+		sourceId,
+		publishedCommit,
+	})
 	seeded.env.BUNDLE_ARTIFACTS_KV = {
-		get: async (key: string) =>
-			key === `source-snapshot:v1:${sourceId}:commit-1`
-				? {
-						version: 1,
-						sourceId,
-						publishedCommit: 'commit-1',
-						files: noteFiles('# published'),
-					}
-				: null,
+		get: async (key: string) => {
+			if (key === manifestKey) {
+				return {
+					version: 1,
+					sourceId,
+					publishedCommit,
+					manifestPath: 'package.json',
+					manifestContent: files['package.json'],
+					createdAt: '2026-01-01T00:00:00.000Z',
+				}
+			}
+			if (key === `source-snapshot:v1:${sourceId}:${publishedCommit}`) {
+				return { version: 1, sourceId, publishedCommit, files }
+			}
+			return null
+		},
 	} as unknown as KVNamespace
 	artifactMocks.resolveArtifactSourceHead.mockResolvedValue({
 		commit: 'commit-2',

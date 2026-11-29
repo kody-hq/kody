@@ -31,9 +31,9 @@ import {
 	formatGuestTimeLeft,
 } from './guest-result-block.ts'
 
-const deleteUserAccount = vi.hoisted(() => vi.fn(async () => {}))
+const deleteUserAccount = vi.hoisted(() => vi.fn(() => Effect.void))
 vi.mock('#app/account-deletion.ts', () => ({ deleteUserAccount }))
-const scheduleUserDeletedEvent = vi.hoisted(() => vi.fn())
+const scheduleUserDeletedEvent = vi.hoisted(() => vi.fn(() => Effect.void))
 vi.mock('#worker/identity/schedule-user-lifecycle-event.ts', () => ({
 	scheduleUserDeletedEvent,
 }))

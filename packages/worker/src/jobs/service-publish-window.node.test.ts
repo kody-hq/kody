@@ -325,7 +325,9 @@ test('a failed publish rebuild keeps the previous bundle serving', async () => {
 	const publish = await publishCommit('commit-2')
 
 	await expect(
-		publish.rebuildArtifacts(() => Effect.fail(new Error('esbuild failed'))),
+		runEdge(
+			publish.rebuildArtifacts(() => Effect.fail(new Error('esbuild failed'))),
+		),
 	).rejects.toThrow('esbuild failed')
 	const outcome = await runJob()
 

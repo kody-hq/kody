@@ -4,6 +4,7 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { addOrgMember, upsertGrant } from '#worker/orgs/access-writes.ts'
 import { listMemoryReadersForOrgMemory } from '#worker/mcp/memory/memory-personalize.ts'
@@ -39,13 +40,15 @@ async function createSeed(): Promise<PackageCollaboratorsSeed> {
 	const seed = await seedPackageCollaborators()
 	mocks.resolveSavedPackage.mockReset()
 	mocks.resolveSavedPackage.mockImplementation(
-		async (input: { userId: string; packageIdOrKodyId: string }) =>
-			seed.savedPackages.find(
-				(savedPackage) =>
-					savedPackage.userId === input.userId &&
-					(savedPackage.id === input.packageIdOrKodyId ||
-						savedPackage.kodyId === input.packageIdOrKodyId),
-			) ?? null,
+		(input: { userId: string; packageIdOrKodyId: string }) =>
+			Effect.succeed(
+				seed.savedPackages.find(
+					(savedPackage) =>
+						savedPackage.userId === input.userId &&
+						(savedPackage.id === input.packageIdOrKodyId ||
+							savedPackage.kodyId === input.packageIdOrKodyId),
+				) ?? null,
+			),
 	)
 	return seed
 }

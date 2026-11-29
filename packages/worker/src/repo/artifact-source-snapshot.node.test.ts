@@ -1,11 +1,15 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-	rawRequest:
-		vi.fn<
-			() => Promise<{ status: number; body: unknown; cfRay: string | null }>
-		>(),
+	rawRequest: vi.fn<
+		() => Effect.Effect<{
+			status: number
+			body: unknown
+			cfRay: string | null
+		}>
+	>(),
 }))
 
 vi.mock('#mcp/cloudflare/cloudflare-rest-client.ts', () => ({
@@ -44,16 +48,18 @@ test('reads return null and make no request unless the API opts in', async () =>
 
 test("writes are the caller's decision and go to the snapshot endpoint", async () => {
 	mocks.rawRequest.mockReset()
-	mocks.rawRequest.mockResolvedValue({
-		status: 200,
-		cfRay: null,
-		body: {
-			success: true,
-			result: { published_commit: 'commit-9', files: { 'a.ts': 'a' } },
-			errors: [],
-			messages: [],
-		},
-	})
+	mocks.rawRequest.mockReturnValue(
+		Effect.succeed({
+			status: 200,
+			cfRay: null,
+			body: {
+				success: true,
+				result: { published_commit: 'commit-9', files: { 'a.ts': 'a' } },
+				errors: [],
+				messages: [],
+			},
+		}),
+	)
 	await expect(
 		runEdge(
 			writeArtifactSourceSnapshot({
@@ -74,16 +80,18 @@ test("writes are the caller's decision and go to the snapshot endpoint", async (
 
 test('an opted-in API is asked for the tree at the commit', async () => {
 	mocks.rawRequest.mockReset()
-	mocks.rawRequest.mockResolvedValue({
-		status: 200,
-		cfRay: null,
-		body: {
-			success: true,
-			result: { published_commit: 'commit-1', files: { 'a.ts': 'a' } },
-			errors: [],
-			messages: [],
-		},
-	})
+	mocks.rawRequest.mockReturnValue(
+		Effect.succeed({
+			status: 200,
+			cfRay: null,
+			body: {
+				success: true,
+				result: { published_commit: 'commit-1', files: { 'a.ts': 'a' } },
+				errors: [],
+				messages: [],
+			},
+		}),
+	)
 	const env = { ...baseEnv, CLOUDFLARE_API_SOURCE_SNAPSHOTS: 'true' } as Env
 	expect(hasArtifactSourceSnapshotApi(env)).toBe(true)
 

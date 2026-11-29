@@ -1,6 +1,5 @@
-import { effectRoute } from '../effect-route.ts'
 /** @jsxImportSource @emotion/react */
-import { unsubscribeTipsPost } from '#start/server/action-page-http'
+import { unsubscribeTipsPostRoute } from '#start/server/action-page-http'
 import { rejectActionPageHead } from '../action-page-method.ts'
 import { createFileRoute } from '@tanstack/react-router'
 import { loadUnsubscribeTips } from '#start/server/action-page'
@@ -10,7 +9,7 @@ export const Route = createFileRoute('/unsubscribe/tips')({
 	server: {
 		handlers: {
 			HEAD: rejectActionPageHead,
-			POST: effectRoute(unsubscribeTipsPost),
+			POST: unsubscribeTipsPostRoute,
 		},
 	},
 	preload: false,

@@ -1,5 +1,6 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import * as Effect from 'effect/Effect'
 import { beforeEach, expect, test, vi } from 'vitest'
 import type { CommunityForkListRow } from '#worker/community/repo.ts'
 
@@ -10,14 +11,17 @@ const state = vi.hoisted(() => ({
 	readable: new Set<string>(),
 }))
 vi.mock('#worker/community/repo.ts', () => ({
-	listPublicCommunityForks: async () => state.publicForks,
-	countCommunityForksByListingIds: async (_: unknown, ids: Array<string>) =>
-		Object.fromEntries(ids.map((id) => [id, state.publicCount])),
-	listPrivateCommunityForkCandidatesForPerson: async () => state.candidates,
+	listPublicCommunityForks: () => Effect.succeed(state.publicForks),
+	countCommunityForksByListingIds: (_: unknown, ids: Array<string>) =>
+		Effect.succeed(
+			Object.fromEntries(ids.map((id) => [id, state.publicCount])),
+		),
+	listPrivateCommunityForkCandidatesForPerson: () =>
+		Effect.succeed(state.candidates),
 }))
 vi.mock('#app/package-viewer-access.ts', () => ({
-	viewerCanReadSavedPackage: async (input: { packageId: string }) =>
-		state.readable.has(input.packageId),
+	viewerCanReadSavedPackage: (input: { packageId: string }) =>
+		Effect.succeed(state.readable.has(input.packageId)),
 }))
 
 const { loadVisibleCommunityForks } = await import('./community-forks-data.ts')

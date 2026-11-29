@@ -13,8 +13,8 @@ import {
 	rejectActionPageHead,
 } from './action-page-method.ts'
 import {
-	verifyEmailDestinationHead,
-	unsubscribeTipsPost,
+	verifyEmailDestinationHeadRoute,
+	unsubscribeTipsPostRoute,
 } from '#start/server/action-page-http'
 // Coverage inventory only. Production preload policy belongs to each native route.
 const actionPagePaths = [
@@ -41,7 +41,7 @@ test('native HEAD handlers prevent token and billing document loaders from runni
 		const handlers = route.options.server?.handlers
 		assert.ok(handlers && typeof handlers === 'object')
 		if (pathname === '/verify-email-destination') {
-			assert.equal(handlers.HEAD, verifyEmailDestinationHead)
+			assert.equal(handlers.HEAD, verifyEmailDestinationHeadRoute)
 			continue
 		}
 		assert.equal(handlers.HEAD, rejectActionPageHead)
@@ -76,7 +76,7 @@ test('mail-provider one-click unsubscribe has an explicit native POST handler', 
 	const [, , route] = router.getMatchedRoutes('/unsubscribe/tips')
 	const handlers = route?.options.server?.handlers
 	assert.ok(handlers && typeof handlers === 'object')
-	assert.equal(handlers.POST, unsubscribeTipsPost)
+	assert.equal(handlers.POST, unsubscribeTipsPostRoute)
 })
 
 test('native action route policy blocks explicit preloads but permits a real navigation', async () => {

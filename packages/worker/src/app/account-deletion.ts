@@ -2178,7 +2178,7 @@ export const deleteUserAccount = Effect.fn(
 					expectedDeletingAt: marked.deletingAt,
 				})
 			}
-			return yield* Effect.fail(accountDeletionWritersActive(marked))
+			return yield* Effect.fail(yield* accountDeletionWritersActive(marked))
 		}
 	}
 	const warnings: Array<string> = []

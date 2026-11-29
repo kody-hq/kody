@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { beforeEach, expect, test, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({ lease: vi.fn(), env: {} }))
 vi.mock('cloudflare:workers', async (importOriginal) => ({
@@ -21,8 +22,8 @@ beforeEach(() => {
 	mocks.lease
 		.mockReset()
 		.mockImplementation(
-			async (_request: Request, _env: unknown, next: () => Promise<unknown>) =>
-				next(),
+			(_request: Request, _env: unknown, next: () => Promise<unknown>) =>
+				Effect.promise(async () => next()),
 		)
 })
 async function run(

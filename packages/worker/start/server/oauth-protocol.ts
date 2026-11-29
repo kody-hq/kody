@@ -6,6 +6,7 @@ import {
 } from '@kody-internal/shared/effect/outbound.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { setResponseStatus } from '@tanstack/react-start/server'
+import { effectRoute } from '../effect-route.ts'
 import { getStartRequestEnv } from './request-env.ts'
 import { verifyPublicFormProtection } from '../../src/app/public-form-protection.ts'
 import { discardUnreadRequestBody } from '../../src/request-body.ts'
@@ -26,7 +27,12 @@ export const oauthAuthorizeDocument = Effect.fn(
 				request,
 				getStartRequestEnv(),
 			)
-			return response ?? (yield* Effect.sync(() => next()))
+			if (response) return response
+			return yield* outbound(
+				'oauth-protocol.oauthAuthorizeDocument.next',
+				() => next(),
+				{ timeout: Infinity },
+			).pipe(Effect.mapError(outboundCause))
 		}),
 		(cause1) => {
 			const error = Cause.squash(cause1)
@@ -45,6 +51,9 @@ export const oauthAuthorizeDocument = Effect.fn(
 export function oauthAuthorizePost({ request }: { request: Request }) {
 	return handleOAuthAuthorizePost(request, getStartRequestEnv())
 }
+
+export const oauthAuthorizeDocumentRoute = effectRoute(oauthAuthorizeDocument)
+export const oauthAuthorizePostRoute = effectRoute(oauthAuthorizePost)
 
 /** Explicit bindings preserve the provider-injected helpers at transport boundaries. */
 export const handleOAuthAuthorizePost = Effect.fn(

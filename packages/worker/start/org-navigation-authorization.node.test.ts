@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest'
 import { QueryClient } from '@tanstack/react-query'
+import * as Effect from 'effect/Effect'
 import {
 	createMemoryHistory,
 	createRootRoute,
@@ -39,24 +40,26 @@ vi.mock('@tanstack/react-start/server', () => ({
 vi.mock('../src/app/env.ts', () => ({ getEnv: (env: unknown) => env }))
 vi.mock('../src/app/auth-session.ts', () => ({ setAuthSessionSecret: vi.fn() }))
 vi.mock('../src/app/request-auth-cache.ts', () => ({
-	loadResolvedRequestAuth: async () => ({
-		user: {
-			mcpUser: { userId: 'actor' },
-			accountSuspended: state.suspended,
-			accountDeleting: state.deleting,
-		},
-	}),
+	loadResolvedRequestAuth: () =>
+		Effect.succeed({
+			user: {
+				mcpUser: { userId: 'actor' },
+				accountSuspended: state.suspended,
+				accountDeleting: state.deleting,
+			},
+		}),
 }))
 vi.mock('#worker/orgs/repo.ts', () => ({
-	loadOrgBindingForSlug: async (_db: unknown, _actor: string, slug: string) => {
-		state.destinations.push(slug)
-		return state.denied
-			? null
-			: {
-					org: { id: 'org-team', slug },
-					role: state.grantOnly ? null : 'owner',
-				}
-	},
+	loadOrgBindingForSlug: (_db: unknown, _actor: string, slug: string) =>
+		Effect.sync(() => {
+			state.destinations.push(slug)
+			return state.denied
+				? null
+				: {
+						org: { id: 'org-team', slug },
+						role: state.grantOnly ? null : 'owner',
+					}
+		}),
 }))
 import { verifySession } from '#start/server/shell'
 
