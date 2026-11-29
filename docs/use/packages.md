@@ -1289,9 +1289,10 @@ performed** until an audit is recorded for the package's current published
 commit and capability fingerprint. Click it to copy a prompt for your agent. The
 prompt names the package, commit, and fingerprint. It asks the agent to review
 that version's code for declared vs used credentials, leaked credentials,
-unintended public exposure, risky network hosts, and package storage use. An
-agent that moves a package toward internet-visible gets the same request as the
-`security_audit` next step (see
+unintended public exposure, risky network hosts, package storage use, and
+opportunities to expand beyond the declared capabilities. An agent that moves a
+package toward internet-visible gets the same request as the `security_audit`
+next step (see
 [Approval when a package goes internet-visible](#approval-when-a-package-goes-internet-visible)).
 
 The agent records the result with **`packageSecurityAuditRecord`**
