@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { isOauthProviderId } from '#app/oauth-providers.ts'
 import { loadAccountConnectionsData } from '#app/account-connections-data.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -33,14 +34,16 @@ export function testAccountConnectionsApiHandler(env: Env) {
 			const context = { request, env, user }
 			const result =
 				fields.intent === 'sync-discord-role'
-					? await syncAccountDiscordRole(context)
+					? await runEdge(syncAccountDiscordRole(context))
 					: fields.intent === 'disconnect' &&
 						  typeof fields.provider === 'string' &&
 						  isOauthProviderId(fields.provider)
-						? await disconnectAccountProvider({
-								...context,
-								provider: fields.provider,
-							})
+						? await runEdge(
+								disconnectAccountProvider({
+									...context,
+									provider: fields.provider,
+								}),
+							)
 						: operationResult(
 								{ ok: false, error: 'Invalid request body.' },
 								400,

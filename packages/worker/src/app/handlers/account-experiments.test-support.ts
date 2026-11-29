@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { loadAccountExperimentsData } from '#app/account-experiments-data.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
@@ -41,12 +42,14 @@ export function testAccountExperimentsApiHandler(env: Env) {
 					400,
 				)
 			}
-			const result = await saveExperimentsPreference({
-				request,
-				env,
-				user,
-				experimentsOptIn: body.experimentsOptIn,
-			})
+			const result = await runEdge(
+				saveExperimentsPreference({
+					request,
+					env,
+					user,
+					experimentsOptIn: body.experimentsOptIn,
+				}),
+			)
 			return operationResult(result.data, result.status)
 		},
 	}

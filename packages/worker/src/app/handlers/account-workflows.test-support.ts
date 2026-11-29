@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	readAccountWorkflowsSelectedWorkflowId,
 	loadAccountWorkflowsData,
@@ -49,7 +50,7 @@ export function testAccountWorkflowsApiHandler(env: Env) {
 			try {
 				result =
 					fields.action === 'cancel'
-						? await cancelAccountWorkflowRun(context)
+						? await runEdge(cancelAccountWorkflowRun(context))
 						: operationResult({ ok: false, error: 'Invalid action.' }, 400)
 			} catch (error) {
 				result = operationResult(

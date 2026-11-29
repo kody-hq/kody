@@ -1,3 +1,12 @@
+// effect-edge: framework callbacks return Promises
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	buildCommunityIconFallbackSvg,
 	communityIconCacheControl,
@@ -74,40 +83,68 @@ function withIconCacheLookup(response: Response, lookup: 'HIT' | 'MISS') {
  * Same `caches.default` store as anonymous HTML. Only the immutable 200 is
  * shared; 404s, `no-store` fallbacks, and errors re-run on every request.
  */
-export async function serveCommunityIconFromCache(input: {
+export const serveCommunityIconFromCache = Effect.fn(
+	'community-icon.serveCommunityIconFromCache',
+)(function* (input: {
 	request: Request
 	env: CommunityIconCacheEnv
 	ctx: Pick<ExecutionContext, 'waitUntil'>
 	params: CommunityIconParams
 	next: () => Promise<Response>
-}): Promise<Response> {
+}): Effect.fn.Return<Response, unknown> {
 	const { request } = input
 	const cache =
 		input.env.WRANGLER_IS_LOCAL_DEV === 'true' ||
 		(request.method !== 'GET' && request.method !== 'HEAD')
 			? null
 			: workerDefaultCache()
-	if (!cache) return input.next()
+	if (!cache)
+		return yield* outbound(
+			'community-icon.serveCommunityIconFromCache.next',
+			() => input.next(),
+			{ timeout: 5_000 },
+		).pipe(Effect.mapError(outboundCause))
 
 	const cacheKey = buildCommunityIconCacheRequest(
 		request,
 		input.env,
 		input.params,
 	)
-	const cached = await cache.match(cacheKey).catch(() => undefined)
+	const cached = yield* outbound(
+		'community-icon.serveCommunityIconFromCache.match',
+		() => cache.match(cacheKey),
+		{ timeout: 5_000 },
+	)
+		.pipe(Effect.mapError(outboundCause))
+		.pipe(Effect.catch(() => Effect.succeed(undefined)))
 	if (cached) return withIconCacheLookup(cached, 'HIT')
 
-	const response = await input.next()
+	const response = yield* outbound(
+		'community-icon.serveCommunityIconFromCache.next',
+		() => input.next(),
+		{ timeout: 5_000 },
+	).pipe(Effect.mapError(outboundCause))
 	if (request.method === 'GET' && isCommunityIconCacheStoreable(response)) {
 		const entry = buildSharedIconEntry(response.clone())
 		input.ctx.waitUntil(
-			cache.put(cacheKey, entry).catch((error: unknown) => {
-				console.debug('community-icon-cache-put-failed', error)
-			}),
+			runEdge(
+				outbound('community-icon.cache.put', () => cache.put(cacheKey, entry), {
+					timeout: 5_000,
+				}).pipe(
+					Effect.catch((error) =>
+						Effect.sync(() => {
+							console.debug(
+								'community-icon-cache-put-failed',
+								outboundCause(error),
+							)
+						}),
+					),
+				),
+			),
 		)
 	}
 	return withIconCacheLookup(response, 'MISS')
-}
+})
 
 export function createCommunityIconHandler(env: Env) {
 	const loadIcon = createCommunityIconLoader(env)
@@ -118,78 +155,111 @@ export function createCommunityIconHandler(env: Env) {
 		request: Request
 		params: CommunityIconParams
 	}) =>
-		serveCommunityIconFromCache({
-			request,
-			env,
-			ctx: {
-				waitUntil: (promise) => {
-					void deferWork('community-icon-cache-write-failed', () => promise)
+		runEdge(
+			serveCommunityIconFromCache({
+				request,
+				env,
+				ctx: {
+					waitUntil: (promise) => {
+						void deferWork('community-icon-cache-write-failed', () => promise)
+					},
 				},
-			},
-			params,
-			next: () => loadIcon(params),
-		})
+				params,
+				next: () => loadIcon(params),
+			}),
+		)
 }
 
 function createCommunityIconLoader(env: Env) {
-	return async (params: CommunityIconParams) => {
-		const listing = await getCommunityListingById(env.APP_DB, {
-			listingId: params.listingId,
-			includeDelisted: false,
-		})
-		// The pinned snapshot commit stays servable alongside the current
-		// icon commit so pages cached just before a package publish do not
-		// break; anything else is a stale URL and is rejected.
-		if (
-			!listing ||
-			(params.iconCommit !== listing.iconCommit &&
-				params.iconCommit !== listing.pinnedCommit)
-		) {
-			return new Response('Not found', { status: 404 })
-		}
-
-		try {
-			const { descriptor, object } = await getCommunityIconObject({
-				env,
-				listing,
-				iconCommit: params.iconCommit,
-			})
-			return new Response(object.body, {
-				headers: {
-					'Cache-Control': communityIconCacheControl,
-					'Content-Length': String(descriptor.byteLength),
-					'Content-Type': descriptor.contentType,
-					ETag: object.httpEtag,
-					'X-Content-Type-Options': 'nosniff',
-				},
-			})
-		} catch (error) {
-			console.error('community-icon-load-failed', listing.id, error)
-			try {
-				const fallback = await renderCommunityIconFallbackPng(listing.name)
-				return new Response(new Uint8Array(fallback).buffer, {
-					headers: {
-						'Cache-Control': 'no-store',
-						'Content-Length': String(fallback.byteLength),
-						'Content-Type': 'image/png',
-						'X-Content-Type-Options': 'nosniff',
-					},
-				})
-			} catch (fallbackError) {
-				console.error(
-					'community-icon-fallback-render-failed',
-					listing.id,
-					fallbackError,
+	return (params: CommunityIconParams) =>
+		runEdge(
+			Effect.gen(function* () {
+				const listing = yield* legacy(
+					'community-icon.createCommunityIconLoader.getCommunityListingById',
+					() =>
+						getCommunityListingById(env.APP_DB, {
+							listingId: params.listingId,
+							includeDelisted: false,
+						}),
 				)
-			}
-			return new Response(buildCommunityIconFallbackSvg(listing.name), {
-				headers: {
-					'Cache-Control': 'no-store',
-					'Content-Security-Policy': "default-src 'none'; sandbox",
-					'Content-Type': 'image/svg+xml; charset=utf-8',
-					'X-Content-Type-Options': 'nosniff',
-				},
-			})
-		}
-	}
+				// The pinned snapshot commit stays servable alongside the current
+				// icon commit so pages cached just before a package publish do not
+				// break; anything else is a stale URL and is rejected.
+				if (
+					!listing ||
+					(params.iconCommit !== listing.iconCommit &&
+						params.iconCommit !== listing.pinnedCommit)
+				) {
+					return new Response('Not found', { status: 404 as const })
+				}
+
+				return yield* Effect.gen(function* () {
+					const { descriptor, object } = yield* legacy(
+						'community-icon.createCommunityIconLoader.getCommunityIconObject',
+						() =>
+							getCommunityIconObject({
+								env,
+								listing,
+								iconCommit: params.iconCommit,
+							}),
+					)
+					return new Response(object.body, {
+						headers: {
+							'Cache-Control': communityIconCacheControl,
+							'Content-Length': String(descriptor.byteLength),
+							'Content-Type': descriptor.contentType,
+							ETag: object.httpEtag,
+							'X-Content-Type-Options': 'nosniff',
+						},
+					})
+				}).pipe(
+					Effect.catchCause((cause) =>
+						Effect.gen(function* () {
+							if (Cause.hasInterrupts(cause))
+								return yield* Effect.failCause(cause)
+							const error = Cause.squash(cause)
+							console.error('community-icon-load-failed', listing.id, error)
+							const outcome2 = yield* Effect.gen(function* () {
+								const fallback = yield* legacy(
+									'community-icon.createCommunityIconLoader.renderCommunityIconFallbackPng',
+									() => renderCommunityIconFallbackPng(listing.name),
+								)
+								return {
+									value: new Response(new Uint8Array(fallback).buffer, {
+										headers: {
+											'Cache-Control': 'no-store',
+											'Content-Length': String(fallback.byteLength),
+											'Content-Type': 'image/png',
+											'X-Content-Type-Options': 'nosniff',
+										},
+									}),
+								}
+							}).pipe(
+								Effect.catchCause((cause) =>
+									Effect.gen(function* () {
+										if (Cause.hasInterrupts(cause))
+											return yield* Effect.failCause(cause)
+										const fallbackError = Cause.squash(cause)
+										console.error(
+											'community-icon-fallback-render-failed',
+											listing.id,
+											fallbackError,
+										)
+									}),
+								),
+							)
+							if (outcome2) return outcome2.value
+							return new Response(buildCommunityIconFallbackSvg(listing.name), {
+								headers: {
+									'Cache-Control': 'no-store',
+									'Content-Security-Policy': "default-src 'none'; sandbox",
+									'Content-Type': 'image/svg+xml; charset=utf-8',
+									'X-Content-Type-Options': 'nosniff',
+								},
+							})
+						}),
+					),
+				)
+			}),
+		)
 }

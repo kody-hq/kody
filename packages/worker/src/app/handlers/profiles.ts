@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Website adapter for the Agent profiles page (ADR 0092). Mutations use the
  * profile and access capabilities or token operations; the loader also reads
@@ -63,62 +67,86 @@ const profileStatuses = new Set<ProfileStatus>([
 const maxPackageGrantOptions = 200
 const maxSecretGrantOptions = 200
 
-async function loadScope(input: ScopedInput): Promise<ProfilesScope | null> {
-	const binding = await loadOrgBindingForSlug(
-		input.env.APP_DB,
-		input.user.mcpUser.userId,
-		input.orgSlug,
+const loadScope = Effect.fn('profiles.loadScope')(function* (
+	input: ScopedInput,
+): Effect.fn.Return<ProfilesScope | null, unknown> {
+	const binding = yield* legacy(
+		'profiles.loadScope.loadOrgBindingForSlug',
+		() =>
+			loadOrgBindingForSlug(
+				input.env.APP_DB,
+				input.user.mcpUser.userId,
+				input.orgSlug,
+			),
 	)
 	if (!binding) return null
 	return {
 		ctx: websiteCapabilityContext({ ...input, orgBinding: binding }),
 		binding,
-		personal: await isPersonalOrg(input.env.APP_DB, binding.org.id),
+		personal: yield* legacy('profiles.loadScope.isPersonalOrg', () =>
+			isPersonalOrg(input.env.APP_DB, binding.org.id),
+		),
 	}
-}
+})
 
-async function callProfileCapability(
-	scope: ProfilesScope,
-	name:
-		| 'profileList'
-		| 'profileCreate'
-		| 'profileUpdate'
-		| 'profileRevoke'
-		| 'accessGrant'
-		| 'accessRevoke',
-	args: Record<string, unknown>,
-): Promise<Record<string, unknown>> {
-	const registry = await getStaticRegistry()
-	const capability = registry.capabilityMap[name]
-	if (!capability) throw new Error(`Missing capability ${name}`)
-	const result = await callCapabilityAsWebsite(scope.ctx, capability, args)
-	return result && typeof result === 'object'
-		? (result as Record<string, unknown>)
-		: {}
-}
+const callProfileCapability = Effect.fn('profiles.callProfileCapability')(
+	function* (
+		scope: ProfilesScope,
+		name:
+			| 'profileList'
+			| 'profileCreate'
+			| 'profileUpdate'
+			| 'profileRevoke'
+			| 'accessGrant'
+			| 'accessRevoke',
+		args: Record<string, unknown>,
+	): Effect.fn.Return<Record<string, unknown>, unknown> {
+		const registry = yield* legacy(
+			'profiles.callProfileCapability.getStaticRegistry',
+			() => getStaticRegistry(),
+		)
+		const capability = registry.capabilityMap[name]
+		if (!capability)
+			return yield* Effect.fail(new Error(`Missing capability ${name}`))
+		const result = yield* legacy(
+			'profiles.callProfileCapability.callCapabilityAsWebsite',
+			() => callCapabilityAsWebsite(scope.ctx, capability, args),
+		)
+		return result && typeof result === 'object'
+			? (result as Record<string, unknown>)
+			: {}
+	},
+)
 
-async function callTokenOperation(
+const callTokenOperation = Effect.fn('profiles.callTokenOperation')(function* (
 	scope: ProfilesScope,
 	env: Env,
 	operationId: 'tokenList' | 'tokenCreate' | 'tokenRevoke',
 	params: Record<string, unknown>,
-): Promise<Record<string, unknown>> {
+): Effect.fn.Return<Record<string, unknown>, unknown> {
 	const callerContext = scope.ctx.callerContext
 	const user = callerContext.user
-	if (!user) throw new Error('Profile tokens need a signed-in person.')
-	const result = await invokeApiOperation({
-		operationId,
-		params,
-		ctx: createApiInvocationContext({
-			env,
-			callerContext: { ...callerContext, user },
-			principal: { kind: 'mcp' },
-		}),
-	})
+	if (!user)
+		return yield* Effect.fail(
+			new Error('Profile tokens need a signed-in person.'),
+		)
+	const result = yield* legacy(
+		'profiles.callTokenOperation.invokeApiOperation',
+		() =>
+			invokeApiOperation({
+				operationId,
+				params,
+				ctx: createApiInvocationContext({
+					env,
+					callerContext: { ...callerContext, user },
+					principal: { kind: 'mcp' },
+				}),
+			}),
+	)
 	return result && typeof result === 'object'
 		? (result as Record<string, unknown>)
 		: {}
-}
+})
 
 function failureOf(error: unknown): ProfilesFailure | null {
 	const failure = readExecutionContextFailure(error)
@@ -126,21 +154,31 @@ function failureOf(error: unknown): ProfilesFailure | null {
 	return { ok: false, error: failure.error, message: failure.message }
 }
 
-async function runScoped<T>(
+const runScoped = Effect.fn('profiles.runScoped')(function* <T>(
 	input: ScopedInput,
-	run: (scope: ProfilesScope) => Promise<T>,
-): Promise<T | ProfilesFailure> {
-	const scope = await loadScope(input)
+	run: (scope: ProfilesScope) => Effect.Effect<T, unknown>,
+): Effect.fn.Return<T | ProfilesFailure, unknown> {
+	const scope = yield* loadScope(input)
 	if (!scope)
-		return { ok: false, error: 'not_found', message: 'Organization not found.' }
-	try {
-		return await run(scope)
-	} catch (error) {
-		const failure = failureOf(error)
-		if (failure) return failure
-		throw error
-	}
-}
+		return {
+			ok: false as const,
+			error: 'not_found' as const,
+			message: 'Organization not found.',
+		}
+	return yield* Effect.gen(function* () {
+		return yield* run(scope)
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				const failure = failureOf(error)
+				if (failure) return failure
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})
 
 function text(value: unknown): string | null {
 	return typeof value === 'string' && value ? value : null
@@ -167,7 +205,7 @@ function chunks<T>(items: ReadonlyArray<T>, size = 90) {
 	return out
 }
 
-async function packageLabels(
+const packageLabels = Effect.fn('profiles.packageLabels')(function* (
 	db: D1Database,
 	orgSlug: string,
 	ids: Array<string>,
@@ -176,13 +214,15 @@ async function packageLabels(
 	if (!ids.length) return labels
 	const rows = []
 	for (const batch of chunks(ids)) {
-		const result = await db
-			.prepare(
-				`SELECT id, name, kody_id FROM saved_packages
+		const result = yield* d1('profiles.packageLabels.all', () =>
+			db
+				.prepare(
+					`SELECT id, name, kody_id FROM saved_packages
 				 WHERE id IN (${inList(batch)})${andLiveDeletedAtSql()}`,
-			)
-			.bind(...batch)
-			.all<{ id: string; name: string; kody_id: string }>()
+				)
+				.bind(...batch)
+				.all<{ id: string; name: string; kody_id: string }>(),
+		).pipe(Effect.mapError(outboundCause))
 		rows.push(...(result.results ?? []))
 	}
 	for (const row of rows) {
@@ -195,32 +235,37 @@ async function packageLabels(
 		})
 	}
 	return labels
-}
+})
 
-async function usernames(db: D1Database, ids: Array<string>) {
+const usernames = Effect.fn('profiles.usernames')(function* (
+	db: D1Database,
+	ids: Array<string>,
+) {
 	const names = new Map<string, string>()
 	if (!ids.length) return names
 	for (const batch of chunks(ids)) {
-		const rows = await db
-			.prepare(
-				`SELECT stable_user_id, username FROM users
+		const rows = yield* d1('profiles.usernames.all', () =>
+			db
+				.prepare(
+					`SELECT stable_user_id, username FROM users
 				 WHERE stable_user_id IN (${inList(batch)})${andLiveDeletedAtSql()}`,
-			)
-			.bind(...batch)
-			.all<{ stable_user_id: string; username: string }>()
+				)
+				.bind(...batch)
+				.all<{ stable_user_id: string; username: string }>(),
+		).pipe(Effect.mapError(outboundCause))
 		for (const row of rows.results ?? []) {
 			names.set(row.stable_user_id, row.username)
 		}
 	}
 	return names
-}
+})
 
-async function toProfileItems(
+const toProfileItems = Effect.fn('profiles.toProfileItems')(function* (
 	db: D1Database,
 	orgSlug: string,
 	orgId: string,
 	raw: Array<Record<string, unknown>>,
-): Promise<Array<ProfileItem>> {
+): Effect.fn.Return<Array<ProfileItem>, unknown> {
 	const packageIds = new Set<string>()
 	const people = new Set<string>()
 	for (const profile of raw) {
@@ -231,10 +276,10 @@ async function toProfileItems(
 			if (grant.resourceType === 'package' && id) packageIds.add(id)
 		}
 	}
-	const [packages, handles] = await Promise.all([
-		packageLabels(db, orgSlug, [...packageIds]),
-		usernames(db, [...people]),
-	])
+	const [packages, handles] = yield* Effect.all(
+		[packageLabels(db, orgSlug, [...packageIds]), usernames(db, [...people])],
+		{ concurrency: 'unbounded' },
+	)
 	return raw.flatMap((profile) => {
 		const id = text(profile.id)
 		const name = text(profile.name)
@@ -291,7 +336,7 @@ async function toProfileItems(
 			},
 		]
 	})
-}
+})
 
 function toTokenItems(value: unknown, orgId: string): Array<ProfileTokenItem> {
 	return rawProfiles(value).flatMap((token) => {
@@ -325,21 +370,23 @@ function toTokenItems(value: unknown, orgId: string): Array<ProfileTokenItem> {
 	})
 }
 
-async function loadGrantOptions(
+const loadGrantOptions = Effect.fn('profiles.loadGrantOptions')(function* (
 	env: Env,
 	request: RequestContext | null | undefined,
 	orgId: string,
 	orgSlug: string,
-): Promise<Array<ProfileGrantOption>> {
+): Effect.fn.Return<Array<ProfileGrantOption>, unknown> {
 	const db = env.APP_DB
-	const packages = await db
-		.prepare(
-			`SELECT id, name FROM saved_packages
+	const packages = yield* d1('profiles.loadGrantOptions.all', () =>
+		db
+			.prepare(
+				`SELECT id, name FROM saved_packages
 			 WHERE user_id = ?${andLiveDeletedAtSql()}
 			 ORDER BY name ASC LIMIT ?`,
-		)
-		.bind(orgId, maxPackageGrantOptions)
-		.all<{ id: string; name: string }>()
+			)
+			.bind(orgId, maxPackageGrantOptions)
+			.all<{ id: string; name: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return [
 		{
 			resourceType: 'org',
@@ -353,114 +400,140 @@ async function loadGrantOptions(
 			label: row.name,
 			permissions: [...packageCollaboratorPermissions],
 		})),
-		...(await loadSecretGrantOptions(env, request, orgId)),
+		...(yield* loadSecretGrantOptions(env, request, orgId)),
 	]
-}
+})
 
 /** Org secrets and vaults the person can use, with "read locally" (ADR 0097). */
-async function loadSecretGrantOptions(
-	env: Env,
-	request: RequestContext | null | undefined,
-	orgId: string,
-): Promise<Array<ProfileGrantOption>> {
-	if (!request) return []
-	const [credentials, providers] = await Promise.all([
-		listCredentialsForViewer({ env, request }),
-		listCredentialProviderBindings(env.APP_DB, orgId),
-	])
-	const permissions = ['secret:use', 'secret:read_local']
-	return [
-		...credentials
-			.filter(
-				(item) =>
-					item.kind === 'secret' &&
-					item.scope === 'org' &&
-					item.packageId === null,
-			)
-			.slice(0, maxSecretGrantOptions)
-			.map((item) => ({
+const loadSecretGrantOptions = Effect.fn('profiles.loadSecretGrantOptions')(
+	function* (
+		env: Env,
+		request: RequestContext | null | undefined,
+		orgId: string,
+	): Effect.fn.Return<Array<ProfileGrantOption>, unknown> {
+		if (!request) return []
+		const [credentials, providers] = yield* Effect.all(
+			[
+				legacy('profiles.loadSecretGrantOptions.listCredentialsForViewer', () =>
+					listCredentialsForViewer({ env, request }),
+				),
+				legacy(
+					'profiles.loadSecretGrantOptions.listCredentialProviderBindings',
+					() => listCredentialProviderBindings(env.APP_DB, orgId),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
+		const permissions = ['secret:use', 'secret:read_local']
+		return [
+			...credentials
+				.filter(
+					(item) =>
+						item.kind === 'secret' &&
+						item.scope === 'org' &&
+						item.packageId === null,
+				)
+				.slice(0, maxSecretGrantOptions)
+				.map((item) => ({
+					resourceType: 'credential',
+					resourceId: item.id,
+					label: item.name,
+					permissions,
+				})),
+			...providers.map((binding) => ({
 				resourceType: 'credential',
-				resourceId: item.id,
-				label: item.name,
+				resourceId: binding.id,
+				label: binding.provider ?? binding.providerId,
 				permissions,
 			})),
-		...providers.map((binding) => ({
-			resourceType: 'credential',
-			resourceId: binding.id,
-			label: binding.provider ?? binding.providerId,
-			permissions,
-		})),
-	]
-}
+		]
+	},
+)
 
-export async function loadProfilesPageData(
-	input: ScopedInput & { allMembers: boolean },
-): Promise<ProfilesPageData | { notFound: true }> {
-	const scope = await loadScope(input)
-	if (!scope) return { notFound: true }
-	const db = input.env.APP_DB
-	const org = scope.binding.org
-	const userId = input.user.mcpUser.userId
-	if (!(await isProfilesEnabledFor(db, userId, org.id))) {
-		return { enabled: false, orgSlug: input.orgSlug }
-	}
-	const isOwner =
-		scope.personal ||
-		scope.binding.role === 'owner' ||
-		scope.binding.role === 'admin'
-	const allMembers = input.allMembers && isOwner && !scope.personal
-	const viewer = { userId, username: input.user.username, isOwner }
-	try {
-		const [listed, tokens, grantOptions] = await Promise.all([
-			callProfileCapability(
-				scope,
-				'profileList',
-				allMembers ? { all_members: true } : {},
-			),
-			callTokenOperation(scope, input.env, 'tokenList', {
-				include_inactive: true,
-			}),
-			loadGrantOptions(
-				input.env,
-				scope.ctx.callerContext.request,
-				org.id,
-				input.orgSlug,
-			),
-		])
-		return {
-			enabled: true,
-			orgSlug: input.orgSlug,
-			orgId: org.id,
-			personalOrg: scope.personal,
-			viewer,
-			allMembers,
-			profiles: await toProfileItems(
-				db,
-				input.orgSlug,
-				org.id,
-				rawProfiles(listed.profiles),
-			),
-			tokens: toTokenItems(tokens.tokens, org.id),
-			grantOptions,
-			listError: null,
+export const loadProfilesPageData = Effect.fn('profiles.loadProfilesPageData')(
+	function* (
+		input: ScopedInput & { allMembers: boolean },
+	): Effect.fn.Return<ProfilesPageData | { notFound: true }, unknown> {
+		const scope = yield* loadScope(input)
+		if (!scope) return { notFound: true as const }
+		const db = input.env.APP_DB
+		const org = scope.binding.org
+		const userId = input.user.mcpUser.userId
+		if (
+			!(yield* legacy(
+				'profiles.loadProfilesPageData.isProfilesEnabledFor',
+				() => isProfilesEnabledFor(db, userId, org.id),
+			))
+		) {
+			return { enabled: false as const, orgSlug: input.orgSlug }
 		}
-	} catch (error) {
-		const failure = failureOf(error)
-		if (!failure) throw error
-		return {
-			enabled: true,
-			orgSlug: input.orgSlug,
-			orgId: org.id,
-			personalOrg: scope.personal,
-			viewer,
-			allMembers,
-			profiles: [],
-			tokens: [],
-			grantOptions: [],
-			listError: failure.message,
-		}
-	}
-}
+		const isOwner =
+			scope.personal ||
+			scope.binding.role === 'owner' ||
+			scope.binding.role === 'admin'
+		const allMembers = input.allMembers && isOwner && !scope.personal
+		const viewer = { userId, username: input.user.username, isOwner }
+		return yield* Effect.gen(function* () {
+			const [listed, tokens, grantOptions] = yield* Effect.all(
+				[
+					callProfileCapability(
+						scope,
+						'profileList',
+						allMembers ? { all_members: true } : {},
+					),
+					callTokenOperation(scope, input.env, 'tokenList', {
+						include_inactive: true,
+					}),
+					loadGrantOptions(
+						input.env,
+						scope.ctx.callerContext.request,
+						org.id,
+						input.orgSlug,
+					),
+				],
+				{ concurrency: 'unbounded' },
+			)
+			return {
+				enabled: true as const,
+				orgSlug: input.orgSlug,
+				orgId: org.id,
+				personalOrg: scope.personal,
+				viewer,
+				allMembers,
+				profiles: yield* toProfileItems(
+					db,
+					input.orgSlug,
+					org.id,
+					rawProfiles(listed.profiles),
+				),
+				tokens: toTokenItems(tokens.tokens, org.id),
+				grantOptions,
+				listError: null,
+			}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+					const error = Cause.squash(cause)
+					const failure = failureOf(error)
+					if (!failure) return yield* Effect.fail(error)
+					return {
+						enabled: true as const,
+						orgSlug: input.orgSlug,
+						orgId: org.id,
+						personalOrg: scope.personal,
+						viewer,
+						allMembers,
+						profiles: [],
+						tokens: [],
+						grantOptions: [],
+						listError: failure.message,
+					}
+				}),
+			),
+		)
+	},
+)
 
 export type ProfileGrantInput = {
 	resourceType: string
@@ -468,82 +541,103 @@ export type ProfileGrantInput = {
 	permissions: Array<string>
 }
 
-export async function createProfileForUser(
-	input: ScopedInput & {
-		name: string
-		parentProfileId: string | null
-		expiresAt: string | null
-		grants: Array<ProfileGrantInput>
+export const createProfileForUser = Effect.fn('profiles.createProfileForUser')(
+	function* (
+		input: ScopedInput & {
+			name: string
+			parentProfileId: string | null
+			expiresAt: string | null
+			grants: Array<ProfileGrantInput>
+		},
+	) {
+		return yield* runScoped(
+			input,
+			Effect.fnUntraced(function* (scope) {
+				const created = yield* callProfileCapability(scope, 'profileCreate', {
+					name: input.name,
+					...(input.parentProfileId
+						? { parent_profile_id: input.parentProfileId }
+						: {}),
+					...(input.expiresAt ? { expires_at: input.expiresAt } : {}),
+					grants: input.grants.map((grant) => ({
+						resource_type: grant.resourceType,
+						resource_id: grant.resourceId,
+						permissions: grant.permissions,
+					})),
+				})
+				return { ok: true as const, profileId: text(created.id) }
+			}),
+		)
 	},
-) {
-	return runScoped(input, async (scope) => {
-		const created = await callProfileCapability(scope, 'profileCreate', {
-			name: input.name,
-			...(input.parentProfileId
-				? { parent_profile_id: input.parentProfileId }
-				: {}),
-			...(input.expiresAt ? { expires_at: input.expiresAt } : {}),
-			grants: input.grants.map((grant) => ({
-				resource_type: grant.resourceType,
-				resource_id: grant.resourceId,
-				permissions: grant.permissions,
-			})),
-		})
-		return { ok: true as const, profileId: text(created.id) }
-	})
-}
+)
 
-export async function shortenProfileExpiryForUser(
-	input: ScopedInput & { profileId: string; expiresAt: string },
-) {
-	return runScoped(input, async (scope) => {
-		await callProfileCapability(scope, 'profileUpdate', {
-			profile_id: input.profileId,
-			expires_at: input.expiresAt,
-		})
-		return { ok: true as const }
-	})
-}
+export const shortenProfileExpiryForUser = Effect.fn(
+	'profiles.shortenProfileExpiryForUser',
+)(function* (input: ScopedInput & { profileId: string; expiresAt: string }) {
+	return yield* runScoped(
+		input,
+		Effect.fnUntraced(function* (scope) {
+			yield* callProfileCapability(scope, 'profileUpdate', {
+				profile_id: input.profileId,
+				expires_at: input.expiresAt,
+			})
+			return { ok: true as const }
+		}),
+	)
+})
 
-export async function revokeProfileForUser(
-	input: ScopedInput & { profileId: string },
-) {
-	return runScoped(input, async (scope) => {
-		await callProfileCapability(scope, 'profileRevoke', {
-			profile_id: input.profileId,
-		})
-		return { ok: true as const }
-	})
-}
+export const revokeProfileForUser = Effect.fn('profiles.revokeProfileForUser')(
+	function* (input: ScopedInput & { profileId: string }) {
+		return yield* runScoped(
+			input,
+			Effect.fnUntraced(function* (scope) {
+				yield* callProfileCapability(scope, 'profileRevoke', {
+					profile_id: input.profileId,
+				})
+				return { ok: true as const }
+			}),
+		)
+	},
+)
 
-export async function grantProfileAccessForUser(
+export const grantProfileAccessForUser = Effect.fn(
+	'profiles.grantProfileAccessForUser',
+)(function* (
 	input: ScopedInput & { profileId: string; grant: ProfileGrantInput },
 ) {
-	return runScoped(input, async (scope) => {
-		await callProfileCapability(scope, 'accessGrant', {
-			resource_type: input.grant.resourceType,
-			resource_id: input.grant.resourceId,
-			subject_type: 'profile',
-			subject_id: input.profileId,
-			permissions: input.grant.permissions,
-		})
-		return { ok: true as const }
-	})
-}
+	return yield* runScoped(
+		input,
+		Effect.fnUntraced(function* (scope) {
+			yield* callProfileCapability(scope, 'accessGrant', {
+				resource_type: input.grant.resourceType,
+				resource_id: input.grant.resourceId,
+				subject_type: 'profile',
+				subject_id: input.profileId,
+				permissions: input.grant.permissions,
+			})
+			return { ok: true as const }
+		}),
+	)
+})
 
-export async function revokeProfileGrantForUser(
-	input: ScopedInput & { grantId: string },
-) {
-	return runScoped(input, async (scope) => {
-		await callProfileCapability(scope, 'accessRevoke', {
-			grant_id: input.grantId,
-		})
-		return { ok: true as const }
-	})
-}
+export const revokeProfileGrantForUser = Effect.fn(
+	'profiles.revokeProfileGrantForUser',
+)(function* (input: ScopedInput & { grantId: string }) {
+	return yield* runScoped(
+		input,
+		Effect.fnUntraced(function* (scope) {
+			yield* callProfileCapability(scope, 'accessRevoke', {
+				grant_id: input.grantId,
+			})
+			return { ok: true as const }
+		}),
+	)
+})
 
 /** The plaintext comes back once, to this response only; never log it. */
-export async function createProfileTokenForUser(
+export const createProfileTokenForUser = Effect.fn(
+	'profiles.createProfileTokenForUser',
+)(function* (
 	input: ScopedInput & {
 		profileId: string
 		name: string
@@ -551,39 +645,51 @@ export async function createProfileTokenForUser(
 		lifetime: 'short' | 'long'
 	},
 ) {
-	return runScoped(input, async (scope) => {
-		const created = await callTokenOperation(scope, input.env, 'tokenCreate', {
-			name: input.name,
-			profile_id: input.profileId,
-			scopes: input.scopes,
-			lifetime: input.lifetime,
-		})
-		const token = text(created.token)
-		const id = text(created.id)
-		if (!token || !id) throw new Error('tokenCreate returned no token.')
-		return { ok: true as const, tokenId: id, token }
-	})
-}
+	return yield* runScoped(
+		input,
+		Effect.fnUntraced(function* (scope) {
+			const created = yield* callTokenOperation(
+				scope,
+				input.env,
+				'tokenCreate',
+				{
+					name: input.name,
+					profile_id: input.profileId,
+					scopes: input.scopes,
+					lifetime: input.lifetime,
+				},
+			)
+			const token = text(created.token)
+			const id = text(created.id)
+			if (!token || !id)
+				return yield* Effect.fail(new Error('tokenCreate returned no token.'))
+			return { ok: true as const, tokenId: id, token }
+		}),
+	)
+})
 
-export async function revokeProfileTokenForUser(
-	input: ScopedInput & { tokenId: string },
-) {
-	return runScoped(input, async (scope) => {
-		const listed = await callTokenOperation(scope, input.env, 'tokenList', {
-			include_inactive: true,
-		})
-		const bound = toTokenItems(listed.tokens, scope.binding.org.id).some(
-			(token) => token.id === input.tokenId,
-		)
-		if (!bound)
-			return {
-				ok: false as const,
-				error: 'not_found',
-				message: 'That profile token was not found.',
-			}
-		await callTokenOperation(scope, input.env, 'tokenRevoke', {
-			token_id: input.tokenId,
-		})
-		return { ok: true as const }
-	})
-}
+export const revokeProfileTokenForUser = Effect.fn(
+	'profiles.revokeProfileTokenForUser',
+)(function* (input: ScopedInput & { tokenId: string }) {
+	return yield* runScoped(
+		input,
+		Effect.fnUntraced(function* (scope) {
+			const listed = yield* callTokenOperation(scope, input.env, 'tokenList', {
+				include_inactive: true,
+			})
+			const bound = toTokenItems(listed.tokens, scope.binding.org.id).some(
+				(token) => token.id === input.tokenId,
+			)
+			if (!bound)
+				return {
+					ok: false as const,
+					error: 'not_found' as const,
+					message: 'That profile token was not found.',
+				}
+			yield* callTokenOperation(scope, input.env, 'tokenRevoke', {
+				token_id: input.tokenId,
+			})
+			return { ok: true as const }
+		}),
+	)
+})

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import {
@@ -15,7 +17,9 @@ type AuthenticatedUser = NonNullable<
 	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
-export async function createAccountVaultItemCredential(input: {
+export const createAccountVaultItemCredential = Effect.fn(
+	'account-secret-providers.createAccountVaultItemCredential',
+)(function* (input: {
 	env: Env
 	user: AuthenticatedUser
 	bindingId: string
@@ -25,22 +29,32 @@ export async function createAccountVaultItemCredential(input: {
 	hosts: Array<string>
 	provider?: string
 }) {
-	await authorizeOrgWide(
-		{ env: input.env, request: input.user.request },
-		'secret:write',
+	yield* legacy(
+		'account-secret-providers.createAccountVaultItemCredential.authorizeOrgWide',
+		() =>
+			authorizeOrgWide(
+				{ env: input.env, request: input.user.request },
+				'secret:write',
+			),
 	)
-	await createVaultItemCredential({
-		...input,
-		ownerId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
-		audit: orgAuditWriterFromRequest(input.env, input.user.request),
-	})
-	return operationResult({ ok: true })
-}
+	yield* legacy(
+		'account-secret-providers.createAccountVaultItemCredential.createVaultItemCredential',
+		() =>
+			createVaultItemCredential({
+				...input,
+				ownerId: ownerIdFromCaller({
+					request: input.user.request,
+					user: input.user.mcpUser,
+				}),
+				audit: orgAuditWriterFromRequest(input.env, input.user.request),
+			}),
+	)
+	return operationResult({ ok: true as const })
+})
 
-export async function bindAccountSecretProvider(input: {
+export const bindAccountSecretProvider = Effect.fn(
+	'account-secret-providers.bindAccountSecretProvider',
+)(function* (input: {
 	env: Env
 	user: AuthenticatedUser
 	provider: string
@@ -50,78 +64,96 @@ export async function bindAccountSecretProvider(input: {
 	config: Record<string, string>
 	requestUrl: string
 }) {
-	const bound = await bindSecretProvider({
-		env: input.env,
-		baseUrl: new URL(input.requestUrl).origin,
-		userId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
-		providerId: input.provider.trim(),
-		packageId: input.packageId.trim(),
-		doorCredentialId: input.doorCredentialId,
-		doorSecretName: input.doorSecretName,
-		config: input.config,
-		audit: orgAuditWriterFromRequest(input.env, input.user.request),
-	})
-	return operationResult({ ok: true, bound })
-}
+	const bound = yield* legacy(
+		'account-secret-providers.bindAccountSecretProvider.bindSecretProvider',
+		() =>
+			bindSecretProvider({
+				env: input.env,
+				baseUrl: new URL(input.requestUrl).origin,
+				userId: ownerIdFromCaller({
+					request: input.user.request,
+					user: input.user.mcpUser,
+				}),
+				providerId: input.provider.trim(),
+				packageId: input.packageId.trim(),
+				doorCredentialId: input.doorCredentialId,
+				doorSecretName: input.doorSecretName,
+				config: input.config,
+				audit: orgAuditWriterFromRequest(input.env, input.user.request),
+			}),
+	)
+	return operationResult({ ok: true as const, bound })
+})
 
-export async function unbindAccountSecretProvider(input: {
-	env: Env
-	user: AuthenticatedUser
-	provider: string
-}) {
-	await unbindSecretProvider({
-		env: input.env,
-		userId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
-		providerId: input.provider.trim(),
-		audit: orgAuditWriterFromRequest(input.env, input.user.request),
-	})
-	return operationResult({ ok: true })
-}
+export const unbindAccountSecretProvider = Effect.fn(
+	'account-secret-providers.unbindAccountSecretProvider',
+)(function* (input: { env: Env; user: AuthenticatedUser; provider: string }) {
+	yield* legacy(
+		'account-secret-providers.unbindAccountSecretProvider.unbindSecretProvider',
+		() =>
+			unbindSecretProvider({
+				env: input.env,
+				userId: ownerIdFromCaller({
+					request: input.user.request,
+					user: input.user.mcpUser,
+				}),
+				providerId: input.provider.trim(),
+				audit: orgAuditWriterFromRequest(input.env, input.user.request),
+			}),
+	)
+	return operationResult({ ok: true as const })
+})
 
-export async function grantAccountSecretProvider(input: {
-	env: Env
-	user: AuthenticatedUser
-	provider: string
-	ref: string
-	packageId: string
-}) {
-	const granted = await grantSecretProviderToPackage({
-		env: input.env,
-		userId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
-		providerId: input.provider.trim(),
-		ref: input.ref.trim(),
-		packageId: input.packageId.trim(),
-		audit: orgAuditWriterFromRequest(input.env, input.user.request),
-	})
-	return operationResult({ ok: true, granted })
-}
-
-export async function revokeAccountSecretProvider(input: {
+export const grantAccountSecretProvider = Effect.fn(
+	'account-secret-providers.grantAccountSecretProvider',
+)(function* (input: {
 	env: Env
 	user: AuthenticatedUser
 	provider: string
 	ref: string
 	packageId: string
 }) {
-	await revokeSecretProviderGrant({
-		env: input.env,
-		userId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
-		providerId: input.provider.trim(),
-		ref: input.ref.trim(),
-		packageId: input.packageId.trim(),
-		audit: orgAuditWriterFromRequest(input.env, input.user.request),
-	})
-	return operationResult({ ok: true })
-}
+	const granted = yield* legacy(
+		'account-secret-providers.grantAccountSecretProvider.grantSecretProviderToPackage',
+		() =>
+			grantSecretProviderToPackage({
+				env: input.env,
+				userId: ownerIdFromCaller({
+					request: input.user.request,
+					user: input.user.mcpUser,
+				}),
+				providerId: input.provider.trim(),
+				ref: input.ref.trim(),
+				packageId: input.packageId.trim(),
+				audit: orgAuditWriterFromRequest(input.env, input.user.request),
+			}),
+	)
+	return operationResult({ ok: true as const, granted })
+})
+
+export const revokeAccountSecretProvider = Effect.fn(
+	'account-secret-providers.revokeAccountSecretProvider',
+)(function* (input: {
+	env: Env
+	user: AuthenticatedUser
+	provider: string
+	ref: string
+	packageId: string
+}) {
+	yield* legacy(
+		'account-secret-providers.revokeAccountSecretProvider.revokeSecretProviderGrant',
+		() =>
+			revokeSecretProviderGrant({
+				env: input.env,
+				userId: ownerIdFromCaller({
+					request: input.user.request,
+					user: input.user.mcpUser,
+				}),
+				providerId: input.provider.trim(),
+				ref: input.ref.trim(),
+				packageId: input.packageId.trim(),
+				audit: orgAuditWriterFromRequest(input.env, input.user.request),
+			}),
+	)
+	return operationResult({ ok: true as const })
+})

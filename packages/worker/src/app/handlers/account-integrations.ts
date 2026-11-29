@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import { toOauthAppPublic } from '#mcp/capabilities/integrations/oauth-app-shared.ts'
@@ -22,13 +25,15 @@ import type {
 	approvePackageSchema,
 } from '#universal/integration-mutations.ts'
 
-export async function setAccountIntegrationUsage(
+export const setAccountIntegrationUsage = Effect.fn(
+	'account-integrations.setAccountIntegrationUsage',
+)(function* (
 	input: {
 		env: Env
 		user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
 	} & z.infer<typeof setUsageSchema>,
 ) {
-	await requireWebsiteIntegrationPermission({
+	yield* requireWebsiteIntegrationPermission({
 		env: input.env,
 		user: input.user,
 		permission: 'integration:write',
@@ -37,34 +42,43 @@ export async function setAccountIntegrationUsage(
 	})
 	const allowedPackageIds =
 		input.usageMode === 'packages' ? (input.allowedPackageIds ?? []) : []
-	const updated = await setIntegrationUsage({
-		env: input.env,
-		userId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
-		name: input.name,
-		usageMode: input.usageMode,
-		allowedPackageIds,
-		audit: orgAuditWriterFromRequest(input.env, input.user.request),
-	})
+	const updated = yield* legacy(
+		'account-integrations.setAccountIntegrationUsage.setIntegrationUsage',
+		() =>
+			setIntegrationUsage({
+				env: input.env,
+				userId: ownerIdFromCaller({
+					request: input.user.request,
+					user: input.user.mcpUser,
+				}),
+				name: input.name,
+				usageMode: input.usageMode,
+				allowedPackageIds,
+				audit: orgAuditWriterFromRequest(input.env, input.user.request),
+			}),
+	)
 	if (!updated) {
-		return operationResult({ ok: false, error: 'Connection not found.' }, 404)
+		return operationResult(
+			{ ok: false as const, error: 'Connection not found.' as const },
+			404,
+		)
 	}
 	return operationResult({
-		ok: true,
+		ok: true as const,
 		usageMode: updated.usageMode,
 		allowedPackageIds: updated.allowedPackageIds,
 	})
-}
+})
 
-export async function approveAccountIntegrationPackage(
+export const approveAccountIntegrationPackage = Effect.fn(
+	'account-integrations.approveAccountIntegrationPackage',
+)(function* (
 	input: {
 		env: Env
 		user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
 	} & z.infer<typeof approvePackageSchema>,
 ) {
-	await requireWebsiteIntegrationPermission({
+	yield* requireWebsiteIntegrationPermission({
 		env: input.env,
 		user: input.user,
 		permission: 'integration:write',
@@ -75,70 +89,93 @@ export async function approveAccountIntegrationPackage(
 		request: input.user.request,
 		user: input.user.mcpUser,
 	})
-	const savedPackage = (
-		await listSavedPackagesByUserId(input.env.APP_DB, {
-			userId,
-		})
-	).find((entry) => entry.id === input.packageId)
+	const savedPackage = (yield* legacy(
+		'account-integrations.approveAccountIntegrationPackage.listSavedPackagesByUserId',
+		() =>
+			listSavedPackagesByUserId(input.env.APP_DB, {
+				userId,
+			}),
+	)).find((entry) => entry.id === input.packageId)
 	if (!savedPackage) {
 		return operationResult(
-			{ ok: false, error: 'That package is not on this account.' },
+			{
+				ok: false as const,
+				error: 'That package is not on this account.' as const,
+			},
 			400,
 		)
 	}
-	const updated = await grantIntegrationPackage({
-		env: input.env,
-		userId,
-		name: input.name,
-		packageId: input.packageId,
-		audit: orgAuditWriterFromRequest(input.env, input.user.request),
-	})
+	const updated = yield* legacy(
+		'account-integrations.approveAccountIntegrationPackage.grantIntegrationPackage',
+		() =>
+			grantIntegrationPackage({
+				env: input.env,
+				userId,
+				name: input.name,
+				packageId: input.packageId,
+				audit: orgAuditWriterFromRequest(input.env, input.user.request),
+			}),
+	)
 	if (!updated) {
-		return operationResult({ ok: false, error: 'Connection not found.' }, 404)
+		return operationResult(
+			{ ok: false as const, error: 'Connection not found.' as const },
+			404,
+		)
 	}
 	return operationResult({
-		ok: true,
+		ok: true as const,
 		alreadyGranted:
 			updated.usageMode === 'any' ||
 			updated.allowedPackageIds.includes(input.packageId),
 		usageMode: updated.usageMode,
 		allowedPackageIds: updated.allowedPackageIds,
 	})
-}
+})
 
-export async function disconnectAccountIntegration(input: {
+export const disconnectAccountIntegration = Effect.fn(
+	'account-integrations.disconnectAccountIntegration',
+)(function* (input: {
 	env: Env
 	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
 	name: string
 }) {
-	await requireWebsiteIntegrationPermission({
+	yield* requireWebsiteIntegrationPermission({
 		env: input.env,
 		user: input.user,
 		permission: 'integration:delete',
 		action: 'disconnect connections',
 		connectionName: input.name,
 	})
-	const deleted = await deleteIntegration({
-		env: input.env,
-		userId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
-		name: input.name,
-		audit: orgAuditWriterFromRequest(input.env, input.user.request),
-	})
+	const deleted = yield* legacy(
+		'account-integrations.disconnectAccountIntegration.deleteIntegration',
+		() =>
+			deleteIntegration({
+				env: input.env,
+				userId: ownerIdFromCaller({
+					request: input.user.request,
+					user: input.user.mcpUser,
+				}),
+				name: input.name,
+				audit: orgAuditWriterFromRequest(input.env, input.user.request),
+			}),
+	)
 	if (!deleted) {
-		return operationResult({ ok: false, error: 'Connection not found.' }, 404)
+		return operationResult(
+			{ ok: false as const, error: 'Connection not found.' as const },
+			404,
+		)
 	}
-	return operationResult({ ok: true, deleted: true })
-}
+	return operationResult({ ok: true as const, deleted: true })
+})
 
-export async function deleteAccountOauthApp(input: {
+export const deleteAccountOauthApp = Effect.fn(
+	'account-integrations.deleteAccountOauthApp',
+)(function* (input: {
 	env: Env
 	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
 	appSlug: string
 }) {
-	await requireWebsiteIntegrationPermission({
+	yield* requireWebsiteIntegrationPermission({
 		env: input.env,
 		user: input.user,
 		permission: 'integration:delete',
@@ -148,37 +185,53 @@ export async function deleteAccountOauthApp(input: {
 		request: input.user.request,
 		user: input.user.mcpUser,
 	})
-	const existing = await getOauthApp({
-		env: input.env,
-		userId,
-		slug: input.appSlug,
-	})
+	const existing = yield* legacy(
+		'account-integrations.deleteAccountOauthApp.getOauthApp',
+		() =>
+			getOauthApp({
+				env: input.env,
+				userId,
+				slug: input.appSlug,
+			}),
+	)
 	if (!existing) {
-		return operationResult({ ok: false, error: 'OAuth app not found.' }, 404)
+		return operationResult(
+			{ ok: false as const, error: 'OAuth app not found.' as const },
+			404,
+		)
 	}
-	const result = await deleteOauthAppWithConnections({
-		env: input.env,
-		userId,
-		slug: existing.slug,
-		audit: orgAuditWriterFromRequest(input.env, input.user.request),
-	})
+	const result = yield* legacy(
+		'account-integrations.deleteAccountOauthApp.deleteOauthAppWithConnections',
+		() =>
+			deleteOauthAppWithConnections({
+				env: input.env,
+				userId,
+				slug: existing.slug,
+				audit: orgAuditWriterFromRequest(input.env, input.user.request),
+			}),
+	)
 	if (!result.deleted) {
-		return operationResult({ ok: false, error: 'OAuth app not found.' }, 404)
+		return operationResult(
+			{ ok: false as const, error: 'OAuth app not found.' as const },
+			404,
+		)
 	}
 	return operationResult({
-		ok: true,
+		ok: true as const,
 		deleted: true,
 		connectionNames: result.connectionNames,
 	})
-}
+})
 
-export async function rotateAccountOauthAppCredentials(
+export const rotateAccountOauthAppCredentials = Effect.fn(
+	'account-integrations.rotateAccountOauthAppCredentials',
+)(function* (
 	input: {
 		env: Env
 		user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
 	} & z.infer<typeof rotateOauthAppCredentialsSchema>,
 ) {
-	await requireWebsiteIntegrationPermission({
+	yield* requireWebsiteIntegrationPermission({
 		env: input.env,
 		user: input.user,
 		permission: 'integration:write',
@@ -188,39 +241,61 @@ export async function rotateAccountOauthAppCredentials(
 		request: input.user.request,
 		user: input.user.mcpUser,
 	})
-	const existing = await getOauthApp({
-		env: input.env,
-		userId,
-		slug: input.appSlug,
-	})
+	const existing = yield* legacy(
+		'account-integrations.rotateAccountOauthAppCredentials.getOauthApp',
+		() =>
+			getOauthApp({
+				env: input.env,
+				userId,
+				slug: input.appSlug,
+			}),
+	)
 	if (!existing) {
-		return operationResult({ ok: false, error: 'OAuth app not found.' }, 404)
+		return operationResult(
+			{ ok: false as const, error: 'OAuth app not found.' as const },
+			404,
+		)
 	}
 
 	const nextClientId = input.clientId?.trim() || existing.clientId
 
-	try {
+	return yield* Effect.gen(function* () {
 		// One write: a new client id drops the old secret unless a new one comes with it.
-		const rotated = await rotateOauthAppClientCredentials({
-			env: input.env,
-			userId,
-			slug: existing.slug,
-			clientId: nextClientId,
-			...(input.clientSecret
-				? {
-						clientSecretEncrypted: await encryptUserOauthAppClientSecret({
-							env: input.env,
-							userId,
-							slug: existing.slug,
-							value: input.clientSecret,
-						}),
-					}
-				: {}),
+		const rotated = yield* Effect.gen(function* () {
+			const argument1 = yield* legacy(
+				'account-integrations.rotateAccountOauthAppCredentials.encryptUserOauthAppClientSecret',
+				() =>
+					encryptUserOauthAppClientSecret({
+						env: input.env,
+						userId,
+						slug: existing.slug,
+						value: input.clientSecret!,
+					}),
+			)
+			return yield* legacy(
+				'account-integrations.rotateAccountOauthAppCredentials.rotateOauthAppClientCredentials',
+				() =>
+					rotateOauthAppClientCredentials({
+						env: input.env,
+						userId,
+						slug: existing.slug,
+						clientId: nextClientId,
+						...(input.clientSecret
+							? {
+									clientSecretEncrypted: argument1,
+								}
+							: {}),
+					}),
+			)
 		})
-		const joined = await listJoinedIntegrations({
-			env: input.env,
-			userId,
-		})
+		const joined = yield* legacy(
+			'account-integrations.rotateAccountOauthAppCredentials.listJoinedIntegrations',
+			() =>
+				listJoinedIntegrations({
+					env: input.env,
+					userId,
+				}),
+		)
 		const connections = joined
 			.filter((entry) => entry.app.slug === rotated.slug)
 			.map(({ connection }) => ({
@@ -228,22 +303,28 @@ export async function rotateAccountOauthAppCredentials(
 				accountLabel: connection.accountLabel,
 			}))
 		return operationResult({
-			ok: true,
+			ok: true as const,
 			app: toOauthAppPublic(
 				{ ...rotated, connectionCount: connections.length },
 				connections,
 			),
 		})
-	} catch (error) {
-		return operationResult(
-			{
-				ok: false,
-				error:
-					error instanceof Error
-						? error.message
-						: 'Unable to rotate OAuth app credentials.',
-			},
-			400,
-		)
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				return operationResult(
+					{
+						ok: false as const,
+						error:
+							error instanceof Error
+								? error.message
+								: 'Unable to rotate OAuth app credentials.',
+					},
+					400,
+				)
+			}),
+		),
+	)
+})

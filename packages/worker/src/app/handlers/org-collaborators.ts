@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	orgHasPermission,
 	type ManagedOrg,
@@ -11,21 +13,35 @@ import type {
 	OrgGrantView,
 } from '#universal/loader-data.ts'
 
-export async function loadOrgCollaboratorsData(input: {
+export const loadOrgCollaboratorsData = Effect.fn(
+	'org-collaborators.loadOrgCollaboratorsData',
+)(function* (input: {
 	env: Env
 	user: Parameters<typeof orgHasPermission>[1]
 	org: ManagedOrg
-}): Promise<OrgCollaboratorsLoaderData> {
+}): Effect.fn.Return<OrgCollaboratorsLoaderData, unknown> {
 	const canManage =
 		!input.org.personal &&
-		(await orgHasPermission(input.env, input.user, 'member:write'))
-	const [people, grants] = await Promise.all([
-		listOutsideCollaborators(input.env.APP_DB, input.org.id),
-		listOrgGrantsForView(input.env.APP_DB, input.org.id),
-	])
+		(yield* legacy(
+			'org-collaborators.loadOrgCollaboratorsData.orgHasPermission',
+			() => orgHasPermission(input.env, input.user, 'member:write'),
+		))
+	const [people, grants] = yield* Effect.all(
+		[
+			legacy(
+				'org-collaborators.loadOrgCollaboratorsData.listOutsideCollaborators',
+				() => listOutsideCollaborators(input.env.APP_DB, input.org.id),
+			),
+			legacy(
+				'org-collaborators.loadOrgCollaboratorsData.listOrgGrantsForView',
+				() => listOrgGrantsForView(input.env.APP_DB, input.org.id),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const grantsById = new Map(grants.map((grant) => [grant.id, grant]))
 	return {
-		ok: true,
+		ok: true as const,
 		org: input.org,
 		collaborators: people.map((person): OrgCollaboratorView => {
 			const personGrants: Array<OrgGrantView> = []
@@ -48,4 +64,4 @@ export async function loadOrgCollaboratorsData(input: {
 		}),
 		canManage,
 	}
-}
+})

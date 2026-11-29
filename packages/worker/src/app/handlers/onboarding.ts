@@ -1,3 +1,8 @@
+// effect-edge: server timing invokes Promise callbacks
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import {
 	personalOrgId,
@@ -67,30 +72,39 @@ import {
  * saved packages), so it only computes for verified users — unverified
  * accounts have nothing to derive and should not pay the probes.
  */
-export async function loadChecklist(
+export const loadChecklist = Effect.fn('onboarding.loadChecklist')(function* (
 	env: Env,
 	userId: OwnerId,
 	personId: OwnerId,
 	username: string,
 	hasMcpClient: boolean,
 	options?: { hasAccessWin?: boolean; hasSecondMcpClient?: boolean },
-): Promise<OnboardingChecklistLoaderData> {
-	const [checklist, dismissed] = await Promise.all([
-		deriveOnboardingChecklist({
-			env,
-			userId,
-			personId,
-			emailVerified: true,
-			hasMcpClient,
-			hasAccessWin: options?.hasAccessWin,
-			hasSecondMcpClient: options?.hasSecondMcpClient,
-		}),
-		readOnboardingChecklistDismissed({ env, personId }),
-	])
+): Effect.fn.Return<OnboardingChecklistLoaderData, unknown> {
+	const [checklist, dismissed] = yield* Effect.all(
+		[
+			legacy('onboarding.loadChecklist.deriveOnboardingChecklist', () =>
+				deriveOnboardingChecklist({
+					env,
+					userId,
+					personId,
+					emailVerified: true,
+					hasMcpClient,
+					hasAccessWin: options?.hasAccessWin,
+					hasSecondMcpClient: options?.hasSecondMcpClient,
+				}),
+			),
+			legacy('onboarding.loadChecklist.readOnboardingChecklistDismissed', () =>
+				readOnboardingChecklistDismissed({ env, personId }),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return { username, items: checklist.items, dismissed }
-}
+})
 
-export async function attachOnboardingProgress(
+export const attachOnboardingProgress = Effect.fn(
+	'onboarding.attachOnboardingProgress',
+)(function* (
 	env: Env,
 	userId: OwnerId,
 	personId: OwnerId,
@@ -98,15 +112,24 @@ export async function attachOnboardingProgress(
 	onboarding: OnboardingLoaderData,
 ) {
 	const [hasAccessWin, persistedPackageName, accessWinMemorySubject] =
-		await Promise.all([
-			loadOnboardingAccessWin(env, userId, personId),
-			loadPersistedPackageName(env, userId),
-			loadOnboardingAccessWinMemorySubject(env, userId),
-		])
+		yield* Effect.all(
+			[
+				legacy(
+					'onboarding.attachOnboardingProgress.loadOnboardingAccessWin',
+					() => loadOnboardingAccessWin(env, userId, personId),
+				),
+				loadPersistedPackageName(env, userId),
+				legacy(
+					'onboarding.attachOnboardingProgress.loadOnboardingAccessWinMemorySubject',
+					() => loadOnboardingAccessWinMemorySubject(env, userId),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
 	onboarding.hasAccessWin = hasAccessWin
 	onboarding.persistedPackageName = persistedPackageName
 	onboarding.accessWinMemorySubject = accessWinMemorySubject
-	onboarding.checklist = await loadChecklist(
+	onboarding.checklist = yield* loadChecklist(
 		env,
 		userId,
 		personId,
@@ -117,37 +140,52 @@ export async function attachOnboardingProgress(
 			hasSecondMcpClient: onboarding.hasSecondMcpClient,
 		},
 	)
-}
+})
 
-export async function loadPersistedPackageName(
+export const loadPersistedPackageName = Effect.fn(
+	'onboarding.loadPersistedPackageName',
+)(function* (
 	env: Pick<Env, 'APP_DB'>,
 	userId: OwnerId,
-): Promise<string | null> {
-	try {
-		const packages = await listSavedPackagesByUserId(env.APP_DB, { userId })
+): Effect.fn.Return<string | null, unknown> {
+	return yield* Effect.gen(function* () {
+		const packages = yield* legacy(
+			'onboarding.loadPersistedPackageName.listSavedPackagesByUserId',
+			() => listSavedPackagesByUserId(env.APP_DB, { userId }),
+		)
 		const name = packages[0]?.name?.trim()
 		return name ? name : null
-	} catch {
-		return null
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				return null
+			}),
+		),
+	)
+})
 
 /**
  * Official workspace MCP chooser cards for the wizard. When `userId` is set,
  * overlays saved MCP servers and hub connection state. Fails open to the
  * disconnected catalog so a hub or D1 blip never breaks the payload.
  */
-async function loadOnboardingMcpChooserOverlay(
-	env: Env,
-	userId?: OwnerId | null,
-) {
+const loadOnboardingMcpChooserOverlay = Effect.fn(
+	'onboarding.loadOnboardingMcpChooserOverlay',
+)(function* (env: Env, userId?: OwnerId | null) {
 	if (!userId) return { settings: [], statusByServerId: undefined }
-	try {
-		const settings = await listMcpServerSettings({ env, userId })
+	return yield* Effect.gen(function* () {
+		const settings = yield* legacy(
+			'onboarding.loadOnboardingMcpChooserOverlay.listMcpServerSettings',
+			() => listMcpServerSettings({ env, userId }),
+		)
 		if (settings.length === 0) {
 			return { settings: [], statusByServerId: undefined }
 		}
-		const snapshot = await loadMcpClientHubReadSnapshotOrNull({ env, userId })
+		const snapshot = yield* legacy(
+			'onboarding.loadOnboardingMcpChooserOverlay.loadMcpClientHubReadSnapshotOrNull',
+			() => loadMcpClientHubReadSnapshotOrNull({ env, userId }),
+		)
 		const statusByServerId = new Map(
 			settings.map((setting) => {
 				const server =
@@ -165,48 +203,73 @@ async function loadOnboardingMcpChooserOverlay(
 			}),
 		)
 		return { settings, statusByServerId }
-	} catch {
-		return { settings: [], statusByServerId: undefined }
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				return { settings: [], statusByServerId: undefined }
+			}),
+		),
+	)
+})
 
-export async function loadOnboardingFeaturedMcpServers(
+export const loadOnboardingFeaturedMcpServers = Effect.fn(
+	'onboarding.loadOnboardingFeaturedMcpServers',
+)(function* (
 	env: Env,
 	userId?: OwnerId | null,
-): Promise<Array<OnboardingFeaturedMcpServer>> {
+): Effect.fn.Return<Array<OnboardingFeaturedMcpServer>, unknown> {
 	if (!userId) return listDisconnectedOnboardingFeaturedMcpServers()
-	try {
-		const overlay = await loadOnboardingMcpChooserOverlay(env, userId)
+	return yield* Effect.gen(function* () {
+		const overlay = yield* loadOnboardingMcpChooserOverlay(env, userId)
 		if (overlay.settings.length === 0) {
 			return listDisconnectedOnboardingFeaturedMcpServers()
 		}
 		return overlayOnboardingFeaturedMcpServers(overlay)
-	} catch {
-		return listDisconnectedOnboardingFeaturedMcpServers()
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				return listDisconnectedOnboardingFeaturedMcpServers()
+			}),
+		),
+	)
+})
 
-export async function loadOnboardingCustomMcpServers(
+export const loadOnboardingCustomMcpServers = Effect.fn(
+	'onboarding.loadOnboardingCustomMcpServers',
+)(function* (
 	env: Env,
 	userId?: OwnerId | null,
-): Promise<Array<OnboardingCustomMcpServer>> {
+): Effect.fn.Return<Array<OnboardingCustomMcpServer>, unknown> {
 	if (!userId) return []
-	const overlay = await loadOnboardingMcpChooserOverlay(env, userId)
+	const overlay = yield* loadOnboardingMcpChooserOverlay(env, userId)
 	return listOnboardingCustomMcpServers(overlay)
-}
+})
 
-async function loadOnboardingChooserMcpState(
+const loadOnboardingChooserMcpState = Effect.fn(
+	'onboarding.loadOnboardingChooserMcpState',
+)(function* (
 	env: Env,
 	request: Request,
 	userId?: OwnerId | null,
-): Promise<{
-	featuredMcpServers: Array<OnboardingFeaturedMcpServer>
-	customMcpServers: Array<OnboardingCustomMcpServer>
-}> {
-	const [overlay, listings] = await Promise.all([
-		loadOnboardingMcpChooserOverlay(env, userId),
-		loadOnboardingMcpChooserListings(env, request),
-	])
+): Effect.fn.Return<
+	{
+		featuredMcpServers: Array<OnboardingFeaturedMcpServer>
+		customMcpServers: Array<OnboardingCustomMcpServer>
+	},
+	unknown
+> {
+	const [overlay, listings] = yield* Effect.all(
+		[
+			loadOnboardingMcpChooserOverlay(env, userId),
+			legacy(
+				'onboarding.loadOnboardingChooserMcpState.loadOnboardingMcpChooserListings',
+				() => loadOnboardingMcpChooserListings(env, request),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const featuredBase =
 		overlay.settings.length === 0
 			? listDisconnectedOnboardingFeaturedMcpServers()
@@ -218,23 +281,31 @@ async function loadOnboardingChooserMcpState(
 		),
 		customMcpServers: listOnboardingCustomMcpServers(overlay),
 	}
-}
+})
 
-export async function loadOnboardingChooserFields(
-	env: Env,
-	request: Request,
-	userId?: OwnerId | null,
-) {
+export const loadOnboardingChooserFields = Effect.fn(
+	'onboarding.loadOnboardingChooserFields',
+)(function* (env: Env, request: Request, userId?: OwnerId | null) {
 	const [featuredListings, chooser, featuredPlatformIntegrations] =
-		await Promise.all([
-			loadOnboardingFeaturedListings(env, request),
-			loadOnboardingChooserMcpState(env, request, userId),
-			loadPlatformIntegrationCatalog({
-				env,
-				userId: userId ?? null,
-				order: onboardingFeaturedPlatformIntegrationSlugs,
-			}),
-		])
+		yield* Effect.all(
+			[
+				legacy(
+					'onboarding.loadOnboardingChooserFields.loadOnboardingFeaturedListings',
+					() => loadOnboardingFeaturedListings(env, request),
+				),
+				loadOnboardingChooserMcpState(env, request, userId),
+				legacy(
+					'onboarding.loadOnboardingChooserFields.loadPlatformIntegrationCatalog',
+					() =>
+						loadPlatformIntegrationCatalog({
+							env,
+							userId: userId ?? null,
+							order: onboardingFeaturedPlatformIntegrationSlugs,
+						}),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
 	return {
 		featuredListings,
 		featuredMcpServers: chooser.featuredMcpServers,
@@ -249,30 +320,50 @@ export async function loadOnboardingChooserFields(
 				firstInstalledOnboardingExampleName(featuredListings),
 		},
 	}
-}
+})
 
-async function loadOnboardingResumeProgress(
+const loadOnboardingResumeProgress = Effect.fn(
+	'onboarding.loadOnboardingResumeProgress',
+)(function* (
 	env: Env,
 	userId: OwnerId,
 	personId: OwnerId,
-): Promise<OnboardingWizardProgress> {
-	const helpers = await resolveOAuthHelpers<OAuthGrantListHelpers>(env)
-	const [inbound, hasAccessWin] = await Promise.all([
-		loadInboundMcpConnectionState(helpers, personId),
-		loadOnboardingAccessWin(env, userId, personId),
-	])
+): Effect.fn.Return<OnboardingWizardProgress, unknown> {
+	const helpers = yield* legacy(
+		'onboarding.loadOnboardingResumeProgress.resolveOAuthHelpers',
+		() => resolveOAuthHelpers<OAuthGrantListHelpers>(env),
+	)
+	const [inbound, hasAccessWin] = yield* Effect.all(
+		[
+			legacy(
+				'onboarding.loadOnboardingResumeProgress.loadInboundMcpConnectionState',
+				() => loadInboundMcpConnectionState(helpers, personId),
+			),
+			legacy(
+				'onboarding.loadOnboardingResumeProgress.loadOnboardingAccessWin',
+				() => loadOnboardingAccessWin(env, userId, personId),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return {
 		hasMcpClient: inbound.uniqueClientCount > 0,
 		hasAccessWin,
 		hasSecondMcpClient: hasSecondConnectedMcpClient(inbound.agents),
 	}
-}
+})
 
-export async function redirectOnboardingIndex(env: Env, request: Request) {
+export const redirectOnboardingIndex = Effect.fn(
+	'onboarding.redirectOnboardingIndex',
+)(function* (env: Env, request: Request) {
 	const requestUrl = new URL(request.url)
-	const user = await readAuthenticatedAppUser(request, env, {
-		prefetchFeatureFlags: true,
-	})
+	const user = yield* legacy(
+		'onboarding.redirectOnboardingIndex.readAuthenticatedAppUser',
+		() =>
+			readAuthenticatedAppUser(request, env, {
+				prefetchFeatureFlags: true,
+			}),
+	)
 	if (!user) {
 		return Response.redirect(
 			new URL(onboardingIndexRedirectHref(requestUrl.search), request.url),
@@ -282,7 +373,7 @@ export async function redirectOnboardingIndex(env: Env, request: Request) {
 	if (!user.emailVerified) {
 		return redirectUnverifiedToPending(request)
 	}
-	const progress = await loadOnboardingResumeProgress(
+	const progress = yield* loadOnboardingResumeProgress(
 		env,
 		personalOrgIdForPerson(user.mcpUser),
 		// OAuth connections are person-owned; the chooser inventory is org-owned.
@@ -295,7 +386,7 @@ export async function redirectOnboardingIndex(env: Env, request: Request) {
 		),
 		302,
 	)
-}
+})
 
 export function redirectUnverifiedToPending(request: Request) {
 	const requestUrl = new URL(request.url)
@@ -309,31 +400,44 @@ export function redirectUnverifiedToPending(request: Request) {
 	return Response.redirect(pendingUrl, 302)
 }
 
-export async function withOnboardingHighlights(
+export const withOnboardingHighlights = Effect.fn(
+	'onboarding.withOnboardingHighlights',
+)(function* (
 	env: Env,
 	data: OnboardingLoaderData,
 	serverTiming?: Array<ServerTimingEntry>,
-): Promise<OnboardingLoaderData> {
+): Effect.fn.Return<OnboardingLoaderData, unknown> {
 	if (!data.mcpServerUrl) {
 		return { ...data, mcpHighlights: {} }
 	}
 	const snippets = collectOnboardingMcpSnippets(data.mcpServerUrl)
-	const results = await highlightSnippets(env, snippets, { serverTiming })
+	const results = yield* legacy(
+		'onboarding.withOnboardingHighlights.highlightSnippets',
+		() => highlightSnippets(env, snippets, { serverTiming }),
+	)
 	return {
 		...data,
 		mcpHighlights: highlightResultsByKey(snippets, results),
 	}
-}
+})
 
-export async function readOnboardingPageData(env: Env, request: Request) {
+export const readOnboardingPageData = Effect.fn(
+	'onboarding.readOnboardingPageData',
+)(function* (env: Env, request: Request) {
 	const serverTiming: Array<ServerTimingEntry> = []
-	const user = await readAuthenticatedAppUser(request, env)
+	const user = yield* legacy(
+		'onboarding.readOnboardingPageData.readAuthenticatedAppUser',
+		() => readAuthenticatedAppUser(request, env),
+	)
 	if (!user) {
-		const { persistContext: _persistContext, ...chooser } =
-			await pushServerTiming(serverTiming, 'listings', () =>
-				loadOnboardingChooserFields(env, request),
-			)
-		const payload = await withOnboardingHighlights(
+		const { persistContext: _persistContext, ...chooser } = yield* legacy(
+			'onboarding.readOnboardingPageData.pushServerTiming',
+			() =>
+				pushServerTiming(serverTiming, 'listings', () =>
+					runEdge(loadOnboardingChooserFields(env, request)),
+				),
+		)
+		const payload = yield* withOnboardingHighlights(
 			env,
 			{
 				...loadPublicOnboardingData({ env, requestUrl: request.url }),
@@ -352,24 +456,32 @@ export async function readOnboardingPageData(env: Env, request: Request) {
 	}
 	// Keep unverified callers' setup fields empty until verification succeeds.
 	const chooser = user.emailVerified
-		? await pushServerTiming(serverTiming, 'listings', () =>
-				loadOnboardingChooserFields(
-					env,
-					request,
-					personalOrgIdForPerson(user.mcpUser),
+		? yield* legacy('onboarding.readOnboardingPageData.pushServerTiming', () =>
+				pushServerTiming(serverTiming, 'listings', () =>
+					runEdge(
+						loadOnboardingChooserFields(
+							env,
+							request,
+							personalOrgIdForPerson(user.mcpUser),
+						),
+					),
 				),
 			)
 		: null
-	const onboarding = await loadOnboardingData({
-		env,
-		requestUrl: request.url,
-		personId: personalOrgId(user.mcpUser.userId),
-		username: user.username,
-		emailVerified: user.emailVerified,
-		...chooser,
-	})
+	const onboarding = yield* legacy(
+		'onboarding.readOnboardingPageData.loadOnboardingData',
+		() =>
+			loadOnboardingData({
+				env,
+				requestUrl: request.url,
+				personId: personalOrgId(user.mcpUser.userId),
+				username: user.username,
+				emailVerified: user.emailVerified,
+				...chooser,
+			}),
+	)
 	if (user.emailVerified)
-		await attachOnboardingProgress(
+		yield* attachOnboardingProgress(
 			env,
 			personalOrgIdForPerson(user.mcpUser),
 			personalOrgId(user.mcpUser.userId),
@@ -377,8 +489,8 @@ export async function readOnboardingPageData(env: Env, request: Request) {
 			onboarding,
 		)
 	return {
-		payload: await withOnboardingHighlights(env, onboarding, serverTiming),
+		payload: yield* withOnboardingHighlights(env, onboarding, serverTiming),
 		serverTiming,
 		headers: undefined,
 	}
-}
+})

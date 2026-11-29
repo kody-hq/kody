@@ -1,3 +1,7 @@
+// effect-edge: framework callbacks return Promises
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { jsonResponse } from '#worker/json-response.ts'
 import {
 	destroyAuthCookie,
@@ -7,44 +11,52 @@ import {
 import { loadSessionInfo } from '#app/session-info.ts'
 
 export function createSessionHandler(env: Env) {
-	return async ({ request }: { request: Request }) => {
-		const { session, setCookie } = await readAuthSessionResult(request)
-		if (!session) {
-			return jsonResponse({ ok: false })
-		}
+	return ({ request }: { request: Request }) =>
+		runEdge(
+			Effect.gen(function* () {
+				const { session, setCookie } = yield* legacy(
+					'session.createSessionHandler.readAuthSessionResult',
+					() => readAuthSessionResult(request),
+				)
+				if (!session) {
+					return jsonResponse({ ok: false as const })
+				}
 
-		const loaded = await loadSessionInfo(
-			request,
-			env,
-			sessionOrgPathname(request),
-		)
-		if (!loaded.session) {
-			return jsonResponse(
-				{ ok: false },
-				{
-					headers: {
-						'Set-Cookie':
-							loaded.setCookie ??
-							(await destroyAuthCookie(isSecureRequest(request))),
-					},
-				},
-			)
-		}
-
-		return jsonResponse(
-			{
-				ok: true,
-				session: loaded.session,
-			},
-			setCookie || loaded.setCookie
-				? {
-						headers: {
-							'Set-Cookie': (setCookie ?? loaded.setCookie) as string,
+				const loaded = yield* legacy(
+					'session.createSessionHandler.loadSessionInfo',
+					() => loadSessionInfo(request, env, sessionOrgPathname(request)),
+				)
+				if (!loaded.session) {
+					return jsonResponse(
+						{ ok: false as const },
+						{
+							headers: {
+								'Set-Cookie':
+									loaded.setCookie ??
+									(yield* legacy(
+										'session.createSessionHandler.destroyAuthCookie',
+										() => destroyAuthCookie(isSecureRequest(request)),
+									)),
+							},
 						},
-					}
-				: undefined,
+					)
+				}
+
+				return jsonResponse(
+					{
+						ok: true as const,
+						session: loaded.session,
+					},
+					setCookie || loaded.setCookie
+						? {
+								headers: {
+									'Set-Cookie': (setCookie ?? loaded.setCookie) as string,
+								},
+							}
+						: undefined,
+				)
+			}),
 		)
-	}
 }
 
 /**

@@ -1,3 +1,5 @@
+import type * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { executeVerifyEmail } from '#app/handlers/verify-email.ts'
@@ -61,12 +63,14 @@ test('verify-email handler wires success CTA from redirectTo and rejects open re
 	} as Env
 
 	const oauthResume = '/oauth/authorize?client_id=demo'
-	const oauthResponse = await executeVerifyEmail({
-		request: new Request('https://example.com/_serverFn/verify'),
-		env,
-		token: 'ok',
-		redirectTo: oauthResume,
-	})
+	const oauthResponse = await runEdge(
+		executeVerifyEmail({
+			request: new Request('https://example.com/_serverFn/verify'),
+			env,
+			token: 'ok',
+			redirectTo: oauthResume,
+		}),
+	)
 	expect(oauthResponse).toMatchObject({
 		ok: true,
 		kind: 'email_verify',
@@ -76,12 +80,14 @@ test('verify-email handler wires success CTA from redirectTo and rejects open re
 		ctaLabel: 'Continue authorization',
 	})
 
-	const maliciousResponse = await executeVerifyEmail({
-		request: new Request('https://example.com/_serverFn/verify'),
-		env,
-		token: 'ok',
-		redirectTo: 'https://evil.example',
-	})
+	const maliciousResponse = await runEdge(
+		executeVerifyEmail({
+			request: new Request('https://example.com/_serverFn/verify'),
+			env,
+			token: 'ok',
+			redirectTo: 'https://evil.example',
+		}),
+	)
 	expect(maliciousResponse).toMatchObject({
 		ok: true,
 		kind: 'email_verify',
@@ -117,12 +123,14 @@ test('signup verification resumes the original package-app authorization request
 		stableUserId: ownerIdFromStored('user_verified'),
 		newlyVerified: false,
 	})
-	const response = await executeVerifyEmail({
-		request: new Request(verificationUrl),
-		env: { APP_DB: {} as D1Database } as Env,
-		token: verificationUrl.searchParams.get('token'),
-		redirectTo: verificationUrl.searchParams.get('redirectTo'),
-	})
+	const response = await runEdge(
+		executeVerifyEmail({
+			request: new Request(verificationUrl),
+			env: { APP_DB: {} as D1Database } as Env,
+			token: verificationUrl.searchParams.get('token'),
+			redirectTo: verificationUrl.searchParams.get('redirectTo'),
+		}),
+	)
 	expect(response).toMatchObject({
 		ok: true,
 		title: 'Email verified',
@@ -150,20 +158,24 @@ test('verify-email sends the founder welcome now and defers the connect-agent ti
 	const env = {
 		APP_DB: {} as D1Database,
 	} as Env
-	const handled = executeVerifyEmail({
-		request: new Request('https://example.com/verify-email?token=ok'),
-		env,
-		token: 'ok',
-	})
+	const handled = runEdge(
+		executeVerifyEmail({
+			request: new Request('https://example.com/verify-email?token=ok'),
+			env,
+			token: 'ok',
+		}),
+	)
 	const response = await Promise.race([
 		handled,
-		new Promise<Awaited<ReturnType<typeof executeVerifyEmail>>>((_, reject) => {
-			setTimeout(
-				() =>
-					reject(new Error('verify page waited on the founder welcome send')),
-				1_000,
-			)
-		}),
+		new Promise<Effect.Success<ReturnType<typeof executeVerifyEmail>>>(
+			(_, reject) => {
+				setTimeout(
+					() =>
+						reject(new Error('verify page waited on the founder welcome send')),
+					1_000,
+				)
+			},
+		),
 	])
 	expect(response.ok).toBe(true)
 	expect(sendFounderWelcomeEmail).toHaveBeenCalledTimes(1)

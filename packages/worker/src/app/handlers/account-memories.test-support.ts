@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	loadAccountMemoriesData,
 	readAccountMemoriesQuery,
@@ -44,18 +45,20 @@ export function testAccountMemoriesApiHandler(env: Env) {
 			if (!('action' in body) || body.action !== 'delete')
 				return operationResult({ ok: false, error: 'Invalid action.' }, 400)
 
-			const result = await deleteAccountMemoryRecord({
-				env,
-				user,
-				memoryId:
-					'memoryId' in body && typeof body.memoryId === 'string'
-						? body.memoryId
-						: '',
-				force:
-					'force' in body && typeof body.force === 'boolean'
-						? body.force
-						: false,
-			})
+			const result = await runEdge(
+				deleteAccountMemoryRecord({
+					env,
+					user,
+					memoryId:
+						'memoryId' in body && typeof body.memoryId === 'string'
+							? body.memoryId
+							: '',
+					force:
+						'force' in body && typeof body.force === 'boolean'
+							? body.force
+							: false,
+				}),
+			)
 			return operationResult(result.data, result.status)
 		},
 	}

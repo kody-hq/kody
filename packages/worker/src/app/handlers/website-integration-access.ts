@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	AuthorizationError,
@@ -31,7 +34,9 @@ type IntegrationPermission = Extract<OrgPermission, `integration:${string}`>
  * denial becomes a `PermissionDeniedError` whose message the connect page and
  * 403 route render as-is. Personal-org callers are Owners, so they pass.
  */
-export async function requireWebsiteIntegrationPermission(input: {
+export const requireWebsiteIntegrationPermission = Effect.fn(
+	'website-integration-access.requireWebsiteIntegrationPermission',
+)(function* (input: {
 	env: Env
 	user: WebsiteUser
 	permission: IntegrationPermission
@@ -41,74 +46,113 @@ export async function requireWebsiteIntegrationPermission(input: {
 	connectionName?: string
 }) {
 	const request = input.user.request
-	try {
-		try {
-			await authorizeOrgWide({ env: input.env, request }, input.permission)
-			return
-		} catch (error) {
-			if (input.connectionName == null) throw error
-			if (!(error instanceof AuthorizationError)) throw error
-		}
+	const outcome1 = yield* Effect.gen(function* () {
+		const outcome2 = yield* Effect.gen(function* () {
+			yield* legacy(
+				'website-integration-access.requireWebsiteIntegrationPermission.authorizeOrgWide',
+				() => authorizeOrgWide({ env: input.env, request }, input.permission),
+			)
+			return { value: undefined }
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+					const error = Cause.squash(cause)
+					if (input.connectionName == null) return yield* Effect.fail(error)
+					if (!(error instanceof AuthorizationError))
+						return yield* Effect.fail(error)
+				}),
+			),
+		)
+		if (outcome2) return { value: outcome2.value }
 		const orgId = ownerIdFromCaller({ request, user: input.user.mcpUser })
-		const credentialId = await findIntegrationCredentialId({
-			env: input.env,
-			userId: orgId,
-			name: input.connectionName,
-		})
-		await authorize(
-			{ env: input.env, request },
-			input.permission,
-			credentialId
-				? credentialResource(orgId, {
-						id: credentialId,
-						name: input.connectionName,
-					})
-				: missingCredentialResource(orgId, input.connectionName),
+		const credentialId = yield* legacy(
+			'website-integration-access.requireWebsiteIntegrationPermission.findIntegrationCredentialId',
+			() =>
+				findIntegrationCredentialId({
+					env: input.env,
+					userId: orgId,
+					name: input.connectionName!,
+				}),
 		)
-	} catch (error) {
-		if (!(error instanceof AuthorizationError)) throw error
-		const org = request?.org.slug
-			? `the ${request.org.slug} organization`
-			: 'this organization'
-		throw new PermissionDeniedError(
-			`You can't ${input.action} in ${org}. That needs ${input.permission}; ask an org Owner to grant it, or pick an organization where you have it.`,
-			{ permission: input.permission, cause: error },
+		yield* legacy(
+			'website-integration-access.requireWebsiteIntegrationPermission.authorize',
+			() =>
+				authorize(
+					{ env: input.env, request },
+					input.permission,
+					credentialId
+						? credentialResource(orgId, {
+								id: credentialId,
+								name: input.connectionName!,
+							})
+						: missingCredentialResource(orgId, input.connectionName!),
+				),
 		)
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				if (!(error instanceof AuthorizationError))
+					return yield* Effect.fail(error)
+				const org = request?.org.slug
+					? `the ${request.org.slug} organization`
+					: 'this organization'
+				return yield* Effect.fail(
+					new PermissionDeniedError(
+						`You can't ${input.action} in ${org}. That needs ${input.permission}; ask an org Owner to grant it, or pick an organization where you have it.`,
+						{ permission: input.permission, cause: error },
+					),
+				)
+			}),
+		),
+	)
+	if (outcome1) return outcome1.value
+})
 
 /**
  * Connecting through an org's existing OAuth app stays open to members when it
  * adds a new connection. Replacing an existing connection's tokens, or creating
  * or rewriting the app row or its client secret, needs `integration:write`.
  */
-export async function requireWebsiteOauthAppConnectAccess(input: {
+export const requireWebsiteOauthAppConnectAccess = Effect.fn(
+	'website-integration-access.requireWebsiteOauthAppConnectAccess',
+)(function* (input: {
 	env: Env
 	user: WebsiteUser
 	config: OauthAppConfigInput
 	clientSecret?: string | null
 }) {
 	if (!input.clientSecret?.trim()) {
-		const reused = await findOauthAppReusedByConfig({
-			env: input.env,
-			userId: ownerIdFromCaller({
-				request: input.user.request,
-				user: input.user.mcpUser,
-			}),
-			config: input.config,
-		})
+		const reused = yield* legacy(
+			'website-integration-access.requireWebsiteOauthAppConnectAccess.findOauthAppReusedByConfig',
+			() =>
+				findOauthAppReusedByConfig({
+					env: input.env,
+					userId: ownerIdFromCaller({
+						request: input.user.request,
+						user: input.user.mcpUser,
+					}),
+					config: input.config,
+				}),
+		)
 		if (reused) {
 			const connectionName = canonicalIntegrationName(input.config.name)
-			const existing = await findIntegrationCredentialId({
-				env: input.env,
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
-				name: connectionName,
-			})
+			const existing = yield* legacy(
+				'website-integration-access.requireWebsiteOauthAppConnectAccess.findIntegrationCredentialId',
+				() =>
+					findIntegrationCredentialId({
+						env: input.env,
+						userId: ownerIdFromCaller({
+							request: input.user.request,
+							user: input.user.mcpUser,
+						}),
+						name: connectionName,
+					}),
+			)
 			if (!existing) {
-				await requireWebsiteCreatePermission({
+				yield* requireWebsiteCreatePermission({
 					env: input.env,
 					user: input.user,
 					permission: 'integration:create',
@@ -116,7 +160,7 @@ export async function requireWebsiteOauthAppConnectAccess(input: {
 				})
 				return
 			}
-			await requireWebsiteIntegrationPermission({
+			yield* requireWebsiteIntegrationPermission({
 				env: input.env,
 				user: input.user,
 				permission: 'integration:write',
@@ -126,27 +170,29 @@ export async function requireWebsiteOauthAppConnectAccess(input: {
 			return
 		}
 	}
-	await requireWebsiteIntegrationPermission({
+	yield* requireWebsiteIntegrationPermission({
 		env: input.env,
 		user: input.user,
 		permission: 'integration:write',
 		action: 'add or change OAuth apps',
 	})
-}
+})
 
 /**
  * Website twin of the MCP create checks: a new team credential needs
  * `secret:create` or `integration:create`, which Members hold unless an Owner
  * turned "Members can create credentials" off. Personal-org owners always pass.
  */
-export async function requireWebsiteCreatePermission(input: {
+export const requireWebsiteCreatePermission = Effect.fn(
+	'website-integration-access.requireWebsiteCreatePermission',
+)(function* (input: {
 	env: Env
 	user: WebsiteUser
 	permission: MemberCreationPermission
 	/** Verb phrase for the denial, e.g. "add secrets". */
 	action: string
 }) {
-	await requireWebsitePermission({
+	yield* requireWebsitePermission({
 		...input,
 		check: () =>
 			authorize(
@@ -154,10 +200,12 @@ export async function requireWebsiteCreatePermission(input: {
 				input.permission,
 			),
 	})
-}
+})
 
 /** Runs `check` and turns an authorization denial into a website 403. */
-export async function requireWebsitePermission(input: {
+export const requireWebsitePermission = Effect.fn(
+	'website-integration-access.requireWebsitePermission',
+)(function* (input: {
 	user: WebsiteUser
 	permission: OrgPermission
 	/** Verb phrase for the denial, e.g. "add secrets". */
@@ -165,16 +213,28 @@ export async function requireWebsitePermission(input: {
 	check: () => Promise<unknown>
 }) {
 	const request = input.user.request
-	try {
-		await input.check()
-	} catch (error) {
-		if (!(error instanceof AuthorizationError)) throw error
-		const org = request?.org.slug
-			? `the ${request.org.slug} organization`
-			: 'this organization'
-		throw new PermissionDeniedError(
-			`You can't ${input.action} in ${org}. ${error.message}`,
-			{ permission: input.permission, cause: error },
+	yield* Effect.gen(function* () {
+		yield* legacy(
+			'website-integration-access.requireWebsitePermission.check',
+			() => input.check(),
 		)
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				if (!(error instanceof AuthorizationError))
+					return yield* Effect.fail(error)
+				const org = request?.org.slug
+					? `the ${request.org.slug} organization`
+					: 'this organization'
+				return yield* Effect.fail(
+					new PermissionDeniedError(
+						`You can't ${input.action} in ${org}. ${error.message}`,
+						{ permission: input.permission, cause: error },
+					),
+				)
+			}),
+		),
+	)
+})

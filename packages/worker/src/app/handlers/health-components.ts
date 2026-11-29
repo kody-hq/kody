@@ -1,7 +1,13 @@
+// effect-edge: framework response and in-flight cache callbacks return Promises
 import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { readFleetExecuteLastSuccess } from '#worker/execute-health-heartbeat.ts'
 import type { AppEnv } from '#worker/env-schema.ts'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { kv, r2 } from '@kody-internal/shared/effect/outbound.ts'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
 
 /**
  * Component-level health for operators and the public status prober
@@ -67,124 +73,134 @@ type HealthComponentsEnv = {
 	COMMUNITY_ASSETS?: R2Bucket
 }
 
-async function runComponentCheck(
-	id: HealthComponentId,
-	check: (() => Promise<unknown>) | null,
-): Promise<HealthComponentResult> {
-	const startedAt = Date.now()
-	if (!check) {
-		return { id, ok: false, latencyMs: 0, error: 'unavailable' }
-	}
-	let timeoutHandle: ReturnType<typeof setTimeout> | undefined
-	const timeout = new Promise<'timeout'>((resolve) => {
-		timeoutHandle = setTimeout(
-			() => resolve('timeout'),
-			componentCheckTimeoutMs,
+const runComponentCheck = Effect.fn('health-components.runComponentCheck')(
+	function* (
+		id: HealthComponentId,
+		check: Effect.Effect<unknown, unknown> | null,
+	): Effect.fn.Return<HealthComponentResult> {
+		const startedAt = yield* Clock.currentTimeMillis
+		if (!check) {
+			return { id, ok: false, latencyMs: 0, error: 'unavailable' }
+		}
+		const outcome = yield* check.pipe(
+			Effect.match({
+				onSuccess: () => ({ kind: 'ok' as const }),
+				onFailure: (error) => ({ kind: 'error' as const, error }),
+			}),
+			Effect.timeoutOrElse({
+				duration: componentCheckTimeoutMs,
+				orElse: () => Effect.succeed({ kind: 'timeout' as const }),
+			}),
 		)
-	})
-	try {
-		const outcome = await Promise.race([
-			check().then(() => 'ok' as const),
-			timeout,
-		])
-		const latencyMs = Date.now() - startedAt
-		if (outcome === 'timeout') {
+		const latencyMs = (yield* Clock.currentTimeMillis) - startedAt
+		if (outcome.kind === 'timeout') {
 			console.warn('health-component-timeout', JSON.stringify({ id }))
 			return { id, ok: false, latencyMs, error: 'timeout' }
 		}
+		if (outcome.kind === 'error') {
+			const { error } = outcome
+			console.warn(
+				'health-component-failed',
+				JSON.stringify({
+					id,
+					message: error instanceof Error ? error.message : String(error),
+				}),
+			)
+			return { id, ok: false, latencyMs, error: 'error' }
+		}
 		return { id, ok: true, latencyMs }
-	} catch (error) {
-		const latencyMs = Date.now() - startedAt
-		console.warn(
-			'health-component-failed',
-			JSON.stringify({
-				id,
-				message: error instanceof Error ? error.message : String(error),
-			}),
-		)
-		return { id, ok: false, latencyMs, error: 'error' }
-	} finally {
-		clearTimeout(timeoutHandle)
-	}
-}
+	},
+)
 
-export async function collectHealthComponents(
+export const collectHealthComponents = Effect.fn(
+	'health-components.collectHealthComponents',
+)(function* (
 	env: HealthComponentsEnv,
-): Promise<HealthComponentsReport> {
+): Effect.fn.Return<HealthComponentsReport> {
 	const appDb = env.APP_DB
 	const auditDb = env.AUDIT_DB
 	const oauthKv = env.OAUTH_KV
 	const assets = env.COMMUNITY_ASSETS
-	const [components, lastSuccess] = await Promise.all([
-		Promise.all([
-			runComponentCheck(
-				'app_db',
-				appDb
-					? () =>
-							runD1WithRetry(
-								() => appDb.prepare('SELECT 1').first(),
-								d1CheckRetryOptions,
-							)
-					: null,
+	const [components, lastSuccess] = yield* Effect.all(
+		[
+			Effect.all(
+				[
+					runComponentCheck(
+						'app_db',
+						appDb
+							? legacy('health-components.probeAppDb', () =>
+									runD1WithRetry(
+										() => appDb.prepare('SELECT 1').first(),
+										d1CheckRetryOptions,
+									),
+								)
+							: null,
+					),
+					runComponentCheck(
+						'audit_db',
+						auditDb
+							? legacy('health-components.probeAuditDb', () =>
+									runD1WithRetry(
+										() => auditDb.prepare('SELECT 1').first(),
+										d1CheckRetryOptions,
+									),
+								)
+							: null,
+					),
+					runComponentCheck(
+						'kv',
+						oauthKv
+							? kv('health-components.probeKv', () =>
+									oauthKv.get('health-component-probe'),
+								)
+							: null,
+					),
+					runComponentCheck(
+						'assets',
+						assets
+							? r2('health-components.probeAssets', () =>
+									assets.head('health-component-probe'),
+								)
+							: null,
+					),
+				],
+				{ concurrency: 'unbounded' },
 			),
-			runComponentCheck(
-				'audit_db',
-				auditDb
-					? () =>
-							runD1WithRetry(
-								() => auditDb.prepare('SELECT 1').first(),
-								d1CheckRetryOptions,
-							)
-					: null,
-			),
-			runComponentCheck(
-				'kv',
-				oauthKv ? () => oauthKv.get('health-component-probe') : null,
-			),
-			runComponentCheck(
-				'assets',
-				assets ? () => assets.head('health-component-probe') : null,
-			),
-		]),
-		readExecuteEvidence(env),
-	])
+			readExecuteEvidence(env),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return {
 		ok: components.every((component) => component.ok),
 		commitSha: env.APP_COMMIT_SHA ?? null,
-		checkedAt: new Date().toISOString(),
+		checkedAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
 		components,
 		executeEvidence: lastSuccess,
 	}
-}
+})
 
-async function readExecuteEvidence(
-	env: HealthComponentsEnv,
-): Promise<HealthExecuteEvidence> {
-	let timeoutHandle: ReturnType<typeof setTimeout> | undefined
-	const timeout = new Promise<'timeout'>((resolve) => {
-		timeoutHandle = setTimeout(
-			() => resolve('timeout'),
-			componentCheckTimeoutMs,
-		)
-	})
-	try {
-		const outcome = await Promise.race([
+const readExecuteEvidence = Effect.fn('health-components.readExecuteEvidence')(
+	function* (
+		env: HealthComponentsEnv,
+	): Effect.fn.Return<HealthExecuteEvidence> {
+		return yield* legacy('health-components.readFleetExecuteLastSuccess', () =>
 			readFleetExecuteLastSuccess({ kv: env.BUNDLE_ARTIFACTS_KV }),
-			timeout,
-		])
-		if (outcome === 'timeout' || outcome === null) {
-			if (outcome === 'timeout') {
-				console.warn('health-execute-evidence-timeout')
-			}
-			return { lastSuccessAt: null }
-		}
-		return { lastSuccessAt: new Date(outcome.at).toISOString() }
-	} catch {
-		return { lastSuccessAt: null }
-	} finally {
-		clearTimeout(timeoutHandle)
-	}
-}
+		).pipe(
+			Effect.map((outcome) => ({
+				lastSuccessAt: outcome ? new Date(outcome.at).toISOString() : null,
+			})),
+			Effect.catchCause(() => Effect.succeed({ lastSuccessAt: null })),
+			Effect.timeoutOrElse({
+				duration: componentCheckTimeoutMs,
+				orElse: () =>
+					Effect.sync(() => {
+						console.warn('health-execute-evidence-timeout')
+						return { lastSuccessAt: null }
+					}),
+			}),
+		)
+	},
+)
 
 export function createHealthComponentsHandler(appEnv: HealthComponentsEnv) {
 	// Concurrent requests share one in-flight collection so public traffic at
@@ -193,14 +209,19 @@ export function createHealthComponentsHandler(appEnv: HealthComponentsEnv) {
 		ttlMs: resultCacheTtlMs,
 		limit: 1,
 	})
-	return async () => {
-		const report = await reports.getOrCreate({
-			cacheKey: 'report',
-			create: () => collectHealthComponents(appEnv),
-		})
-		return Response.json(report, {
-			status: report.ok ? 200 : 503,
-			headers: { 'Cache-Control': 'no-store' },
-		})
-	}
+	return () =>
+		runEdge(
+			Effect.gen(function* () {
+				const report = yield* legacy('health-components.getCachedReport', () =>
+					reports.getOrCreate({
+						cacheKey: 'report',
+						create: () => runEdge(collectHealthComponents(appEnv)),
+					}),
+				)
+				return Response.json(report, {
+					status: report.ok ? 200 : 503,
+					headers: { 'Cache-Control': 'no-store' },
+				})
+			}),
+		)
 }

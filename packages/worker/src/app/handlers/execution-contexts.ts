@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	callCapabilityAsWebsite,
@@ -110,46 +114,69 @@ export class ExecutionContextsUnavailableError extends Error {
 	}
 }
 
-export async function loadExecutionContextsScope(input: {
+export const loadExecutionContextsScope = Effect.fn(
+	'execution-contexts.loadExecutionContextsScope',
+)(function* (input: {
 	env: Env
 	request: Request
 	user: AppUser
 	orgSlug: string
-}): Promise<ExecutionContextsScope | null> {
-	const binding = await loadOrgBindingForSlug(
-		input.env.APP_DB,
-		input.user.mcpUser.userId,
-		input.orgSlug,
+}): Effect.fn.Return<ExecutionContextsScope | null, unknown> {
+	const binding = yield* legacy(
+		'execution-contexts.loadExecutionContextsScope.loadOrgBindingForSlug',
+		() =>
+			loadOrgBindingForSlug(
+				input.env.APP_DB,
+				input.user.mcpUser.userId,
+				input.orgSlug,
+			),
 	)
 	if (!binding) return null
 	return {
 		ctx: websiteCapabilityContext({ ...input, orgBinding: binding }),
 		org: binding.org,
-		personal: await isPersonalOrg(input.env.APP_DB, binding.org.id),
+		personal: yield* legacy(
+			'execution-contexts.loadExecutionContextsScope.isPersonalOrg',
+			() => isPersonalOrg(input.env.APP_DB, binding.org.id),
+		),
 		binding,
 	}
-}
+})
 
-export async function executionContextsCapabilitiesAvailable() {
-	const registry = await getStaticRegistry()
+export const executionContextsCapabilitiesAvailable = Effect.fn(
+	'execution-contexts.executionContextsCapabilitiesAvailable',
+)(function* () {
+	const registry = yield* legacy(
+		'execution-contexts.executionContextsCapabilitiesAvailable.getStaticRegistry',
+		() => getStaticRegistry(),
+	)
 	return Object.values(executionContextCapabilityNames).every(
 		(name) => name in registry.capabilityMap,
 	)
-}
+})
 
-async function callCapability(
-	scope: ExecutionContextsScope,
-	name: CapabilityName,
-	args: Record<string, unknown>,
-): Promise<Record<string, unknown>> {
-	const registry = await getStaticRegistry()
-	const capability = registry.capabilityMap[name]
-	if (!capability) throw new ExecutionContextsUnavailableError()
-	const result = await callCapabilityAsWebsite(scope.ctx, capability, args)
-	return result && typeof result === 'object'
-		? (result as Record<string, unknown>)
-		: {}
-}
+const callCapability = Effect.fn('execution-contexts.callCapability')(
+	function* (
+		scope: ExecutionContextsScope,
+		name: CapabilityName,
+		args: Record<string, unknown>,
+	): Effect.fn.Return<Record<string, unknown>, unknown> {
+		const registry = yield* legacy(
+			'execution-contexts.callCapability.getStaticRegistry',
+			() => getStaticRegistry(),
+		)
+		const capability = registry.capabilityMap[name]
+		if (!capability)
+			return yield* Effect.fail(new ExecutionContextsUnavailableError())
+		const result = yield* legacy(
+			'execution-contexts.callCapability.callCapabilityAsWebsite',
+			() => callCapabilityAsWebsite(scope.ctx, capability, args),
+		)
+		return result && typeof result === 'object'
+			? (result as Record<string, unknown>)
+			: {}
+	},
+)
 
 function record(value: unknown): Record<string, unknown> | null {
 	return value && typeof value === 'object' && !Array.isArray(value)
@@ -394,27 +421,36 @@ export function normalizeAuditEvent(
 	}
 }
 
-export async function loadExecutionContextsPageData(input: {
+export const loadExecutionContextsPageData = Effect.fn(
+	'execution-contexts.loadExecutionContextsPageData',
+)(function* (input: {
 	env: Env
 	request: Request
 	user: AppUser
 	orgSlug: string
 	contextId: string | null
 	cursor: string | null
-}): Promise<ExecutionContextsPageData | { notFound: true }> {
+}): Effect.fn.Return<ExecutionContextsPageData | { notFound: true }, unknown> {
 	const { env, user } = input
-	const pageOrg = await getOrgBySlug(env.APP_DB, input.orgSlug)
+	const pageOrg = yield* legacy(
+		'execution-contexts.loadExecutionContextsPageData.getOrgBySlug',
+		() => getOrgBySlug(env.APP_DB, input.orgSlug),
+	)
 	const enabled =
-		(await isFeatureEnabled(
-			env.APP_DB,
-			executionContextsFlagKey,
-			user.userId,
-			pageOrg ? { orgId: pageOrg.id } : null,
-		)) && (await executionContextsCapabilitiesAvailable())
-	if (!enabled) return { enabled: false, orgSlug: input.orgSlug }
-	const scope = await loadExecutionContextsScope(input)
-	if (!scope) return { notFound: true }
-	try {
+		(yield* legacy(
+			'execution-contexts.loadExecutionContextsPageData.isFeatureEnabled',
+			() =>
+				isFeatureEnabled(
+					env.APP_DB,
+					executionContextsFlagKey,
+					user.userId,
+					pageOrg ? { orgId: pageOrg.id } : null,
+				),
+		)) && (yield* executionContextsCapabilitiesAvailable())
+	if (!enabled) return { enabled: false as const, orgSlug: input.orgSlug }
+	const scope = yield* loadExecutionContextsScope(input)
+	if (!scope) return { notFound: true as const }
+	return yield* Effect.gen(function* () {
 		const [
 			listResult,
 			chainResult,
@@ -422,61 +458,76 @@ export async function loadExecutionContextsPageData(input: {
 			teams,
 			orgs,
 			machineAccess,
-		] = await Promise.all([
-			callCapability(
-				scope,
-				executionContextCapabilityNames.list,
-				input.cursor ? { cursor: input.cursor } : {},
-			),
-			callCapability(scope, executionContextCapabilityNames.chainGet, {}),
-			input.contextId
-				? callCapability(scope, executionContextCapabilityNames.get, {
-						id: input.contextId,
-					}).catch((error: unknown) => {
-						const failure = readExecutionContextFailure(error)
-						if (failure?.error === 'not_found' || failure?.status === 404)
-							return null
-						throw error
-					})
-				: Promise.resolve(null),
-			// Grant-only collaborators share a context, not the org's team roster.
-			scope.personal || scope.binding.role == null
-				? Promise.resolve([])
-				: listTeams(env.APP_DB, scope.org.id),
-			listOrgsForPerson(env.APP_DB, user.mcpUser.userId),
-			input.contextId
-				? loadMachineAccess(scope, input.contextId)
-				: Promise.resolve(null),
-		])
+		] = yield* Effect.all(
+			[
+				callCapability(
+					scope,
+					executionContextCapabilityNames.list,
+					input.cursor ? { cursor: input.cursor } : {},
+				),
+				callCapability(scope, executionContextCapabilityNames.chainGet, {}),
+				input.contextId
+					? callCapability(scope, executionContextCapabilityNames.get, {
+							id: input.contextId,
+						}).pipe(
+							Effect.catch(
+								Effect.fnUntraced(function* (error: unknown) {
+									const failure = readExecutionContextFailure(error)
+									if (failure?.error === 'not_found' || failure?.status === 404)
+										return null
+									return yield* Effect.fail(error)
+								}),
+							),
+						)
+					: Effect.succeed(null),
+				scope.personal || scope.binding.role == null
+					? Effect.succeed([])
+					: legacy(
+							'execution-contexts.loadExecutionContextsPageData.listTeams',
+							() => listTeams(env.APP_DB, scope.org.id),
+						),
+				legacy(
+					'execution-contexts.loadExecutionContextsPageData.listOrgsForPerson',
+					() => listOrgsForPerson(env.APP_DB, user.mcpUser.userId),
+				),
+				input.contextId
+					? loadMachineAccess(scope, input.contextId)
+					: Effect.succeed(null),
+			],
+			{ concurrency: 'unbounded' },
+		)
 		const orgSlug = scope.org.slug ?? input.orgSlug
-		const contexts = visibleContexts(readContexts(listResult), Date.now())
+		const contexts = visibleContexts(
+			readContexts(listResult),
+			yield* Clock.currentTimeMillis,
+		)
 		const selected = selectedResult ? readContext(selectedResult) : null
 		if (selected && machineAccess) selected.machineAccess = machineAccess
 		const chain = parseChain(record(chainResult.chain) ?? chainResult)
 		const listed = new Set(contexts.map((context) => context.id))
-		const chainContexts = (
-			await Promise.all(
-				normalizeChain(chain.entries).flatMap((entry) =>
-					entry.kind !== 'context' || listed.has(entry.id)
-						? []
-						: [
-								entry.id === selected?.id
-									? Promise.resolve(selected)
-									: callCapability(scope, executionContextCapabilityNames.get, {
-											id: entry.id,
-										})
-											.then(readContext)
-											.catch(() => null),
-							],
-				),
-			)
-		).filter((context) => context !== null)
+		const missingEntries = normalizeChain(chain.entries).filter(
+			(entry): entry is Extract<ExecutionChainEntry, { kind: 'context' }> =>
+				entry.kind === 'context' && !listed.has(entry.id),
+		)
+		const chainContexts = (yield* Effect.forEach(
+			missingEntries,
+			(entry) =>
+				entry.id === selected?.id
+					? Effect.succeed(selected)
+					: callCapability(scope, executionContextCapabilityNames.get, {
+							id: entry.id,
+						}).pipe(
+							Effect.map(readContext),
+							Effect.catch(() => Effect.succeed(null)),
+						),
+			{ concurrency: 'unbounded' },
+		)).filter((context) => context !== null)
 		if (selected?.openShell) {
-			const use = await loadShellUse(scope, selected.id)
+			const use = yield* loadShellUse(scope, selected.id)
 			if (use) selected.openShell.use = use
 		}
 		return {
-			enabled: true,
+			enabled: true as const,
 			orgSlug,
 			personalOrg: scope.personal,
 			teams: teams.map((team) => ({
@@ -512,13 +563,19 @@ export async function loadExecutionContextsPageData(input: {
 				!selected &&
 				!contexts.some((context) => context.id === input.contextId),
 		}
-	} catch (error) {
-		if (readExecutionContextFailure(error)?.error === 'feature_disabled') {
-			return { enabled: false, orgSlug: input.orgSlug }
-		}
-		throw error
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				if (readExecutionContextFailure(error)?.error === 'feature_disabled') {
+					return { enabled: false as const, orgSlug: input.orgSlug }
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})
 
 type ScopedInput = {
 	env: Env
@@ -527,109 +584,132 @@ type ScopedInput = {
 	orgSlug: string
 }
 
-async function runScoped<T>(
+const runScoped = Effect.fn('execution-contexts.runScoped')(function* <T>(
 	input: ScopedInput,
-	run: (scope: ExecutionContextsScope) => Promise<T>,
-): Promise<T | ExecutionContextFailure> {
-	const scope = await loadExecutionContextsScope(input)
+	run: (scope: ExecutionContextsScope) => Effect.Effect<T, unknown>,
+): Effect.fn.Return<T | ExecutionContextFailure, unknown> {
+	const scope = yield* loadExecutionContextsScope(input)
 	if (!scope)
 		return {
-			ok: false,
-			error: 'not_found',
+			ok: false as const,
+			error: 'not_found' as const,
 			message: 'Organization not found.',
 		}
-	try {
-		return await run(scope)
-	} catch (error) {
-		const failure = readCapabilityFailure(error)
-		if (failure) return failure
-		throw error
-	}
-}
+	return yield* Effect.gen(function* () {
+		return yield* run(scope)
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				const failure = readCapabilityFailure(error)
+				if (failure) return failure
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})
 
 /** Attach the caller's context (seen from its owner org) to another org they belong to. */
-export async function attachExecutionContextForUser(
+export const attachExecutionContextForUser = Effect.fn(
+	'execution-contexts.attachExecutionContextForUser',
+)(function* (
 	input: ScopedInput & { contextId: string; targetOrgSlug: string },
 ) {
-	const target = await loadExecutionContextsScope({
+	const target = yield* loadExecutionContextsScope({
 		...input,
 		orgSlug: input.targetOrgSlug,
 	})
 	if (!target || target.personal)
 		return {
 			ok: false as const,
-			error: 'not_found',
+			error: 'not_found' as const,
 			message: 'Organization not found.',
 		}
-	return runScoped(input, async (scope) => {
-		await callCapability(scope, executionContextCapabilityNames.attach, {
-			id: input.contextId,
-			org_id: target.org.id,
-		})
-		return { ok: true as const }
-	})
-}
+	return yield* runScoped(
+		input,
+		Effect.fnUntraced(function* (scope) {
+			yield* callCapability(scope, executionContextCapabilityNames.attach, {
+				id: input.contextId,
+				org_id: target.org.id,
+			})
+			return { ok: true as const }
+		}),
+	)
+})
 
-export async function optIntoExecutionContextForUser(
-	input: ScopedInput & { contextId: string },
-) {
-	return runScoped(input, async (scope) => {
-		const result = await callCapability(
-			scope,
-			executionContextCapabilityNames.optIn,
-			{ id: input.contextId },
-		)
-		return {
-			ok: true as const,
-			optedIn: result.optedIn !== false,
-			usable: result.usable !== false,
-		}
-	})
-}
+export const optIntoExecutionContextForUser = Effect.fn(
+	'execution-contexts.optIntoExecutionContextForUser',
+)(function* (input: ScopedInput & { contextId: string }) {
+	return yield* runScoped(
+		input,
+		Effect.fnUntraced(function* (scope) {
+			const result = yield* callCapability(
+				scope,
+				executionContextCapabilityNames.optIn,
+				{ id: input.contextId },
+			)
+			return {
+				ok: true as const,
+				optedIn: result.optedIn !== false,
+				usable: result.usable !== false,
+			}
+		}),
+	)
+})
 
-export async function deleteExecutionContextForUser(
-	input: ScopedInput & { contextId: string },
-) {
-	return runScoped(input, async (scope) => {
-		const result = await callCapability(
-			scope,
-			executionContextCapabilityNames.delete,
-			{ id: input.contextId },
-		)
-		return { ok: true as const, deleted: result.deleted === true }
-	})
-}
+export const deleteExecutionContextForUser = Effect.fn(
+	'execution-contexts.deleteExecutionContextForUser',
+)(function* (input: ScopedInput & { contextId: string }) {
+	return yield* runScoped(
+		input,
+		Effect.fnUntraced(function* (scope) {
+			const result = yield* callCapability(
+				scope,
+				executionContextCapabilityNames.delete,
+				{ id: input.contextId },
+			)
+			return { ok: true as const, deleted: result.deleted === true }
+		}),
+	)
+})
 
-export async function optOutOfExecutionContextForUser(
-	input: ScopedInput & { contextId: string },
-) {
-	return runScoped(input, async (scope) => {
-		const result = await callCapability(
-			scope,
-			executionContextCapabilityNames.optOut,
-			{ id: input.contextId },
-		)
-		return {
-			ok: true as const,
-			optedIn: false as const,
-			chainChanged: result.chainChanged === true,
-			chain: result.chain ? parseChain(result.chain) : null,
-		}
-	})
-}
+export const optOutOfExecutionContextForUser = Effect.fn(
+	'execution-contexts.optOutOfExecutionContextForUser',
+)(function* (input: ScopedInput & { contextId: string }) {
+	return yield* runScoped(
+		input,
+		Effect.fnUntraced(function* (scope) {
+			const result = yield* callCapability(
+				scope,
+				executionContextCapabilityNames.optOut,
+				{ id: input.contextId },
+			)
+			return {
+				ok: true as const,
+				optedIn: false as const,
+				chainChanged: result.chainChanged === true,
+				chain: result.chain ? parseChain(result.chain) : null,
+			}
+		}),
+	)
+})
 
 /** Turning host commands on is machine-only (ADR 0093); off works here. */
-export async function turnOffExecutionContextCommandsForUser(
-	input: ScopedInput & { contextId: string },
-) {
-	return runScoped(input, async (scope) => {
-		await callCapability(scope, executionContextCapabilityNames.update, {
-			id: input.contextId,
-			grant: { commands: { enabled: false } },
-		})
-		return { ok: true as const }
-	})
-}
+export const turnOffExecutionContextCommandsForUser = Effect.fn(
+	'execution-contexts.turnOffExecutionContextCommandsForUser',
+)(function* (input: ScopedInput & { contextId: string }) {
+	return yield* runScoped(
+		input,
+		Effect.fnUntraced(function* (scope) {
+			yield* callCapability(scope, executionContextCapabilityNames.update, {
+				id: input.contextId,
+				grant: { commands: { enabled: false } },
+			})
+			return { ok: true as const }
+		}),
+	)
+})
 
 export type ExecutionContextDaemonAction =
 	| 'pause'
@@ -639,58 +719,72 @@ export type ExecutionContextDaemonAction =
 	| 'logs'
 
 /** Daemon card actions: server-side pause/resume and live restart/update. */
-export async function runExecutionContextDaemonActionForUser(
+export const runExecutionContextDaemonActionForUser = Effect.fn(
+	'execution-contexts.runExecutionContextDaemonActionForUser',
+)(function* (
 	input: ScopedInput & {
 		contextId: string
 		action: ExecutionContextDaemonAction
 		reason?: string
 	},
 ) {
-	return runScoped(input, async (scope) => {
-		const name = {
-			pause: executionContextCapabilityNames.pause,
-			resume: executionContextCapabilityNames.resume,
-			restart: executionContextCapabilityNames.daemonRestart,
-			update: executionContextCapabilityNames.daemonUpdate,
-			logs: executionContextCapabilityNames.daemonLogs,
-		}[input.action]
-		const result = await callCapability(scope, name, {
-			id: input.contextId,
-			...(input.action === 'pause' && input.reason
-				? { reason: input.reason }
-				: {}),
-			...(input.action === 'logs' ? { lines: 200 } : {}),
-		})
-		return {
-			ok: true as const,
-			lines: Array.isArray(result.lines)
-				? result.lines.filter(
-						(line): line is string => typeof line === 'string',
-					)
-				: null,
-			message:
-				typeof result.message === 'string'
-					? result.message
-					: typeof result.note === 'string'
-						? result.note
-						: null,
-		}
-	})
-}
+	return yield* runScoped(
+		input,
+		Effect.fnUntraced(function* (scope) {
+			const name = {
+				pause: executionContextCapabilityNames.pause,
+				resume: executionContextCapabilityNames.resume,
+				restart: executionContextCapabilityNames.daemonRestart,
+				update: executionContextCapabilityNames.daemonUpdate,
+				logs: executionContextCapabilityNames.daemonLogs,
+			}[input.action]
+			const result = yield* callCapability(scope, name, {
+				id: input.contextId,
+				...(input.action === 'pause' && input.reason
+					? { reason: input.reason }
+					: {}),
+				...(input.action === 'logs' ? { lines: 200 } : {}),
+			})
+			return {
+				ok: true as const,
+				lines: Array.isArray(result.lines)
+					? result.lines.filter(
+							(line): line is string => typeof line === 'string',
+						)
+					: null,
+				message:
+					typeof result.message === 'string'
+						? result.message
+						: typeof result.note === 'string'
+							? result.note
+							: null,
+			}
+		}),
+	)
+})
 
-export async function dismissExecutionContextNoticeForUser(
-	input: ScopedInput & { contextId: string; fingerprint: string },
-) {
-	return runScoped(input, async (scope) => {
-		await callCapability(scope, executionContextCapabilityNames.noticeDismiss, {
-			id: input.contextId,
-			fingerprint: input.fingerprint,
-		})
-		return { ok: true as const }
-	})
-}
+export const dismissExecutionContextNoticeForUser = Effect.fn(
+	'execution-contexts.dismissExecutionContextNoticeForUser',
+)(function* (input: ScopedInput & { contextId: string; fingerprint: string }) {
+	return yield* runScoped(
+		input,
+		Effect.fnUntraced(function* (scope) {
+			yield* callCapability(
+				scope,
+				executionContextCapabilityNames.noticeDismiss,
+				{
+					id: input.contextId,
+					fingerprint: input.fingerprint,
+				},
+			)
+			return { ok: true as const }
+		}),
+	)
+})
 
-export async function previewExecutionContextShareForUser(
+export const previewExecutionContextShareForUser = Effect.fn(
+	'execution-contexts.previewExecutionContextShareForUser',
+)(function* (
 	input: ScopedInput & {
 		contextId: string
 		subject:
@@ -700,58 +794,68 @@ export async function previewExecutionContextShareForUser(
 	},
 ) {
 	const { subject } = input
-	return runScoped(input, async (scope) => {
-		const result = await callCapability(
-			scope,
-			executionContextCapabilityNames.sharePreview,
-			{
-				id: input.contextId,
-				...(subject.kind === 'user'
-					? { username: subject.username.replace(/^@/, '') }
-					: subject.kind === 'team'
-						? { team_slug: subject.slug }
-						: { all_members: true }),
-			},
-		)
-		const people = Array.isArray(result.people) ? result.people : []
-		return {
-			ok: true as const,
-			excessCount: people.reduce(
-				(total: number, person: { excess?: Array<unknown> }) =>
-					total + (Array.isArray(person.excess) ? person.excess.length : 0),
-				typeof result.unchecked === 'number' ? result.unchecked : 0,
-			),
-			people: people.length,
-		}
-	})
-}
+	return yield* runScoped(
+		input,
+		Effect.fnUntraced(function* (scope) {
+			const result = yield* callCapability(
+				scope,
+				executionContextCapabilityNames.sharePreview,
+				{
+					id: input.contextId,
+					...(subject.kind === 'user'
+						? { username: subject.username.replace(/^@/, '') }
+						: subject.kind === 'team'
+							? { team_slug: subject.slug }
+							: { all_members: true }),
+				},
+			)
+			const people = Array.isArray(result.people) ? result.people : []
+			return {
+				ok: true as const,
+				excessCount: people.reduce(
+					(total: number, person: { excess?: Array<unknown> }) =>
+						total + (Array.isArray(person.excess) ? person.excess.length : 0),
+					typeof result.unchecked === 'number' ? result.unchecked : 0,
+				),
+				people: people.length,
+			}
+		}),
+	)
+})
 
-export async function setExecutionChainForUser(
+export const setExecutionChainForUser = Effect.fn(
+	'execution-contexts.setExecutionChainForUser',
+)(function* (
 	input: ScopedInput & {
 		entries: Array<ExecutionChainEntryInput>
 		strict: boolean
 		ifMatch: string | null
 	},
 ) {
-	return runScoped(input, async (scope) => {
-		const result = await callCapability(
-			scope,
-			executionContextCapabilityNames.chainSet,
-			{
-				entries: chainEntryInputs(normalizeChain(input.entries)),
-				strict: input.strict,
-				ifMatch: input.ifMatch,
-			},
-		)
-		return {
-			ok: true as const,
-			chain: parseChain(record(result.chain) ?? result),
-			unutilized: parseUnutilized(result.unutilized),
-		}
-	})
-}
+	return yield* runScoped(
+		input,
+		Effect.fnUntraced(function* (scope) {
+			const result = yield* callCapability(
+				scope,
+				executionContextCapabilityNames.chainSet,
+				{
+					entries: chainEntryInputs(normalizeChain(input.entries)),
+					strict: input.strict,
+					ifMatch: input.ifMatch,
+				},
+			)
+			return {
+				ok: true as const,
+				chain: parseChain(record(result.chain) ?? result),
+				unutilized: parseUnutilized(result.unutilized),
+			}
+		}),
+	)
+})
 
-export async function listExecutionContextRunsForUser(
+export const listExecutionContextRunsForUser = Effect.fn(
+	'execution-contexts.listExecutionContextRunsForUser',
+)(function* (
 	input: ScopedInput & {
 		contextId: string
 		cursor?: string
@@ -759,74 +863,87 @@ export async function listExecutionContextRunsForUser(
 		outcome?: string
 	},
 ) {
-	return runScoped(input, async (scope) => {
-		// Run history filters on user ids; people type the handle they see.
-		const requester = input.requester
-			? await resolvePersonId(input.env.APP_DB, {
-					username: input.requester.trim().replace(/^@/, ''),
-				})
-			: undefined
-		const result = await callCapability(
-			scope,
-			executionContextCapabilityNames.runList,
-			{
-				id: input.contextId,
-				limit: 20,
-				...(input.cursor ? { cursor: input.cursor } : {}),
-				...(requester ? { requester } : {}),
-				...(input.outcome ? { outcome: input.outcome } : {}),
-			},
-		)
-		const page: ExecutionContextRunPage = {
-			runs: Array.isArray(result.runs)
-				? result.runs.flatMap((run) => normalizeRun(run) ?? [])
-				: [],
-			nextCursor: cursorText(result.nextCursor),
-			scope: result.scope === 'all' ? 'all' : 'own',
-		}
-		return { ok: true as const, page }
-	})
-}
+	return yield* runScoped(
+		input,
+		Effect.fnUntraced(function* (scope) {
+			// Run history filters on user ids; people type the handle they see.
+			const requester = input.requester
+				? yield* legacy(
+						'execution-contexts.listExecutionContextRunsForUser.resolvePersonId',
+						() =>
+							resolvePersonId(input.env.APP_DB, {
+								username: input.requester!.trim().replace(/^@/, ''),
+							}),
+					)
+				: undefined
+			const result = yield* callCapability(
+				scope,
+				executionContextCapabilityNames.runList,
+				{
+					id: input.contextId,
+					limit: 20,
+					...(input.cursor ? { cursor: input.cursor } : {}),
+					...(requester ? { requester } : {}),
+					...(input.outcome ? { outcome: input.outcome } : {}),
+				},
+			)
+			const page: ExecutionContextRunPage = {
+				runs: Array.isArray(result.runs)
+					? result.runs.flatMap((run) => normalizeRun(run) ?? [])
+					: [],
+				nextCursor: cursorText(result.nextCursor),
+				scope: result.scope === 'all' ? 'all' : 'own',
+			}
+			return { ok: true as const, page }
+		}),
+	)
+})
 
-export async function cancelExecutionContextRunForUser(
-	input: ScopedInput & { contextId: string; runId: string },
-) {
-	return runScoped(input, async (scope) => {
-		const result = await callCapability(
-			scope,
-			executionContextCapabilityNames.runCancel,
-			{ id: input.contextId, run_id: input.runId },
-		)
-		return {
-			ok: true as const,
-			cancelled: result.cancelled === true,
-			state: typeof result.state === 'string' ? result.state : null,
-		}
-	})
-}
+export const cancelExecutionContextRunForUser = Effect.fn(
+	'execution-contexts.cancelExecutionContextRunForUser',
+)(function* (input: ScopedInput & { contextId: string; runId: string }) {
+	return yield* runScoped(
+		input,
+		Effect.fnUntraced(function* (scope) {
+			const result = yield* callCapability(
+				scope,
+				executionContextCapabilityNames.runCancel,
+				{ id: input.contextId, run_id: input.runId },
+			)
+			return {
+				ok: true as const,
+				cancelled: result.cancelled === true,
+				state: typeof result.state === 'string' ? result.state : null,
+			}
+		}),
+	)
+})
 
-export async function listExecutionContextAuditForUser(
-	input: ScopedInput & { contextId: string; cursor?: string },
-) {
-	return runScoped(input, async (scope) => {
-		const result = await callCapability(
-			scope,
-			executionContextCapabilityNames.auditList,
-			{
-				id: input.contextId,
-				limit: 20,
-				...(input.cursor ? { cursor: input.cursor } : {}),
-			},
-		)
-		const page: ExecutionContextAuditPage = {
-			events: Array.isArray(result.events)
-				? result.events.flatMap((event) => normalizeAuditEvent(event) ?? [])
-				: [],
-			nextCursor: cursorText(result.nextCursor),
-		}
-		return { ok: true as const, page }
-	})
-}
+export const listExecutionContextAuditForUser = Effect.fn(
+	'execution-contexts.listExecutionContextAuditForUser',
+)(function* (input: ScopedInput & { contextId: string; cursor?: string }) {
+	return yield* runScoped(
+		input,
+		Effect.fnUntraced(function* (scope) {
+			const result = yield* callCapability(
+				scope,
+				executionContextCapabilityNames.auditList,
+				{
+					id: input.contextId,
+					limit: 20,
+					...(input.cursor ? { cursor: input.cursor } : {}),
+				},
+			)
+			const page: ExecutionContextAuditPage = {
+				events: Array.isArray(result.events)
+					? result.events.flatMap((event) => normalizeAuditEvent(event) ?? [])
+					: [],
+				nextCursor: cursorText(result.nextCursor),
+			}
+			return { ok: true as const, page }
+		}),
+	)
+})
 
 function normalizeShareGrant(
 	value: unknown,
@@ -883,7 +1000,9 @@ function readSharing(result: Record<string, unknown>): ExecutionContextSharing {
 	}
 }
 
-export async function setExecutionContextShareForUser(
+export const setExecutionContextShareForUser = Effect.fn(
+	'execution-contexts.setExecutionContextShareForUser',
+)(function* (
 	input: ScopedInput & {
 		contextId: string
 		subject:
@@ -893,40 +1012,46 @@ export async function setExecutionContextShareForUser(
 		preset: 'use' | 'contribute' | 'manage'
 	},
 ) {
-	return runScoped(input, async (scope) => {
-		const result = await callCapability(
-			scope,
-			executionContextCapabilityNames.shareSet,
-			{
-				id: input.contextId,
-				...(input.subject.kind === 'user'
-					? { username: input.subject.username.replace(/^@/, '') }
-					: input.subject.kind === 'team'
-						? { team_slug: input.subject.slug }
-						: { all_members: input.subject.enabled ?? true }),
-				preset: input.preset,
-			},
-		)
-		return {
-			ok: true as const,
-			sharing: readSharing(result),
-			notice: typeof result.notice === 'string' ? result.notice : null,
-		}
-	})
-}
+	return yield* runScoped(
+		input,
+		Effect.fnUntraced(function* (scope) {
+			const result = yield* callCapability(
+				scope,
+				executionContextCapabilityNames.shareSet,
+				{
+					id: input.contextId,
+					...(input.subject.kind === 'user'
+						? { username: input.subject.username.replace(/^@/, '') }
+						: input.subject.kind === 'team'
+							? { team_slug: input.subject.slug }
+							: { all_members: input.subject.enabled ?? true }),
+					preset: input.preset,
+				},
+			)
+			return {
+				ok: true as const,
+				sharing: readSharing(result),
+				notice: typeof result.notice === 'string' ? result.notice : null,
+			}
+		}),
+	)
+})
 
-export async function removeExecutionContextShareForUser(
-	input: ScopedInput & { contextId: string; grantId: string },
-) {
-	return runScoped(input, async (scope) => {
-		const result = await callCapability(
-			scope,
-			executionContextCapabilityNames.shareRemove,
-			{ id: input.contextId, grant_id: input.grantId },
-		)
-		return { ok: true as const, sharing: readSharing(result) }
-	})
-}
+export const removeExecutionContextShareForUser = Effect.fn(
+	'execution-contexts.removeExecutionContextShareForUser',
+)(function* (input: ScopedInput & { contextId: string; grantId: string }) {
+	return yield* runScoped(
+		input,
+		Effect.fnUntraced(function* (scope) {
+			const result = yield* callCapability(
+				scope,
+				executionContextCapabilityNames.shareRemove,
+				{ id: input.contextId, grant_id: input.grantId },
+			)
+			return { ok: true as const, sharing: readSharing(result) }
+		}),
+	)
+})
 
 function normalizeMachineAccessEntry(
 	value: unknown,
@@ -969,62 +1094,80 @@ function normalizeMachineAccessEntry(
 	}
 }
 
-async function readMachineAccess(
-	scope: ExecutionContextsScope,
-	result: Record<string, unknown>,
-): Promise<ExecutionContextMachineAccess> {
-	const db = scope.ctx.env.APP_DB
-	const viewerId = scope.ctx.callerContext.request?.actor?.userId ?? null
-	const profiles =
-		viewerId && (await isProfilesEnabledFor(db, viewerId, scope.org.id))
-			? await listGrantableProfiles({
-					db,
-					orgId: scope.org.id,
-					actingUserId: viewerId,
-				})
-			: []
-	return {
-		canGrant: result.canGrant === true,
-		capabilities: Array.isArray(result.capabilities)
-			? result.capabilities.flatMap(
-					(entry) => normalizeMachineAccessEntry(entry) ?? [],
-				)
-			: [],
-		profiles: profiles.map((profile) => ({
-			id: profile.id,
-			name: profile.name,
-		})),
-	}
-}
+const readMachineAccess = Effect.fn('execution-contexts.readMachineAccess')(
+	function* (
+		scope: ExecutionContextsScope,
+		result: Record<string, unknown>,
+	): Effect.fn.Return<ExecutionContextMachineAccess, unknown> {
+		const db = scope.ctx.env.APP_DB
+		const viewerId = scope.ctx.callerContext.request?.actor?.userId ?? null
+		const profiles =
+			viewerId &&
+			(yield* legacy(
+				'execution-contexts.readMachineAccess.isProfilesEnabledFor',
+				() => isProfilesEnabledFor(db, viewerId, scope.org.id),
+			))
+				? yield* legacy(
+						'execution-contexts.readMachineAccess.listGrantableProfiles',
+						() =>
+							listGrantableProfiles({
+								db,
+								orgId: scope.org.id,
+								actingUserId: viewerId,
+							}),
+					)
+				: []
+		return {
+			canGrant: result.canGrant === true,
+			capabilities: Array.isArray(result.capabilities)
+				? result.capabilities.flatMap(
+						(entry) => normalizeMachineAccessEntry(entry) ?? [],
+					)
+				: [],
+			profiles: profiles.map((profile) => ({
+				id: profile.id,
+				name: profile.name,
+			})),
+		}
+	},
+)
 
 /** Null when the machine is not shared with the viewer, or is gone. */
-async function loadMachineAccess(
-	scope: ExecutionContextsScope,
-	contextId: string,
-): Promise<ExecutionContextMachineAccess | null> {
-	try {
-		return await readMachineAccess(
-			scope,
-			await callCapability(
-				scope,
-				executionContextCapabilityNames.machineAccessList,
-				{ id: contextId },
+const loadMachineAccess = Effect.fn('execution-contexts.loadMachineAccess')(
+	function* (
+		scope: ExecutionContextsScope,
+		contextId: string,
+	): Effect.fn.Return<ExecutionContextMachineAccess | null, unknown> {
+		return yield* Effect.gen(function* () {
+			return yield* Effect.gen(function* () {
+				const argument1 = yield* callCapability(
+					scope,
+					executionContextCapabilityNames.machineAccessList,
+					{ id: contextId },
+				)
+				return yield* readMachineAccess(scope, argument1)
+			})
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+					const error = Cause.squash(cause)
+					const failure = readExecutionContextFailure(error)
+					if (failure?.status === 403 || failure?.status === 404) return null
+					return yield* Effect.fail(error)
+				}),
 			),
 		)
-	} catch (error) {
-		const failure = readExecutionContextFailure(error)
-		if (failure?.status === 403 || failure?.status === 404) return null
-		throw error
-	}
-}
+	},
+)
 
 /** Null when it cannot be read; the notice still shows without it. */
-async function loadShellUse(
+const loadShellUse = Effect.fn('execution-contexts.loadShellUse')(function* (
 	scope: ExecutionContextsScope,
 	contextId: string,
-): Promise<ExecutionContextShellUse | null> {
-	try {
-		const result = await callCapability(
+): Effect.fn.Return<ExecutionContextShellUse | null, unknown> {
+	return yield* Effect.gen(function* () {
+		const result = yield* callCapability(
 			scope,
 			executionContextCapabilityNames.shellSuggestions,
 			{ id: contextId },
@@ -1061,10 +1204,15 @@ async function loadShellUse(
 			),
 			morePrograms: count(result.morePrograms),
 		}
-	} catch {
-		return null
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				return null
+			}),
+		),
+	)
+})
 
 export type MachineAccessGrantSubject =
 	| { kind: 'user'; username: string }
@@ -1072,53 +1220,61 @@ export type MachineAccessGrantSubject =
 	| { kind: 'org' }
 	| { kind: 'profile'; profileId: string }
 
-export async function grantExecutionContextMachineAccessForUser(
+export const grantExecutionContextMachineAccessForUser = Effect.fn(
+	'execution-contexts.grantExecutionContextMachineAccessForUser',
+)(function* (
 	input: ScopedInput & {
 		contextId: string
 		capability: { kind: 'command' | 'lan'; name: string }
 		subject: MachineAccessGrantSubject
 	},
 ) {
-	return runScoped(input, async (scope) => {
-		const { subject } = input
-		const result = await callCapability(
-			scope,
-			executionContextCapabilityNames.machineAccessGrant,
-			{
-				id: input.contextId,
-				kind: input.capability.kind,
-				name: input.capability.name,
-				...(subject.kind === 'user'
-					? { username: subject.username.replace(/^@/, '') }
-					: subject.kind === 'team'
-						? { team_slug: subject.slug }
-						: subject.kind === 'profile'
-							? { profile_id: subject.profileId }
-							: { everyone: true }),
-			},
-		)
-		return {
-			ok: true as const,
-			machineAccess: await readMachineAccess(scope, result),
-		}
-	})
-}
+	return yield* runScoped(
+		input,
+		Effect.fnUntraced(function* (scope) {
+			const { subject } = input
+			const result = yield* callCapability(
+				scope,
+				executionContextCapabilityNames.machineAccessGrant,
+				{
+					id: input.contextId,
+					kind: input.capability.kind,
+					name: input.capability.name,
+					...(subject.kind === 'user'
+						? { username: subject.username.replace(/^@/, '') }
+						: subject.kind === 'team'
+							? { team_slug: subject.slug }
+							: subject.kind === 'profile'
+								? { profile_id: subject.profileId }
+								: { everyone: true }),
+				},
+			)
+			return {
+				ok: true as const,
+				machineAccess: yield* readMachineAccess(scope, result),
+			}
+		}),
+	)
+})
 
-export async function revokeExecutionContextMachineAccessForUser(
-	input: ScopedInput & { contextId: string; grantId: string },
-) {
-	return runScoped(input, async (scope) => {
-		const result = await callCapability(
-			scope,
-			executionContextCapabilityNames.machineAccessRevoke,
-			{ id: input.contextId, grant_id: input.grantId },
-		)
-		return {
-			ok: true as const,
-			machineAccess: await readMachineAccess(scope, result),
-		}
-	})
-}
+export const revokeExecutionContextMachineAccessForUser = Effect.fn(
+	'execution-contexts.revokeExecutionContextMachineAccessForUser',
+)(function* (input: ScopedInput & { contextId: string; grantId: string }) {
+	return yield* runScoped(
+		input,
+		Effect.fnUntraced(function* (scope) {
+			const result = yield* callCapability(
+				scope,
+				executionContextCapabilityNames.machineAccessRevoke,
+				{ id: input.contextId, grant_id: input.grantId },
+			)
+			return {
+				ok: true as const,
+				machineAccess: yield* readMachineAccess(scope, result),
+			}
+		}),
+	)
+})
 
 export type AutomationExecutionTargetInput = {
 	kind: 'job' | 'webhook' | 'subscription'
@@ -1136,57 +1292,71 @@ function automationTargetArgs(target: AutomationExecutionTargetInput) {
 	}
 }
 
-export async function getAutomationExecutionForUser(
-	input: ScopedInput & { target: AutomationExecutionTargetInput },
-) {
-	return runScoped(input, async (scope) => ({
-		ok: true as const,
-		setting: (await callCapability(
-			scope,
-			executionContextCapabilityNames.automationGet,
-			automationTargetArgs(input.target),
-		)) as AutomationExecutionSettingView,
-		contexts: await listContextChoices(scope),
-	}))
-}
+export const getAutomationExecutionForUser = Effect.fn(
+	'execution-contexts.getAutomationExecutionForUser',
+)(function* (input: ScopedInput & { target: AutomationExecutionTargetInput }) {
+	return yield* runScoped(
+		input,
+		Effect.fnUntraced(function* (scope) {
+			return {
+				ok: true as const,
+				setting: (yield* callCapability(
+					scope,
+					executionContextCapabilityNames.automationGet,
+					automationTargetArgs(input.target),
+				)) as AutomationExecutionSettingView,
+				contexts: yield* listContextChoices(scope),
+			}
+		}),
+	)
+})
 
 /** Every visible context as a picker choice, following list pages. */
-async function listContextChoices(scope: ExecutionContextsScope) {
-	const choices: Array<{ id: string; name: string }> = []
-	let cursor: string | null = null
-	do {
-		const result = await callCapability(
-			scope,
-			executionContextCapabilityNames.list,
-			{ limit: executionContextListMaxLimit, ...(cursor ? { cursor } : {}) },
-		)
-		for (const context of Array.isArray(result.contexts)
-			? result.contexts
-			: []) {
-			const row = record(context)
-			if (row)
-				choices.push({
-					id: String(row.id ?? ''),
-					name: String(row.name ?? row.id ?? ''),
-				})
-		}
-		cursor = typeof result.nextCursor === 'string' ? result.nextCursor : null
-	} while (cursor)
-	return choices
-}
+const listContextChoices = Effect.fn('execution-contexts.listContextChoices')(
+	function* (scope: ExecutionContextsScope) {
+		const choices: Array<{ id: string; name: string }> = []
+		let cursor: string | null = null
+		do {
+			const result: Record<string, unknown> = yield* callCapability(
+				scope,
+				executionContextCapabilityNames.list,
+				{ limit: executionContextListMaxLimit, ...(cursor ? { cursor } : {}) },
+			)
+			for (const context of Array.isArray(result.contexts)
+				? result.contexts
+				: []) {
+				const row = record(context)
+				if (row)
+					choices.push({
+						id: String(row.id ?? ''),
+						name: String(row.name ?? row.id ?? ''),
+					})
+			}
+			cursor = typeof result.nextCursor === 'string' ? result.nextCursor : null
+		} while (cursor)
+		return choices
+	},
+)
 
-export async function setAutomationExecutionForUser(
+export const setAutomationExecutionForUser = Effect.fn(
+	'execution-contexts.setAutomationExecutionForUser',
+)(function* (
 	input: ScopedInput & {
 		target: AutomationExecutionTargetInput
 		execution: Record<string, unknown> | null
 	},
 ) {
-	return runScoped(input, async (scope) => ({
-		ok: true as const,
-		setting: (await callCapability(
-			scope,
-			executionContextCapabilityNames.automationSet,
-			{ ...automationTargetArgs(input.target), execution: input.execution },
-		)) as AutomationExecutionSettingView,
-	}))
-}
+	return yield* runScoped(
+		input,
+		Effect.fnUntraced(function* (scope) {
+			return {
+				ok: true as const,
+				setting: (yield* callCapability(
+					scope,
+					executionContextCapabilityNames.automationSet,
+					{ ...automationTargetArgs(input.target), execution: input.execution },
+				)) as AutomationExecutionSettingView,
+			}
+		}),
+	)
+})

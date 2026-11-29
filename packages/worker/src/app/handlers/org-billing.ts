@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import { operationResult } from '../operation-result.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
@@ -83,52 +87,89 @@ type OrgBillingAccess =
  * capabilities run. A slug the person cannot reach is a 404, never a silent
  * fall back to their signup organization.
  */
-export async function resolveOrgBillingAccess(input: {
+export const resolveOrgBillingAccess = Effect.fn(
+	'org-billing.resolveOrgBillingAccess',
+)(function* (input: {
 	orgSlug?: string
 	request: Request
 	env: Env
 	user: AuthenticatedAppUser
 	permission: Extract<OrgPermission, 'billing:read' | 'billing:write'>
-}): Promise<OrgBillingAccess> {
+}): Effect.fn.Return<OrgBillingAccess, unknown> {
 	const resolution = input.orgSlug
-		? ((await loadOrgBindingForSlug(
-				input.env.APP_DB,
-				input.user.mcpUser.userId,
-				input.orgSlug,
+		? ((yield* legacy(
+				'org-billing.resolveOrgBillingAccess.loadOrgBindingForSlug',
+				() =>
+					loadOrgBindingForSlug(
+						input.env.APP_DB,
+						input.user.mcpUser.userId,
+						input.orgSlug!,
+					),
 			)) ?? 'denied')
-		: await loadRequestOrgResolution(
-				input.request,
-				input.env,
-				input.user.mcpUser.userId,
+		: yield* legacy(
+				'org-billing.resolveOrgBillingAccess.loadRequestOrgResolution',
+				() =>
+					loadRequestOrgResolution(
+						input.request,
+						input.env,
+						input.user.mcpUser.userId,
+					),
 			)
 	if (
 		typeof resolution !== 'string' &&
 		resolution.org.id !== input.user.request.org.id
 	)
-		return { ok: false, status: 404, error: 'Organization unavailable.' }
-	if (typeof resolution === 'string') {
-		return { ok: false, status: 404, error: 'Organization unavailable.' }
-	}
-	const slug = resolution.org.slug ?? input.user.username
-	try {
-		await authorize(
-			{ env: input.env, request: input.user.request },
-			input.permission,
-		)
-	} catch (error) {
-		if (!(error instanceof AuthorizationError)) throw error
 		return {
-			ok: false,
-			status: 403,
-			error: `Only owners and billing admins can manage billing for @${slug}.`,
+			ok: false as const,
+			status: 404 as const,
+			error: 'Organization unavailable.' as const,
+		}
+	if (typeof resolution === 'string') {
+		return {
+			ok: false as const,
+			status: 404 as const,
+			error: 'Organization unavailable.' as const,
 		}
 	}
-	const record = await getOrgById(input.env.APP_DB, resolution.org.id)
+	const slug = resolution.org.slug ?? input.user.username
+	const outcome1 = yield* Effect.gen(function* () {
+		yield* legacy('org-billing.resolveOrgBillingAccess.authorize', () =>
+			authorize(
+				{ env: input.env, request: input.user.request },
+				input.permission,
+			),
+		)
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				if (!(error instanceof AuthorizationError))
+					return yield* Effect.fail(error)
+				return {
+					value: {
+						ok: false as const,
+						status: 403 as const,
+						error: `Only owners and billing admins can manage billing for @${slug}.`,
+					},
+				}
+			}),
+		),
+	)
+	if (outcome1) return outcome1.value
+	const record = yield* legacy(
+		'org-billing.resolveOrgBillingAccess.getOrgById',
+		() => getOrgById(input.env.APP_DB, resolution.org.id),
+	)
 	if (!record) {
-		return { ok: false, status: 404, error: 'Organization unavailable.' }
+		return {
+			ok: false as const,
+			status: 404 as const,
+			error: 'Organization unavailable.' as const,
+		}
 	}
 	return {
-		ok: true,
+		ok: true as const,
 		org: {
 			id: resolution.org.id,
 			slug: record.slug,
@@ -137,7 +178,7 @@ export async function resolveOrgBillingAccess(input: {
 				resolution.org.id === personalOrgIdForPerson(input.user.mcpUser),
 		},
 	}
-}
+})
 
 function orgBillingUrl(request: Request, slug: string, step = '') {
 	return new URL(
@@ -161,36 +202,56 @@ function billingErrorRedirect(
  * implies `billing:write`: the billing role preset includes both, and
  * billing permissions cannot be granted. The page has no read-only state.
  */
-export async function loadOrgBillingPageData(input: {
+export const loadOrgBillingPageData = Effect.fn(
+	'org-billing.loadOrgBillingPageData',
+)(function* (input: {
 	errorCode: string | null
 	noticeCode: string | null
 	env: Env
 	user: AuthenticatedAppUser
 	org: BillingPageOrg
 }) {
-	try {
-		return await loadAccountBillingData({
-			env: input.env,
-			userId: input.user.userId,
-			org: input.org,
-			seats: Math.max(1, await countLiveSeats(input.env.APP_DB, input.org.id)),
-			errorCode: input.errorCode,
-			noticeCode: input.noticeCode,
+	return yield* Effect.gen(function* () {
+		return yield* Effect.gen(function* () {
+			const argument1 = yield* legacy(
+				'org-billing.loadOrgBillingPageData.countLiveSeats',
+				() => countLiveSeats(input.env.APP_DB, input.org.id),
+			)
+			return yield* legacy(
+				'org-billing.loadOrgBillingPageData.loadAccountBillingData',
+				() =>
+					loadAccountBillingData({
+						env: input.env,
+						userId: input.user.userId,
+						org: input.org,
+						seats: Math.max(1, argument1),
+						errorCode: input.errorCode,
+						noticeCode: input.noticeCode,
+					}),
+			)
 		})
-	} catch (error) {
-		if (error instanceof BillingPlanUnavailableError) return null
-		throw error
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				if (error instanceof BillingPlanUnavailableError) return null
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})
 
-export async function openWebsiteBillingPortal(input: {
+export const openWebsiteBillingPortal = Effect.fn(
+	'org-billing.openWebsiteBillingPortal',
+)(function* (input: {
 	env: Env
 	request: Request
 	user: AuthenticatedAppUser
 	orgSlug: string
 }) {
 	const { env, request, user, orgSlug } = input
-	const access = await resolveOrgBillingAccess({
+	const access = yield* resolveOrgBillingAccess({
 		env,
 		request,
 		user,
@@ -198,7 +259,10 @@ export async function openWebsiteBillingPortal(input: {
 		permission: 'billing:write',
 	})
 	if (!access.ok)
-		return operationResult({ ok: false, error: access.error }, access.status)
+		return operationResult(
+			{ ok: false as const, error: access.error },
+			access.status,
+		)
 	const { org } = access
 	const errorUrl = (code: string) => {
 		const url = orgBillingUrl(request, org.slug)
@@ -206,27 +270,42 @@ export async function openWebsiteBillingPortal(input: {
 		return operationResult({ ok: true, url: url.toString() })
 	}
 	if (!isBillingConfigured(env)) return errorUrl('billing_not_configured')
-	const customerId = await readOrgStripeCustomerId(env.APP_DB, org.id)
+	const customerId = yield* legacy(
+		'org-billing.openWebsiteBillingPortal.readOrgStripeCustomerId',
+		() => readOrgStripeCustomerId(env.APP_DB, org.id),
+	)
 	if (!customerId) return errorUrl('no_customer')
-	try {
-		const portal = await createBillingPortalSession(env, {
-			customerId,
-			returnUrl: orgBillingUrl(request, org.slug).toString(),
-			configuration: getBillingPortalConfigurationId(env),
-		})
-		return operationResult({ ok: true, url: portal.url })
-	} catch (error) {
-		if (error instanceof BillingNotConfiguredError)
-			return errorUrl('billing_not_configured')
-		console.error('billing_portal_failed', {
-			stableUserId: user.mcpUser.userId,
-			error: error instanceof Error ? error.message : String(error),
-		})
-		return errorUrl('portal_failed')
-	}
-}
+	return yield* Effect.gen(function* () {
+		const portal = yield* legacy(
+			'org-billing.openWebsiteBillingPortal.createBillingPortalSession',
+			() =>
+				createBillingPortalSession(env, {
+					customerId,
+					returnUrl: orgBillingUrl(request, org.slug).toString(),
+					configuration: getBillingPortalConfigurationId(env),
+				}),
+		)
+		return operationResult({ ok: true as const, url: portal.url })
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				if (error instanceof BillingNotConfiguredError)
+					return errorUrl('billing_not_configured')
+				console.error('billing_portal_failed', {
+					stableUserId: user.mcpUser.userId,
+					error: error instanceof Error ? error.message : String(error),
+				})
+				return errorUrl('portal_failed')
+			}),
+		),
+	)
+})
 
-export async function completeOrgBillingCheckout({
+export const completeOrgBillingCheckout = Effect.fn(
+	'org-billing.completeOrgBillingCheckout',
+)(function* ({
 	request,
 	env,
 	user,
@@ -239,7 +318,7 @@ export async function completeOrgBillingCheckout({
 	orgSlug: string
 	sessionId: string | null
 }) {
-	const access = await resolveOrgBillingAccess({
+	const access = yield* resolveOrgBillingAccess({
 		request,
 		env,
 		user,
@@ -259,27 +338,40 @@ export async function completeOrgBillingCheckout({
 	}
 
 	const requestIp = getRequestIp(request) ?? undefined
-	try {
+	return yield* Effect.gen(function* () {
 		// Link the Stripe customer onto the request-bound org. The member
 		// is the authorizing actor only (audit email below).
-		await linkStripeCustomerFromCheckoutSessionAttribution({
-			env,
-			sessionId,
-			orgId: org.id,
-		})
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'account',
-			action: 'billing_checkout_linked',
-			result: 'success',
-			email: user.email,
-			ip: requestIp,
-			path: `${orgBillingPath(orgSlug)}/success`,
-		})
-		const planTransfer = await advancePlanTransferForCheckoutSession({
-			env,
-			sessionId,
-		})
+		yield* legacy(
+			'org-billing.completeOrgBillingCheckout.linkStripeCustomerFromCheckoutSessionAttribution',
+			() =>
+				linkStripeCustomerFromCheckoutSessionAttribution({
+					env,
+					sessionId,
+					orgId: org.id,
+				}),
+		)
+		yield* Effect.forkDetach(
+			legacy('org-billing.completeOrgBillingCheckout.logAuditEvent', () =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'account',
+					action: 'billing_checkout_linked',
+					result: 'success',
+					email: user.email,
+					ip: requestIp,
+					path: `${orgBillingPath(orgSlug)}/success`,
+				}),
+			),
+			{ startImmediately: true },
+		)
+		const planTransfer = yield* legacy(
+			'org-billing.completeOrgBillingCheckout.advancePlanTransferForCheckoutSession',
+			() =>
+				advancePlanTransferForCheckoutSession({
+					env,
+					sessionId,
+				}),
+		)
 		if (planTransfer && planTransfer.target_org_id === org.id) {
 			return {
 				ok: true as const,
@@ -287,27 +379,39 @@ export async function completeOrgBillingCheckout({
 				planTransfer: { id: planTransfer.id, status: planTransfer.status },
 			}
 		}
-		const hasMcpClient = await userHasMcpOAuthGrants(
-			env,
-			personalOrgIdForPerson(user.mcpUser),
+		const hasMcpClient = yield* legacy(
+			'org-billing.completeOrgBillingCheckout.userHasMcpOAuthGrants',
+			() => userHasMcpOAuthGrants(env, personalOrgIdForPerson(user.mcpUser)),
 		)
 		const needsOnboarding = !user.emailVerified || !hasMcpClient
 		return { ok: true as const, needsOnboarding }
-	} catch (error) {
-		const code = error instanceof BillingLinkError ? error.code : 'link_failed'
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'account',
-			action: 'billing_checkout_linked',
-			result: 'failure',
-			email: user.email,
-			ip: requestIp,
-			path: `${orgBillingPath(orgSlug)}/success`,
-			reason: code,
-		})
-		return billingErrorRedirect(request, org.slug, code)
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				const code =
+					error instanceof BillingLinkError ? error.code : 'link_failed'
+				yield* Effect.forkDetach(
+					legacy('org-billing.completeOrgBillingCheckout.logAuditEvent', () =>
+						logAuditEvent({
+							db: auditDatabaseFromEnv(env),
+							category: 'account',
+							action: 'billing_checkout_linked',
+							result: 'failure',
+							email: user.email,
+							ip: requestIp,
+							path: `${orgBillingPath(orgSlug)}/success`,
+							reason: code,
+						}),
+					),
+					{ startImmediately: true },
+				)
+				return billingErrorRedirect(request, org.slug, code)
+			}),
+		),
+	)
+})
 
 const lateReferralRejections: Record<
 	Extract<LateReferralAttributionOutcome, { outcome: 'rejected' }>['reason'],
@@ -344,14 +448,16 @@ const lateReferralRejections: Record<
 }
 
 /** Billing-page "Referred by": personal billing only, within 72 hours of signup and before first payment. */
-export async function attachWebsiteReferral(input: {
+export const attachWebsiteReferral = Effect.fn(
+	'org-billing.attachWebsiteReferral',
+)(function* (input: {
 	env: Env
 	request: Request
 	user: AuthenticatedAppUser
 	orgSlug?: string
 	body: unknown
 }) {
-	const access = await resolveOrgBillingAccess({
+	const access = yield* resolveOrgBillingAccess({
 		request: input.request,
 		env: input.env,
 		user: input.user,
@@ -359,38 +465,47 @@ export async function attachWebsiteReferral(input: {
 		orgSlug: input.orgSlug,
 	})
 	if (!access.ok) {
-		return operationResult({ ok: false, error: access.error }, access.status)
+		return operationResult(
+			{ ok: false as const, error: access.error },
+			access.status,
+		)
 	}
 	if (!access.org.personal) {
 		return operationResult(
 			{
-				ok: false,
-				error: 'Add a referrer from your personal billing page.',
+				ok: false as const,
+				error: 'Add a referrer from your personal billing page.' as const,
 			},
 			400,
 		)
 	}
 	const body = input.body as { referrer?: unknown } | null
-	const result = await attributeReferralBeforeFirstPayment({
-		db: input.env.APP_DB,
-		refereeStableUserId: input.user.mcpUser.userId,
-		referrerInput: body?.referrer,
-		listPaidInvoices: referralPaidInvoiceLister(input.env),
-	})
+	const result = yield* legacy(
+		'org-billing.attachWebsiteReferral.attributeReferralBeforeFirstPayment',
+		() =>
+			attributeReferralBeforeFirstPayment({
+				db: input.env.APP_DB,
+				refereeStableUserId: input.user.mcpUser.userId,
+				referrerInput: body?.referrer,
+				listPaidInvoices: referralPaidInvoiceLister(input.env),
+			}),
+	)
 	if (result.outcome === 'rejected') {
 		const rejection = lateReferralRejections[result.reason]
 		return operationResult(
-			{ ok: false, error: rejection.error },
+			{ ok: false as const, error: rejection.error },
 			rejection.status,
 		)
 	}
 	return operationResult({
-		ok: true,
+		ok: true as const,
 		referrerHandle: result.referrerHandle,
 	})
-}
+})
 
-export async function startWebsiteCheckout(input: {
+export const startWebsiteCheckout = Effect.fn(
+	'org-billing.startWebsiteCheckout',
+)(function* (input: {
 	env: Env
 	request: Request
 	user: AuthenticatedAppUser
@@ -403,7 +518,7 @@ export async function startWebsiteCheckout(input: {
 	newSubscriptionOnly?: boolean
 }) {
 	const { env, request, user } = input
-	const access = await resolveOrgBillingAccess({
+	const access = yield* resolveOrgBillingAccess({
 		request,
 		env,
 		user,
@@ -411,7 +526,10 @@ export async function startWebsiteCheckout(input: {
 		orgSlug: input.orgSlug,
 	})
 	if (!access.ok) {
-		return operationResult({ ok: false, error: access.error }, access.status)
+		return operationResult(
+			{ ok: false as const, error: access.error },
+			access.status,
+		)
 	}
 
 	const body = input.body as {
@@ -421,25 +539,31 @@ export async function startWebsiteCheckout(input: {
 	} | null
 	const plan = body?.plan === 'pro' ? body.plan : null
 	if (!plan) {
-		return operationResult({ ok: false, error: 'Choose Pro.' }, 400)
+		return operationResult(
+			{ ok: false as const, error: 'Choose Pro.' as const },
+			400,
+		)
 	}
 	const interval = parseBillingInterval(body?.interval)
 	if (!interval) {
 		return operationResult(
-			{ ok: false, error: 'Choose monthly or annual billing.' },
+			{
+				ok: false as const,
+				error: 'Choose monthly or annual billing.' as const,
+			},
 			400,
 		)
 	}
 	const promo = parsePromoCodeInput(body?.promoCode)
 	if (!promo.ok) {
-		return operationResult({ ok: false, error: promo.error }, 400)
+		return operationResult({ ok: false as const, error: promo.error }, 400)
 	}
 	const priceId = getPriceIdForPlan(env, plan, interval)
 	if (!isBillingConfigured(env) || !priceId) {
 		return operationResult(
 			{
-				ok: false,
-				error: 'Pro checkout is not configured on this deployment.',
+				ok: false as const,
+				error: 'Pro checkout is not configured on this deployment.' as const,
 			},
 			409,
 		)
@@ -447,13 +571,21 @@ export async function startWebsiteCheckout(input: {
 
 	const { org } = access
 	const customerId =
-		(await readOrgStripeCustomerId(env.APP_DB, org.id)) || undefined
-	const seatQuantity = Math.max(1, await countLiveSeats(env.APP_DB, org.id))
+		(yield* legacy(
+			'org-billing.startWebsiteCheckout.readOrgStripeCustomerId',
+			() => readOrgStripeCustomerId(env.APP_DB, org.id),
+		)) || undefined
+	const seatQuantity = Math.max(
+		1,
+		yield* legacy('org-billing.startWebsiteCheckout.countLiveSeats', () =>
+			countLiveSeats(env.APP_DB, org.id),
+		),
+	)
 	const billingUrl = orgBillingUrl(request, org.slug).toString()
 	const requestIp = getRequestIp(request) ?? undefined
 	const requestPath = new URL(request.url).pathname
 
-	try {
+	return yield* Effect.gen(function* () {
 		if (customerId) {
 			// An existing subscriber must change plans on their current
 			// subscription. A second Checkout Session would create a second
@@ -465,12 +597,15 @@ export async function startWebsiteCheckout(input: {
 			// product (for example GratiText Premium) onto a Kody price.
 			const planRetaining = selectKodyPlanRetainingSubscriptions(
 				env,
-				await listSubscriptions(env, customerId),
+				yield* legacy(
+					'org-billing.startWebsiteCheckout.listSubscriptions',
+					() => listSubscriptions(env, customerId),
+				),
 			)
 			if (planRetaining.length > 0 && input.newSubscriptionOnly) {
 				return operationResult(
 					{
-						ok: false,
+						ok: false as const,
 						error: checkoutLinkReasons.alreadySubscribed(
 							org.slug,
 							orgBillingPageUrl(org.slug, input.request.url),
@@ -481,7 +616,7 @@ export async function startWebsiteCheckout(input: {
 			}
 			if (planRetaining.length > 0 && promo.code) {
 				return operationResult(
-					{ ok: false, error: existingSubscriptionPromoRejection },
+					{ ok: false as const, error: existingSubscriptionPromoRejection },
 					409,
 				)
 			}
@@ -489,7 +624,10 @@ export async function startWebsiteCheckout(input: {
 				const subscription = planRetaining[0]!
 				if (subscriptionHasPrice(subscription, priceId)) {
 					return operationResult(
-						{ ok: false, error: 'You are already on that plan.' },
+						{
+							ok: false as const,
+							error: 'You are already on that plan.' as const,
+						},
 						409,
 					)
 				}
@@ -497,43 +635,56 @@ export async function startWebsiteCheckout(input: {
 					(item) => item.id,
 				)?.id
 				if (!subscriptionItemId) {
-					const portal = await createBillingPortalSession(env, {
-						customerId,
-						returnUrl: billingUrl,
-						configuration: getBillingPortalConfigurationId(env),
-					})
+					const portal = yield* legacy(
+						'org-billing.startWebsiteCheckout.createBillingPortalSession',
+						() =>
+							createBillingPortalSession(env, {
+								customerId,
+								returnUrl: billingUrl,
+								configuration: getBillingPortalConfigurationId(env),
+							}),
+					)
 					return operationResult({
-						ok: true,
+						ok: true as const,
 						url: portal.url,
 						mode: 'portal',
 					})
 				}
 				const updatedUrl = new URL(billingUrl)
 				updatedUrl.searchParams.set('billing', 'updated')
-				const portal = await createBillingPortalSession(env, {
-					customerId,
-					returnUrl: billingUrl,
-					configuration: getBillingPortalConfigurationId(env),
-					flowData: {
-						type: 'subscription_update_confirm',
-						subscriptionId: subscription.id,
-						subscriptionItemId,
-						priceId,
-						afterCompletionRedirectUrl: updatedUrl.toString(),
-						quantity: seatQuantity,
-					},
-				})
-				void logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'account',
-					action: 'billing_plan_change_started',
-					result: 'success',
-					email: user.email,
-					ip: requestIp,
-					path: requestPath,
-				})
+				const portal = yield* legacy(
+					'org-billing.startWebsiteCheckout.createBillingPortalSession',
+					() =>
+						createBillingPortalSession(env, {
+							customerId,
+							returnUrl: billingUrl,
+							configuration: getBillingPortalConfigurationId(env),
+							flowData: {
+								type: 'subscription_update_confirm',
+								subscriptionId: subscription.id,
+								subscriptionItemId,
+								priceId,
+								afterCompletionRedirectUrl: updatedUrl.toString(),
+								quantity: seatQuantity,
+							},
+						}),
+				)
+				yield* Effect.forkDetach(
+					legacy('org-billing.startWebsiteCheckout.logAuditEvent', () =>
+						logAuditEvent({
+							db: auditDatabaseFromEnv(env),
+							category: 'account',
+							action: 'billing_plan_change_started',
+							result: 'success',
+							email: user.email,
+							ip: requestIp,
+							path: requestPath,
+						}),
+					),
+					{ startImmediately: true },
+				)
 				return operationResult({
-					ok: true,
+					ok: true as const,
 					url: portal.url,
 					mode: 'portal_update',
 				})
@@ -542,13 +693,17 @@ export async function startWebsiteCheckout(input: {
 				// Legacy double subscriptions: the portal update flow targets
 				// one subscription, so let the customer sort out which to keep.
 				// Permanent: stored data or clients from before this change still exist.
-				const portal = await createBillingPortalSession(env, {
-					customerId,
-					returnUrl: billingUrl,
-					configuration: getBillingPortalConfigurationId(env),
-				})
+				const portal = yield* legacy(
+					'org-billing.startWebsiteCheckout.createBillingPortalSession',
+					() =>
+						createBillingPortalSession(env, {
+							customerId,
+							returnUrl: billingUrl,
+							configuration: getBillingPortalConfigurationId(env),
+						}),
+				)
 				return operationResult({
-					ok: true,
+					ok: true as const,
 					url: portal.url,
 					mode: 'portal',
 				})
@@ -561,37 +716,65 @@ export async function startWebsiteCheckout(input: {
 		// time after 2026-12-04); see its README.
 		let promoIsOptional = false
 		if (promo.code) {
-			const resolved = await resolveCheckoutPromotionCode(env, {
-				code: promo.code,
-				interval,
-				now: new Date(),
+			const resolved = yield* Effect.gen(function* () {
+				const argument1 = new Date(yield* Clock.currentTimeMillis)
+				return yield* legacy(
+					'org-billing.startWebsiteCheckout.resolveCheckoutPromotionCode',
+					() =>
+						resolveCheckoutPromotionCode(env, {
+							code: promo.code!,
+							interval,
+							now: argument1,
+						}),
+				)
 			})
 			if (!resolved.ok) {
-				return operationResult({ ok: false, error: resolved.error }, 400)
+				return operationResult(
+					{ ok: false as const, error: resolved.error },
+					400,
+				)
 			}
 			promoClaim = { promotionCodeId: resolved.id, claimKey: resolved.claimKey }
 		} else {
 			promoClaim =
-				(await resolveBlackFridayCheckoutPromo({
-					env,
-					userId: user.mcpUser.userId,
-					orgId: org.id,
-					interval,
-					now: new Date(),
+				(yield* Effect.gen(function* () {
+					const argument1 = new Date(yield* Clock.currentTimeMillis)
+					return yield* legacy(
+						'org-billing.startWebsiteCheckout.resolveBlackFridayCheckoutPromo',
+						() =>
+							resolveBlackFridayCheckoutPromo({
+								env,
+								userId: user.mcpUser.userId,
+								orgId: org.id,
+								interval,
+								now: argument1,
+							}),
+					)
 				})) ?? undefined
 			promoIsOptional = promoClaim !== undefined
 		}
 		if (promoClaim) {
-			const reserved = await reservePromoClaim({
-				db: env.APP_DB,
-				userId: user.mcpUser.userId,
-				...promoClaim,
-				orgId: org.id,
-				now: new Date(),
+			const claim = promoClaim
+			const reserved = yield* Effect.gen(function* () {
+				const argument1 = new Date(yield* Clock.currentTimeMillis)
+				return yield* legacy(
+					'org-billing.startWebsiteCheckout.reservePromoClaim',
+					() =>
+						reservePromoClaim({
+							db: env.APP_DB,
+							userId: user.mcpUser.userId,
+							...claim,
+							orgId: org.id,
+							now: argument1,
+						}),
+				)
 			})
 			if (!reserved && !promoIsOptional) {
 				return operationResult(
-					{ ok: false, error: promoClaimedRejection(promoClaim.claimKey) },
+					{
+						ok: false as const,
+						error: promoClaimedRejection(promoClaim.claimKey),
+					},
 					409,
 				)
 			}
@@ -599,7 +782,10 @@ export async function startWebsiteCheckout(input: {
 		}
 
 		// Org is the billing subject; the signed-in member only authorizes.
-		const clientReferenceId = await createBillingLinkReference(env, org.id)
+		const clientReferenceId = yield* legacy(
+			'org-billing.startWebsiteCheckout.createBillingLinkReference',
+			() => createBillingLinkReference(env, org.id),
+		)
 		const successUrl = `${orgBillingUrl(request, org.slug, 'success').toString()}?session_id={CHECKOUT_SESSION_ID}`
 		const createSession = (claim: typeof promoClaim) =>
 			createCheckoutSession(env, {
@@ -623,82 +809,122 @@ export async function startWebsiteCheckout(input: {
 						: {}),
 				},
 			})
-		let session: { id: string; url: string }
-		try {
-			session = await createSession(promoClaim)
-		} catch (error) {
-			if (promoClaim) {
-				await releasePromoReservation({
-					db: env.APP_DB,
-					userId: user.mcpUser.userId,
-					claimKey: promoClaim.claimKey,
-				})
-			}
-			// The code passed Kody's checks, so a 400 here is Stripe's own
-			// coupon rule (product restriction, first-time-only).
-			if (
-				promoClaim &&
-				error instanceof StripeApiError &&
-				error.status === 400
-			) {
-				console.error('billing_checkout_promo_rejected', {
-					orgId: org.id,
-					code: error.code,
-				})
-				if (!promoIsOptional) {
-					return operationResult(
-						{ ok: false, error: promoRejectedByStripe },
-						400,
-					)
-				}
-				promoClaim = undefined
-				session = await createSession(undefined)
-			} else {
-				throw error
-			}
-		}
+		let session!: { id: string; url: string }
+		const outcome6 = yield* Effect.gen(function* () {
+			session = yield* legacy(
+				'org-billing.startWebsiteCheckout.createSession',
+				() => createSession(promoClaim),
+			)
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+					const error = Cause.squash(cause)
+					if (promoClaim) {
+						yield* legacy(
+							'org-billing.startWebsiteCheckout.releasePromoReservation',
+							() =>
+								releasePromoReservation({
+									db: env.APP_DB,
+									userId: user.mcpUser.userId,
+									claimKey: promoClaim!.claimKey,
+								}),
+						)
+					}
+					// The code passed Kody's checks, so a 400 here is Stripe's own
+					// coupon rule (product restriction, first-time-only).
+					if (
+						promoClaim &&
+						error instanceof StripeApiError &&
+						error.status === 400
+					) {
+						console.error('billing_checkout_promo_rejected', {
+							orgId: org.id,
+							code: error.code,
+						})
+						if (!promoIsOptional) {
+							return {
+								value: operationResult(
+									{ ok: false as const, error: promoRejectedByStripe },
+									400,
+								),
+							}
+						}
+						promoClaim = undefined
+						session = yield* legacy(
+							'org-billing.startWebsiteCheckout.createSession',
+							() => createSession(undefined),
+						)
+					} else {
+						return yield* Effect.fail(error)
+					}
+				}),
+			),
+		)
+		if (outcome6) return outcome6.value
 		if (promoClaim) {
-			await attachPromoReservationSession({
-				db: env.APP_DB,
-				userId: user.mcpUser.userId,
-				claimKey: promoClaim.claimKey,
-				checkoutSessionId: session.id,
-			})
+			yield* legacy(
+				'org-billing.startWebsiteCheckout.attachPromoReservationSession',
+				() =>
+					attachPromoReservationSession({
+						db: env.APP_DB,
+						userId: user.mcpUser.userId,
+						claimKey: promoClaim!.claimKey,
+						checkoutSessionId: session.id,
+					}),
+			)
 		}
 		recordCheckoutFunnelEvent(env, {
 			stage: 'checkout_started',
 			userId: org.id,
 			plan,
 		})
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'account',
-			action: 'billing_checkout_started',
-			result: 'success',
-			email: user.email,
-			ip: requestIp,
-			path: requestPath,
+		yield* Effect.forkDetach(
+			legacy('org-billing.startWebsiteCheckout.logAuditEvent', () =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'account',
+					action: 'billing_checkout_started',
+					result: 'success',
+					email: user.email,
+					ip: requestIp,
+					path: requestPath,
+				}),
+			),
+			{ startImmediately: true },
+		)
+		return operationResult({
+			ok: true as const,
+			url: session.url,
+			mode: 'checkout',
 		})
-		return operationResult({ ok: true, url: session.url, mode: 'checkout' })
-	} catch (error) {
-		if (error instanceof StripeApiError) {
-			console.error('billing_checkout_failed', {
-				stableUserId: user.mcpUser.userId,
-				error: error.message,
-			})
-			return operationResult(
-				{
-					ok: false,
-					error: 'Unable to start checkout. Try again shortly.',
-				},
-				502,
-			)
-		}
-		throw error
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				if (error instanceof StripeApiError) {
+					console.error('billing_checkout_failed', {
+						stableUserId: user.mcpUser.userId,
+						error: error.message,
+					})
+					return operationResult(
+						{
+							ok: false as const,
+							error: 'Unable to start checkout. Try again shortly.' as const,
+						},
+						502,
+					)
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})
 
-export async function submitWebsiteCancellationFeedback(input: {
+export const submitWebsiteCancellationFeedback = Effect.fn(
+	'org-billing.submitWebsiteCancellationFeedback',
+)(function* (input: {
 	env: Env
 	request: Request
 	user: AuthenticatedAppUser
@@ -712,13 +938,19 @@ export async function submitWebsiteCancellationFeedback(input: {
 	const details = typeof body?.details === 'string' ? body.details.trim() : ''
 	if (!details) {
 		return operationResult(
-			{ ok: false, error: 'Share a sentence or two before sending.' },
+			{
+				ok: false as const,
+				error: 'Share a sentence or two before sending.' as const,
+			},
 			400,
 		)
 	}
 	if (details.length > 8000) {
 		return operationResult(
-			{ ok: false, error: 'Feedback is limited to 8000 characters.' },
+			{
+				ok: false as const,
+				error: 'Feedback is limited to 8000 characters.' as const,
+			},
 			400,
 		)
 	}
@@ -726,43 +958,76 @@ export async function submitWebsiteCancellationFeedback(input: {
 	const submitterUsername = user.username.trim()
 	if (!submitterUsername) {
 		return operationResult(
-			{ ok: false, error: 'Unable to submit feedback for this account.' },
+			{
+				ok: false as const,
+				error: 'Unable to submit feedback for this account.' as const,
+			},
 			409,
 		)
 	}
 
-	try {
-		const feedback = await submitPlatformFeedback({
-			db: env.APP_DB,
-			submitterUserId: user.mcpUser.userId,
-			submitterUsername,
-			submitterEmail: user.email,
-			category: 'cancellation',
-			summary: 'Subscription cancellation feedback',
-			details,
-		})
-		try {
-			await enqueuePlatformFeedbackDispatch({
-				queue: env.PLATFORM_FEEDBACK_DISPATCH_QUEUE,
-				feedbackId: feedback.id,
-			})
-		} catch (error) {
-			console.error('platform-feedback-dispatch-enqueue-failed', error)
-		}
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'account',
-			action: 'billing_cancellation_feedback',
-			result: 'success',
-			email: user.email,
-			ip: getRequestIp(request) ?? undefined,
-			path: new URL(request.url).pathname,
-		})
-		return operationResult({ ok: true })
-	} catch (error) {
-		if (isPlatformFeedbackDomainError(error)) {
-			return operationResult({ ok: false, error: error.message }, 429)
-		}
-		throw error
-	}
-}
+	return yield* Effect.gen(function* () {
+		const feedback = yield* legacy(
+			'org-billing.submitWebsiteCancellationFeedback.submitPlatformFeedback',
+			() =>
+				submitPlatformFeedback({
+					db: env.APP_DB,
+					submitterUserId: user.mcpUser.userId,
+					submitterUsername,
+					submitterEmail: user.email,
+					category: 'cancellation',
+					summary: 'Subscription cancellation feedback',
+					details,
+				}),
+		)
+		yield* Effect.gen(function* () {
+			yield* legacy(
+				'org-billing.submitWebsiteCancellationFeedback.enqueuePlatformFeedbackDispatch',
+				() =>
+					enqueuePlatformFeedbackDispatch({
+						queue: env.PLATFORM_FEEDBACK_DISPATCH_QUEUE,
+						feedbackId: feedback.id,
+					}),
+			)
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+					const error = Cause.squash(cause)
+					console.error('platform-feedback-dispatch-enqueue-failed', error)
+				}),
+			),
+		)
+		yield* Effect.forkDetach(
+			legacy(
+				'org-billing.submitWebsiteCancellationFeedback.logAuditEvent',
+				() =>
+					logAuditEvent({
+						db: auditDatabaseFromEnv(env),
+						category: 'account',
+						action: 'billing_cancellation_feedback',
+						result: 'success',
+						email: user.email,
+						ip: getRequestIp(request) ?? undefined,
+						path: new URL(request.url).pathname,
+					}),
+			),
+			{ startImmediately: true },
+		)
+		return operationResult({ ok: true as const })
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				if (isPlatformFeedbackDomainError(error)) {
+					return operationResult(
+						{ ok: false as const, error: error.message },
+						429,
+					)
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import { updateAccountAvatar } from './account-avatar.ts'
@@ -30,7 +31,9 @@ export function testAccountAvatarApiPostHandler(env: Env) {
 				}
 
 				return operationResult(
-					await updateAccountAvatar({ env, user, request, avatar: null }),
+					await runEdge(
+						updateAccountAvatar({ env, user, request, avatar: null }),
+					),
 				)
 			}
 
@@ -57,7 +60,7 @@ export function testAccountAvatarApiPostHandler(env: Env) {
 
 			try {
 				return operationResult(
-					await updateAccountAvatar({ env, user, request, avatar }),
+					await runEdge(updateAccountAvatar({ env, user, request, avatar })),
 				)
 			} catch (error) {
 				return operationResult(

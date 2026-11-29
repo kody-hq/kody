@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { loadAccountEmailData } from '#app/account-email-data.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
@@ -60,18 +61,20 @@ export function testAccountEmailApiHandler(env: Env) {
 				typeof fields.archived === 'boolean' ? fields.archived : undefined
 			const result =
 				fields.action === 'delete'
-					? await deleteAccountEmailMessage(context)
+					? await runEdge(deleteAccountEmailMessage(context))
 					: fields.action === 'block_sender'
-						? await blockAccountEmailSender(context)
+						? await runEdge(blockAccountEmailSender(context))
 						: fields.action === 'classify' &&
 							  (classification !== undefined ||
 									(fields.classification === undefined &&
 										archived !== undefined))
-							? await classifyAccountEmailMessage({
-									...context,
-									classification,
-									archived,
-								})
+							? await runEdge(
+									classifyAccountEmailMessage({
+										...context,
+										classification,
+										archived,
+									}),
+								)
 							: operationResult(
 									{
 										ok: false,

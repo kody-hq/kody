@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import {
@@ -230,7 +231,9 @@ async function readSettings(env: Env, { request }: { request: Request }) {
 	return access.ok
 		? {
 				status: 200,
-				data: await loadOrgSettingsData({ env, user, org: access.org }),
+				data: await runEdge(
+					loadOrgSettingsData({ env, user, org: access.org }),
+				),
 			}
 		: { status: access.status, data: { ok: false, error: access.error } }
 }
@@ -251,10 +254,12 @@ async function callSettings(
 	}
 	if (operation === saveOrganizationPhoto) {
 		const avatar = (await request.formData()).get('avatar')
-		return saveOrganizationPhoto({
-			...context,
-			avatar: avatar instanceof File ? avatar : null,
-		})
+		return runEdge(
+			saveOrganizationPhoto({
+				...context,
+				avatar: avatar instanceof File ? avatar : null,
+			}),
+		)
 	}
 	const body = (await request.json()) as {
 		displayName?: string
@@ -263,16 +268,20 @@ async function callSettings(
 		confirmation?: string
 	}
 	if (operation === deleteOrganization)
-		return deleteOrganization({
+		return runEdge(
+			deleteOrganization({
+				...context,
+				confirmation: body.confirmation ?? '',
+			}),
+		)
+	return runEdge(
+		updateOrganizationProfile({
 			...context,
-			confirmation: body.confirmation ?? '',
-		})
-	return updateOrganizationProfile({
-		...context,
-		displayName: body.displayName,
-		slug: body.slug,
-		profileVisibility: body.profileVisibility,
-	})
+			displayName: body.displayName,
+			slug: body.slug,
+			profileVisibility: body.profileVisibility,
+		}),
+	)
 }
 
 test('settings JSON is 404 for an unknown slug, collaborator, and 403 for a member write', async () => {
@@ -573,14 +582,16 @@ test('paid personal orgs manage custom domains in settings; free personal orgs a
 			{ method: 'POST' },
 		)
 		const user = await signIn('ada', request)
-		return addOrganizationDomain({
-			env,
-			request,
-			user,
-			orgSlug: 'ada',
-			hostname: 'apps.example.com',
-			bindingKind: 'org',
-		})
+		return runEdge(
+			addOrganizationDomain({
+				env,
+				request,
+				user,
+				orgSlug: 'ada',
+				hostname: 'apps.example.com',
+				bindingKind: 'org',
+			}),
+		)
 	}
 
 	const freeAdd = await addOnPersonal()
@@ -612,13 +623,15 @@ test('paid personal orgs manage custom domains in settings; free personal orgs a
 		{ method: 'POST' },
 	)
 	const user = await signIn('ada', removeRequest)
-	const removed = await deleteOrganizationDomain({
-		env,
-		request: removeRequest,
-		user,
-		orgSlug: 'ada',
-		hostname: 'apps.example.com',
-	})
+	const removed = await runEdge(
+		deleteOrganizationDomain({
+			env,
+			request: removeRequest,
+			user,
+			orgSlug: 'ada',
+			hostname: 'apps.example.com',
+		}),
+	)
 	expect(removed.data).toMatchObject({
 		ok: false,
 		error: 'Custom hostname not found.',
@@ -731,13 +744,15 @@ test('owners set member permissions on a team org; members and personal orgs can
 		)
 		await signIn(person, request)
 		const user = await mocks.readAuthenticatedAppUser(request, env)
-		return updateOrganizationMemberCreation({
-			env,
-			request,
-			user,
-			orgSlug,
-			...fields,
-		})
+		return runEdge(
+			updateOrganizationMemberCreation({
+				env,
+				request,
+				user,
+				orgSlug,
+				...fields,
+			}),
+		)
 	}
 	const get = new Request('https://kody.test/@zeta-co/-/settings.json')
 	await signIn('ada', get)

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type * as InviteLinks from '#worker/orgs/invite-links.ts'
 import { expect, test, vi } from 'vitest'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -41,7 +42,9 @@ const context = {
 	orgSlug: 'team-a',
 }
 test('team link creation returns its one-time URL even when the teams read is unavailable', async () => {
-	const result = await createTeamInviteLink({ ...context, teamId: 'team-1' })
+	const result = await runEdge(
+		createTeamInviteLink({ ...context, teamId: 'team-1' }),
+	)
 	expect(result.status).toBe(200)
 	expect(result.data).toMatchObject({
 		ok: true,
@@ -62,7 +65,9 @@ test('team link creation returns its one-time URL even when the teams read is un
 	)
 })
 test('team link revocation uses the team scope and does not reload the page', async () => {
-	const result = await revokeTeamInviteLink({ ...context, linkId: 'link-1' })
+	const result = await runEdge(
+		revokeTeamInviteLink({ ...context, linkId: 'link-1' }),
+	)
 	expect(result.data).toEqual({ ok: true, revokedLinkId: 'link-1' })
 	expect(mocks.revoke).toHaveBeenCalledWith(
 		expect.objectContaining({

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -35,7 +36,7 @@ async function getUsage(search = '') {
 		(await mockModule.requireAuthenticatedPageUser()) as AuthenticatedAppUser
 	return personalOrgUsageRedirectUrl({
 		requestUrl: request.url,
-		slug: await personalUsageSlug(env, user),
+		slug: await runEdge(personalUsageSlug(env, user)),
 	})
 }
 

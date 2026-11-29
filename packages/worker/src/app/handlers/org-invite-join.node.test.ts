@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -168,14 +169,16 @@ test('join page shows org confirmation without members for a valid link', async 
 
 test('join post adds the member and returns the org redirect', async () => {
 	signInJoiner(true)
-	const response = await joinWebsiteOrganization({
-		env: createEnv(),
-		user: await mocks.readAuthenticatedAppUser(),
-		request: new Request(`https://kody.test/join/${token}`, {
-			method: 'POST',
+	const response = await runEdge(
+		joinWebsiteOrganization({
+			env: createEnv(),
+			user: await mocks.readAuthenticatedAppUser(),
+			request: new Request(`https://kody.test/join/${token}`, {
+				method: 'POST',
+			}),
+			token,
 		}),
-		token,
-	})
+	)
 	expect(response.status).toBe(200)
 	expect(response.data).toMatchObject({
 		ok: true,
@@ -298,15 +301,17 @@ test('accepting from the Organizations page grants the package and clears the wa
 		request: new Request(`https://kody.test/join/${link.token}`),
 		token: link.token,
 	})
-	const response = await acceptWebsiteInviteLink({
-		env: createEnv(),
-		user: await mocks.readAuthenticatedAppUser(),
-		request: new Request(
-			`https://kody.test/account/organizations/invite-links/${link.id}/accept.json`,
-			{ method: 'POST' },
-		),
-		linkId: link.id,
-	})
+	const response = await runEdge(
+		acceptWebsiteInviteLink({
+			env: createEnv(),
+			user: await mocks.readAuthenticatedAppUser(),
+			request: new Request(
+				`https://kody.test/account/organizations/invite-links/${link.id}/accept.json`,
+				{ method: 'POST' },
+			),
+			linkId: link.id,
+		}),
+	)
 	expect(response.status).toBe(200)
 	expect(response.data).toMatchObject({
 		ok: true,
@@ -326,15 +331,17 @@ test('accepting from the Organizations page grants the package and clears the wa
 test('accepting by link id needs a pending row from opening the link', async () => {
 	const link = await createPackageLink()
 	signInJoiner(true)
-	const response = await acceptWebsiteInviteLink({
-		env: createEnv(),
-		user: await mocks.readAuthenticatedAppUser(),
-		request: new Request(
-			`https://kody.test/account/organizations/invite-links/${link.id}/accept.json`,
-			{ method: 'POST' },
-		),
-		linkId: link.id,
-	})
+	const response = await runEdge(
+		acceptWebsiteInviteLink({
+			env: createEnv(),
+			user: await mocks.readAuthenticatedAppUser(),
+			request: new Request(
+				`https://kody.test/account/organizations/invite-links/${link.id}/accept.json`,
+				{ method: 'POST' },
+			),
+			linkId: link.id,
+		}),
+	)
 	expect(response.status).toBe(400)
 	expect(response.data).toMatchObject({ ok: false, reason: 'invalid' })
 })
@@ -348,15 +355,17 @@ test('declining removes the waiting invite without using the link', async () => 
 		request: new Request(`https://kody.test/join/${link.token}`),
 		token: link.token,
 	})
-	const response = await declineWebsiteInviteLink({
-		env: createEnv(),
-		user: await mocks.readAuthenticatedAppUser(),
-		request: new Request(
-			`https://kody.test/account/organizations/invite-links/${link.id}/decline.json`,
-			{ method: 'POST' },
-		),
-		linkId: link.id,
-	})
+	const response = await runEdge(
+		declineWebsiteInviteLink({
+			env: createEnv(),
+			user: await mocks.readAuthenticatedAppUser(),
+			request: new Request(
+				`https://kody.test/account/organizations/invite-links/${link.id}/decline.json`,
+				{ method: 'POST' },
+			),
+			linkId: link.id,
+		}),
+	)
 	expect(response.status).toBe(200)
 	expect(await pendingRows()).toEqual([])
 	const used = await db
@@ -369,14 +378,16 @@ test('declining removes the waiting invite without using the link', async () => 
 test('a spent package link says so instead of offering it again', async () => {
 	const link = await createPackageLink()
 	signInJoiner(true)
-	await joinWebsiteOrganization({
-		env: createEnv(),
-		user: await mocks.readAuthenticatedAppUser(),
-		request: new Request(`https://kody.test/join/${link.token}`, {
-			method: 'POST',
+	await runEdge(
+		joinWebsiteOrganization({
+			env: createEnv(),
+			user: await mocks.readAuthenticatedAppUser(),
+			request: new Request(`https://kody.test/join/${link.token}`, {
+				method: 'POST',
+			}),
+			token: link.token,
 		}),
-		token: link.token,
-	})
+	)
 	sqlite
 		.prepare(`UPDATE grants SET deleted_at = ? WHERE subject_id = ?`)
 		.run('2026-02-01T00:00:00.000Z', joiner.personId)
@@ -395,14 +406,16 @@ test('a spent package link says so instead of offering it again', async () => {
 test('reopening a used-up package link you accepted shows your access', async () => {
 	const link = await createPackageLink({ maxUses: 1 })
 	signInJoiner(true)
-	await joinWebsiteOrganization({
-		env: createEnv(),
-		user: await mocks.readAuthenticatedAppUser(),
-		request: new Request(`https://kody.test/join/${link.token}`, {
-			method: 'POST',
+	await runEdge(
+		joinWebsiteOrganization({
+			env: createEnv(),
+			user: await mocks.readAuthenticatedAppUser(),
+			request: new Request(`https://kody.test/join/${link.token}`, {
+				method: 'POST',
+			}),
+			token: link.token,
 		}),
-		token: link.token,
-	})
+	)
 	const reopen = async () =>
 		readJoin({
 			env: createEnv(),
@@ -436,14 +449,16 @@ test('reopening a used-up package link you accepted shows your access', async ()
 test('reopening an accepted link after its creator lost access shows your access', async () => {
 	const link = await createPackageLink()
 	signInJoiner(true)
-	await joinWebsiteOrganization({
-		env: createEnv(),
-		user: await mocks.readAuthenticatedAppUser(),
-		request: new Request(`https://kody.test/join/${link.token}`, {
-			method: 'POST',
+	await runEdge(
+		joinWebsiteOrganization({
+			env: createEnv(),
+			user: await mocks.readAuthenticatedAppUser(),
+			request: new Request(`https://kody.test/join/${link.token}`, {
+				method: 'POST',
+			}),
+			token: link.token,
 		}),
-		token: link.token,
-	})
+	)
 	sqlite
 		.prepare(
 			`UPDATE org_memberships SET role = 'member' WHERE org_id = ? AND user_id = ?`,
@@ -475,6 +490,6 @@ async function readJoin(input: {
 	token: string
 	user: unknown
 }) {
-	const data = await loadJoinPageData(input)
+	const data = await runEdge(loadJoinPageData(input))
 	return { status: data.ok ? 200 : 400, data: { orgInviteJoin: data } }
 }

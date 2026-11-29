@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { EmailVerificationResult } from '#universal/token-outcomes.ts'
 import {
 	auditDatabaseFromEnv,
@@ -35,7 +37,9 @@ function getVerifyEmailClaimReleaseError(
 	}
 }
 
-export async function executeVerifyEmailClaimRelease({
+export const executeVerifyEmailClaimRelease = Effect.fn(
+	'verify-email-claim-release.executeVerifyEmailClaimRelease',
+)(function* ({
 	request,
 	env,
 	token,
@@ -43,47 +47,65 @@ export async function executeVerifyEmailClaimRelease({
 	request: Request
 	env: Env
 	token: string | null
-}): Promise<EmailVerificationResult> {
-	const result = await verifyEmailClaimReleaseToken({
-		db: env.APP_DB,
-		token: token,
-	})
+}): Effect.fn.Return<EmailVerificationResult, unknown> {
+	const result = yield* legacy(
+		'verify-email-claim-release.executeVerifyEmailClaimRelease.verifyEmailClaimReleaseToken',
+		() =>
+			verifyEmailClaimReleaseToken({
+				db: env.APP_DB,
+				token: token,
+			}),
+	)
 	const requestIp = getRequestIp(request) ?? undefined
 
 	if (!result.ok) {
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'account',
-			action: 'email_claim_release_verify',
-			result: result.reason === 'daily_cap' ? 'rate_limited' : 'failure',
-			ip: requestIp,
-			path: '/verify-email-claim-release',
-			reason: result.reason,
-		})
+		yield* Effect.forkDetach(
+			legacy(
+				'verify-email-claim-release.executeVerifyEmailClaimRelease.logAuditEvent',
+				() =>
+					logAuditEvent({
+						db: auditDatabaseFromEnv(env),
+						category: 'account',
+						action: 'email_claim_release_verify',
+						result: result.reason === 'daily_cap' ? 'rate_limited' : 'failure',
+						ip: requestIp,
+						path: '/verify-email-claim-release',
+						reason: result.reason,
+					}),
+			),
+			{ startImmediately: true },
+		)
 		return {
 			title: 'Release email',
 			status: result.reason === 'daily_cap' ? 429 : 400,
-			ok: false,
+			ok: false as const,
 			error: getVerifyEmailClaimReleaseError(result.reason),
 		}
 	}
 
-	void logAuditEvent({
-		db: auditDatabaseFromEnv(env),
-		category: 'account',
-		action: 'email_claim_release_verify',
-		result: 'success',
-		ip: requestIp,
-		path: '/verify-email-claim-release',
-		reason: result.supersededDeletedAccount
-			? 'deleted_account_superseded'
-			: 'released',
-	})
+	yield* Effect.forkDetach(
+		legacy(
+			'verify-email-claim-release.executeVerifyEmailClaimRelease.logAuditEvent',
+			() =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'account',
+					action: 'email_claim_release_verify',
+					result: 'success',
+					ip: requestIp,
+					path: '/verify-email-claim-release',
+					reason: result.supersededDeletedAccount
+						? 'deleted_account_superseded'
+						: 'released',
+				}),
+		),
+		{ startImmediately: true },
+	)
 	if (result.supersededDeletedAccount) {
 		return {
 			title: 'Email released',
-			ok: true,
-			kind: 'email_claim_release',
+			ok: true as const,
+			kind: 'email_claim_release' as const,
 			message:
 				'Your deleted Kody account no longer holds this address or its username. Sign up again to start a fresh account.',
 			ctaHref: '/signup',
@@ -92,11 +114,11 @@ export async function executeVerifyEmailClaimRelease({
 	}
 	return {
 		title: 'Email released',
-		ok: true,
-		kind: 'email_claim_release',
+		ok: true as const,
+		kind: 'email_claim_release' as const,
 		message:
 			'That former address is no longer tied to this account. It can be used to create a new Kody account.',
 		ctaHref: '/account',
 		ctaLabel: 'Go to account',
 	}
-}
+})

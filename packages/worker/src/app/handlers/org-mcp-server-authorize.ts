@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	type AuthenticatedAppUser,
 	readAuthenticatedAppUser,
@@ -44,35 +47,48 @@ type ConsentRefusal =
 	| { kind: 'not-found'; title: string }
 	| { kind: 'forbidden'; title: string }
 
-export async function loadConsentContext(input: {
+export const loadConsentContext = Effect.fn(
+	'org-mcp-server-authorize.loadConsentContext',
+)(function* (input: {
 	env: Env
 	request: Request
 	params: AuthorizeParams
 	user?: AuthenticatedAppUser
-}): Promise<ConsentContext | ConsentRefusal> {
+}): Effect.fn.Return<ConsentContext | ConsentRefusal, unknown> {
 	const { env, request, params } = input
 	const authenticated =
 		input.user ??
-		(await readAuthenticatedAppUser(request, env, {
-			// Authenticate the person first; params below own resource authorization.
-			resourceRequest: new Request(new URL('/', request.url)),
-		}))
-	if (!authenticated) return { kind: 'signed-out' }
+		(yield* legacy(
+			'org-mcp-server-authorize.loadConsentContext.readAuthenticatedAppUser',
+			() =>
+				readAuthenticatedAppUser(request, env, {
+					// Authenticate the person first; params below own resource authorization.
+					resourceRequest: new Request(new URL('/', request.url)),
+				}),
+		))
+	if (!authenticated) return { kind: 'signed-out' as const }
 	const resolution =
-		(await loadOrgBindingForSlug(
-			env.APP_DB,
-			authenticated.mcpUser.userId,
-			params.orgSlug,
+		(yield* legacy(
+			'org-mcp-server-authorize.loadConsentContext.loadOrgBindingForSlug',
+			() =>
+				loadOrgBindingForSlug(
+					env.APP_DB,
+					authenticated.mcpUser.userId,
+					params.orgSlug,
+				),
 		)) ?? 'denied'
 	if (
 		input.user &&
 		typeof resolution !== 'string' &&
 		resolution.org.id !== input.user.request.org.id
 	)
-		return { kind: 'not-found', title: 'Organization unavailable' }
+		return { kind: 'not-found' as const, title: 'Organization unavailable' }
 	const denial = orgSectionDenial(resolution, 'mcp-servers')
 	if (denial || typeof resolution === 'string') {
-		return { kind: 'not-found', title: denial ?? 'Organization unavailable' }
+		return {
+			kind: 'not-found' as const,
+			title: denial ?? 'Organization unavailable',
+		}
 	}
 	const user = {
 		...authenticated,
@@ -82,31 +98,54 @@ export async function loadConsentContext(input: {
 			orgBinding: resolution,
 		}),
 	}
-	try {
-		await authorize({ env, request: user.request }, 'integration:write')
-	} catch (error) {
-		if (!(error instanceof AuthorizationError)) throw error
-		return { kind: 'forbidden', title: 'MCP server authorization unavailable' }
-	}
+	const outcome1 = yield* Effect.gen(function* () {
+		yield* legacy('org-mcp-server-authorize.loadConsentContext.authorize', () =>
+			authorize({ env, request: user.request }, 'integration:write'),
+		)
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				if (!(error instanceof AuthorizationError))
+					return yield* Effect.fail(error)
+				return {
+					value: {
+						kind: 'forbidden' as const,
+						title: 'MCP server authorization unavailable',
+					},
+				}
+			}),
+		),
+	)
+	if (outcome1) return outcome1.value
 	const ownerId = ownerIdFromCaller({
 		request: user.request,
 		user: user.mcpUser,
 	})
-	const setting = await getMcpServerSettingById({
-		env,
-		userId: ownerId,
-		id: params.serverId,
-	})
-	if (!setting) return { kind: 'not-found', title: 'MCP server not found' }
+	const setting = yield* legacy(
+		'org-mcp-server-authorize.loadConsentContext.getMcpServerSettingById',
+		() =>
+			getMcpServerSettingById({
+				env,
+				userId: ownerId,
+				id: params.serverId,
+			}),
+	)
+	if (!setting)
+		return { kind: 'not-found' as const, title: 'MCP server not found' }
 	const hub = createMcpClientHubClient({ env, userId: ownerId, waitUntil })
-	const pending = await hub.readPendingAuthorization({ serverId: setting.id })
+	const pending = yield* legacy(
+		'org-mcp-server-authorize.loadConsentContext.readPendingAuthorization',
+		() => hub.readPendingAuthorization({ serverId: setting.id }),
+	)
 	return {
 		user,
 		orgSlug: resolution.org.slug ?? params.orgSlug,
 		setting,
 		pending,
 	}
-}
+})
 
 export function isConsentRefusal(
 	value: ConsentContext | ConsentRefusal,
@@ -126,15 +165,17 @@ function consentTokenBinding(
 	}
 }
 
-export async function buildConsentLoaderData(input: {
+export const buildConsentLoaderData = Effect.fn(
+	'org-mcp-server-authorize.buildConsentLoaderData',
+)(function* (input: {
 	env: Env
 	context: ConsentContext
 	error?: string | null
-}): Promise<McpServerAuthorizeLoaderData> {
+}): Effect.fn.Return<McpServerAuthorizeLoaderData, unknown> {
 	const { env, context } = input
 	const { pending } = context
 	return {
-		ok: true,
+		ok: true as const,
 		orgSlug: context.orgSlug,
 		serverId: context.setting.id,
 		serverName: context.setting.name,
@@ -148,29 +189,31 @@ export async function buildConsentLoaderData(input: {
 			? {
 					authorizationServerHost: new URL(pending.authorizationUrl).host,
 					clientMode: pending.clientMode,
-					csrfToken: await createMcpServerAuthorizeConsentToken({
-						secret: env.COOKIE_SECRET,
-						binding: consentTokenBinding(context, pending),
-					}),
+					csrfToken: yield* legacy(
+						'org-mcp-server-authorize.buildConsentLoaderData.createMcpServerAuthorizeConsentToken',
+						() =>
+							createMcpServerAuthorizeConsentToken({
+								secret: env.COOKIE_SECRET,
+								binding: consentTokenBinding(context, pending),
+							}),
+					),
 				}
 			: null,
 		error: input.error ?? null,
 	}
-}
+})
 
 /** Shared consent read for the document and Start route. */
-export async function loadMcpServerAuthorizeData(input: {
-	env: Env
-	request: Request
-	params: AuthorizeParams
-}) {
-	const context = await loadConsentContext(input)
+export const loadMcpServerAuthorizeData = Effect.fn(
+	'org-mcp-server-authorize.loadMcpServerAuthorizeData',
+)(function* (input: { env: Env; request: Request; params: AuthorizeParams }) {
+	const context = yield* loadConsentContext(input)
 	if (isConsentRefusal(context)) return context
 	return {
 		kind: 'ready' as const,
-		payload: await buildConsentLoaderData({ env: input.env, context }),
+		payload: yield* buildConsentLoaderData({ env: input.env, context }),
 	}
-}
+})
 
 export function refusalStatus(refusal: ConsentRefusal) {
 	switch (refusal.kind) {
@@ -186,7 +229,9 @@ export function refusalStatus(refusal: ConsentRefusal) {
 		}
 	}
 }
-export async function continueMcpServerAuthorization({
+export const continueMcpServerAuthorization = Effect.fn(
+	'org-mcp-server-authorize.continueMcpServerAuthorization',
+)(function* ({
 	env,
 	context,
 	token,
@@ -199,9 +244,9 @@ export async function continueMcpServerAuthorization({
 	if (!pending) {
 		return operationResult(
 			{
-				ok: false,
+				ok: false as const,
 				error: notPendingMessage,
-				consent: await buildConsentLoaderData({
+				consent: yield* buildConsentLoaderData({
 					env,
 					context,
 					error: notPendingMessage,
@@ -213,17 +258,21 @@ export async function continueMcpServerAuthorization({
 	const valid =
 		typeof token === 'string' &&
 		token.length > 0 &&
-		(await verifyMcpServerAuthorizeConsentToken({
-			secret: env.COOKIE_SECRET,
-			token,
-			binding: consentTokenBinding(context, pending),
-		}))
+		(yield* legacy(
+			'org-mcp-server-authorize.continueMcpServerAuthorization.verifyMcpServerAuthorizeConsentToken',
+			() =>
+				verifyMcpServerAuthorizeConsentToken({
+					secret: env.COOKIE_SECRET,
+					token,
+					binding: consentTokenBinding(context, pending),
+				}),
+		))
 	if (!valid) {
 		return operationResult(
 			{
-				ok: false,
+				ok: false as const,
 				error: expiredFormMessage,
-				consent: await buildConsentLoaderData({
+				consent: yield* buildConsentLoaderData({
 					env,
 					context,
 					error: expiredFormMessage,
@@ -242,9 +291,9 @@ export async function continueMcpServerAuthorization({
 	if (!actor) {
 		return operationResult(
 			{
-				ok: false,
+				ok: false as const,
 				error: bindFailedMessage,
-				consent: await buildConsentLoaderData({
+				consent: yield* buildConsentLoaderData({
 					env,
 					context,
 					error: bindFailedMessage,
@@ -257,18 +306,20 @@ export async function continueMcpServerAuthorization({
 		env,
 		userId: context.user.request.org.id,
 	})
-	const bound = await hub
-		.bindOAuthAttemptActor({
-			serverId: context.setting.id,
-			actor,
-		})
-		.catch(() => ({ ok: false as const }))
+	const bound = yield* legacy(
+		'org-mcp-server-authorize.continueMcpServerAuthorization.bindOAuthAttemptActor',
+		() =>
+			hub.bindOAuthAttemptActor({
+				serverId: context.setting.id,
+				actor,
+			}),
+	).pipe(Effect.catch(() => Effect.succeed({ ok: false as const })))
 	if (!bound.ok) {
 		return operationResult(
 			{
-				ok: false,
+				ok: false as const,
 				error: bindFailedMessage,
-				consent: await buildConsentLoaderData({
+				consent: yield* buildConsentLoaderData({
 					env,
 					context,
 					error: bindFailedMessage,
@@ -278,7 +329,7 @@ export async function continueMcpServerAuthorization({
 		)
 	}
 	return operationResult({
-		ok: true,
+		ok: true as const,
 		authorizationUrl: pending.authorizationUrl,
 	})
-}
+})

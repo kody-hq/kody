@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { loadAccountSecretProvidersData } from '#app/account-secret-providers-data.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
@@ -62,30 +63,32 @@ export function testAccountSecretProvidersApiHandler(env: Env) {
 			try {
 				switch (values.action) {
 					case 'bind':
-						result = await bindAccountSecretProvider({
-							...input,
-							requestUrl: request.url,
-							doorSecretName: field('doorSecretName'),
-							config: Object.fromEntries(
-								Object.entries(
-									values.config && typeof values.config === 'object'
-										? values.config
-										: {},
-								).filter(
-									(entry): entry is [string, string] =>
-										typeof entry[1] === 'string',
+						result = await runEdge(
+							bindAccountSecretProvider({
+								...input,
+								requestUrl: request.url,
+								doorSecretName: field('doorSecretName'),
+								config: Object.fromEntries(
+									Object.entries(
+										values.config && typeof values.config === 'object'
+											? values.config
+											: {},
+									).filter(
+										(entry): entry is [string, string] =>
+											typeof entry[1] === 'string',
+									),
 								),
-							),
-						})
+							}),
+						)
 						break
 					case 'unbind':
-						result = await unbindAccountSecretProvider(input)
+						result = await runEdge(unbindAccountSecretProvider(input))
 						break
 					case 'grant':
-						result = await grantAccountSecretProvider(input)
+						result = await runEdge(grantAccountSecretProvider(input))
 						break
 					case 'revoke':
-						result = await revokeAccountSecretProvider(input)
+						result = await runEdge(revokeAccountSecretProvider(input))
 						break
 					default:
 						return operationResult({ ok: false, error: 'Invalid action.' }, 400)

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
@@ -213,10 +214,12 @@ test('web create organization form enforces the free-org ownership cap', async (
 async function createFromRequest(env: Env, request: Request) {
 	const body = await request.formData()
 	const user = await mocks.readAuthenticatedAppUser()
-	return createWebsiteOrganization({
-		env,
-		user,
-		displayName: String(body.get('displayName') ?? ''),
-		slug: String(body.get('slug') ?? ''),
-	})
+	return runEdge(
+		createWebsiteOrganization({
+			env,
+			user,
+			displayName: String(body.get('displayName') ?? ''),
+			slug: String(body.get('slug') ?? ''),
+		}),
+	)
 }

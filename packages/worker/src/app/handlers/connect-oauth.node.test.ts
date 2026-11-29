@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { connectOauthInput } from '../../../start/connect-input.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -5,8 +6,19 @@ import type * as AccountIntegrationsData from '#app/account-integrations-data.ts
 import type * as AuthenticatedUser from '#app/authenticated-user.ts'
 import type * as ConnectOauthChooser from '#app/connect-oauth-chooser.ts'
 import type * as PageAuth from '#app/page-auth.ts'
+import type * as ConnectOauth from '#app/handlers/connect-oauth.ts'
 import { isBareConnectOauthVisit } from '#app/handlers/connect-oauth.ts'
 import { loadConnectOauth } from '../../../start/server/connect.ts'
+
+vi.mock('#app/handlers/connect-oauth.ts', async (importOriginal) => {
+	const actual = await importOriginal<typeof ConnectOauth>()
+	return {
+		...actual,
+		loadConnectOauthLoaderData: (
+			...args: Parameters<typeof actual.loadConnectOauthLoaderData>
+		) => runEdge(actual.loadConnectOauthLoaderData(...args)),
+	}
+})
 
 const mockModule = vi.hoisted(() => ({
 	readAuthenticatedAppUser:
@@ -124,11 +136,13 @@ const env = {
 	COOKIE_SECRET: 'test-cookie-secret-0123456789abcdef0123456789',
 } as Env
 
-let loaded: Awaited<ReturnType<typeof loadConnectOauth>> | undefined
+let loaded: { payload: unknown } | undefined
 async function visit(search = '') {
 	native.env = env
 	native.request = new Request(`https://example.com/connect/oauth${search}`)
-	loaded = await loadConnectOauth({ data: connectOauthInput(search) })
+	loaded = (await loadConnectOauth({
+		data: connectOauthInput(search),
+	})) as typeof loaded
 	return loaded
 }
 

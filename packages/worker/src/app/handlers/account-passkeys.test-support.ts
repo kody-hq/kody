@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
@@ -16,7 +17,7 @@ export function testAccountPasskeysApiHandler(env: Env) {
 
 			if (request.method === 'GET') {
 				return operationResult(
-					await loadPasskeysPayload(env.APP_DB, user.userId),
+					await runEdge(loadPasskeysPayload(env.APP_DB, user.userId)),
 				)
 			}
 
@@ -34,20 +35,24 @@ export function testAccountPasskeysApiHandler(env: Env) {
 			const result = await (async () => {
 				switch (body?.intent) {
 					case 'delete':
-						return deleteAccountPasskey({
-							env,
-							request,
-							user,
-							passkeyId: body.passkeyId,
-						})
+						return runEdge(
+							deleteAccountPasskey({
+								env,
+								request,
+								user,
+								passkeyId: body.passkeyId,
+							}),
+						)
 					case 'rename':
-						return renameAccountPasskey({
-							env,
-							request,
-							user,
-							passkeyId: body.passkeyId,
-							name: body.name,
-						})
+						return runEdge(
+							renameAccountPasskey({
+								env,
+								request,
+								user,
+								passkeyId: body.passkeyId,
+								name: body.name,
+							}),
+						)
 					default:
 						throw new Error('Unsupported security fixture intent')
 				}

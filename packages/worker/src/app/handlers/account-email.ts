@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { clearOutboundDeliveryPause } from '#worker/email/outbound-consecutive-failures.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
@@ -35,40 +38,56 @@ type EmailMutationContext = {
 	request?: Request
 	messageId: string
 }
-export async function deleteAccountEmailMessage({
-	env,
-	user,
-	messageId,
-}: EmailMutationContext) {
-	await authorize({ env, request: user.request }, 'email:delete')
+export const deleteAccountEmailMessage = Effect.fn(
+	'account-email.deleteAccountEmailMessage',
+)(function* ({ env, user, messageId }: EmailMutationContext) {
+	yield* legacy('account-email.deleteAccountEmailMessage.authorize', () =>
+		authorize({ env, request: user.request }, 'email:delete'),
+	)
 	if (!messageId.trim())
-		return operationResult({ ok: false, error: 'Message id is required.' }, 400)
+		return operationResult(
+			{ ok: false as const, error: 'Message id is required.' as const },
+			400,
+		)
 	const ownerId = ownerIdFromCaller({
 		request: user.request,
 		user: user.mcpUser,
 	})
-	const message = await authorizeEmailMessageChange({
-		env,
-		request: user.request,
-		ownerId,
-		messageId,
-		permission: 'email:delete',
-	})
-	const deleted = message
-		? await deleteEmailMessage({
+	const message = yield* legacy(
+		'account-email.deleteAccountEmailMessage.authorizeEmailMessageChange',
+		() =>
+			authorizeEmailMessageChange({
 				env,
-				db: env.APP_DB,
-				userId: ownerId,
+				request: user.request,
+				ownerId,
 				messageId,
-			})
+				permission: 'email:delete',
+			}),
+	)
+	const deleted = message
+		? yield* legacy(
+				'account-email.deleteAccountEmailMessage.deleteEmailMessage',
+				() =>
+					deleteEmailMessage({
+						env,
+						db: env.APP_DB,
+						userId: ownerId,
+						messageId,
+					}),
+			)
 		: false
 	if (!deleted) {
-		return operationResult({ ok: false, error: 'Message not found.' }, 404)
+		return operationResult(
+			{ ok: false as const, error: 'Message not found.' as const },
+			404,
+		)
 	}
 
 	return operationResult({ ok: true as const, messageId })
-}
-export async function classifyAccountEmailMessage({
+})
+export const classifyAccountEmailMessage = Effect.fn(
+	'account-email.classifyAccountEmailMessage',
+)(function* ({
 	env,
 	user,
 	request,
@@ -79,12 +98,20 @@ export async function classifyAccountEmailMessage({
 	classification?: EmailClassification
 	archived?: boolean
 }) {
-	await authorize({ env, request: user.request }, 'email:write')
+	yield* legacy('account-email.classifyAccountEmailMessage.authorize', () =>
+		authorize({ env, request: user.request }, 'email:write'),
+	)
 	if (!messageId.trim())
-		return operationResult({ ok: false, error: 'Message id is required.' }, 400)
+		return operationResult(
+			{ ok: false as const, error: 'Message id is required.' as const },
+			400,
+		)
 	if (classification === undefined && archived === undefined)
 		return operationResult(
-			{ ok: false, error: 'Provide classification, archived, or both.' },
+			{
+				ok: false as const,
+				error: 'Provide classification, archived, or both.' as const,
+			},
 			400,
 		)
 	if (
@@ -93,8 +120,9 @@ export async function classifyAccountEmailMessage({
 	)
 		return operationResult(
 			{
-				ok: false,
-				error: 'Classification must be accepted, quarantined, or spam.',
+				ok: false as const,
+				error:
+					'Classification must be accepted, quarantined, or spam.' as const,
 			},
 			400,
 		)
@@ -104,46 +132,61 @@ export async function classifyAccountEmailMessage({
 	})
 	if (ownerId === systemEmailOwnerId)
 		return operationResult(
-			{ ok: false, error: 'System inbox messages are triaged by admins.' },
+			{
+				ok: false as const,
+				error: 'System inbox messages are triaged by admins.' as const,
+			},
 			403,
 		)
-	const message = await authorizeEmailMessageChange({
-		env,
-		request: user.request,
-		ownerId,
-		messageId,
-		permission: 'email:write',
-	})
-	const updated = message
-		? await setEmailMessageClassification({
+	const message = yield* legacy(
+		'account-email.classifyAccountEmailMessage.authorizeEmailMessageChange',
+		() =>
+			authorizeEmailMessageChange({
 				env,
-				db: env.APP_DB,
-				userId: ownerId,
+				request: user.request,
+				ownerId,
 				messageId,
-				...(classification === undefined
-					? {}
-					: {
-							classification,
-							classificationReason:
-								manualEmailClassificationReason(classification),
-						}),
-				archived,
-			})
+				permission: 'email:write',
+			}),
+	)
+	const updated = message
+		? yield* legacy(
+				'account-email.classifyAccountEmailMessage.setEmailMessageClassification',
+				() =>
+					setEmailMessageClassification({
+						env,
+						db: env.APP_DB,
+						userId: ownerId,
+						messageId,
+						...(classification === undefined
+							? {}
+							: {
+									classification,
+									classificationReason:
+										manualEmailClassificationReason(classification),
+								}),
+						archived,
+					}),
+			)
 		: false
-	await auditUserEmailMessageTriage({
-		env,
-		actorEmail: user.email,
-		path: '/account/email',
-		ip: request ? getRequestIp(request) : null,
-		result: updated ? 'success' : 'failure',
-		change: { messageId, classification, archived },
-		outcome: updated ? undefined : 'not_found',
-	})
+	yield* legacy(
+		'account-email.classifyAccountEmailMessage.auditUserEmailMessageTriage',
+		() =>
+			auditUserEmailMessageTriage({
+				env,
+				actorEmail: user.email,
+				path: '/account/email',
+				ip: request ? getRequestIp(request) : null,
+				result: updated ? 'success' : 'failure',
+				change: { messageId, classification, archived },
+				outcome: updated ? undefined : 'not_found',
+			}),
+	)
 	if (!updated) {
 		return operationResult(
 			{
-				ok: false,
-				error: 'Message not found or is not an inbound message.',
+				ok: false as const,
+				error: 'Message not found or is not an inbound message.' as const,
 			},
 			404,
 		)
@@ -155,35 +198,44 @@ export async function classifyAccountEmailMessage({
 		...(classification === undefined ? {} : { classification }),
 		...(archived === undefined ? {} : { archived }),
 	})
-}
+})
 
 /**
  * Explicit "block this sender" follow-up offered after marking spam. The rule
  * address comes from the stored message, never from the client.
  */
-export async function blockAccountEmailSender({
-	env,
-	user,
-	request,
-	messageId,
-}: EmailMutationContext) {
-	await authorize({ env, request: user.request }, 'email:write')
+export const blockAccountEmailSender = Effect.fn(
+	'account-email.blockAccountEmailSender',
+)(function* ({ env, user, request, messageId }: EmailMutationContext) {
+	yield* legacy('account-email.blockAccountEmailSender.authorize', () =>
+		authorize({ env, request: user.request }, 'email:write'),
+	)
 	if (!messageId.trim())
-		return operationResult({ ok: false, error: 'Message id is required.' }, 400)
+		return operationResult(
+			{ ok: false as const, error: 'Message id is required.' as const },
+			400,
+		)
 	const ownerId = ownerIdFromCaller({
 		request: user.request,
 		user: user.mcpUser,
 	})
 	if (ownerId === systemEmailOwnerId)
 		return operationResult(
-			{ ok: false, error: 'System inbox sender rules are managed by admins.' },
+			{
+				ok: false as const,
+				error: 'System inbox sender rules are managed by admins.' as const,
+			},
 			403,
 		)
-	const message = await getOwnerEmailMessageById({
-		env,
-		ownerId,
-		messageId,
-	})
+	const message = yield* legacy(
+		'account-email.blockAccountEmailSender.getOwnerEmailMessageById',
+		() =>
+			getOwnerEmailMessageById({
+				env,
+				ownerId,
+				messageId,
+			}),
+	)
 	const address =
 		message?.direction === 'inbound' && message.fromAddress
 			? normalizeEmailAddress(message.fromAddress)
@@ -191,7 +243,7 @@ export async function blockAccountEmailSender({
 	if (!address) {
 		return operationResult(
 			{
-				ok: false,
+				ok: false as const,
 				error: message
 					? 'This message has no sender address to block.'
 					: 'Message not found.',
@@ -199,49 +251,72 @@ export async function blockAccountEmailSender({
 			message ? 400 : 404,
 		)
 	}
-	try {
-		const rule = await upsertEmailSenderRule({
-			db: env.APP_DB,
-			userId: ownerId,
-			kind: 'address',
-			value: address,
-			effect: 'block',
-			note: `Blocked after marking message ${messageId} as spam.`,
-		})
-		await logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'account',
-			action: 'emailSenderRuleSet',
-			result: 'success',
-			email: user.email,
-			ip: request ? (getRequestIp(request) ?? undefined) : undefined,
-			path: '/account/email',
-			reason: `rule_id=${rule.id};kind=${rule.kind};effect=${rule.effect};target_message_id=${messageId}`,
-		})
+	return yield* Effect.gen(function* () {
+		const rule = yield* legacy(
+			'account-email.blockAccountEmailSender.upsertEmailSenderRule',
+			() =>
+				upsertEmailSenderRule({
+					db: env.APP_DB,
+					userId: ownerId,
+					kind: 'address',
+					value: address,
+					effect: 'block',
+					note: `Blocked after marking message ${messageId} as spam.`,
+				}),
+		)
+		yield* legacy('account-email.blockAccountEmailSender.logAuditEvent', () =>
+			logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'account',
+				action: 'emailSenderRuleSet',
+				result: 'success',
+				email: user.email,
+				ip: request ? (getRequestIp(request) ?? undefined) : undefined,
+				path: '/account/email',
+				reason: `rule_id=${rule.id};kind=${rule.kind};effect=${rule.effect};target_message_id=${messageId}`,
+			}),
+		)
 		return operationResult({
 			ok: true as const,
 			messageId,
 			rule: { id: rule.id, kind: rule.kind, value: rule.value },
 		})
-	} catch (error) {
-		if (
-			error instanceof EmailSenderRuleValidationError ||
-			error instanceof EmailSenderRuleLimitError
-		) {
-			return operationResult({ ok: false, error: error.message }, 400)
-		}
-		throw error
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				if (
+					error instanceof EmailSenderRuleValidationError ||
+					error instanceof EmailSenderRuleLimitError
+				) {
+					return operationResult(
+						{ ok: false as const, error: error.message },
+						400,
+					)
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})
 
-export async function resumeAccountOutboundDelivery({
-	env,
-	user,
-}: Omit<EmailMutationContext, 'messageId'>) {
-	await authorize({ env, request: user.request }, 'email:write')
-	await clearOutboundDeliveryPause({
-		db: env.APP_DB,
-		ownerId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
-	})
+export const resumeAccountOutboundDelivery = Effect.fn(
+	'account-email.resumeAccountOutboundDelivery',
+)(function* ({ env, user }: Omit<EmailMutationContext, 'messageId'>) {
+	yield* legacy('account-email.resumeAccountOutboundDelivery.authorize', () =>
+		authorize({ env, request: user.request }, 'email:write'),
+	)
+	yield* legacy(
+		'account-email.resumeAccountOutboundDelivery.clearOutboundDeliveryPause',
+		() =>
+			clearOutboundDeliveryPause({
+				db: env.APP_DB,
+				ownerId: ownerIdFromCaller({
+					request: user.request,
+					user: user.mcpUser,
+				}),
+			}),
+	)
 	return operationResult({ ok: true as const })
-}
+})

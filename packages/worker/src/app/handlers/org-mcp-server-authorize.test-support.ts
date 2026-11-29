@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { operationResult } from '#app/operation-result.ts'
 import type { McpServerAuthorizeContinueResponse } from '#universal/loader-data.ts'
 import {
@@ -22,7 +23,9 @@ export function testOrgMcpServerAuthorizePostHandler(env: Env) {
 			request: Request
 			params: { orgSlug: string; serverId: string }
 		}) {
-			const context = await loadConsentContext({ env, request, params })
+			const context = await runEdge(
+				loadConsentContext({ env, request, params }),
+			)
 			if (isConsentRefusal(context)) {
 				return respond(
 					{
@@ -38,11 +41,13 @@ export function testOrgMcpServerAuthorizePostHandler(env: Env) {
 			}
 			const form = await request.formData().catch(() => null)
 			const token = form?.get('_csrf')
-			const result = await continueMcpServerAuthorization({
-				env,
-				context,
-				token,
-			})
+			const result = await runEdge(
+				continueMcpServerAuthorization({
+					env,
+					context,
+					token,
+				}),
+			)
 			return respond(result.data, result.status)
 		},
 	}

@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { loadPackageMappingScopeForViewer } from '#app/package-credentials-access.ts'
 import {
 	deliverPlannedEnablementToggle,
@@ -34,7 +37,9 @@ import {
 	type PackageCredentialsWriteFailure,
 } from '#universal/credential-contracts.ts'
 
-async function requirePackageTriggerEnablement(input: {
+const requirePackageTriggerEnablement = Effect.fn(
+	'package-credentials.requirePackageTriggerEnablement',
+)(function* (input: {
 	env: Env
 	scope: NonNullable<
 		Awaited<ReturnType<typeof loadPackageMappingScopeForViewer>>
@@ -44,30 +49,42 @@ async function requirePackageTriggerEnablement(input: {
 }) {
 	const actorId = input.scope.request.actor?.userId
 	if (!actorId) {
-		throw new TriggerEnablementError(
-			'trigger_unknown',
-			'Only a signed-in person can change trigger enablements.',
+		return yield* Effect.fail(
+			new TriggerEnablementError(
+				'trigger_unknown',
+				'Only a signed-in person can change trigger enablements.',
+			),
 		)
 	}
-	const enablement = await getEnablementById({
-		db: input.env.APP_DB,
-		orgId: input.scope.savedPackage.userId,
-		id: input.enablementId,
-	})
+	const enablement = yield* legacy(
+		'package-credentials.requirePackageTriggerEnablement.getEnablementById',
+		() =>
+			getEnablementById({
+				db: input.env.APP_DB,
+				orgId: input.scope.savedPackage.userId,
+				id: input.enablementId,
+			}),
+	)
 	const notFound = new TriggerEnablementError(
 		'trigger_unknown',
 		`Enablement "${input.enablementId}" was not found for this package trigger.`,
 	)
-	if (!enablement) throw notFound
-	if (enablement.packageId !== input.scope.savedPackage.id) throw notFound
-	if (enablement.triggerKind !== input.trigger.kind) throw notFound
-	if (enablement.triggerName !== input.trigger.name) throw notFound
-	if (String(enablement.enablerUserId) !== String(actorId)) throw notFound
+	if (!enablement) return yield* Effect.fail(notFound)
+	if (enablement.packageId !== input.scope.savedPackage.id)
+		return yield* Effect.fail(notFound)
+	if (enablement.triggerKind !== input.trigger.kind)
+		return yield* Effect.fail(notFound)
+	if (enablement.triggerName !== input.trigger.name)
+		return yield* Effect.fail(notFound)
+	if (String(enablement.enablerUserId) !== String(actorId))
+		return yield* Effect.fail(notFound)
 	return enablement
-}
+})
 
 /** Reject malformed enablement actions before any mapping write runs. */
-async function validateEnablementActions(input: {
+const validateEnablementActions = Effect.fn(
+	'package-credentials.validateEnablementActions',
+)(function* (input: {
 	env: Env
 	scope: NonNullable<
 		Awaited<ReturnType<typeof loadPackageMappingScopeForViewer>>
@@ -76,9 +93,11 @@ async function validateEnablementActions(input: {
 }) {
 	const actorId = input.scope.request.actor?.userId
 	if (!actorId)
-		throw new TriggerEnablementError(
-			'trigger_unknown',
-			'Only a signed-in person can change trigger enablements.',
+		return yield* Effect.fail(
+			new TriggerEnablementError(
+				'trigger_unknown',
+				'Only a signed-in person can change trigger enablements.',
+			),
 		)
 	for (const action of input.actions) {
 		if (action.state === 'on') {
@@ -91,27 +110,33 @@ async function validateEnablementActions(input: {
 						declared.enablements.some((row) => row.id === action.enablementId)),
 			)
 			if (!trigger)
-				throw new TriggerEnablementError(
-					'trigger_unknown',
-					'This package does not declare that trigger.',
+				return yield* Effect.fail(
+					new TriggerEnablementError(
+						'trigger_unknown',
+						'This package does not declare that trigger.',
+					),
 				)
 			if (action.narrowTo) {
 				if (!action.enablementId || action.createInstance) {
-					throw new TriggerEnablementError(
-						'trigger_unknown',
-						'Limiting an email rule to one sender needs its enablement id.',
+					return yield* Effect.fail(
+						new TriggerEnablementError(
+							'trigger_unknown',
+							'Limiting an email rule to one sender needs its enablement id.',
+						),
 					)
 				}
-				const named = await requirePackageTriggerEnablement({
+				const named = yield* requirePackageTriggerEnablement({
 					env: input.env,
 					scope: input.scope,
 					enablementId: action.enablementId,
 					trigger: action.trigger,
 				})
 				if (!isNarrowableEmailCatchAll(named)) {
-					throw new TriggerEnablementError(
-						'trigger_unknown',
-						'Only an email rule that runs for any authenticated sender can be limited to one sender.',
+					return yield* Effect.fail(
+						new TriggerEnablementError(
+							'trigger_unknown',
+							'Only an email rule that runs for any authenticated sender can be limited to one sender.',
+						),
 					)
 				}
 				continue
@@ -120,36 +145,46 @@ async function validateEnablementActions(input: {
 				trigger.kind === 'subscription' &&
 				isInboundEmailApprovalTopic(trigger.name)
 			) {
-				throw new TriggerEnablementError(
-					'email_approval_required',
-					'Inbound email requires sender-scoped approval from the package approval page.',
+				return yield* Effect.fail(
+					new TriggerEnablementError(
+						'email_approval_required',
+						'Inbound email requires sender-scoped approval from the package approval page.',
+					),
 				)
 			}
 			if (action.createInstance && action.enablementId) {
-				throw new TriggerEnablementError(
-					'trigger_unknown',
-					'A new instance cannot target an existing enablement id.',
+				return yield* Effect.fail(
+					new TriggerEnablementError(
+						'trigger_unknown',
+						'A new instance cannot target an existing enablement id.',
+					),
 				)
 			}
 			if (trigger.kind === 'webhook') {
 				if (action.createInstance)
-					throw new TriggerEnablementError(
-						'webhook_other_enabler',
-						'Each webhook URL runs as one enablement. Mint another URL for another instance.',
+					return yield* Effect.fail(
+						new TriggerEnablementError(
+							'webhook_other_enabler',
+							'Each webhook URL runs as one enablement. Mint another URL for another instance.',
+						),
 					)
 				if (!trigger.instanceId)
-					throw new TriggerEnablementError(
-						'webhook_not_minted',
-						'This webhook has no URL yet. Mint and approve it first.',
+					return yield* Effect.fail(
+						new TriggerEnablementError(
+							'webhook_not_minted',
+							'This webhook has no URL yet. Mint and approve it first.',
+						),
 					)
 				if (
 					trigger.enablements.some(
 						(row) => String(row.enablerUserId) !== String(actorId),
 					)
 				) {
-					throw new TriggerEnablementError(
-						'webhook_other_enabler',
-						'This webhook is already on for another person.',
+					return yield* Effect.fail(
+						new TriggerEnablementError(
+							'webhook_other_enabler',
+							'This webhook is already on for another person.',
+						),
 					)
 				}
 				if (
@@ -157,27 +192,33 @@ async function validateEnablementActions(input: {
 						(row) => String(row.enablerUserId) === String(actorId),
 					)
 				) {
-					throw new TriggerEnablementError(
-						'webhook_approval_required',
-						'A webhook requires approval before its first turn-on.',
+					return yield* Effect.fail(
+						new TriggerEnablementError(
+							'webhook_approval_required',
+							'A webhook requires approval before its first turn-on.',
+						),
 					)
 				}
 			}
 		}
 		if (action.state === 'off') {
 			if (action.narrowTo) {
-				throw new TriggerEnablementError(
-					'trigger_unknown',
-					'A rule that is being turned off cannot also be limited to a sender.',
+				return yield* Effect.fail(
+					new TriggerEnablementError(
+						'trigger_unknown',
+						'A rule that is being turned off cannot also be limited to a sender.',
+					),
 				)
 			}
 			if (!action.enablementId) {
-				throw new TriggerEnablementError(
-					'trigger_unknown',
-					'Turning a trigger off needs its enablement id.',
+				return yield* Effect.fail(
+					new TriggerEnablementError(
+						'trigger_unknown',
+						'Turning a trigger off needs its enablement id.',
+					),
 				)
 			}
-			await requirePackageTriggerEnablement({
+			yield* requirePackageTriggerEnablement({
 				env: input.env,
 				scope: input.scope,
 				enablementId: action.enablementId,
@@ -186,58 +227,74 @@ async function validateEnablementActions(input: {
 			continue
 		}
 		if (action.enablementId && !action.createInstance) {
-			const named = await requirePackageTriggerEnablement({
+			const named = yield* requirePackageTriggerEnablement({
 				env: input.env,
 				scope: input.scope,
 				enablementId: action.enablementId,
 				trigger: action.trigger,
 			})
 			if (named.state === 'off') {
-				throw new TriggerEnablementError(
-					'trigger_unknown',
-					`Enablement "${action.enablementId}" is off. Turn the trigger on without an enablement id to create another instance.`,
+				return yield* Effect.fail(
+					new TriggerEnablementError(
+						'trigger_unknown',
+						`Enablement "${action.enablementId}" is off. Turn the trigger on without an enablement id to create another instance.`,
+					),
 				)
 			}
 		}
 	}
-}
+})
 
-async function applyEnablementActions(input: {
+const applyEnablementActions = Effect.fn(
+	'package-credentials.applyEnablementActions',
+)(function* (input: {
 	env: Env
 	scope: NonNullable<
 		Awaited<ReturnType<typeof loadPackageMappingScopeForViewer>>
 	>
 	actions: ReadonlyArray<PackageCredentialsEnablementAction>
 }) {
-	await validateEnablementActions(input)
+	yield* validateEnablementActions(input)
 	for (const action of input.actions) {
 		if (action.state === 'off') {
-			await disableEnablementForCaller({
-				env: input.env,
-				request: input.scope.request,
-				enablementId: action.enablementId!,
-			})
+			yield* legacy(
+				'package-credentials.applyEnablementActions.disableEnablementForCaller',
+				() =>
+					disableEnablementForCaller({
+						env: input.env,
+						request: input.scope.request,
+						enablementId: action.enablementId!,
+					}),
+			)
 			continue
 		}
 		if (action.narrowTo) {
-			await narrowEmailCatchAllForCaller({
-				env: input.env,
-				request: input.scope.request,
-				enablementId: action.enablementId!,
-				sender: action.narrowTo,
-			})
+			yield* legacy(
+				'package-credentials.applyEnablementActions.narrowEmailCatchAllForCaller',
+				() =>
+					narrowEmailCatchAllForCaller({
+						env: input.env,
+						request: input.scope.request,
+						enablementId: action.enablementId!,
+						sender: action.narrowTo!,
+					}),
+			)
 			continue
 		}
 		if (action.createInstance) {
-			const plan = await planTriggerEnablementForCaller({
-				env: input.env,
-				baseUrl: input.scope.baseUrl,
-				request: input.scope.request,
-				savedPackage: input.scope.savedPackage,
-				kind: action.trigger.kind,
-				name: action.trigger.name,
-				createInstance: true,
-			})
+			const plan = yield* legacy(
+				'package-credentials.applyEnablementActions.planTriggerEnablementForCaller',
+				() =>
+					planTriggerEnablementForCaller({
+						env: input.env,
+						baseUrl: input.scope.baseUrl,
+						request: input.scope.request,
+						savedPackage: input.scope.savedPackage,
+						kind: action.trigger.kind,
+						name: action.trigger.name,
+						createInstance: true,
+					}),
+			)
 			if (plan.enablement) continue
 			const toggle = planEnablementToggle({
 				env: input.env,
@@ -252,48 +309,75 @@ async function applyEnablementActions(input: {
 				from: 'off',
 				to: 'on',
 			})
-			await runNewEnablementPlans({
-				db: input.env.APP_DB,
-				plans: [plan],
-				after: plannedEnablementToggleStatements(toggle),
-			})
-			await deliverPlannedEnablementToggle(toggle)
+			yield* legacy(
+				'package-credentials.applyEnablementActions.runNewEnablementPlans',
+				() =>
+					runNewEnablementPlans({
+						db: input.env.APP_DB,
+						plans: [plan],
+						after: plannedEnablementToggleStatements(toggle),
+					}),
+			)
+			yield* legacy(
+				'package-credentials.applyEnablementActions.deliverPlannedEnablementToggle',
+				() => deliverPlannedEnablementToggle(toggle),
+			)
 			// The new enablement is committed. Arming is best-effort here: a thrown
 			// error would invite a retry, and a retried createInstance inserts a
 			// second enablement. Turning the trigger on again (without
 			// createInstance) or jobUpdate({ enabled: true }) arms it later.
-			try {
-				await armCronJobsForCallerEnablementIds({
-					env: input.env,
-					request: input.scope.request,
-					orgId: input.scope.savedPackage.userId,
-					enablementIds: [plan.enablementId],
-				})
-			} catch (error) {
-				console.error('package-credentials: arming new cron instance failed', {
-					enablementId: plan.enablementId,
-					error: error instanceof Error ? error.message : String(error),
-				})
-			}
+			yield* Effect.gen(function* () {
+				yield* legacy(
+					'package-credentials.applyEnablementActions.armCronJobsForCallerEnablementIds',
+					() =>
+						armCronJobsForCallerEnablementIds({
+							env: input.env,
+							request: input.scope.request,
+							orgId: input.scope.savedPackage.userId,
+							enablementIds: [plan.enablementId],
+						}),
+				)
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						if (Cause.hasInterrupts(cause))
+							return yield* Effect.failCause(cause)
+						const error = Cause.squash(cause)
+						console.error(
+							'package-credentials: arming new cron instance failed',
+							{
+								enablementId: plan.enablementId,
+								error: error instanceof Error ? error.message : String(error),
+							},
+						)
+					}),
+				),
+			)
 			continue
 		}
 		if (action.enablementId) {
 			// Validated above: named live enablement already exists for the viewer.
 			continue
 		}
-		await enableTriggerForCaller({
-			env: input.env,
-			baseUrl: input.scope.baseUrl,
-			request: input.scope.request,
-			packageIdOrKodyId: input.scope.savedPackage.id,
-			kind: action.trigger.kind,
-			name: action.trigger.name,
-		})
+		yield* legacy(
+			'package-credentials.applyEnablementActions.enableTriggerForCaller',
+			() =>
+				enableTriggerForCaller({
+					env: input.env,
+					baseUrl: input.scope.baseUrl,
+					request: input.scope.request,
+					packageIdOrKodyId: input.scope.savedPackage.id,
+					kind: action.trigger.kind,
+					name: action.trigger.name,
+				}),
+		)
 	}
-}
+})
 
 /** Session-scoped mapping and enablement writes, shared by native Start mutations. */
-export async function mutatePackageCredentialMappings({
+export const mutatePackageCredentialMappings = Effect.fn(
+	'package-credentials.mutatePackageCredentialMappings',
+)(function* ({
 	scope,
 	body,
 }: {
@@ -307,7 +391,7 @@ export async function mutatePackageCredentialMappings({
 	if (!parsed.success) {
 		return operationResult(
 			{
-				ok: false,
+				ok: false as const,
 				error: `Invalid request body: ${parsed.error.issues[0]?.message ?? 'expected { changes } and/or { enablements }'}.`,
 			},
 			400,
@@ -316,7 +400,10 @@ export async function mutatePackageCredentialMappings({
 	const changes: Array<CredentialMappingChange> = parsed.data.changes ?? []
 	const enablements = parsed.data.enablements ?? []
 	if (changes.length > 0) {
-		const resolved = await resolveMappingChanges(scope, changes)
+		const resolved = yield* legacy(
+			'package-credentials.mutatePackageCredentialMappings.resolveMappingChanges',
+			() => resolveMappingChanges(scope, changes),
+		)
 		const errors = resolved.flatMap((change) =>
 			change.error
 				? [
@@ -330,15 +417,15 @@ export async function mutatePackageCredentialMappings({
 		)
 		if (errors.length > 0) {
 			return operationResult(
-				{ ok: false, errors } satisfies PackageCredentialsWriteFailure,
+				{ ok: false as const, errors } satisfies PackageCredentialsWriteFailure,
 				400,
 			)
 		}
-		try {
+		const outcome2 = yield* Effect.gen(function* () {
 			// Validate enablements before any mapping write so a bad off
 			// action cannot leave a willEnable mapping half-applied.
 			if (enablements.length > 0) {
-				await validateEnablementActions({
+				yield* validateEnablementActions({
 					env,
 					scope,
 					actions: enablements,
@@ -346,75 +433,117 @@ export async function mutatePackageCredentialMappings({
 			}
 			// Mapping writes before enablement mutations so a failed
 			// mapping does not leave enablements half-applied.
-			await writeMappingChanges(scope, resolved)
+			yield* legacy(
+				'package-credentials.mutatePackageCredentialMappings.writeMappingChanges',
+				() => writeMappingChanges(scope, resolved),
+			)
 			if (enablements.length > 0) {
-				await applyEnablementActions({ env, scope, actions: enablements })
+				yield* applyEnablementActions({ env, scope, actions: enablements })
 			}
-		} catch (error) {
-			if (
-				error instanceof MappingWriteRefused &&
-				error.code !== 'webhook_other_enabler' &&
-				error.code !== 'email_sender_conflict' &&
-				error.change
-			) {
-				return operationResult(
-					{
-						ok: false,
-						errors: [
-							{
-								needKey: error.change.needKey,
-								target: error.change.target,
-								code: error.code,
-								message: error.message,
-							},
-						],
-					} satisfies PackageCredentialsWriteFailure,
-					400,
-				)
-			}
-			if (error instanceof TriggerEnablementError) {
-				const conflict =
-					error.code === 'webhook_other_enabler' ||
-					error.code === 'email_sender_conflict'
-				return operationResult(
-					{ ok: false, error: error.message },
-					conflict ? 409 : 400,
-				)
-			}
-			// A webhook or email sender someone else turned on between resolve and write.
-			if (
-				!(error instanceof MappingWriteRefused) &&
-				!(isMcpCallerError(error) && error instanceof Error)
-			) {
-				throw error
-			}
-			return operationResult({ ok: false, error: error.message }, 409)
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+					const error = Cause.squash(cause)
+					if (
+						error instanceof MappingWriteRefused &&
+						error.code !== 'webhook_other_enabler' &&
+						error.code !== 'email_sender_conflict' &&
+						error.change
+					) {
+						return {
+							value: operationResult(
+								{
+									ok: false as const,
+									errors: [
+										{
+											needKey: error.change.needKey,
+											target: error.change.target,
+											code: error.code,
+											message: error.message,
+										},
+									],
+								} satisfies PackageCredentialsWriteFailure,
+								400,
+							),
+						}
+					}
+					if (error instanceof TriggerEnablementError) {
+						const conflict =
+							error.code === 'webhook_other_enabler' ||
+							error.code === 'email_sender_conflict'
+						return {
+							value: operationResult(
+								{ ok: false as const, error: error.message },
+								conflict ? 409 : 400,
+							),
+						}
+					}
+					// A webhook or email sender someone else turned on between resolve and write.
+					if (
+						!(error instanceof MappingWriteRefused) &&
+						!(isMcpCallerError(error) && error instanceof Error)
+					) {
+						return yield* Effect.fail(error)
+					}
+					return {
+						value: operationResult(
+							{ ok: false as const, error: error.message },
+							409,
+						),
+					}
+				}),
+			),
+		)
+		if (outcome2) return outcome2.value
 	} else {
-		try {
-			await applyEnablementActions({ env, scope, actions: enablements })
-		} catch (error) {
-			if (error instanceof TriggerEnablementError) {
-				const conflict =
-					error.code === 'webhook_other_enabler' ||
-					error.code === 'email_sender_conflict'
-				return operationResult(
-					{ ok: false, error: error.message },
-					conflict ? 409 : 400,
-				)
-			}
-			if (isMcpCallerError(error) && error instanceof Error) {
-				return operationResult({ ok: false, error: error.message }, 409)
-			}
-			throw error
-		}
+		const outcome3 = yield* Effect.gen(function* () {
+			yield* applyEnablementActions({ env, scope, actions: enablements })
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+					const error = Cause.squash(cause)
+					if (error instanceof TriggerEnablementError) {
+						const conflict =
+							error.code === 'webhook_other_enabler' ||
+							error.code === 'email_sender_conflict'
+						return {
+							value: operationResult(
+								{ ok: false as const, error: error.message },
+								conflict ? 409 : 400,
+							),
+						}
+					}
+					if (isMcpCallerError(error) && error instanceof Error) {
+						return {
+							value: operationResult(
+								{ ok: false as const, error: error.message },
+								409,
+							),
+						}
+					}
+					return yield* Effect.fail(error)
+				}),
+			),
+		)
+		if (outcome3) return outcome3.value
 	}
-	const fresh = await loadPackageMappingScope({
-		env,
-		baseUrl: scope.baseUrl,
-		request: scope.request,
-		savedPackage: scope.savedPackage,
-		canManage: scope.canManage,
-	})
-	return operationResult(await buildPackageCredentialsView(fresh))
-}
+	const fresh = yield* legacy(
+		'package-credentials.mutatePackageCredentialMappings.loadPackageMappingScope',
+		() =>
+			loadPackageMappingScope({
+				env,
+				baseUrl: scope.baseUrl,
+				request: scope.request,
+				savedPackage: scope.savedPackage,
+				canManage: scope.canManage,
+			}),
+	)
+	return operationResult(
+		yield* legacy(
+			'package-credentials.mutatePackageCredentialMappings.buildPackageCredentialsView',
+			() => buildPackageCredentialsView(fresh),
+		),
+	)
+})

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { DatabaseSync } from 'node:sqlite'
@@ -43,11 +44,13 @@ test('unsubscribe-tips operation validates token and applies idempotent opt-out'
 		userId: ownerIdFromStored('user-tips'),
 	})
 
-	const missing = await executeUnsubscribeTips({
-		request: new Request('https://example.com/unsubscribe/tips'),
-		env,
-		token: null,
-	})
+	const missing = await runEdge(
+		executeUnsubscribeTips({
+			request: new Request('https://example.com/unsubscribe/tips'),
+			env,
+			token: null,
+		}),
+	)
 	expect(missing).toMatchObject({
 		status: 400,
 		ok: false,
@@ -55,11 +58,13 @@ test('unsubscribe-tips operation validates token and applies idempotent opt-out'
 	})
 
 	const getUrl = `https://example.com/unsubscribe/tips?token=${encodeURIComponent(token)}`
-	const first = await executeUnsubscribeTips({
-		request: new Request(getUrl),
-		env,
-		token,
-	})
+	const first = await runEdge(
+		executeUnsubscribeTips({
+			request: new Request(getUrl),
+			env,
+			token,
+		}),
+	)
 	expect(first).toMatchObject({
 		ok: true,
 		alreadyOptedOut: false,
@@ -69,11 +74,13 @@ test('unsubscribe-tips operation validates token and applies idempotent opt-out'
 		await isTipsEmailsOptedOut({ db, userId: ownerIdFromStored('user-tips') }),
 	).toBe(true)
 
-	const again = await executeUnsubscribeTips({
-		request: new Request(getUrl),
-		env,
-		token,
-	})
+	const again = await runEdge(
+		executeUnsubscribeTips({
+			request: new Request(getUrl),
+			env,
+			token,
+		}),
+	)
 	expect(again).toMatchObject({
 		ok: true,
 		alreadyOptedOut: true,

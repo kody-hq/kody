@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -49,7 +50,9 @@ test('fork state follows a fork from in progress to installed so a return visit 
 	applyAllMigrations(sqlite, new URL('../../../migrations/', import.meta.url))
 	const env = { APP_DB: createD1FromSqlite(sqlite) } as Env
 	const read = () =>
-		loadWebsiteCommunityForkState({ env, user, listingId: 'listing-1' })
+		runEdge(
+			loadWebsiteCommunityForkState({ env, user, listingId: 'listing-1' }),
+		)
 
 	mocks.findExistingCommunityFork.mockResolvedValue(null)
 	mocks.getSavedPackageById.mockResolvedValue(null)
@@ -111,12 +114,14 @@ test('fork state reads the picked org, so a personal fork does not mark another 
 	})
 
 	expect(
-		await loadWebsiteCommunityForkState({
-			env,
-			user,
-			listingId: 'listing-1',
-			ownerId: teamOwnerId,
-		}),
+		await runEdge(
+			loadWebsiteCommunityForkState({
+				env,
+				user,
+				listingId: 'listing-1',
+				ownerId: teamOwnerId,
+			}),
+		),
 	).toEqual({ state: 'none' })
 	expect(mocks.findExistingCommunityFork).toHaveBeenLastCalledWith(
 		expect.objectContaining({ userId: teamOwnerId }),
@@ -129,18 +134,23 @@ test('fork state reads the picked org, so a personal fork does not mark another 
 	})
 	expect(
 		(
-			await loadWebsiteCommunityForkState({
-				env,
-				user,
-				listingId: 'listing-1',
-				ownerId: teamOwnerId,
-			})
+			await runEdge(
+				loadWebsiteCommunityForkState({
+					env,
+					user,
+					listingId: 'listing-1',
+					ownerId: teamOwnerId,
+				}),
+			)
 		).state,
 	).toBe('in_progress')
 
 	// Omitting the org still reads the personal fork.
 	expect(
-		(await loadWebsiteCommunityForkState({ env, user, listingId: 'listing-1' }))
-			.state,
+		(
+			await runEdge(
+				loadWebsiteCommunityForkState({ env, user, listingId: 'listing-1' }),
+			)
+		).state,
 	).toBe('installed')
 })

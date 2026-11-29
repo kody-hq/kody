@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -55,7 +56,7 @@ vi.mock('./identity-icon-response.ts', () => ({
 	identityIconNotFound: () => new Response('Not found', { status: 404 }),
 	ownerIdentityIconCacheControl: 'private, max-age=31536000, immutable',
 	serveIdentityIcon: (...args: Array<unknown>) =>
-		mocks.serveIdentityIcon(...args),
+		Effect.tryPromise(() => mocks.serveIdentityIcon(...args)),
 }))
 
 const source = {

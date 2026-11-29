@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import { changeAccountPassword } from './account-password.ts'
@@ -19,7 +20,9 @@ export function testAccountPasswordHandler(env: Env) {
 				)
 			}
 
-			const result = await changeAccountPassword({ env, request, user, body })
+			const result = await runEdge(
+				changeAccountPassword({ env, request, user, body }),
+			)
 			const headers = new Headers()
 			if (result.sessionCookie)
 				headers.append('Set-Cookie', result.sessionCookie)

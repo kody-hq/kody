@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
@@ -143,7 +144,7 @@ beforeEach(() => {
 })
 
 test('owner options list personal first and only orgs that allow package:create', async () => {
-	const options = await loadRepositoryCreateOptions(context())
+	const options = await runEdge(loadRepositoryCreateOptions(context()))
 	expect(options).toEqual({
 		ok: true,
 		owners: [
@@ -162,22 +163,26 @@ test('invalid names are refused before repoCreate runs', async () => {
 		'trailing-',
 		'a'.repeat(65),
 	]) {
-		const result = await createWebsiteRepository({
-			...context(),
-			ownerSlug: 'jane',
-			name,
-		})
+		const result = await runEdge(
+			createWebsiteRepository({
+				...context(),
+				ownerSlug: 'jane',
+				name,
+			}),
+		)
 		expect(result).toMatchObject({ ok: false, field: 'name' })
 	}
 	expect(state.repoCreate).not.toHaveBeenCalled()
 })
 
 test('creates through repoCreate bound to the chosen owner and returns the agent prompt', async () => {
-	const result = await createWebsiteRepository({
-		...context(),
-		ownerSlug: 'zeta',
-		name: 'Launch-Site',
-	})
+	const result = await runEdge(
+		createWebsiteRepository({
+			...context(),
+			ownerSlug: 'zeta',
+			name: 'Launch-Site',
+		}),
+	)
 	expect(state.repoCreate).toHaveBeenCalledTimes(1)
 	const [args, ctx] = state.repoCreate.mock.calls[0] as [
 		{ name: string },
@@ -211,11 +216,13 @@ test('creates through repoCreate bound to the chosen owner and returns the agent
 })
 
 test('personal repos skip the --org flag', async () => {
-	const result = await createWebsiteRepository({
-		...context(),
-		ownerSlug: 'jane',
-		name: 'notes',
-	})
+	const result = await runEdge(
+		createWebsiteRepository({
+			...context(),
+			ownerSlug: 'jane',
+			name: 'notes',
+		}),
+	)
 	if (!result.ok) throw new Error('expected success')
 	expect(result.personal).toBe(true)
 	expect(result.prompt).not.toContain('--org')
@@ -224,11 +231,13 @@ test('personal repos skip the --org flag', async () => {
 })
 
 test('owners the viewer is not in, or lacks package:create for, are refused', async () => {
-	const missing = await createWebsiteRepository({
-		...context(),
-		ownerSlug: 'stranger',
-		name: 'notes',
-	})
+	const missing = await runEdge(
+		createWebsiteRepository({
+			...context(),
+			ownerSlug: 'stranger',
+			name: 'notes',
+		}),
+	)
 	expect(missing).toEqual({
 		ok: false,
 		error: "You can't create repositories in that account.",
@@ -237,11 +246,13 @@ test('owners the viewer is not in, or lacks package:create for, are refused', as
 	expect(state.repoCreate).not.toHaveBeenCalled()
 
 	state.repoCreate.mockRejectedValueOnce(authorizationError())
-	const denied = await createWebsiteRepository({
-		...context(),
-		ownerSlug: 'acme',
-		name: 'notes',
-	})
+	const denied = await runEdge(
+		createWebsiteRepository({
+			...context(),
+			ownerSlug: 'acme',
+			name: 'notes',
+		}),
+	)
 	expect(denied).toEqual({
 		ok: false,
 		error:
@@ -254,11 +265,13 @@ test('name conflicts surface on the name field', async () => {
 	state.repoCreate.mockRejectedValueOnce(
 		new McpCallerError('A plain repo named "notes" already exists in @jane.'),
 	)
-	const result = await createWebsiteRepository({
-		...context(),
-		ownerSlug: 'jane',
-		name: 'notes',
-	})
+	const result = await runEdge(
+		createWebsiteRepository({
+			...context(),
+			ownerSlug: 'jane',
+			name: 'notes',
+		}),
+	)
 	expect(result).toEqual({
 		ok: false,
 		error: 'A plain repo named "notes" already exists in @jane.',
@@ -276,11 +289,13 @@ test('plan limits surface as a form error', async () => {
 			upgradeHint: 'Upgrade to create more.',
 		}),
 	)
-	const result = await createWebsiteRepository({
-		...context(),
-		ownerSlug: 'jane',
-		name: 'notes',
-	})
+	const result = await runEdge(
+		createWebsiteRepository({
+			...context(),
+			ownerSlug: 'jane',
+			name: 'notes',
+		}),
+	)
 	expect(result).toMatchObject({ ok: false, field: null })
 	if (result.ok) throw new Error('expected refusal')
 	expect(result.error).toContain('Kody plan limit reached')
@@ -289,6 +304,12 @@ test('plan limits surface as a form error', async () => {
 test('unexpected failures are not swallowed', async () => {
 	state.repoCreate.mockRejectedValueOnce(new Error('D1 down'))
 	await expect(
-		createWebsiteRepository({ ...context(), ownerSlug: 'jane', name: 'notes' }),
+		runEdge(
+			createWebsiteRepository({
+				...context(),
+				ownerSlug: 'jane',
+				name: 'notes',
+			}),
+		),
 	).rejects.toThrow('D1 down')
 })

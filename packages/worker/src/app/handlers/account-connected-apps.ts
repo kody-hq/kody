@@ -1,3 +1,10 @@
+// effect-edge: credential disconnection callbacks must return Promises
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Schema from 'effect/Schema'
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import {
@@ -34,7 +41,6 @@ import {
 import {
 	loadInboundMcpConnectionState,
 	revokeConnectedMcpAgent,
-	type InboundMcpConnectionState,
 } from '#worker/connected-mcp-agents.ts'
 import type {
 	OAuthGrantHelpers,
@@ -47,7 +53,6 @@ import {
 } from '#worker/package-invocations/module-artifacts.ts'
 import { getPackageNameLeaf } from '#worker/package-registry/package-name.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
-import { mapWithConcurrency } from '#worker/concurrency.ts'
 import {
 	personalOrgId,
 	type PersonId,
@@ -76,26 +81,58 @@ type MutationContext = {
  * Kody, and every agent (MCP OAuth client) they approved in any org. Both
  * belong to the person, so the page is not scoped to an org.
  */
-export async function loadAccountConnectedAppsData(input: {
+export const loadAccountConnectedAppsData = Effect.fn(
+	'account-connected-apps.loadAccountConnectedAppsData',
+)(function* (input: {
 	env: Env
 	user: ConnectedAppsUser
-}): Promise<AccountConnectedAppsLoaderData> {
+}): Effect.fn.Return<AccountConnectedAppsLoaderData, unknown> {
 	const personId = input.user.mcpUser.userId
-	const [grants, runApprovals, agentState] = await Promise.all([
-		listLivePackageAppOauthGrantsForPerson({ db: input.env.APP_DB, personId }),
-		listPackageAppRunApprovals(input.env.APP_DB, personId),
-		resolveOAuthHelpers<OAuthGrantListHelpers>(input.env)
-			.then((helpers) =>
-				loadInboundMcpConnectionState(helpers, personalOrgId(personId), {
-					env: input.env,
-				}),
+	const [grants, runApprovals, agentState] = yield* Effect.all(
+		[
+			legacy(
+				'account-connected-apps.loadAccountConnectedAppsData.listLivePackageAppOauthGrantsForPerson',
+				() =>
+					listLivePackageAppOauthGrantsForPerson({
+						db: input.env.APP_DB,
+						personId,
+					}),
+			),
+			legacy(
+				'account-connected-apps.loadAccountConnectedAppsData.listPackageAppRunApprovals',
+				() => listPackageAppRunApprovals(input.env.APP_DB, personId),
+			),
+			legacy(
+				'account-connected-apps.loadAccountConnectedAppsData.resolveOAuthHelpers',
+				() => resolveOAuthHelpers<OAuthGrantListHelpers>(input.env),
 			)
-			.catch((): InboundMcpConnectionState => ({
-				uniqueClientCount: 0,
-				agents: [],
-				listingFailed: true,
-			})),
-	])
+				.pipe(
+					Effect.flatMap((helpers) =>
+						legacy(
+							'account-connected-apps.loadAccountConnectedAppsData.loadInboundMcpConnectionState',
+							() =>
+								loadInboundMcpConnectionState(
+									helpers,
+									personalOrgId(personId),
+									{
+										env: input.env,
+									},
+								),
+						),
+					),
+				)
+				.pipe(
+					Effect.catch(() =>
+						Effect.succeed({
+							uniqueClientCount: 0,
+							agents: [],
+							listingFailed: true,
+						}),
+					),
+				),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const orgsByHandle = new Map<
 		string,
 		ReturnType<typeof resolvePackageAppOrgOwnerByHandle>
@@ -108,9 +145,8 @@ export async function loadAccountConnectedAppsData(input: {
 		}
 		return org
 	}
-	const apps = await mapWithConcurrency(
+	const apps = yield* Effect.forEach(
 		grants,
-		connectedAppLookupConcurrency,
 		(grant) =>
 			describeAppGrant(
 				input.env,
@@ -119,9 +155,10 @@ export async function loadAccountConnectedAppsData(input: {
 				grant,
 				resolveOrg,
 			),
+		{ concurrency: connectedAppLookupConcurrency },
 	)
 	return {
-		ok: true,
+		ok: true as const,
 		apps,
 		runApprovals: runApprovals.map(
 			({ packageId, name, publisher, publisherName }) => ({
@@ -140,7 +177,7 @@ export async function loadAccountConnectedAppsData(input: {
 		})),
 		agentsUnavailable: agentState.listingFailed === true,
 	}
-}
+})
 
 const connectedAppLookupConcurrency = 8
 
@@ -149,139 +186,175 @@ function isOptionalPackageAppScope(scope: string) {
 	return parsed !== null && parsed !== 'profile'
 }
 
-async function describeAppGrant(
-	env: Env,
-	request: ConnectedAppsUser['request'],
-	personId: PersonId,
-	grant: PackageAppOauthGrant,
-	resolveOrg: (
-		handle: string,
-	) => ReturnType<typeof resolvePackageAppOrgOwnerByHandle>,
-): Promise<AccountConnectedAppView> {
-	let appName = grant.kodyId
-	let publisherName = grant.orgUsername
-	let iconUrl: string | null = null
-	const needDescriptions: Record<string, string> = {}
-	let disconnectableCredentials: Array<DisconnectableCredential> = []
-	let suppliersEnabled = false
-	try {
-		const org = await resolveOrg(grant.orgUsername)
-		if (org) {
-			publisherName = org.displayName || grant.orgUsername
-			suppliersEnabled = await isPackageCredentialSuppliersEnabled({
-				db: env.APP_DB,
-				orgId: org.userId,
-				request,
-			})
-			const lookup = await resolveSavedPackageForPackageAppSlug({
-				db: env.APP_DB,
-				userId: org.userId,
-				slug: grant.kodyId,
-			})
-			if (lookup) {
-				appName = getPackageNameLeaf(lookup.savedPackage.name)
-				const source = await getEntitySourceById(
-					env.APP_DB,
-					lookup.savedPackage.sourceId,
+const describeAppGrant = Effect.fn('account-connected-apps.describeAppGrant')(
+	function* (
+		env: Env,
+		request: ConnectedAppsUser['request'],
+		personId: PersonId,
+		grant: PackageAppOauthGrant,
+		resolveOrg: (
+			handle: string,
+		) => ReturnType<typeof resolvePackageAppOrgOwnerByHandle>,
+	): Effect.fn.Return<AccountConnectedAppView, unknown> {
+		let appName = grant.kodyId
+		let publisherName = grant.orgUsername
+		let iconUrl: string | null = null
+		const needDescriptions: Record<string, string> = {}
+		let disconnectableCredentials: Array<DisconnectableCredential> = []
+		let suppliersEnabled = false
+		yield* Effect.gen(function* () {
+			const org = yield* legacy(
+				'account-connected-apps.describeAppGrant.resolveOrg',
+				() => resolveOrg(grant.orgUsername),
+			)
+			if (org) {
+				publisherName = org.displayName || grant.orgUsername
+				suppliersEnabled = yield* legacy(
+					'account-connected-apps.describeAppGrant.isPackageCredentialSuppliersEnabled',
+					() =>
+						isPackageCredentialSuppliersEnabled({
+							db: env.APP_DB,
+							orgId: org.userId,
+							request,
+						}),
 				)
-				iconUrl = resolvePackageListIconUrl({
-					username: grant.orgUsername,
-					kodyId: grant.kodyId,
-					listingId: null,
-					listingIconCommit: null,
-					publishedCommit: source?.published_commit ?? null,
-				})
-				if (visitorNeedKeysOfScopes(grant.scopes).length > 0) {
-					const { manifest } = await loadInvokeManifestBySourceId({
-						env,
-						userId: org.userId,
-						sourceId: lookup.savedPackage.sourceId,
+				const lookup = yield* legacy(
+					'account-connected-apps.describeAppGrant.resolveSavedPackageForPackageAppSlug',
+					() =>
+						resolveSavedPackageForPackageAppSlug({
+							db: env.APP_DB,
+							userId: org.userId,
+							slug: grant.kodyId,
+						}),
+				)
+				if (lookup) {
+					appName = getPackageNameLeaf(lookup.savedPackage.name)
+					const source = yield* legacy(
+						'account-connected-apps.describeAppGrant.getEntitySourceById',
+						() => getEntitySourceById(env.APP_DB, lookup.savedPackage.sourceId),
+					)
+					iconUrl = resolvePackageListIconUrl({
+						username: grant.orgUsername,
+						kodyId: grant.kodyId,
+						listingId: null,
+						listingIconCommit: null,
+						publishedCommit: source?.published_commit ?? null,
 					})
-					for (const [key, need] of Object.entries(
-						manifest.kody.app?.visitorNeeds ?? {},
-					)) {
-						needDescriptions[key] = need.description
+					if (visitorNeedKeysOfScopes(grant.scopes).length > 0) {
+						const { manifest } = yield* legacy(
+							'account-connected-apps.describeAppGrant.loadInvokeManifestBySourceId',
+							() =>
+								loadInvokeManifestBySourceId({
+									env,
+									userId: org.userId,
+									sourceId: lookup.savedPackage.sourceId,
+								}),
+						)
+						for (const [key, need] of Object.entries(
+							manifest.kody.app?.visitorNeeds ?? {},
+						)) {
+							needDescriptions[key] = need.description
+						}
 					}
 				}
 			}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+					// The grant still lists (and can be revoked) when the app is gone.
+				}),
+			),
+		)
+		const orderedScopes = [...grant.scopes].sort()
+		const optionalScopes = orderedScopes.filter(isOptionalPackageAppScope)
+		if (suppliersEnabled) {
+			disconnectableCredentials = yield* loadDisconnectableCredentials({
+				env,
+				personId,
+				grantId: grant.id,
+			})
 		}
-	} catch {
-		// The grant still lists (and can be revoked) when the app is gone.
-	}
-	const orderedScopes = [...grant.scopes].sort()
-	const optionalScopes = orderedScopes.filter(isOptionalPackageAppScope)
-	if (suppliersEnabled) {
-		disconnectableCredentials = await loadDisconnectableCredentials({
-			env,
-			personId,
-			grantId: grant.id,
-		})
-	}
-	const baseAllows = packageAppOauthClaimLabels(['profile']).map((label) => ({
-		label,
-		scope: null,
-	}))
-	return {
-		appKey: `${grant.orgUsername}/${grant.kodyId}`,
-		appName,
-		publisherName,
-		iconUrl,
-		allows: [
-			...baseAllows,
-			...(await Promise.all(
-				optionalScopes.map(async (scope) => ({
-					label: packageAppOauthClaimLabel(scope, needDescriptions),
-					scope,
-					disconnectableCredentials:
-						suppliersEnabled && scope.startsWith('need:')
-							? await loadDisconnectableCredentials({
-									env,
-									personId,
-									grantId: grant.id,
-									needKey: scope.slice('need:'.length),
-								})
-							: [],
-				})),
-			)),
-		],
-		disconnectableCredentials,
-		connectedAt: grant.createdAt,
-		lastUsedAt: grant.lastUsedAt,
-	}
-}
+		const baseAllows = packageAppOauthClaimLabels(['profile']).map((label) => ({
+			label,
+			scope: null,
+		}))
+		return {
+			appKey: `${grant.orgUsername}/${grant.kodyId}`,
+			appName,
+			publisherName,
+			iconUrl,
+			allows: [
+				...baseAllows,
+				...(yield* Effect.forEach(
+					optionalScopes,
+					Effect.fnUntraced(function* (scope) {
+						return {
+							label: packageAppOauthClaimLabel(scope, needDescriptions),
+							scope,
+							disconnectableCredentials:
+								suppliersEnabled && scope.startsWith('need:')
+									? yield* loadDisconnectableCredentials({
+											env,
+											personId,
+											grantId: grant.id,
+											needKey: scope.slice('need:'.length),
+										})
+									: [],
+						}
+					}),
+					{ concurrency: 'unbounded' },
+				)),
+			],
+			disconnectableCredentials,
+			connectedAt: grant.createdAt,
+			lastUsedAt: grant.lastUsedAt,
+		}
+	},
+)
 
 type DisconnectableCredential = { id: string; name: string }
 
-async function loadDisconnectableCredentials(input: {
+const loadDisconnectableCredentials = Effect.fn(
+	'account-connected-apps.loadDisconnectableCredentials',
+)(function* (input: {
 	env: Env
 	personId: PersonId
 	grantId: string
 	needKey?: string
-}): Promise<Array<DisconnectableCredential>> {
+}): Effect.fn.Return<Array<DisconnectableCredential>, unknown> {
 	const credentialIds =
 		input.needKey === undefined
-			? await loadDisconnectableMappingIds(input.env.APP_DB, input.grantId)
-			: await findPackageAppGrantCredentialMapping({
-					db: input.env.APP_DB,
-					grantId: input.grantId,
-					needKey: input.needKey,
-				})
+			? yield* loadDisconnectableMappingIds(input.env.APP_DB, input.grantId)
+			: yield* legacy(
+					'account-connected-apps.loadDisconnectableCredentials.findPackageAppGrantCredentialMapping',
+					() =>
+						findPackageAppGrantCredentialMapping({
+							db: input.env.APP_DB,
+							grantId: input.grantId,
+							needKey: input.needKey!,
+						}),
+				)
 	const ownerId = personalOrgId(input.personId)
 	const candidates: Array<DisconnectableCredential> = []
 	for (const id of new Set(credentialIds)) {
 		if (
-			await hasCredentialMappingOutsidePackageAppRevoke({
-				db: input.env.APP_DB,
-				credentialId: id,
-				grantId: input.grantId,
-				personId: input.personId,
-				personOrgId: ownerId,
-				needKey: input.needKey,
-			})
+			yield* legacy(
+				'account-connected-apps.loadDisconnectableCredentials.hasCredentialMappingOutsidePackageAppRevoke',
+				() =>
+					hasCredentialMappingOutsidePackageAppRevoke({
+						db: input.env.APP_DB,
+						credentialId: id,
+						grantId: input.grantId,
+						personId: input.personId,
+						personOrgId: ownerId,
+						needKey: input.needKey,
+					}),
+			)
 		) {
 			continue
 		}
-		const credential = await findPersonCredential({
+		const credential = yield* findPersonCredential({
 			env: input.env,
 			ownerId,
 			id,
@@ -289,17 +362,20 @@ async function loadDisconnectableCredentials(input: {
 		if (credential) candidates.push({ id, name: credential.name })
 	}
 	return candidates.sort((left, right) => left.name.localeCompare(right.name))
-}
+})
 
 type PersonCredential = { id: string; name: string; family: string }
 
-async function findPersonCredential(input: {
+const findPersonCredential = Effect.fn(
+	'account-connected-apps.findPersonCredential',
+)(function* (input: {
 	env: Env
 	ownerId: string
 	id: string
-}): Promise<PersonCredential | null> {
-	return input.env.APP_DB.prepare(
-		`SELECT id, name, family
+}): Effect.fn.Return<PersonCredential | null, unknown> {
+	return yield* d1('account-connected-apps.findPersonCredential.first', () =>
+		input.env.APP_DB.prepare(
+			`SELECT id, name, family
 		 FROM (
 		   SELECT entry.id, entry.name, 'secret' AS family
 		   FROM secret_entries AS entry
@@ -318,18 +394,21 @@ async function findPersonCredential(input: {
 		 )
 		 WHERE id = ?
 		 LIMIT 1`,
-	)
-		.bind(input.ownerId, input.ownerId, input.ownerId, input.id)
-		.first<PersonCredential>()
-}
+		)
+			.bind(input.ownerId, input.ownerId, input.ownerId, input.id)
+			.first<PersonCredential>(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-async function deletePersonCredential(input: {
+const deletePersonCredential = Effect.fn(
+	'account-connected-apps.deletePersonCredential',
+)(function* (input: {
 	env: Env
 	user: ConnectedAppsUser
 	credentialId: string
 }) {
 	const ownerId = personalOrgId(input.user.mcpUser.userId)
-	const credential = await findPersonCredential({
+	const credential = yield* findPersonCredential({
 		env: input.env,
 		ownerId,
 		id: input.credentialId,
@@ -337,33 +416,45 @@ async function deletePersonCredential(input: {
 	if (!credential) return false
 	const audit = orgAuditWriterFromRequest(input.env, input.user.request)
 	if (credential.family === 'secret') {
-		return deleteSecret({
-			env: input.env,
-			userId: ownerId,
-			scope: 'user',
-			name: credential.name,
-			storageContext: getSecretContextForAccountSecret({
-				scope: 'user',
-				packageId: null,
-			}),
-			audit,
-		})
+		return yield* legacy(
+			'account-connected-apps.deletePersonCredential.deleteSecret',
+			() =>
+				deleteSecret({
+					env: input.env,
+					userId: ownerId,
+					scope: 'user',
+					name: credential.name,
+					storageContext: getSecretContextForAccountSecret({
+						scope: 'user',
+						packageId: null,
+					}),
+					audit,
+				}),
+		)
 	}
 	if (credential.family === 'integration') {
-		return deleteIntegration({
-			env: input.env,
-			userId: ownerId,
-			name: credential.name,
-			audit,
-		})
+		return yield* legacy(
+			'account-connected-apps.deletePersonCredential.deleteIntegration',
+			() =>
+				deleteIntegration({
+					env: input.env,
+					userId: ownerId,
+					name: credential.name,
+					audit,
+				}),
+		)
 	}
-	return deleteMcpServer({
-		env: input.env,
-		userId: ownerId,
-		id: credential.id,
-		audit,
-	})
-}
+	return yield* legacy(
+		'account-connected-apps.deletePersonCredential.deleteMcpServer',
+		() =>
+			deleteMcpServer({
+				env: input.env,
+				userId: ownerId,
+				id: credential.id,
+				audit,
+			}),
+	)
+})
 
 function parseAppKey(appKey: string) {
 	const [orgUsername, kodyId, extra] = appKey.split('/')
@@ -372,7 +463,9 @@ function parseAppKey(appKey: string) {
 }
 
 /** Revoke a person's Sign in with Kody grant for one app. */
-export async function revokeAccountConnectedApp({
+export const revokeAccountConnectedApp = Effect.fn(
+	'account-connected-apps.revokeAccountConnectedApp',
+)(function* ({
 	request,
 	env,
 	user,
@@ -385,54 +478,81 @@ export async function revokeAccountConnectedApp({
 	const parsed = parseAppKey(appKey)
 	if (!parsed) {
 		return operationResult(
-			{ ok: false, error: 'Connected app not found.' },
+			{ ok: false as const, error: 'Connected app not found.' as const },
 			404,
 		)
 	}
-	const grant = await listLivePackageAppOauthGrantsForPerson({
-		db: env.APP_DB,
-		personId: user.mcpUser.userId,
-	}).then((grants) =>
-		grants.find(
-			(item) =>
-				item.orgUsername === parsed.orgUsername &&
-				item.kodyId === parsed.kodyId,
+	const grant = yield* legacy(
+		'account-connected-apps.revokeAccountConnectedApp.listLivePackageAppOauthGrantsForPerson',
+		() =>
+			listLivePackageAppOauthGrantsForPerson({
+				db: env.APP_DB,
+				personId: user.mcpUser.userId,
+			}),
+	).pipe(
+		Effect.map((grants) =>
+			grants.find(
+				(item) =>
+					item.orgUsername === parsed.orgUsername &&
+					item.kodyId === parsed.kodyId,
+			),
 		),
 	)
 	const mappings = new Set(
-		grant ? await loadDisconnectableMappingIds(env.APP_DB, grant.id) : [],
+		grant ? yield* loadDisconnectableMappingIds(env.APP_DB, grant.id) : [],
 	)
-	await revokePackageAppOauthGrantsForPersonApp({
-		db: env.APP_DB,
-		personId: user.mcpUser.userId,
-		orgUsername: parsed.orgUsername,
-		kodyId: parsed.kodyId,
-	})
-	if (disconnectCredentialIds.length > 0 && grant) {
-		await disconnectCredentialAfterRevoke(() =>
-			disconnectSelectedCredentials({
-				env,
-				user,
-				appKey: parsed,
-				grantId: grant.id,
-				credentialIds: disconnectCredentialIds.filter((id) => mappings.has(id)),
+	yield* legacy(
+		'account-connected-apps.revokeAccountConnectedApp.revokePackageAppOauthGrantsForPersonApp',
+		() =>
+			revokePackageAppOauthGrantsForPersonApp({
+				db: env.APP_DB,
+				personId: user.mcpUser.userId,
+				orgUsername: parsed.orgUsername,
+				kodyId: parsed.kodyId,
 			}),
+	)
+	if (disconnectCredentialIds.length > 0 && grant) {
+		yield* legacy(
+			'account-connected-apps.revokeAccountConnectedApp.disconnectCredentialAfterRevoke',
+			() =>
+				disconnectCredentialAfterRevoke(() =>
+					runEdge(
+						disconnectSelectedCredentials({
+							env,
+							user,
+							appKey: parsed,
+							grantId: grant.id,
+							credentialIds: disconnectCredentialIds.filter((id) =>
+								mappings.has(id),
+							),
+						}),
+					),
+				),
 		)
 	}
-	void logAuditEvent({
-		db: auditDatabaseFromEnv(env),
-		category: 'oauth',
-		action: 'package_app_grant_revoke',
-		result: 'success',
-		email: user.email,
-		ip: getRequestIp(request) ?? undefined,
-		path: new URL(request.url).pathname,
-		clientId: appKey,
-	})
+	yield* Effect.forkDetach(
+		legacy(
+			'account-connected-apps.revokeAccountConnectedApp.logAuditEvent',
+			() =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'oauth',
+					action: 'package_app_grant_revoke',
+					result: 'success',
+					email: user.email,
+					ip: getRequestIp(request) ?? undefined,
+					path: new URL(request.url).pathname,
+					clientId: appKey,
+				}),
+		),
+		{ startImmediately: true },
+	)
 	return operationResult({ ok: true as const })
-}
+})
 
-export async function revokeAccountConnectedAppScope({
+export const revokeAccountConnectedAppScope = Effect.fn(
+	'account-connected-apps.revokeAccountConnectedAppScope',
+)(function* ({
 	request,
 	env,
 	user,
@@ -447,96 +567,138 @@ export async function revokeAccountConnectedAppScope({
 	const parsed = parseAppKey(appKey)
 	if (!parsed || !isOptionalPackageAppScope(scope)) {
 		return operationResult(
-			{ ok: false, error: 'Connected app scope not found.' },
+			{ ok: false as const, error: 'Connected app scope not found.' as const },
 			404,
 		)
 	}
-	const grant = await listLivePackageAppOauthGrantsForPerson({
-		db: env.APP_DB,
-		personId: user.mcpUser.userId,
-	}).then((grants) =>
-		grants.find(
-			(item) =>
-				item.orgUsername === parsed.orgUsername &&
-				item.kodyId === parsed.kodyId,
+	const grant = yield* legacy(
+		'account-connected-apps.revokeAccountConnectedAppScope.listLivePackageAppOauthGrantsForPerson',
+		() =>
+			listLivePackageAppOauthGrantsForPerson({
+				db: env.APP_DB,
+				personId: user.mcpUser.userId,
+			}),
+	).pipe(
+		Effect.map((grants) =>
+			grants.find(
+				(item) =>
+					item.orgUsername === parsed.orgUsername &&
+					item.kodyId === parsed.kodyId,
+			),
 		),
 	)
 	const mappedIds =
 		grant && scope.startsWith('need:')
 			? new Set(
-					await findPackageAppGrantCredentialMapping({
-						db: env.APP_DB,
-						grantId: grant.id,
-						needKey: scope.slice('need:'.length),
-					}),
+					yield* legacy(
+						'account-connected-apps.revokeAccountConnectedAppScope.findPackageAppGrantCredentialMapping',
+						() =>
+							findPackageAppGrantCredentialMapping({
+								db: env.APP_DB,
+								grantId: grant.id,
+								needKey: scope.slice('need:'.length),
+							}),
+					),
 				)
 			: new Set<string>()
-	const revoked = await revokePackageAppOauthGrantScope({
-		db: env.APP_DB,
-		personId: user.mcpUser.userId,
-		orgUsername: parsed.orgUsername,
-		kodyId: parsed.kodyId,
-		scope,
-	})
+	const revoked = yield* legacy(
+		'account-connected-apps.revokeAccountConnectedAppScope.revokePackageAppOauthGrantScope',
+		() =>
+			revokePackageAppOauthGrantScope({
+				db: env.APP_DB,
+				personId: user.mcpUser.userId,
+				orgUsername: parsed.orgUsername,
+				kodyId: parsed.kodyId,
+				scope,
+			}),
+	)
 	if (!revoked) {
 		return operationResult(
-			{ ok: false, error: 'Connected app scope not found.' },
+			{ ok: false as const, error: 'Connected app scope not found.' as const },
 			404,
 		)
 	}
 	if (scope.startsWith('need:') && disconnectCredentialIds.length > 0) {
 		if (grant) {
-			await disconnectCredentialAfterRevoke(() =>
-				disconnectSelectedCredentials({
-					env,
-					user,
-					appKey: parsed,
-					grantId: grant.id,
-					needKey: scope.slice('need:'.length),
-					credentialIds: disconnectCredentialIds.filter((id) =>
-						mappedIds.has(id),
+			yield* legacy(
+				'account-connected-apps.revokeAccountConnectedAppScope.disconnectCredentialAfterRevoke',
+				() =>
+					disconnectCredentialAfterRevoke(() =>
+						runEdge(
+							disconnectSelectedCredentials({
+								env,
+								user,
+								appKey: parsed,
+								grantId: grant.id,
+								needKey: scope.slice('need:'.length),
+								credentialIds: disconnectCredentialIds.filter((id) =>
+									mappedIds.has(id),
+								),
+							}),
+						),
 					),
-				}),
 			)
 		}
 	}
-	void logAuditEvent({
-		db: auditDatabaseFromEnv(env),
-		category: 'oauth',
-		action: 'package_app_grant_scope_revoke',
-		result: 'success',
-		email: user.email,
-		ip: getRequestIp(request) ?? undefined,
-		path: new URL(request.url).pathname,
-		clientId: appKey,
-	})
+	yield* Effect.forkDetach(
+		legacy(
+			'account-connected-apps.revokeAccountConnectedAppScope.logAuditEvent',
+			() =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'oauth',
+					action: 'package_app_grant_scope_revoke',
+					result: 'success',
+					email: user.email,
+					ip: getRequestIp(request) ?? undefined,
+					path: new URL(request.url).pathname,
+					clientId: appKey,
+				}),
+		),
+		{ startImmediately: true },
+	)
 	return operationResult({ ok: true as const })
-}
+})
 
-async function loadDisconnectableMappingIds(db: D1Database, grantId: string) {
-	const result = await db
-		.prepare(
-			`SELECT credential_ids_json
+const loadDisconnectableMappingIds = Effect.fn(
+	'account-connected-apps.loadDisconnectableMappingIds',
+)(function* (db: D1Database, grantId: string) {
+	const result = yield* d1(
+		'account-connected-apps.loadDisconnectableMappingIds.all',
+		() =>
+			db
+				.prepare(
+					`SELECT credential_ids_json
 			 FROM package_app_grant_credential_mappings
 			 WHERE grant_id = ?`,
-		)
-		.bind(grantId)
-		.all<{ credential_ids_json: string }>()
-	return (result.results ?? []).flatMap((row) => {
-		try {
-			const parsed: unknown = JSON.parse(row.credential_ids_json)
-			return Array.isArray(parsed)
-				? parsed.filter(
-						(id): id is string => typeof id === 'string' && id.length > 0,
-					)
-				: []
-		} catch {
-			return []
-		}
-	})
-}
+				)
+				.bind(grantId)
+				.all<{ credential_ids_json: string }>(),
+	).pipe(Effect.mapError(outboundCause))
+	const decodeJson = Schema.decodeUnknownEffect(
+		Schema.fromJsonString(Schema.Unknown),
+	)
+	const rows = yield* Effect.forEach(
+		result.results ?? [],
+		(row) =>
+			decodeJson(row.credential_ids_json).pipe(
+				Effect.map((parsed) =>
+					Array.isArray(parsed)
+						? parsed.filter(
+								(id): id is string => typeof id === 'string' && id.length > 0,
+							)
+						: [],
+				),
+				Effect.catch(() => Effect.succeed([])),
+			),
+		{ concurrency: 1 },
+	)
+	return rows.flat()
+})
 
-async function disconnectSelectedCredentials(input: {
+const disconnectSelectedCredentials = Effect.fn(
+	'account-connected-apps.disconnectSelectedCredentials',
+)(function* (input: {
 	env: Env
 	user: ConnectedAppsUser
 	appKey: { orgUsername: string; kodyId: string }
@@ -544,82 +706,119 @@ async function disconnectSelectedCredentials(input: {
 	credentialIds: ReadonlyArray<string>
 	needKey?: string
 }) {
-	const owner = await resolvePackageAppOrgOwnerByHandle({
-		env: input.env,
-		handle: input.appKey.orgUsername,
-	})
+	const owner = yield* legacy(
+		'account-connected-apps.disconnectSelectedCredentials.resolvePackageAppOrgOwnerByHandle',
+		() =>
+			resolvePackageAppOrgOwnerByHandle({
+				env: input.env,
+				handle: input.appKey.orgUsername,
+			}),
+	)
 	if (
 		!owner ||
-		!(await isPackageCredentialSuppliersEnabled({
-			db: input.env.APP_DB,
-			orgId: owner.userId,
-			request: input.user.request,
-		}))
+		!(yield* legacy(
+			'account-connected-apps.disconnectSelectedCredentials.isPackageCredentialSuppliersEnabled',
+			() =>
+				isPackageCredentialSuppliersEnabled({
+					db: input.env.APP_DB,
+					orgId: owner.userId,
+					request: input.user.request,
+				}),
+		))
 	) {
 		return
 	}
-	await deleteSelectedCredentials({
-		selectedCredentialIds: input.credentialIds,
-		mappedCredentialIds: new Set(input.credentialIds),
-		isReferenced: (credentialId) =>
-			hasCredentialMappingOutsidePackageAppRevoke({
-				db: input.env.APP_DB,
-				credentialId,
-				grantId: input.grantId,
-				personId: input.user.mcpUser.userId,
-				personOrgId: personalOrgId(input.user.mcpUser.userId),
-				needKey: input.needKey,
+	yield* legacy(
+		'account-connected-apps.disconnectSelectedCredentials.deleteSelectedCredentials',
+		() =>
+			deleteSelectedCredentials({
+				selectedCredentialIds: input.credentialIds,
+				mappedCredentialIds: new Set(input.credentialIds),
+				isReferenced: (credentialId) =>
+					hasCredentialMappingOutsidePackageAppRevoke({
+						db: input.env.APP_DB,
+						credentialId,
+						grantId: input.grantId,
+						personId: input.user.mcpUser.userId,
+						personOrgId: personalOrgId(input.user.mcpUser.userId),
+						needKey: input.needKey,
+					}),
+				deleteCredential: (credentialId) =>
+					runEdge(
+						deletePersonCredential({
+							env: input.env,
+							user: input.user,
+							credentialId,
+						}),
+					),
 			}),
-		deleteCredential: (credentialId) =>
-			deletePersonCredential({
-				env: input.env,
-				user: input.user,
-				credentialId,
-			}),
-	})
-}
+	)
+})
 
 /** Disconnect an agent from every org the person approved it for. */
-export async function revokeAccountConnectedAppAgent({
+export const revokeAccountConnectedAppAgent = Effect.fn(
+	'account-connected-apps.revokeAccountConnectedAppAgent',
+)(function* ({
 	request,
 	env,
 	user,
 	clientId,
 }: MutationContext & { clientId: string }) {
-	const helpers = await resolveOAuthHelpers<OAuthGrantHelpers>(env)
+	const helpers = yield* legacy(
+		'account-connected-apps.revokeAccountConnectedAppAgent.resolveOAuthHelpers',
+		() => resolveOAuthHelpers<OAuthGrantHelpers>(env),
+	)
 	if (!helpers) {
 		return operationResult(
-			{ ok: false, error: 'Connected agent listing is unavailable.' },
+			{
+				ok: false as const,
+				error: 'Connected agent listing is unavailable.' as const,
+			},
 			503,
 		)
 	}
 	const personId = personalOrgId(user.mcpUser.userId)
-	const revoked = await revokeConnectedMcpAgent({
-		helpers,
-		userId: personId,
-		clientId,
-		env,
-	})
-	await deleteMcpEventSubscriptionsForOauthClient({
-		db: env.APP_DB,
-		oauthClientId: clientId,
-		userId: personId,
-	})
+	const revoked = yield* legacy(
+		'account-connected-apps.revokeAccountConnectedAppAgent.revokeConnectedMcpAgent',
+		() =>
+			revokeConnectedMcpAgent({
+				helpers,
+				userId: personId,
+				clientId,
+				env,
+			}),
+	)
+	yield* legacy(
+		'account-connected-apps.revokeAccountConnectedAppAgent.deleteMcpEventSubscriptionsForOauthClient',
+		() =>
+			deleteMcpEventSubscriptionsForOauthClient({
+				db: env.APP_DB,
+				oauthClientId: clientId,
+				userId: personId,
+			}),
+	)
 	if ('error' in revoked) {
 		return operationResult(
-			{ ok: false, error: 'Connected agent not found.' },
+			{ ok: false as const, error: 'Connected agent not found.' as const },
 			404,
 		)
 	}
-	void logAuditEvent({
-		db: auditDatabaseFromEnv(env),
-		category: 'oauth',
-		action: 'mcp_inbound_grant_revoke',
-		result: 'success',
-		email: user.email,
-		ip: getRequestIp(request) ?? undefined,
-		path: new URL(request.url).pathname,
-		clientId,
-	})
+	yield* Effect.forkDetach(
+		legacy(
+			'account-connected-apps.revokeAccountConnectedAppAgent.logAuditEvent',
+			() =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'oauth',
+					action: 'mcp_inbound_grant_revoke',
+					result: 'success',
+					email: user.email,
+					ip: getRequestIp(request) ?? undefined,
+					path: new URL(request.url).pathname,
+					clientId,
+				}),
+		),
+		{ startImmediately: true },
+	)
 	return operationResult({ ok: true as const })
-}
+})

@@ -1,3 +1,6 @@
+// effect-edge: framework callbacks return Promises
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { escapeHtml } from '@kody-internal/shared/escape-html.ts'
 import {
 	buildHealthReport,
@@ -12,35 +15,36 @@ type HealthEnv = {
 }
 
 export function createHealthHandler(appEnv: HealthEnv) {
-	return async ({ request }: { request: Request }) => {
-		const report = buildHealthReport(appEnv)
-		const commitSha = report.commitSha ?? 'unknown'
-		const headers = {
-			'Cache-Control': 'no-store',
-			'X-App-Commit-Sha': commitSha,
-		}
-		const forceJson = new URL(request.url).searchParams.get('format') === 'json'
-		if (!forceJson && prefersHtml(request.headers.get('Accept'))) {
-			return new Response(renderHealthHtml(report), {
-				headers: {
-					...headers,
-					'Content-Type': 'text/html; charset=utf-8',
-				},
-			})
-		}
-		return Response.json(report, { headers })
-	}
+	return ({ request }: { request: Request }) =>
+		runEdge(
+			Effect.sync(() => {
+				const report = buildHealthReport(appEnv)
+				const commitSha = report.commitSha ?? 'unknown'
+				const headers = {
+					'Cache-Control': 'no-store',
+					'X-App-Commit-Sha': commitSha,
+				}
+				const forceJson =
+					new URL(request.url).searchParams.get('format') === 'json'
+				if (!forceJson && prefersHtml(request.headers.get('Accept'))) {
+					return new Response(renderHealthHtml(report), {
+						headers: {
+							...headers,
+							'Content-Type': 'text/html; charset=utf-8',
+						},
+					})
+				}
+				return Response.json(report, { headers })
+			}),
+		)
 }
 
 /** Absolute http(s) URL safe for href, otherwise null. */
 export function safeHttpHref(raw: string): string | null {
-	try {
-		const url = new URL(raw)
-		if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
-		return url.href
-	} catch {
-		return null
-	}
+	const url = URL.parse(raw)
+	return url && (url.protocol === 'http:' || url.protocol === 'https:')
+		? url.href
+		: null
 }
 
 function linkOrText(href: string | null | undefined, label: string) {

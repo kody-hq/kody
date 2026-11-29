@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -176,21 +177,25 @@ async function call(
 		}
 	const url = new URL(request.url)
 	const result = completion
-		? await completeOrgCreditTopUp({
-				env,
-				user,
-				orgSlug: url.pathname.split('/')[1]!.slice(1),
-				sessionId: url.searchParams.get('session_id') ?? '',
-			})
-		: await loadOrgUsagePageResult({
-				env,
-				user,
-				orgSlug: url.pathname.split('/')[1]!.slice(1),
-				credits: url.searchParams.get('credits'),
-				error: url.searchParams.get('error'),
-				topup: url.searchParams.get('topup'),
-				sessionId: url.searchParams.get('session_id'),
-			})
+		? await runEdge(
+				completeOrgCreditTopUp({
+					env,
+					user,
+					orgSlug: url.pathname.split('/')[1]!.slice(1),
+					sessionId: url.searchParams.get('session_id') ?? '',
+				}),
+			)
+		: await runEdge(
+				loadOrgUsagePageResult({
+					env,
+					user,
+					orgSlug: url.pathname.split('/')[1]!.slice(1),
+					credits: url.searchParams.get('credits'),
+					error: url.searchParams.get('error'),
+					topup: url.searchParams.get('topup'),
+					sessionId: url.searchParams.get('session_id'),
+				}),
+			)
 	if (result.kind === 'redirect')
 		return {
 			status: 302,
@@ -374,15 +379,17 @@ test('typed usage selection cannot authorize one org while reading another', asy
 		env,
 	)
 	if (user instanceof Response) throw new Error('Expected authenticated actor')
-	const result = await loadOrgUsagePageResult({
-		env,
-		user,
-		orgSlug: 'acme',
-		credits: null,
-		error: null,
-		topup: null,
-		sessionId: null,
-	})
+	const result = await runEdge(
+		loadOrgUsagePageResult({
+			env,
+			user,
+			orgSlug: 'acme',
+			credits: null,
+			error: null,
+			topup: null,
+			sessionId: null,
+		}),
+	)
 	expect(result).toEqual({
 		kind: 'denied',
 		status: 404,

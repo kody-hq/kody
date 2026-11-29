@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
 	applyPasswordChange,
@@ -50,7 +53,9 @@ function applyFailureReason(
 	}
 }
 
-function passwordChangeIssuedAt(result: ApplyPasswordChangeResult) {
+const passwordChangeIssuedAt = Effect.fn(
+	'account-password.passwordChangeIssuedAt',
+)(function* (result: ApplyPasswordChangeResult) {
 	if (result.ok) return result.changedAtMs + 1
 	if (
 		result.reason === 'oauth_grant_revoke_failed' &&
@@ -58,10 +63,12 @@ function passwordChangeIssuedAt(result: ApplyPasswordChangeResult) {
 	) {
 		return result.changedAtMs + 1
 	}
-	return Date.now()
-}
+	return yield* Clock.currentTimeMillis
+})
 
-export async function changeAccountPassword({
+export const changeAccountPassword = Effect.fn(
+	'account-password.changeAccountPassword',
+)(function* ({
 	env,
 	request,
 	user,
@@ -71,12 +78,15 @@ export async function changeAccountPassword({
 	request: Request
 	user: AuthenticatedAppUser
 	body: unknown
-}): Promise<{
-	status: number
-	payload: { ok: boolean; error?: string; message?: string; code?: string }
-	sessionCookie?: string
-	retryAfter?: string
-}> {
+}): Effect.fn.Return<
+	{
+		status: number
+		payload: { ok: boolean; error?: string; message?: string; code?: string }
+		sessionCookie?: string
+		retryAfter?: string
+	},
+	unknown
+> {
 	const db = createDb(env.APP_DB)
 	const url = new URL(request.url)
 	const parsed = parseSafe(passwordChangeRequestSchema, body)
@@ -87,65 +97,94 @@ export async function changeAccountPassword({
 	const newPassword = parsed.success ? parsed.value.newPassword : ''
 
 	if (!parsed.success || !newPassword) {
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'auth',
-			action: 'password_change',
-			result: 'failure',
-			email: user.email,
-			ip: requestIp,
-			path: url.pathname,
-			reason: 'invalid_payload',
-		})
+		yield* Effect.forkDetach(
+			legacy('account-password.changeAccountPassword.logAuditEvent', () =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'auth',
+					action: 'password_change',
+					result: 'failure',
+					email: user.email,
+					ip: requestIp,
+					path: url.pathname,
+					reason: 'invalid_payload',
+				}),
+			),
+			{ startImmediately: true },
+		)
 		return {
-			status: 400,
-			payload: { ok: false, error: 'New password is required.' },
+			status: 400 as const,
+			payload: {
+				ok: false as const,
+				error: 'New password is required.' as const,
+			},
 		}
 	}
 
 	const passwordError = getPasswordPolicyError(newPassword)
 	if (passwordError) {
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'auth',
-			action: 'password_change',
-			result: 'failure',
-			email: user.email,
-			ip: requestIp,
-			path: url.pathname,
-			reason: 'weak_password',
-		})
-		return { status: 400, payload: { ok: false, error: passwordError } }
+		yield* Effect.forkDetach(
+			legacy('account-password.changeAccountPassword.logAuditEvent', () =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'auth',
+					action: 'password_change',
+					result: 'failure',
+					email: user.email,
+					ip: requestIp,
+					path: url.pathname,
+					reason: 'weak_password',
+				}),
+			),
+			{ startImmediately: true },
+		)
+		return {
+			status: 400 as const,
+			payload: { ok: false as const, error: passwordError },
+		}
 	}
 
-	const userRecord = await db.findOne(usersTable, {
-		where: { id: user.userId },
-	})
+	const userRecord = yield* legacy(
+		'account-password.changeAccountPassword.findOne',
+		() =>
+			db.findOne(usersTable, {
+				where: { id: user.userId },
+			}),
+	)
 	if (!userRecord) {
-		return { status: 401, payload: { ok: false, error: 'Unauthorized.' } }
+		return {
+			status: 401 as const,
+			payload: { ok: false as const, error: 'Unauthorized.' as const },
+		}
 	}
 
 	const rateLimitKey = `password-change:user:${user.userId}`
-	const rateLimit = await checkRateLimit(
-		env.APP_DB,
-		rateLimitKey,
-		passwordChangeRateLimitConfig,
+	const rateLimit = yield* legacy(
+		'account-password.changeAccountPassword.checkRateLimit',
+		() =>
+			checkRateLimit(env.APP_DB, rateLimitKey, passwordChangeRateLimitConfig),
 	)
 	if (!rateLimit.allowed) {
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'auth',
-			action: 'password_change',
-			result: 'rate_limited',
-			email: user.email,
-			ip: requestIp,
-			path: url.pathname,
-		})
+		yield* Effect.forkDetach(
+			legacy('account-password.changeAccountPassword.logAuditEvent', () =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'auth',
+					action: 'password_change',
+					result: 'rate_limited',
+					email: user.email,
+					ip: requestIp,
+					path: url.pathname,
+				}),
+			),
+			{ startImmediately: true },
+		)
 		return {
-			status: 429,
+			status: 429 as const,
 			payload: {
-				ok: false,
-				error: 'Too many password change attempts. Please try again later.',
+				ok: false as const,
+				error:
+					'Too many password change attempts. Please try again later.' as const,
 			},
 			retryAfter: String(rateLimit.retryAfterSeconds ?? 60),
 		}
@@ -154,137 +193,186 @@ export async function changeAccountPassword({
 	const hasUsablePassword = isUsablePasswordHash(userRecord.password_hash)
 	if (hasUsablePassword) {
 		if (!currentPassword) {
-			void logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'auth',
-				action: 'password_change',
-				result: 'failure',
-				email: user.email,
-				ip: requestIp,
-				path: url.pathname,
-				reason: 'missing_current_password',
-			})
+			yield* Effect.forkDetach(
+				legacy('account-password.changeAccountPassword.logAuditEvent', () =>
+					logAuditEvent({
+						db: auditDatabaseFromEnv(env),
+						category: 'auth',
+						action: 'password_change',
+						result: 'failure',
+						email: user.email,
+						ip: requestIp,
+						path: url.pathname,
+						reason: 'missing_current_password',
+					}),
+				),
+				{ startImmediately: true },
+			)
 			return {
-				status: 400,
-				payload: { ok: false, error: 'Current password is required.' },
+				status: 400 as const,
+				payload: {
+					ok: false as const,
+					error: 'Current password is required.' as const,
+				},
 			}
 		}
-		const passwordValid = await verifyPassword(
-			currentPassword,
-			userRecord.password_hash,
+		const passwordValid = yield* legacy(
+			'account-password.changeAccountPassword.verifyPassword',
+			() => verifyPassword(currentPassword, userRecord.password_hash),
 		)
 		if (!passwordValid) {
-			void logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'auth',
-				action: 'password_change',
-				result: 'failure',
-				email: user.email,
-				ip: requestIp,
-				path: url.pathname,
-				reason: 'invalid_password',
-			})
+			yield* Effect.forkDetach(
+				legacy('account-password.changeAccountPassword.logAuditEvent', () =>
+					logAuditEvent({
+						db: auditDatabaseFromEnv(env),
+						category: 'auth',
+						action: 'password_change',
+						result: 'failure',
+						email: user.email,
+						ip: requestIp,
+						path: url.pathname,
+						reason: 'invalid_password',
+					}),
+				),
+				{ startImmediately: true },
+			)
 			return {
-				status: 401,
+				status: 401 as const,
 				payload: {
-					ok: false,
+					ok: false as const,
 					code: 'invalid_password',
-					error: 'Current password is incorrect.',
+					error: 'Current password is incorrect.' as const,
 				},
 			}
 		}
 		if (currentPassword === newPassword) {
-			void logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'auth',
-				action: 'password_change',
-				result: 'failure',
-				email: user.email,
-				ip: requestIp,
-				path: url.pathname,
-				reason: 'same_password',
-			})
+			yield* Effect.forkDetach(
+				legacy('account-password.changeAccountPassword.logAuditEvent', () =>
+					logAuditEvent({
+						db: auditDatabaseFromEnv(env),
+						category: 'auth',
+						action: 'password_change',
+						result: 'failure',
+						email: user.email,
+						ip: requestIp,
+						path: url.pathname,
+						reason: 'same_password',
+					}),
+				),
+				{ startImmediately: true },
+			)
 			return {
-				status: 400,
-				payload: { ok: false, error: 'Choose a different password.' },
+				status: 400 as const,
+				payload: {
+					ok: false as const,
+					error: 'Choose a different password.' as const,
+				},
 			}
 		}
 	}
 
 	const helpers = (env as Env & { OAUTH_PROVIDER?: OAuthGrantHelpers })
 		.OAUTH_PROVIDER
-	const result = await applyPasswordChange({
-		db,
-		d1: env.APP_DB,
-		helpers,
-		userId: user.userId,
-		// Password sessions are person-owned.
-		stableUserId: personalOrgId(personIdFromStored(userRecord.stable_user_id)),
-		password: newPassword,
-	})
+	const result = yield* legacy(
+		'account-password.changeAccountPassword.applyPasswordChange',
+		() =>
+			applyPasswordChange({
+				db,
+				d1: env.APP_DB,
+				helpers,
+				userId: user.userId,
+				// Password sessions are person-owned.
+				stableUserId: personalOrgId(
+					personIdFromStored(userRecord.stable_user_id),
+				),
+				password: newPassword,
+			}),
+	)
 
 	const sessionUserId = user.sessionUserId
 	const sessionEmail = user.email
-	async function sessionCookieForChange() {
-		const parsedSession = await readParsedAuthSession(request)
-		return createAuthCookie(
-			{
-				stableUserId: sessionUserId,
-				email: sessionEmail,
-				rememberMe: parsedSession?.session.rememberMe ?? false,
-			},
-			isSecureRequest(request),
-			passwordChangeIssuedAt(result),
+	const sessionCookieForChange = Effect.fn(
+		'account-password.sessionCookieForChange',
+	)(function* () {
+		const parsedSession = yield* legacy(
+			'account-password.sessionCookieForChange.readParsedAuthSession',
+			() => readParsedAuthSession(request),
 		)
-	}
+		return yield* Effect.gen(function* () {
+			const argument1 = yield* passwordChangeIssuedAt(result)
+			return yield* legacy(
+				'account-password.sessionCookieForChange.createAuthCookie',
+				() =>
+					createAuthCookie(
+						{
+							stableUserId: sessionUserId,
+							email: sessionEmail,
+							rememberMe: parsedSession?.session.rememberMe ?? false,
+						},
+						isSecureRequest(request),
+						argument1,
+					),
+			)
+		})
+	})
 
 	if (!result.ok) {
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'auth',
-			action: 'password_change',
-			result: 'failure',
-			email: user.email,
-			ip: requestIp,
-			path: url.pathname,
-			reason: applyFailureReason(result),
-		})
+		yield* Effect.forkDetach(
+			legacy('account-password.changeAccountPassword.logAuditEvent', () =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'auth',
+					action: 'password_change',
+					result: 'failure',
+					email: user.email,
+					ip: requestIp,
+					path: url.pathname,
+					reason: applyFailureReason(result),
+				}),
+			),
+			{ startImmediately: true },
+		)
 		if (!result.stamped) {
 			return {
-				status: 500,
+				status: 500 as const,
 				payload: {
-					ok: false,
-					error: 'Unable to update your password right now.',
+					ok: false as const,
+					error: 'Unable to update your password right now.' as const,
 				},
 			}
 		}
 		return {
-			status: 500,
+			status: 500 as const,
 			payload: {
-				ok: false,
-				error: 'Unable to update your password right now.',
+				ok: false as const,
+				error: 'Unable to update your password right now.' as const,
 			},
-			sessionCookie: await sessionCookieForChange(),
+			sessionCookie: yield* sessionCookieForChange(),
 		}
 	}
 
-	void logAuditEvent({
-		db: auditDatabaseFromEnv(env),
-		category: 'auth',
-		action: 'password_change',
-		result: 'success',
-		email: user.email,
-		ip: requestIp,
-		path: url.pathname,
-	})
+	yield* Effect.forkDetach(
+		legacy('account-password.changeAccountPassword.logAuditEvent', () =>
+			logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'auth',
+				action: 'password_change',
+				result: 'success',
+				email: user.email,
+				ip: requestIp,
+				path: url.pathname,
+			}),
+		),
+		{ startImmediately: true },
+	)
 	return {
-		status: 200,
+		status: 200 as const,
 		payload: {
-			ok: true,
+			ok: true as const,
 			message: hasUsablePassword
 				? 'Password updated. Other sessions and connected MCP hosts need to sign in again.'
 				: 'Password saved. You can sign in with email and password, and other sessions and connected MCP hosts need to sign in again.',
 		},
-		sessionCookie: await sessionCookieForChange(),
+		sessionCookie: yield* sessionCookieForChange(),
 	}
-}
+})
