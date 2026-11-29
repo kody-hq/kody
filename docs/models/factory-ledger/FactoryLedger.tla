@@ -79,14 +79,17 @@ Read(p) == /\ pc[p] = "read"
 \* claimCard: a live claim by another agent answers claimed: false and saves nothing.
 \* link-pr: applyPrLink on its copy, then saveJson of the whole ledger.
 \* SaveFenced: the lease renew (WHERE holder = me) finds no row, so the writer fails and saves nothing.
+\* A claimer that answers claimed: false saves nothing, so it never renews.
+WouldSave(p) == p = Link \/ local[p].claim \in {None, p}
+Fenced(p) == SaveFenced /\ Locked(p) /\ lock # p /\ WouldSave(p)
 Write(p) == /\ pc[p] = "write"
-            /\ SaveFenced /\ Locked(p) /\ lock # p
+            /\ Fenced(p)
             /\ busy' = busy \cup {p}
             /\ held' = [held EXCEPT ![p] = FALSE]
             /\ pc' = [pc EXCEPT ![p] = "done"]
             /\ UNCHANGED <<ledger, lock, local, granted, linked>>
          \/ /\ pc[p] = "write"
-            /\ ~(SaveFenced /\ Locked(p) /\ lock # p)
+            /\ ~Fenced(p)
             /\ UNCHANGED busy
             /\ IF p = Link
                  THEN /\ ledger' = [local[p] EXCEPT !.pr = TRUE]
