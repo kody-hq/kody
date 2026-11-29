@@ -171,7 +171,29 @@ export function RestoreAccountPage(props: {
 							style={{ '--rise': '2' } as CSSProperties}
 							css={footCss}
 						>
-							{confirmingNewAccount ? (
+							{!hydrated ? (
+								// Without the page JavaScript the confirm step is a
+								// disclosure around a plain form post.
+								<details>
+									<summary>Want a fresh start instead?</summary>
+									<p>
+										Starting a new account gives up @{props.username} and
+										everything in it for good. This cannot be undone.
+									</p>
+									<form method="post" action="/restore-account">
+										<input type="hidden" name="csrf" value={props.csrf} />
+										<Button
+											type="submit"
+											name="intent"
+											value="new-account"
+											variant="danger"
+											size="sm"
+										>
+											Give it up and start new
+										</Button>
+									</form>
+								</details>
+							) : confirmingNewAccount ? (
 								<>
 									<p>
 										Starting a new account gives up @{props.username} and
@@ -206,7 +228,7 @@ export function RestoreAccountPage(props: {
 									Want a fresh start instead?{' '}
 									<button
 										type="button"
-										disabled={busy || !hydrated}
+										disabled={busy}
 										css={linkButtonCss}
 										onClick={() => setConfirmingNewAccount(true)}
 									>
@@ -284,6 +306,18 @@ const footCss: CSSObject = {
 		fontSize: '0.95rem',
 		color: colors.textMuted,
 		textAlign: 'center',
+	},
+	'& summary': {
+		fontSize: '0.95rem',
+		color: colors.textMuted,
+		textAlign: 'center',
+		cursor: 'pointer',
+	},
+	'& details p': { marginTop: '0.75rem' },
+	'& details form': {
+		display: 'flex',
+		justifyContent: 'center',
+		marginTop: '0.75rem',
 	},
 }
 

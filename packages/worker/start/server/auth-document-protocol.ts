@@ -254,7 +254,8 @@ export async function verifyDocumentPost({ request }: { request: Request }) {
 
 /**
  * `POST /restore-account` with `application/x-www-form-urlencoded`: the
- * restore page's "Restore my account" and "Sign out" buttons.
+ * restore page's "Restore my account", "Sign out", and "Give it up and start
+ * new" buttons.
  */
 export async function restoreAccountDocumentPost({
 	request,
@@ -284,11 +285,16 @@ export async function restoreAccountDocumentPost({
 	}
 	const env = getStartRequestEnv()
 	setAuthSessionSecret(env.COOKIE_SECRET)
-	const body = { csrf: formString(form, 'csrf') }
+	const csrf = formString(form, 'csrf')
+	const intent = form.get('intent')
 	const result =
-		form.get('intent') === 'restore'
-			? await restoreDeletedAccount({ env, request, body })
-			: await leaveAccountRecovery({ env, request, body })
+		intent === 'restore'
+			? await restoreDeletedAccount({ env, request, body: { csrf } })
+			: await leaveAccountRecovery({
+					env,
+					request,
+					body: { csrf, startNewAccount: intent === 'new-account' },
+				})
 	const cookies = result.headers.getSetCookie()
 	const data = result.data as { ok?: unknown; redirectTo?: unknown }
 	if (data.ok !== true || typeof data.redirectTo !== 'string') {
