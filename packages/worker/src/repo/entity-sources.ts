@@ -294,15 +294,15 @@ export const updateEntitySource = Effect.fn('repo.updateEntitySource')(
 		}
 		add('updated_at', DateTime.formatIso(yield* DateTime.now))
 		const result = yield* runD1WithRetry(() =>
-				db
-					.prepare(
-						`UPDATE entity_sources
+			db
+				.prepare(
+					`UPDATE entity_sources
 			SET ${assignments.join(', ')}
 			WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
-					)
-					.bind(...values, input.id, input.userId)
-					.run(),
-			)
+				)
+				.bind(...values, input.id, input.userId)
+				.run(),
+		)
 		return (result.meta.changes ?? 0) > 0
 	},
 )
@@ -323,25 +323,25 @@ export const revertEntitySourcePublishedCommitTo = Effect.fn(
 ) {
 	const updatedAt = DateTime.formatIso(yield* DateTime.now)
 	const result = yield* runD1WithRetry(() =>
-			db
-				.prepare(
-					`UPDATE entity_sources
+		db
+			.prepare(
+				`UPDATE entity_sources
 			SET published_commit = ?, manifest_path = ?, source_root = ?,
 				external_check_until = ?, updated_at = ?
 			WHERE id = ? AND user_id = ? AND published_commit = ?${andLiveDeletedAtSql()}`,
-				)
-				.bind(
-					input.previousCommit,
-					input.manifestPath,
-					input.sourceRoot,
-					input.externalCheckUntil,
-					updatedAt,
-					input.id,
-					input.userId,
-					input.failedCommit,
-				)
-				.run(),
-		)
+			)
+			.bind(
+				input.previousCommit,
+				input.manifestPath,
+				input.sourceRoot,
+				input.externalCheckUntil,
+				updatedAt,
+				input.id,
+				input.userId,
+				input.failedCommit,
+			)
+			.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
 })
 
@@ -362,19 +362,19 @@ export const revertEntitySourcePublishedCommit = Effect.fn(
 ) {
 	const updatedAt = DateTime.formatIso(yield* DateTime.now)
 	const row = yield* runD1WithRetry(() =>
-			db
-				.prepare(
-					`UPDATE entity_sources
+		db
+			.prepare(
+				`UPDATE entity_sources
 			SET published_commit = COALESCE(held_commit, serving_commit), updated_at = ?
 			WHERE id = ? AND user_id = ? AND published_commit = ?${andLiveDeletedAtSql()}
 				AND COALESCE(held_commit, serving_commit) IS NOT NULL
 				AND serving_commit IS NOT published_commit
 				AND held_commit IS NOT published_commit
 			RETURNING published_commit`,
-				)
-				.bind(updatedAt, input.id, input.userId, input.failedCommit)
-				.first<{ published_commit: string }>(),
-		)
+			)
+			.bind(updatedAt, input.id, input.userId, input.failedCommit)
+			.first<{ published_commit: string }>(),
+	)
 	return row?.published_commit ?? null
 })
 
@@ -410,7 +410,9 @@ export const advanceEntitySourceServingCommit = Effect.fn(
 		const result = yield* runD1WithRetry(() => advance.run())
 		return (result.meta.changes ?? 0) > 0
 	}
-	const results = yield* runD1WithRetry(() => db.batch([...alsoWrite, advance, ...thenWrite]))
+	const results = yield* runD1WithRetry(() =>
+		db.batch([...alsoWrite, advance, ...thenWrite]),
+	)
 	return (results[alsoWrite.length]?.meta.changes ?? 0) > 0
 })
 
@@ -427,9 +429,9 @@ export const holdEntitySourceCommit = Effect.fn('repo.holdEntitySourceCommit')(
 		// The guard re-checks what the hold decision read, so an approval or a
 		// visibility change that lands while the decision runs is never lost.
 		const result = yield* runD1WithRetry(() =>
-				db
-					.prepare(
-						`UPDATE entity_sources
+			db
+				.prepare(
+					`UPDATE entity_sources
 				SET held_commit = ?, updated_at = ?
 				WHERE id = ? AND user_id = ? AND published_commit = ?${andLiveDeletedAtSql()}
 					AND EXISTS (
@@ -445,10 +447,10 @@ export const holdEntitySourceCommit = Effect.fn('repo.holdEntitySourceCommit')(
 						WHERE package.source_id = entity_sources.id
 							AND approval.published_commit = entity_sources.published_commit
 					)`,
-					)
-					.bind(input.commit, updatedAt, input.id, input.userId, input.commit)
-					.run(),
-			)
+				)
+				.bind(input.commit, updatedAt, input.id, input.userId, input.commit)
+				.run(),
+		)
 		return (result.meta.changes ?? 0) > 0
 	},
 )
@@ -493,9 +495,9 @@ export const markEntitySourcePendingExternalReconcile = Effect.fn(
 	).toISOString()
 	const updatedAt = DateTime.formatIso(yield* DateTime.now)
 	const result = yield* runD1WithRetry(() =>
-			db
-				.prepare(
-					`UPDATE entity_sources
+		db
+			.prepare(
+				`UPDATE entity_sources
 				SET external_check_until = CASE
 						WHEN external_check_until IS NULL OR external_check_until < ?
 							THEN ?
@@ -503,10 +505,10 @@ export const markEntitySourcePendingExternalReconcile = Effect.fn(
 					END,
 					updated_at = ?
 				WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
-				)
-				.bind(checkUntil, checkUntil, updatedAt, input.id, input.userId)
-				.run(),
-		)
+			)
+			.bind(checkUntil, checkUntil, updatedAt, input.id, input.userId)
+			.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
 })
 
@@ -600,9 +602,9 @@ export const deleteEntitySource = Effect.fn('repo.deleteEntitySource')(
 	) {
 		if (repoSessionIndexNamespace(env as RepoSessionIndexEnv)) {
 			yield* deleteRepoSessionsBySourceForUser(env as RepoSessionIndexEnv, {
-					userId: input.userId,
-					sourceId: input.id,
-				})
+				userId: input.userId,
+				sourceId: input.id,
+			})
 		}
 		const result = yield* d1('repo.entitySources.delete', () =>
 			env.APP_DB.prepare(

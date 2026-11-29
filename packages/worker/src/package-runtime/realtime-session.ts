@@ -519,19 +519,22 @@ export const resolvePackageAppWorkerBuildInput = Effect.fn(
 		)
 	}
 	const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
-			userId: input.binding.userId,
-			packageId: input.binding.packageId,
-		})
+		userId: input.binding.userId,
+		packageId: input.binding.packageId,
+	})
 	if (!savedPackage || !savedPackage.hasApp) {
 		return yield* Effect.fail(new Error('Saved package app was not found.'))
 	}
 	const packageSource = yield* loadServingPackageSourceBySourceId({
-				env: input.env,
-				baseUrl: input.binding.baseUrl,
-				userId: input.binding.userId,
-				sourceId: input.binding.sourceId,
-			})
-	const personalOrg = yield* isPersonalOrg(input.env.APP_DB, input.binding.userId)
+		env: input.env,
+		baseUrl: input.binding.baseUrl,
+		userId: input.binding.userId,
+		sourceId: input.binding.sourceId,
+	})
+	const personalOrg = yield* isPersonalOrg(
+		input.env.APP_DB,
+		input.binding.userId,
+	)
 	const callerContext = createMcpCallerContext({
 		baseUrl: input.binding.baseUrl,
 		executionOrigin: 'background',
@@ -594,16 +597,19 @@ export const resolvePublicRealtimeCommit = Effect.fn(
 	'realtime-session.resolvePublicRealtimeCommit',
 )(function* (input: { env: Env; binding: PackageRealtimeBindingState }) {
 	const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
-			userId: input.binding.userId,
-			packageId: input.binding.packageId,
-		})
+		userId: input.binding.userId,
+		packageId: input.binding.packageId,
+	})
 	if (!savedPackage) return null
 	const [approvedCommit, source] = yield* Effect.all(
 		[
 			resolveInternetVisibleApprovedCommit({
-					env: input.env,
-					lookup: { savedPackage, retired: false },
-				}),
+				env: input.env,
+				// effect-migration: needs packages/worker/src/app/package-app-internet-visible.ts:PackageAppSlugLookup Awaited<ReturnType> of an Effect fn; should be Effect.Success
+				lookup: { savedPackage, retired: false } as unknown as Parameters<
+					typeof resolveInternetVisibleApprovedCommit
+				>[0]['lookup'],
+			}),
 			getEntitySourceById(input.env.APP_DB, savedPackage.sourceId),
 		],
 		{ concurrency: 'unbounded' },
@@ -1424,10 +1430,10 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		session: RuntimePackageAppVisitSession,
 	) {
 		return checkPackageAppVisitSession({
-				env: this.env,
-				session,
-				appId: binding.packageId,
-			})
+			env: this.env,
+			session,
+			appId: binding.packageId,
+		})
 	}
 
 	private scheduleAccessAlarm() {
@@ -1860,7 +1866,10 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 	private closeSocketsIfOwnerSuspended(binding: PackageRealtimeBindingState) {
 		const self = this
 		return Effect.gen(function* () {
-			const suspended = yield* resolveBackgroundMcpUser(self.env.APP_DB, binding.userId).pipe(
+			const suspended = yield* resolveBackgroundMcpUser(
+				self.env.APP_DB,
+				binding.userId,
+			).pipe(
 				Effect.as(false),
 				Effect.catch((error) => Effect.succeed(isAccountSuspendedError(error))),
 			)
@@ -1882,21 +1891,23 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		// Owner-billed like every public-app unit (ADR 0095); no credit debit.
 		const visitorUserId = session.visitor?.userId ?? ''
 		this.ctx.waitUntil(
-			recordUsage(this.env, {
-				userId: binding.userId,
-				eventType: 'realtime_session',
-				entityId: session.id,
-				durationMs: Math.max(
-					0,
-					DateTime.nowUnsafe().epochMilliseconds -
-						Date.parse(session.connectedAt),
-				),
-				outcome: 'success',
-				packageId: binding.packageId,
-				packageAppVisitorUserId: visitorUserId,
-				packageAppVisitorProfileId: session.visitor?.profile?.id,
-				actorUserId: visitorUserId,
-			}),
+			runEdge(
+				recordUsage(this.env, {
+					userId: binding.userId,
+					eventType: 'realtime_session',
+					entityId: session.id,
+					durationMs: Math.max(
+						0,
+						DateTime.nowUnsafe().epochMilliseconds -
+							Date.parse(session.connectedAt),
+					),
+					outcome: 'success',
+					packageId: binding.packageId,
+					packageAppVisitorUserId: visitorUserId,
+					packageAppVisitorProfileId: session.visitor?.profile?.id,
+					actorUserId: visitorUserId,
+				}),
+			),
 		)
 	}
 

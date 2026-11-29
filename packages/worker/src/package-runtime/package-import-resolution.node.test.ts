@@ -32,20 +32,22 @@ async function seedPackage(
 	},
 ) {
 	const id = crypto.randomUUID()
-	await insertSavedPackage(db, {
-		id,
-		user_id: ownerIdFromStored(input.userId),
-		name: input.name,
-		kody_id: input.kodyId,
-		description: `${input.name} test package`,
-		tags_json: '[]',
-		search_text: null,
-		source_id: `source-${id}`,
-		has_app: 0,
-		has_skills: 0,
-		hidden: input.hidden ? 1 : 0,
-		is_private: input.isPrivate ? 1 : 0,
-	})
+	await runEdge(
+		insertSavedPackage(db, {
+			id,
+			user_id: ownerIdFromStored(input.userId),
+			name: input.name,
+			kody_id: input.kodyId,
+			description: `${input.name} test package`,
+			tags_json: '[]',
+			search_text: null,
+			source_id: `source-${id}`,
+			has_app: 0,
+			has_skills: 0,
+			hidden: input.hidden ? 1 : 0,
+			is_private: input.isPrivate ? 1 : 0,
+		}),
+	)
 	return id
 }
 
@@ -99,13 +101,15 @@ test("an import resolved under another org's storage is wrong_org for the bound 
 	const env = { APP_DB: db } as Env
 	const request = sessionRequestContext('caller-user')
 
-	const [own, foreign] = await runWithRequestPermissions(
-		{ env, request },
-		async () =>
-			await Promise.all([
-				resolve(db, 'caller-user', 'kody:@caller/notes'),
-				resolve(db, 'other-org', 'kody:@other/notes'),
-			]),
+	const [own, foreign] = await runEdge(
+		runWithRequestPermissions(
+			{ env, request },
+			async () =>
+				await Promise.all([
+					resolve(db, 'caller-user', 'kody:@caller/notes'),
+					resolve(db, 'other-org', 'kody:@other/notes'),
+				]),
+		),
 	)
 	expect(own?.row.name).toBe('@caller/notes')
 	expect(foreign).toBeNull()

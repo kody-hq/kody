@@ -29,9 +29,9 @@ export async function runSql(sql: string, ...values: Array<unknown>) {
 }
 
 export async function ensureSecretAuthorityTestSchema() {
-	await ensureEntitlementTestSchema(env.APP_DB)
-	await ensureOrgsTestSchema(env.APP_DB)
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
+	await runEdge(ensureUsageRollupsTestSchema(env.APP_DB))
 	await runSql(entitySourcesTableSql)
 	await runSql(`CREATE TABLE IF NOT EXISTS saved_packages (
 		id TEXT PRIMARY KEY NOT NULL,
@@ -85,9 +85,9 @@ export async function ensureSecretAuthorityTestSchema() {
 		created_at TEXT NOT NULL,
 		updated_at TEXT NOT NULL
 	)`)
-	await ensureSecretBucketsTestSchema(env.APP_DB)
+	await runEdge(ensureSecretBucketsTestSchema(env.APP_DB))
 	await runSql(communityForksTableSql)
-	await ensureSoftDeleteTestColumns(env.APP_DB)
+	await runEdge(ensureSoftDeleteTestColumns(env.APP_DB))
 }
 
 export async function insertSavedPackage(input: {
@@ -177,14 +177,16 @@ export async function publishForkedPackage(input: {
 		}),
 	)
 	for (const target of input.exports) {
-		const artifactBundle = await buildKodyImportableModuleBundle({
-			env,
-			baseUrl: 'https://kody.dev',
-			userId: input.userId,
-			sourceFiles: input.sourceFiles,
-			entryPoint: target.entryPoint,
-			rootPackageId: packageId,
-		})
+		const artifactBundle = await runEdge(
+			buildKodyImportableModuleBundle({
+				env,
+				baseUrl: 'https://kody.dev',
+				userId: input.userId,
+				sourceFiles: input.sourceFiles,
+				entryPoint: target.entryPoint,
+				rootPackageId: packageId,
+			}),
+		)
 		await runEdge(
 			persistPublishedBundleArtifact({
 				env,
@@ -250,7 +252,9 @@ export async function publishGrokBotWake(userId: string, wakeSource: string) {
 }
 
 export async function provisionTestUser(userId: string, username: string) {
-	await ensurePersonalOrg(env.APP_DB, { stableUserId: userId, username })
+	await runEdge(
+		ensurePersonalOrg(env.APP_DB, { stableUserId: userId, username }),
+	)
 }
 
 export function createCallerContext(userId: string) {
@@ -272,14 +276,16 @@ export async function buildModule(
 	entryPoint = 'entry.ts',
 	rootPackageId?: string,
 ) {
-	return await buildKodyModuleBundle({
-		env,
-		baseUrl: 'https://kody.dev',
-		userId,
-		sourceFiles,
-		entryPoint,
-		...(rootPackageId ? { rootPackageId } : {}),
-	})
+	return await runEdge(
+		buildKodyModuleBundle({
+			env,
+			baseUrl: 'https://kody.dev',
+			userId,
+			sourceFiles,
+			entryPoint,
+			...(rootPackageId ? { rootPackageId } : {}),
+		}),
+	)
 }
 
 export async function publishDependent(
@@ -325,28 +331,30 @@ export async function runModule(
 	options: { entryPoint?: string; asPackage?: PublishedPackage } = {},
 ) {
 	const { asPackage } = options
-	return await runBundledModuleWithRegistry(
-		env,
-		createCallerContext(userId),
-		await buildModule(
-			userId,
-			sourceFiles,
-			options.entryPoint,
-			asPackage?.packageId,
+	return await runEdge(
+		runBundledModuleWithRegistry(
+			env,
+			createCallerContext(userId),
+			await buildModule(
+				userId,
+				sourceFiles,
+				options.entryPoint,
+				asPackage?.packageId,
+			),
+			undefined,
+			{
+				skipCapabilityRegistry: true,
+				...(asPackage
+					? {
+							packageContext: {
+								packageId: asPackage.packageId,
+								kodyId: asPackage.kodyId,
+								sourceId: asPackage.sourceId,
+							},
+						}
+					: {}),
+			},
 		),
-		undefined,
-		{
-			skipCapabilityRegistry: true,
-			...(asPackage
-				? {
-						packageContext: {
-							packageId: asPackage.packageId,
-							kodyId: asPackage.kodyId,
-							sourceId: asPackage.sourceId,
-						},
-					}
-				: {}),
-		},
 	)
 }
 

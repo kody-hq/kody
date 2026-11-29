@@ -196,18 +196,22 @@ test('owner warning reads are recent, ordered, capped, and omitted for non-owner
 	const env = { APP_DB: db } as unknown as Env
 
 	expect(
-		await loadPackageCookieWarningsForOwner({
+		await runEdge(
+			loadPackageCookieWarningsForOwner({
+				env,
+				packageId: 'pkg-1',
+				now,
+			}),
+		),
+	).toBeUndefined()
+	const warnings = await runEdge(
+		loadPackageCookieWarningsForOwner({
 			env,
 			packageId: 'pkg-1',
+			ownerUsername: 'alice',
 			now,
 		}),
-	).toBeUndefined()
-	const warnings = await loadPackageCookieWarningsForOwner({
-		env,
-		packageId: 'pkg-1',
-		ownerUsername: 'alice',
-		now,
-	})
+	)
 	expect(warnings).toHaveLength(50)
 	expect(warnings?.[0]).toMatchObject({
 		cookieName: 'cookie-00',

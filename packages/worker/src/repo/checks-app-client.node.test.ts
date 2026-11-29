@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -24,13 +25,13 @@ vi.mock('#worker/worker-bundler-modules.ts', () => ({
 
 vi.mock('#worker/package-runtime/module-graph.ts', () => ({
 	buildKodyAppBundle: (...args: Array<unknown>) =>
-		mockModule.buildKodyAppBundle(...args),
+		effectFromMock(mockModule.buildKodyAppBundle(...args)),
 	buildKodyAppClientBundle: (...args: Array<unknown>) =>
-		mockModule.buildKodyAppClientBundle(...args),
+		effectFromMock(mockModule.buildKodyAppClientBundle(...args)),
 	buildKodyImportableModuleBundle: (...args: Array<unknown>) =>
-		mockModule.buildKodyImportableModuleBundle(...args),
+		effectFromMock(mockModule.buildKodyImportableModuleBundle(...args)),
 	buildKodyModuleBundle: (...args: Array<unknown>) =>
-		mockModule.buildKodyModuleBundle(...args),
+		effectFromMock(mockModule.buildKodyModuleBundle(...args)),
 }))
 
 import { runRepoChecks } from './checks.ts'
@@ -53,26 +54,34 @@ function setupBundleMocks() {
 	mockModule.buildKodyAppClientBundle.mockReset()
 	mockModule.buildKodyModuleBundle.mockReset()
 	mockModule.buildKodyImportableModuleBundle.mockReset()
-	mockModule.buildKodyAppBundle.mockResolvedValue({
-		mainModule: 'dist/app.js',
-		modules: { 'dist/app.js': 'export default { fetch() {} }' },
-		dependencies: [],
-	})
-	mockModule.buildKodyAppClientBundle.mockResolvedValue({
-		mainModule: 'client.0123456789abcdef.js',
-		modules: { 'client.0123456789abcdef.js': 'console.log("hi")' },
-		dependencies: [],
-	})
-	mockModule.buildKodyModuleBundle.mockResolvedValue({
-		mainModule: 'dist/module.js',
-		modules: { 'dist/module.js': 'export default async () => "ok"' },
-		dependencies: [],
-	})
-	mockModule.buildKodyImportableModuleBundle.mockResolvedValue({
-		mainModule: 'dist/importable.js',
-		modules: { 'dist/importable.js': 'export const ready = true' },
-		dependencies: [],
-	})
+	mockModule.buildKodyAppBundle.mockReturnValue(
+		Effect.succeed({
+			mainModule: 'dist/app.js',
+			modules: { 'dist/app.js': 'export default { fetch() {} }' },
+			dependencies: [],
+		}),
+	)
+	mockModule.buildKodyAppClientBundle.mockReturnValue(
+		Effect.succeed({
+			mainModule: 'client.0123456789abcdef.js',
+			modules: { 'client.0123456789abcdef.js': 'console.log("hi")' },
+			dependencies: [],
+		}),
+	)
+	mockModule.buildKodyModuleBundle.mockReturnValue(
+		Effect.succeed({
+			mainModule: 'dist/module.js',
+			modules: { 'dist/module.js': 'export default async () => "ok"' },
+			dependencies: [],
+		}),
+	)
+	mockModule.buildKodyImportableModuleBundle.mockReturnValue(
+		Effect.succeed({
+			mainModule: 'dist/importable.js',
+			modules: { 'dist/importable.js': 'export const ready = true' },
+			dependencies: [],
+		}),
+	)
 }
 
 const baseFiles: Array<[string, string]> = [
@@ -92,7 +101,9 @@ async function runChecks(
 ) {
 	setupBundleMocks()
 	if (clientError) {
-		mockModule.buildKodyAppClientBundle.mockRejectedValue(clientError)
+		mockModule.buildKodyAppClientBundle.mockReturnValue(
+			Effect.fail(clientError),
+		)
 	}
 	const files = new Map([
 		['package.json', createAppManifest(app)],
@@ -310,3 +321,12 @@ test('runRepoChecks accepts MCP tool capabilities and rejects malformed ones by 
 		'list each MCP tool by name (\\"mcp:<server>:<tool>\\"); wildcards are not supported.',
 	)
 })
+
+function effectFromMock(value: unknown): Effect.Effect<unknown, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<unknown, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

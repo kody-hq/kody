@@ -23,17 +23,18 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('./isomorphic-git-lazy.ts', () => ({
-	loadIsomorphicGit: async () => ({
-		git: {
-			addRemote: (...args: Array<unknown>) => mocks.addRemote(...args),
-			fetch: (...args: Array<unknown>) => mocks.fetch(...args),
-			init: (...args: Array<unknown>) => mocks.init(...args),
-			readBlob: (...args: Array<unknown>) => mocks.readBlob(...args),
-			walk: (...args: Array<unknown>) => mocks.walk(...args),
-			TREE: (...args: Parameters<typeof git.TREE>) => mocks.TREE(...args),
-		},
-		http: {},
-	}),
+	loadIsomorphicGit: () =>
+		Effect.sync(() => ({
+			git: {
+				addRemote: (...args: Array<unknown>) => mocks.addRemote(...args),
+				fetch: (...args: Array<unknown>) => mocks.fetch(...args),
+				init: (...args: Array<unknown>) => mocks.init(...args),
+				readBlob: (...args: Array<unknown>) => mocks.readBlob(...args),
+				walk: (...args: Array<unknown>) => mocks.walk(...args),
+				TREE: (...args: Parameters<typeof git.TREE>) => mocks.TREE(...args),
+			},
+			http: {},
+		})),
 }))
 
 vi.mock('./artifacts.ts', () => {
@@ -45,13 +46,13 @@ vi.mock('./artifacts.ts', () => {
 			...args: Parameters<typeof Artifacts.isSnapshotOnlyArtifactsRemote>
 		) => mocks.isSnapshotOnlyArtifactsRemote(...args),
 		resolveExistingArtifactSourceRepo: (...args: Array<unknown>) =>
-			mocks.resolveExistingArtifactSourceRepo(...args),
+			effectFromMock(mocks.resolveExistingArtifactSourceRepo(...args)),
 	}
 })
 
 vi.mock('./artifact-source-snapshot.ts', () => ({
 	readArtifactSourceSnapshot: (...args: Array<unknown>) =>
-		mocks.readArtifactSourceSnapshot(...args),
+		effectFromMock(mocks.readArtifactSourceSnapshot(...args)),
 }))
 
 const pngBytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47])
@@ -219,3 +220,12 @@ test('readArtifactTreeAtCommit returns null when a loopback snapshot is missing'
 	)
 	await expect(readTree()).resolves.toEqual({})
 })
+
+function effectFromMock(value: unknown): Effect.Effect<unknown, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<unknown, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { consoleError } from '#worker/test-support/console-spies.ts'
@@ -45,8 +46,8 @@ import {
 const flag = vi.hoisted(() => ({ enabled: true, off: new Set<string>() }))
 
 vi.mock('#worker/profiles/flag.ts', () => ({
-	isProfilesEnabledFor: async (_db: unknown, personId: string) =>
-		flag.enabled && !flag.off.has(personId),
+	isProfilesEnabledFor: (_db: unknown, personId: string) =>
+		Effect.sync(() => flag.enabled && !flag.off.has(personId)),
 }))
 
 const savedApp = vi.hoisted(() => ({ hasApp: false, isInternetVisible: false }))
@@ -56,12 +57,16 @@ vi.mock('#worker/package-registry/repo.ts', async (importOriginal) => {
 		await importOriginal<typeof import('#worker/package-registry/repo.ts')>()
 	return {
 		...actual,
-		getSavedPackageById: async (
+		getSavedPackageById: (
 			...args: Parameters<typeof actual.getSavedPackageById>
 		) =>
-			savedApp.hasApp
-				? { hasApp: true, isInternetVisible: savedApp.isInternetVisible }
-				: await actual.getSavedPackageById(...args),
+			Effect.tryPromise({
+				try: async () =>
+					savedApp.hasApp
+						? { hasApp: true, isInternetVisible: savedApp.isInternetVisible }
+						: await runEdge(actual.getSavedPackageById(...args)),
+				catch: (error) => error,
+			}),
 	}
 })
 
@@ -72,10 +77,11 @@ vi.mock(
 		...(await importOriginal<
 			typeof import('#worker/package-capabilities/compute-package-capability-set.ts')
 		>()),
-		computePackageCapabilitySet: async () => ({
-			capabilitySet: { entries: [] },
-			dependencySnapshot: { dependencies: [] },
-		}),
+		computePackageCapabilitySet: () =>
+			Effect.succeed({
+				capabilitySet: { entries: [] },
+				dependencySnapshot: { dependencies: [] },
+			}),
 	}),
 )
 
@@ -107,7 +113,7 @@ async function setup() {
 				 VALUES (?, ?, ?, ?, 'unused', ?)`,
 			)
 			.run(nextId++, username, `${username}@example.com`, stableUserId, now)
-		await provisionPersonalOrg(db, { stableUserId, username })
+		await runEdge(provisionPersonalOrg(db, { stableUserId, username }))
 		return stableUserId
 	}
 	const owner = await seedUser('owner')
@@ -160,7 +166,7 @@ function appManifest(capabilities: Array<string>) {
 	} as unknown as AuthoredPackageJson
 }
 
-const noPackages = async () => null
+const noPackages = () => Effect.succeed(null)
 
 test('a clean scan names the declared capabilities the app calls', async () => {
 	expect(
@@ -264,12 +270,14 @@ test('no profile, or a revoked one, fails closed instead of running as the publi
 
 	const { profileId } = await t.publishAs(t.member)
 	expect(await t.runsAs()).toMatchObject({ status: 'ready' })
-	await revokeProfileRow(t.db, {
-		orgId: t.orgId,
-		profileId,
-		revokedByUserId: t.owner,
-		now: new Date().toISOString(),
-	})
+	await runEdge(
+		revokeProfileRow(t.db, {
+			orgId: t.orgId,
+			profileId,
+			revokedByUserId: t.owner,
+			now: new Date().toISOString(),
+		}),
+	)
 	expect(await t.runsAs()).toEqual(unavailable)
 })
 
@@ -379,7 +387,7 @@ test('the app profile is hidden from profile surfaces', async () => {
 		actor: { userId: t.owner, profileId: null, isOwner: true },
 		holds: () => true,
 	} as unknown as ProfilesCaller
-	await expect(getProfile(caller, profileId)).rejects.toMatchObject({
+	await expect(runEdge(getProfile(caller, profileId))).rejects.toMatchObject({
 		status: 404,
 	})
 	const request = {
@@ -388,13 +396,15 @@ test('the app profile is hidden from profile surfaces', async () => {
 		credential: { profileId: null },
 	} as unknown as RequestContext
 	await expect(
-		grantPackageToProfile({
-			env: t.env,
-			request,
-			packageId: t.scope.packageId,
-			profileId,
-			preset: 'read',
-		}),
+		runEdge(
+			grantPackageToProfile({
+				env: t.env,
+				request,
+				packageId: t.scope.packageId,
+				profileId,
+				preset: 'read',
+			}),
+		),
 	).rejects.toThrow('No profile with that id in this organization.')
 	await runEdge(
 		replacePackageAppProfileGrants({
@@ -413,11 +423,13 @@ test('the app profile is hidden from profile surfaces', async () => {
 		}),
 	)
 	expect(
-		await listPackageProfileGrants({
-			db: t.db,
-			orgId: t.orgId,
-			packageId: t.scope.packageId,
-		}),
+		await runEdge(
+			listPackageProfileGrants({
+				db: t.db,
+				orgId: t.orgId,
+				packageId: t.scope.packageId,
+			}),
+		),
 	).toEqual([])
 })
 
@@ -527,10 +539,12 @@ test('republishing replaces the grant set and reports only what it added', async
 			permissions: ['search:read'],
 		},
 	])
-	const grants = await loadProfileGrants(t.db, {
-		orgId: t.orgId,
-		profileIds: [profileId],
-	})
+	const grants = await runEdge(
+		loadProfileGrants(t.db, {
+			orgId: t.orgId,
+			profileIds: [profileId],
+		}),
+	)
 	expect(
 		grants
 			.get(profileId)
@@ -607,10 +621,12 @@ test('an approval applies only grants the publisher still holds live', async () 
 		'package-app-profile-audit-failed',
 		expect.any(Error),
 	)
-	const grants = await loadProfileGrants(t.db, {
-		orgId: t.orgId,
-		profileIds: [profileId],
-	})
+	const grants = await runEdge(
+		loadProfileGrants(t.db, {
+			orgId: t.orgId,
+			profileIds: [profileId],
+		}),
+	)
 	expect(grants.get(profileId)?.flatMap((grant) => grant.permissions)).toEqual([
 		'org:read',
 	])
@@ -716,27 +732,29 @@ test('a site-admin call needs the profile site role and the live role', async ()
 	orgId = ownerIdFromStored('org-other')
 	setSiteRole('admin')
 	t.sqlite.exec('INSERT INTO user_roles (user_id, role_id) VALUES (1, 2)')
-	await expect(call()).rejects.toThrow(/was not granted/)
+	await expect(runEdge(call())).rejects.toThrow(/was not granted/)
 	orgId = t.orgId
 	setSiteRole(null)
 	t.sqlite.exec('DELETE FROM user_roles WHERE user_id = 1 AND role_id = 2')
 
 	// The publisher holds the role, but the profile has no site-role grant.
 	t.sqlite.exec('INSERT INTO user_roles (user_id, role_id) VALUES (1, 2)')
-	await expect(call()).rejects.toThrow(/was not granted the "admin" site role/)
+	await expect(runEdge(call())).rejects.toThrow(
+		/was not granted the "admin" site role/,
+	)
 
 	setSiteRole('admin')
-	await expect(call()).resolves.toBeUndefined()
+	await expect(runEdge(call())).resolves.toBeUndefined()
 
 	// Losing the live role denies the next call.
 	t.sqlite.exec('DELETE FROM user_roles WHERE user_id = 1 AND role_id = 2')
-	await expect(call()).rejects.toThrow(/lacks required role "admin"/)
+	await expect(runEdge(call())).rejects.toThrow(/lacks required role "admin"/)
 
 	t.sqlite.exec('INSERT INTO user_roles (user_id, role_id) VALUES (1, 2)')
 	t.sqlite
 		.prepare('UPDATE profiles SET revoked_at = ? WHERE id = ?')
 		.run(now, profileId)
-	await expect(call()).rejects.toThrow(/was not granted/)
+	await expect(runEdge(call())).rejects.toThrow(/was not granted/)
 })
 
 test('a new publisher of an approved public commit keeps only what was approved', async () => {
@@ -777,17 +795,19 @@ test('a new publisher of an approved public commit keeps only what was approved'
 	// The saved package is mocked, so skip its foreign key.
 	t.sqlite.exec('PRAGMA foreign_keys = OFF')
 	const approve = async (id: string, approvedAt: string, entries: unknown) =>
-		await insertPackageCapabilityApproval(t.db, {
-			id,
-			package_id: t.scope.packageId,
-			owner_user_id: t.orgId,
-			published_commit: 'commit-1',
-			fingerprint: id,
-			capability_set_json: JSON.stringify(entries),
-			dependency_snapshot_json: '[]',
-			approved_by_user_id: t.owner,
-			approved_at: approvedAt,
-		})
+		await runEdge(
+			insertPackageCapabilityApproval(t.db, {
+				id,
+				package_id: t.scope.packageId,
+				owner_user_id: t.orgId,
+				published_commit: 'commit-1',
+				fingerprint: id,
+				capability_set_json: JSON.stringify(entries),
+				dependency_snapshot_json: '[]',
+				approved_by_user_id: t.owner,
+				approved_at: approvedAt,
+			}),
+		)
 	// An approval from before the site role was part of the set grants nothing.
 	await approve('approval-1', now, [])
 	expect(await republish('commit-1')).toMatchObject({

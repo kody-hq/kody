@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
@@ -34,20 +35,17 @@ vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof AuthorizeModule>()
 	return {
 		...actual,
-		computeEffectivePermissions: async ({
-			request,
-		}: {
-			request: RequestContext
-		}) => ({
-			orgId: request.org.id,
-			permissions: new Set(),
-			isOwner: false,
-			resourcePermissions: new Map(),
-			credentialScopes: null,
-			profileChain: request.credential.profileId
-				? (chains.get(request.credential.profileId) ?? null)
-				: null,
-		}),
+		computeEffectivePermissions: ({ request }: { request: RequestContext }) =>
+			Effect.sync(() => ({
+				orgId: request.org.id,
+				permissions: new Set(),
+				isOwner: false,
+				resourcePermissions: new Map(),
+				credentialScopes: null,
+				profileChain: request.credential.profileId
+					? (chains.get(request.credential.profileId) ?? null)
+					: null,
+			})),
 	}
 })
 
@@ -92,21 +90,21 @@ async function setup() {
 				person.stableUserId,
 			)
 			.run()
-		await provisionPersonalOrg(db, {
-			stableUserId: person.stableUserId,
-			username,
-			createdAt: now,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId: person.stableUserId,
+				username,
+				createdAt: now,
+			}),
+		)
 	}
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await runEdge(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: people.bea.personId,
 			audit: createTestOrgAuditWriter(),
 			slug: 'quillworks-co',
 			displayName: 'Acme',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const acme = await db
@@ -121,19 +119,23 @@ async function setup() {
 		.bind(acmeId, people.ann.stableUserId, now)
 		.run()
 	const annOrgId = personalOrgId(people.ann.personId)
-	await saveSecret({
-		env,
-		userId: annOrgId,
-		scope: 'user',
-		name: 'notes-key',
-		value: 'ann-secret-value',
-		audit: null,
-	})
-	const credentialId = (
-		await findCredentialIdsByLegacyName(db, annOrgId, {
-			type: 'secret',
+	await runEdge(
+		saveSecret({
+			env,
+			userId: annOrgId,
+			scope: 'user',
 			name: 'notes-key',
-		})
+			value: 'ann-secret-value',
+			audit: null,
+		}),
+	)
+	const credentialId = (
+		await runEdge(
+			findCredentialIdsByLegacyName(db, annOrgId, {
+				type: 'secret',
+				name: 'notes-key',
+			}),
+		)
 	)[0]!
 	await runEdge(
 		grantPersonalCredentialToOrg({
@@ -211,37 +213,47 @@ test('a granted personal credential by name needs every profile layer, like the 
 		})
 
 	// Owner without a profile, and a chain where every layer has Use.
-	await expect(useAs({})).resolves.toBeUndefined()
-	await expect(useAs({ scopes: ['secret:use'] })).resolves.toBeUndefined()
-	await expect(useAs({ profileId: 'prf_granted' })).resolves.toBeUndefined()
+	await expect(runEdge(useAs({}))).resolves.toBeUndefined()
 	await expect(
-		useAs({ profileId: 'prf_granted', scopes: ['secret:use'] }),
+		runEdge(useAs({ scopes: ['secret:use'] })),
+	).resolves.toBeUndefined()
+	await expect(
+		runEdge(useAs({ profileId: 'prf_granted' })),
+	).resolves.toBeUndefined()
+	await expect(
+		runEdge(useAs({ profileId: 'prf_granted', scopes: ['secret:use'] })),
 	).resolves.toBeUndefined()
 
-	await expect(useAs({ scopes: ['package:read'] })).rejects.toMatchObject({
+	await expect(
+		runEdge(useAs({ scopes: ['package:read'] })),
+	).rejects.toMatchObject({
 		code: 'credential_scope',
 	})
-	await expect(useAs({ person: 'bea' })).rejects.toMatchObject({
+	await expect(runEdge(useAs({ person: 'bea' }))).rejects.toMatchObject({
 		code: 'missing_permission',
 	})
 	await expect(
-		useAs({ person: 'bea', profileId: 'prf_granted' }),
+		runEdge(useAs({ person: 'bea', profileId: 'prf_granted' })),
 	).rejects.toMatchObject({ code: 'missing_permission' })
 	await expect(
-		useAs({ profileId: 'prf_granted', scopes: ['package:read'] }),
+		runEdge(useAs({ profileId: 'prf_granted', scopes: ['package:read'] })),
 	).rejects.toMatchObject({ code: 'credential_scope' })
 
-	await expect(useAs({ profileId: 'prf_ungranted' })).rejects.toMatchObject({
+	await expect(
+		runEdge(useAs({ profileId: 'prf_ungranted' })),
+	).rejects.toMatchObject({
 		code: 'profile_grant',
 		message: expect.stringContaining('Profile "helper"'),
 	})
 	await expect(
-		useAs({ profileId: 'prf_parent_ungranted' }),
+		runEdge(useAs({ profileId: 'prf_parent_ungranted' })),
 	).rejects.toMatchObject({
 		code: 'profile_grant',
 		message: expect.stringContaining('Parent profile "agent"'),
 	})
-	await expect(useAs({ profileId: 'prf_inactive' })).rejects.toMatchObject({
+	await expect(
+		runEdge(useAs({ profileId: 'prf_inactive' })),
+	).rejects.toMatchObject({
 		code: 'profile_inactive',
 	})
 })

@@ -81,7 +81,7 @@ async function ensureSchema() {
 		created_at TEXT NOT NULL,
 		updated_at TEXT NOT NULL
 	)`)
-	await ensureSoftDeleteTestColumns(env.APP_DB)
+	await runEdge(ensureSoftDeleteTestColumns(env.APP_DB))
 }
 
 type PublishedPackage = {
@@ -165,14 +165,16 @@ async function publishPackage(input: {
 			snapshot: { files: sourceFiles },
 		}),
 	)
-	const artifactBundle = await buildKodyImportableModuleBundle({
-		env,
-		baseUrl,
-		userId: input.userId,
-		sourceFiles,
-		entryPoint,
-		rootPackageId: packageId,
-	})
+	const artifactBundle = await runEdge(
+		buildKodyImportableModuleBundle({
+			env,
+			baseUrl,
+			userId: input.userId,
+			sourceFiles,
+			entryPoint,
+			rootPackageId: packageId,
+		}),
+	)
 	await runEdge(
 		persistPublishedBundleArtifact({
 			env,
@@ -218,33 +220,37 @@ async function runEntry(input: {
 	entrySource: string
 	rootPackage?: PublishedPackage
 }) {
-	const bundle = await buildKodyModuleBundle({
-		env,
-		baseUrl,
-		userId: input.userId,
-		sourceFiles: { 'entry.ts': input.entrySource },
-		entryPoint: 'entry.ts',
-		...(input.rootPackage
-			? { rootPackageId: input.rootPackage.packageId }
-			: {}),
-	})
-	return await runBundledModuleWithRegistry(
-		env,
-		createMcpCallerContext({
-			source: { kind: 'mcp-oauth' },
+	const bundle = await runEdge(
+		buildKodyModuleBundle({
+			env,
 			baseUrl,
-			user: {
-				userId: personIdFromStored(input.userId),
-				email: 'worker@example.com',
-				displayName: 'Worker Test',
-			},
+			userId: input.userId,
+			sourceFiles: { 'entry.ts': input.entrySource },
+			entryPoint: 'entry.ts',
+			...(input.rootPackage
+				? { rootPackageId: input.rootPackage.packageId }
+				: {}),
 		}),
-		bundle,
-		undefined,
-		{
-			skipCapabilityRegistry: true,
-			...(input.rootPackage ? { packageContext: input.rootPackage } : {}),
-		},
+	)
+	return await runEdge(
+		runBundledModuleWithRegistry(
+			env,
+			createMcpCallerContext({
+				source: { kind: 'mcp-oauth' },
+				baseUrl,
+				user: {
+					userId: personIdFromStored(input.userId),
+					email: 'worker@example.com',
+					displayName: 'Worker Test',
+				},
+			}),
+			bundle,
+			undefined,
+			{
+				skipCapabilityRegistry: true,
+				...(input.rootPackage ? { packageContext: input.rootPackage } : {}),
+			},
+		),
 	)
 }
 

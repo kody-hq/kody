@@ -68,22 +68,22 @@ async function setup() {
 				person.stableUserId,
 			)
 			.run()
-		await provisionPersonalOrg(db, {
-			stableUserId: person.stableUserId,
-			username,
-			createdAt: now,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId: person.stableUserId,
+				username,
+				createdAt: now,
+			}),
+		)
 	}
 	// Bea owns Acme; Ann is a member; Cy is not in it.
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await runEdge(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: people.bea.personId,
 			audit: createTestOrgAuditWriter(),
 			slug: 'quillworks-co',
 			displayName: 'Acme',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const acme = await db
@@ -98,19 +98,23 @@ async function setup() {
 		.bind(acmeId, people.ann.stableUserId, now)
 		.run()
 	const annOrgId = personalOrgId(people.ann.personId)
-	await saveSecret({
-		env,
-		userId: annOrgId,
-		scope: 'user',
-		name: 'annToken',
-		value: 'ann-secret-value',
-		audit: null,
-	})
-	const annTokenId = (
-		await findCredentialIdsByLegacyName(db, annOrgId, {
-			type: 'secret',
+	await runEdge(
+		saveSecret({
+			env,
+			userId: annOrgId,
+			scope: 'user',
 			name: 'annToken',
-		})
+			value: 'ann-secret-value',
+			audit: null,
+		}),
+	)
+	const annTokenId = (
+		await runEdge(
+			findCredentialIdsByLegacyName(db, annOrgId, {
+				type: 'secret',
+				name: 'annToken',
+			}),
+		)
 	)[0]!
 	return { db, env, people, acmeId, annOrgId, annTokenId }
 }
@@ -217,19 +221,22 @@ test('a grant needs the owner’s own live credential and a live binding to the 
 	await expect(
 		grant({ owner: t.people.ann.personId, orgId: t.annOrgId }),
 	).rejects.toThrow('already works in your personal org')
-	await saveSecret({
-		env: t.env,
-		userId: personalOrgId(t.people.cy.personId),
-		scope: 'user',
-		name: 'cyToken',
-		value: 'cy-secret-value',
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env: t.env,
+			userId: personalOrgId(t.people.cy.personId),
+			scope: 'user',
+			name: 'cyToken',
+			value: 'cy-secret-value',
+			audit: null,
+		}),
+	)
 	const cyTokenId = (
-		await findCredentialIdsByLegacyName(
-			t.db,
-			personalOrgId(t.people.cy.personId),
-			{ type: 'secret', name: 'cyToken' },
+		await runEdge(
+			findCredentialIdsByLegacyName(t.db, personalOrgId(t.people.cy.personId), {
+				type: 'secret',
+				name: 'cyToken',
+			}),
 		)
 	)[0]!
 	await expect(
@@ -283,12 +290,14 @@ test('distinct personal org id still resolves personal credential grants', async
 		)
 		.bind(personStable, distinctOrgId)
 		.run()
-	await provisionPersonalOrg(db, {
-		stableUserId: personStable,
-		orgId: distinctOrgId,
-		username: 'dee',
-		createdAt: now,
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: personStable,
+			orgId: distinctOrgId,
+			username: 'dee',
+			createdAt: now,
+		}),
+	)
 	const beaStable = testStableUserIdFromEmail('bea-distinct@example.com')
 	await db
 		.prepare(
@@ -297,20 +306,20 @@ test('distinct personal org id still resolves personal credential grants', async
 		)
 		.bind(beaStable, beaStable)
 		.run()
-	await provisionPersonalOrg(db, {
-		stableUserId: beaStable,
-		username: 'beadistinct',
-		createdAt: now,
-	})
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: beaStable,
+			username: 'beadistinct',
+			createdAt: now,
+		}),
+	)
+	const created = await runEdge(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: personIdFromStored(beaStable),
 			audit: createTestOrgAuditWriter(),
 			slug: 'distinct-acme',
 			displayName: 'Distinct Acme',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const acme = await db
@@ -324,19 +333,23 @@ test('distinct personal org id still resolves personal credential grants', async
 		)
 		.bind(acmeId, personStable, now)
 		.run()
-	await saveSecret({
-		env,
-		userId: distinctOrgId,
-		scope: 'user',
-		name: 'deeToken',
-		value: 'dee-secret-value',
-		audit: null,
-	})
-	const tokenId = (
-		await findCredentialIdsByLegacyName(db, distinctOrgId, {
-			type: 'secret',
+	await runEdge(
+		saveSecret({
+			env,
+			userId: distinctOrgId,
+			scope: 'user',
 			name: 'deeToken',
-		})
+			value: 'dee-secret-value',
+			audit: null,
+		}),
+	)
+	const tokenId = (
+		await runEdge(
+			findCredentialIdsByLegacyName(db, distinctOrgId, {
+				type: 'secret',
+				name: 'deeToken',
+			}),
+		)
 	)[0]!
 	await runEdge(
 		grantPersonalCredentialToOrg({
@@ -436,20 +449,22 @@ test('expired secrets, package secrets, and suspended personal orgs are not pers
 		.run()
 	expect(await candidateIds()).toEqual([t.annTokenId])
 
-	await saveSecret({
-		env: t.env,
-		userId: t.annOrgId,
-		scope: 'package',
-		name: 'annPackageToken',
-		value: 'ann-package-secret-value',
-		storageContext: {
-			sessionId: null,
-			appId: null,
-			packageId: 'ann-package',
-			storageId: 'ann-package',
-		},
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env: t.env,
+			userId: t.annOrgId,
+			scope: 'package',
+			name: 'annPackageToken',
+			value: 'ann-package-secret-value',
+			storageContext: {
+				sessionId: null,
+				appId: null,
+				packageId: 'ann-package',
+				storageId: 'ann-package',
+			},
+			audit: null,
+		}),
+	)
 	const packageToken = await t.db
 		.prepare(`SELECT e.id FROM secret_entries e
 			JOIN secret_buckets b ON b.id = e.bucket_id

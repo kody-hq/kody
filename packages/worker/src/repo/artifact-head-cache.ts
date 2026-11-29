@@ -12,9 +12,10 @@ import * as Effect from 'effect/Effect'
 import { deferWork } from '#worker/deferred-work.ts'
 import { createKvCachifiedCache } from '#worker/kv-cachified.ts'
 import {
+	getRequestContext,
 	memoizePerRequest,
-	recordServerTiming,
 } from '#worker/request-context.ts'
+import { pushServerTiming } from '#worker/server-timing.ts'
 import {
 	getArtifactsNamespace,
 	resolveArtifactSourceHead,
@@ -116,10 +117,12 @@ export const resolveCachedArtifactSourceHead = Effect.fn(
 			request: options?.request,
 			key: `artifact-head:${repoId}`,
 			load: () =>
-				recordServerTiming(
-					'artifacts-head',
-					() => runEdge(loadArtifactSourceHead({ env, repoId })),
-					options?.request,
+				runEdge(
+					pushServerTiming(
+						getRequestContext(options?.request)?.serverTiming,
+						'artifacts-head',
+						() => loadArtifactSourceHead({ env, repoId }),
+					),
 				),
 		}),
 	)

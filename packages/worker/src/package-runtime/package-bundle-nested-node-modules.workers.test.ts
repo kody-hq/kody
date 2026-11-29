@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { dualMajorNodeModulesFixture } from '@kody-internal/shared/node-modules-resolution.fixture.ts'
 import { expect, test } from 'vitest'
@@ -19,13 +20,15 @@ test(
 	{ timeout: 60_000 },
 	async () => {
 		silenceIncidentalRuntimeWarnings()
-		const bundle = await buildKodyModuleBundle({
-			env,
-			baseUrl: 'https://kody.dev',
-			userId: 'user-nested-node-modules',
-			sourceFiles: dualMajorNodeModulesFixture,
-			entryPoint: 'src/index.ts',
-		})
+		const bundle = await runEdge(
+			buildKodyModuleBundle({
+				env,
+				baseUrl: 'https://kody.dev',
+				userId: 'user-nested-node-modules',
+				sourceFiles: dualMajorNodeModulesFixture,
+				entryPoint: 'src/index.ts',
+			}),
+		)
 		const source = Object.values(bundle.modules)
 			.map((module) => (typeof module === 'string' ? module : ''))
 			.join('\n')

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import type * as CloudflareWorkers from 'cloudflare:workers'
@@ -63,20 +64,24 @@ async function setup() {
 	} as unknown as Env
 	const stableUserId = testStableUserIdFromEmail('bea@example.com')
 	const personId = personIdFromStored(stableUserId)
-	await provisionPersonalOrg(db, {
-		stableUserId,
-		username: 'bea',
-		createdAt: now,
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId,
+			username: 'bea',
+			createdAt: now,
+		}),
+	)
 	const orgId: OwnerId = personalOrgId(personId)
-	await saveSecret({
-		env,
-		userId: orgId,
-		scope: 'user',
-		name: 'RESEND',
-		value: keyValue,
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env,
+			userId: orgId,
+			scope: 'user',
+			name: 'RESEND',
+			value: keyValue,
+			audit: null,
+		}),
+	)
 	await db
 		.prepare(
 			`UPDATE secret_entries SET allowed_hosts = ?
@@ -87,51 +92,59 @@ async function setup() {
 		.bind(JSON.stringify(['api.resend.com']), orgId)
 		.run()
 	const packageId = crypto.randomUUID()
-	await insertSavedPackage(
-		db,
-		{
-			id: packageId,
-			user_id: orgId,
-			name: '@bea/landing',
-			kody_id: 'landing',
-			description: 'test package',
-			tags_json: '[]',
-			search_text: null,
-			source_id: `source-${packageId}`,
-			has_app: 1,
-			has_skills: 0,
-			hidden: 0,
-			is_private: 1,
-			is_internet_visible: 1,
-			created_at: now,
-			updated_at: now,
-		},
-		null,
-		{ stamp: false },
+	await runEdge(
+		insertSavedPackage(
+			db,
+			{
+				id: packageId,
+				user_id: orgId,
+				name: '@bea/landing',
+				kody_id: 'landing',
+				description: 'test package',
+				tags_json: '[]',
+				search_text: null,
+				source_id: `source-${packageId}`,
+				has_app: 1,
+				has_skills: 0,
+				hidden: 0,
+				is_private: 1,
+				is_internet_visible: 1,
+				created_at: now,
+				updated_at: now,
+			},
+			null,
+			{ stamp: false },
+		),
 	)
-	const savedPackage = (await getSavedPackageById(db, {
-		userId: orgId,
-		packageId,
-	}))!
+	const savedPackage = (await runEdge(
+		getSavedPackageById(db, {
+			userId: orgId,
+			packageId,
+		}),
+	))!
 	let approvals = 0
 	const approveWentPublic = async (selfPublish: boolean) => {
 		approvals += 1
 		const at = `2026-10-15T00:00:0${approvals}.000Z`
-		const request = await enqueueWentPublicApproval({
-			env,
-			ownerUserId: orgId,
-			savedPackage,
-			publishedCommit: `commit-${crypto.randomUUID()}`,
-			fingerprint: 'fp',
-			requestedByUserId: stableUserId,
-			selfPublish,
-		})
-		await resolvePackageApprovalRequest(db, {
-			id: request.id,
-			status: 'approved',
-			resolvedByUserId: stableUserId,
-			now: at,
-		})
+		const request = await runEdge(
+			enqueueWentPublicApproval({
+				env,
+				ownerUserId: orgId,
+				savedPackage,
+				publishedCommit: `commit-${crypto.randomUUID()}`,
+				fingerprint: 'fp',
+				requestedByUserId: stableUserId,
+				selfPublish,
+			}),
+		)
+		await runEdge(
+			resolvePackageApprovalRequest(db, {
+				id: request.id,
+				status: 'approved',
+				resolvedByUserId: stableUserId,
+				now: at,
+			}),
+		)
 	}
 	const request = deriveRequestContext({
 		user: { userId: personId, username: 'bea' },
@@ -155,25 +168,27 @@ async function setup() {
 			}),
 		)
 	const fill = () =>
-		expandSecretPlaceholders({
-			request: new Request('https://api.resend.com/emails', {
-				headers: { Authorization: 'Bearer {{secret:RESEND}}' },
-			}),
-			props: {
-				baseUrl: 'https://example.com',
-				userId: orgId,
-				email: null,
-				request,
-				storageContext: {
-					sessionId: null,
-					appId: packageId,
-					packageId,
-					storageId: packageId,
+		runEdge(
+			expandSecretPlaceholders({
+				request: new Request('https://api.resend.com/emails', {
+					headers: { Authorization: 'Bearer {{secret:RESEND}}' },
+				}),
+				props: {
+					baseUrl: 'https://example.com',
+					userId: orgId,
+					email: null,
+					request,
+					storageContext: {
+						sessionId: null,
+						appId: packageId,
+						packageId,
+						storageId: packageId,
+					},
+					grantedSecretAuthorityPackageIds: [packageId],
 				},
-				grantedSecretAuthorityPackageIds: [packageId],
-			},
-			env,
-		}).then((expanded) => expanded.request.headers.get('Authorization'))
+				env,
+			}),
+		).then((expanded) => expanded.request.headers.get('Authorization'))
 	const enqueueOwnerRequest = () =>
 		enqueueWentPublicApproval({
 			env,
@@ -203,7 +218,9 @@ async function setup() {
 }
 
 test('a self-published package resolves no credential, even with enforcement off', async () => {
-	vi.spyOn(featureFlags, 'isFeatureGloballyEnabled').mockResolvedValue(false)
+	vi.spyOn(featureFlags, 'isFeatureGloballyEnabled').mockReturnValue(
+		Effect.succeed(false),
+	)
 	const t = await setup()
 	await t.approveWentPublic(true)
 	const error = await t.fill().catch((caught: unknown) => caught as Error)
@@ -216,7 +233,9 @@ test('a self-published package resolves no credential, even with enforcement off
 })
 
 test('the owner approving going public again lifts the self-publish limit', async () => {
-	vi.spyOn(featureFlags, 'isFeatureGloballyEnabled').mockResolvedValue(false)
+	vi.spyOn(featureFlags, 'isFeatureGloballyEnabled').mockReturnValue(
+		Effect.succeed(false),
+	)
 	const t = await setup()
 	await t.approveWentPublic(true)
 	await t.approveWentPublic(false)
@@ -224,7 +243,9 @@ test('the owner approving going public again lifts the self-publish limit', asyn
 })
 
 test('the unstamped credential-client door still refuses a self-published run package', async () => {
-	vi.spyOn(featureFlags, 'isFeatureGloballyEnabled').mockResolvedValue(false)
+	vi.spyOn(featureFlags, 'isFeatureGloballyEnabled').mockReturnValue(
+		Effect.succeed(false),
+	)
 	const t = await setup()
 	await t.approveWentPublic(true)
 	await expect(t.resolveUnstamped()).rejects.toMatchObject({
@@ -235,15 +256,19 @@ test('the unstamped credential-client door still refuses a self-published run pa
 
 test('the self-publish mark is set and cleared in place on a pending request only', async () => {
 	const t = await setup()
-	const request = await t.enqueueOwnerRequest()
-	await expect(setSelfPublishMark(t.env, request.id, true)).resolves.toBe(true)
-	const marked = await t.pending()
+	const request = await runEdge(t.enqueueOwnerRequest())
+	await expect(
+		runEdge(setSelfPublishMark(t.env, request.id, true)),
+	).resolves.toBe(true)
+	const marked = await runEdge(t.pending())
 	expect(marked?.id).toBe(request.id)
 	expect(isSelfPublishRequest(marked)).toBe(true)
 	expect(marked?.details['fingerprint']).toBe('fp')
 
-	await expect(setSelfPublishMark(t.env, request.id, false)).resolves.toBe(true)
-	const unmarked = await t.pending()
+	await expect(
+		runEdge(setSelfPublishMark(t.env, request.id, false)),
+	).resolves.toBe(true)
+	const unmarked = await runEdge(t.pending())
 	expect(unmarked?.id).toBe(request.id)
 	expect(isSelfPublishRequest(unmarked)).toBe(false)
 	expect(unmarked?.details).toEqual({
@@ -251,6 +276,8 @@ test('the self-publish mark is set and cleared in place on a pending request onl
 		summary: 'Serve this package on the public internet.',
 	})
 
-	await t.resolve(request.id)
-	await expect(setSelfPublishMark(t.env, request.id, true)).resolves.toBe(false)
+	await runEdge(t.resolve(request.id))
+	await expect(
+		runEdge(setSelfPublishMark(t.env, request.id, true)),
+	).resolves.toBe(false)
 })

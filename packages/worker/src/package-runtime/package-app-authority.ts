@@ -158,9 +158,9 @@ export const loadPackageAppRunsAs = Effect.fn(
 	scope: PackageAppAuthorityScope
 }): Effect.fn.Return<PackageAppRunsAs, unknown> {
 	return yield* runsAsCache.getOrCreate({
-			cacheKey: cacheKey(input.scope),
-			create: () => runEdge(resolveRunsAs(input.env.APP_DB, input.scope)),
-		})
+		cacheKey: cacheKey(input.scope),
+		create: () => resolveRunsAs(input.env.APP_DB, input.scope),
+	})
 })
 
 type Candidate = {
@@ -188,10 +188,7 @@ const resolveCandidate = Effect.fnUntraced(function* (
 	const publisher = row?.published_by_person_id?.trim()
 	// Behind the profiles flag the app acts as its publisher's derived
 	// profile, never as a personal-org fallback.
-	if (
-		publisher &&
-		(yield* isProfilesEnabledFor(db, publisher, scope.orgId))
-	) {
+	if (publisher && (yield* isProfilesEnabledFor(db, publisher, scope.orgId))) {
 		return { personId: publisher, source: 'publisher', profiled: true }
 	}
 	// An unknown publisher clears `published_by_person_id`, so a personal org
@@ -235,10 +232,10 @@ const resolveRunsAs = Effect.fnUntraced(function* (
 	if (
 		!candidate.profiled &&
 		(yield* isProfilesEnabledFor(
-				db,
-				candidate.publisherId ?? candidate.personId,
-				scope.orgId,
-			))
+			db,
+			candidate.publisherId ?? candidate.personId,
+			scope.orgId,
+		))
 	) {
 		return {
 			status: 'unavailable',
@@ -502,7 +499,11 @@ export const findPackageAppPublishRequester = Effect.fn(
 		input.commit,
 	)
 	if (!requester) return null
-	const binding = yield* loadOrgBindingForOrg(input.db, requester, input.scope.orgId)
+	const binding = yield* loadOrgBindingForOrg(
+		input.db,
+		requester,
+		input.scope.orgId,
+	)
 	return binding ? requester : null
 })
 
@@ -589,7 +590,11 @@ export const findPackageAppPusher = Effect.fn(
 	)
 	const bound = []
 	for (const { person_id } of results) {
-		const binding = yield* loadOrgBindingForOrg(input.db, person_id, input.scope.orgId)
+		const binding = yield* loadOrgBindingForOrg(
+			input.db,
+			person_id,
+			input.scope.orgId,
+		)
 		if (binding) bound.push({ personId: person_id, role: binding.role })
 	}
 	if (bound.length === 1) return bound[0]!.personId
@@ -606,7 +611,9 @@ export const resolvePackageAppPublishingPerson = Effect.fn(
 }) {
 	if (input.personId === null) return null
 	const isMember = (personId: string) =>
-		loadOrgBindingForOrg(input.db, personId, input.scope.orgId).pipe(Effect.map((binding) => binding !== null))
+		loadOrgBindingForOrg(input.db, personId, input.scope.orgId).pipe(
+			Effect.map((binding) => binding !== null),
+		)
 	if (yield* isMember(input.personId)) return input.personId
 	if (!input.commit) return null
 	return yield* findPackageAppPublishRequester({
@@ -633,9 +640,9 @@ export const packageAppProfileIsCurrent = Effect.fn(
 	const publisherId = yield* resolvePackageAppPublishingPerson(input)
 	if (!publisherId) return true
 	const saved = yield* getSavedPackageById(input.db, {
-			userId: input.scope.orgId,
-			packageId: input.scope.packageId,
-		})
+		userId: input.scope.orgId,
+		packageId: input.scope.packageId,
+	})
 	if (!saved?.hasApp) return true
 	// An unattributed publish forgets the publisher but leaves its profile.
 	const recorded = yield* d1(
@@ -693,18 +700,18 @@ export const packageAppVisitorConsents = Effect.fn(
 	const grantScope = input.grantScope
 	if (!personId || !grantScope?.orgSlug || !grantScope.kodyId) return false
 	const grant = yield* findLivePackageAppOauthGrant({
-			db: input.db,
-			personId,
-			orgUsername: grantScope.orgSlug.toLowerCase(),
-			kodyId: grantScope.kodyId,
-		})
+		db: input.db,
+		personId,
+		orgUsername: grantScope.orgSlug.toLowerCase(),
+		kodyId: grantScope.kodyId,
+	})
 	if (!grant?.scopes.includes(packageAppVisitorNeedScope(input.needKey))) {
 		return false
 	}
 	const touched = touchPackageAppOauthGrantLastUsed({
-			db: input.db,
-			grantId: grant.id,
-		}).pipe(
+		db: input.db,
+		grantId: grant.id,
+	}).pipe(
 		Effect.catch((error) =>
 			Effect.sync(() => {
 				console.warn('package-app-grant-last-used-failed', error)
@@ -742,18 +749,18 @@ export function createPackageAppCredentialAuthority(input: {
 		const orgUsername = input.grantScope.orgSlug.toLowerCase()
 		const kodyId = input.grantScope.kodyId
 		const grant = yield* findLivePackageAppOauthGrant({
-				db: input.env.APP_DB,
-				personId,
-				orgUsername,
-				kodyId,
-			})
+			db: input.env.APP_DB,
+			personId,
+			orgUsername,
+			kodyId,
+		})
 		if (!grant?.scopes.includes(packageAppVisitorNeedScope(needKey))) {
 			return null
 		}
 		const touched = touchPackageAppOauthGrantLastUsed({
-				db: input.env.APP_DB,
-				grantId: grant.id,
-			}).pipe(
+			db: input.env.APP_DB,
+			grantId: grant.id,
+		}).pipe(
 			Effect.catch((error) =>
 				Effect.sync(() => {
 					console.warn('package-app-grant-last-used-failed', error)
@@ -831,10 +838,10 @@ export const createPackageAppVisitorCredentialRequest = Effect.fn(
 	> | null
 }) {
 	const suppliersEnabled = yield* isPackageCredentialSuppliersEnabled({
-				db: input.db,
-				orgId: input.orgId,
-				request: input.callerRequest,
-			})
+		db: input.db,
+		orgId: input.orgId,
+		request: input.callerRequest,
+	})
 	if (!suppliersEnabled) return input.callerRequest
 	return yield* createPackageAppVisitorPersonalRequest({
 		db: input.db,

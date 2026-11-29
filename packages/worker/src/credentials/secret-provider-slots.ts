@@ -81,18 +81,18 @@ export const resolveSecretProviderSlots = Effect.fn(
 		}
 		yield* Effect.gen(function* () {
 			const saved = yield* getSavedPackageByName(input.env.APP_DB, {
-					userId: input.userId,
-					name: packageName,
-				})
+				userId: input.userId,
+				name: packageName,
+			})
 			if (!saved) {
 				fail('is not a saved package in this org')
 				return
 			}
 			const { manifest } = yield* loadPublishedEntityManifest({
-					env: input.env,
-					userId: saved.userId,
-					sourceId: saved.sourceId,
-				})
+				env: input.env,
+				userId: saved.userId,
+				sourceId: saved.sourceId,
+			})
 			const providerId = manifest.kody.secretProvider?.id?.trim().toLowerCase()
 			if (!providerId) {
 				fail('does not declare kody.secretProvider.id')

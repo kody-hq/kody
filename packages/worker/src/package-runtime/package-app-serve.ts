@@ -165,15 +165,8 @@ const squashCause = (cause: Cause.Cause<unknown>) => {
 const timed = <A>(
 	serverTiming: Array<ServerTimingEntry>,
 	name: string,
-	run: () => Promise<A>,
-) =>
-	pushServerTiming(serverTiming, name, run)
-
-const timedEffect = <A, E>(
-	serverTiming: Array<ServerTimingEntry>,
-	name: string,
-	run: () => Effect.Effect<A, E>,
-) => timed(serverTiming, name, () => runEdge(run()))
+	run: () => Effect.Effect<A, unknown>,
+) => pushServerTiming(serverTiming, name, run)
 
 export type PackageAppServeOwner = {
 	userId: OwnerId
@@ -579,8 +572,8 @@ const resolveUnpublishedChanges = Effect.fnUntraced(function* (input: {
 	const publishedCommit = input.publishedCommit
 	return yield* Effect.gen(function* () {
 		const head = yield* resolveCachedArtifactSourceHead(input.env, repoId, {
-				request: input.request,
-			})
+			request: input.request,
+		})
 		if (!head.commit || head.commit === publishedCommit) return null
 		return {
 			publishedCommit,
@@ -939,12 +932,12 @@ export const recordPackageAppEntrypointFailure = Effect.fn(
 				: 'Error'
 		// Only show a run id on the crash page once the run is really stored.
 		const persisted = yield* finishRunRecord({
-				env: input.env,
-				handle,
-				status: 'error',
-				error: failure,
-				waitUntil: sink,
-			})
+			env: input.env,
+			handle,
+			status: 'error',
+			error: failure,
+			waitUntil: sink,
+		})
 		return persisted ? handle.id : null
 	}).pipe(
 		Effect.catchCause((cause) =>
@@ -1148,10 +1141,10 @@ const servePackageAppRequestWithId = Effect.fnUntraced(function* (input: {
 			: getAppBaseUrl({ env, requestUrl: request.url })
 	if (
 		yield* needsPackageAppRunConsent({
-				db: env.APP_DB,
-				packageId: savedPackage.id,
-				visitor,
-			})
+			db: env.APP_DB,
+			packageId: savedPackage.id,
+			visitor,
+		})
 	) {
 		return yield* attachPackageAppServerTiming(
 			packageAppRunConsentResponse({
@@ -1315,7 +1308,7 @@ const servePackageAppRequestWithId = Effect.fnUntraced(function* (input: {
 			userId: owner.userId,
 			sourceId: savedPackage.sourceId,
 			commit: anonymousCommit,
-		}).then((packageSource) => packageSource.files)
+		}).pipe(Effect.map((packageSource) => packageSource.files))
 
 	// Platform-served static surface (`/_assets/*`): the fingerprinted client
 	// module and the declared assets directory never reach author code.
@@ -1355,7 +1348,7 @@ const servePackageAppRequestWithId = Effect.fnUntraced(function* (input: {
 				)
 			}
 			return yield* attachPackageAppServerTiming(
-				yield* timedEffect(serverTiming, 'assets', () =>
+				yield* timed(serverTiming, 'assets', () =>
 					servePackageAppAssetRequest({
 						request,
 						env,
@@ -1430,15 +1423,16 @@ const servePackageAppRequestWithId = Effect.fnUntraced(function* (input: {
 	const setupResponse = yield* Effect.gen(function* () {
 		// The supplier flag depends only on the owning org, so it runs beside
 		// the manifest and billing reads instead of after them.
-		const suppliersEnabledPending = yield* Effect.forkChild(
-			timed(serverTiming, 'credentialSuppliers', () =>
+		const suppliersEnabledPending = yield* timed(
+			serverTiming,
+			'credentialSuppliers',
+			() =>
 				isPackageCredentialSuppliersEnabled({
 					db: env.APP_DB,
 					orgId: owner.userId,
 					request,
 				}),
-			),
-		)
+		).pipe(Effect.forkChild)
 		const refusal = refuseUnapprovedAnonymousServe({
 			visitor,
 			approvedPublishedCommit: anonymousCommit,
@@ -1455,7 +1449,7 @@ const servePackageAppRequestWithId = Effect.fnUntraced(function* (input: {
 						commit: anonymousCommit,
 					}),
 				),
-				timedEffect(serverTiming, 'billing', () =>
+				timed(serverTiming, 'billing', () =>
 					resolvePackageAppBilling({
 						db: env.APP_DB,
 						ownerId: owner.userId,
@@ -1523,9 +1517,9 @@ const servePackageAppRequestWithId = Effect.fnUntraced(function* (input: {
 				: null
 		if (executorGrant) {
 			yield* notePackageAppOauthGrantUse({
-					db: env.APP_DB,
-					grant: executorGrant,
-				})
+				db: env.APP_DB,
+				grant: executorGrant,
+			})
 		}
 		const executorVisit =
 			identity && executorGrant
@@ -1619,33 +1613,33 @@ const servePackageAppRequestWithId = Effect.fnUntraced(function* (input: {
 				visitor,
 			})
 			yield* openCredentialClient(
-					{
+				{
+					env,
+					callerContext,
+					// Only checks the need can open; the handle is discarded.
+					binding: newRunCredentialClientBinding(),
+					packageId: savedPackage.id,
+					runNeeds: () =>
+						Promise.resolve(
+							new Map(visitorNeeds.map((item) => [item.key, item])),
+						),
+					packageAppAuthority: createPackageAppCredentialAuthority({
 						env,
-						callerContext,
-						// Only checks the need can open; the handle is discarded.
-						binding: newRunCredentialClientBinding(),
-						packageId: savedPackage.id,
-						runNeeds: () =>
-							Promise.resolve(
-								new Map(visitorNeeds.map((item) => [item.key, item])),
-							),
-						packageAppAuthority: createPackageAppCredentialAuthority({
-							env,
-							scope: {
-								orgId: owner.userId,
-								packageId: savedPackage.id,
-							},
-							grantScope: {
-								orgSlug: packagePath.username,
-								kodyId: savedPackage.kodyId,
-							},
-							visitorRequest,
-							issue: { visitorNeed: need.key },
-							waitUntil: scheduleWorkerWaitUntil,
-						}),
-					},
-					{ key: need.key },
-				)
+						scope: {
+							orgId: owner.userId,
+							packageId: savedPackage.id,
+						},
+						grantScope: {
+							orgSlug: packagePath.username,
+							kodyId: savedPackage.kodyId,
+						},
+						visitorRequest,
+						issue: { visitorNeed: need.key },
+						waitUntil: scheduleWorkerWaitUntil,
+					}),
+				},
+				{ key: need.key },
+			)
 		})
 		for (const need of requiredExecutorNeeds) {
 			const refused = yield* openRequiredNeed(need, needVisitor).pipe(
@@ -1699,11 +1693,11 @@ const servePackageAppRequestWithId = Effect.fnUntraced(function* (input: {
 			executorNeeds.some((need) => need.required === false) &&
 			!executorGrant &&
 			!(yield* findLivePackageAppOauthGrant({
-					db: env.APP_DB,
-					personId: consentPerson.userId,
-					orgUsername: packagePath.username.toLowerCase(),
-					kodyId: savedPackage.kodyId,
-				}))
+				db: env.APP_DB,
+				personId: consentPerson.userId,
+				orgUsername: packagePath.username.toLowerCase(),
+				kodyId: savedPackage.kodyId,
+			}))
 		) {
 			return yield* consentRedirect()
 		}
@@ -1825,7 +1819,7 @@ const servePackageAppRequestWithId = Effect.fnUntraced(function* (input: {
 		})
 	return yield* Effect.gen(function* () {
 		const attempt = yield* timed(serverTiming, 'entrypoint', () =>
-			entrypoint.fetch(forwardedRequest),
+			legacy('entrypoint.fetch', () => entrypoint.fetch(forwardedRequest)),
 		).pipe(
 			Effect.map((fetched) => ({ ok: true as const, fetched })),
 			Effect.catch((error) => Effect.succeed({ ok: false as const, error })),

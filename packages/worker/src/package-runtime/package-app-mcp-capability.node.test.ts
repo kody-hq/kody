@@ -10,11 +10,7 @@ const mcpTool = vi.hoisted(() => ({ calls: [] as Array<unknown> }))
 
 vi.mock('./package-app-authority.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof PackageAppAuthority>()),
-	loadPackageAppRunsAs: () =>
-		Effect.tryPromise({
-			try: async () => ({ status: 'ready' }),
-			catch: (error) => error,
-		}),
+	loadPackageAppRunsAs: () => Effect.succeed({ status: 'ready' }),
 }))
 
 vi.mock('./package-app-authority-rejections.ts', async (importOriginal) => ({
@@ -23,16 +19,17 @@ vi.mock('./package-app-authority-rejections.ts', async (importOriginal) => ({
 }))
 
 vi.mock('#mcp/capabilities/registry.ts', () => ({
-	getCapabilityRegistryForContext: async () => ({
-		capabilityMap: {
-			'mcp:home:court_get_status': {
-				handler: async (args: unknown) => {
-					mcpTool.calls.push(args)
-					return { status: 'open' }
+	getCapabilityRegistryForContext: () =>
+		Effect.sync(() => ({
+			capabilityMap: {
+				'mcp:home:court_get_status': {
+					handler: async (args: unknown) => {
+						mcpTool.calls.push(args)
+						return { status: 'open' }
+					},
 				},
 			},
-		},
-	}),
+		})),
 }))
 
 function bridgeDeclaring(declaredCapabilities: Array<string>) {

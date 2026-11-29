@@ -24,9 +24,9 @@ const collectStaticKodyPackageImportsFromSource = Effect.fnUntraced(
 	}): Effect.fn.Return<Array<StaticKodyPackageImport>, unknown> {
 		const imports: Array<StaticKodyPackageImport> = []
 		const nodes = yield* collectLiteralImportNodes(input.source, {
-				includeTypeOnly: input.includeTypeOnly,
-				filePath: input.filePath,
-			})
+			includeTypeOnly: input.includeTypeOnly,
+			filePath: input.filePath,
+		})
 		for (const node of nodes) {
 			if (node.kind !== 'static') continue
 			if (!node.specifier.startsWith(packageSpecifierPrefix)) continue

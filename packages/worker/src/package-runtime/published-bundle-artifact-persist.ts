@@ -87,10 +87,7 @@ export const bundleArtifactSha256 = Effect.fn(
 							...module,
 							data: yield* sha256Hex(module.data!),
 						}
-			return [
-				modulePath,
-				yield* sha256Hex(JSON.stringify(hashed)),
-			]
+			return [modulePath, yield* sha256Hex(JSON.stringify(hashed))]
 		}),
 		{ concurrency: 'unbounded' },
 	)
@@ -397,9 +394,7 @@ export const upsertPreparedPublishedBundleArtifactRows = Effect.fn(
 	const rowInputs = entries.map((entry) => entry.rowInput)
 	const uniqueRowIds =
 		rowInputs.length === 1
-			? [
-					yield* upsertPublishedBundleArtifactRow(db, rowInputs[0]!),
-				]
+			? [yield* upsertPublishedBundleArtifactRow(db, rowInputs[0]!)]
 			: yield* upsertPublishedBundleArtifactRows(db, rowInputs)
 	const idByIdentity = new Map<string, string | null>()
 	for (const [index, entry] of entries.entries()) {

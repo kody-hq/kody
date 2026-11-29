@@ -58,7 +58,7 @@ async function setup() {
 				 VALUES (?, ?, ?, ?, 'unused', ?)`,
 			)
 			.run(nextId++, username, `${username}@example.com`, stableUserId, now)
-		await provisionPersonalOrg(db, { stableUserId, username })
+		await runEdge(provisionPersonalOrg(db, { stableUserId, username }))
 		return stableUserId
 	}
 	const owner = await seedUser('owner')
@@ -528,13 +528,15 @@ test('consent scope: a visitor need resolves only while a live grant covers that
 
 	expect(await consents('calendar', t.outsider)).toBe(false)
 
-	await upsertPackageAppOauthGrant({
-		db: t.db,
-		personId: t.outsider,
-		orgUsername: 'acme',
-		kodyId: 'board',
-		scopes: ['profile', 'need:notes'],
-	})
+	await runEdge(
+		upsertPackageAppOauthGrant({
+			db: t.db,
+			personId: t.outsider,
+			orgUsername: 'acme',
+			kodyId: 'board',
+			scopes: ['profile', 'need:notes'],
+		}),
+	)
 	expect(await consents('calendar', t.outsider)).toBe(false)
 	expect(await consents('notes', t.outsider)).toBe(true)
 	// Another visitor's grant never counts.
@@ -552,13 +554,15 @@ test('consent scope: a visitor need resolves only while a live grant covers that
 
 test('revoked grant: the next visitor-need call fails, and credential handles stop resolving', async () => {
 	const t = await setup()
-	const grantId = await upsertPackageAppOauthGrant({
-		db: t.db,
-		personId: t.outsider,
-		orgUsername: 'acme',
-		kodyId: 'board',
-		scopes: ['profile', 'need:github'],
-	})
+	const grantId = await runEdge(
+		upsertPackageAppOauthGrant({
+			db: t.db,
+			personId: t.outsider,
+			orgUsername: 'acme',
+			kodyId: 'board',
+			scopes: ['profile', 'need:github'],
+		}),
+	)
 	const visitorRequest = {
 		actor: { userId: t.outsider },
 	} as unknown as Parameters<
@@ -578,12 +582,14 @@ test('revoked grant: the next visitor-need call fails, and credential handles st
 	})
 	expect(await authority.visitorNeedRequest('calendar')).toBeNull()
 
-	await revokePackageAppOauthGrantsForPersonApp({
-		db: t.db,
-		personId: t.outsider,
-		orgUsername: 'acme',
-		kodyId: 'board',
-	})
+	await runEdge(
+		revokePackageAppOauthGrantsForPersonApp({
+			db: t.db,
+			personId: t.outsider,
+			orgUsername: 'acme',
+			kodyId: 'board',
+		}),
+	)
 	expect(await authority.visitorNeedRequest('github')).toBeNull()
 	expect(await authority.visitorNeedGrant('github')).toBeNull()
 	expect(
@@ -687,30 +693,34 @@ test('credential gap: a profile visitor only reaches a visitor-need credential i
 		orgId: personalOrg,
 	}
 	// The person consented to the app's github need in a browser.
-	await upsertPackageAppOauthGrant({
-		db: t.db,
-		personId: t.outsider,
-		orgUsername: 'acme',
-		kodyId: 'board',
-		scopes: ['profile', 'need:github'],
-	})
+	await runEdge(
+		upsertPackageAppOauthGrant({
+			db: t.db,
+			personId: t.outsider,
+			orgUsername: 'acme',
+			kodyId: 'board',
+			scopes: ['profile', 'need:github'],
+		}),
+	)
 	const me = {
 		env: t.env,
 		orgId: personalOrg,
 		actor: { userId: t.outsider, profileId: null, isOwner: true },
 		holds: () => true,
 	} as unknown as ProfilesCaller
-	const granted = await createProfile(me, {
-		name: 'with-github',
-		grants: [
-			{
-				resourceType: 'credential',
-				resourceId: credentialId,
-				permissions: ['secret:use'],
-			},
-		],
-	})
-	const ungranted = await createProfile(me, { name: 'app-only' })
+	const granted = await runEdge(
+		createProfile(me, {
+			name: 'with-github',
+			grants: [
+				{
+					resourceType: 'credential',
+					resourceId: credentialId,
+					permissions: ['secret:use'],
+				},
+			],
+		}),
+	)
+	const ungranted = await runEdge(createProfile(me, { name: 'app-only' }))
 
 	async function visitorNeedRequestFor(profileId: string | null) {
 		const visitorRequest = await runEdge(
@@ -740,10 +750,12 @@ test('credential gap: a profile visitor only reaches a visitor-need credential i
 		return await authority.visitorNeedRequest('github')
 	}
 	const use = async (profileId: string | null) =>
-		await authorize(
-			{ env: t.env, request: await visitorNeedRequestFor(profileId) },
-			'secret:use',
-			credential,
+		await runEdge(
+			authorize(
+				{ env: t.env, request: await visitorNeedRequestFor(profileId) },
+				'secret:use',
+				credential,
+			),
 		)
 
 	// The person, and a profile granted the credential, resolve the need.

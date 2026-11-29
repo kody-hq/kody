@@ -29,10 +29,10 @@ const mockModule = vi.hoisted(() => ({
 		typeof PushSubscriptionStore.deleteArtifactsPushSubscriptionBySourceId
 	>(() => Effect.succeed(true)),
 	listRepoSessionsBySource: vi.fn<typeof RepoSessions.listRepoSessionsBySource>(
-		async () => [],
+		() => Effect.succeed([]),
 	),
 	listRepoSessionsByUser: vi.fn<typeof RepoSessions.listRepoSessionsByUser>(
-		async () => [],
+		() => Effect.succeed([]),
 	),
 	hasArtifactsAccess: vi.fn(),
 }))
@@ -51,7 +51,7 @@ vi.mock('./artifacts-push-subscriptions.ts', () => ({
 		...args: Parameters<
 			typeof PushSubscriptions.deleteArtifactsRepoPushSubscription
 		>
-	) => mockModule.deleteArtifactsRepoPushSubscription(...args),
+	) => effectFromMock(mockModule.deleteArtifactsRepoPushSubscription(...args)),
 }))
 
 vi.mock('./artifacts-push-subscription-store.ts', () => ({
@@ -59,30 +59,34 @@ vi.mock('./artifacts-push-subscription-store.ts', () => ({
 		...args: Parameters<
 			typeof PushSubscriptionStore.getArtifactsPushSubscriptionBySourceId
 		>
-	) => mockModule.getArtifactsPushSubscriptionBySourceId(...args),
+	) =>
+		effectFromMock(mockModule.getArtifactsPushSubscriptionBySourceId(...args)),
 	deleteArtifactsPushSubscriptionBySourceId: (
 		...args: Parameters<
 			typeof PushSubscriptionStore.deleteArtifactsPushSubscriptionBySourceId
 		>
-	) => mockModule.deleteArtifactsPushSubscriptionBySourceId(...args),
+	) =>
+		effectFromMock(
+			mockModule.deleteArtifactsPushSubscriptionBySourceId(...args),
+		),
 }))
 
 vi.mock('./entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>
-		mockModule.getEntitySourceById(...args),
+		effectFromMock(mockModule.getEntitySourceById(...args)),
 	getEntitySourceByIdForUser: (...args: Array<unknown>) =>
-		mockModule.getEntitySourceByIdForUser(...args),
+		effectFromMock(mockModule.getEntitySourceByIdForUser(...args)),
 	listEntitySourcesByUser: (...args: Array<unknown>) =>
-		mockModule.listEntitySourcesByUser(...args),
+		effectFromMock(mockModule.listEntitySourcesByUser(...args)),
 }))
 
 vi.mock('./repo-sessions.ts', () => ({
 	listRepoSessionsBySource: (
 		...args: Parameters<typeof RepoSessions.listRepoSessionsBySource>
-	) => mockModule.listRepoSessionsBySource(...args),
+	) => effectFromMock(mockModule.listRepoSessionsBySource(...args)),
 	listRepoSessionsByUser: (
 		...args: Parameters<typeof RepoSessions.listRepoSessionsByUser>
-	) => mockModule.listRepoSessionsByUser(...args),
+	) => effectFromMock(mockModule.listRepoSessionsByUser(...args)),
 }))
 
 const {
@@ -130,14 +134,16 @@ test('artifact repo cleanup deletes scoped repos and records warning-only failur
 	mockModule.getEntitySourceByIdForUser.mockReturnValue(
 		Effect.succeed(userSource('user-1', 'package-pkg-1')),
 	)
-	mockModule.listRepoSessionsBySource.mockResolvedValueOnce([
-		createRepoSessionRow({
-			id: 'session-1',
-			userId: ownerIdFromStored('user-1'),
-			sourceId: 'source-1',
-			sourceRepoId: 'package-pkg-1',
-		}),
-	])
+	mockModule.listRepoSessionsBySource.mockReturnValueOnce(
+		Effect.succeed([
+			createRepoSessionRow({
+				id: 'session-1',
+				userId: ownerIdFromStored('user-1'),
+				sourceId: 'source-1',
+				sourceRepoId: 'package-pkg-1',
+			}),
+		]),
+	)
 	await expect(
 		runEdge(cleanupArtifactReposForPackage(sourceCleanupInput)),
 	).resolves.toBe(1)
@@ -149,14 +155,16 @@ test('artifact repo cleanup deletes scoped repos and records warning-only failur
 			userSource('user-1', 'job-job-1', 'source-2'),
 		]),
 	)
-	mockModule.listRepoSessionsByUser.mockResolvedValueOnce([
-		createRepoSessionRow({
-			id: 'session-1',
-			userId: ownerIdFromStored('user-1'),
-			sourceId: 'source-1',
-			sourceRepoId: 'package-pkg-1',
-		}),
-	])
+	mockModule.listRepoSessionsByUser.mockReturnValueOnce(
+		Effect.succeed([
+			createRepoSessionRow({
+				id: 'session-1',
+				userId: ownerIdFromStored('user-1'),
+				sourceId: 'source-1',
+				sourceRepoId: 'package-pkg-1',
+			}),
+		]),
+	)
 	await expect(
 		runEdge(
 			cleanupAllUserArtifactRepos({
@@ -167,7 +175,7 @@ test('artifact repo cleanup deletes scoped repos and records warning-only failur
 		),
 	).resolves.toBe(2)
 
-	mockModule.listRepoSessionsByUser.mockResolvedValue([])
+	mockModule.listRepoSessionsByUser.mockReturnValue(Effect.succeed([]))
 	mockModule.getEntitySourceByIdForUser.mockReturnValue(
 		Effect.succeed(userSource('user-other', 'package-pkg-1')),
 	)
@@ -343,3 +351,12 @@ test('account cleanup deletes stored Artifacts push subscriptions before repos',
 	)
 	expect(mockModule.deleteArtifactRepo).toHaveBeenCalledWith('package-pkg-1')
 })
+
+function effectFromMock(value: unknown): Effect.Effect<unknown, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<unknown, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

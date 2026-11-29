@@ -28,13 +28,13 @@ export const collectPublishedPackageArtifactInputPaths = Effect.fn(
 }) {
 	const rootPackage = readRootPackage(input.files)
 	const paths = yield* collectReachableSourceFilePaths({
-			files: input.files,
-			entryPoint: input.entryPoint,
-			rootPackage,
-			...(input.importNodesCache
-				? { importNodesCache: input.importNodesCache }
-				: {}),
-		})
+		files: input.files,
+		entryPoint: input.entryPoint,
+		rootPackage,
+		...(input.importNodesCache
+			? { importNodesCache: input.importNodesCache }
+			: {}),
+	})
 	for (const path of Object.keys(input.files)) {
 		const normalized = normalizePackageWorkspacePath(path)
 		if (

@@ -5,7 +5,6 @@
  * `runRepoChecks`. It never fails a check until the rollout switch flips.
  * With a package loader it also walks the static import closure.
  */
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
@@ -99,30 +98,26 @@ export const computeCapabilityClosure = Effect.fn(
 	const own = declaredPackageCapabilities(input.manifest)
 	const imported = new Set<string>()
 	const closure = yield* scanPackageAppImportClosure({
-				appPackageId: selfId,
-				appFiles: input.sourceFiles,
-				loadPackage: (packageName) =>
-					runEdge(
-						Effect.gen(function* () {
-							if (packageName === input.manifest.name) {
-								return {
-									id: selfId,
-									files: {},
-									manifest: input.manifest as AuthoredPackageJson,
-								}
-							}
-							const loaded = yield* input.loadPackage(packageName)
-							if (loaded) {
-								for (const name of declaredPackageCapabilities(
-									loaded.manifest,
-								)) {
-									imported.add(name)
-								}
-							}
-							return loaded
-						}),
-					),
-			})
+		appPackageId: selfId,
+		appFiles: input.sourceFiles,
+		loadPackage: (packageName) =>
+			Effect.gen(function* () {
+				if (packageName === input.manifest.name) {
+					return {
+						id: selfId,
+						files: {},
+						manifest: input.manifest as AuthoredPackageJson,
+					}
+				}
+				const loaded = yield* input.loadPackage(packageName)
+				if (loaded) {
+					for (const name of declaredPackageCapabilities(loaded.manifest)) {
+						imported.add(name)
+					}
+				}
+				return loaded
+			}),
+	})
 	const effective = new Set([...own, ...imported])
 	const covering = input.manifest.kody.app ? own : effective
 	const needed = new Set([
@@ -203,16 +198,16 @@ export const buildCapabilityDeclarationCheck = Effect.fn(
 		// Past the deadline, stop loading packages; a failed load counts as an
 		// unresolved import instead of discarding what was already found.
 		const boundedLoader: ClosurePackageLoader = (packageName) =>
-			runEdge(
-				Effect.gen(function* () {
-					const now = yield* Clock.currentTimeMillis
-					if (overBudget || now > deadline) {
-						overBudget = true
-						return null
-					}
-					return yield* loadPackage(packageName).pipe(Effect.catch(() => Effect.succeed(null)))
-				}),
-			)
+			Effect.gen(function* () {
+				const now = yield* Clock.currentTimeMillis
+				if (overBudget || now > deadline) {
+					overBudget = true
+					return null
+				}
+				return yield* loadPackage(packageName).pipe(
+					Effect.catch(() => Effect.succeed(null)),
+				)
+			})
 		const closureResult = yield* findClosureGaps({
 			...input,
 			loadPackage: boundedLoader,

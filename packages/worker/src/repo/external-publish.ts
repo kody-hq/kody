@@ -98,10 +98,10 @@ export const finalizePublishedEntitySource = Effect.fn(
 		!resuming
 	) {
 		const lockedPackage = yield* loadLockedSavedPackage({
-					db: input.env.APP_DB,
-					userId: input.source.user_id,
-					packageId: input.source.entity_id,
-				})
+			db: input.env.APP_DB,
+			userId: input.source.user_id,
+			packageId: input.source.entity_id,
+		})
 		if (lockedPackage) {
 			return yield* Effect.fail(
 				createPackagePublishLockedError({
@@ -142,14 +142,14 @@ export const finalizePublishedEntitySource = Effect.fn(
 		// A durable publish acts as the owning org: the profile is derived from
 		// the person behind it, the same one recorded as publisher below.
 		const publisherId = yield* resolvePackageAppPublishingPerson({
-					db: input.env.APP_DB,
-					scope: {
-						orgId: input.source.user_id,
-						packageId: input.source.entity_id,
-					},
-					personId: actorUserId,
-					commit: input.publishedCommit,
-				})
+			db: input.env.APP_DB,
+			scope: {
+				orgId: input.source.user_id,
+				packageId: input.source.entity_id,
+			},
+			personId: actorUserId,
+			commit: input.publishedCommit,
+		})
 		const profile = publisherId
 			? yield* legacy('repo.publishWork.reconcilePackageAppProfile', () =>
 					work.reconcilePackageAppProfile({
@@ -175,10 +175,10 @@ export const finalizePublishedEntitySource = Effect.fn(
 		}
 		if (publisherId) {
 			yield* recordPackageAppPublisher({
-					db: input.env.APP_DB,
-					scope,
-					personId: publisherId,
-				})
+				db: input.env.APP_DB,
+				scope,
+				personId: publisherId,
+			})
 		} else {
 			yield* recordPackageAppPublisherUnknown({ db: input.env.APP_DB, scope })
 		}
@@ -188,12 +188,12 @@ export const finalizePublishedEntitySource = Effect.fn(
 		input.publisherUnknown
 	) {
 		yield* recordPackageAppPublisherUnknown({
-				db: input.env.APP_DB,
-				scope: {
-					orgId: input.source.user_id,
-					packageId: input.source.entity_id,
-				},
-			})
+			db: input.env.APP_DB,
+			scope: {
+				orgId: input.source.user_id,
+				packageId: input.source.entity_id,
+			},
+		})
 	}
 	yield* updateEntitySource(input.env.APP_DB, {
 		id: input.source.id,
@@ -221,10 +221,10 @@ export const finalizePublishedEntitySource = Effect.fn(
 						)
 						if (live?.published_commit !== input.publishedCommit) {
 							yield* deletePublishedSourceSnapshot({
-										env: input.env,
-										sourceId: input.source.id,
-										publishedCommit: input.publishedCommit,
-									})
+								env: input.env,
+								sourceId: input.source.id,
+								publishedCommit: input.publishedCommit,
+							})
 						}
 					}).pipe(
 						Effect.catch((cleanupError) => {
@@ -338,13 +338,13 @@ export const finalizePublishedEntitySource = Effect.fn(
 	// Failures must not unwind an otherwise successful publish — the scheduled
 	// listing-behind backfill retries stuck rows.
 	const listingSynced = yield* syncActiveCommunityListingToPublishedCommit({
-				env: input.env,
-				baseUrl: listingBaseUrl,
-				ownerUserId: input.source.user_id,
-				packageId: input.source.entity_id,
-				publishedCommit: input.publishedCommit,
-				actorUserId: input.actorUserId,
-			}).pipe(
+		env: input.env,
+		baseUrl: listingBaseUrl,
+		ownerUserId: input.source.user_id,
+		packageId: input.source.entity_id,
+		publishedCommit: input.publishedCommit,
+		actorUserId: input.actorUserId,
+	}).pipe(
 		Effect.map((syncResult) => syncResult === 'synced'),
 		Effect.catch((error) => {
 			console.error(
@@ -361,24 +361,24 @@ export const finalizePublishedEntitySource = Effect.fn(
 	if (previousPublishedCommit !== input.publishedCommit && !listingSynced) {
 		const publishedAt = DateTime.formatIso(yield* DateTime.now)
 		yield* notifyFollowsOfPublishedPackage({
-				env: input.env,
-				ownerId: input.source.user_id,
-				packageId: input.source.entity_id,
-				previousCommit: previousPublishedCommit,
-				publishedCommit: input.publishedCommit,
-				publishedAt,
-			})
+			env: input.env,
+			ownerId: input.source.user_id,
+			packageId: input.source.entity_id,
+			previousCommit: previousPublishedCommit,
+			publishedCommit: input.publishedCommit,
+			publishedAt,
+		})
 	}
 	// Best-effort: an active community listing derives its public icon from
 	// the package's published commit, so superseded cached icon revisions are
 	// dropped and the public listing cache is invalidated. Failures must not
 	// unwind an otherwise successful publish.
 	yield* refreshCommunityIconForPackagePublish({
-			env: input.env,
-			userId: input.source.user_id,
-			packageId: input.source.entity_id,
-			publishedCommit: input.publishedCommit,
-		}).pipe(
+		env: input.env,
+		userId: input.source.user_id,
+		packageId: input.source.entity_id,
+		publishedCommit: input.publishedCommit,
+	}).pipe(
 		Effect.catch((error) => {
 			console.error(
 				'community-icon-publish-refresh-failed',
@@ -392,10 +392,10 @@ export const finalizePublishedEntitySource = Effect.fn(
 	// "current" version over a missing stamp.
 	if (stamped) {
 		yield* writePublishedPublishChecksVersion({
-				env: input.env,
-				sourceId: input.source.id,
-				publishedCommit: input.publishedCommit,
-			})
+			env: input.env,
+			sourceId: input.source.id,
+			publishedCommit: input.publishedCommit,
+		})
 	}
 })
 
@@ -493,17 +493,17 @@ export const publishFromExternalRef = Effect.fn('repo.publishFromExternalRef')(
 			sameCommitRepublish &&
 			source.entity_kind === 'package' &&
 			!(yield* packageAppProfileIsCurrent({
-					db: input.env.APP_DB,
-					scope: { orgId: source.user_id, packageId: source.entity_id },
-					personId: input.requestedByUserId ?? null,
-					commit: input.newCommit,
-				}))
+				db: input.env.APP_DB,
+				scope: { orgId: source.user_id, packageId: source.entity_id },
+				personId: input.requestedByUserId ?? null,
+				commit: input.newCommit,
+			}))
 		if (sameCommitRepublish && input.resumeFinalize !== true) {
 			const checksCurrent = yield* publishedPublishChecksAreCurrent({
-						env: input.env,
-						sourceId: source.id,
-						publishedCommit: input.newCommit,
-					})
+				env: input.env,
+				sourceId: source.id,
+				publishedCommit: input.newCommit,
+			})
 			if (checksCurrent && !appProfileStale) {
 				yield* releaseCloneGitObjects()
 				return {
@@ -533,22 +533,22 @@ export const publishFromExternalRef = Effect.fn('repo.publishFromExternalRef')(
 			}
 			if (!isFastForward) {
 				yield* assertPackageSourceOverwriteAllowed({
-						env: input.env,
-						userId: input.userId,
-						source,
-						operation: 'packagePublishExternalPush force publish',
-						confirmed: input.destructiveOverwriteConfirmed,
-					})
+					env: input.env,
+					userId: input.userId,
+					source,
+					operation: 'packagePublishExternalPush force publish',
+					confirmed: input.destructiveOverwriteConfirmed,
+				})
 			}
 		}
 		yield* releaseCloneGitObjects()
 		const lockedPackage =
 			source.entity_kind === 'package' && input.allowLockedPublish !== true
 				? yield* loadLockedSavedPackage({
-							db: input.env.APP_DB,
-							userId: input.userId,
-							packageId: source.entity_id,
-						})
+						db: input.env.APP_DB,
+						userId: input.userId,
+						packageId: source.entity_id,
+					})
 				: null
 		// Locked publishes return after checks and never rebuild, so they must
 		// still pay for full callable/importable esbuild. Defer only when rebuild
@@ -612,12 +612,12 @@ export const publishFromExternalRef = Effect.fn('repo.publishFromExternalRef')(
 			)
 		}
 		yield* assertProfileCanPublishImports({
-				env: input.env,
-				request: input.publisherRequest,
-				ownerUserId: input.userId,
-				packageName: checkedManifest.name,
-				dependencies: checkedManifest.kody?.dependencies,
-			})
+			env: input.env,
+			request: input.publisherRequest,
+			ownerUserId: input.userId,
+			packageName: checkedManifest.name,
+			dependencies: checkedManifest.kody?.dependencies,
+		})
 		// input.files (clone collectFiles) is keyed relative to the repo, while
 		// input.sourceRoot is workspace-prefixed, so scope clone maps by the stored
 		// repo-relative root. checks.sourceFiles is package-relative, so re-key it

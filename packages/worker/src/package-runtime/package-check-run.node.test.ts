@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -21,12 +22,12 @@ const mockModule = vi.hoisted(() => ({
 
 vi.mock('#mcp/capabilities/packages/resolve-package-source.ts', () => ({
 	resolveOwnedPackageSource: (...args: Array<unknown>) =>
-		mockModule.resolveOwnedPackageSource(...args),
+		effectFromMock(mockModule.resolveOwnedPackageSource(...args)),
 }))
 
 vi.mock('#worker/repo/package-check-artifact-build.ts', () => ({
 	runPackageCheckArtifactBuild: (...args: Array<unknown>) =>
-		mockModule.runPackageCheckArtifactBuild(...args),
+		effectFromMock(mockModule.runPackageCheckArtifactBuild(...args)),
 }))
 
 const { runPackageCheckWorkflow } = await import('./package-check-run.ts')
@@ -127,18 +128,22 @@ function createEnv(upload: unknown | null) {
 
 async function run(upload: unknown | null) {
 	mockModule.resolveOwnedPackageSource.mockReset()
-	mockModule.resolveOwnedPackageSource.mockRejectedValue(
-		new Error('Package not found.'),
+	mockModule.resolveOwnedPackageSource.mockReturnValue(
+		Effect.fail(new Error('Package not found.')),
 	)
 	mockModule.runPackageCheckArtifactBuild.mockReset()
 	mockModule.runPackageCheckArtifactBuild.mockImplementation(
-		async (input: {
+		(input: {
 			onChunkDone?: (progress: { done: number; total: number }) => unknown
-		}) => {
-			await input.onChunkDone?.({ done: 1, total: 2 })
-			await input.onChunkDone?.({ done: 2, total: 2 })
-			return { kind: 'bundle', ok: true, message: 'Built 2 artifacts.' }
-		},
+		}) =>
+			Effect.tryPromise({
+				try: async () => {
+					await input.onChunkDone?.({ done: 1, total: 2 })
+					await input.onChunkDone?.({ done: 2, total: 2 })
+					return { kind: 'bundle', ok: true, message: 'Built 2 artifacts.' }
+				},
+				catch: (error) => error,
+			}),
 	)
 	const harness = createEnv(upload)
 	const steps: Array<string> = []
@@ -154,9 +159,10 @@ async function run(upload: unknown | null) {
 				steps.push(name)
 				return await callback()
 			},
-			reportProgress: async (value) => {
-				progress.push(value)
-			},
+			reportProgress: (value) =>
+				Effect.sync(() => {
+					progress.push(value)
+				}),
 		}),
 	)
 	const stored = harness.objects.get(packageRunResultKey(userId, workflowId))
@@ -297,3 +303,12 @@ test('a check run reports an unusable upload as a failed check without running a
 	const missing = await run(null)
 	expect(missing.result?.checks[0]?.message).toMatch(/expired or is missing/)
 })
+
+function effectFromMock(value: unknown): Effect.Effect<unknown, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<unknown, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

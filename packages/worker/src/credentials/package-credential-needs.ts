@@ -112,29 +112,29 @@ export const describePackageCredentialNeeds = Effect.fn(
 	return yield* Effect.gen(function* () {
 		const needs = savedCredentialNeeds(
 			yield* loadPublishedCredentialNeeds({
-					env: input.env,
-					userId: input.ownerUserId,
-					sourceId: input.sourceId,
-					...(input.source ? { source: input.source } : {}),
-					request: input.request,
-					supplierSemanticsEnabled: input.supplierSemanticsEnabled,
-				}),
+				env: input.env,
+				userId: input.ownerUserId,
+				sourceId: input.sourceId,
+				...(input.source ? { source: input.source } : {}),
+				request: input.request,
+				supplierSemanticsEnabled: input.supplierSemanticsEnabled,
+			}),
 		)
 		if (needs.length === 0) return []
 		const [usable, rows] = yield* Effect.all(
 			[
 				listUsableCredentials({
-						env: input.env,
-						request: input.request,
-						packageId: input.packageId,
-					}),
+					env: input.env,
+					request: input.request,
+					packageId: input.packageId,
+				}),
 				loadCredentialMappings({
-						db: input.env.APP_DB,
-						// Same scope a run reads (credential-client resolveMappedNeed).
-						orgId: input.request.org.id,
-						packageId: input.packageId,
-						personId: input.request.actor?.userId ?? null,
-					}),
+					db: input.env.APP_DB,
+					// Same scope a run reads (credential-client resolveMappedNeed).
+					orgId: input.request.org.id,
+					packageId: input.packageId,
+					personId: input.request.actor?.userId ?? null,
+				}),
 			],
 			{ concurrency: 'unbounded' },
 		)

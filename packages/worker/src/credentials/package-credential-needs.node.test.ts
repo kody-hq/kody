@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
@@ -41,6 +42,7 @@ vi.mock('#worker/package-registry/source.ts', () =>
 )
 
 async function setup() {
+	// effect-migration: needs packages/worker/src/test-support/package-credential-mapping-fixture.ts:setupPackageCredentialMappingFixture savedPackage is an unrun Effect (fixture awaits getSavedPackageById)
 	const t = await setupPackageCredentialMappingFixture({
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
@@ -86,7 +88,7 @@ async function setup() {
 			).searchParams,
 		)
 		const scope = await scopeFor('bea', 'owner')
-		const { view } = await resolveCredentialApproval(scope, proposal)
+		const { view } = await runEdge(resolveCredentialApproval(scope, proposal))
 		return approveCredentialProposal({
 			scope,
 			proposal,
@@ -151,26 +153,28 @@ test('your own default wins over the org default, and a default you cannot Use f
 
 test('executor needs read as visitor-supplied, and only provider matches are listed', async () => {
 	const t = await setup()
-	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue([
-		{
-			key: 'code',
-			kind: 'secret',
-			provider: 'github',
-			description: 'Read repositories',
-			multiple: false,
-			supplier: 'executor',
-			required: true,
-		},
-		{
-			key: 'chat',
-			kind: 'secret',
-			provider: 'slack',
-			description: 'Post a summary',
-			multiple: false,
-			supplier: 'executor',
-			required: false,
-		},
-	])
+	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockReturnValue(
+		Effect.succeed([
+			{
+				key: 'code',
+				kind: 'secret',
+				provider: 'github',
+				description: 'Read repositories',
+				multiple: false,
+				supplier: 'executor',
+				required: true,
+			},
+			{
+				key: 'chat',
+				kind: 'secret',
+				provider: 'slack',
+				description: 'Post a summary',
+				multiple: false,
+				supplier: 'executor',
+				required: false,
+			},
+		]),
+	)
 	await t.storeKey('gh-token', 'github')
 	await t.storeKey('unlabeled', 'github')
 	await t.env.APP_DB.prepare(

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import type { ClosurePackage } from '#worker/package-codemods/package-app-capability-closure.ts'
@@ -192,7 +193,7 @@ const importsHelper = {
 }
 
 function loaderFor(packages: Record<string, ClosurePackage>) {
-	return async (name: string) => packages[name] ?? null
+	return (name: string) => Effect.succeed(packages[name] ?? null)
 }
 
 test('the effective set adds what imported packages declare', async () => {
@@ -280,9 +281,13 @@ test('a loader failure is reported instead of failing the check', async () => {
 		buildCapabilityDeclarationCheck({
 			manifest: appManifest(['secretList']),
 			sourceFiles: importsHelper,
-			loadPackage: async () => {
-				throw new Error('boom')
-			},
+			loadPackage: () =>
+				Effect.tryPromise({
+					try: async () => {
+						throw new Error('boom')
+					},
+					catch: (error) => error,
+				}),
 		}),
 	)
 	expect(check).toMatchObject({ kind: 'capabilities', ok: true })
@@ -294,7 +299,7 @@ test('a closure walk past its budget is reported instead of holding publish', as
 		buildCapabilityDeclarationCheck({
 			manifest: appManifest(['secretList']),
 			sourceFiles: importsHelper,
-			loadPackage: () => new Promise(() => {}),
+			loadPackage: () => Effect.never,
 			closureBudgetMs: 10,
 		}),
 	)
@@ -309,11 +314,15 @@ test('a failing import keeps the gaps already found in other imports', async () 
 				'index.ts':
 					"import { listSecrets } from 'kody:@example/helper'\nimport { other } from 'kody:@example/other'\nexport default async () => [listSecrets(), other()]\n",
 			},
-			loadPackage: async (name) => {
-				if (name === '@example/helper')
-					return helperPackage({ capabilities: ['secretList'] })
-				throw new Error('boom')
-			},
+			loadPackage: (name) =>
+				Effect.tryPromise({
+					try: async () => {
+						if (name === '@example/helper')
+							return helperPackage({ capabilities: ['secretList'] })
+						throw new Error('boom')
+					},
+					catch: (error) => error,
+				}),
 		}),
 	)
 	expect(check?.message).toContain('secretList')

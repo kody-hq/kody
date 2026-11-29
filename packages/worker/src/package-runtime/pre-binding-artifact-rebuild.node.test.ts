@@ -13,24 +13,19 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('./published-importable-artifact-backfill.ts', () => ({
 	listCandidatePackages: (...args: Array<unknown>) =>
-		Effect.tryPromise({
-			try: async () => mocks.listCandidatePackages(...args),
-			catch: (error) => error,
-		}),
+		effectFromMock(mocks.listCandidatePackages(...args)),
 }))
 vi.mock('#worker/package-registry/source.ts', () => ({
 	loadPackageSourceRowForUser: (...args: Array<unknown>) =>
-		mocks.loadPackageSourceRowForUser(...args),
+		effectFromMock(mocks.loadPackageSourceRowForUser(...args)),
 	loadPackageManifestForSource: (...args: Array<unknown>) =>
-		mocks.loadPackageManifestForSource(...args),
+		effectFromMock(mocks.loadPackageManifestForSource(...args)),
 }))
 vi.mock('./published-bundle-artifacts.ts', () => ({
 	loadPublishedBundleArtifactsForPackageTargets: (...args: Array<unknown>) =>
-		Effect.tryPromise({
-			try: async () =>
-				mocks.loadPublishedBundleArtifactsForPackageTargets(...args),
-			catch: (error) => error,
-		}),
+		effectFromMock(
+			mocks.loadPublishedBundleArtifactsForPackageTargets(...args),
+		),
 	publishedBundleArtifactForPackageTarget: ({
 		target,
 		loadedByIdentity,
@@ -44,7 +39,7 @@ vi.mock('./published-runtime-artifacts.ts', () => ({
 }))
 vi.mock('#mcp/capabilities/repo/package-artifact-rebuild.ts', () => ({
 	rebuildPublishedPackageArtifactsViaRepoSession: (...args: Array<unknown>) =>
-		mocks.rebuild(...args),
+		effectFromMock(mocks.rebuild(...args)),
 }))
 
 const { runPreBindingArtifactRebuild } =
@@ -95,37 +90,45 @@ const browser = artifact({
 
 beforeEach(() => {
 	vi.clearAllMocks()
-	mocks.listCandidatePackages.mockResolvedValue({
-		packages: [{ id: 'pkg-1', userId: owner, sourceId: 'src-1' }],
-		nextCursor: null,
-	})
-	mocks.loadPackageSourceRowForUser.mockResolvedValue({
-		published_commit: 'c1',
-	})
-	mocks.loadPackageManifestForSource.mockResolvedValue({
-		manifest: {
-			name: 'demo',
-			exports: { '.': './index.ts' },
-			kody: {
-				id: 'demo',
-				description: 'demo',
-				app: { entry: './app.ts', client: './client.ts' },
-				jobs: {
-					nightly: {
-						entry: './job.ts',
-						schedule: { type: 'interval', every: '1d' },
+	mocks.listCandidatePackages.mockReturnValue(
+		Effect.succeed({
+			packages: [{ id: 'pkg-1', userId: owner, sourceId: 'src-1' }],
+			nextCursor: null,
+		}),
+	)
+	mocks.loadPackageSourceRowForUser.mockReturnValue(
+		Effect.succeed({
+			published_commit: 'c1',
+		}),
+	)
+	mocks.loadPackageManifestForSource.mockReturnValue(
+		Effect.succeed({
+			manifest: {
+				name: 'demo',
+				exports: { '.': './index.ts' },
+				kody: {
+					id: 'demo',
+					description: 'demo',
+					app: { entry: './app.ts', client: './client.ts' },
+					jobs: {
+						nightly: {
+							entry: './job.ts',
+							schedule: { type: 'interval', every: '1d' },
+						},
 					},
 				},
 			},
-		},
-	})
-	mocks.loadPublishedBundleArtifactsForPackageTargets.mockResolvedValue(
-		new Map<string, unknown>([
-			['module', staleMixed],
-			['job', staleSingle],
-			['importable-module', current],
-			['app-client', browser],
-		]),
+		}),
+	)
+	mocks.loadPublishedBundleArtifactsForPackageTargets.mockReturnValue(
+		Effect.succeed(
+			new Map<string, unknown>([
+				['module', staleMixed],
+				['job', staleSingle],
+				['importable-module', current],
+				['app-client', browser],
+			]),
+		),
 	)
 })
 
@@ -148,11 +151,13 @@ test('dry run counts stale isolate targets, including mixed bundles', async () =
 
 test('apply force-rebuilds only stale targets at the published commit', async () => {
 	mocks.rebuild.mockImplementation(async () => {
-		mocks.loadPublishedBundleArtifactsForPackageTargets.mockResolvedValue(
-			new Map([
-				['module', current],
-				['job', current],
-			]),
+		mocks.loadPublishedBundleArtifactsForPackageTargets.mockReturnValue(
+			Effect.succeed(
+				new Map([
+					['module', current],
+					['job', current],
+				]),
+			),
 		)
 	})
 	const result = await runEdge(
@@ -192,11 +197,13 @@ test('apply reports a rebuilt target that still reads pre-binding as unverified,
 
 test('apply with maxTargets rebuilds part of a package and reports what is left', async () => {
 	mocks.rebuild.mockImplementation(async () => {
-		mocks.loadPublishedBundleArtifactsForPackageTargets.mockResolvedValue(
-			new Map([
-				['module', current],
-				['job', staleSingle],
-			]),
+		mocks.loadPublishedBundleArtifactsForPackageTargets.mockReturnValue(
+			Effect.succeed(
+				new Map([
+					['module', current],
+					['job', staleSingle],
+				]),
+			),
 		)
 	})
 	const result = await runEdge(
@@ -221,8 +228,8 @@ test('apply with maxTargets rebuilds part of a package and reports what is left'
 
 test('apply reports a failure when a rebuilt target is missing afterwards', async () => {
 	mocks.rebuild.mockImplementation(async () => {
-		mocks.loadPublishedBundleArtifactsForPackageTargets.mockResolvedValue(
-			new Map([['module', current]]),
+		mocks.loadPublishedBundleArtifactsForPackageTargets.mockReturnValue(
+			Effect.succeed(new Map([['module', current]])),
 		)
 	})
 	const result = await runEdge(
@@ -242,8 +249,8 @@ test('apply reports a failure when a rebuilt target is missing afterwards', asyn
 
 test('apply skips the rebuild when the published commit moves', async () => {
 	mocks.loadPackageSourceRowForUser
-		.mockResolvedValueOnce({ published_commit: 'c1' })
-		.mockResolvedValueOnce({ published_commit: 'c2' })
+		.mockReturnValueOnce(Effect.succeed({ published_commit: 'c1' }))
+		.mockReturnValueOnce(Effect.succeed({ published_commit: 'c2' }))
 	const result = await runEdge(
 		runPreBindingArtifactRebuild({
 			env,
@@ -257,16 +264,18 @@ test('apply skips the rebuild when the published commit moves', async () => {
 })
 
 test('a package with only other-commit artifacts is reported, not current', async () => {
-	mocks.loadPublishedBundleArtifactsForPackageTargets.mockResolvedValue(
-		new Map([
-			[
-				'module',
-				{
-					...current,
-					artifact: { ...current.artifact, publishedCommit: 'c0' },
-				},
-			],
-		]),
+	mocks.loadPublishedBundleArtifactsForPackageTargets.mockReturnValue(
+		Effect.succeed(
+			new Map([
+				[
+					'module',
+					{
+						...current,
+						artifact: { ...current.artifact, publishedCommit: 'c0' },
+					},
+				],
+			]),
+		),
 	)
 	const result = await runEdge(
 		runPreBindingArtifactRebuild({
@@ -287,15 +296,17 @@ test('a package with only other-commit artifacts is reported, not current', asyn
 
 test('apply fails when the published commit moves during the rebuild', async () => {
 	mocks.loadPackageSourceRowForUser
-		.mockResolvedValueOnce({ published_commit: 'c1' })
-		.mockResolvedValueOnce({ published_commit: 'c1' })
-		.mockResolvedValueOnce({ published_commit: 'c2' })
+		.mockReturnValueOnce(Effect.succeed({ published_commit: 'c1' }))
+		.mockReturnValueOnce(Effect.succeed({ published_commit: 'c1' }))
+		.mockReturnValueOnce(Effect.succeed({ published_commit: 'c2' }))
 	mocks.rebuild.mockImplementation(async () => {
-		mocks.loadPublishedBundleArtifactsForPackageTargets.mockResolvedValue(
-			new Map([
-				['module', current],
-				['job', current],
-			]),
+		mocks.loadPublishedBundleArtifactsForPackageTargets.mockReturnValue(
+			Effect.succeed(
+				new Map([
+					['module', current],
+					['job', current],
+				]),
+			),
 		)
 	})
 	const result = await runEdge(
@@ -308,3 +319,12 @@ test('apply fails when the published commit moves during the rebuild', async () 
 	expect(mocks.rebuild).toHaveBeenCalledTimes(1)
 	expect(result).toMatchObject({ rebuiltPackages: 0, failedPackages: 1 })
 })
+
+function effectFromMock(value: unknown): Effect.Effect<unknown, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<unknown, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

@@ -45,9 +45,7 @@ export const partitionSecretPlaceholderRequestPlacementHits = Effect.fn(
 	const blocked: Array<SecretPlaceholderRequestPlacementHit> = []
 	const allowed: Array<SecretPlaceholderRequestPlacementHit> = []
 	if (input.hits.length === 0) return { blocked, allowed }
-	const orgSlug =
-		(yield* getOrgById(input.db, input.ownerId))
-			?.slug ?? null
+	const orgSlug = (yield* getOrgById(input.db, input.ownerId))?.slug ?? null
 	const allowances = new Map<string, CredentialAllowance>()
 	const allowanceOf = Effect.fn(
 		'secret-placeholder-request-placement-allowance.allowanceOf',
@@ -105,25 +103,25 @@ const readCredentialAllowance = Effect.fn(
 }): Effect.fn.Return<CredentialAllowance, unknown> {
 	if (input.hit.nameKind === 'secret') {
 		const stored = yield* readStoredCredentialPlacement({
-				db: input.db,
-				orgId: ownerIdFromStored(input.ownerId),
-				name: input.hit.name,
-			})
+			db: input.db,
+			orgId: ownerIdFromStored(input.ownerId),
+			name: input.hit.name,
+		})
 		if (!stored) return { credentialId: null, effective: null }
 		return {
 			credentialId: stored.id,
 			effective: yield* resolveEffectiveFillPlacement({
-					db: input.db,
-					credentialId: stored.id,
-					stored: stored.placement,
-				}),
+				db: input.db,
+				credentialId: stored.id,
+				stored: stored.placement,
+			}),
 		}
 	}
 	const credentialId = yield* getIntegrationCredentialId({
-			db: input.db,
-			userId: input.ownerId,
-			name: input.hit.name,
-		})
+		db: input.db,
+		userId: input.ownerId,
+		name: input.hit.name,
+	})
 	if (!credentialId) return { credentialId: null, effective: null }
 	return {
 		credentialId,
@@ -132,10 +130,10 @@ const readCredentialAllowance = Effect.fn(
 				db: input.db,
 				credentialId,
 				stored: yield* getIntegrationFillPlacement({
-						db: input.db,
-						userId: input.ownerId,
-						name: input.hit.name,
-					}),
+					db: input.db,
+					userId: input.ownerId,
+					name: input.hit.name,
+				}),
 			}
 			return yield* resolveEffectiveFillPlacement(placementInput)
 		}),

@@ -1,14 +1,11 @@
 import { packageWasmModulesFlagKey } from '#universal/feature-flags/registry.ts'
 import { isFeatureEnabledForAnonymousOrg } from '#worker/feature-flags/service.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
-import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import {
-	outbound,
-	type OutboundCallError,
+	OutboundCallError,
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
-import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 
 /**
  * Whether the org that owns a package may publish `.wasm` imports. Keyed on
@@ -18,15 +15,17 @@ import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 export const isPackageWasmModulesEnabledForOwner = Effect.fn(
 	'package-wasm-flag.isPackageWasmModulesEnabledForOwner',
 )(function* (db: D1Database, ownerId: string) {
-	return yield* outbound(
-		'feature_flags.package_wasm_modules',
-		() =>
-			isFeatureEnabledForAnonymousOrg(db, packageWasmModulesFlagKey, ownerId),
-		{ timeout: Duration.millis(outboundTimeoutMs.d1) },
+	return yield* isFeatureEnabledForAnonymousOrg(
+		db,
+		packageWasmModulesFlagKey,
+		ownerId,
 	).pipe(
-		Effect.catch((error: OutboundCallError) =>
+		Effect.catch((error) =>
 			Effect.sync(() => {
-				reportHandledError('package_wasm_modules_flag', outboundCause(error))
+				reportHandledError(
+					'package_wasm_modules_flag',
+					error instanceof OutboundCallError ? outboundCause(error) : error,
+				)
 				return false
 			}),
 		),

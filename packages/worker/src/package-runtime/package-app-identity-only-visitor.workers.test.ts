@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
@@ -47,34 +48,40 @@ test(
 	{ timeout: 120_000 },
 	async () => {
 		const t = await setup()
-		const [setCookie] = await createPackageAppSessionCookie({
-			env,
-			session: { stableUserId: t.ownerId, username: t.username },
-			slug: 'visitor-app',
-			secure: true,
-			expiresAt: Date.now() + 60_000,
-		})
+		const [setCookie] = await runEdge(
+			createPackageAppSessionCookie({
+				env,
+				session: { stableUserId: t.ownerId, username: t.username },
+				slug: 'visitor-app',
+				secure: true,
+				expiresAt: Date.now() + 60_000,
+			}),
+		)
 		const request = new Request(
 			`https://kody.dev/@${t.username}/packages/visitor-app`,
 			{ headers: { Cookie: setCookie?.split(';')[0] ?? '' } },
 		)
-		const parsedSession = await readPackageAppSession({
-			request,
-			env,
-			slug: 'visitor-app',
-		})
+		const parsedSession = await runEdge(
+			readPackageAppSession({
+				request,
+				env,
+				slug: 'visitor-app',
+			}),
+		)
 		expect(parsedSession?.session.stableUserId).toBe(t.ownerId)
 		const authorized = parsedSession
-			? await authorizePackageAppVisitorForOrg({
-					env,
-					stableUserId: parsedSession.session.stableUserId,
-					issuedAt: parsedSession.issuedAt,
-					handle: t.username,
-					kodyId: 'visitor-app',
-				})
+			? await runEdge(
+					authorizePackageAppVisitorForOrg({
+						env,
+						stableUserId: parsedSession.session.stableUserId,
+						issuedAt: parsedSession.issuedAt,
+						handle: t.username,
+						kodyId: 'visitor-app',
+					}),
+				)
 			: null
 		expect(authorized?.kind).toBe('ok')
-		const response = await handlePackageAppRequest(request, env)
+		const response = await runEdge(handlePackageAppRequest(request, env))
 		expect(
 			response.status,
 			response.headers.get('Location') ?? 'no redirect location',

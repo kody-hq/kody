@@ -813,11 +813,11 @@ export function requestArtifactsEnvelope<T>(
 ): Effect.Effect<ArtifactApiEnvelope<T>, unknown> {
 	return Effect.gen(function* () {
 		const response = yield* client.rawRequest({
-				method: input.method,
-				path: input.path,
-				query: input.query,
-				body: input.body,
-			})
+			method: input.method,
+			path: input.path,
+			query: input.query,
+			body: input.body,
+		})
 		const envelope = response.body as ArtifactApiEnvelope<T> | null
 		if (!envelope?.success) {
 			const primaryError = envelope?.errors?.[0]

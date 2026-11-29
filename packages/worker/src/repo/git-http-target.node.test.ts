@@ -79,36 +79,44 @@ function seedCrossOrgPackage(input?: {
 }) {
 	const ownerHandle = input?.ownerHandle ?? 'kody'
 	const repoName = input?.repoName ?? 'issue-triage'
-	findPublicOwnerIdentityByHandle.mockResolvedValue({
-		handle: ownerHandle,
-		ownerId: resourceOwnerId,
-	})
-	resolvePackagePageUrl.mockResolvedValue({
-		kind: 'package',
-		username: ownerHandle,
-		kodyId: repoName,
-		userId: resourceOwnerId,
-		savedPackage: {
-			id: packageId,
-			user_id: resourceOwnerId,
-			kody_id: repoName,
-			name: `@${ownerHandle}/${repoName}`,
-		},
-		listingId: null,
-		listingKodyId: null,
-	})
-	loadOrgBindingForOrg.mockResolvedValue({
-		org: { id: resourceOwnerId, slug: ownerHandle },
-		role: 'owner',
-	})
-	computeEffectivePermissions.mockResolvedValue({
-		orgId: resourceOwnerId,
-		isOwner: true,
-		permissions: new Set(['package:read', 'package:write']),
-		resourcePermissions: new Map(),
-		credentialScopes: new Set(['package:read', 'package:write']),
-	})
-	viewerCanReadSavedPackage.mockResolvedValue(true)
+	findPublicOwnerIdentityByHandle.mockReturnValue(
+		Effect.succeed({
+			handle: ownerHandle,
+			ownerId: resourceOwnerId,
+		}),
+	)
+	resolvePackagePageUrl.mockReturnValue(
+		Effect.succeed({
+			kind: 'package',
+			username: ownerHandle,
+			kodyId: repoName,
+			userId: resourceOwnerId,
+			savedPackage: {
+				id: packageId,
+				user_id: resourceOwnerId,
+				kody_id: repoName,
+				name: `@${ownerHandle}/${repoName}`,
+			},
+			listingId: null,
+			listingKodyId: null,
+		}),
+	)
+	loadOrgBindingForOrg.mockReturnValue(
+		Effect.succeed({
+			org: { id: resourceOwnerId, slug: ownerHandle },
+			role: 'owner',
+		}),
+	)
+	computeEffectivePermissions.mockReturnValue(
+		Effect.succeed({
+			orgId: resourceOwnerId,
+			isOwner: true,
+			permissions: new Set(['package:read', 'package:write']),
+			resourcePermissions: new Map(),
+			credentialScopes: new Set(['package:read', 'package:write']),
+		}),
+	)
+	viewerCanReadSavedPackage.mockReturnValue(Effect.succeed(true))
 	getEntitySourceByEntity.mockImplementation(() =>
 		Effect.succeed({
 			id: sourceId,
@@ -118,7 +126,7 @@ function seedCrossOrgPackage(input?: {
 			repo_id: repoId,
 		}),
 	)
-	getUserRepoByName.mockResolvedValue(null)
+	getUserRepoByName.mockReturnValue(Effect.succeed(null))
 }
 
 test('parseGitCredentialRepoPath accepts @owner/name.git shapes', () => {
@@ -180,9 +188,9 @@ test('resolveGitHttpTargetAccess authorizes by resource-owner membership across 
 test('resolveGitHttpTargetAccess returns null when the viewer is not in the resource org', async () => {
 	resetMocks()
 	seedCrossOrgPackage()
-	loadOrgBindingForOrg.mockResolvedValue(null)
-	computeEffectivePermissions.mockResolvedValue(null)
-	viewerCanReadSavedPackage.mockResolvedValue(false)
+	loadOrgBindingForOrg.mockReturnValue(Effect.succeed(null))
+	computeEffectivePermissions.mockReturnValue(Effect.succeed(null))
+	viewerCanReadSavedPackage.mockReturnValue(Effect.succeed(false))
 
 	const access = await runEdge(
 		resolveGitHttpTargetAccess({

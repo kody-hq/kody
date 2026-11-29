@@ -154,21 +154,21 @@ export const loadPackageMappingScope = Effect.fn(
 	const [needs, usable, triggers] = yield* Effect.all(
 		[
 			loadPublishedCredentialNeeds({
-					env: input.env,
-					userId: savedPackage.userId,
-					sourceId: savedPackage.sourceId,
-					request: input.request,
-				}).pipe(Effect.map(savedCredentialNeeds)),
+				env: input.env,
+				userId: savedPackage.userId,
+				sourceId: savedPackage.sourceId,
+				request: input.request,
+			}).pipe(Effect.map(savedCredentialNeeds)),
 			listUsableCredentials({
-					env: input.env,
-					request: input.request,
-					packageId: savedPackage.id,
-				}),
+				env: input.env,
+				request: input.request,
+				packageId: savedPackage.id,
+			}),
 			listDeclaredTriggers({
-					env: input.env,
-					baseUrl: input.baseUrl,
-					savedPackage,
-				}),
+				env: input.env,
+				baseUrl: input.baseUrl,
+				savedPackage,
+			}),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -181,12 +181,12 @@ export const loadPackageMappingScope = Effect.fn(
 			.map((enablement) => enablement.id),
 	)
 	const rows = yield* loadCredentialMappings({
-			db: input.env.APP_DB,
-			orgId: savedPackage.userId,
-			packageId: savedPackage.id,
-			personId: actorId,
-			enablementIds: ownEnablementIds,
-		})
+		db: input.env.APP_DB,
+		orgId: savedPackage.userId,
+		packageId: savedPackage.id,
+		personId: actorId,
+		enablementIds: ownEnablementIds,
+	})
 	const usernames = yield* loadUsernames(
 		input.env.APP_DB,
 		rows.map((row) => row.updatedByUserId ?? ''),
@@ -640,9 +640,9 @@ export const buildPackageCredentialsView = Effect.fn(
 		},
 	)
 	const listed = yield* listCredentialsForViewer({
-			env: scope.env,
-			request: scope.request,
-		})
+		env: scope.env,
+		request: scope.request,
+	})
 	return {
 		ok: true,
 		package: {

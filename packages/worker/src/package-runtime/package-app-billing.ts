@@ -52,7 +52,10 @@ export const resolvePackageAppBilling = Effect.fn(
 }): Effect.fn.Return<RequestBilling | null> {
 	const { visitor } = input
 	if (!visitor || visitor.role !== null || input.internetVisible) return null
-	const visitorPersonalOrgId: OwnerId | null = yield* loadOrgBindingForPerson(input.db, visitor.userId).pipe(
+	const visitorPersonalOrgId: OwnerId | null = yield* loadOrgBindingForPerson(
+		input.db,
+		visitor.userId,
+	).pipe(
 		Effect.map((binding): OwnerId | null => binding.org.id),
 		Effect.catch((error) =>
 			Effect.sync(() => {

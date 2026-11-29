@@ -22,7 +22,7 @@ async function external(bytes: Uint8Array = wasmBytes) {
 	return {
 		path: 'vendor/engine.wasm',
 		url,
-		sha256: await sha256Hex(bytes),
+		sha256: await runEdge(sha256Hex(bytes)),
 		target: 'server' as const,
 	}
 }
@@ -206,7 +206,10 @@ test('graph prep reads only reachable externals, once per request scope', async 
 			entryPoint,
 			wasmExternalScope,
 		})
-	const [a, b] = await Promise.all([prepare('src/a.ts'), prepare('src/b.ts')])
+	const [a, b] = await Promise.all([
+		runEdge(prepare('src/a.ts')),
+		runEdge(prepare('src/b.ts')),
+	])
 	expect(get).toHaveBeenCalledTimes(1)
 	expect(get).toHaveBeenCalledWith(
 		`sha256/${used.sha256.slice(0, 2)}/${used.sha256}.wasm`,

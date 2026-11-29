@@ -1038,11 +1038,11 @@ export const findWorkflowRunByIdempotencyKey = Effect.fn(
 	if (!trimmedKey) return null
 	const bindingName = input.bindingName ?? dynamicCallableWorkflowsBindingName
 	const projection = yield* findWorkflowProjectionByIdempotencyKey({
-				env: input.env as Env,
-				userId: input.userId,
-				idempotencyKey: trimmedKey,
-				bindingName,
-			})
+		env: input.env as Env,
+		userId: input.userId,
+		idempotencyKey: trimmedKey,
+		bindingName,
+	})
 	return projection
 		? mapWorkflowProjectionToInspection(projection, input.userId)
 		: null
@@ -1054,10 +1054,10 @@ const getWorkflowRunForUser = Effect.fnUntraced(function* (input: {
 	id: string
 }): Effect.fn.Return<WorkflowRunInspection | null, unknown> {
 	const projection = yield* getWorkflowProjection({
-			env: input.env as Env,
-			userId: input.userId,
-			id: input.id,
-		})
+		env: input.env as Env,
+		userId: input.userId,
+		id: input.id,
+	})
 	return projection
 		? mapWorkflowProjectionToInspection(projection, input.userId)
 		: null
@@ -1083,10 +1083,10 @@ export const getPackageRunForUser = Effect.fn(
 > {
 	const env = input.env as Env
 	const projection = yield* getWorkflowProjection({
-			env,
-			userId: input.userId,
-			id: input.id,
-		})
+		env,
+		userId: input.userId,
+		id: input.id,
+	})
 	if (
 		!projection ||
 		projection.sourceType !== 'inline' ||
@@ -1263,10 +1263,10 @@ const projectWorkflowRun = Effect.fnUntraced(function* (input: {
 }) {
 	const env = input.env as Env
 	const existing = yield* getWorkflowProjection({
-			env,
-			userId: input.userId,
-			id: input.id,
-		})
+		env,
+		userId: input.userId,
+		id: input.id,
+	})
 	// Terminal stickiness: a later queued/running/creating write must not
 	// regress cancelled/complete/errored/terminated projections.
 	if (
@@ -1286,10 +1286,10 @@ const projectWorkflowRun = Effect.fnUntraced(function* (input: {
 		createdAt: input.createdAt ?? existing?.createdAt ?? null,
 	})
 	yield* upsertWorkflowProjection({
-			env,
-			userId: input.userId,
-			projection,
-		})
+		env,
+		userId: input.userId,
+		projection,
+	})
 })
 
 const updateWorkflowRunStatus = Effect.fnUntraced(function* (input: {
@@ -1387,9 +1387,9 @@ const resolveWorkflowPayload = Effect.fnUntraced(function* (input: {
 		)
 	}
 	const savedPackage = yield* resolveSavedPackageRef(input.env.APP_DB, {
-			userId: input.userId,
-			ref: packageIdOrKodyId,
-		})
+		userId: input.userId,
+		ref: packageIdOrKodyId,
+	})
 	if (!savedPackage) {
 		throw new Error(
 			`Package "${packageIdOrKodyId}" was not found or is not owned by the current user.`,
@@ -1398,9 +1398,9 @@ const resolveWorkflowPayload = Effect.fnUntraced(function* (input: {
 	const sourceRevision = input.body.sourceRevision ?? 'latest'
 	// Enqueue provenance: the revision an attempt would run if it started now.
 	const sourceRow = yield* getEntitySourceByIdForUser(input.env.APP_DB, {
-			id: savedPackage.sourceId,
-			userId: input.userId,
-		})
+		id: savedPackage.sourceId,
+		userId: input.userId,
+	})
 	const enqueuedCommit = sourceRow?.published_commit?.trim() || null
 	if (sourceRevision === 'pinned' && !enqueuedCommit) {
 		throw new Error(
@@ -1557,10 +1557,10 @@ export const createDynamicCallableWorkflow = Effect.fn(
 		status: creatingWorkflowProjectionStatus,
 	})
 	const reservation = yield* reserveWorkflowProjectionSlot({
-			env,
-			userId: input.userId,
-			projection: reservationProjection,
-		})
+		env,
+		userId: input.userId,
+		projection: reservationProjection,
+	})
 	if (!reservation.reserved) {
 		// Insert-only reserve refused to clobber queued/running/terminal.
 		return createWorkflowCreateResultFromRow(
@@ -1569,19 +1569,19 @@ export const createDynamicCallableWorkflow = Effect.fn(
 	}
 
 	const releaseCreatingReservation = deleteWorkflowProjectionIfCreating({
-				env,
-				userId: input.userId,
-				id,
-			})
+		env,
+		userId: input.userId,
+		id,
+	})
 
 	// APP_DB remains for entitlement plan lookup only (not workflow projection).
 	yield* assertWithinEntitlement({
-			db: input.env.APP_DB,
-			userId: payload.userId,
-			email: input.userEmail,
-			resource: 'concurrent_workflows',
-			getCurrent: () => Promise.resolve(reservation.countBeforeReservation),
-		}).pipe(
+		db: input.env.APP_DB,
+		userId: payload.userId,
+		email: input.userEmail,
+		resource: 'concurrent_workflows',
+		getCurrent: () => Promise.resolve(reservation.countBeforeReservation),
+	}).pipe(
 		Effect.catchCause((cause) =>
 			releaseCreatingReservation.pipe(Effect.andThen(Effect.failCause(cause))),
 		),
@@ -1768,10 +1768,10 @@ export const cancelWorkflowRunForUser = Effect.fn(
 		// may still own a `creating` reservation; reporting cancelled here would
 		// let that create overtake with queued/running.
 		const latestMissing = yield* getWorkflowProjection({
-				env,
-				userId: input.userId,
-				id: row.id,
-			})
+			env,
+			userId: input.userId,
+			id: row.id,
+		})
 		if (!latestMissing) {
 			throw new Error(
 				`Workflow run "${row.id}" disappeared while cancelling for the current user.`,
@@ -1807,10 +1807,10 @@ export const cancelWorkflowRunForUser = Effect.fn(
 	// after a successful cancelled projection can still flip the row back; the
 	// next listWorkflowRunsForUser refresh then projects engine `terminated`.
 	const beforeCancel = yield* getWorkflowProjection({
-			env,
-			userId: input.userId,
-			id: row.id,
-		})
+		env,
+		userId: input.userId,
+		id: row.id,
+	})
 	if (!beforeCancel) {
 		throw new Error(
 			`Workflow run "${row.id}" disappeared while cancelling for the current user.`,
@@ -1838,10 +1838,10 @@ export const cancelWorkflowRunForUser = Effect.fn(
 		createdAt: beforeCancelRun.createdAt,
 	})
 	const projected = yield* getWorkflowProjection({
-			env,
-			userId: input.userId,
-			id: row.id,
-		})
+		env,
+		userId: input.userId,
+		id: row.id,
+	})
 	if (!projected) {
 		throw new Error(
 			`Workflow run "${row.id}" disappeared while cancelling for the current user.`,
@@ -1889,7 +1889,8 @@ export const cancelActiveWorkflowRunsForUser = Effect.fn(
 	for (const status of workflowProjectionReservationStatuses) {
 		let cursor: string | null = null
 		do {
-			const page = yield* listWorkflowProjections({
+			const page: Effect.Success<ReturnType<typeof listWorkflowProjections>> =
+				yield* listWorkflowProjections({
 					env,
 					userId: input.userId,
 					status,
@@ -1971,10 +1972,10 @@ export const listWorkflowRunPageForUser = Effect.fn(
 
 	if (!statusFilter) {
 		const listed = yield* listWorkflowProjections({
-				...shared,
-				limit,
-				cursor,
-			})
+			...shared,
+			limit,
+			cursor,
+		})
 		const rows = listed.projections.map((projection) =>
 			mapWorkflowProjectionToInspection(projection, input.userId),
 		)
@@ -1995,11 +1996,11 @@ export const listWorkflowRunPageForUser = Effect.fn(
 	const [exact, activeProjections] = yield* Effect.all(
 		[
 			listWorkflowProjections({
-					...shared,
-					status: statusFilter,
-					limit,
-					cursor,
-				}),
+				...shared,
+				status: statusFilter,
+				limit,
+				cursor,
+			}),
 			listAllActiveWorkflowProjections(shared),
 		],
 		{ concurrency: 'unbounded' },
@@ -2050,11 +2051,14 @@ const listAllActiveWorkflowProjections = Effect.fnUntraced(function* (shared: {
 	since?: string | null
 }) {
 	const projections: Array<
-		Awaited<ReturnType<typeof listWorkflowProjections>>['projections'][number]
+		Effect.Success<
+			ReturnType<typeof listWorkflowProjections>
+		>['projections'][number]
 	> = []
 	let cursor: string | null = null
 	do {
-		const page = yield* listWorkflowProjections({
+		const page: Effect.Success<ReturnType<typeof listWorkflowProjections>> =
+			yield* listWorkflowProjections({
 				...shared,
 				statuses: activeWorkflowStatusValues,
 				limit: runRecordMaxPageSize,
@@ -2210,11 +2214,11 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 									// memory limit) left its run row `running`.
 									if ((stepCtx?.attempt ?? 1) > 1) {
 										yield* closeStoppedWorkflowAttemptRuns({
-												env: self.env,
-												userId: payload.userId,
-												workflowId: event.instanceId,
-												outcome: 'retried',
-											})
+											env: self.env,
+											userId: payload.userId,
+											workflowId: event.instanceId,
+											outcome: 'retried',
+										})
 									}
 									const invoke =
 										runPayload.sourceType === 'package'
@@ -2258,15 +2262,15 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 								completedAt,
 							})
 							yield* closeStoppedWorkflowAttemptRuns({
-									env: self.env,
-									userId: payload.userId,
-									workflowId: event.instanceId,
-									outcome: 'failed',
-									...(shouldSuggestOffloadingPublish(payload)
-										? { failureHint: publishOutsideCloudAdvice() }
-										: {}),
-									waitUntil: (promise) => self.ctx.waitUntil(promise),
-								})
+								env: self.env,
+								userId: payload.userId,
+								workflowId: event.instanceId,
+								outcome: 'failed',
+								...(shouldSuggestOffloadingPublish(payload)
+									? { failureHint: publishOutsideCloudAdvice() }
+									: {}),
+								waitUntil: (promise) => self.ctx.waitUntil(promise),
+							})
 							yield* self.recordWorkflowRunUsage({
 								typedStep,
 								payload,
@@ -2290,11 +2294,11 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 					completedAt,
 				})
 				yield* closeStoppedWorkflowAttemptRuns({
-						env: self.env,
-						userId: payload.userId,
-						workflowId: event.instanceId,
-						outcome: 'succeeded',
-					})
+					env: self.env,
+					userId: payload.userId,
+					workflowId: event.instanceId,
+					outcome: 'succeeded',
+				})
 				yield* self.recordWorkflowRunUsage({
 					typedStep,
 					payload,
@@ -2346,26 +2350,29 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 							() => import('#worker/publish-offload/durable-publish-route.ts'),
 						)
 						return yield* Effect.gen(function* () {
-							const user = yield* resolveBackgroundMcpUser(self.env.APP_DB, payload.userId)
+							const user = yield* resolveBackgroundMcpUser(
+								self.env.APP_DB,
+								payload.userId,
+							)
 							const source = yield* workflowRequestSource(
 								self.env.APP_DB,
 								payload,
 							)
 							return yield* routeDurablePublishBuild({
-									env: self.env,
-									callerContext: createMcpCallerContext({
-										baseUrl: getAppBaseUrl({ env: self.env }),
-										executionOrigin: 'background',
-										user,
-										source,
-									}),
-									ownerUserId: payload.userId,
-									packageId: packageContext.packageId,
-									packageName: packageContext.kodyId,
-									sourceId,
-									commit: enqueuedCommit,
-									requestedContext,
-								})
+								env: self.env,
+								callerContext: createMcpCallerContext({
+									baseUrl: getAppBaseUrl({ env: self.env }),
+									executionOrigin: 'background',
+									user,
+									source,
+								}),
+								ownerUserId: payload.userId,
+								packageId: packageContext.packageId,
+								packageName: packageContext.kodyId,
+								sourceId,
+								commit: enqueuedCommit,
+								requestedContext,
+							})
 						}).pipe(
 							Effect.catchCause((cause) => {
 								const error = squashCause(cause)
@@ -2410,21 +2417,21 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				reconciledPushPublishStepDoConfig,
 				() =>
 					publishReconciledPush({
-							env: self.env,
-							userId: payload.userId,
-							params,
-						}),
+						env: self.env,
+						userId: payload.userId,
+						params,
+					}),
 			).pipe(
 				Effect.catchCause((cause) =>
 					stepDo(typedStep, 'back off pushed head', workflowStepDoConfig, () =>
 						backOffReconciledPush({
-								env: self.env,
-								userId: payload.userId,
-								params,
-							}).pipe(Effect.as({ ok: true })),
+							env: self.env,
+							userId: payload.userId,
+							params,
+						}).pipe(Effect.as({ ok: true })),
 					).pipe(Effect.andThen(Effect.failCause(cause))),
 				),
-			)) as Awaited<ReturnType<typeof publishReconciledPush>>
+			)) as Effect.Success<ReturnType<typeof publishReconciledPush>>
 			// A run that did not publish fails, so its idempotency key is released
 			// and the same HEAD can be dispatched again after its retry window.
 			const refusal = reconciledPushRefusalReason(result)
@@ -2443,7 +2450,10 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 		return Effect.gen(function* () {
 			const { runPackageCheckWorkflow, readPackageCheckRunParams } =
 				yield* legacy('import', () => import('./package-check-run.ts'))
-			const user = yield* resolveBackgroundMcpUser(self.env.APP_DB, payload.userId)
+			const user = yield* resolveBackgroundMcpUser(
+				self.env.APP_DB,
+				payload.userId,
+			)
 			const source = yield* workflowRequestSource(self.env.APP_DB, payload)
 			const callerContext = createMcpCallerContext({
 				baseUrl: getAppBaseUrl({ env: self.env }),
@@ -2468,7 +2478,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 						userId: payload.userId,
 						id: instanceId,
 						progress,
-					}).then(() => undefined),
+					}).pipe(Effect.asVoid),
 			})
 		})
 	}
@@ -2497,15 +2507,15 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 					Effect.gen(function* () {
 						const nowMs = yield* Clock.currentTimeMillis
 						yield* recordUsage(self.env, {
-								userId: input.payload.userId,
-								eventType: 'workflow_run',
-								entityId: input.instanceId,
-								durationMs: nowMs - input.startedAtMs,
-								outcome: input.outcome,
-								...(errorName ? { errorName } : {}),
-								actorUserId: '',
-								automationSource: 'schedule',
-							})
+							userId: input.payload.userId,
+							eventType: 'workflow_run',
+							entityId: input.instanceId,
+							durationMs: nowMs - input.startedAtMs,
+							outcome: input.outcome,
+							...(errorName ? { errorName } : {}),
+							actorUserId: '',
+							automationSource: 'schedule',
+						})
 						return { ok: true }
 					}),
 			)
@@ -2527,10 +2537,10 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 			if (!sourceId) return
 			const tokenExpiresAt = yield* nowIso
 			yield* markEntitySourcePendingExternalReconcile(self.env.APP_DB, {
-					id: sourceId,
-					userId,
-					tokenExpiresAt,
-				}).pipe(
+				id: sourceId,
+				userId,
+				tokenExpiresAt,
+			}).pipe(
 				Effect.asVoid,
 				Effect.catchCause((cause) =>
 					Effect.sync(() => {
@@ -2557,12 +2567,12 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 			if (!input.willRetry || !input.runId) return
 			const runId = input.runId
 			yield* updateRunErrorTriage({
-					env: self.env,
-					userId: input.userId,
-					runId,
-					errorTriage: 'ignored',
-					triageNote: workflowStepWillRetryTriageNote,
-				}).pipe(
+				env: self.env,
+				userId: input.userId,
+				runId,
+				errorTriage: 'ignored',
+				triageNote: workflowStepWillRetryTriageNote,
+			}).pipe(
 				Effect.asVoid,
 				Effect.catchCause((cause) =>
 					Effect.sync(() => {
@@ -2618,63 +2628,63 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				// on retry (~ms) instead of re-executing. The background budget
 				// replaces the 90s interactive export cap.
 				const response = yield* invokePackageExport({
+					env: self.env,
+					baseUrl: getAppBaseUrl({
 						env: self.env,
-						baseUrl: getAppBaseUrl({
-							env: self.env,
-						}),
-						token: {
-							tokenId: packageWorkflowTokenId,
-							userId: payload.userId,
-							packageId: payload.packageId,
-							exportNames: [payload.exportName],
-							request,
+					}),
+					token: {
+						tokenId: packageWorkflowTokenId,
+						userId: payload.userId,
+						packageId: payload.packageId,
+						exportNames: [payload.exportName],
+						request,
+					},
+					request: {
+						packageIdOrKodyId: payload.packageId,
+						exportName: payload.exportName,
+						params: payload.params,
+						idempotencyKey: null,
+						source: packageWorkflowInvocationSource,
+						topic: payload.workflowName,
+					},
+					ephemeral: true,
+					executorTimeoutMs: backgroundExecutorTimeoutMs,
+					...(payload.execution
+						? {
+								executionTarget: {
+									kind: 'workflow' as const,
+									exportName: payload.exportName,
+									execution: payload.execution,
+								},
+								parentRunHandle: runHandle,
+							}
+						: {}),
+					sourceRevision: {
+						pinnedCommit,
+						// Per-attempt provenance, captured before any sandbox work.
+						onResolved: (resolvedCommit) => {
+							if (!runHandle) return
+							const changed =
+								enqueuedCommit != null && resolvedCommit !== enqueuedCommit
+							// A refused pinned attempt ran nothing, so it records no
+							// published commit; the commit it found stays in metadata.
+							const refused = pinnedCommit != null && changed
+							runHandle.context = {
+								...runHandle.context,
+								publishedCommit: refused ? null : resolvedCommit,
+								metadata: {
+									...runMetadata,
+									...(changed
+										? {
+												source_revision_changed: true,
+												resolved_commit: resolvedCommit,
+											}
+										: {}),
+								},
+							}
 						},
-						request: {
-							packageIdOrKodyId: payload.packageId,
-							exportName: payload.exportName,
-							params: payload.params,
-							idempotencyKey: null,
-							source: packageWorkflowInvocationSource,
-							topic: payload.workflowName,
-						},
-						ephemeral: true,
-						executorTimeoutMs: backgroundExecutorTimeoutMs,
-						...(payload.execution
-							? {
-									executionTarget: {
-										kind: 'workflow' as const,
-										exportName: payload.exportName,
-										execution: payload.execution,
-									},
-									parentRunHandle: runHandle,
-								}
-							: {}),
-						sourceRevision: {
-							pinnedCommit,
-							// Per-attempt provenance, captured before any sandbox work.
-							onResolved: (resolvedCommit) => {
-								if (!runHandle) return
-								const changed =
-									enqueuedCommit != null && resolvedCommit !== enqueuedCommit
-								// A refused pinned attempt ran nothing, so it records no
-								// published commit; the commit it found stays in metadata.
-								const refused = pinnedCommit != null && changed
-								runHandle.context = {
-									...runHandle.context,
-									publishedCommit: refused ? null : resolvedCommit,
-									metadata: {
-										...runMetadata,
-										...(changed
-											? {
-													source_revision_changed: true,
-													resolved_commit: resolvedCommit,
-												}
-											: {}),
-									},
-								}
-							},
-						},
-					})
+					},
+				})
 				logs = readWorkflowInvocationLogs(response.body)
 				const errorCode = readWorkflowInvocationErrorCode(response)
 				if (errorCode === accountSuspendedErrorCode) {
@@ -2696,12 +2706,12 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 					body: toJsonSafeValue(response.body),
 				}
 				yield* finishRunRecord({
-						env: self.env,
-						handle: runHandle,
-						status: 'success',
-						logs,
-						result: response.body['result'],
-					})
+					env: self.env,
+					handle: runHandle,
+					status: 'success',
+					logs,
+					result: response.body['result'],
+				})
 				return result
 			})
 			return yield* attempt.pipe(
@@ -2713,14 +2723,14 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 						// retry up to the step limit.
 						const willRetry = attemptWillRetry(error, stepCtx)
 						yield* finishRunRecord({
-								env: self.env,
-								handle: runHandle,
-								status: 'error',
-								logs,
-								error,
-								// Only the attempt that ends the workflow notifies subscribers.
-								skipErrorSubscriptions: willRetry,
-							})
+							env: self.env,
+							handle: runHandle,
+							status: 'error',
+							logs,
+							error,
+							// Only the attempt that ends the workflow notifies subscribers.
+							skipErrorSubscriptions: willRetry,
+						})
 						yield* self.markRetryableWorkflowRunIgnored({
 							userId: payload.userId,
 							runId: runHandle?.id,
@@ -2757,7 +2767,10 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 			const waitUntil = (promise: Promise<unknown>) => {
 				self.ctx.waitUntil(promise)
 			}
-			const user = yield* resolveBackgroundMcpUser(self.env.APP_DB, payload.userId)
+			const user = yield* resolveBackgroundMcpUser(
+				self.env.APP_DB,
+				payload.userId,
+			)
 			const storageContext = packageContext
 				? {
 						sessionId: null,
@@ -2813,34 +2826,36 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				isPublishWorkflow(payload) && isDurablePublishWorkflowCode(payload.code)
 			const attempt = Effect.gen(function* () {
 				const result = yield* runModuleWithRegistry(
-						self.env,
-						callerContext,
-						payload.code,
-						durablePublish && payload.enqueuedCommit
-							? { ...payload.params, expected_head: payload.enqueuedCommit }
-							: payload.params,
-						{
-							packageContext,
-							executorTimeoutMs: backgroundExecutorTimeoutMs,
-							runSurface: 'workflow',
-							// A durable publish reports its phases on the run, where
-							// packageRunResult shows them to whoever is polling.
-							...(durablePublish
-								? {
-										reportProgress: (update: McpProgressUpdate) => {
-											const message = update.message
-											if (!message) return Promise.resolve()
-											return setWorkflowProjectionProgress({
+					self.env,
+					callerContext,
+					payload.code,
+					durablePublish && payload.enqueuedCommit
+						? { ...payload.params, expected_head: payload.enqueuedCommit }
+						: payload.params,
+					{
+						packageContext,
+						executorTimeoutMs: backgroundExecutorTimeoutMs,
+						runSurface: 'workflow',
+						// A durable publish reports its phases on the run, where
+						// packageRunResult shows them to whoever is polling.
+						...(durablePublish
+							? {
+									reportProgress: (update: McpProgressUpdate) => {
+										const message = update.message
+										if (!message) return Promise.resolve()
+										return runEdge(
+											setWorkflowProjectionProgress({
 												env: self.env,
 												userId: payload.userId,
 												id: instanceId,
 												progress: { phase: 'publish', message },
-											}).then(() => undefined)
-										},
-									}
-								: {}),
-						},
-					)
+											}).pipe(Effect.asVoid),
+										)
+									},
+								}
+							: {}),
+					},
+				)
 				logs = result.logs
 				if (result.error) {
 					const message = getErrorMessage(result.error)
@@ -2903,12 +2918,12 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 					value = publish as unknown as JsonValue
 				}
 				yield* finishRunRecord({
-						env: self.env,
-						handle: runHandle,
-						status: 'success',
-						logs,
-						result: value,
-					})
+					env: self.env,
+					handle: runHandle,
+					status: 'success',
+					logs,
+					result: value,
+				})
 				return value
 			})
 			return yield* attempt.pipe(
@@ -2917,11 +2932,11 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 						let error = squashCause(cause)
 						if (durablePublish && !isAccountSuspendedError(error)) {
 							const state = yield* describeDurablePublishState({
-									env: self.env,
-									userId: payload.userId,
-									sourceId: packageContext?.sourceId,
-									commit: payload.enqueuedCommit,
-								})
+								env: self.env,
+								userId: payload.userId,
+								sourceId: packageContext?.sourceId,
+								commit: payload.enqueuedCommit,
+							})
 							const errorMessage = getErrorMessage(error)
 							const resetMessage =
 								getDurableObjectIsolateResourceLimitResetMessage(error)
@@ -2955,20 +2970,20 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 						}
 						const willRetry = attemptWillRetry(error, stepCtx)
 						yield* finishRunRecord({
-								env: self.env,
-								handle: runHandle,
-								status: 'error',
-								logs,
-								// The owner's alert for a publish that ran out of time or compute
-								// names the build-outside-cloud path.
-								error:
-									!willRetry && isPublishComputeFailure(payload, error)
-										? new Error(
-												`${getErrorMessage(error)} ${publishOutsideCloudAdvice()}`,
-											)
-										: error,
-								skipErrorSubscriptions: willRetry,
-							})
+							env: self.env,
+							handle: runHandle,
+							status: 'error',
+							logs,
+							// The owner's alert for a publish that ran out of time or compute
+							// names the build-outside-cloud path.
+							error:
+								!willRetry && isPublishComputeFailure(payload, error)
+									? new Error(
+											`${getErrorMessage(error)} ${publishOutsideCloudAdvice()}`,
+										)
+									: error,
+							skipErrorSubscriptions: willRetry,
+						})
 						yield* self.markRetryableWorkflowRunIgnored({
 							userId: payload.userId,
 							runId: runHandle?.id,

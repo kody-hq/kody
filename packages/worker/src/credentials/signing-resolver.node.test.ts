@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
@@ -60,12 +61,16 @@ vi.mock('#mcp/secrets/crypto.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('#mcp/secrets/crypto.ts')>()
 	return {
 		...actual,
-		decryptSecretValue: async (
+		decryptSecretValue: (
 			...args: Parameters<typeof actual.decryptSecretValue>
-		) => {
-			valueReads.count += 1
-			return await actual.decryptSecretValue(...args)
-		},
+		) =>
+			Effect.tryPromise({
+				try: async () => {
+					valueReads.count += 1
+					return await runEdge(actual.decryptSecretValue(...args))
+				},
+				catch: (error) => error,
+			}),
 	}
 })
 
@@ -103,22 +108,22 @@ async function setup() {
 		{ stableUserId: string; personId: ReturnType<typeof personIdFromStored> }
 	>
 	for (const [username, person] of Object.entries(people)) {
-		await provisionPersonalOrg(db, {
-			stableUserId: person.stableUserId,
-			username,
-			createdAt: now,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId: person.stableUserId,
+				username,
+				createdAt: now,
+			}),
+		)
 	}
 	// Bea owns Acme; Ann is a member.
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await runEdge(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: people.bea.personId,
 			audit: createTestOrgAuditWriter(),
 			slug: 'acme-signing',
 			displayName: 'Acme',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const acme = await db
@@ -138,14 +143,16 @@ async function setup() {
 		kind?: string
 		hosts?: Array<string>
 	}) => {
-		await saveSecret({
-			env,
-			userId: acmeId,
-			scope: 'user',
-			name: input.name,
-			value: input.value,
-			audit: null,
-		})
+		await runEdge(
+			saveSecret({
+				env,
+				userId: acmeId,
+				scope: 'user',
+				name: input.name,
+				value: input.value,
+				audit: null,
+			}),
+		)
 		const row = await db
 			.prepare(
 				`UPDATE secret_entries SET kind = ?, allowed_hosts = ?
@@ -220,13 +227,16 @@ async function setup() {
 test('a signing credential returns only an HMAC signature, for an actor with Use', async () => {
 	const t = await setup()
 	const id = await t.storeCredential({ name: 'webhook-key', value: hmacKey })
-	const expected = await computeWebhookHmacSignature({
-		algorithm: 'hmac-sha256',
-		secret: hmacKey,
-		body: new TextEncoder().encode('1700000000.{"id":1}').buffer as ArrayBuffer,
-		encoding: 'hex',
-		prefix: 'sha256=',
-	})
+	const expected = await runEdge(
+		computeWebhookHmacSignature({
+			algorithm: 'hmac-sha256',
+			secret: hmacKey,
+			body: new TextEncoder().encode('1700000000.{"id":1}')
+				.buffer as ArrayBuffer,
+			encoding: 'hex',
+			prefix: 'sha256=',
+		}),
+	)
 	const signed = await t.sign({
 		actor: t.requestAs('bea', 'owner'),
 		credentialId: id,
@@ -238,7 +248,7 @@ test('a signing credential returns only an HMAC signature, for an actor with Use
 		t.sign({ actor: t.requestAs('ann', 'member'), credentialId: id }),
 	).rejects.toBeInstanceOf(AuthorizationError)
 	expect(valueReads.count).toBe(1)
-	await t.grantUse(id)
+	await runEdge(t.grantUse(id))
 	await expect(
 		t.sign({ actor: t.requestAs('ann', 'member'), credentialId: id }),
 	).resolves.toEqual({ signature: expected })
@@ -259,13 +269,16 @@ test('a signing credential returns only an HMAC signature, for an actor with Use
 
 test('HMAC sign accepts a Key (secret kind); JWT still requires signing', async () => {
 	const t = await setup()
-	const expected = await computeWebhookHmacSignature({
-		algorithm: 'hmac-sha256',
-		secret: hmacKey,
-		body: new TextEncoder().encode('1700000000.{"id":1}').buffer as ArrayBuffer,
-		encoding: 'hex',
-		prefix: 'sha256=',
-	})
+	const expected = await runEdge(
+		computeWebhookHmacSignature({
+			algorithm: 'hmac-sha256',
+			secret: hmacKey,
+			body: new TextEncoder().encode('1700000000.{"id":1}')
+				.buffer as ArrayBuffer,
+			encoding: 'hex',
+			prefix: 'sha256=',
+		}),
+	)
 	const keyId = await t.storeCredential({
 		name: 'xClientSecret',
 		value: hmacKey,
@@ -564,52 +577,65 @@ test('raw RSA signing is refused by default and the refusal is listed without th
 
 test('only the owner on a website session turns raw signing on; then each signature is listed; turning it off stops new ones', async () => {
 	const t = await setupRsa()
-	await t.grantUse(t.id)
-	await upsertGrant({
-		db: t.db,
-		orgId: t.acmeId,
-		resourceType: 'credential',
-		resourceId: t.id,
-		family: 'secret',
-		subject: { type: 'user', id: testStableUserIdFromEmail('ann@example.com') },
-		preset: 'manage',
-		permissions: null,
-		createdByUserId: testStableUserIdFromEmail('bea@example.com'),
-		audit: createTestOrgAuditWriter(),
-	})
+	await runEdge(t.grantUse(t.id))
+	await runEdge(
+		upsertGrant({
+			db: t.db,
+			orgId: t.acmeId,
+			resourceType: 'credential',
+			resourceId: t.id,
+			family: 'secret',
+			subject: {
+				type: 'user',
+				id: testStableUserIdFromEmail('ann@example.com'),
+			},
+			preset: 'manage',
+			permissions: null,
+			createdByUserId: testStableUserIdFromEmail('bea@example.com'),
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 	const viaMcp = {
 		request: t.requestAs('bea', 'owner'),
 		mcpUser: { userId: t.acmeId },
 	} as unknown as AuthenticatedAppUser
 	const attempts = [
-		await setCredentialRawSigning({
-			env: t.env,
-			user: viaMcp,
-			credentialId: t.id,
-			enabled: true,
-		}),
-		await setCredentialRawSigning({
-			env: t.env,
-			user: t.session('ann', 'member'),
-			credentialId: t.id,
-			enabled: true,
-		}),
+		await runEdge(
+			setCredentialRawSigning({
+				env: t.env,
+				user: viaMcp,
+				credentialId: t.id,
+				enabled: true,
+			}),
+		),
+		await runEdge(
+			setCredentialRawSigning({
+				env: t.env,
+				user: t.session('ann', 'member'),
+				credentialId: t.id,
+				enabled: true,
+			}),
+		),
 	]
 	expect(attempts.map((attempt) => attempt.status)).toEqual([403, 403])
 	expect(await runEdge(readRawSigningSetting(t.db, t.id))).toBeNull()
-	const memberView = await loadCredentialRawSigningView({
-		env: t.env,
-		request: t.session('ann', 'member').request,
-		credentialId: t.id,
-	})
+	const memberView = await runEdge(
+		loadCredentialRawSigningView({
+			env: t.env,
+			request: t.session('ann', 'member').request,
+			credentialId: t.id,
+		}),
+	)
 	expect(memberView).toMatchObject({ canChange: false, enabled: false })
 
-	const owner = await setCredentialRawSigning({
-		env: t.env,
-		user: t.session('bea', 'owner'),
-		credentialId: t.id,
-		enabled: true,
-	})
+	const owner = await runEdge(
+		setCredentialRawSigning({
+			env: t.env,
+			user: t.session('bea', 'owner'),
+			credentialId: t.id,
+			enabled: true,
+		}),
+	)
 	expect(owner.status).toBe(200)
 	const signed = (await t.sign({
 		actor: t.requestAs('ann', 'member'),
@@ -619,12 +645,14 @@ test('only the owner on a website session turns raw signing on; then each signat
 	})) as { signature: string }
 	expect(rsaVerify(rawMessage, signed.signature)).toBe(true)
 
-	const off = await setCredentialRawSigning({
-		env: t.env,
-		user: t.session('bea', 'owner'),
-		credentialId: t.id,
-		enabled: false,
-	})
+	const off = await runEdge(
+		setCredentialRawSigning({
+			env: t.env,
+			user: t.session('bea', 'owner'),
+			credentialId: t.id,
+			enabled: false,
+		}),
+	)
 	expect(off.status).toBe(200)
 	await expect(
 		t.sign({
@@ -635,11 +663,13 @@ test('only the owner on a website session turns raw signing on; then each signat
 		}),
 	).rejects.toMatchObject({ code: 'raw_signing_off' })
 
-	const ownerView = await loadCredentialRawSigningView({
-		env: t.env,
-		request: t.session('bea', 'owner').request,
-		credentialId: t.id,
-	})
+	const ownerView = await runEdge(
+		loadCredentialRawSigningView({
+			env: t.env,
+			request: t.session('bea', 'owner').request,
+			credentialId: t.id,
+		}),
+	)
 	expect(ownerView).toMatchObject({ canChange: true, enabled: false })
 	expect(ownerView?.lastSignedAt).toEqual(expect.any(String))
 	expect(ownerView?.signatures).toHaveLength(2)

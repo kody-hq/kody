@@ -227,10 +227,10 @@ export const runPreBindingArtifactRebuild = Effect.fn(
 		let multiCount = 0
 		yield* Effect.gen(function* () {
 			const source = yield* loadPackageSourceRowForUser({
-					env: input.env,
-					userId: savedPackage.userId,
-					sourceId: savedPackage.sourceId,
-				})
+				env: input.env,
+				userId: savedPackage.userId,
+				sourceId: savedPackage.sourceId,
+			})
 			publishedCommit = source.published_commit?.trim() || null
 			if (!publishedCommit) {
 				result.skippedUnpublished += 1
@@ -245,10 +245,10 @@ export const runPreBindingArtifactRebuild = Effect.fn(
 			}
 			result.publishedPackages += 1
 			const { manifest } = yield* loadPackageManifestForSource({
-					env: input.env,
-					userId: savedPackage.userId,
-					source,
-				})
+				env: input.env,
+				userId: savedPackage.userId,
+				source,
+			})
 			const targets = collectPublishedPackageArtifactTargets(manifest)
 			const scan = yield* findStaleTargets({
 				env: input.env,
@@ -314,10 +314,10 @@ export const runPreBindingArtifactRebuild = Effect.fn(
 					: scan.stale.slice(0, Math.max(1, input.maxTargets))
 			const remainingTargets = scan.stale.length - batch.length
 			const fresh = yield* loadPackageSourceRowForUser({
-					env: input.env,
-					userId: savedPackage.userId,
-					sourceId: savedPackage.sourceId,
-				})
+				env: input.env,
+				userId: savedPackage.userId,
+				sourceId: savedPackage.sourceId,
+			})
 			const freshCommit = fresh.published_commit?.trim() || null
 			if (freshCommit !== publishedCommit) {
 				return yield* Effect.fail(
@@ -328,20 +328,20 @@ export const runPreBindingArtifactRebuild = Effect.fn(
 			}
 			const rebuildCommit = publishedCommit
 			yield* rebuildPublishedPackageArtifactsViaRepoSession({
-					env: input.env,
-					rpcSessionId: `pre-binding-rebuild-${savedPackage.sourceId}`,
-					sourceId: savedPackage.sourceId,
-					userId: savedPackage.userId,
-					publishedCommit: rebuildCommit,
-					baseUrl: input.baseUrl,
-					targets: batch,
-					force: true,
-				})
+				env: input.env,
+				rpcSessionId: `pre-binding-rebuild-${savedPackage.sourceId}`,
+				sourceId: savedPackage.sourceId,
+				userId: savedPackage.userId,
+				publishedCommit: rebuildCommit,
+				baseUrl: input.baseUrl,
+				targets: batch,
+				force: true,
+			})
 			const afterRebuild = yield* loadPackageSourceRowForUser({
-					env: input.env,
-					userId: savedPackage.userId,
-					sourceId: savedPackage.sourceId,
-				})
+				env: input.env,
+				userId: savedPackage.userId,
+				sourceId: savedPackage.sourceId,
+			})
 			if ((afterRebuild.published_commit?.trim() || null) !== publishedCommit) {
 				return yield* Effect.fail(
 					new Error(

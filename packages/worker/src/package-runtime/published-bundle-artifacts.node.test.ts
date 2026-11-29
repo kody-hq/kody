@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -28,23 +29,26 @@ vi.mock('#worker/package-capabilities/serving-commit-advance.ts', async () => {
 const mockModule = vi.hoisted(() => ({
 	getEntitySourceById: vi.fn(),
 	getEntitySourceByIdForUser: vi.fn(),
-	listEntitySourcesByIds: vi.fn(
-		async (_db: unknown, ids: ReadonlyArray<string>) => {
-			const sources = []
-			for (const id of ids) {
-				const forUser = await mockModule.getEntitySourceByIdForUser(_db, {
-					id,
-					userId: ownerIdFromStored('user-1'),
-				})
-				if (forUser) {
-					sources.push(forUser)
-					continue
+	listEntitySourcesByIds: vi.fn((_db: unknown, ids: ReadonlyArray<string>) =>
+		Effect.tryPromise({
+			try: async () => {
+				const sources = []
+				for (const id of ids) {
+					const forUser = await mockModule.getEntitySourceByIdForUser(_db, {
+						id,
+						userId: ownerIdFromStored('user-1'),
+					})
+					if (forUser) {
+						sources.push(forUser)
+						continue
+					}
+					const any = await mockModule.getEntitySourceById(_db, id)
+					if (any) sources.push(any)
 				}
-				const any = await mockModule.getEntitySourceById(_db, id)
-				if (any) sources.push(any)
-			}
-			return sources
-		},
+				return sources
+			},
+			catch: (error) => error,
+		}),
 	),
 	getPublishedBundleArtifactByIdentity: vi.fn(),
 	listPublishedBundleArtifactsByIdentities: vi.fn(),
@@ -89,20 +93,22 @@ const mockModule = vi.hoisted(() => ({
 	readPublishedSourceSnapshot: vi.fn(),
 	updatePublishedBundleArtifactRow: vi.fn(),
 	upsertPublishedBundleArtifactRow: vi.fn(
-		async (db: unknown, input: { userId: string; sourceId: string }) => {
-			const existing = await mockModule.getPublishedBundleArtifactByIdentity(
-				db,
-				input,
-			)
-			if (existing) {
-				await mockModule.updatePublishedBundleArtifactRow(db, {
-					id: existing.id,
-					...input,
-				})
-				return existing.id
-			}
-			return await mockModule.insertPublishedBundleArtifactRow(db, input)
-		},
+		(db: unknown, input: { userId: string; sourceId: string }) =>
+			Effect.tryPromise({
+				try: async () => {
+					const existing =
+						await mockModule.getPublishedBundleArtifactByIdentity(db, input)
+					if (existing) {
+						await mockModule.updatePublishedBundleArtifactRow(db, {
+							id: existing.id,
+							...input,
+						})
+						return existing.id
+					}
+					return await mockModule.insertPublishedBundleArtifactRow(db, input)
+				},
+				catch: (error) => error,
+			}),
 	),
 	upsertPublishedBundleArtifactRows: vi.fn(
 		async (
@@ -111,7 +117,9 @@ const mockModule = vi.hoisted(() => ({
 		) => {
 			const ids: Array<string | null> = []
 			for (const input of inputs) {
-				ids.push(await mockModule.upsertPublishedBundleArtifactRow(db, input))
+				ids.push(
+					await runEdge(mockModule.upsertPublishedBundleArtifactRow(db, input)),
+				)
 			}
 			return ids
 		},
@@ -126,13 +134,13 @@ beforeEach(() => {
 })
 
 vi.mock('#worker/repo/entity-sources.ts', () => ({
-	advanceEntitySourceServingCommit: async () => true,
+	advanceEntitySourceServingCommit: () => Effect.succeed(true),
 	getEntitySourceById: (...args: Array<unknown>) =>
-		mockModule.getEntitySourceById(...args),
+		effectFromMock(mockModule.getEntitySourceById(...args)),
 	getEntitySourceByIdForUser: (...args: Array<unknown>) =>
-		mockModule.getEntitySourceByIdForUser(...args),
+		effectFromMock(mockModule.getEntitySourceByIdForUser(...args)),
 	listEntitySourcesByIds: (db: unknown, ids: ReadonlyArray<string>) =>
-		mockModule.listEntitySourcesByIds(db, ids),
+		effectFromMock(mockModule.listEntitySourcesByIds(db, ids)),
 }))
 
 vi.mock('#worker/repo/published-bundle-artifacts-repo.ts', async () => {
@@ -143,23 +151,25 @@ vi.mock('#worker/repo/published-bundle-artifacts-repo.ts', async () => {
 	return {
 		...actual,
 		getPublishedBundleArtifactByIdentity: (...args: Array<unknown>) =>
-			mockModule.getPublishedBundleArtifactByIdentity(...args),
+			effectFromMock(mockModule.getPublishedBundleArtifactByIdentity(...args)),
 		listPublishedBundleArtifactsByIdentities: (...args: Array<unknown>) =>
-			mockModule.listPublishedBundleArtifactsByIdentities(...args),
+			effectFromMock(
+				mockModule.listPublishedBundleArtifactsByIdentities(...args),
+			),
 		insertPublishedBundleArtifactRow: (...args: Array<unknown>) =>
-			mockModule.insertPublishedBundleArtifactRow(...args),
+			effectFromMock(mockModule.insertPublishedBundleArtifactRow(...args)),
 		updatePublishedBundleArtifactRow: (...args: Array<unknown>) =>
-			mockModule.updatePublishedBundleArtifactRow(...args),
+			effectFromMock(mockModule.updatePublishedBundleArtifactRow(...args)),
 		upsertPublishedBundleArtifactRow: (
 			...args: Parameters<
 				typeof PublishedBundleArtifactRepo.upsertPublishedBundleArtifactRow
 			>
-		) => mockModule.upsertPublishedBundleArtifactRow(...args),
+		) => effectFromMock(mockModule.upsertPublishedBundleArtifactRow(...args)),
 		upsertPublishedBundleArtifactRows: (
 			...args: Parameters<
 				typeof PublishedBundleArtifactRepo.upsertPublishedBundleArtifactRows
 			>
-		) => mockModule.upsertPublishedBundleArtifactRows(...args),
+		) => effectFromMock(mockModule.upsertPublishedBundleArtifactRows(...args)),
 	}
 })
 
@@ -171,10 +181,7 @@ vi.mock('./published-runtime-artifacts.ts', async () => {
 	const fromMock =
 		(mock: (...args: Array<unknown>) => unknown) =>
 		(...args: Array<unknown>) =>
-			Effect.tryPromise({
-				try: async () => mock(...args),
-				catch: (error) => error,
-			})
+			Effect.sync(() => mock(...args))
 	return {
 		...actual,
 		readPublishedBundleArtifact: fromMock((...args) =>
@@ -307,10 +314,14 @@ function makeRebuildInput(input: {
 }
 
 function stubFreshRebuildPersistence(kvKey = 'kv:key') {
-	mockModule.getPublishedBundleArtifactByIdentity.mockResolvedValue(null)
-	mockModule.writePublishedBundleArtifact.mockResolvedValue(kvKey)
+	mockModule.getPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(null),
+	)
+	mockModule.writePublishedBundleArtifact.mockReturnValue(Effect.succeed(kvKey))
 	// D1 upsert must return an id before KV is written.
-	mockModule.insertPublishedBundleArtifactRow.mockResolvedValue('row-id')
+	mockModule.insertPublishedBundleArtifactRow.mockReturnValue(
+		Effect.succeed('row-id'),
+	)
 }
 
 test('isPublishedBundleArtifactCurrentForCommit rejects prior-commit leftovers', async () => {
@@ -347,35 +358,41 @@ test('loadPublishedBundleArtifactByIdentity treats mismatched and malformed KV a
 		artifactName: './workflow-approved-email',
 		entryPoint: 'src/workflow-approved-email.ts',
 	}
-	mockModule.getPublishedBundleArtifactByIdentity.mockResolvedValue(
-		makeRow({ ...identity, kvKey: 'kv:workflow-approved-email' }),
+	mockModule.getPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(
+			makeRow({ ...identity, kvKey: 'kv:workflow-approved-email' }),
+		),
 	)
 	mockModule.readPublishedBundleArtifact
-		.mockResolvedValueOnce(
-			makeKvArtifact({
-				kind: 'importable-module',
-				sourceId: 'source-ai-chat',
-				publishedCommit: 'commit-ai-chat',
-				packageContext: {
-					packageId: 'pkg-ai-chat',
-					kodyId: 'ai-chat',
+		.mockReturnValueOnce(
+			Effect.succeed(
+				makeKvArtifact({
+					kind: 'importable-module',
 					sourceId: 'source-ai-chat',
-				},
-			}),
+					publishedCommit: 'commit-ai-chat',
+					packageContext: {
+						packageId: 'pkg-ai-chat',
+						kodyId: 'ai-chat',
+						sourceId: 'source-ai-chat',
+					},
+				}),
+			),
 		)
-		.mockResolvedValueOnce(
-			makeKvArtifact({
-				kind: 'importable-module',
-				artifactName: identity.artifactName,
-				sourceId: identity.sourceId,
-				publishedCommit: identity.publishedCommit,
-				entryPoint: '',
-				packageContext: {
-					packageId: 'pkg-email-received-subscriber',
-					kodyId: 'email-received-subscriber',
+		.mockReturnValueOnce(
+			Effect.succeed(
+				makeKvArtifact({
+					kind: 'importable-module',
+					artifactName: identity.artifactName,
 					sourceId: identity.sourceId,
-				},
-			}),
+					publishedCommit: identity.publishedCommit,
+					entryPoint: '',
+					packageContext: {
+						packageId: 'pkg-email-received-subscriber',
+						kodyId: 'email-received-subscriber',
+						sourceId: identity.sourceId,
+					},
+				}),
+			),
 		)
 
 	// First read: identity mismatch; second read: malformed (empty entryPoint).
@@ -403,7 +420,7 @@ test('loadPublishedBundleArtifactByIdentity treats mismatched and malformed KV a
 })
 
 test('isPublishedPackageArtifactBuiltForCommit requires matching row and KV artifact for the commit', async () => {
-	mockModule.readPublishedSourceSnapshot.mockResolvedValue(null)
+	mockModule.readPublishedSourceSnapshot.mockReturnValue(Effect.succeed(null))
 	const isBuilt = (env = kvEnv) =>
 		runEdge(
 			isPublishedPackageArtifactBuiltForCommit({
@@ -423,41 +440,55 @@ test('isPublishedPackageArtifactBuiltForCommit requires matching row and KV arti
 	expect(await isBuilt(envWithoutKv)).toBe(false)
 	expect(mockModule.getPublishedBundleArtifactByIdentity).not.toHaveBeenCalled()
 
-	mockModule.getPublishedBundleArtifactByIdentity.mockResolvedValueOnce(null)
+	mockModule.getPublishedBundleArtifactByIdentity.mockReturnValueOnce(
+		Effect.succeed(null),
+	)
 	expect(await isBuilt()).toBe(false)
 
-	mockModule.getPublishedBundleArtifactByIdentity.mockResolvedValue(makeRow())
-	mockModule.readPublishedBundleArtifact.mockResolvedValueOnce(null)
+	mockModule.getPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(makeRow()),
+	)
+	mockModule.readPublishedBundleArtifact.mockReturnValueOnce(
+		Effect.succeed(null),
+	)
 	expect(await isBuilt()).toBe(false)
 
 	// Identity mismatch (KV commit differs from row) is treated as a miss.
-	mockModule.readPublishedBundleArtifact.mockResolvedValueOnce(
-		makeKvArtifact({ publishedCommit: 'commit-old' }),
+	mockModule.readPublishedBundleArtifact.mockReturnValueOnce(
+		Effect.succeed(makeKvArtifact({ publishedCommit: 'commit-old' })),
 	)
 	expect(await isBuilt()).toBe(false)
 
-	mockModule.getPublishedBundleArtifactByIdentity.mockResolvedValue(
-		makeRow({ publishedCommit: 'commit-old' }),
+	mockModule.getPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(makeRow({ publishedCommit: 'commit-old' })),
 	)
-	mockModule.readPublishedBundleArtifact.mockResolvedValueOnce(
-		makeKvArtifact({ publishedCommit: 'commit-old' }),
+	mockModule.readPublishedBundleArtifact.mockReturnValueOnce(
+		Effect.succeed(makeKvArtifact({ publishedCommit: 'commit-old' })),
 	)
 	expect(await isBuilt()).toBe(false)
 
-	mockModule.getPublishedBundleArtifactByIdentity.mockResolvedValue(makeRow())
-	mockModule.readPublishedBundleArtifact.mockResolvedValue(makeKvArtifact())
+	mockModule.getPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(makeRow()),
+	)
+	mockModule.readPublishedBundleArtifact.mockReturnValue(
+		Effect.succeed(makeKvArtifact()),
+	)
 	expect(await isBuilt()).toBe(true)
 
 	const invalidatedAt = {
 		invalidateArtifactsBefore: '2026-09-05T16:00:00.000Z',
 	}
-	mockModule.readPublishedSourceSnapshot.mockResolvedValueOnce(invalidatedAt)
+	mockModule.readPublishedSourceSnapshot.mockReturnValueOnce(
+		Effect.succeed(invalidatedAt),
+	)
 	expect(await isBuilt()).toBe(false)
 
-	mockModule.readPublishedBundleArtifact.mockResolvedValueOnce(
-		makeKvArtifact({ createdAt: '2026-09-05T16:00:01.000Z' }),
+	mockModule.readPublishedBundleArtifact.mockReturnValueOnce(
+		Effect.succeed(makeKvArtifact({ createdAt: '2026-09-05T16:00:01.000Z' })),
 	)
-	mockModule.readPublishedSourceSnapshot.mockResolvedValueOnce(invalidatedAt)
+	mockModule.readPublishedSourceSnapshot.mockReturnValueOnce(
+		Effect.succeed(invalidatedAt),
+	)
 	expect(await isBuilt()).toBe(true)
 })
 
@@ -667,19 +698,20 @@ function stubPriorArtifacts(
 		['src/b.ts', priorB],
 	])
 	mockModule.getPublishedBundleArtifactByIdentity.mockImplementation(
-		async (
-			_db: unknown,
-			query: { entryPoint: string; artifactKind: string },
-		) => {
-			if (moduleKindOnly && query.artifactKind !== 'module') return null
-			return artifactsByEntry.get(query.entryPoint)?.row ?? null
-		},
+		(_db: unknown, query: { entryPoint: string; artifactKind: string }) =>
+			Effect.sync(() => {
+				if (moduleKindOnly && query.artifactKind !== 'module') return null
+				return artifactsByEntry.get(query.entryPoint)?.row ?? null
+			}),
 	)
 	mockModule.readPublishedBundleArtifact.mockImplementation(
-		async (input: { kvKey: string }) =>
-			[...artifactsByEntry.values()].find(
-				(loaded) => loaded.row.kvKey === input.kvKey,
-			)?.artifact ?? null,
+		(input: { kvKey: string }) =>
+			Effect.sync(
+				() =>
+					[...artifactsByEntry.values()].find(
+						(loaded) => loaded.row.kvKey === input.kvKey,
+					)?.artifact ?? null,
+			),
 	)
 	stubSnapshots(snapshots)
 	return { priorA, priorB }
@@ -687,12 +719,13 @@ function stubPriorArtifacts(
 
 function stubSnapshots(snapshots: Record<string, Record<string, string>>) {
 	mockModule.readPublishedSourceSnapshot.mockImplementation(
-		async (input: { publishedCommit: string }) => {
-			const overrides = snapshots[input.publishedCommit]
-			return overrides
-				? { files: { ...reusePreviousFiles, ...overrides } }
-				: null
-		},
+		(input: { publishedCommit: string }) =>
+			Effect.sync(() => {
+				const overrides = snapshots[input.publishedCommit]
+				return overrides
+					? { files: { ...reusePreviousFiles, ...overrides } }
+					: null
+			}),
 	)
 }
 
@@ -701,8 +734,12 @@ const changedB = {
 }
 
 test('reusePublishedPackageArtifactIfUnchanged copies clean targets and rebuilds dirty, missing, or same-commit leftovers', async () => {
-	mockModule.writePublishedBundleArtifact.mockResolvedValue('kv:reused')
-	mockModule.updatePublishedBundleArtifactRow.mockResolvedValue(true)
+	mockModule.writePublishedBundleArtifact.mockReturnValue(
+		Effect.succeed('kv:reused'),
+	)
+	mockModule.updatePublishedBundleArtifactRow.mockReturnValue(
+		Effect.succeed(true),
+	)
 	const { priorA } = stubPriorArtifacts({
 		'commit-old': {},
 		'commit-2': changedB,
@@ -774,10 +811,14 @@ test('reusePublishedPackageArtifactIfUnchanged copies clean targets and rebuilds
 		).toBe(reused)
 	}
 
-	mockModule.getPublishedBundleArtifactByIdentity.mockResolvedValueOnce(null)
+	mockModule.getPublishedBundleArtifactByIdentity.mockReturnValueOnce(
+		Effect.succeed(null),
+	)
 	expect(await reuse({ entry: 'missing' })).toBe(false)
 
-	mockModule.readPublishedSourceSnapshot.mockResolvedValueOnce(null)
+	mockModule.readPublishedSourceSnapshot.mockReturnValueOnce(
+		Effect.succeed(null),
+	)
 	expect(await reuse({ entry: 'a' })).toBe(false)
 
 	const sameCommit = priorModuleArtifact({
@@ -785,11 +826,11 @@ test('reusePublishedPackageArtifactIfUnchanged copies clean targets and rebuilds
 		entryPoint: 'src/a.ts',
 		publishedCommit: 'commit-2',
 	})
-	mockModule.getPublishedBundleArtifactByIdentity.mockResolvedValueOnce(
-		sameCommit.row,
+	mockModule.getPublishedBundleArtifactByIdentity.mockReturnValueOnce(
+		Effect.succeed(sameCommit.row),
 	)
-	mockModule.readPublishedBundleArtifact.mockResolvedValueOnce(
-		sameCommit.artifact,
+	mockModule.readPublishedBundleArtifact.mockReturnValueOnce(
+		Effect.succeed(sameCommit.artifact),
 	)
 	expect(await reuse({ entry: 'a' })).toBe(false)
 
@@ -802,33 +843,47 @@ test('reusePublishedPackageArtifactIfUnchanged copies clean targets and rebuilds
 	staleDep.artifact.dependencies = [
 		{ sourceId: 'source-dep', publishedCommit: 'dep-old', kodyId: 'dep' },
 	]
-	mockModule.getPublishedBundleArtifactByIdentity.mockResolvedValue(
-		staleDep.row,
+	mockModule.getPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(staleDep.row),
 	)
-	mockModule.readPublishedBundleArtifact.mockResolvedValue(staleDep.artifact)
+	mockModule.readPublishedBundleArtifact.mockReturnValue(
+		Effect.succeed(staleDep.artifact),
+	)
 	stubSnapshots({ 'commit-old': {}, 'commit-2': {} })
-	mockModule.getEntitySourceByIdForUser.mockResolvedValue({
-		id: 'source-dep',
-		user_id: ownerIdFromStored('user-1'),
-		published_commit: 'dep-new',
-	})
+	mockModule.getEntitySourceByIdForUser.mockReturnValue(
+		Effect.succeed({
+			id: 'source-dep',
+			user_id: ownerIdFromStored('user-1'),
+			published_commit: 'dep-new',
+		}),
+	)
 	mockModule.writePublishedBundleArtifact.mockClear()
 	expect(await reuse({ entry: 'a' })).toBe(false)
 	expect(mockModule.writePublishedBundleArtifact).not.toHaveBeenCalled()
 
-	mockModule.getEntitySourceByIdForUser.mockResolvedValue({
-		id: 'source-dep',
-		user_id: ownerIdFromStored('user-1'),
-		published_commit: 'dep-old',
-	})
-	mockModule.updatePublishedBundleArtifactRow.mockResolvedValueOnce(false)
+	mockModule.getEntitySourceByIdForUser.mockReturnValue(
+		Effect.succeed({
+			id: 'source-dep',
+			user_id: ownerIdFromStored('user-1'),
+			published_commit: 'dep-old',
+		}),
+	)
+	mockModule.updatePublishedBundleArtifactRow.mockReturnValueOnce(
+		Effect.succeed(false),
+	)
 	expect(await reuse({ entry: 'a' })).toBe(false)
 })
 
 test('rebuildPublishedPackageArtifacts reuses unchanged prior artifacts and only rebuilds dirty targets', async () => {
-	mockModule.writePublishedBundleArtifact.mockResolvedValue('kv:key')
-	mockModule.updatePublishedBundleArtifactRow.mockResolvedValue(true)
-	mockModule.insertPublishedBundleArtifactRow.mockResolvedValue(undefined)
+	mockModule.writePublishedBundleArtifact.mockReturnValue(
+		Effect.succeed('kv:key'),
+	)
+	mockModule.updatePublishedBundleArtifactRow.mockReturnValue(
+		Effect.succeed(true),
+	)
+	mockModule.insertPublishedBundleArtifactRow.mockReturnValue(
+		Effect.succeed(undefined),
+	)
 	stubPriorArtifacts({ 'commit-old': {}, 'commit-2': changedB }, true)
 	const rebuilt = 'export default async function run() { return "rebuilt" }'
 	const buildModuleBundle = makeBuilder('', rebuilt)
@@ -871,22 +926,30 @@ test('sequential reuse checks without a shared dependency cache see a dependency
 		{ sourceId: 'source-dep-a', publishedCommit: 'dep-1', kodyId: 'dep-a' },
 	]
 	depArtifact.row.publishedCommit = 'commit-old'
-	mockModule.getPublishedBundleArtifactByIdentity.mockResolvedValue(
-		depArtifact.row,
+	mockModule.getPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(depArtifact.row),
 	)
-	mockModule.readPublishedBundleArtifact.mockResolvedValue(depArtifact.artifact)
+	mockModule.readPublishedBundleArtifact.mockReturnValue(
+		Effect.succeed(depArtifact.artifact),
+	)
 	stubSnapshots({ 'commit-old': {}, 'commit-reuse': {} })
-	mockModule.writePublishedBundleArtifact.mockResolvedValue('kv:reused')
-	mockModule.updatePublishedBundleArtifactRow.mockResolvedValue(true)
+	mockModule.writePublishedBundleArtifact.mockReturnValue(
+		Effect.succeed('kv:reused'),
+	)
+	mockModule.updatePublishedBundleArtifactRow.mockReturnValue(
+		Effect.succeed(true),
+	)
 
 	let depCommit = 'dep-1'
-	mockModule.listEntitySourcesByIds.mockImplementation(async () => [
-		{
-			id: 'source-dep-a',
-			user_id: ownerIdFromStored('user-1'),
-			published_commit: depCommit,
-		},
-	])
+	mockModule.listEntitySourcesByIds.mockImplementation(() =>
+		Effect.sync(() => [
+			{
+				id: 'source-dep-a',
+				user_id: ownerIdFromStored('user-1'),
+				published_commit: depCommit,
+			},
+		]),
+	)
 
 	const reuseInput = {
 		env: kvEnv,
@@ -922,20 +985,28 @@ test('reuse refuses a prior artifact whose dependency source another owner now h
 	depArtifact.artifact.dependencies = [
 		{ sourceId: 'source-dep-a', publishedCommit: 'dep-1', kodyId: 'dep-a' },
 	]
-	mockModule.getPublishedBundleArtifactByIdentity.mockResolvedValue(
-		depArtifact.row,
+	mockModule.getPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(depArtifact.row),
 	)
-	mockModule.readPublishedBundleArtifact.mockResolvedValue(depArtifact.artifact)
+	mockModule.readPublishedBundleArtifact.mockReturnValue(
+		Effect.succeed(depArtifact.artifact),
+	)
 	stubSnapshots({ 'commit-old': {}, 'commit-reuse': {} })
-	mockModule.writePublishedBundleArtifact.mockResolvedValue('kv:reused')
-	mockModule.updatePublishedBundleArtifactRow.mockResolvedValue(true)
-	mockModule.listEntitySourcesByIds.mockResolvedValue([
-		{
-			id: 'source-dep-a',
-			user_id: ownerIdFromStored('user-2'),
-			published_commit: 'dep-1',
-		},
-	])
+	mockModule.writePublishedBundleArtifact.mockReturnValue(
+		Effect.succeed('kv:reused'),
+	)
+	mockModule.updatePublishedBundleArtifactRow.mockReturnValue(
+		Effect.succeed(true),
+	)
+	mockModule.listEntitySourcesByIds.mockReturnValue(
+		Effect.succeed([
+			{
+				id: 'source-dep-a',
+				user_id: ownerIdFromStored('user-2'),
+				published_commit: 'dep-1',
+			},
+		]),
+	)
 
 	expect(
 		await runEdge(
@@ -1041,12 +1112,14 @@ test('isPublishedPackageArtifactBuiltForCommit treats a bundle the load sites re
 		loaded: ReturnType<typeof preBindingCrossPackageArtifact>,
 		files: Record<string, string> | null = reusePreviousFiles,
 	) => {
-		mockModule.getPublishedBundleArtifactByIdentity.mockResolvedValue(
-			loaded.row,
+		mockModule.getPublishedBundleArtifactByIdentity.mockReturnValue(
+			Effect.succeed(loaded.row),
 		)
-		mockModule.readPublishedBundleArtifact.mockResolvedValue(loaded.artifact)
-		mockModule.readPublishedSourceSnapshot.mockResolvedValue(
-			files ? { files } : null,
+		mockModule.readPublishedBundleArtifact.mockReturnValue(
+			Effect.succeed(loaded.artifact),
+		)
+		mockModule.readPublishedSourceSnapshot.mockReturnValue(
+			Effect.succeed(files ? { files } : null),
 		)
 	}
 
@@ -1101,13 +1174,19 @@ test('isPublishedPackageArtifactBuiltForCommit treats a bundle the load sites re
 
 test('reusePublishedPackageArtifactIfUnchanged never carries a refused pre-binding bundle onto a new commit', async () => {
 	resetArtifactMocks()
-	mockModule.writePublishedBundleArtifact.mockResolvedValue('kv:reused')
-	mockModule.updatePublishedBundleArtifactRow.mockResolvedValue(true)
-	mockModule.getEntitySourceByIdForUser.mockResolvedValue({
-		id: 'source-dep',
-		user_id: ownerIdFromStored('user-1'),
-		published_commit: 'dep-1',
-	})
+	mockModule.writePublishedBundleArtifact.mockReturnValue(
+		Effect.succeed('kv:reused'),
+	)
+	mockModule.updatePublishedBundleArtifactRow.mockReturnValue(
+		Effect.succeed(true),
+	)
+	mockModule.getEntitySourceByIdForUser.mockReturnValue(
+		Effect.succeed({
+			id: 'source-dep',
+			user_id: ownerIdFromStored('user-1'),
+			published_commit: 'dep-1',
+		}),
+	)
 	stubSnapshots({ 'commit-old': {}, 'commit-2': {} })
 	const reuse = () =>
 		runEdge(
@@ -1120,10 +1199,12 @@ test('reusePublishedPackageArtifactIfUnchanged never carries a refused pre-bindi
 			}),
 		)
 	const stub = (loaded: ReturnType<typeof preBindingCrossPackageArtifact>) => {
-		mockModule.getPublishedBundleArtifactByIdentity.mockResolvedValue(
-			loaded.row,
+		mockModule.getPublishedBundleArtifactByIdentity.mockReturnValue(
+			Effect.succeed(loaded.row),
 		)
-		mockModule.readPublishedBundleArtifact.mockResolvedValue(loaded.artifact)
+		mockModule.readPublishedBundleArtifact.mockReturnValue(
+			Effect.succeed(loaded.artifact),
+		)
 	}
 
 	// Inputs are unchanged and the dependency is current, but copying would
@@ -1155,17 +1236,25 @@ test('reusePublishedPackageArtifactIfUnchanged never carries a refused pre-bindi
 
 test('rebuildPublishedPackageArtifacts rebuilds a refused pre-binding importable bundle at an already-published commit', async () => {
 	resetArtifactMocks()
-	mockModule.writePublishedBundleArtifact.mockResolvedValue('kv:key')
-	mockModule.updatePublishedBundleArtifactRow.mockResolvedValue(true)
-	mockModule.insertPublishedBundleArtifactRow.mockResolvedValue(undefined)
+	mockModule.writePublishedBundleArtifact.mockReturnValue(
+		Effect.succeed('kv:key'),
+	)
+	mockModule.updatePublishedBundleArtifactRow.mockReturnValue(
+		Effect.succeed(true),
+	)
+	mockModule.insertPublishedBundleArtifactRow.mockReturnValue(
+		Effect.succeed(undefined),
+	)
 	const stale = preBindingCrossPackageArtifact()
 	mockModule.getPublishedBundleArtifactByIdentity.mockImplementation(
-		async (_db: unknown, query: { artifactKind: string }) =>
-			query.artifactKind === 'importable-module' ? stale.row : null,
+		(_db: unknown, query: { artifactKind: string }) =>
+			Effect.succeed(
+				query.artifactKind === 'importable-module' ? stale.row : null,
+			),
 	)
 	mockModule.readPublishedBundleArtifact.mockImplementation(
-		async (input: { kvKey: string }) =>
-			input.kvKey === stale.row.kvKey ? stale.artifact : null,
+		(input: { kvKey: string }) =>
+			Effect.succeed(input.kvKey === stale.row.kvKey ? stale.artifact : null),
 	)
 	stubSnapshots({ 'commit-1': {} })
 	const rebuilt = 'export default async function a() { return "rebuilt" }'
@@ -1200,3 +1289,12 @@ test('rebuildPublishedPackageArtifacts rebuilds a refused pre-binding importable
 		}),
 	)
 })
+
+function effectFromMock(value: unknown): Effect.Effect<unknown, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<unknown, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

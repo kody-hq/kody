@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 
@@ -12,30 +13,31 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('#worker/credentials/credential-needs-closure.ts', () => ({
 	loadPublishedCredentialNeeds: (...args: Array<unknown>) =>
-		mocks.needs(...args),
+		effectFromMock(mocks.needs(...args)),
 }))
 vi.mock('#worker/credentials/credential-mappings.ts', () => ({
 	loadAllCredentialMappingsForPackage: (...args: Array<unknown>) =>
-		mocks.mappings(...args),
+		effectFromMock(mocks.mappings(...args)),
 }))
 vi.mock('#worker/credentials/credential-ids.ts', () => ({
 	listOrgCredentialsByIds: (...args: Array<unknown>) =>
-		mocks.credentials(...args),
+		effectFromMock(mocks.credentials(...args)),
 }))
 vi.mock('#worker/credentials/credential-suppliers-flag.ts', () => ({
 	isPackageCredentialSuppliersEnabled: (...args: Array<unknown>) =>
-		mocks.suppliersEnabled(...args),
+		effectFromMock(mocks.suppliersEnabled(...args)),
 }))
 vi.mock('#worker/package-capabilities/capability-approvals-repo.ts', () => ({
 	getLatestPackageCapabilityApproval: (...args: Array<unknown>) =>
-		mocks.approval(...args),
+		effectFromMock(mocks.approval(...args)),
 }))
 vi.mock('#worker/package-capabilities/capability-set.ts', () => ({
 	visitorCredentialIdsByNeedKey: (json: string) =>
 		new Map(Object.entries(JSON.parse(json) as Record<string, Array<string>>)),
 }))
 vi.mock('#worker/repo/entity-sources.ts', () => ({
-	listEntitySourcesByIds: (...args: Array<unknown>) => mocks.sources(...args),
+	listEntitySourcesByIds: (...args: Array<unknown>) =>
+		effectFromMock(mocks.sources(...args)),
 }))
 
 const {
@@ -191,3 +193,12 @@ test('warnings and the owner notice name the credentials and say how to allow on
 	expect(notice).toContain('--allow-changes-despite-unmappable-credentials')
 	expect(notice).toContain('Allow changes despite unmappable credentials')
 })
+
+function effectFromMock(value: unknown): Effect.Effect<unknown, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<unknown, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

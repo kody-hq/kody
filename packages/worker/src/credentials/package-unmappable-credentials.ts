@@ -122,13 +122,13 @@ const describePackage = Effect.fn(
 		() => import('#worker/credentials/credential-needs-closure.ts'),
 	)
 	const needs = yield* loadPublishedCredentialNeeds({
-			env,
-			userId: orgId,
-			sourceId: source.id,
-			source,
-			supplierSemanticsEnabled: input.suppliersEnabled,
-			request: input.request,
-		})
+		env,
+		userId: orgId,
+		sourceId: source.id,
+		source,
+		supplierSemanticsEnabled: input.suppliersEnabled,
+		request: input.request,
+	})
 	const unmappable = needs.filter((need) =>
 		isUnmappableNeed(need, input.suppliersEnabled),
 	)
@@ -145,19 +145,19 @@ const describePackage = Effect.fn(
 		() => import('#worker/credentials/credential-mappings.ts'),
 	)
 	const mappings = yield* loadAllCredentialMappingsForPackage({
-			db: env.APP_DB,
-			orgId,
-			packageId,
-		})
+		db: env.APP_DB,
+		orgId,
+		packageId,
+	})
 	for (const row of mappings) {
 		if (row.target.target !== 'org' || !keys.has(row.needKey)) continue
 		add(row.needKey, row.credentialIds)
 	}
 	if (unmappable.some((need) => need.ownerCredentialForVisitors)) {
 		const approval = yield* getLatestPackageCapabilityApproval(env.APP_DB, {
-				packageId,
-				ownerUserId: orgId,
-			})
+			packageId,
+			ownerUserId: orgId,
+		})
 		if (approval && approval.publishedCommit === source.published_commit) {
 			for (const [needKey, ids] of visitorCredentialIdsByNeedKey(
 				approval.capabilitySetJson,
@@ -171,10 +171,10 @@ const describePackage = Effect.fn(
 		() => import('#worker/credentials/credential-ids.ts'),
 	)
 	const credentials = yield* listOrgCredentialsByIds(
-			env.APP_DB,
-			orgId,
-			[...idsByNeed.values()].flatMap((ids) => [...ids]),
-		)
+		env.APP_DB,
+		orgId,
+		[...idsByNeed.values()].flatMap((ids) => [...ids]),
+	)
 	const result: Array<UnmappableCredential> = []
 	for (const need of unmappable) {
 		const reason = need.ownerCredentialForVisitors ? 'visitors' : 'publisher'
@@ -234,13 +234,16 @@ export const loadPackageUnmappableCredentials = Effect.fn(
 				'import.entity-sources',
 				() => import('#worker/repo/entity-sources.ts'),
 			)
-			const sourceRows = yield* listEntitySourcesByIds(input.env.APP_DB, sourceIds)
+			const sourceRows = yield* listEntitySourcesByIds(
+				input.env.APP_DB,
+				sourceIds,
+			)
 			const sources = new Map(sourceRows.map((source) => [source.id, source]))
 			const suppliersEnabled = yield* isPackageCredentialSuppliersEnabled({
-						db: input.env.APP_DB,
-						orgId: input.orgId,
-						request: input.request,
-					})
+				db: input.env.APP_DB,
+				orgId: input.orgId,
+				request: input.request,
+			})
 			return { rows, sources, suppliersEnabled }
 		}).pipe(
 			Effect.catchCause((cause) =>
@@ -297,11 +300,9 @@ export const loadPackageUnmappableCredentials = Effect.fn(
 		packageLocksByRequest.set(request, byKey)
 	}
 	const key = `${input.orgId}:${packageIds.join(',')}`
-	let cached = byKey.get(key)
-	if (!cached) {
-		cached = yield* Effect.cached(load)
-		byKey.set(key, cached)
-	}
+	const existing = byKey.get(key)
+	const cached = existing ?? (yield* Effect.cached(load))
+	if (!existing) byKey.set(key, cached)
 	return yield* cached
 })
 

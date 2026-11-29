@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { addInProcessExecuteBundleIsolates } from '#worker/test-support/execute-bundle-isolates.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -36,18 +37,22 @@ vi.mock('#worker/package-runtime/module-graph.ts', async () => {
 	)
 	return {
 		...actual,
-		buildKodyModuleBundle: vi.fn(async () => ({
-			mainModule: 'entry.js',
-			modules: {
-				'entry.js':
-					'export default async function main() { return { pong: true } }',
-			},
-			dependencies: [],
-		})),
-		hydrateKodyRuntimeModules: vi.fn(async (input: { modules: unknown }) => ({
-			modules: input.modules,
-			dynamicDependencyPackageIds: [],
-		})),
+		buildKodyModuleBundle: vi.fn(() =>
+			Effect.succeed({
+				mainModule: 'entry.js',
+				modules: {
+					'entry.js':
+						'export default async function main() { return { pong: true } }',
+				},
+				dependencies: [],
+			}),
+		),
+		hydrateKodyRuntimeModules: vi.fn((input: { modules: unknown }) =>
+			Effect.succeed({
+				modules: input.modules,
+				dynamicDependencyPackageIds: [],
+			}),
+		),
 	}
 })
 
@@ -55,7 +60,7 @@ async function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	applyRepositoryMigrations(sqlite, migrationsDirectory)
 	const db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
+	await runEdge(ensureOrgsTestSchema(db))
 	return db
 }
 
@@ -102,47 +107,55 @@ test('Use grant: grantee bound to owner org resolves and execute looks up that o
 	const db = await createDb()
 	const ownerId = testStableUserIdFromEmail('alice-use-grant@example.com')
 	const granteeId = testStableUserIdFromEmail('carol-use-grant@example.com')
-	await provisionPersonalOrg(db, {
-		stableUserId: ownerId,
-		username: 'rh-alice',
-	})
-	await provisionPersonalOrg(db, {
-		stableUserId: granteeId,
-		username: 'rh-carol',
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: ownerId,
+			username: 'rh-alice',
+		}),
+	)
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: granteeId,
+			username: 'rh-carol',
+		}),
+	)
 
 	const packageId = crypto.randomUUID()
 	const packageName = '@rh-alice/rehearsal-notes'
-	await insertSavedPackage(db, {
-		id: packageId,
-		user_id: ownerIdFromStored(ownerId),
-		name: packageName,
-		kody_id: 'rehearsal-notes',
-		description: 'rehearsal notes',
-		tags_json: '[]',
-		search_text: null,
-		source_id: `source-${packageId}`,
-		has_app: 0,
-		has_skills: 0,
-		hidden: 0,
-		is_private: 1,
-	})
+	await runEdge(
+		insertSavedPackage(db, {
+			id: packageId,
+			user_id: ownerIdFromStored(ownerId),
+			name: packageName,
+			kody_id: 'rehearsal-notes',
+			description: 'rehearsal notes',
+			tags_json: '[]',
+			search_text: null,
+			source_id: `source-${packageId}`,
+			has_app: 0,
+			has_skills: 0,
+			hidden: 0,
+			is_private: 1,
+		}),
+	)
 
-	const granted = await accessGrantCapability.handler(
-		{
-			resource_type: 'package',
-			resource_id: packageId,
-			subject_type: 'user',
-			subject_id: granteeId,
-			preset: 'use',
-		},
-		{
-			env: { APP_DB: db, AUDIT_DB: createAuditTestDb() } as Env,
-			callerContext: ownerCaller({
-				userId: ownerId,
-				username: 'rh-alice',
-			}),
-		},
+	const granted = await runEdge(
+		accessGrantCapability.handler(
+			{
+				resource_type: 'package',
+				resource_id: packageId,
+				subject_type: 'user',
+				subject_id: granteeId,
+				preset: 'use',
+			},
+			{
+				env: { APP_DB: db, AUDIT_DB: createAuditTestDb() } as Env,
+				callerContext: ownerCaller({
+					userId: ownerId,
+					username: 'rh-alice',
+				}),
+			},
+		),
 	)
 	expect(granted.grant.permissions).toEqual(['package:execute', 'package:read'])
 
@@ -156,9 +169,8 @@ test('Use grant: grantee bound to owner org resolves and execute looks up that o
 	expect(carolInAlice.user?.userId).toBe(granteeId)
 
 	const env = { APP_DB: db, AUDIT_DB: createAuditTestDb() } as Env
-	const resolved = await runWithRequestPermissions(
-		{ env, request: carolInAlice.request! },
-		() =>
+	const resolved = await runEdge(
+		runWithRequestPermissions({ env, request: carolInAlice.request! }, () =>
 			runEdge(
 				resolveSavedPackageImport({
 					db,
@@ -166,17 +178,20 @@ test('Use grant: grantee bound to owner org resolves and execute looks up that o
 					specifier: `kody:${packageName}/ping`,
 				}),
 			),
+		),
 	)
 	expect(resolved?.row.id).toBe(packageId)
 
 	await expect(
-		runWithRequestPermissions({ env, request: carolInAlice.request! }, () =>
-			runEdge(
-				resolveSavedPackageImport({
-					db,
-					userId: granteeId,
-					specifier: `kody:${packageName}/ping`,
-				}),
+		runEdge(
+			runWithRequestPermissions({ env, request: carolInAlice.request! }, () =>
+				runEdge(
+					resolveSavedPackageImport({
+						db,
+						userId: granteeId,
+						specifier: `kody:${packageName}/ping`,
+					}),
+				),
 			),
 		),
 	).resolves.toBeNull()
@@ -194,11 +209,13 @@ test('Use grant: grantee bound to owner org resolves and execute looks up that o
 	)
 	vi.mocked(moduleGraph.buildKodyModuleBundle).mockClear()
 	addInProcessExecuteBundleIsolates(env)
-	await runModuleWithRegistry(
-		env,
-		carolInAlice,
-		`import ping from "kody:${packageName}/ping"
+	await runEdge(
+		runModuleWithRegistry(
+			env,
+			carolInAlice,
+			`import ping from "kody:${packageName}/ping"
 export default async function main() { return await ping() }`,
+		),
 	)
 	expect(moduleGraph.buildKodyModuleBundle).toHaveBeenCalledWith(
 		expect.objectContaining({ userId: ownerId }),
@@ -210,32 +227,39 @@ export default async function main() { return await ping() }`,
 	// A permission-bound execute rebinds the caller's permissions inside the
 	// build isolate, so the grantee still resolves the granted package there.
 	const resolvedInBuildIsolate: Array<string | undefined> = []
-	vi.mocked(moduleGraph.buildKodyModuleBundle).mockImplementationOnce(
-		async () => {
-			const granted = await runEdge(
-				resolveSavedPackageImport({
-					db,
-					userId: ownerId,
-					specifier: `kody:${packageName}/ping`,
-				}),
-			)
-			resolvedInBuildIsolate.push(
-				getRequestPermissions()?.orgId,
-				granted?.row.id,
-			)
-			return {
-				mainModule: 'entry.js',
-				modules: { 'entry.js': 'export default async () => null' },
-				dependencies: [],
-			}
-		},
+	vi.mocked(moduleGraph.buildKodyModuleBundle).mockImplementationOnce(() =>
+		Effect.tryPromise({
+			try: async () => {
+				const granted = await runEdge(
+					resolveSavedPackageImport({
+						db,
+						userId: ownerId,
+						specifier: `kody:${packageName}/ping`,
+					}),
+				)
+				resolvedInBuildIsolate.push(
+					getRequestPermissions()?.orgId,
+					granted?.row.id,
+				)
+				return {
+					mainModule: 'entry.js',
+					modules: { 'entry.js': 'export default async () => null' },
+					dependencies: [],
+				}
+			},
+			catch: (error) => error,
+		}),
 	)
-	await runWithRequestPermissions({ env, request: carolInAlice.request! }, () =>
-		runModuleWithRegistry(
-			env,
-			carolInAlice,
-			`import ping from "kody:${packageName}/ping"
+	await runEdge(
+		runWithRequestPermissions({ env, request: carolInAlice.request! }, () =>
+			runEdge(
+				runModuleWithRegistry(
+					env,
+					carolInAlice,
+					`import ping from "kody:${packageName}/ping"
 export default async function main() { return await ping() }`,
+				),
+			),
 		),
 	)
 	expect(resolvedInBuildIsolate).toEqual([ownerId, packageId])
@@ -246,43 +270,51 @@ test('Read grant: grantee can read the source but cannot import or run it', asyn
 	const db = await createDb()
 	const ownerId = testStableUserIdFromEmail('alice-read-grant@example.com')
 	const granteeId = testStableUserIdFromEmail('carol-read-grant@example.com')
-	await provisionPersonalOrg(db, {
-		stableUserId: ownerId,
-		username: 'rd-alice',
-	})
-	await provisionPersonalOrg(db, {
-		stableUserId: granteeId,
-		username: 'rd-carol',
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: ownerId,
+			username: 'rd-alice',
+		}),
+	)
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: granteeId,
+			username: 'rd-carol',
+		}),
+	)
 	const packageId = crypto.randomUUID()
 	const packageName = '@rd-alice/rehearsal-notes'
-	await insertSavedPackage(db, {
-		id: packageId,
-		user_id: ownerIdFromStored(ownerId),
-		name: packageName,
-		kody_id: 'rehearsal-notes',
-		description: 'rehearsal notes',
-		tags_json: '[]',
-		search_text: null,
-		source_id: `source-${packageId}`,
-		has_app: 1,
-		has_skills: 0,
-		hidden: 0,
-		is_private: 1,
-	})
+	await runEdge(
+		insertSavedPackage(db, {
+			id: packageId,
+			user_id: ownerIdFromStored(ownerId),
+			name: packageName,
+			kody_id: 'rehearsal-notes',
+			description: 'rehearsal notes',
+			tags_json: '[]',
+			search_text: null,
+			source_id: `source-${packageId}`,
+			has_app: 1,
+			has_skills: 0,
+			hidden: 0,
+			is_private: 1,
+		}),
+	)
 	const env = { APP_DB: db, AUDIT_DB: createAuditTestDb() } as Env
-	const granted = await accessGrantCapability.handler(
-		{
-			resource_type: 'package',
-			resource_id: packageId,
-			subject_type: 'user',
-			subject_id: granteeId,
-			preset: 'read',
-		},
-		{
-			env,
-			callerContext: ownerCaller({ userId: ownerId, username: 'rd-alice' }),
-		},
+	const granted = await runEdge(
+		accessGrantCapability.handler(
+			{
+				resource_type: 'package',
+				resource_id: packageId,
+				subject_type: 'user',
+				subject_id: granteeId,
+				preset: 'read',
+			},
+			{
+				env,
+				callerContext: ownerCaller({ userId: ownerId, username: 'rd-alice' }),
+			},
+		),
 	)
 	expect(granted.grant.permissions).toEqual(['package:read'])
 	const carolInAlice = granteeInOwnerOrg({
@@ -296,13 +328,15 @@ test('Read grant: grantee can read the source but cannot import or run it', asyn
 		savedPackageViewerAllows,
 		savedPackageViewerMayRunApp,
 	} = await import('#worker/app/package-viewer-access.ts')
-	const viewerAccess = await loadSavedPackageViewerAccess({
-		env,
-		viewer: { userId: granteeId, username: 'rd-carol' } as Parameters<
-			typeof loadSavedPackageViewerAccess
-		>[0]['viewer'],
-		ownerId,
-	})
+	const viewerAccess = await runEdge(
+		loadSavedPackageViewerAccess({
+			env,
+			viewer: { userId: granteeId, username: 'rd-carol' } as Parameters<
+				typeof loadSavedPackageViewerAccess
+			>[0]['viewer'],
+			ownerId,
+		}),
+	)
 	const target = { ownerId, packageId }
 	const permissions = {
 		read: savedPackageViewerAllows(viewerAccess, 'package:read', target),
@@ -311,13 +345,15 @@ test('Read grant: grantee can read the source but cannot import or run it', asyn
 	}
 	expect(permissions).toEqual({ read: true, execute: false, app: false })
 	await expect(
-		runWithRequestPermissions({ env, request: carolInAlice.request! }, () =>
-			runEdge(
-				resolveSavedPackageImport({
-					db,
-					userId: carolInAlice.request!.org.id,
-					specifier: `kody:${packageName}/ping`,
-				}),
+		runEdge(
+			runWithRequestPermissions({ env, request: carolInAlice.request! }, () =>
+				runEdge(
+					resolveSavedPackageImport({
+						db,
+						userId: carolInAlice.request!.org.id,
+						specifier: `kody:${packageName}/ping`,
+					}),
+				),
 			),
 		),
 	).rejects.toThrow(/Missing package:execute/)

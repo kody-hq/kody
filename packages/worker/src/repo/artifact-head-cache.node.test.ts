@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('./artifacts.ts', () => ({
 	getArtifactsNamespace: () => 'default',
 	resolveArtifactSourceHead: (...args: Array<unknown>) =>
-		mocks.resolveArtifactSourceHead(...(args as [])),
+		effectFromMock(mocks.resolveArtifactSourceHead(...(args as []))),
 }))
 
 const {
@@ -281,3 +281,12 @@ test('a stalled fresh read rejects at the timeout even when a HEAD is cached', a
 		runEdge(resolveFreshArtifactSourceHead(env, 'repo-1', { timeoutMs: 10 })),
 	).rejects.toThrow('timed out')
 })
+
+function effectFromMock(value: unknown): Effect.Effect<unknown, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<unknown, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

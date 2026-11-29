@@ -322,10 +322,12 @@ test('publish and invocation agree on exports with a narrowly typed required par
 		await runTypecheck({ ...sourceFiles, 'tsconfig.json': packageTsconfig }),
 	).toMatchObject({ kind: 'typecheck', ok: true })
 	expect(
-		await checkPublishedEntrypointsForRebuild({
-			sourceFiles,
-			entryPoints: [{ path: 'src/index.ts' }],
-		}),
+		await runEdge(
+			checkPublishedEntrypointsForRebuild({
+				sourceFiles,
+				entryPoints: [{ path: 'src/index.ts' }],
+			}),
+		),
 	).toEqual({ ok: true })
 }, 60_000)
 

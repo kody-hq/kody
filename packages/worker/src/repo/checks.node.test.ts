@@ -1,6 +1,6 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import type * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 
@@ -25,11 +25,11 @@ vi.mock('#worker/worker-bundler-modules.ts', () => ({
 
 vi.mock('#worker/package-runtime/module-graph.ts', () => ({
 	buildKodyAppBundle: (...args: Array<unknown>) =>
-		mockModule.buildKodyAppBundle(...args),
+		effectFromMock(mockModule.buildKodyAppBundle(...args)),
 	buildKodyImportableModuleBundle: (...args: Array<unknown>) =>
-		mockModule.buildKodyImportableModuleBundle(...args),
+		effectFromMock(mockModule.buildKodyImportableModuleBundle(...args)),
 	buildKodyModuleBundle: (...args: Array<unknown>) =>
-		mockModule.buildKodyModuleBundle(...args),
+		effectFromMock(mockModule.buildKodyModuleBundle(...args)),
 }))
 
 import {
@@ -106,26 +106,32 @@ function findCheck(result: RepoCheckRun, kind: string) {
 }
 
 function setupDefaultBundleMocks() {
-	mockModule.buildKodyAppBundle.mockResolvedValue({
-		mainModule: 'dist/app.js',
-		modules: {
-			'dist/app.js':
-				'export default { async fetch() { return new Response("ok") } }',
-		},
-		dependencies: [],
-	})
-	mockModule.buildKodyModuleBundle.mockResolvedValue({
-		mainModule: 'dist/module.js',
-		modules: {
-			'dist/module.js': 'export default async function run() { return "ok" }',
-		},
-		dependencies: [],
-	})
-	mockModule.buildKodyImportableModuleBundle.mockResolvedValue({
-		mainModule: 'dist/importable.js',
-		modules: { 'dist/importable.js': 'export const ready = true' },
-		dependencies: [],
-	})
+	mockModule.buildKodyAppBundle.mockReturnValue(
+		Effect.succeed({
+			mainModule: 'dist/app.js',
+			modules: {
+				'dist/app.js':
+					'export default { async fetch() { return new Response("ok") } }',
+			},
+			dependencies: [],
+		}),
+	)
+	mockModule.buildKodyModuleBundle.mockReturnValue(
+		Effect.succeed({
+			mainModule: 'dist/module.js',
+			modules: {
+				'dist/module.js': 'export default async function run() { return "ok" }',
+			},
+			dependencies: [],
+		}),
+	)
+	mockModule.buildKodyImportableModuleBundle.mockReturnValue(
+		Effect.succeed({
+			mainModule: 'dist/importable.js',
+			modules: { 'dist/importable.js': 'export const ready = true' },
+			dependencies: [],
+		}),
+	)
 }
 
 async function runChecks(
@@ -1013,6 +1019,7 @@ export default async function main() {
 			{
 				'src/index.ts': `import type { storage } from 'kody:runtime'
 import { kody as client } from 'kody:runtime'
+
 
 export default async function main() {
 	void (null as unknown as typeof storage)
@@ -1992,3 +1999,12 @@ test('snapshot workspace ignores inherited object keys', async () => {
 		'package.json',
 	])
 })
+
+function effectFromMock(value: unknown): Effect.Effect<unknown, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<unknown, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import type { EffectCredentialResolver } from './resolve-credential.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 /**
  * Signing through `resolveCredential` (`use: 'signing'`): the value is key
  * material that never leaves the host. A caller asks for a signature (a JWT
@@ -154,16 +153,16 @@ const sign = Effect.fn('signing-resolver.sign')(function* (
 		case 'hmac':
 			return {
 				signature: yield* computeWebhookHmacSignature({
-						algorithm: operation.algorithm,
-						secret: value,
-						body:
-							typeof operation.message === 'string'
-								? (new TextEncoder().encode(operation.message)
-										.buffer as ArrayBuffer)
-								: operation.message,
-						encoding: operation.encoding,
-						prefix: operation.prefix,
-					}),
+					algorithm: operation.algorithm,
+					secret: value,
+					body:
+						typeof operation.message === 'string'
+							? (new TextEncoder().encode(operation.message)
+									.buffer as ArrayBuffer)
+							: operation.message,
+					encoding: operation.encoding,
+					prefix: operation.prefix,
+				}),
 			}
 		default: {
 			const exhaustive: never = operation
@@ -281,9 +280,7 @@ export const signingCredentialResolver: EffectCredentialResolver<'signing'> = {
 				unknown
 			> {
 				// `authorize` returned, so the lookup found a usable credential.
-				const value = yield* legacy('lookup.readValue', () =>
-					lookup!.readValue(),
-				)
+				const value = yield* lookup!.readValue()
 				const result = yield* sign(value, operation, prepared)
 				if (rawEvent && operation.type === 'rsa-sha256') {
 					// Fail closed: no history row, no signature.

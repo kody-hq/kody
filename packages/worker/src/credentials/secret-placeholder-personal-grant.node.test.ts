@@ -62,21 +62,21 @@ async function setup() {
 		{ stableUserId: string; personId: ReturnType<typeof personIdFromStored> }
 	>
 	for (const [username, person] of Object.entries(people)) {
-		await provisionPersonalOrg(db, {
-			stableUserId: person.stableUserId,
-			username,
-			createdAt: now,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId: person.stableUserId,
+				username,
+				createdAt: now,
+			}),
+		)
 	}
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await runEdge(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: people.bea.personId,
 			audit: createTestOrgAuditWriter(),
 			slug: 'acme-secrets',
 			displayName: 'Acme',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const acme = await db
@@ -92,14 +92,16 @@ async function setup() {
 		.run()
 
 	const annOrgId = personalOrgId(people.ann.personId)
-	await saveSecret({
-		env,
-		userId: annOrgId,
-		scope: 'user',
-		name: 'MY_TOKEN',
-		value: secretValue,
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env,
+			userId: annOrgId,
+			scope: 'user',
+			name: 'MY_TOKEN',
+			value: secretValue,
+			audit: null,
+		}),
+	)
 	const secretId = (await db
 		.prepare(
 			`SELECT id FROM secret_entries

@@ -25,7 +25,7 @@ import {
 export type StoredCredentialLookup = {
 	owner: 'org' | 'personal'
 	found: StoredCredential
-	readValue: () => Promise<string>
+	readValue: () => Effect.Effect<string, unknown>
 } | null
 
 export const findStoredCredential = Effect.fn(
@@ -36,10 +36,10 @@ export const findStoredCredential = Effect.fn(
 ): Effect.fn.Return<StoredCredentialLookup, unknown> {
 	const { input } = call
 	const org = yield* findStoredCredentialForUse({
-			env: input.env,
-			ownerId: input.orgId,
-			credentialId,
-		})
+		env: input.env,
+		ownerId: input.orgId,
+		credentialId,
+	})
 	if (org) return { owner: 'org', ...org }
 	const person = input.actor?.actor?.userId
 	if (!person) return null
@@ -81,13 +81,13 @@ export const authorizeStoredCredential = Effect.fn(
 		case 'personal':
 			call.subject.credentialId = found.credentialId
 			yield* authorizeActorPersonalUse({
-					env: call.input.env,
-					actor: call.input.actor,
-					orgId: call.input.orgId,
-					credentialId: found.credentialId,
-					name: found.name,
-					permission: permissionForUse(call.credential.use),
-				})
+				env: call.input.env,
+				actor: call.input.actor,
+				orgId: call.input.orgId,
+				credentialId: found.credentialId,
+				name: found.name,
+				permission: permissionForUse(call.credential.use),
+			})
 			break
 		default: {
 			const exhaustive: never = lookup.owner

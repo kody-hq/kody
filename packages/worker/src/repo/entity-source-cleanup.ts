@@ -27,19 +27,19 @@ export const deleteEntitySourceWithArtifacts = Effect.fn(
 		)
 	}
 	yield* deleteRepoSessionsBySourceForUser(input.env, {
-			userId: input.userId,
-			sourceId: source.id,
-		})
+		userId: input.userId,
+		sourceId: source.id,
+	})
 	yield* deletePublishedArtifactsForSource({
-			env: input.env,
-			userId: input.userId,
-			sourceId: source.id,
-		})
+		env: input.env,
+		userId: input.userId,
+		sourceId: source.id,
+	})
 	yield* deletePublishedSourceSnapshot({
-			env: input.env,
-			sourceId: source.id,
-			publishedCommit: source.published_commit,
-		})
+		env: input.env,
+		sourceId: source.id,
+		publishedCommit: source.published_commit,
+	})
 	yield* deleteEntitySource(input.env, {
 		id: source.id,
 		userId: input.userId,

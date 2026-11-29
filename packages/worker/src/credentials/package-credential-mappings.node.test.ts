@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import type { CredentialMappingChange } from '#universal/credential-contracts.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
@@ -40,12 +41,16 @@ vi.mock('#worker/jobs/manager-client.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof ManagerClient>()
 	return {
 		...actual,
-		syncJobManagerAlarm: async (
+		syncJobManagerAlarm: (
 			input: Parameters<typeof actual.syncJobManagerAlarm>[0],
-		) => {
-			if (alarm.fail) throw new Error('alarm sync failed')
-			return await actual.syncJobManagerAlarm(input)
-		},
+		) =>
+			Effect.tryPromise({
+				try: async () => {
+					if (alarm.fail) throw new Error('alarm sync failed')
+					return await runEdge(actual.syncJobManagerAlarm(input))
+				},
+				catch: (error) => error,
+			}),
 	}
 })
 
@@ -54,6 +59,7 @@ vi.mock('#worker/package-registry/source.ts', () =>
 )
 
 async function setup() {
+	// effect-migration: needs packages/worker/src/test-support/package-credential-mapping-fixture.ts:setupPackageCredentialMappingFixture savedPackage is an unrun Effect (fixture awaits getSavedPackageById)
 	const t = await setupPackageCredentialMappingFixture({
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
@@ -194,18 +200,19 @@ test('an expired provider-less key is not offered as a possible match', async ()
 test('publisher needs offer and auto-resolve only org credentials', async () => {
 	const t = await setup()
 	await t.storeKey('org-mail', 'resend')
-	const beaPersonalOrgId = await loadPersonalOrgIdForPerson(
-		t.db,
-		t.people.bea.personId,
+	const beaPersonalOrgId = await runEdge(
+		loadPersonalOrgIdForPerson(t.db, t.people.bea.personId),
 	)
-	await saveSecret({
-		env: t.env,
-		userId: beaPersonalOrgId,
-		scope: 'user',
-		name: 'personal-mail',
-		value: 'v',
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env: t.env,
+			userId: beaPersonalOrgId,
+			scope: 'user',
+			name: 'personal-mail',
+			value: 'v',
+			audit: null,
+		}),
+	)
 	await t.db
 		.prepare(
 			`UPDATE secret_entries SET provider = 'resend'
@@ -559,21 +566,23 @@ test('createInstance adds a second enablement with its own credential mapping', 
 
 test('an expired package-bound Key reads as expired, not missing, and skips attention', async () => {
 	const t = await setup()
-	await saveSecret({
-		env: t.env,
-		userId: t.acmeId,
-		scope: 'package',
-		name: 'mail',
-		value: 'short-lived',
-		expiresAt: '2020-01-01T00:00:00.000Z',
-		storageContext: {
-			sessionId: null,
-			appId: t.savedPackage.id,
-			packageId: t.savedPackage.id,
-			storageId: t.savedPackage.id,
-		},
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env: t.env,
+			userId: t.acmeId,
+			scope: 'package',
+			name: 'mail',
+			value: 'short-lived',
+			expiresAt: '2020-01-01T00:00:00.000Z',
+			storageContext: {
+				sessionId: null,
+				appId: t.savedPackage.id,
+				packageId: t.savedPackage.id,
+				storageId: t.savedPackage.id,
+			},
+			audit: null,
+		}),
+	)
 	await t.db
 		.prepare(
 			`UPDATE secret_entries SET provider = 'resend', allowed_hosts = '["api.resend.com"]'
@@ -623,57 +632,59 @@ test('the viewer scope binds the :username org and needs package:execute', async
 			username,
 			kodyId,
 		})
-	const owner = await load('bea', 'acme-clients', 'digest')
+	const owner = await runEdge(load('bea', 'acme-clients', 'digest'))
 	expect(owner).toMatchObject({
 		canManage: true,
 		actorId: t.people.bea.personId,
 	})
 	expect(owner!.request.org.id).toBe(t.acmeId as OwnerId)
 	// A private package needs a grant before a member can run it.
-	expect(await load('ann', 'acme-clients', 'digest')).toBeNull()
+	expect(await runEdge(load('ann', 'acme-clients', 'digest'))).toBeNull()
 	await t.grantPackageUse('ann')
-	const member = await load('ann', 'acme-clients', 'digest')
+	const member = await runEdge(load('ann', 'acme-clients', 'digest'))
 	expect(member?.canManage).toBe(false)
-	expect(await load('cy', 'acme-clients', 'digest')).toBeNull()
-	expect(await load('bea', 'acme-clients', 'missing')).toBeNull()
-	expect(await load('bea', 'ann', 'digest')).toBeNull()
+	expect(await runEdge(load('cy', 'acme-clients', 'digest'))).toBeNull()
+	expect(await runEdge(load('bea', 'acme-clients', 'missing'))).toBeNull()
+	expect(await runEdge(load('bea', 'ann', 'digest'))).toBeNull()
 })
 
 test('approving a mapping that turns a cron trigger on turns its disabled job on too', async () => {
 	const t = await setup()
 	const jobId = buildPackageJobId(t.savedPackage.id, 'daily')
 	const stale = '2026-01-01T00:00:00.000Z'
-	await insertJobRow({
-		db: t.db,
-		userId: t.acmeId,
-		job: {
-			version: 1,
-			id: jobId,
+	await runEdge(
+		insertJobRow({
+			db: t.db,
 			userId: t.acmeId,
-			name: 'daily',
-			sourceId: t.savedPackage.sourceId,
-			publishedCommit: 'commit-1',
-			storageId: `job-storage-${jobId}`,
-			schedule: { type: 'interval', every: '1d' },
-			timezone: 'UTC',
-			enabled: false,
-			killSwitchEnabled: false,
-			expiresAt: null,
-			createdAt: now,
-			updatedAt: now,
-			nextRunAt: stale,
-			runCount: 0,
-			successCount: 0,
-			errorCount: 0,
-		},
-		callerContextJson: '{}',
-	})
+			job: {
+				version: 1,
+				id: jobId,
+				userId: t.acmeId,
+				name: 'daily',
+				sourceId: t.savedPackage.sourceId,
+				publishedCommit: 'commit-1',
+				storageId: `job-storage-${jobId}`,
+				schedule: { type: 'interval', every: '1d' },
+				timezone: 'UTC',
+				enabled: false,
+				killSwitchEnabled: false,
+				expiresAt: null,
+				createdAt: now,
+				updatedAt: now,
+				nextRunAt: stale,
+				runCount: 0,
+				successCount: 0,
+				errorCount: 0,
+			},
+			callerContextJson: '{}',
+		}),
+	)
 	const prod = await t.storeKey('resend-prod', 'resend')
 	const resolved = await t.apply('bea', 'owner', [
 		{ target: daily, needKey: 'mail', credentials: [{ id: prod }] },
 	])
 	expect(resolved.map((change) => change.willEnable)).toEqual([true])
-	const job = (await getJobRowById(t.db, t.acmeId, jobId))!.record
+	const job = (await runEdge(getJobRowById(t.db, t.acmeId, jobId)))!.record
 	expect(job.enabled).toBe(true)
 	expect(job.nextRunAt).not.toBe(stale)
 })
@@ -682,31 +693,33 @@ test('an alarm sync failure after the approval commits is logged, not thrown', a
 	const t = await setup()
 	const jobId = buildPackageJobId(t.savedPackage.id, 'daily')
 	const stale = '2026-01-01T00:00:00.000Z'
-	await insertJobRow({
-		db: t.db,
-		userId: t.acmeId,
-		job: {
-			version: 1,
-			id: jobId,
+	await runEdge(
+		insertJobRow({
+			db: t.db,
 			userId: t.acmeId,
-			name: 'daily',
-			sourceId: t.savedPackage.sourceId,
-			publishedCommit: 'commit-1',
-			storageId: `job-storage-${jobId}`,
-			schedule: { type: 'interval', every: '1d' },
-			timezone: 'UTC',
-			enabled: false,
-			killSwitchEnabled: false,
-			expiresAt: null,
-			createdAt: now,
-			updatedAt: now,
-			nextRunAt: stale,
-			runCount: 0,
-			successCount: 0,
-			errorCount: 0,
-		},
-		callerContextJson: '{}',
-	})
+			job: {
+				version: 1,
+				id: jobId,
+				userId: t.acmeId,
+				name: 'daily',
+				sourceId: t.savedPackage.sourceId,
+				publishedCommit: 'commit-1',
+				storageId: `job-storage-${jobId}`,
+				schedule: { type: 'interval', every: '1d' },
+				timezone: 'UTC',
+				enabled: false,
+				killSwitchEnabled: false,
+				expiresAt: null,
+				createdAt: now,
+				updatedAt: now,
+				nextRunAt: stale,
+				runCount: 0,
+				successCount: 0,
+				errorCount: 0,
+			},
+			callerContextJson: '{}',
+		}),
+	)
 	const prod = await t.storeKey('resend-prod', 'resend')
 	const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
 	alarm.fail = true

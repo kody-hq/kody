@@ -189,17 +189,17 @@ export const getStaticPackageDependentsSummary = Effect.fn(
 	const [counts, rows] = yield* Effect.all(
 		[
 			countStaticDependentBundleArtifactPackages(input.db, {
-					userId: input.userId,
-					sourceId: input.sourceId,
-					currentDependencyCommit: input.currentDependencyCommit,
-				}),
+				userId: input.userId,
+				sourceId: input.sourceId,
+				currentDependencyCommit: input.currentDependencyCommit,
+			}),
 			listStaticDependentBundleArtifactRows(input.db, {
-					userId: input.userId,
-					sourceId: input.sourceId,
-					currentDependencyCommit: input.currentDependencyCommit,
-					packageLimit,
-					artifactsPerPackageLimit,
-				}),
+				userId: input.userId,
+				sourceId: input.sourceId,
+				currentDependencyCommit: input.currentDependencyCommit,
+				packageLimit,
+				artifactsPerPackageLimit,
+			}),
 		],
 		{ concurrency: 'unbounded' },
 	)

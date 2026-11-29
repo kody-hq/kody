@@ -1,7 +1,6 @@
 // effect-edge: promise LRU cache create callbacks must return Promises
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	kv as kvCall,
 	OutboundCallError,
@@ -90,24 +89,22 @@ export const listPackageWasmDenylist = Effect.fn(
 	env: DenylistEnv,
 ): Effect.fn.Return<Array<PackageWasmDenylistEntry>, unknown> {
 	return yield* denylistRecords.for(env).getOrCreate({
-			cacheKey: 'record',
-			create: () => {
-				const kv = env.BUNDLE_ARTIFACTS_KV
-				if (!kv) return Promise.resolve([])
-				return runEdge(
-					readEntries(kv).pipe(
-						Effect.tapError((error) =>
-							Effect.sync(() =>
-								console.error(
-									packageWasmDenylistKvReadFailedLogKey,
-									causeOf(error),
-								),
-							),
+		cacheKey: 'record',
+		create: () => {
+			const kv = env.BUNDLE_ARTIFACTS_KV
+			if (!kv) return Effect.succeed([])
+			return readEntries(kv).pipe(
+				Effect.tapError((error) =>
+					Effect.sync(() =>
+						console.error(
+							packageWasmDenylistKvReadFailedLogKey,
+							causeOf(error),
 						),
 					),
-				)
-			},
-		})
+				),
+			)
+		},
+	})
 })
 
 /** Denied sha256s from key names alone, so runtime checks skip per-entry reads. */
@@ -115,32 +112,30 @@ export const loadPackageWasmDeniedSha256s = Effect.fn(
 	'package-wasm-denylist.loadPackageWasmDeniedSha256s',
 )(function* (env: DenylistEnv): Effect.fn.Return<ReadonlySet<string>, unknown> {
 	return yield* deniedSha256s.for(env).getOrCreate({
-			cacheKey: 'sha256s',
-			create: () => {
-				const kv = env.BUNDLE_ARTIFACTS_KV
-				if (!kv) return Promise.resolve(new Set<string>())
-				return runEdge(
-					listDeniedKeys(kv).pipe(
-						Effect.map(
-							(keys): ReadonlySet<string> =>
-								new Set(
-									keys
-										.map((key) => key.slice(packageWasmDenylistKvPrefix.length))
-										.filter((sha256) => sha256Pattern.test(sha256)),
-								),
+		cacheKey: 'sha256s',
+		create: () => {
+			const kv = env.BUNDLE_ARTIFACTS_KV
+			if (!kv) return Effect.succeed(new Set<string>())
+			return listDeniedKeys(kv).pipe(
+				Effect.map(
+					(keys): ReadonlySet<string> =>
+						new Set(
+							keys
+								.map((key) => key.slice(packageWasmDenylistKvPrefix.length))
+								.filter((sha256) => sha256Pattern.test(sha256)),
 						),
-						Effect.tapError((error) =>
-							Effect.sync(() =>
-								console.error(
-									packageWasmDenylistKvReadFailedLogKey,
-									causeOf(error),
-								),
-							),
+				),
+				Effect.tapError((error) =>
+					Effect.sync(() =>
+						console.error(
+							packageWasmDenylistKvReadFailedLogKey,
+							causeOf(error),
 						),
 					),
-				)
-			},
-		})
+				),
+			)
+		},
+	})
 })
 
 function clearDenylistCaches(env: DenylistEnv) {

@@ -13,30 +13,24 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	listSavedPackagesPage: (...args: Array<unknown>) =>
-		mocks.listSavedPackagesPage(...args),
+		effectFromMock(mocks.listSavedPackagesPage(...args)),
 }))
 
 vi.mock('#worker/package-registry/source.ts', () => ({
 	loadPackageSourceRowForUser: (...args: Array<unknown>) =>
-		mocks.loadPackageSourceRowForUser(...args),
+		effectFromMock(mocks.loadPackageSourceRowForUser(...args)),
 }))
 
 vi.mock('./published-runtime-artifacts.ts', () => ({
 	readPublishedSourceSnapshot: (...args: Array<unknown>) =>
-		Effect.tryPromise({
-			try: async () => mocks.readPublishedSourceSnapshot(...args),
-			catch: (error) => error,
-		}),
+		Effect.sync(() => mocks.readPublishedSourceSnapshot(...args)),
 	writePublishedSourceSnapshot: (...args: Array<unknown>) =>
-		Effect.tryPromise({
-			try: async () => mocks.writePublishedSourceSnapshot(...args),
-			catch: (error) => error,
-		}),
+		Effect.sync(() => mocks.writePublishedSourceSnapshot(...args)),
 }))
 
 vi.mock('#worker/repo/artifact-file.ts', () => ({
 	readArtifactTreeAtCommit: (...args: Array<unknown>) =>
-		mocks.readArtifactTreeAtCommit(...args),
+		effectFromMock(mocks.readArtifactTreeAtCommit(...args)),
 }))
 
 const { runPublishedSourceSnapshotBackfill } =
@@ -71,9 +65,11 @@ function sourceRow(overrides: Record<string, unknown> = {}) {
 }
 
 test('dry-run reports missing published source snapshots without writing', async () => {
-	mocks.listSavedPackagesPage.mockResolvedValueOnce([savedPackage()])
-	mocks.loadPackageSourceRowForUser.mockResolvedValue(sourceRow())
-	mocks.readPublishedSourceSnapshot.mockResolvedValue(null)
+	mocks.listSavedPackagesPage.mockReturnValueOnce(
+		Effect.succeed([savedPackage()]),
+	)
+	mocks.loadPackageSourceRowForUser.mockReturnValue(Effect.succeed(sourceRow()))
+	mocks.readPublishedSourceSnapshot.mockReturnValue(Effect.succeed(null))
 
 	const result = await runEdge(
 		runPublishedSourceSnapshotBackfill({
@@ -104,15 +100,19 @@ test('dry-run reports missing published source snapshots without writing', async
 })
 
 test('apply rebuilds a missing snapshot from the Artifacts git tip', async () => {
-	mocks.listSavedPackagesPage.mockResolvedValueOnce([savedPackage()])
-	mocks.loadPackageSourceRowForUser.mockResolvedValue(sourceRow())
+	mocks.listSavedPackagesPage.mockReturnValueOnce(
+		Effect.succeed([savedPackage()]),
+	)
+	mocks.loadPackageSourceRowForUser.mockReturnValue(Effect.succeed(sourceRow()))
 	mocks.readPublishedSourceSnapshot
-		.mockResolvedValueOnce(null)
-		.mockResolvedValueOnce(null)
-	mocks.readArtifactTreeAtCommit.mockResolvedValue({
-		'package.json': '{"name":"@scope/demo"}',
-	})
-	mocks.writePublishedSourceSnapshot.mockResolvedValue('key')
+		.mockReturnValueOnce(Effect.succeed(null))
+		.mockReturnValueOnce(Effect.succeed(null))
+	mocks.readArtifactTreeAtCommit.mockReturnValue(
+		Effect.succeed({
+			'package.json': '{"name":"@scope/demo"}',
+		}),
+	)
+	mocks.writePublishedSourceSnapshot.mockReturnValue(Effect.succeed('key'))
 
 	const result = await runEdge(
 		runPublishedSourceSnapshotBackfill({
@@ -145,10 +145,14 @@ test('apply rebuilds a missing snapshot from the Artifacts git tip', async () =>
 })
 
 test('apply records failure when the artifact tree cannot be read', async () => {
-	mocks.listSavedPackagesPage.mockResolvedValueOnce([savedPackage()])
-	mocks.loadPackageSourceRowForUser.mockResolvedValue(sourceRow())
-	mocks.readPublishedSourceSnapshot.mockResolvedValue(null)
-	mocks.readArtifactTreeAtCommit.mockRejectedValue(new Error('missing object'))
+	mocks.listSavedPackagesPage.mockReturnValueOnce(
+		Effect.succeed([savedPackage()]),
+	)
+	mocks.loadPackageSourceRowForUser.mockReturnValue(Effect.succeed(sourceRow()))
+	mocks.readPublishedSourceSnapshot.mockReturnValue(Effect.succeed(null))
+	mocks.readArtifactTreeAtCommit.mockReturnValue(
+		Effect.fail(new Error('missing object')),
+	)
 
 	const result = await runEdge(
 		runPublishedSourceSnapshotBackfill({
@@ -164,3 +168,12 @@ test('apply records failure when the artifact tree cannot be read', async () => 
 		error: expect.stringContaining('missing object'),
 	})
 })
+
+function effectFromMock(value: unknown): Effect.Effect<unknown, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<unknown, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

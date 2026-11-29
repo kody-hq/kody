@@ -20,10 +20,10 @@ export const handleArtifactsRepoEventsQueue = Effect.fn(
 		decide: (queueMessage) =>
 			Effect.gen(function* () {
 				const result = yield* processCloudflareArtifactsRepoEvent({
-							env,
-							body: queueMessage.body,
-							waitUntil,
-						})
+					env,
+					body: queueMessage.body,
+					waitUntil,
+				})
 				switch (result.outcome) {
 					case 'invalid':
 					case 'ignored':

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { WorkflowEvent, WorkflowStep } from 'cloudflare:workers'
@@ -36,22 +37,23 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 vi.mock('#worker/package-invocations/service.ts', () => ({
 	invokePackageExport: (
 		...args: Parameters<typeof PackageInvocationsService.invokePackageExport>
-	) => invocationMocks.invokePackageExport(...args),
+	) => effectFromMock(invocationMocks.invokePackageExport(...args)),
 }))
 
 vi.mock('#mcp/run-kody-registry.ts', () => ({
 	runModuleWithRegistry: (
 		...args: Parameters<typeof RunKodyRegistry.runModuleWithRegistry>
-	) => invocationMocks.runModuleWithRegistry(...args),
+	) => effectFromMock(invocationMocks.runModuleWithRegistry(...args)),
 }))
 
 vi.mock('#worker/identity/background-mcp-user.ts', () => ({
-	resolveBackgroundMcpUser: async (_db: D1Database, userId: string) => ({
-		userId,
-		email: `${userId}@example.com`,
-		username: userId,
-		displayName: userId,
-	}),
+	resolveBackgroundMcpUser: (_db: D1Database, userId: string) =>
+		Effect.succeed({
+			userId,
+			email: `${userId}@example.com`,
+			username: userId,
+			displayName: userId,
+		}),
 }))
 
 vi.mock('#worker/run-records/service.ts', () => ({
@@ -60,77 +62,89 @@ vi.mock('#worker/run-records/service.ts', () => ({
 	) => runRecordMocks.beginRunRecord(...args),
 	finishRunRecord: (
 		...args: Parameters<typeof RunRecordsServiceModule.finishRunRecord>
-	) => runRecordMocks.finishRunRecord(...args),
+	) => effectFromMock(runRecordMocks.finishRunRecord(...args)),
 	closeStoppedWorkflowAttemptRuns: (
 		...args: Parameters<
 			typeof RunRecordsServiceModule.closeStoppedWorkflowAttemptRuns
 		>
-	) => runRecordMocks.closeStoppedWorkflowAttemptRuns(...args),
+	) => effectFromMock(runRecordMocks.closeStoppedWorkflowAttemptRuns(...args)),
 	upsertWorkflowProjection: (...args: Array<unknown>) =>
-		runRecordMocks.upsertWorkflowProjection(
-			...(args as [
-				{
-					env: Env
-					userId: string
-					projection: WorkflowProjectionUpsertInput
-				},
-			]),
+		effectFromMock(
+			runRecordMocks.upsertWorkflowProjection(
+				...(args as [
+					{
+						env: Env
+						userId: string
+						projection: WorkflowProjectionUpsertInput
+					},
+				]),
+			),
 		),
-	setWorkflowProjectionProgress: async (input: {
-		id: string
-		progress: unknown
-	}) => {
-		reportedRunProgress.push({ id: input.id, progress: input.progress })
-	},
+	setWorkflowProjectionProgress: (input: { id: string; progress: unknown }) =>
+		Effect.sync(() => {
+			reportedRunProgress.push({ id: input.id, progress: input.progress })
+		}),
 	getWorkflowProjection: (...args: Array<unknown>) =>
-		runRecordMocks.getWorkflowProjection(
-			...(args as [{ env: Env; userId: string; id: string }]),
+		effectFromMock(
+			runRecordMocks.getWorkflowProjection(
+				...(args as [{ env: Env; userId: string; id: string }]),
+			),
 		),
 	findWorkflowProjectionByIdempotencyKey: (...args: Array<unknown>) =>
-		runRecordMocks.findWorkflowProjectionByIdempotencyKey(
-			...(args as [
-				{
-					env: Env
-					userId: string
-					idempotencyKey: string
-					bindingName?: string | null
-				},
-			]),
+		effectFromMock(
+			runRecordMocks.findWorkflowProjectionByIdempotencyKey(
+				...(args as [
+					{
+						env: Env
+						userId: string
+						idempotencyKey: string
+						bindingName?: string | null
+					},
+				]),
+			),
 		),
 	listWorkflowProjections: (...args: Array<unknown>) =>
-		runRecordMocks.listWorkflowProjections(
-			...(args as [
-				{
-					env: Env
-					userId: string
-					limit?: number | null
-					cursor?: string | null
-					status?: string | null
-					statuses?: ReadonlyArray<string> | null
-					bindingName?: string | null
-					id?: string | null
-					packageId?: string | null
-					since?: string | null
-				},
-			]),
+		effectFromMock(
+			runRecordMocks.listWorkflowProjections(
+				...(args as [
+					{
+						env: Env
+						userId: string
+						limit?: number | null
+						cursor?: string | null
+						status?: string | null
+						statuses?: ReadonlyArray<string> | null
+						bindingName?: string | null
+						id?: string | null
+						packageId?: string | null
+						since?: string | null
+					},
+				]),
+			),
 		),
 	countActiveWorkflowProjections: (...args: Array<unknown>) =>
-		runRecordMocks.countActiveWorkflowProjections(
-			...(args as [{ env: Env; userId: string }]),
+		effectFromMock(
+			runRecordMocks.countActiveWorkflowProjections(
+				...(args as [{ env: Env; userId: string }]),
+			),
 		),
 	reserveWorkflowProjectionSlot: (...args: Array<unknown>) =>
-		runRecordMocks.reserveWorkflowProjectionSlot(
-			...(args as [
-				{
-					env: Env
-					userId: string
-					projection: WorkflowProjectionUpsertInput
-				},
-			]),
+		effectFromMock(
+			runRecordMocks.reserveWorkflowProjectionSlot(
+				...(args as [
+					{
+						env: Env
+						userId: string
+						projection: WorkflowProjectionUpsertInput
+					},
+				]),
+			),
 		),
 	deleteWorkflowProjectionIfCreating: (...args: Array<unknown>) =>
-		runRecordMocks.deleteWorkflowProjectionIfCreating(
-			...(args as [{ env: Env; userId: string; id: string }]),
+		effectFromMock(
+			runRecordMocks.deleteWorkflowProjectionIfCreating(
+				...(args as [{ env: Env; userId: string; id: string }]),
+			),
 		),
 }))
 
@@ -907,7 +921,7 @@ test('DynamicCallableWorkflowBase records workflow_run usage on terminal transit
 	const usageModule = await import('#worker/usage/record-usage.ts')
 	const recordUsageSpy = vi
 		.spyOn(usageModule, 'recordUsage')
-		.mockResolvedValue(undefined)
+		.mockReturnValue(Effect.succeed(undefined))
 	const cases = [
 		{
 			key: 'usage-metering-success',
@@ -944,13 +958,15 @@ test('DynamicCallableWorkflowBase records workflow_run usage on terminal transit
 				}),
 			)
 			if (outcome === 'success') {
-				invocationMocks.runModuleWithRegistry.mockResolvedValueOnce({
-					result: { ok: true, p: { greeting: 'hello' } },
-					logs: [],
-				})
+				invocationMocks.runModuleWithRegistry.mockReturnValueOnce(
+					Effect.succeed({
+						result: { ok: true, p: { greeting: 'hello' } },
+						logs: [],
+					}),
+				)
 			} else {
-				invocationMocks.runModuleWithRegistry.mockRejectedValueOnce(
-					new Error('workflow failed'),
+				invocationMocks.runModuleWithRegistry.mockReturnValueOnce(
+					Effect.fail(new Error('workflow failed')),
 				)
 			}
 			vi.setSystemTime(new Date('2026-05-03T12:35:00.000Z'))
@@ -996,7 +1012,7 @@ test('workflow_run usage is recorded once across replays and never on failed ter
 	const usageModule = await import('#worker/usage/record-usage.ts')
 	const recordUsageSpy = vi
 		.spyOn(usageModule, 'recordUsage')
-		.mockResolvedValue(undefined)
+		.mockReturnValue(Effect.succeed(undefined))
 	function createReplayableStep() {
 		const cachedResults = new Map<string, unknown>()
 		return {
@@ -1029,10 +1045,12 @@ test('workflow_run usage is recorded once across replays and never on failed ter
 		)
 		return { created, event: queuedPayload(binding, created.id) }
 	}
-	invocationMocks.runModuleWithRegistry.mockResolvedValue({
-		result: { ok: true },
-		logs: [],
-	})
+	invocationMocks.runModuleWithRegistry.mockReturnValue(
+		Effect.succeed({
+			result: { ok: true },
+			logs: [],
+		}),
+	)
 	const workflow = new DynamicCallableWorkflowBase({} as ExecutionContext, env)
 
 	try {
@@ -1175,16 +1193,17 @@ test('listWorkflowRunPageForUser pages past one page with next_cursor', async ()
 		let cursor: string | null = null
 		let pages = 0
 		do {
-			const page: Awaited<ReturnType<typeof listWorkflowRunPageForUser>> =
-				await runEdge(
-					listWorkflowRunPageForUser({
-						env,
-						userId: ownerIdFromStored('user-1'),
-						limit: 2,
-						cursor,
-						filter,
-					}),
-				)
+			const page: Effect.Success<
+				ReturnType<typeof listWorkflowRunPageForUser>
+			> = await runEdge(
+				listWorkflowRunPageForUser({
+					env,
+					userId: ownerIdFromStored('user-1'),
+					limit: 2,
+					cursor,
+					filter,
+				}),
+			)
 			seen.push(...page.workflows.map((row) => row.id))
 			cursor = page.nextCursor
 			pages += 1
@@ -1210,17 +1229,19 @@ test('a durable publish run keeps a compact result and records its published com
 			{ description: 'x'.repeat(200), source: `./src/export-${index}.ts` },
 		]),
 	)
-	invocationMocks.runModuleWithRegistry.mockResolvedValueOnce({
-		result: {
-			status: 'already_published',
-			published_commit: syntheticPublishCommit,
-			checks_rerun: true,
-			manifest: { name: '@user/many-exports', exports },
-			static_dependents: { total: 0, dependents: [] },
-			phase_timings: { checks_typecheck_ms: 1200, total_ms: 41_000 },
-		},
-		logs: [],
-	})
+	invocationMocks.runModuleWithRegistry.mockReturnValueOnce(
+		Effect.succeed({
+			result: {
+				status: 'already_published',
+				published_commit: syntheticPublishCommit,
+				checks_rerun: true,
+				manifest: { name: '@user/many-exports', exports },
+				static_dependents: { total: 0, dependents: [] },
+				phase_timings: { checks_typecheck_ms: 1200, total_ms: 41_000 },
+			},
+			logs: [],
+		}),
+	)
 	const expected = {
 		status: 'already_published',
 		previous_commit: null,
@@ -1275,19 +1296,23 @@ test('a durable publish run that did not publish fails once and still stores the
 	// The publish reports a phase while it runs, as the capability would.
 	reportedRunProgress.length = 0
 	invocationMocks.runModuleWithRegistry.mockImplementationOnce(
-		async (...args: Array<unknown>) => {
-			const options = args[4] as {
-				reportProgress?: (update: {
-					progress: number
-					message?: string
-				}) => Promise<void>
-			}
-			await options.reportProgress?.({
-				progress: 1,
-				message: 'Running publish checks.',
-			})
-			return { result: refusal, logs: [] }
-		},
+		(...args: Array<unknown>) =>
+			Effect.tryPromise({
+				try: async () => {
+					const options = args[4] as {
+						reportProgress?: (update: {
+							progress: number
+							message?: string
+						}) => Promise<void>
+					}
+					await options.reportProgress?.({
+						progress: 1,
+						message: 'Running publish checks.',
+					})
+					return { result: refusal, logs: [] }
+				},
+				catch: (error) => error,
+			}),
 	)
 	await expect(
 		new DynamicCallableWorkflowBase({} as ExecutionContext, env).run(
@@ -1316,10 +1341,12 @@ test('a custom inline workflow that reuses the publish name keeps its own result
 	const env = createWorkflowEnv(binding)
 	const created = await createPublishRun(env, 'user-1:publish-name-reused')
 	const custom = { ok: true, items: [1, 2, 3] }
-	invocationMocks.runModuleWithRegistry.mockResolvedValueOnce({
-		result: custom,
-		logs: [],
-	})
+	invocationMocks.runModuleWithRegistry.mockReturnValueOnce(
+		Effect.succeed({
+			result: custom,
+			logs: [],
+		}),
+	)
 	await expect(
 		new DynamicCallableWorkflowBase({} as ExecutionContext, env).run(
 			queuedPayload(binding, created.id),
@@ -1365,11 +1392,13 @@ test('durable publish failures keep platform attribution and report current publ
 	)
 	const detail =
 		"Failed while finalizing the uploaded build: Cannot read properties of undefined (reading 'get')"
-	invocationMocks.runModuleWithRegistry.mockResolvedValueOnce({
-		result: null,
-		error: detail,
-		logs: [],
-	})
+	invocationMocks.runModuleWithRegistry.mockReturnValueOnce(
+		Effect.succeed({
+			result: null,
+			error: detail,
+			logs: [],
+		}),
+	)
 
 	const message = `Publish workflow: Publish applied: recorded, not serving. Job rebind: 1 of 2 existing jobs pinned to this commit. ${detail}`
 	await expect(
@@ -1383,3 +1412,12 @@ test('durable publish failures keep platform attribution and report current publ
 		error: { name: 'Error', message },
 	})
 })
+
+function effectFromMock(value: unknown): Effect.Effect<unknown, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<unknown, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

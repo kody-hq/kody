@@ -1,6 +1,5 @@
 import type { EffectCredentialResolver } from './resolve-credential.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 /**
  * Resolvers for stored secrets and vault references. Stored secrets check
  * the actor's Use, package rules, and host allowlist from metadata before the
@@ -66,7 +65,7 @@ type SecretNameLookup = {
 	found: FoundSecret
 	storedName?: string
 	injectJson?: string
-	readValue: () => Promise<ResolvedSecret>
+	readValue: () => Effect.Effect<ResolvedSecret, unknown>
 }
 
 /** Org secret by name, else the actor's granted personal secret of that name. */
@@ -81,13 +80,13 @@ const findSecretByName = Effect.fn('secret-resolvers.findSecretByName')(
 		},
 	): Effect.fn.Return<SecretNameLookup, unknown> {
 		const orgLookup = yield* findSecretForUse({
-				env: call.input.env,
-				userId: call.input.orgId,
-				name: input.name,
-				credentialId: input.credentialId,
-				scope: input.scope,
-				storageContext: input.storageContext,
-			})
+			env: call.input.env,
+			userId: call.input.orgId,
+			name: input.name,
+			credentialId: input.credentialId,
+			scope: input.scope,
+			storageContext: input.storageContext,
+		})
 		if (orgLookup.found.found) {
 			return {
 				owner: 'org',
@@ -111,15 +110,18 @@ const findSecretByName = Effect.fn('secret-resolvers.findSecretByName')(
 				readValue: orgLookup.readValue,
 			}
 		}
-		const personalOwner = yield* loadPersonalOrgIdForPerson(call.input.env.APP_DB, person)
+		const personalOwner = yield* loadPersonalOrgIdForPerson(
+			call.input.env.APP_DB,
+			person,
+		)
 		const personalLookup = yield* findSecretForUse({
-				env: call.input.env,
-				userId: personalOwner,
-				name: input.name,
-				credentialId: input.credentialId,
-				scope: input.scope,
-				storageContext: input.storageContext,
-			})
+			env: call.input.env,
+			userId: personalOwner,
+			name: input.name,
+			credentialId: input.credentialId,
+			scope: input.scope,
+			storageContext: input.storageContext,
+		})
 		if (personalLookup.found.found) {
 			return {
 				owner: 'personal',
@@ -147,13 +149,13 @@ const authorizeSecretNameUse = Effect.fn(
 		case 'personal':
 			call.subject.credentialId = found.credentialId
 			yield* authorizeActorPersonalUse({
-					env: call.input.env,
-					actor: call.input.actor,
-					orgId: call.input.orgId,
-					credentialId: found.credentialId,
-					name: call.subject.name,
-					permission: 'secret:use',
-				})
+				env: call.input.env,
+				actor: call.input.actor,
+				orgId: call.input.orgId,
+				credentialId: found.credentialId,
+				name: call.subject.name,
+				permission: 'secret:use',
+			})
 			break
 		default: {
 			const exhaustive: never = lookup.owner
@@ -203,19 +205,19 @@ export const secretResolver: EffectCredentialResolver<'secret'> = {
 					)
 				}
 				yield* assertPackageCanAccessResolvedSecret({
-						env: input.env,
-						baseUrl: input.baseUrl,
-						orgSlug: credential.orgSlug,
-						// Package allowlists and implicit personal-secret access live on
-						// the credential's owning org (run org, or the actor's personal
-						// org for a granted personal Key) — same as oauth-resolvers.
-						userId: lookup.ownerId,
-						storageContext: credential.storageContext,
-						authorityPackageId: input.packageStamp?.packageId ?? null,
-						runContextPackageId: input.runContextPackageId,
-						secretName: storedName,
-						resolved: found,
-					})
+					env: input.env,
+					baseUrl: input.baseUrl,
+					orgSlug: credential.orgSlug,
+					// Package allowlists and implicit personal-secret access live on
+					// the credential's owning org (run org, or the actor's personal
+					// org for a granted personal Key) — same as oauth-resolvers.
+					userId: lookup.ownerId,
+					storageContext: credential.storageContext,
+					authorityPackageId: input.packageStamp?.packageId ?? null,
+					runContextPackageId: input.runContextPackageId,
+					secretName: storedName,
+					resolved: found,
+				})
 				if (
 					credential.requestHost &&
 					!found.allowedHosts.includes(credential.requestHost)
@@ -238,10 +240,10 @@ export const secretResolver: EffectCredentialResolver<'secret'> = {
 					)
 				}
 				const placement = yield* resolveEffectiveFillPlacement({
-						db: call.input.env.APP_DB,
-						credentialId: found.credentialId,
-						stored: found.placement,
-					})
+					db: call.input.env.APP_DB,
+					credentialId: found.credentialId,
+					stored: found.placement,
+				})
 				const ownedByRunOrg = lookup.owner === 'org'
 				const refusalLinks: FillPlacementRefusalLinks | null = ownedByRunOrg
 					? {
@@ -281,7 +283,7 @@ export const secretResolver: EffectCredentialResolver<'secret'> = {
 					})
 				}
 			}),
-			apply: () => legacy('lookup.readValue', () => lookup.readValue()),
+			apply: () => lookup.readValue(),
 		}
 	}),
 	isFound: isFoundSecret,
@@ -309,26 +311,26 @@ export const webhookSecretResolver: EffectCredentialResolver<'webhook-secret'> =
 			}
 			const storageContext = { sessionId: null, appId: null, packageId }
 			const lookup = yield* findSecretForUse({
-					env: input.env,
-					userId: input.orgId,
-					name: credential.name,
-					credentialId: credential.credentialId,
-					storageContext,
-				})
+				env: input.env,
+				userId: input.orgId,
+				name: credential.name,
+				credentialId: credential.credentialId,
+				storageContext,
+			})
 			const found = lookup.found
 			return {
 				authorize: Effect.fn('secret-resolvers.authorize')(function* () {
 					yield* authorizeActorUse(call, found.credentialId)
 					if (!found.found) return
 					yield* assertPackageCanAccessResolvedSecret({
-							env: input.env,
-							baseUrl: input.baseUrl,
-							userId: input.orgId,
-							storageContext,
-							authorityPackageId: packageId,
-							secretName: credential.name,
-							resolved: found,
-						})
+						env: input.env,
+						baseUrl: input.baseUrl,
+						userId: input.orgId,
+						storageContext,
+						authorityPackageId: packageId,
+						secretName: credential.name,
+						resolved: found,
+					})
 				}),
 				apply: () => lookup.readValue(),
 			}
@@ -370,11 +372,11 @@ export const packageSecretMountResolver: EffectCredentialResolver<'package-secre
 			}
 			const callerContext = credential.callerContext
 			const packageInfo = yield* loadPackageSecretMounts({
-					env: input.env,
-					baseUrl: input.baseUrl,
-					userId: input.orgId,
-					packageId,
-				})
+				env: input.env,
+				baseUrl: input.baseUrl,
+				userId: input.orgId,
+				packageId,
+			})
 			const mount = packageInfo.mounts[credential.alias]
 			if (!mount) {
 				return yield* Effect.fail(
@@ -390,12 +392,12 @@ export const packageSecretMountResolver: EffectCredentialResolver<'package-secre
 			// not skip that check, and resolution still reads only the current
 			// manifest's secretMounts.
 			yield* assertCredentialUsesDeclared({
-					env: input.env,
-					request: input.actor,
-					orgId: input.orgId,
-					packageId,
-					references: [{ use: 'secret', name: mount.name, scope: null }],
-				})
+				env: input.env,
+				request: input.actor,
+				orgId: input.orgId,
+				packageId,
+				references: [{ use: 'secret', name: mount.name, scope: null }],
+			})
 			subject.name = mount.name
 			const storageContext: StorageContext = {
 				sessionId: callerContext.storageContext?.sessionId ?? null,
@@ -404,11 +406,11 @@ export const packageSecretMountResolver: EffectCredentialResolver<'package-secre
 				storageId: callerContext.storageContext?.storageId ?? null,
 			}
 			const credentialId = yield* pickLegacyMappedKey({
-					env: input.env,
-					request: input.actor,
-					packageId,
-					reference: { name: mount.name, scope: mount.scope },
-				})
+				env: input.env,
+				request: input.actor,
+				packageId,
+				reference: { name: mount.name, scope: mount.scope },
+			})
 			const mountLookup = {
 				name: mount.name,
 				credentialId: credentialId ?? undefined,
@@ -421,22 +423,22 @@ export const packageSecretMountResolver: EffectCredentialResolver<'package-secre
 						owner: 'org' as const,
 						ownerId: input.orgId,
 						...(yield* findSecretForUse({
-								...mountLookup,
-								env: input.env,
-								userId: input.orgId,
-							})),
+							...mountLookup,
+							env: input.env,
+							userId: input.orgId,
+						})),
 					}
 			const found = lookup.found
 			const missing = Effect.fn('secret-resolvers.missing')(function* () {
 				return new PackageSecretMissingError(
 					yield* createUnresolvedSecretMessage({
-							env: input.env,
-							userId: input.orgId,
-							name: mount.name,
-							scope: mount.scope,
-							storageContext,
-							baseUrl: input.baseUrl,
-						}),
+						env: input.env,
+						userId: input.orgId,
+						name: mount.name,
+						scope: mount.scope,
+						storageContext,
+						baseUrl: input.baseUrl,
+					}),
 				)
 			})
 			// The placeholder carries name+scope only, never the owner id (that
@@ -447,16 +449,16 @@ export const packageSecretMountResolver: EffectCredentialResolver<'package-secre
 					yield* authorizeSecretNameUse(call, lookup)
 					if (!found.found) return yield* Effect.fail(yield* missing())
 					yield* assertPackageCanAccessResolvedSecret({
-							env: input.env,
-							baseUrl: input.baseUrl,
-							orgSlug: secretPageOrgSlugFromCaller(callerContext),
-							userId: lookup.ownerId,
-							storageContext,
-							authorityPackageId: packageId,
-							runContextPackageId: input.runContextPackageId,
-							secretName: lookup.storedName ?? mount.name,
-							resolved: found,
-						})
+						env: input.env,
+						baseUrl: input.baseUrl,
+						orgSlug: secretPageOrgSlugFromCaller(callerContext),
+						userId: lookup.ownerId,
+						storageContext,
+						authorityPackageId: packageId,
+						runContextPackageId: input.runContextPackageId,
+						secretName: lookup.storedName ?? mount.name,
+						resolved: found,
+					})
 				}),
 				apply: Effect.fn('secret-resolvers.apply')(function* () {
 					const access = credential.access ?? 'value'
@@ -515,9 +517,9 @@ export const vaultSecretResolver: EffectCredentialResolver<'provider-secret'> =
 				)
 			}
 			const binding = yield* getSecretProviderBinding(input.env.APP_DB, {
-					userId: input.orgId,
-					providerId: normalizeProviderId(credential.provider),
-				})
+				userId: input.orgId,
+				providerId: normalizeProviderId(credential.provider),
+			})
 			return {
 				// The binding is the credential: Use on it before any decrypt or
 				// provider invoke. A missing binding is checked like any credential
@@ -526,10 +528,10 @@ export const vaultSecretResolver: EffectCredentialResolver<'provider-secret'> =
 					yield* authorizeActorUse(call, binding?.credentialId ?? null)
 					if (binding) {
 						const placement = yield* resolveEffectiveFillPlacement({
-									db: call.input.env.APP_DB,
-									credentialId: binding.credentialId,
-									stored: binding.placement,
-								})
+							db: call.input.env.APP_DB,
+							credentialId: binding.credentialId,
+							stored: binding.placement,
+						})
 						const refusalLinks: FillPlacementRefusalLinks = {
 							baseUrl: input.baseUrl,
 							orgSlug: refusalLinkOrgSlug({
@@ -562,18 +564,18 @@ export const vaultSecretResolver: EffectCredentialResolver<'provider-secret'> =
 				}),
 				apply: Effect.fn('secret-resolvers.apply')(function* () {
 					const resolved = yield* resolveProviderSecret({
-							env: input.env,
-							baseUrl: input.baseUrl,
-							userId: input.orgId,
-							request,
-							provider: credential.provider,
-							binding,
-							ref: credential.ref,
-							storageContext: credential.storageContext,
-							// Claimed packages are held to their grants too; only Use differs.
-							authorityPackageId: input.packageStamp?.packageId ?? null,
-							invokeProvider: invokeSealedSecretProvider,
-						})
+						env: input.env,
+						baseUrl: input.baseUrl,
+						userId: input.orgId,
+						request,
+						provider: credential.provider,
+						binding,
+						ref: credential.ref,
+						storageContext: credential.storageContext,
+						// Claimed packages are held to their grants too; only Use differs.
+						authorityPackageId: input.packageStamp?.packageId ?? null,
+						invokeProvider: invokeSealedSecretProvider,
+					})
 					const host = credential.requestHost
 					if (host) {
 						if (resolved.hosts.length === 0) {

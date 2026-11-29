@@ -36,22 +36,19 @@ vi.mock('#worker/runtime-worker-service.ts', async (importOriginal) => {
 
 vi.mock('#worker/package-invocations/module-artifacts.ts', () => ({
 	resolveSavedPackageForPackageAppSlug: (...args: Array<unknown>) =>
-		runtimeForwardMock.resolveSavedPackageForPackageAppSlug(...args),
+		effectFromMock(
+			runtimeForwardMock.resolveSavedPackageForPackageAppSlug(...args),
+		),
 	loadInvokeManifestBySourceId: vi.fn(),
 }))
 
 vi.mock('#worker/package-runtime/package-app.ts', () => ({
 	buildPackageAppWorker: (...args: Array<unknown>) =>
-		Effect.tryPromise({
-			try: async () => runtimeForwardMock.buildPackageAppWorker(...args),
-			catch: (error) => error,
-		}),
+		Effect.sync(() => runtimeForwardMock.buildPackageAppWorker(...args)),
 	createPackageAppCallerContext: (...args: Array<unknown>) =>
-		Effect.tryPromise({
-			try: async () =>
-				runtimeForwardMock.createPackageAppCallerContext(...args),
-			catch: (error) => error,
-		}),
+		Effect.sync(() =>
+			runtimeForwardMock.createPackageAppCallerContext(...args),
+		),
 }))
 
 const { servePackageAppRequest } = await import('./package-app-serve.ts')
@@ -119,8 +116,8 @@ test('servePackageAppRequest stays local when PackageAppRuntimeBridge is availab
 		fetch: vi.fn(),
 		servePackageApp: runtimeForwardMock.servePackageApp,
 	})
-	runtimeForwardMock.resolveSavedPackageForPackageAppSlug.mockResolvedValue(
-		null,
+	runtimeForwardMock.resolveSavedPackageForPackageAppSlug.mockReturnValue(
+		Effect.succeed(null),
 	)
 
 	const response = await runEdge(
@@ -163,3 +160,12 @@ test('servePackageAppRequest fails closed when PackageAppRuntimeBridge and RUNTI
 	).not.toHaveBeenCalled()
 	expect(runtimeForwardMock.buildPackageAppWorker).not.toHaveBeenCalled()
 })
+
+function effectFromMock(value: unknown): Effect.Effect<unknown, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<unknown, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

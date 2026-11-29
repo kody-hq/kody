@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import * as packageRepo from '#worker/package-registry/repo.ts'
@@ -22,32 +23,38 @@ const slot = (packageName: string) => ({
 
 test('resolveSecretProviderSlots reads each provider package id and fails closed', async () => {
 	vi.spyOn(packageRepo, 'getSavedPackageByName').mockImplementation(
-		async (_db, input) =>
-			input.name === '@acme/missing'
-				? null
-				: ({
-						id: `id-${input.name}`,
-						userId: input.userId,
-						sourceId: `source-${input.name}`,
-						name: input.name,
-					} as unknown as SavedPackageRecord),
+		(_db, input) =>
+			Effect.succeed(
+				input.name === '@acme/missing'
+					? null
+					: ({
+							id: `id-${input.name}`,
+							userId: input.userId,
+							sourceId: `source-${input.name}`,
+							name: input.name,
+						} as unknown as SavedPackageRecord),
+			),
 	)
 	vi.spyOn(publishedSource, 'loadPublishedEntityManifest').mockImplementation(
-		async (input) => {
-			if (input.sourceId === 'source-@acme/broken') {
-				throw new Error('snapshot unavailable')
-			}
-			return {
-				manifest: {
-					kody:
-						input.sourceId === 'source-@acme/op'
-							? { secretProvider: { id: '1Password' } }
-							: {},
+		(input) =>
+			Effect.tryPromise({
+				try: async () => {
+					if (input.sourceId === 'source-@acme/broken') {
+						throw new Error('snapshot unavailable')
+					}
+					return {
+						manifest: {
+							kody:
+								input.sourceId === 'source-@acme/op'
+									? { secretProvider: { id: '1Password' } }
+									: {},
+						},
+					} as unknown as Effect.Success<
+						ReturnType<typeof publishedSource.loadPublishedEntityManifest>
+					>
 				},
-			} as unknown as Awaited<
-				ReturnType<typeof publishedSource.loadPublishedEntityManifest>
-			>
-		},
+				catch: (error) => error,
+			}),
 	)
 	const resolved = await runEdge(
 		resolveSecretProviderSlots({

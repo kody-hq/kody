@@ -26,10 +26,10 @@ export const loadPackageMappingScopeForRequest = Effect.fn(
 }): Effect.fn.Return<PackageMappingScope | null, unknown> {
 	const { env, request } = input
 	const savedPackage = yield* resolveSavedPackage({
-			db: env.APP_DB,
-			userId: request.org.id,
-			packageIdOrKodyId: input.packageIdOrKodyId.trim(),
-		})
+		db: env.APP_DB,
+		userId: request.org.id,
+		packageIdOrKodyId: input.packageIdOrKodyId.trim(),
+	})
 	if (!savedPackage) return null
 	const access = yield* computeEffectivePermissions({ env, request })
 	const resource = packageResource({

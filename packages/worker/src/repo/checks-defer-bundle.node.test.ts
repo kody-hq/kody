@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -11,14 +12,14 @@ const mockModule = vi.hoisted(() => ({
 	buildKodyAppBundle: vi.fn(),
 	buildKodyImportableModuleBundle: vi.fn(),
 	buildKodyModuleBundle: vi.fn(),
-	isPackageWasmModulesEnabledForOwner: vi.fn(
-		async (..._args: Array<unknown>) => false,
+	isPackageWasmModulesEnabledForOwner: vi.fn((..._args: Array<unknown>) =>
+		Effect.succeed(false),
 	),
 }))
 
 vi.mock('#worker/package-runtime/package-wasm-flag.ts', () => ({
 	isPackageWasmModulesEnabledForOwner: (...args: Array<unknown>) =>
-		mockModule.isPackageWasmModulesEnabledForOwner(...args),
+		effectFromMock(mockModule.isPackageWasmModulesEnabledForOwner(...args)),
 }))
 
 vi.mock('#worker/worker-bundler-modules.ts', () => ({
@@ -34,39 +35,45 @@ vi.mock('#worker/worker-bundler-modules.ts', () => ({
 
 vi.mock('#worker/package-runtime/module-graph.ts', () => ({
 	buildKodyAppBundle: (...args: Array<unknown>) =>
-		mockModule.buildKodyAppBundle(...args),
+		effectFromMock(mockModule.buildKodyAppBundle(...args)),
 	buildKodyImportableModuleBundle: (...args: Array<unknown>) =>
-		mockModule.buildKodyImportableModuleBundle(...args),
+		effectFromMock(mockModule.buildKodyImportableModuleBundle(...args)),
 	buildKodyModuleBundle: (...args: Array<unknown>) =>
-		mockModule.buildKodyModuleBundle(...args),
+		effectFromMock(mockModule.buildKodyModuleBundle(...args)),
 }))
 
 import { deferredBundleCheckMessage, runRepoChecks } from './checks.ts'
 import type { PublishPhaseTimings } from './publish-phase-timing.ts'
 
 function setupDefaultBundleMocks() {
-	mockModule.buildKodyAppBundle.mockResolvedValue({
-		mainModule: 'dist/app.js',
-		modules: {
-			'dist/app.js':
-				'export default { async fetch() { return new Response("ok") } }',
-		},
-		dependencies: [],
-	})
-	mockModule.buildKodyModuleBundle.mockResolvedValue({
-		mainModule: 'dist/module.js',
-		modules: {
-			'dist/module.js': 'export default async function run() { return "ok" }',
-		},
-		dependencies: [],
-	})
-	mockModule.buildKodyImportableModuleBundle.mockResolvedValue({
-		mainModule: 'dist/importable.js',
-		modules: {
-			'dist/importable.js': 'export const ready = true',
-		},
-		dependencies: [],
-	})
+	mockModule.buildKodyAppBundle.mockReturnValue(
+		Effect.succeed({
+			mainModule: 'dist/app.js',
+			modules: {
+				'dist/app.js':
+					'export default { async fetch() { return new Response("ok") } }',
+			},
+			dependencies: [],
+		}),
+	)
+	mockModule.buildKodyModuleBundle.mockReturnValue(
+		Effect.succeed({
+			mainModule: 'dist/module.js',
+			modules: {
+				'dist/module.js': 'export default async function run() { return "ok" }',
+			},
+			dependencies: [],
+		}),
+	)
+	mockModule.buildKodyImportableModuleBundle.mockReturnValue(
+		Effect.succeed({
+			mainModule: 'dist/importable.js',
+			modules: {
+				'dist/importable.js': 'export const ready = true',
+			},
+			dependencies: [],
+		}),
+	)
 }
 
 const digestJob = {
@@ -275,7 +282,9 @@ test('deferred bundle check finds .wasm imports inside lazily imported modules',
 })
 
 test('deferred bundle check lets .wasm imports through when the owning org has package Wasm', async () => {
-	mockModule.isPackageWasmModulesEnabledForOwner.mockResolvedValueOnce(true)
+	mockModule.isPackageWasmModulesEnabledForOwner.mockReturnValueOnce(
+		Effect.succeed(true),
+	)
 	const files = new Map<string, string>([
 		[
 			'package.json',
@@ -320,7 +329,9 @@ test('Wasm labels show declared provenance, and a provenance-only entry must nam
 		wasm: Record<string, unknown>,
 		index = "import add from './add.wasm'\nexport default async () => add\n",
 	) => {
-		mockModule.isPackageWasmModulesEnabledForOwner.mockResolvedValueOnce(true)
+		mockModule.isPackageWasmModulesEnabledForOwner.mockReturnValueOnce(
+			Effect.succeed(true),
+		)
 		const files = new Map<string, string>([
 			[
 				'package.json',
@@ -385,7 +396,9 @@ test('kody.wasm is refused when the owning org does not have package Wasm', asyn
 })
 
 test('kody.wasm refuses a path that is also a repo file before fetching', async () => {
-	mockModule.isPackageWasmModulesEnabledForOwner.mockResolvedValueOnce(true)
+	mockModule.isPackageWasmModulesEnabledForOwner.mockReturnValueOnce(
+		Effect.succeed(true),
+	)
 	const files = new Map<string, string>([
 		[
 			'package.json',
@@ -412,7 +425,9 @@ test('kody.wasm refuses a path that is also a repo file before fetching', async 
 })
 
 test('kody.wasm counts every external toward the per-package limit', async () => {
-	mockModule.isPackageWasmModulesEnabledForOwner.mockResolvedValueOnce(true)
+	mockModule.isPackageWasmModulesEnabledForOwner.mockReturnValueOnce(
+		Effect.succeed(true),
+	)
 	const externals = Object.fromEntries(
 		['a', 'b', 'c'].map((name) => [
 			`./src/${name}.wasm`,
@@ -459,7 +474,9 @@ test('kody.wasm counts every external toward the per-package limit', async () =>
 })
 
 async function runWasmTotalCase(input: { externalMatchesRepo: boolean }) {
-	mockModule.isPackageWasmModulesEnabledForOwner.mockResolvedValueOnce(true)
+	mockModule.isPackageWasmModulesEnabledForOwner.mockReturnValueOnce(
+		Effect.succeed(true),
+	)
 	const mib = 1024 * 1024
 	// A 7 MiB repo binary plus three externals (7, 10 and 10 MiB). When the
 	// 7 MiB external is the repo binary, the package holds 27 MiB of distinct
@@ -467,7 +484,7 @@ async function runWasmTotalCase(input: { externalMatchesRepo: boolean }) {
 	const repoBytes = new Uint8Array(7 * mib)
 	repoBytes.set([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0])
 	const repoWasm = Buffer.from(repoBytes).toString('latin1')
-	const repoSha256 = await sha256Hex(repoBytes)
+	const repoSha256 = await runEdge(sha256Hex(repoBytes))
 	const sameSha256 = input.externalMatchesRepo ? repoSha256 : 'd'.repeat(64)
 	const files = new Map<string, string>([
 		[
@@ -649,9 +666,11 @@ test('large packages typecheck in chunks of isolates so one isolate never checks
 })
 
 test('deferred bundle check refuses a repo .wasm whose sha256 is on the denylist', async () => {
-	mockModule.isPackageWasmModulesEnabledForOwner.mockResolvedValueOnce(true)
-	const sha256 = await sha256Hex(
-		new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]).buffer,
+	mockModule.isPackageWasmModulesEnabledForOwner.mockReturnValueOnce(
+		Effect.succeed(true),
+	)
+	const sha256 = await runEdge(
+		sha256Hex(new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]).buffer),
 	)
 	const { kv } = createMemoryKvNamespace({
 		[`${packageWasmDenylistKvPrefix}${sha256}`]: JSON.stringify({
@@ -684,3 +703,12 @@ test('deferred bundle check refuses a repo .wasm whose sha256 is on the denylist
 	)
 	expectNoBundleBuilds()
 })
+
+function effectFromMock(value: unknown): Effect.Effect<unknown, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<unknown, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

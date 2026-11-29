@@ -236,9 +236,10 @@ export const loadPackageWasmExternalFiles = Effect.fn(
 	const files: Record<string, string> = {}
 	for (const external of input.externals) {
 		if (external.target === skippedTarget) continue
-		let content = scopeLoaded.get(external.sha256)
-		if (!content) {
-			content = yield* Effect.cached(
+		const existing = scopeLoaded.get(external.sha256)
+		const content =
+			existing ??
+			(yield* Effect.cached(
 				readPackageWasmObject({
 					env: input.env,
 					key: buildPackageWasmR2Key(external.sha256),
@@ -251,9 +252,8 @@ export const loadPackageWasmExternalFiles = Effect.fn(
 						Effect.sync(() => scopeLoaded.delete(external.sha256)),
 					),
 				),
-			)
-			scopeLoaded.set(external.sha256, content)
-		}
+			))
+		if (!existing) scopeLoaded.set(external.sha256, content)
 		files[external.path] = yield* content
 	}
 	return files

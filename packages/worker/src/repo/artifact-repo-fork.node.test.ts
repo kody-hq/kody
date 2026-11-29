@@ -25,36 +25,36 @@ vi.mock('./artifacts.ts', () => ({
 	isSnapshotOnlyArtifactsRemote: (...args: Array<unknown>) =>
 		mockModule.isSnapshotOnlyArtifactsRemote(...args),
 	resolveArtifactSourceHead: (...args: Array<unknown>) =>
-		mockModule.resolveArtifactSourceHead(...args),
+		effectFromMock(mockModule.resolveArtifactSourceHead(...args)),
 	resolveExistingArtifactSourceRepo: (...args: Array<unknown>) =>
-		mockModule.resolveExistingArtifactSourceRepo(...args),
+		effectFromMock(mockModule.resolveExistingArtifactSourceRepo(...args)),
 }))
 
 vi.mock('./artifact-file.ts', () => ({
 	readArtifactFileAtCommit: (...args: Array<unknown>) =>
-		mockModule.readArtifactFileAtCommit(...args),
+		effectFromMock(mockModule.readArtifactFileAtCommit(...args)),
 	readArtifactTreeAtCommit: (...args: Array<unknown>) =>
-		mockModule.readArtifactTreeAtCommit(...args),
+		effectFromMock(mockModule.readArtifactTreeAtCommit(...args)),
 }))
 
 vi.mock('./artifact-source-snapshot.ts', () => ({
 	writeArtifactSourceSnapshot: (...args: Array<unknown>) =>
-		mockModule.writeArtifactSourceSnapshot(...args),
+		effectFromMock(mockModule.writeArtifactSourceSnapshot(...args)),
 }))
 
 vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', () => ({
 	writePublishedSourceSnapshot: (...args: Array<unknown>) =>
-		mockModule.writePublishedSourceSnapshot(...args),
+		effectFromMock(mockModule.writePublishedSourceSnapshot(...args)),
 }))
 
 vi.mock('./entity-sources.ts', () => ({
 	updateEntitySource: (...args: Array<unknown>) =>
-		mockModule.updateEntitySource(...args),
+		effectFromMock(mockModule.updateEntitySource(...args)),
 }))
 
 vi.mock('./source-sync.ts', () => ({
 	syncArtifactSourceSnapshot: (...args: Array<unknown>) =>
-		mockModule.syncArtifactSourceSnapshot(...args),
+		effectFromMock(mockModule.syncArtifactSourceSnapshot(...args)),
 }))
 
 const { forkArtifactRepo, persistForkedArtifactRepoContents } =
@@ -174,7 +174,9 @@ test('persistForkedArtifactRepoContents writes the full rewritten tree on loopba
 
 test('persistForkedArtifactRepoContents syncs only changed files on production remotes', async () => {
 	mockDestRemote(productionRemote, 'commit-origin')
-	mockModule.syncArtifactSourceSnapshot.mockResolvedValue('commit-edited')
+	mockModule.syncArtifactSourceSnapshot.mockReturnValue(
+		Effect.succeed('commit-edited'),
+	)
 
 	await expect(persist({})).resolves.toEqual({
 		copiedOriginCommit: 'commit-origin',
@@ -207,7 +209,9 @@ test('persistForkedArtifactRepoContents stamps dest HEAD and rewrites only dest 
 		Effect.fail(new Error('tree unavailable')),
 	)
 	vi.spyOn(console, 'warn').mockImplementation(() => {})
-	mockModule.syncArtifactSourceSnapshot.mockResolvedValue('commit-rewritten')
+	mockModule.syncArtifactSourceSnapshot.mockReturnValue(
+		Effect.succeed('commit-rewritten'),
+	)
 	const pinManifest = '{"name":"@jane/demo","version":"1.0.0"}'
 
 	await expect(
@@ -265,7 +269,9 @@ test('persistForkedArtifactRepoContents renames emits topics across dest HEAD fi
 			'README.md': '# untouched',
 		}),
 	)
-	mockModule.syncArtifactSourceSnapshot.mockResolvedValue('commit-rewritten')
+	mockModule.syncArtifactSourceSnapshot.mockReturnValue(
+		Effect.succeed('commit-rewritten'),
+	)
 
 	await persist({ originCommit: 'commit-pin', targetKodyId: 'github' })
 
@@ -304,7 +310,9 @@ test('persistForkedArtifactRepoContents rewrites and scans dest HEAD files for t
 			'src/odd.ts': 'const name = "\\u0040kody/github"\n',
 		}),
 	)
-	mockModule.syncArtifactSourceSnapshot.mockResolvedValue('commit-rewritten')
+	mockModule.syncArtifactSourceSnapshot.mockReturnValue(
+		Effect.succeed('commit-rewritten'),
+	)
 
 	await expect(
 		persist({
@@ -581,3 +589,12 @@ test('resolveCommunityForkArtifactsGitFallbackTree returns null when dest HEAD i
 		),
 	).resolves.toBeNull()
 })
+
+function effectFromMock(value: unknown): Effect.Effect<unknown, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<unknown, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

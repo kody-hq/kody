@@ -48,11 +48,13 @@ async function insertAccount(
 		)
 		.bind(input.username, input.email, now, stableUserId)
 		.run()
-	await provisionPersonalOrg(db, {
-		stableUserId,
-		username: input.username,
-		createdAt: now,
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId,
+			username: input.username,
+			createdAt: now,
+		}),
+	)
 	return personIdFromStored(stableUserId)
 }
 
@@ -68,15 +70,13 @@ async function setup() {
 		email: 'bea@acme.example',
 		username: 'bea',
 	})
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await runEdge(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: ownerId,
 			audit: createTestOrgAuditWriter(),
 			slug: 'quillworks',
 			displayName: 'Acme',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const teamOrg = await db
@@ -191,10 +191,12 @@ test('a Member visiting an Owner-published app cannot promote anyone', async () 
 		membership: { role: 'member' },
 	})
 	await expect(
-		orgMemberUpdateCapability.handler(promoteBea.args as never, {
-			env: t.env,
-			callerContext,
-		}),
+		runEdge(
+			orgMemberUpdateCapability.handler(promoteBea.args as never, {
+				env: t.env,
+				callerContext,
+			}),
+		),
 	).rejects.toMatchObject({
 		name: 'LivePersonRequiredError',
 		capabilityName: 'orgMemberUpdate',
@@ -262,13 +264,15 @@ test('metaGetCurrentUser never answers with the owner email; email consent retur
 	expect(withoutConsent.email).toBe('')
 	expect(withoutConsent.role).toBe('member')
 
-	await upsertPackageAppOauthGrant({
-		db: t.env.APP_DB,
-		personId: t.visitors.bea.userId,
-		orgUsername: 'quillworks',
-		kodyId: 'app',
-		scopes: ['profile', 'email'],
-	})
+	await runEdge(
+		upsertPackageAppOauthGrant({
+			db: t.env.APP_DB,
+			personId: t.visitors.bea.userId,
+			orgUsername: 'quillworks',
+			kodyId: 'app',
+			scopes: ['profile', 'email'],
+		}),
+	)
 	const withConsent = await identity()
 	expect(withConsent.user_id).toBe(t.visitors.bea.userId)
 	expect(withConsent.email).toBe('bea@acme.example')

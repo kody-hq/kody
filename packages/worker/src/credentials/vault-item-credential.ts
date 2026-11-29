@@ -48,8 +48,8 @@ export const createVaultItemCredential = Effect.fn(
 	audit: OrgAuditWriter
 }) {
 	const binding = (yield* listSecretProviderBindings(input.env.APP_DB, {
-			userId: input.ownerId,
-		})).find(({ credentialId }) => credentialId === input.bindingId)
+		userId: input.ownerId,
+	})).find(({ credentialId }) => credentialId === input.bindingId)
 	if (!binding)
 		return yield* Effect.fail(
 			new McpCallerError('Select an available provider binding.'),
@@ -78,41 +78,41 @@ export const createVaultItemCredential = Effect.fn(
 		bindingId: binding.credentialId,
 		providerId: binding.providerId,
 		encryptedRef: yield* encryptSecretValue(
-				input.env,
-				ref,
-				vaultItemRefContext(input.ownerId, binding.credentialId),
-			),
+			input.env,
+			ref,
+			vaultItemRefContext(input.ownerId, binding.credentialId),
+		),
 	}
 	yield* saveSecret({
-			env: input.env,
-			userId: input.ownerId,
-			scope: 'user',
-			name,
-			// A distinct encrypted marker keeps the ordinary Key lifecycle and
-			// never contains the provider reference or any provider material.
-			value: crypto.randomUUID(),
-			createOnly: true,
-			audit: null,
-			credential: {
-				kind: 'secret',
-				allowedHosts: hosts.data,
-				configJson: JSON.stringify(config),
-				provider: provider.data ?? null,
-				injectJson: JSON.stringify(defaultCredentialInject),
-				placementJson: serializeCredentialFillPlacement(
-					defaultNewCredentialFillPlacement,
-				),
-				audit: {
-					writer: input.audit,
-					event: (id) => ({
-						orgId: input.ownerId,
-						action: 'credential.vault_item_created',
-						resourceType: 'credential',
-						resourceId: id,
-					}),
-				},
+		env: input.env,
+		userId: input.ownerId,
+		scope: 'user',
+		name,
+		// A distinct encrypted marker keeps the ordinary Key lifecycle and
+		// never contains the provider reference or any provider material.
+		value: crypto.randomUUID(),
+		createOnly: true,
+		audit: null,
+		credential: {
+			kind: 'secret',
+			allowedHosts: hosts.data,
+			configJson: JSON.stringify(config),
+			provider: provider.data ?? null,
+			injectJson: JSON.stringify(defaultCredentialInject),
+			placementJson: serializeCredentialFillPlacement(
+				defaultNewCredentialFillPlacement,
+			),
+			audit: {
+				writer: input.audit,
+				event: (id) => ({
+					orgId: input.ownerId,
+					action: 'credential.vault_item_created',
+					resourceType: 'credential',
+					resourceId: id,
+				}),
 			},
-		})
+		},
+	})
 })
 
 export const prepareVaultItemRead = Effect.fn(
@@ -135,35 +135,35 @@ export const prepareVaultItemRead = Effect.fn(
 	if (!request || !packageId || found.ownerId !== input.orgId)
 		return yield* Effect.fail(refused())
 	const binding = yield* getSecretProviderBinding(input.env.APP_DB, {
-			userId: found.ownerId,
-			providerId: config.providerId,
-		})
+		userId: found.ownerId,
+		providerId: config.providerId,
+	})
 	if (!binding || binding.credentialId !== config.bindingId)
 		return yield* Effect.fail(refused())
 	yield* authorizeActorUse(
-			{ ...call, subject: { ...call.subject } },
-			binding.credentialId,
-			config.providerId,
-		)
+		{ ...call, subject: { ...call.subject } },
+		binding.credentialId,
+		config.providerId,
+	)
 	return Effect.fn('vault-item-credential.readVaultItem')(function* () {
 		return yield* Effect.gen(function* () {
 			const ref = yield* decryptSecretValue(
-					input.env,
-					config.encryptedRef,
-					vaultItemRefContext(found.ownerId, config.bindingId),
-				)
+				input.env,
+				config.encryptedRef,
+				vaultItemRefContext(found.ownerId, config.bindingId),
+			)
 			const resolved = yield* resolveProviderSecret({
-					env: input.env,
-					baseUrl: input.baseUrl,
-					userId: found.ownerId,
-					request,
-					provider: config.providerId,
-					binding,
-					ref,
-					storageContext: null,
-					authorityPackageId: packageId,
-					invokeProvider: invokeSealedSecretProvider,
-				})
+				env: input.env,
+				baseUrl: input.baseUrl,
+				userId: found.ownerId,
+				request,
+				provider: config.providerId,
+				binding,
+				ref,
+				storageContext: null,
+				authorityPackageId: packageId,
+				invokeProvider: invokeSealedSecretProvider,
+			})
 			if (
 				!providerHostsAllowRequestHost(
 					resolved.hosts,

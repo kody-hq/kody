@@ -1,8 +1,6 @@
 // effect-edge: published package promise cache create callbacks must return Promises
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { toServingSourceView } from '#worker/repo/serving-commit.ts'
 import { snapshotStringToBytes } from '#universal/package-file-media.ts'
 import {
@@ -18,6 +16,7 @@ import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import { buildKodyAppClientBundle } from './module-graph-client-bundle.ts'
+import type { RuntimeBundle } from './runtime-bundle-types.ts'
 import {
 	packageAppClientModuleNamePattern,
 	packageAppVersionAssetName,
@@ -152,7 +151,7 @@ function resolveClientEntryFromSourceFiles(input: {
 
 const loadSourceFilesOrThrow = Effect.fnUntraced(function* (input: {
 	sourceFiles?: Record<string, string>
-	loadSourceFiles?: () => Promise<Record<string, string>>
+	loadSourceFiles?: () => Effect.Effect<Record<string, string>, unknown>
 }) {
 	if (input.sourceFiles) return input.sourceFiles
 	if (!input.loadSourceFiles) {
@@ -163,7 +162,7 @@ const loadSourceFilesOrThrow = Effect.fnUntraced(function* (input: {
 		)
 	}
 	const loadSourceFiles = input.loadSourceFiles
-	return yield* legacy('loadSourceFiles', () => loadSourceFiles())
+	return yield* loadSourceFiles()
 })
 
 const resolvePackageAppClientArtifactUncached = Effect.fnUntraced(
@@ -172,7 +171,7 @@ const resolvePackageAppClientArtifactUncached = Effect.fnUntraced(
 		userId: string
 		clientEntry: string
 		savedPackage: PackageAppAssetSavedPackage
-		loadSourceFiles?: () => Promise<Record<string, string>>
+		loadSourceFiles?: () => Effect.Effect<Record<string, string>, unknown>
 		sourceFiles?: Record<string, string>
 	}): Effect.fn.Return<PackageAppClientArtifact | null, unknown> {
 		if (input.savedPackage.publishedCommit) {
@@ -221,11 +220,11 @@ const resolvePackageAppClientArtifactUncached = Effect.fnUntraced(
 				}),
 			catch: (error) => error,
 		})
-		const compiled = yield* buildKodyAppClientBundle({
-				env: input.env,
-				sourceFiles,
-				entryPoint: rebuildEntry,
-			})
+		const compiled: RuntimeBundle = yield* buildKodyAppClientBundle({
+			env: input.env,
+			sourceFiles,
+			entryPoint: rebuildEntry,
+		})
 		if (input.savedPackage.publishedCommit) {
 			const persistableSource = yield* loadFreshPersistablePackageSource({
 				env: input.env,
@@ -266,7 +265,7 @@ export const resolvePackageAppClientArtifact = Effect.fn(
 	userId: string
 	manifest: AuthoredPackageJson
 	savedPackage: PackageAppAssetSavedPackage
-	loadSourceFiles?: () => Promise<Record<string, string>>
+	loadSourceFiles?: () => Effect.Effect<Record<string, string>, unknown>
 	sourceFiles?: Record<string, string>
 }): Effect.fn.Return<PackageAppClientArtifact | null, unknown> {
 	const clientEntry = getPackageAppClientEntryPath(input.manifest)
@@ -287,9 +286,9 @@ export const resolvePackageAppClientArtifact = Effect.fn(
 	})
 	if (!cacheKey) return yield* uncached
 	return yield* packageAppClientArtifactCache.getOrCreate({
-			cacheKey,
-			create: () => runEdge(uncached),
-		})
+		cacheKey,
+		create: () => uncached,
+	})
 })
 
 function methodNotAllowed() {
@@ -363,7 +362,7 @@ export const servePackageAppAssetRequest = Effect.fn(
 	userId: string
 	manifest: AuthoredPackageJson
 	savedPackage: PackageAppAssetSavedPackage
-	loadSourceFiles: () => Promise<Record<string, string>>
+	loadSourceFiles: () => Effect.Effect<Record<string, string>, unknown>
 	relativePath: string
 	/**
 	 * Origin-relative app mount (`/<kodyId>` on a subdomain). A
@@ -450,9 +449,7 @@ export const servePackageAppAssetRequest = Effect.fn(
 		relativePath: input.relativePath,
 	})
 	if (!sourcePath) return assetNotFound()
-	const sourceFiles = yield* legacy('loadSourceFiles', () =>
-		input.loadSourceFiles(),
-	)
+	const sourceFiles = yield* input.loadSourceFiles()
 	const content = sourceFiles[sourcePath]
 	if (content == null) return assetNotFound()
 	const publishedCommit = input.savedPackage.publishedCommit

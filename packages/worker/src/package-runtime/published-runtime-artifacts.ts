@@ -880,11 +880,11 @@ export const writePublishedBundleArtifact = Effect.fn(
 		modules: input.artifact.modules,
 	})
 	const { modules, linkedArtifacts } = yield* storeLinkedArtifactGroups({
-				kv,
-				sourceId: input.artifact.sourceId,
-				publishedCommit: input.artifact.publishedCommit,
-				modules: serializedModules.modules,
-			})
+		kv,
+		sourceId: input.artifact.sourceId,
+		publishedCommit: input.artifact.publishedCommit,
+		modules: serializedModules.modules,
+	})
 	const hasWasmModules = Object.keys(serializedModules.wasmModules).length > 0
 	const stored = {
 		...input.artifact,
@@ -1019,9 +1019,7 @@ export const readPackageAppWorkerTemplate = Effect.fn(
 			kvCall('bundle_artifacts.get', () =>
 				kv.get(buildPackageAppWorkerTemplateKvKey(identity), 'json'),
 			).pipe(
-				Effect.flatMap((stored) =>
-					restoreLinkedArtifactGroups({ kv, stored }),
-				),
+				Effect.flatMap((stored) => restoreLinkedArtifactGroups({ kv, stored })),
 			),
 			input.clientEntry
 				? kvCall('bundle_artifacts.get', () =>

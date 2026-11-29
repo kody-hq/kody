@@ -126,13 +126,13 @@ export const persistForkedArtifactRepoContents = Effect.fn(
 					files: input.files,
 				})
 				yield* writePublishedSourceSnapshot({
-						env: input.env,
-						source: {
-							...input.source,
-							published_commit: snapshot.published_commit,
-						},
-						files: input.files,
-					})
+					env: input.env,
+					source: {
+						...input.source,
+						published_commit: snapshot.published_commit,
+					},
+					files: input.files,
+				})
 				const marked = yield* updateEntitySource(input.env.APP_DB, {
 					id: input.source.id,
 					userId: input.source.user_id,
@@ -199,13 +199,13 @@ export const persistForkedArtifactRepoContents = Effect.fn(
 			)
 		}
 		yield* writePublishedSourceSnapshot({
-				env: input.env,
-				source: {
-					...input.source,
-					published_commit: destHead.commit,
-				},
-				files,
-			})
+			env: input.env,
+			source: {
+				...input.source,
+				published_commit: destHead.commit,
+			},
+			files,
+		})
 		const marked = yield* updateEntitySource(input.env.APP_DB, {
 			id: input.source.id,
 			userId: input.source.user_id,
@@ -225,18 +225,18 @@ export const persistForkedArtifactRepoContents = Effect.fn(
 		} satisfies PersistForkedArtifactRepoResult
 	}
 	const destCommit = yield* syncArtifactSourceSnapshot({
-			env: input.env,
-			baseUrl: input.baseUrl,
-			userId: input.userId,
-			sourceId: input.source.id,
-			files: filesToSync as Record<string, string>,
-			existingHeadCommit: destHead.commit ?? undefined,
-			bootstrapAccess: input.bootstrapAccess ?? null,
-			serverTiming: input.serverTiming,
-			// Same as ordinary community persist: installer checks decide live vs
-			// adaptation_required after the fork source is stamped.
-			runPublishChecks: false,
-		})
+		env: input.env,
+		baseUrl: input.baseUrl,
+		userId: input.userId,
+		sourceId: input.source.id,
+		files: filesToSync as Record<string, string>,
+		existingHeadCommit: destHead.commit ?? undefined,
+		bootstrapAccess: input.bootstrapAccess ?? null,
+		serverTiming: input.serverTiming,
+		// Same as ordinary community persist: installer checks decide live vs
+		// adaptation_required after the fork source is stamped.
+		runPublishChecks: false,
+	})
 	return {
 		copiedOriginCommit: destHead.commit,
 		destCommit,

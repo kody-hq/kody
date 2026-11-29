@@ -105,11 +105,7 @@ function inInstance(
 
 async function prepare(binding: ReturnType<typeof createBinding>) {
 	await inInstance(binding, async (instance) => {
-		instance.resolveRealtimeHookResult = () =>
-			Effect.tryPromise({
-				try: async () => [],
-				catch: (error) => error,
-			})
+		instance.resolveRealtimeHookResult = () => Effect.succeed([])
 		instance.recordSessionUsage = () => undefined
 	})
 }
@@ -244,7 +240,7 @@ test('revoking the API token closes the socket an agent visit opened', async () 
 	})
 	expect(await openFacets(binding)).toEqual(['agent', 'person'])
 
-	await revokeApiToken({ db: env.APP_DB, userId, tokenId })
+	await runEdge(revokeApiToken({ db: env.APP_DB, userId, tokenId }))
 	await inInstance(binding, async (instance) => {
 		await instance.alarm()
 	})
@@ -312,11 +308,15 @@ test('signing out of the app closes the sockets that visit session opened, and o
 	const binding = createBinding()
 	await prepare(binding)
 	const cookie = await packageAppSessionCookieFor('member')
-	const parsed = await readPackageAppSession({
-		request: new Request(`${privateOrigin}/`, { headers: { Cookie: cookie } }),
-		env,
-		slug: privateApp.slug,
-	})
+	const parsed = await runEdge(
+		readPackageAppSession({
+			request: new Request(`${privateOrigin}/`, {
+				headers: { Cookie: cookie },
+			}),
+			env,
+			slug: privateApp.slug,
+		}),
+	)
 	if (!parsed) throw new Error('Expected a parsed package-app session.')
 	const otherApp = { ...binding, packageId: `package-${crypto.randomUUID()}` }
 	await prepare(otherApp)

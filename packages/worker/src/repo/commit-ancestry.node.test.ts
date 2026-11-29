@@ -147,20 +147,22 @@ test('source repo ancestry never surfaces the repo token when the fetch fails', 
 			createToken,
 		}),
 	)
-	mocks.loadIsomorphicGit.mockResolvedValue({
-		git: {
-			init: async () => {},
-			addRemote: async (input: { url: string }) => {
-				expect(input.url).toContain('provenance-test-token')
+	mocks.loadIsomorphicGit.mockReturnValue(
+		Effect.succeed({
+			git: {
+				init: async () => {},
+				addRemote: async (input: { url: string }) => {
+					expect(input.url).toContain('provenance-test-token')
+				},
+				fetch: async () => {
+					throw new Error(
+						`fetch failed for https://x:${token}@artifacts.example.test/repo.git`,
+					)
+				},
 			},
-			fetch: async () => {
-				throw new Error(
-					`fetch failed for https://x:${token}@artifacts.example.test/repo.git`,
-				)
-			},
-		},
-		http: {},
-	})
+			http: {},
+		}),
+	)
 
 	const result = await runEdge(
 		checkSourceRepoCommitAncestry({

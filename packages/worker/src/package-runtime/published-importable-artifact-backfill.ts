@@ -179,9 +179,9 @@ export const listCandidatePackages = Effect.fn(
 		pagesScanned += 1
 		const afterId = cursor
 		const page = yield* listSavedPackagesPage(input.env.APP_DB, {
-				afterId,
-				limit: publishedImportableArtifactBackfillScanPageSize,
-			})
+			afterId,
+			limit: publishedImportableArtifactBackfillScanPageSize,
+		})
 		if (page.length === 0) {
 			return { packages, nextCursor: null }
 		}
@@ -264,10 +264,10 @@ export const runPublishedImportableArtifactBackfill = Effect.fn(
 			// Read the source row first: loadPackageManifestBySourceId throws on
 			// unpublished packages before a null published_commit check can run.
 			const source = yield* loadPackageSourceRowForUser({
-					env: input.env,
-					userId: savedPackage.userId,
-					sourceId: savedPackage.sourceId,
-				})
+				env: input.env,
+				userId: savedPackage.userId,
+				sourceId: savedPackage.sourceId,
+			})
 			publishedCommit = source.published_commit?.trim() || null
 			if (!publishedCommit) {
 				skippedUnpublished += 1
@@ -284,10 +284,10 @@ export const runPublishedImportableArtifactBackfill = Effect.fn(
 				return
 			}
 			const loaded = yield* loadPackageManifestForSource({
-					env: input.env,
-					userId: savedPackage.userId,
-					source,
-				})
+				env: input.env,
+				userId: savedPackage.userId,
+				source,
+			})
 			publishedPackages += 1
 			const targets = collectPublishedPackageArtifactTargets(loaded.manifest)
 			const missing = yield* findMissingImportableTargets({
@@ -333,10 +333,10 @@ export const runPublishedImportableArtifactBackfill = Effect.fn(
 			// Re-check before rebuild so a concurrent publish cannot label new
 			// source under the scanned commit.
 			const freshSource = yield* loadPackageSourceRowForUser({
-					env: input.env,
-					userId: savedPackage.userId,
-					sourceId: savedPackage.sourceId,
-				})
+				env: input.env,
+				userId: savedPackage.userId,
+				sourceId: savedPackage.sourceId,
+			})
 			const freshCommit = freshSource.published_commit?.trim() || null
 			if (freshCommit !== publishedCommit) {
 				return yield* Effect.fail(
@@ -347,14 +347,14 @@ export const runPublishedImportableArtifactBackfill = Effect.fn(
 			}
 			const rebuildCommit = publishedCommit
 			yield* rebuildPublishedPackageArtifactsViaRepoSession({
-					env: input.env,
-					rpcSessionId: `artifact-backfill-${savedPackage.sourceId}`,
-					sourceId: savedPackage.sourceId,
-					userId: savedPackage.userId,
-					publishedCommit: rebuildCommit,
-					baseUrl: input.baseUrl,
-					targets: missing,
-				})
+				env: input.env,
+				rpcSessionId: `artifact-backfill-${savedPackage.sourceId}`,
+				sourceId: savedPackage.sourceId,
+				userId: savedPackage.userId,
+				publishedCommit: rebuildCommit,
+				baseUrl: input.baseUrl,
+				targets: missing,
+			})
 			rebuiltPackages += 1
 			outcomes.push({
 				packageId: savedPackage.id,

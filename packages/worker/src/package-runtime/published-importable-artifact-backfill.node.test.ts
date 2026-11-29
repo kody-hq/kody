@@ -16,40 +16,37 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	listSavedPackagesPage: (...args: Array<unknown>) =>
-		mocks.listSavedPackagesPage(...args),
+		effectFromMock(mocks.listSavedPackagesPage(...args)),
 }))
 
 vi.mock('#worker/package-registry/source.ts', () => ({
 	loadPackageSourceRowForUser: (...args: Array<unknown>) =>
-		mocks.loadPackageSourceRowForUser(...args),
+		effectFromMock(mocks.loadPackageSourceRowForUser(...args)),
 	loadPackageManifestForSource: (...args: Array<unknown>) =>
-		mocks.loadPackageManifestForSource(...args),
+		effectFromMock(mocks.loadPackageManifestForSource(...args)),
 }))
 
 vi.mock('./published-bundle-artifacts.ts', () => ({
 	isPublishedPackageArtifactBuiltForCommit: (...args: Array<unknown>) =>
-		Effect.tryPromise({
-			try: async () => mocks.isPublishedPackageArtifactBuiltForCommit(...args),
-			catch: (error) => error,
-		}),
+		Effect.sync(() => mocks.isPublishedPackageArtifactBuiltForCommit(...args)),
 	loadPublishedBundleArtifactsForPackageTargets: (...args: Array<unknown>) =>
-		Effect.tryPromise({
-			try: async () =>
-				mocks.loadPublishedBundleArtifactsForPackageTargets(...args),
-			catch: (error) => error,
-		}),
+		Effect.sync(() =>
+			mocks.loadPublishedBundleArtifactsForPackageTargets(...args),
+		),
 	publishedBundleArtifactForPackageTarget: (...args: Array<unknown>) =>
 		mocks.publishedBundleArtifactForPackageTarget(...args),
 }))
 
 vi.mock('#mcp/capabilities/repo/package-artifact-rebuild.ts', () => ({
 	rebuildPublishedPackageArtifactsViaRepoSession: (...args: Array<unknown>) =>
-		mocks.rebuildPublishedPackageArtifactsViaRepoSession(...args),
+		effectFromMock(
+			mocks.rebuildPublishedPackageArtifactsViaRepoSession(...args),
+		),
 }))
 
 beforeEach(() => {
-	mocks.loadPublishedBundleArtifactsForPackageTargets.mockResolvedValue(
-		new Map(),
+	mocks.loadPublishedBundleArtifactsForPackageTargets.mockReturnValue(
+		Effect.succeed(new Map()),
 	)
 	mocks.publishedBundleArtifactForPackageTarget.mockReturnValue(null)
 })
@@ -93,45 +90,45 @@ function sourceRow(
 }
 
 test('dry-run reports missing importable-module artifacts without rebuilding', async () => {
-	mocks.listSavedPackagesPage.mockResolvedValueOnce([
-		savedPackage(),
-		savedPackage({ id: 'pkg-2', name: '@kody/clean', sourceId: 'source-2' }),
-		savedPackage({
-			id: 'pkg-3',
-			name: '@kody/draft',
-			sourceId: 'source-3',
-		}),
-	])
+	mocks.listSavedPackagesPage.mockReturnValueOnce(
+		Effect.succeed([
+			savedPackage(),
+			savedPackage({ id: 'pkg-2', name: '@kody/clean', sourceId: 'source-2' }),
+			savedPackage({
+				id: 'pkg-3',
+				name: '@kody/draft',
+				sourceId: 'source-3',
+			}),
+		]),
+	)
 	mocks.loadPackageSourceRowForUser.mockImplementation(
-		async (input: { sourceId: string }) => {
-			if (input.sourceId === 'source-3') {
-				return sourceRow('source-3', null)
-			}
-			return sourceRow(input.sourceId, 'commit-1')
-		},
+		(input: { sourceId: string }) =>
+			Effect.sync(() => {
+				if (input.sourceId === 'source-3') {
+					return sourceRow('source-3', null)
+				}
+				return sourceRow(input.sourceId, 'commit-1')
+			}),
 	)
 	mocks.loadPackageManifestForSource.mockImplementation(
-		async (input: {
-			source: { id: string; published_commit: string | null }
-		}) => ({
-			source: input.source,
-			manifest: {
-				exports: {
-					'.': './src/index.ts',
-					'./util': './src/util.ts',
+		(input: { source: { id: string; published_commit: string | null } }) =>
+			Effect.succeed({
+				source: input.source,
+				manifest: {
+					exports: {
+						'.': './src/index.ts',
+						'./util': './src/util.ts',
+					},
+					kody: {},
 				},
-				kody: {},
-			},
-		}),
+			}),
 	)
 	mocks.isPublishedPackageArtifactBuiltForCommit.mockImplementation(
-		async (input: {
-			sourceId: string
-			target: { artifactName?: string | null }
-		}) => {
-			if (input.sourceId === 'source-2') return true
-			return input.target.artifactName === '.'
-		},
+		(input: { sourceId: string; target: { artifactName?: string | null } }) =>
+			Effect.sync(() => {
+				if (input.sourceId === 'source-2') return true
+				return input.target.artifactName === '.'
+			}),
 	)
 
 	const result = await runEdge(
@@ -187,12 +184,14 @@ test('dry-run reports missing importable-module artifacts without rebuilding', a
 })
 
 test('unpublished drafts are skipped even when the published manifest loader would throw', async () => {
-	mocks.listSavedPackagesPage.mockResolvedValueOnce([savedPackage()])
-	mocks.loadPackageSourceRowForUser.mockResolvedValue(
-		sourceRow('source-1', null),
+	mocks.listSavedPackagesPage.mockReturnValueOnce(
+		Effect.succeed([savedPackage()]),
 	)
-	mocks.loadPackageManifestForSource.mockRejectedValue(
-		new Error('Source "source-1" has no published commit.'),
+	mocks.loadPackageSourceRowForUser.mockReturnValue(
+		Effect.succeed(sourceRow('source-1', null)),
+	)
+	mocks.loadPackageManifestForSource.mockReturnValue(
+		Effect.fail(new Error('Source "source-1" has no published commit.')),
 	)
 
 	const result = await runEdge(
@@ -217,20 +216,26 @@ test('unpublished drafts are skipped even when the published manifest loader wou
 })
 
 test('apply rebuilds only missing importable targets and keeps gap details on failure', async () => {
-	mocks.listSavedPackagesPage.mockResolvedValueOnce([savedPackage()])
-	mocks.loadPackageSourceRowForUser.mockResolvedValue(
-		sourceRow('source-1', 'commit-abc'),
+	mocks.listSavedPackagesPage.mockReturnValueOnce(
+		Effect.succeed([savedPackage()]),
 	)
-	mocks.loadPackageManifestForSource.mockResolvedValue({
-		source: sourceRow('source-1', 'commit-abc'),
-		manifest: {
-			exports: { '.': './src/index.ts' },
-			kody: {},
-		},
-	})
-	mocks.isPublishedPackageArtifactBuiltForCommit.mockResolvedValue(false)
-	mocks.rebuildPublishedPackageArtifactsViaRepoSession.mockRejectedValue(
-		new Error('esbuild failed'),
+	mocks.loadPackageSourceRowForUser.mockReturnValue(
+		Effect.succeed(sourceRow('source-1', 'commit-abc')),
+	)
+	mocks.loadPackageManifestForSource.mockReturnValue(
+		Effect.succeed({
+			source: sourceRow('source-1', 'commit-abc'),
+			manifest: {
+				exports: { '.': './src/index.ts' },
+				kody: {},
+			},
+		}),
+	)
+	mocks.isPublishedPackageArtifactBuiltForCommit.mockReturnValue(
+		Effect.succeed(false),
+	)
+	mocks.rebuildPublishedPackageArtifactsViaRepoSession.mockReturnValue(
+		Effect.fail(new Error('esbuild failed')),
 	)
 
 	const failed = await runEdge(
@@ -277,12 +282,14 @@ test('apply rebuilds only missing importable targets and keeps gap details on fa
 		}),
 	)
 
-	mocks.listSavedPackagesPage.mockResolvedValueOnce([savedPackage()])
-	mocks.loadPackageSourceRowForUser.mockResolvedValue(
-		sourceRow('source-1', 'commit-abc'),
+	mocks.listSavedPackagesPage.mockReturnValueOnce(
+		Effect.succeed([savedPackage()]),
 	)
-	mocks.rebuildPublishedPackageArtifactsViaRepoSession.mockResolvedValue(
-		undefined,
+	mocks.loadPackageSourceRowForUser.mockReturnValue(
+		Effect.succeed(sourceRow('source-1', 'commit-abc')),
+	)
+	mocks.rebuildPublishedPackageArtifactsViaRepoSession.mockReturnValue(
+		Effect.succeed(undefined),
 	)
 
 	const rebuilt = await runEdge(
@@ -297,18 +304,24 @@ test('apply rebuilds only missing importable targets and keeps gap details on fa
 })
 
 test('apply fails instead of rebuilding when the published commit changes mid-flight', async () => {
-	mocks.listSavedPackagesPage.mockResolvedValueOnce([savedPackage()])
+	mocks.listSavedPackagesPage.mockReturnValueOnce(
+		Effect.succeed([savedPackage()]),
+	)
 	mocks.loadPackageSourceRowForUser
-		.mockResolvedValueOnce(sourceRow('source-1', 'commit-a'))
-		.mockResolvedValueOnce(sourceRow('source-1', 'commit-b'))
-	mocks.loadPackageManifestForSource.mockResolvedValue({
-		source: sourceRow('source-1', 'commit-a'),
-		manifest: {
-			exports: { '.': './src/index.ts' },
-			kody: {},
-		},
-	})
-	mocks.isPublishedPackageArtifactBuiltForCommit.mockResolvedValue(false)
+		.mockReturnValueOnce(Effect.succeed(sourceRow('source-1', 'commit-a')))
+		.mockReturnValueOnce(Effect.succeed(sourceRow('source-1', 'commit-b')))
+	mocks.loadPackageManifestForSource.mockReturnValue(
+		Effect.succeed({
+			source: sourceRow('source-1', 'commit-a'),
+			manifest: {
+				exports: { '.': './src/index.ts' },
+				kody: {},
+			},
+		}),
+	)
+	mocks.isPublishedPackageArtifactBuiltForCommit.mockReturnValue(
+		Effect.succeed(false),
+	)
 
 	const result = await runEdge(
 		runPublishedImportableArtifactBackfill({
@@ -330,3 +343,12 @@ test('apply fails instead of rebuilding when the published commit changes mid-fl
 		mocks.rebuildPublishedPackageArtifactsViaRepoSession,
 	).not.toHaveBeenCalled()
 })
+
+function effectFromMock(value: unknown): Effect.Effect<unknown, unknown> {
+	return Effect.isEffect(value)
+		? (value as Effect.Effect<unknown, unknown>)
+		: Effect.tryPromise({
+				try: async () => await value,
+				catch: (error) => error,
+			})
+}

@@ -42,26 +42,24 @@ vi.mock('./package-app-authority.ts', async (importOriginal) => {
 	return {
 		...actual,
 		loadPackageAppRunsAs: () =>
-			Effect.tryPromise({
-				try: async () => ({
-					status: 'ready',
-					personId: 'person-publisher',
-					source: 'publisher',
-					role: 'owner',
-					email: 'publisher@example.com',
-					username: 'publisher',
-					displayName: 'Publisher',
-					request: { org: { slug: 'publisher-org' } },
-				}),
-				catch: (error) => error,
+			Effect.succeed({
+				status: 'ready',
+				personId: 'person-publisher',
+				source: 'publisher',
+				role: 'owner',
+				email: 'publisher@example.com',
+				username: 'publisher',
+				displayName: 'Publisher',
+				request: { org: { slug: 'publisher-org' } },
 			}),
 	}
 })
 
 vi.mock('#mcp/capabilities/registry.ts', () => ({
-	getCapabilityRegistryForContext: async () => ({
-		capabilityMap: { integrationGet: { name: 'integrationGet' } },
-	}),
+	getCapabilityRegistryForContext: () =>
+		Effect.succeed({
+			capabilityMap: { integrationGet: { name: 'integrationGet' } },
+		}),
 }))
 
 vi.mock('#mcp/capabilities/integrations/integration-runtime-config.ts', () => ({
@@ -101,11 +99,13 @@ async function setup() {
 				input.displayName,
 			)
 			.run()
-		await provisionPersonalOrg(db, {
-			stableUserId,
-			username: input.username,
-			createdAt: now,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId,
+				username: input.username,
+				createdAt: now,
+			}),
+		)
 		const row = await db
 			.prepare(`SELECT personal_org_id FROM users WHERE stable_user_id = ?`)
 			.bind(stableUserId)
@@ -185,38 +185,27 @@ async function setup() {
 			) => Effect.Effect<unknown, unknown>
 		}
 		const invoked: Array<{ name: string; mode: unknown }> = []
-		internals.createCallerContext = () =>
-			Effect.tryPromise({
-				try: async () => ({ mode: 'legacy' }),
-				catch: (error) => error,
-			})
+		internals.createCallerContext = () => Effect.succeed({ mode: 'legacy' })
 		internals.createRunsAsCallerContext = () => ({ mode: 'runs-as' })
-		internals.requireActingVisit = () =>
-			Effect.tryPromise({
-				try: async () => null,
-				catch: (error) => error,
-			})
+		internals.requireActingVisit = () => Effect.succeed(null)
 		internals.invokeCapability = (_bound, callerContext, call) =>
-			Effect.tryPromise({
-				try: async () => {
-					const { name } = call as { name: string }
-					const mode = (callerContext as { mode: unknown }).mode
-					invoked.push({ name, mode })
-					if (name === 'metaGetCurrentUser') {
-						// What the legacy visitor context answers: the serve owner's
-						// email and display name next to the visitor's id.
-						return {
-							user_id: ada.personId,
-							username: 'ada',
-							email: 'owner-context@example.com',
-							display_name: 'Owner context',
-							org: { slug: input.orgSlug },
-							profile: null,
-						}
+			Effect.sync(() => {
+				const { name } = call as { name: string }
+				const mode = (callerContext as { mode: unknown }).mode
+				invoked.push({ name, mode })
+				if (name === 'metaGetCurrentUser') {
+					// What the legacy visitor context answers: the serve owner's
+					// email and display name next to the visitor's id.
+					return {
+						user_id: ada.personId,
+						username: 'ada',
+						email: 'owner-context@example.com',
+						display_name: 'Owner context',
+						org: { slug: input.orgSlug },
+						profile: null,
 					}
-					return { ok: true, name }
-				},
-				catch: (error) => error,
+				}
+				return { ok: true, name }
 			})
 		const mintVisit = async (scopes: Array<string>) =>
 			(
@@ -268,10 +257,7 @@ test('metaGetCurrentUser names the visitor with their own identity, and never lo
 		orgSlug: 'publisher',
 	})
 	other.internals.findVisitorGrant = () =>
-		Effect.tryPromise({
-			try: async () => ({ scopes: ['profile'] }),
-			catch: (error) => error,
-		})
+		Effect.succeed({ scopes: ['profile'] })
 	const withoutConsent = (await other.bridge.callCapability({
 		name: 'metaGetCurrentUser',
 		visitTicket: await other.mintVisit(['profile']),
@@ -283,11 +269,8 @@ test('metaGetCurrentUser names the visitor with their own identity, and never lo
 		display_name: 'Ada Visitor',
 	})
 	other.internals.findVisitorGrant = () =>
-		Effect.tryPromise({
-			try: async () => ({
-				scopes: ['profile', 'email'],
-			}),
-			catch: (error) => error,
+		Effect.succeed({
+			scopes: ['profile', 'email'],
 		})
 	const withConsent = (await other.bridge.callCapability({
 		name: 'metaGetCurrentUser',
