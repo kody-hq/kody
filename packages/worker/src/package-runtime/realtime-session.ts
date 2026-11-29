@@ -593,6 +593,11 @@ export async function resolvePackageAppWorkerBuildInput(input: {
 		sourceFiles: packageSource.files,
 		runtime: {
 			callerContext,
+			// With no visitor the visit has no org of its own, so name the
+			// owning org for what the hook reads about its publisher.
+			...(personalOrg || !runsAs.request.org.slug
+				? {}
+				: { servingUsername: runsAs.request.org.slug }),
 		},
 	}
 }
@@ -631,11 +636,13 @@ export async function resolvePackageAppWorkerCacheKey(input: {
 	env: Pick<Env, 'APP_DB'>
 	binding: PackageRealtimeBindingState
 }) {
-	// The build input carries the runs-as person and their role, so a change
-	// to either rebuilds it. With nobody to run as, the hook is refused the
+	// The build input carries the runs-as person, their role and whether the
+	// org is personal (a personal-org hook carries its owner as the visitor),
+	// so a change to any of them rebuilds it. With nobody to run as, the hook is refused the
 	// way the app's HTTP calls are.
-	const [source, runsAs] = await Promise.all([
+	const [source, personalOrg, runsAs] = await Promise.all([
 		getEntitySourceById(input.env.APP_DB, input.binding.sourceId),
+		isPersonalOrg(input.env.APP_DB, input.binding.userId),
 		loadPackageAppRunsAs({
 			env: input.env,
 			scope: {
@@ -651,6 +658,7 @@ export async function resolvePackageAppWorkerCacheKey(input: {
 		throw new PackageAppRunsAsUnavailableError(runsAs.reason)
 	}
 	return JSON.stringify([
+		personalOrg,
 		runsAs.personId,
 		runsAs.role,
 		input.binding.userId,
