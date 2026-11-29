@@ -63,8 +63,8 @@ async function finishConnect(page: Page, name: string) {
 	const recordPageError = (error: Error) => browserErrors.push(error.message)
 	page.on('console', recordConsole)
 	page.on('pageerror', recordPageError)
-	await page.getByRole('button', { name: `Continue to ${name}` }).click()
 	try {
+		await page.getByRole('button', { name: `Continue to ${name}` }).click()
 		await expect(connected.or(missingSecret)).toBeVisible({
 			timeout: 20_000,
 		})
