@@ -1,3 +1,4 @@
+import { loadPackageAppProfileGrantNeeds } from '#worker/package-runtime/package-app-profile.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { listSecrets } from '#mcp/secrets/service.ts'
@@ -221,6 +222,25 @@ export async function computePackageCapabilitySet(input: {
 			entries,
 			declarations,
 			loadReachableCredentials,
+		})
+	}
+
+	const profileGrants = await loadPackageAppProfileGrantNeeds({
+		db: input.env.APP_DB,
+		orgId: input.ownerUserId,
+		packageId: input.packageId,
+		commit: input.publishedCommit,
+	})
+	for (const grant of profileGrants ?? []) {
+		entries.push({
+			kind: 'profile-grant',
+			hosts: [],
+			via: viaRoot,
+			profileGrant: {
+				resourceType: grant.resourceType,
+				resourceId: grant.resourceId,
+				permissions: [...grant.permissions],
+			},
 		})
 	}
 

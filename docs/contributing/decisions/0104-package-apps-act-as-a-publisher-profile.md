@@ -29,9 +29,15 @@ Kent decided on 2026-11-28:
    grant covers. Each added grant writes a `package_app.profile_grant.added`
    audit row. If the publisher does not hold any of it live, the publish fails
    naming each missing permission.
-3. **Uncertain or public apps grant nothing new.** An uncertain scan or an
-   internet-visible app keeps the profile's current grants for owner approval;
-   visitors never approve a profile.
+3. **Uncertain or public apps grant nothing new until an owner approves.** Every
+   publish records the grants that version needs
+   (`package_app_authority.profile_grants_json`, for that commit; an uncertain
+   scan uses the declared names). They join the capability set as
+   `profile-grant` entries, so the approved fingerprint covers them. An
+   uncertain scan or an internet-visible app keeps the profile's current grants
+   until an owner approves that set, and approval applies only grants the
+   publisher still holds live. Going public approves the current set, so it
+   re-approves the grants. Visitors never approve a profile.
 4. **Declared names stay the outer cap.** A call must be declared, then pass the
    profile layer and the publisher's live access.
 5. **Fail closed.** A missing, revoked, expired, or other-org profile, or a

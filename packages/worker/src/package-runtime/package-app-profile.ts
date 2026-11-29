@@ -207,6 +207,32 @@ export function resolvePackageAppProfileNeeds(input: {
 	}
 }
 
+/** Each permission of `grants` that `access` does not hold live. */
+export function packageAppProfileGrantsMissing(input: {
+	orgId: string
+	grants: ReadonlyArray<RequestedProfileGrant>
+	access: EffectivePermissions
+	labelPrefix?: string
+}): Array<PackageAppProfileMissing> {
+	const missing: Array<PackageAppProfileMissing> = []
+	for (const grant of input.grants) {
+		const label = `${input.labelPrefix ?? ''}${grant.resourceType} ${grant.resourceId}`
+		for (const permission of grant.permissions) {
+			const allowed =
+				grant.resourceType === 'org'
+					? checkOrgWide(input.access, permission).allowed
+					: checkPermission(input.access, permission, {
+							type: grant.resourceType,
+							id: grant.resourceId,
+							orgId: input.orgId as OwnerId,
+							label,
+						} as OrgResource).allowed
+			if (!allowed) missing.push({ label, permission })
+		}
+	}
+	return missing
+}
+
 export class PackageAppProfileGrantsMissingError extends McpCallerError {
 	readonly missing: Array<PackageAppProfileMissing>
 	constructor(input: { missing: Array<PackageAppProfileMissing> }) {
@@ -358,6 +384,56 @@ async function setAuthorityProfile(
  * Replace the profile's grants with `grants`. Returns what was added (a
  * permission on a resource the profile did not hold), for the audit.
  */
+/**
+ * The grants the app's profile needs for `commit`, kept for its capability
+ * fingerprint and for an owner approval to apply.
+ */
+export async function recordPackageAppProfileGrantNeeds(input: {
+	db: D1Database
+	orgId: string
+	packageId: string
+	commit: string
+	grants: ReadonlyArray<RequestedProfileGrant>
+}) {
+	await input.db
+		.prepare(
+			`UPDATE package_app_authority
+			 SET profile_grants_commit = ?, profile_grants_json = ?
+			 WHERE package_id = ? AND owner_id = ?`,
+		)
+		.bind(
+			input.commit,
+			JSON.stringify(input.grants),
+			input.packageId,
+			input.orgId,
+		)
+		.run()
+}
+
+/** The grants recorded for `commit`, or null when none were recorded for it. */
+export async function loadPackageAppProfileGrantNeeds(input: {
+	db: D1Database
+	orgId: string
+	packageId: string
+	commit: string
+}): Promise<Array<RequestedProfileGrant> | null> {
+	const row = await input.db
+		.prepare(
+			`SELECT profile_grants_commit, profile_grants_json
+			 FROM package_app_authority WHERE package_id = ? AND owner_id = ?`,
+		)
+		.bind(input.packageId, input.orgId)
+		.first<{
+			profile_grants_commit: string | null
+			profile_grants_json: string | null
+		}>()
+	if (row?.profile_grants_commit !== input.commit || !row.profile_grants_json) {
+		return null
+	}
+	const parsed: unknown = JSON.parse(row.profile_grants_json)
+	return Array.isArray(parsed) ? (parsed as Array<RequestedProfileGrant>) : null
+}
+
 export async function replacePackageAppProfileGrants(input: {
 	db: D1Database
 	orgId: string
