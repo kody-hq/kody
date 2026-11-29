@@ -4,6 +4,7 @@ import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { expect, test } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import {
+	assertWorkerModulesWasmAllowed,
 	hydrateWasmModuleRecords,
 	writeWasmModuleRecord,
 } from '#worker/package-runtime/package-wasm-modules.ts'
@@ -91,6 +92,13 @@ test('a denied Wasm sha256 stops publish writes and loads until it is allowed ag
 		expect.objectContaining({ sha256, reason: 'malware' }),
 	])
 	await expect(hydrate()).rejects.toThrow(`Package Wasm module ${sha256} is blocked.`)
+	const warmModules = {
+		'index.js': 'export default {}',
+		[`.__kody_wasm__/${sha256}.wasm`]: { wasm: bytes },
+	}
+	await expect(
+		assertWorkerModulesWasmAllowed(env, warmModules),
+	).rejects.toThrow('is blocked')
 	await expect(
 		writeWasmModuleRecord({ env, bytes, records: {} }),
 	).rejects.toThrow('is blocked')
@@ -104,4 +112,5 @@ test('a denied Wasm sha256 stops publish writes and loads until it is allowed ag
 		(await adminPackageWasmDenylistCapability.handler({}, adminCtx)).denylist,
 	).toEqual([])
 	expect((await hydrate()).get(sha256)?.byteLength).toBe(8)
+	await assertWorkerModulesWasmAllowed(env, warmModules)
 })

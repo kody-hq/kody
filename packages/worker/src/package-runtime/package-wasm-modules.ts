@@ -1,5 +1,6 @@
 import { base64ToBytes, bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import { loadPackageWasmDeniedSha256s } from './package-wasm-denylist.ts'
+import { bundledWasmModuleDirectory } from './package-wasm-bundle-plugin.ts'
 import {
 	readWasmBinaryInfo,
 	type WasmExportEntry,
@@ -20,6 +21,27 @@ export function assertPackageWasmSha256Allowed(
 	if (denied.has(sha256)) {
 		throw new Error(`Package Wasm module ${sha256} is blocked.`)
 	}
+}
+
+const bundledWasmModuleShaPattern = new RegExp(
+	`(?:^|/)${bundledWasmModuleDirectory.replaceAll('.', '\\.')}/([0-9a-f]{64})\\.wasm$`,
+)
+
+/**
+ * Checks a built module map against the denylist. Callers run it on every
+ * request, after any build cache, so a denied binary stops serving within the
+ * denylist cache TTL instead of when the build cache ages out.
+ */
+export async function assertWorkerModulesWasmAllowed(
+	env: Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
+	modules: Record<string, unknown> | undefined,
+) {
+	const shas = Object.keys(modules ?? {}).flatMap(
+		(modulePath) => bundledWasmModuleShaPattern.exec(modulePath)?.[1] ?? [],
+	)
+	if (shas.length === 0) return
+	const denied = await loadPackageWasmDeniedSha256s(env)
+	for (const sha256 of shas) assertPackageWasmSha256Allowed(sha256, denied)
 }
 
 /**

@@ -1,3 +1,4 @@
+import { assertWorkerModulesWasmAllowed } from '#worker/package-runtime/package-wasm-modules.ts'
 import {
 	toPinnedSourceView,
 	toServingSourceView,
@@ -193,7 +194,7 @@ export async function ensureModuleArtifact(input: {
 			manifest: packageManifest.manifest,
 			selector: input.selector,
 		})
-	return await loadModuleArtifactWithCommitCache({
+	const moduleArtifact = await loadModuleArtifactWithCommitCache({
 		userId: input.userId,
 		sourceId: input.savedPackage.sourceId,
 		publishedCommit: packageManifest.source.published_commit,
@@ -210,6 +211,8 @@ export async function ensureModuleArtifact(input: {
 				userId: input.userId,
 			}),
 	})
+	await assertWorkerModulesWasmAllowed(input.env, moduleArtifact.artifact.modules)
+	return moduleArtifact
 }
 
 async function ensureModuleArtifactUncached(input: {
