@@ -257,6 +257,7 @@ export const executeCapability = defineDomainCapability(
 
 				const tryExit = yield* Effect.exit(
 					Effect.gen(function* () {
+						// effect-migration: needs packages/worker/src/isolate-memo.ts:isolateMemo to bridge Promise loaders before passing them to the Effect cache
 						const execution = runModuleWithRegistry(
 							ctx.env,
 							callerContext,

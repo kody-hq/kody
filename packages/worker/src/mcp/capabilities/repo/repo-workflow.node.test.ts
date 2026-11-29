@@ -34,7 +34,7 @@ const mockModule = vi.hoisted(() => ({
 	),
 	getRepoSessionById: vi.fn(),
 	getEntitySourceByIdForUser: vi.fn(),
-	getSavedPackageById: vi.fn(),
+	getSavedPackageById: vi.fn(() => Effect.succeed(null)),
 	resolveSavedPackageRef: vi.fn(),
 	repoSessionRpc: vi.fn(),
 }))
