@@ -51,7 +51,7 @@ function row(
 }
 
 function setConsumption(...rows: Array<ReturnType<typeof row>>) {
-	readAdminEntitlementConsumption.mockResolvedValue(rows)
+	readAdminEntitlementConsumption.mockReturnValue(Effect.succeed(rows))
 }
 
 function createKv() {

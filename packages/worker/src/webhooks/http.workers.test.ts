@@ -81,7 +81,10 @@ const mocks = vi.hoisted(() => ({
 	enqueueWebhookDispatch: vi.fn(),
 	invokePackageExport: vi.fn(),
 	loadPackageManifestBySourceId: vi.fn(),
-	resolveSecret: vi.fn(),
+	resolveSecret:
+		vi.fn<
+			(...args: Array<unknown>) => Promise<ReturnType<typeof secretLookup>>
+		>(),
 }))
 
 vi.mock('#worker/package-invocations/service.ts', async () => {
@@ -91,25 +94,48 @@ vi.mock('#worker/package-invocations/service.ts', async () => {
 	return {
 		...actual,
 		invokePackageExport: (...args: Array<unknown>) =>
-			mocks.invokePackageExport(...args),
+			Effect.tryPromise({
+				try: () => mocks.invokePackageExport(...args),
+				catch: (error) => error,
+			}),
 	}
 })
 
 vi.mock('#worker/package-registry/source.ts', async () => {
 	const { createSubscriptionDiscoverySourceMocks } =
 		await import('#worker/test-support/package-subscription-source-mocks.ts')
-	return createSubscriptionDiscoverySourceMocks(
+	const source = createSubscriptionDiscoverySourceMocks(
 		mocks.loadPackageManifestBySourceId,
 	)
+	return {
+		...source,
+		loadPackageManifestBySourceId: (...args: Array<unknown>) =>
+			Effect.tryPromise({
+				try: () => mocks.loadPackageManifestBySourceId(...args),
+				catch: (error) => error,
+			}),
+		loadServingPackageManifestBySourceId: (...args: Array<unknown>) =>
+			Effect.tryPromise({
+				try: () => mocks.loadPackageManifestBySourceId(...args),
+				catch: (error) => error,
+			}),
+	}
 })
 
 vi.mock('#mcp/secrets/service.ts', () => ({
-	resolveSecret: (...args: Array<unknown>) => mocks.resolveSecret(...args),
-	findSecretForUse: async (input: unknown) => {
-		const resolved = await mocks.resolveSecret(input)
+	resolveSecret: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => mocks.resolveSecret(...args),
+			catch: (error) => error,
+		}),
+	findSecretForUse: Effect.fnUntraced(function* (input: unknown) {
+		const resolved = yield* Effect.tryPromise({
+			try: () => mocks.resolveSecret(input),
+			catch: (error) => error,
+		})
 		const { value: _value, ...found } = resolved
-		return { found, readValue: async () => resolved }
-	},
+		return { found, readValue: () => Effect.succeed(resolved) }
+	}),
 }))
 
 // Assert the strict rule regardless of the #4129 safety-window flag.
@@ -119,7 +145,7 @@ vi.mock('#worker/credentials/allowed-packages-safety-window.ts', async () => {
 	>('#worker/credentials/allowed-packages-safety-window.ts')
 	return {
 		...actual,
-		allowDuringAllowedPackagesSafetyWindow: async () => false,
+		allowDuringAllowedPackagesSafetyWindow: () => Effect.succeed(false),
 	}
 })
 
@@ -424,7 +450,7 @@ const secretLookup = (value: string | null) => ({
 	value,
 	scope: value === null ? null : 'user',
 	allowedHosts: [],
-	allowedPackages: [],
+	allowedPackages: new Array<string>(),
 })
 
 function mockSecretValue(value: string | null) {

@@ -45,7 +45,11 @@ vi.mock('#worker/run-records/service.ts', async (importOriginal) => {
 		await importOriginal<typeof import('#worker/run-records/service.ts')>()
 	return {
 		...actual,
-		getRunRecord: (...args: Array<unknown>) => mocks.getRunRecord(...args),
+		getRunRecord: (...args: Array<unknown>) =>
+			Effect.tryPromise({
+				try: () => mocks.getRunRecord(...args),
+				catch: (error) => error,
+			}),
 	}
 })
 

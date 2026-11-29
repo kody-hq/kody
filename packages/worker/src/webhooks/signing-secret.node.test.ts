@@ -64,26 +64,30 @@ async function resolveSecrets(
 }
 
 vi.mock('#worker/credentials/self-published-package-guard.ts', () => ({
-	assertSelfPublishedPackageResolvesNothing: async () => {},
+	assertSelfPublishedPackageResolvesNothing: () => Effect.void,
 }))
 
 vi.mock('#mcp/secrets/service.ts', () => {
-	const resolveSecret = vi.fn(async (_input: unknown) => ({
-		found: true,
-		credentialId: 'cred-legacy-webhook-secret',
-		value: 'legacy-secret-store-value',
-		allowedHosts: [],
-		allowedPackages: ['pkg-1'],
-		placement: null,
-		scope: 'user',
-	}))
+	const resolveSecret = vi.fn((_input: unknown) =>
+		Effect.succeed({
+			found: true,
+			credentialId: 'cred-legacy-webhook-secret',
+			value: 'legacy-secret-store-value',
+			allowedHosts: [],
+			allowedPackages: ['pkg-1'],
+			placement: null,
+			scope: 'user',
+		}),
+	)
 	return {
 		resolveSecret,
-		findSecretForUse: vi.fn(async (input: unknown) => {
-			const resolved = await resolveSecret(input)
-			const { value: _value, ...found } = resolved
-			return { found, readValue: async () => resolved }
-		}),
+		findSecretForUse: vi.fn(
+			Effect.fnUntraced(function* (input: unknown) {
+				const resolved = yield* resolveSecret(input)
+				const { value: _value, ...found } = resolved
+				return { found, readValue: () => Effect.succeed(resolved) }
+			}),
+		),
 	}
 })
 

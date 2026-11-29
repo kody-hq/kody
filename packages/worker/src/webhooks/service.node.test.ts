@@ -51,51 +51,55 @@ import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
 vi.mock('#worker/credentials/self-published-package-guard.ts', () => ({
-	assertSelfPublishedPackageResolvesNothing: async () => {},
+	assertSelfPublishedPackageResolvesNothing: () => Effect.void,
 }))
 
 vi.mock('#mcp/secrets/service.ts', () => {
-	const resolveSecret = vi.fn(async (_input: unknown) => ({
-		found: true,
-		credentialId: 'cred-legacy-webhook-secret',
-		value: 'legacy-sentry-webhook-secret',
-		allowedHosts: [],
-		allowedPackages: ['pkg-1'],
-		scope: 'user',
-	}))
+	const resolveSecret = vi.fn((_input: unknown) =>
+		Effect.succeed({
+			found: true,
+			credentialId: 'cred-legacy-webhook-secret',
+			value: 'legacy-sentry-webhook-secret',
+			allowedHosts: [],
+			allowedPackages: ['pkg-1'],
+			scope: 'user',
+		}),
+	)
 	return {
 		resolveSecret,
-		findSecretForUse: vi.fn(async (input: unknown) => {
-			const resolved = await resolveSecret(input)
-			const { value: _value, ...found } = resolved
-			return { found, readValue: async () => resolved }
-		}),
+		findSecretForUse: vi.fn(
+			Effect.fnUntraced(function* (input: unknown) {
+				const resolved = yield* resolveSecret(input)
+				const { value: _value, ...found } = resolved
+				return { found, readValue: () => Effect.succeed(resolved) }
+			}),
+		),
 	}
 })
 
 vi.mock('#worker/package-invocations/module-artifacts.ts', () => ({
 	resolveSavedPackage: vi.fn(
-		async (input: { userId: string; packageIdOrKodyId: string }) => {
+		(input: { userId: string; packageIdOrKodyId: string }) => {
 			if (
 				input.packageIdOrKodyId === 'pkg-1' ||
 				input.packageIdOrKodyId === 'sentry-bridge'
 			) {
-				return {
+				return Effect.succeed({
 					id: 'pkg-1',
 					kodyId: 'sentry-bridge',
 					name: '@owner/sentry-bridge',
 					userId: input.userId,
 					sourceId: 'src-1',
-				}
+				})
 			}
-			return null
+			return Effect.succeed(null)
 		},
 	),
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
-	listSavedPackagesByUserId: vi.fn(
-		async (_db: unknown, input: { userId: string }) => [
+	listSavedPackagesByUserId: vi.fn((_db: unknown, input: { userId: string }) =>
+		Effect.succeed([
 			{
 				id: 'pkg-1',
 				userId: ownerIdFromStored(input.userId),
@@ -112,37 +116,39 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 				createdAt: '2026-07-24T00:00:00.000Z',
 				updatedAt: '2026-07-24T00:00:00.000Z',
 			},
-		],
+		]),
 	),
 	resolveSavedPackageRef: vi.fn(),
 }))
 
 vi.mock('#worker/package-registry/source.ts', () => ({
-	loadPackageManifestBySourceId: vi.fn(async () => ({
-		manifest: {
-			name: '@owner/sentry-bridge',
-			exports: {
-				'./handle-sentry-webhook': './src/handle-sentry-webhook.ts',
-			},
-			kody: {
-				id: 'sentry-bridge',
-				description: 'Sentry bridge',
-				webhooks: [
-					{
-						name: 'sentry',
-						export: './handle-sentry-webhook',
-						responseMode: 'ack',
-						verification: {
-							type: 'hmac-sha256',
-							header: 'sentry-hook-signature',
-							secretName: 'sentryWebhookSecret',
-							encoding: 'hex',
+	loadPackageManifestBySourceId: vi.fn(() =>
+		Effect.succeed({
+			manifest: {
+				name: '@owner/sentry-bridge',
+				exports: {
+					'./handle-sentry-webhook': './src/handle-sentry-webhook.ts',
+				},
+				kody: {
+					id: 'sentry-bridge',
+					description: 'Sentry bridge',
+					webhooks: [
+						{
+							name: 'sentry',
+							export: './handle-sentry-webhook',
+							responseMode: 'ack',
+							verification: {
+								type: 'hmac-sha256',
+								header: 'sentry-hook-signature',
+								secretName: 'sentryWebhookSecret',
+								encoding: 'hex',
+							},
 						},
-					},
-				],
+					],
+				},
 			},
-		},
-	})),
+		}),
+	),
 }))
 
 function createEnv() {
@@ -573,26 +579,27 @@ test.each([
 		const sentryManifest = vi
 			.mocked(loadPackageManifestBySourceId)
 			.getMockImplementation()!
-		const unsignedManifest = async () => ({
-			manifest: {
-				name: '@owner/sentry-bridge',
-				exports: {
-					'./handle-sentry-webhook': './src/handle-sentry-webhook.ts',
+		const unsignedManifest = () =>
+			Effect.succeed({
+				manifest: {
+					name: '@owner/sentry-bridge',
+					exports: {
+						'./handle-sentry-webhook': './src/handle-sentry-webhook.ts',
+					},
+					kody: {
+						id: 'sentry-bridge',
+						description: 'Sentry bridge',
+						webhooks: [
+							{
+								name: 'sentry',
+								export: './handle-sentry-webhook',
+								responseMode: 'ack',
+								...verification,
+							},
+						],
+					},
 				},
-				kody: {
-					id: 'sentry-bridge',
-					description: 'Sentry bridge',
-					webhooks: [
-						{
-							name: 'sentry',
-							export: './handle-sentry-webhook',
-							responseMode: 'ack',
-							...verification,
-						},
-					],
-				},
-			},
-		})
+			})
 		vi.mocked(loadPackageManifestBySourceId).mockImplementation(
 			unsignedManifest as never,
 		)

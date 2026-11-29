@@ -175,13 +175,14 @@ test('the hourly check alerts once per regressed endpoint and then cools down', 
 		run(180, 'delivered'),
 	]
 	mocks.listRunRecords.mockImplementation(
-		async (input: { filter: { status?: string; name?: string } }) => ({
-			runs:
-				input.filter.status === 'error'
-					? history.filter((entry) => entry.status === 'error').slice(0, 3)
-					: history,
-			nextCursor: null,
-		}),
+		(input: { filter: { status?: string; name?: string } }) =>
+			Effect.succeed({
+				runs:
+					input.filter.status === 'error'
+						? history.filter((entry) => entry.status === 'error').slice(0, 3)
+						: history,
+				nextCursor: null,
+			}),
 	)
 	consoleWarn.mockImplementation(() => {})
 	const kv = createKv()
@@ -242,13 +243,14 @@ test('successes from a replaced endpoint or a synthetic smoke test do not count 
 		run(180, 'delivered'),
 	]
 	mocks.listRunRecords.mockImplementation(
-		async (input: { filter: { status?: string } }) => ({
-			runs:
-				input.filter.status === 'error'
-					? history.filter((entry) => entry.status === 'error')
-					: history,
-			nextCursor: null,
-		}),
+		(input: { filter: { status?: string } }) =>
+			Effect.succeed({
+				runs:
+					input.filter.status === 'error'
+						? history.filter((entry) => entry.status === 'error')
+						: history,
+				nextCursor: null,
+			}),
 	)
 	expect(
 		await checkWebhookAuthRegressionsAndAlert({
@@ -260,14 +262,18 @@ test('successes from a replaced endpoint or a synthetic smoke test do not count 
 })
 
 test('an owner with no recent 401s is never paged and a failing owner is counted', async () => {
-	mocks.listRunRecords.mockResolvedValueOnce({ runs: [], nextCursor: null })
+	mocks.listRunRecords.mockReturnValueOnce(
+		Effect.succeed({ runs: [], nextCursor: null }),
+	)
 	const kv = createKv()
 	expect(
 		await checkWebhookAuthRegressionsAndAlert({ env: createEnv(kv), now }),
 	).toMatchObject({ candidates: 0, alerted: 0, ownersFailed: 0 })
 
 	consoleWarn.mockImplementation(() => {})
-	mocks.listRunRecords.mockRejectedValueOnce(new Error('RunLog down'))
+	mocks.listRunRecords.mockReturnValueOnce(
+		Effect.fail(new Error('RunLog down')),
+	)
 	expect(
 		await checkWebhookAuthRegressionsAndAlert({ env: createEnv(kv), now }),
 	).toMatchObject({ alerted: 0, ownersFailed: 1 })

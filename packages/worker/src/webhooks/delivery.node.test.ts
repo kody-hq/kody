@@ -20,7 +20,7 @@ vi.mock('#worker/run-records/service.ts', () => ({
 
 beforeEach(() => {
 	mocks.recordRunRecord.mockReset()
-	mocks.recordRunRecord.mockResolvedValue({ id: 'run-1' })
+	mocks.recordRunRecord.mockReturnValue(Effect.succeed({ id: 'run-1' }))
 })
 
 const endpoint = {

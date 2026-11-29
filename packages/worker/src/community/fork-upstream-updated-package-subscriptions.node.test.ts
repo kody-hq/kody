@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import type { CommunityForkRecord } from './types.ts'
@@ -16,15 +17,42 @@ vi.mock('#worker/package-invocations/service.ts', async (importOriginal) => {
 		>()
 	return {
 		...actual,
-		invokePackageSubscription: mocks.invokePackageSubscription,
+		invokePackageSubscription: (...args: Array<unknown>) =>
+			Effect.tryPromise({
+				try: () => mocks.invokePackageSubscription(...args),
+				catch: (error) => error,
+			}),
 	}
 })
 vi.mock('#worker/package-registry/repo.ts', () => ({
-	listSavedPackagesByUserId: mocks.listSavedPackagesByUserId,
+	listSavedPackagesByUserId: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => mocks.listSavedPackagesByUserId(...args),
+			catch: (error) => error,
+		}),
 }))
-vi.mock('#worker/package-registry/source.ts', () =>
-	createSubscriptionDiscoverySourceMocks(mocks.loadPackageManifestBySourceId),
-)
+vi.mock('#worker/package-registry/source.ts', () => {
+	const source = createSubscriptionDiscoverySourceMocks(
+		mocks.loadPackageManifestBySourceId,
+	)
+	return {
+		...source,
+		loadPackageSourceRowsForUser: (
+			input: Parameters<typeof source.loadPackageSourceRowsForUser>[0],
+		) =>
+			Effect.tryPromise({
+				try: () => source.loadPackageSourceRowsForUser(input),
+				catch: (error) => error,
+			}),
+		loadPackageManifestForSource: (
+			input: Parameters<typeof source.loadPackageManifestForSource>[0],
+		) =>
+			Effect.tryPromise({
+				try: () => source.loadPackageManifestForSource(input),
+				catch: (error) => error,
+			}),
+	}
+})
 
 const { deliverCommunityForkUpstreamUpdatedAlias } =
 	await import('./fork-upstream-updated-package-subscriptions.ts')

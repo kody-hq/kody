@@ -121,19 +121,20 @@ test('the report counts matching rejections per endpoint and owner, with deliver
 		'org-quiet': [],
 	}
 	mocks.listRunRecords.mockImplementation(
-		async (input: {
+		(input: {
 			userId: string
 			filter: { since: string; until?: string | null }
-		}) => ({
-			runs: runsByOwner[input.userId]!.filter((entry) => {
-				if (entry.startedAt < input.filter.since) return false
-				if (input.filter.until && entry.startedAt >= input.filter.until) {
-					return false
-				}
-				return true
+		}) =>
+			Effect.succeed({
+				runs: runsByOwner[input.userId]!.filter((entry) => {
+					if (entry.startedAt < input.filter.since) return false
+					if (input.filter.until && entry.startedAt >= input.filter.until) {
+						return false
+					}
+					return true
+				}),
+				nextCursor: null,
 			}),
-			nextCursor: null,
-		}),
 	)
 	const env = {
 		APP_DB: {

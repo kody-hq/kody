@@ -3,11 +3,12 @@ import {
 	outboundCause,
 	OutboundCallError,
 	d1,
+	durableObject,
 } from '@kody-internal/shared/effect/outbound.ts'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { resolveUserEntitlementFromRow } from '#worker/entitlements/service.ts'
-import { jobsData } from '#worker/jobs/jobs-data.ts'
+import { jobsData, jobsService } from '#worker/jobs/jobs-data.ts'
 import { resolveOAuthHelpers } from '#worker/oauth-helpers.ts'
 import type { OAuthGrantListHelpers } from '#worker/oauth-grants.ts'
 import {
@@ -129,7 +130,13 @@ const readJobActivity = Effect.fn('campaign-inputs.readJobActivity')(function* (
 	{
 		const attempt = yield* Effect.result(
 			Effect.gen(function* () {
-				const jobs = yield* jobsData(env).listJobsForUser({ userId })
+				const service = jobsService(env)
+				const jobs = yield* service
+					? durableObject(
+							'campaign-inputs.readJobActivity.listJobsForUser',
+							() => service.listJobsForUser({ userId }),
+						)
+					: jobsData(env).listJobsForUser({ userId })
 				let hasEnabledScheduledJob = false
 				let lastJobActivityAt: string | null = null
 				for (const job of jobs) {

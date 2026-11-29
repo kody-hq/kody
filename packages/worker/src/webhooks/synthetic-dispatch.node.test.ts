@@ -60,12 +60,22 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('#worker/package-invocations/module-artifacts.ts', () => ({
 	resolveSavedPackage: (...args: Array<unknown>) =>
-		mocks.resolveSavedPackage(...args),
+		Effect.tryPromise({
+			try: () => mocks.resolveSavedPackage(...args),
+			catch: (error) => error,
+		}),
 }))
 
-vi.mock('#worker/package-registry/source.ts', () =>
-	createSubscriptionDiscoverySourceMocks(mocks.loadPackageManifestBySourceId),
-)
+vi.mock('#worker/package-registry/source.ts', () => ({
+	...createSubscriptionDiscoverySourceMocks(
+		mocks.loadPackageManifestBySourceId,
+	),
+	loadPackageManifestBySourceId: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => mocks.loadPackageManifestBySourceId(...args),
+			catch: (error) => error,
+		}),
+}))
 
 vi.mock('#worker/package-registry/manifest.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof PackageManifest>()),

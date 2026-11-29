@@ -6,6 +6,7 @@ import {
 	userWebhookHmacSecretContext,
 } from '#mcp/secrets/crypto.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
+import type { ResolvedSecret } from '#mcp/secrets/service.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { provisionPersonalOrgForSqliteUser } from '#worker/test-support/personal-org-seed.ts'
 import { loadPackageManifestBySourceId } from '#worker/package-registry/source.ts'
@@ -47,11 +48,16 @@ const integrationMocks = vi.hoisted(() => ({
 }))
 
 const secretMocks = vi.hoisted(() => ({
-	resolveSecret: vi.fn(),
+	resolveSecret:
+		vi.fn<
+			(
+				...args: Array<unknown>
+			) => Promise<Omit<ResolvedSecret, 'credentialId' | 'placement'>>
+		>(),
 }))
 
 vi.mock('#worker/credentials/self-published-package-guard.ts', () => ({
-	assertSelfPublishedPackageResolvesNothing: async () => {},
+	assertSelfPublishedPackageResolvesNothing: () => Effect.void,
 }))
 
 vi.mock('#worker/integrations/service.ts', () => ({
@@ -65,8 +71,11 @@ vi.mock('#worker/integrations/service.ts', () => ({
 
 vi.mock('#worker/integrations/credentials.ts', () => ({
 	resolveIntegrationAccessToken: (...args: Array<unknown>) =>
-		integrationMocks.resolveIntegrationAccessToken(...args),
-	findIntegrationCredentialId: async () => 'cred-integration',
+		Effect.tryPromise({
+			try: () => integrationMocks.resolveIntegrationAccessToken(...args),
+			catch: (error) => error,
+		}),
+	findIntegrationCredentialId: () => Effect.succeed('cred-integration'),
 }))
 
 vi.mock('#worker/integrations/package-access.ts', async (importOriginal) => ({
@@ -74,7 +83,10 @@ vi.mock('#worker/integrations/package-access.ts', async (importOriginal) => ({
 		typeof import('#worker/integrations/package-access.ts')
 	>()),
 	assertCanUseIntegration: (...args: Array<unknown>) =>
-		integrationMocks.assertCanUseIntegration(...args),
+		Effect.tryPromise({
+			try: () => integrationMocks.assertCanUseIntegration(...args),
+			catch: (error) => error,
+		}),
 }))
 
 vi.mock('#worker/integrations/token-refresh.ts', async (importOriginal) => ({
@@ -82,42 +94,52 @@ vi.mock('#worker/integrations/token-refresh.ts', async (importOriginal) => ({
 		typeof import('#worker/integrations/token-refresh.ts')
 	>()),
 	refreshIntegrationTokens: (...args: Array<unknown>) =>
-		integrationMocks.refreshIntegrationTokens(...args),
+		Effect.tryPromise({
+			try: () => integrationMocks.refreshIntegrationTokens(...args),
+			catch: (error) => error,
+		}),
 }))
 
 vi.mock('#worker/package-invocations/module-artifacts.ts', () => ({
 	resolveSavedPackage: vi.fn(
-		async (input: { userId: string; packageIdOrKodyId: string }) => {
+		(input: { userId: string; packageIdOrKodyId: string }) => {
 			if (
 				input.packageIdOrKodyId === 'pkg-1' ||
 				input.packageIdOrKodyId === 'sentry-bridge'
 			) {
-				return {
+				return Effect.succeed({
 					id: 'pkg-1',
 					kodyId: 'sentry-bridge',
 					name: '@owner/sentry-bridge',
 					userId: input.userId,
 					sourceId: 'src-1',
-				}
+				})
 			}
-			return null
+			return Effect.succeed(null)
 		},
 	),
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
-	listSavedPackagesByUserId: vi.fn(async () => []),
+	listSavedPackagesByUserId: vi.fn(() => Effect.succeed([])),
 	resolveSavedPackageRef: vi.fn(),
 }))
 
 vi.mock('#mcp/secrets/service.ts', () => ({
 	resolveSecret: (...args: Array<unknown>) =>
-		secretMocks.resolveSecret(...args),
-	findSecretForUse: async (input: unknown) => {
-		const resolved = await secretMocks.resolveSecret(input)
-		const { value: _value, ...found } = resolved
-		return { found, readValue: async () => resolved }
-	},
+		Effect.tryPromise({
+			try: () => secretMocks.resolveSecret(...args),
+			catch: (error) => error,
+		}),
+	findSecretForUse: (input: unknown) =>
+		Effect.gen(function* () {
+			const resolved = yield* Effect.tryPromise({
+				try: () => secretMocks.resolveSecret(input),
+				catch: (error) => error,
+			})
+			const { value: _value, ...found } = resolved
+			return { found, readValue: () => Effect.succeed(resolved) }
+		}),
 }))
 
 vi.mock('#worker/package-registry/source.ts', () => ({
