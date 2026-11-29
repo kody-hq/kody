@@ -158,13 +158,14 @@ test(
 )
 
 test(
-	'browser client .wasm imports point at kody.app.assets',
+	'a plain browser client .wasm import names ?url',
 	{ timeout: 60_000 },
 	async () => {
 		silenceIncidentalRuntimeWarnings()
 		const message = await buildKodyAppClientBundle({
 			sourceFiles: appSourceFiles('export {}\n', {
 				'src/client.ts': "import add from './add.wasm'\nconsole.log(add)\n",
+				'src/add.wasm': addWasm,
 			}),
 			entryPoint: 'src/client.ts',
 		}).then(
@@ -173,8 +174,30 @@ test(
 				error instanceof Error ? error.message : String(error),
 		)
 		expect(message).toContain('Cannot import "./add.wasm"')
-		expect(message).toContain('browser client')
+		expect(message).toContain('import url from "./add.wasm?url"')
 		expect(message).toContain('WebAssembly.instantiateStreaming')
+	},
+)
+
+test(
+	'a browser client .wasm?url import bundles to the hashed asset URL',
+	{ timeout: 60_000 },
+	async () => {
+		silenceIncidentalRuntimeWarnings()
+		const bundle = await buildKodyAppClientBundle({
+			sourceFiles: appSourceFiles('export {}\n', {
+				'src/client.ts': "import url from './add.wasm?url'\nconsole.log(url)\n",
+				'src/add.wasm': addWasm,
+			}),
+			entryPoint: 'src/client.ts',
+		})
+		const wasmPath = Object.keys(bundle.modules).find((path) =>
+			path.endsWith('.wasm'),
+		)
+		const sha256 = wasmPath?.match(/([0-9a-f]{64})\.wasm$/)?.[1]
+		expect(sha256).toBeDefined()
+		expect(bundle.modules[bundle.mainModule]).toContain(`./wasm/${sha256}.wasm`)
+		expect(bundle.modules[bundle.mainModule]).toContain('import.meta.url')
 	},
 )
 

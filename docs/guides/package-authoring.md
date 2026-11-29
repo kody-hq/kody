@@ -334,8 +334,8 @@ Code imports it like a repo file: `import engine from './vendor/engine.wasm'`.
 Publish fetches the URL once (no credentials, public hosts only, 15 second
 timeout, 16 MiB cap), checks the bytes against `sha256`, and stores them; later
 publishes with the same `sha256` reuse the stored copy. The path must not also
-exist in the repo. `target` defaults to `"server"`, the only value supported so
-far.
+exist in the repo. `target` is `"server"` (the default), `"client"` (import it
+from the browser client with `?url`), or `"both"`.
 
 Declare provenance on any entry with `source` (a repo and commit, or a URL) and
 `build` (a one-line recipe). For a `.wasm` file committed to the repo, an entry

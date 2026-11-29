@@ -11,6 +11,11 @@ import { createHash } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join, resolve, sep } from 'node:path'
+import {
+	type BundledWasmModule,
+	clientWasmAssetName,
+	createWasmUrlBundlePlugin,
+} from '@kody-internal/shared/wasm-bundle-plugin.ts'
 import { createBundleError } from '../local-bundle.js'
 import { bundleInputs } from './dev-bundler.js'
 
@@ -23,6 +28,8 @@ export type DevClientBundle = {
 	name: string
 	code: string
 	inputs: Array<string>
+	/** Bytes of each `.wasm?url` import, served at `wasm/<sha256>.wasm`. */
+	wasmModules: Array<BundledWasmModule>
 }
 
 export type DevClientBundler = {
@@ -37,6 +44,8 @@ export function createDevClientBundler(input: {
 }): DevClientBundler {
 	const externals = input.externals ?? []
 	const workingDir = process.cwd()
+	const wasmModules = new Map<string, BundledWasmModule>()
+	const wasmInputs = new Set<string>()
 	let disposed = false
 	let context: Promise<
 		esbuild.BuildContext<{ write: false; metafile: true }>
@@ -54,7 +63,23 @@ export function createDevClientBundler(input: {
 			sourcemap: 'inline',
 			logLevel: 'silent',
 			outfile: join(input.root, '_assets', 'client.js'),
-			plugins: externals.length > 0 ? [clientExternalsPlugin(externals)] : [],
+			plugins: [
+				...(externals.length > 0 ? [clientExternalsPlugin(externals)] : []),
+				createWasmUrlBundlePlugin({
+					collected: wasmModules,
+					readBytes: async ({ path, resolveDir }) => {
+						if (!path.startsWith('.') && !path.startsWith('/')) return undefined
+						const absolutePath = resolve(resolveDir ?? workingDir, path)
+						try {
+							const bytes = new Uint8Array(await readFile(absolutePath))
+							wasmInputs.add(absolutePath)
+							return bytes
+						} catch {
+							return undefined
+						}
+					},
+				}) as esbuild.Plugin,
+			],
 		})
 	return {
 		build: async () => {
@@ -62,6 +87,8 @@ export function createDevClientBundler(input: {
 				// A context created after dispose would never be released and keeps Node alive.
 				if (disposed) throw new Error('kody dev bundler was already disposed.')
 				context ??= createContext()
+				wasmModules.clear()
+				wasmInputs.clear()
 				const result = await (await context).rebuild()
 				const code =
 					result.outputFiles.find((file) => file.path.endsWith('.js'))?.text ??
@@ -73,7 +100,8 @@ export function createDevClientBundler(input: {
 				return {
 					name: `client.${hash}.js`,
 					code,
-					inputs: bundleInputs(result.metafile, workingDir),
+					inputs: [...bundleInputs(result.metafile, workingDir), ...wasmInputs],
+					wasmModules: [...wasmModules.values()],
 				}
 			} catch (error) {
 				throw createBundleError(input.entryPath, error, {
@@ -167,6 +195,13 @@ export async function serveDevAsset(input: {
 	}
 	if (input.client && input.relativePath === input.client.name) {
 		send(req, res, 'text/javascript; charset=utf-8', input.client.code)
+		return
+	}
+	const wasm = input.client?.wasmModules.find(
+		(module) => clientWasmAssetName(module.sha256) === input.relativePath,
+	)
+	if (wasm) {
+		send(req, res, 'application/wasm', Buffer.from(wasm.bytes))
 		return
 	}
 	const file = input.assetsDir

@@ -137,8 +137,7 @@ export function formatPackageWasmLabel(input: {
 
 /**
  * Publish-time problems with `kody.wasm` that need no network: a path that
- * is also a repo file (which bytes would win is ambiguous) and browser
- * targets, which arrive with client Wasm support.
+ * is also a repo file (which bytes would win is ambiguous).
  */
 export function findPackageWasmExternalProblems(input: {
 	externals: ReadonlyArray<PackageWasmExternal>
@@ -151,11 +150,6 @@ export function findPackageWasmExternalProblems(input: {
 		if (sourcePaths.has(external.path)) {
 			return [
 				`kody.wasm "${external.path}" is also a file in the package; remove the file or the kody.wasm entry.`,
-			]
-		}
-		if (external.target !== 'server') {
-			return [
-				`kody.wasm "${external.path}" has target "${external.target}"; only "server" is supported so far.`,
 			]
 		}
 		return []
@@ -219,7 +213,10 @@ export async function loadPackageWasmExternalFiles(input: {
 	env: Env
 	externals: ReadonlyArray<PackageWasmExternal>
 	scope: object
+	/** Which bundle reads them; an external only joins the sides its `target` names. */
+	side?: 'server' | 'client'
 }): Promise<Record<string, string>> {
+	const skippedTarget = input.side === 'client' ? 'server' : 'client'
 	let loaded = loadedExternalFiles.get(input.scope)
 	if (!loaded) {
 		loaded = new Map()
@@ -227,7 +224,7 @@ export async function loadPackageWasmExternalFiles(input: {
 	}
 	const files: Record<string, string> = {}
 	for (const external of input.externals) {
-		if (external.target === 'client') continue
+		if (external.target === skippedTarget) continue
 		let content = loaded.get(external.sha256)
 		if (!content) {
 			content = readPackageWasmObject({

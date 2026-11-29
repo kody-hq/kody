@@ -105,6 +105,7 @@ export async function buildPublishTargets(input: {
 			await buildKodyAppBundle({ ...shared, entryPoint, cacheKey: null }),
 		buildAppClientBundle: async ({ entryPoint }: { entryPoint: string }) =>
 			await buildKodyAppClientBundle({
+				env: shared.env,
 				sourceFiles,
 				entryPoint,
 			}),

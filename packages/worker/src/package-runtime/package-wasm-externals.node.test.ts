@@ -70,17 +70,14 @@ test('kody.wasm refuses http urls and unpinned hashes', () => {
 	expect(() => parse({ url, sha256: 'ABC' })).toThrow(/64 lowercase hex/)
 })
 
-test('a kody.wasm path that is also a repo file, or a browser target, is refused', async () => {
+test('a kody.wasm path that is also a repo file is refused; browser targets are fine', async () => {
 	const entry = await external()
 	expect(
 		findPackageWasmExternalProblems({
 			externals: [entry, { ...entry, path: 'other.wasm', target: 'client' }],
 			sourceFiles: { 'vendor/engine.wasm': '' },
 		}),
-	).toEqual([
-		expect.stringContaining('is also a file in the package'),
-		expect.stringContaining('only "server" is supported'),
-	])
+	).toEqual([expect.stringContaining('is also a file in the package')])
 })
 
 test('fetch follows a public redirect and returns pinned bytes', async () => {

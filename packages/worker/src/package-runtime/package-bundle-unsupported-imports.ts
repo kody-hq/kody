@@ -41,14 +41,12 @@ export function unsupportedWasmImportMessage(input: {
 	if (input.side === 'execute') {
 		return `${head} WebAssembly is only available through a published package; import one that uses it.`
 	}
-	const browserWorkaround =
-		"Browser client code can put the .wasm file in the app's `kody.app.assets` directory and load it with `WebAssembly.instantiateStreaming(fetch(<asset URL>))`."
-	if (input.side === 'client') {
-		return `${head} browser client bundles cannot import .wasm files yet. ${browserWorkaround}`
-	}
-	const notEnabled = packageWasmNotEnabledMessage('A server .wasm import')
-	if (input.side === 'worker') return `${head} ${notEnabled}`
-	return `${head} ${notEnabled} Browser client bundles cannot import .wasm files yet either. ${browserWorkaround}`
+	const notEnabled = packageWasmNotEnabledMessage(
+		input.side === 'client'
+			? 'A browser .wasm?url import'
+			: 'A server .wasm import',
+	)
+	return `${head} ${notEnabled}`
 }
 
 export function unsupportedBinaryImportMessage(path: string) {
@@ -90,7 +88,9 @@ export function createUnsupportedImportsPlugin(input: {
 				if (textModulePathPattern.test(args.path)) return
 				const content = input.files[args.path]
 				if (content == null || !content.includes('\0')) return
-				return { errors: [{ text: unsupportedBinaryImportMessage(args.path) }] }
+				return {
+					errors: [{ text: unsupportedBinaryImportMessage(args.path) }],
+				}
 			})
 		},
 	}
