@@ -7,7 +7,7 @@ import {
 	readPackageWasmExternals,
 	storePackageWasmExternals,
 } from './package-wasm-externals.ts'
-import { packageWasmModuleMaxBytes } from './package-wasm-bundle-plugin.ts'
+import { packageWasmModuleMaxBytes } from '@kody-internal/shared/wasm-bundle-plugin.ts'
 import { prepareKodyGraphFiles } from './module-graph-import-rewriting.ts'
 
 const wasmBytes = Uint8Array.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0])

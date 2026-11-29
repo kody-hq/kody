@@ -68,7 +68,8 @@ import {
 	type WorkerdPackageModuleFile,
 } from './local-runtime-source.js'
 import {
-	bundleLocalUserModule,
+	BundleError,
+	bundleLocalUserModuleWithInputs,
 	stripLocalUserModuleTypes,
 } from './local-bundle.js'
 import { installMockFetchShimModules } from './mock/install-mock-fetch-shim.js'
@@ -252,7 +253,14 @@ export async function runLocalExecute(
 	if (input.signal?.aborted) return cancelledDuringSetup()
 	let code: string
 	if (input.modulePath !== undefined) {
-		code = await bundleLocalUserModule(input.modulePath)
+		const bundled = await bundleLocalUserModuleWithInputs(input.modulePath)
+		if (bundled.wasmModules.length > 0) {
+			throw new BundleError(
+				`Could not bundle ${input.modulePath}: WebAssembly is only available through a published package; import one that uses it.`,
+				[],
+			)
+		}
+		code = bundled.code
 	} else {
 		const stripped = await stripLocalUserModuleTypes(input.code)
 		if ('syntaxError' in stripped) {

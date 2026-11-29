@@ -95,6 +95,7 @@ import {
 	type BundleDiagnostic,
 } from './local-bundle.js'
 import {
+	bundledWasmPackageModules,
 	localExecuteGatewayFetchShimModuleName,
 	resolveLocalPackageGraph,
 	writePackageModuleFiles,
@@ -861,6 +862,7 @@ export async function startPackageAppDev(
 		await writeWorkerFiles({
 			workDir: dir,
 			code: bundle.code,
+			wasmModules: bundle.wasmModules,
 			packageContext: contextFor(client),
 			packageRoot: root,
 			mockStorage: options.target === 'mock',
@@ -1533,6 +1535,7 @@ async function readStream(stream: IncomingMessage): Promise<string> {
 async function writeWorkerFiles(input: {
 	workDir: string
 	code: string
+	wasmModules: ReadonlyArray<{ sha256: string; bytes: Uint8Array }>
 	packageContext: PackageLocalContext
 	packageRoot?: string
 	mockStorage: boolean
@@ -1588,7 +1591,13 @@ async function writeWorkerFiles(input: {
 	const files = { entry: 'entry.js', user: 'main.js', runtime: 'runtime.js' }
 	let packageModules = await writePackageModuleFiles(
 		input.workDir,
-		packageGraph,
+		{
+			...packageGraph,
+			modules: [
+				...packageGraph.modules,
+				...bundledWasmPackageModules(files.user, input.wasmModules),
+			],
+		},
 		writeFile,
 		join,
 	)

@@ -2,6 +2,7 @@ import {
 	publishedPackageArtifactBuildKey,
 	type PublishedPackageArtifactBuildTarget,
 } from '#worker/package-runtime/package-artifact-targets.ts'
+import { isPackageWasmModulesEnabledForOwner } from '#worker/package-runtime/package-wasm-flag.ts'
 import {
 	persistPublishedPackageArtifactTargets,
 	type PublishedPackageArtifactBuilders,
@@ -120,6 +121,8 @@ async function readModule(input: {
 		}
 		case 'data':
 			return { data: body.slice().buffer }
+		case 'wasm':
+			return { wasm: body.slice().buffer }
 		default:
 			throw new PublishBuildVerificationError(
 				`an uploaded module has unknown kind "${kind}".`,
@@ -174,6 +177,21 @@ export function createUploadedTargetBuilders(
 		buildAppClientBundle: fromUpload('app-client'),
 		buildModuleBundle: fromUpload('module'),
 		buildImportableModuleBundle: fromUpload('importable-module'),
+	}
+}
+
+/** The org flag publish checks apply to `.wasm` imports, for uploaded builds. */
+async function assertUploadedWasmAllowed(input: {
+	modules: WorkerLoaderModules
+	isAllowed: () => Promise<boolean>
+}) {
+	const wasmPath = Object.entries(input.modules).find(
+		([, module]) => typeof module !== 'string' && module.wasm !== undefined,
+	)?.[0]
+	if (wasmPath && !(await input.isAllowed())) {
+		throw new PublishBuildVerificationError(
+			`"${wasmPath}" is WebAssembly, which needs WebAssembly support (early access) for this package's org.`,
+		)
 	}
 }
 
@@ -278,6 +296,12 @@ export async function persistUploadedPublishBuild(input: {
 			uploaded: document.targets,
 		})
 		const ownPackageId = input.savedPackage.id
+		let wasmAllowed: Promise<boolean> | undefined
+		const isWasmAllowed = () =>
+			(wasmAllowed ??= isPackageWasmModulesEnabledForOwner(
+				input.env.APP_DB,
+				input.userId,
+			))
 		const bucket = input.env.REPO_SESSION_BLOBS
 		const prepared = new Map<
 			PublishedPackageArtifactBuildTarget,
@@ -333,6 +357,7 @@ export async function persistUploadedPublishBuild(input: {
 				uploaded,
 			})
 			endStep('read-modules')
+			await assertUploadedWasmAllowed({ modules, isAllowed: isWasmAllowed })
 			const { referencedLinkedImports } = await verifyUploadedTargetModules({
 				uploaded,
 				modules,

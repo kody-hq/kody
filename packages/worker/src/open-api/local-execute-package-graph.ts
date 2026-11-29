@@ -123,10 +123,26 @@ export const localExecutePackageGraphInputSchema = z.union([
 
 export const localExecutePackageGraphOutputSchema = z.object({
 	modules: z.array(
-		z.object({
-			name: z.string().min(1),
-			esModule: z.string(),
-		}),
+		z.union([
+			z.object({
+				name: z.string().min(1),
+				esModule: z.string(),
+			}),
+			z.object({
+				name: z.string().min(1),
+				wasm: z.object({
+					sha256: z.string().regex(/^[0-9a-f]{64}$/),
+					byteSize: z.number().int().nonnegative(),
+					base64: z.string().optional(),
+					grant: z
+						.string()
+						.optional()
+						.describe(
+							'Grant for `GET /v1/local-execute/package-wasm/{sha256}` (header `Kody-Package-Wasm-Grant`) when `base64` is absent.',
+						),
+				}),
+			}),
+		]),
 	),
 	imports: z.array(z.string()),
 	warnings: z.array(z.string()),
@@ -142,7 +158,7 @@ export type LocalExecutePackageGraphOperationId = Extract<
 /**
  * Old CLIs cannot load Wasm from a package graph, so a graph with a Wasm
  * module answers an update prompt unless the client listed `wasm-modules`.
- * Graph modules are ES module source today; a Wasm module carries `wasm`.
+ * A Wasm module carries `wasm` in place of `esModule`.
  */
 function assertClientCanLoadPackageGraph(input: {
 	modules: Array<{ name: string; wasm?: unknown }>

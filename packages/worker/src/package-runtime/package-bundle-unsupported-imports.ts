@@ -1,3 +1,7 @@
+import {
+	isWasmImportSpecifier,
+	wasmSpecifierPattern,
+} from '@kody-internal/shared/wasm-bundle-plugin.ts'
 import { rootSourcePrefix } from './module-graph-paths.ts'
 
 type BundleSide = 'worker' | 'client' | 'execute' | 'any'
@@ -18,13 +22,7 @@ type UnsupportedImportsPluginBuild = {
 	): void
 }
 
-const wasmSpecifierPattern = /\.wasm(?:[?#].*)?$/
 const textModulePathPattern = /\.(?:[cm]?[jt]sx?|json|css)$/
-
-/** `kody:` package exports are rewritten to JavaScript proxies before bundling. */
-export function isWasmImportSpecifier(specifier: string) {
-	return !specifier.startsWith('kody:') && wasmSpecifierPattern.test(specifier)
-}
 
 /**
  * The package bundler has no WebAssembly loader (it would parse the bytes as

@@ -5,12 +5,14 @@ import {
 	packageGraphClientCapabilitiesHeader,
 } from '../src/local-package-graph.ts'
 
-// Origin only sends Wasm graph modules to clients that list `wasm-modules`;
-// claim it only once local execute can load Wasm.
-test('package graph requests advertise ES modules without wasm-modules', () => {
+// Origin only sends Wasm graph modules to clients that list `wasm-modules`.
+test('package graph requests advertise ES modules and wasm-modules', () => {
 	assert.equal(
 		packageGraphClientCapabilitiesHeader,
 		'x-kody-client-capabilities',
 	)
-	assert.deepEqual(packageGraphClientCapabilities.split(','), ['esm-modules'])
+	assert.deepEqual(
+		packageGraphClientCapabilities.split(',').map((value) => value.trim()),
+		['esm-modules', 'wasm-modules'],
+	)
 })

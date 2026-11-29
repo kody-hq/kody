@@ -259,7 +259,7 @@ test('P2: local deps resolve self-package without login', async () => {
 		)
 		const code = await (
 			await import('../src/local-bundle.js')
-		).bundleLocalUserModule(join(root, 'src/index.ts'))
+		).bundleLocalUserModuleWithInputs(join(root, 'src/index.ts'))
 		// Bundler may inline relative imports; ensure kody:@ form is what we resolve.
 		const source = `import { value } from 'kody:@local/demo/helper'\nexport default async () => value\n`
 		const manifest = await loadPackageManifest(root)
@@ -317,7 +317,7 @@ test('P2: .kody/deps.json maps unpublished sibling packages', async () => {
 			selfManifest: manifest,
 		})
 		assert.deepEqual(resolved.unresolved, [])
-		assert.ok(resolved.modules[0]?.esModule.includes('pong'))
+		assert.ok(resolved.modules[0]?.esModule?.includes('pong'))
 	} finally {
 		await rm(parent, { recursive: true, force: true, maxRetries: 10 })
 	}
@@ -597,11 +597,11 @@ test('P2/#5: local dep bundles rewrite kody:runtime to flat alias', async () => 
 		assert.ok(mod)
 		// Import reference is absolute so workerd does not path-join under the
 		// path-like module name; registered alias stays without leading `/`.
-		assert.match(mod.esModule, /from ["']\/\.__kody_runtime__\.js["']/)
-		assert.doesNotMatch(mod.esModule, /from ["']\.__kody_runtime__\.js["']/)
-		assert.doesNotMatch(mod.esModule, /from ["']kody:runtime["']/)
+		assert.match(mod.esModule!, /from ["']\/\.__kody_runtime__\.js["']/)
+		assert.doesNotMatch(mod.esModule!, /from ["']\.__kody_runtime__\.js["']/)
+		assert.doesNotMatch(mod.esModule!, /from ["']kody:runtime["']/)
 		assert.doesNotMatch(
-			mod.esModule,
+			mod.esModule!,
 			/kody:@kentcdodds\/grok-bot\/kody:runtime/,
 		)
 	} finally {

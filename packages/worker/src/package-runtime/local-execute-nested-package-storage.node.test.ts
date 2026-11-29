@@ -447,7 +447,7 @@ export default async function main(params) { return await planDay(params) }`
 			"'./kody:@acme/shades/plan-day'",
 		),
 	}
-	for (const module of graph.modules) files[module.name] = module.esModule
+	for (const module of graph.modules) files[module.name] = module.esModule!
 
 	const { bridge, buckets, calls } = createFakePackageStorageBridge()
 	const runtimeStorageSymbol = Symbol.for('kody.runtimeStorage')
@@ -509,7 +509,7 @@ export default async function main(params) { return await planDay(params) }`
 			"'./kody:@acme/shades/plan-day'",
 		),
 	}
-	for (const module of graph.modules) files[module.name] = module.esModule
+	for (const module of graph.modules) files[module.name] = module.esModule!
 
 	const { bridge, buckets, calls } = createFakePackageStorageBridge()
 	const runtimeStorageSymbol = Symbol.for('kody.runtimeStorage')
@@ -595,7 +595,7 @@ export default async function main() { return await count() }`
 			"'./kody:@acme/roster/count'",
 		),
 	}
-	for (const module of graph.modules) files[module.name] = module.esModule
+	for (const module of graph.modules) files[module.name] = module.esModule!
 
 	const calls: Array<{ path: string; args: Array<unknown> }> = []
 	const bridge = async (path: Array<string>, args: Array<unknown>) => {
@@ -677,7 +677,7 @@ export default async function main(params) { return await hostCommand(params) }`
 			"'./kody:@acme/roster/count'",
 		),
 	}
-	for (const module of graph.modules) files[module.name] = module.esModule
+	for (const module of graph.modules) files[module.name] = module.esModule!
 	const calls: Array<{ path: string; args: Array<unknown> }> = []
 	const bridge = async (path: Array<string>, args: Array<unknown>) => {
 		calls.push({ path: path.join('.'), args })

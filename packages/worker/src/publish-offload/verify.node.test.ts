@@ -562,3 +562,76 @@ test('a main module name inherited from Object.prototype is refused', async () =
 		}),
 	).rejects.toThrow(/did not upload/)
 })
+
+async function uploadedWasmTarget(path: string, wasm: Uint8Array) {
+	const loaderSource = `import engine from './${path}'\nexport default engine\n`
+	const modules = {
+		'index.js': loaderSource,
+		[path]: { wasm: wasm.slice().buffer },
+	}
+	const entries: PublishBuildTargetEntry['modules'] = {}
+	for (const [modulePath, module] of Object.entries(modules)) {
+		const bytes = workerLoaderModuleBytes(module)
+		entries[modulePath] = {
+			sha256: await sha256Hex(bytes),
+			size: bytes.byteLength,
+			chunks: [],
+		}
+	}
+	return {
+		modules,
+		uploaded: {
+			kind: 'module',
+			bundleKind: 'module',
+			artifactName: null,
+			entryPoint: 'src/index.ts',
+			mainModule: 'index.js',
+			modules: entries,
+		} satisfies PublishBuildTargetEntry,
+	}
+}
+
+const emptyWasm = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])
+const sharedMemoryWasm = new Uint8Array([
+	0, 97, 115, 109, 1, 0, 0, 0, 5, 4, 1, 3, 1, 1,
+])
+
+test('an uploaded Wasm module at its content address is accepted', async () => {
+	const path = `.__kody_wasm__/${await sha256Hex(emptyWasm)}.wasm`
+	const { modules, uploaded } = await uploadedWasmTarget(path, emptyWasm)
+	await expect(
+		verifyUploadedTargetModules({
+			uploaded,
+			modules,
+			ownPackageId: 'pkg-1',
+			linkedImports: new Map(),
+		}),
+	).resolves.toMatchObject({ referencedLinkedImports: new Set() })
+})
+
+test('uploaded Wasm is refused off its content address, malformed, or with shared memory', async () => {
+	const cases: Array<[string, Uint8Array, RegExp]> = [
+		['.__kody_wasm__/engine.wasm', emptyWasm, /not its content address/],
+		[
+			`.__kody_wasm__/${await sha256Hex(sharedMemoryWasm)}.wasm`,
+			sharedMemoryWasm,
+			/shared memory/,
+		],
+		[
+			`.__kody_wasm__/${await sha256Hex(new Uint8Array(8))}.wasm`,
+			new Uint8Array(8),
+			/index\.js|wasm/i,
+		],
+	]
+	for (const [path, wasm, message] of cases) {
+		const { modules, uploaded } = await uploadedWasmTarget(path, wasm)
+		await expect(
+			verifyUploadedTargetModules({
+				uploaded,
+				modules,
+				ownPackageId: 'pkg-1',
+				linkedImports: new Map(),
+			}),
+		).rejects.toThrow(message)
+	}
+})

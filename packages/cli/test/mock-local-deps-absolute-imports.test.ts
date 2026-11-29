@@ -151,9 +151,9 @@ test('A: local dep importing kody:runtime absolutizes the flat runtime alias', a
 			(m) => m.name === 'kody:@repro/runtime-dep/main',
 		)
 		assert.ok(mod)
-		assert.match(mod.esModule, /from ["']\/\.__kody_runtime__\.js["']/)
-		assert.doesNotMatch(mod.esModule, /from ["']\.__kody_runtime__\.js["']/)
-		assert.doesNotMatch(mod.esModule, /kody:@repro\/runtime-dep\/\.__kody/)
+		assert.match(mod.esModule!, /from ["']\/\.__kody_runtime__\.js["']/)
+		assert.doesNotMatch(mod.esModule!, /from ["']\.__kody_runtime__\.js["']/)
+		assert.doesNotMatch(mod.esModule!, /kody:@repro\/runtime-dep\/\.__kody/)
 	} finally {
 		await rm(parent, { recursive: true, force: true, maxRetries: 10 })
 	}
@@ -173,9 +173,9 @@ test('B: local dep importing another local dep absolutizes the nested kody:@ imp
 			(m) => m.name === 'kody:@repro/mid/main',
 		)
 		assert.ok(midMod)
-		assert.match(midMod.esModule, /from ["']\/kody:@repro\/leaf\/value["']/)
+		assert.match(midMod.esModule!, /from ["']\/kody:@repro\/leaf\/value["']/)
 		assert.doesNotMatch(
-			midMod.esModule,
+			midMod.esModule!,
 			/from ["']kody:@repro\/leaf\/value["']/,
 		)
 		assert.ok(resolved.modules.some((m) => m.name === 'kody:@repro/leaf/value'))
@@ -202,8 +202,8 @@ test('C: local dep importing both kody:runtime and a nested local dep', async ()
 			(m) => m.name === 'kody:@repro/mid/main',
 		)
 		assert.ok(midMod)
-		assert.match(midMod.esModule, /from ["']\/\.__kody_runtime__\.js["']/)
-		assert.match(midMod.esModule, /from ["']\/kody:@repro\/leaf\/value["']/)
+		assert.match(midMod.esModule!, /from ["']\/\.__kody_runtime__\.js["']/)
+		assert.match(midMod.esModule!, /from ["']\/kody:@repro\/leaf\/value["']/)
 		assert.ok(resolved.modules.some((m) => m.name === 'kody:@repro/leaf/value'))
 	} finally {
 		await rm(parent, { recursive: true, force: true, maxRetries: 10 })
@@ -258,7 +258,7 @@ export default {
 		)
 		for (const [index, module] of resolved.modules.entries()) {
 			const file = `pkg-${index}.js`
-			await writeFile(join(workDir, file), module.esModule)
+			await writeFile(join(workDir, file), module.esModule!)
 		}
 		const config = createWorkerdConfig({
 			bridgePort: 1,

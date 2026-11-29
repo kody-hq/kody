@@ -11,7 +11,7 @@ import { assertPublicHttpsUrl } from '#worker/mcp/events/ssrf.ts'
 import { normalizePackageWorkspacePath } from '#worker/package-registry/manifest.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'
-import { packageWasmModuleMaxBytes } from './package-wasm-bundle-plugin.ts'
+import { packageWasmModuleMaxBytes } from '@kody-internal/shared/wasm-bundle-plugin.ts'
 import {
 	assertPackageWasmSha256Allowed,
 	buildPackageWasmR2Key,

@@ -1,6 +1,6 @@
 import { base64ToBytes, bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import { loadPackageWasmDeniedSha256s } from './package-wasm-denylist.ts'
-import { bundledWasmModuleDirectory } from './package-wasm-bundle-plugin.ts'
+import { bundledWasmModuleDirectory } from '@kody-internal/shared/wasm-bundle-plugin.ts'
 import {
 	readWasmBinaryInfo,
 	type WasmExportEntry,

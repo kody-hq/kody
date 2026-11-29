@@ -2242,6 +2242,15 @@ from bytes are not available: Workers block `WebAssembly.compile` on runtime
 bytes. Ad hoc `execute` cannot import `.wasm`; import a published package that
 does.
 
+The CLI runs the same imports in local workerd: `kody dev`, `kody dev check`,
+and `execute --local` (including `--target mock` and execution contexts) bundle
+a checkout's `.wasm` files with the same checks as publish. Published
+dependencies send their Wasm in the package graph; a binary stored in R2 comes
+from an authorized download that the graph grants for 24 hours, and the CLI
+caches it by SHA-256 under its cache directory. CLI publish builds keep a linked
+dependency's Wasm. A CLI too old for Wasm gets
+`Update @kodycodes/cli and try again.` from the package graph.
+
 Publish checks print one line per binary: size, SHA-256, repo file or
 `kody.wasm` URL, imports (what the binary can reach outside itself), exports,
 and declared provenance. The publish review shows a changed binary as
