@@ -1,3 +1,5 @@
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
 import { isState } from '@kody-internal/shared/state-machine.ts'
 /**
  * Shared snapshot / detail helpers and constants for Mailbox inbound authority.
@@ -78,16 +80,16 @@ export function optionalDetailNumber(value: unknown): number | undefined {
 	return typeof value === 'number' && Number.isFinite(value) ? value : undefined
 }
 
+const decodeInboundDetailJson = Schema.decodeUnknownOption(
+	Schema.fromJsonString(Schema.Unknown),
+)
+
 export function parseMailboxInboundDetail(
 	detailJson: string,
 ): Record<string, unknown> {
-	try {
-		const parsed = JSON.parse(detailJson) as unknown
-		if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-			return parsed as Record<string, unknown>
-		}
-	} catch {
-		// Fall through.
+	const parsed = Option.getOrNull(decodeInboundDetailJson(detailJson))
+	if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+		return parsed as Record<string, unknown>
 	}
 	return {}
 }

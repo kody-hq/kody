@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -45,12 +46,14 @@ async function makeOwner(input?: { createdAtSql?: string }) {
 		db,
 		env,
 		create: (email: string, userId = 1) =>
-			createEmailDestinationVerification({
-				env,
-				userId,
-				email,
-				requestUrl: 'http://example.com',
-			}),
+			runEdge(
+				createEmailDestinationVerification({
+					env,
+					userId,
+					email,
+					requestUrl: 'http://example.com',
+				}),
+			),
 		pendingTokenHashes: (destinationId: string) =>
 			(
 				sqlite
@@ -67,11 +70,13 @@ async function makeOwner(input?: { createdAtSql?: string }) {
 
 test('destination verification tokens mark one extra address verified and reject missing/expired links', async () => {
 	const { sqlite, db } = await makeOwner()
-	const added = await addEmailNotificationDestination({
-		db,
-		dbUserId: 1,
-		email: 'phone@example.com',
-	})
+	const added = await runEdge(
+		addEmailNotificationDestination({
+			db,
+			dbUserId: 1,
+			email: 'phone@example.com',
+		}),
+	)
 	const insertPending = async (token: string, expiresAt: number) =>
 		sqlite
 			.prepare(
@@ -95,7 +100,7 @@ test('destination verification tokens mark one extra address verified and reject
 		['nope', 'invalid_token'],
 		[expiredToken, 'expired_token'],
 	] as const) {
-		expect(await verifyEmailDestinationToken({ db, token })).toEqual({
+		expect(await runEdge(verifyEmailDestinationToken({ db, token }))).toEqual({
 			ok: false,
 			reason,
 		})
@@ -105,17 +110,19 @@ test('destination verification tokens mark one extra address verified and reject
 	await insertPending(liveToken, Date.now() + 60_000)
 	const verifiedPhone = { ok: true, userId: 1, email: 'phone@example.com' }
 	expect(
-		await verifyEmailDestinationToken({ db, token: liveToken, consume: false }),
+		await runEdge(
+			verifyEmailDestinationToken({ db, token: liveToken, consume: false }),
+		),
 	).toEqual(verifiedPhone)
 	expect(isVerified()).toEqual({ verified: 0 })
 
-	expect(await verifyEmailDestinationToken({ db, token: liveToken })).toEqual(
-		verifiedPhone,
-	)
+	expect(
+		await runEdge(verifyEmailDestinationToken({ db, token: liveToken })),
+	).toEqual(verifiedPhone)
 	expect(isVerified()).toEqual({ verified: 1 })
-	expect(await verifyEmailDestinationToken({ db, token: liveToken })).toEqual(
-		verifiedPhone,
-	)
+	expect(
+		await runEdge(verifyEmailDestinationToken({ db, token: liveToken })),
+	).toEqual(verifiedPhone)
 	expect(
 		sqlite
 			.prepare(
@@ -192,11 +199,13 @@ test('a blocked first add keeps the destination so an operator can mark it verif
 		code: 'account_too_new',
 	})
 	sqlite.exec(`INSERT INTO user_roles (user_id, role_id) VALUES (1, 1)`)
-	const marked = await markAdminEmailDestinationVerified({
-		db,
-		target: { stableUserId: testStableUserIdFromEmail('owner@example.com') },
-		destinationEmail: 'Pager@Example.com',
-	})
+	const marked = await runEdge(
+		markAdminEmailDestinationVerified({
+			db,
+			target: { stableUserId: testStableUserIdFromEmail('owner@example.com') },
+			destinationEmail: 'Pager@Example.com',
+		}),
+	)
 	expect(marked.destination).toMatchObject({
 		email: 'pager@example.com',
 		verified: true,
@@ -297,12 +306,14 @@ test('a send that fails before provider accept refunds destination verification 
 		SENTRY_ENVIRONMENT: 'production',
 	} as unknown as Env
 	await expect(
-		createEmailDestinationVerification({
-			env: productionEnv,
-			userId: 1,
-			email: 'pager@example.com',
-			requestUrl: 'http://example.com',
-		}),
+		runEdge(
+			createEmailDestinationVerification({
+				env: productionEnv,
+				userId: 1,
+				email: 'pager@example.com',
+				requestUrl: 'http://example.com',
+			}),
+		),
 	).rejects.toThrow(/skipped because no Cloudflare Email credentials/i)
 	expect(
 		sqlite
@@ -313,16 +324,18 @@ test('a send that fails before provider accept refunds destination verification 
 		sqlite.prepare(`SELECT COUNT(*) AS count FROM _rate_limits`).get(),
 	).toEqual({ count: 0 })
 
-	const allowed = await createEmailDestinationVerification({
-		env: {
-			APP_DB: db,
-			APP_BASE_URL: 'http://example.com',
-			SENTRY_ENVIRONMENT: 'test',
-		} as unknown as Env,
-		userId: 1,
-		email: 'pager@example.com',
-		requestUrl: 'http://example.com',
-	})
+	const allowed = await runEdge(
+		createEmailDestinationVerification({
+			env: {
+				APP_DB: db,
+				APP_BASE_URL: 'http://example.com',
+				SENTRY_ENVIRONMENT: 'test',
+			} as unknown as Env,
+			userId: 1,
+			email: 'pager@example.com',
+			requestUrl: 'http://example.com',
+		}),
+	)
 	expect(allowed.created).toBe(true)
 })
 

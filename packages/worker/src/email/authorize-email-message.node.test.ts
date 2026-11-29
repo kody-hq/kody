@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -11,6 +12,7 @@ import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { createAuditTestDb } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import type * as Authorization from './authorize-email-message.ts'
 import type { EmailMessageRecord } from './types.ts'
 
 const supportInbox = 'inbox-support'
@@ -23,6 +25,23 @@ const mocks = vi.hoisted(() => ({
 	listOwnerEmailMessages: vi.fn(async (_input: unknown) => []),
 	searchOwnerEmailMessages: vi.fn(async (_input: unknown) => []),
 }))
+
+// Exercise the real authorization effects through handlers on the foundation.
+vi.mock('./authorize-email-message.ts', async (importOriginal) => {
+	const authorization = await importOriginal<typeof Authorization>()
+	return {
+		...authorization,
+		authorizeEmailMessageInbox: (
+			...args: Parameters<typeof authorization.authorizeEmailMessageInbox>
+		) => runEdge(authorization.authorizeEmailMessageInbox(...args)),
+		authorizeEmailMessageChange: (
+			...args: Parameters<typeof authorization.authorizeEmailMessageChange>
+		) => runEdge(authorization.authorizeEmailMessageChange(...args)),
+		resolveReadableEmailInboxFilter: (
+			...args: Parameters<typeof authorization.resolveReadableEmailInboxFilter>
+		) => runEdge(authorization.resolveReadableEmailInboxFilter(...args)),
+	}
+})
 
 vi.mock('./owner-email-reader.ts', () => ({
 	getOwnerEmailMessageById: async (input: { messageId: string }) =>

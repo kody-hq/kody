@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import {
 	claimMailboxInboundDeliveryCleanup,
 	markMailboxInboundDeliveryOrphanCleaned,
@@ -56,129 +57,154 @@ export class MailboxInboundCommands {
 		return getMailboxInboundDeliveryWindow(this.ctx.storage.sql, input)
 	}
 
-	async claimInboundDeliveryWindow(
+	claimInboundDeliveryWindow(
 		input: Parameters<MailboxRpc['claimInboundDeliveryWindow']>[0],
 	) {
-		let result!: Awaited<ReturnType<MailboxRpc['claimInboundDeliveryWindow']>>
-		this.ctx.storage.transactionSync(() => {
-			this.store.assertOwner(input.ownerId)
-			result = claimMailboxInboundDeliveryWindow(this.ctx.storage.sql, input)
+		return Effect.gen({ self: this }, function* () {
+			let result!: Awaited<ReturnType<MailboxRpc['claimInboundDeliveryWindow']>>
+			this.ctx.storage.transactionSync(() => {
+				this.store.assertOwner(input.ownerId)
+				result = claimMailboxInboundDeliveryWindow(this.ctx.storage.sql, input)
+			})
+			yield* this.maintenance.markDirtyAndEnsure()
+			return result
 		})
-		await this.maintenance.markDirtyAndEnsure()
-		return result
 	}
 
-	async insertChargedPendingInboundDelivery(
+	insertChargedPendingInboundDelivery(
 		input: Parameters<MailboxRpc['insertChargedPendingInboundDelivery']>[0],
 	) {
-		let result!: Awaited<
-			ReturnType<MailboxRpc['insertChargedPendingInboundDelivery']>
-		>
-		this.ctx.storage.transactionSync(() => {
-			this.store.assertOwner(input.ownerId)
-			result = insertMailboxChargedPendingInboundDelivery(
-				this.ctx.storage.sql,
-				input,
-			)
+		return Effect.gen({ self: this }, function* () {
+			let result!: Awaited<
+				ReturnType<MailboxRpc['insertChargedPendingInboundDelivery']>
+			>
+			this.ctx.storage.transactionSync(() => {
+				this.store.assertOwner(input.ownerId)
+				result = insertMailboxChargedPendingInboundDelivery(
+					this.ctx.storage.sql,
+					input,
+				)
+			})
+			yield* this.maintenance.markDirtyAndEnsure()
+			return result
 		})
-		await this.maintenance.markDirtyAndEnsure()
-		return result
 	}
 
-	async claimInboundDeliveryStorage(
+	claimInboundDeliveryStorage(
 		input: Parameters<MailboxRpc['claimInboundDeliveryStorage']>[0],
 	) {
-		let result!: Awaited<ReturnType<MailboxRpc['claimInboundDeliveryStorage']>>
-		this.ctx.storage.transactionSync(() => {
-			this.store.assertOwner(input.ownerId)
-			result = claimMailboxInboundDeliveryStorage(this.ctx.storage.sql, input)
+		return Effect.gen({ self: this }, function* () {
+			let result!: Awaited<
+				ReturnType<MailboxRpc['claimInboundDeliveryStorage']>
+			>
+			this.ctx.storage.transactionSync(() => {
+				this.store.assertOwner(input.ownerId)
+				result = claimMailboxInboundDeliveryStorage(this.ctx.storage.sql, input)
+			})
+			if (result.status === 'claimed') {
+				yield* this.maintenance.markDirtyAndEnsure()
+			}
+			return result
 		})
-		if (result.status === 'claimed') {
-			await this.maintenance.markDirtyAndEnsure()
-		}
-		return result
 	}
 
-	async releaseInboundDeliveryStorage(
+	releaseInboundDeliveryStorage(
 		input: Parameters<MailboxRpc['releaseInboundDeliveryStorage']>[0],
 	) {
-		let result!: Awaited<
-			ReturnType<MailboxRpc['releaseInboundDeliveryStorage']>
-		>
-		this.ctx.storage.transactionSync(() => {
-			this.store.assertOwner(input.ownerId)
-			result = releaseMailboxInboundDeliveryStorage(this.ctx.storage.sql, input)
+		return Effect.gen({ self: this }, function* () {
+			let result!: Awaited<
+				ReturnType<MailboxRpc['releaseInboundDeliveryStorage']>
+			>
+			this.ctx.storage.transactionSync(() => {
+				this.store.assertOwner(input.ownerId)
+				result = releaseMailboxInboundDeliveryStorage(
+					this.ctx.storage.sql,
+					input,
+				)
+			})
+			if (result.status === 'released') {
+				yield* this.maintenance.markDirtyAndEnsure()
+			}
+			return result
 		})
-		if (result.status === 'released') {
-			await this.maintenance.markDirtyAndEnsure()
-		}
-		return result
 	}
 
-	async markInboundDeliveryRejected(
+	markInboundDeliveryRejected(
 		input: Parameters<MailboxRpc['markInboundDeliveryRejected']>[0],
 	) {
-		let result!: Awaited<ReturnType<MailboxRpc['markInboundDeliveryRejected']>>
-		this.ctx.storage.transactionSync(() => {
-			this.store.assertOwner(input.ownerId)
-			result = markMailboxInboundDeliveryRejected(this.ctx.storage.sql, input)
+		return Effect.gen({ self: this }, function* () {
+			let result!: Awaited<
+				ReturnType<MailboxRpc['markInboundDeliveryRejected']>
+			>
+			this.ctx.storage.transactionSync(() => {
+				this.store.assertOwner(input.ownerId)
+				result = markMailboxInboundDeliveryRejected(this.ctx.storage.sql, input)
+			})
+			if (result.status === 'rejected') {
+				yield* this.maintenance.markDirtyAndEnsure()
+			}
+			return result
 		})
-		if (result.status === 'rejected') {
-			await this.maintenance.markDirtyAndEnsure()
-		}
-		return result
 	}
 
-	async markInboundDeliveryReceived(
+	markInboundDeliveryReceived(
 		input: Parameters<MailboxRpc['markInboundDeliveryReceived']>[0],
 	) {
-		let result!: Awaited<ReturnType<MailboxRpc['markInboundDeliveryReceived']>>
-		this.ctx.storage.transactionSync(() => {
-			this.store.assertOwner(input.ownerId)
-			result = markMailboxInboundDeliveryReceived(this.ctx.storage.sql, input)
+		return Effect.gen({ self: this }, function* () {
+			let result!: Awaited<
+				ReturnType<MailboxRpc['markInboundDeliveryReceived']>
+			>
+			this.ctx.storage.transactionSync(() => {
+				this.store.assertOwner(input.ownerId)
+				result = markMailboxInboundDeliveryReceived(this.ctx.storage.sql, input)
+			})
+			if (result.status === 'received') {
+				yield* this.maintenance.markDirtyAndEnsure()
+			}
+			return result
 		})
-		if (result.status === 'received') {
-			await this.maintenance.markDirtyAndEnsure()
-		}
-		return result
 	}
 
-	async pruneExpiredInboundDedupePointers(
+	pruneExpiredInboundDedupePointers(
 		input: Parameters<MailboxRpc['pruneExpiredInboundDedupePointers']>[0],
 	) {
-		let result!: Awaited<
-			ReturnType<MailboxRpc['pruneExpiredInboundDedupePointers']>
-		>
-		this.ctx.storage.transactionSync(() => {
-			this.store.assertOwner(input.ownerId)
-			result = pruneMailboxExpiredInboundDedupePointers(
-				this.ctx.storage.sql,
-				input,
-			)
+		return Effect.gen({ self: this }, function* () {
+			let result!: Awaited<
+				ReturnType<MailboxRpc['pruneExpiredInboundDedupePointers']>
+			>
+			this.ctx.storage.transactionSync(() => {
+				this.store.assertOwner(input.ownerId)
+				result = pruneMailboxExpiredInboundDedupePointers(
+					this.ctx.storage.sql,
+					input,
+				)
+			})
+			if (result.pruned > 0) {
+				yield* this.maintenance.markDirtyAndEnsure()
+			}
+			return result
 		})
-		if (result.pruned > 0) {
-			await this.maintenance.markDirtyAndEnsure()
-		}
-		return result
 	}
 
-	async deferInboundDeliveryReconciliation(
+	deferInboundDeliveryReconciliation(
 		input: Parameters<MailboxRpc['deferInboundDeliveryReconciliation']>[0],
 	) {
-		let result!: Awaited<
-			ReturnType<MailboxRpc['deferInboundDeliveryReconciliation']>
-		>
-		this.ctx.storage.transactionSync(() => {
-			this.store.assertOwner(input.ownerId)
-			result = deferMailboxInboundDeliveryReconciliation(
-				this.ctx.storage.sql,
-				input,
-			)
+		return Effect.gen({ self: this }, function* () {
+			let result!: Awaited<
+				ReturnType<MailboxRpc['deferInboundDeliveryReconciliation']>
+			>
+			this.ctx.storage.transactionSync(() => {
+				this.store.assertOwner(input.ownerId)
+				result = deferMailboxInboundDeliveryReconciliation(
+					this.ctx.storage.sql,
+					input,
+				)
+			})
+			if (result.status === 'deferred') {
+				yield* this.maintenance.markDirtyAndEnsure()
+			}
+			return result
 		})
-		if (result.status === 'deferred') {
-			await this.maintenance.markDirtyAndEnsure()
-		}
-		return result
 	}
 
 	claimInboundDeliveryCleanup(
@@ -304,6 +330,7 @@ export class MailboxInboundCommands {
 
 	getInboundDueWorkHint(
 		input: Parameters<MailboxRpc['getInboundDueWorkHint']>[0],
+		fallbackNow: Date,
 	) {
 		this.store.assertOwner(input.ownerId)
 		let now: Date | undefined
@@ -312,7 +339,7 @@ export class MailboxInboundCommands {
 			if (Number.isFinite(parsed)) now = new Date(parsed)
 		}
 		return {
-			dueAt: getMailboxInboundDueAt(this.ctx.storage.sql, now),
+			dueAt: getMailboxInboundDueAt(this.ctx.storage.sql, now ?? fallbackNow),
 		}
 	}
 }

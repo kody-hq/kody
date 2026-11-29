@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
@@ -350,8 +352,10 @@ test('Mailbox runRetentionNow is owner-bound, R2-before-row, and no-ops fresh ro
 	await mailbox.upsertMessageGraph({ ownerId: userId, message: failMessage })
 
 	await runInDurableObject(stubFor(userId), async (instance: Mailbox) => {
-		await assertMailboxThrows(/ownerId mismatch/, () =>
-			instance.runRetentionNow({ ownerId: uniqueUserId('retention-other') }),
+		await runEdge(
+			assertMailboxThrows(/ownerId mismatch/, () =>
+				instance.runRetentionNow({ ownerId: uniqueUserId('retention-other') }),
+			),
 		)
 	})
 
@@ -576,31 +580,33 @@ test('Mailbox retention selects one message per turn and revalidates before dele
 		async (_instance: Mailbox, state) => {
 			const store = new MailboxStore(state.storage)
 			const runTurn = () =>
-				enforceMailboxRetention({
-					store,
-					deleteMessage: async (cutoff) => {
-						const candidate = selectMailboxRetentionCandidate(store, cutoff)
-						if (candidate == null) return null
-						calls.push(candidate.id)
-						if (candidate.id === messages[1]!.id) {
-							state.storage.sql.exec(
-								`UPDATE email_messages SET created_at = ?, updated_at = ? WHERE id = ?`,
-								freshAt,
-								freshAt,
-								candidate.id,
-							)
-						}
-						const outcome = await deleteMailboxRetentionCandidate({
-							store,
-							blobs: env.EMAIL_BLOBS,
-							ownerId: userId,
-							candidate,
-							cutoff,
-						})
-						outcomes.push(outcome)
-						return outcome
-					},
-				})
+				runEdge(
+					enforceMailboxRetention({
+						store,
+						deleteMessage: Effect.fn(function* (cutoff) {
+							const candidate = selectMailboxRetentionCandidate(store, cutoff)
+							if (candidate == null) return null
+							calls.push(candidate.id)
+							if (candidate.id === messages[1]!.id) {
+								state.storage.sql.exec(
+									`UPDATE email_messages SET created_at = ?, updated_at = ? WHERE id = ?`,
+									freshAt,
+									freshAt,
+									candidate.id,
+								)
+							}
+							const outcome = yield* deleteMailboxRetentionCandidate({
+								store,
+								blobs: env.EMAIL_BLOBS,
+								ownerId: userId,
+								candidate,
+								cutoff,
+							})
+							outcomes.push(outcome)
+							return outcome
+						}),
+					}),
+				)
 			return [await runTurn(), await runTurn(), await runTurn()]
 		},
 	)
@@ -639,12 +645,14 @@ test('Mailbox can idempotently tombstone only an owner-bound missing message', a
 		status: 'message-present',
 	})
 	await runInDurableObject(stubFor(userId), async (instance: Mailbox) => {
-		await assertMailboxThrows(/ownerId mismatch/, () =>
-			instance.tombstoneMissingMessage({
-				ownerId: uniqueUserId('missing-tombstone-other'),
-				messageId: 'missing-message',
-				deletedAt,
-			}),
+		await runEdge(
+			assertMailboxThrows(/ownerId mismatch/, () =>
+				instance.tombstoneMissingMessage({
+					ownerId: uniqueUserId('missing-tombstone-other'),
+					messageId: 'missing-message',
+					deletedAt,
+				}),
+			),
 		)
 	})
 	await mailbox.upsertDeliveryEvent({
@@ -737,11 +745,13 @@ test('Mailbox single-message delete is owner-bound and R2-durable before metadat
 				`UPDATE email_messages SET raw_mime_key = NULL WHERE id = ?`,
 				message.id,
 			)
-			await assertMailboxThrows(/ownerId mismatch/, () =>
-				instance.deleteMessageWithBlobs({
-					ownerId: uniqueUserId('delete-message-other'),
-					messageId: message.id,
-				}),
+			await runEdge(
+				assertMailboxThrows(/ownerId mismatch/, () =>
+					instance.deleteMessageWithBlobs({
+						ownerId: uniqueUserId('delete-message-other'),
+						messageId: message.id,
+					}),
+				),
 			)
 		},
 	)
@@ -751,11 +761,13 @@ test('Mailbox single-message delete is owner-bound and R2-durable before metadat
 			throw new Error('simulated R2 delete failure')
 		})
 		await runInDurableObject(stubFor(userId), async (instance: Mailbox) => {
-			await assertMailboxThrows(/simulated R2 delete failure/, () =>
-				instance.deleteMessageWithBlobs({
-					ownerId: userId,
-					messageId: message.id,
-				}),
+			await runEdge(
+				assertMailboxThrows(/simulated R2 delete failure/, () =>
+					instance.deleteMessageWithBlobs({
+						ownerId: userId,
+						messageId: message.id,
+					}),
+				),
 			)
 		})
 		expect(await mailbox.getMessage({ messageId: message.id })).not.toBeNull()

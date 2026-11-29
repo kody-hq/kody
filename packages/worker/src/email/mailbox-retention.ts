@@ -1,3 +1,7 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { outboundCause, r2 } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { emailAttachmentBlobKey, emailRawMimeKey } from './blob-keys.ts'
 import {
@@ -94,7 +98,7 @@ export function computeMailboxRetentionReschedule(input: {
  */
 export function nextMailboxRetentionDueAtMs(
 	store: MailboxStore,
-	nowMs = Date.now(),
+	nowMs: number,
 ): number | null {
 	let next: number | null = null
 	const consider = (at: number) => {
@@ -126,10 +130,10 @@ export function nextMailboxRetentionDueAtMs(
  */
 export function mailboxRetentionAlarmAtMs(input: {
 	dueAtMs: number | null
-	nowMs?: number
+	nowMs: number
 }): number | null {
 	if (input.dueAtMs == null) return null
-	const nowMs = input.nowMs ?? Date.now()
+	const nowMs = input.nowMs
 	if (input.dueAtMs <= nowMs) {
 		return nowMs + mailboxRetentionRetryDelayMs
 	}
@@ -169,16 +173,20 @@ export function selectMailboxRetentionWriteAlarm(input: {
 	return { action: 'set', atMs: input.proposedAtMs }
 }
 
-export async function deleteMailboxBlobKeys(
+export const deleteMailboxBlobKeys = Effect.fn(
+	'mailbox-retention.deleteMailboxBlobKeys',
+)(function* (
 	blobs: Pick<R2Bucket, 'delete'>,
 	keys: Array<string>,
-): Promise<void> {
+): Effect.fn.Return<void, unknown> {
 	if (keys.length === 0) return
 	for (let index = 0; index < keys.length; index += mailboxBlobDeleteMaxKeys) {
 		const chunk = keys.slice(index, index + mailboxBlobDeleteMaxKeys)
-		await blobs.delete(chunk)
+		yield* r2('mailbox-retention.deleteMailboxBlobKeys.blobs-delete', () =>
+			blobs.delete(chunk),
+		).pipe(Effect.mapError(outboundCause))
 	}
-}
+})
 
 /**
  * Build owner-safe R2 keys for an expired message. Never deletes arbitrary
@@ -232,13 +240,15 @@ export function canonicalRetentionBlobKeys(
  * bounded R2 chunks, then tombstone/delete metadata. The DO caller must place
  * exactly this operation inside one safe input gate.
  */
-export async function deleteMailboxRetentionCandidate(input: {
+export const deleteMailboxRetentionCandidate = Effect.fn(
+	'mailbox-retention.deleteMailboxRetentionCandidate',
+)(function* (input: {
 	store: MailboxStore
 	blobs: Pick<R2Bucket, 'delete'>
 	ownerId: OwnerId
 	candidate: MailboxRetentionMessageCandidate
 	cutoff: string
-}): Promise<MailboxRetentionMessageDeleteResult> {
+}): Effect.fn.Return<MailboxRetentionMessageDeleteResult, unknown> {
 	const current = input.store.getMessageForRetention(input.candidate.id)
 	if (
 		current == null ||
@@ -256,32 +266,41 @@ export async function deleteMailboxRetentionCandidate(input: {
 		direction: current.direction,
 		attachments: input.store.listAttachmentsForRetention([current.id]),
 	})
-	try {
-		await deleteMailboxBlobKeys(input.blobs, keys)
-	} catch (error) {
-		console.warn('mailbox-retention-blob-delete-failed', { error })
-		const failedAtMs = Date.now()
-		input.store.recordMessageRetentionFailure({
-			messageId: current.id,
-			retryAt: new Date(
-				failedAtMs + mailboxRetentionRetryDelayMs,
-			).toISOString(),
-			error: String(error).slice(0, 1_000),
-			updatedAt: new Date(failedAtMs).toISOString(),
-		})
-		return 'blob-delete-failed'
-	}
+	const outcome1 = yield* Effect.gen(function* () {
+		yield* deleteMailboxBlobKeys(input.blobs, keys)
+
+		return { kind: 'next' as const }
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(cause)
+
+				console.warn('mailbox-retention-blob-delete-failed', { error })
+				const failedAtMs = yield* Clock.currentTimeMillis
+				input.store.recordMessageRetentionFailure({
+					messageId: current.id,
+					retryAt: new Date(
+						failedAtMs + mailboxRetentionRetryDelayMs,
+					).toISOString(),
+					error: String(error).slice(0, 1_000),
+					updatedAt: new Date(failedAtMs).toISOString(),
+				})
+				return { kind: 'return' as const, value: 'blob-delete-failed' as const }
+			}),
+		),
+	)
+	if (outcome1.kind === 'return') return outcome1.value
 	input.store.tombstoneAndDeleteMessage({
 		messageId: current.id,
-		deletedAt: new Date().toISOString(),
+		deletedAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
 	})
 	return 'deleted'
-}
+})
 
 export function selectMailboxRetentionCandidate(
 	store: MailboxStore,
 	cutoff: string,
-	now = new Date().toISOString(),
+	now: string,
 ): MailboxRetentionMessageCandidate | null {
 	return (
 		store.listExpiredMessagesForRetention({
@@ -292,28 +311,34 @@ export function selectMailboxRetentionCandidate(
 	)
 }
 
-async function pruneExpiredMessage(input: {
-	cutoff: string
-	deleteMessage: (
-		cutoff: string,
-	) => Promise<MailboxRetentionMessageDeleteResult | null>
-}): Promise<boolean> {
-	const result = await input.deleteMessage(input.cutoff)
-	return result === 'blob-delete-failed'
-}
+const pruneExpiredMessage = Effect.fn('mailbox-retention.pruneExpiredMessage')(
+	function* (input: {
+		cutoff: string
+		deleteMessage: (
+			cutoff: string,
+		) => Effect.Effect<MailboxRetentionMessageDeleteResult | null, unknown>
+	}): Effect.fn.Return<boolean, unknown> {
+		const result = yield* input.deleteMessage(input.cutoff)
+		return result === 'blob-delete-failed'
+	},
+)
 
-export async function enforceMailboxRetention(input: {
+export const enforceMailboxRetention = Effect.fn(
+	'mailbox-retention.enforceMailboxRetention',
+)(function* (input: {
 	store: MailboxStore
 	deleteMessage: (
 		cutoff: string,
-	) => Promise<MailboxRetentionMessageDeleteResult | null>
-}): Promise<MailboxRetentionPassResult> {
-	const messageCutoff = new Date(Date.now() - messageRetentionMs).toISOString()
+	) => Effect.Effect<MailboxRetentionMessageDeleteResult | null, unknown>
+}): Effect.fn.Return<MailboxRetentionPassResult, unknown> {
+	const messageCutoff = new Date(
+		(yield* Clock.currentTimeMillis) - messageRetentionMs,
+	).toISOString()
 	const eventCutoff = new Date(
-		Date.now() - deliveryEventRetentionMs,
+		(yield* Clock.currentTimeMillis) - deliveryEventRetentionMs,
 	).toISOString()
 
-	const hadBlobDeleteFailures = await pruneExpiredMessage({
+	const hadBlobDeleteFailures = yield* pruneExpiredMessage({
 		cutoff: messageCutoff,
 		deleteMessage: input.deleteMessage,
 	})
@@ -327,7 +352,7 @@ export async function enforceMailboxRetention(input: {
 	const expiredWorkRemaining =
 		input.store.hasExpiredMessages(messageCutoff) ||
 		input.store.hasExpiredDeliveryEvents(eventCutoff)
-	const now = new Date().toISOString()
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
 	const eligibleExpiredWorkRemaining =
 		input.store.hasEligibleExpiredMessages({ cutoff: messageCutoff, now }) ||
 		input.store.hasExpiredDeliveryEvents(eventCutoff)
@@ -343,4 +368,4 @@ export async function enforceMailboxRetention(input: {
 				? earliestRetryAtMs
 				: null,
 	}
-}
+})

@@ -1,3 +1,5 @@
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
 import {
 	maxRestorableTextColumnBytes,
 	truncateToUtf8Bytes,
@@ -45,17 +47,16 @@ export function boundedEmailBody(
 	)
 }
 
+const decodeJson = Schema.decodeUnknownOption(
+	Schema.fromJsonString(Schema.Unknown),
+)
+
 function parseOptionalJsonRecord(value: string | null) {
 	if (!value) return null
-	try {
-		const parsed = JSON.parse(value) as unknown
-		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-			return null
-		}
-		return parsed as Record<string, unknown>
-	} catch {
+	const parsed = Option.getOrNull(decodeJson(value))
+	if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
 		return null
-	}
+	return parsed as Record<string, unknown>
 }
 
 function requirePersistedEnum<T extends string>(

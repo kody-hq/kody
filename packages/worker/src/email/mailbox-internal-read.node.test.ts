@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -124,42 +125,54 @@ test('internal reads route USER owners to Mailbox and system:email to the dedica
 	const { env, idFromName, rpc } = createEnv()
 
 	await expect(
-		getInternalEmailMessageById({
-			env,
-			ownerId: ownerIdFromStored('user-a'),
-			messageId: 'message-1',
-		}),
+		runEdge(
+			getInternalEmailMessageById({
+				env,
+				ownerId: ownerIdFromStored('user-a'),
+				messageId: 'message-1',
+			}),
+		),
 	).resolves.toMatchObject({
 		id: 'message-1',
 		userId: ownerIdFromStored('user-a'),
 		subject: 'Mailbox',
 	})
 	await expect(
-		listInternalEmailAttachmentsForMessage({
-			env,
-			ownerId: ownerIdFromStored('user-a'),
-			messageId: 'message-1',
-		}),
+		runEdge(
+			listInternalEmailAttachmentsForMessage({
+				env,
+				ownerId: ownerIdFromStored('user-a'),
+				messageId: 'message-1',
+			}),
+		),
 	).resolves.toEqual([
 		expect.objectContaining({ id: 'attachment-1', messageId: 'message-1' }),
 	])
 	await expect(
-		countInternalEmailMessages({ env, ownerId: ownerIdFromStored('user-a') }),
+		runEdge(
+			countInternalEmailMessages({ env, ownerId: ownerIdFromStored('user-a') }),
+		),
 	).resolves.toBe(3)
 	await expect(
-		countInternalUserEmailMessages({
-			env: { MAILBOX: env.MAILBOX },
-			ownerId: ownerIdFromStored('user-a'),
-		}),
+		runEdge(
+			countInternalUserEmailMessages({
+				env: { MAILBOX: env.MAILBOX },
+				ownerId: ownerIdFromStored('user-a'),
+			}),
+		),
 	).resolves.toBe(3)
 	await expect(
-		exportInternalUserMailbox({ env, ownerId: ownerIdFromStored('user-a') }),
+		runEdge(
+			exportInternalUserMailbox({ env, ownerId: ownerIdFromStored('user-a') }),
+		),
 	).resolves.toMatchObject({ rows: [], truncated: false })
 	await expect(
-		listInternalUserEmailBlobReferences({
-			env,
-			ownerId: ownerIdFromStored('user-a'),
-		}),
+		runEdge(
+			listInternalUserEmailBlobReferences({
+				env,
+				ownerId: ownerIdFromStored('user-a'),
+			}),
+		),
 	).resolves.toMatchObject({
 		references: [
 			expect.objectContaining({ key: 'email-raw:v1:user-a/message-1' }),
@@ -174,17 +187,21 @@ test('internal reads route USER owners to Mailbox and system:email to the dedica
 
 	const missingMailboxEnv = { APP_DB: {} as D1Database }
 	await expect(
-		getInternalEmailMessageById({
-			env: missingMailboxEnv,
-			ownerId: ownerIdFromStored('user-a'),
-			messageId: 'message-1',
-		}),
+		runEdge(
+			getInternalEmailMessageById({
+				env: missingMailboxEnv,
+				ownerId: ownerIdFromStored('user-a'),
+				messageId: 'message-1',
+			}),
+		),
 	).rejects.toThrow('MAILBOX Durable Object binding is not configured')
 	await expect(
-		countInternalEmailMessages({
-			env: missingMailboxEnv,
-			ownerId: ownerIdFromStored('user-a'),
-		}),
+		runEdge(
+			countInternalEmailMessages({
+				env: missingMailboxEnv,
+				ownerId: ownerIdFromStored('user-a'),
+			}),
+		),
 	).rejects.toThrow('MAILBOX Durable Object binding is not configured')
 	expect(getSystemEmailMessageByIdMock).not.toHaveBeenCalled()
 	expect(countSystemEmailMessagesMock).not.toHaveBeenCalled()
@@ -202,36 +219,46 @@ test('internal reads route USER owners to Mailbox and system:email to the dedica
 	countSystemEmailMessagesMock.mockResolvedValue(7)
 
 	await expect(
-		getInternalEmailMessageById({
-			env,
-			ownerId: ownerIdFromStored('system:email'),
-			messageId: 'system-message',
-		}),
+		runEdge(
+			getInternalEmailMessageById({
+				env,
+				ownerId: ownerIdFromStored('system:email'),
+				messageId: 'system-message',
+			}),
+		),
 	).resolves.toBe(d1Message)
 	await expect(
-		listInternalEmailAttachmentsForMessage({
-			env,
-			ownerId: ownerIdFromStored('system:email'),
-			messageId: 'system-message',
-		}),
+		runEdge(
+			listInternalEmailAttachmentsForMessage({
+				env,
+				ownerId: ownerIdFromStored('system:email'),
+				messageId: 'system-message',
+			}),
+		),
 	).resolves.toEqual([attachment])
 	await expect(
-		countInternalEmailMessages({
-			env,
-			ownerId: ownerIdFromStored('system:email'),
-		}),
+		runEdge(
+			countInternalEmailMessages({
+				env,
+				ownerId: ownerIdFromStored('system:email'),
+			}),
+		),
 	).resolves.toBe(7)
 	await expect(
-		exportInternalUserMailbox({
-			env,
-			ownerId: ownerIdFromStored('system:email'),
-		}),
+		runEdge(
+			exportInternalUserMailbox({
+				env,
+				ownerId: ownerIdFromStored('system:email'),
+			}),
+		),
 	).rejects.toThrow('system:email has no Mailbox')
 	await expect(
-		listInternalUserEmailBlobReferences({
-			env,
-			ownerId: ownerIdFromStored('system:email'),
-		}),
+		runEdge(
+			listInternalUserEmailBlobReferences({
+				env,
+				ownerId: ownerIdFromStored('system:email'),
+			}),
+		),
 	).rejects.toThrow('system:email has no Mailbox')
 
 	expect(idFromName).not.toHaveBeenCalledWith('system:email')

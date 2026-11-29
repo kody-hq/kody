@@ -6,6 +6,9 @@
  * Only the sandbox is replaced: it resolves an org secret the way package
  * code does, through `resolveCredential` with the run's request context.
  */
+import type * as CloudflareWorkers from 'cloudflare:workers'
+import type * as InboundSender from './inbound-sender.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import {
@@ -38,7 +41,6 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { saveSecret } from '#mcp/secrets/service.ts'
 import type * as RunKodyRegistry from '#mcp/run-kody-registry.ts'
-import { classifyInboundEmailSender } from './inbound-sender.ts'
 import { dispatchInboundEmailSubscriptionEvents } from './package-subscriptions.ts'
 
 const scheduledAudits = vi.hoisted(() => [] as Array<Promise<unknown>>)
@@ -50,7 +52,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('cloudflare:workers', async (importOriginal) => ({
-	...(await importOriginal<typeof import('cloudflare:workers')>()),
+	...(await importOriginal<typeof CloudflareWorkers>()),
 	waitUntil: (promise: Promise<unknown>) => {
 		scheduledAudits.push(promise)
 	},
@@ -59,6 +61,21 @@ vi.mock('cloudflare:workers', async (importOriginal) => ({
 vi.mock('#worker/package-registry/source.ts', () =>
 	createSubscriptionDiscoverySourceMocks(mocks.loadPackageManifestBySourceId),
 )
+
+// Exercise the real classifier through the Promise-based foundation dispatcher.
+vi.mock('./inbound-sender.ts', async (importOriginal) => {
+	const sender = await importOriginal<typeof InboundSender>()
+	return {
+		...sender,
+		classifyInboundEmailSender: (
+			...args: Parameters<typeof sender.classifyInboundEmailSender>
+		) => runEdge(sender.classifyInboundEmailSender(...args)),
+	}
+})
+
+const { classifyInboundEmailSender } = await vi.importActual<
+	typeof InboundSender
+>('./inbound-sender.ts')
 
 vi.mock('./mailbox-internal-read.ts', () => ({
 	listInternalEmailAttachmentsForMessage: async () => [],
@@ -625,15 +642,20 @@ test('leak test 8: an unverified sender or a spoofed member address runs nothing
 	]
 	for (const { label, email } of cases) {
 		consoleWarn.mockClear()
-		await expect(t.sendEmail(email), label).resolves.toEqual([])
-		expect(consoleWarn, label).toHaveBeenCalledWith(
-			'inbound-email-sender-unverified',
-			expect.objectContaining({
-				orgId: t.orgId,
-				inboxId: 'inbox-acme',
-				outcome: 'no package subscriptions ran',
-			}),
-		)
+		await expect(t.sendEmail(email)).resolves.toEqual([])
+		expect({ label, calls: consoleWarn.mock.calls }).toEqual({
+			label,
+			calls: expect.arrayContaining([
+				[
+					'inbound-email-sender-unverified',
+					expect.objectContaining({
+						orgId: t.orgId,
+						inboxId: 'inbox-acme',
+						outcome: 'no package subscriptions ran',
+					}),
+				],
+			]),
+		})
 	}
 	expect(t.runs).toEqual([])
 	expect(await t.auditRows()).toEqual([])
@@ -690,15 +712,17 @@ test('a member who lost org access is denied at resolve time, with no fallback',
 test('classification reads live account state for the inbox org', async () => {
 	const t = await setup()
 	const classify = (from: string, orgId: OwnerId = t.orgId) =>
-		classifyInboundEmailSender({
-			db: t.db,
-			orgId,
-			message: {
-				fromAddress: from,
-				envelopeFrom: from,
-				authResults: dmarcPass,
-			},
-		})
+		runEdge(
+			classifyInboundEmailSender({
+				db: t.db,
+				orgId,
+				message: {
+					fromAddress: from,
+					envelopeFrom: from,
+					authResults: dmarcPass,
+				},
+			}),
+		)
 
 	await expect(classify('BEA@acme.example')).resolves.toMatchObject({
 		kind: 'member',
@@ -707,15 +731,17 @@ test('classification reads live account state for the inbox org', async () => {
 	})
 	// Without DMARC, SPF pass for an envelope in the From domain is aligned.
 	await expect(
-		classifyInboundEmailSender({
-			db: t.db,
-			orgId: t.orgId,
-			message: {
-				fromAddress: 'bea@acme.example',
-				envelopeFrom: 'bounce@acme.example',
-				authResults: 'mx; spf=pass; dkim=none',
-			},
-		}),
+		runEdge(
+			classifyInboundEmailSender({
+				db: t.db,
+				orgId: t.orgId,
+				message: {
+					fromAddress: 'bea@acme.example',
+					envelopeFrom: 'bounce@acme.example',
+					authResults: 'mx; spf=pass; dkim=none',
+				},
+			}),
+		),
 	).resolves.toMatchObject({ kind: 'member', actor: { userId: t.beaId } })
 	// Bea is the Owner of her personal org, so mail to its inbox is hers too.
 	await expect(
@@ -730,40 +756,46 @@ test('classification reads live account state for the inbox org', async () => {
 		kind: 'unverified',
 	})
 	await expect(
-		classifyInboundEmailSender({
-			db: t.db,
-			orgId: t.orgId,
-			message: {
-				fromAddress: null,
-				envelopeFrom: null,
-				authResults: dmarcPass,
-			},
-		}),
+		runEdge(
+			classifyInboundEmailSender({
+				db: t.db,
+				orgId: t.orgId,
+				message: {
+					fromAddress: null,
+					envelopeFrom: null,
+					authResults: dmarcPass,
+				},
+			}),
+		),
 	).resolves.toMatchObject({ kind: 'unverified' })
 
 	// DKIM pass alone does not authenticate From, so an external sender is
 	// unverified and must not be classified as the inbox owner.
 	await expect(
-		classifyInboundEmailSender({
-			db: t.db,
-			orgId: t.orgId,
-			message: {
-				fromAddress: 'receipts@shop.example',
-				envelopeFrom: 'receipts@shop.example',
-				authResults: 'mx; spf=none; dkim=pass',
-			},
-		}),
+		runEdge(
+			classifyInboundEmailSender({
+				db: t.db,
+				orgId: t.orgId,
+				message: {
+					fromAddress: 'receipts@shop.example',
+					envelopeFrom: 'receipts@shop.example',
+					authResults: 'mx; spf=none; dkim=pass',
+				},
+			}),
+		),
 	).resolves.toMatchObject({ kind: 'unverified' })
 	await expect(
-		classifyInboundEmailSender({
-			db: t.db,
-			orgId: t.orgId,
-			message: {
-				fromAddress: 'receipts@shop.example',
-				envelopeFrom: 'bounce@shop.example',
-				authResults: 'mx; spf=pass; dkim=none',
-			},
-		}),
+		runEdge(
+			classifyInboundEmailSender({
+				db: t.db,
+				orgId: t.orgId,
+				message: {
+					fromAddress: 'receipts@shop.example',
+					envelopeFrom: 'bounce@shop.example',
+					authResults: 'mx; spf=pass; dkim=none',
+				},
+			}),
+		),
 	).resolves.toMatchObject({ kind: 'inbox-owner' })
 })
 
@@ -773,7 +805,10 @@ test('DMARC pass authenticates From only for the domain the stamp evaluated', as
 		fromAddress: string
 		envelopeFrom: string
 		authResults: string
-	}) => classifyInboundEmailSender({ db: t.db, orgId: t.orgId, message: input })
+	}) =>
+		runEdge(
+			classifyInboundEmailSender({ db: t.db, orgId: t.orgId, message: input }),
+		)
 
 	// A From that parsed to a member address, while DMARC evaluated the
 	// sender's own domain, is not the member.

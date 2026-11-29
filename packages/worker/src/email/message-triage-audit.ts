@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { auditDatabaseFromEnv, logAuditEvent } from '#worker/audit-log.ts'
 import type { EmailClassification } from './types.ts'
 
@@ -23,7 +25,9 @@ export function emailMessageTriageAuditReason(
 }
 
 /** Account-category audit for a person triaging their own org mailbox. */
-export async function auditUserEmailMessageTriage(input: {
+export const auditUserEmailMessageTriage = Effect.fn(
+	'message-triage-audit.auditUserEmailMessageTriage',
+)(function* (input: {
 	env: Env
 	actorEmail: string | null | undefined
 	path: string
@@ -32,14 +36,16 @@ export async function auditUserEmailMessageTriage(input: {
 	change: EmailMessageTriageChange
 	outcome?: 'not_found'
 }) {
-	await logAuditEvent({
-		db: auditDatabaseFromEnv(input.env),
-		category: 'account',
-		action: 'emailMessageClassify',
-		result: input.result,
-		email: input.actorEmail ?? undefined,
-		ip: input.ip ?? undefined,
-		path: input.path,
-		reason: emailMessageTriageAuditReason(input.change, input.outcome),
-	})
-}
+	yield* legacy('logAuditEvent', () =>
+		logAuditEvent({
+			db: auditDatabaseFromEnv(input.env),
+			category: 'account',
+			action: 'emailMessageClassify',
+			result: input.result,
+			email: input.actorEmail ?? undefined,
+			ip: input.ip ?? undefined,
+			path: input.path,
+			reason: emailMessageTriageAuditReason(input.change, input.outcome),
+		}),
+	)
+})

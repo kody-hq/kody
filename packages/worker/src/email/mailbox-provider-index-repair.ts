@@ -1,3 +1,7 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { upsertOutboundProviderIndexRow } from './outbound-provider-index.ts'
@@ -104,21 +108,27 @@ export function getMailboxProviderIndexRepairStatus(
 
 export function nextMailboxProviderIndexRepairDueAtMs(
 	sql: SqlStorage,
+	nowMs: number,
 ): number | null {
 	const retryAt = getMailboxProviderIndexRepairStatus(sql).nextRetryAt
 	if (!retryAt) return null
 	const parsed = Date.parse(retryAt)
-	return Number.isFinite(parsed) ? parsed : Date.now()
+	return Number.isFinite(parsed) ? parsed : nowMs
 }
 
-export async function repairPendingMailboxProviderIndexes(input: {
+export const repairPendingMailboxProviderIndexes = Effect.fn(
+	'mailbox-provider-index-repair.repairPendingMailboxProviderIndexes',
+)(function* (input: {
 	sql: SqlStorage
 	db: D1Database
 	ownerId: OwnerId
 	now?: Date
 	limit?: number
-}): Promise<{ attempted: number; repaired: number; failed: number }> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<
+	{ attempted: number; repaired: number; failed: number },
+	unknown
+> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const rows = input.sql
 		.exec<PendingRepairRow>(
 			`SELECT provider, provider_message_id, message_id, inbox_id,
@@ -134,36 +144,44 @@ export async function repairPendingMailboxProviderIndexes(input: {
 	let repaired = 0
 	let failed = 0
 	for (const row of rows) {
-		try {
-			await upsertOutboundProviderIndexRow({
-				db: input.db,
-				provider: row.provider,
-				providerMessageId: row.provider_message_id,
-				userId: input.ownerId,
-				messageId: row.message_id,
-				inboxId: row.inbox_id,
-				now: now.toISOString(),
-			})
+		yield* Effect.gen(function* () {
+			yield* legacy('upsertOutboundProviderIndexRow', () =>
+				upsertOutboundProviderIndexRow({
+					db: input.db,
+					provider: row.provider,
+					providerMessageId: row.provider_message_id,
+					userId: input.ownerId,
+					messageId: row.message_id,
+					inboxId: row.inbox_id,
+					now: now.toISOString(),
+				}),
+			)
 			clearMailboxProviderIndexRepair(input.sql, {
 				provider: row.provider,
 				providerMessageId: row.provider_message_id,
 			})
 			repaired += 1
-		} catch (error) {
-			const attemptCount = row.attempt_count + 1
-			input.sql.exec(
-				`UPDATE email_outbound_provider_index_repairs
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(() => {
+					const error = Cause.squash(cause)
+
+					const attemptCount = row.attempt_count + 1
+					input.sql.exec(
+						`UPDATE email_outbound_provider_index_repairs
 				SET attempt_count = ?, last_error = ?, retry_at = ?, updated_at = ?
 				WHERE provider = ? AND provider_message_id = ?`,
-				attemptCount,
-				getErrorMessage(error).slice(0, 1000),
-				nextRetryAt(now, attemptCount),
-				now.toISOString(),
-				row.provider,
-				row.provider_message_id,
-			)
-			failed += 1
-		}
+						attemptCount,
+						getErrorMessage(error).slice(0, 1000),
+						nextRetryAt(now, attemptCount),
+						now.toISOString(),
+						row.provider,
+						row.provider_message_id,
+					)
+					failed += 1
+				}),
+			),
+		)
 	}
 	return { attempted: rows.length, repaired, failed }
-}
+})

@@ -1,3 +1,11 @@
+// effect-edge: schedules mailbox background work through Cloudflare ExecutionContext.waitUntil
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import {
+	outboundCause,
+	queueSend,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { isSystemEmailOwner } from './email-owner.ts'
 import { processInboundDeliveryEffects } from './inbound-effects.ts'
@@ -51,9 +59,9 @@ export type InboundRejectedTerminalWorkInput = {
  * Mailbox/effects failures never throw into Email Routing.
  * `system:email` is skipped (caller keeps the effects-only system path).
  */
-export async function scheduleInboundReceivedTerminalWork(
-	input: InboundReceivedTerminalWorkInput,
-) {
+export const scheduleInboundReceivedTerminalWork = Effect.fn(
+	'inbound-mailbox.scheduleInboundReceivedTerminalWork',
+)(function* (input: InboundReceivedTerminalWorkInput) {
 	if (isSystemEmailOwner(input.userId)) return
 
 	const nestedWaitUntil = input.ctx
@@ -62,28 +70,41 @@ export async function scheduleInboundReceivedTerminalWork(
 			}
 		: undefined
 
-	const task = (async () => {
+	const task = Effect.gen(function* () {
 		const queue = input.env.PACKAGE_EVENTS_DISPATCH_QUEUE
 		if (queue) {
-			try {
-				await queue.send(
-					buildInboundDeliveryEffectsQueueMessage({
-						userId: input.userId,
-						deliveryId: input.deliveryId,
-						expectedFinalizationToken: input.expectedFinalizationToken,
-						durationMs: input.durationMs,
+			const outcome1 = yield* Effect.gen(function* () {
+				yield* queueSend(
+					'inbound-mailbox.operation.enqueue-delivery-effects',
+					() =>
+						queue.send(
+							buildInboundDeliveryEffectsQueueMessage({
+								userId: input.userId,
+								deliveryId: input.deliveryId,
+								expectedFinalizationToken: input.expectedFinalizationToken,
+								durationMs: input.durationMs,
+							}),
+						),
+				).pipe(Effect.mapError(outboundCause))
+				return { kind: 'return' as const, value: undefined }
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.sync(() => {
+						const error = Cause.squash(cause)
+
+						console.error('inbound-delivery-effects-enqueue-failed', {
+							userId: input.userId,
+							deliveryId: input.deliveryId,
+							error,
+						})
+
+						return { kind: 'next' as const }
 					}),
-				)
-				return
-			} catch (error) {
-				console.error('inbound-delivery-effects-enqueue-failed', {
-					userId: input.userId,
-					deliveryId: input.deliveryId,
-					error,
-				})
-			}
+				),
+			)
+			if (outcome1.kind === 'return') return outcome1.value
 		}
-		await processInboundDeliveryEffects({
+		yield* processInboundDeliveryEffects({
 			env: input.env,
 			userId: input.userId,
 			deliveryId: input.deliveryId,
@@ -91,31 +112,31 @@ export async function scheduleInboundReceivedTerminalWork(
 			durationMs: input.durationMs,
 			waitUntil: nestedWaitUntil,
 		})
-	})().catch((error: unknown) => {
-		console.error(input.logLabel, error)
-	})
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(cause)
+				console.error(input.logLabel, error)
+			}),
+		),
+	)
 
 	if (input.ctx) {
-		input.ctx.waitUntil(task)
+		input.ctx.waitUntil(runEdge(task))
 		return
 	}
-	await task
-}
+	yield* task
+})
 
 /**
  * Rejected USER delivery state is already durable in Mailbox. Keep this
  * no-op coordinator so callers can preserve their terminal scheduling shape.
  */
-export async function scheduleInboundRejectedTerminalWork(
-	input: InboundRejectedTerminalWorkInput,
-) {
-	if (isSystemEmailOwner(input.userId)) return
-
-	const task = Promise.resolve()
-
-	if (input.ctx) {
-		input.ctx.waitUntil(task)
-		return
-	}
-	await task
-}
+export const scheduleInboundRejectedTerminalWork = Effect.fn(
+	'inbound-mailbox.scheduleInboundRejectedTerminalWork',
+)((input: InboundRejectedTerminalWorkInput) =>
+	Effect.sync(() => {
+		if (isSystemEmailOwner(input.userId)) return
+		if (input.ctx) input.ctx.waitUntil(runEdge(Effect.void))
+	}),
+)

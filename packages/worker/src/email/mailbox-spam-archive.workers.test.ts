@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
@@ -191,20 +192,24 @@ test('Mailbox spam and archive are orthogonal, non-destructive, and drive list v
 	})
 
 	await runInDurableObject(stubFor(ownerId), async (instance: Mailbox) => {
-		await assertMailboxThrows(/requires classification or archivedAt/, () =>
-			instance.setMessageClassification({
-				ownerId,
-				messageId: 'accepted',
-				updatedAt: at('15:00:00'),
-			}),
+		await runEdge(
+			assertMailboxThrows(/requires classification or archivedAt/, () =>
+				instance.setMessageClassification({
+					ownerId,
+					messageId: 'accepted',
+					updatedAt: at('15:00:00'),
+				}),
+			),
 		)
-		await assertMailboxThrows(/archivedAt/, () =>
-			instance.setMessageClassification({
-				ownerId,
-				messageId: 'accepted',
-				archivedAt: 'yesterday',
-				updatedAt: at('15:00:00'),
-			}),
+		await runEdge(
+			assertMailboxThrows(/archivedAt/, () =>
+				instance.setMessageClassification({
+					ownerId,
+					messageId: 'accepted',
+					archivedAt: 'yesterday',
+					updatedAt: at('15:00:00'),
+				}),
+			),
 		)
 	})
 	expect(await mailbox.countMessages({})).toEqual({ total: 5 })

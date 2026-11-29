@@ -1,3 +1,9 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	durableObject,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { isSystemEmailOwner } from './email-owner.ts'
 import { mailboxRpc, type MailboxEnv } from './mailbox-client.ts'
@@ -35,115 +41,161 @@ function assertUserOwner(ownerId: OwnerId) {
 	}
 }
 
-export async function getInternalEmailMessageById(input: {
+export const getInternalEmailMessageById = Effect.fn(
+	'mailbox-internal-read.getInternalEmailMessageById',
+)(function* (input: {
 	env: MailboxInternalReadEnv
 	ownerId: OwnerId
 	messageId: string
-}): Promise<EmailMessageRecord | null> {
+}): Effect.fn.Return<EmailMessageRecord | null, unknown> {
 	if (isSystemEmailOwner(input.ownerId)) {
-		return await getSystemEmailMessageById({
-			db: input.env.APP_DB,
-			messageId: input.messageId,
-		})
+		return yield* legacy('getSystemEmailMessageById', () =>
+			getSystemEmailMessageById({
+				db: input.env.APP_DB,
+				messageId: input.messageId,
+			}),
+		)
 	}
-	const message = await mailboxRpc({
-		env: input.env,
-		userId: input.ownerId,
-	}).getMessage({ messageId: input.messageId })
+	const message = yield* durableObject(
+		'mailbox-internal-read.getInternalEmailMessageById.mailbox-getMessage',
+		() =>
+			mailboxRpc({
+				env: input.env,
+				userId: input.ownerId,
+			}).getMessage({ messageId: input.messageId }),
+	).pipe(Effect.mapError(outboundCause))
 	return message
 		? mailboxMessageToEmailMessageRecord(message, input.ownerId)
 		: null
-}
+})
 
-export async function listInternalEmailAttachmentsForMessage(input: {
+export const listInternalEmailAttachmentsForMessage = Effect.fn(
+	'mailbox-internal-read.listInternalEmailAttachmentsForMessage',
+)(function* (input: {
 	env: MailboxInternalReadEnv
 	ownerId: OwnerId
 	messageId: string
-}): Promise<Array<EmailAttachmentRecord>> {
+}): Effect.fn.Return<Array<EmailAttachmentRecord>, unknown> {
 	if (isSystemEmailOwner(input.ownerId)) {
-		return await listSystemEmailAttachments({
-			db: input.env.APP_DB,
-			messageId: input.messageId,
-		})
+		return yield* legacy('listSystemEmailAttachments', () =>
+			listSystemEmailAttachments({
+				db: input.env.APP_DB,
+				messageId: input.messageId,
+			}),
+		)
 	}
-	const attachments = await mailboxRpc({
-		env: input.env,
-		userId: input.ownerId,
-	}).listAttachmentsForMessage({ messageId: input.messageId })
+	const attachments = yield* durableObject(
+		'mailbox-internal-read.listInternalEmailAttachmentsForMessage.mailbox-listAttachmentsForMessage',
+		() =>
+			mailboxRpc({
+				env: input.env,
+				userId: input.ownerId,
+			}).listAttachmentsForMessage({ messageId: input.messageId }),
+	).pipe(Effect.mapError(outboundCause))
 	return attachments.map(mailboxAttachmentToEmailAttachmentRecord)
-}
+})
 
-export async function countInternalEmailMessages(input: {
+export const countInternalEmailMessages = Effect.fn(
+	'mailbox-internal-read.countInternalEmailMessages',
+)(function* (input: {
 	env: MailboxInternalReadEnv
 	ownerId: OwnerId
-}): Promise<number> {
+}): Effect.fn.Return<number, unknown> {
 	if (isSystemEmailOwner(input.ownerId)) {
-		return await countInternalSystemEmailMessages({ env: input.env })
+		return yield* countInternalSystemEmailMessages({ env: input.env })
 	}
-	return await countInternalUserEmailMessages(input)
-}
+	return yield* countInternalUserEmailMessages(input)
+})
 
-export async function countInternalUserEmailMessages(input: {
+export const countInternalUserEmailMessages = Effect.fn(
+	'mailbox-internal-read.countInternalUserEmailMessages',
+)(function* (input: {
 	env: MailboxEnv
 	ownerId: OwnerId
 	/** Optional count filters (direction, classification, ...). */
 	filters?: MailboxCountMessagesInput
-}): Promise<number> {
+}): Effect.fn.Return<number, unknown> {
 	assertUserOwner(input.ownerId)
-	const { total } = await mailboxRpc({
-		env: input.env,
-		userId: input.ownerId,
-	}).countMessages(input.filters ?? {})
+	const { total } = yield* durableObject(
+		'mailbox-internal-read.countInternalUserEmailMessages.mailbox-countMessages',
+		() =>
+			mailboxRpc({
+				env: input.env,
+				userId: input.ownerId,
+			}).countMessages(input.filters ?? {}),
+	).pipe(Effect.mapError(outboundCause))
 	return total
-}
+})
 
-export async function countInternalSystemEmailMessages(input: {
+export const countInternalSystemEmailMessages = Effect.fn(
+	'mailbox-internal-read.countInternalSystemEmailMessages',
+)(function* (input: {
 	env: { APP_DB: D1Database }
-}): Promise<number> {
-	return await countSystemEmailMessages({
-		db: input.env.APP_DB,
-	})
-}
+}): Effect.fn.Return<number, unknown> {
+	return yield* legacy('countSystemEmailMessages', () =>
+		countSystemEmailMessages({
+			db: input.env.APP_DB,
+		}),
+	)
+})
 
-export async function exportInternalUserMailbox(input: {
+export const exportInternalUserMailbox = Effect.fn(
+	'mailbox-internal-read.exportInternalUserMailbox',
+)(function* (input: {
 	env: MailboxEnv
 	ownerId: OwnerId
 	pageSize?: number
 	startAfter?: string | null
-}): Promise<MailboxExportResult> {
+}): Effect.fn.Return<MailboxExportResult, unknown> {
 	assertUserOwner(input.ownerId)
-	return await mailboxRpc({
-		env: input.env,
-		userId: input.ownerId,
-	}).exportMailbox({
-		pageSize: input.pageSize,
-		startAfter: input.startAfter,
-	})
-}
+	return yield* durableObject(
+		'mailbox-internal-read.exportInternalUserMailbox.mailbox-exportMailbox',
+		() =>
+			mailboxRpc({
+				env: input.env,
+				userId: input.ownerId,
+			}).exportMailbox({
+				pageSize: input.pageSize,
+				startAfter: input.startAfter,
+			}),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function countInternalUserMailboxRows(input: {
+export const countInternalUserMailboxRows = Effect.fn(
+	'mailbox-internal-read.countInternalUserMailboxRows',
+)(function* (input: {
 	env: MailboxEnv
 	ownerId: OwnerId
-}): Promise<MailboxCountResult> {
+}): Effect.fn.Return<MailboxCountResult, unknown> {
 	assertUserOwner(input.ownerId)
-	return await mailboxRpc({
-		env: input.env,
-		userId: input.ownerId,
-	}).countMailbox()
-}
+	return yield* durableObject(
+		'mailbox-internal-read.countInternalUserMailboxRows.mailbox-countMailbox',
+		() =>
+			mailboxRpc({
+				env: input.env,
+				userId: input.ownerId,
+			}).countMailbox(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function listInternalUserEmailBlobReferences(input: {
+export const listInternalUserEmailBlobReferences = Effect.fn(
+	'mailbox-internal-read.listInternalUserEmailBlobReferences',
+)(function* (input: {
 	env: MailboxEnv
 	ownerId: OwnerId
 	pageSize?: number
 	startAfter?: string | null
-}): Promise<MailboxBlobReferencePage> {
+}): Effect.fn.Return<MailboxBlobReferencePage, unknown> {
 	assertUserOwner(input.ownerId)
-	return await mailboxRpc({
-		env: input.env,
-		userId: input.ownerId,
-	}).listBlobReferences({
-		pageSize: input.pageSize,
-		startAfter: input.startAfter,
-	})
-}
+	return yield* durableObject(
+		'mailbox-internal-read.listInternalUserEmailBlobReferences.mailbox-listBlobReferences',
+		() =>
+			mailboxRpc({
+				env: input.env,
+				userId: input.ownerId,
+			}).listBlobReferences({
+				pageSize: input.pageSize,
+				startAfter: input.startAfter,
+			}),
+	).pipe(Effect.mapError(outboundCause))
+})

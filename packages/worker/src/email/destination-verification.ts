@@ -1,3 +1,8 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
@@ -140,25 +145,31 @@ function canonicalDestinationRecipient(email: string) {
 	return normalizeEmailAddress(email) ?? email.trim().toLowerCase()
 }
 
-async function destinationVerificationRecipientRateLimitKey(email: string) {
-	const digest = await sha256Hex(canonicalDestinationRecipient(email))
+const destinationVerificationRecipientRateLimitKey = Effect.fn(
+	'destination-verification.destinationVerificationRecipientRateLimitKey',
+)(function* (email: string) {
+	const digest = yield* legacy('sha256Hex', () =>
+		sha256Hex(canonicalDestinationRecipient(email)),
+	)
 	return `email-destination:recipient:${digest}`
-}
+})
 
-async function readDestinationVerificationRetry(
-	db: D1Database,
-	key: string,
-	windowSeconds: number,
-) {
-	const nowSeconds = Math.floor(Date.now() / 1000)
-	const row = await db
-		.prepare(
-			`SELECT MIN(ts) AS oldest
+const readDestinationVerificationRetry = Effect.fn(
+	'destination-verification.readDestinationVerificationRetry',
+)(function* (db: D1Database, key: string, windowSeconds: number) {
+	const nowSeconds = Math.floor((yield* Clock.currentTimeMillis) / 1000)
+	const row = yield* d1(
+		'destination-verification.readDestinationVerificationRetry.first',
+		() =>
+			db
+				.prepare(
+					`SELECT MIN(ts) AS oldest
 			 FROM _rate_limits
 			 WHERE key = ? AND ts > ?`,
-		)
-		.bind(key, nowSeconds - windowSeconds)
-		.first<{ oldest: number | null }>()
+				)
+				.bind(key, nowSeconds - windowSeconds)
+				.first<{ oldest: number | null }>(),
+	).pipe(Effect.mapError(outboundCause))
 	const oldest = row?.oldest
 	if (typeof oldest !== 'number') {
 		return {
@@ -171,70 +182,88 @@ async function readDestinationVerificationRetry(
 		retryAt: new Date(retryAtSeconds * 1000),
 		retryAfterSeconds: Math.max(1, retryAtSeconds - nowSeconds),
 	}
-}
+})
 
-async function consumeDestinationVerificationSlot(input: {
+const consumeDestinationVerificationSlot = Effect.fn(
+	'destination-verification.consumeDestinationVerificationSlot',
+)(function* (input: {
 	db: D1Database
 	key: string
 	config: { maxRequests: number; windowSeconds: number }
 	code: DestinationVerificationCapCode
 	message: (retryAtLabel: string) => string
 }) {
-	const rateLimit = await checkRateLimit(input.db, input.key, input.config)
+	const rateLimit = yield* legacy('checkRateLimit', () =>
+		checkRateLimit(input.db, input.key, input.config),
+	)
 	if (rateLimit.allowed) return
-	const retry = await readDestinationVerificationRetry(
+	const retry = yield* readDestinationVerificationRetry(
 		input.db,
 		input.key,
 		input.config.windowSeconds,
 	)
-	throw new EmailDestinationError(
-		input.code,
-		input.message(formatRetryAtUtc(retry.retryAt)),
-		{ retryAfterSeconds: retry.retryAfterSeconds },
+	return yield* Effect.fail(
+		new EmailDestinationError(
+			input.code,
+			input.message(formatRetryAtUtc(retry.retryAt)),
+			{ retryAfterSeconds: retry.retryAfterSeconds },
+		),
 	)
-}
+})
 
-async function assertDestinationVerificationAccountAge(
-	db: D1Database,
-	userId: number,
-	now = new Date(),
-) {
-	const row = await db
-		.prepare(
-			`SELECT created_at
+const assertDestinationVerificationAccountAge = Effect.fn(
+	'destination-verification.assertDestinationVerificationAccountAge',
+)(function* (db: D1Database, userId: number, now?: Date) {
+	now ??= new Date(yield* Clock.currentTimeMillis)
+
+	const row = yield* d1(
+		'destination-verification.assertDestinationVerificationAccountAge.first-users',
+		() =>
+			db
+				.prepare(
+					`SELECT created_at
 			 FROM users
 			 WHERE id = ? AND deleting_at IS NULL${andLiveDeletedAtSql()}`,
-		)
-		.bind(userId)
-		.first<{ created_at: string | null }>()
+				)
+				.bind(userId)
+				.first<{ created_at: string | null }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!row) {
-		throw new Error('Account was not found for destination verification.')
+		return yield* Effect.fail(
+			new Error('Account was not found for destination verification.'),
+		)
 	}
 	const createdMs = row.created_at
 		? parseStoredTimestampMs(row.created_at)
 		: null
 	const ageLabel = formatMinimumAccountAge()
 	if (createdMs == null) {
-		throw new EmailDestinationError(
-			'account_too_new',
-			`New accounts can add email destinations ${ageLabel} after signup, and this account has no readable creation time, so the verification email was not sent. The address is saved on the account. Contact support to confirm when the account was created, or ask them to mark the address verified.`,
+		return yield* Effect.fail(
+			new EmailDestinationError(
+				'account_too_new',
+				`New accounts can add email destinations ${ageLabel} after signup, and this account has no readable creation time, so the verification email was not sent. The address is saved on the account. Contact support to confirm when the account was created, or ask them to mark the address verified.`,
+			),
 		)
 	}
 	const eligibleAtMs = createdMs + emailDestinationMinimumAccountAgeMs
 	if (now.getTime() >= eligibleAtMs) return
-	throw new EmailDestinationError(
-		'account_too_new',
-		`New accounts can add email destinations ${ageLabel} after signup, so the verification email was not sent. The address is saved on the account. Try again after ${formatRetryAtUtc(new Date(eligibleAtMs))}. If you need it sooner, contact support and ask them to mark it verified.`,
-		{
-			retryAfterSeconds: Math.max(
-				1,
-				Math.ceil((eligibleAtMs - now.getTime()) / 1000),
-			),
-		},
+	return yield* Effect.fail(
+		new EmailDestinationError(
+			'account_too_new',
+			`New accounts can add email destinations ${ageLabel} after signup, so the verification email was not sent. The address is saved on the account. Try again after ${formatRetryAtUtc(new Date(eligibleAtMs))}. If you need it sooner, contact support and ask them to mark it verified.`,
+			{
+				retryAfterSeconds: Math.max(
+					1,
+					Math.ceil((eligibleAtMs - now.getTime()) / 1000),
+				),
+			},
+		),
 	)
-}
+})
 
-async function acquireDestinationVerificationAllowance(input: {
+const acquireDestinationVerificationAllowance = Effect.fn(
+	'destination-verification.acquireDestinationVerificationAllowance',
+)(function* (input: {
 	db: D1Database
 	userId: number
 	recipientEmail: string
@@ -245,8 +274,8 @@ async function acquireDestinationVerificationAllowance(input: {
 		recipient: false,
 		burst: false,
 	}
-	try {
-		await consumeDestinationVerificationSlot({
+	return yield* Effect.gen(function* () {
+		yield* consumeDestinationVerificationSlot({
 			db: input.db,
 			key: emailDestinationUserDailyRateLimitKey(input.userId),
 			config: emailDestinationUserDailyCap,
@@ -255,9 +284,9 @@ async function acquireDestinationVerificationAllowance(input: {
 				`Destination verification email was not sent. This account has reached the limit of ${emailDestinationUserDailyCap.maxRequests} destination verification emails per rolling ${formatWindow(emailDestinationUserDailyCap.windowSeconds)}. The address is saved on the account. Try again after ${retryAtLabel}. Contact support if it needs to be verified before then.`,
 		})
 		allowance.userDaily = true
-		await consumeDestinationVerificationSlot({
+		yield* consumeDestinationVerificationSlot({
 			db: input.db,
-			key: await destinationVerificationRecipientRateLimitKey(
+			key: yield* destinationVerificationRecipientRateLimitKey(
 				input.recipientEmail,
 			),
 			config: emailDestinationRecipientDailyCap,
@@ -266,7 +295,7 @@ async function acquireDestinationVerificationAllowance(input: {
 				`Destination verification email was not sent to this address. It has already received ${emailDestinationRecipientDailyCap.maxRequests} destination verification emails in the last ${formatWindow(emailDestinationRecipientDailyCap.windowSeconds)}, the maximum across all accounts. The address is saved on the account. Use a different address, or try again after ${retryAtLabel}. If you did not request these emails, contact support.`,
 		})
 		allowance.recipient = true
-		await consumeDestinationVerificationSlot({
+		yield* consumeDestinationVerificationSlot({
 			db: input.db,
 			key: emailDestinationUserBurstRateLimitKey(input.userId),
 			config: emailDestinationRateLimitConfig,
@@ -276,42 +305,68 @@ async function acquireDestinationVerificationAllowance(input: {
 		})
 		allowance.burst = true
 		return allowance
-	} catch (error) {
-		await refundDestinationVerificationAllowance(
-			input.db,
-			input.userId,
-			allowance,
-		)
-		throw error
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(cause)
 
-async function refundDestinationVerificationAllowance(
+				yield* refundDestinationVerificationAllowance(
+					input.db,
+					input.userId,
+					allowance,
+				)
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})
+
+const refundDestinationVerificationAllowance = Effect.fn(
+	'destination-verification.refundDestinationVerificationAllowance',
+)(function* (
 	db: D1Database,
 	userId: number,
 	allowance: DestinationVerificationAllowance,
 ) {
 	if (allowance.userDaily) {
-		await releaseRateLimit(
-			db,
-			emailDestinationUserDailyRateLimitKey(userId),
-		).catch(() => undefined)
+		yield* legacy('releaseRateLimit', () =>
+			releaseRateLimit(db, emailDestinationUserDailyRateLimitKey(userId)),
+		).pipe(
+			Effect.catchCause(() =>
+				Effect.sync(() => {
+					return undefined
+				}),
+			),
+		)
 	}
 	if (allowance.recipient) {
-		await releaseRateLimit(
-			db,
-			await destinationVerificationRecipientRateLimitKey(
+		yield* Effect.gen(function* () {
+			const argument1 = yield* destinationVerificationRecipientRateLimitKey(
 				allowance.recipientEmail,
+			)
+			return yield* legacy('releaseRateLimit', () =>
+				releaseRateLimit(db, argument1),
+			)
+		}).pipe(
+			Effect.catchCause(() =>
+				Effect.sync(() => {
+					return undefined
+				}),
 			),
-		).catch(() => undefined)
+		)
 	}
 	if (allowance.burst) {
-		await releaseRateLimit(
-			db,
-			emailDestinationUserBurstRateLimitKey(userId),
-		).catch(() => undefined)
+		yield* legacy('releaseRateLimit', () =>
+			releaseRateLimit(db, emailDestinationUserBurstRateLimitKey(userId)),
+		).pipe(
+			Effect.catchCause(() =>
+				Effect.sync(() => {
+					return undefined
+				}),
+			),
+		)
 	}
-}
+})
 
 export type VerifyEmailDestinationReason =
 	| 'missing_token'
@@ -360,40 +415,58 @@ export function buildEmailDestinationVerificationUrl(input: {
 	return verificationUrl
 }
 
-async function insertDestinationVerificationToken(input: {
+const insertDestinationVerificationToken = Effect.fn(
+	'destination-verification.insertDestinationVerificationToken',
+)(function* (input: {
 	db: D1Database
 	userId: number
 	destinationId: string
 	now?: Date
 }) {
 	const token = generateVerificationToken()
-	const tokenHash = await hashVerificationToken(token)
-	const now = input.now ?? new Date()
+	const tokenHash = yield* legacy('hashVerificationToken', () =>
+		hashVerificationToken(token),
+	)
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const expiresAt = now.getTime() + verificationTokenExpiryMs
-	await input.db
-		.prepare(
-			`INSERT INTO pending_email_destination_verifications
+	yield* d1(
+		'destination-verification.insertDestinationVerificationToken.run-pending_email_destination_verifications',
+		() =>
+			input.db
+				.prepare(
+					`INSERT INTO pending_email_destination_verifications
 			 (user_id, destination_id, token_hash, expires_at)
 			 VALUES (?, ?, ?, ?)`,
-		)
-		.bind(input.userId, input.destinationId, tokenHash, expiresAt)
-		.run()
+				)
+				.bind(input.userId, input.destinationId, tokenHash, expiresAt)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return { token, tokenHash }
-}
+})
 
-async function discardDestinationVerificationToken(
-	db: D1Database,
-	tokenHash: string,
-) {
-	await db
-		.prepare(
-			`DELETE FROM pending_email_destination_verifications
+const discardDestinationVerificationToken = Effect.fn(
+	'destination-verification.discardDestinationVerificationToken',
+)(function* (db: D1Database, tokenHash: string) {
+	yield* d1(
+		'destination-verification.discardDestinationVerificationToken.run-pending_email_destination_verifications',
+		() =>
+			db
+				.prepare(
+					`DELETE FROM pending_email_destination_verifications
 			 WHERE token_hash = ?`,
+				)
+				.bind(tokenHash)
+				.run(),
+	)
+		.pipe(Effect.mapError(outboundCause))
+		.pipe(
+			Effect.catchCause(() =>
+				Effect.sync(() => {
+					return undefined
+				}),
+			),
 		)
-		.bind(tokenHash)
-		.run()
-		.catch(() => undefined)
-}
+})
 
 function captureDestinationVerificationSendFailure(input: {
 	error: unknown
@@ -413,7 +486,9 @@ function captureDestinationVerificationSendFailure(input: {
 	})
 }
 
-async function sendDestinationVerificationEmail(input: {
+const sendDestinationVerificationEmail = Effect.fn(
+	'destination-verification.sendDestinationVerificationEmail',
+)(function* (input: {
 	env: Env
 	userId: number
 	destinationId: string
@@ -421,42 +496,52 @@ async function sendDestinationVerificationEmail(input: {
 	requestUrl: string | URL
 	token: string
 	tokenHash: string
-	onSendFailure: () => Promise<void>
+	onSendFailure: () => Effect.Effect<void, unknown>
 }) {
 	let fromForReporting = 'unresolved'
-	try {
-		const account = await loadEmailDestinationAccount({
+	return yield* Effect.gen(function* () {
+		const account = yield* loadEmailDestinationAccount({
 			db: input.env.APP_DB,
 			dbUserId: input.userId,
 		})
 		if (!account) {
-			throw new Error('Account was not found for destination verification.')
+			return yield* Effect.fail(
+				new Error('Account was not found for destination verification.'),
+			)
 		}
 
-		const restrictions = await getAccountRestrictionsByStableUserId({
-			db: input.env.APP_DB,
-			stableUserId: account.stableUserId,
-		})
+		const restrictions = yield* legacy(
+			'getAccountRestrictionsByStableUserId',
+			() =>
+				getAccountRestrictionsByStableUserId({
+					db: input.env.APP_DB,
+					stableUserId: account.stableUserId,
+				}),
+		)
 		if (restrictions?.suspendedAt) {
-			throw new McpCallerError(accountSuspendedMessage)
+			return yield* Effect.fail(new McpCallerError(accountSuspendedMessage))
 		}
 		if (restrictions?.emailOutboundPausedAt) {
-			throw new McpCallerError(emailOutboundPausedMessage)
+			return yield* Effect.fail(new McpCallerError(emailOutboundPausedMessage))
 		}
 		if (restrictions?.emailOutboundDeliveryPausedAt) {
-			throw new McpCallerError(emailOutboundDeliveryPausedMessage)
+			return yield* Effect.fail(
+				new McpCallerError(emailOutboundDeliveryPausedMessage),
+			)
 		}
 
 		const linkConfig = getDestinationLinkConfig({
 			env: input.env,
 			requestUrl: input.requestUrl,
 		})
-		const sender = await resolveUserPlatformSender({
-			db: input.env.APP_DB,
-			env: input.env,
-			accountEmail: account.email,
-			userId: account.stableUserId,
-		})
+		const sender = yield* legacy('resolveUserPlatformSender', () =>
+			resolveUserPlatformSender({
+				db: input.env.APP_DB,
+				env: input.env,
+				accountEmail: account.email,
+				userId: account.stableUserId,
+			}),
+		)
 		fromForReporting = sender.from
 		const verificationUrl = buildEmailDestinationVerificationUrl({
 			appBaseUrl: linkConfig.appBaseUrl,
@@ -468,85 +553,110 @@ async function sendDestinationVerificationEmail(input: {
 			verificationUrl: verificationUrl.toString(),
 		})
 
-		const gate = await gateTransactionalSend({
-			db: input.env.APP_DB,
-			recipient: input.destinationEmail,
-			category: 'essential',
-		})
-		if (!gate.allowed) {
-			throw new Error(gate.message)
-		}
-
-		const sendResult = await sendViaCloudflareEmailProvider({
-			env: input.env,
-			from: sender.from,
-			to: [input.destinationEmail],
-			subject: email.subject,
-			html: email.html,
-			text: email.text,
-		})
-		if (sendResult.messageId) {
-			await registerTransactionalEmailDelivery({
+		const gate = yield* legacy('gateTransactionalSend', () =>
+			gateTransactionalSend({
 				db: input.env.APP_DB,
-				providerMessageId: sendResult.messageId,
-				userId: input.userId,
 				recipient: input.destinationEmail,
-				kind: transactionalEmailDestinationVerificationKind,
-			}).catch((error) => {
-				console.warn(
-					'email-destination-verification-delivery-index-failed',
-					error,
-				)
-			})
+				category: 'essential',
+			}),
+		)
+		if (!gate.allowed) {
+			return yield* Effect.fail(new Error(gate.message))
 		}
-	} catch (error) {
-		if (
-			error instanceof CloudflareEmailProviderSkippedError &&
-			isNonProductionRuntime(input.env)
-		) {
-			console.warn('email-destination-verify-send-skipped', input.userId)
-			return
-		}
-		await input.onSendFailure()
-		captureDestinationVerificationSendFailure({
-			error,
-			userId: input.userId,
-			destinationEmail: input.destinationEmail,
-			from: fromForReporting,
-		})
-		throw error instanceof Error
-			? error
-			: new Error('Destination verification could not be sent.')
-	}
-}
 
-export async function createEmailDestinationVerification(input: {
+		const sendResult = yield* legacy('sendViaCloudflareEmailProvider', () =>
+			sendViaCloudflareEmailProvider({
+				env: input.env,
+				from: sender.from,
+				to: [input.destinationEmail],
+				subject: email.subject,
+				html: email.html,
+				text: email.text,
+			}),
+		)
+		const providerMessageId = sendResult.messageId
+		if (providerMessageId) {
+			yield* legacy('registerTransactionalEmailDelivery', () =>
+				registerTransactionalEmailDelivery({
+					db: input.env.APP_DB,
+					providerMessageId,
+					userId: input.userId,
+					recipient: input.destinationEmail,
+					kind: transactionalEmailDestinationVerificationKind,
+				}),
+			).pipe(
+				Effect.catchCause((cause) =>
+					Effect.sync(() => {
+						const error = Cause.squash(cause)
+						console.warn(
+							'email-destination-verification-delivery-index-failed',
+							error,
+						)
+					}),
+				),
+			)
+		}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(cause)
+
+				if (
+					error instanceof CloudflareEmailProviderSkippedError &&
+					isNonProductionRuntime(input.env)
+				) {
+					console.warn('email-destination-verify-send-skipped', input.userId)
+					return
+				}
+				yield* input.onSendFailure()
+				captureDestinationVerificationSendFailure({
+					error,
+					userId: input.userId,
+					destinationEmail: input.destinationEmail,
+					from: fromForReporting,
+				})
+				return yield* Effect.fail(
+					error instanceof Error
+						? error
+						: new Error('Destination verification could not be sent.'),
+				)
+			}),
+		),
+	)
+})
+
+export const createEmailDestinationVerification = Effect.fn(
+	'destination-verification.createEmailDestinationVerification',
+)(function* (input: {
 	env: Env
 	userId: number
 	email: string
 	requestUrl: string | URL
-}): Promise<{ destination: EmailNotificationDestination; created: boolean }> {
+}): Effect.fn.Return<
+	{ destination: EmailNotificationDestination; created: boolean },
+	unknown
+> {
 	const recipientEmail = requireDestinationRecipient(input.email)
 	// Save the row before the mail gates. A blocked first add must still leave
 	// a destination adminEmailDestinationVerify can mark verified without sending.
-	const added = await addEmailNotificationDestination({
+	const added = yield* addEmailNotificationDestination({
 		db: input.env.APP_DB,
 		dbUserId: input.userId,
 		email: recipientEmail,
 	})
-	await assertDestinationVerificationAccountAge(input.env.APP_DB, input.userId)
-	const allowance = await acquireDestinationVerificationAllowance({
+	yield* assertDestinationVerificationAccountAge(input.env.APP_DB, input.userId)
+	const allowance = yield* acquireDestinationVerificationAllowance({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		recipientEmail,
 	})
-	try {
-		const minted = await insertDestinationVerificationToken({
+	return yield* Effect.gen(function* () {
+		const minted = yield* insertDestinationVerificationToken({
 			db: input.env.APP_DB,
 			userId: input.userId,
 			destinationId: added.destination.id,
 		})
-		await sendDestinationVerificationEmail({
+		yield* sendDestinationVerificationEmail({
 			env: input.env,
 			userId: input.userId,
 			destinationId: added.destination.id,
@@ -554,71 +664,84 @@ export async function createEmailDestinationVerification(input: {
 			requestUrl: input.requestUrl,
 			token: minted.token,
 			tokenHash: minted.tokenHash,
-			onSendFailure: async () => {
-				await discardDestinationVerificationToken(
-					input.env.APP_DB,
-					minted.tokenHash,
-				)
-				if (added.created) {
-					await deleteEmailNotificationDestinationRow({
-						db: input.env.APP_DB,
-						destinationId: added.destination.id,
-						userId: input.userId,
-					})
-				}
-			},
+			onSendFailure: () =>
+				Effect.gen(function* () {
+					yield* discardDestinationVerificationToken(
+						input.env.APP_DB,
+						minted.tokenHash,
+					)
+					if (added.created) {
+						yield* deleteEmailNotificationDestinationRow({
+							db: input.env.APP_DB,
+							destinationId: added.destination.id,
+							userId: input.userId,
+						})
+					}
+				}),
 		})
 		return added
-	} catch (error) {
-		await refundDestinationVerificationAllowance(
-			input.env.APP_DB,
-			input.userId,
-			allowance,
-		)
-		throw error
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(cause)
 
-export async function resendEmailDestinationVerification(input: {
+				yield* refundDestinationVerificationAllowance(
+					input.env.APP_DB,
+					input.userId,
+					allowance,
+				)
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})
+
+export const resendEmailDestinationVerification = Effect.fn(
+	'destination-verification.resendEmailDestinationVerification',
+)(function* (input: {
 	env: Env
 	userId: number
 	destinationId: string
 	requestUrl: string | URL
-}): Promise<EmailNotificationDestination> {
-	const row = await input.env.APP_DB.prepare(
-		`SELECT id, email, verified_at, is_default
+}): Effect.fn.Return<EmailNotificationDestination, unknown> {
+	const row = yield* d1(
+		'destination-verification.resendEmailDestinationVerification.first-email_notification_destinations',
+		() =>
+			input.env.APP_DB.prepare(
+				`SELECT id, email, verified_at, is_default
 		 FROM email_notification_destinations
 		 WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
-	)
-		.bind(input.destinationId, input.userId)
-		.first<{
-			id: string
-			email: string
-			verified_at: string | null
-			is_default: number
-		}>()
+			)
+				.bind(input.destinationId, input.userId)
+				.first<{
+					id: string
+					email: string
+					verified_at: string | null
+					is_default: number
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!row) {
-		throw new Error('Email destination was not found.')
+		return yield* Effect.fail(new Error('Email destination was not found.'))
 	}
 	if (row.verified_at) {
-		throw new Error('That address is already verified.')
+		return yield* Effect.fail(new Error('That address is already verified.'))
 	}
 
-	await assertDestinationVerificationAccountAge(input.env.APP_DB, input.userId)
-	const allowance = await acquireDestinationVerificationAllowance({
+	yield* assertDestinationVerificationAccountAge(input.env.APP_DB, input.userId)
+	const allowance = yield* acquireDestinationVerificationAllowance({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		recipientEmail: canonicalDestinationRecipient(row.email),
 	})
 
-	try {
-		const minted = await insertDestinationVerificationToken({
+	yield* Effect.gen(function* () {
+		const minted = yield* insertDestinationVerificationToken({
 			db: input.env.APP_DB,
 			userId: input.userId,
 			destinationId: row.id,
 		})
 
-		await sendDestinationVerificationEmail({
+		yield* sendDestinationVerificationEmail({
 			env: input.env,
 			userId: input.userId,
 			destinationId: row.id,
@@ -626,21 +749,28 @@ export async function resendEmailDestinationVerification(input: {
 			requestUrl: input.requestUrl,
 			token: minted.token,
 			tokenHash: minted.tokenHash,
-			onSendFailure: async () => {
-				await discardDestinationVerificationToken(
-					input.env.APP_DB,
-					minted.tokenHash,
-				)
-			},
+			onSendFailure: () =>
+				Effect.gen(function* () {
+					yield* discardDestinationVerificationToken(
+						input.env.APP_DB,
+						minted.tokenHash,
+					)
+				}),
 		})
-	} catch (error) {
-		await refundDestinationVerificationAllowance(
-			input.env.APP_DB,
-			input.userId,
-			allowance,
-		)
-		throw error
-	}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(cause)
+
+				yield* refundDestinationVerificationAllowance(
+					input.env.APP_DB,
+					input.userId,
+					allowance,
+				)
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
 
 	return {
 		id: row.id,
@@ -650,70 +780,94 @@ export async function resendEmailDestinationVerification(input: {
 		isDefault: row.is_default === 1,
 		canRemove: true,
 	}
-}
+})
 
-async function retireSiblingDestinationVerificationTokens(
-	db: D1Database,
-	destinationId: string,
-	tokenHash: string,
-) {
-	await db
-		.prepare(
-			`DELETE FROM pending_email_destination_verifications
+const retireSiblingDestinationVerificationTokens = Effect.fn(
+	'destination-verification.retireSiblingDestinationVerificationTokens',
+)(function* (db: D1Database, destinationId: string, tokenHash: string) {
+	yield* d1(
+		'destination-verification.retireSiblingDestinationVerificationTokens.run-pending_email_destination_verifications',
+		() =>
+			db
+				.prepare(
+					`DELETE FROM pending_email_destination_verifications
 			 WHERE destination_id = ? AND token_hash != ?`,
+				)
+				.bind(destinationId, tokenHash)
+				.run(),
+	)
+		.pipe(Effect.mapError(outboundCause))
+		.pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(() => {
+					const error = Cause.squash(cause)
+					console.warn('email-destination-token-cleanup-failed', error)
+				}),
+			),
 		)
-		.bind(destinationId, tokenHash)
-		.run()
-		.catch((error) => {
-			console.warn('email-destination-token-cleanup-failed', error)
-		})
-}
+})
 
-export async function verifyEmailDestinationToken(input: {
+export const verifyEmailDestinationToken = Effect.fn(
+	'destination-verification.verifyEmailDestinationToken',
+)(function* (input: {
 	db: D1Database
 	token: unknown
 	now?: Date
 	/** When false, a valid unused token is not consumed. HEAD probes use this. */
 	consume?: boolean
-}): Promise<VerifyEmailDestinationResult> {
+}): Effect.fn.Return<VerifyEmailDestinationResult, unknown> {
 	const token = readDestinationVerificationToken(input.token)
 	if (!token) return { ok: false, reason: 'missing_token' }
 
-	const tokenHash = await hashVerificationToken(token)
-	const record = await input.db
-		.prepare(
-			`SELECT p.id, p.user_id, p.destination_id, p.expires_at, d.email
+	const tokenHash = yield* legacy('hashVerificationToken', () =>
+		hashVerificationToken(token),
+	)
+	const record = yield* d1(
+		'destination-verification.verifyEmailDestinationToken.first-pending_email_destination_verifications',
+		() =>
+			input.db
+				.prepare(
+					`SELECT p.id, p.user_id, p.destination_id, p.expires_at, d.email
 			 FROM pending_email_destination_verifications p
 			 LEFT JOIN email_notification_destinations d ON d.id = p.destination_id
 			 WHERE p.token_hash = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(tokenHash)
-		.first<{
-			id: number
-			user_id: number
-			destination_id: string
-			expires_at: number
-			email: string | null
-		}>()
-	const now = input.now ?? new Date()
+				)
+				.bind(tokenHash)
+				.first<{
+					id: number
+					user_id: number
+					destination_id: string
+					expires_at: number
+					email: string | null
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 
 	if (!record) return { ok: false, reason: 'invalid_token' }
 	if (record.expires_at < now.getTime()) {
-		await input.db
-			.prepare(
-				`DELETE FROM pending_email_destination_verifications WHERE id = ?`,
-			)
-			.bind(record.id)
-			.run()
+		yield* d1(
+			'destination-verification.verifyEmailDestinationToken.run-pending_email_destination_verifications',
+			() =>
+				input.db
+					.prepare(
+						`DELETE FROM pending_email_destination_verifications WHERE id = ?`,
+					)
+					.bind(record.id)
+					.run(),
+		).pipe(Effect.mapError(outboundCause))
 		return { ok: false, reason: 'expired_token' }
 	}
 	if (!record.email) {
-		await input.db
-			.prepare(
-				`DELETE FROM pending_email_destination_verifications WHERE id = ?`,
-			)
-			.bind(record.id)
-			.run()
+		yield* d1(
+			'destination-verification.verifyEmailDestinationToken.run-pending_email_destination_verifications',
+			() =>
+				input.db
+					.prepare(
+						`DELETE FROM pending_email_destination_verifications WHERE id = ?`,
+					)
+					.bind(record.id)
+					.run(),
+		).pipe(Effect.mapError(outboundCause))
 		return { ok: false, reason: 'invalid_token' }
 	}
 
@@ -725,7 +879,7 @@ export async function verifyEmailDestinationToken(input: {
 		}
 	}
 
-	const destination = await markEmailNotificationDestinationVerified({
+	const destination = yield* markEmailNotificationDestinationVerified({
 		db: input.db,
 		destinationId: record.destination_id,
 		userId: record.user_id,
@@ -733,7 +887,7 @@ export async function verifyEmailDestinationToken(input: {
 	})
 	if (!destination) return { ok: false, reason: 'invalid_token' }
 
-	await retireSiblingDestinationVerificationTokens(
+	yield* retireSiblingDestinationVerificationTokens(
 		input.db,
 		record.destination_id,
 		tokenHash,
@@ -744,4 +898,4 @@ export async function verifyEmailDestinationToken(input: {
 		userId: record.user_id,
 		email: destination.email,
 	}
-}
+})

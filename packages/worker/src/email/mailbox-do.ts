@@ -1,3 +1,14 @@
+// effect-edge: Cloudflare Mailbox Durable Object RPC and lifecycle callbacks
+import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	durableObject,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { DurableObject } from 'cloudflare:workers'
@@ -10,6 +21,7 @@ import {
 } from './mailbox-retention.ts'
 import { MailboxMaintenanceCommands } from './mailbox-maintenance-commands.ts'
 import { MailboxGraphCommitCommands } from './mailbox-graph-commit-commands.ts'
+import { parseMailboxInboundDetail } from './mailbox-inbound-ledger-shared.ts'
 import { MailboxInboundCommands } from './mailbox-inbound-commands.ts'
 import { MailboxStore } from './mailbox-store.ts'
 import {
@@ -94,58 +106,100 @@ class MailboxBase extends DurableObject<Env> implements MailboxRpc {
 			this.maintenance,
 		)
 		this.inbound = new MailboxInboundCommands(ctx, this.store, this.maintenance)
-		this.ctx.blockConcurrencyWhile(async () => {
-			this.store.initializeSchema()
-			await this.maintenance.initializeAlarmState()
-		})
+		this.ctx.blockConcurrencyWhile(() =>
+			runEdge(
+				Effect.gen({ self: this }, function* () {
+					this.store.initializeSchema()
+					yield* this.maintenance.initializeAlarmState()
+				}),
+			),
+		)
 	}
 
 	private assertReadable(): void {
 		this.store.assertReadable()
 	}
 
-	async alarm(): Promise<void> {
-		await this.maintenance.blockConcurrencySafely(async () => {
-			if (this.store.isRestorePending()) return
-			await this.maintenance.alarm()
-		})
+	alarm(): Promise<void> {
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<void, unknown> {
+				yield* this.maintenance.blockConcurrencySafely(() =>
+					Effect.gen({ self: this }, function* () {
+						if (this.store.isRestorePending()) return
+						yield* this.maintenance.alarm()
+					}),
+				)
+			}),
+		)
 	}
 
-	async getRecoveryBookmark(input: {
+	getRecoveryBookmark(input: {
 		timestampMs: number
 	}): Promise<{ bookmark: string }> {
-		return await getRecoveryBookmark(this.ctx, input, {
-			environment: this.env,
-		})
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				{ bookmark: string },
+				unknown
+			> {
+				return yield* legacy('getRecoveryBookmark', () =>
+					getRecoveryBookmark(this.ctx, input, {
+						environment: this.env,
+					}),
+				)
+			}),
+		)
 	}
 
-	async restoreToBookmark(input: {
+	restoreToBookmark(input: {
 		bookmark: string
 	}): Promise<{ undoBookmark: string }> {
-		return await restoreToBookmark(this.ctx, input, {
-			objectKind: 'mailbox',
-			environment: this.env,
-		})
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				{ undoBookmark: string },
+				unknown
+			> {
+				return yield* legacy('restoreToBookmark', () =>
+					restoreToBookmark(this.ctx, input, {
+						objectKind: 'mailbox',
+						environment: this.env,
+					}),
+				)
+			}),
+		)
 	}
 
 	/**
 	 * Owner-bound retention pass (natural cutoffs only). Same scheduling as
 	 * `alarm`; returns before/after counts with no row ids or content.
 	 */
-	async runRetentionNow(input: {
+	runRetentionNow(input: {
 		ownerId: OwnerId
 	}): Promise<MailboxRunRetentionNowResult> {
-		this.assertReadable()
-		return await this.maintenance.runRetentionNow(input.ownerId)
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				MailboxRunRetentionNowResult,
+				unknown
+			> {
+				this.assertReadable()
+				return yield* this.maintenance.runRetentionNow(input.ownerId)
+			}),
+		)
 	}
 
-	async upsertMessageGraph(
+	upsertMessageGraph(
 		input: MailboxUpsertMessageGraphInput,
 	): Promise<MailboxUpsertMessageGraphResult> {
-		return await this.graphCommits.upsertMessageGraph(input)
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				MailboxUpsertMessageGraphResult,
+				unknown
+			> {
+				return yield* this.graphCommits.upsertMessageGraph(input)
+			}),
+		)
 	}
 
-	async commitInboundMessageGraph(input: {
+	commitInboundMessageGraph(input: {
 		ownerId: OwnerId
 		deliveryId: string
 		storageLease: string
@@ -153,32 +207,61 @@ class MailboxBase extends DurableObject<Env> implements MailboxRpc {
 		message: MailboxMessageInput
 		attachments: Array<MailboxAttachmentInput>
 	}): Promise<MailboxCommitInboundMessageGraphResult> {
-		this.assertReadable()
-		return await this.graphCommits.commitInboundMessageGraph(input)
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				MailboxCommitInboundMessageGraphResult,
+				unknown
+			> {
+				this.assertReadable()
+				return yield* this.graphCommits.commitInboundMessageGraph(input)
+			}),
+		)
 	}
 
-	async commitOutboundTerminal(
+	commitOutboundTerminal(
 		input: MailboxCommitOutboundTerminalInput,
 	): Promise<{ message: MailboxMessageRecord; eventInserted: boolean }> {
-		this.assertReadable()
-		return await this.graphCommits.commitOutboundTerminal(input)
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				{ message: MailboxMessageRecord; eventInserted: boolean },
+				unknown
+			> {
+				this.assertReadable()
+				return yield* this.graphCommits.commitOutboundTerminal(input)
+			}),
+		)
 	}
 
-	async completeOutboundProviderIndexRepair(input: {
+	completeOutboundProviderIndexRepair(input: {
 		ownerId: OwnerId
 		provider: string
 		providerMessageId: string
 	}): Promise<{ cleared: boolean }> {
-		this.assertReadable()
-		return await this.graphCommits.completeOutboundProviderIndexRepair(input)
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				{ cleared: boolean },
+				unknown
+			> {
+				this.assertReadable()
+				return yield* this.graphCommits.completeOutboundProviderIndexRepair(
+					input,
+				)
+			}),
+		)
 	}
 
-	async getOutboundProviderIndexRepairStatus(input: { ownerId: OwnerId }) {
-		this.assertReadable()
-		return this.graphCommits.getOutboundProviderIndexRepairStatus(input.ownerId)
+	getOutboundProviderIndexRepairStatus(input: { ownerId: OwnerId }) {
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				return this.graphCommits.getOutboundProviderIndexRepairStatus(
+					input.ownerId,
+				)
+			}),
+		)
 	}
 
-	async recordBoundedRejection(input: {
+	recordBoundedRejection(input: {
 		ownerId: OwnerId
 		inboxId: string
 		recipient: string
@@ -189,106 +272,106 @@ class MailboxBase extends DurableObject<Env> implements MailboxRpc {
 		detailLimit: number
 		detailEventId: string
 	}): Promise<{ count: number; detailed: boolean }> {
-		this.assertReadable()
-		let count = 0
-		let detailed = false
-		this.ctx.storage.transactionSync(() => {
-			this.store.assertOwner(input.ownerId)
-			const aggregateId = `email-rejections:${input.inboxId}:${input.day}`
-			const existing = this.ctx.storage.sql
-				.exec<{ detail_json: string }>(
-					`SELECT detail_json FROM email_delivery_events
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				{ count: number; detailed: boolean },
+				unknown
+			> {
+				this.assertReadable()
+				let count = 0
+				let detailed = false
+				this.ctx.storage.transactionSync(() => {
+					this.store.assertOwner(input.ownerId)
+					const aggregateId = `email-rejections:${input.inboxId}:${input.day}`
+					const existing = this.ctx.storage.sql
+						.exec<{ detail_json: string }>(
+							`SELECT detail_json FROM email_delivery_events
 					WHERE id = ?
 					LIMIT 1`,
-					aggregateId,
-				)
-				.toArray()[0]
-			let priorCount = 0
-			if (existing) {
-				try {
-					const detail = JSON.parse(existing.detail_json) as {
-						count?: unknown
+							aggregateId,
+						)
+						.toArray()[0]
+					const detail = existing
+						? parseMailboxInboundDetail(existing.detail_json)
+						: {}
+					const priorCount = typeof detail.count === 'number' ? detail.count : 0
+					count = priorCount + 1
+					const event = (
+						id: string,
+						detailJson: string,
+					): MailboxDeliveryEventInput => ({
+						id,
+						messageId: null,
+						inboxId: input.inboxId,
+						eventType: 'rejected',
+						provider: 'cloudflare-email-routing',
+						providerMessageId: null,
+						providerEventId: null,
+						detailJson,
+						needsEffectReconcile: false,
+						state: null,
+						fingerprint: null,
+						storageLease: null,
+						storageLeaseAt: null,
+						cleanupLease: null,
+						cleanupLeaseAt: null,
+						cleanupRetryAt: null,
+						expectedAttachmentCount: null,
+						finalizationToken: null,
+						reconcileAfter: null,
+						dedupeExpiresAt: null,
+						usageEffectRecordedAt: null,
+						usageEffectSuppressedAt: null,
+						usageStartedAt: null,
+						usageMonth: null,
+						usageBytes: null,
+						usageDurationMs: null,
+						usageEffectRetryAt: null,
+						usageEffectLease: null,
+						usageEffectLeaseAt: null,
+						subscriptionEffectState: null,
+						subscriptionEffectLease: null,
+						subscriptionEffectLeaseAt: null,
+						subscriptionEffectRetryAt: null,
+						subscriptionEffectAttemptCount: null,
+						subscriptionEffectDeadLetterAt: null,
+						subscriptionEffectLastError: null,
+						createdAt: input.now,
+						updatedAt: input.now,
+					})
+					this.store.writeDeliveryEventRow(
+						event(
+							aggregateId,
+							JSON.stringify({
+								aggregate: true,
+								day: input.day,
+								count,
+								last_reason: input.reason,
+								last_phase: input.phase,
+								last_at: input.now,
+							}),
+						),
+					)
+					if (count <= Math.max(0, Math.trunc(input.detailLimit))) {
+						detailed = this.store.writeDeliveryEventRow(
+							event(
+								input.detailEventId,
+								JSON.stringify({
+									recipient: input.recipient,
+									reason: input.reason,
+									phase: input.phase,
+								}),
+							),
+						).inserted
 					}
-					if (typeof detail.count === 'number') priorCount = detail.count
-				} catch {
-					priorCount = 0
-				}
-			}
-			count = priorCount + 1
-			const event = (
-				id: string,
-				detailJson: string,
-			): MailboxDeliveryEventInput => ({
-				id,
-				messageId: null,
-				inboxId: input.inboxId,
-				eventType: 'rejected',
-				provider: 'cloudflare-email-routing',
-				providerMessageId: null,
-				providerEventId: null,
-				detailJson,
-				needsEffectReconcile: false,
-				state: null,
-				fingerprint: null,
-				storageLease: null,
-				storageLeaseAt: null,
-				cleanupLease: null,
-				cleanupLeaseAt: null,
-				cleanupRetryAt: null,
-				expectedAttachmentCount: null,
-				finalizationToken: null,
-				reconcileAfter: null,
-				dedupeExpiresAt: null,
-				usageEffectRecordedAt: null,
-				usageEffectSuppressedAt: null,
-				usageStartedAt: null,
-				usageMonth: null,
-				usageBytes: null,
-				usageDurationMs: null,
-				usageEffectRetryAt: null,
-				usageEffectLease: null,
-				usageEffectLeaseAt: null,
-				subscriptionEffectState: null,
-				subscriptionEffectLease: null,
-				subscriptionEffectLeaseAt: null,
-				subscriptionEffectRetryAt: null,
-				subscriptionEffectAttemptCount: null,
-				subscriptionEffectDeadLetterAt: null,
-				subscriptionEffectLastError: null,
-				createdAt: input.now,
-				updatedAt: input.now,
-			})
-			this.store.writeDeliveryEventRow(
-				event(
-					aggregateId,
-					JSON.stringify({
-						aggregate: true,
-						day: input.day,
-						count,
-						last_reason: input.reason,
-						last_phase: input.phase,
-						last_at: input.now,
-					}),
-				),
-			)
-			if (count <= Math.max(0, Math.trunc(input.detailLimit))) {
-				detailed = this.store.writeDeliveryEventRow(
-					event(
-						input.detailEventId,
-						JSON.stringify({
-							recipient: input.recipient,
-							reason: input.reason,
-							phase: input.phase,
-						}),
-					),
-				).inserted
-			}
-		})
-		await this.maintenance.markDirtyAndEnsure()
-		return { count, detailed }
+				})
+				yield* this.maintenance.markDirtyAndEnsure()
+				return { count, detailed }
+			}),
+		)
 	}
 
-	async upsertDeliveryEvent(input: {
+	upsertDeliveryEvent(input: {
 		ownerId: OwnerId
 		event: MailboxDeliveryEventInput
 		latestDeliveryStatus?: {
@@ -301,129 +384,176 @@ class MailboxBase extends DurableObject<Env> implements MailboxRpc {
 		accepted: boolean
 		updatedLatestStatus: boolean
 	}> {
-		this.assertReadable()
-		let inserted = false
-		let accepted = false
-		let updatedLatestStatus = false
-		this.ctx.storage.transactionSync(() => {
-			this.store.assertOwner(input.ownerId)
-			if (
-				shouldSkipMailboxDeliveryEventWrite(this.ctx.storage.sql, {
-					event: input.event,
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				{
+					inserted: boolean
+					accepted: boolean
+					updatedLatestStatus: boolean
+				},
+				unknown
+			> {
+				this.assertReadable()
+				let inserted = false
+				let accepted = false
+				let updatedLatestStatus = false
+				this.ctx.storage.transactionSync(() => {
+					this.store.assertOwner(input.ownerId)
+					if (
+						shouldSkipMailboxDeliveryEventWrite(this.ctx.storage.sql, {
+							event: input.event,
+						})
+					) {
+						return
+					}
+					const write = this.store.writeDeliveryEventRow(input.event)
+					inserted = write.inserted
+					accepted = write.accepted
+					if (accepted && input.latestDeliveryStatus) {
+						const eventId = assertMailboxNonEmptyString(
+							input.event.id,
+							'event.id',
+						)
+						const messageId = assertMailboxNonEmptyString(
+							input.latestDeliveryStatus.messageId,
+							'latestDeliveryStatus.messageId',
+						)
+						if (this.store.deliveryEventOwnsMessage(eventId, messageId)) {
+							updatedLatestStatus = this.store.updateLatestDeliveryStatus(
+								input.latestDeliveryStatus,
+							)
+						}
+					}
 				})
-			) {
-				return
-			}
-			const write = this.store.writeDeliveryEventRow(input.event)
-			inserted = write.inserted
-			accepted = write.accepted
-			if (accepted && input.latestDeliveryStatus) {
-				const eventId = assertMailboxNonEmptyString(input.event.id, 'event.id')
-				const messageId = assertMailboxNonEmptyString(
-					input.latestDeliveryStatus.messageId,
-					'latestDeliveryStatus.messageId',
-				)
-				if (this.store.deliveryEventOwnsMessage(eventId, messageId)) {
-					updatedLatestStatus = this.store.updateLatestDeliveryStatus(
-						input.latestDeliveryStatus,
-					)
-				}
-			}
-		})
-		await this.maintenance.markDirtyAndEnsure()
-		return { inserted, accepted, updatedLatestStatus }
+				yield* this.maintenance.markDirtyAndEnsure()
+				return { inserted, accepted, updatedLatestStatus }
+			}),
+		)
 	}
 
-	async upsertDeliveryEvents(input: {
+	upsertDeliveryEvents(input: {
 		ownerId: OwnerId
 		events: Array<MailboxDeliveryEventInput>
 		restore?: true
 	}): Promise<MailboxUpsertDeliveryEventsResult> {
-		if (!input.restore) this.assertReadable()
-		let result: MailboxUpsertDeliveryEventsResult | undefined
-		this.ctx.storage.transactionSync(() => {
-			this.store.assertOwner(input.ownerId)
-			result = upsertMailboxDeliveryEvents(this.ctx.storage.sql, input.events, {
-				restore: input.restore,
-			})
-		})
-		if (!result) throw new Error('Mailbox upsert transaction did not run.')
-		if (!input.restore) await this.maintenance.markDirtyAndEnsure()
-		return result
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				MailboxUpsertDeliveryEventsResult,
+				unknown
+			> {
+				if (!input.restore) this.assertReadable()
+				let result: MailboxUpsertDeliveryEventsResult | undefined
+				this.ctx.storage.transactionSync(() => {
+					this.store.assertOwner(input.ownerId)
+					result = upsertMailboxDeliveryEvents(
+						this.ctx.storage.sql,
+						input.events,
+						{
+							restore: input.restore,
+						},
+					)
+				})
+				if (!result)
+					return yield* Effect.fail(
+						new Error('Mailbox upsert transaction did not run.'),
+					)
+				if (!input.restore) yield* this.maintenance.markDirtyAndEnsure()
+				return result
+			}),
+		)
 	}
 
 	/**
 	 * Advance thread activity without a full snapshot. Equal/newer `updatedAt`
 	 * only; `last_message_at` never moves backward.
 	 */
-	async touchThread(
+	touchThread(
 		input: MailboxTouchThreadInput,
 	): Promise<MailboxPartialMutationResult> {
-		this.assertReadable()
-		let result: MailboxPartialMutationResult = { status: 'missing' }
-		this.ctx.storage.transactionSync(() => {
-			this.store.assertOwner(input.ownerId)
-			const { ownerId: _ownerId, ...mutationInput } = input
-			result = touchMailboxThread(this.ctx.storage.sql, mutationInput)
-		})
-		return result
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				let result: MailboxPartialMutationResult = { status: 'missing' }
+				this.ctx.storage.transactionSync(() => {
+					this.store.assertOwner(input.ownerId)
+					const { ownerId: _ownerId, ...mutationInput } = input
+					result = touchMailboxThread(this.ctx.storage.sql, mutationInput)
+				})
+				return result
+			}),
+		)
 	}
 
 	/**
 	 * Partial authoritative delivery/processing update. Equal/newer `updatedAt`
 	 * only.
 	 */
-	async updateMessageDelivery(
+	updateMessageDelivery(
 		input: MailboxUpdateMessageDeliveryInput,
 	): Promise<MailboxPartialMutationResult> {
-		this.assertReadable()
-		let result: MailboxPartialMutationResult = { status: 'missing' }
-		this.ctx.storage.transactionSync(() => {
-			this.store.assertOwner(input.ownerId)
-			const { ownerId: _ownerId, ...mutationInput } = input
-			result = updateMailboxMessageDelivery(this.ctx.storage.sql, mutationInput)
-		})
-		return result
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				let result: MailboxPartialMutationResult = { status: 'missing' }
+				this.ctx.storage.transactionSync(() => {
+					this.store.assertOwner(input.ownerId)
+					const { ownerId: _ownerId, ...mutationInput } = input
+					result = updateMailboxMessageDelivery(
+						this.ctx.storage.sql,
+						mutationInput,
+					)
+				})
+				return result
+			}),
+		)
 	}
 
 	/**
 	 * Partial authoritative classification and/or archive update. Equal/newer
 	 * `updatedAt` only.
 	 */
-	async setMessageClassification(
+	setMessageClassification(
 		input: MailboxSetMessageClassificationInput,
 	): Promise<MailboxPartialMutationResult> {
-		this.assertReadable()
-		let result: MailboxPartialMutationResult = { status: 'missing' }
-		this.ctx.storage.transactionSync(() => {
-			this.store.assertOwner(input.ownerId)
-			const { ownerId: _ownerId, ...mutationInput } = input
-			result = setMailboxMessageClassification(
-				this.ctx.storage.sql,
-				mutationInput,
-			)
-		})
-		return result
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				let result: MailboxPartialMutationResult = { status: 'missing' }
+				this.ctx.storage.transactionSync(() => {
+					this.store.assertOwner(input.ownerId)
+					const { ownerId: _ownerId, ...mutationInput } = input
+					result = setMailboxMessageClassification(
+						this.ctx.storage.sql,
+						mutationInput,
+					)
+				})
+				return result
+			}),
+		)
 	}
 
 	/**
 	 * Metadata-only delete (null delivery-event message_id + attachments +
 	 * message). Never deletes R2 or empty threads.
 	 */
-	async deleteMessageMetadata(
+	deleteMessageMetadata(
 		input: MailboxDeleteMessageMetadataInput,
 	): Promise<MailboxDeleteResult> {
-		this.assertReadable()
-		let result: MailboxDeleteResult = { status: 'missing' }
-		this.ctx.storage.transactionSync(() => {
-			this.store.assertOwner(input.ownerId)
-			const { ownerId: _ownerId, ...mutationInput } = input
-			result = deleteMailboxMessageMetadataWithTombstone(
-				this.ctx.storage.sql,
-				mutationInput,
-			)
-		})
-		return result
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				let result: MailboxDeleteResult = { status: 'missing' }
+				this.ctx.storage.transactionSync(() => {
+					this.store.assertOwner(input.ownerId)
+					const { ownerId: _ownerId, ...mutationInput } = input
+					result = deleteMailboxMessageMetadataWithTombstone(
+						this.ctx.storage.sql,
+						mutationInput,
+					)
+				})
+				return result
+			}),
+		)
 	}
 
 	/**
@@ -431,334 +561,487 @@ class MailboxBase extends DurableObject<Env> implements MailboxRpc {
 	 * message graph. Blocking input concurrency prevents an update from
 	 * interleaving across the asynchronous R2 delete boundary.
 	 */
-	async deleteMessageWithBlobs(input: {
+	deleteMessageWithBlobs(input: {
 		ownerId: OwnerId
 		messageId: string
 	}): Promise<MailboxDeleteMessageWithBlobsResult> {
-		this.assertReadable()
-		return await this.maintenance.blockConcurrencySafely(async () => {
-			const ownerId = this.store.assertOwner(input.ownerId)
-			const messageId = assertMailboxNonEmptyString(
-				input.messageId,
-				'messageId',
-			)
-			const message = this.store.getMessage(messageId)
-			if (!message) {
-				return {
-					status: 'missing',
-					tombstoned: this.store.isMessageTombstoned(messageId),
-				}
-			}
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				MailboxDeleteMessageWithBlobsResult,
+				unknown
+			> {
+				this.assertReadable()
+				return yield* this.maintenance.blockConcurrencySafely(() =>
+					Effect.gen({ self: this }, function* () {
+						const ownerId = this.store.assertOwner(input.ownerId)
+						const messageId = assertMailboxNonEmptyString(
+							input.messageId,
+							'messageId',
+						)
+						const message = this.store.getMessage(messageId)
+						if (!message) {
+							return {
+								status: 'missing' as const,
+								tombstoned: this.store.isMessageTombstoned(messageId),
+							}
+						}
 
-			const attachments = this.store.listAttachmentsForMessage(messageId)
-			const blobReferences = canonicalMailboxMessageBlobReferences({
-				ownerId,
-				messageId,
-				direction: message.direction,
-				attachments: attachments.map((attachment) => ({
-					id: attachment.id,
-					storage_key: attachment.storageKey,
-				})),
-			})
-			await deleteMailboxBlobKeys(
-				this.env.EMAIL_BLOBS,
-				blobReferences.map((reference) => reference.key),
-			)
+						const attachments = this.store.listAttachmentsForMessage(messageId)
+						const blobReferences = canonicalMailboxMessageBlobReferences({
+							ownerId,
+							messageId,
+							direction: message.direction,
+							attachments: attachments.map((attachment) => ({
+								id: attachment.id,
+								storage_key: attachment.storageKey,
+							})),
+						})
+						yield* deleteMailboxBlobKeys(
+							this.env.EMAIL_BLOBS,
+							blobReferences.map((reference) => reference.key),
+						)
 
-			this.store.tombstoneAndDeleteMessage({
-				messageId,
-				deletedAt: new Date().toISOString(),
-			})
-			return {
-				status: 'deleted',
-				providerMessageId: message.providerMessageId,
-				attachmentsSeen: attachments.length,
-				externalAttachmentsSeen: attachments.filter(
-					(attachment) => attachment.storageKind === 'external',
-				).length,
-				blobReferences,
-			}
-		})
+						this.store.tombstoneAndDeleteMessage({
+							messageId,
+							deletedAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
+						})
+						return {
+							status: 'deleted' as const,
+							providerMessageId: message.providerMessageId,
+							attachmentsSeen: attachments.length,
+							externalAttachmentsSeen: attachments.filter(
+								(attachment) => attachment.storageKind === 'external',
+							).length,
+							blobReferences,
+						}
+					}),
+				)
+			}),
+		)
 	}
 
-	async tombstoneMissingMessage(input: {
+	tombstoneMissingMessage(input: {
 		ownerId: OwnerId
 		messageId: string
 		deletedAt: string
 	}): Promise<MailboxTombstoneMissingMessageResult> {
-		this.assertReadable()
-		let result: MailboxTombstoneMissingMessageResult = {
-			status: 'message-present',
-		}
-		this.ctx.storage.transactionSync(() => {
-			this.store.assertOwner(input.ownerId)
-			result = tombstoneMissingMailboxMessage(this.ctx.storage.sql, input)
-		})
-		return result
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				let result: MailboxTombstoneMissingMessageResult = {
+					status: 'message-present',
+				}
+				this.ctx.storage.transactionSync(() => {
+					this.store.assertOwner(input.ownerId)
+					result = tombstoneMissingMailboxMessage(this.ctx.storage.sql, input)
+				})
+				return result
+			}),
+		)
 	}
 
 	/**
 	 * Metadata-only delivery-event delete. Distinguishes missing (idempotent)
 	 * from stale (newer `updated_at` retained).
 	 */
-	async deleteDeliveryEvent(
+	deleteDeliveryEvent(
 		input: MailboxDeleteDeliveryEventInput,
 	): Promise<MailboxDeleteResult> {
-		this.assertReadable()
-		let result: MailboxDeleteResult = { status: 'missing' }
-		this.ctx.storage.transactionSync(() => {
-			this.store.assertOwner(input.ownerId)
-			const { ownerId: _ownerId, ...mutationInput } = input
-			result = deleteMailboxDeliveryEvent(this.ctx.storage.sql, mutationInput)
-		})
-		return result
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				let result: MailboxDeleteResult = { status: 'missing' }
+				this.ctx.storage.transactionSync(() => {
+					this.store.assertOwner(input.ownerId)
+					const { ownerId: _ownerId, ...mutationInput } = input
+					result = deleteMailboxDeliveryEvent(
+						this.ctx.storage.sql,
+						mutationInput,
+					)
+				})
+				return result
+			}),
+		)
 	}
 
 	/**
 	 * Deferred empty-thread cleanup. Stale-safe by `thread.updated_at`.
 	 */
-	async deleteThreadIfEmpty(
+	deleteThreadIfEmpty(
 		input: MailboxDeleteThreadIfEmptyInput,
 	): Promise<MailboxDeleteResult> {
-		this.assertReadable()
-		let result: MailboxDeleteResult = { status: 'missing' }
-		this.ctx.storage.transactionSync(() => {
-			this.store.assertOwner(input.ownerId)
-			const { ownerId: _ownerId, ...mutationInput } = input
-			result = deleteMailboxThreadIfEmpty(this.ctx.storage.sql, mutationInput)
-		})
-		return result
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				let result: MailboxDeleteResult = { status: 'missing' }
+				this.ctx.storage.transactionSync(() => {
+					this.store.assertOwner(input.ownerId)
+					const { ownerId: _ownerId, ...mutationInput } = input
+					result = deleteMailboxThreadIfEmpty(
+						this.ctx.storage.sql,
+						mutationInput,
+					)
+				})
+				return result
+			}),
+		)
 	}
 
-	async getThread(input: {
-		threadId: string
-	}): Promise<MailboxThreadRecord | null> {
-		this.assertReadable()
-		return this.store.getThread(input.threadId)
+	getThread(input: { threadId: string }): Promise<MailboxThreadRecord | null> {
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				return this.store.getThread(input.threadId)
+			}),
+		)
 	}
 
-	async findThreadForInboundMessage(input: {
+	findThreadForInboundMessage(input: {
 		inboxId?: string | null
 		references: Array<string>
 		inReplyToHeader?: string | null
 	}): Promise<MailboxThreadRecord | null> {
-		this.assertReadable()
-		return this.store.findThreadForInboundMessage(input)
-	}
-
-	async getMessage(input: {
-		messageId: string
-	}): Promise<MailboxMessageRecord | null> {
-		this.assertReadable()
-		return this.store.getMessage(input.messageId)
-	}
-
-	async getMessageByMessageIdHeader(input: {
-		messageIdHeader: string
-	}): Promise<MailboxMessageRecord | null> {
-		this.assertReadable()
-		return this.store.getMessageByMessageIdHeader(input.messageIdHeader)
-	}
-
-	async getOutboundMessageByProviderMessageId(input: {
-		providerMessageId: string
-	}): Promise<MailboxMessageRecord | null> {
-		this.assertReadable()
-		return this.store.getOutboundMessageByProviderMessageId(
-			input.providerMessageId,
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				return this.store.findThreadForInboundMessage(input)
+			}),
 		)
 	}
 
-	async listMessages(input: MailboxListMessagesInput): Promise<{
+	getMessage(input: {
+		messageId: string
+	}): Promise<MailboxMessageRecord | null> {
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				return this.store.getMessage(input.messageId)
+			}),
+		)
+	}
+
+	getMessageByMessageIdHeader(input: {
+		messageIdHeader: string
+	}): Promise<MailboxMessageRecord | null> {
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				return this.store.getMessageByMessageIdHeader(input.messageIdHeader)
+			}),
+		)
+	}
+
+	getOutboundMessageByProviderMessageId(input: {
+		providerMessageId: string
+	}): Promise<MailboxMessageRecord | null> {
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				return this.store.getOutboundMessageByProviderMessageId(
+					input.providerMessageId,
+				)
+			}),
+		)
+	}
+
+	listMessages(input: MailboxListMessagesInput): Promise<{
 		messages: Array<MailboxMessageRecord>
 		nextCursor: string | null
 	}> {
-		this.assertReadable()
-		return this.store.listMessages(input)
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				return this.store.listMessages(input)
+			}),
+		)
 	}
 
-	async searchMessages(input: MailboxSearchMessagesInput): Promise<{
+	searchMessages(input: MailboxSearchMessagesInput): Promise<{
 		messages: Array<MailboxMessageRecord>
 	}> {
-		this.assertReadable()
-		return this.store.searchMessages(input)
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				return this.store.searchMessages(input)
+			}),
+		)
 	}
 
-	async countMessages(
-		input: MailboxCountMessagesInput,
-	): Promise<{ total: number }> {
-		this.assertReadable()
-		return this.store.countMessages(input)
+	countMessages(input: MailboxCountMessagesInput): Promise<{ total: number }> {
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				return this.store.countMessages(input)
+			}),
+		)
 	}
 
-	async getAttachment(input: {
+	getAttachment(input: {
 		attachmentId: string
 	}): Promise<MailboxAttachmentRecord | null> {
-		this.assertReadable()
-		return this.store.getAttachment(input.attachmentId)
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				return this.store.getAttachment(input.attachmentId)
+			}),
+		)
 	}
 
-	async listAttachmentsForMessage(input: {
+	listAttachmentsForMessage(input: {
 		messageId: string
 	}): Promise<Array<MailboxAttachmentRecord>> {
-		this.assertReadable()
-		return this.store.listAttachmentsForMessage(input.messageId)
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				return this.store.listAttachmentsForMessage(input.messageId)
+			}),
+		)
 	}
 
-	async listDeliveryEvents(input: {
+	listDeliveryEvents(input: {
 		messageId?: string | null
 		eventType?: EmailDeliveryEventType | null
 		limit?: number
 	}): Promise<Array<MailboxDeliveryEventRecord>> {
-		this.assertReadable()
-		return this.store.listDeliveryEvents(input)
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				return this.store.listDeliveryEvents(input)
+			}),
+		)
 	}
 
-	async countDeliveryEvents(input: {
+	countDeliveryEvents(input: {
 		ownerId: OwnerId
 		eventType: EmailDeliveryEventType
 		provider: string
 		createdAtGte: string
 	}): Promise<{ count: number }> {
-		this.store.assertOwner(input.ownerId)
-		this.assertReadable()
-		const row = this.ctx.storage.sql
-			.exec<{ count: number }>(
-				`SELECT COUNT(*) AS count
+		return runEdge(
+			Effect.sync(() => {
+				this.store.assertOwner(input.ownerId)
+				this.assertReadable()
+				const row = this.ctx.storage.sql
+					.exec<{ count: number }>(
+						`SELECT COUNT(*) AS count
 				FROM email_delivery_events
 				WHERE event_type = ?
 					AND provider = ?
 					AND created_at >= ?`,
-				input.eventType,
-				input.provider,
-				input.createdAtGte,
-			)
-			.one()
-		return { count: Number(row.count) }
-	}
-
-	async getDeliveryEventByProviderEventId(input: {
-		providerEventId: string
-	}): Promise<MailboxDeliveryEventRecord | null> {
-		this.assertReadable()
-		return findDeliveryEventByProviderEventId(
-			this.ctx.storage.sql,
-			input.providerEventId,
+						input.eventType,
+						input.provider,
+						input.createdAtGte,
+					)
+					.one()
+				return { count: Number(row.count) }
+			}),
 		)
 	}
 
-	async countMailbox(input?: { restore?: true }): Promise<MailboxCountResult> {
-		if (!input?.restore) this.assertReadable()
-		return this.store.countMailbox()
+	getDeliveryEventByProviderEventId(input: {
+		providerEventId: string
+	}): Promise<MailboxDeliveryEventRecord | null> {
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				return findDeliveryEventByProviderEventId(
+					this.ctx.storage.sql,
+					input.providerEventId,
+				)
+			}),
+		)
 	}
 
-	async inspectRestoreState(input: { ownerId: OwnerId }) {
-		this.store.assertOwner(input.ownerId)
-		return this.store.inspectRestoreState()
+	countMailbox(input?: { restore?: true }): Promise<MailboxCountResult> {
+		return runEdge(
+			Effect.sync(() => {
+				if (!input?.restore) this.assertReadable()
+				return this.store.countMailbox()
+			}),
+		)
 	}
 
-	async beginRestore(input: { ownerId: OwnerId }): Promise<{ ok: true }> {
-		this.store.beginRestore(input.ownerId)
-		return { ok: true }
+	inspectRestoreState(input: { ownerId: OwnerId }) {
+		return runEdge(
+			Effect.sync(() => {
+				this.store.assertOwner(input.ownerId)
+				return this.store.inspectRestoreState()
+			}),
+		)
 	}
 
-	async finalizeRestore(input: { ownerId: OwnerId }): Promise<{ ok: true }> {
-		this.store.finalizeRestore(input.ownerId)
-		await this.maintenance.markDirtyAndEnsure()
-		return { ok: true }
+	beginRestore(input: { ownerId: OwnerId }): Promise<{ ok: true }> {
+		return runEdge(
+			Effect.sync(() => {
+				this.store.beginRestore(input.ownerId)
+				return { ok: true }
+			}),
+		)
 	}
 
-	async readDrillResult(input: {
+	finalizeRestore(input: { ownerId: OwnerId }): Promise<{ ok: true }> {
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				{ ok: true },
+				unknown
+			> {
+				this.store.finalizeRestore(input.ownerId)
+				yield* this.maintenance.markDirtyAndEnsure()
+				return { ok: true }
+			}),
+		)
+	}
+
+	readDrillResult(input: {
 		ownerId: OwnerId
 	}): Promise<MailboxCountResult | null> {
-		this.store.assertOwner(input.ownerId)
-		return this.store.readDrillResult()
+		return runEdge(
+			Effect.sync(() => {
+				this.store.assertOwner(input.ownerId)
+				return this.store.readDrillResult()
+			}),
+		)
 	}
 
-	async completeDrill(input: {
+	completeDrill(input: {
 		ownerId: OwnerId
 		result: MailboxCountResult
 	}): Promise<{ ok: true }> {
-		await this.maintenance.blockConcurrencySafely(async () => {
-			await this.ctx.storage.deleteAlarm().catch(() => undefined)
-			this.store.completeDrill(input.ownerId, input.result)
-		})
-		return { ok: true }
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				{ ok: true },
+				unknown
+			> {
+				yield* this.maintenance.blockConcurrencySafely(() =>
+					Effect.gen({ self: this }, function* () {
+						yield* durableObject(
+							'mailbox-do.operation.storage-deleteAlarm',
+							() => this.ctx.storage.deleteAlarm(),
+						)
+							.pipe(Effect.mapError(outboundCause))
+							.pipe(
+								Effect.catchCause(() =>
+									Effect.sync(() => {
+										return undefined
+									}),
+								),
+							)
+						this.store.completeDrill(input.ownerId, input.result)
+					}),
+				)
+				return { ok: true }
+			}),
+		)
 	}
 
-	async exportMailbox(input: {
+	exportMailbox(input: {
 		pageSize?: number
 		startAfter?: string | null
 	}): Promise<MailboxExportResult> {
-		this.assertReadable()
-		return this.store.exportMailbox(input)
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				return this.store.exportMailbox(input)
+			}),
+		)
 	}
 
-	async listBlobReferences(input: {
+	listBlobReferences(input: {
 		pageSize?: number
 		startAfter?: string | null
 	}): Promise<MailboxBlobReferencePage> {
-		this.assertReadable()
-		return this.store.listBlobReferences(input)
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				return this.store.listBlobReferences(input)
+			}),
+		)
 	}
 
-	async getInboundDelivery(input: {
+	getInboundDelivery(input: {
 		ownerId: OwnerId
 		deliveryId: string
 	}): Promise<MailboxInboundDeliverySnapshot | null> {
-		this.assertReadable()
-		return this.inbound.getInboundDelivery(input)
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				return this.inbound.getInboundDelivery(input)
+			}),
+		)
 	}
 
-	async getInboundDeliveryWindow(input: {
+	getInboundDeliveryWindow(input: {
 		ownerId: OwnerId
 		fingerprint: string
 		now?: string
 	}): Promise<MailboxInboundDeliverySnapshot | null> {
-		this.assertReadable()
-		return this.inbound.getInboundDeliveryWindow(input)
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				return this.inbound.getInboundDeliveryWindow(input)
+			}),
+		)
 	}
 
-	async claimInboundDeliveryWindow(input: {
+	claimInboundDeliveryWindow(input: {
 		ownerId: OwnerId
 		delivery: MailboxInboundDeliveryInsertInput
 		now?: string
 	}): Promise<MailboxInboundDeliverySnapshot> {
-		this.assertReadable()
-		return await this.inbound.claimInboundDeliveryWindow(input)
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				MailboxInboundDeliverySnapshot,
+				unknown
+			> {
+				this.assertReadable()
+				return yield* this.inbound.claimInboundDeliveryWindow(input)
+			}),
+		)
 	}
 
-	async insertChargedPendingInboundDelivery(input: {
+	insertChargedPendingInboundDelivery(input: {
 		ownerId: OwnerId
 		delivery: MailboxInboundDeliveryInsertInput
 		now?: string
 	}) {
-		this.assertReadable()
-		return await this.inbound.insertChargedPendingInboundDelivery(input)
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				this.assertReadable()
+				return yield* this.inbound.insertChargedPendingInboundDelivery(input)
+			}),
+		)
 	}
 
-	async claimInboundDeliveryStorage(input: {
+	claimInboundDeliveryStorage(input: {
 		ownerId: OwnerId
 		deliveryId: string
 		expectedAttachmentCount: number
 		usageStartedAt?: string | null
 		now?: string
 	}) {
-		this.assertReadable()
-		return await this.inbound.claimInboundDeliveryStorage(input)
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				this.assertReadable()
+				return yield* this.inbound.claimInboundDeliveryStorage(input)
+			}),
+		)
 	}
 
-	async releaseInboundDeliveryStorage(input: {
+	releaseInboundDeliveryStorage(input: {
 		ownerId: OwnerId
 		deliveryId: string
 		storageLease: string
 		now?: string
 	}) {
-		this.assertReadable()
-		return await this.inbound.releaseInboundDeliveryStorage(input)
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				this.assertReadable()
+				return yield* this.inbound.releaseInboundDeliveryStorage(input)
+			}),
+		)
 	}
 
-	async markInboundDeliveryRejected(input: {
+	markInboundDeliveryRejected(input: {
 		ownerId: OwnerId
 		deliveryId: string
 		reason: string
@@ -766,11 +1049,15 @@ class MailboxBase extends DurableObject<Env> implements MailboxRpc {
 		expectedState?: MailboxInboundDeliveryState
 		now?: string
 	}) {
-		this.assertReadable()
-		return await this.inbound.markInboundDeliveryRejected(input)
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				this.assertReadable()
+				return yield* this.inbound.markInboundDeliveryRejected(input)
+			}),
+		)
 	}
 
-	async markInboundDeliveryReceived(input: {
+	markInboundDeliveryReceived(input: {
 		ownerId: OwnerId
 		deliveryId: string
 		storageLease: string
@@ -779,29 +1066,41 @@ class MailboxBase extends DurableObject<Env> implements MailboxRpc {
 		usageBytes: number
 		now?: string
 	}) {
-		this.assertReadable()
-		return await this.inbound.markInboundDeliveryReceived(input)
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				this.assertReadable()
+				return yield* this.inbound.markInboundDeliveryReceived(input)
+			}),
+		)
 	}
 
-	async pruneExpiredInboundDedupePointers(input: {
+	pruneExpiredInboundDedupePointers(input: {
 		ownerId: OwnerId
 		now?: string
 		limit?: number
 	}) {
-		this.assertReadable()
-		return await this.inbound.pruneExpiredInboundDedupePointers(input)
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				this.assertReadable()
+				return yield* this.inbound.pruneExpiredInboundDedupePointers(input)
+			}),
+		)
 	}
 
-	async deferInboundDeliveryReconciliation(input: {
+	deferInboundDeliveryReconciliation(input: {
 		ownerId: OwnerId
 		deliveryId: string
 		now?: string
 	}) {
-		this.assertReadable()
-		return await this.inbound.deferInboundDeliveryReconciliation(input)
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				this.assertReadable()
+				return yield* this.inbound.deferInboundDeliveryReconciliation(input)
+			}),
+		)
 	}
 
-	async claimInboundDeliveryCleanup(input: {
+	claimInboundDeliveryCleanup(input: {
 		ownerId: OwnerId
 		deliveryId: string
 		expectedState: MailboxInboundDeliveryState
@@ -809,42 +1108,58 @@ class MailboxBase extends DurableObject<Env> implements MailboxRpc {
 		staleBefore: string
 		now?: string
 	}) {
-		this.assertReadable()
-		return this.inbound.claimInboundDeliveryCleanup(input)
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				return this.inbound.claimInboundDeliveryCleanup(input)
+			}),
+		)
 	}
 
-	async releaseInboundDeliveryCleanup(input: {
+	releaseInboundDeliveryCleanup(input: {
 		ownerId: OwnerId
 		deliveryId: string
 		cleanupLease: string
 		now?: string
 	}) {
-		this.assertReadable()
-		return this.inbound.releaseInboundDeliveryCleanup(input)
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				return this.inbound.releaseInboundDeliveryCleanup(input)
+			}),
+		)
 	}
 
-	async markInboundDeliveryOrphanCleaned(input: {
+	markInboundDeliveryOrphanCleaned(input: {
 		ownerId: OwnerId
 		deliveryId: string
 		cleanupLease: string
 		outcome: 'deleted' | 'delete-failed'
 		now?: string
 	}) {
-		this.assertReadable()
-		return this.inbound.markInboundDeliveryOrphanCleaned(input)
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				return this.inbound.markInboundDeliveryOrphanCleaned(input)
+			}),
+		)
 	}
 
-	async claimInboundUsageEffect(input: {
+	claimInboundUsageEffect(input: {
 		ownerId: OwnerId
 		deliveryId: string
 		expectedFinalizationToken?: string | null
 		now?: string
 	}) {
-		this.assertReadable()
-		return this.inbound.claimInboundUsageEffect(input)
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				return this.inbound.claimInboundUsageEffect(input)
+			}),
+		)
 	}
 
-	async completeInboundUsageEffect(input: {
+	completeInboundUsageEffect(input: {
 		ownerId: OwnerId
 		deliveryId: string
 		usageEffectLease: string
@@ -855,21 +1170,29 @@ class MailboxBase extends DurableObject<Env> implements MailboxRpc {
 		usageDurationMs: number
 		now?: string
 	}) {
-		this.assertReadable()
-		return this.inbound.completeInboundUsageEffect(input)
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				return this.inbound.completeInboundUsageEffect(input)
+			}),
+		)
 	}
 
-	async claimInboundSubscriptionEffect(input: {
+	claimInboundSubscriptionEffect(input: {
 		ownerId: OwnerId
 		deliveryId: string
 		expectedFinalizationToken?: string | null
 		now?: string
 	}) {
-		this.assertReadable()
-		return this.inbound.claimInboundSubscriptionEffect(input)
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				return this.inbound.claimInboundSubscriptionEffect(input)
+			}),
+		)
 	}
 
-	async completeInboundSubscriptionEffect(input: {
+	completeInboundSubscriptionEffect(input: {
 		ownerId: OwnerId
 		deliveryId: string
 		subscriptionEffectLease: string
@@ -878,11 +1201,15 @@ class MailboxBase extends DurableObject<Env> implements MailboxRpc {
 		suppressionReason?: string | null
 		now?: string
 	}) {
-		this.assertReadable()
-		return this.inbound.completeInboundSubscriptionEffect(input)
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				return this.inbound.completeInboundSubscriptionEffect(input)
+			}),
+		)
 	}
 
-	async failInboundSubscriptionEffect(input: {
+	failInboundSubscriptionEffect(input: {
 		ownerId: OwnerId
 		deliveryId: string
 		subscriptionEffectLease: string
@@ -890,45 +1217,97 @@ class MailboxBase extends DurableObject<Env> implements MailboxRpc {
 		error: string
 		now?: string
 	}) {
-		this.assertReadable()
-		return this.inbound.failInboundSubscriptionEffect(input)
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				return this.inbound.failInboundSubscriptionEffect(input)
+			}),
+		)
 	}
 
-	async listDueStaleInboundDeliveries(input: {
+	listDueStaleInboundDeliveries(input: {
 		ownerId: OwnerId
 		now?: string
 		limit?: number
 	}) {
-		this.assertReadable()
-		return this.inbound.listDueStaleInboundDeliveries(input)
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				return this.inbound.listDueStaleInboundDeliveries(input)
+			}),
+		)
 	}
 
-	async listDueInboundEffectWork(input: {
+	listDueInboundEffectWork(input: {
 		ownerId: OwnerId
 		now?: string
 		limit?: number
 	}) {
-		this.assertReadable()
-		return this.inbound.listDueInboundEffectWork(input)
+		return runEdge(
+			Effect.sync(() => {
+				this.assertReadable()
+				return this.inbound.listDueInboundEffectWork(input)
+			}),
+		)
 	}
 
-	async getInboundDueWorkHint(input: {
+	getInboundDueWorkHint(input: {
 		ownerId: OwnerId
 		now?: string
 	}): Promise<{ dueAt: string | null }> {
-		this.assertReadable()
-		return this.inbound.getInboundDueWorkHint(input)
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				{ dueAt: string | null },
+				unknown
+			> {
+				this.assertReadable()
+				return this.inbound.getInboundDueWorkHint(
+					input,
+					new Date(yield* Clock.currentTimeMillis),
+				)
+			}),
+		)
 	}
 
-	async purge(input: { ownerId: OwnerId }): Promise<{ ok: true }> {
-		await this.ctx.blockConcurrencyWhile(async () => {
-			this.store.assertOwner(input.ownerId)
-			await this.ctx.storage.deleteAlarm().catch(() => undefined)
-			await this.ctx.storage.deleteAll()
-			this.maintenance.resetAfterPurge()
-			this.store.initializeSchema()
-		})
-		return { ok: true }
+	purge(input: { ownerId: OwnerId }): Promise<{ ok: true }> {
+		return runEdge(
+			Effect.gen({ self: this }, function* (): Effect.fn.Return<
+				{ ok: true },
+				unknown
+			> {
+				yield* outbound(
+					'mailbox-do.purge.block-concurrency',
+					() =>
+						this.ctx.blockConcurrencyWhile(() =>
+							runEdge(
+								Effect.gen({ self: this }, function* () {
+									this.store.assertOwner(input.ownerId)
+									yield* durableObject(
+										'mailbox-do.operation.storage-deleteAlarm',
+										() => this.ctx.storage.deleteAlarm(),
+									)
+										.pipe(Effect.mapError(outboundCause))
+										.pipe(
+											Effect.catchCause(() =>
+												Effect.sync(() => {
+													return undefined
+												}),
+											),
+										)
+									yield* durableObject(
+										'mailbox-do.operation.storage-deleteAll',
+										() => this.ctx.storage.deleteAll(),
+									).pipe(Effect.mapError(outboundCause))
+									this.maintenance.resetAfterPurge()
+									this.store.initializeSchema()
+								}),
+							),
+						),
+					{ timeout: Duration.seconds(30) },
+				).pipe(Effect.mapError(outboundCause))
+				return { ok: true }
+			}),
+		)
 	}
 }
 

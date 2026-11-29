@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
@@ -75,15 +76,17 @@ test('inbound graph commit atomically fences the active storage lease', async ()
 	expect(await mailbox.getThread({ threadId: thread.id })).toBeNull()
 
 	await runInDurableObject(stubFor(ownerId), async (instance: Mailbox) => {
-		await assertMailboxThrows(/attachment\.messageId must match/, () =>
-			instance.commitInboundMessageGraph({
-				ownerId,
-				deliveryId: delivery.deliveryId,
-				storageLease,
-				thread,
-				message,
-				attachments: [{ ...attachment, messageId: 'wrong-message' }],
-			}),
+		await runEdge(
+			assertMailboxThrows(/attachment\.messageId must match/, () =>
+				instance.commitInboundMessageGraph({
+					ownerId,
+					deliveryId: delivery.deliveryId,
+					storageLease,
+					thread,
+					message,
+					attachments: [{ ...attachment, messageId: 'wrong-message' }],
+				}),
+			),
 		)
 	})
 	expect(await mailbox.getMessage({ messageId: message.id })).toBeNull()

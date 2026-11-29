@@ -1,3 +1,14 @@
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
+import {
+	d1,
+	durableObject,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { isState } from '@kody-internal/shared/state-machine.ts'
 import {
 	inboundSubscriptionEffectState,
@@ -72,7 +83,9 @@ function bytesToHex(bytes: Uint8Array) {
 	)
 }
 
-export async function buildInboundDelivery(input: {
+export const buildInboundDelivery = Effect.fn(
+	'inbound-delivery.buildInboundDelivery',
+)(function* (input: {
 	userId: OwnerId
 	inboxId: string
 	recipient: string
@@ -81,8 +94,8 @@ export async function buildInboundDelivery(input: {
 	rawMime: string
 	quotaDay: string
 	now?: Date
-}): Promise<InboundDelivery> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<InboundDelivery, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const envelopeFrom =
 		normalizeEmailAddress(input.envelopeFrom ?? '') ??
 		(input.envelopeFrom ?? '').trim().toLowerCase()
@@ -91,14 +104,26 @@ export async function buildInboundDelivery(input: {
 		`${input.userId}\u0000${input.recipient}\u0000${envelopeFrom}\u0000${provider}\u0000${input.rawMime}`,
 	)
 	const fingerprint = bytesToHex(
-		new Uint8Array(await crypto.subtle.digest('SHA-256', fingerprintInput)),
+		new Uint8Array(
+			yield* outbound(
+				'inbound-delivery.buildInboundDelivery.sha256',
+				() => crypto.subtle.digest('SHA-256', fingerprintInput),
+				{ timeout: outboundTimeoutMs.http },
+			).pipe(Effect.mapError(outboundCause)),
+		),
 	)
 	const window = Math.floor(
 		now.getTime() / inboundDeliveryDedupeWindowMs,
 	).toString(36)
 	const digestInput = new TextEncoder().encode(`${fingerprint}\u0000${window}`)
 	const deliveryDigest = bytesToHex(
-		new Uint8Array(await crypto.subtle.digest('SHA-256', digestInput)),
+		new Uint8Array(
+			yield* outbound(
+				'inbound-delivery.buildInboundDelivery.sha256',
+				() => crypto.subtle.digest('SHA-256', digestInput),
+				{ timeout: outboundTimeoutMs.http },
+			).pipe(Effect.mapError(outboundCause)),
+		),
 	)
 	const deliveryId = `email-inbound-delivery:${deliveryDigest}`
 	const messageId = `email-inbound-message:${deliveryDigest}`
@@ -119,139 +144,134 @@ export async function buildInboundDelivery(input: {
 		).toISOString(),
 		state: 'pending',
 	}
-}
+})
+
+const decodeInboundDetailJson = Schema.decodeUnknownOption(
+	Schema.fromJsonString(Schema.Unknown),
+)
 
 export function parseInboundDeliveryDetailJson(
 	detailJson: unknown,
 ): InboundDelivery | null {
 	if (typeof detailJson !== 'string') return null
-	try {
-		const detail = JSON.parse(detailJson) as Partial<InboundDelivery>
-		if (
-			typeof detail.deliveryId !== 'string' ||
-			typeof detail.fingerprint !== 'string' ||
-			typeof detail.messageId !== 'string' ||
-			typeof detail.threadId !== 'string' ||
-			typeof detail.rawMimeKey !== 'string' ||
-			typeof detail.userId !== 'string' ||
-			typeof detail.inboxId !== 'string' ||
-			typeof detail.recipient !== 'string' ||
-			typeof detail.envelopeFrom !== 'string' ||
-			typeof detail.provider !== 'string' ||
-			typeof detail.quotaDay !== 'string' ||
-			typeof detail.dedupeExpiresAt !== 'string'
-		) {
-			return null
-		}
-		if (
-			detail.rawMimeKey !== emailRawMimeKey(detail.userId, detail.messageId)
-		) {
-			return null
-		}
-		const state = isState(inboundDeliveryState, detail.state)
-			? detail.state
-			: 'pending'
-		return {
-			fingerprint: detail.fingerprint,
-			deliveryId: detail.deliveryId,
-			messageId: detail.messageId,
-			threadId: detail.threadId,
-			rawMimeKey: detail.rawMimeKey,
-			userId: detail.userId,
-			inboxId: detail.inboxId,
-			recipient: detail.recipient,
-			envelopeFrom: detail.envelopeFrom,
-			provider: detail.provider,
-			quotaDay: detail.quotaDay,
-			dedupeExpiresAt: detail.dedupeExpiresAt,
-			state,
-			...(typeof detail.rejectionReason === 'string'
-				? { rejectionReason: detail.rejectionReason }
-				: {}),
-			...(typeof detail.storageLease === 'string'
-				? { storageLease: detail.storageLease }
-				: {}),
-			...(typeof detail.storageLeaseAt === 'string'
-				? { storageLeaseAt: detail.storageLeaseAt }
-				: {}),
-			...(typeof detail.expectedAttachmentCount === 'number'
-				? { expectedAttachmentCount: detail.expectedAttachmentCount }
-				: {}),
-			...(typeof detail.cleanupLease === 'string'
-				? { cleanupLease: detail.cleanupLease }
-				: {}),
-			...(typeof detail.cleanupLeaseAt === 'string'
-				? { cleanupLeaseAt: detail.cleanupLeaseAt }
-				: {}),
-			...(typeof detail.cleanupRetryAt === 'string'
-				? { cleanupRetryAt: detail.cleanupRetryAt }
-				: {}),
-			...(typeof detail.finalizationToken === 'string'
-				? { finalizationToken: detail.finalizationToken }
-				: {}),
-			...(typeof detail.reconcileAfter === 'string'
-				? { reconcileAfter: detail.reconcileAfter }
-				: {}),
-			...(typeof detail.usageEffectRecordedAt === 'string'
-				? { usageEffectRecordedAt: detail.usageEffectRecordedAt }
-				: {}),
-			...(typeof detail.usageEffectSuppressedAt === 'string'
-				? { usageEffectSuppressedAt: detail.usageEffectSuppressedAt }
-				: {}),
-			...(typeof detail.usageStartedAt === 'string'
-				? { usageStartedAt: detail.usageStartedAt }
-				: {}),
-			...(typeof detail.usageDurationMs === 'number'
-				? { usageDurationMs: detail.usageDurationMs }
-				: {}),
-			...(typeof detail.usageMonth === 'string'
-				? { usageMonth: detail.usageMonth }
-				: {}),
-			...(typeof detail.usageBytes === 'number'
-				? { usageBytes: detail.usageBytes }
-				: {}),
-			...(typeof detail.usageEffectRetryAt === 'string'
-				? { usageEffectRetryAt: detail.usageEffectRetryAt }
-				: {}),
-			...(typeof detail.usageEffectLease === 'string'
-				? { usageEffectLease: detail.usageEffectLease }
-				: {}),
-			...(typeof detail.usageEffectLeaseAt === 'string'
-				? { usageEffectLeaseAt: detail.usageEffectLeaseAt }
-				: {}),
-			...(isState(
-				inboundSubscriptionEffectState,
-				detail.subscriptionEffectState,
-			)
-				? { subscriptionEffectState: detail.subscriptionEffectState }
-				: {}),
-			...(typeof detail.subscriptionEffectLease === 'string'
-				? { subscriptionEffectLease: detail.subscriptionEffectLease }
-				: {}),
-			...(typeof detail.subscriptionEffectLeaseAt === 'string'
-				? { subscriptionEffectLeaseAt: detail.subscriptionEffectLeaseAt }
-				: {}),
-			...(typeof detail.subscriptionEffectRetryAt === 'string'
-				? { subscriptionEffectRetryAt: detail.subscriptionEffectRetryAt }
-				: {}),
-			...(typeof detail.subscriptionEffectAttemptCount === 'number'
-				? {
-						subscriptionEffectAttemptCount:
-							detail.subscriptionEffectAttemptCount,
-					}
-				: {}),
-			...(typeof detail.subscriptionEffectDeadLetterAt === 'string'
-				? {
-						subscriptionEffectDeadLetterAt:
-							detail.subscriptionEffectDeadLetterAt,
-					}
-				: {}),
-			...(typeof detail.subscriptionEffectLastError === 'string'
-				? { subscriptionEffectLastError: detail.subscriptionEffectLastError }
-				: {}),
-		}
-	} catch {
+	const parsed = Option.getOrNull(decodeInboundDetailJson(detailJson))
+	if (parsed == null || typeof parsed !== 'object') return null
+	const detail = parsed as Partial<InboundDelivery>
+	if (
+		typeof detail.deliveryId !== 'string' ||
+		typeof detail.fingerprint !== 'string' ||
+		typeof detail.messageId !== 'string' ||
+		typeof detail.threadId !== 'string' ||
+		typeof detail.rawMimeKey !== 'string' ||
+		typeof detail.userId !== 'string' ||
+		typeof detail.inboxId !== 'string' ||
+		typeof detail.recipient !== 'string' ||
+		typeof detail.envelopeFrom !== 'string' ||
+		typeof detail.provider !== 'string' ||
+		typeof detail.quotaDay !== 'string' ||
+		typeof detail.dedupeExpiresAt !== 'string'
+	) {
 		return null
+	}
+	if (detail.rawMimeKey !== emailRawMimeKey(detail.userId, detail.messageId)) {
+		return null
+	}
+	const state = isState(inboundDeliveryState, detail.state)
+		? detail.state
+		: 'pending'
+	return {
+		fingerprint: detail.fingerprint,
+		deliveryId: detail.deliveryId,
+		messageId: detail.messageId,
+		threadId: detail.threadId,
+		rawMimeKey: detail.rawMimeKey,
+		userId: detail.userId,
+		inboxId: detail.inboxId,
+		recipient: detail.recipient,
+		envelopeFrom: detail.envelopeFrom,
+		provider: detail.provider,
+		quotaDay: detail.quotaDay,
+		dedupeExpiresAt: detail.dedupeExpiresAt,
+		state,
+		...(typeof detail.rejectionReason === 'string'
+			? { rejectionReason: detail.rejectionReason }
+			: {}),
+		...(typeof detail.storageLease === 'string'
+			? { storageLease: detail.storageLease }
+			: {}),
+		...(typeof detail.storageLeaseAt === 'string'
+			? { storageLeaseAt: detail.storageLeaseAt }
+			: {}),
+		...(typeof detail.expectedAttachmentCount === 'number'
+			? { expectedAttachmentCount: detail.expectedAttachmentCount }
+			: {}),
+		...(typeof detail.cleanupLease === 'string'
+			? { cleanupLease: detail.cleanupLease }
+			: {}),
+		...(typeof detail.cleanupLeaseAt === 'string'
+			? { cleanupLeaseAt: detail.cleanupLeaseAt }
+			: {}),
+		...(typeof detail.cleanupRetryAt === 'string'
+			? { cleanupRetryAt: detail.cleanupRetryAt }
+			: {}),
+		...(typeof detail.finalizationToken === 'string'
+			? { finalizationToken: detail.finalizationToken }
+			: {}),
+		...(typeof detail.reconcileAfter === 'string'
+			? { reconcileAfter: detail.reconcileAfter }
+			: {}),
+		...(typeof detail.usageEffectRecordedAt === 'string'
+			? { usageEffectRecordedAt: detail.usageEffectRecordedAt }
+			: {}),
+		...(typeof detail.usageEffectSuppressedAt === 'string'
+			? { usageEffectSuppressedAt: detail.usageEffectSuppressedAt }
+			: {}),
+		...(typeof detail.usageStartedAt === 'string'
+			? { usageStartedAt: detail.usageStartedAt }
+			: {}),
+		...(typeof detail.usageDurationMs === 'number'
+			? { usageDurationMs: detail.usageDurationMs }
+			: {}),
+		...(typeof detail.usageMonth === 'string'
+			? { usageMonth: detail.usageMonth }
+			: {}),
+		...(typeof detail.usageBytes === 'number'
+			? { usageBytes: detail.usageBytes }
+			: {}),
+		...(typeof detail.usageEffectRetryAt === 'string'
+			? { usageEffectRetryAt: detail.usageEffectRetryAt }
+			: {}),
+		...(typeof detail.usageEffectLease === 'string'
+			? { usageEffectLease: detail.usageEffectLease }
+			: {}),
+		...(typeof detail.usageEffectLeaseAt === 'string'
+			? { usageEffectLeaseAt: detail.usageEffectLeaseAt }
+			: {}),
+		...(isState(inboundSubscriptionEffectState, detail.subscriptionEffectState)
+			? { subscriptionEffectState: detail.subscriptionEffectState }
+			: {}),
+		...(typeof detail.subscriptionEffectLease === 'string'
+			? { subscriptionEffectLease: detail.subscriptionEffectLease }
+			: {}),
+		...(typeof detail.subscriptionEffectLeaseAt === 'string'
+			? { subscriptionEffectLeaseAt: detail.subscriptionEffectLeaseAt }
+			: {}),
+		...(typeof detail.subscriptionEffectRetryAt === 'string'
+			? { subscriptionEffectRetryAt: detail.subscriptionEffectRetryAt }
+			: {}),
+		...(typeof detail.subscriptionEffectAttemptCount === 'number'
+			? {
+					subscriptionEffectAttemptCount: detail.subscriptionEffectAttemptCount,
+				}
+			: {}),
+		...(typeof detail.subscriptionEffectDeadLetterAt === 'string'
+			? {
+					subscriptionEffectDeadLetterAt: detail.subscriptionEffectDeadLetterAt,
+				}
+			: {}),
+		...(typeof detail.subscriptionEffectLastError === 'string'
+			? { subscriptionEffectLastError: detail.subscriptionEffectLastError }
+			: {}),
 	}
 }
 
@@ -260,48 +280,50 @@ export function parseStrictInboundDeliveryDetailJson(
 ): InboundDelivery | null {
 	const delivery = parseInboundDeliveryDetailJson(detailJson)
 	if (!delivery || typeof detailJson !== 'string') return null
-	try {
-		const raw = JSON.parse(detailJson) as unknown
+	const raw = Option.getOrNull(decodeInboundDetailJson(detailJson))
+	if (
+		typeof raw !== 'object' ||
+		raw == null ||
+		!('state' in raw) ||
+		raw.state !== delivery.state
+	) {
+		return null
+	}
+	const record = raw as Record<string, unknown>
+	for (const field of ['cleanupRetryAt', 'reconcileAfter'] as const) {
+		const value = record[field]
 		if (
-			typeof raw !== 'object' ||
-			raw == null ||
-			!('state' in raw) ||
-			raw.state !== delivery.state
+			field in record &&
+			(typeof value !== 'string' ||
+				!Number.isFinite(Date.parse(value)) ||
+				new Date(value).toISOString() !== value)
 		) {
 			return null
 		}
-		const record = raw as Record<string, unknown>
-		for (const field of ['cleanupRetryAt', 'reconcileAfter'] as const) {
-			const value = record[field]
-			if (
-				field in record &&
-				(typeof value !== 'string' ||
-					!Number.isFinite(Date.parse(value)) ||
-					new Date(value).toISOString() !== value)
-			) {
-				return null
-			}
-		}
-		return delivery
-	} catch {
-		return null
 	}
+	return delivery
 }
 
-async function readSystemEmailDailyCounter(input: {
+const readSystemEmailDailyCounter = Effect.fn(
+	'inbound-delivery.readSystemEmailDailyCounter',
+)(function* (input: {
 	db: D1Database
 	localPart: SystemEmailLocal
 	day: string
 }) {
-	const row = await input.db
-		.prepare(
-			`SELECT count FROM system_email_daily_counters
+	const row = yield* d1(
+		'inbound-delivery.readSystemEmailDailyCounter.first-system_email_daily_counters',
+		() =>
+			input.db
+				.prepare(
+					`SELECT count FROM system_email_daily_counters
 			WHERE local_part = ? AND day = ?`,
-		)
-		.bind(input.localPart, input.day)
-		.first<{ count: number }>()
+				)
+				.bind(input.localPart, input.day)
+				.first<{ count: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return Number(row?.count ?? 0)
-}
+})
 
 /**
  * Point-read today's user inbound receive count from UserMeter. Cold meters
@@ -310,7 +332,9 @@ async function readSystemEmailDailyCounter(input: {
  *
  * `db` remains for call-site stability.
  */
-export async function readUserInboundReceiveCount(input: {
+export const readUserInboundReceiveCount = Effect.fn(
+	'inbound-delivery.readUserInboundReceiveCount',
+)(function* (input: {
 	db: D1Database
 	env: UserMeterEnv
 	userId: OwnerId
@@ -318,46 +342,62 @@ export async function readUserInboundReceiveCount(input: {
 	now?: Date
 }) {
 	void input.db
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const updatedAt = now.toISOString()
 	const meter = userMeterRpc({ env: input.env, userId: input.userId })
-	let result = await meter.read({
-		resource: 'email_receives_per_day',
-		day: input.day,
-		now: updatedAt,
-	})
+	let result = yield* durableObject(
+		'inbound-delivery.readUserInboundReceiveCount.meter-read',
+		() =>
+			meter.read({
+				resource: 'email_receives_per_day',
+				day: input.day,
+				now: updatedAt,
+			}),
+	).pipe(Effect.mapError(outboundCause))
 	if (result.outcome === 'needs_bootstrap') {
-		await meter.initialize({
-			resource: 'email_receives_per_day',
-			day: input.day,
-			count: 0,
-			updatedAt,
-		})
-		result = await meter.read({
-			resource: 'email_receives_per_day',
-			day: input.day,
-			now: updatedAt,
-		})
+		yield* durableObject(
+			'inbound-delivery.readUserInboundReceiveCount.meter-initialize',
+			() =>
+				meter.initialize({
+					resource: 'email_receives_per_day',
+					day: input.day,
+					count: 0,
+					updatedAt,
+				}),
+		).pipe(Effect.mapError(outboundCause))
+		result = yield* durableObject(
+			'inbound-delivery.readUserInboundReceiveCount.meter-read',
+			() =>
+				meter.read({
+					resource: 'email_receives_per_day',
+					day: input.day,
+					now: updatedAt,
+				}),
+		).pipe(Effect.mapError(outboundCause))
 		if (result.outcome === 'needs_bootstrap') {
-			throw new Error(
-				'UserMeter inbound receive read still needs bootstrap after initialize.',
+			return yield* Effect.fail(
+				new Error(
+					'UserMeter inbound receive read still needs bootstrap after initialize.',
+				),
 			)
 		}
 	}
 	return result.count
-}
+})
 
-export async function readSystemInboundReceiveCount(input: {
+export const readSystemInboundReceiveCount = Effect.fn(
+	'inbound-delivery.readSystemInboundReceiveCount',
+)(function* (input: {
 	db: D1Database
 	localPart: SystemEmailLocal
 	day: string
 }) {
-	return await readSystemEmailDailyCounter({
+	return yield* readSystemEmailDailyCounter({
 		db: input.db,
 		localPart: input.localPart,
 		day: input.day,
 	})
-}
+})
 
 export function userInboundQuotaDay(now: Date) {
 	return utcDayKey(now)

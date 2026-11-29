@@ -1,3 +1,5 @@
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
 import {
 	mailboxInboundDedupeProvider,
 	mailboxInboundProvider,
@@ -61,6 +63,10 @@ function hasNoInboundAuthorityState(
 	)
 }
 
+const decodeEventDetailJson = Schema.decodeUnknownOption(
+	Schema.fromJsonString(Schema.Unknown),
+)
+
 export function isPreClaimAuditSnapshot(
 	event: MailboxDeliveryEventInput | MailboxDeliveryEventRecord,
 ) {
@@ -73,12 +79,7 @@ export function isPreClaimAuditSnapshot(
 	) {
 		return false
 	}
-	let detail: unknown
-	try {
-		detail = JSON.parse(event.detailJson)
-	} catch {
-		return false
-	}
+	const detail = Option.getOrNull(decodeEventDetailJson(event.detailJson))
 	if (
 		typeof detail !== 'object' ||
 		detail == null ||

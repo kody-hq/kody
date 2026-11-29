@@ -1,10 +1,14 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import { systemEmailOwnerId } from './email-owner.ts'
 
 const mocks = vi.hoisted(() => ({
-	processInboundDeliveryEffects: vi.fn(),
+	processInboundDeliveryEffects: vi.fn<() => Effect.Effect<void, unknown>>(
+		() => Effect.void,
+	),
 }))
 
 vi.mock('./inbound-effects.ts', () => ({
@@ -29,28 +33,32 @@ function createCapturedWaitUntilContext() {
 
 test('received terminal work contains effect failures and rejected terminal work is already durable', async () => {
 	consoleError.mockImplementation(() => {})
-	mocks.processInboundDeliveryEffects.mockRejectedValueOnce(
-		new Error('effects exploded'),
+	mocks.processInboundDeliveryEffects.mockReturnValueOnce(
+		Effect.fail(new Error('effects exploded')),
 	)
 	const { ctx, waitUntilPromises } = createCapturedWaitUntilContext()
 	const env = {} as Parameters<
 		typeof scheduleInboundReceivedTerminalWork
 	>[0]['env']
 
-	await scheduleInboundReceivedTerminalWork({
-		env,
-		userId: ownerIdFromStored('user-2'),
-		messageId: 'message-2',
-		deliveryId: 'delivery-2',
-		ctx,
-		logLabel: 'Inbound email effect dispatch failed',
-	})
-	await scheduleInboundRejectedTerminalWork({
-		env,
-		userId: ownerIdFromStored('user-2'),
-		deliveryId: 'delivery-3',
-		ctx,
-	})
+	await runEdge(
+		scheduleInboundReceivedTerminalWork({
+			env,
+			userId: ownerIdFromStored('user-2'),
+			messageId: 'message-2',
+			deliveryId: 'delivery-2',
+			ctx,
+			logLabel: 'Inbound email effect dispatch failed',
+		}),
+	)
+	await runEdge(
+		scheduleInboundRejectedTerminalWork({
+			env,
+			userId: ownerIdFromStored('user-2'),
+			deliveryId: 'delivery-3',
+			ctx,
+		}),
+	)
 	await expect(Promise.all(waitUntilPromises)).resolves.toEqual([
 		undefined,
 		undefined,
@@ -67,18 +75,22 @@ test('received and rejected coordinators skip system:email', async () => {
 	const env = {} as Parameters<
 		typeof scheduleInboundReceivedTerminalWork
 	>[0]['env']
-	await scheduleInboundReceivedTerminalWork({
-		env,
-		userId: systemEmailOwnerId,
-		messageId: 'message-system',
-		deliveryId: 'delivery-system',
-		logLabel: 'System should not run',
-	})
-	await scheduleInboundRejectedTerminalWork({
-		env,
-		userId: systemEmailOwnerId,
-		deliveryId: 'delivery-system',
-	})
+	await runEdge(
+		scheduleInboundReceivedTerminalWork({
+			env,
+			userId: systemEmailOwnerId,
+			messageId: 'message-system',
+			deliveryId: 'delivery-system',
+			logLabel: 'System should not run',
+		}),
+	)
+	await runEdge(
+		scheduleInboundRejectedTerminalWork({
+			env,
+			userId: systemEmailOwnerId,
+			deliveryId: 'delivery-system',
+		}),
+	)
 
 	expect(mocks.processInboundDeliveryEffects).not.toHaveBeenCalled()
 })
@@ -93,16 +105,18 @@ test('received terminal work enqueues effects off the Email Routing invocation a
 	>[0]['env']
 	const { ctx, waitUntilPromises } = createCapturedWaitUntilContext()
 
-	await scheduleInboundReceivedTerminalWork({
-		env,
-		userId: ownerIdFromStored('user-4'),
-		messageId: 'message-4',
-		deliveryId: 'delivery-4',
-		expectedFinalizationToken: 'token-4',
-		durationMs: 25,
-		ctx,
-		logLabel: 'Inbound email effect dispatch failed',
-	})
+	await runEdge(
+		scheduleInboundReceivedTerminalWork({
+			env,
+			userId: ownerIdFromStored('user-4'),
+			messageId: 'message-4',
+			deliveryId: 'delivery-4',
+			expectedFinalizationToken: 'token-4',
+			durationMs: 25,
+			ctx,
+			logLabel: 'Inbound email effect dispatch failed',
+		}),
+	)
 	await Promise.all(waitUntilPromises)
 
 	expect(send).toHaveBeenCalledWith({
@@ -115,13 +129,15 @@ test('received terminal work enqueues effects off the Email Routing invocation a
 	expect(mocks.processInboundDeliveryEffects).not.toHaveBeenCalled()
 
 	send.mockRejectedValueOnce(new Error('queue unavailable'))
-	await scheduleInboundReceivedTerminalWork({
-		env,
-		userId: ownerIdFromStored('user-4'),
-		messageId: 'message-5',
-		deliveryId: 'delivery-5',
-		logLabel: 'Inbound email effect dispatch failed',
-	})
+	await runEdge(
+		scheduleInboundReceivedTerminalWork({
+			env,
+			userId: ownerIdFromStored('user-4'),
+			messageId: 'message-5',
+			deliveryId: 'delivery-5',
+			logLabel: 'Inbound email effect dispatch failed',
+		}),
+	)
 
 	expect(consoleError).toHaveBeenCalledWith(
 		'inbound-delivery-effects-enqueue-failed',

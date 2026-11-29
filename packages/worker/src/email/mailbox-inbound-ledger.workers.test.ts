@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
@@ -325,12 +326,14 @@ test('Mailbox inbound ledger CAS covers USER authority transition matrix', async
 		}),
 	).toBeNull()
 	await runInDurableObject(stubFor(ownerA), async (instance: Mailbox) => {
-		await assertMailboxThrows(/ownerId mismatch/, () =>
-			instance.insertChargedPendingInboundDelivery({
-				ownerId: ownerB,
-				delivery: foreign,
-				now,
-			}),
+		await runEdge(
+			assertMailboxThrows(/ownerId mismatch/, () =>
+				instance.insertChargedPendingInboundDelivery({
+					ownerId: ownerB,
+					delivery: foreign,
+					now,
+				}),
+			),
 		)
 	})
 
@@ -516,15 +519,17 @@ test('inbound ledger rejects non-finite expectedAttachmentCount, usageDurationMs
 	]
 	await runInDurableObject(stubFor(ownerId), async (instance: Mailbox) => {
 		for (const value of nonFinite) {
-			await assertMailboxThrows(
-				/expectedAttachmentCount must be a non-negative finite number/,
-				() =>
-					instance.claimInboundDeliveryStorage({
-						ownerId,
-						deliveryId: delivery.deliveryId,
-						expectedAttachmentCount: value,
-						now,
-					}),
+			await runEdge(
+				assertMailboxThrows(
+					/expectedAttachmentCount must be a non-negative finite number/,
+					() =>
+						instance.claimInboundDeliveryStorage({
+							ownerId,
+							deliveryId: delivery.deliveryId,
+							expectedAttachmentCount: value,
+							now,
+						}),
+				),
 			)
 		}
 	})
@@ -549,13 +554,17 @@ test('inbound ledger rejects non-finite expectedAttachmentCount, usageDurationMs
 				now,
 			})
 		for (const value of nonFinite) {
-			await assertMailboxThrows(
-				/usageDurationMs must be a non-negative finite number/,
-				received(value, 8),
+			await runEdge(
+				assertMailboxThrows(
+					/usageDurationMs must be a non-negative finite number/,
+					received(value, 8),
+				),
 			)
-			await assertMailboxThrows(
-				/usageBytes must be a non-negative finite number/,
-				received(5, value),
+			await runEdge(
+				assertMailboxThrows(
+					/usageBytes must be a non-negative finite number/,
+					received(5, value),
+				),
 			)
 		}
 	})
