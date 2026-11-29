@@ -40,7 +40,10 @@ import {
 	ensurePackageAppProfile,
 	isPackageAppProfileEnabled,
 	loadPackageAppProfile,
+	holdsSiteRoleLive,
 	loadPackageAppProfileGrantNeeds,
+	loadPackageAppProfileSiteRoleNeed,
+	setPackageAppProfileSiteRole,
 	packageAppProfileGrantsMissing,
 	loadPublisherAccess,
 	PackageAppProfileGrantsMissingError,
@@ -269,6 +272,20 @@ export async function reconcilePackageAppProfile(input: {
 		}
 	}
 	const resolved = resolvePackageAppProfileNeeds({ needs, publisherAccess })
+	const siteRoleCapabilities = (
+		scan.status === 'clean'
+			? scan.capabilities
+			: declaredCapabilitiesOf(manifest)
+	).filter((name) => registry.capabilityMap[name]?.requiredRole === 'admin')
+	const siteRole = siteRoleCapabilities.length > 0 ? ('admin' as const) : null
+	if (siteRole && !(await holdsSiteRoleLive(db, input.publisherId, siteRole))) {
+		resolved.missing.push(
+			...siteRoleCapabilities.map((name) => ({
+				label: `\`${name}\``,
+				permission: `${siteRole} site role` as const,
+			})),
+		)
+	}
 	if (resolved.missing.length > 0) {
 		return { status: 'missing', missing: resolved.missing }
 	}
@@ -285,6 +302,7 @@ export async function reconcilePackageAppProfile(input: {
 		packageId,
 		commit: input.publishedCommit,
 		grants: resolved.grants,
+		siteRole,
 	})
 	if (approvalReasons) {
 		return { status: 'needs-approval', profileId, reasons: approvalReasons }
@@ -297,6 +315,7 @@ export async function reconcilePackageAppProfile(input: {
 		grants: resolved.grants,
 		now,
 	})
+	await setPackageAppProfileSiteRole({ db, orgId, profileId, siteRole, now })
 	await auditAddedProfileGrants({
 		env,
 		orgId,
@@ -413,6 +432,25 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 			}),
 		)
 	}
+	const siteRole = await loadPackageAppProfileSiteRoleNeed({
+		db,
+		orgId: input.orgId,
+		packageId: input.packageId,
+		commit: input.commit,
+	})
+	if (siteRole) {
+		for (const [personId, labelPrefix] of [
+			[publisherId, ''],
+			[input.approvedByUserId, 'approver: '],
+		] as const) {
+			if (!(await holdsSiteRoleLive(db, personId, siteRole))) {
+				missing.push({
+					label: `${labelPrefix}this site`,
+					permission: `${siteRole} site role`,
+				})
+			}
+		}
+	}
 	if (missing.length > 0) return { status: 'missing', missing }
 	const added = await replacePackageAppProfileGrants({
 		db,
@@ -420,6 +458,13 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 		profileId: profile.profileId,
 		publisherId,
 		grants,
+		now: new Date().toISOString(),
+	})
+	await setPackageAppProfileSiteRole({
+		db,
+		orgId: input.orgId,
+		profileId: profile.profileId,
+		siteRole,
 		now: new Date().toISOString(),
 	})
 	await auditAddedProfileGrants({

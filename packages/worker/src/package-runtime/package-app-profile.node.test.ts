@@ -503,6 +503,7 @@ test('grant needs are kept per commit for the approved fingerprint', async () =>
 		packageId: t.scope.packageId,
 		commit: 'commit-1',
 		grants,
+		siteRole: null,
 	})
 	const load = (commit: string) =>
 		loadPackageAppProfileGrantNeeds({
@@ -531,6 +532,7 @@ test('an approval applies only grants the publisher still holds live', async () 
 			packageId: t.scope.packageId,
 			commit: 'commit-1',
 			grants: [{ resourceType: 'org', resourceId: t.orgId, permissions }],
+			siteRole: null,
 		})
 		return await applyApprovedPackageAppProfileGrants({
 			env: t.env,

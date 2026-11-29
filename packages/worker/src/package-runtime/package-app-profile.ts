@@ -21,6 +21,12 @@ import {
 	type SurfacePermission,
 } from '#worker/authorization/authorize.ts'
 import { McpCallerError } from '#worker/mcp/caller-error.ts'
+import { getActiveStableUserRolesAndPermissions } from '#worker/identity/permissions-db.ts'
+import {
+	type RoleName,
+	roleNames,
+	userHasRole,
+} from '#universal/permissions.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import type { CapabilitySetEntry } from '#worker/package-capabilities/capability-set.ts'
 import { isProfilesEnabledFor } from '#worker/profiles/flag.ts'
@@ -113,7 +119,7 @@ export function packageAppProfileNeeds(input: {
 
 export type PackageAppProfileMissing = {
 	label: string
-	permission: OrgPermission
+	permission: OrgPermission | `${RoleName} site role`
 }
 
 /**
@@ -394,16 +400,18 @@ export async function recordPackageAppProfileGrantNeeds(input: {
 	packageId: string
 	commit: string
 	grants: ReadonlyArray<RequestedProfileGrant>
+	siteRole: RoleName | null
 }) {
 	await input.db
 		.prepare(
 			`UPDATE package_app_authority
-			 SET profile_grants_commit = ?, profile_grants_json = ?
+			 SET profile_grants_commit = ?, profile_grants_json = ?, profile_site_role = ?
 			 WHERE package_id = ? AND owner_id = ?`,
 		)
 		.bind(
 			input.commit,
 			JSON.stringify(input.grants),
+			input.siteRole,
 			input.packageId,
 			input.orgId,
 		)
@@ -411,6 +419,57 @@ export async function recordPackageAppProfileGrantNeeds(input: {
 }
 
 /** The grants recorded for `commit`, or null when none were recorded for it. */
+/** The site role recorded for `commit` beside its grant needs, if any. */
+export async function loadPackageAppProfileSiteRoleNeed(input: {
+	db: D1Database
+	orgId: string
+	packageId: string
+	commit: string
+}): Promise<RoleName | null> {
+	const row = await input.db
+		.prepare(
+			`SELECT profile_grants_commit, profile_site_role
+			 FROM package_app_authority WHERE package_id = ? AND owner_id = ?`,
+		)
+		.bind(input.packageId, input.orgId)
+		.first<{
+			profile_grants_commit: string | null
+			profile_site_role: string | null
+		}>()
+	if (row?.profile_grants_commit !== input.commit) return null
+	const role = row.profile_site_role
+	return role && roleNames.includes(role as RoleName)
+		? (role as RoleName)
+		: null
+}
+
+/** Whether `personId` holds the site `role` in D1 right now. */
+export async function holdsSiteRoleLive(
+	db: D1Database,
+	personId: string,
+	role: RoleName,
+) {
+	const access = await getActiveStableUserRolesAndPermissions(db, personId)
+	return Boolean(access && userHasRole(access, role))
+}
+
+/** Set the app profile's site-role grant; null clears it. */
+export async function setPackageAppProfileSiteRole(input: {
+	db: D1Database
+	orgId: string
+	profileId: string
+	siteRole: RoleName | null
+	now: string
+}) {
+	await input.db
+		.prepare(
+			`UPDATE profiles SET site_role = ?, updated_at = ?
+			 WHERE id = ? AND org_id = ? AND package_app_id IS NOT NULL`,
+		)
+		.bind(input.siteRole, input.now, input.profileId, input.orgId)
+		.run()
+}
+
 export async function loadPackageAppProfileGrantNeeds(input: {
 	db: D1Database
 	orgId: string

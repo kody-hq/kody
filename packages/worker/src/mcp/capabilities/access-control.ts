@@ -332,7 +332,10 @@ export function shouldDeferSiteAccessToActor(
 			case 'subscription':
 			case 'email':
 				return true
+			// An app acting as its profile defers to its publisher's live role,
+			// gated by the profile's site-role grant.
 			case 'package-app':
+				return Boolean(callerContext.profileId)
 			case 'unattended':
 				return false
 			default: {
