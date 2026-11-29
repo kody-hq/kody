@@ -199,6 +199,11 @@ test('racing in-place claims only convert the guest and schedule one welcome ema
 			.prepare('SELECT slug FROM orgs WHERE id = ?')
 			.get(created.personalOrgId),
 	).toEqual({ slug: 'first-claimer' })
+	expect(
+		sqlite
+			.prepare('SELECT handle FROM handles WHERE org_id = ?')
+			.all(created.personalOrgId),
+	).toEqual([{ handle: 'first-claimer' }])
 	expect(scheduleFounderWelcomeEmail).toHaveBeenCalledTimes(1)
 	expect(maybeGrantSignupWelcomeCredits).toHaveBeenCalledTimes(1)
 })
