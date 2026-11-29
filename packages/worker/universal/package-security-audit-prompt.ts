@@ -37,6 +37,7 @@ export function buildPackageSecurityAuditPrompt(
 		'3. Unintended public exposure: app routes, exports, or responses that would reveal private data or credentials to anyone on the internet.',
 		'4. Risky network hosts: every host credentials can be sent to or the code fetches from, and whether each is expected for what the package does.',
 		'5. Storage use: what the package writes to package storage and whether any of it is sensitive.',
+		"6. Capability expansion: look for ways the code could reach beyond its declared capabilities. Hunt for dynamic or computed capability names, undeclared capability calls, imports resolved at run time or pulled in from other packages, eval or other dynamic code, fetches or credentials outside the declared scope, and paths that widen access through dependencies or the publisher's profile.",
 		'',
 		`Then record the result with the Kody operation \`${packageSecurityAuditRecordOperation}\` (Kody MCP \`api\` or \`execute\`, \`kody execute\`, or Open API \`${packageSecurityAuditRecordHttpRoute(input.packageId)}\`) using:`,
 		`- package_id: "${input.packageId}"`,
