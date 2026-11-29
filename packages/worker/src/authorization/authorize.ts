@@ -1286,9 +1286,10 @@ export const authorizeSurface = Effect.fn(
 					const allowed = yield* Effect.matchEffect(
 						authorize(ctx, alternative),
 						{
-							onSuccess: Effect.fnUntraced(function* () {
-								return true
-							}),
+							onSuccess: () =>
+								Effect.sync(() => {
+									return true
+								}),
 							onFailure: Effect.fnUntraced(function* (caught: unknown) {
 								if (caught instanceof AuthorizationError) return false
 								return yield* Effect.fail(caught)

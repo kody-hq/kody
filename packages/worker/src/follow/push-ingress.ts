@@ -156,7 +156,7 @@ export const flushPendingWindow = Effect.fn(
 		return true
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				const error = Cause.squash(cause)
 
 				console.error('follow-push-flush-failed', input.pending.targetId, error)

@@ -572,7 +572,7 @@ test('scheduled purge of a personal org and its person in one pass still cancels
 			}),
 		)
 
-		expect(result.failed, JSON.stringify(result.outcomes)).toBe(0)
+		expect(result.failed).toBe(0)
 		expect(result.outcomes).toEqual([
 			expect.objectContaining({ kind: 'user', id: personId }),
 		])

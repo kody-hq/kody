@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	IllegalStateTransitionError,
@@ -132,7 +131,9 @@ const runBatch = Effect.fn('orgs/access-writes.runBatch')(function* (
 	const results: Array<unknown> = []
 	for (const statement of statements) {
 		results.push(
-			yield* legacy('orgs/access-writes.runBatch.run', () => statement.run()),
+			yield* d1('orgs/access-writes.runBatch.run', () => statement.run()).pipe(
+				Effect.mapError(outboundCause),
+			),
 		)
 	}
 	return results
@@ -1226,7 +1227,7 @@ const parseJsonStringList = Effect.fn('orgs/access-writes.parseJsonStringList')(
 	function* (value: string | null, label: string) {
 		if (!value) return []
 		let parsed: unknown
-		yield* Effect.gen(function* () {
+		yield* Effect.sync(function () {
 			parsed = JSON.parse(value)
 		}).pipe(
 			Effect.catchCause((cause) =>

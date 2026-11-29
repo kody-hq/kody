@@ -302,14 +302,14 @@ const parseDetails = Effect.fn('orgs/creator-access-backfill.parseDetails')(
 		json: string | null,
 	): Effect.fn.Return<Record<string, unknown>, unknown> {
 		if (!json) return {}
-		return yield* Effect.gen(function* () {
+		return yield* Effect.sync(function () {
 			const value: unknown = JSON.parse(json)
 			return value && typeof value === 'object'
 				? (value as Record<string, unknown>)
 				: {}
 		}).pipe(
 			Effect.catchCause((cause) =>
-				Effect.gen(function* () {
+				Effect.sync(function () {
 					void cause
 
 					return {}

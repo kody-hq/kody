@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 vi.unmock('#worker/audit-log.ts')
 
@@ -53,11 +54,12 @@ vi.mock('#worker/run-records/service.ts', async (importOriginal) => ({
 	}),
 }))
 vi.mock('#worker/org-transfer/apply.ts', () => ({
-	runOrgResourceTransfer: async () => ({
-		outcome: 'applied',
-		refusals: [],
-		leftovers: {},
-	}),
+	runOrgResourceTransfer: () =>
+		Effect.succeed({
+			outcome: 'applied',
+			refusals: [],
+			leftovers: {},
+		}),
 }))
 vi.mock('#worker/org-transfer/effects.ts', () => ({
 	defaultOrgTransferEffects: () => ({}),

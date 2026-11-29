@@ -373,7 +373,7 @@ test('memory tools always use the caller personal org (ADR 0072), even on a fore
 			{ memory_id: otherMemoryId, verified_by_agent: true },
 			collaborator,
 		),
-	).rejects.toThrow()
+	).rejects.toBeInstanceOf(Error)
 	expect(mocks.deleteMemory).not.toHaveBeenCalled()
 })
 

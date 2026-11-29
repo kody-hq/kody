@@ -28,7 +28,7 @@ export const readSignupOrgSlugOrNull = Effect.fn(
 		return yield* readSignupOrgSlug(db, ownerId)
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				void cause
 
 				return null

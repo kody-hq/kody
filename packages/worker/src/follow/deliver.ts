@@ -100,7 +100,7 @@ export const deliverFollowRecords = Effect.fn(
 			})
 		}).pipe(
 			Effect.catchCause((cause) =>
-				Effect.gen(function* () {
+				Effect.sync(function () {
 					const error = Cause.squash(cause)
 
 					console.error('follow-delivery-failed', {
@@ -245,7 +245,7 @@ const recordRecentUpdate = Effect.fn('follow/deliver.recordRecentUpdate')(
 			})
 		}).pipe(
 			Effect.catchCause((cause) =>
-				Effect.gen(function* () {
+				Effect.sync(function () {
 					const error = Cause.squash(cause)
 
 					console.error('follow-recent-update-failed', {
@@ -313,7 +313,7 @@ export const deliverListingForkAliases = Effect.fn(
 				)
 			}).pipe(
 				Effect.catchCause((cause) =>
-					Effect.gen(function* () {
+					Effect.sync(function () {
 						const error = Cause.squash(cause)
 
 						console.error('follow-fork-alias-failed', {
@@ -326,7 +326,7 @@ export const deliverListingForkAliases = Effect.fn(
 		}
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				const error = Cause.squash(cause)
 
 				console.error('follow-fork-alias-failed', input.listingId, error)
@@ -428,7 +428,7 @@ const invokeFollowTopic = Effect.fn('follow/deliver.invokeFollowTopic')(
 				filteredOut = subscriptions.length < declared.length
 			}).pipe(
 				Effect.catchCause((cause) =>
-					Effect.gen(function* () {
+					Effect.sync(function () {
 						const error = Cause.squash(cause)
 
 						console.error('follow-subscription-discovery-failed', {
@@ -472,7 +472,7 @@ const invokeFollowTopic = Effect.fn('follow/deliver.invokeFollowTopic')(
 					delivered = true
 				}).pipe(
 					Effect.catchCause((cause) =>
-						Effect.gen(function* () {
+						Effect.sync(function () {
 							const error = Cause.squash(cause)
 
 							invokeFailed = true

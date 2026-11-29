@@ -185,7 +185,7 @@ export const pruneExpiredGuestAccounts = Effect.fn(
 				result.purged += 1
 			}).pipe(
 				Effect.catchCause((cause) =>
-					Effect.gen(function* () {
+					Effect.sync(function () {
 						const error = Cause.squash(cause)
 
 						result.failed += 1
@@ -212,11 +212,12 @@ export const pruneExpiredGuestAccounts = Effect.fn(
 				.bind(now)
 				.run(),
 		).pipe(Effect.mapError(outboundCause)),
-		Effect.fnUntraced(function* (error: unknown) {
-			// Orphaned guest rows stay until a later sweep succeeds; they block
-			// nothing because their account is already gone.
-			console.warn('guest_account_orphan_sweep_failed', { error })
-		}),
+		(error: unknown) =>
+			Effect.sync(() => {
+				// Orphaned guest rows stay until a later sweep succeeds; they block
+				// nothing because their account is already gone.
+				console.warn('guest_account_orphan_sweep_failed', { error })
+			}),
 	)
 	return result
 })

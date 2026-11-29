@@ -196,10 +196,11 @@ export const resolveFollowDeliveryAccess = Effect.fn(
 			creatorProfileId: input.creatorProfileId ?? null,
 			ownerId: input.target.ownerId,
 		}),
-		Effect.fnUntraced(function* (error: unknown) {
-			console.error('follow-access-lookup-failed', error)
-			return null
-		}),
+		(error: unknown) =>
+			Effect.sync(() => {
+				console.error('follow-access-lookup-failed', error)
+				return null
+			}),
 	)
 	return followAccessFromPermissions({
 		targetKind: input.target.kind,

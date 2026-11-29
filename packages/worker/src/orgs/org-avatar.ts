@@ -156,7 +156,7 @@ export const saveOrgAvatar = Effect.fn('orgs/org-avatar.saveOrgAvatar')(
 				).pipe(Effect.mapError(outboundCause))
 			}).pipe(
 				Effect.catchCause((cause) =>
-					Effect.gen(function* () {
+					Effect.sync(function () {
 						const error = Cause.squash(cause)
 
 						console.error(
@@ -215,7 +215,7 @@ export const deleteOrgAvatar = Effect.fn('orgs/org-avatar.deleteOrgAvatar')(
 			).pipe(Effect.mapError(outboundCause))
 		}).pipe(
 			Effect.catchCause((cause) =>
-				Effect.gen(function* () {
+				Effect.sync(function () {
 					const error = Cause.squash(cause)
 
 					console.error('org-avatar-delete-failed', previousKey, error)

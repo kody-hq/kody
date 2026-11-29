@@ -30,7 +30,7 @@ const readItems = Effect.fn('approval-bundles/repo.readItems')(function* (
 	value: unknown,
 ): Effect.fn.Return<Array<ApprovalItemRef>, unknown> {
 	if (typeof value !== 'string') return []
-	return yield* Effect.gen(function* () {
+	return yield* Effect.sync(function () {
 		const parsed: unknown = JSON.parse(value)
 		if (!Array.isArray(parsed)) return []
 		return parsed.flatMap((entry) => {
@@ -39,7 +39,7 @@ const readItems = Effect.fn('approval-bundles/repo.readItems')(function* (
 		})
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				void cause
 
 				return []

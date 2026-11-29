@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -7,7 +8,9 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { createProfile, revokeProfile, type ProfilesCaller } from './service.ts'
 import { resolveProfileTokenTarget } from './tokens.ts'
 
-vi.mock('./flag.ts', () => ({ isProfilesEnabledFor: async () => true }))
+vi.mock('./flag.ts', () => ({
+	isProfilesEnabledFor: () => Effect.succeed(true),
+}))
 
 function setup() {
 	const sqlite = new DatabaseSync(':memory:', {

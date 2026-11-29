@@ -610,7 +610,7 @@ const collectD1TableRows = Effect.fn('account/export.collectD1TableRows')(
 			}
 		}).pipe(
 			Effect.catchCause((cause) =>
-				Effect.gen(function* () {
+				Effect.sync(function () {
 					const error = Cause.squash(cause)
 
 					const warning = `D1 export failed for ${input.table}: ${getErrorMessage(error)}`
@@ -846,7 +846,7 @@ const listUserBundleKvKeys = Effect.fn('account/export.listUserBundleKvKeys')(
 					cursor = result.list_complete ? undefined : result.cursor
 				}).pipe(
 					Effect.catchCause((cause) =>
-						Effect.gen(function* () {
+						Effect.sync(function () {
 							const error = Cause.squash(cause)
 
 							input.warnings.push(
@@ -888,9 +888,8 @@ const collectInventory = Effect.fn('account/export.collectInventory')(
 			r2ObjectCount,
 		] = yield* Effect.all(
 			[
-				Effect.catch(
-					listUserStorageIds(input.env, input.userId),
-					Effect.fnUntraced(function* (error) {
+				Effect.catch(listUserStorageIds(input.env, input.userId), (error) =>
+					Effect.sync(() => {
 						input.warnings.push(
 							`Failed to enumerate storage ids: ${getErrorMessage(error)}`,
 						)
@@ -899,16 +898,16 @@ const collectInventory = Effect.fn('account/export.collectInventory')(
 				),
 				Effect.catch(
 					listUserSourceSnapshots(input.env, input.userId),
-					Effect.fnUntraced(function* (error) {
-						input.warnings.push(
-							`Failed to enumerate entity sources: ${getErrorMessage(error)}`,
-						)
-						return [] as Array<UserSourceSnapshot>
-					}),
+					(error) =>
+						Effect.sync(() => {
+							input.warnings.push(
+								`Failed to enumerate entity sources: ${getErrorMessage(error)}`,
+							)
+							return [] as Array<UserSourceSnapshot>
+						}),
 				),
-				Effect.catch(
-					listUserSavedPackages(input.env, input.userId),
-					Effect.fnUntraced(function* (error) {
+				Effect.catch(listUserSavedPackages(input.env, input.userId), (error) =>
+					Effect.sync(() => {
 						input.warnings.push(
 							`Failed to enumerate saved packages: ${getErrorMessage(error)}`,
 						)
@@ -917,12 +916,13 @@ const collectInventory = Effect.fn('account/export.collectInventory')(
 				),
 				Effect.catch(
 					listUserCommunityListingIds(input.env, input.userId),
-					Effect.fnUntraced(function* (error) {
-						input.warnings.push(
-							`Failed to enumerate community listings: ${getErrorMessage(error)}`,
-						)
-						return [] as Array<string>
-					}),
+					(error) =>
+						Effect.sync(() => {
+							input.warnings.push(
+								`Failed to enumerate community listings: ${getErrorMessage(error)}`,
+							)
+							return [] as Array<string>
+						}),
 				),
 				Effect.catch(
 					countAccountR2ObjectRefs({
@@ -930,12 +930,13 @@ const collectInventory = Effect.fn('account/export.collectInventory')(
 						userId: input.userId,
 						dbUserId: input.dbUserId,
 					}),
-					Effect.fnUntraced(function* (error) {
-						input.warnings.push(
-							`Failed to count R2 objects: ${getErrorMessage(error)}`,
-						)
-						return 0
-					}),
+					(error) =>
+						Effect.sync(() => {
+							input.warnings.push(
+								`Failed to count R2 objects: ${getErrorMessage(error)}`,
+							)
+							return 0
+						}),
 				),
 			],
 			{ concurrency: 'unbounded' },
@@ -948,12 +949,13 @@ const collectInventory = Effect.fn('account/export.collectInventory')(
 				communityListingIds,
 				warnings: input.warnings,
 			}),
-			Effect.fnUntraced(function* (error) {
-				input.warnings.push(
-					`Failed to enumerate bundle KV keys: ${getErrorMessage(error)}`,
-				)
-				return [] as Array<string>
-			}),
+			(error) =>
+				Effect.sync(() => {
+					input.warnings.push(
+						`Failed to enumerate bundle KV keys: ${getErrorMessage(error)}`,
+					)
+					return [] as Array<string>
+				}),
 		)
 		const artifactRepos = sourceSnapshots.map((source) => ({
 			sourceId: source.sourceId,
@@ -1077,7 +1079,7 @@ const countUserBundleKvKeys = Effect.fn('account/export.countUserBundleKvKeys')(
 							cursor = listed.list_complete ? undefined : listed.cursor
 						}).pipe(
 							Effect.catchCause((cause) =>
-								Effect.gen(function* () {
+								Effect.sync(function () {
 									const error = Cause.squash(cause)
 
 									input.warnings.push(
@@ -1111,7 +1113,7 @@ const collectManifestInventoryCounts = Effect.fn(
 	) {
 		return yield* Effect.suspend(run).pipe(
 			Effect.catchCause((cause) =>
-				Effect.gen(function* () {
+				Effect.sync(function () {
 					const error = Cause.squash(cause)
 
 					input.warnings.push(
@@ -1285,7 +1287,7 @@ const countOAuthGrants = Effect.fn('account/export.countOAuthGrants')(
 					cursor = page.cursor
 				}).pipe(
 					Effect.catchCause((cause) =>
-						Effect.gen(function* () {
+						Effect.sync(function () {
 							const error = Cause.squash(cause)
 
 							input.warnings.push(
@@ -1353,7 +1355,7 @@ const collectJobsWorkerTables = Effect.fn(
 			section.rows = yield* listJobsWorkerTableRows(input.env, input.mcpUserId)
 		}).pipe(
 			Effect.catchCause((cause) =>
-				Effect.gen(function* () {
+				Effect.sync(function () {
 					const error = Cause.squash(cause)
 
 					const warning = `Jobs export failed for ${table}: ${getErrorMessage(error)}`
@@ -1444,7 +1446,7 @@ const collectD1TableCounts = Effect.fn('account/export.collectD1TableCounts')(
 				])
 			}).pipe(
 				Effect.catchCause((cause) =>
-					Effect.gen(function* () {
+					Effect.sync(function () {
 						const error = Cause.squash(cause)
 
 						const warning = `D1 export failed for ${table}: ${getErrorMessage(error)}`
@@ -1474,7 +1476,7 @@ const collectD1TableCounts = Effect.fn('account/export.collectD1TableCounts')(
 				])
 			}).pipe(
 				Effect.catchCause((cause) =>
-					Effect.gen(function* () {
+					Effect.sync(function () {
 						const error = Cause.squash(cause)
 
 						const warning = `Jobs export failed for ${table}: ${getErrorMessage(error)}`
@@ -1538,7 +1540,7 @@ const readD1TableSectionPage = Effect.fn(
 				}
 			}).pipe(
 				Effect.catchCause((cause) =>
-					Effect.gen(function* () {
+					Effect.sync(function () {
 						const error = Cause.squash(cause)
 
 						input.warnings.push(
@@ -1583,7 +1585,7 @@ const readD1TableSectionPage = Effect.fn(
 		}
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				const error = Cause.squash(cause)
 
 				input.warnings.push(
@@ -1623,7 +1625,7 @@ const listOAuthGrants = Effect.fn('account/export.listOAuthGrants')(
 					)
 				}).pipe(
 					Effect.catchCause((cause) =>
-						Effect.gen(function* () {
+						Effect.sync(function () {
 							const error = Cause.squash(cause)
 
 							input.warnings.push(
@@ -1670,7 +1672,7 @@ const exportStorageRunners = Effect.fn('account/export.exportStorageRunners')(
 				}
 			}).pipe(
 				Effect.catchCause((cause) =>
-					Effect.gen(function* () {
+					Effect.sync(function () {
 						const error = Cause.squash(cause)
 
 						input.warnings.push(
@@ -1708,7 +1710,7 @@ const exportUserRunRecords = Effect.fn('account/export.exportUserRunRecords')(
 			return runRecords
 		}).pipe(
 			Effect.catchCause((cause) =>
-				Effect.gen(function* () {
+				Effect.sync(function () {
 					const error = Cause.squash(cause)
 
 					input.warnings.push(
@@ -1753,7 +1755,7 @@ const exportUserMeterCounters = Effect.fn(
 		return page
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				const error = Cause.squash(cause)
 
 				input.warnings.push(
@@ -1789,7 +1791,7 @@ const exportMailboxRows = Effect.fn('account/export.exportMailboxRows')(
 			return page
 		}).pipe(
 			Effect.catchCause((cause) =>
-				Effect.gen(function* () {
+				Effect.sync(function () {
 					const error = Cause.squash(cause)
 
 					input.warnings.push(
@@ -1835,7 +1837,7 @@ const exportRepoSessionIndexRows = Effect.fn(
 		return page
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				const error = Cause.squash(cause)
 
 				input.warnings.push(
@@ -1898,7 +1900,7 @@ const exportDurableObjects = Effect.fn('account/export.exportDurableObjects')(
 			)
 		}).pipe(
 			Effect.catchCause((cause) =>
-				Effect.gen(function* () {
+				Effect.sync(function () {
 					const error = Cause.squash(cause)
 
 					input.warnings.push(
@@ -1917,7 +1919,7 @@ const exportDurableObjects = Effect.fn('account/export.exportDurableObjects')(
 				).pipe(Effect.mapError(outboundCause))
 		}).pipe(
 			Effect.catchCause((cause) =>
-				Effect.gen(function* () {
+				Effect.sync(function () {
 					const error = Cause.squash(cause)
 
 					input.warnings.push(
@@ -2311,7 +2313,7 @@ const parseDurableObjectSummariesCursor = Effect.fn(
 )(function* (startAfter: string | undefined) {
 	if (!startAfter) return {}
 	let cursor: unknown
-	yield* Effect.gen(function* () {
+	yield* Effect.sync(function () {
 		cursor = JSON.parse(startAfter)
 	}).pipe(
 		Effect.catchCause((cause) =>

@@ -207,7 +207,7 @@ export const deletePersonalOrgForRollback = Effect.fn(
 		])
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				const error = Cause.squash(cause)
 
 				console.error('Failed to roll back personal org rows:', error)

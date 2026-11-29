@@ -242,7 +242,7 @@ export const recordCommittedOrgAuditEvent = Effect.fn(
 		return true
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				void cause
 
 				// recordOrgAuditEvent already logged and reported the failure.

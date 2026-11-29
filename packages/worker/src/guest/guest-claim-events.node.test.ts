@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -53,14 +54,15 @@ vi.mock('#app/authenticated-user.ts', async (importOriginal) => ({
 // Org access checks are covered elsewhere; these tests only observe events.
 vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof Authorize>()),
-	authorizeSurface: async () => {},
+	authorizeSurface: () => Effect.void,
 }))
 vi.mock('#worker/org-transfer/apply.ts', () => ({
-	runOrgResourceTransfer: async () => ({
-		outcome: 'applied',
-		refusals: [],
-		leftovers: {},
-	}),
+	runOrgResourceTransfer: () =>
+		Effect.succeed({
+			outcome: 'applied',
+			refusals: [],
+			leftovers: {},
+		}),
 }))
 vi.mock('#worker/org-transfer/effects.ts', () => ({
 	defaultOrgTransferEffects: () => ({}),

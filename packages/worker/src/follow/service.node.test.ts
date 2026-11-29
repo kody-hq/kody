@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
@@ -31,7 +32,11 @@ const serviceMocks = vi.hoisted(() => ({
 
 vi.mock('#worker/orgs/repo.ts', async (importOriginal) => {
 	const actual = (await importOriginal()) as Record<string, unknown>
-	return { ...actual, getOrgBySlug: serviceMocks.getOrgBySlug }
+	return {
+		...actual,
+		getOrgBySlug: (...args: Array<unknown>) =>
+			Effect.promise(() => serviceMocks.getOrgBySlug(...args)),
+	}
 })
 
 vi.mock('#worker/package-registry/repo.ts', async (importOriginal) => {
@@ -51,7 +56,8 @@ vi.mock('./access.ts', async (importOriginal) => {
 	const actual = (await importOriginal()) as Record<string, unknown>
 	return {
 		...actual,
-		loadFollowTargetPermissions: serviceMocks.loadFollowTargetPermissions,
+		loadFollowTargetPermissions: (...args: Array<unknown>) =>
+			Effect.promise(() => serviceMocks.loadFollowTargetPermissions(...args)),
 	}
 })
 

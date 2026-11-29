@@ -481,14 +481,14 @@ const parseRecentUpdateDetail = Effect.fn(
 )(function* (
 	value: unknown,
 ): Effect.fn.Return<FollowRecentUpdateDetail | null, unknown> {
-	return yield* Effect.gen(function* () {
+	return yield* Effect.sync(function () {
 		const parsed = JSON.parse(String(value)) as FollowRecentUpdateDetail
 		return parsed.event === 'published' || parsed.event === 'pushed'
 			? parsed
 			: null
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				void cause
 
 				return null
@@ -587,13 +587,13 @@ const parseCommits = Effect.fn('follow/repo.parseCommits')(function* (
 	value: unknown,
 ): Effect.fn.Return<Array<FollowPushCommit>, unknown> {
 	if (typeof value !== 'string' || !value) return []
-	return yield* Effect.gen(function* () {
+	return yield* Effect.sync(function () {
 		const parsed = JSON.parse(value) as unknown
 		if (!Array.isArray(parsed)) return []
 		return parsed.filter(isFollowPushCommit)
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				void cause
 
 				return []

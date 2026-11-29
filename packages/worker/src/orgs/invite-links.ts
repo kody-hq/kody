@@ -196,7 +196,7 @@ const parseAllowedDomains = Effect.fn('orgs/invite-links.parseAllowedDomains')(
 	function* (value: string | null): Effect.fn.Return<Array<string>, unknown> {
 		if (!value) return []
 		let parsed: unknown
-		yield* Effect.gen(function* () {
+		yield* Effect.sync(function () {
 			parsed = JSON.parse(value) as unknown
 		}).pipe(
 			Effect.catchCause((cause) =>
@@ -240,7 +240,7 @@ const readAllowedDomainsOrBlock = Effect.fn(
 		return { ok: true as const, domains: yield* parseAllowedDomains(value) }
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				void cause
 
 				return { ok: false as const }
@@ -281,7 +281,7 @@ const parseTeamIdsJson = Effect.fn('orgs/invite-links.parseTeamIdsJson')(
 	function* (value: string | null): Effect.fn.Return<Array<string>, unknown> {
 		if (!value) return []
 		let parsed: unknown
-		yield* Effect.gen(function* () {
+		yield* Effect.sync(function () {
 			parsed = JSON.parse(value) as unknown
 		}).pipe(
 			Effect.catchCause((cause) =>
@@ -321,7 +321,7 @@ const readTeamIdsOrBlock = Effect.fn('orgs/invite-links.readTeamIdsOrBlock')(
 			return { ok: true as const, teamIds: yield* parseTeamIdsJson(value) }
 		}).pipe(
 			Effect.catchCause((cause) =>
-				Effect.gen(function* () {
+				Effect.sync(function () {
 					void cause
 
 					return { ok: false as const }

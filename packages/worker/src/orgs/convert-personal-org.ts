@@ -473,7 +473,7 @@ const stageMcpServerTransfers = Effect.fn(
 						)
 					}).pipe(
 						Effect.catchCause((cause) =>
-							Effect.gen(function* () {
+							Effect.sync(function () {
 								void cause
 
 								// Keep discarding remaining staged servers; preserve the
@@ -509,7 +509,7 @@ const discardStagedMcpServerTransfers = Effect.fn(
 			)
 		}).pipe(
 			Effect.catchCause((cause) =>
-				Effect.gen(function* () {
+				Effect.sync(function () {
 					void cause
 
 					// Best-effort cleanup; never replace the original convert error.
@@ -576,7 +576,7 @@ const finalizeMcpServerTransfers = Effect.fn(
 			)
 		}).pipe(
 			Effect.catchCause((cause) =>
-				Effect.gen(function* () {
+				Effect.sync(function () {
 					const error = Cause.squash(cause)
 
 					finalized = false
@@ -677,7 +677,7 @@ const reindexMovedMemories = Effect.fn(
 			)
 		}).pipe(
 			Effect.catchCause((cause) =>
-				Effect.gen(function* () {
+				Effect.sync(function () {
 					void cause
 
 					// D1 already moved. Report incomplete indexing without retrying conversion.
@@ -973,7 +973,7 @@ export const convertPersonalOrg = Effect.fn(
 			})
 		}).pipe(
 			Effect.catchCause((cause) =>
-				Effect.gen(function* () {
+				Effect.sync(function () {
 					void cause
 
 					followUpFailures.push('oauth_grants')
@@ -997,7 +997,7 @@ export const convertPersonalOrg = Effect.fn(
 				if (!inbox) followUpFailures.push('email_inbox')
 			}).pipe(
 				Effect.catchCause((cause) =>
-					Effect.gen(function* () {
+					Effect.sync(function () {
 						void cause
 
 						followUpFailures.push('email_inbox')
@@ -1015,7 +1015,7 @@ export const convertPersonalOrg = Effect.fn(
 			if (!indexed) followUpFailures.push('memory_index')
 		}).pipe(
 			Effect.catchCause((cause) =>
-				Effect.gen(function* () {
+				Effect.sync(function () {
 					void cause
 
 					followUpFailures.push('memory_index')

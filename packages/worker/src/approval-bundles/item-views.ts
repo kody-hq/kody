@@ -487,7 +487,7 @@ const wentPublicNeedLines = Effect.fn(
 		}))
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				const error = Cause.squash(cause)
 
 				console.error('Failed to load credential needs for went_public item:', {
@@ -530,7 +530,7 @@ const wentPublicCapabilitiesApproved = Effect.fn(
 		return summary.fingerprintMatchesApproval
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				const error = Cause.squash(cause)
 
 				// One unreadable package must not break the bundle; it can still be denied.
@@ -612,12 +612,12 @@ const readApprovedEntries = Effect.fn(
 	json: string | null,
 ): Effect.fn.Return<Array<CapabilitySetEntry>, unknown> {
 	if (!json) return []
-	return yield* Effect.gen(function* () {
+	return yield* Effect.sync(function () {
 		const parsed: unknown = JSON.parse(json)
 		return Array.isArray(parsed) ? (parsed as Array<CapabilitySetEntry>) : []
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				void cause
 
 				return []

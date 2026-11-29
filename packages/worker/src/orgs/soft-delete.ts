@@ -990,7 +990,7 @@ export const restoreOrg = Effect.fn('orgs/soft-delete.restoreOrg')(
 				)
 			}).pipe(
 				Effect.catchCause((cause) =>
-					Effect.gen(function* () {
+					Effect.sync(function () {
 						const error = Cause.squash(cause)
 
 						console.warn('org-restore-stripe-refresh-failed', {

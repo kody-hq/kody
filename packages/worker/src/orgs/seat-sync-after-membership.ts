@@ -31,7 +31,7 @@ export const syncSeatsAfterMembershipChange = Effect.fn(
 		)
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				const error = Cause.squash(cause)
 
 				console.warn('org-seat-sync-after-membership-failed', {

@@ -35,7 +35,7 @@ export const bundlePausedPublishes = Effect.fn(
 		return { url: created.url, count: created.items.length }
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				const error = Cause.squash(cause)
 
 				Sentry.captureException(error, {

@@ -82,10 +82,11 @@ export const attachGuestResultBlock = Effect.fn(
 	if (!input.callerContext.user?.guestExpiresAt) return response
 	const guest = yield* Effect.catch(
 		buildGuestResultBlock(input),
-		Effect.fnUntraced(function* (error: unknown) {
-			console.warn('guest-result-block-failed', error)
-			return null
-		}),
+		(error: unknown) =>
+			Effect.sync(() => {
+				console.warn('guest-result-block-failed', error)
+				return null
+			}),
 	)
 	if (!guest) return response
 	return {

@@ -153,7 +153,7 @@ export const cleanupMemberlessTeamOrgs = Effect.fn(
 			result.purgedOrgIds.push(org.orgId)
 		}).pipe(
 			Effect.catchCause((cause) =>
-				Effect.gen(function* () {
+				Effect.sync(function () {
 					const error = Cause.squash(cause)
 
 					result.failures.push({

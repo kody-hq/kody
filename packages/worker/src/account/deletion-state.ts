@@ -761,9 +761,10 @@ export const assertAccountWritableDb = Effect.fn(
 					}>(),
 				).pipe(Effect.mapError(outboundCause)),
 				{
-					onSuccess: Effect.fnUntraced(function* (org) {
-						return { org, orgsTableMissing: false }
-					}),
+					onSuccess: (org) =>
+						Effect.sync(() => {
+							return { org, orgsTableMissing: false }
+						}),
 					onFailure: Effect.fnUntraced(function* (error: unknown) {
 						if (
 							error instanceof Error &&
@@ -890,7 +891,7 @@ export const assertAccountWritable = Effect.fn(
  * one package export paid for two full leases.
  *
  * Frames deactivate when the outer lease releases. Detached work (for
- * example callbacks spawned inside `write`) inherits this AsyncLocalStorage
+ * example fibers spawned inside `write`) inherits this Effect
  * context, and without the active flag it would keep skipping acquisition
  * after the lease row was already released.
  */
@@ -1024,13 +1025,16 @@ const acquireDoAccountWriteLeaseAndWrite = Effect.fn(
 	return yield* Effect.uninterruptibleMask((restore) =>
 		Effect.gen(function* () {
 			const heartbeat = yield* Effect.forkChild(
-				Effect.sleep(accountWriteLeaseHeartbeatMs).pipe(
-					Effect.andThen(renew),
-					Effect.repeat({
-						schedule: Schedule.fixed(accountWriteLeaseHeartbeatMs),
-						while: (value) => value.renewed,
-					}),
+				Effect.scheduleFrom(
+					renew,
+					{ renewed: true },
+					Schedule.fixed(accountWriteLeaseHeartbeatMs).pipe(
+						Schedule.while(
+							({ input }: { input: { renewed: boolean } }) => input.renewed,
+						),
+					),
 				),
+				{ startImmediately: true },
 			)
 			const written = yield* Effect.exit(restore(Effect.suspend(input.write)))
 			yield* Fiber.interrupt(heartbeat)

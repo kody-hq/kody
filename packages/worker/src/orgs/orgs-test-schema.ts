@@ -63,7 +63,7 @@ export const ensureOrgsTestSchema = Effect.fn(
 		).pipe(Effect.mapError(outboundCause))
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				void cause
 
 				// Column already present on fuller schemas / re-runs.
@@ -84,7 +84,7 @@ export const ensureOrgsTestSchema = Effect.fn(
 			).pipe(Effect.mapError(outboundCause))
 		}).pipe(
 			Effect.catchCause((cause) =>
-				Effect.gen(function* () {
+				Effect.sync(function () {
 					void cause
 
 					// Column already present on fuller schemas / re-runs.
@@ -102,7 +102,7 @@ export const ensureOrgsTestSchema = Effect.fn(
 		).pipe(Effect.mapError(outboundCause))
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				void cause
 
 				// Column already present on fuller schemas / re-runs.
@@ -119,7 +119,7 @@ export const ensureOrgsTestSchema = Effect.fn(
 		).pipe(Effect.mapError(outboundCause))
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				void cause
 
 				// Column already present on fuller schemas / re-runs.
@@ -136,7 +136,7 @@ export const ensureOrgsTestSchema = Effect.fn(
 		).pipe(Effect.mapError(outboundCause))
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				void cause
 
 				// Column already present on fuller schemas / re-runs.
@@ -335,7 +335,7 @@ export const ensureOrgsTestSchema = Effect.fn(
 			).pipe(Effect.mapError(outboundCause))
 		}).pipe(
 			Effect.catchCause((cause) =>
-				Effect.gen(function* () {
+				Effect.sync(function () {
 					void cause
 
 					// Column already present on fuller schemas / re-runs.

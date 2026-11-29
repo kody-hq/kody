@@ -43,7 +43,7 @@ export const notifyFollowsOfPublishedPackage = Effect.fn(
 			})
 		}).pipe(
 			Effect.catchCause((cause) =>
-				Effect.gen(function* () {
+				Effect.sync(function () {
 					const error = Cause.squash(cause)
 
 					console.error('follow-fork-alias-failed', input.packageId, error)
@@ -69,7 +69,7 @@ export const notifyFollowsOfPublishedPackage = Effect.fn(
 		})
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				const error = Cause.squash(cause)
 
 				console.error('follow-published-notify-failed', input.packageId, error)

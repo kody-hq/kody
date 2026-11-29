@@ -1,3 +1,4 @@
+import type * as AccessCompile from './access-compile.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type * as UnmappableCredentialsModule from '#worker/credentials/package-unmappable-credentials.ts'
@@ -56,7 +57,7 @@ vi.mock(
 )
 
 vi.mock('./access-compile.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('./access-compile.ts')>()
+	const actual = await importOriginal<typeof AccessCompile>()
 	return {
 		...actual,
 		compileAccessForRequest: (...args: Array<unknown>) =>

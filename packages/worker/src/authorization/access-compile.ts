@@ -146,11 +146,11 @@ const parseCompiledJson = Effect.fn(
 > {
 	let parsed: unknown
 	{
-		const outcome1 = yield* Effect.gen(function* () {
+		const outcome1 = yield* Effect.sync(function () {
 			parsed = JSON.parse(json)
 		}).pipe(
 			Effect.catchCause((cause) =>
-				Effect.gen(function* () {
+				Effect.sync(function () {
 					void cause
 
 					return { kind: 'return' as const, value: null }
@@ -876,7 +876,7 @@ const compileUncached = Effect.fn(
 		yield* writeAccessCaches(db, compiled, userId)
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				void cause
 
 				// Cache is derived; a write failure must not block the request.

@@ -224,9 +224,10 @@ export const addFollow = Effect.fn('follow/service.addFollow')(
 										followCreateRateLimitKey(input.followerOrgId),
 									),
 								),
-								Effect.fnUntraced(function* () {
-									return undefined
-								}),
+								() =>
+									Effect.sync(() => {
+										return undefined
+									}),
 							)
 							return {
 								kind: 'return' as const,

@@ -295,9 +295,9 @@ test('assertCanOwnAnotherFreeOrg enforces MAX_FREE_ORGS_PER_USER', async () => {
 		role: 'owner',
 	})
 	expect(await runEdge(countLiveFreeOwnedOrgs(db, userId))).toBe(2)
-	await expect(
-		runEdge(assertCanOwnAnotherFreeOrg(db, userId)),
-	).rejects.toThrow()
+	await expect(runEdge(assertCanOwnAnotherFreeOrg(db, userId))).rejects.toThrow(
+		/2 free organizations/,
+	)
 
 	await db
 		.prepare(`UPDATE orgs SET deleted_at = ? WHERE id = ?`)

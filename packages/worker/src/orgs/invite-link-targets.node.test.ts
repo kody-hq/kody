@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -18,7 +19,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('#worker/orgs/seat-sync-after-membership.ts', () => ({
 	syncSeatsAfterMembershipChange: (...args: Array<unknown>) =>
-		mocks.syncSeatsAfterMembershipChange(...args),
+		Effect.sync(() => mocks.syncSeatsAfterMembershipChange(...args)),
 }))
 
 const {

@@ -53,7 +53,7 @@ export const resolveAuthorizeOrg = Effect.fn(
 			requestUrl: input.request.url,
 		})
 		const canonical = mcpOAuthResourceUri(origin)
-		yield* Effect.gen(function* () {
+		yield* Effect.sync(function () {
 			const resourceUrl = new URL(stripped.canonicalResource)
 			const canonicalUrl = new URL(canonical)
 			// Retired connection profiles used `?profile=`; old client URLs may
@@ -69,7 +69,7 @@ export const resolveAuthorizeOrg = Effect.fn(
 			}
 		}).pipe(
 			Effect.catchCause((cause) =>
-				Effect.gen(function* () {
+				Effect.sync(function () {
 					void cause
 
 					// Leave resource unchanged when it is not a URL we can normalize.

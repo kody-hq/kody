@@ -310,7 +310,7 @@ const runCompensations = Effect.fn('org-transfer/apply.runCompensations')(
 				yield* compensation.run()
 			}).pipe(
 				Effect.catchCause((cause) =>
-					Effect.gen(function* () {
+					Effect.sync(function () {
 						void cause
 
 						failures.push(compensation.label)
@@ -624,19 +624,20 @@ const applyUnderLease = Effect.fn('org-transfer/apply.applyUnderLease')(
 		// the committed result and backup key.
 		const after = yield* Effect.catch(
 			effects.afterCommit({ plan, cleanupOrphans: input.skipOrphans }),
-			Effect.fnUntraced(function* (error: unknown) {
-				return {
-					leftovers: {},
-					warnings: [
-						{
-							code: 'post_commit_step_failed' as const,
-							message: `post-commit: ${error instanceof Error ? error.message : String(error)}`,
-							subject: 'post-commit',
-						},
-					],
-					mcpConnections: [],
-				}
-			}),
+			(error: unknown) =>
+				Effect.sync(() => {
+					return {
+						leftovers: {},
+						warnings: [
+							{
+								code: 'post_commit_step_failed' as const,
+								message: `post-commit: ${error instanceof Error ? error.message : String(error)}`,
+								subject: 'post-commit',
+							},
+						],
+						mcpConnections: [],
+					}
+				}),
 		)
 		return {
 			mode: 'apply',

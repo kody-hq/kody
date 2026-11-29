@@ -158,7 +158,7 @@ export const parseOrgAuditOutboxPayload = Effect.fn(
 )(function* (
 	raw: string,
 ): Effect.fn.Return<OrgAuditOutboxPayload | null, unknown> {
-	return yield* Effect.gen(function* () {
+	return yield* Effect.sync(function () {
 		const parsed = JSON.parse(raw) as OrgAuditOutboxPayload
 		if (
 			typeof parsed.id !== 'string' ||
@@ -172,7 +172,7 @@ export const parseOrgAuditOutboxPayload = Effect.fn(
 		return parsed
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				void cause
 
 				return null
@@ -282,7 +282,7 @@ export const tryDeliverOrgAuditOutboxPlan = Effect.fn(
 		return false
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				void cause
 
 				return false
@@ -333,7 +333,7 @@ const scheduleResourceChangeEvent = Effect.fn(
 		)
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				const error = Cause.squash(cause)
 
 				logFailure(error)

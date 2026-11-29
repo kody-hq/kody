@@ -1,3 +1,4 @@
+import type * as CloudflareWorkers from 'cloudflare:workers'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 /**
  * Members' personal connections pinned to a team org's OAuth apps (ADR 0068
@@ -33,7 +34,7 @@ import { pinnedConnectionAuditActions } from '#worker/integrations/pinned-connec
 import { upsertOauthApp } from '#worker/integrations/repo.ts'
 
 vi.mock('cloudflare:workers', async (importOriginal) => ({
-	...(await importOriginal<typeof import('cloudflare:workers')>()),
+	...(await importOriginal<typeof CloudflareWorkers>()),
 	waitUntil: () => {},
 }))
 

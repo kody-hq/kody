@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -25,13 +26,25 @@ const finishLegacyUserDeletion = vi.fn(
 const hardPurgeSoftDeletedUser = vi.fn()
 
 vi.mock('./hard-purge.ts', () => ({
-	hardPurgeOrg: (input: { env: Env; orgId: string }) => hardPurgeOrg(input),
-	hardPurgeSoftDeletedUser: (input: unknown) => hardPurgeSoftDeletedUser(input),
+	hardPurgeOrg: (input: { env: Env; orgId: string }) =>
+		Effect.tryPromise({
+			try: () => hardPurgeOrg(input),
+			catch: (error) => error,
+		}),
+	hardPurgeSoftDeletedUser: (input: unknown) =>
+		Effect.tryPromise({
+			try: () => hardPurgeSoftDeletedUser(input),
+			catch: (error) => error,
+		}),
 	finishLegacyUserDeletion: (input: {
 		env: Env
 		dbUserId: number
 		stableUserId: string
-	}) => finishLegacyUserDeletion(input),
+	}) =>
+		Effect.tryPromise({
+			try: () => finishLegacyUserDeletion(input),
+			catch: (error) => error,
+		}),
 }))
 
 const {
@@ -155,7 +168,7 @@ test('real purge with enabled flag hard-deletes idempotently', async () => {
 	const { env, db } = await createEnv(true)
 	await seedSoftDeletedOrg(db, 'org-purge-real')
 	const first = await runEdge(pruneSoftDeleted({ env, now, dryRun: false }))
-	expect(first.failed, JSON.stringify(first.outcomes)).toBe(0)
+	expect(first.failed).toBe(0)
 	expect(first.purged).toBe(1)
 	expect(hardPurgeOrg).toHaveBeenCalled()
 	const gone = await db

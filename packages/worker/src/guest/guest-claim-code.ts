@@ -359,12 +359,13 @@ export const startGuestClaim = Effect.fn(
 					},
 				}),
 		),
-		Effect.fnUntraced(function* (error: unknown) {
-			console.warn('guest-claim-code-send-threw', {
-				error: error instanceof Error ? error.message : String(error),
-			})
-			return { ok: false as const, error: 'provider_error' }
-		}),
+		(error: unknown) =>
+			Effect.sync(() => {
+				console.warn('guest-claim-code-send-threw', {
+					error: error instanceof Error ? error.message : String(error),
+				})
+				return { ok: false as const, error: 'provider_error' }
+			}),
 	)
 	const providerMessageId = sent.ok ? (sent.messageId ?? null) : null
 	const failure = sent.ok

@@ -1,3 +1,4 @@
+import type * as Billing from './billing.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -11,7 +12,7 @@ import { provisionPersonalOrg } from './provision.ts'
 import { FreeOrgLimitError, countLiveFreeOwnedOrgs } from './billing.ts'
 
 vi.mock('./billing.ts', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('./billing.ts')>()
+	const actual = await importOriginal<typeof Billing>()
 	return {
 		...actual,
 		countLiveFreeOwnedOrgs: vi.fn(actual.countLiveFreeOwnedOrgs),

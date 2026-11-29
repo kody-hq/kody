@@ -228,7 +228,7 @@ const reportPurgeFailureToSentry = Effect.fn(
 	userId: OwnerId
 	warnings: ReadonlyArray<string>
 }) {
-	return yield* Effect.gen(function* () {
+	return yield* Effect.sync(function () {
 		if (!Sentry.isInitialized()) return undefined
 		const client = Sentry.getClient()
 		if (!client?.getOptions().dsn) return undefined
@@ -244,7 +244,7 @@ const reportPurgeFailureToSentry = Effect.fn(
 		})
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				const sentryError = Cause.squash(cause)
 
 				console.warn('unverified_account_purge_sentry_failed', {
@@ -520,7 +520,7 @@ export const pruneUnverifiedAccounts = Effect.fn(
 							)
 						}).pipe(
 							Effect.catchCause((cause) =>
-								Effect.gen(function* () {
+								Effect.sync(function () {
 									const auditError = Cause.squash(cause)
 
 									console.warn('unverified_account_purge_audit_failed', {
@@ -581,7 +581,7 @@ export const pruneUnverifiedAccounts = Effect.fn(
 				)
 			}).pipe(
 				Effect.catchCause((cause) =>
-					Effect.gen(function* () {
+					Effect.sync(function () {
 						const error = Cause.squash(cause)
 
 						console.warn('unverified_account_purge_audit_failed', {
@@ -614,7 +614,7 @@ export const pruneUnverifiedAccounts = Effect.fn(
 							})
 						}).pipe(
 							Effect.catchCause((cause) =>
-								Effect.gen(function* () {
+								Effect.sync(function () {
 									const releaseError = Cause.squash(cause)
 
 									console.warn('unverified_account_purge_release_failed', {
@@ -658,7 +658,7 @@ export const pruneUnverifiedAccounts = Effect.fn(
 						)
 					}).pipe(
 						Effect.catchCause((cause) =>
-							Effect.gen(function* () {
+							Effect.sync(function () {
 								const auditError = Cause.squash(cause)
 
 								console.warn('unverified_account_purge_audit_failed', {

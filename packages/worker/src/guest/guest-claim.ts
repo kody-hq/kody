@@ -450,7 +450,7 @@ const moveMemories = Effect.fn('guest/guest-claim.moveMemories')(function* (
 			)
 		}).pipe(
 			Effect.catchCause((cause) =>
-				Effect.gen(function* () {
+				Effect.sync(function () {
 					const error = Cause.squash(cause)
 
 					console.warn('guest-claim-memory-vector-move-failed', error)
@@ -679,9 +679,10 @@ export const mergeGuestIntoAccount = Effect.fn(
 			)
 			if (!sent.ok) console.warn('guest-claim-notification-failed')
 		})(),
-		Effect.fnUntraced(function* (error: unknown) {
-			return console.warn('guest-claim-notification-failed', error)
-		}),
+		(error: unknown) =>
+			Effect.sync(() => {
+				return console.warn('guest-claim-notification-failed', error)
+			}),
 	)
 	void (yield* Effect.gen(function* () {
 		const outboundArg2 = yield* guestPhase(guest.expiresAt)
@@ -747,7 +748,7 @@ const countOr0 = Effect.fn('guest/guest-claim.countOr0')(function* (
 ) {
 	return yield* Effect.suspend(read).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				const error = Cause.squash(cause)
 
 				if (!options.quiet) {

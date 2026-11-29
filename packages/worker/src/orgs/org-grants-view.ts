@@ -129,9 +129,10 @@ export const listOrgGrantsForView = Effect.fn(
 									display_name: string | null
 								}>(),
 						).pipe(Effect.mapError(outboundCause)),
-						Effect.fnUntraced(function* (result) {
-							return result.results ?? []
-						}),
+						(result) =>
+							Effect.sync(() => {
+								return result.results ?? []
+							}),
 					),
 			teamIds.length === 0
 				? Effect.sync(
@@ -154,9 +155,10 @@ export const listOrgGrantsForView = Effect.fn(
 								.bind(orgId, ...teamIds)
 								.all<{ id: string; slug: string; name: string }>(),
 						).pipe(Effect.mapError(outboundCause)),
-						Effect.fnUntraced(function* (result) {
-							return result.results ?? []
-						}),
+						(result) =>
+							Effect.sync(() => {
+								return result.results ?? []
+							}),
 					),
 			packageIds.length === 0
 				? Effect.sync(
@@ -182,9 +184,10 @@ export const listOrgGrantsForView = Effect.fn(
 									kody_id: string | null
 								}>(),
 						).pipe(Effect.mapError(outboundCause)),
-						Effect.fnUntraced(function* (result) {
-							return result.results ?? []
-						}),
+						(result) =>
+							Effect.sync(() => {
+								return result.results ?? []
+							}),
 					),
 			legacy(
 				'orgs/org-grants-view.listOrgGrantsForView.listOrgCredentialsByIds',

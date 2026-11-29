@@ -170,19 +170,27 @@ function createLeaseHarness(
 		get meterB() {
 			return userMeterRpc({ env, userId: ownerIdFromStored('user-b') })
 		},
+		leaseEffect<T, E>(
+			write: () => Effect.Effect<T, E>,
+			input: { stableUserId?: OwnerId; holder?: string } = {},
+		) {
+			return withAccountWriteLease({
+				db,
+				stableUserId: ownerIdFromStored('user-a'),
+				env,
+				write,
+				...input,
+			})
+		},
 		lease<T>(
 			write: () => Promise<T>,
 			input: { stableUserId?: OwnerId; holder?: string } = {},
 		) {
 			return runEdge(
-				withAccountWriteLease({
-					db,
-					stableUserId: ownerIdFromStored('user-a'),
-					env,
-					write: () =>
-						Effect.tryPromise({ try: write, catch: (error) => error }),
-					...input,
-				}),
+				this.leaseEffect(
+					() => Effect.tryPromise({ try: write, catch: (error) => error }),
+					input,
+				),
 			)
 		},
 		markDeleting(minute = 0, markEnv = env) {
@@ -361,21 +369,24 @@ test('env is required: UserMeter authoritative for acquire/held/release with D1 
 test('nested same-user lease reuses the outer lease, detached work re-acquires, and release is awaited', async () => {
 	const h = createLeaseHarness()
 
-	const nested = await h.lease(
-		async () => {
-			expect(await h.countA()).toBe(1)
-			return await h.lease(
-				async () => {
-					// Still only the outer lease: the nested call must not pay
-					// another acquire/release round trip.
-					expect(await h.countA()).toBe(1)
-					expect(await h.activeHolders()).toEqual(['test:outer'])
-					return 'nested-result'
-				},
-				{ holder: 'test:nested' },
-			)
-		},
-		{ holder: 'test:outer' },
+	const nested = await runEdge(
+		h.leaseEffect(
+			Effect.fnUntraced(function* () {
+				expect(yield* Effect.promise(() => h.countA())).toBe(1)
+				return yield* h.leaseEffect(
+					() =>
+						Effect.promise(async () => {
+							// Still only the outer lease: the nested call must not pay
+							// another acquire/release round trip.
+							expect(await h.countA()).toBe(1)
+							expect(await h.activeHolders()).toEqual(['test:outer'])
+							return 'nested-result'
+						}),
+					{ holder: 'test:nested' },
+				)
+			}),
+			{ holder: 'test:outer' },
+		),
 	)
 	expect(nested).toBe('nested-result')
 	// The outer release is the only release.
@@ -386,21 +397,27 @@ test('nested same-user lease reuses the outer lease, detached work re-acquires, 
 	const outerReleased = new Promise<void>((resolve) => {
 		releaseOuter = resolve
 	})
-	await h.lease(
-		async () => {
-			// Created inside the lease scope (inheriting the AsyncLocalStorage
-			// context) but running only after the outer lease has been released.
-			detached = (async () => {
-				await outerReleased
-				await h.lease(
-					async () => {
-						expect(await h.activeHolders()).toEqual(['test:detached'])
-					},
-					{ holder: 'test:detached' },
-				)
-			})()
-		},
-		{ holder: 'test:outer' },
+	await runEdge(
+		h.leaseEffect(
+			Effect.fnUntraced(function* () {
+				const context = yield* Effect.context()
+				detached = (async () => {
+					await outerReleased
+					await runEdge(
+						h
+							.leaseEffect(
+								() =>
+									Effect.promise(async () => {
+										expect(await h.activeHolders()).toEqual(['test:detached'])
+									}),
+								{ holder: 'test:detached' },
+							)
+							.pipe(Effect.provide(context)),
+					)
+				})()
+			}),
+			{ holder: 'test:outer' },
+		),
 	)
 	releaseOuter()
 	await detached
@@ -1072,16 +1089,24 @@ test('a nested write does not reuse a lease that a deletion dropped', async () =
 		const resumed = new Promise<void>((resolve) => {
 			resume = resolve
 		})
-		const outer = h.lease(
-			async () => {
-				await resumed
-				nested = h.lease(async () => 'nested write ran', {
-					holder: 'test:nested',
-				})
-				await nested.catch(() => {})
-				return 'outer'
-			},
-			{ holder: 'test:outer' },
+		const outer = runEdge(
+			h.leaseEffect(
+				Effect.fnUntraced(function* () {
+					const context = yield* Effect.context()
+					yield* Effect.promise(() => resumed)
+					const attempt = runEdge(
+						h
+							.leaseEffect(() => Effect.succeed('nested write ran'), {
+								holder: 'test:nested',
+							})
+							.pipe(Effect.provide(context)),
+					)
+					nested = attempt
+					yield* Effect.promise(() => attempt.catch(() => {}))
+					return 'outer'
+				}),
+				{ holder: 'test:outer' },
+			),
 		)
 		await vi.advanceTimersByTimeAsync(writeLeaseTtlMs + 1_000)
 		expect((await h.markDeleting()).leaseCount).toBe(0)

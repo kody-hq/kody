@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
@@ -13,7 +14,9 @@ import {
 import { createProfile, type ProfilesCaller, revokeProfile } from './service.ts'
 
 const flag = vi.hoisted(() => ({ on: true }))
-vi.mock('./flag.ts', () => ({ isProfilesEnabledFor: async () => flag.on }))
+vi.mock('./flag.ts', () => ({
+	isProfilesEnabledFor: () => Effect.succeed(flag.on),
+}))
 
 const pkg = 'pkg_tools'
 const orgId = 'org_acme'
@@ -111,7 +114,7 @@ test('revoked profiles and the experiment being off are refused', async () => {
 		).map((entry) => entry.name),
 	).toEqual(['agent'])
 	flag.on = false
-	await expect(grant(profile.id, 'use')).rejects.toThrow()
+	await expect(grant(profile.id, 'use')).rejects.toThrow(/Profiles/i)
 	flag.on = true
 	await runEdge(revokeProfile(caller(), { profileId: profile.id }))
 	await expect(grant(profile.id, 'use')).rejects.toThrow('no longer active')

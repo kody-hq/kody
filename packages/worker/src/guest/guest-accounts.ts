@@ -190,9 +190,10 @@ export const readGuestClaimCode = Effect.fn(
 				guest.claimCodeEncrypted!,
 			),
 		),
-		Effect.fnUntraced(function* () {
-			return null
-		}),
+		() =>
+			Effect.sync(() => {
+				return null
+			}),
 	)
 	if (!code || !isGuestClaimCodeShape(code)) return null
 	const expected = yield* legacy(

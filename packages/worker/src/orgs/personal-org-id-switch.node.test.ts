@@ -7,6 +7,7 @@ import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { assertAccountWritableDb } from '#worker/account/deletion-state.ts'
+import { ensureOrgsTestSchema } from './orgs-test-schema.ts'
 import { isPersonalOrg } from './is-personal-org.ts'
 import {
 	mintPersonalOrgIdForSignup,
@@ -23,6 +24,7 @@ async function createDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
 	await ensureUsersTestSchema({ db })
+	await runEdge(ensureOrgsTestSchema(db))
 	return { sqlite, db }
 }
 

@@ -66,7 +66,7 @@ export const loadUnhandledFollowEvents = Effect.fn(
 		return unhandled
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				const error = Cause.squash(cause)
 
 				console.error('follow-handler-discovery-failed', {

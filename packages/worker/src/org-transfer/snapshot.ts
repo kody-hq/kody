@@ -188,9 +188,10 @@ export const loadOrgTransferSnapshot = Effect.fn(
 							userId,
 						}).listServerIdsForTransfer(),
 				).pipe(Effect.mapError(outboundCause)),
-				Effect.fnUntraced(function* (ids) {
-					return new Set(ids)
-				}),
+				(ids) =>
+					Effect.sync(() => {
+						return new Set(ids)
+					}),
 			)
 		},
 	)

@@ -1,11 +1,13 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-	deliverFollowRecords: vi.fn(async () => undefined),
-	deliverListingForkAliases: vi.fn(async () => undefined),
+	deliverFollowRecords: vi.fn(() => Effect.void),
+	deliverListingForkAliases: vi.fn(() => Effect.void),
 	listActiveFollowsByTarget: vi.fn(
-		async (): Promise<Array<{ id: string; status: string }>> => [],
+		(): Effect.Effect<Array<{ id: string; status: string }>> =>
+			Effect.succeed([]),
 	),
 }))
 
@@ -31,7 +33,7 @@ const listing = {
 test('a pin move aliases forks even when no follow is active', async () => {
 	mocks.deliverFollowRecords.mockClear()
 	mocks.deliverListingForkAliases.mockClear()
-	mocks.listActiveFollowsByTarget.mockResolvedValueOnce([])
+	mocks.listActiveFollowsByTarget.mockReturnValueOnce(Effect.succeed([]))
 	await runEdge(
 		notifyFollowsOfPublishedPackage({
 			env: { APP_DB: {} } as Env,
@@ -57,9 +59,9 @@ test('a pin move aliases forks even when no follow is active', async () => {
 test('an unchanged listing pin does not emit the fork alias', async () => {
 	mocks.deliverFollowRecords.mockClear()
 	mocks.deliverListingForkAliases.mockClear()
-	mocks.listActiveFollowsByTarget.mockResolvedValueOnce([
-		{ id: 'follow-1', status: 'active' },
-	])
+	mocks.listActiveFollowsByTarget.mockReturnValueOnce(
+		Effect.succeed([{ id: 'follow-1', status: 'active' }]),
+	)
 	await runEdge(
 		notifyFollowsOfPublishedPackage({
 			env: { APP_DB: {} } as Env,

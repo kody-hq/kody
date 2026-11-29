@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -123,12 +124,12 @@ test('guest creation is rate limited per IP', async () => {
 
 test('full access ends after 24 hours, then the account is read-only', () => {
 	const expiresAt = new Date(start.getTime() + guestFullAccessMs).toISOString()
-	expect(runEdge(guestPhase(expiresAt, new Date(start.getTime() + 1000)))).toBe(
-		'active',
-	)
-	expect(runEdge(guestPhase(expiresAt, new Date(Date.parse(expiresAt))))).toBe(
-		'hold',
-	)
+	expect(
+		Effect.runSync(guestPhase(expiresAt, new Date(start.getTime() + 1000))),
+	).toBe('active')
+	expect(
+		Effect.runSync(guestPhase(expiresAt, new Date(Date.parse(expiresAt)))),
+	).toBe('hold')
 })
 
 test('guest result block shows time left and asks for a reminder with 2 hours left', async () => {

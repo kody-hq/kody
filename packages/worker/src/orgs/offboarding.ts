@@ -625,7 +625,7 @@ export const offboardOrgMember = Effect.fn(
 		)
 	}).pipe(
 		Effect.catchCause((cause) =>
-			Effect.gen(function* () {
+			Effect.sync(function () {
 				const error = Cause.squash(cause)
 
 				pinnedWipeError = error
