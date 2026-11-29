@@ -194,9 +194,9 @@ test('warnings and the owner notice name the credentials and say how to allow on
 	expect(notice).toContain('Allow changes despite unmappable credentials')
 })
 
-function effectFromMock(value: unknown): Effect.Effect<any, unknown> {
+function effectFromMock(value: unknown): Effect.Effect<unknown, unknown> {
 	return Effect.isEffect(value)
-		? (value as Effect.Effect<any, unknown>)
+		? (value as Effect.Effect<unknown, unknown>)
 		: Effect.tryPromise({
 				try: async () => await value,
 				catch: (error) => error,

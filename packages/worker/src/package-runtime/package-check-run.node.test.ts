@@ -304,9 +304,9 @@ test('a check run reports an unusable upload as a failed check without running a
 	expect(missing.result?.checks[0]?.message).toMatch(/expired or is missing/)
 })
 
-function effectFromMock(value: unknown): Effect.Effect<any, unknown> {
+function effectFromMock(value: unknown): Effect.Effect<unknown, unknown> {
 	return Effect.isEffect(value)
-		? (value as Effect.Effect<any, unknown>)
+		? (value as Effect.Effect<unknown, unknown>)
 		: Effect.tryPromise({
 				try: async () => await value,
 				catch: (error) => error,

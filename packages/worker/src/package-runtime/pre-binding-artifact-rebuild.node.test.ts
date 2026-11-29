@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('./published-importable-artifact-backfill.ts', () => ({
 	listCandidatePackages: (...args: Array<unknown>) =>
-		Effect.sync(() => mocks.listCandidatePackages(...args)),
+		effectFromMock(mocks.listCandidatePackages(...args)),
 }))
 vi.mock('#worker/package-registry/source.ts', () => ({
 	loadPackageSourceRowForUser: (...args: Array<unknown>) =>
@@ -23,7 +23,7 @@ vi.mock('#worker/package-registry/source.ts', () => ({
 }))
 vi.mock('./published-bundle-artifacts.ts', () => ({
 	loadPublishedBundleArtifactsForPackageTargets: (...args: Array<unknown>) =>
-		Effect.sync(() =>
+		effectFromMock(
 			mocks.loadPublishedBundleArtifactsForPackageTargets(...args),
 		),
 	publishedBundleArtifactForPackageTarget: ({
@@ -320,9 +320,9 @@ test('apply fails when the published commit moves during the rebuild', async () 
 	expect(result).toMatchObject({ rebuiltPackages: 0, failedPackages: 1 })
 })
 
-function effectFromMock(value: unknown): Effect.Effect<any, unknown> {
+function effectFromMock(value: unknown): Effect.Effect<unknown, unknown> {
 	return Effect.isEffect(value)
-		? (value as Effect.Effect<any, unknown>)
+		? (value as Effect.Effect<unknown, unknown>)
 		: Effect.tryPromise({
 				try: async () => await value,
 				catch: (error) => error,

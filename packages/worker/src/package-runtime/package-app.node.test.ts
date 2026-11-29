@@ -1900,9 +1900,9 @@ test('package app events.dispatch emits as the app, or as the bound package for 
 	expect(packageAppRuntimeMock.packageEventDispatches).toHaveLength(2)
 })
 
-function effectFromMock(value: unknown): Effect.Effect<any, unknown> {
+function effectFromMock(value: unknown): Effect.Effect<unknown, unknown> {
 	return Effect.isEffect(value)
-		? (value as Effect.Effect<any, unknown>)
+		? (value as Effect.Effect<unknown, unknown>)
 		: Effect.tryPromise({
 				try: async () => await value,
 				catch: (error) => error,

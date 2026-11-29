@@ -1301,9 +1301,9 @@ test('locked package with failing checks answers checks_failed, never locked or 
 	expect(mockModule.updateEntitySource).not.toHaveBeenCalled()
 })
 
-function effectFromMock(value: unknown): Effect.Effect<any, unknown> {
+function effectFromMock(value: unknown): Effect.Effect<unknown, unknown> {
 	return Effect.isEffect(value)
-		? (value as Effect.Effect<any, unknown>)
+		? (value as Effect.Effect<unknown, unknown>)
 		: Effect.tryPromise({
 				try: async () => await value,
 				catch: (error) => error,

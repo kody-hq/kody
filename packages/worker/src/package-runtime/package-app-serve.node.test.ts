@@ -2093,9 +2093,9 @@ test('/_assets/ is the normal 404 when the served commit has no kody.app', async
 	expect(mockModule.loadPackageSourceBySourceId).not.toHaveBeenCalled()
 })
 
-function effectFromMock(value: unknown): Effect.Effect<any, unknown> {
+function effectFromMock(value: unknown): Effect.Effect<unknown, unknown> {
 	return Effect.isEffect(value)
-		? (value as Effect.Effect<any, unknown>)
+		? (value as Effect.Effect<unknown, unknown>)
 		: Effect.tryPromise({
 				try: async () => await value,
 				catch: (error) => error,
