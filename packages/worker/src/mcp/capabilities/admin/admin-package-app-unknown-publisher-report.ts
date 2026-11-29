@@ -13,9 +13,7 @@ const outputSchema = z.object({
 		.number()
 		.int()
 		.nonnegative()
-		.describe(
-			'Live app packages whose last publish had no known person and that have no Owner-picked runs-as person.',
-		),
+		.describe('Live app packages whose last publish had no known person.'),
 	personalOrgApps: z
 		.number()
 		.int()
@@ -26,7 +24,7 @@ const outputSchema = z.object({
 		.int()
 		.nonnegative()
 		.describe(
-			'Of those, apps in a team org: no one to run as until an Owner publishes or picks someone.',
+			'Of those, apps in a team org: no one to run as until someone publishes again.',
 		),
 })
 
@@ -46,7 +44,6 @@ export async function buildPackageAppUnknownPublisherReport(
 			FROM package_app_authority a
 			JOIN saved_packages p ON p.id = a.package_id AND p.user_id = a.owner_id
 			WHERE a.publisher_unknown = 1
-				AND TRIM(COALESCE(a.runs_as_person_id, '')) = ''
 				AND p.has_app = 1${andLiveDeletedAtSql('p')}`,
 		)
 		.first<{ total: number; personal: number }>()
@@ -65,7 +62,7 @@ export const adminPackageAppUnknownPublisherReportCapability =
 		name: 'adminPackageAppUnknownPublisherReport',
 		contextRuns: 'deny',
 		description:
-			'Read-only counts of live app packages whose last publish had no known person (publisher_unknown) and no Owner-picked runs-as person, split into personal orgs (run as the org owner) and team orgs (no one to run as). Counts only. Admin-only.',
+			'Read-only counts of live app packages whose last publish had no known person (publisher_unknown), split into personal orgs (run as the org owner) and team orgs (no one to run as). Counts only. Admin-only.',
 		keywords: [
 			'admin',
 			'package app',

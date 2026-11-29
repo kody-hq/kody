@@ -6,10 +6,6 @@ import { deletePackageCapability } from './delete-package.ts'
 import { enablementDisableCapability } from './enablement-disable.ts'
 import { enablementEnableCapability } from './enablement-enable.ts'
 import { enablementListCapability } from './enablement-list.ts'
-import {
-	packageAppRunsAsGetCapability,
-	packageAppRunsAsSetCapability,
-} from './package-app-runs-as.ts'
 import { getGitRemoteCapability } from './get-git-remote.ts'
 import { getPackageCapability } from './get-package.ts'
 import { listPackagesCapability } from './list-packages.ts'
@@ -78,7 +74,5 @@ export const packagesDomain = defineDomain({
 		enablementDisableCapability,
 		approvalPendingListCapability,
 		approvalBundleCreateCapability,
-		packageAppRunsAsGetCapability,
-		packageAppRunsAsSetCapability,
 	],
 })

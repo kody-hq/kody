@@ -363,28 +363,27 @@ The app's authority depends on the `profiles` flag:
   [profile contract tests](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts)
   and
   [ADR 0104](../contributing/decisions/0104-package-apps-act-as-a-publisher-profile.md).
-- **Profiles disabled:** The app acts as the publisher unless an Owner or Admin
-  picks someone else with
-  [`packageAppRunsAsSet`](../../packages/worker/src/mcp/capabilities/packages/package-app-runs-as.ts)
-  (`username: null` goes back to the publisher). With neither a pick nor a
-  recorded publisher, a personal-org app acts as the org owner; a team-org app
-  has nobody to act as. A publish does not overwrite the pick. See the
+- **Profiles disabled:** The app acts as its last publisher. With no recorded
+  publisher, a personal-org app acts as the org owner, and a team-org app has
+  nobody to act as. See the
   [runs-as contract tests](../../packages/worker/src/package-runtime/package-app-authority.node.test.ts).
+
+Nobody picks who an app acts as. To change it, publish the app again as the
+person it should act as.
 
 The owning org pays for the app, with the exceptions in
 [Who pays for visits](#who-pays-for-visits). The acting person's authority backs
 publisher credential calls. Executor needs use the visitor's connected
-credentials when the app declares them. `packageAppRunsAsGet` identifies the
-acting person or explains why app authority is unavailable.
+credentials when the app declares them. `packageGet` returns
+`app_runs_as_warning` when app authority is unavailable.
 
 From app server code, `kody.appPublisherGet({})` returns that person:
 `{ user_id, username, email, display_name, org: { slug }, source }`, where
-`source` is `"explicit"` (an Owner or Admin chose them), `"publisher"`, or
-`"personal-org"`. Fields are snake_case, like `metaGetCurrentUser`. It needs no
-`kody.app.capabilities` entry, and it throws the same runs-as error as other
-calls when the app has no one to run as. Use it when the app wants the publisher
-(for example a "contact the owner" link); use `kody.metaGetCurrentUser({})` for
-the visitor.
+`source` is `"publisher"` or `"personal-org"`. Fields are snake_case, like
+`metaGetCurrentUser`. It needs no `kody.app.capabilities` entry, and it throws
+the same runs-as error as other calls when the app has no one to run as. Use it
+when the app wants the publisher (for example a "contact the owner" link); use
+`kody.metaGetCurrentUser({})` for the visitor.
 
 To check whether the visitor is the person the app runs as, compare user ids:
 
@@ -396,8 +395,7 @@ const isPublisher = me.user_id === publisher.user_id
 
 The `X-Kody-Visitor` header's `userId` and the OAuth helper's user id are the
 same value as `me.user_id`. The visitor's org role does not identify the person
-the app runs as. `packageAppRunsAsGet` (an MCP capability, not an app function)
-returns only `runs_as: { username, source }`, with no user id.
+the app runs as.
 
 - The
   [runs-as resolver](../../packages/worker/src/package-runtime/package-app-authority.ts)

@@ -61,7 +61,7 @@ export type PackageAppAuthorityScope = {
 }
 
 /** Where the runs-as person came from. */
-export type PackageAppRunsAsSource = 'explicit' | 'publisher' | 'personal-org'
+export type PackageAppRunsAsSource = 'publisher' | 'personal-org'
 
 export type PackageAppRunsAs =
 	| {
@@ -83,9 +83,9 @@ export type PackageAppRunsAs =
 
 export const packageAppRunsAsUnavailableMessages = {
 	'not-set':
-		'This app has no one to run as. An owner of its org must publish it again or choose who it runs as.',
+		'This app has no one to run as. An owner of its org must publish it again, as the person the app should act as.',
 	'person-unavailable':
-		'This app runs as a person who can no longer act for its org. An owner of its org must choose who it runs as.',
+		"This app's publisher can no longer act for its org. An owner of its org must publish it again, as the person the app should act as.",
 	'profile-unavailable':
 		"This app's access was revoked or has not been set up. Its publisher must publish it again, as the person the app should act as.",
 	'lookup-failed': 'Kody could not check who this app runs as. Try again.',
@@ -169,28 +169,16 @@ async function resolveCandidate(
 ): Promise<Candidate | null> {
 	const row = await db
 		.prepare(
-			`SELECT runs_as_person_id, published_by_person_id
-			 FROM package_app_authority
+			`SELECT published_by_person_id FROM package_app_authority
 			 WHERE package_id = ? AND owner_id = ?`,
 		)
 		.bind(scope.packageId, scope.orgId)
-		.first<{
-			runs_as_person_id: string | null
-			published_by_person_id: string | null
-		}>()
+		.first<{ published_by_person_id: string | null }>()
 	const publisher = row?.published_by_person_id?.trim()
 	// Behind the profiles flag the app acts as its publisher's derived
-	// profile, never as a chosen person or a personal-org fallback.
+	// profile, never as a personal-org fallback.
 	if (publisher && (await isProfilesEnabledFor(db, publisher, scope.orgId))) {
 		return { personId: publisher, source: 'publisher', profiled: true }
-	}
-	const explicit = row?.runs_as_person_id?.trim()
-	if (explicit) {
-		return {
-			personId: explicit,
-			source: 'explicit',
-			...(publisher ? { publisherId: publisher } : {}),
-		}
 	}
 	// An unknown publisher clears `published_by_person_id`, so a personal org
 	// still falls through to its owner (its only person) and a team org fails
@@ -305,9 +293,7 @@ async function resolveRunsAs(
 	}
 }
 
-/**
- * Record the publisher without changing the stored owner pick.
- */
+/** Record who published the app; the app acts as them. */
 export async function recordPackageAppPublisher(input: {
 	db: D1Database
 	scope: PackageAppAuthorityScope
@@ -627,33 +613,6 @@ export async function packageAppProfileIsCurrent(input: {
 		publisherId,
 	})
 	return profile.status === 'ready'
-}
-
-/** Choose who an app runs as; null goes back to the publisher. */
-export async function setPackageAppRunsAsPerson(input: {
-	db: D1Database
-	scope: PackageAppAuthorityScope
-	personId: string | null
-	now?: Date
-}) {
-	await input.db
-		.prepare(
-			`INSERT INTO package_app_authority
-			 (package_id, owner_id, runs_as_person_id, updated_at)
-			 VALUES (?, ?, ?, ?)
-			 ON CONFLICT(package_id) DO UPDATE SET
-				owner_id = excluded.owner_id,
-				runs_as_person_id = excluded.runs_as_person_id,
-				updated_at = excluded.updated_at`,
-		)
-		.bind(
-			input.scope.packageId,
-			input.scope.orgId,
-			input.personId?.trim() || null,
-			(input.now ?? new Date()).toISOString(),
-		)
-		.run()
-	forgetPackageAppRunsAs(input.scope)
 }
 
 /** The Sign in with Kody grant a visitor gave this app, read live. */

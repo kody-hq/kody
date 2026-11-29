@@ -349,8 +349,7 @@ await resend.fetch('/emails', { method: 'POST', body: JSON.stringify(email) })
 
 #### Publisher-supplied credentials in apps
 
-Package apps run as their runs-as person (the publisher, unless an Owner picks
-someone else); see
+Package apps act as their publisher; see
 [who the app runs as](../guides/package-apps.md#who-the-app-runs-as). That
 person supplies publisher credentials through `credential(key)`. Executor needs
 are documented below and in
