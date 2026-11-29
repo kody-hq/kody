@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { stagingSummaryKey } from '@kody-internal/shared/backup-staging.ts'
@@ -48,38 +50,46 @@ function etagFor(bytes: Uint8Array) {
 function createMemoryS3() {
 	const objects = new Map<string, { bytes: Uint8Array; etag: string }>()
 	const client: DrBackupS3Client = {
-		async head(key) {
-			const entry = objects.get(key)
-			return entry
-				? { exists: true, status: 200, etag: entry.etag }
-				: { exists: false, status: 404, etag: null }
+		head(key) {
+			return legacy('test.head', async () => {
+				const entry = objects.get(key)
+				return entry
+					? { exists: true, status: 200, etag: entry.etag }
+					: { exists: false, status: 404, etag: null }
+			})
 		},
-		async getText(key) {
-			const entry = objects.get(key)
-			if (!entry) return null
-			return {
-				text: new TextDecoder().decode(entry.bytes),
-				etag: entry.etag,
-			}
+		getText(key) {
+			return legacy('test.getText', async () => {
+				const entry = objects.get(key)
+				if (!entry) return null
+				return {
+					text: new TextDecoder().decode(entry.bytes),
+					etag: entry.etag,
+				}
+			})
 		},
-		async getBytes(key) {
-			return objects.get(key)?.bytes ?? null
+		getBytes(key) {
+			return legacy('test.getBytes', async () => {
+				return objects.get(key)?.bytes ?? null
+			})
 		},
-		async put(key, body, options: DrBackupS3PutOptions = {}) {
-			const existing = objects.get(key)
-			if (options.ifNoneMatch === '*' && existing) {
-				throw new DrBackupPreconditionFailedError(key)
-			}
-			if (options.ifMatch) {
-				if (!existing || existing.etag !== options.ifMatch) {
+		put(key, body, options: DrBackupS3PutOptions = {}) {
+			return legacy('test.put', async () => {
+				const existing = objects.get(key)
+				if (options.ifNoneMatch === '*' && existing) {
 					throw new DrBackupPreconditionFailedError(key)
 				}
-			}
-			const bytes =
-				typeof body === 'string' ? new TextEncoder().encode(body) : body
-			const etag = etagFor(bytes)
-			objects.set(key, { bytes, etag })
-			return { etag }
+				if (options.ifMatch) {
+					if (!existing || existing.etag !== options.ifMatch) {
+						throw new DrBackupPreconditionFailedError(key)
+					}
+				}
+				const bytes =
+					typeof body === 'string' ? new TextEncoder().encode(body) : body
+				const etag = etagFor(bytes)
+				objects.set(key, { bytes, etag })
+				return { etag }
+			})
 		},
 	}
 	return { client, objects }
@@ -153,30 +163,33 @@ test('dr-export maintenance finishes a stranded day, then reports it complete', 
 	})
 	const { client } = createMemoryS3()
 	const env = createEnv()
-	let nowMs = 1_000_000
+	let nowMs = Date.parse('2026-07-24T12:00:00.000Z')
 	using _dateNow = vi.spyOn(Date, 'now').mockImplementation(() => nowMs)
 	const originalPut = client.put.bind(client)
-	client.put = async (key, body, options) => {
-		const result = await originalPut(key, body, options)
-		// Strand the night: exhaust the budget after the first storage dump.
-		if (key.includes('/storage/') && key.endsWith('.ndjson')) {
-			nowMs += 50_000
-		}
-		return result
-	}
+	client.put = (key, body, options) =>
+		legacy('test.fake', async () => {
+			const result = await runEdge(originalPut(key, body, options))
+			// Strand the night: exhaust the budget after the first storage dump.
+			if (key.includes('/storage/') && key.endsWith('.ndjson')) {
+				nowMs += 50_000
+			}
+			return result
+		})
 
-	const nightly = await runDrExportTick({
-		env,
-		now: new Date('2026-07-23T06:10:00.000Z'),
-		timeBudgetMs: 20_000,
-		s3: client,
-	})
+	const nightly = await runEdge(
+		runDrExportTick({
+			env,
+			now: new Date('2026-07-23T06:10:00.000Z'),
+			timeBudgetMs: 20_000,
+			s3: client,
+		}),
+	)
 	expect(nightly.summaryWritten).toBe(false)
-	nowMs = 1_000_000
+	nowMs = Date.parse('2026-07-24T12:00:00.000Z')
 	client.put = originalPut
 
 	const operatorExport = (body: unknown) =>
-		handleDrExportRequest(postRequest(body), env, client)
+		runEdge(handleDrExportRequest(postRequest(body), env, client))
 	const response = await operatorExport({ day: '2026-07-23' })
 	expect(response.status).toBe(200)
 	const result = (await response.json()) as {
@@ -188,7 +201,9 @@ test('dr-export maintenance finishes a stranded day, then reports it complete', 
 		summaryWritten: true,
 	})
 	expect(result.ticks.every((tick) => tick.mode === 'operator')).toBe(true)
-	expect(await client.getText(stagingSummaryKey('2026-07-23'))).toBeTruthy()
+	expect(
+		await runEdge(client.getText(stagingSummaryKey('2026-07-23'))),
+	).toBeTruthy()
 
 	const skipped = { ok: true, summaryWritten: false, skipped: true }
 	expect(
@@ -203,24 +218,30 @@ test('dr-export maintenance enforces auth, configuration, and input validation',
 	const { client } = createMemoryS3()
 	const env = createEnv()
 
-	const nonPost = await handleDrExportRequest(
-		new Request('https://worker.example/__maintenance/dr-export'),
-		env,
-		client,
+	const nonPost = await runEdge(
+		handleDrExportRequest(
+			new Request('https://worker.example/__maintenance/dr-export'),
+			env,
+			client,
+		),
 	)
 	expect(nonPost.status).toBe(405)
 
-	const unconfigured = await handleDrExportRequest(
-		postRequest({ day: '2026-07-23' }),
-		{ ...env, DR_RESTORE_SECRET: undefined } as unknown as Env,
-		client,
+	const unconfigured = await runEdge(
+		handleDrExportRequest(
+			postRequest({ day: '2026-07-23' }),
+			{ ...env, DR_RESTORE_SECRET: undefined } as unknown as Env,
+			client,
+		),
 	)
 	expect(unconfigured.status).toBe(503)
 
-	const badBearer = await handleDrExportRequest(
-		postRequest({ day: '2026-07-23' }, 'wrong-secret'),
-		env,
-		client,
+	const badBearer = await runEdge(
+		handleDrExportRequest(
+			postRequest({ day: '2026-07-23' }, 'wrong-secret'),
+			env,
+			client,
+		),
 	)
 	expect(badBearer.status).toBe(401)
 
@@ -234,7 +255,9 @@ test('dr-export maintenance enforces auth, configuration, and input validation',
 		[{ day: '2999-01-01' }, expect.stringContaining('future')],
 	]
 	for (const [body, error] of invalidBodies) {
-		const response = await handleDrExportRequest(postRequest(body), env, client)
+		const response = await runEdge(
+			handleDrExportRequest(postRequest(body), env, client),
+		)
 		expect(response.status).toBe(500)
 		expect(await response.json()).toMatchObject({ ok: false, error })
 	}

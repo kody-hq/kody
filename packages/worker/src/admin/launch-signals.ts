@@ -3,6 +3,8 @@
  * GROUP BY — the page never pages users or fans out per-account reads.
  */
 
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import { classifyMcpClientName } from '#universal/connected-mcp-agents.ts'
 import type {
@@ -99,11 +101,13 @@ function planSlices(
 		)
 }
 
-export async function loadAdminLaunchSignals(input: {
+export const loadAdminLaunchSignals = Effect.fn(
+	'launch-signals.loadAdminLaunchSignals',
+)(function* (input: {
 	db: D1Database
 	env: BillingEnv
 	now: Date
-}): Promise<AdminInsightsLaunchSignals> {
+}): Effect.fn.Return<AdminInsightsLaunchSignals, unknown> {
 	const nowIso = input.now.toISOString()
 	// last_active_at is a UTC-day stamp (first activity that day). Rolling
 	// hour cutoffs drop users whose stamp is earlier the same calendar day
@@ -116,10 +120,12 @@ export async function loadAdminLaunchSignals(input: {
 	const catalog = resolveStripePriceCatalog(input.env)
 
 	const [totals, paidRows, effectiveRows, clientRows, openFeedback] =
-		await Promise.all([
-			input.db
-				.prepare(
-					`SELECT
+		yield* Effect.all(
+			[
+				d1('launch-signals.anon', () =>
+					input.db
+						.prepare(
+							`SELECT
 						COUNT(*) AS signed_up,
 						SUM(CASE WHEN u.email_verified_at IS NOT NULL THEN 1 ELSE 0 END) AS verified,
 						SUM(CASE WHEN u.first_mcp_connected_at IS NOT NULL THEN 1 ELSE 0 END) AS first_mcp,
@@ -156,24 +162,26 @@ export async function loadAdminLaunchSignals(input: {
 					 FROM users u
 					 LEFT JOIN orgs o ON o.id = COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id)${andLiveDeletedAtSql('o')}
 					 WHERE u.deleting_at IS NULL${andLiveDeletedAtSql('u')}`,
-				)
-				.bind(
-					platformPublicOpenedDay,
-					platformPublicOpenedDay,
-					platformPublicOpenedDay,
-					platformPublicOpenedDay,
-					platformPublicOpenedDay,
-					platformPublicOpenedDay,
-					active24hDay,
-					active48hDay,
-					active7dDay,
-					nowIso,
-					nowIso,
-				)
-				.first<LaunchTotalsRow>(),
-			input.db
-				.prepare(
-					`SELECT COALESCE(o.stripe_plan, '') AS stripe_plan,
+						)
+						.bind(
+							platformPublicOpenedDay,
+							platformPublicOpenedDay,
+							platformPublicOpenedDay,
+							platformPublicOpenedDay,
+							platformPublicOpenedDay,
+							platformPublicOpenedDay,
+							active24hDay,
+							active48hDay,
+							active7dDay,
+							nowIso,
+							nowIso,
+						)
+						.first<LaunchTotalsRow>(),
+				),
+				d1('launch-signals.anon', () =>
+					input.db
+						.prepare(
+							`SELECT COALESCE(o.stripe_plan, '') AS stripe_plan,
 						COALESCE(o.stripe_price_id, '') AS stripe_price_id,
 						COUNT(*) AS n
 					 FROM users u
@@ -182,11 +190,13 @@ export async function loadAdminLaunchSignals(input: {
 						AND o.stripe_plan IN ('standard', 'pro')
 						${andLiveDeletedAtSql('u')}
 					 GROUP BY 1, 2`,
-				)
-				.all<PaidPriceRow>(),
-			input.db
-				.prepare(
-					`SELECT
+						)
+						.all<PaidPriceRow>(),
+				),
+				d1('launch-signals.anon', () =>
+					input.db
+						.prepare(
+							`SELECT
 						CASE
 							WHEN o.plan = 'max' THEN 'max'
 							WHEN o.plan = 'pro' OR o.stripe_plan = 'pro' THEN 'pro'
@@ -203,27 +213,34 @@ export async function loadAdminLaunchSignals(input: {
 					 WHERE u.deleting_at IS NULL
 						${andLiveDeletedAtSql('u')}
 					 GROUP BY 1`,
-				)
-				.bind(nowIso, nowIso)
-				.all<NamedCountRow>(),
-			input.db
-				.prepare(
-					`SELECT COALESCE(mcp_client_name, '') AS name, COUNT(*) AS n
+						)
+						.bind(nowIso, nowIso)
+						.all<NamedCountRow>(),
+				),
+				d1('launch-signals.anon', () =>
+					input.db
+						.prepare(
+							`SELECT COALESCE(mcp_client_name, '') AS name, COUNT(*) AS n
 					 FROM users
 					 WHERE deleting_at IS NULL
 						AND first_mcp_connected_at IS NOT NULL
 						${andLiveDeletedAtSql()}
 					 GROUP BY 1`,
-				)
-				.all<NamedCountRow>(),
-			input.db
-				.prepare(
-					`SELECT COUNT(*) AS n
+						)
+						.all<NamedCountRow>(),
+				),
+				d1('launch-signals.anon', () =>
+					input.db
+						.prepare(
+							`SELECT COUNT(*) AS n
 					 FROM platform_feedback
 					 WHERE status = 'open'`,
-				)
-				.first<CountRow>(),
-		])
+						)
+						.first<CountRow>(),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
 
 	const paid = foldPaidSlices(paidRows.results ?? [], catalog)
 	const ladderLegacy = toCount(totals?.ladder_legacy)
@@ -297,7 +314,7 @@ export async function loadAdminLaunchSignals(input: {
 		mcpClients: foldMcpClients(clientRows.results ?? []),
 		openPlatformFeedback: toCount(openFeedback?.n),
 	}
-}
+})
 
 function foldPaidSlices(
 	rows: ReadonlyArray<PaidPriceRow>,

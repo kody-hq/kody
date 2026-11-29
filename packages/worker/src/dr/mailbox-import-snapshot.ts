@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
 	assertMailboxCanonicalIsoTimestamp,
@@ -504,13 +506,11 @@ export function parseMailboxDumpRows(
 	const lines = text.length === 0 ? [] : text.split('\n')
 	if (lines.at(-1) === '') lines.pop()
 	const rows = lines.map((line) => {
-		try {
-			return parseDumpRow(JSON.parse(line) as unknown)
-		} catch (error) {
-			throw failure(
-				`mailbox dump contains invalid row: ${getErrorMessage(error)}`,
-			)
-		}
+		return Result.getOrThrowWith(
+			Result.try(() => parseDumpRow(JSON.parse(line) as unknown)),
+			(error) =>
+				failure(`mailbox dump contains invalid row: ${getErrorMessage(error)}`),
+		)
 	})
 	if (rows.length !== entryCount) {
 		throw failure(
@@ -531,11 +531,13 @@ export type MailboxDumpSummary = {
  * Validate a dump one part at a time, retaining IDs, references, attachment
  * metadata, and row counts across parts.
  */
-export async function summarizeMailboxDump(input: {
+export const summarizeMailboxDump = Effect.fn(
+	'mailbox-import-snapshot.summarizeMailboxDump',
+)(function* (input: {
 	partCount: number
-	loadPart: (index: number) => Promise<Array<MailboxExportRow>>
+	loadPart: (index: number) => Effect.Effect<Array<MailboxExportRow>, unknown>
 	onRow: (row: MailboxExportRow) => void
-}): Promise<MailboxDumpSummary> {
+}): Effect.fn.Return<MailboxDumpSummary, unknown> {
 	const idsByKind = {
 		thread: new Set<string>(),
 		message: new Set<string>(),
@@ -548,7 +550,7 @@ export async function summarizeMailboxDump(input: {
 	const partCounts: Array<Record<MailboxDumpRowKind, number>> = []
 	for (let index = 0; index < input.partCount; index += 1) {
 		const counts = { thread: 0, message: 0, attachment: 0, delivery_event: 0 }
-		for (const row of await input.loadPart(index)) {
+		for (const row of yield* input.loadPart(index)) {
 			if (idsByKind[row.kind].has(row.row.id)) {
 				throw failure(`mailbox dump contains a duplicate ${row.kind} id`)
 			}
@@ -612,4 +614,4 @@ export async function summarizeMailboxDump(input: {
 		attachmentsByMessage,
 		partCounts,
 	}
-}
+})

@@ -3,7 +3,11 @@
  * reads this instead of fanning out per-user Durable Object RPCs.
  */
 
-import { mapWithConcurrency } from '#worker/concurrency.ts'
+import * as Effect from 'effect/Effect'
+import { recoverThrown } from '#worker/admin/recover-thrown.ts'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RunLogAdminInsightsSnapshot } from '#worker/run-records/admin-insights-snapshot.ts'
 import { getAdminInsightsSnapshot } from '#worker/run-records/service.ts'
@@ -66,43 +70,58 @@ export function missingRunLogInsights(): AggregatedRunLogInsights {
 	}
 }
 
-export async function readAdminInsightsRunLogSnapshot(
+export const readAdminInsightsRunLogSnapshot = Effect.fn(
+	'insights-runlog-snapshot.readAdminInsightsRunLogSnapshot',
+)(function* (
 	kv: KVNamespace | undefined,
-): Promise<AggregatedRunLogInsights> {
+): Effect.fn.Return<AggregatedRunLogInsights, unknown> {
 	if (!kv) return missingRunLogInsights()
-	try {
-		const snapshot = await kv.get<AdminInsightsRunLogSnapshot>(
-			adminInsightsRunLogSnapshotKvKey,
-			'json',
+	const tried = yield* Effect.gen(function* () {
+		const snapshot = yield* legacy('get', () =>
+			kv.get<AdminInsightsRunLogSnapshot>(
+				adminInsightsRunLogSnapshotKvKey,
+				'json',
+			),
 		)
-		if (!snapshot || snapshot.version !== 1) return missingRunLogInsights()
+		if (!snapshot || snapshot.version !== 1)
+			return { done: true as const, value: missingRunLogInsights() }
 		return {
-			usersAttempted: snapshot.usersAttempted,
-			usersLoaded: snapshot.usersLoaded,
-			complete: snapshot.complete,
-			snapshotUpdatedAt: snapshot.snapshotUpdatedAt,
-			workflowStatuses: snapshot.workflowStatuses,
-			workflowRuns: snapshot.workflowRuns,
-			jobSuccessRuns: snapshot.jobSuccessRuns,
-			jobErrorRuns: snapshot.jobErrorRuns,
-			packageRunSucceededUsers: snapshot.packageRunSucceededUsers,
-			packageActivatedUsers: snapshot.packageActivatedUsers,
-			medianHoursToActivation: snapshot.medianHoursToActivation,
+			done: true as const,
+			value: {
+				usersAttempted: snapshot.usersAttempted,
+				usersLoaded: snapshot.usersLoaded,
+				complete: snapshot.complete,
+				snapshotUpdatedAt: snapshot.snapshotUpdatedAt,
+				workflowStatuses: snapshot.workflowStatuses,
+				workflowRuns: snapshot.workflowRuns,
+				jobSuccessRuns: snapshot.jobSuccessRuns,
+				jobErrorRuns: snapshot.jobErrorRuns,
+				packageRunSucceededUsers: snapshot.packageRunSucceededUsers,
+				packageActivatedUsers: snapshot.packageActivatedUsers,
+				medianHoursToActivation: snapshot.medianHoursToActivation,
+			},
 		}
-	} catch (error) {
-		console.warn('admin-insights-run-log-snapshot-read-failed', { error })
-		return missingRunLogInsights()
-	}
-}
+	}).pipe(
+		recoverThrown((error) =>
+			Effect.sync(() => {
+				console.warn('admin-insights-run-log-snapshot-read-failed', { error })
+				return { done: true as const, value: missingRunLogInsights() }
+			}),
+		),
+	)
+	return tried.value
+})
 
-export async function refreshAdminInsightsRunLogSnapshot(input: {
+export const refreshAdminInsightsRunLogSnapshot = Effect.fn(
+	'insights-runlog-snapshot.refreshAdminInsightsRunLogSnapshot',
+)(function* (input: {
 	env: Env
 	now?: Date
-}): Promise<AggregatedRunLogInsights> {
-	const { users, truncated } = await listNonDeletingInsightsUsers(
+}): Effect.fn.Return<AggregatedRunLogInsights, unknown> {
+	const { users, truncated } = yield* listNonDeletingInsightsUsers(
 		input.env.APP_DB,
 	)
-	const aggregated = await aggregateRunLogInsights({
+	const aggregated = yield* aggregateRunLogInsights({
 		env: input.env,
 		users,
 	})
@@ -110,36 +129,49 @@ export async function refreshAdminInsightsRunLogSnapshot(input: {
 		version: 1,
 		...aggregated,
 		complete: aggregated.complete && !truncated,
-		snapshotUpdatedAt: (input.now ?? new Date()).toISOString(),
+		snapshotUpdatedAt: (
+			input.now ?? new Date(yield* Clock.currentTimeMillis)
+		).toISOString(),
 	}
 	if (!input.env.BUNDLE_ARTIFACTS_KV) {
 		throw new Error('BUNDLE_ARTIFACTS_KV is required for RunLog snapshots.')
 	}
-	await input.env.BUNDLE_ARTIFACTS_KV.put(
-		adminInsightsRunLogSnapshotKvKey,
-		JSON.stringify(snapshot),
+	yield* legacy('put', () =>
+		input.env.BUNDLE_ARTIFACTS_KV.put(
+			adminInsightsRunLogSnapshotKvKey,
+			JSON.stringify(snapshot),
+		),
 	)
 	return {
 		...aggregated,
 		complete: snapshot.complete,
 		snapshotUpdatedAt: snapshot.snapshotUpdatedAt,
 	}
-}
+})
 
-async function listNonDeletingInsightsUsers(db: D1Database): Promise<{
-	users: Array<InsightsUserRow>
-	truncated: boolean
-}> {
-	const rows = await db
-		.prepare(
-			`SELECT stable_user_id, email_verified_at
+const listNonDeletingInsightsUsers = Effect.fn(
+	'insights-runlog-snapshot.listNonDeletingInsightsUsers',
+)(function* (db: D1Database): Effect.fn.Return<
+	{
+		users: Array<InsightsUserRow>
+		truncated: boolean
+	},
+	unknown
+> {
+	const rows = yield* d1(
+		'insights-runlog-snapshot.listNonDeletingInsightsUsers',
+		() =>
+			db
+				.prepare(
+					`SELECT stable_user_id, email_verified_at
 			 FROM users
 			 WHERE deleting_at IS NULL
 			   AND stable_user_id IS NOT NULL${andLiveDeletedAtSql()}
 			 ORDER BY stable_user_id LIMIT ?`,
-		)
-		.bind(adminInsightsRunLogMaxUsersPerTick + 1)
-		.all<InsightsUserRow>()
+				)
+				.bind(adminInsightsRunLogMaxUsersPerTick + 1)
+				.all<InsightsUserRow>(),
+	)
 	const eligible = (rows.results ?? []).filter(
 		(row) =>
 			typeof row.stable_user_id === 'string' && row.stable_user_id !== '',
@@ -151,38 +183,47 @@ async function listNonDeletingInsightsUsers(db: D1Database): Promise<{
 			: eligible,
 		truncated,
 	}
-}
+})
 
-async function aggregateRunLogInsights(input: {
+const aggregateRunLogInsights = Effect.fn(
+	'insights-runlog-snapshot.aggregateRunLogInsights',
+)(function* (input: {
 	env: Env
 	users: ReadonlyArray<InsightsUserRow>
-}): Promise<AggregatedRunLogInsights> {
+}): Effect.fn.Return<AggregatedRunLogInsights, unknown> {
 	if (input.users.length === 0) return emptyRunLogInsights
 
-	const snapshots = await mapWithConcurrency(
+	const snapshots = yield* Effect.forEach(
 		input.users,
-		adminInsightsRunLogConcurrency,
-		async (user) => {
-			try {
-				const snapshot = await getAdminInsightsSnapshot({
-					env: input.env,
-					userId: user.stable_user_id,
-				})
-				return { user, snapshot }
-			} catch (error) {
-				// Missing RUN_LOG or a single-user RPC failure must not take down
-				// the hourly snapshot — degrade run-derived charts for that user only.
-				console.warn('admin-insights-run-log-unavailable', {
-					userId: user.stable_user_id,
-					error,
-				})
-				return { user, snapshot: null }
-			}
-		},
+		Effect.fnUntraced(function* (user) {
+			const tried = yield* Effect.gen(function* () {
+				const snapshot = yield* legacy('getAdminInsightsSnapshot', () =>
+					getAdminInsightsSnapshot({
+						env: input.env,
+						userId: user.stable_user_id,
+					}),
+				)
+				return { done: true as const, value: { user, snapshot } }
+			}).pipe(
+				recoverThrown((error) =>
+					Effect.sync(() => {
+						// Missing RUN_LOG or a single-user RPC failure must not take down
+						// the hourly snapshot — degrade run-derived charts for that user only.
+						console.warn('admin-insights-run-log-unavailable', {
+							userId: user.stable_user_id,
+							error,
+						})
+						return { done: true as const, value: { user, snapshot: null } }
+					}),
+				),
+			)
+			return tried.value
+		}),
+		{ concurrency: adminInsightsRunLogConcurrency },
 	)
 
 	return foldRunLogSnapshots(snapshots)
-}
+})
 
 export function foldRunLogSnapshots(
 	entries: ReadonlyArray<{

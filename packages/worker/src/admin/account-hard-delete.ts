@@ -16,6 +16,11 @@
  * Organizations the person does not solely own are not purged. Membership in
  * those organizations is removed by the soft-delete offboarding path.
  */
+import * as Effect from 'effect/Effect'
+import { recoverThrown } from '#worker/admin/recover-thrown.ts'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { accountDeletionApprovalState } from '#universal/account-deletion-approval-state.ts'
 import { nextState } from '@kody-internal/shared/state-machine.ts'
 import {
@@ -61,7 +66,7 @@ import {
 	type AdminAccountDeletionApprovalState,
 	type AdminAccountDeletionSummary,
 } from '#universal/admin-account-deletion.ts'
-import { adminOperationResult } from './operation-result.ts'
+import { adminOperationFailure } from './operation-result.ts'
 
 export class AdminAccountHardDeleteError extends Error {
 	readonly status: number
@@ -126,46 +131,60 @@ function isPaidBilling(manualPlan: string, stripePlan: string | null) {
 	)
 }
 
-async function countQuery(
+const countQuery = Effect.fn('account-hard-delete.countQuery')(function* (
 	db: D1Database,
 	sql: string,
 	params: Array<string | number>,
 ) {
-	const row = await db
-		.prepare(sql)
-		.bind(...params)
-		.first<{ count: number }>()
+	const row = yield* d1('account-hard-delete.countQuery', () =>
+		db
+			.prepare(sql)
+			.bind(...params)
+			.first<{ count: number }>(),
+	)
 	return Number(row?.count ?? 0)
-}
+})
 
-async function countJobsForOwner(env: Env, ownerId: string) {
-	const service = jobsService(env)
-	if (service?.countJobsForUser) {
-		return service.countJobsForUser({ userId: ownerId })
-	}
-	if (service?.listJobIdsForUser) {
-		return (await service.listJobIdsForUser({ userId: ownerId })).length
-	}
-	return jobsData(env).countJobsForUser({ userId: ownerId })
-}
+const countJobsForOwner = Effect.fn('account-hard-delete.countJobsForOwner')(
+	function* (env: Env, ownerId: string) {
+		const service = jobsService(env)
+		const countJobsForUser = service?.countJobsForUser
+		if (countJobsForUser) {
+			return yield* legacy('countJobsForUser', () =>
+				countJobsForUser({ userId: ownerId }),
+			)
+		}
+		if (service?.listJobIdsForUser) {
+			return (yield* legacy('listJobIdsForUser', () =>
+				service.listJobIdsForUser({ userId: ownerId }),
+			)).length
+		}
+		return yield* legacy('countJobsForUser', () =>
+			jobsData(env).countJobsForUser({ userId: ownerId }),
+		)
+	},
+)
 
-async function countAcrossOwners(
-	ownerIds: Array<string>,
-	countOne: (ownerId: string) => Promise<number>,
-) {
-	let total = 0
-	for (const ownerId of ownerIds) total += await countOne(ownerId)
-	return total
-}
+const countAcrossOwners = Effect.fn('account-hard-delete.countAcrossOwners')(
+	function* (
+		ownerIds: Array<string>,
+		countOne: (ownerId: string) => Effect.Effect<number, unknown>,
+	) {
+		let total = 0
+		for (const ownerId of ownerIds) total += yield* countOne(ownerId)
+		return total
+	},
+)
 
-async function loadSoleOwnedNonPersonalOrgs(
-	db: D1Database,
-	userId: OwnerId,
-	personalOrgId: OwnerId,
-) {
-	const memberships = await db
-		.prepare(
-			`SELECT m.org_id AS org_id, o.slug AS slug
+const loadSoleOwnedNonPersonalOrgs = Effect.fn(
+	'account-hard-delete.loadSoleOwnedNonPersonalOrgs',
+)(function* (db: D1Database, userId: OwnerId, personalOrgId: OwnerId) {
+	const memberships = yield* d1(
+		'account-hard-delete.loadSoleOwnedNonPersonalOrgs',
+		() =>
+			db
+				.prepare(
+					`SELECT m.org_id AS org_id, o.slug AS slug
 			 FROM org_memberships m
 			 INNER JOIN orgs o ON o.id = m.org_id
 			 WHERE m.user_id = ?
@@ -173,21 +192,26 @@ async function loadSoleOwnedNonPersonalOrgs(
 			   AND m.org_id != ?
 			   ${andLiveDeletedAtSql('m')}
 			   ${andLiveDeletedAtSql('o')}`,
-		)
-		.bind(userId, personalOrgId)
-		.all<{ org_id: string; slug: string }>()
+				)
+				.bind(userId, personalOrgId)
+				.all<{ org_id: string; slug: string }>(),
+	)
 	const sole: Array<SoleOrg> = []
 	for (const membership of memberships.results ?? []) {
-		const counts = await db
-			.prepare(
-				`SELECT
+		const counts = yield* d1(
+			'account-hard-delete.loadSoleOwnedNonPersonalOrgs',
+			() =>
+				db
+					.prepare(
+						`SELECT
 				   (SELECT COUNT(*) FROM org_memberships
 				    WHERE org_id = ? AND user_id != ?${andLiveDeletedAtSql()}) AS members,
 				   (SELECT COUNT(*) FROM org_memberships
 				    WHERE org_id = ? AND role = 'owner' AND user_id != ?${andLiveDeletedAtSql()}) AS owners`,
-			)
-			.bind(membership.org_id, userId, membership.org_id, userId)
-			.first<{ members: number; owners: number }>()
+					)
+					.bind(membership.org_id, userId, membership.org_id, userId)
+					.first<{ members: number; owners: number }>(),
+		)
 		if (Number(counts?.owners ?? 0) > 0) continue
 		sole.push({
 			orgId: ownerIdFromStored(membership.org_id),
@@ -196,66 +220,72 @@ async function loadSoleOwnedNonPersonalOrgs(
 		})
 	}
 	return sole
-}
+})
 
-async function countLiveAdmins(db: D1Database) {
-	return countQuery(
-		db,
-		`SELECT COUNT(DISTINCT u.id) AS count
+const countLiveAdmins = Effect.fn('account-hard-delete.countLiveAdmins')(
+	function* (db: D1Database) {
+		return yield* countQuery(
+			db,
+			`SELECT COUNT(DISTINCT u.id) AS count
 		 FROM users u
 		 INNER JOIN user_roles ur ON ur.user_id = u.id
 		 INNER JOIN roles r ON r.id = ur.role_id
 		 WHERE r.name = 'admin'${andLiveDeletedAtSql('u')}`,
-		[],
-	)
-}
+			[],
+		)
+	},
+)
 
-async function loadDeletionTarget(
-	db: D1Database,
-	target: AdminUserTarget,
-): Promise<DeletionTarget | null> {
-	const listed = await loadAdminUserByTarget(db, target)
-	if (!listed) return null
-	const row = await db
-		.prepare(
-			`SELECT id, stable_user_id, personal_org_id
+const loadDeletionTarget = Effect.fn('account-hard-delete.loadDeletionTarget')(
+	function* (
+		db: D1Database,
+		target: AdminUserTarget,
+	): Effect.fn.Return<DeletionTarget | null, unknown> {
+		const listed = yield* loadAdminUserByTarget(db, target)
+		if (!listed) return null
+		const row = yield* d1('account-hard-delete.loadDeletionTarget', () =>
+			db
+				.prepare(
+					`SELECT id, stable_user_id, personal_org_id
 			 FROM users
 			 WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
+				)
+				.bind(listed.stableUserId)
+				.first<{
+					id: number
+					stable_user_id: string
+					personal_org_id: string | null
+				}>(),
 		)
-		.bind(listed.stableUserId)
-		.first<{
-			id: number
-			stable_user_id: string
-			personal_org_id: string | null
-		}>()
-	if (!row) return null
-	const stableUserId = ownerIdFromStored(row.stable_user_id)
-	const personalOrgId = personalOrgIdFromUserRow(row)
-	const manualPlan = listed.plan
-	const stripePlan = listed.stripePlan
-	return {
-		dbUserId: row.id,
-		stableUserId,
-		personalOrgId,
-		handle: listed.username,
-		email: listed.email,
-		createdAt: String(listed.created_at),
-		plan: paidPlan(manualPlan, stripePlan),
-		manualPlan,
-		stripePlan,
-		isAdmin: listed.roles.includes('admin'),
-		soleOwnedNonPersonalOrgs: await loadSoleOwnedNonPersonalOrgs(
-			db,
+		if (!row) return null
+		const stableUserId = ownerIdFromStored(row.stable_user_id)
+		const personalOrgId = personalOrgIdFromUserRow(row)
+		const manualPlan = listed.plan
+		const stripePlan = listed.stripePlan
+		return {
+			dbUserId: row.id,
 			stableUserId,
 			personalOrgId,
-		),
-	}
-}
+			handle: listed.username,
+			email: listed.email,
+			createdAt: String(listed.created_at),
+			plan: paidPlan(manualPlan, stripePlan),
+			manualPlan,
+			stripePlan,
+			isAdmin: listed.roles.includes('admin'),
+			soleOwnedNonPersonalOrgs: yield* loadSoleOwnedNonPersonalOrgs(
+				db,
+				stableUserId,
+				personalOrgId,
+			),
+		}
+	},
+)
 
-async function summarize(
+const summarize = Effect.fn('account-hard-delete.summarize')(function* (
 	env: Env,
 	target: DeletionTarget,
-): Promise<AdminAccountDeletionSummary> {
+): Effect.fn.Return<AdminAccountDeletionSummary, unknown> {
 	const db = env.APP_DB
 	const ownerIds = [
 		target.personalOrgId,
@@ -274,77 +304,88 @@ async function summarize(
 		jobs,
 		wallet,
 		liveAdmins,
-	] = await Promise.all([
-		countQuery(
-			db,
-			`SELECT COUNT(*) AS count FROM saved_packages
+	] = yield* Effect.all(
+		[
+			countQuery(
+				db,
+				`SELECT COUNT(*) AS count FROM saved_packages
 			 WHERE user_id IN (${ownerPlaceholders})${andLiveDeletedAtSql()}`,
-			ownerIds,
-		),
-		countAcrossOwners(ownerIds, async (ownerId) => {
-			const [entries, integrations, providers] = await Promise.all([
-				countQuery(
-					db,
-					`SELECT COUNT(*) AS count
+				ownerIds,
+			),
+			countAcrossOwners(
+				ownerIds,
+				Effect.fnUntraced(function* (ownerId) {
+					const [entries, integrations, providers] = yield* Effect.all(
+						[
+							countQuery(
+								db,
+								`SELECT COUNT(*) AS count
 					 FROM secret_entries e
 					 INNER JOIN secret_buckets b ON b.id = e.bucket_id
 					 WHERE b.user_id = ?${andLiveDeletedAtSql('b')}${andLiveDeletedAtSql('e')}`,
-					[ownerId],
-				),
-				countQuery(
-					db,
-					`SELECT COUNT(*) AS count FROM user_integrations
+								[ownerId],
+							),
+							countQuery(
+								db,
+								`SELECT COUNT(*) AS count FROM user_integrations
 					 WHERE user_id = ?${andLiveDeletedAtSql()}`,
-					[ownerId],
-				),
-				countQuery(
-					db,
-					`SELECT COUNT(*) AS count FROM secret_provider_bindings
+								[ownerId],
+							),
+							countQuery(
+								db,
+								`SELECT COUNT(*) AS count FROM secret_provider_bindings
 					 WHERE user_id = ?${andLiveDeletedAtSql()}`,
-					[ownerId],
-				),
-			])
-			return entries + integrations + providers
-		}),
-		countQuery(
-			db,
-			`SELECT COUNT(*) AS count FROM oauth_connections WHERE user_id = ?`,
-			[target.dbUserId],
-		),
-		countQuery(
-			db,
-			`SELECT COUNT(*) AS count FROM mcp_agent_sessions
+								[ownerId],
+							),
+						],
+						{ concurrency: 'unbounded' },
+					)
+					return entries + integrations + providers
+				}),
+			),
+			countQuery(
+				db,
+				`SELECT COUNT(*) AS count FROM oauth_connections WHERE user_id = ?`,
+				[target.dbUserId],
+			),
+			countQuery(
+				db,
+				`SELECT COUNT(*) AS count FROM mcp_agent_sessions
 			 WHERE user_id = ? OR org_id = ?`,
-			[target.stableUserId, target.personalOrgId],
-		),
-		countQuery(
-			db,
-			`SELECT COUNT(*) AS count FROM org_memberships
+				[target.stableUserId, target.personalOrgId],
+			),
+			countQuery(
+				db,
+				`SELECT COUNT(*) AS count FROM org_memberships
 			 WHERE user_id = ?${andLiveDeletedAtSql()}`,
-			[target.stableUserId],
-		),
-		countQuery(
-			db,
-			`SELECT COUNT(*) AS count FROM mcp_memories
+				[target.stableUserId],
+			),
+			countQuery(
+				db,
+				`SELECT COUNT(*) AS count FROM mcp_memories
 			 WHERE user_id IN (${ownerPlaceholders})${andLiveDeletedAtSql()}`,
-			ownerIds,
-		),
-		countQuery(
-			db,
-			`SELECT COUNT(*) AS count FROM webhook_endpoints
+				ownerIds,
+			),
+			countQuery(
+				db,
+				`SELECT COUNT(*) AS count FROM webhook_endpoints
 			 WHERE user_id IN (${ownerPlaceholders})${andLiveDeletedAtSql()}`,
-			ownerIds,
-		),
-		countQuery(
-			db,
-			`SELECT COALESCE(SUM(event_count), 0) AS count FROM usage_rollups
+				ownerIds,
+			),
+			countQuery(
+				db,
+				`SELECT COALESCE(SUM(event_count), 0) AS count FROM usage_rollups
 			 WHERE user_id IN (${ownerPlaceholders})`,
-			ownerIds,
-		),
-		countAcrossOwners(ownerIds, (ownerId) => countJobsForOwner(env, ownerId)),
-		readCreditWallet(db, target.personalOrgId),
-		target.isAdmin ? countLiveAdmins(db) : Promise.resolve(0),
-	])
+				ownerIds,
+			),
+			countAcrossOwners(ownerIds, (ownerId) => countJobsForOwner(env, ownerId)),
+			legacy('readCreditWallet', () =>
+				readCreditWallet(db, target.personalOrgId),
+			),
+			target.isAdmin ? countLiveAdmins(db) : Effect.succeed(0),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const reasons: Array<AdminAccountDeletionAcknowledgementReason> = []
 	if (packages > 0) reasons.push('packages')
 	if (target.soleOwnedNonPersonalOrgs.length > 0) reasons.push('sole_owner')
@@ -377,71 +418,88 @@ async function summarize(
 		deletionBlocked:
 			target.isAdmin && liveAdmins <= 1 ? lastAdminMessage : null,
 	}
-}
+})
 
-export async function loadAdminAccountDeletionSummary(
+export const loadAdminAccountDeletionSummary = Effect.fn(
+	'account-hard-delete.loadAdminAccountDeletionSummary',
+)(function* (
 	env: Env,
 	target: AdminUserTarget,
-): Promise<AdminAccountDeletionSummary | null> {
-	const loaded = await loadDeletionTarget(env.APP_DB, target)
+): Effect.fn.Return<AdminAccountDeletionSummary | null, unknown> {
+	const loaded = yield* loadDeletionTarget(env.APP_DB, target)
 	if (!loaded) return null
-	return summarize(env, loaded)
-}
+	return yield* summarize(env, loaded)
+})
 
-async function loadApprovalSummary(
+const loadApprovalSummary = Effect.fn(
+	'account-hard-delete.loadApprovalSummary',
+)(function* (
 	env: Env,
 	stableUserId: string,
-): Promise<AdminAccountDeletionSummary | null> {
-	const live = await loadAdminAccountDeletionSummary(env, { stableUserId })
+): Effect.fn.Return<AdminAccountDeletionSummary | null, unknown> {
+	const live = yield* loadAdminAccountDeletionSummary(env, { stableUserId })
 	if (live) return live
-	const tombstone = await loadTombstonedDeletionTarget(env.APP_DB, stableUserId)
+	const tombstone = yield* loadTombstonedDeletionTarget(
+		env.APP_DB,
+		stableUserId,
+	)
 	if (!tombstone) return null
-	return summarize(env, tombstone)
-}
+	return yield* summarize(env, tombstone)
+})
 
-async function auditDeletion(input: {
-	env: Env
-	actor: Actor
-	target: DeletionTarget | { stableUserId: string; email: string }
-	path: string
-	result: 'success' | 'failure'
-	reason: string
-}) {
-	await logAuditEvent({
-		db: auditDatabaseFromEnv(input.env),
-		category: 'admin',
-		action: 'admin_user_account_delete',
-		result: input.result,
-		email: input.actor.email,
-		path: input.path,
-		reason: [
-			`target_stable_user_id=${input.target.stableUserId}`,
-			`target_email=${redactEmailRecipient(input.target.email)}`,
-			`actor_stable_user_id=${input.actor.stableUserId}`,
-			input.reason,
-		].join(';'),
-	})
-}
+const auditDeletion = Effect.fn('account-hard-delete.auditDeletion')(
+	function* (input: {
+		env: Env
+		actor: Actor
+		target: DeletionTarget | { stableUserId: string; email: string }
+		path: string
+		result: 'success' | 'failure'
+		reason: string
+	}) {
+		yield* legacy('logAuditEvent', () =>
+			logAuditEvent({
+				db: auditDatabaseFromEnv(input.env),
+				category: 'admin',
+				action: 'admin_user_account_delete',
+				result: input.result,
+				email: input.actor.email,
+				path: input.path,
+				reason: [
+					`target_stable_user_id=${input.target.stableUserId}`,
+					`target_email=${redactEmailRecipient(input.target.email)}`,
+					`actor_stable_user_id=${input.actor.stableUserId}`,
+					input.reason,
+				].join(';'),
+			}),
+		)
+	},
+)
 
-async function loadTombstonedDeletionTarget(
+const loadTombstonedDeletionTarget = Effect.fn(
+	'account-hard-delete.loadTombstonedDeletionTarget',
+)(function* (
 	db: D1Database,
 	stableUserId: string,
-): Promise<DeletionTarget | null> {
-	const row = await db
-		.prepare(
-			`SELECT id, stable_user_id, username, email, personal_org_id, created_at
+): Effect.fn.Return<DeletionTarget | null, unknown> {
+	const row = yield* d1(
+		'account-hard-delete.loadTombstonedDeletionTarget',
+		() =>
+			db
+				.prepare(
+					`SELECT id, stable_user_id, username, email, personal_org_id, created_at
 			 FROM users
 			 WHERE stable_user_id = ? AND deleted_at IS NOT NULL`,
-		)
-		.bind(stableUserId)
-		.first<{
-			id: number
-			stable_user_id: string
-			username: string
-			email: string
-			personal_org_id: string | null
-			created_at: string
-		}>()
+				)
+				.bind(stableUserId)
+				.first<{
+					id: number
+					stable_user_id: string
+					username: string
+					email: string
+					personal_org_id: string | null
+					created_at: string
+				}>(),
+	)
 	if (!row) return null
 	const stable = ownerIdFromStored(row.stable_user_id)
 	return {
@@ -457,42 +515,52 @@ async function loadTombstonedDeletionTarget(
 		isAdmin: false,
 		soleOwnedNonPersonalOrgs: [],
 	}
-}
+})
 
-async function releaseAdminRoleIfNotLast(
+const releaseAdminRoleIfNotLast = Effect.fn(
+	'account-hard-delete.releaseAdminRoleIfNotLast',
+)(function* (
 	db: D1Database,
 	dbUserId: number,
-): Promise<'demoted' | 'not_admin' | 'last_admin'> {
-	const { removed } = await removeAdminRolePreservingLastAdmin({
-		db,
-		userId: dbUserId,
-	})
+): Effect.fn.Return<'demoted' | 'not_admin' | 'last_admin', unknown> {
+	const { removed } = yield* legacy('removeAdminRolePreservingLastAdmin', () =>
+		removeAdminRolePreservingLastAdmin({
+			db,
+			userId: dbUserId,
+		}),
+	)
 	if (removed) return 'demoted'
-	const stillAdmin = await db
-		.prepare(
-			`SELECT 1 AS ok
+	const stillAdmin = yield* d1(
+		'account-hard-delete.releaseAdminRoleIfNotLast',
+		() =>
+			db
+				.prepare(
+					`SELECT 1 AS ok
 			 FROM user_roles ur
 			 INNER JOIN roles r ON r.id = ur.role_id
 			 WHERE ur.user_id = ? AND r.name = 'admin'`,
-		)
-		.bind(dbUserId)
-		.first<{ ok: number }>()
+				)
+				.bind(dbUserId)
+				.first<{ ok: number }>(),
+	)
 	return stillAdmin ? 'last_admin' : 'not_admin'
-}
+})
 
-export async function executeAdminAccountHardDelete(input: {
+export const executeAdminAccountHardDelete = Effect.fn(
+	'account-hard-delete.executeAdminAccountHardDelete',
+)(function* (input: {
 	env: Env
 	actor: Actor
 	targetStableUserId: string
 	acknowledge: boolean
 	path: string
-}): Promise<{ handle: string }> {
-	let target = await loadDeletionTarget(input.env.APP_DB, {
+}): Effect.fn.Return<{ handle: string }, unknown> {
+	let target = yield* loadDeletionTarget(input.env.APP_DB, {
 		stableUserId: input.targetStableUserId,
 	})
 	const resuming = !target
 	if (!target) {
-		target = await loadTombstonedDeletionTarget(
+		target = yield* loadTombstonedDeletionTarget(
 			input.env.APP_DB,
 			input.targetStableUserId,
 		)
@@ -502,9 +570,9 @@ export async function executeAdminAccountHardDelete(input: {
 	}
 	let demotedAdmin = false
 	if (!resuming) {
-		const summary = await summarize(input.env, target)
+		const summary = yield* summarize(input.env, target)
 		if (summary.acknowledgementRequired && !input.acknowledge) {
-			await auditDeletion({
+			yield* auditDeletion({
 				env: input.env,
 				actor: input.actor,
 				target,
@@ -518,12 +586,12 @@ export async function executeAdminAccountHardDelete(input: {
 				'acknowledgement_required',
 			)
 		}
-		const adminSlot = await releaseAdminRoleIfNotLast(
+		const adminSlot = yield* releaseAdminRoleIfNotLast(
 			input.env.APP_DB,
 			target.dbUserId,
 		)
 		if (adminSlot === 'last_admin') {
-			await auditDeletion({
+			yield* auditDeletion({
 				env: input.env,
 				actor: input.actor,
 				target,
@@ -536,28 +604,36 @@ export async function executeAdminAccountHardDelete(input: {
 		demotedAdmin = adminSlot === 'demoted'
 	}
 
-	try {
+	yield* Effect.gen(function* () {
 		if (!resuming) {
 			for (const org of target.soleOwnedNonPersonalOrgs) {
 				if (org.otherMemberCount === 0) continue
-				await softDeleteOrg({
-					env: input.env,
-					orgId: org.orgId,
-					actorUserId: input.actor.stableUserId,
-					actorUsername: input.actor.username,
-				})
+				yield* legacy('softDeleteOrg', () =>
+					softDeleteOrg({
+						env: input.env,
+						orgId: org.orgId,
+						actorUserId: input.actor.stableUserId,
+						actorUsername: input.actor.username,
+					}),
+				)
 			}
 		}
-		const softDeleted = await softDeleteUserAccount({
-			env: input.env,
-			userId: target.stableUserId,
-			actorUserId: input.actor.stableUserId,
-			actorUsername: input.actor.username,
-		})
-		const tombstonedSoleOwned = await listTombstonedSoleOwnedOrgIds(
-			input.env.APP_DB,
-			target.stableUserId,
-			target.personalOrgId,
+		const softDeleted = yield* legacy('softDeleteUserAccount', () =>
+			softDeleteUserAccount({
+				env: input.env,
+				userId: target.stableUserId,
+				actorUserId: input.actor.stableUserId,
+				actorUsername: input.actor.username,
+			}),
+		)
+		const tombstonedSoleOwned = yield* legacy(
+			'listTombstonedSoleOwnedOrgIds',
+			() =>
+				listTombstonedSoleOwnedOrgIds(
+					input.env.APP_DB,
+					target.stableUserId,
+					target.personalOrgId,
+				),
 		)
 		// The personal org purges with the person, after account deletion has
 		// read its billing identity.
@@ -567,63 +643,78 @@ export async function executeAdminAccountHardDelete(input: {
 			),
 		)
 		for (const orgId of orgIds) {
-			await hardPurgeOrgIfPresent(input.env, ownerIdFromStored(orgId))
-		}
-		await hardPurgeSoftDeletedUser({
-			env: input.env,
-			dbUserId: target.dbUserId,
-			stableUserId: target.stableUserId,
-		})
-	} catch (error) {
-		if (demotedAdmin) {
-			const stillThere = await input.env.APP_DB.prepare(
-				`SELECT 1 AS ok FROM users WHERE id = ?`,
+			yield* legacy('hardPurgeOrgIfPresent', () =>
+				hardPurgeOrgIfPresent(input.env, ownerIdFromStored(orgId)),
 			)
-				.bind(target.dbUserId)
-				.first<{ ok: number }>()
-			if (stillThere) {
-				await assignUserRole({
-					db: input.env.APP_DB,
-					userId: target.dbUserId,
-					roleName: 'admin',
-				})
-			}
 		}
-		const message =
-			error instanceof UserDeleteBlockedSoleOwnerError
-				? `Account deletion is blocked while this person is the only Owner of ${error.blockers
-						.map((blocker) => `@${blocker.orgSlug}`)
-						.join(
-							', ',
-						)} and other members remain. Promote another Owner or remove the other members first.`
-				: error instanceof AccountDeletionInventoryError
-					? error.inventoryErrors.join('; ')
-					: error instanceof AccountDeletionCleanupError
-						? error.cleanupErrors.join('; ')
-						: error instanceof Error
-							? error.message
-							: 'Account deletion failed.'
-		await auditDeletion({
-			env: input.env,
-			actor: input.actor,
-			target,
-			path: input.path,
-			result: 'failure',
-			reason: message.slice(0, 240),
-		})
-		if (error instanceof AdminAccountHardDeleteError) throw error
-		throw new AdminAccountHardDeleteError(
-			error instanceof UserDeleteBlockedSoleOwnerError
-				? message
-				: `Account deletion did not finish. Retry the same confirmation to finish freeing @${target.handle}. ${message}`,
-			error instanceof UserDeleteBlockedSoleOwnerError ? 409 : 500,
-			error instanceof UserDeleteBlockedSoleOwnerError
-				? 'acknowledgement_required'
-				: 'cleanup_failed',
+		yield* legacy('hardPurgeSoftDeletedUser', () =>
+			hardPurgeSoftDeletedUser({
+				env: input.env,
+				dbUserId: target.dbUserId,
+				stableUserId: target.stableUserId,
+			}),
 		)
-	}
+	}).pipe(
+		recoverThrown((error) =>
+			Effect.gen(function* () {
+				if (demotedAdmin) {
+					const stillThere = yield* d1(
+						'account-hard-delete.executeAdminAccountHardDelete',
+						() =>
+							input.env.APP_DB.prepare(`SELECT 1 AS ok FROM users WHERE id = ?`)
+								.bind(target.dbUserId)
+								.first<{ ok: number }>(),
+					)
+					if (stillThere) {
+						yield* legacy('assignUserRole', () =>
+							assignUserRole({
+								db: input.env.APP_DB,
+								userId: target.dbUserId,
+								roleName: 'admin',
+							}),
+						)
+					}
+				}
+				const message =
+					error instanceof UserDeleteBlockedSoleOwnerError
+						? `Account deletion is blocked while this person is the only Owner of ${error.blockers
+								.map((blocker) => `@${blocker.orgSlug}`)
+								.join(
+									', ',
+								)} and other members remain. Promote another Owner or remove the other members first.`
+						: error instanceof AccountDeletionInventoryError
+							? error.inventoryErrors.join('; ')
+							: error instanceof AccountDeletionCleanupError
+								? error.cleanupErrors.join('; ')
+								: error instanceof Error
+									? error.message
+									: 'Account deletion failed.'
+				yield* auditDeletion({
+					env: input.env,
+					actor: input.actor,
+					target,
+					path: input.path,
+					result: 'failure',
+					reason: message.slice(0, 240),
+				})
+				if (error instanceof AdminAccountHardDeleteError)
+					return yield* Effect.fail(error)
+				return yield* Effect.fail(
+					new AdminAccountHardDeleteError(
+						error instanceof UserDeleteBlockedSoleOwnerError
+							? message
+							: `Account deletion did not finish. Retry the same confirmation to finish freeing @${target.handle}. ${message}`,
+						error instanceof UserDeleteBlockedSoleOwnerError ? 409 : 500,
+						error instanceof UserDeleteBlockedSoleOwnerError
+							? 'acknowledgement_required'
+							: 'cleanup_failed',
+					),
+				)
+			}),
+		),
+	)
 
-	await auditDeletion({
+	yield* auditDeletion({
 		env: input.env,
 		actor: input.actor,
 		target,
@@ -642,19 +733,21 @@ export async function executeAdminAccountHardDelete(input: {
 		createdAt: target.createdAt,
 	})
 	return { handle: target.handle }
-}
+})
 
-export async function createAdminAccountDeletionApproval(input: {
+export const createAdminAccountDeletionApproval = Effect.fn(
+	'account-hard-delete.createAdminAccountDeletionApproval',
+)(function* (input: {
 	env: Env
 	actor: Actor
 	target: AdminUserTarget
 	now?: Date
 }) {
-	const loaded = await loadDeletionTarget(input.env.APP_DB, input.target)
+	const loaded = yield* loadDeletionTarget(input.env.APP_DB, input.target)
 	if (!loaded) {
 		throw new AdminAccountHardDeleteError('User not found.', 404, 'not_found')
 	}
-	const summary = await summarize(input.env, loaded)
+	const summary = yield* summarize(input.env, loaded)
 	if (summary.deletionBlocked) {
 		throw new AdminAccountHardDeleteError(
 			summary.deletionBlocked,
@@ -662,26 +755,28 @@ export async function createAdminAccountDeletionApproval(input: {
 			'last_admin',
 		)
 	}
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const approvalId = crypto.randomUUID()
 	const expiresAt = new Date(
 		now.getTime() + adminAccountDeletionApprovalTtlMs,
 	).toISOString()
-	await input.env.APP_DB.prepare(
-		`INSERT INTO admin_account_deletion_approvals (
+	yield* d1('account-hard-delete.createAdminAccountDeletionApproval', () =>
+		input.env.APP_DB.prepare(
+			`INSERT INTO admin_account_deletion_approvals (
 			id, target_stable_user_id, requested_by_stable_user_id, created_at, expires_at
 		) VALUES (?, ?, ?, ?, ?)`,
-	)
-		.bind(
-			approvalId,
-			loaded.stableUserId,
-			input.actor.stableUserId,
-			now.toISOString(),
-			expiresAt,
 		)
-		.run()
+			.bind(
+				approvalId,
+				loaded.stableUserId,
+				input.actor.stableUserId,
+				now.toISOString(),
+				expiresAt,
+			)
+			.run(),
+	)
 	return { approvalId, expiresAt, summary }
-}
+})
 
 type ApprovalRow = {
 	id: string
@@ -690,84 +785,98 @@ type ApprovalRow = {
 	consumed_at: string | null
 }
 
-export async function readAdminAccountDeletionApproval(input: {
+export const readAdminAccountDeletionApproval = Effect.fn(
+	'account-hard-delete.readAdminAccountDeletionApproval',
+)(function* (input: {
 	env: Env
 	approvalId: string
 	now?: Date
-}): Promise<AdminAccountDeletionApprovalState> {
-	const row = await input.env.APP_DB.prepare(
-		`SELECT id, target_stable_user_id, expires_at, consumed_at
+}): Effect.fn.Return<AdminAccountDeletionApprovalState, unknown> {
+	const row = yield* d1(
+		'account-hard-delete.readAdminAccountDeletionApproval',
+		() =>
+			input.env.APP_DB.prepare(
+				`SELECT id, target_stable_user_id, expires_at, consumed_at
 		 FROM admin_account_deletion_approvals
 		 WHERE id = ?`,
+			)
+				.bind(input.approvalId)
+				.first<ApprovalRow>(),
 	)
-		.bind(input.approvalId)
-		.first<ApprovalRow>()
 	if (!row) return { status: 'missing' }
 	if (row.consumed_at) return { status: 'consumed' }
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	if (Date.parse(row.expires_at) <= now.getTime()) {
 		nextState(accountDeletionApprovalState, 'pending', { type: 'EXPIRE' })
 		return { status: 'expired' }
 	}
-	const summary = await loadApprovalSummary(
+	const summary = yield* loadApprovalSummary(
 		input.env,
 		row.target_stable_user_id,
 	)
 	if (!summary) return { status: 'missing' }
 	return { status: 'pending', summary }
-}
+})
 
-async function claimApproval(input: {
-	db: D1Database
-	approvalId: string
-	nowIso: string
-}) {
-	nextState(accountDeletionApprovalState, 'pending', { type: 'CONSUME' })
-	const claim = await input.db
-		.prepare(
-			`UPDATE admin_account_deletion_approvals
+const claimApproval = Effect.fn('account-hard-delete.claimApproval')(
+	function* (input: { db: D1Database; approvalId: string; nowIso: string }) {
+		nextState(accountDeletionApprovalState, 'pending', { type: 'CONSUME' })
+		const claim = yield* d1('account-hard-delete.claimApproval', () =>
+			input.db
+				.prepare(
+					`UPDATE admin_account_deletion_approvals
 			 SET consumed_at = ?
 			 WHERE id = ?
 			   AND consumed_at IS NULL
 			   AND expires_at > ?`,
+				)
+				.bind(input.nowIso, input.approvalId, input.nowIso)
+				.run(),
 		)
-		.bind(input.nowIso, input.approvalId, input.nowIso)
-		.run()
-	return (claim.meta.changes ?? 0) === 1
-}
+		return (claim.meta.changes ?? 0) === 1
+	},
+)
 
-async function releaseApproval(input: {
-	db: D1Database
-	approvalId: string
-	consumedAt: string
-}) {
-	nextState(accountDeletionApprovalState, 'consumed', { type: 'ROLLBACK' })
-	await input.db
-		.prepare(
-			`UPDATE admin_account_deletion_approvals
+const releaseApproval = Effect.fn('account-hard-delete.releaseApproval')(
+	function* (input: {
+		db: D1Database
+		approvalId: string
+		consumedAt: string
+	}) {
+		nextState(accountDeletionApprovalState, 'consumed', { type: 'ROLLBACK' })
+		yield* d1('account-hard-delete.releaseApproval', () =>
+			input.db
+				.prepare(
+					`UPDATE admin_account_deletion_approvals
 			 SET consumed_at = NULL
 			 WHERE id = ? AND consumed_at = ?`,
+				)
+				.bind(input.approvalId, input.consumedAt)
+				.run(),
 		)
-		.bind(input.approvalId, input.consumedAt)
-		.run()
-}
+	},
+)
 
-export async function approveAdminAccountDeletion(input: {
+export const approveAdminAccountDeletion = Effect.fn(
+	'account-hard-delete.approveAdminAccountDeletion',
+)(function* (input: {
 	env: Env
 	actor: Actor
 	approvalId: string
 	acknowledge: boolean
 	now?: Date
 }) {
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const nowIso = now.toISOString()
-	const row = await input.env.APP_DB.prepare(
-		`SELECT id, target_stable_user_id, expires_at, consumed_at
+	const row = yield* d1('account-hard-delete.approveAdminAccountDeletion', () =>
+		input.env.APP_DB.prepare(
+			`SELECT id, target_stable_user_id, expires_at, consumed_at
 		 FROM admin_account_deletion_approvals
 		 WHERE id = ?`,
+		)
+			.bind(input.approvalId)
+			.first<ApprovalRow>(),
 	)
-		.bind(input.approvalId)
-		.first<ApprovalRow>()
 	if (!row || row.consumed_at || Date.parse(row.expires_at) <= now.getTime()) {
 		throw new AdminAccountHardDeleteError(
 			'This approval link is no longer valid. Request a new one.',
@@ -775,7 +884,7 @@ export async function approveAdminAccountDeletion(input: {
 			'approval_invalid',
 		)
 	}
-	const claimed = await claimApproval({
+	const claimed = yield* claimApproval({
 		db: input.env.APP_DB,
 		approvalId: input.approvalId,
 		nowIso,
@@ -787,81 +896,86 @@ export async function approveAdminAccountDeletion(input: {
 			'approval_invalid',
 		)
 	}
-	try {
-		return await executeAdminAccountHardDelete({
-			env: input.env,
-			actor: input.actor,
-			targetStableUserId: row.target_stable_user_id,
-			acknowledge: input.acknowledge,
-			path: '/admin/account-deletions',
-		})
-	} catch (error) {
-		await releaseApproval({
-			db: input.env.APP_DB,
-			approvalId: input.approvalId,
-			consumedAt: nowIso,
-		})
-		throw error
-	}
-}
+	const tried2 = yield* Effect.gen(function* () {
+		return {
+			done: true as const,
+			value: yield* executeAdminAccountHardDelete({
+				env: input.env,
+				actor: input.actor,
+				targetStableUserId: row.target_stable_user_id,
+				acknowledge: input.acknowledge,
+				path: '/admin/account-deletions',
+			}),
+		}
+	}).pipe(
+		recoverThrown((error) =>
+			Effect.gen(function* () {
+				yield* releaseApproval({
+					db: input.env.APP_DB,
+					approvalId: input.approvalId,
+					consumedAt: nowIso,
+				})
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+	return tried2.value
+})
 
 type WebsiteActor = Actor & { roles: ReadonlyArray<string> }
 
 function requireAdminActor(actor: WebsiteActor) {
 	if (!actor.roles.includes('admin')) {
-		return adminOperationResult(
+		return adminOperationFailure(
 			{ ok: false as const, error: 'Admin role is required.' },
 			403,
 		)
 	}
-	return null
+	return Effect.void
 }
 
-export async function readAdminAccountDeletionSummaryForActor(input: {
-	env: Env
-	actor: WebsiteActor
-	stableUserId: string
-}) {
-	const denied = requireAdminActor(input.actor)
-	if (denied) return denied
-	const summary = await loadAdminAccountDeletionSummary(input.env, {
+export const readAdminAccountDeletionSummaryForActor = Effect.fn(
+	'account-hard-delete.readAdminAccountDeletionSummaryForActor',
+)(function* (input: { env: Env; actor: WebsiteActor; stableUserId: string }) {
+	yield* requireAdminActor(input.actor)
+	const summary = yield* loadAdminAccountDeletionSummary(input.env, {
 		stableUserId: input.stableUserId,
 	})
 	if (!summary) {
-		return adminOperationResult(
+		return yield* adminOperationFailure(
 			{ ok: false as const, error: 'User not found.' },
 			404,
 		)
 	}
 	return { ok: true as const, summary }
-}
+})
 
-export async function deleteAdminUserAccount(input: {
+export const deleteAdminUserAccount = Effect.fn(
+	'account-hard-delete.deleteAdminUserAccount',
+)(function* (input: {
 	env: Env
 	actor: WebsiteActor
 	stableUserId: string
 	handleConfirmation: string
 	acknowledge: boolean
 }) {
-	const denied = requireAdminActor(input.actor)
-	if (denied) return denied
+	yield* requireAdminActor(input.actor)
 	const summary =
-		(await loadAdminAccountDeletionSummary(input.env, {
+		(yield* loadAdminAccountDeletionSummary(input.env, {
 			stableUserId: input.stableUserId,
 		})) ??
-		(await loadTombstonedDeletionTarget(
-			input.env.APP_DB,
-			input.stableUserId,
-		).then((tombstone) =>
-			tombstone
-				? {
-						handle: tombstone.handle,
-						email: tombstone.email,
-					}
-				: null,
+		(yield* Effect.map(
+			loadTombstonedDeletionTarget(input.env.APP_DB, input.stableUserId),
+			(tombstone) =>
+				tombstone
+					? {
+							handle: tombstone.handle,
+							email: tombstone.email,
+						}
+					: null,
 		))
 	if (!summary) {
-		return adminOperationResult(
+		return yield* adminOperationFailure(
 			{ ok: false as const, error: 'User not found.' },
 			404,
 		)
@@ -869,7 +983,7 @@ export async function deleteAdminUserAccount(input: {
 	if (
 		!adminAccountDeletionHandleMatches(summary.handle, input.handleConfirmation)
 	) {
-		await auditDeletion({
+		yield* auditDeletion({
 			env: input.env,
 			actor: input.actor,
 			target: { stableUserId: input.stableUserId, email: summary.email },
@@ -877,7 +991,7 @@ export async function deleteAdminUserAccount(input: {
 			result: 'failure',
 			reason: 'handle_mismatch',
 		})
-		return adminOperationResult(
+		return yield* adminOperationFailure(
 			{
 				ok: false as const,
 				error: `Type @${summary.handle} to confirm deletion.`,
@@ -885,49 +999,72 @@ export async function deleteAdminUserAccount(input: {
 			400,
 		)
 	}
-	try {
-		const deleted = await executeAdminAccountHardDelete({
+	const tried3 = yield* Effect.gen(function* () {
+		const deleted = yield* executeAdminAccountHardDelete({
 			env: input.env,
 			actor: input.actor,
 			targetStableUserId: input.stableUserId,
 			acknowledge: input.acknowledge,
 			path: '/admin/users',
 		})
-		return { ok: true as const, handle: deleted.handle }
-	} catch (error) {
-		if (error instanceof AdminAccountHardDeleteError) {
-			return adminOperationResult(
-				{ ok: false as const, error: error.message },
-				error.status,
-			)
+		return {
+			done: true as const,
+			value: { ok: true as const, handle: deleted.handle },
 		}
-		throw error
-	}
-}
+	}).pipe(
+		recoverThrown((error) =>
+			Effect.gen(function* () {
+				if (error instanceof AdminAccountHardDeleteError) {
+					return {
+						done: true as const,
+						value: yield* adminOperationFailure(
+							{ ok: false as const, error: error.message },
+							error.status,
+						),
+					}
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+	return tried3.value
+})
 
-export async function approveAdminAccountDeletionForActor(input: {
+export const approveAdminAccountDeletionForActor = Effect.fn(
+	'account-hard-delete.approveAdminAccountDeletionForActor',
+)(function* (input: {
 	env: Env
 	actor: WebsiteActor
 	approvalId: string
 	acknowledge: boolean
 }) {
-	const denied = requireAdminActor(input.actor)
-	if (denied) return denied
-	try {
-		const deleted = await approveAdminAccountDeletion({
+	yield* requireAdminActor(input.actor)
+	const tried4 = yield* Effect.gen(function* () {
+		const deleted = yield* approveAdminAccountDeletion({
 			env: input.env,
 			actor: input.actor,
 			approvalId: input.approvalId,
 			acknowledge: input.acknowledge,
 		})
-		return { ok: true as const, handle: deleted.handle }
-	} catch (error) {
-		if (error instanceof AdminAccountHardDeleteError) {
-			return adminOperationResult(
-				{ ok: false as const, error: error.message },
-				error.status,
-			)
+		return {
+			done: true as const,
+			value: { ok: true as const, handle: deleted.handle },
 		}
-		throw error
-	}
-}
+	}).pipe(
+		recoverThrown((error) =>
+			Effect.gen(function* () {
+				if (error instanceof AdminAccountHardDeleteError) {
+					return {
+						done: true as const,
+						value: yield* adminOperationFailure(
+							{ ok: false as const, error: error.message },
+							error.status,
+						),
+					}
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+	return tried4.value
+})

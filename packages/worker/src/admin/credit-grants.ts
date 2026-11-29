@@ -11,6 +11,10 @@
  *
  * The admin wallet reader can inspect wallets owned by deleted organizations.
  */
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type {
 	AdminCreditLedgerItem,
 	AdminCreditWalletSummary,
@@ -57,126 +61,155 @@ type CreditGrantTargetRow = UserEntitlementRow & {
 	username: string
 }
 
-async function loadCreditGrantTarget(
-	db: D1Database,
-	target: AdminUserTarget,
-): Promise<CreditGrantTargetRow | null> {
-	const columns = `u.id, u.stable_user_id, o.id AS org_id, u.username, ${userEntitlementColumnsSql('o')}`
-	const fromSql = `users u INNER JOIN orgs o ON o.id = COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id)${andLiveDeletedAtSql('o')}`
-	if (target.stableUserId !== undefined) {
-		const stableUserId = parseOwnerId(target.stableUserId)
-		if (!stableUserId) return null
-		return db
-			.prepare(
-				`SELECT ${columns} FROM ${fromSql} WHERE u.stable_user_id = ?${andLiveDeletedAtSql('u')}`,
+const loadCreditGrantTarget = Effect.fn('credit-grants.loadCreditGrantTarget')(
+	function* (
+		db: D1Database,
+		target: AdminUserTarget,
+	): Effect.fn.Return<CreditGrantTargetRow | null, unknown> {
+		const columns = `u.id, u.stable_user_id, o.id AS org_id, u.username, ${userEntitlementColumnsSql('o')}`
+		const fromSql = `users u INNER JOIN orgs o ON o.id = COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id)${andLiveDeletedAtSql('o')}`
+		if (target.stableUserId !== undefined) {
+			const stableUserId = parseOwnerId(target.stableUserId)
+			if (!stableUserId) return null
+			return yield* d1('credit-grants.loadCreditGrantTarget', () =>
+				db
+					.prepare(
+						`SELECT ${columns} FROM ${fromSql} WHERE u.stable_user_id = ?${andLiveDeletedAtSql('u')}`,
+					)
+					.bind(stableUserId)
+					.first<CreditGrantTargetRow>(),
 			)
-			.bind(stableUserId)
-			.first<CreditGrantTargetRow>()
-	}
-	if (target.email !== undefined) {
-		return db
-			.prepare(
-				`SELECT ${columns} FROM ${fromSql} WHERE lower(u.email) = ?${andLiveDeletedAtSql('u')}`,
+		}
+		const email = target.email
+		if (email !== undefined) {
+			return yield* d1('credit-grants.loadCreditGrantTarget', () =>
+				db
+					.prepare(
+						`SELECT ${columns} FROM ${fromSql} WHERE lower(u.email) = ?${andLiveDeletedAtSql('u')}`,
+					)
+					.bind(normalizeEmail(email))
+					.first<CreditGrantTargetRow>(),
 			)
-			.bind(normalizeEmail(target.email))
-			.first<CreditGrantTargetRow>()
-	}
-	if (target.username !== undefined) {
-		return db
-			.prepare(
-				`SELECT ${columns} FROM ${fromSql} WHERE u.username = ?${andLiveDeletedAtSql('u')}`,
+		}
+		const username = target.username
+		if (username !== undefined) {
+			return yield* d1('credit-grants.loadCreditGrantTarget', () =>
+				db
+					.prepare(
+						`SELECT ${columns} FROM ${fromSql} WHERE u.username = ?${andLiveDeletedAtSql('u')}`,
+					)
+					.bind(username.trim())
+					.first<CreditGrantTargetRow>(),
 			)
-			.bind(target.username.trim())
-			.first<CreditGrantTargetRow>()
-	}
-	return null
-}
+		}
+		return null
+	},
+)
 
-async function loadGranterUsernames(
-	db: D1Database,
-	stableUserIds: ReadonlyArray<string>,
-): Promise<Map<string, string>> {
-	const unique = [...new Set(stableUserIds)]
-	if (unique.length === 0) return new Map()
-	const rows = await db
-		.prepare(
-			`SELECT stable_user_id, username FROM users
+const loadGranterUsernames = Effect.fn('credit-grants.loadGranterUsernames')(
+	function* (
+		db: D1Database,
+		stableUserIds: ReadonlyArray<string>,
+	): Effect.fn.Return<Map<string, string>, unknown> {
+		const unique = [...new Set(stableUserIds)]
+		if (unique.length === 0) return new Map()
+		const rows = yield* d1('credit-grants.loadGranterUsernames', () =>
+			db
+				.prepare(
+					`SELECT stable_user_id, username FROM users
 			 WHERE stable_user_id IN (${unique.map(() => '?').join(', ')})${andLiveDeletedAtSql()}`,
+				)
+				.bind(...unique)
+				.all<{ stable_user_id: string; username: string }>(),
 		)
-		.bind(...unique)
-		.all<{ stable_user_id: string; username: string }>()
-	return new Map(
-		(rows.results ?? []).map((row) => [row.stable_user_id, row.username]),
-	)
-}
+		return new Map(
+			(rows.results ?? []).map((row) => [row.stable_user_id, row.username]),
+		)
+	},
+)
 
-export async function loadAdminCreditWallet(
+export const loadAdminCreditWallet = Effect.fn(
+	'credit-grants.loadAdminCreditWallet',
+)(function* (
 	env: Env,
 	target: AdminUserTarget,
-): Promise<AdminCreditWalletSummary | null> {
+): Effect.fn.Return<AdminCreditWalletSummary | null, unknown> {
 	const db = env.APP_DB
-	const row = await loadCreditGrantTarget(db, target)
+	const row = yield* loadCreditGrantTarget(db, target)
 	if (!row) return null
-	return readAdminCreditWallet(db, row, row.stable_user_id, row.username)
-}
+	return yield* readAdminCreditWallet(db, row, row.stable_user_id, row.username)
+})
 
-async function readAdminCreditWallet(
-	db: D1Database,
-	row: UserEntitlementRow & { org_id: string; username: string },
-	stableUserId: string,
-	username: string,
-): Promise<AdminCreditWalletSummary> {
-	const orgId = row.org_id
-	const [entitlement, wallet, entries] = await Promise.all([
-		resolveUserEntitlementFromRow({ db, stableUserId: orgId, row }),
-		readCreditWallet(db, orgId),
-		listCreditLedgerEntries({
+const readAdminCreditWallet = Effect.fn('credit-grants.readAdminCreditWallet')(
+	function* (
+		db: D1Database,
+		row: UserEntitlementRow & { org_id: string; username: string },
+		stableUserId: string,
+		username: string,
+	): Effect.fn.Return<AdminCreditWalletSummary, unknown> {
+		const orgId = row.org_id
+		const [entitlement, wallet, entries] = yield* Effect.all(
+			[
+				legacy('resolveUserEntitlementFromRow', () =>
+					resolveUserEntitlementFromRow({ db, stableUserId: orgId, row }),
+				),
+				legacy('readCreditWallet', () => readCreditWallet(db, orgId)),
+				legacy('listCreditLedgerEntries', () =>
+					listCreditLedgerEntries({
+						db,
+						userId: orgId,
+						limit: adminCreditLedgerLimit,
+					}),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
+		const granters = yield* loadGranterUsernames(
 			db,
-			userId: orgId,
-			limit: adminCreditLedgerLimit,
-		}),
-	])
-	const granters = await loadGranterUsernames(
-		db,
-		entries.flatMap((entry) =>
-			entry.grantedByUserId ? [entry.grantedByUserId] : [],
-		),
-	)
-	const recent: Array<AdminCreditLedgerItem> = entries.map((entry) => ({
-		...toAccountCreditsLedgerItem(entry),
-		grantedByUsername: entry.grantedByUserId
-			? (granters.get(entry.grantedByUserId) ?? 'deleted-user')
-			: null,
-		note: entry.note,
-	}))
-	return {
-		ok: true,
-		stableUserId,
-		username,
-		plan: entitlement.plan,
-		eligible: entitlement.creditWallet !== 'none',
-		adminCreditsEligible: Number(row.admin_credits_eligible) === 1,
-		unlocked: entitlement.creditWallet === 'funded',
-		balanceMicroUsd: wallet.balanceMicroUsd,
-		recent,
-	}
-}
+			entries.flatMap((entry) =>
+				entry.grantedByUserId ? [entry.grantedByUserId] : [],
+			),
+		)
+		const recent: Array<AdminCreditLedgerItem> = entries.map((entry) => ({
+			...toAccountCreditsLedgerItem(entry),
+			grantedByUsername: entry.grantedByUserId
+				? (granters.get(entry.grantedByUserId) ?? 'deleted-user')
+				: null,
+			note: entry.note,
+		}))
+		return {
+			ok: true,
+			stableUserId,
+			username,
+			plan: entitlement.plan,
+			eligible: entitlement.creditWallet !== 'none',
+			adminCreditsEligible: Number(row.admin_credits_eligible) === 1,
+			unlocked: entitlement.creditWallet === 'funded',
+			balanceMicroUsd: wallet.balanceMicroUsd,
+			recent,
+		}
+	},
+)
 
 /** Read a wallet by its owning organization, including deleted organizations. */
-export async function loadAdminCreditWalletByOrgId(
+export const loadAdminCreditWalletByOrgId = Effect.fn(
+	'credit-grants.loadAdminCreditWalletByOrgId',
+)(function* (
 	db: D1Database,
 	orgId: string,
-): Promise<AdminCreditWalletSummary | null> {
-	const row = await db
-		.prepare(
-			`SELECT o.id AS org_id, o.slug AS username, ${userEntitlementColumnsSql('o')}
+): Effect.fn.Return<AdminCreditWalletSummary | null, unknown> {
+	const row = yield* d1('credit-grants.loadAdminCreditWalletByOrgId', () =>
+		db
+			.prepare(
+				`SELECT o.id AS org_id, o.slug AS username, ${userEntitlementColumnsSql('o')}
 			 FROM orgs o WHERE o.id = ?`,
-		)
-		.bind(orgId)
-		.first<UserEntitlementRow & { org_id: string; username: string }>()
+			)
+			.bind(orgId)
+			.first<UserEntitlementRow & { org_id: string; username: string }>(),
+	)
 	if (!row) return null
-	return readAdminCreditWallet(db, row, row.org_id, row.username)
-}
+	return yield* readAdminCreditWallet(db, row, row.org_id, row.username)
+})
 
 export function parseAdminCreditGrantNote(value: unknown): string | null {
 	if (value === undefined || value === null) return null
@@ -193,7 +226,9 @@ export function parseAdminCreditGrantNote(value: unknown): string | null {
 	return note || null
 }
 
-export async function grantAdminCreditsToUser(input: {
+export const grantAdminCreditsToUser = Effect.fn(
+	'credit-grants.grantAdminCreditsToUser',
+)(function* (input: {
 	env: Env
 	target: AdminUserTarget
 	grantedBy: { stableUserId: string; email: string }
@@ -204,61 +239,76 @@ export async function grantAdminCreditsToUser(input: {
 	/** MCP callers audit through `auditAdminCapabilityInvocation` instead. */
 	audit?: boolean
 	now?: Date
-}): Promise<{
-	entryId: string
-	amountCents: number
-	wallet: AdminCreditWalletSummary
-}> {
+}): Effect.fn.Return<
+	{
+		entryId: string
+		amountCents: number
+		wallet: AdminCreditWalletSummary
+	},
+	unknown
+> {
 	const amount = validateCreditAdminGrantCents(input.amountCents)
 	if (!amount.ok) throw new AdminCreditGrantError(400, amount.error)
 	const note = parseAdminCreditGrantNote(input.note)
 	const db = input.env.APP_DB
-	const now = input.now ?? new Date()
-	const row = await loadCreditGrantTarget(db, input.target)
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+	const row = yield* loadCreditGrantTarget(db, input.target)
 	if (!row) throw new AdminCreditGrantError(404, 'User not found.')
 	const orgId = row.org_id
-	await ensureCreditWallet({
-		db,
-		userId: orgId,
-		entitlement: await resolveUserEntitlementFromRow({
+	const entitlement = yield* legacy('resolveUserEntitlementFromRow', () =>
+		resolveUserEntitlementFromRow({
 			db,
 			stableUserId: orgId,
 			row,
 			now,
 		}),
-		now,
-	})
-	const grant = await grantAdminCredits({
-		db,
-		recipientUserId: orgId,
-		grantedByUserId: input.grantedBy.stableUserId,
-		amountCents: amount.cents,
-		note,
-		now,
-	})
+	)
+	yield* legacy('ensureCreditWallet', () =>
+		ensureCreditWallet({
+			db,
+			userId: orgId,
+			entitlement,
+			now,
+		}),
+	)
+	const grant = yield* legacy('grantAdminCredits', () =>
+		grantAdminCredits({
+			db,
+			recipientUserId: orgId,
+			grantedByUserId: input.grantedBy.stableUserId,
+			amountCents: amount.cents,
+			note,
+			now,
+		}),
+	)
 	invalidateCachedUserEntitlement(db, orgId)
 	if (input.audit !== false) {
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(input.env),
-			category: 'admin',
-			action: 'grant_credits',
-			result: 'success',
-			email: input.grantedBy.email,
-			ip: input.ip,
-			path: input.path,
-			reason: formatAdminCreditGrantAuditReason({
-				stableUserId: row.stable_user_id,
-				amountCents: amount.cents,
-				entryId: grant.entryId,
-			}),
-		})
+		yield* Effect.forkDetach(
+			legacy('logAuditEvent', () =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(input.env),
+					category: 'admin',
+					action: 'grant_credits',
+					result: 'success',
+					email: input.grantedBy.email,
+					ip: input.ip,
+					path: input.path,
+					reason: formatAdminCreditGrantAuditReason({
+						stableUserId: row.stable_user_id,
+						amountCents: amount.cents,
+						entryId: grant.entryId,
+					}),
+				}),
+			),
+			{ startImmediately: true },
+		)
 	}
-	const wallet = await loadAdminCreditWallet(input.env, {
+	const wallet = yield* loadAdminCreditWallet(input.env, {
 		stableUserId: row.stable_user_id,
 	})
 	if (!wallet) throw new AdminCreditGrantError(404, 'User not found.')
 	return { entryId: grant.entryId, amountCents: amount.cents, wallet }
-}
+})
 
 export function formatAdminCreditGrantAuditReason(input: {
 	stableUserId: string
@@ -277,35 +327,40 @@ export function formatAdminCreditGrantAuditReason(input: {
  * buying credits or auto-refill. Callers own the audit event
  * ({@link formatAdminCreditEligibilityAuditReason}).
  */
-export async function setAdminCreditEligibility(input: {
+export const setAdminCreditEligibility = Effect.fn(
+	'credit-grants.setAdminCreditEligibility',
+)(function* (input: {
 	env: Env
 	target: AdminUserTarget
 	creditsEligible: boolean
 	note: unknown
 	now?: Date
-}): Promise<{
-	previousAdminCreditsEligible: boolean
-	note: string | null
-	wallet: AdminCreditWalletSummary
-}> {
+}): Effect.fn.Return<
+	{
+		previousAdminCreditsEligible: boolean
+		note: string | null
+		wallet: AdminCreditWalletSummary
+	},
+	unknown
+> {
 	const note = parseAdminCreditGrantNote(input.note)
 	const db = input.env.APP_DB
-	const now = input.now ?? new Date()
-	const row = await loadCreditGrantTarget(db, input.target)
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+	const row = yield* loadCreditGrantTarget(db, input.target)
 	if (!row) throw new AdminCreditGrantError(404, 'User not found.')
 	const orgId = row.org_id
-	const previousAdminCreditsEligible = await writeOrgCreditEligibility({
+	const previousAdminCreditsEligible = yield* writeOrgCreditEligibility({
 		db,
 		orgId,
 		creditsEligible: input.creditsEligible,
 		now,
 	})
-	const wallet = await loadAdminCreditWallet(input.env, {
+	const wallet = yield* loadAdminCreditWallet(input.env, {
 		stableUserId: row.stable_user_id,
 	})
 	if (!wallet) throw new AdminCreditGrantError(404, 'User not found.')
 	return { previousAdminCreditsEligible, note, wallet }
-}
+})
 
 export function formatAdminCreditEligibilityAuditReason(input: {
 	stableUserId: string

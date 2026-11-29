@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { JobRecord } from '@kody-internal/shared/jobs/types.ts'
 import {
 	resolvePackageForProvenance,
@@ -52,24 +55,33 @@ type RepairState = {
 	job: JobRecord | null
 }
 
-async function readState(input: {
-	env: Env
-	ownerId: string
-	sourceId: string
-	jobId: string
-}): Promise<RepairState> {
-	const [source, jobRow] = await Promise.all([
-		getEntitySourceById(input.env.APP_DB, input.sourceId),
-		jobsData(input.env).getJobById({
-			userId: input.ownerId,
-			jobId: input.jobId,
-		}),
-	])
-	return {
-		source: source && source.user_id === input.ownerId ? source : null,
-		job: jobRow?.record ?? null,
-	}
-}
+const readState = Effect.fn('package-job-attribution-repair.readState')(
+	function* (input: {
+		env: Env
+		ownerId: string
+		sourceId: string
+		jobId: string
+	}): Effect.fn.Return<RepairState, unknown> {
+		const [source, jobRow] = yield* Effect.all(
+			[
+				legacy('getEntitySourceById', () =>
+					getEntitySourceById(input.env.APP_DB, input.sourceId),
+				),
+				legacy('getJobById', () =>
+					jobsData(input.env).getJobById({
+						userId: input.ownerId,
+						jobId: input.jobId,
+					}),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
+		return {
+			source: source && source.user_id === input.ownerId ? source : null,
+			job: jobRow?.record ?? null,
+		}
+	},
+)
 
 /**
  * Pure decision for one state snapshot. `already_current` wins over
@@ -164,15 +176,17 @@ function describe(input: {
  * between, the write is compare-and-set back to the expected old commit and
  * the apply is refused.
  */
-export async function repairPackageJobAttribution(input: {
+export const repairPackageJobAttribution = Effect.fn(
+	'package-job-attribution-repair.repairPackageJobAttribution',
+)(function* (input: {
 	env: Env
 	target: PackageProvenanceTarget
 	jobId: string
 	expectedRecordedCommit: string
 	expectedServingCommit: string
 	apply: boolean
-}): Promise<JobAttributionRepairResult | null> {
-	const pkg = await resolvePackageForProvenance(input.env.APP_DB, input.target)
+}): Effect.fn.Return<JobAttributionRepairResult | null, unknown> {
+	const pkg = yield* resolvePackageForProvenance(input.env.APP_DB, input.target)
 	if (!pkg) return null
 	const ownerId = pkg.userId
 	const pkgSummary = {
@@ -195,7 +209,7 @@ export async function repairPackageJobAttribution(input: {
 			expectedRecordedCommit: input.expectedRecordedCommit,
 			expectedServingCommit: input.expectedServingCommit,
 		})
-	const state = await read()
+	const state = yield* read()
 	const decision = decide(state)
 	if (decision.alreadyCurrent) {
 		return describe({
@@ -234,15 +248,18 @@ export async function repairPackageJobAttribution(input: {
 		})
 	}
 	const store = jobsData(input.env)
-	const wrote = await store.repairPackageJobPublishedCommit({
-		userId: ownerId,
-		jobId: input.jobId,
-		sourceId: pkg.sourceId,
-		expectedPublishedCommit: input.expectedRecordedCommit,
-		publishedCommit: target,
-		updatedAt: new Date().toISOString(),
-	})
-	const after = await read()
+	const clockMs = yield* Clock.currentTimeMillis
+	const wrote = yield* legacy('repairPackageJobPublishedCommit', () =>
+		store.repairPackageJobPublishedCommit({
+			userId: ownerId,
+			jobId: input.jobId,
+			sourceId: pkg.sourceId,
+			expectedPublishedCommit: input.expectedRecordedCommit,
+			publishedCommit: target,
+			updatedAt: new Date(clockMs).toISOString(),
+		}),
+	)
+	const after = yield* read()
 	if (!wrote) {
 		const retry = decide(after)
 		if (retry.alreadyCurrent) {
@@ -273,20 +290,23 @@ export async function repairPackageJobAttribution(input: {
 		(after.source.serving_commit == null ||
 			after.source.published_commit === after.source.serving_commit)
 	if (!pointerStable) {
-		const compensated = await store.repairPackageJobPublishedCommit({
-			userId: ownerId,
-			jobId: input.jobId,
-			sourceId: pkg.sourceId,
-			expectedPublishedCommit: target,
-			publishedCommit: input.expectedRecordedCommit,
-			updatedAt: new Date().toISOString(),
-		})
+		const clockMs2 = yield* Clock.currentTimeMillis
+		const compensated = yield* legacy('repairPackageJobPublishedCommit', () =>
+			store.repairPackageJobPublishedCommit({
+				userId: ownerId,
+				jobId: input.jobId,
+				sourceId: pkg.sourceId,
+				expectedPublishedCommit: target,
+				publishedCommit: input.expectedRecordedCommit,
+				updatedAt: new Date(clockMs2).toISOString(),
+			}),
+		)
 		return describe({
 			mode,
 			outcome: 'refused',
 			reasons: ['source_changed_during_apply'],
 			pkg: pkgSummary,
-			state: await read(),
+			state: yield* read(),
 			diff: null,
 			compensated,
 		})
@@ -299,4 +319,4 @@ export async function repairPackageJobAttribution(input: {
 		state: after,
 		diff,
 	})
-}
+})

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -95,7 +96,9 @@ test('loadAdminOrgUsageData reads team-org counters by org id and slug (#3535)',
 	const { db } = createDb()
 	const env = createUsageEnv(db)
 
-	const byId = await loadAdminOrgUsageData(env, { orgId: teamOrgId }, now)
+	const byId = await runEdge(
+		loadAdminOrgUsageData(env, { orgId: teamOrgId }, now),
+	)
 	expect(byId).toMatchObject({
 		ok: true,
 		org: { id: teamOrgId, slug: 'acme', displayName: 'Acme' },
@@ -104,11 +107,13 @@ test('loadAdminOrgUsageData reads team-org counters by org id and slug (#3535)',
 	})
 	expect(byId?.entitlementConsumption.length).toBeGreaterThan(0)
 
-	const bySlug = await loadAdminOrgUsageData(env, { org: '@acme' }, now)
+	const bySlug = await runEdge(
+		loadAdminOrgUsageData(env, { org: '@acme' }, now),
+	)
 	expect(bySlug?.org.id).toBe(teamOrgId)
 
 	expect(
-		await loadAdminOrgUsageData(env, { org: 'missing-org' }, now),
+		await runEdge(loadAdminOrgUsageData(env, { org: 'missing-org' }, now)),
 	).toBeNull()
 })
 
@@ -117,7 +122,7 @@ test('loadAdminOrgUsageData returns null for 404 and propagates D1 failures', as
 	const env = createUsageEnv(db)
 
 	expect(
-		await loadAdminOrgUsageData(env, { org: 'missing-org' }, now),
+		await runEdge(loadAdminOrgUsageData(env, { org: 'missing-org' }, now)),
 	).toBeNull()
 
 	const failingDb = {
@@ -126,7 +131,13 @@ test('loadAdminOrgUsageData returns null for 404 and propagates D1 failures', as
 		},
 	} as unknown as D1Database
 	await expect(
-		loadAdminOrgUsageData({ ...env, APP_DB: failingDb }, { org: '@acme' }, now),
+		runEdge(
+			loadAdminOrgUsageData(
+				{ ...env, APP_DB: failingDb },
+				{ org: '@acme' },
+				now,
+			),
+		),
 	).rejects.toThrow('D1 unavailable')
 })
 
@@ -134,7 +145,9 @@ test('loadAdminOrgUsageData multiplies list MRR by live billed seats', async () 
 	const { db } = createDb()
 	const env = createUsageEnv(db)
 
-	const usage = await loadAdminOrgUsageData(env, { orgId: teamOrgId }, now)
+	const usage = await runEdge(
+		loadAdminOrgUsageData(env, { orgId: teamOrgId }, now),
+	)
 	expect(usage?.costVsPay).toMatchObject({
 		estimatedPaidUsdCents: 3_600,
 		paidSource: 'stripe_catalog',
@@ -145,7 +158,9 @@ test('loadAdminOrgUsageData scores inboundReceive against base plan under Pro ov
 	const { db } = createDb()
 	const env = createUsageEnv(db)
 
-	const usage = await loadAdminOrgUsageData(env, { orgId: giftedOrgId }, now)
+	const usage = await runEdge(
+		loadAdminOrgUsageData(env, { orgId: giftedOrgId }, now),
+	)
 	expect(usage?.plan).toBe('pro')
 	const receives = usage?.entitlementConsumption.find(
 		(item) => item.resource === 'email_receives_per_day',
@@ -166,7 +181,9 @@ test('loadAdminOrgUsageData keeps unit list MRR for retired prices (seat-sync sk
 		.run(retiredStandardPriceIds[0], teamOrgId)
 	const env = createUsageEnv(db)
 
-	const usage = await loadAdminOrgUsageData(env, { orgId: teamOrgId }, now)
+	const usage = await runEdge(
+		loadAdminOrgUsageData(env, { orgId: teamOrgId }, now),
+	)
 	expect(usage?.costVsPay).toMatchObject({
 		estimatedPaidUsdCents: 1_200,
 		paidSource: 'stripe_catalog',

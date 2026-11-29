@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import { recoverThrown } from '#worker/admin/recover-thrown.ts'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { credentialNeedEnforcementScope } from '#worker/credentials/credential-need-enforcement-scope.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -15,7 +19,10 @@ import {
 	getRequestIp,
 	logAuditEvent,
 } from '#worker/audit-log.ts'
-import { adminOperationResult } from './operation-result.ts'
+import {
+	adminOperationFailure,
+	adminOperationResult,
+} from './operation-result.ts'
 import {
 	runPackageCodemodStep,
 	type PackageCodemodRunMode,
@@ -53,27 +60,35 @@ const packageCodemodRunModes = [
 	'revert',
 ] as const satisfies ReadonlyArray<PackageCodemodRunMode>
 
-export async function loadAdminCodemodsData(
-	env: Env,
-): Promise<AdminCodemodsLoaderData> {
+export const loadAdminCodemodsData = Effect.fn(
+	'codemods-operations.loadAdminCodemodsData',
+)(function* (env: Env): Effect.fn.Return<AdminCodemodsLoaderData, unknown> {
 	// Lazy reconciliation instead of a scheduled sweeper: viewing the admin
 	// history is the moment stale `running` rows would mislead, so mark them
 	// `abandoned` right before listing.
-	await markAbandonedPackageCodemodRuns(env.APP_DB, {
-		updatedBefore: new Date(
-			Date.now() - staleRunningRunThresholdMs,
-		).toISOString(),
-	})
-	const [codemods, runs] = await Promise.all([
-		Promise.resolve(listPackageCodemods()),
-		listPackageCodemodRuns(env.APP_DB, { limit: recentRunsLimit }),
-	])
+	const clockMs = yield* Clock.currentTimeMillis
+	yield* legacy('markAbandonedPackageCodemodRuns', () =>
+		markAbandonedPackageCodemodRuns(env.APP_DB, {
+			updatedBefore: new Date(
+				clockMs - staleRunningRunThresholdMs,
+			).toISOString(),
+		}),
+	)
+	const [codemods, runs] = yield* Effect.all(
+		[
+			legacy('resolve', () => Promise.resolve(listPackageCodemods())),
+			legacy('listPackageCodemodRuns', () =>
+				listPackageCodemodRuns(env.APP_DB, { limit: recentRunsLimit }),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return {
 		ok: true,
 		codemods,
 		runs,
 	}
-}
+})
 
 type ParseRunBodyResult =
 	| {
@@ -309,7 +324,9 @@ function parseOptionalStringArray(
 	return items.length > 0 ? items : 'empty'
 }
 
-export async function adminCodemodsRun({
+export const adminCodemodsRun = Effect.fn(
+	'codemods-operations.adminCodemodsRun',
+)(function* ({
 	env,
 	request,
 	url,
@@ -320,9 +337,11 @@ export async function adminCodemodsRun({
 	url: URL
 	body: Record<string, unknown>
 }) {
-	const actor = await requireUserWithRole(request, env, 'admin')
+	const actor = yield* legacy('requireUserWithRole', () =>
+		requireUserWithRole(request, env, 'admin'),
+	)
 	if (!body || typeof body !== 'object') {
-		return adminOperationResult(
+		return yield* adminOperationFailure(
 			{ ok: false, error: 'Invalid request body.' },
 			400,
 		)
@@ -330,53 +349,75 @@ export async function adminCodemodsRun({
 
 	const parsed = parseRunBody(body)
 	if (!parsed.ok) {
-		return adminOperationResult({ ok: false, error: parsed.error }, 400)
+		return yield* adminOperationFailure({ ok: false, error: parsed.error }, 400)
 	}
 
-	try {
-		const result = await runPackageCodemodStep({
-			env,
-			baseUrl: url.origin,
-			initiatedByUserId: actor.mcpUser.userId,
-			codemodId: parsed.codemodId,
-			mode: parsed.mode,
-			scope: parsed.scope,
-			...(parsed.filters ? { filters: parsed.filters } : {}),
-			...(parsed.runId ? { runId: parsed.runId } : {}),
-			...(parsed.cursor !== undefined ? { cursor: parsed.cursor } : {}),
-			...(parsed.limit !== undefined ? { limit: parsed.limit } : {}),
-			...(parsed.revertOfRunId ? { revertOfRunId: parsed.revertOfRunId } : {}),
-		})
+	const tried = yield* Effect.gen(function* () {
+		const result = yield* legacy('runPackageCodemodStep', () =>
+			runPackageCodemodStep({
+				env,
+				baseUrl: url.origin,
+				initiatedByUserId: actor.mcpUser.userId,
+				codemodId: parsed.codemodId,
+				mode: parsed.mode,
+				scope: parsed.scope,
+				...(parsed.filters ? { filters: parsed.filters } : {}),
+				...(parsed.runId ? { runId: parsed.runId } : {}),
+				...(parsed.cursor !== undefined ? { cursor: parsed.cursor } : {}),
+				...(parsed.limit !== undefined ? { limit: parsed.limit } : {}),
+				...(parsed.revertOfRunId
+					? { revertOfRunId: parsed.revertOfRunId }
+					: {}),
+			}),
+		)
 
 		const requestIp = getRequestIp(request) ?? undefined
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'admin',
-			action: 'package_codemod_run_step',
-			result: 'success',
-			email: actor.email,
-			ip: requestIp,
-			path: url.pathname,
-			reason: [
-				`codemod_id=${parsed.codemodId}`,
-				`mode=${parsed.mode}`,
-				`scope=${formatScopeForAudit(parsed.scope)}`,
-				`run_id=${result.runId}`,
-				`next_cursor=${result.nextCursor ?? 'null'}`,
-				`item_count=${result.items.length}`,
-			].join(';'),
-		})
-
-		return adminOperationResult({ ok: true, ...result })
-	} catch (error) {
-		return adminOperationResult(
-			{ ok: false, error: getErrorMessage(error) },
-			400,
+		yield* Effect.forkDetach(
+			legacy('logAuditEvent', () =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'admin',
+					action: 'package_codemod_run_step',
+					result: 'success',
+					email: actor.email,
+					ip: requestIp,
+					path: url.pathname,
+					reason: [
+						`codemod_id=${parsed.codemodId}`,
+						`mode=${parsed.mode}`,
+						`scope=${formatScopeForAudit(parsed.scope)}`,
+						`run_id=${result.runId}`,
+						`next_cursor=${result.nextCursor ?? 'null'}`,
+						`item_count=${result.items.length}`,
+					].join(';'),
+				}),
+			),
+			{ startImmediately: true },
 		)
-	}
-}
 
-export async function adminCodemodsRunStop({
+		return {
+			done: true as const,
+			value: adminOperationResult({ ok: true, ...result }),
+		}
+	}).pipe(
+		recoverThrown((error) =>
+			Effect.gen(function* () {
+				return {
+					done: true as const,
+					value: yield* adminOperationFailure(
+						{ ok: false, error: getErrorMessage(error) },
+						400,
+					),
+				}
+			}),
+		),
+	)
+	return tried.value
+})
+
+export const adminCodemodsRunStop = Effect.fn(
+	'codemods-operations.adminCodemodsRunStop',
+)(function* ({
 	env,
 	request,
 	url,
@@ -387,20 +428,27 @@ export async function adminCodemodsRunStop({
 	url: URL
 	body: Record<string, unknown>
 }) {
-	const actor = await requireUserWithRole(request, env, 'admin')
+	const actor = yield* legacy('requireUserWithRole', () =>
+		requireUserWithRole(request, env, 'admin'),
+	)
 	if (!body || typeof body !== 'object') {
-		return adminOperationResult(
+		return yield* adminOperationFailure(
 			{ ok: false, error: 'Invalid request body.' },
 			400,
 		)
 	}
 	const runId = readNonEmptyTrimmedString(body, 'runId')
 	if (!runId) {
-		return adminOperationResult({ ok: false, error: 'runId is required.' }, 400)
+		return yield* adminOperationFailure(
+			{ ok: false, error: 'runId is required.' },
+			400,
+		)
 	}
-	const run = await getPackageCodemodRunById(env.APP_DB, runId)
+	const run = yield* legacy('getPackageCodemodRunById', () =>
+		getPackageCodemodRunById(env.APP_DB, runId),
+	)
 	if (!run) {
-		return adminOperationResult(
+		return yield* adminOperationFailure(
 			{
 				ok: false,
 				error: `Package codemod run "${runId}" was not found.`,
@@ -413,13 +461,17 @@ export async function adminCodemodsRunStop({
 	}
 	// Conditional on the row still being `running` so a concurrent
 	// engine step that just completed the run is not overwritten.
-	const changed = await updatePackageCodemodRunStatus(env.APP_DB, {
-		id: runId,
-		status: 'abandoned',
-		expectedStatus: 'running',
-	})
+	const changed = yield* legacy('updatePackageCodemodRunStatus', () =>
+		updatePackageCodemodRunStatus(env.APP_DB, {
+			id: runId,
+			status: 'abandoned',
+			expectedStatus: 'running',
+		}),
+	)
 	if (changed === 0) {
-		const current = await getPackageCodemodRunById(env.APP_DB, runId)
+		const current = yield* legacy('getPackageCodemodRunById', () =>
+			getPackageCodemodRunById(env.APP_DB, runId),
+		)
 		return adminOperationResult({
 			ok: true,
 			runId,
@@ -427,36 +479,50 @@ export async function adminCodemodsRunStop({
 		})
 	}
 	const requestIp = getRequestIp(request) ?? undefined
-	void logAuditEvent({
-		db: auditDatabaseFromEnv(env),
-		category: 'admin',
-		action: 'package_codemod_run_stop',
-		result: 'success',
-		email: actor.email,
-		ip: requestIp,
-		path: url.pathname,
-		reason: `run_id=${runId};codemod_id=${run.codemodId};mode=${run.mode}`,
-	})
+	yield* Effect.forkDetach(
+		legacy('logAuditEvent', () =>
+			logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'admin',
+				action: 'package_codemod_run_stop',
+				result: 'success',
+				email: actor.email,
+				ip: requestIp,
+				path: url.pathname,
+				reason: `run_id=${runId};codemod_id=${run.codemodId};mode=${run.mode}`,
+			}),
+		),
+		{ startImmediately: true },
+	)
 	return adminOperationResult({ ok: true, runId, status: 'abandoned' })
-}
+})
 
-export async function readAdminCodemodRunItems(
+export const readAdminCodemodRunItems = Effect.fn(
+	'codemods-operations.readAdminCodemodRunItems',
+)(function* (
 	env: Env,
 	input: { runId: string; afterId?: string | null; limit?: number },
-): Promise<AdminCodemodRunItemsLoaderData> {
+): Effect.fn.Return<AdminCodemodRunItemsLoaderData, unknown> {
 	const limit = readPositiveInt(
 		String(input.limit ?? defaultRunItemsLimit),
 		defaultRunItemsLimit,
 		maxRunItemsLimit,
 	)
-	const [run, items] = await Promise.all([
-		getPackageCodemodRunById(env.APP_DB, input.runId),
-		listPackageCodemodRunItems(env.APP_DB, {
-			runId: input.runId,
-			afterId: input.afterId ?? null,
-			limit,
-		}),
-	])
+	const [run, items] = yield* Effect.all(
+		[
+			legacy('getPackageCodemodRunById', () =>
+				getPackageCodemodRunById(env.APP_DB, input.runId),
+			),
+			legacy('listPackageCodemodRunItems', () =>
+				listPackageCodemodRunItems(env.APP_DB, {
+					runId: input.runId,
+					afterId: input.afterId ?? null,
+					limit,
+				}),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return {
 		ok: true,
 		run,
@@ -464,4 +530,4 @@ export async function readAdminCodemodRunItems(
 		nextAfterId:
 			items.length === limit ? (items[items.length - 1]?.id ?? null) : null,
 	}
-}
+})

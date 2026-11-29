@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
@@ -50,28 +52,36 @@ function createMemoryS3(seed: Record<string, string | Uint8Array>) {
 		)
 	}
 	const client: DrBackupS3Client = {
-		async head(key) {
-			return {
-				exists: objects.has(key),
-				status: objects.has(key) ? 200 : 404,
-				etag: objects.has(key) ? '"etag"' : null,
-			}
+		head(key) {
+			return legacy('test.head', async () => {
+				return {
+					exists: objects.has(key),
+					status: objects.has(key) ? 200 : 404,
+					etag: objects.has(key) ? '"etag"' : null,
+				}
+			})
 		},
-		async getText(key) {
-			const bytes = objects.get(key)
-			return bytes
-				? { text: new TextDecoder().decode(bytes), etag: '"etag"' }
-				: null
+		getText(key) {
+			return legacy('test.getText', async () => {
+				const bytes = objects.get(key)
+				return bytes
+					? { text: new TextDecoder().decode(bytes), etag: '"etag"' }
+					: null
+			})
 		},
-		async getBytes(key) {
-			return objects.get(key) ?? null
+		getBytes(key) {
+			return legacy('test.getBytes', async () => {
+				return objects.get(key) ?? null
+			})
 		},
-		async put(key, body, _options?: DrBackupS3PutOptions) {
-			objects.set(
-				key,
-				typeof body === 'string' ? new TextEncoder().encode(body) : body,
-			)
-			return { etag: '"etag"' }
+		put(key, body, _options?: DrBackupS3PutOptions) {
+			return legacy('test.put', async () => {
+				objects.set(
+					key,
+					typeof body === 'string' ? new TextEncoder().encode(body) : body,
+				)
+				return { etag: '"etag"' }
+			})
 		},
 	}
 	return { client, objects }
@@ -213,7 +223,7 @@ async function createBackup(
 				objectKey: stagingDumpKey,
 				entryCount: rows.length,
 				bytes: new TextEncoder().encode(dump).byteLength,
-				sha256: await sha256Hex(dump),
+				sha256: await runEdge(sha256Hex(dump)),
 			},
 		],
 	}
@@ -221,7 +231,7 @@ async function createBackup(
 	const mailboxIndex = {
 		objectKey: `${sealedFullPrefix(day)}mailbox-index.json`,
 		bytes: new TextEncoder().encode(indexBody).byteLength,
-		sha256: await sha256Hex(indexBody),
+		sha256: await runEdge(sha256Hex(indexBody)),
 	}
 	const keyPair = await crypto.subtle.generateKey('Ed25519', true, [
 		'sign',
@@ -299,13 +309,15 @@ async function createBackup(
 		s3,
 		dumpKey,
 		tick(input: Partial<Parameters<typeof runMailboxImportTick>[0]> = {}) {
-			return runMailboxImportTick({
-				env: backupEnv,
-				day,
-				owners: [ownerId],
-				s3: s3.client,
-				...input,
-			})
+			return runEdge(
+				runMailboxImportTick({
+					env: backupEnv,
+					day,
+					owners: [ownerId],
+					s3: s3.client,
+					...input,
+				}),
+			)
 		},
 		mailbox(userId = ownerId) {
 			return mailboxRpc({ env: backupEnv, userId: ownerIdFromStored(userId) })

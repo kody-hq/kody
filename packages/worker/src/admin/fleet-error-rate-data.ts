@@ -11,6 +11,11 @@
  * writes from before blob13 existed.
  */
 
+import * as Effect from 'effect/Effect'
+import * as DateTime from 'effect/DateTime'
+import { recoverThrown } from '#worker/admin/recover-thrown.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import type { AdminInsightsPackageErrorRate } from '#universal/loader-data.ts'
 import { personalOrgIdFromUserRow } from '#worker/orgs/personal-org-id.ts'
@@ -124,7 +129,7 @@ export function resolveAdminFleetErrorRateWindow(input: {
 	now?: Date
 }): { days: number; startDay: string; endDay: string; nextDay: string } {
 	const days = clampDays(input.days)
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(DateTime.nowUnsafe().epochMilliseconds)
 	const endDay = utcDayKey(now)
 	const startDay = utcDayKey(new Date(now.getTime() - (days - 1) * utcDayMs))
 	const nextDay = utcDayKey(new Date(now.getTime() + utcDayMs))
@@ -319,44 +324,51 @@ type AdminFleetErrorRateEnv = FleetPackageErrorRateEnv & {
 	WRANGLER_IS_LOCAL_DEV?: string
 }
 
-export async function loadAdminFleetErrorRateData(input: {
+export const loadAdminFleetErrorRateData = Effect.fn(
+	'fleet-error-rate-data.loadAdminFleetErrorRateData',
+)(function* (input: {
 	env: AdminFleetErrorRateEnv
 	days?: number
 	stableUserId?: string
 	now?: Date
-}): Promise<AdminFleetErrorRateData> {
+}): Effect.fn.Return<AdminFleetErrorRateData, unknown> {
 	const window = resolveAdminFleetErrorRateWindow({
 		days: input.days ?? adminFleetErrorRateDefaultDays,
 		now: input.now,
 	})
 	const snapshot = toAdminInsightsPackageErrorRate(
-		await loadFleetPackageErrorRateSnapshot(input.env),
+		yield* legacy('loadFleetPackageErrorRateSnapshot', () =>
+			loadFleetPackageErrorRateSnapshot(input.env),
+		),
 	)
 
 	const filter = input.stableUserId
 		? { stableUserId: input.stableUserId }
 		: null
 	const billingOwnerIds = filter
-		? await resolveBillingOwnerIds(input.env.APP_DB, filter.stableUserId)
+		? yield* resolveBillingOwnerIds(input.env.APP_DB, filter.stableUserId)
 		: []
 
 	const billingOwnerIdsForQuery = filter ? billingOwnerIds : undefined
-	const [daily, byErrorName] = await Promise.all([
-		loadDailyBreakdown({
-			env: input.env,
-			startDay: window.startDay,
-			nextDay: window.nextDay,
-			endDay: window.endDay,
-			billingOwnerIds: billingOwnerIdsForQuery,
-		}),
-		loadDailyByErrorName({
-			env: input.env,
-			startDay: window.startDay,
-			nextDay: window.nextDay,
-			endDay: window.endDay,
-			billingOwnerIds: billingOwnerIdsForQuery,
-		}),
-	])
+	const [daily, byErrorName] = yield* Effect.all(
+		[
+			loadDailyBreakdown({
+				env: input.env,
+				startDay: window.startDay,
+				nextDay: window.nextDay,
+				endDay: window.endDay,
+				billingOwnerIds: billingOwnerIdsForQuery,
+			}),
+			loadDailyByErrorName({
+				env: input.env,
+				startDay: window.startDay,
+				nextDay: window.nextDay,
+				endDay: window.endDay,
+				billingOwnerIds: billingOwnerIdsForQuery,
+			}),
+		],
+		{ concurrency: 'unbounded' },
+	)
 
 	return {
 		snapshot,
@@ -368,15 +380,20 @@ export async function loadAdminFleetErrorRateData(input: {
 		byErrorName,
 		filter,
 	}
-}
+})
 
-async function loadDailyBreakdown(input: {
+const loadDailyBreakdown = Effect.fn(
+	'fleet-error-rate-data.loadDailyBreakdown',
+)(function* (input: {
 	env: AdminFleetErrorRateEnv
 	startDay: string
 	nextDay: string
 	endDay: string
 	billingOwnerIds?: ReadonlyArray<string>
-}): Promise<{ available: boolean; rows: Array<AdminFleetErrorRateDailyRow> }> {
+}): Effect.fn.Return<
+	{ available: boolean; rows: Array<AdminFleetErrorRateDailyRow> },
+	unknown
+> {
 	const empty = foldAdminFleetErrorRateDailyRows({
 		outcomeRows: [],
 		userRows: [],
@@ -409,14 +426,15 @@ async function loadDailyBreakdown(input: {
 		nextDay: input.nextDay,
 		billingOwnerIds: input.billingOwnerIds,
 	}
-	try {
-		const outcomeRows =
-			await queryAnalyticsEngineSql<AdminFleetErrorRateOutcomeAnalyticsRow>({
+	const tried = yield* Effect.gen(function* () {
+		const outcomeRows = yield* legacy('queryAnalyticsEngineSql', () =>
+			queryAnalyticsEngineSql<AdminFleetErrorRateOutcomeAnalyticsRow>({
 				accountId,
 				apiToken,
 				baseUrl,
 				query: buildAdminFleetErrorRateDailyOutcomeQuery(queryInput),
-			})
+			}),
+		)
 		if (filtered) {
 			const rows = foldAdminFleetErrorRateDailyRows({
 				outcomeRows,
@@ -427,10 +445,10 @@ async function loadDailyBreakdown(input: {
 				...row,
 				usersWithErrors: usersWithErrorsForFilteredDay(row.errorCount),
 			}))
-			return { available: true, rows }
+			return { done: true as const, value: { available: true, rows } }
 		}
-		const userRows =
-			await queryAnalyticsEngineSql<AdminFleetErrorRateUsersAnalyticsRow>({
+		const userRows = yield* legacy('queryAnalyticsEngineSql', () =>
+			queryAnalyticsEngineSql<AdminFleetErrorRateUsersAnalyticsRow>({
 				accountId,
 				apiToken,
 				baseUrl,
@@ -439,29 +457,40 @@ async function loadDailyBreakdown(input: {
 					startDay: input.startDay,
 					nextDay: input.nextDay,
 				}),
-			})
-		return {
-			available: true,
-			rows: foldAdminFleetErrorRateDailyRows({
-				outcomeRows,
-				userRows,
-				startDay: input.startDay,
-				endDay: input.endDay,
 			}),
+		)
+		return {
+			done: true as const,
+			value: {
+				available: true,
+				rows: foldAdminFleetErrorRateDailyRows({
+					outcomeRows,
+					userRows,
+					startDay: input.startDay,
+					endDay: input.endDay,
+				}),
+			},
 		}
-	} catch (error) {
-		console.warn('admin-fleet-error-rate-daily-query-failed', error)
-		return { available: false, rows: empty }
-	}
-}
+	}).pipe(
+		recoverThrown((error) =>
+			Effect.sync(() => {
+				console.warn('admin-fleet-error-rate-daily-query-failed', error)
+				return { done: true as const, value: { available: false, rows: empty } }
+			}),
+		),
+	)
+	return tried.value
+})
 
-async function loadDailyByErrorName(input: {
+const loadDailyByErrorName = Effect.fn(
+	'fleet-error-rate-data.loadDailyByErrorName',
+)(function* (input: {
 	env: AdminFleetErrorRateEnv
 	startDay: string
 	nextDay: string
 	endDay: string
 	billingOwnerIds?: ReadonlyArray<string>
-}): Promise<AdminFleetErrorRateByErrorName> {
+}): Effect.fn.Return<AdminFleetErrorRateByErrorName, unknown> {
 	const empty: AdminFleetErrorRateByErrorName = {
 		available: false,
 		failedRuns: [],
@@ -492,59 +521,82 @@ async function loadDailyByErrorName(input: {
 		nextDay: input.nextDay,
 		billingOwnerIds: input.billingOwnerIds,
 	}
-	try {
-		const [failedRunRows, staticCallRows] = await Promise.all([
-			queryAnalyticsEngineSql<AdminFleetErrorRateErrorNameAnalyticsRow>({
-				accountId,
-				apiToken,
-				baseUrl,
-				query:
-					buildAdminFleetErrorRateDailyFailedRunByErrorNameQuery(queryInput),
-			}),
-			queryAnalyticsEngineSql<AdminFleetErrorRateErrorNameAnalyticsRow>({
-				accountId,
-				apiToken,
-				baseUrl,
-				query:
-					buildAdminFleetErrorRateDailyStaticCallByErrorNameQuery(queryInput),
-			}),
-		])
+	const tried2 = yield* Effect.gen(function* () {
+		const [failedRunRows, staticCallRows] = yield* Effect.all(
+			[
+				legacy('queryAnalyticsEngineSql', () =>
+					queryAnalyticsEngineSql<AdminFleetErrorRateErrorNameAnalyticsRow>({
+						accountId,
+						apiToken,
+						baseUrl,
+						query:
+							buildAdminFleetErrorRateDailyFailedRunByErrorNameQuery(
+								queryInput,
+							),
+					}),
+				),
+				legacy('queryAnalyticsEngineSql', () =>
+					queryAnalyticsEngineSql<AdminFleetErrorRateErrorNameAnalyticsRow>({
+						accountId,
+						apiToken,
+						baseUrl,
+						query:
+							buildAdminFleetErrorRateDailyStaticCallByErrorNameQuery(
+								queryInput,
+							),
+					}),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
 		const foldInput = { startDay: input.startDay, endDay: input.endDay }
 		return {
-			available: true,
-			failedRuns: foldAdminFleetErrorRateDailyErrorNameRows(
-				failedRunRows,
-				foldInput,
-			),
-			staticCalls: foldAdminFleetErrorRateDailyErrorNameRows(
-				staticCallRows,
-				foldInput,
-			),
+			done: true as const,
+			value: {
+				available: true,
+				failedRuns: foldAdminFleetErrorRateDailyErrorNameRows(
+					failedRunRows,
+					foldInput,
+				),
+				staticCalls: foldAdminFleetErrorRateDailyErrorNameRows(
+					staticCallRows,
+					foldInput,
+				),
+			},
 		}
-	} catch (error) {
-		console.warn('admin-fleet-error-rate-by-error-name-query-failed', error)
-		return empty
-	}
-}
+	}).pipe(
+		recoverThrown((error) =>
+			Effect.sync(() => {
+				console.warn('admin-fleet-error-rate-by-error-name-query-failed', error)
+				return { done: true as const, value: empty }
+			}),
+		),
+	)
+	return tried2.value
+})
 
-async function resolveBillingOwnerIds(
+const resolveBillingOwnerIds = Effect.fn(
+	'fleet-error-rate-data.resolveBillingOwnerIds',
+)(function* (
 	db: D1Database | undefined,
 	stableUserId: string,
-): Promise<Array<string>> {
+): Effect.fn.Return<Array<string>, unknown> {
 	const ids = [stableUserId]
 	if (!db) return ids
-	const row = await db
-		.prepare(
-			`SELECT personal_org_id, stable_user_id FROM users
+	const row = yield* d1('fleet-error-rate-data.resolveBillingOwnerIds', () =>
+		db
+			.prepare(
+				`SELECT personal_org_id, stable_user_id FROM users
 			 WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(stableUserId)
-		.first<{ personal_org_id: string | null; stable_user_id: string }>()
+			)
+			.bind(stableUserId)
+			.first<{ personal_org_id: string | null; stable_user_id: string }>(),
+	)
 	if (!row) return ids
 	const personalOrgId = personalOrgIdFromUserRow(row)
 	if (personalOrgId !== stableUserId) ids.push(personalOrgId)
 	return ids
-}
+})
 
 function ownerInClause(billingOwnerIds: ReadonlyArray<string> | undefined) {
 	if (!billingOwnerIds || billingOwnerIds.length === 0) return ''

@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import { recoverThrown } from '#worker/admin/recover-thrown.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { findPublicOwnerIdentityByHandle } from '#worker/identity/user-lookup.ts'
 import { jobsData } from '#worker/jobs/jobs-data.ts'
@@ -106,91 +110,113 @@ function classifyStoredError(text: string | null | undefined): string | null {
 	return 'error'
 }
 
-export async function resolvePackageForProvenance(
+export const resolvePackageForProvenance = Effect.fn(
+	'package-provenance.resolvePackageForProvenance',
+)(function* (
 	db: D1Database,
 	target: PackageProvenanceTarget,
-): Promise<SavedPackageRecord | null> {
+): Effect.fn.Return<SavedPackageRecord | null, unknown> {
 	if (target.packageId !== undefined) {
-		return await getSavedPackageByIdInAnyOrg(db, target.packageId.trim())
+		return yield* legacy('getSavedPackageByIdInAnyOrg', () =>
+			getSavedPackageByIdInAnyOrg(db, target.packageId.trim()),
+		)
 	}
 	const scope = getPackageNameScope(target.packageName)
 	if (!scope) return null
-	const owner = await findPublicOwnerIdentityByHandle({ db, handle: scope })
+	const owner = yield* legacy('findPublicOwnerIdentityByHandle', () =>
+		findPublicOwnerIdentityByHandle({ db, handle: scope }),
+	)
 	if (!owner) return null
-	return await resolveSavedPackageRef(db, {
-		userId: owner.ownerId,
-		ref: target.packageName,
-	})
-}
+	return yield* legacy('resolveSavedPackageRef', () =>
+		resolveSavedPackageRef(db, {
+			userId: owner.ownerId,
+			ref: target.packageName,
+		}),
+	)
+})
 
-async function loadOwnerHandle(db: D1Database, ownerId: string) {
-	const row = await db
-		.prepare(`SELECT slug FROM orgs WHERE id = ? AND deleted_at IS NULL`)
-		.bind(ownerId)
-		.first<{ slug: string | null }>()
-	return row?.slug ?? null
-}
+const loadOwnerHandle = Effect.fn('package-provenance.loadOwnerHandle')(
+	function* (db: D1Database, ownerId: string) {
+		const row = yield* d1('package-provenance.loadOwnerHandle', () =>
+			db
+				.prepare(`SELECT slug FROM orgs WHERE id = ? AND deleted_at IS NULL`)
+				.bind(ownerId)
+				.first<{ slug: string | null }>(),
+		)
+		return row?.slug ?? null
+	},
+)
 
-async function loadTriggers(db: D1Database, packageId: string) {
-	const result = await db
-		.prepare(
-			`SELECT trigger_kind, trigger_name, state, updated_at
+const loadTriggers = Effect.fn('package-provenance.loadTriggers')(function* (
+	db: D1Database,
+	packageId: string,
+) {
+	const result = yield* d1('package-provenance.loadTriggers', () =>
+		db
+			.prepare(
+				`SELECT trigger_kind, trigger_name, state, updated_at
 			FROM enablements
 			WHERE package_id = ?
 			ORDER BY trigger_kind, trigger_name, updated_at DESC`,
-		)
-		.bind(packageId)
-		.all<{
-			trigger_kind: string
-			trigger_name: string
-			state: string
-			updated_at: string
-		}>()
+			)
+			.bind(packageId)
+			.all<{
+				trigger_kind: string
+				trigger_name: string
+				state: string
+				updated_at: string
+			}>(),
+	)
 	return result.results ?? []
-}
+})
 
-async function loadWebhookEndpoints(
-	db: D1Database,
-	input: { ownerId: string; packageId: string },
-) {
-	const result = await db
-		.prepare(
-			`SELECT id, webhook_name, created_at
+const loadWebhookEndpoints = Effect.fn(
+	'package-provenance.loadWebhookEndpoints',
+)(function* (db: D1Database, input: { ownerId: string; packageId: string }) {
+	const result = yield* d1('package-provenance.loadWebhookEndpoints', () =>
+		db
+			.prepare(
+				`SELECT id, webhook_name, created_at
 			FROM webhook_endpoints
 			WHERE user_id = ? AND package_id = ? AND deleted_at IS NULL
 			ORDER BY webhook_name, created_at`,
-		)
-		.bind(input.ownerId, input.packageId)
-		.all<{
-			id: string
-			webhook_name: string
-			created_at: string
-		}>()
+			)
+			.bind(input.ownerId, input.packageId)
+			.all<{
+				id: string
+				webhook_name: string
+				created_at: string
+			}>(),
+	)
 	return result.results ?? []
-}
+})
 
-async function loadPublishBuildRuns(
+const loadPublishBuildRuns = Effect.fn(
+	'package-provenance.loadPublishBuildRuns',
+)(function* (
 	db: D1Database,
 	packageId: string,
-): Promise<Array<PackageProvenancePublishRun>> {
-	const result = await db
-		.prepare(
-			`SELECT id, status, commit_sha, message, created_at, updated_at, committed_at
+): Effect.fn.Return<Array<PackageProvenancePublishRun>, unknown> {
+	const result = yield* d1('package-provenance.loadPublishBuildRuns', () =>
+		db
+			.prepare(
+				`SELECT id, status, commit_sha, message, created_at, updated_at, committed_at
 			FROM publish_builds
 			WHERE package_id = ?
 			ORDER BY created_at DESC, id DESC
 			LIMIT ?`,
-		)
-		.bind(packageId, packageProvenanceRecentRunLimit)
-		.all<{
-			id: string
-			status: string
-			commit_sha: string
-			message: string | null
-			created_at: string
-			updated_at: string
-			committed_at: string | null
-		}>()
+			)
+			.bind(packageId, packageProvenanceRecentRunLimit)
+			.all<{
+				id: string
+				status: string
+				commit_sha: string
+				message: string | null
+				created_at: string
+				updated_at: string
+				committed_at: string | null
+			}>(),
+	)
 	return (result.results ?? []).map((row) => ({
 		id: row.id,
 		kind: 'publish_build',
@@ -202,72 +228,103 @@ async function loadPublishBuildRuns(
 		errorClass:
 			row.status === 'rejected' ? classifyStoredError(row.message) : null,
 	}))
-}
+})
 
-async function loadPublishWorkflowRuns(input: {
+const loadPublishWorkflowRuns = Effect.fn(
+	'package-provenance.loadPublishWorkflowRuns',
+)(function* (input: {
 	env: Env
 	ownerId: OwnerId
 	packageId: string
-}): Promise<Array<PackageProvenancePublishRun> | null> {
-	try {
-		const { projections } = await listWorkflowProjections({
-			env: input.env,
-			userId: input.ownerId,
-			packageId: input.packageId,
-			limit: packageProvenanceRecentRunLimit,
-		})
-		return projections
-			.filter((projection) => publishWorkflowNames.has(projection.workflowName))
-			.map((projection) => ({
-				id: projection.id,
-				kind: 'publish_workflow',
-				status: projection.status,
-				commit: projection.enqueuedCommit,
-				createdAt: projection.createdAt,
-				updatedAt: projection.updatedAt,
-				completedAt: projection.completedAt,
-				errorClass: classifyStoredError(projection.lastError),
-			}))
-	} catch {
-		return null
-	}
-}
+}): Effect.fn.Return<Array<PackageProvenancePublishRun> | null, unknown> {
+	const tried = yield* Effect.gen(function* () {
+		const { projections } = yield* legacy('listWorkflowProjections', () =>
+			listWorkflowProjections({
+				env: input.env,
+				userId: input.ownerId,
+				packageId: input.packageId,
+				limit: packageProvenanceRecentRunLimit,
+			}),
+		)
+		return {
+			done: true as const,
+			value: projections
+				.filter((projection) =>
+					publishWorkflowNames.has(projection.workflowName),
+				)
+				.map((projection) => ({
+					id: projection.id,
+					kind: 'publish_workflow' as const,
+					status: projection.status,
+					commit: projection.enqueuedCommit,
+					createdAt: projection.createdAt,
+					updatedAt: projection.updatedAt,
+					completedAt: projection.completedAt,
+					errorClass: classifyStoredError(projection.lastError),
+				})),
+		}
+	}).pipe(
+		recoverThrown(() =>
+			Effect.sync(() => {
+				return { done: true as const, value: null }
+			}),
+		),
+	)
+	return tried.value
+})
 
 /**
  * Read-only provenance for one package of any owner: SHAs and metadata only.
  * Never reads file contents, artifact payloads, secrets, or run logs.
  */
-export async function loadPackageProvenance(input: {
+export const loadPackageProvenance = Effect.fn(
+	'package-provenance.loadPackageProvenance',
+)(function* (input: {
 	env: Env
 	target: PackageProvenanceTarget
 	ancestry?: { ancestor: string; descendant: string } | null
-}): Promise<PackageProvenance | null> {
+}): Effect.fn.Return<PackageProvenance | null, unknown> {
 	const db = input.env.APP_DB
-	const pkg = await resolvePackageForProvenance(db, input.target)
+	const pkg = yield* resolvePackageForProvenance(db, input.target)
 	if (!pkg) return null
 	const ownerId = pkg.userId
 	const [ownerHandle, source, artifacts, jobRows, triggers, webhooks] =
-		await Promise.all([
-			loadOwnerHandle(db, ownerId),
-			getEntitySourceById(db, pkg.sourceId),
-			listPublishedBundleArtifactsBySourceId(db, ownerId, pkg.sourceId),
-			jobsData(input.env).listJobsForUser({ userId: ownerId }),
-			loadTriggers(db, pkg.id),
-			loadWebhookEndpoints(db, { ownerId, packageId: pkg.id }),
-		])
+		yield* Effect.all(
+			[
+				loadOwnerHandle(db, ownerId),
+				legacy('getEntitySourceById', () =>
+					getEntitySourceById(db, pkg.sourceId),
+				),
+				legacy('listPublishedBundleArtifactsBySourceId', () =>
+					listPublishedBundleArtifactsBySourceId(db, ownerId, pkg.sourceId),
+				),
+				legacy('listJobsForUser', () =>
+					jobsData(input.env).listJobsForUser({ userId: ownerId }),
+				),
+				loadTriggers(db, pkg.id),
+				loadWebhookEndpoints(db, { ownerId, packageId: pkg.id }),
+			],
+			{ concurrency: 'unbounded' },
+		)
 	const servingCommit = source ? servingCommitForSource(source) : null
-	const [buildRuns, workflowRuns, ancestry] = await Promise.all([
-		loadPublishBuildRuns(db, pkg.id),
-		loadPublishWorkflowRuns({ env: input.env, ownerId, packageId: pkg.id }),
-		input.ancestry && source
-			? checkSourceRepoCommitAncestry({
-					env: input.env,
-					repoId: source.repo_id,
-					ancestor: input.ancestry.ancestor,
-					descendant: input.ancestry.descendant,
-				})
-			: null,
-	])
+	const ancestryInput = input.ancestry
+	const [buildRuns, workflowRuns, ancestry] = yield* Effect.all(
+		[
+			loadPublishBuildRuns(db, pkg.id),
+			loadPublishWorkflowRuns({ env: input.env, ownerId, packageId: pkg.id }),
+			ancestryInput && source
+				? legacy('checkSourceRepoCommitAncestry', () =>
+						checkSourceRepoCommitAncestry({
+							env: input.env,
+							repoId: source.repo_id,
+							ancestor: ancestryInput.ancestor,
+							descendant: ancestryInput.descendant,
+						}),
+					)
+				: Effect.succeed(null),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const publishRuns = [...(workflowRuns ?? []), ...buildRuns]
 		.sort((left, right) => right.createdAt.localeCompare(left.createdAt))
 		.slice(0, packageProvenanceRecentRunLimit)
@@ -327,4 +384,4 @@ export async function loadPackageProvenance(input: {
 		publishRunsComplete: workflowRuns !== null,
 		ancestry,
 	}
-}
+})

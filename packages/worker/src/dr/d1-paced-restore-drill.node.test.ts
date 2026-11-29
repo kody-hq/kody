@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import v8 from 'node:v8'
@@ -260,24 +262,32 @@ async function createProceduralS3() {
 	)
 
 	const client: DrBackupS3Client = {
-		async head(key) {
-			return objects.has(key)
-				? { exists: true, status: 200, etag: '"x"' }
-				: { exists: false, status: 404, etag: null }
+		head(key) {
+			return legacy('test.head', async () => {
+				return objects.has(key)
+					? { exists: true, status: 200, etag: '"x"' }
+					: { exists: false, status: 404, etag: null }
+			})
 		},
-		async getText(key) {
-			const object = objects.get(key)
-			return object
-				? { text: new TextDecoder().decode(object()), etag: '"x"' }
-				: null
+		getText(key) {
+			return legacy('test.getText', async () => {
+				const object = objects.get(key)
+				return object
+					? { text: new TextDecoder().decode(object()), etag: '"x"' }
+					: null
+			})
 		},
-		async getBytes(key) {
-			return objects.get(key)?.() ?? null
+		getBytes(key) {
+			return legacy('test.getBytes', async () => {
+				return objects.get(key)?.() ?? null
+			})
 		},
-		async put(key, body) {
-			const bytes = typeof body === 'string' ? encoder.encode(body) : body
-			objects.set(key, () => bytes)
-			return { etag: '"x"' }
+		put(key, body) {
+			return legacy('test.put', async () => {
+				const bytes = typeof body === 'string' ? encoder.encode(body) : body
+				objects.set(key, () => bytes)
+				return { etag: '"x"' }
+			})
 		},
 	}
 	return { client, heapSamples, expected }
@@ -318,12 +328,14 @@ test(
 
 		gc()
 		const baseline = process.memoryUsage().heapUsed
-		const drill = await runD1PacedRestoreDrillTick({
-			env,
-			now: new Date(`${tipDay}T07:05:00.000Z`),
-			s3: client,
-			day: tipDay,
-		})
+		const drill = await runEdge(
+			runD1PacedRestoreDrillTick({
+				env,
+				now: new Date(`${tipDay}T07:05:00.000Z`),
+				s3: client,
+				day: tipDay,
+			}),
+		)
 
 		expect(drill).toMatchObject({
 			complete: true,
@@ -344,7 +356,7 @@ test(
 		// Worker isolates have 128 MB; the drill must not scale with table size.
 		expect(peakRetainedMb).toBeLessThan(24)
 
-		const progress = await readLatestD1PacedRestoreDrill(appDb)
+		const progress = await runEdge(readLatestD1PacedRestoreDrill(appDb))
 		expect(progress?.run).toMatchObject({ day: tipDay, status: 'passed' })
 		expect(progress?.sources[0]).toMatchObject({
 			databaseName: 'kody',

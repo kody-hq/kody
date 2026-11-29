@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import type { RunLogAdminInsightsSnapshot } from '#worker/run-records/admin-insights-snapshot.ts'
 import {
@@ -84,10 +85,12 @@ function refresh(
 	users: Array<ReturnType<typeof verifiedUser>>,
 	kv: KVNamespace | undefined,
 ) {
-	return refreshAdminInsightsRunLogSnapshot({
-		env: { APP_DB: createUsersDb(users), BUNDLE_ARTIFACTS_KV: kv } as Env,
-		now,
-	})
+	return runEdge(
+		refreshAdminInsightsRunLogSnapshot({
+			env: { APP_DB: createUsersDb(users), BUNDLE_ARTIFACTS_KV: kv } as Env,
+			now,
+		}),
+	)
 }
 
 test('refreshAdminInsightsRunLogSnapshot writes a content-free KV snapshot and bounds concurrency', async () => {
@@ -129,7 +132,7 @@ test('refreshAdminInsightsRunLogSnapshot writes a content-free KV snapshot and b
 	expect(kv.store.get(adminInsightsRunLogSnapshotKvKey)).not.toContain(
 		'opaque-pkg',
 	)
-	expect(await readAdminInsightsRunLogSnapshot(kv)).toMatchObject({
+	expect(await runEdge(readAdminInsightsRunLogSnapshot(kv))).toMatchObject({
 		workflowRuns: 2,
 		snapshotUpdatedAt: now.toISOString(),
 		complete: true,
@@ -137,14 +140,16 @@ test('refreshAdminInsightsRunLogSnapshot writes a content-free KV snapshot and b
 })
 
 test('readAdminInsightsRunLogSnapshot degrades when KV is missing or empty', async () => {
-	expect(await readAdminInsightsRunLogSnapshot(undefined)).toMatchObject({
+	expect(
+		await runEdge(readAdminInsightsRunLogSnapshot(undefined)),
+	).toMatchObject({
 		complete: false,
 		snapshotUpdatedAt: null,
 		workflowRuns: 0,
 	})
-	expect(await readAdminInsightsRunLogSnapshot(createMemoryKv())).toMatchObject(
-		{ complete: false, snapshotUpdatedAt: null },
-	)
+	expect(
+		await runEdge(readAdminInsightsRunLogSnapshot(createMemoryKv())),
+	).toMatchObject({ complete: false, snapshotUpdatedAt: null })
 })
 
 test('refreshAdminInsightsRunLogSnapshot throws when the KV write fails', async () => {

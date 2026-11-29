@@ -1,3 +1,10 @@
+// effect-edge: cachified getFreshValue callback must return a Promise
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Clock from 'effect/Clock'
+import { recoverThrown } from '#worker/admin/recover-thrown.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { cachified, type Cache } from '@epic-web/cachified'
 import { utcDayKey, utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -71,37 +78,55 @@ export type AdminOrgUsageLoaderData = Omit<
  * UserMeter and usage_rollups by `orgs.id`. Returns null when the org target
  * does not resolve.
  */
-export async function loadAdminOrgUsageData(
+export const loadAdminOrgUsageData = Effect.fn(
+	'org-usage-data.loadAdminOrgUsageData',
+)(function* (
 	env: Env,
 	target: AdminOrgTarget,
-	now: Date = new Date(),
-): Promise<AdminOrgUsageLoaderData | null> {
-	let orgTarget
-	try {
-		orgTarget = await resolveAdminOrgTarget(env.APP_DB, target)
-	} catch (error) {
-		if (error instanceof AdminOrgLimitOverrideError && error.status === 404) {
-			return null
+	nowInput?: Date,
+): Effect.fn.Return<AdminOrgUsageLoaderData | null, unknown> {
+	const now = nowInput ?? new Date(yield* Clock.currentTimeMillis)
+	const tried = yield* Effect.gen(function* () {
+		return {
+			done: false as const,
+			value: yield* resolveAdminOrgTarget(env.APP_DB, target),
 		}
-		throw error
-	}
+	}).pipe(
+		recoverThrown((error) =>
+			Effect.gen(function* () {
+				if (
+					error instanceof AdminOrgLimitOverrideError &&
+					error.status === 404
+				) {
+					return { done: true as const, value: null }
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+	if (tried.done) return tried.value
+	const orgTarget = tried.value
 
-	const row = await env.APP_DB.prepare(
-		`SELECT o.id, o.slug, o.display_name, o.stripe_price_id, ${userEntitlementColumnsSql('o')}
+	const row = yield* d1('org-usage-data.loadAdminOrgUsageData', () =>
+		env.APP_DB.prepare(
+			`SELECT o.id, o.slug, o.display_name, o.stripe_price_id, ${userEntitlementColumnsSql('o')}
 		 FROM orgs o
 		 WHERE o.id = ?${andLiveDeletedAtSql('o')}`,
+		)
+			.bind(orgTarget.id)
+			.first<AdminOrgUsageRow>(),
 	)
-		.bind(orgTarget.id)
-		.first<AdminOrgUsageRow>()
 	if (!row) return null
 
 	const usageUserId = ownerIdFromStored(row.id)
-	const entitlement = await resolveUserEntitlementFromRow({
-		db: env.APP_DB,
-		stableUserId: usageUserId,
-		row,
-		now,
-	})
+	const entitlement = yield* legacy('resolveUserEntitlementFromRow', () =>
+		resolveUserEntitlementFromRow({
+			db: env.APP_DB,
+			stableUserId: usageUserId,
+			row,
+			now,
+		}),
+	)
 	const plan = entitlement.plan
 	const includedUniqueWorkerDays = resolvePlanLimits(
 		plan,
@@ -115,26 +140,29 @@ export async function loadAdminOrgUsageData(
 		: null
 
 	const [monthRows, entitlementConsumption, measuredDuration] =
-		await Promise.all([
-			loadOwnerMonthRollups({
-				db: env.APP_DB,
-				cache: rollupCache,
-				userId: usageUserId,
-				currentMonth,
-			}),
-			readAdminEntitlementConsumption({
-				env,
-				usageUserId,
-				entitlement,
-				now,
-				inboundReceive: inboundReceiveAgainstBasePlan(row, entitlement),
-			}),
-			loadMeasuredDurableObjectDuration({
-				db: env.APP_DB,
-				userId: usageUserId,
-				currentMonth,
-			}),
-		])
+		yield* Effect.all(
+			[
+				loadOwnerMonthRollups({
+					db: env.APP_DB,
+					cache: rollupCache,
+					userId: usageUserId,
+					currentMonth,
+				}),
+				readAdminEntitlementConsumption({
+					env,
+					usageUserId,
+					entitlement,
+					now,
+					inboundReceive: inboundReceiveAgainstBasePlan(row, entitlement),
+				}),
+				loadMeasuredDurableObjectDuration({
+					db: env.APP_DB,
+					userId: usageUserId,
+					currentMonth,
+				}),
+			],
+			{ concurrency: 'unbounded' },
+		)
 
 	const monthUsage = toMonthUsage(monthRows, currentMonth)
 	const currentMonthUsage =
@@ -189,7 +217,7 @@ export async function loadAdminOrgUsageData(
 		},
 		costVsPay,
 	}
-}
+})
 
 /**
  * Inbound receives enforce the base (manual + Stripe) plan so a temporary Pro
@@ -214,67 +242,83 @@ function inboundReceiveAgainstBasePlan(
 	}
 }
 
-async function loadMeasuredDurableObjectDuration(input: {
-	db: D1Database
-	userId: string
-	currentMonth: string
-}) {
-	try {
-		const rows = await input.db
-			.prepare(
-				`SELECT do_class, SUM(active_ms) AS active_ms, MAX(day) AS last_day
+const loadMeasuredDurableObjectDuration = Effect.fn(
+	'org-usage-data.loadMeasuredDurableObjectDuration',
+)(function* (input: { db: D1Database; userId: string; currentMonth: string }) {
+	const tried2 = yield* Effect.gen(function* () {
+		const rows = yield* d1(
+			'org-usage-data.loadMeasuredDurableObjectDuration',
+			() =>
+				input.db
+					.prepare(
+						`SELECT do_class, SUM(active_ms) AS active_ms, MAX(day) AS last_day
 				 FROM durable_object_duration_daily
 				 WHERE user_id = ? AND day >= ? AND day < ?
 				 GROUP BY do_class`,
-			)
-			.bind(
-				input.userId,
-				`${input.currentMonth}-01`,
-				`${input.currentMonth}-32`,
-			)
-			.all<{ do_class: string; active_ms: number; last_day: string }>()
-		return (rows.results ?? []).map((row) => ({
-			doClass: row.do_class,
-			activeMs: Number(row.active_ms) || 0,
-			lastDay: row.last_day,
-		}))
-	} catch (error) {
-		console.debug('measured-durable-object-duration-read-failed', error)
-		return []
-	}
-}
+					)
+					.bind(
+						input.userId,
+						`${input.currentMonth}-01`,
+						`${input.currentMonth}-32`,
+					)
+					.all<{ do_class: string; active_ms: number; last_day: string }>(),
+		)
+		return {
+			done: true as const,
+			value: (rows.results ?? []).map((row) => ({
+				doClass: row.do_class,
+				activeMs: Number(row.active_ms) || 0,
+				lastDay: row.last_day,
+			})),
+		}
+	}).pipe(
+		recoverThrown((error) =>
+			Effect.sync(() => {
+				console.debug('measured-durable-object-duration-read-failed', error)
+				return { done: true as const, value: [] }
+			}),
+		),
+	)
+	return tried2.value
+})
 
-async function loadOwnerMonthRollups(input: {
-	db: D1Database
-	cache: Cache | null
-	userId: string
-	currentMonth: string
-}) {
-	if (!input.cache) return await queryOwnerMonthRollups(input)
-	return await cachified({
-		key: `usage-rollups:org:${input.userId}:asof:${input.currentMonth}`,
-		cache: input.cache,
-		ttl: rollupCacheTtlMs,
-		getFreshValue: () => queryOwnerMonthRollups(input),
-	})
-}
+const loadOwnerMonthRollups = Effect.fn('org-usage-data.loadOwnerMonthRollups')(
+	function* (input: {
+		db: D1Database
+		cache: Cache | null
+		userId: string
+		currentMonth: string
+	}) {
+		const cache = input.cache
+		if (!cache) return yield* queryOwnerMonthRollups(input)
+		return yield* legacy('cachified', () =>
+			cachified<Array<AdminUsageRollupRow>>({
+				key: `usage-rollups:org:${input.userId}:asof:${input.currentMonth}`,
+				cache,
+				ttl: rollupCacheTtlMs,
+				getFreshValue: () => runEdge(queryOwnerMonthRollups(input)),
+			}),
+		)
+	},
+)
 
-async function queryOwnerMonthRollups(input: {
-	db: D1Database
-	userId: string
-}) {
-	const result = await input.db
-		.prepare(
-			`SELECT user_id, metric, month, event_count, error_count, caught_count,
+const queryOwnerMonthRollups = Effect.fn(
+	'org-usage-data.queryOwnerMonthRollups',
+)(function* (input: { db: D1Database; userId: string }) {
+	const result = yield* d1('org-usage-data.queryOwnerMonthRollups', () =>
+		input.db
+			.prepare(
+				`SELECT user_id, metric, month, event_count, error_count, caught_count,
 				total_duration_ms, total_cpu_ms, total_bytes
 			 FROM usage_rollups
 			 WHERE user_id = ?
 			 ORDER BY month DESC, metric ASC`,
-		)
-		.bind(input.userId)
-		.all<AdminUsageRollupRow>()
+			)
+			.bind(input.userId)
+			.all<AdminUsageRollupRow>(),
+	)
 	return result.results ?? []
-}
+})
 
 function toMonthUsage(
 	rows: Array<AdminUsageRollupRow>,

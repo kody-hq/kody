@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
@@ -72,7 +73,9 @@ test('updateAdminUserPlan writes the personal org when its id differs from the p
 		orgId: distinctOrgId,
 	})
 
-	const updated = await updateAdminUserPlan(db, { stableUserId, plan: 'pro' })
+	const updated = await runEdge(
+		updateAdminUserPlan(db, { stableUserId, plan: 'pro' }),
+	)
 
 	expect(updated?.manualPlan).toBe('pro')
 	expect(
@@ -96,7 +99,7 @@ test('clearAdminUserEmailOutboundPause clears the pause on a distinct personal o
 		.prepare('UPDATE orgs SET email_outbound_paused_at = ? WHERE id = ?')
 		.run('2026-10-21 00:00:00', distinctOrgId)
 
-	await clearAdminUserEmailOutboundPause(db, { stableUserId })
+	await runEdge(clearAdminUserEmailOutboundPause(db, { stableUserId }))
 
 	expect(
 		sqlite
@@ -113,7 +116,7 @@ test('updateAdminUserPlan still reports a truly missing personal org', async () 
 		provision: false,
 	})
 	await expect(
-		updateAdminUserPlan(db, { stableUserId, plan: 'pro' }),
+		runEdge(updateAdminUserPlan(db, { stableUserId, plan: 'pro' })),
 	).rejects.toThrow(/missing personal org/)
 })
 
@@ -133,7 +136,9 @@ test('runPersonalOrgRepair counts on dry run, repairs only missing rows, and is 
 		provision: false,
 	})
 
-	const dry = await runPersonalOrgRepair({ env: env(db), dryRun: true })
+	const dry = await runEdge(
+		runPersonalOrgRepair({ env: env(db), dryRun: true }),
+	)
 	expect(dry.counts).toMatchObject({
 		scanned: 3,
 		distinctOrgId: 2,
@@ -153,7 +158,9 @@ test('runPersonalOrgRepair counts on dry run, repairs only missing rows, and is 
 			.get(missingOrgId),
 	).toEqual({ n: 0 })
 
-	const applied = await runPersonalOrgRepair({ env: env(db), dryRun: false })
+	const applied = await runEdge(
+		runPersonalOrgRepair({ env: env(db), dryRun: false }),
+	)
 	expect(applied.counts.repaired).toBe(1)
 	expect(applied.outcomes).toEqual([
 		{ stableUserId: missing.stableUserId, outcome: 'repaired' },
@@ -173,7 +180,9 @@ test('runPersonalOrgRepair counts on dry run, repairs only missing rows, and is 
 			.get(missingOrgId, missing.stableUserId),
 	).toEqual({ role: 'owner' })
 
-	const again = await runPersonalOrgRepair({ env: env(db), dryRun: false })
+	const again = await runEdge(
+		runPersonalOrgRepair({ env: env(db), dryRun: false }),
+	)
 	expect(again.counts.needsRepair).toBe(0)
 	expect(again.counts.repaired).toBe(0)
 })
@@ -186,19 +195,23 @@ test('runPersonalOrgRepair skips soft-deleted orgs and pages with a cursor', asy
 		.run('2026-10-22T00:00:00.000Z', deleted.orgId)
 	await insertUser(sqlite, db, { username: 'second' })
 
-	const page = await runPersonalOrgRepair({
-		env: env(db),
-		dryRun: false,
-		limit: 1,
-	})
+	const page = await runEdge(
+		runPersonalOrgRepair({
+			env: env(db),
+			dryRun: false,
+			limit: 1,
+		}),
+	)
 	expect(page.counts.skippedOrgSoftDeleted).toBe(1)
 	expect(page.counts.repaired).toBe(0)
 	expect(page.nextCursor).not.toBeNull()
-	const next = await runPersonalOrgRepair({
-		env: env(db),
-		dryRun: true,
-		cursor: page.nextCursor,
-	})
+	const next = await runEdge(
+		runPersonalOrgRepair({
+			env: env(db),
+			dryRun: true,
+			cursor: page.nextCursor,
+		}),
+	)
 	expect(next.counts.scanned).toBe(1)
 	expect(next.nextCursor).toBeNull()
 })
@@ -223,7 +236,9 @@ test('runPersonalOrgRepair reports a handle conflict as failed and writes nothin
 			'2026-10-20T00:00:00.000Z',
 		)
 
-	const result = await runPersonalOrgRepair({ env: env(db), dryRun: false })
+	const result = await runEdge(
+		runPersonalOrgRepair({ env: env(db), dryRun: false }),
+	)
 
 	expect(result.counts.failed).toBe(1)
 	expect(result.counts.repaired).toBe(0)

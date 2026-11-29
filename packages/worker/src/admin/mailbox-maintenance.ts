@@ -1,3 +1,8 @@
+import * as Effect from 'effect/Effect'
+import { recoverThrown } from '#worker/admin/recover-thrown.ts'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { systemEmailOwnerId } from '#worker/email/email-owner.ts'
 import { mailboxRpc, type MailboxEnv } from '#worker/email/mailbox-client.ts'
@@ -120,38 +125,44 @@ function addMailboxCounts(
 /**
  * List active owners from the account index, ordered by stable_user_id keyset.
  */
-export async function listUsersForAdminMailboxRetention(input: {
+export const listUsersForAdminMailboxRetention = Effect.fn(
+	'mailbox-maintenance.listUsersForAdminMailboxRetention',
+)(function* (input: {
 	db: D1Database
 	limit: number
 	startAfterUserId?: string | null
-}): Promise<Array<{ userId: OwnerId }>> {
+}): Effect.fn.Return<Array<{ userId: OwnerId }>, unknown> {
 	const startAfter = input.startAfterUserId ?? null
 	const result = startAfter
-		? await input.db
-				.prepare(
-					`SELECT u.stable_user_id AS userId
+		? yield* d1('mailbox-maintenance.listUsersForAdminMailboxRetention', () =>
+				input.db
+					.prepare(
+						`SELECT u.stable_user_id AS userId
 					FROM users u
 					WHERE u.deleting_at IS NULL
 						AND u.stable_user_id IS NOT NULL
 						AND u.stable_user_id != ?
 						AND u.stable_user_id > ?${andLiveDeletedAtSql()}
 					ORDER BY u.stable_user_id ASC LIMIT ?`,
-				)
-				.bind(systemEmailOwnerId, startAfter, input.limit)
-				.all<{ userId: OwnerId }>()
-		: await input.db
-				.prepare(
-					`SELECT u.stable_user_id AS userId
+					)
+					.bind(systemEmailOwnerId, startAfter, input.limit)
+					.all<{ userId: OwnerId }>(),
+			)
+		: yield* d1('mailbox-maintenance.listUsersForAdminMailboxRetention', () =>
+				input.db
+					.prepare(
+						`SELECT u.stable_user_id AS userId
 					FROM users u
 					WHERE u.deleting_at IS NULL
 						AND u.stable_user_id IS NOT NULL
 						AND u.stable_user_id != ?${andLiveDeletedAtSql()}
 					ORDER BY u.stable_user_id ASC LIMIT ?`,
-				)
-				.bind(systemEmailOwnerId, input.limit)
-				.all<{ userId: OwnerId }>()
+					)
+					.bind(systemEmailOwnerId, input.limit)
+					.all<{ userId: OwnerId }>(),
+			)
 	return result.results ?? []
-}
+})
 
 type OwnerRetentionOutcome =
 	| {
@@ -163,77 +174,70 @@ type OwnerRetentionOutcome =
 	  }
 	| { status: 'failed' }
 
-async function runOwnersWithBudget(input: {
+const runOwnersWithBudget = Effect.fn(
+	'mailbox-maintenance.runOwnersWithBudget',
+)(function* (input: {
 	owners: ReadonlyArray<{ userId: OwnerId }>
 	concurrency: number
 	deadlineMs: number
 	nowMs: () => number
-	runOwner: (userId: OwnerId) => Promise<OwnerRetentionOutcome>
-}): Promise<{
-	outcomes: Array<OwnerRetentionOutcome>
-	lastAttemptedUserId: string | null
-	stoppedByBudget: boolean
-}> {
+	runOwner: (userId: OwnerId) => Effect.Effect<OwnerRetentionOutcome, unknown>
+}): Effect.fn.Return<
+	{
+		outcomes: Array<OwnerRetentionOutcome>
+		lastAttemptedUserId: string | null
+		stoppedByBudget: boolean
+	},
+	unknown
+> {
 	const outcomes: Array<OwnerRetentionOutcome> = []
 	let nextIndex = 0
-	let inFlight = 0
 	let lastAttemptedUserId: string | null = null
 	let stoppedByBudget = false
 
-	await new Promise<void>((resolve) => {
-		const settleIfDone = () => {
-			if (inFlight > 0) return
-			resolve()
+	const markBudgetStop = () => {
+		if (input.nowMs() >= input.deadlineMs && nextIndex < input.owners.length) {
+			stoppedByBudget = true
 		}
-		const launch = () => {
-			while (
-				inFlight < input.concurrency &&
-				nextIndex < input.owners.length &&
-				input.nowMs() < input.deadlineMs
-			) {
-				const owner = input.owners[nextIndex]
-				if (!owner) break
-				nextIndex += 1
-				lastAttemptedUserId = owner.userId
-				inFlight += 1
-				void input
-					.runOwner(owner.userId)
-					.then((outcome) => {
-						outcomes.push(outcome)
-					})
-					.catch(() => {
-						// runOwner isolates failures; this is a last-resort guard.
-						outcomes.push({ status: 'failed' })
-					})
-					.finally(() => {
-						inFlight -= 1
-						launch()
-						settleIfDone()
-					})
-			}
-			if (
-				input.nowMs() >= input.deadlineMs &&
-				nextIndex < input.owners.length
-			) {
-				stoppedByBudget = true
-			}
-			settleIfDone()
+	}
+	const worker = Effect.gen(function* () {
+		while (
+			nextIndex < input.owners.length &&
+			input.nowMs() < input.deadlineMs
+		) {
+			const owner = input.owners[nextIndex]
+			if (!owner) break
+			nextIndex += 1
+			lastAttemptedUserId = owner.userId
+			outcomes.push(
+				yield* input.runOwner(owner.userId).pipe(
+					// runOwner isolates failures; this is a last-resort guard.
+					recoverThrown(() => Effect.succeed({ status: 'failed' as const })),
+				),
+			)
 		}
-		launch()
+		markBudgetStop()
 	})
+	yield* Effect.all(
+		Array.from({ length: input.concurrency }, () => worker),
+		{ concurrency: 'unbounded', discard: true },
+	)
+	markBudgetStop()
 
 	return { outcomes, lastAttemptedUserId, stoppedByBudget }
-}
+})
 
 /**
  * Aggregate-only Mailbox authority status for operators. Never returns email
  * content, message ids, or per-owner identity (except retention cursors).
  */
-export async function loadAdminMailboxMaintenanceStatus(input: {
+export const loadAdminMailboxMaintenanceStatus = Effect.fn(
+	'mailbox-maintenance.loadAdminMailboxMaintenanceStatus',
+)(function* (input: {
 	db: D1Database
 	now?: Date
-}): Promise<AdminMailboxMaintenanceStatus> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<AdminMailboxMaintenanceStatus, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const generatedAt = now.toISOString()
 	const [
 		authority,
@@ -242,14 +246,29 @@ export async function loadAdminMailboxMaintenanceStatus(input: {
 		inboundDueOwners,
 		deliveryAlerts,
 		systemEmail,
-	] = await Promise.all([
-		loadUserEmailGraphAuthorityMarker(input.db),
-		loadOutboundProviderIndexHealthReport({ db: input.db }),
-		loadProviderIndexRepairHealth({ db: input.db }),
-		loadInboundDueOwnersHealth({ db: input.db, now }),
-		loadDeliveryAlertEventsHealth({ db: input.db, now }),
-		loadSystemEmailHealth({ db: input.db }),
-	])
+	] = yield* Effect.all(
+		[
+			legacy('loadUserEmailGraphAuthorityMarker', () =>
+				loadUserEmailGraphAuthorityMarker(input.db),
+			),
+			legacy('loadOutboundProviderIndexHealthReport', () =>
+				loadOutboundProviderIndexHealthReport({ db: input.db }),
+			),
+			legacy('loadProviderIndexRepairHealth', () =>
+				loadProviderIndexRepairHealth({ db: input.db }),
+			),
+			legacy('loadInboundDueOwnersHealth', () =>
+				loadInboundDueOwnersHealth({ db: input.db, now }),
+			),
+			legacy('loadDeliveryAlertEventsHealth', () =>
+				loadDeliveryAlertEventsHealth({ db: input.db, now }),
+			),
+			legacy('loadSystemEmailHealth', () =>
+				loadSystemEmailHealth({ db: input.db }),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return {
 		generatedAt,
 		authority,
@@ -259,13 +278,15 @@ export async function loadAdminMailboxMaintenanceStatus(input: {
 		deliveryAlerts,
 		systemEmail,
 	}
-}
+})
 
 /**
  * Bounded owner-Mailbox retention sweep. Stable-id keyset cursor, wall budget,
  * concurrency bounds, and per-owner failure isolation.
  */
-export async function runAdminMailboxMaintenanceRetention(input: {
+export const runAdminMailboxMaintenanceRetention = Effect.fn(
+	'mailbox-maintenance.runAdminMailboxMaintenanceRetention',
+)(function* (input: {
 	env: AdminMailboxMaintenanceEnv
 	limit?: number
 	startAfterUserId?: string | null
@@ -276,13 +297,16 @@ export async function runAdminMailboxMaintenanceRetention(input: {
 	concurrency?: number
 	/** Test seam for clock. */
 	nowMs?: () => number
-}): Promise<{
-	metrics: AdminMailboxMaintenanceRetentionMetrics
-	nextStartAfter: string | null
-	truncated: boolean
-	status: AdminMailboxMaintenanceStatus
-}> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<
+	{
+		metrics: AdminMailboxMaintenanceRetentionMetrics
+		nextStartAfter: string | null
+		truncated: boolean
+		status: AdminMailboxMaintenanceStatus
+	},
+	unknown
+> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const nowMs = input.nowMs ?? Date.now
 	const budgetMs = input.budgetMs ?? adminMailboxMaintenanceRetentionBudgetMs
 	const concurrency = Math.max(
@@ -296,42 +320,57 @@ export async function runAdminMailboxMaintenanceRetention(input: {
 	const startAfterUserId = input.startAfterUserId ?? null
 	const deadlineMs = nowMs() + budgetMs
 
-	const owners = await listUsersForAdminMailboxRetention({
+	const owners = yield* listUsersForAdminMailboxRetention({
 		db: input.env.APP_DB,
 		limit,
 		startAfterUserId,
 	})
 
 	const { outcomes, lastAttemptedUserId, stoppedByBudget } =
-		await runOwnersWithBudget({
+		yield* runOwnersWithBudget({
 			owners,
 			concurrency,
 			deadlineMs,
 			nowMs,
-			async runOwner(userId) {
-				try {
-					await assertUserEmailGraphAuthority({
-						db: input.env.APP_DB,
-						ownerId: userId,
-					})
-					const result = await mailboxRpc({
-						env: input.env,
-						userId,
-					}).runRetentionNow({ ownerId: userId })
+			runOwner: Effect.fnUntraced(function* (userId) {
+				const tried = yield* Effect.gen(function* () {
+					yield* legacy('assertUserEmailGraphAuthority', () =>
+						assertUserEmailGraphAuthority({
+							db: input.env.APP_DB,
+							ownerId: userId,
+						}),
+					)
+					const result = yield* legacy('runRetentionNow', () =>
+						mailboxRpc({
+							env: input.env,
+							userId,
+						}).runRetentionNow({ ownerId: userId }),
+					)
 					return {
-						status: 'succeeded' as const,
-						before: result.before,
-						after: result.after,
-						blobDeleteFailures: result.blobDeleteFailures,
-						expiredRemaining: result.expiredRemaining,
+						done: true as const,
+						value: {
+							status: 'succeeded' as const,
+							before: result.before,
+							after: result.after,
+							blobDeleteFailures: result.blobDeleteFailures,
+							expiredRemaining: result.expiredRemaining,
+						},
 					}
-				} catch (error) {
-					console.warn('admin-mailbox-maintenance-retention-owner-failed', {
-						error,
-					})
-					return { status: 'failed' as const }
-				}
-			},
+				}).pipe(
+					recoverThrown((error) =>
+						Effect.sync(() => {
+							console.warn('admin-mailbox-maintenance-retention-owner-failed', {
+								error,
+							})
+							return {
+								done: true as const,
+								value: { status: 'failed' as const },
+							}
+						}),
+					),
+				)
+				return tried.value
+			}),
 		})
 
 	const mailbox: AdminMailboxMaintenanceRetentionMailboxMetrics = {
@@ -372,7 +411,7 @@ export async function runAdminMailboxMaintenanceRetention(input: {
 		? (lastAttemptedUserId ?? startAfterUserId)
 		: null
 
-	const status = await loadAdminMailboxMaintenanceStatus({
+	const status = yield* loadAdminMailboxMaintenanceStatus({
 		db: input.env.APP_DB,
 		now,
 	})
@@ -385,7 +424,7 @@ export async function runAdminMailboxMaintenanceRetention(input: {
 		truncated,
 		status,
 	}
-}
+})
 
 /**
  * Missing or foreign target for owner-scoped canary delete. Callers supplied
@@ -409,11 +448,13 @@ export class AdminMailboxMessageNotFoundError extends Error {
  * dedicated D1 authority path. Exact authoritative keys are head-verified without being
  * returned to the caller.
  */
-export async function runAdminMailboxMaintenanceDeleteMessage(input: {
+export const runAdminMailboxMaintenanceDeleteMessage = Effect.fn(
+	'mailbox-maintenance.runAdminMailboxMaintenanceDeleteMessage',
+)(function* (input: {
 	env: AdminMailboxMaintenanceEnv
 	stableUserId: OwnerId
 	messageId: string
-}): Promise<AdminMailboxMaintenanceDeleteMessageResult> {
+}): Effect.fn.Return<AdminMailboxMaintenanceDeleteMessageResult, unknown> {
 	const db = input.env.APP_DB
 	const blobs = input.env.EMAIL_BLOBS
 	let attachmentsSeen: number
@@ -421,21 +462,25 @@ export async function runAdminMailboxMaintenanceDeleteMessage(input: {
 	let blobReferences: Array<MailboxBlobReference>
 	let authoritativeMessageAbsent = true
 	if (input.stableUserId === systemEmailOwnerId) {
-		const message = await getSystemEmailMessageById({
-			db,
-			messageId: input.messageId,
-		})
+		const message = yield* legacy('getSystemEmailMessageById', () =>
+			getSystemEmailMessageById({
+				db,
+				messageId: input.messageId,
+			}),
+		)
 		if (!message) {
 			throw new AdminMailboxMessageNotFoundError({
 				stableUserId: input.stableUserId,
 				messageId: input.messageId,
 			})
 		}
-		const deletion = await deleteSystemEmailMessageById({
-			db,
-			blobs: blobs as R2Bucket,
-			messageId: input.messageId,
-		})
+		const deletion = yield* legacy('deleteSystemEmailMessageById', () =>
+			deleteSystemEmailMessageById({
+				db,
+				blobs: blobs as R2Bucket,
+				messageId: input.messageId,
+			}),
+		)
 		attachmentsSeen = deletion.attachmentsSeen
 		externalAttachmentsSeen = deletion.externalAttachmentsSeen
 		blobReferences = deletion.blobDeletions.map((entry) => ({
@@ -445,18 +490,22 @@ export async function runAdminMailboxMaintenanceDeleteMessage(input: {
 			attachmentId: null,
 		}))
 	} else {
-		await assertUserEmailGraphAuthority({
-			db,
-			ownerId: input.stableUserId,
-		})
+		yield* legacy('assertUserEmailGraphAuthority', () =>
+			assertUserEmailGraphAuthority({
+				db,
+				ownerId: input.stableUserId,
+			}),
+		)
 		const mailbox = mailboxRpc({
 			env: input.env,
 			userId: input.stableUserId,
 		})
-		const mailboxDeletion = await mailbox.deleteMessageWithBlobs({
-			ownerId: input.stableUserId,
-			messageId: input.messageId,
-		})
+		const mailboxDeletion = yield* legacy('deleteMessageWithBlobs', () =>
+			mailbox.deleteMessageWithBlobs({
+				ownerId: input.stableUserId,
+				messageId: input.messageId,
+			}),
+		)
 		if (mailboxDeletion.status === 'missing') {
 			attachmentsSeen = 0
 			externalAttachmentsSeen = 0
@@ -472,17 +521,21 @@ export async function runAdminMailboxMaintenanceDeleteMessage(input: {
 			externalAttachmentsSeen = mailboxDeletion.externalAttachmentsSeen
 			blobReferences = mailboxDeletion.blobReferences
 		}
-		await deleteOutboundProviderIndexByMessageId({
-			db,
-			messageId: input.messageId,
-		})
+		yield* legacy('deleteOutboundProviderIndexByMessageId', () =>
+			deleteOutboundProviderIndexByMessageId({
+				db,
+				messageId: input.messageId,
+			}),
+		)
 	}
 
 	if (input.stableUserId === systemEmailOwnerId) {
-		const remaining = await getSystemEmailMessageById({
-			db,
-			messageId: input.messageId,
-		})
+		const remaining = yield* legacy('getSystemEmailMessageById', () =>
+			getSystemEmailMessageById({
+				db,
+				messageId: input.messageId,
+			}),
+		)
 		authoritativeMessageAbsent = remaining == null
 	}
 
@@ -494,13 +547,13 @@ export async function runAdminMailboxMaintenanceDeleteMessage(input: {
 	)
 	let rawMimeBlobAbsent = true
 	for (const reference of rawMimeReferences) {
-		if ((await blobs.head(reference.key)) != null) {
+		if ((yield* legacy('head', () => blobs.head(reference.key))) != null) {
 			rawMimeBlobAbsent = false
 		}
 	}
 	let externalAttachmentBlobsAbsent = 0
 	for (const reference of attachmentReferences) {
-		if ((await blobs.head(reference.key)) == null) {
+		if ((yield* legacy('head', () => blobs.head(reference.key))) == null) {
 			externalAttachmentBlobsAbsent += 1
 		}
 	}
@@ -516,4 +569,4 @@ export async function runAdminMailboxMaintenanceDeleteMessage(input: {
 		externalAttachmentBlobsAbsent,
 		allCapturedBlobsAbsent,
 	}
-}
+})

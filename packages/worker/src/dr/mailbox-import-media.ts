@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { recoverThrown } from '#worker/admin/recover-thrown.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	backupFullManifestSignatureAlgorithm,
 	canonicalBackupFullManifestPayload,
@@ -57,10 +61,12 @@ function decodeBase64(value: string, field: string): ArrayBuffer {
 	return Uint8Array.from(binary, (character) => character.charCodeAt(0)).buffer
 }
 
-async function verifyFullManifestSignature(
+const verifyFullManifestSignature = Effect.fn(
+	'mailbox-import-media.verifyFullManifestSignature',
+)(function* (
 	manifest: BackupFullManifest,
 	configuration: ReturnType<typeof readSignatureConfiguration>,
-): Promise<boolean> {
+): Effect.fn.Return<boolean, unknown> {
 	if (
 		manifest.payload.schemaVersion !== manifest.schemaVersion ||
 		manifest.payload.signing.keyId !== configuration.keyId ||
@@ -71,65 +77,80 @@ async function verifyFullManifestSignature(
 	) {
 		return false
 	}
-	try {
-		const publicKey = await crypto.subtle.importKey(
-			'spki',
-			decodeBase64(
-				configuration.publicKeySpkiBase64,
-				'manifest verifying public key',
-			),
-			backupFullManifestSignatureAlgorithm,
-			false,
-			['verify'],
-		)
-		return await crypto.subtle.verify(
-			backupFullManifestSignatureAlgorithm,
-			publicKey,
-			decodeBase64(manifest.signature.value, 'full manifest signature'),
-			new TextEncoder().encode(
-				canonicalBackupFullManifestPayload(manifest.payload),
+	const tried = yield* Effect.gen(function* () {
+		const publicKey = yield* legacy('importKey', () =>
+			crypto.subtle.importKey(
+				'spki',
+				decodeBase64(
+					configuration.publicKeySpkiBase64,
+					'manifest verifying public key',
+				),
+				backupFullManifestSignatureAlgorithm,
+				false,
+				['verify'],
 			),
 		)
-	} catch {
-		return false
-	}
-}
+		return {
+			done: true as const,
+			value: yield* legacy('verify', () =>
+				crypto.subtle.verify(
+					backupFullManifestSignatureAlgorithm,
+					publicKey,
+					decodeBase64(manifest.signature.value, 'full manifest signature'),
+					new TextEncoder().encode(
+						canonicalBackupFullManifestPayload(manifest.payload),
+					),
+				),
+			),
+		}
+	}).pipe(
+		recoverThrown(() =>
+			Effect.sync(() => {
+				return { done: true as const, value: false }
+			}),
+		),
+	)
+	return tried.value
+})
 
 function decodeUtf8(bytes: Uint8Array, field: string): string {
-	try {
-		return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-	} catch {
-		throw failure(`${field} is not valid UTF-8`)
-	}
+	return Result.getOrThrowWith(
+		Result.try(() => new TextDecoder('utf-8', { fatal: true }).decode(bytes)),
+		() => failure(`${field} is not valid UTF-8`),
+	)
 }
 
-async function getRequiredBytes(
-	s3: DrBackupS3Client,
-	key: string,
-	description: string,
-): Promise<Uint8Array> {
-	const bytes = await s3.getBytes(key)
-	if (!bytes) throw failure(`${description} missing at ${key}`)
-	return bytes
-}
+const getRequiredBytes = Effect.fn('mailbox-import-media.getRequiredBytes')(
+	function* (
+		s3: DrBackupS3Client,
+		key: string,
+		description: string,
+	): Effect.fn.Return<Uint8Array, unknown> {
+		const bytes = yield* s3.getBytes(key)
+		if (!bytes) throw failure(`${description} missing at ${key}`)
+		return bytes
+	},
+)
 
-async function verifyFileBytes(
-	bytes: Uint8Array,
-	expected: { bytes: number; sha256: string },
-	description: string,
-): Promise<void> {
-	if (bytes.byteLength !== expected.bytes) {
-		throw failure(
-			`${description} byte count mismatch: expected ${expected.bytes}, got ${bytes.byteLength}`,
-		)
-	}
-	const actualSha256 = await sha256Hex(bytes)
-	if (actualSha256 !== expected.sha256) {
-		throw failure(
-			`${description} sha256 mismatch: expected ${expected.sha256}, got ${actualSha256}`,
-		)
-	}
-}
+const verifyFileBytes = Effect.fn('mailbox-import-media.verifyFileBytes')(
+	function* (
+		bytes: Uint8Array,
+		expected: { bytes: number; sha256: string },
+		description: string,
+	): Effect.fn.Return<void, unknown> {
+		if (bytes.byteLength !== expected.bytes) {
+			throw failure(
+				`${description} byte count mismatch: expected ${expected.bytes}, got ${bytes.byteLength}`,
+			)
+		}
+		const actualSha256 = yield* sha256Hex(bytes)
+		if (actualSha256 !== expected.sha256) {
+			throw failure(
+				`${description} sha256 mismatch: expected ${expected.sha256}, got ${actualSha256}`,
+			)
+		}
+	},
+)
 
 function parseMailboxIndex(value: unknown, day: string): MailboxIndex {
 	if (
@@ -212,30 +233,38 @@ function sealedDumpKey(day: string, stagingKey: string): string {
 	return `${sealedFullPrefix(day)}${stagingKey.slice(stagingPrefix(day).length)}`
 }
 
-export async function loadVerifiedMailboxIndex(input: {
+export const loadVerifiedMailboxIndex = Effect.fn(
+	'mailbox-import-media.loadVerifiedMailboxIndex',
+)(function* (input: {
 	s3: DrBackupS3Client
 	env: Env
 	day: string
-}): Promise<{ index: MailboxIndex; mediaIdentity: string }> {
-	const manifestBytes = await getRequiredBytes(
+}): Effect.fn.Return<{ index: MailboxIndex; mediaIdentity: string }, unknown> {
+	const manifestBytes = yield* getRequiredBytes(
 		input.s3,
 		sealedFullManifestKey(input.day),
 		'sealed full manifest',
 	)
-	let manifest: BackupFullManifest
-	try {
-		manifest = parseBackupFullManifest(
+	const manifest: BackupFullManifest = yield* Effect.sync(() => {
+		return parseBackupFullManifest(
 			JSON.parse(decodeUtf8(manifestBytes, 'sealed full manifest')) as unknown,
 		)
-	} catch (error) {
-		if (error instanceof MaintenanceFailureError) throw error
-		throw failure(`sealed full manifest is invalid: ${getErrorMessage(error)}`)
-	}
+	}).pipe(
+		recoverThrown((error) =>
+			Effect.gen(function* () {
+				if (error instanceof MaintenanceFailureError)
+					return yield* Effect.fail(error)
+				return yield* Effect.fail(
+					failure(`sealed full manifest is invalid: ${getErrorMessage(error)}`),
+				)
+			}),
+		),
+	)
 	if (manifest.payload.day !== input.day) {
 		throw failure('sealed full manifest does not cover the requested day')
 	}
 	if (
-		!(await verifyFullManifestSignature(
+		!(yield* verifyFullManifestSignature(
 			manifest,
 			readSignatureConfiguration(input.env),
 		))
@@ -249,38 +278,51 @@ export async function loadVerifiedMailboxIndex(input: {
 	) {
 		throw failure('sealed mailbox index key is not canonical for the day')
 	}
-	const indexBytes = await getRequiredBytes(
+	const indexBytes = yield* getRequiredBytes(
 		input.s3,
 		payload.mailboxIndex.objectKey,
 		'sealed mailbox index',
 	)
-	await verifyFileBytes(
+	yield* verifyFileBytes(
 		indexBytes,
 		payload.mailboxIndex,
 		'sealed mailbox index',
 	)
-	try {
+	const tried3 = yield* Effect.gen(function* () {
 		const index = parseMailboxIndex(
 			JSON.parse(decodeUtf8(indexBytes, 'sealed mailbox index')) as unknown,
 			input.day,
 		)
 		return {
-			index,
-			mediaIdentity: await sha256Hex(manifestBytes),
+			done: true as const,
+			value: {
+				index,
+				mediaIdentity: yield* sha256Hex(manifestBytes),
+			},
 		}
-	} catch (error) {
-		if (error instanceof MaintenanceFailureError) throw error
-		throw failure(`sealed mailbox index is invalid: ${getErrorMessage(error)}`)
-	}
-}
+	}).pipe(
+		recoverThrown((error) =>
+			Effect.gen(function* () {
+				if (error instanceof MaintenanceFailureError)
+					return yield* Effect.fail(error)
+				return yield* Effect.fail(
+					failure(`sealed mailbox index is invalid: ${getErrorMessage(error)}`),
+				)
+			}),
+		),
+	)
+	return tried3.value
+})
 
-export async function loadVerifiedMailboxDumpText(input: {
+export const loadVerifiedMailboxDumpText = Effect.fn(
+	'mailbox-import-media.loadVerifiedMailboxDumpText',
+)(function* (input: {
 	s3: DrBackupS3Client
 	day: string
 	ownerId: string
 	/** The owner's index entries: one unsplit dump or parts 0..n-1. */
 	parts: Array<OwnerIndexEntry>
-}): Promise<string> {
+}): Effect.fn.Return<string, unknown> {
 	let text = ''
 	for (const entry of input.parts) {
 		const expectedKey =
@@ -291,8 +333,8 @@ export async function loadVerifiedMailboxDumpText(input: {
 			throw failure(`mailbox dump key does not match owner ${input.ownerId}`)
 		}
 		const key = sealedDumpKey(input.day, entry.objectKey)
-		const bytes = await getRequiredBytes(input.s3, key, 'sealed mailbox dump')
-		await verifyFileBytes(
+		const bytes = yield* getRequiredBytes(input.s3, key, 'sealed mailbox dump')
+		yield* verifyFileBytes(
 			bytes,
 			entry,
 			`sealed mailbox dump for ${input.ownerId}`,
@@ -300,4 +342,4 @@ export async function loadVerifiedMailboxDumpText(input: {
 		text += decodeUtf8(bytes, `sealed mailbox dump for ${input.ownerId}`)
 	}
 	return text
-}
+})

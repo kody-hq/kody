@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import { recoverThrown } from '#worker/admin/recover-thrown.ts'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	readLatestD1PacedRestoreDrill,
 	type D1PacedRestoreDrillProgress,
@@ -62,13 +66,15 @@ function readBearerToken(request: Request) {
 		: null
 }
 
-export async function collectD1PacedStatus(input: {
+export const collectD1PacedStatus = Effect.fn(
+	'd1-paced-status.collectD1PacedStatus',
+)(function* (input: {
 	env: Env
 	now?: Date
 	s3?: DrBackupS3Client
 	day?: string
-}): Promise<D1PacedStatusPayload> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<D1PacedStatusPayload, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const day = input.day ?? formatUtcDay(now)
 	const tier = pacedD1RetentionTierForDay(day)
 	const configured = isD1PacedBackupConfigured(input.env)
@@ -110,10 +116,10 @@ export async function collectD1PacedStatus(input: {
 		if (bound) boundCount += 1
 		const stagingKey = pacedD1StagingManifestKey(day, source.name)
 		const sealedKey = pacedD1SealedManifestKey(tier, source.id, day)
-		const [staging, sealed] = await Promise.all([
-			s3.head(stagingKey),
-			s3.head(sealedKey),
-		])
+		const [staging, sealed] = yield* Effect.all(
+			[s3.head(stagingKey), s3.head(sealedKey)],
+			{ concurrency: 'unbounded' },
+		)
 		if (staging.exists) stagingPresentCount += 1
 		if (sealed.exists) sealedPresentCount += 1
 		statuses.push({
@@ -136,28 +142,40 @@ export async function collectD1PacedStatus(input: {
 		stagingPresentCount,
 		sealedPresentCount,
 		boundCount,
-		restoreDrill: await readRestoreDrillProgress(input.env),
+		restoreDrill: yield* readRestoreDrillProgress(input.env),
 	}
-}
+})
 
-async function readRestoreDrillProgress(env: Env) {
-	try {
-		return await readLatestD1PacedRestoreDrill(env.APP_DB)
-	} catch (error) {
-		console.warn('dr_paced_status_restore_drill_read_failed', error)
-		return null
-	}
-}
+const readRestoreDrillProgress = Effect.fn(
+	'd1-paced-status.readRestoreDrillProgress',
+)(function* (env: Env) {
+	const tried = yield* Effect.gen(function* () {
+		return {
+			done: true as const,
+			value: yield* readLatestD1PacedRestoreDrill(env.APP_DB),
+		}
+	}).pipe(
+		recoverThrown((error) =>
+			Effect.sync(() => {
+				console.warn('dr_paced_status_restore_drill_read_failed', error)
+				return { done: true as const, value: null }
+			}),
+		),
+	)
+	return tried.value
+})
 
 /**
  * Operator-facing GET (also accepts POST) returning paced staging/sealed
  * presence counts per configured source. Reuses DR_RESTORE_SECRET.
  */
-export async function handleD1PacedStatusRequest(
+export const handleD1PacedStatusRequest = Effect.fn(
+	'd1-paced-status.handleD1PacedStatusRequest',
+)(function* (
 	request: Request,
 	env: Env,
 	s3?: DrBackupS3Client,
-): Promise<Response> {
+): Effect.fn.Return<Response, unknown> {
 	if (request.method !== 'GET' && request.method !== 'POST') {
 		return new Response('Method Not Allowed', { status: 405 })
 	}
@@ -166,39 +184,55 @@ export async function handleD1PacedStatusRequest(
 		return new Response('DR paced status is not configured', { status: 503 })
 	}
 	const bearer = readBearerToken(request)
-	if (bearer === null || !(await timingSafeEqualString(bearer, secret))) {
+	if (
+		bearer === null ||
+		!(yield* legacy('timingSafeEqualString', () =>
+			timingSafeEqualString(bearer, secret),
+		))
+	) {
 		return new Response('Unauthorized', { status: 401 })
 	}
 	const url = new URL(request.url)
 	const dayParam = url.searchParams.get('day')?.trim()
-	try {
-		const payload = await collectD1PacedStatus({
+	const tried2 = yield* Effect.gen(function* () {
+		const payload = yield* collectD1PacedStatus({
 			env,
 			s3,
 			...(dayParam ? { day: dayParam } : {}),
 		})
-		return Response.json(payload)
-	} catch (error) {
-		return Response.json(
-			{
-				ok: false,
-				error: error instanceof Error ? error.message : String(error),
-			},
-			{ status: 500 },
-		)
-	}
-}
+		return { done: true as const, value: Response.json(payload) }
+	}).pipe(
+		recoverThrown((error) =>
+			Effect.sync(() => {
+				return {
+					done: true as const,
+					value: Response.json(
+						{
+							ok: false,
+							error: error instanceof Error ? error.message : String(error),
+						},
+						{ status: 500 },
+					),
+				}
+			}),
+		),
+	)
+	return tried2.value
+})
 
 /**
  * POST ?day=YYYY-MM-DD: the paced lane cuts a full base for that night
  * instead of deltas. Refused once any source has started the night.
  */
-export async function handleD1PacedForceFullBaseRequest(
+export const handleD1PacedForceFullBaseRequest = Effect.fn(
+	'd1-paced-status.handleD1PacedForceFullBaseRequest',
+)(function* (
 	request: Request,
 	env: Env,
 	s3?: DrBackupS3Client,
-	now: Date = new Date(),
-): Promise<Response> {
+	nowInput?: Date,
+): Effect.fn.Return<Response, unknown> {
+	const now = nowInput ?? new Date(yield* Clock.currentTimeMillis)
 	if (request.method !== 'POST') {
 		return new Response('Method Not Allowed', { status: 405 })
 	}
@@ -207,7 +241,12 @@ export async function handleD1PacedForceFullBaseRequest(
 		return new Response('DR paced status is not configured', { status: 503 })
 	}
 	const bearer = readBearerToken(request)
-	if (bearer === null || !(await timingSafeEqualString(bearer, secret))) {
+	if (
+		bearer === null ||
+		!(yield* legacy('timingSafeEqualString', () =>
+			timingSafeEqualString(bearer, secret),
+		))
+	) {
 		return new Response('Unauthorized', { status: 401 })
 	}
 	const config = readDrBackupS3Config(env)
@@ -215,14 +254,23 @@ export async function handleD1PacedForceFullBaseRequest(
 		return new Response('DR paced backup is not configured', { status: 503 })
 	}
 	const day = new URL(request.url).searchParams.get('day')?.trim() ?? ''
-	try {
+	const tried3 = yield* Effect.sync(() => {
 		assertBackupDay(day)
-	} catch {
-		return Response.json(
-			{ ok: false, error: 'day must be YYYY-MM-DD' },
-			{ status: 400 },
-		)
-	}
+		return { done: false as const }
+	}).pipe(
+		recoverThrown(() =>
+			Effect.sync(() => {
+				return {
+					done: true as const,
+					value: Response.json(
+						{ ok: false, error: 'day must be YYYY-MM-DD' },
+						{ status: 400 },
+					),
+				}
+			}),
+		),
+	)
+	if (tried3.done) return tried3.value
 	const today = formatUtcDay(now)
 	const tomorrow = formatUtcDay(new Date(now.getTime() + 86_400_000))
 	if (day !== today && day !== tomorrow) {
@@ -233,7 +281,7 @@ export async function handleD1PacedForceFullBaseRequest(
 	}
 	// Holding the backup lane lease means no tick can create night metadata
 	// between the check below and the request write.
-	const lease = await claimD1PacedBackupLease(env.APP_DB)
+	const lease = yield* claimD1PacedBackupLease(env.APP_DB)
 	if (lease === null) {
 		return Response.json(
 			{ ok: false, error: 'a paced backup tick is running; retry shortly' },
@@ -242,34 +290,40 @@ export async function handleD1PacedForceFullBaseRequest(
 	}
 	const client = s3 ?? createDrBackupS3Client(config)
 	const sources = parseD1PacedSources(env.DR_D1_PACED_SOURCES)
-	try {
-		const started: Array<string> = []
-		for (const source of sources) {
-			if (await client.getText(pacedD1StagingNightMetaKey(day, source.name))) {
-				started.push(source.name)
+	const attempt = yield* Effect.exit(
+		Effect.gen(function* () {
+			const started: Array<string> = []
+			for (const source of sources) {
+				if (
+					yield* client.getText(pacedD1StagingNightMetaKey(day, source.name))
+				) {
+					started.push(source.name)
+				}
 			}
-		}
-		if (started.length > 0) {
-			return Response.json(
-				{
-					ok: false,
-					error: `the ${day} paced night already started for ${started.join(', ')}`,
-				},
-				{ status: 409 },
+			if (started.length > 0) {
+				return Response.json(
+					{
+						ok: false,
+						error: `the ${day} paced night already started for ${started.join(', ')}`,
+					},
+					{ status: 409 },
+				)
+			}
+			yield* lease.assertHeld()
+			yield* client.put(
+				pacedD1ForceFullBaseRequestKey(day),
+				`${JSON.stringify({ day, requestedAt: now.toISOString() })}\n`,
+				{ contentType: 'application/json' },
 			)
-		}
-		await lease.assertHeld()
-		await client.put(
-			pacedD1ForceFullBaseRequestKey(day),
-			`${JSON.stringify({ day, requestedAt: now.toISOString() })}\n`,
-			{ contentType: 'application/json' },
-		)
-	} finally {
-		await lease.release()
-	}
+			return null
+		}),
+	)
+	yield* lease.release()
+	const conflict = yield* attempt
+	if (conflict) return conflict
 	return Response.json({
 		ok: true,
 		day,
 		sources: sources.map((source) => source.name),
 	})
-}
+})

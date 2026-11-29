@@ -10,6 +10,11 @@
  * production, written directly in local dev) and has no path split.
  */
 
+import * as Effect from 'effect/Effect'
+import { recoverThrown } from '#worker/admin/recover-thrown.ts'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { resolveAdminFleetErrorRateWindow } from '#worker/admin/fleet-error-rate-data.ts'
 import {
 	queryAnalyticsEngineSql,
@@ -226,44 +231,58 @@ export function foldRepoPushQueueCostRows(
 	}
 }
 
-async function loadMonthRollup(
-	db: D1Database | undefined,
-	now: Date,
-): Promise<RepoPushQueueCostMonthRollup | null> {
-	if (!db || typeof db.prepare !== 'function') return null
-	const month = now.toISOString().slice(0, 'YYYY-MM'.length)
-	try {
-		const row = await db
-			.prepare(
-				`SELECT COALESCE(SUM(event_count), 0) AS pushes,
+const loadMonthRollup = Effect.fn('repo-push-queue-cost-data.loadMonthRollup')(
+	function* (
+		db: D1Database | undefined,
+		now: Date,
+	): Effect.fn.Return<RepoPushQueueCostMonthRollup | null, unknown> {
+		if (!db || typeof db.prepare !== 'function') return null
+		const month = now.toISOString().slice(0, 'YYYY-MM'.length)
+		const tried = yield* Effect.gen(function* () {
+			const row = yield* d1('repo-push-queue-cost-data.loadMonthRollup', () =>
+				db
+					.prepare(
+						`SELECT COALESCE(SUM(event_count), 0) AS pushes,
 					COALESCE(SUM(error_count), 0) AS errors,
 					COALESCE(SUM(total_duration_ms), 0) AS duration_ms
 				 FROM usage_rollups
 				 WHERE metric = 'git_push' AND month = ?`,
+					)
+					.bind(month)
+					.first<{ pushes: number; errors: number; duration_ms: number }>(),
 			)
-			.bind(month)
-			.first<{ pushes: number; errors: number; duration_ms: number }>()
-		const pushes = toNumber(row?.pushes)
-		const errors = toNumber(row?.errors)
-		return {
-			month,
-			pushes,
-			errors,
-			failureRate: ratio(errors, pushes),
-			avgWallMs: ratio(toNumber(row?.duration_ms), pushes),
-		}
-	} catch (error) {
-		console.warn('repo-push-queue-cost-rollup-failed', error)
-		return null
-	}
-}
+			const pushes = toNumber(row?.pushes)
+			const errors = toNumber(row?.errors)
+			return {
+				done: true as const,
+				value: {
+					month,
+					pushes,
+					errors,
+					failureRate: ratio(errors, pushes),
+					avgWallMs: ratio(toNumber(row?.duration_ms), pushes),
+				},
+			}
+		}).pipe(
+			recoverThrown((error) =>
+				Effect.sync(() => {
+					console.warn('repo-push-queue-cost-rollup-failed', error)
+					return { done: true as const, value: null }
+				}),
+			),
+		)
+		return tried.value
+	},
+)
 
-export async function loadRepoPushQueueCost(input: {
+export const loadRepoPushQueueCost = Effect.fn(
+	'repo-push-queue-cost-data.loadRepoPushQueueCost',
+)(function* (input: {
 	env: RepoPushQueueCostEnv
 	days?: number
 	now?: Date
-}): Promise<RepoPushQueueCostData> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<RepoPushQueueCostData, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const window = resolveAdminFleetErrorRateWindow({
 		days: Math.min(
 			repoPushQueueCostMaxDays,
@@ -271,7 +290,7 @@ export async function loadRepoPushQueueCost(input: {
 		),
 		now,
 	})
-	const monthRollup = await loadMonthRollup(input.env.APP_DB, now)
+	const monthRollup = yield* loadMonthRollup(input.env.APP_DB, now)
 	const base = {
 		days: window.days,
 		startDay: window.startDay,
@@ -296,28 +315,43 @@ export async function loadRepoPushQueueCost(input: {
 			'USAGE_EVENTS or Analytics Engine SQL credentials (CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN) are not configured.',
 		)
 	}
-	try {
-		const rows = await queryAnalyticsEngineSql<RepoPushQueueCostAnalyticsRow>({
-			accountId,
-			apiToken,
-			baseUrl:
-				input.env.CLOUDFLARE_API_BASE_URL?.trim() ||
-				'https://api.cloudflare.com',
-			query: buildRepoPushQueueCostQuery({
-				dataset: resolveUsageEventsDataset(input.env),
-				startDay: window.startDay,
-				nextDay: window.nextDay,
+	const tried2 = yield* Effect.gen(function* () {
+		const rows = yield* legacy('queryAnalyticsEngineSql', () =>
+			queryAnalyticsEngineSql<RepoPushQueueCostAnalyticsRow>({
+				accountId,
+				apiToken,
+				baseUrl:
+					input.env.CLOUDFLARE_API_BASE_URL?.trim() ||
+					'https://api.cloudflare.com',
+				query: buildRepoPushQueueCostQuery({
+					dataset: resolveUsageEventsDataset(input.env),
+					startDay: window.startDay,
+					nextDay: window.nextDay,
+				}),
 			}),
-		})
+		)
 		return {
-			...base,
-			available: true,
-			reason: null,
-			...foldRepoPushQueueCostRows(rows),
+			done: true as const,
+			value: {
+				...base,
+				available: true,
+				reason: null,
+				...foldRepoPushQueueCostRows(rows),
+			},
 		}
-	} catch (error) {
-		console.warn('repo-push-queue-cost-query-failed', error)
-		const detail = error instanceof Error ? error.message : String(error)
-		return unavailable(`Analytics Engine query failed: ${detail.slice(0, 600)}`)
-	}
-}
+	}).pipe(
+		recoverThrown((error) =>
+			Effect.sync(() => {
+				console.warn('repo-push-queue-cost-query-failed', error)
+				const detail = error instanceof Error ? error.message : String(error)
+				return {
+					done: true as const,
+					value: unavailable(
+						`Analytics Engine query failed: ${detail.slice(0, 600)}`,
+					),
+				}
+			}),
+		),
+	)
+	return tried2.value
+})

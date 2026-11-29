@@ -1,3 +1,11 @@
+// effect-edge: shared paced D1 readers take Promise-returning reader and onPart callbacks
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { recoverThrown } from '#worker/admin/recover-thrown.ts'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import * as Sentry from '@sentry/cloudflare'
 import {
 	pacedD1RetentionTierForDay,
@@ -29,6 +37,7 @@ import {
 import {
 	loadVerifiedPacedD1NightChain,
 	streamSealedPacedD1TableLines,
+	type PacedD1ObjectReader,
 	type SealedPacedD1Night,
 } from '@kody-internal/shared/backup-d1-paced-read.ts'
 import {
@@ -44,6 +53,20 @@ import {
 	setD1PacedRestoreDrillSourceActive,
 	type D1PacedRestoreDrillSourceRow,
 } from '#worker/dr/d1-paced-restore-drill-progress.ts'
+
+/** Promise view of the S3 client for the shared paced D1 readers. */
+function pacedD1Reader(s3: DrBackupS3Client): PacedD1ObjectReader {
+	return {
+		getText: (key) => runEdge(s3.getText(key)),
+		getBytes: (key) => runEdge(s3.getBytes(key)),
+	}
+}
+
+function onPartToPromise(
+	onPart: (() => Effect.Effect<void, unknown>) | undefined,
+): (() => Promise<void>) | undefined {
+	return onPart ? () => runEdge(onPart()) : undefined
+}
 
 export type D1PacedRestoreDrillTableResult = {
 	table: string
@@ -94,24 +117,35 @@ export function pacedD1RestoreDrillReportKey(day: string) {
 	return `staging/${day}/d1-paced/restore-drill-report.json`
 }
 
-async function countLiveTable(
-	db: D1Database,
-	table: string,
-	bookmark: string | null,
-): Promise<number | null> {
-	const sql = `SELECT COUNT(*) AS n FROM ${quoteSqlIdentifier(table)}`
-	try {
-		if (bookmark && typeof db.withSession === 'function') {
-			const session = db.withSession(bookmark)
-			const row = await session.prepare(sql).first<{ n: number }>()
-			return row ? Number(row.n) : null
-		}
-		const row = await db.prepare(sql).first<{ n: number }>()
-		return row ? Number(row.n) : null
-	} catch {
-		return null
-	}
-}
+const countLiveTable = Effect.fn('d1-paced-restore-drill.countLiveTable')(
+	function* (
+		db: D1Database,
+		table: string,
+		bookmark: string | null,
+	): Effect.fn.Return<number | null, unknown> {
+		const sql = `SELECT COUNT(*) AS n FROM ${quoteSqlIdentifier(table)}`
+		const tried = yield* Effect.gen(function* () {
+			if (bookmark && typeof db.withSession === 'function') {
+				const session = db.withSession(bookmark)
+				const row = yield* d1('d1-paced-restore-drill.countLiveTable', () =>
+					session.prepare(sql).first<{ n: number }>(),
+				)
+				return { done: true as const, value: row ? Number(row.n) : null }
+			}
+			const row = yield* d1('d1-paced-restore-drill.countLiveTable', () =>
+				db.prepare(sql).first<{ n: number }>(),
+			)
+			return { done: true as const, value: row ? Number(row.n) : null }
+		}).pipe(
+			recoverThrown(() =>
+				Effect.sync(() => {
+					return { done: true as const, value: null }
+				}),
+			),
+		)
+		return tried.value
+	},
+)
 
 const checksumMask = 0xffffffffffffffffn
 
@@ -141,182 +175,209 @@ export type D1PacedRestoreDrillPhase =
  * 3) add surviving delta hashes.
  * Same result as replaying the chain into a rowid map, without the map.
  */
-async function drillOneTable(input: {
-	s3: DrBackupS3Client
-	source: PacedD1SourceConfig
-	db: D1Database
-	chain: Array<SealedPacedD1Night>
-	table: string
-	onPhase: (phase: D1PacedRestoreDrillPhase) => Promise<void>
-	onPart?: () => Promise<void>
-}): Promise<D1PacedRestoreDrillTableResult> {
-	const tip = input.chain[input.chain.length - 1]!
-	const tipManifest = tip.manifest.tables[input.table]
-	if (!tipManifest) {
-		return {
-			table: input.table,
-			manifestCount: 0,
-			restoredCount: 0,
-			liveCount: null,
-			ok: false,
-			error: 'missing-from-tip-manifest',
-		}
-	}
-
-	// Progress-store failures (D1 busy, lease renew) are not table verdicts:
-	// rethrow them so the tick fails and the marker is retried next tick.
-	const progressFailure: { error?: unknown } = {}
-	const trackProgress =
-		<Args extends Array<unknown>>(write: (...args: Args) => Promise<void>) =>
-		async (...args: Args) => {
-			try {
-				await write(...args)
-			} catch (error) {
-				progressFailure.error = error
-				throw error
-			}
-		}
-	const onPhase = trackProgress(input.onPhase)
-	const onPart = input.onPart ? trackProgress(input.onPart) : undefined
-
-	try {
-		// A night that omits the table drops it, so only the trailing run of
-		// nights that include it matters; its last `full` night is the base.
-		let segmentStart = 0
-		input.chain.forEach((night, index) => {
-			if (!night.manifest.tables[input.table]) segmentStart = index + 1
-		})
-		let baseIndex = -1
-		for (let index = segmentStart; index < input.chain.length; index += 1) {
-			if (input.chain[index]!.manifest.tables[input.table]!.mode === 'full') {
-				baseIndex = index
-			}
-		}
-
-		await onPhase('deltas')
-		const touched = new Map<number, bigint | null>()
-		const deltaStart = baseIndex >= 0 ? baseIndex + 1 : segmentStart
-		for (let index = deltaStart; index < input.chain.length; index += 1) {
-			const night = input.chain[index]!
-			await streamSealedPacedD1TableLines({
-				reader: input.s3,
-				source: input.source,
-				day: night.manifest.day,
+const drillOneTable = Effect.fn('d1-paced-restore-drill.drillOneTable')(
+	function* (input: {
+		s3: DrBackupS3Client
+		source: PacedD1SourceConfig
+		db: D1Database
+		chain: Array<SealedPacedD1Night>
+		table: string
+		onPhase: (phase: D1PacedRestoreDrillPhase) => Effect.Effect<void, unknown>
+		onPart?: () => Effect.Effect<void, unknown>
+	}): Effect.fn.Return<D1PacedRestoreDrillTableResult, unknown> {
+		const tip = input.chain[input.chain.length - 1]!
+		const tipManifest = tip.manifest.tables[input.table]
+		if (!tipManifest) {
+			return {
 				table: input.table,
-				tableManifest: night.manifest.tables[input.table]!,
-				onLine: (line) => {
-					const { rowid, hash } = readCompactLine(line)
-					touched.set(rowid, hash)
-				},
-				onPart,
-			})
+				manifestCount: 0,
+				restoredCount: 0,
+				liveCount: null,
+				ok: false,
+				error: 'missing-from-tip-manifest',
+			}
 		}
 
-		await onPhase('base')
-		let sum = 0n
-		let restoredCount = 0
-		if (baseIndex >= 0) {
-			const base = input.chain[baseIndex]!
-			// A restore replays lines into a rowid map, so a rowid the base
-			// carries twice restores once with its last line. Bases are written
-			// in rowid order, so the first pass only notes rowids that arrive
-			// out of order; a base with any is streamed again to settle them.
-			const streamBase = async (repeated: ReadonlySet<number> | null) => {
-				const lastLine = new Map<number, bigint>()
-				const outOfOrder = new Set<number>()
-				let maxRowid = -Infinity
-				sum = 0n
-				restoredCount = 0
-				await streamSealedPacedD1TableLines({
-					reader: input.s3,
-					source: input.source,
-					day: base.manifest.day,
-					table: input.table,
-					tableManifest: base.manifest.tables[input.table]!,
-					onLine: (line) => {
-						const { rowid, hash } = readCompactLine(line)
-						if (hash === null) {
-							throw new Error(
-								`paced D1 unexpected delete line in full base for ${input.source.name}.${input.table}`,
-							)
-						}
-						if (rowid <= maxRowid) outOfOrder.add(rowid)
-						else maxRowid = rowid
-						if (touched.has(rowid)) return
-						if (repeated?.has(rowid)) {
-							lastLine.set(rowid, hash)
-							return
-						}
+		// Progress-store failures (D1 busy, lease renew) are not table verdicts:
+		// rethrow them so the tick fails and the marker is retried next tick.
+		const progressFailure: { error?: unknown } = {}
+		const trackProgress =
+			<Args extends Array<unknown>>(
+				write: (...args: Args) => Effect.Effect<void, unknown>,
+			) =>
+			(...args: Args) =>
+				write(...args).pipe(
+					Effect.onError((cause) =>
+						Cause.hasInterrupts(cause)
+							? Effect.void
+							: Effect.sync(() => {
+									progressFailure.error = Cause.squash(cause)
+								}),
+					),
+				)
+		const onPhase = trackProgress(input.onPhase)
+		const onPart = input.onPart ? trackProgress(input.onPart) : undefined
+		const sharedOnPart = onPartToPromise(onPart)
+
+		const tried2 = yield* Effect.gen(function* () {
+			// A night that omits the table drops it, so only the trailing run of
+			// nights that include it matters; its last `full` night is the base.
+			let segmentStart = 0
+			input.chain.forEach((night, index) => {
+				if (!night.manifest.tables[input.table]) segmentStart = index + 1
+			})
+			let baseIndex = -1
+			for (let index = segmentStart; index < input.chain.length; index += 1) {
+				if (input.chain[index]!.manifest.tables[input.table]!.mode === 'full') {
+					baseIndex = index
+				}
+			}
+
+			yield* onPhase('deltas')
+			const touched = new Map<number, bigint | null>()
+			const deltaStart = baseIndex >= 0 ? baseIndex + 1 : segmentStart
+			for (let index = deltaStart; index < input.chain.length; index += 1) {
+				const night = input.chain[index]!
+				yield* legacy('streamSealedPacedD1TableLines', () =>
+					streamSealedPacedD1TableLines({
+						reader: pacedD1Reader(input.s3),
+						source: input.source,
+						day: night.manifest.day,
+						table: input.table,
+						tableManifest: night.manifest.tables[input.table]!,
+						onLine: (line) => {
+							const { rowid, hash } = readCompactLine(line)
+							touched.set(rowid, hash)
+						},
+						onPart: sharedOnPart,
+					}),
+				)
+			}
+
+			yield* onPhase('base')
+			let sum = 0n
+			let restoredCount = 0
+			if (baseIndex >= 0) {
+				const base = input.chain[baseIndex]!
+				// A restore replays lines into a rowid map, so a rowid the base
+				// carries twice restores once with its last line. Bases are written
+				// in rowid order, so the first pass only notes rowids that arrive
+				// out of order; a base with any is streamed again to settle them.
+				const streamBase = Effect.fnUntraced(function* (
+					repeated: ReadonlySet<number> | null,
+				) {
+					const lastLine = new Map<number, bigint>()
+					const outOfOrder = new Set<number>()
+					let maxRowid = -Infinity
+					sum = 0n
+					restoredCount = 0
+					yield* legacy('streamSealedPacedD1TableLines', () =>
+						streamSealedPacedD1TableLines({
+							reader: pacedD1Reader(input.s3),
+							source: input.source,
+							day: base.manifest.day,
+							table: input.table,
+							tableManifest: base.manifest.tables[input.table]!,
+							onLine: (line) => {
+								const { rowid, hash } = readCompactLine(line)
+								if (hash === null) {
+									throw new Error(
+										`paced D1 unexpected delete line in full base for ${input.source.name}.${input.table}`,
+									)
+								}
+								if (rowid <= maxRowid) outOfOrder.add(rowid)
+								else maxRowid = rowid
+								if (touched.has(rowid)) return
+								if (repeated?.has(rowid)) {
+									lastLine.set(rowid, hash)
+									return
+								}
+								sum = (sum + hash) & checksumMask
+								restoredCount += 1
+							},
+							onPart: sharedOnPart,
+						}),
+					)
+					for (const hash of lastLine.values()) {
 						sum = (sum + hash) & checksumMask
 						restoredCount += 1
-					},
-					onPart,
+					}
+					return outOfOrder
 				})
-				for (const hash of lastLine.values()) {
-					sum = (sum + hash) & checksumMask
-					restoredCount += 1
-				}
-				return outOfOrder
+				const outOfOrder = yield* streamBase(null)
+				if (outOfOrder.size > 0) yield* streamBase(outOfOrder)
 			}
-			const outOfOrder = await streamBase(null)
-			if (outOfOrder.size > 0) await streamBase(outOfOrder)
-		}
-		for (const hash of touched.values()) {
-			if (hash === null) continue
-			sum = (sum + hash) & checksumMask
-			restoredCount += 1
-		}
-		const checksum = sum.toString(16).padStart(16, '0')
-		const tableOk =
-			restoredCount === tipManifest.count && checksum === tipManifest.checksum
+			for (const hash of touched.values()) {
+				if (hash === null) continue
+				sum = (sum + hash) & checksumMask
+				restoredCount += 1
+			}
+			const checksum = sum.toString(16).padStart(16, '0')
+			const tableOk =
+				restoredCount === tipManifest.count && checksum === tipManifest.checksum
 
-		await onPhase('live-count')
-		const liveCount = await countLiveTable(
-			input.db,
-			input.table,
-			tip.manifest.timeTravelBookmark,
+			yield* onPhase('live-count')
+			const liveCount = yield* countLiveTable(
+				input.db,
+				input.table,
+				tip.manifest.timeTravelBookmark,
+			)
+			return {
+				done: true as const,
+				value: {
+					table: input.table,
+					manifestCount: tipManifest.count,
+					restoredCount,
+					liveCount,
+					ok: tableOk,
+					error: tableOk ? undefined : 'restore-checksum-mismatch',
+				},
+			}
+		}).pipe(
+			recoverThrown((error) =>
+				Effect.gen(function* () {
+					if ('error' in progressFailure)
+						return yield* Effect.fail(progressFailure.error)
+					return {
+						done: true as const,
+						value: {
+							table: input.table,
+							manifestCount: tipManifest.count,
+							restoredCount: 0,
+							liveCount: null,
+							ok: false,
+							error: error instanceof Error ? error.message : String(error),
+						},
+					}
+				}),
+			),
 		)
-		return {
-			table: input.table,
-			manifestCount: tipManifest.count,
-			restoredCount,
-			liveCount,
-			ok: tableOk,
-			error: tableOk ? undefined : 'restore-checksum-mismatch',
-		}
-	} catch (error) {
-		if ('error' in progressFailure) throw progressFailure.error
-		return {
-			table: input.table,
-			manifestCount: tipManifest.count,
-			restoredCount: 0,
-			liveCount: null,
-			ok: false,
-			error: error instanceof Error ? error.message : String(error),
-		}
-	}
-}
+		return tried2.value
+	},
+)
 
-async function writeDrillReport(input: {
-	s3: DrBackupS3Client
-	day: string
-	result: D1PacedRestoreDrillResult
-	finishedAt: string
-}): Promise<string> {
-	const key = pacedD1RestoreDrillReportKey(input.day)
-	const body = `${JSON.stringify(
-		{
-			schemaVersion: 1,
-			kind: 'paced-d1-restore-drill-report',
-			finishedAt: input.finishedAt,
-			...input.result,
-		},
-		null,
-		2,
-	)}\n`
-	await input.s3.put(key, body, { contentType: 'application/json' })
-	return key
-}
+const writeDrillReport = Effect.fn('d1-paced-restore-drill.writeDrillReport')(
+	function* (input: {
+		s3: DrBackupS3Client
+		day: string
+		result: D1PacedRestoreDrillResult
+		finishedAt: string
+	}): Effect.fn.Return<string, unknown> {
+		const key = pacedD1RestoreDrillReportKey(input.day)
+		const body = `${JSON.stringify(
+			{
+				schemaVersion: 1,
+				kind: 'paced-d1-restore-drill-report',
+				finishedAt: input.finishedAt,
+				...input.result,
+			},
+			null,
+			2,
+		)}\n`
+		yield* input.s3.put(key, body, { contentType: 'application/json' })
+		return key
+	},
+)
 
 /** Thrown for drill failures so the lane catch applies the drill fingerprint. */
 export class D1PacedRestoreDrillError extends Error {
@@ -382,125 +443,139 @@ function isTerminal(row: D1PacedRestoreDrillSourceRow | undefined) {
  * Drill one source for at most one tick budget, checkpointing after every
  * table. Returns when the source finishes or the budget runs out.
  */
-async function drillSourceSlice(input: {
-	s3: DrBackupS3Client
-	progressDb: D1Database
-	source: PacedD1SourceConfig
-	db: D1Database
-	day: string
-	row: D1PacedRestoreDrillSourceRow
-	clock: () => number
-	deadlineMs: number
-	renewLease: () => Promise<void>
-}) {
-	const nowIso = () => new Date(input.clock()).toISOString()
-	const setPhase = (table: string | null, phase: D1PacedRestoreDrillPhase) =>
-		setD1PacedRestoreDrillSourceActive(input.progressDb, {
-			day: input.day,
-			databaseId: input.source.id,
-			table,
-			phase,
-			nowIso: nowIso(),
+const drillSourceSlice = Effect.fn('d1-paced-restore-drill.drillSourceSlice')(
+	function* (input: {
+		s3: DrBackupS3Client
+		progressDb: D1Database
+		source: PacedD1SourceConfig
+		db: D1Database
+		day: string
+		row: D1PacedRestoreDrillSourceRow
+		clock: () => number
+		deadlineMs: number
+		renewLease: () => Effect.Effect<void, unknown>
+	}) {
+		const nowIso = () => new Date(input.clock()).toISOString()
+		const setPhase = (table: string | null, phase: D1PacedRestoreDrillPhase) =>
+			setD1PacedRestoreDrillSourceActive(input.progressDb, {
+				day: input.day,
+				databaseId: input.source.id,
+				table,
+				phase,
+				nowIso: nowIso(),
+			})
+		const finish = Effect.fnUntraced(function* (
+			result: D1PacedRestoreDrillSourceResult,
+		) {
+			yield* finishD1PacedRestoreDrillSource(input.progressDb, {
+				day: input.day,
+				databaseId: input.source.id,
+				status: result.ok ? 'passed' : 'failed',
+				tables: result.tables,
+				result,
+				error: result.error ?? null,
+				nowIso: nowIso(),
+			})
 		})
-	const finish = async (result: D1PacedRestoreDrillSourceResult) => {
-		await finishD1PacedRestoreDrillSource(input.progressDb, {
-			day: input.day,
-			databaseId: input.source.id,
-			status: result.ok ? 'passed' : 'failed',
-			tables: result.tables,
-			result,
-			error: result.error ?? null,
-			nowIso: nowIso(),
-		})
-	}
 
-	await setPhase(null, 'chain')
-	let chain: Array<SealedPacedD1Night>
-	try {
-		chain = await loadVerifiedPacedD1NightChain({
-			reader: input.s3,
-			source: input.source,
-			day: input.day,
-		})
-	} catch (error) {
-		await finish({
-			databaseName: input.source.name,
-			databaseId: input.source.id,
-			day: input.day,
-			manifestKey: '',
-			nightsApplied: 0,
-			tables: input.row.tables,
-			restoreStatements: 0,
-			ok: false,
-			error: error instanceof Error ? error.message : String(error),
-		})
-		return
-	}
-	if (chain.length === 0) {
-		await finish({
-			databaseName: input.source.name,
-			databaseId: input.source.id,
-			day: input.day,
-			manifestKey: pacedD1SealedManifestKey(
-				pacedD1RetentionTierForDay(input.day),
-				input.source.id,
-				input.day,
+		yield* setPhase(null, 'chain')
+		const tried3 = yield* Effect.gen(function* () {
+			return {
+				done: false as const,
+				value: yield* legacy('loadVerifiedPacedD1NightChain', () =>
+					loadVerifiedPacedD1NightChain({
+						reader: pacedD1Reader(input.s3),
+						source: input.source,
+						day: input.day,
+					}),
+				),
+			}
+		}).pipe(
+			recoverThrown((error) =>
+				Effect.gen(function* () {
+					yield* finish({
+						databaseName: input.source.name,
+						databaseId: input.source.id,
+						day: input.day,
+						manifestKey: '',
+						nightsApplied: 0,
+						tables: input.row.tables,
+						restoreStatements: 0,
+						ok: false,
+						error: error instanceof Error ? error.message : String(error),
+					})
+					return { done: true as const, value: undefined }
+				}),
 			),
-			nightsApplied: 0,
-			tables: [],
-			restoreStatements: 0,
-			ok: false,
-			error: 'sealed-manifest-missing',
-		})
-		return
-	}
+		)
+		if (tried3.done) return tried3.value
+		const chain: Array<SealedPacedD1Night> = tried3.value
+		if (chain.length === 0) {
+			yield* finish({
+				databaseName: input.source.name,
+				databaseId: input.source.id,
+				day: input.day,
+				manifestKey: pacedD1SealedManifestKey(
+					pacedD1RetentionTierForDay(input.day),
+					input.source.id,
+					input.day,
+				),
+				nightsApplied: 0,
+				tables: [],
+				restoreStatements: 0,
+				ok: false,
+				error: 'sealed-manifest-missing',
+			})
+			return
+		}
 
-	const tip = chain[chain.length - 1]!
-	const tables = [...input.row.tables]
-	const done = new Set(tables.map((table) => table.table))
-	for (const table of Object.keys(tip.manifest.tables)) {
-		if (done.has(table)) continue
-		if (input.clock() >= input.deadlineMs) {
-			await checkpointD1PacedRestoreDrillSource(input.progressDb, {
+		const tip = chain[chain.length - 1]!
+		const tables = [...input.row.tables]
+		const done = new Set(tables.map((table) => table.table))
+		for (const table of Object.keys(tip.manifest.tables)) {
+			if (done.has(table)) continue
+			if (input.clock() >= input.deadlineMs) {
+				yield* checkpointD1PacedRestoreDrillSource(input.progressDb, {
+					day: input.day,
+					databaseId: input.source.id,
+					tables,
+					nowIso: nowIso(),
+				})
+				return
+			}
+			const result = yield* drillOneTable({
+				s3: input.s3,
+				source: input.source,
+				db: input.db,
+				chain,
+				table,
+				onPhase: (phase) => setPhase(table, phase),
+				onPart: input.renewLease,
+			})
+			tables.push(result)
+			yield* checkpointD1PacedRestoreDrillSource(input.progressDb, {
 				day: input.day,
 				databaseId: input.source.id,
 				tables,
 				nowIso: nowIso(),
 			})
-			return
 		}
-		const result = await drillOneTable({
-			s3: input.s3,
-			source: input.source,
-			db: input.db,
-			chain,
-			table,
-			onPhase: (phase) => setPhase(table, phase),
-			onPart: input.renewLease,
-		})
-		tables.push(result)
-		await checkpointD1PacedRestoreDrillSource(input.progressDb, {
-			day: input.day,
-			databaseId: input.source.id,
-			tables,
-			nowIso: nowIso(),
-		})
-	}
 
-	const ok = tables.every((table) => table.ok)
-	await finish({
-		databaseName: input.source.name,
-		databaseId: input.source.id,
-		day: tip.manifest.day,
-		manifestKey: tip.key,
-		nightsApplied: chain.length,
-		tables,
-		// Statement emission skipped in streaming drill (row bodies not retained).
-		restoreStatements: 0,
-		ok,
-		error: ok ? undefined : 'table-mismatch',
-	})
-}
+		const ok = tables.every((table) => table.ok)
+		yield* finish({
+			databaseName: input.source.name,
+			databaseId: input.source.id,
+			day: tip.manifest.day,
+			manifestKey: tip.key,
+			nightsApplied: chain.length,
+			tables,
+			// Statement emission skipped in streaming drill (row bodies not retained).
+			restoreStatements: 0,
+			ok,
+			error: ok ? undefined : 'table-mismatch',
+		})
+	},
+)
 
 /**
  * Weekly drill, resumable across cron ticks. Each tick takes a D1 lease,
@@ -509,7 +584,9 @@ async function drillSourceSlice(input: {
  * checkpoints in APP_DB, and once every source is done writes the R2 report
  * and throws on mismatch so the lane alerts.
  */
-export async function runD1PacedRestoreDrillTick(input: {
+export const runD1PacedRestoreDrillTick = Effect.fn(
+	'd1-paced-restore-drill.runD1PacedRestoreDrillTick',
+)(function* (input: {
 	env: Env
 	now: Date
 	s3?: DrBackupS3Client
@@ -518,12 +595,15 @@ export async function runD1PacedRestoreDrillTick(input: {
 	/** Wall-clock budget for this tick (defaults to 4 minutes). */
 	budgetMs?: number
 	clock?: () => number
-}): Promise<D1PacedRestoreDrillResult> {
+}): Effect.fn.Return<D1PacedRestoreDrillResult, unknown> {
 	const today = formatUtcDay(input.now)
 	const day = input.day ?? utcDayMinus(today, 1)
 	const startMs = input.now.getTime()
-	const wallStart = Date.now()
-	const clock = input.clock ?? (() => startMs + (Date.now() - wallStart))
+	const wallStart = yield* Clock.currentTimeMillis
+	const wallClock = yield* Clock.Clock
+	const clock =
+		input.clock ??
+		(() => startMs + (wallClock.currentTimeMillisUnsafe() - wallStart))
 	const empty = (reason: string): D1PacedRestoreDrillResult => ({
 		day,
 		skipped: true,
@@ -540,14 +620,25 @@ export async function runD1PacedRestoreDrillTick(input: {
 	const config = readDrBackupS3Config(input.env)
 	if (!config) return empty('not-configured')
 
-	let sources: Array<PacedD1SourceConfig>
-	try {
-		sources = parseD1PacedSources(input.env.DR_D1_PACED_SOURCES)
-	} catch (error) {
-		return empty(
-			error instanceof Error ? error.message : 'invalid-paced-sources',
-		)
-	}
+	const tried4 = yield* Effect.sync(() => {
+		return {
+			done: false as const,
+			value: parseD1PacedSources(input.env.DR_D1_PACED_SOURCES),
+		}
+	}).pipe(
+		recoverThrown((error) =>
+			Effect.sync(() => {
+				return {
+					done: true as const,
+					value: empty(
+						error instanceof Error ? error.message : 'invalid-paced-sources',
+					),
+				}
+			}),
+		),
+	)
+	if (tried4.done) return tried4.value
+	const sources: Array<PacedD1SourceConfig> = tried4.value
 	if (sources.length === 0) return empty('sources-unset')
 
 	const bound = sources.flatMap((source) => {
@@ -567,7 +658,7 @@ export async function runD1PacedRestoreDrillTick(input: {
 	const s3 = input.s3 ?? createDrBackupS3Client(config)
 	const progressDb = input.env.APP_DB
 	const nowIso = () => new Date(clock()).toISOString()
-	await ensureD1PacedRestoreDrillRun(progressDb, {
+	yield* ensureD1PacedRestoreDrillRun(progressDb, {
 		day,
 		sources: bound.map(({ source }) => source),
 		nowIso: nowIso(),
@@ -592,9 +683,9 @@ export async function runD1PacedRestoreDrillTick(input: {
 		}
 	}
 
-	const run = await readD1PacedRestoreDrillRun(progressDb, day)
+	const run = yield* readD1PacedRestoreDrillRun(progressDb, day)
 	if (run && run.status !== 'running') {
-		return summarize(await readD1PacedRestoreDrillSources(progressDb, day), {
+		return summarize(yield* readD1PacedRestoreDrillSources(progressDb, day), {
 			skipped: true,
 			reason: 'already-finished',
 			reportKey: run.reportKey ?? undefined,
@@ -602,181 +693,190 @@ export async function runD1PacedRestoreDrillTick(input: {
 	}
 
 	const token = crypto.randomUUID()
-	const claimed = await claimD1PacedRestoreDrillLease(progressDb, {
+	const claimed = yield* claimD1PacedRestoreDrillLease(progressDb, {
 		day,
 		token,
 		nowMs: clock(),
 		leaseMs,
 	})
 	if (!claimed) {
-		return summarize(await readD1PacedRestoreDrillSources(progressDb, day), {
+		return summarize(yield* readD1PacedRestoreDrillSources(progressDb, day), {
 			skipped: true,
 			reason: 'lease-held',
 		})
 	}
 	let lastRenewMs = clock()
-	const renewLease = async () => {
+	const renewLease = Effect.fnUntraced(function* () {
 		if (clock() - lastRenewMs < leaseRenewEveryMs) return
 		lastRenewMs = clock()
-		await claimD1PacedRestoreDrillLease(progressDb, {
+		yield* claimD1PacedRestoreDrillLease(progressDb, {
 			day,
 			token,
 			nowMs: lastRenewMs,
 			leaseMs,
 		})
-	}
+	})
 
-	try {
-		let rows = await readD1PacedRestoreDrillSources(progressDb, day)
-		// An active marker under an expired lease means the previous tick died
-		// mid-phase (isolate OOM / CPU / wall limit). Report it with source and
-		// phase; a second death on the same source fails the table it died on.
-		for (const row of rows) {
-			if (row.status !== 'running' || row.activePhase === null) continue
-			captureDrillInterruption({
-				day,
-				source: row.databaseName,
-				table: row.activeTable,
-				phase: row.activePhase,
-			})
-			await recordD1PacedRestoreDrillInterruption(progressDb, {
-				day,
-				databaseId: row.databaseId,
-				nowIso: nowIso(),
-			})
-			// Retry once per table: fail only a repeat death on the same table.
-			if (row.lastInterruptedTable !== (row.activeTable ?? '(chain)')) continue
-			const error = `interrupted-${row.activePhase}`
-			if (row.activeTable === null) {
-				await finishD1PacedRestoreDrillSource(progressDb, {
+	const attempt = yield* Effect.exit(
+		Effect.gen(function* () {
+			let rows = yield* readD1PacedRestoreDrillSources(progressDb, day)
+			// An active marker under an expired lease means the previous tick died
+			// mid-phase (isolate OOM / CPU / wall limit). Report it with source and
+			// phase; a second death on the same source fails the table it died on.
+			for (const row of rows) {
+				if (row.status !== 'running' || row.activePhase === null) continue
+				captureDrillInterruption({
+					day,
+					source: row.databaseName,
+					table: row.activeTable,
+					phase: row.activePhase,
+				})
+				yield* recordD1PacedRestoreDrillInterruption(progressDb, {
 					day,
 					databaseId: row.databaseId,
-					status: 'failed',
-					tables: row.tables,
-					result: null,
-					error,
 					nowIso: nowIso(),
 				})
-				continue
-			}
-			await checkpointD1PacedRestoreDrillSource(progressDb, {
-				day,
-				databaseId: row.databaseId,
-				tables: [
-					...row.tables,
-					{
-						table: row.activeTable,
-						manifestCount: 0,
-						restoredCount: 0,
-						liveCount: null,
-						ok: false,
+				// Retry once per table: fail only a repeat death on the same table.
+				if (row.lastInterruptedTable !== (row.activeTable ?? '(chain)'))
+					continue
+				const error = `interrupted-${row.activePhase}`
+				if (row.activeTable === null) {
+					yield* finishD1PacedRestoreDrillSource(progressDb, {
+						day,
+						databaseId: row.databaseId,
+						status: 'failed',
+						tables: row.tables,
+						result: null,
 						error,
-					},
-				],
+						nowIso: nowIso(),
+					})
+					continue
+				}
+				yield* checkpointD1PacedRestoreDrillSource(progressDb, {
+					day,
+					databaseId: row.databaseId,
+					tables: [
+						...row.tables,
+						{
+							table: row.activeTable,
+							manifestCount: 0,
+							restoredCount: 0,
+							liveCount: null,
+							ok: false,
+							error,
+						},
+					],
+					nowIso: nowIso(),
+				})
+			}
+			rows = yield* readD1PacedRestoreDrillSources(progressDb, day)
+
+			const pastDeadline =
+				input.day === undefined && isPastD1PacedRestoreDrillDeadline(input.now)
+			const next = bound.find(
+				({ source }) =>
+					!isTerminal(rows.find((row) => row.databaseId === source.id)),
+			)
+			if (next && pastDeadline) {
+				for (const { source } of bound) {
+					const row = rows.find((entry) => entry.databaseId === source.id)
+					if (isTerminal(row)) continue
+					yield* finishD1PacedRestoreDrillSource(progressDb, {
+						day,
+						databaseId: source.id,
+						status: 'failed',
+						tables: row?.tables ?? [],
+						result: null,
+						error: 'deadline-exceeded',
+						nowIso: nowIso(),
+					})
+				}
+			} else if (next) {
+				const row = rows.find((entry) => entry.databaseId === next.source.id)!
+				yield* drillSourceSlice({
+					s3,
+					progressDb,
+					source: next.source,
+					db: next.db,
+					day,
+					row,
+					clock,
+					deadlineMs: clock() + (input.budgetMs ?? defaultTickBudgetMs),
+					renewLease,
+				})
+			}
+
+			rows = yield* readD1PacedRestoreDrillSources(progressDb, day)
+			const inProgress = summarize(rows, {})
+			if (!inProgress.complete) {
+				console.info(
+					'dr_d1_paced_restore_drill_progress',
+					JSON.stringify({
+						day,
+						sources: rows.map((row) => ({
+							source: row.databaseName,
+							status: row.status,
+							tablesDone: row.tables.length,
+						})),
+					}),
+				)
+				return { ...inProgress, reason: 'in-progress' }
+			}
+
+			const drillResult = inProgress
+			yield* Effect.gen(function* () {
+				drillResult.reportKey = yield* writeDrillReport({
+					s3,
+					day,
+					result: drillResult,
+					finishedAt: nowIso(),
+				})
+			}).pipe(
+				recoverThrown((error) =>
+					Effect.sync(() => {
+						console.error('dr_d1_paced_restore_drill_report_failed', error)
+					}),
+				),
+			)
+			const failedSources = drillResult.sources.filter((result) => !result.ok)
+			const failedSummary = failedSources
+				.map((result) => `${result.databaseName}:${result.error ?? 'failed'}`)
+				.join(', ')
+			yield* finishD1PacedRestoreDrillRun(progressDb, {
+				day,
+				status: failedSources.length === 0 ? 'passed' : 'failed',
+				sourcesTotal: bound.length,
+				sourcesOk: drillResult.sourcesOk,
+				reportKey: drillResult.reportKey ?? null,
+				error: failedSources.length === 0 ? null : failedSummary,
 				nowIso: nowIso(),
 			})
-		}
-		rows = await readD1PacedRestoreDrillSources(progressDb, day)
-
-		const pastDeadline =
-			input.day === undefined && isPastD1PacedRestoreDrillDeadline(input.now)
-		const next = bound.find(
-			({ source }) =>
-				!isTerminal(rows.find((row) => row.databaseId === source.id)),
-		)
-		if (next && pastDeadline) {
-			for (const { source } of bound) {
-				const row = rows.find((entry) => entry.databaseId === source.id)
-				if (isTerminal(row)) continue
-				await finishD1PacedRestoreDrillSource(progressDb, {
-					day,
-					databaseId: source.id,
-					status: 'failed',
-					tables: row?.tables ?? [],
-					result: null,
-					error: 'deadline-exceeded',
-					nowIso: nowIso(),
-				})
-			}
-		} else if (next) {
-			const row = rows.find((entry) => entry.databaseId === next.source.id)!
-			await drillSourceSlice({
-				s3,
-				progressDb,
-				source: next.source,
-				db: next.db,
-				day,
-				row,
-				clock,
-				deadlineMs: clock() + (input.budgetMs ?? defaultTickBudgetMs),
-				renewLease,
-			})
-		}
-
-		rows = await readD1PacedRestoreDrillSources(progressDb, day)
-		const inProgress = summarize(rows, {})
-		if (!inProgress.complete) {
-			console.info(
-				'dr_d1_paced_restore_drill_progress',
-				JSON.stringify({
-					day,
-					sources: rows.map((row) => ({
-						source: row.databaseName,
-						status: row.status,
-						tablesDone: row.tables.length,
-					})),
-				}),
-			)
-			return { ...inProgress, reason: 'in-progress' }
-		}
-
-		const drillResult = inProgress
-		try {
-			drillResult.reportKey = await writeDrillReport({
-				s3,
-				day,
-				result: drillResult,
-				finishedAt: nowIso(),
-			})
-		} catch (error) {
-			console.error('dr_d1_paced_restore_drill_report_failed', error)
-		}
-		const failedSources = drillResult.sources.filter((result) => !result.ok)
-		const failedSummary = failedSources
-			.map((result) => `${result.databaseName}:${result.error ?? 'failed'}`)
-			.join(', ')
-		await finishD1PacedRestoreDrillRun(progressDb, {
-			day,
-			status: failedSources.length === 0 ? 'passed' : 'failed',
-			sourcesTotal: bound.length,
-			sourcesOk: drillResult.sourcesOk,
-			reportKey: drillResult.reportKey ?? null,
-			error: failedSources.length === 0 ? null : failedSummary,
-			nowIso: nowIso(),
-		})
-		console.info('dr_d1_paced_restore_drill', JSON.stringify(drillResult))
-		// A real mismatch outranks a deadline miss for grouping.
-		const firstFailed =
-			failedSources.find((result) => result.error !== 'deadline-exceeded') ??
-			failedSources[0]
-		if (firstFailed) {
-			const failedTable = firstFailed.tables.find((table) => !table.ok)
-			throw new D1PacedRestoreDrillError(
-				`paced D1 restore drill failed for ${day}: ${failedSummary} (${drillResult.sourcesOk}/${bound.length} ok)`,
-				{
-					kind:
-						firstFailed.error === 'deadline-exceeded' ? 'deadline' : 'mismatch',
-					checkpoint: {
-						day,
-						source: firstFailed.databaseName,
-						table: failedTable?.table ?? null,
-						phase: 'verify',
+			console.info('dr_d1_paced_restore_drill', JSON.stringify(drillResult))
+			// A real mismatch outranks a deadline miss for grouping.
+			const firstFailed =
+				failedSources.find((result) => result.error !== 'deadline-exceeded') ??
+				failedSources[0]
+			if (firstFailed) {
+				const failedTable = firstFailed.tables.find((table) => !table.ok)
+				throw new D1PacedRestoreDrillError(
+					`paced D1 restore drill failed for ${day}: ${failedSummary} (${drillResult.sourcesOk}/${bound.length} ok)`,
+					{
+						kind:
+							firstFailed.error === 'deadline-exceeded'
+								? 'deadline'
+								: 'mismatch',
+						checkpoint: {
+							day,
+							source: firstFailed.databaseName,
+							table: failedTable?.table ?? null,
+							phase: 'verify',
+						},
 					},
-				},
-			)
-		}
-		return drillResult
-	} finally {
-		await releaseD1PacedRestoreDrillLease(progressDb, { day, token })
-	}
-}
+				)
+			}
+			return drillResult
+		}),
+	)
+	yield* releaseD1PacedRestoreDrillLease(progressDb, { day, token })
+	return yield* attempt
+})

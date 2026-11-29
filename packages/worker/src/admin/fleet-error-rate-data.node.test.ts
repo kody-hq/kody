@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
@@ -253,17 +254,19 @@ test('loadAdminFleetErrorRateData reuses snapshot and returns daily aggregates',
 		},
 	)
 
-	const data = await loadAdminFleetErrorRateData({
-		env: {
-			BUNDLE_ARTIFACTS_KV: kv as unknown as KVNamespace,
-			USAGE_EVENTS: {} as AnalyticsEngineDataset,
-			CLOUDFLARE_ACCOUNT_ID: 'acct',
-			CLOUDFLARE_API_TOKEN: 'token',
-			SENTRY_ENVIRONMENT: 'production',
-		},
-		days: 2,
-		now: new Date('2026-10-20T12:00:00.000Z'),
-	})
+	const data = await runEdge(
+		loadAdminFleetErrorRateData({
+			env: {
+				BUNDLE_ARTIFACTS_KV: kv as unknown as KVNamespace,
+				USAGE_EVENTS: {} as AnalyticsEngineDataset,
+				CLOUDFLARE_ACCOUNT_ID: 'acct',
+				CLOUDFLARE_API_TOKEN: 'token',
+				SENTRY_ENVIRONMENT: 'production',
+			},
+			days: 2,
+			now: new Date('2026-10-20T12:00:00.000Z'),
+		}),
+	)
 
 	expect(data.snapshot.available).toBe(true)
 	expect(data.snapshot.day?.recent.combined).toEqual({
@@ -351,17 +354,19 @@ test('loadAdminFleetErrorRateData filters by billing owner without listing handl
 		},
 	)
 
-	const data = await loadAdminFleetErrorRateData({
-		env: {
-			APP_DB: db as unknown as D1Database,
-			USAGE_EVENTS: {} as AnalyticsEngineDataset,
-			CLOUDFLARE_ACCOUNT_ID: 'acct',
-			CLOUDFLARE_API_TOKEN: 'token',
-		},
-		days: 1,
-		stableUserId: personId,
-		now: new Date('2026-10-20T12:00:00.000Z'),
-	})
+	const data = await runEdge(
+		loadAdminFleetErrorRateData({
+			env: {
+				APP_DB: db as unknown as D1Database,
+				USAGE_EVENTS: {} as AnalyticsEngineDataset,
+				CLOUDFLARE_ACCOUNT_ID: 'acct',
+				CLOUDFLARE_API_TOKEN: 'token',
+			},
+			days: 1,
+			stableUserId: personId,
+			now: new Date('2026-10-20T12:00:00.000Z'),
+		}),
+	)
 
 	expect(data.filter).toEqual({ stableUserId: personId })
 	// Outcome + failed-run by name + static-call by name (no users query).
@@ -387,11 +392,13 @@ test('filtered usersWithErrors is 0 or 1 even when outcomes span two billing ids
 
 test('loadAdminFleetErrorRateData degrades when AE is unavailable', async () => {
 	consoleWarn.mockImplementation(() => {})
-	const data = await loadAdminFleetErrorRateData({
-		env: {},
-		days: 1,
-		now: new Date('2026-10-20T12:00:00.000Z'),
-	})
+	const data = await runEdge(
+		loadAdminFleetErrorRateData({
+			env: {},
+			days: 1,
+			now: new Date('2026-10-20T12:00:00.000Z'),
+		}),
+	)
 	expect(data.snapshot.available).toBe(false)
 	expect(data.dailyAvailable).toBe(false)
 	expect(data.byErrorName).toEqual({

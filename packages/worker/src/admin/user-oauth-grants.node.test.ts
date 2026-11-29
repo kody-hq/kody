@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -55,10 +56,12 @@ function createDb() {
 test('loadAdminUserOauthGrants lists bound org ids for a person (#3535)', async () => {
 	const db = createDb()
 	const meter = createInMemoryUserMeterEnv()
-	const result = await loadAdminUserOauthGrants({
-		env: { APP_DB: db, ...meter.env } as unknown as Env,
-		target: { email: 'grants@example.com' },
-	})
+	const result = await runEdge(
+		loadAdminUserOauthGrants({
+			env: { APP_DB: db, ...meter.env } as unknown as Env,
+			target: { email: 'grants@example.com' },
+		}),
+	)
 	expect(result).toMatchObject({
 		stableUserId,
 		username: 'grants',
@@ -83,12 +86,14 @@ test('loadAdminUserOauthGrants lists bound org ids for a person (#3535)', async 
 test('loadAdminUserOauthGrants returns null for an unknown person', async () => {
 	const db = createDb()
 	expect(
-		await loadAdminUserOauthGrants({
-			env: {
-				APP_DB: db,
-				...createInMemoryUserMeterEnv().env,
-			} as unknown as Env,
-			target: { email: 'missing@example.com' },
-		}),
+		await runEdge(
+			loadAdminUserOauthGrants({
+				env: {
+					APP_DB: db,
+					...createInMemoryUserMeterEnv().env,
+				} as unknown as Env,
+				target: { email: 'missing@example.com' },
+			}),
+		),
 	).toBeNull()
 })

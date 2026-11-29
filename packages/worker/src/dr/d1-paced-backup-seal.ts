@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import { recoverThrown } from '#worker/admin/recover-thrown.ts'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	pacedD1RetentionTierForDay,
 	pacedD1SealedDataKey,
@@ -28,108 +32,132 @@ import {
 } from '#worker/dr/backup-s3.ts'
 import type { PacedD1SourceConfig } from '#worker/dr/d1-paced-backup-sources.ts'
 
-async function putImmutable(
+const putImmutable = Effect.fn('d1-paced-backup-seal.putImmutable')(function* (
 	s3: DrBackupS3Client,
 	key: string,
 	body: string | Uint8Array,
 	contentType: string,
-): Promise<Uint8Array> {
+): Effect.fn.Return<Uint8Array, unknown> {
 	const bytes = typeof body === 'string' ? new TextEncoder().encode(body) : body
-	try {
-		await s3.put(key, bytes, { contentType, ifNoneMatch: '*' })
+	const tried = yield* Effect.gen(function* () {
+		yield* s3.put(key, bytes, { contentType, ifNoneMatch: '*' })
+		return { done: true as const, value: bytes }
+	}).pipe(
+		recoverThrown((error) =>
+			Effect.gen(function* () {
+				if (!(error instanceof DrBackupPreconditionFailedError))
+					return yield* Effect.fail(error)
+				const existing = yield* s3.getBytes(key)
+				if (!existing) {
+					return yield* Effect.fail(
+						new Error(`paced D1 sealed object disappeared: ${key}`),
+					)
+				}
+				if (
+					existing.byteLength !== bytes.byteLength ||
+					!existing.every((value, index) => value === bytes[index])
+				) {
+					return yield* Effect.fail(
+						new Error(`paced D1 sealed object content mismatch: ${key}`),
+					)
+				}
+				return { done: true as const, value: existing }
+			}),
+		),
+	)
+	return tried.value
+})
+
+const readStagingBytes = Effect.fn('d1-paced-backup-seal.readStagingBytes')(
+	function* (input: {
+		s3: DrBackupS3Client
+		stagingKey: string
+	}): Effect.fn.Return<Uint8Array, unknown> {
+		const bytes = yield* input.s3.getBytes(input.stagingKey)
+		if (!bytes) {
+			throw new Error(`paced D1 missing staging object: ${input.stagingKey}`)
+		}
 		return bytes
-	} catch (error) {
-		if (!(error instanceof DrBackupPreconditionFailedError)) throw error
-		const existing = await s3.getBytes(key)
-		if (!existing) {
-			throw new Error(`paced D1 sealed object disappeared: ${key}`)
-		}
-		if (
-			existing.byteLength !== bytes.byteLength ||
-			!existing.every((value, index) => value === bytes[index])
-		) {
-			throw new Error(`paced D1 sealed object content mismatch: ${key}`)
-		}
-		return existing
-	}
-}
+	},
+)
 
-async function readStagingBytes(input: {
-	s3: DrBackupS3Client
-	stagingKey: string
-}): Promise<Uint8Array> {
-	const bytes = await input.s3.getBytes(input.stagingKey)
-	if (!bytes) {
-		throw new Error(`paced D1 missing staging object: ${input.stagingKey}`)
-	}
-	return bytes
-}
-
-async function verifyMonolithicSha(
-	bytes: Uint8Array,
-	expected: string,
-	label: string,
-) {
-	const actual = await sha256HexOfBytes(bytes)
+const verifyMonolithicSha = Effect.fn(
+	'd1-paced-backup-seal.verifyMonolithicSha',
+)(function* (bytes: Uint8Array, expected: string, label: string) {
+	const actual = yield* legacy('sha256HexOfBytes', () =>
+		sha256HexOfBytes(bytes),
+	)
 	if (actual !== expected) {
 		throw new Error(
 			`paced D1 seal verify failed for ${label}: sha256 ${actual} vs ${expected}`,
 		)
 	}
-}
+})
 
 /**
  * Verify staging digests before writing immutable sealed keys. Writing first
  * and verifying after leaves a poisoned sealed object that blocks every reseal
  * until an operator deletes it by hand.
  */
-async function sealVerifiedStagingBytes(input: {
+const sealVerifiedStagingBytes = Effect.fn(
+	'd1-paced-backup-seal.sealVerifiedStagingBytes',
+)(function* (input: {
 	s3: DrBackupS3Client
 	stagingKey: string
 	sealedKey: string
 	contentType: string
 	expectedSha: string
 	label: string
-}): Promise<Uint8Array> {
-	const bytes = await readStagingBytes({
+}): Effect.fn.Return<Uint8Array, unknown> {
+	const bytes = yield* readStagingBytes({
 		s3: input.s3,
 		stagingKey: input.stagingKey,
 	})
-	await verifyMonolithicSha(bytes, input.expectedSha, input.label)
-	return putImmutable(input.s3, input.sealedKey, bytes, input.contentType)
-}
+	yield* verifyMonolithicSha(bytes, input.expectedSha, input.label)
+	return yield* putImmutable(
+		input.s3,
+		input.sealedKey,
+		bytes,
+		input.contentType,
+	)
+})
 
 /**
  * Tip keys land only after every part (or monolithic body) is verified and
  * written. A partial seal without both tips must re-enter sealTableArtifacts.
  */
-async function isTableAlreadySealed(input: {
+const isTableAlreadySealed = Effect.fn(
+	'd1-paced-backup-seal.isTableAlreadySealed',
+)(function* (input: {
 	s3: DrBackupS3Client
 	tier: PacedD1RetentionTier
 	databaseId: string
 	day: string
 	table: string
-}): Promise<boolean> {
-	const [data, index] = await Promise.all([
-		input.s3.head(
-			pacedD1SealedDataKey(
-				input.tier,
-				input.databaseId,
-				input.day,
-				input.table,
+}): Effect.fn.Return<boolean, unknown> {
+	const [data, index] = yield* Effect.all(
+		[
+			input.s3.head(
+				pacedD1SealedDataKey(
+					input.tier,
+					input.databaseId,
+					input.day,
+					input.table,
+				),
 			),
-		),
-		input.s3.head(
-			pacedD1SealedIndexKey(
-				input.tier,
-				input.databaseId,
-				input.day,
-				input.table,
+			input.s3.head(
+				pacedD1SealedIndexKey(
+					input.tier,
+					input.databaseId,
+					input.day,
+					input.table,
+				),
 			),
-		),
-	])
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return data.exists && index.exists
-}
+})
 
 function assertIndexBodyAscending(
 	body: string,
@@ -141,238 +169,259 @@ function assertIndexBodyAscending(
 	}
 }
 
-async function sealTableArtifacts(input: {
-	s3: DrBackupS3Client
-	source: PacedD1SourceConfig
-	day: string
-	tier: PacedD1RetentionTier
-	table: string
-	dataSha256: string
-	indexSha256: string
-	outOfBudget: () => boolean
-}): Promise<boolean> {
-	const stagingDataKey = pacedD1StagingDataKey(
-		input.day,
-		input.source.name,
-		input.table,
-	)
-	const stagingIndexKey = pacedD1StagingIndexKey(
-		input.day,
-		input.source.name,
-		input.table,
-	)
-	const sealedDataKey = pacedD1SealedDataKey(
-		input.tier,
-		input.source.id,
-		input.day,
-		input.table,
-	)
-	const sealedIndexKey = pacedD1SealedIndexKey(
-		input.tier,
-		input.source.id,
-		input.day,
-		input.table,
-	)
-
-	const stagingDataText = await input.s3.getText(stagingDataKey)
-	const stagingIndexText = await input.s3.getText(stagingIndexKey)
-	if (!stagingDataText || !stagingIndexText) {
-		throw new Error(
-			`paced D1 missing staging data/index for ${input.source.name}.${input.table}`,
+const sealTableArtifacts = Effect.fn('d1-paced-backup-seal.sealTableArtifacts')(
+	function* (input: {
+		s3: DrBackupS3Client
+		source: PacedD1SourceConfig
+		day: string
+		tier: PacedD1RetentionTier
+		table: string
+		dataSha256: string
+		indexSha256: string
+		outOfBudget: () => boolean
+	}): Effect.fn.Return<boolean, unknown> {
+		const stagingDataKey = pacedD1StagingDataKey(
+			input.day,
+			input.source.name,
+			input.table,
 		)
-	}
+		const stagingIndexKey = pacedD1StagingIndexKey(
+			input.day,
+			input.source.name,
+			input.table,
+		)
+		const sealedDataKey = pacedD1SealedDataKey(
+			input.tier,
+			input.source.id,
+			input.day,
+			input.table,
+		)
+		const sealedIndexKey = pacedD1SealedIndexKey(
+			input.tier,
+			input.source.id,
+			input.day,
+			input.table,
+		)
 
-	const assertAscending = createPacedD1IndexOrderCheck(
-		`${input.source.name}.${input.table} on ${input.day}`,
-	)
-	const dataPointer = parsePacedD1PartsPointer(stagingDataText.text)
-	const indexPointer = parsePacedD1PartsPointer(stagingIndexText.text)
-	if (dataPointer || indexPointer) {
-		if (
-			!dataPointer ||
-			!indexPointer ||
-			dataPointer.partCount !== indexPointer.partCount ||
-			dataPointer.dataSha256 !== indexPointer.dataSha256 ||
-			dataPointer.indexSha256 !== indexPointer.indexSha256
-		) {
+		const stagingDataText = yield* input.s3.getText(stagingDataKey)
+		const stagingIndexText = yield* input.s3.getText(stagingIndexKey)
+		if (!stagingDataText || !stagingIndexText) {
 			throw new Error(
-				`paced D1 parts pointer mismatch for ${input.source.name}.${input.table}`,
-			)
-		}
-		if (
-			dataPointer.dataSha256 !== input.dataSha256 ||
-			dataPointer.indexSha256 !== input.indexSha256
-		) {
-			throw new Error(
-				`paced D1 parts pointer digests disagree with manifest for ${input.source.name}.${input.table}`,
+				`paced D1 missing staging data/index for ${input.source.name}.${input.table}`,
 			)
 		}
 
-		const sealedPartsExist = async (partIndex: number) => {
-			const [data, index] = await Promise.all([
-				input.s3.head(
-					pacedD1SealedDataPartKey(
-						input.tier,
-						input.source.id,
-						input.day,
-						input.table,
-						partIndex,
-					),
-				),
-				input.s3.head(
-					pacedD1SealedIndexPartKey(
-						input.tier,
-						input.source.id,
-						input.day,
-						input.table,
-						partIndex,
-					),
-				),
-			])
-			return data.exists && index.exists
-		}
-
-		// Whole index first: a table whose index repeats a rowid must not leave
-		// any immutable sealed object behind. A sealed part 0 means an earlier
-		// tick already passed this check and started copying.
-		const resuming = dataPointer.partCount > 0 && (await sealedPartsExist(0))
-		for (
-			let partIndex = 0;
-			!resuming && partIndex < dataPointer.partCount;
-			partIndex += 1
-		) {
-			const indexPart = await readStagingBytes({
-				s3: input.s3,
-				stagingKey: pacedD1StagingIndexPartKey(
-					input.day,
-					input.source.name,
-					input.table,
-					partIndex,
-				),
-			})
-			assertIndexBodyAscending(
-				new TextDecoder().decode(indexPart),
-				assertAscending,
-			)
-		}
-
-		const dataPartDigests: Array<string> = []
-		const indexPartDigests: Array<string> = []
-		// Copy at least one part per call so a validation pass that uses the
-		// whole budget still seals part 0, and later calls skip validation.
-		let copiedPart = false
-		for (let partIndex = 0; partIndex < dataPointer.partCount; partIndex += 1) {
-			const dataExpected = dataPointer.dataPartDigests[partIndex]
-			const indexExpected = dataPointer.indexPartDigests[partIndex]
-			if (!dataExpected || !indexExpected) {
+		const assertAscending = createPacedD1IndexOrderCheck(
+			`${input.source.name}.${input.table} on ${input.day}`,
+		)
+		const dataPointer = parsePacedD1PartsPointer(stagingDataText.text)
+		const indexPointer = parsePacedD1PartsPointer(stagingIndexText.text)
+		if (dataPointer || indexPointer) {
+			if (
+				!dataPointer ||
+				!indexPointer ||
+				dataPointer.partCount !== indexPointer.partCount ||
+				dataPointer.dataSha256 !== indexPointer.dataSha256 ||
+				dataPointer.indexSha256 !== indexPointer.indexSha256
+			) {
 				throw new Error(
-					`paced D1 parts pointer missing digest for ${input.source.name}.${input.table} part ${partIndex}`,
+					`paced D1 parts pointer mismatch for ${input.source.name}.${input.table}`,
 				)
 			}
-			// Sealed parts are immutable and were verified against these digests
-			// before they were written, so a resumed seal skips them.
-			if (resuming && (await sealedPartsExist(partIndex))) {
-				dataPartDigests.push(dataExpected)
-				indexPartDigests.push(indexExpected)
-				continue
+			if (
+				dataPointer.dataSha256 !== input.dataSha256 ||
+				dataPointer.indexSha256 !== input.indexSha256
+			) {
+				throw new Error(
+					`paced D1 parts pointer digests disagree with manifest for ${input.source.name}.${input.table}`,
+				)
 			}
-			if (copiedPart && input.outOfBudget()) return false
-			// Sequential: verify-before-write one part body at a time (large
-			// APP/AUDIT parts previously spiked when data+index loaded together).
-			const dataPart = await sealVerifiedStagingBytes({
-				s3: input.s3,
-				stagingKey: pacedD1StagingDataPartKey(
-					input.day,
-					input.source.name,
-					input.table,
-					partIndex,
-				),
-				sealedKey: pacedD1SealedDataPartKey(
-					input.tier,
-					input.source.id,
-					input.day,
-					input.table,
-					partIndex,
-				),
-				contentType: 'text/tab-separated-values',
-				expectedSha: dataExpected,
-				label: `${input.source.name}.${input.table} data part ${partIndex}`,
-			})
-			dataPartDigests.push(await sha256HexOfBytes(dataPart))
 
-			const indexPart = await sealVerifiedStagingBytes({
-				s3: input.s3,
-				stagingKey: pacedD1StagingIndexPartKey(
-					input.day,
-					input.source.name,
-					input.table,
-					partIndex,
-				),
-				sealedKey: pacedD1SealedIndexPartKey(
-					input.tier,
-					input.source.id,
-					input.day,
-					input.table,
-					partIndex,
-				),
-				contentType: 'text/tab-separated-values',
-				expectedSha: indexExpected,
-				label: `${input.source.name}.${input.table} index part ${partIndex}`,
+			const sealedPartsExist = Effect.fnUntraced(function* (partIndex: number) {
+				const [data, index] = yield* Effect.all(
+					[
+						input.s3.head(
+							pacedD1SealedDataPartKey(
+								input.tier,
+								input.source.id,
+								input.day,
+								input.table,
+								partIndex,
+							),
+						),
+						input.s3.head(
+							pacedD1SealedIndexPartKey(
+								input.tier,
+								input.source.id,
+								input.day,
+								input.table,
+								partIndex,
+							),
+						),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return data.exists && index.exists
 			})
-			indexPartDigests.push(await sha256HexOfBytes(indexPart))
-			copiedPart = true
-		}
 
-		const dataSha256 = await sha256HexOfText(`${dataPartDigests.join('\n')}\n`)
-		const indexSha256 = await sha256HexOfText(
-			`${indexPartDigests.join('\n')}\n`,
-		)
-		if (dataSha256 !== input.dataSha256 || indexSha256 !== input.indexSha256) {
-			throw new Error(
-				`paced D1 sealed parts chain digest mismatch for ${input.source.name}.${input.table}`,
+			// Whole index first: a table whose index repeats a rowid must not leave
+			// any immutable sealed object behind. A sealed part 0 means an earlier
+			// tick already passed this check and started copying.
+			const resuming = dataPointer.partCount > 0 && (yield* sealedPartsExist(0))
+			for (
+				let partIndex = 0;
+				!resuming && partIndex < dataPointer.partCount;
+				partIndex += 1
+			) {
+				const indexPart = yield* readStagingBytes({
+					s3: input.s3,
+					stagingKey: pacedD1StagingIndexPartKey(
+						input.day,
+						input.source.name,
+						input.table,
+						partIndex,
+					),
+				})
+				assertIndexBodyAscending(
+					new TextDecoder().decode(indexPart),
+					assertAscending,
+				)
+			}
+
+			const dataPartDigests: Array<string> = []
+			const indexPartDigests: Array<string> = []
+			// Copy at least one part per call so a validation pass that uses the
+			// whole budget still seals part 0, and later calls skip validation.
+			let copiedPart = false
+			for (
+				let partIndex = 0;
+				partIndex < dataPointer.partCount;
+				partIndex += 1
+			) {
+				const dataExpected = dataPointer.dataPartDigests[partIndex]
+				const indexExpected = dataPointer.indexPartDigests[partIndex]
+				if (!dataExpected || !indexExpected) {
+					throw new Error(
+						`paced D1 parts pointer missing digest for ${input.source.name}.${input.table} part ${partIndex}`,
+					)
+				}
+				// Sealed parts are immutable and were verified against these digests
+				// before they were written, so a resumed seal skips them.
+				if (resuming && (yield* sealedPartsExist(partIndex))) {
+					dataPartDigests.push(dataExpected)
+					indexPartDigests.push(indexExpected)
+					continue
+				}
+				if (copiedPart && input.outOfBudget()) return false
+				// Sequential: verify-before-write one part body at a time (large
+				// APP/AUDIT parts previously spiked when data+index loaded together).
+				const dataPart = yield* sealVerifiedStagingBytes({
+					s3: input.s3,
+					stagingKey: pacedD1StagingDataPartKey(
+						input.day,
+						input.source.name,
+						input.table,
+						partIndex,
+					),
+					sealedKey: pacedD1SealedDataPartKey(
+						input.tier,
+						input.source.id,
+						input.day,
+						input.table,
+						partIndex,
+					),
+					contentType: 'text/tab-separated-values',
+					expectedSha: dataExpected,
+					label: `${input.source.name}.${input.table} data part ${partIndex}`,
+				})
+				dataPartDigests.push(
+					yield* legacy('sha256HexOfBytes', () => sha256HexOfBytes(dataPart)),
+				)
+
+				const indexPart = yield* sealVerifiedStagingBytes({
+					s3: input.s3,
+					stagingKey: pacedD1StagingIndexPartKey(
+						input.day,
+						input.source.name,
+						input.table,
+						partIndex,
+					),
+					sealedKey: pacedD1SealedIndexPartKey(
+						input.tier,
+						input.source.id,
+						input.day,
+						input.table,
+						partIndex,
+					),
+					contentType: 'text/tab-separated-values',
+					expectedSha: indexExpected,
+					label: `${input.source.name}.${input.table} index part ${partIndex}`,
+				})
+				indexPartDigests.push(
+					yield* legacy('sha256HexOfBytes', () => sha256HexOfBytes(indexPart)),
+				)
+				copiedPart = true
+			}
+
+			const dataSha256 = yield* legacy('sha256HexOfText', () =>
+				sha256HexOfText(`${dataPartDigests.join('\n')}\n`),
 			)
+			const indexSha256 = yield* legacy('sha256HexOfText', () =>
+				sha256HexOfText(`${indexPartDigests.join('\n')}\n`),
+			)
+			if (
+				dataSha256 !== input.dataSha256 ||
+				indexSha256 !== input.indexSha256
+			) {
+				throw new Error(
+					`paced D1 sealed parts chain digest mismatch for ${input.source.name}.${input.table}`,
+				)
+			}
+
+			yield* Effect.all(
+				[
+					putImmutable(
+						input.s3,
+						sealedDataKey,
+						stagingDataText.text,
+						'application/json',
+					),
+					putImmutable(
+						input.s3,
+						sealedIndexKey,
+						stagingIndexText.text,
+						'application/json',
+					),
+				],
+				{ concurrency: 'unbounded' },
+			)
+			return true
 		}
 
-		await Promise.all([
-			putImmutable(
-				input.s3,
-				sealedDataKey,
-				stagingDataText.text,
-				'application/json',
-			),
-			putImmutable(
-				input.s3,
-				sealedIndexKey,
-				stagingIndexText.text,
-				'application/json',
-			),
-		])
+		assertIndexBodyAscending(stagingIndexText.text, assertAscending)
+
+		// Legacy monolithic staging bodies (pre-parts-pointer nights). Sequential
+		// verify-before-write so reseal never holds data+index together.
+		// Remove when: no retained backup night uses monolithic staging bodies.
+		yield* sealVerifiedStagingBytes({
+			s3: input.s3,
+			stagingKey: stagingDataKey,
+			sealedKey: sealedDataKey,
+			contentType: 'text/tab-separated-values',
+			expectedSha: input.dataSha256,
+			label: `${input.source.name}.${input.table} data`,
+		})
+		yield* sealVerifiedStagingBytes({
+			s3: input.s3,
+			stagingKey: stagingIndexKey,
+			sealedKey: sealedIndexKey,
+			contentType: 'text/tab-separated-values',
+			expectedSha: input.indexSha256,
+			label: `${input.source.name}.${input.table} index`,
+		})
 		return true
-	}
-
-	assertIndexBodyAscending(stagingIndexText.text, assertAscending)
-
-	// Legacy monolithic staging bodies (pre-parts-pointer nights). Sequential
-	// verify-before-write so reseal never holds data+index together.
-	// Remove when: no retained backup night uses monolithic staging bodies.
-	await sealVerifiedStagingBytes({
-		s3: input.s3,
-		stagingKey: stagingDataKey,
-		sealedKey: sealedDataKey,
-		contentType: 'text/tab-separated-values',
-		expectedSha: input.dataSha256,
-		label: `${input.source.name}.${input.table} data`,
-	})
-	await sealVerifiedStagingBytes({
-		s3: input.s3,
-		stagingKey: stagingIndexKey,
-		sealedKey: sealedIndexKey,
-		contentType: 'text/tab-separated-values',
-		expectedSha: input.indexSha256,
-		label: `${input.source.name}.${input.table} index`,
-	})
-	return true
-}
+	},
+)
 
 export type SealPacedD1SourceNightResult = {
 	day: string
@@ -396,22 +445,24 @@ export type SealPacedD1SourceNightResult = {
  * one large table never needs a tick longer than the budget; the sealed
  * manifest is written only when every table has been copied.
  */
-export async function sealPacedD1SourceNight(input: {
+export const sealPacedD1SourceNight = Effect.fn(
+	'd1-paced-backup-seal.sealPacedD1SourceNight',
+)(function* (input: {
 	s3: DrBackupS3Client
 	source: PacedD1SourceConfig
 	day: string
 	manifest?: PacedD1NightManifest
 	startedAtMs?: number
 	timeBudgetMs?: number
-}): Promise<SealPacedD1SourceNightResult> {
+}): Effect.fn.Return<SealPacedD1SourceNightResult, unknown> {
 	const tier = pacedD1RetentionTierForDay(input.day)
 	const sealedManifestKey = pacedD1SealedManifestKey(
 		tier,
 		input.source.id,
 		input.day,
 	)
-	const existingSealed = await input.s3.head(sealedManifestKey)
-	const startedAtMs = input.startedAtMs ?? Date.now()
+	const existingSealed = yield* input.s3.head(sealedManifestKey)
+	const startedAtMs = input.startedAtMs ?? (yield* Clock.currentTimeMillis)
 	const timeBudgetMs = input.timeBudgetMs
 
 	let manifest = input.manifest
@@ -419,7 +470,7 @@ export async function sealPacedD1SourceNight(input: {
 	if (manifest) {
 		manifestBody = `${JSON.stringify(manifest, null, 1)}\n`
 	} else {
-		const staging = await input.s3.getText(
+		const staging = yield* input.s3.getText(
 			pacedD1StagingManifestKey(input.day, input.source.name),
 		)
 		if (!staging) {
@@ -443,8 +494,10 @@ export async function sealPacedD1SourceNight(input: {
 		)
 	}
 
+	const wallClock = yield* Clock.Clock
 	const outOfBudget = () =>
-		timeBudgetMs !== undefined && Date.now() - startedAtMs >= timeBudgetMs
+		timeBudgetMs !== undefined &&
+		wallClock.currentTimeMillisUnsafe() - startedAtMs >= timeBudgetMs
 	const incomplete = (tablesSealed: number) => ({
 		day: input.day,
 		databaseName: input.source.name,
@@ -460,7 +513,7 @@ export async function sealPacedD1SourceNight(input: {
 		// Skip tip-complete tables before the budget check so a mid-night
 		// resume does not burn the tick re-verifying already-sealed work.
 		if (
-			await isTableAlreadySealed({
+			yield* isTableAlreadySealed({
 				s3: input.s3,
 				tier,
 				databaseId: input.source.id,
@@ -472,7 +525,7 @@ export async function sealPacedD1SourceNight(input: {
 			continue
 		}
 		if (outOfBudget()) return incomplete(tablesSealed)
-		const tableSealed = await sealTableArtifacts({
+		const tableSealed = yield* sealTableArtifacts({
 			s3: input.s3,
 			source: input.source,
 			day: input.day,
@@ -486,7 +539,7 @@ export async function sealPacedD1SourceNight(input: {
 		tablesSealed += 1
 	}
 
-	await putImmutable(
+	yield* putImmutable(
 		input.s3,
 		sealedManifestKey,
 		manifestBody,
@@ -503,14 +556,16 @@ export async function sealPacedD1SourceNight(input: {
 		tablesSealed,
 		complete: true,
 	}
-}
+})
 
 /**
  * Assemble sealed (or staging) table data into a single TSV body. When the
  * object is a parts pointer, concatenates part files in order and verifies
  * the chain digest against the expected sha.
  */
-export async function loadPacedD1TableDataBody(input: {
+export const loadPacedD1TableDataBody = Effect.fn(
+	'd1-paced-backup-seal.loadPacedD1TableDataBody',
+)(function* (input: {
 	s3: DrBackupS3Client
 	location: 'sealed' | 'staging'
 	day: string
@@ -519,7 +574,7 @@ export async function loadPacedD1TableDataBody(input: {
 	table: string
 	expectedSha256: string
 	kind: 'data' | 'index'
-}): Promise<string> {
+}): Effect.fn.Return<string, unknown> {
 	const tier = pacedD1RetentionTierForDay(input.day)
 	const key =
 		input.location === 'sealed'
@@ -530,13 +585,15 @@ export async function loadPacedD1TableDataBody(input: {
 				? pacedD1StagingDataKey(input.day, input.databaseName, input.table)
 				: pacedD1StagingIndexKey(input.day, input.databaseName, input.table)
 
-	const text = await input.s3.getText(key)
+	const text = yield* input.s3.getText(key)
 	if (!text) {
 		throw new Error(`paced D1 missing ${input.kind} artifact at ${key}`)
 	}
 	const pointer = parsePacedD1PartsPointer(text.text)
 	if (!pointer) {
-		const sha = await sha256HexOfText(text.text)
+		const sha = yield* legacy('sha256HexOfText', () =>
+			sha256HexOfText(text.text),
+		)
 		if (sha !== input.expectedSha256) {
 			throw new Error(
 				`paced D1 ${input.kind} sha256 mismatch for ${input.databaseName}.${input.table}`,
@@ -586,13 +643,15 @@ export async function loadPacedD1TableDataBody(input: {
 							input.table,
 							partIndex,
 						)
-		const bytes = await input.s3.getBytes(partKey)
+		const bytes = yield* input.s3.getBytes(partKey)
 		if (!bytes) {
 			throw new Error(
 				`paced D1 missing ${input.kind} part ${partIndex} at ${partKey}`,
 			)
 		}
-		const digest = await sha256HexOfBytes(bytes)
+		const digest = yield* legacy('sha256HexOfBytes', () =>
+			sha256HexOfBytes(bytes),
+		)
 		const expected =
 			input.kind === 'data'
 				? pointer.dataPartDigests[partIndex]
@@ -605,7 +664,9 @@ export async function loadPacedD1TableDataBody(input: {
 		digests.push(digest)
 		chunks.push(bytes)
 	}
-	const chainSha = await sha256HexOfText(`${digests.join('\n')}\n`)
+	const chainSha = yield* legacy('sha256HexOfText', () =>
+		sha256HexOfText(`${digests.join('\n')}\n`),
+	)
 	if (chainSha !== input.expectedSha256) {
 		throw new Error(
 			`paced D1 ${input.kind} parts chain digest mismatch for ${input.databaseName}.${input.table}`,
@@ -620,4 +681,4 @@ export async function loadPacedD1TableDataBody(input: {
 		offset += chunk.byteLength
 	}
 	return new TextDecoder().decode(out)
-}
+})

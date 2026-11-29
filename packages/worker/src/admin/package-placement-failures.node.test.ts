@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -152,17 +153,19 @@ test('loadPackagePlacementFailures joins refusal counts and flagged failures to 
 		throw new Error(`unexpected owner ${input.userId}`)
 	})
 
-	const report = await loadPackagePlacementFailures({
-		env: { APP_DB: createDb() } as unknown as Env,
-		window: {
-			since: '2026-10-11T02:51:00.000Z',
-			until: '2026-10-11T15:49:00.000Z',
-			flaggedByCodemodRun: {
-				runId: 'scan-run',
-				finding: 'secret outside header',
+	const report = await runEdge(
+		loadPackagePlacementFailures({
+			env: { APP_DB: createDb() } as unknown as Env,
+			window: {
+				since: '2026-10-11T02:51:00.000Z',
+				until: '2026-10-11T15:49:00.000Z',
+				flaggedByCodemodRun: {
+					runId: 'scan-run',
+					finding: 'secret outside header',
+				},
 			},
-		},
-	})
+		}),
+	)
 
 	expect(report).toEqual({
 		since: '2026-10-11T02:51:00.000Z',
@@ -205,17 +208,19 @@ test('loadPackagePlacementFailures reports a flagged package with no failures an
 	})
 	consoleWarn.mockImplementation(() => {})
 
-	const report = await loadPackagePlacementFailures({
-		env: { APP_DB: createDb() } as unknown as Env,
-		window: {
-			since: '2026-10-11T02:51:00.000Z',
-			until: '2026-10-11T15:49:00.000Z',
-			flaggedByCodemodRun: {
-				runId: 'scan-run',
-				finding: 'secret outside header',
+	const report = await runEdge(
+		loadPackagePlacementFailures({
+			env: { APP_DB: createDb() } as unknown as Env,
+			window: {
+				since: '2026-10-11T02:51:00.000Z',
+				until: '2026-10-11T15:49:00.000Z',
+				flaggedByCodemodRun: {
+					runId: 'scan-run',
+					finding: 'secret outside header',
+				},
 			},
-		},
-	})
+		}),
+	)
 
 	expect(report.complete).toBe(false)
 	expect(report.ownersLoaded).toBe(1)
@@ -260,7 +265,7 @@ test('listPackageOwners marks truncated when flagged owners displace live owners
 		},
 	} as unknown as D1Database
 
-	const listed = await listPackageOwners(db, flagged)
+	const listed = await runEdge(listPackageOwners(db, flagged))
 	expect(listed.truncated).toBe(true)
 	expect(listed.ownerIds).toHaveLength(packagePlacementFailuresMaxOwners)
 	expect(listed.ownerIds.every((id) => id.startsWith('flag-'))).toBe(true)
@@ -316,14 +321,16 @@ test('loadPackagePlacementFailures truncates oversized flagged lists instead of 
 		}
 	})
 
-	const report = await loadPackagePlacementFailures({
-		env: { APP_DB: db } as unknown as Env,
-		window: {
-			since: '2026-10-11T02:51:00.000Z',
-			until: '2026-10-11T15:49:00.000Z',
-			packageIds,
-		},
-	})
+	const report = await runEdge(
+		loadPackagePlacementFailures({
+			env: { APP_DB: db } as unknown as Env,
+			window: {
+				since: '2026-10-11T02:51:00.000Z',
+				until: '2026-10-11T15:49:00.000Z',
+				packageIds,
+			},
+		}),
+	)
 
 	expect(report.complete).toBe(false)
 	expect(report.flaggedPackageCount).toBe(packageIds.length)
@@ -334,21 +341,25 @@ test('loadPackagePlacementFailures truncates oversized flagged lists instead of 
 test('loadPackagePlacementFailures rejects an inverted or oversized window before reading', async () => {
 	const env = { APP_DB: createDb() } as unknown as Env
 	await expect(
-		loadPackagePlacementFailures({
-			env,
-			window: {
-				since: '2026-10-11T15:49:00.000Z',
-				until: '2026-10-11T02:51:00.000Z',
-			},
-		}),
+		runEdge(
+			loadPackagePlacementFailures({
+				env,
+				window: {
+					since: '2026-10-11T15:49:00.000Z',
+					until: '2026-10-11T02:51:00.000Z',
+				},
+			}),
+		),
 	).rejects.toThrow('until must be after since.')
 	await expect(
-		loadPackagePlacementFailures({
-			env,
-			window: {
-				since: '2026-08-01T00:00:00.000Z',
-				until: '2026-10-11T00:00:00.000Z',
-			},
-		}),
+		runEdge(
+			loadPackagePlacementFailures({
+				env,
+				window: {
+					since: '2026-08-01T00:00:00.000Z',
+					until: '2026-10-11T00:00:00.000Z',
+				},
+			}),
+		),
 	).rejects.toThrow('at most 31 days')
 })

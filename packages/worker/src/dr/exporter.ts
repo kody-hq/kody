@@ -1,3 +1,8 @@
+import * as Effect from 'effect/Effect'
+import { recoverThrown } from '#worker/admin/recover-thrown.ts'
+import * as Clock from 'effect/Clock'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Sentry from '@sentry/cloudflare'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -310,20 +315,22 @@ function utcDayOffset(today: string, day: string) {
  * not eligible: catch-up resumes staged work, it never starts a fresh
  * past-day export whose dumps would actually contain current data.
  */
-async function findStrandedStagingDay(input: {
-	s3: DrBackupS3Client
-	today: string
-	lookbackDays: number
-}): Promise<string | null> {
-	for (let offset = input.lookbackDays; offset >= 0; offset -= 1) {
-		const candidate = utcDayMinus(input.today, offset)
-		if ((await input.s3.head(stagingSummaryKey(candidate))).exists) continue
-		if ((await input.s3.head(stagingProgressKey(candidate))).exists) {
-			return candidate
+const findStrandedStagingDay = Effect.fn('exporter.findStrandedStagingDay')(
+	function* (input: {
+		s3: DrBackupS3Client
+		today: string
+		lookbackDays: number
+	}): Effect.fn.Return<string | null, unknown> {
+		for (let offset = input.lookbackDays; offset >= 0; offset -= 1) {
+			const candidate = utcDayMinus(input.today, offset)
+			if ((yield* input.s3.head(stagingSummaryKey(candidate))).exists) continue
+			if ((yield* input.s3.head(stagingProgressKey(candidate))).exists) {
+				return candidate
+			}
 		}
-	}
-	return null
-}
+		return null
+	},
+)
 
 function utf8ByteLength(value: string) {
 	return new TextEncoder().encode(value).byteLength
@@ -457,17 +464,17 @@ function isOwnerLaneProgress(value: unknown): value is OwnerLaneProgress {
 	)
 }
 
-async function fileSummary(
+const fileSummary = Effect.fn('exporter.fileSummary')(function* (
 	objectKey: string,
 	body: string,
-): Promise<StagingFileSummary> {
+): Effect.fn.Return<StagingFileSummary, unknown> {
 	const bytes = utf8ByteLength(body)
 	return {
 		objectKey,
 		bytes,
-		sha256: await sha256Hex(body),
+		sha256: yield* sha256Hex(body),
 	}
-}
+})
 
 function ndjsonLine(value: unknown) {
 	return `${JSON.stringify(value)}\n`
@@ -477,56 +484,56 @@ function ndjsonEntryCount(body: string) {
 	return body.split('\n').filter(Boolean).length
 }
 
-async function flushStorageEntryChunk(input: {
-	s3: DrBackupS3Client
-	progress: DrExporterProgress
-}) {
-	if (input.progress.storagePendingEntries.length === 0) return
-	const body = input.progress.storagePendingEntries.map(ndjsonLine).join('')
-	input.progress.storageEntryChunkHead = await putLinkedChunk({
-		s3: input.s3,
-		keyPrefix: stagingChunkKey(input.progress.day, 'storage-index'),
-		entriesBody: body,
-		previousKey: input.progress.storageEntryChunkHead,
-	})
-	input.progress.storageEntryChunkCount += 1
-	input.progress.storagePendingEntries = []
-}
+const flushStorageEntryChunk = Effect.fn('exporter.flushStorageEntryChunk')(
+	function* (input: { s3: DrBackupS3Client; progress: DrExporterProgress }) {
+		if (input.progress.storagePendingEntries.length === 0) return
+		const body = input.progress.storagePendingEntries.map(ndjsonLine).join('')
+		input.progress.storageEntryChunkHead = yield* putLinkedChunk({
+			s3: input.s3,
+			keyPrefix: stagingChunkKey(input.progress.day, 'storage-index'),
+			entriesBody: body,
+			previousKey: input.progress.storageEntryChunkHead,
+		})
+		input.progress.storageEntryChunkCount += 1
+		input.progress.storagePendingEntries = []
+	},
+)
 
-async function flushArtifactEntryChunk(input: {
-	s3: DrBackupS3Client
-	progress: DrExporterProgress
-}) {
-	if (input.progress.artifactPendingEntries.length === 0) return
-	const body = input.progress.artifactPendingEntries.map(ndjsonLine).join('')
-	input.progress.artifactEntryChunkHead = await putLinkedChunk({
-		s3: input.s3,
-		keyPrefix: stagingChunkKey(input.progress.day, 'artifacts-index'),
-		entriesBody: body,
-		previousKey: input.progress.artifactEntryChunkHead,
-	})
-	input.progress.artifactEntryChunkCount += 1
-	input.progress.artifactPendingEntries = []
-}
+const flushArtifactEntryChunk = Effect.fn('exporter.flushArtifactEntryChunk')(
+	function* (input: { s3: DrBackupS3Client; progress: DrExporterProgress }) {
+		if (input.progress.artifactPendingEntries.length === 0) return
+		const body = input.progress.artifactPendingEntries.map(ndjsonLine).join('')
+		input.progress.artifactEntryChunkHead = yield* putLinkedChunk({
+			s3: input.s3,
+			keyPrefix: stagingChunkKey(input.progress.day, 'artifacts-index'),
+			entriesBody: body,
+			previousKey: input.progress.artifactEntryChunkHead,
+		})
+		input.progress.artifactEntryChunkCount += 1
+		input.progress.artifactPendingEntries = []
+	},
+)
 
-async function putBlobIfAbsent(input: {
-	s3: DrBackupS3Client
-	sha256: string
-	bytes: Uint8Array
-	progress: DrExporterProgress
-}): Promise<'written' | 'reused'> {
-	const key = backupBlobKey(input.sha256)
-	const head = await input.s3.head(key)
-	if (head.exists) {
-		input.progress.blobsReused += 1
-		return 'reused'
-	}
-	await input.s3.put(key, input.bytes, {
-		contentType: 'application/octet-stream',
-	})
-	input.progress.blobsWritten += 1
-	return 'written'
-}
+const putBlobIfAbsent = Effect.fn('exporter.putBlobIfAbsent')(
+	function* (input: {
+		s3: DrBackupS3Client
+		sha256: string
+		bytes: Uint8Array
+		progress: DrExporterProgress
+	}): Effect.fn.Return<'written' | 'reused', unknown> {
+		const key = backupBlobKey(input.sha256)
+		const head = yield* input.s3.head(key)
+		if (head.exists) {
+			input.progress.blobsReused += 1
+			return 'reused'
+		}
+		yield* input.s3.put(key, input.bytes, {
+			contentType: 'application/octet-stream',
+		})
+		input.progress.blobsWritten += 1
+		return 'written'
+	},
+)
 
 function r2BindingForLabel(
 	env: Pick<Env, 'EMAIL_BLOBS' | 'COMMUNITY_ASSETS'>,
@@ -554,54 +561,61 @@ function r2BindingForLabel(
  * watchdog, dashboard, and health check read as "the cursor moved"; bumping it
  * on lease acquire let a day that failed every tick look healthy for days.
  */
-async function persistProgress(
+const persistProgress = Effect.fn('exporter.persistProgress')(function* (
 	s3: DrBackupS3Client,
 	session: ProgressSession,
 	options: { advanced?: boolean } = {},
 ) {
 	if (session.progress.leaseId) {
 		session.progress.leaseExpiresAt = new Date(
-			Date.now() + progressLeaseDurationMs,
+			(yield* Clock.currentTimeMillis) + progressLeaseDurationMs,
 		).toISOString()
 	}
 	if (options.advanced !== false) {
-		session.progress.advancedAt = new Date().toISOString()
+		session.progress.advancedAt = new Date(
+			yield* Clock.currentTimeMillis,
+		).toISOString()
 	}
 	session.progress.revision += 1
 	const body = JSON.stringify(session.progress)
 	const key = stagingProgressKey(session.progress.day)
-	const result = await s3.put(key, body, {
+	const result = yield* s3.put(key, body, {
 		contentType: 'application/json',
 		...(session.etag ? { ifMatch: session.etag } : { ifNoneMatch: '*' }),
 	})
 	session.etag = result.etag ?? session.etag
-}
+})
 
-async function loadOrCreateProgress(input: {
-	s3: DrBackupS3Client
-	day: string
-	now: Date
-}): Promise<ProgressSession> {
-	const loaded = await input.s3.getText(stagingProgressKey(input.day))
-	if (loaded) {
-		try {
-			const parsed = parseProgress(JSON.parse(loaded.text) as unknown)
-			if (parsed && parsed.day === input.day) {
-				return { progress: parsed, etag: loaded.etag }
+const loadOrCreateProgress = Effect.fn('exporter.loadOrCreateProgress')(
+	function* (input: {
+		s3: DrBackupS3Client
+		day: string
+		now: Date
+	}): Effect.fn.Return<ProgressSession, unknown> {
+		const loaded = yield* input.s3.getText(stagingProgressKey(input.day))
+		if (loaded) {
+			const tried = yield* Effect.sync(() => {
+				const parsed = parseProgress(JSON.parse(loaded.text) as unknown)
+				if (parsed && parsed.day === input.day) {
+					return {
+						done: true as const,
+						value: { progress: parsed, etag: loaded.etag },
+					}
+				}
+				return { done: false as const }
+			}).pipe(recoverThrown(() => Effect.succeed({ done: false as const })))
+			if (tried.done) return tried.value
+			return {
+				progress: createInitialProgress(input.day, input.now),
+				etag: loaded.etag,
 			}
-		} catch {
-			// Fall through and replace corrupt progress under If-Match.
 		}
 		return {
 			progress: createInitialProgress(input.day, input.now),
-			etag: loaded.etag,
+			etag: null,
 		}
-	}
-	return {
-		progress: createInitialProgress(input.day, input.now),
-		etag: null,
-	}
-}
+	},
+)
 
 function resetPartialOwnerState(lane: OwnerLaneProgress) {
 	lane.pageStartAfter = null
@@ -613,39 +627,43 @@ function resetPartialOwnerState(lane: OwnerLaneProgress) {
 	lane.partialBytes = 0
 }
 
-async function flushOwnerIndexChunk(input: {
-	s3: DrBackupS3Client
-	day: string
-	kind: 'mailbox-index' | 'run-log-index'
-	lane: OwnerLaneProgress
-}) {
-	if (input.lane.pendingEntries.length === 0) return
-	const body = input.lane.pendingEntries.map(ndjsonLine).join('')
-	input.lane.entryChunkHead = await putLinkedChunk({
-		s3: input.s3,
-		keyPrefix: stagingChunkKey(input.day, input.kind),
-		entriesBody: body,
-		previousKey: input.lane.entryChunkHead,
-	})
-	input.lane.entryChunkCount += 1
-	input.lane.pendingEntries = []
-}
+const flushOwnerIndexChunk = Effect.fn('exporter.flushOwnerIndexChunk')(
+	function* (input: {
+		s3: DrBackupS3Client
+		day: string
+		kind: 'mailbox-index' | 'run-log-index'
+		lane: OwnerLaneProgress
+	}) {
+		if (input.lane.pendingEntries.length === 0) return
+		const body = input.lane.pendingEntries.map(ndjsonLine).join('')
+		input.lane.entryChunkHead = yield* putLinkedChunk({
+			s3: input.s3,
+			keyPrefix: stagingChunkKey(input.day, input.kind),
+			entriesBody: body,
+			previousKey: input.lane.entryChunkHead,
+		})
+		input.lane.entryChunkCount += 1
+		input.lane.pendingEntries = []
+	},
+)
 
-async function collectHandledOwnerIds(input: {
-	s3: DrBackupS3Client
-	progress: DrExporterProgress
-	lane: OwnerLaneProgress
-}) {
-	const chunkEntries = await readLinkedChunkEntries<OwnerIndexEntry>({
-		s3: input.s3,
-		headKey: input.lane.entryChunkHead,
-		chunkCount: input.lane.entryChunkCount,
-	})
-	return new Set([
-		...chunkEntries.map((entry) => entry.ownerId),
-		...input.lane.pendingEntries.map((entry) => entry.ownerId),
-	])
-}
+const collectHandledOwnerIds = Effect.fn('exporter.collectHandledOwnerIds')(
+	function* (input: {
+		s3: DrBackupS3Client
+		progress: DrExporterProgress
+		lane: OwnerLaneProgress
+	}) {
+		const chunkEntries = yield* readLinkedChunkEntries<OwnerIndexEntry>({
+			s3: input.s3,
+			headKey: input.lane.entryChunkHead,
+			chunkCount: input.lane.entryChunkCount,
+		})
+		return new Set([
+			...chunkEntries.map((entry) => entry.ownerId),
+			...input.lane.pendingEntries.map((entry) => entry.ownerId),
+		])
+	},
+)
 
 type OwnerExportPage = {
 	entries: Array<unknown>
@@ -653,221 +671,234 @@ type OwnerExportPage = {
 	truncated: boolean
 }
 
-async function exportOwnerPhase(input: {
-	s3: DrBackupS3Client
-	session: ProgressSession
-	owners: Array<OwnerId>
-	startedAtMs: number
-	timeBudgetMs: number
-	lane: OwnerLaneProgress
-	laneName: 'mailbox' | 'run-log'
-	indexKind: 'mailbox-index' | 'run-log-index'
-	initialCursor: string | null
-	dumpKey: (day: string, ownerId: OwnerId) => string
-	dumpPartKey: (day: string, ownerId: OwnerId, sha256: string) => string
-	fetchPage: (
-		ownerId: OwnerId,
-		startAfter: string | null,
-	) => Promise<OwnerExportPage>
-	onDumpCompleted: () => void
-	nextPhase: DrExporterPhase
-}): Promise<boolean> {
-	const { progress } = input.session
-	const handledOwnerIds = await collectHandledOwnerIds({
-		s3: input.s3,
-		progress,
-		lane: input.lane,
-	})
-	const budgetExhausted = () =>
-		Date.now() - input.startedAtMs >= input.timeBudgetMs
-	// First pages already fetched for truncated owners. Progress only tracks
-	// one partial dump, so the rest stay in memory until this tick commits
-	// them. A crash refetches them; a healthy tick does not.
-	const heldFirstPages: Array<{ ownerId: OwnerId; page: OwnerExportPage }> = []
-
-	async function closeOwnerDumpPart(
-		ownerId: OwnerId,
-		body: string,
-		options: { split: boolean },
-	) {
-		const parts = input.lane.dumpParts ?? []
-		const objectKey = options.split
-			? input.dumpPartKey(progress.day, ownerId, await sha256Hex(body))
-			: input.dumpKey(progress.day, ownerId)
-		const storedBody = await putImmutableOutput({
+const exportOwnerPhase = Effect.fn('exporter.exportOwnerPhase')(
+	function* (input: {
+		s3: DrBackupS3Client
+		session: ProgressSession
+		owners: Array<OwnerId>
+		startedAtMs: number
+		timeBudgetMs: number
+		lane: OwnerLaneProgress
+		laneName: 'mailbox' | 'run-log'
+		indexKind: 'mailbox-index' | 'run-log-index'
+		initialCursor: string | null
+		dumpKey: (day: string, ownerId: OwnerId) => string
+		dumpPartKey: (day: string, ownerId: OwnerId, sha256: string) => string
+		fetchPage: (
+			ownerId: OwnerId,
+			startAfter: string | null,
+		) => Effect.Effect<OwnerExportPage, unknown>
+		onDumpCompleted: () => void
+		nextPhase: DrExporterPhase
+	}): Effect.fn.Return<boolean, unknown> {
+		const { progress } = input.session
+		const handledOwnerIds = yield* collectHandledOwnerIds({
 			s3: input.s3,
-			key: objectKey,
-			body,
-			contentType: 'application/x-ndjson',
+			progress,
+			lane: input.lane,
 		})
-		const summary = await fileSummary(objectKey, storedBody)
-		input.lane.dumpParts = [
-			...parts,
-			{
-				ownerId,
-				...(options.split ? { part: parts.length } : {}),
-				objectKey,
-				entryCount: ndjsonEntryCount(storedBody),
-				bytes: summary.bytes,
-				sha256: summary.sha256,
-			},
-		]
-		input.lane.dumpChunkHead = null
-		input.lane.dumpChunkCount = 0
-		input.lane.partialBytes = 0
-	}
+		const wallClock = yield* Clock.Clock
+		const budgetExhausted = () =>
+			wallClock.currentTimeMillisUnsafe() - input.startedAtMs >=
+			input.timeBudgetMs
+		// First pages already fetched for truncated owners. Progress only tracks
+		// one partial dump, so the rest stay in memory until this tick commits
+		// them. A crash refetches them; a healthy tick does not.
+		const heldFirstPages: Array<{ ownerId: OwnerId; page: OwnerExportPage }> =
+			[]
 
-	async function consumeOwnerPage(
-		ownerId: OwnerId,
-		page: OwnerExportPage,
-	): Promise<'complete' | 'truncated'> {
-		if (input.lane.partialOwnerId !== ownerId) {
-			resetPartialOwnerState(input.lane)
-			input.lane.partialOwnerId = ownerId
-		}
-		const pageBody = page.entries.map(ndjsonLine).join('')
-		const pageBytes = utf8ByteLength(pageBody)
-		input.lane.partialEntryCount += page.entries.length
-		if (
-			input.lane.partialBytes > 0 &&
-			input.lane.partialBytes + pageBytes > drExportMaxStorageDumpBufferBytes
+		const closeOwnerDumpPart = Effect.fnUntraced(function* (
+			ownerId: OwnerId,
+			body: string,
+			options: { split: boolean },
 		) {
-			await closeOwnerDumpPart(
-				ownerId,
-				await readLinkedChunkBody({
-					s3: input.s3,
-					headKey: input.lane.dumpChunkHead,
-					chunkCount: input.lane.dumpChunkCount,
-				}),
-				{ split: true },
-			)
-		}
-		if (pageBody.length > 0) {
-			input.lane.dumpChunkHead = await putLinkedChunk({
+			const parts = input.lane.dumpParts ?? []
+			const objectKey = options.split
+				? input.dumpPartKey(progress.day, ownerId, yield* sha256Hex(body))
+				: input.dumpKey(progress.day, ownerId)
+			const storedBody = yield* putImmutableOutput({
 				s3: input.s3,
-				keyPrefix: stagingOwnerDumpChunkKey(
-					progress.day,
-					input.laneName,
+				key: objectKey,
+				body,
+				contentType: 'application/x-ndjson',
+			})
+			const summary = yield* fileSummary(objectKey, storedBody)
+			input.lane.dumpParts = [
+				...parts,
+				{
 					ownerId,
-				),
-				entriesBody: pageBody,
-				previousKey: input.lane.dumpChunkHead,
-			})
-			input.lane.dumpChunkCount += 1
-			input.lane.partialBytes += pageBytes
-		}
-		if (page.truncated && page.nextStartAfter) {
-			input.lane.pageStartAfter = page.nextStartAfter
-			return 'truncated'
-		}
-		const body = await readLinkedChunkBody({
-			s3: input.s3,
-			headKey: input.lane.dumpChunkHead,
-			chunkCount: input.lane.dumpChunkCount,
+					...(options.split ? { part: parts.length } : {}),
+					objectKey,
+					entryCount: ndjsonEntryCount(storedBody),
+					bytes: summary.bytes,
+					sha256: summary.sha256,
+				},
+			]
+			input.lane.dumpChunkHead = null
+			input.lane.dumpChunkCount = 0
+			input.lane.partialBytes = 0
 		})
-		const split = (input.lane.dumpParts?.length ?? 0) > 0
-		if (body.length > 0 || !split) {
-			await closeOwnerDumpPart(ownerId, body, { split })
-		}
-		input.lane.pendingEntries.push(...(input.lane.dumpParts ?? []))
-		if (input.lane.pendingEntries.length >= indexChunkEntryLimit) {
-			await flushOwnerIndexChunk({
+
+		const consumeOwnerPage = Effect.fnUntraced(function* (
+			ownerId: OwnerId,
+			page: OwnerExportPage,
+		): Effect.fn.Return<'complete' | 'truncated', unknown> {
+			if (input.lane.partialOwnerId !== ownerId) {
+				resetPartialOwnerState(input.lane)
+				input.lane.partialOwnerId = ownerId
+			}
+			const pageBody = page.entries.map(ndjsonLine).join('')
+			const pageBytes = utf8ByteLength(pageBody)
+			input.lane.partialEntryCount += page.entries.length
+			if (
+				input.lane.partialBytes > 0 &&
+				input.lane.partialBytes + pageBytes > drExportMaxStorageDumpBufferBytes
+			) {
+				yield* closeOwnerDumpPart(
+					ownerId,
+					yield* readLinkedChunkBody({
+						s3: input.s3,
+						headKey: input.lane.dumpChunkHead,
+						chunkCount: input.lane.dumpChunkCount,
+					}),
+					{ split: true },
+				)
+			}
+			if (pageBody.length > 0) {
+				input.lane.dumpChunkHead = yield* putLinkedChunk({
+					s3: input.s3,
+					keyPrefix: stagingOwnerDumpChunkKey(
+						progress.day,
+						input.laneName,
+						ownerId,
+					),
+					entriesBody: pageBody,
+					previousKey: input.lane.dumpChunkHead,
+				})
+				input.lane.dumpChunkCount += 1
+				input.lane.partialBytes += pageBytes
+			}
+			if (page.truncated && page.nextStartAfter) {
+				input.lane.pageStartAfter = page.nextStartAfter
+				return 'truncated'
+			}
+			const body = yield* readLinkedChunkBody({
 				s3: input.s3,
-				day: progress.day,
-				kind: input.indexKind,
-				lane: input.lane,
+				headKey: input.lane.dumpChunkHead,
+				chunkCount: input.lane.dumpChunkCount,
 			})
-		}
-		handledOwnerIds.add(ownerId)
-		input.lane.ownerIndex += 1
-		resetPartialOwnerState(input.lane)
-		input.onDumpCompleted()
-		return 'complete'
-	}
-
-	for (;;) {
-		if (budgetExhausted()) return true
-		const partialOwnerId = input.lane.partialOwnerId
-		if (
-			partialOwnerId &&
-			!handledOwnerIds.has(partialOwnerId as OwnerId) &&
-			input.owners.includes(partialOwnerId as OwnerId)
-		) {
-			// Finish the in-progress dump before any newly inserted owner.
-			// Inventory drift used to reset this cursor and rewrite the dump.
-			const page = await input.fetchPage(
-				partialOwnerId as OwnerId,
-				input.lane.pageStartAfter ?? input.initialCursor,
-			)
-			await consumeOwnerPage(partialOwnerId as OwnerId, page)
-			await persistProgress(input.s3, input.session)
-			continue
-		}
-		if (partialOwnerId && !input.owners.includes(partialOwnerId as OwnerId)) {
+			const split = (input.lane.dumpParts?.length ?? 0) > 0
+			if (body.length > 0 || !split) {
+				yield* closeOwnerDumpPart(ownerId, body, { split })
+			}
+			input.lane.pendingEntries.push(...(input.lane.dumpParts ?? []))
+			if (input.lane.pendingEntries.length >= indexChunkEntryLimit) {
+				yield* flushOwnerIndexChunk({
+					s3: input.s3,
+					day: progress.day,
+					kind: input.indexKind,
+					lane: input.lane,
+				})
+			}
+			handledOwnerIds.add(ownerId)
+			input.lane.ownerIndex += 1
 			resetPartialOwnerState(input.lane)
-		}
+			input.onDumpCompleted()
+			return 'complete'
+		})
 
-		const held = heldFirstPages.shift()
-		if (held) {
-			await consumeOwnerPage(held.ownerId, held.page)
-			await persistProgress(input.s3, input.session)
-			continue
-		}
+		for (;;) {
+			if (budgetExhausted()) return true
+			const partialOwnerId = input.lane.partialOwnerId
+			if (
+				partialOwnerId &&
+				!handledOwnerIds.has(partialOwnerId as OwnerId) &&
+				input.owners.includes(partialOwnerId as OwnerId)
+			) {
+				// Finish the in-progress dump before any newly inserted owner.
+				// Inventory drift used to reset this cursor and rewrite the dump.
+				const page = yield* input.fetchPage(
+					partialOwnerId as OwnerId,
+					input.lane.pageStartAfter ?? input.initialCursor,
+				)
+				yield* consumeOwnerPage(partialOwnerId as OwnerId, page)
+				yield* persistProgress(input.s3, input.session)
+				continue
+			}
+			if (partialOwnerId && !input.owners.includes(partialOwnerId as OwnerId)) {
+				resetPartialOwnerState(input.lane)
+			}
 
-		const heldOwnerIds = new Set(heldFirstPages.map((page) => page.ownerId))
-		const batch: Array<OwnerId> = []
-		for (const candidate of input.owners) {
-			if (batch.length >= ownerExportConcurrency) break
-			if (handledOwnerIds.has(candidate) || heldOwnerIds.has(candidate)) {
+			const held = heldFirstPages.shift()
+			if (held) {
+				yield* consumeOwnerPage(held.ownerId, held.page)
+				yield* persistProgress(input.s3, input.session)
 				continue
 			}
-			batch.push(candidate)
-		}
-		if (batch.length === 0) break
-		const settled = await Promise.allSettled(
-			batch.map(async (ownerId) => ({
-				ownerId,
-				page: await input.fetchPage(ownerId, input.initialCursor),
-			})),
-		)
-		const pages: Array<{ ownerId: OwnerId; page: OwnerExportPage }> = []
-		let fetchFailure: unknown = null
-		for (const result of settled) {
-			if (result.status === 'fulfilled') {
-				pages.push(result.value)
-				continue
+
+			const heldOwnerIds = new Set(heldFirstPages.map((page) => page.ownerId))
+			const batch: Array<OwnerId> = []
+			for (const candidate of input.owners) {
+				if (batch.length >= ownerExportConcurrency) break
+				if (handledOwnerIds.has(candidate) || heldOwnerIds.has(candidate)) {
+					continue
+				}
+				batch.push(candidate)
 			}
-			if (fetchFailure === null) fetchFailure = result.reason
-		}
-		const truncated: Array<{ ownerId: OwnerId; page: OwnerExportPage }> = []
-		let consumed = false
-		for (const item of pages) {
-			if (item.page.truncated && item.page.nextStartAfter) {
-				truncated.push(item)
-				continue
+			if (batch.length === 0) break
+			const settled = yield* Effect.forEach(
+				batch,
+				(ownerId) =>
+					input.fetchPage(ownerId, input.initialCursor).pipe(
+						Effect.map((page) => ({
+							ok: true as const,
+							value: { ownerId, page },
+						})),
+						recoverThrown((reason) =>
+							Effect.succeed({ ok: false as const, reason }),
+						),
+					),
+				{ concurrency: 'unbounded' },
+			)
+			const pages: Array<{ ownerId: OwnerId; page: OwnerExportPage }> = []
+			let fetchFailure: unknown = null
+			for (const result of settled) {
+				if (result.ok) {
+					pages.push(result.value)
+					continue
+				}
+				if (fetchFailure === null) fetchFailure = result.reason
 			}
-			await consumeOwnerPage(item.ownerId, item.page)
-			consumed = true
+			const truncated: Array<{ ownerId: OwnerId; page: OwnerExportPage }> = []
+			let consumed = false
+			for (const item of pages) {
+				if (item.page.truncated && item.page.nextStartAfter) {
+					truncated.push(item)
+					continue
+				}
+				yield* consumeOwnerPage(item.ownerId, item.page)
+				consumed = true
+			}
+			const continued = truncated.shift()
+			if (continued) {
+				yield* consumeOwnerPage(continued.ownerId, continued.page)
+				consumed = true
+			}
+			heldFirstPages.push(...truncated)
+			if (consumed) yield* persistProgress(input.s3, input.session)
+			if (fetchFailure) return yield* Effect.fail(fetchFailure)
 		}
-		const continued = truncated.shift()
-		if (continued) {
-			await consumeOwnerPage(continued.ownerId, continued.page)
-			consumed = true
-		}
-		heldFirstPages.push(...truncated)
-		if (consumed) await persistProgress(input.s3, input.session)
-		if (fetchFailure) throw fetchFailure
-	}
-	await flushOwnerIndexChunk({
-		s3: input.s3,
-		day: progress.day,
-		kind: input.indexKind,
-		lane: input.lane,
-	})
-	progress.phase = input.nextPhase
-	await persistProgress(input.s3, input.session)
-	return false
-}
+		yield* flushOwnerIndexChunk({
+			s3: input.s3,
+			day: progress.day,
+			kind: input.indexKind,
+			lane: input.lane,
+		})
+		progress.phase = input.nextPhase
+		yield* persistProgress(input.s3, input.session)
+		return false
+	},
+)
 
 function runLogDumpEntries(page: {
 	jobRunObservability: Array<unknown>
@@ -930,11 +961,10 @@ function resetPartialStorageState(progress: DrExporterProgress) {
 	progress.storageDumpParts = []
 }
 
-async function collectHandledStorageIdentities(input: {
-	s3: DrBackupS3Client
-	progress: DrExporterProgress
-}) {
-	const chunkEntries = await readLinkedChunkEntries<StorageIndexEntry>({
+const collectHandledStorageIdentities = Effect.fn(
+	'exporter.collectHandledStorageIdentities',
+)(function* (input: { s3: DrBackupS3Client; progress: DrExporterProgress }) {
+	const chunkEntries = yield* readLinkedChunkEntries<StorageIndexEntry>({
 		s3: input.s3,
 		headKey: input.progress.storageEntryChunkHead,
 		chunkCount: input.progress.storageEntryChunkCount,
@@ -949,87 +979,95 @@ async function collectHandledStorageIdentities(input: {
 		}
 	}
 	return handled
-}
+})
 
-async function exportMailboxPhase(input: {
-	env: Env
-	s3: DrBackupS3Client
-	session: ProgressSession
-	owners: Array<OwnerId>
-	startedAtMs: number
-	timeBudgetMs: number
-	counts: { mailboxDumpsCompleted: number }
-}) {
-	return exportOwnerPhase({
-		s3: input.s3,
-		session: input.session,
-		owners: input.owners,
-		startedAtMs: input.startedAtMs,
-		timeBudgetMs: input.timeBudgetMs,
-		lane: input.session.progress.mailbox,
-		laneName: 'mailbox',
-		indexKind: 'mailbox-index',
-		initialCursor: null,
-		dumpKey: stagingMailboxDumpKey,
-		dumpPartKey: stagingMailboxDumpPartKey,
-		async fetchPage(ownerId, startAfter) {
-			const page = await mailboxRpc({
-				env: input.env,
-				userId: ownerId,
-			}).exportMailbox({
-				pageSize: ownerExportPageSize,
-				startAfter,
-			})
-			return { ...page, entries: page.rows }
-		},
-		onDumpCompleted: () => {
-			input.counts.mailboxDumpsCompleted += 1
-		},
-		nextPhase: 'run-log',
-	})
-}
+const exportMailboxPhase = Effect.fn('exporter.exportMailboxPhase')(
+	function* (input: {
+		env: Env
+		s3: DrBackupS3Client
+		session: ProgressSession
+		owners: Array<OwnerId>
+		startedAtMs: number
+		timeBudgetMs: number
+		counts: { mailboxDumpsCompleted: number }
+	}) {
+		return yield* exportOwnerPhase({
+			s3: input.s3,
+			session: input.session,
+			owners: input.owners,
+			startedAtMs: input.startedAtMs,
+			timeBudgetMs: input.timeBudgetMs,
+			lane: input.session.progress.mailbox,
+			laneName: 'mailbox',
+			indexKind: 'mailbox-index',
+			initialCursor: null,
+			dumpKey: stagingMailboxDumpKey,
+			dumpPartKey: stagingMailboxDumpPartKey,
+			fetchPage: Effect.fnUntraced(function* (ownerId, startAfter) {
+				const page = yield* legacy('exportMailbox', () =>
+					mailboxRpc({
+						env: input.env,
+						userId: ownerId,
+					}).exportMailbox({
+						pageSize: ownerExportPageSize,
+						startAfter,
+					}),
+				)
+				return { ...page, entries: page.rows }
+			}),
+			onDumpCompleted: () => {
+				input.counts.mailboxDumpsCompleted += 1
+			},
+			nextPhase: 'run-log',
+		})
+	},
+)
 
-async function exportRunLogPhase(input: {
-	env: Env
-	s3: DrBackupS3Client
-	session: ProgressSession
-	owners: Array<OwnerId>
-	startedAtMs: number
-	timeBudgetMs: number
-	counts: { runLogDumpsCompleted: number }
-}) {
-	return exportOwnerPhase({
-		s3: input.s3,
-		session: input.session,
-		owners: input.owners,
-		startedAtMs: input.startedAtMs,
-		timeBudgetMs: input.timeBudgetMs,
-		lane: input.session.progress.runLog,
-		laneName: 'run-log',
-		indexKind: 'run-log-index',
-		initialCursor: runLogInitialCursor,
-		dumpKey: stagingRunLogDumpKey,
-		dumpPartKey: stagingRunLogDumpPartKey,
-		async fetchPage(ownerId, startAfter) {
-			const page = await runLogRpc({
-				env: input.env,
-				userId: ownerId,
-			}).exportRuns({
-				pageSize: ownerExportPageSize,
-				startAfter,
-			})
-			return {
-				entries: runLogDumpEntries(page),
-				nextStartAfter: page.nextStartAfter,
-				truncated: page.truncated,
-			}
-		},
-		onDumpCompleted: () => {
-			input.counts.runLogDumpsCompleted += 1
-		},
-		nextPhase: 'storage',
-	})
-}
+const exportRunLogPhase = Effect.fn('exporter.exportRunLogPhase')(
+	function* (input: {
+		env: Env
+		s3: DrBackupS3Client
+		session: ProgressSession
+		owners: Array<OwnerId>
+		startedAtMs: number
+		timeBudgetMs: number
+		counts: { runLogDumpsCompleted: number }
+	}) {
+		return yield* exportOwnerPhase({
+			s3: input.s3,
+			session: input.session,
+			owners: input.owners,
+			startedAtMs: input.startedAtMs,
+			timeBudgetMs: input.timeBudgetMs,
+			lane: input.session.progress.runLog,
+			laneName: 'run-log',
+			indexKind: 'run-log-index',
+			initialCursor: runLogInitialCursor,
+			dumpKey: stagingRunLogDumpKey,
+			dumpPartKey: stagingRunLogDumpPartKey,
+			fetchPage: Effect.fnUntraced(function* (ownerId, startAfter) {
+				const page = yield* legacy('exportRuns', () =>
+					runLogRpc({
+						env: input.env,
+						userId: ownerId,
+					}).exportRuns({
+						pageSize: ownerExportPageSize,
+						startAfter,
+					}),
+				)
+				return {
+					entries: runLogDumpEntries(page),
+					nextStartAfter: page.nextStartAfter,
+					truncated: page.truncated,
+				}
+			}),
+			onDumpCompleted: () => {
+				input.counts.runLogDumpsCompleted += 1
+			},
+			nextPhase: 'storage',
+		})
+	},
+)
 
 type StoragePage = {
 	entries: Array<{ key: string; value: unknown }>
@@ -1037,379 +1075,409 @@ type StoragePage = {
 	nextStartAfter: string | null
 }
 
-async function exportStoragePhase(input: {
-	env: Env
-	s3: DrBackupS3Client
-	session: ProgressSession
-	inventory: Array<StorageInventoryEntry>
-	startedAtMs: number
-	timeBudgetMs: number
-	counts: { storageDumpsCompleted: number }
-}): Promise<boolean> {
-	const { session, inventory, s3, env } = input
-	const { progress } = session
-	// Identity-driven resume: the inventory is re-listed every tick and can
-	// drift mid-run (jobs registering new buckets during the export window),
-	// which shifts positions in the sorted list. A positional cursor then
-	// dumps the same identity twice — producing duplicate storage-index
-	// entries that later wedge sealing — or silently skips identities.
-	const handledIdentities = await collectHandledStorageIdentities({
-		s3,
-		progress,
-	})
-	const inventoryByIdentity = new Map(
-		inventory.map((item) => [item.identity, item]),
-	)
-	const budgetExhausted = () =>
-		Date.now() - input.startedAtMs >= input.timeBudgetMs
-	const stallTicks = progress.storageStall?.ticks ?? 1
-	const concurrency = stallTicks >= 2 ? 1 : storageExportConcurrency
-	// First pages already fetched for truncated identities; only one partial
-	// dump lives in progress, so the rest wait in memory for this tick.
-	const heldFirstPages: Array<{
-		item: StorageInventoryEntry
-		page: StoragePage
-	}> = []
-
-	const fetchPage = async (
-		item: StorageInventoryEntry,
-		startAfter: string | null,
-	): Promise<StoragePage> =>
-		await storageRunnerRpc({
-			env,
-			userId: item.userId,
-			storageId: item.storageId,
-		}).exportStorage({
-			pageSize: storageExportPageSize,
-			startAfter,
-			maxBytes: drExportStoragePageMaxBytes,
+const exportStoragePhase = Effect.fn('exporter.exportStoragePhase')(
+	function* (input: {
+		env: Env
+		s3: DrBackupS3Client
+		session: ProgressSession
+		inventory: Array<StorageInventoryEntry>
+		startedAtMs: number
+		timeBudgetMs: number
+		counts: { storageDumpsCompleted: number }
+	}): Effect.fn.Return<boolean, unknown> {
+		const { session, inventory, s3, env } = input
+		const { progress } = session
+		// Identity-driven resume: the inventory is re-listed every tick and can
+		// drift mid-run (jobs registering new buckets during the export window),
+		// which shifts positions in the sorted list. A positional cursor then
+		// dumps the same identity twice — producing duplicate storage-index
+		// entries that later wedge sealing — or silently skips identities.
+		const handledIdentities = yield* collectHandledStorageIdentities({
+			s3,
+			progress,
 		})
+		const inventoryByIdentity = new Map(
+			inventory.map((item) => [item.identity, item]),
+		)
+		const wallClock = yield* Clock.Clock
+		const budgetExhausted = () =>
+			wallClock.currentTimeMillisUnsafe() - input.startedAtMs >=
+			input.timeBudgetMs
+		const stallTicks = progress.storageStall?.ticks ?? 1
+		const concurrency = stallTicks >= 2 ? 1 : storageExportConcurrency
+		// First pages already fetched for truncated identities; only one partial
+		// dump lives in progress, so the rest wait in memory for this tick.
+		const heldFirstPages: Array<{
+			item: StorageInventoryEntry
+			page: StoragePage
+		}> = []
 
-	const nextIdentity = () => {
-		const partial = progress.storagePartialIdentity
-		if (partial && !handledIdentities.has(partial)) {
-			const item = inventoryByIdentity.get(partial)
-			if (item) return item
-		}
-		return inventory.find((item) => !handledIdentities.has(item.identity))
-	}
-
-	if (stallTicks >= 2) {
-		const stall = progress.storageStall!
-		const suspect = nextIdentity()
-		if (
-			suspect &&
-			stall.suspect === suspect.identity &&
-			(stall.attempts ?? 0) >= drExportStorageSuspectAttempts
-		) {
-			console.error(
-				'dr_export_storage_identity_skipped',
-				JSON.stringify({
-					day: progress.day,
-					identity: suspect.identity,
-					abortedAttempts: stall.attempts,
+		const fetchPage = (
+			item: StorageInventoryEntry,
+			startAfter: string | null,
+		): Effect.Effect<StoragePage, unknown> =>
+			legacy('storageRunnerRpc.exportStorage', () =>
+				storageRunnerRpc({
+					env,
+					userId: item.userId,
+					storageId: item.storageId,
+				}).exportStorage({
+					pageSize: storageExportPageSize,
+					startAfter,
+					maxBytes: drExportStoragePageMaxBytes,
 				}),
 			)
-			Sentry.withScope((scope) => {
-				scope.setFingerprint(['dr', 'export-storage-identity-skipped'])
-				scope.setTag('dr.cause', 'export-storage-identity-skipped')
-				scope.setTag('dr.day', progress.day)
-				scope.setContext('dr_export', { identity: suspect.identity })
-				Sentry.captureMessage(
-					'DR export left out a storage identity whose dump kept aborting the exporter',
-					'error',
-				)
-			})
-			progress.warnings.push(
-				`${failedStorageDumpWarningPrefix}${suspect.identity}`,
-			)
-			progress.storageIndex += 1
-			resetPartialStorageState(progress)
-			handledIdentities.add(suspect.identity)
-			progress.storageStall = null
-			await persistProgress(s3, session)
-		} else if (suspect) {
-			progress.storageStall = {
-				...stall,
-				suspect: suspect.identity,
-				attempts:
-					(stall.suspect === suspect.identity ? (stall.attempts ?? 0) : 0) + 1,
+
+		const nextIdentity = () => {
+			const partial = progress.storagePartialIdentity
+			if (partial && !handledIdentities.has(partial)) {
+				const item = inventoryByIdentity.get(partial)
+				if (item) return item
 			}
-			await persistProgress(s3, session, { advanced: false })
+			return inventory.find((item) => !handledIdentities.has(item.identity))
 		}
-	}
 
-	async function closeStorageDumpPart(
-		item: StorageInventoryEntry,
-		body: string,
-		options: { split: boolean },
-	) {
-		const parts = progress.storageDumpParts ?? []
-		const part = parts.length
-		const objectKey = options.split
-			? stagingStorageDumpPartKey(
-					progress.day,
-					item.identity,
-					await sha256Hex(body),
+		if (stallTicks >= 2) {
+			const stall = progress.storageStall!
+			const suspect = nextIdentity()
+			if (
+				suspect &&
+				stall.suspect === suspect.identity &&
+				(stall.attempts ?? 0) >= drExportStorageSuspectAttempts
+			) {
+				console.error(
+					'dr_export_storage_identity_skipped',
+					JSON.stringify({
+						day: progress.day,
+						identity: suspect.identity,
+						abortedAttempts: stall.attempts,
+					}),
 				)
-			: stagingStorageDumpKey(progress.day, item.identity)
-		const storedBody = await putImmutableOutput({
-			s3,
-			key: objectKey,
-			body,
-			contentType: 'application/x-ndjson',
-		})
-		const summary = await fileSummary(objectKey, storedBody)
-		progress.storageDumpParts = [
-			...parts,
-			{
-				storageId: item.identity,
-				part,
-				objectKey,
-				entryCount: ndjsonEntryCount(storedBody),
-				bytes: summary.bytes,
-				sha256: summary.sha256,
-			},
-		]
-		progress.storageDumpChunkHead = null
-		progress.storageDumpChunkCount = 0
-		progress.storagePartialBytes = 0
-	}
+				Sentry.withScope((scope) => {
+					scope.setFingerprint(['dr', 'export-storage-identity-skipped'])
+					scope.setTag('dr.cause', 'export-storage-identity-skipped')
+					scope.setTag('dr.day', progress.day)
+					scope.setContext('dr_export', { identity: suspect.identity })
+					Sentry.captureMessage(
+						'DR export left out a storage identity whose dump kept aborting the exporter',
+						'error',
+					)
+				})
+				progress.warnings.push(
+					`${failedStorageDumpWarningPrefix}${suspect.identity}`,
+				)
+				progress.storageIndex += 1
+				resetPartialStorageState(progress)
+				handledIdentities.add(suspect.identity)
+				progress.storageStall = null
+				yield* persistProgress(s3, session)
+			} else if (suspect) {
+				progress.storageStall = {
+					...stall,
+					suspect: suspect.identity,
+					attempts:
+						(stall.suspect === suspect.identity ? (stall.attempts ?? 0) : 0) +
+						1,
+				}
+				yield* persistProgress(s3, session, { advanced: false })
+			}
+		}
 
-	async function consumeStoragePage(
-		item: StorageInventoryEntry,
-		page: StoragePage,
-	) {
-		if (progress.storagePartialIdentity !== item.identity) {
-			// The persisted partial page state belongs to a different (drifted)
-			// identity; restart this identity's dump from its first page.
-			resetPartialStorageState(progress)
-			progress.storagePartialIdentity = item.identity
-		}
-		let pageBody = ''
-		for (const entry of page.entries) {
-			const dumpEntry = {
-				key: entry.key,
-				valueJson: JSON.stringify(entry.value),
-			} satisfies StorageDumpEntry
-			pageBody += ndjsonLine(dumpEntry)
-			progress.storagePartialEntryCount += 1
-		}
-		const pageBytes = utf8ByteLength(pageBody)
-		if (
-			progress.storagePartialBytes > 0 &&
-			progress.storagePartialBytes + pageBytes >
-				drExportMaxStorageDumpBufferBytes
+		const closeStorageDumpPart = Effect.fnUntraced(function* (
+			item: StorageInventoryEntry,
+			body: string,
+			options: { split: boolean },
 		) {
-			await closeStorageDumpPart(
-				item,
-				await readLinkedChunkBody({
+			const parts = progress.storageDumpParts ?? []
+			const part = parts.length
+			const objectKey = options.split
+				? stagingStorageDumpPartKey(
+						progress.day,
+						item.identity,
+						yield* sha256Hex(body),
+					)
+				: stagingStorageDumpKey(progress.day, item.identity)
+			const storedBody = yield* putImmutableOutput({
+				s3,
+				key: objectKey,
+				body,
+				contentType: 'application/x-ndjson',
+			})
+			const summary = yield* fileSummary(objectKey, storedBody)
+			progress.storageDumpParts = [
+				...parts,
+				{
+					storageId: item.identity,
+					part,
+					objectKey,
+					entryCount: ndjsonEntryCount(storedBody),
+					bytes: summary.bytes,
+					sha256: summary.sha256,
+				},
+			]
+			progress.storageDumpChunkHead = null
+			progress.storageDumpChunkCount = 0
+			progress.storagePartialBytes = 0
+		})
+
+		const consumeStoragePage = Effect.fnUntraced(function* (
+			item: StorageInventoryEntry,
+			page: StoragePage,
+		) {
+			if (progress.storagePartialIdentity !== item.identity) {
+				// The persisted partial page state belongs to a different (drifted)
+				// identity; restart this identity's dump from its first page.
+				resetPartialStorageState(progress)
+				progress.storagePartialIdentity = item.identity
+			}
+			let pageBody = ''
+			for (const entry of page.entries) {
+				const dumpEntry = {
+					key: entry.key,
+					valueJson: JSON.stringify(entry.value),
+				} satisfies StorageDumpEntry
+				pageBody += ndjsonLine(dumpEntry)
+				progress.storagePartialEntryCount += 1
+			}
+			const pageBytes = utf8ByteLength(pageBody)
+			if (
+				progress.storagePartialBytes > 0 &&
+				progress.storagePartialBytes + pageBytes >
+					drExportMaxStorageDumpBufferBytes
+			) {
+				yield* closeStorageDumpPart(
+					item,
+					yield* readLinkedChunkBody({
+						s3,
+						headKey: progress.storageDumpChunkHead,
+						chunkCount: progress.storageDumpChunkCount,
+					}),
+					{ split: true },
+				)
+			}
+			const finalPage = !(page.truncated && page.nextStartAfter)
+			let body: string
+			if (finalPage && progress.storageDumpChunkCount === 0) {
+				// Whole dump in one page: write it directly instead of a chunk
+				// round trip (PUT + GET) that only reassembles the same bytes.
+				body = pageBody
+			} else {
+				if (pageBody.length > 0) {
+					progress.storageDumpChunkHead = yield* putLinkedChunk({
+						s3,
+						keyPrefix: stagingStorageDumpChunkKey(progress.day, item.identity),
+						entriesBody: pageBody,
+						previousKey: progress.storageDumpChunkHead,
+					})
+					progress.storageDumpChunkCount += 1
+					progress.storagePartialBytes += pageBytes
+				}
+				if (!finalPage) {
+					progress.storagePageStartAfter = page.nextStartAfter
+					return
+				}
+				body = yield* readLinkedChunkBody({
 					s3,
 					headKey: progress.storageDumpChunkHead,
 					chunkCount: progress.storageDumpChunkCount,
-				}),
-				{ split: true },
-			)
-		}
-		const finalPage = !(page.truncated && page.nextStartAfter)
-		let body: string
-		if (finalPage && progress.storageDumpChunkCount === 0) {
-			// Whole dump in one page: write it directly instead of a chunk
-			// round trip (PUT + GET) that only reassembles the same bytes.
-			body = pageBody
-		} else {
-			if (pageBody.length > 0) {
-				progress.storageDumpChunkHead = await putLinkedChunk({
-					s3,
-					keyPrefix: stagingStorageDumpChunkKey(progress.day, item.identity),
-					entriesBody: pageBody,
-					previousKey: progress.storageDumpChunkHead,
 				})
-				progress.storageDumpChunkCount += 1
-				progress.storagePartialBytes += pageBytes
 			}
-			if (!finalPage) {
-				progress.storagePageStartAfter = page.nextStartAfter
-				return
+			const split = (progress.storageDumpParts?.length ?? 0) > 0
+			if (body.length > 0 || !split) {
+				yield* closeStorageDumpPart(item, body, { split })
 			}
-			body = await readLinkedChunkBody({
-				s3,
-				headKey: progress.storageDumpChunkHead,
-				chunkCount: progress.storageDumpChunkCount,
-			})
-		}
-		const split = (progress.storageDumpParts?.length ?? 0) > 0
-		if (body.length > 0 || !split) {
-			await closeStorageDumpPart(item, body, { split })
-		}
-		progress.storagePendingEntries.push(...(progress.storageDumpParts ?? []))
-		if (progress.storagePendingEntries.length >= indexChunkEntryLimit) {
-			await flushStorageEntryChunk({ s3, progress })
-		}
-		handledIdentities.add(item.identity)
-		progress.storageIndex += 1
-		resetPartialStorageState(progress)
-		input.counts.storageDumpsCompleted += 1
-	}
+			progress.storagePendingEntries.push(...(progress.storageDumpParts ?? []))
+			if (progress.storagePendingEntries.length >= indexChunkEntryLimit) {
+				yield* flushStorageEntryChunk({ s3, progress })
+			}
+			handledIdentities.add(item.identity)
+			progress.storageIndex += 1
+			resetPartialStorageState(progress)
+			input.counts.storageDumpsCompleted += 1
+		})
 
-	for (;;) {
-		if (budgetExhausted()) return true
-		const partial = progress.storagePartialIdentity
-		const partialItem =
-			partial && !handledIdentities.has(partial)
-				? inventoryByIdentity.get(partial)
-				: undefined
-		if (partialItem) {
-			// Finish the in-progress dump before starting another identity.
-			const page = await fetchPage(partialItem, progress.storagePageStartAfter)
-			await consumeStoragePage(partialItem, page)
-			await persistProgress(s3, session)
-			continue
-		}
-		if (partial) resetPartialStorageState(progress)
-
-		const held = heldFirstPages.shift()
-		if (held) {
-			await consumeStoragePage(held.item, held.page)
-			await persistProgress(s3, session)
-			continue
-		}
-
-		const heldIdentities = new Set(
-			heldFirstPages.map((entry) => entry.item.identity),
-		)
-		const batch: Array<StorageInventoryEntry> = []
-		for (const candidate of inventory) {
-			if (batch.length >= concurrency) break
-			if (
-				handledIdentities.has(candidate.identity) ||
-				heldIdentities.has(candidate.identity)
-			) {
+		for (;;) {
+			if (budgetExhausted()) return true
+			const partial = progress.storagePartialIdentity
+			const partialItem =
+				partial && !handledIdentities.has(partial)
+					? inventoryByIdentity.get(partial)
+					: undefined
+			if (partialItem) {
+				// Finish the in-progress dump before starting another identity.
+				const page = yield* fetchPage(
+					partialItem,
+					progress.storagePageStartAfter,
+				)
+				yield* consumeStoragePage(partialItem, page)
+				yield* persistProgress(s3, session)
 				continue
 			}
-			batch.push(candidate)
-		}
-		if (batch.length === 0) break
-		const settled = await Promise.allSettled(
-			batch.map(async (item) => ({
-				item,
-				page: await fetchPage(item, null),
-			})),
-		)
-		const truncated: Array<{ item: StorageInventoryEntry; page: StoragePage }> =
-			[]
-		let consumed = false
-		let fetchFailure: unknown = null
-		for (const result of settled) {
-			if (result.status === 'rejected') {
-				fetchFailure ??= result.reason
+			if (partial) resetPartialStorageState(progress)
+
+			const held = heldFirstPages.shift()
+			if (held) {
+				yield* consumeStoragePage(held.item, held.page)
+				yield* persistProgress(s3, session)
 				continue
 			}
-			if (result.value.page.truncated && result.value.page.nextStartAfter) {
-				truncated.push(result.value)
-				continue
+
+			const heldIdentities = new Set(
+				heldFirstPages.map((entry) => entry.item.identity),
+			)
+			const batch: Array<StorageInventoryEntry> = []
+			for (const candidate of inventory) {
+				if (batch.length >= concurrency) break
+				if (
+					handledIdentities.has(candidate.identity) ||
+					heldIdentities.has(candidate.identity)
+				) {
+					continue
+				}
+				batch.push(candidate)
 			}
-			// Always commit one page per wave; past the budget, the rest are
-			// refetched next tick rather than pushing this tick over its slice.
-			if (consumed && budgetExhausted()) continue
-			await consumeStoragePage(result.value.item, result.value.page)
-			consumed = true
+			if (batch.length === 0) break
+			const settled = yield* Effect.forEach(
+				batch,
+				(item) =>
+					fetchPage(item, null).pipe(
+						Effect.map((page) => ({
+							ok: true as const,
+							value: { item, page },
+						})),
+						recoverThrown((reason) =>
+							Effect.succeed({ ok: false as const, reason }),
+						),
+					),
+				{ concurrency: 'unbounded' },
+			)
+			const truncated: Array<{
+				item: StorageInventoryEntry
+				page: StoragePage
+			}> = []
+			let consumed = false
+			let fetchFailure: unknown = null
+			for (const result of settled) {
+				if (!result.ok) {
+					fetchFailure ??= result.reason
+					continue
+				}
+				if (result.value.page.truncated && result.value.page.nextStartAfter) {
+					truncated.push(result.value)
+					continue
+				}
+				// Always commit one page per wave; past the budget, the rest are
+				// refetched next tick rather than pushing this tick over its slice.
+				if (consumed && budgetExhausted()) continue
+				yield* consumeStoragePage(result.value.item, result.value.page)
+				consumed = true
+			}
+			const continued =
+				consumed && budgetExhausted() ? undefined : truncated.shift()
+			if (continued) {
+				yield* consumeStoragePage(continued.item, continued.page)
+				consumed = true
+			}
+			heldFirstPages.push(...truncated)
+			if (consumed) yield* persistProgress(s3, session)
+			if (fetchFailure) return yield* Effect.fail(fetchFailure)
 		}
-		const continued =
-			consumed && budgetExhausted() ? undefined : truncated.shift()
-		if (continued) {
-			await consumeStoragePage(continued.item, continued.page)
-			consumed = true
-		}
-		heldFirstPages.push(...truncated)
-		if (consumed) await persistProgress(s3, session)
-		if (fetchFailure) throw fetchFailure
-	}
-	await flushStorageEntryChunk({ s3, progress })
-	progress.storageStall = null
-	progress.phase = 'r2'
-	await persistProgress(s3, session)
-	return false
-}
+		yield* flushStorageEntryChunk({ s3, progress })
+		progress.storageStall = null
+		progress.phase = 'r2'
+		yield* persistProgress(s3, session)
+		return false
+	},
+)
 
 /**
  * Entries of one R2 list page whose source object is unchanged since the
  * previous sealed day and whose content-addressed blob is still stored. The
  * blob HEADs are the only cost of an unchanged object, so they run in waves.
  */
-async function findReusableR2Entries(input: {
-	s3: DrBackupS3Client
-	objects: Array<R2Object>
-	previousEntries: Map<string, IncrementalR2IndexEntry>
-}) {
-	const candidates: Array<IncrementalR2IndexEntry> = []
-	for (const object of input.objects) {
-		if (object.size > drExportMaxObjectBytes) continue
-		const previous = input.previousEntries.get(object.key)
-		if (
-			previous &&
-			previous.size === object.size &&
-			previous.etag === object.etag &&
-			previous.uploaded === object.uploaded.toISOString()
+const findReusableR2Entries = Effect.fn('exporter.findReusableR2Entries')(
+	function* (input: {
+		s3: DrBackupS3Client
+		objects: Array<R2Object>
+		previousEntries: Map<string, IncrementalR2IndexEntry>
+	}) {
+		const candidates: Array<IncrementalR2IndexEntry> = []
+		for (const object of input.objects) {
+			if (object.size > drExportMaxObjectBytes) continue
+			const previous = input.previousEntries.get(object.key)
+			if (
+				previous &&
+				previous.size === object.size &&
+				previous.etag === object.etag &&
+				previous.uploaded === object.uploaded.toISOString()
+			) {
+				candidates.push(previous)
+			}
+		}
+		const reusable = new Map<string, IncrementalR2IndexEntry>()
+		for (
+			let start = 0;
+			start < candidates.length;
+			start += blobReuseConcurrency
 		) {
-			candidates.push(previous)
+			const wave = candidates.slice(start, start + blobReuseConcurrency)
+			const heads = yield* Effect.forEach(
+				wave,
+				(entry) => input.s3.head(backupBlobKey(entry.sha256)),
+				{ concurrency: 'unbounded' },
+			)
+			for (const [offset, head] of heads.entries()) {
+				if (head.exists) reusable.set(wave[offset]!.key, wave[offset]!)
+			}
 		}
-	}
-	const reusable = new Map<string, IncrementalR2IndexEntry>()
-	for (
-		let start = 0;
-		start < candidates.length;
-		start += blobReuseConcurrency
-	) {
-		const wave = candidates.slice(start, start + blobReuseConcurrency)
-		const heads = await Promise.all(
-			wave.map((entry) => input.s3.head(backupBlobKey(entry.sha256))),
-		)
-		for (const [offset, head] of heads.entries()) {
-			if (head.exists) reusable.set(wave[offset]!.key, wave[offset]!)
-		}
-	}
-	return reusable
-}
+		return reusable
+	},
+)
 
-async function exportR2Phase(input: {
+const exportR2Phase = Effect.fn('exporter.exportR2Phase')(function* (input: {
 	env: Env
 	s3: DrBackupS3Client
 	session: ProgressSession
 	startedAtMs: number
 	timeBudgetMs: number
 	counts: { r2ObjectsProcessed: number }
-}): Promise<boolean> {
+}): Effect.fn.Return<boolean, unknown> {
 	const { session, s3, env } = input
 	const { progress } = session
 	if (!progress.previousSealedDayResolved) {
-		progress.previousSealedDay = await resolvePreviousSealedDay({
+		progress.previousSealedDay = yield* resolvePreviousSealedDay({
 			s3,
 			day: progress.day,
 			lookbackDays: previousSealedDayLookbackDays,
 		})
 		progress.previousSealedDayResolved = true
-		await persistProgress(s3, session)
+		yield* persistProgress(s3, session)
 	}
 	while (progress.r2LabelIndex < backupR2BucketLabels.length) {
 		const label = backupR2BucketLabels[progress.r2LabelIndex]!
 		const bucket = r2BindingForLabel(env, label)
 		if (!progress.r2FinalPageReady) {
-			const previousEntries = await loadPreviousR2Index({
+			const previousEntries = yield* loadPreviousR2Index({
 				s3,
 				day: progress.previousSealedDay,
 				label,
 			})
 			for (;;) {
-				if (Date.now() - input.startedAtMs >= input.timeBudgetMs) return true
-				const listed = await bucket.list({
-					cursor: progress.r2ListCursor ?? undefined,
-					limit: 100,
-				})
+				if (
+					(yield* Clock.currentTimeMillis) - input.startedAtMs >=
+					input.timeBudgetMs
+				)
+					return true
+				const listed = yield* legacy('list', () =>
+					bucket.list({
+						cursor: progress.r2ListCursor ?? undefined,
+						limit: 100,
+					}),
+				)
 				// Finish the whole list page before checking the tick budget.
 				// Persisting mid-page without advancing r2ListCursor would replay
 				// its index lines. List pages are bounded (≤100).
-				const reusablePrevious = await findReusableR2Entries({
+				const reusablePrevious = yield* findReusableR2Entries({
 					s3,
 					objects: listed.objects,
 					previousEntries,
@@ -1438,7 +1506,7 @@ async function exportR2Phase(input: {
 						input.counts.r2ObjectsProcessed += 1
 						continue
 					}
-					const body = await bucket.get(object.key)
+					const body = yield* legacy('get', () => bucket.get(object.key))
 					if (!body) {
 						progress.warnings.push(
 							`Missing ${label} object during export: ${object.key}`,
@@ -1446,9 +1514,11 @@ async function exportR2Phase(input: {
 						input.counts.r2ObjectsProcessed += 1
 						continue
 					}
-					const bytes = new Uint8Array(await body.arrayBuffer())
-					const digest = await sha256Hex(bytes)
-					await putBlobIfAbsent({ s3, sha256: digest, bytes, progress })
+					const bytes = new Uint8Array(
+						yield* legacy('arrayBuffer', () => body.arrayBuffer()),
+					)
+					const digest = yield* sha256Hex(bytes)
+					yield* putBlobIfAbsent({ s3, sha256: digest, bytes, progress })
 					const indexEntry = {
 						key: object.key,
 						size: bytes.byteLength,
@@ -1460,7 +1530,7 @@ async function exportR2Phase(input: {
 					input.counts.r2ObjectsProcessed += 1
 				}
 				if (pageIndexBody.length > 0) {
-					progress.r2ChunkHead = await putLinkedChunk({
+					progress.r2ChunkHead = yield* putLinkedChunk({
 						s3,
 						keyPrefix: stagingR2IndexChunkKey(progress.day, label),
 						entriesBody: pageIndexBody,
@@ -1470,177 +1540,194 @@ async function exportR2Phase(input: {
 				}
 				if (listed.truncated) {
 					progress.r2ListCursor = listed.cursor
-					await persistProgress(s3, session)
+					yield* persistProgress(s3, session)
 					continue
 				}
 				progress.r2FinalPageReady = true
-				await persistProgress(s3, session)
+				yield* persistProgress(s3, session)
 				break
 			}
 		}
 		const objectKey = stagingR2IndexKey(progress.day, label)
-		const body = await readLinkedChunkBody({
+		const body = yield* readLinkedChunkBody({
 			s3,
 			headKey: progress.r2ChunkHead,
 			chunkCount: progress.r2ChunkCount,
 		})
-		const storedBody = await putImmutableOutput({
+		const storedBody = yield* putImmutableOutput({
 			s3,
 			key: objectKey,
 			body,
 			contentType: 'application/x-ndjson',
 		})
-		progress.r2Completed[label] = await fileSummary(objectKey, storedBody)
+		progress.r2Completed[label] = yield* fileSummary(objectKey, storedBody)
 		progress.r2LabelIndex += 1
 		progress.r2ListCursor = null
 		progress.r2ChunkCount = 0
 		progress.r2ChunkHead = null
 		progress.r2FinalPageReady = false
-		await persistProgress(s3, session)
+		yield* persistProgress(s3, session)
 	}
 	progress.phase = 'artifacts'
-	await persistProgress(s3, session)
+	yield* persistProgress(s3, session)
 	return false
-}
+})
 
 /**
  * Hash one snapshot as a stream and check whether its blob is already stored.
  * Nothing is buffered, so a wave of probes costs no heap; only a snapshot
  * whose blob is new is read into memory, one at a time.
  */
-async function probeArtifactSnapshot(input: {
-	env: Env
-	s3: DrBackupS3Client
-	kvKey: string
-}) {
-	const stream = await input.env.BUNDLE_ARTIFACTS_KV.get(input.kvKey, 'stream')
-	if (stream === null) return null
-	const sha256 = await sha256HexOfStream(stream)
-	const head = await input.s3.head(backupBlobKey(sha256))
-	return { sha256, stored: head.exists }
-}
-
-async function exportArtifactsPhase(input: {
-	env: Env
-	s3: DrBackupS3Client
-	session: ProgressSession
-	inventory: Array<ArtifactInventoryEntry>
-	startedAtMs: number
-	timeBudgetMs: number
-	counts: { artifactsProcessed: number }
-}): Promise<boolean> {
-	const { session, s3, env, inventory } = input
-	const { progress } = session
-	while (progress.artifactsIndex < inventory.length) {
-		if (Date.now() - input.startedAtMs >= input.timeBudgetMs) return true
-		const wave = inventory
-			.slice(
-				progress.artifactsIndex,
-				progress.artifactsIndex + blobReuseConcurrency,
-			)
-			.map((item) => ({
-				item,
-				kvKey: buildPublishedSourceSnapshotKvKey({
-					sourceId: item.sourceId,
-					publishedCommit: item.publishedCommit,
-				}),
-			}))
-		const probes = await Promise.all(
-			wave.map(({ kvKey }) => probeArtifactSnapshot({ env, s3, kvKey })),
+const probeArtifactSnapshot = Effect.fn('exporter.probeArtifactSnapshot')(
+	function* (input: { env: Env; s3: DrBackupS3Client; kvKey: string }) {
+		const stream = yield* legacy('get', () =>
+			input.env.BUNDLE_ARTIFACTS_KV.get(input.kvKey, 'stream'),
 		)
-		// Entries are committed in inventory order and progress is persisted
-		// once per wave. A tick that dies mid-wave replays the wave; blob
-		// writes are content-addressed, so the replay is idempotent.
-		for (const [offset, probe] of probes.entries()) {
-			const { item, kvKey } = wave[offset]!
-			let snapshotSha256 = probe?.sha256 ?? null
-			if (probe?.stored) {
-				progress.blobsReused += 1
-			} else if (probe) {
-				// Raw bytes, one snapshot at a time: a text read plus re-encode
-				// held the snapshot twice and pushed the shared JobsHost isolate
-				// past its memory limit on large snapshots.
-				const snapshot = await env.BUNDLE_ARTIFACTS_KV.get(kvKey, 'arrayBuffer')
-				if (snapshot === null) {
-					snapshotSha256 = null
-				} else {
-					const bytes = new Uint8Array(snapshot)
-					snapshotSha256 = await sha256Hex(bytes)
-					await putBlobIfAbsent({ s3, sha256: snapshotSha256, bytes, progress })
+		if (stream === null) return null
+		const sha256 = yield* sha256HexOfStream(stream)
+		const head = yield* input.s3.head(backupBlobKey(sha256))
+		return { sha256, stored: head.exists }
+	},
+)
+
+const exportArtifactsPhase = Effect.fn('exporter.exportArtifactsPhase')(
+	function* (input: {
+		env: Env
+		s3: DrBackupS3Client
+		session: ProgressSession
+		inventory: Array<ArtifactInventoryEntry>
+		startedAtMs: number
+		timeBudgetMs: number
+		counts: { artifactsProcessed: number }
+	}): Effect.fn.Return<boolean, unknown> {
+		const { session, s3, env, inventory } = input
+		const { progress } = session
+		while (progress.artifactsIndex < inventory.length) {
+			if (
+				(yield* Clock.currentTimeMillis) - input.startedAtMs >=
+				input.timeBudgetMs
+			)
+				return true
+			const wave = inventory
+				.slice(
+					progress.artifactsIndex,
+					progress.artifactsIndex + blobReuseConcurrency,
+				)
+				.map((item) => ({
+					item,
+					kvKey: buildPublishedSourceSnapshotKvKey({
+						sourceId: item.sourceId,
+						publishedCommit: item.publishedCommit,
+					}),
+				}))
+			const probes = yield* Effect.forEach(
+				wave,
+				({ kvKey }) => probeArtifactSnapshot({ env, s3, kvKey }),
+				{ concurrency: 'unbounded' },
+			)
+			// Entries are committed in inventory order and progress is persisted
+			// once per wave. A tick that dies mid-wave replays the wave; blob
+			// writes are content-addressed, so the replay is idempotent.
+			for (const [offset, probe] of probes.entries()) {
+				const { item, kvKey } = wave[offset]!
+				let snapshotSha256 = probe?.sha256 ?? null
+				if (probe?.stored) {
+					progress.blobsReused += 1
+				} else if (probe) {
+					// Raw bytes, one snapshot at a time: a text read plus re-encode
+					// held the snapshot twice and pushed the shared JobsHost isolate
+					// past its memory limit on large snapshots.
+					const snapshot = yield* legacy('get', () =>
+						env.BUNDLE_ARTIFACTS_KV.get(kvKey, 'arrayBuffer'),
+					)
+					if (snapshot === null) {
+						snapshotSha256 = null
+					} else {
+						const bytes = new Uint8Array(snapshot)
+						snapshotSha256 = yield* sha256Hex(bytes)
+						yield* putBlobIfAbsent({
+							s3,
+							sha256: snapshotSha256,
+							bytes,
+							progress,
+						})
+					}
+				}
+				if (snapshotSha256 === null) {
+					if (item.hasBundle) {
+						progress.warnings.push(
+							`Missing source snapshot KV key ${kvKey} for source ${item.sourceId}`,
+						)
+					} else {
+						// The published commit never built, so there is nothing to
+						// back up. A warning is for a snapshot that went missing.
+						progress.neverBundledSources.push(
+							`${item.sourceId}@${item.publishedCommit}`,
+						)
+					}
+					continue
+				}
+				progress.artifactPendingEntries.push({
+					sourceId: item.sourceId,
+					entityKind: item.entityKind,
+					entityId: item.entityId,
+					userId: item.userId,
+					publishedCommit: item.publishedCommit,
+					snapshotSha256,
+				})
+				if (progress.artifactPendingEntries.length >= indexChunkEntryLimit) {
+					yield* flushArtifactEntryChunk({ s3, progress })
 				}
 			}
-			if (snapshotSha256 === null) {
-				if (item.hasBundle) {
-					progress.warnings.push(
-						`Missing source snapshot KV key ${kvKey} for source ${item.sourceId}`,
-					)
-				} else {
-					// The published commit never built, so there is nothing to
-					// back up. A warning is for a snapshot that went missing.
-					progress.neverBundledSources.push(
-						`${item.sourceId}@${item.publishedCommit}`,
-					)
-				}
-				continue
-			}
-			progress.artifactPendingEntries.push({
-				sourceId: item.sourceId,
-				entityKind: item.entityKind,
-				entityId: item.entityId,
-				userId: item.userId,
-				publishedCommit: item.publishedCommit,
-				snapshotSha256,
-			})
-			if (progress.artifactPendingEntries.length >= indexChunkEntryLimit) {
-				await flushArtifactEntryChunk({ s3, progress })
-			}
+			progress.artifactsIndex += wave.length
+			input.counts.artifactsProcessed += wave.length
+			yield* persistProgress(s3, session)
 		}
-		progress.artifactsIndex += wave.length
-		input.counts.artifactsProcessed += wave.length
-		await persistProgress(s3, session)
-	}
-	await flushArtifactEntryChunk({ s3, progress })
-	progress.phase = 'finalize'
-	await persistProgress(s3, session)
-	return false
-}
+		yield* flushArtifactEntryChunk({ s3, progress })
+		progress.phase = 'finalize'
+		yield* persistProgress(s3, session)
+		return false
+	},
+)
 
-async function putCompletionSummary(input: {
-	s3: DrBackupS3Client
-	key: string
-	body: string
-	legacyEtag: string | null | undefined
-}) {
-	if (input.legacyEtag) {
-		await input.s3.put(input.key, input.body, {
+const putCompletionSummary = Effect.fn('exporter.putCompletionSummary')(
+	function* (input: {
+		s3: DrBackupS3Client
+		key: string
+		body: string
+		legacyEtag: string | null | undefined
+	}) {
+		if (input.legacyEtag) {
+			yield* input.s3.put(input.key, input.body, {
+				contentType: 'application/json',
+				ifMatch: input.legacyEtag,
+			})
+			return
+		}
+		yield* putImmutableOutput({
+			s3: input.s3,
+			key: input.key,
+			body: input.body,
 			contentType: 'application/json',
-			ifMatch: input.legacyEtag,
 		})
-		return
-	}
-	await putImmutableOutput({
-		s3: input.s3,
-		key: input.key,
-		body: input.body,
-		contentType: 'application/json',
-	})
-}
+	},
+)
 
-async function finalizeExport(input: {
+const finalizeExport = Effect.fn('exporter.finalizeExport')(function* (input: {
 	env: Env
 	s3: DrBackupS3Client
 	session: ProgressSession
 	now: Date
-}): Promise<StagingSummary> {
+}): Effect.fn.Return<StagingSummary, unknown> {
 	const { session, s3, env, now } = input
 	const { progress } = session
-	const mailboxEntries = await readLinkedChunkEntries<OwnerIndexEntry>({
+	const mailboxEntries = yield* readLinkedChunkEntries<OwnerIndexEntry>({
 		s3,
 		headKey: progress.mailbox.entryChunkHead,
 		chunkCount: progress.mailbox.entryChunkCount,
 	})
 	const mailboxIndexKey = stagingMailboxIndexKey(progress.day)
-	const storedMailboxIndexBody = await putImmutableOutput({
+	const storedMailboxIndexBody = yield* putImmutableOutput({
 		s3,
 		key: mailboxIndexKey,
 		body: JSON.stringify({
@@ -1650,18 +1737,18 @@ async function finalizeExport(input: {
 		} satisfies MailboxIndex),
 		contentType: 'application/json',
 	})
-	const mailboxIndex = await fileSummary(
+	const mailboxIndex = yield* fileSummary(
 		mailboxIndexKey,
 		storedMailboxIndexBody,
 	)
 
-	const runLogEntries = await readLinkedChunkEntries<OwnerIndexEntry>({
+	const runLogEntries = yield* readLinkedChunkEntries<OwnerIndexEntry>({
 		s3,
 		headKey: progress.runLog.entryChunkHead,
 		chunkCount: progress.runLog.entryChunkCount,
 	})
 	const runLogIndexKey = stagingRunLogIndexKey(progress.day)
-	const storedRunLogIndexBody = await putImmutableOutput({
+	const storedRunLogIndexBody = yield* putImmutableOutput({
 		s3,
 		key: runLogIndexKey,
 		body: JSON.stringify({
@@ -1671,9 +1758,9 @@ async function finalizeExport(input: {
 		} satisfies RunLogIndex),
 		contentType: 'application/json',
 	})
-	const runLogIndex = await fileSummary(runLogIndexKey, storedRunLogIndexBody)
+	const runLogIndex = yield* fileSummary(runLogIndexKey, storedRunLogIndexBody)
 
-	const storageEntries = await readLinkedChunkEntries<StorageIndexEntry>({
+	const storageEntries = yield* readLinkedChunkEntries<StorageIndexEntry>({
 		s3,
 		headKey: progress.storageEntryChunkHead,
 		chunkCount: progress.storageEntryChunkCount,
@@ -1684,18 +1771,18 @@ async function finalizeExport(input: {
 		entries: storageEntries,
 	} satisfies StorageIndex)
 	const storageIndexKey = stagingStorageIndexKey(progress.day)
-	const storedStorageIndexBody = await putImmutableOutput({
+	const storedStorageIndexBody = yield* putImmutableOutput({
 		s3,
 		key: storageIndexKey,
 		body: storageIndexBody,
 		contentType: 'application/json',
 	})
-	const storageIndex = await fileSummary(
+	const storageIndex = yield* fileSummary(
 		storageIndexKey,
 		storedStorageIndexBody,
 	)
 
-	const artifactEntries = await readLinkedChunkEntries<ArtifactsIndexEntry>({
+	const artifactEntries = yield* readLinkedChunkEntries<ArtifactsIndexEntry>({
 		s3,
 		headKey: progress.artifactEntryChunkHead,
 		chunkCount: progress.artifactEntryChunkCount,
@@ -1706,13 +1793,13 @@ async function finalizeExport(input: {
 		entries: artifactEntries,
 	} satisfies ArtifactsIndex)
 	const artifactsIndexKey = stagingArtifactsIndexKey(progress.day)
-	const storedArtifactsIndexBody = await putImmutableOutput({
+	const storedArtifactsIndexBody = yield* putImmutableOutput({
 		s3,
 		key: artifactsIndexKey,
 		body: artifactsIndexBody,
 		contentType: 'application/json',
 	})
-	const artifactsIndex = await fileSummary(
+	const artifactsIndex = yield* fileSummary(
 		artifactsIndexKey,
 		storedArtifactsIndexBody,
 	)
@@ -1733,280 +1820,302 @@ async function finalizeExport(input: {
 		warnings: progress.warnings,
 		neverBundledSources: progress.neverBundledSources,
 	}
-	await putCompletionSummary({
+	yield* putCompletionSummary({
 		s3,
 		key: stagingSummaryKey(progress.day),
 		body: JSON.stringify(summary),
 		legacyEtag: progress.legacySummaryEtag,
 	})
 	progress.phase = 'done'
-	await persistProgress(s3, session)
+	yield* persistProgress(s3, session)
 	return summary
-}
+})
 
-export async function runDrExportTick(input: {
-	env: Env
-	now?: Date
-	timeBudgetMs?: number
-	s3?: DrBackupS3Client
-	/**
-	 * Operator override: resume and finish one specific UTC day's staging
-	 * regardless of the nightly window and catch-up cadence. Resume-only —
-	 * the tick skips (`no-staged-progress`) when the day never staged any
-	 * progress, so it cannot start a fresh export of a past day.
-	 */
-	day?: string
-}): Promise<DrExportTickResult> {
-	const now = input.now ?? new Date()
-	const today = formatUtcDay(now)
-	if (input.day !== undefined) {
-		assertBackupDay(input.day)
-		if (input.day > today) {
-			throw new Error(`DR export day ${input.day} is in the future`)
+export const runDrExportTick = Effect.fn('exporter.runDrExportTick')(
+	function* (input: {
+		env: Env
+		now?: Date
+		timeBudgetMs?: number
+		s3?: DrBackupS3Client
+		/**
+		 * Operator override: resume and finish one specific UTC day's staging
+		 * regardless of the nightly window and catch-up cadence. Resume-only —
+		 * the tick skips (`no-staged-progress`) when the day never staged any
+		 * progress, so it cannot start a fresh export of a past day.
+		 */
+		day?: string
+	}): Effect.fn.Return<DrExportTickResult, unknown> {
+		const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+		const today = formatUtcDay(now)
+		if (input.day !== undefined) {
+			assertBackupDay(input.day)
+			if (input.day > today) {
+				throw new Error(`DR export day ${input.day} is in the future`)
+			}
 		}
-	}
-	const mode: DrExportTickMode =
-		input.day !== undefined
-			? 'operator'
-			: shouldRunDrExportCron(now)
-				? 'nightly'
-				: 'catch-up'
-	let day = input.day ?? today
-	const empty = (reason: string): DrExportTickResult => ({
-		day,
-		mode,
-		phase: 'done',
-		timeBudgetExhausted: false,
-		skipped: true,
-		reason,
-		mailboxDumpsCompleted: 0,
-		runLogDumpsCompleted: 0,
-		storageDumpsCompleted: 0,
-		r2ObjectsProcessed: 0,
-		artifactsProcessed: 0,
-		blobsWritten: 0,
-		blobsReused: 0,
-		warnings: 0,
-		neverBundledSources: 0,
-		summaryWritten: false,
-	})
-
-	if (mode === 'catch-up' && !shouldRunDrExportCatchUpCron(now)) {
-		return empty('outside-nightly-window')
-	}
-	if (!isDrExportConfigured(input.env)) {
-		return empty('not-configured')
-	}
-	const config = readDrBackupS3Config(input.env)
-	if (!config) return empty('not-configured')
-	const s3 = input.s3 ?? createDrBackupS3Client(config)
-
-	if (mode === 'nightly' || mode === 'catch-up') {
-		const stranded = await findStrandedStagingDay({
-			s3,
-			today,
-			lookbackDays: drExportCatchUpLookbackDays,
+		const mode: DrExportTickMode =
+			input.day !== undefined
+				? 'operator'
+				: shouldRunDrExportCron(now)
+					? 'nightly'
+					: 'catch-up'
+		let day = input.day ?? today
+		const empty = (reason: string): DrExportTickResult => ({
+			day,
+			mode,
+			phase: 'done',
+			timeBudgetExhausted: false,
+			skipped: true,
+			reason,
+			mailboxDumpsCompleted: 0,
+			runLogDumpsCompleted: 0,
+			storageDumpsCompleted: 0,
+			r2ObjectsProcessed: 0,
+			artifactsProcessed: 0,
+			blobsWritten: 0,
+			blobsReused: 0,
+			warnings: 0,
+			neverBundledSources: 0,
+			summaryWritten: false,
 		})
-		if (stranded) {
-			if (mode === 'nightly' && stranded !== today) {
-				// Nightly defers today while draining an older stranded day; seed
-				// today's progress so catch-up can resume it later (resume-only).
-				const todaySummaryHead = await s3.head(stagingSummaryKey(today))
-				if (!todaySummaryHead.exists) {
-					const todayProgressHead = await s3.head(stagingProgressKey(today))
-					if (!todayProgressHead.exists) {
-						const initial = createInitialProgress(today, now)
-						try {
-							await s3.put(stagingProgressKey(today), JSON.stringify(initial), {
-								contentType: 'application/json',
-								ifNoneMatch: '*',
-							})
-						} catch (error) {
-							if (!(error instanceof DrBackupPreconditionFailedError)) {
-								throw error
-							}
+
+		if (mode === 'catch-up' && !shouldRunDrExportCatchUpCron(now)) {
+			return empty('outside-nightly-window')
+		}
+		if (!isDrExportConfigured(input.env)) {
+			return empty('not-configured')
+		}
+		const config = readDrBackupS3Config(input.env)
+		if (!config) return empty('not-configured')
+		const s3 = input.s3 ?? createDrBackupS3Client(config)
+
+		if (mode === 'nightly' || mode === 'catch-up') {
+			const stranded = yield* findStrandedStagingDay({
+				s3,
+				today,
+				lookbackDays: drExportCatchUpLookbackDays,
+			})
+			if (stranded) {
+				if (mode === 'nightly' && stranded !== today) {
+					// Nightly defers today while draining an older stranded day; seed
+					// today's progress so catch-up can resume it later (resume-only).
+					const todaySummaryHead = yield* s3.head(stagingSummaryKey(today))
+					if (!todaySummaryHead.exists) {
+						const todayProgressHead = yield* s3.head(stagingProgressKey(today))
+						if (!todayProgressHead.exists) {
+							const initial = createInitialProgress(today, now)
+							yield* Effect.gen(function* () {
+								yield* s3.put(
+									stagingProgressKey(today),
+									JSON.stringify(initial),
+									{
+										contentType: 'application/json',
+										ifNoneMatch: '*',
+									},
+								)
+							}).pipe(
+								recoverThrown((error) =>
+									Effect.gen(function* () {
+										if (!(error instanceof DrBackupPreconditionFailedError)) {
+											return yield* Effect.fail(error)
+										}
+									}),
+								),
+							)
 						}
 					}
 				}
+				day = stranded
+			} else if (mode === 'catch-up') {
+				return empty('no-stranded-day')
 			}
-			day = stranded
-		} else if (mode === 'catch-up') {
-			return empty('no-stranded-day')
 		}
-	}
-	if (mode === 'operator') {
-		const progressHead = await s3.head(stagingProgressKey(day))
-		if (!progressHead.exists) {
-			const summaryHead = await s3.head(stagingSummaryKey(day))
-			if (summaryHead.exists) return empty('already-complete')
-			return empty('no-staged-progress')
+		if (mode === 'operator') {
+			const progressHead = yield* s3.head(stagingProgressKey(day))
+			if (!progressHead.exists) {
+				const summaryHead = yield* s3.head(stagingSummaryKey(day))
+				if (summaryHead.exists) return empty('already-complete')
+				return empty('no-staged-progress')
+			}
 		}
-	}
 
-	const existingSummary = await s3.getText(stagingSummaryKey(day))
-	let legacySummaryEtag: string | null = null
-	if (existingSummary) {
-		let parsed: unknown
-		try {
-			parsed = JSON.parse(existingSummary.text) as unknown
-			const summary = parseStagingSummary(parsed)
-			if (summary.day === day) return empty('already-complete')
-			return empty('already-complete')
-		} catch {
-			try {
-				const summary = parseLegacyStagingSummary(parsed)
-				if (summary.day !== day || !existingSummary.etag) {
-					return empty('already-complete')
-				}
-				legacySummaryEtag = existingSummary.etag
-			} catch {
+		const existingSummary = yield* s3.getText(stagingSummaryKey(day))
+		let legacySummaryEtag: string | null = null
+		if (existingSummary) {
+			const parsedResult = Result.try((): unknown =>
+				JSON.parse(existingSummary.text),
+			)
+			const parsed = Result.isSuccess(parsedResult)
+				? parsedResult.success
+				: undefined
+			if (
+				Result.isSuccess(parsedResult) &&
+				Result.isSuccess(Result.try(() => parseStagingSummary(parsed)))
+			) {
 				return empty('already-complete')
 			}
+			const legacySummary = Result.try(() => parseLegacyStagingSummary(parsed))
+			if (
+				Result.isFailure(legacySummary) ||
+				legacySummary.success.day !== day ||
+				!existingSummary.etag
+			) {
+				return empty('already-complete')
+			}
+			legacySummaryEtag = existingSummary.etag
 		}
-	}
 
-	const timeBudgetMs = input.timeBudgetMs ?? drExportRunTimeBudgetMs
-	const startedAtMs = Date.now()
-	const session = await loadOrCreateProgress({ s3, day, now })
-	const { progress } = session
-	progress.legacySummaryEtag = legacySummaryEtag
-	const counts = {
-		mailboxDumpsCompleted: 0,
-		runLogDumpsCompleted: 0,
-		storageDumpsCompleted: 0,
-		r2ObjectsProcessed: 0,
-		artifactsProcessed: 0,
-	}
-	let timeBudgetExhausted = false
+		const timeBudgetMs = input.timeBudgetMs ?? drExportRunTimeBudgetMs
+		const startedAtMs = yield* Clock.currentTimeMillis
+		const session = yield* loadOrCreateProgress({ s3, day, now })
+		const { progress } = session
+		progress.legacySummaryEtag = legacySummaryEtag
+		const counts = {
+			mailboxDumpsCompleted: 0,
+			runLogDumpsCompleted: 0,
+			storageDumpsCompleted: 0,
+			r2ObjectsProcessed: 0,
+			artifactsProcessed: 0,
+		}
+		let timeBudgetExhausted = false
 
-	try {
-		const leaseExpiresAtMs = Date.parse(progress.leaseExpiresAt ?? '')
-		if (
-			progress.leaseId &&
-			Number.isFinite(leaseExpiresAtMs) &&
-			leaseExpiresAtMs > Date.now()
-		) {
-			return empty('progress-lease-active')
-		}
-		if (progress.phase === 'storage') {
-			// A lease still set here means the previous tick died or threw
-			// before releasing it. Only those count toward a stall; a tick that
-			// spent its budget elsewhere released the lease cleanly.
-			trackStorageStall(progress, {
-				previousTickAborted: Boolean(progress.leaseId),
-			})
-		}
-		progress.leaseId = crypto.randomUUID()
-		await persistProgress(s3, session, { advanced: false })
+		const tried5 = yield* Effect.gen(function* () {
+			const leaseExpiresAtMs = Date.parse(progress.leaseExpiresAt ?? '')
+			if (
+				progress.leaseId &&
+				Number.isFinite(leaseExpiresAtMs) &&
+				leaseExpiresAtMs > (yield* Clock.currentTimeMillis)
+			) {
+				return { done: true as const, value: empty('progress-lease-active') }
+			}
+			if (progress.phase === 'storage') {
+				// A lease still set here means the previous tick died or threw
+				// before releasing it. Only those count toward a stall; a tick that
+				// spent its budget elsewhere released the lease cleanly.
+				trackStorageStall(progress, {
+					previousTickAborted: Boolean(progress.leaseId),
+				})
+			}
+			progress.leaseId = crypto.randomUUID()
+			yield* persistProgress(s3, session, { advanced: false })
 
-		const owners =
-			progress.phase === 'mailbox' || progress.phase === 'run-log'
-				? await listPlatformOwnerInventory(input.env.APP_DB)
-				: []
-		if (progress.phase === 'mailbox') {
-			timeBudgetExhausted = await exportMailboxPhase({
-				env: input.env,
-				s3,
-				session,
-				owners,
-				startedAtMs,
-				timeBudgetMs,
-				counts,
-			})
-		}
-		if (!timeBudgetExhausted && progress.phase === 'run-log') {
-			timeBudgetExhausted = await exportRunLogPhase({
-				env: input.env,
-				s3,
-				session,
-				owners,
-				startedAtMs,
-				timeBudgetMs,
-				counts,
-			})
-		}
-		if (!timeBudgetExhausted && progress.phase === 'storage') {
-			const inventory = await listPlatformStorageInventory({
-				db: input.env.APP_DB,
-				jobs: jobsData(input.env),
-			})
-			timeBudgetExhausted = await exportStoragePhase({
-				env: input.env,
-				s3,
-				session,
-				inventory,
-				startedAtMs,
-				timeBudgetMs,
-				counts,
-			})
-		}
-		if (!timeBudgetExhausted && progress.phase === 'r2') {
-			timeBudgetExhausted = await exportR2Phase({
-				env: input.env,
-				s3,
-				session,
-				startedAtMs,
-				timeBudgetMs,
-				counts,
-			})
-		}
-		if (!timeBudgetExhausted && progress.phase === 'artifacts') {
-			const inventory = await listPlatformArtifactInventory(input.env.APP_DB)
-			timeBudgetExhausted = await exportArtifactsPhase({
-				env: input.env,
-				s3,
-				session,
-				inventory,
-				startedAtMs,
-				timeBudgetMs,
-				counts,
-			})
-		}
-		let summaryWritten = false
-		if (!timeBudgetExhausted && progress.phase === 'finalize') {
-			await finalizeExport({ env: input.env, s3, session, now })
-			summaryWritten = true
-		}
-		progress.leaseId = null
-		progress.leaseExpiresAt = null
-		await persistProgress(s3, session, { advanced: false })
+			const owners =
+				progress.phase === 'mailbox' || progress.phase === 'run-log'
+					? yield* listPlatformOwnerInventory(input.env.APP_DB)
+					: []
+			if (progress.phase === 'mailbox') {
+				timeBudgetExhausted = yield* exportMailboxPhase({
+					env: input.env,
+					s3,
+					session,
+					owners,
+					startedAtMs,
+					timeBudgetMs,
+					counts,
+				})
+			}
+			if (!timeBudgetExhausted && progress.phase === 'run-log') {
+				timeBudgetExhausted = yield* exportRunLogPhase({
+					env: input.env,
+					s3,
+					session,
+					owners,
+					startedAtMs,
+					timeBudgetMs,
+					counts,
+				})
+			}
+			if (!timeBudgetExhausted && progress.phase === 'storage') {
+				const inventory = yield* listPlatformStorageInventory({
+					db: input.env.APP_DB,
+					jobs: jobsData(input.env),
+				})
+				timeBudgetExhausted = yield* exportStoragePhase({
+					env: input.env,
+					s3,
+					session,
+					inventory,
+					startedAtMs,
+					timeBudgetMs,
+					counts,
+				})
+			}
+			if (!timeBudgetExhausted && progress.phase === 'r2') {
+				timeBudgetExhausted = yield* exportR2Phase({
+					env: input.env,
+					s3,
+					session,
+					startedAtMs,
+					timeBudgetMs,
+					counts,
+				})
+			}
+			if (!timeBudgetExhausted && progress.phase === 'artifacts') {
+				const inventory = yield* listPlatformArtifactInventory(input.env.APP_DB)
+				timeBudgetExhausted = yield* exportArtifactsPhase({
+					env: input.env,
+					s3,
+					session,
+					inventory,
+					startedAtMs,
+					timeBudgetMs,
+					counts,
+				})
+			}
+			let summaryWritten = false
+			if (!timeBudgetExhausted && progress.phase === 'finalize') {
+				yield* finalizeExport({ env: input.env, s3, session, now })
+				summaryWritten = true
+			}
+			progress.leaseId = null
+			progress.leaseExpiresAt = null
+			yield* persistProgress(s3, session, { advanced: false })
 
-		const result: DrExportTickResult = {
-			day,
-			mode,
-			phase: progress.phase,
-			timeBudgetExhausted,
-			skipped: false,
-			mailboxDumpsCompleted: counts.mailboxDumpsCompleted,
-			runLogDumpsCompleted: counts.runLogDumpsCompleted,
-			storageDumpsCompleted: counts.storageDumpsCompleted,
-			r2ObjectsProcessed: counts.r2ObjectsProcessed,
-			artifactsProcessed: counts.artifactsProcessed,
-			blobsWritten: progress.blobsWritten,
-			blobsReused: progress.blobsReused,
-			warnings: progress.warnings.length,
-			neverBundledSources: progress.neverBundledSources.length,
-			summaryWritten,
-		}
-		console.info('dr_export_tick', JSON.stringify(result))
-		return result
-	} catch (error) {
-		if (error instanceof DrBackupPreconditionFailedError) {
-			// Another scheduled invocation owns this day's progress.json.
-			console.info(
-				'dr_export_tick',
-				JSON.stringify({
-					day,
-					mode,
-					skipped: true,
-					reason: 'progress-precondition-failed',
+			const result: DrExportTickResult = {
+				day,
+				mode,
+				phase: progress.phase,
+				timeBudgetExhausted,
+				skipped: false,
+				mailboxDumpsCompleted: counts.mailboxDumpsCompleted,
+				runLogDumpsCompleted: counts.runLogDumpsCompleted,
+				storageDumpsCompleted: counts.storageDumpsCompleted,
+				r2ObjectsProcessed: counts.r2ObjectsProcessed,
+				artifactsProcessed: counts.artifactsProcessed,
+				blobsWritten: progress.blobsWritten,
+				blobsReused: progress.blobsReused,
+				warnings: progress.warnings.length,
+				neverBundledSources: progress.neverBundledSources.length,
+				summaryWritten,
+			}
+			console.info('dr_export_tick', JSON.stringify(result))
+			return { done: true as const, value: result }
+		}).pipe(
+			recoverThrown((error) =>
+				Effect.gen(function* () {
+					if (error instanceof DrBackupPreconditionFailedError) {
+						// Another scheduled invocation owns this day's progress.json.
+						console.info(
+							'dr_export_tick',
+							JSON.stringify({
+								day,
+								mode,
+								skipped: true,
+								reason: 'progress-precondition-failed',
+							}),
+						)
+						return {
+							done: true as const,
+							value: empty('progress-precondition-failed'),
+						}
+					}
+					return yield* Effect.fail(error)
 				}),
-			)
-			return empty('progress-precondition-failed')
-		}
-		throw error
-	}
-}
+			),
+		)
+		return tried5.value
+	},
+)
 
 export type DrExportWatchdogResult = {
 	day: string
@@ -2027,12 +2136,14 @@ export type DrExportWatchdogResult = {
  * earlier days are still stranded: catch-up prefers the oldest stranded day,
  * so that combination means catch-up is stuck and should stay loud once per day.
  */
-export async function runDrExportWatchdogTick(input: {
+export const runDrExportWatchdogTick = Effect.fn(
+	'exporter.runDrExportWatchdogTick',
+)(function* (input: {
 	env: Env
 	now?: Date
 	s3?: DrBackupS3Client
-}): Promise<DrExportWatchdogResult> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<DrExportWatchdogResult, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const day = formatUtcDay(now)
 	if (!isDrExportConfigured(input.env)) {
 		return {
@@ -2052,12 +2163,12 @@ export async function runDrExportWatchdogTick(input: {
 		}
 	}
 	const s3 = input.s3 ?? createDrBackupS3Client(config)
-	const summary = await s3.getText(stagingSummaryKey(day))
+	const summary = yield* s3.getText(stagingSummaryKey(day))
 	const strandedPreviousDays: Array<string> = []
 	for (let offset = drExportCatchUpLookbackDays; offset >= 1; offset -= 1) {
 		const candidate = utcDayMinus(day, offset)
-		if ((await s3.head(stagingSummaryKey(candidate))).exists) continue
-		if ((await s3.head(stagingProgressKey(candidate))).exists) {
+		if ((yield* s3.head(stagingSummaryKey(candidate))).exists) continue
+		if ((yield* s3.head(stagingProgressKey(candidate))).exists) {
 			strandedPreviousDays.push(candidate)
 		}
 	}
@@ -2072,14 +2183,13 @@ export async function runDrExportWatchdogTick(input: {
 		const nowMs = now.getTime()
 		let olderCatchUpActive = false
 		for (const strandedDay of strandedPreviousDays) {
-			const progressText = await s3.getText(stagingProgressKey(strandedDay))
+			const progressText = yield* s3.getText(stagingProgressKey(strandedDay))
 			if (!progressText) continue
-			let parsed: unknown
-			try {
-				parsed = JSON.parse(progressText.text) as unknown
-			} catch {
-				continue
-			}
+			const parsedResult = Result.try((): unknown =>
+				JSON.parse(progressText.text),
+			)
+			if (Result.isFailure(parsedResult)) continue
+			const parsed = parsedResult.success
 			const progress = parseProgress(parsed)
 			if (!progress) continue
 			// Prefer advancedAt (survives lease clear after a successful tick).
@@ -2135,7 +2245,7 @@ export async function runDrExportWatchdogTick(input: {
 			`DR staging catch-up is stuck.${strandedDetail} Each listed day has exporter progress but no summary; resume it via POST /__maintenance/dr-export.`,
 		)
 	}
-	const progressText = await s3.getText(stagingProgressKey(day))
+	const progressText = yield* s3.getText(stagingProgressKey(day))
 	let phase = 'missing'
 	let detail = ''
 	if (progressText) {
@@ -2148,7 +2258,7 @@ export async function runDrExportWatchdogTick(input: {
 	throw new Error(
 		`DR staging summary missing for ${day} after the export window closed (progress phase=${phase}${detail}). The night's non-D1 backup is incomplete and the day cannot be sealed. Daytime catch-up ticks resume the oldest stranded day in the lookback first; if a day stays stranded, finish it via POST /__maintenance/dr-export.${strandedDetail}`,
 	)
-}
+})
 
 export function __testOnlyCreateInitialProgress(day: string, now: Date) {
 	return createInitialProgress(day, now)

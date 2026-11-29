@@ -6,8 +6,11 @@
  * secrets.
  */
 
+import * as Effect from 'effect/Effect'
+import { recoverThrown } from '#worker/admin/recover-thrown.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import { mapWithConcurrency } from '#worker/concurrency.ts'
 import { listPackageCodemodRunItems } from '#worker/package-codemods/ledger.ts'
 import {
 	packageFailureSummaryMaxPackageIds,
@@ -54,10 +57,12 @@ export type PackagePlacementFailuresReport = {
 
 type FlaggedPackage = { ownerId: OwnerId; packageId: string; kodyId: string }
 
-export async function loadPackagePlacementFailures(input: {
+export const loadPackagePlacementFailures = Effect.fn(
+	'package-placement-failures.loadPackagePlacementFailures',
+)(function* (input: {
 	env: Env
 	window: PackagePlacementFailuresInput
-}): Promise<PackagePlacementFailuresReport> {
+}): Effect.fn.Return<PackagePlacementFailuresReport, unknown> {
 	const { env, window } = input
 	const sinceMs = Date.parse(window.since)
 	const untilMs = Date.parse(window.until)
@@ -71,7 +76,7 @@ export async function loadPackagePlacementFailures(input: {
 	const since = new Date(sinceMs).toISOString()
 	const until = new Date(untilMs).toISOString()
 
-	const flagged = await loadFlaggedPackages(env.APP_DB, window)
+	const flagged = yield* loadFlaggedPackages(env.APP_DB, window)
 	const flaggedByOwner = new Map<OwnerId, Array<FlaggedPackage>>()
 	for (const item of flagged) {
 		const list = flaggedByOwner.get(item.ownerId) ?? []
@@ -90,50 +95,60 @@ export async function loadPackagePlacementFailures(input: {
 		flaggedPackagesTruncated = true
 	}
 
-	const { ownerIds, truncated } = await listPackageOwners(
+	const { ownerIds, truncated } = yield* listPackageOwners(
 		env.APP_DB,
 		flaggedByOwner.keys(),
 	)
-	const summaries = await mapWithConcurrency(
+	const summaries = yield* Effect.forEach(
 		ownerIds,
-		packagePlacementFailuresConcurrency,
-		async (ownerId) => {
-			try {
-				const summary = await summarizePackageFailures({
-					env,
-					userId: ownerId,
-					window: {
-						since,
-						until,
-						packageIds: (flaggedByOwner.get(ownerId) ?? []).map(
-							(item) => item.packageId,
-						),
-					},
-				})
-				return { ownerId, summary }
-			} catch (error) {
-				console.warn('admin-package-placement-failures-owner-unavailable', {
-					ownerId,
-					error,
-				})
-				return { ownerId, summary: null }
-			}
-		},
+		Effect.fnUntraced(function* (ownerId) {
+			const tried = yield* Effect.gen(function* () {
+				const summary = yield* legacy('summarizePackageFailures', () =>
+					summarizePackageFailures({
+						env,
+						userId: ownerId,
+						window: {
+							since,
+							until,
+							packageIds: (flaggedByOwner.get(ownerId) ?? []).map(
+								(item) => item.packageId,
+							),
+						},
+					}),
+				)
+				return { done: true as const, value: { ownerId, summary } }
+			}).pipe(
+				recoverThrown((error) =>
+					Effect.sync(() => {
+						console.warn('admin-package-placement-failures-owner-unavailable', {
+							ownerId,
+							error,
+						})
+						return { done: true as const, value: { ownerId, summary: null } }
+					}),
+				),
+			)
+			return tried.value
+		}),
+		{ concurrency: packagePlacementFailuresConcurrency },
 	)
 
 	const rows = foldPackageFailureSummaries({ summaries, flaggedByOwner })
-	const [handles, kodyIds] = await Promise.all([
-		loadOwnerHandles(
-			env.APP_DB,
-			rows.map((row) => row.ownerId),
-		),
-		loadPackageKodyIds(
-			env.APP_DB,
-			rows.flatMap((row) =>
-				row.packageId != null && row.kodyId == null ? [row.packageId] : [],
+	const [handles, kodyIds] = yield* Effect.all(
+		[
+			loadOwnerHandles(
+				env.APP_DB,
+				rows.map((row) => row.ownerId),
 			),
-		),
-	])
+			loadPackageKodyIds(
+				env.APP_DB,
+				rows.flatMap((row) =>
+					row.packageId != null && row.kodyId == null ? [row.packageId] : [],
+				),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const ownersLoaded = summaries.filter((entry) => entry.summary).length
 	return {
 		since,
@@ -153,7 +168,7 @@ export async function loadPackagePlacementFailures(input: {
 				(row.packageId == null ? null : (kodyIds.get(row.packageId) ?? null)),
 		})),
 	}
-}
+})
 
 /**
  * Keeps packages with a refusal or a flag, and the owner's package-less
@@ -213,21 +228,27 @@ function zeroCounts(): RunLogFailureCounts {
 	return { count: 0, firstAt: null, lastAt: null }
 }
 
-async function loadFlaggedPackages(
+const loadFlaggedPackages = Effect.fn(
+	'package-placement-failures.loadFlaggedPackages',
+)(function* (
 	db: D1Database,
 	window: PackagePlacementFailuresInput,
-): Promise<Array<FlaggedPackage>> {
+): Effect.fn.Return<Array<FlaggedPackage>, unknown> {
 	const byId = new Map<string, FlaggedPackage>()
 	const explicitIds = [...new Set(window.packageIds ?? [])]
 	if (explicitIds.length > 0) {
-		const { results } = await db
-			.prepare(
-				`SELECT id, user_id, kody_id
+		const { results } = yield* d1(
+			'package-placement-failures.loadFlaggedPackages',
+			() =>
+				db
+					.prepare(
+						`SELECT id, user_id, kody_id
 				 FROM saved_packages
 				 WHERE id IN (${explicitIds.map(() => '?').join(', ')})${andLiveDeletedAtSql()}`,
-			)
-			.bind(...explicitIds)
-			.all<{ id: string; user_id: string; kody_id: string }>()
+					)
+					.bind(...explicitIds)
+					.all<{ id: string; user_id: string; kody_id: string }>(),
+		)
 		for (const row of results ?? []) {
 			byId.set(row.id, {
 				ownerId: row.user_id as OwnerId,
@@ -241,11 +262,13 @@ async function loadFlaggedPackages(
 		const findingPrefix = `${codemodRun.finding}:`
 		let afterId: string | null = null
 		for (;;) {
-			const items = await listPackageCodemodRunItems(db, {
-				runId: codemodRun.runId,
-				afterId,
-				limit: codemodRunItemsPageSize,
-			})
+			const items = yield* legacy('listPackageCodemodRunItems', () =>
+				listPackageCodemodRunItems(db, {
+					runId: codemodRun.runId,
+					afterId,
+					limit: codemodRunItemsPageSize,
+				}),
+			)
 			for (const item of items) {
 				if (
 					item.findings.some((finding) =>
@@ -265,22 +288,28 @@ async function loadFlaggedPackages(
 		}
 	}
 	return [...byId.values()]
-}
+})
 
 /** Exported for unit tests of the owner-cap / truncated bookkeeping. */
-export async function listPackageOwners(
+export const listPackageOwners = Effect.fn(
+	'package-placement-failures.listPackageOwners',
+)(function* (
 	db: D1Database,
 	flaggedOwnerIds: Iterable<OwnerId>,
-): Promise<{ ownerIds: Array<OwnerId>; truncated: boolean }> {
-	const { results } = await db
-		.prepare(
-			`SELECT DISTINCT user_id
+): Effect.fn.Return<{ ownerIds: Array<OwnerId>; truncated: boolean }, unknown> {
+	const { results } = yield* d1(
+		'package-placement-failures.listPackageOwners',
+		() =>
+			db
+				.prepare(
+					`SELECT DISTINCT user_id
 			 FROM saved_packages
 			 WHERE deleting_at IS NULL${andLiveDeletedAtSql()}
 			 ORDER BY user_id LIMIT ?`,
-		)
-		.bind(packagePlacementFailuresMaxOwners + 1)
-		.all<{ user_id: string }>()
+				)
+				.bind(packagePlacementFailuresMaxOwners + 1)
+				.all<{ user_id: string }>(),
+	)
 	const owners = (results ?? [])
 		.map((row) => row.user_id)
 		.filter((id) => typeof id === 'string' && id !== '')
@@ -312,44 +341,56 @@ export async function listPackageOwners(
 		ownerIds.push(id)
 	}
 	return { ownerIds, truncated }
-}
+})
 
-async function loadOwnerHandles(
+const loadOwnerHandles = Effect.fn(
+	'package-placement-failures.loadOwnerHandles',
+)(function* (
 	db: D1Database,
 	ownerIds: ReadonlyArray<OwnerId>,
-): Promise<Map<OwnerId, string>> {
+): Effect.fn.Return<Map<OwnerId, string>, unknown> {
 	const ids = [...new Set(ownerIds)]
 	const handles = new Map<OwnerId, string>()
 	for (let offset = 0; offset < ids.length; offset += 50) {
 		const chunk = ids.slice(offset, offset + 50)
-		const { results } = await db
-			.prepare(
-				`SELECT id, slug FROM orgs
+		const { results } = yield* d1(
+			'package-placement-failures.loadOwnerHandles',
+			() =>
+				db
+					.prepare(
+						`SELECT id, slug FROM orgs
 				 WHERE id IN (${chunk.map(() => '?').join(', ')})${andLiveDeletedAtSql()}`,
-			)
-			.bind(...chunk)
-			.all<{ id: string; slug: string }>()
+					)
+					.bind(...chunk)
+					.all<{ id: string; slug: string }>(),
+		)
 		for (const row of results ?? []) handles.set(row.id as OwnerId, row.slug)
 	}
 	return handles
-}
+})
 
-async function loadPackageKodyIds(
+const loadPackageKodyIds = Effect.fn(
+	'package-placement-failures.loadPackageKodyIds',
+)(function* (
 	db: D1Database,
 	packageIds: ReadonlyArray<string>,
-): Promise<Map<string, string>> {
+): Effect.fn.Return<Map<string, string>, unknown> {
 	const ids = [...new Set(packageIds)]
 	const kodyIds = new Map<string, string>()
 	for (let offset = 0; offset < ids.length; offset += 50) {
 		const chunk = ids.slice(offset, offset + 50)
-		const { results } = await db
-			.prepare(
-				`SELECT id, kody_id FROM saved_packages
+		const { results } = yield* d1(
+			'package-placement-failures.loadPackageKodyIds',
+			() =>
+				db
+					.prepare(
+						`SELECT id, kody_id FROM saved_packages
 				 WHERE id IN (${chunk.map(() => '?').join(', ')})${andLiveDeletedAtSql()}`,
-			)
-			.bind(...chunk)
-			.all<{ id: string; kody_id: string }>()
+					)
+					.bind(...chunk)
+					.all<{ id: string; kody_id: string }>(),
+		)
 		for (const row of results ?? []) kodyIds.set(row.id, row.kody_id)
 	}
 	return kodyIds
-}
+})

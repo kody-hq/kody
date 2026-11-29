@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import { recoverThrown } from '#worker/admin/recover-thrown.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type {
 	SetGlobalFeatureFlagInput,
 	SetFeatureFlagOverrideInput,
@@ -5,7 +9,10 @@ import type {
 	SetFeatureFlagOrgOverrideInput,
 	ClearFeatureFlagOrgOverrideInput,
 } from '#universal/admin-setting-mutations.ts'
-import { adminOperationResult } from './operation-result.ts'
+import {
+	adminOperationFailure,
+	adminOperationResult,
+} from './operation-result.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
@@ -24,15 +31,19 @@ import { deleteStaleFeatureFlagWithAudit } from '#worker/feature-flags/delete-st
 import { parsePersonId } from '@kody-internal/shared/owner-person-ids.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
-export async function setAdminGlobalFeatureFlag(input: {
+export const setAdminGlobalFeatureFlag = Effect.fn(
+	'feature-flags-operations.setAdminGlobalFeatureFlag',
+)(function* (input: {
 	env: Env
 	request: Request
 	fields: SetGlobalFeatureFlagInput
 }) {
-	const actor = await requireUserWithRole(input.request, input.env, 'admin')
+	const actor = yield* legacy('requireUserWithRole', () =>
+		requireUserWithRole(input.request, input.env, 'admin'),
+	)
 	const key = input.fields.key.trim()
 	if (!key || !isFeatureFlagKey(key)) {
-		return adminOperationResult(
+		return yield* adminOperationFailure(
 			{ ok: false, error: 'Unknown or invalid feature flag key.' },
 			400,
 		)
@@ -40,7 +51,7 @@ export async function setAdminGlobalFeatureFlag(input: {
 
 	const enabled = input.fields.enabled
 	if (typeof enabled !== 'boolean') {
-		return adminOperationResult(
+		return yield* adminOperationFailure(
 			{ ok: false, error: 'enabled must be a boolean.' },
 			400,
 		)
@@ -53,7 +64,7 @@ export async function setAdminGlobalFeatureFlag(input: {
 			rolloutPercent < 0 ||
 			rolloutPercent > 100)
 	) {
-		return adminOperationResult(
+		return yield* adminOperationFailure(
 			{
 				ok: false,
 				error: 'rolloutPercent must be an integer between 0 and 100, or null.',
@@ -64,63 +75,83 @@ export async function setAdminGlobalFeatureFlag(input: {
 
 	const fields = input.fields
 
-	try {
-		await setFeatureFlagGlobalState(input.env.APP_DB, {
-			key,
-			enabled,
-			rolloutPercent,
-			...(Object.hasOwn(fields, 'note') ? { note: fields.note } : {}),
-			...(Object.hasOwn(fields, 'audience')
-				? { audience: fields.audience }
-				: {}),
-			updatedBy: actor.userId,
-		})
-	} catch (error) {
-		return adminOperationResult(
-			{
-				ok: false,
-				error:
-					error instanceof Error
-						? error.message
-						: 'Unable to update feature flag.',
-			},
-			400,
+	const tried = yield* Effect.gen(function* () {
+		yield* legacy('setFeatureFlagGlobalState', () =>
+			setFeatureFlagGlobalState(input.env.APP_DB, {
+				key,
+				enabled,
+				rolloutPercent,
+				...(Object.hasOwn(fields, 'note') ? { note: fields.note } : {}),
+				...(Object.hasOwn(fields, 'audience')
+					? { audience: fields.audience }
+					: {}),
+				updatedBy: actor.userId,
+			}),
 		)
-	}
+		return { done: false as const }
+	}).pipe(
+		recoverThrown((error) =>
+			Effect.gen(function* () {
+				return {
+					done: true as const,
+					value: yield* adminOperationFailure(
+						{
+							ok: false,
+							error:
+								error instanceof Error
+									? error.message
+									: 'Unable to update feature flag.',
+						},
+						400,
+					),
+				}
+			}),
+		),
+	)
+	if (tried.done) return tried.value
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	void logAuditEvent({
-		db: auditDatabaseFromEnv(input.env),
-		category: 'admin',
-		action: 'feature_flag_set_global',
-		result: 'success',
-		email: actor.email,
-		ip: requestIp,
-		path: '/admin/feature-flags',
-		reason: [
-			`key=${key}`,
-			`enabled=${enabled}`,
-			`rollout_percent=${rolloutPercent === null ? 'null' : String(rolloutPercent)}`,
-			Object.hasOwn(fields, 'audience')
-				? `audience=${String(fields.audience)}`
-				: null,
-		]
-			.filter((part) => part !== null)
-			.join(';'),
-	})
+	yield* Effect.forkDetach(
+		legacy('logAuditEvent', () =>
+			logAuditEvent({
+				db: auditDatabaseFromEnv(input.env),
+				category: 'admin',
+				action: 'feature_flag_set_global',
+				result: 'success',
+				email: actor.email,
+				ip: requestIp,
+				path: '/admin/feature-flags',
+				reason: [
+					`key=${key}`,
+					`enabled=${enabled}`,
+					`rollout_percent=${rolloutPercent === null ? 'null' : String(rolloutPercent)}`,
+					Object.hasOwn(fields, 'audience')
+						? `audience=${String(fields.audience)}`
+						: null,
+				]
+					.filter((part) => part !== null)
+					.join(';'),
+			}),
+		),
+		{ startImmediately: true },
+	)
 
 	return adminOperationResult({ ok: true as const })
-}
+})
 
-export async function setAdminFeatureFlagOverride(input: {
+export const setAdminFeatureFlagOverride = Effect.fn(
+	'feature-flags-operations.setAdminFeatureFlagOverride',
+)(function* (input: {
 	env: Env
 	request: Request
 	fields: SetFeatureFlagOverrideInput
 }) {
-	const actor = await requireUserWithRole(input.request, input.env, 'admin')
+	const actor = yield* legacy('requireUserWithRole', () =>
+		requireUserWithRole(input.request, input.env, 'admin'),
+	)
 	const key = input.fields.key.trim()
 	if (!key || !isFeatureFlagKey(key)) {
-		return adminOperationResult(
+		return yield* adminOperationFailure(
 			{ ok: false, error: 'Unknown or invalid feature flag key.' },
 			400,
 		)
@@ -128,273 +159,347 @@ export async function setAdminFeatureFlagOverride(input: {
 
 	const enabled = input.fields.enabled
 	if (typeof enabled !== 'boolean') {
-		return adminOperationResult(
+		return yield* adminOperationFailure(
 			{ ok: false, error: 'enabled must be a boolean.' },
 			400,
 		)
 	}
 
-	const resolvedUserId = await resolveOverrideUserId(
+	const resolvedUserId = yield* resolveOverrideUserId(
 		input.env.APP_DB,
 		input.fields,
 	)
 	if (resolvedUserId.status === 'invalid') {
-		return adminOperationResult({ ok: false, error: resolvedUserId.error }, 400)
+		return yield* adminOperationFailure(
+			{ ok: false, error: resolvedUserId.error },
+			400,
+		)
 	}
 	if (resolvedUserId.status === 'not_found') {
-		return adminOperationResult({ ok: false, error: 'User not found.' }, 404)
+		return yield* adminOperationFailure(
+			{ ok: false, error: 'User not found.' },
+			404,
+		)
 	}
 	const targetUserId = resolvedUserId.dbUserId
 	const targetStableUserId = resolvedUserId.stableUserId
 
-	await setFeatureFlagUserOverride(input.env.APP_DB, {
-		key,
-		userId: targetUserId,
-		enabled,
-		updatedBy: actor.userId,
-	})
+	yield* legacy('setFeatureFlagUserOverride', () =>
+		setFeatureFlagUserOverride(input.env.APP_DB, {
+			key,
+			userId: targetUserId,
+			enabled,
+			updatedBy: actor.userId,
+		}),
+	)
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	void logAuditEvent({
-		db: auditDatabaseFromEnv(input.env),
-		category: 'admin',
-		action: 'feature_flag_set_user_override',
-		result: 'success',
-		email: actor.email,
-		ip: requestIp,
-		path: '/admin/feature-flags',
-		reason: [
-			`key=${key}`,
-			`target_stable_user_id=${targetStableUserId}`,
-			`enabled=${enabled}`,
-		].join(';'),
-	})
+	yield* Effect.forkDetach(
+		legacy('logAuditEvent', () =>
+			logAuditEvent({
+				db: auditDatabaseFromEnv(input.env),
+				category: 'admin',
+				action: 'feature_flag_set_user_override',
+				result: 'success',
+				email: actor.email,
+				ip: requestIp,
+				path: '/admin/feature-flags',
+				reason: [
+					`key=${key}`,
+					`target_stable_user_id=${targetStableUserId}`,
+					`enabled=${enabled}`,
+				].join(';'),
+			}),
+		),
+		{ startImmediately: true },
+	)
 
 	return adminOperationResult({ ok: true as const })
-}
+})
 
-export async function clearAdminFeatureFlagOverride(input: {
+export const clearAdminFeatureFlagOverride = Effect.fn(
+	'feature-flags-operations.clearAdminFeatureFlagOverride',
+)(function* (input: {
 	env: Env
 	request: Request
 	fields: ClearFeatureFlagOverrideInput
 }) {
-	const actor = await requireUserWithRole(input.request, input.env, 'admin')
+	const actor = yield* legacy('requireUserWithRole', () =>
+		requireUserWithRole(input.request, input.env, 'admin'),
+	)
 	const key = input.fields.key.trim()
 	if (!key || !isFeatureFlagKey(key)) {
-		return adminOperationResult(
+		return yield* adminOperationFailure(
 			{ ok: false, error: 'Unknown or invalid feature flag key.' },
 			400,
 		)
 	}
 
-	const resolvedUserId = await resolveOverrideUserId(
+	const resolvedUserId = yield* resolveOverrideUserId(
 		input.env.APP_DB,
 		input.fields,
 	)
 	if (resolvedUserId.status === 'invalid') {
-		return adminOperationResult({ ok: false, error: resolvedUserId.error }, 400)
+		return yield* adminOperationFailure(
+			{ ok: false, error: resolvedUserId.error },
+			400,
+		)
 	}
 	if (resolvedUserId.status === 'not_found') {
-		return adminOperationResult({ ok: false, error: 'User not found.' }, 404)
+		return yield* adminOperationFailure(
+			{ ok: false, error: 'User not found.' },
+			404,
+		)
 	}
 
-	const cleared = await clearFeatureFlagUserOverride(input.env.APP_DB, {
-		key,
-		userId: resolvedUserId.dbUserId,
-	})
+	const cleared = yield* legacy('clearFeatureFlagUserOverride', () =>
+		clearFeatureFlagUserOverride(input.env.APP_DB, {
+			key,
+			userId: resolvedUserId.dbUserId,
+		}),
+	)
 	if (!cleared) {
-		return adminOperationResult(
+		return yield* adminOperationFailure(
 			{ ok: false, error: 'User override not found.' },
 			404,
 		)
 	}
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	void logAuditEvent({
-		db: auditDatabaseFromEnv(input.env),
-		category: 'admin',
-		action: 'feature_flag_clear_user_override',
-		result: 'success',
-		email: actor.email,
-		ip: requestIp,
-		path: '/admin/feature-flags',
-		reason: [
-			`key=${key}`,
-			`target_stable_user_id=${resolvedUserId.stableUserId}`,
-		].join(';'),
-	})
+	yield* Effect.forkDetach(
+		legacy('logAuditEvent', () =>
+			logAuditEvent({
+				db: auditDatabaseFromEnv(input.env),
+				category: 'admin',
+				action: 'feature_flag_clear_user_override',
+				result: 'success',
+				email: actor.email,
+				ip: requestIp,
+				path: '/admin/feature-flags',
+				reason: [
+					`key=${key}`,
+					`target_stable_user_id=${resolvedUserId.stableUserId}`,
+				].join(';'),
+			}),
+		),
+		{ startImmediately: true },
+	)
 
 	return adminOperationResult({ ok: true as const })
-}
+})
 
-async function resolveOrgBySlug(
-	db: D1Database,
-	rawSlug: string,
-): Promise<{ orgId: string; slug: string } | null> {
-	const slug = rawSlug.trim().replace(/^@/, '').toLowerCase()
-	if (!slug) return null
-	const row = await db
-		.prepare(`SELECT id, slug FROM orgs WHERE slug = ?${andLiveDeletedAtSql()}`)
-		.bind(slug)
-		.first<{ id: string; slug: string }>()
-	return row ? { orgId: row.id, slug: row.slug } : null
-}
+const resolveOrgBySlug = Effect.fn('feature-flags-operations.resolveOrgBySlug')(
+	function* (
+		db: D1Database,
+		rawSlug: string,
+	): Effect.fn.Return<{ orgId: string; slug: string } | null, unknown> {
+		const slug = rawSlug.trim().replace(/^@/, '').toLowerCase()
+		if (!slug) return null
+		const row = yield* d1('feature-flags-operations.resolveOrgBySlug', () =>
+			db
+				.prepare(
+					`SELECT id, slug FROM orgs WHERE slug = ?${andLiveDeletedAtSql()}`,
+				)
+				.bind(slug)
+				.first<{ id: string; slug: string }>(),
+		)
+		return row ? { orgId: row.id, slug: row.slug } : null
+	},
+)
 
-export async function setAdminFeatureFlagOrgOverride(input: {
+export const setAdminFeatureFlagOrgOverride = Effect.fn(
+	'feature-flags-operations.setAdminFeatureFlagOrgOverride',
+)(function* (input: {
 	env: Env
 	request: Request
 	fields: SetFeatureFlagOrgOverrideInput
 }) {
-	const actor = await requireUserWithRole(input.request, input.env, 'admin')
+	const actor = yield* legacy('requireUserWithRole', () =>
+		requireUserWithRole(input.request, input.env, 'admin'),
+	)
 	const key = input.fields.key.trim()
 	if (!key || !isFeatureFlagKey(key)) {
-		return adminOperationResult(
+		return yield* adminOperationFailure(
 			{ ok: false, error: 'Unknown or invalid feature flag key.' },
 			400,
 		)
 	}
 	const enabled = input.fields.enabled
 	if (typeof enabled !== 'boolean') {
-		return adminOperationResult(
+		return yield* adminOperationFailure(
 			{ ok: false, error: 'enabled must be a boolean.' },
 			400,
 		)
 	}
-	const org = await resolveOrgBySlug(input.env.APP_DB, input.fields.orgSlug)
+	const org = yield* resolveOrgBySlug(input.env.APP_DB, input.fields.orgSlug)
 	if (!org) {
-		return adminOperationResult(
+		return yield* adminOperationFailure(
 			{ ok: false, error: 'Organization not found.' },
 			404,
 		)
 	}
 
-	await setFeatureFlagOrgOverride(input.env.APP_DB, {
-		key,
-		orgId: org.orgId,
-		enabled,
-		note: input.fields.note ?? undefined,
-		updatedByStableUserId: actor.mcpUser.userId,
-	})
+	yield* legacy('setFeatureFlagOrgOverride', () =>
+		setFeatureFlagOrgOverride(input.env.APP_DB, {
+			key,
+			orgId: org.orgId,
+			enabled,
+			note: input.fields.note ?? undefined,
+			updatedByStableUserId: actor.mcpUser.userId,
+		}),
+	)
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	void logAuditEvent({
-		db: auditDatabaseFromEnv(input.env),
-		category: 'admin',
-		action: 'feature_flag_set_org_override',
-		result: 'success',
-		email: actor.email,
-		ip: requestIp,
-		path: '/admin/feature-flags',
-		reason: [
-			`key=${key}`,
-			`target_org_id=${org.orgId}`,
-			`enabled=${enabled}`,
-		].join(';'),
-	})
+	yield* Effect.forkDetach(
+		legacy('logAuditEvent', () =>
+			logAuditEvent({
+				db: auditDatabaseFromEnv(input.env),
+				category: 'admin',
+				action: 'feature_flag_set_org_override',
+				result: 'success',
+				email: actor.email,
+				ip: requestIp,
+				path: '/admin/feature-flags',
+				reason: [
+					`key=${key}`,
+					`target_org_id=${org.orgId}`,
+					`enabled=${enabled}`,
+				].join(';'),
+			}),
+		),
+		{ startImmediately: true },
+	)
 
 	return adminOperationResult({ ok: true as const })
-}
+})
 
-export async function clearAdminFeatureFlagOrgOverride(input: {
+export const clearAdminFeatureFlagOrgOverride = Effect.fn(
+	'feature-flags-operations.clearAdminFeatureFlagOrgOverride',
+)(function* (input: {
 	env: Env
 	request: Request
 	fields: ClearFeatureFlagOrgOverrideInput
 }) {
-	const actor = await requireUserWithRole(input.request, input.env, 'admin')
+	const actor = yield* legacy('requireUserWithRole', () =>
+		requireUserWithRole(input.request, input.env, 'admin'),
+	)
 	const key = input.fields.key.trim()
 	if (!key || !isFeatureFlagKey(key)) {
-		return adminOperationResult(
+		return yield* adminOperationFailure(
 			{ ok: false, error: 'Unknown or invalid feature flag key.' },
 			400,
 		)
 	}
-	const org = await resolveOrgBySlug(input.env.APP_DB, input.fields.orgSlug)
+	const org = yield* resolveOrgBySlug(input.env.APP_DB, input.fields.orgSlug)
 	if (!org) {
-		return adminOperationResult(
+		return yield* adminOperationFailure(
 			{ ok: false, error: 'Organization not found.' },
 			404,
 		)
 	}
 
-	const cleared = await clearFeatureFlagOrgOverride(input.env.APP_DB, {
-		key,
-		orgId: org.orgId,
-	})
+	const cleared = yield* legacy('clearFeatureFlagOrgOverride', () =>
+		clearFeatureFlagOrgOverride(input.env.APP_DB, {
+			key,
+			orgId: org.orgId,
+		}),
+	)
 	if (!cleared) {
-		return adminOperationResult(
+		return yield* adminOperationFailure(
 			{ ok: false, error: 'Organization override not found.' },
 			404,
 		)
 	}
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	void logAuditEvent({
-		db: auditDatabaseFromEnv(input.env),
-		category: 'admin',
-		action: 'feature_flag_clear_org_override',
-		result: 'success',
-		email: actor.email,
-		ip: requestIp,
-		path: '/admin/feature-flags',
-		reason: [`key=${key}`, `target_org_id=${org.orgId}`].join(';'),
-	})
+	yield* Effect.forkDetach(
+		legacy('logAuditEvent', () =>
+			logAuditEvent({
+				db: auditDatabaseFromEnv(input.env),
+				category: 'admin',
+				action: 'feature_flag_clear_org_override',
+				result: 'success',
+				email: actor.email,
+				ip: requestIp,
+				path: '/admin/feature-flags',
+				reason: [`key=${key}`, `target_org_id=${org.orgId}`].join(';'),
+			}),
+		),
+		{ startImmediately: true },
+	)
 
 	return adminOperationResult({ ok: true as const })
-}
+})
 
-export async function deleteAdminStaleFeatureFlag(input: {
-	env: Env
-	request: Request
-	fields: { key: string }
-}) {
-	const actor = await requireUserWithRole(input.request, input.env, 'admin')
+export const deleteAdminStaleFeatureFlag = Effect.fn(
+	'feature-flags-operations.deleteAdminStaleFeatureFlag',
+)(function* (input: { env: Env; request: Request; fields: { key: string } }) {
+	const actor = yield* legacy('requireUserWithRole', () =>
+		requireUserWithRole(input.request, input.env, 'admin'),
+	)
 	const key = input.fields.key.trim()
 	if (!key) {
-		return adminOperationResult(
+		return yield* adminOperationFailure(
 			{ ok: false, error: 'Feature flag key is required.' },
 			400,
 		)
 	}
 
-	try {
-		const deleted = await deleteStaleFeatureFlagWithAudit({
-			env: input.env,
-			key,
-			actorEmail: actor.email,
-			ip: getRequestIp(input.request) ?? undefined,
-			path: '/admin/feature-flags',
-		})
-		if (!deleted) {
-			return adminOperationResult(
-				{ ok: false, error: 'Stale feature flag not found.' },
-				404,
-			)
-		}
-	} catch (error) {
-		return adminOperationResult(
-			{
-				ok: false,
-				error:
-					error instanceof Error
-						? error.message
-						: 'Unable to delete feature flag.',
-			},
-			400,
+	const tried2 = yield* Effect.gen(function* () {
+		const deleted = yield* legacy('deleteStaleFeatureFlagWithAudit', () =>
+			deleteStaleFeatureFlagWithAudit({
+				env: input.env,
+				key,
+				actorEmail: actor.email,
+				ip: getRequestIp(input.request) ?? undefined,
+				path: '/admin/feature-flags',
+			}),
 		)
-	}
+		if (!deleted) {
+			return {
+				done: true as const,
+				value: yield* adminOperationFailure(
+					{ ok: false, error: 'Stale feature flag not found.' },
+					404,
+				),
+			}
+		}
+		return { done: false as const }
+	}).pipe(
+		recoverThrown((error) =>
+			Effect.gen(function* () {
+				return {
+					done: true as const,
+					value: yield* adminOperationFailure(
+						{
+							ok: false,
+							error:
+								error instanceof Error
+									? error.message
+									: 'Unable to delete feature flag.',
+						},
+						400,
+					),
+				}
+			}),
+		),
+	)
+	if (tried2.done) return tried2.value
 
 	return adminOperationResult({ ok: true as const })
-}
+})
 
 type ResolveOverrideUserIdResult =
 	| { status: 'ok'; dbUserId: number; stableUserId: string }
 	| { status: 'invalid'; error: string }
 	| { status: 'not_found' }
 
-async function resolveOverrideUserId(
+const resolveOverrideUserId = Effect.fn(
+	'feature-flags-operations.resolveOverrideUserId',
+)(function* (
 	db: D1Database,
 	fields: ClearFeatureFlagOverrideInput,
-): Promise<ResolveOverrideUserIdResult> {
+): Effect.fn.Return<ResolveOverrideUserIdResult, unknown> {
 	const record = fields
 	const stableUserId = parsePersonId(fields.stableUserId)
 	const hasStableUserId =
@@ -422,12 +527,16 @@ async function resolveOverrideUserId(
 				error: 'stableUserId must be a valid stable user id.',
 			}
 		}
-		const row = await db
-			.prepare(
-				`SELECT id, stable_user_id FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
-			)
-			.bind(stableUserId)
-			.first<{ id: number; stable_user_id: string }>()
+		const row = yield* d1(
+			'feature-flags-operations.resolveOverrideUserId',
+			() =>
+				db
+					.prepare(
+						`SELECT id, stable_user_id FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
+					)
+					.bind(stableUserId)
+					.first<{ id: number; stable_user_id: string }>(),
+		)
 		if (!row) {
 			return { status: 'not_found' }
 		}
@@ -444,12 +553,14 @@ async function resolveOverrideUserId(
 			error: 'Provide either stableUserId or username.',
 		}
 	}
-	const row = await db
-		.prepare(
-			`SELECT id, stable_user_id FROM users WHERE username = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(username)
-		.first<{ id: number; stable_user_id: string }>()
+	const row = yield* d1('feature-flags-operations.resolveOverrideUserId', () =>
+		db
+			.prepare(
+				`SELECT id, stable_user_id FROM users WHERE username = ?${andLiveDeletedAtSql()}`,
+			)
+			.bind(username)
+			.first<{ id: number; stable_user_id: string }>(),
+	)
 	if (!row) {
 		return { status: 'not_found' }
 	}
@@ -458,4 +569,4 @@ async function resolveOverrideUserId(
 		dbUserId: row.id,
 		stableUserId: row.stable_user_id,
 	}
-}
+})

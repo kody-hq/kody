@@ -1,3 +1,8 @@
+import * as Effect from 'effect/Effect'
+import { recoverThrown } from '#worker/admin/recover-thrown.ts'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { utcSqliteTimestamp } from '@kody-internal/shared/date-keys.ts'
 import {
 	creditAdminGrantIdempotencyKeyMaxLength,
@@ -92,7 +97,9 @@ export type AdminOrgPlatformAudit =
 	| { email: string; ip?: string; path: string }
 	| false
 
-export async function writeOrgManualPlan(input: {
+export const writeOrgManualPlan = Effect.fn(
+	'org-billing-mutations.writeOrgManualPlan',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	plan: PlanName
@@ -104,13 +111,15 @@ export async function writeOrgManualPlan(input: {
 		action: string
 		details: Record<string, unknown>
 	}
-}): Promise<void> {
-	const row = await input.db
-		.prepare(
-			`SELECT ${userEntitlementColumnsSql()} FROM orgs WHERE id = ? AND deleted_at IS NULL`,
-		)
-		.bind(input.orgId)
-		.first<UserEntitlementRow>()
+}): Effect.fn.Return<void, unknown> {
+	const row = yield* d1('org-billing-mutations.writeOrgManualPlan', () =>
+		input.db
+			.prepare(
+				`SELECT ${userEntitlementColumnsSql()} FROM orgs WHERE id = ? AND deleted_at IS NULL`,
+			)
+			.bind(input.orgId)
+			.first<UserEntitlementRow>(),
+	)
 	if (!row) throw new AdminOrgBillingMutationError(404, 'Org not found.')
 	const nextLadder = resolveEntitlementLadderAfterPaidAccessChange({
 		currentLadder: parseEntitlementLadder(row.entitlement_ladder),
@@ -118,42 +127,47 @@ export async function writeOrgManualPlan(input: {
 		previousStripePlan: parseStripePlanName(row.stripe_plan),
 		nextStripePlan: parseStripePlanName(row.stripe_plan),
 	})
-	await forgiveCreditUsageBeforeUnlock({
-		db: input.db,
-		userId: input.orgId,
-		current: row,
-		next: { ...row, plan: input.plan, entitlement_ladder: nextLadder },
-		now: input.now,
-	})
+	yield* legacy('forgiveCreditUsageBeforeUnlock', () =>
+		forgiveCreditUsageBeforeUnlock({
+			db: input.db,
+			userId: input.orgId,
+			current: row,
+			next: { ...row, plan: input.plan, entitlement_ladder: nextLadder },
+			now: input.now,
+		}),
+	)
 	const updatedAt = utcSqliteTimestamp(input.now)
 	const setClause = 'plan = ?, entitlement_ladder = ?, updated_at = ?'
 	const values = [input.plan, nextLadder, updatedAt]
 	const orgWhereValues = input.orgWhereValues ?? []
-	if (input.audit && input.auditEvent) {
-		const result = await runAppDbBatchWithOrgAudit({
-			appDb: input.db,
-			audit: input.audit,
-			statements: [
-				prepareOrgBillingUpdate(
-					input.db,
-					input.orgId,
-					setClause,
-					values,
-					input.orgWhereSuffix,
-					orgWhereValues,
-				),
-			],
-			onlyIfChanged: true,
-			event: {
-				orgId: input.orgId,
-				action: input.auditEvent.action,
-				resourceType: 'org_billing',
-				resourceId: input.orgId,
-				details: input.auditEvent.details,
-			},
-		})
+	const { audit, auditEvent } = input
+	if (audit && auditEvent) {
+		const result = yield* legacy('runAppDbBatchWithOrgAudit', () =>
+			runAppDbBatchWithOrgAudit({
+				appDb: input.db,
+				audit,
+				statements: [
+					prepareOrgBillingUpdate(
+						input.db,
+						input.orgId,
+						setClause,
+						values,
+						input.orgWhereSuffix,
+						orgWhereValues,
+					),
+				],
+				onlyIfChanged: true,
+				event: {
+					orgId: input.orgId,
+					action: auditEvent.action,
+					resourceType: 'org_billing',
+					resourceId: input.orgId,
+					details: auditEvent.details,
+				},
+			}),
+		)
 		if (!result.changed) {
-			await throwManualPlanWriteError({
+			yield* throwManualPlanWriteError({
 				db: input.db,
 				orgId: input.orgId,
 				capGuarded: Boolean(input.orgWhereSuffix),
@@ -161,41 +175,51 @@ export async function writeOrgManualPlan(input: {
 		}
 		return
 	}
-	const result = await updateOrgBillingColumns({
-		db: input.db,
-		orgId: input.orgId,
-		setClause,
-		values,
-		orgWhereSuffix: input.orgWhereSuffix,
-		orgWhereValues,
-	})
+	const result = yield* legacy('updateOrgBillingColumns', () =>
+		updateOrgBillingColumns({
+			db: input.db,
+			orgId: input.orgId,
+			setClause,
+			values,
+			orgWhereSuffix: input.orgWhereSuffix,
+			orgWhereValues,
+		}),
+	)
 	if ((result.meta.changes ?? 0) === 0) {
-		await throwManualPlanWriteError({
+		yield* throwManualPlanWriteError({
 			db: input.db,
 			orgId: input.orgId,
 			capGuarded: Boolean(input.orgWhereSuffix),
 		})
 	}
-}
+})
 
-async function throwManualPlanWriteError(input: {
+const throwManualPlanWriteError = Effect.fn(
+	'org-billing-mutations.throwManualPlanWriteError',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	capGuarded: boolean
-}): Promise<never> {
+}): Effect.fn.Return<never, unknown> {
 	if (input.capGuarded) {
-		const liveOrg = await input.db
-			.prepare(
-				`SELECT 1 AS present FROM orgs WHERE id = ? AND deleted_at IS NULL`,
-			)
-			.bind(input.orgId)
-			.first<{ present: number }>()
+		const liveOrg = yield* d1(
+			'org-billing-mutations.throwManualPlanWriteError',
+			() =>
+				input.db
+					.prepare(
+						`SELECT 1 AS present FROM orgs WHERE id = ? AND deleted_at IS NULL`,
+					)
+					.bind(input.orgId)
+					.first<{ present: number }>(),
+		)
 		if (liveOrg) throw new FreeOrgLimitError(freeOrgDowngradeRaceMessage)
 	}
 	throw new AdminOrgBillingMutationError(404, 'Org not found.')
-}
+})
 
-export async function writeOrgCreditEligibility(input: {
+export const writeOrgCreditEligibility = Effect.fn(
+	'org-billing-mutations.writeOrgCreditEligibility',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	creditsEligible: boolean
@@ -205,86 +229,105 @@ export async function writeOrgCreditEligibility(input: {
 		action: string
 		details: Record<string, unknown>
 	}
-}): Promise<boolean> {
-	const row = await input.db
-		.prepare(
-			`SELECT ${userEntitlementColumnsSql()} FROM orgs WHERE id = ? AND deleted_at IS NULL`,
-		)
-		.bind(input.orgId)
-		.first<UserEntitlementRow>()
+}): Effect.fn.Return<boolean, unknown> {
+	const row = yield* d1('org-billing-mutations.writeOrgCreditEligibility', () =>
+		input.db
+			.prepare(
+				`SELECT ${userEntitlementColumnsSql()} FROM orgs WHERE id = ? AND deleted_at IS NULL`,
+			)
+			.bind(input.orgId)
+			.first<UserEntitlementRow>(),
+	)
 	if (!row) throw new AdminOrgBillingMutationError(404, 'Org not found.')
 	const previous = Number(row.admin_credits_eligible) === 1
 	const next = input.creditsEligible ? 1 : 0
-	await forgiveCreditUsageBeforeUnlock({
-		db: input.db,
-		userId: input.orgId,
-		current: row,
-		next: { ...row, admin_credits_eligible: next },
-		now: input.now,
-	})
+	yield* legacy('forgiveCreditUsageBeforeUnlock', () =>
+		forgiveCreditUsageBeforeUnlock({
+			db: input.db,
+			userId: input.orgId,
+			current: row,
+			next: { ...row, admin_credits_eligible: next },
+			now: input.now,
+		}),
+	)
 	const statement = prepareOrgBillingUpdate(
 		input.db,
 		input.orgId,
 		'admin_credits_eligible = ?, updated_at = ?',
 		[next, utcSqliteTimestamp(input.now)],
 	)
-	if (input.audit && input.auditEvent) {
-		const result = await runAppDbBatchWithOrgAudit({
-			appDb: input.db,
-			audit: input.audit,
-			statements: [statement],
-			onlyIfChanged: true,
-			event: {
-				orgId: input.orgId,
-				action: input.auditEvent.action,
-				resourceType: 'org_billing',
-				resourceId: input.orgId,
-				details: input.auditEvent.details,
-			},
-		})
+	const { audit, auditEvent } = input
+	if (audit && auditEvent) {
+		const result = yield* legacy('runAppDbBatchWithOrgAudit', () =>
+			runAppDbBatchWithOrgAudit({
+				appDb: input.db,
+				audit,
+				statements: [statement],
+				onlyIfChanged: true,
+				event: {
+					orgId: input.orgId,
+					action: auditEvent.action,
+					resourceType: 'org_billing',
+					resourceId: input.orgId,
+					details: auditEvent.details,
+				},
+			}),
+		)
 		if (!result.changed)
 			throw new AdminOrgBillingMutationError(404, 'Org not found.')
 	} else {
-		await statement.run()
+		yield* legacy('run', () => statement.run())
 	}
 	return previous
-}
+})
 
-async function writePlatformAudit(input: {
+const writePlatformAudit = Effect.fn(
+	'org-billing-mutations.writePlatformAudit',
+)(function* (input: {
 	env: Env
 	audit: AdminOrgPlatformAudit | undefined
 	action: string
 	reason: string
 }) {
-	if (!input.audit) return
-	await logAuditEvent({
-		db: auditDatabaseFromEnv(input.env),
-		category: 'admin',
-		action: input.action,
-		result: 'success',
-		email: input.audit.email,
-		ip: input.audit.ip,
-		path: input.audit.path,
-		reason: input.reason,
-	})
-}
+	const audit = input.audit
+	if (!audit) return
+	yield* legacy('logAuditEvent', () =>
+		logAuditEvent({
+			db: auditDatabaseFromEnv(input.env),
+			category: 'admin',
+			action: input.action,
+			result: 'success',
+			email: audit.email,
+			ip: audit.ip,
+			path: audit.path,
+			reason: input.reason,
+		}),
+	)
+})
 
-async function liveOwners(db: D1Database, orgId: string) {
-	const owners = await db
-		.prepare(
-			`SELECT DISTINCT m.user_id, COALESCE(h.handle, u.username) AS handle
+const liveOwners = Effect.fn('org-billing-mutations.liveOwners')(function* (
+	db: D1Database,
+	orgId: string,
+) {
+	const owners = yield* d1('org-billing-mutations.liveOwners', () =>
+		db
+			.prepare(
+				`SELECT DISTINCT m.user_id, COALESCE(h.handle, u.username) AS handle
 			 FROM org_memberships m
 			 INNER JOIN users u
 			   ON u.stable_user_id = m.user_id AND u.deleted_at IS NULL
 			 LEFT JOIN handles h ON h.user_id = m.user_id
 			 WHERE m.org_id = ? AND m.role = 'owner' AND m.deleted_at IS NULL`,
-		)
-		.bind(orgId)
-		.all<{ user_id: string; handle: string | null }>()
+			)
+			.bind(orgId)
+			.all<{ user_id: string; handle: string | null }>(),
+	)
 	return owners.results ?? []
-}
+})
 
-export async function setAdminOrgPlan(input: {
+export const setAdminOrgPlan = Effect.fn(
+	'org-billing-mutations.setAdminOrgPlan',
+)(function* (input: {
 	env: Env
 	audit: OrgAuditWriter
 	target: AdminOrgTarget
@@ -292,21 +335,26 @@ export async function setAdminOrgPlan(input: {
 	reason: unknown
 	platformAudit?: AdminOrgPlatformAudit
 	now?: Date
-}): Promise<{
-	orgId: string
-	previous: PlanName
-	next: PlanName
-	changed: boolean
-}> {
+}): Effect.fn.Return<
+	{
+		orgId: string
+		previous: PlanName
+		next: PlanName
+		changed: boolean
+	},
+	unknown
+> {
 	const reason = normalizeOrgLimitOverrideReason(input.reason)
 	const db = input.env.APP_DB
-	const org = await resolveAdminOrgTarget(db, input.target)
-	const current = await db
-		.prepare(
-			`SELECT plan, stripe_plan FROM orgs WHERE id = ? AND deleted_at IS NULL`,
-		)
-		.bind(org.id)
-		.first<{ plan: string | null; stripe_plan: string | null }>()
+	const org = yield* resolveAdminOrgTarget(db, input.target)
+	const current = yield* d1('org-billing-mutations.setAdminOrgPlan', () =>
+		db
+			.prepare(
+				`SELECT plan, stripe_plan FROM orgs WHERE id = ? AND deleted_at IS NULL`,
+			)
+			.bind(org.id)
+			.first<{ plan: string | null; stripe_plan: string | null }>(),
+	)
 	if (!current) throw new AdminOrgBillingMutationError(404, 'Org not found.')
 	const previous = parseStoredPlanName(current.plan)
 	if (previous === input.plan) {
@@ -317,10 +365,11 @@ export async function setAdminOrgPlan(input: {
 		isPaidOrgBilling({ plan: previous, stripe_plan: current.stripe_plan }) &&
 		!isPaidOrgBilling({ plan: 'free', stripe_plan: current.stripe_plan })
 	if (capRelevantDowngrade) {
-		for (const owner of await liveOwners(db, org.id)) {
+		for (const owner of yield* liveOwners(db, org.id)) {
 			if (
-				(await countLiveFreeOwnedOrgs(db, owner.user_id)) >=
-				MAX_FREE_ORGS_PER_USER
+				(yield* legacy('countLiveFreeOwnedOrgs', () =>
+					countLiveFreeOwnedOrgs(db, owner.user_id),
+				)) >= MAX_FREE_ORGS_PER_USER
 			) {
 				const who = owner.handle ? `@${owner.handle}` : 'an Owner'
 				throw new FreeOrgLimitError(
@@ -329,8 +378,8 @@ export async function setAdminOrgPlan(input: {
 			}
 		}
 	}
-	const now = input.now ?? new Date()
-	await writeOrgManualPlan({
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+	yield* writeOrgManualPlan({
 		db,
 		orgId: org.id,
 		plan: input.plan,
@@ -346,14 +395,14 @@ export async function setAdminOrgPlan(input: {
 		},
 	})
 	invalidateCachedUserEntitlement(db, org.id)
-	await writePlatformAudit({
+	yield* writePlatformAudit({
 		env: input.env,
 		audit: input.platformAudit,
 		action: 'adminOrgPlanSet',
 		reason: `org_id=${org.id};plan=${input.plan};previous=${previous};reason=${reason}`,
 	})
 	return { orgId: org.id, previous, next: input.plan, changed: true }
-}
+})
 
 function normalizeCreditGrantIdempotencyKey(value: unknown): string | null {
 	if (value === undefined || value === null) return null
@@ -371,17 +420,26 @@ function normalizeCreditGrantIdempotencyKey(value: unknown): string | null {
  * The grant an earlier call with `idempotencyKey` made, or null. A key reused
  * for a different organization or amount is refused instead of replayed.
  */
-async function findIdempotentAdminCreditGrant(
+const findIdempotentAdminCreditGrant = Effect.fn(
+	'org-billing-mutations.findIdempotentAdminCreditGrant',
+)(function* (
 	db: D1Database,
 	input: { idempotencyKey: string; orgId: string; amountCents: number },
-): Promise<{ orgId: string; entryId: string; amountCents: number } | null> {
-	const row = await db
-		.prepare(
-			`SELECT id, user_id, amount_micro_usd FROM credit_ledger_entries
+): Effect.fn.Return<
+	{ orgId: string; entryId: string; amountCents: number } | null,
+	unknown
+> {
+	const row = yield* d1(
+		'org-billing-mutations.findIdempotentAdminCreditGrant',
+		() =>
+			db
+				.prepare(
+					`SELECT id, user_id, amount_micro_usd FROM credit_ledger_entries
 			 WHERE idempotency_key = ?`,
-		)
-		.bind(input.idempotencyKey)
-		.first<{ id: string; user_id: string; amount_micro_usd: number }>()
+				)
+				.bind(input.idempotencyKey)
+				.first<{ id: string; user_id: string; amount_micro_usd: number }>(),
+	)
 	if (!row) return null
 	if (
 		row.user_id !== input.orgId ||
@@ -393,9 +451,11 @@ async function findIdempotentAdminCreditGrant(
 		)
 	}
 	return { orgId: row.user_id, entryId: row.id, amountCents: input.amountCents }
-}
+})
 
-export async function grantAdminCreditsToOrg(input: {
+export const grantAdminCreditsToOrg = Effect.fn(
+	'org-billing-mutations.grantAdminCreditsToOrg',
+)(function* (input: {
 	env: Env
 	audit: OrgAuditWriter
 	target: AdminOrgTarget
@@ -406,12 +466,15 @@ export async function grantAdminCreditsToOrg(input: {
 	idempotencyKey?: unknown
 	platformAudit?: AdminOrgPlatformAudit
 	now?: Date
-}): Promise<{
-	orgId: string
-	entryId: string
-	amountCents: number
-	replayed: boolean
-}> {
+}): Effect.fn.Return<
+	{
+		orgId: string
+		entryId: string
+		amountCents: number
+		replayed: boolean
+	},
+	unknown
+> {
 	const normalized = validateCreditAdminGrantCents(input.amountCents)
 	if (!normalized.ok) {
 		throw new AdminOrgBillingMutationError(400, normalized.error)
@@ -424,58 +487,72 @@ export async function grantAdminCreditsToOrg(input: {
 		input.idempotencyKey,
 	)
 	const db = input.env.APP_DB
-	const org = await resolveAdminOrgTarget(db, input.target)
+	const org = yield* resolveAdminOrgTarget(db, input.target)
 	const replay = idempotencyKey
 		? { idempotencyKey, orgId: org.id, amountCents: normalized.cents }
 		: null
 	if (replay) {
-		const original = await findIdempotentAdminCreditGrant(db, replay)
+		const original = yield* findIdempotentAdminCreditGrant(db, replay)
 		if (original) return { ...original, replayed: true }
 	}
-	const now = input.now ?? new Date()
-	const entitlement = await getUserEntitlement(db, {
-		userId: org.id,
-		email: null,
-	})
-	await ensureCreditWallet({ db, userId: org.id, entitlement, now })
-	const grant = await buildAdminCreditGrantStatements({
-		db,
-		recipientUserId: org.id,
-		grantedByUserId: input.grantedBy.stableUserId,
-		amountCents: normalized.cents,
-		note: reason,
-		idempotencyKey,
-		now,
-	})
-	try {
-		await runAppDbBatchWithOrgAudit({
-			appDb: db,
-			audit: input.audit,
-			statements: grant.statements,
-			event: {
-				orgId: org.id,
-				action: orgBillingAuditActions.creditsGranted,
-				resourceType: 'credit_wallet',
-				resourceId: grant.entryId,
-				details: {
-					amountCents: normalized.cents,
-					entryId: grant.entryId,
-					reason,
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+	const entitlement = yield* legacy('getUserEntitlement', () =>
+		getUserEntitlement(db, {
+			userId: org.id,
+			email: null,
+		}),
+	)
+	yield* legacy('ensureCreditWallet', () =>
+		ensureCreditWallet({ db, userId: org.id, entitlement, now }),
+	)
+	const grant = yield* legacy('buildAdminCreditGrantStatements', () =>
+		buildAdminCreditGrantStatements({
+			db,
+			recipientUserId: org.id,
+			grantedByUserId: input.grantedBy.stableUserId,
+			amountCents: normalized.cents,
+			note: reason,
+			idempotencyKey,
+			now,
+		}),
+	)
+	const tried = yield* Effect.gen(function* () {
+		yield* legacy('runAppDbBatchWithOrgAudit', () =>
+			runAppDbBatchWithOrgAudit({
+				appDb: db,
+				audit: input.audit,
+				statements: grant.statements,
+				event: {
+					orgId: org.id,
+					action: orgBillingAuditActions.creditsGranted,
+					resourceType: 'credit_wallet',
+					resourceId: grant.entryId,
+					details: {
+						amountCents: normalized.cents,
+						entryId: grant.entryId,
+						reason,
+					},
 				},
-			},
-		})
-	} catch (error) {
-		// A concurrent call with the same key won the unique index.
-		const original = replay
-			? await findIdempotentAdminCreditGrant(db, replay)
-			: null
-		if (original && original.entryId !== grant.entryId) {
-			return { ...original, replayed: true }
-		}
-		throw error
-	}
+			}),
+		)
+		return { done: false as const }
+	}).pipe(
+		recoverThrown((error) =>
+			Effect.gen(function* () {
+				// A concurrent call with the same key won the unique index.
+				const original = replay
+					? yield* findIdempotentAdminCreditGrant(db, replay)
+					: null
+				if (original && original.entryId !== grant.entryId) {
+					return { done: true as const, value: { ...original, replayed: true } }
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+	if (tried.done) return tried.value
 	invalidateCachedUserEntitlement(db, org.id)
-	await writePlatformAudit({
+	yield* writePlatformAudit({
 		env: input.env,
 		audit: input.platformAudit,
 		action: 'adminOrgCreditGrant',
@@ -487,9 +564,11 @@ export async function grantAdminCreditsToOrg(input: {
 		amountCents: normalized.cents,
 		replayed: false,
 	}
-}
+})
 
-export async function setAdminOrgCreditEligibility(input: {
+export const setAdminOrgCreditEligibility = Effect.fn(
+	'org-billing-mutations.setAdminOrgCreditEligibility',
+)(function* (input: {
 	env: Env
 	audit: OrgAuditWriter
 	target: AdminOrgTarget
@@ -497,32 +576,39 @@ export async function setAdminOrgCreditEligibility(input: {
 	reason: unknown
 	platformAudit?: AdminOrgPlatformAudit
 	now?: Date
-}): Promise<{
-	orgId: string
-	previous: boolean
-	next: boolean
-	changed: boolean
-}> {
+}): Effect.fn.Return<
+	{
+		orgId: string
+		previous: boolean
+		next: boolean
+		changed: boolean
+	},
+	unknown
+> {
 	const reason = normalizeOrgLimitOverrideReason(input.reason)
 	const db = input.env.APP_DB
-	const org = await resolveAdminOrgTarget(db, input.target)
+	const org = yield* resolveAdminOrgTarget(db, input.target)
 	const next = input.creditsEligible
-	const current = await db
-		.prepare(
-			`SELECT admin_credits_eligible FROM orgs WHERE id = ? AND deleted_at IS NULL`,
-		)
-		.bind(org.id)
-		.first<{ admin_credits_eligible: number | null }>()
+	const current = yield* d1(
+		'org-billing-mutations.setAdminOrgCreditEligibility',
+		() =>
+			db
+				.prepare(
+					`SELECT admin_credits_eligible FROM orgs WHERE id = ? AND deleted_at IS NULL`,
+				)
+				.bind(org.id)
+				.first<{ admin_credits_eligible: number | null }>(),
+	)
 	if (!current) throw new AdminOrgBillingMutationError(404, 'Org not found.')
 	const previous = Number(current.admin_credits_eligible) === 1
 	if (previous === next) {
 		return { orgId: org.id, previous, next, changed: false }
 	}
-	await writeOrgCreditEligibility({
+	yield* writeOrgCreditEligibility({
 		db,
 		orgId: org.id,
 		creditsEligible: next,
-		now: input.now ?? new Date(),
+		now: input.now ?? new Date(yield* Clock.currentTimeMillis),
 		audit: input.audit,
 		auditEvent: {
 			action: orgBillingAuditActions.creditEligibilitySet,
@@ -530,17 +616,19 @@ export async function setAdminOrgCreditEligibility(input: {
 		},
 	})
 	invalidateCachedUserEntitlement(db, org.id)
-	await writePlatformAudit({
+	yield* writePlatformAudit({
 		env: input.env,
 		audit: input.platformAudit,
 		action: 'adminOrgCreditEligibilitySet',
 		reason: `org_id=${org.id};credits_eligible=${next};previous=${previous};reason=${reason}`,
 	})
 	return { orgId: org.id, previous, next, changed: true }
-}
+})
 
 /** Sets the manual plan's seat cap; null means uncapped. */
-export async function setAdminOrgCompedSeats(input: {
+export const setAdminOrgCompedSeats = Effect.fn(
+	'org-billing-mutations.setAdminOrgCompedSeats',
+)(function* (input: {
 	env: Env
 	audit: OrgAuditWriter
 	target: AdminOrgTarget
@@ -548,13 +636,16 @@ export async function setAdminOrgCompedSeats(input: {
 	reason: unknown
 	platformAudit?: AdminOrgPlatformAudit
 	now?: Date
-}): Promise<{
-	orgId: string
-	previous: number | null
-	next: number | null
-	changed: boolean
-	liveSeats: number
-}> {
+}): Effect.fn.Return<
+	{
+		orgId: string
+		previous: number | null
+		next: number | null
+		changed: boolean
+		liveSeats: number
+	},
+	unknown
+> {
 	const reason = normalizeOrgLimitOverrideReason(input.reason)
 	const next = input.compedSeats
 	if (
@@ -567,55 +658,64 @@ export async function setAdminOrgCompedSeats(input: {
 		)
 	}
 	const db = input.env.APP_DB
-	const org = await resolveAdminOrgTarget(db, input.target)
-	const current = await db
-		.prepare(
-			`SELECT comped_seats FROM orgs WHERE id = ? AND deleted_at IS NULL`,
-		)
-		.bind(org.id)
-		.first<{ comped_seats: number | null }>()
+	const org = yield* resolveAdminOrgTarget(db, input.target)
+	const current = yield* d1(
+		'org-billing-mutations.setAdminOrgCompedSeats',
+		() =>
+			db
+				.prepare(
+					`SELECT comped_seats FROM orgs WHERE id = ? AND deleted_at IS NULL`,
+				)
+				.bind(org.id)
+				.first<{ comped_seats: number | null }>(),
+	)
 	if (!current) throw new AdminOrgBillingMutationError(404, 'Org not found.')
 	const previous = current.comped_seats
-	const liveSeats = await countLiveSeats(db, org.id)
+	const liveSeats = yield* legacy('countLiveSeats', () =>
+		countLiveSeats(db, org.id),
+	)
 	if (previous === next) {
 		return { orgId: org.id, previous, next, changed: false, liveSeats }
 	}
-	const result = await runAppDbBatchWithOrgAudit({
-		appDb: db,
-		audit: input.audit,
-		onlyIfChanged: true,
-		statements: [
-			db
-				.prepare(
-					`UPDATE orgs SET comped_seats = ?, updated_at = ?
+	const clockMs = yield* Clock.currentTimeMillis
+	const result = yield* d1('org-billing-mutations.setAdminOrgCompedSeats', () =>
+		runAppDbBatchWithOrgAudit({
+			appDb: db,
+			audit: input.audit,
+			onlyIfChanged: true,
+			statements: [
+				db
+					.prepare(
+						`UPDATE orgs SET comped_seats = ?, updated_at = ?
 					 WHERE id = ? AND deleted_at IS NULL AND comped_seats IS ?`,
-				)
-				.bind(
-					next,
-					utcSqliteTimestamp(input.now ?? new Date()),
-					org.id,
-					previous,
-				),
-		],
-		event: {
-			orgId: org.id,
-			action: orgBillingAuditActions.compedSeatsSet,
-			resourceType: 'org_billing',
-			resourceId: org.id,
-			details: { previous, next, liveSeats, reason },
-		},
-	})
+					)
+					.bind(
+						next,
+						utcSqliteTimestamp(input.now ?? new Date(clockMs)),
+						org.id,
+						previous,
+					),
+			],
+			event: {
+				orgId: org.id,
+				action: orgBillingAuditActions.compedSeatsSet,
+				resourceType: 'org_billing',
+				resourceId: org.id,
+				details: { previous, next, liveSeats, reason },
+			},
+		}),
+	)
 	if (!result.changed) {
 		throw new AdminOrgBillingMutationError(
 			409,
 			'Comped seats changed while saving. Reload and try again.',
 		)
 	}
-	await writePlatformAudit({
+	yield* writePlatformAudit({
 		env: input.env,
 		audit: input.platformAudit,
 		action: 'adminOrgCompedSeatsSet',
 		reason: `org_id=${org.id};comped_seats=${next ?? 'none'};previous=${previous ?? 'none'};live_seats=${liveSeats};reason=${reason}`,
 	})
 	return { orgId: org.id, previous, next, changed: true, liveSeats }
-}
+})

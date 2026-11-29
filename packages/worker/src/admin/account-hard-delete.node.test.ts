@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -340,9 +341,11 @@ test('adminUserAccountDelete returns an approval URL and deletes only after appr
 	).rejects.toThrow('lacks required role "admin"')
 	expect(await userCount(appDb, 'ada-lovelace')).toBe(1)
 
-	const summary = await loadAdminAccountDeletionSummary(env, {
-		stableUserId: targetId,
-	})
+	const summary = await runEdge(
+		loadAdminAccountDeletionSummary(env, {
+			stableUserId: targetId,
+		}),
+	)
 	expect(summary).toMatchObject({
 		handle: 'ada-lovelace',
 		email: 'ada@example.com',
@@ -385,21 +388,25 @@ test('adminUserAccountDelete returns an approval URL and deletes only after appr
 		username: 'ops-admin',
 	}
 	await expect(
+		runEdge(
+			approveAdminAccountDeletion({
+				env,
+				actor,
+				approvalId,
+				acknowledge: false,
+			}),
+		),
+	).rejects.toThrow(/acknowledg/i)
+	expect(await userCount(appDb, 'ada-lovelace')).toBe(1)
+
+	const deleted = await runEdge(
 		approveAdminAccountDeletion({
 			env,
 			actor,
 			approvalId,
-			acknowledge: false,
+			acknowledge: true,
 		}),
-	).rejects.toThrow(/acknowledg/i)
-	expect(await userCount(appDb, 'ada-lovelace')).toBe(1)
-
-	const deleted = await approveAdminAccountDeletion({
-		env,
-		actor,
-		approvalId,
-		acknowledge: true,
-	})
+	)
 	expect(deleted.handle).toBe('ada-lovelace')
 	expect(await userCount(appDb, 'ada-lovelace')).toBe(0)
 	// created_at is read from the row before the hard purge removes it.
@@ -491,9 +498,11 @@ test('sole ownership of a non-personal org and paid billing require acknowledgem
 		.bind(memberId, createdAt, createdAt)
 		.run()
 
-	const soleSummary = await loadAdminAccountDeletionSummary(env, {
-		username: 'solo-owner',
-	})
+	const soleSummary = await runEdge(
+		loadAdminAccountDeletionSummary(env, {
+			username: 'solo-owner',
+		}),
+	)
 	expect(soleSummary?.acknowledgementReasons).toContain('sole_owner')
 	const adminCtx = caller(env, adminId, ['admin'])
 	const started = await adminUserAccountDeleteCapability.handler(
@@ -508,24 +517,28 @@ test('sole ownership of a non-personal org and paid billing require acknowledgem
 		username: 'ops-admin',
 	}
 	await expect(
-		approveAdminAccountDeletion({
-			env,
-			actor,
-			approvalId,
-			acknowledge: false,
-		}),
+		runEdge(
+			approveAdminAccountDeletion({
+				env,
+				actor,
+				approvalId,
+				acknowledge: false,
+			}),
+		),
 	).rejects.toThrow(/acknowledg/i)
 	const soloStillThere = await appDb
 		.prepare(`SELECT slug FROM orgs WHERE id = 'org-solo'`)
 		.first<{ slug: string }>()
 	expect(soloStillThere?.slug).toBe('solo-team')
 
-	await approveAdminAccountDeletion({
-		env,
-		actor,
-		approvalId,
-		acknowledge: true,
-	})
+	await runEdge(
+		approveAdminAccountDeletion({
+			env,
+			actor,
+			approvalId,
+			acknowledge: true,
+		}),
+	)
 	expect(await userCount(appDb, 'solo-owner')).toBe(0)
 	expect(await isUsernameClaimedInIdentity(appDb, 'solo-owner')).toBe(false)
 	expect(await isUsernameClaimedInIdentity(appDb, 'solo-team')).toBe(false)
@@ -546,38 +559,46 @@ test('sole ownership of a non-personal org and paid billing require acknowledgem
 		email: 'paid@example.com',
 		plan: 'pro',
 	})
-	const paidSummary = await loadAdminAccountDeletionSummary(env, {
-		stableUserId: paidId,
-	})
+	const paidSummary = await runEdge(
+		loadAdminAccountDeletionSummary(env, {
+			stableUserId: paidId,
+		}),
+	)
 	expect(paidSummary?.plan).toBe('pro')
 	expect(paidSummary?.acknowledgementReasons).toContain('paid_billing')
 	await expect(
-		deleteAdminUserAccount({
-			env,
-			actor: { ...actor, roles: ['user'] },
-			stableUserId: paidId,
-			handleConfirmation: 'paid-user',
-			acknowledge: true,
-		}),
+		runEdge(
+			deleteAdminUserAccount({
+				env,
+				actor: { ...actor, roles: ['user'] },
+				stableUserId: paidId,
+				handleConfirmation: 'paid-user',
+				acknowledge: true,
+			}),
+		),
 	).rejects.toThrow('Admin role is required.')
 	expect(await userCount(appDb, 'paid-user')).toBe(1)
 	await expect(
+		runEdge(
+			deleteAdminUserAccount({
+				env,
+				actor: { ...actor, roles: ['admin'] },
+				stableUserId: paidId,
+				handleConfirmation: 'not-the-handle',
+				acknowledge: true,
+			}),
+		),
+	).rejects.toThrow(/Type @paid-user/)
+	expect(await userCount(appDb, 'paid-user')).toBe(1)
+	const removed = await runEdge(
 		deleteAdminUserAccount({
 			env,
 			actor: { ...actor, roles: ['admin'] },
 			stableUserId: paidId,
-			handleConfirmation: 'not-the-handle',
+			handleConfirmation: 'paid-user',
 			acknowledge: true,
 		}),
-	).rejects.toThrow(/Type @paid-user/)
-	expect(await userCount(appDb, 'paid-user')).toBe(1)
-	const removed = await deleteAdminUserAccount({
-		env,
-		actor: { ...actor, roles: ['admin'] },
-		stableUserId: paidId,
-		handleConfirmation: 'paid-user',
-		acknowledge: true,
-	})
+	)
 	expect(removed).toEqual({ ok: true, handle: 'paid-user' })
 	expect(await userCount(appDb, 'paid-user')).toBe(0)
 	expect(await isUsernameClaimedInIdentity(appDb, 'paid-user')).toBe(false)
@@ -598,20 +619,24 @@ test('a partial delete resumes from the tombstone and the last admin is kept', a
 		roles: ['admin'],
 	}
 	await expect(
-		createAdminAccountDeletionApproval({
-			env,
-			actor,
-			target: { stableUserId: adminId },
-		}),
+		runEdge(
+			createAdminAccountDeletionApproval({
+				env,
+				actor,
+				target: { stableUserId: adminId },
+			}),
+		),
 	).rejects.toThrow(/last admin/i)
 	await expect(
-		deleteAdminUserAccount({
-			env,
-			actor,
-			stableUserId: adminId,
-			handleConfirmation: 'only-admin',
-			acknowledge: true,
-		}),
+		runEdge(
+			deleteAdminUserAccount({
+				env,
+				actor,
+				stableUserId: adminId,
+				handleConfirmation: 'only-admin',
+				acknowledge: true,
+			}),
+		),
 	).rejects.toThrow(/last admin/i)
 	expect(await userCount(appDb, 'only-admin')).toBe(1)
 
@@ -620,33 +645,39 @@ test('a partial delete resumes from the tombstone and the last admin is kept', a
 		username: 'half-deleted',
 		email: 'half@example.com',
 	})
-	const approval = await createAdminAccountDeletionApproval({
-		env,
-		actor,
-		target: { stableUserId: targetId },
-	})
+	const approval = await runEdge(
+		createAdminAccountDeletionApproval({
+			env,
+			actor,
+			target: { stableUserId: targetId },
+		}),
+	)
 	await softDeleteUserAccount({
 		env,
 		userId: targetId as never,
 		actorUserId: adminId,
 		actorUsername: 'only-admin',
 	})
-	const page = await readAdminAccountDeletionApproval({
-		env,
-		approvalId: approval.approvalId,
-	})
+	const page = await runEdge(
+		readAdminAccountDeletionApproval({
+			env,
+			approvalId: approval.approvalId,
+		}),
+	)
 	expect(page.status).toBe('pending')
 	if (page.status === 'pending') {
 		expect(page.summary.handle).toBe('half-deleted')
 	}
 	expect(await isUsernameClaimedInIdentity(appDb, 'half-deleted')).toBe(true)
-	const finished = await executeAdminAccountHardDelete({
-		env,
-		actor,
-		targetStableUserId: targetId,
-		acknowledge: true,
-		path: '/admin/account-deletions',
-	})
+	const finished = await runEdge(
+		executeAdminAccountHardDelete({
+			env,
+			actor,
+			targetStableUserId: targetId,
+			acknowledge: true,
+			path: '/admin/account-deletions',
+		}),
+	)
 	expect(finished.handle).toBe('half-deleted')
 	expect(await userCount(appDb, 'half-deleted')).toBe(0)
 	expect(await isUsernameClaimedInIdentity(appDb, 'half-deleted')).toBe(false)

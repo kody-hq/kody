@@ -1,3 +1,9 @@
+// effect-edge: handleSecretMaintenanceRequest run callback must return a Promise
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { recoverThrown } from '#worker/admin/recover-thrown.ts'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
@@ -102,92 +108,119 @@ function pitrRpcForTarget(
 	}
 }
 
-async function runDoPitrOperation(
-	request: Request,
-	env: Env,
-	logger: Pick<Console, 'log'>,
-) {
-	let body: Record<string, unknown>
-	try {
-		const parsed = (await request.json()) as unknown
-		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-			throw new Error('body must be an object')
-		}
-		body = parsed as Record<string, unknown>
-	} catch {
-		throw new MaintenanceFailureError('Request body must be a JSON object', {
-			code: 'invalid-request',
-		})
-	}
-
-	try {
-		const target = parseTarget(body)
-		const rpc = pitrRpcForTarget(env, target)
-		const operation = body['operation']
-		switch (operation) {
-			case 'get-recovery-bookmark': {
-				const timestampMs = body['timestampMs']
-				if (
-					typeof timestampMs !== 'number' ||
-					!Number.isSafeInteger(timestampMs)
-				) {
-					throw new Error('timestampMs must be a safe integer.')
-				}
-				const now = Date.now()
-				if (timestampMs > now || timestampMs < now - pitrWindowMs) {
-					throw new Error(
-						'timestampMs must be within the previous 30 days and not in the future.',
+const runDoPitrOperation = Effect.fn('do-pitr-maintenance.runDoPitrOperation')(
+	function* (request: Request, env: Env, logger: Pick<Console, 'log'>) {
+		let body: Record<string, unknown>
+		yield* Effect.gen(function* () {
+			const parsed = (yield* legacy('json', () => request.json())) as unknown
+			if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+				throw new Error('body must be an object')
+			}
+			body = parsed as Record<string, unknown>
+		}).pipe(
+			recoverThrown(() =>
+				Effect.gen(function* () {
+					return yield* Effect.fail(
+						new MaintenanceFailureError('Request body must be a JSON object', {
+							code: 'invalid-request',
+						}),
 					)
-				}
-				const result = await rpc.getRecoveryBookmark({ timestampMs })
-				return { operation, ...target, ...result }
-			}
-			case 'restore-to-bookmark': {
-				const bookmark = requireExactNonEmptyString(
-					body['bookmark'],
-					'bookmark',
-				)
-				const result = await rpc.restoreToBookmark({ bookmark })
-				const operationId = crypto.randomUUID()
-				logger.log(
-					JSON.stringify({
-						event: 'do-pitr-operator-restore',
-						operationId,
-						...target,
-						targetBookmark: bookmark,
-						undoBookmark: result.undoBookmark,
-					}),
-				)
-				return { operation, operationId, ...target, ...result }
-			}
-			default:
-				throw new Error(
-					'operation must be get-recovery-bookmark or restore-to-bookmark.',
-				)
-		}
-	} catch (error) {
-		const message = getErrorMessage(error)
-		if (message.includes(pitrUnavailableCode)) {
-			throw new MaintenanceFailureError(message, {
-				code: pitrUnavailableCode,
-			})
-		}
-		throw new MaintenanceFailureError(message, { code: 'invalid-request' })
-	}
-}
+				}),
+			),
+		)
 
-export async function handleDoPitrRequest(
+		const tried2 = yield* Effect.gen(function* () {
+			const target = parseTarget(body)
+			const rpc = pitrRpcForTarget(env, target)
+			const operation = body['operation']
+			switch (operation) {
+				case 'get-recovery-bookmark': {
+					const timestampMs = body['timestampMs']
+					if (
+						typeof timestampMs !== 'number' ||
+						!Number.isSafeInteger(timestampMs)
+					) {
+						throw new Error('timestampMs must be a safe integer.')
+					}
+					const now = yield* Clock.currentTimeMillis
+					if (timestampMs > now || timestampMs < now - pitrWindowMs) {
+						throw new Error(
+							'timestampMs must be within the previous 30 days and not in the future.',
+						)
+					}
+					const result = yield* legacy('getRecoveryBookmark', () =>
+						rpc.getRecoveryBookmark({ timestampMs }),
+					)
+					return {
+						done: true as const,
+						value: { operation, ...target, ...result },
+					}
+				}
+				case 'restore-to-bookmark': {
+					const bookmark = requireExactNonEmptyString(
+						body['bookmark'],
+						'bookmark',
+					)
+					const result = yield* legacy('restoreToBookmark', () =>
+						rpc.restoreToBookmark({ bookmark }),
+					)
+					const operationId = crypto.randomUUID()
+					logger.log(
+						JSON.stringify({
+							event: 'do-pitr-operator-restore',
+							operationId,
+							...target,
+							targetBookmark: bookmark,
+							undoBookmark: result.undoBookmark,
+						}),
+					)
+					return {
+						done: true as const,
+						value: { operation, operationId, ...target, ...result },
+					}
+				}
+				default:
+					throw new Error(
+						'operation must be get-recovery-bookmark or restore-to-bookmark.',
+					)
+			}
+		}).pipe(
+			recoverThrown((error) =>
+				Effect.gen(function* () {
+					const message = getErrorMessage(error)
+					if (message.includes(pitrUnavailableCode)) {
+						return yield* Effect.fail(
+							new MaintenanceFailureError(message, {
+								code: pitrUnavailableCode,
+							}),
+						)
+					}
+					return yield* Effect.fail(
+						new MaintenanceFailureError(message, { code: 'invalid-request' }),
+					)
+				}),
+			),
+		)
+		return tried2.value
+	},
+)
+
+export const handleDoPitrRequest = Effect.fn(
+	'do-pitr-maintenance.handleDoPitrRequest',
+)(function* (
 	request: Request,
 	env: Env,
 	logger: Pick<Console, 'log'> = console,
-): Promise<Response> {
+): Effect.fn.Return<Response, unknown> {
 	if (request.method === 'POST' && env.SENTRY_ENVIRONMENT !== 'production') {
 		return new Response('Forbidden', { status: 403 })
 	}
-	return await handleSecretMaintenanceRequest({
-		request,
-		secret: env.DR_RESTORE_SECRET,
-		notConfiguredMessage: 'Durable Object PITR is not configured',
-		run: async () => await runDoPitrOperation(request, env, logger),
-	})
-}
+	return yield* legacy('handleSecretMaintenanceRequest', () =>
+		handleSecretMaintenanceRequest({
+			request,
+			secret: env.DR_RESTORE_SECRET,
+			notConfiguredMessage: 'Durable Object PITR is not configured',
+			run: () => runEdge(runDoPitrOperation(request, env, logger)),
+		}),
+	)
+})

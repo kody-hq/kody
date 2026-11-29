@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as EntitlementsService from '#worker/entitlements/service.ts'
@@ -24,18 +25,30 @@ test('readAdminEntitlementConsumption scores legacy Standard against legacyPlanL
 	const env = { APP_DB: {} } as Env
 	const now = new Date('2026-07-08T12:00:00.000Z')
 	const [publicConsumption, legacyConsumption] = await Promise.all([
-		readAdminEntitlementConsumption({
-			env,
-			usageUserId: ownerIdFromStored('grant'),
-			entitlement: { plan: 'standard', ladder: 'public', creditWallet: 'none' },
-			now,
-		}),
-		readAdminEntitlementConsumption({
-			env,
-			usageUserId: ownerIdFromStored('grant'),
-			entitlement: { plan: 'standard', ladder: 'legacy', creditWallet: 'none' },
-			now,
-		}),
+		runEdge(
+			readAdminEntitlementConsumption({
+				env,
+				usageUserId: ownerIdFromStored('grant'),
+				entitlement: {
+					plan: 'standard',
+					ladder: 'public',
+					creditWallet: 'none',
+				},
+				now,
+			}),
+		),
+		runEdge(
+			readAdminEntitlementConsumption({
+				env,
+				usageUserId: ownerIdFromStored('grant'),
+				entitlement: {
+					plan: 'standard',
+					ladder: 'legacy',
+					creditWallet: 'none',
+				},
+				now,
+			}),
+		),
 	])
 	const publicOutbound = publicConsumption.find(
 		(item) => item.resource === 'outbound_fetches_per_day',
@@ -56,13 +69,15 @@ test('readAdminEntitlementConsumption scores inbound receives against an optiona
 	})
 	const env = { APP_DB: {} } as Env
 	const now = new Date('2026-07-08T12:00:00.000Z')
-	const consumption = await readAdminEntitlementConsumption({
-		env,
-		usageUserId: ownerIdFromStored('gifted'),
-		entitlement: { plan: 'pro', ladder: 'public', creditWallet: 'none' },
-		now,
-		inboundReceive: { plan: 'free', ladder: 'public', creditWallet: 'none' },
-	})
+	const consumption = await runEdge(
+		readAdminEntitlementConsumption({
+			env,
+			usageUserId: ownerIdFromStored('gifted'),
+			entitlement: { plan: 'pro', ladder: 'public', creditWallet: 'none' },
+			now,
+			inboundReceive: { plan: 'free', ladder: 'public', creditWallet: 'none' },
+		}),
+	)
 	const receives = consumption.find(
 		(item) => item.resource === 'email_receives_per_day',
 	)
