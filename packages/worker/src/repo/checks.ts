@@ -958,6 +958,16 @@ async function validateStaticKodyPackageDependencyDeclarations(input: {
 	}
 }
 
+/** Browser Wasm past this size gets a review note: every first visit downloads it. */
+const clientWasmWarningBytes = 2 * 1024 * 1024
+
+const clientWasmCspNote =
+	"Note: the browser client loads WebAssembly; if the app sends a Content-Security-Policy, its script-src needs 'wasm-unsafe-eval'."
+
+function clientWasmSizeWarning(path: string, byteSize: number) {
+	return `Note: browser WebAssembly ${path} is ${byteSize} bytes, and each visitor downloads it the first time the app loads it.`
+}
+
 export async function validatePackageBundles(input: {
 	env: Env
 	baseUrl: string
@@ -979,6 +989,7 @@ export async function validatePackageBundles(input: {
 				})
 			} else if (target.bundleKind === 'client') {
 				await buildKodyAppClientBundle({
+					env: input.env,
 					sourceFiles: input.sourceFiles,
 					entryPoint: target.path,
 				})
@@ -2517,20 +2528,31 @@ export async function runRepoChecks(input: {
 					throw error
 				}
 			}
-			const labels = wasmExternals.map((external) =>
-				formatPackageWasmLabel({
-					path: external.path,
-					sha256: external.sha256,
-					origin: `kody.wasm ${external.url}`,
-					info: binaries.get(external.sha256)!,
-					provenance: wasmProvenance.get(external.path),
-				}),
-			)
+			const labels = wasmExternals.flatMap((external) => {
+				const info = binaries.get(external.sha256)!
+				return [
+					...(external.target !== 'server' &&
+					info.byteSize > clientWasmWarningBytes
+						? [clientWasmSizeWarning(external.path, info.byteSize)]
+						: []),
+					formatPackageWasmLabel({
+						path: external.path,
+						sha256: external.sha256,
+						origin: `kody.wasm ${external.url}`,
+						info,
+						provenance: wasmProvenance.get(external.path),
+					}),
+				]
+			})
 			// Each bundle caps its own Wasm; this caps the package across
 			// entry points, counting each distinct binary once.
 			const labeledPaths = new Set<string>()
 			for (const { importer, specifier } of wasm) {
-				const path = resolveRelativeModulePath(importer, specifier)
+				const isClientUrl = specifier.endsWith('?url')
+				const path = resolveRelativeModulePath(
+					importer,
+					isClientUrl ? specifier.slice(0, -'?url'.length) : specifier,
+				)
 				const content = path == null ? undefined : sourceFiles[path]
 				if (path == null || content == null || labeledPaths.has(path)) continue
 				labeledPaths.add(path)
@@ -2541,6 +2563,9 @@ export async function runRepoChecks(input: {
 				}
 				const info = readPackageWasmBinaryLabelInfo(bytes)
 				binaries.set(sha256, info)
+				if (isClientUrl && info.byteSize > clientWasmWarningBytes) {
+					labels.push(clientWasmSizeWarning(path, info.byteSize))
+				}
 				labels.push(
 					formatPackageWasmLabel({
 						path,
@@ -2550,6 +2575,12 @@ export async function runRepoChecks(input: {
 						provenance: wasmProvenance.get(normalizePackageWorkspacePath(path)),
 					}),
 				)
+			}
+			if (
+				wasmExternals.some((external) => external.target !== 'server') ||
+				wasm.some(({ specifier }) => specifier.endsWith('?url'))
+			) {
+				labels.push(clientWasmCspNote)
 			}
 			const totalBytes = [...binaries.values()].reduce(
 				(sum, info) => sum + info.byteSize,

@@ -3813,6 +3813,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				}),
 			buildAppClientBundle: async ({ entryPoint }) =>
 				await buildKodyAppClientBundle({
+					env: this.env,
 					sourceFiles: input.sourceFiles,
 					entryPoint,
 				}),
@@ -3870,6 +3871,7 @@ class RepoSessionBase extends DurableObject<Env> {
 				await buildKodyAppBundle({ ...shared, entryPoint, cacheKey: null }),
 			buildAppClientBundle: async ({ entryPoint }) =>
 				await buildKodyAppClientBundle({
+					env: this.env,
 					sourceFiles: input.sourceFiles,
 					entryPoint,
 				}),

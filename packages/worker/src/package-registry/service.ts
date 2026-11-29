@@ -528,6 +528,7 @@ export async function refreshSavedPackageProjection(input: {
 							const { buildKodyAppClientBundle } =
 								await import('#worker/package-runtime/module-graph.ts')
 							return await buildKodyAppClientBundle({
+								env: input.env,
 								sourceFiles: loadedFiles,
 								entryPoint,
 							})

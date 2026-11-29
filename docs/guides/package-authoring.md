@@ -336,8 +336,9 @@ The
 fetches without credentials, validates the HTTPS URL and every redirect for
 disallowed hosts, and checks the bytes against `sha256` before storing them
 (15-second timeout, 16 MiB cap). Publishes with the same pin reuse the stored
-copy. The path must not also exist in the repo. `target` accepts only
-`"server"`, which is the default.
+copy. The path must not also exist in the repo. `target` is `"server"` (the
+default), `"client"` (import it from the browser client with `?url`), or
+`"both"`.
 
 Declare provenance on any entry with `source` (a repo and commit, or a URL) and
 `build` (a one-line recipe). For a `.wasm` file committed to the repo, an entry
