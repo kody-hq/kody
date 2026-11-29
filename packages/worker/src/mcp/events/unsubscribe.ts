@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { z } from 'zod'
 import { requireMcpEventsUserId, type McpEventsPrincipal } from './subscribe.ts'
 import {
@@ -25,25 +26,29 @@ export type McpEventsUnsubscribeParams = z.infer<
  * delete. Idempotent: an unknown key (or an unparseable URL, which can never
  * have been subscribed) still returns `{}`.
  */
-export async function unsubscribeMcpEvent(
+export const unsubscribeMcpEvent = Effect.fn(
+	'events-unsubscribe.unsubscribeMcpEvent',
+)(function* (
 	principal: McpEventsPrincipal,
 	params: McpEventsUnsubscribeParams,
-): Promise<Record<string, never>> {
-	const userId = requireMcpEventsUserId(principal)
-	let callbackUrl: string
-	try {
-		callbackUrl = new URL(params.delivery.url).href
-	} catch {
-		return {}
+) {
+	const userId = yield* Effect.try({
+		try: () => requireMcpEventsUserId(principal),
+		catch: (cause) =>
+			cause instanceof Error ? cause : new Error(String(cause)),
+	})
+	const parsed = URL.parse(params.delivery.url)
+	if (!parsed) {
+		return {} as Record<string, never>
 	}
-	const id = await buildMcpEventSubscriptionId({
+	const id = yield* buildMcpEventSubscriptionId({
 		userId,
 		oauthClientId: principal.oauthClientId,
 		profileId: principal.callerContext.request?.credential.profileId ?? null,
 		eventName: params.name,
 		arguments: params.arguments ?? {},
-		callbackUrl,
+		callbackUrl: parsed.href,
 	})
-	await deleteMcpEventSubscription({ db: principal.env.APP_DB, userId, id })
-	return {}
-}
+	yield* deleteMcpEventSubscription({ db: principal.env.APP_DB, userId, id })
+	return {} as Record<string, never>
+})

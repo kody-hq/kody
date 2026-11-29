@@ -1,16 +1,36 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
-	decryptPlatformOauthClientSecret,
-	decryptSecretValue,
-	encryptSecretValue,
-	encryptPlatformOauthClientSecret,
-	encryptWebhookUrlSecret,
-	decryptWebhookUrlSecret,
+	decryptPlatformOauthClientSecret as decryptPlatformOauthClientSecretEffect,
+	decryptSecretValue as decryptSecretValueEffect,
+	encryptSecretValue as encryptSecretValueEffect,
+	encryptPlatformOauthClientSecret as encryptPlatformOauthClientSecretEffect,
+	encryptWebhookUrlSecret as encryptWebhookUrlSecretEffect,
+	decryptWebhookUrlSecret as decryptWebhookUrlSecretEffect,
 	platformOauthAppContext,
 	userSecretContext,
 	userWebhookUrlSecretContext,
 } from './crypto.ts'
+
+const decryptPlatformOauthClientSecret = (
+	...args: Parameters<typeof decryptPlatformOauthClientSecretEffect>
+) => runEdge(decryptPlatformOauthClientSecretEffect(...args))
+const decryptSecretValue = (
+	...args: Parameters<typeof decryptSecretValueEffect>
+) => runEdge(decryptSecretValueEffect(...args))
+const encryptSecretValue = (
+	...args: Parameters<typeof encryptSecretValueEffect>
+) => runEdge(encryptSecretValueEffect(...args))
+const encryptPlatformOauthClientSecret = (
+	...args: Parameters<typeof encryptPlatformOauthClientSecretEffect>
+) => runEdge(encryptPlatformOauthClientSecretEffect(...args))
+const encryptWebhookUrlSecret = (
+	...args: Parameters<typeof encryptWebhookUrlSecretEffect>
+) => runEdge(encryptWebhookUrlSecretEffect(...args))
+const decryptWebhookUrlSecret = (
+	...args: Parameters<typeof decryptWebhookUrlSecretEffect>
+) => runEdge(decryptWebhookUrlSecretEffect(...args))
 
 const primaryKey = 'primary-secret-store-key-at-least-32-chars!!'
 

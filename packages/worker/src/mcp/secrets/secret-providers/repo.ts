@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type {
 	SecretProviderBindingRecord,
 	SecretProviderGrantRecord,
@@ -35,19 +38,20 @@ export function parseSecretProviderConfigJson(
 	raw: string | null | undefined,
 ): Record<string, string> {
 	if (!raw) return {}
-	try {
-		const parsed: unknown = JSON.parse(raw)
-		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-			return {}
-		}
-		const config: Record<string, string> = {}
-		for (const [key, value] of Object.entries(parsed)) {
-			if (typeof value === 'string') config[key] = value
-		}
-		return config
-	} catch {
-		return {}
-	}
+	return Result.getOrElse(
+		Result.try(() => {
+			const parsed: unknown = JSON.parse(raw)
+			if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+				return {}
+			}
+			const config: Record<string, string> = {}
+			for (const [key, value] of Object.entries(parsed)) {
+				if (typeof value === 'string') config[key] = value
+			}
+			return config
+		}),
+		() => ({}),
+	)
 }
 
 function toBindingRecord(row: BindingRow): SecretProviderBindingRecord {
@@ -75,20 +79,23 @@ function toGrantRecord(row: GrantRow): SecretProviderGrantRecord {
 	}
 }
 
-async function deleteSecretProviderGrantsForBinding(
-	db: D1Database,
-	input: { userId: string; providerId: string },
-) {
-	await db
-		.prepare(
-			`DELETE FROM secret_provider_grants
+const deleteSecretProviderGrantsForBinding = Effect.fn(
+	'secret-providers-repo.deleteSecretProviderGrantsForBinding',
+)(function* (db: D1Database, input: { userId: string; providerId: string }) {
+	yield* d1('secret-providers.deleteGrantsForBinding', () =>
+		db
+			.prepare(
+				`DELETE FROM secret_provider_grants
 			WHERE user_id = ? AND provider_id = ?`,
-		)
-		.bind(input.userId, input.providerId)
-		.run()
-}
+			)
+			.bind(input.userId, input.providerId)
+			.run(),
+	)
+})
 
-export async function upsertSecretProviderBinding(
+export const upsertSecretProviderBinding = Effect.fn(
+	'secret-providers-repo.upsertSecretProviderBinding',
+)(function* (
 	db: D1Database,
 	input: {
 		userId: string
@@ -99,19 +106,20 @@ export async function upsertSecretProviderBinding(
 		configJson: string
 	},
 ) {
-	const existing = await getSecretProviderBinding(db, {
+	const existing = yield* getSecretProviderBinding(db, {
 		userId: input.userId,
 		providerId: input.providerId,
 	})
 	if (existing && existing.packageId !== input.packageId) {
-		await deleteSecretProviderGrantsForBinding(db, {
+		yield* deleteSecretProviderGrantsForBinding(db, {
 			userId: input.userId,
 			providerId: input.providerId,
 		})
 	}
-	await db
-		.prepare(
-			`INSERT INTO secret_provider_bindings (
+	yield* d1('secret-providers.upsertBinding', () =>
+		db
+			.prepare(
+				`INSERT INTO secret_provider_bindings (
 				user_id, provider_id, package_id, door_secret_name, door_credential_id, config_json,
 				source_json, placement_json, created_at, updated_at
 			) VALUES (
@@ -124,75 +132,81 @@ export async function upsertSecretProviderBinding(
 				door_credential_id = excluded.door_credential_id,
 				config_json = excluded.config_json,
 				updated_at = CURRENT_TIMESTAMP`,
-		)
-		.bind(
-			input.userId,
-			input.providerId,
-			input.packageId,
-			input.doorSecretName,
-			input.doorCredentialId,
-			input.configJson,
-			input.providerId,
-			serializeCredentialFillPlacement(defaultNewCredentialFillPlacement),
-		)
-		.run()
-}
+			)
+			.bind(
+				input.userId,
+				input.providerId,
+				input.packageId,
+				input.doorSecretName,
+				input.doorCredentialId,
+				input.configJson,
+				input.providerId,
+				serializeCredentialFillPlacement(defaultNewCredentialFillPlacement),
+			)
+			.run(),
+	)
+})
 
-export async function deleteSecretProviderBinding(
-	db: D1Database,
-	input: { userId: string; providerId: string },
-) {
-	await deleteSecretProviderGrantsForBinding(db, input)
+export const deleteSecretProviderBinding = Effect.fn(
+	'secret-providers-repo.deleteSecretProviderBinding',
+)(function* (db: D1Database, input: { userId: string; providerId: string }) {
+	yield* deleteSecretProviderGrantsForBinding(db, input)
 	const liveRowSql = `FROM secret_provider_bindings
 			WHERE user_id = ? AND provider_id = ?${andLiveDeletedAtSql()}`
-	await db.batch([
-		...credentialGrantCleanupStatements(db, {
-			ownerId: input.userId,
-			credentialIdSql: `SELECT id ${liveRowSql}`,
-			credentialIdBindings: [input.userId, input.providerId],
-		}),
-		db.prepare(`DELETE ${liveRowSql}`).bind(input.userId, input.providerId),
-	])
-}
+	yield* d1('secret-providers.deleteBinding', () =>
+		db.batch([
+			...credentialGrantCleanupStatements(db, {
+				ownerId: input.userId,
+				credentialIdSql: `SELECT id ${liveRowSql}`,
+				credentialIdBindings: [input.userId, input.providerId],
+			}),
+			db.prepare(`DELETE ${liveRowSql}`).bind(input.userId, input.providerId),
+		]),
+	)
+})
 
-export async function getSecretProviderBinding(
-	db: D1Database,
-	input: { userId: string; providerId: string },
-): Promise<SecretProviderBindingRecord | null> {
-	const row = await db
-		.prepare(
-			`SELECT id, user_id, provider_id, package_id, door_credential_id,
+export const getSecretProviderBinding = Effect.fn(
+	'secret-providers-repo.getSecretProviderBinding',
+)(function* (db: D1Database, input: { userId: string; providerId: string }) {
+	const row = yield* d1('secret-providers.getBinding', () =>
+		db
+			.prepare(
+				`SELECT id, user_id, provider_id, package_id, door_credential_id,
 				coalesce((SELECT name FROM secret_entries WHERE id = door_credential_id AND deleted_at IS NULL),
 					door_secret_name) AS door_secret_name, config_json,
 				placement_json, created_at, updated_at
 			FROM secret_provider_bindings
 			WHERE user_id = ? AND provider_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.userId, input.providerId)
-		.first<BindingRow>()
+			)
+			.bind(input.userId, input.providerId)
+			.first<BindingRow>(),
+	)
 	return row ? toBindingRecord(row) : null
-}
+})
 
-export async function listSecretProviderBindings(
-	db: D1Database,
-	input: { userId: string },
-): Promise<Array<SecretProviderBindingRecord>> {
-	const result = await db
-		.prepare(
-			`SELECT id, user_id, provider_id, package_id, door_credential_id,
+export const listSecretProviderBindings = Effect.fn(
+	'secret-providers-repo.listSecretProviderBindings',
+)(function* (db: D1Database, input: { userId: string }) {
+	const result = yield* d1('secret-providers.listBindings', () =>
+		db
+			.prepare(
+				`SELECT id, user_id, provider_id, package_id, door_credential_id,
 				coalesce((SELECT name FROM secret_entries WHERE id = door_credential_id AND deleted_at IS NULL),
 					door_secret_name) AS door_secret_name, config_json,
 				placement_json, created_at, updated_at
 			FROM secret_provider_bindings
 			WHERE user_id = ?${andLiveDeletedAtSql()}
 			ORDER BY provider_id ASC`,
-		)
-		.bind(input.userId)
-		.all<BindingRow>()
+			)
+			.bind(input.userId)
+			.all<BindingRow>(),
+	)
 	return (result.results ?? []).map(toBindingRecord)
-}
+})
 
-export async function insertSecretProviderGrant(
+export const insertSecretProviderGrant = Effect.fn(
+	'secret-providers-repo.insertSecretProviderGrant',
+)(function* (
 	db: D1Database,
 	input: {
 		userId: string
@@ -201,18 +215,22 @@ export async function insertSecretProviderGrant(
 		packageId: string
 	},
 ) {
-	await db
-		.prepare(
-			`INSERT INTO secret_provider_grants (
+	yield* d1('secret-providers.insertGrant', () =>
+		db
+			.prepare(
+				`INSERT INTO secret_provider_grants (
 				user_id, provider_id, canonical_ref, package_id, created_at
 			) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
 			ON CONFLICT(user_id, provider_id, canonical_ref, package_id) DO NOTHING`,
-		)
-		.bind(input.userId, input.providerId, input.canonicalRef, input.packageId)
-		.run()
-}
+			)
+			.bind(input.userId, input.providerId, input.canonicalRef, input.packageId)
+			.run(),
+	)
+})
 
-export async function deleteSecretProviderGrant(
+export const deleteSecretProviderGrant = Effect.fn(
+	'secret-providers-repo.deleteSecretProviderGrant',
+)(function* (
 	db: D1Database,
 	input: {
 		userId: string
@@ -221,16 +239,20 @@ export async function deleteSecretProviderGrant(
 		packageId: string
 	},
 ) {
-	await db
-		.prepare(
-			`DELETE FROM secret_provider_grants
+	yield* d1('secret-providers.deleteGrant', () =>
+		db
+			.prepare(
+				`DELETE FROM secret_provider_grants
 			WHERE user_id = ? AND provider_id = ? AND canonical_ref = ? AND package_id = ?`,
-		)
-		.bind(input.userId, input.providerId, input.canonicalRef, input.packageId)
-		.run()
-}
+			)
+			.bind(input.userId, input.providerId, input.canonicalRef, input.packageId)
+			.run(),
+	)
+})
 
-export async function getSecretProviderGrant(
+export const getSecretProviderGrant = Effect.fn(
+	'secret-providers-repo.getSecretProviderGrant',
+)(function* (
 	db: D1Database,
 	input: {
 		userId: string
@@ -238,46 +260,50 @@ export async function getSecretProviderGrant(
 		canonicalRef: string
 		packageId: string
 	},
-): Promise<SecretProviderGrantRecord | null> {
-	const row = await db
-		.prepare(
-			`SELECT user_id, provider_id, canonical_ref, package_id, created_at
+) {
+	const row = yield* d1('secret-providers.getGrant', () =>
+		db
+			.prepare(
+				`SELECT user_id, provider_id, canonical_ref, package_id, created_at
 			FROM secret_provider_grants
 			WHERE user_id = ? AND provider_id = ? AND canonical_ref = ? AND package_id = ?`,
-		)
-		.bind(input.userId, input.providerId, input.canonicalRef, input.packageId)
-		.first<GrantRow>()
+			)
+			.bind(input.userId, input.providerId, input.canonicalRef, input.packageId)
+			.first<GrantRow>(),
+	)
 	return row ? toGrantRecord(row) : null
-}
+})
 
-export async function listSecretProviderGrantsForPackage(
-	db: D1Database,
-	input: { userId: string; packageId: string },
-): Promise<Array<SecretProviderGrantRecord>> {
-	const result = await db
-		.prepare(
-			`SELECT user_id, provider_id, canonical_ref, package_id, created_at
+export const listSecretProviderGrantsForPackage = Effect.fn(
+	'secret-providers-repo.listSecretProviderGrantsForPackage',
+)(function* (db: D1Database, input: { userId: string; packageId: string }) {
+	const result = yield* d1('secret-providers.listGrantsForPackage', () =>
+		db
+			.prepare(
+				`SELECT user_id, provider_id, canonical_ref, package_id, created_at
 			FROM secret_provider_grants
 			WHERE user_id = ? AND package_id = ?
 			ORDER BY provider_id ASC, canonical_ref ASC`,
-		)
-		.bind(input.userId, input.packageId)
-		.all<GrantRow>()
+			)
+			.bind(input.userId, input.packageId)
+			.all<GrantRow>(),
+	)
 	return (result.results ?? []).map(toGrantRecord)
-}
+})
 
-export async function listSecretProviderGrantsForUser(
-	db: D1Database,
-	input: { userId: string },
-): Promise<Array<SecretProviderGrantRecord>> {
-	const result = await db
-		.prepare(
-			`SELECT user_id, provider_id, canonical_ref, package_id, created_at
+export const listSecretProviderGrantsForUser = Effect.fn(
+	'secret-providers-repo.listSecretProviderGrantsForUser',
+)(function* (db: D1Database, input: { userId: string }) {
+	const result = yield* d1('secret-providers.listGrantsForUser', () =>
+		db
+			.prepare(
+				`SELECT user_id, provider_id, canonical_ref, package_id, created_at
 			FROM secret_provider_grants
 			WHERE user_id = ?
 			ORDER BY provider_id ASC, canonical_ref ASC, package_id ASC`,
-		)
-		.bind(input.userId)
-		.all<GrantRow>()
+			)
+			.bind(input.userId)
+			.all<GrantRow>(),
+	)
 	return (result.results ?? []).map(toGrantRecord)
-}
+})

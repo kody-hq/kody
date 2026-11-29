@@ -1,3 +1,7 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import {
@@ -256,24 +260,24 @@ function changedSecretDetailFields(
  * Whether `nextValue` differs from the stored ciphertext. A value that cannot
  * be decrypted (or a disconnected row) counts as replaced.
  */
-async function secretValueChanged(input: {
-	env: Pick<Env, 'SECRET_STORE_KEY'>
-	userId: OwnerId
-	encryptedValue: string
-	nextValue: string
-}) {
-	if (isDisconnectedSecretEncryptedValue(input.encryptedValue)) return true
-	try {
-		const previous = await decryptSecretValue(
+const secretValueChanged = Effect.fn('secrets-service.secretValueChanged')(
+	function* (input: {
+		env: Pick<Env, 'SECRET_STORE_KEY'>
+		userId: OwnerId
+		encryptedValue: string
+		nextValue: string
+	}) {
+		if (isDisconnectedSecretEncryptedValue(input.encryptedValue)) return true
+		return yield* decryptSecretValue(
 			input.env,
 			input.encryptedValue,
 			userSecretContext(input.userId),
+		).pipe(
+			Effect.map((previous) => previous !== input.nextValue),
+			Effect.catch(() => Effect.succeed(true)),
 		)
-		return previous !== input.nextValue
-	} catch {
-		return true
-	}
-}
+	},
+)
 
 /**
  * The audit change for a user-scope value write: created, value replaced, or
@@ -319,14 +323,12 @@ function userSecretWriteAuditChange(input: {
 	return null
 }
 
-async function readUserSecretEntryId(input: {
-	db: D1Database
-	bucketId: string
-	name: string
-}) {
-	const entry = await getSecretEntry(input)
+const readUserSecretEntryId = Effect.fn(
+	'secrets-service.readUserSecretEntryId',
+)(function* (input: { db: D1Database; bucketId: string; name: string }) {
+	const entry = yield* getSecretEntry(input)
 	return entry?.id ?? null
-}
+})
 
 /** A sealed token saved as text would only work in its run (ADR 0068). */
 function assertNotSealedTokenValue(value: string) {
@@ -347,59 +349,76 @@ function secretNotFoundError(input: {
 	)
 }
 
-export async function saveSecret(
+export const saveSecret = Effect.fn('secrets-service.saveSecret')(function* (
 	input: SaveSecretInput,
-): Promise<SecretMetadata> {
+) {
 	const name = input.name.trim()
 	if (!name) {
-		throw new McpCallerError('Secret name is required.')
+		return yield* Effect.fail(new McpCallerError('Secret name is required.'))
 	}
-	assertSecretNameAllowed(name)
+	yield* Effect.try({
+		try: () => assertSecretNameAllowed(name),
+		catch: (error) => error,
+	})
 	const value = input.value.trim()
 	if (!value) {
-		throw new McpCallerError('Secret value is required.')
+		return yield* Effect.fail(new McpCallerError('Secret value is required.'))
 	}
-	assertNotSealedTokenValue(value)
+	yield* Effect.try({
+		try: () => assertNotSealedTokenValue(value),
+		catch: (error) => error,
+	})
 	const description = input.description?.trim() ?? ''
 	const credential = input.credential ?? null
 	if (credential && input.scope !== 'user') {
-		throw new McpCallerError(
-			'Credential fields apply only to user-scope secrets.',
+		return yield* Effect.fail(
+			new McpCallerError('Credential fields apply only to user-scope secrets.'),
 		)
 	}
-	const bucket = await getOrCreateSecretBucket({
+	const bucket = yield* getOrCreateSecretBucket({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		scope: input.scope,
 		storageContext: input.storageContext ?? null,
 		sessionExpiresAt: input.sessionExpiresAt ?? null,
 	})
-	const existingEntry = await getSecretEntry({
+	const existingEntry = yield* getSecretEntry({
 		db: input.env.APP_DB,
 		bucketId: bucket.id,
 		name,
 	})
 	if (input.createOnly && existingEntry) {
-		throw new McpCallerError(
-			'A credential already uses this name. Choose a new name.',
+		return yield* Effect.fail(
+			new McpCallerError(
+				'A credential already uses this name. Choose a new name.',
+			),
 		)
 	}
 	if (existingEntry && readVaultItemConfig(existingEntry.config_json)) {
-		throw new McpCallerError(
-			'This Key is backed by a vault item. Create a new Key to use another item.',
+		return yield* Effect.fail(
+			new McpCallerError(
+				'This Key is backed by a vault item. Create a new Key to use another item.',
+			),
 		)
 	}
 	// With credential fields, the caller validated the value for its new kind.
-	if (!credential) assertValueFitsStoredKind(existingEntry, value)
-	if (existingEntry == null) {
-		await assertWithinEntitlement({
-			db: input.env.APP_DB,
-			userId: input.userId,
-			email: input.userEmail,
-			resource: 'secrets',
+	if (!credential) {
+		yield* Effect.try({
+			try: () => assertValueFitsStoredKind(existingEntry, value),
+			catch: (error) => error,
 		})
 	}
-	const encryptedValue = await encryptSecretValue(
+	if (existingEntry == null) {
+		yield* legacy('entitlements.assertWithinEntitlement', () =>
+			assertWithinEntitlement({
+				db: input.env.APP_DB,
+				userId: input.userId,
+				email: input.userEmail,
+				resource: 'secrets',
+			}),
+		)
+	}
+	const encryptedValue = yield* encryptSecretValue(
 		input.env,
 		value,
 		userSecretContext(input.userId),
@@ -407,34 +426,36 @@ export async function saveSecret(
 	const allowedHostsJson = credential?.allowedHosts
 		? JSON.stringify(credential.allowedHosts)
 		: (existingEntry?.allowed_hosts ?? '[]')
-	await assertWithinStorageBytesEntitlement({
-		db: input.env.APP_DB,
-		env: input.env,
-		userId: input.userId,
-		email: input.userEmail,
-		requested: estimateEntitlementStorageEntryByteDelta({
-			next: {
-				key: name,
-				value: {
-					description,
-					encryptedValue,
-					allowedHosts: allowedHostsJson,
-					allowedPackages: existingEntry?.allowed_packages ?? '[]',
+	yield* legacy('entitlements.assertWithinStorageBytesEntitlement', () =>
+		assertWithinStorageBytesEntitlement({
+			db: input.env.APP_DB,
+			env: input.env,
+			userId: input.userId,
+			email: input.userEmail,
+			requested: estimateEntitlementStorageEntryByteDelta({
+				next: {
+					key: name,
+					value: {
+						description,
+						encryptedValue,
+						allowedHosts: allowedHostsJson,
+						allowedPackages: existingEntry?.allowed_packages ?? '[]',
+					},
 				},
-			},
-			existing: existingEntry
-				? {
-						key: existingEntry.name,
-						value: {
-							description: existingEntry.description,
-							encryptedValue: existingEntry.encrypted_value,
-							allowedHosts: existingEntry.allowed_hosts,
-							allowedPackages: existingEntry.allowed_packages,
-						},
-					}
-				: null,
+				existing: existingEntry
+					? {
+							key: existingEntry.name,
+							value: {
+								description: existingEntry.description,
+								encryptedValue: existingEntry.encrypted_value,
+								allowedHosts: existingEntry.allowed_hosts,
+								allowedPackages: existingEntry.allowed_packages,
+							},
+						}
+					: null,
+			}),
 		}),
-	})
+	)
 	// Audit rows land after HMAC rotation so an audit failure cannot skip it.
 	const pendingAudits: Array<{
 		writer: OrgAuditWriter | null
@@ -442,20 +463,20 @@ export async function saveSecret(
 	}> = []
 	let previousPlaintext: string | null = null
 	if (existingEntry) {
-		try {
-			previousPlaintext = await decryptSecretValue(
-				input.env,
-				existingEntry.encrypted_value,
-				userSecretContext(input.userId),
-			)
-		} catch {
-			previousPlaintext = null
-		}
+		previousPlaintext = yield* decryptSecretValue(
+			input.env,
+			existingEntry.encrypted_value,
+			userSecretContext(input.userId),
+		).pipe(Effect.catch(() => Effect.succeed(null)))
 	}
-	const now = new Date().toISOString()
-	const entryExpiresAt = nextSecretExpiresAt({
-		existing: existingEntry?.expires_at,
-		requested: input.expiresAt,
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	const entryExpiresAt = yield* Effect.try({
+		try: () =>
+			nextSecretExpiresAt({
+				existing: existingEntry?.expires_at,
+				requested: input.expiresAt,
+			}),
+		catch: (error) => error,
 	})
 	const auditsOrgCredential = input.scope === 'user' && input.audit != null
 	const valueChanged =
@@ -482,38 +503,40 @@ export async function saveSecret(
 	let placementOriginAfter: CredentialPlacementOrigin | null
 	if (credential) {
 		const credentialId = existingEntry?.id ?? crypto.randomUUID()
-		await runAppDbBatchWithOrgAudit({
-			appDb: input.env.APP_DB,
-			audit: credential.audit.writer,
-			statements: [
-				prepareUpsertCredentialSecretEntryStatement({
-					db: input.env.APP_DB,
-					row,
-					createOnly: input.createOnly,
-					credential: {
-						id: credentialId,
-						kind: credential.kind,
-						config_json: credential.configJson,
-						provider: credential.provider,
-						inject_json: credential.injectJson,
-						placement_json: credential.placementJson,
-					},
-				}),
-				...(optInNeedsRow(input.fillPlacementOptInOnInsert)
-					? [
-							ownerFillPlacementOptInStatement({
-								db: input.env.APP_DB,
-								credentialId,
-								optIn: input.fillPlacementOptInOnInsert,
-								...(input.fillPlacementOptInSource
-									? { source: input.fillPlacementOptInSource }
-									: {}),
-							}),
-						]
-					: []),
-			],
-			event: credential.audit.event(credentialId),
-		})
+		yield* legacy('orgs.runAppDbBatchWithOrgAudit', () =>
+			runAppDbBatchWithOrgAudit({
+				appDb: input.env.APP_DB,
+				audit: credential.audit.writer,
+				statements: [
+					prepareUpsertCredentialSecretEntryStatement({
+						db: input.env.APP_DB,
+						row,
+						createOnly: input.createOnly,
+						credential: {
+							id: credentialId,
+							kind: credential.kind,
+							config_json: credential.configJson,
+							provider: credential.provider,
+							inject_json: credential.injectJson,
+							placement_json: credential.placementJson,
+						},
+					}),
+					...(optInNeedsRow(input.fillPlacementOptInOnInsert)
+						? [
+								ownerFillPlacementOptInStatement({
+									db: input.env.APP_DB,
+									credentialId,
+									optIn: input.fillPlacementOptInOnInsert,
+									...(input.fillPlacementOptInSource
+										? { source: input.fillPlacementOptInSource }
+										: {}),
+								}),
+							]
+						: []),
+				],
+				event: credential.audit.event(credentialId),
+			}),
+		)
 		// The opt-in batch audits the credential fields it changed; what
 		// happened to the value itself is its own row.
 		const valueChange = userSecretWriteAuditChange({
@@ -541,17 +564,22 @@ export async function saveSecret(
 			!('placementOnInsert' in input) &&
 			input.baseUrl
 		) {
-			const resolved = await resolvePackageSecretPlacement({
-				env: input.env as Env,
-				userId: input.userId,
-				baseUrl: input.baseUrl,
-				packageId: bucket.binding_key,
-				secretName: name,
-			})
+			const baseUrl = input.baseUrl
+			const resolved = yield* legacy(
+				'credentials.resolvePackageSecretPlacement',
+				() =>
+					resolvePackageSecretPlacement({
+						env: input.env as Env,
+						userId: input.userId,
+						baseUrl,
+						packageId: bucket.binding_key,
+						secretName: name,
+					}),
+			)
 			placementOnInsert = resolved.placement
 			placementOriginOnInsert = resolved.origin
 			if (resolved.declarationStatus === 'unread') {
-				await auditPlacementDeclarationUnread({
+				yield* auditPlacementDeclarationUnread({
 					env: input.env,
 					userId: input.userId,
 					packageId: bucket.binding_key,
@@ -568,7 +596,7 @@ export async function saveSecret(
 				readCredentialFillPlacement(existingEntry.placement_json),
 				existingEntry.placement_origin ?? null,
 			)
-				? await resolveManifestPlacementRepair({
+				? yield* resolveManifestPlacementRepair({
 						env: input.env,
 						userId: input.userId,
 						baseUrl: input.baseUrl,
@@ -576,7 +604,17 @@ export async function saveSecret(
 						secretName: name,
 					})
 				: null
-		await upsertSecretEntry({
+		const repairStatement = repairedPlacement
+			? yield* prepareUpdateSecretEntryPlacementStatement({
+					db: input.env.APP_DB,
+					bucketId: bucket.id,
+					name,
+					placement: repairedPlacement.placement,
+					origin: 'manifest',
+					updatedAt: now,
+				})
+			: null
+		yield* upsertSecretEntry({
 			db: input.env.APP_DB,
 			row,
 			...('placementOnInsert' in input || placementOnInsert !== undefined
@@ -585,42 +623,31 @@ export async function saveSecret(
 						placementOriginOnInsert: placementOriginOnInsert ?? null,
 					}
 				: {}),
-			...(repairedPlacement
-				? {
-						alsoRun: [
-							prepareUpdateSecretEntryPlacementStatement({
-								db: input.env.APP_DB,
-								bucketId: bucket.id,
-								name,
-								placement: repairedPlacement.placement,
-								origin: 'manifest',
-								updatedAt: now,
-							}),
-						],
-					}
-				: {}),
+			...(repairStatement ? { alsoRun: [repairStatement] } : {}),
 		})
 		// Also for an existing row: a website save of an unchanged code-set
 		// placement is still the owner's opt-in.
 		const optInOnInsert = input.fillPlacementOptInOnInsert
 		if (optInNeedsRow(optInOnInsert)) {
-			const insertedId = await readUserSecretEntryId({
+			const insertedId = yield* readUserSecretEntryId({
 				db: input.env.APP_DB,
 				bucketId: bucket.id,
 				name,
 			})
 			if (insertedId) {
-				await ownerFillPlacementOptInStatement({
-					db: input.env.APP_DB,
-					credentialId: insertedId,
-					optIn: optInOnInsert,
-				}).run()
+				yield* d1('secrets-service.ownerFillPlacementOptIn', () =>
+					ownerFillPlacementOptInStatement({
+						db: input.env.APP_DB,
+						credentialId: insertedId,
+						optIn: optInOnInsert,
+					}).run(),
+				)
 			}
 		}
 		if (auditsOrgCredential) {
 			const credentialId =
 				existingEntry?.id ??
-				(await readUserSecretEntryId({
+				(yield* readUserSecretEntryId({
 					db: input.env.APP_DB,
 					bucketId: bucket.id,
 					name,
@@ -649,7 +676,7 @@ export async function saveSecret(
 		if (existingEntry != null && repairedPlacement) {
 			placementAfter = repairedPlacement.placement
 			placementOriginAfter = 'manifest'
-			await auditPlacementDeclarationRepaired({
+			yield* auditPlacementDeclarationRepaired({
 				env: input.env,
 				userId: input.userId,
 				packageId: bucket.binding_key,
@@ -663,25 +690,32 @@ export async function saveSecret(
 		previousPlaintext !== value &&
 		(input.scope === 'user' || input.scope === 'package')
 	) {
-		await rotateWebhookHmacSecretsForSecretValueChange({
-			env: input.env,
-			userId: input.userId,
-			secretName: name,
-			credentialId: existingEntry?.id,
-			previousPlaintext,
-			nextPlaintext: value,
-			now,
-			...(input.scope === 'package' ? { packageId: bucket.binding_key } : {}),
-		})
+		const prev = previousPlaintext
+		yield* legacy('webhooks.rotateWebhookHmacSecretsForSecretValueChange', () =>
+			rotateWebhookHmacSecretsForSecretValueChange({
+				env: input.env,
+				userId: input.userId,
+				secretName: name,
+				credentialId: existingEntry?.id,
+				previousPlaintext: prev,
+				nextPlaintext: value,
+				now,
+				...(input.scope === 'package' ? { packageId: bucket.binding_key } : {}),
+			}),
+		)
 	}
 	for (const pending of pendingAudits) {
-		await recordCredentialAudit(pending.writer, pending.change)
+		yield* legacy('credentials.recordCredentialAudit', () =>
+			recordCredentialAudit(pending.writer, pending.change),
+		)
 	}
 	if (existingEntry == null && input.scope === 'user') {
-		await stampFirstSecret(
-			input.env.APP_DB,
-			{ stableUserId: input.userId, at: now },
-			input.env,
+		yield* legacy('identity.stampFirstSecret', () =>
+			stampFirstSecret(
+				input.env.APP_DB,
+				{ stableUserId: input.userId, at: now },
+				input.env,
+			),
 		)
 	}
 	bumpUsableCredentialsGeneration(input.env.APP_DB)
@@ -700,9 +734,11 @@ export async function saveSecret(
 		placement: placementAfter,
 		placementOrigin: placementOriginAfter,
 	})
-}
+})
 
-async function auditPlacementDeclarationUnread(input: {
+const auditPlacementDeclarationUnread = Effect.fn(
+	'secrets-service.auditPlacementDeclarationUnread',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'> & Partial<Pick<Env, 'AUDIT_DB'>>
 	userId: OwnerId
 	packageId: string
@@ -711,8 +747,8 @@ async function auditPlacementDeclarationUnread(input: {
 }) {
 	const auditDb = auditDatabaseFromEnv(input.env)
 	if (!auditDb) return
-	try {
-		await logOrgAuditEvent({
+	yield* legacy('orgs.logOrgAuditEvent', () =>
+		logOrgAuditEvent({
 			db: auditDb,
 			orgId: input.userId,
 			action: 'credential.placement_declaration_unread',
@@ -723,39 +759,51 @@ async function auditPlacementDeclarationUnread(input: {
 				name: input.secretName,
 				reason: input.reason,
 			},
-		})
-	} catch (error: unknown) {
-		console.warn('credential-placement-audit-failed', {
-			action: 'credential.placement_declaration_unread',
-			error: error instanceof Error ? error.message : String(error),
-		})
-	}
-}
+		}),
+	).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				console.warn('credential-placement-audit-failed', {
+					action: 'credential.placement_declaration_unread',
+					error: error instanceof Error ? error.message : String(error),
+				})
+			}),
+		),
+	)
+})
 
 /**
  * The manifest placement for an existing package secret whose placement is an
  * untouched default, or null when the manifest declares none.
  */
-async function resolveManifestPlacementRepair(input: {
+const resolveManifestPlacementRepair = Effect.fn(
+	'secrets-service.resolveManifestPlacementRepair',
+)(function* (input: {
 	env: SecretWriteEnv
 	userId: OwnerId
 	baseUrl: string
 	packageId: string
 	secretName: string
-}): Promise<{ placement: CredentialFillPlacement | null } | null> {
-	const resolved = await resolvePackageSecretPlacement({
-		env: input.env as Env,
-		userId: input.userId,
-		baseUrl: input.baseUrl,
-		packageId: input.packageId,
-		secretName: input.secretName,
-	})
+}) {
+	const resolved = yield* legacy(
+		'credentials.resolvePackageSecretPlacement',
+		() =>
+			resolvePackageSecretPlacement({
+				env: input.env as Env,
+				userId: input.userId,
+				baseUrl: input.baseUrl,
+				packageId: input.packageId,
+				secretName: input.secretName,
+			}),
+	)
 	return resolved.declarationStatus === 'applied'
 		? { placement: resolved.placement }
 		: null
-}
+})
 
-async function auditPlacementDeclarationRepaired(input: {
+const auditPlacementDeclarationRepaired = Effect.fn(
+	'secrets-service.auditPlacementDeclarationRepaired',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'> & Partial<Pick<Env, 'AUDIT_DB'>>
 	userId: OwnerId
 	packageId: string
@@ -764,8 +812,8 @@ async function auditPlacementDeclarationRepaired(input: {
 }) {
 	const auditDb = auditDatabaseFromEnv(input.env)
 	if (!auditDb) return
-	try {
-		await logOrgAuditEvent({
+	yield* legacy('orgs.logOrgAuditEvent', () =>
+		logOrgAuditEvent({
 			db: auditDb,
 			orgId: input.userId,
 			action: 'credential.placement_declaration_repaired',
@@ -776,16 +824,22 @@ async function auditPlacementDeclarationRepaired(input: {
 				packageId: input.packageId,
 				name: input.secretName,
 			},
-		})
-	} catch (error: unknown) {
-		console.warn('credential-placement-audit-failed', {
-			action: 'credential.placement_declaration_repaired',
-			error: error instanceof Error ? error.message : String(error),
-		})
-	}
-}
+		}),
+	).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				console.warn('credential-placement-audit-failed', {
+					action: 'credential.placement_declaration_repaired',
+					error: error instanceof Error ? error.message : String(error),
+				})
+			}),
+		),
+	)
+})
 
-export async function updateUserSecretForPackage(input: {
+export const updateUserSecretForPackage = Effect.fn(
+	'secrets-service.updateUserSecretForPackage',
+)(function* (input: {
 	env: SecretWriteEnv
 	userId: OwnerId
 	userEmail?: string | null
@@ -796,7 +850,7 @@ export async function updateUserSecretForPackage(input: {
 	waitUntil?: (promise: Promise<unknown>) => void
 	audit: OrgAuditWriter | null
 }) {
-	const [saved] = await updateUserSecretsForPackageAtomically({
+	const [saved] = yield* updateUserSecretsForPackageAtomically({
 		env: input.env,
 		userId: input.userId,
 		userEmail: input.userEmail,
@@ -812,12 +866,14 @@ export async function updateUserSecretForPackage(input: {
 		waitUntil: input.waitUntil,
 	})
 	if (!saved) {
-		throw new McpCallerError(
-			`User secret "${input.name.trim()}" no longer exists or is not approved for package "${input.packageId.trim()}".`,
+		return yield* Effect.fail(
+			new McpCallerError(
+				`User secret "${input.name.trim()}" no longer exists or is not approved for package "${input.packageId.trim()}".`,
+			),
 		)
 	}
 	return saved
-}
+})
 
 /**
  * Persist multiple secrets in one D1 batch. Callers that rotate OAuth refresh
@@ -826,7 +882,9 @@ export async function updateUserSecretForPackage(input: {
  * that consumes a rotating refresh token; the package write path also
  * fail-closes in SQL if any secret lacks the grant.
  */
-export async function setSecretsAtomically(input: {
+export const setSecretsAtomically = Effect.fn(
+	'secrets-service.setSecretsAtomically',
+)(function* (input: {
 	env: SecretWriteEnv
 	userId: OwnerId
 	userEmail?: string | null
@@ -842,34 +900,42 @@ export async function setSecretsAtomically(input: {
 	/** When set with a full Env, package-scope inserts read manifest placement. */
 	baseUrl?: string
 	audit: OrgAuditWriter | null
-}): Promise<Array<SecretMetadata>> {
+}) {
 	if (input.secrets.length === 0) {
-		throw new Error('At least one secret is required.')
+		return yield* Effect.fail(new Error('At least one secret is required.'))
 	}
 
 	const storageContext = input.storageContext ?? null
 	const packageId = storageContext?.packageId?.trim() ?? ''
 	const scopes = new Set(input.secrets.map((secret) => secret.scope))
 	if (scopes.size !== 1) {
-		throw new Error('Atomic secret writes must share a single scope.')
+		return yield* Effect.fail(
+			new Error('Atomic secret writes must share a single scope.'),
+		)
 	}
 	const scope = input.secrets[0]?.scope
 	if (!scope) {
-		throw new Error('At least one secret is required.')
+		return yield* Effect.fail(new Error('At least one secret is required.'))
 	}
 
 	if (scope === 'user' && packageId) {
 		if (input.secrets.some((secret) => secret.expiresAt !== undefined)) {
-			throw new McpCallerError(
-				'Package runtimes cannot change user secret expiry. Set expires_at from the account page or secretSet outside a package.',
+			return yield* Effect.fail(
+				new McpCallerError(
+					'Package runtimes cannot change user secret expiry. Set expires_at from the account page or secretSet outside a package.',
+				),
 			)
 		}
 		for (const secret of input.secrets) {
 			const name = secret.name.trim()
-			if (!name) throw new McpCallerError('Secret name is required.')
+			if (!name) {
+				return yield* Effect.fail(
+					new McpCallerError('Secret name is required.'),
+				)
+			}
 			// findSecret (not resolveSecret): a disconnected row still exists and
 			// reconnect must fill that same credential, not look like a create.
-			const existing = await findSecret({
+			const existing = yield* findSecret({
 				env: input.env,
 				userId: input.userId,
 				name,
@@ -877,12 +943,14 @@ export async function setSecretsAtomically(input: {
 				storageContext,
 			})
 			if (!existing.found) {
-				throw new McpCallerError(
-					'Package runtimes cannot create user-scoped secrets. Create the secret from the account page and approve the package first.',
+				return yield* Effect.fail(
+					new McpCallerError(
+						'Package runtimes cannot create user-scoped secrets. Create the secret from the account page and approve the package first.',
+					),
 				)
 			}
 		}
-		return updateUserSecretsForPackageAtomically({
+		return yield* updateUserSecretsForPackageAtomically({
 			env: input.env,
 			userId: input.userId,
 			userEmail: input.userEmail,
@@ -897,7 +965,7 @@ export async function setSecretsAtomically(input: {
 		})
 	}
 
-	return saveSecretsAtomically({
+	return yield* saveSecretsAtomically({
 		env: input.env,
 		userId: input.userId,
 		userEmail: input.userEmail,
@@ -913,9 +981,15 @@ export async function setSecretsAtomically(input: {
 		baseUrl: input.baseUrl,
 		audit: input.audit,
 	})
-}
+})
 
-export async function updateUserSecretsForPackageAtomically(input: {
+type SecretEntryLookupRow = NonNullable<
+	Effect.Success<ReturnType<typeof getSecretEntry>>
+>
+
+export const updateUserSecretsForPackageAtomically = Effect.fn(
+	'secrets-service.updateUserSecretsForPackageAtomically',
+)(function* (input: {
 	env: SecretWriteEnv
 	userId: OwnerId
 	userEmail?: string | null
@@ -927,52 +1001,71 @@ export async function updateUserSecretsForPackageAtomically(input: {
 	}>
 	waitUntil?: (promise: Promise<unknown>) => void
 	audit: OrgAuditWriter | null
-}): Promise<Array<SecretMetadata>> {
+}) {
 	const packageId = input.packageId.trim()
-	if (!packageId) throw new Error('Package id is required.')
+	if (!packageId) {
+		return yield* Effect.fail(new Error('Package id is required.'))
+	}
 	if (input.secrets.length === 0) {
-		throw new Error('At least one secret is required.')
+		return yield* Effect.fail(new Error('At least one secret is required.'))
 	}
 
-	const bucket = await getExistingBucketForScope({
+	const bucket = yield* getExistingBucketForScope({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		scope: 'user',
 		storageContext: null,
 	})
 	if (!bucket) {
-		throw secretNotFoundError({
-			name: input.secrets[0]!.name.trim(),
-			scope: 'user',
-		})
+		return yield* Effect.fail(
+			secretNotFoundError({
+				name: input.secrets[0]!.name.trim(),
+				scope: 'user',
+			}),
+		)
 	}
 
-	const now = new Date().toISOString()
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
 	const prepared: Array<{
 		name: string
 		description: string
 		encryptedValue: string
-		existingEntry: NonNullable<Awaited<ReturnType<typeof getSecretEntry>>>
+		existingEntry: SecretEntryLookupRow
 		valueChanged: boolean
 	}> = []
 	let requestedStorageBytes = 0
 
 	for (const secret of input.secrets) {
 		const name = secret.name.trim()
-		if (!name) throw new McpCallerError('Secret name is required.')
-		assertSecretNameAllowed(name)
+		if (!name) {
+			return yield* Effect.fail(new McpCallerError('Secret name is required.'))
+		}
+		yield* Effect.try({
+			try: () => assertSecretNameAllowed(name),
+			catch: (error) => error,
+		})
 		const value = secret.value.trim()
-		if (!value) throw new McpCallerError('Secret value is required.')
-		assertNotSealedTokenValue(value)
-		const existingEntry = await getSecretEntry({
+		if (!value) {
+			return yield* Effect.fail(new McpCallerError('Secret value is required.'))
+		}
+		yield* Effect.try({
+			try: () => assertNotSealedTokenValue(value),
+			catch: (error) => error,
+		})
+		const existingEntry = yield* getSecretEntry({
 			db: input.env.APP_DB,
 			bucketId: bucket.id,
 			name,
 		})
-		if (!existingEntry) throw secretNotFoundError({ name, scope: 'user' })
-		assertValueFitsStoredKind(existingEntry, value)
+		if (!existingEntry) {
+			return yield* Effect.fail(secretNotFoundError({ name, scope: 'user' }))
+		}
+		yield* Effect.try({
+			try: () => assertValueFitsStoredKind(existingEntry, value),
+			catch: (error) => error,
+		})
 		const description = secret.description?.trim() ?? existingEntry.description
-		const encryptedValue = await encryptSecretValue(
+		const encryptedValue = yield* encryptSecretValue(
 			input.env,
 			value,
 			userSecretContext(input.userId),
@@ -1002,7 +1095,7 @@ export async function updateUserSecretsForPackageAtomically(input: {
 			description,
 			encryptedValue,
 			existingEntry,
-			valueChanged: await secretValueChanged({
+			valueChanged: yield* secretValueChanged({
 				env: input.env,
 				userId: input.userId,
 				encryptedValue: existingEntry.encrypted_value,
@@ -1011,78 +1104,80 @@ export async function updateUserSecretsForPackageAtomically(input: {
 		})
 	}
 
-	await assertWithinStorageBytesEntitlement({
-		db: input.env.APP_DB,
-		env: input.env,
-		userId: input.userId,
-		email: input.userEmail,
-		requested: requestedStorageBytes,
-	})
-
-	try {
-		await updateApprovedUserSecretEntriesForPackageAtomically({
+	yield* legacy('entitlements.assertWithinStorageBytesEntitlement', () =>
+		assertWithinStorageBytesEntitlement({
 			db: input.env.APP_DB,
+			env: input.env,
 			userId: input.userId,
-			packageId,
-			updates: prepared.map((entry) => ({
-				name: entry.name,
-				description: entry.description,
-				encryptedValue: entry.encryptedValue,
-				updatedAt: now,
-			})),
-		})
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error)
-		if (message.includes('package cannot mutate one or more secrets')) {
-			const names = prepared.map((entry) => entry.name).join(', ')
-			throw new McpCallerError(
-				`User secret(s) "${names}" no longer exist or are not approved for package "${packageId}".`,
-			)
-		}
-		throw error
-	}
+			email: input.userEmail,
+			requested: requestedStorageBytes,
+		}),
+	)
+
+	yield* updateApprovedUserSecretEntriesForPackageAtomically({
+		db: input.env.APP_DB,
+		userId: input.userId,
+		packageId,
+		updates: prepared.map((entry) => ({
+			name: entry.name,
+			description: entry.description,
+			encryptedValue: entry.encryptedValue,
+			updatedAt: now,
+		})),
+	}).pipe(
+		Effect.mapError((error) => {
+			const message = error instanceof Error ? error.message : String(error)
+			if (message.includes('package cannot mutate one or more secrets')) {
+				const names = prepared.map((entry) => entry.name).join(', ')
+				return new McpCallerError(
+					`User secret(s) "${names}" no longer exist or are not approved for package "${packageId}".`,
+				)
+			}
+			return error
+		}),
+	)
 
 	for (const entry of prepared) {
-		let previousPlaintext: string | null = null
-		try {
-			previousPlaintext = await decryptSecretValue(
-				input.env,
-				entry.existingEntry.encrypted_value,
-				userSecretContext(input.userId),
-			)
-		} catch {
-			continue
-		}
+		const previousPlaintext = yield* decryptSecretValue(
+			input.env,
+			entry.existingEntry.encrypted_value,
+			userSecretContext(input.userId),
+		).pipe(Effect.catch(() => Effect.succeed(null)))
+		if (previousPlaintext === null) continue
 		const nextValue = input.secrets.find(
 			(secret) => secret.name.trim() === entry.name,
 		)?.value
 		if (!nextValue || previousPlaintext === nextValue.trim()) continue
-		await rotateWebhookHmacSecretsForSecretValueChange({
-			env: input.env,
-			userId: input.userId,
-			secretName: entry.name,
-			credentialId: entry.existingEntry.id,
-			previousPlaintext,
-			nextPlaintext: nextValue.trim(),
-			now,
-		})
-	}
-	await recordCredentialAudit(
-		input.audit,
-		prepared.flatMap((entry) => {
-			const change = userSecretWriteAuditChange({
-				orgId: input.userId,
+		yield* legacy('webhooks.rotateWebhookHmacSecretsForSecretValueChange', () =>
+			rotateWebhookHmacSecretsForSecretValueChange({
+				env: input.env,
+				userId: input.userId,
+				secretName: entry.name,
 				credentialId: entry.existingEntry.id,
-				name: entry.name,
-				created: false,
-				valueChanged: entry.valueChanged,
-				detailFields: changedSecretDetailFields(entry.existingEntry, {
-					description: entry.description,
-					expiresAt: entry.existingEntry.expires_at,
-				}),
-			})
-			return change ? [change] : []
-		}),
+				previousPlaintext,
+				nextPlaintext: nextValue.trim(),
+				now,
+			}),
+		)
+	}
+	yield* legacy('credentials.recordCredentialAudit', () =>
+		recordCredentialAudit(
+			input.audit,
+			prepared.flatMap((entry) => {
+				const change = userSecretWriteAuditChange({
+					orgId: input.userId,
+					credentialId: entry.existingEntry.id,
+					name: entry.name,
+					created: false,
+					valueChanged: entry.valueChanged,
+					detailFields: changedSecretDetailFields(entry.existingEntry, {
+						description: entry.description,
+						expiresAt: entry.existingEntry.expires_at,
+					}),
+				})
+				return change ? [change] : []
+			}),
+		),
 	)
 
 	bumpUsableCredentialsGeneration(input.env.APP_DB)
@@ -1108,9 +1203,11 @@ export async function updateUserSecretsForPackageAtomically(input: {
 			placementOrigin: entry.existingEntry.placement_origin ?? null,
 		}),
 	)
-}
+})
 
-async function saveSecretsAtomically(input: {
+const saveSecretsAtomically = Effect.fn(
+	'secrets-service.saveSecretsAtomically',
+)(function* (input: {
 	env: SecretWriteEnv
 	userId: OwnerId
 	userEmail?: string | null
@@ -1125,21 +1222,21 @@ async function saveSecretsAtomically(input: {
 	waitUntil?: (promise: Promise<unknown>) => void
 	baseUrl?: string
 	audit: OrgAuditWriter | null
-}): Promise<Array<SecretMetadata>> {
-	const bucket = await getOrCreateSecretBucket({
+}) {
+	const bucket = yield* getOrCreateSecretBucket({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		scope: input.scope,
 		storageContext: input.storageContext ?? null,
 		sessionExpiresAt: null,
 	})
-	const now = new Date().toISOString()
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
 	const prepared: Array<{
 		name: string
 		description: string
 		encryptedValue: string
 		expiresAt: string | null
-		existingEntry: Awaited<ReturnType<typeof getSecretEntry>>
+		existingEntry: SecretEntryLookupRow | null
 		valueChanged: boolean
 		placementOnInsert?: CredentialFillPlacement | null
 		placementOriginOnInsert?: CredentialPlacementOrigin | null
@@ -1159,22 +1256,35 @@ async function saveSecretsAtomically(input: {
 
 	for (const secret of input.secrets) {
 		const name = secret.name.trim()
-		if (!name) throw new McpCallerError('Secret name is required.')
-		assertSecretNameAllowed(name)
+		if (!name) {
+			return yield* Effect.fail(new McpCallerError('Secret name is required.'))
+		}
+		yield* Effect.try({
+			try: () => assertSecretNameAllowed(name),
+			catch: (error) => error,
+		})
 		const value = secret.value.trim()
-		if (!value) throw new McpCallerError('Secret value is required.')
-		assertNotSealedTokenValue(value)
+		if (!value) {
+			return yield* Effect.fail(new McpCallerError('Secret value is required.'))
+		}
+		yield* Effect.try({
+			try: () => assertNotSealedTokenValue(value),
+			catch: (error) => error,
+		})
 		const description = secret.description?.trim() ?? ''
-		const existingEntry = await getSecretEntry({
+		const existingEntry = yield* getSecretEntry({
 			db: input.env.APP_DB,
 			bucketId: bucket.id,
 			name,
 		})
-		assertValueFitsStoredKind(existingEntry, value)
+		yield* Effect.try({
+			try: () => assertValueFitsStoredKind(existingEntry, value),
+			catch: (error) => error,
+		})
 		if (existingEntry == null) {
 			newSecretCount += 1
 		}
-		const encryptedValue = await encryptSecretValue(
+		const encryptedValue = yield* encryptSecretValue(
 			input.env,
 			value,
 			userSecretContext(input.userId),
@@ -1204,17 +1314,22 @@ async function saveSecretsAtomically(input: {
 		let placementOnInsert: CredentialFillPlacement | undefined
 		let placementOriginOnInsert: CredentialPlacementOrigin | undefined
 		if (existingEntry == null && packageIdForPlacement && input.baseUrl) {
-			const resolved = await resolvePackageSecretPlacement({
-				env: input.env as Env,
-				userId: input.userId,
-				baseUrl: input.baseUrl,
-				packageId: packageIdForPlacement,
-				secretName: name,
-			})
+			const baseUrl = input.baseUrl
+			const resolved = yield* legacy(
+				'credentials.resolvePackageSecretPlacement',
+				() =>
+					resolvePackageSecretPlacement({
+						env: input.env as Env,
+						userId: input.userId,
+						baseUrl,
+						packageId: packageIdForPlacement,
+						secretName: name,
+					}),
+			)
 			placementOnInsert = resolved.placement
 			placementOriginOnInsert = resolved.origin
 			if (resolved.declarationStatus === 'unread') {
-				await auditPlacementDeclarationUnread({
+				yield* auditPlacementDeclarationUnread({
 					env: input.env,
 					userId: input.userId,
 					packageId: packageIdForPlacement,
@@ -1223,17 +1338,22 @@ async function saveSecretsAtomically(input: {
 				})
 			}
 		}
+		const expiresAt = yield* Effect.try({
+			try: () =>
+				nextSecretExpiresAt({
+					existing: existingEntry?.expires_at,
+					requested: secret.expiresAt,
+				}),
+			catch: (error) => error,
+		})
 		prepared.push({
 			name,
 			description,
 			encryptedValue,
-			expiresAt: nextSecretExpiresAt({
-				existing: existingEntry?.expires_at,
-				requested: secret.expiresAt,
-			}),
+			expiresAt,
 			existingEntry,
 			valueChanged: existingEntry
-				? await secretValueChanged({
+				? yield* secretValueChanged({
 						env: input.env,
 						userId: input.userId,
 						encryptedValue: existingEntry.encrypted_value,
@@ -1250,21 +1370,25 @@ async function saveSecretsAtomically(input: {
 	}
 
 	if (newSecretCount > 0) {
-		await assertWithinEntitlement({
+		yield* legacy('entitlements.assertWithinEntitlement', () =>
+			assertWithinEntitlement({
+				db: input.env.APP_DB,
+				userId: input.userId,
+				email: input.userEmail,
+				resource: 'secrets',
+				requested: newSecretCount,
+			}),
+		)
+	}
+	yield* legacy('entitlements.assertWithinStorageBytesEntitlement', () =>
+		assertWithinStorageBytesEntitlement({
 			db: input.env.APP_DB,
+			env: input.env,
 			userId: input.userId,
 			email: input.userEmail,
-			resource: 'secrets',
-			requested: newSecretCount,
-		})
-	}
-	await assertWithinStorageBytesEntitlement({
-		db: input.env.APP_DB,
-		env: input.env,
-		userId: input.userId,
-		email: input.userEmail,
-		requested: requestedStorageBytes,
-	})
+			requested: requestedStorageBytes,
+		}),
+	)
 
 	const placementRepairs: Array<D1PreparedStatement> = []
 	for (const entry of prepared) {
@@ -1284,7 +1408,7 @@ async function saveSecretsAtomically(input: {
 		) {
 			continue
 		}
-		const repaired = await resolveManifestPlacementRepair({
+		const repaired = yield* resolveManifestPlacementRepair({
 			env: input.env,
 			userId: input.userId,
 			baseUrl: input.baseUrl,
@@ -1293,7 +1417,7 @@ async function saveSecretsAtomically(input: {
 		})
 		if (!repaired) continue
 		placementRepairs.push(
-			prepareUpdateSecretEntryPlacementStatement({
+			yield* prepareUpdateSecretEntryPlacementStatement({
 				db: input.env.APP_DB,
 				bucketId: bucket.id,
 				name: entry.name,
@@ -1307,7 +1431,7 @@ async function saveSecretsAtomically(input: {
 		entry.placementRepaired = true
 	}
 
-	await upsertSecretEntriesAtomically({
+	yield* upsertSecretEntriesAtomically({
 		db: input.env.APP_DB,
 		alsoRun: placementRepairs,
 		rows: prepared.map((entry) => ({
@@ -1334,7 +1458,7 @@ async function saveSecretsAtomically(input: {
 		for (const entry of prepared) {
 			const credentialId =
 				entry.existingEntry?.id ??
-				(await readUserSecretEntryId({
+				(yield* readUserSecretEntryId({
 					db: input.env.APP_DB,
 					bucketId: bucket.id,
 					name: entry.name,
@@ -1356,7 +1480,7 @@ async function saveSecretsAtomically(input: {
 	}
 	for (const entry of prepared) {
 		if (!entry.placementRepaired || !entry.existingEntry) continue
-		await auditPlacementDeclarationRepaired({
+		yield* auditPlacementDeclarationRepaired({
 			env: input.env,
 			userId: input.userId,
 			packageId: packageIdForPlacement,
@@ -1371,37 +1495,44 @@ async function saveSecretsAtomically(input: {
 				(secret) => secret.name.trim() === entry.name,
 			)?.value
 			if (!nextValue) continue
-			let previousPlaintext: string | null = null
-			try {
-				previousPlaintext = await decryptSecretValue(
-					input.env,
-					entry.existingEntry.encrypted_value,
-					userSecretContext(input.userId),
-				)
-			} catch {
-				continue
-			}
+			const previousPlaintext = yield* decryptSecretValue(
+				input.env,
+				entry.existingEntry.encrypted_value,
+				userSecretContext(input.userId),
+			).pipe(Effect.catch(() => Effect.succeed(null)))
+			if (previousPlaintext === null) continue
 			const trimmedNext = nextValue.trim()
 			if (previousPlaintext === trimmedNext) continue
-			await rotateWebhookHmacSecretsForSecretValueChange({
-				env: input.env,
-				userId: input.userId,
-				secretName: entry.name,
-				credentialId: entry.existingEntry?.id,
-				previousPlaintext,
-				nextPlaintext: trimmedNext,
-				now,
-				...(input.scope === 'package' ? { packageId: bucket.binding_key } : {}),
-			})
+			const credentialId = entry.existingEntry.id
+			yield* legacy(
+				'webhooks.rotateWebhookHmacSecretsForSecretValueChange',
+				() =>
+					rotateWebhookHmacSecretsForSecretValueChange({
+						env: input.env,
+						userId: input.userId,
+						secretName: entry.name,
+						credentialId,
+						previousPlaintext,
+						nextPlaintext: trimmedNext,
+						now,
+						...(input.scope === 'package'
+							? { packageId: bucket.binding_key }
+							: {}),
+					}),
+			)
 		}
 	}
 	// After HMAC rotation, so an audit failure cannot skip it.
-	await recordCredentialAudit(input.audit, auditChanges)
+	yield* legacy('credentials.recordCredentialAudit', () =>
+		recordCredentialAudit(input.audit, auditChanges),
+	)
 	if (input.scope === 'user' && newSecretCount > 0) {
-		await stampFirstSecret(
-			input.env.APP_DB,
-			{ stableUserId: input.userId, at: now },
-			input.env,
+		yield* legacy('identity.stampFirstSecret', () =>
+			stampFirstSecret(
+				input.env.APP_DB,
+				{ stableUserId: input.userId, at: now },
+				input.env,
+			),
 		)
 	}
 
@@ -1433,26 +1564,27 @@ async function saveSecretsAtomically(input: {
 					: (entry.placementOriginOnInsert ?? null)),
 		}),
 	)
-}
+})
 
-export async function listSecrets(
+export const listSecrets = Effect.fn('secrets-service.listSecrets')(function* (
 	input: ListSecretsInput,
-): Promise<Array<ListedSecret>> {
-	const buckets = await getAccessibleBuckets({
+) {
+	const buckets = yield* getAccessibleBuckets({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		scope: input.scope ?? null,
 		storageContext: input.storageContext ?? null,
 	})
-	const results = await Promise.all(
-		buckets.map((bucket) =>
+	const results = yield* Effect.forEach(
+		buckets,
+		(bucket) =>
 			listSecretMetadataForBucket({
 				db: input.env.APP_DB,
 				bucket,
 			}),
-		),
+		{ concurrency: 'unbounded' },
 	)
-	const listed = results
+	const listed: Array<ListedSecret> = results
 		.flat()
 		.filter((row) => !isReservedSecretName(row.name))
 		.map((row) => ({
@@ -1473,56 +1605,73 @@ export async function listSecrets(
 			}),
 		}))
 	return listed
-}
+})
 
 export type FoundSecret = Omit<ResolvedSecret, 'value'>
 
-async function findSecretEntry(input: ResolveSecretInput) {
+const findSecretEntry = Effect.fn('secrets-service.findSecretEntry')(function* (
+	input: ResolveSecretInput,
+) {
 	const { credentialId } = input
-	if (!credentialId) assertSecretNameAllowed(input.name)
+	if (!credentialId) {
+		yield* Effect.try({
+			try: () => assertSecretNameAllowed(input.name),
+			catch: (error) => error,
+		})
+	}
 	const scopes = input.scope
 		? [input.scope]
 		: resolveSecretScopeOrder(input.storageContext ?? null)
-	const scopeResults = await Promise.allSettled(
-		scopes.map(async (scope) => {
-			const bucket = await getExistingBucketForScope({
-				db: input.env.APP_DB,
-				userId: input.userId,
-				scope,
-				storageContext: input.storageContext ?? null,
-			})
-			if (!bucket) return null
-			const lookup = { db: input.env.APP_DB, bucketId: bucket.id }
-			const entry = credentialId
-				? await getSecretEntryById({ ...lookup, credentialId })
-				: await getSecretEntry({ ...lookup, name: input.name })
-			if (!entry) return null
-			if (credentialId && isReservedSecretName(entry.name)) return null
-			if (!input.includeExpired && isSecretExpired(entry.expires_at)) {
-				return null
-			}
-			return { scope, entry }
-		}),
+	const scopeResults = yield* Effect.forEach(
+		scopes,
+		(scope) =>
+			Effect.gen(function* () {
+				const bucket = yield* getExistingBucketForScope({
+					db: input.env.APP_DB,
+					userId: input.userId,
+					scope,
+					storageContext: input.storageContext ?? null,
+				})
+				if (!bucket) return null
+				const lookup = { db: input.env.APP_DB, bucketId: bucket.id }
+				const entry = credentialId
+					? yield* getSecretEntryById({ ...lookup, credentialId })
+					: yield* getSecretEntry({ ...lookup, name: input.name })
+				if (!entry) return null
+				if (credentialId && isReservedSecretName(entry.name)) return null
+				if (!input.includeExpired && isSecretExpired(entry.expires_at)) {
+					return null
+				}
+				return { scope, entry }
+			}).pipe(
+				Effect.map((value) => ({ status: 'fulfilled' as const, value })),
+				Effect.catch((reason) =>
+					Effect.succeed({ status: 'rejected' as const, reason }),
+				),
+			),
+		{ concurrency: 'unbounded' },
 	)
 	// Preserve sequential precedence semantics: a lower-precedence failure must
 	// not mask a higher-precedence hit, and a failure at the winning scope still
 	// surfaces as an error.
 	for (const result of scopeResults) {
-		if (result.status === 'rejected') throw result.reason
+		if (result.status === 'rejected') {
+			return yield* Effect.fail(result.reason)
+		}
 		if (result.value) return result.value
 	}
 	return null
-}
+})
 
 /**
  * Whether a secret exists, and its scope and allowlists, without decrypting
  * the value. Existence and policy checks use this; only `resolveCredential`
  * and account management read values.
  */
-export async function findSecret(
+export const findSecret = Effect.fn('secrets-service.findSecret')(function* (
 	input: ResolveSecretInput,
-): Promise<FoundSecret> {
-	const found = await findSecretEntry(input)
+) {
+	const found = yield* findSecretEntry(input)
 	if (!found) {
 		return {
 			found: false,
@@ -1532,7 +1681,7 @@ export async function findSecret(
 			allowedPackages: [],
 			placement: null,
 			placementOrigin: null,
-		}
+		} satisfies FoundSecret
 	}
 	return {
 		found: true,
@@ -1542,8 +1691,8 @@ export async function findSecret(
 		allowedPackages: parseAllowedPackages(found.entry.allowed_packages),
 		placement: readCredentialFillPlacement(found.entry.placement_json),
 		placementOrigin: found.entry.placement_origin ?? null,
-	}
-}
+	} satisfies FoundSecret
+})
 
 /**
  * One lookup for `resolveCredential`: the metadata it authorizes on, and a
@@ -1551,55 +1700,54 @@ export async function findSecret(
  * Only a `secret` is found: a later kind places its own value through its
  * resolver, so a placeholder never fills it.
  */
-export async function findSecretForUse(input: ResolveSecretInput): Promise<{
-	found: FoundSecret
-	storedName?: string
-	injectJson?: string
-	readValue: () => Promise<ResolvedSecret>
-}> {
-	const found = await findSecretEntry(input)
-	if (
-		!found ||
-		found.entry.kind !== 'secret' ||
-		readVaultItemConfig(found.entry.config_json) ||
-		isDisconnectedSecretEncryptedValue(found.entry.encrypted_value)
-	) {
-		const missing: ResolvedSecret = {
-			found: false,
-			credentialId: null,
-			value: null,
-			scope: null,
-			allowedHosts: [],
-			allowedPackages: [],
-			placement: null,
-			placementOrigin: null,
+export const findSecretForUse = Effect.fn('secrets-service.findSecretForUse')(
+	function* (input: ResolveSecretInput) {
+		const found = yield* findSecretEntry(input)
+		if (
+			!found ||
+			found.entry.kind !== 'secret' ||
+			readVaultItemConfig(found.entry.config_json) ||
+			isDisconnectedSecretEncryptedValue(found.entry.encrypted_value)
+		) {
+			const missing: ResolvedSecret = {
+				found: false,
+				credentialId: null,
+				value: null,
+				scope: null,
+				allowedHosts: [],
+				allowedPackages: [],
+				placement: null,
+				placementOrigin: null,
+			}
+			const { value: _value, ...metadata } = missing
+			return {
+				found: metadata,
+				readValue: (): Effect.Effect<ResolvedSecret, unknown> =>
+					Effect.succeed(missing),
+			}
 		}
-		const { value: _value, ...metadata } = missing
-		return { found: metadata, readValue: async () => missing }
-	}
-	const metadata: FoundSecret = {
-		found: true,
-		credentialId: found.entry.id,
-		scope: found.scope,
-		allowedHosts: parseAllowedHosts(found.entry.allowed_hosts),
-		allowedPackages: parseAllowedPackages(found.entry.allowed_packages),
-		placement: readCredentialFillPlacement(found.entry.placement_json),
-		placementOrigin: found.entry.placement_origin ?? null,
-	}
-	return {
-		found: metadata,
-		storedName: found.entry.name,
-		injectJson: found.entry.inject_json,
-		readValue: async () => ({
-			...metadata,
-			value: await decryptSecretValue(
-				input.env,
-				found.entry.encrypted_value,
-				userSecretContext(input.userId),
-			),
-		}),
-	}
-}
+		const metadata: FoundSecret = {
+			found: true,
+			credentialId: found.entry.id,
+			scope: found.scope,
+			allowedHosts: parseAllowedHosts(found.entry.allowed_hosts),
+			allowedPackages: parseAllowedPackages(found.entry.allowed_packages),
+			placement: readCredentialFillPlacement(found.entry.placement_json),
+			placementOrigin: found.entry.placement_origin ?? null,
+		}
+		return {
+			found: metadata,
+			storedName: found.entry.name,
+			injectJson: found.entry.inject_json,
+			readValue: (): Effect.Effect<ResolvedSecret, unknown> =>
+				decryptSecretValue(
+					input.env,
+					found.entry.encrypted_value,
+					userSecretContext(input.userId),
+				).pipe(Effect.map((value) => ({ ...metadata, value }))),
+		}
+	},
+)
 
 /** The stored columns a credential revision digests; ciphertext, never a value. */
 export type StoredCredentialRevisionFields = {
@@ -1610,18 +1758,20 @@ export type StoredCredentialRevisionFields = {
 }
 
 /** A change to the value, exchange, hosts, or inject changes the revision. */
-export async function storedCredentialRevision(
-	fields: StoredCredentialRevisionFields,
-) {
-	return await sha256Hex(
-		JSON.stringify([
-			fields.encryptedValue,
-			fields.configJson,
-			fields.allowedHostsJson,
-			fields.injectJson,
-		]),
+export const storedCredentialRevision = Effect.fn(
+	'secrets-service.storedCredentialRevision',
+)(function* (fields: StoredCredentialRevisionFields) {
+	return yield* legacy('shared.sha256Hex', () =>
+		sha256Hex(
+			JSON.stringify([
+				fields.encryptedValue,
+				fields.configJson,
+				fields.allowedHostsJson,
+				fields.injectJson,
+			]),
+		),
 	)
-}
+})
 
 export type StoredCredential = {
 	credentialId: string
@@ -1652,15 +1802,14 @@ export type StoredCredential = {
  * Null when `ownerId` has no live, unexpired user-scope or package-bound
  * entry with that id.
  */
-export async function findStoredCredentialForUse(input: {
+export const findStoredCredentialForUse = Effect.fn(
+	'secrets-service.findStoredCredentialForUse',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'SECRET_STORE_KEY'>
 	ownerId: OwnerId
 	credentialId: string
-}): Promise<{
-	found: StoredCredential
-	readValue: () => Promise<string>
-} | null> {
-	const row = await getStoredCredentialEntry({
+}) {
+	const row = yield* getStoredCredentialEntry({
 		db: input.env.APP_DB,
 		ownerId: input.ownerId,
 		credentialId: input.credentialId,
@@ -1674,24 +1823,27 @@ export async function findStoredCredentialForUse(input: {
 		allowedHostsJson: row.allowed_hosts,
 		injectJson: row.inject_json,
 	}
+	const found: StoredCredential = {
+		credentialId: row.id,
+		packageId: row.package_id,
+		ownerId: input.ownerId,
+		name: row.name,
+		kind: row.kind,
+		allowedHosts: parseAllowedHosts(row.allowed_hosts),
+		injectJson: row.inject_json,
+		configJson: row.config_json,
+		placement: readCredentialFillPlacement(row.placement_json),
+		revision: yield* storedCredentialRevision(revisionFields),
+		revisionFields,
+	}
 	return {
-		found: {
-			credentialId: row.id,
-			packageId: row.package_id,
-			ownerId: input.ownerId,
-			name: row.name,
-			kind: row.kind,
-			allowedHosts: parseAllowedHosts(row.allowed_hosts),
-			injectJson: row.inject_json,
-			configJson: row.config_json,
-			placement: readCredentialFillPlacement(row.placement_json),
-			revision: await storedCredentialRevision(revisionFields),
-			revisionFields,
-		},
-		readValue: () => {
+		found,
+		readValue: (): Effect.Effect<string, unknown> => {
 			if (readVaultItemConfig(row.config_json)) {
-				throw new McpCallerError(
-					'A vault-backed Key is available only to scoped fetch.',
+				return Effect.fail(
+					new McpCallerError(
+						'A vault-backed Key is available only to scoped fetch.',
+					),
 				)
 			}
 			return decryptSecretValue(
@@ -1701,252 +1853,285 @@ export async function findStoredCredentialForUse(input: {
 			)
 		},
 	}
-}
+})
 
-export async function resolveSecret(
-	input: ResolveSecretInput,
-): Promise<ResolvedSecret> {
-	const found = await findSecretEntry(input)
-	if (
-		!found ||
-		readVaultItemConfig(found.entry.config_json) ||
-		isDisconnectedSecretEncryptedValue(found.entry.encrypted_value)
-	) {
-		return {
-			found: false,
-			credentialId: found?.entry.id ?? null,
-			value: null,
-			scope: found?.scope ?? null,
-			allowedHosts: found ? parseAllowedHosts(found.entry.allowed_hosts) : [],
-			allowedPackages: found
-				? parseAllowedPackages(found.entry.allowed_packages)
-				: [],
-			placement: found
-				? readCredentialFillPlacement(found.entry.placement_json)
-				: null,
-			placementOrigin: found ? (found.entry.placement_origin ?? null) : null,
+export const resolveSecret = Effect.fn('secrets-service.resolveSecret')(
+	function* (input: ResolveSecretInput) {
+		const found = yield* findSecretEntry(input)
+		if (
+			!found ||
+			readVaultItemConfig(found.entry.config_json) ||
+			isDisconnectedSecretEncryptedValue(found.entry.encrypted_value)
+		) {
+			return {
+				found: false,
+				credentialId: found?.entry.id ?? null,
+				value: null,
+				scope: found?.scope ?? null,
+				allowedHosts: found ? parseAllowedHosts(found.entry.allowed_hosts) : [],
+				allowedPackages: found
+					? parseAllowedPackages(found.entry.allowed_packages)
+					: [],
+				placement: found
+					? readCredentialFillPlacement(found.entry.placement_json)
+					: null,
+				placementOrigin: found ? (found.entry.placement_origin ?? null) : null,
+			} satisfies ResolvedSecret
 		}
-	}
-	return {
-		found: true,
-		credentialId: found.entry.id,
-		value: await decryptSecretValue(
-			input.env,
-			found.entry.encrypted_value,
-			userSecretContext(input.userId),
-		),
-		scope: found.scope,
-		allowedHosts: parseAllowedHosts(found.entry.allowed_hosts),
-		allowedPackages: parseAllowedPackages(found.entry.allowed_packages),
-		placement: readCredentialFillPlacement(found.entry.placement_json),
-		placementOrigin: found.entry.placement_origin ?? null,
-	}
-}
+		return {
+			found: true,
+			credentialId: found.entry.id,
+			value: yield* decryptSecretValue(
+				input.env,
+				found.entry.encrypted_value,
+				userSecretContext(input.userId),
+			),
+			scope: found.scope,
+			allowedHosts: parseAllowedHosts(found.entry.allowed_hosts),
+			allowedPackages: parseAllowedPackages(found.entry.allowed_packages),
+			placement: readCredentialFillPlacement(found.entry.placement_json),
+			placementOrigin: found.entry.placement_origin ?? null,
+		} satisfies ResolvedSecret
+	},
+)
 
-export async function deleteSecret(input: DeleteSecretInput) {
-	assertSecretNameAllowed(input.name)
-	const bucket = await getExistingBucketForScope({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		scope: input.scope,
-		storageContext: input.storageContext ?? null,
-	})
-	if (!bucket) return false
-	const existing =
-		input.scope === 'user' && input.audit
-			? await getSecretEntry({
-					db: input.env.APP_DB,
-					bucketId: bucket.id,
-					name: input.name.trim(),
-				})
-			: null
-	const deleted = await deleteSecretEntry({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		bucketId: bucket.id,
-		name: input.name,
-	})
-	if (deleted && existing) {
-		await recordCredentialAudit(input.audit, {
-			orgId: input.userId,
-			credential: { id: existing.id, kind: 'secret', name: existing.name },
-			action: credentialAuditActions.deleted,
-			details: { fields: [] },
+export const deleteSecret = Effect.fn('secrets-service.deleteSecret')(
+	function* (input: DeleteSecretInput) {
+		yield* Effect.try({
+			try: () => assertSecretNameAllowed(input.name),
+			catch: (error) => error,
 		})
-	}
-	if (deleted) bumpUsableCredentialsGeneration(input.env.APP_DB)
-	return deleted
-}
+		const bucket = yield* getExistingBucketForScope({
+			db: input.env.APP_DB,
+			userId: input.userId,
+			scope: input.scope,
+			storageContext: input.storageContext ?? null,
+		})
+		if (!bucket) return false
+		const existing =
+			input.scope === 'user' && input.audit
+				? yield* getSecretEntry({
+						db: input.env.APP_DB,
+						bucketId: bucket.id,
+						name: input.name.trim(),
+					})
+				: null
+		const deleted = yield* deleteSecretEntry({
+			db: input.env.APP_DB,
+			userId: input.userId,
+			bucketId: bucket.id,
+			name: input.name,
+		})
+		if (deleted && existing) {
+			yield* legacy('credentials.recordCredentialAudit', () =>
+				recordCredentialAudit(input.audit, {
+					orgId: input.userId,
+					credential: { id: existing.id, kind: 'secret', name: existing.name },
+					action: credentialAuditActions.deleted,
+					details: { fields: [] },
+				}),
+			)
+		}
+		if (deleted) bumpUsableCredentialsGeneration(input.env.APP_DB)
+		return deleted
+	},
+)
 
 /**
  * Disconnect: clear the secret value, keep the credential row (id, placement,
  * hosts, grants). Reconnect with secretSet fills the value back into the same
  * row so placement is preserved. Distinct from deleteSecret.
  */
-export async function disconnectSecret(input: DeleteSecretInput) {
-	assertSecretNameAllowed(input.name)
-	const bucket = await getExistingBucketForScope({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		scope: input.scope,
-		storageContext: input.storageContext ?? null,
-	})
-	if (!bucket) return false
-	const existing = await getSecretEntry({
-		db: input.env.APP_DB,
-		bucketId: bucket.id,
-		name: input.name.trim(),
-	})
-	if (!existing) return false
-	if (isDisconnectedSecretEncryptedValue(existing.encrypted_value)) {
-		return true
-	}
-	const cleared = await clearSecretValueEntry({
-		db: input.env.APP_DB,
-		bucketId: bucket.id,
-		name: input.name.trim(),
-		updatedAt: new Date().toISOString(),
-	})
-	if (cleared && input.scope === 'user') {
-		await recordCredentialAudit(input.audit, {
-			orgId: input.userId,
-			credential: { id: existing.id, kind: 'secret', name: existing.name },
-			action: credentialAuditActions.disconnected,
-			details: { fields: ['connected'] },
+export const disconnectSecret = Effect.fn('secrets-service.disconnectSecret')(
+	function* (input: DeleteSecretInput) {
+		yield* Effect.try({
+			try: () => assertSecretNameAllowed(input.name),
+			catch: (error) => error,
 		})
-	}
-	if (cleared) bumpUsableCredentialsGeneration(input.env.APP_DB)
-	return cleared
-}
+		const bucket = yield* getExistingBucketForScope({
+			db: input.env.APP_DB,
+			userId: input.userId,
+			scope: input.scope,
+			storageContext: input.storageContext ?? null,
+		})
+		if (!bucket) return false
+		const existing = yield* getSecretEntry({
+			db: input.env.APP_DB,
+			bucketId: bucket.id,
+			name: input.name.trim(),
+		})
+		if (!existing) return false
+		if (isDisconnectedSecretEncryptedValue(existing.encrypted_value)) {
+			return true
+		}
+		const cleared = yield* clearSecretValueEntry({
+			db: input.env.APP_DB,
+			bucketId: bucket.id,
+			name: input.name.trim(),
+			updatedAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
+		})
+		if (cleared && input.scope === 'user') {
+			yield* legacy('credentials.recordCredentialAudit', () =>
+				recordCredentialAudit(input.audit, {
+					orgId: input.userId,
+					credential: { id: existing.id, kind: 'secret', name: existing.name },
+					action: credentialAuditActions.disconnected,
+					details: { fields: ['connected'] },
+				}),
+			)
+		}
+		if (cleared) bumpUsableCredentialsGeneration(input.env.APP_DB)
+		return cleared
+	},
+)
 
 /**
  * Rename a secret in its current scope/binding without changing its credential
  * id. Matching is case-sensitive (same as resolve/list), so Henry → henry is a
- * real rename. Throws when the source is missing or the destination is taken.
+ * real rename. Fails when the source is missing or the destination is taken.
  */
-export async function renameSecret(input: {
-	env: Pick<Env, 'APP_DB'>
-	userId: OwnerId
-	scope: SecretScope
-	fromName: string
-	toName: string
-	storageContext?: StorageContext | null
-	audit: OrgAuditWriter | null
-}): Promise<SecretMetadata> {
-	const fromName = input.fromName.trim()
-	const toName = input.toName.trim()
-	if (!fromName || !toName) {
-		throw new McpCallerError('Secret name is required.')
-	}
-	assertSecretNameAllowed(fromName)
-	assertSecretNameAllowed(toName)
-	const bucket = await getExistingBucketForScope({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		scope: input.scope,
-		storageContext: input.storageContext ?? null,
-	})
-	const existing = bucket
-		? await getSecretEntry({
-				db: input.env.APP_DB,
-				bucketId: bucket.id,
-				name: fromName,
-			})
-		: null
-	if (!bucket || !existing) {
-		throw secretNotFoundError({ name: fromName, scope: input.scope })
-	}
-	if (fromName === toName) {
-		return toSecretMetadata({
-			name: fromName,
+export const renameSecret = Effect.fn('secrets-service.renameSecret')(
+	function* (input: {
+		env: Pick<Env, 'APP_DB'>
+		userId: OwnerId
+		scope: SecretScope
+		fromName: string
+		toName: string
+		storageContext?: StorageContext | null
+		audit: OrgAuditWriter | null
+	}) {
+		const fromName = input.fromName.trim()
+		const toName = input.toName.trim()
+		if (!fromName || !toName) {
+			return yield* Effect.fail(new McpCallerError('Secret name is required.'))
+		}
+		yield* Effect.try({
+			try: () => {
+				assertSecretNameAllowed(fromName)
+				assertSecretNameAllowed(toName)
+			},
+			catch: (error) => error,
+		})
+		const bucket = yield* getExistingBucketForScope({
+			db: input.env.APP_DB,
+			userId: input.userId,
 			scope: input.scope,
-			description: existing.description,
+			storageContext: input.storageContext ?? null,
+		})
+		const existing = bucket
+			? yield* getSecretEntry({
+					db: input.env.APP_DB,
+					bucketId: bucket.id,
+					name: fromName,
+				})
+			: null
+		if (!bucket || !existing) {
+			return yield* Effect.fail(
+				secretNotFoundError({ name: fromName, scope: input.scope }),
+			)
+		}
+		if (fromName === toName) {
+			return toSecretMetadata({
+				name: fromName,
+				scope: input.scope,
+				description: existing.description,
+				packageId: input.scope === 'package' ? bucket.binding_key : null,
+				allowedHosts: parseAllowedHosts(existing.allowed_hosts),
+				allowedPackages: parseAllowedPackages(existing.allowed_packages),
+				createdAt: existing.created_at,
+				updatedAt: existing.updated_at,
+				expiresAt: earliestSecretExpiresAt(
+					existing.expires_at,
+					bucket.expires_at,
+				),
+				placement: readCredentialFillPlacement(existing.placement_json),
+				placementOrigin: existing.placement_origin ?? null,
+			})
+		}
+		const taken = yield* getSecretEntry({
+			db: input.env.APP_DB,
+			bucketId: bucket.id,
+			name: toName,
+		})
+		if (taken) {
+			return yield* Effect.fail(
+				new McpCallerError(
+					`A secret named "${toName}" already exists in ${input.scope} scope.`,
+				),
+			)
+		}
+		const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+		const renamed = yield* renameSecretEntry({
+			db: input.env.APP_DB,
+			bucketId: bucket.id,
+			fromName,
+			toName,
+			updatedAt: now,
+		})
+		if (!renamed) {
+			return yield* Effect.fail(
+				new Error('Secret rename updated no row after the source was found.'),
+			)
+		}
+		const updated = yield* getSecretEntry({
+			db: input.env.APP_DB,
+			bucketId: bucket.id,
+			name: toName,
+		})
+		if (!updated || updated.name !== toName) {
+			return yield* Effect.fail(
+				new Error('Secret rename did not persist the new name.'),
+			)
+		}
+		if (input.scope === 'user') {
+			yield* legacy('credentials.recordCredentialAudit', () =>
+				recordCredentialAudit(input.audit, {
+					orgId: input.userId,
+					credential: { id: updated.id, kind: 'secret', name: toName },
+					action: credentialAuditActions.renamed,
+					details: { previousName: fromName, fields: ['name'] },
+				}),
+			)
+		}
+		bumpUsableCredentialsGeneration(input.env.APP_DB)
+		return toSecretMetadata({
+			name: updated.name,
+			scope: input.scope,
+			description: updated.description,
 			packageId: input.scope === 'package' ? bucket.binding_key : null,
-			allowedHosts: parseAllowedHosts(existing.allowed_hosts),
-			allowedPackages: parseAllowedPackages(existing.allowed_packages),
-			createdAt: existing.created_at,
-			updatedAt: existing.updated_at,
-			expiresAt: earliestSecretExpiresAt(
-				existing.expires_at,
-				bucket.expires_at,
-			),
-			placement: readCredentialFillPlacement(existing.placement_json),
-			placementOrigin: existing.placement_origin ?? null,
+			allowedHosts: parseAllowedHosts(updated.allowed_hosts),
+			allowedPackages: parseAllowedPackages(updated.allowed_packages),
+			createdAt: updated.created_at,
+			updatedAt: updated.updated_at,
+			expiresAt: earliestSecretExpiresAt(updated.expires_at, bucket.expires_at),
+			placement: readCredentialFillPlacement(updated.placement_json),
+			placementOrigin: updated.placement_origin ?? null,
 		})
-	}
-	const taken = await getSecretEntry({
-		db: input.env.APP_DB,
-		bucketId: bucket.id,
-		name: toName,
-	})
-	if (taken) {
-		throw new McpCallerError(
-			`A secret named "${toName}" already exists in ${input.scope} scope.`,
-		)
-	}
-	const now = new Date().toISOString()
-	const renamed = await renameSecretEntry({
-		db: input.env.APP_DB,
-		bucketId: bucket.id,
-		fromName,
-		toName,
-		updatedAt: now,
-	})
-	if (!renamed) {
-		throw new Error('Secret rename updated no row after the source was found.')
-	}
-	const updated = await getSecretEntry({
-		db: input.env.APP_DB,
-		bucketId: bucket.id,
-		name: toName,
-	})
-	if (!updated || updated.name !== toName) {
-		throw new Error('Secret rename did not persist the new name.')
-	}
-	if (input.scope === 'user') {
-		await recordCredentialAudit(input.audit, {
-			orgId: input.userId,
-			credential: { id: updated.id, kind: 'secret', name: toName },
-			action: credentialAuditActions.renamed,
-			details: { previousName: fromName, fields: ['name'] },
-		})
-	}
-	bumpUsableCredentialsGeneration(input.env.APP_DB)
-	return toSecretMetadata({
-		name: updated.name,
-		scope: input.scope,
-		description: updated.description,
-		packageId: input.scope === 'package' ? bucket.binding_key : null,
-		allowedHosts: parseAllowedHosts(updated.allowed_hosts),
-		allowedPackages: parseAllowedPackages(updated.allowed_packages),
-		createdAt: updated.created_at,
-		updatedAt: updated.updated_at,
-		expiresAt: earliestSecretExpiresAt(updated.expires_at, bucket.expires_at),
-		placement: readCredentialFillPlacement(updated.placement_json),
-		placementOrigin: updated.placement_origin ?? null,
-	})
-}
+	},
+)
 
-/** A secret's metadata without writing it; throws when it does not exist. */
-export async function readSecretMetadata(
+/** A secret's metadata without writing it; fails when it does not exist. */
+export const readSecretMetadata = Effect.fn(
+	'secrets-service.readSecretMetadata',
+)(function* (
 	input: SecretOwnerContext & {
 		env: Pick<Env, 'APP_DB'>
 		name: string
 		scope: SecretScope
 	},
-): Promise<SecretMetadata> {
+) {
 	const name = input.name.trim()
-	const bucket = await getExistingBucketForScope({
+	const bucket = yield* getExistingBucketForScope({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		scope: input.scope,
 		storageContext: input.storageContext ?? null,
 	})
 	const entry = bucket
-		? await getSecretEntry({ db: input.env.APP_DB, bucketId: bucket.id, name })
+		? yield* getSecretEntry({ db: input.env.APP_DB, bucketId: bucket.id, name })
 		: null
 	if (!bucket || !entry) {
-		throw secretNotFoundError({ name, scope: input.scope })
+		return yield* Effect.fail(secretNotFoundError({ name, scope: input.scope }))
 	}
 	return toSecretMetadata({
 		name,
@@ -1962,146 +2147,176 @@ export async function readSecretMetadata(
 		placementOrigin: entry.placement_origin ?? null,
 		disconnected: isDisconnectedSecretEncryptedValue(entry.encrypted_value),
 	})
-}
+})
 
-export async function updateSecret(
-	input: UpdateSecretInput,
-): Promise<SecretMetadata> {
-	const name = input.name.trim()
-	if (!name) {
-		throw new McpCallerError('Secret name is required.')
-	}
-	assertSecretNameAllowed(name)
-	const hasValueUpdate = input.value != null
-	const nextValue = input.value?.trim() ?? null
-	if (
-		!hasValueUpdate &&
-		input.description == null &&
-		input.expiresAt === undefined
-	) {
-		throw new McpCallerError(
-			'Provide a new secret value, description, or expires_at to update.',
-		)
-	}
-	if (hasValueUpdate && !nextValue) {
-		throw new McpCallerError('Secret value must not be empty.')
-	}
-	const bucket = await getExistingBucketForScope({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		scope: input.scope,
-		storageContext: input.storageContext ?? null,
-	})
-	const existingEntry = bucket
-		? await getSecretEntry({ db: input.env.APP_DB, bucketId: bucket.id, name })
-		: null
-	if (!bucket || !existingEntry) {
-		throw secretNotFoundError({
-			name,
-			scope: input.scope,
-			hint: 'Updating without a value only changes the description or expires_at of an existing secret; pass a non-empty `value` to create it. Check the scope, or call secretList to see saved secrets.',
+export const updateSecret = Effect.fn('secrets-service.updateSecret')(
+	function* (input: UpdateSecretInput) {
+		const name = input.name.trim()
+		if (!name) {
+			return yield* Effect.fail(new McpCallerError('Secret name is required.'))
+		}
+		yield* Effect.try({
+			try: () => assertSecretNameAllowed(name),
+			catch: (error) => error,
 		})
-	}
-	const nextDescription =
-		input.description == null
-			? existingEntry.description
-			: input.description.trim()
-	if (nextValue) assertValueFitsStoredKind(existingEntry, nextValue)
-	let previousPlaintext: string | null = null
-	if (hasValueUpdate) {
-		try {
-			previousPlaintext = await decryptSecretValue(
+		const hasValueUpdate = input.value != null
+		const nextValue = input.value?.trim() ?? null
+		if (
+			!hasValueUpdate &&
+			input.description == null &&
+			input.expiresAt === undefined
+		) {
+			return yield* Effect.fail(
+				new McpCallerError(
+					'Provide a new secret value, description, or expires_at to update.',
+				),
+			)
+		}
+		if (hasValueUpdate && !nextValue) {
+			return yield* Effect.fail(
+				new McpCallerError('Secret value must not be empty.'),
+			)
+		}
+		const bucket = yield* getExistingBucketForScope({
+			db: input.env.APP_DB,
+			userId: input.userId,
+			scope: input.scope,
+			storageContext: input.storageContext ?? null,
+		})
+		const existingEntry = bucket
+			? yield* getSecretEntry({
+					db: input.env.APP_DB,
+					bucketId: bucket.id,
+					name,
+				})
+			: null
+		if (!bucket || !existingEntry) {
+			return yield* Effect.fail(
+				secretNotFoundError({
+					name,
+					scope: input.scope,
+					hint: 'Updating without a value only changes the description or expires_at of an existing secret; pass a non-empty `value` to create it. Check the scope, or call secretList to see saved secrets.',
+				}),
+			)
+		}
+		const nextDescription =
+			input.description == null
+				? existingEntry.description
+				: input.description.trim()
+		if (nextValue) {
+			yield* Effect.try({
+				try: () => assertValueFitsStoredKind(existingEntry, nextValue),
+				catch: (error) => error,
+			})
+		}
+		let previousPlaintext: string | null = null
+		if (hasValueUpdate) {
+			previousPlaintext = yield* decryptSecretValue(
 				input.env,
 				existingEntry.encrypted_value,
 				userSecretContext(input.userId),
-			)
-		} catch {
-			previousPlaintext = null
+			).pipe(Effect.catch(() => Effect.succeed(null)))
 		}
-	}
-	const now = new Date().toISOString()
-	const entryExpiresAt = nextSecretExpiresAt({
-		existing: existingEntry.expires_at,
-		requested: input.expiresAt,
-	})
-	const valueChanged =
-		hasValueUpdate &&
-		(previousPlaintext === null || previousPlaintext !== nextValue)
-	await upsertSecretEntry({
-		db: input.env.APP_DB,
-		row: {
-			bucket_id: bucket.id,
-			name,
-			description: nextDescription,
-			encrypted_value: hasValueUpdate
-				? await encryptSecretValue(
-						input.env,
-						nextValue!,
-						userSecretContext(input.userId),
-					)
-				: existingEntry.encrypted_value,
-			allowed_hosts: existingEntry.allowed_hosts,
-			allowed_packages: existingEntry.allowed_packages,
-			expires_at: entryExpiresAt,
-			created_at: existingEntry.created_at,
-			updated_at: now,
-		},
-	})
-	let updateAudit: CredentialAuditChange | null = null
-	if (input.scope === 'user') {
-		const change = userSecretWriteAuditChange({
-			orgId: input.userId,
-			credentialId: existingEntry.id,
-			name,
-			created: false,
-			valueChanged,
-			detailFields: changedSecretDetailFields(existingEntry, {
+		const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+		const entryExpiresAt = yield* Effect.try({
+			try: () =>
+				nextSecretExpiresAt({
+					existing: existingEntry.expires_at,
+					requested: input.expiresAt,
+				}),
+			catch: (error) => error,
+		})
+		const valueChanged =
+			hasValueUpdate &&
+			(previousPlaintext === null || previousPlaintext !== nextValue)
+		const encryptedValue = hasValueUpdate
+			? yield* encryptSecretValue(
+					input.env,
+					nextValue!,
+					userSecretContext(input.userId),
+				)
+			: existingEntry.encrypted_value
+		yield* upsertSecretEntry({
+			db: input.env.APP_DB,
+			row: {
+				bucket_id: bucket.id,
+				name,
 				description: nextDescription,
-				expiresAt: entryExpiresAt,
-			}),
+				encrypted_value: encryptedValue,
+				allowed_hosts: existingEntry.allowed_hosts,
+				allowed_packages: existingEntry.allowed_packages,
+				expires_at: entryExpiresAt,
+				created_at: existingEntry.created_at,
+				updated_at: now,
+			},
 		})
-		if (change) updateAudit = change
-	}
-	if (
-		hasValueUpdate &&
-		previousPlaintext !== null &&
-		previousPlaintext !== nextValue &&
-		(input.scope === 'user' || input.scope === 'package')
-	) {
-		await rotateWebhookHmacSecretsForSecretValueChange({
-			env: input.env,
-			userId: input.userId,
-			secretName: name,
-			credentialId: existingEntry.id,
-			previousPlaintext,
-			nextPlaintext: nextValue!,
-			now,
-			...(input.scope === 'package' ? { packageId: bucket.binding_key } : {}),
+		let updateAudit: CredentialAuditChange | null = null
+		if (input.scope === 'user') {
+			const change = userSecretWriteAuditChange({
+				orgId: input.userId,
+				credentialId: existingEntry.id,
+				name,
+				created: false,
+				valueChanged,
+				detailFields: changedSecretDetailFields(existingEntry, {
+					description: nextDescription,
+					expiresAt: entryExpiresAt,
+				}),
+			})
+			if (change) updateAudit = change
+		}
+		if (
+			hasValueUpdate &&
+			previousPlaintext !== null &&
+			previousPlaintext !== nextValue &&
+			(input.scope === 'user' || input.scope === 'package')
+		) {
+			const prev = previousPlaintext
+			yield* legacy(
+				'webhooks.rotateWebhookHmacSecretsForSecretValueChange',
+				() =>
+					rotateWebhookHmacSecretsForSecretValueChange({
+						env: input.env,
+						userId: input.userId,
+						secretName: name,
+						credentialId: existingEntry.id,
+						previousPlaintext: prev,
+						nextPlaintext: nextValue!,
+						now,
+						...(input.scope === 'package'
+							? { packageId: bucket.binding_key }
+							: {}),
+					}),
+			)
+		}
+		// After HMAC rotation, so an audit failure cannot skip it.
+		if (updateAudit) {
+			const auditChange = updateAudit
+			yield* legacy('credentials.recordCredentialAudit', () =>
+				recordCredentialAudit(input.audit, auditChange),
+			)
+		}
+		bumpUsableCredentialsGeneration(input.env.APP_DB)
+		return toSecretMetadata({
+			name,
+			scope: input.scope,
+			description: nextDescription,
+			packageId: input.scope === 'package' ? bucket.binding_key : null,
+			allowedHosts: parseAllowedHosts(existingEntry.allowed_hosts),
+			allowedPackages: parseAllowedPackages(existingEntry.allowed_packages),
+			createdAt: existingEntry.created_at,
+			updatedAt: now,
+			expiresAt: earliestSecretExpiresAt(entryExpiresAt, bucket.expires_at),
+			placement: readCredentialFillPlacement(existingEntry.placement_json),
+			placementOrigin: existingEntry.placement_origin ?? null,
 		})
-	}
-	// After HMAC rotation, so an audit failure cannot skip it.
-	if (updateAudit) await recordCredentialAudit(input.audit, updateAudit)
-	bumpUsableCredentialsGeneration(input.env.APP_DB)
-	return toSecretMetadata({
-		name,
-		scope: input.scope,
-		description: nextDescription,
-		packageId: input.scope === 'package' ? bucket.binding_key : null,
-		allowedHosts: parseAllowedHosts(existingEntry.allowed_hosts),
-		allowedPackages: parseAllowedPackages(existingEntry.allowed_packages),
-		createdAt: existingEntry.created_at,
-		updatedAt: now,
-		expiresAt: earliestSecretExpiresAt(entryExpiresAt, bucket.expires_at),
-		placement: readCredentialFillPlacement(existingEntry.placement_json),
-		placementOrigin: existingEntry.placement_origin ?? null,
-	})
-}
+	},
+)
 
-export async function listUserSecretsForSearch(input: {
-	env: Pick<Env, 'APP_DB'>
-	userId: OwnerId
-}) {
-	const rows = await listUserScopeSecretMetadata({
+export const listUserSecretsForSearch = Effect.fn(
+	'secrets-service.listUserSecretsForSearch',
+)(function* (input: { env: Pick<Env, 'APP_DB'>; userId: OwnerId }) {
+	const rows = yield* listUserScopeSecretMetadata({
 		db: input.env.APP_DB,
 		userId: input.userId,
 	})
@@ -2115,14 +2330,16 @@ export async function listUserSecretsForSearch(input: {
 			packageId: null,
 			updatedAt: row.updated_at,
 		}))
-}
+})
 
-export async function listPackageSecretsByPackageIds(input: {
+export const listPackageSecretsByPackageIds = Effect.fn(
+	'secrets-service.listPackageSecretsByPackageIds',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	packageIds: Array<string>
 }) {
-	const rows = await listPackageScopeSecretMetadata({
+	const rows = yield* listPackageScopeSecretMetadata({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		packageIds: input.packageIds,
@@ -2151,31 +2368,36 @@ export async function listPackageSecretsByPackageIds(input: {
 		grouped.set(packageId, current)
 	}
 	return grouped
-}
+})
 
-async function getAccessibleBuckets(input: {
-	db: D1Database
-	userId: OwnerId
-	scope: SecretScope | null
-	storageContext: StorageContext | null
-}) {
-	const scopes = input.scope
-		? [input.scope]
-		: resolveSecretListScopeOrder(input.storageContext)
-	const buckets = await Promise.all(
-		scopes.map((scope) =>
-			listAccessibleBucketsForScope({
-				db: input.db,
-				userId: input.userId,
-				scope,
-				storageContext: input.storageContext,
-			}),
-		),
-	)
-	return buckets.flat()
-}
+const getAccessibleBuckets = Effect.fn('secrets-service.getAccessibleBuckets')(
+	function* (input: {
+		db: D1Database
+		userId: OwnerId
+		scope: SecretScope | null
+		storageContext: StorageContext | null
+	}) {
+		const scopes = input.scope
+			? [input.scope]
+			: resolveSecretListScopeOrder(input.storageContext)
+		const buckets = yield* Effect.forEach(
+			scopes,
+			(scope) =>
+				listAccessibleBucketsForScope({
+					db: input.db,
+					userId: input.userId,
+					scope,
+					storageContext: input.storageContext,
+				}),
+			{ concurrency: 'unbounded' },
+		)
+		return buckets.flat()
+	},
+)
 
-async function listAccessibleBucketsForScope(input: {
+const listAccessibleBucketsForScope = Effect.fn(
+	'secrets-service.listAccessibleBucketsForScope',
+)(function* (input: {
 	db: D1Database
 	userId: OwnerId
 	scope: SecretScope
@@ -2188,17 +2410,19 @@ async function listAccessibleBucketsForScope(input: {
 		// Listing-only: discover caller-owned package buckets without a
 		// package runtime binding. Resolve/use still go through
 		// getExistingBucketForScope and require packageId.
-		return listSecretBucketsByScope({
+		return yield* listSecretBucketsByScope({
 			db: input.db,
 			userId: input.userId,
 			scope: 'package',
 		})
 	}
-	const bucket = await getExistingBucketForScope(input)
+	const bucket = yield* getExistingBucketForScope(input)
 	return bucket ? [bucket] : []
-}
+})
 
-async function getExistingBucketForScope(input: {
+const getExistingBucketForScope = Effect.fn(
+	'secrets-service.getExistingBucketForScope',
+)(function* (input: {
 	db: D1Database
 	userId: OwnerId
 	scope: SecretScope
@@ -2206,15 +2430,17 @@ async function getExistingBucketForScope(input: {
 }) {
 	const bindingKey = getSecretBindingKey(input.scope, input.storageContext)
 	if (bindingKey == null) return null
-	return getSecretBucket({
+	return yield* getSecretBucket({
 		db: input.db,
 		userId: input.userId,
 		scope: input.scope,
 		bindingKey,
 	})
-}
+})
 
-async function getOrCreateSecretBucket(input: {
+const getOrCreateSecretBucket = Effect.fn(
+	'secrets-service.getOrCreateSecretBucket',
+)(function* (input: {
 	db: D1Database
 	userId: OwnerId
 	scope: SecretScope
@@ -2225,11 +2451,13 @@ async function getOrCreateSecretBucket(input: {
 	if (bindingKey == null) {
 		// Caller asked for session/package scope without that binding in the
 		// current storage context. Keep it off Sentry via McpCallerError.
-		throw new McpCallerError(
-			`Secret scope "${input.scope}" is unavailable in this context.`,
+		return yield* Effect.fail(
+			new McpCallerError(
+				`Secret scope "${input.scope}" is unavailable in this context.`,
+			),
 		)
 	}
-	const existing = await getSecretBucket({
+	const existing = yield* getSecretBucket({
 		db: input.db,
 		userId: input.userId,
 		scope: input.scope,
@@ -2241,7 +2469,7 @@ async function getOrCreateSecretBucket(input: {
 				? (input.sessionExpiresAt ?? existing.expires_at)
 				: null
 		if (existing.expires_at !== nextExpiresAt) {
-			await upsertSecretBucket({
+			yield* upsertSecretBucket({
 				db: input.db,
 				row: {
 					...existing,
@@ -2251,12 +2479,12 @@ async function getOrCreateSecretBucket(input: {
 			return {
 				...existing,
 				expires_at: nextExpiresAt,
-				updated_at: new Date().toISOString(),
+				updated_at: new Date(yield* Clock.currentTimeMillis).toISOString(),
 			}
 		}
 		return existing
 	}
-	const now = new Date().toISOString()
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
 	const created = {
 		id: crypto.randomUUID(),
 		user_id: input.userId,
@@ -2267,12 +2495,12 @@ async function getOrCreateSecretBucket(input: {
 		created_at: now,
 		updated_at: now,
 	}
-	await upsertSecretBucket({
+	yield* upsertSecretBucket({
 		db: input.db,
 		row: created,
 	})
 	return created
-}
+})
 
 function toSecretMetadata(input: {
 	name: string
@@ -2312,58 +2540,74 @@ function toSecretMetadata(input: {
  * rows for hosts that actually changed (bulk host approvals used to await
  * setSecretAllowedHosts once per name).
  */
-export async function setSecretsAllowedHosts(input: {
+export const setSecretsAllowedHosts = Effect.fn(
+	'secrets-service.setSecretsAllowedHosts',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	scope: SecretScope
 	updates: Array<{ name: string; allowedHosts: Array<string> }>
 	storageContext?: StorageContext | null
 	audit: OrgAuditWriter | null
-}): Promise<Array<SecretMetadata>> {
-	if (input.updates.length === 0) return []
+}) {
+	if (input.updates.length === 0) return [] as Array<SecretMetadata>
 
 	const namedUpdates: Array<{ name: string; allowedHosts: Array<string> }> = []
 	for (const update of input.updates) {
 		const name = update.name.trim()
 		if (!name) {
-			throw new McpCallerError('Secret name is required.')
+			return yield* Effect.fail(new McpCallerError('Secret name is required.'))
 		}
-		assertSecretNameAllowed(name)
+		yield* Effect.try({
+			try: () => assertSecretNameAllowed(name),
+			catch: (error) => error,
+		})
 		namedUpdates.push({ name, allowedHosts: update.allowedHosts })
 	}
 
-	const bucket = await getExistingBucketForScope({
+	const bucket = yield* getExistingBucketForScope({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		scope: input.scope,
 		storageContext: input.storageContext ?? null,
 	})
 	if (!bucket) {
-		throw secretNotFoundError({
-			name: namedUpdates[0]!.name,
-			scope: input.scope,
-		})
+		return yield* Effect.fail(
+			secretNotFoundError({
+				name: namedUpdates[0]!.name,
+				scope: input.scope,
+			}),
+		)
 	}
 
-	const entries = await Promise.all(
-		namedUpdates.map((update) =>
+	const entries = yield* Effect.forEach(
+		namedUpdates,
+		(update) =>
 			getSecretEntry({
 				db: input.env.APP_DB,
 				bucketId: bucket.id,
 				name: update.name,
 			}),
-		),
+		{ concurrency: 'unbounded' },
 	)
-	const prepared = namedUpdates.map((update, index) => {
+	const prepared: Array<{
+		name: string
+		allowedHosts: Array<string>
+		existingEntry: SecretEntryLookupRow
+	}> = []
+	for (let index = 0; index < namedUpdates.length; index += 1) {
+		const update = namedUpdates[index]!
 		const existingEntry = entries[index]
 		if (!existingEntry) {
-			throw secretNotFoundError({ name: update.name, scope: input.scope })
+			return yield* Effect.fail(
+				secretNotFoundError({ name: update.name, scope: input.scope }),
+			)
 		}
-		return { ...update, existingEntry }
-	})
+		prepared.push({ ...update, existingEntry })
+	}
 
-	const now = new Date().toISOString()
-	await upsertSecretEntriesAtomically({
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* upsertSecretEntriesAtomically({
 		db: input.env.APP_DB,
 		rows: prepared.map((entry) => ({
 			...entry.existingEntry,
@@ -2396,7 +2640,9 @@ export async function setSecretsAllowedHosts(input: {
 		}
 	}
 	if (auditChanges.length > 0) {
-		await recordCredentialAudit(input.audit, auditChanges)
+		yield* legacy('credentials.recordCredentialAudit', () =>
+			recordCredentialAudit(input.audit, auditChanges),
+		)
 	}
 
 	return prepared.map((entry) =>
@@ -2421,9 +2667,11 @@ export async function setSecretsAllowedHosts(input: {
 			placementOrigin: entry.existingEntry.placement_origin ?? null,
 		}),
 	)
-}
+})
 
-export async function setSecretAllowedHosts(input: {
+export const setSecretAllowedHosts = Effect.fn(
+	'secrets-service.setSecretAllowedHosts',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	name: string
@@ -2432,7 +2680,7 @@ export async function setSecretAllowedHosts(input: {
 	storageContext?: StorageContext | null
 	audit: OrgAuditWriter | null
 }) {
-	const [updated] = await setSecretsAllowedHosts({
+	const [updated] = yield* setSecretsAllowedHosts({
 		env: input.env,
 		userId: input.userId,
 		scope: input.scope,
@@ -2441,10 +2689,12 @@ export async function setSecretAllowedHosts(input: {
 		audit: input.audit,
 	})
 	if (!updated) {
-		throw new Error('Batch secret update returned no row for its one update.')
+		return yield* Effect.fail(
+			new Error('Batch secret update returned no row for its one update.'),
+		)
 	}
 	return updated
-}
+})
 
 /**
  * Set allowed packages for one or more user secrets. One bucket lookup, one
@@ -2452,19 +2702,23 @@ export async function setSecretAllowedHosts(input: {
  * packages that actually changed (bulk package approvals used to await
  * setSecretAllowedPackages once per name).
  */
-export async function setSecretsAllowedPackages(input: {
+export const setSecretsAllowedPackages = Effect.fn(
+	'secrets-service.setSecretsAllowedPackages',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	scope: SecretScope
 	updates: Array<{ name: string; allowedPackages: Array<string> }>
 	storageContext?: StorageContext | null
 	audit: OrgAuditWriter | null
-}): Promise<Array<SecretMetadata>> {
-	if (input.updates.length === 0) return []
+}) {
+	if (input.updates.length === 0) return [] as Array<SecretMetadata>
 	if (input.scope !== 'user') {
 		if (input.updates.some((update) => update.allowedPackages.length > 0)) {
-			throw new McpCallerError(
-				'Package approvals are only supported for user secrets.',
+			return yield* Effect.fail(
+				new McpCallerError(
+					'Package approvals are only supported for user secrets.',
+				),
 			)
 		}
 	}
@@ -2476,44 +2730,58 @@ export async function setSecretsAllowedPackages(input: {
 	for (const update of input.updates) {
 		const name = update.name.trim()
 		if (!name) {
-			throw new McpCallerError('Secret name is required.')
+			return yield* Effect.fail(new McpCallerError('Secret name is required.'))
 		}
-		assertSecretNameAllowed(name)
+		yield* Effect.try({
+			try: () => assertSecretNameAllowed(name),
+			catch: (error) => error,
+		})
 		namedUpdates.push({ name, allowedPackages: update.allowedPackages })
 	}
 
-	const bucket = await getExistingBucketForScope({
+	const bucket = yield* getExistingBucketForScope({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		scope: input.scope,
 		storageContext: input.storageContext ?? null,
 	})
 	if (!bucket) {
-		throw secretNotFoundError({
-			name: namedUpdates[0]!.name,
-			scope: input.scope,
-		})
+		return yield* Effect.fail(
+			secretNotFoundError({
+				name: namedUpdates[0]!.name,
+				scope: input.scope,
+			}),
+		)
 	}
 
-	const entries = await Promise.all(
-		namedUpdates.map((update) =>
+	const entries = yield* Effect.forEach(
+		namedUpdates,
+		(update) =>
 			getSecretEntry({
 				db: input.env.APP_DB,
 				bucketId: bucket.id,
 				name: update.name,
 			}),
-		),
+		{ concurrency: 'unbounded' },
 	)
-	const prepared = namedUpdates.map((update, index) => {
+	const prepared: Array<{
+		name: string
+		allowedPackages: Array<string>
+		existingEntry: SecretEntryLookupRow
+	}> = []
+	for (let index = 0; index < namedUpdates.length; index += 1) {
+		const update = namedUpdates[index]!
 		const existingEntry = entries[index]
 		if (!existingEntry) {
-			throw secretNotFoundError({ name: update.name, scope: input.scope })
+			return yield* Effect.fail(
+				secretNotFoundError({ name: update.name, scope: input.scope }),
+			)
 		}
-		return { ...update, existingEntry }
-	})
+		prepared.push({ ...update, existingEntry })
+	}
 
-	const now = new Date().toISOString()
-	await upsertSecretEntriesAtomically({
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* upsertSecretEntriesAtomically({
 		db: input.env.APP_DB,
 		rows: prepared.map((entry) => ({
 			...entry.existingEntry,
@@ -2548,7 +2816,9 @@ export async function setSecretsAllowedPackages(input: {
 		}
 	}
 	if (auditChanges.length > 0) {
-		await recordCredentialAudit(input.audit, auditChanges)
+		yield* legacy('credentials.recordCredentialAudit', () =>
+			recordCredentialAudit(input.audit, auditChanges),
+		)
 	}
 
 	return prepared.map((entry) =>
@@ -2571,9 +2841,11 @@ export async function setSecretsAllowedPackages(input: {
 			placementOrigin: entry.existingEntry.placement_origin ?? null,
 		}),
 	)
-}
+})
 
-export async function setSecretAllowedPackages(input: {
+export const setSecretAllowedPackages = Effect.fn(
+	'secrets-service.setSecretAllowedPackages',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	name: string
@@ -2582,7 +2854,7 @@ export async function setSecretAllowedPackages(input: {
 	storageContext?: StorageContext | null
 	audit: OrgAuditWriter | null
 }) {
-	const [updated] = await setSecretsAllowedPackages({
+	const [updated] = yield* setSecretsAllowedPackages({
 		env: input.env,
 		userId: input.userId,
 		scope: input.scope,
@@ -2591,10 +2863,12 @@ export async function setSecretAllowedPackages(input: {
 		audit: input.audit,
 	})
 	if (!updated) {
-		throw new Error('Batch secret update returned no row for its one update.')
+		return yield* Effect.fail(
+			new Error('Batch secret update returned no row for its one update.'),
+		)
 	}
 	return updated
-}
+})
 
 type UserSecretPackageGrantState = {
 	secret: SecretMetadata
@@ -2610,24 +2884,32 @@ type UserSecretPackageGrantState = {
  * `allowed_packages`. MCP `resourceLock` only inspects this; applying a grant is
  * website-only via `lockSecretToPackage` / `setSecretAllowedPackages`.
  */
-export async function inspectUserSecretPackageGrant(input: {
+export const inspectUserSecretPackageGrant = Effect.fn(
+	'secrets-service.inspectUserSecretPackageGrant',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	name: string
 	packageId: string
-}): Promise<UserSecretPackageGrantState> {
+}) {
 	const packageId = input.packageId.trim()
 	if (!packageId) {
-		throw new McpCallerError('Package id is required.')
+		return yield* Effect.fail(new McpCallerError('Package id is required.'))
 	}
-	const savedPackage = await getSavedPackageById(input.env.APP_DB, {
-		userId: input.userId,
-		packageId,
-	})
+	const savedPackage = yield* legacy(
+		'package-registry.getSavedPackageById',
+		() =>
+			getSavedPackageById(input.env.APP_DB, {
+				userId: input.userId,
+				packageId,
+			}),
+	)
 	if (!savedPackage) {
-		throw new McpCallerError('Saved package not found for this user.')
+		return yield* Effect.fail(
+			new McpCallerError('Saved package not found for this user.'),
+		)
 	}
-	const bucket = await getExistingBucketForScope({
+	const bucket = yield* getExistingBucketForScope({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		scope: 'user',
@@ -2635,10 +2917,10 @@ export async function inspectUserSecretPackageGrant(input: {
 	})
 	const name = input.name.trim()
 	const existingEntry = bucket
-		? await getSecretEntry({ db: input.env.APP_DB, bucketId: bucket.id, name })
+		? yield* getSecretEntry({ db: input.env.APP_DB, bucketId: bucket.id, name })
 		: null
 	if (!bucket || !existingEntry) {
-		throw secretNotFoundError({ name, scope: 'user' })
+		return yield* Effect.fail(secretNotFoundError({ name, scope: 'user' }))
 	}
 	const currentPackages = parseAllowedPackages(existingEntry.allowed_packages)
 	return {
@@ -2663,8 +2945,8 @@ export async function inspectUserSecretPackageGrant(input: {
 			kodyId: savedPackage.kodyId,
 		},
 		alreadyGranted: currentPackages.includes(packageId),
-	}
-}
+	} satisfies UserSecretPackageGrantState
+})
 
 /**
  * Tighten-only package grant on a user secret. Adds `packageId` to
@@ -2673,18 +2955,20 @@ export async function inspectUserSecretPackageGrant(input: {
  * Account secret editor and `/account/secrets/approve` apply grants through
  * `setSecretAllowedPackages` (or this helper). MCP `resourceLock` must not.
  */
-export async function lockSecretToPackage(input: {
+export const lockSecretToPackage = Effect.fn(
+	'secrets-service.lockSecretToPackage',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	name: string
 	packageId: string
 	audit: OrgAuditWriter | null
-}): Promise<SecretMetadata> {
-	const state = await inspectUserSecretPackageGrant(input)
+}) {
+	const state = yield* inspectUserSecretPackageGrant(input)
 	if (state.alreadyGranted) {
 		return state.secret
 	}
-	return setSecretAllowedPackages({
+	return yield* setSecretAllowedPackages({
 		env: input.env,
 		userId: input.userId,
 		name: input.name,
@@ -2692,7 +2976,7 @@ export async function lockSecretToPackage(input: {
 		allowedPackages: [...state.secret.allowedPackages, state.savedPackage.id],
 		audit: input.audit,
 	})
-}
+})
 
 function optInNeedsRow(
 	optIn: FillPlacementOptIn | undefined,

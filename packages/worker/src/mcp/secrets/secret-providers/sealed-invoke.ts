@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -18,7 +20,9 @@ import type {
 } from './types.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 
-export async function invokeSealedSecretProvider(
+export const invokeSealedSecretProvider = Effect.fn(
+	'secret-providers.invokeSealedSecretProvider',
+)(function* (
 	input: SecretProviderInvokeInput & {
 		env: Env
 		baseUrl: string
@@ -26,59 +30,67 @@ export async function invokeSealedSecretProvider(
 		request: RequestSource
 		savedPackage: SavedPackageRecord
 	},
-): Promise<SealedProviderCanonicalizeResult | SealedProviderResolveResult> {
+) {
 	const timeoutMs =
 		input.action === 'canonicalize'
 			? secretProviderCanonicalizeTimeoutMs
 			: secretProviderResolveTimeoutMs
-	const outcome = await runSavedPackageModuleOnce({
-		env: input.env,
-		baseUrl: input.baseUrl,
-		actor: {
-			sourceId: 'internal:secret-provider-sealed',
-			orgId: ownerIdFromStored(input.ownerUserId),
-			request: input.request,
-		},
-		savedPackage: input.savedPackage,
-		invocationName: sealedSecretProviderExportName,
-		moduleSelector: {
-			kind: 'export',
-			exportName: sealedSecretProviderExportName,
-		},
-		params: {
-			action: input.action,
-			providerId: input.providerId,
-			ref: input.ref,
-			canonicalRef: input.canonicalRef,
-			doorSecretName: input.doorSecretName,
-			doorSecretValue: input.doorSecretValue,
-			config: input.config,
-		},
-		idempotencyKey: null,
-		invocationId: null,
-		source: sealedSecretProviderInvocationSource,
-		topic: null,
-		notFoundCode: 'export_not_found',
-		executorTimeoutMs: timeoutMs,
-		signal: AbortSignal.timeout(timeoutMs),
-	})
+	const outcome = yield* legacy(
+		'package-invocations.runSavedPackageModuleOnce',
+		() =>
+			runSavedPackageModuleOnce({
+				env: input.env,
+				baseUrl: input.baseUrl,
+				actor: {
+					sourceId: 'internal:secret-provider-sealed',
+					orgId: ownerIdFromStored(input.ownerUserId),
+					request: input.request,
+				},
+				savedPackage: input.savedPackage,
+				invocationName: sealedSecretProviderExportName,
+				moduleSelector: {
+					kind: 'export',
+					exportName: sealedSecretProviderExportName,
+				},
+				params: {
+					action: input.action,
+					providerId: input.providerId,
+					ref: input.ref,
+					canonicalRef: input.canonicalRef,
+					doorSecretName: input.doorSecretName,
+					doorSecretValue: input.doorSecretValue,
+					config: input.config,
+				},
+				idempotencyKey: null,
+				invocationId: null,
+				source: sealedSecretProviderInvocationSource,
+				topic: null,
+				notFoundCode: 'export_not_found',
+				executorTimeoutMs: timeoutMs,
+				signal: AbortSignal.timeout(timeoutMs),
+			}),
+	)
 	if (outcome.kind !== 'completed') {
-		throw new SecretProviderError(
-			createProviderErrorMessage(input.providerId),
-			{
+		return yield* Effect.fail(
+			new SecretProviderError(createProviderErrorMessage(input.providerId), {
 				cause:
 					outcome.kind === 'failed'
 						? outcome.error
 						: new Error(getErrorMessage(outcome.response)),
-			},
+			}),
 		)
 	}
-	return parseSealedProviderModuleResult({
-		providerId: input.providerId,
-		action: input.action,
-		result: outcome.result,
+	return yield* Effect.try({
+		try: () =>
+			parseSealedProviderModuleResult({
+				providerId: input.providerId,
+				action: input.action,
+				result: outcome.result,
+			}),
+		catch: (cause) =>
+			cause instanceof Error ? cause : new Error(String(cause)),
 	})
-}
+})
 
 function parseSealedProviderModuleResult(input: {
 	providerId: string

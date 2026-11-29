@@ -15,11 +15,20 @@ import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { legacyOrgMemoryProvenanceUri } from './memory-owner.ts'
 import {
-	listMemoryReadersForOrgMemory,
-	runMemoryPersonalizeCopy,
+	listMemoryReadersForOrgMemory as listMemoryReadersForOrgMemoryEffect,
+	runMemoryPersonalizeCopy as runMemoryPersonalizeCopyEffect,
 } from './memory-personalize.ts'
+
+const listMemoryReadersForOrgMemory = (
+	...args: Parameters<typeof listMemoryReadersForOrgMemoryEffect>
+) => runEdge(listMemoryReadersForOrgMemoryEffect(...args))
+const runMemoryPersonalizeCopy = (
+	...args: Parameters<typeof runMemoryPersonalizeCopyEffect>
+) => runEdge(runMemoryPersonalizeCopyEffect(...args))
 
 vi.mock('#worker/entitlements/service.ts', () => ({
 	assertWithinStorageBytesEntitlement: vi.fn(async () => undefined),
@@ -27,8 +36,8 @@ vi.mock('#worker/entitlements/service.ts', () => ({
 }))
 
 vi.mock('./memory-vectorize.ts', () => ({
-	upsertMemoryVector: vi.fn(async () => undefined),
-	deleteMemoryVector: vi.fn(async () => undefined),
+	upsertMemoryVector: vi.fn(() => Effect.void),
+	deleteMemoryVector: vi.fn(() => Effect.void),
 }))
 
 async function createDb() {

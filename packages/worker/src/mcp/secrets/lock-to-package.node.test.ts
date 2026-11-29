@@ -1,10 +1,20 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations as applyRepositoryMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
-import { lockSecretToPackage, saveSecret } from './service.ts'
+import {
+	lockSecretToPackage as lockSecretToPackageEffect,
+	saveSecret as saveSecretEffect,
+} from './service.ts'
+
+const lockSecretToPackage = (
+	...args: Parameters<typeof lockSecretToPackageEffect>
+) => runEdge(lockSecretToPackageEffect(...args))
+const saveSecret = (...args: Parameters<typeof saveSecretEffect>) =>
+	runEdge(saveSecretEffect(...args))
 
 const migrationsDirectory = new URL('../../../migrations/', import.meta.url)
 

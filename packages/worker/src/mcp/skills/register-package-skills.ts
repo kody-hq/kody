@@ -1,3 +1,7 @@
+// effect-edge: MCP SDK request handler callbacks must return Promises
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	catalogReadResource,
 	recordSkillRead,
@@ -6,6 +10,7 @@ import type { McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import {
+	type CallerSkillsCatalog,
 	listCatalogSkillResources,
 	buildSkillResourcesListResult,
 	buildSkillsGetResult,
@@ -36,9 +41,9 @@ export function registerPackageSkillsExtension(input: {
 	callerContext: McpCallerContext
 }) {
 	const { server, env, callerContext } = input
-	let catalogPromise: ReturnType<typeof loadCallerSkillsCatalog> | null = null
+	let catalogPromise: Promise<CallerSkillsCatalog> | null = null
 	const getCatalog = () => {
-		catalogPromise ??= loadCallerSkillsCatalog({ env, callerContext })
+		catalogPromise ??= runEdge(loadCallerSkillsCatalog({ env, callerContext }))
 		return catalogPromise
 	}
 
@@ -61,22 +66,28 @@ export function registerPackageSkillsExtension(input: {
 	)
 	server.server.setRequestHandler('resources/read', async (request) => {
 		const catalog = await getCatalog()
-		const result = await readCatalogSkillResource({
-			env,
-			callerContext,
-			catalog,
-			uri: request.params.uri,
-		})
-		const match = listCatalogSkillResources(catalog).find(
-			({ resource }) => resource.uri === request.params.uri,
-		)!
-		await recordSkillRead({
-			env,
-			callerContext,
-			channel: 'mcp-resource',
-			resource: catalogReadResource(match),
-		})
-		return result
+		return runEdge(
+			Effect.gen(function* () {
+				const result = yield* readCatalogSkillResource({
+					env,
+					callerContext,
+					catalog,
+					uri: request.params.uri,
+				})
+				const match = listCatalogSkillResources(catalog).find(
+					({ resource }) => resource.uri === request.params.uri,
+				)!
+				yield* legacy('skill-read-events.recordSkillRead', () =>
+					recordSkillRead({
+						env,
+						callerContext,
+						channel: 'mcp-resource',
+						resource: catalogReadResource(match),
+					}),
+				)
+				return result
+			}),
+		)
 	})
 }
 

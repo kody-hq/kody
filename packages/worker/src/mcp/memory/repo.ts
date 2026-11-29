@@ -1,3 +1,6 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { commandTextScore } from '#universal/command-search.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -43,60 +46,64 @@ function mapSuppressionRow(
 	}
 }
 
-export async function insertMemory(
+export const insertMemory = Effect.fn('memory-repo.insertMemory')(function* (
 	db: D1Database,
 	row: Omit<McpMemoryRow, 'created_at' | 'updated_at'> & {
 		created_at?: string
 		updated_at?: string
 	},
-): Promise<void> {
-	const now = new Date().toISOString()
-	await db
-		.prepare(
-			`INSERT INTO mcp_memories (
+) {
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* d1('memory-repo.insertMemory', () =>
+		db
+			.prepare(
+				`INSERT INTO mcp_memories (
 				id, user_id, category, status, subject, summary, details, tags_json,
 				source_uris_json, dedupe_key, created_at, updated_at, last_accessed_at, deleted_at
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		)
-		.bind(
-			row.id,
-			row.user_id,
-			row.category,
-			row.status,
-			row.subject,
-			row.summary,
-			row.details,
-			row.tags_json,
-			row.source_uris_json,
-			row.dedupe_key,
-			row.created_at ?? now,
-			row.updated_at ?? now,
-			row.last_accessed_at,
-			row.deleted_at,
-		)
-		.run()
-}
+			)
+			.bind(
+				row.id,
+				row.user_id,
+				row.category,
+				row.status,
+				row.subject,
+				row.summary,
+				row.details,
+				row.tags_json,
+				row.source_uris_json,
+				row.dedupe_key,
+				row.created_at ?? now,
+				row.updated_at ?? now,
+				row.last_accessed_at,
+				row.deleted_at,
+			)
+			.run(),
+	)
+})
 
-export async function getMemoryById(
+export const getMemoryById = Effect.fn('memory-repo.getMemoryById')(function* (
 	db: D1Database,
 	userId: string,
 	memoryId: string,
 	options?: { includeDeleted?: boolean },
-): Promise<McpMemoryRow | null> {
-	const row = await db
-		.prepare(
-			`SELECT id, user_id, category, status, subject, summary, details, tags_json,
+) {
+	const row = yield* d1('memory-repo.getMemoryById', () =>
+		db
+			.prepare(
+				`SELECT id, user_id, category, status, subject, summary, details, tags_json,
 				source_uris_json, dedupe_key, created_at, updated_at, last_accessed_at, deleted_at
 			FROM mcp_memories
 			WHERE user_id = ? AND id = ? AND (deleted_at IS NULL OR ? = 1)
 			LIMIT 1`,
-		)
-		.bind(userId, memoryId, options?.includeDeleted === true ? 1 : 0)
-		.first<Record<string, unknown>>()
+			)
+			.bind(userId, memoryId, options?.includeDeleted === true ? 1 : 0)
+			.first<Record<string, unknown>>(),
+	)
 	return row ? mapMemoryRow(row) : null
-}
+})
 
-export async function updateMemory(
+export const updateMemory = Effect.fn('memory-repo.updateMemory')(function* (
 	db: D1Database,
 	userId: string,
 	memoryId: string,
@@ -112,10 +119,12 @@ export async function updateMemory(
 		last_accessed_at: string | null
 		deleted_at: string | null
 	},
-): Promise<boolean> {
-	const out = await db
-		.prepare(
-			`UPDATE mcp_memories SET
+) {
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	const out = yield* d1('memory-repo.updateMemory', () =>
+		db
+			.prepare(
+				`UPDATE mcp_memories SET
 				category = ?,
 				status = ?,
 				subject = ?,
@@ -128,42 +137,47 @@ export async function updateMemory(
 				deleted_at = ?,
 				updated_at = ?
 			WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(
-			fields.category,
-			fields.status,
-			fields.subject,
-			fields.summary,
-			fields.details,
-			fields.tags_json,
-			fields.source_uris_json,
-			fields.dedupe_key,
-			fields.last_accessed_at,
-			fields.deleted_at,
-			new Date().toISOString(),
-			userId,
-			memoryId,
-		)
-		.run()
+			)
+			.bind(
+				fields.category,
+				fields.status,
+				fields.subject,
+				fields.summary,
+				fields.details,
+				fields.tags_json,
+				fields.source_uris_json,
+				fields.dedupe_key,
+				fields.last_accessed_at,
+				fields.deleted_at,
+				now,
+				userId,
+				memoryId,
+			)
+			.run(),
+	)
 	return (out.meta.changes ?? 0) > 0
-}
+})
 
-export async function deleteMemory(
+export const deleteMemory = Effect.fn('memory-repo.deleteMemory')(function* (
 	db: D1Database,
 	userId: string,
 	memoryId: string,
 	options?: { force?: boolean },
-): Promise<boolean> {
-	const out = await db
-		.prepare(
-			`DELETE FROM mcp_memories WHERE user_id = ? AND id = ? AND (deleted_at IS NULL OR ? = 1)`,
-		)
-		.bind(userId, memoryId, options?.force === true ? 1 : 0)
-		.run()
+) {
+	const out = yield* d1('memory-repo.deleteMemory', () =>
+		db
+			.prepare(
+				`DELETE FROM mcp_memories WHERE user_id = ? AND id = ? AND (deleted_at IS NULL OR ? = 1)`,
+			)
+			.bind(userId, memoryId, options?.force === true ? 1 : 0)
+			.run(),
+	)
 	return (out.meta.changes ?? 0) > 0
-}
+})
 
-export async function listMemoriesByUserId(
+export const listMemoriesByUserId = Effect.fn(
+	'memory-repo.listMemoriesByUserId',
+)(function* (
 	db: D1Database,
 	userId: string,
 	options?: {
@@ -171,53 +185,58 @@ export async function listMemoriesByUserId(
 		statuses?: Array<McpMemoryRow['status']>
 		limit?: number
 	},
-): Promise<Array<McpMemoryRow>> {
+) {
 	const statuses =
 		options?.statuses && options.statuses.length > 0 ? options.statuses : null
 	const statusClause = statuses
 		? `AND status IN (${statuses.map(() => '?').join(', ')})`
 		: ''
 	const limit = options?.limit ?? 100
-	const { results } = await db
-		.prepare(
-			`SELECT id, user_id, category, status, subject, summary, details, tags_json,
+	const { results } = yield* d1('memory-repo.listMemoriesByUserId', () =>
+		db
+			.prepare(
+				`SELECT id, user_id, category, status, subject, summary, details, tags_json,
 				source_uris_json, dedupe_key, created_at, updated_at, last_accessed_at, deleted_at
 			FROM mcp_memories
 			WHERE user_id = ? AND (deleted_at IS NULL OR ? = 1)
 				${statusClause}
 			ORDER BY updated_at DESC
 			LIMIT ?`,
-		)
-		.bind(
-			userId,
-			options?.includeDeleted === true ? 1 : 0,
-			...(statuses ?? []),
-			limit,
-		)
-		.all<Record<string, unknown>>()
+			)
+			.bind(
+				userId,
+				options?.includeDeleted === true ? 1 : 0,
+				...(statuses ?? []),
+				limit,
+			)
+			.all<Record<string, unknown>>(),
+	)
 	return (results ?? []).map(mapMemoryRow)
-}
+})
 
 /**
  * Keyset-paged listing of one user's memories. The account memories export
  * uses this so a single query never loads the whole table.
  */
-export async function listMemoriesByUserIdPage(input: {
+export const listMemoriesByUserIdPage = Effect.fn(
+	'memory-repo.listMemoriesByUserIdPage',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	afterId: string | null
 	limit: number
 	includeDeleted?: boolean
 	statuses?: Array<McpMemoryRow['status']>
-}): Promise<Array<McpMemoryRow>> {
+}) {
 	const statuses =
 		input.statuses && input.statuses.length > 0 ? input.statuses : null
 	const statusClause = statuses
 		? `AND status IN (${statuses.map(() => '?').join(', ')})`
 		: ''
-	const { results } = await input.db
-		.prepare(
-			`SELECT id, user_id, category, status, subject, summary, details, tags_json,
+	const { results } = yield* d1('memory-repo.listMemoriesByUserIdPage', () =>
+		input.db
+			.prepare(
+				`SELECT id, user_id, category, status, subject, summary, details, tags_json,
 				source_uris_json, dedupe_key, created_at, updated_at, last_accessed_at, deleted_at
 			FROM mcp_memories
 			WHERE user_id = ? AND (deleted_at IS NULL OR ? = 1)
@@ -225,79 +244,84 @@ export async function listMemoriesByUserIdPage(input: {
 				${statusClause}
 			ORDER BY id
 			LIMIT ?`,
-		)
-		.bind(
-			input.userId,
-			input.includeDeleted === true ? 1 : 0,
-			input.afterId ?? '',
-			...(statuses ?? []),
-			input.limit,
-		)
-		.all<Record<string, unknown>>()
+			)
+			.bind(
+				input.userId,
+				input.includeDeleted === true ? 1 : 0,
+				input.afterId ?? '',
+				...(statuses ?? []),
+				input.limit,
+			)
+			.all<Record<string, unknown>>(),
+	)
 	return (results ?? []).map(mapMemoryRow)
-}
+})
 
-export async function listMemoriesByIds(
-	db: D1Database,
-	userId: string,
-	options: {
-		ids: Array<string>
-		statuses?: Array<McpMemoryRow['status']>
-	},
-): Promise<Array<McpMemoryRow>> {
-	if (options.ids.length === 0) return []
-	const statuses =
-		options.statuses && options.statuses.length > 0 ? options.statuses : null
-	const statusClause = statuses
-		? `AND status IN (${statuses.map(() => '?').join(', ')})`
-		: ''
-	// The id list can be a full vector top-k page (100 ids); with the userId
-	// and status bindings on top that exceeds D1's per-statement parameter
-	// cap, so the IN list must be chunked.
-	const fixedBindings = 1 + (statuses?.length ?? 0)
-	const rows: Array<McpMemoryRow> = []
-	for (const chunk of chunkArray(
-		options.ids,
-		maxD1BoundParameters - fixedBindings,
-	)) {
-		const idPlaceholders = chunk.map(() => '?').join(', ')
-		const { results } = await db
-			.prepare(
-				`SELECT id, user_id, category, status, subject, summary, details, tags_json,
+export const listMemoriesByIds = Effect.fn('memory-repo.listMemoriesByIds')(
+	function* (
+		db: D1Database,
+		userId: string,
+		options: {
+			ids: Array<string>
+			statuses?: Array<McpMemoryRow['status']>
+		},
+	) {
+		if (options.ids.length === 0) return [] as Array<McpMemoryRow>
+		const statuses =
+			options.statuses && options.statuses.length > 0 ? options.statuses : null
+		const statusClause = statuses
+			? `AND status IN (${statuses.map(() => '?').join(', ')})`
+			: ''
+		// The id list can be a full vector top-k page (100 ids); with the userId
+		// and status bindings on top that exceeds D1's per-statement parameter
+		// cap, so the IN list must be chunked.
+		const fixedBindings = 1 + (statuses?.length ?? 0)
+		const rows: Array<McpMemoryRow> = []
+		for (const chunk of chunkArray(
+			options.ids,
+			maxD1BoundParameters - fixedBindings,
+		)) {
+			const idPlaceholders = chunk.map(() => '?').join(', ')
+			const { results } = yield* d1('memory-repo.listMemoriesByIds', () =>
+				db
+					.prepare(
+						`SELECT id, user_id, category, status, subject, summary, details, tags_json,
 					source_uris_json, dedupe_key, created_at, updated_at, last_accessed_at, deleted_at
 				FROM mcp_memories
 				WHERE user_id = ?${andLiveDeletedAtSql()}
 					AND id IN (${idPlaceholders})
 					${statusClause}`,
+					)
+					.bind(userId, ...chunk, ...(statuses ?? []))
+					.all<Record<string, unknown>>(),
 			)
-			.bind(userId, ...chunk, ...(statuses ?? []))
-			.all<Record<string, unknown>>()
-		rows.push(...(results ?? []).map(mapMemoryRow))
-	}
-	return rows
-}
+			rows.push(...(results ?? []).map(mapMemoryRow))
+		}
+		return rows
+	},
+)
 
 // Keyset-paged listing across all users, used by maintenance reindex so a
 // single query never loads the whole table. Pass the last row id of the
 // previous page (or null for the first page).
-export async function listMemoriesPage(input: {
-	db: D1Database
-	afterId: string | null
-	limit: number
-}): Promise<Array<McpMemoryRow>> {
-	const { results } = await input.db
-		.prepare(
-			`SELECT id, user_id, category, status, subject, summary, details, tags_json,
+export const listMemoriesPage = Effect.fn('memory-repo.listMemoriesPage')(
+	function* (input: { db: D1Database; afterId: string | null; limit: number }) {
+		const { results } = yield* d1('memory-repo.listMemoriesPage', () =>
+			input.db
+				.prepare(
+					`SELECT id, user_id, category, status, subject, summary, details, tags_json,
 				source_uris_json, dedupe_key, created_at, updated_at, last_accessed_at, deleted_at
 			FROM mcp_memories
 			WHERE id > ?${andLiveDeletedAtSql()}
 			ORDER BY id
 			LIMIT ?`,
+				)
+				.bind(input.afterId ?? '', input.limit)
+				.all<Record<string, unknown>>(),
 		)
-		.bind(input.afterId ?? '', input.limit)
-		.all<Record<string, unknown>>()
-	return (results ?? []).map(mapMemoryRow)
-}
+		return (results ?? []).map(mapMemoryRow)
+	},
+)
 
 function touchMemoryAccessedAtStatement(
 	db: D1Database,
@@ -315,34 +339,44 @@ function touchMemoryAccessedAtStatement(
 		.bind(timestamp, userId, ...memoryIds)
 }
 
-export async function touchMemoryAccessedAt(
+export const touchMemoryAccessedAt = Effect.fn(
+	'memory-repo.touchMemoryAccessedAt',
+)(function* (
 	db: D1Database,
 	userId: string,
 	memoryIds: Array<string>,
 	timestamp?: string,
 ) {
 	if (memoryIds.length === 0) return
-	const touchedAt = timestamp ?? new Date().toISOString()
-	await touchMemoryAccessedAtStatement(db, userId, memoryIds, touchedAt).run()
-}
+	const touchedAt =
+		timestamp ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* d1('memory-repo.touchMemoryAccessedAt', () =>
+		touchMemoryAccessedAtStatement(db, userId, memoryIds, touchedAt).run(),
+	)
+})
 
-export async function getConversationSuppressions(input: {
+export const getConversationSuppressions = Effect.fn(
+	'memory-repo.getConversationSuppressions',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	conversationId: string
 	now?: string
-}): Promise<Array<McpMemoryConversationSuppressionRow>> {
-	const now = input.now ?? new Date().toISOString()
-	const { results } = await input.db
-		.prepare(
-			`SELECT user_id, conversation_id, memory_id, created_at, last_seen_at, expires_at
+}) {
+	const now =
+		input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+	const { results } = yield* d1('memory-repo.getConversationSuppressions', () =>
+		input.db
+			.prepare(
+				`SELECT user_id, conversation_id, memory_id, created_at, last_seen_at, expires_at
 			FROM mcp_memory_conversation_suppressions
 			WHERE user_id = ? AND conversation_id = ? AND expires_at > ?`,
-		)
-		.bind(input.userId, input.conversationId, now)
-		.all<Record<string, unknown>>()
+			)
+			.bind(input.userId, input.conversationId, now)
+			.all<Record<string, unknown>>(),
+	)
 	return (results ?? []).map(mapSuppressionRow)
-}
+})
 
 const conversationSuppressionUpsertSql = `INSERT INTO mcp_memory_conversation_suppressions (
 					user_id, conversation_id, memory_id, created_at, last_seen_at, expires_at
@@ -374,7 +408,9 @@ function conversationSuppressionUpsertStatements(input: {
 	)
 }
 
-export async function upsertConversationSuppressions(input: {
+export const upsertConversationSuppressions = Effect.fn(
+	'memory-repo.upsertConversationSuppressions',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	conversationId: string
@@ -383,24 +419,29 @@ export async function upsertConversationSuppressions(input: {
 	now?: string
 }) {
 	if (input.memoryIds.length === 0) return
-	const now = input.now ?? new Date().toISOString()
-	await input.db.batch(
-		conversationSuppressionUpsertStatements({
-			db: input.db,
-			userId: input.userId,
-			conversationId: input.conversationId,
-			memoryIds: input.memoryIds,
-			expiresAt: input.expiresAt,
-			now,
-		}),
+	const now =
+		input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* d1('memory-repo.upsertConversationSuppressions', () =>
+		input.db.batch(
+			conversationSuppressionUpsertStatements({
+				db: input.db,
+				userId: input.userId,
+				conversationId: input.conversationId,
+				memoryIds: input.memoryIds,
+				expiresAt: input.expiresAt,
+				now,
+			}),
+		),
 	)
-}
+})
 
 /**
  * Atomically upsert conversation suppressions and touch last_accessed_at in one
  * D1 batch so acknowledgement cannot partially suppress.
  */
-export async function acknowledgeSurfacedMemoryWrites(input: {
+export const acknowledgeSurfacedMemoryWrites = Effect.fn(
+	'memory-repo.acknowledgeSurfacedMemoryWrites',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	conversationId: string
@@ -409,48 +450,52 @@ export async function acknowledgeSurfacedMemoryWrites(input: {
 	now?: string
 }) {
 	if (input.memoryIds.length === 0) return
-	const now = input.now ?? new Date().toISOString()
-	await input.db.batch([
-		...conversationSuppressionUpsertStatements({
-			db: input.db,
-			userId: input.userId,
-			conversationId: input.conversationId,
-			memoryIds: input.memoryIds,
-			expiresAt: input.expiresAt,
-			now,
-		}),
-		touchMemoryAccessedAtStatement(
-			input.db,
-			input.userId,
-			input.memoryIds,
-			now,
-		),
-	])
-}
+	const now =
+		input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* d1('memory-repo.acknowledgeSurfacedMemoryWrites', () =>
+		input.db.batch([
+			...conversationSuppressionUpsertStatements({
+				db: input.db,
+				userId: input.userId,
+				conversationId: input.conversationId,
+				memoryIds: input.memoryIds,
+				expiresAt: input.expiresAt,
+				now,
+			}),
+			touchMemoryAccessedAtStatement(
+				input.db,
+				input.userId,
+				input.memoryIds,
+				now,
+			),
+		]),
+	)
+})
 
-export async function pruneExpiredConversationSuppressions(
-	db: D1Database,
-	now?: string,
-) {
-	const cutoff = now ?? new Date().toISOString()
-	await db
-		.prepare(
-			`DELETE FROM mcp_memory_conversation_suppressions
+export const pruneExpiredConversationSuppressions = Effect.fn(
+	'memory-repo.pruneExpiredConversationSuppressions',
+)(function* (db: D1Database, now?: string) {
+	const cutoff = now ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* d1('memory-repo.pruneExpiredConversationSuppressions', () =>
+		db
+			.prepare(
+				`DELETE FROM mcp_memory_conversation_suppressions
 			WHERE expires_at <= ?`,
-		)
-		.bind(cutoff)
-		.run()
-}
+			)
+			.bind(cutoff)
+			.run(),
+	)
+})
 
 /** Bounded metadata search across all live memories, not just the recent page. */
-export async function searchMemoryMetadata(
+export const searchMemoryMetadata = Effect.fn(
+	'memory-repo.searchMemoryMetadata',
+)(function* (
 	db: D1Database,
 	userId: string,
 	query: string,
 	preferredIds: readonly string[],
-): Promise<
-	Array<{ id: string; subject: string; category: string | null; tags: string }>
-> {
+) {
 	type Row = {
 		id: string
 		subject: string
@@ -464,18 +509,27 @@ export async function searchMemoryMetadata(
 	// Scan metadata in bounded keyset pages so SQL's ASCII-only LIKE and a
 	// recency cutoff cannot discard the ranker's best normalized matches.
 	while (true) {
-		const after = cursor
+		const currentCursor = cursor
+		const after = currentCursor
 			? 'AND (updated_at < ? OR (updated_at = ? AND id < ?))'
 			: ''
 		const statement = db.prepare(
 			`SELECT id, subject, category, tags_json AS tags, updated_at FROM mcp_memories WHERE user_id = ? AND deleted_at IS NULL AND status IN ('active', 'archived') ${after} ORDER BY updated_at DESC, id DESC LIMIT 200`,
 		)
-		const { results } = await statement
-			.bind(
-				userId,
-				...(cursor ? [cursor.updated_at, cursor.updated_at, cursor.id] : []),
-			)
-			.all<Row>()
+		const { results } = yield* d1('memory-repo.searchMemoryMetadata', () =>
+			statement
+				.bind(
+					userId,
+					...(currentCursor
+						? [
+								currentCursor.updated_at,
+								currentCursor.updated_at,
+								currentCursor.id,
+							]
+						: []),
+				)
+				.all<Row>(),
+		)
 		const rows = results ?? []
 		for (const row of rows) {
 			const score = commandTextScore(
@@ -498,4 +552,4 @@ export async function searchMemoryMetadata(
 		cursor = rows[rows.length - 1]
 	}
 	return best.map(({ row: { updated_at: _updated, ...row } }) => row)
-}
+})

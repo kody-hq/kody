@@ -7,6 +7,15 @@
  * @see https://developers.cloudflare.com/fundamentals/api/how-to/make-api-calls/
  */
 
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import {
+	http,
+	outbound,
+	type OutboundCallError,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
+
 /** `.` / `..`, including percent-encoded forms that `URL` also resolves. */
 const dotSegmentPattern = /^(?:\.|%2e){1,2}$/i
 
@@ -54,10 +63,8 @@ const defaultUserAgent = 'kody-cloudflare-rest/1.0'
 const defaultBaseUrl = 'https://api.cloudflare.com'
 
 function assertSafeCloudflareApiBase(baseUrl: string) {
-	let url: URL
-	try {
-		url = new URL(baseUrl)
-	} catch {
+	const url = URL.parse(baseUrl)
+	if (!url) {
 		throw new Error(`Invalid Cloudflare API base URL: ${baseUrl}`)
 	}
 	const hostname = url.hostname.toLowerCase()
@@ -86,68 +93,90 @@ export class CloudflareRestClient {
 		this.fetcher = options.fetcher
 	}
 
-	async rawRequest(input: {
+	rawRequest(input: {
 		method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 		path: string
 		query?: Record<string, string>
 		body?: unknown
-	}): Promise<{
-		status: number
-		body: unknown | null
-		cfRay: string | null
-	}> {
-		assertSafeCloudflareApiV4Path(input.path)
-		const pathPart = input.path.startsWith('/') ? input.path : `/${input.path}`
-		const url = new URL(`${this.baseUrl}${pathPart}`)
-		if (input.query) {
-			for (const [key, value] of Object.entries(input.query)) {
-				url.searchParams.set(key, value)
+	}): Effect.Effect<
+		{
+			status: number
+			body: unknown | null
+			cfRay: string | null
+		},
+		Error | CloudflareApiError | OutboundCallError
+	> {
+		const self = this
+		return Effect.gen(function* () {
+			yield* Effect.try({
+				try: () => assertSafeCloudflareApiV4Path(input.path),
+				catch: (cause) =>
+					cause instanceof Error ? cause : new Error(String(cause)),
+			})
+			const pathPart = input.path.startsWith('/')
+				? input.path
+				: `/${input.path}`
+			const url = new URL(`${self.baseUrl}${pathPart}`)
+			if (input.query) {
+				for (const [key, value] of Object.entries(input.query)) {
+					url.searchParams.set(key, value)
+				}
 			}
-		}
 
-		const headers: Record<string, string> = {
-			accept: 'application/json',
-			authorization: `Bearer ${this.apiToken}`,
-			'user-agent': this.userAgent,
-		}
+			const headers: Record<string, string> = {
+				accept: 'application/json',
+				authorization: `Bearer ${self.apiToken}`,
+				'user-agent': self.userAgent,
+			}
 
-		const init: RequestInit = {
-			method: input.method,
-			headers,
-		}
+			const init: RequestInit = {
+				method: input.method,
+				headers,
+			}
 
-		if (
-			input.body !== undefined &&
-			(input.method === 'POST' ||
-				input.method === 'PUT' ||
-				input.method === 'PATCH' ||
-				input.method === 'DELETE')
-		) {
-			headers['content-type'] = 'application/json'
-			init.body = JSON.stringify(input.body)
-		}
+			if (
+				input.body !== undefined &&
+				(input.method === 'POST' ||
+					input.method === 'PUT' ||
+					input.method === 'PATCH' ||
+					input.method === 'DELETE')
+			) {
+				headers['content-type'] = 'application/json'
+				init.body = JSON.stringify(input.body)
+			}
 
-		const response = await (this.fetcher?.fetch(url.toString(), init) ??
-			fetch(url.toString(), init))
-		const text = await response.text()
-		const cfRay = response.headers.get('cf-ray')
+			const response = yield* self.fetcher
+				? outbound(
+						'cloudflare-rest-client.fetcher',
+						() => self.fetcher!.fetch(url.toString(), init),
+						{ timeout: Duration.millis(outboundTimeoutMs.http) },
+					)
+				: http('cloudflare-rest-client.fetch', url.toString(), init)
+			const text = yield* outbound(
+				'cloudflare-rest-client.responseText',
+				() => response.text(),
+				{ timeout: Duration.millis(outboundTimeoutMs.http) },
+			)
+			const cfRay = response.headers.get('cf-ray')
 
-		if (response.status === 204 || !text.trim()) {
-			return { status: response.status, body: null, cfRay }
-		}
+			if (response.status === 204 || !text.trim()) {
+				return { status: response.status, body: null, cfRay }
+			}
 
-		try {
+			const body = yield* Effect.try({
+				try: () => JSON.parse(text) as unknown,
+				catch: () =>
+					new CloudflareApiError(
+						`Cloudflare API returned non-JSON (${response.status}).`,
+						{ status: response.status },
+					),
+			})
 			return {
 				status: response.status,
-				body: JSON.parse(text) as unknown,
+				body,
 				cfRay,
 			}
-		} catch {
-			throw new CloudflareApiError(
-				`Cloudflare API returned non-JSON (${response.status}).`,
-				{ status: response.status },
-			)
-		}
+		}).pipe(Effect.withSpan('cloudflare-rest-client.rawRequest'))
 	}
 }
 

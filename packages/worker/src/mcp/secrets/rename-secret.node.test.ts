@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -6,11 +7,20 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import {
-	listSecrets,
-	renameSecret,
-	resolveSecret,
-	saveSecret,
+	listSecrets as listSecretsEffect,
+	renameSecret as renameSecretEffect,
+	resolveSecret as resolveSecretEffect,
+	saveSecret as saveSecretEffect,
 } from './service.ts'
+
+const listSecrets = (...args: Parameters<typeof listSecretsEffect>) =>
+	runEdge(listSecretsEffect(...args))
+const renameSecret = (...args: Parameters<typeof renameSecretEffect>) =>
+	runEdge(renameSecretEffect(...args))
+const resolveSecret = (...args: Parameters<typeof resolveSecretEffect>) =>
+	runEdge(resolveSecretEffect(...args))
+const saveSecret = (...args: Parameters<typeof saveSecretEffect>) =>
+	runEdge(saveSecretEffect(...args))
 
 const migrationsDirectory = new URL('../../../migrations/', import.meta.url)
 const userId = ownerIdFromStored('user-123')

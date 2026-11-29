@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 
@@ -7,11 +9,16 @@ const mockModule = vi.hoisted(() => ({
 
 vi.mock('./package-access.ts', () => ({
 	findMissingPackageApprovals: (...args: Array<unknown>) =>
-		mockModule.findMissingPackageApprovals(...args),
+		Effect.tryPromise(() => mockModule.findMissingPackageApprovals(...args)),
 }))
 
-const { buildPendingPackageSecretApprovalsSummary } =
-	await import('./pending-package-secret-approvals.ts')
+const {
+	buildPendingPackageSecretApprovalsSummary:
+		buildPendingPackageSecretApprovalsSummaryEffect,
+} = await import('./pending-package-secret-approvals.ts')
+const buildPendingPackageSecretApprovalsSummary = (
+	...args: Parameters<typeof buildPendingPackageSecretApprovalsSummaryEffect>
+) => runEdge(buildPendingPackageSecretApprovalsSummaryEffect(...args))
 
 test('empty approval URLs do not throw when building a pending summary', async () => {
 	mockModule.findMissingPackageApprovals.mockResolvedValueOnce([

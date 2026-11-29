@@ -12,7 +12,13 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { z } from 'zod'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import type { FeatureFlagKey } from '#universal/feature-flags/registry.ts'
-import { registerMcpEvents } from './register-mcp-events.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { registerMcpEvents as registerMcpEventsEffect } from './register-mcp-events.ts'
+
+const registerMcpEvents = (
+	...args: Parameters<typeof registerMcpEventsEffect>
+) => runEdge(registerMcpEventsEffect(...args))
 
 const mocks = vi.hoisted(() => ({
 	resolveCallerFeatureFlagEvaluations: vi.fn(),
@@ -35,19 +41,28 @@ vi.mock('#worker/feature-flags/mcp-events-clients-exposure.ts', () => ({
 vi.mock('./subscribe.ts', async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
 	subscribeMcpEvent: (...args: Array<unknown>) =>
-		mocks.subscribeMcpEvent(...args),
+		Effect.tryPromise({
+			try: () => mocks.subscribeMcpEvent(...args),
+			catch: (cause) => cause,
+		}),
 }))
 
 vi.mock('./unsubscribe.ts', async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
 	unsubscribeMcpEvent: (...args: Array<unknown>) =>
-		mocks.unsubscribeMcpEvent(...args),
+		Effect.tryPromise({
+			try: () => mocks.unsubscribeMcpEvent(...args),
+			catch: (cause) => cause,
+		}),
 }))
 
 vi.mock('./list-events.ts', async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
 	listMcpEventSources: (...args: Array<unknown>) =>
-		mocks.listMcpEventSources(...args),
+		Effect.tryPromise({
+			try: () => mocks.listMcpEventSources(...args),
+			catch: (cause) => cause,
+		}),
 }))
 
 const callerContext = createMcpCallerContext({

@@ -1,12 +1,17 @@
 import { afterEach, expect, test, vi } from 'vitest'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	assertMcpEventCallbackUrl,
-	fetchMcpEventCallback,
+	fetchMcpEventCallback as fetchMcpEventCallbackEffect,
 	isPublicFetchHostname,
 	isPublicIpv4,
 	isPublicIpv6,
 	McpEventCallbackUrlError,
 } from './ssrf.ts'
+
+const fetchMcpEventCallback = (
+	...args: Parameters<typeof fetchMcpEventCallbackEffect>
+) => runEdge(fetchMcpEventCallbackEffect(...args))
 
 afterEach(() => {
 	vi.unstubAllGlobals()

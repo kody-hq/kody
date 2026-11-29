@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import { stripCredentialPlacementRefusalTag } from '#worker/credentials/placement-refusal.ts'
 import type { SecretScope } from './types.ts'
 
@@ -259,27 +260,25 @@ export function parseHostApprovalRequiredBatchMessage(message: string): {
 		message.slice(hostBatchDeniedPrefix.length),
 	).trim()
 	if (!raw) return null
-	try {
-		const parsed = JSON.parse(raw)
-		if (Array.isArray(parsed)) {
-			const entries = parseHostApprovalEntries(parsed)
-			return entries.length > 0 ? { entries, bulkApprovalUrl: null } : null
-		}
-		if (!parsed || typeof parsed !== 'object') return null
-		const entries = parseHostApprovalEntries(
-			'entries' in parsed ? parsed.entries : null,
-		)
-		if (entries.length === 0) return null
-		const bulkApprovalUrl =
-			'bulkApprovalUrl' in parsed &&
-			typeof parsed.bulkApprovalUrl === 'string' &&
-			parsed.bulkApprovalUrl.trim()
-				? parsed.bulkApprovalUrl.trim()
-				: null
-		return { entries, bulkApprovalUrl }
-	} catch {
-		return null
+	const parsedResult = Result.try(() => JSON.parse(raw) as unknown)
+	if (Result.isFailure(parsedResult)) return null
+	const parsed = parsedResult.success
+	if (Array.isArray(parsed)) {
+		const entries = parseHostApprovalEntries(parsed)
+		return entries.length > 0 ? { entries, bulkApprovalUrl: null } : null
 	}
+	if (!parsed || typeof parsed !== 'object') return null
+	const entries = parseHostApprovalEntries(
+		'entries' in parsed ? parsed.entries : null,
+	)
+	if (entries.length === 0) return null
+	const bulkApprovalUrl =
+		'bulkApprovalUrl' in parsed &&
+		typeof parsed.bulkApprovalUrl === 'string' &&
+		parsed.bulkApprovalUrl.trim()
+			? parsed.bulkApprovalUrl.trim()
+			: null
+	return { entries, bulkApprovalUrl }
 }
 
 function parsePackageApprovalEntries(value: unknown) {
@@ -313,27 +312,25 @@ export function parsePackageAccessRequiredBatchMessage(message: string): {
 	if (!message.startsWith(packageBatchDeniedPrefix)) return null
 	const raw = message.slice(packageBatchDeniedPrefix.length).trim()
 	if (!raw) return null
-	try {
-		const parsed = JSON.parse(raw)
-		if (Array.isArray(parsed)) {
-			const entries = parsePackageApprovalEntries(parsed)
-			return entries.length > 0 ? { entries, bulkApprovalUrl: null } : null
-		}
-		if (!parsed || typeof parsed !== 'object') return null
-		const entries = parsePackageApprovalEntries(
-			'entries' in parsed ? parsed.entries : null,
-		)
-		if (entries.length === 0) return null
-		const bulkApprovalUrl =
-			'bulkApprovalUrl' in parsed &&
-			typeof parsed.bulkApprovalUrl === 'string' &&
-			parsed.bulkApprovalUrl.trim()
-				? parsed.bulkApprovalUrl.trim()
-				: null
-		return { entries, bulkApprovalUrl }
-	} catch {
-		return null
+	const parsedResult = Result.try(() => JSON.parse(raw) as unknown)
+	if (Result.isFailure(parsedResult)) return null
+	const parsed = parsedResult.success
+	if (Array.isArray(parsed)) {
+		const entries = parsePackageApprovalEntries(parsed)
+		return entries.length > 0 ? { entries, bulkApprovalUrl: null } : null
 	}
+	if (!parsed || typeof parsed !== 'object') return null
+	const entries = parsePackageApprovalEntries(
+		'entries' in parsed ? parsed.entries : null,
+	)
+	if (entries.length === 0) return null
+	const bulkApprovalUrl =
+		'bulkApprovalUrl' in parsed &&
+		typeof parsed.bulkApprovalUrl === 'string' &&
+		parsed.bulkApprovalUrl.trim()
+			? parsed.bulkApprovalUrl.trim()
+			: null
+	return { entries, bulkApprovalUrl }
 }
 
 export function parseMissingSecretMessage(message: string) {

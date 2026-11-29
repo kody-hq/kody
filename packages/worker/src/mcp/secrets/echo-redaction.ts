@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 /**
  * Redacts credential values a remote echoes back in its response, before the
  * calling code sees it (credentials plan v4, open call 15). Each substituted
@@ -311,11 +312,10 @@ function rebuildRedacted(
 }
 
 function safeStringify(value: unknown) {
-	try {
-		return JSON.stringify(value) ?? String(value)
-	} catch {
-		return String(value)
-	}
+	return Result.getOrElse(
+		Result.try(() => JSON.stringify(value) ?? String(value)),
+		() => String(value),
+	)
 }
 
 /**

@@ -1,3 +1,7 @@
+// effect-edge: MCP SDK setRequestHandler callbacks must return Promises
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type {
 	McpServer,
 	ServerCapabilities,
@@ -55,81 +59,93 @@ const mcpEventsListResultSchema = z.object({
  * the `server/discover` result at runtime, so the cast is load-bearing only
  * for types. Custom methods use the 3-arg `setRequestHandler` form.
  */
-export async function registerMcpEvents(input: {
-	server: McpServer
-	env: Env
-	callerContext: McpCallerContext
-	oauthClientId: string | null
-}): Promise<boolean> {
-	if (!input.callerContext.user?.userId || !input.oauthClientId) return false
-	// Dedicated exposure site: do not use resolveCallerFeatureFlags (evaluation
-	// chokepoint) so execute and other non-events clients stay out of cohorts.
-	// Clients no longer declare events support, so the exposure is written
-	// when the client calls an `events/*` method, not on every request.
-	const evaluations = await resolveCallerFeatureFlagEvaluations(
-		input.env,
-		input.callerContext,
-	)
-	const evaluation = evaluations?.[mcpEventsExtensionFlagKey]
-	if (!evaluation?.enabled) return false
-	const stableUserId = input.callerContext.user.userId
-	let exposure: Promise<void> | null = null
-	const recordExposure = async () => {
-		exposure ??= recordMcpEventsClientsFlagExposure({
-			env: input.env,
-			stableUserId,
-			evaluation,
-		})
-		await exposure
-	}
-
-	const principal: McpEventsPrincipal = {
-		env: input.env,
-		callerContext: input.callerContext,
-		oauthClientId: input.oauthClientId,
-	}
-	const eventsCapability: Record<string, unknown> = { events: {} }
-	input.server.server.registerCapabilities(
-		eventsCapability as ServerCapabilities,
-	)
-	input.server.server.setRequestHandler(
-		mcpEventsListMethod,
-		{ params: mcpEventsListParamsSchema, result: mcpEventsListResultSchema },
-		async () => {
-			await recordExposure()
-			const sources = await listMcpEventSources({
-				env: input.env,
-				callerContext: input.callerContext,
+export const registerMcpEvents = Effect.fn('events.registerMcpEvents')(
+	function* (input: {
+		server: McpServer
+		env: Env
+		callerContext: McpCallerContext
+		oauthClientId: string | null
+	}) {
+		if (!input.callerContext.user?.userId || !input.oauthClientId) return false
+		// Dedicated exposure site: do not use resolveCallerFeatureFlags (evaluation
+		// chokepoint) so execute and other non-events clients stay out of cohorts.
+		// Clients no longer declare events support, so the exposure is written
+		// when the client calls an `events/*` method, not on every request.
+		const evaluations = yield* legacy(
+			'capabilities.resolveCallerFeatureFlagEvaluations',
+			() => resolveCallerFeatureFlagEvaluations(input.env, input.callerContext),
+		)
+		const evaluation = evaluations?.[mcpEventsExtensionFlagKey]
+		if (!evaluation?.enabled) return false
+		const stableUserId = input.callerContext.user.userId
+		let exposure: Promise<void> | null = null
+		const recordExposure = () =>
+			legacy('feature-flags.recordMcpEventsClientsFlagExposure', () => {
+				exposure ??= recordMcpEventsClientsFlagExposure({
+					env: input.env,
+					stableUserId,
+					evaluation,
+				})
+				return exposure
 			})
-			return {
-				events: [...sources.values()].map(({ definition }) => ({
-					...definition,
-					inputSchema: { ...mcpEventInputSchema },
-				})),
-			}
-		},
-	)
-	input.server.server.setRequestHandler(
-		mcpEventsSubscribeMethod,
-		{
-			params: mcpEventsSubscribeParamsSchema,
-			result: mcpEventsSubscribeResultSchema,
-		},
-		async (params) => {
-			await recordExposure()
-			return await subscribeMcpEvent(principal, params)
-		},
-	)
-	input.server.server.setRequestHandler(
-		mcpEventsUnsubscribeMethod,
-		{
-			params: mcpEventsUnsubscribeParamsSchema,
-			result: mcpEventsUnsubscribeResultSchema,
-		},
-		async (params) => {
-			await recordExposure()
-			return await unsubscribeMcpEvent(principal, params)
-		},
-	)
-	return true
-}
+
+		const principal: McpEventsPrincipal = {
+			env: input.env,
+			callerContext: input.callerContext,
+			oauthClientId: input.oauthClientId,
+		}
+		const eventsCapability: Record<string, unknown> = { events: {} }
+		input.server.server.registerCapabilities(
+			eventsCapability as ServerCapabilities,
+		)
+		input.server.server.setRequestHandler(
+			mcpEventsListMethod,
+			{ params: mcpEventsListParamsSchema, result: mcpEventsListResultSchema },
+			async () =>
+				runEdge(
+					Effect.gen(function* () {
+						yield* recordExposure()
+						const sources = yield* listMcpEventSources({
+							env: input.env,
+							callerContext: input.callerContext,
+						})
+						return {
+							events: [...sources.values()].map(({ definition }) => ({
+								...definition,
+								inputSchema: { ...mcpEventInputSchema },
+							})),
+						}
+					}),
+				),
+		)
+		input.server.server.setRequestHandler(
+			mcpEventsSubscribeMethod,
+			{
+				params: mcpEventsSubscribeParamsSchema,
+				result: mcpEventsSubscribeResultSchema,
+			},
+			async (params) =>
+				runEdge(
+					Effect.gen(function* () {
+						yield* recordExposure()
+						return yield* subscribeMcpEvent(principal, params)
+					}),
+				),
+		)
+		input.server.server.setRequestHandler(
+			mcpEventsUnsubscribeMethod,
+			{
+				params: mcpEventsUnsubscribeParamsSchema,
+				result: mcpEventsUnsubscribeResultSchema,
+			},
+			async (params) =>
+				runEdge(
+					Effect.gen(function* () {
+						yield* recordExposure()
+						return yield* unsubscribeMcpEvent(principal, params)
+					}),
+				),
+		)
+		return true
+	},
+)

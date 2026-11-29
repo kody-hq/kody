@@ -1,3 +1,9 @@
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import {
@@ -102,28 +108,34 @@ export const secretResolutionHeaderName = 'x-kody-secret-resolution'
 
 /**
  * Package apps fill placeholders as their runs-as person. Authority
- * failures throw. Visitor identity stays on `props.request` for usage.
+ * failures fail. Visitor identity stays on `props.request` for usage.
  */
-export async function expandAsPackageAppAuthority(input: {
+export const expandAsPackageAppAuthority = Effect.fn(
+	'secrets-gateway.expandAsPackageAppAuthority',
+)(function* (input: {
 	request: Request
 	props: FetchGatewayProps
 	env: Pick<Env, 'APP_DB' | 'SECRET_STORE_KEY'>
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
 	const authority = input.props.packageAppAuthority
-	if (!authority) return await expandSecretPlaceholders(input)
-	const runsAs = await loadPackageAppRunsAs({
-		env: input.env,
-		scope: authority.scope,
-	})
+	if (!authority) return yield* expandSecretPlaceholders(input)
+	const runsAs = yield* legacy('package-runtime.loadPackageAppRunsAs', () =>
+		loadPackageAppRunsAs({
+			env: input.env,
+			scope: authority.scope,
+		}),
+	)
 	if (runsAs.status !== 'ready') {
-		throw new PackageAppRunsAsUnavailableError(runsAs.reason)
+		return yield* Effect.fail(
+			new PackageAppRunsAsUnavailableError(runsAs.reason),
+		)
 	}
-	return await expandSecretPlaceholders({
+	return yield* expandSecretPlaceholders({
 		...input,
 		props: { ...input.props, request: runsAs.request },
 	})
-}
+})
 
 /** A credential the filling person cannot resolve, as opposed to a bad request or an outage. */
 export class GatewayCredentialUnavailableError extends Error {}
@@ -153,34 +165,14 @@ type PlacedPlaceholderSource = {
  * (or immediately when there is no body fill). Callers must await it before
  * echo-redacting the response so body-only secrets are included.
  */
-export async function expandSecretPlaceholders(input: {
+export const expandSecretPlaceholders = Effect.fn(
+	'secrets-gateway.expandSecretPlaceholders',
+)(function* (input: {
 	request: Request
 	props: FetchGatewayProps
 	env: Pick<Env, 'APP_DB' | 'SECRET_STORE_KEY'>
 	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<{
-	request: Request
-	substitutedValues: Array<string>
-	bodyFillDone: Promise<void>
-	/**
-	 * True when the caller asked for `redirect: 'follow'` but the expanded
-	 * request uses `manual` so a mid-stream body credential can keep redirects
-	 * fail-closed. The gateway may still follow when no
-	 * credential was filled and the hop does not replay a body.
-	 */
-	deferRedirectFollow: boolean
-	/**
-	 * Credential display names whose path fill encoded `/`, `?`, or `#`.
-	 * Used to warn on a 4xx; never includes values.
-	 */
-	pathSegmentEncodedNames: Array<string>
-	/**
-	 * Stored secrets this request filled, directly or through a sealed token
-	 * minted with them, and their approved hosts.
-	 */
-	mintedWith: Array<SealedTokenMinter>
-	usedLegacyPlaceholders: () => boolean
-}> {
+}) {
 	const headers = new Headers(input.request.headers)
 	// A client handle is for the gateway only; it never leaves.
 	headers.delete(credentialClientHeaderName)
@@ -192,7 +184,9 @@ export async function expandSecretPlaceholders(input: {
 	}
 	const baseUrl = input.props.baseUrl.trim()
 	if (!baseUrl) {
-		throw new Error('Fetch gateway requires a non-empty baseUrl in props.')
+		return yield* Effect.fail(
+			new Error('Fetch gateway requires a non-empty baseUrl in props.'),
+		)
 	}
 	const packageStamp = resolveGatewayPackageStamp(input.props)
 	const storageContext = storageContextWithSecretAuthority(
@@ -200,10 +194,17 @@ export async function expandSecretPlaceholders(input: {
 		packageStamp?.packageId ?? null,
 	)
 	headers.delete(secretAuthorityHeaderName)
-	const resolutionMode = readSecretResolutionMode(headers)
-	const requestUrl = new URL(
-		resolveRequestUrlForFetchGateway(input.request.url, baseUrl),
-	)
+	const resolutionMode = yield* Effect.try({
+		try: () => readSecretResolutionMode(headers),
+		catch: (cause) =>
+			cause instanceof Error ? cause : new Error(String(cause)),
+	})
+	const requestUrl = yield* Effect.try({
+		try: () =>
+			new URL(resolveRequestUrlForFetchGateway(input.request.url, baseUrl)),
+		catch: (cause) =>
+			cause instanceof Error ? cause : new Error(String(cause)),
+	})
 	const sendBody = shouldSendBody(input.request.method)
 	const sourceBody = sendBody ? input.request.body : null
 
@@ -222,11 +223,11 @@ export async function expandSecretPlaceholders(input: {
 				signal: input.request.signal,
 				...(sourceBody ? { duplex: 'half' as const } : {}),
 			}),
-			substitutedValues: [],
+			substitutedValues: [] as Array<string>,
 			bodyFillDone: Promise.resolve(),
 			deferRedirectFollow: false,
-			pathSegmentEncodedNames: [],
-			mintedWith: [],
+			pathSegmentEncodedNames: [] as Array<string>,
+			mintedWith: [] as Array<SealedTokenMinter>,
 			usedLegacyPlaceholders: () => false,
 		}
 	}
@@ -264,32 +265,33 @@ export async function expandSecretPlaceholders(input: {
 	const checkPlacement = (
 		sources: ReadonlyArray<PlacedPlaceholderSource>,
 		props: FetchGatewayProps,
-	) => {
-		try {
-			assertSecretPlacement({
-				url: requestUrl,
-				values: sources.map((source) => source.text),
-			})
-		} catch (error) {
-			const authorityHasPlaceholder = holdsPlaceholder(
-				decodeSecretPlaceholderPunctuation(
-					`${requestUrl.username}:${requestUrl.password}@${requestUrl.host}`,
-				),
-			)
-			metric(
-				props,
-				authorityHasPlaceholder
-					? [{ part: 'url-authority' }]
-					: sources
-							.filter((source) => holdsPlaceholder(source.text))
-							.map((source) => source.fillSite),
-				'unknown',
-				'denied',
-			)
-			throw error
-		}
-	}
-	checkPlacement(placeholderSources, input.props)
+	) =>
+		Effect.try({
+			try: () =>
+				assertSecretPlacement({
+					url: requestUrl,
+					values: sources.map((source) => source.text),
+				}),
+			catch: (error) => {
+				const authorityHasPlaceholder = holdsPlaceholder(
+					decodeSecretPlaceholderPunctuation(
+						`${requestUrl.username}:${requestUrl.password}@${requestUrl.host}`,
+					),
+				)
+				metric(
+					props,
+					authorityHasPlaceholder
+						? [{ part: 'url-authority' }]
+						: sources
+								.filter((source) => holdsPlaceholder(source.text))
+								.map((source) => source.fillSite),
+					'unknown',
+					'denied',
+				)
+				return error
+			},
+		})
+	yield* checkPlacement(placeholderSources, input.props)
 
 	const replacements = new Map<string, string>()
 	const resolvedValues = new Map<string, string>()
@@ -375,10 +377,12 @@ export async function expandSecretPlaceholders(input: {
 		}
 	}
 
-	const resolvePlaceholderBatch = async (
+	const resolvePlaceholderBatch = Effect.fn(
+		'secrets-gateway.resolvePlaceholderBatch',
+	)(function* (
 		sources: ReadonlyArray<PlacedPlaceholderSource>,
 		batchProps: FetchGatewayProps = input.props,
-	): Promise<void> => {
+	) {
 		const texts = sources.map((source) => source.text)
 		const placementsByPlaceholder = new Map<
 			string,
@@ -477,43 +481,60 @@ export async function expandSecretPlaceholders(input: {
 				continue
 			}
 			const anyHostFill: { caller?: JwtSignAnyHostCaller } = {}
-			const opened = await openSealedToken({
-				env: input.env,
-				name,
-				org: requireFetchUserId(batchProps),
-				binding: batchProps.credentialClientBinding ?? null,
-				requestHost,
-				parts: (fillSitesByPlaceholder.get(placeholder) ?? []).map(
-					(site) => site.part,
-				),
-				onAnyHostFill: (caller) => {
-					anyHostFill.caller = caller
-				},
-				// A package or session secret is approved in its own bucket, so
-				// only link when this run resolves the minter's bucket.
-				hostApprovalUrl: (minter) =>
-					minter.bucket ===
-					sealedTokenMinterBucket(minter.scope, storageContext)
-						? buildSecretHostApprovalUrl({
-								baseUrl: batchProps.baseUrl,
-								orgSlug: secretPageOrgSlugFromCaller(batchProps),
-								name: minter.secret,
-								scope: minter.scope,
-								requestedHost: requestHost,
-								storageContext,
-							})
-						: undefined,
+			const fetchUserId = yield* Effect.try({
+				try: () => requireFetchUserId(batchProps),
+				catch: (error) => error,
 			})
+			const opened = yield* legacy('credentials.openSealedToken', () =>
+				openSealedToken({
+					env: input.env,
+					name,
+					org: fetchUserId,
+					binding: batchProps.credentialClientBinding ?? null,
+					requestHost,
+					parts: (fillSitesByPlaceholder.get(placeholder) ?? []).map(
+						(site) => site.part,
+					),
+					onAnyHostFill: (caller) => {
+						anyHostFill.caller = caller
+					},
+					// A package or session secret is approved in its own bucket, so
+					// only link when this run resolves the minter's bucket.
+					hostApprovalUrl: (minter) =>
+						minter.bucket ===
+						sealedTokenMinterBucket(minter.scope, storageContext)
+							? buildSecretHostApprovalUrl({
+									baseUrl: batchProps.baseUrl,
+									orgSlug: secretPageOrgSlugFromCaller(batchProps),
+									name: minter.secret,
+									scope: minter.scope,
+									requestedHost: requestHost,
+									storageContext,
+								})
+							: undefined,
+				}),
+			)
 			const value = opened.value
 			mintedWith.push(...opened.mintedWith)
 			if (anyHostFill.caller) {
-				const recorded = recordJwtSignAnyHostDestination({
-					env: input.env,
-					caller: anyHostFill.caller,
-					host: requestHost,
-				})
-				if (input.waitUntil) input.waitUntil(recorded)
-				else await recorded
+				const caller = anyHostFill.caller
+				if (input.waitUntil) {
+					input.waitUntil(
+						recordJwtSignAnyHostDestination({
+							env: input.env,
+							caller,
+							host: requestHost,
+						}),
+					)
+				} else {
+					yield* legacy('credentials.recordJwtSignAnyHostDestination', () =>
+						recordJwtSignAnyHostDestination({
+							env: input.env,
+							caller,
+							host: requestHost,
+						}),
+					)
+				}
 			}
 			referencedAnyCredential = true
 			credentialNamesByPlaceholder.set(placeholder, 'sealed token')
@@ -581,8 +602,11 @@ export async function expandSecretPlaceholders(input: {
 			return
 		}
 		referencedAnyCredential = true
-		checkPlacement(sources, batchProps)
-		const callerUserId = requireFetchUserId(batchProps)
+		yield* checkPlacement(sources, batchProps)
+		const callerUserId = yield* Effect.try({
+			try: () => requireFetchUserId(batchProps),
+			catch: (error) => error,
+		})
 		const resolveInput = {
 			env: input.env as Env,
 			orgId: callerUserId,
@@ -625,188 +649,252 @@ export async function expandSecretPlaceholders(input: {
 			referencedIntegrationTokens,
 		)
 		const providerSecretsToResolve = entriesToResolve(referencedProviderSecrets)
-		const declaredNeeds = await assertCredentialUsesDeclared({
-			env: input.env as Env,
-			request: batchProps.request,
-			orgId: callerUserId,
-			packageId: packageStamp?.packageId ?? null,
-			references: [
-				...referencedSecrets.map((entry) => ({
-					use: 'secret' as const,
-					name: entry.referenced.name,
-					scope: entry.referenced.scope,
-				})),
-				...referencedIntegrationTokens.map((entry) => ({
-					use: 'integration' as const,
-					name: entry.name,
-				})),
-				...referencedProviderSecrets.map((entry) => ({
-					use: 'provider' as const,
-					provider: entry.referenced.provider,
-				})),
-			],
-		}).catch((error: unknown) => {
-			metric(
-				batchProps,
-				sources
-					.filter((source) => holdsPlaceholder(source.text))
-					.map((source) => source.fillSite),
-				'unknown',
-				'denied',
-			)
-			throw error
-		})
+		const declaredNeeds = yield* legacy(
+			'credentials.assertCredentialUsesDeclared',
+			() =>
+				assertCredentialUsesDeclared({
+					env: input.env as Env,
+					request: batchProps.request,
+					orgId: callerUserId,
+					packageId: packageStamp?.packageId ?? null,
+					references: [
+						...referencedSecrets.map((entry) => ({
+							use: 'secret' as const,
+							name: entry.referenced.name,
+							scope: entry.referenced.scope,
+						})),
+						...referencedIntegrationTokens.map((entry) => ({
+							use: 'integration' as const,
+							name: entry.name,
+						})),
+						...referencedProviderSecrets.map((entry) => ({
+							use: 'provider' as const,
+							provider: entry.referenced.provider,
+						})),
+					],
+				}),
+		).pipe(
+			Effect.tapError(() =>
+				Effect.sync(() => {
+					metric(
+						batchProps,
+						sources
+							.filter((source) => holdsPlaceholder(source.text))
+							.map((source) => source.fillSite),
+						'unknown',
+						'denied',
+					)
+				}),
+			),
+		)
 		const declaredSavedNeeds = new Map(
 			savedCredentialNeeds([...declaredNeeds.values()]).map((need) => [
 				need.key,
 				need,
 			]),
 		)
-		const settledSecretResults = await Promise.allSettled(
-			secretsToResolve.map(async ({ referenced, credential }) => {
-				// Package-scoped placeholders issued by packageSecrets.get carry a
-				// per-run HMAC bound to the declaring package (GHSA-5fv3). A stolen
-				// placeholder cannot be filled under another package's authority.
-				if (
-					referenced.scope === 'package' &&
-					referenced.ref &&
-					batchProps.packageSecretRefKey
-				) {
-					const authorityId = packageStamp?.packageId ?? null
-					const ok =
-						authorityId != null &&
-						(await verifyPackageSecretRef({
-							refKey: batchProps.packageSecretRefKey,
-							packageId: authorityId,
-							alias: referenced.name,
-							ref: referenced.ref,
-						}))
-					if (!ok) {
-						throw new McpCallerError(
-							`Package-scoped secret "${referenced.name}" was not issued for this package runtime.`,
+		const settledSecretResults = yield* Effect.forEach(
+			secretsToResolve,
+			({ referenced, credential }) =>
+				Effect.gen(function* () {
+					// Package-scoped placeholders issued by packageSecrets.get carry a
+					// per-run HMAC bound to the declaring package (GHSA-5fv3). A stolen
+					// placeholder cannot be filled under another package's authority.
+					if (
+						referenced.scope === 'package' &&
+						referenced.ref &&
+						batchProps.packageSecretRefKey
+					) {
+						const authorityId = packageStamp?.packageId ?? null
+						const ok =
+							authorityId != null &&
+							(yield* verifyPackageSecretRef({
+								refKey: batchProps.packageSecretRefKey,
+								packageId: authorityId,
+								alias: referenced.name,
+								ref: referenced.ref,
+							}))
+						if (!ok) {
+							return yield* Effect.fail(
+								new McpCallerError(
+									`Package-scoped secret "${referenced.name}" was not issued for this package runtime.`,
+								),
+							)
+						}
+					} else if (
+						referenced.scope === 'package' &&
+						referenced.ref &&
+						!batchProps.packageSecretRefKey
+					) {
+						return yield* Effect.fail(
+							new McpCallerError(
+								`Package-scoped secret "${referenced.name}" requires a package runtime that issues secret refs.`,
+							),
 						)
 					}
-				} else if (
-					referenced.scope === 'package' &&
-					referenced.ref &&
-					!batchProps.packageSecretRefKey
-				) {
-					throw new McpCallerError(
-						`Package-scoped secret "${referenced.name}" requires a package runtime that issues secret refs.`,
-					)
-				}
-				const credentialId =
-					batchProps.userId === batchProps.request?.org.id
-						? await pickLegacyMappedKey({
-								env: resolveInput.env,
-								request: batchProps.request ?? null,
-								legacyCredentialPicks: batchProps.legacyCredentialPicks,
-								packageApp: Boolean(batchProps.packageAppAuthority),
-								packageId: packageStamp?.packageId ?? null,
-								reference: referenced,
-								declaredNeed: declaredSavedNeeds.get(referenced.name),
-							}).catch((error: unknown) => {
+					const credentialId =
+						batchProps.userId === batchProps.request?.org.id
+							? yield* legacy('credentials.pickLegacyMappedKey', () =>
+									pickLegacyMappedKey({
+										env: resolveInput.env,
+										request: batchProps.request ?? null,
+										legacyCredentialPicks: batchProps.legacyCredentialPicks,
+										packageApp: Boolean(batchProps.packageAppAuthority),
+										packageId: packageStamp?.packageId ?? null,
+										reference: referenced,
+										declaredNeed: declaredSavedNeeds.get(referenced.name),
+									}),
+								).pipe(
+									Effect.tapError((error) =>
+										Effect.sync(() => {
+											metric(
+												batchProps,
+												credential.fillSites,
+												'need',
+												credentialResolutionOutcomeForError(error).result,
+											)
+										}),
+									),
+								)
+							: null
+					const mode = credentialId ? 'need' : 'name'
+					const resolved = yield* legacy('credentials.resolveCredential', () =>
+						resolveCredential({
+							...resolveInput,
+							credential: credentialId
+								? { ...credential, credentialId }
+								: credential,
+							auditDetails: { legacyResolution: mode },
+						}),
+					).pipe(
+						Effect.tapError((error) =>
+							Effect.sync(() => {
 								metric(
 									batchProps,
 									credential.fillSites,
-									'need',
+									mode,
 									credentialResolutionOutcomeForError(error).result,
 								)
-								throw error
-							})
-						: null
-				const mode = credentialId ? 'need' : 'name'
-				const resolved = await resolveCredential({
-					...resolveInput,
-					credential: credentialId
-						? { ...credential, credentialId }
-						: credential,
-					auditDetails: { legacyResolution: mode },
-				}).catch((error: unknown) => {
-					metric(
-						batchProps,
-						credential.fillSites,
-						mode,
-						credentialResolutionOutcomeForError(error).result,
+							}),
+						),
 					)
-					throw error
-				})
-				if (!resolved.found || typeof resolved.value !== 'string') {
-					metric(batchProps, credential.fillSites, mode, 'failure')
-					throw new McpCallerError(
-						await createUnresolvedSecretMessage({
+					if (!resolved.found || typeof resolved.value !== 'string') {
+						metric(batchProps, credential.fillSites, mode, 'failure')
+						const message = yield* createUnresolvedSecretMessage({
 							env: input.env,
 							userId: callerUserId,
 							name: referenced.name,
 							scope: referenced.scope,
 							storageContext,
 							baseUrl: batchProps.baseUrl,
+						})
+						return yield* Effect.fail(new McpCallerError(message))
+					}
+					metric(batchProps, credential.fillSites, mode, 'success')
+					return { referenced, resolved, value: resolved.value }
+				}).pipe(
+					Effect.map((value): PromiseSettledResult<ResolvedSecretResult> => ({
+						status: 'fulfilled',
+						value,
+					})),
+					Effect.catch((reason) =>
+						Effect.succeed<PromiseSettledResult<ResolvedSecretResult>>({
+							status: 'rejected',
+							reason,
 						}),
-					)
-				}
-				metric(batchProps, credential.fillSites, mode, 'success')
-				return { referenced, resolved, value: resolved.value }
-			}),
+					),
+				),
+			{ concurrency: 'unbounded' },
 		)
-		const resolvedSecretResults = readSettledSecretResults({
-			settled: settledSecretResults,
-			props: batchProps,
-			storageContext,
-			requestedHost: requestUrl.hostname,
+		const resolvedSecretResults = yield* Effect.try({
+			try: () =>
+				readSettledSecretResults({
+					settled: settledSecretResults,
+					props: batchProps,
+					storageContext,
+					requestedHost: requestUrl.hostname,
+				}),
+			catch: (error) => error,
 		})
-		const resolvedIntegrationTokens = await Promise.all(
-			integrationTokensToResolve.map(async ({ name, credential }) => {
-				const value = await resolveCredential({
-					...resolveInput,
-					credential,
-				}).catch((error: unknown) => {
-					metric(
-						batchProps,
-						credential.fillSites,
-						'integration',
-						credentialResolutionOutcomeForError(error).result,
+		const resolvedIntegrationTokens = yield* Effect.forEach(
+			integrationTokensToResolve,
+			({ name, credential }) =>
+				Effect.gen(function* () {
+					const value = yield* legacy('credentials.resolveCredential', () =>
+						resolveCredential({
+							...resolveInput,
+							credential,
+						}),
+					).pipe(
+						Effect.tapError((error) =>
+							Effect.sync(() => {
+								metric(
+									batchProps,
+									credential.fillSites,
+									'integration',
+									credentialResolutionOutcomeForError(error).result,
+								)
+							}),
+						),
+						Effect.mapError((error) =>
+							error instanceof IntegrationHostNotAllowedError
+								? new SecretPlacementError(error.message, name)
+								: error,
+						),
 					)
-					throw error instanceof IntegrationHostNotAllowedError
-						? new SecretPlacementError(error.message, name)
-						: error
-				})
-				if (!value) {
-					metric(batchProps, credential.fillSites, 'integration', 'failure')
-					throw new GatewayCredentialUnavailableError(
-						createMissingIntegrationAccessTokenMessage(name),
-					)
-				}
-				metric(batchProps, credential.fillSites, 'integration', 'success')
-				return { name, value }
-			}),
+					if (!value) {
+						metric(batchProps, credential.fillSites, 'integration', 'failure')
+						return yield* Effect.fail(
+							new GatewayCredentialUnavailableError(
+								createMissingIntegrationAccessTokenMessage(name),
+							),
+						)
+					}
+					metric(batchProps, credential.fillSites, 'integration', 'success')
+					return { name, value }
+				}),
+			{ concurrency: 'unbounded' },
 		)
-		const resolvedProviderSecrets = await Promise.all(
-			providerSecretsToResolve.map(async ({ referenced, credential }) => {
-				const request = batchProps.request
-				if (!request) {
-					metric(batchProps, credential.fillSites, 'provider', 'denied')
-					throw new GatewayCredentialUnavailableError(
-						fetchSecretAuthRequiredMessage,
+		const resolvedProviderSecrets = yield* Effect.forEach(
+			providerSecretsToResolve,
+			({ referenced, credential }) =>
+				Effect.gen(function* () {
+					const request = batchProps.request
+					if (!request) {
+						metric(batchProps, credential.fillSites, 'provider', 'denied')
+						return yield* Effect.fail(
+							new GatewayCredentialUnavailableError(
+								fetchSecretAuthRequiredMessage,
+							),
+						)
+					}
+					const resolved = yield* legacy('credentials.resolveCredential', () =>
+						resolveCredential({
+							...resolveInput,
+							actor: request,
+							credential,
+						}),
+					).pipe(
+						Effect.tapError((error) =>
+							Effect.sync(() => {
+								metric(
+									batchProps,
+									credential.fillSites,
+									'provider',
+									credentialResolutionOutcomeForError(error).result,
+								)
+							}),
+						),
+						Effect.mapError((error) =>
+							error instanceof SecretProviderHostDeniedError
+								? new SecretPlacementError(error.message, null)
+								: error,
+						),
 					)
-				}
-				const resolved = await resolveCredential({
-					...resolveInput,
-					actor: request,
-					credential,
-				}).catch((error: unknown) => {
-					metric(
-						batchProps,
-						credential.fillSites,
-						'provider',
-						credentialResolutionOutcomeForError(error).result,
-					)
-					throw error instanceof SecretProviderHostDeniedError
-						? new SecretPlacementError(error.message, null)
-						: error
-				})
-				metric(batchProps, credential.fillSites, 'provider', 'success')
-				return { referenced, resolved }
-			}),
+					metric(batchProps, credential.fillSites, 'provider', 'success')
+					return { referenced, resolved }
+				}),
+			{ concurrency: 'unbounded' },
 		)
 		for (const { referenced, resolved, value } of resolvedSecretResults) {
 			mintedWith.push(
@@ -846,10 +934,13 @@ export async function expandSecretPlaceholders(input: {
 				substitutedValues.push(resolved.value)
 			}
 		}
-		applyBasicAuthPlaceholders(pendingBasicAuth)
-	}
+		yield* Effect.try({
+			try: () => applyBasicAuthPlaceholders(pendingBasicAuth),
+			catch: (error) => error,
+		})
+	})
 
-	await resolvePlaceholderBatch(placeholderSources)
+	yield* resolvePlaceholderBatch(placeholderSources)
 
 	for (const [key, value] of Array.from(headers.entries())) {
 		headers.set(key, replaceSecretPlaceholders(value, replacements))
@@ -871,7 +962,7 @@ export async function expandSecretPlaceholders(input: {
 
 	if (fillsUrlAndBody && sourceBody) {
 		bodyFillActive = true
-		const { format, body: classifiedBody } = await classifyStreamingBody({
+		const { format, body: classifiedBody } = yield* classifyStreamingBody({
 			body: sourceBody,
 			contentType: headers.get('content-type'),
 		})
@@ -880,36 +971,39 @@ export async function expandSecretPlaceholders(input: {
 			format,
 			replacements,
 			allowPercentEncoded: format === 'form',
-			resolve: async (batch: PlaceholderReferenceBatch) => {
-				if (!batchHasPlaceholders(batch)) return []
-				const placement = { kind: 'body' as const }
-				const fillSite = { part: 'body' as const }
-				const sources = [
-					...batch.secrets.map((secret) => ({
-						text: buildSecretPlaceholder(secret),
-						placement,
-						fillSite,
-					})),
-					...batch.basicAuth.map((placeholder) => ({
-						text: buildBasicAuthSecretPlaceholderFromReference(placeholder),
-						placement,
-						fillSite,
-					})),
-					...batch.integrationTokens.map((name) => ({
-						text: buildIntegrationTokenPlaceholder(name),
-						placement,
-						fillSite,
-					})),
-					...batch.providerSecrets.map((referenced) => ({
-						text: buildProviderSecretPlaceholder(referenced),
-						placement,
-						fillSite,
-					})),
-				]
-				const before = substitutedValues.length
-				await resolvePlaceholderBatch(sources)
-				return substitutedValues.slice(before)
-			},
+			resolve: (batch: PlaceholderReferenceBatch) =>
+				runEdge(
+					Effect.gen(function* () {
+						if (!batchHasPlaceholders(batch)) return [] as Array<string>
+						const placement = { kind: 'body' as const }
+						const fillSite = { part: 'body' as const }
+						const sources = [
+							...batch.secrets.map((secret) => ({
+								text: buildSecretPlaceholder(secret),
+								placement,
+								fillSite,
+							})),
+							...batch.basicAuth.map((placeholder) => ({
+								text: buildBasicAuthSecretPlaceholderFromReference(placeholder),
+								placement,
+								fillSite,
+							})),
+							...batch.integrationTokens.map((name) => ({
+								text: buildIntegrationTokenPlaceholder(name),
+								placement,
+								fillSite,
+							})),
+							...batch.providerSecrets.map((referenced) => ({
+								text: buildProviderSecretPlaceholder(referenced),
+								placement,
+								fillSite,
+							})),
+						]
+						const before = substitutedValues.length
+						yield* resolvePlaceholderBatch(sources)
+						return substitutedValues.slice(before)
+					}),
+				),
 		})
 		nextBody = fill.stream
 		bodyFillDone = fill.done.then(() => {
@@ -957,7 +1051,7 @@ export async function expandSecretPlaceholders(input: {
 		mintedWith,
 		usedLegacyPlaceholders: () => referencedAnyCredential,
 	}
-}
+})
 
 export function asCallerFacingBodyFillError(error: unknown) {
 	if (
@@ -988,13 +1082,12 @@ function bodyFormatFromContentType(
  * then rebuild a stream that starts with the peeked bytes (pull-driven so the
  * rest of a large upload stays backpressured).
  */
-async function classifyStreamingBody(input: {
+const classifyStreamingBody = Effect.fn(
+	'secrets-gateway.classifyStreamingBody',
+)(function* (input: {
 	body: ReadableStream<Uint8Array>
 	contentType: string | null
-}): Promise<{
-	format: PlaceholderStreamBodyFormat
-	body: ReadableStream<Uint8Array>
-}> {
+}) {
 	const hinted = bodyFormatFromContentType(input.contentType)
 	const mediaType = input.contentType?.toLowerCase().split(';')[0]?.trim() ?? ''
 	const mayBeUntypedJson = mediaType === '' || mediaType === 'text/plain'
@@ -1002,12 +1095,16 @@ async function classifyStreamingBody(input: {
 		return { format: hinted, body: input.body }
 	}
 	const reader = input.body.getReader()
-	const first = await reader.read()
+	const first = yield* outbound(
+		'secrets-gateway.peekBodyChunk',
+		() => reader.read(),
+		{ timeout: Duration.seconds(30) },
+	)
 	if (first.done || !first.value) {
 		reader.releaseLock()
 		return {
-			format: 'text',
-			body: new ReadableStream({
+			format: 'text' as PlaceholderStreamBodyFormat,
+			body: new ReadableStream<Uint8Array>({
 				start(c) {
 					c.close()
 				},
@@ -1016,49 +1113,50 @@ async function classifyStreamingBody(input: {
 	}
 	const prefix = first.value
 	let format: PlaceholderStreamBodyFormat = 'text'
-	try {
-		const text = new TextDecoder('utf-8', { fatal: true }).decode(prefix)
-		JSON.parse(text)
-		format = 'json'
-	} catch {
-		// Incomplete JSON in the first chunk, or not UTF-8. Opening `{` / `[`
-		// still means JSON-escape secrets in later chunks (untyped text/plain
-		// JSON bodies often arrive split).
-		try {
-			const text = new TextDecoder('utf-8', { fatal: true }).decode(prefix)
+	const decodedText = Result.try(() =>
+		new TextDecoder('utf-8', { fatal: true }).decode(prefix),
+	)
+	if (Result.isSuccess(decodedText)) {
+		const text = decodedText.success
+		if (Result.isSuccess(Result.try(() => JSON.parse(text)))) {
+			format = 'json'
+		} else {
+			// Incomplete JSON in the first chunk. Opening `{` / `[`
+			// still means JSON-escape secrets in later chunks (untyped text/plain
+			// JSON bodies often arrive split).
 			const trimmed = text.trimStart()
 			if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
 				format = 'json'
 			}
-		} catch {
-			format = 'text'
 		}
 	}
 	let emittedPrefix = false
 	const body = new ReadableStream<Uint8Array>({
-		async pull(controller) {
-			try {
-				if (!emittedPrefix) {
-					emittedPrefix = true
-					controller.enqueue(prefix)
-					return
-				}
-				const { done, value } = await reader.read()
-				if (done) {
-					controller.close()
-					return
-				}
-				controller.enqueue(value)
-			} catch (error) {
-				controller.error(error)
+		pull(controller) {
+			if (!emittedPrefix) {
+				emittedPrefix = true
+				controller.enqueue(prefix)
+				return
 			}
+			return reader.read().then(
+				({ done, value }) => {
+					if (done) {
+						controller.close()
+						return
+					}
+					controller.enqueue(value)
+				},
+				(error) => {
+					controller.error(error)
+				},
+			)
 		},
 		cancel(reason) {
 			return reader.cancel(reason)
 		},
 	})
 	return { format, body }
-}
+})
 
 /**
  * Kody runtime / sandboxed fetch may emit path-only URLs (e.g. `/`, `/core/log`).
@@ -1069,17 +1167,13 @@ function resolveRequestUrlForFetchGateway(url: string, baseUrl: string) {
 	if (!trimmed) {
 		throw new Error('Fetch gateway received an empty request URL.')
 	}
-	try {
-		return new URL(trimmed).toString()
-	} catch {
-		try {
-			return new URL(trimmed, baseUrl).toString()
-		} catch {
-			throw new Error(
-				`Fetch gateway could not resolve request URL "${trimmed}" against baseUrl.`,
-			)
-		}
-	}
+	const direct = URL.parse(trimmed)
+	if (direct) return direct.toString()
+	const resolved = URL.parse(trimmed, baseUrl)
+	if (resolved) return resolved.toString()
+	throw new Error(
+		`Fetch gateway could not resolve request URL "${trimmed}" against baseUrl.`,
+	)
 }
 
 type MissingHostApproval = HostApprovalEntry & {

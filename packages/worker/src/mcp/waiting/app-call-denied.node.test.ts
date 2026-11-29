@@ -11,7 +11,12 @@ import { recordPackageAppAuthorityRejection } from '#worker/package-runtime/pack
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
-import { collectWaitingSignals } from './derive-waiting.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { collectWaitingSignals as collectWaitingSignalsEffect } from './derive-waiting.ts'
+
+const collectWaitingSignals = (
+	...args: Parameters<typeof collectWaitingSignalsEffect>
+) => runEdge(collectWaitingSignalsEffect(...args))
 
 const mocks = vi.hoisted(() => ({
 	role: 'owner' as 'owner' | 'member',

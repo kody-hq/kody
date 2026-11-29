@@ -1,10 +1,16 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import {
 	d1LockRetryBaseDelayMs,
 	d1LockRetryMaxAttempts,
 } from '#worker/d1-retry.ts'
-import { reindexMemoryVectors } from './memory-reindex.ts'
+import { reindexMemoryVectors as reindexMemoryVectorsEffect } from './memory-reindex.ts'
 import type { McpMemoryRow } from './types.ts'
+
+const reindexMemoryVectors = (
+	...args: Parameters<typeof reindexMemoryVectorsEffect>
+) => runEdge(reindexMemoryVectorsEffect(...args))
 
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 const mockModule = vi.hoisted(() => ({
@@ -28,7 +34,10 @@ vi.mock('#worker/vectorize/embedding.ts', () => ({
 
 vi.mock('./repo.ts', () => ({
 	listMemoriesPage: (...args: Array<unknown>) =>
-		mockModule.listMemoriesPage(...args),
+		Effect.tryPromise({
+			try: () => mockModule.listMemoriesPage(...args),
+			catch: (cause) => cause,
+		}),
 }))
 
 function mockOnlineVectorIndex(upsert: unknown) {

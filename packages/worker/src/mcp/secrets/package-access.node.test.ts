@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -43,7 +45,8 @@ vi.mock('#worker/package-registry/source.ts', () => ({
 }))
 
 vi.mock('./service.ts', () => ({
-	findSecret: (...args: Array<unknown>) => mockModule.findSecret(...args),
+	findSecret: (...args: Array<unknown>) =>
+		Effect.tryPromise(() => mockModule.findSecret(...args)),
 }))
 
 vi.mock('#worker/orgs/repo.ts', () => ({
@@ -51,13 +54,27 @@ vi.mock('#worker/orgs/repo.ts', () => ({
 }))
 
 const {
-	assertCanSetSecrets,
-	assertPackageCanAccessResolvedSecret,
+	assertCanSetSecrets: assertCanSetSecretsEffect,
+	assertPackageCanAccessResolvedSecret:
+		assertPackageCanAccessResolvedSecretEffect,
 	buildPackageApprovalErrorForMounts,
-	findMissingPackageApprovals,
+	findMissingPackageApprovals: findMissingPackageApprovalsEffect,
 	PackageSecretAccessDeniedError,
-	resolveSecretPageOrgSlug,
+	resolveSecretPageOrgSlug: resolveSecretPageOrgSlugEffect,
 } = await import('./package-access.ts')
+
+const assertCanSetSecrets = (
+	...args: Parameters<typeof assertCanSetSecretsEffect>
+) => runEdge(assertCanSetSecretsEffect(...args))
+const assertPackageCanAccessResolvedSecret = (
+	...args: Parameters<typeof assertPackageCanAccessResolvedSecretEffect>
+) => runEdge(assertPackageCanAccessResolvedSecretEffect(...args))
+const findMissingPackageApprovals = (
+	...args: Parameters<typeof findMissingPackageApprovalsEffect>
+) => runEdge(findMissingPackageApprovalsEffect(...args))
+const resolveSecretPageOrgSlug = (
+	...args: Parameters<typeof resolveSecretPageOrgSlugEffect>
+) => runEdge(resolveSecretPageOrgSlugEffect(...args))
 
 const env = { APP_DB: {} as D1Database } as Env
 const savedPackage = {

@@ -1,9 +1,19 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import * as embedding from '#worker/vectorize/embedding.ts'
-import { queryMemoryVectorIds, searchMemories } from './memory-search.ts'
+import {
+	queryMemoryVectorIds as queryMemoryVectorIdsEffect,
+	searchMemories as searchMemoriesEffect,
+} from './memory-search.ts'
 import type { McpMemoryRow } from './types.ts'
+
+const queryMemoryVectorIds = (
+	...args: Parameters<typeof queryMemoryVectorIdsEffect>
+) => runEdge(queryMemoryVectorIdsEffect(...args))
+const searchMemories = (...args: Parameters<typeof searchMemoriesEffect>) =>
+	runEdge(searchMemoriesEffect(...args))
 
 function row(
 	id: string,

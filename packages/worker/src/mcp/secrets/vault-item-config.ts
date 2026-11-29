@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import { z } from 'zod'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 
@@ -14,9 +15,10 @@ const vaultItemConfigSchema = z.strictObject({
 
 export function readVaultItemConfig(raw: string | null) {
 	if (!raw) return null
-	try {
-		return vaultItemConfigSchema.safeParse(JSON.parse(raw)).data ?? null
-	} catch {
-		return null
-	}
+	return Result.getOrElse(
+		Result.try(
+			() => vaultItemConfigSchema.safeParse(JSON.parse(raw)).data ?? null,
+		),
+		() => null,
+	)
 }

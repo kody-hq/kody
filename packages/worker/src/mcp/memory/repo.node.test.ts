@@ -1,14 +1,29 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
-	getMemoryById,
-	searchMemoryMetadata,
-	deleteMemory,
-	listMemoriesByUserId,
-	listMemoriesByUserIdPage,
+	getMemoryById as getMemoryByIdEffect,
+	searchMemoryMetadata as searchMemoryMetadataEffect,
+	deleteMemory as deleteMemoryEffect,
+	listMemoriesByUserId as listMemoriesByUserIdEffect,
+	listMemoriesByUserIdPage as listMemoriesByUserIdPageEffect,
 } from './repo.ts'
+
+const getMemoryById = (...args: Parameters<typeof getMemoryByIdEffect>) =>
+	runEdge(getMemoryByIdEffect(...args))
+const searchMemoryMetadata = (
+	...args: Parameters<typeof searchMemoryMetadataEffect>
+) => runEdge(searchMemoryMetadataEffect(...args))
+const deleteMemory = (...args: Parameters<typeof deleteMemoryEffect>) =>
+	runEdge(deleteMemoryEffect(...args))
+const listMemoriesByUserId = (
+	...args: Parameters<typeof listMemoriesByUserIdEffect>
+) => runEdge(listMemoriesByUserIdEffect(...args))
+const listMemoriesByUserIdPage = (
+	...args: Parameters<typeof listMemoriesByUserIdPageEffect>
+) => runEdge(listMemoriesByUserIdPageEffect(...args))
 
 function createMemoryDb() {
 	const sqlite = new DatabaseSync(':memory:')

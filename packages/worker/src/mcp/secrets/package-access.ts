@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -97,82 +100,107 @@ const inflightImplicitUserSecretAccess =
  * enforced for every package (issue #4129); callers check the list first. Missing packages and unadopted forks do not. Host allowlists are
  * a separate gate and are never implied by this check.
  */
-export async function packageHasImplicitUserSecretReadAccess(input: {
+export const packageHasImplicitUserSecretReadAccess = Effect.fn(
+	'secrets-package-access.packageHasImplicitUserSecretReadAccess',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	packageId: string
-}): Promise<boolean> {
-	return (await implicitUserSecretReadAccessKind(input)) !== null
-}
+}) {
+	return (yield* implicitUserSecretReadAccessKind(input)) !== null
+})
 
 /**
  * Same check as `packageHasImplicitUserSecretReadAccess`, but says why access
  * is implied (`self_authored` or `adopted`), or null when it is not.
  */
-export async function implicitUserSecretReadAccessKind(input: {
+export const implicitUserSecretReadAccessKind = Effect.fn(
+	'secrets-package-access.implicitUserSecretReadAccessKind',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	packageId: string
-}): Promise<AllowedPackagesWouldBlockAccessKind | null> {
+}) {
 	const db = input.env.APP_DB
 	const cacheKey = `${input.userId}\0${input.packageId}`
-	return await inflightImplicitUserSecretAccess.for(db).getOrCreate({
-		cacheKey,
-		create: () => loadImplicitUserSecretReadAccess(input),
-	})
-}
+	return yield* legacy(
+		'secrets-package-access.inflightImplicitUserSecretAccess',
+		() =>
+			inflightImplicitUserSecretAccess.for(db).getOrCreate({
+				cacheKey,
+				create: () => runEdge(loadImplicitUserSecretReadAccess(input)),
+			}),
+	)
+})
 
-async function loadImplicitUserSecretReadAccess(input: {
+const loadImplicitUserSecretReadAccess = Effect.fn(
+	'secrets-package-access.loadImplicitUserSecretReadAccess',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	packageId: string
-}): Promise<AllowedPackagesWouldBlockAccessKind | null> {
-	const savedPackage = await getSavedPackageById(input.env.APP_DB, {
-		userId: input.userId,
-		packageId: input.packageId,
-	})
+}) {
+	const savedPackage = yield* legacy(
+		'package-registry.getSavedPackageById',
+		() =>
+			getSavedPackageById(input.env.APP_DB, {
+				userId: input.userId,
+				packageId: input.packageId,
+			}),
+	)
 	if (!savedPackage) return null
-	return await savedPackageImplicitUserSecretReadAccessKind({
+	return yield* savedPackageImplicitUserSecretReadAccessKind({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		savedPackage,
 	})
-}
+})
 
-export async function savedPackageImplicitUserSecretReadAccessKind(input: {
+export const savedPackageImplicitUserSecretReadAccessKind = Effect.fn(
+	'secrets-package-access.savedPackageImplicitUserSecretReadAccessKind',
+)(function* (input: {
 	db: D1Database
 	userId: OwnerId
 	savedPackage: SavedPackageRecord
-}): Promise<AllowedPackagesWouldBlockAccessKind | null> {
-	const communityFork = await getCommunityForkByForkedPackageId(input.db, {
-		forkerUserId: input.userId,
-		forkedPackageId: input.savedPackage.id,
-	})
-	if (!communityFork) return 'self_authored'
-	return communityFork.adoptedAt ? 'adopted' : null
-}
+}) {
+	const communityFork = yield* legacy(
+		'community.getCommunityForkByForkedPackageId',
+		() =>
+			getCommunityForkByForkedPackageId(input.db, {
+				forkerUserId: input.userId,
+				forkedPackageId: input.savedPackage.id,
+			}),
+	)
+	if (!communityFork) return 'self_authored' as const
+	return communityFork.adoptedAt ? ('adopted' as const) : null
+})
 
-async function savedPackageHasImplicitUserSecretReadAccess(input: {
+const savedPackageHasImplicitUserSecretReadAccess = Effect.fn(
+	'secrets-package-access.savedPackageHasImplicitUserSecretReadAccess',
+)(function* (input: {
 	db: D1Database
 	userId: OwnerId
 	savedPackage: SavedPackageRecord
-}): Promise<boolean> {
-	return (await savedPackageImplicitUserSecretReadAccessKind(input)) !== null
-}
+}) {
+	return (yield* savedPackageImplicitUserSecretReadAccessKind(input)) !== null
+})
 
-export async function resolveSecretPageOrgSlug(input: {
+export const resolveSecretPageOrgSlug = Effect.fn(
+	'secrets-package-access.resolveSecretPageOrgSlug',
+)(function* (input: {
 	db: D1Database
 	userId: OwnerId
 	orgSlug?: string | null
 	caller?: Parameters<typeof secretPageOrgSlugFromCaller>[0]
 }) {
-	try {
-		const org = await getOrgById(input.db, input.userId)
-		const slug = org?.slug?.trim()
-		if (slug) return slug
-	} catch {
+	const fromOrg = yield* legacy('orgs.getOrgById', () =>
+		getOrgById(input.db, input.userId),
+	).pipe(
+		Effect.map((org) => org?.slug?.trim() || null),
 		// Test doubles that do not model orgs keep the provided or username slug.
-	}
+		Effect.catch(() => Effect.succeed(null as string | null)),
+	)
+	if (fromOrg) return fromOrg
 	const provided = input.orgSlug?.trim()
 	if (provided) return provided
 	if (input.caller) {
@@ -180,12 +208,14 @@ export async function resolveSecretPageOrgSlug(input: {
 		if (fromCaller) return fromCaller
 	}
 	return input.caller?.user?.username?.trim() || null
-}
+})
 
 const maxLockedPackageNamesInError = 10
 
 /** Names of the packages a credential is locked to, keyed by package id. */
-async function lockedPackageNames(input: {
+const lockedPackageNames = Effect.fn(
+	'secrets-package-access.lockedPackageNames',
+)(function* (input: {
 	db: D1Database
 	userId: OwnerId
 	packageIds: ReadonlyArray<string>
@@ -195,18 +225,19 @@ async function lockedPackageNames(input: {
 		0,
 		maxLockedPackageNamesInError,
 	)) {
-		try {
-			const saved = await getSavedPackageById(input.db, {
+		const saved = yield* legacy('package-registry.getSavedPackageById', () =>
+			getSavedPackageById(input.db, {
 				userId: input.userId,
 				packageId,
-			})
-			if (saved?.kodyId) names.set(packageId, saved.kodyId)
-		} catch {
+			}),
+		).pipe(
 			// The refusal stands without the name.
-		}
+			Effect.catch(() => Effect.succeed(null)),
+		)
+		if (saved?.kodyId) names.set(packageId, saved.kodyId)
 	}
 	return names
-}
+})
 
 /**
  * The run's own package for the attribution log. The storage context is
@@ -229,7 +260,9 @@ function runPackageIdForLog(input: {
  * implicit read (self-authored or adopted), the run itself could use the
  * secret, and the secret is not locked to some other package.
  */
-export async function assertPackageCanAccessResolvedSecret(input: {
+export const assertPackageCanAccessResolvedSecret = Effect.fn(
+	'secrets-package-access.assertPackageCanAccessResolvedSecret',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	baseUrl: string
 	orgSlug?: string | null
@@ -294,19 +327,21 @@ export async function assertPackageCanAccessResolvedSecret(input: {
 				},
 			})
 		}
-		const names = await lockedPackageNames({
+		const names = yield* lockedPackageNames({
 			db: input.env.APP_DB,
 			userId: input.userId,
 			packageIds: allowed,
 		})
-		throw new PackageSecretAccessDeniedError(
-			createUnboundLockedSecretUseMessage({
-				secretName: input.secretName,
-				lockedPackageNames: [...names.values()],
-				listedPackageNameInRun: listedPackageIdInRun
-					? (names.get(listedPackageIdInRun) ?? null)
-					: null,
-			}),
+		return yield* Effect.fail(
+			new PackageSecretAccessDeniedError(
+				createUnboundLockedSecretUseMessage({
+					secretName: input.secretName,
+					lockedPackageNames: [...names.values()],
+					listedPackageNameInRun: listedPackageIdInRun
+						? (names.get(listedPackageIdInRun) ?? null)
+						: null,
+				}),
+			),
 		)
 	}
 	if (!packageId || input.resolved.scope !== 'user') return
@@ -342,7 +377,7 @@ export async function assertPackageCanAccessResolvedSecret(input: {
 	// must apply the GHSA-5fv3 hybrid rule below, so it never short-circuits.
 	let savedPackage: SavedPackageRecord | null = null
 	if (intent === 'use' && !nested) {
-		const implicitKind = await implicitUserSecretReadAccessKind({
+		const implicitKind = yield* implicitUserSecretReadAccessKind({
 			env: input.env,
 			userId: input.userId,
 			packageId,
@@ -364,13 +399,17 @@ export async function assertPackageCanAccessResolvedSecret(input: {
 					},
 				})
 				if (
-					await allowDuringAllowedPackagesSafetyWindow({
-						env: input.env,
-						ownerId: String(input.userId),
-						credentialId,
-						packageId,
-						accessKind: implicitKind,
-					})
+					yield* legacy(
+						'credentials.allowDuringAllowedPackagesSafetyWindow',
+						() =>
+							allowDuringAllowedPackagesSafetyWindow({
+								env: input.env,
+								ownerId: String(input.userId),
+								credentialId,
+								packageId,
+								accessKind: implicitKind,
+							}),
+					)
 				) {
 					return
 				}
@@ -378,37 +417,41 @@ export async function assertPackageCanAccessResolvedSecret(input: {
 		}
 	}
 
-	savedPackage ??= await getSavedPackageById(input.env.APP_DB, {
-		userId: input.userId,
-		packageId,
-	})
+	savedPackage ??= yield* legacy('package-registry.getSavedPackageById', () =>
+		getSavedPackageById(input.env.APP_DB, {
+			userId: input.userId,
+			packageId,
+		}),
+	)
 	if (!savedPackage) {
-		throw new PackageSecretAccessDeniedError(
-			`Package "${packageId}" was not found for secret access.`,
+		return yield* Effect.fail(
+			new PackageSecretAccessDeniedError(
+				`Package "${packageId}" was not found for secret access.`,
+			),
 		)
 	}
 	if (intent === 'use' && nested) {
-		const authorityImplicit = await packageHasImplicitUserSecretReadAccess({
+		const authorityImplicit = yield* packageHasImplicitUserSecretReadAccess({
 			env: input.env,
 			userId: input.userId,
 			packageId,
 		})
 		const lockedToOther = input.resolved.allowedPackages.length > 0
-		const runCanUse = async () => {
+		const runCanUse = Effect.gen(function* () {
 			if (runContext === null) return true
 			if (input.resolved.allowedPackages.includes(runContext)) return true
-			return packageHasImplicitUserSecretReadAccess({
+			return yield* packageHasImplicitUserSecretReadAccess({
 				env: input.env,
 				userId: input.userId,
 				packageId: runContext,
 			})
-		}
-		if (authorityImplicit && !lockedToOther && (await runCanUse())) {
+		})
+		if (authorityImplicit && !lockedToOther && (yield* runCanUse)) {
 			return
 		}
 	}
 
-	const orgSlug = await resolveSecretPageOrgSlug({
+	const orgSlug = yield* resolveSecretPageOrgSlug({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		orgSlug: input.orgSlug,
@@ -429,15 +472,17 @@ export async function assertPackageCanAccessResolvedSecret(input: {
 				},
 			})
 		: null
-	throw new PackageSecretAccessDeniedError(
-		createPackageSecretAccessDeniedMessage({
-			secretName: input.secretName,
-			packageName: savedPackage.kodyId,
-			approvalUrl,
-			notOnAllowedList: input.resolved.allowedPackages.length > 0,
-		}),
+	return yield* Effect.fail(
+		new PackageSecretAccessDeniedError(
+			createPackageSecretAccessDeniedMessage({
+				secretName: input.secretName,
+				packageName: savedPackage.kodyId,
+				approvalUrl,
+				notOnAllowedList: input.resolved.allowedPackages.length > 0,
+			}),
+		),
 	)
-}
+})
 
 /**
  * Fail-closed authorization check for secret writes. Call this before any
@@ -445,7 +490,9 @@ export async function assertPackageCanAccessResolvedSecret(input: {
  * denial cannot strand the integration. Writes from package code always
  * require an `allowed_packages` grant.
  */
-export async function assertCanSetSecrets(input: {
+export const assertCanSetSecrets = Effect.fn(
+	'secrets-package-access.assertCanSetSecrets',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'SECRET_STORE_KEY'>
 	userId: OwnerId
 	baseUrl: string
@@ -457,7 +504,7 @@ export async function assertCanSetSecrets(input: {
 	storageContext?: StorageContext | null
 }) {
 	if (input.secrets.length === 0) {
-		throw new Error('At least one secret is required.')
+		return yield* Effect.fail(new Error('At least one secret is required.'))
 	}
 	const storageContext: StorageContext | null = input.storageContext
 		? {
@@ -471,9 +518,11 @@ export async function assertCanSetSecrets(input: {
 		resolveCallerSecretAuthority({ storageContext })
 	for (const secret of input.secrets) {
 		const name = secret.name.trim()
-		if (!name) throw new Error('Secret name is required.')
+		if (!name) {
+			return yield* Effect.fail(new Error('Secret name is required.'))
+		}
 		if (secret.scope === 'user' && authorityPackageId) {
-			const resolved = await findSecret({
+			const resolved = yield* findSecret({
 				env: input.env,
 				userId: input.userId,
 				name,
@@ -481,11 +530,13 @@ export async function assertCanSetSecrets(input: {
 				storageContext: authorityStorageContext,
 			})
 			if (!resolved.found) {
-				throw new McpCallerError(
-					'Package runtimes cannot create user-scoped secrets. Create the secret from the account page and approve the package first.',
+				return yield* Effect.fail(
+					new McpCallerError(
+						'Package runtimes cannot create user-scoped secrets. Create the secret from the account page and approve the package first.',
+					),
 				)
 			}
-			await assertPackageCanAccessResolvedSecret({
+			yield* assertPackageCanAccessResolvedSecret({
 				env: input.env,
 				baseUrl: input.baseUrl,
 				orgSlug: input.orgSlug,
@@ -498,36 +549,39 @@ export async function assertCanSetSecrets(input: {
 			})
 		}
 	}
-}
+})
 
-export async function loadPackageSecretMounts(input: {
+export const loadPackageSecretMounts = Effect.fn(
+	'secrets-package-access.loadPackageSecretMounts',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	userId: OwnerId
 	packageId: string
-}): Promise<{
-	savedPackage: {
-		id: string
-		kodyId: string
-		name: string
-		sourceId: string
-	}
-	manifest: LoadedPackageManifest['manifest']
-	mounts: Record<string, SecretMountDefinition>
-}> {
-	const savedPackage = await getSavedPackageById(input.env.APP_DB, {
-		userId: input.userId,
-		packageId: input.packageId,
-	})
+}) {
+	const savedPackage = yield* legacy(
+		'package-registry.getSavedPackageById',
+		() =>
+			getSavedPackageById(input.env.APP_DB, {
+				userId: input.userId,
+				packageId: input.packageId,
+			}),
+	)
 	if (!savedPackage) {
-		throw new Error(`Saved package "${input.packageId}" was not found.`)
+		return yield* Effect.fail(
+			new Error(`Saved package "${input.packageId}" was not found.`),
+		)
 	}
-	const loaded = await loadPackageManifestBySourceId({
-		env: input.env,
-		baseUrl: input.baseUrl,
-		userId: input.userId,
-		sourceId: savedPackage.sourceId,
-	})
+	const loaded = yield* legacy(
+		'package-registry.loadPackageManifestBySourceId',
+		() =>
+			loadPackageManifestBySourceId({
+				env: input.env,
+				baseUrl: input.baseUrl,
+				userId: input.userId,
+				sourceId: savedPackage.sourceId,
+			}),
+	)
 	return {
 		savedPackage: {
 			id: savedPackage.id,
@@ -535,12 +589,17 @@ export async function loadPackageSecretMounts(input: {
 			name: savedPackage.name,
 			sourceId: savedPackage.sourceId,
 		},
-		manifest: loaded.manifest,
-		mounts: loaded.manifest.kody.secretMounts ?? {},
+		manifest: loaded.manifest satisfies LoadedPackageManifest['manifest'],
+		mounts: (loaded.manifest.kody.secretMounts ?? {}) as Record<
+			string,
+			SecretMountDefinition
+		>,
 	}
-}
+})
 
-export async function findMissingPackageApprovals(input: {
+export const findMissingPackageApprovals = Effect.fn(
+	'secrets-package-access.findMissingPackageApprovals',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	orgSlug?: string | null
@@ -549,14 +608,20 @@ export async function findMissingPackageApprovals(input: {
 	mounts: Record<string, SecretMountDefinition>
 	storageContext: McpCallerContext['storageContext']
 }) {
-	const savedPackage = await getSavedPackageById(input.env.APP_DB, {
-		userId: input.userId,
-		packageId: input.packageId,
-	})
+	const savedPackage = yield* legacy(
+		'package-registry.getSavedPackageById',
+		() =>
+			getSavedPackageById(input.env.APP_DB, {
+				userId: input.userId,
+				packageId: input.packageId,
+			}),
+	)
 	if (!savedPackage) {
-		throw new Error(`Saved package "${input.packageId}" was not found.`)
+		return yield* Effect.fail(
+			new Error(`Saved package "${input.packageId}" was not found.`),
+		)
 	}
-	const implicit = await savedPackageHasImplicitUserSecretReadAccess({
+	const implicit = yield* savedPackageHasImplicitUserSecretReadAccess({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		savedPackage,
@@ -565,7 +630,9 @@ export async function findMissingPackageApprovals(input: {
 	// list, and not while the #4129 safety window allows them anyway.
 	const implicitCoversNonEmptyLists =
 		implicit &&
-		(await isAllowedPackagesSafetyWindowActive({ db: input.env.APP_DB }))
+		(yield* legacy('credentials.isAllowedPackagesSafetyWindowActive', () =>
+			isAllowedPackagesSafetyWindowActive({ db: input.env.APP_DB }),
+		))
 
 	const storageContext = {
 		sessionId: input.storageContext?.sessionId ?? null,
@@ -573,59 +640,60 @@ export async function findMissingPackageApprovals(input: {
 		packageId: input.storageContext?.packageId ?? null,
 		storageId: input.storageContext?.storageId ?? null,
 	}
-	const orgSlug = await resolveSecretPageOrgSlug({
+	const orgSlug = yield* resolveSecretPageOrgSlug({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		orgSlug: input.orgSlug,
 	})
-	const entries = await Promise.all(
-		Object.values(input.mounts).map(async (mount) => {
-			const resolved = await findSecret({
-				env: input.env,
-				userId: input.userId,
-				name: mount.name,
-				scope: mount.scope,
-				storageContext,
-			})
-			if (!resolved.found) return null
-			if (resolved.scope !== 'user') return null
-			if (resolved.allowedPackages.includes(savedPackage.id)) {
-				return null
-			}
-			if (
-				implicit &&
-				(resolved.allowedPackages.length === 0 || implicitCoversNonEmptyLists)
-			) {
-				return null
-			}
-			return {
-				secretName: mount.name,
-				packageId: savedPackage.id,
-				kodyId: savedPackage.kodyId,
-				approvalUrl: orgSlug
-					? buildSecretPackageApprovalUrl({
-							baseUrl: input.baseUrl,
-							orgSlug,
-							name: mount.name,
-							scope: resolved.scope ?? mount.scope ?? 'user',
-							packageId: savedPackage.id,
-							kodyId: savedPackage.kodyId,
-							storageContext,
-						})
-					: '',
-			}
-		}),
+	const entries = yield* Effect.forEach(
+		Object.values(input.mounts),
+		(mount) =>
+			Effect.gen(function* () {
+				const resolved = yield* findSecret({
+					env: input.env,
+					userId: input.userId,
+					name: mount.name,
+					scope: mount.scope,
+					storageContext,
+				})
+				if (!resolved.found) return null
+				if (resolved.scope !== 'user') return null
+				if (resolved.allowedPackages.includes(savedPackage.id)) {
+					return null
+				}
+				if (
+					implicit &&
+					(resolved.allowedPackages.length === 0 || implicitCoversNonEmptyLists)
+				) {
+					return null
+				}
+				return {
+					secretName: mount.name,
+					packageId: savedPackage.id,
+					kodyId: savedPackage.kodyId,
+					approvalUrl: orgSlug
+						? buildSecretPackageApprovalUrl({
+								baseUrl: input.baseUrl,
+								orgSlug,
+								name: mount.name,
+								scope: resolved.scope ?? mount.scope ?? 'user',
+								packageId: savedPackage.id,
+								kodyId: savedPackage.kodyId,
+								storageContext,
+							})
+						: '',
+				}
+			}),
+		{ concurrency: 'unbounded' },
 	)
 	return entries.filter((entry) => entry != null)
-}
+})
 
 function orgSlugFromSecretPageUrl(url: string) {
-	try {
-		const match = /^\/@([^/]+)\/-\/secrets(?:\/|$)/.exec(new URL(url).pathname)
-		return match?.[1] ?? null
-	} catch {
-		return null
-	}
+	const parsed = URL.parse(url)
+	if (!parsed) return null
+	const match = /^\/@([^/]+)\/-\/secrets(?:\/|$)/.exec(parsed.pathname)
+	return match?.[1] ?? null
 }
 
 export function buildPackageApprovalErrorForMounts(input: {
@@ -654,15 +722,7 @@ export function buildPackageApprovalErrorForMounts(input: {
 	const first = input.entries[0]
 	const baseUrl =
 		input.baseUrl ??
-		(first
-			? (() => {
-					try {
-						return new URL(first.approvalUrl).origin
-					} catch {
-						return null
-					}
-				})()
-			: null)
+		(first ? (URL.parse(first.approvalUrl)?.origin ?? null) : null)
 	const orgSlug =
 		input.orgSlug?.trim() ||
 		(first ? orgSlugFromSecretPageUrl(first.approvalUrl) : null)

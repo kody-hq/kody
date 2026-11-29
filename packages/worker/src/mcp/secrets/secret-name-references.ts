@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 
@@ -31,30 +33,35 @@ export type SecretNameReference = {
  * webhook verification secrets and secret provider door keys. Package and
  * execute source is not indexed, so its references are not included.
  */
-export async function listKnownSecretNameReferences(input: {
-	db: D1Database
-	orgId: string
-	name: string
-}): Promise<Array<SecretNameReference>> {
-	const [webhooks, providers] = await Promise.all([
-		input.db
-			.prepare(
-				`SELECT id, package_id, webhook_name FROM webhook_endpoints
+export const listKnownSecretNameReferences = Effect.fn(
+	'secrets-refs.listKnownSecretNameReferences',
+)(function* (input: { db: D1Database; orgId: string; name: string }) {
+	const [webhooks, providers] = yield* Effect.all(
+		[
+			d1('secrets.listWebhookReferences', () =>
+				input.db
+					.prepare(
+						`SELECT id, package_id, webhook_name FROM webhook_endpoints
 				WHERE user_id = ?
 					AND hmac_credential_id IS NULL AND hmac_secret_name = ?${andLiveDeletedAtSql()}
 				ORDER BY webhook_name ASC, id ASC`,
-			)
-			.bind(input.orgId, input.name)
-			.all<{ id: string; package_id: string; webhook_name: string }>(),
-		input.db
-			.prepare(
-				`SELECT provider_id, package_id FROM secret_provider_bindings
+					)
+					.bind(input.orgId, input.name)
+					.all<{ id: string; package_id: string; webhook_name: string }>(),
+			),
+			d1('secrets.listProviderDoorReferences', () =>
+				input.db
+					.prepare(
+						`SELECT provider_id, package_id FROM secret_provider_bindings
 				WHERE user_id = ? AND door_credential_id IS NULL AND door_secret_name = ?${andLiveDeletedAtSql()}
 				ORDER BY provider_id ASC`,
-			)
-			.bind(input.orgId, input.name)
-			.all<{ provider_id: string; package_id: string }>(),
-	])
+					)
+					.bind(input.orgId, input.name)
+					.all<{ provider_id: string; package_id: string }>(),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return [
 		...(webhooks.results ?? []).map((row) => ({
 			kind: 'webhook-verification' as const,
@@ -68,5 +75,5 @@ export async function listKnownSecretNameReferences(input: {
 			package_id: row.package_id,
 			label: `Secret provider ${row.provider_id} door key`,
 		})),
-	]
-}
+	] satisfies Array<SecretNameReference>
+})

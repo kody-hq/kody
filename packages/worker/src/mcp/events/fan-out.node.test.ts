@@ -9,12 +9,26 @@ import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createMswNodeServer } from '#worker/test-support/msw-node-server.ts'
 import { sessionRequestLineage } from '#worker/test-support/request-context.ts'
-import { fanOutPackageEventToMcpSubscriptions } from './fan-out.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { fanOutPackageEventToMcpSubscriptions as fanOutPackageEventToMcpSubscriptionsEffect } from './fan-out.ts'
 import {
-	buildMcpEventSubscriptionId,
-	getMcpEventSubscription,
-	upsertMcpEventSubscription,
+	buildMcpEventSubscriptionId as buildMcpEventSubscriptionIdEffect,
+	getMcpEventSubscription as getMcpEventSubscriptionEffect,
+	upsertMcpEventSubscription as upsertMcpEventSubscriptionEffect,
 } from './subscriptions-repo.ts'
+
+const fanOutPackageEventToMcpSubscriptions = (
+	...args: Parameters<typeof fanOutPackageEventToMcpSubscriptionsEffect>
+) => runEdge(fanOutPackageEventToMcpSubscriptionsEffect(...args))
+const buildMcpEventSubscriptionId = (
+	...args: Parameters<typeof buildMcpEventSubscriptionIdEffect>
+) => runEdge(buildMcpEventSubscriptionIdEffect(...args))
+const getMcpEventSubscription = (
+	...args: Parameters<typeof getMcpEventSubscriptionEffect>
+) => runEdge(getMcpEventSubscriptionEffect(...args))
+const upsertMcpEventSubscription = (
+	...args: Parameters<typeof upsertMcpEventSubscriptionEffect>
+) => runEdge(upsertMcpEventSubscriptionEffect(...args))
 
 vi.mock('./constants.ts', async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),

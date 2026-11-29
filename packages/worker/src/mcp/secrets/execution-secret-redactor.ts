@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import {
 	apiTokenPrefix,
 	redactApiTokens,
@@ -180,12 +181,7 @@ const logLevelPrefix = /^\[[a-z]+\] /
 function isJsonText(value: string) {
 	const json = value.replace(logLevelPrefix, '').trimStart()
 	if (json[0] !== '{' && json[0] !== '[') return false
-	try {
-		JSON.parse(json)
-		return true
-	} catch {
-		return false
-	}
+	return Result.isSuccess(Result.try(() => JSON.parse(json)))
 }
 
 function redactSecretValuesInString(
@@ -218,15 +214,15 @@ function redactSecretValuesInString(
 function mayContainApiToken(value: unknown) {
 	if (typeof value === 'string') return value.includes(apiTokenPrefix)
 	if (value === null || typeof value !== 'object') return false
-	try {
-		return (
-			JSON.stringify(value, (_key, entry: unknown) =>
-				entry instanceof Error
-					? { message: entry.message, stack: entry.stack, cause: entry.cause }
-					: entry,
-			)?.includes(apiTokenPrefix) ?? false
-		)
-	} catch {
-		return true
-	}
+	return Result.getOrElse(
+		Result.try(
+			() =>
+				JSON.stringify(value, (_key, entry: unknown) =>
+					entry instanceof Error
+						? { message: entry.message, stack: entry.stack, cause: entry.cause }
+						: entry,
+				)?.includes(apiTokenPrefix) ?? false,
+		),
+		() => true,
+	)
 }

@@ -23,8 +23,14 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { accountActivitySummaryWindowMs } from '#universal/account-activity-filters.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { buildWaitingItems, waitingFirstUseIds } from '#universal/waiting.ts'
-import { collectWaitingSignals } from './derive-waiting.ts'
+import { collectWaitingSignals as collectWaitingSignalsEffect } from './derive-waiting.ts'
+
+const collectWaitingSignals = (
+	...args: Parameters<typeof collectWaitingSignalsEffect>
+) => runEdge(collectWaitingSignalsEffect(...args))
 
 type CountJobsForUser = ReturnType<
 	typeof jobsDataModule.jobsData
@@ -45,13 +51,19 @@ const mockModule = vi.hoisted(() => ({
 	listJoinedIntegrations: vi.fn<
 		typeof integrationsService.listJoinedIntegrations
 	>(async () => []),
-	listSecrets: vi.fn<typeof secretsService.listSecrets>(async () => []),
+	listSecrets: vi.fn<
+		(
+			...args: Parameters<typeof secretsService.listSecrets>
+		) => Promise<Array<ListedSecret>>
+	>(async () => []),
 	listSavedPackagesByUserId: vi.fn<
 		typeof packageRepo.listSavedPackagesByUserId
 	>(async () => []),
-	listMemoriesByUserId: vi.fn<typeof memoryRepo.listMemoriesByUserId>(
-		async () => [],
-	),
+	listMemoriesByUserId: vi.fn<
+		(
+			...args: Parameters<typeof memoryRepo.listMemoriesByUserId>
+		) => Promise<Array<McpMemoryRow>>
+	>(async () => []),
 	countJobsForUser: vi.fn<CountJobsForUser>(async () => 0),
 	readOfficialDiscordMembershipForUser: vi.fn<
 		typeof guildMembership.readOfficialDiscordMembershipForUser
@@ -79,7 +91,7 @@ vi.mock('#mcp/secrets/service.ts', async (importOriginal) => {
 	return {
 		...actual,
 		listSecrets: (...args: Parameters<typeof secretsService.listSecrets>) =>
-			mockModule.listSecrets(...args),
+			Effect.tryPromise(() => mockModule.listSecrets(...args)),
 	}
 })
 
@@ -92,7 +104,11 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 vi.mock('#mcp/memory/repo.ts', () => ({
 	listMemoriesByUserId: (
 		...args: Parameters<typeof memoryRepo.listMemoriesByUserId>
-	) => mockModule.listMemoriesByUserId(...args),
+	) =>
+		Effect.tryPromise({
+			try: () => mockModule.listMemoriesByUserId(...args),
+			catch: (cause) => cause,
+		}),
 }))
 
 vi.mock('#worker/jobs/jobs-data.ts', () => ({

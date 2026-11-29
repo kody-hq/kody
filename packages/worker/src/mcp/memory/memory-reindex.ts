@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	getCapabilityVectorIndex,
 	isCapabilitySearchOffline,
@@ -17,45 +20,55 @@ import { memoryVectorId } from './memory-vectorize.ts'
 // regardless of table size.
 const reindexPageSize = 200
 
-export async function reindexMemoryVectors(
-	env: Env,
-	options?: VectorReindexSweepOptions,
-): Promise<VectorReindexSweepResult> {
+export const reindexMemoryVectors = Effect.fn(
+	'memory-reindex.reindexMemoryVectors',
+)(function* (env: Env, options?: VectorReindexSweepOptions) {
 	const index = getCapabilityVectorIndex(env)
 	if (!index) {
-		throw new Error('CAPABILITY_VECTOR_INDEX binding is not configured')
+		return yield* Effect.fail(
+			new Error('CAPABILITY_VECTOR_INDEX binding is not configured'),
+		)
 	}
 	if (isCapabilitySearchOffline(env)) {
-		return { upserted: 0, complete: true, afterId: null }
+		return {
+			upserted: 0,
+			complete: true,
+			afterId: null,
+		} satisfies VectorReindexSweepResult
 	}
 
-	return reindexPagedVectorRows({
-		env,
-		index,
-		kind: 'memory',
-		pageSize: reindexPageSize,
-		afterId: options?.afterId,
-		deadlineMs: options?.deadlineMs,
-		force: options?.force,
-		listPage: ({ afterId, limit }) =>
-			runD1WithRetry(() =>
-				listMemoriesPage({
-					db: env.APP_DB,
-					afterId,
-					limit,
-				}),
-			),
-		rowId: (row) => row.id,
-		toCandidate: (row) => ({
-			id: memoryVectorId(row.id),
-			text: buildMemoryEmbedTextFromRow(row),
-			namespace: userVectorNamespace(row.user_id),
-			metadata: {
-				kind: 'memory',
-				userId: row.user_id,
-				status: row.status,
-				...(row.category ? { category: row.category } : {}),
-			},
+	return yield* legacy('vectorize.reindexPagedVectorRows', () =>
+		reindexPagedVectorRows({
+			env,
+			index,
+			kind: 'memory',
+			pageSize: reindexPageSize,
+			afterId: options?.afterId,
+			deadlineMs: options?.deadlineMs,
+			force: options?.force,
+			// Remove runEdge when: vectorize/reindex-sweep migrates to Effect.
+			listPage: ({ afterId, limit }) =>
+				runD1WithRetry(() =>
+					runEdge(
+						listMemoriesPage({
+							db: env.APP_DB,
+							afterId,
+							limit,
+						}),
+					),
+				),
+			rowId: (row) => row.id,
+			toCandidate: (row) => ({
+				id: memoryVectorId(row.id),
+				text: buildMemoryEmbedTextFromRow(row),
+				namespace: userVectorNamespace(row.user_id),
+				metadata: {
+					kind: 'memory',
+					userId: row.user_id,
+					status: row.status,
+					...(row.category ? { category: row.category } : {}),
+				},
+			}),
 		}),
-	})
-}
+	)
+})

@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import { normalizePackageInvocationExportName } from '@kody-internal/shared/public-urls.ts'
 import { createSealedSecretProviderExportDeniedMessage } from './errors.ts'
 
@@ -9,14 +10,14 @@ import { createSealedSecretProviderExportDeniedMessage } from './errors.ts'
 export const sealedSecretProviderExportName = './secretProvider'
 
 export function isSealedSecretProviderExport(exportName: string) {
-	try {
-		return (
-			normalizePackageInvocationExportName(exportName) ===
-			sealedSecretProviderExportName
-		)
-	} catch {
-		return false
-	}
+	return Result.getOrElse(
+		Result.try(
+			() =>
+				normalizePackageInvocationExportName(exportName) ===
+				sealedSecretProviderExportName,
+		),
+		() => false,
+	)
 }
 
 export function assertNotSealedSecretProviderExport(exportName: string) {

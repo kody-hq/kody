@@ -80,13 +80,15 @@ export function assertNoUnfilledEncodedPlaceholder(text: string) {
 	assertNoUnfilledBase64Placeholder(text)
 }
 
+import * as Result from 'effect/Result'
+
 /** True when `text` holds an encoded placeholder form this module refuses. */
 export function holdsUnfilledEncodedPlaceholder(text: string) {
-	try {
-		assertNoUnfilledEncodedPlaceholder(text)
-		return false
-	} catch (error) {
-		if (error instanceof EncodedPlaceholderError) return true
-		throw error
-	}
+	const result = Result.try({
+		try: () => assertNoUnfilledEncodedPlaceholder(text),
+		catch: (error) => error,
+	})
+	if (Result.isSuccess(result)) return false
+	if (result.failure instanceof EncodedPlaceholderError) return true
+	throw result.failure
 }

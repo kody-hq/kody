@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as SecretsRepo from './repo.ts'
@@ -25,7 +27,9 @@ vi.mock('./repo.ts', async (importOriginal) => {
 	return {
 		...actual,
 		listSecretLocationsByNameForUser: (...args: Array<unknown>) =>
-			mockModule.listSecretLocationsByNameForUser(...args),
+			Effect.tryPromise(() =>
+				mockModule.listSecretLocationsByNameForUser(...args),
+			),
 	}
 })
 
@@ -34,7 +38,11 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 		mockModule.getSavedPackageById(...args),
 }))
 
-const { createUnresolvedSecretMessage } = await import('./unresolved-secret.ts')
+const { createUnresolvedSecretMessage: createUnresolvedSecretMessageEffect } =
+	await import('./unresolved-secret.ts')
+const createUnresolvedSecretMessage = (
+	...args: Parameters<typeof createUnresolvedSecretMessageEffect>
+) => runEdge(createUnresolvedSecretMessageEffect(...args))
 
 const env = { APP_DB: {} as D1Database }
 const userId = ownerIdFromStored('user-1')

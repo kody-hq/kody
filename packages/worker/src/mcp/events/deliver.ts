@@ -1,3 +1,11 @@
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	OutboundCallError,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { bytesToBase64Url } from '@kody-internal/shared/base64.ts'
 import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
@@ -42,17 +50,24 @@ export class McpEventCallbackVerificationError extends Error {
  * dedupe on `webhook-id`: derived from the emitting package and the
  * emitter's idempotency key.
  */
-export async function buildMcpEventId(input: {
-	sourcePackageId: string
-	topic: string
-	idempotencyKey: string
-}): Promise<string> {
-	const digest = await crypto.subtle.digest(
-		'SHA-256',
-		new TextEncoder().encode(canonicalJsonStringify(input)),
-	)
-	return `evt_${toHex(new Uint8Array(digest)).slice(0, 32)}`
-}
+export const buildMcpEventId = Effect.fn('events-deliver.buildMcpEventId')(
+	function* (input: {
+		sourcePackageId: string
+		topic: string
+		idempotencyKey: string
+	}) {
+		const digest = yield* outbound(
+			'crypto.subtle.digest',
+			() =>
+				crypto.subtle.digest(
+					'SHA-256',
+					new TextEncoder().encode(canonicalJsonStringify(input)),
+				),
+			{ timeout: Duration.seconds(10) },
+		)
+		return `evt_${toHex(new Uint8Array(digest)).slice(0, 32)}`
+	},
+)
 
 export function serializeMcpEventOccurrence(
 	occurrence: McpEventOccurrence,
@@ -67,7 +82,9 @@ export function serializeMcpEventOccurrence(
 	return body
 }
 
-function categorizeFetchError(error: unknown): CallbackAttemptResult {
+function categorizeFetchError(rawError: unknown): CallbackAttemptResult {
+	const error =
+		rawError instanceof OutboundCallError ? outboundCause(rawError) : rawError
 	if (error instanceof McpEventCallbackUrlError) {
 		return { ok: false, error: 'connection_refused', retryable: false }
 	}
@@ -82,43 +99,56 @@ function categorizeFetchError(error: unknown): CallbackAttemptResult {
 	return { ok: false, error: 'connection_refused', retryable: true }
 }
 
-async function postSignedCallback(input: {
-	url: string
-	subscriptionId: string
-	webhookId: string
-	body: string
-	secrets: ReadonlyArray<string>
-}): Promise<CallbackAttemptResult> {
-	// Fresh timestamp + signature per attempt so retries pass the receiver's
-	// freshness window.
-	const headers = await buildSignedWebhookHeaders({
-		secrets: input.secrets,
-		webhookId: input.webhookId,
-		subscriptionId: input.subscriptionId,
-		body: input.body,
-	})
-	let response: Response
-	try {
-		response = await fetchMcpEventCallback(input.url, {
-			headers,
+const cancelResponseBody = (response: Response) =>
+	response.body
+		? outbound('events.cancelResponseBody', () => response.body!.cancel(), {
+				timeout: Duration.seconds(5),
+			}).pipe(Effect.catch(() => Effect.void))
+		: Effect.void
+
+const postSignedCallback = Effect.fn('events-deliver.postSignedCallback')(
+	function* (input: {
+		url: string
+		subscriptionId: string
+		webhookId: string
+		body: string
+		secrets: ReadonlyArray<string>
+	}) {
+		// Fresh timestamp + signature per attempt so retries pass the receiver's
+		// freshness window.
+		const headers = yield* buildSignedWebhookHeaders({
+			secrets: input.secrets,
+			webhookId: input.webhookId,
+			subscriptionId: input.subscriptionId,
 			body: input.body,
 		})
-	} catch (error) {
-		return categorizeFetchError(error)
-	}
-	if (response.status >= 200 && response.status < 300) {
-		return { ok: true, response }
-	}
-	await response.body?.cancel()
-	if (response.status === 410 || response.status === 413) {
-		return { ok: false, error: 'http_4xx', retryable: false }
-	}
-	return {
-		ok: false,
-		error: response.status >= 500 ? 'http_5xx' : 'http_4xx',
-		retryable: true,
-	}
-}
+		const fetched = yield* fetchMcpEventCallback(input.url, {
+			headers,
+			body: input.body,
+		}).pipe(
+			Effect.map((response): CallbackAttemptResult => ({ ok: true, response })),
+			Effect.catch((error) => Effect.succeed(categorizeFetchError(error))),
+		)
+		if (!fetched.ok) return fetched
+		const { response } = fetched
+		if (response.status >= 200 && response.status < 300) {
+			return { ok: true, response } satisfies CallbackAttemptResult
+		}
+		yield* cancelResponseBody(response)
+		if (response.status === 410 || response.status === 413) {
+			return {
+				ok: false,
+				error: 'http_4xx',
+				retryable: false,
+			} satisfies CallbackAttemptResult
+		}
+		return {
+			ok: false,
+			error: response.status >= 500 ? 'http_5xx' : 'http_4xx',
+			retryable: true,
+		} satisfies CallbackAttemptResult
+	},
+)
 
 export type McpEventDeliveryResult =
 	| { ok: true; attempts: number }
@@ -128,14 +158,22 @@ export type McpEventDeliveryResult =
  * POST one signed occurrence with bounded exponential backoff. 410 and 413
  * end the attempt loop for this event (the subscription is unaffected).
  */
-export async function deliverMcpEventOccurrence(input: {
+export const deliverMcpEventOccurrence = Effect.fn(
+	'events-deliver.deliverMcpEventOccurrence',
+)(function* (input: {
 	subscriptionId: string
 	callbackUrl: string
 	secrets: ReadonlyArray<string>
 	occurrence: McpEventOccurrence
 	body?: string
-}): Promise<McpEventDeliveryResult> {
-	const body = input.body ?? serializeMcpEventOccurrence(input.occurrence)
+}) {
+	const body =
+		input.body ??
+		(yield* Effect.try({
+			try: () => serializeMcpEventOccurrence(input.occurrence),
+			catch: (cause) =>
+				cause instanceof Error ? cause : new Error(String(cause)),
+		}))
 	let attempts = 0
 	let lastError: McpEventDeliveryErrorCategory = 'connection_refused'
 	for (
@@ -144,12 +182,12 @@ export async function deliverMcpEventOccurrence(input: {
 		attempt++
 	) {
 		if (attempt > 0) {
-			await new Promise((resolve) =>
-				setTimeout(resolve, mcpEventDeliveryRetryDelaysMs[attempt - 1]),
+			yield* Effect.sleep(
+				Duration.millis(mcpEventDeliveryRetryDelaysMs[attempt - 1]!),
 			)
 		}
 		attempts += 1
-		const result = await postSignedCallback({
+		const result = yield* postSignedCallback({
 			url: input.callbackUrl,
 			subscriptionId: input.subscriptionId,
 			webhookId: input.occurrence.eventId,
@@ -157,29 +195,35 @@ export async function deliverMcpEventOccurrence(input: {
 			secrets: input.secrets,
 		})
 		if (result.ok) {
-			await result.response.body?.cancel()
-			return { ok: true, attempts }
+			yield* cancelResponseBody(result.response)
+			return { ok: true, attempts } satisfies McpEventDeliveryResult
 		}
 		lastError = result.error
 		if (!result.retryable) break
 	}
-	return { ok: false, attempts, error: lastError }
-}
+	return {
+		ok: false,
+		attempts,
+		error: lastError,
+	} satisfies McpEventDeliveryResult
+})
 
 /**
  * Anti-flooding handshake before activating delivery: POST a signed
  * `verification` envelope with a single-use challenge and require a 2xx
- * echo, compared in constant time. Throws
+ * echo, compared in constant time. Fails with
  * {@link McpEventCallbackVerificationError} with a draft `lastError`
  * category; raw endpoint responses never leave this function.
  */
-export async function verifyMcpEventCallback(input: {
+export const verifyMcpEventCallback = Effect.fn(
+	'events-deliver.verifyMcpEventCallback',
+)(function* (input: {
 	callbackUrl: string
 	subscriptionId: string
 	secret: string
-}): Promise<void> {
+}) {
 	const challenge = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)))
-	const result = await postSignedCallback({
+	const result = yield* postSignedCallback({
 		url: input.callbackUrl,
 		subscriptionId: input.subscriptionId,
 		webhookId: `msg_verification_${crypto.randomUUID()}`,
@@ -187,19 +231,35 @@ export async function verifyMcpEventCallback(input: {
 		secrets: [input.secret],
 	})
 	if (!result.ok) {
-		throw new McpEventCallbackVerificationError(result.error)
+		return yield* Effect.fail(
+			new McpEventCallbackVerificationError(result.error),
+		)
 	}
-	let echoed: unknown
-	try {
-		echoed = ((await result.response.json()) as { challenge?: unknown })
-			?.challenge
-	} catch {
-		throw new McpEventCallbackVerificationError('challenge_failed')
+	const json = yield* outbound(
+		'events.verifyMcpEventCallback.json',
+		() => result.response.json() as Promise<{ challenge?: unknown }>,
+		{ timeout: Duration.seconds(10) },
+	).pipe(
+		Effect.mapError(
+			() => new McpEventCallbackVerificationError('challenge_failed'),
+		),
+	)
+	const echoed = json?.challenge
+	if (typeof echoed !== 'string') {
+		return yield* Effect.fail(
+			new McpEventCallbackVerificationError('challenge_failed'),
+		)
 	}
-	if (
-		typeof echoed !== 'string' ||
-		!(await timingSafeEqualString(echoed, challenge))
-	) {
-		throw new McpEventCallbackVerificationError('challenge_failed')
+	const matches = yield* legacy('shared.timingSafeEqualString', () =>
+		timingSafeEqualString(echoed, challenge),
+	).pipe(
+		Effect.mapError(
+			() => new McpEventCallbackVerificationError('challenge_failed'),
+		),
+	)
+	if (!matches) {
+		return yield* Effect.fail(
+			new McpEventCallbackVerificationError('challenge_failed'),
+		)
 	}
-}
+})

@@ -8,20 +8,35 @@ import { createMcpCallerContext } from '#mcp/context.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { mcpEventSubscriptionsPerPrincipalMax } from './constants.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
-	subscribeMcpEvent,
+	subscribeMcpEvent as subscribeMcpEventEffect,
 	type McpEventsPrincipal,
 	type McpEventsSubscribeParams,
 } from './subscribe.ts'
-import { getMcpEventSubscription } from './subscriptions-repo.ts'
-import { unsubscribeMcpEvent } from './unsubscribe.ts'
+import { getMcpEventSubscription as getMcpEventSubscriptionEffect } from './subscriptions-repo.ts'
+import { unsubscribeMcpEvent as unsubscribeMcpEventEffect } from './unsubscribe.ts'
+
+const subscribeMcpEvent = (
+	...args: Parameters<typeof subscribeMcpEventEffect>
+) => runEdge(subscribeMcpEventEffect(...args))
+const getMcpEventSubscription = (
+	...args: Parameters<typeof getMcpEventSubscriptionEffect>
+) => runEdge(getMcpEventSubscriptionEffect(...args))
+const unsubscribeMcpEvent = (
+	...args: Parameters<typeof unsubscribeMcpEventEffect>
+) => runEdge(unsubscribeMcpEventEffect(...args))
 
 const mocks = vi.hoisted(() => ({ listMcpEventSources: vi.fn() }))
 
 vi.mock('./list-events.ts', async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
 	listMcpEventSources: (...args: Array<unknown>) =>
-		mocks.listMcpEventSources(...args),
+		Effect.tryPromise({
+			try: () => mocks.listMcpEventSources(...args),
+			catch: (cause) => cause,
+		}),
 }))
 
 const topic = '@kentcdodds/discord.message.created'

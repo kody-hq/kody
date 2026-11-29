@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	ProtocolError,
 	ProtocolErrorCode,
@@ -70,19 +72,23 @@ function skillsInternalError(message: string, cause?: unknown) {
 	)
 }
 
-async function listVisibleSkillPackageRecords(input: {
-	env: Env
-	callerContext: McpCallerContext
-}): Promise<Array<SavedPackageRecord>> {
+const listVisibleSkillPackageRecords = Effect.fn(
+	'skills-catalog.listVisibleSkillPackageRecords',
+)(function* (input: { env: Env; callerContext: McpCallerContext }) {
 	const userId = input.callerContext.user?.userId
 	const { request } = input.callerContext
-	if (!userId || !request) return []
-	const access = await computeEffectivePermissions({ env: input.env, request })
+	if (!userId || !request) return [] as Array<SavedPackageRecord>
+	const access = yield* legacy('authorize.computeEffectivePermissions', () =>
+		computeEffectivePermissions({ env: input.env, request }),
+	)
 	// Skills are source-like content: require package `read`, not mere
 	// visibility (execute-only profiles must not pull SKILL.md / assets).
-	const records = await listSavedPackagesWithCommunityProvenanceByUserId(
-		input.env.APP_DB,
-		{ userId: request.org.id },
+	const records = yield* legacy(
+		'package-registry.listSavedPackagesWithCommunityProvenanceByUserId',
+		() =>
+			listSavedPackagesWithCommunityProvenanceByUserId(input.env.APP_DB, {
+				userId: request.org.id,
+			}),
 	)
 	return records.filter(
 		(record) =>
@@ -90,46 +96,58 @@ async function listVisibleSkillPackageRecords(input: {
 			record.hasSkills &&
 			checkPermission(access, 'package:read', packageResource(record)).allowed,
 	)
-}
+})
 
-async function rebuildPackageSkillsIndex(input: {
+const rebuildPackageSkillsIndex = Effect.fn(
+	'skills-catalog.rebuildPackageSkillsIndex',
+)(function* (input: {
 	env: Env
 	callerContext: McpCallerContext
 	record: SavedPackageRecord
 	publishedCommit: string
-}): Promise<PackageSkillsIndex> {
+}) {
 	const { record } = input
-	try {
-		const loaded = await loadPackageSourceBySourceId({
-			env: input.env,
-			baseUrl: input.callerContext.baseUrl,
-			userId: record.userId,
-			sourceId: record.sourceId,
-		})
-		const skills = await collectPackageSkills({
-			files: loaded.files,
-			// Scoped package.json name (`@owner/slug`), not the leaf kody.id.
-			kodyId: loaded.manifest.name,
-		})
+	return yield* Effect.gen(function* () {
+		const loaded = yield* legacy(
+			'package-registry.loadPackageSourceBySourceId',
+			() =>
+				loadPackageSourceBySourceId({
+					env: input.env,
+					baseUrl: input.callerContext.baseUrl,
+					userId: record.userId,
+					sourceId: record.sourceId,
+				}),
+		)
+		const skills = yield* legacy('package-registry.collectPackageSkills', () =>
+			collectPackageSkills({
+				files: loaded.files,
+				// Scoped package.json name (`@owner/slug`), not the leaf kody.id.
+				kodyId: loaded.manifest.name,
+			}),
+		)
 		const index = buildPackageSkillsIndex({
 			packageId: record.id,
 			kodyId: record.name,
 			publishedCommit: input.publishedCommit,
 			skills,
 		})
-		await writePackageSkillsIndex({
-			env: input.env,
-			userId: record.userId,
-			index,
-		})
-		return index
-	} catch (error) {
-		throw skillsInternalError(
-			`Failed to rebuild the skills index for package "${record.kodyId}"`,
-			error,
+		yield* legacy('package-registry.writePackageSkillsIndex', () =>
+			writePackageSkillsIndex({
+				env: input.env,
+				userId: record.userId,
+				index,
+			}),
 		)
-	}
-}
+		return index
+	}).pipe(
+		Effect.mapError((error) =>
+			skillsInternalError(
+				`Failed to rebuild the skills index for package "${record.kodyId}"`,
+				error,
+			),
+		),
+	)
+})
 
 /**
  * Every package-shipped skill the caller can see, read from the per-version
@@ -138,34 +156,44 @@ async function rebuildPackageSkillsIndex(input: {
  * snapshot. A failed rebuild for one package is logged and skipped so one
  * miss cannot blank the caller's catalog.
  */
-export async function loadCallerSkillsCatalog(input: {
+export const loadCallerSkillsCatalog = Effect.fn(
+	'skills-catalog.loadCallerSkillsCatalog',
+)(function* (input: {
 	/** Human-facing inventories must not silently omit broken packages. */
 	failOnError?: boolean
 	env: Env
 	callerContext: McpCallerContext
-}): Promise<CallerSkillsCatalog> {
-	const records = await listVisibleSkillPackageRecords(input)
-	if (records.length === 0) return []
-	const sources = await listEntitySourcesByIds(
-		input.env.APP_DB,
-		records.map((record) => record.sourceId),
+}) {
+	const records = yield* listVisibleSkillPackageRecords(input)
+	if (records.length === 0) return [] as CallerSkillsCatalog
+	const sources = yield* legacy('entity-sources.listEntitySourcesByIds', () =>
+		listEntitySourcesByIds(
+			input.env.APP_DB,
+			records.map((record) => record.sourceId),
+		),
 	)
 	const publishedCommitBySourceId = new Map(
 		sources.map((source) => [source.id, source.published_commit]),
 	)
-	const packages = await Promise.all(
-		records.map(async (record) => {
+	const packages = yield* Effect.forEach(
+		records,
+		(record) => {
 			const publishedCommit = publishedCommitBySourceId.get(record.sourceId)
-			if (!publishedCommit) return null
-			try {
+			if (!publishedCommit) return Effect.succeed(null)
+			return Effect.gen(function* () {
+				const existing = yield* legacy(
+					'package-registry.readPackageSkillsIndex',
+					() =>
+						readPackageSkillsIndex({
+							env: input.env,
+							userId: record.userId,
+							packageId: record.id,
+							publishedCommit,
+						}),
+				)
 				const index =
-					(await readPackageSkillsIndex({
-						env: input.env,
-						userId: record.userId,
-						packageId: record.id,
-						publishedCommit,
-					})) ??
-					(await rebuildPackageSkillsIndex({
+					existing ??
+					(yield* rebuildPackageSkillsIndex({
 						env: input.env,
 						callerContext: input.callerContext,
 						record,
@@ -177,23 +205,28 @@ export async function loadCallerSkillsCatalog(input: {
 					packageId: record.id,
 					index,
 				} satisfies CallerSkillsCatalogPackage
-			} catch (error) {
-				if (input.failOnError) throw error
-				// One package with a missing snapshot or bad skill must not
-				// blank the caller's entire skills surface.
-				console.error(
-					'package-skills-catalog-load-failed',
-					record.id,
-					error instanceof Error ? error.message : String(error),
-				)
-				return null
-			}
-		}),
+			}).pipe(
+				Effect.catch((error) => {
+					if (input.failOnError) return Effect.fail(error)
+					// One package with a missing snapshot or bad skill must not
+					// blank the caller's entire skills surface.
+					return Effect.sync(() => {
+						console.error(
+							'package-skills-catalog-load-failed',
+							record.id,
+							error instanceof Error ? error.message : String(error),
+						)
+						return null
+					})
+				}),
+			)
+		},
+		{ concurrency: 'unbounded' },
 	)
 	return packages.filter(
 		(entry): entry is CallerSkillsCatalogPackage => entry !== null,
-	)
-}
+	) as CallerSkillsCatalog
+})
 
 export function listCatalogSkills(catalog: CallerSkillsCatalog) {
 	const seen = new Set<string>()
@@ -287,7 +320,9 @@ export function buildSkillResourcesListResult(catalog: CallerSkillsCatalog) {
  * digest and size recorded at publish time, so a snapshot that moved after the
  * index was written is reported instead of served.
  */
-export async function readCatalogSkillResource(input: {
+export const readCatalogSkillResource = Effect.fn(
+	'skills-catalog.readCatalogSkillResource',
+)(function* (input: {
 	env: Env
 	callerContext: McpCallerContext
 	catalog: CallerSkillsCatalog
@@ -296,35 +331,42 @@ export async function readCatalogSkillResource(input: {
 	const match = listCatalogSkillResources(input.catalog).find(
 		({ resource }) => resource.uri === input.uri,
 	)
-	if (!match) throw new ResourceNotFoundError(input.uri)
+	if (!match) return yield* Effect.fail(new ResourceNotFoundError(input.uri))
 	const { resource } = match
-	let content: string | undefined
-	try {
-		const loaded = await loadPackageSourceBySourceId({
-			env: input.env,
-			baseUrl: input.callerContext.baseUrl,
-			userId: match.package.ownerUserId,
-			sourceId: match.package.sourceId,
-		})
-		content = loaded.files[resource.packagePath]
-	} catch (error) {
-		throw skillsInternalError(
-			`Failed to load skill resource "${input.uri}"`,
-			error,
-		)
-	}
+	const content = yield* legacy(
+		'package-registry.loadPackageSourceBySourceId',
+		() =>
+			loadPackageSourceBySourceId({
+				env: input.env,
+				baseUrl: input.callerContext.baseUrl,
+				userId: match.package.ownerUserId,
+				sourceId: match.package.sourceId,
+			}),
+	).pipe(
+		Effect.map((loaded) => loaded.files[resource.packagePath]),
+		Effect.mapError((error) =>
+			skillsInternalError(
+				`Failed to load skill resource "${input.uri}"`,
+				error,
+			),
+		),
+	)
 	if (content === undefined) {
-		throw skillsInternalError(
-			`Skill resource "${input.uri}" is missing from the published snapshot`,
+		return yield* Effect.fail(
+			skillsInternalError(
+				`Skill resource "${input.uri}" is missing from the published snapshot`,
+			),
 		)
 	}
-	const { digest, size, bytes } = await digestSnapshotContent(
-		content,
-		resource.packagePath,
+	const { digest, size, bytes } = yield* legacy(
+		'package-registry.digestSnapshotContent',
+		() => digestSnapshotContent(content, resource.packagePath),
 	)
 	if (digest !== resource.digest || size !== resource.size) {
-		throw skillsInternalError(
-			`Skill resource "${input.uri}" does not match its published digest`,
+		return yield* Effect.fail(
+			skillsInternalError(
+				`Skill resource "${input.uri}" does not match its published digest`,
+			),
 		)
 	}
 	const binary = skillResourceIsBinary(resource.packagePath, content)
@@ -343,4 +385,4 @@ export async function readCatalogSkillResource(input: {
 					},
 		],
 	}
-}
+})
