@@ -1,3 +1,4 @@
+import { createMcpClientHubClient } from '#worker/mcp-client/hub-client.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { z } from 'zod'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
@@ -263,6 +264,29 @@ async function authorizeLocalMcpPackageBinding(
 	return { kind: 'claimed', packageId }
 }
 
+/**
+ * Re-reads one MCP server's tool list from the server. False when the server
+ * could not be asked, so the caller keeps the list it had.
+ */
+async function refreshMcpServerTools(
+	ctx: ApiInvocationContext,
+	serverId: string,
+) {
+	const userId = ownerIdFromCaller(ctx.callerContext)
+	if (!userId) return false
+	try {
+		const result = await createMcpClientHubClient({
+			env: ctx.env,
+			userId,
+			...(ctx.waitUntil ? { waitUntil: ctx.waitUntil } : {}),
+		}).refreshServer({ serverId })
+		return result.state === 'ready'
+	} catch (error) {
+		reportHandledError('mcp.unknown_tool_refresh', error)
+		return false
+	}
+}
+
 async function callKodyPath(input: {
 	ctx: ApiInvocationContext
 	path: ReadonlyArray<string>
@@ -306,10 +330,8 @@ async function callKodyPath(input: {
 					authorizeLocalMcpPackageBinding(ctx, args[1]),
 				)
 			: null
-	const { tools, mcpServers } = await buildKodyToolContext(
-		ctx.env,
-		ctx.callerContext,
-		{
+	const loadToolContext = () =>
+		buildKodyToolContext(ctx.env, ctx.callerContext, {
 			...(localPackageStamp ? { localPackageStamp } : {}),
 			trackSecretInputValue: (value) => redactor.track(value),
 			additionalTools: packageHostTools,
@@ -329,8 +351,8 @@ async function callKodyPath(input: {
 				: {}),
 			...(ctx.waitUntil ? { waitUntil: ctx.waitUntil } : {}),
 			...(credentialClientTools ? { credentialClientTools } : {}),
-		},
-	)
+		})
+	const { tools, mcpServers } = await loadToolContext()
 	if (path[1] === 'mcp') {
 		const [, , serverName, toolName] = path
 		if (path.length !== 4 || !serverName || !toolName) {
@@ -349,23 +371,44 @@ async function callKodyPath(input: {
 		if (!server.status.connected || server.status.toolCount === 0) {
 			throw invalidRequest(server.status.unavailableMessage)
 		}
-		const capability = server.capabilities.find(
-			(entry) => entry.name === toolName,
-		)
 		// tools map is keyed by raw capability.name (`mcp:server:tool`). Cloud
 		// ToolDispatcher indexes by sanitizeToolName (dispatchName); looking up
 		// dispatchName here misses colon-bearing keys and throws Unknown tool
 		// while still listing the short name as available (#2949).
 		const toolKey = `mcp:${serverName}:${toolName}`
-		const tool = capability ? tools[toolKey] : undefined
+		const findTool = (context: {
+			tools: typeof tools
+			server: typeof server
+		}) =>
+			context.server.capabilities.some((entry) => entry.name === toolName)
+				? context.tools[toolKey]
+				: undefined
+		let known = server
+		let tool = findTool({ tools, server })
+		if (!tool) {
+			// The saved tool list can be older than the server (it restarted
+			// with new tools). Ask the server once before calling it unknown.
+			const refreshed = await refreshMcpServerTools(ctx, server.serverId)
+			if (refreshed) {
+				const fresh = await loadToolContext()
+				const freshServer = fresh.mcpServers.find(
+					(entry) => entry.name === serverName,
+				)
+				if (freshServer) {
+					known = freshServer
+					tool = findTool({ tools: fresh.tools, server: freshServer })
+				}
+			}
+		}
 		if (!tool) {
 			throw notFound(
 				`Unknown tool "${toolName}" for MCP server "${serverName}". Available tools: ${
-					server.capabilities.map((entry) => entry.name).join(', ') || '(none)'
+					known.capabilities.map((entry) => entry.name).join(', ') || '(none)'
 				}.`,
 			)
 		}
-		return invokeCapability(() => tool(args[0]))
+		const found = tool
+		return invokeCapability(() => found(args[0]))
 	}
 	const tool = name && Object.hasOwn(tools, name) ? tools[name] : undefined
 	if (path.length !== 2 || !tool) {
