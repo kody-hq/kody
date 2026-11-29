@@ -116,7 +116,8 @@ export function PackagePublishingPanel(input: {
 			title="Public release"
 			description={
 				<span data-testid="package-public-release-intro">
-					Choose which version of this package is live.
+					Which version is live? It stays on the last reviewed commit until you
+					publish a newer one.
 				</span>
 			}
 		>

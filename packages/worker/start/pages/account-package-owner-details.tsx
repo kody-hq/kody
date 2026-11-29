@@ -13,6 +13,10 @@ import { usePackageMutation } from '../package-mutation.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
 import { TextLink } from '../components/text-link.tsx'
 import { routes } from '#universal/routes.ts'
+import {
+	internetVisibleConfirmStep,
+	type InternetVisibleConfirmStep,
+} from '#universal/package-settings-page.ts'
 
 import {
 	colors,
@@ -48,10 +52,7 @@ import { PackageCapabilityAllowanceCallout } from './package-capability-allowanc
 import { PackageCookieWarningsCallout } from './package-cookie-warnings-callout.tsx'
 import { PackageHeldForApprovalCallout } from './package-held-for-approval-callout.tsx'
 import { PackageUnmappableCredentialsCallout } from './package-unmappable-credentials-callout.tsx'
-import type {
-	AccountPackageAnonymousVisitorExposure,
-	AccountPackageDetail,
-} from '#universal/loader-data.ts'
+import type { AccountPackageDetail } from '#universal/loader-data.ts'
 import { Input } from '../components/input.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
 
@@ -166,9 +167,7 @@ export function AccountPackageOwnerDetails(props: {
 		string | null
 	>(null)
 	const [ownerDataConfirmed, setOwnerDataConfirmed] = useState(false)
-	const ownerDataWarning = props.packageDetail.isInternetVisible
-		? null
-		: ownerDataWarningFor(props.packageDetail.anonymousVisitorExposure)
+	const ownerDataWarning = internetVisibleConfirmStep(props.packageDetail)
 	const internetVisibleState = internetMutation.isPending
 		? 'submitting'
 		: 'idle'
@@ -188,7 +187,7 @@ export function AccountPackageOwnerDetails(props: {
 		}
 		if (internetVisible && ownerDataWarning && !ownerDataConfirmed) {
 			setInternetVisibleMessage(
-				'Confirm that anyone with the URL could use what this app runs as before continuing.',
+				'Confirm that anyone on the internet could use this app as the owner before continuing.',
 			)
 			return
 		}
@@ -388,7 +387,7 @@ export function AccountPackageOwnerDetails(props: {
 								testId="package-settings-visibility"
 								headingId="package-visibility-heading"
 								title="Visibility"
-								description="Choose who can use the hosted app."
+								description="Who can see the app?"
 							>
 								{renderSettingStatus(
 									packageDetail.isInternetVisible
@@ -440,7 +439,7 @@ export function AccountPackageOwnerDetails(props: {
 									</label>
 									{ownerDataWarning ? (
 										<PackageOwnerDataWarning
-											exposure={ownerDataWarning}
+											step={ownerDataWarning}
 											confirmed={ownerDataConfirmed}
 											onConfirmedChange={setOwnerDataConfirmed}
 										/>
@@ -504,7 +503,7 @@ export function AccountPackageOwnerDetails(props: {
 								testId="package-settings-source-sharing"
 								headingId="package-source-sharing-heading"
 								title="Source sharing"
-								description="Choose who can read and fork the source."
+								description="Who can read and fork the source?"
 							>
 								{renderSettingStatus(
 									visibilityAudienceCopy(packageDetail),
@@ -629,26 +628,30 @@ function renderSettingStatus(status: string, testId: string) {
 	)
 }
 
-function ownerDataWarningFor(
-	exposure: AccountPackageAnonymousVisitorExposure | undefined,
-) {
-	if (!exposure) return null
-	if (!exposure.known) return exposure
-	return exposure.items.length > 0 ? exposure : null
-}
-
 function PackageOwnerDataWarning(props: {
-	exposure: AccountPackageAnonymousVisitorExposure
+	step: InternetVisibleConfirmStep
 	confirmed: boolean
 	onConfirmedChange: (confirmed: boolean) => void
 }) {
-	const { exposure } = props
+	const { exposure, listedOnCommunity } = props.step
 	return (
 		<div
 			css={ownerDataWarningCss}
+			role="group"
+			aria-label="Before you make this app internet-visible"
 			data-testid="package-internet-visible-owner-data-warning"
 		>
-			{exposure.known ? (
+			{listedOnCommunity ? (
+				<p
+					css={{ margin: 0, fontWeight: typography.fontWeight.semibold }}
+					data-testid="package-internet-visible-listed-warning"
+				>
+					This package is listed on Community, which only shares its source.
+					Internet-visible is different: anyone on the internet can use the app
+					as the owner, without signing in.
+				</p>
+			) : null}
+			{exposure?.known ? (
 				<>
 					<p css={{ margin: 0, fontWeight: typography.fontWeight.semibold }}>
 						Anyone with the URL could use these as the person this app runs as:
@@ -666,13 +669,13 @@ function PackageOwnerDataWarning(props: {
 						))}
 					</ul>
 				</>
-			) : (
+			) : exposure ? (
 				<p css={{ margin: 0, fontWeight: typography.fontWeight.semibold }}>
 					Kody could not check which credentials and connectors this app uses.
 					Anyone with the URL could use whatever it runs as. Review credentials
 					first.
 				</p>
-			)}
+			) : null}
 			<label css={{ display: 'flex', gap: spacing.xs, alignItems: 'start' }}>
 				<Checkbox
 					checked={props.confirmed}
@@ -683,8 +686,8 @@ function PackageOwnerDataWarning(props: {
 					}}
 				/>
 				<span>
-					I understand anyone with the URL could use{' '}
-					{exposure.known ? 'these' : 'them'} without signing in.
+					I understand anyone on the internet can use this app as the owner
+					without signing in.
 				</span>
 			</label>
 		</div>
