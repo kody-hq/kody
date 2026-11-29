@@ -25,6 +25,8 @@ import {
 	ecpLivenessFreshMs,
 	ecpDeadlineCancelGraceMs,
 	ecpLostAfterDeadlineMs,
+	ecpRunReadyWindowMs,
+	ecpRunStartAckFeature,
 	ecpMaxConcurrentRunsCap,
 	ecpMaxRunLogLines,
 	ecpCancelReasons,
@@ -198,6 +200,8 @@ type SocketAttachment = {
 	maxConcurrent: number
 	helloed: boolean
 	welcomed?: boolean
+	/** The daemon starts a run on `run.start`, after its `run.ready`. */
+	startAck?: boolean
 	/** When getStatus last wrote last_seen_at; survives hibernation. */
 	lastSeenWrittenAt?: number
 	/** Open API origin the daemon connected through; run requests name it. */
@@ -360,6 +364,9 @@ export function summarizeRunFailure(result: ExecutionContextRunResult): {
 const lostSummary =
 	'The execution context disconnected after the run started and did not report a result (execution_context_lost).'
 
+const lostBeforeStartSummary =
+	'The execution context disconnected before it started the run (execution_context_lost).'
+
 function cancelledSummary(reason: string) {
 	return `The run was cancelled (${reason}).`
 }
@@ -447,6 +454,21 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			error_summary TEXT,
 			PRIMARY KEY (run_id, attempt)
 		)`)
+		// ready_sid: the socket that must send `run.ready` before the run
+		// starts (NULL for a daemon that starts on `run.commit`). ready_at:
+		// when it did. A lost run with ready_sid and no ready_at never started.
+		const runColumns = new Set(
+			sql
+				.exec<{ name: string }>(`PRAGMA table_info(runs)`)
+				.toArray()
+				.map((column) => column.name),
+		)
+		if (!runColumns.has('ready_sid')) {
+			sql.exec(`ALTER TABLE runs ADD COLUMN ready_sid TEXT`)
+		}
+		if (!runColumns.has('ready_at')) {
+			sql.exec(`ALTER TABLE runs ADD COLUMN ready_at INTEGER`)
+		}
 		for (const column of ['failure_reason', 'error_summary'] as const) {
 			try {
 				sql.exec(`ALTER TABLE history ADD COLUMN ${column} TEXT`)
@@ -872,6 +894,8 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 					?.features
 				attachment.control =
 					Array.isArray(features) && features.includes(daemonControlFeature)
+				attachment.startAck =
+					Array.isArray(features) && features.includes(ecpRunStartAckFeature)
 				ws.serializeAttachment(attachment)
 				this.#updateStatus(ws, body.status)
 				await this.#reconcileHeldRuns(ws, body)
@@ -904,6 +928,9 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				}
 				return
 			}
+			case 'run.ready':
+				await this.#onRunReady(ws, runId, frame.seq)
+				return
 			case 'run.log':
 				return
 			case 'run.result':
@@ -970,9 +997,15 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 
 	override async webSocketClose(ws: WebSocket) {
 		const snapshot = this.#snapshot()
-		const welcomed = (ws.deserializeAttachment() as SocketAttachment | null)
-			?.welcomed
+		const attachment = ws.deserializeAttachment() as SocketAttachment | null
+		const welcomed = attachment?.welcomed
 		if (snapshot && welcomed) await this.#touchLastSeen(snapshot.ecid)
+		// A run this socket never confirmed cannot start any more.
+		if (attachment) {
+			for (const run of this.#unreadyRuns('ready_sid = ?', attachment.sid)) {
+				await this.#loseRun(run)
+			}
+		}
 		try {
 			ws.close(1000, 'closed')
 		} catch {
@@ -1096,6 +1129,12 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		lease: ExecutionContextLease
 		runRecord: RunRecordHandle | null
 		position: number
+		/**
+		 * No caller waits on this run (a queued run), so nobody could send it
+		 * to another target: it starts on `run.commit` and its loss is
+		 * recorded here.
+		 */
+		unattended?: true
 	}): Promise<{ outcome: DispatchOutcome; code?: string }> {
 		const now = Date.now()
 		const { lease } = input
@@ -1218,9 +1257,12 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			return { outcome: 'aborted' }
 		}
 		nextState(runDispatchState, 'dispatched', { type: 'COMMIT' })
+		const readySid =
+			live.attachment.startAck && !input.unattended ? live.attachment.sid : null
 		const committed = this.ctx.storage.sql.exec(
-			`UPDATE runs SET state = 'committed', started_at = ? WHERE run_id = ? AND state IN ${commitDispatchGuard}`,
+			`UPDATE runs SET state = 'committed', started_at = ?, ready_sid = ? WHERE run_id = ? AND state IN ${commitDispatchGuard}`,
 			Date.now(),
+			readySid,
 			lease.runId,
 		).rowsWritten
 		if (committed === 0) {
@@ -1235,7 +1277,11 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			lease.runId,
 			attempt,
 		)
-		await this.#send(live.ws, 'run.commit', { runId: lease.runId })
+		await this.#send(live.ws, 'run.commit', {
+			runId: lease.runId,
+			...(readySid ? { startAck: true } : {}),
+		})
+		if (readySid) await this.#ensureAlarm(Date.now() + ecpRunReadyWindowMs)
 		// This context ends the run by its deadline (the alarm below), so its
 		// run record must not read as stranded at the surface's short TTL. It
 		// still heals one TTL later if that final write is lost.
@@ -1532,6 +1578,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 						}
 					: null,
 				position: queued.position,
+				unattended: true,
 			})
 		} finally {
 			if (this.#stillQueued(queued.run_id))
@@ -1649,6 +1696,86 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 	}
 
 	/** First terminal state wins; every later one is recorded, not returned. */
+	/**
+	 * False only when the daemon had to confirm it was ready and never did,
+	 * so it cannot have started the run.
+	 */
+	#runMayHaveStarted(runId: string) {
+		const row = this.ctx.storage.sql
+			.exec<{ ready_sid: string | null; ready_at: number | null }>(
+				`SELECT ready_sid, ready_at FROM runs WHERE run_id = ?`,
+				runId,
+			)
+			.toArray()[0]
+		return !row || row.ready_sid === null || row.ready_at !== null
+	}
+
+	/** The daemon is ready: tell it to start, or to drop a run that ended. */
+	async #onRunReady(ws: WebSocket, runId: string, seq: number) {
+		const sid = (ws.deserializeAttachment() as SocketAttachment).sid
+		const now = Date.now()
+		// The window closes on the clock, not when the alarm gets to it.
+		const marked = this.ctx.storage.sql.exec(
+			`UPDATE runs SET ready_at = ?
+			 WHERE run_id = ? AND state = 'committed' AND ready_sid = ?
+			   AND ready_at IS NULL AND started_at + ? > ?`,
+			now,
+			runId,
+			sid,
+			ecpRunReadyWindowMs,
+			now,
+		).rowsWritten
+		await this.#send(ws, marked > 0 ? 'run.start' : 'run.abort', { runId }, seq)
+		if (marked > 0) return
+		for (const run of this.#unreadyRuns(
+			'run_id = ? AND ready_sid = ?',
+			runId,
+			sid,
+		)) {
+			await this.#loseRun(run)
+		}
+	}
+
+	/** Committed runs whose daemon never said it was ready. */
+	#unreadyRuns(where: string, ...bindings: Array<string | number>) {
+		return this.ctx.storage.sql
+			.exec<RunRow>(
+				`SELECT run_id, state, lease_json, deadline, accept_by, run_record_json,
+				   result_json, cancel_reason, started_at
+				 FROM runs
+				 WHERE state = 'committed' AND ready_sid IS NOT NULL
+				   AND ready_at IS NULL AND ${where}`,
+				...bindings,
+			)
+			.toArray()
+	}
+
+	/**
+	 * Ends a committed run whose context is gone. A run that never started
+	 * can still go to a later target, which finishes the same run record, so
+	 * its record is left for the caller: `recordLostRun` when no target takes
+	 * it. A caller that never comes back leaves the record to the run log's
+	 * stale running pass.
+	 */
+	async #loseRun(run: RunRow) {
+		const mayHaveStarted = this.#runMayHaveStarted(run.run_id)
+		const ended = this.#finishRun(run.run_id, 'lost', {
+			failureReason: 'execution_context_lost',
+			errorSummary: mayHaveStarted ? lostSummary : lostBeforeStartSummary,
+		})
+		if (ended && mayHaveStarted) {
+			await this.#finishRunRecord(run, { lost: true })
+		}
+	}
+
+	/** Writes the lost run record the caller was left to settle. */
+	async recordLostRun(input: { runId: string }) {
+		const run = this.#run(input.runId)
+		if (run?.state !== 'lost') return { recorded: false }
+		await this.#finishRunRecord(run, { lost: true })
+		return { recorded: true }
+	}
+
 	#finishRun(
 		runId: string,
 		state: 'succeeded' | 'failed' | 'cancelled' | 'lost',
@@ -1815,14 +1942,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		}
 		for (const run of committed) {
 			if (held.has(run.run_id)) continue
-			if (
-				this.#finishRun(run.run_id, 'lost', {
-					failureReason: 'execution_context_lost',
-					errorSummary: lostSummary,
-				})
-			) {
-				await this.#finishRunRecord(run, { lost: true })
-			}
+			await this.#loseRun(run)
 		}
 	}
 
@@ -1945,7 +2065,7 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		| { state: 'pending' }
 		| { state: 'succeeded' | 'failed'; result: ExecutionContextRunResult }
 		| { state: 'cancelled'; reason: string | null }
-		| { state: 'lost' }
+		| { state: 'lost'; mayHaveStarted: boolean }
 		| { state: 'unknown' }
 	> {
 		const read = () => {
@@ -1963,7 +2083,10 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 				case 'cancelled':
 					return { state: 'cancelled' as const, reason: run.cancel_reason }
 				case 'lost':
-					return { state: 'lost' as const }
+					return {
+						state: 'lost' as const,
+						mayHaveStarted: this.#runMayHaveStarted(run.run_id),
+					}
 				default:
 					return null
 			}
@@ -1972,9 +2095,21 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 		if (first) return first
 		const done = await new Promise<boolean>((resolve) => {
 			const waiters = this.#resultWaiters.get(input.runId) ?? []
-			waiters.push({ resolve })
+			const waiter = { resolve }
+			waiters.push(waiter)
 			this.#resultWaiters.set(input.runId, waiters)
-			setTimeout(() => resolve(false), Math.max(0, input.waitMs))
+			setTimeout(
+				() => {
+					// A caller that stopped waiting no longer settles the run.
+					const left = (this.#resultWaiters.get(input.runId) ?? []).filter(
+						(entry) => entry !== waiter,
+					)
+					if (left.length > 0) this.#resultWaiters.set(input.runId, left)
+					else this.#resultWaiters.delete(input.runId)
+					resolve(false)
+				},
+				Math.max(0, input.waitMs),
+			)
 		})
 		void done
 		return read() ?? { state: 'pending' }
@@ -2598,15 +2733,13 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 			}
 			await Promise.all(records)
 		}
-		for (const run of stale) {
-			if (
-				this.#finishRun(run.run_id, 'lost', {
-					failureReason: 'execution_context_lost',
-					errorSummary: lostSummary,
-				})
-			) {
-				await this.#finishRunRecord(run, { lost: true })
-			}
+		const unready = this.#unreadyRuns(
+			'started_at + ? <= ?',
+			ecpRunReadyWindowMs,
+			now,
+		)
+		for (const run of [...stale, ...unready]) {
+			await this.#loseRun(run)
 		}
 		nextState(runDispatchState, 'dispatched', { type: 'ABORT' })
 		this.ctx.storage.sql.exec(
@@ -2642,6 +2775,15 @@ export class ExecutionContextSessionV1Base extends DurableObject<Env> {
 							next + ecpLostAfterDeadlineMs,
 						)
 			await this.#ensureAlarm(Math.max(now + 1000, recheckAt))
+		}
+		const unreadySince = this.ctx.storage.sql
+			.exec<{ at: number | null }>(
+				`SELECT MIN(started_at) AS at FROM runs
+				 WHERE state = 'committed' AND ready_sid IS NOT NULL AND ready_at IS NULL`,
+			)
+			.one().at
+		if (unreadySince !== null) {
+			await this.#ensureAlarm(unreadySince + ecpRunReadyWindowMs)
 		}
 	}
 }
