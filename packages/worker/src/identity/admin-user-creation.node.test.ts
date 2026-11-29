@@ -1,11 +1,23 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { adminCreateUserWithPasswordSetup } from './admin-user-creation.ts'
 import { adminPasswordSetupTokenExpiryMs } from './password-reset-tokens.ts'
 import { getUsernameValidationError } from './username.ts'
+
+vi.mock(import('./mail-domain-acceptance.ts'), async (importOriginal) => {
+	const actual = await importOriginal()
+	return {
+		...actual,
+		lookupMailDomainAcceptance: (domain, fetchImpl) =>
+			fetchImpl === globalThis.fetch
+				? Effect.succeed({ ok: true })
+				: actual.lookupMailDomainAcceptance(domain, fetchImpl),
+	}
+})
 
 const setupLinkOrigin = 'https://kody.example/admin/users'
 
