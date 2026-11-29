@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import {
 	dnsSafeUsernamePattern,
 	isDnsSafeUsername,
@@ -25,10 +26,19 @@ export function parsePackageAppOauthClientId(
 	if (!trimmed) return null
 	// Query/form parsers usually decode once already; a second decode must not
 	// throw (e.g. `%ZZ`) or authorize returns 500 instead of invalid_client.
-	try {
-		trimmed = decodeURIComponent(trimmed)
-	} catch {
-		return null
+	{
+		const outcome1 = Result.match(
+			Result.try(() => {
+				trimmed = decodeURIComponent(trimmed)
+			}),
+			{
+				onSuccess: (value) => value,
+				onFailure: () => {
+					return ['return', null] as const
+				},
+			},
+		)
+		if (outcome1) return outcome1[1]
 	}
 	trimmed = trimmed.trim()
 	if (!trimmed) return null

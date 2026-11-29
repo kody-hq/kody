@@ -1,3 +1,6 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { d1, kv, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { auditDatabaseFromEnv, logAuditEvent } from '#worker/audit-log.ts'
 import { deferWork } from '#worker/deferred-work.ts'
@@ -51,40 +54,54 @@ function decisionKey(input: {
 }
 
 /** Live org `access_epoch`, or null when the org is gone. */
-export async function readOrgAccessEpoch(db: D1Database, orgId: string) {
-	const row = await db
-		.prepare(
-			`SELECT access_epoch FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(orgId)
-		.first<{ access_epoch: number }>()
+export const readOrgAccessEpoch = Effect.fn(
+	'package-app-access-decision.readOrgAccessEpoch',
+)(function* (db: D1Database, orgId: string) {
+	const row = yield* d1(
+		'package-app-access-decision.readOrgAccessEpoch.first',
+		() =>
+			db
+				.prepare(
+					`SELECT access_epoch FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`,
+				)
+				.bind(orgId)
+				.first<{ access_epoch: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row ? Number(row.access_epoch) || 0 : null
-}
+})
 
 /**
  * Cached decision for this epoch, or null on a miss. A KV failure is also a
  * miss: the caller then runs the full D1 access check, so nothing is ever
  * allowed without a successful verification.
  */
-export async function readCachedPackageAppAccessDecision(input: {
+export const readCachedPackageAppAccessDecision = Effect.fn(
+	'package-app-access-decision.readCachedPackageAppAccessDecision',
+)(function* (input: {
 	env: Env
 	orgId: string
 	epoch: number
 	visitorId: string
 	appId: string | null
 	profileId: string | null
-}): Promise<PackageAppAccessDecision | null> {
-	try {
-		const stored = await input.env.BUNDLE_ARTIFACTS_KV.get(
-			decisionKey(input),
-			'json',
-		)
+}): Effect.fn.Return<PackageAppAccessDecision | null, unknown> {
+	return yield* Effect.gen(function* () {
+		const stored = yield* kv(
+			'package-app-access-decision.readCachedPackageAppAccessDecision.get',
+			() => input.env.BUNDLE_ARTIFACTS_KV.get(decisionKey(input), 'json'),
+		).pipe(Effect.mapError(outboundCause))
 		return isDecision(stored) ? stored : null
-	} catch (error) {
-		console.warn('package-app-access-decision-read-failed', error)
-		return null
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				const error = Cause.squash(cause)
+				console.warn('package-app-access-decision-read-failed', error)
+				return null
+			}),
+		),
+	)
+})
 
 export function cachePackageAppAccessDecision(input: {
 	env: Env

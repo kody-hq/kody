@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import {
 	ownerIdFromStored,
@@ -42,15 +43,17 @@ function envWith(keys: string | undefined) {
 }
 
 async function mint(env: Env, overrides: { now?: number } = {}) {
-	return await mintPackageAppTicketCookie({
-		env,
-		host,
-		slug,
-		sessionIssuedAt: session.issuedAt,
-		grant,
-		secure: true,
-		now: overrides.now ?? now,
-	})
+	return await runEdge(
+		mintPackageAppTicketCookie({
+			env,
+			host,
+			slug,
+			sessionIssuedAt: session.issuedAt,
+			grant,
+			secure: true,
+			now: overrides.now ?? now,
+		}),
+	)
 }
 
 function requestWith(setCookie: string) {
@@ -70,15 +73,17 @@ async function read(
 		now: number
 	}> = {},
 ) {
-	return await readPackageAppTicket({
-		request,
-		env,
-		host: overrides.host ?? host,
-		slug: overrides.slug ?? slug,
-		session: overrides.session ?? session,
-		secure: true,
-		now: overrides.now ?? now,
-	})
+	return await runEdge(
+		readPackageAppTicket({
+			request,
+			env,
+			host: overrides.host ?? host,
+			slug: overrides.slug ?? slug,
+			session: overrides.session ?? session,
+			secure: true,
+			now: overrides.now ?? now,
+		}),
+	)
 }
 
 beforeEach(() => {

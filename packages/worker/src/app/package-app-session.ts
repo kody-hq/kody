@@ -1,3 +1,11 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	isolateCollection,
 	isolateState,
@@ -86,13 +94,13 @@ export type ParsedPackageAppSession = {
 	expiresAt: number
 }
 
-export function remainingCookieMaxAgeSeconds(
-	expiresAt: number,
-	now = Date.now(),
-) {
+export const remainingCookieMaxAgeSeconds = Effect.fn(
+	'package-app-session.remainingCookieMaxAgeSeconds',
+)(function* (expiresAt: number, now: number | undefined = undefined) {
+	now ??= yield* Clock.currentTimeMillis
 	const remaining = Math.floor((expiresAt - now) / 1000)
 	return remaining > 0 ? remaining : null
-}
+})
 
 const cachedSecret = isolateState(
 	(): { sourceSecret: string; derivedSecret: string } | null => null,
@@ -102,32 +110,38 @@ const cookieCache = isolateCollection(
 	new Map<string, ReturnType<typeof createCookie>>(),
 )
 
-async function getDerivedSecret(env: Env) {
-	const secret = env.COOKIE_SECRET?.trim()
-	if (!secret) {
-		throw new Error('Missing COOKIE_SECRET for package app session signing.')
-	}
-	if (cachedSecret.current?.sourceSecret === secret)
-		return cachedSecret.current.derivedSecret
-	const derivedSecret = await sha256Base64Url(
-		`${packageAppSessionSecretPurpose}:${secret}`,
-	)
-	cachedSecret.current = { sourceSecret: secret, derivedSecret }
-	cookieCache.clear()
-	return derivedSecret
-}
+const getDerivedSecret = Effect.fn('package-app-session.getDerivedSecret')(
+	function* (env: Env) {
+		const secret = env.COOKIE_SECRET?.trim()
+		if (!secret) {
+			return yield* Effect.fail(
+				new Error('Missing COOKIE_SECRET for package app session signing.'),
+			)
+		}
+		if (cachedSecret.current?.sourceSecret === secret)
+			return cachedSecret.current.derivedSecret
+		const derivedSecret = yield* legacy('sha256.sha256Base64Url', () =>
+			sha256Base64Url(`${packageAppSessionSecretPurpose}:${secret}`),
+		)
+		cachedSecret.current = { sourceSecret: secret, derivedSecret }
+		cookieCache.clear()
+		return derivedSecret
+	},
+)
 
-async function packageAppSessionCookieName(slug: string, secure: boolean) {
-	const appTag = (await sha256Base64Url(slug.trim().toLowerCase())).slice(0, 12)
+const packageAppSessionCookieName = Effect.fn(
+	'package-app-session.packageAppSessionCookieName',
+)(function* (slug: string, secure: boolean) {
+	const appTag = (yield* legacy('sha256.sha256Base64Url', () =>
+		sha256Base64Url(slug.trim().toLowerCase()),
+	)).slice(0, 12)
 	return `${secure ? securePackageAppSessionCookiePrefix : insecurePackageAppSessionCookiePrefix}${appTag}`
-}
+})
 
-async function getNamedPackageAppSessionCookie(
-	env: Env,
-	name: string,
-	secure: boolean,
-) {
-	const derivedSecret = await getDerivedSecret(env)
+const getNamedPackageAppSessionCookie = Effect.fn(
+	'package-app-session.getNamedPackageAppSessionCookie',
+)(function* (env: Env, name: string, secure: boolean) {
+	const derivedSecret = yield* getDerivedSecret(env)
 	const cacheKey = `${secure ? 's' : 'i'}:${name}:${derivedSecret}`
 	const cached = cookieCache.get(cacheKey)
 	if (cached) return cached
@@ -141,19 +155,17 @@ async function getNamedPackageAppSessionCookie(
 	})
 	cookieCache.set(cacheKey, cookie)
 	return cookie
-}
+})
 
-async function getPackageAppSessionCookie(
-	env: Env,
-	slug: string,
-	secure: boolean,
-) {
-	return await getNamedPackageAppSessionCookie(
+const getPackageAppSessionCookie = Effect.fn(
+	'package-app-session.getPackageAppSessionCookie',
+)(function* (env: Env, slug: string, secure: boolean) {
+	return yield* getNamedPackageAppSessionCookie(
 		env,
-		await packageAppSessionCookieName(slug, secure),
+		yield* packageAppSessionCookieName(slug, secure),
 		secure,
 	)
-}
+})
 
 function isStoredPackageAppSession(
 	value: unknown,
@@ -180,18 +192,24 @@ function isStoredPackageAppSession(
 	)
 }
 
-function expireCookieHeader(
-	cookie: ReturnType<typeof createCookie>,
-	secure: boolean,
-) {
-	return cookie.serialize('', {
-		secure,
-		maxAge: 0,
-		expires: new Date(0),
-	})
-}
+const expireCookieHeader = Effect.fn('package-app-session.expireCookieHeader')(
+	function* (cookie: ReturnType<typeof createCookie>, secure: boolean) {
+		return yield* outbound(
+			'package-app-session.expireCookieHeader.serialize',
+			() =>
+				cookie.serialize('', {
+					secure,
+					maxAge: 0,
+					expires: new Date(0),
+				}),
+			{ timeout: '30 seconds' },
+		).pipe(Effect.mapError(outboundCause))
+	},
+)
 
-export async function createPackageAppSessionCookie(input: {
+export const createPackageAppSessionCookie = Effect.fn(
+	'package-app-session.createPackageAppSessionCookie',
+)(function* (input: {
 	env: Env
 	session: PackageAppSession
 	/** Package leaf this session authorizes on this host. */
@@ -199,47 +217,62 @@ export async function createPackageAppSessionCookie(input: {
 	secure: boolean
 	expiresAt: number
 	now?: number
-}): Promise<Array<string>> {
-	const now = input.now ?? Date.now()
-	const maxAge = remainingCookieMaxAgeSeconds(input.expiresAt, now)
+}): Effect.fn.Return<Array<string>, unknown> {
+	const now = input.now ?? (yield* Clock.currentTimeMillis)
+	const maxAge = yield* remainingCookieMaxAgeSeconds(input.expiresAt, now)
 	if (maxAge == null) {
-		throw new Error('Package app session expiresAt is not in the future.')
+		return yield* Effect.fail(
+			new Error('Package app session expiresAt is not in the future.'),
+		)
 	}
 	const slug = input.slug.trim().toLowerCase()
 	const { credential } = input.session
 	const host = input.session.host?.trim().toLowerCase()
 	if (credential && !host) {
-		throw new Error('An agent package app session needs the host it is for.')
+		return yield* Effect.fail(
+			new Error('An agent package app session needs the host it is for.'),
+		)
 	}
-	const cookie = await getPackageAppSessionCookie(input.env, slug, input.secure)
-	const setCookie = await cookie.serialize(
-		JSON.stringify({
-			v: 3,
-			stableUserId: input.session.stableUserId,
-			pkgUsername: input.session.username,
-			app: slug,
-			issuedAt: now,
-			expiresAt: input.expiresAt,
-			...(credential ? { credential, host } : {}),
-		} satisfies StoredPackageAppSession),
-		{ secure: input.secure, maxAge },
+	const cookie = yield* getPackageAppSessionCookie(
+		input.env,
+		slug,
+		input.secure,
 	)
+	const setCookie = yield* outbound(
+		'package-app-session.createPackageAppSessionCookie.serialize',
+		() =>
+			cookie.serialize(
+				JSON.stringify({
+					v: 3,
+					stableUserId: input.session.stableUserId,
+					pkgUsername: input.session.username,
+					app: slug,
+					issuedAt: now,
+					expiresAt: input.expiresAt,
+					...(credential ? { credential, host } : {}),
+				} satisfies StoredPackageAppSession),
+				{ secure: input.secure, maxAge },
+			),
+		{ timeout: '30 seconds' },
+	).pipe(Effect.mapError(outboundCause))
 	return [setCookie]
-}
+})
 
 /** Clears the per-app session cookie for `slug`. */
-export async function destroyPackageAppSessionCookie(input: {
+export const destroyPackageAppSessionCookie = Effect.fn(
+	'package-app-session.destroyPackageAppSessionCookie',
+)(function* (input: {
 	env: Env
 	slug: string
 	secure: boolean
-}): Promise<Array<string>> {
-	const cookie = await getPackageAppSessionCookie(
+}): Effect.fn.Return<Array<string>, unknown> {
+	const cookie = yield* getPackageAppSessionCookie(
 		input.env,
 		input.slug,
 		input.secure,
 	)
-	return [await expireCookieHeader(cookie, input.secure)]
-}
+	return [yield* expireCookieHeader(cookie, input.secure)]
+})
 
 function parseStoredPackageAppSession(
 	stored: unknown,
@@ -248,28 +281,34 @@ function parseStoredPackageAppSession(
 	requestHost: string,
 ): ParsedPackageAppSession | null {
 	if (!stored || typeof stored !== 'string') return null
-	try {
-		const parsed: unknown = JSON.parse(stored)
-		if (!isStoredPackageAppSession(parsed)) return null
-		if (parsed.app !== expectedSlug) return null
-		if (parsed.credential && parsed.host !== requestHost) return null
-		if (parsed.expiresAt <= now) {
-			return null
-		}
-		return {
-			session: {
-				stableUserId: parsed.stableUserId,
-				username: parsed.pkgUsername,
-				...(parsed.credential
-					? { credential: parsed.credential, host: parsed.host }
-					: {}),
+	return Result.match(
+		Result.try(() => {
+			const parsed: unknown = JSON.parse(stored)
+			if (!isStoredPackageAppSession(parsed)) return null
+			if (parsed.app !== expectedSlug) return null
+			if (parsed.credential && parsed.host !== requestHost) return null
+			if (parsed.expiresAt <= now) {
+				return null
+			}
+			return {
+				session: {
+					stableUserId: parsed.stableUserId,
+					username: parsed.pkgUsername,
+					...(parsed.credential
+						? { credential: parsed.credential, host: parsed.host }
+						: {}),
+				},
+				issuedAt: parsed.issuedAt,
+				expiresAt: parsed.expiresAt,
+			}
+		}),
+		{
+			onSuccess: (value) => value,
+			onFailure: () => {
+				return null
 			},
-			issuedAt: parsed.issuedAt,
-			expiresAt: parsed.expiresAt,
-		}
-	} catch {
-		return null
-	}
+		},
+	)
 }
 
 function cookieHeaderHasName(cookieHeader: string, name: string) {
@@ -279,13 +318,15 @@ function cookieHeaderHasName(cookieHeader: string, name: string) {
 	})
 }
 
-export async function readPackageAppSession(input: {
+export const readPackageAppSession = Effect.fn(
+	'package-app-session.readPackageAppSession',
+)(function* (input: {
 	request: Request
 	env: Env
 	/** Package leaf whose per-app session should be read. */
 	slug: string
 	now?: number
-}): Promise<ParsedPackageAppSession | null> {
+}): Effect.fn.Return<ParsedPackageAppSession | null, unknown> {
 	const cookieHeader = input.request.headers.get('Cookie')
 	if (!cookieHeader) return null
 
@@ -294,17 +335,21 @@ export async function readPackageAppSession(input: {
 	// the unprefixed hashed names exist only for plain-HTTP local dev.
 	const secure = isSecureRequest(input.request)
 	const slug = input.slug.trim().toLowerCase()
-	const appCookieName = await packageAppSessionCookieName(slug, secure)
+	const appCookieName = yield* packageAppSessionCookieName(slug, secure)
 	if (!cookieHeaderHasName(cookieHeader, appCookieName)) {
 		return null
 	}
 
-	const now = input.now ?? Date.now()
-	const appCookie = await getPackageAppSessionCookie(input.env, slug, secure)
+	const now = input.now ?? (yield* Clock.currentTimeMillis)
+	const appCookie = yield* getPackageAppSessionCookie(input.env, slug, secure)
 	return parseStoredPackageAppSession(
-		await appCookie.parse(cookieHeader),
+		yield* outbound(
+			'package-app-session.readPackageAppSession.parse',
+			() => appCookie.parse(cookieHeader),
+			{ timeout: '10 seconds' },
+		).pipe(Effect.mapError(outboundCause)),
 		now,
 		slug,
 		new URL(input.request.url).host.toLowerCase(),
 	)
-}
+})

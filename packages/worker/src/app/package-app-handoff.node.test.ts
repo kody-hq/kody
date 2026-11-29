@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { expect, test } from 'vitest'
 import {
@@ -51,12 +52,14 @@ function mintToken(
 	env: Env,
 	input: { now?: number; sessionExpiresAt?: number } = {},
 ) {
-	return createPackageAppHandoffToken({
-		env,
-		claims,
-		sessionExpiresAt: input.sessionExpiresAt ?? sessionExpiresAt,
-		now: input.now,
-	})
+	return runEdge(
+		createPackageAppHandoffToken({
+			env,
+			claims,
+			sessionExpiresAt: input.sessionExpiresAt ?? sessionExpiresAt,
+			now: input.now,
+		}),
+	)
 }
 
 test('handoff tokens are single use, short lived, and bound to one user and package', async () => {
@@ -65,7 +68,8 @@ test('handoff tokens are single use, short lived, and bound to one user and pack
 	const consume = (
 		token: string,
 		input: { env?: Env; expected?: typeof expected; now?: number } = {},
-	) => consumePackageAppHandoffToken({ env, token, expected, ...input })
+	) =>
+		runEdge(consumePackageAppHandoffToken({ env, token, expected, ...input }))
 
 	const token = await mintToken(env)
 	await expect(consume(token)).resolves.toStrictEqual(consumed)
@@ -166,12 +170,14 @@ test('the package-app session cookie is not interchangeable with the app session
 		url = 'https://owner.kodyapps.dev/packages/x',
 		slug = appSlug,
 	) =>
-		readPackageAppSession({
-			request: new Request(url, { headers: { Cookie: cookie } }),
-			env,
-			slug,
-			now,
-		})
+		runEdge(
+			readPackageAppSession({
+				request: new Request(url, { headers: { Cookie: cookie } }),
+				env,
+				slug,
+				now,
+			}),
+		)
 	const localUrl = 'http://owner.packages.localhost/packages/x'
 
 	// Secure requests get a per-app `__Host-` name, which browsers only accept
@@ -180,14 +186,16 @@ test('the package-app session cookie is not interchangeable with the app session
 	const now = 1_700_000_000_000
 	const expiresAt = now + 3 * 60 * 60 * 1000
 	const mintCookies = (secure: boolean, cookieExpiresAt: number) =>
-		createPackageAppSessionCookie({
-			env,
-			...ownerSession,
-			slug: appSlug,
-			secure,
-			now,
-			expiresAt: cookieExpiresAt,
-		})
+		runEdge(
+			createPackageAppSessionCookie({
+				env,
+				...ownerSession,
+				slug: appSlug,
+				secure,
+				now,
+				expiresAt: cookieExpiresAt,
+			}),
+		)
 	const setCookies = await mintCookies(true, expiresAt)
 	const setCookie = setCookies[0] ?? ''
 	const attributes = [

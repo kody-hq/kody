@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	consumePackageAppOauthCode,
@@ -29,7 +30,7 @@ function createTestEnv() {
 						sql.includes('expires_at <=')
 					) {
 						const nowIso = String(binds[0])
-						for (const [hash, row] of [...rows.entries()]) {
+						for (const [hash, row] of rows) {
 							if (row.expiresAt <= nowIso) rows.delete(hash)
 						}
 					}
@@ -59,115 +60,133 @@ function createTestEnv() {
 test('package-app OAuth codes are single-use, PKCE-bound, and redirect-bound', async () => {
 	const env = createTestEnv()
 	const verifier = 'test-verifier-value-32chars-minimum!!'
-	const challenge = await createS256CodeChallenge(verifier)
+	const challenge = await runEdge(createS256CodeChallenge(verifier))
 	expect(challenge).toBe(await sha256Base64Url(verifier))
 
-	const minted = await mintPackageAppOauthCode({
-		env,
-		record: {
-			personId: '1'.repeat(64),
-			username: 'visitor',
-			orgUsername: 'owner',
-			kodyId: 'demo',
-			redirectUri: 'https://owner.kody.run/_kody/auth/callback',
-			codeChallenge: challenge,
-			scopes: ['profile'],
-			sessionExpiresAt: Date.now() + 60_000,
-		},
-	})
+	const minted = await runEdge(
+		mintPackageAppOauthCode({
+			env,
+			record: {
+				personId: '1'.repeat(64),
+				username: 'visitor',
+				orgUsername: 'owner',
+				kodyId: 'demo',
+				redirectUri: 'https://owner.kody.run/_kody/auth/callback',
+				codeChallenge: challenge,
+				scopes: ['profile'],
+				sessionExpiresAt: Date.now() + 60_000,
+			},
+		}),
+	)
 	expect(minted?.code).toBeTruthy()
 
-	const consumed = await consumePackageAppOauthCode({
-		env,
-		code: minted!.code,
-		redirectUri: 'https://owner.kody.run/_kody/auth/callback',
-		codeVerifier: verifier,
-	})
-	expect(consumed?.orgUsername).toBe('owner')
-	expect(consumed?.kodyId).toBe('demo')
-
-	await expect(
+	const consumed = await runEdge(
 		consumePackageAppOauthCode({
 			env,
 			code: minted!.code,
 			redirectUri: 'https://owner.kody.run/_kody/auth/callback',
 			codeVerifier: verifier,
 		}),
+	)
+	expect(consumed?.orgUsername).toBe('owner')
+	expect(consumed?.kodyId).toBe('demo')
+
+	await expect(
+		runEdge(
+			consumePackageAppOauthCode({
+				env,
+				code: minted!.code,
+				redirectUri: 'https://owner.kody.run/_kody/auth/callback',
+				codeVerifier: verifier,
+			}),
+		),
 	).resolves.toBeNull()
 
-	const second = await mintPackageAppOauthCode({
-		env,
-		record: {
-			personId: '1'.repeat(64),
-			username: 'visitor',
-			orgUsername: 'owner',
-			kodyId: 'demo',
-			redirectUri: 'https://owner.kody.run/_kody/auth/callback',
-			codeChallenge: challenge,
-			scopes: ['profile'],
-			sessionExpiresAt: Date.now() + 60_000,
-		},
-	})
-	await expect(
-		consumePackageAppOauthCode({
+	const second = await runEdge(
+		mintPackageAppOauthCode({
 			env,
-			code: second!.code,
-			redirectUri: 'https://evil.example/_kody/auth/callback',
-			codeVerifier: verifier,
+			record: {
+				personId: '1'.repeat(64),
+				username: 'visitor',
+				orgUsername: 'owner',
+				kodyId: 'demo',
+				redirectUri: 'https://owner.kody.run/_kody/auth/callback',
+				codeChallenge: challenge,
+				scopes: ['profile'],
+				sessionExpiresAt: Date.now() + 60_000,
+			},
 		}),
+	)
+	await expect(
+		runEdge(
+			consumePackageAppOauthCode({
+				env,
+				code: second!.code,
+				redirectUri: 'https://evil.example/_kody/auth/callback',
+				codeVerifier: verifier,
+			}),
+		),
 	).resolves.toBeNull()
 
-	const third = await mintPackageAppOauthCode({
-		env,
-		record: {
-			personId: '1'.repeat(64),
-			username: 'visitor',
-			orgUsername: 'owner',
-			kodyId: 'demo',
-			redirectUri: 'https://owner.kody.run/_kody/auth/callback',
-			codeChallenge: challenge,
-			scopes: ['profile'],
-			sessionExpiresAt: Date.now() + 60_000,
-		},
-	})
-	await expect(
-		consumePackageAppOauthCode({
+	const third = await runEdge(
+		mintPackageAppOauthCode({
 			env,
-			code: third!.code,
-			redirectUri: 'https://owner.kody.run/_kody/auth/callback',
-			codeVerifier: 'wrong-verifier',
+			record: {
+				personId: '1'.repeat(64),
+				username: 'visitor',
+				orgUsername: 'owner',
+				kodyId: 'demo',
+				redirectUri: 'https://owner.kody.run/_kody/auth/callback',
+				codeChallenge: challenge,
+				scopes: ['profile'],
+				sessionExpiresAt: Date.now() + 60_000,
+			},
 		}),
+	)
+	await expect(
+		runEdge(
+			consumePackageAppOauthCode({
+				env,
+				code: third!.code,
+				redirectUri: 'https://owner.kody.run/_kody/auth/callback',
+				codeVerifier: 'wrong-verifier',
+			}),
+		),
 	).resolves.toBeNull()
 })
 
 test('mint cleans up expired package-app OAuth codes', async () => {
 	const env = createTestEnv()
 	const verifier = 'test-verifier-value-32chars-minimum!!'
-	const challenge = await createS256CodeChallenge(verifier)
+	const challenge = await runEdge(createS256CodeChallenge(verifier))
 	const past = Date.now() - 120_000
-	const stale = await mintPackageAppOauthCode({
-		env,
-		now: past,
-		record: {
-			personId: '1'.repeat(64),
-			username: 'visitor',
-			orgUsername: 'owner',
-			kodyId: 'demo',
-			redirectUri: 'https://owner.kody.run/_kody/auth/callback',
-			codeChallenge: challenge,
-			scopes: ['profile'],
-			sessionExpiresAt: past + 60_000,
-		},
-	})
+	const stale = await runEdge(
+		mintPackageAppOauthCode({
+			env,
+			now: past,
+			record: {
+				personId: '1'.repeat(64),
+				username: 'visitor',
+				orgUsername: 'owner',
+				kodyId: 'demo',
+				redirectUri: 'https://owner.kody.run/_kody/auth/callback',
+				codeChallenge: challenge,
+				scopes: ['profile'],
+				sessionExpiresAt: past + 60_000,
+			},
+		}),
+	)
 	expect(stale?.code).toBeTruthy()
 
-	await deleteExpiredPackageAppOauthCodes({ env, now: Date.now() })
+	await runEdge(deleteExpiredPackageAppOauthCodes({ env, now: Date.now() }))
 	await expect(
-		consumePackageAppOauthCode({
-			env,
-			code: stale!.code,
-			redirectUri: 'https://owner.kody.run/_kody/auth/callback',
-			codeVerifier: verifier,
-		}),
+		runEdge(
+			consumePackageAppOauthCode({
+				env,
+				code: stale!.code,
+				redirectUri: 'https://owner.kody.run/_kody/auth/callback',
+				codeVerifier: verifier,
+			}),
+		),
 	).resolves.toBeNull()
 })

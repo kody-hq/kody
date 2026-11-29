@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { quoteSqlIdentifier } from '@kody-internal/shared/sql-literals.ts'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
@@ -288,7 +289,9 @@ test('platform feedback retention prunes terminal rows in bounded batches and ru
 
 	for (const expected of [1, 1, 0]) {
 		expect(
-			await prunePlatformFeedbackForRetention({ db, now, batchSize: 1 }),
+			await runEdge(
+				prunePlatformFeedbackForRetention({ db, now, batchSize: 1 }),
+			),
 		).toEqual({ selected: expected, deleted: expected })
 	}
 	const survivors = [
@@ -299,7 +302,7 @@ test('platform feedback retention prunes terminal rows in bounded batches and ru
 	expect(selectColumn(sqlite, 'platform_feedback', 'id')).toEqual(survivors)
 
 	insertResolvedFeedback(sqlite, ['runner-delete'])
-	const result = await pruneRetention({ env: retentionEnv(db), now })
+	const result = await runEdge(pruneRetention({ env: retentionEnv(db), now }))
 	expect(result.platformFeedback).toBe(1)
 	expect(result.agentPackageConversationUses).toBe(0)
 	expect(result.batchesPerTable['platform_feedback']).toBe(1)
@@ -389,7 +392,10 @@ test('memory suppression, audit, stripe webhook, and agent package use retention
 		pruneStripeWebhookEventsForRetention,
 		pruneAgentPackageConversationUsesForRetention,
 	]) {
-		expect(await prune({ db, now })).toEqual({ selected: 1, deleted: 1 })
+		expect(await runEdge(prune({ db, now }))).toEqual({
+			selected: 1,
+			deleted: 1,
+		})
 	}
 	expect(
 		selectColumn(sqlite, 'mcp_memory_conversation_suppressions', 'memory_id'),
@@ -422,11 +428,13 @@ test('retention prune reports selected separately from deleted when rows vanish 
 	insertResolvedFeedback(sqlite, feedbackIds(2))
 
 	expect(
-		await prunePlatformFeedbackForRetention({
-			db: dbWithVanishingRow,
-			now,
-			batchSize: 2,
-		}),
+		await runEdge(
+			prunePlatformFeedbackForRetention({
+				db: dbWithVanishingRow,
+				now,
+				batchSize: 2,
+			}),
+		),
 	).toEqual({ selected: 2, deleted: 1 })
 })
 
@@ -445,7 +453,7 @@ test('usage rollup and feature flag exposure retention respect month and day bou
 			now.toISOString(),
 		]),
 	)
-	expect(await pruneUsageRollupsForRetention({ db, now })).toEqual({
+	expect(await runEdge(pruneUsageRollupsForRetention({ db, now }))).toEqual({
 		selected: 1,
 		deleted: 1,
 	})
@@ -481,7 +489,9 @@ test('usage rollup and feature flag exposure retention respect month and day bou
 			now.toISOString(),
 		]),
 	)
-	expect(await pruneFeatureFlagExposuresForRetention({ db, now })).toEqual({
+	expect(
+		await runEdge(pruneFeatureFlagExposuresForRetention({ db, now })),
+	).toEqual({
 		selected: 1,
 		deleted: 1,
 	})
@@ -598,11 +608,13 @@ test('published bundle artifact retention deletes stale rows, KV blobs, and sour
 	])
 
 	expect(
-		await prunePublishedBundleArtifactsForRetention({
-			env,
-			now,
-			batchSize: 10,
-		}),
+		await runEdge(
+			prunePublishedBundleArtifactsForRetention({
+				env,
+				now,
+				batchSize: 10,
+			}),
+		),
 	).toEqual({
 		deletedRows: 1,
 		deletedKvKeys: 1,
@@ -658,7 +670,9 @@ test("published bundle retention deletes a commit's linked dependency modules wi
 		artifactRow('kept-new', 'source-kept', 'commit-old', stale - 1),
 	])
 
-	await prunePublishedBundleArtifactsForRetention({ env, now, batchSize: 10 })
+	await runEdge(
+		prunePublishedBundleArtifactsForRetention({ env, now, batchSize: 10 }),
+	)
 
 	expect(selectColumn(sqlite, 'published_bundle_artifacts', 'id')).toEqual([
 		'kept-new',
@@ -695,11 +709,13 @@ test('published bundle retention keeps artifacts while entity_sources are soft-d
 	])
 
 	expect(
-		await prunePublishedBundleArtifactsForRetention({
-			env,
-			now,
-			batchSize: 10,
-		}),
+		await runEdge(
+			prunePublishedBundleArtifactsForRetention({
+				env,
+				now,
+				batchSize: 10,
+			}),
+		),
 	).toEqual({
 		deletedRows: 0,
 		deletedKvKeys: 0,
@@ -744,11 +760,13 @@ test('published bundle retention keeps the serving commit while a newer publish 
 	])
 
 	expect(
-		await prunePublishedBundleArtifactsForRetention({
-			env,
-			now,
-			batchSize: 10,
-		}),
+		await runEdge(
+			prunePublishedBundleArtifactsForRetention({
+				env,
+				now,
+				batchSize: 10,
+			}),
+		),
 	).toEqual({
 		deletedRows: 1,
 		deletedKvKeys: 1,
@@ -797,11 +815,13 @@ test('published bundle retention keeps the commit an active community listing pi
 	])
 
 	expect(
-		await prunePublishedBundleArtifactsForRetention({
-			env,
-			now,
-			batchSize: 10,
-		}),
+		await runEdge(
+			prunePublishedBundleArtifactsForRetention({
+				env,
+				now,
+				batchSize: 10,
+			}),
+		),
 	).toEqual({
 		deletedRows: 2,
 		deletedKvKeys: 2,
@@ -862,11 +882,13 @@ test('published bundle artifact retention rechecks staleness before deleting sel
 	])
 
 	expect(
-		await prunePublishedBundleArtifactsForRetention({
-			env,
-			now,
-			batchSize: 10,
-		}),
+		await runEdge(
+			prunePublishedBundleArtifactsForRetention({
+				env,
+				now,
+				batchSize: 10,
+			}),
+		),
 	).toEqual({
 		deletedRows: 0,
 		deletedKvKeys: 0,
@@ -887,13 +909,13 @@ test('retention pruning deletes one configured batch per table invocation and ch
 	const db = createD1FromSqlite(sqlite, { maxBindings: 100 })
 	const old = (offset = 0) => daysAgo(auditEventRetentionDays + 1 + offset)
 	insertAuditEvents(sqlite, [old(0), old(1), old(2)])
-	expect(await pruneAuditEventsForRetention({ db, now, batchSize: 2 })).toEqual(
-		{ selected: 2, deleted: 2 },
-	)
+	expect(
+		await runEdge(pruneAuditEventsForRetention({ db, now, batchSize: 2 })),
+	).toEqual({ selected: 2, deleted: 2 })
 	expect(selectColumn(sqlite, 'audit_events', 'timestamp')).toHaveLength(1)
-	expect(await pruneAuditEventsForRetention({ db, now, batchSize: 2 })).toEqual(
-		{ selected: 1, deleted: 1 },
-	)
+	expect(
+		await runEdge(pruneAuditEventsForRetention({ db, now, batchSize: 2 })),
+	).toEqual({ selected: 1, deleted: 1 })
 	expect(selectColumn(sqlite, 'audit_events', 'timestamp')).toEqual([])
 
 	insertAuditEvents(
@@ -901,7 +923,7 @@ test('retention pruning deletes one configured batch per table invocation and ch
 		Array.from({ length: 101 }, () => old()),
 	)
 	expect(
-		await pruneAuditEventsForRetention({ db, now, batchSize: 101 }),
+		await runEdge(pruneAuditEventsForRetention({ db, now, batchSize: 101 })),
 	).toEqual({ selected: 101, deleted: 101 })
 	expect(selectColumn(sqlite, 'audit_events', 'timestamp')).toEqual([])
 })
@@ -915,10 +937,12 @@ test('retention run loops batches per table until backlogs are drained', async (
 		Array.from({ length: 300 }, () => daysAgo(auditEventRetentionDays + 1)),
 	)
 
-	const result = await pruneRetention({
-		env: retentionEnv(app.db, audit.db),
-		now,
-	})
+	const result = await runEdge(
+		pruneRetention({
+			env: retentionEnv(app.db, audit.db),
+			now,
+		}),
+	)
 
 	expect(result.platformFeedback).toBe(501)
 	expect(result.auditEvents).toBe(300)
@@ -934,11 +958,13 @@ test('retention run gives every table one batch and stops when the budget is exh
 	insertResolvedFeedback(sqlite, feedbackIds(300))
 	insertAuditEvents(sqlite, [daysAgo(auditEventRetentionDays + 1)])
 
-	const result = await pruneRetention({
-		env: retentionEnv(db),
-		now,
-		timeBudgetMs: 0,
-	})
+	const result = await runEdge(
+		pruneRetention({
+			env: retentionEnv(db),
+			now,
+			timeBudgetMs: 0,
+		}),
+	)
 
 	// The first round-robin pass always completes so a hot table cannot starve
 	// the others, then the exhausted budget stops further passes.

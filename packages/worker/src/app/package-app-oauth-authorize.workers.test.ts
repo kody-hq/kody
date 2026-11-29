@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { ensurePackageAppCustomHostnamesTestSchema } from '#worker/test-support/package-app-custom-hostnames-test-schema.ts'
@@ -9,6 +10,9 @@ import {
 import { handlePackageAppOauthAuthorizeRequest } from '#app/package-app-oauth-authorize.ts'
 import { packageAppOauthPaths } from '#universal/package-app-oauth-paths.ts'
 import { createS256CodeChallenge } from '#app/package-app-oauth-pkce-cookie.ts'
+import type * as ModuleArtifacts from '#worker/package-invocations/module-artifacts.ts'
+import type * as CredentialNeedsClosure from '#worker/credentials/credential-needs-closure.ts'
+import type * as CredentialCandidates from '#worker/credentials/credential-candidates.ts'
 import {
 	ensurePackageSubscriptionTestSchema,
 	ensureRbacTestSchema,
@@ -22,10 +26,7 @@ import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 vi.mock(
 	'#worker/package-invocations/module-artifacts.ts',
 	async (importOriginal) => {
-		const actual =
-			await importOriginal<
-				typeof import('#worker/package-invocations/module-artifacts.ts')
-			>()
+		const actual = await importOriginal<typeof ModuleArtifacts>()
 		return {
 			...actual,
 			loadInvokeManifestBySourceId: async () => ({
@@ -46,10 +47,7 @@ const usableCredentials = vi.hoisted(() =>
 vi.mock(
 	'#worker/credentials/credential-needs-closure.ts',
 	async (importOriginal) => {
-		const actual =
-			await importOriginal<
-				typeof import('#worker/credentials/credential-needs-closure.ts')
-			>()
+		const actual = await importOriginal<typeof CredentialNeedsClosure>()
 		return {
 			...actual,
 			loadPublishedCredentialNeeds: async () => [
@@ -70,10 +68,7 @@ vi.mock(
 vi.mock(
 	'#worker/credentials/credential-candidates.ts',
 	async (importOriginal) => {
-		const actual =
-			await importOriginal<
-				typeof import('#worker/credentials/credential-candidates.ts')
-			>()
+		const actual = await importOriginal<typeof CredentialCandidates>()
 		return {
 			...actual,
 			listUsableCredentials: usableCredentials,
@@ -97,18 +92,22 @@ function configureOrigins() {
 async function workerFetch(url: string | URL, init: RequestInit = {}) {
 	const request = new Request(url, { redirect: 'manual', ...init })
 	if (isPackageAppOauthHostAuthPath(new URL(request.url).pathname)) {
-		const response = await handlePackageAppOauthHostAuth({
-			request,
-			env,
-			url: new URL(request.url),
-		})
+		const response = await runEdge(
+			handlePackageAppOauthHostAuth({
+				request,
+				env,
+				url: new URL(request.url),
+			}),
+		)
 		if (!response)
 			throw new Error('Expected package app host protocol response')
 		return response
 	}
-	return handlePackageAppOauthAuthorizeRequest(request, env, {
-		allowConsentSkip: false,
-	})
+	return runEdge(
+		handlePackageAppOauthAuthorizeRequest(request, env, {
+			allowConsentSkip: false,
+		}),
+	)
 }
 
 async function ensureOauthGrantSchema() {
@@ -212,8 +211,8 @@ async function loadRequiredExecutorConsent(slug: string) {
 	configureOrigins()
 	const cookie = await seedOwnerSessionCookie()
 	await seedOwnerPackageApp(slug)
-	const challenge = await createS256CodeChallenge(
-		'oauth-workers-test-verifier-32chars!!',
+	const challenge = await runEdge(
+		createS256CodeChallenge('oauth-workers-test-verifier-32chars!!'),
 	)
 	const url = new URL(packageAppOauthPaths.authorize, appOrigin)
 	url.searchParams.set('response_type', 'code')
@@ -235,7 +234,7 @@ test('package-app OAuth authorize refuses unallowlisted redirect_uri', async () 
 	configureOrigins()
 	const sessionCookie = await seedOwnerSessionCookie()
 	const verifier = 'oauth-workers-test-verifier-32chars!!'
-	const challenge = await createS256CodeChallenge(verifier)
+	const challenge = await runEdge(createS256CodeChallenge(verifier))
 	const url = new URL(packageAppOauthPaths.authorize, appOrigin)
 	url.searchParams.set('response_type', 'code')
 	url.searchParams.set('client_id', `${ownerUsername}/demo`)
@@ -262,7 +261,7 @@ test('package-app OAuth authorize returns authenticated consent claims without i
 	configureOrigins()
 	const sessionCookie = await seedOwnerSessionCookie()
 	const verifier = 'oauth-workers-test-verifier-32chars!!'
-	const challenge = await createS256CodeChallenge(verifier)
+	const challenge = await runEdge(createS256CodeChallenge(verifier))
 	const redirectUri = `https://${ownerUsername}.packages.isolated.test${packageAppOauthPaths.callback}`
 	const url = new URL(packageAppOauthPaths.authorize, appOrigin)
 	url.searchParams.set('response_type', 'code')
@@ -314,8 +313,8 @@ test('package-app consent does not repeat required scopes in already allowed cla
 			'2026-10-16T00:00:00.000Z',
 		)
 		.run()
-	const challenge = await createS256CodeChallenge(
-		'oauth-workers-test-verifier-32chars!!',
+	const challenge = await runEdge(
+		createS256CodeChallenge('oauth-workers-test-verifier-32chars!!'),
 	)
 	const url = new URL(packageAppOauthPaths.authorize, appOrigin)
 	url.searchParams.set('response_type', 'code')
@@ -342,8 +341,8 @@ test('package-app consent does not repeat required scopes in already allowed cla
 test('package-app consent rejects chosen scopes that were not requested', async () => {
 	configureOrigins()
 	const cookie = await seedOwnerSessionCookie()
-	const challenge = await createS256CodeChallenge(
-		'oauth-workers-test-verifier-32chars!!',
+	const challenge = await runEdge(
+		createS256CodeChallenge('oauth-workers-test-verifier-32chars!!'),
 	)
 	const authorizeUrl = new URL(packageAppOauthPaths.authorize, appOrigin)
 	authorizeUrl.searchParams.set('response_type', 'code')
@@ -436,8 +435,8 @@ test('package-app consent keeps a required executor scope selected on approval',
 test('package-app consent form submits rendered fields and redirects with a code', async () => {
 	configureOrigins()
 	const cookie = await seedOwnerSessionCookie()
-	const challenge = await createS256CodeChallenge(
-		'oauth-workers-test-verifier-32chars!!',
+	const challenge = await runEdge(
+		createS256CodeChallenge('oauth-workers-test-verifier-32chars!!'),
 	)
 	const authorizeUrl = new URL(packageAppOauthPaths.authorize, appOrigin)
 	authorizeUrl.searchParams.set('response_type', 'code')
@@ -496,8 +495,8 @@ test('package-app consent form submits rendered fields and redirects with a code
 test('package-app consent skip can be forced with prompt=consent', async () => {
 	configureOrigins()
 	const cookie = await seedOwnerSessionCookie()
-	const challenge = await createS256CodeChallenge(
-		'oauth-workers-test-verifier-32chars!!',
+	const challenge = await runEdge(
+		createS256CodeChallenge('oauth-workers-test-verifier-32chars!!'),
 	)
 	const authorizeUrl = new URL(packageAppOauthPaths.authorize, appOrigin)
 	authorizeUrl.searchParams.set('response_type', 'code')
@@ -509,9 +508,11 @@ test('package-app consent skip can be forced with prompt=consent', async () => {
 	authorizeUrl.searchParams.set('code_challenge', challenge)
 	authorizeUrl.searchParams.set('code_challenge_method', 'S256')
 	authorizeUrl.searchParams.set('scope', 'profile')
-	const response = await handlePackageAppOauthAuthorizeRequest(
-		new Request(authorizeUrl, { headers: { Cookie: cookie } }),
-		env,
+	const response = await runEdge(
+		handlePackageAppOauthAuthorizeRequest(
+			new Request(authorizeUrl, { headers: { Cookie: cookie } }),
+			env,
+		),
 	)
 	expect(response).toBeInstanceOf(Response)
 	if (!(response instanceof Response))
@@ -520,9 +521,11 @@ test('package-app consent skip can be forced with prompt=consent', async () => {
 	expect(response.headers.get('Location')).toContain('code=')
 
 	authorizeUrl.searchParams.set('prompt', 'consent')
-	const result = await handlePackageAppOauthAuthorizeRequest(
-		new Request(authorizeUrl, { headers: { Cookie: cookie } }),
-		env,
+	const result = await runEdge(
+		handlePackageAppOauthAuthorizeRequest(
+			new Request(authorizeUrl, { headers: { Cookie: cookie } }),
+			env,
+		),
 	)
 
 	expect(result).not.toBeInstanceOf(Response)
@@ -532,8 +535,8 @@ test('package-app consent skip can be forced with prompt=consent', async () => {
 test('authenticated consent decisions reject a foreign origin before creating a grant', async () => {
 	configureOrigins()
 	const cookie = await seedOwnerSessionCookie()
-	const challenge = await createS256CodeChallenge(
-		'oauth-workers-test-verifier-32chars!!',
+	const challenge = await runEdge(
+		createS256CodeChallenge('oauth-workers-test-verifier-32chars!!'),
 	)
 	const response = await workerFetch(
 		new URL(packageAppOauthPaths.authorize, appOrigin),
@@ -569,7 +572,7 @@ test('package-app OAuth authorize rejects client_id that is not a published pack
 	configureOrigins()
 	const sessionCookie = await seedOwnerSessionCookie()
 	const verifier = 'oauth-workers-test-verifier-32chars!!'
-	const challenge = await createS256CodeChallenge(verifier)
+	const challenge = await runEdge(createS256CodeChallenge(verifier))
 	const url = new URL(packageAppOauthPaths.authorize, appOrigin)
 	url.searchParams.set('response_type', 'code')
 	// Bogus subdomain-shaped owner label — no such published package.
@@ -774,7 +777,9 @@ async function buildDemoAuthorizeUrl() {
 	)
 	authorizeUrl.searchParams.set(
 		'code_challenge',
-		await createS256CodeChallenge('oauth-workers-test-verifier-32chars!!'),
+		await runEdge(
+			createS256CodeChallenge('oauth-workers-test-verifier-32chars!!'),
+		),
 	)
 	authorizeUrl.searchParams.set('code_challenge_method', 'S256')
 	authorizeUrl.searchParams.set('scope', 'profile')
@@ -851,9 +856,13 @@ test('issued codes carry the expiry of the session authorize already accepted', 
 	configureOrigins()
 	const cookie = await seedOwnerSessionCookie()
 	const before = Date.now()
-	const response = await handlePackageAppOauthAuthorizeRequest(
-		new Request(await buildDemoAuthorizeUrl(), { headers: { Cookie: cookie } }),
-		env,
+	const response = await runEdge(
+		handlePackageAppOauthAuthorizeRequest(
+			new Request(await buildDemoAuthorizeUrl(), {
+				headers: { Cookie: cookie },
+			}),
+			env,
+		),
 	)
 	if (!(response instanceof Response)) throw new Error('Expected code redirect')
 	expect(response.status).toBe(302)

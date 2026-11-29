@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { beforeEach, expect, test, vi } from 'vitest'
 import {
 	ownerIdFromStored,
@@ -6,6 +8,7 @@ import {
 import type { AuthenticatedAppUser } from './authenticated-user.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
+import type * as Authorization from '#worker/authorization/authorize.ts'
 import { loadAuthorizedOrgCredits } from './org-credits-access.ts'
 
 const mocks = vi.hoisted(() => ({
@@ -14,9 +17,7 @@ const mocks = vi.hoisted(() => ({
 	load: vi.fn(),
 }))
 vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => ({
-	...(await importOriginal<
-		typeof import('#worker/authorization/authorize.ts')
-	>()),
+	...(await importOriginal<typeof Authorization>()),
 	authorize: mocks.authorize,
 }))
 vi.mock('#worker/orgs/repo.ts', () => ({ getOrgById: mocks.getOrg }))
@@ -61,7 +62,7 @@ beforeEach(() => {
 		slug: 'workspace',
 		display_name: 'Workspace',
 	})
-	mocks.load.mockResolvedValue({ ok: true })
+	mocks.load.mockReturnValue(Effect.succeed({ ok: true }))
 })
 
 test('the stamped personal org, not the person id, determines personal billing presentation', async () => {
@@ -71,7 +72,7 @@ test('the stamped personal org, not the person id, determines personal billing p
 		['person-ada', false],
 	] as const) {
 		const user = viewer(orgId)
-		await loadAuthorizedOrgCredits({ env, user })
+		await runEdge(loadAuthorizedOrgCredits({ env, user }))
 		expect(mocks.authorize).toHaveBeenLastCalledWith(
 			{ env, request: user.request },
 			'billing:read',
@@ -101,7 +102,7 @@ test('a billing denial still limits the personal org to its viewer budget', asyn
 			message: 'Forbidden',
 		}),
 	)
-	await loadAuthorizedOrgCredits({ env, user: viewer('personal-ada') })
+	await runEdge(loadAuthorizedOrgCredits({ env, user: viewer('personal-ada') }))
 	expect(mocks.load).toHaveBeenCalledWith(
 		expect.objectContaining({
 			canReadBilling: false,
@@ -114,12 +115,14 @@ test('a billing denial still limits the personal org to its viewer budget', asyn
 test('unexpected authorization failures and missing orgs never load ledger data', async () => {
 	mocks.authorize.mockRejectedValueOnce(new Error('authorization unavailable'))
 	await expect(
-		loadAuthorizedOrgCredits({ env, user: viewer('personal-ada') }),
+		runEdge(loadAuthorizedOrgCredits({ env, user: viewer('personal-ada') })),
 	).rejects.toThrow('authorization unavailable')
 	expect(mocks.load).not.toHaveBeenCalled()
 	mocks.getOrg.mockResolvedValue(null)
 	expect(
-		await loadAuthorizedOrgCredits({ env, user: viewer('personal-ada') }),
+		await runEdge(
+			loadAuthorizedOrgCredits({ env, user: viewer('personal-ada') }),
+		),
 	).toBeNull()
 	expect(mocks.load).not.toHaveBeenCalled()
 })

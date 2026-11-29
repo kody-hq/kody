@@ -1,3 +1,11 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import {
+	kv,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	base64UrlToBytes,
 	bytesToBase64Url,
@@ -73,31 +81,42 @@ function isStoredHandoffPayload(value: unknown): value is StoredHandoffPayload {
 	)
 }
 
-async function getHandoffSigningKey(env: Env) {
+const getHandoffSigningKey = Effect.fn(
+	'package-app-handoff.getHandoffSigningKey',
+)(function* (env: Env) {
 	const secret = env.COOKIE_SECRET?.trim()
 	if (!secret) {
-		throw new Error('Missing COOKIE_SECRET for package app handoff signing.')
+		return yield* Effect.fail(
+			new Error('Missing COOKIE_SECRET for package app handoff signing.'),
+		)
 	}
-	return await crypto.subtle.importKey(
-		'raw',
-		new TextEncoder().encode(secret),
-		{ name: 'HMAC', hash: 'SHA-256' },
-		false,
-		['sign', 'verify'],
-	)
-}
+	return yield* outbound(
+		'package-app-handoff.getHandoffSigningKey.importKey',
+		() =>
+			crypto.subtle.importKey(
+				'raw',
+				new TextEncoder().encode(secret),
+				{ name: 'HMAC', hash: 'SHA-256' },
+				false,
+				['sign', 'verify'],
+			),
+		{ timeout: '10 seconds' },
+	).pipe(Effect.mapError(outboundCause))
+})
 
 function signedMessage(payload: string) {
 	return new TextEncoder().encode(`${handoffSignaturePurpose}.${payload}`)
 }
 
-export async function createPackageAppHandoffToken(input: {
+export const createPackageAppHandoffToken = Effect.fn(
+	'package-app-handoff.createPackageAppHandoffToken',
+)(function* (input: {
 	env: Env
 	claims: PackageAppHandoffClaims
 	sessionExpiresAt: number
 	now?: number
 }) {
-	const now = input.now ?? Date.now()
+	const now = input.now ?? (yield* Clock.currentTimeMillis)
 	const payload = utf8ToBase64Url(
 		JSON.stringify({
 			v: 2,
@@ -109,13 +128,16 @@ export async function createPackageAppHandoffToken(input: {
 			sessExp: input.sessionExpiresAt,
 		} satisfies StoredHandoffPayload),
 	)
-	const signature = await crypto.subtle.sign(
-		'HMAC',
-		await getHandoffSigningKey(input.env),
-		signedMessage(payload),
-	)
+	const signature = yield* Effect.gen(function* () {
+		const arg1 = yield* getHandoffSigningKey(input.env)
+		return yield* outbound(
+			'package-app-handoff.createPackageAppHandoffToken.sign',
+			() => crypto.subtle.sign('HMAC', arg1, signedMessage(payload)),
+			{ timeout: '10 seconds' },
+		).pipe(Effect.mapError(outboundCause))
+	})
 	return `${payload}.${bytesToBase64Url(new Uint8Array(signature))}`
-}
+})
 
 /**
  * Validate a handoff token for one package path and burn it so it cannot be
@@ -130,13 +152,15 @@ export async function createPackageAppHandoffToken(input: {
  * missing KV binding only disables the replay check. Signature, expiry, and the
  * path binding always fail closed.
  */
-export async function consumePackageAppHandoffToken(input: {
+export const consumePackageAppHandoffToken = Effect.fn(
+	'package-app-handoff.consumePackageAppHandoffToken',
+)(function* (input: {
 	env: Env
 	token: string
 	expected: Pick<PackageAppHandoffClaims, 'username' | 'kodyId'>
 	now?: number
-}): Promise<ConsumedPackageAppHandoff | null> {
-	const now = input.now ?? Date.now()
+}): Effect.fn.Return<ConsumedPackageAppHandoff | null, unknown> {
+	const now = input.now ?? (yield* Clock.currentTimeMillis)
 	const [payload, signature, ...rest] = input.token.split('.')
 	if (!payload || !signature || rest.length > 0) {
 		console.warn('Package app handoff rejected.', { reason: 'malformed' })
@@ -147,18 +171,31 @@ export async function consumePackageAppHandoffToken(input: {
 	// token. Mint and consume run on the runtime Worker in production; if this
 	// isolate cannot import the signing key, the visitor otherwise lands on the
 	// 403 handoff page with `__kody_handoff` still in the URL.
-	const signingKey = await getHandoffSigningKey(input.env)
-	let signatureValid: boolean
-	try {
-		signatureValid = await crypto.subtle.verify(
-			'HMAC',
-			signingKey,
-			base64UrlToBytes(signature),
-			signedMessage(payload),
+	const signingKey = yield* getHandoffSigningKey(input.env)
+	let signatureValid!: boolean
+	{
+		const outcome1 = yield* Effect.gen(function* () {
+			signatureValid = yield* outbound(
+				'package-app-handoff.consumePackageAppHandoffToken.verify',
+				() =>
+					crypto.subtle.verify(
+						'HMAC',
+						signingKey,
+						base64UrlToBytes(signature),
+						signedMessage(payload),
+					),
+				{ timeout: '10 seconds' },
+			).pipe(Effect.mapError(outboundCause))
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+					console.warn('Package app handoff rejected.', { reason: 'signature' })
+					return ['return', null] as const
+				}),
+			),
 		)
-	} catch {
-		console.warn('Package app handoff rejected.', { reason: 'signature' })
-		return null
+		if (outcome1) return outcome1[1]
 	}
 	if (!signatureValid) {
 		console.warn('Package app handoff rejected.', { reason: 'signature' })
@@ -166,11 +203,19 @@ export async function consumePackageAppHandoffToken(input: {
 	}
 
 	let parsed: unknown
-	try {
-		parsed = JSON.parse(new TextDecoder().decode(base64UrlToBytes(payload)))
-	} catch {
-		console.warn('Package app handoff rejected.', { reason: 'payload' })
-		return null
+	{
+		const outcome2 = yield* Effect.sync(() => {
+			parsed = JSON.parse(new TextDecoder().decode(base64UrlToBytes(payload)))
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+					console.warn('Package app handoff rejected.', { reason: 'payload' })
+					return ['return', null] as const
+				}),
+			),
+		)
+		if (outcome2) return outcome2[1]
 	}
 	if (!isStoredHandoffPayload(parsed)) {
 		console.warn('Package app handoff rejected.', { reason: 'payload' })
@@ -185,7 +230,7 @@ export async function consumePackageAppHandoffToken(input: {
 	// Cookie Max-Age is whole seconds. Reject before the burn when the parent
 	// session has less than one second left, so a still-usable token is not
 	// consumed without a Set-Cookie.
-	if (remainingCookieMaxAgeSeconds(sessionExpiresAt, now) == null) {
+	if ((yield* remainingCookieMaxAgeSeconds(sessionExpiresAt, now)) == null) {
 		console.warn('Package app handoff rejected.', { reason: 'expired' })
 		return null
 	}
@@ -200,16 +245,32 @@ export async function consumePackageAppHandoffToken(input: {
 	const replayStore = input.env.BUNDLE_ARTIFACTS_KV
 	if (replayStore) {
 		const replayKey = `${handoffReplayKeyPrefix}${parsed.jti}`
-		try {
-			if (await replayStore.get(replayKey)) {
-				console.warn('Package app handoff rejected.', { reason: 'replay' })
-				return null
-			}
-			await replayStore.put(replayKey, '1', {
-				expirationTtl: handoffReplayTtlSeconds,
-			})
-		} catch (error) {
-			console.warn('Package app handoff replay check failed.', error)
+		{
+			const outcome3 = yield* Effect.gen(function* () {
+				if (
+					yield* kv(
+						'package-app-handoff.consumePackageAppHandoffToken.get',
+						() => replayStore.get(replayKey),
+					).pipe(Effect.mapError(outboundCause))
+				) {
+					console.warn('Package app handoff rejected.', { reason: 'replay' })
+					return ['return', null] as const
+				}
+				yield* kv('package-app-handoff.consumePackageAppHandoffToken.put', () =>
+					replayStore.put(replayKey, '1', {
+						expirationTtl: handoffReplayTtlSeconds,
+					}),
+				).pipe(Effect.mapError(outboundCause))
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+						const error = Cause.squash(cause)
+						console.warn('Package app handoff replay check failed.', error)
+					}),
+				),
+			)
+			if (outcome3) return outcome3[1]
 		}
 	}
 
@@ -219,4 +280,4 @@ export async function consumePackageAppHandoffToken(input: {
 		kodyId: parsed.pkg,
 		sessionExpiresAt,
 	}
-}
+})

@@ -1,3 +1,12 @@
+// effect-edge: Promise callbacks for request infrastructure
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	skillFileReadResource,
 	type SkillReadResource,
@@ -71,147 +80,168 @@ export function readPackageFilesSelectedPath(requestUrl: string) {
 	return normalizePackageFilesPath(url.searchParams.get('path'))
 }
 
-async function toLoaderData(input: {
-	env: Env
-	title: string
-	backHref: string
-	backLabel: string
-	filesBasePath: string
-	view: PackageFilesView
-	serverTiming?: Array<ServerTimingEntry>
-	username?: string
-	kodyId?: string
-	viewerIsOwner?: boolean
-	viewerCanManage?: boolean
-	isPrivate?: boolean
-	isListed?: boolean
-	/** False for plain repos that share package chrome. Defaults to true. */
-	hasPackage?: boolean
-	listingId?: string | null
-	iconUrl?: string | null
-	viewedCommit?: string | null
-	assetCommit?: string | null
-	rawHref?: string | null
-	description?: string
-	ownerProfilePublic?: boolean
-}): Promise<PackageFilesLoaderData> {
-	const contentKind = input.view.contentKind
-	const omitText =
-		isPackageFilesMediaKind(contentKind) || contentKind === 'binary'
-	const content = omitText ? null : input.view.content
-	const language = omitText ? null : input.view.language
-	const highlightOptions = { serverTiming: input.serverTiming }
-	const contentFences =
-		contentKind === 'markdown' && content
-			? await highlightMarkdownFences(input.env, content, highlightOptions)
-			: []
-	const contentHighlighted =
-		contentKind === 'code' && content
-			? ((
-					await highlightSnippets(
-						input.env,
-						[{ code: content, lang: language ?? 'plaintext' }],
-						highlightOptions,
+const toLoaderData = Effect.fn('package-files-data.toLoaderData')(
+	function* (input: {
+		env: Env
+		title: string
+		backHref: string
+		backLabel: string
+		filesBasePath: string
+		view: PackageFilesView
+		serverTiming?: Array<ServerTimingEntry>
+		username?: string
+		kodyId?: string
+		viewerIsOwner?: boolean
+		viewerCanManage?: boolean
+		isPrivate?: boolean
+		isListed?: boolean
+		/** False for plain repos that share package chrome. Defaults to true. */
+		hasPackage?: boolean
+		listingId?: string | null
+		iconUrl?: string | null
+		viewedCommit?: string | null
+		assetCommit?: string | null
+		rawHref?: string | null
+		description?: string
+		ownerProfilePublic?: boolean
+	}): Effect.fn.Return<PackageFilesLoaderData, unknown> {
+		const contentKind = input.view.contentKind
+		const omitText =
+			isPackageFilesMediaKind(contentKind) || contentKind === 'binary'
+		const content = omitText ? null : input.view.content
+		const language = omitText ? null : input.view.language
+		const highlightOptions = { serverTiming: input.serverTiming }
+		const contentFences =
+			contentKind === 'markdown' && content
+				? yield* legacy('highlight-code.highlightMarkdownFences', () =>
+						highlightMarkdownFences(input.env, content, highlightOptions),
 					)
-				)[0] ?? plainHighlightedCode(content, language))
-			: content
-				? plainHighlightedCode(content, language)
-				: null
-	return {
-		ok: true,
-		title: input.title,
-		backHref: input.backHref,
-		backLabel: input.backLabel,
-		filesBasePath: input.filesBasePath,
-		selectedPath: input.view.selectedPath,
-		kind: input.view.kind,
-		paths: input.view.paths,
-		children: input.view.children,
-		content,
-		contentPath: input.view.contentPath,
-		viewedCommit: input.viewedCommit,
-		contentKind,
-		language,
-		contentByteLength: input.view.contentByteLength,
-		mediaHref: isPackageFilesMediaKind(contentKind)
-			? (input.rawHref ?? null)
-			: null,
-		// `/raw/` buffers the whole blob, so it shares the preview size cap.
-		rawHref:
-			input.view.kind === 'file' &&
-			(input.view.contentByteLength ?? 0) <= maxPackageFilePreviewBytes
+				: []
+		const contentHighlighted =
+			contentKind === 'code' && content
+				? ((yield* legacy('highlight-code.highlightSnippets', () =>
+						highlightSnippets(
+							input.env,
+							[{ code: content, lang: language ?? 'plaintext' }],
+							highlightOptions,
+						),
+					))[0] ?? plainHighlightedCode(content, language))
+				: content
+					? plainHighlightedCode(content, language)
+					: null
+		return {
+			ok: true,
+			title: input.title,
+			backHref: input.backHref,
+			backLabel: input.backLabel,
+			filesBasePath: input.filesBasePath,
+			selectedPath: input.view.selectedPath,
+			kind: input.view.kind,
+			paths: input.view.paths,
+			children: input.view.children,
+			content,
+			contentPath: input.view.contentPath,
+			viewedCommit: input.viewedCommit,
+			contentKind,
+			language,
+			contentByteLength: input.view.contentByteLength,
+			mediaHref: isPackageFilesMediaKind(contentKind)
 				? (input.rawHref ?? null)
 				: null,
-		contentFences,
-		contentHighlighted,
-		username: input.username,
-		kodyId: input.kodyId,
-		viewerIsOwner: input.viewerIsOwner,
-		viewerCanManage: input.viewerCanManage,
-		isPrivate: input.isPrivate,
-		isListed: input.isListed ?? Boolean(input.listingId),
-		hasPackage: input.hasPackage,
-		iconUrl: input.iconUrl ?? null,
-		imageBaseHref: getCommunityPackageAssetBaseHrefForViewedCommit({
-			listingId: input.listingId,
-			ownerUsername: input.username,
+			// `/raw/` buffers the whole blob, so it shares the preview size cap.
+			rawHref:
+				input.view.kind === 'file' &&
+				(input.view.contentByteLength ?? 0) <= maxPackageFilePreviewBytes
+					? (input.rawHref ?? null)
+					: null,
+			contentFences,
+			contentHighlighted,
+			username: input.username,
 			kodyId: input.kodyId,
-			viewedCommit: input.viewedCommit,
-			assetCommit: input.assetCommit,
-		}),
-		description: input.description,
-		ownerProfilePublic: input.ownerProfilePublic,
-	}
-}
+			viewerIsOwner: input.viewerIsOwner,
+			viewerCanManage: input.viewerCanManage,
+			isPrivate: input.isPrivate,
+			isListed: input.isListed ?? Boolean(input.listingId),
+			hasPackage: input.hasPackage,
+			iconUrl: input.iconUrl ?? null,
+			imageBaseHref: getCommunityPackageAssetBaseHrefForViewedCommit({
+				listingId: input.listingId,
+				ownerUsername: input.username,
+				kodyId: input.kodyId,
+				viewedCommit: input.viewedCommit,
+				assetCommit: input.assetCommit,
+			}),
+			description: input.description,
+			ownerProfilePublic: input.ownerProfilePublic,
+		}
+	},
+)
 
-async function readOptionalViewerPersonalOrgId(input: {
-	env: Env
-	request: Request
-}) {
-	try {
-		const user = await readAuthenticatedAppUser(input.request, input.env)
+const readOptionalViewerPersonalOrgId = Effect.fn(
+	'package-files-data.readOptionalViewerPersonalOrgId',
+)(function* (input: { env: Env; request: Request }) {
+	return yield* Effect.gen(function* () {
+		const user = yield* legacy(
+			'authenticated-user.readAuthenticatedAppUser',
+			() => readAuthenticatedAppUser(input.request, input.env),
+		)
 		if (!user) return null
 		return personalOrgIdForPerson(user.mcpUser)
-	} catch (error) {
-		console.error(
-			'Failed to resolve authenticated viewer for package files:',
-			error,
-		)
-		return null
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				const error = Cause.squash(cause)
+				console.error(
+					'Failed to resolve authenticated viewer for package files:',
+					error,
+				)
+				return null
+			}),
+		),
+	)
+})
 
-export async function loadCommunityPackageFilesData(input: {
+export const loadCommunityPackageFilesData = Effect.fn(
+	'package-files-data.loadCommunityPackageFilesData',
+)(function* (input: {
 	env: Env
 	request: Request
 	listingId: string
 	selectedPath: string
 	ref?: string
 	serverTiming?: Array<ServerTimingEntry>
-}): Promise<PackageFilesLoaderData | null> {
-	const listing = await getCommunityListingById(input.env.APP_DB, {
-		listingId: input.listingId,
-		includeDelisted: false,
-	})
+}): Effect.fn.Return<PackageFilesLoaderData | null, unknown> {
+	const listing = yield* legacy('repo.getCommunityListingById', () =>
+		getCommunityListingById(input.env.APP_DB, {
+			listingId: input.listingId,
+			includeDelisted: false,
+		}),
+	)
 	if (!listing) return null
 
 	const ownerUsername = getOwnerUsernameFromListingName(listing.name)
 	const treeRef = input.ref?.trim() ?? ''
-	const [tree, viewerPersonalOrgId, ownerRow] = await Promise.all([
-		loadCommunityListingPublicTree({
-			env: input.env,
-			request: input.request,
-			listing,
-			treeRef,
-		}),
-		readOptionalViewerPersonalOrgId({
-			env: input.env,
-			request: input.request,
-		}),
-		ownerUsername
-			? getUserSocialRowByUsername(input.env.APP_DB, ownerUsername)
-			: Promise.resolve(null),
-	])
+	const [tree, viewerPersonalOrgId, ownerRow] = yield* Effect.all(
+		[
+			loadCommunityListingPublicTree({
+				env: input.env,
+				request: input.request,
+				listing,
+				treeRef,
+			}),
+			readOptionalViewerPersonalOrgId({
+				env: input.env,
+				request: input.request,
+			}),
+			ownerUsername
+				? legacy('profile-repo.getUserSocialRowByUsername', () =>
+						getUserSocialRowByUsername(input.env.APP_DB, ownerUsername),
+					)
+				: Effect.succeed(null),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	if (!tree) return null
 	const { loaded, urlRef, resolved } = tree
 	const files = loaded.files
@@ -229,7 +259,7 @@ export async function loadCommunityPackageFilesData(input: {
 	const viewerOwnsListing =
 		viewerPersonalOrgId != null && viewerPersonalOrgId === listing.ownerUserId
 
-	return toLoaderData({
+	return yield* toLoaderData({
 		env: input.env,
 		title: listing.name,
 		backHref: getCommunityListingHref({
@@ -265,32 +295,37 @@ export async function loadCommunityPackageFilesData(input: {
 		description: listing.description,
 		ownerProfilePublic: ownerRow?.profile_visibility === 'public',
 	})
-}
+})
 
-async function resolvePublicTreeCommit(input: {
+const resolvePublicTreeCommit = Effect.fn(
+	'package-files-data.resolvePublicTreeCommit',
+)(function* (input: {
 	env: Env
 	request: Request
 	sourceRepoId: string | null
 	publishedCommit: string | null
 	pinnedCommit: string
 	ref: string
-}): Promise<{ commit: string | null; defaultBranch: string }> {
+}): Effect.fn.Return<
+	{ commit: string | null; defaultBranch: string },
+	unknown
+> {
 	const ref = input.ref.trim()
-	let headCommit: string | null = null
-	let defaultBranch = fallbackDefaultBranchName
-	if (input.sourceRepoId) {
-		try {
-			const head = await resolveCachedArtifactSourceHead(
-				input.env,
-				input.sourceRepoId,
-				{ request: input.request },
+	const sourceRepoId = input.sourceRepoId
+	const head = sourceRepoId
+		? yield* legacy('artifact-head-cache.resolveCachedArtifactSourceHead', () =>
+				resolveCachedArtifactSourceHead(input.env, sourceRepoId, {
+					request: input.request,
+				}),
+			).pipe(
+				Effect.orElseSucceed(() => ({
+					commit: input.publishedCommit,
+					branch: null,
+				})),
 			)
-			headCommit = head.commit
-			defaultBranch = head.branch?.trim() || fallbackDefaultBranchName
-		} catch {
-			headCommit = input.publishedCommit
-		}
-	}
+		: null
+	const headCommit = head?.commit ?? null
+	const defaultBranch = head?.branch?.trim() || fallbackDefaultBranchName
 	if (isPublicTreeDefaultRefAlias(ref) || ref === defaultBranch) {
 		return {
 			commit: headCommit ?? input.publishedCommit ?? input.pinnedCommit,
@@ -316,9 +351,11 @@ async function resolvePublicTreeCommit(input: {
 		commit: headCommit ?? input.publishedCommit ?? input.pinnedCommit,
 		defaultBranch,
 	}
-}
+})
 
-export function loadPublicTreeFiles(input: {
+export const loadPublicTreeFiles = Effect.fn(
+	'package-files-data.loadPublicTreeFiles',
+)(function* (input: {
 	env: Env
 	request: Request
 	listingId?: string | null
@@ -327,51 +364,88 @@ export function loadPublicTreeFiles(input: {
 	commit: string | null
 	pinnedCommit: string
 }) {
-	return recordServerTiming(
-		'files',
-		() => loadPublicTreeFilesUncached(input),
-		input.request,
+	return yield* legacy('request-context.recordServerTiming', () =>
+		recordServerTiming(
+			'files',
+			() => runEdge(loadPublicTreeFilesUncached(input)),
+			input.request,
+		),
 	)
-}
+})
 
-async function loadPublicTreeFilesUncached(input: {
+const loadPublicTreeFilesUncached = Effect.fn(
+	'package-files-data.loadPublicTreeFilesUncached',
+)(function* (input: {
 	env: Env
 	listingId?: string | null
 	sourceId: string
 	sourceRepoId: string | null
 	commit: string | null
 	pinnedCommit: string
-}): Promise<{
-	files: Record<string, string>
-	fromPinnedSnapshot: boolean
-}> {
+}): Effect.fn.Return<
+	{
+		files: Record<string, string>
+		fromPinnedSnapshot: boolean
+	},
+	unknown
+> {
 	const commit = input.commit
 	if (commit && input.env.BUNDLE_ARTIFACTS_KV) {
-		try {
-			const snapshot = await readPublishedSourceSnapshot({
-				env: input.env,
-				sourceId: input.sourceId,
-				publishedCommit: commit,
-			})
-			if (snapshot?.files) {
-				return { files: snapshot.files, fromPinnedSnapshot: false }
-			}
-		} catch {
-			// Fall through to git / the pinned snapshot.
+		{
+			const outcome3 = yield* Effect.gen(function* () {
+				const snapshot = yield* legacy(
+					'published-runtime-artifacts.readPublishedSourceSnapshot',
+					() =>
+						readPublishedSourceSnapshot({
+							env: input.env,
+							sourceId: input.sourceId,
+							publishedCommit: commit,
+						}),
+				)
+				if (snapshot?.files) {
+					return [
+						'return',
+						{ files: snapshot.files, fromPinnedSnapshot: false },
+					] as const
+				}
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+						// Fall through to git / the pinned snapshot.
+					}),
+				),
+			)
+			if (outcome3) return outcome3[1]
 		}
 	}
 	if (input.sourceRepoId && commit) {
-		try {
-			const treeSnapshot = await readArtifactSourceSnapshot({
-				env: input.env,
-				repoId: input.sourceRepoId,
-				commit,
-			})
-			if (treeSnapshot?.files) {
-				return { files: treeSnapshot.files, fromPinnedSnapshot: false }
-			}
-		} catch {
-			// Fall through to the pinned snapshot.
+		{
+			const outcome4 = yield* Effect.gen(function* () {
+				const treeSnapshot = yield* legacy(
+					'artifact-source-snapshot.readArtifactSourceSnapshot',
+					() =>
+						readArtifactSourceSnapshot({
+							env: input.env,
+							repoId: input.sourceRepoId!,
+							commit,
+						}),
+				)
+				if (treeSnapshot?.files) {
+					return [
+						'return',
+						{ files: treeSnapshot.files, fromPinnedSnapshot: false },
+					] as const
+				}
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+						// Fall through to the pinned snapshot.
+					}),
+				),
+			)
+			if (outcome4) return outcome4[1]
 		}
 	}
 	if (
@@ -379,21 +453,36 @@ async function loadPublicTreeFilesUncached(input: {
 		input.env.BUNDLE_ARTIFACTS_KV &&
 		commit !== input.pinnedCommit
 	) {
-		try {
-			const pinnedSnapshot = await readPublishedSourceSnapshot({
-				env: input.env,
-				sourceId: input.sourceId,
-				publishedCommit: input.pinnedCommit,
-			})
-			if (pinnedSnapshot?.files) {
-				return { files: pinnedSnapshot.files, fromPinnedSnapshot: true }
-			}
-		} catch {
-			// Same empty-tree result as a missing pinned snapshot.
+		{
+			const outcome5 = yield* Effect.gen(function* () {
+				const pinnedSnapshot = yield* legacy(
+					'published-runtime-artifacts.readPublishedSourceSnapshot',
+					() =>
+						readPublishedSourceSnapshot({
+							env: input.env,
+							sourceId: input.sourceId,
+							publishedCommit: input.pinnedCommit,
+						}),
+				)
+				if (pinnedSnapshot?.files) {
+					return [
+						'return',
+						{ files: pinnedSnapshot.files, fromPinnedSnapshot: true },
+					] as const
+				}
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+						// Same empty-tree result as a missing pinned snapshot.
+					}),
+				),
+			)
+			if (outcome5) return outcome5[1]
 		}
 	}
 	return { files: {}, fromPinnedSnapshot: Boolean(input.listingId) }
-}
+})
 
 function pinnedSnapshotMissesRequestedHex(input: {
 	treeRef: string
@@ -410,7 +499,9 @@ function pinnedSnapshotMissesRequestedHex(input: {
 	)
 }
 
-async function loadCommunityListingPublicTree(input: {
+const loadCommunityListingPublicTree = Effect.fn(
+	'package-files-data.loadCommunityListingPublicTree',
+)(function* (input: {
 	env: Env
 	request: Request
 	listing: {
@@ -420,11 +511,10 @@ async function loadCommunityListingPublicTree(input: {
 	}
 	treeRef: string
 }) {
-	const source = await getEntitySourceById(
-		input.env.APP_DB,
-		input.listing.sourceId,
+	const source = yield* legacy('entity-sources.getEntitySourceById', () =>
+		getEntitySourceById(input.env.APP_DB, input.listing.sourceId),
 	)
-	const resolved = await resolvePublicTreeCommit({
+	const resolved = yield* resolvePublicTreeCommit({
 		env: input.env,
 		request: input.request,
 		sourceRepoId: source?.repo_id ?? null,
@@ -432,7 +522,7 @@ async function loadCommunityListingPublicTree(input: {
 		pinnedCommit: input.listing.pinnedCommit,
 		ref: input.treeRef,
 	})
-	const loaded = await loadPublicTreeFiles({
+	const loaded = yield* loadPublicTreeFiles({
 		env: input.env,
 		request: input.request,
 		listingId: input.listing.id,
@@ -455,9 +545,11 @@ async function loadCommunityListingPublicTree(input: {
 		? resolved.defaultBranch
 		: input.treeRef
 	return { source, resolved, loaded, urlRef }
-}
+})
 
-export async function loadAccountPackageFilesData(input: {
+export const loadAccountPackageFilesData = Effect.fn(
+	'package-files-data.loadAccountPackageFilesData',
+)(function* (input: {
 	env: Env
 	request: Request
 	userId: string
@@ -467,19 +559,28 @@ export async function loadAccountPackageFilesData(input: {
 	ref?: string
 	serverTiming?: Array<ServerTimingEntry>
 	isListed?: boolean
-}): Promise<PackageFilesLoaderData | null> {
-	const record = await getSavedPackageById(input.env.APP_DB, {
-		userId: input.userId,
-		packageId: input.packageId,
-	})
+}): Effect.fn.Return<PackageFilesLoaderData | null, unknown> {
+	const record = yield* legacy('repo.getSavedPackageById', () =>
+		getSavedPackageById(input.env.APP_DB, {
+			userId: input.userId,
+			packageId: input.packageId,
+		}),
+	)
 	if (!record) return null
 
-	const [source, ownerRow] = await Promise.all([
-		getEntitySourceById(input.env.APP_DB, record.sourceId),
-		getUserSocialRowByUsername(input.env.APP_DB, input.username),
-	])
+	const [source, ownerRow] = yield* Effect.all(
+		[
+			legacy('entity-sources.getEntitySourceById', () =>
+				getEntitySourceById(input.env.APP_DB, record.sourceId),
+			),
+			legacy('profile-repo.getUserSocialRowByUsername', () =>
+				getUserSocialRowByUsername(input.env.APP_DB, input.username),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const treeRef = input.ref?.trim() ?? ''
-	const resolved = await resolvePublicTreeCommit({
+	const resolved = yield* resolvePublicTreeCommit({
 		env: input.env,
 		request: input.request,
 		sourceRepoId: source?.repo_id ?? null,
@@ -487,7 +588,7 @@ export async function loadAccountPackageFilesData(input: {
 		pinnedCommit: source?.published_commit ?? '',
 		ref: treeRef,
 	})
-	const loaded = await loadPublicTreeFiles({
+	const loaded = yield* loadPublicTreeFiles({
 		env: input.env,
 		request: input.request,
 		sourceId: record.sourceId,
@@ -497,20 +598,29 @@ export async function loadAccountPackageFilesData(input: {
 	})
 	let files = loaded.files
 	if (Object.keys(files).length === 0) {
-		try {
-			const packageSource = await loadPackageSourceBySourceId({
-				env: input.env,
-				baseUrl: getAppBaseUrl({
-					env: input.env,
-					requestUrl: input.request.url,
-				}),
-				userId: input.userId,
-				sourceId: record.sourceId,
-			})
+		yield* Effect.gen(function* () {
+			const packageSource = yield* legacy(
+				'source.loadPackageSourceBySourceId',
+				() =>
+					loadPackageSourceBySourceId({
+						env: input.env,
+						baseUrl: getAppBaseUrl({
+							env: input.env,
+							requestUrl: input.request.url,
+						}),
+						userId: input.userId,
+						sourceId: record.sourceId,
+					}),
+			)
 			files = packageSource.files
-		} catch {
-			files = {}
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+					files = {}
+				}),
+			),
+		)
 	}
 
 	const view = buildPackageFilesView({
@@ -522,7 +632,7 @@ export async function loadAccountPackageFilesData(input: {
 	const urlRef = isPublicTreeDefaultRefAlias(treeRef)
 		? resolved.defaultBranch
 		: treeRef || resolved.defaultBranch
-	return toLoaderData({
+	return yield* toLoaderData({
 		env: input.env,
 		title: record.name,
 		backHref: routes.communityPackage.href({
@@ -563,13 +673,15 @@ export async function loadAccountPackageFilesData(input: {
 		description: record.description,
 		ownerProfilePublic: ownerRow?.profile_visibility === 'public',
 	})
-}
+})
 
 /**
  * Plain repos are live at HEAD via entity_sources.repo_id. Access is gated by
  * loadPackagePage (public guests; private members/owners) before this runs.
  */
-export async function loadPlainRepoFilesData(input: {
+export const loadPlainRepoFilesData = Effect.fn(
+	'package-files-data.loadPlainRepoFilesData',
+)(function* (input: {
 	env: Env
 	request: Request
 	ownerUserId: string
@@ -585,19 +697,23 @@ export async function loadPlainRepoFilesData(input: {
 	viewerIsOwner?: boolean
 	viewerCanManage?: boolean
 	ownerProfilePublic?: boolean
-}): Promise<PackageFilesLoaderData | null> {
+}): Effect.fn.Return<PackageFilesLoaderData | null, unknown> {
 	const source = input.sourceId
-		? await getEntitySourceById(input.env.APP_DB, input.sourceId)
-		: await getEntitySourceByEntity(input.env.APP_DB, {
-				userId: ownerIdFromStored(input.ownerUserId),
-				entityKind: 'repo',
-				entityId: input.repoId,
-			})
+		? yield* legacy('entity-sources.getEntitySourceById', () =>
+				getEntitySourceById(input.env.APP_DB, input.sourceId),
+			)
+		: yield* legacy('entity-sources.getEntitySourceByEntity', () =>
+				getEntitySourceByEntity(input.env.APP_DB, {
+					userId: ownerIdFromStored(input.ownerUserId),
+					entityKind: 'repo',
+					entityId: input.repoId,
+				}),
+			)
 	if (!source?.repo_id) return null
 
 	const liveCommit = source.indexed_commit ?? source.published_commit ?? ''
 	const treeRef = input.ref?.trim() ?? ''
-	const resolved = await resolvePublicTreeCommit({
+	const resolved = yield* resolvePublicTreeCommit({
 		env: input.env,
 		request: input.request,
 		sourceRepoId: source.repo_id,
@@ -605,7 +721,7 @@ export async function loadPlainRepoFilesData(input: {
 		pinnedCommit: liveCommit,
 		ref: treeRef,
 	})
-	const loaded = await loadPublicTreeFiles({
+	const loaded = yield* loadPublicTreeFiles({
 		env: input.env,
 		request: input.request,
 		sourceId: source.id,
@@ -617,16 +733,23 @@ export async function loadPlainRepoFilesData(input: {
 	// When the public tree path is empty, shallow-fetch the Artifacts commit.
 	let files = loaded.files
 	if (Object.keys(files).length === 0 && resolved.commit) {
-		try {
-			const tree = await readArtifactTreeAtCommit({
-				env: input.env,
-				repoId: source.repo_id,
-				commit: resolved.commit,
-			})
+		yield* Effect.gen(function* () {
+			const tree = yield* legacy('artifact-file.readArtifactTreeAtCommit', () =>
+				readArtifactTreeAtCommit({
+					env: input.env,
+					repoId: source.repo_id,
+					commit: resolved.commit!,
+				}),
+			)
 			if (tree) files = tree
-		} catch {
-			files = {}
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+					files = {}
+				}),
+			),
+		)
 	}
 	const view = buildPackageFilesView({
 		files,
@@ -637,7 +760,7 @@ export async function loadPlainRepoFilesData(input: {
 	const urlRef = isPublicTreeDefaultRefAlias(treeRef)
 		? resolved.defaultBranch
 		: treeRef || resolved.defaultBranch
-	return toLoaderData({
+	return yield* toLoaderData({
 		env: input.env,
 		title: `@${input.username}/${input.kodyId}`,
 		backHref: routes.communityPackage.href({
@@ -682,9 +805,11 @@ export async function loadPlainRepoFilesData(input: {
 		description: input.description,
 		ownerProfilePublic: input.ownerProfilePublic,
 	})
-}
+})
 
-export async function loadAccessiblePackageFilesData(input: {
+export const loadAccessiblePackageFilesData = Effect.fn(
+	'package-files-data.loadAccessiblePackageFilesData',
+)(function* (input: {
 	env: Env
 	request: Request
 	username: string
@@ -694,8 +819,8 @@ export async function loadAccessiblePackageFilesData(input: {
 	serverTiming?: Array<ServerTimingEntry>
 	/** Org whose community installs badge the fork control (`?org=`). */
 	installOrg?: string | null
-}): Promise<PackageFilesLoaderData | null> {
-	const page = await loadPackagePage({
+}): Effect.fn.Return<PackageFilesLoaderData | null, unknown> {
+	const page = yield* loadPackagePage({
 		env: input.env,
 		request: input.request,
 		username: input.username,
@@ -705,7 +830,7 @@ export async function loadAccessiblePackageFilesData(input: {
 	if (page.kind !== 'page') return null
 
 	if (page.listing?.listing) {
-		const data = await loadCommunityPackageFilesData({
+		const data = yield* loadCommunityPackageFilesData({
 			env: input.env,
 			request: input.request,
 			listingId: page.listing.listing.id,
@@ -725,7 +850,7 @@ export async function loadAccessiblePackageFilesData(input: {
 			kodyId: page.kodyId,
 			description: page.listing.listing.description,
 			ownerProfilePublic: page.ownerProfilePublic,
-			repoActions: await buildPackageRepoActionsForPage(page, input.env),
+			repoActions: yield* buildPackageRepoActionsForPage(page, input.env),
 		}
 	}
 
@@ -733,7 +858,7 @@ export async function loadAccessiblePackageFilesData(input: {
 
 	if (!page.hasPackage) {
 		// loadPackagePage already gated access for public guests and private members.
-		const data = await loadPlainRepoFilesData({
+		const data = yield* loadPlainRepoFilesData({
 			env: input.env,
 			request: input.request,
 			ownerUserId: page.ownerUserId,
@@ -753,15 +878,18 @@ export async function loadAccessiblePackageFilesData(input: {
 		return data
 			? {
 					...data,
-					repoActions: await buildPackageRepoActionsForPage(page, input.env),
+					repoActions: yield* buildPackageRepoActionsForPage(page, input.env),
 				}
 			: null
 	}
 
 	if (!page.viewerIsOwner) return null
-	const user = await readAuthenticatedAppUser(input.request, input.env)
+	const user = yield* legacy(
+		'authenticated-user.readAuthenticatedAppUser',
+		() => readAuthenticatedAppUser(input.request, input.env),
+	)
 	if (!user) return null
-	const data = await loadAccountPackageFilesData({
+	const data = yield* loadAccountPackageFilesData({
 		env: input.env,
 		request: input.request,
 		userId: page.ownerUserId,
@@ -780,16 +908,18 @@ export async function loadAccessiblePackageFilesData(input: {
 		viewerCanSeeConnectedPeople: page.viewerCanSeeConnectedPeople,
 		description: page.ownerPackage.description,
 		ownerProfilePublic: page.ownerProfilePublic,
-		repoActions: await buildPackageRepoActionsForPage(page, input.env),
+		repoActions: yield* buildPackageRepoActionsForPage(page, input.env),
 	}
-}
+})
 
 /**
  * Files for a listing with the viewer's repo actions whenever the package page
  * resolves (the same payload as the canonical files API). Falls back to the
  * public listing tree, which carries no viewer actions.
  */
-export async function loadListingFilesData(input: {
+export const loadListingFilesData = Effect.fn(
+	'package-files-data.loadListingFilesData',
+)(function* (input: {
 	env: Env
 	request: Request
 	listingId: string
@@ -799,11 +929,11 @@ export async function loadListingFilesData(input: {
 	/** Skips the listing lookup when the URL already names the package. */
 	packagePath?: { username: string; kodyId: string }
 	installOrg?: string | null
-}): Promise<PackageFilesLoaderData | null> {
+}): Effect.fn.Return<PackageFilesLoaderData | null, unknown> {
 	const packagePath =
-		input.packagePath ?? (await resolveListingPackagePath(input))
+		input.packagePath ?? (yield* resolveListingPackagePath(input))
 	if (packagePath) {
-		const data = await loadAccessiblePackageFilesData({
+		const data = yield* loadAccessiblePackageFilesData({
 			env: input.env,
 			request: input.request,
 			username: packagePath.username,
@@ -815,7 +945,7 @@ export async function loadListingFilesData(input: {
 		})
 		if (data) return data
 	}
-	return loadCommunityPackageFilesData({
+	return yield* loadCommunityPackageFilesData({
 		env: input.env,
 		request: input.request,
 		listingId: input.listingId,
@@ -823,71 +953,101 @@ export async function loadListingFilesData(input: {
 		ref: input.ref,
 		serverTiming: input.serverTiming,
 	})
-}
+})
 
-async function resolveListingPackagePath(input: {
-	env: Env
-	listingId: string
-}) {
-	const listing = await getCommunityListingById(input.env.APP_DB, {
-		listingId: input.listingId,
-		includeDelisted: false,
-	})
+const resolveListingPackagePath = Effect.fn(
+	'package-files-data.resolveListingPackagePath',
+)(function* (input: { env: Env; listingId: string }) {
+	const listing = yield* legacy('repo.getCommunityListingById', () =>
+		getCommunityListingById(input.env.APP_DB, {
+			listingId: input.listingId,
+			includeDelisted: false,
+		}),
+	)
 	const username = listing
 		? getOwnerUsernameFromListingName(listing.name)
 		: null
 	return listing && username ? { username, kodyId: listing.kodyId } : null
-}
+})
 
-export async function loadPackagePageHasAgentsDocs(input: {
+export const loadPackagePageHasAgentsDocs = Effect.fn(
+	'package-files-data.loadPackagePageHasAgentsDocs',
+)(function* (input: {
 	env: Env
 	request: Request
 	listingId?: string | null
 	ownerSourceId?: string | null
 	viewerIsOwner: boolean
 	ownerUserId?: string
-}): Promise<boolean> {
+}): Effect.fn.Return<boolean, unknown> {
 	if (input.listingId && input.env.BUNDLE_ARTIFACTS_KV) {
-		try {
-			const listing = await getCommunityListingById(input.env.APP_DB, {
-				listingId: input.listingId,
-				includeDelisted: false,
-			})
-			const snapshot = listing
-				? await readPublishedSourceSnapshot({
-						env: input.env,
-						sourceId: listing.sourceId,
-						publishedCommit: listing.pinnedCommit,
-					})
-				: null
-			if (snapshot?.files) {
-				return findRootPackageDoc(snapshot.files, 'AGENTS.md') != null
-			}
-		} catch {
-			// Listing pages stay up when the snapshot read fails; hide the
-			// Agent docs link instead of 404ing visitors on a dead tree URL.
+		{
+			const outcome8 = yield* Effect.gen(function* () {
+				const listing = yield* legacy('repo.getCommunityListingById', () =>
+					getCommunityListingById(input.env.APP_DB, {
+						listingId: input.listingId!,
+						includeDelisted: false,
+					}),
+				)
+				const snapshot = listing
+					? yield* legacy(
+							'published-runtime-artifacts.readPublishedSourceSnapshot',
+							() =>
+								readPublishedSourceSnapshot({
+									env: input.env,
+									sourceId: listing.sourceId,
+									publishedCommit: listing.pinnedCommit,
+								}),
+						)
+					: null
+				if (snapshot?.files) {
+					return [
+						'return',
+						findRootPackageDoc(snapshot.files, 'AGENTS.md') != null,
+					] as const
+				}
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+						// Listing pages stay up when the snapshot read fails; hide the
+						// Agent docs link instead of 404ing visitors on a dead tree URL.
+					}),
+				),
+			)
+			if (outcome8) return outcome8[1]
 		}
 	}
 	if (!input.viewerIsOwner || !input.ownerSourceId) return false
-	const user = await readAuthenticatedAppUser(input.request, input.env)
+	const user = yield* legacy(
+		'authenticated-user.readAuthenticatedAppUser',
+		() => readAuthenticatedAppUser(input.request, input.env),
+	)
 	if (!user) return false
-	try {
-		const loaded = await loadPackageSourceBySourceId({
-			env: input.env,
-			baseUrl: getAppBaseUrl({
+	return yield* Effect.gen(function* () {
+		const loaded = yield* legacy('source.loadPackageSourceBySourceId', () =>
+			loadPackageSourceBySourceId({
 				env: input.env,
-				requestUrl: input.request.url,
+				baseUrl: getAppBaseUrl({
+					env: input.env,
+					requestUrl: input.request.url,
+				}),
+				userId:
+					input.ownerUserId ??
+					ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
+				sourceId: input.ownerSourceId!,
 			}),
-			userId:
-				input.ownerUserId ??
-				ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
-			sourceId: input.ownerSourceId,
-		})
+		)
 		return findRootPackageDoc(loaded.files, 'AGENTS.md') != null
-	} catch {
-		return false
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				return false
+			}),
+		),
+	)
+})
 
 /**
  * README `<img>` opt-in. Listing README is the pin `/assets/` serves.
@@ -948,60 +1108,68 @@ export type OwnerPackageReadme = {
  * missing (plain repos have none), read the same Artifacts HEAD tree the
  * Files tab uses so detail and Files stay in parity.
  */
-export async function loadOwnerPackageReadme(input: {
+export const loadOwnerPackageReadme = Effect.fn(
+	'package-files-data.loadOwnerPackageReadme',
+)(function* (input: {
 	env: Env
 	request: Request
 	userId: string
 	sourceId: string
-}): Promise<OwnerPackageReadme> {
-	let source: Awaited<ReturnType<typeof getEntitySourceById>> = null
-	try {
-		source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
-	} catch {
-		return { content: null, commit: null }
-	}
+}): Effect.fn.Return<OwnerPackageReadme, unknown> {
+	const source = yield* legacy('entity-sources.getEntitySourceById', () =>
+		getEntitySourceById(input.env.APP_DB, input.sourceId),
+	).pipe(Effect.orElseSucceed(() => null))
 	if (!source || source.user_id !== input.userId) {
 		return { content: null, commit: null }
 	}
 	const publishedCommit = source.published_commit?.trim() || null
 	if (publishedCommit) {
-		try {
-			const loaded = await loadPackageSourceBySourceId({
-				env: input.env,
-				baseUrl: getAppBaseUrl({
+		return yield* Effect.gen(function* () {
+			const loaded = yield* legacy('source.loadPackageSourceBySourceId', () =>
+				loadPackageSourceBySourceId({
 					env: input.env,
-					requestUrl: input.request.url,
+					baseUrl: getAppBaseUrl({
+						env: input.env,
+						requestUrl: input.request.url,
+					}),
+					userId: input.userId,
+					sourceId: input.sourceId,
 				}),
-				userId: input.userId,
-				sourceId: input.sourceId,
-			})
+			)
 			const fromPublished = readmeFromFiles(loaded.files)
 			return fromPublished
 				? { content: fromPublished, commit: publishedCommit }
 				: { content: null, commit: null }
-		} catch {
-			// Published snapshot unreadable — do not leak live HEAD to guests.
-			return { content: null, commit: null }
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+					// Published snapshot unreadable — do not leak live HEAD to guests.
+					return { content: null, commit: null }
+				}),
+			),
+		)
 	}
 	// Plain repos have no publish KV snapshot — Files already reads Artifacts HEAD.
-	return loadOwnerPackageReadmeFromArtifactsHead({ ...input, source })
-}
+	return yield* loadOwnerPackageReadmeFromArtifactsHead({ ...input, source })
+})
 
-async function loadOwnerPackageReadmeFromArtifactsHead(input: {
+const loadOwnerPackageReadmeFromArtifactsHead = Effect.fn(
+	'package-files-data.loadOwnerPackageReadmeFromArtifactsHead',
+)(function* (input: {
 	env: Env
 	request: Request
 	userId: string
 	sourceId: string
 	source: NonNullable<Awaited<ReturnType<typeof getEntitySourceById>>>
-}): Promise<OwnerPackageReadme> {
-	try {
+}): Effect.fn.Return<OwnerPackageReadme, unknown> {
+	return yield* Effect.gen(function* () {
 		const { source } = input
 		if (!source.repo_id || source.user_id !== input.userId) {
 			return { content: null, commit: null }
 		}
 		const liveCommit = source.indexed_commit ?? source.published_commit ?? ''
-		const resolved = await resolvePublicTreeCommit({
+		const resolved = yield* resolvePublicTreeCommit({
 			env: input.env,
 			request: input.request,
 			sourceRepoId: source.repo_id,
@@ -1010,7 +1178,7 @@ async function loadOwnerPackageReadmeFromArtifactsHead(input: {
 			ref: '',
 		})
 		if (!resolved.commit) return { content: null, commit: null }
-		const loaded = await loadPublicTreeFiles({
+		const loaded = yield* loadPublicTreeFiles({
 			env: input.env,
 			request: input.request,
 			sourceId: source.id,
@@ -1020,21 +1188,28 @@ async function loadOwnerPackageReadmeFromArtifactsHead(input: {
 		})
 		let files = loaded.files
 		if (Object.keys(files).length === 0) {
-			const tree = await readArtifactTreeAtCommit({
-				env: input.env,
-				repoId: source.repo_id,
-				commit: resolved.commit,
-			})
+			const tree = yield* legacy('artifact-file.readArtifactTreeAtCommit', () =>
+				readArtifactTreeAtCommit({
+					env: input.env,
+					repoId: source.repo_id,
+					commit: resolved.commit!,
+				}),
+			)
 			if (tree) files = tree
 		}
 		return {
 			content: readmeFromFiles(files),
 			commit: resolved.commit,
 		}
-	} catch {
-		return { content: null, commit: null }
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				return { content: null, commit: null }
+			}),
+		),
+	)
+})
 
 type PackageFileRawBytes = {
 	kind: 'ok'
@@ -1050,30 +1225,40 @@ export type PackageFileRawResult =
 	| { kind: 'not-found' }
 	| { kind: 'too-large' }
 
-async function readPackageFileRawBytes(input: {
+const readPackageFileRawBytes = Effect.fn(
+	'package-files-data.readPackageFileRawBytes',
+)(function* (input: {
 	env: Env
 	files: Record<string, string>
 	filePath: string
 	sourceRepoId: string | null
 	commit: string | null
-}): Promise<
-	PackageFileRawBytes | { kind: 'not-found' } | { kind: 'too-large' }
+}): Effect.fn.Return<
+	PackageFileRawBytes | { kind: 'not-found' } | { kind: 'too-large' },
+	unknown
 > {
 	if (!Object.hasOwn(input.files, input.filePath)) {
 		return { kind: 'not-found' }
 	}
 	let bytes: Uint8Array | null = null
 	if (input.sourceRepoId && input.commit) {
-		try {
-			bytes = await readArtifactFileAtCommit({
-				env: input.env,
-				repoId: input.sourceRepoId,
-				commit: input.commit,
-				filePath: input.filePath,
-			})
-		} catch {
-			bytes = null
-		}
+		yield* Effect.gen(function* () {
+			bytes = yield* legacy('artifact-file.readArtifactFileAtCommit', () =>
+				readArtifactFileAtCommit({
+					env: input.env,
+					repoId: input.sourceRepoId!,
+					commit: input.commit!,
+					filePath: input.filePath,
+				}),
+			)
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+					bytes = null
+				}),
+			),
+		)
 	}
 	if (!bytes) {
 		const snapshot = input.files[input.filePath]
@@ -1089,24 +1274,28 @@ async function readPackageFileRawBytes(input: {
 		...resolvePackageFileRawType({ path: input.filePath, bytes }),
 		filename: safeContentDispositionFilename(input.filePath),
 	}
-}
+})
 
-export async function loadCommunityPackageFileRaw(input: {
+export const loadCommunityPackageFileRaw = Effect.fn(
+	'package-files-data.loadCommunityPackageFileRaw',
+)(function* (input: {
 	env: Env
 	request: Request
 	listingId: string
 	selectedPath: string
 	ref?: string
-}): Promise<PackageFileRawResult> {
+}): Effect.fn.Return<PackageFileRawResult, unknown> {
 	if (!input.selectedPath) return { kind: 'not-found' }
-	const listing = await getCommunityListingById(input.env.APP_DB, {
-		listingId: input.listingId,
-		includeDelisted: false,
-	})
+	const listing = yield* legacy('repo.getCommunityListingById', () =>
+		getCommunityListingById(input.env.APP_DB, {
+			listingId: input.listingId,
+			includeDelisted: false,
+		}),
+	)
 	if (!listing) return { kind: 'not-found' }
 
 	const treeRef = input.ref?.trim() ?? ''
-	const tree = await loadCommunityListingPublicTree({
+	const tree = yield* loadCommunityListingPublicTree({
 		env: input.env,
 		request: input.request,
 		listing,
@@ -1114,7 +1303,7 @@ export async function loadCommunityPackageFileRaw(input: {
 	})
 	if (!tree) return { kind: 'not-found' }
 	const { source, resolved, loaded } = tree
-	const raw = await readPackageFileRawBytes({
+	const raw = yield* readPackageFileRawBytes({
 		env: input.env,
 		files: loaded.files,
 		filePath: input.selectedPath,
@@ -1123,9 +1312,11 @@ export async function loadCommunityPackageFileRaw(input: {
 	})
 	if (raw.kind !== 'ok') return raw
 	return { ...raw, isPrivate: false }
-}
+})
 
-export async function loadAccountPackageFileRaw(input: {
+export const loadAccountPackageFileRaw = Effect.fn(
+	'package-files-data.loadAccountPackageFileRaw',
+)(function* (input: {
 	env: Env
 	request: Request
 	userId: string
@@ -1133,17 +1324,21 @@ export async function loadAccountPackageFileRaw(input: {
 	packageId: string
 	selectedPath: string
 	ref?: string
-}): Promise<PackageFileRawResult> {
+}): Effect.fn.Return<PackageFileRawResult, unknown> {
 	if (!input.selectedPath) return { kind: 'not-found' }
-	const record = await getSavedPackageById(input.env.APP_DB, {
-		userId: input.userId,
-		packageId: input.packageId,
-	})
+	const record = yield* legacy('repo.getSavedPackageById', () =>
+		getSavedPackageById(input.env.APP_DB, {
+			userId: input.userId,
+			packageId: input.packageId,
+		}),
+	)
 	if (!record) return { kind: 'not-found' }
 
-	const source = await getEntitySourceById(input.env.APP_DB, record.sourceId)
+	const source = yield* legacy('entity-sources.getEntitySourceById', () =>
+		getEntitySourceById(input.env.APP_DB, record.sourceId),
+	)
 	const treeRef = input.ref?.trim() ?? ''
-	const resolved = await resolvePublicTreeCommit({
+	const resolved = yield* resolvePublicTreeCommit({
 		env: input.env,
 		request: input.request,
 		sourceRepoId: source?.repo_id ?? null,
@@ -1151,7 +1346,7 @@ export async function loadAccountPackageFileRaw(input: {
 		pinnedCommit: source?.published_commit ?? '',
 		ref: treeRef,
 	})
-	const loaded = await loadPublicTreeFiles({
+	const loaded = yield* loadPublicTreeFiles({
 		env: input.env,
 		request: input.request,
 		sourceId: record.sourceId,
@@ -1161,22 +1356,31 @@ export async function loadAccountPackageFileRaw(input: {
 	})
 	let files = loaded.files
 	if (Object.keys(files).length === 0) {
-		try {
-			const packageSource = await loadPackageSourceBySourceId({
-				env: input.env,
-				baseUrl: getAppBaseUrl({
-					env: input.env,
-					requestUrl: input.request.url,
-				}),
-				userId: input.userId,
-				sourceId: record.sourceId,
-			})
+		yield* Effect.gen(function* () {
+			const packageSource = yield* legacy(
+				'source.loadPackageSourceBySourceId',
+				() =>
+					loadPackageSourceBySourceId({
+						env: input.env,
+						baseUrl: getAppBaseUrl({
+							env: input.env,
+							requestUrl: input.request.url,
+						}),
+						userId: input.userId,
+						sourceId: record.sourceId,
+					}),
+			)
 			files = packageSource.files
-		} catch {
-			files = {}
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+					files = {}
+				}),
+			),
+		)
 	}
-	const raw = await readPackageFileRawBytes({
+	const raw = yield* readPackageFileRawBytes({
 		env: input.env,
 		files,
 		filePath: input.selectedPath,
@@ -1187,18 +1391,24 @@ export async function loadAccountPackageFileRaw(input: {
 	return {
 		...raw,
 		isPrivate: record.isPrivate,
-		skillReadResource: await skillFileReadResource({
-			packageId: record.id,
-			packageName: record.name,
-			packageOwnerId: record.userId,
-			publishedCommit: resolved.commit,
-			path: input.selectedPath,
-			files,
-		}),
+		skillReadResource: yield* legacy(
+			'skill-read-events.skillFileReadResource',
+			() =>
+				skillFileReadResource({
+					packageId: record.id,
+					packageName: record.name,
+					packageOwnerId: record.userId,
+					publishedCommit: resolved.commit,
+					path: input.selectedPath,
+					files,
+				}),
+		),
 	}
-}
+})
 
-export async function loadPlainRepoFileRaw(input: {
+export const loadPlainRepoFileRaw = Effect.fn(
+	'package-files-data.loadPlainRepoFileRaw',
+)(function* (input: {
 	env: Env
 	request: Request
 	ownerUserId: string
@@ -1207,20 +1417,24 @@ export async function loadPlainRepoFileRaw(input: {
 	isPrivate: boolean
 	selectedPath: string
 	ref?: string
-}): Promise<PackageFileRawResult> {
+}): Effect.fn.Return<PackageFileRawResult, unknown> {
 	if (!input.selectedPath) return { kind: 'not-found' }
 	const source = input.sourceId
-		? await getEntitySourceById(input.env.APP_DB, input.sourceId)
-		: await getEntitySourceByEntity(input.env.APP_DB, {
-				userId: ownerIdFromStored(input.ownerUserId),
-				entityKind: 'repo',
-				entityId: input.repoId,
-			})
+		? yield* legacy('entity-sources.getEntitySourceById', () =>
+				getEntitySourceById(input.env.APP_DB, input.sourceId),
+			)
+		: yield* legacy('entity-sources.getEntitySourceByEntity', () =>
+				getEntitySourceByEntity(input.env.APP_DB, {
+					userId: ownerIdFromStored(input.ownerUserId),
+					entityKind: 'repo',
+					entityId: input.repoId,
+				}),
+			)
 	if (!source?.repo_id) return { kind: 'not-found' }
 
 	const liveCommit = source.indexed_commit ?? source.published_commit ?? ''
 	const treeRef = input.ref?.trim() ?? ''
-	const resolved = await resolvePublicTreeCommit({
+	const resolved = yield* resolvePublicTreeCommit({
 		env: input.env,
 		request: input.request,
 		sourceRepoId: source.repo_id,
@@ -1228,7 +1442,7 @@ export async function loadPlainRepoFileRaw(input: {
 		pinnedCommit: liveCommit,
 		ref: treeRef,
 	})
-	const loaded = await loadPublicTreeFiles({
+	const loaded = yield* loadPublicTreeFiles({
 		env: input.env,
 		request: input.request,
 		sourceId: source.id,
@@ -1238,18 +1452,25 @@ export async function loadPlainRepoFileRaw(input: {
 	})
 	let files = loaded.files
 	if (Object.keys(files).length === 0 && resolved.commit) {
-		try {
-			const tree = await readArtifactTreeAtCommit({
-				env: input.env,
-				repoId: source.repo_id,
-				commit: resolved.commit,
-			})
+		yield* Effect.gen(function* () {
+			const tree = yield* legacy('artifact-file.readArtifactTreeAtCommit', () =>
+				readArtifactTreeAtCommit({
+					env: input.env,
+					repoId: source.repo_id,
+					commit: resolved.commit!,
+				}),
+			)
 			if (tree) files = tree
-		} catch {
-			files = {}
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+					files = {}
+				}),
+			),
+		)
 	}
-	const raw = await readPackageFileRawBytes({
+	const raw = yield* readPackageFileRawBytes({
 		env: input.env,
 		files,
 		filePath: input.selectedPath,
@@ -1258,9 +1479,11 @@ export async function loadPlainRepoFileRaw(input: {
 	})
 	if (raw.kind !== 'ok') return raw
 	return { ...raw, isPrivate: input.isPrivate }
-}
+})
 
-export async function loadAccessiblePackageFileRaw(input: {
+export const loadAccessiblePackageFileRaw = Effect.fn(
+	'package-files-data.loadAccessiblePackageFileRaw',
+)(function* (input: {
 	env: Env
 	request: Request
 	username: string
@@ -1271,7 +1494,7 @@ export async function loadAccessiblePackageFileRaw(input: {
 	viewer?: McpUserContext | null
 	/** Org an org-bound token is fixed to; other orgs read as anonymous. */
 	viewerOrgId?: string | null
-}): Promise<PackageFileRawResult> {
+}): Effect.fn.Return<PackageFileRawResult, unknown> {
 	const loadPage = (viewer: McpUserContext | null | undefined) =>
 		loadPackagePage({
 			env: input.env,
@@ -1280,14 +1503,14 @@ export async function loadAccessiblePackageFileRaw(input: {
 			kodyId: input.kodyId,
 			viewer,
 		})
-	let page = await loadPage(input.viewer)
+	let page = yield* loadPage(input.viewer)
 	if (
 		input.viewer &&
 		input.viewerOrgId &&
 		page.kind === 'page' &&
 		page.ownerUserId !== input.viewerOrgId
 	) {
-		page = await loadPage(null)
+		page = yield* loadPage(null)
 	}
 	// Same gate as `loadAccessiblePackageFilesData`. Every denial, including
 	// "sign in to see this unlisted package", is a 404 so raw URLs never
@@ -1295,7 +1518,7 @@ export async function loadAccessiblePackageFileRaw(input: {
 	if (page.kind !== 'page') return { kind: 'not-found' }
 
 	if (page.listing?.listing) {
-		const raw = await loadCommunityPackageFileRaw({
+		const raw = yield* loadCommunityPackageFileRaw({
 			env: input.env,
 			request: input.request,
 			listingId: page.listing.listing.id,
@@ -1308,7 +1531,7 @@ export async function loadAccessiblePackageFileRaw(input: {
 			!input.selectedPath.startsWith('skills/')
 		)
 			return raw
-		const data = await loadCommunityPackageFilesData({
+		const data = yield* loadCommunityPackageFilesData({
 			env: input.env,
 			request: input.request,
 			listingId: page.listing.listing.id,
@@ -1318,23 +1541,27 @@ export async function loadAccessiblePackageFileRaw(input: {
 		if (!data) return raw
 		const files = Object.fromEntries(data.paths.map((path) => [path, '']))
 		files[input.selectedPath] = data.content ?? ''
-		const resource = await skillFileReadResource({
-			packageId: page.ownerPackage.id,
-			packageName: `@${page.username}/${page.kodyId}`,
-			packageOwnerId: page.ownerUserId,
-			publishedCommit: data.viewedCommit ?? null,
-			files,
-			path: input.selectedPath,
-		})
+		const resource = yield* legacy(
+			'skill-read-events.skillFileReadResource',
+			() =>
+				skillFileReadResource({
+					packageId: page.ownerPackage!.id,
+					packageName: `@${page.username}/${page.kodyId}`,
+					packageOwnerId: page.ownerUserId,
+					publishedCommit: data.viewedCommit ?? null,
+					files,
+					path: input.selectedPath,
+				}),
+		)
 		if (resource)
-			resource.digest = `sha256:${Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(raw.bytes))), (byte) => byte.toString(16).padStart(2, '0')).join('')}`
+			resource.digest = `sha256:${Array.from(new Uint8Array(yield* outbound('package-files-data.loadAccessiblePackageFileRaw.digest', () => crypto.subtle.digest('SHA-256', new Uint8Array(raw.bytes)), { timeout: '10 seconds' }).pipe(Effect.mapError(outboundCause))), (byte) => byte.toString(16).padStart(2, '0')).join('')}`
 		return { ...raw, skillReadResource: resource }
 	}
 
 	if (!page.ownerPackage) return { kind: 'not-found' }
 
 	if (!page.hasPackage) {
-		return loadPlainRepoFileRaw({
+		return yield* loadPlainRepoFileRaw({
 			env: input.env,
 			request: input.request,
 			ownerUserId: page.ownerUserId,
@@ -1347,7 +1574,7 @@ export async function loadAccessiblePackageFileRaw(input: {
 	}
 
 	if (!page.viewerIsOwner) return { kind: 'not-found' }
-	return loadAccountPackageFileRaw({
+	return yield* loadAccountPackageFileRaw({
 		env: input.env,
 		request: input.request,
 		userId: page.ownerUserId,
@@ -1356,4 +1583,4 @@ export async function loadAccessiblePackageFileRaw(input: {
 		selectedPath: input.selectedPath,
 		ref: input.ref,
 	})
-}
+})

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	readAuthenticatedAppUser,
@@ -33,50 +35,58 @@ import { deriveRequestContext } from '#worker/request-context/request-context.ts
 const defaultProfileActivityLimit = 20
 const requestProfileDataStore = new WeakMap<
 	Request,
-	Map<string, Promise<ProfileLoaderData | null>>
+	Map<string, Effect.Effect<ProfileLoaderData | null, unknown>>
 >()
 
-export function loadProfileData(
-	env: Env,
-	request: Request,
-	username: string,
-	options: ReadAuthenticatedAppUserOptions | undefined,
-	resource: { query: string; limit?: number },
-): Promise<ProfileLoaderData | null> {
-	let byUsername = requestProfileDataStore.get(request)
-	if (!byUsername) {
-		byUsername = new Map()
-		requestProfileDataStore.set(request, byUsername)
-	}
-	const cacheKey = `${username}:${JSON.stringify(resource)}`
-	let pending = byUsername.get(cacheKey)
-	if (!pending) {
-		pending = loadProfileDataUncached(env, request, username, options, resource)
-		byUsername.set(cacheKey, pending)
-	}
-	return pending
-}
+export const loadProfileData = Effect.fn('profile-data.loadProfileData')(
+	function* (
+		env: Env,
+		request: Request,
+		username: string,
+		options: ReadAuthenticatedAppUserOptions | undefined,
+		resource: { query: string; limit?: number },
+	): Effect.fn.Return<ProfileLoaderData | null, unknown> {
+		let byUsername = requestProfileDataStore.get(request)
+		if (!byUsername) {
+			byUsername = new Map()
+			requestProfileDataStore.set(request, byUsername)
+		}
+		const cacheKey = `${username}:${JSON.stringify(resource)}`
+		let pending = byUsername.get(cacheKey)
+		if (!pending) {
+			pending = yield* Effect.cached(
+				loadProfileDataUncached(env, request, username, options, resource),
+			)
+			byUsername.set(cacheKey, pending)
+		}
+		return yield* pending
+	},
+)
 
 /**
  * Packages and plain repos are keyed by the profile's personal org id
  * (`handles.org_id` / `users.personal_org_id`), not the person id. Listing by
  * person id returns an empty inventory for post-#3053 signups.
  */
-async function resolveProfileOwnerOrgId(input: {
-	env: Env
-	username: string
-	personId: string
-}) {
-	const identity = await findPublicOwnerIdentityByHandle({
-		db: input.env.APP_DB,
-		handle: input.username,
-	})
-	if (identity) return identity.ownerId
-	return await loadPersonalOrgIdForPerson(
-		input.env.APP_DB,
-		personIdFromStored(input.personId),
+const resolveProfileOwnerOrgId = Effect.fn(
+	'profile-data.resolveProfileOwnerOrgId',
+)(function* (input: { env: Env; username: string; personId: string }) {
+	const identity = yield* legacy(
+		'user-lookup.findPublicOwnerIdentityByHandle',
+		() =>
+			findPublicOwnerIdentityByHandle({
+				db: input.env.APP_DB,
+				handle: input.username,
+			}),
 	)
-}
+	if (identity) return identity.ownerId
+	return yield* legacy('personal-org-id.loadPersonalOrgIdForPerson', () =>
+		loadPersonalOrgIdForPerson(
+			input.env.APP_DB,
+			personIdFromStored(input.personId),
+		),
+	)
+})
 
 function isPublicProfileRepository(pkg: PublicProfilePackage) {
 	return !pkg.isPrivate && !pkg.hidden
@@ -124,75 +134,98 @@ function filterProfileRepositoriesForViewer(input: {
  * Private orgs return null, so members fall through to the org home and
  * everyone else gets the same 404 as an unknown handle.
  */
-async function loadTeamOrgProfileData(input: {
-	env: Env
-	username: string
-	loggedIn: boolean
-	resource: { query: string; limit?: number }
-}): Promise<ProfileLoaderData | null> {
-	const org = await getCommunityTeamOrgProfileBySlug({
-		env: input.env,
-		slug: input.username,
-	})
-	if (!org || org.visibility !== 'public') return null
-	const serverQuery =
-		input.resource.limit == null ? undefined : input.resource.query || undefined
-	const repositories = await listProfileRepositories({
-		env: input.env,
-		ownerStableUserId: org.orgId,
-		ownerUsername: org.slug,
-		...(serverQuery ? { query: serverQuery } : {}),
-		...(input.resource.limit == null ? {} : { limit: input.resource.limit }),
-		includePrivate: false,
-	})
-	return {
-		ok: true,
-		ownerKind: 'org',
-		profile: {
-			username: org.slug,
-			displayName: org.displayName,
-			bio: org.bio,
-			avatarUrl: buildOrgAvatarUrl({
-				slug: org.slug,
-				avatarKey: org.avatarKey,
-			}),
-			visibility: 'public',
-			joinedAt: org.joinedAt,
-			publicPackageCount: org.publicPackageCount,
-			listingCount: org.listingCount,
-		},
-		packages: repositories.filter(isPublicProfileRepository).map((pkg) =>
-			toPublicProfilePackageItem(pkg, {
-				includeOwnerVisibility: false,
+const loadTeamOrgProfileData = Effect.fn('profile-data.loadTeamOrgProfileData')(
+	function* (input: {
+		env: Env
+		username: string
+		loggedIn: boolean
+		resource: { query: string; limit?: number }
+	}): Effect.fn.Return<ProfileLoaderData | null, unknown> {
+		const org = yield* legacy(
+			'profile-service.getCommunityTeamOrgProfileBySlug',
+			() =>
+				getCommunityTeamOrgProfileBySlug({
+					env: input.env,
+					slug: input.username,
+				}),
+		)
+		if (!org || org.visibility !== 'public') return null
+		const serverQuery =
+			input.resource.limit == null
+				? undefined
+				: input.resource.query || undefined
+		const repositories = yield* legacy(
+			'profile-service.listProfileRepositories',
+			() =>
+				listProfileRepositories({
+					env: input.env,
+					ownerStableUserId: org.orgId,
+					ownerUsername: org.slug,
+					...(serverQuery ? { query: serverQuery } : {}),
+					...(input.resource.limit == null
+						? {}
+						: { limit: input.resource.limit }),
+					includePrivate: false,
+				}),
+		)
+		return {
+			ok: true,
+			ownerKind: 'org',
+			profile: {
 				username: org.slug,
-			}),
-		),
-		activity: null,
-		query: input.resource.query || null,
-		isSelf: false,
-		loggedIn: input.loggedIn,
-	}
-}
+				displayName: org.displayName,
+				bio: org.bio,
+				avatarUrl: buildOrgAvatarUrl({
+					slug: org.slug,
+					avatarKey: org.avatarKey,
+				}),
+				visibility: 'public',
+				joinedAt: org.joinedAt,
+				publicPackageCount: org.publicPackageCount,
+				listingCount: org.listingCount,
+			},
+			packages: repositories.filter(isPublicProfileRepository).map((pkg) =>
+				toPublicProfilePackageItem(pkg, {
+					includeOwnerVisibility: false,
+					username: org.slug,
+				}),
+			),
+			activity: null,
+			query: input.resource.query || null,
+			isSelf: false,
+			loggedIn: input.loggedIn,
+		}
+	},
+)
 
-async function loadProfileDataUncached(
+const loadProfileDataUncached = Effect.fn(
+	'profile-data.loadProfileDataUncached',
+)(function* (
 	env: Env,
 	request: Request,
 	username: string,
 	options: ReadAuthenticatedAppUserOptions | undefined,
 	resource: { query: string; limit?: number },
-): Promise<ProfileLoaderData | null> {
+): Effect.fn.Return<ProfileLoaderData | null, unknown> {
 	if (getUsernameFormatValidationError(username)) {
 		return null
 	}
 
-	const user = await readAuthenticatedAppUser(request, env, options)
-	const profile = await getCommunityProfileByUsername({
-		env,
-		username,
-		includePrivate: true,
-	})
+	const user = yield* legacy(
+		'authenticated-user.readAuthenticatedAppUser',
+		() => readAuthenticatedAppUser(request, env, options),
+	)
+	const profile = yield* legacy(
+		'profile-service.getCommunityProfileByUsername',
+		() =>
+			getCommunityProfileByUsername({
+				env,
+				username,
+				includePrivate: true,
+			}),
+	)
 	if (!profile)
-		return await loadTeamOrgProfileData({
+		return yield* loadTeamOrgProfileData({
 			env,
 			username,
 			loggedIn: Boolean(user),
@@ -205,13 +238,15 @@ async function loadProfileDataUncached(
 		return null
 	}
 
-	const ownerOrgId = await resolveProfileOwnerOrgId({
+	const ownerOrgId = yield* resolveProfileOwnerOrgId({
 		env,
 		username: profile.username,
 		personId: profile.userId,
 	})
 	const binding = user
-		? await loadOrgBindingForOrg(env.APP_DB, user.mcpUser.userId, ownerOrgId)
+		? yield* legacy('repo.loadOrgBindingForOrg', () =>
+				loadOrgBindingForOrg(env.APP_DB, user.mcpUser.userId, ownerOrgId),
+			)
 		: null
 
 	const packageLimit = resource.limit
@@ -222,34 +257,43 @@ async function loadProfileDataUncached(
 	// Everyone else: SQL public-only so private names never leave the server.
 	const includePrivate = binding != null
 
-	const [repositories, activity, access] = await Promise.all([
-		listProfileRepositories({
-			env,
-			ownerStableUserId: ownerOrgId,
-			ownerUsername: profile.username,
-			...(serverQuery ? { query: serverQuery } : {}),
-			...(includePrivate || packageLimit == null
-				? {}
-				: { limit: packageLimit }),
-			includePrivate,
-		}),
-		getProfileActivity({
-			env,
-			actorUserId: profile.userId,
-			limit: defaultProfileActivityLimit,
-			isSelf,
-		}),
-		binding && user
-			? computeEffectivePermissions({
+	const [repositories, activity, access] = yield* Effect.all(
+		[
+			legacy('profile-service.listProfileRepositories', () =>
+				listProfileRepositories({
 					env,
-					request: deriveRequestContext({
-						user: user.mcpUser,
-						source: { kind: 'session' },
-						orgBinding: binding,
-					}),
-				})
-			: Promise.resolve(null),
-	])
+					ownerStableUserId: ownerOrgId,
+					ownerUsername: profile.username,
+					...(serverQuery ? { query: serverQuery } : {}),
+					...(includePrivate || packageLimit == null
+						? {}
+						: { limit: packageLimit }),
+					includePrivate,
+				}),
+			),
+			legacy('profile-service.getProfileActivity', () =>
+				getProfileActivity({
+					env,
+					actorUserId: profile.userId,
+					limit: defaultProfileActivityLimit,
+					isSelf,
+				}),
+			),
+			binding && user
+				? legacy('authorize.computeEffectivePermissions', () =>
+						computeEffectivePermissions({
+							env,
+							request: deriveRequestContext({
+								user: user.mcpUser,
+								source: { kind: 'session' },
+								orgBinding: binding,
+							}),
+						}),
+					)
+				: Effect.succeed(null),
+		],
+		{ concurrency: 'unbounded' },
+	)
 
 	const allVisible =
 		binding && access
@@ -302,4 +346,4 @@ async function loadProfileDataUncached(
 		isSelf,
 		loggedIn: Boolean(user),
 	}
-}
+})

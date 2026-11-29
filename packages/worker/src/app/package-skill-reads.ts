@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import type { PackageFilesLoaderData } from '#universal/loader-data.ts'
 import {
@@ -11,11 +13,9 @@ import { loadPackagePage } from './package-page.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 
-export async function packageSkillReadReceipt(
-	env: Env,
-	request: Request,
-	data: PackageFilesLoaderData,
-) {
+export const packageSkillReadReceipt = Effect.fn(
+	'package-skill-reads.packageSkillReadReceipt',
+)(function* (env: Env, request: Request, data: PackageFilesLoaderData) {
 	const path = data.contentPath
 	if (
 		!data.username ||
@@ -28,11 +28,15 @@ export async function packageSkillReadReceipt(
 	const resourceRequest = new Request(
 		new URL(`/@${data.username}/${data.kodyId}`, request.url),
 	)
-	const user = await readAuthenticatedAppUser(request, env, {
-		resourceRequest,
-	})
+	const user = yield* legacy(
+		'authenticated-user.readAuthenticatedAppUser',
+		() =>
+			readAuthenticatedAppUser(request, env, {
+				resourceRequest,
+			}),
+	)
 	if (!user?.request.actor || !user.request.org.slug) return null
-	const page = await loadPackagePage({
+	const page = yield* loadPackagePage({
 		env,
 		request,
 		username: data.username,
@@ -46,27 +50,35 @@ export async function packageSkillReadReceipt(
 		return null
 	const files = Object.fromEntries(data.paths.map((path) => [path, '']))
 	files[path] = data.content
-	const resource = await skillFileReadResource({
-		packageId: page.ownerPackage.id,
-		packageName: `@${data.username}/${data.kodyId}`,
-		packageOwnerId: page.ownerUserId,
-		publishedCommit: data.viewedCommit ?? null,
-		files,
-		path,
-	})
+	const resource = yield* legacy(
+		'skill-read-events.skillFileReadResource',
+		() =>
+			skillFileReadResource({
+				packageId: page.ownerPackage!.id,
+				packageName: `@${data.username}/${data.kodyId}`,
+				packageOwnerId: page.ownerUserId,
+				publishedCommit: data.viewedCommit ?? null,
+				files,
+				path,
+			}),
+	)
 	if (!resource) return null
 	return {
 		orgSlug: user.request.org.slug,
-		receipt: await issueSkillReadReceipt(env.COOKIE_SECRET, {
-			resource,
-			actorId: user.request.actor.userId,
-			orgId: user.request.org.id,
-			channel: 'package-file',
-		}),
+		receipt: yield* legacy('skill-read-events.issueSkillReadReceipt', () =>
+			issueSkillReadReceipt(env.COOKIE_SECRET, {
+				resource,
+				actorId: user.request.actor!.userId,
+				orgId: user.request.org.id,
+				channel: 'package-file',
+			}),
+		),
 	}
-}
+})
 
-export async function recordRawSkillRead(input: {
+export const recordRawSkillRead = Effect.fn(
+	'package-skill-reads.recordRawSkillRead',
+)(function* (input: {
 	env: Env
 	request: Request
 	resource?: SkillReadResource | null
@@ -84,7 +96,9 @@ export async function recordRawSkillRead(input: {
 	const user =
 		input.callerContext || input.allowSession === false
 			? null
-			: await readAuthenticatedAppUser(input.request, input.env)
+			: yield* legacy('authenticated-user.readAuthenticatedAppUser', () =>
+					readAuthenticatedAppUser(input.request, input.env),
+				)
 	let callerContext =
 		input.callerContext ??
 		(user
@@ -101,10 +115,12 @@ export async function recordRawSkillRead(input: {
 	if (input.tokenOrgId && input.tokenOrgId !== input.resource.packageOwnerId)
 		return
 	if (callerContext.request.org.id !== input.resource.packageOwnerId) {
-		const binding = await loadOrgBindingForOrg(
-			input.env.APP_DB,
-			callerContext.user.userId,
-			input.resource.packageOwnerId,
+		const binding = yield* legacy('repo.loadOrgBindingForOrg', () =>
+			loadOrgBindingForOrg(
+				input.env.APP_DB,
+				callerContext!.user!.userId,
+				input.resource!.packageOwnerId,
+			),
 		)
 		if (!binding) return
 		callerContext = {
@@ -117,10 +133,12 @@ export async function recordRawSkillRead(input: {
 		}
 	}
 
-	await recordSkillRead({
-		...input,
-		callerContext,
-		channel: 'raw-file',
-		resource: input.resource,
-	})
-}
+	yield* legacy('skill-read-events.recordSkillRead', () =>
+		recordSkillRead({
+			...input,
+			callerContext,
+			channel: 'raw-file',
+			resource: input.resource!,
+		}),
+	)
+})

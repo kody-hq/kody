@@ -1,3 +1,6 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { waitUntil } from 'cloudflare:workers'
 import type {
 	McpCallerContext,
@@ -30,25 +33,29 @@ export type PackageFileRawViewer =
  * password change) come from `authenticateApiRequest`. A token without
  * `package:read` reads like an anonymous visitor, matching git clone.
  */
-export async function resolvePackageFileRawViewer(input: {
+export const resolvePackageFileRawViewer = Effect.fn(
+	'package-files-raw-viewer.resolvePackageFileRawViewer',
+)(function* (input: {
 	env: Env
 	request: Request
-}): Promise<PackageFileRawViewer> {
+}): Effect.fn.Return<PackageFileRawViewer, unknown> {
 	if (!input.request.headers.get('Authorization')?.trim()) {
 		return { kind: 'session' }
 	}
-	try {
-		const context = await authenticateApiRequest({
-			request: input.request,
-			env: input.env,
-			appOrigin: getAppBaseUrl({
+	return yield* Effect.gen(function* () {
+		const context = yield* legacy('authenticate.authenticateApiRequest', () =>
+			authenticateApiRequest({
+				request: input.request,
 				env: input.env,
-				requestUrl: input.request.url,
+				appOrigin: getAppBaseUrl({
+					env: input.env,
+					requestUrl: input.request.url,
+				}),
+				waitUntil,
 			}),
-			waitUntil,
-		})
+		)
 		if (context.principal.kind !== 'token') {
-			return { kind: 'token', user: null, orgId: null }
+			return { kind: 'token', user: null, orgId: null } as const
 		}
 		const { token } = context.principal
 		return {
@@ -58,9 +65,16 @@ export async function resolvePackageFileRawViewer(input: {
 				: null,
 			orgId: token.org_binding === 'user' ? null : token.org_id,
 			callerContext: context.callerContext,
-		}
-	} catch (error) {
-		if (error instanceof ApiError) return { kind: 'invalid', error }
-		throw error
-	}
-}
+		} as const
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				const error = Cause.squash(cause)
+				if (error instanceof ApiError)
+					return { kind: 'invalid', error } as const
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})

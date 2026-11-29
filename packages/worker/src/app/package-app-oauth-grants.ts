@@ -1,3 +1,7 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	readPackageAppOauthScope,
 	serializePackageAppOauthScopes,
@@ -53,43 +57,57 @@ function toGrant(row: GrantRow): PackageAppOauthGrant {
 	}
 }
 
-async function findLivePackageAppOauthGrantRow(
+const findLivePackageAppOauthGrantRow = Effect.fn(
+	'package-app-oauth-grants.findLivePackageAppOauthGrantRow',
+)(function* (
 	input: LiveGrantLookupInput,
-): Promise<GrantRow | null> {
-	return input.db
-		.prepare(
-			`SELECT ${grantColumns}
+): Effect.fn.Return<GrantRow | null, unknown> {
+	return yield* d1(
+		'package-app-oauth-grants.findLivePackageAppOauthGrantRow.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT ${grantColumns}
 			 FROM package_app_oauth_grants
 			 WHERE person_id = ? AND org_username = ? AND kody_id = ?
 			   AND revoked_at IS NULL
 			 LIMIT 1`,
-		)
-		.bind(input.personId, input.orgUsername, input.kodyId)
-		.first<GrantRow>()
-}
+				)
+				.bind(input.personId, input.orgUsername, input.kodyId)
+				.first<GrantRow>(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function findLivePackageAppOauthGrant(
+export const findLivePackageAppOauthGrant = Effect.fn(
+	'package-app-oauth-grants.findLivePackageAppOauthGrant',
+)(function* (
 	input: LiveGrantLookupInput,
-): Promise<PackageAppOauthGrant | null> {
-	const row = await findLivePackageAppOauthGrantRow(input)
+): Effect.fn.Return<PackageAppOauthGrant | null, unknown> {
+	const row = yield* findLivePackageAppOauthGrantRow(input)
 	return row ? toGrant(row) : null
-}
+})
 
-export async function findPackageAppGrantCredentialMapping(input: {
+export const findPackageAppGrantCredentialMapping = Effect.fn(
+	'package-app-oauth-grants.findPackageAppGrantCredentialMapping',
+)(function* (input: {
 	db: D1Database
 	grantId: string
 	needKey: string
-}): Promise<Array<string>> {
-	const row = await input.db
-		.prepare(
-			`SELECT credential_ids_json
+}): Effect.fn.Return<Array<string>, unknown> {
+	const row = yield* d1(
+		'package-app-oauth-grants.findPackageAppGrantCredentialMapping.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT credential_ids_json
 			 FROM package_app_grant_credential_mappings
 			 WHERE grant_id = ? AND need_key = ?`,
-		)
-		.bind(input.grantId, input.needKey)
-		.first<{ credential_ids_json: string }>()
+				)
+				.bind(input.grantId, input.needKey)
+				.first<{ credential_ids_json: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!row) return []
-	try {
+	return yield* Effect.sync(() => {
 		const parsed: unknown = JSON.parse(row.credential_ids_json)
 		if (!Array.isArray(parsed)) return []
 		return [
@@ -99,22 +117,32 @@ export async function findPackageAppGrantCredentialMapping(input: {
 				),
 			),
 		]
-	} catch {
-		return []
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				return []
+			}),
+		),
+	)
+})
 
-export async function hasCredentialMappingOutsidePackageAppRevoke(input: {
+export const hasCredentialMappingOutsidePackageAppRevoke = Effect.fn(
+	'package-app-oauth-grants.hasCredentialMappingOutsidePackageAppRevoke',
+)(function* (input: {
 	db: D1Database
 	credentialId: string
 	grantId: string
 	personId: string
 	personOrgId: string
 	needKey?: string | null
-}): Promise<boolean> {
-	const otherGrantMapping = await input.db
-		.prepare(
-			`SELECT 1 AS found
+}): Effect.fn.Return<boolean, unknown> {
+	const otherGrantMapping = yield* d1(
+		'package-app-oauth-grants.hasCredentialMappingOutsidePackageAppRevoke.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT 1 AS found
 			 FROM package_app_grant_credential_mappings AS mapping
 			 JOIN package_app_oauth_grants AS owner_grant
 			   ON owner_grant.id = mapping.grant_id,
@@ -126,19 +154,23 @@ export async function hasCredentialMappingOutsidePackageAppRevoke(input: {
 			     AND (? IS NULL OR mapping.need_key = ?)
 			   )
 			 LIMIT 1`,
-		)
-		.bind(
-			input.personId,
-			input.credentialId,
-			input.grantId,
-			input.needKey ?? null,
-			input.needKey ?? null,
-		)
-		.first<{ found: number }>()
+				)
+				.bind(
+					input.personId,
+					input.credentialId,
+					input.grantId,
+					input.needKey ?? null,
+					input.needKey ?? null,
+				)
+				.first<{ found: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (otherGrantMapping) return true
-	const otherCredentialMapping = await input.db
-		.prepare(
-			`SELECT 1 AS found
+	const otherCredentialMapping = yield* d1(
+		'package-app-oauth-grants.hasCredentialMappingOutsidePackageAppRevoke.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT 1 AS found
 			 FROM credential_mappings AS mapping,
 			      json_each(mapping.credential_ids_json) AS credential
 			 WHERE credential.value = ?
@@ -147,56 +179,71 @@ export async function hasCredentialMappingOutsidePackageAppRevoke(input: {
 			     OR mapping.person_user_id = ?
 			   )
 			 LIMIT 1`,
-		)
-		.bind(input.credentialId, input.personOrgId, input.personId)
-		.first<{ found: number }>()
+				)
+				.bind(input.credentialId, input.personOrgId, input.personId)
+				.first<{ found: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return Boolean(otherCredentialMapping)
-}
+})
 
-export async function upsertPackageAppGrantCredentialMapping(input: {
+export const upsertPackageAppGrantCredentialMapping = Effect.fn(
+	'package-app-oauth-grants.upsertPackageAppGrantCredentialMapping',
+)(function* (input: {
 	db: D1Database
 	grantId: string
 	needKey: string
 	credentialIds: ReadonlyArray<string>
 	now?: Date
 }) {
-	const now = (input.now ?? new Date()).toISOString()
-	await input.db
-		.prepare(
-			`INSERT INTO package_app_grant_credential_mappings
+	const now = (
+		input.now ?? new Date(yield* Clock.currentTimeMillis)
+	).toISOString()
+	yield* d1(
+		'package-app-oauth-grants.upsertPackageAppGrantCredentialMapping.run',
+		() =>
+			input.db
+				.prepare(
+					`INSERT INTO package_app_grant_credential_mappings
 			 (grant_id, need_key, credential_ids_json, created_at, updated_at)
 			 VALUES (?, ?, ?, ?, ?)
 			 ON CONFLICT(grant_id, need_key) DO UPDATE SET
 			   credential_ids_json = excluded.credential_ids_json,
 			   updated_at = excluded.updated_at`,
-		)
-		.bind(
-			input.grantId,
-			input.needKey,
-			JSON.stringify([...new Set(input.credentialIds)]),
-			now,
-			now,
-		)
-		.run()
-}
+				)
+				.bind(
+					input.grantId,
+					input.needKey,
+					JSON.stringify([...new Set(input.credentialIds)]),
+					now,
+					now,
+				)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 /** Every live app grant a person gave, newest first (Connected apps page). */
-export async function listLivePackageAppOauthGrantsForPerson(input: {
+export const listLivePackageAppOauthGrantsForPerson = Effect.fn(
+	'package-app-oauth-grants.listLivePackageAppOauthGrantsForPerson',
+)(function* (input: {
 	db: D1Database
 	personId: string
-}): Promise<Array<PackageAppOauthGrant>> {
-	const result = await input.db
-		.prepare(
-			`SELECT ${grantColumns}
+}): Effect.fn.Return<Array<PackageAppOauthGrant>, unknown> {
+	const result = yield* d1(
+		'package-app-oauth-grants.listLivePackageAppOauthGrantsForPerson.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT ${grantColumns}
 			 FROM package_app_oauth_grants
 			 WHERE person_id = ? AND revoked_at IS NULL
 			 ORDER BY created_at DESC, id ASC
 			 LIMIT 200`,
-		)
-		.bind(input.personId)
-		.all<GrantRow>()
+				)
+				.bind(input.personId)
+				.all<GrantRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.results ?? []).map(toGrant)
-}
+})
 
 /** A live grant for one app, with the visitor's live (not deleted) account. */
 export type PackageAppConnectedGrant = PackageAppOauthGrant & {
@@ -222,32 +269,48 @@ const connectedGrantFrom = `FROM package_app_oauth_grants g
  * most recently used first; never-used grants sort by when they connected.
  * Grants of deleted accounts are left out.
  */
-export async function listLivePackageAppOauthGrantsForApp(input: {
+export const listLivePackageAppOauthGrantsForApp = Effect.fn(
+	'package-app-oauth-grants.listLivePackageAppOauthGrantsForApp',
+)(function* (input: {
 	db: D1Database
 	orgUsername: string
 	kodyId: string
 	limit: number
 	offset: number
-}): Promise<{ grants: Array<PackageAppConnectedGrant>; total: number }> {
+}): Effect.fn.Return<
+	{ grants: Array<PackageAppConnectedGrant>; total: number },
+	unknown
+> {
 	const orgUsername = input.orgUsername.toLowerCase()
 	const kodyId = input.kodyId.toLowerCase()
-	const [rows, count] = await Promise.all([
-		input.db
-			.prepare(
-				`SELECT g.id, g.person_id, g.org_username, g.kody_id, g.scopes,
+	const [rows, count] = yield* Effect.all(
+		[
+			d1(
+				'package-app-oauth-grants.listLivePackageAppOauthGrantsForApp.all',
+				() =>
+					input.db
+						.prepare(
+							`SELECT g.id, g.person_id, g.org_username, g.kody_id, g.scopes,
 				   g.created_at, g.last_used_at,
 				   u.username, u.display_name, u.avatar_key, u.profile_visibility
 				 ${connectedGrantFrom}
 				 ORDER BY COALESCE(g.last_used_at, g.created_at) DESC, g.id ASC
 				 LIMIT ? OFFSET ?`,
-			)
-			.bind(orgUsername, kodyId, input.limit, input.offset)
-			.all<ConnectedGrantRow>(),
-		input.db
-			.prepare(`SELECT COUNT(*) AS total ${connectedGrantFrom}`)
-			.bind(orgUsername, kodyId)
-			.first<{ total: number }>(),
-	])
+						)
+						.bind(orgUsername, kodyId, input.limit, input.offset)
+						.all<ConnectedGrantRow>(),
+			).pipe(Effect.mapError(outboundCause)),
+			d1(
+				'package-app-oauth-grants.listLivePackageAppOauthGrantsForApp.first',
+				() =>
+					input.db
+						.prepare(`SELECT COUNT(*) AS total ${connectedGrantFrom}`)
+						.bind(orgUsername, kodyId)
+						.first<{ total: number }>(),
+			).pipe(Effect.mapError(outboundCause)),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return {
 		grants: (rows.results ?? []).map((row) => ({
 			...toGrant(row),
@@ -258,29 +321,35 @@ export async function listLivePackageAppOauthGrantsForApp(input: {
 		})),
 		total: Number(count?.total ?? 0),
 	}
-}
+})
 
 /** One live grant of this app by id, or null when it is gone or not this app's. */
-export async function findLivePackageAppOauthGrantForApp(input: {
+export const findLivePackageAppOauthGrantForApp = Effect.fn(
+	'package-app-oauth-grants.findLivePackageAppOauthGrantForApp',
+)(function* (input: {
 	db: D1Database
 	orgUsername: string
 	kodyId: string
 	grantId: string
-}): Promise<PackageAppOauthGrant | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT ${grantColumns}
+}): Effect.fn.Return<PackageAppOauthGrant | null, unknown> {
+	const row = yield* d1(
+		'package-app-oauth-grants.findLivePackageAppOauthGrantForApp.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT ${grantColumns}
 			 FROM package_app_oauth_grants
 			 WHERE id = ? AND org_username = ? AND kody_id = ? AND revoked_at IS NULL`,
-		)
-		.bind(
-			input.grantId,
-			input.orgUsername.toLowerCase(),
-			input.kodyId.toLowerCase(),
-		)
-		.first<GrantRow>()
+				)
+				.bind(
+					input.grantId,
+					input.orgUsername.toLowerCase(),
+					input.kodyId.toLowerCase(),
+				)
+				.first<GrantRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row ? toGrant(row) : null
-}
+})
 
 export function grantCoversScopes(
 	grant: PackageAppOauthGrant,
@@ -294,7 +363,9 @@ export function grantCoversScopes(
  * The grant records the scope set the person consented to. A later request
  * for more scopes asks again; asking for fewer keeps working.
  */
-export async function upsertPackageAppOauthGrant(input: {
+export const upsertPackageAppOauthGrant = Effect.fn(
+	'package-app-oauth-grants.upsertPackageAppOauthGrant',
+)(function* (input: {
 	db: D1Database
 	personId: string
 	orgUsername: string
@@ -302,51 +373,72 @@ export async function upsertPackageAppOauthGrant(input: {
 	scopes: ReadonlyArray<PackageAppOauthScope>
 	now?: Date
 }) {
-	const now = (input.now ?? new Date()).toISOString()
+	const now = (
+		input.now ?? new Date(yield* Clock.currentTimeMillis)
+	).toISOString()
 	const scopes = serializePackageAppOauthScopes(input.scopes)
 	for (
 		let attempt = 0;
 		attempt < maxPackageAppOauthGrantUpdateAttempts;
 		attempt++
 	) {
-		const existing = await findLivePackageAppOauthGrantRow(input)
+		const existing = yield* findLivePackageAppOauthGrantRow(input)
 		if (existing) {
 			const merged = serializePackageAppOauthScopes([
 				...toGrant(existing).scopes,
 				...input.scopes,
 			])
-			const updated = await input.db
-				.prepare(
-					`UPDATE package_app_oauth_grants
+			const updated = yield* d1(
+				'package-app-oauth-grants.upsertPackageAppOauthGrant.first',
+				() =>
+					input.db
+						.prepare(
+							`UPDATE package_app_oauth_grants
 					 SET scopes = ?
 					 WHERE id = ? AND scopes = ? AND revoked_at IS NULL
 					 RETURNING id`,
-				)
-				.bind(merged, existing.id, existing.scopes)
-				.first<{ id: string }>()
+						)
+						.bind(merged, existing.id, existing.scopes)
+						.first<{ id: string }>(),
+			).pipe(Effect.mapError(outboundCause))
 			if (updated) return updated.id
 			continue
 		}
 
 		const id = crypto.randomUUID()
-		const inserted = await input.db
-			.prepare(
-				`INSERT INTO package_app_oauth_grants
+		const inserted = yield* d1(
+			'package-app-oauth-grants.upsertPackageAppOauthGrant.first',
+			() =>
+				input.db
+					.prepare(
+						`INSERT INTO package_app_oauth_grants
 				 (id, person_id, org_username, kody_id, scopes, created_at)
 				 VALUES (?, ?, ?, ?, ?, ?)
 				 ON CONFLICT DO NOTHING
 				 RETURNING id`,
-			)
-			.bind(id, input.personId, input.orgUsername, input.kodyId, scopes, now)
-			.first<{ id: string }>()
+					)
+					.bind(
+						id,
+						input.personId,
+						input.orgUsername,
+						input.kodyId,
+						scopes,
+						now,
+					)
+					.first<{ id: string }>(),
+		).pipe(Effect.mapError(outboundCause))
 		if (inserted) return inserted.id
 	}
-	throw new Error(
-		'Package app OAuth grant changed repeatedly while updating scopes',
+	return yield* Effect.fail(
+		new Error(
+			'Package app OAuth grant changed repeatedly while updating scopes',
+		),
 	)
-}
+})
 
-export async function upsertPackageAppOauthGrantWithCredentialMappings(input: {
+export const upsertPackageAppOauthGrantWithCredentialMappings = Effect.fn(
+	'package-app-oauth-grants.upsertPackageAppOauthGrantWithCredentialMappings',
+)(function* (input: {
 	db: D1Database
 	personId: string
 	orgUsername: string
@@ -358,13 +450,15 @@ export async function upsertPackageAppOauthGrantWithCredentialMappings(input: {
 	}>
 	now?: Date
 }) {
-	const now = (input.now ?? new Date()).toISOString()
+	const now = (
+		input.now ?? new Date(yield* Clock.currentTimeMillis)
+	).toISOString()
 	for (
 		let attempt = 0;
 		attempt < maxPackageAppOauthGrantUpdateAttempts;
 		attempt++
 	) {
-		const existing = await findLivePackageAppOauthGrantRow(input)
+		const existing = yield* findLivePackageAppOauthGrantRow(input)
 		const scopes = serializePackageAppOauthScopes([
 			...(existing ? toGrant(existing).scopes : []),
 			...input.scopes,
@@ -441,46 +535,65 @@ export async function upsertPackageAppOauthGrantWithCredentialMappings(input: {
 					),
 			)
 		}
-		await input.db.batch(statements)
-		const current = await findLivePackageAppOauthGrantRow(input)
+		yield* d1(
+			'package-app-oauth-grants.upsertPackageAppOauthGrantWithCredentialMappings.batch',
+			() => input.db.batch(statements),
+		).pipe(Effect.mapError(outboundCause))
+		const current = yield* findLivePackageAppOauthGrantRow(input)
 		if (current?.scopes === scopes) return
 	}
-	throw new Error(
-		'Package app OAuth grant changed repeatedly while updating credential mappings',
+	return yield* Effect.fail(
+		new Error(
+			'Package app OAuth grant changed repeatedly while updating credential mappings',
+		),
 	)
-}
+})
 
-export async function revokePackageAppOauthGrantsForPersonApp(input: {
+export const revokePackageAppOauthGrantsForPersonApp = Effect.fn(
+	'package-app-oauth-grants.revokePackageAppOauthGrantsForPersonApp',
+)(function* (input: {
 	db: D1Database
 	personId: string
 	orgUsername: string
 	kodyId: string
 	now?: Date
 }) {
-	const now = (input.now ?? new Date()).toISOString()
-	await input.db
-		.prepare(
-			`UPDATE package_app_oauth_grants
+	const now = (
+		input.now ?? new Date(yield* Clock.currentTimeMillis)
+	).toISOString()
+	yield* d1(
+		'package-app-oauth-grants.revokePackageAppOauthGrantsForPersonApp.run',
+		() =>
+			input.db
+				.prepare(
+					`UPDATE package_app_oauth_grants
 			 SET revoked_at = ?
 			 WHERE person_id = ? AND org_username = ? AND kody_id = ?
 			   AND revoked_at IS NULL`,
-		)
-		.bind(now, input.personId, input.orgUsername, input.kodyId)
-		.run()
-	await input.db
-		.prepare(
-			`DELETE FROM package_app_grant_credential_mappings
+				)
+				.bind(now, input.personId, input.orgUsername, input.kodyId)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
+	yield* d1(
+		'package-app-oauth-grants.revokePackageAppOauthGrantsForPersonApp.run',
+		() =>
+			input.db
+				.prepare(
+					`DELETE FROM package_app_grant_credential_mappings
 			 WHERE grant_id IN (
 			   SELECT id FROM package_app_oauth_grants
 			   WHERE person_id = ? AND org_username = ? AND kody_id = ?
 			     AND revoked_at IS NOT NULL
 			 )`,
-		)
-		.bind(input.personId, input.orgUsername, input.kodyId)
-		.run()
-}
+				)
+				.bind(input.personId, input.orgUsername, input.kodyId)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function revokePackageAppOauthGrantScope(input: {
+export const revokePackageAppOauthGrantScope = Effect.fn(
+	'package-app-oauth-grants.revokePackageAppOauthGrantScope',
+)(function* (input: {
 	db: D1Database
 	personId: string
 	orgUsername: string
@@ -495,7 +608,7 @@ export async function revokePackageAppOauthGrantScope(input: {
 		attempt < maxPackageAppOauthGrantUpdateAttempts;
 		attempt++
 	) {
-		const grant = await findLivePackageAppOauthGrantRow(input)
+		const grant = yield* findLivePackageAppOauthGrantRow(input)
 		if (!grant) return false
 		const currentScopes = toGrant(grant).scopes
 		if (!currentScopes.includes(scope)) return false
@@ -503,33 +616,43 @@ export async function revokePackageAppOauthGrantScope(input: {
 			'profile',
 			...currentScopes.filter((existing) => existing !== scope),
 		])
-		const updated = await input.db
-			.prepare(
-				`UPDATE package_app_oauth_grants
+		const updated = yield* d1(
+			'package-app-oauth-grants.revokePackageAppOauthGrantScope.first',
+			() =>
+				input.db
+					.prepare(
+						`UPDATE package_app_oauth_grants
 				 SET scopes = ?
 				 WHERE id = ? AND scopes = ? AND revoked_at IS NULL
 				 RETURNING id`,
-			)
-			.bind(scopes, grant.id, grant.scopes)
-			.first<{ id: string }>()
+					)
+					.bind(scopes, grant.id, grant.scopes)
+					.first<{ id: string }>(),
+		).pipe(Effect.mapError(outboundCause))
 		if (updated) {
 			const needKey = scope.startsWith('need:') ? scope.slice(5) : null
 			if (needKey) {
-				await input.db
-					.prepare(
-						`DELETE FROM package_app_grant_credential_mappings
+				yield* d1(
+					'package-app-oauth-grants.revokePackageAppOauthGrantScope.run',
+					() =>
+						input.db
+							.prepare(
+								`DELETE FROM package_app_grant_credential_mappings
 						 WHERE grant_id = ? AND need_key = ?`,
-					)
-					.bind(grant.id, needKey)
-					.run()
+							)
+							.bind(grant.id, needKey)
+							.run(),
+				).pipe(Effect.mapError(outboundCause))
 			}
 			return true
 		}
 	}
-	throw new Error(
-		'Package app OAuth grant changed repeatedly while updating scopes',
+	return yield* Effect.fail(
+		new Error(
+			'Package app OAuth grant changed repeatedly while updating scopes',
+		),
 	)
-}
+})
 
 /** Last-use timestamps move at most once a minute per grant. */
 export const packageAppOauthGrantLastUsedResolutionMs = 60_000
@@ -538,43 +661,51 @@ export const packageAppOauthGrantLastUsedResolutionMs = 60_000
  * Record a signed-in visit to the app on a grant just read, writing only when
  * its last use is older than the resolution. Never throws.
  */
-export async function notePackageAppOauthGrantUse(input: {
+export const notePackageAppOauthGrantUse = Effect.fn(
+	'package-app-oauth-grants.notePackageAppOauthGrantUse',
+)(function* (input: {
 	db: D1Database
 	grant: Pick<PackageAppOauthGrant, 'id' | 'lastUsedAt'>
 	now?: Date
 }) {
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const lastUsed = input.grant.lastUsedAt
 		? Date.parse(input.grant.lastUsedAt)
 		: Number.NaN
 	if (now.getTime() - lastUsed < packageAppOauthGrantLastUsedResolutionMs) {
 		return
 	}
-	await touchPackageAppOauthGrantLastUsed({
+	yield* touchPackageAppOauthGrantLastUsed({
 		db: input.db,
 		grantId: input.grant.id,
 		now,
-	}).catch((error: unknown) => {
-		console.warn('package-app-grant-last-used-failed', error)
-	})
-}
+	}).pipe(
+		Effect.catch((error: unknown) =>
+			Effect.sync(() => {
+				console.warn('package-app-grant-last-used-failed', error)
+			}),
+		),
+	)
+})
 
-export async function touchPackageAppOauthGrantLastUsed(input: {
-	db: D1Database
-	grantId: string
-	now?: Date
-}) {
-	const now = input.now ?? new Date()
+export const touchPackageAppOauthGrantLastUsed = Effect.fn(
+	'package-app-oauth-grants.touchPackageAppOauthGrantLastUsed',
+)(function* (input: { db: D1Database; grantId: string; now?: Date }) {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const threshold = new Date(
 		now.getTime() - packageAppOauthGrantLastUsedResolutionMs,
 	).toISOString()
-	await input.db
-		.prepare(
-			`UPDATE package_app_oauth_grants
+	yield* d1(
+		'package-app-oauth-grants.touchPackageAppOauthGrantLastUsed.run',
+		() =>
+			input.db
+				.prepare(
+					`UPDATE package_app_oauth_grants
 			 SET last_used_at = ?
 			 WHERE id = ? AND revoked_at IS NULL
 			   AND (last_used_at IS NULL OR last_used_at < ?)`,
-		)
-		.bind(now.toISOString(), input.grantId, threshold)
-		.run()
-}
+				)
+				.bind(now.toISOString(), input.grantId, threshold)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
+})

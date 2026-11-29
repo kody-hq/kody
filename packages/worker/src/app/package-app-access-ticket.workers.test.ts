@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
 import { env, exports } from 'cloudflare:workers'
@@ -56,11 +57,18 @@ beforeEach(async () => {
 const sessions = new Map<AccessFixturePerson, string>()
 
 async function inIsolateOriginFetch(request: Request) {
+	if (!('fetch' in originWorkerHandler)) {
+		throw new Error('Expected the origin fetch handler.')
+	}
 	const handleFetch = originWorkerHandler.fetch
 	if (!handleFetch) throw new Error('Expected the origin fetch handler.')
 	const ctx = createExecutionContext()
 	try {
-		return await handleFetch(request, env, ctx)
+		return await handleFetch(
+			request as Parameters<typeof handleFetch>[0],
+			env,
+			ctx,
+		)
 	} finally {
 		await waitOnExecutionContext(ctx)
 	}
@@ -217,10 +225,12 @@ test('a KV failure falls back to the full access check', async () => {
 	const collaboratorId = personIdFromStored(
 		testStableUserIdFromEmail(accessFixture.people.collaborator.email),
 	)
-	await approvePackageAppRun(
-		env.APP_DB,
-		collaboratorId,
-		accessFixture.privateApp.id,
+	await runEdge(
+		approvePackageAppRun(
+			env.APP_DB,
+			collaboratorId,
+			accessFixture.privateApp.id,
+		),
 	)
 	silenceExpectedConsoleWarns([
 		'package-app-access-decision-read-failed',

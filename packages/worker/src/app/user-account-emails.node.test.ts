@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
@@ -58,13 +59,15 @@ function createEnv(
 }
 
 function billingSuccess(env: Env, userId: string) {
-	return sendBillingSuccessEmail({
-		env,
-		email: 'ada@example.com',
-		userId: ownerIdFromStored(userId),
-		orgSlug: 'ada',
-		planLabel: 'Pro',
-	})
+	return runEdge(
+		sendBillingSuccessEmail({
+			env,
+			email: 'ada@example.com',
+			userId: ownerIdFromStored(userId),
+			orgSlug: 'ada',
+			planLabel: 'Pro',
+		}),
+	)
 }
 
 test('account emails claim once per kind and skip when KV or sender is missing', async () => {
@@ -104,10 +107,12 @@ test('account emails claim once per kind and skip when KV or sender is missing',
 		userId: ownerIdFromStored('user-1'),
 		orgSlug: 'ada',
 	}
-	expect(await sendPaymentFailedEmail({ ...user, day: '2026-08-29' })).toBe(
+	expect(
+		await runEdge(sendPaymentFailedEmail({ ...user, day: '2026-08-29' })),
+	).toBe(true)
+	expect(await runEdge(sendPastDueEmail({ ...user, day: '2026-08-29' }))).toBe(
 		true,
 	)
-	expect(await sendPastDueEmail({ ...user, day: '2026-08-29' })).toBe(true)
 	expect(sendCloudflareEmail).toHaveBeenCalledTimes(2)
 })
 
@@ -126,13 +131,15 @@ test('account emails reserve the KV claim before sending and release it on send 
 	const env = createEnv(kv)
 
 	expect(
-		await sendPastDueEmail({
-			env,
-			email: 'ada@example.com',
-			userId: ownerIdFromStored('user-claim'),
-			orgSlug: 'ada',
-			day: '2026-08-29',
-		}),
+		await runEdge(
+			sendPastDueEmail({
+				env,
+				email: 'ada@example.com',
+				userId: ownerIdFromStored('user-claim'),
+				orgSlug: 'ada',
+				day: '2026-08-29',
+			}),
+		),
 	).toBe(true)
 	expect(order).toEqual(['put', 'send'])
 
@@ -141,13 +148,15 @@ test('account emails reserve the KV claim before sending and release it on send 
 	})
 	consoleWarn.mockImplementation(() => {})
 	expect(
-		await sendBillingSuccessEmail({
-			env,
-			email: 'ada@example.com',
-			userId: ownerIdFromStored('user-claim'),
-			orgSlug: 'ada',
-			planLabel: 'Pro',
-		}),
+		await runEdge(
+			sendBillingSuccessEmail({
+				env,
+				email: 'ada@example.com',
+				userId: ownerIdFromStored('user-claim'),
+				orgSlug: 'ada',
+				planLabel: 'Pro',
+			}),
+		),
 	).toBe(false)
 	expect(consoleWarn).toHaveBeenCalledWith('user-account-email-send-failed', {
 		kind: 'billing_success',

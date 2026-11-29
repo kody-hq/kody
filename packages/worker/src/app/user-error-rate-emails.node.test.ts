@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as cloudflareEmail from '#app/email/cloudflare-email.ts'
@@ -148,7 +149,7 @@ test('error-rate emails skip below-threshold users and claim once per month', as
 		kv,
 	})
 
-	const first = await sendUserErrorRateEmails({ env, now })
+	const first = await runEdge(sendUserErrorRateEmails({ env, now }))
 	expect(first).toEqual({ status: 'notified', emailedUsers: 1 })
 	expect(sendCloudflareEmail).toHaveBeenCalledTimes(1)
 	const payload = sendCloudflareEmail.mock.calls[0]?.[1] as {
@@ -169,7 +170,7 @@ test('error-rate emails skip below-threshold users and claim once per month', as
 	).toBeTruthy()
 
 	sendCloudflareEmail.mockClear()
-	const again = await sendUserErrorRateEmails({ env, now })
+	const again = await runEdge(sendUserErrorRateEmails({ env, now }))
 	expect(again).toEqual({ status: 'no_warnings' })
 	expect(sendCloudflareEmail).not.toHaveBeenCalled()
 })
@@ -182,24 +183,26 @@ test('error-rate sweep joins usage rollups by personal org id when distinct from
 	expect(personId).not.toBe(orgId)
 	const { kv, store } = createKv()
 	const queries: Array<string> = []
-	const result = await sendUserErrorRateEmails({
-		env: createEnv({
-			users: [
-				{
-					stable_user_id: personId,
-					org_id: orgId,
-					email: 'ada@example.com',
-					event_count: 20,
-					error_count: 10,
+	const result = await runEdge(
+		sendUserErrorRateEmails({
+			env: createEnv({
+				users: [
+					{
+						stable_user_id: personId,
+						org_id: orgId,
+						email: 'ada@example.com',
+						event_count: 20,
+						error_count: 10,
+					},
+				],
+				kv,
+				onUsageRollupsQuery(query) {
+					queries.push(query)
 				},
-			],
-			kv,
-			onUsageRollupsQuery(query) {
-				queries.push(query)
-			},
+			}),
+			now: new Date('2026-08-15T12:00:00.000Z'),
 		}),
-		now: new Date('2026-08-15T12:00:00.000Z'),
-	})
+	)
 	expect(result).toEqual({ status: 'notified', emailedUsers: 1 })
 	expect(queries).toHaveLength(1)
 	expect(queries[0]).toMatch(
@@ -265,20 +268,22 @@ test('the email names each failing package export, its error, and its run', asyn
 		name: '@ada/tickets',
 	} as Awaited<ReturnType<typeof packageRepo.getSavedPackageByIdInAnyOrg>>)
 	const { kv } = createKv()
-	await sendUserErrorRateEmails({
-		env: createEnv({
-			users: [
-				{
-					stable_user_id: 'user-runs',
-					email: 'runs@example.com',
-					event_count: 20,
-					error_count: 10,
-				},
-			],
-			kv,
+	await runEdge(
+		sendUserErrorRateEmails({
+			env: createEnv({
+				users: [
+					{
+						stable_user_id: 'user-runs',
+						email: 'runs@example.com',
+						event_count: 20,
+						error_count: 10,
+					},
+				],
+				kv,
+			}),
+			now: new Date('2026-08-15T12:00:00.000Z'),
 		}),
-		now: new Date('2026-08-15T12:00:00.000Z'),
-	})
+	)
 	const payload = sendCloudflareEmail.mock.calls[0]?.[1] as {
 		html: string
 		text: string

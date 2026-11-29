@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import {
 	getTurnstileSiteKey,
@@ -42,18 +43,22 @@ test('public form protection defaults closed, rejects honeypots, and verifies Tu
 	})
 	const localOmitKeys = formProtectionEnv({ WRANGLER_IS_LOCAL_DEV: 'true' })
 	await expect(
+		runEdge(
+			verifyPublicFormProtection({
+				env: localOmitKeys,
+				request,
+				body: {},
+			}),
+		),
+	).resolves.toEqual({ ok: true })
+
+	const honeypot = await runEdge(
 		verifyPublicFormProtection({
 			env: localOmitKeys,
 			request,
-			body: {},
+			body: { [honeypotFieldName]: 'https://spam.example' },
 		}),
-	).resolves.toEqual({ ok: true })
-
-	const honeypot = await verifyPublicFormProtection({
-		env: localOmitKeys,
-		request,
-		body: { [honeypotFieldName]: 'https://spam.example' },
-	})
+	)
 	expect(honeypot.ok).toBe(false)
 	if (honeypot.ok) throw new Error('Expected honeypot rejection.')
 	expect(honeypot.response.status).toBe(400)
@@ -62,11 +67,13 @@ test('public form protection defaults closed, rejects honeypots, and verifies Tu
 	})
 
 	await expect(
-		verifyPublicFormProtection({
-			env: localOmitKeys,
-			request,
-			body: { website: 'https://kody.codes' },
-		}),
+		runEdge(
+			verifyPublicFormProtection({
+				env: localOmitKeys,
+				request,
+				body: { website: 'https://kody.codes' },
+			}),
+		),
 	).resolves.toEqual({ ok: true })
 
 	const fetchSpy = vi.fn(async (_url: string, init: RequestInit) => {
@@ -96,11 +103,13 @@ test('public form protection defaults closed, rejects honeypots, and verifies Tu
 			headers: { 'CF-Connecting-IP': '203.0.113.11' },
 		})
 
-		const missing = await verifyPublicFormProtection({
-			env,
-			request: turnstileRequest,
-			body: {},
-		})
+		const missing = await runEdge(
+			verifyPublicFormProtection({
+				env,
+				request: turnstileRequest,
+				body: {},
+			}),
+		)
 		expect(missing.ok).toBe(false)
 		if (missing.ok) throw new Error('Expected missing-token rejection.')
 		expect(missing.response.status).toBe(400)
@@ -110,21 +119,25 @@ test('public form protection defaults closed, rejects honeypots, and verifies Tu
 		expect(fetchSpy).not.toHaveBeenCalled()
 
 		await expect(
-			verifyPublicFormProtection({
-				env,
-				request: turnstileRequest,
-				body: { turnstileToken: 'valid-token' },
-			}),
+			runEdge(
+				verifyPublicFormProtection({
+					env,
+					request: turnstileRequest,
+					body: { turnstileToken: 'valid-token' },
+				}),
+			),
 		).resolves.toEqual({ ok: true })
 		expect(fetchSpy).toHaveBeenCalledOnce()
 
 		fetchSpy.mockClear()
 		consoleWarn.mockImplementation(() => {})
-		const foreign = await verifyPublicFormProtection({
-			env,
-			request: turnstileRequest,
-			body: { turnstileToken: 'foreign-host-token' },
-		})
+		const foreign = await runEdge(
+			verifyPublicFormProtection({
+				env,
+				request: turnstileRequest,
+				body: { turnstileToken: 'foreign-host-token' },
+			}),
+		)
 		expect(foreign.ok).toBe(false)
 		if (foreign.ok) throw new Error('Expected foreign-hostname rejection.')
 		expect(foreign.response.status).toBe(400)
@@ -144,11 +157,13 @@ test('non-production-unknown runtimes refuse when either Turnstile key is missin
 	captureException.mockClear()
 	const request = new Request('https://example.com/auth', { method: 'POST' })
 
-	const missingBoth = await verifyPublicFormProtection({
-		env: formProtectionEnv({ SENTRY_ENVIRONMENT: 'production' }),
-		request,
-		body: {},
-	})
+	const missingBoth = await runEdge(
+		verifyPublicFormProtection({
+			env: formProtectionEnv({ SENTRY_ENVIRONMENT: 'production' }),
+			request,
+			body: {},
+		}),
+	)
 	expect(missingBoth.ok).toBe(false)
 	if (missingBoth.ok) throw new Error('Expected production fail-closed.')
 	expect(missingBoth.response.status).toBe(503)
@@ -171,39 +186,45 @@ test('non-production-unknown runtimes refuse when either Turnstile key is missin
 	)
 
 	captureException.mockClear()
-	const unsetEnv = await verifyPublicFormProtection({
-		env: formProtectionEnv({}),
-		request,
-		body: {},
-	})
+	const unsetEnv = await runEdge(
+		verifyPublicFormProtection({
+			env: formProtectionEnv({}),
+			request,
+			body: {},
+		}),
+	)
 	expect(unsetEnv.ok).toBe(false)
 	if (unsetEnv.ok) throw new Error('Expected unset-env fail-closed.')
 	expect(unsetEnv.response.status).toBe(503)
 	expect(captureException).toHaveBeenCalledTimes(1)
 
 	captureException.mockClear()
-	const siteOnly = await verifyPublicFormProtection({
-		env: formProtectionEnv({
-			SENTRY_ENVIRONMENT: 'production',
-			TURNSTILE_SITE_KEY: 'site-key',
+	const siteOnly = await runEdge(
+		verifyPublicFormProtection({
+			env: formProtectionEnv({
+				SENTRY_ENVIRONMENT: 'production',
+				TURNSTILE_SITE_KEY: 'site-key',
+			}),
+			request,
+			body: {},
 		}),
-		request,
-		body: {},
-	})
+	)
 	expect(siteOnly.ok).toBe(false)
 	if (siteOnly.ok) throw new Error('Expected partial-key fail-closed.')
 	expect(siteOnly.response.status).toBe(503)
 	expect(captureException).toHaveBeenCalledTimes(1)
 
 	captureException.mockClear()
-	const secretOnly = await verifyPublicFormProtection({
-		env: formProtectionEnv({
-			SENTRY_ENVIRONMENT: 'production',
-			TURNSTILE_SECRET_KEY: 'secret-key',
+	const secretOnly = await runEdge(
+		verifyPublicFormProtection({
+			env: formProtectionEnv({
+				SENTRY_ENVIRONMENT: 'production',
+				TURNSTILE_SECRET_KEY: 'secret-key',
+			}),
+			request,
+			body: {},
 		}),
-		request,
-		body: {},
-	})
+	)
 	expect(secretOnly.ok).toBe(false)
 	if (secretOnly.ok) throw new Error('Expected partial-key fail-closed.')
 	expect(secretOnly.response.status).toBe(503)
@@ -211,13 +232,15 @@ test('non-production-unknown runtimes refuse when either Turnstile key is missin
 
 	captureException.mockClear()
 	await expect(
-		verifyPublicFormProtection({
-			env: formProtectionEnv({
-				SENTRY_ENVIRONMENT: 'preview',
+		runEdge(
+			verifyPublicFormProtection({
+				env: formProtectionEnv({
+					SENTRY_ENVIRONMENT: 'preview',
+				}),
+				request,
+				body: {},
 			}),
-			request,
-			body: {},
-		}),
+		),
 	).resolves.toEqual({ ok: true })
 	expect(captureException).not.toHaveBeenCalled()
 })

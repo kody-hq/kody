@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	createOauthLoginStateCookie,
@@ -14,9 +15,9 @@ test('oauth login state cookie round-trips provider, PKCE, and redirect', async 
 		codeVerifier: 'pkce-verifier',
 		redirectTo: '/onboarding',
 	}
-	const cookie = await createOauthLoginStateCookie(state, false)
+	const cookie = await runEdge(createOauthLoginStateCookie(state, false))
 	const request = new Request('https://example.com/auth/github/callback', {
 		headers: { Cookie: cookie.split(';')[0]! },
 	})
-	expect(await readOauthLoginState(request)).toEqual(state)
+	expect(await runEdge(readOauthLoginState(request))).toEqual(state)
 })

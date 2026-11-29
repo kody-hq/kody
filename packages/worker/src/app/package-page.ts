@@ -1,3 +1,9 @@
+// effect-edge: Promise callbacks for request infrastructure
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { loadAccountPackageDetail } from '#app/account-packages-data.ts'
 import { loadCommunityDetailData } from '#app/community-data.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
@@ -135,7 +141,9 @@ function isPublicSavedPackage(pkg: { hidden: boolean; isPrivate: boolean }) {
 	return !pkg.hidden && !pkg.isPrivate
 }
 
-async function resolvePackagePageOwnerProfilePublic(input: {
+const resolvePackagePageOwnerProfilePublic = Effect.fn(
+	'package-page.resolvePackagePageOwnerProfilePublic',
+)(function* (input: {
 	env: Env
 	username: string
 	listing: CommunityDetailLoaderData | null
@@ -143,8 +151,10 @@ async function resolvePackagePageOwnerProfilePublic(input: {
 	if (typeof input.listing?.ownerProfilePublic === 'boolean') {
 		return input.listing.ownerProfilePublic
 	}
-	return await loadOwnerProfilePublic(input.env.APP_DB, input.username)
-}
+	return yield* legacy('org-public-profile.loadOwnerProfilePublic', () =>
+		loadOwnerProfilePublic(input.env.APP_DB, input.username),
+	)
+})
 
 function sameKodyId(left: string, right: string) {
 	return left.trim().toLowerCase() === right.trim().toLowerCase()
@@ -158,21 +168,33 @@ function sameKodyId(left: string, right: string) {
  * blips to the public storage-unavailable message so the client never sees
  * the platform sentence.
  */
-async function loadPackagePageWithD1Retry(input: {
+const loadPackagePageWithD1Retry = Effect.fn(
+	'package-page.loadPackagePageWithD1Retry',
+)(function* (input: {
 	env: Env
 	request: Request
 	username: string
 	kodyId: string
 	viewer?: McpUserContext | null
 	installOrg?: string | null
-}): Promise<PackagePageAccess> {
-	try {
-		return await runD1WithRetry(() => loadPackagePageUncached(input))
-	} catch (error) {
-		if (!isRetryableD1LockError(error)) throw error
-		throw new Error(transientDatabaseUnavailableMessage, { cause: error })
-	}
-}
+}): Effect.fn.Return<PackagePageAccess, unknown> {
+	return yield* Effect.gen(function* () {
+		return yield* legacy('d1-retry.runD1WithRetry', () =>
+			runD1WithRetry(() => runEdge(loadPackagePageUncached(input))),
+		)
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				const error = Cause.squash(cause)
+				if (!isRetryableD1LockError(error)) return yield* Effect.fail(error)
+				return yield* Effect.fail(
+					new Error(transientDatabaseUnavailableMessage, { cause: error }),
+				)
+			}),
+		),
+	)
+})
 
 /**
  * One SSR request resolves the same package several times: the page handler,
@@ -180,36 +202,42 @@ async function loadPackagePageWithD1Retry(input: {
  * files loader that gates on the same access decision. Memoize per request so
  * the URL resolution, auth, and detail loads run once.
  */
-export function loadPackagePage(input: {
-	env: Env
-	request: Request
-	username: string
-	kodyId: string
-	/**
-	 * Viewer already authenticated another way (a `kody_at_` bearer on raw
-	 * file reads). Omit to read the session cookie; `null` is anonymous.
-	 */
-	viewer?: McpUserContext | null
-	/** Org whose community installs badge the page (`?org=`). */
-	installOrg?: string | null
-}): Promise<PackagePageAccess> {
-	const viewerKey =
-		input.viewer === undefined
-			? 'session'
-			: `viewer:${input.viewer?.userId ?? 'anonymous'}`
-	return memoizePerRequest({
-		request: input.request,
-		key: `package-page:${input.username}:${input.kodyId}:${viewerKey}:${input.installOrg ?? ''}`,
-		load: () =>
-			recordServerTiming(
-				'package-page',
-				() => loadPackagePageWithD1Retry(input),
-				input.request,
-			),
-	})
-}
+export const loadPackagePage = Effect.fn('package-page.loadPackagePage')(
+	function* (input: {
+		env: Env
+		request: Request
+		username: string
+		kodyId: string
+		/**
+		 * Viewer already authenticated another way (a `kody_at_` bearer on raw
+		 * file reads). Omit to read the session cookie; `null` is anonymous.
+		 */
+		viewer?: McpUserContext | null
+		/** Org whose community installs badge the page (`?org=`). */
+		installOrg?: string | null
+	}): Effect.fn.Return<PackagePageAccess, unknown> {
+		const viewerKey =
+			input.viewer === undefined
+				? 'session'
+				: `viewer:${input.viewer?.userId ?? 'anonymous'}`
+		return yield* legacy('request-context.memoizePerRequest', () =>
+			memoizePerRequest({
+				request: input.request,
+				key: `package-page:${input.username}:${input.kodyId}:${viewerKey}:${input.installOrg ?? ''}`,
+				load: () =>
+					recordServerTiming(
+						'package-page',
+						() => runEdge(loadPackagePageWithD1Retry(input)),
+						input.request,
+					),
+			}),
+		)
+	},
+)
 
-async function viewerCanAccessPlainRepo(input: {
+const viewerCanAccessPlainRepo = Effect.fn(
+	'package-page.viewerCanAccessPlainRepo',
+)(function* (input: {
 	env: Env
 	viewer: McpUserContext | null
 	ownerUserId: string
@@ -217,14 +245,18 @@ async function viewerCanAccessPlainRepo(input: {
 }) {
 	if (!input.isPrivate) return true
 	if (!input.viewer) return false
-	const membership = await input.env.APP_DB.prepare(
-		`SELECT 1 AS ok FROM org_memberships
+	const membership = yield* d1(
+		'package-page.viewerCanAccessPlainRepo.first',
+		() =>
+			input.env.APP_DB.prepare(
+				`SELECT 1 AS ok FROM org_memberships
 		 WHERE org_id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
-	)
-		.bind(input.ownerUserId, input.viewer.userId)
-		.first<{ ok: number }>()
+			)
+				.bind(input.ownerUserId, input.viewer!.userId)
+				.first<{ ok: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return membership != null
-}
+})
 
 function toPlainRepoOwnerPackage(input: {
 	username: string
@@ -269,170 +301,227 @@ function toPlainRepoOwnerPackage(input: {
 	}
 }
 
-async function loadPlainRepoPage(input: {
-	env: Env
-	request: Request
-	username: string
-	kodyId: string
-	viewer: McpUserContext | null
-}): Promise<PackagePageAccess> {
-	const username = normalizeUsername(input.username.trim())
-	const slug = input.kodyId.trim().toLowerCase()
-	if (!username || !slug) return { kind: 'not_found' }
-	const identity = await findPublicOwnerIdentityByHandle({
-		db: input.env.APP_DB,
-		handle: username,
-	})
-	if (!identity) return { kind: 'not_found' }
-	const repo = await getUserRepoByName(input.env.APP_DB, {
-		userId: identity.ownerId,
-		name: slug,
-	})
-	if (!repo) return { kind: 'not_found' }
+const loadPlainRepoPage = Effect.fn('package-page.loadPlainRepoPage')(
+	function* (input: {
+		env: Env
+		request: Request
+		username: string
+		kodyId: string
+		viewer: McpUserContext | null
+	}): Effect.fn.Return<PackagePageAccess, unknown> {
+		const username = normalizeUsername(input.username.trim())
+		const slug = input.kodyId.trim().toLowerCase()
+		if (!username || !slug) return { kind: 'not_found' }
+		const identity = yield* legacy(
+			'user-lookup.findPublicOwnerIdentityByHandle',
+			() =>
+				findPublicOwnerIdentityByHandle({
+					db: input.env.APP_DB,
+					handle: username,
+				}),
+		)
+		if (!identity) return { kind: 'not_found' }
+		const repo = yield* legacy('user-repos.getUserRepoByName', () =>
+			getUserRepoByName(input.env.APP_DB, {
+				userId: identity.ownerId,
+				name: slug,
+			}),
+		)
+		if (!repo) return { kind: 'not_found' }
 
-	const viewer = input.viewer
-	const canAccess = await viewerCanAccessPlainRepo({
-		env: input.env,
-		viewer,
-		ownerUserId: identity.ownerId,
-		isPrivate: repo.isPrivate,
-	})
-	if (!canAccess) {
-		return repo.isPrivate ? { kind: 'not_found' } : { kind: 'unauthorized' }
-	}
-
-	const source = await getEntitySourceByEntity(input.env.APP_DB, {
-		userId: identity.ownerId,
-		entityKind: 'repo',
-		entityId: repo.id,
-	})
-	const iconCommit = source?.indexed_commit ?? source?.published_commit ?? null
-	const viewerIsMember = viewer
-		? await viewerCanAccessPlainRepo({
-				env: input.env,
-				viewer,
-				ownerUserId: identity.ownerId,
-				isPrivate: true,
-			})
-		: false
-	// Match repoGet: probe package.json at live HEAD (not a possibly stale
-	// indexed icon commit). Fall back to iconCommit when HEAD resolve fails.
-	let headCommit = iconCommit
-	if (source?.repo_id) {
-		try {
-			const head = await resolveCachedArtifactSourceHead(
-				input.env,
-				source.repo_id,
-				{ request: input.request },
-			)
-			headCommit = head.commit
-		} catch {
-			headCommit = iconCommit
-		}
-	}
-	let packageShaped = false
-	if (viewerIsMember && source?.repo_id) {
-		try {
-			packageShaped = await isPlainRepoPackageShapedAtCommit({
-				env: input.env,
-				repoId: source.repo_id,
-				commit: headCommit,
-			})
-		} catch {
-			packageShaped = false
-		}
-	}
-	const ownerProfilePublic = await resolvePackagePageOwnerProfilePublic({
-		env: input.env,
-		username: identity.handle,
-		listing: null,
-	})
-	return {
-		kind: 'page',
-		username: identity.handle,
-		kodyId: repo.name,
-		listing: null,
-		ownerPackage: toPlainRepoOwnerPackage({
-			username: identity.handle,
-			repo,
-			// Keep sourceId server-side for owner README. Public JSON strips it
-			// so guests never see internal ids.
-			sourceId: source?.id ?? '',
-			iconCommit,
-		}),
-		hasPackage: false,
-		packageShaped,
-		viewerIsOwner: viewerIsMember,
-		// Plain repos have no package settings/publish/delete surface here.
-		viewerCanManage: false,
-		viewerCanPublish: false,
-		viewerCanDelete: false,
-		viewerCanManageAccess: false,
-		viewerCanSeeConnectedPeople: false,
-		viewerCanAdoptCommunityFork: false,
-		loggedIn: Boolean(viewer),
-		viewerMayRun: false,
-		followTarget: { kind: 'repo', id: repo.id },
-		invocationUrlOrigin: getAppBaseUrl({
+		const viewer = input.viewer
+		const canAccess = yield* viewerCanAccessPlainRepo({
 			env: input.env,
-			requestUrl: input.request.url,
-		}),
-		ownerUserId: identity.ownerId,
-		ownerProfilePublic,
-	}
-}
+			viewer,
+			ownerUserId: identity.ownerId,
+			isPrivate: repo.isPrivate,
+		})
+		if (!canAccess) {
+			return repo.isPrivate ? { kind: 'not_found' } : { kind: 'unauthorized' }
+		}
 
-async function loadPackagePageUncached(input: {
+		const source = yield* legacy('entity-sources.getEntitySourceByEntity', () =>
+			getEntitySourceByEntity(input.env.APP_DB, {
+				userId: identity.ownerId,
+				entityKind: 'repo',
+				entityId: repo.id,
+			}),
+		)
+		const iconCommit =
+			source?.indexed_commit ?? source?.published_commit ?? null
+		const viewerIsMember = viewer
+			? yield* viewerCanAccessPlainRepo({
+					env: input.env,
+					viewer,
+					ownerUserId: identity.ownerId,
+					isPrivate: true,
+				})
+			: false
+		// Match repoGet: probe package.json at live HEAD (not a possibly stale
+		// indexed icon commit). Fall back to iconCommit when HEAD resolve fails.
+		let headCommit = iconCommit
+		if (source?.repo_id) {
+			yield* Effect.gen(function* () {
+				const head = yield* legacy(
+					'artifact-head-cache.resolveCachedArtifactSourceHead',
+					() =>
+						resolveCachedArtifactSourceHead(input.env, source.repo_id, {
+							request: input.request,
+						}),
+				)
+				headCommit = head.commit
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+						headCommit = iconCommit
+					}),
+				),
+			)
+		}
+		let packageShaped = false
+		if (viewerIsMember && source?.repo_id) {
+			yield* Effect.gen(function* () {
+				packageShaped = yield* legacy(
+					'plain-repo-package-shaped.isPlainRepoPackageShapedAtCommit',
+					() =>
+						isPlainRepoPackageShapedAtCommit({
+							env: input.env,
+							repoId: source.repo_id,
+							commit: headCommit,
+						}),
+				)
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+						packageShaped = false
+					}),
+				),
+			)
+		}
+		const ownerProfilePublic = yield* resolvePackagePageOwnerProfilePublic({
+			env: input.env,
+			username: identity.handle,
+			listing: null,
+		})
+		return {
+			kind: 'page',
+			username: identity.handle,
+			kodyId: repo.name,
+			listing: null,
+			ownerPackage: toPlainRepoOwnerPackage({
+				username: identity.handle,
+				repo,
+				// Keep sourceId server-side for owner README. Public JSON strips it
+				// so guests never see internal ids.
+				sourceId: source?.id ?? '',
+				iconCommit,
+			}),
+			hasPackage: false,
+			packageShaped,
+			viewerIsOwner: viewerIsMember,
+			// Plain repos have no package settings/publish/delete surface here.
+			viewerCanManage: false,
+			viewerCanPublish: false,
+			viewerCanDelete: false,
+			viewerCanManageAccess: false,
+			viewerCanSeeConnectedPeople: false,
+			viewerCanAdoptCommunityFork: false,
+			loggedIn: Boolean(viewer),
+			viewerMayRun: false,
+			followTarget: { kind: 'repo', id: repo.id },
+			invocationUrlOrigin: getAppBaseUrl({
+				env: input.env,
+				requestUrl: input.request.url,
+			}),
+			ownerUserId: identity.ownerId,
+			ownerProfilePublic,
+		}
+	},
+)
+
+const loadPackagePageUncached = Effect.fn(
+	'package-page.loadPackagePageUncached',
+)(function* (input: {
 	env: Env
 	request: Request
 	username: string
 	kodyId: string
 	viewer?: McpUserContext | null
 	installOrg?: string | null
-}): Promise<PackagePageAccess> {
+}): Effect.fn.Return<PackagePageAccess, unknown> {
 	// The URL lookup only needs the pair; the viewer lookup only needs the
 	// cookie. Neither waits on the other.
-	const [target, viewer] = await Promise.all([
-		recordServerTiming(
-			'resolve-url',
-			() =>
-				resolvePackagePageUrl({
-					db: input.env.APP_DB,
-					username: input.username,
-					kodyId: input.kodyId,
-				}),
-			input.request,
-		),
-		input.viewer === undefined
-			? recordServerTiming(
-					'auth',
-					async () =>
-						(await readAuthenticatedAppUser(input.request, input.env))
-							?.mcpUser ?? null,
+	const [target, viewer] = yield* Effect.all(
+		[
+			legacy('request-context.recordServerTiming', () =>
+				recordServerTiming(
+					'resolve-url',
+					() =>
+						runEdge(
+							legacy('package-url.resolvePackagePageUrl', () =>
+								resolvePackagePageUrl({
+									db: input.env.APP_DB,
+									username: input.username,
+									kodyId: input.kodyId,
+								}),
+							),
+						),
 					input.request,
-				)
-			: input.viewer,
-	])
-	const page = await resolvePackagePageForViewer(input, target, viewer)
+				),
+			),
+			input.viewer === undefined
+				? legacy('request-context.recordServerTiming', () =>
+						recordServerTiming(
+							'auth',
+							() =>
+								runEdge(
+									Effect.gen(function* () {
+										return yield* Effect.succeed(
+											(yield* legacy(
+												'authenticated-user.readAuthenticatedAppUser',
+												() =>
+													readAuthenticatedAppUser(input.request, input.env),
+											))?.mcpUser ?? null,
+										)
+									}),
+								),
+							input.request,
+						),
+					)
+				: Effect.succeed(input.viewer),
+		],
+		{ concurrency: 'unbounded' },
+	)
+	const page = yield* resolvePackagePageForViewer(input, target, viewer)
 	if (page.kind !== 'page' || !viewer) return page
 	const followTarget = page.followTarget
 	if (!followTarget) return page
 	return {
 		...page,
-		viewerFollowing: await recordServerTiming(
-			'viewer-follow',
-			() =>
-				viewerOrgsFollowTarget(input.env.APP_DB, {
-					personId: viewer.userId,
-					targetKind: followTarget.kind,
-					targetId: followTarget.id,
-				}),
-			input.request,
+		viewerFollowing: yield* legacy('request-context.recordServerTiming', () =>
+			recordServerTiming(
+				'viewer-follow',
+				() =>
+					runEdge(
+						legacy('repo.viewerOrgsFollowTarget', () =>
+							viewerOrgsFollowTarget(input.env.APP_DB, {
+								personId: viewer.userId,
+								targetKind: followTarget.kind,
+								targetId: followTarget.id,
+							}),
+						),
+					),
+				input.request,
+			),
 		),
 	}
-}
+})
 
-async function resolvePackagePageForViewer(
+const resolvePackagePageForViewer = Effect.fn(
+	'package-page.resolvePackagePageForViewer',
+)(function* (
 	input: {
 		env: Env
 		request: Request
@@ -442,9 +531,9 @@ async function resolvePackagePageForViewer(
 	},
 	target: Awaited<ReturnType<typeof resolvePackagePageUrl>>,
 	viewer: McpUserContext | null,
-): Promise<PackagePageAccess> {
+): Effect.fn.Return<PackagePageAccess, unknown> {
 	if (!target) {
-		return await loadPlainRepoPage({
+		return yield* loadPlainRepoPage({
 			env: input.env,
 			request: input.request,
 			username: input.username,
@@ -458,7 +547,7 @@ async function resolvePackagePageForViewer(
 		// pair: only viewers who can see the package are sent to the current URL.
 		if (
 			!target.listingId &&
-			!(await viewerCanReadSavedPackage({
+			!(yield* viewerCanReadSavedPackage({
 				env: input.env,
 				viewer,
 				ownerId: target.userId,
@@ -485,7 +574,7 @@ async function resolvePackagePageForViewer(
 	// One compile answers every viewer flag below, so the page reads the
 	// org's access_epoch once instead of once per flag.
 	const viewerAccess = target.savedPackage
-		? await loadSavedPackageViewerAccess({
+		? yield* loadSavedPackageViewerAccess({
 				env: input.env,
 				viewer,
 				ownerId: target.userId,
@@ -545,26 +634,33 @@ async function resolvePackagePageForViewer(
 			ownerId,
 			appId: packageId,
 		})
-		const [listing, ownerPackage] = await Promise.all([
-			target.listingId
-				? loadCommunityDetailData(
-						input.env,
-						input.request,
-						target.listingId,
-						input.installOrg ?? null,
-					)
-				: Promise.resolve(null),
-			loadAccountPackageDetail({
-				env: input.env,
-				requestUrl: input.request.url,
-				userId: target.userId,
-				...(viewerCanManage
-					? { creditAttributionUsername: target.username }
-					: {}),
-				packageId: target.savedPackage.id,
-			}),
-		])
-		const ownerProfilePublic = await resolvePackagePageOwnerProfilePublic({
+		const [listing, ownerPackage] = yield* Effect.all(
+			[
+				target.listingId
+					? legacy('community-data.loadCommunityDetailData', () =>
+							loadCommunityDetailData(
+								input.env,
+								input.request,
+								target.listingId!,
+								input.installOrg ?? null,
+							),
+						)
+					: Effect.succeed(null),
+				legacy('account-packages-data.loadAccountPackageDetail', () =>
+					loadAccountPackageDetail({
+						env: input.env,
+						requestUrl: input.request.url,
+						userId: target.userId,
+						...(viewerCanManage
+							? { creditAttributionUsername: target.username }
+							: {}),
+						packageId: target.savedPackage!.id,
+					}),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
+		const ownerProfilePublic = yield* resolvePackagePageOwnerProfilePublic({
 			env: input.env,
 			username: target.username,
 			listing,
@@ -594,11 +690,15 @@ async function resolvePackagePageForViewer(
 	}
 
 	if (target.listingId) {
-		const listing = await loadCommunityDetailData(
-			input.env,
-			input.request,
-			target.listingId,
-			input.installOrg ?? null,
+		const listing = yield* legacy(
+			'community-data.loadCommunityDetailData',
+			() =>
+				loadCommunityDetailData(
+					input.env,
+					input.request,
+					target.listingId!,
+					input.installOrg ?? null,
+				),
 		)
 		const viewerMayRun = target.savedPackage
 			? savedPackageViewerMayRunApp(viewerAccess, {
@@ -648,7 +748,7 @@ async function resolvePackagePageForViewer(
 					})
 				: false
 			const links = target.savedPackage.hasApp
-				? await resolvePackageAppLinks({
+				? yield* resolvePackageAppLinks({
 						env: input.env,
 						username: target.username,
 						kodyId: target.kodyId,
@@ -672,4 +772,4 @@ async function resolvePackagePageForViewer(
 	}
 
 	return { kind: 'unauthorized' }
-}
+})

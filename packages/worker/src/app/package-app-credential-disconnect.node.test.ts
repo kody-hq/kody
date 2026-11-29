@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import {
 	disconnectCredentialAfterRevoke,
@@ -7,12 +8,14 @@ import {
 test('unchecked disconnect options do not delete credentials', async () => {
 	const deleteCredential = vi.fn(async () => true)
 
-	await disconnectSelectedCredentials({
-		selectedCredentialIds: [],
-		mappedCredentialIds: new Set(['credential-a']),
-		isReferenced: async () => false,
-		deleteCredential,
-	})
+	await runEdge(
+		disconnectSelectedCredentials({
+			selectedCredentialIds: [],
+			mappedCredentialIds: new Set(['credential-a']),
+			isReferenced: async () => false,
+			deleteCredential,
+		}),
+	)
 
 	expect(deleteCredential).not.toHaveBeenCalled()
 })
@@ -20,16 +23,19 @@ test('unchecked disconnect options do not delete credentials', async () => {
 test('checked disconnect options delete only unreferenced mapped credentials', async () => {
 	const deleteCredential = vi.fn(async () => true)
 
-	await disconnectSelectedCredentials({
-		selectedCredentialIds: [
-			'credential-a',
-			'credential-shared',
-			'credential-not-mapped',
-		],
-		mappedCredentialIds: new Set(['credential-a', 'credential-shared']),
-		isReferenced: async (credentialId) => credentialId === 'credential-shared',
-		deleteCredential,
-	})
+	await runEdge(
+		disconnectSelectedCredentials({
+			selectedCredentialIds: [
+				'credential-a',
+				'credential-shared',
+				'credential-not-mapped',
+			],
+			mappedCredentialIds: new Set(['credential-a', 'credential-shared']),
+			isReferenced: async (credentialId) =>
+				credentialId === 'credential-shared',
+			deleteCredential,
+		}),
+	)
 
 	expect(deleteCredential).toHaveBeenCalledTimes(1)
 	expect(deleteCredential).toHaveBeenCalledWith('credential-a')
@@ -40,9 +46,11 @@ test('disconnect failure after revoke is logged and does not reject', async () =
 
 	try {
 		await expect(
-			disconnectCredentialAfterRevoke(async () => {
-				throw new Error('credential store unavailable')
-			}),
+			runEdge(
+				disconnectCredentialAfterRevoke(async () => {
+					throw new Error('credential store unavailable')
+				}),
+			),
 		).resolves.toBeUndefined()
 		expect(warn).toHaveBeenCalledWith(
 			'package-app-credential-disconnect-failed',

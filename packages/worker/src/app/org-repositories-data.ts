@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import { toPublicProfilePackageItem } from '#app/community-public.ts'
 import {
@@ -19,46 +22,55 @@ import type { ProfileLoaderData } from '#universal/loader-data.ts'
  * surface — every org member who can open this page sees them (same inventory
  * as MCP `repoList` for the bound org).
  */
-export async function loadOrgRepositoriesData(input: {
+export const loadOrgRepositoriesData = Effect.fn(
+	'org-repositories-data.loadOrgRepositoriesData',
+)(function* (input: {
 	env: Env
 	query: string
 	limit?: number
 	user: { mcpUser: McpUserContext }
 	binding: OrgBinding
 	includeAppGrants?: boolean
-}): Promise<ProfileLoaderData> {
+}): Effect.fn.Return<ProfileLoaderData, unknown> {
 	const orgId = input.binding.org.id
 	const slug = input.binding.org.slug ?? ''
 	const query = input.query.trim()
 	const limit = input.limit
-	const [org, access, repositories] = await Promise.all([
-		input.env.APP_DB.prepare(
-			`SELECT display_name, avatar_key, created_at FROM orgs WHERE id = ? AND deleted_at IS NULL`,
-		)
-			.bind(orgId)
-			.first<{
-				display_name: string | null
-				avatar_key: string | null
-				created_at: string
-			}>(),
-		computeEffectivePermissions({
-			env: input.env,
-			request: deriveRequestContext({
-				user: input.user.mcpUser,
-				source: { kind: 'session' },
-				orgBinding: input.binding,
-			}),
-		}),
-		// Uncapped: the cap applies after the package visibility filter, or
-		// packages the viewer cannot see could fill it and hide ones they can.
-		listProfileRepositories({
-			env: input.env,
-			ownerStableUserId: orgId,
-			ownerUsername: slug,
-			...(limit != null && query ? { query } : {}),
-			includePrivate: true,
-		}),
-	])
+	const [org, access, repositories] = yield* Effect.all(
+		[
+			d1('org-repositories-data.loadOrgRepositoriesData.first', () =>
+				input.env.APP_DB.prepare(
+					`SELECT display_name, avatar_key, created_at FROM orgs WHERE id = ? AND deleted_at IS NULL`,
+				)
+					.bind(orgId)
+					.first<{
+						display_name: string | null
+						avatar_key: string | null
+						created_at: string
+					}>(),
+			).pipe(Effect.mapError(outboundCause)),
+			legacy('authorize.computeEffectivePermissions', () =>
+				computeEffectivePermissions({
+					env: input.env,
+					request: deriveRequestContext({
+						user: input.user.mcpUser,
+						source: { kind: 'session' },
+						orgBinding: input.binding,
+					}),
+				}),
+			),
+			legacy('profile-service.listProfileRepositories', () =>
+				listProfileRepositories({
+					env: input.env,
+					ownerStableUserId: orgId,
+					ownerUsername: slug,
+					...(limit != null && query ? { query } : {}),
+					includePrivate: true,
+				}),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const allVisible = repositories.filter((pkg) => {
 		if (!pkg.hasPackage) return true
 		return (
@@ -125,4 +137,4 @@ export async function loadOrgRepositoriesData(input: {
 		isSelf: true,
 		loggedIn: true,
 	}
-}
+})

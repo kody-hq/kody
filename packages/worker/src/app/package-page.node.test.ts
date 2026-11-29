@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	d1LockRetryBaseDelayMs,
@@ -98,7 +99,7 @@ function resolvesTo(
 }
 
 function load(kodyId = 'notes', username = 'owner') {
-	return loadPackagePage({ env, request, username, kodyId })
+	return runEdge(loadPackagePage({ env, request, username, kodyId }))
 }
 
 function setProfileVisibility(profile_visibility: 'public' | 'private') {
@@ -312,12 +313,14 @@ test('loadPackagePage retries transient D1 export locks then remaps exhaustion (
 
 	vi.useFakeTimers()
 	try {
-		const retrying = loadPackagePage({
-			env,
-			request: new Request('https://example.com/@owner/notes?retry=1'),
-			username: 'owner',
-			kodyId: 'notes',
-		})
+		const retrying = runEdge(
+			loadPackagePage({
+				env,
+				request: new Request('https://example.com/@owner/notes?retry=1'),
+				username: 'owner',
+				kodyId: 'notes',
+			}),
+		)
 		await vi.advanceTimersByTimeAsync(d1LockRetryBaseDelayMs)
 		await expect(retrying).resolves.toMatchObject({
 			kind: 'page',
@@ -332,24 +335,31 @@ test('loadPackagePage retries transient D1 export locks then remaps exhaustion (
 	mockModule.resolvePackagePageUrl.mockRejectedValue(d1Export)
 	vi.useFakeTimers()
 	try {
-		const exhausted = loadPackagePage({
-			env,
-			request: new Request('https://example.com/@owner/notes?retry=2'),
-			username: 'owner',
-			kodyId: 'notes',
-		})
-		const expectRejected = expect(exhausted).rejects.toSatisfy(
-			(error: unknown) =>
-				error instanceof Error &&
-				error.message === transientDatabaseUnavailableMessage &&
-				error.cause === d1Export,
+		const exhausted = runEdge(
+			loadPackagePage({
+				env,
+				request: new Request('https://example.com/@owner/notes?retry=2'),
+				username: 'owner',
+				kodyId: 'notes',
+			}),
 		)
-		for (let attempt = 1; attempt < d1LockRetryMaxAttempts; attempt++) {
-			await vi.advanceTimersByTimeAsync(
-				d1LockRetryBaseDelayMs * 2 ** (attempt - 1),
-			)
-		}
-		await expectRejected
+		await Promise.all([
+			(async () => {
+				await expect(exhausted).rejects.toSatisfy(
+					(error: unknown) =>
+						error instanceof Error &&
+						error.message === transientDatabaseUnavailableMessage &&
+						error.cause === d1Export,
+				)
+			})(),
+			(async () => {
+				for (let attempt = 1; attempt < d1LockRetryMaxAttempts; attempt++) {
+					await vi.advanceTimersByTimeAsync(
+						d1LockRetryBaseDelayMs * 2 ** (attempt - 1),
+					)
+				}
+			})(),
+		])
 		expect(mockModule.resolvePackagePageUrl).toHaveBeenCalledTimes(
 			d1LockRetryMaxAttempts,
 		)

@@ -1,4 +1,8 @@
-import { mapWithConcurrency } from '#worker/concurrency.ts'
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	buildAdvocateReferralEmail,
 	buildConnectAgentEmail,
@@ -126,17 +130,19 @@ function campaignReferralShareUrl(
 	return new URL(referralSharePath(code), appBaseUrl).toString()
 }
 
-export async function sendUserUsageCampaignEmails(input: {
+export const sendUserUsageCampaignEmails = Effect.fn(
+	'user-usage-campaign-emails.sendUserUsageCampaignEmails',
+)(function* (input: {
 	env: Env
 	now?: Date
-}): Promise<UserUsageCampaignEmailResult> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<UserUsageCampaignEmailResult, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const emailConfig = resolveTransactionalEmailConfig({ env: input.env })
 	if (!emailConfig) {
 		return { status: 'skipped', reason: 'no_email_config' }
 	}
 
-	const candidates = await listUsersForUsageCampaignSweep(
+	const candidates = yield* listUsersForUsageCampaignSweep(
 		input.env.APP_DB,
 		usageCampaignSweepLimit,
 	)
@@ -146,20 +152,21 @@ export async function sendUserUsageCampaignEmails(input: {
 
 	let emailedUsers = 0
 	let emailsSent = 0
-	await mapWithConcurrency(
+	yield* Effect.forEach(
 		candidates,
-		usageCampaignSweepConcurrency,
-		async (user) => {
-			const sent = await evaluateAndMaybeSendOneUser({
-				env: input.env,
-				emailConfig,
-				user,
-				now,
-			})
-			if (!sent) return
-			emailedUsers += 1
-			emailsSent += 1
-		},
+		(user: UsageCampaignCandidate) =>
+			Effect.gen(function* () {
+				const sent = yield* evaluateAndMaybeSendOneUser({
+					env: input.env,
+					emailConfig,
+					user,
+					now,
+				})
+				if (!sent) return
+				emailedUsers += 1
+				emailsSent += 1
+			}),
+		{ concurrency: usageCampaignSweepConcurrency },
 	)
 
 	if (emailedUsers === 0) {
@@ -176,22 +183,26 @@ export async function sendUserUsageCampaignEmails(input: {
 		emailedUsers,
 		emailsSent,
 	}
-}
+})
 
 /**
  * Open the VerifiedNoMcp event series without claiming a send. Verify-email
  * uses this so the founder welcome can go out immediately while connect-agent
  * mail waits for the hourly sweep's first-send dwell.
  */
-export async function openVerifiedNoMcpCampaignEvent(input: {
+export const openVerifiedNoMcpCampaignEvent = Effect.fn(
+	'user-usage-campaign-emails.openVerifiedNoMcpCampaignEvent',
+)(function* (input: {
 	env: Env
 	userId: string
 	now?: Date
-}): Promise<boolean> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<boolean, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	if (!input.env.APP_DB) return false
-	try {
-		const existing = await readUsageCampaign(input.env.APP_DB, input.userId)
+	return yield* Effect.gen(function* () {
+		const existing = yield* legacy('campaign-ledger.readUsageCampaign', () =>
+			readUsageCampaign(input.env.APP_DB, input.userId),
+		)
 		const persisted = campaignRowToPersisted(existing)
 		if (persisted.state != null && persisted.state !== 'VerifiedNoMcp') {
 			return false
@@ -199,77 +210,103 @@ export async function openVerifiedNoMcpCampaignEvent(input: {
 		if (persisted.origin === 'event' && persisted.sendCount > 0) {
 			return false
 		}
-		await upsertUsageCampaign({
-			db: input.env.APP_DB,
-			userId: input.userId,
-			state: 'VerifiedNoMcp',
-			enteredAt: persisted.enteredAt ?? now.toISOString(),
-			sendCount: persisted.sendCount,
-			lastSentAt: persisted.lastSentAt,
-			origin: 'event',
-			coolingTerminal: persisted.coolingTerminal,
-			everActivated: persisted.everActivated,
-			now,
-		})
+		yield* legacy('campaign-ledger.upsertUsageCampaign', () =>
+			upsertUsageCampaign({
+				db: input.env.APP_DB,
+				userId: input.userId,
+				state: 'VerifiedNoMcp',
+				enteredAt: persisted.enteredAt ?? now.toISOString(),
+				sendCount: persisted.sendCount,
+				lastSentAt: persisted.lastSentAt,
+				origin: 'event',
+				coolingTerminal: persisted.coolingTerminal,
+				everActivated: persisted.everActivated,
+				now,
+			}),
+		)
 		return true
-	} catch (error) {
-		console.warn('usage-campaign-verify-open-failed', error)
-		return false
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				const error = Cause.squash(cause)
+				console.warn('usage-campaign-verify-open-failed', error)
+				return false
+			}),
+		),
+	)
+})
 
 /**
  * Record VerifiedNoMcp send 1 as event-origin so later hourly nudges can send
  * at most one more mail, then stop.
  */
-export async function recordVerifiedNoMcpCampaignSend(input: {
+export const recordVerifiedNoMcpCampaignSend = Effect.fn(
+	'user-usage-campaign-emails.recordVerifiedNoMcpCampaignSend',
+)(function* (input: {
 	env: Env
 	userId: string
 	now?: Date
-}): Promise<boolean> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<boolean, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	if (!input.env.APP_DB) return false
-	try {
-		const existing = await readUsageCampaign(input.env.APP_DB, input.userId)
+	return yield* Effect.gen(function* () {
+		const existing = yield* legacy('campaign-ledger.readUsageCampaign', () =>
+			readUsageCampaign(input.env.APP_DB, input.userId),
+		)
 		const persisted = campaignRowToPersisted(existing)
 		if (persisted.state != null && persisted.state !== 'VerifiedNoMcp') {
 			return false
 		}
-		const claimed = await claimUsageCampaignSend({
-			db: input.env.APP_DB,
-			userId: input.userId,
-			state: 'VerifiedNoMcp',
-			template: 'verified_no_mcp',
-			sendIndex: 1,
-			now,
-		})
+		const claimed = yield* legacy(
+			'campaign-ledger.claimUsageCampaignSend',
+			() =>
+				claimUsageCampaignSend({
+					db: input.env.APP_DB,
+					userId: input.userId,
+					state: 'VerifiedNoMcp',
+					template: 'verified_no_mcp',
+					sendIndex: 1,
+					now,
+				}),
+		)
 		if (!claimed) return false
-		await upsertUsageCampaign({
-			db: input.env.APP_DB,
-			userId: input.userId,
-			state: 'VerifiedNoMcp',
-			enteredAt: persisted.enteredAt ?? now.toISOString(),
-			sendCount: Math.max(persisted.sendCount, 1),
-			lastSentAt: now.toISOString(),
-			origin: 'event',
-			coolingTerminal: persisted.coolingTerminal,
-			everActivated: persisted.everActivated,
-			now,
-		})
+		yield* legacy('campaign-ledger.upsertUsageCampaign', () =>
+			upsertUsageCampaign({
+				db: input.env.APP_DB,
+				userId: input.userId,
+				state: 'VerifiedNoMcp',
+				enteredAt: persisted.enteredAt ?? now.toISOString(),
+				sendCount: Math.max(persisted.sendCount, 1),
+				lastSentAt: now.toISOString(),
+				origin: 'event',
+				coolingTerminal: persisted.coolingTerminal,
+				everActivated: persisted.everActivated,
+				now,
+			}),
+		)
 		return true
-	} catch (error) {
-		console.warn('usage-campaign-verify-record-failed', error)
-		return false
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				const error = Cause.squash(cause)
+				console.warn('usage-campaign-verify-record-failed', error)
+				return false
+			}),
+		),
+	)
+})
 
-export async function listUsersForUsageCampaignSweep(
-	db: D1Database,
-	limit: number,
-) {
-	const result = await db
-		.prepare(
-			`SELECT u.stable_user_id, u.username, u.email, u.email_verified_at,
+export const listUsersForUsageCampaignSweep = Effect.fn(
+	'user-usage-campaign-emails.listUsersForUsageCampaignSweep',
+)(function* (db: D1Database, limit: number) {
+	const result = yield* d1(
+		'user-usage-campaign-emails.listUsersForUsageCampaignSweep.all',
+		() =>
+			db
+				.prepare(
+					`SELECT u.stable_user_id, u.username, u.email, u.email_verified_at,
 			        u.first_mcp_connected_at, u.first_saved_package_at,
 			        u.first_execute_at, u.mcp_client_name, u.last_active_at,
 			        o.second_agent_standard_gift_granted_at,
@@ -286,32 +323,38 @@ export async function listUsersForUsageCampaignSweep(
 			   AND o.email_outbound_paused_at IS NULL${andLiveDeletedAtSql('u')}
 			 ORDER BY COALESCE(c.last_evaluated_at, '') ASC, u.stable_user_id ASC
 			 LIMIT ?`,
-		)
-		.bind(limit)
-		.all<UsageCampaignCandidate>()
+				)
+				.bind(limit)
+				.all<UsageCampaignCandidate>(),
+	).pipe(Effect.mapError(outboundCause))
 	return result.results ?? []
-}
+})
 
-async function evaluateAndMaybeSendOneUser(input: {
+const evaluateAndMaybeSendOneUser = Effect.fn(
+	'user-usage-campaign-emails.evaluateAndMaybeSendOneUser',
+)(function* (input: {
 	env: Env
 	emailConfig: { appBaseUrl: string; fromEmail: string }
 	user: UsageCampaignCandidate
 	now: Date
-}): Promise<boolean> {
-	try {
-		const existing = await readUsageCampaign(
-			input.env.APP_DB,
-			input.user.stable_user_id,
+}): Effect.fn.Return<boolean, unknown> {
+	return yield* Effect.gen(function* () {
+		const existing = yield* legacy('campaign-ledger.readUsageCampaign', () =>
+			readUsageCampaign(input.env.APP_DB, input.user.stable_user_id),
 		)
 		const persisted = campaignRowToPersisted(existing)
-		const snapshot = await gatherUsageCampaignSnapshot({
-			env: input.env,
-			user: input.user,
-			now: input.now,
-		})
+		const snapshot = yield* legacy(
+			'campaign-inputs.gatherUsageCampaignSnapshot',
+			() =>
+				gatherUsageCampaignSnapshot({
+					env: input.env,
+					user: input.user,
+					now: input.now,
+				}),
+		)
 		const decision = evaluateUsageCampaign(snapshot, persisted)
 		if (decision.action !== 'send') {
-			await persistDecision({
+			yield* persistDecision({
 				db: input.env.APP_DB,
 				userId: input.user.stable_user_id,
 				decision,
@@ -322,12 +365,14 @@ async function evaluateAndMaybeSendOneUser(input: {
 			return false
 		}
 		if (
-			await isTipsEmailsOptedOut({
-				db: input.env.APP_DB,
-				userId: input.user.stable_user_id,
-			})
+			yield* legacy('tips-unsubscribe.isTipsEmailsOptedOut', () =>
+				isTipsEmailsOptedOut({
+					db: input.env.APP_DB,
+					userId: input.user.stable_user_id,
+				}),
+			)
 		) {
-			await persistDecision({
+			yield* persistDecision({
 				db: input.env.APP_DB,
 				userId: input.user.stable_user_id,
 				decision,
@@ -337,7 +382,7 @@ async function evaluateAndMaybeSendOneUser(input: {
 			})
 			return false
 		}
-		return await sendClaimedCampaignEmail({
+		return yield* sendClaimedCampaignEmail({
 			env: input.env,
 			emailConfig: input.emailConfig,
 			user: input.user,
@@ -345,42 +390,52 @@ async function evaluateAndMaybeSendOneUser(input: {
 			persisted,
 			now: input.now,
 		})
-	} catch (error) {
-		console.warn('usage-campaign-user-failed', {
-			userId: input.user.stable_user_id,
-			error,
-		})
-		return false
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				const error = Cause.squash(cause)
+				console.warn('usage-campaign-user-failed', {
+					userId: input.user.stable_user_id,
+					error,
+				})
+				return false
+			}),
+		),
+	)
+})
 
-async function sendClaimedCampaignEmail(input: {
+const sendClaimedCampaignEmail = Effect.fn(
+	'user-usage-campaign-emails.sendClaimedCampaignEmail',
+)(function* (input: {
 	env: Env
 	emailConfig: { appBaseUrl: string; fromEmail: string }
 	user: UsageCampaignCandidate
 	decision: UsageCampaignDecision
 	persisted: ReturnType<typeof campaignRowToPersisted>
 	now: Date
-}): Promise<boolean> {
+}): Effect.fn.Return<boolean, unknown> {
 	const template = input.decision.template
 	const sendIndex = input.decision.sendIndex
 	if (template == null || sendIndex == null) return false
 
-	const claimed = await claimUsageCampaignSend({
-		db: input.env.APP_DB,
-		userId: input.user.stable_user_id,
-		state: input.decision.state,
-		template,
-		sendIndex,
-		now: input.now,
-	})
+	const claimed = yield* legacy('campaign-ledger.claimUsageCampaignSend', () =>
+		claimUsageCampaignSend({
+			db: input.env.APP_DB,
+			userId: input.user.stable_user_id,
+			state: input.decision.state,
+			template,
+			sendIndex,
+			now: input.now,
+		}),
+	)
 	if (!claimed) {
 		// Ledger UNIQUE already holds this send (overlapping sweep or a
 		// later re-entry after LimitAware). Persist evaluation so
 		// last_evaluated_at moves and the sweep can rotate. sent:false
 		// plus the upsert MAX/keep rules cannot clobber a concurrent
 		// winner's send_count or last_sent_at.
-		await persistDecision({
+		yield* persistDecision({
 			db: input.env.APP_DB,
 			userId: input.user.stable_user_id,
 			decision: input.decision,
@@ -391,18 +446,20 @@ async function sendClaimedCampaignEmail(input: {
 		return false
 	}
 
-	const unsubscribe = await mintCampaignUnsubscribe({
+	const unsubscribe = yield* mintCampaignUnsubscribe({
 		env: input.env,
 		appBaseUrl: input.emailConfig.appBaseUrl,
 		userId: input.user.stable_user_id,
 	})
 	if (!unsubscribe) {
-		await releaseUsageCampaignSend({
-			db: input.env.APP_DB,
-			userId: input.user.stable_user_id,
-			state: input.decision.state,
-			sendIndex,
-		})
+		yield* legacy('campaign-ledger.releaseUsageCampaignSend', () =>
+			releaseUsageCampaignSend({
+				db: input.env.APP_DB,
+				userId: input.user.stable_user_id,
+				state: input.decision.state,
+				sendIndex,
+			}),
+		)
 		return false
 	}
 	const shareUrl = campaignReferralShareUrl(
@@ -410,15 +467,19 @@ async function sendClaimedCampaignEmail(input: {
 		input.user.username,
 	)
 	if (template === 'advocate_referral_testimonial' && shareUrl == null) {
-		await releaseUsageCampaignSend({
-			db: input.env.APP_DB,
-			userId: input.user.stable_user_id,
-			state: input.decision.state,
-			sendIndex,
-		})
+		yield* legacy('campaign-ledger.releaseUsageCampaignSend', () =>
+			releaseUsageCampaignSend({
+				db: input.env.APP_DB,
+				userId: input.user.stable_user_id,
+				state: input.decision.state,
+				sendIndex,
+			}),
+		)
 		return false
 	}
-	const org = await getOrgById(input.env.APP_DB, input.user.stable_user_id)
+	const org = yield* legacy('repo.getOrgById', () =>
+		getOrgById(input.env.APP_DB, input.user.stable_user_id),
+	)
 	const email = buildUsageCampaignEmail({
 		appBaseUrl: input.emailConfig.appBaseUrl,
 		orgSlug: org?.slug,
@@ -442,54 +503,71 @@ async function sendClaimedCampaignEmail(input: {
 					: template === 'cooling'
 						? 'cooling_home'
 						: 'advocate_referral'
-	let sendResult: Awaited<ReturnType<typeof sendGatedTransactionalEmail>>
-	try {
-		sendResult = await sendGatedTransactionalEmail({
-			db: input.env.APP_DB,
-			config: {
-				accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-				apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-				apiToken: input.env.CLOUDFLARE_API_TOKEN,
-			},
-			category: 'holdable',
-			kind: campaignKind,
-			message: {
-				to: input.user.email,
-				from: input.emailConfig.fromEmail,
-				subject: email.subject,
-				html: email.html,
-				text: email.text,
-				headers: unsubscribe?.headers,
-			},
-		})
-	} catch (error) {
-		console.warn('usage-campaign-send-failed', {
-			state: input.decision.state,
-			error,
-		})
-		await releaseUsageCampaignSend({
-			db: input.env.APP_DB,
-			userId: input.user.stable_user_id,
-			state: input.decision.state,
-			sendIndex,
-		})
-		return false
+	let sendResult!: Awaited<ReturnType<typeof sendGatedTransactionalEmail>>
+	{
+		const outcome4 = yield* Effect.gen(function* () {
+			sendResult = yield* legacy(
+				'transactional-send-policy.sendGatedTransactionalEmail',
+				() =>
+					sendGatedTransactionalEmail({
+						db: input.env.APP_DB,
+						config: {
+							accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+							apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+							apiToken: input.env.CLOUDFLARE_API_TOKEN,
+						},
+						category: 'holdable',
+						kind: campaignKind,
+						message: {
+							to: input.user.email,
+							from: input.emailConfig.fromEmail,
+							subject: email.subject,
+							html: email.html,
+							text: email.text,
+							headers: unsubscribe?.headers,
+						},
+					}),
+			)
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+					const error = Cause.squash(cause)
+					console.warn('usage-campaign-send-failed', {
+						state: input.decision.state,
+						error,
+					})
+					yield* legacy('campaign-ledger.releaseUsageCampaignSend', () =>
+						releaseUsageCampaignSend({
+							db: input.env.APP_DB,
+							userId: input.user.stable_user_id,
+							state: input.decision.state,
+							sendIndex,
+						}),
+					)
+					return ['return', false] as const
+				}),
+			),
+		)
+		if (outcome4) return outcome4[1]
 	}
 	if (!sendResult.ok) {
 		console.warn('usage-campaign-send-skipped', {
 			state: input.decision.state,
 			reason: sendResult.error ?? 'unconfigured',
 		})
-		await releaseUsageCampaignSend({
-			db: input.env.APP_DB,
-			userId: input.user.stable_user_id,
-			state: input.decision.state,
-			sendIndex,
-		})
+		yield* legacy('campaign-ledger.releaseUsageCampaignSend', () =>
+			releaseUsageCampaignSend({
+				db: input.env.APP_DB,
+				userId: input.user.stable_user_id,
+				state: input.decision.state,
+				sendIndex,
+			}),
+		)
 		return false
 	}
 
-	await persistDecision({
+	yield* persistDecision({
 		db: input.env.APP_DB,
 		userId: input.user.stable_user_id,
 		decision: input.decision,
@@ -498,55 +576,65 @@ async function sendClaimedCampaignEmail(input: {
 		sent: true,
 	})
 	return true
-}
+})
 
-async function persistDecision(input: {
-	db: D1Database
-	userId: string
-	decision: UsageCampaignDecision
-	persisted: ReturnType<typeof campaignRowToPersisted>
-	now: Date
-	sent: boolean
-}) {
-	const row = nextUsageCampaignRow({
-		decision: input.decision,
-		persisted: input.persisted,
-		now: input.now,
-		sent: input.sent,
-	})
-	await upsertUsageCampaign({
-		db: input.db,
-		userId: input.userId,
-		state: row.state,
-		enteredAt: row.enteredAt,
-		sendCount: row.sendCount,
-		lastSentAt: row.lastSentAt,
-		origin: row.origin,
-		coolingTerminal: row.coolingTerminal,
-		everActivated: row.everActivated,
-		firstActivatedAt: row.firstActivatedAt,
-		advocateSentAt: row.advocateSentAt,
-		now: input.now,
-	})
-}
-
-async function mintCampaignUnsubscribe(input: {
-	env: Env
-	appBaseUrl: string
-	userId: string
-}) {
-	try {
-		const url = await mintTipsUnsubscribeUrl({
-			env: input.env,
-			appBaseUrl: input.appBaseUrl,
-			userId: input.userId,
+const persistDecision = Effect.fn('user-usage-campaign-emails.persistDecision')(
+	function* (input: {
+		db: D1Database
+		userId: string
+		decision: UsageCampaignDecision
+		persisted: ReturnType<typeof campaignRowToPersisted>
+		now: Date
+		sent: boolean
+	}) {
+		const row = nextUsageCampaignRow({
+			decision: input.decision,
+			persisted: input.persisted,
+			now: input.now,
+			sent: input.sent,
 		})
+		yield* legacy('campaign-ledger.upsertUsageCampaign', () =>
+			upsertUsageCampaign({
+				db: input.db,
+				userId: input.userId,
+				state: row.state,
+				enteredAt: row.enteredAt,
+				sendCount: row.sendCount,
+				lastSentAt: row.lastSentAt,
+				origin: row.origin,
+				coolingTerminal: row.coolingTerminal,
+				everActivated: row.everActivated,
+				firstActivatedAt: row.firstActivatedAt,
+				advocateSentAt: row.advocateSentAt,
+				now: input.now,
+			}),
+		)
+	},
+)
+
+const mintCampaignUnsubscribe = Effect.fn(
+	'user-usage-campaign-emails.mintCampaignUnsubscribe',
+)(function* (input: { env: Env; appBaseUrl: string; userId: string }) {
+	return yield* Effect.gen(function* () {
+		const url = yield* legacy('tips-unsubscribe.mintTipsUnsubscribeUrl', () =>
+			mintTipsUnsubscribeUrl({
+				env: input.env,
+				appBaseUrl: input.appBaseUrl,
+				userId: input.userId,
+			}),
+		)
 		return {
 			unsubscribe: { label: tipsUnsubscribeLabel, url },
 			headers: tipsUnsubscribeHeaders(url),
 		}
-	} catch (error) {
-		console.warn('usage-campaign-unsubscribe-mint-failed', error)
-		return null
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				const error = Cause.squash(cause)
+				console.warn('usage-campaign-unsubscribe-mint-failed', error)
+				return null
+			}),
+		),
+	)
+})

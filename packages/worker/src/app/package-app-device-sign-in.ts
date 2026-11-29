@@ -1,3 +1,11 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { createCookie } from 'remix/cookie'
 import { create as createQrCode } from 'qrcode/lib/core/qrcode.js'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
@@ -88,111 +96,145 @@ let cachedCookies: {
 	intentInsecure: ReturnType<typeof createCookie>
 } | null = null
 
-async function getCookies(env: Env) {
-	const secret = env.COOKIE_SECRET?.trim()
-	if (!secret) {
-		throw new Error('Missing COOKIE_SECRET for package app device sign-in.')
-	}
-	if (cachedCookies?.sourceSecret === secret) return cachedCookies
-	const derived = await sha256Base64Url(`${cookieSecretPurpose}:${secret}`)
-	const shared = {
-		httpOnly: true,
-		sameSite: 'Lax' as const,
-		path: '/',
-		maxAge: deviceCodeTtlSeconds,
-		secrets: [derived],
-	}
-	cachedCookies = {
-		sourceSecret: secret,
-		secure: createCookie(packageAppDeviceSignInCookieName, {
-			...shared,
-			secure: true,
-		}),
-		insecure: createCookie(packageAppDeviceSignInCookieNameInsecure, shared),
-		intentSecure: createCookie(packageAppDeviceIntentCookieName, {
-			...shared,
-			maxAge: deviceIntentTtlSeconds,
-			secure: true,
-		}),
-		intentInsecure: createCookie(packageAppDeviceIntentCookieNameInsecure, {
-			...shared,
-			maxAge: deviceIntentTtlSeconds,
-		}),
-	}
-	return cachedCookies
-}
+const getCookies = Effect.fn('package-app-device-sign-in.getCookies')(
+	function* (env: Env) {
+		const secret = env.COOKIE_SECRET?.trim()
+		if (!secret) {
+			return yield* Effect.fail(
+				new Error('Missing COOKIE_SECRET for package app device sign-in.'),
+			)
+		}
+		if (cachedCookies?.sourceSecret === secret) return cachedCookies
+		const derived = yield* legacy('sha256.sha256Base64Url', () =>
+			sha256Base64Url(`${cookieSecretPurpose}:${secret}`),
+		)
+		const shared = {
+			httpOnly: true,
+			sameSite: 'Lax' as const,
+			path: '/',
+			maxAge: deviceCodeTtlSeconds,
+			secrets: [derived],
+		}
+		cachedCookies = {
+			sourceSecret: secret,
+			secure: createCookie(packageAppDeviceSignInCookieName, {
+				...shared,
+				secure: true,
+			}),
+			insecure: createCookie(packageAppDeviceSignInCookieNameInsecure, shared),
+			intentSecure: createCookie(packageAppDeviceIntentCookieName, {
+				...shared,
+				maxAge: deviceIntentTtlSeconds,
+				secure: true,
+			}),
+			intentInsecure: createCookie(packageAppDeviceIntentCookieNameInsecure, {
+				...shared,
+				maxAge: deviceIntentTtlSeconds,
+			}),
+		}
+		return cachedCookies
+	},
+)
 
-async function serializeDeviceIntentCookie(input: {
-	env: Env
-	secure: boolean
-	clientId: string | null
-}) {
-	const cookies = await getCookies(input.env)
+const serializeDeviceIntentCookie = Effect.fn(
+	'package-app-device-sign-in.serializeDeviceIntentCookie',
+)(function* (input: { env: Env; secure: boolean; clientId: string | null }) {
+	const cookies = yield* getCookies(input.env)
 	const cookie = input.secure ? cookies.intentSecure : cookies.intentInsecure
 	return input.clientId
-		? await cookie.serialize(input.clientId.toLowerCase(), {
-				secure: input.secure,
-				maxAge: deviceIntentTtlSeconds,
-			})
-		: await cookie.serialize('', {
-				secure: input.secure,
-				maxAge: 0,
-				expires: new Date(0),
-			})
-}
+		? yield* outbound(
+				'package-app-device-sign-in.serializeDeviceIntentCookie.serialize',
+				() =>
+					cookie.serialize(input.clientId!.toLowerCase(), {
+						secure: input.secure,
+						maxAge: deviceIntentTtlSeconds,
+					}),
+				{ timeout: '30 seconds' },
+			).pipe(Effect.mapError(outboundCause))
+		: yield* outbound(
+				'package-app-device-sign-in.serializeDeviceIntentCookie.serialize',
+				() =>
+					cookie.serialize('', {
+						secure: input.secure,
+						maxAge: 0,
+						expires: new Date(0),
+					}),
+				{ timeout: '30 seconds' },
+			).pipe(Effect.mapError(outboundCause))
+})
 
 /**
  * The package-app client id a limited browser asked to sign in to on another
  * device, when the authorize request that comes back from the app host should
  * start that sign-in instead of showing the password form.
  */
-export async function readPackageAppDeviceIntent(request: Request, env: Env) {
+export const readPackageAppDeviceIntent = Effect.fn(
+	'package-app-device-sign-in.readPackageAppDeviceIntent',
+)(function* (request: Request, env: Env) {
 	const header = request.headers.get('Cookie')
 	if (!header) return null
-	const cookies = await getCookies(env)
+	const cookies = yield* getCookies(env)
 	for (const cookie of [cookies.intentSecure, cookies.intentInsecure]) {
-		const value = await cookie.parse(header)
+		const value = yield* outbound(
+			'package-app-device-sign-in.readPackageAppDeviceIntent.parse',
+			() => cookie.parse(header),
+			{ timeout: '30 seconds' },
+		).pipe(Effect.mapError(outboundCause))
 		if (typeof value === 'string' && value) return value
 	}
 	return null
-}
+})
 
-async function serializeDeviceCookie(input: {
-	env: Env
-	secure: boolean
-	deviceCode: string
-}) {
-	const cookies = await getCookies(input.env)
+const serializeDeviceCookie = Effect.fn(
+	'package-app-device-sign-in.serializeDeviceCookie',
+)(function* (input: { env: Env; secure: boolean; deviceCode: string }) {
+	const cookies = yield* getCookies(input.env)
 	const cookie = input.secure ? cookies.secure : cookies.insecure
-	return await cookie.serialize(input.deviceCode, {
-		secure: input.secure,
-		maxAge: deviceCodeTtlSeconds,
-	})
-}
+	return yield* outbound(
+		'package-app-device-sign-in.serializeDeviceCookie.serialize',
+		() =>
+			cookie.serialize(input.deviceCode, {
+				secure: input.secure,
+				maxAge: deviceCodeTtlSeconds,
+			}),
+		{ timeout: '30 seconds' },
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function destroyPackageAppDeviceCookie(input: {
-	env: Env
-	secure: boolean
-}) {
-	const cookies = await getCookies(input.env)
+export const destroyPackageAppDeviceCookie = Effect.fn(
+	'package-app-device-sign-in.destroyPackageAppDeviceCookie',
+)(function* (input: { env: Env; secure: boolean }) {
+	const cookies = yield* getCookies(input.env)
 	const cookie = input.secure ? cookies.secure : cookies.insecure
-	return await cookie.serialize('', {
-		secure: input.secure,
-		maxAge: 0,
-		expires: new Date(0),
-	})
-}
+	return yield* outbound(
+		'package-app-device-sign-in.destroyPackageAppDeviceCookie.serialize',
+		() =>
+			cookie.serialize('', {
+				secure: input.secure,
+				maxAge: 0,
+				expires: new Date(0),
+			}),
+		{ timeout: '30 seconds' },
+	).pipe(Effect.mapError(outboundCause))
+})
 
-async function readDeviceCode(request: Request, env: Env) {
-	const header = request.headers.get('Cookie')
-	if (!header) return null
-	const cookies = await getCookies(env)
-	for (const cookie of [cookies.secure, cookies.insecure]) {
-		const value = await cookie.parse(header)
-		if (typeof value === 'string' && value.startsWith('kody_dc_')) return value
-	}
-	return null
-}
+const readDeviceCode = Effect.fn('package-app-device-sign-in.readDeviceCode')(
+	function* (request: Request, env: Env) {
+		const header = request.headers.get('Cookie')
+		if (!header) return null
+		const cookies = yield* getCookies(env)
+		for (const cookie of [cookies.secure, cookies.insecure]) {
+			const value = yield* outbound(
+				'package-app-device-sign-in.readDeviceCode.parse',
+				() => cookie.parse(header),
+				{ timeout: '30 seconds' },
+			).pipe(Effect.mapError(outboundCause))
+			if (typeof value === 'string' && value.startsWith('kody_dc_'))
+				return value
+		}
+		return null
+	},
+)
 
 function isSameOriginPost(request: Request, env: Env) {
 	const appOrigin = new URL(getAppBaseUrl({ env, requestUrl: request.url }))
@@ -224,10 +266,12 @@ function devicePagePath(error?: 'rate_limited' | 'invalid_request') {
  * validated exactly like a normal authorize request before anything is
  * stored.
  */
-export async function startPackageAppDeviceSignIn(input: {
+export const startPackageAppDeviceSignIn = Effect.fn(
+	'package-app-device-sign-in.startPackageAppDeviceSignIn',
+)(function* (input: {
 	request: Request
 	env: Env
-}): Promise<Response> {
+}): Effect.fn.Return<Response, unknown> {
 	const { request, env } = input
 	if (!isSameOriginPost(request, env)) {
 		return new Response('Cross-origin sign-in requests are not allowed.', {
@@ -238,7 +282,13 @@ export async function startPackageAppDeviceSignIn(input: {
 	const contentType = mediaType(request.headers.get('Content-Type'))
 	const form =
 		contentType === 'application/x-www-form-urlencoded'
-			? await request.formData().catch(() => null)
+			? yield* outbound(
+					'package-app-device-sign-in.startPackageAppDeviceSignIn.formData',
+					() => request.formData(),
+					{ timeout: '30 seconds' },
+				)
+					.pipe(Effect.mapError(outboundCause))
+					.pipe(Effect.catch(() => Effect.succeed(null)))
 			: null
 	const target = normalizeRedirectTo(
 		typeof form?.get('authorize') === 'string'
@@ -248,14 +298,14 @@ export async function startPackageAppDeviceSignIn(input: {
 	const appOrigin = getAppBaseUrl({ env, requestUrl: request.url })
 	const targetUrl = target ? new URL(target, appOrigin) : null
 	if (targetUrl?.pathname === packageAppOauthPaths.authorize) {
-		const validated = await parseAndValidateAuthorizeRequest({
+		const validated = yield* parseAndValidateAuthorizeRequest({
 			env,
 			query: readAuthorizeQuery(targetUrl),
 			requestUrl: request.url,
 			request,
 		})
 		if (!validated.ok) return validated.response
-		return await createPackageAppDeviceSignIn({ request, env, validated })
+		return yield* createPackageAppDeviceSignIn({ request, env, validated })
 	}
 	const packagePath = targetUrl ? parsePackageAppPath(targetUrl.pathname) : null
 	if (!targetUrl || !packagePath) {
@@ -265,9 +315,12 @@ export async function startPackageAppDeviceSignIn(input: {
 	// the browser through the app's own sign-in start, remembering that it
 	// asked for another device; the authorize request it comes back with
 	// starts the device sign-in (see `handlePackageAppOauthAuthorizeRequest`).
-	const { resolvePackageAppSignInStartUrl } =
-		await import('#app/package-app-origin.ts')
-	const signInStart = await resolvePackageAppSignInStartUrl({
+	const { resolvePackageAppSignInStartUrl } = yield* outbound(
+		'package-app-device-sign-in.startPackageAppDeviceSignIn.import',
+		() => import('#app/package-app-origin.ts'),
+		{ timeout: '30 seconds' },
+	).pipe(Effect.mapError(outboundCause))
+	const signInStart = yield* resolvePackageAppSignInStartUrl({
 		env,
 		requestUrl: targetUrl,
 		packagePath,
@@ -281,7 +334,7 @@ export async function startPackageAppDeviceSignIn(input: {
 	return continueNavigationResponse({
 		location: signInStartLocation,
 		setCookies: [
-			await serializeDeviceIntentCookie({
+			yield* serializeDeviceIntentCookie({
 				env,
 				secure: isSecureRequest(request),
 				clientId: formatPackageAppOauthClientId({
@@ -291,10 +344,10 @@ export async function startPackageAppDeviceSignIn(input: {
 			}),
 		],
 	})
-}
+})
 
 type ValidatedAuthorizeRequest = Extract<
-	Awaited<ReturnType<typeof parseAndValidateAuthorizeRequest>>,
+	Effect.Success<ReturnType<typeof parseAndValidateAuthorizeRequest>>,
 	{ ok: true }
 >
 
@@ -304,25 +357,33 @@ type ValidatedAuthorizeRequest = Extract<
  * sign-in page's POST and the authorize request that resumes a package-path
  * start.
  */
-export async function createPackageAppDeviceSignIn(input: {
+export const createPackageAppDeviceSignIn = Effect.fn(
+	'package-app-device-sign-in.createPackageAppDeviceSignIn',
+)(function* (input: {
 	request: Request
 	env: Env
 	validated: ValidatedAuthorizeRequest
 	clearIntent?: boolean
-}): Promise<Response> {
+}): Effect.fn.Return<Response, unknown> {
 	const { request, env, validated } = input
 	const ip = getRequestIp(request) ?? 'unknown'
-	const limit = await checkRateLimit(
-		env.APP_DB,
-		`oauth-device:start:ip:${ip}`,
-		deviceAuthorizationStartRateLimit,
+	const limit = yield* legacy('rate-limit.checkRateLimit', () =>
+		checkRateLimit(
+			env.APP_DB,
+			`oauth-device:start:ip:${ip}`,
+			deviceAuthorizationStartRateLimit,
+		),
 	)
 	if (!limit.allowed) return seeOther(devicePagePath('rate_limited'))
 
 	const now = nowSeconds()
-	await purgeExpiredDeviceAuthorizations(env.APP_DB, now)
+	yield* legacy('store.purgeExpiredDeviceAuthorizations', () =>
+		purgeExpiredDeviceAuthorizations(env.APP_DB, now),
+	)
 	const deviceCode = generateDeviceCode()
-	const deviceCodeHash = await hashDeviceCode(deviceCode)
+	const deviceCodeHash = yield* legacy('device-grant.hashDeviceCode', () =>
+		hashDeviceCode(deviceCode),
+	)
 	const requestJson: PackageAppDeviceRequest = {
 		v: 1,
 		state: validated.state,
@@ -332,20 +393,22 @@ export async function createPackageAppDeviceSignIn(input: {
 	}
 	let inserted = false
 	for (let attempt = 0; attempt < 5 && !inserted; attempt += 1) {
-		inserted = await insertDeviceAuthorization(env.APP_DB, {
-			id: crypto.randomUUID(),
-			device_code_hash: deviceCodeHash,
-			user_code: generateUserCode(),
-			client_id: validated.client.clientId,
-			scope: validated.scopes.join(' '),
-			resource: validated.redirectUri,
-			requested_org_slug: null,
-			interval_seconds: devicePollIntervalSeconds,
-			created_at: now,
-			expires_at: now + deviceCodeTtlSeconds,
-			kind: 'package_app',
-			request_json: JSON.stringify(requestJson),
-		})
+		inserted = yield* legacy('store.insertDeviceAuthorization', () =>
+			insertDeviceAuthorization(env.APP_DB, {
+				id: crypto.randomUUID(),
+				device_code_hash: deviceCodeHash,
+				user_code: generateUserCode(),
+				client_id: validated.client.clientId,
+				scope: validated.scopes.join(' '),
+				resource: validated.redirectUri,
+				requested_org_slug: null,
+				interval_seconds: devicePollIntervalSeconds,
+				created_at: now,
+				expires_at: now + deviceCodeTtlSeconds,
+				kind: 'package_app',
+				request_json: JSON.stringify(requestJson),
+			}),
+		)
 	}
 	if (!inserted) {
 		return new Response('Could not allocate a sign-in code. Try again.', {
@@ -363,36 +426,47 @@ export async function createPackageAppDeviceSignIn(input: {
 	})
 	const secure = isSecureRequest(request)
 	return seeOther(devicePagePath(), [
-		await serializeDeviceCookie({ env, secure, deviceCode }),
+		yield* serializeDeviceCookie({ env, secure, deviceCode }),
 		...(input.clearIntent
-			? [await serializeDeviceIntentCookie({ env, secure, clientId: null })]
+			? [yield* serializeDeviceIntentCookie({ env, secure, clientId: null })]
 			: []),
 	])
-}
+})
 
-async function readDeviceRow(request: Request, env: Env) {
-	const deviceCode = await readDeviceCode(request, env)
-	if (!deviceCode) return null
-	const row = await findDeviceAuthorizationByDeviceCodeHash(
-		env.APP_DB,
-		await hashDeviceCode(deviceCode),
-	)
-	return row?.kind === 'package_app' ? row : null
-}
+const readDeviceRow = Effect.fn('package-app-device-sign-in.readDeviceRow')(
+	function* (request: Request, env: Env) {
+		const deviceCode = yield* readDeviceCode(request, env)
+		if (!deviceCode) return null
+		const hash = yield* legacy('device-grant.hashDeviceCode', () =>
+			hashDeviceCode(deviceCode),
+		)
+		const row = yield* legacy(
+			'store.findDeviceAuthorizationByDeviceCodeHash',
+			() => findDeviceAuthorizationByDeviceCodeHash(env.APP_DB, hash),
+		)
+		return row?.kind === 'package_app' ? row : null
+	},
+)
 
 /** Where "Start again" sends the visitor: the app's own sign-in start. */
 function appSignInStartUrl(row: DeviceAuthorizationRow) {
 	const client = parsePackageAppOauthClientId(row.client_id)
-	try {
-		const url = new URL(packageAppOauthPaths.login, row.resource)
-		if (client) {
-			url.searchParams.set('app', client.kodyId)
-			url.searchParams.set('org', client.username)
-		}
-		return url.toString()
-	} catch {
-		return '/'
-	}
+	return Result.match(
+		Result.try(() => {
+			const url = new URL(packageAppOauthPaths.login, row.resource)
+			if (client) {
+				url.searchParams.set('app', client.kodyId)
+				url.searchParams.set('org', client.username)
+			}
+			return url.toString()
+		}),
+		{
+			onSuccess: (value) => value,
+			onFailure: () => {
+				return '/'
+			},
+		},
+	)
 }
 
 /** QR code as one SVG path in module units, quiet zone included. */
@@ -429,30 +503,34 @@ export type PackageAppDeviceSignInView =
 			startAgainUrl: string
 	  }
 
-async function appNameFor(env: Env, row: DeviceAuthorizationRow) {
-	const client = parsePackageAppOauthClientId(row.client_id)
-	if (!client) return 'this app'
-	const meta = await loadConsentPackageMeta({
-		env,
-		orgUsername: client.username,
-		kodyId: client.kodyId,
-	})
-	return meta.packageName
-}
+const appNameFor = Effect.fn('package-app-device-sign-in.appNameFor')(
+	function* (env: Env, row: DeviceAuthorizationRow) {
+		const client = parsePackageAppOauthClientId(row.client_id)
+		if (!client) return 'this app'
+		const meta = yield* loadConsentPackageMeta({
+			env,
+			orgUsername: client.username,
+			kodyId: client.kodyId,
+		})
+		return meta.packageName
+	},
+)
 
 /** Loader view for the limited browser's device sign-in page. */
-export async function loadPackageAppDeviceSignInView(input: {
+export const loadPackageAppDeviceSignInView = Effect.fn(
+	'package-app-device-sign-in.loadPackageAppDeviceSignInView',
+)(function* (input: {
 	request: Request
 	env: Env
 	error: string | null
-}): Promise<PackageAppDeviceSignInView> {
-	const row = await readDeviceRow(input.request, input.env)
+}): Effect.fn.Return<PackageAppDeviceSignInView, unknown> {
+	const row = yield* readDeviceRow(input.request, input.env)
 	const error =
 		input.error === 'rate_limited' || input.error === 'invalid_request'
 			? input.error
 			: null
 	if (!row || row.status === 'consumed') return { kind: 'none', error }
-	const appName = await appNameFor(input.env, row)
+	const appName = yield* appNameFor(input.env, row)
 	const expired = row.expires_at <= nowSeconds()
 	if (row.status === 'denied' || expired) {
 		return {
@@ -480,7 +558,7 @@ export async function loadPackageAppDeviceSignInView(input: {
 		expiresAt: row.expires_at,
 		refreshSeconds: packageAppDeviceRefreshSeconds,
 	}
-}
+})
 
 /**
  * Document GET for the device sign-in page. An approved request is consumed
@@ -489,12 +567,14 @@ export async function loadPackageAppDeviceSignInView(input: {
  * like a normal consent. Returns `{ pending: true }` while the page should
  * keep checking and `{ pending: false }` when it should just render.
  */
-export async function handlePackageAppDeviceSignInDocument(input: {
+export const handlePackageAppDeviceSignInDocument = Effect.fn(
+	'package-app-device-sign-in.handlePackageAppDeviceSignInDocument',
+)(function* (input: {
 	request: Request
 	env: Env
-}): Promise<Response | { pending: boolean }> {
+}): Effect.fn.Return<Response | { pending: boolean }, unknown> {
 	const { request, env } = input
-	const row = await readDeviceRow(request, env)
+	const row = yield* readDeviceRow(request, env)
 	if (!row) return { pending: false }
 	const now = nowSeconds()
 	if (row.status === 'pending' && row.expires_at > now) {
@@ -502,7 +582,11 @@ export async function handlePackageAppDeviceSignInDocument(input: {
 	}
 	if (row.status !== 'approved') return { pending: false }
 	const secure = isSecureRequest(request)
-	if (!(await consumeApprovedDeviceAuthorization(env.APP_DB, row.id, now))) {
+	if (
+		!(yield* legacy('store.consumeApprovedDeviceAuthorization', () =>
+			consumeApprovedDeviceAuthorization(env.APP_DB, row.id, now),
+		))
+	) {
 		return { pending: false }
 	}
 	const ip = getRequestIp(request) ?? undefined
@@ -521,20 +605,25 @@ export async function handlePackageAppDeviceSignInDocument(input: {
 	const details = parsePackageAppDeviceRequest(row)
 	const parsedClient = parsePackageAppOauthClientId(row.client_id)
 	if (!details || !parsedClient || !row.user_id) return fail('invalid_row')
-	const resolved = await resolvePackageAppOauthClient({
+	const resolved = yield* resolvePackageAppOauthClient({
 		env,
 		username: parsedClient.username,
 		kodyId: parsedClient.kodyId,
 	})
 	if (!resolved) return fail('app_unavailable')
-	const user = await createDb(env.APP_DB).findOne(usersTable, {
-		where: { stable_user_id: row.user_id },
-	})
+	const user = yield* outbound(
+		'package-app-device-sign-in.handlePackageAppDeviceSignInDocument.findOne',
+		() =>
+			createDb(env.APP_DB).findOne(usersTable, {
+				where: { stable_user_id: row.user_id },
+			}),
+		{ timeout: '30 seconds' },
+	).pipe(Effect.mapError(outboundCause))
 	if (!user || user.deleted_at || typeof user.username !== 'string') {
 		return fail('approver_unavailable')
 	}
 	const { scopes } = parsePackageAppOauthScopes(row.approved_scope)
-	const minted = await mintPackageAppOauthCode({
+	const minted = yield* mintPackageAppOauthCode({
 		env,
 		record: {
 			personId: row.user_id,
@@ -546,7 +635,7 @@ export async function handlePackageAppDeviceSignInDocument(input: {
 			scopes,
 			sessionExpiresAt: getAuthSessionExpiresAtMs({
 				rememberMe: details.rememberMe,
-				issuedAt: Date.now(),
+				issuedAt: yield* Clock.currentTimeMillis,
 			}),
 		},
 	})
@@ -564,6 +653,6 @@ export async function handlePackageAppDeviceSignInDocument(input: {
 	target.searchParams.set('code', minted.code)
 	if (details.state) target.searchParams.set('state', details.state)
 	return seeOther(target.toString(), [
-		await destroyPackageAppDeviceCookie({ env, secure }),
+		yield* destroyPackageAppDeviceCookie({ env, secure }),
 	])
-}
+})

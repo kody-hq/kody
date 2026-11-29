@@ -1,3 +1,11 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	base64UrlToBytes,
 	bytesToBase64Url,
@@ -121,48 +129,70 @@ function buildAad(context: string) {
 	)
 }
 
-function deriveEncryptionKey(secret: string) {
-	return derivedEncryptionKeys(`${accessTokenPurpose}:${secret}`)
-}
-
-async function encryptAccessToken(token: string, context: string) {
-	const key = await deriveEncryptionKey(requirePendingSecret())
-	const iv = crypto.getRandomValues(new Uint8Array(ivBytes))
-	const ciphertext = await crypto.subtle.encrypt(
-		{
-			name: 'AES-GCM',
-			iv,
-			additionalData: buildAad(context),
-		},
-		key,
-		textEncoder.encode(token),
+const deriveEncryptionKey = Effect.fn(
+	'oauth-pending-signup.deriveEncryptionKey',
+)(function* (secret: string) {
+	return yield* legacy('oauth-pending-signup.derivedEncryptionKeys', () =>
+		derivedEncryptionKeys(`${accessTokenPurpose}:${secret}`),
 	)
-	return `${ciphertextVersion}.${bytesToBase64Url(iv)}.${bytesToBase64Url(
-		new Uint8Array(ciphertext),
-	)}`
-}
+})
 
-async function decryptAccessToken(payload: string, context: string) {
-	const parts = payload.split('.')
-	if (parts.length !== 3) {
-		throw new Error('Invalid encrypted pending OAuth access token.')
-	}
-	const [version, ivPart, ciphertextPart] = parts
-	if (version !== ciphertextVersion || !ivPart || !ciphertextPart) {
-		throw new Error('Invalid encrypted pending OAuth access token.')
-	}
-	const key = await deriveEncryptionKey(requirePendingSecret())
-	const plaintext = await crypto.subtle.decrypt(
-		{
-			name: 'AES-GCM',
-			iv: base64UrlToBytes(ivPart),
-			additionalData: buildAad(context),
-		},
-		key,
-		base64UrlToBytes(ciphertextPart),
-	)
-	return textDecoder.decode(plaintext)
-}
+const encryptAccessToken = Effect.fn('oauth-pending-signup.encryptAccessToken')(
+	function* (token: string, context: string) {
+		const key = yield* deriveEncryptionKey(requirePendingSecret())
+		const iv = crypto.getRandomValues(new Uint8Array(ivBytes))
+		const ciphertext = yield* outbound(
+			'oauth-pending-signup.encryptAccessToken.encrypt',
+			() =>
+				crypto.subtle.encrypt(
+					{
+						name: 'AES-GCM',
+						iv,
+						additionalData: buildAad(context),
+					},
+					key,
+					textEncoder.encode(token),
+				),
+			{ timeout: '10 seconds' },
+		).pipe(Effect.mapError(outboundCause))
+		return `${ciphertextVersion}.${bytesToBase64Url(iv)}.${bytesToBase64Url(
+			new Uint8Array(ciphertext),
+		)}`
+	},
+)
+
+const decryptAccessToken = Effect.fn('oauth-pending-signup.decryptAccessToken')(
+	function* (payload: string, context: string) {
+		const parts = payload.split('.')
+		if (parts.length !== 3) {
+			return yield* Effect.fail(
+				new Error('Invalid encrypted pending OAuth access token.'),
+			)
+		}
+		const [version, ivPart, ciphertextPart] = parts
+		if (version !== ciphertextVersion || !ivPart || !ciphertextPart) {
+			return yield* Effect.fail(
+				new Error('Invalid encrypted pending OAuth access token.'),
+			)
+		}
+		const key = yield* deriveEncryptionKey(requirePendingSecret())
+		const plaintext = yield* outbound(
+			'oauth-pending-signup.decryptAccessToken.decrypt',
+			() =>
+				crypto.subtle.decrypt(
+					{
+						name: 'AES-GCM',
+						iv: base64UrlToBytes(ivPart),
+						additionalData: buildAad(context),
+					},
+					key,
+					base64UrlToBytes(ciphertextPart),
+				),
+			{ timeout: '10 seconds' },
+		).pipe(Effect.mapError(outboundCause))
+		return textDecoder.decode(plaintext)
+	},
+)
 
 function isStoredOauthPendingSignup(
 	value: unknown,
@@ -192,40 +222,49 @@ function isStoredOauthPendingSignup(
 	)
 }
 
-async function normalizePending(
-	value: StoredOauthPendingSignup,
-): Promise<OauthPendingSignup | null> {
-	let accessToken: string | null = null
-	if (value.accessTokenEnc) {
-		try {
-			accessToken = await decryptAccessToken(
-				value.accessTokenEnc,
-				accessTokenContext(value.provider, value.providerUserId),
-			)
-		} catch {
-			return null
+const normalizePending = Effect.fn('oauth-pending-signup.normalizePending')(
+	function* (
+		value: StoredOauthPendingSignup,
+	): Effect.fn.Return<OauthPendingSignup | null, unknown> {
+		let accessToken: string | null = null
+		if (value.accessTokenEnc) {
+			{
+				const outcome1 = yield* Effect.gen(function* () {
+					accessToken = yield* decryptAccessToken(
+						value.accessTokenEnc!,
+						accessTokenContext(value.provider, value.providerUserId),
+					)
+				}).pipe(
+					Effect.catchCause((cause) =>
+						Effect.gen(function* () {
+							if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+							return ['return', null] as const
+						}),
+					),
+				)
+				if (outcome1) return outcome1[1]
+			}
 		}
-	}
-	return {
-		provider: value.provider,
-		providerUserId: value.providerUserId,
-		email: value.email,
-		providerUsername: value.providerUsername,
-		displayName: value.displayName,
-		suggestedUsername: value.suggestedUsername,
-		redirectTo: value.redirectTo,
-		csrf: value.csrf,
-		accessToken,
-		issuedAt: value.issuedAt,
-	}
-}
+		return {
+			provider: value.provider,
+			providerUserId: value.providerUserId,
+			email: value.email,
+			providerUsername: value.providerUsername,
+			displayName: value.displayName,
+			suggestedUsername: value.suggestedUsername,
+			redirectTo: value.redirectTo,
+			csrf: value.csrf,
+			accessToken,
+			issuedAt: value.issuedAt,
+		}
+	},
+)
 
-export async function createOauthPendingSignupCookie(
-	state: OauthPendingSignup,
-	secure: boolean,
-) {
+export const createOauthPendingSignupCookie = Effect.fn(
+	'oauth-pending-signup.createOauthPendingSignupCookie',
+)(function* (state: OauthPendingSignup, secure: boolean) {
 	const accessTokenEnc = state.accessToken
-		? await encryptAccessToken(
+		? yield* encryptAccessToken(
 				state.accessToken,
 				accessTokenContext(state.provider, state.providerUserId),
 			)
@@ -243,39 +282,61 @@ export async function createOauthPendingSignupCookie(
 		accessTokenEnc,
 		issuedAt: state.issuedAt,
 	}
-	return getPendingCookie().serialize(JSON.stringify(stored), { secure })
-}
+	return yield* outbound(
+		'oauth-pending-signup.createOauthPendingSignupCookie.serialize',
+		() => getPendingCookie().serialize(JSON.stringify(stored), { secure }),
+		{ timeout: '10 seconds' },
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function destroyOauthPendingSignupCookie(secure: boolean) {
-	return getPendingCookie().serialize('', {
-		secure,
-		maxAge: 0,
-		expires: new Date(0),
-	})
-}
+export const destroyOauthPendingSignupCookie = Effect.fn(
+	'oauth-pending-signup.destroyOauthPendingSignupCookie',
+)(function* (secure: boolean) {
+	return yield* outbound(
+		'oauth-pending-signup.destroyOauthPendingSignupCookie.serialize',
+		() =>
+			getPendingCookie().serialize('', {
+				secure,
+				maxAge: 0,
+				expires: new Date(0),
+			}),
+		{ timeout: '10 seconds' },
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function readOauthPendingSignup(
+export const readOauthPendingSignup = Effect.fn(
+	'oauth-pending-signup.readOauthPendingSignup',
+)(function* (
 	request: Request,
-): Promise<OauthPendingSignup | null> {
+): Effect.fn.Return<OauthPendingSignup | null, unknown> {
 	const cookieHeader = request.headers.get('Cookie')
 	if (!cookieHeader) return null
 
-	const stored = await getPendingCookie().parse(cookieHeader)
+	const stored = yield* outbound(
+		'oauth-pending-signup.readOauthPendingSignup.parse',
+		() => getPendingCookie().parse(cookieHeader),
+		{ timeout: '10 seconds' },
+	).pipe(Effect.mapError(outboundCause))
 	if (!stored || typeof stored !== 'string') return null
 
-	try {
+	return yield* Effect.gen(function* () {
 		const parsed = JSON.parse(stored)
 		if (!isStoredOauthPendingSignup(parsed)) return null
-		const pending = await normalizePending(parsed)
+		const pending = yield* normalizePending(parsed)
 		if (!pending) return null
-		const ageMs = Date.now() - pending.issuedAt
+		const ageMs = (yield* Clock.currentTimeMillis) - pending.issuedAt
 		if (ageMs < 0 || ageMs > oauthPendingSignupMaxAgeSeconds * 1000) {
 			return null
 		}
 		return pending
-	} catch {
-		return null
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				return null
+			}),
+		),
+	)
+})
 
 export const oauthPendingSignupMaxAgeMs = oauthPendingSignupMaxAgeSeconds * 1000

@@ -1,3 +1,6 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createTwoFilesPatch } from 'diff'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import {
@@ -45,26 +48,37 @@ function isPreviewableFileContent(path: string, content: string) {
 	return content.length <= publishCommitDiffMaxFileChars
 }
 
-async function describeBinary(
-	path: string,
-	content: string | undefined,
-): Promise<PublishCommitDiffBinary | null> {
-	if (content === undefined) return null
-	const bytes = snapshotStringToBytes(content, path)
-	let wasm: PublishCommitDiffBinary['wasm'] = null
-	if (hasWasmBinaryHeader(bytes)) {
-		try {
-			const info = readWasmBinaryInfo(bytes)
-			wasm = {
-				imports: info.imports.map(formatWasmImport),
-				exports: info.exports.map(formatWasmExport),
-			}
-		} catch {
-			wasm = null
+const describeBinary = Effect.fn('package-publish-diff.describeBinary')(
+	function* (
+		path: string,
+		content: string | undefined,
+	): Effect.fn.Return<PublishCommitDiffBinary | null, unknown> {
+		if (content === undefined) return null
+		const bytes = snapshotStringToBytes(content, path)
+		let wasm: PublishCommitDiffBinary['wasm'] = null
+		if (hasWasmBinaryHeader(bytes)) {
+			yield* Effect.sync(() => {
+				const info = readWasmBinaryInfo(bytes)
+				wasm = {
+					imports: info.imports.map(formatWasmImport),
+					exports: info.exports.map(formatWasmExport),
+				}
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+						wasm = null
+					}),
+				),
+			)
 		}
-	}
-	return { sha256: await sha256Hex(bytes), byteSize: bytes.byteLength, wasm }
-}
+		return {
+			sha256: yield* legacy('sha256.sha256Hex', () => sha256Hex(bytes)),
+			byteSize: bytes.byteLength,
+			wasm,
+		}
+	},
+)
 
 function comparePaths(left: string, right: string) {
 	if (left < right) return -1
@@ -95,10 +109,12 @@ function buildFilePatch(input: {
 	)
 }
 
-export async function buildPublishCommitDiff(
+export const buildPublishCommitDiff = Effect.fn(
+	'package-publish-diff.buildPublishCommitDiff',
+)(function* (
 	publishedFiles: Record<string, string>,
 	pendingFiles: Record<string, string>,
-): Promise<PublishCommitDiff> {
+): Effect.fn.Return<PublishCommitDiff, unknown> {
 	const paths = new Set([
 		...Object.keys(publishedFiles),
 		...Object.keys(pendingFiles),
@@ -145,24 +161,27 @@ export async function buildPublishCommitDiff(
 		})
 	}
 	const files = changed.slice(0, publishCommitDiffMaxFiles)
-	await Promise.all(
-		files.map(async (file) => {
-			const before = ownFileContent(publishedFiles, file.path)
-			const after = ownFileContent(pendingFiles, file.path)
-			if (
-				!isBinarySnapshot(file.path, before) &&
-				!isBinarySnapshot(file.path, after)
-			) {
-				return
-			}
-			file.binary = {
-				before: await describeBinary(file.path, before),
-				after: await describeBinary(file.path, after),
-			}
-		}),
+	yield* Effect.forEach(
+		files,
+		(file: PublishCommitDiffFile) =>
+			Effect.gen(function* () {
+				const before = ownFileContent(publishedFiles, file.path)
+				const after = ownFileContent(pendingFiles, file.path)
+				if (
+					!isBinarySnapshot(file.path, before) &&
+					!isBinarySnapshot(file.path, after)
+				) {
+					return
+				}
+				file.binary = {
+					before: yield* describeBinary(file.path, before),
+					after: yield* describeBinary(file.path, after),
+				}
+			}),
+		{ concurrency: 'unbounded' },
 	)
 	return {
 		files,
 		omittedCount: Math.max(0, changed.length - publishCommitDiffMaxFiles),
 	}
-}
+})

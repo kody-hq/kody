@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -44,11 +45,13 @@ test('admin suspend and unsuspend invalidate the owner cache through real users-
 	const { env, stableUserId, d1 } = await seedOwnerUser()
 	invalidatePackageAppOwnerCache({ stableUserId })
 	const issuedAt = Date.now()
-	const warm = await resolvePackageAppOwnerByStableUserId({
-		env,
-		stableUserId,
-		issuedAt,
-	})
+	const warm = await runEdge(
+		resolvePackageAppOwnerByStableUserId({
+			env,
+			stableUserId,
+			issuedAt,
+		}),
+	)
 	expect(warm).not.toBeNull()
 
 	await updateAdminUserSuspension(d1, {
@@ -56,11 +59,13 @@ test('admin suspend and unsuspend invalidate the owner cache through real users-
 		suspended: true,
 	})
 	expect(
-		await resolvePackageAppOwnerByStableUserId({
-			env,
-			stableUserId,
-			issuedAt,
-		}),
+		await runEdge(
+			resolvePackageAppOwnerByStableUserId({
+				env,
+				stableUserId,
+				issuedAt,
+			}),
+		),
 	).toBeNull()
 
 	await updateAdminUserSuspension(d1, {
@@ -68,11 +73,13 @@ test('admin suspend and unsuspend invalidate the owner cache through real users-
 		suspended: false,
 	})
 	expect(
-		await resolvePackageAppOwnerByStableUserId({
-			env,
-			stableUserId,
-			issuedAt,
-		}),
+		await runEdge(
+			resolvePackageAppOwnerByStableUserId({
+				env,
+				stableUserId,
+				issuedAt,
+			}),
+		),
 	).toMatchObject({ userId: stableUserId })
 })
 
@@ -81,24 +88,28 @@ test('soft-deleted owners resolve to null and db-id invalidation still clears ca
 	invalidatePackageAppOwnerCache({ stableUserId })
 	const issuedAt = Date.now()
 	expect(
-		await resolvePackageAppOwnerByStableUserId({
-			env,
-			stableUserId,
-			issuedAt,
-		}),
+		await runEdge(
+			resolvePackageAppOwnerByStableUserId({
+				env,
+				stableUserId,
+				issuedAt,
+			}),
+		),
 	).not.toBeNull()
 
 	await d1
 		.prepare(`UPDATE users SET deleted_at = ? WHERE id = 1`)
 		.bind(new Date().toISOString())
 		.run()
-	await invalidatePackageAppOwnerCacheForDbUserId(d1, 1)
+	await runEdge(invalidatePackageAppOwnerCacheForDbUserId(d1, 1))
 	expect(
-		await resolvePackageAppOwnerByStableUserId({
-			env,
-			stableUserId,
-			issuedAt,
-		}),
+		await runEdge(
+			resolvePackageAppOwnerByStableUserId({
+				env,
+				stableUserId,
+				issuedAt,
+			}),
+		),
 	).toBeNull()
 })
 
@@ -107,11 +118,13 @@ test('applyPasswordChange invalidates sessions issued before the stamp', async (
 	invalidatePackageAppOwnerCache({ stableUserId })
 	const issuedBeforeChange = Date.now() - 60_000
 	expect(
-		await resolvePackageAppOwnerByStableUserId({
-			env,
-			stableUserId,
-			issuedAt: issuedBeforeChange,
-		}),
+		await runEdge(
+			resolvePackageAppOwnerByStableUserId({
+				env,
+				stableUserId,
+				issuedAt: issuedBeforeChange,
+			}),
+		),
 	).not.toBeNull()
 
 	const result = await applyPasswordChange({
@@ -128,17 +141,21 @@ test('applyPasswordChange invalidates sessions issued before the stamp', async (
 		)
 
 	expect(
-		await resolvePackageAppOwnerByStableUserId({
-			env,
-			stableUserId,
-			issuedAt: issuedBeforeChange,
-		}),
+		await runEdge(
+			resolvePackageAppOwnerByStableUserId({
+				env,
+				stableUserId,
+				issuedAt: issuedBeforeChange,
+			}),
+		),
 	).toBeNull()
 	expect(
-		await resolvePackageAppOwnerByStableUserId({
-			env,
-			stableUserId,
-			issuedAt: result.changedAtMs + 1,
-		}),
+		await runEdge(
+			resolvePackageAppOwnerByStableUserId({
+				env,
+				stableUserId,
+				issuedAt: result.changedAtMs + 1,
+			}),
+		),
 	).toMatchObject({ userId: stableUserId })
 })

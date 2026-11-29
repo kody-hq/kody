@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { withAgentYoutubeVideoIds } from '#universal/with-agents.ts'
@@ -33,14 +34,18 @@ test('loadPlaylistVideoIds parses the Atom feed and caches the xml', async () =>
 		}),
 	])
 
-	const first = await loadPlaylistVideoIds({
-		playlistIds: [playlistId],
-		cache,
-	})
-	const second = await loadPlaylistVideoIds({
-		playlistIds: [playlistId],
-		cache,
-	})
+	const first = await runEdge(
+		loadPlaylistVideoIds({
+			playlistIds: [playlistId],
+			cache,
+		}),
+	)
+	const second = await runEdge(
+		loadPlaylistVideoIds({
+			playlistIds: [playlistId],
+			cache,
+		}),
+	)
 	expect(first).toEqual([videoId])
 	expect(second).toEqual([videoId])
 	expect(fetches).toBe(1)
@@ -51,9 +56,11 @@ test('loadPlaylistVideoIds fails open when YouTube is unreachable', async () => 
 		http.get(youtubePlaylistFeedPath, () => HttpResponse.error()),
 	])
 	await expect(
-		loadPlaylistVideoIds({
-			playlistIds: [playlistId],
-		}),
+		runEdge(
+			loadPlaylistVideoIds({
+				playlistIds: [playlistId],
+			}),
+		),
 	).resolves.toEqual([])
 })
 
@@ -63,13 +70,15 @@ test('bundledDocWatchVideoIds includes watch blocks from blog posts', () => {
 
 test('resolveYoutubeWatchAllowedVideoIds skips playlist fetch when loadPlaylists is false', async () => {
 	using _server = createMswNodeServer([])
-	const ids = await resolveYoutubeWatchAllowedVideoIds({
-		env: {
-			YOUTUBE_ALLOWED_PLAYLIST_IDS: playlistId,
-			YOUTUBE_ALLOWED_VIDEO_IDS: videoId,
-		} as unknown as Env,
-		loadPlaylists: false,
-	})
+	const ids = await runEdge(
+		resolveYoutubeWatchAllowedVideoIds({
+			env: {
+				YOUTUBE_ALLOWED_PLAYLIST_IDS: playlistId,
+				YOUTUBE_ALLOWED_VIDEO_IDS: videoId,
+			} as unknown as Env,
+			loadPlaylists: false,
+		}),
+	)
 	expect(ids).toContain(videoId)
 	expect(ids).toEqual(expect.arrayContaining(bundledDocWatchVideoIds()))
 	expect(ids).toEqual(expect.arrayContaining(withAgentYoutubeVideoIds()))

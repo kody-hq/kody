@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { createCookie } from 'remix/cookie'
 import {
@@ -83,16 +84,15 @@ async function resolveCookie(
 	const request = new Request('https://example.com/account', {
 		headers: { Cookie: cookie.split(';')[0]! },
 	})
-	const resolved = await loadResolvedRequestAuth(
-		request,
-		createEnv(displayName),
+	const resolved = await runEdge(
+		loadResolvedRequestAuth(request, createEnv(displayName)),
 	)
 	expect(hasResolvedRequestFeatureFlags(request)).toBe(false)
 	return resolved
 }
 
 function expectSignedOutWithClearedCookie(
-	resolved: Awaited<ReturnType<typeof loadResolvedRequestAuth>>,
+	resolved: Awaited<ReturnType<typeof resolveCookie>>,
 ) {
 	expect(resolved.user).toBeNull()
 	expect(resolved.setCookie ?? '').toContain('kody_session=')
@@ -222,5 +222,8 @@ test('resolveRequestAuth destroys the cookie for soft-deleted people', async () 
 		COOKIE_SECRET: testCookieSecret,
 	} as Env
 
-	expectSignedOutWithClearedCookie(await loadResolvedRequestAuth(request, env))
+	const resolved = await runEdge(loadResolvedRequestAuth(request, env))
+	expect(resolved.user).toBeNull()
+	expect(resolved.setCookie ?? '').toContain('kody_session=')
+	expect(resolved.setCookie ?? '').toContain('Max-Age=0')
 })

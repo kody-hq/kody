@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import {
 	buildPackageRepoActions,
@@ -18,11 +20,12 @@ vi.mock('#worker/package-app-public-url.ts', () => ({
 }))
 
 vi.mock('#app/package-app-internet-visible.ts', () => ({
-	resolveInternetVisibleApprovedCommit: async () => 'abc123',
+	resolveInternetVisibleApprovedCommit: () => Effect.succeed('abc123'),
 }))
 
 vi.mock('#app/package-app-owner.ts', () => ({
-	resolvePackageAppOrgOwnerByHandle: async () => ({ userId: 'org-owner' }),
+	resolvePackageAppOrgOwnerByHandle: () =>
+		Effect.succeed({ userId: 'org-owner' }),
 }))
 
 vi.mock('#worker/package-invocations/module-artifacts.ts', () => ({
@@ -143,7 +146,7 @@ test('open app uses the /open handoff path for runners', async () => {
 	}
 	// Runners always get the self-describing handoff path; no second host button.
 	await expect(
-		resolvePackageAppLinks({ ...shared, viewerMayRun: true }),
+		runEdge(resolvePackageAppLinks({ ...shared, viewerMayRun: true })),
 	).resolves.toEqual({
 		packageAppHref: '/@pkg-owner/packages/demo-app/open',
 		packageAppOriginHref: null,
@@ -157,15 +160,17 @@ test('open app for public readers prefers a verified custom domain URL', async (
 		APP_BASE_URL: 'https://kody.test',
 	} as unknown as Env
 	await expect(
-		resolvePackageAppLinks({
-			env,
-			username: 'pkg-owner',
-			kodyId: 'demo-app',
-			hasPackage: true,
-			hasApp: true,
-			ownerUserId: 'org-owner',
-			viewerMayRun: false,
-		}),
+		runEdge(
+			resolvePackageAppLinks({
+				env,
+				username: 'pkg-owner',
+				kodyId: 'demo-app',
+				hasPackage: true,
+				hasApp: true,
+				ownerUserId: 'org-owner',
+				viewerMayRun: false,
+			}),
+		),
 	).resolves.toEqual({
 		packageAppHref: 'https://app.example.com/',
 		packageAppOriginHref: null,
@@ -179,15 +184,17 @@ test('open app for public readers falls back to the kody.run hosted URL', async 
 		APP_BASE_URL: 'https://kody.test',
 	} as unknown as Env
 	await expect(
-		resolvePackageAppLinks({
-			env,
-			username: 'pkg-owner',
-			kodyId: 'demo-app',
-			hasPackage: true,
-			hasApp: true,
-			ownerUserId: 'org-owner',
-			viewerMayRun: false,
-		}),
+		runEdge(
+			resolvePackageAppLinks({
+				env,
+				username: 'pkg-owner',
+				kodyId: 'demo-app',
+				hasPackage: true,
+				hasApp: true,
+				ownerUserId: 'org-owner',
+				viewerMayRun: false,
+			}),
+		),
 	).resolves.toEqual({
 		packageAppHref: 'https://pkg-owner.kody.run/demo-app',
 		packageAppOriginHref: null,
@@ -213,7 +220,7 @@ test('install target follows Open app onto the hosted app origin', async () => {
 		viewerMayRun: true,
 		ownerUserId: 'org-owner',
 	} as unknown as Parameters<typeof buildPackageRepoActionsForPage>[0]
-	const actions = await buildPackageRepoActionsForPage(page, env)
+	const actions = await runEdge(buildPackageRepoActionsForPage(page, env))
 	expect(actions.packageAppHref).toBe('/@pkg-owner/packages/demo-app/open')
 	expect(actions.packageAppInstall).toEqual({
 		owner: 'pkg-owner',
@@ -228,13 +235,13 @@ test('install target follows Open app onto the hosted app origin', async () => {
 		icon: '/icons/icon-512.png',
 		menuBar: { path: '/menubar', tooltip: 'Demo now' },
 	}
-	const declared = await buildPackageRepoActionsForPage(page, env)
+	const declared = await runEdge(buildPackageRepoActionsForPage(page, env))
 	expect(declared.packageAppInstall).toMatchObject({
 		installIconUrl: 'https://demo-app--pkg-owner.kody.run/icons/icon-512.png',
 		menuBar: { path: '/menubar', tooltip: 'Demo now' },
 	})
 	desktopManifest.desktop = null
 	publicLocation.hostedUrl = null
-	const inline = await buildPackageRepoActionsForPage(page, env)
+	const inline = await runEdge(buildPackageRepoActionsForPage(page, env))
 	expect(inline.packageAppInstall).toBeNull()
 })

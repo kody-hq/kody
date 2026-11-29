@@ -1,3 +1,9 @@
+// effect-edge: Promise callback for deferred Worker work
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { hasProfilePackageApp } from '#worker/package-app-profile-host.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
 import { isSecureRequest } from '#app/auth-session.ts'
@@ -96,15 +102,21 @@ function badRequest(message: string, status = 400) {
 
 function normalizeReturnTo(raw: string | null, origin: string): string {
 	if (!raw) return '/'
-	try {
-		if (raw.includes('\\')) return '/'
-		// Resolve the way a browser would, then keep only a same-origin path.
-		const url = new URL(raw, origin)
-		if (url.origin !== origin || url.pathname.startsWith('//')) return '/'
-		return `${url.pathname}${url.search}${url.hash}`
-	} catch {
-		return '/'
-	}
+	return Result.match(
+		Result.try(() => {
+			if (raw.includes('\\')) return '/'
+			// Resolve the way a browser would, then keep only a same-origin path.
+			const url = new URL(raw, origin)
+			if (url.origin !== origin || url.pathname.startsWith('//')) return '/'
+			return `${url.pathname}${url.search}${url.hash}`
+		}),
+		{
+			onSuccess: (value) => value,
+			onFailure: () => {
+				return '/'
+			},
+		},
+	)
 }
 
 function readAppSlugParam(url: URL) {
@@ -123,14 +135,16 @@ function readAppSlugFromReturnTo(returnTo: string) {
 	return raw ? raw.toLowerCase() : undefined
 }
 
-async function resolveVerifiedHostApp(input: {
+const resolveVerifiedHostApp = Effect.fn(
+	'package-app-oauth-host-auth.resolveVerifiedHostApp',
+)(function* (input: {
 	env: Env
 	orgUsername: string
 	kodyId: string
-}): Promise<{ orgUsername: string; kodyId: string } | null> {
+}): Effect.fn.Return<{ orgUsername: string; kodyId: string } | null, unknown> {
 	// Never trust a raw subdomain label or query param as the OAuth owner —
 	// the package must exist and be served under that handle.
-	const resolved = await resolvePackageAppOauthClient({
+	const resolved = yield* resolvePackageAppOauthClient({
 		env: input.env,
 		username: input.orgUsername,
 		kodyId: input.kodyId,
@@ -140,7 +154,7 @@ async function resolveVerifiedHostApp(input: {
 		orgUsername: resolved.client.username,
 		kodyId: resolved.client.kodyId,
 	}
-}
+})
 
 /**
  * Leaf from a same-origin `Referer` path `/{leaf}/…` or the legacy
@@ -157,19 +171,25 @@ function readAppSlugFromSameOriginReferer(
 ) {
 	const referer = request.headers.get('Referer')
 	if (!referer) return undefined
-	try {
-		const refererUrl = new URL(referer)
-		if (refererUrl.origin !== requestUrl.origin) return undefined
-		if (!input.packageAppHost) {
-			return readAppSlugFromReturnTo(refererUrl.pathname)
-		}
-		return parsePackageAppSubdomainPath({
-			pathname: refererUrl.pathname,
-			username: '',
-		})?.kodyId.toLowerCase()
-	} catch {
-		return undefined
-	}
+	return Result.match(
+		Result.try(() => {
+			const refererUrl = new URL(referer)
+			if (refererUrl.origin !== requestUrl.origin) return undefined
+			if (!input.packageAppHost) {
+				return readAppSlugFromReturnTo(refererUrl.pathname)
+			}
+			return parsePackageAppSubdomainPath({
+				pathname: refererUrl.pathname,
+				username: '',
+			})?.kodyId.toLowerCase()
+		}),
+		{
+			onSuccess: (value) => value,
+			onFailure: () => {
+				return undefined
+			},
+		},
+	)
 }
 
 /**
@@ -184,12 +204,14 @@ function readAppSlugFromSameOriginReferer(
  * cookie clearing: per-app names cannot be guessed.
  * Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
  */
-async function resolveLogoutAppSlug(input: {
+const resolveLogoutAppSlug = Effect.fn(
+	'package-app-oauth-host-auth.resolveLogoutAppSlug',
+)(function* (input: {
 	request: Request
 	env: Env
 	url: URL
 	returnTo: string
-}): Promise<string | null> {
+}): Effect.fn.Return<string | null, unknown> {
 	const requestHost = parsePackageAppRequestHost({
 		env: input.env,
 		url: input.url,
@@ -203,10 +225,12 @@ async function resolveLogoutAppSlug(input: {
 	if (requestHost?.kind === 'app-subdomain') return requestHost.kodyId
 	if (requestHost?.kind === 'user-subdomain') {
 		if (
-			await hasProfilePackageApp({
-				env: input.env,
-				username: requestHost.username,
-			})
+			yield* legacy('package-app-profile-host.hasProfilePackageApp', () =>
+				hasProfilePackageApp({
+					env: input.env,
+					username: requestHost.username,
+				}),
+			)
 		) {
 			return requestHost.username
 		}
@@ -226,10 +250,14 @@ async function resolveLogoutAppSlug(input: {
 
 	const hostname = normalizeCustomHostname(input.url.hostname)
 	if (hostname) {
-		const mapping = await lookupCachedPackageAppCustomHostname({
-			db: input.env.APP_DB,
-			hostname,
-		})
+		const mapping = yield* legacy(
+			'lookup-cache.lookupCachedPackageAppCustomHostname',
+			() =>
+				lookupCachedPackageAppCustomHostname({
+					db: input.env.APP_DB,
+					hostname,
+				}),
+		)
 		if (mapping && isVerifiedAppCustomHostname(mapping)) {
 			return mapping.kodyId.toLowerCase()
 		}
@@ -240,501 +268,543 @@ async function resolveLogoutAppSlug(input: {
 	}
 
 	return fromReferer ?? null
-}
+})
 
-async function resolveHostApp(input: {
-	request: Request
-	env: Env
-	url: URL
-}): Promise<{
-	orgUsername: string
-	kodyId: string
-	useConfiguredAppOrigin: boolean
-} | null> {
-	const requestHost = parsePackageAppRequestHost({
-		env: input.env,
-		url: input.url,
-	})
-	if (requestHost?.kind === 'app-subdomain') {
-		const resolved = await resolveVerifiedHostApp({
+const resolveHostApp = Effect.fn('package-app-oauth-host-auth.resolveHostApp')(
+	function* (input: { request: Request; env: Env; url: URL }): Effect.fn.Return<
+		{
+			orgUsername: string
+			kodyId: string
+			useConfiguredAppOrigin: boolean
+		} | null,
+		unknown
+	> {
+		const requestHost = parsePackageAppRequestHost({
 			env: input.env,
-			orgUsername: requestHost.username,
-			kodyId: requestHost.kodyId,
+			url: input.url,
 		})
-		return resolved ? { ...resolved, useConfiguredAppOrigin: false } : null
-	}
-	if (requestHost?.kind === 'user-subdomain') {
-		// A profile package owns the whole host, so `?app=` cannot pick a sibling.
-		const app = (await hasProfilePackageApp({
-			env: input.env,
-			username: requestHost.username,
-		}))
-			? requestHost.username
-			: readAppSlugParam(input.url)
-		if (!app) return null
-		const resolved = await resolveVerifiedHostApp({
-			env: input.env,
-			orgUsername: requestHost.username,
-			kodyId: app,
-		})
-		return resolved ? { ...resolved, useConfiguredAppOrigin: false } : null
-	}
+		if (requestHost?.kind === 'app-subdomain') {
+			const resolved = yield* resolveVerifiedHostApp({
+				env: input.env,
+				orgUsername: requestHost.username,
+				kodyId: requestHost.kodyId,
+			})
+			return resolved ? { ...resolved, useConfiguredAppOrigin: false } : null
+		}
+		if (requestHost?.kind === 'user-subdomain') {
+			// A profile package owns the whole host, so `?app=` cannot pick a sibling.
+			const app = (yield* legacy(
+				'package-app-profile-host.hasProfilePackageApp',
+				() =>
+					hasProfilePackageApp({
+						env: input.env,
+						username: requestHost.username,
+					}),
+			))
+				? requestHost.username
+				: readAppSlugParam(input.url)
+			if (!app) return null
+			const resolved = yield* resolveVerifiedHostApp({
+				env: input.env,
+				orgUsername: requestHost.username,
+				kodyId: app,
+			})
+			return resolved ? { ...resolved, useConfiguredAppOrigin: false } : null
+		}
 
-	const hostname = normalizeCustomHostname(input.url.hostname)
-	if (hostname) {
-		const mapping = await lookupCachedPackageAppCustomHostname({
-			db: input.env.APP_DB,
-			hostname,
-		})
-		if (mapping) {
-			if (isVerifiedAppCustomHostname(mapping)) {
-				const resolved = await resolveVerifiedHostApp({
-					env: input.env,
-					orgUsername: mapping.username,
-					kodyId: mapping.kodyId.toLowerCase(),
-				})
-				return resolved ? { ...resolved, useConfiguredAppOrigin: true } : null
-			}
-			if (isVerifiedOrgCustomHostname(mapping)) {
-				const app = readAppSlugParam(input.url)
-				if (!app) return null
-				const resolved = await resolveVerifiedHostApp({
-					env: input.env,
-					orgUsername: mapping.username,
-					kodyId: app,
-				})
-				return resolved ? { ...resolved, useConfiguredAppOrigin: true } : null
+		const hostname = normalizeCustomHostname(input.url.hostname)
+		if (hostname) {
+			const mapping = yield* legacy(
+				'lookup-cache.lookupCachedPackageAppCustomHostname',
+				() =>
+					lookupCachedPackageAppCustomHostname({
+						db: input.env.APP_DB,
+						hostname,
+					}),
+			)
+			if (mapping) {
+				if (isVerifiedAppCustomHostname(mapping)) {
+					const resolved = yield* resolveVerifiedHostApp({
+						env: input.env,
+						orgUsername: mapping.username,
+						kodyId: mapping.kodyId.toLowerCase(),
+					})
+					return resolved ? { ...resolved, useConfiguredAppOrigin: true } : null
+				}
+				if (isVerifiedOrgCustomHostname(mapping)) {
+					const app = readAppSlugParam(input.url)
+					if (!app) return null
+					const resolved = yield* resolveVerifiedHostApp({
+						env: input.env,
+						orgUsername: mapping.username,
+						kodyId: app,
+					})
+					return resolved ? { ...resolved, useConfiguredAppOrigin: true } : null
+				}
 			}
 		}
-	}
 
-	// Preview / path-based inline serving: no package-app origin, so resolve
-	// from query params or return_to on the app origin itself.
-	if (!getPackageAppBaseUrl({ env: input.env })) {
-		const inline = resolvePackageAppOauthInlineIdentity(input.url)
-		if (!inline) return null
-		const resolved = await resolveVerifiedHostApp({
-			env: input.env,
-			orgUsername: inline.orgUsername,
-			kodyId: inline.kodyId,
-		})
-		return resolved ? { ...resolved, useConfiguredAppOrigin: false } : null
-	}
-	return null
-}
+		// Preview / path-based inline serving: no package-app origin, so resolve
+		// from query params or return_to on the app origin itself.
+		if (!getPackageAppBaseUrl({ env: input.env })) {
+			const inline = resolvePackageAppOauthInlineIdentity(input.url)
+			if (!inline) return null
+			const resolved = yield* resolveVerifiedHostApp({
+				env: input.env,
+				orgUsername: inline.orgUsername,
+				kodyId: inline.kodyId,
+			})
+			return resolved ? { ...resolved, useConfiguredAppOrigin: false } : null
+		}
+		return null
+	},
+)
 
-async function handleLogin(input: { request: Request; env: Env; url: URL }) {
-	const app = await resolveHostApp(input)
-	if (!app) {
-		return badRequest(
-			'Unknown or unpublished package app for this host. On *.kody.run pass ?app={leaf} for a published package under this owner.',
+const handleLogin = Effect.fn('package-app-oauth-host-auth.handleLogin')(
+	function* (input: { request: Request; env: Env; url: URL }) {
+		const app = yield* resolveHostApp(input)
+		if (!app) {
+			return badRequest(
+				'Unknown or unpublished package app for this host. On *.kody.run pass ?app={leaf} for a published package under this owner.',
+			)
+		}
+		const { scopes, error: scopeError } = parsePackageAppOauthScopes(
+			input.url.searchParams.get('scope'),
 		)
-	}
-	const { scopes, error: scopeError } = parsePackageAppOauthScopes(
-		input.url.searchParams.get('scope'),
-	)
-	if (scopeError) return badRequest(scopeError)
+		if (scopeError) return badRequest(scopeError)
 
-	const secure = isSecureRequest(input.request)
-	const verifier = createPackageAppOauthCodeVerifier()
-	const state = createPackageAppOauthState()
-	const returnTo = normalizeReturnTo(
-		input.url.searchParams.get('return_to'),
-		input.url.origin,
-	)
-	const clientId = formatPackageAppOauthClientId({
-		username: app.orgUsername,
-		kodyId: app.kodyId,
-	})
-	const redirectUri = `${input.url.origin}${packageAppOauthPaths.callback}`
-	const challenge = await createS256CodeChallenge(verifier)
-	const authorize = new URL(
-		packageAppOauthPaths.authorize,
-		getAppBaseUrl({
-			env: input.env,
-			requestUrl: app.useConfiguredAppOrigin ? undefined : input.request.url,
-		}),
-	)
-	authorize.searchParams.set('response_type', 'code')
-	authorize.searchParams.set('client_id', clientId)
-	authorize.searchParams.set('redirect_uri', redirectUri)
-	authorize.searchParams.set('state', state)
-	authorize.searchParams.set('code_challenge', challenge)
-	authorize.searchParams.set('code_challenge_method', 'S256')
-	authorize.searchParams.set('scope', scopes.join(' '))
-	if (input.url.searchParams.get('prompt') === 'consent') {
-		authorize.searchParams.set('prompt', 'consent')
-	}
-
-	const pkceCookie = await createPackageAppOauthPkceCookie({
-		env: input.env,
-		secure,
-		state: {
-			v: 1,
-			verifier,
-			state,
-			returnTo,
-			orgUsername: app.orgUsername,
+		const secure = isSecureRequest(input.request)
+		const verifier = createPackageAppOauthCodeVerifier()
+		const state = createPackageAppOauthState()
+		const returnTo = normalizeReturnTo(
+			input.url.searchParams.get('return_to'),
+			input.url.origin,
+		)
+		const clientId = formatPackageAppOauthClientId({
+			username: app.orgUsername,
 			kodyId: app.kodyId,
-			scopes,
-			clientId,
-		},
-	})
-	return redirectResponse(authorize.toString(), [pkceCookie])
-}
+		})
+		const redirectUri = `${input.url.origin}${packageAppOauthPaths.callback}`
+		const challenge = yield* createS256CodeChallenge(verifier)
+		const authorize = new URL(
+			packageAppOauthPaths.authorize,
+			getAppBaseUrl({
+				env: input.env,
+				requestUrl: app.useConfiguredAppOrigin ? undefined : input.request.url,
+			}),
+		)
+		authorize.searchParams.set('response_type', 'code')
+		authorize.searchParams.set('client_id', clientId)
+		authorize.searchParams.set('redirect_uri', redirectUri)
+		authorize.searchParams.set('state', state)
+		authorize.searchParams.set('code_challenge', challenge)
+		authorize.searchParams.set('code_challenge_method', 'S256')
+		authorize.searchParams.set('scope', scopes.join(' '))
+		if (input.url.searchParams.get('prompt') === 'consent') {
+			authorize.searchParams.set('prompt', 'consent')
+		}
 
-async function handleCallback(input: { request: Request; env: Env; url: URL }) {
-	const code = input.url.searchParams.get('code')
-	const state = input.url.searchParams.get('state')
-	const oauthError = input.url.searchParams.get('error')
-	const secure = isSecureRequest(input.request)
-	const pkce = await readPackageAppOauthPkceState({
-		request: input.request,
-		env: input.env,
-	})
-	if (!pkce) {
-		return badRequest('Missing sign-in state. Start again from the app.')
-	}
-	// Only clear the PKCE cookie when `state` matches — an unauthenticated
-	// `?error=` navigation must not cancel a different pending sign-in.
-	if (!state || !(await timingSafeEqualString(state, pkce.state))) {
-		return badRequest('Sign-in state mismatch. Start again from the app.')
-	}
-	const clearPkce = await destroyPackageAppOauthPkceCookie({
-		env: input.env,
-		secure,
-	})
+		const pkceCookie = yield* createPackageAppOauthPkceCookie({
+			env: input.env,
+			secure,
+			state: {
+				v: 1,
+				verifier,
+				state,
+				returnTo,
+				orgUsername: app.orgUsername,
+				kodyId: app.kodyId,
+				scopes,
+				clientId,
+			},
+		})
+		return redirectResponse(authorize.toString(), [pkceCookie])
+	},
+)
 
-	if (oauthError) {
+const handleCallback = Effect.fn('package-app-oauth-host-auth.handleCallback')(
+	function* (input: { request: Request; env: Env; url: URL }) {
+		const code = input.url.searchParams.get('code')
+		const state = input.url.searchParams.get('state')
+		const oauthError = input.url.searchParams.get('error')
+		const secure = isSecureRequest(input.request)
+		const pkce = yield* readPackageAppOauthPkceState({
+			request: input.request,
+			env: input.env,
+		})
+		if (!pkce) {
+			return badRequest('Missing sign-in state. Start again from the app.')
+		}
+		// Only clear the PKCE cookie when `state` matches — an unauthenticated
+		// `?error=` navigation must not cancel a different pending sign-in.
+		if (
+			!state ||
+			!(yield* legacy('timing-safe.timingSafeEqualString', () =>
+				timingSafeEqualString(state, pkce.state),
+			))
+		) {
+			return badRequest('Sign-in state mismatch. Start again from the app.')
+		}
+		const clearPkce = yield* destroyPackageAppOauthPkceCookie({
+			env: input.env,
+			secure,
+		})
+
+		if (oauthError) {
+			return redirectResponse(
+				normalizeReturnTo(pkce.returnTo, input.url.origin),
+				[clearPkce],
+			)
+		}
+		if (!code) {
+			return badRequest('Missing authorization code.', 400)
+		}
+
+		// Echo the callback path the browser used so codes issued for a legacy
+		// `/_kody/auth/callback` redirect URI still exchange.
+		// Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
+		const redirectUri = `${input.url.origin}${input.url.pathname}`
+		const record = yield* consumePackageAppOauthCode({
+			env: input.env,
+			code,
+			redirectUri,
+			codeVerifier: pkce.verifier,
+		})
+		if (!record) {
+			return badRequest('Authorization code was invalid or already used.', 403)
+		}
+		if (
+			record.orgUsername !== pkce.orgUsername ||
+			record.kodyId !== pkce.kodyId
+		) {
+			return badRequest(
+				'Authorization code was issued for a different app.',
+				403,
+			)
+		}
+
+		const app = yield* resolvePackageAppOauthClient({
+			env: input.env,
+			username: record.orgUsername,
+			kodyId: record.kodyId,
+		})
+		if (!app) return badRequest('This app is no longer available.', 403)
+		const personId = personIdFromStored(record.personId)
+		if (
+			(yield* needsPackageAppRunConsentForPerson({
+				db: input.env.APP_DB,
+				ownerId: app.org.userId,
+				packageId: app.savedPackage.id,
+				personId,
+			})) &&
+			(yield* viewerCanExecutePackageApp({
+				env: input.env,
+				viewer: { userId: personId, username: record.username },
+				ownerId: app.org.userId,
+				appId: app.savedPackage.id,
+			}))
+		) {
+			// Approval can be removed between code issuance and exchange. Start a
+			// fresh authorization for the same app without creating a session.
+			const login = new URL(packageAppOauthPaths.login, input.url)
+			login.searchParams.set('app', pkce.kodyId)
+			login.searchParams.set('return_to', pkce.returnTo)
+			login.searchParams.set('scope', pkce.scopes.join(' '))
+			return redirectResponse(login.toString(), [clearPkce])
+		}
+
+		const sessionCookies = yield* createPackageAppSessionCookie({
+			env: input.env,
+			session: {
+				stableUserId: record.personId,
+				username: record.orgUsername,
+			},
+			slug: record.kodyId,
+			secure,
+			expiresAt: record.sessionExpiresAt,
+		})
 		return redirectResponse(
 			normalizeReturnTo(pkce.returnTo, input.url.origin),
-			[clearPkce],
+			[clearPkce, ...sessionCookies],
 		)
-	}
-	if (!code) {
-		return badRequest('Missing authorization code.', 400)
-	}
-
-	// Echo the callback path the browser used so codes issued for a legacy
-	// `/_kody/auth/callback` redirect URI still exchange.
-	// Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
-	const redirectUri = `${input.url.origin}${input.url.pathname}`
-	const record = await consumePackageAppOauthCode({
-		env: input.env,
-		code,
-		redirectUri,
-		codeVerifier: pkce.verifier,
-	})
-	if (!record) {
-		return badRequest('Authorization code was invalid or already used.', 403)
-	}
-	if (
-		record.orgUsername !== pkce.orgUsername ||
-		record.kodyId !== pkce.kodyId
-	) {
-		return badRequest('Authorization code was issued for a different app.', 403)
-	}
-
-	const app = await resolvePackageAppOauthClient({
-		env: input.env,
-		username: record.orgUsername,
-		kodyId: record.kodyId,
-	})
-	if (!app) return badRequest('This app is no longer available.', 403)
-	const personId = personIdFromStored(record.personId)
-	if (
-		(await needsPackageAppRunConsentForPerson({
-			db: input.env.APP_DB,
-			ownerId: app.org.userId,
-			packageId: app.savedPackage.id,
-			personId,
-		})) &&
-		(await viewerCanExecutePackageApp({
-			env: input.env,
-			viewer: { userId: personId, username: record.username },
-			ownerId: app.org.userId,
-			appId: app.savedPackage.id,
-		}))
-	) {
-		// Approval can be removed between code issuance and exchange. Start a
-		// fresh authorization for the same app without creating a session.
-		const login = new URL(packageAppOauthPaths.login, input.url)
-		login.searchParams.set('app', pkce.kodyId)
-		login.searchParams.set('return_to', pkce.returnTo)
-		login.searchParams.set('scope', pkce.scopes.join(' '))
-		return redirectResponse(login.toString(), [clearPkce])
-	}
-
-	const sessionCookies = await createPackageAppSessionCookie({
-		env: input.env,
-		session: {
-			stableUserId: record.personId,
-			username: record.orgUsername,
-		},
-		slug: record.kodyId,
-		secure,
-		expiresAt: record.sessionExpiresAt,
-	})
-	return redirectResponse(normalizeReturnTo(pkce.returnTo, input.url.origin), [
-		clearPkce,
-		...sessionCookies,
-	])
-}
+	},
+)
 
 /** Signing out of an app also closes the realtime sockets the session opened. */
-async function endPackageAppRealtimeVisit(input: {
+const endPackageAppRealtimeVisit = Effect.fn(
+	'package-app-oauth-host-auth.endPackageAppRealtimeVisit',
+)(function* (input: {
 	env: Env
 	kodyId: string
 	ended: ParsedPackageAppSession
 }) {
-	const org = await resolvePackageAppOrgOwnerByHandle({
+	const org = yield* resolvePackageAppOrgOwnerByHandle({
 		env: input.env,
 		handle: input.ended.session.username,
 	})
 	if (!org) return
-	const lookup = await resolveSavedPackageForPackageAppSlug({
-		db: input.env.APP_DB,
-		userId: org.userId,
-		slug: input.kodyId,
-	})
-	if (!lookup?.savedPackage.hasApp) return
-	await endPackageRealtimeVisitSession({
-		env: input.env,
-		userId: org.userId,
-		packageId: lookup.savedPackage.id,
-		session: {
-			stableUserId: input.ended.session.stableUserId,
-			issuedAt: input.ended.issuedAt,
-			expiresAt: input.ended.expiresAt,
-		},
-	})
-}
-
-async function handleLogout(input: { request: Request; env: Env; url: URL }) {
-	const secure = isSecureRequest(input.request)
-	const returnTo = normalizeReturnTo(
-		input.url.searchParams.get('return_to'),
-		input.url.origin,
-	)
-	// Shared hosts clear only the requesting leaf. Prefer same-origin Referer
-	// `/{leaf}` (or legacy `/packages/{leaf}`) over `?app=` so a sibling
-	// package cannot navigate the browser into clearing another app. Verified
-	// app custom domains resolve from the hostname mapping. When no leaf is
-	// known (older kit clients with `return_to=/` and no Referer), skip
-	// session cookies: per-app names cannot be guessed.
-	// Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
-	const kodyId = await resolveLogoutAppSlug({ ...input, returnTo })
-	const endedSession = kodyId
-		? await readPackageAppSession({
-				request: input.request,
-				env: input.env,
-				slug: kodyId,
-			})
-		: null
-	// Best effort: logout never waits on D1. If closing fails (logged), the
-	// session's sockets stay open until the access alarm finds the cookie
-	// expired; the cookie itself is still cleared.
-	if (kodyId && endedSession) {
-		void deferWork('package-app-logout-realtime-end-failed', () =>
-			endPackageAppRealtimeVisit({
-				env: input.env,
-				kodyId,
-				ended: endedSession,
+	const lookup = yield* legacy(
+		'module-artifacts.resolveSavedPackageForPackageAppSlug',
+		() =>
+			resolveSavedPackageForPackageAppSlug({
+				db: input.env.APP_DB,
+				userId: org.userId,
+				slug: input.kodyId,
 			}),
+	)
+	if (!lookup?.savedPackage.hasApp) return
+	yield* legacy('realtime-session.endPackageRealtimeVisitSession', () =>
+		endPackageRealtimeVisitSession({
+			env: input.env,
+			userId: org.userId,
+			packageId: lookup.savedPackage.id,
+			session: {
+				stableUserId: input.ended.session.stableUserId,
+				issuedAt: input.ended.issuedAt,
+				expiresAt: input.ended.expiresAt,
+			},
+		}),
+	)
+})
+
+const handleLogout = Effect.fn('package-app-oauth-host-auth.handleLogout')(
+	function* (input: { request: Request; env: Env; url: URL }) {
+		const secure = isSecureRequest(input.request)
+		const returnTo = normalizeReturnTo(
+			input.url.searchParams.get('return_to'),
+			input.url.origin,
 		)
-	}
-	const cookies = [
-		...(kodyId
-			? await destroyPackageAppSessionCookie({
+		// Shared hosts clear only the requesting leaf. Prefer same-origin Referer
+		// `/{leaf}` (or legacy `/packages/{leaf}`) over `?app=` so a sibling
+		// package cannot navigate the browser into clearing another app. Verified
+		// app custom domains resolve from the hostname mapping. When no leaf is
+		// known (older kit clients with `return_to=/` and no Referer), skip
+		// session cookies: per-app names cannot be guessed.
+		// Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
+		const kodyId = yield* resolveLogoutAppSlug({ ...input, returnTo })
+		const endedSession = kodyId
+			? yield* readPackageAppSession({
+					request: input.request,
+					env: input.env,
+					slug: kodyId,
+				})
+			: null
+		// Best effort: logout never waits on D1. If closing fails (logged), the
+		// session's sockets stay open until the access alarm finds the cookie
+		// expired; the cookie itself is still cleared.
+		if (kodyId && endedSession) {
+			void deferWork('package-app-logout-realtime-end-failed', () =>
+				runEdge(
+					endPackageAppRealtimeVisit({
+						env: input.env,
+						kodyId,
+						ended: endedSession,
+					}),
+				),
+			)
+		}
+		const cookies = [
+			...(kodyId
+				? yield* destroyPackageAppSessionCookie({
+						env: input.env,
+						slug: kodyId,
+						secure,
+					})
+				: []),
+			yield* destroyPackageAppOauthPkceCookie({ env: input.env, secure }),
+		]
+		if (kodyId) {
+			cookies.push(
+				yield* destroyPackageAppTicketCookie({
 					env: input.env,
 					slug: kodyId,
 					secure,
-				})
-			: []),
-		await destroyPackageAppOauthPkceCookie({ env: input.env, secure }),
-	]
-	if (kodyId) {
-		cookies.push(
-			await destroyPackageAppTicketCookie({
-				env: input.env,
-				slug: kodyId,
-				secure,
-			}),
-		)
-	}
-	return redirectResponse(returnTo, cookies)
-}
-
-async function readAvatarKeyForPerson(input: {
-	env: Env
-	stableUserId: string
-}) {
-	const row = await input.env.APP_DB.prepare(
-		`SELECT avatar_key FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
-	)
-		.bind(input.stableUserId)
-		.first<{ avatar_key: string | null }>()
-	return row?.avatar_key ?? null
-}
-
-async function handleMe(input: { request: Request; env: Env; url: URL }) {
-	const app = await resolveHostApp(input)
-	const slug = app?.kodyId ?? readAppSlugParam(input.url)
-	if (!slug) {
-		return Response.json(
-			{ error: 'missing_app', message: 'Pass ?app={leaf} on this host.' },
-			{ status: 400, headers: { 'Cache-Control': 'no-store' } },
-		)
-	}
-
-	const parsedSession = await readPackageAppSession({
-		request: input.request,
-		env: input.env,
-		slug,
-	})
-	if (!parsedSession) {
-		return Response.json(
-			{ error: 'unauthorized' },
-			{ status: 401, headers: { 'Cache-Control': 'no-store' } },
-		)
-	}
-
-	const person = await resolvePackageAppOwnerByStableUserId({
-		env: input.env,
-		stableUserId: parsedSession.session.stableUserId,
-		issuedAt: parsedSession.issuedAt,
-	})
-	if (!person) {
-		return Response.json(
-			{ error: 'unauthorized' },
-			{ status: 401, headers: { 'Cache-Control': 'no-store' } },
-		)
-	}
-
-	const handle = (
-		app?.orgUsername ?? parsedSession.session.username
-	).toLowerCase()
-
-	// An agent's visit session answers only while its credential can run the
-	// app: neither the person's sign-in grant nor a ticket stands in for that.
-	const sessionCredential = parsedSession.session.credential ?? null
-	if (
-		sessionCredential &&
-		!(await packageAppSessionCredentialIsLive({
-			env: input.env,
-			stableUserId: parsedSession.session.stableUserId,
-			credential: sessionCredential,
-		}))
-	) {
-		return Response.json(
-			{ error: 'unauthorized' },
-			{ status: 401, headers: { 'Cache-Control': 'no-store' } },
-		)
-	}
-	const grant = sessionCredential
-		? null
-		: await findLivePackageAppOauthGrant({
-				db: input.env.APP_DB,
-				personId: parsedSession.session.stableUserId,
-				orgUsername: handle,
-				kodyId: slug,
-			})
-	if (grant) {
-		await notePackageAppOauthGrantUse({ db: input.env.APP_DB, grant })
-	}
-
-	let role: string | null = null
-	const ticket = sessionCredential
-		? null
-		: await readPackageAppTicket({
-				request: input.request,
-				env: input.env,
-				host: input.url.host,
-				slug,
-				session: {
-					stableUserId: parsedSession.session.stableUserId,
-					issuedAt: parsedSession.issuedAt,
-				},
-				secure: isSecureRequest(input.request),
-			})
-	if (ticket) {
-		role = ticket.visitor.role
-	} else if (!grant) {
-		// No ticket and no OAuth grant: only package executors (owners /
-		// collaborators with app:execute) may read /me.
-		const org = await resolvePackageAppOrgOwnerByHandle({
-			env: input.env,
-			handle,
-		})
-		if (!org) {
-			return Response.json(
-				{ error: 'forbidden' },
-				{ status: 403, headers: { 'Cache-Control': 'no-store' } },
+				}),
 			)
 		}
-		const lookup = await resolveSavedPackageForPackageAppSlug({
-			db: input.env.APP_DB,
-			userId: org.userId,
+		return redirectResponse(returnTo, cookies)
+	},
+)
+
+const readAvatarKeyForPerson = Effect.fn(
+	'package-app-oauth-host-auth.readAvatarKeyForPerson',
+)(function* (input: { env: Env; stableUserId: string }) {
+	const row = yield* d1(
+		'package-app-oauth-host-auth.readAvatarKeyForPerson.first',
+		() =>
+			input.env.APP_DB.prepare(
+				`SELECT avatar_key FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
+			)
+				.bind(input.stableUserId)
+				.first<{ avatar_key: string | null }>(),
+	).pipe(Effect.mapError(outboundCause))
+	return row?.avatar_key ?? null
+})
+
+const handleMe = Effect.fn('package-app-oauth-host-auth.handleMe')(
+	function* (input: { request: Request; env: Env; url: URL }) {
+		const app = yield* resolveHostApp(input)
+		const slug = app?.kodyId ?? readAppSlugParam(input.url)
+		if (!slug) {
+			return Response.json(
+				{ error: 'missing_app', message: 'Pass ?app={leaf} on this host.' },
+				{ status: 400, headers: { 'Cache-Control': 'no-store' } },
+			)
+		}
+
+		const parsedSession = yield* readPackageAppSession({
+			request: input.request,
+			env: input.env,
 			slug,
 		})
-		const canExecute = await viewerCanExecutePackageApp({
-			env: input.env,
-			viewer: {
-				userId: personIdFromStored(parsedSession.session.stableUserId),
-				username: person.username,
-			},
-			ownerId: org.userId,
-			appId: lookup?.savedPackage.id ?? null,
-			credential: sessionCredential,
-		})
-		if (!canExecute) {
+		if (!parsedSession) {
 			return Response.json(
-				{ error: 'forbidden' },
-				{ status: 403, headers: { 'Cache-Control': 'no-store' } },
+				{ error: 'unauthorized' },
+				{ status: 401, headers: { 'Cache-Control': 'no-store' } },
 			)
 		}
-	}
 
-	const avatarKey = await readAvatarKeyForPerson({
-		env: input.env,
-		stableUserId: parsedSession.session.stableUserId,
-	})
-	const relativeAvatar = buildUserAvatarUrl({
-		username: person.username,
-		avatarKey,
-	})
-	const avatarUrl = relativeAvatar
-		? new URL(
-				relativeAvatar,
-				getAppBaseUrl({
+		const person = yield* resolvePackageAppOwnerByStableUserId({
+			env: input.env,
+			stableUserId: parsedSession.session.stableUserId,
+			issuedAt: parsedSession.issuedAt,
+		})
+		if (!person) {
+			return Response.json(
+				{ error: 'unauthorized' },
+				{ status: 401, headers: { 'Cache-Control': 'no-store' } },
+			)
+		}
+
+		const handle = (
+			app?.orgUsername ?? parsedSession.session.username
+		).toLowerCase()
+
+		// An agent's visit session answers only while its credential can run the
+		// app: neither the person's sign-in grant nor a ticket stands in for that.
+		const sessionCredential = parsedSession.session.credential ?? null
+		if (
+			sessionCredential &&
+			!(yield* packageAppSessionCredentialIsLive({
+				env: input.env,
+				stableUserId: parsedSession.session.stableUserId,
+				credential: sessionCredential,
+			}))
+		) {
+			return Response.json(
+				{ error: 'unauthorized' },
+				{ status: 401, headers: { 'Cache-Control': 'no-store' } },
+			)
+		}
+		const grant = sessionCredential
+			? null
+			: yield* findLivePackageAppOauthGrant({
+					db: input.env.APP_DB,
+					personId: parsedSession.session.stableUserId,
+					orgUsername: handle,
+					kodyId: slug,
+				})
+		if (grant) {
+			yield* notePackageAppOauthGrantUse({ db: input.env.APP_DB, grant })
+		}
+
+		let role: string | null = null
+		const ticket = sessionCredential
+			? null
+			: yield* readPackageAppTicket({
+					request: input.request,
 					env: input.env,
-					requestUrl: app?.useConfiguredAppOrigin
-						? undefined
-						: input.request.url,
-				}),
-			).toString()
-		: undefined
+					host: input.url.host,
+					slug,
+					session: {
+						stableUserId: parsedSession.session.stableUserId,
+						issuedAt: parsedSession.issuedAt,
+					},
+					secure: isSecureRequest(input.request),
+				})
+		if (ticket) {
+			role = ticket.visitor.role
+		} else if (!grant) {
+			// No ticket and no OAuth grant: only package executors (owners /
+			// collaborators with app:execute) may read /me.
+			const org = yield* resolvePackageAppOrgOwnerByHandle({
+				env: input.env,
+				handle,
+			})
+			if (!org) {
+				return Response.json(
+					{ error: 'forbidden' },
+					{ status: 403, headers: { 'Cache-Control': 'no-store' } },
+				)
+			}
+			const lookup = yield* legacy(
+				'module-artifacts.resolveSavedPackageForPackageAppSlug',
+				() =>
+					resolveSavedPackageForPackageAppSlug({
+						db: input.env.APP_DB,
+						userId: org.userId,
+						slug,
+					}),
+			)
+			const canExecute = yield* viewerCanExecutePackageApp({
+				env: input.env,
+				viewer: {
+					userId: personIdFromStored(parsedSession.session.stableUserId),
+					username: person.username,
+				},
+				ownerId: org.userId,
+				appId: lookup?.savedPackage.id ?? null,
+				credential: sessionCredential,
+			})
+			if (!canExecute) {
+				return Response.json(
+					{ error: 'forbidden' },
+					{ status: 403, headers: { 'Cache-Control': 'no-store' } },
+				)
+			}
+		}
 
-	let emailClaim: string | undefined
-	if (grant && scopesIncludeEmail(grant.scopes)) {
-		emailClaim = person.email
-	}
-
-	return Response.json(
-		{
-			userId: parsedSession.session.stableUserId,
+		const avatarKey = yield* readAvatarKeyForPerson({
+			env: input.env,
+			stableUserId: parsedSession.session.stableUserId,
+		})
+		const relativeAvatar = buildUserAvatarUrl({
 			username: person.username,
-			displayName: resolveDisplayName({
-				email: person.email,
+			avatarKey,
+		})
+		const avatarUrl = relativeAvatar
+			? new URL(
+					relativeAvatar,
+					getAppBaseUrl({
+						env: input.env,
+						requestUrl: app?.useConfiguredAppOrigin
+							? undefined
+							: input.request.url,
+					}),
+				).toString()
+			: undefined
+
+		let emailClaim: string | undefined
+		if (grant && scopesIncludeEmail(grant.scopes)) {
+			emailClaim = person.email
+		}
+
+		return Response.json(
+			{
+				userId: parsedSession.session.stableUserId,
 				username: person.username,
-			}),
-			...(avatarUrl ? { avatarUrl } : {}),
-			...(emailClaim ? { email: emailClaim } : {}),
-			role,
-		},
-		{ headers: { 'Cache-Control': 'no-store' } },
-	)
-}
+				displayName: resolveDisplayName({
+					email: person.email,
+					username: person.username,
+				}),
+				...(avatarUrl ? { avatarUrl } : {}),
+				...(emailClaim ? { email: emailClaim } : {}),
+				role,
+			},
+			{ headers: { 'Cache-Control': 'no-store' } },
+		)
+	},
+)
 
 /**
  * Dispatch `/-/auth/*` and legacy `/_kody/auth/*` on a package-app host with
@@ -742,11 +812,13 @@ async function handleMe(input: { request: Request; env: Env; url: URL }) {
  * the caller can continue serving the package.
  * Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
  */
-export async function handlePackageAppOauthHostAuth(input: {
+export const handlePackageAppOauthHostAuth = Effect.fn(
+	'package-app-oauth-host-auth.handlePackageAppOauthHostAuth',
+)(function* (input: {
 	request: Request
 	env: Env
 	url: URL
-}): Promise<Response | null> {
+}): Effect.fn.Return<Response | null, unknown> {
 	if (!isPackageAppOauthHostAuthPathname(input.url.pathname)) return null
 	const pathname = normalizePackageAppOauthHostAuthPathname(input.url.pathname)
 
@@ -754,13 +826,13 @@ export async function handlePackageAppOauthHostAuth(input: {
 		if (input.request.method !== 'GET' && input.request.method !== 'HEAD') {
 			return badRequest('Method not allowed.', 405)
 		}
-		return await handleLogin(input)
+		return yield* handleLogin(input)
 	}
 	if (pathname === packageAppOauthPaths.callback) {
 		if (input.request.method !== 'GET' && input.request.method !== 'HEAD') {
 			return badRequest('Method not allowed.', 405)
 		}
-		return await handleCallback(input)
+		return yield* handleCallback(input)
 	}
 	if (pathname === packageAppOauthPaths.logout) {
 		if (
@@ -770,16 +842,16 @@ export async function handlePackageAppOauthHostAuth(input: {
 		) {
 			return badRequest('Method not allowed.', 405)
 		}
-		return await handleLogout(input)
+		return yield* handleLogout(input)
 	}
 	if (pathname === packageAppOauthPaths.me) {
 		if (input.request.method !== 'GET' && input.request.method !== 'HEAD') {
 			return badRequest('Method not allowed.', 405)
 		}
-		return await handleMe(input)
+		return yield* handleMe(input)
 	}
 	return badRequest('Unknown auth path.', 404)
-}
+})
 
 /** True when a package-app origin request targets `/-/auth/*` or `/_kody/auth/*`. */
 export function isPackageAppOauthHostAuthPath(pathname: string) {

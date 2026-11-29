@@ -1,3 +1,6 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	buildPackageAppOpenPath,
 	buildPackageAppPath,
@@ -167,7 +170,9 @@ type PackageAppLinkFlags = {
  * Inline deployments (no `PACKAGE_APP_BASE_URL`) keep the path mount. There
  * is no second host button: `packageAppOriginHref` stays null.
  */
-export async function resolvePackageAppLinks(input: {
+export const resolvePackageAppLinks = Effect.fn(
+	'package-repo-actions.resolvePackageAppLinks',
+)(function* (input: {
 	env: Env
 	username: string
 	kodyId: string
@@ -180,11 +185,14 @@ export async function resolvePackageAppLinks(input: {
 	hasPackage: boolean
 	ownerUserId?: string
 	hasApp?: boolean
-}): Promise<{
-	packageAppHref: string | null
-	packageAppOriginHref: string | null
-} | null> {
-	const flags = await loadPackageAppLinkFlags(input)
+}): Effect.fn.Return<
+	{
+		packageAppHref: string | null
+		packageAppOriginHref: string | null
+	} | null,
+	unknown
+> {
+	const flags = yield* loadPackageAppLinkFlags(input)
 	if (!flags) return null
 	if (!flags.hasApp) {
 		return { packageAppHref: null, packageAppOriginHref: null }
@@ -192,7 +200,7 @@ export async function resolvePackageAppLinks(input: {
 	const mayRun =
 		input.viewerMayRun === true ||
 		(input.viewerMayRun === undefined && input.viewer
-			? await viewerMayRunPackageApp(input)
+			? yield* viewerMayRunPackageApp(input)
 			: false)
 	const pathHref = buildPackageAppPath({
 		username: input.username,
@@ -207,7 +215,9 @@ export async function resolvePackageAppLinks(input: {
 		// Inline deploy: the app origin serves the package. Stay on the bare
 		// mount so client routers match packageAppBasePath. /open is only for
 		// handoff onto a separate hosted origin.
-		const publiclyServable = mayRun ? false : await appIsPubliclyServable(input)
+		const publiclyServable = mayRun
+			? false
+			: yield* appIsPubliclyServable(input)
 		return {
 			packageAppHref: mayRun || publiclyServable ? pathHref : null,
 			packageAppOriginHref: null,
@@ -219,15 +229,17 @@ export async function resolvePackageAppLinks(input: {
 			packageAppOriginHref: null,
 		}
 	}
-	const publiclyServable = await appIsPubliclyServable(input)
+	const publiclyServable = yield* appIsPubliclyServable(input)
 	const canonical =
-		(
-			await resolvePublicPackageAppLocation({
-				env: input.env,
-				username: input.username,
-				kodyId: input.kodyId,
-			})
-		)?.hostedUrl ?? null
+		(yield* legacy(
+			'package-app-public-url.resolvePublicPackageAppLocation',
+			() =>
+				resolvePublicPackageAppLocation({
+					env: input.env,
+					username: input.username,
+					kodyId: input.kodyId,
+				}),
+		))?.hostedUrl ?? null
 	if (publiclyServable && canonical) {
 		return {
 			packageAppHref: canonical,
@@ -235,99 +247,134 @@ export async function resolvePackageAppLinks(input: {
 		}
 	}
 	return { packageAppHref: null, packageAppOriginHref: null }
-}
+})
 
-async function appIsPubliclyServable(input: {
+const appIsPubliclyServable = Effect.fn(
+	'package-repo-actions.appIsPubliclyServable',
+)(function* (input: {
 	env: Env
 	username: string
 	kodyId: string
 	ownerUserId?: string
-}): Promise<boolean> {
-	try {
-		const ownerUserId = await resolveLinkOwnerUserId(input)
+}): Effect.fn.Return<boolean, unknown> {
+	return yield* Effect.gen(function* () {
+		const ownerUserId = yield* resolveLinkOwnerUserId(input)
 		if (!ownerUserId) return false
-		const lookup = await resolveSavedPackageForPackageAppSlug({
-			db: input.env.APP_DB,
-			userId: ownerUserId,
-			slug: input.kodyId,
-		})
+		const lookup = yield* legacy(
+			'module-artifacts.resolveSavedPackageForPackageAppSlug',
+			() =>
+				resolveSavedPackageForPackageAppSlug({
+					db: input.env.APP_DB,
+					userId: ownerUserId,
+					slug: input.kodyId,
+				}),
+		)
 		return Boolean(
-			await resolveInternetVisibleApprovedCommit({
+			yield* resolveInternetVisibleApprovedCommit({
 				env: input.env,
 				lookup,
 			}),
 		)
-	} catch {
-		return false
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				return false
+			}),
+		),
+	)
+})
 
-async function viewerMayRunPackageApp(input: {
+const viewerMayRunPackageApp = Effect.fn(
+	'package-repo-actions.viewerMayRunPackageApp',
+)(function* (input: {
 	env: Env
 	username: string
 	kodyId: string
 	ownerUserId?: string
 	viewer?: Pick<McpUserContext, 'userId' | 'username'> | null
-}): Promise<boolean> {
+}): Effect.fn.Return<boolean, unknown> {
 	if (!input.viewer) return false
-	try {
-		const ownerUserId = await resolveLinkOwnerUserId(input)
+	return yield* Effect.gen(function* () {
+		const ownerUserId = yield* resolveLinkOwnerUserId(input)
 		if (!ownerUserId) return false
-		const lookup = await resolveSavedPackageForPackageAppSlug({
-			db: input.env.APP_DB,
-			userId: ownerUserId,
-			slug: input.kodyId,
-		})
+		const lookup = yield* legacy(
+			'module-artifacts.resolveSavedPackageForPackageAppSlug',
+			() =>
+				resolveSavedPackageForPackageAppSlug({
+					db: input.env.APP_DB,
+					userId: ownerUserId,
+					slug: input.kodyId,
+				}),
+		)
 		if (!lookup?.savedPackage.hasApp) return false
-		return await viewerCanExecutePackageApp({
+		return yield* viewerCanExecutePackageApp({
 			env: input.env,
-			viewer: input.viewer,
+			viewer: input.viewer!,
 			ownerId: ownerUserId,
 			appId: lookup.savedPackage.id,
 		})
-	} catch {
-		return false
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				return false
+			}),
+		),
+	)
+})
 
-async function resolveLinkOwnerUserId(input: {
+const resolveLinkOwnerUserId = Effect.fn(
+	'package-repo-actions.resolveLinkOwnerUserId',
+)(function* (input: {
 	env: Env
 	username: string
 	ownerUserId?: string
-}): Promise<string | null> {
+}): Effect.fn.Return<string | null, unknown> {
 	if (input.ownerUserId) return input.ownerUserId
-	const org = await resolvePackageAppOrgOwnerByHandle({
+	const org = yield* resolvePackageAppOrgOwnerByHandle({
 		env: input.env,
 		handle: input.username,
 	})
 	return org?.userId ?? null
-}
+})
 
-async function loadPackageAppLinkFlags(input: {
+const loadPackageAppLinkFlags = Effect.fn(
+	'package-repo-actions.loadPackageAppLinkFlags',
+)(function* (input: {
 	env: Env
 	username: string
 	kodyId: string
 	hasPackage: boolean
 	ownerUserId?: string
 	hasApp?: boolean
-}): Promise<PackageAppLinkFlags | null> {
+}): Effect.fn.Return<PackageAppLinkFlags | null, unknown> {
 	if (typeof input.hasApp === 'boolean') {
 		return { hasApp: input.hasApp }
 	}
 	if (!input.hasPackage) return { hasApp: false }
-	try {
-		const ownerUserId = await resolveLinkOwnerUserId(input)
+	return yield* Effect.gen(function* () {
+		const ownerUserId = yield* resolveLinkOwnerUserId(input)
 		if (!ownerUserId) return { hasApp: false }
-		const lookup = await resolveSavedPackageForPackageAppSlug({
-			db: input.env.APP_DB,
-			userId: ownerUserId,
-			slug: input.kodyId,
-		})
+		const lookup = yield* legacy(
+			'module-artifacts.resolveSavedPackageForPackageAppSlug',
+			() =>
+				resolveSavedPackageForPackageAppSlug({
+					db: input.env.APP_DB,
+					userId: ownerUserId,
+					slug: input.kodyId,
+				}),
+		)
 		return { hasApp: lookup?.savedPackage.hasApp === true }
-	} catch {
-		return null
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				return null
+			}),
+		),
+	)
+})
 
 function ownerPackageSourceAhead(ownerPackage: {
 	pendingCommitKnown: boolean
@@ -339,10 +386,9 @@ function ownerPackageSourceAhead(ownerPackage: {
 	return ownerPackage.pendingCommit !== ownerPackage.publishedCommit
 }
 
-export async function buildPackageRepoActionsForPage(
-	page: Extract<PackagePageAccess, { kind: 'page' }>,
-	env: Env,
-) {
+export const buildPackageRepoActionsForPage = Effect.fn(
+	'package-repo-actions.buildPackageRepoActionsForPage',
+)(function* (page: Extract<PackagePageAccess, { kind: 'page' }>, env: Env) {
 	const owner = page.ownerPackage
 	const actions = buildPackageRepoActions({
 		username: page.username,
@@ -369,7 +415,7 @@ export async function buildPackageRepoActionsForPage(
 				}
 			: null,
 	})
-	const links = await resolvePackageAppLinks({
+	const links = yield* resolvePackageAppLinks({
 		env,
 		username: page.username,
 		kodyId: page.kodyId,
@@ -383,25 +429,31 @@ export async function buildPackageRepoActionsForPage(
 		...actions,
 		...links,
 		packageAppInstall: links.packageAppHref
-			? await resolvePackageAppInstallTarget(page, env)
+			? yield* resolvePackageAppInstallTarget(page, env)
 			: null,
 	}
-}
+})
 
-async function resolvePackageAppInstallTarget(
+const resolvePackageAppInstallTarget = Effect.fn(
+	'package-repo-actions.resolvePackageAppInstallTarget',
+)(function* (
 	page: Extract<PackagePageAccess, { kind: 'page' }>,
 	env: Env,
-): Promise<PackageAppInstallTarget | null> {
-	const location = await resolvePublicPackageAppLocation({
-		env,
-		username: page.username,
-		kodyId: page.kodyId,
-	})
+): Effect.fn.Return<PackageAppInstallTarget | null, unknown> {
+	const location = yield* legacy(
+		'package-app-public-url.resolvePublicPackageAppLocation',
+		() =>
+			resolvePublicPackageAppLocation({
+				env,
+				username: page.username,
+				kodyId: page.kodyId,
+			}),
+	)
 	if (!location) return null
 	const listing = page.listing?.listing ?? null
 	const publishedCommit = page.ownerPackage?.publishedCommit ?? null
 	const appOrigin = new URL(location.hostedUrl).origin
-	const desktop = await loadPackageAppDesktopSettings(page, env)
+	const desktop = yield* loadPackageAppDesktopSettings(page, env)
 	return {
 		owner: page.username,
 		packageName: page.kodyId,
@@ -423,40 +475,53 @@ async function resolvePackageAppInstallTarget(
 					})
 				: null),
 	}
-}
+})
 
 /**
  * `kody.app.desktop` from the published manifest, null when it declares none.
  * Permanent: undefined when it cannot load, and Install still works with the
  * package icon.
  */
-async function loadPackageAppDesktopSettings(
-	page: Extract<PackagePageAccess, { kind: 'page' }>,
-	env: Env,
-) {
-	try {
-		const found = await resolveSavedPackageForPackageAppSlug({
-			db: env.APP_DB,
-			userId: page.ownerUserId,
-			slug: page.kodyId,
-		})
-		if (!found) return null
-		const { manifest } = await loadPackageManifestBySourceId({
-			env,
-			baseUrl: env.APP_BASE_URL,
-			userId: page.ownerUserId,
-			sourceId: found.savedPackage.sourceId,
-		})
-		return manifest.kody.app?.desktop ?? null
-	} catch (error) {
-		console.warn(
-			'package-app-desktop-settings-failed: Install uses the package icon and keeps any menu bar',
-			{
-				owner: page.username,
-				kodyId: page.kodyId,
-				error,
-			},
+const loadPackageAppDesktopSettings = Effect.fn(
+	'package-repo-actions.loadPackageAppDesktopSettings',
+)(function* (page: Extract<PackagePageAccess, { kind: 'page' }>, env: Env) {
+	return yield* Effect.gen(function* () {
+		const found = yield* legacy(
+			'module-artifacts.resolveSavedPackageForPackageAppSlug',
+			() =>
+				resolveSavedPackageForPackageAppSlug({
+					db: env.APP_DB,
+					userId: page.ownerUserId,
+					slug: page.kodyId,
+				}),
 		)
-		return undefined
-	}
-}
+		if (!found) return null
+		const { manifest } = yield* legacy(
+			'source.loadPackageManifestBySourceId',
+			() =>
+				loadPackageManifestBySourceId({
+					env,
+					baseUrl: env.APP_BASE_URL,
+					userId: page.ownerUserId,
+					sourceId: found.savedPackage.sourceId,
+				}),
+		)
+		return manifest.kody.app?.desktop ?? null
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				const error = Cause.squash(cause)
+				console.warn(
+					'package-app-desktop-settings-failed: Install uses the package icon and keeps any menu bar',
+					{
+						owner: page.username,
+						kodyId: page.kodyId,
+						error,
+					},
+				)
+				return undefined
+			}),
+		),
+	)
+})

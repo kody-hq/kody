@@ -1,3 +1,13 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	d1,
+	durableObject,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { BillingPageOrg } from '#app/account-billing-data.ts'
@@ -62,22 +72,31 @@ export function decodeCreditLedgerCursor(
 	value: string | null,
 ): CreditLedgerCursor | null {
 	if (value === null || value === '') return null
-	try {
-		const parsed: unknown = JSON.parse(
-			atob(value.replaceAll('-', '+').replaceAll('_', '/')),
+	{
+		const outcome1 = Result.match(
+			Result.try(() => {
+				const parsed: unknown = JSON.parse(
+					atob(value.replaceAll('-', '+').replaceAll('_', '/')),
+				)
+				if (
+					Array.isArray(parsed) &&
+					parsed.length === 2 &&
+					typeof parsed[0] === 'string' &&
+					typeof parsed[1] === 'string' &&
+					parsed[0] &&
+					parsed[1]
+				) {
+					return ['return', { createdAt: parsed[0], id: parsed[1] }] as const
+				}
+			}),
+			{
+				onSuccess: (value) => value,
+				onFailure: () => {
+					// Fall through to the typed error below.
+				},
+			},
 		)
-		if (
-			Array.isArray(parsed) &&
-			parsed.length === 2 &&
-			typeof parsed[0] === 'string' &&
-			typeof parsed[1] === 'string' &&
-			parsed[0] &&
-			parsed[1]
-		) {
-			return { createdAt: parsed[0], id: parsed[1] }
-		}
-	} catch {
-		// Fall through to the typed error below.
+		if (outcome1) return outcome1[1]
 	}
 	throw new InvalidCreditLedgerCursorError()
 }
@@ -169,18 +188,25 @@ export function describeOrgCreditsLedgerEntry(
  * from the wallet's current balance (every balance change writes one row).
  * `balanceMicroUsd` is that balance, read in the same snapshot as the page.
  */
-export async function loadOrgCreditsLedgerPage(input: {
+export const loadOrgCreditsLedgerPage = Effect.fn(
+	'org-credits-data.loadOrgCreditsLedgerPage',
+)(function* (input: {
 	db: D1Database
 	orgId: OwnerId
 	before: CreditLedgerCursor | null
 	limit?: number
-}): Promise<{ balanceMicroUsd: number; page: OrgCreditsLedgerPage }> {
-	const page = await listCreditLedgerPage({
-		db: input.db,
-		userId: input.orgId,
-		limit: input.limit ?? orgCreditsLedgerPageSize,
-		before: input.before,
-	})
+}): Effect.fn.Return<
+	{ balanceMicroUsd: number; page: OrgCreditsLedgerPage },
+	unknown
+> {
+	const page = yield* legacy('credit-wallet.listCreditLedgerPage', () =>
+		listCreditLedgerPage({
+			db: input.db,
+			userId: input.orgId,
+			limit: input.limit ?? orgCreditsLedgerPageSize,
+			before: input.before,
+		}),
+	)
 	let balanceAfter = page.balanceMicroUsd - page.newerAmountMicroUsd
 	const entries = page.entries.map((entry): OrgCreditsLedgerEntry => {
 		const row: OrgCreditsLedgerEntry = {
@@ -205,49 +231,77 @@ export async function loadOrgCreditsLedgerPage(input: {
 					: null,
 		},
 	}
-}
+})
 
-async function readBudgetSpend(input: {
-	env: UserMeterEnv
-	orgId: OwnerId
-	month: string
-}): Promise<{
-	users: Record<string, number>
-	automationMicroUsd: number
-} | null> {
-	try {
-		return await userMeterRpc({
-			env: input.env,
-			userId: input.orgId,
-		}).getBudgetSpend({ month: input.month })
-	} catch (error) {
-		console.error('org_credits_budget_spend_read_failed', {
-			orgId: input.orgId,
-			error,
-		})
-		return null
-	}
-}
+const readBudgetSpend = Effect.fn('org-credits-data.readBudgetSpend')(
+	function* (input: {
+		env: UserMeterEnv
+		orgId: OwnerId
+		month: string
+	}): Effect.fn.Return<
+		{
+			users: Record<string, number>
+			automationMicroUsd: number
+		} | null,
+		unknown
+	> {
+		return yield* Effect.gen(function* () {
+			return yield* durableObject(
+				'org-credits-data.readBudgetSpend.getBudgetSpend',
+				() =>
+					userMeterRpc({
+						env: input.env,
+						userId: input.orgId,
+					}).getBudgetSpend({ month: input.month }),
+			).pipe(Effect.mapError(outboundCause))
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+					const error = Cause.squash(cause)
+					console.error('org_credits_budget_spend_read_failed', {
+						orgId: input.orgId,
+						error,
+					})
+					return null
+				}),
+			),
+		)
+	},
+)
 
-async function loadOrgCreditsBudgets(input: {
+const loadOrgCreditsBudgets = Effect.fn(
+	'org-credits-data.loadOrgCreditsBudgets',
+)(function* (input: {
 	env: Env
 	orgId: OwnerId
 	viewerUserId: string
 	includeOrg: boolean
 	now: Date
-}): Promise<OrgCreditsBudgets> {
+}): Effect.fn.Return<OrgCreditsBudgets, unknown> {
 	const month = utcMonthKey(input.now)
-	const [settings, individual] = await Promise.all([
-		readOrgBudgetSettings(input.env.APP_DB, input.orgId),
-		readUserBudgetMicroUsd(input.env.APP_DB, input.orgId, input.viewerUserId),
-	])
+	const [settings, individual] = yield* Effect.all(
+		[
+			legacy('billing.readOrgBudgetSettings', () =>
+				readOrgBudgetSettings(input.env.APP_DB, input.orgId),
+			),
+			legacy('billing.readUserBudgetMicroUsd', () =>
+				readUserBudgetMicroUsd(
+					input.env.APP_DB,
+					input.orgId,
+					input.viewerUserId,
+				),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const yoursBudget = individual ?? settings.defaultUserBudgetMicroUsd
 	const automationBudget = input.includeOrg
 		? settings.automationBudgetMicroUsd
 		: null
 	const spend =
 		yoursBudget != null || automationBudget != null
-			? await readBudgetSpend({ env: input.env, orgId: input.orgId, month })
+			? yield* readBudgetSpend({ env: input.env, orgId: input.orgId, month })
 			: null
 	const withSpend = (
 		budgetMicroUsd: number,
@@ -275,21 +329,25 @@ async function loadOrgCreditsBudgets(input: {
 				}
 			: null,
 	}
-}
+})
 
-async function readOrgEntitlementRow(
+const readOrgEntitlementRow = Effect.fn(
+	'org-credits-data.readOrgEntitlementRow',
+)(function* (
 	db: D1Database,
 	orgId: OwnerId,
-): Promise<UserEntitlementRow | null> {
-	return await db
-		.prepare(
-			`SELECT ${userEntitlementColumnsSql()}
+): Effect.fn.Return<UserEntitlementRow | null, unknown> {
+	return yield* d1('org-credits-data.readOrgEntitlementRow.first', () =>
+		db
+			.prepare(
+				`SELECT ${userEntitlementColumnsSql()}
 			 FROM orgs
 			 WHERE id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(orgId)
-		.first<UserEntitlementRow>()
-}
+			)
+			.bind(orgId)
+			.first<UserEntitlementRow>(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 /**
  * `/@slug/-/credits`: owners and billing admins (`billing:read`) get the
@@ -297,18 +355,20 @@ async function readOrgEntitlementRow(
  * in the organization gets only their own budget and its spend this month.
  * Free organizations keep any balance and history they already have.
  */
-export async function loadOrgCreditsData(input: {
+export const loadOrgCreditsData = Effect.fn(
+	'org-credits-data.loadOrgCreditsData',
+)(function* (input: {
 	env: Env
 	org: BillingPageOrg
 	viewerUserId: string
 	canReadBilling: boolean
 	before: CreditLedgerCursor | null
 	now?: Date
-}): Promise<OrgCreditsLoaderData | null> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<OrgCreditsLoaderData | null, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const orgId = input.org.id as OwnerId
 	const db = input.env.APP_DB
-	const budgets = await loadOrgCreditsBudgets({
+	const budgets = yield* loadOrgCreditsBudgets({
 		env: input.env,
 		orgId,
 		viewerUserId: input.viewerUserId,
@@ -330,11 +390,16 @@ export async function loadOrgCreditsData(input: {
 			ledger: null,
 		}
 	}
-	const [row, wallet, ledger] = await Promise.all([
-		readOrgEntitlementRow(db, orgId),
-		readCreditWallet(db, orgId),
-		loadOrgCreditsLedgerPage({ db, orgId, before: input.before }),
-	])
+	const [row, wallet, ledger] = yield* Effect.all(
+		[
+			readOrgEntitlementRow(db, orgId),
+			legacy('credit-wallet.readCreditWallet', () =>
+				readCreditWallet(db, orgId),
+			),
+			loadOrgCreditsLedgerPage({ db, orgId, before: input.before }),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	if (!row) return null
 	return {
 		ok: true,
@@ -350,4 +415,4 @@ export async function loadOrgCreditsData(input: {
 		budgets,
 		ledger: ledger.page,
 	}
-}
+})

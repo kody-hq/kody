@@ -1,3 +1,10 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import {
+	http,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { isNonProductionRuntime } from '#app/deployment-env.ts'
 import { getRequestIp } from '#worker/audit-log.ts'
@@ -35,11 +42,13 @@ export type PublicFormProtectionResult =
 const turnstileKeysMissingProductionMessage =
 	'Production public forms require TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY.'
 
-export async function checkPublicFormProtection(input: {
+export const checkPublicFormProtection = Effect.fn(
+	'public-form-protection.checkPublicFormProtection',
+)(function* (input: {
 	env: PublicFormProtectionEnv
 	request: Request
 	body: PublicFormBody
-}): Promise<PublicFormProtectionResult> {
+}): Effect.fn.Return<PublicFormProtectionResult, unknown> {
 	if (readTrimmedString(input.body, honeypotFieldName)) {
 		return {
 			ok: false,
@@ -86,52 +95,67 @@ export async function checkPublicFormProtection(input: {
 	const requestIp = getRequestIp(input.request)
 	if (requestIp) verificationBody.set('remoteip', requestIp)
 
-	try {
-		const response = await fetch(
-			'https://challenges.cloudflare.com/turnstile/v0/siteverify',
-			{
-				method: 'POST',
-				headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-				body: verificationBody,
-			},
-		)
-		const payload = (await response.json().catch(() => null)) as {
-			success?: unknown
-			hostname?: unknown
-		} | null
-		if (response.ok && payload?.success === true) {
-			// A token is bound to the hostname that rendered the widget. Without
-			// this check a token minted on any other site sharing the sitekey
-			// (a preview deploy, a phishing page embedding the widget) would be
-			// accepted here.
-			const expectedHostname = new URL(input.request.url).hostname
-			if (
-				typeof payload.hostname === 'string' &&
-				payload.hostname.toLowerCase() === expectedHostname.toLowerCase()
-			) {
-				return { ok: true }
+	{
+		const outcome1 = yield* Effect.gen(function* () {
+			const response = yield* http(
+				'public-form-protection.checkPublicFormProtection.fetch',
+				'https://challenges.cloudflare.com/turnstile/v0/siteverify',
+				{
+					method: 'POST',
+					headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+					body: verificationBody,
+				},
+			).pipe(Effect.mapError(outboundCause))
+			const payload = (yield* outbound(
+				'public-form-protection.checkPublicFormProtection.json',
+				() => response.json(),
+				{ timeout: '30 seconds' },
+			)
+				.pipe(Effect.mapError(outboundCause))
+				.pipe(Effect.catch(() => Effect.succeed(null)))) as {
+				success?: unknown
+				hostname?: unknown
+			} | null
+			if (response.ok && payload?.success === true) {
+				// A token is bound to the hostname that rendered the widget. Without
+				// this check a token minted on any other site sharing the sitekey
+				// (a preview deploy, a phishing page embedding the widget) would be
+				// accepted here.
+				const expectedHostname = new URL(input.request.url).hostname
+				if (
+					typeof payload.hostname === 'string' &&
+					payload.hostname.toLowerCase() === expectedHostname.toLowerCase()
+				) {
+					return ['return', { ok: true }] as const
+				}
+				console.warn('turnstile-hostname-mismatch', {
+					expected: expectedHostname,
+					received:
+						typeof payload.hostname === 'string' ? payload.hostname : null,
+				})
 			}
-			console.warn('turnstile-hostname-mismatch', {
-				expected: expectedHostname,
-				received:
-					typeof payload.hostname === 'string' ? payload.hostname : null,
-			})
-		}
-	} catch {
-		// The challenge is configured, so a verification outage must not turn
-		// into an authentication bypass.
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+					// The challenge is configured, so a verification outage must not turn
+					// into an authentication bypass.
+				}),
+			),
+		)
+		if (outcome1) return outcome1[1]
 	}
 
 	return {
 		ok: false,
 		error: 'Human verification failed. Please try again.',
 	}
-}
+})
 
-export async function verifyPublicFormProtection(
-	input: Parameters<typeof checkPublicFormProtection>[0],
-) {
-	const result = await checkPublicFormProtection(input)
+export const verifyPublicFormProtection = Effect.fn(
+	'public-form-protection.verifyPublicFormProtection',
+)(function* (input: Parameters<typeof checkPublicFormProtection>[0]) {
+	const result = yield* checkPublicFormProtection(input)
 	return result.ok
 		? result
 		: {
@@ -141,4 +165,4 @@ export async function verifyPublicFormProtection(
 					{ status: result.status ?? 400 },
 				),
 			}
-}
+})

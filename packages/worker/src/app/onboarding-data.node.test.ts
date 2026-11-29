@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -19,21 +20,23 @@ function loadWith(
 	} = {},
 ) {
 	const { lookupClient, ...input } = overrides
-	return loadOnboardingData({
-		env: {
-			OAUTH_PROVIDER: {
-				listUserGrants: Array.isArray(grants)
-					? vi.fn(async () => ({ items: grants }))
-					: grants,
-				...(lookupClient ? { lookupClient } : {}),
+	return runEdge(
+		loadOnboardingData({
+			env: {
+				OAUTH_PROVIDER: {
+					listUserGrants: Array.isArray(grants)
+						? vi.fn(async () => ({ items: grants }))
+						: grants,
+					...(lookupClient ? { lookupClient } : {}),
+				},
 			},
-		},
-		requestUrl: 'http://localhost:3742/onboarding',
-		personId: ownerIdFromStored('user-1'),
-		username: 'u-b',
-		emailVerified: true,
-		...input,
-	})
+			requestUrl: 'http://localhost:3742/onboarding',
+			personId: ownerIdFromStored('user-1'),
+			username: 'u-b',
+			emailVerified: true,
+			...input,
+		}),
+	)
 }
 
 const noGift = {

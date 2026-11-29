@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import type { DeviceAuthorizationRow } from '#worker/oauth-device/store.ts'
 
 /**
@@ -59,26 +60,32 @@ export function describeRequestingBrowser(userAgent: string | null) {
 }
 
 export function parsePackageAppDeviceRequest(row: DeviceAuthorizationRow) {
-	try {
-		const parsed = JSON.parse(
-			row.request_json ?? '',
-		) as Partial<PackageAppDeviceRequest>
-		if (parsed?.v !== 1 || typeof parsed.codeChallenge !== 'string') {
-			return null
-		}
-		return {
-			v: 1,
-			state: typeof parsed.state === 'string' ? parsed.state : null,
-			codeChallenge: parsed.codeChallenge,
-			requester:
-				typeof parsed.requester === 'string'
-					? parsed.requester
-					: 'An unknown browser',
-			rememberMe: parsed.rememberMe === true,
-		} satisfies PackageAppDeviceRequest
-	} catch {
-		return null
-	}
+	return Result.match(
+		Result.try(() => {
+			const parsed = JSON.parse(
+				row.request_json ?? '',
+			) as Partial<PackageAppDeviceRequest>
+			if (parsed?.v !== 1 || typeof parsed.codeChallenge !== 'string') {
+				return null
+			}
+			return {
+				v: 1,
+				state: typeof parsed.state === 'string' ? parsed.state : null,
+				codeChallenge: parsed.codeChallenge,
+				requester:
+					typeof parsed.requester === 'string'
+						? parsed.requester
+						: 'An unknown browser',
+				rememberMe: parsed.rememberMe === true,
+			} satisfies PackageAppDeviceRequest
+		}),
+		{
+			onSuccess: (value) => value,
+			onFailure: () => {
+				return null
+			},
+		},
+	)
 }
 
 /** What the approval (consent) screen shows about the asking device. */

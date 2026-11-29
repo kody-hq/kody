@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -43,7 +45,12 @@ const mockModule = vi.hoisted(() => ({
 		vi.fn<typeof artifactSourceSnapshot.readArtifactSourceSnapshot>(),
 	readAuthenticatedAppUser:
 		vi.fn<typeof authenticatedUser.readAuthenticatedAppUser>(),
-	loadPackagePage: vi.fn<typeof packagePage.loadPackagePage>(),
+	loadPackagePage:
+		vi.fn<
+			(
+				...args: Parameters<typeof packagePage.loadPackagePage>
+			) => Promise<packagePage.PackagePageAccess>
+		>(),
 	loadPackageSourceBySourceId:
 		vi.fn<typeof packageSource.loadPackageSourceBySourceId>(),
 	highlightMarkdownFences: vi.fn<typeof highlightCode.highlightMarkdownFences>(
@@ -120,7 +127,7 @@ vi.mock('#app/authenticated-user.ts', () => ({
 
 vi.mock('#app/package-page.ts', () => ({
 	loadPackagePage: (...args: Parameters<typeof packagePage.loadPackagePage>) =>
-		mockModule.loadPackagePage(...args),
+		Effect.promise(() => mockModule.loadPackagePage(...args)),
 }))
 
 vi.mock('#worker/package-registry/source.ts', () => ({
@@ -392,27 +399,31 @@ function publishPlainRepo({
 }
 
 function loadTree(selectedPath = '', ref = 'main') {
-	return loadCommunityPackageFilesData({
-		env,
-		request: new Request(
-			`https://example.com/@kentcdodds/sentry/tree/${ref}/${selectedPath}`,
-		),
-		listingId: 'listing-1',
-		selectedPath,
-		ref,
-	})
+	return runEdge(
+		loadCommunityPackageFilesData({
+			env,
+			request: new Request(
+				`https://example.com/@kentcdodds/sentry/tree/${ref}/${selectedPath}`,
+			),
+			listingId: 'listing-1',
+			selectedPath,
+			ref,
+		}),
+	)
 }
 
 function loadRaw(selectedPath: string, ref = 'main') {
-	return loadCommunityPackageFileRaw({
-		env,
-		request: new Request(
-			`https://example.com/@kentcdodds/sentry/raw/${ref}/${selectedPath}`,
-		),
-		listingId: 'listing-1',
-		selectedPath,
-		ref,
-	})
+	return runEdge(
+		loadCommunityPackageFileRaw({
+			env,
+			request: new Request(
+				`https://example.com/@kentcdodds/sentry/raw/${ref}/${selectedPath}`,
+			),
+			listingId: 'listing-1',
+			selectedPath,
+			ref,
+		}),
+	)
 }
 
 test('listed package tree chrome marks the owner, links only a public owner profile, and serves README images only at the pin', async () => {
@@ -445,7 +456,10 @@ test('listed package tree chrome marks the owner, links only a public owner prof
 		headCommit: 'deadbeef',
 		files: { 'README.md': '![poster](./docs/poster.png)\n' },
 	})
-	expect(await loadTree()).toMatchObject({ ok: true, imageBaseHref: null })
+	expect(await loadTree()).toMatchObject({
+		ok: true,
+		imageBaseHref: null,
+	})
 })
 
 test('package page README images opt in for listing README and only matching owner commits', () => {
@@ -509,7 +523,9 @@ test('community raw 404s a hex that only has the listing pin snapshot', async ()
 	mockModule.readArtifactFileAtCommit.mockResolvedValue(null)
 
 	expect(await loadTree('logo.png', missingHex)).toBeNull()
-	expect(await loadRaw('logo.png', missingHex)).toEqual({ kind: 'not-found' })
+	expect(await loadRaw('logo.png', missingHex)).toEqual({
+		kind: 'not-found',
+	})
 	const pinRaw = await loadRaw('logo.png', 'abc123')
 	expect(pinRaw).toMatchObject({
 		kind: 'ok',
@@ -523,14 +539,16 @@ test('community raw 404s a hex that only has the listing pin snapshot', async ()
 
 test('plain repo tree loads live HEAD via entity_sources.repo_id for guests', async () => {
 	publishPlainRepo()
-	const data = await loadAccessiblePackageFilesData({
-		env,
-		request: new Request('https://example.com/@kentcdodds/notes/tree/main'),
-		username: 'kentcdodds',
-		kodyId: 'notes',
-		selectedPath: '',
-		ref: 'main',
-	})
+	const data = await runEdge(
+		loadAccessiblePackageFilesData({
+			env,
+			request: new Request('https://example.com/@kentcdodds/notes/tree/main'),
+			username: 'kentcdodds',
+			kodyId: 'notes',
+			selectedPath: '',
+			ref: 'main',
+		}),
+	)
 	expect(data).toMatchObject({
 		ok: true,
 		title: '@kentcdodds/notes',
@@ -575,19 +593,21 @@ test('plain repo files fall back to Artifacts HEAD tree when publish snapshots a
 		'README.md': '# From HEAD\n',
 		'package.json': '{"name":"notes"}\n',
 	})
-	const data = await loadPlainRepoFilesData({
-		env,
-		request: new Request('https://example.com/@kentcdodds/notes/tree/main'),
-		ownerUserId: 'owner-1',
-		username: 'kentcdodds',
-		kodyId: 'notes',
-		repoId: 'user-repo-1',
-		sourceId: 'src-plain-1',
-		isPrivate: false,
-		description: 'Plain notes repo',
-		selectedPath: '',
-		ref: 'main',
-	})
+	const data = await runEdge(
+		loadPlainRepoFilesData({
+			env,
+			request: new Request('https://example.com/@kentcdodds/notes/tree/main'),
+			ownerUserId: 'owner-1',
+			username: 'kentcdodds',
+			kodyId: 'notes',
+			repoId: 'user-repo-1',
+			sourceId: 'src-plain-1',
+			isPrivate: false,
+			description: 'Plain notes repo',
+			selectedPath: '',
+			ref: 'main',
+		}),
+	)
 	expect(data).toMatchObject({
 		ok: true,
 		hasPackage: false,
@@ -613,12 +633,14 @@ test('loadOwnerPackageReadme prefers the published snapshot when present', async
 		files: { 'README.md': '# Published README\n' },
 		snapshotCreatedAt: '2026-01-01T00:00:00.000Z',
 	} as never)
-	const readme = await loadOwnerPackageReadme({
-		env,
-		request: new Request('https://example.com/@kentcdodds/sentry'),
-		userId: ownerIdFromStored('owner-1'),
-		sourceId: 'src-1',
-	})
+	const readme = await runEdge(
+		loadOwnerPackageReadme({
+			env,
+			request: new Request('https://example.com/@kentcdodds/sentry'),
+			userId: ownerIdFromStored('owner-1'),
+			sourceId: 'src-1',
+		}),
+	)
 	expect(readme).toEqual({
 		content: '# Published README',
 		commit: 'abc123',
@@ -637,12 +659,14 @@ test('loadOwnerPackageReadme does not fall through to HEAD when published snapsh
 	mockModule.readArtifactTreeAtCommit.mockResolvedValue({
 		'README.md': '# Secret HEAD README\n',
 	})
-	const readme = await loadOwnerPackageReadme({
-		env,
-		request: new Request('https://example.com/@kentcdodds/sentry'),
-		userId: ownerIdFromStored('owner-1'),
-		sourceId: 'src-1',
-	})
+	const readme = await runEdge(
+		loadOwnerPackageReadme({
+			env,
+			request: new Request('https://example.com/@kentcdodds/sentry'),
+			userId: ownerIdFromStored('owner-1'),
+			sourceId: 'src-1',
+		}),
+	)
 	expect(readme).toEqual({ content: null, commit: null })
 	expect(mockModule.readArtifactTreeAtCommit).not.toHaveBeenCalled()
 })
@@ -655,12 +679,14 @@ test('loadOwnerPackageReadme does not fall through to HEAD when published snapsh
 	mockModule.readArtifactTreeAtCommit.mockResolvedValue({
 		'README.md': '# Secret HEAD README\n',
 	})
-	const readme = await loadOwnerPackageReadme({
-		env,
-		request: new Request('https://example.com/@kentcdodds/sentry'),
-		userId: ownerIdFromStored('owner-1'),
-		sourceId: 'src-1',
-	})
+	const readme = await runEdge(
+		loadOwnerPackageReadme({
+			env,
+			request: new Request('https://example.com/@kentcdodds/sentry'),
+			userId: ownerIdFromStored('owner-1'),
+			sourceId: 'src-1',
+		}),
+	)
 	expect(readme).toEqual({ content: null, commit: null })
 	expect(mockModule.readArtifactTreeAtCommit).not.toHaveBeenCalled()
 })
@@ -672,53 +698,61 @@ test('plain repo private raw marks isPrivate when the page is private', async ()
 		isPrivate: true,
 	})
 	mockModule.readArtifactFileAtCommit.mockResolvedValue(pngBytes)
-	const result = await loadAccessiblePackageFileRaw({
-		env,
-		request: new Request(
-			'https://example.com/@kentcdodds/notes/raw/main/logo.png',
-		),
-		username: 'kentcdodds',
-		kodyId: 'notes',
-		selectedPath: 'logo.png',
-		ref: 'main',
-	})
+	const result = await runEdge(
+		loadAccessiblePackageFileRaw({
+			env,
+			request: new Request(
+				'https://example.com/@kentcdodds/notes/raw/main/logo.png',
+			),
+			username: 'kentcdodds',
+			kodyId: 'notes',
+			selectedPath: 'logo.png',
+			ref: 'main',
+		}),
+	)
 	expect(result).toMatchObject({ kind: 'ok', isPrivate: true })
 })
 
 test('accessible files return null when loadPackagePage denies the viewer', async () => {
 	mockModule.loadPackagePage.mockResolvedValue({ kind: 'not_found' })
 	expect(
-		await loadAccessiblePackageFilesData({
-			env,
-			request: new Request('https://example.com/@kentcdodds/notes/tree/main'),
-			username: 'kentcdodds',
-			kodyId: 'notes',
-			selectedPath: '',
-		}),
+		await runEdge(
+			loadAccessiblePackageFilesData({
+				env,
+				request: new Request('https://example.com/@kentcdodds/notes/tree/main'),
+				username: 'kentcdodds',
+				kodyId: 'notes',
+				selectedPath: '',
+			}),
+		),
 	).toBeNull()
 	expect(
-		await loadAccessiblePackageFileRaw({
-			env,
-			request: new Request(
-				'https://example.com/@kentcdodds/notes/raw/main/README.md',
-			),
-			username: 'kentcdodds',
-			kodyId: 'notes',
-			selectedPath: 'README.md',
-		}),
+		await runEdge(
+			loadAccessiblePackageFileRaw({
+				env,
+				request: new Request(
+					'https://example.com/@kentcdodds/notes/raw/main/README.md',
+				),
+				username: 'kentcdodds',
+				kodyId: 'notes',
+				selectedPath: 'README.md',
+			}),
+		),
 	).toEqual({ kind: 'not-found' })
 
 	mockModule.loadPackagePage.mockResolvedValue({ kind: 'unauthorized' })
 	expect(
-		await loadAccessiblePackageFileRaw({
-			env,
-			request: new Request(
-				'https://example.com/@kentcdodds/notes/raw/main/README.md',
-			),
-			username: 'kentcdodds',
-			kodyId: 'notes',
-			selectedPath: 'README.md',
-		}),
+		await runEdge(
+			loadAccessiblePackageFileRaw({
+				env,
+				request: new Request(
+					'https://example.com/@kentcdodds/notes/raw/main/README.md',
+				),
+				username: 'kentcdodds',
+				kodyId: 'notes',
+				selectedPath: 'README.md',
+			}),
+		),
 	).toEqual({ kind: 'not-found' })
 })
 
@@ -785,17 +819,19 @@ function publishPrivateSkillsPackage({ viewerIsOwner = true } = {}) {
 function loadSkillGetRaw(
 	extra: Partial<Parameters<typeof loadAccessiblePackageFileRaw>[0]> = {},
 ) {
-	return loadAccessiblePackageFileRaw({
-		env,
-		request: new Request(
-			'https://kody.codes/@kentcdodds/skills/raw/main/src/skill-get.ts',
-		),
-		username: 'kentcdodds',
-		kodyId: 'skills',
-		selectedPath: 'src/skill-get.ts',
-		ref: 'main',
-		...extra,
-	})
+	return runEdge(
+		loadAccessiblePackageFileRaw({
+			env,
+			request: new Request(
+				'https://kody.codes/@kentcdodds/skills/raw/main/src/skill-get.ts',
+			),
+			username: 'kentcdodds',
+			kodyId: 'skills',
+			selectedPath: 'src/skill-get.ts',
+			ref: 'main',
+			...extra,
+		}),
+	)
 }
 
 test('owner reads their private unlisted package source as text at /raw/main/', async () => {
@@ -877,15 +913,17 @@ test('files above the raw size cap get no Raw link', async () => {
 		}),
 	)
 	expect(
-		await loadAccessiblePackageFilesData({
-			env,
-			request: new Request(
-				'https://kody.codes/@kentcdodds/skills/tree/main/data/large.csv',
-			),
-			username: 'kentcdodds',
-			kodyId: 'skills',
-			selectedPath: 'data/large.csv',
-			ref: 'main',
-		}),
+		await runEdge(
+			loadAccessiblePackageFilesData({
+				env,
+				request: new Request(
+					'https://kody.codes/@kentcdodds/skills/tree/main/data/large.csv',
+				),
+				username: 'kentcdodds',
+				kodyId: 'skills',
+				selectedPath: 'data/large.csv',
+				ref: 'main',
+			}),
+		),
 	).toMatchObject({ kind: 'file', rawHref: null })
 })

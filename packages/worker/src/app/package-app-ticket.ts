@@ -1,3 +1,11 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { isolateState } from '@kody-internal/shared/isolate-state.ts'
 import {
 	base64UrlToBytes,
@@ -78,39 +86,53 @@ const cachedKeys = isolateState(
 	(): { source: string; keys: Array<CryptoKey> } | null => null,
 )
 
-async function getTicketKeys(env: Env) {
+const getTicketKeys = Effect.fn('package-app-ticket.getTicketKeys')(function* (
+	env: Env,
+) {
 	const configured = parsePackageAppTicketKeys(env.PACKAGE_APP_TICKET_KEYS)
 	let sources = configured
 	if (sources.length === 0) {
 		const cookieSecret = env.COOKIE_SECRET?.trim()
 		if (!cookieSecret) {
-			throw new Error(
-				'Missing PACKAGE_APP_TICKET_KEYS and COOKIE_SECRET for package app ticket signing.',
+			return yield* Effect.fail(
+				new Error(
+					'Missing PACKAGE_APP_TICKET_KEYS and COOKIE_SECRET for package app ticket signing.',
+				),
 			)
 		}
 		sources = [cookieSecret]
 	}
 	const source = sources.join('\n')
 	if (cachedKeys.current?.source === source) return cachedKeys.current.keys
-	const keys = await Promise.all(
-		sources.map((secret) =>
-			crypto.subtle.importKey(
-				'raw',
-				new TextEncoder().encode(`${ticketPurpose}:${secret}`),
-				{ name: 'HMAC', hash: 'SHA-256' },
-				false,
-				['sign', 'verify'],
-			),
-		),
+	const keys = yield* Effect.forEach(
+		sources,
+		(secret) =>
+			outbound(
+				'package-app-ticket.getTicketKeys.importKey',
+				() =>
+					crypto.subtle.importKey(
+						'raw',
+						new TextEncoder().encode(`${ticketPurpose}:${secret}`),
+						{ name: 'HMAC', hash: 'SHA-256' },
+						false,
+						['sign', 'verify'],
+					),
+				{ timeout: '10 seconds' },
+			).pipe(Effect.mapError(outboundCause)),
+		{ concurrency: 'unbounded' },
 	)
 	cachedKeys.current = { source, keys }
 	return keys
-}
+})
 
-async function ticketCookieName(slug: string, secure: boolean) {
-	const appTag = (await sha256Base64Url(slug.trim().toLowerCase())).slice(0, 12)
-	return `${secure ? secureTicketCookiePrefix : insecureTicketCookiePrefix}${appTag}`
-}
+const ticketCookieName = Effect.fn('package-app-ticket.ticketCookieName')(
+	function* (slug: string, secure: boolean) {
+		const appTag = (yield* legacy('sha256.sha256Base64Url', () =>
+			sha256Base64Url(slug.trim().toLowerCase()),
+		)).slice(0, 12)
+		return `${secure ? secureTicketCookiePrefix : insecureTicketCookiePrefix}${appTag}`
+	},
+)
 
 function readCookie(header: string, name: string) {
 	for (const part of header.split(';')) {
@@ -153,12 +175,10 @@ function isStoredTicket(value: unknown): value is StoredTicket {
 }
 
 /** Clears the host-only ticket cookie for `slug`. */
-export async function destroyPackageAppTicketCookie(input: {
-	env: Env
-	slug: string
-	secure: boolean
-}) {
-	const name = await ticketCookieName(input.slug, input.secure)
+export const destroyPackageAppTicketCookie = Effect.fn(
+	'package-app-ticket.destroyPackageAppTicketCookie',
+)(function* (input: { env: Env; slug: string; secure: boolean }) {
+	const name = yield* ticketCookieName(input.slug, input.secure)
 	return [
 		`${name}=`,
 		'Path=/',
@@ -168,10 +188,12 @@ export async function destroyPackageAppTicketCookie(input: {
 		'Expires=Thu, 01 Jan 1970 00:00:00 GMT',
 		...(input.secure ? ['Secure'] : []),
 	].join('; ')
-}
+})
 
 /** `Set-Cookie` value for a fresh ticket on `host` for app `slug`. */
-export async function mintPackageAppTicketCookie(input: {
+export const mintPackageAppTicketCookie = Effect.fn(
+	'package-app-ticket.mintPackageAppTicketCookie',
+)(function* (input: {
 	env: Env
 	host: string
 	slug: string
@@ -180,7 +202,7 @@ export async function mintPackageAppTicketCookie(input: {
 	secure: boolean
 	now?: number
 }) {
-	const now = input.now ?? Date.now()
+	const now = input.now ?? (yield* Clock.currentTimeMillis)
 	const { owner, visitor, epoch } = input.grant
 	const payload = utf8ToBase64Url(
 		JSON.stringify({
@@ -199,14 +221,15 @@ export async function mintPackageAppTicketCookie(input: {
 			oe: owner.email,
 		} satisfies StoredTicket),
 	)
-	const [signingKey] = await getTicketKeys(input.env)
-	if (!signingKey) throw new Error('No package app ticket signing key.')
-	const signature = await crypto.subtle.sign(
-		'HMAC',
-		signingKey,
-		signedMessage(payload),
-	)
-	const name = await ticketCookieName(input.slug, input.secure)
+	const [signingKey] = yield* getTicketKeys(input.env)
+	if (!signingKey)
+		return yield* Effect.fail(new Error('No package app ticket signing key.'))
+	const signature = yield* outbound(
+		'package-app-ticket.mintPackageAppTicketCookie.sign',
+		() => crypto.subtle.sign('HMAC', signingKey, signedMessage(payload)),
+		{ timeout: '10 seconds' },
+	).pipe(Effect.mapError(outboundCause))
+	const name = yield* ticketCookieName(input.slug, input.secure)
 	const value = `${payload}.${bytesToBase64Url(new Uint8Array(signature))}`
 	return [
 		`${name}=${value}`,
@@ -216,14 +239,16 @@ export async function mintPackageAppTicketCookie(input: {
 		'SameSite=Lax',
 		...(input.secure ? ['Secure'] : []),
 	].join('; ')
-}
+})
 
 /**
  * The grant carried by a valid ticket for this host, app, and session, or
  * null when there is none, it is expired, or anything fails to verify.
  * Pure CPU: signature verification only.
  */
-export async function readPackageAppTicket(input: {
+export const readPackageAppTicket = Effect.fn(
+	'package-app-ticket.readPackageAppTicket',
+)(function* (input: {
 	request: Request
 	env: Env
 	host: string
@@ -231,27 +256,41 @@ export async function readPackageAppTicket(input: {
 	session: { stableUserId: string; issuedAt: number }
 	secure: boolean
 	now?: number
-}): Promise<PackageAppTicketGrant | null> {
+}): Effect.fn.Return<PackageAppTicketGrant | null, unknown> {
 	const cookieHeader = input.request.headers.get('Cookie')
 	if (!cookieHeader) return null
 	const token = readCookie(
 		cookieHeader,
-		await ticketCookieName(input.slug, input.secure),
+		yield* ticketCookieName(input.slug, input.secure),
 	)
 	if (!token) return null
 	const [payload, signature, ...rest] = token.split('.')
 	if (!payload || !signature || rest.length > 0) return null
 
 	let signatureBytes: ReturnType<typeof base64UrlToBytes>
-	try {
-		signatureBytes = base64UrlToBytes(signature)
-	} catch {
-		return null
+	{
+		const outcome1 = yield* Effect.sync(() => {
+			signatureBytes = base64UrlToBytes(signature)
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+					return ['return', null] as const
+				}),
+			),
+		)
+		if (outcome1) return outcome1[1]
 	}
 	const message = signedMessage(payload)
 	let verified = false
-	for (const key of await getTicketKeys(input.env)) {
-		if (await crypto.subtle.verify('HMAC', key, signatureBytes, message)) {
+	for (const key of yield* getTicketKeys(input.env)) {
+		if (
+			yield* outbound(
+				'package-app-ticket.readPackageAppTicket.verify',
+				() => crypto.subtle.verify('HMAC', key, signatureBytes, message),
+				{ timeout: '10 seconds' },
+			).pipe(Effect.mapError(outboundCause))
+		) {
 			verified = true
 			break
 		}
@@ -259,13 +298,21 @@ export async function readPackageAppTicket(input: {
 	if (!verified) return null
 
 	let parsed: unknown
-	try {
-		parsed = JSON.parse(new TextDecoder().decode(base64UrlToBytes(payload)))
-	} catch {
-		return null
+	{
+		const outcome2 = yield* Effect.sync(() => {
+			parsed = JSON.parse(new TextDecoder().decode(base64UrlToBytes(payload)))
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+					return ['return', null] as const
+				}),
+			),
+		)
+		if (outcome2) return outcome2[1]
 	}
 	if (!isStoredTicket(parsed)) return null
-	const now = input.now ?? Date.now()
+	const now = input.now ?? (yield* Clock.currentTimeMillis)
 	if (
 		parsed.exp <= now ||
 		parsed.exp > now + packageAppTicketTtlMs ||
@@ -290,4 +337,4 @@ export async function readPackageAppTicket(input: {
 		},
 		epoch: parsed.ep,
 	}
-}
+})

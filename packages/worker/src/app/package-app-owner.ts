@@ -1,3 +1,9 @@
+// effect-edge: Promise callbacks for request infrastructure
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * soft-delete-read-filter: opt-out
  *
@@ -92,40 +98,53 @@ const packageAppOrgOwnerCache = new PromiseLruCache<PackageAppOrgOwner | null>({
 	limit: invokeContractFreshnessCacheLimit,
 })
 
-export async function resolvePackageAppOrgOwnerByHandle(input: {
+export const resolvePackageAppOrgOwnerByHandle = Effect.fn(
+	'package-app-owner.resolvePackageAppOrgOwnerByHandle',
+)(function* (input: {
 	env: Env
 	handle: string
-}): Promise<PackageAppOrgOwner | null> {
+}): Effect.fn.Return<PackageAppOrgOwner | null, unknown> {
 	const cacheKey = input.handle.trim().toLowerCase()
 	// One package-app request resolves its handle from several steps (profile
 	// app check, retired slug redirect, serve). The request memo keeps a miss
 	// to one handle and org read per request.
-	return await memoizePerRequest({
-		key: `package-app-org-owner:${cacheKey}`,
-		load: () =>
-			packageAppOrgOwnerCache.getOrCreate({
-				cacheKey,
-				create: async () => {
-					const identity = await findPublicOwnerIdentityByHandle({
-						db: input.env.APP_DB,
-						handle: input.handle,
-					})
-					const org = identity
-						? await getOrgById(input.env.APP_DB, identity.ownerId)
-						: null
-					if (!identity || !org) {
-						packageAppOrgOwnerCache.delete(cacheKey)
-						return null
-					}
-					return {
-						userId: identity.ownerId,
-						username: identity.handle,
-						displayName: org.display_name?.trim() || org.slug,
-					}
-				},
-			}),
-	})
-}
+	return yield* legacy('request-context.memoizePerRequest', () =>
+		memoizePerRequest({
+			key: `package-app-org-owner:${cacheKey}`,
+			load: () =>
+				packageAppOrgOwnerCache.getOrCreate({
+					cacheKey,
+					create: () =>
+						runEdge(
+							Effect.gen(function* () {
+								const identity = yield* legacy(
+									'user-lookup.findPublicOwnerIdentityByHandle',
+									() =>
+										findPublicOwnerIdentityByHandle({
+											db: input.env.APP_DB,
+											handle: input.handle,
+										}),
+								)
+								const org = identity
+									? yield* legacy('repo.getOrgById', () =>
+											getOrgById(input.env.APP_DB, identity.ownerId),
+										)
+									: null
+								if (!identity || !org) {
+									packageAppOrgOwnerCache.delete(cacheKey)
+									return null
+								}
+								return {
+									userId: identity.ownerId,
+									username: identity.handle,
+									displayName: org.display_name?.trim() || org.slug,
+								}
+							}),
+						),
+				}),
+		}),
+	)
+})
 
 export function invalidatePackageAppOwnerCache(input: {
 	stableUserId: string
@@ -138,24 +157,33 @@ export function invalidatePackageAppOwnerCache(input: {
  * Never throws: write paths that call this (purge claim, signup rollback)
  * must not fail because of a cache SELECT.
  */
-export async function invalidatePackageAppOwnerCacheForDbUserId(
-	db: D1Database,
-	dbUserId: number,
-) {
-	try {
+export const invalidatePackageAppOwnerCacheForDbUserId = Effect.fn(
+	'package-app-owner.invalidatePackageAppOwnerCacheForDbUserId',
+)(function* (db: D1Database, dbUserId: number) {
+	yield* Effect.gen(function* () {
 		// Include soft-deleted users: invalidation must clear cache after
 		// soft-delete even though live reads hide the tombstoned row.
-		const row = await db
-			.prepare(`SELECT stable_user_id FROM users WHERE id = ?`)
-			.bind(dbUserId)
-			.first<{ stable_user_id: string }>()
+		const row = yield* d1(
+			'package-app-owner.invalidatePackageAppOwnerCacheForDbUserId.first',
+			() =>
+				db
+					.prepare(`SELECT stable_user_id FROM users WHERE id = ?`)
+					.bind(dbUserId)
+					.first<{ stable_user_id: string }>(),
+		).pipe(Effect.mapError(outboundCause))
 		if (row?.stable_user_id) {
 			invalidatePackageAppOwnerCache({ stableUserId: row.stable_user_id })
 		}
-	} catch (error) {
-		console.warn('package-app-owner-cache-invalidate-failed', error)
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				const error = Cause.squash(cause)
+				console.warn('package-app-owner-cache-invalidate-failed', error)
+			}),
+		),
+	)
+})
 
 function packageAppOwnerFromCachedRow(input: {
 	row: CachedPackageAppOwnerRow
@@ -182,41 +210,54 @@ function packageAppOwnerFromCachedRow(input: {
 	}
 }
 
-async function loadPackageAppOwnerRowWithCache(input: {
+const loadPackageAppOwnerRowWithCache = Effect.fn(
+	'package-app-owner.loadPackageAppOwnerRowWithCache',
+)(function* (input: {
 	env: Env
 	stableUserId: string
-}): Promise<CachedPackageAppOwnerRow | null> {
+}): Effect.fn.Return<CachedPackageAppOwnerRow | null, unknown> {
 	const cacheKey = input.stableUserId
-	return await packageAppOwnerRowCache.getOrCreate({
-		cacheKey,
-		create: async () => {
-			const db = createDb(input.env.APP_DB)
-			const userRecord = await db.findOne(usersTable, {
-				where: { stable_user_id: input.stableUserId },
-			})
-			if (!userRecord) {
-				// Do not retain misses: a just-created user must be visible on the
-				// next lookup instead of after the TTL.
-				packageAppOwnerRowCache.delete(cacheKey)
-				return null
-			}
-			// findOne can still return a soft-deleted row; refuse tombstones.
-			if (userRecord.deleted_at) {
-				packageAppOwnerRowCache.delete(cacheKey)
-				return null
-			}
-			return {
-				userId: personalOrgId(personIdFromStored(userRecord.stable_user_id)),
-				personalOrgId: personalOrgIdFromUserRow(userRecord),
-				username: userRecord.username,
-				email: userRecord.email,
-				deletingAt: userRecord.deleting_at ?? null,
-				suspendedAt: userRecord.suspended_at ?? null,
-				passwordChangedAt: userRecord.password_changed_at ?? null,
-			}
-		},
-	})
-}
+	return yield* legacy('published-package-cache.getOrCreate', () =>
+		packageAppOwnerRowCache.getOrCreate({
+			cacheKey,
+			create: () =>
+				runEdge(
+					Effect.gen(function* () {
+						const db = createDb(input.env.APP_DB)
+						const userRecord = yield* d1(
+							'package-app-owner.loadPackageAppOwnerRowWithCache.findOne',
+							() =>
+								db.findOne(usersTable, {
+									where: { stable_user_id: input.stableUserId },
+								}),
+						).pipe(Effect.mapError(outboundCause))
+						if (!userRecord) {
+							// Do not retain misses: a just-created user must be visible on the
+							// next lookup instead of after the TTL.
+							packageAppOwnerRowCache.delete(cacheKey)
+							return null
+						}
+						// findOne can still return a soft-deleted row; refuse tombstones.
+						if (userRecord.deleted_at) {
+							packageAppOwnerRowCache.delete(cacheKey)
+							return null
+						}
+						return {
+							userId: personalOrgId(
+								personIdFromStored(userRecord.stable_user_id),
+							),
+							personalOrgId: personalOrgIdFromUserRow(userRecord),
+							username: userRecord.username,
+							email: userRecord.email,
+							deletingAt: userRecord.deleting_at ?? null,
+							suspendedAt: userRecord.suspended_at ?? null,
+							passwordChangedAt: userRecord.password_changed_at ?? null,
+						}
+					}),
+				),
+		}),
+	)
+})
 
 /**
  * Resolve a package-app owner from a package-app session payload.
@@ -225,14 +266,16 @@ async function loadPackageAppOwnerRowWithCache(input: {
  * accounts being deleted, suspended accounts, and sessions issued at or before
  * a password change are all refused.
  */
-export async function resolvePackageAppOwnerByStableUserId(input: {
+export const resolvePackageAppOwnerByStableUserId = Effect.fn(
+	'package-app-owner.resolvePackageAppOwnerByStableUserId',
+)(function* (input: {
 	env: Env
 	stableUserId: string
 	issuedAt: number
-}): Promise<PackageAppOwner | null> {
+}): Effect.fn.Return<PackageAppOwner | null, unknown> {
 	if (!parsePersonId(input.stableUserId)) return null
 
-	const row = await loadPackageAppOwnerRowWithCache({
+	const row = yield* loadPackageAppOwnerRowWithCache({
 		env: input.env,
 		stableUserId: input.stableUserId,
 	})
@@ -242,4 +285,4 @@ export async function resolvePackageAppOwnerByStableUserId(input: {
 		row,
 		issuedAt: input.issuedAt,
 	})
-}
+})

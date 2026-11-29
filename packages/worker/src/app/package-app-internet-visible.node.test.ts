@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
@@ -27,10 +28,12 @@ function createSavedPackage(id: string): SavedPackageRecord {
 }
 
 async function resolve(savedPackage: SavedPackageRecord) {
-	return await resolveInternetVisibleApprovedCommit({
-		env,
-		lookup: { savedPackage, retired: false },
-	})
+	return await runEdge(
+		resolveInternetVisibleApprovedCommit({
+			env,
+			lookup: { savedPackage, retired: false },
+		}),
+	)
 }
 
 beforeEach(() => {

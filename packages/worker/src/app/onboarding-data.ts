@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	buildDiscoveryPrompt,
 	buildFirstWinPrompt,
@@ -40,35 +42,32 @@ type OnboardingEnv = {
  * count as one host. Listing failures treat the user as still needing
  * onboarding so the banner stays available.
  */
-export async function countUniqueMcpOAuthClients(
-	env: OnboardingEnv,
-	stableUserId: OwnerId,
-) {
-	const state = await loadInboundMcpConnectionState(
-		env.OAUTH_PROVIDER,
-		stableUserId,
+export const countUniqueMcpOAuthClients = Effect.fn(
+	'onboarding-data.countUniqueMcpOAuthClients',
+)(function* (env: OnboardingEnv, stableUserId: OwnerId) {
+	const state = yield* legacy(
+		'connected-mcp-agents.loadInboundMcpConnectionState',
+		() => loadInboundMcpConnectionState(env.OAUTH_PROVIDER, stableUserId),
 	)
 	return state.uniqueClientCount
-}
+})
 
 /** Unique inbound MCP OAuth clients. Same as `countUniqueMcpOAuthClients`. */
-export async function countMcpOAuthGrants(
-	env: OnboardingEnv,
-	stableUserId: OwnerId,
-) {
-	return countUniqueMcpOAuthClients(env, stableUserId)
-}
+export const countMcpOAuthGrants = Effect.fn(
+	'onboarding-data.countMcpOAuthGrants',
+)(function* (env: OnboardingEnv, stableUserId: OwnerId) {
+	return yield* countUniqueMcpOAuthClients(env, stableUserId)
+})
 
 /**
  * True when the user has at least one inbound MCP OAuth grant (an AI host
  * authorized against this account).
  */
-export async function userHasMcpOAuthGrants(
-	env: OnboardingEnv,
-	stableUserId: OwnerId,
-) {
-	return (await countMcpOAuthGrants(env, stableUserId)) > 0
-}
+export const userHasMcpOAuthGrants = Effect.fn(
+	'onboarding-data.userHasMcpOAuthGrants',
+)(function* (env: OnboardingEnv, stableUserId: OwnerId) {
+	return (yield* countMcpOAuthGrants(env, stableUserId)) > 0
+})
 
 export function loadPublicOnboardingData(input: {
 	env: Pick<OnboardingEnv, 'APP_BASE_URL'>
@@ -141,7 +140,9 @@ export function loadHomePageOnboardingData(input: {
 	}
 }
 
-export async function loadOnboardingData(input: {
+export const loadOnboardingData = Effect.fn(
+	'onboarding-data.loadOnboardingData',
+)(function* (input: {
 	env: OnboardingEnv
 	requestUrl: string | URL
 	personId: OwnerId
@@ -171,21 +172,26 @@ export async function loadOnboardingData(input: {
 	checklist?: OnboardingChecklistLoaderData | null
 	/** First search, memory, execute, or saved package — a Step 2 win. */
 	hasAccessWin?: boolean
-}): Promise<OnboardingLoaderData> {
-	const inbound = await loadInboundMcpConnectionState(
-		input.env.OAUTH_PROVIDER,
-		input.personId,
+}): Effect.fn.Return<OnboardingLoaderData, unknown> {
+	const inbound = yield* legacy(
+		'connected-mcp-agents.loadInboundMcpConnectionState',
+		() =>
+			loadInboundMcpConnectionState(input.env.OAUTH_PROVIDER, input.personId),
 	)
 	const connectedAgents = toOnboardingConnectedAgents(inbound.agents)
 	const secondAgentStandardGift =
 		typeof input.env.APP_DB?.prepare === 'function'
-			? await loadSecondAgentStandardGift(
-					input.env.APP_DB,
-					input.personId,
-				).catch((error: unknown) => {
-					console.warn('second-agent-standard-gift-read-failed', error)
-					return describeSecondAgentStandardGift({})
-				})
+			? yield* legacy(
+					'second-agent-standard-gift.loadSecondAgentStandardGift',
+					() => loadSecondAgentStandardGift(input.env.APP_DB!, input.personId),
+				).pipe(
+					Effect.catch((error: unknown) =>
+						Effect.sync(() => {
+							console.warn('second-agent-standard-gift-read-failed', error)
+							return describeSecondAgentStandardGift({})
+						}),
+					),
+				)
 			: describeSecondAgentStandardGift({})
 	const hasMcpClient = inbound.uniqueClientCount > 0
 	// Known ecosystems, not raw grant count and not clientId count. Two
@@ -249,7 +255,7 @@ export async function loadOnboardingData(input: {
 			: null,
 		checklist: input.checklist ?? null,
 	}
-}
+})
 
 function toOnboardingConnectedAgents(
 	agents: Array<ConnectedMcpAgent & { grantIds?: Array<string> }>,

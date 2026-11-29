@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env, exports } from 'cloudflare:workers'
 import { beforeEach, expect, test } from 'vitest'
 import { ensurePackageAppCustomHostnamesTestSchema } from '#worker/test-support/package-app-custom-hostnames-test-schema.ts'
@@ -757,13 +758,13 @@ test('shared app confirmation gates handoff and blocks a previously established 
 		new URL(entry).pathname + '?tab=1',
 	)
 	await expect(
-		listPackageAppRunApprovals(env.APP_DB, personId),
+		runEdge(listPackageAppRunApprovals(env.APP_DB, personId)),
 	).resolves.toEqual([])
 
-	await approvePackageAppRun(env.APP_DB, personId, privateApp.id)
-	await approvePackageAppRun(env.APP_DB, personId, privateApp.id)
+	await runEdge(approvePackageAppRun(env.APP_DB, personId, privateApp.id))
+	await runEdge(approvePackageAppRun(env.APP_DB, personId, privateApp.id))
 	await expect(
-		listPackageAppRunApprovals(env.APP_DB, personId),
+		runEdge(listPackageAppRunApprovals(env.APP_DB, personId)),
 	).resolves.toEqual([
 		expect.objectContaining({ packageId: privateApp.id, publisher: orgSlug }),
 	])
@@ -785,7 +786,9 @@ test('shared app confirmation gates handoff and blocks a previously established 
 
 	// An in-flight handoff must not mint another session after approval is removed.
 	const pendingHandoff = (await navigate()).headers.get('Location') ?? ''
-	await removePackageAppRunApproval(env.APP_DB, personId, privateApp.id)
+	await runEdge(
+		removePackageAppRunApproval(env.APP_DB, personId, privateApp.id),
+	)
 	const blockedExchange = await workerFetch(pendingHandoff, {
 		headers: { Accept: 'text/html' },
 	})
@@ -1154,16 +1157,18 @@ async function sessionCookieForFixtureOutsider(
 ) {
 	const email = fixtureOutsiderEmail
 	await seedAccount({ db: env.APP_DB, email, username: 'cost-outsider' })
-	const setCookies = await createPackageAppSessionCookie({
-		env,
-		session: {
-			stableUserId: testStableUserIdFromEmail(email),
-			username: accessFixture.orgSlug,
-		},
-		slug,
-		secure: true,
-		expiresAt: Date.now() + 60 * 60 * 1000,
-	})
+	const setCookies = await runEdge(
+		createPackageAppSessionCookie({
+			env,
+			session: {
+				stableUserId: testStableUserIdFromEmail(email),
+				username: accessFixture.orgSlug,
+			},
+			slug,
+			secure: true,
+			expiresAt: Date.now() + 60 * 60 * 1000,
+		}),
+	)
 	return setCookies[0]?.split(';')[0] ?? ''
 }
 

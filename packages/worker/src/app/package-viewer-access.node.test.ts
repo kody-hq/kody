@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -76,25 +77,31 @@ test('viewerCanExecutePackageApp refuses outsiders, anonymous visitors, and memb
 	const env = createEnv()
 
 	await expect(
-		viewerCanExecutePackageApp({
-			env,
-			viewer: viewer(ungrantedId),
-			ownerId: teamId,
-		}),
+		runEdge(
+			viewerCanExecutePackageApp({
+				env,
+				viewer: viewer(ungrantedId),
+				ownerId: teamId,
+			}),
+		),
 	).resolves.toBe(false)
 	await expect(
-		viewerCanExecutePackageApp({
-			env,
-			viewer: viewer(outsiderId),
-			ownerId: teamId,
-		}),
+		runEdge(
+			viewerCanExecutePackageApp({
+				env,
+				viewer: viewer(outsiderId),
+				ownerId: teamId,
+			}),
+		),
 	).resolves.toBe(false)
 	await expect(
-		viewerCanExecutePackageApp({
-			env,
-			viewer: null,
-			ownerId: teamId,
-		}),
+		runEdge(
+			viewerCanExecutePackageApp({
+				env,
+				viewer: null,
+				ownerId: teamId,
+			}),
+		),
 	).resolves.toBe(false)
 })
 
@@ -140,20 +147,24 @@ test('viewerCanExecutePackageApp scopes app:execute to the requested app resourc
 	const env = { APP_DB: createD1FromSqlite(sqlite) } as unknown as Env
 
 	await expect(
-		viewerCanExecutePackageApp({
-			env,
-			viewer: viewer(memberId),
-			ownerId: teamId,
-			appId: 'app-a',
-		}),
+		runEdge(
+			viewerCanExecutePackageApp({
+				env,
+				viewer: viewer(memberId),
+				ownerId: teamId,
+				appId: 'app-a',
+			}),
+		),
 	).resolves.toBe(true)
 	await expect(
-		viewerCanExecutePackageApp({
-			env,
-			viewer: viewer(memberId),
-			ownerId: teamId,
-			appId: 'app-b',
-		}),
+		runEdge(
+			viewerCanExecutePackageApp({
+				env,
+				viewer: viewer(memberId),
+				ownerId: teamId,
+				appId: 'app-b',
+			}),
+		),
 	).resolves.toBe(false)
 })
 
@@ -180,12 +191,12 @@ test('the package page viewer checks compile access once per request', async () 
 	}
 	const checks = () =>
 		Promise.all([
-			viewerCanManageSavedPackage(input),
-			viewerCanPublishSavedPackage(input),
-			viewerCanDeleteSavedPackage(input),
-			viewerCanManageSavedPackageAccess(input),
-			viewerIsSavedPackageOrgOwner(input),
-			viewerCanExecutePackageApp({ ...input, appId: input.packageId }),
+			runEdge(viewerCanManageSavedPackage(input)),
+			runEdge(viewerCanPublishSavedPackage(input)),
+			runEdge(viewerCanDeleteSavedPackage(input)),
+			runEdge(viewerCanManageSavedPackageAccess(input)),
+			runEdge(viewerIsSavedPackageOrgOwner(input)),
+			runEdge(viewerCanExecutePackageApp({ ...input, appId: input.packageId })),
 		])
 
 	const results = await runWithRequestContext(

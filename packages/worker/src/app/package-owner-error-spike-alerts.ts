@@ -1,3 +1,13 @@
+// effect-edge: Promise callbacks for request infrastructure
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { buildPackageOwnerErrorSpikeEmail } from '#app/email/messages.ts'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
 import { joinAppUrl } from '#worker/app-base-url.ts'
@@ -26,7 +36,9 @@ export type PackageOwnerErrorSpikeAlertResult = Awaited<
  * Hourly sweep: evaluate package-owner error spikes, email owners once on
  * ok→alerted, and fan a non-paging admin audit event.
  */
-export async function refreshPackageOwnerErrorSpikesAndMaybeAlert(input: {
+export const refreshPackageOwnerErrorSpikesAndMaybeAlert = Effect.fn(
+	'package-owner-error-spike-alerts.refreshPackageOwnerErrorSpikesAndMaybeAlert',
+)(function* (input: {
 	env: PackageOwnerErrorSpikeEnv &
 		Pick<
 			Env,
@@ -35,24 +47,41 @@ export async function refreshPackageOwnerErrorSpikesAndMaybeAlert(input: {
 			| 'CLOUDFLARE_API_TOKEN'
 		>
 	now?: Date
-}): Promise<PackageOwnerErrorSpikeAlertResult> {
-	const now = input.now ?? new Date()
-	return await refreshPackageOwnerErrorSpikes({
-		env: input.env,
-		now,
-		onAlert: async ({ ownerId, window, state }) => {
-			await notifyPackageOwnerErrorSpike({
+}): Effect.fn.Return<PackageOwnerErrorSpikeAlertResult, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+	return yield* legacy(
+		'package-owner-error-spike.refreshPackageOwnerErrorSpikes',
+		() =>
+			refreshPackageOwnerErrorSpikes({
 				env: input.env,
-				ownerId,
-				window,
-				state,
 				now,
-			})
-		},
-	})
-}
+				onAlert: ({
+					ownerId,
+					window,
+					state,
+				}: {
+					ownerId: string
+					window: PackageOwnerSpikeWindow
+					state: PackageOwnerSpikeState
+				}) =>
+					runEdge(
+						Effect.gen(function* () {
+							yield* notifyPackageOwnerErrorSpike({
+								env: input.env,
+								ownerId,
+								window,
+								state,
+								now,
+							})
+						}),
+					),
+			}),
+	)
+})
 
-async function notifyPackageOwnerErrorSpike(input: {
+const notifyPackageOwnerErrorSpike = Effect.fn(
+	'package-owner-error-spike-alerts.notifyPackageOwnerErrorSpike',
+)(function* (input: {
 	env: PackageOwnerErrorSpikeEnv &
 		Pick<
 			Env,
@@ -69,8 +98,12 @@ async function notifyPackageOwnerErrorSpike(input: {
 	if (!db) return
 
 	const slug =
-		(await loadOrgSlug(db, input.ownerId)) ??
-		(await loadOrgUsernameFallback(db, input.ownerId))
+		(yield* legacy('owner-emails.loadOrgSlug', () =>
+			loadOrgSlug(db, input.ownerId),
+		)) ??
+		(yield* legacy('owner-emails.loadOrgUsernameFallback', () =>
+			loadOrgUsernameFallback(db, input.ownerId),
+		))
 	const ownerLabel = slug ? `@${slug}` : 'your account'
 	const activityPath = slug ? `/@${slug}/-/activity` : '/account/activity'
 	const jobsPath = slug ? `/@${slug}/-/jobs` : '/account/jobs'
@@ -85,7 +118,10 @@ async function notifyPackageOwnerErrorSpike(input: {
 	const spikeStartedAt = input.state.spike?.startedAt ?? input.now.toISOString()
 
 	if (emailConfig) {
-		const recipients = await loadOrgOwnerRecipientEmails(db, input.ownerId)
+		const recipients = yield* legacy(
+			'owner-emails.loadOrgOwnerRecipientEmails',
+			() => loadOrgOwnerRecipientEmails(db, input.ownerId),
+		)
 		const email = buildPackageOwnerErrorSpikeEmail({
 			appBaseUrl: emailConfig.appBaseUrl,
 			activityUrl,
@@ -112,24 +148,28 @@ async function notifyPackageOwnerErrorSpike(input: {
 		let delivered = 0
 		for (const recipient of recipients) {
 			attempted += 1
-			try {
-				const sendResult = await sendGatedTransactionalEmail({
-					db,
-					config: {
-						accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-						apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-						apiToken: input.env.CLOUDFLARE_API_TOKEN,
-					},
-					category: 'holdable',
-					kind: 'package_owner_error_spike',
-					message: {
-						to: recipient.email,
-						from: emailConfig.fromEmail,
-						subject: email.subject,
-						html: email.html,
-						text: email.text,
-					},
-				})
+			yield* Effect.gen(function* () {
+				const sendResult = yield* legacy(
+					'transactional-send-policy.sendGatedTransactionalEmail',
+					() =>
+						sendGatedTransactionalEmail({
+							db,
+							config: {
+								accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+								apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+								apiToken: input.env.CLOUDFLARE_API_TOKEN,
+							},
+							category: 'holdable',
+							kind: 'package_owner_error_spike',
+							message: {
+								to: recipient.email,
+								from: emailConfig.fromEmail,
+								subject: email.subject,
+								html: email.html,
+								text: email.text,
+							},
+						}),
+				)
 				if (sendResult.ok) {
 					delivered += 1
 				} else {
@@ -138,52 +178,70 @@ async function notifyPackageOwnerErrorSpike(input: {
 						reason: sendResult.error ?? 'unconfigured',
 					})
 				}
-			} catch (error) {
-				console.warn('package-owner-error-spike-email-failed', {
-					ownerId: input.ownerId,
-					error,
-				})
-			}
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+						const error = Cause.squash(cause)
+						console.warn('package-owner-error-spike-email-failed', {
+							ownerId: input.ownerId,
+							error,
+						})
+					}),
+				),
+			)
 		}
 		// Fail the callback so alerted is not persisted and next hour retries.
 		if (attempted > 0 && delivered === 0) {
-			throw new Error('package-owner-error-spike-email-all-failed')
+			return yield* Effect.fail(
+				new Error('package-owner-error-spike-email-all-failed'),
+			)
 		}
 	}
 
 	const username = slug ?? 'unknown'
-	const ownerToken = await shortOwnerToken(input.ownerId)
+	const ownerToken = yield* shortOwnerToken(input.ownerId)
 	// Admin audit is best-effort: owner email already succeeded (or no
 	// recipients). Do not throw here or the next hour re-emails the owner.
-	try {
-		await dispatchPackageOwnerErrorSpikeSubscriptionEvent({
-			env: input.env as Pick<
-				Env,
-				'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'
-			>,
-			event: buildPackageOwnerErrorSpikeEvent({
-				eventId: `${ownerToken}:${input.window.windowEnd}`,
-				insightsUrl,
-				activityUrl,
-				environment: resolveFleetPackageErrorRateEnvironment(input.env),
-				observedAt: input.now.toISOString(),
-				ownerUsername: username,
-				windowStart: input.window.windowStart,
-				windowEnd: input.window.windowEnd,
-				events: input.window.events,
-				errors: input.window.errors,
-				rate: input.window.rate,
-				spikeStartedAt,
-				packages: input.window.packages,
-				byMetric: input.window.byMetric,
+	yield* Effect.gen(function* () {
+		yield* legacy(
+			'package-owner-error-spike-subscriptions.dispatchPackageOwnerErrorSpikeSubscriptionEvent',
+			() =>
+				dispatchPackageOwnerErrorSpikeSubscriptionEvent({
+					env: input.env as Pick<
+						Env,
+						'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'
+					>,
+					event: buildPackageOwnerErrorSpikeEvent({
+						eventId: `${ownerToken}:${input.window.windowEnd}`,
+						insightsUrl,
+						activityUrl,
+						environment: resolveFleetPackageErrorRateEnvironment(input.env),
+						observedAt: input.now.toISOString(),
+						ownerUsername: username,
+						windowStart: input.window.windowStart,
+						windowEnd: input.window.windowEnd,
+						events: input.window.events,
+						errors: input.window.errors,
+						rate: input.window.rate,
+						spikeStartedAt,
+						packages: input.window.packages,
+						byMetric: input.window.byMetric,
+					}),
+				}),
+		)
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				const error = Cause.squash(cause)
+				console.warn('package-owner-error-spike-audit-failed', {
+					ownerId: input.ownerId,
+					error,
+				})
 			}),
-		})
-	} catch (error) {
-		console.warn('package-owner-error-spike-audit-failed', {
-			ownerId: input.ownerId,
-			error,
-		})
-	}
+		),
+	)
 
 	console.warn('package-owner-error-spike-alerted', {
 		owner: username,
@@ -192,15 +250,18 @@ async function notifyPackageOwnerErrorSpike(input: {
 		rate: input.window.rate,
 		packages: input.window.packages.map((pkg) => pkg.kody_id),
 	})
-}
+})
 
-async function shortOwnerToken(ownerId: string) {
-	const digest = await crypto.subtle.digest(
-		'SHA-256',
-		new TextEncoder().encode(ownerId),
-	)
+const shortOwnerToken = Effect.fn(
+	'package-owner-error-spike-alerts.shortOwnerToken',
+)(function* (ownerId: string) {
+	const digest = yield* outbound(
+		'package-owner-error-spike-alerts.shortOwnerToken.digest',
+		() => crypto.subtle.digest('SHA-256', new TextEncoder().encode(ownerId)),
+		{ timeout: '10 seconds' },
+	).pipe(Effect.mapError(outboundCause))
 	return Array.from(new Uint8Array(digest))
 		.slice(0, 8)
 		.map((byte) => byte.toString(16).padStart(2, '0'))
 		.join('')
-}
+})

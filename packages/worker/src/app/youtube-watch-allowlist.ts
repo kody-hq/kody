@@ -1,3 +1,11 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { loadLandingHeroVideos } from '#app/landing-hero-videos.ts'
 import { listDocWatchEmbeds } from '#universal/doc-youtube.ts'
 import { landingHeroSourcePlaylistId } from '#universal/landing-hero-copy.ts'
@@ -14,7 +22,9 @@ import { withAgentYoutubeVideoIds } from '#universal/with-agents.ts'
 import { listBlogPosts } from '#worker/blog/catalog.ts'
 import { guides } from '#worker/guides/catalog.ts'
 
-export async function resolveYoutubeWatchAllowedVideoIds(input: {
+export const resolveYoutubeWatchAllowedVideoIds = Effect.fn(
+	'youtube-watch-allowlist.resolveYoutubeWatchAllowedVideoIds',
+)(function* (input: {
 	env: Env
 	cache?: Cache
 	/**
@@ -23,7 +33,7 @@ export async function resolveYoutubeWatchAllowedVideoIds(input: {
 	 * and the sample id still allow Watch CTAs.
 	 */
 	loadPlaylists?: boolean
-}): Promise<Array<string>> {
+}): Effect.fn.Return<Array<string>, unknown> {
 	const playlistIds = parseYoutubePlaylistIdList(
 		input.env.YOUTUBE_ALLOWED_PLAYLIST_IDS,
 	)
@@ -31,20 +41,25 @@ export async function resolveYoutubeWatchAllowedVideoIds(input: {
 		input.env.YOUTUBE_ALLOWED_VIDEO_IDS,
 	)
 	const loadPlaylists = input.loadPlaylists !== false
-	const [playlistVideoIds, heroVideos] = await Promise.all([
-		loadPlaylists
-			? loadPlaylistVideoIds({
-					playlistIds,
-					cache: input.cache ?? readDefaultCache(),
-				})
-			: Promise.resolve([]),
-		loadPlaylists
-			? loadLandingHeroVideos({
-					env: input.env,
-					playlistId: landingHeroSourcePlaylistId,
-				})
-			: Promise.resolve([]),
-	])
+	const [playlistVideoIds, heroVideos] = yield* Effect.all(
+		[
+			loadPlaylists
+				? loadPlaylistVideoIds({
+						playlistIds,
+						cache: input.cache ?? readDefaultCache(),
+					})
+				: Effect.succeed([]),
+			loadPlaylists
+				? legacy('landing-hero-videos.loadLandingHeroVideos', () =>
+						loadLandingHeroVideos({
+							env: input.env,
+							playlistId: landingHeroSourcePlaylistId,
+						}),
+					)
+				: Effect.succeed([]),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return mergeYoutubeWatchAllowlist({
 		playlistVideoIds,
 		extraVideoIds: [
@@ -56,7 +71,7 @@ export async function resolveYoutubeWatchAllowedVideoIds(input: {
 		],
 		hrefs: [],
 	})
-}
+})
 
 /**
  * Video ids from first-party `> [!WATCH]` blocks in guides and blog posts.
@@ -73,69 +88,106 @@ export function bundledDocWatchVideoIds(): Array<string> {
 	return ids
 }
 
-export async function loadPlaylistVideoIds(input: {
+export const loadPlaylistVideoIds = Effect.fn(
+	'youtube-watch-allowlist.loadPlaylistVideoIds',
+)(function* (input: {
 	playlistIds: ReadonlyArray<string>
 	cache?: Cache
-}): Promise<Array<string>> {
+}): Effect.fn.Return<Array<string>, unknown> {
 	if (input.playlistIds.length === 0) return []
-	const nested = await Promise.all(
-		input.playlistIds.map((playlistId) =>
+	const nested = yield* Effect.forEach(
+		input.playlistIds,
+		(playlistId) =>
 			loadOnePlaylistVideoIds({
 				playlistId,
 				cache: input.cache,
 			}),
-		),
+		{ concurrency: 'unbounded' },
 	)
 	return nested.flat()
-}
+})
 
-async function loadOnePlaylistVideoIds(input: {
+const loadOnePlaylistVideoIds = Effect.fn(
+	'youtube-watch-allowlist.loadOnePlaylistVideoIds',
+)(function* (input: {
 	playlistId: string
 	cache?: Cache
-}): Promise<Array<string>> {
+}): Effect.fn.Return<Array<string>, unknown> {
 	const cacheRequest = new Request(
 		`https://kody.codes/__cache/youtube-playlist/${input.playlistId}`,
 	)
 	if (input.cache) {
-		const cached = await input.cache.match(cacheRequest).catch(() => undefined)
+		const cached = yield* outbound(
+			'youtube-watch-allowlist.loadOnePlaylistVideoIds.match',
+			() => input.cache!.match(cacheRequest),
+			{ timeout: '30 seconds' },
+		)
+			.pipe(Effect.mapError(outboundCause))
+			.pipe(Effect.catch(() => Effect.succeed(undefined)))
 		if (cached) {
-			const xml = await cached.text()
+			const xml = yield* outbound(
+				'youtube-watch-allowlist.loadOnePlaylistVideoIds.text',
+				() => cached.text(),
+				{ timeout: '30 seconds' },
+			).pipe(Effect.mapError(outboundCause))
 			return parseYoutubePlaylistFeedXml(xml)
 		}
 	}
 
-	try {
+	return yield* Effect.gen(function* () {
 		// workerd's `fetch` is not a bound function; call the global.
-		const response = await fetch(youtubePlaylistFeedUrl(input.playlistId), {
-			signal: AbortSignal.timeout(2_500),
-		})
+		const response = yield* outbound(
+			'youtube-watch-allowlist.loadOnePlaylistVideoIds.fetch',
+			(signal) => fetch(youtubePlaylistFeedUrl(input.playlistId), { signal }),
+			{ timeout: 2_500 },
+		).pipe(Effect.mapError(outboundCause))
 		if (!response.ok) return []
-		const xml = await response.text()
+		const xml = yield* outbound(
+			'youtube-watch-allowlist.loadOnePlaylistVideoIds.text',
+			() => response.text(),
+			{ timeout: '30 seconds' },
+		).pipe(Effect.mapError(outboundCause))
 		if (input.cache) {
-			await input.cache
-				.put(
-					cacheRequest,
-					new Response(xml, {
-						headers: {
-							'Cache-Control': `public, max-age=${String(youtubePlaylistFeedCacheSeconds)}`,
-							'Content-Type': 'application/atom+xml',
-						},
-					}),
-				)
-				.catch(() => undefined)
+			yield* outbound(
+				'youtube-watch-allowlist.loadOnePlaylistVideoIds.put',
+				() =>
+					input.cache!.put(
+						cacheRequest,
+						new Response(xml, {
+							headers: {
+								'Cache-Control': `public, max-age=${String(youtubePlaylistFeedCacheSeconds)}`,
+								'Content-Type': 'application/atom+xml',
+							},
+						}),
+					),
+				{ timeout: '30 seconds' },
+			)
+				.pipe(Effect.mapError(outboundCause))
+				.pipe(Effect.catch(() => Effect.succeed(undefined)))
 		}
 		return parseYoutubePlaylistFeedXml(xml)
-	} catch {
-		return []
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				return []
+			}),
+		),
+	)
+})
 
 function readDefaultCache(): Cache | undefined {
-	try {
-		if (typeof caches === 'undefined') return undefined
-		const store = caches as CacheStorage & { default?: Cache }
-		return store.default
-	} catch {
-		return undefined
-	}
+	return Result.match(
+		Result.try(() => {
+			if (typeof caches === 'undefined') return undefined
+			const store = caches as CacheStorage & { default?: Cache }
+			return store.default
+		}),
+		{
+			onSuccess: (value) => value,
+			onFailure: () => {
+				return undefined
+			},
+		},
+	)
 }

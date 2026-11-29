@@ -1,3 +1,8 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { kv, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { utcDayKey, utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import {
 	estimateDynamicWorkerUsd,
@@ -122,22 +127,28 @@ export function fleetEntitlementHitKvKey(input: {
 	return `${fleetEntitlementHitKvKeyPrefix}:${input.userId}:${input.resource}:${input.day}`
 }
 
-export async function emitFleetEntitlementCrossingEvents(input: {
+export const emitFleetEntitlementCrossingEvents = Effect.fn(
+	'usage-entitlement-alerts.emitFleetEntitlementCrossingEvents',
+)(function* (input: {
 	env: UsageEntitlementAlertEnv
 	now?: Date
 	runtimeDurationThresholdMs?: number
-}): Promise<FleetEntitlementCrossingEmitResult> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<FleetEntitlementCrossingEmitResult, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const kv = input.env.BUNDLE_ARTIFACTS_KV
 	if (!kv) return { status: 'skipped', reason: 'no_kv' }
 
 	const runtimeDurationThresholdMs =
 		input.runtimeDurationThresholdMs ?? fleetRuntimeDurationAlertThresholdMs
-	const snapshots = await loadFleetEntitlementCrossingSnapshots({
-		db: input.env.APP_DB,
-		env: input.env as Env,
-		now,
-	})
+	const snapshots = yield* legacy(
+		'fleet-usage-insights.loadFleetEntitlementCrossingSnapshots',
+		() =>
+			loadFleetEntitlementCrossingSnapshots({
+				db: input.env.APP_DB,
+				env: input.env as Env,
+				now,
+			}),
+	)
 	if (snapshots.length === 0) return { status: 'no_pressure' }
 
 	const insightsUrl = joinAppUrl({
@@ -151,7 +162,7 @@ export async function emitFleetEntitlementCrossingEvents(input: {
 	const pending: Array<FleetEntitlementCrossedEvent> = []
 	let issueCount = 0
 	for (const snapshot of snapshots) {
-		const result = await collectCrossingsForSnapshot({
+		const result = yield* collectCrossingsForSnapshot({
 			kv,
 			snapshot,
 			now,
@@ -171,23 +182,36 @@ export async function emitFleetEntitlementCrossingEvents(input: {
 
 	let crossingCount = 0
 	for (const event of pending) {
-		try {
-			await dispatchFleetEntitlementCrossingSubscriptionEvent({
-				env: input.env as Pick<
-					Env,
-					'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'
-				>,
-				event,
-			})
-		} catch (error) {
-			console.warn('fleet-entitlement-crossing-dispatch-failed', {
-				kind: event.kind,
-				userId: event.user.id,
-				error,
-			})
-			continue
+		{
+			const outcome1 = yield* Effect.gen(function* () {
+				yield* legacy(
+					'fleet-entitlement-crossing-subscriptions.dispatchFleetEntitlementCrossingSubscriptionEvent',
+					() =>
+						dispatchFleetEntitlementCrossingSubscriptionEvent({
+							env: input.env as Pick<
+								Env,
+								'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'
+							>,
+							event,
+						}),
+				)
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+						const error = Cause.squash(cause)
+						console.warn('fleet-entitlement-crossing-dispatch-failed', {
+							kind: event.kind,
+							userId: event.user.id,
+							error,
+						})
+						return ['continue'] as const
+					}),
+				),
+			)
+			if (outcome1?.[0] === 'continue') continue
 		}
-		await claimCrossing({ kv, event, now })
+		yield* claimCrossing({ kv, event, now })
 		crossingCount += 1
 	}
 
@@ -200,19 +224,24 @@ export async function emitFleetEntitlementCrossingEvents(input: {
 		crossingCount,
 	})
 	return { status: 'emitted', issueCount, crossingCount }
-}
+})
 
-async function collectCrossingsForSnapshot(input: {
+const collectCrossingsForSnapshot = Effect.fn(
+	'usage-entitlement-alerts.collectCrossingsForSnapshot',
+)(function* (input: {
 	kv: KVNamespace
 	snapshot: FleetEntitlementCrossingSnapshot
 	now: Date
 	runtimeDurationThresholdMs: number
 	insightsUrl: string
 	usersUrl: string
-}): Promise<{
-	issueCount: number
-	pending: Array<FleetEntitlementCrossedEvent>
-}> {
+}): Effect.fn.Return<
+	{
+		issueCount: number
+		pending: Array<FleetEntitlementCrossedEvent>
+	},
+	unknown
+> {
 	const pending: Array<FleetEntitlementCrossedEvent> = []
 	let issueCount = 0
 	const user = {
@@ -232,14 +261,14 @@ async function collectCrossingsForSnapshot(input: {
 				item.resource === fleetRepeatedEntitlementResource &&
 				!input.snapshot.isAdmin
 			) {
-				await putExecuteReachedHit({
+				yield* putExecuteReachedHit({
 					kv: input.kv,
 					userId: input.snapshot.stableUserId,
 					day: utcDayKey(input.now),
 					now: input.now,
 				})
 			}
-			const reached = await unclaimedOrRefresh({
+			const reached = yield* unclaimedOrRefresh({
 				kv: input.kv,
 				userId: input.snapshot.stableUserId,
 				crossing: {
@@ -266,7 +295,7 @@ async function collectCrossingsForSnapshot(input: {
 					}),
 				)
 			} else {
-				await putCrossingClaim({
+				yield* putCrossingClaim({
 					kv: input.kv,
 					userId: input.snapshot.stableUserId,
 					crossing: {
@@ -281,7 +310,7 @@ async function collectCrossingsForSnapshot(input: {
 			continue
 		}
 
-		await deleteCrossingClaims({
+		yield* deleteCrossingClaims({
 			kv: input.kv,
 			userId: input.snapshot.stableUserId,
 			crossing: {
@@ -293,7 +322,7 @@ async function collectCrossingsForSnapshot(input: {
 		})
 
 		if (atApproaching) {
-			const approaching = await unclaimedOrRefresh({
+			const approaching = yield* unclaimedOrRefresh({
 				kv: input.kv,
 				userId: input.snapshot.stableUserId,
 				crossing: {
@@ -323,7 +352,7 @@ async function collectCrossingsForSnapshot(input: {
 			continue
 		}
 
-		await deleteCrossingClaims({
+		yield* deleteCrossingClaims({
 			kv: input.kv,
 			userId: input.snapshot.stableUserId,
 			crossing: {
@@ -341,7 +370,7 @@ async function collectCrossingsForSnapshot(input: {
 		input.snapshot.runtimeDurationMs > input.runtimeDurationThresholdMs
 	if (runtimeOver) {
 		issueCount += 1
-		const runtime = await unclaimedOrRefresh({
+		const runtime = yield* unclaimedOrRefresh({
 			kv: input.kv,
 			userId: input.snapshot.stableUserId,
 			crossing: { kind: 'runtime_duration', month },
@@ -360,7 +389,7 @@ async function collectCrossingsForSnapshot(input: {
 			)
 		}
 	} else {
-		await deleteCrossingClaims({
+		yield* deleteCrossingClaims({
 			kv: input.kv,
 			userId: input.snapshot.stableUserId,
 			crossing: { kind: 'runtime_duration', month },
@@ -369,7 +398,7 @@ async function collectCrossingsForSnapshot(input: {
 	}
 
 	if (!input.snapshot.isAdmin) {
-		const daysAtLimit = await countExecuteReachedHits({
+		const daysAtLimit = yield* countExecuteReachedHits({
 			kv: input.kv,
 			userId: input.snapshot.stableUserId,
 			now: input.now,
@@ -377,7 +406,7 @@ async function collectCrossingsForSnapshot(input: {
 		const repeatedOver = daysAtLimit >= fleetRepeatedEntitlementThresholdDays
 		if (repeatedOver) {
 			issueCount += 1
-			const repeated = await unclaimedOrRefresh({
+			const repeated = yield* unclaimedOrRefresh({
 				kv: input.kv,
 				userId: input.snapshot.stableUserId,
 				crossing: {
@@ -401,7 +430,7 @@ async function collectCrossingsForSnapshot(input: {
 				)
 			}
 		} else {
-			await deleteCrossingClaims({
+			yield* deleteCrossingClaims({
 				kv: input.kv,
 				userId: input.snapshot.stableUserId,
 				crossing: {
@@ -419,7 +448,7 @@ async function collectCrossingsForSnapshot(input: {
 		const costOver = thresholdUsd != null && estimatedGrossUsd >= thresholdUsd
 		if (costOver && thresholdUsd != null) {
 			issueCount += 1
-			const cost = await unclaimedOrRefresh({
+			const cost = yield* unclaimedOrRefresh({
 				kv: input.kv,
 				userId: input.snapshot.stableUserId,
 				crossing: { kind: 'dynamic_worker_cost', month },
@@ -439,7 +468,7 @@ async function collectCrossingsForSnapshot(input: {
 				)
 			}
 		} else {
-			await deleteCrossingClaims({
+			yield* deleteCrossingClaims({
 				kv: input.kv,
 				userId: input.snapshot.stableUserId,
 				crossing: { kind: 'dynamic_worker_cost', month },
@@ -449,125 +478,144 @@ async function collectCrossingsForSnapshot(input: {
 	}
 
 	return { issueCount, pending }
-}
+})
 
-async function unclaimedOrRefresh(input: {
+const unclaimedOrRefresh = Effect.fn(
+	'usage-entitlement-alerts.unclaimedOrRefresh',
+)(function* (input: {
 	kv: KVNamespace
 	userId: string
 	crossing: FleetCrossingClaim
 	now: Date
-}): Promise<'unclaimed' | 'claimed'> {
+}): Effect.fn.Return<'unclaimed' | 'claimed', unknown> {
 	const key = fleetEntitlementCrossingKvKey({
 		userId: input.userId,
 		crossing: input.crossing,
 	})
-	const claimed = await input.kv.get(key)
+	const claimed = yield* kv(
+		'usage-entitlement-alerts.unclaimedOrRefresh.get',
+		() => input.kv.get(key),
+	).pipe(Effect.mapError(outboundCause))
 	if (!claimed) return 'unclaimed'
-	await putCrossingClaim({
+	yield* putCrossingClaim({
 		kv: input.kv,
 		userId: input.userId,
 		crossing: input.crossing,
 		claimedAt: String(input.now.getTime()),
 	})
 	return 'claimed'
-}
+})
 
-async function claimCrossing(input: {
-	kv: KVNamespace
-	event: FleetEntitlementCrossedEvent
-	now: Date
-}) {
-	const claimedAt = String(input.now.getTime())
-	switch (input.event.kind) {
-		case 'entitlement':
-			await putCrossingClaim({
-				kv: input.kv,
-				userId: input.event.user.id,
-				crossing: {
-					kind: 'entitlement',
-					threshold: input.event.threshold,
-					resource: input.event.resource,
-					day: utcDayKey(input.now),
-				},
-				claimedAt,
-			})
-			if (input.event.threshold !== 'reached') return
-			// Same climb already passed 80%. Claiming approaching here keeps a
-			// later drop into the 80–99% band from emitting a second event.
-			await putCrossingClaim({
-				kv: input.kv,
-				userId: input.event.user.id,
-				crossing: {
-					kind: 'entitlement',
-					threshold: 'approaching',
-					resource: input.event.resource,
-					day: utcDayKey(input.now),
-				},
-				claimedAt,
-			})
-			return
-		case 'runtime_duration':
-			await putCrossingClaim({
-				kv: input.kv,
-				userId: input.event.user.id,
-				crossing: {
-					kind: 'runtime_duration',
-					month: utcMonthKey(input.now),
-				},
-				claimedAt,
-			})
-			return
-		case 'repeated_entitlement':
-			await putCrossingClaim({
-				kv: input.kv,
-				userId: input.event.user.id,
-				crossing: {
-					kind: 'repeated_entitlement',
-					resource: input.event.resource,
-				},
-				claimedAt,
-			})
-			return
-		case 'dynamic_worker_cost':
-			await putCrossingClaim({
-				kv: input.kv,
-				userId: input.event.user.id,
-				crossing: {
-					kind: 'dynamic_worker_cost',
-					month: utcMonthKey(input.now),
-				},
-				claimedAt,
-			})
-			return
-		default: {
-			const exhaustive: never = input.event
-			throw new Error(
-				`Unsupported fleet entitlement crossing: ${String(exhaustive)}`,
-			)
+const claimCrossing = Effect.fn('usage-entitlement-alerts.claimCrossing')(
+	function* (input: {
+		kv: KVNamespace
+		event: FleetEntitlementCrossedEvent
+		now: Date
+	}) {
+		const claimedAt = String(input.now.getTime())
+		switch (input.event.kind) {
+			case 'entitlement':
+				yield* putCrossingClaim({
+					kv: input.kv,
+					userId: input.event.user.id,
+					crossing: {
+						kind: 'entitlement',
+						threshold: input.event.threshold,
+						resource: input.event.resource,
+						day: utcDayKey(input.now),
+					},
+					claimedAt,
+				})
+				if (input.event.threshold !== 'reached') return
+				// Same climb already passed 80%. Claiming approaching here keeps a
+				// later drop into the 80–99% band from emitting a second event.
+				yield* putCrossingClaim({
+					kv: input.kv,
+					userId: input.event.user.id,
+					crossing: {
+						kind: 'entitlement',
+						threshold: 'approaching',
+						resource: input.event.resource,
+						day: utcDayKey(input.now),
+					},
+					claimedAt,
+				})
+				return
+			case 'runtime_duration':
+				yield* putCrossingClaim({
+					kv: input.kv,
+					userId: input.event.user.id,
+					crossing: {
+						kind: 'runtime_duration',
+						month: utcMonthKey(input.now),
+					},
+					claimedAt,
+				})
+				return
+			case 'repeated_entitlement':
+				yield* putCrossingClaim({
+					kv: input.kv,
+					userId: input.event.user.id,
+					crossing: {
+						kind: 'repeated_entitlement',
+						resource: input.event.resource,
+					},
+					claimedAt,
+				})
+				return
+			case 'dynamic_worker_cost':
+				yield* putCrossingClaim({
+					kv: input.kv,
+					userId: input.event.user.id,
+					crossing: {
+						kind: 'dynamic_worker_cost',
+						month: utcMonthKey(input.now),
+					},
+					claimedAt,
+				})
+				return
+			default: {
+				const exhaustive: never = input.event
+				return yield* Effect.fail(
+					new Error(
+						`Unsupported fleet entitlement crossing: ${String(exhaustive)}`,
+					),
+				)
+			}
 		}
-	}
-}
+	},
+)
 
-async function putCrossingClaim(input: {
-	kv: KVNamespace
-	userId: string
-	crossing: FleetCrossingClaim
-	claimedAt: string
-}) {
-	const key = fleetEntitlementCrossingKvKey({
-		userId: input.userId,
-		crossing: input.crossing,
-	})
-	const expirationTtl = crossingClaimTtlSeconds(input.crossing)
-	try {
-		await input.kv.put(key, input.claimedAt, { expirationTtl })
-	} catch (error) {
-		console.warn('fleet-entitlement-crossing-claim-failed', {
-			key,
-			error,
+const putCrossingClaim = Effect.fn('usage-entitlement-alerts.putCrossingClaim')(
+	function* (input: {
+		kv: KVNamespace
+		userId: string
+		crossing: FleetCrossingClaim
+		claimedAt: string
+	}) {
+		const key = fleetEntitlementCrossingKvKey({
+			userId: input.userId,
+			crossing: input.crossing,
 		})
-	}
-}
+		const expirationTtl = crossingClaimTtlSeconds(input.crossing)
+		yield* Effect.gen(function* () {
+			yield* kv('usage-entitlement-alerts.putCrossingClaim.put', () =>
+				input.kv.put(key, input.claimedAt, { expirationTtl }),
+			).pipe(Effect.mapError(outboundCause))
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+					const error = Cause.squash(cause)
+					console.warn('fleet-entitlement-crossing-claim-failed', {
+						key,
+						error,
+					})
+				}),
+			),
+		)
+	},
+)
 
 function crossingClaimTtlSeconds(crossing: FleetCrossingClaim) {
 	switch (crossing.kind) {
@@ -590,7 +638,9 @@ function crossingClaimTtlSeconds(crossing: FleetCrossingClaim) {
 	}
 }
 
-async function putExecuteReachedHit(input: {
+const putExecuteReachedHit = Effect.fn(
+	'usage-entitlement-alerts.putExecuteReachedHit',
+)(function* (input: {
 	kv: KVNamespace
 	userId: string
 	day: string
@@ -601,36 +651,47 @@ async function putExecuteReachedHit(input: {
 		resource: fleetRepeatedEntitlementResource,
 		day: input.day,
 	})
-	try {
-		await input.kv.put(key, String(input.now.getTime()), {
-			expirationTtl: fleetEntitlementHitClaimTtlSeconds,
-		})
-	} catch (error) {
-		console.warn('fleet-entitlement-hit-claim-failed', { key, error })
-	}
-}
-
-async function countExecuteReachedHits(input: {
-	kv: KVNamespace
-	userId: string
-	now: Date
-}) {
-	const days = recentUtcDayKeys(input.now, fleetRepeatedEntitlementWindowDays)
-	const hits = await Promise.all(
-		days.map((day) =>
-			input.kv.get(
-				fleetEntitlementHitKvKey({
-					userId: input.userId,
-					resource: fleetRepeatedEntitlementResource,
-					day,
-				}),
-			),
+	yield* Effect.gen(function* () {
+		yield* kv('usage-entitlement-alerts.putExecuteReachedHit.put', () =>
+			input.kv.put(key, String(input.now.getTime()), {
+				expirationTtl: fleetEntitlementHitClaimTtlSeconds,
+			}),
+		).pipe(Effect.mapError(outboundCause))
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				const error = Cause.squash(cause)
+				console.warn('fleet-entitlement-hit-claim-failed', { key, error })
+			}),
 		),
 	)
-	return hits.filter((hit) => hit != null).length
-}
+})
 
-async function deleteCrossingClaims(input: {
+const countExecuteReachedHits = Effect.fn(
+	'usage-entitlement-alerts.countExecuteReachedHits',
+)(function* (input: { kv: KVNamespace; userId: string; now: Date }) {
+	const days = recentUtcDayKeys(input.now, fleetRepeatedEntitlementWindowDays)
+	const hits = yield* Effect.forEach(
+		days,
+		(day) =>
+			kv('usage-entitlement-alerts.countExecuteReachedHits.get', () =>
+				input.kv.get(
+					fleetEntitlementHitKvKey({
+						userId: input.userId,
+						resource: fleetRepeatedEntitlementResource,
+						day,
+					}),
+				),
+			).pipe(Effect.mapError(outboundCause)),
+		{ concurrency: 'unbounded' },
+	)
+	return hits.filter((hit) => hit != null).length
+})
+
+const deleteCrossingClaims = Effect.fn(
+	'usage-entitlement-alerts.deleteCrossingClaims',
+)(function* (input: {
 	kv: KVNamespace
 	userId: string
 	crossing:
@@ -652,40 +713,47 @@ async function deleteCrossingClaims(input: {
 		input.crossing.kind === 'repeated_entitlement' ||
 		input.crossing.kind === 'dynamic_worker_cost'
 	) {
-		await input.kv.delete(
-			fleetEntitlementCrossingKvKey({
-				userId: input.userId,
-				crossing: input.crossing,
-			}),
-		)
-		return
-	}
-	if (!isDailyEntitlementCrossingResource(input.crossing.resource)) {
-		await input.kv.delete(
-			fleetEntitlementCrossingKvKey({
-				userId: input.userId,
-				crossing: input.crossing,
-			}),
-		)
-		return
-	}
-	const entitlementCrossing = input.crossing
-	await Promise.all(
-		recentUtcDayKeys(input.now).map((day) =>
+		yield* kv('usage-entitlement-alerts.deleteCrossingClaims.delete', () =>
 			input.kv.delete(
 				fleetEntitlementCrossingKvKey({
 					userId: input.userId,
-					crossing: {
-						kind: 'entitlement',
-						threshold: entitlementCrossing.threshold,
-						resource: entitlementCrossing.resource,
-						day,
-					},
+					crossing: input.crossing,
 				}),
 			),
-		),
+		).pipe(Effect.mapError(outboundCause))
+		return
+	}
+	if (!isDailyEntitlementCrossingResource(input.crossing.resource)) {
+		yield* kv('usage-entitlement-alerts.deleteCrossingClaims.delete', () =>
+			input.kv.delete(
+				fleetEntitlementCrossingKvKey({
+					userId: input.userId,
+					crossing: input.crossing,
+				}),
+			),
+		).pipe(Effect.mapError(outboundCause))
+		return
+	}
+	const entitlementCrossing = input.crossing
+	yield* Effect.forEach(
+		recentUtcDayKeys(input.now),
+		(day) =>
+			kv('usage-entitlement-alerts.deleteCrossingClaims.delete', () =>
+				input.kv.delete(
+					fleetEntitlementCrossingKvKey({
+						userId: input.userId,
+						crossing: {
+							kind: 'entitlement',
+							threshold: entitlementCrossing.threshold,
+							resource: entitlementCrossing.resource,
+							day,
+						},
+					}),
+				),
+			).pipe(Effect.mapError(outboundCause)),
+		{ concurrency: 'unbounded' },
 	)
-}
+})
 
 function recentUtcDayKeys(now: Date, dayCount = dailyClaimLookbackDays) {
 	const keys: Array<string> = []

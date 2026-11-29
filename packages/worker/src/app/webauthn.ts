@@ -1,3 +1,9 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { createCookie } from 'remix/cookie'
 import { isSecureRequest } from '#app/auth-session.ts'
 import { parsePersonId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -64,48 +70,76 @@ function isWebAuthnChallenge(value: unknown): value is StoredWebAuthnChallenge {
 	)
 }
 
-export async function createWebAuthnChallengeCookie(
-	data: WebAuthnChallenge,
-	secure: boolean,
-) {
-	return getChallengeCookie().serialize(
-		JSON.stringify({ ...data, v: 2 } satisfies StoredWebAuthnChallenge),
-		{ secure },
-	)
-}
+export const createWebAuthnChallengeCookie = Effect.fn(
+	'webauthn.createWebAuthnChallengeCookie',
+)(function* (data: WebAuthnChallenge, secure: boolean) {
+	return yield* outbound(
+		'webauthn.createWebAuthnChallengeCookie.serialize',
+		() =>
+			getChallengeCookie().serialize(
+				JSON.stringify({ ...data, v: 2 } satisfies StoredWebAuthnChallenge),
+				{ secure },
+			),
+		{ timeout: '10 seconds' },
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function destroyWebAuthnChallengeCookie(secure: boolean) {
-	return getChallengeCookie().serialize('', {
-		secure,
-		maxAge: 0,
-		expires: new Date(0),
-	})
-}
+export const destroyWebAuthnChallengeCookie = Effect.fn(
+	'webauthn.destroyWebAuthnChallengeCookie',
+)(function* (secure: boolean) {
+	return yield* outbound(
+		'webauthn.destroyWebAuthnChallengeCookie.serialize',
+		() =>
+			getChallengeCookie().serialize('', {
+				secure,
+				maxAge: 0,
+				expires: new Date(0),
+			}),
+		{ timeout: '10 seconds' },
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function readWebAuthnChallenge(
+export const readWebAuthnChallenge = Effect.fn(
+	'webauthn.readWebAuthnChallenge',
+)(function* (
 	request: Request,
-): Promise<WebAuthnChallenge | null> {
+): Effect.fn.Return<WebAuthnChallenge | null, unknown> {
 	const cookieHeader = request.headers.get('Cookie')
 	if (!cookieHeader) return null
 
-	const stored = await getChallengeCookie().parse(cookieHeader)
+	const stored = yield* outbound(
+		'webauthn.readWebAuthnChallenge.parse',
+		() => getChallengeCookie().parse(cookieHeader),
+		{ timeout: '10 seconds' },
+	).pipe(Effect.mapError(outboundCause))
 	if (!stored || typeof stored !== 'string') return null
 
-	try {
-		const parsed = JSON.parse(stored)
-		if (isWebAuthnChallenge(parsed)) {
-			return {
-				challenge: parsed.challenge,
-				webauthnUserId: parsed.webauthnUserId,
-				stableUserId: parsed.stableUserId,
+	{
+		const outcome1 = yield* Effect.sync(() => {
+			const parsed = JSON.parse(stored)
+			if (isWebAuthnChallenge(parsed)) {
+				return [
+					'return',
+					{
+						challenge: parsed.challenge,
+						webauthnUserId: parsed.webauthnUserId,
+						stableUserId: parsed.stableUserId,
+					},
+				] as const
 			}
-		}
-	} catch {
-		return null
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+					return ['return', null] as const
+				}),
+			),
+		)
+		if (outcome1) return outcome1[1]
 	}
 
 	return null
-}
+})
 
 /**
  * The relying party is derived from the request host so local dev,
