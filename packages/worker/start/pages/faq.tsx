@@ -108,8 +108,8 @@ const faqItems: ReadonlyArray<FaqItem> = [
 					Email{' '}
 					<SiteLink href="mailto:support@kody.codes">
 						support@kody.codes
-					</SiteLink>{' '}
-					— we&rsquo;re shaping that and want to hear what you need.
+					</SiteLink>
+					. We&rsquo;re shaping that and want to hear what you need.
 				</p>
 				<p>
 					<SiteLink href={routes.community.href()}>Public packages</SiteLink>
@@ -123,8 +123,8 @@ const faqItems: ReadonlyArray<FaqItem> = [
 		answer: (
 			<>
 				<p>
-					Your agent cannot read the key. No capability returns a secret value —
-					there is deliberately no <code>secret_get</code>.
+					Your agent cannot read the key. No capability returns a secret value.
+					There is deliberately no <code>secret_get</code>.
 				</p>
 				<p>
 					Code and the agent refer to secrets by name. Kody substitutes them at
