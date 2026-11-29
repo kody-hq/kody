@@ -64,7 +64,9 @@ const mockModule = vi.hoisted(() => {
 		createEmptySearchUnifiedResult,
 		emptySearchRows,
 		memoryResult,
-		resolvePublicUsername: vi.fn(async (..._args: Array<unknown>) => 'user'),
+		resolvePublicUsername: vi.fn((..._args: Array<unknown>) =>
+			Effect.sync(() => 'user'),
+		),
 		resolvePackageIdentitySearch: vi.fn(async (..._args: Array<unknown>) => ({
 			recognized: false,
 		})),
@@ -77,8 +79,14 @@ const mockModule = vi.hoisted(() => {
 		loadRelevantMemoriesForTool: vi.fn(async (..._args: Array<unknown>) =>
 			memoryResult(),
 		),
-		consumeSearchRateLimit: vi.fn(async (..._args: Array<unknown>) => 'free'),
-		getUserPlan: vi.fn(async (..._args: Array<unknown>) => 'free'),
+		consumeSearchRateLimit: vi.fn(
+			(..._args: Array<unknown>): Effect.Effect<string, unknown> =>
+				Effect.succeed('free'),
+		),
+		getUserPlan: vi.fn(
+			(..._args: Array<unknown>): Effect.Effect<string, unknown> =>
+				Effect.succeed('free'),
+		),
 	}
 })
 
@@ -138,7 +146,7 @@ vi.mock('#worker/search-rate-limit.ts', async (importOriginal) => {
 const { executeSearchList } = await import('./search-execution.ts')
 
 type EmbedInput = {
-	embedText?: (text: string) => Promise<Array<number>>
+	embedText?: (text: string) => Effect.Effect<Array<number>, unknown>
 	query: string
 	memoryContext?: { query?: string }
 }
@@ -201,14 +209,14 @@ test('executeSearchList embeds each distinct text once and starts the query embe
 		async (...args: Array<unknown>) => {
 			const input = args[0] as EmbedInput
 			const text = input.memoryContext?.query ?? 'skills'
-			await input.embedText?.(text)
+			if (input.embedText) await Effect.runPromise(input.embedText(text))
 			return mockModule.memoryResult(text)
 		},
 	)
 	mockModule.searchUnified.mockImplementation(
 		async (...args: Array<unknown>) => {
 			const input = args[0] as EmbedInput
-			await input.embedText?.('skills')
+			if (input.embedText) await Effect.runPromise(input.embedText('skills'))
 			return mockModule.createEmptySearchUnifiedResult()
 		},
 	)
@@ -251,7 +259,8 @@ test('executeSearchList does not leak an unhandled rejection when the ranking em
 		mockModule.searchUnified.mockImplementation(
 			async (...args: Array<unknown>) => {
 				const input = args[0] as EmbedInput
-				await input.embedText?.(input.query)
+				if (input.embedText)
+					await Effect.runPromise(input.embedText(input.query))
 				return mockModule.createEmptySearchUnifiedResult()
 			},
 		)
@@ -287,11 +296,10 @@ test('executeSearchList does not prefetch an embedding for domain-overview or in
 
 test('executeSearchList reads the Jev plan fresh while the rate limit runs', async () => {
 	const rateLimit = gate()
-	mockModule.consumeSearchRateLimit.mockImplementationOnce(async () => {
-		await rateLimit.promise
-		return 'free'
-	})
-	mockModule.getUserPlan.mockResolvedValueOnce('pro')
+	mockModule.consumeSearchRateLimit.mockImplementationOnce(() =>
+		Effect.promise(() => rateLimit.promise).pipe(Effect.as('free' as const)),
+	)
+	mockModule.getUserPlan.mockReturnValueOnce(Effect.succeed('pro'))
 	const env = { APP_DB: {}, WRANGLER_IS_LOCAL_DEV: 'true' } as unknown as Env
 	const searching = search(env)
 	await vi.waitFor(() => {
@@ -304,7 +312,7 @@ test('executeSearchList reads the Jev plan fresh while the rate limit runs', asy
 	)
 
 	mockModule.searchUnified.mockClear()
-	mockModule.getUserPlan.mockRejectedValueOnce(new Error('d1 blip'))
+	mockModule.getUserPlan.mockReturnValueOnce(Effect.fail(new Error('d1 blip')))
 	await search(env, { conversationId: 'conv-search-plan-blip' })
 	expect(mockModule.searchUnified).toHaveBeenCalledTimes(1)
 	expect(mockModule.searchUnified).not.toHaveBeenCalledWith(
@@ -313,13 +321,15 @@ test('executeSearchList reads the Jev plan fresh while the rate limit runs', asy
 })
 
 test('executeSearchList fails closed before ranking when the abuse rate limit rejects', async () => {
-	mockModule.consumeSearchRateLimit.mockRejectedValueOnce(
-		new SearchRateLimit.SearchRateLimitError({
-			window: 'burst',
-			retryAfterSeconds: 60,
-			limit: 80,
-			plan: 'free',
-		}),
+	mockModule.consumeSearchRateLimit.mockReturnValueOnce(
+		Effect.fail(
+			new SearchRateLimit.SearchRateLimitError({
+				window: 'burst',
+				retryAfterSeconds: 60,
+				limit: 80,
+				plan: 'free',
+			}),
+		),
 	)
 	const embed = vi.fn(async () => ({
 		data: [deterministicEmbedding('should-not-embed')],
@@ -336,8 +346,8 @@ test('executeSearchList fails closed before ranking when the abuse rate limit re
 test('executeSearchList pairs team org OwnerId with blank entitlement email', async () => {
 	const teamOrgId = 'b'.repeat(64) as ReturnType<typeof ownerIdFromStored>
 	const actorId = ownerIdFromStored('user-1')
-	mockModule.getUserPlan.mockResolvedValueOnce('max')
-	mockModule.consumeSearchRateLimit.mockResolvedValueOnce('max')
+	mockModule.getUserPlan.mockReturnValueOnce(Effect.succeed('max'))
+	mockModule.consumeSearchRateLimit.mockReturnValueOnce(Effect.succeed('max'))
 	await search(
 		{ APP_DB: {}, WRANGLER_IS_LOCAL_DEV: 'true' } as unknown as Env,
 		{

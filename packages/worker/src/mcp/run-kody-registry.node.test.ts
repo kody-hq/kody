@@ -56,13 +56,15 @@ vi.mock('#worker/package-runtime/module-graph.ts', async () => {
 	)
 	return {
 		...actual,
-		buildKodyModuleBundle: vi.fn(async () => ({
-			mainModule: 'entry.js',
-			modules: {
-				'entry.js':
-					'export default async function main(input = {}) { return input }',
-			},
-		})),
+		buildKodyModuleBundle: vi.fn(() =>
+			Effect.sync(() => ({
+				mainModule: 'entry.js',
+				modules: {
+					'entry.js':
+						'export default async function main(input = {}) { return input }',
+				},
+			})),
+		),
 	}
 })
 
@@ -85,7 +87,7 @@ function requireFn<Fn>(fns: Record<string, Fn>, name: string): Fn {
 	return fn
 }
 type Providers = Array<{ fns: ProviderFns }>
-type CapabilityRegistry = Awaited<
+type CapabilityRegistry = Effect.Success<
 	ReturnType<typeof registryModule.getCapabilityRegistryForContext>
 >
 
@@ -107,7 +109,7 @@ function registryWith(capability: {
 	idempotent: boolean
 	inputSchema: Record<string, unknown>
 	outputSchema: Record<string, unknown>
-	handler: (args: Record<string, unknown>) => Promise<unknown>
+	handler: (args: Record<string, unknown>) => Effect.Effect<unknown>
 }) {
 	const entry = { keywords: [], destructive: false, ...capability }
 	return {
@@ -137,7 +139,7 @@ const secretSetRegistry = () =>
 			required: ['name', 'value'],
 		},
 		outputSchema: { type: 'object', properties: { name: { type: 'string' } } },
-		handler: async (args) => ({ name: args.name }),
+		handler: (args) => Effect.succeed({ name: args.name }),
 	})
 
 const meCaller = () =>
@@ -155,7 +157,9 @@ const meCaller = () =>
 // Runs resolve each run package's app location; these fixtures have no saved
 // package rows unless a test says so.
 beforeEach(() => {
-	vi.spyOn(packageRepo, 'listSavedPackagesByIdsInAnyOrg').mockResolvedValue([])
+	vi.spyOn(packageRepo, 'listSavedPackagesByIdsInAnyOrg').mockReturnValue(
+		Effect.succeed([]),
+	)
 })
 
 function mockExecutor(
@@ -257,9 +261,10 @@ test('buildKodyToolContext forwards localExecuteHop to capability handlers only 
 					readOnly: true,
 					idempotent: true,
 					inputSchema: { type: 'object', properties: {} },
-					handler: async (_args, ctx) => ({
-						localExecuteHop: ctx.localExecuteHop ?? null,
-					}),
+					handler: (_args, ctx) =>
+						Effect.succeed({
+							localExecuteHop: ctx.localExecuteHop ?? null,
+						}),
 				}),
 			],
 		},
@@ -310,7 +315,7 @@ test('a kody.mcp call for a tool the saved list lacks refreshes the server once,
 				toolName,
 			},
 			inputSchema: { type: 'object', properties: {} },
-			handler: async (args) => ({ toolName, args }),
+			handler: (args) => Effect.succeed({ toolName, args }),
 		})
 	const registryWith = (...toolNames: Array<string>) =>
 		buildCapabilityRegistry([
@@ -323,15 +328,16 @@ test('a kody.mcp call for a tool the saved list lacks refreshes the server once,
 	const refreshes: Array<string> = []
 	let refreshState = 'ready'
 	vi.spyOn(mcpHubClient, 'createMcpClientHubClient').mockReturnValue({
-		refreshServer: async (input: { serverId: string }) => {
-			refreshes.push(input.serverId)
-			return { state: refreshState, toolCount: 2, error: null }
-		},
+		refreshServer: (input: { serverId: string }) =>
+			Effect.sync(() => {
+				refreshes.push(input.serverId)
+				return { state: refreshState, toolCount: 2, error: null }
+			}),
 	} as unknown as ReturnType<typeof mcpHubClient.createMcpClientHubClient>)
 	// The registry Kody reads after the refresh has the server's new tool.
 	const reads = vi
 		.spyOn(registryModule, 'getCapabilityRegistryForContext')
-		.mockResolvedValue(registryWith('set_pin', 'new_tool'))
+		.mockReturnValue(Effect.succeed(registryWith('set_pin', 'new_tool')))
 	const callerContext = createMcpCallerContext({
 		source: { kind: 'mcp-oauth' },
 		baseUrl: 'https://example.com',
@@ -405,7 +411,7 @@ test('buildKodyFns rejects role-gated capabilities even when passed an unfiltere
 					idempotent: true,
 					requiredRole: 'admin',
 					inputSchema: { type: 'object', properties: {} },
-					handler: async () => ({ ok: true }),
+					handler: () => Effect.succeed({ ok: true }),
 				}),
 			],
 		},
@@ -685,8 +691,8 @@ test('buildKodyFns updates package jobs through production-shaped bindings', asy
 
 test('buildKodyFns tracks secretSet values and runModuleWithRegistry redacts them from cyclic results and logs', async () => {
 	silenceIncidentalRuntimeWarnings()
-	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockResolvedValue(
-		secretSetRegistry(),
+	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockReturnValue(
+		Effect.succeed(secretSetRegistry()),
 	)
 	const callerContext = createMcpCallerContext({
 		source: { kind: 'mcp-oauth' },
@@ -772,17 +778,19 @@ export default async function run() {
 
 test('buildKodyFns rejects package storage kody tools that collide with capabilities', async () => {
 	silenceIncidentalRuntimeWarnings()
-	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockResolvedValue(
-		registryWith({
-			name: 'packageStorageGet',
-			domain: 'storage',
-			description: 'Capability that collides with a package storage helper.',
-			readOnly: true,
-			idempotent: true,
-			inputSchema: { type: 'object', properties: {} },
-			outputSchema: { type: 'object', properties: {} },
-			handler: async () => ({ ok: true }),
-		}),
+	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockReturnValue(
+		Effect.succeed(
+			registryWith({
+				name: 'packageStorageGet',
+				domain: 'storage',
+				description: 'Capability that collides with a package storage helper.',
+				readOnly: true,
+				idempotent: true,
+				inputSchema: { type: 'object', properties: {} },
+				outputSchema: { type: 'object', properties: {} },
+				handler: () => Effect.succeed({ ok: true }),
+			}),
+		),
 	)
 	const env = {
 		STORAGE_RUNNER: {
@@ -819,8 +827,8 @@ test('buildKodyFns rejects package storage kody tools that collide with capabili
 
 test('packageStorage keys StorageRunner by the bound org, not the caller person', async () => {
 	silenceIncidentalRuntimeWarnings()
-	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockResolvedValue(
-		emptyRegistry,
+	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockReturnValue(
+		Effect.succeed(emptyRegistry),
 	)
 	const names: Array<string> = []
 	const env = {
@@ -891,32 +899,37 @@ test('runModuleWithRegistry forwards package context and resolves package secret
 			storageId: 'package-123',
 		},
 	})
-	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockResolvedValue(
-		emptyRegistry,
+	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockReturnValue(
+		Effect.succeed(emptyRegistry),
 	)
 	const mountedRef =
 		'{{secret:discordBotTokenKentPersonalAutomation|scope=user}}'
 	const resolveMountedSpy = vi
 		.spyOn(credentialDoor, 'resolveCredential')
-		.mockImplementation(async ({ credential }) => {
-			if (credential.use !== 'package-secret-mount') {
-				throw new Error(`Unexpected credential use: ${credential.use}`)
-			}
-			const { alias } = credential
-			if (alias === 'missing-token') {
-				throw new PackageSecretMountError(
-					'Secret "missing-token" was not found.',
-				)
-			}
-			return {
-				alias,
-				name: 'discordBotTokenKentPersonalAutomation',
-				ref: mountedRef,
-				scope: 'user',
-				packageId: 'package-123',
-				kodyId: 'discord-gateway',
-			}
-		})
+		.mockImplementation(({ credential }) =>
+			Effect.try({
+				try: () => {
+					if (credential.use !== 'package-secret-mount') {
+						throw new Error(`Unexpected credential use: ${credential.use}`)
+					}
+					const { alias } = credential
+					if (alias === 'missing-token') {
+						throw new PackageSecretMountError(
+							'Secret "missing-token" was not found.',
+						)
+					}
+					return {
+						alias,
+						name: 'discordBotTokenKentPersonalAutomation',
+						ref: mountedRef,
+						scope: 'user' as const,
+						packageId: 'package-123',
+						kodyId: 'discord-gateway',
+					}
+				},
+				catch: (cause) => cause,
+			}),
+		)
 	const executor = mockExecutor()
 
 	const result = await runEdge(
@@ -983,8 +996,8 @@ test('runModuleWithRegistry records execute interpretable class only on execute-
 		.mockReturnValue(Effect.void)
 	const { env } = envWithBundleIsolate()
 	const callerContext = meCaller()
-	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockResolvedValue(
-		emptyRegistry,
+	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockReturnValue(
+		Effect.succeed(emptyRegistry),
 	)
 	const executor = mockExecutor()
 	const packageContext = { packageId: 'pkg-1', kodyId: 'bot' }
@@ -1043,36 +1056,40 @@ export default async function main() { return await whatShipped({}) }`
 test('runModuleWithRegistry passes each run package its hosted app URL', async () => {
 	silenceIncidentalRuntimeWarnings()
 	const env = { PACKAGE_APP_BASE_URL: 'https://kody.run' } as unknown as Env
-	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockResolvedValue(
-		emptyRegistry,
+	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockReturnValue(
+		Effect.succeed(emptyRegistry),
 	)
 	vi.spyOn(packageRepo, 'listSavedPackagesByIdsInAnyOrg').mockImplementation(
-		async (_db, packageIds) =>
-			[...packageIds].map(
-				(packageId) =>
-					({
-						id: packageId,
-						name: packageId === 'pkg-rooms' ? '@kody/rooms' : '@kody/lib',
-						hasApp: packageId === 'pkg-rooms',
-					}) as SavedPackageRecord,
+		(_db, packageIds) =>
+			Effect.sync(() =>
+				[...packageIds].map(
+					(packageId) =>
+						({
+							id: packageId,
+							name: packageId === 'pkg-rooms' ? '@kody/rooms' : '@kody/lib',
+							hasApp: packageId === 'pkg-rooms',
+						}) as SavedPackageRecord,
+				),
 			),
 	)
-	vi.spyOn(packageAppProfileHost, 'hasProfilePackageApp').mockResolvedValue(
-		false,
+	vi.spyOn(packageAppProfileHost, 'hasProfilePackageApp').mockReturnValue(
+		Effect.succeed(false),
 	)
 	const executor = mockExecutor()
-	vi.mocked(moduleGraph.buildKodyModuleBundle).mockImplementation(async () => ({
-		mainModule: 'entry.js',
-		modules: { 'entry.js': 'export default async function main() {}' },
-		dependencies: [
-			{
-				sourceId: 'source-lib',
-				publishedCommit: 'c1',
-				kodyId: 'lib',
-				packageId: 'pkg-lib',
-			},
-		],
-	}))
+	vi.mocked(moduleGraph.buildKodyModuleBundle).mockImplementation(() =>
+		Effect.sync(() => ({
+			mainModule: 'entry.js',
+			modules: { 'entry.js': 'export default async function main() {}' },
+			dependencies: [
+				{
+					sourceId: 'source-lib',
+					publishedCommit: 'c1',
+					kodyId: 'lib',
+					packageId: 'pkg-lib',
+				},
+			],
+		})),
+	)
 	await runEdge(
 		runModuleWithRegistry(
 			env,
@@ -1101,12 +1118,12 @@ test('runModuleWithRegistry keeps WorkerCode stable across params and packageCon
 	silenceIncidentalRuntimeWarnings()
 	const env = {} as Env
 	const callerContext = meCaller()
-	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockResolvedValue(
-		emptyRegistry,
+	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockReturnValue(
+		Effect.succeed(emptyRegistry),
 	)
 	const executor = mockExecutor()
-	vi.mocked(moduleGraph.buildKodyModuleBundle).mockImplementation(
-		async (input) => ({
+	vi.mocked(moduleGraph.buildKodyModuleBundle).mockImplementation((input) =>
+		Effect.sync(() => ({
 			mainModule: 'entry.js',
 			modules: {
 				'entry.js':
@@ -1114,7 +1131,7 @@ test('runModuleWithRegistry keeps WorkerCode stable across params and packageCon
 					'export default async function main() { return null }',
 			},
 			dependencies: [],
-		}),
+		})),
 	)
 
 	const code = `import { kody } from 'kody:runtime'
@@ -1207,15 +1224,17 @@ test('runModuleWithRegistry gives each run its own gateway executionId', async (
 	silenceIncidentalRuntimeWarnings()
 	const env = {} as Env
 	const callerContext = meCaller()
-	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockResolvedValue(
-		emptyRegistry,
+	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockReturnValue(
+		Effect.succeed(emptyRegistry),
 	)
 	const executor = mockExecutor()
-	vi.mocked(moduleGraph.buildKodyModuleBundle).mockResolvedValue({
-		mainModule: 'entry.js',
-		modules: { 'entry.js': 'export default async function main() {}' },
-		dependencies: [],
-	})
+	vi.mocked(moduleGraph.buildKodyModuleBundle).mockReturnValue(
+		Effect.succeed({
+			mainModule: 'entry.js',
+			modules: { 'entry.js': 'export default async function main() {}' },
+			dependencies: [],
+		}),
+	)
 	const code = 'export default async function main() { return null }'
 	await runEdge(runModuleWithRegistry(env, callerContext, code))
 	await runEdge(runModuleWithRegistry(env, callerContext, code))
@@ -1243,15 +1262,14 @@ test('runModuleWithRegistry begins a run before bundling and records a clear tim
 		.mockReturnValue(handle)
 	const finishSpy = vi
 		.spyOn(runRecords, 'finishRunRecord')
-		.mockResolvedValue(undefined as never)
+		.mockReturnValue(Effect.succeed(undefined as never))
 	try {
 		vi.mocked(moduleGraph.buildKodyModuleBundle).mockImplementation(
-			() => new Promise(() => {}),
+			() => Effect.never,
 		)
-		vi.spyOn(
-			registryModule,
-			'getCapabilityRegistryForContext',
-		).mockResolvedValue(emptyRegistry)
+		vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockReturnValue(
+			Effect.succeed(emptyRegistry),
+		)
 
 		const pending = runEdge(
 			runModuleWithRegistry(
@@ -1294,15 +1312,15 @@ test('runModuleWithRegistry begins a run before bundling and records a clear tim
 		beginSpy.mockRestore()
 		finishSpy.mockRestore()
 		vi.mocked(moduleGraph.buildKodyModuleBundle).mockReset()
-		vi.mocked(moduleGraph.buildKodyModuleBundle).mockImplementation(
-			async () => ({
+		vi.mocked(moduleGraph.buildKodyModuleBundle).mockImplementation(() =>
+			Effect.sync(() => ({
 				mainModule: 'entry.js',
 				modules: {
 					'entry.js':
 						'export default async function main(input = {}) { return input }',
 				},
 				dependencies: [],
-			}),
+			})),
 		)
 	}
 })
@@ -1338,8 +1356,8 @@ test('credential needs come from entry closures, never a pinned dependency', () 
 
 test('runModuleWithRegistry bundles saved package and npm imports in a throwaway isolate', async () => {
 	silenceIncidentalRuntimeWarnings()
-	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockResolvedValue(
-		emptyRegistry,
+	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockReturnValue(
+		Effect.succeed(emptyRegistry),
 	)
 	mockExecutor()
 	const { env, isolateNames } = envWithBundleIsolate()
@@ -1393,8 +1411,8 @@ export default async function main() { return z.string().parse('ok') }`,
 
 test('runModuleWithRegistry refuses a bundle that exceeds the build isolate limits and points at execute --local', async () => {
 	silenceIncidentalRuntimeWarnings()
-	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockResolvedValue(
-		emptyRegistry,
+	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockReturnValue(
+		Effect.succeed(emptyRegistry),
 	)
 	const executor = mockExecutor()
 	const handle = {
@@ -1406,7 +1424,7 @@ test('runModuleWithRegistry refuses a bundle that exceeds the build isolate limi
 	}
 	const finishSpy = vi
 		.spyOn(runRecords, 'finishRunRecord')
-		.mockResolvedValue(true)
+		.mockReturnValue(Effect.succeed(true))
 	const { env } = envWithBundleIsolate(async () => {
 		throw new Error(durableObjectIsolateMemoryResetMessage)
 	})
@@ -1442,16 +1460,18 @@ export default async function main() { return z.string().parse('ok') }`,
 
 test('runModuleWithRegistry keeps a build failure from the isolate a caller error with its message', async () => {
 	silenceIncidentalRuntimeWarnings()
-	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockResolvedValue(
-		emptyRegistry,
+	vi.spyOn(registryModule, 'getCapabilityRegistryForContext').mockReturnValue(
+		Effect.succeed(emptyRegistry),
 	)
 	mockExecutor()
-	vi.mocked(moduleGraph.buildKodyModuleBundle).mockRejectedValueOnce(
-		new McpCallerError('Saved package "@you/missing" was not found.'),
+	vi.mocked(moduleGraph.buildKodyModuleBundle).mockReturnValueOnce(
+		Effect.fail(
+			new McpCallerError('Saved package "@you/missing" was not found.'),
+		),
 	)
 	const finishSpy = vi
 		.spyOn(runRecords, 'finishRunRecord')
-		.mockResolvedValue(true)
+		.mockReturnValue(Effect.succeed(true))
 	const { env } = envWithBundleIsolate()
 
 	const result = await runEdge(

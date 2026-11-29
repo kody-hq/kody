@@ -31,7 +31,9 @@ const runMemoryPersonalizeCopy = (
 ) => runEdge(runMemoryPersonalizeCopyEffect(...args))
 
 vi.mock('#worker/entitlements/service.ts', () => ({
-	assertWithinStorageBytesEntitlement: vi.fn(async () => undefined),
+	assertWithinStorageBytesEntitlement: vi.fn(() =>
+		Effect.sync(() => undefined),
+	),
 	estimateEntitlementStorageEntryByteDelta: () => 1,
 }))
 
@@ -57,8 +59,10 @@ async function createDb() {
 		}
 		return originalPrepare(query)
 	}) as typeof db.prepare
-	await ensureOrgsTestSchema(db)
-	await ensureUsersTestSchema({ db, columns: ['avatar_key'] })
+	await Effect.runPromise(ensureOrgsTestSchema(db))
+	await Effect.runPromise(
+		ensureUsersTestSchema({ db, columns: ['avatar_key'] }),
+	)
 	sqlite.exec(`
 		CREATE TABLE IF NOT EXISTS mcp_memories (
 			id TEXT PRIMARY KEY NOT NULL,
@@ -133,13 +137,17 @@ test('listMemoryReadersForOrgMemory includes owners and memory grant subjects', 
 		email: 'guest@example.com',
 		personId: guest,
 	})
-	await provisionPersonalOrg(db, { stableUserId: ada, username: 'ada' })
-	const created = await createOrganization(db, {} as Env, {
-		personId: ada,
-		audit: createTestOrgAuditWriter(),
-		slug: 'zeta-memory-co',
-		displayName: 'Zeta Memory Co',
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(db, { stableUserId: ada, username: 'ada' }),
+	)
+	const created = await Effect.runPromise(
+		createOrganization(db, {} as Env, {
+			personId: ada,
+			audit: createTestOrgAuditWriter(),
+			slug: 'zeta-memory-co',
+			displayName: 'Zeta Memory Co',
+		}),
+	)
 	if (!created.ok) throw new Error(created.error)
 	const org = await db
 		.prepare(`SELECT id FROM orgs WHERE slug = 'zeta-memory-co'`)
@@ -193,13 +201,17 @@ test('runMemoryPersonalizeCopy copies to readers, skips content duplicates, and 
 		email: 'ada-copy@example.com',
 		personId: ada,
 	})
-	await provisionPersonalOrg(db, { stableUserId: ada, username: 'ada-copy' })
-	const created = await createOrganization(db, {} as Env, {
-		personId: ada,
-		audit: createTestOrgAuditWriter(),
-		slug: 'beta-co',
-		displayName: 'Beta',
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(db, { stableUserId: ada, username: 'ada-copy' }),
+	)
+	const created = await Effect.runPromise(
+		createOrganization(db, {} as Env, {
+			personId: ada,
+			audit: createTestOrgAuditWriter(),
+			slug: 'beta-co',
+			displayName: 'Beta',
+		}),
+	)
 	if (!created.ok) throw new Error(created.error)
 	const org = await db
 		.prepare(`SELECT id FROM orgs WHERE slug = 'beta-co'`)
@@ -298,13 +310,17 @@ test('runMemoryPersonalizeCopy resumes an org via memoryCursor when memoryLimitP
 		email: 'ada-page@example.com',
 		personId: ada,
 	})
-	await provisionPersonalOrg(db, { stableUserId: ada, username: 'ada-page' })
-	const created = await createOrganization(db, {} as Env, {
-		personId: ada,
-		audit: createTestOrgAuditWriter(),
-		slug: 'page-co',
-		displayName: 'Page Co',
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(db, { stableUserId: ada, username: 'ada-page' }),
+	)
+	const created = await Effect.runPromise(
+		createOrganization(db, {} as Env, {
+			personId: ada,
+			audit: createTestOrgAuditWriter(),
+			slug: 'page-co',
+			displayName: 'Page Co',
+		}),
+	)
 	if (!created.ok) throw new Error(created.error)
 	const org = await db
 		.prepare(`SELECT id FROM orgs WHERE slug = 'page-co'`)

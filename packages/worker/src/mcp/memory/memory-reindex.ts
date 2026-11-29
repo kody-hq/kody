@@ -1,3 +1,4 @@
+// effect-edge: vector reindex page callback returns a Promise
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
@@ -37,35 +38,31 @@ export const reindexMemoryVectors = Effect.fn(
 	}
 
 	return yield* reindexPagedVectorRows({
-			env,
-			index,
-			kind: 'memory',
-			pageSize: reindexPageSize,
-			afterId: options?.afterId,
-			deadlineMs: options?.deadlineMs,
-			force: options?.force,
-			// Remove runEdge when: vectorize/reindex-sweep migrates to Effect.
-			listPage: ({ afterId, limit }) =>
+		env,
+		index,
+		kind: 'memory',
+		pageSize: reindexPageSize,
+		afterId: options?.afterId,
+		deadlineMs: options?.deadlineMs,
+		force: options?.force,
+		// effect-migration: needs packages/worker/src/vectorize/reindex-sweep.ts:reindexPagedVectorRows accept Effect page callbacks
+		listPage: ({ afterId, limit }) =>
+			runEdge(
 				runD1WithRetry(() =>
-					runEdge(
-						listMemoriesPage({
-							db: env.APP_DB,
-							afterId,
-							limit,
-						}),
-					),
+					runEdge(listMemoriesPage({ db: env.APP_DB, afterId, limit })),
 				),
-			rowId: (row) => row.id,
-			toCandidate: (row) => ({
-				id: memoryVectorId(row.id),
-				text: buildMemoryEmbedTextFromRow(row),
-				namespace: userVectorNamespace(row.user_id),
-				metadata: {
-					kind: 'memory',
-					userId: row.user_id,
-					status: row.status,
-					...(row.category ? { category: row.category } : {}),
-				},
-			}),
-		})
+			),
+		rowId: (row) => row.id,
+		toCandidate: (row) => ({
+			id: memoryVectorId(row.id),
+			text: buildMemoryEmbedTextFromRow(row),
+			namespace: userVectorNamespace(row.user_id),
+			metadata: {
+				kind: 'memory',
+				userId: row.user_id,
+				status: row.status,
+				...(row.category ? { category: row.category } : {}),
+			},
+		}),
+	})
 })

@@ -5,7 +5,6 @@
  */
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type {
 	OwnerId,
@@ -113,11 +112,11 @@ export const listMemoryReadersForOrgMemory = Effect.fn(
 	}
 
 	const orgGrants = yield* listGrants({
-			db: input.db,
-			orgId: input.orgId,
-			resourceType: 'org',
-			resourceId: input.orgId,
-		})
+		db: input.db,
+		orgId: input.orgId,
+		resourceType: 'org',
+		resourceId: input.orgId,
+	})
 	for (const grant of orgGrants) {
 		if (!grantIncludesMemoryRead(grant.permissions)) continue
 		const subjectType = grant.subjectType
@@ -133,11 +132,11 @@ export const listMemoryReadersForOrgMemory = Effect.fn(
 	}
 
 	const memoryGrants = yield* listGrants({
-			db: input.db,
-			orgId: input.orgId,
-			resourceType: 'memory',
-			resourceId: input.memoryId,
-		})
+		db: input.db,
+		orgId: input.orgId,
+		resourceType: 'memory',
+		resourceId: input.memoryId,
+	})
 	for (const grant of memoryGrants) {
 		if (!grantIncludesMemoryRead(grant.permissions)) continue
 		const subjectType = grant.subjectType
@@ -168,9 +167,7 @@ export const listTeamOrgsPage = Effect.fn(
 		const filtered: Array<{ id: string; slug: string | null }> = []
 		for (const orgId of input.orgIds) {
 			if (input.afterOrgId && orgId <= input.afterOrgId) continue
-			if (
-				yield* isPersonalOrg(input.db, orgId)
-			) {
+			if (yield* isPersonalOrg(input.db, orgId)) {
 				continue
 			}
 			// Alias `o.id` so this is not mistaken for the account write-lease
@@ -294,7 +291,10 @@ const copyOneMemoryToPerson = Effect.fn(
 	personId: PersonId
 	dryRun: boolean
 }) {
-	const toOrgId = yield* loadPersonalOrgIdForPerson(input.env.APP_DB, input.personId)
+	const toOrgId = yield* loadPersonalOrgIdForPerson(
+		input.env.APP_DB,
+		input.personId,
+	)
 	const provenanceUri = legacyOrgMemoryProvenanceUri(
 		input.fromOrgId,
 		input.source.id,
@@ -364,50 +364,48 @@ const copyOneMemoryToPerson = Effect.fn(
 	}
 
 	yield* withAccountWriteLease({
-			db: input.env.APP_DB,
-			stableUserId: toOrgId,
-			env: input.env,
-			// Remove runEdge when: account/deletion-state migrates to Effect.
-			write: () =>
-				runEdge(
-					Effect.gen(function* () {
-						const email = yield* personEmailForEntitlement(
-							input.env.APP_DB,
-							input.personId,
-						)
-						yield* assertWithinStorageBytesEntitlement({
-									db: input.env.APP_DB,
-									env: input.env,
-									userId: toOrgId,
-									email,
-									requested: estimateEntitlementStorageEntryByteDelta({
-										next: {
-											key: row.id,
-											value: {
-												category: row.category,
-												status: row.status,
-												subject: row.subject,
-												summary: row.summary,
-												details: row.details,
-												tagsJson: row.tags_json,
-												sourceUrisJson: row.source_uris_json,
-												dedupeKey: row.dedupe_key,
-											},
-										},
-										existing: null,
-									}),
-								})
-						yield* insertMemory(input.env.APP_DB, row)
-						yield* upsertMemoryVector(input.env, {
-							memoryId: row.id,
-							userId: toOrgId,
-							category: row.category,
-							status: row.status,
-							embedText: buildMemoryEmbedTextFromRow(row),
-						})
+		db: input.env.APP_DB,
+		stableUserId: toOrgId,
+		env: input.env,
+
+		write: () =>
+			Effect.gen(function* () {
+				const email = yield* personEmailForEntitlement(
+					input.env.APP_DB,
+					input.personId,
+				)
+				yield* assertWithinStorageBytesEntitlement({
+					db: input.env.APP_DB,
+					env: input.env,
+					userId: toOrgId,
+					email,
+					requested: estimateEntitlementStorageEntryByteDelta({
+						next: {
+							key: row.id,
+							value: {
+								category: row.category,
+								status: row.status,
+								subject: row.subject,
+								summary: row.summary,
+								details: row.details,
+								tagsJson: row.tags_json,
+								sourceUrisJson: row.source_uris_json,
+								dedupeKey: row.dedupe_key,
+							},
+						},
+						existing: null,
 					}),
-				),
-		})
+				})
+				yield* insertMemory(input.env.APP_DB, row)
+				yield* upsertMemoryVector(input.env, {
+					memoryId: row.id,
+					userId: toOrgId,
+					category: row.category,
+					status: row.status,
+					embedText: buildMemoryEmbedTextFromRow(row),
+				})
+			}),
+	})
 
 	return {
 		sourceMemoryId: input.source.id,

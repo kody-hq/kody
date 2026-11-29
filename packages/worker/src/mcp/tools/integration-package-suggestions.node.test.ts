@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -174,37 +175,39 @@ test('integration package suggestions stay same-provider, user-first, and capped
 		'github-actions',
 	])
 
-	mockModule.searchCommunityListings.mockResolvedValueOnce([
-		createCommunityListing({
-			id: 'listing-cursor',
-			kodyId: 'cursor',
-			name: '@kody/cursor',
-			trusted: true,
-			tags: ['cursor'],
-		}),
-		createCommunityListing({
-			id: 'listing-github-untrusted',
-			kodyId: 'github-helpers',
-			name: '@someone/github-helpers',
-			trusted: false,
-			tags: ['github'],
-		}),
-		...(
-			[
-				['listing-github-trusted', 'github', ['github']],
-				['listing-github-pr', 'github-pr', ['github', 'pr']],
-				['listing-github-extra', 'github-extra', ['github']],
-			] as const
-		).map(([id, kodyId, tags]) =>
+	mockModule.searchCommunityListings.mockReturnValueOnce(
+		Effect.succeed([
 			createCommunityListing({
-				id,
-				kodyId,
-				name: `@kody/${kodyId}`,
+				id: 'listing-cursor',
+				kodyId: 'cursor',
+				name: '@kody/cursor',
 				trusted: true,
-				tags: [...tags],
+				tags: ['cursor'],
 			}),
-		),
-	])
+			createCommunityListing({
+				id: 'listing-github-untrusted',
+				kodyId: 'github-helpers',
+				name: '@someone/github-helpers',
+				trusted: false,
+				tags: ['github'],
+			}),
+			...(
+				[
+					['listing-github-trusted', 'github', ['github']],
+					['listing-github-pr', 'github-pr', ['github', 'pr']],
+					['listing-github-extra', 'github-extra', ['github']],
+				] as const
+			).map(([id, kodyId, tags]) =>
+				createCommunityListing({
+					id,
+					kodyId,
+					name: `@kody/${kodyId}`,
+					trusted: true,
+					tags: [...tags],
+				}),
+			),
+		]),
+	)
 	const communityOnly = await suggest(githubIntegration('GitHub'), [
 		createPackageRow({ kodyId: 'notes', name: '@user/notes', tags: ['notes'] }),
 	])
@@ -237,8 +240,8 @@ test('integration package suggestions stay same-provider, user-first, and capped
 	])
 	expect(communityOnly).toHaveLength(maxIntegrationPackageSuggestions)
 
-	mockModule.searchCommunityListings.mockRejectedValueOnce(
-		new Error('community unavailable'),
+	mockModule.searchCommunityListings.mockReturnValueOnce(
+		Effect.fail(new Error('community unavailable')),
 	)
 	expect(await suggest(githubIntegration())).toEqual([])
 })
@@ -263,15 +266,16 @@ test('community suggestions provider-filter before limiting', async () => {
 	})
 	const relevanceOrdered = [...falsePositives, realProviderListing]
 	mockModule.searchCommunityListings.mockImplementationOnce(
-		async (input: {
+		(input: {
 			limit: number
 			resultFilter?: (listing: CommunityListingFixture) => boolean
-		}) => {
-			const providerMatches = input.resultFilter
-				? relevanceOrdered.filter(input.resultFilter)
-				: relevanceOrdered
-			return providerMatches.slice(0, input.limit)
-		},
+		}) =>
+			Effect.sync(() => {
+				const providerMatches = input.resultFilter
+					? relevanceOrdered.filter(input.resultFilter)
+					: relevanceOrdered
+				return providerMatches.slice(0, input.limit)
+			}),
 	)
 
 	expect(await suggest(githubIntegration())).toEqual([

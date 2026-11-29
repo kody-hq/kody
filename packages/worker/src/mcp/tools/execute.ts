@@ -6,7 +6,12 @@ import * as Fiber from 'effect/Fiber'
 import * as Exit from 'effect/Exit'
 import * as Result from 'effect/Result'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	kv as outboundKv,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import { callerOrgSessionAnalyticsEnabled } from '#worker/session-analytics/consent.ts'
 import {
 	importedPackageNames,
@@ -331,13 +336,16 @@ const executeCodeFieldDescription =
 export const registerExecuteTool = Effect.fn('mcp.registerExecuteTool')(
 	function* (agent: McpRegistrationAgent) {
 		const icons = buildKodyToolIcons(agent.getCallerContext().baseUrl)
-		const featureFlags = yield* resolveCallerFeatureFlags(agent.getEnv(), agent.getCallerContext())
+		const featureFlags = yield* resolveCallerFeatureFlags(
+			agent.getEnv(),
+			agent.getCallerContext(),
+		)
 		const executionContextsEnabled =
 			featureFlags[executionContextsFlagKey] === true
 		const sessionAnalyticsEnabled = yield* callerOrgSessionAnalyticsEnabled(
-					agent.getEnv(),
-					agent.getCallerContext(),
-				)
+			agent.getEnv(),
+			agent.getCallerContext(),
+		)
 		agent.server.registerTool(
 			executeTool.name,
 			{
@@ -409,18 +417,18 @@ export function runExecuteToolCall(
 	input: Parameters<typeof runExecuteToolCallUnobserved>[0],
 ) {
 	return observeSessionToolCall({
-			env: input.env,
-			callerContext: input.callerContext,
-			tool: 'execute',
-			conversationId: input.args.conversationId,
-			memoryContext: input.args.memoryContext,
-			waitUntil: input.waitUntil,
-			packageNames:
-				typeof input.args.code === 'string'
-					? importedPackageNames(input.args.code)
-					: [],
-			run: () => runEdge(runExecuteToolCallUnobserved(input)),
-		})
+		env: input.env,
+		callerContext: input.callerContext,
+		tool: 'execute',
+		conversationId: input.args.conversationId,
+		memoryContext: input.args.memoryContext,
+		waitUntil: input.waitUntil,
+		packageNames:
+			typeof input.args.code === 'string'
+				? importedPackageNames(input.args.code)
+				: [],
+		run: () => runEdge(runExecuteToolCallUnobserved(input)),
+	})
 }
 
 const runExecuteToolCallUnobserved = Effect.fn(
@@ -491,7 +499,10 @@ const runExecuteToolCallUnobserved = Effect.fn(
 	const withUsage = yield* attachExecuteUsage(
 		attachWorkerUnits(executionResponse),
 	)
-	const response = yield* attachGuestResultBlock(withUsage, { env, callerContext })
+	const response = yield* attachGuestResultBlock(withUsage, {
+		env,
+		callerContext,
+	})
 	// Detach only after the follow response is built, including the
 	// usage read. A caller cancel before that still stops the sandbox.
 	// Nested-function assignments are invisible to TS control-flow
@@ -533,9 +544,9 @@ const runExecuteToolCallUnobserved = Effect.fn(
 				}),
 			),
 		)
-		return Effect.forkDetach(Effect.raceFirst(Fiber.await(work), deadline), {
+		return Effect.forkDetach({
 			startImmediately: true,
-		})
+		})(Effect.raceFirst(Fiber.await(work), deadline))
 	}
 
 	/**
@@ -593,12 +604,12 @@ const runExecuteToolCallUnobserved = Effect.fn(
 			const usage =
 				claimedUsageForNow(claimedExecuteUsage, now) ??
 				(yield* readExecuteUniqueWorkerUsage({
-						db: env.APP_DB,
-						env,
-						userId: ownerId,
-						email: entitlementEmailForOwner(callerContext, ownerId),
-						now,
-					}).pipe(
+					db: env.APP_DB,
+					env,
+					userId: ownerId,
+					email: entitlementEmailForOwner(callerContext, ownerId),
+					now,
+				}).pipe(
 					Effect.catch((error) =>
 						Effect.sync(() => {
 							console.warn('execute-usage-read-failed', error)
@@ -693,11 +704,11 @@ const runExecuteToolCallUnobserved = Effect.fn(
 			)
 			if (normalizedIdempotencyKey && storageOwnerId) {
 				const existing = yield* getRunRecordByIdempotencyKey({
-						env,
-						userId: storageOwnerId,
-						idempotencyKey: normalizedIdempotencyKey,
-						surface: 'execute',
-					})
+					env,
+					userId: storageOwnerId,
+					idempotencyKey: normalizedIdempotencyKey,
+					surface: 'execute',
+				})
 				if (existing) {
 					const timing = finishToolTiming(timingStart)
 					return buildKeyedExecuteLookupResponse({
@@ -713,36 +724,33 @@ const runExecuteToolCallUnobserved = Effect.fn(
 			// next call even when the tool was registered earlier. Plan lookup overlaps that read. The daily counter is spent
 			// only after the read succeeds — an evaluation failure is
 			// fail-closed and must not consume quota.
-			const liveFlagsWork = yield* Effect.forkChild(
+			const liveFlagsWork = yield* Effect.forkChild({ startImmediately: true })(
 				resolveCallerFeatureFlags(env, callerContext),
-				{ startImmediately: true },
 			)
-			const entitlementPrefetch = callerContext.user?.userId
-				? getCachedUserEntitlement(env.APP_DB, {
-						userId: storageOwnerId,
-						email: entitlementEmail,
-					}).then(
-						() => undefined,
-						() => undefined,
-					)
-				: null
+			if (callerContext.user?.userId) {
+				yield* getCachedUserEntitlement(env.APP_DB, {
+					userId: storageOwnerId,
+					email: entitlementEmail,
+				}).pipe(Effect.ignore, Effect.forkDetach({ startImmediately: true }))
+			}
 			const liveFlags = yield* Fiber.join(liveFlagsWork)
-			const flagFailure = yield* callerFeatureFlagEvaluationFailure(env, callerContext)
+			const flagFailure = yield* callerFeatureFlagEvaluationFailure(
+				env,
+				callerContext,
+			)
 			if (flagFailure) {
 				return yield* Effect.fail(
 					callerFeatureFlagEvaluationError(flagFailure.cause),
 				)
 			}
-			void entitlementPrefetch
 			// Registry assembly starts before quota to overlap the quota check.
 			// It is awaited only after quota and a fresh idempotency claim, so a
 			// denied call does not run bundled package code.
-			const registryWork = yield* Effect.forkDetach(
+			const registryWork = yield* Effect.forkDetach({ startImmediately: true })(
 				getCapabilityRegistryForContext({
-						env,
-						callerContext,
-					}),
-				{ startImmediately: true },
+					env,
+					callerContext,
+				}),
 			)
 			const moduleCode = code?.trim() ? code : undefined
 			if (!moduleCode) {
@@ -790,7 +798,7 @@ const runExecuteToolCallUnobserved = Effect.fn(
 			const deferAdmission =
 				Boolean(claimWorkerDay) && liveFlags[executionContextsFlagKey] === true
 			const startAdmission = () =>
-				Effect.forkDetach(
+				Effect.forkDetach({ startImmediately: true })(
 					claimWorkerDay
 						? Effect.gen(function* () {
 								const repeatKey = yield* executeRepeatKey({
@@ -813,7 +821,6 @@ const runExecuteToolCallUnobserved = Effect.fn(
 								})
 							})
 						: Effect.void,
-					{ startImmediately: true },
 				)
 			let admissionWork = deferAdmission ? null : yield* startAdmission()
 
@@ -828,18 +835,18 @@ const runExecuteToolCallUnobserved = Effect.fn(
 			const executeStartedByLabel = input.startedByLabel?.trim() || null
 			if (normalizedIdempotencyKey && storageOwnerId) {
 				const claim = yield* claimRunRecord({
-						env,
-						userId: storageOwnerId,
-						request: callerContext.request,
-						startedByLabel: executeStartedByLabel,
-						context: {
-							surface: 'execute',
-							name: null,
-							storageId: activeStorageId,
-							idempotencyKey: normalizedIdempotencyKey,
-							metadata: executeRunMetadata,
-						},
-					})
+					env,
+					userId: storageOwnerId,
+					request: callerContext.request,
+					startedByLabel: executeStartedByLabel,
+					context: {
+						surface: 'execute',
+						name: null,
+						storageId: activeStorageId,
+						idempotencyKey: normalizedIdempotencyKey,
+						metadata: executeRunMetadata,
+					},
+				})
 				if (!claim) {
 					return yield* Effect.fail(
 						new Error(
@@ -885,8 +892,8 @@ const runExecuteToolCallUnobserved = Effect.fn(
 					runId: claimedRunHandle.id,
 					idempotencyKey: runRowOwned ? normalizedIdempotencyKey : null,
 				})
-				if (waitUntil) waitUntil(recorded)
-				else void recorded
+				if (waitUntil) waitUntil(runEdge(recorded))
+				else yield* Effect.forkDetach({ startImmediately: true })(recorded)
 			}
 
 			// Registry assembly and memory retrieval can run package code.
@@ -906,20 +913,20 @@ const runExecuteToolCallUnobserved = Effect.fn(
 					const handle = claimedRunHandle
 					if (!handle) return
 					const current = yield* getRunRecord({
-							env,
-							userId: handle.userId,
-							runId: handle.id,
-						}).pipe(Effect.orElseSucceed(() => null))
+						env,
+						userId: handle.userId,
+						runId: handle.id,
+					}).pipe(Effect.orElseSucceed(() => null))
 					if (current && current.run.status !== 'running') return
 					// The caller already left with this run id. Persist the
 					// failure for runGet even if the running row is not
 					// readable yet. finish upserts the terminal row.
 					yield* finishRunRecord({
-							env,
-							handle,
-							status: 'error',
-							error: cause,
-						})
+						env,
+						handle,
+						status: 'error',
+						error: cause,
+					})
 				}).pipe(
 					Effect.catchCause((error) =>
 						Effect.sync(() => {
@@ -938,10 +945,10 @@ const runExecuteToolCallUnobserved = Effect.fn(
 				yield* Effect.gen(function* () {
 					started = yield* ensureRunRecordStarted({ env, handle })
 					current = yield* getRunRecord({
-							env,
-							userId: handle.userId,
-							runId: handle.id,
-						})
+						env,
+						userId: handle.userId,
+						runId: handle.id,
+					})
 				}).pipe(
 					Effect.catchCause((error) =>
 						Effect.sync(() => {
@@ -980,21 +987,21 @@ const runExecuteToolCallUnobserved = Effect.fn(
 				}
 			})
 			const routed = yield* routeExecuteForCaller({
-					env,
-					callerContext,
-					args: input.args,
-					enabled: liveFlags[executionContextsFlagKey] === true,
-					runRecord: claimedRunHandle,
-					code: moduleCode,
-					params,
-					conversationId: resolvedConversationId,
-					credentials: normalizedCallMap,
-					waitMs: remainingTransportBudgetMs({
-						startedAtMs: timingStart.startedAtMs,
-						budgetMs: transportBudgetMs,
-					}),
-					signal: activeTransportSignal.signal,
-				})
+				env,
+				callerContext,
+				args: input.args,
+				enabled: liveFlags[executionContextsFlagKey] === true,
+				runRecord: claimedRunHandle,
+				code: moduleCode,
+				params,
+				conversationId: resolvedConversationId,
+				credentials: normalizedCallMap,
+				waitMs: remainingTransportBudgetMs({
+					startedAtMs: timingStart.startedAtMs,
+					budgetMs: transportBudgetMs,
+				}),
+				signal: activeTransportSignal.signal,
+			})
 			if (routed?.kind === 'cloud' && routed.metadata) {
 				Object.assign(executeRunMetadata, {
 					executionContext: routed.metadata,
@@ -1010,8 +1017,9 @@ const runExecuteToolCallUnobserved = Effect.fn(
 						env,
 						handle: claimedRunHandle,
 					})
-					if (waitUntil) waitUntil(metadataWrite)
-					else void metadataWrite
+					if (waitUntil) waitUntil(runEdge(metadataWrite))
+					else
+						yield* Effect.forkDetach({ startImmediately: true })(metadataWrite)
 				}
 			}
 			const { ranOnContent, ranOnFields } = ranOnParts(
@@ -1104,136 +1112,141 @@ const runExecuteToolCallUnobserved = Effect.fn(
 							},
 						}
 					: null
-				return yield* legacy('sentry.executeSpan', () =>
-					Sentry.startSpan(
-						{
-							name: 'mcp.tool.execute',
-							op: 'mcp.tool',
-							attributes: {
-								'mcp.tool': 'execute',
+				return yield* outbound(
+					'sentry.executeSpan',
+					() =>
+						Sentry.startSpan(
+							{
+								name: 'mcp.tool.execute',
+								op: 'mcp.tool',
+								attributes: {
+									'mcp.tool': 'execute',
+								},
 							},
-						},
-						() =>
-							runEdge(
-								Effect.gen(function* () {
-									const execution = runWithRequestPermissions(
-												{ env, request: callerContext.request },
-												() =>
-													runEdge(
-														runModuleWithRegistry(
-															env,
-															callerContext,
-															moduleCode,
-															params,
-															{
-																executorExports: input.loopbackExports,
-																capabilityRegistry: registry,
-																rawFetchHostSink: rawFetchHosts.sink,
-																conversationId: resolvedConversationId,
-																runRecordHandle: claimedRunHandle,
-																claimWorkerDay,
-																credentialCallMap,
-																waitUntil,
-																reportProgress: reportProgress ?? undefined,
-																signal: activeTransportSignal.signal,
-																runRecord: {
-																	surface: 'execute',
-																	name: null,
-																	storageId: activeStorageId,
-																	idempotencyKey:
-																		claimedRunHandle?.context.idempotencyKey ??
-																		normalizedIdempotencyKey,
-																	metadata: executeRunMetadata,
-																},
+							() =>
+								runEdge(
+									Effect.gen(function* () {
+										const execution = runWithRequestPermissions(
+											{ env, request: callerContext.request },
+											() =>
+												runEdge(
+													runModuleWithRegistry(
+														env,
+														callerContext,
+														moduleCode,
+														params,
+														{
+															executorExports: input.loopbackExports,
+															capabilityRegistry: registry,
+															rawFetchHostSink: rawFetchHosts.sink,
+															conversationId: resolvedConversationId,
+															runRecordHandle: claimedRunHandle,
+															claimWorkerDay,
+															credentialCallMap,
+															waitUntil,
+															reportProgress: reportProgress ?? undefined,
+															signal: activeTransportSignal.signal,
+															runRecord: {
+																surface: 'execute',
+																name: null,
+																storageId: activeStorageId,
+																idempotencyKey:
+																	claimedRunHandle?.context.idempotencyKey ??
+																	normalizedIdempotencyKey,
+																metadata: executeRunMetadata,
 															},
-														),
+														},
 													),
-											)
-									return yield* execution.pipe(
-										Effect.tap((value) =>
+												),
+										)
+										return yield* execution.pipe(
+											Effect.tap((value) =>
+												Effect.gen(function* () {
+													if (transportDetached && !value.error) {
+														const passthrough = extractMcpPassthrough(
+															value.result,
+														)
+														if (!passthrough?.isError) {
+															yield* scheduleFleetExecuteLastSuccess({
+																waitUntil,
+																kv: env.BUNDLE_ARTIFACTS_KV,
+															})
+														}
+													}
+												}),
+											),
+											Effect.tapError((cause) =>
+												Effect.gen(function* () {
+													if (transportDetached) {
+														yield* recordDetachedExecuteFailure(cause)
+													}
+												}),
+											),
+										)
+									}).pipe(
+										Effect.catchCause((failure) =>
 											Effect.gen(function* () {
-												if (transportDetached && !value.error) {
-													const passthrough = extractMcpPassthrough(
-														value.result,
-													)
-													if (!passthrough?.isError) {
-														yield* scheduleFleetExecuteLastSuccess({
-																	waitUntil,
-																	kv: env.BUNDLE_ARTIFACTS_KV,
-																})
+												const cause = Cause.squash(failure)
+												if (transportDetached && claimedRunHandle) {
+													const idempotencyKey = runRowOwned
+														? (claimedRunHandle.context.idempotencyKey?.trim() ??
+															'')
+														: ''
+													return {
+														transportFollow: 'running' as const,
+														runId: claimedRunHandle.id,
+														idempotencyKey,
 													}
 												}
-											}),
-										),
-										Effect.tapError((cause) =>
-											Effect.gen(function* () {
-												if (transportDetached) {
-													yield* recordDetachedExecuteFailure(cause)
-												}
-											}),
-										),
-									)
-								}).pipe(
-									Effect.catchCause((failure) =>
-										Effect.gen(function* () {
-											const cause = Cause.squash(failure)
-											if (transportDetached && claimedRunHandle) {
-												const idempotencyKey = runRowOwned
-													? (claimedRunHandle.context.idempotencyKey?.trim() ??
-														'')
-													: ''
-												return {
-													transportFollow: 'running' as const,
-													runId: claimedRunHandle.id,
-													idempotencyKey,
-												}
-											}
-											// A usage denial happens before the worker loads: the
-											// outer boundary releases the key, as for any other
-											// pre-sandbox refusal.
-											if (isPreRunUsageDenial(cause))
-												return yield* Effect.failCause(failure)
-											// Bundling the caller-provided module (syntax errors,
-											// unresolved imports) throws before the sandbox runs;
-											// route it through the sandbox-error result path so it
-											// is not logged as a platform failure. Finish a still-
-											// running claimed row only — if the registry already
-											// wrote a terminal row, do not double-finish.
-											const handle = claimedRunHandle
-											if (handle) {
-												const current = yield* getRunRecord({
+												// A usage denial happens before the worker loads: the
+												// outer boundary releases the key, as for any other
+												// pre-sandbox refusal.
+												if (isPreRunUsageDenial(cause))
+													return yield* Effect.failCause(failure)
+												// Bundling the caller-provided module (syntax errors,
+												// unresolved imports) throws before the sandbox runs;
+												// route it through the sandbox-error result path so it
+												// is not logged as a platform failure. Finish a still-
+												// running claimed row only — if the registry already
+												// wrote a terminal row, do not double-finish.
+												const handle = claimedRunHandle
+												if (handle) {
+													const current = yield* getRunRecord({
+														env,
+														userId: handle.userId,
+														runId: handle.id,
+													}).pipe(Effect.orElseSucceed(() => null))
+													if (!current || current.run.status === 'running') {
+														yield* finishRunRecord({
 															env,
-															userId: handle.userId,
-															runId: handle.id,
-														}).pipe(Effect.orElseSucceed(() => null))
-												if (!current || current.run.status === 'running') {
-													yield* finishRunRecord({
-																env,
-																handle,
-																status: 'error',
-																error: cause,
-															})
+															handle,
+															status: 'error',
+															error: cause,
+														})
+													}
 												}
-											}
-											return {
-												result: undefined,
-												error: getErrorMessage(cause),
-												logs: [],
-												...(claimedRunHandle
-													? { runId: claimedRunHandle.id }
-													: {}),
-											}
-										}),
+												return {
+													result: undefined,
+													error: getErrorMessage(cause),
+													logs: [],
+													...(claimedRunHandle
+														? { runId: claimedRunHandle.id }
+														: {}),
+												}
+											}),
+										),
 									),
 								),
-							),
-					),
-				)
+						),
+					{ timeout: 'Infinity' },
+				).pipe(Effect.mapError(outboundCause))
 			})
-			const admittedFiber = yield* Effect.forkDetach(admittedWork, {
+			const admittedFiber = yield* Effect.forkDetach({
 				startImmediately: true,
-			})
-			const observedAdmittedWork = yield* Effect.forkDetach(
+			})(admittedWork)
+			const observedAdmittedWork = yield* Effect.forkDetach({
+				startImmediately: true,
+			})(
 				Fiber.await(admittedFiber).pipe(
 					Effect.flatMap((outcome) =>
 						Effect.gen(function* () {
@@ -1250,7 +1263,6 @@ const runExecuteToolCallUnobserved = Effect.fn(
 						}),
 					),
 				),
-				{ startImmediately: true },
 			)
 			if (waitUntil) waitUntil(runEdge(Fiber.join(observedAdmittedWork)))
 			detachedWork = observedAdmittedWork
@@ -1553,9 +1565,9 @@ const runExecuteToolCallUnobserved = Effect.fn(
 								: undefined
 				if (!isError) {
 					yield* scheduleFleetExecuteLastSuccess({
-							waitUntil,
-							kv: env.BUNDLE_ARTIFACTS_KV,
-						})
+						waitUntil,
+						kv: env.BUNDLE_ARTIFACTS_KV,
+					})
 				}
 
 				return {
@@ -1610,9 +1622,9 @@ const runExecuteToolCallUnobserved = Effect.fn(
 			const isError = markerOnlyPassthrough?.isError ?? false
 			if (!isError) {
 				yield* scheduleFleetExecuteLastSuccess({
-						waitUntil,
-						kv: env.BUNDLE_ARTIFACTS_KV,
-					})
+					waitUntil,
+					kv: env.BUNDLE_ARTIFACTS_KV,
+				})
 			}
 
 			return {
@@ -1919,23 +1931,22 @@ const resolveComputeIncludeHeadsUp = Effect.fnUntraced(function* (input: {
 	return yield* Effect.gen(function* () {
 		const now = input.claimed?.claimedAt ?? (yield* DateTime.nowAsDate)
 		const key = computeIncludeHeadsUpKvKey(ownerId, now)
-		if (yield* legacy('getComputeIncludeHeadsUp', () => kv.get(key))) return []
-		if (
-			!(yield* loadOrgUsageWarningsEnabled(input.env.APP_DB, ownerId))
-		) {
+		if (yield* outboundKv('getComputeIncludeHeadsUp', () => kv.get(key)))
+			return []
+		if (!(yield* loadOrgUsageWarningsEnabled(input.env.APP_DB, ownerId))) {
 			return []
 		}
 		const [entitlement, usage] = yield* Effect.all(
 			[
 				getCachedUserEntitlement(input.env.APP_DB, {
-						userId: ownerId,
-						email: entitlementEmailForOwner(input.callerContext, ownerId),
-					}),
+					userId: ownerId,
+					email: entitlementEmailForOwner(input.callerContext, ownerId),
+				}),
 				readMonthlyComputeUsage({
-						db: input.env.APP_DB,
-						stableUserId: ownerId,
-						month: preferLocalNudgeMonthKey(now),
-					}),
+					db: input.env.APP_DB,
+					stableUserId: ownerId,
+					month: preferLocalNudgeMonthKey(now),
+				}),
 			],
 			{ concurrency: 2 },
 		)
@@ -1951,7 +1962,7 @@ const resolveComputeIncludeHeadsUp = Effect.fnUntraced(function* (input: {
 			usageUrl,
 		})
 		if (!text) return []
-		yield* legacy('putComputeIncludeHeadsUp', () =>
+		yield* outboundKv('putComputeIncludeHeadsUp', () =>
 			kv.put(key, String(now.getTime()), {
 				expirationTtl: computeIncludeHeadsUpClaimTtlSeconds,
 			}),
@@ -2011,14 +2022,14 @@ const resolvePreferLocalExecuteNudges = Effect.fnUntraced(function* (input: {
 		yield* Effect.gen(function* () {
 			const now = input.claimed?.claimedAt ?? (yield* DateTime.nowAsDate)
 			const entitlement = yield* getCachedUserEntitlement(input.env.APP_DB, {
-						userId: ownerId,
-						email: entitlementEmailForOwner(input.callerContext, ownerId),
-					})
+				userId: ownerId,
+				email: entitlementEmailForOwner(input.callerContext, ownerId),
+			})
 			const usage = yield* readMonthlyComputeUsage({
-					db: input.env.APP_DB,
-					stableUserId: ownerId,
-					month: preferLocalNudgeMonthKey(now),
-				})
+				db: input.env.APP_DB,
+				stableUserId: ownerId,
+				month: preferLocalNudgeMonthKey(now),
+			})
 			monthlyUniqueWorkerDays = usage.uniqueWorkerDays
 			monthlyInclude = monthlyIncludeForPreferLocalNudge(entitlement, now)
 		}).pipe(
@@ -2065,16 +2076,17 @@ const executeContextNotices = Effect.fnUntraced(function* (
 	if (ranOn.kind !== 'context' || !userId || !org?.slug) return []
 	const slug = org.slug
 	return yield* Effect.gen(function* () {
-		const { takeUndeliveredNotices, noticePayload } = yield* legacy(
+		const { takeUndeliveredNotices, noticePayload } = yield* outbound(
 			'import.executionContextNotices',
 			() => import('#worker/execution-contexts/notices.ts'),
-		)
+			{ timeout: outboundTimeoutMs.durableObject },
+		).pipe(Effect.mapError(outboundCause))
 		const notices = yield* takeUndeliveredNotices(env.APP_DB, {
-				userId,
-				orgId: org.id,
-				surface: 'execute',
-				contextId: ranOn.id,
-			})
+			userId,
+			orgId: org.id,
+			surface: 'execute',
+			contextId: ranOn.id,
+		})
 		return notices.map((notice) =>
 			noticePayload(
 				notice,

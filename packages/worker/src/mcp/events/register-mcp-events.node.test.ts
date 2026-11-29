@@ -35,34 +35,25 @@ vi.mock('#mcp/capabilities/access-control.ts', () => ({
 
 vi.mock('#worker/feature-flags/mcp-events-clients-exposure.ts', () => ({
 	recordMcpEventsClientsFlagExposure: (...args: Array<unknown>) =>
-		mocks.recordMcpEventsClientsFlagExposure(...args),
+		Effect.sync(() => mocks.recordMcpEventsClientsFlagExposure(...args)),
 }))
 
 vi.mock('./subscribe.ts', async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
 	subscribeMcpEvent: (...args: Array<unknown>) =>
-		Effect.tryPromise({
-			try: () => mocks.subscribeMcpEvent(...args),
-			catch: (cause) => cause,
-		}),
+		mocks.subscribeMcpEvent(...args),
 }))
 
 vi.mock('./unsubscribe.ts', async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
 	unsubscribeMcpEvent: (...args: Array<unknown>) =>
-		Effect.tryPromise({
-			try: () => mocks.unsubscribeMcpEvent(...args),
-			catch: (cause) => cause,
-		}),
+		mocks.unsubscribeMcpEvent(...args),
 }))
 
 vi.mock('./list-events.ts', async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
 	listMcpEventSources: (...args: Array<unknown>) =>
-		Effect.tryPromise({
-			try: () => mocks.listMcpEventSources(...args),
-			catch: (cause) => cause,
-		}),
+		mocks.listMcpEventSources(...args),
 }))
 
 const callerContext = createMcpCallerContext({
@@ -221,21 +212,27 @@ function expectNothingAdvertised(connection: {
 }
 
 test('OAuth caller with the flag on and no client declaration gets events advertised, listed, and subscribable', async () => {
-	mocks.resolveCallerFeatureFlagEvaluations.mockResolvedValue(evaluations(true))
-	mocks.listMcpEventSources.mockResolvedValue(
-		new Map([
-			[
-				discordMessageCreated.name,
-				{ definition: discordMessageCreated, packageIds: ['pkg-1'] },
-			],
-		]),
+	mocks.resolveCallerFeatureFlagEvaluations.mockReturnValue(
+		Effect.succeed(evaluations(true)),
 	)
-	mocks.subscribeMcpEvent.mockResolvedValue({
-		id: 'sub_fake',
-		refreshBefore: null,
-		cursor: null,
-		truncated: true,
-	})
+	mocks.listMcpEventSources.mockReturnValue(
+		Effect.succeed(
+			new Map([
+				[
+					discordMessageCreated.name,
+					{ definition: discordMessageCreated, packageIds: ['pkg-1'] },
+				],
+			]),
+		),
+	)
+	mocks.subscribeMcpEvent.mockReturnValue(
+		Effect.succeed({
+			id: 'sub_fake',
+			refreshBefore: null,
+			cursor: null,
+			truncated: true,
+		}),
+	)
 	await using connection = await connectModernClient({})
 
 	expect(connection.registered.at(-1)).toBe(true)
@@ -268,16 +265,20 @@ test('OAuth caller with the flag on and no client declaration gets events advert
 })
 
 test('events/subscribe as the first events call records exposure before subscribing', async () => {
-	mocks.resolveCallerFeatureFlagEvaluations.mockResolvedValue(evaluations(true))
-	mocks.subscribeMcpEvent.mockImplementation(async () => {
-		expect(mocks.recordMcpEventsClientsFlagExposure).toHaveBeenCalledTimes(1)
-		return {
-			id: 'sub_fake',
-			refreshBefore: null,
-			cursor: null,
-			truncated: true,
-		}
-	})
+	mocks.resolveCallerFeatureFlagEvaluations.mockReturnValue(
+		Effect.succeed(evaluations(true)),
+	)
+	mocks.subscribeMcpEvent.mockImplementation(() =>
+		Effect.sync(() => {
+			expect(mocks.recordMcpEventsClientsFlagExposure).toHaveBeenCalledTimes(1)
+			return {
+				id: 'sub_fake',
+				refreshBefore: null,
+				cursor: null,
+				truncated: true,
+			}
+		}),
+	)
 	await using connection = await connectModernClient({})
 
 	await expect(connection.subscribe()).resolves.toMatchObject({
@@ -288,11 +289,15 @@ test('events/subscribe as the first events call records exposure before subscrib
 })
 
 test('events/unsubscribe as the first events call records exposure before unsubscribing', async () => {
-	mocks.resolveCallerFeatureFlagEvaluations.mockResolvedValue(evaluations(true))
-	mocks.unsubscribeMcpEvent.mockImplementation(async () => {
-		expect(mocks.recordMcpEventsClientsFlagExposure).toHaveBeenCalledTimes(1)
-		return {}
-	})
+	mocks.resolveCallerFeatureFlagEvaluations.mockReturnValue(
+		Effect.succeed(evaluations(true)),
+	)
+	mocks.unsubscribeMcpEvent.mockImplementation(() =>
+		Effect.sync(() => {
+			expect(mocks.recordMcpEventsClientsFlagExposure).toHaveBeenCalledTimes(1)
+			return {}
+		}),
+	)
 	await using connection = await connectModernClient({})
 
 	await expect(connection.unsubscribe()).resolves.toEqual({})
@@ -302,8 +307,10 @@ test('events/unsubscribe as the first events call records exposure before unsubs
 })
 
 test('a client that still declares events support keeps working', async () => {
-	mocks.resolveCallerFeatureFlagEvaluations.mockResolvedValue(evaluations(true))
-	mocks.listMcpEventSources.mockResolvedValue(new Map())
+	mocks.resolveCallerFeatureFlagEvaluations.mockReturnValue(
+		Effect.succeed(evaluations(true)),
+	)
+	mocks.listMcpEventSources.mockReturnValue(Effect.succeed(new Map()))
 	await using connection = await connectModernClient({
 		clientCapabilities: legacyEventsDeclaration,
 	})
@@ -315,8 +322,8 @@ test('a client that still declares events support keeps working', async () => {
 })
 
 test('flag off: nothing advertised, listed, or subscribable', async () => {
-	mocks.resolveCallerFeatureFlagEvaluations.mockResolvedValue(
-		evaluations(false),
+	mocks.resolveCallerFeatureFlagEvaluations.mockReturnValue(
+		Effect.succeed(evaluations(false)),
 	)
 	await using connection = await connectModernClient({})
 
@@ -329,8 +336,8 @@ test('flag off: nothing advertised, listed, or subscribable', async () => {
 })
 
 test('flag off ignores a client events declaration', async () => {
-	mocks.resolveCallerFeatureFlagEvaluations.mockResolvedValue(
-		evaluations(false),
+	mocks.resolveCallerFeatureFlagEvaluations.mockReturnValue(
+		Effect.succeed(evaluations(false)),
 	)
 	await using connection = await connectModernClient({
 		clientCapabilities: legacyEventsDeclaration,
@@ -342,7 +349,9 @@ test('flag off ignores a client events declaration', async () => {
 })
 
 test('flag evaluation failure fails closed', async () => {
-	mocks.resolveCallerFeatureFlagEvaluations.mockResolvedValue(null)
+	mocks.resolveCallerFeatureFlagEvaluations.mockReturnValue(
+		Effect.succeed(null),
+	)
 	await using connection = await connectModernClient({})
 
 	expectNothingAdvertised(connection)
@@ -352,7 +361,9 @@ test('flag evaluation failure fails closed', async () => {
 })
 
 test('non-OAuth caller with the flag on: nothing advertised, listed, or subscribable', async () => {
-	mocks.resolveCallerFeatureFlagEvaluations.mockResolvedValue(evaluations(true))
+	mocks.resolveCallerFeatureFlagEvaluations.mockReturnValue(
+		Effect.succeed(evaluations(true)),
+	)
 	await using connection = await connectModernClient({ oauthClientId: null })
 
 	expectNothingAdvertised(connection)

@@ -1,6 +1,9 @@
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { outbound } from '@kody-internal/shared/effect/outbound.ts'
+import {
+	OutboundCallError,
+	outbound,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	base64UrlToBytes,
 	bytesToBase64Url,
@@ -21,6 +24,7 @@ const ciphertextVersion = 'v2'
 const textEncoder = new TextEncoder()
 const textDecoder = new TextDecoder()
 
+// effect-migration: needs packages/worker/src/isolate-memo.ts:isolateMemoByKey adapt the Promise key derivation to the Effect cache
 const derivedEncryptionKeys = isolateMemoByKey((cacheKey) =>
 	crypto.subtle
 		.digest('SHA-256', textEncoder.encode(cacheKey))
@@ -37,10 +41,19 @@ function buildAad(purpose: string, context: string) {
 }
 
 const deriveEncryptionKey = (secret: string, purpose: string) =>
-	outbound(
-		'crypto.subtle.deriveEncryptionKey',
-		() => derivedEncryptionKeys(`${purpose}:${secret}`),
-		{ timeout: Duration.seconds(10) },
+	derivedEncryptionKeys(`${purpose}:${secret}`).pipe(
+		Effect.timeoutOrElse({
+			duration: Duration.seconds(10),
+			orElse: () =>
+				Effect.fail(
+					new OutboundCallError({
+						operation: 'crypto.subtle.deriveEncryptionKey',
+						reason: 'timeout',
+						message: 'crypto.subtle.deriveEncryptionKey timed out after 10s.',
+						cause: null,
+					}),
+				),
+		}),
 	)
 
 const encryptWithKey = Effect.fn('secrets-crypto.encryptWithKey')(function* (

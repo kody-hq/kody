@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -124,17 +125,21 @@ afterEach(() => {
 })
 
 function arrange() {
-	mocks.listSavedPackagesByUserId.mockResolvedValue([
-		savedPackage('pkg-private', 'private-notes'),
-		savedPackage('pkg-gateway', 'discord-gateway'),
-		savedPackage('pkg-alerts', 'alerts'),
-	])
+	mocks.listSavedPackagesByUserId.mockReturnValue(
+		Effect.succeed([
+			savedPackage('pkg-private', 'private-notes'),
+			savedPackage('pkg-gateway', 'discord-gateway'),
+			savedPackage('pkg-alerts', 'alerts'),
+		]),
+	)
 	mocks.loadPackageManifestBySourceId.mockImplementation(
-		async (input: { sourceId: string }) => {
-			const manifest = manifestsBySourceId.get(input.sourceId)
-			if (!manifest) throw new Error(`unknown source ${input.sourceId}`)
-			return { manifest }
-		},
+		(input: { sourceId: string }) =>
+			Effect.suspend(() => {
+				const manifest = manifestsBySourceId.get(input.sourceId)
+				return manifest
+					? Effect.succeed({ manifest })
+					: Effect.fail(new Error(`unknown source ${input.sourceId}`))
+			}),
 	)
 	return createCallerContext()
 }
@@ -195,15 +200,17 @@ test('an org-bound connection lists the org packages, not the acting person pack
 		},
 	})
 	mocks.listSavedPackagesByUserId.mockImplementation(
-		async (_db: unknown, input: { userId: string }) =>
-			input.userId === 'org-1'
-				? [
-						{
-							...savedPackage('pkg-alerts', 'alerts'),
-							userId: ownerIdFromStored('org-1'),
-						},
-					]
-				: [],
+		(_db: unknown, input: { userId: string }) =>
+			Effect.sync(() =>
+				input.userId === 'org-1'
+					? [
+							{
+								...savedPackage('pkg-alerts', 'alerts'),
+								userId: ownerIdFromStored('org-1'),
+							},
+						]
+					: [],
+			),
 	)
 	const sources = await listMcpEventSources({ env, callerContext })
 	expect(mocks.listSavedPackagesByUserId).toHaveBeenCalledWith(env.APP_DB, {
@@ -222,11 +229,13 @@ test('a package whose manifest fails to load is skipped and logged', async () =>
 	consoleWarn.mockImplementation(() => {})
 	const callerContext = arrange()
 	mocks.loadPackageManifestBySourceId.mockImplementation(
-		async (input: { sourceId: string }) => {
+		(input: { sourceId: string }) => {
 			if (input.sourceId === 'source-pkg-alerts') {
-				throw new Error('artifact missing')
+				return Effect.fail(new Error('artifact missing'))
 			}
-			return { manifest: manifestsBySourceId.get(input.sourceId) }
+			return Effect.succeed({
+				manifest: manifestsBySourceId.get(input.sourceId),
+			})
 		},
 	)
 	const sources = await listMcpEventSources({ env, callerContext })

@@ -71,7 +71,8 @@ test('memory reindex walks keyset pages and merges the page results', async () =
 	const upsert = vi.fn(async (_vectors: Array<{ id: string }>) => {})
 	mockOnlineVectorIndex(upsert)
 	mockModule.embedTextsForVectorize.mockImplementation(
-		async (_env: unknown, texts: Array<string>) => texts.map(() => [0.1]),
+		(_env: unknown, texts: Array<string>) =>
+			Effect.sync(() => texts.map(() => [0.1])),
 	)
 	// The first page fills the requested limit, forcing a second page fetch.
 	mockModule.listMemoriesPage.mockImplementationOnce(
@@ -111,7 +112,7 @@ test('memory reindex walks keyset pages and merges the page results', async () =
 test('memory reindex retries transient D1 export page errors then surfaces exhaustion', async () => {
 	const upsert = vi.fn()
 	mockOnlineVectorIndex(upsert)
-	mockModule.embedTextsForVectorize.mockResolvedValue([[0.1]])
+	mockModule.embedTextsForVectorize.mockReturnValue(Effect.succeed([[0.1]]))
 	mockModule.listMemoriesPage.mockResolvedValueOnce([])
 	await expect(reindexMemoryVectors({ APP_DB: {} } as Env)).resolves.toEqual({
 		upserted: 0,

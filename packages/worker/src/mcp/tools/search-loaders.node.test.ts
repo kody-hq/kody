@@ -27,12 +27,15 @@ vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => {
 			input: Parameters<typeof actual.computeEffectivePermissions>[0],
 		) =>
 			mocks.access
-				? Promise.resolve(mocks.access)
+				? Effect.succeed(mocks.access)
 				: actual.computeEffectivePermissions(input),
 		runWithRequestPermissions: <T>(
 			ctx: Parameters<typeof actual.runWithRequestPermissions>[0],
 			run: () => Promise<T>,
-		) => (mocks.access ? run() : actual.runWithRequestPermissions(ctx, run)),
+		) =>
+			mocks.access
+				? Effect.promise(run)
+				: actual.runWithRequestPermissions(ctx, run),
 	}
 })
 
@@ -41,9 +44,8 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 		mocks.listPackages(...args),
 }))
 vi.mock('#worker/community/fork-listing-relation.ts', () => ({
-	applySavedPackageForkListingAncestry: async (input: {
-		records: Array<unknown>
-	}) => input.records,
+	applySavedPackageForkListingAncestry: (input: { records: Array<unknown> }) =>
+		Effect.sync(() => input.records),
 }))
 vi.mock('./search-package-rows.ts', () => ({
 	buildSavedPackageSearchRows: (...args: Array<unknown>) =>
@@ -92,10 +94,12 @@ beforeEach(() => {
 	]) {
 		mock.mockReset()
 	}
-	mocks.getRegistry.mockResolvedValue({ capabilities: [], mcpServers: [] })
-	mocks.listSecrets.mockResolvedValue([])
-	mocks.listIntegrations.mockResolvedValue([])
-	mocks.listServerRefs.mockResolvedValue([])
+	mocks.getRegistry.mockReturnValue(
+		Effect.succeed({ capabilities: [], mcpServers: [] }),
+	)
+	mocks.listSecrets.mockReturnValue(Effect.succeed([]))
+	mocks.listIntegrations.mockReturnValue(Effect.succeed([]))
+	mocks.listServerRefs.mockReturnValue(Effect.succeed([]))
 	mocks.buildRows.mockImplementation(
 		async (input: { records: Array<{ id: string }> }) => ({
 			rows: input.records.map((record) => ({ record })),
@@ -103,10 +107,12 @@ beforeEach(() => {
 		}),
 	)
 	mocks.listPackages.mockImplementation(
-		async (_db: unknown, input: { userId: string }) =>
-			input.userId === 'org-1'
-				? [savedPackage('org-pkg', 'org-1')]
-				: [savedPackage('person-pkg', 'user-1')],
+		(_db: unknown, input: { userId: string }) =>
+			Effect.sync(() =>
+				input.userId === 'org-1'
+					? [savedPackage('org-pkg', 'org-1')]
+					: [savedPackage('person-pkg', 'user-1')],
+			),
 	)
 })
 
@@ -181,14 +187,18 @@ test('a grant-only collaborator sees only granted secrets and integrations', asy
 		]),
 		credentialScopes: null,
 	}
-	mocks.listSecrets.mockResolvedValue([
-		{ name: 'granted-secret', credentialId: 'cred-granted-secret' },
-		{ name: 'other-secret', credentialId: 'cred-other-secret' },
-	])
-	mocks.listIntegrations.mockResolvedValue([
-		{ connection: { name: 'github', credentialId: 'cred-github' } },
-		{ connection: { name: 'linear', credentialId: 'cred-linear' } },
-	])
+	mocks.listSecrets.mockReturnValue(
+		Effect.succeed([
+			{ name: 'granted-secret', credentialId: 'cred-granted-secret' },
+			{ name: 'other-secret', credentialId: 'cred-other-secret' },
+		]),
+	)
+	mocks.listIntegrations.mockReturnValue(
+		Effect.succeed([
+			{ connection: { name: 'github', credentialId: 'cred-github' } },
+			{ connection: { name: 'linear', credentialId: 'cred-linear' } },
+		]),
+	)
 	const callerContext = createMcpCallerContext({
 		source: { kind: 'mcp-oauth' },
 		baseUrl: 'https://kody.example',

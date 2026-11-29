@@ -216,11 +216,13 @@ test('a vault Key is usable by ID only through scoped egress with a live item gr
 	const ownerId = ownerIdFromStored(stableId)
 	const h = await createHarness({ userId: ownerId })
 	h.env.SENTRY_ENVIRONMENT = 'test'
-	await provisionPersonalOrg(h.env.APP_DB, {
-		stableUserId: ownerId,
-		username: 'vault-owner',
-		createdAt: '2026-10-10T00:00:00.000Z',
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(h.env.APP_DB, {
+			stableUserId: ownerId,
+			username: 'vault-owner',
+			createdAt: '2026-10-10T00:00:00.000Z',
+		}),
+	)
 	const actor = deriveRequestContext({
 		user: { userId: personIdFromStored(stableId), username: 'vault-owner' },
 		source: { kind: 'mcp-oauth' },
@@ -242,8 +244,10 @@ test('a vault Key is usable by ID only through scoped egress with a live item gr
 			hosts: ['app.example.com', 'other.example.com'],
 			audit: createTestOrgAuditWriter({ appDb: h.env.APP_DB }),
 		})
-	await create()
-	await expect(create()).rejects.toThrow('already uses this name')
+	await Effect.runPromise(create())
+	await expect(Effect.runPromise(create())).rejects.toThrow(
+		'already uses this name',
+	)
 	const row = h.sqlite
 		.prepare(
 			"SELECT id, config_json FROM secret_entries WHERE name = 'vault-key'",
@@ -282,33 +286,35 @@ test('a vault Key is usable by ID only through scoped egress with a live item gr
 		})
 	const refusal =
 		'requires an approved package, provider item grant, and matching website'
-	await expect(apply('app.example.com')).rejects.toThrow(refusal)
-	await expect(apply('app.example.com', 'pkg-consumer')).rejects.toThrow(
+	await expect(Effect.runPromise(apply('app.example.com'))).rejects.toThrow(
 		refusal,
 	)
+	await expect(
+		Effect.runPromise(apply('app.example.com', 'pkg-consumer')),
+	).rejects.toThrow(refusal)
 	expect(invoke).not.toHaveBeenCalled()
 	await h.grant()
-	await expect(apply('app.example.com', 'pkg-consumer')).resolves.toMatchObject(
-		{
-			placement: {
-				kind: 'header',
-				name: 'Authorization',
-				value: 'Bearer item-password',
-			},
+	await expect(
+		Effect.runPromise(apply('app.example.com', 'pkg-consumer')),
+	).resolves.toMatchObject({
+		placement: {
+			kind: 'header',
+			name: 'Authorization',
+			value: 'Bearer item-password',
 		},
-	)
-	await expect(apply('other.example.com', 'pkg-consumer')).rejects.toThrow(
-		refusal,
-	)
+	})
+	await expect(
+		Effect.runPromise(apply('other.example.com', 'pkg-consumer')),
+	).rejects.toThrow(refusal)
 	await revokeSecretProviderGrant({
 		env: h.env,
 		userId: ownerId,
 		...grantInput,
 		audit: null,
 	})
-	await expect(apply('app.example.com', 'pkg-consumer')).rejects.toThrow(
-		refusal,
-	)
+	await expect(
+		Effect.runPromise(apply('app.example.com', 'pkg-consumer')),
+	).rejects.toThrow(refusal)
 })
 
 test('provider resolve grants, hosts, cache, owner execute, share owner binding, and fail-closed paths', async () => {

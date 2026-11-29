@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { executeModuleEntryFile } from '@kody-internal/shared/execute-module.ts'
 import { executeParityCases } from '@kody-internal/shared/execute-parity.fixture.ts'
@@ -28,13 +29,15 @@ const caller = createMcpCallerContext({
 
 async function runOnCloud(code: string, params?: Record<string, unknown>) {
 	try {
-		const bundle = await buildKodyModuleBundle({
-			env,
-			baseUrl: 'https://kody.dev',
-			userId,
-			sourceFiles: await runEdge(createAdHocExecuteSourceFiles(code)),
-			entryPoint: executeModuleEntryFile,
-		})
+		const bundle = await Effect.runPromise(
+			buildKodyModuleBundle({
+				env,
+				baseUrl: 'https://kody.dev',
+				userId,
+				sourceFiles: await runEdge(createAdHocExecuteSourceFiles(code)),
+				entryPoint: executeModuleEntryFile,
+			}),
+		)
 		return await runEdge(
 			runBundledModuleWithRegistry(env, caller, bundle, params, {
 				skipCapabilityRegistry: true,

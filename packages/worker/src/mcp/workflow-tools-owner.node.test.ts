@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -140,15 +141,19 @@ test('workflows.create keys runs and package lookup to the stamped personal org 
 	)
 
 	// Diagnostics read with the same owner the caller resolves to.
-	const listed = await listWorkflowRunsForUser({
-		env: workflowEnv,
-		userId: ownerIdFromCaller(callerContext),
-	})
+	const listed = await Effect.runPromise(
+		listWorkflowRunsForUser({
+			env: workflowEnv,
+			userId: ownerIdFromCaller(callerContext),
+		}),
+	)
 	expect(listed.map((row) => row.id)).toEqual([fromPackage.id])
-	const underDerivedId = await listWorkflowRunsForUser({
-		env: workflowEnv,
-		userId: personalOrgId(personIdFromStored('person-1')),
-	})
+	const underDerivedId = await Effect.runPromise(
+		listWorkflowRunsForUser({
+			env: workflowEnv,
+			userId: personalOrgId(personIdFromStored('person-1')),
+		}),
+	)
 	expect(underDerivedId).toEqual([])
 
 	// Replay with the same key returns the same workflow under the same owner.
@@ -242,18 +247,22 @@ test('workflows.create in a team org keys to that org and stays invisible to oth
 	expect(personalRun.id).not.toBe(teamRun.id)
 	expect(
 		(
-			await listWorkflowRunsForUser({
-				env: workflowEnv,
-				userId: ownerIdFromCaller(personalCaller),
-			})
+			await Effect.runPromise(
+				listWorkflowRunsForUser({
+					env: workflowEnv,
+					userId: ownerIdFromCaller(personalCaller),
+				}),
+			)
 		).map((row) => row.id),
 	).toEqual([personalRun.id])
 	expect(
 		(
-			await listWorkflowRunsForUser({
-				env: workflowEnv,
-				userId: ownerIdFromCaller(teamCaller),
-			})
+			await Effect.runPromise(
+				listWorkflowRunsForUser({
+					env: workflowEnv,
+					userId: ownerIdFromCaller(teamCaller),
+				}),
+			)
 		).map((row) => row.id),
 	).toEqual([teamRun.id])
 })

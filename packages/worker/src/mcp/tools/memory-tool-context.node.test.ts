@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -5,8 +6,8 @@ import { createMcpCallerContext } from '#mcp/context.ts'
 
 const mockModule = vi.hoisted(() => ({
 	searchMemoryRecords: vi.fn(),
-	acknowledgeSurfacedMemories: vi.fn(
-		async (..._args: Array<unknown>) => undefined,
+	acknowledgeSurfacedMemories: vi.fn((..._args: Array<unknown>) =>
+		Effect.sync(() => undefined),
 	),
 }))
 
@@ -65,12 +66,14 @@ function loadMemories(
 	extra: Partial<Parameters<typeof loadRelevantMemoriesForTool>[0]> = {},
 	offline = false,
 ) {
-	mockModule.searchMemoryRecords.mockResolvedValueOnce({
-		matches,
-		suppressedCount: 0,
-		query,
-		offline,
-	})
+	mockModule.searchMemoryRecords.mockReturnValueOnce(
+		Effect.succeed({
+			matches,
+			suppressedCount: 0,
+			query,
+			offline,
+		}),
+	)
 	return runEdge(
 		loadRelevantMemoriesForTool({
 			env: { APP_DB: {} } as Env,

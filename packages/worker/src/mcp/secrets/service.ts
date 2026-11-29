@@ -409,11 +409,11 @@ export const saveSecret = Effect.fn('secrets-service.saveSecret')(function* (
 	}
 	if (existingEntry == null) {
 		yield* assertWithinEntitlement({
-				db: input.env.APP_DB,
-				userId: input.userId,
-				email: input.userEmail,
-				resource: 'secrets',
-			})
+			db: input.env.APP_DB,
+			userId: input.userId,
+			email: input.userEmail,
+			resource: 'secrets',
+		})
 	}
 	const encryptedValue = yield* encryptSecretValue(
 		input.env,
@@ -424,33 +424,33 @@ export const saveSecret = Effect.fn('secrets-service.saveSecret')(function* (
 		? JSON.stringify(credential.allowedHosts)
 		: (existingEntry?.allowed_hosts ?? '[]')
 	yield* assertWithinStorageBytesEntitlement({
-			db: input.env.APP_DB,
-			env: input.env,
-			userId: input.userId,
-			email: input.userEmail,
-			requested: estimateEntitlementStorageEntryByteDelta({
-				next: {
-					key: name,
-					value: {
-						description,
-						encryptedValue,
-						allowedHosts: allowedHostsJson,
-						allowedPackages: existingEntry?.allowed_packages ?? '[]',
-					},
+		db: input.env.APP_DB,
+		env: input.env,
+		userId: input.userId,
+		email: input.userEmail,
+		requested: estimateEntitlementStorageEntryByteDelta({
+			next: {
+				key: name,
+				value: {
+					description,
+					encryptedValue,
+					allowedHosts: allowedHostsJson,
+					allowedPackages: existingEntry?.allowed_packages ?? '[]',
 				},
-				existing: existingEntry
-					? {
-							key: existingEntry.name,
-							value: {
-								description: existingEntry.description,
-								encryptedValue: existingEntry.encrypted_value,
-								allowedHosts: existingEntry.allowed_hosts,
-								allowedPackages: existingEntry.allowed_packages,
-							},
-						}
-					: null,
-			}),
-		})
+			},
+			existing: existingEntry
+				? {
+						key: existingEntry.name,
+						value: {
+							description: existingEntry.description,
+							encryptedValue: existingEntry.encrypted_value,
+							allowedHosts: existingEntry.allowed_hosts,
+							allowedPackages: existingEntry.allowed_packages,
+						},
+					}
+				: null,
+		}),
+	})
 	// Audit rows land after HMAC rotation so an audit failure cannot skip it.
 	const pendingAudits: Array<{
 		writer: OrgAuditWriter | null
@@ -499,37 +499,37 @@ export const saveSecret = Effect.fn('secrets-service.saveSecret')(function* (
 	if (credential) {
 		const credentialId = existingEntry?.id ?? crypto.randomUUID()
 		yield* runAppDbBatchWithOrgAudit({
-				appDb: input.env.APP_DB,
-				audit: credential.audit.writer,
-				statements: [
-					prepareUpsertCredentialSecretEntryStatement({
-						db: input.env.APP_DB,
-						row,
-						createOnly: input.createOnly,
-						credential: {
-							id: credentialId,
-							kind: credential.kind,
-							config_json: credential.configJson,
-							provider: credential.provider,
-							inject_json: credential.injectJson,
-							placement_json: credential.placementJson,
-						},
-					}),
-					...(optInNeedsRow(input.fillPlacementOptInOnInsert)
-						? [
-								ownerFillPlacementOptInStatement({
-									db: input.env.APP_DB,
-									credentialId,
-									optIn: input.fillPlacementOptInOnInsert,
-									...(input.fillPlacementOptInSource
-										? { source: input.fillPlacementOptInSource }
-										: {}),
-								}),
-							]
-						: []),
-				],
-				event: credential.audit.event(credentialId),
-			})
+			appDb: input.env.APP_DB,
+			audit: credential.audit.writer,
+			statements: [
+				prepareUpsertCredentialSecretEntryStatement({
+					db: input.env.APP_DB,
+					row,
+					createOnly: input.createOnly,
+					credential: {
+						id: credentialId,
+						kind: credential.kind,
+						config_json: credential.configJson,
+						provider: credential.provider,
+						inject_json: credential.injectJson,
+						placement_json: credential.placementJson,
+					},
+				}),
+				...(optInNeedsRow(input.fillPlacementOptInOnInsert)
+					? [
+							ownerFillPlacementOptInStatement({
+								db: input.env.APP_DB,
+								credentialId,
+								optIn: input.fillPlacementOptInOnInsert,
+								...(input.fillPlacementOptInSource
+									? { source: input.fillPlacementOptInSource }
+									: {}),
+							}),
+						]
+					: []),
+			],
+			event: credential.audit.event(credentialId),
+		})
 		// The opt-in batch audits the credential fields it changed; what
 		// happened to the value itself is its own row.
 		const valueChange = userSecretWriteAuditChange({
@@ -559,12 +559,12 @@ export const saveSecret = Effect.fn('secrets-service.saveSecret')(function* (
 		) {
 			const baseUrl = input.baseUrl
 			const resolved = yield* resolvePackageSecretPlacement({
-						env: input.env as Env,
-						userId: input.userId,
-						baseUrl,
-						packageId: bucket.binding_key,
-						secretName: name,
-					})
+				env: input.env as Env,
+				userId: input.userId,
+				baseUrl,
+				packageId: bucket.binding_key,
+				secretName: name,
+			})
 			placementOnInsert = resolved.placement
 			placementOriginOnInsert = resolved.origin
 			if (resolved.declarationStatus === 'unread') {
@@ -681,42 +681,46 @@ export const saveSecret = Effect.fn('secrets-service.saveSecret')(function* (
 	) {
 		const prev = previousPlaintext
 		yield* rotateWebhookHmacSecretsForSecretValueChange({
-				env: input.env,
-				userId: input.userId,
-				secretName: name,
-				credentialId: existingEntry?.id,
-				previousPlaintext: prev,
-				nextPlaintext: value,
-				now,
-				...(input.scope === 'package' ? { packageId: bucket.binding_key } : {}),
-			})
+			env: input.env,
+			userId: input.userId,
+			secretName: name,
+			credentialId: existingEntry?.id,
+			previousPlaintext: prev,
+			nextPlaintext: value,
+			now,
+			...(input.scope === 'package' ? { packageId: bucket.binding_key } : {}),
+		})
 	}
 	for (const pending of pendingAudits) {
 		yield* recordCredentialAudit(pending.writer, pending.change)
 	}
 	if (existingEntry == null && input.scope === 'user') {
 		yield* stampFirstSecret(
-				input.env.APP_DB,
-				{ stableUserId: input.userId, at: now },
-				input.env,
-			)
+			input.env.APP_DB,
+			{ stableUserId: input.userId, at: now },
+			input.env,
+		)
 	}
 	bumpUsableCredentialsGeneration(input.env.APP_DB)
-	return toSecretMetadata({
-		name,
-		scope: input.scope,
-		description,
-		packageId: input.scope === 'package' ? bucket.binding_key : null,
-		allowedHosts: parseAllowedHosts(allowedHostsJson),
-		allowedPackages: existingEntry
-			? parseAllowedPackages(existingEntry.allowed_packages)
-			: [],
-		createdAt: existingEntry?.created_at ?? now,
-		updatedAt: now,
-		expiresAt: earliestSecretExpiresAt(entryExpiresAt, bucket.expires_at),
-		placement: placementAfter,
-		placementOrigin: placementOriginAfter,
-	})
+	const metadataNow = new Date(yield* Clock.currentTimeMillis)
+	return toSecretMetadata(
+		{
+			name,
+			scope: input.scope,
+			description,
+			packageId: input.scope === 'package' ? bucket.binding_key : null,
+			allowedHosts: parseAllowedHosts(allowedHostsJson),
+			allowedPackages: existingEntry
+				? parseAllowedPackages(existingEntry.allowed_packages)
+				: [],
+			createdAt: existingEntry?.created_at ?? now,
+			updatedAt: now,
+			expiresAt: earliestSecretExpiresAt(entryExpiresAt, bucket.expires_at),
+			placement: placementAfter,
+			placementOrigin: placementOriginAfter,
+		},
+		metadataNow,
+	)
 })
 
 const auditPlacementDeclarationUnread = Effect.fn(
@@ -731,17 +735,17 @@ const auditPlacementDeclarationUnread = Effect.fn(
 	const auditDb = auditDatabaseFromEnv(input.env)
 	if (!auditDb) return
 	yield* logOrgAuditEvent({
-			db: auditDb,
-			orgId: input.userId,
-			action: 'credential.placement_declaration_unread',
-			result: 'success',
-			resourceType: 'secret',
-			details: {
-				packageId: input.packageId,
-				name: input.secretName,
-				reason: input.reason,
-			},
-		}).pipe(
+		db: auditDb,
+		orgId: input.userId,
+		action: 'credential.placement_declaration_unread',
+		result: 'success',
+		resourceType: 'secret',
+		details: {
+			packageId: input.packageId,
+			name: input.secretName,
+			reason: input.reason,
+		},
+	}).pipe(
 		Effect.catch((error) =>
 			Effect.sync(() => {
 				console.warn('credential-placement-audit-failed', {
@@ -767,12 +771,12 @@ const resolveManifestPlacementRepair = Effect.fn(
 	secretName: string
 }) {
 	const resolved = yield* resolvePackageSecretPlacement({
-				env: input.env as Env,
-				userId: input.userId,
-				baseUrl: input.baseUrl,
-				packageId: input.packageId,
-				secretName: input.secretName,
-			})
+		env: input.env as Env,
+		userId: input.userId,
+		baseUrl: input.baseUrl,
+		packageId: input.packageId,
+		secretName: input.secretName,
+	})
 	return resolved.declarationStatus === 'applied'
 		? { placement: resolved.placement }
 		: null
@@ -790,17 +794,17 @@ const auditPlacementDeclarationRepaired = Effect.fn(
 	const auditDb = auditDatabaseFromEnv(input.env)
 	if (!auditDb) return
 	yield* logOrgAuditEvent({
-			db: auditDb,
-			orgId: input.userId,
-			action: 'credential.placement_declaration_repaired',
-			result: 'success',
-			resourceType: 'secret',
-			resourceId: input.credentialId,
-			details: {
-				packageId: input.packageId,
-				name: input.secretName,
-			},
-		}).pipe(
+		db: auditDb,
+		orgId: input.userId,
+		action: 'credential.placement_declaration_repaired',
+		result: 'success',
+		resourceType: 'secret',
+		resourceId: input.credentialId,
+		details: {
+			packageId: input.packageId,
+			name: input.secretName,
+		},
+	}).pipe(
 		Effect.catch((error) =>
 			Effect.sync(() => {
 				console.warn('credential-placement-audit-failed', {
@@ -1080,12 +1084,12 @@ export const updateUserSecretsForPackageAtomically = Effect.fn(
 	}
 
 	yield* assertWithinStorageBytesEntitlement({
-			db: input.env.APP_DB,
-			env: input.env,
-			userId: input.userId,
-			email: input.userEmail,
-			requested: requestedStorageBytes,
-		})
+		db: input.env.APP_DB,
+		env: input.env,
+		userId: input.userId,
+		email: input.userEmail,
+		requested: requestedStorageBytes,
+	})
 
 	yield* updateApprovedUserSecretEntriesForPackageAtomically({
 		db: input.env.APP_DB,
@@ -1122,55 +1126,59 @@ export const updateUserSecretsForPackageAtomically = Effect.fn(
 		)?.value
 		if (!nextValue || previousPlaintext === nextValue.trim()) continue
 		yield* rotateWebhookHmacSecretsForSecretValueChange({
-				env: input.env,
-				userId: input.userId,
-				secretName: entry.name,
-				credentialId: entry.existingEntry.id,
-				previousPlaintext,
-				nextPlaintext: nextValue.trim(),
-				now,
-			})
+			env: input.env,
+			userId: input.userId,
+			secretName: entry.name,
+			credentialId: entry.existingEntry.id,
+			previousPlaintext,
+			nextPlaintext: nextValue.trim(),
+			now,
+		})
 	}
 	yield* recordCredentialAudit(
-			input.audit,
-			prepared.flatMap((entry) => {
-				const change = userSecretWriteAuditChange({
-					orgId: input.userId,
-					credentialId: entry.existingEntry.id,
-					name: entry.name,
-					created: false,
-					valueChanged: entry.valueChanged,
-					detailFields: changedSecretDetailFields(entry.existingEntry, {
-						description: entry.description,
-						expiresAt: entry.existingEntry.expires_at,
-					}),
-				})
-				return change ? [change] : []
-			}),
-		)
+		input.audit,
+		prepared.flatMap((entry) => {
+			const change = userSecretWriteAuditChange({
+				orgId: input.userId,
+				credentialId: entry.existingEntry.id,
+				name: entry.name,
+				created: false,
+				valueChanged: entry.valueChanged,
+				detailFields: changedSecretDetailFields(entry.existingEntry, {
+					description: entry.description,
+					expiresAt: entry.existingEntry.expires_at,
+				}),
+			})
+			return change ? [change] : []
+		}),
+	)
 
 	bumpUsableCredentialsGeneration(input.env.APP_DB)
+	const metadataNow = new Date(yield* Clock.currentTimeMillis)
 	return prepared.map((entry) =>
-		toSecretMetadata({
-			name: entry.name,
-			scope: 'user',
-			description: entry.description,
-			packageId: null,
-			allowedHosts: parseAllowedHosts(entry.existingEntry.allowed_hosts),
-			allowedPackages: parseAllowedPackages(
-				entry.existingEntry.allowed_packages,
-			),
-			createdAt: entry.existingEntry.created_at,
-			updatedAt: now,
-			expiresAt: earliestSecretExpiresAt(
-				entry.existingEntry.expires_at,
-				bucket.expires_at,
-			),
-			placement: readCredentialFillPlacement(
-				entry.existingEntry.placement_json,
-			),
-			placementOrigin: entry.existingEntry.placement_origin ?? null,
-		}),
+		toSecretMetadata(
+			{
+				name: entry.name,
+				scope: 'user',
+				description: entry.description,
+				packageId: null,
+				allowedHosts: parseAllowedHosts(entry.existingEntry.allowed_hosts),
+				allowedPackages: parseAllowedPackages(
+					entry.existingEntry.allowed_packages,
+				),
+				createdAt: entry.existingEntry.created_at,
+				updatedAt: now,
+				expiresAt: earliestSecretExpiresAt(
+					entry.existingEntry.expires_at,
+					bucket.expires_at,
+				),
+				placement: readCredentialFillPlacement(
+					entry.existingEntry.placement_json,
+				),
+				placementOrigin: entry.existingEntry.placement_origin ?? null,
+			},
+			metadataNow,
+		),
 	)
 })
 
@@ -1285,12 +1293,12 @@ const saveSecretsAtomically = Effect.fn(
 		if (existingEntry == null && packageIdForPlacement && input.baseUrl) {
 			const baseUrl = input.baseUrl
 			const resolved = yield* resolvePackageSecretPlacement({
-						env: input.env as Env,
-						userId: input.userId,
-						baseUrl,
-						packageId: packageIdForPlacement,
-						secretName: name,
-					})
+				env: input.env as Env,
+				userId: input.userId,
+				baseUrl,
+				packageId: packageIdForPlacement,
+				secretName: name,
+			})
 			placementOnInsert = resolved.placement
 			placementOriginOnInsert = resolved.origin
 			if (resolved.declarationStatus === 'unread') {
@@ -1336,20 +1344,20 @@ const saveSecretsAtomically = Effect.fn(
 
 	if (newSecretCount > 0) {
 		yield* assertWithinEntitlement({
-				db: input.env.APP_DB,
-				userId: input.userId,
-				email: input.userEmail,
-				resource: 'secrets',
-				requested: newSecretCount,
-			})
-	}
-	yield* assertWithinStorageBytesEntitlement({
 			db: input.env.APP_DB,
-			env: input.env,
 			userId: input.userId,
 			email: input.userEmail,
-			requested: requestedStorageBytes,
+			resource: 'secrets',
+			requested: newSecretCount,
 		})
+	}
+	yield* assertWithinStorageBytesEntitlement({
+		db: input.env.APP_DB,
+		env: input.env,
+		userId: input.userId,
+		email: input.userEmail,
+		requested: requestedStorageBytes,
+	})
 
 	const placementRepairs: Array<D1PreparedStatement> = []
 	for (const entry of prepared) {
@@ -1466,56 +1474,58 @@ const saveSecretsAtomically = Effect.fn(
 			if (previousPlaintext === trimmedNext) continue
 			const credentialId = entry.existingEntry.id
 			yield* rotateWebhookHmacSecretsForSecretValueChange({
-						env: input.env,
-						userId: input.userId,
-						secretName: entry.name,
-						credentialId,
-						previousPlaintext,
-						nextPlaintext: trimmedNext,
-						now,
-						...(input.scope === 'package'
-							? { packageId: bucket.binding_key }
-							: {}),
-					})
+				env: input.env,
+				userId: input.userId,
+				secretName: entry.name,
+				credentialId,
+				previousPlaintext,
+				nextPlaintext: trimmedNext,
+				now,
+				...(input.scope === 'package' ? { packageId: bucket.binding_key } : {}),
+			})
 		}
 	}
 	// After HMAC rotation, so an audit failure cannot skip it.
 	yield* recordCredentialAudit(input.audit, auditChanges)
 	if (input.scope === 'user' && newSecretCount > 0) {
 		yield* stampFirstSecret(
-				input.env.APP_DB,
-				{ stableUserId: input.userId, at: now },
-				input.env,
-			)
+			input.env.APP_DB,
+			{ stableUserId: input.userId, at: now },
+			input.env,
+		)
 	}
 
 	bumpUsableCredentialsGeneration(input.env.APP_DB)
+	const metadataNow = new Date(yield* Clock.currentTimeMillis)
 	return prepared.map((entry) =>
-		toSecretMetadata({
-			name: entry.name,
-			scope: input.scope,
-			description: entry.description,
-			packageId: input.scope === 'package' ? bucket.binding_key : null,
-			allowedHosts: entry.existingEntry
-				? parseAllowedHosts(entry.existingEntry.allowed_hosts)
-				: [],
-			allowedPackages: entry.existingEntry
-				? parseAllowedPackages(entry.existingEntry.allowed_packages)
-				: [],
-			createdAt: entry.existingEntry?.created_at ?? now,
-			updatedAt: now,
-			expiresAt: earliestSecretExpiresAt(entry.expiresAt, bucket.expires_at),
-			placement:
-				entry.placementAfter ??
-				(entry.existingEntry
-					? readCredentialFillPlacement(entry.existingEntry.placement_json)
-					: (entry.placementOnInsert ?? defaultNewCredentialFillPlacement)),
-			placementOrigin:
-				entry.placementOriginAfter ??
-				(entry.existingEntry
-					? (entry.existingEntry.placement_origin ?? null)
-					: (entry.placementOriginOnInsert ?? null)),
-		}),
+		toSecretMetadata(
+			{
+				name: entry.name,
+				scope: input.scope,
+				description: entry.description,
+				packageId: input.scope === 'package' ? bucket.binding_key : null,
+				allowedHosts: entry.existingEntry
+					? parseAllowedHosts(entry.existingEntry.allowed_hosts)
+					: [],
+				allowedPackages: entry.existingEntry
+					? parseAllowedPackages(entry.existingEntry.allowed_packages)
+					: [],
+				createdAt: entry.existingEntry?.created_at ?? now,
+				updatedAt: now,
+				expiresAt: earliestSecretExpiresAt(entry.expiresAt, bucket.expires_at),
+				placement:
+					entry.placementAfter ??
+					(entry.existingEntry
+						? readCredentialFillPlacement(entry.existingEntry.placement_json)
+						: (entry.placementOnInsert ?? defaultNewCredentialFillPlacement)),
+				placementOrigin:
+					entry.placementOriginAfter ??
+					(entry.existingEntry
+						? (entry.existingEntry.placement_origin ?? null)
+						: (entry.placementOriginOnInsert ?? null)),
+			},
+			metadataNow,
+		),
 	)
 })
 
@@ -1537,25 +1547,29 @@ export const listSecrets = Effect.fn('secrets-service.listSecrets')(function* (
 			}),
 		{ concurrency: 'unbounded' },
 	)
+	const metadataNow = new Date(yield* Clock.currentTimeMillis)
 	const listed: Array<ListedSecret> = results
 		.flat()
 		.filter((row) => !isReservedSecretName(row.name))
 		.map((row) => ({
 			credentialId: row.id,
-			...toSecretMetadata({
-				name: row.name,
-				scope: row.scope,
-				description: row.description,
-				packageId: row.scope === 'package' ? row.binding_key : null,
-				allowedHosts: parseAllowedHosts(row.allowed_hosts),
-				allowedPackages: parseAllowedPackages(row.allowed_packages),
-				createdAt: row.created_at,
-				updatedAt: row.updated_at,
-				expiresAt: row.expires_at,
-				placement: readCredentialFillPlacement(row.placement_json),
-				placementOrigin: row.placement_origin ?? null,
-				disconnected: row.disconnected,
-			}),
+			...toSecretMetadata(
+				{
+					name: row.name,
+					scope: row.scope,
+					description: row.description,
+					packageId: row.scope === 'package' ? row.binding_key : null,
+					allowedHosts: parseAllowedHosts(row.allowed_hosts),
+					allowedPackages: parseAllowedPackages(row.allowed_packages),
+					createdAt: row.created_at,
+					updatedAt: row.updated_at,
+					expiresAt: row.expires_at,
+					placement: readCredentialFillPlacement(row.placement_json),
+					placementOrigin: row.placement_origin ?? null,
+					disconnected: row.disconnected,
+				},
+				metadataNow,
+			),
 		}))
 	return listed
 })
@@ -1592,7 +1606,13 @@ const findSecretEntry = Effect.fn('secrets-service.findSecretEntry')(function* (
 					: yield* getSecretEntry({ ...lookup, name: input.name })
 				if (!entry) return null
 				if (credentialId && isReservedSecretName(entry.name)) return null
-				if (!input.includeExpired && isSecretExpired(entry.expires_at)) {
+				if (
+					!input.includeExpired &&
+					isSecretExpired(
+						entry.expires_at,
+						new Date(yield* Clock.currentTimeMillis),
+					)
+				) {
 					return null
 				}
 				return { scope, entry }
@@ -1715,13 +1735,13 @@ export const storedCredentialRevision = Effect.fn(
 	'secrets-service.storedCredentialRevision',
 )(function* (fields: StoredCredentialRevisionFields) {
 	return yield* sha256Hex(
-			JSON.stringify([
-				fields.encryptedValue,
-				fields.configJson,
-				fields.allowedHostsJson,
-				fields.injectJson,
-			]),
-		)
+		JSON.stringify([
+			fields.encryptedValue,
+			fields.configJson,
+			fields.allowedHostsJson,
+			fields.injectJson,
+		]),
+	)
 })
 
 export type StoredCredential = {
@@ -1807,7 +1827,9 @@ export const findStoredCredentialForUse = Effect.fn(
 })
 
 export const resolveSecret = Effect.fn('secrets-service.resolveSecret')(
-	function* (input: ResolveSecretInput) {
+	function* (
+		input: ResolveSecretInput,
+	): Effect.fn.Return<ResolvedSecret, unknown> {
 		const found = yield* findSecretEntry(input)
 		if (
 			!found ||
@@ -1875,11 +1897,11 @@ export const deleteSecret = Effect.fn('secrets-service.deleteSecret')(
 		})
 		if (deleted && existing) {
 			yield* recordCredentialAudit(input.audit, {
-					orgId: input.userId,
-					credential: { id: existing.id, kind: 'secret', name: existing.name },
-					action: credentialAuditActions.deleted,
-					details: { fields: [] },
-				})
+				orgId: input.userId,
+				credential: { id: existing.id, kind: 'secret', name: existing.name },
+				action: credentialAuditActions.deleted,
+				details: { fields: [] },
+			})
 		}
 		if (deleted) bumpUsableCredentialsGeneration(input.env.APP_DB)
 		return deleted
@@ -1921,11 +1943,11 @@ export const disconnectSecret = Effect.fn('secrets-service.disconnectSecret')(
 		})
 		if (cleared && input.scope === 'user') {
 			yield* recordCredentialAudit(input.audit, {
-					orgId: input.userId,
-					credential: { id: existing.id, kind: 'secret', name: existing.name },
-					action: credentialAuditActions.disconnected,
-					details: { fields: ['connected'] },
-				})
+				orgId: input.userId,
+				credential: { id: existing.id, kind: 'secret', name: existing.name },
+				action: credentialAuditActions.disconnected,
+				details: { fields: ['connected'] },
+			})
 		}
 		if (cleared) bumpUsableCredentialsGeneration(input.env.APP_DB)
 		return cleared
@@ -1978,22 +2000,26 @@ export const renameSecret = Effect.fn('secrets-service.renameSecret')(
 			)
 		}
 		if (fromName === toName) {
-			return toSecretMetadata({
-				name: fromName,
-				scope: input.scope,
-				description: existing.description,
-				packageId: input.scope === 'package' ? bucket.binding_key : null,
-				allowedHosts: parseAllowedHosts(existing.allowed_hosts),
-				allowedPackages: parseAllowedPackages(existing.allowed_packages),
-				createdAt: existing.created_at,
-				updatedAt: existing.updated_at,
-				expiresAt: earliestSecretExpiresAt(
-					existing.expires_at,
-					bucket.expires_at,
-				),
-				placement: readCredentialFillPlacement(existing.placement_json),
-				placementOrigin: existing.placement_origin ?? null,
-			})
+			const metadataNow = new Date(yield* Clock.currentTimeMillis)
+			return toSecretMetadata(
+				{
+					name: fromName,
+					scope: input.scope,
+					description: existing.description,
+					packageId: input.scope === 'package' ? bucket.binding_key : null,
+					allowedHosts: parseAllowedHosts(existing.allowed_hosts),
+					allowedPackages: parseAllowedPackages(existing.allowed_packages),
+					createdAt: existing.created_at,
+					updatedAt: existing.updated_at,
+					expiresAt: earliestSecretExpiresAt(
+						existing.expires_at,
+						bucket.expires_at,
+					),
+					placement: readCredentialFillPlacement(existing.placement_json),
+					placementOrigin: existing.placement_origin ?? null,
+				},
+				metadataNow,
+			)
 		}
 		const taken = yield* getSecretEntry({
 			db: input.env.APP_DB,
@@ -2032,26 +2058,33 @@ export const renameSecret = Effect.fn('secrets-service.renameSecret')(
 		}
 		if (input.scope === 'user') {
 			yield* recordCredentialAudit(input.audit, {
-					orgId: input.userId,
-					credential: { id: updated.id, kind: 'secret', name: toName },
-					action: credentialAuditActions.renamed,
-					details: { previousName: fromName, fields: ['name'] },
-				})
+				orgId: input.userId,
+				credential: { id: updated.id, kind: 'secret', name: toName },
+				action: credentialAuditActions.renamed,
+				details: { previousName: fromName, fields: ['name'] },
+			})
 		}
 		bumpUsableCredentialsGeneration(input.env.APP_DB)
-		return toSecretMetadata({
-			name: updated.name,
-			scope: input.scope,
-			description: updated.description,
-			packageId: input.scope === 'package' ? bucket.binding_key : null,
-			allowedHosts: parseAllowedHosts(updated.allowed_hosts),
-			allowedPackages: parseAllowedPackages(updated.allowed_packages),
-			createdAt: updated.created_at,
-			updatedAt: updated.updated_at,
-			expiresAt: earliestSecretExpiresAt(updated.expires_at, bucket.expires_at),
-			placement: readCredentialFillPlacement(updated.placement_json),
-			placementOrigin: updated.placement_origin ?? null,
-		})
+		const metadataNow = new Date(yield* Clock.currentTimeMillis)
+		return toSecretMetadata(
+			{
+				name: updated.name,
+				scope: input.scope,
+				description: updated.description,
+				packageId: input.scope === 'package' ? bucket.binding_key : null,
+				allowedHosts: parseAllowedHosts(updated.allowed_hosts),
+				allowedPackages: parseAllowedPackages(updated.allowed_packages),
+				createdAt: updated.created_at,
+				updatedAt: updated.updated_at,
+				expiresAt: earliestSecretExpiresAt(
+					updated.expires_at,
+					bucket.expires_at,
+				),
+				placement: readCredentialFillPlacement(updated.placement_json),
+				placementOrigin: updated.placement_origin ?? null,
+			},
+			metadataNow,
+		)
 	},
 )
 
@@ -2078,20 +2111,24 @@ export const readSecretMetadata = Effect.fn(
 	if (!bucket || !entry) {
 		return yield* Effect.fail(secretNotFoundError({ name, scope: input.scope }))
 	}
-	return toSecretMetadata({
-		name,
-		scope: input.scope,
-		description: entry.description,
-		packageId: input.scope === 'package' ? bucket.binding_key : null,
-		allowedHosts: parseAllowedHosts(entry.allowed_hosts),
-		allowedPackages: parseAllowedPackages(entry.allowed_packages),
-		createdAt: entry.created_at,
-		updatedAt: entry.updated_at,
-		expiresAt: earliestSecretExpiresAt(entry.expires_at, bucket.expires_at),
-		placement: readCredentialFillPlacement(entry.placement_json),
-		placementOrigin: entry.placement_origin ?? null,
-		disconnected: isDisconnectedSecretEncryptedValue(entry.encrypted_value),
-	})
+	const metadataNow = new Date(yield* Clock.currentTimeMillis)
+	return toSecretMetadata(
+		{
+			name,
+			scope: input.scope,
+			description: entry.description,
+			packageId: input.scope === 'package' ? bucket.binding_key : null,
+			allowedHosts: parseAllowedHosts(entry.allowed_hosts),
+			allowedPackages: parseAllowedPackages(entry.allowed_packages),
+			createdAt: entry.created_at,
+			updatedAt: entry.updated_at,
+			expiresAt: earliestSecretExpiresAt(entry.expires_at, bucket.expires_at),
+			placement: readCredentialFillPlacement(entry.placement_json),
+			placementOrigin: entry.placement_origin ?? null,
+			disconnected: isDisconnectedSecretEncryptedValue(entry.encrypted_value),
+		},
+		metadataNow,
+	)
 })
 
 export const updateSecret = Effect.fn('secrets-service.updateSecret')(
@@ -2218,17 +2255,15 @@ export const updateSecret = Effect.fn('secrets-service.updateSecret')(
 		) {
 			const prev = previousPlaintext
 			yield* rotateWebhookHmacSecretsForSecretValueChange({
-						env: input.env,
-						userId: input.userId,
-						secretName: name,
-						credentialId: existingEntry.id,
-						previousPlaintext: prev,
-						nextPlaintext: nextValue!,
-						now,
-						...(input.scope === 'package'
-							? { packageId: bucket.binding_key }
-							: {}),
-					})
+				env: input.env,
+				userId: input.userId,
+				secretName: name,
+				credentialId: existingEntry.id,
+				previousPlaintext: prev,
+				nextPlaintext: nextValue!,
+				now,
+				...(input.scope === 'package' ? { packageId: bucket.binding_key } : {}),
+			})
 		}
 		// After HMAC rotation, so an audit failure cannot skip it.
 		if (updateAudit) {
@@ -2236,19 +2271,23 @@ export const updateSecret = Effect.fn('secrets-service.updateSecret')(
 			yield* recordCredentialAudit(input.audit, auditChange)
 		}
 		bumpUsableCredentialsGeneration(input.env.APP_DB)
-		return toSecretMetadata({
-			name,
-			scope: input.scope,
-			description: nextDescription,
-			packageId: input.scope === 'package' ? bucket.binding_key : null,
-			allowedHosts: parseAllowedHosts(existingEntry.allowed_hosts),
-			allowedPackages: parseAllowedPackages(existingEntry.allowed_packages),
-			createdAt: existingEntry.created_at,
-			updatedAt: now,
-			expiresAt: earliestSecretExpiresAt(entryExpiresAt, bucket.expires_at),
-			placement: readCredentialFillPlacement(existingEntry.placement_json),
-			placementOrigin: existingEntry.placement_origin ?? null,
-		})
+		const metadataNow = new Date(yield* Clock.currentTimeMillis)
+		return toSecretMetadata(
+			{
+				name,
+				scope: input.scope,
+				description: nextDescription,
+				packageId: input.scope === 'package' ? bucket.binding_key : null,
+				allowedHosts: parseAllowedHosts(existingEntry.allowed_hosts),
+				allowedPackages: parseAllowedPackages(existingEntry.allowed_packages),
+				createdAt: existingEntry.created_at,
+				updatedAt: now,
+				expiresAt: earliestSecretExpiresAt(entryExpiresAt, bucket.expires_at),
+				placement: readCredentialFillPlacement(existingEntry.placement_json),
+				placementOrigin: existingEntry.placement_origin ?? null,
+			},
+			metadataNow,
+		)
 	},
 )
 
@@ -2288,21 +2327,25 @@ export const listPackageSecretsByPackageIds = Effect.fn(
 		if (isReservedSecretName(row.name)) continue
 		const packageId = row.binding_key
 		const current = grouped.get(packageId) ?? []
+		const metadataNow = new Date(yield* Clock.currentTimeMillis)
 		current.push(
-			toSecretMetadata({
-				name: row.name,
-				scope: row.scope,
-				description: row.description,
-				packageId,
-				allowedHosts: parseAllowedHosts(row.allowed_hosts),
-				allowedPackages: parseAllowedPackages(row.allowed_packages),
-				createdAt: row.created_at,
-				updatedAt: row.updated_at,
-				expiresAt: row.expires_at,
-				placement: readCredentialFillPlacement(row.placement_json),
-				placementOrigin: row.placement_origin ?? null,
-				disconnected: row.disconnected,
-			}),
+			toSecretMetadata(
+				{
+					name: row.name,
+					scope: row.scope,
+					description: row.description,
+					packageId,
+					allowedHosts: parseAllowedHosts(row.allowed_hosts),
+					allowedPackages: parseAllowedPackages(row.allowed_packages),
+					createdAt: row.created_at,
+					updatedAt: row.updated_at,
+					expiresAt: row.expires_at,
+					placement: readCredentialFillPlacement(row.placement_json),
+					placementOrigin: row.placement_origin ?? null,
+					disconnected: row.disconnected,
+				},
+				metadataNow,
+			),
 		)
 		grouped.set(packageId, current)
 	}
@@ -2441,20 +2484,23 @@ const getOrCreateSecretBucket = Effect.fn(
 	return created
 })
 
-function toSecretMetadata(input: {
-	name: string
-	scope: SecretScope
-	description: string
-	packageId: string | null
-	allowedHosts: Array<string>
-	allowedPackages: Array<string>
-	createdAt: string
-	updatedAt: string
-	expiresAt: string | null
-	placement?: CredentialFillPlacement | null
-	placementOrigin?: CredentialPlacementOrigin | null
-	disconnected?: boolean
-}): SecretMetadata {
+function toSecretMetadata(
+	input: {
+		name: string
+		scope: SecretScope
+		description: string
+		packageId: string | null
+		allowedHosts: Array<string>
+		allowedPackages: Array<string>
+		createdAt: string
+		updatedAt: string
+		expiresAt: string | null
+		placement?: CredentialFillPlacement | null
+		placementOrigin?: CredentialPlacementOrigin | null
+		disconnected?: boolean
+	},
+	now: Date,
+): SecretMetadata {
 	return {
 		name: input.name,
 		scope: input.scope,
@@ -2465,7 +2511,7 @@ function toSecretMetadata(input: {
 		createdAt: input.createdAt,
 		updatedAt: input.updatedAt,
 		expiresAt: input.expiresAt,
-		ttlMs: secretTtlMs(input.expiresAt),
+		ttlMs: secretTtlMs(input.expiresAt, now),
 		placement: input.placement === undefined ? null : input.placement,
 		placementOrigin:
 			input.placementOrigin === undefined ? null : input.placementOrigin,
@@ -2582,27 +2628,31 @@ export const setSecretsAllowedHosts = Effect.fn(
 		yield* recordCredentialAudit(input.audit, auditChanges)
 	}
 
+	const metadataNow = new Date(yield* Clock.currentTimeMillis)
 	return prepared.map((entry) =>
-		toSecretMetadata({
-			name: entry.name,
-			scope: input.scope,
-			description: entry.existingEntry.description,
-			packageId: input.scope === 'package' ? bucket.binding_key : null,
-			allowedHosts: entry.allowedHosts,
-			allowedPackages: parseAllowedPackages(
-				entry.existingEntry.allowed_packages,
-			),
-			createdAt: entry.existingEntry.created_at,
-			updatedAt: now,
-			expiresAt: earliestSecretExpiresAt(
-				entry.existingEntry.expires_at,
-				bucket.expires_at,
-			),
-			placement: readCredentialFillPlacement(
-				entry.existingEntry.placement_json,
-			),
-			placementOrigin: entry.existingEntry.placement_origin ?? null,
-		}),
+		toSecretMetadata(
+			{
+				name: entry.name,
+				scope: input.scope,
+				description: entry.existingEntry.description,
+				packageId: input.scope === 'package' ? bucket.binding_key : null,
+				allowedHosts: entry.allowedHosts,
+				allowedPackages: parseAllowedPackages(
+					entry.existingEntry.allowed_packages,
+				),
+				createdAt: entry.existingEntry.created_at,
+				updatedAt: now,
+				expiresAt: earliestSecretExpiresAt(
+					entry.existingEntry.expires_at,
+					bucket.expires_at,
+				),
+				placement: readCredentialFillPlacement(
+					entry.existingEntry.placement_json,
+				),
+				placementOrigin: entry.existingEntry.placement_origin ?? null,
+			},
+			metadataNow,
+		),
 	)
 })
 
@@ -2756,25 +2806,29 @@ export const setSecretsAllowedPackages = Effect.fn(
 		yield* recordCredentialAudit(input.audit, auditChanges)
 	}
 
+	const metadataNow = new Date(yield* Clock.currentTimeMillis)
 	return prepared.map((entry) =>
-		toSecretMetadata({
-			name: entry.name,
-			scope: input.scope,
-			description: entry.existingEntry.description,
-			packageId: input.scope === 'package' ? bucket.binding_key : null,
-			allowedHosts: parseAllowedHosts(entry.existingEntry.allowed_hosts),
-			allowedPackages: entry.allowedPackages,
-			createdAt: entry.existingEntry.created_at,
-			updatedAt: now,
-			expiresAt: earliestSecretExpiresAt(
-				entry.existingEntry.expires_at,
-				bucket.expires_at,
-			),
-			placement: readCredentialFillPlacement(
-				entry.existingEntry.placement_json,
-			),
-			placementOrigin: entry.existingEntry.placement_origin ?? null,
-		}),
+		toSecretMetadata(
+			{
+				name: entry.name,
+				scope: input.scope,
+				description: entry.existingEntry.description,
+				packageId: input.scope === 'package' ? bucket.binding_key : null,
+				allowedHosts: parseAllowedHosts(entry.existingEntry.allowed_hosts),
+				allowedPackages: entry.allowedPackages,
+				createdAt: entry.existingEntry.created_at,
+				updatedAt: now,
+				expiresAt: earliestSecretExpiresAt(
+					entry.existingEntry.expires_at,
+					bucket.expires_at,
+				),
+				placement: readCredentialFillPlacement(
+					entry.existingEntry.placement_json,
+				),
+				placementOrigin: entry.existingEntry.placement_origin ?? null,
+			},
+			metadataNow,
+		),
 	)
 })
 
@@ -2832,9 +2886,9 @@ export const inspectUserSecretPackageGrant = Effect.fn(
 		return yield* Effect.fail(new McpCallerError('Package id is required.'))
 	}
 	const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
-				userId: input.userId,
-				packageId,
-			})
+		userId: input.userId,
+		packageId,
+	})
 	if (!savedPackage) {
 		return yield* Effect.fail(
 			new McpCallerError('Saved package not found for this user.'),
@@ -2854,23 +2908,27 @@ export const inspectUserSecretPackageGrant = Effect.fn(
 		return yield* Effect.fail(secretNotFoundError({ name, scope: 'user' }))
 	}
 	const currentPackages = parseAllowedPackages(existingEntry.allowed_packages)
+	const metadataNow = new Date(yield* Clock.currentTimeMillis)
 	return {
-		secret: toSecretMetadata({
-			name,
-			scope: 'user',
-			description: existingEntry.description,
-			packageId: null,
-			allowedHosts: parseAllowedHosts(existingEntry.allowed_hosts),
-			allowedPackages: currentPackages,
-			createdAt: existingEntry.created_at,
-			updatedAt: existingEntry.updated_at,
-			expiresAt: earliestSecretExpiresAt(
-				existingEntry.expires_at,
-				bucket.expires_at,
-			),
-			placement: readCredentialFillPlacement(existingEntry.placement_json),
-			placementOrigin: existingEntry.placement_origin ?? null,
-		}),
+		secret: toSecretMetadata(
+			{
+				name,
+				scope: 'user',
+				description: existingEntry.description,
+				packageId: null,
+				allowedHosts: parseAllowedHosts(existingEntry.allowed_hosts),
+				allowedPackages: currentPackages,
+				createdAt: existingEntry.created_at,
+				updatedAt: existingEntry.updated_at,
+				expiresAt: earliestSecretExpiresAt(
+					existingEntry.expires_at,
+					bucket.expires_at,
+				),
+				placement: readCredentialFillPlacement(existingEntry.placement_json),
+				placementOrigin: existingEntry.placement_origin ?? null,
+			},
+			metadataNow,
+		),
 		savedPackage: {
 			id: savedPackage.id,
 			kodyId: savedPackage.kodyId,

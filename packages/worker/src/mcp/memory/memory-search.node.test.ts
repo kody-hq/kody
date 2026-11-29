@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -83,12 +84,13 @@ test('searchMemories fail-closes on foreign rows and keeps Vectorize misses lexi
 test('queryMemoryVectorIds uses a shared embedText instead of embedding the query again', async () => {
 	const embedSpy = vi
 		.spyOn(embedding, 'embedTextForVectorize')
-		.mockRejectedValue(new Error('should not embed again'))
+		.mockReturnValue(Effect.fail(new Error('should not embed again')))
 	const embedTexts: Array<string> = []
-	const embedText = async (text: string) => {
-		embedTexts.push(text)
-		return [0.4, 0.5, 0.6]
-	}
+	const embedText = (text: string) =>
+		Effect.sync(() => {
+			embedTexts.push(text)
+			return [0.4, 0.5, 0.6]
+		})
 	const queried: Array<Array<number>> = []
 	const env = {
 		SENTRY_ENVIRONMENT: 'production',

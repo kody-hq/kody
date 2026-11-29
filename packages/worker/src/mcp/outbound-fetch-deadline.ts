@@ -70,7 +70,7 @@ export const createOutboundFetchDeadline = Effect.fn(
 		})
 	}
 	const { totalMs } = input
-	yield* Effect.forkDetach(
+	yield* Effect.forkDetach({ startImmediately: true })(
 		Effect.raceFirst(
 			done,
 			Effect.sleep(Math.max(1, totalMs)).pipe(
@@ -83,7 +83,6 @@ export const createOutboundFetchDeadline = Effect.fn(
 				),
 			),
 		),
-		{ startImmediately: true },
 	)
 
 	return {

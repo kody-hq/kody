@@ -2,6 +2,7 @@
  * Inert documentation vault placeholders must not resolve at the fetch
  * gateway (ordinary message bodies / execute-style params, and URL paths).
  */
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { expandSecretPlaceholders } from '#mcp/fetch-gateway.ts'
@@ -63,11 +64,13 @@ const props = {
 }
 
 const expand = async (request: Request) => {
-	const { request: expanded, bodyFillDone } = await expandSecretPlaceholders({
-		request,
-		props,
-		env,
-	})
+	const { request: expanded, bodyFillDone } = await Effect.runPromise(
+		expandSecretPlaceholders({
+			request,
+			props,
+			env,
+		}),
+	)
 	if (expanded.body) {
 		const peeked = expanded.clone()
 		try {
@@ -135,16 +138,20 @@ test('fetch gateway leaves metavariable {{secret/provider:ref}} untouched in an 
 test('fetch gateway still fills a live vault placeholder in a header', async () => {
 	const providerRef = 'i/dddddddd-dddd-4ddd-8ddd-dddddddddddd/password'
 	const canonical = `{{secret/1password:${providerRef}}}`
-	vi.spyOn(providerService, 'getSecretProviderBinding').mockResolvedValue(null)
+	vi.spyOn(providerService, 'getSecretProviderBinding').mockReturnValue(
+		Effect.succeed(null),
+	)
 	const resolveSpy = vi
 		.spyOn(providerService, 'resolveProviderSecret')
-		.mockResolvedValue({
-			provider: '1password',
-			ref: providerRef,
-			canonicalRef: providerRef,
-			value: 'live-vault-password',
-			hosts: ['api.example.com'],
-		})
+		.mockReturnValue(
+			Effect.succeed({
+				provider: '1password',
+				ref: providerRef,
+				canonicalRef: providerRef,
+				value: 'live-vault-password',
+				hosts: ['api.example.com'],
+			}),
+		)
 	const sent = await expand(
 		new Request('https://api.example.com/v1', {
 			headers: { Authorization: `Bearer ${canonical}` },

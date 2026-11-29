@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -37,7 +38,9 @@ test('job vectors use the same length-safe id for upsert and delete', async () =
 	mockModule.embedTextForVectorize.mockReset()
 	mockModule.getCapabilityVectorIndex.mockReset()
 	mockModule.isCapabilitySearchOffline.mockReset()
-	mockModule.embedTextForVectorize.mockResolvedValue([0.1, 0.2, 0.3])
+	mockModule.embedTextForVectorize.mockReturnValue(
+		Effect.succeed([0.1, 0.2, 0.3]),
+	)
 	mockModule.getCapabilityVectorIndex.mockReturnValue({ upsert, deleteByIds })
 	mockModule.isCapabilitySearchOffline.mockReturnValue(false)
 

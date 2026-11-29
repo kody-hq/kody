@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -36,13 +37,15 @@ function createCaller() {
 }
 
 async function bundle(source: string) {
-	return await buildKodyModuleBundle({
-		env,
-		baseUrl: 'https://kody.dev',
-		userId,
-		sourceFiles: { 'entry.ts': source },
-		entryPoint: 'entry.ts',
-	})
+	return await Effect.runPromise(
+		buildKodyModuleBundle({
+			env,
+			baseUrl: 'https://kody.dev',
+			userId,
+			sourceFiles: { 'entry.ts': source },
+			entryPoint: 'entry.ts',
+		}),
+	)
 }
 
 test('hosted execute passes pinned credential picks across the gateway RPC boundary', async () => {

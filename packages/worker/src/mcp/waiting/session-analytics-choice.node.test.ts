@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -10,6 +11,7 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
+import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { deriveWaitingItems as deriveWaitingItemsEffect } from './derive-waiting.ts'
 
@@ -46,6 +48,7 @@ test('every org that has not answered asks its Owners and Admins once, from crea
 	const env = {
 		APP_DB: db,
 		BUNDLE_ARTIFACTS_KV: createMemoryKvNamespace().kv,
+		...createInMemoryUserMeterEnv().env,
 	} as unknown as Env
 	const audit = createTestOrgAuditWriter()
 
@@ -77,13 +80,15 @@ test('every org that has not answered asks its Owners and Admins once, from crea
 	).toEqual([])
 
 	// A newly created org asks its creator right away, with collection off.
-	const created = await createOrg({
-		db,
-		env,
-		slug: 'new-team',
-		createdByUserId: 'person-owner',
-		audit,
-	})
+	const created = await Effect.runPromise(
+		createOrg({
+			db,
+			env,
+			slug: 'new-team',
+			createdByUserId: 'person-owner',
+			audit,
+		}),
+	)
 	const newOrg = { orgId: created.id, orgSlug: created.slug }
 	expect(
 		sqlite
@@ -98,11 +103,13 @@ test('every org that has not answered asks its Owners and Admins once, from crea
 		[oldOrg, true],
 		[newOrg, false],
 	] as const) {
-		await updateOrgSessionAnalytics(db, {
-			orgId: org.orgId,
-			enabled,
-			audit,
-		})
+		await Effect.runPromise(
+			updateOrgSessionAnalytics(db, {
+				orgId: org.orgId,
+				enabled,
+				audit,
+			}),
+		)
 	}
 	expect(
 		await choiceItems(env, { ...oldOrg, personId: 'person-admin' }),

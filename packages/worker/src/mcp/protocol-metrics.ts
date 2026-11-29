@@ -210,9 +210,11 @@ function firstJsonRpcMessage(body: unknown): Record<string, unknown> | null {
  * first use and cached for the isolate. Keep static imports of that package
  * off the startup path (see `docs/contributing/architecture/startup-budget.md`).
  */
-const loadMcpServerModule: () => Promise<typeof McpServerModule> = isolateMemo(
-	() => import('@modelcontextprotocol/server'),
-)
+// effect-migration: needs packages/worker/src/isolate-memo.ts:isolateMemo adapt the lazy Promise import to the Effect cache
+const loadMcpServerModule: () => Effect.Effect<
+	typeof McpServerModule,
+	unknown
+> = isolateMemo(() => import('@modelcontextprotocol/server'))
 
 /** Use the SDK lane predicate and extract metrics from a clone of the request. */
 export const classifyMcpProtocolRequest = Effect.fn(
@@ -225,9 +227,7 @@ export const classifyMcpProtocolRequest = Effect.fn(
 		CLIENT_INFO_META_KEY,
 		PROTOCOL_VERSION_META_KEY,
 		isLegacyRequest,
-	} = yield* outbound('mcp.protocol.loadServer', loadMcpServerModule, {
-		timeout: 'Infinity',
-	}).pipe(Effect.mapError(outboundCause))
+	} = yield* loadMcpServerModule()
 	// Empty or invalid JSON classifies legacy; the lane handler owns
 	// the error response.
 	// Remove when: MCP protocol metrics show no 2025-era lane traffic.

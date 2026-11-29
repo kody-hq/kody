@@ -31,7 +31,7 @@ test('packageSecrets prelude reads the run package id from evaluate invocation',
 })
 
 test('computed package import helper prelude forwards callDefault to the host bridge', async () => {
-	const callDefault = vi.fn(async (input: unknown) => input)
+	const callDefault = vi.fn((input: unknown) => Effect.succeed(input))
 	const preludes = createRuntimeHelperPreludes({
 		env: {} as Env,
 		callerContext: { user: { userId: ownerIdFromStored('user-1') } } as never,
@@ -51,7 +51,9 @@ test('computed package import helper prelude forwards callDefault to the host br
 			params?: Record<string, unknown>
 		}): Promise<unknown>
 	}
-	const helper = createHelper({ callDefault })
+	const helper = createHelper({
+		callDefault: (input) => Effect.runPromise(callDefault(input)),
+	})
 	await expect(
 		helper.callDefault({
 			specifier: 'kody:@kentcdodds/example/probe',

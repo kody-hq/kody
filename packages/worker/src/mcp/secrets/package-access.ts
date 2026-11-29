@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -123,9 +122,9 @@ export const implicitUserSecretReadAccessKind = Effect.fn(
 	const db = input.env.APP_DB
 	const cacheKey = `${input.userId}\0${input.packageId}`
 	return yield* inflightImplicitUserSecretAccess.for(db).getOrCreate({
-				cacheKey,
-				create: () => runEdge(loadImplicitUserSecretReadAccess(input)),
-			})
+		cacheKey,
+		create: () => loadImplicitUserSecretReadAccess(input),
+	})
 })
 
 const loadImplicitUserSecretReadAccess = Effect.fn(
@@ -136,9 +135,9 @@ const loadImplicitUserSecretReadAccess = Effect.fn(
 	packageId: string
 }) {
 	const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
-				userId: input.userId,
-				packageId: input.packageId,
-			})
+		userId: input.userId,
+		packageId: input.packageId,
+	})
 	if (!savedPackage) return null
 	return yield* savedPackageImplicitUserSecretReadAccessKind({
 		db: input.env.APP_DB,
@@ -155,9 +154,9 @@ export const savedPackageImplicitUserSecretReadAccessKind = Effect.fn(
 	savedPackage: SavedPackageRecord
 }) {
 	const communityFork = yield* getCommunityForkByForkedPackageId(input.db, {
-				forkerUserId: input.userId,
-				forkedPackageId: input.savedPackage.id,
-			})
+		forkerUserId: input.userId,
+		forkedPackageId: input.savedPackage.id,
+	})
 	if (!communityFork) return 'self_authored' as const
 	return communityFork.adoptedAt ? ('adopted' as const) : null
 })
@@ -211,9 +210,9 @@ const lockedPackageNames = Effect.fn(
 		maxLockedPackageNamesInError,
 	)) {
 		const saved = yield* getSavedPackageById(input.db, {
-				userId: input.userId,
-				packageId,
-			}).pipe(
+			userId: input.userId,
+			packageId,
+		}).pipe(
 			// The refusal stands without the name.
 			Effect.catch(() => Effect.succeed(null)),
 		)
@@ -383,12 +382,12 @@ export const assertPackageCanAccessResolvedSecret = Effect.fn(
 				})
 				if (
 					yield* allowDuringAllowedPackagesSafetyWindow({
-								env: input.env,
-								ownerId: String(input.userId),
-								credentialId,
-								packageId,
-								accessKind: implicitKind,
-							})
+						env: input.env,
+						ownerId: String(input.userId),
+						credentialId,
+						packageId,
+						accessKind: implicitKind,
+					})
 				) {
 					return
 				}
@@ -397,9 +396,9 @@ export const assertPackageCanAccessResolvedSecret = Effect.fn(
 	}
 
 	savedPackage ??= yield* getSavedPackageById(input.env.APP_DB, {
-			userId: input.userId,
-			packageId,
-		})
+		userId: input.userId,
+		packageId,
+	})
 	if (!savedPackage) {
 		return yield* Effect.fail(
 			new PackageSecretAccessDeniedError(
@@ -537,20 +536,20 @@ export const loadPackageSecretMounts = Effect.fn(
 	packageId: string
 }) {
 	const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
-				userId: input.userId,
-				packageId: input.packageId,
-			})
+		userId: input.userId,
+		packageId: input.packageId,
+	})
 	if (!savedPackage) {
 		return yield* Effect.fail(
 			new Error(`Saved package "${input.packageId}" was not found.`),
 		)
 	}
 	const loaded = yield* loadPackageManifestBySourceId({
-				env: input.env,
-				baseUrl: input.baseUrl,
-				userId: input.userId,
-				sourceId: savedPackage.sourceId,
-			})
+		env: input.env,
+		baseUrl: input.baseUrl,
+		userId: input.userId,
+		sourceId: savedPackage.sourceId,
+	})
 	return {
 		savedPackage: {
 			id: savedPackage.id,
@@ -578,9 +577,9 @@ export const findMissingPackageApprovals = Effect.fn(
 	storageContext: McpCallerContext['storageContext']
 }) {
 	const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
-				userId: input.userId,
-				packageId: input.packageId,
-			})
+		userId: input.userId,
+		packageId: input.packageId,
+	})
 	if (!savedPackage) {
 		return yield* Effect.fail(
 			new Error(`Saved package "${input.packageId}" was not found.`),

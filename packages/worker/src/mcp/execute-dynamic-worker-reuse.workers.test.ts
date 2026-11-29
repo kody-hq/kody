@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -14,7 +15,9 @@ import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidenta
 // Runs resolve each run package's app location; this D1 has no saved
 // package rows.
 beforeEach(() => {
-	vi.spyOn(packageRepo, 'listSavedPackagesByIdsInAnyOrg').mockResolvedValue([])
+	vi.spyOn(packageRepo, 'listSavedPackagesByIdsInAnyOrg').mockReturnValue(
+		Effect.succeed([]),
+	)
 })
 
 /**
@@ -57,13 +60,15 @@ async function bundleEntry(lines: Array<string>) {
 	// The bundler and registry runtime emit known incidental warnings; only
 	// those are swallowed, anything else still fails the test.
 	silenceIncidentalRuntimeWarnings()
-	return await buildKodyModuleBundle({
-		env: reuseEnv,
-		baseUrl: 'https://kody.dev',
-		userId: ownerIdFromStored('user-reuse-test'),
-		sourceFiles: { 'entry.ts': lines.join('\n') },
-		entryPoint: 'entry.ts',
-	})
+	return await Effect.runPromise(
+		buildKodyModuleBundle({
+			env: reuseEnv,
+			baseUrl: 'https://kody.dev',
+			userId: ownerIdFromStored('user-reuse-test'),
+			sourceFiles: { 'entry.ts': lines.join('\n') },
+			entryPoint: 'entry.ts',
+		}),
+	)
 }
 
 async function runBundle(

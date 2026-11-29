@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 /**
  * KODY-CS: one execution's gateway fetches read each feature flag (and the
@@ -54,34 +55,36 @@ async function setup() {
 			 VALUES ('bea', 'bea@example.com', 'hash', ?, ?, ?)`,
 		)
 		.run(stableUserId, now, now)
-	await provisionPersonalOrg(db, {
-		stableUserId,
-		username: 'bea',
-		createdAt: now,
-	})
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId,
+			username: 'bea',
+			createdAt: now,
+		}),
+	)
+	const created = await Effect.runPromise(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId,
 			audit: createTestOrgAuditWriter(),
 			slug: 'acme-tools',
 			displayName: 'Acme',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const acme = await db
 		.prepare(`SELECT id FROM orgs WHERE slug = 'acme-tools'`)
 		.first<{ id: string }>()
 	const orgId = ownerIdFromStored(acme!.id)
-	await saveSecret({
-		env,
-		userId: orgId,
-		scope: 'user',
-		name: 'GITHUB_TOKEN',
-		value: 'github-token-value',
-		audit: null,
-	})
+	await Effect.runPromise(
+		saveSecret({
+			env,
+			userId: orgId,
+			scope: 'user',
+			name: 'GITHUB_TOKEN',
+			value: 'github-token-value',
+			audit: null,
+		}),
+	)
 	await db
 		.prepare(
 			`UPDATE secret_entries SET kind = 'secret', provider = 'github', allowed_hosts = ?
@@ -90,26 +93,28 @@ async function setup() {
 		.bind(JSON.stringify(['api.github.com']))
 		.run()
 	const packageId = crypto.randomUUID()
-	await insertSavedPackage(
-		db,
-		{
-			id: packageId,
-			user_id: orgId,
-			name: '@acme/github',
-			kody_id: 'github',
-			description: 'test package',
-			tags_json: '[]',
-			search_text: null,
-			source_id: `source-${packageId}`,
-			has_app: 0,
-			has_skills: 0,
-			hidden: 0,
-			is_private: 1,
-			created_at: now,
-			updated_at: now,
-		},
-		null,
-		{ stamp: false },
+	await Effect.runPromise(
+		insertSavedPackage(
+			db,
+			{
+				id: packageId,
+				user_id: orgId,
+				name: '@acme/github',
+				kody_id: 'github',
+				description: 'test package',
+				tags_json: '[]',
+				search_text: null,
+				source_id: `source-${packageId}`,
+				has_app: 0,
+				has_skills: 0,
+				hidden: 0,
+				is_private: 1,
+				created_at: now,
+				updated_at: now,
+			},
+			null,
+			{ stamp: false },
+		),
 	)
 	await db
 		.prepare(
@@ -120,8 +125,10 @@ async function setup() {
 		.run()
 	// Declares the token; the supplier flag read is the real one.
 	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockImplementation(
-		async (input) => {
-			await isPackageCredentialSuppliersEnabled({
+		Effect.fnUntraced(function* (
+			input: Parameters<typeof needsClosure.loadPublishedCredentialNeeds>[0],
+		) {
+			yield* isPackageCredentialSuppliersEnabled({
 				db: input.env.APP_DB,
 				orgId: input.userId,
 				request: input.request,
@@ -134,7 +141,7 @@ async function setup() {
 					multiple: false,
 				},
 			]
-		},
+		}),
 	)
 	const fetchInExecution = async (executionId: string) => {
 		const response = await runEdge(

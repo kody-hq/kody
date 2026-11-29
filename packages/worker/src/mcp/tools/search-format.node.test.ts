@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { Script, createContext } from 'node:vm'
 import { expect, test } from 'vitest'
@@ -18,7 +19,7 @@ import type {
 import { loadModuleSourceParser } from '#worker/module-source.ts'
 import { buildPackageSearchProjection } from '#worker/package-registry/manifest.ts'
 
-const parser = await loadModuleSourceParser()
+const parser = await Effect.runPromise(loadModuleSourceParser())
 
 function withExports(
 	detail: Omit<Extract<SearchEntityDetail, { type: 'package' }>, 'exports'>,

@@ -1,3 +1,4 @@
+import type * as Effect from 'effect/Effect'
 import type { getCapabilityRegistryForContext } from '#mcp/capabilities/registry.ts'
 import { buildPackageImportSpecifier } from '#worker/package-registry/package-import-specifier.ts'
 
@@ -95,7 +96,7 @@ export function buildRecommendedNextStep(
 }
 
 export function buildSearchableEntityDescriptors(input: {
-	registry: Awaited<ReturnType<typeof getCapabilityRegistryForContext>>
+	registry: Effect.Success<ReturnType<typeof getCapabilityRegistryForContext>>
 	optionalRows: Pick<
 		OptionalSearchRowsResult,
 		'packageRows' | 'userSecretRows' | 'userIntegrationRows'

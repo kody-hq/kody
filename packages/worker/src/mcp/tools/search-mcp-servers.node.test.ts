@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import { buildCapabilityRegistry } from '#mcp/capabilities/build-capability-registry.ts'
 
@@ -42,7 +43,7 @@ function createHomeRegistry() {
 					},
 					inputSchema: { type: 'object', properties: {} },
 					inputTypeDefinition: 'type SetPinInput = Record<string, never>',
-					handler: async () => null,
+					handler: () => Effect.succeed(null),
 				},
 				{
 					name: 'mcp:home:list_lights',
@@ -63,7 +64,7 @@ function createHomeRegistry() {
 					},
 					inputSchema: { type: 'object', properties: {} },
 					inputTypeDefinition: 'type ListLightsInput = Record<string, never>',
-					handler: async () => null,
+					handler: () => Effect.succeed(null),
 				},
 			],
 		},
@@ -193,7 +194,7 @@ test('unscoped search ranks the MCP server instead of dumping every remote tool'
 				},
 				inputSchema: { type: 'object' as const, properties: {} },
 				inputTypeDefinition: 'type HomeToolInput = Record<string, never>',
-				handler: async () => null,
+				handler: () => Effect.succeed(null),
 			})),
 		},
 	])

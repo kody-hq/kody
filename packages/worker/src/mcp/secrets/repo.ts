@@ -1,7 +1,6 @@
 import * as Clock from 'effect/Clock'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	chunkArray,
@@ -112,9 +111,9 @@ export const getSecretBucket = Effect.fn('secrets-repo.getSecretBucket')(
 			input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()
 		const cacheKey = `${input.userId}\0${input.scope}\0${input.bindingKey}`
 		const bucket = yield* inflightSecretBuckets.for(input.db).getOrCreate({
-				cacheKey,
-				create: () => runEdge(loadSecretBucket({ ...input, now })),
-			})
+			cacheKey,
+			create: () => loadSecretBucket({ ...input, now }),
+		})
 		if (bucket && bucket.expires_at != null && bucket.expires_at <= now) {
 			return null
 		}
@@ -201,7 +200,7 @@ export const getSecretEntry = Effect.fn('secrets-repo.getSecretEntry')(
 					deferred,
 				},
 			])
-			yield* Effect.forkDetach(
+			yield* Effect.forkDetach()(
 				Effect.yieldNow.pipe(Effect.andThen(flushSecretEntryBatch(db))),
 			)
 		}

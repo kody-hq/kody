@@ -1,6 +1,7 @@
 import { readMonotonicTimeMs } from './tool-timing.ts'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
+import { waitForAbort } from '#mcp/inbound-request-signal.ts'
 import {
 	outbound,
 	outboundCause,
@@ -896,17 +897,7 @@ export const rerankSearchCandidatesWithJev = Effect.fn(
 		).pipe(Effect.andThen(expire(new Error('jev-score-budget-exceeded'))))
 		const signal = input.signal
 		const callerAborted = signal
-			? Effect.callback<'timeout'>((resume) => {
-					const onCallerAbort = () => resume(expire(signal.reason))
-					if (signal.aborted) {
-						onCallerAbort()
-						return
-					}
-					signal.addEventListener('abort', onCallerAbort, { once: true })
-					return Effect.sync(() =>
-						signal.removeEventListener('abort', onCallerAbort),
-					)
-				})
+			? waitForAbort(signal, () => expire(signal.reason))
 			: Effect.never
 		const settled = yield* Effect.raceFirst(
 			Effect.forEach(

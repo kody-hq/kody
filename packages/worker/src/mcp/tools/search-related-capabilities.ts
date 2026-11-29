@@ -1,3 +1,4 @@
+import type * as Effect from 'effect/Effect'
 import type { getCapabilityRegistryForContext } from '#mcp/capabilities/registry.ts'
 
 import {
@@ -12,7 +13,7 @@ import {
 
 export function attachTopCapabilityCallShapes(input: {
 	matches: Array<SearchMatch>
-	registry: Awaited<ReturnType<typeof getCapabilityRegistryForContext>>
+	registry: Effect.Success<ReturnType<typeof getCapabilityRegistryForContext>>
 	limit?: number
 }): void {
 	const limit = input.limit ?? topCapabilityInlineCallShapeCount
@@ -35,10 +36,10 @@ export function attachTopCapabilityCallShapes(input: {
 }
 
 function sameSynthesizedProvider(
-	left: Awaited<
+	left: Effect.Success<
 		ReturnType<typeof getCapabilityRegistryForContext>
 	>['capabilitySpecs'][string],
-	right: Awaited<
+	right: Effect.Success<
 		ReturnType<typeof getCapabilityRegistryForContext>
 	>['capabilitySpecs'][string],
 ): boolean {
@@ -50,10 +51,10 @@ function sameSynthesizedProvider(
 }
 
 export function collectRelatedCapabilityOperations(input: {
-	spec: Awaited<
+	spec: Effect.Success<
 		ReturnType<typeof getCapabilityRegistryForContext>
 	>['capabilitySpecs'][string]
-	registry: Awaited<ReturnType<typeof getCapabilityRegistryForContext>>
+	registry: Effect.Success<ReturnType<typeof getCapabilityRegistryForContext>>
 }): Array<RelatedCapabilityOperation> {
 	const { spec, registry } = input
 	if (spec.source !== 'mcp-server') {
@@ -74,10 +75,10 @@ export function collectRelatedCapabilityOperations(input: {
 }
 
 export function countRelatedCapabilityOperations(input: {
-	spec: Awaited<
+	spec: Effect.Success<
 		ReturnType<typeof getCapabilityRegistryForContext>
 	>['capabilitySpecs'][string]
-	registry: Awaited<ReturnType<typeof getCapabilityRegistryForContext>>
+	registry: Effect.Success<ReturnType<typeof getCapabilityRegistryForContext>>
 }): number {
 	if (input.spec.source !== 'mcp-server') {
 		return 0

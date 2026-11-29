@@ -96,7 +96,7 @@ function automaticMemorySearchInput(input: {
 }
 
 function summarizeAutomaticMemories(
-	result: Awaited<ReturnType<typeof searchMemoryRecords>>,
+	result: Effect.Success<ReturnType<typeof searchMemoryRecords>>,
 	minVectorScore?: number,
 ): MemoryToolSummary {
 	// Offline ranking uses a hash stand-in with no semantic similarity to floor.
@@ -158,11 +158,11 @@ export const acknowledgeToolMemories = Effect.fn('mcp.acknowledgeToolMemories')(
 			: null
 		if (!userId || input.memoryIds.length === 0) return
 		yield* acknowledgeSurfacedMemories({
-				env: input.env,
-				userId,
-				conversationId: input.conversationId,
-				memoryIds: input.memoryIds,
-			})
+			env: input.env,
+			userId,
+			conversationId: input.conversationId,
+			memoryIds: input.memoryIds,
+		})
 	},
 )
 

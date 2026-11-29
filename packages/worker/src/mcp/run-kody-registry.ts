@@ -2,8 +2,14 @@
 import * as Clock from 'effect/Clock'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
+import { waitForAbort } from './inbound-request-signal.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	durableObject,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import { assertWorkerModulesWasmAllowed } from '#worker/package-runtime/package-wasm-modules.ts'
 import { kodyMcpUnlistedToolDispatchName } from '#mcp/kody-mcp-unlisted-tool.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -107,8 +113,8 @@ import {
 	maxComputedPackageImportDepth,
 	resolveComputedPackageImportArtifact,
 	throwComputedPackageImportFailure,
-	type ComputedPackageImportTools,
 } from '#worker/package-runtime/computed-package-import.ts'
+import type { ComputedPackageImportTools } from './runtime-helper-manifest.ts'
 import { kodyProviderEvaluateBindingName } from '#worker/kody-evaluate-bindings.ts'
 import {
 	collectLiteralImportSpecifiers,
@@ -215,15 +221,9 @@ function raceWithExecuteBundleDeadline<T, E>(
 		const budget = signal
 			? Effect.raceFirst(
 					deadline,
-					Effect.callback<never, Error>((resume) => {
-						const onAbort = () =>
-							resume(Effect.fail(executeBundleAbortReason(signal)))
-						signal.addEventListener('abort', onAbort, { once: true })
-						if (signal.aborted) onAbort()
-						return Effect.sync(() =>
-							signal.removeEventListener('abort', onAbort),
-						)
-					}),
+					waitForAbort(signal, () =>
+						Effect.fail(executeBundleAbortReason(signal)),
+					),
 				)
 			: deadline
 		return Effect.raceFirst(work, budget)
@@ -258,9 +258,7 @@ function scheduleAgentPackageConversationUses(
 ) {
 	return Effect.suspend(() => {
 		const work = recordAgentPackageConversationUses(env, input)
-		return waitUntil
-			? Effect.sync(() => waitUntil(work))
-			: work
+		return waitUntil ? Effect.sync(() => waitUntil(runEdge(work))) : work
 	})
 }
 
@@ -350,21 +348,21 @@ function createPackageSecretTools(input: {
 		access?: 'presence' | 'value',
 	) =>
 		resolveCredential({
-				env: input.env,
-				orgId: ownerIdFromCaller(input.callerContext),
-				actor: input.callerContext.request,
-				packageStamp: attestedPackageStamp(
-					resolveAuthorityPackageId(requestedPackageId),
-				),
-				baseUrl: input.callerContext.baseUrl,
-				runContextPackageId: input.runPackageId,
-				credential: {
-					use: 'package-secret-mount',
-					alias,
-					callerContext: input.callerContext,
-					...(access ? { access } : {}),
-				},
-			})
+			env: input.env,
+			orgId: ownerIdFromCaller(input.callerContext),
+			actor: input.callerContext.request,
+			packageStamp: attestedPackageStamp(
+				resolveAuthorityPackageId(requestedPackageId),
+			),
+			baseUrl: input.callerContext.baseUrl,
+			runContextPackageId: input.runPackageId,
+			credential: {
+				use: 'package-secret-mount',
+				alias,
+				callerContext: input.callerContext,
+				...(access ? { access } : {}),
+			},
+		})
 	return {
 		runPackageId: input.runPackageId,
 		get: (alias: string, requestedPackageId?: string | null) =>
@@ -374,10 +372,10 @@ function createPackageSecretTools(input: {
 				const refKey = input.packageSecretRefKey
 				if (resolved.scope === 'package' && refKey && packageId) {
 					const issued = yield* issuePackageSecretRef({
-							refKey,
-							packageId,
-							alias: resolved.alias ?? alias,
-						})
+						refKey,
+						packageId,
+						alias: resolved.alias ?? alias,
+					})
 					return buildSecretPlaceholder({
 						name: resolved.name,
 						scope: 'package',
@@ -419,13 +417,13 @@ export function createWorkflowTools(input: {
 				// id, or when the request acts in a team org.
 				const userId = ownerIdFromCaller(input.callerContext)
 				return yield* createDynamicCallableWorkflow({
-						env: input.env,
-						userId,
-						userEmail: entitlementEmailForOwner(input.callerContext, userId),
-						packageContext,
-						body,
-						lineage: requestLineage(request),
-					})
+					env: input.env,
+					userId,
+					userEmail: entitlementEmailForOwner(input.callerContext, userId),
+					packageContext,
+					body,
+					lineage: requestLineage(request),
+				})
 			}),
 	}
 }
@@ -487,9 +485,9 @@ const assembleKodyToolContext = Effect.fnUntraced(function* (
 		: options?.capabilityRegistry
 			? options.capabilityRegistry.capabilityMap
 			: (yield* getCapabilityRegistryForContext({
-						env,
-						callerContext,
-					})).capabilityMap
+					env,
+					callerContext,
+				})).capabilityMap
 	// Closed-world / registry-skipped runs have no kody.mcp capabilities.
 	// Assembling server metadata still lists enabled servers and, on a hub
 	// cache miss, drains connection events into package subscriptions.
@@ -518,8 +516,8 @@ const assembleKodyToolContext = Effect.fnUntraced(function* (
 					}
 					return yield* Effect.gen(function* () {
 						yield* assertCallerCanAccessCapability(callerContext, capability, {
-								env,
-							})
+							env,
+						})
 						const toolArgs = (args ?? {}) as Record<string, unknown>
 						trackPersistedSecretInputValues(
 							capabilityName,
@@ -527,25 +525,25 @@ const assembleKodyToolContext = Effect.fnUntraced(function* (
 							options?.trackSecretInputValue,
 						)
 						return yield* capability.handler(toolArgs, {
-								env,
-								callerContext,
-								...(options?.reportProgress
-									? { reportProgress: options.reportProgress }
-									: {}),
-								...(options?.waitUntil ? { waitUntil: options.waitUntil } : {}),
-								...(options?.openApiPrincipal
-									? { openApiPrincipal: options.openApiPrincipal }
-									: {}),
-								...(options?.localExecuteHop ? { localExecuteHop: true } : {}),
-								...(options?.localPackageStamp
-									? { localPackageStamp: options.localPackageStamp }
-									: {}),
-								...(options?.credentialClientBinding
-									? {
-											credentialClientBinding: options.credentialClientBinding,
-										}
-									: {}),
-							})
+							env,
+							callerContext,
+							...(options?.reportProgress
+								? { reportProgress: options.reportProgress }
+								: {}),
+							...(options?.waitUntil ? { waitUntil: options.waitUntil } : {}),
+							...(options?.openApiPrincipal
+								? { openApiPrincipal: options.openApiPrincipal }
+								: {}),
+							...(options?.localExecuteHop ? { localExecuteHop: true } : {}),
+							...(options?.localPackageStamp
+								? { localPackageStamp: options.localPackageStamp }
+								: {}),
+							...(options?.credentialClientBinding
+								? {
+										credentialClientBinding: options.credentialClientBinding,
+									}
+								: {}),
+						})
 					}).pipe(
 						Effect.ensuring(
 							Effect.gen(function* () {
@@ -707,17 +705,19 @@ const refreshMcpServerTools = Effect.fnUntraced(function* (
 	const userId = ownerIdFromCaller(callerContext)
 	if (!userId || !server.status.connected) return false
 	return yield* createMcpClientHubClient({
-			env,
-			userId,
-		}).refreshServer({ serverId: server.serverId }).pipe(
-		Effect.map((result) => result.state === 'ready'),
-		Effect.catch((error) =>
-			Effect.sync(() => {
-				reportHandledError('mcp.unknown_tool_refresh', error)
-				return false
-			}),
-		),
-	)
+		env,
+		userId,
+	})
+		.refreshServer({ serverId: server.serverId })
+		.pipe(
+			Effect.map((result) => result.state === 'ready'),
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					reportHandledError('mcp.unknown_tool_refresh', error)
+					return false
+				}),
+			),
+		)
 })
 
 function assertNoCapabilityCollisions(
@@ -746,9 +746,9 @@ const buildKodyMcpServerMetadata = Effect.fnUntraced(function* (input: {
 		// assertCanUseMcpServer + stamp ALS deny execute / unapproved packages;
 		// filtering here would make package-via-execute throw Unknown MCP server.
 		const refs = yield* listEnabledMcpServerRefsCached({
-				env: input.env,
-				userId,
-			}).pipe(
+			env: input.env,
+			userId,
+		}).pipe(
 			Effect.catch((error) =>
 				Effect.sync(() => {
 					// Degrade to "no MCP servers" but leave a trail: silently losing
@@ -761,10 +761,10 @@ const buildKodyMcpServerMetadata = Effect.fnUntraced(function* (input: {
 		for (const ref of refs) {
 			const name = mcpServerKodyName(ref)
 			const status = yield* getMcpServerStatus({
-					env: input.env,
-					userId,
-					ref,
-				})
+				env: input.env,
+				userId,
+				ref,
+			})
 			servers.set(name, {
 				name,
 				serverId: ref.serverId,
@@ -944,15 +944,15 @@ export const runModuleWithRegistry = Effect.fn('mcp.runModuleWithRegistry')(
 				Effect.gen(function* () {
 					const sourceFiles = yield* createAdHocExecuteSourceFiles(code)
 					return yield* buildExecuteModuleBundle({
-							env,
-							baseUrl: callerContext.baseUrl,
-							userId: packageOwnerUserId,
-							code,
-							sourceFiles,
-							// Only a caller that bound request permissions gets them
-							// rebound in the build isolate.
-							request: getRequestPermissions() ? callerContext.request : null,
-						})
+						env,
+						baseUrl: callerContext.baseUrl,
+						userId: packageOwnerUserId,
+						code,
+						sourceFiles,
+						// Only a caller that bound request permissions gets them
+						// rebound in the build isolate.
+						request: getRequestPermissions() ? callerContext.request : null,
+					})
 				}),
 				{
 					timeoutMs: executeBundleTimeoutMs,
@@ -1030,11 +1030,11 @@ export const runModuleWithRegistry = Effect.fn('mcp.runModuleWithRegistry')(
 							? createCallerDisconnectedExecutionError()
 							: error
 						yield* finishRunRecord({
-								env,
-								handle: runRecordHandle,
-								status: 'error',
-								error: recordedError,
-							})
+							env,
+							handle: runRecordHandle,
+							status: 'error',
+							error: recordedError,
+						})
 						return {
 							result: undefined,
 							error: getErrorMessage(recordedError),
@@ -1072,16 +1072,21 @@ function createLazyRunPackageEventTools(
 	return {
 		dispatch: (rawInput, emittingPackageId) =>
 			Effect.gen(function* () {
-				const { createRunPackageEventTools } = yield* legacy(
+				const { createRunPackageEventTools } = yield* outbound(
 					'import.packageInvocations',
 					() => import('#worker/package-invocations/service.ts'),
-				)
-				return yield* legacy('packageEvent.dispatch', () =>
-					createRunPackageEventTools(input).dispatch(
-						rawInput,
-						emittingPackageId,
-					),
-				)
+					{ timeout: outboundTimeoutMs.durableObject },
+				).pipe(Effect.mapError(outboundCause))
+				// effect-migration: needs packages/worker/src/package-invocations/subscription-dispatch.ts:createRunPackageEventTools return dispatch Effect directly
+				return yield* outbound(
+					'packageEvent.dispatch',
+					() =>
+						createRunPackageEventTools(input).dispatch(
+							rawInput,
+							emittingPackageId,
+						),
+					{ timeout: 'Infinity' },
+				).pipe(Effect.mapError(outboundCause))
 			}),
 	}
 }
@@ -1125,17 +1130,20 @@ export function createRunCredentialClientToolOptions(input: {
 	if (!input.callerContext.user?.userId) return undefined
 	let runNeedEntries: ReturnType<typeof loadRunCredentialNeedEntries> | null =
 		null
-	const loadRunNeedEntries = () => {
+	const loadRunNeedEntries = Effect.fnUntraced(function* () {
 		const request = input.callerContext.request
 		if (!request) return null
-		runNeedEntries ??= loadRunCredentialNeedEntries({
-			env: input.env,
-			orgId: request.org.id,
-			packageIds: input.entryPackageIds,
-			request,
-		})
-		return runNeedEntries
-	}
+		if (runNeedEntries) return yield* runNeedEntries
+		const work = yield* Effect.cached(
+			loadRunCredentialNeedEntries({
+				env: input.env,
+				orgId: request.org.id,
+				packageIds: input.entryPackageIds,
+				request,
+			}),
+		)
+		return yield* (runNeedEntries = work)
+	})
 	return {
 		binding: input.binding,
 		resolvePackageId: (requested) =>
@@ -1152,11 +1160,15 @@ export function createRunCredentialClientToolOptions(input: {
 		callMap: input.callMap,
 		runNeeds: () =>
 			runEdge(
-				loadRunNeedEntries() ?? Promise.resolve(null).pipe(Effect.map((entries) => entries?.needs ?? new Map())),
+				loadRunNeedEntries().pipe(
+					Effect.map((entries) => entries?.needs ?? new Map()),
+				),
 			),
 		runEntries: () =>
 			runEdge(
-				loadRunNeedEntries() ?? Promise.resolve(null).pipe(Effect.map((entries) => entries?.entries ?? null)),
+				loadRunNeedEntries().pipe(
+					Effect.map((entries) => entries?.entries ?? null),
+				),
 			),
 		waitUntil: input.waitUntil,
 	}
@@ -1226,103 +1238,111 @@ export function createComputedPackageImportTools(input: {
 	const computedImportDepth = input.computedImportDepth ?? 0
 	return {
 		callDefault: (rawInput) =>
-			runEdge(
-				Effect.gen(function* () {
-					const specifier =
-						typeof rawInput?.specifier === 'string'
-							? rawInput.specifier.trim()
-							: ''
-					if (!specifier) {
-						throw new Error(
+			Effect.gen(function* () {
+				const specifier =
+					typeof rawInput?.specifier === 'string'
+						? rawInput.specifier.trim()
+						: ''
+				if (!specifier) {
+					return yield* Effect.fail(
+						new Error(
 							'Computed kody:@ import requires a non-empty specifier string.',
-						)
-					}
-					const actorUserId = input.callerContext.user?.userId
-					const packageOwnerUserId = ownerIdFromCaller(input.callerContext)
-					if (!packageOwnerUserId) {
-						throw new Error(
-							'Dynamic kody:@ package import requires an authenticated runtime. Use a static import (import fn from "kody:@scope/package/export") when the package name is known at write time.',
-						)
-					}
-					if (computedImportDepth >= maxComputedPackageImportDepth) {
-						throw new Error(
-							`Computed kody:@ import exceeded the maximum nested depth (${maxComputedPackageImportDepth}).`,
-						)
-					}
-					const artifact = yield* resolveComputedPackageImportArtifact({
-								env: input.env,
-								baseUrl: input.baseUrl,
-								userId: packageOwnerUserId,
-								specifier,
-							})
-					const conversationId = input.conversationId?.trim()
-					const calleePackageId = artifact.packageContext?.packageId?.trim()
-					if (conversationId && actorUserId && calleePackageId) {
-						yield* scheduleAgentPackageConversationUses(
-							input.env,
-							{
-								userId: actorUserId,
-								packageIds: [calleePackageId],
-								conversationId,
-							},
-							input.waitUntil,
-						)
-					}
-					const callBundle = buildComputedPackageImportCallBundle({
-						artifact,
-						specifier,
-					})
-					const nestedTools = createComputedPackageImportTools({
-						...input,
-						computedImportDepth: computedImportDepth + 1,
-					})
-					const result = yield* runBundledModuleWithRegistry(
-						input.env,
-						input.callerContext,
-						{
-							mainModule: callBundle.mainModule,
-							modules: callBundle.modules,
-							dependencies: callBundle.dependencies,
-							...(callBundle.packageBindingRewrite === undefined
-								? {}
-								: {
-										packageBindingRewrite: callBundle.packageBindingRewrite,
-									}),
-						},
-						rawInput.params,
-						{
-							packageContext: input.packageContext,
-							packageInvokeDepth: input.packageInvokeDepth,
-							emailTools: input.emailTools,
-							workflowTools: input.workflowTools,
-							additionalTools: input.additionalTools,
-							skipCapabilityRegistry: input.skipCapabilityRegistry,
-							capabilityRegistry: input.capabilityRegistry,
-							waitUntil: input.waitUntil,
-							executorTimeoutMs: input.executorTimeoutMs,
-							signal: input.signal,
-							computedImportDepth: computedImportDepth + 1,
-							computedPackageImportTools: nestedTools,
-							credentialCallMap: input.credentialCallMap
-								? { map: input.credentialCallMap, strict: false, checked: true }
-								: null,
-							computedImportCalleePackageId: calleePackageId ?? null,
-							// Library load is not enter-as-package: do not attribute a
-							// package_export usage event to the caller's package id.
-							skipPackageExportUsage: true,
-							// Nested evaluate is not a second MCP execute call.
-							skipExecuteUsage: true,
-						},
+						),
 					)
-					if (result.error) {
-						throwComputedPackageImportFailure({
-							specifier,
-							error: result.error,
-						})
-					}
-					return result.result
-				}),
-			),
+				}
+				const actorUserId = input.callerContext.user?.userId
+				const packageOwnerUserId = ownerIdFromCaller(input.callerContext)
+				if (!packageOwnerUserId) {
+					return yield* Effect.fail(
+						new Error(
+							'Dynamic kody:@ package import requires an authenticated runtime. Use a static import (import fn from "kody:@scope/package/export") when the package name is known at write time.',
+						),
+					)
+				}
+				if (computedImportDepth >= maxComputedPackageImportDepth) {
+					return yield* Effect.fail(
+						new Error(
+							`Computed kody:@ import exceeded the maximum nested depth (${maxComputedPackageImportDepth}).`,
+						),
+					)
+				}
+				const artifact = yield* resolveComputedPackageImportArtifact({
+					env: input.env,
+					baseUrl: input.baseUrl,
+					userId: packageOwnerUserId,
+					specifier,
+				})
+				const conversationId = input.conversationId?.trim()
+				const calleePackageId = artifact.packageContext?.packageId?.trim()
+				if (conversationId && actorUserId && calleePackageId) {
+					yield* scheduleAgentPackageConversationUses(
+						input.env,
+						{
+							userId: actorUserId,
+							packageIds: [calleePackageId],
+							conversationId,
+						},
+						input.waitUntil,
+					)
+				}
+				const callBundle = buildComputedPackageImportCallBundle({
+					artifact,
+					specifier,
+				})
+				const nestedTools = createComputedPackageImportTools({
+					...input,
+					computedImportDepth: computedImportDepth + 1,
+				})
+				const result = yield* runBundledModuleWithRegistry(
+					input.env,
+					input.callerContext,
+					{
+						mainModule: callBundle.mainModule,
+						modules: callBundle.modules,
+						dependencies: callBundle.dependencies,
+						...(callBundle.packageBindingRewrite === undefined
+							? {}
+							: {
+									packageBindingRewrite: callBundle.packageBindingRewrite,
+								}),
+					},
+					rawInput.params,
+					{
+						packageContext: input.packageContext,
+						packageInvokeDepth: input.packageInvokeDepth,
+						emailTools: input.emailTools,
+						workflowTools: input.workflowTools,
+						additionalTools: input.additionalTools,
+						skipCapabilityRegistry: input.skipCapabilityRegistry,
+						capabilityRegistry: input.capabilityRegistry,
+						waitUntil: input.waitUntil,
+						executorTimeoutMs: input.executorTimeoutMs,
+						signal: input.signal,
+						computedImportDepth: computedImportDepth + 1,
+						computedPackageImportTools: nestedTools,
+						credentialCallMap: input.credentialCallMap
+							? { map: input.credentialCallMap, strict: false, checked: true }
+							: null,
+						computedImportCalleePackageId: calleePackageId ?? null,
+						// Library load is not enter-as-package: do not attribute a
+						// package_export usage event to the caller's package id.
+						skipPackageExportUsage: true,
+						// Nested evaluate is not a second MCP execute call.
+						skipExecuteUsage: true,
+					},
+				)
+				if (result.error) {
+					return yield* Effect.try({
+						try: () =>
+							throwComputedPackageImportFailure({
+								specifier,
+								error: result.error,
+							}),
+						catch: (cause) => cause,
+					})
+				}
+				return result.result
+			}),
 	}
 }
 
@@ -1423,6 +1443,7 @@ export const runBundledModuleWithRegistry = Effect.fn(
 		 * Looks up a declared automation's setting, only once the run's actor
 		 * has the execution-contexts flag; with it off the run stays on cloud.
 		 */
+		// effect-migration: needs packages/worker/src/package-invocations/module-execution.ts:resolveExecutionRouting expose the routing Effect
 		resolveExecutionRouting?: (() => Promise<AutomationRouting | null>) | null
 	},
 ): Effect.fn.Return<
@@ -1484,14 +1505,14 @@ export const runBundledModuleWithRegistry = Effect.fn(
 			outcome === 'error' ? usageErrorNameFromUnknown(error) : ''
 		const now = yield* Clock.currentTimeMillis
 		yield* recordUsage(env, {
-				userId: billedOrgIdOf(callerContext.request, userId),
-				eventType: 'package_export',
-				entityId: packageId,
-				durationMs: now - usageStartedAtMs,
-				outcome,
-				...(errorName ? { errorName } : {}),
-				...usageAttributionFieldsFromRequest(callerContext.request),
-			})
+			userId: billedOrgIdOf(callerContext.request, userId),
+			eventType: 'package_export',
+			entityId: packageId,
+			durationMs: now - usageStartedAtMs,
+			outcome,
+			...(errorName ? { errorName } : {}),
+			...usageAttributionFieldsFromRequest(callerContext.request),
+		})
 	})
 	const finishObservedRun = Effect.fnUntraced(function* (input: {
 		status: 'success' | 'error'
@@ -1503,14 +1524,14 @@ export const runBundledModuleWithRegistry = Effect.fn(
 			exposeRunId = Boolean(runRecordHandle)
 		}
 		yield* finishRunRecord({
-				env,
-				handle: runRecordHandle,
-				status: input.status,
-				logs: input.logs,
-				error: input.error,
-				result: input.result,
-				waitUntil,
-			})
+			env,
+			handle: runRecordHandle,
+			status: input.status,
+			logs: input.logs,
+			error: input.error,
+			result: input.result,
+			waitUntil,
+		})
 		runRecordFinished = true
 	})
 	/**
@@ -1559,11 +1580,13 @@ export const runBundledModuleWithRegistry = Effect.fn(
 		(resolveExecutionRouting &&
 		executionRoutingActorId &&
 		(yield* isExecutionContextsEnabledFor(
-				env.APP_DB,
-				executionRoutingActorId,
-				callerContext.request?.org?.id ?? null,
-			))
-			? yield* legacy('resolveExecutionRouting', resolveExecutionRouting)
+			env.APP_DB,
+			executionRoutingActorId,
+			callerContext.request?.org?.id ?? null,
+		))
+			? yield* outbound('resolveExecutionRouting', resolveExecutionRouting, {
+					timeout: 'Infinity',
+				}).pipe(Effect.mapError(outboundCause))
 			: null)
 	if (executionRouting) {
 		const routing = executionRouting
@@ -1592,17 +1615,17 @@ export const runBundledModuleWithRegistry = Effect.fn(
 				})
 			: null
 		const routed = yield* runAutomationOnContext({
-				env,
-				callerContext,
-				routing,
-				runRecord: contextRunRecord,
-				params: params ?? {},
-				waitMs: Math.min(
-					options?.executorTimeoutMs ?? automationContextWaitMs,
-					automationContextWaitMs,
-				),
-				...(options?.signal ? { signal: options.signal } : {}),
-			}).pipe(
+			env,
+			callerContext,
+			routing,
+			runRecord: contextRunRecord,
+			params: params ?? {},
+			waitMs: Math.min(
+				options?.executorTimeoutMs ?? automationContextWaitMs,
+				automationContextWaitMs,
+			),
+			...(options?.signal ? { signal: options.signal } : {}),
+		}).pipe(
 			Effect.catch((error) =>
 				Effect.gen(function* () {
 					yield* abandonRunRecord({ env, handle: contextRunRecord })
@@ -1643,7 +1666,7 @@ export const runBundledModuleWithRegistry = Effect.fn(
 			// A retried step must not run alongside the attempt it replaces.
 			const { contextId, runId } = routed.deferred
 			if (contextId) {
-				yield* legacy('sessionStub.cancel', () =>
+				yield* durableObject('sessionStub.cancel', () =>
 					sessionStub(env, contextId).cancel({
 						runId,
 						reason: 'caller_cancelled',
@@ -1697,11 +1720,11 @@ export const runBundledModuleWithRegistry = Effect.fn(
 		const hydrateStartedAtMs = yield* Clock.currentTimeMillis
 		const { modules: hydratedModules, dynamicDependencyPackageIds } =
 			yield* hydrateKodyRuntimeModules({
-					env,
-					baseUrl: callerContext.baseUrl,
-					userId: ownerIdFromCaller(callerContext),
-					modules: bundle.modules,
-				})
+				env,
+				baseUrl: callerContext.baseUrl,
+				userId: ownerIdFromCaller(callerContext),
+				modules: bundle.modules,
+			})
 		// After every build cache and dynamic-import hydration, so a takedown
 		// reaches warm exports, jobs, and execute within the denylist TTL.
 		yield* assertWorkerModulesWasmAllowed(env, hydratedModules)
@@ -1734,10 +1757,10 @@ export const runBundledModuleWithRegistry = Effect.fn(
 			dynamicDependencyPackageIds,
 		})
 		const packageApps = yield* resolvePackageAppRunLocations({
-				env,
-				baseUrl: callerContext.baseUrl,
-				packageIds: grantedPackageStorageIds,
-			})
+			env,
+			baseUrl: callerContext.baseUrl,
+			packageIds: grantedPackageStorageIds,
+		})
 		// Static package export calls report through a sandbox bridge with a
 		// bundler-stamped callee package id; accept direct *and* transitive
 		// static dependency ids recorded at build time so a re-export chain
@@ -1792,13 +1815,13 @@ export const runBundledModuleWithRegistry = Effect.fn(
 		})
 		if (callMap && !callMap.checked) {
 			const { warnings, map } = yield* validateCredentialCallMap({
-					env,
-					request: callerContext.request ?? null,
-					map: callMap.map,
-					packageIds: credentialEntryPackageIds,
-					strict: callMap.strict,
-					baseUrl: callerContext.baseUrl,
-				})
+				env,
+				request: callerContext.request ?? null,
+				map: callMap.map,
+				packageIds: credentialEntryPackageIds,
+				strict: callMap.strict,
+				baseUrl: callerContext.baseUrl,
+			})
 			if (warnings.length > 0) callMap.onWarnings?.(warnings)
 			pinnedCallMap = map
 		}
@@ -2081,33 +2104,32 @@ ${runtimeHelperRuntimePropertySource}
 			yield* reportExecutePhaseProgress(reportProgress, 'sandbox')
 			const sandboxStartedAtMs = yield* Clock.currentTimeMillis
 			const result = yield* runWithTransientDurableObjectResetRetry({
-						operation: () =>
-							runEdge(
-								executor.execute(wrapped, providers, {
-									params,
-									packageContext: options?.packageContext ?? null,
-									packageApps,
-								}),
-							),
-						retryableResultError: (executeResult) =>
-							executeResult.error ?? null,
-						shouldRetry: ({ result: executeResult }) =>
-							!evaluationHasHostMediatedSideEffects(
-								executeResult?.hostMediatedSideEffects,
-							),
-						signal: options?.signal,
-						onRetry: ({ attempt, nextDelayMs, error }) => {
-							console.warn(
-								JSON.stringify({
-									message:
-										'runBundledModuleWithRegistry transient Durable Object reset',
-									attempt,
-									nextDelayMs,
-									errorMessage: getErrorMessage(error),
-								}),
-							)
-						},
-					}).pipe(
+				operation: () =>
+					runEdge(
+						executor.execute(wrapped, providers, {
+							params,
+							packageContext: options?.packageContext ?? null,
+							packageApps,
+						}),
+					),
+				retryableResultError: (executeResult) => executeResult.error ?? null,
+				shouldRetry: ({ result: executeResult }) =>
+					!evaluationHasHostMediatedSideEffects(
+						executeResult?.hostMediatedSideEffects,
+					),
+				signal: options?.signal,
+				onRetry: ({ attempt, nextDelayMs, error }) => {
+					console.warn(
+						JSON.stringify({
+							message:
+								'runBundledModuleWithRegistry transient Durable Object reset',
+							attempt,
+							nextDelayMs,
+							errorMessage: getErrorMessage(error),
+						}),
+					)
+				},
+			}).pipe(
 				Effect.ensuring(
 					Effect.gen(function* () {
 						const sandboxMs =
@@ -2149,18 +2171,18 @@ ${runtimeHelperRuntimePropertySource}
 				// A stored pre-fix bundle the load site could not rebuild runs an
 				// inlined package as the caller; say so and how to fix it.
 				(yield* describePreBindingIdentityError({
-						message: getErrorMessage(result.error),
-						artifact: {
-							modules: bundle.modules,
-							dependencies: bundle.dependencies ?? [],
-							packageContext: options?.packageContext ?? null,
-							...(bundle.packageBindingRewrite === undefined
-								? {}
-								: {
-										packageBindingRewrite: bundle.packageBindingRewrite,
-									}),
-						},
-					}))
+					message: getErrorMessage(result.error),
+					artifact: {
+						modules: bundle.modules,
+						dependencies: bundle.dependencies ?? [],
+						packageContext: options?.packageContext ?? null,
+						...(bundle.packageBindingRewrite === undefined
+							? {}
+							: {
+									packageBindingRewrite: bundle.packageBindingRewrite,
+								}),
+					},
+				}))
 			const finalResult = rewrittenMessage
 				? {
 						...sanitizedResult,
@@ -2248,12 +2270,11 @@ ${runtimeHelperRuntimePropertySource}
 				})
 				if (!finalizePromise) return
 				if (waitUntil) {
-					waitUntil(finalizePromise)
+					waitUntil(runEdge(finalizePromise))
 				} else {
-					yield* Effect.raceFirst(
-						finalizePromise,
-						Effect.sleep(2_000),
-					).pipe(Effect.ignore)
+					yield* Effect.raceFirst(finalizePromise, Effect.sleep(2_000)).pipe(
+						Effect.ignore,
+					)
 				}
 			}),
 		),
@@ -2273,10 +2294,10 @@ const rewriteUnboundRuntimeHelperError = Effect.fnUntraced(function* (input: {
 }) {
 	const message = getErrorMessage(input.error)
 	const access = yield* findUnboundRuntimeHelperAccess({
-			errorMessage: message,
-			modules: input.modules,
-			unboundHelperNames: input.unboundHelperNames,
-		})
+		errorMessage: message,
+		modules: input.modules,
+		unboundHelperNames: input.unboundHelperNames,
+	})
 	if (!access) return null
 	return createUnboundRuntimeHelperMessage({
 		originalMessage: message,

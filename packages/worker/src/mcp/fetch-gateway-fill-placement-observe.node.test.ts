@@ -2,6 +2,7 @@
  * Observe mode: fills still succeed, but durable would-block records are
  * scheduled when a placeholder site is outside the credential's stored placement.
  */
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { expandSecretPlaceholders } from '#mcp/fetch-gateway.ts'
@@ -70,16 +71,20 @@ function mockSecret(placement: secretService.ResolvedSecret['placement']) {
 	const { value: _value, ...found } = secret
 	return {
 		secret,
-		findSpy: vi.spyOn(secretService, 'findSecretForUse').mockResolvedValue({
-			found,
-			readValue: async () => secret,
-		}),
+		findSpy: vi.spyOn(secretService, 'findSecretForUse').mockReturnValue(
+			Effect.succeed({
+				found,
+				readValue: () => Effect.succeed(secret),
+			}),
+		),
 		authSpy: vi
 			.spyOn(credentialResolver, 'authorizeActorUse')
-			.mockResolvedValue(undefined),
+			.mockReturnValue(Effect.succeed(undefined)),
 		orgSpy: vi
 			.spyOn(orgsRepo, 'loadOrgBindingForOrg')
-			.mockResolvedValue({ orgId: ownerIdFromStored('user-123') } as never),
+			.mockReturnValue(
+				Effect.succeed({ orgId: ownerIdFromStored('user-123') } as never),
+			),
 	}
 }
 
@@ -87,11 +92,13 @@ const apiKey = buildSecretPlaceholder({ name: 'apiKey', scope: null })
 
 async function expandRefusal(request: Request) {
 	try {
-		const { request: expanded, bodyFillDone } = await expandSecretPlaceholders({
-			request,
-			props,
-			env,
-		})
+		const { request: expanded, bodyFillDone } = await Effect.runPromise(
+			expandSecretPlaceholders({
+				request,
+				props,
+				env,
+			}),
+		)
 		await expanded.text()
 		await bodyFillDone
 	} catch (error) {
@@ -166,21 +173,23 @@ test('a legacy credential fills a body part it is opted in to', async () => {
 		.mockImplementation(() => {})
 	const optInSpy = vi
 		.spyOn(optIns, 'readFillPlacementOptIn')
-		.mockResolvedValue({ query: false, path: false, body: true })
+		.mockReturnValue(Effect.succeed({ query: false, path: false, body: true }))
 	const { findSpy, authSpy, orgSpy } = mockSecret(null)
 	try {
-		const { request: expanded, bodyFillDone } = await expandSecretPlaceholders({
-			request: new Request('https://api.example.com/v1', {
-				method: 'POST',
-				headers: {
-					Authorization: 'Bearer {{secret:apiKey}}',
-					'Content-Type': 'text/plain',
-				},
-				body: 'token={{secret:apiKey}}',
+		const { request: expanded, bodyFillDone } = await Effect.runPromise(
+			expandSecretPlaceholders({
+				request: new Request('https://api.example.com/v1', {
+					method: 'POST',
+					headers: {
+						Authorization: 'Bearer {{secret:apiKey}}',
+						'Content-Type': 'text/plain',
+					},
+					body: 'token={{secret:apiKey}}',
+				}),
+				props,
+				env,
 			}),
-			props,
-			env,
-		})
+		)
 		expect(expanded.headers.get('Authorization')).toBe('Bearer sk_live')
 		expect(await expanded.text()).toBe('token=sk_live')
 		await bodyFillDone

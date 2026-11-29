@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -39,7 +40,9 @@ async function createAgent() {
 		COOKIE_SECRET: 'test-cookie-secret',
 		...createInMemoryUserMeterEnv().env,
 	} as unknown as Env
-	const authContext = await buildMcpUserContextFromGrantProps(env, { userId })
+	const authContext = await Effect.runPromise(
+		buildMcpUserContextFromGrantProps(env, { userId }),
+	)
 	const callerContext = createMcpCallerContext({
 		source: { kind: 'mcp-oauth' },
 		baseUrl: 'https://kody.test',

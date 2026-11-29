@@ -46,41 +46,50 @@ test.each(cases)(
 		)
 			.bind(username, `${username}@example.com`, stableUserId, stableUserId)
 			.run()
-		await provisionPersonalOrg(env.APP_DB, {
-			stableUserId,
-			username,
-			createdAt: new Date().toISOString(),
-		})
+		await Effect.runPromise(
+			provisionPersonalOrg(env.APP_DB, {
+				stableUserId,
+				username,
+				createdAt: new Date().toISOString(),
+			}),
+		)
 		const personId = personIdFromStored(stableUserId)
 		const owner = personalOrgId(personId)
 		const placement = { headers: true, body: true } as const
-		await saveSecret({
-			env,
-			userId: owner,
-			scope: 'user',
-			name: 'uploadToken',
-			value: secretValue,
-			audit: null,
-			placementOnInsert: placement,
-		})
-		await setSecretAllowedHosts({
-			env,
-			userId: owner,
-			scope: 'user',
-			name: 'uploadToken',
-			allowedHosts: ['upstream.example.com'],
-			audit: null,
-		})
-		const [credentialId] = await findCredentialIdsByLegacyName(
-			env.APP_DB,
-			owner,
-			{ type: 'secret', name: 'uploadToken' },
+		await Effect.runPromise(
+			saveSecret({
+				env,
+				userId: owner,
+				scope: 'user',
+				name: 'uploadToken',
+				value: secretValue,
+				audit: null,
+				placementOnInsert: placement,
+			}),
 		)
-		await recordOwnerFillPlacementOptIn({
-			db: env.APP_DB,
-			credentialId: credentialId!,
-			placement,
-		})
+		await Effect.runPromise(
+			setSecretAllowedHosts({
+				env,
+				userId: owner,
+				scope: 'user',
+				name: 'uploadToken',
+				allowedHosts: ['upstream.example.com'],
+				audit: null,
+			}),
+		)
+		const [credentialId] = await Effect.runPromise(
+			findCredentialIdsByLegacyName(env.APP_DB, owner, {
+				type: 'secret',
+				name: 'uploadToken',
+			}),
+		)
+		await Effect.runPromise(
+			recordOwnerFillPlacementOptIn({
+				db: env.APP_DB,
+				credentialId: credentialId!,
+				placement,
+			}),
+		)
 		const received: Array<string> = []
 		const realFetch = globalThis.fetch
 		vi.stubGlobal(
@@ -94,12 +103,13 @@ test.each(cases)(
 				return Response.json({ ok: true })
 			},
 		)
-		const bundle = await buildKodyModuleBundle({
-			env,
-			baseUrl: 'https://kody.dev',
-			userId: 'large-body-builder',
-			sourceFiles: {
-				'main.ts': `export default async function main() {
+		const bundle = await Effect.runPromise(
+			buildKodyModuleBundle({
+				env,
+				baseUrl: 'https://kody.dev',
+				userId: 'large-body-builder',
+				sourceFiles: {
+					'main.ts': `export default async function main() {
 	const shape = ${JSON.stringify(shape)}
 	const body = ${JSON.stringify(placeholder)} + 'x'.repeat(${size - placeholder.length})
 	const url = 'https://upstream.example.com/upload'
@@ -119,9 +129,10 @@ test.each(cases)(
 				})
 	return response.status
 }`,
-			},
-			entryPoint: 'main.ts',
-		})
+				},
+				entryPoint: 'main.ts',
+			}),
+		)
 		const ctx = createMcpCallerContext({
 			source: { kind: 'mcp-oauth' },
 			baseUrl: 'https://kody.dev',

@@ -6,7 +6,10 @@
  */
 import * as Effect from 'effect/Effect'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { credentialCallMapToJson } from '#worker/credentials/credential-call-map.ts'
 import {
 	callToolWithCredentialClient,
@@ -74,10 +77,13 @@ export function createCredentialClientKodyTools(input: {
 	callerContext: McpCallerContext
 	options: CredentialClientToolOptions
 }): RuntimeHelperKodyTools {
+	// effect-migration: needs packages/worker/src/open-api/capability-proxy.ts:resolvePackageId expose an Effect callback
 	const resolvePackageId = (args: Record<string, unknown>) =>
-		legacy('resolveCredentialToolPackageId', () =>
-			input.options.resolvePackageId(args.packageId),
-		)
+		outbound(
+			'resolveCredentialToolPackageId',
+			() => input.options.resolvePackageId(args.packageId),
+			{ timeout: 'Infinity' },
+		).pipe(Effect.mapError(outboundCause))
 	const context = (args: Record<string, unknown>) =>
 		resolvePackageId(args).pipe(
 			Effect.map((packageId): CredentialClientContext => ({
@@ -96,29 +102,20 @@ export function createCredentialClientKodyTools(input: {
 		)
 	const tool =
 		(
-			label: string,
 			invoke: (
 				context: CredentialClientContext,
 				args: Record<string, unknown>,
-			) => Promise<unknown>,
+			) => Effect.Effect<unknown, unknown>,
 		) =>
 		(raw: unknown) => {
 			const args = readArgs(raw)
 			return asResult(
-				context(args).pipe(
-					Effect.flatMap((ctx) => legacy(label, () => invoke(ctx, args))),
-				),
+				context(args).pipe(Effect.flatMap((ctx) => invoke(ctx, args))),
 			)
 		}
 	return {
-		[credentialClientToolNames.open]: tool(
-			'openCredentialClient',
-			openCredentialClient,
-		),
-		[credentialClientToolNames.openAll]: tool(
-			'openCredentialClients',
-			openCredentialClients,
-		),
+		[credentialClientToolNames.open]: tool(openCredentialClient),
+		[credentialClientToolNames.openAll]: tool(openCredentialClients),
 		[credentialClientToolNames.check]: (raw) => {
 			const args = readArgs(raw)
 			return asResult(
@@ -127,28 +124,19 @@ export function createCredentialClientKodyTools(input: {
 					if (!callMap) return { warnings: [] }
 					const packageId = yield* resolvePackageId(args)
 					const { warnings, map } = yield* validateCredentialCallMap({
-								env: input.env,
-								request: input.callerContext.request ?? null,
-								map: callMap,
-								packageIds: packageId ? [packageId] : [],
-								strict: args.strict === true,
-								baseUrl: input.callerContext.baseUrl,
-							})
+						env: input.env,
+						request: input.callerContext.request ?? null,
+						map: callMap,
+						packageIds: packageId ? [packageId] : [],
+						strict: args.strict === true,
+						baseUrl: input.callerContext.baseUrl,
+					})
 					return { warnings, credentials: credentialCallMapToJson(map) }
 				}),
 			)
 		},
-		[credentialClientToolNames.sign]: tool(
-			'signWithCredentialClient',
-			signWithCredentialClient,
-		),
-		[credentialClientToolNames.callTool]: tool(
-			'callToolWithCredentialClient',
-			callToolWithCredentialClient,
-		),
-		[credentialClientToolNames.refresh]: tool(
-			'refreshCredentialClient',
-			refreshCredentialClient,
-		),
+		[credentialClientToolNames.sign]: tool(signWithCredentialClient),
+		[credentialClientToolNames.callTool]: tool(callToolWithCredentialClient),
+		[credentialClientToolNames.refresh]: tool(refreshCredentialClient),
 	}
 }

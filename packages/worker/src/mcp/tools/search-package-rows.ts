@@ -15,7 +15,7 @@ import type {
 } from './search-types.ts'
 
 function buildLeanPackageSearchProjection(
-	record: Awaited<ReturnType<typeof listSavedPackagesByUserId>>[number],
+	record: Effect.Success<ReturnType<typeof listSavedPackagesByUserId>>[number],
 ): PackageSearchProjection {
 	return {
 		name: record.name,
@@ -39,7 +39,9 @@ export const buildSavedPackageSearchRows = Effect.fn(
 	env: Env
 	baseUrl: string
 	userId: string
-	records: Array<Awaited<ReturnType<typeof listSavedPackagesByUserId>>[number]>
+	records: Array<
+		Effect.Success<ReturnType<typeof listSavedPackagesByUserId>>[number]
+	>
 }): Effect.fn.Return<BuildSavedPackageSearchRowsResult> {
 	const rows = yield* Effect.forEach(
 		input.records,
@@ -49,11 +51,11 @@ export const buildSavedPackageSearchRows = Effect.fn(
 					Effect.gen(function* () {
 						// Source loads are owner-keyed by the record's own userId.
 						const loaded = yield* loadPackageSourceBySourceId({
-								env: input.env,
-								baseUrl: input.baseUrl,
-								userId: record.userId,
-								sourceId: record.sourceId,
-							})
+							env: input.env,
+							baseUrl: input.baseUrl,
+							userId: record.userId,
+							sourceId: record.sourceId,
+						})
 						const parser = yield* loadModuleSourceParser()
 						return {
 							projection: buildPackageSearchProjection(loaded.manifest, {

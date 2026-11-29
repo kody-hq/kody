@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -28,8 +29,8 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 		mocks.listOwn(...args),
 }))
 vi.mock('#worker/repo/entity-sources.ts', () => ({
-	listEntitySourcesByIds: async (_db: unknown, ids: Array<string>) =>
-		ids.map((id) => ({ id, published_commit: 'commit-1' })),
+	listEntitySourcesByIds: (_db: unknown, ids: Array<string>) =>
+		Effect.sync(() => ids.map((id) => ({ id, published_commit: 'commit-1' }))),
 }))
 vi.mock('#worker/package-registry/source.ts', () => ({
 	loadPackageSourceBySourceId: (...args: Array<unknown>) =>
@@ -135,6 +136,7 @@ const supported = { 'io.modelcontextprotocol/skills': {} }
 beforeEach(async () => {
 	kvStore.clear()
 	for (const mock of Object.values(mocks)) mock.mockReset()
+	mocks.recordRead.mockReturnValue(Effect.void)
 	const record = {
 		id: 'pkg-1',
 		userId: ownerIdFromStored('user-1'),
@@ -144,16 +146,20 @@ beforeEach(async () => {
 		hasSkills: true,
 		hidden: false,
 	}
-	mocks.listOwn.mockResolvedValue([record])
-	mocks.loadSource.mockResolvedValue({
-		files,
-		manifest: { kody: { id: '@owner/ship' } },
-	})
+	mocks.listOwn.mockReturnValue(Effect.succeed([record]))
+	mocks.loadSource.mockReturnValue(
+		Effect.succeed({
+			files,
+			manifest: { kody: { id: '@owner/ship' } },
+		}),
+	)
 	const index = buildPackageSkillsIndex({
 		packageId: 'pkg-1',
 		kodyId: '@owner/ship',
 		publishedCommit: 'commit-1',
-		skills: await collectPackageSkills({ files, kodyId: '@owner/ship' }),
+		skills: await Effect.runPromise(
+			collectPackageSkills({ files, kodyId: '@owner/ship' }),
+		),
 	})
 	kvStore.set(
 		buildPackageSkillsIndexKey({

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
@@ -18,7 +19,7 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 async function seedOutboundFetchCounter(userId: string, count: number) {
-	const day = utcDayKey()
+	const day = utcDayKey(new Date())
 	const updatedAt = new Date().toISOString()
 	const stub = env.USER_METER.get(
 		env.USER_METER.idFromName(
@@ -45,7 +46,7 @@ async function seedOutboundFetchCounter(userId: string, count: number) {
 
 test('gateway fetches consume the daily outbound-fetch entitlement and deny over the plan limit', async () => {
 	silenceIncidentalRuntimeWarnings()
-	await ensureEntitlementTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEntitlementTestSchema(env.APP_DB))
 	const email = `fetcher-${crypto.randomUUID()}@example.com`
 	const userId = testStableUserIdFromEmail(email)
 	await seedAccount({
@@ -80,7 +81,7 @@ test('gateway fetches consume the daily outbound-fetch entitlement and deny over
 	expect(
 		await userMeterRpc({ env, userId: ownerIdFromStored(userId) }).read({
 			resource: 'outbound_fetches_per_day',
-			day: utcDayKey(),
+			day: utcDayKey(new Date()),
 		}),
 	).toMatchObject({ outcome: 'ready', count: 1 })
 
@@ -131,7 +132,7 @@ test('gateway fetches consume the daily outbound-fetch entitlement and deny over
 
 test('gateway fetches for a converted org bill the org plan, not the founder personal plan', async () => {
 	silenceIncidentalRuntimeWarnings()
-	await ensureEntitlementTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEntitlementTestSchema(env.APP_DB))
 	const email = `founder-${crypto.randomUUID()}@example.com`
 	const orgId = testStableUserIdFromEmail(email)
 	const suffix = crypto.randomUUID().slice(0, 8)
@@ -145,12 +146,14 @@ test('gateway fetches for a converted org bill the org plan, not the founder per
 	// Conversion keeps the founder person id as the org id and moves the
 	// founder onto a fresh Free personal org.
 	const newPersonalOrgId = testStableUserIdFromEmail(`personal-${email}`)
-	await ensurePersonalOrg(env.APP_DB, {
-		stableUserId: orgId,
-		orgId: newPersonalOrgId,
-		username: `personal-${suffix}`,
-		plan: 'free',
-	})
+	await Effect.runPromise(
+		ensurePersonalOrg(env.APP_DB, {
+			stableUserId: orgId,
+			orgId: newPersonalOrgId,
+			username: `personal-${suffix}`,
+			plan: 'free',
+		}),
+	)
 	await env.APP_DB.batch([
 		env.APP_DB.prepare(
 			`UPDATE users SET personal_org_id = ? WHERE email = ?`,

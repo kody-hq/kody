@@ -1,7 +1,7 @@
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
 	parsePackageAccessRequiredBatchMessage,
@@ -14,10 +14,12 @@ const mockModule = vi.hoisted(() => ({
 	loadPackageManifestBySourceId: vi.fn(),
 	findSecret: vi.fn(),
 	getOrgById: vi.fn(),
-	allowDuringAllowedPackagesSafetyWindow: vi.fn(
-		async (..._args: Array<unknown>) => false,
+	allowDuringAllowedPackagesSafetyWindow: vi.fn((..._args: Array<unknown>) =>
+		Effect.sync(() => false),
 	),
-	safetyWindowActive: vi.fn(async (..._args: Array<unknown>) => false),
+	safetyWindowActive: vi.fn((..._args: Array<unknown>) =>
+		Effect.sync(() => false),
+	),
 }))
 
 vi.mock('#worker/credentials/allowed-packages-safety-window.ts', () => ({
@@ -52,6 +54,10 @@ vi.mock('./service.ts', () => ({
 vi.mock('#worker/orgs/repo.ts', () => ({
 	getOrgById: (...args: Array<unknown>) => mockModule.getOrgById(...args),
 }))
+
+beforeEach(() => {
+	mockModule.getOrgById.mockReturnValue(Effect.succeed(null))
+})
 
 const {
 	assertCanSetSecrets: assertCanSetSecretsEffect,
@@ -154,9 +160,11 @@ function lookups(
 	// URL, so pass packageLoads: 2.
 	const packageLoads = options?.packageLoads ?? 1
 	for (let i = 0; i < packageLoads; i++) {
-		mockModule.getSavedPackageById.mockResolvedValueOnce(pkg)
+		mockModule.getSavedPackageById.mockReturnValueOnce(Effect.succeed(pkg))
 	}
-	mockModule.getCommunityForkByForkedPackageId.mockResolvedValueOnce(fork)
+	mockModule.getCommunityForkByForkedPackageId.mockReturnValueOnce(
+		Effect.succeed(fork),
+	)
 }
 
 function clearLookups() {
@@ -206,7 +214,9 @@ test('package secret access grants cover owned, self-authored, forked, adopted, 
 	// Mutate always needs an allowed-packages grant (self-authored and adopted
 	// forks alike); the fork lookup is skipped for mutate.
 	clearLookups()
-	mockModule.getSavedPackageById.mockResolvedValueOnce(savedPackage)
+	mockModule.getSavedPackageById.mockReturnValueOnce(
+		Effect.succeed(savedPackage),
+	)
 	await expect(
 		assertPackageCanAccessResolvedSecret(accessInput({ intent: 'mutate' })),
 	).rejects.toSatisfy(expectAccessDenied)
@@ -233,6 +243,7 @@ test('package secret access authorizes the stamp package, not the importing run'
 			name: '@user/importer',
 		},
 		{ ...communityFork, forkedPackageId: 'pkg-2', targetKodyId: 'importer' },
+		{ packageLoads: 2 },
 	)
 	const importerRun = { sessionId: null, packageId: 'pkg-2' }
 	await expect(
@@ -254,7 +265,7 @@ test('package secret access authorizes the stamp package, not the importing run'
 test("package secret access does not resolve another org's package", async () => {
 	const otherOrgPackageId = '91d7d9e4-6b88-44da-ab19-01fe26845ac5'
 	// Implicit-access probe + not-found path each call getSavedPackageById.
-	mockModule.getSavedPackageById.mockResolvedValue(null)
+	mockModule.getSavedPackageById.mockReturnValue(Effect.succeed(null))
 	await expect(
 		assertPackageCanAccessResolvedSecret(
 			accessInput({
@@ -279,8 +290,12 @@ test("package secret access does not resolve another org's package", async () =>
 
 test('package secret access shares one package load across concurrent use checks (KODY-9K)', async () => {
 	clearLookups()
-	mockModule.getSavedPackageById.mockResolvedValue(savedPackage)
-	mockModule.getCommunityForkByForkedPackageId.mockResolvedValue(null)
+	mockModule.getSavedPackageById.mockReturnValue(
+		Effect.promise(async () => savedPackage),
+	)
+	mockModule.getCommunityForkByForkedPackageId.mockReturnValue(
+		Effect.succeed(null),
+	)
 	// WeakMap inflight is keyed by APP_DB identity — share one handle.
 	const sharedEnv = { APP_DB: {} as D1Database }
 
@@ -301,8 +316,10 @@ test('package secret access shares one package load across concurrent use checks
 })
 
 test('assertCanSetSecrets fails closed for mutate grants before any provider work', async () => {
-	mockModule.getSavedPackageById.mockResolvedValue(savedPackage)
-	mockModule.getCommunityForkByForkedPackageId.mockResolvedValue(null)
+	mockModule.getSavedPackageById.mockReturnValue(Effect.succeed(savedPackage))
+	mockModule.getCommunityForkByForkedPackageId.mockReturnValue(
+		Effect.succeed(null),
+	)
 	mockModule.findSecret.mockResolvedValue(userSecretResolved)
 	await expect(
 		assertCanSetSecrets({
@@ -386,7 +403,9 @@ test('package approval helpers parse structured messages and skip trusted packag
 	for (const trustedFork of [null, adoptedFork]) {
 		for (const { allowedPackages, windowActive, expected } of cases) {
 			lookups(savedPackage, trustedFork)
-			mockModule.safetyWindowActive.mockResolvedValueOnce(windowActive)
+			mockModule.safetyWindowActive.mockReturnValueOnce(
+				Effect.succeed(windowActive),
+			)
 			mockModule.findSecret.mockResolvedValueOnce({
 				found: true,
 				value: 'bot-token',
@@ -420,7 +439,7 @@ test('package approval helpers parse structured messages and skip trusted packag
 })
 
 test('resolveSecretPageOrgSlug prefers the org row over a renamed username', async () => {
-	mockModule.getOrgById.mockResolvedValueOnce({ slug: 'ada' })
+	mockModule.getOrgById.mockReturnValueOnce(Effect.succeed({ slug: 'ada' }))
 	await expect(
 		resolveSecretPageOrgSlug({
 			db: {} as D1Database,
@@ -447,7 +466,7 @@ test('findMissingPackageApprovals uses the team org slug and keeps empty links s
 		allowedPackages: [],
 		placement: null,
 	})
-	mockModule.getOrgById.mockResolvedValueOnce({ slug: 'acme' })
+	mockModule.getOrgById.mockReturnValueOnce(Effect.succeed({ slug: 'acme' }))
 	const teamEntries = await findMissingPackageApprovals({
 		env,
 		baseUrl: 'https://example.com',
@@ -473,7 +492,7 @@ test('findMissingPackageApprovals uses the team org slug and keeps empty links s
 		allowedPackages: [],
 		placement: null,
 	})
-	mockModule.getOrgById.mockResolvedValueOnce(null)
+	mockModule.getOrgById.mockReturnValueOnce(Effect.succeed(null))
 	const unresolved = await findMissingPackageApprovals({
 		env,
 		baseUrl: 'https://example.com',
@@ -541,7 +560,9 @@ test('a non-empty allowed list is enforced for self-authored and adopted package
 	// Safety window allows the pair without touching the list.
 	clearLookups()
 	lookups(datedPackage, null, { packageLoads: 2 })
-	mockModule.allowDuringAllowedPackagesSafetyWindow.mockResolvedValueOnce(true)
+	mockModule.allowDuringAllowedPackagesSafetyWindow.mockReturnValueOnce(
+		Effect.succeed(true),
+	)
 	await expect(
 		assertPackageCanAccessResolvedSecret(
 			accessInput({ resolved: lockedToOther }),
@@ -552,8 +573,10 @@ test('a non-empty allowed list is enforced for self-authored and adopted package
 
 	// Nested self-authored authority under its own run: still denied.
 	clearLookups()
-	mockModule.getSavedPackageById.mockResolvedValue(savedPackage)
-	mockModule.getCommunityForkByForkedPackageId.mockResolvedValue(null)
+	mockModule.getSavedPackageById.mockReturnValue(Effect.succeed(savedPackage))
+	mockModule.getCommunityForkByForkedPackageId.mockReturnValue(
+		Effect.succeed(null),
+	)
 	await expect(
 		assertPackageCanAccessResolvedSecret(
 			accessInput({
@@ -595,15 +618,17 @@ test('nested use needs the run package trusted too, and a blank run id counts as
 	}
 	mockModule.getSavedPackageById.mockReset()
 	mockModule.getSavedPackageById.mockImplementation(
-		async (_db: unknown, input: { packageId: string }) =>
-			packages[input.packageId] ?? null,
+		(_db: unknown, input: { packageId: string }) =>
+			Effect.sync(() => packages[input.packageId] ?? null),
 	)
 	mockModule.getCommunityForkByForkedPackageId.mockReset()
 	mockModule.getCommunityForkByForkedPackageId.mockImplementation(
-		async (_db: unknown, input: { forkedPackageId: string }) =>
-			input.forkedPackageId === 'pkg-fork'
-				? { ...communityFork, forkedPackageId: 'pkg-fork' }
-				: null,
+		(_db: unknown, input: { forkedPackageId: string }) =>
+			Effect.sync(() =>
+				input.forkedPackageId === 'pkg-fork'
+					? { ...communityFork, forkedPackageId: 'pkg-fork' }
+					: null,
+			),
 	)
 	const nestedUnder = (runContextPackageId: string | null) =>
 		assertPackageCanAccessResolvedSecret(

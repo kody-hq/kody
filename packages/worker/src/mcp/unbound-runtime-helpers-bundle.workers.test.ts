@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -61,13 +62,15 @@ test(
 					displayName: helper.name,
 				},
 			})
-			const bundle = await buildKodyModuleBundle({
-				env,
-				baseUrl: 'https://kody.dev',
-				userId: ownerIdFromStored(helper.userId),
-				sourceFiles: { 'entry.ts': helper.source },
-				entryPoint: 'entry.ts',
-			})
+			const bundle = await Effect.runPromise(
+				buildKodyModuleBundle({
+					env,
+					baseUrl: 'https://kody.dev',
+					userId: ownerIdFromStored(helper.userId),
+					sourceFiles: { 'entry.ts': helper.source },
+					entryPoint: 'entry.ts',
+				}),
+			)
 			const result = await runEdge(
 				runBundledModuleWithRegistry(env, callerContext, bundle, undefined, {
 					skipCapabilityRegistry: true,

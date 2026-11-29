@@ -2,7 +2,10 @@
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	durableObject,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestCredential } from '@kody-internal/shared/request-context.ts'
@@ -98,18 +101,18 @@ export function executeRepeatKey(input: {
 	credentials?: CredentialCallMap | null
 }) {
 	return sha256Base64Url(
-			canonicalJsonStringify({
-				credentialKind: input.credential?.kind ?? null,
-				credentialId: input.credential?.id ?? null,
-				actorUserId: input.actorUserId,
-				conversationId: input.conversationId ?? null,
-				code: input.code ?? null,
-				params: input.params ?? null,
-				...(input.credentials
-					? { credentials: Object.fromEntries(input.credentials) }
-					: {}),
-			}),
-		)
+		canonicalJsonStringify({
+			credentialKind: input.credential?.kind ?? null,
+			credentialId: input.credential?.id ?? null,
+			actorUserId: input.actorUserId,
+			conversationId: input.conversationId ?? null,
+			code: input.code ?? null,
+			params: input.params ?? null,
+			...(input.credentials
+				? { credentials: Object.fromEntries(input.credentials) }
+				: {}),
+		}),
+	)
 }
 
 export class ExecuteRateLimitedError extends McpCallerError {
@@ -154,44 +157,48 @@ export const admitHostedExecuteCall = Effect.fn('mcp.admitHostedExecuteCall')(
 	}) {
 		const now = input.now ?? (yield* DateTime.nowAsDate)
 		const entitlement = yield* resolveLiveEntitlementForResource({
-					db: input.env.APP_DB,
-					userId: input.ownerId,
-					email: input.email,
-					resource: 'execute_calls_per_minute',
-					now,
-				})
+			db: input.env.APP_DB,
+			userId: input.ownerId,
+			email: input.email,
+			resource: 'execute_calls_per_minute',
+			now,
+		})
 		const limitPerMinute = resolveEntitlementLimit(
 			entitlement,
 			'execute_calls_per_minute',
 			now,
 		)
 		const walletGuard = yield* prepareWalletGuard({
+			env: input.env,
+			ownerId: input.ownerId,
+			email: input.email,
+			actorUserId: input.actorUserId,
+			guard: 'execute',
+			now,
+		})
+		const admission = yield* durableObject(
+			'userMeterRpc.admitExecuteCall',
+			() =>
+				userMeterRpc({
 					env: input.env,
-					ownerId: input.ownerId,
-					email: input.email,
-					actorUserId: input.actorUserId,
-					guard: 'execute',
-					now,
-				})
-		const admission = yield* legacy('userMeterRpc.admitExecuteCall', () =>
-			userMeterRpc({
-				env: input.env,
-				userId: input.ownerId,
-			}).admitExecuteCall({
-				nowMs: now.getTime(),
-				limitPerMinute,
-				...(walletGuard ? { walletGuard: { checks: walletGuard.checks } } : {}),
-				...(input.repeatKey
-					? {
-							repeat: {
-								key: input.repeatKey,
-								limit: identicalExecuteCallsPerWindow,
-								windowMs: identicalExecuteCallWindowMs,
-							},
-						}
-					: {}),
-			}),
-		)
+					userId: input.ownerId,
+				}).admitExecuteCall({
+					nowMs: now.getTime(),
+					limitPerMinute,
+					...(walletGuard
+						? { walletGuard: { checks: walletGuard.checks } }
+						: {}),
+					...(input.repeatKey
+						? {
+								repeat: {
+									key: input.repeatKey,
+									limit: identicalExecuteCallsPerWindow,
+									windowMs: identicalExecuteCallWindowMs,
+								},
+							}
+						: {}),
+				}),
+		).pipe(Effect.mapError(outboundCause))
 		if (admission.admitted) return
 		switch (admission.reason) {
 			case 'wallet_guard': {
@@ -244,40 +251,40 @@ export function createExecuteWorkerDayClaim(input: {
 	return Effect.fnUntraced(function* (workerId, attribution) {
 		const now = yield* DateTime.nowAsDate
 		const usage = yield* consumeExecuteUniqueWorkerDay({
-				db: input.env.APP_DB,
-				env: input.env,
-				userId: input.ownerId,
-				email: input.email,
-				workerId,
-				now,
-				orgBudget: input.orgBudget,
-			})
+			db: input.env.APP_DB,
+			env: input.env,
+			userId: input.ownerId,
+			email: input.email,
+			workerId,
+			now,
+			orgBudget: input.orgBudget,
+		})
 		input.onUsage?.({ usage, claimedAt: now })
 		if (usage.created) {
 			yield* recordUsage(input.env, {
-					userId: input.ownerId,
-					eventType: 'dynamic_worker_day',
-					entityId: workerId,
-					outcome: 'success',
-					timestamp: now.toISOString(),
-					surface: 'execute',
-					...attribution,
-				})
+				userId: input.ownerId,
+				eventType: 'dynamic_worker_day',
+				entityId: workerId,
+				outcome: 'success',
+				timestamp: now.toISOString(),
+				surface: 'execute',
+				...attribution,
+			})
 			const crossing = executeDailyWarningCrossing(usage)
 			if (crossing) {
 				const send = sendEntitlementWarningNow({
-						env: input.env,
-						ownerId: input.ownerId,
-						kind: crossing,
-						warning: {
-							resource: executeUsageResource,
-							label: entitlementResourceLabels[executeUsageResource],
-							current: usage.used,
-							limit: usage.limit,
-							percentOfLimit: usage.used / usage.limit,
-						},
-						now,
-					}).pipe(
+					env: input.env,
+					ownerId: input.ownerId,
+					kind: crossing,
+					warning: {
+						resource: executeUsageResource,
+						label: entitlementResourceLabels[executeUsageResource],
+						current: usage.used,
+						limit: usage.limit,
+						percentOfLimit: usage.used / usage.limit,
+					},
+					now,
+				}).pipe(
 					Effect.catch((error) =>
 						Effect.sync(() => {
 							console.warn('execute-entitlement-warning-send-failed', error)
@@ -285,7 +292,7 @@ export function createExecuteWorkerDayClaim(input: {
 					),
 				)
 				if (input.waitUntil) input.waitUntil(runEdge(send))
-				else yield* Effect.forkDetach(send, { startImmediately: true })
+				else yield* Effect.forkDetach({ startImmediately: true })(send)
 			}
 		}
 		return { created: usage.created }

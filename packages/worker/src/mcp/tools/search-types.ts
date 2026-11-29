@@ -17,7 +17,7 @@ import type { SearchIntent } from './understand-search-query.ts'
 export type { JevSearchRerankOutcome }
 
 export type PackageSearchRow = {
-	record: Awaited<ReturnType<typeof listSavedPackagesByUserId>>[number]
+	record: Effect.Success<ReturnType<typeof listSavedPackagesByUserId>>[number]
 	listingAhead: boolean | null
 	projection: PackageSearchProjection
 	readmeSnippet?: PackageReadmeSnippet | null
@@ -163,7 +163,7 @@ export type SearchGuidanceContext = {
 	matches: Array<SearchMatch>
 }
 
-export type SearchCapabilityMatch = Awaited<
+export type SearchCapabilityMatch = Effect.Success<
 	ReturnType<typeof searchCapabilities>
 >['matches'][number]
 
@@ -201,5 +201,5 @@ export type SearchMemoryEnrichmentSettlement = {
 }
 
 export type SearchRowsAndRegistry = OptionalSearchRowsResult & {
-	registry: Awaited<ReturnType<typeof getCapabilityRegistryForContext>>
+	registry: Effect.Success<ReturnType<typeof getCapabilityRegistryForContext>>
 }

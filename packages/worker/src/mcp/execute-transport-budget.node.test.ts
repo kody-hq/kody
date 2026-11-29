@@ -97,7 +97,7 @@ test('watchExecuteTransport keeps a budget loss pending and records a later sett
 	const work = new Promise<string>((resolve) => {
 		resolveWork = resolve
 	})
-	const fiber = await runEdge(Effect.forkDetach(Effect.promise(() => work)))
+	const fiber = await runEdge(Effect.forkDetach()(Effect.promise(() => work)))
 	const watched = watchExecuteTransport(fiber, 10)
 	const pending = runEdge(watched.raced)
 	await vi.advanceTimersByTimeAsync(10)

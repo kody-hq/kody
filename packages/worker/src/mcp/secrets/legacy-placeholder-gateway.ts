@@ -1,3 +1,4 @@
+// effect-edge: Worker waitUntil for sealed-token destination audit
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
@@ -120,9 +121,9 @@ export const expandAsPackageAppAuthority = Effect.fn(
 	const authority = input.props.packageAppAuthority
 	if (!authority) return yield* expandSecretPlaceholders(input)
 	const runsAs = yield* loadPackageAppRunsAs({
-			env: input.env,
-			scope: authority.scope,
-		})
+		env: input.env,
+		scope: authority.scope,
+	})
 	if (runsAs.status !== 'ready') {
 		return yield* Effect.fail(
 			new PackageAppRunsAsUnavailableError(runsAs.reason),
@@ -483,50 +484,52 @@ export const expandSecretPlaceholders = Effect.fn(
 				catch: (error) => error,
 			})
 			const opened = yield* openSealedToken({
-					env: input.env,
-					name,
-					org: fetchUserId,
-					binding: batchProps.credentialClientBinding ?? null,
-					requestHost,
-					parts: (fillSitesByPlaceholder.get(placeholder) ?? []).map(
-						(site) => site.part,
-					),
-					onAnyHostFill: (caller) => {
-						anyHostFill.caller = caller
-					},
-					// A package or session secret is approved in its own bucket, so
-					// only link when this run resolves the minter's bucket.
-					hostApprovalUrl: (minter) =>
-						minter.bucket ===
-						sealedTokenMinterBucket(minter.scope, storageContext)
-							? buildSecretHostApprovalUrl({
-									baseUrl: batchProps.baseUrl,
-									orgSlug: secretPageOrgSlugFromCaller(batchProps),
-									name: minter.secret,
-									scope: minter.scope,
-									requestedHost: requestHost,
-									storageContext,
-								})
-							: undefined,
-				})
+				env: input.env,
+				name,
+				org: fetchUserId,
+				binding: batchProps.credentialClientBinding ?? null,
+				requestHost,
+				parts: (fillSitesByPlaceholder.get(placeholder) ?? []).map(
+					(site) => site.part,
+				),
+				onAnyHostFill: (caller) => {
+					anyHostFill.caller = caller
+				},
+				// A package or session secret is approved in its own bucket, so
+				// only link when this run resolves the minter's bucket.
+				hostApprovalUrl: (minter) =>
+					minter.bucket ===
+					sealedTokenMinterBucket(minter.scope, storageContext)
+						? buildSecretHostApprovalUrl({
+								baseUrl: batchProps.baseUrl,
+								orgSlug: secretPageOrgSlugFromCaller(batchProps),
+								name: minter.secret,
+								scope: minter.scope,
+								requestedHost: requestHost,
+								storageContext,
+							})
+						: undefined,
+			})
 			const value = opened.value
 			mintedWith.push(...opened.mintedWith)
 			if (anyHostFill.caller) {
 				const caller = anyHostFill.caller
 				if (input.waitUntil) {
 					input.waitUntil(
-						recordJwtSignAnyHostDestination({
-							env: input.env,
-							caller,
-							host: requestHost,
-						}),
+						runEdge(
+							recordJwtSignAnyHostDestination({
+								env: input.env,
+								caller,
+								host: requestHost,
+							}),
+						),
 					)
 				} else {
 					yield* recordJwtSignAnyHostDestination({
-							env: input.env,
-							caller,
-							host: requestHost,
-						})
+						env: input.env,
+						caller,
+						host: requestHost,
+					})
 				}
 			}
 			referencedAnyCredential = true
@@ -643,26 +646,26 @@ export const expandSecretPlaceholders = Effect.fn(
 		)
 		const providerSecretsToResolve = entriesToResolve(referencedProviderSecrets)
 		const declaredNeeds = yield* assertCredentialUsesDeclared({
-					env: input.env as Env,
-					request: batchProps.request,
-					orgId: callerUserId,
-					packageId: packageStamp?.packageId ?? null,
-					references: [
-						...referencedSecrets.map((entry) => ({
-							use: 'secret' as const,
-							name: entry.referenced.name,
-							scope: entry.referenced.scope,
-						})),
-						...referencedIntegrationTokens.map((entry) => ({
-							use: 'integration' as const,
-							name: entry.name,
-						})),
-						...referencedProviderSecrets.map((entry) => ({
-							use: 'provider' as const,
-							provider: entry.referenced.provider,
-						})),
-					],
-				}).pipe(
+			env: input.env as Env,
+			request: batchProps.request,
+			orgId: callerUserId,
+			packageId: packageStamp?.packageId ?? null,
+			references: [
+				...referencedSecrets.map((entry) => ({
+					use: 'secret' as const,
+					name: entry.referenced.name,
+					scope: entry.referenced.scope,
+				})),
+				...referencedIntegrationTokens.map((entry) => ({
+					use: 'integration' as const,
+					name: entry.name,
+				})),
+				...referencedProviderSecrets.map((entry) => ({
+					use: 'provider' as const,
+					provider: entry.referenced.provider,
+				})),
+			],
+		}).pipe(
 			Effect.tapError(() =>
 				Effect.sync(() => {
 					metric(
@@ -724,14 +727,14 @@ export const expandSecretPlaceholders = Effect.fn(
 					const credentialId =
 						batchProps.userId === batchProps.request?.org.id
 							? yield* pickLegacyMappedKey({
-										env: resolveInput.env,
-										request: batchProps.request ?? null,
-										legacyCredentialPicks: batchProps.legacyCredentialPicks,
-										packageApp: Boolean(batchProps.packageAppAuthority),
-										packageId: packageStamp?.packageId ?? null,
-										reference: referenced,
-										declaredNeed: declaredSavedNeeds.get(referenced.name),
-									}).pipe(
+									env: resolveInput.env,
+									request: batchProps.request ?? null,
+									legacyCredentialPicks: batchProps.legacyCredentialPicks,
+									packageApp: Boolean(batchProps.packageAppAuthority),
+									packageId: packageStamp?.packageId ?? null,
+									reference: referenced,
+									declaredNeed: declaredSavedNeeds.get(referenced.name),
+								}).pipe(
 									Effect.tapError((error) =>
 										Effect.sync(() => {
 											metric(
@@ -746,12 +749,12 @@ export const expandSecretPlaceholders = Effect.fn(
 							: null
 					const mode = credentialId ? 'need' : 'name'
 					const resolved = yield* resolveCredential({
-							...resolveInput,
-							credential: credentialId
-								? { ...credential, credentialId }
-								: credential,
-							auditDetails: { legacyResolution: mode },
-						}).pipe(
+						...resolveInput,
+						credential: credentialId
+							? { ...credential, credentialId }
+							: credential,
+						auditDetails: { legacyResolution: mode },
+					}).pipe(
 						Effect.tapError((error) =>
 							Effect.sync(() => {
 								metric(
@@ -806,9 +809,9 @@ export const expandSecretPlaceholders = Effect.fn(
 			({ name, credential }) =>
 				Effect.gen(function* () {
 					const value = yield* resolveCredential({
-							...resolveInput,
-							credential,
-						}).pipe(
+						...resolveInput,
+						credential,
+					}).pipe(
 						Effect.tapError((error) =>
 							Effect.sync(() => {
 								metric(
@@ -852,10 +855,10 @@ export const expandSecretPlaceholders = Effect.fn(
 						)
 					}
 					const resolved = yield* resolveCredential({
-							...resolveInput,
-							actor: request,
-							credential,
-						}).pipe(
+						...resolveInput,
+						actor: request,
+						credential,
+					}).pipe(
 						Effect.tapError((error) =>
 							Effect.sync(() => {
 								metric(

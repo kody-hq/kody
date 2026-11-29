@@ -2,6 +2,7 @@
  * Fetch-gateway placeholder fills tell resolveCredential where the
  * placeholder sat, so each credential.resolve row can record placement.
  */
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { expandSecretPlaceholders } from '#mcp/fetch-gateway.ts'
@@ -42,11 +43,13 @@ const props = {
 }
 
 async function expand(request: Request) {
-	const { request: expanded, bodyFillDone } = await expandSecretPlaceholders({
-		request,
-		props,
-		env,
-	})
+	const { request: expanded, bodyFillDone } = await Effect.runPromise(
+		expandSecretPlaceholders({
+			request,
+			props,
+			env,
+		}),
+	)
 	if (expanded.body) {
 		await expanded.clone().arrayBuffer()
 	}
@@ -84,20 +87,25 @@ function foundSecret(value: string): ResolvedSecret {
 test('header, url, and body placements are passed through, and a repeated body place skips another read', async () => {
 	const resolveSpy = vi
 		.spyOn(credentialResolution, 'resolveCredential')
-		.mockImplementation(async ({ credential }) => {
-			if (credential.use === 'secret') return foundSecret('api-key-value')
-			if (credential.use === 'integration-token') return 'gho_value'
-			if (credential.use === 'provider-secret') {
-				return {
-					provider: credential.provider,
-					ref: credential.ref,
-					canonicalRef: credential.ref,
-					value: 'vault-value',
-					hosts: ['api.example.com'],
-				}
-			}
-			throw new Error(`Unexpected credential use: ${credential.use}`)
-		})
+		.mockImplementation(({ credential }) =>
+			Effect.try({
+				try: () => {
+					if (credential.use === 'secret') return foundSecret('api-key-value')
+					if (credential.use === 'integration-token') return 'gho_value'
+					if (credential.use === 'provider-secret') {
+						return {
+							provider: credential.provider,
+							ref: credential.ref,
+							canonicalRef: credential.ref,
+							value: 'vault-value',
+							hosts: ['api.example.com'],
+						}
+					}
+					throw new Error(`Unexpected credential use: ${credential.use}`)
+				},
+				catch: (cause) => cause,
+			}),
+		)
 	const repeatSpy = vi
 		.spyOn(credentialResolution, 'auditResolvedFetchPlacements')
 		.mockReturnValue(true)
@@ -168,12 +176,17 @@ test('header, url, and body placements are passed through, and a repeated body p
 test('a repeated place resolves again when this request has no cached audit', async () => {
 	const resolveSpy = vi
 		.spyOn(credentialResolution, 'resolveCredential')
-		.mockImplementation(async ({ credential }) => {
-			if (credential.use !== 'secret') {
-				throw new Error(`Unexpected credential use: ${credential.use}`)
-			}
-			return foundSecret('api-key-value')
-		})
+		.mockImplementation(({ credential }) =>
+			Effect.try({
+				try: () => {
+					if (credential.use !== 'secret') {
+						throw new Error(`Unexpected credential use: ${credential.use}`)
+					}
+					return foundSecret('api-key-value')
+				},
+				catch: (cause) => cause,
+			}),
+		)
 	const repeatSpy = vi
 		.spyOn(credentialResolution, 'auditResolvedFetchPlacements')
 		.mockReturnValue(false)
@@ -203,7 +216,7 @@ test('a repeated place resolves again when this request has no cached audit', as
 test('headers-only records the header placement and leaves the url and body unresolved', async () => {
 	const resolveSpy = vi
 		.spyOn(credentialResolution, 'resolveCredential')
-		.mockResolvedValue(foundSecret('secret-value'))
+		.mockReturnValue(Effect.succeed(foundSecret('secret-value')))
 	const repeatSpy = vi.spyOn(
 		credentialResolution,
 		'auditResolvedFetchPlacements',
@@ -240,14 +253,19 @@ test('headers-only records the header placement and leaves the url and body unre
 test('basic auth username and password share the header placement', async () => {
 	const resolveSpy = vi
 		.spyOn(credentialResolution, 'resolveCredential')
-		.mockImplementation(async ({ credential }) => {
-			if (credential.use !== 'secret') {
-				throw new Error(`Unexpected credential use: ${credential.use}`)
-			}
-			return foundSecret(
-				credential.name === 'userId' ? 'user-value' : 'pass-value',
-			)
-		})
+		.mockImplementation(({ credential }) =>
+			Effect.try({
+				try: () => {
+					if (credential.use !== 'secret') {
+						throw new Error(`Unexpected credential use: ${credential.use}`)
+					}
+					return foundSecret(
+						credential.name === 'userId' ? 'user-value' : 'pass-value',
+					)
+				},
+				catch: (cause) => cause,
+			}),
+		)
 	try {
 		const sent = await expand(
 			new Request('https://api.example.com/v1', {

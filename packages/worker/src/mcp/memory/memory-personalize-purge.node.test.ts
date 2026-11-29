@@ -16,12 +16,23 @@ import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import * as Effect from 'effect/Effect'
+import { OutboundCallError } from '@kody-internal/shared/effect/outbound.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { legacyOrgMemoryProvenanceUri } from './memory-owner.ts'
 import { runMemoryPersonalizeCopy as runMemoryPersonalizeCopyEffect } from './memory-personalize.ts'
 import { runMemoryPersonalizePurge as runMemoryPersonalizePurgeEffect } from './memory-personalize-purge.ts'
 import * as memoryRepo from './repo.ts'
 import { deleteMemoryVector } from './memory-vectorize.ts'
+
+const vectorDeleteFailure = (message: string) =>
+	Effect.fail(
+		new OutboundCallError({
+			operation: 'vectorize.deleteByIds',
+			reason: 'failed',
+			message,
+			cause: new Error(message),
+		}),
+	)
 
 const runMemoryPersonalizeCopy = (
 	...args: Parameters<typeof runMemoryPersonalizeCopyEffect>
@@ -31,7 +42,9 @@ const runMemoryPersonalizePurge = (
 ) => runEdge(runMemoryPersonalizePurgeEffect(...args))
 
 vi.mock('#worker/entitlements/service.ts', () => ({
-	assertWithinStorageBytesEntitlement: vi.fn(async () => undefined),
+	assertWithinStorageBytesEntitlement: vi.fn(() =>
+		Effect.sync(() => undefined),
+	),
 	estimateEntitlementStorageEntryByteDelta: () => 1,
 }))
 
@@ -57,8 +70,10 @@ async function createDb() {
 		}
 		return originalPrepare(query)
 	}) as typeof db.prepare
-	await ensureOrgsTestSchema(db)
-	await ensureUsersTestSchema({ db, columns: ['avatar_key'] })
+	await Effect.runPromise(ensureOrgsTestSchema(db))
+	await Effect.runPromise(
+		ensureUsersTestSchema({ db, columns: ['avatar_key'] }),
+	)
 	sqlite.exec(`
 		CREATE TABLE IF NOT EXISTS mcp_memories (
 			id TEXT PRIMARY KEY NOT NULL,
@@ -121,16 +136,20 @@ test('runMemoryPersonalizePurge blocks when a reader is missing a personal copy'
 		email: 'ada-purge-block@example.com',
 		personId: ada,
 	})
-	await provisionPersonalOrg(db, {
-		stableUserId: ada,
-		username: 'ada-purge-block',
-	})
-	const created = await createOrganization(db, {} as Env, {
-		personId: ada,
-		audit: createTestOrgAuditWriter(),
-		slug: 'purge-block-co',
-		displayName: 'Purge Block',
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: ada,
+			username: 'ada-purge-block',
+		}),
+	)
+	const created = await Effect.runPromise(
+		createOrganization(db, {} as Env, {
+			personId: ada,
+			audit: createTestOrgAuditWriter(),
+			slug: 'purge-block-co',
+			displayName: 'Purge Block',
+		}),
+	)
 	if (!created.ok) throw new Error(created.error)
 	const org = await db
 		.prepare(`SELECT id FROM orgs WHERE slug = 'purge-block-co'`)
@@ -184,20 +203,26 @@ test('runMemoryPersonalizePurge soft-deletes only after copy, and revokes memory
 		email: 'guest-purge-ok@example.com',
 		personId: guest,
 	})
-	await provisionPersonalOrg(db, {
-		stableUserId: ada,
-		username: 'ada-purge-ok',
-	})
-	await provisionPersonalOrg(db, {
-		stableUserId: guest,
-		username: 'guest-purge-ok',
-	})
-	const created = await createOrganization(db, {} as Env, {
-		personId: ada,
-		audit: createTestOrgAuditWriter(),
-		slug: 'purge-ok-co',
-		displayName: 'Purge Ok',
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: ada,
+			username: 'ada-purge-ok',
+		}),
+	)
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: guest,
+			username: 'guest-purge-ok',
+		}),
+	)
+	const created = await Effect.runPromise(
+		createOrganization(db, {} as Env, {
+			personId: ada,
+			audit: createTestOrgAuditWriter(),
+			slug: 'purge-ok-co',
+			displayName: 'Purge Ok',
+		}),
+	)
 	if (!created.ok) throw new Error(created.error)
 	const org = await db
 		.prepare(`SELECT id FROM orgs WHERE slug = 'purge-ok-co'`)
@@ -325,20 +350,26 @@ test('paged purge keeps grants for memories blocked on an earlier page', async (
 		email: 'guest-purge-page@example.com',
 		personId: guest,
 	})
-	await provisionPersonalOrg(db, {
-		stableUserId: ada,
-		username: 'ada-purge-page',
-	})
-	await provisionPersonalOrg(db, {
-		stableUserId: guest,
-		username: 'guest-purge-page',
-	})
-	const created = await createOrganization(db, {} as Env, {
-		personId: ada,
-		audit: createTestOrgAuditWriter(),
-		slug: 'purge-page-co',
-		displayName: 'Purge Page',
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: ada,
+			username: 'ada-purge-page',
+		}),
+	)
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: guest,
+			username: 'guest-purge-page',
+		}),
+	)
+	const created = await Effect.runPromise(
+		createOrganization(db, {} as Env, {
+			personId: ada,
+			audit: createTestOrgAuditWriter(),
+			slug: 'purge-page-co',
+			displayName: 'Purge Page',
+		}),
+	)
 	if (!created.ok) throw new Error(created.error)
 	const org = await db
 		.prepare(`SELECT id FROM orgs WHERE slug = 'purge-page-co'`)
@@ -457,20 +488,26 @@ test('failed soft-delete leaves the live memory grant in place', async () => {
 		email: 'guest-purge-fail-soft@example.com',
 		personId: guest,
 	})
-	await provisionPersonalOrg(db, {
-		stableUserId: ada,
-		username: 'ada-purge-fail-soft',
-	})
-	await provisionPersonalOrg(db, {
-		stableUserId: guest,
-		username: 'guest-purge-fail-soft',
-	})
-	const created = await createOrganization(db, {} as Env, {
-		personId: ada,
-		audit: createTestOrgAuditWriter(),
-		slug: 'purge-fail-soft-co',
-		displayName: 'Purge Fail Soft',
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: ada,
+			username: 'ada-purge-fail-soft',
+		}),
+	)
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: guest,
+			username: 'guest-purge-fail-soft',
+		}),
+	)
+	const created = await Effect.runPromise(
+		createOrganization(db, {} as Env, {
+			personId: ada,
+			audit: createTestOrgAuditWriter(),
+			slug: 'purge-fail-soft-co',
+			displayName: 'Purge Fail Soft',
+		}),
+	)
 	if (!created.ok) throw new Error(created.error)
 	const org = await db
 		.prepare(`SELECT id FROM orgs WHERE slug = 'purge-fail-soft-co'`)
@@ -561,20 +598,26 @@ test('vector delete failure is surfaced, retried, and still counts the soft-dele
 		email: 'guest-purge-vec@example.com',
 		personId: guest,
 	})
-	await provisionPersonalOrg(db, {
-		stableUserId: ada,
-		username: 'ada-purge-vec',
-	})
-	await provisionPersonalOrg(db, {
-		stableUserId: guest,
-		username: 'guest-purge-vec',
-	})
-	const created = await createOrganization(db, {} as Env, {
-		personId: ada,
-		audit: createTestOrgAuditWriter(),
-		slug: 'purge-vec-co',
-		displayName: 'Purge Vec',
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: ada,
+			username: 'ada-purge-vec',
+		}),
+	)
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: guest,
+			username: 'guest-purge-vec',
+		}),
+	)
+	const created = await Effect.runPromise(
+		createOrganization(db, {} as Env, {
+			personId: ada,
+			audit: createTestOrgAuditWriter(),
+			slug: 'purge-vec-co',
+			displayName: 'Purge Vec',
+		}),
+	)
 	if (!created.ok) throw new Error(created.error)
 	const org = await db
 		.prepare(`SELECT id FROM orgs WHERE slug = 'purge-vec-co'`)
@@ -616,7 +659,7 @@ test('vector delete failure is surfaced, retried, and still counts the soft-dele
 	expect(copied.copied).toBeGreaterThanOrEqual(2)
 
 	const deleteMock = vi.mocked(deleteMemoryVector)
-	deleteMock.mockReturnValue(Effect.fail(new Error('vectorize unavailable')))
+	deleteMock.mockReturnValue(vectorDeleteFailure('vectorize unavailable'))
 	try {
 		const result = await runMemoryPersonalizePurge({
 			env,
@@ -663,16 +706,20 @@ test('later purge run retries stranded vector cleanup for soft-deleted rows', as
 		email: 'ada-purge-vec-retry@example.com',
 		personId: ada,
 	})
-	await provisionPersonalOrg(db, {
-		stableUserId: ada,
-		username: 'ada-purge-vec-retry',
-	})
-	const created = await createOrganization(db, {} as Env, {
-		personId: ada,
-		audit: createTestOrgAuditWriter(),
-		slug: 'purge-vec-retry-co',
-		displayName: 'Purge Vec Retry',
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: ada,
+			username: 'ada-purge-vec-retry',
+		}),
+	)
+	const created = await Effect.runPromise(
+		createOrganization(db, {} as Env, {
+			personId: ada,
+			audit: createTestOrgAuditWriter(),
+			slug: 'purge-vec-retry-co',
+			displayName: 'Purge Vec Retry',
+		}),
+	)
 	if (!created.ok) throw new Error(created.error)
 	const org = await db
 		.prepare(`SELECT id FROM orgs WHERE slug = 'purge-vec-retry-co'`)
@@ -731,20 +778,26 @@ test('paged org retries pending vectors before returning mid-org cursor', async 
 		email: 'guest-purge-vec-page@example.com',
 		personId: guest,
 	})
-	await provisionPersonalOrg(db, {
-		stableUserId: ada,
-		username: 'ada-purge-vec-page',
-	})
-	await provisionPersonalOrg(db, {
-		stableUserId: guest,
-		username: 'guest-purge-vec-page',
-	})
-	const created = await createOrganization(db, {} as Env, {
-		personId: ada,
-		audit: createTestOrgAuditWriter(),
-		slug: 'purge-vec-page-co',
-		displayName: 'Purge Vec Page',
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: ada,
+			username: 'ada-purge-vec-page',
+		}),
+	)
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: guest,
+			username: 'guest-purge-vec-page',
+		}),
+	)
+	const created = await Effect.runPromise(
+		createOrganization(db, {} as Env, {
+			personId: ada,
+			audit: createTestOrgAuditWriter(),
+			slug: 'purge-vec-page-co',
+			displayName: 'Purge Vec Page',
+		}),
+	)
 	if (!created.ok) throw new Error(created.error)
 	const org = await db
 		.prepare(`SELECT id FROM orgs WHERE slug = 'purge-vec-page-co'`)
@@ -803,7 +856,7 @@ test('paged org retries pending vectors before returning mid-org cursor', async 
 	}
 
 	const deleteMock = vi.mocked(deleteMemoryVector)
-	deleteMock.mockReturnValue(Effect.fail(new Error('vectorize unavailable')))
+	deleteMock.mockReturnValue(vectorDeleteFailure('vectorize unavailable'))
 	try {
 		const page1 = await runMemoryPersonalizePurge({
 			env,
@@ -843,16 +896,20 @@ test('vector retry prefers older pending rows and skips already-cleaned ones', a
 		email: 'ada-purge-vec-old@example.com',
 		personId: ada,
 	})
-	await provisionPersonalOrg(db, {
-		stableUserId: ada,
-		username: 'ada-purge-vec-old',
-	})
-	const created = await createOrganization(db, {} as Env, {
-		personId: ada,
-		audit: createTestOrgAuditWriter(),
-		slug: 'purge-vec-old-co',
-		displayName: 'Purge Vec Old',
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: ada,
+			username: 'ada-purge-vec-old',
+		}),
+	)
+	const created = await Effect.runPromise(
+		createOrganization(db, {} as Env, {
+			personId: ada,
+			audit: createTestOrgAuditWriter(),
+			slug: 'purge-vec-old-co',
+			displayName: 'Purge Vec Old',
+		}),
+	)
 	if (!created.ok) throw new Error(created.error)
 	const org = await db
 		.prepare(`SELECT id FROM orgs WHERE slug = 'purge-vec-old-co'`)
@@ -913,16 +970,20 @@ test('failed vector attempts rotate so newer pending rows are reached', async ()
 		email: 'ada-purge-vec-rotate@example.com',
 		personId: ada,
 	})
-	await provisionPersonalOrg(db, {
-		stableUserId: ada,
-		username: 'ada-purge-vec-rotate',
-	})
-	const created = await createOrganization(db, {} as Env, {
-		personId: ada,
-		audit: createTestOrgAuditWriter(),
-		slug: 'purge-vec-rotate-co',
-		displayName: 'Purge Vec Rotate',
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: ada,
+			username: 'ada-purge-vec-rotate',
+		}),
+	)
+	const created = await Effect.runPromise(
+		createOrganization(db, {} as Env, {
+			personId: ada,
+			audit: createTestOrgAuditWriter(),
+			slug: 'purge-vec-rotate-co',
+			displayName: 'Purge Vec Rotate',
+		}),
+	)
 	if (!created.ok) throw new Error(created.error)
 	const org = await db
 		.prepare(`SELECT id FROM orgs WHERE slug = 'purge-vec-rotate-co'`)
@@ -955,7 +1016,7 @@ test('failed vector attempts rotate so newer pending rows are reached', async ()
 	deleteMock.mockClear()
 	deleteMock.mockImplementation((_env, memoryId) => {
 		if (memoryId === stickyFailId) {
-			return Effect.fail(new Error('vectorize permanently unavailable'))
+			return vectorDeleteFailure('vectorize permanently unavailable')
 		}
 		return Effect.void
 	})
@@ -995,20 +1056,26 @@ test('mid-org page retries only this invocation pending vectors', async () => {
 		email: 'guest-purge-vec-mid@example.com',
 		personId: guest,
 	})
-	await provisionPersonalOrg(db, {
-		stableUserId: ada,
-		username: 'ada-purge-vec-mid',
-	})
-	await provisionPersonalOrg(db, {
-		stableUserId: guest,
-		username: 'guest-purge-vec-mid',
-	})
-	const created = await createOrganization(db, {} as Env, {
-		personId: ada,
-		audit: createTestOrgAuditWriter(),
-		slug: 'purge-vec-mid-co',
-		displayName: 'Purge Vec Mid',
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: ada,
+			username: 'ada-purge-vec-mid',
+		}),
+	)
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: guest,
+			username: 'guest-purge-vec-mid',
+		}),
+	)
+	const created = await Effect.runPromise(
+		createOrganization(db, {} as Env, {
+			personId: ada,
+			audit: createTestOrgAuditWriter(),
+			slug: 'purge-vec-mid-co',
+			displayName: 'Purge Vec Mid',
+		}),
+	)
 	if (!created.ok) throw new Error(created.error)
 	const org = await db
 		.prepare(`SELECT id FROM orgs WHERE slug = 'purge-vec-mid-co'`)
@@ -1075,7 +1142,7 @@ test('mid-org page retries only this invocation pending vectors', async () => {
 	} as unknown as Env
 	const deleteMock = vi.mocked(deleteMemoryVector)
 	deleteMock.mockClear()
-	deleteMock.mockReturnValue(Effect.fail(new Error('vectorize unavailable')))
+	deleteMock.mockReturnValue(vectorDeleteFailure('vectorize unavailable'))
 	try {
 		const page1 = await runMemoryPersonalizePurge({
 			env,
@@ -1112,20 +1179,26 @@ test('soft_delete_failed is distinct from already_gone when the live row remains
 		email: 'guest-purge-outcome@example.com',
 		personId: guest,
 	})
-	await provisionPersonalOrg(db, {
-		stableUserId: ada,
-		username: 'ada-purge-outcome',
-	})
-	await provisionPersonalOrg(db, {
-		stableUserId: guest,
-		username: 'guest-purge-outcome',
-	})
-	const created = await createOrganization(db, {} as Env, {
-		personId: ada,
-		audit: createTestOrgAuditWriter(),
-		slug: 'purge-outcome-co',
-		displayName: 'Purge Outcome',
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: ada,
+			username: 'ada-purge-outcome',
+		}),
+	)
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: guest,
+			username: 'guest-purge-outcome',
+		}),
+	)
+	const created = await Effect.runPromise(
+		createOrganization(db, {} as Env, {
+			personId: ada,
+			audit: createTestOrgAuditWriter(),
+			slug: 'purge-outcome-co',
+			displayName: 'Purge Outcome',
+		}),
+	)
 	if (!created.ok) throw new Error(created.error)
 	const org = await db
 		.prepare(`SELECT id FROM orgs WHERE slug = 'purge-outcome-co'`)
@@ -1202,20 +1275,26 @@ test('multi-page dry-run grant revoke counts match a real paged run', async () =
 		email: 'guest-purge-dry-page@example.com',
 		personId: guest,
 	})
-	await provisionPersonalOrg(db, {
-		stableUserId: ada,
-		username: 'ada-purge-dry-page',
-	})
-	await provisionPersonalOrg(db, {
-		stableUserId: guest,
-		username: 'guest-purge-dry-page',
-	})
-	const created = await createOrganization(db, {} as Env, {
-		personId: ada,
-		audit: createTestOrgAuditWriter(),
-		slug: 'purge-dry-page-co',
-		displayName: 'Purge Dry Page',
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: ada,
+			username: 'ada-purge-dry-page',
+		}),
+	)
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: guest,
+			username: 'guest-purge-dry-page',
+		}),
+	)
+	const created = await Effect.runPromise(
+		createOrganization(db, {} as Env, {
+			personId: ada,
+			audit: createTestOrgAuditWriter(),
+			slug: 'purge-dry-page-co',
+			displayName: 'Purge Dry Page',
+		}),
+	)
 	if (!created.ok) throw new Error(created.error)
 	const org = await db
 		.prepare(`SELECT id FROM orgs WHERE slug = 'purge-dry-page-co'`)
@@ -1357,20 +1436,26 @@ test('applied purge ignores plannedPurgeMemoryIds so live grants stay', async ()
 		email: 'guest-purge-planned-ignore@example.com',
 		personId: guest,
 	})
-	await provisionPersonalOrg(db, {
-		stableUserId: ada,
-		username: 'ada-purge-planned-ignore',
-	})
-	await provisionPersonalOrg(db, {
-		stableUserId: guest,
-		username: 'guest-purge-planned-ignore',
-	})
-	const created = await createOrganization(db, {} as Env, {
-		personId: ada,
-		audit: createTestOrgAuditWriter(),
-		slug: 'purge-planned-ignore-co',
-		displayName: 'Purge Planned Ignore',
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: ada,
+			username: 'ada-purge-planned-ignore',
+		}),
+	)
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: guest,
+			username: 'guest-purge-planned-ignore',
+		}),
+	)
+	const created = await Effect.runPromise(
+		createOrganization(db, {} as Env, {
+			personId: ada,
+			audit: createTestOrgAuditWriter(),
+			slug: 'purge-planned-ignore-co',
+			displayName: 'Purge Planned Ignore',
+		}),
+	)
 	if (!created.ok) throw new Error(created.error)
 	const org = await db
 		.prepare(`SELECT id FROM orgs WHERE slug = 'purge-planned-ignore-co'`)
@@ -1439,20 +1524,26 @@ test('grant sweep batches live memory lookups and only revokes non-live grants',
 		email: 'guest-purge-batch-live@example.com',
 		personId: guest,
 	})
-	await provisionPersonalOrg(db, {
-		stableUserId: ada,
-		username: 'ada-purge-batch-live',
-	})
-	await provisionPersonalOrg(db, {
-		stableUserId: guest,
-		username: 'guest-purge-batch-live',
-	})
-	const created = await createOrganization(db, {} as Env, {
-		personId: ada,
-		audit: createTestOrgAuditWriter(),
-		slug: 'purge-batch-live-co',
-		displayName: 'Purge Batch Live',
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: ada,
+			username: 'ada-purge-batch-live',
+		}),
+	)
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId: guest,
+			username: 'guest-purge-batch-live',
+		}),
+	)
+	const created = await Effect.runPromise(
+		createOrganization(db, {} as Env, {
+			personId: ada,
+			audit: createTestOrgAuditWriter(),
+			slug: 'purge-batch-live-co',
+			displayName: 'Purge Batch Live',
+		}),
+	)
 	if (!created.ok) throw new Error(created.error)
 	const org = await db
 		.prepare(`SELECT id FROM orgs WHERE slug = 'purge-batch-live-co'`)

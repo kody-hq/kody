@@ -50,7 +50,7 @@ export const launchSearchMemoryEnrichment = Effect.fn(
 	})
 	if (!userId || !buildMemoryRetrievalQuery(memoryContext)) return null
 	const launchedAtMs = readMonotonicTimeMs()
-	const work = yield* Effect.forkDetach(
+	const work = yield* Effect.forkDetach({ startImmediately: true })(
 		loadRelevantMemoriesForTool({
 			env: input.env,
 			callerContext: input.callerContext,
@@ -59,7 +59,6 @@ export const launchSearchMemoryEnrichment = Effect.fn(
 			acknowledgeSurfaced: false,
 			...(input.embedText ? { embedText: input.embedText } : {}),
 		}),
-		{ startImmediately: true },
 	)
 	return { promise: Fiber.join(work), launchedAtMs }
 })

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -12,7 +13,7 @@ import {
 vi.mock('#worker/orgs/is-personal-org.ts', () => ({
 	// This suite uses an in-memory fake DB without a users table; freeze
 	// behavior is covered in memory-owner.node.test.ts.
-	isPersonalOrg: async () => true,
+	isPersonalOrg: () => Effect.sync(() => true),
 }))
 
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
@@ -799,7 +800,7 @@ test('granted memory search ranks granted vectors by id without a namespace quer
 		userId,
 		query: 'quarterly planning',
 		limit: 5,
-		embedText: async () => queryVector,
+		embedText: () => Effect.succeed(queryVector),
 	})
 
 	expect(requestedIds).toHaveLength(1)
@@ -837,7 +838,7 @@ test('rankMemoryVectorIdsWithin orders by similarity and drops other owners', as
 		query: 'q',
 		userId,
 		memoryIds: ['far', 'close', 'foreign'],
-		embedText: async () => [1, 0],
+		embedText: () => Effect.succeed([1, 0]),
 	})
 	expect(ranked.map((hit) => hit.id)).toEqual(['close', 'far'])
 	expect(ranked[0]?.score).toBeCloseTo(1)
