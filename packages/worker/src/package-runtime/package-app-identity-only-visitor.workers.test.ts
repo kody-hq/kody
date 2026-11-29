@@ -265,7 +265,9 @@ test(
 		]) {
 			const body = await t.serve(input)
 			expect(body.secretsError).toBeUndefined()
-			expect(body.secrets).toBeDefined()
+			expect(JSON.stringify(body.secrets)).toContain(
+				`app-credential-${t.packageId}`,
+			)
 			expect(body.packages).toBeUndefined()
 			expect(String(body.packagesError)).toMatch(notDeclared)
 		}
