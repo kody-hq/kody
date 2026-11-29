@@ -140,10 +140,7 @@ const loadPersonalCredentials = Effect.fn(
 	orgId: OwnerId,
 ): Effect.fn.Return<Map<string, OrgCredential>, unknown> {
 	const ownerOrgId = yield* loadPersonalOrgIdForPerson(db, ownerPersonId)
-	if (
-		ids.length === 0 ||
-		!(yield* isOrgActive(db, ownerOrgId))
-	) {
+	if (ids.length === 0 || !(yield* isOrgActive(db, ownerOrgId))) {
 		return new Map()
 	}
 	const credentials = yield* listOrgCredentialsByIds(db, ownerOrgId, ids)
@@ -185,7 +182,10 @@ export const grantPersonalCredentialToOrg = Effect.fn(
 	now?: Date
 	audit?: OrgAuditWriter
 }): Effect.fn.Return<PersonalCredential & { created: boolean }, unknown> {
-	const ownerOrgId = yield* loadPersonalOrgIdForPerson(input.db, input.ownerPersonId)
+	const ownerOrgId = yield* loadPersonalOrgIdForPerson(
+		input.db,
+		input.ownerPersonId,
+	)
 	if (input.orgId === ownerOrgId) {
 		return yield* Effect.fail(
 			new McpCallerError(
@@ -211,7 +211,11 @@ export const grantPersonalCredentialToOrg = Effect.fn(
 	)).get(input.credentialId)
 	if (!credential)
 		return yield* Effect.fail(new McpCallerError(notFoundMessage))
-	const binding = yield* loadLiveOrgBindingForOrg(input.db, input.ownerPersonId, input.orgId)
+	const binding = yield* loadLiveOrgBindingForOrg(
+		input.db,
+		input.ownerPersonId,
+		input.orgId,
+	)
 	if (!binding) {
 		return yield* Effect.fail(
 			new McpCallerError(
@@ -229,17 +233,17 @@ export const grantPersonalCredentialToOrg = Effect.fn(
 	const audit = input.audit
 	const created = audit
 		? (yield* runAppDbBatchWithOrgAudit({
-					appDb: input.db,
-					audit,
-					statements: [insert],
-					event: grantAuditEvent({
-						action: 'credential.personal_org_granted',
-						ownerOrgId,
-						credential,
-						orgId: input.orgId,
-					}),
-					onlyIfChanged: true,
-				})).changed
+				appDb: input.db,
+				audit,
+				statements: [insert],
+				event: grantAuditEvent({
+					action: 'credential.personal_org_granted',
+					ownerOrgId,
+					credential,
+					orgId: input.orgId,
+				}),
+				onlyIfChanged: true,
+			})).changed
 		: ((yield* d1('personal-credentials.grantPersonalCredentialToOrg', () =>
 				insert.run(),
 			).pipe(Effect.mapError(outboundCause))).meta.changes ?? 0) > 0
@@ -297,23 +301,30 @@ export const revokePersonalCredentialOrgGrant = Effect.fn(
 		if (changed) bumpUsableCredentialsGeneration(input.db)
 		return changed
 	}
-	const ownerOrgId = yield* loadPersonalOrgIdForPerson(input.db, input.ownerPersonId)
-	const credential = yield* getOrgCredential(input.db, ownerOrgId, input.credentialId)
+	const ownerOrgId = yield* loadPersonalOrgIdForPerson(
+		input.db,
+		input.ownerPersonId,
+	)
+	const credential = yield* getOrgCredential(
+		input.db,
+		ownerOrgId,
+		input.credentialId,
+	)
 	const { changed } = yield* runAppDbBatchWithOrgAudit({
-			appDb: input.db,
-			audit,
-			statements: [remove],
-			event: grantAuditEvent({
-				action: 'credential.personal_org_revoked',
-				ownerOrgId,
-				credential: {
-					id: input.credentialId,
-					kind: credential?.kind ?? 'secret',
-				},
-				orgId: input.orgId,
-			}),
-			onlyIfChanged: true,
-		})
+		appDb: input.db,
+		audit,
+		statements: [remove],
+		event: grantAuditEvent({
+			action: 'credential.personal_org_revoked',
+			ownerOrgId,
+			credential: {
+				id: input.credentialId,
+				kind: credential?.kind ?? 'secret',
+			},
+			orgId: input.orgId,
+		}),
+		onlyIfChanged: true,
+	})
 	if (changed) bumpUsableCredentialsGeneration(input.db)
 	return changed
 })
@@ -343,7 +354,10 @@ export const listPersonalCredentialOrgGrants = Effect.fn(
 	credentialId?: string
 	now?: Date
 }): Effect.fn.Return<Array<PersonalCredentialOrgGrant>, unknown> {
-	const ownerOrgId = yield* loadPersonalOrgIdForPerson(input.db, input.ownerPersonId)
+	const ownerOrgId = yield* loadPersonalOrgIdForPerson(
+		input.db,
+		input.ownerPersonId,
+	)
 	const rows = yield* d1(
 		'personal-credentials.listPersonalCredentialOrgGrants',
 		() =>
@@ -461,10 +475,7 @@ export const listPersonalCredentialCandidates = Effect.fn(
 	if (!actor) return []
 	const actorPersonalOrgId = yield* loadPersonalOrgIdForPerson(input.db, actor)
 	if (input.orgId === actorPersonalOrgId) return []
-	if (
-		!(yield* loadOrgBindingForOrg(input.db, actor, input.orgId))
-	)
-		return []
+	if (!(yield* loadOrgBindingForOrg(input.db, actor, input.orgId))) return []
 	const rows = yield* d1(
 		'personal-credentials.listPersonalCredentialCandidates',
 		() =>
@@ -515,7 +526,10 @@ export const authorizePersonalCredentialUse = Effect.fn(
 	const actorPersonId = input.actorPersonId
 	const own = actorPersonId
 		? yield* Effect.gen(function* () {
-				const ownerOrgId = yield* loadPersonalOrgIdForPerson(input.db, actorPersonId)
+				const ownerOrgId = yield* loadPersonalOrgIdForPerson(
+					input.db,
+					actorPersonId,
+				)
 				return yield* getOrgCredential(input.db, ownerOrgId, input.credentialId)
 			})
 		: null

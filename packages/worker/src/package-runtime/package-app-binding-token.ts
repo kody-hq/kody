@@ -26,31 +26,28 @@ const bindingTokenInfo = new TextEncoder().encode(
 	'kody-package-app-binding-token-v1',
 )
 
-const derivationKey: (secretStoreKey: string) => Promise<CryptoKey> =
-	isolateMemoByKey((secretStoreKey) =>
-		crypto.subtle
-			.importKey(
-				'raw',
-				new TextEncoder().encode(secretStoreKey),
-				'HKDF',
+const derivationKey: (
+	secretStoreKey: string,
+) => Effect.Effect<CryptoKey, unknown> = isolateMemoByKey((secretStoreKey) =>
+	crypto.subtle
+		.importKey('raw', new TextEncoder().encode(secretStoreKey), 'HKDF', false, [
+			'deriveKey',
+		])
+		.then((base) =>
+			crypto.subtle.deriveKey(
+				{
+					name: 'HKDF',
+					hash: 'SHA-256',
+					salt: new Uint8Array(),
+					info: bindingTokenInfo,
+				},
+				base,
+				{ name: 'HMAC', hash: 'SHA-256', length: 256 },
 				false,
-				['deriveKey'],
-			)
-			.then((base) =>
-				crypto.subtle.deriveKey(
-					{
-						name: 'HKDF',
-						hash: 'SHA-256',
-						salt: new Uint8Array(),
-						info: bindingTokenInfo,
-					},
-					base,
-					{ name: 'HMAC', hash: 'SHA-256', length: 256 },
-					false,
-					['sign'],
-				),
+				['sign'],
 			),
-	)
+		),
+)
 
 function toHex(bytes: Uint8Array) {
 	return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(
@@ -83,11 +80,7 @@ export const packageAppBindingTokenFor = Effect.fn(
 		return createRandomPackageBindingToken()
 	}
 	const day = utcDayKey(input.now ?? new Date(yield* Clock.currentTimeMillis))
-	const key = yield* outbound(
-		'crypto.package_app_binding_token_derive_key',
-		() => derivationKey(secretStoreKey),
-		{ timeout: Duration.seconds(30) },
-	)
+	const key = yield* derivationKey(secretStoreKey)
 	const signature = yield* outbound(
 		'crypto.package_app_binding_token_sign',
 		() =>

@@ -281,8 +281,8 @@ const credentialScanSizeLimitFailure = Effect.fn(
 	'repo.credentialScanSizeLimitFailure',
 )(function* (sourceFiles: Record<string, string>) {
 	return yield* scannableModuleIndex(sourceFiles, {
-			maxAstNodes: credentialScanMaxAstNodes,
-		}).pipe(
+		maxAstNodes: credentialScanMaxAstNodes,
+	}).pipe(
 		Effect.as(null as string | null),
 		Effect.catch((error) => {
 			if (!(error instanceof ScannableModuleAstLimitError)) {
@@ -497,23 +497,30 @@ const scanCredentialTreeChunkView = Effect.fn(
 	}
 	if (request.view === 'stamp') {
 		return {
-			stamp: yield* collectCredentialStampPasses(viewFiles, new Set(request.serverPaths)),
+			stamp: yield* collectCredentialStampPasses(
+				viewFiles,
+				new Set(request.serverPaths),
+			),
 			full: null,
 			fetchBodyHits,
 		}
 	}
 	const [inventory, legacyFindings] = yield* shareModulePasses(viewFiles, [
-				() =>
-					scanPackageCredentials({
-						files: viewFiles,
-						slots: undefined,
-						sites: true,
-					}),
-				() =>
-					detectLegacyCredentialPatternsCodemod.detect(viewFiles, {
-						packageName: readPackageName(viewFiles),
-					}),
-			])
+		() =>
+			scanPackageCredentials({
+				files: viewFiles,
+				slots: undefined,
+				sites: true,
+			}),
+		() =>
+			Effect.suspend(() => {
+				const findings = detectLegacyCredentialPatternsCodemod.detect(
+					viewFiles,
+					{ packageName: readPackageName(viewFiles) },
+				)
+				return Effect.isEffect(findings) ? findings : Effect.succeed(findings)
+			}),
+	])
 	return { stamp: null, full: { inventory, legacyFindings }, fetchBodyHits }
 })
 

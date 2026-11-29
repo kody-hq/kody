@@ -248,12 +248,12 @@ const resolveWith = Effect.fn('resolve-credential.resolveWith')(function* <
 		const reference = credentialUseNeedReference(credential)
 		if (packageId && reference) {
 			yield* assertCredentialUsesDeclared({
-					env: input.env,
-					request: input.actor,
-					orgId: input.orgId,
-					packageId,
-					references: [reference],
-				})
+				env: input.env,
+				request: input.actor,
+				orgId: input.orgId,
+				packageId,
+				references: [reference],
+			})
 		}
 		const handle = yield* resolver.resolve({ input, credential, subject })
 		yield* handle.authorize()
@@ -266,12 +266,12 @@ const resolveWith = Effect.fn('resolve-credential.resolveWith')(function* <
 				const enablementId = enablementIdOf(input.actor)
 				if (enablementId && error instanceof AuthorizationError) {
 					yield* pauseEnablementOnDenial({
-							db: input.env.APP_DB,
-							orgId: input.orgId,
-							enablementId,
-							error,
-							credentialResourceType: subject.resourceType,
-						})
+						db: input.env.APP_DB,
+						orgId: input.orgId,
+						enablementId,
+						error,
+						credentialResourceType: subject.resourceType,
+					})
 				}
 				return yield* Effect.fail(error)
 			}),
@@ -576,12 +576,17 @@ const assertActorHasOrgAccess = Effect.fn(
 	}
 	const person = request.actor
 	if (!person) return
-	let check = orgAccessByRequest.get(request)
-	if (!check) {
-		check = yield* Effect.cached(
+	const existing = orgAccessByRequest.get(request)
+	const check =
+		existing ??
+		(yield* Effect.cached(
 			Effect.gen(function* () {
 				const hasAccess =
-					(yield* loadOrgBindingForOrg(input.env.APP_DB, person.userId, input.orgId)) !== null
+					(yield* loadOrgBindingForOrg(
+						input.env.APP_DB,
+						person.userId,
+						input.orgId,
+					)) !== null
 				if (hasAccess) return
 				return yield* Effect.fail(
 					new AuthorizationError({
@@ -602,8 +607,7 @@ const assertActorHasOrgAccess = Effect.fn(
 					}),
 				),
 			),
-		)
-		orgAccessByRequest.set(request, check)
-	}
+		))
+	if (!existing) orgAccessByRequest.set(request, check)
 	yield* check
 })

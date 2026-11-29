@@ -113,9 +113,9 @@ const listCandidatePackages = Effect.fnUntraced(function* (input: {
 		pagesScanned += 1
 		const afterId = cursor
 		const page = yield* listSavedPackagesPage(input.env.APP_DB, {
-				afterId,
-				limit: publishedSourceSnapshotBackfillScanPageSize,
-			})
+			afterId,
+			limit: publishedSourceSnapshotBackfillScanPageSize,
+		})
 		if (page.length === 0) {
 			return { packages, nextCursor: null }
 		}
@@ -150,10 +150,10 @@ export const rebuildPublishedSourceSnapshotFromArtifacts = Effect.fn(
 	publishedCommit: string
 }): Effect.fn.Return<'rebuilt' | 'already_present', unknown> {
 	const source = yield* loadPackageSourceRowForUser({
-			env: input.env,
-			userId: input.userId,
-			sourceId: input.sourceId,
-		})
+		env: input.env,
+		userId: input.userId,
+		sourceId: input.sourceId,
+	})
 	const publishedCommit = source.published_commit?.trim() || null
 	if (publishedCommit !== input.publishedCommit) {
 		return yield* Effect.fail(
@@ -171,10 +171,10 @@ export const rebuildPublishedSourceSnapshotFromArtifacts = Effect.fn(
 		return 'already_present'
 	}
 	const files = yield* readArtifactTreeAtCommit({
-			env: input.env,
-			repoId: source.repo_id,
-			commit: publishedCommit,
-		})
+		env: input.env,
+		repoId: source.repo_id,
+		commit: publishedCommit,
+	})
 	if (!files || Object.keys(files).length === 0) {
 		return yield* Effect.fail(
 			new Error(
@@ -254,10 +254,10 @@ export const runPublishedSourceSnapshotBackfill = Effect.fn(
 		let publishedCommit: string | null = null
 		yield* Effect.gen(function* () {
 			const source = yield* loadPackageSourceRowForUser({
-					env: input.env,
-					userId: savedPackage.userId,
-					sourceId: savedPackage.sourceId,
-				})
+				env: input.env,
+				userId: savedPackage.userId,
+				sourceId: savedPackage.sourceId,
+			})
 			publishedCommit = source.published_commit?.trim() || null
 			if (!publishedCommit) {
 				skippedUnpublished += 1

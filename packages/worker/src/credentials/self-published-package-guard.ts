@@ -16,11 +16,14 @@ const loadSelfPublishedPackage = Effect.fn(
 )(function* (env: Env, packageId: string) {
 	const saved = yield* getSavedPackageByIdInAnyOrg(env.APP_DB, packageId)
 	if (!saved?.isInternetVisible) return null
-	const wentPublic = yield* getLatestApprovedPackageApprovalRequest(env.APP_DB, {
-				packageId,
-				ownerUserId: saved.userId,
-				reason: 'went_public',
-			})
+	const wentPublic = yield* getLatestApprovedPackageApprovalRequest(
+		env.APP_DB,
+		{
+			packageId,
+			ownerUserId: saved.userId,
+			reason: 'went_public',
+		},
+	)
 	return isSelfPublishRequest(wentPublic) ? saved : null
 })
 
@@ -33,16 +36,16 @@ const selfPublishedPackageFor = Effect.fn(
 		byPackage = new Map()
 		selfPublishedByRequest.set(request, byPackage)
 	}
-	let loaded = byPackage.get(packageId)
-	if (!loaded) {
-		const cache = byPackage
-		loaded = yield* Effect.cached(
+	const existing = byPackage.get(packageId)
+	const cache = byPackage
+	const loaded =
+		existing ??
+		(yield* Effect.cached(
 			loadSelfPublishedPackage(env, packageId).pipe(
 				Effect.tapError(() => Effect.sync(() => cache.delete(packageId))),
 			),
-		)
-		byPackage.set(packageId, loaded)
-	}
+		))
+	if (!existing) byPackage.set(packageId, loaded)
 	return yield* loaded
 })
 

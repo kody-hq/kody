@@ -44,18 +44,18 @@ export const readDeclaredPackageSecretFillPlacement = Effect.fn(
 		unknown
 	> {
 		const saved = yield* getSavedPackageById(input.env.APP_DB, {
-				userId: input.userId,
-				packageId,
-			})
+			userId: input.userId,
+			packageId,
+		})
 		if (!saved?.sourceId) {
 			return { status: 'unread', reason: 'package_source_missing' }
 		}
 		const { manifest } = yield* loadPackageManifestBySourceId({
-				env: input.env,
-				baseUrl: input.baseUrl,
-				userId: input.userId,
-				sourceId: saved.sourceId,
-			})
+			env: input.env,
+			baseUrl: input.baseUrl,
+			userId: input.userId,
+			sourceId: saved.sourceId,
+		})
 		const slot = manifest.kody.credentials?.[secretName]
 		if (!slot || slot.placement === undefined) {
 			return { status: 'undeclared' }

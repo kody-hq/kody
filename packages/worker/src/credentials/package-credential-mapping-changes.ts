@@ -488,7 +488,7 @@ function mappingAuditPlan(
 	audit: OrgAuditWriter,
 	scope: PackageMappingScope,
 	change: ResolvedMappingChange,
-): OrgAuditOutboxPlan {
+): Effect.Effect<OrgAuditOutboxPlan, unknown> {
 	const trigger =
 		change.target.type === 'trigger' ? change.target.trigger : null
 	return planOrgAuditOutbox(audit, {
@@ -677,19 +677,19 @@ export const writeMappingChanges = Effect.fn(
 				trigger.kind === 'subscription' &&
 				isInboundEmailApprovalTopic(trigger.name)
 			const plan = yield* planTriggerEnablementForCaller({
-					env: scope.env,
-					baseUrl: scope.baseUrl,
-					request: scope.request,
-					savedPackage: scope.savedPackage,
-					kind: trigger.kind,
-					name: trigger.name,
-					now,
-					createInstance,
-					...(trigger.kind === 'webhook' && trigger.instanceId
-						? { endpointId: trigger.instanceId }
-						: {}),
-					...(email ? { sender: options.sender ?? null } : {}),
-				}).pipe(
+				env: scope.env,
+				baseUrl: scope.baseUrl,
+				request: scope.request,
+				savedPackage: scope.savedPackage,
+				kind: trigger.kind,
+				name: trigger.name,
+				now,
+				createInstance,
+				...(trigger.kind === 'webhook' && trigger.instanceId
+					? { endpointId: trigger.instanceId }
+					: {}),
+				...(email ? { sender: options.sender ?? null } : {}),
+			}).pipe(
 				Effect.mapError((error) =>
 					isMappingWriteRefusal(error)
 						? new MappingWriteRefused(change, error.code, error.message)
@@ -749,11 +749,11 @@ export const writeMappingChanges = Effect.fn(
 					now,
 				}),
 			)
-			auditPlans.push(mappingAuditPlan(audit, scope, change))
+			auditPlans.push(yield* mappingAuditPlan(audit, scope, change))
 		}
 		for (const plan of newEnablements) {
 			auditPlans.push(
-				planOrgAuditOutbox(
+				yield* planOrgAuditOutbox(
 					audit,
 					enablementToggleEvent({
 						enablement: {
@@ -773,15 +773,15 @@ export const writeMappingChanges = Effect.fn(
 			)
 		}
 		yield* runNewEnablementPlans({
-				db,
-				plans: newEnablements,
-				before: guards,
-				after: [
-					...statements,
-					...auditPlans.map((plan) => orgAuditOutboxInsertStatement(db, plan)),
-					...(options.also ?? []),
-				],
-			}).pipe(
+			db,
+			plans: newEnablements,
+			before: guards,
+			after: [
+				...statements,
+				...auditPlans.map((plan) => orgAuditOutboxInsertStatement(db, plan)),
+				...(options.also ?? []),
+			],
+		}).pipe(
 			Effect.mapError((error) => {
 				if (isMappingWriteRefusal(error)) {
 					return new MappingWriteRefused(null, error.code, error.message)
@@ -819,11 +819,11 @@ export const writeMappingChanges = Effect.fn(
 	)
 	// Arming is best-effort; retrying the committed write could create a second enablement.
 	yield* armCronJobsForCallerEnablementIds({
-			env: scope.env,
-			request: scope.request,
-			orgId: scope.savedPackage.userId,
-			enablementIds: cronEnablementIds,
-		}).pipe(
+		env: scope.env,
+		request: scope.request,
+		orgId: scope.savedPackage.userId,
+		enablementIds: cronEnablementIds,
+	}).pipe(
 		Effect.catch((error) =>
 			Effect.sync(() => {
 				console.error('credential mapping: arming cron jobs failed', {

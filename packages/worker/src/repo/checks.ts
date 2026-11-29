@@ -1007,7 +1007,9 @@ const getImportedStaticKodyPackageDependencies = Effect.fn(
 	manifest: AuthoredPackageJson
 	sourceFiles: Record<string, string>
 }) {
-	const imports = yield* collectStaticKodyPackageImportsFromFiles(input.sourceFiles)
+	const imports = yield* collectStaticKodyPackageImportsFromFiles(
+		input.sourceFiles,
+	)
 	return Array.from(
 		new Set(
 			imports
@@ -1075,38 +1077,38 @@ function buildPackageBundleTarget(
 ): Effect.Effect<unknown, unknown> {
 	if (target.bundleKind === 'app') {
 		return buildKodyAppBundle({
-				env: input.env,
-				baseUrl: input.baseUrl,
-				userId: input.userId,
-				sourceFiles: input.sourceFiles,
-				entryPoint: target.path,
-				cacheKey: null,
-			})
+			env: input.env,
+			baseUrl: input.baseUrl,
+			userId: input.userId,
+			sourceFiles: input.sourceFiles,
+			entryPoint: target.path,
+			cacheKey: null,
+		})
 	}
 	if (target.bundleKind === 'client') {
 		return buildKodyAppClientBundle({
-				env: input.env,
-				sourceFiles: input.sourceFiles,
-				entryPoint: target.path,
-			})
+			env: input.env,
+			sourceFiles: input.sourceFiles,
+			entryPoint: target.path,
+		})
 	}
 	if (target.bundleKind === 'callable') {
 		return buildKodyModuleBundle({
-				env: input.env,
-				baseUrl: input.baseUrl,
-				userId: input.userId,
-				sourceFiles: input.sourceFiles,
-				entryPoint: target.path,
-			})
+			env: input.env,
+			baseUrl: input.baseUrl,
+			userId: input.userId,
+			sourceFiles: input.sourceFiles,
+			entryPoint: target.path,
+		})
 	}
 	if (target.bundleKind === 'importable') {
 		return buildKodyImportableModuleBundle({
-				env: input.env,
-				baseUrl: input.baseUrl,
-				userId: input.userId,
-				sourceFiles: input.sourceFiles,
-				entryPoint: target.path,
-			})
+			env: input.env,
+			baseUrl: input.baseUrl,
+			userId: input.userId,
+			sourceFiles: input.sourceFiles,
+			entryPoint: target.path,
+		})
 	}
 	const exhaustive: never = target.bundleKind
 	return Effect.fail(
@@ -1190,12 +1192,12 @@ const collectReachableTypecheckSourceFiles = Effect.fn(
 	const importNodesCache: ModuleImportNodesCache = new Map()
 	for (const target of input.targets) {
 		const reachable = yield* collectReachableSourceFilePaths({
-					files: input.sourceFiles,
-					entryPoint: target.path,
-					rootPackage,
-					includeTypeOnly: true,
-					importNodesCache,
-				})
+			files: input.sourceFiles,
+			entryPoint: target.path,
+			rootPackage,
+			includeTypeOnly: true,
+			importNodesCache,
+		})
 		for (const path of reachable) {
 			if (typecheckableSourceFilePattern.test(path)) paths.add(path)
 		}
@@ -1373,8 +1375,8 @@ const moduleImportsAmbientStorage = Effect.fn(
 	'repo.moduleImportsAmbientStorage',
 )(function* (source: string, filePath: string) {
 	const parsedOrNull = yield* parseModuleSource(source, {
-			filePath,
-		}).pipe(
+		filePath,
+	}).pipe(
 		Effect.map((parsed) => parsed as unknown as ModuleAstNode),
 		Effect.catch(() => Effect.succeed(null)),
 	)
@@ -1773,21 +1775,21 @@ const buildCredentialNeedsCheck = Effect.fn('repo.buildCredentialNeedsCheck')(
 		if (env && userId) {
 			yield* Effect.gen(function* () {
 				const closure = yield* computeCredentialNeedsClosure({
-							env,
-							userId,
-							manifest: input.manifest,
-							files: input.sourceFiles,
-						})
+					env,
+					userId,
+					manifest: input.manifest,
+					files: input.sourceFiles,
+				})
 				conflicts = closure.conflicts
 				const republished =
 					conflicts.length === 0
 						? yield* republishedNeedsNote({
-									env,
-									userId,
-									sourceId: input.sourceId ?? null,
-									packageName: input.manifest.name,
-									needs: closure.needs,
-								})
+								env,
+								userId,
+								sourceId: input.sourceId ?? null,
+								packageName: input.manifest.name,
+								needs: closure.needs,
+							})
 						: null
 				if (republished) notes.push(republished)
 			}).pipe(
@@ -2002,10 +2004,10 @@ const loadCapabilityAllowanceCheck = Effect.fn(
 		return null
 	}
 	return yield* loadPublishedCapabilityAllowance(db, {
-			sourceId: input.sourceId ?? null,
-			ownerId: input.userId ?? null,
-			packageName: input.manifest.name,
-		}).pipe(
+		sourceId: input.sourceId ?? null,
+		ownerId: input.userId ?? null,
+		packageName: input.manifest.name,
+	}).pipe(
 		Effect.map((allowance) =>
 			buildCapabilityAllowanceCheck({
 				allowance,
@@ -2211,10 +2213,10 @@ export const runRepoChecks = Effect.fn('repo.runRepoChecks')(function* (input: {
 	const secretProviders =
 		input.env && input.userId
 			? yield* resolveSecretProviderSlots({
-						env: input.env!,
-						userId: input.userId!,
-						files: sourceFiles,
-					})
+					env: input.env!,
+					userId: input.userId!,
+					files: sourceFiles,
+				})
 			: undefined
 	const credentialPatternCheck = yield* runCredentialPatternCheck({
 		sourceFiles,
@@ -2363,9 +2365,9 @@ export const runRepoChecks = Effect.fn('repo.runRepoChecks')(function* (input: {
 		}
 	}
 	const skillsCheck = yield* validatePackageSkills({
-				files: sourceFiles,
-				kodyId: manifest.name,
-			})
+		files: sourceFiles,
+		kodyId: manifest.name,
+	})
 	results.push({
 		kind: 'skills',
 		ok: skillsCheck.ok,
@@ -2404,12 +2406,12 @@ export const runRepoChecks = Effect.fn('repo.runRepoChecks')(function* (input: {
 		getDeclaredStaticKodyPackageDependencies(manifest).length > 0
 	) {
 		const graph = yield* loadReachableStaticKodyDependencyEdges({
-					env: input.env!,
-					baseUrl: input.baseUrl ?? input.sourceRoot,
-					userId: input.userId!,
-					rootPackageName: manifest.name,
-					rootDependencies: getDeclaredStaticKodyPackageDependencies(manifest),
-				})
+			env: input.env!,
+			baseUrl: input.baseUrl ?? input.sourceRoot,
+			userId: input.userId!,
+			rootPackageName: manifest.name,
+			rootDependencies: getDeclaredStaticKodyPackageDependencies(manifest),
+		})
 		if (!graph.ok) {
 			staticKodyDependencyOk = false
 			staticKodyDependencyMessage = graph.message
@@ -2428,11 +2430,11 @@ export const runRepoChecks = Effect.fn('repo.runRepoChecks')(function* (input: {
 	}
 	const bundleTargets = collectPackageBundleTargets(manifest)
 	const barePackageImportCheck = yield* validateBarePackageImportDeclarations({
-				manifest,
-				sourceFiles,
-				entryPoints: bundleTargets,
-				declaredDependencies: declaredNpmDependencies,
-			})
+		manifest,
+		sourceFiles,
+		entryPoints: bundleTargets,
+		declaredDependencies: declaredNpmDependencies,
+	})
 	results.push({
 		kind: 'dependencies',
 		ok: staticKodyDependencyOk && barePackageImportCheck.ok,
@@ -2511,68 +2513,69 @@ export const runRepoChecks = Effect.fn('repo.runRepoChecks')(function* (input: {
 	const runTypecheckPhase = (): Effect.Effect<RepoCheckResult, unknown> =>
 		Effect.gen(function* () {
 			const { value } = yield* timePublishExternalPushPhase(
-					{ phase: 'checks/typecheck', timings: input.phaseTimings },
-					() =>
-						runEdge(
-							Effect.gen(function* () {
-								if (input.typecheckRanOffWorker === true) {
-									return {
-										kind: 'typecheck' as const,
-										ok: true,
-										message:
-											'Typecheck ran on the publish builder for this exact tree.',
-									}
+				{ phase: 'checks/typecheck', timings: input.phaseTimings },
+				() =>
+					runEdge(
+						Effect.gen(function* () {
+							if (input.typecheckRanOffWorker === true) {
+								return {
+									kind: 'typecheck' as const,
+									ok: true,
+									message:
+										'Typecheck ran on the publish builder for this exact tree.',
 								}
-								if (missingTypecheckTargets.length > 0) {
-									return {
-										kind: 'typecheck' as const,
-										ok: false,
-										message: `Typecheck skipped because package runtime entrypoint(s) are missing from the repo session snapshot: ${missingTypecheckTargets
-											.map((path) => `"${path}"`)
-											.join(', ')}.`,
-									}
+							}
+							if (missingTypecheckTargets.length > 0) {
+								return {
+									kind: 'typecheck' as const,
+									ok: false,
+									message: `Typecheck skipped because package runtime entrypoint(s) are missing from the repo session snapshot: ${missingTypecheckTargets
+										.map((path) => `"${path}"`)
+										.join(', ')}.`,
 								}
-								const callableTargetsMissingDefaultExport = yield* collectEntrypointsMissingDefaultExport({
-											snapshot,
-											targets: typecheckTargets.filter(
-												(target) => target.kind === 'callable',
-											),
+							}
+							const callableTargetsMissingDefaultExport =
+								yield* collectEntrypointsMissingDefaultExport({
+									snapshot,
+									targets: typecheckTargets.filter(
+										(target) => target.kind === 'callable',
+									),
+								})
+							if (callableTargetsMissingDefaultExport.length > 0) {
+								return {
+									kind: 'typecheck' as const,
+									ok: false,
+									message: formatMissingDefaultExportMessage(
+										callableTargetsMissingDefaultExport,
+									),
+								}
+							}
+							if (typecheckTargets.length === 0) {
+								return {
+									kind: 'typecheck' as const,
+									ok: true,
+									message:
+										packageTypecheckTargets.length === 0
+											? 'No package runtime entrypoint(s) to typecheck.'
+											: sourceFilesNotTypecheckedMessage,
+								}
+							}
+							const outcome =
+								isolatedRunner && stagingKey && bundleContext
+									? yield* runChunkedTypecheck({
+											runner: isolatedRunner,
+											stagingKey,
+											userId: bundleContext.userId,
+											targets: typecheckTargets,
 										})
-								if (callableTargetsMissingDefaultExport.length > 0) {
-									return {
-										kind: 'typecheck' as const,
-										ok: false,
-										message: formatMissingDefaultExportMessage(
-											callableTargetsMissingDefaultExport,
-										),
-									}
-								}
-								if (typecheckTargets.length === 0) {
-									return {
-										kind: 'typecheck' as const,
-										ok: true,
-										message:
-											packageTypecheckTargets.length === 0
-												? 'No package runtime entrypoint(s) to typecheck.'
-												: sourceFilesNotTypecheckedMessage,
-									}
-								}
-								const outcome =
-									isolatedRunner && stagingKey && bundleContext
-										? yield* runChunkedTypecheck({
-												runner: isolatedRunner,
-												stagingKey,
-												userId: bundleContext.userId,
-												targets: typecheckTargets,
-											})
-										: yield* runPackageTypecheckLanguageService({
-												sourceFiles,
-												targets: typecheckTargets,
-											})
-								return { kind: 'typecheck' as const, ...outcome }
-							}),
-						),
-				)
+									: yield* runPackageTypecheckLanguageService({
+											sourceFiles,
+											targets: typecheckTargets,
+										})
+							return { kind: 'typecheck' as const, ...outcome }
+						}),
+					),
+			)
 			return value
 		})
 
@@ -2583,9 +2586,9 @@ export const runRepoChecks = Effect.fn('repo.runRepoChecks')(function* (input: {
 		| undefined
 	const getUnbundleableImports = () =>
 		(unbundleableImports ??= collectUnbundleableImports({
-					files: sourceFiles,
-					entryPoints: bundleTargets.map((target) => target.path),
-				}))
+			files: sourceFiles,
+			entryPoints: bundleTargets.map((target) => target.path),
+		}))
 	const wasmExternals = readPackageWasmExternals(manifest)
 	const wasmProvenance = readPackageWasmProvenance(manifest)
 	const wasmImportsGateResult = () =>
@@ -2604,9 +2607,9 @@ export const runRepoChecks = Effect.fn('repo.runRepoChecks')(function* (input: {
 			if (
 				!bundleContext ||
 				!(yield* isPackageWasmModulesEnabledForOwner(
-							bundleContext.env.APP_DB,
-							bundleContext.userId,
-						))
+					bundleContext.env.APP_DB,
+					bundleContext.userId,
+				))
 			) {
 				return {
 					ok: false,
@@ -2645,9 +2648,9 @@ export const runRepoChecks = Effect.fn('repo.runRepoChecks')(function* (input: {
 			if (wasmExternals.length > 0) {
 				const storedExit = yield* Effect.exit(
 					storePackageWasmExternals({
-							env: bundleContext.env,
-							externals: wasmExternals,
-						}),
+						env: bundleContext.env,
+						externals: wasmExternals,
+					}),
 				)
 				if (Exit.isFailure(storedExit)) {
 					const error = Cause.squash(storedExit.cause)
@@ -2787,33 +2790,33 @@ export const runRepoChecks = Effect.fn('repo.runRepoChecks')(function* (input: {
 				return yield* cheapBundleCheckResult()
 			}
 			const { value } = yield* timePublishExternalPushPhase(
-					{ phase: 'checks/bundle', timings: input.phaseTimings },
-					() =>
-						runEdge(
-							Effect.gen(function* () {
-								if (missingBundleTargets.length > 0) {
-									return yield* cheapBundleCheckResult()
-								}
-								if (!bundleContext) {
-									return yield* cheapBundleCheckResult()
-								}
-								if (isolatedRunner && stagingKey) {
-									return yield* runChunkedBundleValidation({
-										runner: isolatedRunner,
-										stagingKey,
-										baseUrl: bundleContext.baseUrl,
-										userId: bundleContext.userId,
-										entryPoints: bundleTargets,
-									})
-								}
-								return yield* validatePackageBundles({
-									...bundleContext,
-									sourceFiles,
+				{ phase: 'checks/bundle', timings: input.phaseTimings },
+				() =>
+					runEdge(
+						Effect.gen(function* () {
+							if (missingBundleTargets.length > 0) {
+								return yield* cheapBundleCheckResult()
+							}
+							if (!bundleContext) {
+								return yield* cheapBundleCheckResult()
+							}
+							if (isolatedRunner && stagingKey) {
+								return yield* runChunkedBundleValidation({
+									runner: isolatedRunner,
+									stagingKey,
+									baseUrl: bundleContext.baseUrl,
+									userId: bundleContext.userId,
 									entryPoints: bundleTargets,
 								})
-							}),
-						),
-				)
+							}
+							return yield* validatePackageBundles({
+								...bundleContext,
+								sourceFiles,
+								entryPoints: bundleTargets,
+							})
+						}),
+					),
+			)
 			return value
 		})
 
@@ -2959,11 +2962,11 @@ const secretPlaceholderRequestPlacementNotice = Effect.fn(
 	const split =
 		input.mode === 'fail' && input.db && input.ownerId && input.baseUrl
 			? yield* partitionSecretPlaceholderRequestPlacementHits({
-							db: input.db!,
-							ownerId: input.ownerId!,
-							baseUrl: input.baseUrl!,
-							hits,
-						})
+					db: input.db!,
+					ownerId: input.ownerId!,
+					baseUrl: input.baseUrl!,
+					hits,
+				})
 			: { blocked: [...hits], allowed: [] }
 	const message = formatSecretPlaceholderRequestPlacementNotice({
 		hits: split.blocked,

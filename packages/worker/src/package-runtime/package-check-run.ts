@@ -111,11 +111,11 @@ const findExistingPackage = Effect.fnUntraced(function* (input: {
 	const packageName = input.packageName
 	return yield* Effect.gen(function* () {
 		const existing = yield* resolveOwnedPackageSource({
-				db: input.env.APP_DB,
-				userId: input.userId,
-				ownerScope: input.ownerScope,
-				args: { kody_id: getPackageNameLeaf(packageName) },
-			})
+			db: input.env.APP_DB,
+			userId: input.userId,
+			ownerScope: input.ownerScope,
+			args: { kody_id: getPackageNameLeaf(packageName) },
+		})
 		return {
 			packageId: existing.packageId,
 			name: existing.name,
@@ -149,12 +149,12 @@ const findJobIntervalFloorViolation = Effect.fnUntraced(function* (input: {
 	const jobs = parsedJobs.value
 	if (!jobs) return null
 	return yield* findPackageJobIntervalFloorViolation({
-			env: input.env,
-			userId: input.userId,
-			email: input.params.owner_email,
-			...(input.sourceId ? { sourceId: input.sourceId } : {}),
-			jobs,
-		})
+		env: input.env,
+		userId: input.userId,
+		email: input.params.owner_email,
+		...(input.sourceId ? { sourceId: input.sourceId } : {}),
+		jobs,
+	})
 })
 
 /**
@@ -174,7 +174,9 @@ export const runPackageCheckWorkflow = Effect.fn(
 	/** Caller the run acts as, for the unmappable-credentials notice. */
 	request: RequestContext | null
 	step: StepRunner
-	reportProgress: (progress: WorkflowProjectionProgress) => Promise<void>
+	reportProgress: (
+		progress: WorkflowProjectionProgress,
+	) => Effect.Effect<void, unknown>
 }): Effect.fn.Return<PackageCheckRunSummary, unknown> {
 	const { env, userId, params, step } = input
 	const bucket = env.REPO_SESSION_BLOBS
@@ -192,9 +194,7 @@ export const runPackageCheckWorkflow = Effect.fn(
 	const artifactRunner = createIsolatedArtifactRebuildRunner(env)
 	const progress = (value: WorkflowProjectionProgress) =>
 		// Progress is advisory; a failed write must not fail the check.
-		legacy('reportProgress', () => input.reportProgress(value)).pipe(
-			Effect.catch(() => Effect.void),
-		)
+		input.reportProgress(value).pipe(Effect.catch(() => Effect.void))
 	const finish = (result: Omit<PackageCheckRunResult, 'kind'>) =>
 		runStep(
 			'store check result',
@@ -249,10 +249,14 @@ export const runPackageCheckWorkflow = Effect.fn(
 	}
 	const discardStaged = Effect.gen(function* () {
 		// Best effort: staged trees also expire through their KV TTL.
-		yield* workRunner.discard(prepared.stagingKey).pipe(Effect.catch(() => Effect.void))
+		yield* workRunner
+			.discard(prepared.stagingKey)
+			.pipe(Effect.catch(() => Effect.void))
 		if (artifactRunner && prepared.artifactStagingKey) {
 			const artifactStagingKey = prepared.artifactStagingKey
-			yield* artifactRunner.discard(artifactStagingKey).pipe(Effect.catch(() => Effect.void))
+			yield* artifactRunner
+				.discard(artifactStagingKey)
+				.pipe(Effect.catch(() => Effect.void))
 		}
 	})
 	return yield* Effect.gen(function* () {
@@ -317,28 +321,28 @@ export const runPackageCheckWorkflow = Effect.fn(
 			const built = yield* runStep(
 				'build runtime artifacts',
 				runPackageCheckArtifactBuild({
-						runner: artifactRunner,
-						stagingKey: artifactStagingKey,
-						manifestContent,
-						userId,
-						baseUrl: params.base_url,
-						expectedPackageScope: params.owner_scope,
-						...(existing
-							? {
-									rootPackageId: existing.packageId,
-									reuseSource: existing.source,
-								}
-							: {}),
-						onChunkDone: ({ done, total }) =>
-							runEdge(
-								progress({
-									phase: 'artifact_build',
-									message: `Built ${done} of ${total} artifact chunks.`,
-									done,
-									total,
-								}),
-							),
-					}),
+					runner: artifactRunner,
+					stagingKey: artifactStagingKey,
+					manifestContent,
+					userId,
+					baseUrl: params.base_url,
+					expectedPackageScope: params.owner_scope,
+					...(existing
+						? {
+								rootPackageId: existing.packageId,
+								reuseSource: existing.source,
+							}
+						: {}),
+					onChunkDone: ({ done, total }) =>
+						runEdge(
+							progress({
+								phase: 'artifact_build',
+								message: `Built ${done} of ${total} artifact chunks.`,
+								done,
+								total,
+							}),
+						),
+				}),
 			)
 			results[deferredIndex] = built
 			if (!built.ok) ok = false
@@ -364,11 +368,11 @@ export const runPackageCheckWorkflow = Effect.fn(
 				const unmappable = existing
 					? knownUnmappableCredentials(
 							yield* loadOnePackageUnmappableCredentials({
-									env,
-									orgId: userId,
-									packageId: existing.packageId,
-									request: input.request,
-								}),
+								env,
+								orgId: userId,
+								packageId: existing.packageId,
+								request: input.request,
+							}),
 						)
 					: []
 				return {

@@ -108,15 +108,15 @@ export const bundledPackageSecretMountReads = Effect.fn(
 	const aliases = new Set<string>()
 	let computed = false
 	yield* scanModuleCredentialReferences(files, () => ({
-			add: () => undefined,
-			named: (name, _kind, via) => {
-				if (mountReadVias.has(via)) aliases.add(name)
-			},
-			computed: (_kind, via) => {
-				if (mountReadVias.has(via)) computed = true
-			},
-			unnamed: () => undefined,
-		}))
+		add: () => undefined,
+		named: (name, _kind, via) => {
+			if (mountReadVias.has(via)) aliases.add(name)
+		},
+		computed: (_kind, via) => {
+			if (mountReadVias.has(via)) computed = true
+		},
+		unnamed: () => undefined,
+	}))
 	return { aliases: [...aliases].sort(), computed }
 })
 
@@ -347,12 +347,12 @@ const dependentReads = Effect.fnUntraced(function* (input: {
 	unknown
 > {
 	const rows = yield* listStaticDependentBundleArtifactRows(input.env.APP_DB, {
-			userId: input.userId,
-			sourceId: input.sourceId,
-			currentDependencyCommit: input.nextCommit,
-			packageLimit: defaultStaticDependentPackageLimit,
-			artifactsPerPackageLimit: defaultStaticDependentArtifactsPerPackageLimit,
-		})
+		userId: input.userId,
+		sourceId: input.sourceId,
+		currentDependencyCommit: input.nextCommit,
+		packageLimit: defaultStaticDependentPackageLimit,
+		artifactsPerPackageLimit: defaultStaticDependentArtifactsPerPackageLimit,
+	})
 	const cache = new Map<string, SnapshotMountRead>()
 	const declaredMounts = new Set<string>()
 	const byPackage = new Map<string, SecretMountDependentRead>()

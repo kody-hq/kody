@@ -244,11 +244,7 @@ function signingSecret(secretStoreKey: string | undefined) {
 }
 
 function derivationKey(secretStoreKey: string | undefined) {
-	return outbound(
-		'crypto.package_app_visit_ticket_derive_key',
-		() => signingKeys(signingSecret(secretStoreKey)),
-		cryptoTimeout,
-	)
+	return signingKeys(signingSecret(secretStoreKey))
 }
 
 function pruneNonceMaps(now: number) {

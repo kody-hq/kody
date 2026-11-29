@@ -30,9 +30,9 @@ export const buildNeedCreateUrl = Effect.fn(
 	const builtInOauth =
 		(declaredKind === null || declaredKind === 'oauth') && providerSlug
 			? yield* getDiscoverablePlatformOauthApp({
-						db: input.db,
-						slug: providerSlug,
-					}).pipe(Effect.orElseSucceed(() => null))
+					db: input.db,
+					slug: providerSlug,
+				}).pipe(Effect.orElseSucceed(() => null))
 			: null
 	return buildCredentialCreateUrl(input.baseUrl, {
 		kind: declaredKind ?? (builtInOauth ? 'oauth' : 'secret'),

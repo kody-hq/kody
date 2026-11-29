@@ -143,19 +143,19 @@ export function cachedCredentialTreeScanner(input: {
 					Effect.gen(function* () {
 						const contentHash = yield* sourceHash(module.path)
 						return yield* sha256Hex(
-								JSON.stringify([
-									request.view,
-									request.fetchBodies,
-									module.path,
-									contentHash,
-									module.astNodes,
-									module.constants,
-									listed.has(module.path),
-									server.has(module.path),
-									manifestHash,
-									treeHash,
-								]),
-							)
+							JSON.stringify([
+								request.view,
+								request.fetchBodies,
+								module.path,
+								contentHash,
+								module.astNodes,
+								module.constants,
+								listed.has(module.path),
+								server.has(module.path),
+								manifestHash,
+								treeHash,
+							]),
+						)
 					}),
 				{ concurrency: 'unbounded' },
 			)

@@ -50,10 +50,10 @@ export const validatePackageAppGraphSeparation = Effect.fn(
 		}
 	}
 	const workerGraph = yield* collectReachableSourceFilePaths({
-			files: input.sourceFiles,
-			entryPoint: resolvedAppEntry,
-			rootPackage: readRootPackage(input.sourceFiles),
-		})
+		files: input.sourceFiles,
+		entryPoint: resolvedAppEntry,
+		rootPackage: readRootPackage(input.sourceFiles),
+	})
 
 	if (workerGraph.has(resolvedClientEntry)) {
 		return {

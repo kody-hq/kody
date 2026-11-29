@@ -105,10 +105,10 @@ export const scanPackageAppForProfile = Effect.fn(
 		}
 	}
 	yield* scanPackageAppImportClosure({
-			appPackageId: input.appPackageId,
-			appFiles: input.sourceFiles,
-			loadPackage: input.loadPackage,
-		}).pipe(
+		appPackageId: input.appPackageId,
+		appFiles: input.sourceFiles,
+		loadPackage: input.loadPackage,
+	}).pipe(
 		Effect.timeoutOption(Duration.millis(input.budgetMs ?? 5_000)),
 		Effect.flatMap((result) =>
 			Effect.sync(() => {
@@ -199,9 +199,9 @@ export const reconcilePackageAppProfile = Effect.fn(
 		return { status: 'skipped' }
 	}
 	const savedPackage = yield* getSavedPackageById(db, {
-			userId: orgId,
-			packageId,
-		})
+		userId: orgId,
+		packageId,
+	})
 	const scan = yield* scanPackageAppForProfile({
 		manifest,
 		sourceFiles: input.files,
@@ -237,12 +237,12 @@ export const reconcilePackageAppProfile = Effect.fn(
 				catch: (error) => error,
 			})
 			const closure = yield* computeCredentialNeedsClosure({
-					env,
-					userId: orgId,
-					manifest,
-					files: own.files,
-					visiting: new Set([source.id]),
-				})
+				env,
+				userId: orgId,
+				manifest,
+				files: own.files,
+				visiting: new Set([source.id]),
+			})
 			return closure.needs
 		})
 	const rootCredentialNeeds =
@@ -250,15 +250,15 @@ export const reconcilePackageAppProfile = Effect.fn(
 			? yield* computeRootCredentialNeeds(own.manifestContent)
 			: []
 	const computed = yield* computePackageCapabilitySet({
-			env,
-			ownerUserId: orgId as OwnerId,
-			packageId,
-			packageKodyId: savedPackage?.kodyId ?? manifest.name,
-			sourceId: source.id,
-			requestUrl: input.baseUrl,
-			publishedCommit: input.publishedCommit,
-			rootCredentialNeeds,
-		})
+		env,
+		ownerUserId: orgId as OwnerId,
+		packageId,
+		packageKodyId: savedPackage?.kodyId ?? manifest.name,
+		sourceId: source.id,
+		requestUrl: input.baseUrl,
+		publishedCommit: input.publishedCommit,
+		rootCredentialNeeds,
+	})
 	const registry = yield* getStaticRegistry()
 	const needs = packageAppProfileNeeds({
 		orgId,
@@ -333,9 +333,9 @@ export const reconcilePackageAppProfile = Effect.fn(
 		// Publishing an approved commit again, perhaps by a new publisher, keeps
 		// its approval: the new profile gets the approved grants if live.
 		const approval = yield* getLatestPackageCapabilityApproval(db, {
-				packageId,
-				ownerUserId: orgId,
-			})
+			packageId,
+			ownerUserId: orgId,
+		})
 		if (
 			approval?.publishedCommit === input.publishedCommit &&
 			(yield* Effect.try({
@@ -425,21 +425,21 @@ const auditAddedProfileGrants = Effect.fnUntraced(function* (input: {
 }) {
 	for (const grant of input.added) {
 		yield* logOrgAuditEvent({
-				env: input.env,
-				orgId: input.orgId,
-				action: packageAppProfileGrantAddedAuditAction,
-				result: 'success',
-				actorUserId: input.actorUserId,
-				resourceType: 'package',
-				resourceId: input.packageId,
-				details: {
-					profileId: input.profileId,
-					commit: input.commit,
-					grantResourceType: grant.resourceType,
-					grantResourceId: grant.resourceId,
-					permissions: grant.permissions,
-				},
-			}).pipe(
+			env: input.env,
+			orgId: input.orgId,
+			action: packageAppProfileGrantAddedAuditAction,
+			result: 'success',
+			actorUserId: input.actorUserId,
+			resourceType: 'package',
+			resourceId: input.packageId,
+			details: {
+				profileId: input.profileId,
+				commit: input.commit,
+				grantResourceType: grant.resourceType,
+				grantResourceId: grant.resourceId,
+				permissions: grant.permissions,
+			},
+		}).pipe(
 			Effect.catch((error) =>
 				Effect.sync(() => {
 					console.error('package-app-profile-audit-failed', error)

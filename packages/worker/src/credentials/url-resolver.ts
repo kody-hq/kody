@@ -1,7 +1,6 @@
 import type { EffectCredentialResolver } from './resolve-credential.ts'
 import * as Result from 'effect/Result'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 /**
  * The `url` credential kind (ADR 0068): the value is a whole HTTPS URL, such
  * as a chat webhook or a `https://api.telegram.org/bot<token>` base. Code
@@ -156,9 +155,7 @@ export const urlCredentialResolver: EffectCredentialResolver<'url'> = {
 				unknown
 			> {
 				// `authorize` returned, so the lookup found a usable credential.
-				const value = yield* legacy('lookup.readValue', () =>
-					lookup!.readValue(),
-				)
+				const value = yield* lookup!.readValue()
 				const base = readCredentialUrl(value, hosts)
 				const url = joinCredentialUrl(base, credential.path)
 				call.subject.details = { host: url.hostname }

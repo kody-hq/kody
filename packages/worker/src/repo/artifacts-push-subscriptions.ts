@@ -76,10 +76,10 @@ const resolveArtifactsRepoEventsQueueId = Effect.fn(
 	let totalPages = 1
 	do {
 		const response = yield* client.rawRequest({
-				method: 'GET',
-				path: `/client/v4/accounts/${encodeURIComponent(accountId)}/queues`,
-				query: { page: String(page), per_page: '100' },
-			})
+			method: 'GET',
+			path: `/client/v4/accounts/${encodeURIComponent(accountId)}/queues`,
+			query: { page: String(page), per_page: '100' },
+		})
 		if (response.status >= 400) {
 			return yield* Effect.fail(
 				new CloudflareApiError(
@@ -125,10 +125,10 @@ const listEventSubscriptions = Effect.fn('repo.listEventSubscriptions')(
 		let totalPages = 1
 		do {
 			const response = yield* client.rawRequest({
-					method: 'GET',
-					path: `/client/v4/accounts/${encodeURIComponent(accountId)}/event_subscriptions/subscriptions`,
-					query: { page: String(page), per_page: '100' },
-				})
+				method: 'GET',
+				path: `/client/v4/accounts/${encodeURIComponent(accountId)}/event_subscriptions/subscriptions`,
+				query: { page: String(page), per_page: '100' },
+			})
 			if (response.status >= 400) {
 				return yield* Effect.fail(
 					new CloudflareApiError(
@@ -167,9 +167,9 @@ const artifactsEventSubscriptionExists = Effect.fn(
 )(function* (input: { env: Env; accountId: string; subscriptionId: string }) {
 	const client = createCloudflareRestClient(input.env)
 	const response = yield* client.rawRequest({
-			method: 'GET',
-			path: `/client/v4/accounts/${encodeURIComponent(input.accountId)}/event_subscriptions/subscriptions/${encodeURIComponent(input.subscriptionId)}`,
-		})
+		method: 'GET',
+		path: `/client/v4/accounts/${encodeURIComponent(input.accountId)}/event_subscriptions/subscriptions/${encodeURIComponent(input.subscriptionId)}`,
+	})
 	if (response.status === 404) return false
 	if (response.status >= 400) {
 		return yield* Effect.fail(
@@ -265,10 +265,10 @@ const createArtifactsPushSubscription = Effect.fn(
 		events: [...input.events],
 	}
 	const response = yield* client.rawRequest({
-			method: 'POST',
-			path: `/client/v4/accounts/${encodeURIComponent(input.accountId)}/event_subscriptions/subscriptions`,
-			body: createBody,
-		})
+		method: 'POST',
+		path: `/client/v4/accounts/${encodeURIComponent(input.accountId)}/event_subscriptions/subscriptions`,
+		body: createBody,
+	})
 	if (response.status < 400) {
 		const result = readCloudflareResult<CloudflareEventSubscription>(
 			response.body,
@@ -341,15 +341,15 @@ const reuseOrRepairArtifactsPushSubscription = Effect.fn(
 	}
 	const client = createCloudflareRestClient(input.env)
 	const response = yield* client.rawRequest({
-			method: 'PATCH',
-			path: `/client/v4/accounts/${encodeURIComponent(input.accountId)}/event_subscriptions/subscriptions/${encodeURIComponent(existing.id)}`,
-			body: {
-				name: input.name,
-				enabled: true,
-				destination: { type: 'queues.queue', queue_id: input.queueId },
-				events: [...input.events],
-			},
-		})
+		method: 'PATCH',
+		path: `/client/v4/accounts/${encodeURIComponent(input.accountId)}/event_subscriptions/subscriptions/${encodeURIComponent(existing.id)}`,
+		body: {
+			name: input.name,
+			enabled: true,
+			destination: { type: 'queues.queue', queue_id: input.queueId },
+			events: [...input.events],
+		},
+	})
 	if (response.status >= 400) {
 		return yield* Effect.fail(
 			new CloudflareApiError(
@@ -512,9 +512,9 @@ export const deleteArtifactsRepoPushSubscription = Effect.fn(
 	if (!subscriptionId) return false
 
 	const response = yield* client.rawRequest({
-			method: 'DELETE',
-			path: `/client/v4/accounts/${encodeURIComponent(accountId)}/event_subscriptions/subscriptions/${encodeURIComponent(subscriptionId)}`,
-		})
+		method: 'DELETE',
+		path: `/client/v4/accounts/${encodeURIComponent(accountId)}/event_subscriptions/subscriptions/${encodeURIComponent(subscriptionId)}`,
+	})
 	if (response.status === 404) return false
 	if (response.status >= 400) {
 		return yield* Effect.fail(

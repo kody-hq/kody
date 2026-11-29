@@ -363,10 +363,11 @@ const freshBundle = {
 
 function sourceFilesFor(manifest = createPackageAppTestManifest()) {
 	const entry = manifest.kody.app.entry
-	return async () => ({
-		'package.json': JSON.stringify(manifest),
-		[entry]: 'export default { async fetch() { return new Response("ok") } }',
-	})
+	return () =>
+		Effect.succeed({
+			'package.json': JSON.stringify(manifest),
+			[entry]: 'export default { async fetch() { return new Response("ok") } }',
+		})
 }
 
 const {
@@ -475,9 +476,10 @@ test('buildPackageAppWorker serves an artifactName-null artifact hit and reuses 
 		),
 	)
 	const buildInput = makeBuildInput(env, 'artifact-hit', {
-		loadSourceFiles: async () => {
-			throw new Error('full source load should be skipped on artifact hit')
-		},
+		loadSourceFiles: () =>
+			Effect.sync(() => {
+				throw new Error('full source load should be skipped on artifact hit')
+			}),
 	})
 
 	await runEdge(buildPackageAppWorker(buildInput))

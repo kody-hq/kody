@@ -124,11 +124,14 @@ export const getIdentityIconObject = Effect.fn('repo.getIdentityIconObject')(
 						const write = () => Promise.resolve(baseCache.set(key, entry))
 						if (typeof input.env.APP_DB.prepare === 'function') {
 							yield* withAccountWriteLease({
-									db: input.env.APP_DB,
-									stableUserId: input.ownerUserId,
-									env: input.env,
-									write,
-								})
+								db: input.env.APP_DB,
+								stableUserId: input.ownerUserId,
+								env: input.env,
+								write: () =>
+									kvOutbound('repo.identityIcon.cacheSet', write).pipe(
+										Effect.mapError(outboundCause),
+									),
+							})
 						} else {
 							yield* kvOutbound('repo.identityIcon.cacheSet', write).pipe(
 								Effect.mapError(outboundCause),
@@ -225,11 +228,11 @@ export const deleteIdentityIconAssets = Effect.fn(
 				}),
 			).pipe(Effect.mapError(outboundCause))
 			yield* deleteKvKeys(
-					input.env.BUNDLE_ARTIFACTS_KV,
-					page.keys
-						.map((key) => key.name)
-						.filter((name) => !keptKvKeys.has(name)),
-				)
+				input.env.BUNDLE_ARTIFACTS_KV,
+				page.keys
+					.map((key) => key.name)
+					.filter((name) => !keptKvKeys.has(name)),
+			)
 			kvCursor = page.list_complete ? undefined : page.cursor
 		} while (kvCursor)
 	}
@@ -304,18 +307,18 @@ const createIdentityIconDescriptor = Effect.fn(
 		const iconSource = yield* loadIdentityIconSource(input)
 		const processed = iconSource
 			? yield* processCommunityIcon({
-						path: iconSource.path,
-						sourceBytes: iconSource.bytes,
-						images: input.env.IMAGES,
-					})
+					path: iconSource.path,
+					sourceBytes: iconSource.bytes,
+					images: input.env.IMAGES,
+				})
 			: yield* Effect.gen(function* () {
 					const fallbackBytes = yield* renderCommunityIconFallbackPng(
-								identityIconLeafName(input.leafName),
-							)
+						identityIconLeafName(input.leafName),
+					)
 					return yield* fitIconRaster({
-							images: input.env.IMAGES,
-							bytes: fallbackBytes,
-						})
+						images: input.env.IMAGES,
+						bytes: fallbackBytes,
+					})
 				})
 		const r2Key = buildIdentityIconR2Key({
 			repoId: input.repoId,
@@ -360,11 +363,11 @@ const createIdentityIconDescriptor = Effect.fn(
 	})
 	return typeof input.env.APP_DB.prepare === 'function'
 		? yield* withAccountWriteLease({
-					db: input.env.APP_DB,
-					stableUserId: input.ownerUserId,
-					env: input.env,
-					write: () => runEdge(writeEffect),
-				})
+				db: input.env.APP_DB,
+				stableUserId: input.ownerUserId,
+				env: input.env,
+				write: () => writeEffect,
+			})
 		: yield* writeEffect
 })
 

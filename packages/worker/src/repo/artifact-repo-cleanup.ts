@@ -194,9 +194,9 @@ const deleteReposForEntitySource = Effect.fn('repo.deleteReposForEntitySource')(
 			warnings: input.warnings,
 		})
 		const sessions = yield* listRepoSessionsBySource(input.env, {
-				userId: input.userId,
-				sourceId: input.source.id,
-			})
+			userId: input.userId,
+			sourceId: input.source.id,
+		})
 		const repoNames = collectUniqueRepoNames([
 			input.source.repo_id,
 			...sessions.map((session) => session.source_repo_id),
@@ -239,9 +239,9 @@ export const cleanupArtifactReposForPackage = Effect.fn(
 	}
 	if (!hasArtifactsAccess(input.env)) {
 		const sessions = yield* listRepoSessionsBySource(input.env, {
-				userId: input.userId,
-				sourceId: source.id,
-			})
+			userId: input.userId,
+			sourceId: source.id,
+		})
 		const repoCount = collectUniqueRepoNames([
 			source.repo_id,
 			...sessions.map((session) => session.source_repo_id),
@@ -282,9 +282,9 @@ export const cleanupArtifactReposForSource = Effect.fn(
 	}
 	if (!hasArtifactsAccess(input.env)) {
 		const sessions = yield* listRepoSessionsBySource(input.env, {
-				userId: input.userId,
-				sourceId: source.id,
-			})
+			userId: input.userId,
+			sourceId: source.id,
+		})
 		const repoCount = collectUniqueRepoNames([
 			source.repo_id,
 			...sessions.map((session) => session.source_repo_id),

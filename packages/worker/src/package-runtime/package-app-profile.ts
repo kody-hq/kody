@@ -269,7 +269,11 @@ export const loadPublisherRequest = Effect.fn(
 	publisherId: string
 	username?: string
 }) {
-	const binding = yield* loadOrgBindingForOrg(input.db, input.publisherId, input.orgId)
+	const binding = yield* loadOrgBindingForOrg(
+		input.db,
+		input.publisherId,
+		input.orgId,
+	)
 	if (!binding?.role) return null
 	return deriveRequestContext({
 		user: {
@@ -547,9 +551,9 @@ export const replacePackageAppProfileGrants = Effect.fn(
 	const { db } = input
 	const current =
 		(yield* loadProfileGrants(db, {
-				orgId: input.orgId,
-				profileIds: [input.profileId],
-			})).get(input.profileId) ?? []
+			orgId: input.orgId,
+			profileIds: [input.profileId],
+		})).get(input.profileId) ?? []
 	const held = new Map<string, Set<string>>()
 	for (const grant of current) {
 		const key = `${grant.resourceType}:${grant.resourceId}`
@@ -639,9 +643,9 @@ export const loadPackageAppProfile = Effect.fn(
 	const profileId = row?.profile_id?.trim()
 	if (!profileId) return { status: 'unavailable' }
 	const chain: Array<ProfileRow> = yield* loadProfileChain(input.db, {
-			orgId: input.orgId,
-			profileId,
-		})
+		orgId: input.orgId,
+		profileId,
+	})
 	const self = chain.at(-1)
 	const now =
 		input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()

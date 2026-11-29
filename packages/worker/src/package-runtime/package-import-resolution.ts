@@ -89,9 +89,9 @@ export const resolveSavedPackageImport = Effect.fn(
 				})
 			: specifier
 	const own = yield* getSavedPackageByName(input.db, {
-			userId: input.userId,
-			name: parsed.packageName,
-		})
+		userId: input.userId,
+		name: parsed.packageName,
+	})
 	if (!own) return null
 	const access = getRequestPermissions()
 	// Outside a request binding (jobs, apps, nested runtimes) → allow.

@@ -87,15 +87,15 @@ const authorizeIntegrationUse = Effect.fn(
 		}
 	}
 	yield* assertCanUseIntegration({
-			env: input.env,
-			baseUrl: input.baseUrl,
-			// Package allowlists live on the credential's owning org (run org or
-			// the actor's personal org for a granted personal connection).
-			userId: lookup.ownerId,
-			name: credential.name,
-			packageId: input.packageStamp?.packageId ?? null,
-			packageKodyId: credential.packageKodyId,
-		})
+		env: input.env,
+		baseUrl: input.baseUrl,
+		// Package allowlists live on the credential's owning org (run org or
+		// the actor's personal org for a granted personal connection).
+		userId: lookup.ownerId,
+		name: credential.name,
+		packageId: input.packageStamp?.packageId ?? null,
+		packageKodyId: credential.packageKodyId,
+	})
 })
 
 /**
@@ -112,10 +112,10 @@ const assertIntegrationUnchanged = Effect.fn(
 	lookup: IntegrationNameLookup,
 ) {
 	const current = yield* findIntegrationCredentialId({
-			env: call.input.env,
-			userId: lookup.ownerId,
-			name: call.credential.name,
-		})
+		env: call.input.env,
+		userId: lookup.ownerId,
+		name: call.credential.name,
+	})
 	if (current !== lookup.credentialId) {
 		return yield* Effect.fail(
 			new Error(
@@ -154,10 +154,10 @@ export const findIntegrationLookupByName = Effect.fn(
 	name: string
 }): Effect.fn.Return<IntegrationNameLookup, unknown> {
 	const orgCredentialId = yield* findIntegrationCredentialId({
-			env: input.env,
-			userId: input.orgId,
-			name: input.name,
-		})
+		env: input.env,
+		userId: input.orgId,
+		name: input.name,
+	})
 	// A personal connection pinned to another org's app is never an org
 	// credential of its own (personal) org; the personal path decides.
 	if (
@@ -170,12 +170,15 @@ export const findIntegrationLookupByName = Effect.fn(
 	if (!person) {
 		return { owner: 'org', ownerId: input.orgId, credentialId: null }
 	}
-	const personalOwner = yield* loadPersonalOrgIdForPerson(input.env.APP_DB, person)
+	const personalOwner = yield* loadPersonalOrgIdForPerson(
+		input.env.APP_DB,
+		person,
+	)
 	const personalId = yield* findIntegrationCredentialId({
-			env: input.env,
-			userId: personalOwner,
-			name: input.name,
-		})
+		env: input.env,
+		userId: personalOwner,
+		name: input.name,
+	})
 	if (personalId) {
 		return {
 			owner: 'personal',
@@ -209,10 +212,10 @@ export const integrationTokenResolver: EffectCredentialResolver<'integration-tok
 								db: input.env.APP_DB,
 								credentialId: lookup.credentialId,
 								stored: yield* getIntegrationFillPlacement({
-										db: input.env.APP_DB,
-										userId: lookup.ownerId,
-										name: credential.name,
-									}),
+									db: input.env.APP_DB,
+									userId: lookup.ownerId,
+									name: credential.name,
+								}),
 							}
 							return yield* resolveEffectiveFillPlacement(placementInput)
 						})
@@ -248,10 +251,10 @@ export const integrationTokenResolver: EffectCredentialResolver<'integration-tok
 					}
 					if (!credential.requestHost) return
 					const joined = yield* getJoinedIntegration({
-							env: input.env,
-							userId: lookup.ownerId,
-							name: credential.name,
-						})
+						env: input.env,
+						userId: lookup.ownerId,
+						name: credential.name,
+					})
 					if (!joined) {
 						return yield* Effect.fail(
 							new Error(
@@ -270,10 +273,10 @@ export const integrationTokenResolver: EffectCredentialResolver<'integration-tok
 				}),
 				apply: Effect.fn('oauth-resolvers.apply')(function* () {
 					const resolved = yield* resolveIntegrationAccessToken({
-							env: input.env,
-							userId: lookup.ownerId,
-							name: credential.name,
-						})
+						env: input.env,
+						userId: lookup.ownerId,
+						name: credential.name,
+					})
 					yield* assertIntegrationUnchanged(call, lookup)
 					return resolved?.accessToken ?? null
 				}),
@@ -304,12 +307,12 @@ export const integrationRefreshResolver: EffectCredentialResolver<'integration-r
 					// mid-refresh was refreshed for it.
 					yield* assertIntegrationUnchanged(call, lookup)
 					const result = yield* refreshIntegrationTokens({
-							env: input.env,
-							userId: lookup.ownerId,
-							userEmail: credential.userEmail,
-							name: credential.name,
-							waitUntil: credential.waitUntil,
-						})
+						env: input.env,
+						userId: lookup.ownerId,
+						userEmail: credential.userEmail,
+						name: credential.name,
+						waitUntil: credential.waitUntil,
+					})
 					yield* assertIntegrationUnchanged(call, lookup)
 					return result
 				}),

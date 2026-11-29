@@ -164,12 +164,12 @@ export const loadPublishedBundleArtifactByIdentity = Effect.fn(
 	const artifactName = normalizeArtifactName(input.artifactName)
 	const entryPoint = normalizeEntryPoint(input.entryPoint)
 	const row = yield* getPublishedBundleArtifactByIdentity(input.env.APP_DB, {
-			userId: input.userId,
-			sourceId: input.sourceId,
-			artifactKind: input.kind,
-			artifactName,
-			entryPoint,
-		})
+		userId: input.userId,
+		sourceId: input.sourceId,
+		artifactKind: input.kind,
+		artifactName,
+		entryPoint,
+	})
 	if (!row) return null
 	return yield* hydratePublishedBundleArtifactRow({
 		env: input.env,
@@ -240,10 +240,13 @@ export const loadPublishedBundleArtifactsByIdentities = Effect.fn(
 	const loaded = new Map<string, LoadedPublishedBundleArtifact | null>()
 	if (normalized.size === 0) return loaded
 
-	const rowsByKey = yield* listPublishedBundleArtifactsByIdentities(input.env.APP_DB, {
-				userId: input.userId,
-				identities: [...normalized.values()].map((entry) => entry.identity),
-			})
+	const rowsByKey = yield* listPublishedBundleArtifactsByIdentities(
+		input.env.APP_DB,
+		{
+			userId: input.userId,
+			identities: [...normalized.values()].map((entry) => entry.identity),
+		},
+	)
 	yield* Effect.forEach(
 		[...normalized.entries()],
 		Effect.fnUntraced(function* ([key, entry]) {
@@ -629,9 +632,9 @@ export const reusePublishedPackageArtifactIfUnchanged = Effect.fn(
 			kvKey,
 		})
 		const updated = yield* updatePublishedBundleArtifactRow(input.env.APP_DB, {
-				id: loaded.row.id,
-				...rowInput,
-			})
+			id: loaded.row.id,
+			...rowInput,
+		})
 		if (!updated) {
 			return yield* Effect.fail(
 				new Error('Published bundle artifact identity row was not updated.'),
@@ -839,7 +842,7 @@ export const rebuildPublishedPackageArtifacts = Effect.fn(
 		/** Who published; the jobs this commit adds are enabled as them. */
 		actor?: ServingAdvanceActor
 	} & PublishedPackageArtifactBuilders,
-) {
+): Effect.fn.Return<void, unknown> {
 	const publishedCommit = input.source.published_commit
 	const snapshotCache: PublishedPackageArtifactReuseSnapshotCache = new Map()
 	const dependencySourceCache: PublishedPackageArtifactDependencySourceCache =
@@ -957,16 +960,16 @@ const advanceServingCommitAfterCompleteRebuild = Effect.fnUntraced(
 		userId: string
 		source: EntitySourceRow
 		actor?: ServingAdvanceActor
-	}) {
+	}): Effect.fn.Return<void, unknown> {
 		const publishedCommit = input.source.published_commit
 		if (!publishedCommit) return
 		yield* advanceServingCommit({
-				env: input.env,
-				sourceId: input.source.id,
-				userId: input.source.user_id,
-				commit: publishedCommit,
-				actor: input.actor,
-			})
+			env: input.env,
+			sourceId: input.source.id,
+			userId: input.source.user_id,
+			commit: publishedCommit,
+			actor: input.actor,
+		})
 	},
 )
 
@@ -974,10 +977,10 @@ export const deletePublishedArtifactsForSource = Effect.fn(
 	'published-bundle-artifacts.deletePublishedArtifactsForSource',
 )(function* (input: { env: Env; userId: string; sourceId: string }) {
 	const rows = yield* listPublishedBundleArtifactsBySourceId(
-			input.env.APP_DB,
-			input.userId,
-			input.sourceId,
-		)
+		input.env.APP_DB,
+		input.userId,
+		input.sourceId,
+	)
 	if (hasPublishedRuntimeArtifacts(input.env)) {
 		yield* Effect.forEach(
 			rows,
@@ -989,15 +992,15 @@ export const deletePublishedArtifactsForSource = Effect.fn(
 			{ concurrency: 'unbounded', discard: true },
 		)
 		yield* deleteLinkedArtifactGroups({
-				kv: input.env.BUNDLE_ARTIFACTS_KV,
-				prefix: linkedArtifactSourceKvPrefix(input.sourceId),
-			})
+			kv: input.env.BUNDLE_ARTIFACTS_KV,
+			prefix: linkedArtifactSourceKvPrefix(input.sourceId),
+		})
 	}
 	yield* deletePublishedBundleArtifactRowsBySourceId(
-			input.env.APP_DB,
-			input.userId,
-			input.sourceId,
-		)
+		input.env.APP_DB,
+		input.userId,
+		input.sourceId,
+	)
 })
 
 export type { PublishedBundleArtifactRecord }
