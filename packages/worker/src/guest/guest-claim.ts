@@ -234,7 +234,7 @@ export async function convertGuestInPlace(
 				 WHERE id = ? AND deleted_at IS NULL AND changes() > 0
 				   AND EXISTS (
 				     SELECT 1 FROM users
-				     WHERE id = ? AND username = ? AND guest_expires_at IS NULL
+				     WHERE id = ? AND username = ? AND guest_expires_at IS NULL AND deleted_at IS NULL
 				   )`,
 			)
 			.bind(username, input.displayName ?? null, now, orgId, user.id, username),
@@ -244,7 +244,7 @@ export async function convertGuestInPlace(
 				 WHERE handle = ? AND org_id = ? AND changes() > 0
 				   AND EXISTS (
 				     SELECT 1 FROM users
-				     WHERE id = ? AND username = ? AND guest_expires_at IS NULL
+				     WHERE id = ? AND username = ? AND guest_expires_at IS NULL AND deleted_at IS NULL
 				   )`,
 			)
 			.bind(username, user.username, orgId, user.id, username),
