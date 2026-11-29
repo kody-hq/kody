@@ -12,7 +12,7 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RuntimePackageAppVisitor } from '@kody-internal/shared/runtime-worker.ts'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { upsertPackageAppOauthGrant } from '#app/package-app-oauth-grants.ts'
 import { orgMemberUpdateCapability } from '#mcp/capabilities/access/org-members.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
@@ -170,6 +170,17 @@ const promoteBea = {
 	name: 'orgMemberUpdate',
 	args: { username: 'bea', role: 'owner' },
 }
+
+// The Owner's app has a ready profile, so these calls reach the live-person
+// check instead of failing on a missing profile.
+vi.mock('./package-app-profile.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('./package-app-profile.ts')>()),
+	loadPackageAppProfile: async () => ({
+		status: 'ready',
+		profileId: 'prf_app',
+		chain: ['prf_app'],
+	}),
+}))
 
 test('a Member visiting an Owner-published app cannot promote anyone', async () => {
 	const t = await setup()
