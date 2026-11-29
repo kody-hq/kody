@@ -3,9 +3,9 @@ import { toolCliEntryFiles } from './tools/knip-tool-entries.ts'
 
 export default defineConfig({
 	include: ['files', 'exports', 'types'],
-	// Worker src used to be all entries through a wildcard package export, so
-	// unused exports there were never reported. Unused files are reported now.
-	// Remove this once the export backlog in #5038 is cleared.
+	// Worker src has a backlog of unused exports and types. Unused files there
+	// are reported.
+	// Remove when: the worker src export backlog in #5038 is cleared.
 	ignoreIssues: {
 		'packages/worker/src/**': ['exports', 'types'],
 	},
@@ -73,7 +73,11 @@ export default defineConfig({
 				'src/og/harfbuzz-worker.ts',
 				// tools/build-worker-bundler-modules.ts and the CLI publish builder
 				// bundle these by path.
-				'src/**/*-module.ts',
+				'src/email/postal-mime-module.ts',
+				'src/identity/disposable-email-domains-module.ts',
+				'src/mcp/codemode-normalize-module.ts',
+				'src/module-source-parser-module.ts',
+				'src/repo/isomorphic-git-module.ts',
 				'src/publish-offload/builder-workerd-entry.ts',
 				// Vitest configs alias Cloudflare modules to these by path.
 				'src/test-support/*-stub.ts',
