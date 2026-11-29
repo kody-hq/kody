@@ -19,6 +19,7 @@
  *    missing key where it was read, so a write from the Durable Object's
  *    location stayed invisible to the next reads here for up to a minute.
  */
+import { loadPackageWasmDeniedSha256s } from './package-wasm-denylist.ts'
 import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
@@ -47,14 +48,26 @@ import {
 } from './package-import-resolution.ts'
 
 /** Bump when the unsigned graph shape changes. */
-const cacheKeyVersion = 'v2'
+const cacheKeyVersion = 'v3'
 const cacheKeyPrefix = `local-execute-package-graph:${cacheKeyVersion}:`
 const cacheTtlSeconds = 7 * 24 * 60 * 60
 /** KV values cap at 25 MiB; leave headroom for the JSON envelope. */
 const maxCachedGraphBytes = 20 * 1024 * 1024
 
 const unsignedGraphSchema = z.object({
-	modules: z.array(z.object({ name: z.string(), esModule: z.string() })),
+	modules: z.array(
+		z.union([
+			z.object({ name: z.string(), esModule: z.string() }),
+			z.object({
+				name: z.string(),
+				wasm: z.object({
+					sha256: z.string(),
+					byteSize: z.number(),
+					base64: z.string().optional(),
+				}),
+			}),
+		]),
+	),
 	primaryRuntimePath: z.string(),
 	includesPrimaryRuntime: z.boolean(),
 	imports: z.array(z.string()),
@@ -131,11 +144,7 @@ export async function serveLocalExecutePackageGraph(input: {
 				imports: imports.length,
 				modules: cached.modules.length,
 			})
-			return await signLocalExecutePackageGraph({
-				env,
-				graph: cached,
-				subject,
-			})
+			return await signAllowedPackageGraph(env, cached, subject)
 		}
 	}
 
@@ -151,6 +160,28 @@ export async function serveLocalExecutePackageGraph(input: {
 		request: input.request,
 	})
 	if (cache) await cachePackageGraph(env, cache, graph)
+	return await signAllowedPackageGraph(env, graph, subject)
+}
+
+/** Checks the denylist on every request, cached graph or not, then signs. */
+async function signAllowedPackageGraph(
+	env: Env,
+	graph: UnsignedLocalExecutePackageGraph,
+	subject: { org: string; actor: string | null },
+) {
+	const wasmShas = graph.modules.flatMap((module) =>
+		module.wasm ? [module.wasm.sha256] : [],
+	)
+	if (wasmShas.length > 0) {
+		const denied = await loadPackageWasmDeniedSha256s(env)
+		const blocked = wasmShas.find((sha256) => denied.has(sha256))
+		if (blocked) {
+			throw new LocalExecutePackageGraphError(
+				'package_wasm_blocked',
+				`WebAssembly module ${blocked} in this package graph is blocked.`,
+			)
+		}
+	}
 	return await signLocalExecutePackageGraph({ env, graph, subject })
 }
 

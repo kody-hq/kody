@@ -1,7 +1,15 @@
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { isRetryableD1LockError } from '#worker/d1-retry.ts'
 import { loadLocalExecuteRuntimeSupport } from '#worker/local-execute-runtime-support-load.ts'
+import { bytesToBase64 } from '@kody-internal/shared/base64.ts'
+import { snapshotStringToBytes } from '#universal/package-file-media.ts'
+import { sha256Hex } from '#worker/publish-offload/module-hashes.ts'
 import { signLocalExecutePackageBindings } from './local-execute-package-binding.ts'
+import { signLocalExecuteWasmGrant } from './local-execute-package-wasm-grant.ts'
+import {
+	buildPackageWasmR2Key,
+	getPackageWasmBucket,
+} from './package-wasm-modules.ts'
 import { packageSpecifierPrefix } from './package-import-resolution.ts'
 import {
 	collectDynamicImportExpressionNodes,
@@ -37,10 +45,22 @@ import { collectStaticKodyPackageImportsFromFiles } from './static-kody-imports.
 /** Host module name the CLI registers in local workerd (`localWorkerModuleNames.runtime`). */
 export const localExecuteHostRuntimeModuleName = 'kody:runtime'
 
-export type LocalExecutePackageModule = {
-	name: string
-	esModule: string
+/**
+ * A Wasm module in a graph. Bytes stored in `PACKAGE_WASM` stay out of the
+ * JSON: the CLI fetches them by sha256 with the `grant` signed for it.
+ */
+export type LocalExecutePackageWasm = {
+	sha256: string
+	byteSize: number
+	/** The bytes, when they are not in `PACKAGE_WASM`. */
+	base64?: string
+	/** Added at sign time to modules without `base64`. */
+	grant?: string
 }
+
+export type LocalExecutePackageModule =
+	| { name: string; esModule: string; wasm?: never }
+	| { name: string; wasm: LocalExecutePackageWasm; esModule?: never }
 
 export type LocalExecutePackageGraph = {
 	modules: Array<LocalExecutePackageModule>
@@ -95,7 +115,7 @@ export class LocalExecutePackageGraphError extends Error {
 		| 'package_import_unpublished'
 		| 'unsupported_dynamic_package_import'
 		| 'package_graph_resource_limit'
-		| 'unsupported_wasm_module'
+		| 'package_wasm_blocked'
 
 	constructor(
 		code: LocalExecutePackageGraphError['code'],
@@ -200,6 +220,7 @@ export async function buildUnsignedLocalExecutePackageGraph(input: {
 	}
 
 	const modulesByName = new Map<string, string>()
+	const wasmBytesByName = new Map<string, Uint8Array>()
 	const runtimeModulePaths: Array<string> = []
 	for (const [modulePath, source] of Object.entries(prepared.files)) {
 		const normalized = normalizeWorkspaceModulePath(modulePath)
@@ -213,6 +234,10 @@ export async function buildUnsignedLocalExecutePackageGraph(input: {
 		}
 		if (isKodyRuntimeModulePath(normalized)) {
 			runtimeModulePaths.push(normalized)
+			continue
+		}
+		if (normalized.endsWith('.wasm')) {
+			wasmBytesByName.set(normalized, snapshotStringToBytes(source, normalized))
 			continue
 		}
 		const packageRuntimeId = parsePackageRuntimeModulePathPackageId(normalized)
@@ -287,18 +312,6 @@ export async function buildUnsignedLocalExecutePackageGraph(input: {
 			createPackageImportProxySource({
 				targetPath: createRelativeImportSpecifier(specifier, targetPath),
 			}),
-		)
-	}
-
-	// Runs after import resolution so an unpublished export reports that first.
-	// Remove when: the CLI builds Wasm graphs (Phase 3a, wasm-modules).
-	const wasmModulePath = Object.keys(prepared.files).find((path) =>
-		path.endsWith('.wasm'),
-	)
-	if (wasmModulePath) {
-		throw new LocalExecutePackageGraphError(
-			'unsupported_wasm_module',
-			`"${wasmModulePath}" is WebAssembly, which execute --local cannot run yet. Run it without --local.`,
 		)
 	}
 
@@ -406,12 +419,22 @@ export async function buildUnsignedLocalExecutePackageGraph(input: {
 	})
 	await assertLocalExecuteModuleGraphIsClosed(
 		modulesByName,
+		new Set(wasmBytesByName.keys()),
 		staticImports,
 		primaryRuntimePath,
 	)
-	const modules = [...modulesByName.entries()]
-		.sort(([left], [right]) => left.localeCompare(right))
-		.map(([name, esModule]) => ({ name, esModule }))
+	const modules: Array<LocalExecutePackageModule> = [
+		...[...modulesByName.entries()].map(([name, esModule]) => ({
+			name,
+			esModule,
+		})),
+		...(await Promise.all(
+			[...wasmBytesByName.entries()].map(async ([name, bytes]) => ({
+				name,
+				wasm: await describeLocalExecuteWasm(input.env, bytes),
+			})),
+		)),
+	].sort((left, right) => left.name.localeCompare(right.name))
 
 	return {
 		modules,
@@ -429,6 +452,19 @@ export async function buildUnsignedLocalExecutePackageGraph(input: {
 			.map((loaded) => loaded.row.id)
 			.sort(),
 	}
+}
+
+async function describeLocalExecuteWasm(
+	env: Env,
+	bytes: Uint8Array,
+): Promise<LocalExecutePackageWasm> {
+	const sha256 = await sha256Hex(bytes as Uint8Array<ArrayBuffer>)
+	const stored = await getPackageWasmBucket(env).head(
+		buildPackageWasmR2Key(sha256),
+	)
+	return stored
+		? { sha256, byteSize: bytes.byteLength }
+		: { sha256, byteSize: bytes.byteLength, base64: bytesToBase64(bytes) }
 }
 
 /**
@@ -456,7 +492,23 @@ export async function signLocalExecutePackageGraph(input: {
 		subject: input.subject,
 		entryPackageIds: graph.entryPackageIds,
 	})
-	const modules = [...graph.modules]
+	const modules = await Promise.all(
+		graph.modules.map(async (module) =>
+			module.wasm === undefined || module.wasm.base64 !== undefined
+				? module
+				: {
+						name: module.name,
+						wasm: {
+							...module.wasm,
+							grant: await signLocalExecuteWasmGrant({
+								env: input.env,
+								sha256: module.wasm.sha256,
+								subject: input.subject,
+							}),
+						},
+					},
+		),
+	)
 	if (graph.includesPrimaryRuntime || packageBindings.size > 0) {
 		modules.push({
 			name: graph.primaryRuntimePath,
@@ -510,10 +562,16 @@ const relativeSpecifierCandidatePattern = /["'`](\.\.?\/[^"'`\n]*)["'`]/g
  */
 async function assertLocalExecuteModuleGraphIsClosed(
 	modulesByName: ReadonlyMap<string, string>,
+	wasmModuleNames: ReadonlySet<string>,
 	entryModuleNames: ReadonlyArray<string>,
 	primaryRuntimePath: string,
 ) {
-	const scan = { modulesByName, entryModuleNames, primaryRuntimePath }
+	const scan = {
+		modulesByName,
+		wasmModuleNames,
+		entryModuleNames,
+		primaryRuntimePath,
+	}
 	if ((await findUnservedImport({ ...scan, parseEveryModule: false })) == null)
 		return
 	const unserved = await findUnservedImport({
@@ -528,6 +586,7 @@ async function assertLocalExecuteModuleGraphIsClosed(
 
 async function findUnservedImport(input: {
 	modulesByName: ReadonlyMap<string, string>
+	wasmModuleNames: ReadonlySet<string>
 	entryModuleNames: ReadonlyArray<string>
 	primaryRuntimePath: string
 	parseEveryModule: boolean
@@ -549,6 +608,7 @@ async function findUnservedImport(input: {
 				const target = resolveRelativeModulePath(modulePath, match[1] ?? '')
 				if (target == null) continue
 				if (modulesByName.has(target)) candidateTargets.push(target)
+				else if (input.wasmModuleNames.has(target)) continue
 				else if (target !== primaryRuntimePath) hasUnservedCandidate = true
 			}
 			if (!hasUnservedCandidate) {
@@ -563,6 +623,7 @@ async function findUnservedImport(input: {
 			if (kind !== 'static') continue
 			const target = resolveRelativeModulePath(modulePath, specifier)
 			if (target == null || target === primaryRuntimePath) continue
+			if (input.wasmModuleNames.has(target)) continue
 			if (!modulesByName.has(target)) return { modulePath, specifier, target }
 			pending.push(target)
 		}

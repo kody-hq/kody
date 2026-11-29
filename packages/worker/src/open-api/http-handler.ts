@@ -1,3 +1,7 @@
+import {
+	handleLocalExecutePackageWasmRoute,
+	isLocalExecutePackageWasmRoute,
+} from './local-execute-package-wasm-route.ts'
 import { readClientCapabilities } from './client-capabilities.ts'
 import {
 	formatServerTimingHeader,
@@ -546,6 +550,9 @@ export async function handleOpenApiRequest(input: {
 		}
 		if (isPublishBuildRoute(input.request.method, url.pathname)) {
 			return await handlePublishBuildRoute({ ...input, url })
+		}
+		if (isLocalExecutePackageWasmRoute(url.pathname)) {
+			return await handleLocalExecutePackageWasmRoute({ ...input, url })
 		}
 		return await handleOperation({ ...input, url })
 	} catch (error) {

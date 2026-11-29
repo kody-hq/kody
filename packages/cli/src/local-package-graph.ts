@@ -30,6 +30,10 @@ import {
 	type RequestSentStatus,
 } from './network-error.js'
 import { readPackageVersion } from './package-info.js'
+import {
+	loadPackageGraphWasm,
+	type PackageGraphWasmRef,
+} from './local-package-graph-wasm.js'
 
 /** Eager WASM init for es-module-lexer (shared across import scans). */
 const esModuleLexerReady = initEsModuleLexer()
@@ -46,7 +50,7 @@ const esModuleLexerReady = initEsModuleLexer()
  * never receives Wasm), so add a kind only once local execute can load it.
  */
 export const packageGraphClientCapabilitiesHeader = 'x-kody-client-capabilities'
-export const packageGraphClientCapabilities = 'esm-modules'
+export const packageGraphClientCapabilities = 'esm-modules, wasm-modules'
 
 export const localPackageGraphPath = 'v1/local-execute/package-graph'
 
@@ -1003,7 +1007,24 @@ export async function fetchLocalPackageGraph(
 		)
 	}
 
-	const graph = parsePackageGraphBody(body, required)
+	const { graph, wasmRefs } = parsePackageGraphBody(body, required)
+	if (wasmRefs.length > 0) {
+		try {
+			graph.modules.push(
+				...(await loadPackageGraphWasm({
+					refs: wasmRefs,
+					apiUrl: input.apiUrl,
+					fetchFn,
+					...(input.signal ? { signal: input.signal } : {}),
+				})),
+			)
+		} catch (error) {
+			throw new LocalPackageGraphError(
+				error instanceof Error ? error.message : String(error),
+				{ code: 'invalid_package_graph' },
+			)
+		}
+	}
 	const missing = required.filter(
 		(specifier) => !graph.modules.some((module) => module.name === specifier),
 	)
@@ -1023,7 +1044,7 @@ export async function fetchLocalPackageGraph(
 function parsePackageGraphBody(
 	body: unknown,
 	imports: Array<string>,
-): LocalPackageGraph {
+): { graph: LocalPackageGraph; wasmRefs: Array<PackageGraphWasmRef> } {
 	if (!isRecord(body) || !Array.isArray(body.modules)) {
 		throw new LocalPackageGraphError(
 			`Kody package-graph response was missing a modules array. ${localPackageGraphPlatformIssueUrl}`,
@@ -1031,6 +1052,7 @@ function parsePackageGraphBody(
 		)
 	}
 	const modules: Array<LocalPackageModule> = []
+	const wasmRefs: Array<PackageGraphWasmRef> = []
 	for (const entry of body.modules) {
 		if (
 			!isRecord(entry) ||
@@ -1041,6 +1063,30 @@ function parsePackageGraphBody(
 				`Kody package-graph response included a module without a name. ${localPackageGraphPlatformIssueUrl}`,
 				{ code: 'invalid_package_graph' },
 			)
+		}
+		if (entry.wasm !== undefined) {
+			const wasm = entry.wasm
+			if (
+				!isRecord(wasm) ||
+				typeof wasm.sha256 !== 'string' ||
+				!/^[0-9a-f]{64}$/.test(wasm.sha256) ||
+				typeof wasm.byteSize !== 'number' ||
+				(wasm.base64 !== undefined && typeof wasm.base64 !== 'string') ||
+				(wasm.grant !== undefined && typeof wasm.grant !== 'string')
+			) {
+				throw new LocalPackageGraphError(
+					`Kody package-graph module ${JSON.stringify(entry.name)} has a malformed wasm entry. ${localPackageGraphPlatformIssueUrl}`,
+					{ code: 'invalid_package_graph' },
+				)
+			}
+			wasmRefs.push({
+				name: entry.name,
+				sha256: wasm.sha256,
+				byteSize: wasm.byteSize,
+				...(typeof wasm.base64 === 'string' ? { base64: wasm.base64 } : {}),
+				...(typeof wasm.grant === 'string' ? { grant: wasm.grant } : {}),
+			})
+			continue
 		}
 		const esModule =
 			typeof entry.esModule === 'string'
@@ -1064,10 +1110,13 @@ function parsePackageGraphBody(
 	const packageBindings = parseStringRecord(body.packageBindings)
 	const packageIdsByImport = parseStringRecord(body.packageIdsByImport)
 	return {
-		modules,
-		imports: reportedImports,
-		packageBindings,
-		packageIdsByImport,
+		graph: {
+			modules,
+			imports: reportedImports,
+			packageBindings,
+			packageIdsByImport,
+		},
+		wasmRefs,
 	}
 }
 

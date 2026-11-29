@@ -120,6 +120,8 @@ async function readModule(input: {
 		}
 		case 'data':
 			return { data: body.slice().buffer }
+		case 'wasm':
+			return { wasm: body.slice().buffer }
 		default:
 			throw new PublishBuildVerificationError(
 				`an uploaded module has unknown kind "${kind}".`,

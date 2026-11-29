@@ -242,6 +242,7 @@ test('bundleLocalUserModuleWithInputs turns a static .wasm import into a content
 	const dir = writeFixture({
 		'entry.mjs': `import mod from './lib/add.wasm'\nexport default () => mod\n`,
 	})
+	mkdirSync(join(dir, 'lib'), { recursive: true })
 	writeFileSync(join(dir, 'lib/add.wasm'), emptyWasmModule)
 	const bundled = await bundleLocalUserModuleWithInputs(join(dir, 'entry.mjs'))
 	assert.equal(bundled.wasmModules.length, 1)
