@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { addInProcessExecuteBundleIsolates } from '#worker/test-support/execute-bundle-isolates.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -14,11 +15,17 @@ import {
 	resetJobServiceMocks,
 } from '#worker/test-support/jobs-service.ts'
 import {
-	ensureModuleArtifact,
+	ensureModuleArtifact as ensureModuleArtifactEffect,
 	isTransientModuleArtifactError,
-	runIsolatedModuleArtifactRebuild,
+	runIsolatedModuleArtifactRebuild as runIsolatedModuleArtifactRebuildEffect,
 	type IsolatedModuleArtifactRebuildRequest,
 } from './module-artifacts.ts'
+const ensureModuleArtifact = (
+	...args: Parameters<typeof ensureModuleArtifactEffect>
+) => runEdge(ensureModuleArtifactEffect(...args))
+const runIsolatedModuleArtifactRebuild = (
+	...args: Parameters<typeof runIsolatedModuleArtifactRebuildEffect>
+) => runEdge(runIsolatedModuleArtifactRebuildEffect(...args))
 import {
 	runWithBoundPermissions,
 	type EffectivePermissions,
@@ -118,7 +125,8 @@ async function seedPreBindingModuleBundle(input: {
 		undefined,
 		input.rebuildIsolate
 			? (request) => input.rebuildIsolate!(env, request)
-			: undefined,
+			: (request) =>
+					runEdge(runIsolatedModuleArtifactRebuildEffect(env, request)),
 	)
 	const savedPackage = createSavedPackage(input.suffix)
 	await insertPublishedEntitySource({

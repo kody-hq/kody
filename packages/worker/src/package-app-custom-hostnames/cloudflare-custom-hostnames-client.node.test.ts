@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { CloudflareApiError } from '#worker/mcp/cloudflare/cloudflare-rest-client.ts'
 import { CloudflareCustomHostnamesClient } from './cloudflare-custom-hostnames-client.ts'
@@ -61,10 +62,12 @@ test('custom hostname client adds, reads, and deletes with the dedicated token',
 		}),
 	})
 
-	const added = await client.addCustomHostname({
-		hostname: 'App.Customer.Example',
-		sslMethod: 'txt',
-	})
+	const added = await runEdge(
+		client.addCustomHostname({
+			hostname: 'App.Customer.Example',
+			sslMethod: 'txt',
+		}),
+	)
 	expect(added).toEqual({
 		id: 'hostname-1',
 		hostname: 'app.customer.example',
@@ -85,13 +88,15 @@ test('custom hostname client adds, reads, and deletes with the dedicated token',
 		verificationErrors: [],
 	})
 
-	const fetched = await client.getCustomHostname({ id: 'hostname-1' })
+	const fetched = await runEdge(client.getCustomHostname({ id: 'hostname-1' }))
 	expect(fetched).toMatchObject({
 		hostnameStatus: 'pending',
 		ownershipVerification: { value: 'ownership-token' },
 	})
 
-	const deleted = await client.deleteCustomHostname({ id: 'hostname-1' })
+	const deleted = await runEdge(
+		client.deleteCustomHostname({ id: 'hostname-1' }),
+	)
 	expect(deleted).toMatchObject({ hostnameStatus: 'deleted' })
 
 	expect(
@@ -122,7 +127,7 @@ test('custom hostname delete treats Cloudflare 404 as already gone', async () =>
 		),
 	})
 	await expect(
-		client.deleteCustomHostname({ id: 'missing-hostname' }),
+		runEdge(client.deleteCustomHostname({ id: 'missing-hostname' })),
 	).resolves.toEqual({ alreadyGone: true })
 	const bare = new CloudflareCustomHostnamesClient({
 		CLOUDFLARE_CUSTOM_HOSTNAMES_API_TOKEN: token,
@@ -132,7 +137,7 @@ test('custom hostname delete treats Cloudflare 404 as already gone', async () =>
 		),
 	})
 	await expect(
-		bare.deleteCustomHostname({ id: 'missing-hostname' }),
+		runEdge(bare.deleteCustomHostname({ id: 'missing-hostname' })),
 	).resolves.toEqual({ alreadyGone: true })
 })
 
@@ -158,7 +163,7 @@ test('custom hostname client falls back to HTTP ownership verification', async (
 		),
 	})
 	await expect(
-		client.getCustomHostname({ id: 'hostname-http' }),
+		runEdge(client.getCustomHostname({ id: 'hostname-http' })),
 	).resolves.toMatchObject({
 		ownershipVerification: {
 			type: 'http',
@@ -180,7 +185,7 @@ test('custom hostname get requires Cloudflare missing-hostname code 1436', async
 		),
 	})
 	await expect(
-		client.getCustomHostname({ id: 'missing-hostname' }),
+		runEdge(client.getCustomHostname({ id: 'missing-hostname' })),
 	).resolves.toEqual({ alreadyGone: true })
 })
 
@@ -210,10 +215,10 @@ test('custom hostname client rejects query and fragment delimiters in ids', asyn
 		}),
 	})
 	await expect(
-		client.getCustomHostname({ id: 'hostname-1?x=1' }),
+		runEdge(client.getCustomHostname({ id: 'hostname-1?x=1' })),
 	).rejects.toThrow(/Custom hostname id is invalid/)
 	await expect(
-		client.deleteCustomHostname({ id: 'hostname-1#frag' }),
+		runEdge(client.deleteCustomHostname({ id: 'hostname-1#frag' })),
 	).rejects.toThrow(/Custom hostname id is invalid/)
 })
 
@@ -229,6 +234,6 @@ test('custom hostname get surfaces Cloudflare API errors', async () => {
 		),
 	})
 	await expect(
-		client.getCustomHostname({ id: 'hostname-1' }),
+		runEdge(client.getCustomHostname({ id: 'hostname-1' })),
 	).rejects.toBeInstanceOf(CloudflareApiError)
 })

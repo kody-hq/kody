@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getEntitySourceByIdForUser } from '#worker/repo/entity-sources.ts'
@@ -12,7 +14,9 @@ import { decidePublishRoute, publishRouteDeps } from './publish-routing.ts'
  * person's flags and chain exactly as it did in their request. A run with no
  * person (a reconciled push nobody is recorded as pushing) builds on cloud.
  */
-export async function routeDurablePublishBuild(input: {
+export const routeDurablePublishBuild = Effect.fn(
+	'publish-offload.durable-publish-route.routeDurablePublishBuild',
+)(function* (input: {
 	env: Env
 	callerContext: McpCallerContext
 	ownerUserId: OwnerId
@@ -21,16 +25,20 @@ export async function routeDurablePublishBuild(input: {
 	sourceId: string
 	commit: string
 	requestedContext: string | null
-}): Promise<string | null> {
+}): Effect.fn.Return<string | null, unknown> {
 	const request = input.callerContext.request
 	const actor = request?.actor
 	if (input.requestedContext === 'cloud' || !request || !actor) return null
-	const source = await getEntitySourceByIdForUser(input.env.APP_DB, {
-		id: input.sourceId,
-		userId: input.ownerUserId,
-	})
+	const source = yield* legacy(
+		'entity-sources.getEntitySourceByIdForUser',
+		() =>
+			getEntitySourceByIdForUser(input.env.APP_DB, {
+				id: input.sourceId,
+				userId: input.ownerUserId,
+			}),
+	)
 	if (!source) return null
-	const route = await decidePublishRoute({
+	const route = yield* decidePublishRoute({
 		requestedContext: input.requestedContext,
 		packageRef: input.packageName,
 		deps: publishRouteDeps({
@@ -46,4 +54,4 @@ export async function routeDurablePublishBuild(input: {
 		}),
 	})
 	return route.kind === 'context' ? route.buildId : null
-}
+})

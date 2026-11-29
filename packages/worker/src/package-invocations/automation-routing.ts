@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import type { AutomationRouting } from '#worker/execution-contexts/automation-execution.ts'
 import {
 	type AutomationExecutionTarget,
@@ -18,13 +20,15 @@ type DeclaredAutomation = {
 }
 
 /** The automation as its manifest declares it (cached invoke manifest). */
-export async function loadDeclaredAutomation(input: {
+export const loadDeclaredAutomation = Effect.fn(
+	'package-invocations.automation-routing.loadDeclaredAutomation',
+)(function* (input: {
 	env: Env
 	orgId: string
 	sourceId: string
 	target: Exclude<AutomationExecutionTarget, { kind: 'workflow' }>
-}): Promise<DeclaredAutomation> {
-	const { manifest } = await loadInvokeManifestBySourceId({
+}): Effect.fn.Return<DeclaredAutomation, unknown> {
+	const { manifest } = yield* loadInvokeManifestBySourceId({
 		env: input.env,
 		userId: input.orgId,
 		sourceId: input.sourceId,
@@ -63,21 +67,23 @@ export async function loadDeclaredAutomation(input: {
 			}
 		}
 	}
-}
+})
 
 /**
  * Execution setting for a declared package automation: the API/UI override,
  * else the manifest's `execution`. Null runs on Kody cloud as before.
  */
-export async function resolvePackageAutomationRouting(input: {
+export const resolvePackageAutomationRouting = Effect.fn(
+	'package-invocations.automation-routing.resolvePackageAutomationRouting',
+)(function* (input: {
 	env: Env
 	orgId: string
 	packageId: string
 	sourceId: string
 	target: AutomationExecutionTarget
-}): Promise<AutomationRouting | null> {
+}): Effect.fn.Return<AutomationRouting | null, unknown> {
 	if (input.target.kind === 'workflow') {
-		const { manifest } = await loadInvokeManifestBySourceId({
+		const { manifest } = yield* loadInvokeManifestBySourceId({
 			env: input.env,
 			userId: input.orgId,
 			sourceId: input.sourceId,
@@ -93,24 +99,27 @@ export async function resolvePackageAutomationRouting(input: {
 			),
 		}
 	}
-	const declared = await loadDeclaredAutomation({
+	const target = input.target
+	const declared = yield* loadDeclaredAutomation({
 		env: input.env,
 		orgId: input.orgId,
 		sourceId: input.sourceId,
-		target: input.target,
+		target,
 	})
-	return await resolveAutomationRouting({
-		db: input.env.APP_DB,
-		orgId: input.orgId,
-		kind: input.target.kind,
-		targetId: automationTargetId({
-			kind: input.target.kind,
-			packageId: input.packageId,
-			name: input.target.name,
-			...(input.target.kind === 'job' ? { jobId: input.target.jobId } : {}),
+	return yield* legacy('automation-settings.resolveAutomationRouting', () =>
+		resolveAutomationRouting({
+			db: input.env.APP_DB,
+			orgId: input.orgId,
+			kind: target.kind,
+			targetId: automationTargetId({
+				kind: target.kind,
+				packageId: input.packageId,
+				name: target.name,
+				...(target.kind === 'job' ? { jobId: target.jobId } : {}),
+			}),
+			declared: declared.declared,
+			packageName: declared.packageName,
+			exportKey: declared.exportKey,
 		}),
-		declared: declared.declared,
-		packageName: declared.packageName,
-		exportKey: declared.exportKey,
-	})
-}
+	)
+})

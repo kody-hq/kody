@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -7,29 +9,51 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { updateEntitySource } from '#worker/repo/entity-sources.ts'
-import {
-	PackageServingUpdateQueue,
-	type PackageServingUpdate,
-} from '#worker/repo/package-serving-update.ts'
-import { resolveInternetVisibleApprovedCommit } from '#app/package-app-internet-visible.ts'
+import type { PackageServingUpdate } from '#worker/repo/package-serving-update.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import { approvedCommitCache } from './approved-commit-cache.ts'
 import {
-	buildCapabilitySet,
+	buildCapabilitySet as buildCapabilitySetEffect,
 	type CapabilitySetEntry,
 } from './capability-set.ts'
-import { insertPackageCapabilityApproval } from './capability-approvals-repo.ts'
+import {
+	getServedPackageCapabilityApproval as getServedPackageCapabilityApprovalEffect,
+	insertPackageCapabilityApproval as insertPackageCapabilityApprovalEffect,
+} from './capability-approvals-repo.ts'
 import { emptyDependencySnapshot } from './dependency-snapshot.ts'
 import {
 	heldForApprovalFromSource,
-	listHeldForApprovalPackages,
-	loadHeldForApproval,
+	listHeldForApprovalPackages as listHeldForApprovalPackagesEffect,
+	loadHeldForApproval as loadHeldForApprovalEffect,
 } from './held-for-approval.ts'
-import { approvePackageCapabilitySet } from './capability-approval-service.ts'
+import { approvePackageCapabilitySet as approvePackageCapabilitySetEffect } from './capability-approval-service.ts'
 import {
-	advanceServingCommit,
-	releaseHeldServingCommit,
+	advancePackageServingCommit as advancePackageServingCommitEffect,
+	advanceServingCommit as advanceServingCommitEffect,
+	releaseHeldServingCommit as releaseHeldServingCommitEffect,
 } from './serving-commit-advance.ts'
+
+const buildCapabilitySet = (
+	...args: Parameters<typeof buildCapabilitySetEffect>
+) => runEdge(buildCapabilitySetEffect(...args))
+const insertPackageCapabilityApproval = (
+	...args: Parameters<typeof insertPackageCapabilityApprovalEffect>
+) => runEdge(insertPackageCapabilityApprovalEffect(...args))
+const listHeldForApprovalPackages = (
+	...args: Parameters<typeof listHeldForApprovalPackagesEffect>
+) => runEdge(listHeldForApprovalPackagesEffect(...args))
+const loadHeldForApproval = (
+	...args: Parameters<typeof loadHeldForApprovalEffect>
+) => runEdge(loadHeldForApprovalEffect(...args))
+const approvePackageCapabilitySet = (
+	...args: Parameters<typeof approvePackageCapabilitySetEffect>
+) => runEdge(approvePackageCapabilitySetEffect(...args))
+const advanceServingCommit = (
+	...args: Parameters<typeof advanceServingCommitEffect>
+) => runEdge(advanceServingCommitEffect(...args))
+const releaseHeldServingCommit = (
+	...args: Parameters<typeof releaseHeldServingCommitEffect>
+) => runEdge(releaseHeldServingCommitEffect(...args))
 
 const projection = vi.hoisted(() => ({
 	refreshSavedPackageProjection: vi.fn(async () => undefined),
@@ -54,10 +78,12 @@ function jobRowCommits() {
 vi.mock('#worker/jobs/service.ts', () => jobs)
 
 const ownerNotice = vi.hoisted(() => ({
-	notifyOwnersOfHeldPublish: vi.fn(async (_input: unknown) => ({
-		recipients: 1,
-		delivered: 1,
-	})),
+	notifyOwnersOfHeldPublish: vi.fn((_input: unknown) =>
+		Effect.succeed({
+			recipients: 1,
+			delivered: 1,
+		}),
+	),
 }))
 
 vi.mock('./held-for-approval-notice.ts', () => ownerNotice)
@@ -68,29 +94,30 @@ const compute = vi.hoisted(() => ({
 }))
 
 vi.mock('./compute-package-capability-set.ts', () => ({
-	computePackageCapabilitySet: async (input: {
+	computePackageCapabilitySet: (input: {
 		packageId: string
 		packageKodyId: string
 		sourceId: string
 		publishedCommit: string
-	}) => {
-		await compute.onCompute?.(input.publishedCommit)
-		const entries = compute.entriesByCommit.get(input.publishedCommit)
-		if (!entries)
-			throw new Error(`no capability set for ${input.publishedCommit}`)
-		return {
-			capabilitySet: await buildCapabilitySet(
-				entries as Array<CapabilitySetEntry>,
-			),
-			dependencySnapshot: emptyDependencySnapshot({
-				packageId: input.packageId,
-				kodyId: input.packageKodyId,
-				sourceId: input.sourceId,
-				publishedCommit: input.publishedCommit,
-			}),
-			declarations: { unboundNeeds: [], manifestFields: [] },
-		}
-	},
+	}) =>
+		Effect.tryPromise(async () => {
+			await compute.onCompute?.(input.publishedCommit)
+			const entries = compute.entriesByCommit.get(input.publishedCommit)
+			if (!entries)
+				throw new Error(`no capability set for ${input.publishedCommit}`)
+			return {
+				capabilitySet: await buildCapabilitySet(
+					entries as Array<CapabilitySetEntry>,
+				),
+				dependencySnapshot: emptyDependencySnapshot({
+					packageId: input.packageId,
+					kodyId: input.packageKodyId,
+					sourceId: input.sourceId,
+					publishedCommit: input.publishedCommit,
+				}),
+				declarations: { unboundNeeds: [], manifestFields: [] },
+			}
+		}),
 }))
 
 const profileGrants = vi.hoisted(() => ({
@@ -184,14 +211,35 @@ async function setUp(input: { approvedEntries?: Array<CapabilitySetEntry> }) {
 				now,
 			)
 	}
-	const queue = new PackageServingUpdateQueue()
+	let queueTail: Promise<unknown> = Promise.resolve()
+	const runQueue = (update: PackageServingUpdate) => {
+		const next = queueTail.then(async () => {
+			if (update.kind === 'advance') {
+				return await runEdge(
+					advancePackageServingCommitEffect({ env, ...update }),
+				)
+			}
+			await jobs.syncPublishedPackageJobs({
+				env,
+				...update,
+				actorUserId: update.actor?.userId,
+				actorCredential: update.actor?.credential ?? null,
+			})
+			return { advanced: false }
+		})
+		queueTail = next.then(
+			() => {},
+			() => {},
+		)
+		return next
+	}
 	const env = {
 		APP_DB: db,
 		REPO_SESSION: {
 			idFromName: (name: string) => name,
 			get: () => ({
 				updatePackageServing: (update: PackageServingUpdate) =>
-					queue.run(env, update),
+					runQueue(update),
 			}),
 		},
 	} as unknown as Env
@@ -205,9 +253,18 @@ async function setUp(input: { approvedEntries?: Array<CapabilitySetEntry> }) {
 	} as SavedPackageRecord
 	const publicCommit = async () => {
 		approvedCommitCache.delete(packageId)
-		return await resolveInternetVisibleApprovedCommit({
-			env,
-			lookup: { savedPackage, retired: false },
+		return await approvedCommitCache.getOrCreate({
+			cacheKey: savedPackage.id,
+			create: async () => {
+				const approval = await runEdge(
+					getServedPackageCapabilityApprovalEffect(env.APP_DB, {
+						packageId: savedPackage.id,
+						ownerUserId: savedPackage.userId,
+						sourceId: savedPackage.sourceId,
+					}),
+				)
+				return approval?.publishedCommit ?? null
+			},
 		})
 	}
 	const publish = async (commit: string) => {

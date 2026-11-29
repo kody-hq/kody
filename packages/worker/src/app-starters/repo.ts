@@ -1,3 +1,6 @@
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
+
 export type AppStarterRow = {
 	packageId: string
 	rank: number
@@ -14,60 +17,76 @@ function mapAppStarterRow(row: Record<string, unknown>): AppStarterRow {
 	}
 }
 
-export async function listAppStarterRows(
-	db: D1Database,
-	input: { enabledOnly?: boolean } = {},
-): Promise<Array<AppStarterRow>> {
-	const rows = await db
-		.prepare(
-			`SELECT package_id, rank, enabled, note
+export const listAppStarterRows = Effect.fn(
+	'app-starters.repo.listAppStarterRows',
+)(function* (db: D1Database, input: { enabledOnly?: boolean } = {}) {
+	const rows = yield* d1('app-starters.list', () =>
+		db
+			.prepare(
+				`SELECT package_id, rank, enabled, note
 			FROM app_starters${input.enabledOnly ? ' WHERE enabled = 1' : ''}
 			ORDER BY rank ASC, package_id ASC`,
-		)
-		.all<Record<string, unknown>>()
+			)
+			.all<Record<string, unknown>>(),
+	)
 	return (rows.results ?? []).map(mapAppStarterRow)
-}
+})
 
 /** Whether the package is on the recommended starters list, enabled or not. */
-export async function isAppStarterPackage(db: D1Database, packageId: string) {
-	const row = await db
-		.prepare(`SELECT 1 AS found FROM app_starters WHERE package_id = ? LIMIT 1`)
-		.bind(packageId)
-		.first<{ found: number }>()
+export const isAppStarterPackage = Effect.fn(
+	'app-starters.repo.isAppStarterPackage',
+)(function* (db: D1Database, packageId: string) {
+	const row = yield* d1('app-starters.exists', () =>
+		db
+			.prepare(
+				`SELECT 1 AS found FROM app_starters WHERE package_id = ? LIMIT 1`,
+			)
+			.bind(packageId)
+			.first<{ found: number }>(),
+	)
 	return row !== null
-}
+})
 
-export async function insertAppStarterRow(db: D1Database, row: AppStarterRow) {
-	await db
-		.prepare(
-			`INSERT INTO app_starters (package_id, rank, enabled, note)
+export const insertAppStarterRow = Effect.fn(
+	'app-starters.repo.insertAppStarterRow',
+)(function* (db: D1Database, row: AppStarterRow) {
+	yield* d1('app-starters.insert', () =>
+		db
+			.prepare(
+				`INSERT INTO app_starters (package_id, rank, enabled, note)
 			VALUES (?, ?, ?, ?)`,
-		)
-		.bind(row.packageId, row.rank, row.enabled ? 1 : 0, row.note)
-		.run()
-}
+			)
+			.bind(row.packageId, row.rank, row.enabled ? 1 : 0, row.note)
+			.run(),
+	)
+})
 
 /** Writes every row's rank, enabled flag, and note in one batch. */
-export async function saveAppStarterRows(
-	db: D1Database,
-	rows: Array<AppStarterRow>,
-) {
+export const saveAppStarterRows = Effect.fn(
+	'app-starters.repo.saveAppStarterRows',
+)(function* (db: D1Database, rows: Array<AppStarterRow>) {
 	if (rows.length === 0) return
-	await db.batch(
-		rows.map((row) =>
-			db
-				.prepare(
-					`UPDATE app_starters SET rank = ?, enabled = ?, note = ?
+	yield* d1('app-starters.save-batch', () =>
+		db.batch(
+			rows.map((row) =>
+				db
+					.prepare(
+						`UPDATE app_starters SET rank = ?, enabled = ?, note = ?
 					WHERE package_id = ?`,
-				)
-				.bind(row.rank, row.enabled ? 1 : 0, row.note, row.packageId),
+					)
+					.bind(row.rank, row.enabled ? 1 : 0, row.note, row.packageId),
+			),
 		),
 	)
-}
+})
 
-export async function deleteAppStarterRow(db: D1Database, packageId: string) {
-	await db
-		.prepare(`DELETE FROM app_starters WHERE package_id = ?`)
-		.bind(packageId)
-		.run()
-}
+export const deleteAppStarterRow = Effect.fn(
+	'app-starters.repo.deleteAppStarterRow',
+)(function* (db: D1Database, packageId: string) {
+	yield* d1('app-starters.delete', () =>
+		db
+			.prepare(`DELETE FROM app_starters WHERE package_id = ?`)
+			.bind(packageId)
+			.run(),
+	)
+})

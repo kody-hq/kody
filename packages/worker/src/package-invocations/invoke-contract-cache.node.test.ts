@@ -1,19 +1,59 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { addInProcessExecuteBundleIsolates } from '#worker/test-support/execute-bundle-isolates.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type { PackageInvokeInput } from '#worker/mcp/runtime-helper-manifest.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
-import { checkPackageInvokeForRuntimeWithPreloads } from './invoke-check.ts'
+import { checkPackageInvokeForRuntimeWithPreloads as checkPackageInvokeForRuntimeWithPreloadsEffect } from './invoke-check.ts'
 import {
 	invalidateInvokeContractFreshness,
 	invokeContractFreshnessTtlMs,
-	loadModuleArtifactWithCommitCache,
-	resolvePackageAppSlugWithFreshnessCache,
+	loadModuleArtifactWithCommitCache as loadModuleArtifactWithCommitCacheEffect,
+	resolvePackageAppSlugWithFreshnessCache as resolvePackageAppSlugWithFreshnessCacheEffect,
 } from './invoke-contract-cache.ts'
 import {
-	ensureModuleArtifact,
-	loadInvokeManifestBySourceId,
+	ensureModuleArtifact as ensureModuleArtifactEffect,
+	loadInvokeManifestBySourceId as loadInvokeManifestBySourceIdEffect,
+	runIsolatedModuleArtifactRebuild as runIsolatedModuleArtifactRebuildEffect,
 } from './module-artifacts.ts'
+const checkPackageInvokeForRuntimeWithPreloads = (
+	...args: Parameters<typeof checkPackageInvokeForRuntimeWithPreloadsEffect>
+) => runEdge(checkPackageInvokeForRuntimeWithPreloadsEffect(...args))
+const loadModuleArtifactWithCommitCache = <
+	T extends { artifact: { publishedCommit: string } },
+>(
+	input: Omit<
+		Parameters<typeof loadModuleArtifactWithCommitCacheEffect<T>>[0],
+		'load'
+	> & { load: () => Promise<T> },
+) =>
+	runEdge(
+		loadModuleArtifactWithCommitCacheEffect({
+			...input,
+			load: () => legacy('test.load', input.load),
+		}),
+	)
+const resolvePackageAppSlugWithFreshnessCache = <
+	T extends { savedPackage: SavedPackageRecord; retired: boolean },
+>(
+	input: Omit<
+		Parameters<typeof resolvePackageAppSlugWithFreshnessCacheEffect<T>>[0],
+		'load'
+	> & { load: () => Promise<T | null> },
+) =>
+	runEdge(
+		resolvePackageAppSlugWithFreshnessCacheEffect({
+			...input,
+			load: () => legacy('test.load', input.load),
+		}),
+	)
+const ensureModuleArtifact = (
+	...args: Parameters<typeof ensureModuleArtifactEffect>
+) => runEdge(ensureModuleArtifactEffect(...args))
+const loadInvokeManifestBySourceId = (
+	...args: Parameters<typeof loadInvokeManifestBySourceIdEffect>
+) => runEdge(loadInvokeManifestBySourceIdEffect(...args))
 
 const mockModule = vi.hoisted(() => ({
 	getSavedPackageById: vi.fn(),
@@ -229,7 +269,9 @@ function createEnv() {
 		APP_DB: {},
 		BUNDLE_ARTIFACTS_KV: {},
 	} as Env
-	addInProcessExecuteBundleIsolates(env)
+	addInProcessExecuteBundleIsolates(env, undefined, (request) =>
+		runEdge(runIsolatedModuleArtifactRebuildEffect(env, request)),
+	)
 	return env
 }
 

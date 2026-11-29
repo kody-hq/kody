@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import {
 	buildPackageSecurityAuditPrompt,
 	packageSecurityAuditRecordHttpRoute,
@@ -44,7 +45,9 @@ export function buildPackageSecurityAuditNextStep(input: {
 }
 
 /** Null when the current published version already has an audit. */
-export async function loadPackageSecurityAuditNextStep(input: {
+export const loadPackageSecurityAuditNextStep = Effect.fn(
+	'package-capabilities.security-audit-next-step.loadPackageSecurityAuditNextStep',
+)(function* (input: {
 	db: D1Database
 	ownerUserId: string
 	packageId: string
@@ -52,8 +55,8 @@ export async function loadPackageSecurityAuditNextStep(input: {
 	publishedCommit: string
 	fingerprint: string
 	approvalUrl: string
-}): Promise<PackageSecurityAuditNextStep | null> {
-	const audit = await loadCurrentPackageSecurityAudit(input.db, input)
+}) {
+	const audit = yield* loadCurrentPackageSecurityAudit(input.db, input)
 	if (audit) return null
 	return buildPackageSecurityAuditNextStep(input)
-}
+})

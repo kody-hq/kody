@@ -1,3 +1,6 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import { runQueueableDynamicWorkerWork } from '#worker/dynamic-worker-evaluation-budget.ts'
 import { listLiveSubscriptionTargetsForEnablers } from '#worker/enablements/repo.ts'
 import { listAdminStableUserIds } from '#worker/identity/permissions-db.ts'
@@ -89,81 +92,108 @@ function collectLoadedPackageSubscriptions(input: {
  * then load only candidate packages. Missing `saved_packages` resolves empty;
  * per-package manifest load failures are collected, not thrown.
  */
-export async function loadMatchingPackageSubscriptions(input: {
+export const loadMatchingPackageSubscriptions = Effect.fn(
+	'package-invocations.admin-package-subscriptions.loadMatchingPackageSubscriptions',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV'>
 	baseUrl: string
 	userId: string
 	topic: string
-}) {
-	const cached = await tryReadPackageSubscriptionTopicMap({
+}): Effect.fn.Return<
+	{
+		subscriptions: Array<LoadedPackageSubscription>
+		discoveryErrors: Array<unknown>
+	},
+	unknown
+> {
+	const cached = yield* tryReadPackageSubscriptionTopicMap({
 		env: input.env,
 		userId: input.userId,
-	}).catch(() => null)
+	}).pipe(Effect.catch(() => Effect.succeed(null)))
 
 	if (cached) {
 		const packageIds = cached.byTopic[input.topic] ?? []
 		if (packageIds.length === 0) {
 			return { subscriptions: [], discoveryErrors: [] }
 		}
-		let savedPackages: Array<SavedPackageRecord>
-		try {
-			savedPackages = await listSavedPackagesByIds(input.env.APP_DB, {
-				userId: input.userId,
-				packageIds,
-			})
-		} catch (error) {
-			if (isMissingSavedPackagesTableError(error)) {
-				return { subscriptions: [], discoveryErrors: [] }
-			}
-			throw error
+		const savedPackagesAttempt = yield* legacy(
+			'package-registry.listSavedPackagesByIds',
+			() =>
+				listSavedPackagesByIds(input.env.APP_DB, {
+					userId: input.userId,
+					packageIds,
+				}),
+		).pipe(
+			Effect.map((value) => ({ ok: true as const, value })),
+			Effect.catch((error) => {
+				if (isMissingSavedPackagesTableError(error)) {
+					return Effect.succeed({ ok: false as const })
+				}
+				return Effect.fail(error)
+			}),
+		)
+		if (!savedPackagesAttempt.ok) {
+			return { subscriptions: [], discoveryErrors: [] }
 		}
-		return await loadSubscriptionsForSavedPackages({
+		return yield* loadSubscriptionsForSavedPackages({
 			...input,
-			savedPackages,
+			savedPackages: savedPackagesAttempt.value,
 		})
 	}
 
 	// Miss or no usable KV: scan every package once. When KV is available,
 	// fill the map from that same scan so a second wake does not rescan.
-	let savedPackages: Array<SavedPackageRecord>
-	try {
-		savedPackages = await listSavedPackagesByUserId(input.env.APP_DB, {
-			userId: input.userId,
-		})
-	} catch (error) {
-		if (isMissingSavedPackagesTableError(error)) {
-			return { subscriptions: [], discoveryErrors: [] }
-		}
-		throw error
+	const savedPackagesAttempt = yield* legacy(
+		'package-registry.listSavedPackagesByUserId',
+		() =>
+			listSavedPackagesByUserId(input.env.APP_DB, {
+				userId: input.userId,
+			}),
+	).pipe(
+		Effect.map((value) => ({ ok: true as const, value })),
+		Effect.catch((error) => {
+			if (isMissingSavedPackagesTableError(error)) {
+				return Effect.succeed({ ok: false as const })
+			}
+			return Effect.fail(error)
+		}),
+	)
+	if (!savedPackagesAttempt.ok) {
+		return { subscriptions: [], discoveryErrors: [] }
 	}
+	const savedPackages = savedPackagesAttempt.value
 	if (savedPackages.length === 0) {
-		try {
-			const generation = await readPackageSubscriptionTopicGeneration({
+		yield* Effect.gen(function* () {
+			const generation = yield* readPackageSubscriptionTopicGeneration({
 				env: input.env,
 				userId: input.userId,
 			})
-			await fillPackageSubscriptionTopicMapFromWakeScan({
+			yield* fillPackageSubscriptionTopicMapFromWakeScan({
 				env: input.env,
 				userId: input.userId,
 				generation,
 				byTopic: {},
 				manifestLoadFailures: 0,
 			})
-		} catch (error) {
-			console.warn('package-subscription-topic-map-fill-failed', {
-				userId: input.userId,
-				error,
-			})
-		}
+		}).pipe(
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					console.warn('package-subscription-topic-map-fill-failed', {
+						userId: input.userId,
+						error,
+					})
+				}),
+			),
+		)
 		return { subscriptions: [], discoveryErrors: [] }
 	}
 
 	const byTopic = new Map<string, Set<string>>()
-	const generation = await readPackageSubscriptionTopicGeneration({
+	const generation = yield* readPackageSubscriptionTopicGeneration({
 		env: input.env,
 		userId: input.userId,
-	}).catch(() => 0)
-	const settled = await loadManifestsForSavedPackages({
+	}).pipe(Effect.catch(() => Effect.succeed(0)))
+	const settled = yield* loadManifestsForSavedPackages({
 		env: input.env,
 		userId: input.userId,
 		savedPackages,
@@ -184,7 +214,7 @@ export async function loadMatchingPackageSubscriptions(input: {
 	// Incomplete scans must not be cached: a temporary manifest failure would
 	// drop that package from every later wake until the next publish.
 	if (discoveryErrors.length === 0) {
-		try {
+		yield* Effect.gen(function* () {
 			const serialized: Record<string, Array<string>> = {}
 			for (const topic of [...byTopic.keys()].sort((left, right) =>
 				left.localeCompare(right),
@@ -193,25 +223,31 @@ export async function loadMatchingPackageSubscriptions(input: {
 					(left, right) => left.localeCompare(right),
 				)
 			}
-			await fillPackageSubscriptionTopicMapFromWakeScan({
+			yield* fillPackageSubscriptionTopicMapFromWakeScan({
 				env: input.env,
 				userId: input.userId,
 				generation,
 				byTopic: serialized,
 				manifestLoadFailures: 0,
 			})
-		} catch (error) {
-			console.warn('package-subscription-topic-map-fill-failed', {
-				userId: input.userId,
-				error,
-			})
-		}
+		}).pipe(
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					console.warn('package-subscription-topic-map-fill-failed', {
+						userId: input.userId,
+						error,
+					})
+				}),
+			),
+		)
 	}
 
 	return { subscriptions, discoveryErrors }
-}
+})
 
-async function loadSubscriptionsForSavedPackages(input: {
+const loadSubscriptionsForSavedPackages = Effect.fn(
+	'package-invocations.admin-package-subscriptions.loadSubscriptionsForSavedPackages',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV'>
 	userId: string
 	topic: string
@@ -220,7 +256,7 @@ async function loadSubscriptionsForSavedPackages(input: {
 	if (input.savedPackages.length === 0) {
 		return { subscriptions: [], discoveryErrors: [] }
 	}
-	const settled = await loadManifestsForSavedPackages({
+	const settled = yield* loadManifestsForSavedPackages({
 		env: input.env,
 		userId: input.userId,
 		savedPackages: input.savedPackages,
@@ -230,13 +266,15 @@ async function loadSubscriptionsForSavedPackages(input: {
 		savedPackages: input.savedPackages,
 		settled,
 	})
-}
+})
 
 /**
  * Packages in any org where a current admin turned on a subscription to
  * `topic`, minus `skipOrgIds`. Per-org load failures are collected.
  */
-async function loadAdminEnabledPackageSubscriptions(input: {
+const loadAdminEnabledPackageSubscriptions = Effect.fn(
+	'package-invocations.admin-package-subscriptions.loadAdminEnabledPackageSubscriptions',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV'>
 	topic: string
 	adminUserIds: ReadonlyArray<string>
@@ -247,11 +285,15 @@ async function loadAdminEnabledPackageSubscriptions(input: {
 	if (input.adminUserIds.length === 0) {
 		return { subscriptions, discoveryErrors }
 	}
-	const targets = await listLiveSubscriptionTargetsForEnablers({
-		db: input.env.APP_DB,
-		topic: input.topic,
-		enablerUserIds: input.adminUserIds,
-	})
+	const targets = yield* legacy(
+		'enablements.listLiveSubscriptionTargetsForEnablers',
+		() =>
+			listLiveSubscriptionTargetsForEnablers({
+				db: input.env.APP_DB,
+				topic: input.topic,
+				enablerUserIds: input.adminUserIds,
+			}),
+	)
 	const packageIdsByOrg = new Map<string, Array<string>>()
 	for (const target of targets) {
 		if (input.skipOrgIds.has(target.orgId)) continue
@@ -260,26 +302,35 @@ async function loadAdminEnabledPackageSubscriptions(input: {
 		packageIdsByOrg.set(target.orgId, packageIds)
 	}
 	const orgIds = [...packageIdsByOrg.keys()]
-	const loaded = await mapSettledInChunks(orgIds, async (orgId) => {
-		let savedPackages: Array<SavedPackageRecord>
-		try {
-			savedPackages = await listSavedPackagesByIds(input.env.APP_DB, {
-				userId: orgId,
-				packageIds: packageIdsByOrg.get(orgId) ?? [],
-			})
-		} catch (error) {
-			if (isMissingSavedPackagesTableError(error)) {
+	const loaded = yield* mapSettledInChunks(orgIds, (orgId) =>
+		Effect.gen(function* () {
+			const savedPackagesAttempt = yield* legacy(
+				'package-registry.listSavedPackagesByIds',
+				() =>
+					listSavedPackagesByIds(input.env.APP_DB, {
+						userId: orgId,
+						packageIds: packageIdsByOrg.get(orgId) ?? [],
+					}),
+			).pipe(
+				Effect.map((value) => ({ ok: true as const, value })),
+				Effect.catch((error) => {
+					if (isMissingSavedPackagesTableError(error)) {
+						return Effect.succeed({ ok: false as const })
+					}
+					return Effect.fail(error)
+				}),
+			)
+			if (!savedPackagesAttempt.ok) {
 				return { subscriptions: [], discoveryErrors: [] }
 			}
-			throw error
-		}
-		return await loadSubscriptionsForSavedPackages({
-			env: input.env,
-			userId: orgId,
-			topic: input.topic,
-			savedPackages,
-		})
-	})
+			return yield* loadSubscriptionsForSavedPackages({
+				env: input.env,
+				userId: orgId,
+				topic: input.topic,
+				savedPackages: savedPackagesAttempt.value,
+			})
+		}),
+	)
 	for (const [index, result] of loaded.entries()) {
 		if (result.status === 'fulfilled') {
 			subscriptions.push(...result.value.subscriptions)
@@ -294,7 +345,7 @@ async function loadAdminEnabledPackageSubscriptions(input: {
 		discoveryErrors.push(result.reason)
 	}
 	return { subscriptions, discoveryErrors }
-}
+})
 
 /**
  * Fans an admin event out to every package, in any org, where someone who
@@ -305,7 +356,9 @@ async function loadAdminEnabledPackageSubscriptions(input: {
  * warn and skip by default; opt-in retry flags reject after all
  * successfully discovered sibling attempts finish.
  */
-export async function dispatchAdminPackageSubscriptionEvent(input: {
+export const dispatchAdminPackageSubscriptionEvent = Effect.fn(
+	'package-invocations.admin-package-subscriptions.dispatchAdminPackageSubscriptionEvent',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV'>
 	baseUrl: string
 	topic: string
@@ -319,31 +372,43 @@ export async function dispatchAdminPackageSubscriptionEvent(input: {
 	retryOnlyPreExecutionInfrastructureFailures?: boolean
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
-	const adminUserIds = await listAdminStableUserIds(input.env.APP_DB)
+	const adminUserIds = yield* legacy('identity.listAdminStableUserIds', () =>
+		listAdminStableUserIds(input.env.APP_DB),
+	)
 	const trustedOrgIds = [...new Set(input.additionalOwnerIds ?? [])]
 	if (adminUserIds.length === 0 && trustedOrgIds.length === 0) {
 		return []
 	}
 	const subscriptions: Array<AdminDispatchTarget> = []
 	const discoveryErrors: Array<unknown> = []
-	const [adminEnabled, ...trusted] = await Promise.allSettled([
+	const discoveryTasks = [
 		loadAdminEnabledPackageSubscriptions({
 			env: input.env,
 			topic: input.topic,
 			adminUserIds,
 			skipOrgIds: new Set(trustedOrgIds),
 		}),
-		...trustedOrgIds.map(
-			async (orgId) =>
-				await loadMatchingPackageSubscriptions({
-					env: input.env,
-					baseUrl: input.baseUrl,
-					userId: orgId,
-					topic: input.topic,
-				}),
+		...trustedOrgIds.map((orgId) =>
+			loadMatchingPackageSubscriptions({
+				env: input.env,
+				baseUrl: input.baseUrl,
+				userId: orgId,
+				topic: input.topic,
+			}),
 		),
-	])
-	for (const [index, result] of [adminEnabled!, ...trusted].entries()) {
+	]
+	const settledDiscovery = yield* Effect.forEach(
+		discoveryTasks,
+		(task) =>
+			task.pipe(
+				Effect.map((value) => ({ status: 'fulfilled' as const, value })),
+				Effect.catch((reason) =>
+					Effect.succeed({ status: 'rejected' as const, reason }),
+				),
+			),
+		{ concurrency: 'unbounded' },
+	)
+	for (const [index, result] of settledDiscovery.entries()) {
 		if (result.status === 'fulfilled') {
 			subscriptions.push(
 				...result.value.subscriptions.map((subscription) =>
@@ -364,50 +429,60 @@ export async function dispatchAdminPackageSubscriptionEvent(input: {
 	}
 	if (subscriptions.length === 0) {
 		if (input.retryDiscoveryFailures && discoveryErrors.length > 0) {
-			throw new Error('Admin package subscription discovery failed.', {
-				cause: discoveryErrors[0],
-			})
+			return yield* Effect.fail(
+				new Error('Admin package subscription discovery failed.', {
+					cause: discoveryErrors[0],
+				}),
+			)
 		}
 		return []
 	}
-	const params = await input.getParams()
-	const invoked = await runQueueableDynamicWorkerWork(
-		async () =>
-			await mapSettledInChunks(
-				subscriptions,
-				async ({ savedPackage, enablerIds }) => {
-					const response = await invokePackageSubscription({
-						env: input.env as Env,
-						baseUrl: input.baseUrl,
-						savedPackage,
-						topic: input.topic,
-						params,
-						idempotencyKey: input.buildIdempotencyKey(savedPackage),
-						source: input.source,
-						actorTokenId: input.actorTokenId,
-						request: { kind: 'platform-event', sourceId: input.source },
-						...(enablerIds ? { enablerIds } : {}),
-						waitUntil: input.waitUntil,
-					})
-					if (response.status < 200 || response.status >= 400) {
-						console.warn('admin-package-subscription-handler-failed', {
-							topic: input.topic,
-							packageId: savedPackage.id,
-							status: response.status,
-						})
-					}
-					return {
-						response,
-						retryableInfrastructureCode:
-							input.retryInvocationInfrastructureFailures
-								? input.retryOnlyPreExecutionInfrastructureFailures
-									? readPreExecutionPackageInvocationInfrastructureCode(
-											response,
-										)
-									: readRetryablePackageInvocationInfrastructureCode(response)
-								: null,
-					}
-				},
+	const params = yield* legacy('admin-package-subscriptions.getParams', () =>
+		Promise.resolve(input.getParams()),
+	)
+	const invoked = yield* legacy(
+		'dynamic-worker-evaluation-budget.runQueueableDynamicWorkerWork',
+		() =>
+			runQueueableDynamicWorkerWork(() =>
+				runEdge(
+					mapSettledInChunks(subscriptions, ({ savedPackage, enablerIds }) =>
+						Effect.gen(function* () {
+							const response = yield* invokePackageSubscription({
+								env: input.env as Env,
+								baseUrl: input.baseUrl,
+								savedPackage,
+								topic: input.topic,
+								params,
+								idempotencyKey: input.buildIdempotencyKey(savedPackage),
+								source: input.source,
+								actorTokenId: input.actorTokenId,
+								request: { kind: 'platform-event', sourceId: input.source },
+								...(enablerIds ? { enablerIds } : {}),
+								waitUntil: input.waitUntil,
+							})
+							if (response.status < 200 || response.status >= 400) {
+								console.warn('admin-package-subscription-handler-failed', {
+									topic: input.topic,
+									packageId: savedPackage.id,
+									status: response.status,
+								})
+							}
+							return {
+								response,
+								retryableInfrastructureCode:
+									input.retryInvocationInfrastructureFailures
+										? input.retryOnlyPreExecutionInfrastructureFailures
+											? readPreExecutionPackageInvocationInfrastructureCode(
+													response,
+												)
+											: readRetryablePackageInvocationInfrastructureCode(
+													response,
+												)
+										: null,
+							}
+						}),
+					),
+				),
 			),
 	)
 	const invocationInfrastructureErrors: Array<unknown> = []
@@ -433,15 +508,19 @@ export async function dispatchAdminPackageSubscriptionEvent(input: {
 		return null
 	})
 	if (input.retryDiscoveryFailures && discoveryErrors.length > 0) {
-		throw new Error('Admin package subscription discovery failed.', {
-			cause: discoveryErrors[0],
-		})
+		return yield* Effect.fail(
+			new Error('Admin package subscription discovery failed.', {
+				cause: discoveryErrors[0],
+			}),
+		)
 	}
 	if (invocationInfrastructureErrors.length > 0) {
-		throw new Error(
-			'Admin package subscription dispatch encountered retryable package invocation infrastructure errors.',
-			{ cause: invocationInfrastructureErrors[0] },
+		return yield* Effect.fail(
+			new Error(
+				'Admin package subscription dispatch encountered retryable package invocation infrastructure errors.',
+				{ cause: invocationInfrastructureErrors[0] },
+			),
 		)
 	}
 	return responses
-}
+})

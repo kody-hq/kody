@@ -1,3 +1,6 @@
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
+
 export const packageSecurityAuditVerdicts = ['pass', 'concerns'] as const
 
 export type PackageSecurityAuditVerdict =
@@ -41,37 +44,43 @@ function mapRow(row: Record<string, unknown>): PackageSecurityAuditRecord {
 	}
 }
 
-export async function insertPackageSecurityAudit(
+export const insertPackageSecurityAudit = Effect.fn(
+	'package-capabilities.security-audits-repo.insertPackageSecurityAudit',
+)(function* (
 	db: D1Database,
 	record: Omit<PackageSecurityAuditRecord, 'createdAt'>,
-): Promise<PackageSecurityAuditRecord> {
+) {
 	const createdAt = record.recordedAt
-	await db
-		.prepare(
-			`INSERT INTO package_security_audits (
+	yield* d1('package-security-audits.insert', () =>
+		db
+			.prepare(
+				`INSERT INTO package_security_audits (
 				id, package_id, owner_user_id, published_commit, fingerprint,
 				verdict, summary, auditor_label, recorded_by_user_id,
 				recorded_at, created_at
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		)
-		.bind(
-			record.id,
-			record.packageId,
-			record.ownerUserId,
-			record.publishedCommit,
-			record.fingerprint,
-			record.verdict,
-			record.summary,
-			record.auditorLabel,
-			record.recordedByUserId,
-			record.recordedAt,
-			createdAt,
-		)
-		.run()
-	return { ...record, createdAt }
-}
+			)
+			.bind(
+				record.id,
+				record.packageId,
+				record.ownerUserId,
+				record.publishedCommit,
+				record.fingerprint,
+				record.verdict,
+				record.summary,
+				record.auditorLabel,
+				record.recordedByUserId,
+				record.recordedAt,
+				createdAt,
+			)
+			.run(),
+	)
+	return { ...record, createdAt } satisfies PackageSecurityAuditRecord
+})
 
-export async function getLatestPackageSecurityAudit(
+export const getLatestPackageSecurityAudit = Effect.fn(
+	'package-capabilities.security-audits-repo.getLatestPackageSecurityAudit',
+)(function* (
 	db: D1Database,
 	input: {
 		packageId: string
@@ -79,10 +88,11 @@ export async function getLatestPackageSecurityAudit(
 		publishedCommit: string
 		fingerprint: string
 	},
-): Promise<PackageSecurityAuditRecord | null> {
-	const row = await db
-		.prepare(
-			`SELECT id, package_id, owner_user_id, published_commit, fingerprint,
+) {
+	const row = yield* d1('package-security-audits.get-latest', () =>
+		db
+			.prepare(
+				`SELECT id, package_id, owner_user_id, published_commit, fingerprint,
 				verdict, summary, auditor_label, recorded_by_user_id,
 				recorded_at, created_at
 			FROM package_security_audits
@@ -90,13 +100,14 @@ export async function getLatestPackageSecurityAudit(
 				AND published_commit = ? AND fingerprint = ?
 			ORDER BY recorded_at DESC
 			LIMIT 1`,
-		)
-		.bind(
-			input.packageId,
-			input.ownerUserId,
-			input.publishedCommit,
-			input.fingerprint,
-		)
-		.first()
+			)
+			.bind(
+				input.packageId,
+				input.ownerUserId,
+				input.publishedCommit,
+				input.fingerprint,
+			)
+			.first(),
+	)
 	return row ? mapRow(row) : null
-}
+})

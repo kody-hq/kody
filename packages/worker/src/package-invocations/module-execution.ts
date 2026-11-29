@@ -1,3 +1,6 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { persistableExecutionArtifacts } from '#mcp/downstream-mcp-result.ts'
@@ -139,7 +142,7 @@ export type SavedPackageModuleRunInput = {
 	 * Artifact already prepared by a host invoke check phase moments
 	 * earlier; skips a second manifest + artifact load.
 	 */
-	preloadedModuleArtifact?: Awaited<
+	preloadedModuleArtifact?: Effect.Success<
 		ReturnType<typeof ensureModuleArtifact>
 	> | null
 	/**
@@ -169,31 +172,37 @@ export type SavedPackageModuleRunInput = {
 	sourceRevision?: PackageSourceRevisionOptions | null
 }
 
-async function requiredExecutorCredentialError(input: {
+const requiredExecutorCredentialError = Effect.fn(
+	'package-invocations.module-execution.requiredExecutorCredentialError',
+)(function* (input: {
 	env: Env
 	callerContext: ReturnType<typeof createMcpCallerContext>
 	packageId: string
 	idempotencyKey: string | null
-}): Promise<PackageInvocationResponse | null> {
+}): Effect.fn.Return<PackageInvocationResponse | null, unknown> {
 	const request = input.callerContext.request
 	if (!request?.actor) return null
 	if (
 		enablementIdOf(request) ||
 		request.credential.kind === 'package-app' ||
-		!(await isPackageCredentialSuppliersEnabled({
-			db: input.env.APP_DB,
-			orgId: request.org.id,
-			request,
-		}))
+		!(yield* legacy('credentials.isPackageCredentialSuppliersEnabled', () =>
+			isPackageCredentialSuppliersEnabled({
+				db: input.env.APP_DB,
+				orgId: request.org.id,
+				request,
+			}),
+		))
 	) {
 		return null
 	}
-	const runNeeds = await loadRunCredentialNeeds({
-		env: input.env,
-		orgId: request.org.id,
-		packageIds: [input.packageId],
-		request,
-	})
+	const runNeeds = yield* legacy('credentials.loadRunCredentialNeeds', () =>
+		loadRunCredentialNeeds({
+			env: input.env,
+			orgId: request.org.id,
+			packageIds: [input.packageId],
+			request,
+		}),
+	)
 	const requiredNeeds = [...runNeeds.values()].filter(
 		(need) => need.supplier === 'executor' && need.required !== false,
 	)
@@ -204,36 +213,45 @@ async function requiredExecutorCredentialError(input: {
 		callerContext: input.callerContext,
 		binding: newRunCredentialClientBinding(),
 		packageId: input.packageId,
-		runNeeds: async () => runNeeds,
+		runNeeds: () => Promise.resolve(runNeeds),
 	}
 	for (const need of requiredNeeds) {
-		try {
-			await openCredentialClient(credentialContext, { key: need.key })
-		} catch (error) {
-			if (!(error instanceof CredentialClientError)) throw error
-			return buildJsonErrorResponse({
-				status: 409,
-				code: 'credential_required',
-				message: `Required credential need "${need.key}" is not connected. Connect need:${need.key} before running this package.`,
-				idempotencyKey: input.idempotencyKey ?? undefined,
-			})
-		}
+		const openResult = yield* legacy('credentials.openCredentialClient', () =>
+			openCredentialClient(credentialContext, { key: need.key }),
+		).pipe(
+			Effect.as<PackageInvocationResponse | null>(null),
+			Effect.catch((error) => {
+				if (!(error instanceof CredentialClientError)) {
+					return Effect.fail(error)
+				}
+				return Effect.succeed(
+					buildJsonErrorResponse({
+						status: 409,
+						code: 'credential_required',
+						message: `Required credential need "${need.key}" is not connected. Connect need:${need.key} before running this package.`,
+						idempotencyKey: input.idempotencyKey ?? undefined,
+					}),
+				)
+			}),
+		)
+		if (openResult) return openResult
 	}
 	return null
-}
+})
 
-export async function runSavedPackageModuleOnce(
+export const runSavedPackageModuleOnce = Effect.fn(
+	'package-invocations.module-execution.runSavedPackageModuleOnce',
+)(function* (
 	input: SavedPackageModuleRunInput,
-): Promise<SavedPackageModuleRunOutcome> {
+): Effect.fn.Return<SavedPackageModuleRunOutcome, never> {
 	let executionStarted = false
-	try {
-		const user = await resolveBackgroundMcpUser(
-			input.env.APP_DB,
-			input.actor.orgId,
+	return yield* Effect.gen(function* () {
+		const user = yield* legacy('identity.resolveBackgroundMcpUser', () =>
+			resolveBackgroundMcpUser(input.env.APP_DB, input.actor.orgId),
 		)
 		const { artifact, source: sourceRow } =
 			input.preloadedModuleArtifact ??
-			(await ensureModuleArtifact({
+			(yield* ensureModuleArtifact({
 				env: input.env,
 				baseUrl: input.baseUrl,
 				savedPackage: input.savedPackage,
@@ -241,14 +259,16 @@ export async function runSavedPackageModuleOnce(
 				userId: input.actor.orgId,
 			}))
 		const executionTarget = input.executionTarget ?? null
+		const artifactSourceId = artifact.packageContext?.sourceId ?? null
 		const repoSource =
-			artifact.packageContext?.sourceId == null ||
-			artifact.packageContext.sourceId === sourceRow.id
+			artifactSourceId == null || artifactSourceId === sourceRow.id
 				? sourceRow
-				: await getEntitySourceByIdForUser(input.env.APP_DB, {
-						id: artifact.packageContext.sourceId,
-						userId: input.actor.orgId,
-					})
+				: yield* legacy('entity-sources.getEntitySourceByIdForUser', () =>
+						getEntitySourceByIdForUser(input.env.APP_DB, {
+							id: artifactSourceId,
+							userId: input.actor.orgId,
+						}),
+					)
 		const resolvedPublishedCommit =
 			artifact.publishedCommit ??
 			(repoSource ? servingCommitForSource(repoSource) : null)
@@ -256,7 +276,7 @@ export async function runSavedPackageModuleOnce(
 		const pinnedCommit = input.sourceRevision?.pinnedCommit ?? null
 		if (pinnedCommit && pinnedCommit !== resolvedPublishedCommit) {
 			return {
-				kind: 'pre-execution-denied',
+				kind: 'pre-execution-denied' as const,
 				response: buildJsonErrorResponse({
 					status: 409,
 					code: sourceRevisionChangedErrorCode,
@@ -275,8 +295,10 @@ export async function runSavedPackageModuleOnce(
 			// webhooks / package-export / subscription / workflow invokes cost
 			// nothing. Failed attempts still count. Distinct from MCP
 			// execute_unique_workers_per_day and scheduled job_runs_per_day.
-			try {
-				const orgRecord = await getOrgById(input.env.APP_DB, input.actor.orgId)
+			const entitlementDenied = yield* Effect.gen(function* () {
+				const orgRecord = yield* legacy('orgs.getOrgById', () =>
+					getOrgById(input.env.APP_DB, input.actor.orgId),
+				)
 				const orgSlug = orgRecord?.slug?.trim() || user.username?.trim() || null
 				const automationSource =
 					input.actor.request.kind === 'schedule'
@@ -287,49 +309,55 @@ export async function runSavedPackageModuleOnce(
 								? 'email'
 								: 'event'
 				const billedActor = backgroundRunBilledActor(input.actor.request)
-				await consumeDailyEntitlement({
-					db: input.env.APP_DB,
-					env: input.env,
-					userId: input.actor.orgId,
-					email: entitlementEmailForOwner({ user }, input.actor.orgId),
-					resource: automationInvocationsPerDayResource,
-					orgBudget: billedActor
-						? {
-								orgId: input.actor.orgId,
-								orgSlug,
-								actorUserId: billedActor.userId,
-								actorUsername: billedActor.username,
-							}
-						: {
-								orgId: input.actor.orgId,
-								orgSlug,
-								automationSource,
-								actorUserId: null,
-							},
-				})
-			} catch (error) {
-				if (
-					isEntitlementLimitError(error) ||
-					isComputeOverageLimitError(error) ||
-					isBudgetLimitError(error)
-				) {
-					return {
-						kind: 'pre-execution-denied',
-						response: buildJsonErrorResponse({
-							status: 429,
-							code: isEntitlementLimitError(error)
-								? entitlementLimitErrorCode
-								: isBudgetLimitError(error)
-									? budgetLimitErrorCode
-									: computeOverageLimitErrorCode,
-							message: error.message,
-							idempotencyKey: input.idempotencyKey ?? undefined,
-							details: error.details,
-						}),
+				yield* legacy('entitlements.consumeDailyEntitlement', () =>
+					consumeDailyEntitlement({
+						db: input.env.APP_DB,
+						env: input.env,
+						userId: input.actor.orgId,
+						email: entitlementEmailForOwner({ user }, input.actor.orgId),
+						resource: automationInvocationsPerDayResource,
+						orgBudget: billedActor
+							? {
+									orgId: input.actor.orgId,
+									orgSlug,
+									actorUserId: billedActor.userId,
+									actorUsername: billedActor.username,
+								}
+							: {
+									orgId: input.actor.orgId,
+									orgSlug,
+									automationSource,
+									actorUserId: null,
+								},
+					}),
+				)
+				return null as SavedPackageModuleRunOutcome | null
+			}).pipe(
+				Effect.catch((error) => {
+					if (
+						isEntitlementLimitError(error) ||
+						isComputeOverageLimitError(error) ||
+						isBudgetLimitError(error)
+					) {
+						return Effect.succeed<SavedPackageModuleRunOutcome | null>({
+							kind: 'pre-execution-denied',
+							response: buildJsonErrorResponse({
+								status: 429,
+								code: isEntitlementLimitError(error)
+									? entitlementLimitErrorCode
+									: isBudgetLimitError(error)
+										? budgetLimitErrorCode
+										: computeOverageLimitErrorCode,
+								message: error.message,
+								idempotencyKey: input.idempotencyKey ?? undefined,
+								details: error.details,
+							}),
+						})
 					}
-				}
-				throw error
-			}
+					return Effect.fail(error)
+				}),
+			)
+			if (entitlementDenied) return entitlementDenied
 		}
 		const callerContext = createMcpCallerContext({
 			baseUrl: input.baseUrl,
@@ -360,14 +388,17 @@ export async function runSavedPackageModuleOnce(
 			kodyId: input.savedPackage.kodyId,
 			sourceId: input.savedPackage.sourceId,
 		}
-		const missingCredential = await requiredExecutorCredentialError({
+		const missingCredential = yield* requiredExecutorCredentialError({
 			env: input.env,
 			callerContext,
 			packageId: packageContext.packageId,
 			idempotencyKey: input.idempotencyKey,
 		})
 		if (missingCredential) {
-			return { kind: 'pre-execution-denied', response: missingCredential }
+			return {
+				kind: 'pre-execution-denied' as const,
+				response: missingCredential,
+			}
 		}
 		const externalHandle = input.externalRunRecordHandle ?? null
 		if (externalHandle) {
@@ -407,167 +438,206 @@ export async function runSavedPackageModuleOnce(
 						callerContext.request,
 					)
 		executionStarted = true
-		const executionResult = await runBundledModuleWithRegistry(
-			input.env,
-			callerContext,
-			{
-				mainModule: artifact.mainModule,
-				modules: artifact.modules,
-				dependencies: artifact.dependencies,
-				...(artifact.packageBindingRewrite === undefined
-					? {}
-					: { packageBindingRewrite: artifact.packageBindingRewrite }),
-			},
-			input.params,
-			{
-				executorTimeoutMs: input.executorTimeoutMs,
-				signal: input.signal,
-				...(input.executionRouting || executionTarget
-					? {
-							resolveExecutionRouting: async () => {
-								const routing =
-									input.executionRouting ??
-									(executionTarget
-										? await resolvePackageAutomationRouting({
-												env: input.env,
-												orgId: input.actor.orgId,
-												packageId: input.savedPackage.id,
-												sourceId: input.savedPackage.sourceId,
-												target: executionTarget,
-											})
-										: null)
-								const parentHandle =
-									externalHandle ?? input.parentRunHandle ?? null
-								return routing
-									? {
-											...routing,
-											parentRunRecord: parentHandle?.context ?? null,
-											parentRunId: parentHandle?.id ?? null,
+		const executionResult = yield* legacy(
+			'run-kody-registry.runBundledModuleWithRegistry',
+			() =>
+				runBundledModuleWithRegistry(
+					input.env,
+					callerContext,
+					{
+						mainModule: artifact.mainModule,
+						modules: artifact.modules,
+						dependencies: artifact.dependencies,
+						...(artifact.packageBindingRewrite === undefined
+							? {}
+							: { packageBindingRewrite: artifact.packageBindingRewrite }),
+					},
+					input.params,
+					{
+						executorTimeoutMs: input.executorTimeoutMs,
+						signal: input.signal,
+						...(input.executionRouting || executionTarget
+							? {
+									resolveExecutionRouting: () =>
+										runEdge(
+											Effect.gen(function* () {
+												const routing =
+													input.executionRouting ??
+													(executionTarget
+														? yield* resolvePackageAutomationRouting({
+																env: input.env,
+																orgId: input.actor.orgId,
+																packageId: input.savedPackage.id,
+																sourceId: input.savedPackage.sourceId,
+																target: executionTarget,
+															})
+														: null)
+												const parentHandle =
+													externalHandle ?? input.parentRunHandle ?? null
+												return routing
+													? {
+															...routing,
+															parentRunRecord: parentHandle?.context ?? null,
+															parentRunId: parentHandle?.id ?? null,
+														}
+													: null
+											}),
+										),
+								}
+							: {}),
+						// No ambient `storage` binding: package code reaches its bucket via
+						// `packageStorage()` (granted through packageContext below). Legacy
+						// ambient use gets the structured runtime_helper_unbound hint.
+						// Keyed callers own their run record (claimed with the ledger row);
+						// the registry must not begin/finish a second one for this run.
+						// Still pass the observed surface so UWD is not inferred as
+						// package_export for subscription / webhook keyed runs.
+						// Permanent: stored data or clients from before this change still exist.
+						runRecord: externalHandle ? null : runRecord,
+						runSurface:
+							runRecord?.surface ??
+							resolveInvocationMeteringSurface({
+								selector: input.moduleSelector,
+								source: input.source,
+							}),
+						emailTools: {
+							getMessage: (messageId) =>
+								runEdge(
+									Effect.gen(function* () {
+										yield* legacy(
+											'authorization.authorize',
+											requireRunEmailRead,
+										)
+										const loaded = yield* legacy(
+											'email.getEmailMessageWithAttachmentsById',
+											() =>
+												getEmailMessageWithAttachmentsById({
+													env: input.env,
+													db: input.env.APP_DB,
+													userId: input.actor.orgId,
+													messageId,
+												}),
+										)
+										if (!loaded) {
+											return yield* Effect.fail(
+												new Error(`Email message not found: ${messageId}`),
+											)
 										}
-									: null
-							},
-						}
-					: {}),
-				// No ambient `storage` binding: package code reaches its bucket via
-				// `packageStorage()` (granted through packageContext below). Legacy
-				// ambient use gets the structured runtime_helper_unbound hint.
-				// Keyed callers own their run record (claimed with the ledger row);
-				// the registry must not begin/finish a second one for this run.
-				// Still pass the observed surface so UWD is not inferred as
-				// package_export for subscription / webhook keyed runs.
-				// Permanent: stored data or clients from before this change still exist.
-				runRecord: externalHandle ? null : runRecord,
-				runSurface:
-					runRecord?.surface ??
-					resolveInvocationMeteringSurface({
-						selector: input.moduleSelector,
-						source: input.source,
-					}),
-				emailTools: {
-					getMessage: async (messageId) => {
-						await requireRunEmailRead()
-						const loaded = await getEmailMessageWithAttachmentsById({
-							env: input.env,
-							db: input.env.APP_DB,
-							userId: input.actor.orgId,
-							messageId,
-						})
-						if (!loaded) {
-							throw new Error(`Email message not found: ${messageId}`)
-						}
-						return {
-							id: loaded.message.id,
-							direction: loaded.message.direction,
-							inbox_id: loaded.message.inboxId,
-							thread_id: loaded.message.threadId,
-							from_address: loaded.message.fromAddress,
-							envelope_from: loaded.message.envelopeFrom,
-							to_addresses: loaded.message.toAddresses,
-							cc_addresses: loaded.message.ccAddresses,
-							bcc_addresses: loaded.message.bccAddresses,
-							reply_to_addresses: loaded.message.replyToAddresses,
-							subject: loaded.message.subject,
-							message_id_header: loaded.message.messageIdHeader,
-							in_reply_to_header: loaded.message.inReplyToHeader,
-							references: loaded.message.references,
-							headers: loaded.message.headers,
-							auth_results: loaded.message.authResults,
-							text_body: loaded.message.textBody,
-							html_body: loaded.message.htmlBody,
-							raw_size: loaded.message.rawSize,
-							processing_status: loaded.message.processingStatus,
-							provider_message_id: loaded.message.providerMessageId,
-							delivery_status: loaded.message.deliveryStatus,
-							delivery_status_at: loaded.message.deliveryStatusAt,
-							error: loaded.message.error,
-							received_at: loaded.message.receivedAt,
-							sent_at: loaded.message.sentAt,
-							created_at: loaded.message.createdAt,
-							updated_at: loaded.message.updatedAt,
-							attachments: loaded.attachments.map((attachment) => ({
-								id: attachment.id,
-								filename: attachment.filename,
-								content_type: attachment.contentType,
-								content_id: attachment.contentId,
-								disposition: attachment.disposition,
-								size: attachment.size,
-								storage_kind: attachment.storageKind,
-								storage_key: attachment.storageKey,
-								created_at: attachment.createdAt,
-							})),
-						}
+										return {
+											id: loaded.message.id,
+											direction: loaded.message.direction,
+											inbox_id: loaded.message.inboxId,
+											thread_id: loaded.message.threadId,
+											from_address: loaded.message.fromAddress,
+											envelope_from: loaded.message.envelopeFrom,
+											to_addresses: loaded.message.toAddresses,
+											cc_addresses: loaded.message.ccAddresses,
+											bcc_addresses: loaded.message.bccAddresses,
+											reply_to_addresses: loaded.message.replyToAddresses,
+											subject: loaded.message.subject,
+											message_id_header: loaded.message.messageIdHeader,
+											in_reply_to_header: loaded.message.inReplyToHeader,
+											references: loaded.message.references,
+											headers: loaded.message.headers,
+											auth_results: loaded.message.authResults,
+											text_body: loaded.message.textBody,
+											html_body: loaded.message.htmlBody,
+											raw_size: loaded.message.rawSize,
+											processing_status: loaded.message.processingStatus,
+											provider_message_id: loaded.message.providerMessageId,
+											delivery_status: loaded.message.deliveryStatus,
+											delivery_status_at: loaded.message.deliveryStatusAt,
+											error: loaded.message.error,
+											received_at: loaded.message.receivedAt,
+											sent_at: loaded.message.sentAt,
+											created_at: loaded.message.createdAt,
+											updated_at: loaded.message.updatedAt,
+											attachments: loaded.attachments.map((attachment) => ({
+												id: attachment.id,
+												filename: attachment.filename,
+												content_type: attachment.contentType,
+												content_id: attachment.contentId,
+												disposition: attachment.disposition,
+												size: attachment.size,
+												storage_kind: attachment.storageKind,
+												storage_key: attachment.storageKey,
+												created_at: attachment.createdAt,
+											})),
+										}
+									}),
+								),
+							getAttachment: (attachmentId) =>
+								runEdge(
+									Effect.gen(function* () {
+										yield* legacy(
+											'authorization.authorize',
+											requireRunEmailRead,
+										)
+										const attachment = yield* legacy(
+											'email.getEmailAttachmentById',
+											() =>
+												getEmailAttachmentById({
+													env: input.env,
+													db: input.env.APP_DB,
+													blobs: input.env.EMAIL_BLOBS,
+													userId: input.actor.orgId,
+													attachmentId,
+												}),
+										)
+										if (!attachment) {
+											return yield* Effect.fail(
+												new Error(
+													`Email attachment not found: ${attachmentId}`,
+												),
+											)
+										}
+										const message = yield* legacy(
+											'email.getInternalEmailMessageById',
+											() =>
+												getInternalEmailMessageById({
+													env: input.env,
+													ownerId: input.actor.orgId,
+													messageId: attachment.messageId,
+												}),
+										)
+										if (!message) {
+											return yield* Effect.fail(
+												new Error(
+													`Email message not found for attachment: ${attachment.messageId}`,
+												),
+											)
+										}
+										return {
+											id: attachment.id,
+											message_id: attachment.messageId,
+											filename: attachment.filename,
+											content_type: attachment.contentType,
+											content_id: attachment.contentId,
+											disposition: attachment.disposition,
+											size: attachment.size,
+											storage_kind: attachment.storageKind,
+											storage_key: attachment.storageKey,
+											created_at: attachment.createdAt,
+											message: {
+												id: message.id,
+												message_id_header: message.messageIdHeader,
+												subject: message.subject,
+											},
+											content: attachment.content,
+											content_base64: attachment.contentBase64,
+										}
+									}),
+								),
+						},
+						packageContext,
+						packageInvokeDepth: input.runtimeInvokeDepth ?? 0,
+						waitUntil: input.waitUntil,
 					},
-					getAttachment: async (attachmentId) => {
-						await requireRunEmailRead()
-						const attachment = await getEmailAttachmentById({
-							env: input.env,
-							db: input.env.APP_DB,
-							blobs: input.env.EMAIL_BLOBS,
-							userId: input.actor.orgId,
-							attachmentId,
-						})
-						if (!attachment) {
-							throw new Error(`Email attachment not found: ${attachmentId}`)
-						}
-						const message = await getInternalEmailMessageById({
-							env: input.env,
-							ownerId: input.actor.orgId,
-							messageId: attachment.messageId,
-						})
-						if (!message) {
-							throw new Error(
-								`Email message not found for attachment: ${attachment.messageId}`,
-							)
-						}
-						return {
-							id: attachment.id,
-							message_id: attachment.messageId,
-							filename: attachment.filename,
-							content_type: attachment.contentType,
-							content_id: attachment.contentId,
-							disposition: attachment.disposition,
-							size: attachment.size,
-							storage_kind: attachment.storageKind,
-							storage_key: attachment.storageKey,
-							created_at: attachment.createdAt,
-							message: {
-								id: message.id,
-								message_id_header: message.messageIdHeader,
-								subject: message.subject,
-							},
-							content: attachment.content,
-							content_base64: attachment.contentBase64,
-						}
-					},
-				},
-				packageContext,
-				packageInvokeDepth: input.runtimeInvokeDepth ?? 0,
-				waitUntil: input.waitUntil,
-			},
+				),
 		)
 		if (executionResult.error) {
 			return {
-				kind: 'failed',
+				kind: 'failed' as const,
 				response: buildExecutionErrorResponse({
 					savedPackage: input.savedPackage,
 					invocationName: input.invocationName,
@@ -585,7 +655,7 @@ export async function runSavedPackageModuleOnce(
 			executionResult.result,
 		)
 		return {
-			kind: 'completed',
+			kind: 'completed' as const,
 			response: buildExecutionSuccessResponse({
 				savedPackage: input.savedPackage,
 				invocationName: input.invocationName,
@@ -600,63 +670,65 @@ export async function runSavedPackageModuleOnce(
 			logs: executionResult.logs ?? [],
 			result: persistedArtifacts.result,
 		}
-	} catch (error) {
-		if (isAccountSuspendedError(error)) {
-			return {
+	}).pipe(
+		Effect.catch((error): Effect.Effect<SavedPackageModuleRunOutcome> => {
+			if (isAccountSuspendedError(error)) {
+				return Effect.succeed({
+					kind: 'failed',
+					response: buildJsonErrorResponse({
+						status: 403,
+						code: error.code,
+						message: error.message,
+						idempotencyKey: input.idempotencyKey ?? undefined,
+					}),
+					logs: [],
+					error,
+				})
+			}
+			if (
+				!executionStarted &&
+				!isMissingPackageModuleError(error) &&
+				isTransientModuleArtifactError(error)
+			) {
+				return Effect.succeed({
+					kind: 'artifact-unavailable',
+					response: buildJsonErrorResponse({
+						status: 503,
+						code: 'artifact_preparation_failed',
+						message:
+							'Package artifact preparation failed before execution. Please retry.',
+						idempotencyKey: input.idempotencyKey ?? undefined,
+					}),
+					error,
+				})
+			}
+			if (isMissingPackageModuleError(error)) {
+				return Effect.succeed({
+					kind: 'failed',
+					response: buildJsonErrorResponse({
+						status: 404,
+						code: input.notFoundCode,
+						message: getErrorMessage(error),
+						idempotencyKey: input.idempotencyKey ?? undefined,
+					}),
+					logs: [],
+					error,
+				})
+			}
+			return Effect.succeed({
 				kind: 'failed',
 				response: buildJsonErrorResponse({
-					status: 403,
-					code: error.code,
-					message: error.message,
-					idempotencyKey: input.idempotencyKey ?? undefined,
-				}),
-				logs: [],
-				error,
-			}
-		}
-		if (
-			!executionStarted &&
-			!isMissingPackageModuleError(error) &&
-			isTransientModuleArtifactError(error)
-		) {
-			return {
-				kind: 'artifact-unavailable',
-				response: buildJsonErrorResponse({
-					status: 503,
-					code: 'artifact_preparation_failed',
-					message:
-						'Package artifact preparation failed before execution. Please retry.',
-					idempotencyKey: input.idempotencyKey ?? undefined,
-				}),
-				error,
-			}
-		}
-		if (isMissingPackageModuleError(error)) {
-			return {
-				kind: 'failed',
-				response: buildJsonErrorResponse({
-					status: 404,
-					code: input.notFoundCode,
+					status: 500,
+					code: 'invocation_failed',
 					message: getErrorMessage(error),
 					idempotencyKey: input.idempotencyKey ?? undefined,
 				}),
 				logs: [],
 				error,
-			}
-		}
-		return {
-			kind: 'failed',
-			response: buildJsonErrorResponse({
-				status: 500,
-				code: 'invocation_failed',
-				message: getErrorMessage(error),
-				idempotencyKey: input.idempotencyKey ?? undefined,
-			}),
-			logs: [],
-			error,
-		}
-	}
-}
+			})
+		}),
+	)
+})
 
 /**
  * Key-less (lean) invocation path: contract-checked upstream, executed in the
@@ -665,17 +737,19 @@ export async function runSavedPackageModuleOnce(
  * ephemeral counterpart to `invokeSavedPackageModule` (the keyed,
  * exactly-once path).
  */
-export async function runSavedPackageModuleEphemeral(
+export const runSavedPackageModuleEphemeral = Effect.fn(
+	'package-invocations.module-execution.runSavedPackageModuleEphemeral',
+)(function* (
 	input: Omit<
 		SavedPackageModuleRunInput,
 		'idempotencyKey' | 'invocationId' | 'externalRunRecordHandle'
 	>,
-): Promise<PackageInvocationResponse> {
-	const outcome = await runSavedPackageModuleOnce({
+): Effect.fn.Return<PackageInvocationResponse, never> {
+	const outcome = yield* runSavedPackageModuleOnce({
 		...input,
 		idempotencyKey: null,
 		invocationId: null,
 		externalRunRecordHandle: null,
 	})
 	return outcome.response
-}
+})

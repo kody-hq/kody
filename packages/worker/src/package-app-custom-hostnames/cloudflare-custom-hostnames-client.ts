@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import {
 	CloudflareApiError,
 	CloudflareRestClient,
@@ -241,50 +243,79 @@ export class CloudflareCustomHostnamesClient {
 		return `${this.collectionPath()}/${assertCustomHostnameId(id)}`
 	}
 
-	async addCustomHostname(input: {
+	addCustomHostname(input: {
 		hostname: string
 		sslMethod?: CustomHostnameSslMethod
-	}): Promise<CloudflareCustomHostnameResult> {
-		const hostname = input.hostname.trim().toLowerCase()
-		if (!hostname) {
-			throw new Error('hostname is required to add a custom hostname.')
-		}
-		const sslMethod = input.sslMethod ?? 'http'
-		switch (sslMethod) {
-			case 'http':
-			case 'txt':
-				break
-			default: {
-				sslMethod satisfies never
-				throw new Error('sslMethod must be http or txt.')
+	}): Effect.Effect<CloudflareCustomHostnameResult, unknown> {
+		const self = this
+		return Effect.gen(function* () {
+			const hostname = input.hostname.trim().toLowerCase()
+			if (!hostname) {
+				return yield* Effect.fail(
+					new Error('hostname is required to add a custom hostname.'),
+				)
 			}
-		}
-		const response = await this.client.rawRequest({
-			method: 'POST',
-			path: this.collectionPath(),
-			body: {
-				hostname,
-				ssl: {
-					method: sslMethod,
-					type: 'dv',
-				},
-			},
-		})
-		return readCustomHostnameResult(response.body, response.status)
+			const sslMethod = input.sslMethod ?? 'http'
+			switch (sslMethod) {
+				case 'http':
+				case 'txt':
+					break
+				default: {
+					sslMethod satisfies never
+					return yield* Effect.fail(new Error('sslMethod must be http or txt.'))
+				}
+			}
+			const response = yield* legacy('cloudflare-rest-client.rawRequest', () =>
+				self.client.rawRequest({
+					method: 'POST',
+					path: self.collectionPath(),
+					body: {
+						hostname,
+						ssl: {
+							method: sslMethod,
+							type: 'dv',
+						},
+					},
+				}),
+			)
+			return yield* Effect.try({
+				try: () => readCustomHostnameResult(response.body, response.status),
+				catch: (cause) => cause,
+			})
+		}).pipe(
+			Effect.withSpan('package-app-custom-hostnames.client.addCustomHostname'),
+		)
 	}
 
-	async getCustomHostname(input: {
+	getCustomHostname(input: {
 		id: string
-	}): Promise<CloudflareCustomHostnameResult | { alreadyGone: true }> {
-		const response = await this.client.rawRequest({
-			method: 'GET',
-			path: this.hostnamePath(input.id),
-		})
-		// Cloudflare maps missing custom hostnames to HTTP 404 + error code 1436.
-		if (isMissingCustomHostname404(response)) {
-			return { alreadyGone: true }
-		}
-		return readCustomHostnameResult(response.body, response.status)
+	}): Effect.Effect<
+		CloudflareCustomHostnameResult | { alreadyGone: true },
+		unknown
+	> {
+		const self = this
+		return Effect.gen(function* () {
+			const path = yield* Effect.try({
+				try: () => self.hostnamePath(input.id),
+				catch: (cause) => cause,
+			})
+			const response = yield* legacy('cloudflare-rest-client.rawRequest', () =>
+				self.client.rawRequest({
+					method: 'GET',
+					path,
+				}),
+			)
+			// Cloudflare maps missing custom hostnames to HTTP 404 + error code 1436.
+			if (isMissingCustomHostname404(response)) {
+				return { alreadyGone: true as const }
+			}
+			return yield* Effect.try({
+				try: () => readCustomHostnameResult(response.body, response.status),
+				catch: (cause) => cause,
+			})
+		}).pipe(
+			Effect.withSpan('package-app-custom-hostnames.client.getCustomHostname'),
+		)
 	}
 
 	/**
@@ -292,26 +323,43 @@ export class CloudflareCustomHostnamesClient {
 	 * from an intermediary) means it is already gone — treat as success so
 	 * local cleanup can proceed. Other 404s still surface as API errors.
 	 */
-	async deleteCustomHostname(input: {
+	deleteCustomHostname(input: {
 		id: string
-	}): Promise<CloudflareCustomHostnameResult | { alreadyGone: true }> {
-		try {
-			const response = await this.client.rawRequest({
-				method: 'DELETE',
-				path: this.hostnamePath(input.id),
+	}): Effect.Effect<
+		CloudflareCustomHostnameResult | { alreadyGone: true },
+		unknown
+	> {
+		const self = this
+		return Effect.gen(function* () {
+			const path = yield* Effect.try({
+				try: () => self.hostnamePath(input.id),
+				catch: (cause) => cause,
 			})
+			const response = yield* legacy('cloudflare-rest-client.rawRequest', () =>
+				self.client.rawRequest({
+					method: 'DELETE',
+					path,
+				}),
+			)
 			if (isMissingCustomHostname404(response) || response.status === 404) {
 				// Idempotent delete: any 404 after a successful parse path means gone.
 				// Prefer 1436 when present; bare 404 still allows local cleanup.
-				return { alreadyGone: true }
+				return { alreadyGone: true as const }
 			}
-			return readCustomHostnameResult(response.body, response.status)
-		} catch (error) {
-			if (error instanceof CloudflareApiError && error.status === 404) {
-				return { alreadyGone: true }
-			}
-			throw error
-		}
+			return yield* Effect.try({
+				try: () => readCustomHostnameResult(response.body, response.status),
+				catch: (cause) => cause,
+			})
+		}).pipe(
+			Effect.catch((error) =>
+				error instanceof CloudflareApiError && error.status === 404
+					? Effect.succeed({ alreadyGone: true as const })
+					: Effect.fail(error),
+			),
+			Effect.withSpan(
+				'package-app-custom-hostnames.client.deleteCustomHostname',
+			),
+		)
 	}
 }
 

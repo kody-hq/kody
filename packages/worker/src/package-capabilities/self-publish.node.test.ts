@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { buildSelfPublishBlockerDetail } from './self-publish-blocker-detail.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -35,14 +37,20 @@ vi.mock('#worker/credentials/credential-needs-closure.ts', () => ({
 }))
 vi.mock('./capability-approval-service.ts', () => ({
 	approvePackageCapabilitySet: (...args: Array<unknown>) =>
-		mockModule.approvePackageCapabilitySet(...args),
+		Effect.tryPromise(() =>
+			Promise.resolve(mockModule.approvePackageCapabilitySet(...args)),
+		),
 }))
 vi.mock('./went-public-approval.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof WentPublicApproval>()),
 	enqueueWentPublicApproval: (...args: Array<unknown>) =>
-		mockModule.enqueueWentPublicApproval(...args),
+		Effect.tryPromise(() =>
+			Promise.resolve(mockModule.enqueueWentPublicApproval(...args)),
+		),
 	setSelfPublishMark: (...args: Array<unknown>) =>
-		mockModule.setSelfPublishMark(...args),
+		Effect.tryPromise(() =>
+			Promise.resolve(mockModule.setSelfPublishMark(...args)),
+		),
 }))
 vi.mock('#app/account-package-approval-requests.ts', () => ({
 	approveWentPublicRequest: (...args: Array<unknown>) =>
@@ -50,14 +58,16 @@ vi.mock('#app/account-package-approval-requests.ts', () => ({
 }))
 vi.mock('./security-audit-state.ts', () => ({
 	loadCurrentPackageSecurityAudit: (...args: Array<unknown>) =>
-		mockModule.loadCurrentPackageSecurityAudit(...args),
+		Effect.tryPromise(() =>
+			Promise.resolve(mockModule.loadCurrentPackageSecurityAudit(...args)),
+		),
 }))
 vi.mock('./package-storage-use.ts', () => ({
-	findPublishedPackageStorageMatches: vi.fn(async () => []),
-	publishedPackageUsesStorage: vi.fn(async () => false),
-	sourceFilesUsePackageStorage: vi.fn(() => false),
-	findPackageStorageMatchesInFiles: vi.fn(() => []),
-	findPackageStorageMatchesInSource: vi.fn(() => []),
+	findPublishedPackageStorageMatches: vi.fn(() => Effect.succeed([])),
+	publishedPackageUsesStorage: vi.fn(() => Effect.succeed(false)),
+	sourceFilesUsePackageStorage: vi.fn(() => Effect.succeed(false)),
+	findPackageStorageMatchesInFiles: vi.fn(() => Effect.succeed([])),
+	findPackageStorageMatchesInSource: vi.fn(() => Effect.succeed([])),
 }))
 vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof Authorize>()),
@@ -70,11 +80,20 @@ vi.mock('#worker/orgs/org-audit.ts', () => ({
 }))
 
 const {
-	attemptSelfPublish,
-	evaluateSelfPublish,
-	selfPublishPackage,
+	attemptSelfPublish: attemptSelfPublishEffect,
+	evaluateSelfPublish: evaluateSelfPublishEffect,
+	selfPublishPackage: selfPublishPackageEffect,
 	selfPublishAuditAction,
 } = await import('./self-publish.ts')
+const attemptSelfPublish = (
+	...args: Parameters<typeof attemptSelfPublishEffect>
+) => runEdge(attemptSelfPublishEffect(...args))
+const evaluateSelfPublish = (
+	...args: Parameters<typeof evaluateSelfPublishEffect>
+) => runEdge(evaluateSelfPublishEffect(...args))
+const selfPublishPackage = (
+	...args: Parameters<typeof selfPublishPackageEffect>
+) => runEdge(selfPublishPackageEffect(...args))
 const { AuthorizationError } =
 	await import('#worker/authorization/authorize.ts')
 

@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { publishOffloadLimits } from './policy.ts'
 
@@ -31,23 +33,29 @@ beforeEach(() => {
 })
 
 vi.mock('./store.ts', () => ({
-	getPublishBuild: async () => ({
-		id: 'pb_1',
-		source_id: 'src_1',
-		commit_sha: commit,
-		origin: 'cli',
-		context_name: null,
-		document_sha256: 'e'.repeat(64),
-	}),
-	readPublishBuildDocument: async () => ({ kind: 'ok', value: state.document }),
-	finishPublishBuild: (input: unknown) => finished(input),
+	getPublishBuild: () =>
+		Effect.succeed({
+			id: 'pb_1',
+			source_id: 'src_1',
+			commit_sha: commit,
+			origin: 'cli',
+			context_name: null,
+			document_sha256: 'e'.repeat(64),
+		}),
+	readPublishBuildDocument: () =>
+		Effect.succeed({ kind: 'ok', value: state.document }),
+	finishPublishBuild: (input: unknown) =>
+		Effect.tryPromise({
+			try: () => Promise.resolve(finished(input)),
+			catch: (error) => error,
+		}),
 	publishBuildBlobKey: (buildId: string, sha: string) =>
 		`publish-builds/${buildId}/blobs/${sha}`,
 }))
 vi.mock('./verify.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('./verify.ts')>()),
 	assertSupportedBuilderVersion: () => {},
-	verifySourceManifest: async () => {},
+	verifySourceManifest: () => Effect.void,
 	matchUploadedTargets: (input: { expected: Array<unknown> }) =>
 		input.expected.map((target) => ({
 			target,
@@ -61,7 +69,7 @@ vi.mock('#worker/package-runtime/module-graph-workspace.ts', () => ({
 	resolveKodyDependenciesForEntryPoint: vi.fn(async () => []),
 }))
 vi.mock('./link-dependencies.ts', () => ({
-	collectLinkedPackageImports: vi.fn(async () => new Map()),
+	collectLinkedPackageImports: vi.fn(() => Effect.succeed(new Map())),
 	linkUploadedPackageImports: vi.fn(),
 }))
 
@@ -69,7 +77,11 @@ vi.mock('#worker/package-runtime/package-wasm-flag.ts', () => ({
 	isPackageWasmModulesEnabledForOwner: vi.fn(async () => false),
 }))
 
-const { persistUploadedPublishBuild } = await import('./persist-uploaded.ts')
+const { persistUploadedPublishBuild: persistUploadedPublishBuildEffect } =
+	await import('./persist-uploaded.ts')
+const persistUploadedPublishBuild = (
+	...args: Parameters<typeof persistUploadedPublishBuildEffect>
+) => runEdge(persistUploadedPublishBuildEffect(...args))
 
 function persist(bucket: unknown) {
 	return persistUploadedPublishBuild({

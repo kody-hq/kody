@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import type * as OwnerEmails from '#worker/orgs/owner-emails.ts'
 import type * as SendPolicy from '#worker/email/transactional-send-policy.ts'
@@ -32,7 +34,8 @@ vi.mock('#worker/email/transactional-send-policy.ts', () => ({
 }))
 
 vi.mock('./held-for-approval.ts', () => ({
-	loadHeldForApproval: (input: unknown) => loadHeldForApproval(input),
+	loadHeldForApproval: (input: unknown) =>
+		Effect.tryPromise(() => loadHeldForApproval(input)),
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
@@ -43,8 +46,11 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 	}),
 }))
 
-const { notifyOwnersOfHeldPublish } =
+const { notifyOwnersOfHeldPublish: notifyOwnersOfHeldPublishEffect } =
 	await import('./held-for-approval-notice.ts')
+const notifyOwnersOfHeldPublish = (
+	...args: Parameters<typeof notifyOwnersOfHeldPublishEffect>
+) => runEdge(notifyOwnersOfHeldPublishEffect(...args))
 
 const env = {
 	APP_DB: {},

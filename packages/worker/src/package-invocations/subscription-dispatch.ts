@@ -1,6 +1,11 @@
 import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { queueSend } from '@kody-internal/shared/effect/outbound.ts'
 import { listJsonSchemaSubsetValueErrors } from '@kody-internal/shared/json-schema-subset.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
+import * as DateTime from 'effect/DateTime'
+import * as Effect from 'effect/Effect'
 import { runQueueableDynamicWorkerWork } from '#worker/dynamic-worker-evaluation-budget.ts'
 import type { createMcpCallerContext } from '#mcp/context.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
@@ -94,15 +99,19 @@ function parsePackageEventDispatchInput(rawInput: PackageEventDispatchInput) {
 	}
 }
 
-async function buildPackageEventSubscriptionIdempotencyKey(input: {
+const buildPackageEventSubscriptionIdempotencyKey = Effect.fn(
+	'package-invocations.subscription-dispatch.buildPackageEventSubscriptionIdempotencyKey',
+)(function* (input: {
 	sourcePackageId: string
 	subscriberPackageId: string
 	topic: string
 	idempotencyKey: string
 }) {
-	const digest = await crypto.subtle.digest(
-		'SHA-256',
-		new TextEncoder().encode(canonicalJsonStringify(input)),
+	const digest = yield* legacy('crypto.subtle.digest', () =>
+		crypto.subtle.digest(
+			'SHA-256',
+			new TextEncoder().encode(canonicalJsonStringify(input)),
+		),
 	)
 	return [
 		'pkgevent',
@@ -111,7 +120,7 @@ async function buildPackageEventSubscriptionIdempotencyKey(input: {
 		input.topic,
 		toHex(new Uint8Array(digest)).slice(0, 24),
 	].join(':')
-}
+})
 
 function readInvocationError(response: PackageInvocationResponse) {
 	const errorRecord =
@@ -143,7 +152,9 @@ export function packageEventFiltersMatchPayload(input: {
 	)
 }
 
-async function loadMatchingPackageEventSubscriptions(input: {
+const loadMatchingPackageEventSubscriptions = Effect.fn(
+	'package-invocations.subscription-dispatch.loadMatchingPackageEventSubscriptions',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	userId: string
@@ -151,16 +162,18 @@ async function loadMatchingPackageEventSubscriptions(input: {
 	payload: Record<string, unknown>
 }) {
 	const { subscriptions, discoveryErrors } =
-		await loadMatchingPackageSubscriptions({
+		yield* loadMatchingPackageSubscriptions({
 			env: input.env,
 			baseUrl: input.baseUrl,
 			userId: input.userId,
 			topic: input.topic,
 		})
 	if (discoveryErrors.length > 0) {
-		throw new Error(
-			`Failed to load package manifest for package event dispatch: ${String(discoveryErrors[0])}`,
-			{ cause: discoveryErrors[0] },
+		return yield* Effect.fail(
+			new Error(
+				`Failed to load package manifest for package event dispatch: ${String(discoveryErrors[0])}`,
+				{ cause: discoveryErrors[0] },
+			),
 		)
 	}
 	return subscriptions.filter(
@@ -170,7 +183,7 @@ async function loadMatchingPackageEventSubscriptions(input: {
 				payload: input.payload,
 			}),
 	)
-}
+})
 
 export type PackageEventDeliveryResult = {
 	topic: string
@@ -195,47 +208,51 @@ export type PackageEventDeliveryResult = {
  * handler failures are terminal and reported in the returned summary (the
  * idempotency ledger would replay a stored failure on retry anyway).
  */
-export async function deliverPackageEvent(input: {
+export const deliverPackageEvent = Effect.fn(
+	'package-invocations.subscription-dispatch.deliverPackageEvent',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	message: PackageEventsDispatchQueueMessage
 	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<PackageEventDeliveryResult> {
+}): Effect.fn.Return<PackageEventDeliveryResult, unknown> {
 	const message = input.message
 	// MCP fan-out is independent of package-subscriber discovery: a broken
 	// package manifest must not hold webhook delivery hostage (queue retries
 	// and inline dispatch both reach this path).
-	const fanOutMcp = async () => {
-		try {
-			await fanOutPackageEventToMcpSubscriptions({
+	const fanOutMcp = () =>
+		legacy('mcp-events.fanOutPackageEventToMcpSubscriptions', () =>
+			fanOutPackageEventToMcpSubscriptions({
 				env: input.env,
 				baseUrl: input.baseUrl,
 				message,
-			})
-		} catch (error) {
-			console.error('mcp-events-fan-out-failed', {
-				topic: message.topic,
-				sourcePackageId: message.source.packageId,
-				error,
-			})
-		}
-	}
+			}),
+		).pipe(
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					console.error('mcp-events-fan-out-failed', {
+						topic: message.topic,
+						sourcePackageId: message.source.packageId,
+						error,
+					})
+				}),
+			),
+		)
 
-	let subscriptions: Awaited<
-		ReturnType<typeof loadMatchingPackageEventSubscriptions>
-	>
-	try {
-		subscriptions = await loadMatchingPackageEventSubscriptions({
-			env: input.env,
-			baseUrl: input.baseUrl,
-			userId: message.userId,
-			topic: message.topic,
-			payload: message.payload,
-		})
-	} catch (discoveryError) {
-		await fanOutMcp()
-		throw discoveryError
-	}
+	const subscriptions = yield* loadMatchingPackageEventSubscriptions({
+		env: input.env,
+		baseUrl: input.baseUrl,
+		userId: message.userId,
+		topic: message.topic,
+		payload: message.payload,
+	}).pipe(
+		Effect.catch((discoveryError) =>
+			Effect.gen(function* () {
+				yield* fanOutMcp()
+				return yield* Effect.fail(discoveryError)
+			}),
+		),
+	)
 
 	const envelope = stripUntrustedSubscriptionEnvelopeFields({
 		event: message.topic,
@@ -249,64 +266,79 @@ export async function deliverPackageEvent(input: {
 	}) as Record<string, unknown>
 	const subscribers: PackageEventDeliveryResult['subscribers'] = []
 	const retryableInfrastructureErrors: Array<Error> = []
-	await runQueueableDynamicWorkerWork(async () => {
-		for (const { savedPackage, subscription } of subscriptions) {
-			const response = await invokePackageSubscription({
-				env: input.env,
-				baseUrl: input.baseUrl,
-				savedPackage,
-				topic: message.topic,
-				params: envelope,
-				idempotencyKey: await buildPackageEventSubscriptionIdempotencyKey({
-					sourcePackageId: message.source.packageId,
-					subscriberPackageId: savedPackage.id,
-					topic: message.topic,
-					idempotencyKey: message.idempotencyKey,
-				}),
-				source: `package:${message.source.kodyId}`,
-				actorTokenId: `${internalPackageEventSubscriptionTokenId}:${message.source.packageId}`,
-				request: packageEventRequestSource(message),
-				runtimeInvokeDepth: message.invokeDepth,
-				resourceEventDepth: message.resourceEventDepth,
-				waitUntil: input.waitUntil,
-			})
-			const retryableCode =
-				readPreExecutionPackageInvocationInfrastructureCode(response)
-			if (retryableCode) {
-				retryableInfrastructureErrors.push(
-					new Error(
-						`Retryable package invocation infrastructure response: ${retryableCode}.`,
-					),
-				)
-			}
-			const replayed =
-				(response.body['idempotency'] as { replayed?: unknown } | undefined)
-					?.replayed === true
-			const status =
-				response.status >= 200 && response.status < 400
-					? replayed
-						? 'replayed'
-						: 'completed'
-					: 'failed'
-			subscribers.push({
-				packageId: savedPackage.id,
-				kodyId: savedPackage.kodyId,
-				handler: subscription.handler,
-				status,
-				...(status === 'failed'
-					? { error: readInvocationError(response) }
-					: {}),
-			})
-		}
-	})
+	yield* legacy(
+		'dynamic-worker-evaluation-budget.runQueueableDynamicWorkerWork',
+		() =>
+			runQueueableDynamicWorkerWork(() =>
+				runEdge(
+					Effect.gen(function* () {
+						for (const { savedPackage, subscription } of subscriptions) {
+							const idempotencyKey =
+								yield* buildPackageEventSubscriptionIdempotencyKey({
+									sourcePackageId: message.source.packageId,
+									subscriberPackageId: savedPackage.id,
+									topic: message.topic,
+									idempotencyKey: message.idempotencyKey,
+								})
+							const response = yield* invokePackageSubscription({
+								env: input.env,
+								baseUrl: input.baseUrl,
+								savedPackage,
+								topic: message.topic,
+								params: envelope,
+								idempotencyKey,
+								source: `package:${message.source.kodyId}`,
+								actorTokenId: `${internalPackageEventSubscriptionTokenId}:${message.source.packageId}`,
+								request: packageEventRequestSource(message),
+								runtimeInvokeDepth: message.invokeDepth,
+								resourceEventDepth: message.resourceEventDepth,
+								waitUntil: input.waitUntil,
+							})
+							const retryableCode =
+								readPreExecutionPackageInvocationInfrastructureCode(response)
+							if (retryableCode) {
+								retryableInfrastructureErrors.push(
+									new Error(
+										`Retryable package invocation infrastructure response: ${retryableCode}.`,
+									),
+								)
+							}
+							const replayed =
+								(
+									response.body['idempotency'] as
+										| { replayed?: unknown }
+										| undefined
+								)?.replayed === true
+							const status =
+								response.status >= 200 && response.status < 400
+									? replayed
+										? 'replayed'
+										: 'completed'
+									: 'failed'
+							subscribers.push({
+								packageId: savedPackage.id,
+								kodyId: savedPackage.kodyId,
+								handler: subscription.handler,
+								status,
+								...(status === 'failed'
+									? { error: readInvocationError(response) }
+									: {}),
+							})
+						}
+					}),
+				),
+			),
+	)
 	// Runs before the incomplete-dispatch throw so MCP subscribers are not
 	// held hostage by a package subscriber's infrastructure retry; a queue
 	// redelivery re-sends with the same eventId for receiver dedupe.
-	await fanOutMcp()
+	yield* fanOutMcp()
 	if (retryableInfrastructureErrors.length > 0) {
-		throw new Error('Package event dispatch was incomplete.', {
-			cause: retryableInfrastructureErrors[0],
-		})
+		return yield* Effect.fail(
+			new Error('Package event dispatch was incomplete.', {
+				cause: retryableInfrastructureErrors[0],
+			}),
+		)
 	}
 	const failed = subscribers.filter(
 		(subscriber) => subscriber.status === 'failed',
@@ -323,7 +355,7 @@ export async function deliverPackageEvent(input: {
 		delivered: subscribers.length - failed,
 		failed,
 	}
-}
+})
 
 function packageEventRequestSource(
 	message: PackageEventsDispatchQueueMessage,
@@ -355,28 +387,38 @@ export function createRunPackageEventTools(input: {
 	packageInvokeDepth?: number
 	waitUntil?: (promise: Promise<unknown>) => void
 }): RunPackageEventTools {
-	const resolvePackageContext = async (
+	const resolvePackageContext = Effect.fn(
+		'package-invocations.subscription-dispatch.resolvePackageContext',
+	)(function* (
 		packageId: string,
-	): Promise<PackageRuntimeContext> => {
+	): Effect.fn.Return<PackageRuntimeContext, unknown> {
 		if (packageId === input.runPackageContext?.packageId) {
 			return input.runPackageContext
 		}
 		if (!input.loadedPackageIds.has(packageId)) {
-			throw new Error(
-				`events.dispatch cannot emit as package "${packageId}": that package's code is not loaded in this run.`,
+			return yield* Effect.fail(
+				new Error(
+					`events.dispatch cannot emit as package "${packageId}": that package's code is not loaded in this run.`,
+				),
 			)
 		}
 		const known = input.knownPackages?.find(
 			(entry) => entry.packageId === packageId && entry.sourceId,
 		)
 		if (known) return known
-		const savedPackage = await getSavedPackageById(input.env.APP_DB, {
-			userId: ownerIdFromCaller(input.callerContext),
-			packageId,
-		})
+		const savedPackage = yield* legacy(
+			'package-registry.getSavedPackageById',
+			() =>
+				getSavedPackageById(input.env.APP_DB, {
+					userId: ownerIdFromCaller(input.callerContext),
+					packageId,
+				}),
+		)
 		if (!savedPackage) {
-			throw new Error(
-				`events.dispatch cannot emit as package "${packageId}": the package was not found.`,
+			return yield* Effect.fail(
+				new Error(
+					`events.dispatch cannot emit as package "${packageId}": the package was not found.`,
+				),
 			)
 		}
 		return {
@@ -384,28 +426,194 @@ export function createRunPackageEventTools(input: {
 			kodyId: savedPackage.kodyId,
 			sourceId: savedPackage.sourceId,
 		}
-	}
+	})
 	return {
-		dispatch: async (rawInput, emittingPackageId) => {
-			const packageId =
-				emittingPackageId?.trim() ||
-				input.runPackageContext?.packageId?.trim() ||
-				null
-			if (!packageId) {
-				throw new Error(nonPackageEventEmitMessage)
-			}
-			return await createPackageEventTools({
-				env: input.env,
-				baseUrl: input.baseUrl,
-				callerContext: input.callerContext,
-				packageContext: await resolvePackageContext(packageId),
-				parentRunRecord: input.parentRunRecord ?? null,
-				packageInvokeDepth: input.packageInvokeDepth ?? 0,
-				waitUntil: input.waitUntil,
-			}).dispatch(rawInput)
-		},
+		dispatch: (rawInput, emittingPackageId) =>
+			runEdge(
+				Effect.gen(function* () {
+					const packageId =
+						emittingPackageId?.trim() ||
+						input.runPackageContext?.packageId?.trim() ||
+						null
+					if (!packageId) {
+						return yield* Effect.fail(new Error(nonPackageEventEmitMessage))
+					}
+					const packageContext = yield* resolvePackageContext(packageId)
+					return yield* dispatchPackageEventEffect({
+						env: input.env,
+						baseUrl: input.baseUrl,
+						callerContext: input.callerContext,
+						packageContext,
+						parentRunRecord: input.parentRunRecord ?? null,
+						packageInvokeDepth: input.packageInvokeDepth ?? 0,
+						waitUntil: input.waitUntil,
+						rawInput,
+					})
+				}),
+			),
 	}
 }
+
+const dispatchPackageEventEffect = Effect.fn(
+	'package-invocations.subscription-dispatch.dispatchPackageEventEffect',
+)(function* (input: {
+	env: Env
+	baseUrl: string
+	callerContext: ReturnType<typeof createMcpCallerContext>
+	packageContext: PackageRuntimeContext | null
+	parentRunRecord?: RunRecordContext | null
+	packageInvokeDepth?: number
+	waitUntil?: (promise: Promise<unknown>) => void
+	rawInput: PackageEventDispatchInput
+}) {
+	const user = input.callerContext.user
+	const callerRequest = input.callerContext.request
+	if (!user?.userId || !callerRequest) {
+		return yield* Effect.fail(
+			new Error('events.dispatch requires an authenticated user.'),
+		)
+	}
+	if (!input.packageContext) {
+		return yield* Effect.fail(
+			new Error('events.dispatch requires a package runtime context.'),
+		)
+	}
+	const packageContext = input.packageContext
+	const packageInvokeDepth = input.packageInvokeDepth ?? 0
+	if (packageInvokeDepth >= maxPackageRuntimeInvokeDepth) {
+		return yield* Effect.fail(
+			new Error(
+				`events.dispatch exceeded the maximum nested invocation depth (${maxPackageRuntimeInvokeDepth}).`,
+			),
+		)
+	}
+	const request = parsePackageEventDispatchInput(input.rawInput)
+	const sourceId = packageContext.sourceId?.trim()
+	if (!sourceId) {
+		return yield* Effect.fail(
+			new Error('events.dispatch requires a published package source.'),
+		)
+	}
+	const packageOwnerId = ownerIdFromCaller(input.callerContext)
+	const sourceManifest = yield* legacy(
+		'package-registry.loadServingPackageManifestBySourceId',
+		() =>
+			loadServingPackageManifestBySourceId({
+				env: input.env,
+				baseUrl: input.baseUrl,
+				userId: packageOwnerId,
+				sourceId,
+			}),
+	)
+	const declaredEvent = listPackageEmittedEvents(sourceManifest.manifest).find(
+		(event) => event.topic === request.topic,
+	)
+	if (!declaredEvent) {
+		return yield* Effect.fail(
+			new Error(
+				`Package "${packageContext.kodyId}" does not declare emitted event "${request.topic}" in package.json#kody.emits.`,
+			),
+		)
+	}
+	if (declaredEvent.payloadSchema) {
+		const errors = listJsonSchemaSubsetValueErrors(
+			declaredEvent.payloadSchema,
+			request.payload,
+		)
+		if (errors.length > 0) {
+			return yield* Effect.fail(
+				new Error(
+					`events.dispatch payload does not match the declared payloadSchema for "${request.topic}":\n${errors.join('\n')}`,
+				),
+			)
+		}
+	}
+	const payloadBytes = new TextEncoder().encode(
+		canonicalJsonStringify(request.payload),
+	).byteLength
+	if (payloadBytes > maxPackageEventPayloadBytes) {
+		return yield* Effect.fail(
+			new Error(
+				`events.dispatch payload is ${payloadBytes} bytes; the maximum is ${maxPackageEventPayloadBytes} bytes. Store large data in packageStorage() and emit a reference instead.`,
+			),
+		)
+	}
+	const emittedAt = DateTime.formatIso(yield* DateTime.now)
+	const message: PackageEventsDispatchQueueMessage = {
+		userId: packageOwnerId,
+		topic: request.topic,
+		idempotencyKey: request.idempotencyKey,
+		payload: request.payload,
+		source: {
+			packageId: packageContext.packageId,
+			kodyId: packageContext.kodyId,
+		},
+		invokeDepth: packageInvokeDepth + 1,
+		...(declaredEvent.mcp ? { mcp: true as const } : {}),
+		emittedAt,
+		lineage: requestLineage(callerRequest),
+		...(input.callerContext.resourceEventDepth
+			? { resourceEventDepth: input.callerContext.resourceEventDepth }
+			: {}),
+	}
+	const queue = (input.env as Partial<Env>).PACKAGE_EVENTS_DISPATCH_QUEUE
+	let enqueued = false
+	if (queue) {
+		enqueued = yield* queueSend('package-events.dispatch', () =>
+			queue.send(message),
+		).pipe(
+			Effect.as(true),
+			Effect.catch((error) => {
+				console.error('package-events-dispatch-enqueue-failed', {
+					topic: message.topic,
+					sourcePackageId: message.source.packageId,
+					error,
+				})
+				return Effect.succeed(false)
+			}),
+		)
+	}
+	if (!enqueued) {
+		// No Queue binding (local dev / preview) or enqueue failure:
+		// deliver inline with the same consumer code path so events
+		// still reach subscribers. Delivery failures are logged, never
+		// surfaced to the emitter — matching queued semantics.
+		const inlineEffect = deliverPackageEvent({
+			env: input.env,
+			baseUrl: input.baseUrl,
+			message,
+			waitUntil: input.waitUntil,
+		}).pipe(
+			Effect.asVoid,
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					console.error('package-events-inline-delivery-failed', {
+						topic: message.topic,
+						sourcePackageId: message.source.packageId,
+						error,
+					})
+				}),
+			),
+		)
+		if (input.waitUntil) {
+			input.waitUntil(runEdge(inlineEffect))
+		} else {
+			yield* inlineEffect
+		}
+	}
+	return {
+		topic: request.topic,
+		source: {
+			type: 'package' as const,
+			packageId: packageContext.packageId,
+			kodyId: packageContext.kodyId,
+		},
+		idempotencyKey: request.idempotencyKey,
+		status: (enqueued ? 'enqueued' : 'delivered_inline') as
+			| 'enqueued'
+			| 'delivered_inline',
+	}
+})
 
 export function createPackageEventTools(input: {
 	env: Env
@@ -417,126 +625,13 @@ export function createPackageEventTools(input: {
 	waitUntil?: (promise: Promise<unknown>) => void
 }): PackageEventTools {
 	return {
-		dispatch: async (rawInput) => {
-			const user = input.callerContext.user
-			const callerRequest = input.callerContext.request
-			if (!user?.userId || !callerRequest) {
-				throw new Error('events.dispatch requires an authenticated user.')
-			}
-			if (!input.packageContext) {
-				throw new Error('events.dispatch requires a package runtime context.')
-			}
-			const packageContext = input.packageContext
-			const packageInvokeDepth = input.packageInvokeDepth ?? 0
-			if (packageInvokeDepth >= maxPackageRuntimeInvokeDepth) {
-				throw new Error(
-					`events.dispatch exceeded the maximum nested invocation depth (${maxPackageRuntimeInvokeDepth}).`,
-				)
-			}
-			const request = parsePackageEventDispatchInput(rawInput)
-			const sourceId = packageContext.sourceId?.trim()
-			if (!sourceId) {
-				throw new Error('events.dispatch requires a published package source.')
-			}
-			const packageOwnerId = ownerIdFromCaller(input.callerContext)
-			const sourceManifest = await loadServingPackageManifestBySourceId({
-				env: input.env,
-				baseUrl: input.baseUrl,
-				userId: packageOwnerId,
-				sourceId,
-			})
-			const declaredEvent = listPackageEmittedEvents(
-				sourceManifest.manifest,
-			).find((event) => event.topic === request.topic)
-			if (!declaredEvent) {
-				throw new Error(
-					`Package "${packageContext.kodyId}" does not declare emitted event "${request.topic}" in package.json#kody.emits.`,
-				)
-			}
-			if (declaredEvent.payloadSchema) {
-				const errors = listJsonSchemaSubsetValueErrors(
-					declaredEvent.payloadSchema,
-					request.payload,
-				)
-				if (errors.length > 0) {
-					throw new Error(
-						`events.dispatch payload does not match the declared payloadSchema for "${request.topic}":\n${errors.join('\n')}`,
-					)
-				}
-			}
-			const payloadBytes = new TextEncoder().encode(
-				canonicalJsonStringify(request.payload),
-			).byteLength
-			if (payloadBytes > maxPackageEventPayloadBytes) {
-				throw new Error(
-					`events.dispatch payload is ${payloadBytes} bytes; the maximum is ${maxPackageEventPayloadBytes} bytes. Store large data in packageStorage() and emit a reference instead.`,
-				)
-			}
-			const message: PackageEventsDispatchQueueMessage = {
-				userId: packageOwnerId,
-				topic: request.topic,
-				idempotencyKey: request.idempotencyKey,
-				payload: request.payload,
-				source: {
-					packageId: packageContext.packageId,
-					kodyId: packageContext.kodyId,
-				},
-				invokeDepth: packageInvokeDepth + 1,
-				...(declaredEvent.mcp ? { mcp: true as const } : {}),
-				emittedAt: new Date().toISOString(),
-				lineage: requestLineage(callerRequest),
-				...(input.callerContext.resourceEventDepth
-					? { resourceEventDepth: input.callerContext.resourceEventDepth }
-					: {}),
-			}
-			const queue = (input.env as Partial<Env>).PACKAGE_EVENTS_DISPATCH_QUEUE
-			let enqueued = false
-			if (queue) {
-				try {
-					await queue.send(message)
-					enqueued = true
-				} catch (error) {
-					console.error('package-events-dispatch-enqueue-failed', {
-						topic: message.topic,
-						sourcePackageId: message.source.packageId,
-						error,
-					})
-				}
-			}
-			if (!enqueued) {
-				// No Queue binding (local dev / preview) or enqueue failure:
-				// deliver inline with the same consumer code path so events
-				// still reach subscribers. Delivery failures are logged, never
-				// surfaced to the emitter — matching queued semantics.
-				const inlineDelivery = deliverPackageEvent({
-					env: input.env,
-					baseUrl: input.baseUrl,
-					message,
-					waitUntil: input.waitUntil,
-				}).catch((error) => {
-					console.error('package-events-inline-delivery-failed', {
-						topic: message.topic,
-						sourcePackageId: message.source.packageId,
-						error,
-					})
-				})
-				if (input.waitUntil) {
-					input.waitUntil(inlineDelivery)
-				} else {
-					await inlineDelivery
-				}
-			}
-			return {
-				topic: request.topic,
-				source: {
-					type: 'package',
-					packageId: packageContext.packageId,
-					kodyId: packageContext.kodyId,
-				},
-				idempotencyKey: request.idempotencyKey,
-				status: enqueued ? 'enqueued' : 'delivered_inline',
-			}
-		},
+		dispatch: (rawInput) =>
+			runEdge(
+				dispatchPackageEventEffect({
+					...input,
+					rawInput,
+				}),
+			),
 	}
 }
 
@@ -648,9 +743,11 @@ function isSuccessfulInvocation(response: PackageInvocationResponse) {
  * 409 telling the caller to turn the subscription on for themselves).
  * Returns the first failed run's response, else the last run's.
  */
-export async function invokePackageSubscription(
+export const invokePackageSubscription = Effect.fn(
+	'package-invocations.subscription-dispatch.invokePackageSubscription',
+)(function* (
 	input: SubscriptionInvocationInput,
-): Promise<PackageInvocationResponse> {
+): Effect.fn.Return<PackageInvocationResponse, unknown> {
 	const topic = normalizePackageSubscriptionTopic(input.topic)
 	const idempotencyKey = input.idempotencyKey.trim()
 	if (!idempotencyKey) {
@@ -666,28 +763,30 @@ export async function invokePackageSubscription(
 	)
 	const orgId = input.savedPackage.userId
 	const scope = subscriptionEnablerScope(input.request)
-	const plan = await planEnablementRuns({
-		env: input.env,
-		orgId,
-		packageId: input.savedPackage.id,
-		trigger: {
-			kind: 'subscription',
-			instanceId: input.savedPackage.id,
-			triggerName: topic,
-		},
-		onlyEnablerId: scope?.onlyEnablerId,
-		enablerIds: input.enablerIds,
-		...(input.request.kind === 'inbound-email'
-			? {
-					inboundSender: {
-						sender: input.request.sender,
-						fromAddress: input.inboundFromAddress ?? null,
-						authenticated: input.inboundFromAuthenticated === true,
-					},
-				}
-			: {}),
-		audience: input.audience,
-	})
+	const plan = yield* legacy('enablements.planEnablementRuns', () =>
+		planEnablementRuns({
+			env: input.env,
+			orgId,
+			packageId: input.savedPackage.id,
+			trigger: {
+				kind: 'subscription',
+				instanceId: input.savedPackage.id,
+				triggerName: topic,
+			},
+			onlyEnablerId: scope?.onlyEnablerId,
+			enablerIds: input.enablerIds,
+			...(input.request.kind === 'inbound-email'
+				? {
+						inboundSender: {
+							sender: input.request.sender,
+							fromAddress: input.inboundFromAddress ?? null,
+							authenticated: input.inboundFromAuthenticated === true,
+						},
+					}
+				: {}),
+			audience: input.audience,
+		}),
+	)
 	const runs = scope ? plan.runs : []
 	if (runs.length === 0) {
 		if (synthetic) {
@@ -711,7 +810,7 @@ export async function invokePackageSubscription(
 	const sourceId = input.actorTokenId ?? internalEmailSubscriptionTokenId
 	let selected: PackageInvocationResponse | null = null
 	for (const run of runs) {
-		const response = await invokeSubscriptionOnce(
+		const response = yield* invokeSubscriptionOnce(
 			input.paramsForRun
 				? {
 						...input,
@@ -725,11 +824,17 @@ export async function invokePackageSubscription(
 		)
 		if (!selected || isSuccessfulInvocation(selected)) selected = response
 	}
-	if (!selected) throw new Error('Expected at least one enablement run.')
+	if (!selected) {
+		return yield* Effect.fail(
+			new Error('Expected at least one enablement run.'),
+		)
+	}
 	return selected
-}
+})
 
-async function invokeSubscriptionOnce(
+const invokeSubscriptionOnce = Effect.fn(
+	'package-invocations.subscription-dispatch.invokeSubscriptionOnce',
+)(function* (
 	input: SubscriptionInvocationInput,
 	request: RequestSource,
 	idempotencyKey: string,
@@ -747,7 +852,7 @@ async function invokeSubscriptionOnce(
 	const params = synthetic
 		? input.params
 		: stripUntrustedSubscriptionEnvelopeFields(input.params)
-	return await invokeSavedPackageModule({
+	return yield* invokeSavedPackageModule({
 		env: input.env,
 		baseUrl: input.baseUrl,
 		actor: {
@@ -773,4 +878,4 @@ async function invokeSubscriptionOnce(
 		runtimeInvokeDepth: input.runtimeInvokeDepth ?? 0,
 		waitUntil: input.waitUntil,
 	})
-}
+})

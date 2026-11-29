@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import {
 	bundledWasmModulePath,
 	packageWasmModuleMaxBytes,
@@ -58,7 +60,9 @@ export function assertSupportedBuilderVersion(document: PublishBuildDocument) {
  * the pushed commit exactly: same paths, sizes, and hashes, nothing extra
  * and nothing missing. Files are hashed one at a time.
  */
-export async function verifySourceManifest(input: {
+export const verifySourceManifest = Effect.fn(
+	'publish-offload.verify.verifySourceManifest',
+)(function* (input: {
 	serverFiles: Record<string, string>
 	claimed: ReadonlyArray<PublishBuildFileEntry>
 }) {
@@ -66,15 +70,21 @@ export async function verifySourceManifest(input: {
 	let totalBytes = 0
 	for (const entry of input.claimed) {
 		if (claimedByPath.has(entry.path)) {
-			fail(`the build manifest lists "${entry.path}" twice.`)
+			return yield* Effect.fail(
+				new PublishBuildVerificationError(
+					`the build manifest lists "${entry.path}" twice.`,
+				),
+			)
 		}
 		claimedByPath.set(entry.path, entry)
 	}
 	for (const [path, content] of Object.entries(input.serverFiles)) {
 		const claimed = claimedByPath.get(path)
 		if (!claimed) {
-			fail(
-				`"${path}" is in the pushed commit but not in the build manifest, so the build did not use the pushed tree.`,
+			return yield* Effect.fail(
+				new PublishBuildVerificationError(
+					`"${path}" is in the pushed commit but not in the build manifest, so the build did not use the pushed tree.`,
+				),
 			)
 		}
 		// Bytes the snapshot string stands for (latin1 for binaries), which
@@ -82,34 +92,42 @@ export async function verifySourceManifest(input: {
 		const bytes = snapshotStringToBytes(content, path)
 		totalBytes += bytes.byteLength
 		if (totalBytes > publishOffloadLimits.maxSourceBytes) {
-			fail(
-				`the package source is over the ${publishOffloadLimits.maxSourceBytes / 1024 / 1024} MiB source limit.`,
+			return yield* Effect.fail(
+				new PublishBuildVerificationError(
+					`the package source is over the ${publishOffloadLimits.maxSourceBytes / 1024 / 1024} MiB source limit.`,
+				),
 			)
 		}
 		if (claimed.size !== bytes.byteLength) {
-			fail(
-				`"${path}" is ${bytes.byteLength} bytes in the pushed commit but ${claimed.size} bytes in the build manifest (uncommitted edits?).`,
+			return yield* Effect.fail(
+				new PublishBuildVerificationError(
+					`"${path}" is ${bytes.byteLength} bytes in the pushed commit but ${claimed.size} bytes in the build manifest (uncommitted edits?).`,
+				),
 			)
 		}
-		if ((await sha256Hex(bytes)) !== claimed.sha256) {
-			fail(
-				`"${path}" differs from the pushed commit (its sha256 does not match; uncommitted edits?).`,
+		if ((yield* sha256Hex(bytes)) !== claimed.sha256) {
+			return yield* Effect.fail(
+				new PublishBuildVerificationError(
+					`"${path}" differs from the pushed commit (its sha256 does not match; uncommitted edits?).`,
+				),
 			)
 		}
 		claimedByPath.delete(path)
 	}
 	const extra = [...claimedByPath.keys()]
 	if (extra.length > 0) {
-		fail(
-			`the build manifest lists files that are not in the pushed commit: ${extra
-				.slice(0, 5)
-				.map((path) => `"${path}"`)
-				.join(
-					', ',
-				)}${extra.length > 5 ? ` and ${extra.length - 5} more` : ''}.`,
+		return yield* Effect.fail(
+			new PublishBuildVerificationError(
+				`the build manifest lists files that are not in the pushed commit: ${extra
+					.slice(0, 5)
+					.map((path) => `"${path}"`)
+					.join(
+						', ',
+					)}${extra.length > 5 ? ` and ${extra.length - 5} more` : ''}.`,
+			),
 		)
 	}
-}
+})
 
 function targetKey(target: {
 	kind: string
@@ -224,14 +242,91 @@ function matchesMarker(pattern: RegExp, specifier: string) {
 	return decoded.kind === 'malformed_uri' || pattern.test(decoded.value)
 }
 
+function decodeHexDigit(code: number) {
+	if (code >= 48 && code <= 57) return code - 48
+	if (code >= 65 && code <= 70) return code - 55
+	if (code >= 97 && code <= 102) return code - 87
+	return -1
+}
+
 function decodeSpecifier(
 	specifier: string,
 ): { kind: 'ok'; value: string } | { kind: 'malformed_uri' } {
-	try {
-		return { kind: 'ok', value: decodeURIComponent(specifier) }
-	} catch {
-		return { kind: 'malformed_uri' }
+	let out = ''
+	let index = 0
+	while (index < specifier.length) {
+		const ch = specifier[index]!
+		if (ch !== '%') {
+			out += ch
+			index += 1
+			continue
+		}
+		const bytes: Array<number> = []
+		while (index < specifier.length && specifier[index] === '%') {
+			if (index + 2 >= specifier.length) return { kind: 'malformed_uri' }
+			const hi = decodeHexDigit(specifier.charCodeAt(index + 1))
+			const lo = decodeHexDigit(specifier.charCodeAt(index + 2))
+			if (hi < 0 || lo < 0) return { kind: 'malformed_uri' }
+			bytes.push((hi << 4) | lo)
+			index += 3
+		}
+		// Validate strict UTF-8 for percent-encoded sequences (same as decodeURIComponent).
+		let pos = 0
+		while (pos < bytes.length) {
+			const b0 = bytes[pos]!
+			let codePoint = 0
+			let length = 0
+			if (b0 < 0x80) {
+				codePoint = b0
+				length = 1
+			} else if ((b0 & 0xe0) === 0xc0) {
+				if (pos + 1 >= bytes.length) return { kind: 'malformed_uri' }
+				const b1 = bytes[pos + 1]!
+				if ((b1 & 0xc0) !== 0x80) return { kind: 'malformed_uri' }
+				codePoint = ((b0 & 0x1f) << 6) | (b1 & 0x3f)
+				if (codePoint < 0x80) return { kind: 'malformed_uri' }
+				length = 2
+			} else if ((b0 & 0xf0) === 0xe0) {
+				if (pos + 2 >= bytes.length) return { kind: 'malformed_uri' }
+				const b1 = bytes[pos + 1]!
+				const b2 = bytes[pos + 2]!
+				if ((b1 & 0xc0) !== 0x80 || (b2 & 0xc0) !== 0x80) {
+					return { kind: 'malformed_uri' }
+				}
+				codePoint = ((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f)
+				if (codePoint < 0x800 || (codePoint >= 0xd800 && codePoint <= 0xdfff)) {
+					return { kind: 'malformed_uri' }
+				}
+				length = 3
+			} else if ((b0 & 0xf8) === 0xf0) {
+				if (pos + 3 >= bytes.length) return { kind: 'malformed_uri' }
+				const b1 = bytes[pos + 1]!
+				const b2 = bytes[pos + 2]!
+				const b3 = bytes[pos + 3]!
+				if (
+					(b1 & 0xc0) !== 0x80 ||
+					(b2 & 0xc0) !== 0x80 ||
+					(b3 & 0xc0) !== 0x80
+				) {
+					return { kind: 'malformed_uri' }
+				}
+				codePoint =
+					((b0 & 0x07) << 18) |
+					((b1 & 0x3f) << 12) |
+					((b2 & 0x3f) << 6) |
+					(b3 & 0x3f)
+				if (codePoint < 0x10000 || codePoint > 0x10ffff) {
+					return { kind: 'malformed_uri' }
+				}
+				length = 4
+			} else {
+				return { kind: 'malformed_uri' }
+			}
+			out += String.fromCodePoint(codePoint)
+			pos += length
+		}
 	}
+	return { kind: 'ok', value: out }
 }
 
 function namesKodyModule(specifier: string) {
@@ -253,17 +348,21 @@ function namesPlatformModule(specifier: string) {
  * may not use escapes, and computed `import()` / `require()` are refused.
  * Returns every static specifier and every creator call's package id.
  */
-async function inspectUploadedModule(input: { source: string; label: string }) {
+const inspectUploadedModule = Effect.fn(
+	'publish-offload.verify.inspectUploadedModule',
+)(function* (input: { source: string; label: string }) {
 	const { source, label } = input
-	let program: unknown
-	try {
-		program = await parseModuleSource(source)
-	} catch (error) {
-		throw new PublishBuildVerificationError(
-			`${label} does not parse as a module.`,
-			{ cause: error },
-		)
-	}
+	const program = yield* legacy('module-source.parseModuleSource', () =>
+		parseModuleSource(source),
+	).pipe(
+		Effect.mapError(
+			(error) =>
+				new PublishBuildVerificationError(
+					`${label} does not parse as a module.`,
+					{ cause: error },
+				),
+		),
+	)
 	const specifiers: Array<string> = []
 	const boundIds: Array<string | null> = []
 	const allowedCreatorNodes = new Set<unknown>()
@@ -405,9 +504,12 @@ async function inspectUploadedModule(input: { source: string; label: string }) {
 			if (value != null && typeof value === 'object') visit(value)
 		}
 	}
-	visit(program)
+	yield* Effect.try({
+		try: () => visit(program),
+		catch: (error) => error,
+	})
 	return { specifiers, boundIds }
-}
+})
 
 function assertSafeModulePath(path: string) {
 	if (
@@ -492,38 +594,48 @@ function assertImportsStayInPackage(input: {
  * build made outside Kody cloud is not trusted to have run them. The path
  * must be the content address the plugin emits for these bytes.
  */
-async function assertUploadedWasmModule(input: {
-	path: string
-	bytes: Uint8Array
-	label: string
-}) {
+const assertUploadedWasmModule = Effect.fn(
+	'publish-offload.verify.assertUploadedWasmModule',
+)(function* (input: { path: string; bytes: Uint8Array; label: string }) {
 	const { bytes, label } = input
 	if (bytes.byteLength > packageWasmModuleMaxBytes) {
-		fail(
-			`${label} is ${bytes.byteLength} bytes, over the ${packageWasmModuleMaxBytes} byte limit per WebAssembly module.`,
+		return yield* Effect.fail(
+			new PublishBuildVerificationError(
+				`${label} is ${bytes.byteLength} bytes, over the ${packageWasmModuleMaxBytes} byte limit per WebAssembly module.`,
+			),
 		)
 	}
-	const sha256 = await sha256Hex(bytes as Uint8Array<ArrayBuffer>)
+	const sha256 = yield* sha256Hex(bytes as Uint8Array<ArrayBuffer>)
 	if (
 		input.path !== bundledWasmModulePath(sha256) &&
 		!input.path.endsWith(`/${bundledWasmModulePath(sha256)}`)
 	) {
-		fail(`${label} is WebAssembly at a path that is not its content address.`)
+		return yield* Effect.fail(
+			new PublishBuildVerificationError(
+				`${label} is WebAssembly at a path that is not its content address.`,
+			),
+		)
 	}
-	let info: WasmBinaryInfo
-	try {
-		info = readWasmBinaryInfo(bytes)
-	} catch (error) {
-		if (error instanceof WasmBinaryError) fail(`${label}: ${error.message}`)
-		throw error
-	}
+	const info: WasmBinaryInfo = yield* Effect.try({
+		try: () => readWasmBinaryInfo(bytes),
+		catch: (error) =>
+			error instanceof WasmBinaryError
+				? new PublishBuildVerificationError(`${label}: ${error.message}`)
+				: error,
+	})
 	if (info.sharedMemory) {
-		fail(`${label} declares shared memory (threads), which Workers cannot run.`)
+		return yield* Effect.fail(
+			new PublishBuildVerificationError(
+				`${label} declares shared memory (threads), which Workers cannot run.`,
+			),
+		)
 	}
 	return bytes.byteLength
-}
+})
 
-export async function verifyUploadedTargetModules(input: {
+export const verifyUploadedTargetModules = Effect.fn(
+	'publish-offload.verify.verifyUploadedTargetModules',
+)(function* (input: {
 	uploaded: PublishBuildTargetEntry
 	modules: WorkerLoaderModules
 	ownPackageId: string
@@ -533,41 +645,56 @@ export async function verifyUploadedTargetModules(input: {
 	const { uploaded } = input
 	const referencedLinkedImports = new Set<string>()
 	if (!Object.hasOwn(input.modules, uploaded.mainModule)) {
-		fail(
-			`target "${uploaded.entryPoint}" names main module "${uploaded.mainModule}", which it did not upload.`,
+		return yield* Effect.fail(
+			new PublishBuildVerificationError(
+				`target "${uploaded.entryPoint}" names main module "${uploaded.mainModule}", which it did not upload.`,
+			),
 		)
 	}
 	const declared = Object.keys(uploaded.modules).sort()
 	const received = Object.keys(input.modules).sort()
 	if (JSON.stringify(declared) !== JSON.stringify(received)) {
-		fail(
-			`target "${uploaded.entryPoint}" uploaded a different module list than it sealed.`,
+		return yield* Effect.fail(
+			new PublishBuildVerificationError(
+				`target "${uploaded.entryPoint}" uploaded a different module list than it sealed.`,
+			),
 		)
 	}
 	let totalBytes = 0
 	let wasmBytes = 0
 	for (const path of received) {
-		assertSafeModulePath(path)
+		yield* Effect.try({
+			try: () => assertSafeModulePath(path),
+			catch: (error) => error,
+		})
 		const bytes = workerLoaderModuleBytes(input.modules[path]!)
 		const entry = uploaded.modules[path]!
 		totalBytes += bytes.byteLength
 		if (bytes.byteLength !== entry.size) {
-			fail(
-				`module "${path}" of "${uploaded.entryPoint}" is not the size it sealed.`,
+			return yield* Effect.fail(
+				new PublishBuildVerificationError(
+					`module "${path}" of "${uploaded.entryPoint}" is not the size it sealed.`,
+				),
 			)
 		}
-		if ((await sha256Hex(bytes)) !== entry.sha256) {
-			fail(
-				`module "${path}" of "${uploaded.entryPoint}" does not match its sealed sha256.`,
+		if ((yield* sha256Hex(bytes)) !== entry.sha256) {
+			return yield* Effect.fail(
+				new PublishBuildVerificationError(
+					`module "${path}" of "${uploaded.entryPoint}" does not match its sealed sha256.`,
+				),
 			)
 		}
 		const module = input.modules[path]!
 		const label = `module "${path}" of "${uploaded.entryPoint}"`
 		if (typeof module !== 'string' && module.cjs !== undefined) {
-			fail(`${label} is a CommonJS module, which a build never produces.`)
+			return yield* Effect.fail(
+				new PublishBuildVerificationError(
+					`${label} is a CommonJS module, which a build never produces.`,
+				),
+			)
 		}
 		if (typeof module !== 'string' && module.wasm instanceof ArrayBuffer) {
-			wasmBytes += await assertUploadedWasmModule({
+			wasmBytes += yield* assertUploadedWasmModule({
 				path,
 				bytes: new Uint8Array(module.wasm),
 				label,
@@ -578,41 +705,55 @@ export async function verifyUploadedTargetModules(input: {
 		if (source === null) continue
 		for (const name of preBindingRepairNames) {
 			if (source.includes(name)) {
-				fail(`${label} uses the reserved runtime name ${name}.`)
+				return yield* Effect.fail(
+					new PublishBuildVerificationError(
+						`${label} uses the reserved runtime name ${name}.`,
+					),
+				)
 			}
 		}
-		const { specifiers, boundIds } = await inspectUploadedModule({
+		const { specifiers, boundIds } = yield* inspectUploadedModule({
 			source,
 			label,
 		})
 		for (const id of boundIds) {
 			if (id !== input.ownPackageId) {
-				fail(
-					`${label} binds runtime calls to ${id === null ? 'a computed package id' : `package "${id}"`}, not this package. A build made outside Kody cloud may not contain another Kody package; Kody links those itself.`,
+				return yield* Effect.fail(
+					new PublishBuildVerificationError(
+						`${label} binds runtime calls to ${id === null ? 'a computed package id' : `package "${id}"`}, not this package. A build made outside Kody cloud may not contain another Kody package; Kody links those itself.`,
+					),
 				)
 			}
 		}
-		assertImportsStayInPackage({
-			path,
-			specifiers,
-			label,
-			ownPackageId: input.ownPackageId,
-			linkedImports: input.linkedImports,
-			referenced: referencedLinkedImports,
+		yield* Effect.try({
+			try: () =>
+				assertImportsStayInPackage({
+					path,
+					specifiers,
+					label,
+					ownPackageId: input.ownPackageId,
+					linkedImports: input.linkedImports,
+					referenced: referencedLinkedImports,
+				}),
+			catch: (error) => error,
 		})
 	}
 	if (wasmBytes > packageWasmPackageMaxBytes) {
-		fail(
-			`target "${uploaded.entryPoint}" has ${wasmBytes} bytes of WebAssembly, over the ${packageWasmPackageMaxBytes} byte limit per package.`,
+		return yield* Effect.fail(
+			new PublishBuildVerificationError(
+				`target "${uploaded.entryPoint}" has ${wasmBytes} bytes of WebAssembly, over the ${packageWasmPackageMaxBytes} byte limit per package.`,
+			),
 		)
 	}
 	if (totalBytes > publishOffloadLimits.maxTargetBytes) {
-		fail(
-			`target "${uploaded.entryPoint}" is ${(totalBytes / 1024 / 1024).toFixed(1)} MiB, over the ${publishOffloadLimits.maxTargetBytes / 1024 / 1024} MiB per-target storage limit. Split the entrypoint or drop heavy dependencies.`,
+		return yield* Effect.fail(
+			new PublishBuildVerificationError(
+				`target "${uploaded.entryPoint}" is ${(totalBytes / 1024 / 1024).toFixed(1)} MiB, over the ${publishOffloadLimits.maxTargetBytes / 1024 / 1024} MiB per-target storage limit. Split the entrypoint or drop heavy dependencies.`,
+			),
 		)
 	}
 	return { totalBytes, referencedLinkedImports }
-}
+})
 
 function moduleHashesKey(entry: PublishBuildTargetEntry) {
 	return JSON.stringify(

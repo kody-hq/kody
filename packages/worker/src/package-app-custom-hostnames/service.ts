@@ -1,3 +1,9 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
+import * as DateTime from 'effect/DateTime'
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { parseStoredPlanName } from '#universal/plans.ts'
 import { resolvePlanOverlay } from '#universal/second-agent-standard-gift.ts'
@@ -123,46 +129,39 @@ function parseDnsRecord(
 	return { type: record.type, name: record.name, value: record.value }
 }
 
+const decodeJsonUnknown = Schema.decodeUnknownOption(
+	Schema.fromJsonString(Schema.Unknown),
+)
+
 function parseOwnershipVerificationJson(
 	raw: string | null,
 ): PackageAppCustomHostnameDnsRecord | null {
 	if (!raw?.trim()) return null
-	try {
-		return parseDnsRecord(JSON.parse(raw) as unknown)
-	} catch {
-		return null
-	}
+	const parsed = decodeJsonUnknown(raw)
+	return Option.isSome(parsed) ? parseDnsRecord(parsed.value) : null
 }
 
 function parseSslValidationRecordsJson(
 	raw: string | null,
 ): Array<PackageAppCustomHostnameDnsRecord> {
 	if (!raw?.trim()) return []
-	try {
-		const parsed = JSON.parse(raw) as unknown
-		if (!Array.isArray(parsed)) return []
-		return parsed
-			.map((entry) => parseDnsRecord(entry))
-			.filter((entry): entry is PackageAppCustomHostnameDnsRecord =>
-				Boolean(entry),
-			)
-	} catch {
-		return []
-	}
+	const parsed = decodeJsonUnknown(raw)
+	if (Option.isNone(parsed) || !Array.isArray(parsed.value)) return []
+	return parsed.value
+		.map((entry) => parseDnsRecord(entry))
+		.filter((entry): entry is PackageAppCustomHostnameDnsRecord =>
+			Boolean(entry),
+		)
 }
 
 function parseVerificationErrorsJson(raw: string | null | undefined) {
 	if (!raw?.trim()) return []
-	try {
-		const parsed = JSON.parse(raw) as unknown
-		if (!Array.isArray(parsed)) return []
-		return parsed.filter(
-			(entry): entry is string =>
-				typeof entry === 'string' && entry.trim().length > 0,
-		)
-	} catch {
-		return []
-	}
+	const parsed = decodeJsonUnknown(raw)
+	if (Option.isNone(parsed) || !Array.isArray(parsed.value)) return []
+	return parsed.value.filter(
+		(entry): entry is string =>
+			typeof entry === 'string' && entry.trim().length > 0,
+	)
 }
 
 export function serializeVerificationErrors(errors: ReadonlyArray<string>) {
@@ -324,30 +323,34 @@ export function packageAppCustomDomainRecordViews(
  * App-level custom hostnames bound to one package, for the owner's package
  * page. Read-only; never calls Cloudflare.
  */
-export async function listPackageAppCustomDomainViewsForPackage(input: {
-	env: Env
-	packageId: string
-}): Promise<Array<PackageAppCustomDomainView>> {
-	const rows = await input.env.APP_DB.prepare(
-		`SELECT * FROM package_app_custom_hostnames
+export const listPackageAppCustomDomainViewsForPackage = Effect.fn(
+	'package-app-custom-hostnames.service.listPackageAppCustomDomainViewsForPackage',
+)(function* (input: { env: Env; packageId: string }) {
+	const rows = yield* d1('custom-hostnames.list-for-package', () =>
+		input.env.APP_DB.prepare(
+			`SELECT * FROM package_app_custom_hostnames
 		 WHERE package_id = ? AND binding_kind = 'app'
 		 ORDER BY created_at ASC`,
+		)
+			.bind(input.packageId)
+			.all<CustomHostnameRowSql>(),
 	)
-		.bind(input.packageId)
-		.all<CustomHostnameRowSql>()
-	return (rows.results ?? []).map((sql) => {
-		const row = rowFromSql(sql)
-		return {
-			id: row.id,
-			hostname: row.hostname,
-			bindingKind: row.bindingKind,
-			status: describePackageAppCustomDomainStatus(row),
-			records: packageAppCustomDomainRecordViews(input.env, row),
-			verifiedAt: row.verifiedAt,
-			lastCheckedAt: row.updatedAt,
-		}
-	})
-}
+	const views: Array<PackageAppCustomDomainView> = (rows.results ?? []).map(
+		(sql) => {
+			const row = rowFromSql(sql)
+			return {
+				id: row.id,
+				hostname: row.hostname,
+				bindingKind: row.bindingKind,
+				status: describePackageAppCustomDomainStatus(row),
+				records: packageAppCustomDomainRecordViews(input.env, row),
+				verifiedAt: row.verifiedAt,
+				lastCheckedAt: row.updatedAt,
+			}
+		},
+	)
+	return views
+})
 
 function dnsHint(env: Env, hostname: string): PackageAppCustomHostnameDnsHint {
 	return {
@@ -365,95 +368,120 @@ function dnsHint(env: Env, hostname: string): PackageAppCustomHostnameDnsHint {
  * second-agent/referral gift overlays — those are personal-org only).
  * Stripe $0.10 metering for extras is still deferred; extras get a note.
  */
-async function readOrgPlanForCustomDomains(db: D1Database, orgId: string) {
-	const org = await db
-		.prepare(
-			`SELECT plan, stripe_plan FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(orgId)
-		.first<{ plan: string | null; stripe_plan: string | null }>()
+const readOrgPlanForCustomDomains = Effect.fn(
+	'package-app-custom-hostnames.service.readOrgPlanForCustomDomains',
+)(function* (db: D1Database, orgId: string) {
+	const org = yield* d1('custom-hostnames.read-org-plan', () =>
+		db
+			.prepare(
+				`SELECT plan, stripe_plan FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`,
+			)
+			.bind(orgId)
+			.first<{ plan: string | null; stripe_plan: string | null }>(),
+	)
 	if (!org) {
-		throw new PackageAppCustomHostnameError('Organization not found.')
+		return yield* Effect.fail(
+			new PackageAppCustomHostnameError('Organization not found.'),
+		)
 	}
 	return resolvePlanOverlay(
 		parseStoredPlanName(org.plan ?? 'free'),
 		org.stripe_plan,
 		null,
 	).plan
-}
+})
 
 /** Whether the org's plan allows adding custom domains (ADR 0071). */
-export async function orgPlanAllowsCustomDomains(
-	db: D1Database,
-	orgId: string,
-) {
-	return (await readOrgPlanForCustomDomains(db, orgId)) !== 'free'
-}
+export const orgPlanAllowsCustomDomains = Effect.fn(
+	'package-app-custom-hostnames.service.orgPlanAllowsCustomDomains',
+)(function* (db: D1Database, orgId: string) {
+	return (yield* readOrgPlanForCustomDomains(db, orgId)) !== 'free'
+})
 
-async function requirePaidOrgForCustomDomains(db: D1Database, orgId: string) {
-	const plan = await readOrgPlanForCustomDomains(db, orgId)
+const requirePaidOrgForCustomDomains = Effect.fn(
+	'package-app-custom-hostnames.service.requirePaidOrgForCustomDomains',
+)(function* (db: D1Database, orgId: string) {
+	const plan = yield* readOrgPlanForCustomDomains(db, orgId)
 	if (plan === 'free') {
-		throw new PackageAppCustomHostnameError(
-			'Custom domains require a paid organization plan. Paying orgs include one domain at no extra charge (ADR 0071).',
+		return yield* Effect.fail(
+			new PackageAppCustomHostnameError(
+				'Custom domains require a paid organization plan. Paying orgs include one domain at no extra charge (ADR 0071).',
+			),
 		)
 	}
 	return plan
-}
+})
 
-async function billingNoteForAdd(db: D1Database, orgId: string) {
-	const count = await countOrgCustomHostnames(db, orgId)
+const billingNoteForAdd = Effect.fn(
+	'package-app-custom-hostnames.service.billingNoteForAdd',
+)(function* (db: D1Database, orgId: string) {
+	const count = yield* countOrgCustomHostnames(db, orgId)
 	if (count <= 1) return null
 	return 'Paying orgs include one custom domain at no extra charge. Additional domains are $0.10/month each once billing is wired (ADR 0071); this environment does not charge yet.'
-}
+})
 
-async function loadOwnedCustomHostnameRow(input: {
+const loadOwnedCustomHostnameRow = Effect.fn(
+	'package-app-custom-hostnames.service.loadOwnedCustomHostnameRow',
+)(function* (input: {
 	env: Env
 	orgId: string
 	hostname?: string
 	id?: string
-}): Promise<PackageAppCustomHostnameRow> {
+}) {
 	const hostname = input.hostname
 		? normalizeCustomHostname(input.hostname)
 		: null
 	const id = input.id?.trim() || null
 	if (!hostname && !id) {
-		throw new PackageAppCustomHostnameError('Pass hostname or id.')
+		return yield* Effect.fail(
+			new PackageAppCustomHostnameError('Pass hostname or id.'),
+		)
 	}
 	// Prefer id when present so Open API path params cannot be overridden by a
 	// conflicting body hostname. Hostname-only remains for MCP.
 	const row = id
-		? await input.env.APP_DB.prepare(
-				`SELECT * FROM package_app_custom_hostnames WHERE id = ?`,
+		? yield* d1('custom-hostnames.get-by-id', () =>
+				input.env.APP_DB.prepare(
+					`SELECT * FROM package_app_custom_hostnames WHERE id = ?`,
+				)
+					.bind(id)
+					.first<CustomHostnameRowSql>(),
 			)
-				.bind(id)
-				.first<CustomHostnameRowSql>()
-		: await input.env.APP_DB.prepare(
-				`SELECT * FROM package_app_custom_hostnames WHERE hostname = ?`,
+		: yield* d1('custom-hostnames.get-by-hostname', () =>
+				input.env.APP_DB.prepare(
+					`SELECT * FROM package_app_custom_hostnames WHERE hostname = ?`,
+				)
+					.bind(hostname)
+					.first<CustomHostnameRowSql>(),
 			)
-				.bind(hostname)
-				.first<CustomHostnameRowSql>()
 	if (!row) {
-		throw new PackageAppCustomHostnameError('Custom hostname not found.')
+		return yield* Effect.fail(
+			new PackageAppCustomHostnameError('Custom hostname not found.'),
+		)
 	}
 	if (id && hostname && row.hostname !== hostname) {
-		throw new PackageAppCustomHostnameError(
-			'hostname does not match the custom hostname id.',
+		return yield* Effect.fail(
+			new PackageAppCustomHostnameError(
+				'hostname does not match the custom hostname id.',
+			),
 		)
 	}
 	const owned =
 		row.org_id === input.orgId ||
 		(row.package_id != null &&
-			(await orgOwnsPackageIncludingDeleted(input.env.APP_DB, {
+			(yield* orgOwnsPackageIncludingDeleted(input.env.APP_DB, {
 				orgId: input.orgId,
 				packageId: row.package_id,
 			})))
 	if (!owned) {
-		throw new PackageAppCustomHostnameError(
-			'This custom hostname does not belong to the bound organization.',
+		return yield* Effect.fail(
+			new PackageAppCustomHostnameError(
+				'This custom hostname does not belong to the bound organization.',
+			),
 		)
 	}
 	return rowFromSql(row)
-}
+})
 
 function deletedCloudflareHostnameResult(
 	row: PackageAppCustomHostnameRow,
@@ -469,7 +497,9 @@ function deletedCloudflareHostnameResult(
 	}
 }
 
-async function insertCustomHostnameRow(input: {
+const insertCustomHostnameRow = Effect.fn(
+	'package-app-custom-hostnames.service.insertCustomHostnameRow',
+)(function* (input: {
 	env: Env
 	id: string
 	hostname: string
@@ -500,11 +530,14 @@ async function insertCustomHostnameRow(input: {
 			break
 		default: {
 			input.bindingKind satisfies never
-			throw new PackageAppCustomHostnameError('binding_kind is invalid.')
+			return yield* Effect.fail(
+				new PackageAppCustomHostnameError('binding_kind is invalid.'),
+			)
 		}
 	}
-	await input.env.APP_DB.prepare(
-		`INSERT INTO package_app_custom_hostnames (
+	yield* d1('custom-hostnames.insert', () =>
+		input.env.APP_DB.prepare(
+			`INSERT INTO package_app_custom_hostnames (
 				id, hostname, binding_kind, package_id, org_id,
 				cloudflare_hostname_id, cloudflare_zone_id,
 				hostname_status, ssl_status,
@@ -512,45 +545,52 @@ async function insertCustomHostnameRow(input: {
 				created_by_user_id, created_at, updated_at,
 				check_window_started_at
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-	)
-		.bind(
-			input.id,
-			input.hostname,
-			input.bindingKind,
-			input.packageId,
-			input.orgId,
-			input.cloudflareHostnameId,
-			input.cloudflareZoneId,
-			input.hostnameStatus,
-			input.sslStatus,
-			ownershipJson,
-			sslRecordsJson,
-			input.createdByUserId,
-			input.now,
-			input.now,
-			input.now,
 		)
-		.run()
-}
+			.bind(
+				input.id,
+				input.hostname,
+				input.bindingKind,
+				input.packageId,
+				input.orgId,
+				input.cloudflareHostnameId,
+				input.cloudflareZoneId,
+				input.hostnameStatus,
+				input.sslStatus,
+				ownershipJson,
+				sslRecordsJson,
+				input.createdByUserId,
+				input.now,
+				input.now,
+				input.now,
+			)
+			.run(),
+	)
+})
 
-async function compensateCloudflareDelete(input: {
+const compensateCloudflareDelete = Effect.fn(
+	'package-app-custom-hostnames.service.compensateCloudflareDelete',
+)(function* (input: {
 	client: CloudflareCustomHostnamesClient
 	cloudflareHostnameId: string
 	hostname: string
 }) {
-	try {
-		await input.client.deleteCustomHostname({
+	yield* input.client
+		.deleteCustomHostname({
 			id: input.cloudflareHostnameId,
 		})
-	} catch (error) {
-		console.error(
-			'package_app_custom_hostnames compensating Cloudflare delete failed:',
-			input.hostname,
-			input.cloudflareHostnameId,
-			getErrorMessage(error),
+		.pipe(
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					console.error(
+						'package_app_custom_hostnames compensating Cloudflare delete failed:',
+						input.hostname,
+						input.cloudflareHostnameId,
+						getErrorMessage(error),
+					)
+				}),
+			),
 		)
-	}
-}
+})
 
 function shouldStartDnsMissingGrace(input: {
 	verifiedAt: string | null
@@ -594,12 +634,14 @@ export function claimedInBatch(result: D1Result | undefined): boolean {
 	return (result?.meta.changes ?? 0) > 0
 }
 
-async function applyCloudflareStatus(input: {
+const applyCloudflareStatus = Effect.fn(
+	'package-app-custom-hostnames.service.applyCloudflareStatus',
+)(function* (input: {
 	env: Env
 	row: PackageAppCustomHostnameRow
 	cf: CloudflareCustomHostnameResult
 	nowIso: string
-}): Promise<PackageAppCustomHostnameRow> {
+}) {
 	const verified = isPackageAppCustomHostnameVerified({
 		hostnameStatus: input.cf.hostnameStatus,
 		sslStatus: input.cf.sslStatus ?? input.row.sslStatus,
@@ -672,15 +714,17 @@ async function applyCloudflareStatus(input: {
 			input.row.id,
 		)
 	const results = claimActivation
-		? await db.batch([
-				prepareClaimPackageAppCustomHostnameActivation({
-					db,
-					id: input.row.id,
-					nowIso: input.nowIso,
-				}),
-				update,
-			])
-		: [await update.run()]
+		? yield* d1('custom-hostnames.apply-status-batch', () =>
+				db.batch([
+					prepareClaimPackageAppCustomHostnameActivation({
+						db,
+						id: input.row.id,
+						nowIso: input.nowIso,
+					}),
+					update,
+				]),
+			)
+		: [yield* d1('custom-hostnames.apply-status', () => update.run())]
 	const firstActivation = claimActivation && claimedInBatch(results[0])
 	const updated: PackageAppCustomHostnameRow = {
 		...input.row,
@@ -696,16 +740,23 @@ async function applyCloudflareStatus(input: {
 		updatedAt: input.nowIso,
 	}
 	if (firstActivation) {
-		await notifyOwnersOfCustomHostnameStatus({
+		yield* notifyOwnersOfCustomHostnameStatus({
 			env: input.env,
 			row: updated,
 			event: 'active',
 		})
 	}
 	return updated
-}
+})
 
-export async function addPackageAppCustomHostname(input: {
+const releaseRateLimitSafe = (db: D1Database, key: string) =>
+	legacy('rate-limit.releaseRateLimit', () => releaseRateLimit(db, key)).pipe(
+		Effect.catch(() => Effect.void),
+	)
+
+export const addPackageAppCustomHostname = Effect.fn(
+	'package-app-custom-hostnames.service.addPackageAppCustomHostname',
+)(function* (input: {
 	env: Env
 	orgId: string
 	createdByUserId: string
@@ -714,22 +765,29 @@ export async function addPackageAppCustomHostname(input: {
 	packageId?: string
 	sslMethod?: CustomHostnameSslMethod
 }) {
-	await requirePaidOrgForCustomDomains(input.env.APP_DB, input.orgId)
+	yield* requirePaidOrgForCustomDomains(input.env.APP_DB, input.orgId)
 	const hostname = normalizeCustomHostname(input.hostname)
 	if (!hostname) {
-		throw new PackageAppCustomHostnameError('hostname is not a valid DNS name.')
+		return yield* Effect.fail(
+			new PackageAppCustomHostnameError('hostname is not a valid DNS name.'),
+		)
 	}
-	assertCustomHostnameNotKodyReserved(input.env, hostname)
-	const existingCount = await countOrgCustomHostnames(
+	yield* Effect.try({
+		try: () => assertCustomHostnameNotKodyReserved(input.env, hostname),
+		catch: (cause) => cause,
+	})
+	const existingCount = yield* countOrgCustomHostnames(
 		input.env.APP_DB,
 		input.orgId,
 	)
 	if (existingCount >= packageAppCustomHostnameMaxPerOrg) {
-		throw new PackageAppCustomHostnameError(
-			`This organization already has ${packageAppCustomHostnameMaxPerOrg} custom domains (abuse limit). Remove one before adding another.`,
+		return yield* Effect.fail(
+			new PackageAppCustomHostnameError(
+				`This organization already has ${packageAppCustomHostnameMaxPerOrg} custom domains (abuse limit). Remove one before adding another.`,
+			),
 		)
 	}
-	const now = new Date().toISOString()
+	const now = DateTime.formatIso(yield* DateTime.now)
 	const id = crypto.randomUUID()
 	const sslMethod = input.sslMethod ?? 'http'
 	let packageId: string | null = null
@@ -741,22 +799,30 @@ export async function addPackageAppCustomHostname(input: {
 		case 'app': {
 			const resolvedPackageId = input.packageId?.trim()
 			if (!resolvedPackageId) {
-				throw new PackageAppCustomHostnameError(
-					'package_id is required for an app-level custom hostname.',
+				return yield* Effect.fail(
+					new PackageAppCustomHostnameError(
+						'package_id is required for an app-level custom hostname.',
+					),
 				)
 			}
-			const saved = await getSavedPackageById(input.env.APP_DB, {
-				userId: input.orgId,
-				packageId: resolvedPackageId,
-			})
+			const saved = yield* legacy('package-registry.getSavedPackageById', () =>
+				getSavedPackageById(input.env.APP_DB, {
+					userId: input.orgId,
+					packageId: resolvedPackageId,
+				}),
+			)
 			if (!saved) {
-				throw new PackageAppCustomHostnameError(
-					'Package not found in this organization.',
+				return yield* Effect.fail(
+					new PackageAppCustomHostnameError(
+						'Package not found in this organization.',
+					),
 				)
 			}
 			if (!saved.isInternetVisible) {
-				throw new PackageAppCustomHostnameError(
-					'App-level custom hostnames are only for internet-visible (public) package apps. Use an org-level domain for private apps.',
+				return yield* Effect.fail(
+					new PackageAppCustomHostnameError(
+						'App-level custom hostnames are only for internet-visible (public) package apps. Use an org-level domain for private apps.',
+					),
 				)
 			}
 			packageId = resolvedPackageId
@@ -770,133 +836,151 @@ export async function addPackageAppCustomHostname(input: {
 		}
 		default: {
 			input.bindingKind satisfies never
-			throw new PackageAppCustomHostnameError('binding_kind is invalid.')
+			return yield* Effect.fail(
+				new PackageAppCustomHostnameError('binding_kind is invalid.'),
+			)
 		}
 	}
 
 	const rateLimitKey = packageAppCustomHostnameAddRateLimitKey(input.orgId)
-	const rateLimit = await checkRateLimit(
-		input.env.APP_DB,
-		rateLimitKey,
-		packageAppCustomHostnameAddRateLimit,
+	const rateLimit = yield* legacy('rate-limit.checkRateLimit', () =>
+		checkRateLimit(
+			input.env.APP_DB,
+			rateLimitKey,
+			packageAppCustomHostnameAddRateLimit,
+		),
 	)
 	if (!rateLimit.allowed) {
-		throw new PackageAppCustomHostnameError(
-			`Too many custom domain claims. Try again in about ${rateLimit.retryAfterSeconds ?? packageAppCustomHostnameAddRateLimit.windowSeconds} seconds.`,
+		return yield* Effect.fail(
+			new PackageAppCustomHostnameError(
+				`Too many custom domain claims. Try again in about ${rateLimit.retryAfterSeconds ?? packageAppCustomHostnameAddRateLimit.windowSeconds} seconds.`,
+			),
 		)
 	}
-	const client = createCloudflareClient(input.env)
-	let cf: CloudflareCustomHostnameResult
-	try {
-		cf = await client.addCustomHostname({ hostname, sslMethod })
-	} catch (error) {
-		await releaseRateLimit(input.env.APP_DB, rateLimitKey).catch(
-			() => undefined,
+	const client = yield* Effect.try({
+		try: () => createCloudflareClient(input.env),
+		catch: (cause) => cause,
+	})
+	const cf = yield* client
+		.addCustomHostname({ hostname, sslMethod })
+		.pipe(
+			Effect.catch((error) =>
+				releaseRateLimitSafe(input.env.APP_DB, rateLimitKey).pipe(
+					Effect.andThen(Effect.fail(error)),
+				),
+			),
 		)
-		throw error
-	}
 	const cloudflareZoneId = input.env.PACKAGE_APP_ZONE_ID?.trim() ?? null
-	try {
-		await insertCustomHostnameRow({
-			env: input.env,
-			id,
-			hostname,
-			bindingKind: input.bindingKind,
-			packageId,
-			orgId,
-			cloudflareHostnameId: cf.id,
-			cloudflareZoneId,
-			hostnameStatus: cf.hostnameStatus,
-			sslStatus: cf.sslStatus ?? 'pending',
-			ownershipVerification: cf.ownershipVerification,
-			sslValidationRecords: cf.sslValidationRecords,
-			createdByUserId: input.createdByUserId,
-			now,
-		})
-	} catch (error) {
-		await compensateCloudflareDelete({
-			client,
-			cloudflareHostnameId: cf.id,
-			hostname,
-		})
-		await releaseRateLimit(input.env.APP_DB, rateLimitKey).catch(
-			() => undefined,
-		)
-		if (error instanceof PackageAppCustomHostnameError) throw error
-		throw new PackageAppCustomHostnameError(
-			`Custom hostname could not be stored (${getErrorMessage(error)}).`,
-		)
-	}
+	yield* insertCustomHostnameRow({
+		env: input.env,
+		id,
+		hostname,
+		bindingKind: input.bindingKind,
+		packageId,
+		orgId,
+		cloudflareHostnameId: cf.id,
+		cloudflareZoneId,
+		hostnameStatus: cf.hostnameStatus,
+		sslStatus: cf.sslStatus ?? 'pending',
+		ownershipVerification: cf.ownershipVerification,
+		sslValidationRecords: cf.sslValidationRecords,
+		createdByUserId: input.createdByUserId,
+		now,
+	}).pipe(
+		Effect.catch((error) =>
+			Effect.gen(function* () {
+				yield* compensateCloudflareDelete({
+					client,
+					cloudflareHostnameId: cf.id,
+					hostname,
+				})
+				yield* releaseRateLimitSafe(input.env.APP_DB, rateLimitKey)
+				if (error instanceof PackageAppCustomHostnameError) {
+					return yield* Effect.fail(error)
+				}
+				return yield* Effect.fail(
+					new PackageAppCustomHostnameError(
+						`Custom hostname could not be stored (${getErrorMessage(error)}).`,
+					),
+				)
+			}),
+		),
+	)
 
 	// Re-check after insert so concurrent adds cannot permanently exceed the
 	// hard cap. Losers roll back CF + the row and refund the rate-limit slot.
 	// If the recount itself fails, compensate both writes so we never leave a
 	// claimed hostname without returning it to the caller.
-	let postInsertCount: number
-	try {
-		postInsertCount = await countOrgCustomHostnames(
-			input.env.APP_DB,
-			input.orgId,
-		)
-	} catch (error) {
-		await input.env.APP_DB.prepare(
-			`DELETE FROM package_app_custom_hostnames WHERE id = ?`,
-		)
-			.bind(id)
-			.run()
-		invalidateCachedPackageAppCustomHostname(input.env.APP_DB, hostname)
-		await compensateCloudflareDelete({
-			client,
-			cloudflareHostnameId: cf.id,
-			hostname,
-		})
-		await releaseRateLimit(input.env.APP_DB, rateLimitKey).catch(
-			() => undefined,
-		)
-		throw new PackageAppCustomHostnameError(
-			`Custom hostname could not be confirmed after store (${getErrorMessage(error)}).`,
-		)
-	}
+	const postInsertCount = yield* countOrgCustomHostnames(
+		input.env.APP_DB,
+		input.orgId,
+	).pipe(
+		Effect.catch((error) =>
+			Effect.gen(function* () {
+				yield* d1('custom-hostnames.rollback-insert', () =>
+					input.env.APP_DB.prepare(
+						`DELETE FROM package_app_custom_hostnames WHERE id = ?`,
+					)
+						.bind(id)
+						.run(),
+				)
+				invalidateCachedPackageAppCustomHostname(input.env.APP_DB, hostname)
+				yield* compensateCloudflareDelete({
+					client,
+					cloudflareHostnameId: cf.id,
+					hostname,
+				})
+				yield* releaseRateLimitSafe(input.env.APP_DB, rateLimitKey)
+				return yield* Effect.fail(
+					new PackageAppCustomHostnameError(
+						`Custom hostname could not be confirmed after store (${getErrorMessage(error)}).`,
+					),
+				)
+			}),
+		),
+	)
 	if (postInsertCount > packageAppCustomHostnameMaxPerOrg) {
-		await input.env.APP_DB.prepare(
-			`DELETE FROM package_app_custom_hostnames WHERE id = ?`,
+		yield* d1('custom-hostnames.rollback-over-cap', () =>
+			input.env.APP_DB.prepare(
+				`DELETE FROM package_app_custom_hostnames WHERE id = ?`,
+			)
+				.bind(id)
+				.run(),
 		)
-			.bind(id)
-			.run()
 		invalidateCachedPackageAppCustomHostname(input.env.APP_DB, hostname)
-		await compensateCloudflareDelete({
+		yield* compensateCloudflareDelete({
 			client,
 			cloudflareHostnameId: cf.id,
 			hostname,
 		})
-		await releaseRateLimit(input.env.APP_DB, rateLimitKey).catch(
-			() => undefined,
-		)
-		throw new PackageAppCustomHostnameError(
-			`This organization already has ${packageAppCustomHostnameMaxPerOrg} custom domains (abuse limit). Remove one before adding another.`,
+		yield* releaseRateLimitSafe(input.env.APP_DB, rateLimitKey)
+		return yield* Effect.fail(
+			new PackageAppCustomHostnameError(
+				`This organization already has ${packageAppCustomHostnameMaxPerOrg} custom domains (abuse limit). Remove one before adding another.`,
+			),
 		)
 	}
 
-	const row = await input.env.APP_DB.prepare(
-		`SELECT * FROM package_app_custom_hostnames WHERE id = ?`,
+	const row = yield* d1('custom-hostnames.read-inserted', () =>
+		input.env.APP_DB.prepare(
+			`SELECT * FROM package_app_custom_hostnames WHERE id = ?`,
+		)
+			.bind(id)
+			.first<CustomHostnameRowSql>(),
 	)
-		.bind(id)
-		.first<CustomHostnameRowSql>()
 	if (!row) {
-		await compensateCloudflareDelete({
+		yield* compensateCloudflareDelete({
 			client,
 			cloudflareHostnameId: cf.id,
 			hostname,
 		})
-		await releaseRateLimit(input.env.APP_DB, rateLimitKey).catch(
-			() => undefined,
-		)
-		throw new PackageAppCustomHostnameError(
-			'Custom hostname row was not stored.',
+		yield* releaseRateLimitSafe(input.env.APP_DB, rateLimitKey)
+		return yield* Effect.fail(
+			new PackageAppCustomHostnameError('Custom hostname row was not stored.'),
 		)
 	}
 	invalidateCachedPackageAppCustomHostname(input.env.APP_DB, hostname)
-	const billingNote = await billingNoteForAdd(input.env.APP_DB, input.orgId)
+	const billingNote = yield* billingNoteForAdd(input.env.APP_DB, input.orgId)
 	const verification = verificationFromCloudflare(cf)
 	return {
 		hostname: publicRow(rowFromSql(row)),
@@ -909,43 +993,50 @@ export async function addPackageAppCustomHostname(input: {
 		),
 		billing_note: billingNote,
 	}
-}
+})
 
-export async function listPackageAppCustomHostnames(input: {
-	env: Env
-	orgId: string
-}) {
-	const rows = await listOrgCustomHostnameRows<CustomHostnameRowSql>(
+export const listPackageAppCustomHostnames = Effect.fn(
+	'package-app-custom-hostnames.service.listPackageAppCustomHostnames',
+)(function* (input: { env: Env; orgId: string }) {
+	const rows = yield* listOrgCustomHostnameRows<CustomHostnameRowSql>(
 		input.env.APP_DB,
 		input.orgId,
 	)
 	return {
 		hostnames: rows.map((row) => publicRow(rowFromSql(row))),
 	}
-}
+})
 
-export async function syncPackageAppCustomHostname(input: {
+export const syncPackageAppCustomHostname = Effect.fn(
+	'package-app-custom-hostnames.service.syncPackageAppCustomHostname',
+)(function* (input: {
 	env: Env
 	orgId: string
 	hostname?: string
 	id?: string
 	now?: Date
 }) {
-	const row = await loadOwnedCustomHostnameRow(input)
+	const row = yield* loadOwnedCustomHostnameRow(input)
 	const cfId = row.cloudflareHostnameId?.trim()
 	if (!cfId) {
-		throw new PackageAppCustomHostnameError(
-			'This custom hostname has no Cloudflare hostname id to sync.',
+		return yield* Effect.fail(
+			new PackageAppCustomHostnameError(
+				'This custom hostname has no Cloudflare hostname id to sync.',
+			),
 		)
 	}
-	const now = input.now ?? new Date()
-	const nowIso = now.toISOString()
-	const client = createCloudflareClient(input.env)
-	const cfOrGone = await client.getCustomHostname({ id: cfId })
+	const nowIso = input.now
+		? input.now.toISOString()
+		: DateTime.formatIso(yield* DateTime.now)
+	const client = yield* Effect.try({
+		try: () => createCloudflareClient(input.env),
+		catch: (cause) => cause,
+	})
+	const cfOrGone = yield* client.getCustomHostname({ id: cfId })
 	const cf = isCloudflareCustomHostnameGone(cfOrGone)
 		? deletedCloudflareHostnameResult(row)
 		: cfOrGone
-	const updated = await applyCloudflareStatus({
+	const updated = yield* applyCloudflareStatus({
 		env: input.env,
 		row,
 		cf,
@@ -967,47 +1058,56 @@ export async function syncPackageAppCustomHostname(input: {
 			gone: isCloudflareCustomHostnameGone(cfOrGone),
 		}),
 	}
-}
+})
 
-export async function removePackageAppCustomHostnameRow(input: {
-	env: Env
-	row: PackageAppCustomHostnameRow
-}) {
+export const removePackageAppCustomHostnameRow = Effect.fn(
+	'package-app-custom-hostnames.service.removePackageAppCustomHostnameRow',
+)(function* (input: { env: Env; row: PackageAppCustomHostnameRow }) {
 	if (input.row.cloudflareHostnameId?.trim()) {
-		const client = createCloudflareClient(input.env)
-		await client.deleteCustomHostname({ id: input.row.cloudflareHostnameId })
+		const client = yield* Effect.try({
+			try: () => createCloudflareClient(input.env),
+			catch: (cause) => cause,
+		})
+		yield* client.deleteCustomHostname({ id: input.row.cloudflareHostnameId })
 	}
-	await input.env.APP_DB.prepare(
-		`DELETE FROM package_app_custom_hostnames WHERE id = ?`,
+	yield* d1('custom-hostnames.delete-row', () =>
+		input.env.APP_DB.prepare(
+			`DELETE FROM package_app_custom_hostnames WHERE id = ?`,
+		)
+			.bind(input.row.id)
+			.run(),
 	)
-		.bind(input.row.id)
-		.run()
 	invalidateCachedPackageAppCustomHostname(input.env.APP_DB, input.row.hostname)
-}
+})
 
 /**
  * Operator takedown (abuse, phishing): remove a custom hostname from
  * Cloudflare for SaaS and the DB regardless of which org owns it. Callers
  * must be site admins and record an audit reason.
  */
-export async function adminRemovePackageAppCustomHostname(input: {
-	env: Env
-	hostname: string
-}) {
+export const adminRemovePackageAppCustomHostname = Effect.fn(
+	'package-app-custom-hostnames.service.adminRemovePackageAppCustomHostname',
+)(function* (input: { env: Env; hostname: string }) {
 	const hostname = normalizeCustomHostname(input.hostname)
 	if (!hostname) {
-		throw new PackageAppCustomHostnameError('hostname is invalid.')
+		return yield* Effect.fail(
+			new PackageAppCustomHostnameError('hostname is invalid.'),
+		)
 	}
-	const sqlRow = await input.env.APP_DB.prepare(
-		`SELECT * FROM package_app_custom_hostnames WHERE hostname = ?`,
+	const sqlRow = yield* d1('custom-hostnames.admin-get-by-hostname', () =>
+		input.env.APP_DB.prepare(
+			`SELECT * FROM package_app_custom_hostnames WHERE hostname = ?`,
+		)
+			.bind(hostname)
+			.first<CustomHostnameRowSql>(),
 	)
-		.bind(hostname)
-		.first<CustomHostnameRowSql>()
 	if (!sqlRow) {
-		throw new PackageAppCustomHostnameError('Custom hostname not found.')
+		return yield* Effect.fail(
+			new PackageAppCustomHostnameError('Custom hostname not found.'),
+		)
 	}
 	const row = rowFromSql(sqlRow)
-	await removePackageAppCustomHostnameRow({ env: input.env, row })
+	yield* removePackageAppCustomHostnameRow({ env: input.env, row })
 	return {
 		ok: true as const,
 		id: row.id,
@@ -1017,35 +1117,38 @@ export async function adminRemovePackageAppCustomHostname(input: {
 		package_id: row.packageId,
 		hostname_status: row.hostnameStatus,
 	}
-}
+})
 
-export async function deletePackageAppCustomHostname(input: {
+export const deletePackageAppCustomHostname = Effect.fn(
+	'package-app-custom-hostnames.service.deletePackageAppCustomHostname',
+)(function* (input: {
 	env: Env
 	orgId: string
 	hostname?: string
 	id?: string
 }) {
-	const row = await loadOwnedCustomHostnameRow(input)
-	await removePackageAppCustomHostnameRow({
+	const row = yield* loadOwnedCustomHostnameRow(input)
+	yield* removePackageAppCustomHostnameRow({
 		env: input.env,
 		row,
 	})
 	return { ok: true as const, id: row.id, hostname: row.hostname }
-}
+})
 
-export async function listPackageAppCustomHostnamesForReconcile(
-	db: D1Database,
-	input: { limit: number; afterId?: string },
-) {
+export const listPackageAppCustomHostnamesForReconcile = Effect.fn(
+	'package-app-custom-hostnames.service.listPackageAppCustomHostnamesForReconcile',
+)(function* (db: D1Database, input: { limit: number; afterId?: string }) {
 	const after = input.afterId ?? ''
-	const rows = await db
-		.prepare(
-			`SELECT * FROM package_app_custom_hostnames
+	const rows = yield* d1('custom-hostnames.list-for-reconcile', () =>
+		db
+			.prepare(
+				`SELECT * FROM package_app_custom_hostnames
 			 WHERE id > ?
 			 ORDER BY id ASC
 			 LIMIT ?`,
-		)
-		.bind(after, input.limit)
-		.all<CustomHostnameRowSql>()
+			)
+			.bind(after, input.limit)
+			.all<CustomHostnameRowSql>(),
+	)
 	return (rows.results ?? []).map(rowFromSql)
-}
+})

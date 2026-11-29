@@ -1,4 +1,6 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
+import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -33,6 +35,19 @@ vi.mock(
 vi.mock('#worker/profiles/flag.ts', () => ({
 	isProfilesEnabledFor: async () => true,
 }))
+
+vi.mock('#worker/app-visit/authorize.ts', async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import('#worker/app-visit/authorize.ts')>()
+	return {
+		...actual,
+		// Bridge for out-of-slice Promise callers (profiles/service.ts, app/package-viewer-access.ts)
+		// until the integration pass migrates them to Effect.
+		checkAppVisitAccess: (
+			...args: Parameters<typeof actual.checkAppVisitAccess>
+		) => runEdge(actual.checkAppVisitAccess(...args)),
+	}
+})
 
 const ownerId = personIdFromStored('person-owner')
 const memberId = personIdFromStored('person-member')
@@ -159,7 +174,10 @@ async function setup() {
 	const visit = (
 		callerRequest: ReturnType<typeof requestFor>,
 		appSlug = 'board',
-	) => authorizeAppVisit({ env, callerRequest, ownerHandle: 'acme', appSlug })
+	) =>
+		Effect.runPromise(
+			authorizeAppVisit({ env, callerRequest, ownerHandle: 'acme', appSlug }),
+		)
 	const listApps = (
 		personId: string,
 		args: Record<string, unknown> = {},

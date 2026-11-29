@@ -1,3 +1,5 @@
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
 import {
 	getPackageNameLeaf,
 	getPackageNameScope,
@@ -208,19 +210,20 @@ LIMIT 1`
  * owner org slug (`orgs.id` = `saved_packages.user_id`). Returns null when
  * the hostname is unknown or an app binding has no live package owner.
  */
-export async function lookupPackageAppCustomHostname(input: {
-	db: D1Database
-	hostname: string
-}): Promise<PackageAppCustomHostnameLookup | null> {
+export const lookupPackageAppCustomHostname = Effect.fn(
+	'package-app-custom-hostnames.lookup.lookupPackageAppCustomHostname',
+)(function* (input: { db: D1Database; hostname: string }) {
 	const hostname = normalizeCustomHostname(input.hostname)
 	if (!hostname) return null
-	const row = await input.db
-		.prepare(hostnameLookupSql)
-		.bind(hostname)
-		.first<HostnameLookupSqlRow>()
+	const row = yield* d1('custom-hostnames.lookup', () =>
+		input.db
+			.prepare(hostnameLookupSql)
+			.bind(hostname)
+			.first<HostnameLookupSqlRow>(),
+	)
 	if (!row) return null
 	return lookupFromRow(row)
-}
+})
 
 const verifiedPackageLookupSql = `SELECT
 	ch.hostname AS hostname,
@@ -252,25 +255,25 @@ LIMIT 1`
  * verified app hostnames exist, the lexicographically smallest hostname wins
  * ({@link pickPrimaryVerifiedAppCustomHostname}).
  */
-export async function lookupVerifiedAppCustomHostnameForPackage(input: {
-	db: D1Database
-	username: string
-	kodyId: string
-}): Promise<VerifiedAppCustomHostname | null> {
+export const lookupVerifiedAppCustomHostnameForPackage = Effect.fn(
+	'package-app-custom-hostnames.lookup.lookupVerifiedAppCustomHostnameForPackage',
+)(function* (input: { db: D1Database; username: string; kodyId: string }) {
 	const username = normalizeUsername(input.username)
 	const kodyId = input.kodyId.trim().toLowerCase()
 	if (!username || getUsernameFormatValidationError(username) || !kodyId) {
 		return null
 	}
-	const row = await input.db
-		.prepare(verifiedPackageLookupSql)
-		.bind(username, kodyId)
-		.first<HostnameLookupSqlRow>()
+	const row = yield* d1('custom-hostnames.lookup-verified-app', () =>
+		input.db
+			.prepare(verifiedPackageLookupSql)
+			.bind(username, kodyId)
+			.first<HostnameLookupSqlRow>(),
+	)
 	if (!row) return null
 	const lookup = lookupFromRow(row)
 	if (!lookup || !isVerifiedAppCustomHostname(lookup)) return null
 	return lookup
-}
+})
 
 const verifiedOrgLookupSql = `SELECT
 	ch.hostname AS hostname,
@@ -302,22 +305,22 @@ LIMIT 1`
  * App-level rows take precedence at serve time; this backs handoff when only
  * an org domain is configured.
  */
-export async function lookupVerifiedOrgCustomHostnameForPackage(input: {
-	db: D1Database
-	username: string
-	kodyId: string
-}): Promise<VerifiedOrgCustomHostname | null> {
+export const lookupVerifiedOrgCustomHostnameForPackage = Effect.fn(
+	'package-app-custom-hostnames.lookup.lookupVerifiedOrgCustomHostnameForPackage',
+)(function* (input: { db: D1Database; username: string; kodyId: string }) {
 	const username = normalizeUsername(input.username)
 	const kodyId = input.kodyId.trim().toLowerCase()
 	if (!username || getUsernameFormatValidationError(username) || !kodyId) {
 		return null
 	}
-	const row = await input.db
-		.prepare(verifiedOrgLookupSql)
-		.bind(username, kodyId)
-		.first<HostnameLookupSqlRow>()
+	const row = yield* d1('custom-hostnames.lookup-verified-org', () =>
+		input.db
+			.prepare(verifiedOrgLookupSql)
+			.bind(username, kodyId)
+			.first<HostnameLookupSqlRow>(),
+	)
 	if (!row) return null
 	const lookup = lookupFromRow(row)
 	if (!lookup || !isVerifiedOrgCustomHostname(lookup)) return null
 	return lookup
-}
+})

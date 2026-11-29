@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { dirname, join } from 'node:path'
@@ -138,10 +139,12 @@ test('lookup resolves a verified app binding and ignores unverified or org rows 
 		.run()
 
 	await expect(
-		lookupPackageAppCustomHostname({
-			db,
-			hostname: 'APP.Customer-Test.Example',
-		}),
+		runEdge(
+			lookupPackageAppCustomHostname({
+				db,
+				hostname: 'APP.Customer-Test.Example',
+			}),
+		),
 	).resolves.toEqual({
 		hostname: 'app.customer-test.example',
 		bindingKind: 'app',
@@ -154,17 +157,21 @@ test('lookup resolves a verified app binding and ignores unverified or org rows 
 		verified: true,
 	})
 
-	const pending = await lookupPackageAppCustomHostname({
-		db,
-		hostname: 'pending.customer-test.example',
-	})
+	const pending = await runEdge(
+		lookupPackageAppCustomHostname({
+			db,
+			hostname: 'pending.customer-test.example',
+		}),
+	)
 	expect(pending?.verified).toBe(false)
 	expect(pending?.kodyId).toBe('demo')
 
-	const org = await lookupPackageAppCustomHostname({
-		db,
-		hostname: 'org.customer-test.example',
-	})
+	const org = await runEdge(
+		lookupPackageAppCustomHostname({
+			db,
+			hostname: 'org.customer-test.example',
+		}),
+	)
 	expect(org).toMatchObject({
 		bindingKind: 'org',
 		packageId: null,
@@ -175,15 +182,19 @@ test('lookup resolves a verified app binding and ignores unverified or org rows 
 	})
 
 	await expect(
-		lookupPackageAppCustomHostname({ db, hostname: 'missing.example' }),
+		runEdge(
+			lookupPackageAppCustomHostname({ db, hostname: 'missing.example' }),
+		),
 	).resolves.toBeNull()
 
 	await expect(
-		lookupVerifiedAppCustomHostnameForPackage({
-			db,
-			username: 'Pkg-Owner',
-			kodyId: 'demo',
-		}),
+		runEdge(
+			lookupVerifiedAppCustomHostnameForPackage({
+				db,
+				username: 'Pkg-Owner',
+				kodyId: 'demo',
+			}),
+		),
 	).resolves.toMatchObject({
 		hostname: 'app.customer-test.example',
 		bindingKind: 'app',
@@ -208,11 +219,13 @@ test('lookup resolves a verified app binding and ignores unverified or org rows 
 		)
 		.run()
 	await expect(
-		lookupVerifiedAppCustomHostnameForPackage({
-			db,
-			username: 'pkg-owner',
-			kodyId: 'demo',
-		}),
+		runEdge(
+			lookupVerifiedAppCustomHostnameForPackage({
+				db,
+				username: 'pkg-owner',
+				kodyId: 'demo',
+			}),
+		),
 	).resolves.toMatchObject({
 		hostname: 'app.customer-test.example',
 	})
@@ -239,10 +252,12 @@ test('lookup resolves a verified app binding and ignores unverified or org rows 
 		.bind(now)
 		.run()
 	await expect(
-		lookupPackageAppCustomHostname({
-			db,
-			hostname: 'app.customer-test.example',
-		}),
+		runEdge(
+			lookupPackageAppCustomHostname({
+				db,
+				hostname: 'app.customer-test.example',
+			}),
+		),
 	).resolves.toMatchObject({ username: 'pkg-owner' })
 })
 

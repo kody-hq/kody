@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import { packageSourceFiles } from '#worker/credentials/credential-needs-closure.ts'
 import { parseModuleSource } from '#worker/module-source.ts'
 import { readPublishedSourceSnapshot } from '#worker/package-runtime/published-runtime-artifacts.ts'
@@ -56,15 +58,16 @@ type AstNode = {
  * that swallows later code. Returns null when the file does not parse:
  * callers must fail closed (do not skip any matches).
  */
-async function collectStringTextRanges(
-	source: string,
-): Promise<Array<{ start: number; end: number }> | null> {
-	let parsed: AstNode
-	try {
-		parsed = (await parseModuleSource(source)) as unknown as AstNode
-	} catch {
-		return null
-	}
+const collectStringTextRanges = Effect.fn(
+	'package-capabilities.package-storage-use.collectStringTextRanges',
+)(function* (source: string) {
+	const parsed = yield* legacy('module-source.parseModuleSource', () =>
+		parseModuleSource(source),
+	).pipe(
+		Effect.map((ast) => ast as unknown as AstNode),
+		Effect.catch(() => Effect.succeed(null as AstNode | null)),
+	)
+	if (!parsed) return null
 	const ranges: Array<{ start: number; end: number }> = []
 	walkAst(parsed, (node) => {
 		if (
@@ -79,7 +82,7 @@ async function collectStringTextRanges(
 		ranges.push({ start: node.start, end: node.end })
 	})
 	return ranges
-}
+})
 
 function walkAst(node: AstNode, visit: (node: AstNode) => void) {
 	visit(node)
@@ -180,12 +183,11 @@ function pushMatch(
  * eval-of-string forms are not counted. Prefer missing those over treating
  * demo prose as a capability. Comments still count (false positive OK).
  */
-export async function findPackageStorageMatchesInSource(
-	path: string,
-	source: string,
-): Promise<Array<PackageStorageMatch>> {
+export const findPackageStorageMatchesInSource = Effect.fn(
+	'package-capabilities.package-storage-use.findPackageStorageMatchesInSource',
+)(function* (path: string, source: string) {
 	const matches: Array<PackageStorageMatch> = []
-	const stringRanges = await collectStringTextRanges(source)
+	const stringRanges = yield* collectStringTextRanges(source)
 
 	storageIdentifierPattern.lastIndex = 0
 	for (const match of source.matchAll(storageIdentifierPattern)) {
@@ -222,59 +224,62 @@ export async function findPackageStorageMatchesInSource(
 	}
 
 	return matches
-}
+})
 
-export async function findPackageStorageMatchesInFiles(
-	files: Record<string, string>,
-): Promise<Array<PackageStorageMatch>> {
+export const findPackageStorageMatchesInFiles = Effect.fn(
+	'package-capabilities.package-storage-use.findPackageStorageMatchesInFiles',
+)(function* (files: Record<string, string>) {
 	const matches: Array<PackageStorageMatch> = []
 	for (const [path, content] of Object.entries(files)) {
 		if (!scannableModuleFilePattern.test(path)) continue
 		if (typeDeclarationFilePattern.test(path)) continue
-		matches.push(...(await findPackageStorageMatchesInSource(path, content)))
+		matches.push(...(yield* findPackageStorageMatchesInSource(path, content)))
 	}
 	return matches
-}
+})
 
-export async function sourceFilesUsePackageStorage(
-	files: Record<string, string>,
-): Promise<boolean> {
-	return (await findPackageStorageMatchesInFiles(files)).length > 0
-}
+export const sourceFilesUsePackageStorage = Effect.fn(
+	'package-capabilities.package-storage-use.sourceFilesUsePackageStorage',
+)(function* (files: Record<string, string>) {
+	return (yield* findPackageStorageMatchesInFiles(files)).length > 0
+})
 
 /**
  * Whether a published package's source reaches its package storage bucket.
  * A missing source row or published source snapshot reads as true, so
  * approval never hides storage it could not rule out.
  */
-export async function publishedPackageUsesStorage(input: {
-	env: Env
-	sourceId: string
-	publishedCommit: string
-}): Promise<boolean> {
-	const matches = await findPublishedPackageStorageMatches(input)
+export const publishedPackageUsesStorage = Effect.fn(
+	'package-capabilities.package-storage-use.publishedPackageUsesStorage',
+)(function* (input: { env: Env; sourceId: string; publishedCommit: string }) {
+	const matches = yield* findPublishedPackageStorageMatches(input)
 	return matches === 'assumed' || matches.length > 0
-}
+})
 
 /**
  * Storage matches for a published commit, or `'assumed'` when the published
  * snapshot could not be read (fail closed: treat as uses storage).
  */
-export async function findPublishedPackageStorageMatches(input: {
-	env: Env
-	sourceId: string
-	publishedCommit: string
-}): Promise<Array<PackageStorageMatch> | 'assumed'> {
-	const [source, snapshot] = await Promise.all([
-		getEntitySourceById(input.env.APP_DB, input.sourceId),
-		readPublishedSourceSnapshot({
-			env: input.env,
-			sourceId: input.sourceId,
-			publishedCommit: input.publishedCommit,
-		}),
-	])
-	if (!source || !snapshot) return 'assumed'
-	return await findPackageStorageMatchesInFiles(
+export const findPublishedPackageStorageMatches = Effect.fn(
+	'package-capabilities.package-storage-use.findPublishedPackageStorageMatches',
+)(function* (input: { env: Env; sourceId: string; publishedCommit: string }) {
+	const [source, snapshot] = yield* Effect.all(
+		[
+			legacy('entity-sources.getEntitySourceById', () =>
+				getEntitySourceById(input.env.APP_DB, input.sourceId),
+			),
+			legacy('published-runtime-artifacts.readPublishedSourceSnapshot', () =>
+				readPublishedSourceSnapshot({
+					env: input.env,
+					sourceId: input.sourceId,
+					publishedCommit: input.publishedCommit,
+				}),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
+	if (!source || !snapshot) return 'assumed' as const
+	return yield* findPackageStorageMatchesInFiles(
 		packageSourceFiles({ source, files: snapshot.files }).files,
 	)
-}
+})

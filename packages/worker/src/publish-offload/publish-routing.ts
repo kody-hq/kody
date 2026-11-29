@@ -1,3 +1,6 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { ExecutionContextError } from '#worker/execution-contexts/errors.ts'
@@ -55,15 +58,15 @@ export type PublishRouteBuildResult =
 
 export type PublishRouteDeps = {
 	/** `execution-contexts` and `publish-offload` are both on for the publisher. */
-	flagsEnabled: () => Promise<boolean>
+	flagsEnabled: () => Effect.Effect<boolean, unknown>
 	/** `kody.publish.execution.context` at the commit being published. */
-	readBoundContext: () => Promise<string | null>
+	readBoundContext: () => Effect.Effect<string | null, unknown>
 	/** False only for a non-strict chain with no contexts (cloud only). */
-	chainMayUseContexts: () => Promise<boolean>
+	chainMayUseContexts: () => Effect.Effect<boolean, unknown>
 	buildOnContext: (input: {
 		context: string | null
 		fallbackToCloud: boolean
-	}) => Promise<PublishRouteBuildResult>
+	}) => Effect.Effect<PublishRouteBuildResult, unknown>
 }
 
 export const publishContextFlagsOffMessage =
@@ -118,71 +121,83 @@ export function mapPublishRouteFailure(
 	}
 }
 
-export async function decidePublishRoute(input: {
+export const decidePublishRoute = Effect.fn(
+	'publish-offload.publish-routing.decidePublishRoute',
+)(function* (input: {
 	requestedContext: string | null | undefined
 	packageRef: string
 	deps: PublishRouteDeps
-}): Promise<PublishRoute> {
-	const route = await routePublish(input)
+}): Effect.fn.Return<PublishRoute, unknown> {
+	const route = yield* routePublish(input)
 	if ('via' in route) return route
-	throw mapPublishRouteFailure(route, input.packageRef)
-}
+	return yield* Effect.fail(mapPublishRouteFailure(route, input.packageRef))
+})
 
-async function routePublish(input: {
-	requestedContext: string | null | undefined
-	deps: PublishRouteDeps
-}): Promise<PublishRoute | PublishRouteFailure> {
-	const requested = input.requestedContext?.trim() || null
-	if (requested === 'cloud') return { kind: 'cloud', via: 'requested' }
-	if (!(await input.deps.flagsEnabled())) {
-		if (requested) return { kind: 'context_flags_off' }
-		return { kind: 'cloud', via: 'flags_off' }
-	}
-	if (requested) {
-		const built = await input.deps.buildOnContext({
-			context: requested,
-			fallbackToCloud: false,
-		})
-		return built.kind === 'context'
-			? { ...built, via: 'requested' }
-			: { kind: 'cloud', via: 'requested' }
-	}
-	const bound = await input.deps.readBoundContext()
-	if (bound === 'cloud') return { kind: 'cloud', via: 'bound' }
-	if (bound) {
-		let built: PublishRouteBuildResult
-		try {
-			built = await input.deps.buildOnContext({
-				context: bound,
+const routePublish = Effect.fn('publish-offload.publish-routing.routePublish')(
+	function* (input: {
+		requestedContext: string | null | undefined
+		deps: PublishRouteDeps
+	}): Effect.fn.Return<PublishRoute | PublishRouteFailure, unknown> {
+		const requested = input.requestedContext?.trim() || null
+		if (requested === 'cloud') return { kind: 'cloud', via: 'requested' }
+		if (!(yield* input.deps.flagsEnabled())) {
+			if (requested) return { kind: 'context_flags_off' }
+			return { kind: 'cloud', via: 'flags_off' }
+		}
+		if (requested) {
+			const built = yield* input.deps.buildOnContext({
+				context: requested,
 				fallbackToCloud: false,
 			})
-		} catch (error) {
-			return {
-				kind: 'binding_unavailable',
-				context: bound,
-				reason: errorText(error),
-			}
+			return built.kind === 'context'
+				? { ...built, via: 'requested' }
+				: { kind: 'cloud', via: 'requested' }
 		}
-		if (built.kind !== 'context') {
-			return {
-				kind: 'binding_unavailable',
-				context: bound,
-				reason: 'it did not take the publish build',
+		const bound = yield* input.deps.readBoundContext()
+		if (bound === 'cloud') return { kind: 'cloud', via: 'bound' }
+		if (bound) {
+			const builtExit = yield* Effect.exit(
+				input.deps.buildOnContext({
+					context: bound,
+					fallbackToCloud: false,
+				}),
+			)
+			if (Exit.isFailure(builtExit)) {
+				const reason = builtExit.cause.reasons[0]
+				const err =
+					reason && 'error' in reason
+						? reason.error
+						: reason && 'defect' in reason
+							? reason.defect
+							: builtExit.cause
+				return {
+					kind: 'binding_unavailable',
+					context: bound,
+					reason: errorText(err),
+				}
 			}
+			const built = builtExit.value
+			if (built.kind !== 'context') {
+				return {
+					kind: 'binding_unavailable',
+					context: bound,
+					reason: 'it did not take the publish build',
+				}
+			}
+			return { ...built, via: 'bound' }
 		}
-		return { ...built, via: 'bound' }
-	}
-	if (!(await input.deps.chainMayUseContexts())) {
-		return { kind: 'cloud', via: 'chain' }
-	}
-	const built = await input.deps.buildOnContext({
-		context: null,
-		fallbackToCloud: true,
-	})
-	return built.kind === 'context'
-		? { ...built, via: 'chain' }
-		: { kind: 'cloud', via: 'chain' }
-}
+		if (!(yield* input.deps.chainMayUseContexts())) {
+			return { kind: 'cloud', via: 'chain' }
+		}
+		const built = yield* input.deps.buildOnContext({
+			context: null,
+			fallbackToCloud: true,
+		})
+		return built.kind === 'context'
+			? { ...built, via: 'chain' }
+			: { kind: 'cloud', via: 'chain' }
+	},
+)
 
 function errorText(error: unknown) {
 	return error instanceof Error ? error.message : String(error)
@@ -227,93 +242,110 @@ export function publishRouteDeps(input: {
 	const db = input.env.APP_DB
 	const orgId = input.request.org.id
 	return {
-		flagsEnabled: async () => {
-			const [contexts, offload] = await Promise.all([
-				withDeadline(
-					{
-						label: 'feature_flags.execution_contexts',
-						timeoutMs: outboundTimeoutMs.d1,
-					},
-					() => isExecutionContextsEnabledFor(db, input.personId, orgId),
-				),
-				isPublishOffloadEnabledFor(db, input.personId, orgId),
-			])
-			return contexts && offload
-		},
-		readBoundContext: async () => {
-			const bytes = await withDeadline(
-				{
-					label: 'artifacts.read_publish_binding',
-					timeoutMs: outboundTimeoutMs.durableObject,
-				},
-				() =>
-					readArtifactFileAtCommit({
-						env: input.env,
-						repoId: input.source.repo_id,
-						commit: input.commit,
-						filePath: input.source.manifest_path,
-					}),
-			)
-			return parsePublishBinding(bytes ? new TextDecoder().decode(bytes) : null)
-		},
-		chainMayUseContexts: async () => {
-			const chain = await withDeadline(
-				{
-					label: 'execution_context_chain.get',
-					timeoutMs: outboundTimeoutMs.d1,
-				},
-				() => getChain(db, { orgId, userId: input.personId }),
-			)
-			return (
-				chain.strict || chain.entries.some((entry) => entry.kind === 'context')
-			)
-		},
-		buildOnContext: async ({ context, fallbackToCloud }) => {
-			const created = await createPublishBuild({
-				db,
-				packageId: input.packageId,
-				sourceId: input.source.id,
-				ownerUserId: input.ownerUserId,
-				requesterUserId: input.personId,
-				orgId,
-				commit: input.commit,
-				origin: 'context',
-			})
-			// A failed build is left for the expiry sweep, which also drops any
-			// chunks it uploaded.
-			const dispatched = await dispatchContextPublishBuild({
-				env: input.env,
-				callerContext: input.callerContext,
-				request: input.request,
-				buildId: created.buildId,
-				ticket: created.ticket,
-				uploadPath: `/v1/publish-builds/${created.buildId}`,
-				packageId: input.packageId,
-				packageName: input.packageName,
-				repoId: input.source.repo_id,
-				commit: input.commit,
-				sourceRoot: input.source.source_root,
-				manifestPath: input.source.manifest_path,
-				context,
-				fallbackToCloud,
-			})
-			if (dispatched.kind === 'cloud') {
-				try {
-					await discardUnstartedPublishBuild(db, created.buildId)
-				} catch (error) {
-					// The cloud build goes ahead; the expiry sweep drops the row.
-					reportHandledError('publish_builds.discard_unstarted', error)
+		flagsEnabled: () =>
+			Effect.gen(function* () {
+				const [contexts, offload] = yield* Effect.all(
+					[
+						legacy('feature_flags.execution_contexts', () =>
+							withDeadline(
+								{
+									label: 'feature_flags.execution_contexts',
+									timeoutMs: outboundTimeoutMs.d1,
+								},
+								() => isExecutionContextsEnabledFor(db, input.personId, orgId),
+							),
+						),
+						isPublishOffloadEnabledFor(db, input.personId, orgId),
+					],
+					{ concurrency: 'unbounded' },
+				)
+				return contexts && offload
+			}),
+		readBoundContext: () =>
+			Effect.gen(function* () {
+				const bytes = yield* legacy('artifacts.read_publish_binding', () =>
+					withDeadline(
+						{
+							label: 'artifacts.read_publish_binding',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() =>
+							readArtifactFileAtCommit({
+								env: input.env,
+								repoId: input.source.repo_id,
+								commit: input.commit,
+								filePath: input.source.manifest_path,
+							}),
+					),
+				)
+				return parsePublishBinding(
+					bytes ? new TextDecoder().decode(bytes) : null,
+				)
+			}),
+		chainMayUseContexts: () =>
+			Effect.gen(function* () {
+				const chain = yield* legacy('execution_context_chain.get', () =>
+					withDeadline(
+						{
+							label: 'execution_context_chain.get',
+							timeoutMs: outboundTimeoutMs.d1,
+						},
+						() => getChain(db, { orgId, userId: input.personId }),
+					),
+				)
+				return (
+					chain.strict ||
+					chain.entries.some((entry) => entry.kind === 'context')
+				)
+			}),
+		buildOnContext: ({ context, fallbackToCloud }) =>
+			Effect.gen(function* () {
+				const created = yield* createPublishBuild({
+					db,
+					packageId: input.packageId,
+					sourceId: input.source.id,
+					ownerUserId: input.ownerUserId,
+					requesterUserId: input.personId,
+					orgId,
+					commit: input.commit,
+					origin: 'context',
+				})
+				// A failed build is left for the expiry sweep, which also drops any
+				// chunks it uploaded.
+				const dispatched = yield* dispatchContextPublishBuild({
+					env: input.env,
+					callerContext: input.callerContext,
+					request: input.request,
+					buildId: created.buildId,
+					ticket: created.ticket,
+					uploadPath: `/v1/publish-builds/${created.buildId}`,
+					packageId: input.packageId,
+					packageName: input.packageName,
+					repoId: input.source.repo_id,
+					commit: input.commit,
+					sourceRoot: input.source.source_root,
+					manifestPath: input.source.manifest_path,
+					context,
+					fallbackToCloud,
+				})
+				if (dispatched.kind === 'cloud') {
+					yield* discardUnstartedPublishBuild(db, created.buildId).pipe(
+						Effect.catch((error) => {
+							// The cloud build goes ahead; the expiry sweep drops the row.
+							reportHandledError('publish_builds.discard_unstarted', error)
+							return Effect.void
+						}),
+					)
+					return { kind: 'cloud' as const }
 				}
-				return { kind: 'cloud' }
-			}
-			if (dispatched.kind !== 'context') {
-				throw mapContextDispatchFailure(dispatched)
-			}
-			return {
-				kind: 'context',
-				buildId: created.buildId,
-				contextName: dispatched.contextName,
-			}
-		},
+				if (dispatched.kind !== 'context') {
+					return yield* Effect.fail(mapContextDispatchFailure(dispatched))
+				}
+				return {
+					kind: 'context' as const,
+					buildId: created.buildId,
+					contextName: dispatched.contextName,
+				}
+			}),
 	}
 }

@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import type {
 	WorkerLoaderModule,
 	WorkerLoaderModules,
@@ -11,13 +13,17 @@ import type {
 
 const encoder = new TextEncoder()
 
-export async function sha256Hex(bytes: Uint8Array | ArrayBuffer | string) {
-	const data = typeof bytes === 'string' ? encoder.encode(bytes) : bytes
-	const digest = await crypto.subtle.digest('SHA-256', data as BufferSource)
-	return Array.from(new Uint8Array(digest), (byte) =>
-		byte.toString(16).padStart(2, '0'),
-	).join('')
-}
+export const sha256Hex = Effect.fn('publish-offload.module-hashes.sha256Hex')(
+	function* (bytes: Uint8Array | ArrayBuffer | string) {
+		const data = typeof bytes === 'string' ? encoder.encode(bytes) : bytes
+		const digest = yield* legacy('crypto.subtle.digest', () =>
+			crypto.subtle.digest('SHA-256', data as BufferSource),
+		)
+		return Array.from(new Uint8Array(digest), (byte) =>
+			byte.toString(16).padStart(2, '0'),
+		).join('')
+	},
+)
 
 function prefixedBytes(kind: string, bytes: ArrayBuffer) {
 	const prefix = encoder.encode(`${kind}\0`)
@@ -48,20 +54,20 @@ export function workerLoaderModuleBytes(module: WorkerLoaderModule) {
 	throw new Error('Unsupported worker loader module shape.')
 }
 
-export async function hashWorkerLoaderModules(modules: WorkerLoaderModules) {
-	const entries = await Promise.all(
-		Object.keys(modules)
-			.sort()
-			.map(
-				async (path) =>
-					[
-						path,
-						await sha256Hex(workerLoaderModuleBytes(modules[path]!)),
-					] as const,
-			),
+export const hashWorkerLoaderModules = Effect.fn(
+	'publish-offload.module-hashes.hashWorkerLoaderModules',
+)(function* (modules: WorkerLoaderModules) {
+	const entries = yield* Effect.forEach(
+		Object.keys(modules).sort(),
+		(path) =>
+			Effect.gen(function* () {
+				const hash = yield* sha256Hex(workerLoaderModuleBytes(modules[path]!))
+				return [path, hash] as const
+			}),
+		{ concurrency: 'unbounded' },
 	)
 	return Object.fromEntries(entries) as Record<string, string>
-}
+})
 
 export function workerLoaderModulesByteSize(modules: WorkerLoaderModules) {
 	let total = 0

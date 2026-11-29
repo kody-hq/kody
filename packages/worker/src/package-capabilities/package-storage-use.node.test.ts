@@ -1,8 +1,16 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
-	findPackageStorageMatchesInSource,
-	sourceFilesUsePackageStorage,
+	findPackageStorageMatchesInSource as findPackageStorageMatchesInSourceEffect,
+	sourceFilesUsePackageStorage as sourceFilesUsePackageStorageEffect,
 } from './package-storage-use.ts'
+
+const findPackageStorageMatchesInSource = (
+	...args: Parameters<typeof findPackageStorageMatchesInSourceEffect>
+) => runEdge(findPackageStorageMatchesInSourceEffect(...args))
+const sourceFilesUsePackageStorage = (
+	...args: Parameters<typeof sourceFilesUsePackageStorageEffect>
+) => runEdge(sourceFilesUsePackageStorageEffect(...args))
 
 test('real packageStorage and storageQuery calls still count', async () => {
 	expect(

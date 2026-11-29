@@ -16,9 +16,6 @@ export function packageAppCustomDomainsCnameTargetFromBaseUrl(
 ): string | null {
 	const base = packageAppBaseUrl?.trim()
 	if (!base) return null
-	try {
-		return packageAppCustomDomainsCnameTarget(new URL(base).hostname)
-	} catch {
-		return null
-	}
+	const parsed = URL.parse(base)
+	return parsed ? packageAppCustomDomainsCnameTarget(parsed.hostname) : null
 }

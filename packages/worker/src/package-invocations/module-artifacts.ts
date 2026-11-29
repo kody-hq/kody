@@ -1,3 +1,7 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { durableObject } from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
 import {
 	toPinnedSourceView,
 	toServingSourceView,
@@ -70,71 +74,87 @@ import { isMcpCallerError, McpCallerError } from '#mcp/caller-error.ts'
 import { isDurableObjectIsolateResourceLimitResetMessage } from '#worker/sentry-options.ts'
 import { publishOutsideCloudAdvice } from '#worker/repo/isolated-runner-limit-message.ts'
 
-export async function resolveSavedPackage(input: {
+export const resolveSavedPackage = Effect.fn(
+	'package-invocations.module-artifacts.resolveSavedPackage',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	packageIdOrKodyId: string
-}): Promise<SavedPackageRecord | null> {
-	return await resolveSavedPackageWithFreshnessCache({
+}): Effect.fn.Return<SavedPackageRecord | null, unknown> {
+	return yield* resolveSavedPackageWithFreshnessCache({
 		userId: input.userId,
 		packageIdOrKodyId: input.packageIdOrKodyId,
-		load: async () =>
-			await resolveSavedPackageRef(input.db, {
-				userId: input.userId,
-				ref: input.packageIdOrKodyId,
-			}),
+		load: () =>
+			legacy('package-registry.resolveSavedPackageRef', () =>
+				resolveSavedPackageRef(input.db, {
+					userId: input.userId,
+					ref: input.packageIdOrKodyId,
+				}),
+			),
 	})
-}
+})
 
 /**
  * Package-app host resolution: follow slug redirects and report whether the
  * URL slug is retired so the host can permanent-308 to the canonical path.
  * Live-only {@link resolveSavedPackage} stays redirect-blind for invoke paths.
  */
-export async function resolveSavedPackageForPackageAppSlug(input: {
+export const resolveSavedPackageForPackageAppSlug = Effect.fn(
+	'package-invocations.module-artifacts.resolveSavedPackageForPackageAppSlug',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	slug: string
-}): Promise<PackageAppSlugLookup | null> {
-	return await resolvePackageAppSlugWithFreshnessCache({
+}): Effect.fn.Return<PackageAppSlugLookup | null, unknown> {
+	return yield* resolvePackageAppSlugWithFreshnessCache({
 		userId: input.userId,
 		slug: input.slug,
-		load: async () => {
-			const savedPackage = await resolveSavedPackageRef(input.db, {
-				userId: input.userId,
-				ref: input.slug,
-				match: 'slug',
-				followRedirects: true,
-			})
-			if (!savedPackage) return null
-			return {
-				savedPackage,
-				retired: getPackageNameLeaf(savedPackage.name) !== input.slug,
-			}
-		},
+		load: () =>
+			Effect.gen(function* () {
+				const savedPackage = yield* legacy(
+					'package-registry.resolveSavedPackageRef',
+					() =>
+						resolveSavedPackageRef(input.db, {
+							userId: input.userId,
+							ref: input.slug,
+							match: 'slug',
+							followRedirects: true,
+						}),
+				)
+				if (!savedPackage) return null
+				return {
+					savedPackage,
+					retired: getPackageNameLeaf(savedPackage.name) !== input.slug,
+				}
+			}),
 	})
-}
+})
 
-export async function resolveSavedPackageBySpecifier(input: {
+export const resolveSavedPackageBySpecifier = Effect.fn(
+	'package-invocations.module-artifacts.resolveSavedPackageBySpecifier',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	specifier: string
-}): Promise<SavedPackageRecord | null> {
+}): Effect.fn.Return<SavedPackageRecord | null, unknown> {
 	const parsed = parseKodyPackageSpecifier(input.specifier)
 	const cacheKey = `kody:${parsed.packageName}`
-	return await resolveSavedPackageWithFreshnessCache({
+	return yield* resolveSavedPackageWithFreshnessCache({
 		userId: input.userId,
 		packageIdOrKodyId: cacheKey,
-		load: async () =>
-			(
-				await resolveSavedPackageImport({
-					db: input.db,
-					userId: input.userId,
-					specifier: parsed,
-				})
-			)?.row ?? null,
+		load: () =>
+			Effect.map(
+				legacy('package-import-resolution.resolveSavedPackageImport', () =>
+					resolveSavedPackageImport({
+						db: input.db,
+						userId: input.userId,
+						specifier: parsed,
+					}),
+				),
+				(resolved) => resolved?.row ?? null,
+			),
 	})
-}
+})
 
 /**
  * Manifest load for invocation paths: the entity-source row (the freshness
@@ -145,33 +165,41 @@ export async function resolveSavedPackageBySpecifier(input: {
  * fresh. Package-app HTTP serve is an invocation hot path and uses this
  * loader; do not switch it back to the uncached source-row read.
  */
-export async function loadInvokeManifestBySourceId(input: {
+export const loadInvokeManifestBySourceId = Effect.fn(
+	'package-invocations.module-artifacts.loadInvokeManifestBySourceId',
+)(function* (input: {
 	env: Env
 	userId: string
 	sourceId: string
 	/** Load this published commit instead of the serving one. */
 	commit?: string | null
-}): Promise<LoadedPackageManifest> {
-	const source = await loadSourceRowWithFreshnessCache({
+}): Effect.fn.Return<LoadedPackageManifest, unknown> {
+	const source = yield* loadSourceRowWithFreshnessCache({
 		userId: input.userId,
 		sourceId: input.sourceId,
 		load: () =>
-			loadPackageSourceRowForUser({
-				env: input.env,
-				userId: input.userId,
-				sourceId: input.sourceId,
-			}),
+			legacy('package-registry.loadPackageSourceRowForUser', () =>
+				loadPackageSourceRowForUser({
+					env: input.env,
+					userId: input.userId,
+					sourceId: input.sourceId,
+				}),
+			),
 	})
-	return await loadPackageManifestForSource({
-		env: input.env,
-		userId: input.userId,
-		source: input.commit
-			? toPinnedSourceView(source, input.commit)
-			: toServingSourceView(source),
-	})
-}
+	return yield* legacy('package-registry.loadPackageManifestForSource', () =>
+		loadPackageManifestForSource({
+			env: input.env,
+			userId: input.userId,
+			source: input.commit
+				? toPinnedSourceView(source, input.commit)
+				: toServingSourceView(source),
+		}),
+	)
+})
 
-export async function ensureModuleArtifact(input: {
+export const ensureModuleArtifact = Effect.fn(
+	'package-invocations.module-artifacts.ensureModuleArtifact',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	packageManifest?: LoadedPackageManifest
@@ -179,21 +207,25 @@ export async function ensureModuleArtifact(input: {
 	savedPackage: SavedPackageRecord
 	selector: PackageModuleSelector
 	userId: string
-}): Promise<CachedInvokeModuleArtifact> {
+}): Effect.fn.Return<CachedInvokeModuleArtifact, unknown> {
 	const packageManifest =
 		input.packageManifest ??
-		(await loadInvokeManifestBySourceId({
+		(yield* loadInvokeManifestBySourceId({
 			env: input.env,
 			userId: input.userId,
 			sourceId: input.savedPackage.sourceId,
 		}))
 	const resolution =
 		input.resolution ??
-		resolvePackageModuleResolution({
-			manifest: packageManifest.manifest,
-			selector: input.selector,
-		})
-	const moduleArtifact = await loadModuleArtifactWithCommitCache({
+		(yield* Effect.try({
+			try: () =>
+				resolvePackageModuleResolution({
+					manifest: packageManifest.manifest,
+					selector: input.selector,
+				}),
+			catch: (error) => error,
+		}))
+	const moduleArtifact = yield* loadModuleArtifactWithCommitCache({
 		userId: input.userId,
 		sourceId: input.savedPackage.sourceId,
 		publishedCommit: packageManifest.source.published_commit,
@@ -211,9 +243,11 @@ export async function ensureModuleArtifact(input: {
 			}),
 	})
 	return moduleArtifact
-}
+})
 
-async function ensureModuleArtifactUncached(input: {
+const ensureModuleArtifactUncached = Effect.fn(
+	'package-invocations.module-artifacts.ensureModuleArtifactUncached',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	packageManifest: LoadedPackageManifest
@@ -221,17 +255,21 @@ async function ensureModuleArtifactUncached(input: {
 	savedPackage: SavedPackageRecord
 	selector: PackageModuleSelector
 	userId: string
-}): Promise<CachedInvokeModuleArtifact> {
+}): Effect.fn.Return<CachedInvokeModuleArtifact, unknown> {
 	const { packageManifest, resolution } = input
-	const loaded = await loadPublishedBundleArtifactByIdentity({
-		env: input.env,
-		userId: input.userId,
-		sourceId: input.savedPackage.sourceId,
-		kind: 'module',
-		artifactName: resolution.artifactName,
-		entryPoint: resolution.entryPoint,
-		commit: packageManifest.source.published_commit,
-	})
+	const loaded = yield* legacy(
+		'published-bundle-artifacts.loadPublishedBundleArtifactByIdentity',
+		() =>
+			loadPublishedBundleArtifactByIdentity({
+				env: input.env,
+				userId: input.userId,
+				sourceId: input.savedPackage.sourceId,
+				kind: 'module',
+				artifactName: resolution.artifactName,
+				entryPoint: resolution.entryPoint,
+				commit: packageManifest.source.published_commit,
+			}),
+	)
 	const currentPublishedCommit = packageManifest.source.published_commit
 	const currentArtifact =
 		loaded?.artifact &&
@@ -243,7 +281,10 @@ async function ensureModuleArtifactUncached(input: {
 	// each package's fetch acts as that package (GHSA-5fv3-qv7j-rqf5).
 	const mayNeedBindingRebuild =
 		currentArtifact != null &&
-		(await isUnrepairablePreBindingArtifact(currentArtifact))
+		(yield* legacy(
+			'pre-binding-artifact-repair.isUnrepairablePreBindingArtifact',
+			() => isUnrepairablePreBindingArtifact(currentArtifact),
+		))
 	if (currentArtifact && !mayNeedBindingRebuild) {
 		return {
 			artifact: currentArtifact,
@@ -251,7 +292,7 @@ async function ensureModuleArtifactUncached(input: {
 			entryPoint: resolution.entryPoint,
 		}
 	}
-	const rebuild = await rebuildModuleArtifactInIsolate(input.env, {
+	const rebuild = yield* rebuildModuleArtifactInIsolate(input.env, {
 		baseUrl: input.baseUrl,
 		userId: input.userId,
 		savedPackage: {
@@ -273,8 +314,10 @@ async function ensureModuleArtifactUncached(input: {
 			: `subscription "${input.selector.topic}"`
 	if (rebuild.serve === 'previous') {
 		if (!loaded?.artifact) {
-			throw new Error(
-				`Published bundle artifact for ${moduleLabel} could not be loaded after rebuild.`,
+			return yield* Effect.fail(
+				new Error(
+					`Published bundle artifact for ${moduleLabel} could not be loaded after rebuild.`,
+				),
 			)
 		}
 		return {
@@ -294,7 +337,7 @@ async function ensureModuleArtifactUncached(input: {
 		entryPoint:
 			rebuild.serve === 'current' ? resolution.entryPoint : rebuild.entryPoint,
 	}
-}
+})
 
 type ModuleArtifactSource = CachedInvokeModuleArtifact['source']
 
@@ -369,10 +412,12 @@ export class ModuleArtifactRebuildResourceLimitError extends Error {
  * an isolate's limits; in the calling isolate that would also kill every
  * other job, webhook, and request sharing it.
  */
-async function rebuildModuleArtifactInIsolate(
+const rebuildModuleArtifactInIsolate = Effect.fn(
+	'package-invocations.module-artifacts.rebuildModuleArtifactInIsolate',
+)(function* (
 	env: Env,
 	request: IsolatedModuleArtifactRebuildRequest,
-): Promise<ModuleArtifactRebuildResult> {
+): Effect.fn.Return<ModuleArtifactRebuildResult, unknown> {
 	// A fresh, org-namespaced id per rebuild puts it in its own isolate. The
 	// instance never touches its storage.
 	const stub = env.REPO_SESSION.get(
@@ -380,20 +425,28 @@ async function rebuildModuleArtifactInIsolate(
 			`isolated-module-artifact-rebuild-${request.userId}-${crypto.randomUUID()}`,
 		),
 	) as unknown as IsolatedModuleArtifactRebuildStub
-	let outcome: IsolatedModuleArtifactRebuildOutcome
-	try {
-		outcome = await stub.rebuildIsolatedModuleArtifact(request)
-	} catch (error) {
-		if (
-			errorCauseChainIncludes(
-				error,
-				isDurableObjectIsolateResourceLimitResetMessage,
-			)
-		) {
-			throw new ModuleArtifactRebuildResourceLimitError(request.artifactName)
-		}
-		throw error
-	}
+	const outcome = yield* durableObject(
+		'repo-session.rebuildIsolatedModuleArtifact',
+		() => stub.rebuildIsolatedModuleArtifact(request),
+	).pipe(
+		Effect.catch((error) => {
+			const cause =
+				error && typeof error === 'object' && 'cause' in error
+					? ((error as { cause?: unknown }).cause ?? error)
+					: error
+			if (
+				errorCauseChainIncludes(
+					cause,
+					isDurableObjectIsolateResourceLimitResetMessage,
+				)
+			) {
+				return Effect.fail(
+					new ModuleArtifactRebuildResourceLimitError(request.artifactName),
+				)
+			}
+			return Effect.fail(cause)
+		}),
+	)
 	if (outcome.ok) return outcome.result
 	// Rebuild the cause chain so retry classification reads it as before.
 	const [message = 'Module artifact rebuild failed.', ...causeMessages] =
@@ -406,43 +459,56 @@ async function rebuildModuleArtifactInIsolate(
 		? new McpCallerError(message, { cause })
 		: new Error(message, { cause })
 	error.name = outcome.name
-	throw error
-}
+	return yield* Effect.fail(error)
+})
 
 /** The isolate side of {@link rebuildModuleArtifactInIsolate}. Runs in `RepoSession`. */
-export async function runIsolatedModuleArtifactRebuild(
+export const runIsolatedModuleArtifactRebuild = Effect.fn(
+	'package-invocations.module-artifacts.runIsolatedModuleArtifactRebuild',
+)(function* (
 	env: Env,
 	request: IsolatedModuleArtifactRebuildRequest,
-): Promise<IsolatedModuleArtifactRebuildOutcome> {
-	try {
-		const result = await runWithBoundPermissions(request.permissions, () =>
-			rebuildModuleArtifact({ env, ...request }),
-		)
-		return { ok: true, result }
-	} catch (error) {
-		// Error classes do not survive the RPC boundary; carry what callers read.
-		return {
-			ok: false,
-			name: error instanceof Error ? error.name : 'Error',
-			messages: getErrorCauseChain(error).map(getErrorMessage),
-			callerError: isMcpCallerError(error),
-		}
-	}
-}
+): Effect.fn.Return<IsolatedModuleArtifactRebuildOutcome, never> {
+	return yield* legacy('authorization.runWithBoundPermissions', () =>
+		runWithBoundPermissions(request.permissions, () =>
+			runEdge(rebuildModuleArtifact({ env, ...request })),
+		),
+	).pipe(
+		Effect.map((result): IsolatedModuleArtifactRebuildOutcome => ({
+			ok: true,
+			result,
+		})),
+		Effect.catch((error): Effect.Effect<IsolatedModuleArtifactRebuildOutcome> =>
+			// Error classes do not survive the RPC boundary; carry what callers read.
+			Effect.succeed({
+				ok: false,
+				name: error instanceof Error ? error.name : 'Error',
+				messages: getErrorCauseChain(error).map(getErrorMessage),
+				callerError: isMcpCallerError(error),
+			}),
+		),
+	)
+})
 
-async function rebuildModuleArtifact(
+const rebuildModuleArtifact = Effect.fn(
+	'package-invocations.module-artifacts.rebuildModuleArtifact',
+)(function* (
 	input: { env: Env } & IsolatedModuleArtifactRebuildRequest,
-): Promise<ModuleArtifactRebuildResult> {
+): Effect.fn.Return<ModuleArtifactRebuildResult, unknown> {
 	const loaded = input.hasCurrentArtifact
-		? await loadPublishedBundleArtifactByIdentity({
-				env: input.env,
-				userId: input.userId,
-				sourceId: input.savedPackage.sourceId,
-				kind: 'module',
-				artifactName: input.artifactName,
-				entryPoint: input.entryPoint,
-				commit: input.publishedCommit,
-			})
+		? yield* legacy(
+				'published-bundle-artifacts.loadPublishedBundleArtifactByIdentity',
+				() =>
+					loadPublishedBundleArtifactByIdentity({
+						env: input.env,
+						userId: input.userId,
+						sourceId: input.savedPackage.sourceId,
+						kind: 'module',
+						artifactName: input.artifactName,
+						entryPoint: input.entryPoint,
+						commit: input.publishedCommit,
+					}),
+			)
 		: null
 	const currentArtifact =
 		loaded?.artifact &&
@@ -450,18 +516,26 @@ async function rebuildModuleArtifact(
 		loaded.row.publishedCommit === input.publishedCommit
 			? loaded.artifact
 			: null
-	const packageSource = await loadServingPackageSourceBySourceId({
-		env: input.env,
-		baseUrl: input.baseUrl,
-		userId: input.userId,
-		sourceId: input.savedPackage.sourceId,
-	})
+	const packageSource = yield* legacy(
+		'package-registry.loadServingPackageSourceBySourceId',
+		() =>
+			loadServingPackageSourceBySourceId({
+				env: input.env,
+				baseUrl: input.baseUrl,
+				userId: input.userId,
+				sourceId: input.savedPackage.sourceId,
+			}),
+	)
 	if (
 		currentArtifact &&
-		!(await publishedArtifactNeedsPackageBindingRebuild({
-			artifact: currentArtifact,
-			sourceFiles: packageSource.files,
-		}))
+		!(yield* legacy(
+			'pre-binding-artifact-repair.publishedArtifactNeedsPackageBindingRebuild',
+			() =>
+				publishedArtifactNeedsPackageBindingRebuild({
+					artifact: currentArtifact,
+					sourceFiles: packageSource.files,
+				}),
+		))
 	) {
 		return { serve: 'current', artifact: currentArtifact }
 	}
@@ -504,56 +578,74 @@ async function rebuildModuleArtifact(
 	}
 	// Invocation trusts what publish accepted: no typecheck here, only the
 	// structural preconditions execution needs anyway.
-	const entrypointCheck = await checkPublishedEntrypointsForRebuild({
-		sourceFiles: packageSource.files,
-		entryPoints: [{ path: freshResolution.entryPoint }],
-	})
+	const entrypointCheck = yield* legacy(
+		'published-entrypoint-checks.checkPublishedEntrypointsForRebuild',
+		() =>
+			checkPublishedEntrypointsForRebuild({
+				sourceFiles: packageSource.files,
+				entryPoints: [{ path: freshResolution.entryPoint }],
+			}),
+	)
 	if (!entrypointCheck.ok) {
-		throw new Error(entrypointCheck.message)
+		return yield* Effect.fail(new Error(entrypointCheck.message))
 	}
-	const { buildKodyModuleBundle } =
-		await import('#worker/package-runtime/module-graph.ts')
-	const bundle = await buildKodyModuleBundle({
-		env: input.env,
-		baseUrl: input.baseUrl,
-		userId: input.userId,
-		sourceFiles: packageSource.files,
-		entryPoint: freshResolution.entryPoint,
-		rootPackageId: input.savedPackage.id,
-	})
-	await persistPublishedBundleArtifact({
-		env: input.env,
-		userId: input.userId,
-		source: packageSource.source,
-		kind: 'module',
-		artifactName: freshResolution.artifactName,
-		entryPoint: freshResolution.entryPoint,
-		mainModule: bundle.mainModule,
-		modules: bundle.modules,
-		dependencies: bundle.dependencies,
-		dynamicDependencies: bundle.dynamicDependencies,
-		packageContext: {
-			packageId: input.savedPackage.id,
-			kodyId: input.savedPackage.kodyId,
-			sourceId: input.savedPackage.sourceId,
-		},
-	})
-	const rebuilt = await loadPublishedBundleArtifactByIdentity({
-		env: input.env,
-		userId: input.userId,
-		sourceId: input.savedPackage.sourceId,
-		kind: 'module',
-		artifactName: freshResolution.artifactName,
-		entryPoint: freshResolution.entryPoint,
-		commit: packageSource.source.published_commit,
-	})
+	const { buildKodyModuleBundle } = yield* legacy(
+		'import.module-graph',
+		() => import('#worker/package-runtime/module-graph.ts'),
+	)
+	const bundle = yield* legacy('module-graph.buildKodyModuleBundle', () =>
+		buildKodyModuleBundle({
+			env: input.env,
+			baseUrl: input.baseUrl,
+			userId: input.userId,
+			sourceFiles: packageSource.files,
+			entryPoint: freshResolution.entryPoint,
+			rootPackageId: input.savedPackage.id,
+		}),
+	)
+	yield* legacy(
+		'published-bundle-artifacts.persistPublishedBundleArtifact',
+		() =>
+			persistPublishedBundleArtifact({
+				env: input.env,
+				userId: input.userId,
+				source: packageSource.source,
+				kind: 'module',
+				artifactName: freshResolution.artifactName,
+				entryPoint: freshResolution.entryPoint,
+				mainModule: bundle.mainModule,
+				modules: bundle.modules,
+				dependencies: bundle.dependencies,
+				dynamicDependencies: bundle.dynamicDependencies,
+				packageContext: {
+					packageId: input.savedPackage.id,
+					kodyId: input.savedPackage.kodyId,
+					sourceId: input.savedPackage.sourceId,
+				},
+			}),
+	)
+	const rebuilt = yield* legacy(
+		'published-bundle-artifacts.loadPublishedBundleArtifactByIdentity',
+		() =>
+			loadPublishedBundleArtifactByIdentity({
+				env: input.env,
+				userId: input.userId,
+				sourceId: input.savedPackage.sourceId,
+				kind: 'module',
+				artifactName: freshResolution.artifactName,
+				entryPoint: freshResolution.entryPoint,
+				commit: packageSource.source.published_commit,
+			}),
+	)
 	if (!rebuilt?.artifact) {
 		const moduleLabel =
 			input.selector.kind === 'export'
 				? `export "${input.selector.exportName}"`
 				: `subscription "${input.selector.topic}"`
-		throw new Error(
-			`Published bundle artifact for ${moduleLabel} could not be loaded after rebuild.`,
+		return yield* Effect.fail(
+			new Error(
+				`Published bundle artifact for ${moduleLabel} could not be loaded after rebuild.`,
+			),
 		)
 	}
 	return {
@@ -562,7 +654,7 @@ async function rebuildModuleArtifact(
 		source: packageSource.source,
 		entryPoint: freshResolution.entryPoint,
 	}
-}
+})
 
 export function resolvePackageModuleResolution(input: {
 	manifest: Awaited<ReturnType<typeof loadPackageSourceBySourceId>>['manifest']

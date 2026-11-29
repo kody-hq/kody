@@ -2,6 +2,12 @@ import {
 	maxRestorableTextColumnBytes,
 	utf8ByteLength,
 } from '@kody-internal/shared/backup-restore-safety.ts'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
+
+const decodeJsonUnknown = Schema.decodeUnknownOption(
+	Schema.fromJsonString(Schema.Unknown),
+)
 
 /**
  * Replay-cache ceiling for the ledger's `response_json`. The ledger lives in
@@ -65,28 +71,26 @@ export function parseStoredResponse(
 	value: string | null,
 ): PackageInvocationStoredResponse | null {
 	if (!value) return null
-	try {
-		const parsed = JSON.parse(value) as unknown
-		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-			return null
-		}
-		const record = parsed as Record<string, unknown>
-		const status = record['status']
-		const body = record['body']
-		if (
-			typeof status !== 'number' ||
-			!Number.isInteger(status) ||
-			!body ||
-			typeof body !== 'object' ||
-			Array.isArray(body)
-		) {
-			return null
-		}
-		return {
-			status,
-			body: body as Record<string, unknown>,
-		}
-	} catch {
+	const parsedOpt = decodeJsonUnknown(value)
+	if (Option.isNone(parsedOpt)) return null
+	const parsed = parsedOpt.value
+	if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
 		return null
+	}
+	const record = parsed as Record<string, unknown>
+	const status = record['status']
+	const body = record['body']
+	if (
+		typeof status !== 'number' ||
+		!Number.isInteger(status) ||
+		!body ||
+		typeof body !== 'object' ||
+		Array.isArray(body)
+	) {
+		return null
+	}
+	return {
+		status,
+		body: body as Record<string, unknown>,
 	}
 }

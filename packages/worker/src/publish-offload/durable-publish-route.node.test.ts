@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { expect, test, vi } from 'vitest'
@@ -10,7 +12,10 @@ const mockModule = vi.hoisted(() => ({
 
 vi.mock('./publish-routing.ts', () => ({
 	decidePublishRoute: (...args: Array<unknown>) =>
-		mockModule.decidePublishRoute(...args),
+		Effect.tryPromise({
+			try: () => Promise.resolve(mockModule.decidePublishRoute(...args)),
+			catch: (error) => error,
+		}),
 	publishRouteDeps: (input: unknown) => mockModule.publishRouteDeps(input),
 }))
 
@@ -19,7 +24,11 @@ vi.mock('#worker/repo/entity-sources.ts', () => ({
 		mockModule.getEntitySourceByIdForUser(...args),
 }))
 
-const { routeDurablePublishBuild } = await import('./durable-publish-route.ts')
+const { routeDurablePublishBuild: routeDurablePublishBuildEffect } =
+	await import('./durable-publish-route.ts')
+const routeDurablePublishBuild = (
+	...args: Parameters<typeof routeDurablePublishBuildEffect>
+) => runEdge(routeDurablePublishBuildEffect(...args))
 
 const ownerUserId = ownerIdFromStored('org-1')
 const source = {

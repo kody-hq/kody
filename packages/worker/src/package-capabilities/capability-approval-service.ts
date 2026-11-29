@@ -1,3 +1,6 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as DateTime from 'effect/DateTime'
+import * as Effect from 'effect/Effect'
 import { approvedCommitCache } from './approved-commit-cache.ts'
 import { releaseHeldServingCommit } from './serving-commit-advance.ts'
 import { optionalOrgAuditWriter } from '#worker/orgs/org-audit.ts'
@@ -52,22 +55,23 @@ export type CapabilityApprovalSummary = {
 	declarations?: PackageCapabilityDeclarations
 }
 
-export async function loadCapabilityApprovalSummary(input: {
+export const loadCapabilityApprovalSummary = Effect.fn(
+	'package-capabilities.capability-approval-service.loadCapabilityApprovalSummary',
+)(function* (input: {
 	env: Env
 	ownerUserId: OwnerId
 	savedPackage: SavedPackageRecord
 	requestUrl: string
-}): Promise<CapabilityApprovalSummary> {
-	const source = await getEntitySourceById(
-		input.env.APP_DB,
-		input.savedPackage.sourceId,
+}) {
+	const source = yield* legacy('entity-sources.getEntitySourceById', () =>
+		getEntitySourceById(input.env.APP_DB, input.savedPackage.sourceId),
 	)
 	const publishedCommit =
 		source?.user_id === input.ownerUserId
 			? (source.published_commit ?? null)
 			: null
 
-	const latestApproval = await getLatestPackageCapabilityApproval(
+	const latestApproval = yield* getLatestPackageCapabilityApproval(
 		input.env.APP_DB,
 		{
 			packageId: input.savedPackage.id,
@@ -79,7 +83,7 @@ export async function loadCapabilityApprovalSummary(input: {
 	// placeholder so the approval page / toggle can show "publish first"
 	// instead of throwing.
 	if (!publishedCommit) {
-		const capabilitySet = await buildCapabilitySet([])
+		const capabilitySet = yield* buildCapabilitySet([])
 		return {
 			capabilitySet,
 			dependencySnapshot: null,
@@ -88,10 +92,10 @@ export async function loadCapabilityApprovalSummary(input: {
 			matchingApproval: null,
 			fingerprintMatchesApproval: false,
 			isInternetVisible: input.savedPackage.isInternetVisible,
-		}
+		} satisfies CapabilityApprovalSummary
 	}
 
-	const computed = await computePackageCapabilitySet({
+	const computed = yield* computePackageCapabilitySet({
 		env: input.env,
 		ownerUserId: input.ownerUserId,
 		packageId: input.savedPackage.id,
@@ -101,7 +105,7 @@ export async function loadCapabilityApprovalSummary(input: {
 		publishedCommit,
 	})
 
-	const matchingApproval = await findPackageCapabilityApprovalByFingerprint(
+	const matchingApproval = yield* findPackageCapabilityApprovalByFingerprint(
 		input.env.APP_DB,
 		{
 			packageId: input.savedPackage.id,
@@ -119,10 +123,12 @@ export async function loadCapabilityApprovalSummary(input: {
 		fingerprintMatchesApproval: matchingApproval != null,
 		isInternetVisible: input.savedPackage.isInternetVisible,
 		declarations: computed.declarations,
-	}
-}
+	} satisfies CapabilityApprovalSummary
+})
 
-export async function approvePackageCapabilitySet(input: {
+export const approvePackageCapabilitySet = Effect.fn(
+	'package-capabilities.capability-approval-service.approvePackageCapabilitySet',
+)(function* (input: {
 	env: Env
 	ownerUserId: OwnerId
 	actorUserId: string
@@ -142,75 +148,87 @@ export async function approvePackageCapabilitySet(input: {
 	 * accept keeps the default false so identical pins stay quiet.
 	 */
 	recordPin?: boolean
-}): Promise<{
-	approval: PackageCapabilityApprovalRecord
-	capabilitySet: CapabilitySet
-	/** Pending `went_public` request when this approve is the path to going public. */
-	wentPublicRequest: PackageApprovalRequest | null
-}> {
-	const summary = await loadCapabilityApprovalSummary({
+}) {
+	const summary = yield* loadCapabilityApprovalSummary({
 		env: input.env,
 		ownerUserId: input.ownerUserId,
 		savedPackage: input.savedPackage,
 		requestUrl: input.requestUrl,
 	})
 	if (!summary.publishedCommit) {
-		throw new CapabilityApprovalError(
-			'Publish the package before approving internet-visible capabilities.',
+		return yield* Effect.fail(
+			new CapabilityApprovalError(
+				'Publish the package before approving internet-visible capabilities.',
+			),
 		)
 	}
 	const expected = input.expectedFingerprint.trim()
 	if (!expected) {
-		throw new CapabilityApprovalError(
-			'Reload the approval page and approve the current capability summary.',
+		return yield* Effect.fail(
+			new CapabilityApprovalError(
+				'Reload the approval page and approve the current capability summary.',
+			),
 		)
 	}
 	if (expected !== summary.capabilitySet.fingerprint) {
-		throw new CapabilityApprovalError(
-			'The capability set changed since you loaded this page. Reload, review the updated summary, and approve again.',
+		return yield* Effect.fail(
+			new CapabilityApprovalError(
+				'The capability set changed since you loaded this page. Reload, review the updated summary, and approve again.',
+			),
 		)
 	}
 
 	// Keyed on recorded grant needs for the published commit, not on the
 	// serving release, so a held release that adds an app is covered too.
-	const { applyApprovedPackageAppProfileGrants } =
-		await import('#worker/package-runtime/package-app-profile-publish.ts')
-	const applied = await applyApprovedPackageAppProfileGrants({
-		env: input.env,
-		orgId: input.ownerUserId,
-		packageId: input.savedPackage.id,
-		commit: summary.publishedCommit,
-		approvedByUserId: input.actorUserId,
-	})
+	const { applyApprovedPackageAppProfileGrants } = yield* legacy(
+		'import.package-app-profile-publish',
+		() => import('#worker/package-runtime/package-app-profile-publish.ts'),
+	)
+	const applied = yield* legacy(
+		'package-app-profile-publish.applyApprovedPackageAppProfileGrants',
+		() =>
+			applyApprovedPackageAppProfileGrants({
+				env: input.env,
+				orgId: input.ownerUserId,
+				packageId: input.savedPackage.id,
+				commit: summary.publishedCommit!,
+				approvedByUserId: input.actorUserId,
+			}),
+	)
 	if (applied.status === 'missing') {
-		throw new CapabilityApprovalError(
-			new PackageAppProfileGrantsMissingError({ missing: applied.missing })
-				.message,
+		return yield* Effect.fail(
+			new CapabilityApprovalError(
+				new PackageAppProfileGrantsMissingError({ missing: applied.missing })
+					.message,
+			),
 		)
 	}
 	if (applied.status === 'unavailable') {
-		throw new CapabilityApprovalError(
-			"This app's publisher can no longer act for it, so its access cannot be approved. Publish it again as the person the app should act as, then approve.",
+		return yield* Effect.fail(
+			new CapabilityApprovalError(
+				"This app's publisher can no longer act for it, so its access cannot be approved. Publish it again as the person the app should act as, then approve.",
+			),
 		)
 	}
 
-	const existing = await findPackageCapabilityApprovalByFingerprint(
+	const publishedCommit = summary.publishedCommit
+	const existing = yield* findPackageCapabilityApprovalByFingerprint(
 		input.env.APP_DB,
 		{
 			packageId: input.savedPackage.id,
 			ownerUserId: input.ownerUserId,
 			fingerprint: summary.capabilitySet.fingerprint,
-			publishedCommit: summary.publishedCommit,
+			publishedCommit,
 		},
 	)
-	const now = new Date().toISOString()
+	const now = DateTime.formatIso(yield* DateTime.now)
 	const dependencySnapshotJson = serializeDependencySnapshot(
 		summary.dependencySnapshot ??
 			emptyDependencySnapshot({
 				packageId: input.savedPackage.id,
 				kodyId: input.savedPackage.kodyId,
 				sourceId: input.savedPackage.sourceId,
-				publishedCommit: summary.publishedCommit,
+				publishedCommit,
 			}),
 	)
 	const capabilitySetJson = JSON.stringify(summary.capabilitySet.entries)
@@ -226,7 +244,7 @@ export async function approvePackageCapabilitySet(input: {
 		// PR1 rows stored "{}". Backfill the real pin on re-approve so
 		// internet-visible serving can read a lockfile.
 		approval =
-			(await updatePackageCapabilityApprovalSnapshot(input.env.APP_DB, {
+			(yield* updatePackageCapabilityApprovalSnapshot(input.env.APP_DB, {
 				id: existing.id,
 				dependencySnapshotJson,
 				capabilitySetJson,
@@ -243,7 +261,7 @@ export async function approvePackageCapabilitySet(input: {
 		// (decision 4: fingerprint drives re-prompt; the lockfile still moves).
 		// Owner Approve always inserts so a matching fingerprint cannot no-op
 		// past a stale capability_set_json (visitor-flag pin bug).
-		approval = await insertPackageCapabilityApproval(input.env.APP_DB, {
+		approval = yield* insertPackageCapabilityApproval(input.env.APP_DB, {
 			id: crypto.randomUUID(),
 			package_id: input.savedPackage.id,
 			owner_user_id: input.ownerUserId,
@@ -257,11 +275,13 @@ export async function approvePackageCapabilitySet(input: {
 	}
 
 	if (!approval) {
-		throw new CapabilityApprovalError('Could not record capability approval.')
+		return yield* Effect.fail(
+			new CapabilityApprovalError('Could not record capability approval.'),
+		)
 	}
 	approvedCommitCache.delete(input.savedPackage.id)
 	// Approving a held republish moves everyone to it now.
-	await releaseHeldServingCommit({
+	yield* releaseHeldServingCommit({
 		env: input.env,
 		sourceId: input.savedPackage.sourceId,
 		userId: input.ownerUserId,
@@ -277,7 +297,7 @@ export async function approvePackageCapabilitySet(input: {
 		!input.savedPackage.isInternetVisible &&
 		input.enqueueWentPublic !== false
 	) {
-		wentPublicRequest = await enqueueWentPublicApproval({
+		wentPublicRequest = yield* enqueueWentPublicApproval({
 			env: input.env,
 			ownerUserId: input.ownerUserId,
 			savedPackage: input.savedPackage,
@@ -292,51 +312,57 @@ export async function approvePackageCapabilitySet(input: {
 		capabilitySet: summary.capabilitySet,
 		wentPublicRequest,
 	}
-}
+})
 
-export async function clearInternetVisible(input: {
+export const clearInternetVisible = Effect.fn(
+	'package-capabilities.capability-approval-service.clearInternetVisible',
+)(function* (input: {
 	env: Env
 	ownerUserId: OwnerId | string
 	packageId: string
 	/** Who turned internet-visible off; supersedes a pending went_public. */
 	actorUserId?: string | null
-}): Promise<boolean> {
+}) {
 	// Supersede first so a concurrent Approve cannot claim the pending row
 	// after we decide to turn public serving off.
-	const pending = await getPendingPackageApprovalRequest(input.env.APP_DB, {
+	const pending = yield* getPendingPackageApprovalRequest(input.env.APP_DB, {
 		packageId: input.packageId,
 		ownerUserId: input.ownerUserId,
 		reason: 'went_public',
 	})
 	if (pending) {
-		await resolvePackageApprovalRequest(input.env.APP_DB, {
+		yield* resolvePackageApprovalRequest(input.env.APP_DB, {
 			id: pending.id,
 			status: 'superseded',
 			resolvedByUserId: input.actorUserId ?? null,
 		})
 	}
 	approvedCommitCache.delete(input.packageId)
-	const live = await getSavedPackageById(input.env.APP_DB, {
-		userId: input.ownerUserId,
-		packageId: input.packageId,
-	})
+	const live = yield* legacy('package-registry.getSavedPackageById', () =>
+		getSavedPackageById(input.env.APP_DB, {
+			userId: input.ownerUserId,
+			packageId: input.packageId,
+		}),
+	)
 	if (!live) {
 		return pending != null
 	}
 	// Always advance updated_at past the live stamp so a concurrent approve
 	// that claimed the row then CAS-enables on the old stamp fails closed.
-	const changed = await updateSavedPackage(input.env.APP_DB, {
-		userId: input.ownerUserId,
-		packageId: input.packageId,
-		isInternetVisible: false,
-		updatedAt: nextSavedPackageUpdatedAt(live.updatedAt),
-		audit: optionalOrgAuditWriter(input.env, {
-			userId: input.actorUserId ?? null,
+	const changed = yield* legacy('package-registry.updateSavedPackage', () =>
+		updateSavedPackage(input.env.APP_DB, {
+			userId: input.ownerUserId,
+			packageId: input.packageId,
+			isInternetVisible: false,
+			updatedAt: nextSavedPackageUpdatedAt(live.updatedAt),
+			audit: optionalOrgAuditWriter(input.env, {
+				userId: input.actorUserId ?? null,
+			}),
 		}),
-	})
+	)
 	// Only internet-visible apps hold a republish for approval.
 	if (changed) {
-		await releaseHeldServingCommit({
+		yield* releaseHeldServingCommit({
 			env: input.env,
 			sourceId: live.sourceId,
 			userId: live.userId,
@@ -346,7 +372,7 @@ export async function clearInternetVisible(input: {
 	// Package missing → false. Already-off with a superseded pending → true so
 	// MCP/settings can cancel a went_public without requiring the flag on.
 	return changed || pending != null
-}
+})
 
 export function approvalMatchesCurrentSet(input: {
 	currentFingerprint: string

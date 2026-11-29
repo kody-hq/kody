@@ -1,7 +1,11 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { sha256Hex } from './module-hashes.ts'
+import { sha256Hex as sha256HexEffect } from './module-hashes.ts'
+const sha256Hex = (...args: Parameters<typeof sha256HexEffect>) =>
+	runEdge(sha256HexEffect(...args))
 import { publishOffloadLimits } from './policy.ts'
 
 const row = {
@@ -17,21 +21,38 @@ vi.mock('./store.ts', async (importOriginal) => {
 	const store = await importOriginal<typeof import('./store.ts')>()
 	return {
 		...store,
-		authenticatePublishBuildTicket: async (input: {
+		authenticatePublishBuildTicket: (input: {
 			db: D1Database
 			buildId: string
 			ticket: string | null
 		}) =>
 			input.ticket === 'kpb_good'
-				? await store.getPublishBuild(input.db, input.buildId)
-				: null,
-		sealPublishBuild: (input: unknown) => sealed(input),
+				? store.getPublishBuild(input.db, input.buildId)
+				: Effect.succeed(null),
+		sealPublishBuild: (input: unknown) =>
+			Effect.tryPromise({
+				try: () => Promise.resolve(sealed(input)),
+				catch: (error) => error,
+			}),
 	}
 })
 
-const { handlePublishBuildRoute } = await import('./http.ts')
-const realStore =
+const { handlePublishBuildRoute: handlePublishBuildRouteEffect } =
+	await import('./http.ts')
+const handlePublishBuildRoute = (
+	...args: Parameters<typeof handlePublishBuildRouteEffect>
+) => runEdge(handlePublishBuildRouteEffect(...args))
+const realStoreEffect =
 	await vi.importActual<typeof import('./store.ts')>('./store.ts')
+const realStore = {
+	...realStoreEffect,
+	sealPublishBuild: (
+		...args: Parameters<typeof realStoreEffect.sealPublishBuild>
+	) => runEdge(realStoreEffect.sealPublishBuild(...args)),
+	publishBuildDocumentSha256: (
+		...args: Parameters<typeof realStoreEffect.publishBuildDocumentSha256>
+	) => runEdge(realStoreEffect.publishBuildDocumentSha256(...args)),
+}
 
 function memoryBucket() {
 	const objects = new Map<string, Uint8Array>()

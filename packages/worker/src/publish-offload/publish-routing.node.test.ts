@@ -1,12 +1,17 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import {
-	decidePublishRoute,
+	decidePublishRoute as decidePublishRouteEffect,
 	parsePublishBinding,
 	publishBindingUnavailableMessage,
 	publishContextFlagsOffMessage,
 	publishRouteDeps,
 	type PublishRouteDeps,
 } from './publish-routing.ts'
+const decidePublishRoute = (
+	...args: Parameters<typeof decidePublishRouteEffect>
+) => runEdge(decidePublishRouteEffect(...args))
 
 const dispatch = vi.hoisted(() => ({
 	result: { kind: 'cloud' } as { kind: string; contextName?: string },
@@ -15,34 +20,40 @@ const dispatch = vi.hoisted(() => ({
 
 vi.mock('./context-dispatch.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('./context-dispatch.ts')>()),
-	dispatchContextPublishBuild: async () => dispatch.result,
+	dispatchContextPublishBuild: () => Effect.succeed(dispatch.result),
 }))
 vi.mock('./store.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('./store.ts')>()),
-	createPublishBuild: async () => ({ buildId: 'pb_1', ticket: 'kpb_1' }),
-	discardUnstartedPublishBuild: dispatch.discard,
+	createPublishBuild: () =>
+		Effect.succeed({ buildId: 'pb_1', ticket: 'kpb_1' }),
+	discardUnstartedPublishBuild: (db: unknown, buildId: string) =>
+		Effect.tryPromise({
+			try: () => Promise.resolve(dispatch.discard(db, buildId)),
+			catch: (error) => error,
+		}),
 }))
 
 function deps(overrides: Partial<PublishRouteDeps> = {}) {
 	const buildOnContext = vi.fn<PublishRouteDeps['buildOnContext']>(
-		async ({ context }) => ({
-			kind: 'context',
-			buildId: 'pb_1',
-			contextName: context ?? 'chain-box',
-		}),
+		({ context }) =>
+			Effect.succeed({
+				kind: 'context' as const,
+				buildId: 'pb_1',
+				contextName: context ?? 'chain-box',
+			}),
 	)
-	const readBoundContext = vi.fn(async () => null as string | null)
+	const readBoundContext = vi.fn(() => Effect.succeed(null as string | null))
 	return {
-		flagsEnabled: vi.fn(async () => true),
+		flagsEnabled: vi.fn(() => Effect.succeed(true)),
 		readBoundContext,
-		chainMayUseContexts: vi.fn(async () => true),
+		chainMayUseContexts: vi.fn(() => Effect.succeed(true)),
 		buildOnContext,
 		...overrides,
 	} satisfies PublishRouteDeps
 }
 
 test('flags off: cloud, no manifest read, and a named context is refused', async () => {
-	const d = deps({ flagsEnabled: async () => false })
+	const d = deps({ flagsEnabled: () => Effect.succeed(false) })
 	await expect(
 		decidePublishRoute({ requestedContext: null, packageRef: 'pkg', deps: d }),
 	).resolves.toEqual({ kind: 'cloud', via: 'flags_off' })
@@ -60,7 +71,7 @@ test('flags off: cloud, no manifest read, and a named context is refused', async
 })
 
 test('a named context overrides the binding and never falls back', async () => {
-	const d = deps({ readBoundContext: vi.fn(async () => 'bound-box') })
+	const d = deps({ readBoundContext: vi.fn(() => Effect.succeed('bound-box')) })
 	await expect(
 		decidePublishRoute({ requestedContext: 'nas', packageRef: 'pkg', deps: d }),
 	).resolves.toEqual({
@@ -77,7 +88,7 @@ test('a named context overrides the binding and never falls back', async () => {
 })
 
 test('a bound package builds only on its bound context', async () => {
-	const d = deps({ readBoundContext: vi.fn(async () => 'bound-box') })
+	const d = deps({ readBoundContext: vi.fn(() => Effect.succeed('bound-box')) })
 	await expect(
 		decidePublishRoute({ requestedContext: null, packageRef: 'pkg', deps: d }),
 	).resolves.toMatchObject({ kind: 'context', via: 'bound' })
@@ -90,12 +101,12 @@ test('a bound package builds only on its bound context', async () => {
 
 test('a bound context that is unavailable fails the publish with the binding error', async () => {
 	const d = deps({
-		readBoundContext: vi.fn(async () => 'bound-box'),
-		buildOnContext: vi.fn(async () => {
-			throw new Error(
-				'bound-box could not take this run (bound-box was offline).',
-			)
-		}),
+		readBoundContext: vi.fn(() => Effect.succeed('bound-box')),
+		buildOnContext: vi.fn(() =>
+			Effect.fail(
+				new Error('bound-box could not take this run (bound-box was offline).'),
+			),
+		),
 	})
 	const error = await decidePublishRoute({
 		requestedContext: null,
@@ -113,7 +124,7 @@ test('a bound context that is unavailable fails the publish with the binding err
 })
 
 test('a binding to cloud builds on Kody cloud without touching the chain', async () => {
-	const d = deps({ readBoundContext: vi.fn(async () => 'cloud') })
+	const d = deps({ readBoundContext: vi.fn(() => Effect.succeed('cloud')) })
 	await expect(
 		decidePublishRoute({ requestedContext: null, packageRef: 'pkg', deps: d }),
 	).resolves.toEqual({ kind: 'cloud', via: 'bound' })
@@ -139,7 +150,7 @@ test('unbound packages follow the chain, Kody cloud last', async () => {
 	})
 
 	const fellThrough = deps({
-		buildOnContext: vi.fn(async () => ({ kind: 'cloud' as const })),
+		buildOnContext: vi.fn(() => Effect.succeed({ kind: 'cloud' as const })),
 	})
 	await expect(
 		decidePublishRoute({
@@ -149,7 +160,9 @@ test('unbound packages follow the chain, Kody cloud last', async () => {
 		}),
 	).resolves.toEqual({ kind: 'cloud', via: 'chain' })
 
-	const cloudOnly = deps({ chainMayUseContexts: vi.fn(async () => false) })
+	const cloudOnly = deps({
+		chainMayUseContexts: vi.fn(() => Effect.succeed(false)),
+	})
 	await expect(
 		decidePublishRoute({
 			requestedContext: null,
@@ -214,10 +227,12 @@ test('a context build that falls back to cloud discards its unstarted build', as
 	const db = {}
 	dispatch.discard.mockClear()
 	await expect(
-		buildOnContextDeps(db).buildOnContext({
-			context: null,
-			fallbackToCloud: true,
-		}),
+		runEdge(
+			buildOnContextDeps(db).buildOnContext({
+				context: null,
+				fallbackToCloud: true,
+			}),
+		),
 	).resolves.toEqual({ kind: 'cloud' })
 	expect(dispatch.discard).toHaveBeenCalledExactlyOnceWith(db, 'pb_1')
 })
@@ -226,10 +241,12 @@ test('a cloud fallback still builds on cloud when the discard fails', async () =
 	dispatch.discard.mockRejectedValueOnce(new Error('d1 down'))
 	const info = vi.spyOn(console, 'info').mockImplementation(() => {})
 	await expect(
-		buildOnContextDeps({}).buildOnContext({
-			context: null,
-			fallbackToCloud: true,
-		}),
+		runEdge(
+			buildOnContextDeps({}).buildOnContext({
+				context: null,
+				fallbackToCloud: true,
+			}),
+		),
 	).resolves.toEqual({ kind: 'cloud' })
 	expect(info).toHaveBeenCalledWith(
 		expect.stringContaining('publish_builds.discard_unstarted'),

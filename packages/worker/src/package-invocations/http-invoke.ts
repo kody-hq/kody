@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import type { RunRecordHandle } from '#worker/run-records/types.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { AutomationRouting } from '#worker/execution-contexts/automation-execution.ts'
@@ -23,7 +24,9 @@ import {
 
 function tokenAllowsPackage(input: {
 	token: PackageInvocationTokenScope
-	savedPackage: NonNullable<Awaited<ReturnType<typeof resolveSavedPackage>>>
+	savedPackage: NonNullable<
+		Effect.Success<ReturnType<typeof resolveSavedPackage>>
+	>
 }) {
 	return input.token.packageId === input.savedPackage.id
 }
@@ -40,7 +43,9 @@ function tokenAllowsExport(input: {
 	)
 }
 
-export async function invokePackageExport(input: {
+export const invokePackageExport = Effect.fn(
+	'package-invocations.http-invoke.invokePackageExport',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	token: PackageInvocationTokenScope
@@ -63,7 +68,7 @@ export async function invokePackageExport(input: {
 	parentRunHandle?: RunRecordHandle | null
 	/** Declared automation whose execution setting applies. */
 	executionTarget?: AutomationExecutionTarget | null
-}): Promise<PackageInvocationResponse> {
+}): Effect.fn.Return<PackageInvocationResponse, unknown> {
 	const packageIdOrKodyId = input.request.packageIdOrKodyId.trim()
 	if (!packageIdOrKodyId) {
 		return buildJsonErrorResponse({
@@ -90,7 +95,7 @@ export async function invokePackageExport(input: {
 	}
 	const source = normalizeNullableString(input.request.source)
 	const topic = normalizeNullableString(input.request.topic)
-	const savedPackage = await resolveSavedPackage({
+	const savedPackage = yield* resolveSavedPackage({
 		db: input.env.APP_DB,
 		userId: input.token.userId,
 		packageIdOrKodyId,
@@ -149,10 +154,10 @@ export async function invokePackageExport(input: {
 	}
 
 	if (!idempotencyKey) {
-		return await runSavedPackageModuleEphemeral(shared)
+		return yield* runSavedPackageModuleEphemeral(shared)
 	}
 
-	return await invokeSavedPackageModule({
+	return yield* invokeSavedPackageModule({
 		...shared,
 		idempotencyKey,
 		...(input.request.idempotencyParamsHash === 'ignore'
@@ -165,4 +170,4 @@ export async function invokePackageExport(input: {
 			? { claimOwner: input.request.claimOwner }
 			: {}),
 	})
-}
+})

@@ -1,9 +1,17 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
-import { loadPackageSecurityAuditState } from './security-audit-state.ts'
-import { insertPackageSecurityAudit } from './security-audits-repo.ts'
+import { loadPackageSecurityAuditState as loadPackageSecurityAuditStateEffect } from './security-audit-state.ts'
+import { insertPackageSecurityAudit as insertPackageSecurityAuditEffect } from './security-audits-repo.ts'
+
+const loadPackageSecurityAuditState = (
+	...args: Parameters<typeof loadPackageSecurityAuditStateEffect>
+) => runEdge(loadPackageSecurityAuditStateEffect(...args))
+const insertPackageSecurityAudit = (
+	...args: Parameters<typeof insertPackageSecurityAuditEffect>
+) => runEdge(insertPackageSecurityAuditEffect(...args))
 
 const publishedCommit = '34f338c19f91c698c3a28edd2992e0ab87dcb4e0'
 const fingerprint = 'fp-current'

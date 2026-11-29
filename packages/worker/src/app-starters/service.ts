@@ -1,3 +1,7 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { getCommunityListingByOwnerAndPackage } from '#worker/community/repo.ts'
 import { getOrgBySlug } from '#worker/orgs/repo.ts'
@@ -84,33 +88,45 @@ const manifestFields = [
 
 const missingFieldDetail = 'Missing from the kody.starter key in package.json.'
 
-async function loadStarterOrg(env: Env) {
-	const org = await getOrgBySlug(env.APP_DB, appStarterOrgSlug)
-	if (!org) {
-		throw new AppStarterError(
-			`The @${appStarterOrgSlug} org was not found.`,
-			404,
+const loadStarterOrg = Effect.fn('app-starters.service.loadStarterOrg')(
+	function* (env: Env) {
+		const org = yield* legacy('orgs.getOrgBySlug', () =>
+			getOrgBySlug(env.APP_DB, appStarterOrgSlug),
 		)
-	}
-	return org
-}
+		if (!org) {
+			return yield* Effect.fail(
+				new AppStarterError(
+					`The @${appStarterOrgSlug} org was not found.`,
+					404,
+				),
+			)
+		}
+		return org
+	},
+)
 
-function parseStarterPackageName(packageRef: string) {
+function parseStarterPackageName(
+	packageRef: string,
+): Effect.Effect<string, AppStarterError> {
 	const match = /^(?:@([^/\s]+)\/)?([^/\s@]+)$/.exec(packageRef.trim())
 	if (!match) {
-		throw new AppStarterError(
-			`Enter a package as @${appStarterOrgSlug}/package-name.`,
-			400,
+		return Effect.fail(
+			new AppStarterError(
+				`Enter a package as @${appStarterOrgSlug}/package-name.`,
+				400,
+			),
 		)
 	}
 	const scope = (match[1] ?? appStarterOrgSlug).toLowerCase()
 	if (scope !== appStarterOrgSlug) {
-		throw new AppStarterError(
-			`Starters are packages in the @${appStarterOrgSlug} org. Enter @${appStarterOrgSlug}/${match[2]}.`,
-			400,
+		return Effect.fail(
+			new AppStarterError(
+				`Starters are packages in the @${appStarterOrgSlug} org. Enter @${appStarterOrgSlug}/${match[2]}.`,
+				400,
+			),
 		)
 	}
-	return `@${appStarterOrgSlug}/${match[2]!.toLowerCase()}`
+	return Effect.succeed(`@${appStarterOrgSlug}/${match[2]!.toLowerCase()}`)
 }
 
 function readPath(value: unknown, path: string) {
@@ -187,28 +203,44 @@ function manifestChecks(input: {
 }
 
 /** Reads the published package and checks it against the starter contract. */
-async function inspectStarterPackage(
+const inspectStarterPackage = Effect.fn(
+	'app-starters.service.inspectStarterPackage',
+)(function* (
 	env: Env,
 	savedPackage: SavedPackageRecord,
 	options: { checkFiles: boolean } = { checkFiles: true },
-): Promise<AppStarterInspection> {
-	let files: Record<string, string> | null = null
-	let packageJson: unknown = null
-	try {
-		const published = await loadPublishedEntitySource({
-			env,
-			userId: savedPackage.userId,
-			sourceId: savedPackage.sourceId,
+) {
+	const { files, packageJson } = yield* Effect.gen(function* () {
+		const published = yield* legacy('repo.loadPublishedEntitySource', () =>
+			loadPublishedEntitySource({
+				env,
+				userId: savedPackage.userId,
+				sourceId: savedPackage.sourceId,
+			}),
+		)
+		const parsed = yield* Effect.try({
+			try: () =>
+				JSON.parse(published.files['package.json'] ?? 'null') as unknown,
+			catch: (cause) => cause,
 		})
-		files = published.files
-		packageJson = JSON.parse(published.files['package.json'] ?? 'null')
-	} catch (error) {
-		console.error('app-starter-source-read-failed', {
-			packageId: savedPackage.id,
-			error,
-		})
-		packageJson = null
-	}
+		return {
+			files: published.files as Record<string, string> | null,
+			packageJson: parsed,
+		}
+	}).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				console.error('app-starter-source-read-failed', {
+					packageId: savedPackage.id,
+					error,
+				})
+				return {
+					files: null as Record<string, string> | null,
+					packageJson: null as unknown,
+				}
+			}),
+		),
+	)
 	const { starter, checks } = manifestChecks({
 		packageJson,
 		files: options.checkFiles ? files : null,
@@ -254,10 +286,14 @@ async function inspectStarterPackage(
 			themeCheck.detail = `${themeCheck.detail} does not use the shared CSS custom property names.`
 		}
 	}
-	const listing = await getCommunityListingByOwnerAndPackage(env.APP_DB, {
-		ownerUserId: savedPackage.userId,
-		packageId: savedPackage.id,
-	})
+	const listing = yield* legacy(
+		'community.getCommunityListingByOwnerAndPackage',
+		() =>
+			getCommunityListingByOwnerAndPackage(env.APP_DB, {
+				ownerUserId: savedPackage.userId,
+				packageId: savedPackage.id,
+			}),
+	)
 	const listingId = listing?.status === 'active' ? listing.id : null
 	checks.push({
 		id: 'listing',
@@ -267,7 +303,7 @@ async function inspectStarterPackage(
 			? 'Listed publicly, so agents can fork it.'
 			: 'List the package publicly so agents can fork it.',
 	})
-	return {
+	const inspection: AppStarterInspection = {
 		packageId: savedPackage.id,
 		packageName: savedPackage.name,
 		updatedAt: savedPackage.updatedAt,
@@ -278,65 +314,83 @@ async function inspectStarterPackage(
 			.filter((check) => !check.ok)
 			.map((check) => ({ field: check.label, message: check.detail })),
 	}
-}
+	return inspection
+})
 
-async function loadEntries(
+const loadEntries = Effect.fn('app-starters.service.loadEntries')(function* (
 	env: Env,
 	rows: Array<AppStarterRow>,
 	options: { checkFiles: boolean },
-): Promise<Array<AppStarterEntry>> {
-	if (rows.length === 0) return []
-	const org = await loadStarterOrg(env)
-	const packages = await listSavedPackagesByIds(env.APP_DB, {
-		userId: org.id,
-		packageIds: rows.map((row) => row.packageId),
-	})
-	const packagesById = new Map(packages.map((pkg) => [pkg.id, pkg]))
-	return Promise.all(
-		rows.map(async (row): Promise<AppStarterEntry> => {
-			const savedPackage = packagesById.get(row.packageId)
-			if (savedPackage) {
-				return {
-					...row,
-					...(await inspectStarterPackage(env, savedPackage, options)),
-				}
-			}
-			const check = {
-				id: 'package',
-				label: 'package',
-				ok: false,
-				detail: `The package is no longer in the @${appStarterOrgSlug} org.`,
-			}
-			return {
-				...row,
-				packageName: row.packageId,
-				updatedAt: '',
-				listingId: null,
-				starter: null,
-				checks: [check],
-				problems: [{ field: check.label, message: check.detail }],
-			}
-		}),
+) {
+	if (rows.length === 0) return [] as Array<AppStarterEntry>
+	const org = yield* loadStarterOrg(env)
+	const packages = yield* legacy(
+		'package-registry.listSavedPackagesByIds',
+		() =>
+			listSavedPackagesByIds(env.APP_DB, {
+				userId: org.id,
+				packageIds: rows.map((row) => row.packageId),
+			}),
 	)
-}
+	const packagesById = new Map(packages.map((pkg) => [pkg.id, pkg]))
+	return yield* Effect.forEach(
+		rows,
+		(row) =>
+			Effect.gen(function* () {
+				const savedPackage = packagesById.get(row.packageId)
+				if (savedPackage) {
+					const inspected = yield* inspectStarterPackage(
+						env,
+						savedPackage,
+						options,
+					)
+					const entry: AppStarterEntry = {
+						...row,
+						...inspected,
+					}
+					return entry
+				}
+				const check = {
+					id: 'package',
+					label: 'package',
+					ok: false,
+					detail: `The package is no longer in the @${appStarterOrgSlug} org.`,
+				}
+				const missingEntry: AppStarterEntry = {
+					...row,
+					packageName: row.packageId,
+					updatedAt: '',
+					listingId: null,
+					starter: null,
+					checks: [check],
+					problems: [{ field: check.label, message: check.detail }],
+				}
+				return missingEntry
+			}),
+		{ concurrency: 'unbounded' },
+	)
+})
 
 /** Every starter on the list. A starter that stops passing stays, marked failed. */
-export async function listAdminAppStarters(env: Env) {
-	return loadEntries(env, await listAppStarterRows(env.APP_DB), {
+export const listAdminAppStarters = Effect.fn(
+	'app-starters.service.listAdminAppStarters',
+)(function* (env: Env) {
+	const rows = yield* listAppStarterRows(env.APP_DB)
+	return yield* loadEntries(env, rows, {
 		checkFiles: true,
 	})
-}
+})
 
 /** Enabled starters in rank order whose package still meets the starter contract. */
-export async function listRecommendedAppStarters(
-	env: Env,
-	input: { limit?: number; budgetMs?: number } = {},
-) {
+export const listRecommendedAppStarters = Effect.fn(
+	'app-starters.service.listRecommendedAppStarters',
+)(function* (env: Env, input: { limit?: number; budgetMs?: number } = {}) {
 	const limit = input.limit ?? 5
-	const deadline = performance.now() + (input.budgetMs ?? Infinity)
-	const rows = await withinMs(
+	const startedAt = yield* Clock.currentTimeMillis
+	const deadline = startedAt + (input.budgetMs ?? Infinity)
+	const rows = yield* withinMs(
 		listAppStarterRows(env.APP_DB, { enabledOnly: true }),
-		deadline - performance.now(),
+		deadline - (yield* Clock.currentTimeMillis),
 	)
 	if (!rows) return []
 	const recommended: Array<AppStarterEntry & { starter: AppStarterManifest }> =
@@ -346,14 +400,18 @@ export async function listRecommendedAppStarters(
 		start < rows.length && recommended.length < limit;
 		start += limit
 	) {
-		const entries = await withinMs(
+		const entries = yield* withinMs(
 			loadEntries(env, rows.slice(start, start + limit), {
 				checkFiles: true,
-			}).catch((error: unknown) => {
-				console.error('app-starters-recommendation-batch-failed', error)
-				return null
-			}),
-			deadline - performance.now(),
+			}).pipe(
+				Effect.catch((error: unknown) =>
+					Effect.sync(() => {
+						console.error('app-starters-recommendation-batch-failed', error)
+						return null
+					}),
+				),
+			),
+			deadline - (yield* Clock.currentTimeMillis),
 		)
 		// Out of time or failed: keep the starters already validated.
 		// Permanent: starter packages can fail to load and search must still answer.
@@ -366,48 +424,70 @@ export async function listRecommendedAppStarters(
 		)
 	}
 	return recommended.slice(0, limit)
-}
+})
 
 /** @kody packages an admin can still add, newest first. */
-export async function listAppStarterCandidates(env: Env) {
-	const org = await loadStarterOrg(env)
-	const [packages, rows] = await Promise.all([
-		listSavedPackagesByUserId(env.APP_DB, { userId: org.id }),
-		listAppStarterRows(env.APP_DB),
-	])
+export const listAppStarterCandidates = Effect.fn(
+	'app-starters.service.listAppStarterCandidates',
+)(function* (env: Env) {
+	const org = yield* loadStarterOrg(env)
+	const [packages, rows] = yield* Effect.all(
+		[
+			legacy('package-registry.listSavedPackagesByUserId', () =>
+				listSavedPackagesByUserId(env.APP_DB, { userId: org.id }),
+			),
+			listAppStarterRows(env.APP_DB),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const listed = new Set(rows.map((row) => row.packageId))
 	return packages
 		.filter((pkg) => !listed.has(pkg.id))
 		.map((pkg) => ({ packageName: pkg.name, kodyId: pkg.kodyId }))
-}
+})
 
-async function findStarterPackage(env: Env, packageRef: string) {
-	const packageName = parseStarterPackageName(packageRef)
-	const org = await loadStarterOrg(env)
-	const savedPackage = await getSavedPackageByName(env.APP_DB, {
-		userId: org.id,
-		name: packageName,
-	})
-	if (!savedPackage) {
-		throw new AppStarterError(`${packageName} was not found.`, 404)
-	}
-	return savedPackage
-}
+const findStarterPackage = Effect.fn('app-starters.service.findStarterPackage')(
+	function* (env: Env, packageRef: string) {
+		const packageName = yield* parseStarterPackageName(packageRef)
+		const org = yield* loadStarterOrg(env)
+		const savedPackage = yield* legacy(
+			'package-registry.getSavedPackageByName',
+			() =>
+				getSavedPackageByName(env.APP_DB, {
+					userId: org.id,
+					name: packageName,
+				}),
+		)
+		if (!savedPackage) {
+			return yield* Effect.fail(
+				new AppStarterError(`${packageName} was not found.`, 404),
+			)
+		}
+		return savedPackage
+	},
+)
 
 /** The add form's checklist for one candidate package. */
-export async function inspectAppStarterCandidate(env: Env, packageRef: string) {
-	return inspectStarterPackage(env, await findStarterPackage(env, packageRef))
-}
+export const inspectAppStarterCandidate = Effect.fn(
+	'app-starters.service.inspectAppStarterCandidate',
+)(function* (env: Env, packageRef: string) {
+	const savedPackage = yield* findStarterPackage(env, packageRef)
+	return yield* inspectStarterPackage(env, savedPackage)
+})
 
-function normalizeNote(note: string | null | undefined) {
+function normalizeNote(
+	note: string | null | undefined,
+): Effect.Effect<string | null, AppStarterError> {
 	const trimmed = note?.trim() ?? ''
 	if (trimmed.length > maxAppStarterNoteLength) {
-		throw new AppStarterError(
-			`Keep the note under ${String(maxAppStarterNoteLength)} characters.`,
-			400,
+		return Effect.fail(
+			new AppStarterError(
+				`Keep the note under ${String(maxAppStarterNoteLength)} characters.`,
+				400,
+			),
 		)
 	}
-	return trimmed || null
+	return Effect.succeed(trimmed || null)
 }
 
 /** Only rows whose settings changed, so a save never rewrites another admin's edit. */
@@ -443,83 +523,93 @@ function placeAtRank(
 }
 
 /** Adds a published @kody package after every starter check passes. */
-export async function addAppStarter(input: {
-	env: Env
-	packageRef: string
-	note?: string | null
-	enabled?: boolean
-	rank?: number
-}) {
-	const note = normalizeNote(input.note)
-	const savedPackage = await findStarterPackage(input.env, input.packageRef)
-	const rows = await listAppStarterRows(input.env.APP_DB)
-	if (rows.some((row) => row.packageId === savedPackage.id)) {
-		throw new AppStarterError(
-			`${savedPackage.name} is already a starter. To change its rank, note, or enabled state, update the existing starter (package id ${savedPackage.id}) instead of adding it again.`,
-			409,
-		)
-	}
-	const { problems } = await inspectStarterPackage(input.env, savedPackage)
-	if (problems.length > 0) {
-		throw new AppStarterError(
-			`${savedPackage.name} is not a valid starter. Fix these fields:\n${problems
-				.map((problem) => `${problem.field}: ${problem.message}`)
-				.join('\n')}`,
-			400,
-			problems,
-		)
-	}
-	const row: AppStarterRow = {
-		packageId: savedPackage.id,
-		rank: (rows.at(-1)?.rank ?? 0) + 1,
-		enabled: input.enabled ?? true,
-		note,
-	}
-	await insertAppStarterRow(input.env.APP_DB, row)
-	if (input.rank !== undefined && input.rank < row.rank) {
-		await saveAppStarterRows(
-			input.env.APP_DB,
-			changedRows(
-				[...rows, row],
-				placeAtRank([...rows, row], row.packageId, input.rank),
-			),
-		)
-	}
-	return listAdminAppStarters(input.env)
-}
+export const addAppStarter = Effect.fn('app-starters.service.addAppStarter')(
+	function* (input: {
+		env: Env
+		packageRef: string
+		note?: string | null
+		enabled?: boolean
+		rank?: number
+	}) {
+		const note = yield* normalizeNote(input.note)
+		const savedPackage = yield* findStarterPackage(input.env, input.packageRef)
+		const rows = yield* listAppStarterRows(input.env.APP_DB)
+		if (rows.some((row) => row.packageId === savedPackage.id)) {
+			return yield* Effect.fail(
+				new AppStarterError(
+					`${savedPackage.name} is already a starter. To change its rank, note, or enabled state, update the existing starter (package id ${savedPackage.id}) instead of adding it again.`,
+					409,
+				),
+			)
+		}
+		const { problems } = yield* inspectStarterPackage(input.env, savedPackage)
+		if (problems.length > 0) {
+			return yield* Effect.fail(
+				new AppStarterError(
+					`${savedPackage.name} is not a valid starter. Fix these fields:\n${problems
+						.map((problem) => `${problem.field}: ${problem.message}`)
+						.join('\n')}`,
+					400,
+					problems,
+				),
+			)
+		}
+		const row: AppStarterRow = {
+			packageId: savedPackage.id,
+			rank: (rows.at(-1)?.rank ?? 0) + 1,
+			enabled: input.enabled ?? true,
+			note,
+		}
+		yield* insertAppStarterRow(input.env.APP_DB, row)
+		if (input.rank !== undefined && input.rank < row.rank) {
+			yield* saveAppStarterRows(
+				input.env.APP_DB,
+				changedRows(
+					[...rows, row],
+					placeAtRank([...rows, row], row.packageId, input.rank),
+				),
+			)
+		}
+		return yield* listAdminAppStarters(input.env)
+	},
+)
 
 /** Moves, enables, disables, or re-notes a starter. Ranks stay 1..n. */
-export async function updateAppStarter(input: {
+export const updateAppStarter = Effect.fn(
+	'app-starters.service.updateAppStarter',
+)(function* (input: {
 	env: Env
 	packageId: string
 	rank?: number
 	enabled?: boolean
 	note?: string | null
 }) {
-	const rows = await listAppStarterRows(input.env.APP_DB)
+	const rows = yield* listAppStarterRows(input.env.APP_DB)
 	const current = rows.find((row) => row.packageId === input.packageId)
-	if (!current)
-		throw new AppStarterError('That starter is not on the list.', 404)
+	if (!current) {
+		return yield* Effect.fail(
+			new AppStarterError('That starter is not on the list.', 404),
+		)
+	}
 	const note =
-		input.note === undefined ? current.note : normalizeNote(input.note)
+		input.note === undefined ? current.note : yield* normalizeNote(input.note)
 	const updated = rows.map((row) =>
 		row.packageId === input.packageId
 			? { ...row, enabled: input.enabled ?? row.enabled, note }
 			: row,
 	)
-	await saveAppStarterRows(
+	yield* saveAppStarterRows(
 		input.env.APP_DB,
 		changedRows(rows, placeAtRank(updated, input.packageId, input.rank)),
 	)
-	return listAdminAppStarters(input.env)
-}
+	return yield* listAdminAppStarters(input.env)
+})
 
 /** Saves a full new order. Every listed starter must appear exactly once. */
-export async function reorderAppStarters(input: {
-	env: Env
-	packageIds: Array<string>
-}) {
-	const rows = await listAppStarterRows(input.env.APP_DB)
+export const reorderAppStarters = Effect.fn(
+	'app-starters.service.reorderAppStarters',
+)(function* (input: { env: Env; packageIds: Array<string> }) {
+	const rows = yield* listAppStarterRows(input.env.APP_DB)
 	const byId = new Map(rows.map((row) => [row.packageId, row]))
 	const unique = new Set(input.packageIds)
 	if (
@@ -527,12 +617,14 @@ export async function reorderAppStarters(input: {
 		unique.size !== rows.length ||
 		input.packageIds.some((id) => !byId.has(id))
 	) {
-		throw new AppStarterError(
-			'The starter list changed. Reload and try again.',
-			409,
+		return yield* Effect.fail(
+			new AppStarterError(
+				'The starter list changed. Reload and try again.',
+				409,
+			),
 		)
 	}
-	await saveAppStarterRows(
+	yield* saveAppStarterRows(
 		input.env.APP_DB,
 		changedRows(
 			rows,
@@ -542,31 +634,37 @@ export async function reorderAppStarters(input: {
 			})),
 		),
 	)
-	return listAdminAppStarters(input.env)
-}
+	return yield* listAdminAppStarters(input.env)
+})
 
 /** Takes a package off the list. The package itself is untouched. */
-export async function removeAppStarter(input: { env: Env; packageId: string }) {
-	const rows = await listAppStarterRows(input.env.APP_DB)
+export const removeAppStarter = Effect.fn(
+	'app-starters.service.removeAppStarter',
+)(function* (input: { env: Env; packageId: string }) {
+	const rows = yield* listAppStarterRows(input.env.APP_DB)
 	if (!rows.some((row) => row.packageId === input.packageId)) {
-		throw new AppStarterError('That starter is not on the list.', 404)
+		return yield* Effect.fail(
+			new AppStarterError('That starter is not on the list.', 404),
+		)
 	}
-	await deleteAppStarterRow(input.env.APP_DB, input.packageId)
+	yield* deleteAppStarterRow(input.env.APP_DB, input.packageId)
 	const remaining = rows.filter((row) => row.packageId !== input.packageId)
-	await saveAppStarterRows(
+	yield* saveAppStarterRows(
 		input.env.APP_DB,
 		changedRows(remaining, placeAtRank(remaining, input.packageId, undefined)),
 	)
-	return listAdminAppStarters(input.env)
-}
+	return yield* listAdminAppStarters(input.env)
+})
 
-function withinMs<T>(promise: Promise<T>, ms: number): Promise<T | null> {
-	if (ms === Infinity) return promise
-	let timer: ReturnType<typeof setTimeout> | undefined
-	return Promise.race([
-		promise,
-		new Promise<null>((resolve) => {
-			timer = setTimeout(() => resolve(null), Math.max(0, ms))
+function withinMs<T, E, R>(
+	effect: Effect.Effect<T, E, R>,
+	ms: number,
+): Effect.Effect<T | null, E, R> {
+	if (ms === Infinity) return effect
+	return effect.pipe(
+		Effect.timeoutOrElse({
+			duration: Duration.millis(Math.max(0, ms)),
+			orElse: () => Effect.succeed(null),
 		}),
-	]).finally(() => clearTimeout(timer))
+	)
 }
