@@ -38,9 +38,17 @@ Kent decided on 2026-11-28:
    until an owner approves that set, and approval applies only grants the
    publisher still holds live. Going public approves the current set, so it
    re-approves the grants. Visitors never approve a profile.
-4. **Declared names stay the outer cap.** A call must be declared, then pass the
+4. **Site-admin capabilities go through a site-role grant.** A version that
+   declares a capability gated by a site role (`requiredRole`) needs that role
+   as the profile's site-role grant (`profiles.site_role`), recorded per commit
+   in `package_app_authority.profile_site_role` and approved with the rest of
+   the set. The publisher must hold the role live to publish, and every call
+   checks both the grant and the publisher's live role, so the capability stops
+   working the moment the publisher loses the role. A profile grant cannot carry
+   it because the `grants` table only names org resources.
+5. **Declared names stay the outer cap.** A call must be declared, then pass the
    profile layer and the publisher's live access.
-5. **Fail closed.** A missing, revoked, expired, or other-org profile, or a
+6. **Fail closed.** A missing, revoked, expired, or other-org profile, or a
    publisher who left, makes the app unavailable with no fallback to a person.
 
 ### Why org-level surface grants stay within the ADR 0092 allowlist

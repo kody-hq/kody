@@ -1,4 +1,7 @@
-import { loadPackageAppProfileGrantNeeds } from '#worker/package-runtime/package-app-profile.ts'
+import {
+	loadPackageAppProfileGrantNeeds,
+	loadPackageAppProfileSiteRoleNeed,
+} from '#worker/package-runtime/package-app-profile.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { listSecrets } from '#mcp/secrets/service.ts'
@@ -231,6 +234,24 @@ export async function computePackageCapabilitySet(input: {
 		packageId: input.packageId,
 		commit: input.publishedCommit,
 	})
+	const siteRole = await loadPackageAppProfileSiteRoleNeed({
+		db: input.env.APP_DB,
+		orgId: input.ownerUserId,
+		packageId: input.packageId,
+		commit: input.publishedCommit,
+	})
+	if (siteRole) {
+		entries.push({
+			kind: 'profile-grant',
+			hosts: [],
+			via: viaRoot,
+			profileGrant: {
+				resourceType: 'site_role',
+				resourceId: siteRole,
+				permissions: [siteRole],
+			},
+		})
+	}
 	for (const grant of profileGrants ?? []) {
 		entries.push({
 			kind: 'profile-grant',

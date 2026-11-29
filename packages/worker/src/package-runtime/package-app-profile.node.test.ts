@@ -5,6 +5,8 @@ import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { expect, test, vi } from 'vitest'
 import type { SurfacePermission } from '#worker/authorization/authorize.ts'
 import { isMcpCallerError } from '#worker/mcp/caller-error.ts'
+import { assertTriggeredRunCanAccessSiteCapability } from '#worker/mcp/capabilities/triggered-site-access.ts'
+import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import {
@@ -27,6 +29,7 @@ import {
 import {
 	ensurePackageAppProfile,
 	loadPackageAppProfileGrantNeeds,
+	loadPackageAppProfileSiteRoleNeed,
 	loadPublisherAccess,
 	packageAppProfileNeeds,
 	PackageAppProfileGrantsMissingError,
@@ -281,6 +284,16 @@ test('publishing the live commit again reconciles once an unattributed publish f
 		personId: t.owner,
 		commit: 'commit-1',
 	}
+	// Grants never recorded for this commit, such as before a site role existed.
+	expect(await packageAppProfileIsCurrent(input)).toBe(false)
+	await recordPackageAppProfileGrantNeeds({
+		db: t.db,
+		orgId: t.orgId,
+		packageId: t.scope.packageId,
+		commit: 'commit-1',
+		grants: [],
+		siteRole: null,
+	})
 	expect(await packageAppProfileIsCurrent(input)).toBe(true)
 	await recordPackageAppPublisherUnknown({ db: t.db, scope: t.scope })
 	expect(await packageAppProfileIsCurrent(input)).toBe(false)
@@ -503,6 +516,7 @@ test('grant needs are kept per commit for the approved fingerprint', async () =>
 		packageId: t.scope.packageId,
 		commit: 'commit-1',
 		grants,
+		siteRole: null,
 	})
 	const load = (commit: string) =>
 		loadPackageAppProfileGrantNeeds({
@@ -531,6 +545,7 @@ test('an approval applies only grants the publisher still holds live', async () 
 			packageId: t.scope.packageId,
 			commit: 'commit-1',
 			grants: [{ resourceType: 'org', resourceId: t.orgId, permissions }],
+			siteRole: null,
 		})
 		return await applyApprovedPackageAppProfileGrants({
 			env: t.env,
@@ -569,4 +584,104 @@ test('an approval applies only grants the publisher still holds live', async () 
 		status: 'missing',
 		missing: [expect.objectContaining({ permission: 'audit:read' })],
 	})
+})
+
+test('a site role needs the publisher and approver to hold it live', async () => {
+	consoleError.mockImplementation(() => {})
+	const t = await setup()
+	const { profileId } = await t.publishAs(t.owner)
+	const approve = async (approvedByUserId = t.owner) => {
+		await recordPackageAppProfileGrantNeeds({
+			db: t.db,
+			orgId: t.orgId,
+			packageId: t.scope.packageId,
+			commit: 'commit-1',
+			grants: [],
+			siteRole: 'admin',
+		})
+		return await applyApprovedPackageAppProfileGrants({
+			env: t.env,
+			orgId: t.orgId,
+			packageId: t.scope.packageId,
+			commit: 'commit-1',
+			approvedByUserId,
+		})
+	}
+	const siteRoleOf = () =>
+		t.sqlite
+			.prepare('SELECT site_role FROM profiles WHERE id = ?')
+			.get(profileId) as { site_role: string | null }
+
+	expect(await approve()).toMatchObject({
+		status: 'missing',
+		missing: [
+			{ permission: 'admin site role', label: 'this site' },
+			{ permission: 'admin site role', label: 'approver: this site' },
+		],
+	})
+	expect(siteRoleOf().site_role).toBeNull()
+
+	// Owner (users.id 1) becomes a site admin (roles.id 2).
+	t.sqlite.exec('INSERT INTO user_roles (user_id, role_id) VALUES (1, 2)')
+	expect(await approve()).toMatchObject({ status: 'granted' })
+	expect(siteRoleOf().site_role).toBe('admin')
+	expect(
+		await loadPackageAppProfileSiteRoleNeed({
+			db: t.db,
+			orgId: t.orgId,
+			packageId: t.scope.packageId,
+			commit: 'commit-2',
+		}),
+	).toBeNull()
+})
+
+test('a site-admin call needs the profile site role and the live role', async () => {
+	consoleError.mockImplementation(() => {})
+	const t = await setup()
+	const { profileId } = await t.publishAs(t.owner)
+	const runsAs = await t.runsAs()
+	if (runsAs.status !== 'ready') throw new Error('expected ready')
+	let orgId: string = t.orgId
+	const call = () =>
+		assertTriggeredRunCanAccessSiteCapability({
+			env: t.env,
+			callerContext: {
+				request: runsAs.request,
+				profileId,
+				user: { userId: runsAs.personId },
+				orgBinding: { org: { id: orgId, slug: 'acme' }, role: 'owner' },
+			} as unknown as McpCallerContext,
+			capability: { name: 'admin_list_users', requiredRole: 'admin' },
+			trigger: { type: 'package-app', credentialId: null },
+		})
+	const setSiteRole = (siteRole: string | null) =>
+		t.sqlite
+			.prepare('UPDATE profiles SET site_role = ? WHERE id = ?')
+			.run(siteRole, profileId)
+
+	// A profile from another org does not count.
+	orgId = ownerIdFromStored('org-other')
+	setSiteRole('admin')
+	t.sqlite.exec('INSERT INTO user_roles (user_id, role_id) VALUES (1, 2)')
+	await expect(call()).rejects.toThrow(/was not granted/)
+	orgId = t.orgId
+	setSiteRole(null)
+	t.sqlite.exec('DELETE FROM user_roles WHERE user_id = 1 AND role_id = 2')
+
+	// The publisher holds the role, but the profile has no site-role grant.
+	t.sqlite.exec('INSERT INTO user_roles (user_id, role_id) VALUES (1, 2)')
+	await expect(call()).rejects.toThrow(/was not granted the "admin" site role/)
+
+	setSiteRole('admin')
+	await expect(call()).resolves.toBeUndefined()
+
+	// Losing the live role denies the next call.
+	t.sqlite.exec('DELETE FROM user_roles WHERE user_id = 1 AND role_id = 2')
+	await expect(call()).rejects.toThrow(/lacks required role "admin"/)
+
+	t.sqlite.exec('INSERT INTO user_roles (user_id, role_id) VALUES (1, 2)')
+	t.sqlite
+		.prepare('UPDATE profiles SET revoked_at = ? WHERE id = ?')
+		.run(now, profileId)
+	await expect(call()).rejects.toThrow(/was not granted/)
 })

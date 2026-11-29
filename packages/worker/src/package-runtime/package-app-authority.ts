@@ -585,7 +585,8 @@ export async function resolvePackageAppPublishingPerson(input: {
 /**
  * False when publishing `commit` again must reconcile the app's profile:
  * profiles are on for the person behind the publish, and they are not the
- * recorded publisher or the app has no ready profile for them.
+ * recorded publisher, the app has no ready profile for them, or the grants
+ * `commit` needs were never recorded.
  */
 export async function packageAppProfileIsCurrent(input: {
 	db: D1Database
@@ -608,12 +609,17 @@ export async function packageAppProfileIsCurrent(input: {
 	// An unattributed publish forgets the publisher but leaves its profile.
 	const recorded = await input.db
 		.prepare(
-			`SELECT published_by_person_id FROM package_app_authority
-			 WHERE package_id = ? AND owner_id = ?`,
+			`SELECT published_by_person_id, profile_grants_commit
+			 FROM package_app_authority WHERE package_id = ? AND owner_id = ?`,
 		)
 		.bind(input.scope.packageId, input.scope.orgId)
-		.first<{ published_by_person_id: string | null }>()
+		.first<{
+			published_by_person_id: string | null
+			profile_grants_commit: string | null
+		}>()
 	if (recorded?.published_by_person_id !== publisherId) return false
+	// Grants this commit needs were never reconciled, such as a site role.
+	if (recorded.profile_grants_commit !== input.commit) return false
 	const profile = await loadPackageAppProfile({
 		db: input.db,
 		orgId: input.scope.orgId,

@@ -2,7 +2,12 @@ import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { auditDatabaseFromEnv, logAuditEvent } from '#worker/audit-log.ts'
 import type { NonInteractiveTrigger } from '#worker/authorization/authorize.ts'
 import { getActiveStableUserRolesAndPermissions } from '#worker/identity/permissions-db.ts'
-import { userHasPermission, userHasRole } from '#universal/permissions.ts'
+import {
+	type RoleName,
+	roleNames,
+	userHasPermission,
+	userHasRole,
+} from '#universal/permissions.ts'
 import {
 	type McpAuthDenialReason,
 	recordMcpAuthDenial,
@@ -50,7 +55,15 @@ export async function assertTriggeredRunCanAccessSiteCapability(input: {
 				String(actor.userId),
 			)
 		: null
-	const denial = describeDenial(access, capability, trigger)
+	const denial =
+		describeDenial(access, capability, trigger) ??
+		(trigger.type === 'package-app'
+			? await describeProfileSiteRoleDenial(
+					input.env,
+					input.callerContext,
+					capability,
+				)
+			: null)
 	if (!denial) return
 	await recordMcpAuthDenial({
 		db: auditDatabaseFromEnv(input.env),
@@ -94,6 +107,43 @@ function describeDenial(
 		}
 	}
 	return null
+}
+
+/**
+ * A package app's profile carries the site role the app version needs as its
+ * site-role grant; without it the app cannot use a site-admin capability even
+ * while its publisher holds the role.
+ */
+async function describeProfileSiteRoleDenial(
+	env: Env,
+	callerContext: McpCallerContext,
+	capability: SiteAccessRequirement,
+): Promise<{ reason: McpAuthDenialReason; message: string } | null> {
+	const profileId = callerContext.profileId
+	const orgId = callerContext.orgBinding?.org.id
+	const row =
+		profileId && orgId
+			? await env.APP_DB.prepare(
+					`SELECT site_role FROM profiles
+					 WHERE id = ? AND org_id = ? AND package_app_id IS NOT NULL
+					   AND revoked_at IS NULL`,
+				)
+					.bind(profileId, orgId)
+					.first<{ site_role: string | null }>()
+			: null
+	const siteRole = row?.site_role
+	if (
+		siteRole &&
+		roleNames.includes(siteRole as RoleName) &&
+		(!capability.requiredRole ||
+			userHasRole({ roles: [siteRole as RoleName] }, capability.requiredRole))
+	) {
+		return null
+	}
+	return {
+		reason: 'role',
+		message: `This app was not granted the "${capability.requiredRole ?? 'site'}" site role it needs for capability "${capability.name}". Its publisher must publish it again while holding that role.`,
+	}
 }
 
 /**
