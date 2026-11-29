@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -6,10 +8,12 @@ import { expect, test, vi } from 'vitest'
 import { trustedSyntheticSubscriptionDispatch } from './subscription-envelope.ts'
 
 const mocks = vi.hoisted(() => ({
-	invokeSavedPackageModule: vi.fn(async () => ({
-		status: 200,
-		body: {},
-	})),
+	invokeSavedPackageModule: vi.fn(() =>
+		Effect.succeed({
+			status: 200,
+			body: {},
+		}),
+	),
 }))
 
 vi.mock('./idempotent-module-invocation.ts', () => ({
@@ -26,7 +30,11 @@ vi.mock('#worker/enablements/run-gate.ts', () => ({
 	planEnablementRuns: async () => ({ runs: [enablement], skipped: [] }),
 }))
 
-const { invokePackageSubscription } = await import('./subscription-dispatch.ts')
+const { invokePackageSubscription: invokePackageSubscriptionEffect } =
+	await import('./subscription-dispatch.ts')
+const invokePackageSubscription = (
+	...args: Parameters<typeof invokePackageSubscriptionEffect>
+) => runEdge(invokePackageSubscriptionEffect(...args))
 
 test('invokePackageSubscription strips forged synthetic markers on real sources', async () => {
 	await invokePackageSubscription({

@@ -1,3 +1,7 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
 import {
 	loadPackageAppProfileGrantNeeds,
 	loadPackageAppProfileSiteRoleNeed,
@@ -126,7 +130,13 @@ export type PackageCapabilityComputeResult = {
  * failures fail closed (throw) so approval cannot silently omit mounts.
  * Secret values never enter this path — only credential ids, hosts, and names.
  */
-export async function computePackageCapabilitySet(input: {
+const decodeJsonUnknown = Schema.decodeUnknownOption(
+	Schema.fromJsonString(Schema.Unknown),
+)
+
+export const computePackageCapabilitySet = Effect.fn(
+	'package-capabilities.compute-package-capability-set.computePackageCapabilitySet',
+)(function* (input: {
 	env: Env
 	ownerUserId: OwnerId
 	packageId: string
@@ -136,7 +146,7 @@ export async function computePackageCapabilitySet(input: {
 	publishedCommit: string
 	/** The root's credential needs when its stored needs are not this commit's. */
 	rootCredentialNeeds?: ReadonlyArray<CredentialNeed>
-}): Promise<PackageCapabilityComputeResult> {
+}) {
 	const baseUrl = getAppBaseUrl({
 		env: input.env,
 		requestUrl: input.requestUrl,
@@ -147,20 +157,24 @@ export async function computePackageCapabilitySet(input: {
 		manifestFields: [],
 	}
 	const viaRoot = [input.packageKodyId]
-	const reachableByPackage = new Map<string, Promise<Array<UsableCredential>>>()
-	const loadReachableCredentials = (packageId: string) => {
-		const existing = reachableByPackage.get(packageId)
-		if (existing) return existing
-		const next = listOrgReachableCredentials({
-			db: input.env.APP_DB,
-			orgId: input.ownerUserId,
-			packageId,
-		}).then(liveUsableCredentials)
-		reachableByPackage.set(packageId, next)
-		return next
-	}
+	const reachableByPackage = new Map<string, Array<UsableCredential>>()
+	const loadReachableCredentials = (packageId: string) =>
+		Effect.gen(function* () {
+			const existing = reachableByPackage.get(packageId)
+			if (existing) return existing
+			const raw = yield* legacy('credentials.listOrgReachableCredentials', () =>
+				listOrgReachableCredentials({
+					db: input.env.APP_DB,
+					orgId: input.ownerUserId,
+					packageId,
+				}),
+			)
+			const next = liveUsableCredentials(raw)
+			reachableByPackage.set(packageId, next)
+			return next
+		})
 
-	await appendPackageCapabilityEntries({
+	yield* appendPackageCapabilityEntries({
 		env: input.env,
 		ownerUserId: input.ownerUserId,
 		packageId: input.packageId,
@@ -175,14 +189,16 @@ export async function computePackageCapabilitySet(input: {
 		// and its mappings are stored against those keys on the root package.
 		needs:
 			input.rootCredentialNeeds ??
-			(await loadPublishedCredentialNeeds({
-				env: input.env,
-				userId: input.ownerUserId,
-				sourceId: input.sourceId,
-			})),
+			(yield* legacy('credentials.loadPublishedCredentialNeeds', () =>
+				loadPublishedCredentialNeeds({
+					env: input.env,
+					userId: input.ownerUserId,
+					sourceId: input.sourceId,
+				}),
+			)),
 	})
 
-	await appendAnonymousRealtimeEntry({
+	yield* appendAnonymousRealtimeEntry({
 		env: input.env,
 		ownerUserId: input.ownerUserId,
 		sourceId: input.sourceId,
@@ -192,7 +208,7 @@ export async function computePackageCapabilitySet(input: {
 		entries,
 	})
 
-	const dependencySnapshot = await resolveDependencySnapshot({
+	const dependencySnapshot = yield* resolveDependencySnapshot({
 		env: input.env,
 		ownerUserId: input.ownerUserId,
 		packageId: input.packageId,
@@ -214,7 +230,7 @@ export async function computePackageCapabilitySet(input: {
 		// root → dependency kodyId; full intermediate paths need the graph walk
 		// (manifest fallback tracks depth only as transitive today).
 		const via = [input.packageKodyId, dependency.kodyId]
-		await appendPackageCapabilityEntries({
+		yield* appendPackageCapabilityEntries({
 			env: input.env,
 			ownerUserId: input.ownerUserId,
 			packageId,
@@ -228,18 +244,26 @@ export async function computePackageCapabilitySet(input: {
 		})
 	}
 
-	const profileGrants = await loadPackageAppProfileGrantNeeds({
-		db: input.env.APP_DB,
-		orgId: input.ownerUserId,
-		packageId: input.packageId,
-		commit: input.publishedCommit,
-	})
-	const siteRole = await loadPackageAppProfileSiteRoleNeed({
-		db: input.env.APP_DB,
-		orgId: input.ownerUserId,
-		packageId: input.packageId,
-		commit: input.publishedCommit,
-	})
+	const profileGrants = yield* legacy(
+		'package-app-profile.loadPackageAppProfileGrantNeeds',
+		() =>
+			loadPackageAppProfileGrantNeeds({
+				db: input.env.APP_DB,
+				orgId: input.ownerUserId,
+				packageId: input.packageId,
+				commit: input.publishedCommit,
+			}),
+	)
+	const siteRole = yield* legacy(
+		'package-app-profile.loadPackageAppProfileSiteRoleNeed',
+		() =>
+			loadPackageAppProfileSiteRoleNeed({
+				db: input.env.APP_DB,
+				orgId: input.ownerUserId,
+				packageId: input.packageId,
+				commit: input.publishedCommit,
+			}),
+	)
 	if (siteRole) {
 		entries.push({
 			kind: 'profile-grant',
@@ -270,7 +294,7 @@ export async function computePackageCapabilitySet(input: {
 	)
 	const seenNeedKeys = new Set<string>()
 	return {
-		capabilitySet: await buildCapabilitySet(entries),
+		capabilitySet: yield* buildCapabilitySet(entries),
 		dependencySnapshot,
 		declarations: {
 			// The root closure lists inherited needs first, so its row (with
@@ -283,10 +307,12 @@ export async function computePackageCapabilitySet(input: {
 			}),
 			manifestFields: declarations.manifestFields,
 		},
-	}
-}
+	} satisfies PackageCapabilityComputeResult
+})
 
-async function resolveDependencySnapshot(input: {
+const resolveDependencySnapshot = Effect.fn(
+	'package-capabilities.compute-package-capability-set.resolveDependencySnapshot',
+)(function* (input: {
 	env: Env
 	ownerUserId: OwnerId
 	packageId: string
@@ -295,7 +321,7 @@ async function resolveDependencySnapshot(input: {
 	publishedCommit: string
 	baseUrl: string
 	requestUrl: string
-}): Promise<PackageDependencySnapshot> {
+}) {
 	const root = emptyDependencySnapshot({
 		packageId: input.packageId,
 		kodyId: input.packageKodyId,
@@ -303,15 +329,19 @@ async function resolveDependencySnapshot(input: {
 		publishedCommit: input.publishedCommit,
 	})
 
-	const rootManifest = await loadPackageManifestBySourceId({
-		env: input.env,
-		baseUrl: input.baseUrl,
-		userId: input.ownerUserId,
-		sourceId: input.sourceId,
-		commit: input.publishedCommit,
-	})
+	const rootManifest = yield* legacy(
+		'package-registry.loadPackageManifestBySourceId',
+		() =>
+			loadPackageManifestBySourceId({
+				env: input.env,
+				baseUrl: input.baseUrl,
+				userId: input.ownerUserId,
+				sourceId: input.sourceId,
+				commit: input.publishedCommit,
+			}),
+	)
 	const hasApp = Boolean(rootManifest.manifest.kody.app?.entry?.trim())
-	const fromArtifact = await loadDependenciesFromPublishedArtifact({
+	const fromArtifact = yield* loadDependenciesFromPublishedArtifact({
 		env: input.env,
 		ownerUserId: input.ownerUserId,
 		sourceId: input.sourceId,
@@ -327,7 +357,7 @@ async function resolveDependencySnapshot(input: {
 		})
 	}
 
-	const fromManifest = await walkDeclaredKodyDependencies({
+	const fromManifest = yield* walkDeclaredKodyDependencies({
 		env: input.env,
 		ownerUserId: input.ownerUserId,
 		sourceId: input.sourceId,
@@ -339,68 +369,74 @@ async function resolveDependencySnapshot(input: {
 		...root,
 		dependencies: fromManifest,
 	})
-}
+})
 
-async function loadDependenciesFromPublishedArtifact(input: {
+const loadDependenciesFromPublishedArtifact = Effect.fn(
+	'package-capabilities.compute-package-capability-set.loadDependenciesFromPublishedArtifact',
+)(function* (input: {
 	env: Env
 	ownerUserId: OwnerId
 	sourceId: string
 	publishedCommit: string
 	preferKind: 'app' | 'module'
-}): Promise<Array<BundleArtifactDependency> | null> {
-	const rows = (
-		await listPublishedBundleArtifactsBySourceId(
-			input.env.APP_DB,
-			input.ownerUserId,
-			input.sourceId,
-		)
-	).filter((row) => row.publishedCommit === input.publishedCommit)
+}) {
+	const rows = (yield* legacy(
+		'published-bundle-artifacts.listPublishedBundleArtifactsBySourceId',
+		() =>
+			listPublishedBundleArtifactsBySourceId(
+				input.env.APP_DB,
+				input.ownerUserId,
+				input.sourceId,
+			),
+	)).filter((row) => row.publishedCommit === input.publishedCommit)
 	const preferred = rows.find((row) => row.artifactKind === input.preferKind)
 	if (!preferred) return null
-	try {
-		const parsed = JSON.parse(preferred.dependenciesJson) as unknown
-		// Wrong-shaped dependenciesJson is treated like malformed JSON so
-		// resolveDependencySnapshot falls back to the declared-deps walk.
-		if (!Array.isArray(parsed)) return null
-		const dependencies: Array<BundleArtifactDependency> = []
-		for (const entry of parsed) {
-			if (!entry || typeof entry !== 'object') continue
-			const dep = entry as Record<string, unknown>
-			const sourceId = String(dep.sourceId ?? '')
-			const publishedCommit = String(dep.publishedCommit ?? '')
-			const kodyId = String(dep.kodyId ?? '')
-			if (!sourceId || !publishedCommit || !kodyId) continue
-			const dependency: BundleArtifactDependency = {
-				sourceId,
-				publishedCommit,
-				kodyId,
-			}
-			if (typeof dep.packageName === 'string' && dep.packageName.trim()) {
-				dependency.packageName = dep.packageName
-			}
-			if (typeof dep.packageId === 'string' && dep.packageId.trim()) {
-				dependency.packageId = dep.packageId
-			}
-			if (dep.transitive === true) {
-				dependency.transitive = true
-			}
-			dependencies.push(dependency)
-		}
-		return dependencies
-	} catch {
+	const decoded = decodeJsonUnknown(preferred.dependenciesJson)
+	if (Option.isNone(decoded)) {
 		// Malformed dependenciesJson: fall through to declared-deps walk.
 		return null
 	}
-}
+	const parsed = decoded.value
+	// Wrong-shaped dependenciesJson is treated like malformed JSON so
+	// resolveDependencySnapshot falls back to the declared-deps walk.
+	if (!Array.isArray(parsed)) return null
+	const dependencies: Array<BundleArtifactDependency> = []
+	for (const entry of parsed) {
+		if (!entry || typeof entry !== 'object') continue
+		const dep = entry as Record<string, unknown>
+		const sourceId = String(dep.sourceId ?? '')
+		const publishedCommit = String(dep.publishedCommit ?? '')
+		const kodyId = String(dep.kodyId ?? '')
+		if (!sourceId || !publishedCommit || !kodyId) continue
+		const dependency: BundleArtifactDependency = {
+			sourceId,
+			publishedCommit,
+			kodyId,
+		}
+		if (typeof dep.packageName === 'string' && dep.packageName.trim()) {
+			dependency.packageName = dep.packageName
+		}
+		if (typeof dep.packageId === 'string' && dep.packageId.trim()) {
+			dependency.packageId = dep.packageId
+		}
+		if (dep.transitive === true) {
+			dependency.transitive = true
+		}
+		dependencies.push(dependency)
+	}
+	return dependencies
+})
 
-async function walkDeclaredKodyDependencies(input: {
+const walkDeclaredKodyDependencies = Effect.fn(
+	'package-capabilities.compute-package-capability-set.walkDeclaredKodyDependencies',
+)(function* (input: {
 	env: Env
 	ownerUserId: OwnerId
 	sourceId: string
 	publishedCommit: string
 	baseUrl: string
 	rootPackageName: string
-}): Promise<Array<BundleArtifactDependency>> {
+}) {
 	const dependencies = new Map<string, BundleArtifactDependency>()
 	const visitedSourceIds = new Set<string>([input.sourceId])
 	const queue: Array<{ sourceId: string; depth: number }> = [
@@ -410,15 +446,19 @@ async function walkDeclaredKodyDependencies(input: {
 	while (queue.length > 0) {
 		const next = queue.shift()
 		if (!next) continue
-		const loaded = await loadPackageManifestBySourceId({
-			env: input.env,
-			baseUrl: input.baseUrl,
-			userId: input.ownerUserId,
-			sourceId: next.sourceId,
-			...(next.sourceId === input.sourceId
-				? { commit: input.publishedCommit }
-				: {}),
-		})
+		const loaded = yield* legacy(
+			'package-registry.loadPackageManifestBySourceId',
+			() =>
+				loadPackageManifestBySourceId({
+					env: input.env,
+					baseUrl: input.baseUrl,
+					userId: input.ownerUserId,
+					sourceId: next.sourceId,
+					...(next.sourceId === input.sourceId
+						? { commit: input.publishedCommit }
+						: {}),
+				}),
+		)
 		const names = listKodyPackageDependencyNames(
 			loaded.manifest.kody.dependencies,
 		)
@@ -426,15 +466,18 @@ async function walkDeclaredKodyDependencies(input: {
 			if (input.rootPackageName && packageName === input.rootPackageName) {
 				continue
 			}
-			const resolution = await resolveSavedPackageImport({
-				db: input.env.APP_DB,
-				userId: input.ownerUserId,
-				specifier: { packageName, exportName: '.' },
-			})
+			const resolution = yield* legacy(
+				'package-runtime.resolveSavedPackageImport',
+				() =>
+					resolveSavedPackageImport({
+						db: input.env.APP_DB,
+						userId: input.ownerUserId,
+						specifier: { packageName, exportName: '.' },
+					}),
+			)
 			if (!resolution) continue
-			const source = await getEntitySourceById(
-				input.env.APP_DB,
-				resolution.row.sourceId,
+			const source = yield* legacy('entity-sources.getEntitySourceById', () =>
+				getEntitySourceById(input.env.APP_DB, resolution.row.sourceId),
 			)
 			const publishedCommit = source?.published_commit ?? null
 			if (!publishedCommit) continue
@@ -462,14 +505,16 @@ async function walkDeclaredKodyDependencies(input: {
 	}
 
 	return [...dependencies.values()]
-}
+})
 
 /**
  * The root app's `kody.app.realtime.anonymous` opt-in. Only the root serves
  * sockets, so dependencies never add one. Apps without the opt-in add no
  * entry, so their fingerprints stay what they were.
  */
-async function appendAnonymousRealtimeEntry(input: {
+const appendAnonymousRealtimeEntry = Effect.fn(
+	'package-capabilities.compute-package-capability-set.appendAnonymousRealtimeEntry',
+)(function* (input: {
 	env: Env
 	ownerUserId: OwnerId
 	sourceId: string
@@ -478,13 +523,17 @@ async function appendAnonymousRealtimeEntry(input: {
 	via: Array<string>
 	entries: Array<CapabilitySetEntry>
 }) {
-	const loaded = await loadPackageManifestBySourceId({
-		env: input.env,
-		baseUrl: input.baseUrl,
-		userId: input.ownerUserId,
-		sourceId: input.sourceId,
-		commit: input.publishedCommit,
-	})
+	const loaded = yield* legacy(
+		'package-registry.loadPackageManifestBySourceId',
+		() =>
+			loadPackageManifestBySourceId({
+				env: input.env,
+				baseUrl: input.baseUrl,
+				userId: input.ownerUserId,
+				sourceId: input.sourceId,
+				commit: input.publishedCommit,
+			}),
+	)
 	if (!loaded.manifest.kody.app?.entry?.trim()) return
 	const mode = getPackageAppAnonymousRealtimeMode(loaded.manifest)
 	if (!mode) return
@@ -494,9 +543,11 @@ async function appendAnonymousRealtimeEntry(input: {
 		hosts: [],
 		via: input.via,
 	})
-}
+})
 
-async function appendPackageCapabilityEntries(input: {
+const appendPackageCapabilityEntries = Effect.fn(
+	'package-capabilities.compute-package-capability-set.appendPackageCapabilityEntries',
+)(function* (input: {
 	env: Env
 	ownerUserId: OwnerId
 	packageId: string
@@ -508,24 +559,29 @@ async function appendPackageCapabilityEntries(input: {
 	declarations: PackageCapabilityDeclarations
 	loadReachableCredentials: (
 		packageId: string,
-	) => Promise<Array<UsableCredential>>
+	) => Effect.Effect<Array<UsableCredential>, unknown>
 	/** Needs beyond the package's own manifest (the root's published closure). */
 	needs?: ReadonlyArray<CredentialNeed>
-}): Promise<void> {
-	const [loaded, usesStorage] = await Promise.all([
-		loadPackageManifestBySourceId({
-			env: input.env,
-			baseUrl: input.baseUrl,
-			userId: input.ownerUserId,
-			sourceId: input.sourceId,
-			commit: input.publishedCommit,
-		}),
-		publishedPackageUsesStorage({
-			env: input.env,
-			sourceId: input.sourceId,
-			publishedCommit: input.publishedCommit,
-		}),
-	])
+}) {
+	const [loaded, usesStorage] = yield* Effect.all(
+		[
+			legacy('package-registry.loadPackageManifestBySourceId', () =>
+				loadPackageManifestBySourceId({
+					env: input.env,
+					baseUrl: input.baseUrl,
+					userId: input.ownerUserId,
+					sourceId: input.sourceId,
+					commit: input.publishedCommit,
+				}),
+			),
+			publishedPackageUsesStorage({
+				env: input.env,
+				sourceId: input.sourceId,
+				publishedCommit: input.publishedCommit,
+			}),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	for (const field of selfPublishCapabilityManifestFields) {
 		if (declaresAny(loaded.manifest.kody[field])) {
 			input.declarations.manifestFields.push({ field, via: input.via })
@@ -564,19 +620,26 @@ async function appendPackageCapabilityEntries(input: {
 		storageId: input.packageId,
 	}
 
-	const [userSecrets, packageSecrets] = await Promise.all([
-		listSecrets({
-			env: input.env,
-			userId: input.ownerUserId,
-			scope: 'user',
-		}),
-		listSecrets({
-			env: input.env,
-			userId: input.ownerUserId,
-			scope: 'package',
-			storageContext: packageStorageContext,
-		}),
-	])
+	const [userSecrets, packageSecrets] = yield* Effect.all(
+		[
+			legacy('secrets.listSecrets', () =>
+				listSecrets({
+					env: input.env,
+					userId: input.ownerUserId,
+					scope: 'user',
+				}),
+			),
+			legacy('secrets.listSecrets', () =>
+				listSecrets({
+					env: input.env,
+					userId: input.ownerUserId,
+					scope: 'package',
+					storageContext: packageStorageContext,
+				}),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 
 	const seenCredentialIds = new Set<string>()
 	for (const secret of packageSecrets) {
@@ -616,14 +679,19 @@ async function appendPackageCapabilityEntries(input: {
 		own: ownCredentialNeeds(loaded.manifest.kody.credentials),
 	})
 	if (needs.length === 0) return
-	const [reachableCredentials, mappings] = await Promise.all([
-		input.loadReachableCredentials(input.packageId),
-		loadAllCredentialMappingsForPackage({
-			db: input.env.APP_DB,
-			orgId: input.ownerUserId,
-			packageId: input.packageId,
-		}),
-	])
+	const [reachableCredentials, mappings] = yield* Effect.all(
+		[
+			input.loadReachableCredentials(input.packageId),
+			legacy('credentials.loadAllCredentialMappingsForPackage', () =>
+				loadAllCredentialMappingsForPackage({
+					db: input.env.APP_DB,
+					orgId: input.ownerUserId,
+					packageId: input.packageId,
+				}),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const reachableById = new Map(
 		reachableCredentials.map((credential) => [credential.id, credential]),
 	)
@@ -680,4 +748,4 @@ async function appendPackageCapabilityEntries(input: {
 			})
 		}
 	}
-}
+})

@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import type * as categoryMergedDelivery from '#worker/session-analytics/category-merged-delivery.ts'
 import {
 	ownerIdFromStored,
@@ -35,7 +37,8 @@ vi.mock('#worker/email/inbound-effects.ts', () => ({
 }))
 
 vi.mock('#worker/package-invocations/service.ts', () => ({
-	deliverPackageEvent: mocks.deliverPackageEvent,
+	deliverPackageEvent: (input: Record<string, unknown>) =>
+		Effect.tryPromise(() => Promise.resolve(mocks.deliverPackageEvent(input))),
 }))
 
 vi.mock(
@@ -50,7 +53,12 @@ vi.mock('#worker/app-base-url.ts', () => ({
 	getAppBaseUrl: () => 'https://kody.dev',
 }))
 
-const { handlePackageEventsDispatchQueue } = await import('./dispatch-queue.ts')
+const {
+	handlePackageEventsDispatchQueue: handlePackageEventsDispatchQueueEffect,
+} = await import('./dispatch-queue.ts')
+const handlePackageEventsDispatchQueue = (
+	...args: Parameters<typeof handlePackageEventsDispatchQueueEffect>
+) => runEdge(handlePackageEventsDispatchQueueEffect(...args))
 
 function createMessageBody(overrides: Record<string, unknown> = {}) {
 	return {

@@ -1,3 +1,6 @@
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
 	CloudflareCustomHostnamesClient,
@@ -135,48 +138,58 @@ function prepareClaimNeedsAttention(input: {
 		.bind(input.nowIso, input.id)
 }
 
-async function readReconcileCursor(db: D1Database): Promise<string> {
-	const row = await db
-		.prepare(
-			`SELECT after_id FROM package_app_custom_hostname_reconcile_cursor
+const readReconcileCursor = Effect.fn(
+	'package-app-custom-hostnames.reconcile.readReconcileCursor',
+)(function* (db: D1Database) {
+	const row = yield* d1('custom-hostnames.read-reconcile-cursor', () =>
+		db
+			.prepare(
+				`SELECT after_id FROM package_app_custom_hostname_reconcile_cursor
 			 WHERE singleton = 1`,
-		)
-		.first<{ after_id: string }>()
+			)
+			.first<{ after_id: string }>(),
+	)
 	return row?.after_id ?? ''
-}
+})
 
 /**
  * Compare-and-swap the singleton cursor. Returns false when another reconcile
  * run already advanced (or reset) the cursor past `expectedAfterId`.
  */
-async function compareAndSwapReconcileCursor(input: {
+const compareAndSwapReconcileCursor = Effect.fn(
+	'package-app-custom-hostnames.reconcile.compareAndSwapReconcileCursor',
+)(function* (input: {
 	db: D1Database
 	afterId: string
 	expectedAfterId: string
 	nowIso: string
-}): Promise<boolean> {
-	const result = await input.db
-		.prepare(
-			`UPDATE package_app_custom_hostname_reconcile_cursor
+}) {
+	const result = yield* d1('custom-hostnames.cas-reconcile-cursor', () =>
+		input.db
+			.prepare(
+				`UPDATE package_app_custom_hostname_reconcile_cursor
 			 SET after_id = ?, updated_at = ?
 			 WHERE singleton = 1 AND after_id = ?`,
-		)
-		.bind(input.afterId, input.nowIso, input.expectedAfterId)
-		.run()
+			)
+			.bind(input.afterId, input.nowIso, input.expectedAfterId)
+			.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
-export async function reconcilePackageAppCustomHostnames(input: {
+export const reconcilePackageAppCustomHostnames = Effect.fn(
+	'package-app-custom-hostnames.reconcile.reconcilePackageAppCustomHostnames',
+)(function* (input: {
 	env: Env
 	now?: Date
 	batchSize?: number
 	timeBudgetMs?: number
-}): Promise<ReconcilePackageAppCustomHostnamesResult> {
-	const now = input.now ?? new Date()
+}) {
+	const startMs = yield* Clock.currentTimeMillis
+	const now = input.now ?? new Date(startMs)
 	const nowIso = now.toISOString()
 	const deadline =
-		Date.now() +
-		(input.timeBudgetMs ?? reconcilePackageAppCustomHostnamesBudgetMs)
+		startMs + (input.timeBudgetMs ?? reconcilePackageAppCustomHostnamesBudgetMs)
 	const client = createClient(input.env)
 	const result: ReconcilePackageAppCustomHostnamesResult = {
 		scanned: 0,
@@ -193,29 +206,30 @@ export async function reconcilePackageAppCustomHostnames(input: {
 	}
 
 	const batchSize = input.batchSize ?? defaultBatchSize
-	let afterId = await readReconcileCursor(input.env.APP_DB)
+	let afterId = yield* readReconcileCursor(input.env.APP_DB)
 	let persistedAfterId = afterId
 
-	const persistCursor = async (nextAfterId: string) => {
-		const swapped = await compareAndSwapReconcileCursor({
-			db: input.env.APP_DB,
-			afterId: nextAfterId,
-			expectedAfterId: persistedAfterId,
-			nowIso,
+	const persistCursor = (nextAfterId: string) =>
+		Effect.gen(function* () {
+			const swapped = yield* compareAndSwapReconcileCursor({
+				db: input.env.APP_DB,
+				afterId: nextAfterId,
+				expectedAfterId: persistedAfterId,
+				nowIso,
+			})
+			if (swapped) {
+				persistedAfterId = nextAfterId
+				afterId = nextAfterId
+			}
+			return swapped
 		})
-		if (swapped) {
-			persistedAfterId = nextAfterId
-			afterId = nextAfterId
-		}
-		return swapped
-	}
 
 	// Forward-only keyset: resume from the persisted cursor, walk to the tail
 	// (or until the budget), then reset. Do not wrap within a tick — a prior
 	// incomplete sweep already covered the head, and wrapping would re-GET
 	// those rows and can CAS-regress the cursor when the wrap itself times out.
-	while (Date.now() < deadline) {
-		const batch = await listPackageAppCustomHostnamesForReconcile(
+	while ((yield* Clock.currentTimeMillis) < deadline) {
+		const batch = yield* listPackageAppCustomHostnamesForReconcile(
 			input.env.APP_DB,
 			{
 				limit: batchSize,
@@ -224,13 +238,13 @@ export async function reconcilePackageAppCustomHostnames(input: {
 		)
 		if (batch.length === 0) {
 			if (persistedAfterId !== '') {
-				await persistCursor('')
+				yield* persistCursor('')
 			}
 			break
 		}
 
 		for (const row of batch) {
-			if (Date.now() >= deadline) {
+			if ((yield* Clock.currentTimeMillis) >= deadline) {
 				result.budgetExhausted = true
 				break
 			}
@@ -247,8 +261,8 @@ export async function reconcilePackageAppCustomHostnames(input: {
 				afterId = row.id
 				continue
 			}
-			try {
-				const cfOrGone = await client.getCustomHostname({ id: cfId })
+			yield* Effect.gen(function* () {
+				const cfOrGone = yield* client.getCustomHostname({ id: cfId })
 				const cf = isCloudflareCustomHostnameGone(cfOrGone)
 					? deletedCloudflareHostnameResult(row)
 					: cfOrGone
@@ -274,13 +288,13 @@ export async function reconcilePackageAppCustomHostnames(input: {
 					now.getTime() - Date.parse(dnsMissingSince) >=
 						packageAppCustomHostnameGracePeriodMs
 				) {
-					await removePackageAppCustomHostnameRow({
+					yield* removePackageAppCustomHostnameRow({
 						env: input.env,
 						row,
 					})
 					result.removed += 1
 					afterId = row.id
-					continue
+					return
 				}
 				const sslStatus = cf.sslStatus ?? row.sslStatus
 				const claimActivation = verified && !row.verifiedAt
@@ -336,8 +350,10 @@ export async function reconcilePackageAppCustomHostnames(input: {
 						? prepareClaimNeedsAttention({ db, id: row.id, nowIso })
 						: null
 				const results = claim
-					? await db.batch([claim, update])
-					: [await update.run()]
+					? yield* d1('custom-hostnames.reconcile-batch', () =>
+							db.batch([claim, update]),
+						)
+					: [yield* d1('custom-hostnames.reconcile-update', () => update.run())]
 				const claimed = claim ? claimedInBatch(results[0]) : false
 				const firstActivation = claimActivation && claimed
 				const markedNeedsAttention = claimAttention && claimed
@@ -362,7 +378,7 @@ export async function reconcilePackageAppCustomHostnames(input: {
 				}
 				if (firstActivation) {
 					result.activated += 1
-					await notifyOwnersOfCustomHostnameStatus({
+					yield* notifyOwnersOfCustomHostnameStatus({
 						env: input.env,
 						row: updatedRow,
 						event: 'active',
@@ -374,42 +390,46 @@ export async function reconcilePackageAppCustomHostnames(input: {
 						plan.checkingForMs <
 						packageAppCustomDomainCheckWindowMs + needsAttentionNoticeGraceMs
 					) {
-						await notifyOwnersOfCustomHostnameStatus({
+						yield* notifyOwnersOfCustomHostnameStatus({
 							env: input.env,
 							row: updatedRow,
 							event: 'needs_attention',
 						})
 					}
 				}
-			} catch (error) {
-				console.error(
-					'package_app_custom_hostnames reconcile failed:',
-					row.hostname,
-					getErrorMessage(error),
-				)
-				result.errors += 1
-				// Advance past the failing row so one bad hostname cannot stall
-				// the keyset for every subsequent tick.
-				afterId = row.id
-			}
+			}).pipe(
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						console.error(
+							'package_app_custom_hostnames reconcile failed:',
+							row.hostname,
+							getErrorMessage(error),
+						)
+						result.errors += 1
+						// Advance past the failing row so one bad hostname cannot stall
+						// the keyset for every subsequent tick.
+						afterId = row.id
+					}),
+				),
+			)
 		}
 
 		if (result.budgetExhausted) {
-			await persistCursor(afterId)
+			yield* persistCursor(afterId)
 			break
 		}
 
 		if (batch.length < batchSize) {
-			await persistCursor('')
+			yield* persistCursor('')
 			break
 		}
-		if (!(await persistCursor(afterId))) break
+		if (!(yield* persistCursor(afterId))) break
 	}
 
-	if (!result.budgetExhausted && Date.now() >= deadline) {
+	if (!result.budgetExhausted && (yield* Clock.currentTimeMillis) >= deadline) {
 		result.budgetExhausted = true
-		await persistCursor(afterId)
+		yield* persistCursor(afterId)
 	}
 
 	return result
-}
+})

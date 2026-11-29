@@ -1,4 +1,8 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import * as Schema from 'effect/Schema'
 import type { PackageAppAnonymousRealtimeMode } from '#worker/package-registry/types.ts'
 
 /**
@@ -168,22 +172,24 @@ export function capabilityEntriesWithin(
 	)
 }
 
-export async function fingerprintCapabilityEntries(
-	entries: ReadonlyArray<CapabilitySetEntry>,
-): Promise<string> {
+export const fingerprintCapabilityEntries = Effect.fn(
+	'package-capabilities.capability-set.fingerprintCapabilityEntries',
+)(function* (entries: ReadonlyArray<CapabilitySetEntry>) {
 	const canonical = dedupeCapabilityEntries(entries).map(toCanonicalEntry)
-	return sha256Hex(JSON.stringify(canonical))
-}
+	return yield* legacy('sha256.sha256Hex', () =>
+		sha256Hex(JSON.stringify(canonical)),
+	)
+})
 
-export async function buildCapabilitySet(
-	entries: ReadonlyArray<CapabilitySetEntry>,
-): Promise<CapabilitySet> {
+export const buildCapabilitySet = Effect.fn(
+	'package-capabilities.capability-set.buildCapabilitySet',
+)(function* (entries: ReadonlyArray<CapabilitySetEntry>) {
 	const deduped = dedupeCapabilityEntries(entries)
 	return {
 		entries: deduped,
-		fingerprint: await fingerprintCapabilityEntries(deduped),
-	}
-}
+		fingerprint: yield* fingerprintCapabilityEntries(deduped),
+	} satisfies CapabilitySet
+})
 
 export function capabilitySetsEqual(
 	leftFingerprint: string,
@@ -191,6 +197,10 @@ export function capabilitySetsEqual(
 ) {
 	return leftFingerprint === rightFingerprint
 }
+
+const decodeJsonUnknown = Schema.decodeUnknownOption(
+	Schema.fromJsonString(Schema.Unknown),
+)
 
 /**
  * Credential ids an approved set lets visitors use, by need key. Reads the
@@ -200,12 +210,9 @@ export function visitorCredentialIdsByNeedKey(
 	capabilitySetJson: string,
 ): Map<string, Set<string>> {
 	const byKey = new Map<string, Set<string>>()
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(capabilitySetJson)
-	} catch {
-		return byKey
-	}
+	const decoded = decodeJsonUnknown(capabilitySetJson)
+	if (Option.isNone(decoded)) return byKey
+	const parsed = decoded.value
 	if (!Array.isArray(parsed)) return byKey
 	for (const entry of parsed as Array<Partial<CapabilitySetEntry> | null>) {
 		if (

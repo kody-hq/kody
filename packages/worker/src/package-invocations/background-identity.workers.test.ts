@@ -1,10 +1,15 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test, vi } from 'vitest'
 import { metaGetCurrentUserCapability } from '#mcp/capabilities/meta/meta-get-current-user.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
-import { runSavedPackageModuleOnce } from './module-execution.ts'
+import { runSavedPackageModuleOnce as runSavedPackageModuleOnceEffect } from './module-execution.ts'
+const runSavedPackageModuleOnce = (
+	...args: Parameters<typeof runSavedPackageModuleOnceEffect>
+) => runEdge(runSavedPackageModuleOnceEffect(...args))
 import type * as ModuleArtifacts from './module-artifacts.ts'
 import type * as RunKodyRegistry from '#mcp/run-kody-registry.ts'
 
@@ -15,7 +20,11 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('./module-artifacts.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof ModuleArtifacts>()),
-	ensureModuleArtifact: mocks.ensureModuleArtifact,
+	ensureModuleArtifact: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => Promise.resolve(mocks.ensureModuleArtifact(...args)),
+			catch: (error) => error,
+		}),
 }))
 
 vi.mock('#mcp/run-kody-registry.ts', async (importOriginal) => ({

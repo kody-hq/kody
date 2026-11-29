@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { dirname, join } from 'node:path'
@@ -7,12 +8,23 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import * as packageRepo from '#worker/package-registry/repo.ts'
 import { packageAppCustomHostnameMaxPerOrg } from './limits.ts'
 import {
-	addPackageAppCustomHostname,
-	deletePackageAppCustomHostname,
-	listPackageAppCustomHostnames,
+	addPackageAppCustomHostname as addEffect,
+	deletePackageAppCustomHostname as deleteEffect,
+	listPackageAppCustomHostnames as listEffect,
 	PackageAppCustomHostnameError,
-	syncPackageAppCustomHostname,
+	syncPackageAppCustomHostname as syncEffect,
 } from './service.ts'
+
+const addPackageAppCustomHostname = (...args: Parameters<typeof addEffect>) =>
+	runEdge(addEffect(...args))
+const deletePackageAppCustomHostname = (
+	...args: Parameters<typeof deleteEffect>
+) => runEdge(deleteEffect(...args))
+const listPackageAppCustomHostnames = (
+	...args: Parameters<typeof listEffect>
+) => runEdge(listEffect(...args))
+const syncPackageAppCustomHostname = (...args: Parameters<typeof syncEffect>) =>
+	runEdge(syncEffect(...args))
 
 const migrationsDir = join(
 	dirname(fileURLToPath(import.meta.url)),

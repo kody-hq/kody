@@ -1,3 +1,4 @@
+// effect-edge: workerd publish builder Worker fetch entrypoint
 /**
  * Publish offload builder: the worker's own artifact builders (the same
  * `@cloudflare/worker-bundler` and its esbuild.wasm, the same the cloud rebuild uses),
@@ -8,6 +9,9 @@
  * packages stay `.__kody_linked__/…` imports (6C) that Kody fills in from
  * the registry when it commits the upload.
  */
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import { buildPublishedPackageArtifactTargetBundle } from '#worker/package-runtime/published-bundle-artifact-persist.ts'
 import { collectPublishedPackageArtifactTargets } from '#worker/package-runtime/package-artifact-targets.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
@@ -51,7 +55,9 @@ function fromBase64(base64: string) {
  * rebuilds its snapshot of them, and returns the file manifest the server
  * checks that snapshot against.
  */
-export async function buildPublishTargets(input: {
+export const buildPublishTargets = Effect.fn(
+	'publish-offload.builder-entry.buildPublishTargets',
+)(function* (input: {
 	files: Array<{ path: string; base64: string }>
 	sourceRoot?: string
 	manifestPath?: string
@@ -59,7 +65,7 @@ export async function buildPublishTargets(input: {
 	userId: string
 	baseUrl: string
 }) {
-	const tree = await preparePublishBuildSourceTree({
+	const tree = yield* preparePublishBuildSourceTree({
 		files: input.files.map((file) => ({
 			path: file.path,
 			bytes: fromBase64(file.base64),
@@ -69,18 +75,24 @@ export async function buildPublishTargets(input: {
 	const manifestPath = input.manifestPath ?? 'package.json'
 	const manifestSource = tree.sourceFiles[manifestPath]
 	if (typeof manifestSource !== 'string') {
-		throw new Error(`${manifestPath} is missing from the build tree.`)
+		return yield* Effect.fail(
+			new Error(`${manifestPath} is missing from the build tree.`),
+		)
 	}
 	const sourceFiles = tree.sourceFiles
 	const manifest = parseAuthoredPackageJson({ content: manifestSource })
-	const typecheck = await runPackageTypecheckForSourceTree({
-		sourceFiles,
-		manifest: manifest as Parameters<
-			typeof runPackageTypecheckForSourceTree
-		>[0]['manifest'],
-	})
+	const typecheck = yield* legacy('repo.runPackageTypecheckForSourceTree', () =>
+		runPackageTypecheckForSourceTree({
+			sourceFiles,
+			manifest: manifest as Parameters<
+				typeof runPackageTypecheckForSourceTree
+			>[0]['manifest'],
+		}),
+	)
 	if (!typecheck.ok) {
-		throw new Error(`Typecheck failed:\n${typecheck.message}`)
+		return yield* Effect.fail(
+			new Error(`Typecheck failed:\n${typecheck.message}`),
+		)
 	}
 	const targets = collectPublishedPackageArtifactTargets(
 		manifest as Parameters<typeof collectPublishedPackageArtifactTargets>[0],
@@ -90,7 +102,10 @@ export async function buildPublishTargets(input: {
 		buildKodyAppClientBundle,
 		buildKodyModuleBundle,
 		buildKodyImportableModuleBundle,
-	} = await import('#worker/package-runtime/module-graph.ts')
+	} = yield* legacy(
+		'package-runtime.module-graph',
+		() => import('#worker/package-runtime/module-graph.ts'),
+	)
 	const shared = {
 		env: offWorkerEnv(),
 		baseUrl: input.baseUrl,
@@ -101,37 +116,38 @@ export async function buildPublishTargets(input: {
 		linkKodyPackageImports: true,
 	}
 	const builders = {
-		buildAppBundle: async ({ entryPoint }: { entryPoint: string }) =>
-			await buildKodyAppBundle({ ...shared, entryPoint, cacheKey: null }),
-		buildAppClientBundle: async ({ entryPoint }: { entryPoint: string }) =>
-			await buildKodyAppClientBundle({
+		buildAppBundle: ({ entryPoint }: { entryPoint: string }) =>
+			buildKodyAppBundle({ ...shared, entryPoint, cacheKey: null }),
+		buildAppClientBundle: ({ entryPoint }: { entryPoint: string }) =>
+			buildKodyAppClientBundle({
 				env: shared.env,
 				sourceFiles,
 				entryPoint,
 			}),
-		buildModuleBundle: async ({ entryPoint }: { entryPoint: string }) =>
-			await buildKodyModuleBundle({ ...shared, entryPoint }),
-		buildImportableModuleBundle: async ({
-			entryPoint,
-		}: {
-			entryPoint: string
-		}) => await buildKodyImportableModuleBundle({ ...shared, entryPoint }),
+		buildModuleBundle: ({ entryPoint }: { entryPoint: string }) =>
+			buildKodyModuleBundle({ ...shared, entryPoint }),
+		buildImportableModuleBundle: ({ entryPoint }: { entryPoint: string }) =>
+			buildKodyImportableModuleBundle({ ...shared, entryPoint }),
 	}
 	const built = []
 	for (const target of targets) {
-		const bundle = await buildPublishedPackageArtifactTargetBundle({
-			...builders,
-			target,
-		})
+		const bundle = yield* legacy(
+			'published-bundle-artifact-persist.buildPublishedPackageArtifactTargetBundle',
+			() =>
+				buildPublishedPackageArtifactTargetBundle({
+					...builders,
+					target,
+				}),
+		)
 		built.push({
 			target,
 			mainModule: bundle.mainModule,
 			modules: bundle.modules,
-			moduleHashes: await hashWorkerLoaderModules(bundle.modules),
+			moduleHashes: yield* hashWorkerLoaderModules(bundle.modules),
 		})
 	}
 	return { files: tree.manifest, targets: built }
-}
+})
 
 function toBase64(bytes: Uint8Array) {
 	let binary = ''
@@ -147,30 +163,32 @@ function toBase64(bytes: Uint8Array) {
  * tagged bytes the server hashes (`workerLoaderModuleBytes`).
  */
 export default {
-	async fetch(request: Request) {
-		try {
-			const input = (await request.json()) as Parameters<
-				typeof buildPublishTargets
-			>[0]
-			const built = await buildPublishTargets(input)
-			return Response.json({
-				ok: true,
-				builderVersion: publishBuilderVersion,
-				files: built.files,
-				targets: built.targets.map((entry) => ({
-					target: entry.target,
-					mainModule: entry.mainModule,
-					modules: Object.fromEntries(
-						Object.entries(entry.modules).map(([path, module]) => [
-							path,
-							toBase64(workerLoaderModuleBytes(module)),
-						]),
-					),
-				})),
-			})
-		} catch (error) {
-			return builderErrorResponse(error)
-		}
+	fetch(request: Request) {
+		return runEdge(
+			Effect.gen(function* () {
+				const input = (yield* legacy('request.json', () =>
+					request.json(),
+				)) as Parameters<typeof buildPublishTargets>[0]
+				const built = yield* buildPublishTargets(input)
+				return Response.json({
+					ok: true,
+					builderVersion: publishBuilderVersion,
+					files: built.files,
+					targets: built.targets.map((entry) => ({
+						target: entry.target,
+						mainModule: entry.mainModule,
+						modules: Object.fromEntries(
+							Object.entries(entry.modules).map(([path, module]) => [
+								path,
+								toBase64(workerLoaderModuleBytes(module)),
+							]),
+						),
+					})),
+				})
+			}).pipe(
+				Effect.catch((error) => Effect.succeed(builderErrorResponse(error))),
+			),
+		)
 	},
 }
 

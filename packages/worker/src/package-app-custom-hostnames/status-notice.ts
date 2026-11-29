@@ -1,3 +1,6 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
 import {
 	buildCustomDomainActiveEmail,
 	buildCustomDomainNeedsAttentionEmail,
@@ -24,18 +27,23 @@ export type CustomHostnameStatusNoticeResult = {
 	delivered: number
 }
 
-async function resolveOwner(db: D1Database, row: PackageAppCustomHostnameRow) {
+const resolveOwner = Effect.fn(
+	'package-app-custom-hostnames.status-notice.resolveOwner',
+)(function* (db: D1Database, row: PackageAppCustomHostnameRow) {
 	if (row.orgId) return { ownerId: row.orgId, kodyId: null }
 	if (!row.packageId) return null
-	const saved = await db
-		.prepare(
-			`SELECT user_id, kody_id FROM saved_packages WHERE id = ? AND deleted_at IS NULL`,
-		)
-		.bind(row.packageId)
-		.first<{ user_id: string; kody_id: string }>()
+	const packageId = row.packageId
+	const saved = yield* d1('custom-hostnames.resolve-owner', () =>
+		db
+			.prepare(
+				`SELECT user_id, kody_id FROM saved_packages WHERE id = ? AND deleted_at IS NULL`,
+			)
+			.bind(packageId)
+			.first<{ user_id: string; kody_id: string }>(),
+	)
 	if (!saved) return null
 	return { ownerId: saved.user_id, kodyId: saved.kody_id }
-}
+})
 
 /**
  * Email the owners of the package (app binding) or organization (org
@@ -43,11 +51,13 @@ async function resolveOwner(db: D1Database, row: PackageAppCustomHostnameRow) {
  * up on one that never went active. Never throws: a failed notice must not
  * fail the sync or the reconcile tick.
  */
-export async function notifyOwnersOfCustomHostnameStatus(input: {
+export const notifyOwnersOfCustomHostnameStatus = Effect.fn(
+	'package-app-custom-hostnames.status-notice.notifyOwnersOfCustomHostnameStatus',
+)(function* (input: {
 	env: Env
 	row: PackageAppCustomHostnameRow
 	event: CustomHostnameStatusNoticeEvent
-}): Promise<CustomHostnameStatusNoticeResult> {
+}) {
 	const result: CustomHostnameStatusNoticeResult = {
 		recipients: 0,
 		delivered: 0,
@@ -56,15 +66,19 @@ export async function notifyOwnersOfCustomHostnameStatus(input: {
 		id: input.row.id,
 		event: input.event,
 	})
-	try {
+	yield* Effect.gen(function* () {
 		const db = input.env.APP_DB
 		const emailConfig = resolveTransactionalEmailConfig({ env: input.env })
-		if (!db || !emailConfig) return result
-		const owner = await resolveOwner(db, input.row)
-		if (!owner) return result
+		if (!db || !emailConfig) return
+		const owner = yield* resolveOwner(db, input.row)
+		if (!owner) return
 		const slug =
-			(await loadOrgSlug(db, owner.ownerId)) ??
-			(await loadOrgUsernameFallback(db, owner.ownerId))
+			(yield* legacy('orgs.loadOrgSlug', () =>
+				loadOrgSlug(db, owner.ownerId),
+			)) ??
+			(yield* legacy('orgs.loadOrgUsernameFallback', () =>
+				loadOrgUsernameFallback(db, owner.ownerId),
+			))
 		const manageUrl = slug
 			? owner.kodyId
 				? joinAppUrl({
@@ -111,27 +125,31 @@ export async function notifyOwnersOfCustomHostnameStatus(input: {
 							path: '/docs/package-app-custom-domains',
 						}),
 					})
-		const recipients = await loadOrgOwnerRecipientEmails(db, owner.ownerId)
+		const recipients = yield* legacy('orgs.loadOrgOwnerRecipientEmails', () =>
+			loadOrgOwnerRecipientEmails(db, owner.ownerId),
+		)
 		result.recipients = recipients.length
 		for (const recipient of recipients) {
-			try {
-				const sent = await sendGatedTransactionalEmail({
-					db,
-					config: {
-						accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-						apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-						apiToken: input.env.CLOUDFLARE_API_TOKEN,
-					},
-					category: 'holdable',
-					kind: 'custom_domain_status',
-					message: {
-						to: recipient.email,
-						from: emailConfig.fromEmail,
-						subject: email.subject,
-						html: email.html,
-						text: email.text,
-					},
-				})
+			yield* Effect.gen(function* () {
+				const sent = yield* legacy('email.sendGatedTransactionalEmail', () =>
+					sendGatedTransactionalEmail({
+						db,
+						config: {
+							accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+							apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+							apiToken: input.env.CLOUDFLARE_API_TOKEN,
+						},
+						category: 'holdable',
+						kind: 'custom_domain_status',
+						message: {
+							to: recipient.email,
+							from: emailConfig.fromEmail,
+							subject: email.subject,
+							html: email.html,
+							text: email.text,
+						},
+					}),
+				)
 				if (sent.ok) result.delivered += 1
 				else {
 					console.warn('package-app-custom-hostname-notice-skipped', {
@@ -139,18 +157,26 @@ export async function notifyOwnersOfCustomHostnameStatus(input: {
 						reason: sent.error ?? 'unconfigured',
 					})
 				}
-			} catch (error) {
+			}).pipe(
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						console.warn('package-app-custom-hostname-notice-failed', {
+							id: input.row.id,
+							error,
+						})
+					}),
+				),
+			)
+		}
+	}).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
 				console.warn('package-app-custom-hostname-notice-failed', {
 					id: input.row.id,
 					error,
 				})
-			}
-		}
-	} catch (error) {
-		console.warn('package-app-custom-hostname-notice-failed', {
-			id: input.row.id,
-			error,
-		})
-	}
+			}),
+		),
+	)
 	return result
-}
+})

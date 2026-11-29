@@ -1,18 +1,24 @@
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
 import type { AccountPackageSecurityAudit } from '#universal/loader-data.ts'
 import { buildPackageSecurityAuditPrompt } from '#universal/package-security-audit-prompt.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { getLatestPackageSecurityAudit } from './security-audits-repo.ts'
 
-async function lookupRecorderUsername(db: D1Database, personId: string) {
-	const row = await db
-		.prepare(
-			`SELECT username FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()} LIMIT 1`,
-		)
-		.bind(personId)
-		.first<{ username: string | null }>()
+const lookupRecorderUsername = Effect.fn(
+	'package-capabilities.security-audit-state.lookupRecorderUsername',
+)(function* (db: D1Database, personId: string) {
+	const row = yield* d1('package-security-audits.lookup-recorder', () =>
+		db
+			.prepare(
+				`SELECT username FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()} LIMIT 1`,
+			)
+			.bind(personId)
+			.first<{ username: string | null }>(),
+	)
 	const username = row?.username?.trim()
 	return username ? `@${username}` : null
-}
+})
 
 type CurrentPackageSecurityAudit = Omit<
 	Extract<AccountPackageSecurityAudit, { status: 'audited' }>,
@@ -24,7 +30,9 @@ type CurrentPackageSecurityAudit = Omit<
  * fingerprint. Any newer publish or capability change has no matching row,
  * so it reads as not audited.
  */
-export async function loadCurrentPackageSecurityAudit(
+export const loadCurrentPackageSecurityAudit = Effect.fn(
+	'package-capabilities.security-audit-state.loadCurrentPackageSecurityAudit',
+)(function* (
 	db: D1Database,
 	input: {
 		ownerUserId: string
@@ -32,11 +40,11 @@ export async function loadCurrentPackageSecurityAudit(
 		publishedCommit: string
 		fingerprint: string
 	},
-): Promise<CurrentPackageSecurityAudit | null> {
-	const audit = await getLatestPackageSecurityAudit(db, input)
+) {
+	const audit = yield* getLatestPackageSecurityAudit(db, input)
 	if (!audit) return null
 	const recorder =
-		(await lookupRecorderUsername(db, audit.recordedByUserId)) ??
+		(yield* lookupRecorderUsername(db, audit.recordedByUserId)) ??
 		'a former member'
 	const auditor = audit.auditorLabel ?? recorder
 	return {
@@ -45,11 +53,13 @@ export async function loadCurrentPackageSecurityAudit(
 		auditor,
 		recordedBy: auditor === recorder ? null : recorder,
 		recordedAt: audit.recordedAt,
-	}
-}
+	} satisfies CurrentPackageSecurityAudit
+})
 
 /** Approval-page audit state, with the agent prompt when not yet audited. */
-export async function loadPackageSecurityAuditState(input: {
+export const loadPackageSecurityAuditState = Effect.fn(
+	'package-capabilities.security-audit-state.loadPackageSecurityAuditState',
+)(function* (input: {
 	db: D1Database
 	ownerUserId: string
 	packageId: string
@@ -57,15 +67,17 @@ export async function loadPackageSecurityAuditState(input: {
 	publishedCommit: string | null
 	fingerprint: string
 	approvalUrl: string
-}): Promise<AccountPackageSecurityAudit> {
-	if (!input.publishedCommit) return { status: 'unpublished' }
-	const audit = await loadCurrentPackageSecurityAudit(input.db, {
+}) {
+	if (!input.publishedCommit)
+		return { status: 'unpublished' } as AccountPackageSecurityAudit
+	const audit = yield* loadCurrentPackageSecurityAudit(input.db, {
 		ownerUserId: input.ownerUserId,
 		packageId: input.packageId,
 		publishedCommit: input.publishedCommit,
 		fingerprint: input.fingerprint,
 	})
-	if (audit) return { status: 'audited', ...audit }
+	if (audit)
+		return { status: 'audited', ...audit } as AccountPackageSecurityAudit
 	return {
 		status: 'not_audited',
 		prompt: buildPackageSecurityAuditPrompt({
@@ -75,5 +87,5 @@ export async function loadPackageSecurityAuditState(input: {
 			fingerprint: input.fingerprint,
 			approvalUrl: input.approvalUrl,
 		}),
-	}
-}
+	} as AccountPackageSecurityAudit
+})

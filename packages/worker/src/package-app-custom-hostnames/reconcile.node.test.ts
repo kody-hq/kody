@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { dirname, join } from 'node:path'
@@ -6,8 +7,12 @@ import { expect, test, vi } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
 	packageAppCustomHostnameGracePeriodMs,
-	reconcilePackageAppCustomHostnames,
+	reconcilePackageAppCustomHostnames as reconcileEffect,
 } from './reconcile.ts'
+
+const reconcilePackageAppCustomHostnames = (
+	...args: Parameters<typeof reconcileEffect>
+) => runEdge(reconcileEffect(...args))
 
 const migrationsDir = join(
 	dirname(fileURLToPath(import.meta.url)),

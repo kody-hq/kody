@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 
 const wasm = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 0, 255, 128])
@@ -17,7 +18,11 @@ vi.mock('#worker/package-runtime/module-graph-hydration.ts', () => ({
 	})),
 }))
 
-const { linkUploadedPackageImports } = await import('./link-dependencies.ts')
+const { linkUploadedPackageImports: linkUploadedPackageImportsEffect } =
+	await import('./link-dependencies.ts')
+const linkUploadedPackageImports = (
+	...args: Parameters<typeof linkUploadedPackageImportsEffect>
+) => runEdge(linkUploadedPackageImportsEffect(...args))
 
 test('a linked dependency keeps its Wasm modules as Worker Loader bytes', async () => {
 	const placeholder = '.__kody_linked__/@them__engine/run.js'

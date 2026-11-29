@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import { buildPublishHeldForApprovalEmail } from '#app/email/messages.ts'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
@@ -24,28 +26,35 @@ export type HeldPublishNoticeResult = {
  * until it is approved. Never throws: a failed notice must not fail or retry
  * the serving update.
  */
-export async function notifyOwnersOfHeldPublish(input: {
-	env: Env
-	ownerUserId: string
-	packageId: string
-}): Promise<HeldPublishNoticeResult> {
+export const notifyOwnersOfHeldPublish = Effect.fn(
+	'package-capabilities.held-for-approval-notice.notifyOwnersOfHeldPublish',
+)(function* (input: { env: Env; ownerUserId: string; packageId: string }) {
 	const result: HeldPublishNoticeResult = { recipients: 0, delivered: 0 }
-	try {
+	yield* Effect.gen(function* () {
 		const db = input.env.APP_DB
 		const emailConfig = resolveTransactionalEmailConfig({ env: input.env })
-		if (!db || !emailConfig) return result
-		const [held, savedPackage] = await Promise.all([
-			loadHeldForApproval(input),
-			getSavedPackageById(db, {
-				userId: input.ownerUserId,
-				packageId: input.packageId,
-			}),
-		])
-		if (!held || !savedPackage) return result
+		if (!db || !emailConfig) return
+		const [held, savedPackage] = yield* Effect.all(
+			[
+				loadHeldForApproval(input),
+				legacy('package-registry.getSavedPackageById', () =>
+					getSavedPackageById(db, {
+						userId: input.ownerUserId,
+						packageId: input.packageId,
+					}),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
+		if (!held || !savedPackage) return
 		const slug =
-			(await loadOrgSlug(db, input.ownerUserId)) ??
-			(await loadOrgUsernameFallback(db, input.ownerUserId))
-		if (!slug) return result
+			(yield* legacy('owner-emails.loadOrgSlug', () =>
+				loadOrgSlug(db, input.ownerUserId),
+			)) ??
+			(yield* legacy('owner-emails.loadOrgUsernameFallback', () =>
+				loadOrgUsernameFallback(db, input.ownerUserId),
+			))
+		if (!slug) return
 		const email = buildPublishHeldForApprovalEmail({
 			appBaseUrl: emailConfig.appBaseUrl,
 			packageName: savedPackage.name,
@@ -57,11 +66,14 @@ export async function notifyOwnersOfHeldPublish(input: {
 				kodyId: savedPackage.kodyId,
 			}),
 		})
-		const recipients = await loadOrgOwnerRecipientEmails(db, input.ownerUserId)
+		const recipients = yield* legacy(
+			'owner-emails.loadOrgOwnerRecipientEmails',
+			() => loadOrgOwnerRecipientEmails(db, input.ownerUserId),
+		)
 		result.recipients = recipients.length
 		for (const recipient of recipients) {
-			try {
-				const sent = await sendGatedTransactionalEmail({
+			yield* legacy('email.sendGatedTransactionalEmail', () =>
+				sendGatedTransactionalEmail({
 					db,
 					config: {
 						accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
@@ -77,26 +89,38 @@ export async function notifyOwnersOfHeldPublish(input: {
 						html: email.html,
 						text: email.text,
 					},
-				})
-				if (sent.ok) result.delivered += 1
-				else {
-					console.warn('publish-held-email-skipped', {
-						packageId: input.packageId,
-						reason: sent.error ?? 'unconfigured',
-					})
-				}
-			} catch (error) {
-				console.warn('publish-held-email-failed', {
+				}),
+			).pipe(
+				Effect.tap((sent) =>
+					Effect.sync(() => {
+						if (sent.ok) result.delivered += 1
+						else {
+							console.warn('publish-held-email-skipped', {
+								packageId: input.packageId,
+								reason: sent.error ?? 'unconfigured',
+							})
+						}
+					}),
+				),
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						console.warn('publish-held-email-failed', {
+							packageId: input.packageId,
+							error,
+						})
+					}),
+				),
+			)
+		}
+	}).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				console.warn('publish-held-notice-failed', {
 					packageId: input.packageId,
 					error,
 				})
-			}
-		}
-	} catch (error) {
-		console.warn('publish-held-notice-failed', {
-			packageId: input.packageId,
-			error,
-		})
-	}
+			}),
+		),
+	)
 	return result
-}
+})

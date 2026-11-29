@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -5,8 +6,11 @@ import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
 	buildPackageSubscriptionTopicMapKey,
-	refreshPackageSubscriptionTopicMap,
+	refreshPackageSubscriptionTopicMap as refreshPackageSubscriptionTopicMapEffect,
 } from './subscription-topic-cache.ts'
+const refreshPackageSubscriptionTopicMap = (
+	...args: Parameters<typeof refreshPackageSubscriptionTopicMapEffect>
+) => runEdge(refreshPackageSubscriptionTopicMapEffect(...args))
 
 const mocks = vi.hoisted(() => ({
 	listSavedPackagesByUserId: vi.fn(),
@@ -37,8 +41,12 @@ vi.mock('#worker/repo/published-source.ts', () => ({
 	})),
 }))
 
-const { loadMatchingPackageSubscriptions } =
-	await import('./admin-package-subscriptions.ts')
+const {
+	loadMatchingPackageSubscriptions: loadMatchingPackageSubscriptionsEffect,
+} = await import('./admin-package-subscriptions.ts')
+const loadMatchingPackageSubscriptions = (
+	...args: Parameters<typeof loadMatchingPackageSubscriptionsEffect>
+) => runEdge(loadMatchingPackageSubscriptionsEffect(...args))
 
 function createEntitySourcesTable(sqlite: DatabaseSync) {
 	sqlite.exec(`

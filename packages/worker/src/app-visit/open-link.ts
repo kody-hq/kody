@@ -1,4 +1,12 @@
 import {
+	d1,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import {
 	base64UrlToBytes,
 	bytesToBase64Url,
 	utf8ToBase64Url,
@@ -79,30 +87,41 @@ function isStoredOpenLinkPayload(
 	)
 }
 
-async function getSigningKey(env: Env) {
+const getSigningKey = Effect.fn('app-visit.open-link.getSigningKey')(function* (
+	env: Env,
+) {
 	const secret = env.COOKIE_SECRET?.trim()
 	if (!secret) {
-		throw new Error('Missing COOKIE_SECRET for package app open link signing.')
+		return yield* Effect.fail(
+			new Error('Missing COOKIE_SECRET for package app open link signing.'),
+		)
 	}
-	return await crypto.subtle.importKey(
-		'raw',
-		new TextEncoder().encode(secret),
-		{ name: 'HMAC', hash: 'SHA-256' },
-		false,
-		['sign', 'verify'],
+	return yield* outbound(
+		'open-link.crypto.importKey',
+		() =>
+			crypto.subtle.importKey(
+				'raw',
+				new TextEncoder().encode(secret),
+				{ name: 'HMAC', hash: 'SHA-256' },
+				false,
+				['sign', 'verify'],
+			),
+		{ timeout: Duration.seconds(5) },
 	)
-}
+})
 
 function signedMessage(payload: string) {
 	return new TextEncoder().encode(`${signaturePurpose}.${payload}`)
 }
 
-export async function createPackageAppOpenLinkToken(input: {
+export const createPackageAppOpenLinkToken = Effect.fn(
+	'app-visit.open-link.createPackageAppOpenLinkToken',
+)(function* (input: {
 	env: Env
 	claims: PackageAppOpenLinkClaims
 	now?: number
 }) {
-	const now = input.now ?? Date.now()
+	const now = input.now ?? (yield* Clock.currentTimeMillis)
 	const expiresAt = now + packageAppOpenLinkTtlMs
 	const payload = utf8ToBase64Url(
 		JSON.stringify({
@@ -116,16 +135,17 @@ export async function createPackageAppOpenLinkToken(input: {
 			cred: input.claims.credential,
 		} satisfies StoredOpenLinkPayload),
 	)
-	const signature = await crypto.subtle.sign(
-		'HMAC',
-		await getSigningKey(input.env),
-		signedMessage(payload),
+	const signingKey = yield* getSigningKey(input.env)
+	const signature = yield* outbound(
+		'open-link.crypto.sign',
+		() => crypto.subtle.sign('HMAC', signingKey, signedMessage(payload)),
+		{ timeout: Duration.seconds(5) },
 	)
 	return {
 		token: `${payload}.${bytesToBase64Url(new Uint8Array(signature))}`,
 		expiresAt,
 	}
-}
+})
 
 function rejected(reason: string) {
 	console.warn('Package app open link rejected.', { reason })
@@ -140,36 +160,45 @@ function rejected(reason: string) {
  * so of several concurrent exchanges exactly one wins; a failing insert
  * refuses the link.
  */
-export async function consumePackageAppOpenLinkToken(input: {
+export const consumePackageAppOpenLinkToken = Effect.fn(
+	'app-visit.open-link.consumePackageAppOpenLinkToken',
+)(function* (input: {
 	env: Env
 	token: string
 	expected: Pick<PackageAppOpenLinkClaims, 'username' | 'kodyId' | 'host'>
 	now?: number
-}): Promise<PackageAppOpenLinkClaims | null> {
-	const now = input.now ?? Date.now()
+}) {
+	const now = input.now ?? (yield* Clock.currentTimeMillis)
 	const [payload, signature, ...rest] = input.token.split('.')
 	if (!payload || !signature || rest.length > 0) return rejected('malformed')
 
-	const signingKey = await getSigningKey(input.env)
-	let signatureValid: boolean
-	try {
-		signatureValid = await crypto.subtle.verify(
-			'HMAC',
-			signingKey,
-			base64UrlToBytes(signature),
-			signedMessage(payload),
+	const signingKey = yield* getSigningKey(input.env)
+	const signatureValid = yield* Effect.gen(function* () {
+		const sigBytes = yield* Effect.try({
+			try: () => base64UrlToBytes(signature),
+			catch: (cause) => cause,
+		})
+		return yield* outbound(
+			'open-link.crypto.verify',
+			() =>
+				crypto.subtle.verify(
+					'HMAC',
+					signingKey,
+					sigBytes,
+					signedMessage(payload),
+				),
+			{ timeout: Duration.seconds(5) },
 		)
-	} catch {
-		return rejected('signature')
-	}
+	}).pipe(Effect.catch(() => Effect.succeed(false)))
 	if (!signatureValid) return rejected('signature')
 
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(new TextDecoder().decode(base64UrlToBytes(payload)))
-	} catch {
-		return rejected('payload')
-	}
+	const parsed = yield* Effect.try({
+		try: () =>
+			JSON.parse(
+				new TextDecoder().decode(base64UrlToBytes(payload)),
+			) as unknown,
+		catch: (cause) => cause,
+	}).pipe(Effect.catch(() => Effect.succeed(undefined)))
 	if (!isStoredOpenLinkPayload(parsed)) return rejected('payload')
 	if (parsed.exp <= now || parsed.exp > now + packageAppOpenLinkTtlMs) {
 		return rejected('expired')
@@ -182,29 +211,43 @@ export async function consumePackageAppOpenLinkToken(input: {
 		return rejected('app')
 	}
 
-	try {
+	const burnResult = yield* Effect.gen(function* () {
 		const expiresAt = new Date(parsed.exp + redemptionRetentionMs).toISOString()
-		const [, burned] = await input.env.APP_DB.batch([
-			input.env.APP_DB.prepare(
-				`DELETE FROM package_app_open_link_redemptions WHERE expires_at <= ?`,
-			).bind(new Date(now).toISOString()),
-			// Atomic single use: only one concurrent exchange inserts the row.
-			input.env.APP_DB.prepare(
-				`INSERT INTO package_app_open_link_redemptions (jti, expires_at)
+		const [, burned] = yield* d1('open-link.redeem', () =>
+			input.env.APP_DB.batch([
+				input.env.APP_DB.prepare(
+					`DELETE FROM package_app_open_link_redemptions WHERE expires_at <= ?`,
+				).bind(new Date(now).toISOString()),
+				// Atomic single use: only one concurrent exchange inserts the row.
+				input.env.APP_DB.prepare(
+					`INSERT INTO package_app_open_link_redemptions (jti, expires_at)
 				 VALUES (?, ?) ON CONFLICT (jti) DO NOTHING`,
-			).bind(parsed.jti, expiresAt),
-		])
-		if ((burned?.meta.changes ?? 0) !== 1) return rejected('replay')
-	} catch (error) {
-		console.warn('Package app open link replay check failed.', error)
-		return null
-	}
+				).bind(parsed.jti, expiresAt),
+			]),
+		)
+		return (burned?.meta.changes ?? 0) === 1
+			? ('ok' as const)
+			: ('replay' as const)
+	}).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				console.warn(
+					'Package app open link replay check failed.',
+					outboundCause(error),
+				)
+				return 'failed' as const
+			}),
+		),
+	)
+	if (burnResult === 'replay') return rejected('replay')
+	if (burnResult === 'failed') return null
 
-	return {
+	const claims: PackageAppOpenLinkClaims = {
 		stableUserId: parsed.sub,
 		username: parsed.usr,
 		kodyId: parsed.pkg,
 		host: parsed.host,
 		credential: parsed.cred,
 	}
-}
+	return claims
+})

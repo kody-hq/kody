@@ -1,3 +1,6 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -62,7 +65,9 @@ export function mapContextDispatchFailure(
  * The run carries a short-lived read token for the package repo and the
  * build's upload ticket. See `routePublishBuild` for routing outcomes.
  */
-export async function dispatchContextPublishBuild(input: {
+export const dispatchContextPublishBuild = Effect.fn(
+	'publish-offload.context-dispatch.dispatchContextPublishBuild',
+)(function* (input: {
 	env: Env
 	callerContext: McpCallerContext
 	request: RequestContext
@@ -79,10 +84,11 @@ export async function dispatchContextPublishBuild(input: {
 	/** Follow the chain to Kody cloud instead of failing (default publish). */
 	fallbackToCloud?: boolean
 	clock?: DeadlineClock
-}): Promise<
+}): Effect.fn.Return<
 	| { kind: 'cloud' }
 	| { kind: 'context'; contextName: string }
-	| ContextDispatchFailure
+	| ContextDispatchFailure,
+	unknown
 > {
 	const clock = input.clock
 	const artifacts = (label: string) => ({
@@ -90,53 +96,65 @@ export async function dispatchContextPublishBuild(input: {
 		timeoutMs: outboundTimeoutMs.durableObject,
 		clock,
 	})
-	const clone = await catchDeadline(async () => {
-		const repo = await withDeadline(artifacts('artifacts.resolve_repo'), () =>
-			resolveArtifactSourceRepo(input.env, input.repoId),
-		)
-		const info = await withDeadline(artifacts('artifacts.repo_info'), () =>
-			repo.info(),
-		)
-		if (!info) return null
-		const token = await withDeadline(artifacts('artifacts.clone_token'), () =>
-			repo.createToken('read', publishBuildCloneTokenTtlSeconds),
-		)
-		return { info, token }
-	})
+	const clone = yield* legacy('outbound.catchDeadline.clone', () =>
+		catchDeadline(() =>
+			runEdge(
+				Effect.gen(function* () {
+					const repo = yield* legacy('artifacts.resolve_repo', () =>
+						withDeadline(artifacts('artifacts.resolve_repo'), () =>
+							resolveArtifactSourceRepo(input.env, input.repoId),
+						),
+					)
+					const info = yield* legacy('artifacts.repo_info', () =>
+						withDeadline(artifacts('artifacts.repo_info'), () => repo.info()),
+					)
+					if (!info) return null
+					const token = yield* legacy('artifacts.clone_token', () =>
+						withDeadline(artifacts('artifacts.clone_token'), () =>
+							repo.createToken('read', publishBuildCloneTokenTtlSeconds),
+						),
+					)
+					return { info, token }
+				}),
+			),
+		),
+	)
 	if (clone === null) {
 		return { kind: 'no_git_repo', packageName: input.packageName }
 	}
 	if ('kind' in clone) return clone
 	const { info, token } = clone
-	const routed = await routePublishBuild({
-		env: input.env,
-		request: input.request,
-		apiUrl: input.callerContext.baseUrl,
-		context: input.context,
-		source: {
-			kind: 'publish-build',
-			buildId: input.buildId,
-			packageId: input.packageId,
-			packageName: input.packageName,
-			commit: input.commit,
-			builderVersion: publishBuilderVersion,
-			sourceRoot: input.sourceRoot,
-			manifestPath: input.manifestPath,
-			clone: {
-				remote: info.remote,
-				token: token.plaintext,
-				expiresAt: token.expiresAt,
+	const routed = yield* legacy('execution-contexts.routePublishBuild', () =>
+		routePublishBuild({
+			env: input.env,
+			request: input.request,
+			apiUrl: input.callerContext.baseUrl,
+			context: input.context,
+			source: {
+				kind: 'publish-build',
+				buildId: input.buildId,
+				packageId: input.packageId,
+				packageName: input.packageName,
+				commit: input.commit,
+				builderVersion: publishBuilderVersion,
+				sourceRoot: input.sourceRoot,
+				manifestPath: input.manifestPath,
+				clone: {
+					remote: info.remote,
+					token: token.plaintext,
+					expiresAt: token.expiresAt,
+				},
+				upload: { path: input.uploadPath, ticket: input.ticket },
 			},
-			upload: { path: input.uploadPath, ticket: input.ticket },
-		},
-		limits: {
-			timeoutMs: publishOffloadLimits.contextTimeoutMs,
-			memoryMb: publishOffloadLimits.contextMemoryMb,
-		},
-		runDeadlineMs: publishBuildContextRunDeadlineMs,
-		...(input.fallbackToCloud ? { fallbackToCloud: true } : {}),
-		clock,
-	})
+			limits: {
+				timeoutMs: publishOffloadLimits.contextTimeoutMs,
+				memoryMb: publishOffloadLimits.contextMemoryMb,
+			},
+			runDeadlineMs: publishBuildContextRunDeadlineMs,
+			...(input.fallbackToCloud ? { fallbackToCloud: true } : {}),
+			clock,
+		}),
+	)
 	if (routed.kind !== 'context') return routed
 	if (routed.result.isError) {
 		const text = routed.result.content
@@ -153,27 +171,41 @@ export async function dispatchContextPublishBuild(input: {
 			details: text,
 		}
 	}
-	const recorded = await catchDeadline(async () => {
-		const row = await getPublishBuild(input.env.APP_DB, input.buildId, clock)
-		if (row?.status !== 'sealed') return false
-		await withDeadline(
-			{
-				label: 'publish_builds.context_name',
-				timeoutMs: outboundTimeoutMs.d1,
-				clock,
-			},
-			() =>
-				input.env.APP_DB.prepare(
-					`UPDATE publish_builds SET context_name = ? WHERE id = ?`,
-				)
-					.bind(routed.contextName, input.buildId)
-					.run(),
-		)
-		return true
-	})
+	const recorded = yield* legacy(
+		'outbound.catchDeadline.recordContextName',
+		() =>
+			catchDeadline(() =>
+				runEdge(
+					Effect.gen(function* () {
+						const row = yield* getPublishBuild(
+							input.env.APP_DB,
+							input.buildId,
+							clock,
+						)
+						if (row?.status !== 'sealed') return false
+						yield* legacy('publish_builds.context_name', () =>
+							withDeadline(
+								{
+									label: 'publish_builds.context_name',
+									timeoutMs: outboundTimeoutMs.d1,
+									clock,
+								},
+								() =>
+									input.env.APP_DB.prepare(
+										`UPDATE publish_builds SET context_name = ? WHERE id = ?`,
+									)
+										.bind(routed.contextName, input.buildId)
+										.run(),
+							),
+						)
+						return true
+					}),
+				),
+			),
+	)
 	if (recorded === false) {
 		return { kind: 'not_sealed', contextName: routed.contextName }
 	}
 	if (recorded !== true) return recorded
 	return { kind: 'context', contextName: routed.contextName }
-}
+})

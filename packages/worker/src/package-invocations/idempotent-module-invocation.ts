@@ -1,3 +1,7 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import type { AutomationRouting } from '#worker/execution-contexts/automation-execution.ts'
 import type { AutomationExecutionTarget } from '#worker/execution-contexts/automation-settings.ts'
@@ -78,13 +82,13 @@ function canReclaimInProgressInvocation(input: {
 		'updatedAt' | 'claimOwner' | 'responseJson'
 	>
 	claimOwner: string | null
-	now?: Date
+	now: Date
 }) {
 	// Staged execute outcome: durable fence — retries promote, never re-run.
 	if (input.record.responseJson != null) {
 		return false
 	}
-	const now = input.now ?? new Date()
+	const now = input.now
 	if (isStaleInvocation(input.record.updatedAt, now)) {
 		return true
 	}
@@ -153,7 +157,9 @@ type ClaimedInvocation = {
  * same accepted residual as every other run-record write, bounded by the
  * DO's own retention.
  */
-export async function invokeSavedPackageModule(input: {
+export const invokeSavedPackageModule = Effect.fn(
+	'package-invocations.idempotent-module-invocation.invokeSavedPackageModule',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	actor: PackageInvocationActor
@@ -180,7 +186,7 @@ export async function invokeSavedPackageModule(input: {
 	 * earlier; skips a second manifest + artifact load. The claim still
 	 * happens first, so replay semantics are unchanged.
 	 */
-	preloadedModuleArtifact?: Awaited<
+	preloadedModuleArtifact?: Effect.Success<
 		ReturnType<typeof ensureModuleArtifact>
 	> | null
 	executorTimeoutMs?: number | null
@@ -189,20 +195,23 @@ export async function invokeSavedPackageModule(input: {
 	executionRouting?: AutomationRouting | null
 	/** Declared automation whose execution setting applies. */
 	executionTarget?: AutomationExecutionTarget | null
-}) {
+}): Effect.fn.Return<PackageInvocationStoredResponse, unknown> {
 	// Before the ledger: a suspended owner must neither replay a stored
 	// response nor leave a terminal denial that outlives the suspension.
 	// Other identity failures fall through to module execution, which
 	// reports them as before. Keep a successful identity for started_by.
-	const backgroundIdentity = await resolveBackgroundMcpUser(
-		input.env.APP_DB,
-		input.actor.orgId,
-	).then(
-		(user) => ({ ok: true as const, user }),
-		(error: unknown) =>
-			isAccountSuspendedError(error)
-				? { ok: false as const, suspension: error }
-				: { ok: false as const, suspension: null },
+	const backgroundIdentity = yield* legacy(
+		'identity.resolveBackgroundMcpUser',
+		() => resolveBackgroundMcpUser(input.env.APP_DB, input.actor.orgId),
+	).pipe(
+		Effect.map((user) => ({ ok: true as const, user })),
+		Effect.catch((error) =>
+			Effect.succeed(
+				isAccountSuspendedError(error)
+					? { ok: false as const, suspension: error }
+					: { ok: false as const, suspension: null },
+			),
+		),
 	)
 	if (!backgroundIdentity.ok && backgroundIdentity.suspension) {
 		return buildJsonErrorResponse({
@@ -218,7 +227,7 @@ export async function invokeSavedPackageModule(input: {
 				source: input.actor.request,
 			})
 		: null
-	const requestHash = await createRequestHash({
+	const requestHash = yield* createRequestHash({
 		packageId: input.savedPackage.id,
 		exportName: input.invocationName,
 		params:
@@ -295,62 +304,75 @@ export async function invokeSavedPackageModule(input: {
 	}
 
 	const claimOwner = normalizeClaimOwner(input.claimOwner)
-	const attemptClaim = async () => {
-		const nowMs = Date.now()
-		return await claimPackageInvocationRecord({
-			env: input.env,
-			userId: input.actor.orgId,
-			context: buildRunRecordContext(),
-			request: claimRequest,
-			invocation: {
-				id: crypto.randomUUID(),
-				...ledgerKey,
-				packageKodyId: input.savedPackage.kodyId,
-				requestHash,
-				source: input.source,
-				topic: input.topic,
-				claimOwner,
-			},
-			staleBefore: new Date(
-				nowMs - packageInvocationStaleAfterMs,
-			).toISOString(),
-			sameOwnerStaleBefore: new Date(
-				nowMs - packageInvocationSameOwnerStaleAfterMs,
-			).toISOString(),
+	const attemptClaim = () =>
+		Effect.gen(function* () {
+			const nowMs = yield* Clock.currentTimeMillis
+			return yield* legacy('run-records.claimPackageInvocationRecord', () =>
+				claimPackageInvocationRecord({
+					env: input.env,
+					userId: input.actor.orgId,
+					context: buildRunRecordContext(),
+					request: claimRequest,
+					invocation: {
+						id: crypto.randomUUID(),
+						...ledgerKey,
+						packageKodyId: input.savedPackage.kodyId,
+						requestHash,
+						source: input.source,
+						topic: input.topic,
+						claimOwner,
+					},
+					staleBefore: new Date(
+						nowMs - packageInvocationStaleAfterMs,
+					).toISOString(),
+					sameOwnerStaleBefore: new Date(
+						nowMs - packageInvocationSameOwnerStaleAfterMs,
+					).toISOString(),
+				}),
+			)
 		})
-	}
-	const lookupLedger = async () =>
-		await getPackageInvocationRecord({
-			env: input.env,
-			userId: input.actor.orgId,
-			key: ledgerKey,
-		})
-	let claim: Awaited<ReturnType<typeof attemptClaim>>
-	try {
-		claim = await attemptClaim()
-	} catch (error) {
-		console.error('package invocation idempotency persistence failed', error)
-		return buildPersistenceFailedResponse()
-	}
-
-	const promoteStagedInvocation = async (
-		record: PackageInvocationLedgerRecord,
-	): Promise<PackageInvocationStoredResponse> => {
-		const terminalResponseJson = terminalResponseJsonFromExecutionFence(
-			record.responseJson,
-		)
-		try {
-			const finished = await finishPackageInvocationRecord({
+	const lookupLedger = () =>
+		legacy('run-records.getPackageInvocationRecord', () =>
+			getPackageInvocationRecord({
 				env: input.env,
 				userId: input.actor.orgId,
-				handle: null,
-				invocationId: record.id,
-				claimUpdatedAt: record.updatedAt,
-				ledgerStatus: 'completed',
-				responseJson: terminalResponseJson,
-				status: 'success',
-				waitUntil: input.waitUntil,
-			})
+				key: ledgerKey,
+			}),
+		)
+	const initialClaim = yield* attemptClaim().pipe(
+		Effect.map((value) => ({ ok: true as const, value })),
+		Effect.catch((error) => {
+			console.error('package invocation idempotency persistence failed', error)
+			return Effect.succeed({ ok: false as const })
+		}),
+	)
+	if (!initialClaim.ok) {
+		return buildPersistenceFailedResponse()
+	}
+	let claim = initialClaim.value
+
+	const promoteStagedInvocation = (
+		record: PackageInvocationLedgerRecord,
+	): Effect.Effect<PackageInvocationStoredResponse> =>
+		Effect.gen(function* () {
+			const terminalResponseJson = terminalResponseJsonFromExecutionFence(
+				record.responseJson,
+			)
+			const finished = yield* legacy(
+				'run-records.finishPackageInvocationRecord',
+				() =>
+					finishPackageInvocationRecord({
+						env: input.env,
+						userId: input.actor.orgId,
+						handle: null,
+						invocationId: record.id,
+						claimUpdatedAt: record.updatedAt,
+						ledgerStatus: 'completed',
+						responseJson: terminalResponseJson,
+						status: 'success',
+						waitUntil: input.waitUntil,
+					}),
+			)
 			if (finished.ledgerUpdated) {
 				return (
 					parseStoredResponse(terminalResponseJson) ??
@@ -365,14 +387,15 @@ export async function invokeSavedPackageModule(input: {
 			return finished.record
 				? resolveLedgerRecord(finished.record)
 				: buildPersistenceFailedResponse()
-		} catch (error) {
-			console.error(
-				'package invocation staged-result promotion failed',
-				getErrorMessage(error),
-			)
-			return buildPersistenceFailedResponse()
-		}
-	}
+		}).pipe(
+			Effect.catch((error) => {
+				console.error(
+					'package invocation staged-result promotion failed',
+					getErrorMessage(error),
+				)
+				return Effect.succeed(buildPersistenceFailedResponse())
+			}),
+		)
 
 	// Resolve an existing DO owner: mismatch and terminal rows resolve
 	// immediately; fresh in-progress rows are polled within the budget; stale
@@ -386,24 +409,34 @@ export async function invokeSavedPackageModule(input: {
 			return resolveLedgerRecord(record)
 		}
 		if (record.responseJson != null) {
-			return await promoteStagedInvocation(record)
+			return yield* promoteStagedInvocation(record)
 		}
-		const pollDeadline = Date.now() + packageInvocationPollBudgetMs
-		while (
-			record &&
-			record.status === 'in_progress' &&
-			!canReclaimInProgressInvocation({ record, claimOwner }) &&
-			Date.now() < pollDeadline
-		) {
-			await new Promise((resolve) =>
-				setTimeout(resolve, packageInvocationPollIntervalMs),
+		const pollDeadline =
+			(yield* Clock.currentTimeMillis) + packageInvocationPollBudgetMs
+		while (record && record.status === 'in_progress') {
+			const nowMs = yield* Clock.currentTimeMillis
+			if (
+				canReclaimInProgressInvocation({
+					record,
+					claimOwner,
+					now: new Date(nowMs),
+				}) ||
+				nowMs >= pollDeadline
+			) {
+				break
+			}
+			yield* Effect.sleep(Duration.millis(packageInvocationPollIntervalMs))
+			const lookedUp = yield* lookupLedger().pipe(
+				Effect.map((value) => ({ ok: true as const, value })),
+				Effect.catch((error) => {
+					console.error('package invocation idempotency lookup failed', error)
+					return Effect.succeed({ ok: false as const })
+				}),
 			)
-			try {
-				record = await lookupLedger()
-			} catch (error) {
-				console.error('package invocation idempotency lookup failed', error)
+			if (!lookedUp.ok) {
 				return buildLookupFailedResponse()
 			}
+			record = lookedUp.value
 		}
 		if (!record) {
 			// The owner released its claim (transient artifact failure) and the
@@ -420,17 +453,28 @@ export async function invokeSavedPackageModule(input: {
 			return resolveLedgerRecord(record)
 		}
 		if (record.responseJson != null) {
-			return await promoteStagedInvocation(record)
+			return yield* promoteStagedInvocation(record)
 		}
-		if (!canReclaimInProgressInvocation({ record, claimOwner })) {
+		const checkNow = new Date(yield* Clock.currentTimeMillis)
+		if (
+			!canReclaimInProgressInvocation({ record, claimOwner, now: checkNow })
+		) {
 			return resolveLedgerRecord(record)
 		}
-		try {
-			claim = await attemptClaim()
-		} catch (error) {
-			console.error('package invocation idempotency persistence failed', error)
+		const reclaimAttempt = yield* attemptClaim().pipe(
+			Effect.map((value) => ({ ok: true as const, value })),
+			Effect.catch((error) => {
+				console.error(
+					'package invocation idempotency persistence failed',
+					error,
+				)
+				return Effect.succeed({ ok: false as const })
+			}),
+		)
+		if (!reclaimAttempt.ok) {
 			return buildPersistenceFailedResponse()
 		}
+		claim = reclaimAttempt.value
 	}
 
 	const claimed: ClaimedInvocation = {
@@ -510,12 +554,16 @@ export async function invokeSavedPackageModule(input: {
 	if (disconnectFinishSucceeded) {
 		if (disconnectResponse) return disconnectResponse
 	} else if (disconnectFinish) {
-		await disconnectFinish
+		const pendingDisconnect = disconnectFinish
+		yield* legacy(
+			'package-invocations.disconnectFinish',
+			() => pendingDisconnect,
+		)
 		if (disconnectFinishSucceeded && disconnectResponse) {
 			return disconnectResponse
 		}
 	}
-	const outcome = await runSavedPackageModuleOnce({
+	const outcome = yield* runSavedPackageModuleOnce({
 		env: input.env,
 		baseUrl: input.baseUrl,
 		actor: input.actor,
@@ -539,7 +587,11 @@ export async function invokeSavedPackageModule(input: {
 	})
 	input.signal?.removeEventListener('abort', onCallerDisconnect)
 	if (disconnectFinish) {
-		await disconnectFinish
+		const pendingDisconnect = disconnectFinish
+		yield* legacy(
+			'package-invocations.disconnectFinish',
+			() => pendingDisconnect,
+		)
 	}
 	if (disconnectFinishSucceeded && disconnectResponse) {
 		return disconnectResponse
@@ -570,29 +622,33 @@ export async function invokeSavedPackageModule(input: {
 				? `${releaseSummary} ${releaseDetail}`
 				: releaseSummary
 			const releaseErrorCode = readInvocationErrorCode(outcome.response.body)
-			const release = await releasePackageInvocationRecord({
-				env: input.env,
-				userId: input.actor.orgId,
-				invocationId: claimed.invocationId,
-				claimUpdatedAt: claimed.claimUpdatedAt,
-				handle: claimed.handle,
-				error: {
-					name: releaseErrorCode ?? outcome.kind,
-					message: releaseReason,
-				},
-				logs: [
-					startedLog,
-					{
-						level: 'error',
-						message: releaseReason,
-						fields: {
-							kind: outcome.kind,
-							...(releaseErrorCode ? { code: releaseErrorCode } : {}),
+			const release = yield* legacy(
+				'run-records.releasePackageInvocationRecord',
+				() =>
+					releasePackageInvocationRecord({
+						env: input.env,
+						userId: input.actor.orgId,
+						invocationId: claimed.invocationId,
+						claimUpdatedAt: claimed.claimUpdatedAt,
+						handle: claimed.handle,
+						error: {
+							name: releaseErrorCode ?? outcome.kind,
+							message: releaseReason,
 						},
-					},
-				],
-				waitUntil: input.waitUntil,
-			})
+						logs: [
+							startedLog,
+							{
+								level: 'error',
+								message: releaseReason,
+								fields: {
+									kind: outcome.kind,
+									...(releaseErrorCode ? { code: releaseErrorCode } : {}),
+								},
+							},
+						],
+						waitUntil: input.waitUntil,
+					}),
+			)
 			if (!release.released) {
 				const current = release.record
 				if (current?.status !== 'in_progress') {
@@ -612,20 +668,24 @@ export async function invokeSavedPackageModule(input: {
 			return outcome.response
 		}
 		case 'completed': {
-			try {
-				const finished = await finishPackageInvocationRecord({
-					env: input.env,
-					userId: input.actor.orgId,
-					handle: claimed.handle,
-					invocationId: claimed.invocationId,
-					claimUpdatedAt: claimed.claimUpdatedAt,
-					ledgerStatus: 'completed',
-					responseJson: boundedResponseJson(outcome.response),
-					status: 'success',
-					logs: outcome.logs,
-					result: outcome.result,
-					waitUntil: input.waitUntil,
-				})
+			return yield* Effect.gen(function* () {
+				const finished = yield* legacy(
+					'run-records.finishPackageInvocationRecord',
+					() =>
+						finishPackageInvocationRecord({
+							env: input.env,
+							userId: input.actor.orgId,
+							handle: claimed.handle,
+							invocationId: claimed.invocationId,
+							claimUpdatedAt: claimed.claimUpdatedAt,
+							ledgerStatus: 'completed',
+							responseJson: boundedResponseJson(outcome.response),
+							status: 'success',
+							logs: outcome.logs,
+							result: outcome.result,
+							waitUntil: input.waitUntil,
+						}),
+				)
 				if (finished.ledgerUpdated) return outcome.response
 				return finished.record
 					? resolveLedgerRecord(finished.record)
@@ -635,84 +695,114 @@ export async function invokeSavedPackageModule(input: {
 							message: 'Package invocation result lost its recovery claim.',
 							idempotencyKey: input.idempotencyKey,
 						})
-			} catch (error) {
-				// The module succeeded, but the atomic ledger + run terminal write
-				// did not. Stage the response (execution fence) so retries promote
-				// without re-running side effects; fall back to a lease touch when
-				// staging is also unavailable.
-				console.error(
-					'package invocation completed-result persistence failed',
-					getErrorMessage(error),
-				)
-				const responseJson = executionFenceResponseJson(
-					boundedResponseJson(outcome.response),
-				)
-				try {
-					const staged = await stagePackageInvocationResultRecord({
-						env: input.env,
-						userId: input.actor.orgId,
-						handle: claimed.handle,
-						invocationId: claimed.invocationId,
-						claimUpdatedAt: claimed.claimUpdatedAt,
-						responseJson,
-						status: 'success',
-						logs: outcome.logs,
-						result: outcome.result,
-						waitUntil: input.waitUntil,
-					})
-					if (staged.staged && staged.claimUpdatedAt) {
-						claimed.claimUpdatedAt = staged.claimUpdatedAt
-					} else {
-						const touched = await touchPackageInvocationRecord({
-							env: input.env,
-							userId: input.actor.orgId,
-							invocationId: claimed.invocationId,
-							claimUpdatedAt: claimed.claimUpdatedAt,
-						})
-						if (touched.touched && touched.claimUpdatedAt) {
-							claimed.claimUpdatedAt = touched.claimUpdatedAt
-						}
-					}
-				} catch (stageError) {
-					console.warn(
-						'package invocation result staging after persist failure failed',
-						getErrorMessage(stageError),
-					)
-					try {
-						const touched = await touchPackageInvocationRecord({
-							env: input.env,
-							userId: input.actor.orgId,
-							invocationId: claimed.invocationId,
-							claimUpdatedAt: claimed.claimUpdatedAt,
-						})
-						if (touched.touched && touched.claimUpdatedAt) {
-							claimed.claimUpdatedAt = touched.claimUpdatedAt
-						}
-					} catch (touchError) {
-						console.warn(
-							'package invocation claim touch after persist failure failed',
-							getErrorMessage(touchError),
+			}).pipe(
+				Effect.catch((error) =>
+					Effect.gen(function* () {
+						// The module succeeded, but the atomic ledger + run terminal write
+						// did not. Stage the response (execution fence) so retries promote
+						// without re-running side effects; fall back to a lease touch when
+						// staging is also unavailable.
+						console.error(
+							'package invocation completed-result persistence failed',
+							getErrorMessage(error),
 						)
-					}
-				}
-				return buildPersistenceFailedResponse()
-			}
+						const responseJson = executionFenceResponseJson(
+							boundedResponseJson(outcome.response),
+						)
+						yield* Effect.gen(function* () {
+							const staged = yield* legacy(
+								'run-records.stagePackageInvocationResultRecord',
+								() =>
+									stagePackageInvocationResultRecord({
+										env: input.env,
+										userId: input.actor.orgId,
+										handle: claimed.handle,
+										invocationId: claimed.invocationId,
+										claimUpdatedAt: claimed.claimUpdatedAt,
+										responseJson,
+										status: 'success',
+										logs: outcome.logs,
+										result: outcome.result,
+										waitUntil: input.waitUntil,
+									}),
+							)
+							if (staged.staged && staged.claimUpdatedAt) {
+								claimed.claimUpdatedAt = staged.claimUpdatedAt
+							} else {
+								const touched = yield* legacy(
+									'run-records.touchPackageInvocationRecord',
+									() =>
+										touchPackageInvocationRecord({
+											env: input.env,
+											userId: input.actor.orgId,
+											invocationId: claimed.invocationId,
+											claimUpdatedAt: claimed.claimUpdatedAt,
+										}),
+								)
+								if (touched.touched && touched.claimUpdatedAt) {
+									claimed.claimUpdatedAt = touched.claimUpdatedAt
+								}
+							}
+						}).pipe(
+							Effect.catch((stageError) =>
+								Effect.gen(function* () {
+									console.warn(
+										'package invocation result staging after persist failure failed',
+										getErrorMessage(stageError),
+									)
+									yield* legacy(
+										'run-records.touchPackageInvocationRecord',
+										() =>
+											touchPackageInvocationRecord({
+												env: input.env,
+												userId: input.actor.orgId,
+												invocationId: claimed.invocationId,
+												claimUpdatedAt: claimed.claimUpdatedAt,
+											}),
+									).pipe(
+										Effect.tap((touched) =>
+											Effect.sync(() => {
+												if (touched.touched && touched.claimUpdatedAt) {
+													claimed.claimUpdatedAt = touched.claimUpdatedAt
+												}
+											}),
+										),
+										Effect.catch((touchError) =>
+											Effect.sync(() => {
+												console.warn(
+													'package invocation claim touch after persist failure failed',
+													getErrorMessage(touchError),
+												)
+											}),
+										),
+									)
+								}),
+							),
+						)
+						return buildPersistenceFailedResponse()
+					}),
+				),
+			)
 		}
 		case 'failed': {
-			try {
-				const finished = await finishPackageInvocationRecord({
-					env: input.env,
-					userId: input.actor.orgId,
-					handle: claimed.handle,
-					invocationId: claimed.invocationId,
-					claimUpdatedAt: claimed.claimUpdatedAt,
-					ledgerStatus: 'failed',
-					responseJson: boundedResponseJson(outcome.response),
-					status: 'error',
-					logs: logsWithStartedLine(outcome.logs),
-					error: outcome.error,
-					waitUntil: input.waitUntil,
-				})
+			return yield* Effect.gen(function* () {
+				const finished = yield* legacy(
+					'run-records.finishPackageInvocationRecord',
+					() =>
+						finishPackageInvocationRecord({
+							env: input.env,
+							userId: input.actor.orgId,
+							handle: claimed.handle,
+							invocationId: claimed.invocationId,
+							claimUpdatedAt: claimed.claimUpdatedAt,
+							ledgerStatus: 'failed',
+							responseJson: boundedResponseJson(outcome.response),
+							status: 'error',
+							logs: logsWithStartedLine(outcome.logs),
+							error: outcome.error,
+							waitUntil: input.waitUntil,
+						}),
+				)
 				if (finished.ledgerUpdated) return outcome.response
 				return finished.record
 					? resolveLedgerRecord(finished.record)
@@ -722,19 +812,23 @@ export async function invokeSavedPackageModule(input: {
 							message: 'Package invocation result lost its recovery claim.',
 							idempotencyKey: input.idempotencyKey,
 						})
-			} catch (error) {
-				// Best effort; preserve the original invocation error.
-				console.warn(
-					'package invocation terminal persistence failed',
-					getErrorMessage(error),
-				)
-				return outcome.response
-			}
+			}).pipe(
+				Effect.catch((error) => {
+					// Best effort; preserve the original invocation error.
+					console.warn(
+						'package invocation terminal persistence failed',
+						getErrorMessage(error),
+					)
+					return Effect.succeed(outcome.response)
+				}),
+			)
 		}
 		default: {
 			const exhaustive: never = outcome
 			void exhaustive
-			throw new Error('Unhandled package module run outcome.')
+			return yield* Effect.fail(
+				new Error('Unhandled package module run outcome.'),
+			)
 		}
 	}
-}
+})

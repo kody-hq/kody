@@ -1,4 +1,5 @@
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import * as Effect from 'effect/Effect'
 import type {
 	PackageInvokeCheckResult,
 	PackageInvokeContract,
@@ -59,9 +60,9 @@ function buildPackageInvokeCheckWarnings(input: {
  */
 export type PackageInvokeCheckPreloads = {
 	savedPackage: NonNullable<
-		Awaited<ReturnType<typeof resolveSavedPackageBySpecifier>>
+		Effect.Success<ReturnType<typeof resolveSavedPackageBySpecifier>>
 	>
-	moduleArtifact: Awaited<ReturnType<typeof ensureModuleArtifact>>
+	moduleArtifact: Effect.Success<ReturnType<typeof ensureModuleArtifact>>
 }
 
 export type PackageInvokeCheckOutcome = {
@@ -71,7 +72,9 @@ export type PackageInvokeCheckOutcome = {
 
 export type PackageInvokeCheckOperationName = 'packages.invoke'
 
-export async function checkPackageInvokeForRuntimeWithPreloads(input: {
+export const checkPackageInvokeForRuntimeWithPreloads = Effect.fn(
+	'package-invocations.invoke-check.checkPackageInvokeForRuntimeWithPreloads',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	operationName: PackageInvokeCheckOperationName
@@ -79,12 +82,16 @@ export async function checkPackageInvokeForRuntimeWithPreloads(input: {
 	rawInput: PackageInvokeInput
 	callerKind?: 'package' | 'execute'
 	callingPackageId?: string | null
-}): Promise<PackageInvokeCheckOutcome> {
-	let request: ReturnType<typeof parsePackageInvokeInput>
-	try {
-		request = parsePackageInvokeInput(input.rawInput, input.operationName)
-	} catch (error) {
-		const message = getErrorMessage(error)
+}): Effect.fn.Return<PackageInvokeCheckOutcome, unknown> {
+	const parsedAttempt = yield* Effect.try({
+		try: () => parsePackageInvokeInput(input.rawInput, input.operationName),
+		catch: (error) => error,
+	}).pipe(
+		Effect.map((value) => ({ ok: true as const, value })),
+		Effect.catch((error) => Effect.succeed({ ok: false as const, error })),
+	)
+	if (!parsedAttempt.ok) {
+		const message = getErrorMessage(parsedAttempt.error)
 		return {
 			result: createPackageInvokeCheckFailure({
 				message,
@@ -93,9 +100,10 @@ export async function checkPackageInvokeForRuntimeWithPreloads(input: {
 			preloads: null,
 		}
 	}
+	const request = parsedAttempt.value
 	const exportName = normalizeExportName(request.exportName)
 	const invoke = buildNormalizedPackageInvokeInput({ request, exportName })
-	const savedPackage = await resolveSavedPackageBySpecifier({
+	const savedPackage = yield* resolveSavedPackageBySpecifier({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		specifier: request.specifier,
@@ -118,15 +126,16 @@ export async function checkPackageInvokeForRuntimeWithPreloads(input: {
 		sourceId: savedPackage.sourceId,
 		exportName,
 	}
-	let manifestResult: Awaited<ReturnType<typeof loadInvokeManifestBySourceId>>
-	try {
-		manifestResult = await loadInvokeManifestBySourceId({
-			env: input.env,
-			userId: input.userId,
-			sourceId: savedPackage.sourceId,
-		})
-	} catch (error) {
-		const problem = `Could not load current package manifest: ${getErrorMessage(error)}`
+	const manifestAttempt = yield* loadInvokeManifestBySourceId({
+		env: input.env,
+		userId: input.userId,
+		sourceId: savedPackage.sourceId,
+	}).pipe(
+		Effect.map((value) => ({ ok: true as const, value })),
+		Effect.catch((error) => Effect.succeed({ ok: false as const, error })),
+	)
+	if (!manifestAttempt.ok) {
+		const problem = `Could not load current package manifest: ${getErrorMessage(manifestAttempt.error)}`
 		return {
 			result: createPackageInvokeCheckFailure({
 				message: problem,
@@ -136,17 +145,23 @@ export async function checkPackageInvokeForRuntimeWithPreloads(input: {
 			preloads: null,
 		}
 	}
-	let resolution: ReturnType<typeof resolvePackageModuleResolution>
-	try {
-		resolution = resolvePackageModuleResolution({
-			manifest: manifestResult.manifest,
-			selector: {
-				kind: 'export',
-				exportName,
-			},
-		})
-	} catch (error) {
-		const problem = getErrorMessage(error)
+	const manifestResult = manifestAttempt.value
+	const resolutionAttempt = yield* Effect.try({
+		try: () =>
+			resolvePackageModuleResolution({
+				manifest: manifestResult.manifest,
+				selector: {
+					kind: 'export',
+					exportName,
+				},
+			}),
+		catch: (error) => error,
+	}).pipe(
+		Effect.map((value) => ({ ok: true as const, value })),
+		Effect.catch((error) => Effect.succeed({ ok: false as const, error })),
+	)
+	if (!resolutionAttempt.ok) {
+		const problem = getErrorMessage(resolutionAttempt.error)
 		return {
 			result: createPackageInvokeCheckFailure({
 				message: problem,
@@ -159,22 +174,24 @@ export async function checkPackageInvokeForRuntimeWithPreloads(input: {
 			preloads: null,
 		}
 	}
-	let moduleArtifact: Awaited<ReturnType<typeof ensureModuleArtifact>>
-	try {
-		moduleArtifact = await ensureModuleArtifact({
-			env: input.env,
-			baseUrl: input.baseUrl,
-			packageManifest: manifestResult,
-			resolution,
-			savedPackage,
-			selector: {
-				kind: 'export',
-				exportName,
-			},
-			userId: input.userId,
-		})
-	} catch (error) {
-		const problem = `Export "${exportName}" could not be prepared for invocation: ${getErrorMessage(error)}`
+	const resolution = resolutionAttempt.value
+	const artifactAttempt = yield* ensureModuleArtifact({
+		env: input.env,
+		baseUrl: input.baseUrl,
+		packageManifest: manifestResult,
+		resolution,
+		savedPackage,
+		selector: {
+			kind: 'export',
+			exportName,
+		},
+		userId: input.userId,
+	}).pipe(
+		Effect.map((value) => ({ ok: true as const, value })),
+		Effect.catch((error) => Effect.succeed({ ok: false as const, error })),
+	)
+	if (!artifactAttempt.ok) {
+		const problem = `Export "${exportName}" could not be prepared for invocation: ${getErrorMessage(artifactAttempt.error)}`
 		return {
 			result: createPackageInvokeCheckFailure({
 				message: problem,
@@ -188,6 +205,7 @@ export async function checkPackageInvokeForRuntimeWithPreloads(input: {
 			preloads: null,
 		}
 	}
+	const moduleArtifact = artifactAttempt.value
 	const preloads: PackageInvokeCheckPreloads = {
 		savedPackage,
 		moduleArtifact,
@@ -210,4 +228,4 @@ export async function checkPackageInvokeForRuntimeWithPreloads(input: {
 		},
 		preloads,
 	}
-}
+})

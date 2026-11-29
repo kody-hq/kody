@@ -1,14 +1,29 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
-import { sha256Hex, workerLoaderModuleBytes } from './module-hashes.ts'
-import { preparePublishBuildSourceTree } from './source-tree.ts'
+import {
+	sha256Hex as sha256HexEffect,
+	workerLoaderModuleBytes,
+} from './module-hashes.ts'
+import { preparePublishBuildSourceTree as preparePublishBuildSourceTreeEffect } from './source-tree.ts'
 import type { PublishBuildTargetEntry } from './types.ts'
 import {
 	assertSameBuildUploadMatches,
 	PublishBuildVerificationError,
 	matchUploadedTargets,
-	verifySourceManifest,
-	verifyUploadedTargetModules,
+	verifySourceManifest as verifySourceManifestEffect,
+	verifyUploadedTargetModules as verifyUploadedTargetModulesEffect,
 } from './verify.ts'
+const sha256Hex = (...args: Parameters<typeof sha256HexEffect>) =>
+	runEdge(sha256HexEffect(...args))
+const preparePublishBuildSourceTree = (
+	...args: Parameters<typeof preparePublishBuildSourceTreeEffect>
+) => runEdge(preparePublishBuildSourceTreeEffect(...args))
+const verifySourceManifest = (
+	...args: Parameters<typeof verifySourceManifestEffect>
+) => runEdge(verifySourceManifestEffect(...args))
+const verifyUploadedTargetModules = (
+	...args: Parameters<typeof verifyUploadedTargetModulesEffect>
+) => runEdge(verifyUploadedTargetModulesEffect(...args))
 
 const encoder = new TextEncoder()
 

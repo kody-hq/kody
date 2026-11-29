@@ -1,5 +1,7 @@
 import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
+import * as Effect from 'effect/Effect'
 import { buildJsonErrorResponse } from './responses.ts'
 import type { PackageInvocationStoredResponse } from './repo.ts'
 
@@ -33,7 +35,9 @@ export function markStoredResponseAsReplayed(
 	} satisfies PackageInvocationStoredResponse
 }
 
-export async function createRequestHash(input: {
+export const createRequestHash = Effect.fn(
+	'package-invocations.idempotency.createRequestHash',
+)(function* (input: {
 	packageId: string
 	exportName: string
 	params?: Record<string, unknown>
@@ -41,12 +45,11 @@ export async function createRequestHash(input: {
 	topic: string | null
 }) {
 	const canonical = canonicalJsonStringify(input)
-	const digest = await crypto.subtle.digest(
-		'SHA-256',
-		new TextEncoder().encode(canonical),
+	const digest = yield* legacy('crypto.subtle.digest', () =>
+		crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical)),
 	)
 	return toHex(new Uint8Array(digest))
-}
+})
 
 function buildIdempotencyResponseUnavailable(input: {
 	idempotencyKey: string

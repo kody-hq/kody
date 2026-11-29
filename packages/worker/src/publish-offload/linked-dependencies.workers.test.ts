@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -28,23 +30,40 @@ import { buildPackageStorageId } from '#worker/storage-ids.ts'
 import { storageRunnerRpc } from '#worker/storage-runner.ts'
 import { silenceIncidentalRuntimeWarnings } from '#worker/test-support/incidental-runtime-warnings.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
-import { buildPublishTargets } from './builder-entry.ts'
+import { buildPublishTargets as buildPublishTargetsEffect } from './builder-entry.ts'
 import {
-	collectLinkedPackageImports,
-	linkUploadedPackageImports,
+	collectLinkedPackageImports as collectLinkedPackageImportsEffect,
+	linkUploadedPackageImports as linkUploadedPackageImportsEffect,
 	type LinkedDependencyArtifactCache,
 } from './link-dependencies.ts'
 import {
-	hashWorkerLoaderModules,
-	sha256Hex,
+	hashWorkerLoaderModules as hashWorkerLoaderModulesEffect,
+	sha256Hex as sha256HexEffect,
 	workerLoaderModuleBytes,
 } from './module-hashes.ts'
 import { createUploadedTargetBuilders } from './persist-uploaded.ts'
 import type { PublishBuildTargetEntry } from './types.ts'
 import {
 	PublishBuildVerificationError,
-	verifyUploadedTargetModules,
+	verifyUploadedTargetModules as verifyUploadedTargetModulesEffect,
 } from './verify.ts'
+const buildPublishTargets = (
+	...args: Parameters<typeof buildPublishTargetsEffect>
+) => runEdge(buildPublishTargetsEffect(...args))
+const collectLinkedPackageImports = (
+	...args: Parameters<typeof collectLinkedPackageImportsEffect>
+) => runEdge(collectLinkedPackageImportsEffect(...args))
+const linkUploadedPackageImports = (
+	...args: Parameters<typeof linkUploadedPackageImportsEffect>
+) => runEdge(linkUploadedPackageImportsEffect(...args))
+const hashWorkerLoaderModules = (
+	...args: Parameters<typeof hashWorkerLoaderModulesEffect>
+) => runEdge(hashWorkerLoaderModulesEffect(...args))
+const sha256Hex = (...args: Parameters<typeof sha256HexEffect>) =>
+	runEdge(sha256HexEffect(...args))
+const verifyUploadedTargetModules = (
+	...args: Parameters<typeof verifyUploadedTargetModulesEffect>
+) => runEdge(verifyUploadedTargetModulesEffect(...args))
 
 /**
  * 6C end to end: an importer built outside Kody cloud (the builder the CLI
@@ -506,9 +525,10 @@ test(
 				linkedImports,
 				referenced: referencedLinkedImports,
 				...(cache ? { artifactCache: cache } : {}),
-				onArtifact: async (artifact) => {
-					measured.push(artifact)
-				},
+				onArtifact: (artifact) =>
+					Effect.sync(() => {
+						measured.push(artifact)
+					}),
 			})
 		const first = await link(artifactCache)
 		const linkedSources = Object.values(first.modules)

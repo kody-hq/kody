@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import {
 	bytesToSnapshotString,
 	snapshotStringToBytes,
@@ -13,7 +14,9 @@ import type { PublishBuildFileEntry } from './types.ts'
  * `.kodyignore` drops files. Each file is hashed as the bytes its snapshot
  * string stores, which is how the server hashes its own snapshot.
  */
-export async function preparePublishBuildSourceTree(input: {
+export const preparePublishBuildSourceTree = Effect.fn(
+	'publish-offload.source-tree.preparePublishBuildSourceTree',
+)(function* (input: {
 	files: ReadonlyArray<{ path: string; bytes: Uint8Array }>
 	sourceRoot: string
 }) {
@@ -28,8 +31,8 @@ export async function preparePublishBuildSourceTree(input: {
 		manifest.push({
 			path,
 			size: bytes.byteLength,
-			sha256: await sha256Hex(bytes),
+			sha256: yield* sha256Hex(bytes),
 		})
 	}
 	return { sourceFiles, manifest }
-}
+})

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import type * as OwnerEmails from '#worker/orgs/owner-emails.ts'
 import type * as SendPolicy from '#worker/email/transactional-send-policy.ts'
@@ -67,7 +68,7 @@ const row: PackageAppCustomHostnameRow = {
 test('an app hostname going live emails the package owners with a link to the app', async () => {
 	sendGatedTransactionalEmail.mockClear()
 	await expect(
-		notifyOwnersOfCustomHostnameStatus({ env, row, event: 'active' }),
+		runEdge(notifyOwnersOfCustomHostnameStatus({ env, row, event: 'active' })),
 	).resolves.toEqual({ recipients: 1, delivered: 1 })
 	expect(loadOrgOwnerRecipientEmails).toHaveBeenCalledWith(db, 'org-1')
 	const sent = sendGatedTransactionalEmail.mock.calls[0]?.[0]
@@ -85,18 +86,20 @@ test('an app hostname going live emails the package owners with a link to the ap
 
 test('a stalled hostname email gives the reason and links to the package settings', async () => {
 	sendGatedTransactionalEmail.mockClear()
-	await notifyOwnersOfCustomHostnameStatus({
-		env,
-		row: {
-			...row,
-			hostnameStatus: 'pending',
-			sslStatus: 'pending_validation',
-			verifiedAt: null,
-			needsAttentionAt: '2026-10-22T12:00:00.000Z',
-			verificationErrors: ['custom hostname does not CNAME to this zone.'],
-		},
-		event: 'needs_attention',
-	})
+	await runEdge(
+		notifyOwnersOfCustomHostnameStatus({
+			env,
+			row: {
+				...row,
+				hostnameStatus: 'pending',
+				sslStatus: 'pending_validation',
+				verifiedAt: null,
+				needsAttentionAt: '2026-10-22T12:00:00.000Z',
+				verificationErrors: ['custom hostname does not CNAME to this zone.'],
+			},
+			event: 'needs_attention',
+		}),
+	)
 	const sent = sendGatedTransactionalEmail.mock.calls[0]?.[0]
 	expect(sent?.message.subject).toBe(
 		'Your custom domain apps.example.com needs attention',
@@ -112,6 +115,6 @@ test('a failed notice never throws', async () => {
 	consoleWarn.mockImplementation(() => {})
 	sendGatedTransactionalEmail.mockRejectedValueOnce(new Error('send down'))
 	await expect(
-		notifyOwnersOfCustomHostnameStatus({ env, row, event: 'active' }),
+		runEdge(notifyOwnersOfCustomHostnameStatus({ env, row, event: 'active' })),
 	).resolves.toEqual({ recipients: 1, delivered: 0 })
 })

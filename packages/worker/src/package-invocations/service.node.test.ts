@@ -1,3 +1,6 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { addInProcessExecuteBundleIsolates } from '#worker/test-support/execute-bundle-isolates.ts'
+import { runIsolatedModuleArtifactRebuild as runIsolatedModuleArtifactRebuildEffect } from './module-artifacts.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import * as credentialClientModule from '#worker/credentials/credential-client.ts'
@@ -12,7 +15,16 @@ import {
 	consoleError,
 	consoleWarn,
 } from '#worker/test-support/console-spies.ts'
-import { invokePackageExport, invokePackageSubscription } from './service.ts'
+import {
+	invokePackageExport as invokePackageExportEffect,
+	invokePackageSubscription as invokePackageSubscriptionEffect,
+} from './service.ts'
+const invokePackageExport = (
+	...args: Parameters<typeof invokePackageExportEffect>
+) => runEdge(invokePackageExportEffect(...args))
+const invokePackageSubscription = (
+	...args: Parameters<typeof invokePackageSubscriptionEffect>
+) => runEdge(invokePackageSubscriptionEffect(...args))
 import { invalidateInvokeContractFreshness } from './invoke-contract-cache.ts'
 import {
 	maxStoredInvocationResponseJsonBytes,
@@ -211,8 +223,12 @@ function invoke(
 	token: ReturnType<typeof createToken> = createToken(),
 	signal?: AbortSignal,
 ) {
+	const env = createEnv(db)
+	addInProcessExecuteBundleIsolates(env, undefined, (request) =>
+		runEdge(runIsolatedModuleArtifactRebuildEffect(env, request)),
+	)
 	return invokePackageExport({
-		env: createEnv(db),
+		env,
 		baseUrl: 'https://kody.dev',
 		token,
 		request,

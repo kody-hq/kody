@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { dirname, join } from 'node:path'
@@ -114,10 +115,12 @@ test('cached lookup returns the same mapping within the TTL and refreshes after 
 		)
 		.run()
 
-	const first = await lookupCachedPackageAppCustomHostname({
-		db,
-		hostname: 'Apps.Example.com',
-	})
+	const first = await runEdge(
+		lookupCachedPackageAppCustomHostname({
+			db,
+			hostname: 'Apps.Example.com',
+		}),
+	)
 	expect(first?.hostname).toBe('apps.example.com')
 	expect(first?.verified).toBe(true)
 
@@ -126,17 +129,21 @@ test('cached lookup returns the same mapping within the TTL and refreshes after 
 			`UPDATE package_app_custom_hostnames SET hostname_status = 'moved' WHERE id = 'row-1'`,
 		)
 		.run()
-	const cached = await lookupCachedPackageAppCustomHostname({
-		db,
-		hostname: 'apps.example.com',
-	})
+	const cached = await runEdge(
+		lookupCachedPackageAppCustomHostname({
+			db,
+			hostname: 'apps.example.com',
+		}),
+	)
 	expect(cached?.hostnameStatus).toBe('active')
 
 	invalidateCachedPackageAppCustomHostname(db, 'apps.example.com')
-	const refreshed = await lookupCachedPackageAppCustomHostname({
-		db,
-		hostname: 'apps.example.com',
-	})
+	const refreshed = await runEdge(
+		lookupCachedPackageAppCustomHostname({
+			db,
+			hostname: 'apps.example.com',
+		}),
+	)
 	expect(refreshed?.hostnameStatus).toBe('moved')
 	expect(refreshed?.verified).toBe(false)
 })
@@ -166,10 +173,12 @@ test('clearCachedPackageAppCustomHostnames drops all isolate entries for a db', 
 			)`,
 		)
 		.run()
-	const first = await lookupCachedPackageAppCustomHostname({
-		db,
-		hostname: 'apps.example.com',
-	})
+	const first = await runEdge(
+		lookupCachedPackageAppCustomHostname({
+			db,
+			hostname: 'apps.example.com',
+		}),
+	)
 	expect(first?.kodyId).toBe('old')
 	sqlite
 		.prepare(
@@ -177,10 +186,12 @@ test('clearCachedPackageAppCustomHostnames drops all isolate entries for a db', 
 		)
 		.run()
 	clearCachedPackageAppCustomHostnames(db)
-	const refreshed = await lookupCachedPackageAppCustomHostname({
-		db,
-		hostname: 'apps.example.com',
-	})
+	const refreshed = await runEdge(
+		lookupCachedPackageAppCustomHostname({
+			db,
+			hostname: 'apps.example.com',
+		}),
+	)
 	expect(refreshed?.kodyId).toBe('new')
 })
 
@@ -190,14 +201,18 @@ test('a later lookup does its own read when the lookup it would share fails with
 	const { db, release } = stallNextRead(base.db)
 	clearCachedPackageAppCustomHostnames(db)
 
-	const ended = lookupCachedPackageAppCustomHostname({
-		db,
-		hostname: 'apps.example.com',
-	})
-	const later = lookupCachedPackageAppCustomHostname({
-		db,
-		hostname: 'apps.example.com',
-	})
+	const ended = runEdge(
+		lookupCachedPackageAppCustomHostname({
+			db,
+			hostname: 'apps.example.com',
+		}),
+	)
+	const later = runEdge(
+		lookupCachedPackageAppCustomHostname({
+			db,
+			hostname: 'apps.example.com',
+		}),
+	)
 	release(
 		new Error(
 			'This promise was created by a request that has since ended, so it can never settle.',
@@ -215,14 +230,18 @@ test('a later lookup does its own read when the lookup it would share never sett
 	const { db } = stallNextRead(base.db)
 	clearCachedPackageAppCustomHostnames(db)
 
-	void lookupCachedPackageAppCustomHostname({
-		db,
-		hostname: 'apps.example.com',
-	})
-	const later = lookupCachedPackageAppCustomHostname({
-		db,
-		hostname: 'apps.example.com',
-	})
+	void runEdge(
+		lookupCachedPackageAppCustomHostname({
+			db,
+			hostname: 'apps.example.com',
+		}),
+	)
+	const later = runEdge(
+		lookupCachedPackageAppCustomHostname({
+			db,
+			hostname: 'apps.example.com',
+		}),
+	)
 	await vi.advanceTimersByTimeAsync(5_000)
 
 	expect((await later)?.verified).toBe(true)

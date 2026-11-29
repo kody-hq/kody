@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as packageSourceModule from '#worker/package-registry/source.ts'
@@ -11,7 +12,10 @@ import {
 	computeOverageLimitErrorCode,
 	entitlementLimitErrorCode,
 } from '#worker/entitlements/errors.ts'
-import { invokePackageExport } from './service.ts'
+import { invokePackageExport as invokePackageExportEffect } from './service.ts'
+const invokePackageExport = (
+	...args: Parameters<typeof invokePackageExportEffect>
+) => runEdge(invokePackageExportEffect(...args))
 import { invalidateInvokeContractFreshness } from './invoke-contract-cache.ts'
 import {
 	packageInvocationsRepoMockModule as repoMockModule,

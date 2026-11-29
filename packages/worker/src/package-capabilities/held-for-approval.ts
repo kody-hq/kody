@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import {
 	getEntitySourceById,
@@ -36,21 +38,25 @@ export function heldForApprovalFromSource(
  * The recorded hold for an internet-visible app's current published commit
  * while a different commit serves (ADR 0069). Null otherwise.
  */
-export async function loadHeldForApproval(input: {
-	env: Env
-	packageId: string
-	ownerUserId: string
-}): Promise<HeldForApproval | null> {
+export const loadHeldForApproval = Effect.fn(
+	'package-capabilities.held-for-approval.loadHeldForApproval',
+)(function* (input: { env: Env; packageId: string; ownerUserId: string }) {
 	const db = input.env.APP_DB
-	const savedPackage = await getSavedPackageById(db, {
-		userId: input.ownerUserId,
-		packageId: input.packageId,
-	})
+	const savedPackage = yield* legacy(
+		'package-registry.getSavedPackageById',
+		() =>
+			getSavedPackageById(db, {
+				userId: input.ownerUserId,
+				packageId: input.packageId,
+			}),
+	)
 	if (!savedPackage?.hasApp || !savedPackage.isInternetVisible) return null
 	return heldForApprovalFromSource(
-		await getEntitySourceById(db, savedPackage.sourceId),
+		yield* legacy('entity-sources.getEntitySourceById', () =>
+			getEntitySourceById(db, savedPackage.sourceId),
+		),
 	)
-}
+})
 
 export type HeldForApprovalPackage = HeldForApproval & {
 	packageId: string
@@ -62,7 +68,9 @@ export type HeldForApprovalPackage = HeldForApproval & {
  * The packages among `packages` whose latest publish is held. Only
  * internet-visible apps can hold a commit, so most accounts read nothing.
  */
-export async function listHeldForApprovalPackages(
+export const listHeldForApprovalPackages = Effect.fn(
+	'package-capabilities.held-for-approval.listHeldForApprovalPackages',
+)(function* (
 	db: D1Database,
 	packages: ReadonlyArray<{
 		id: string
@@ -72,12 +80,14 @@ export async function listHeldForApprovalPackages(
 		hasApp: boolean
 		isInternetVisible: boolean
 	}>,
-): Promise<Array<HeldForApprovalPackage>> {
+) {
 	const apps = packages.filter((pkg) => pkg.hasApp && pkg.isInternetVisible)
-	if (apps.length === 0) return []
-	const sources = await listEntitySourcesByIds(
-		db,
-		apps.map((pkg) => pkg.sourceId),
+	if (apps.length === 0) return [] as Array<HeldForApprovalPackage>
+	const sources = yield* legacy('entity-sources.listEntitySourcesByIds', () =>
+		listEntitySourcesByIds(
+			db,
+			apps.map((pkg) => pkg.sourceId),
+		),
 	)
 	const heldBySourceId = new Map(
 		sources.map((source) => [source.id, heldForApprovalFromSource(source)]),
@@ -88,4 +98,4 @@ export async function listHeldForApprovalPackages(
 			? [{ ...held, packageId: pkg.id, name: pkg.name, kodyId: pkg.kodyId }]
 			: []
 	})
-}
+})

@@ -1,3 +1,7 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { kv as kvOutbound } from '@kody-internal/shared/effect/outbound.ts'
+import * as DateTime from 'effect/DateTime'
+import * as Effect from 'effect/Effect'
 import { listPackageSubscriptions } from '#worker/package-registry/manifest.ts'
 import {
 	listSavedPackagesByIds,
@@ -106,13 +110,14 @@ function isPackageSubscriptionTopicMap(
 function emptyTopicMap(
 	userId: string,
 	generation: number,
+	cachedAt: string,
 ): PackageSubscriptionTopicMap {
 	return {
 		version: packageSubscriptionTopicMapVersion,
 		userId,
 		generation,
 		byTopic: {},
-		cachedAt: new Date().toISOString(),
+		cachedAt,
 	}
 }
 
@@ -123,18 +128,20 @@ function isMissingSavedPackagesTableError(error: unknown) {
 	)
 }
 
-export async function readPackageSubscriptionTopicGeneration(input: {
+export const readPackageSubscriptionTopicGeneration = Effect.fn(
+	'package-invocations.subscription-topic-cache.readPackageSubscriptionTopicGeneration',
+)(function* (input: {
 	env: SubscriptionTopicCacheEnv
 	userId: string
-}): Promise<number> {
+}): Effect.fn.Return<number, unknown> {
 	const kv = getSubscriptionTopicKv(input.env)
 	if (!kv) return 0
-	const raw = await kv.get(
-		buildPackageSubscriptionTopicGenerationKey(input.userId),
+	const raw = yield* kvOutbound('subscription-topic-cache.readGeneration', () =>
+		kv.get(buildPackageSubscriptionTopicGenerationKey(input.userId)),
 	)
 	const generation = Number(raw)
 	return Number.isFinite(generation) && generation >= 0 ? generation : 0
-}
+})
 
 const generationTokenBytes = 6
 
@@ -166,54 +173,69 @@ export function mintPackageSubscriptionTopicGeneration(): number {
  * delete or a late wake write cannot leave wakes matching a pre-publish
  * projection.
  */
-export async function bumpPackageSubscriptionTopicGeneration(input: {
+export const bumpPackageSubscriptionTopicGeneration = Effect.fn(
+	'package-invocations.subscription-topic-cache.bumpPackageSubscriptionTopicGeneration',
+)(function* (input: {
 	env: SubscriptionTopicCacheEnv
 	userId: string
-}): Promise<number> {
+}): Effect.fn.Return<number, unknown> {
 	const kv = getSubscriptionTopicKv(input.env)
 	if (!kv) return 0
 	const next = mintPackageSubscriptionTopicGeneration()
 	// No expirationTtl: a TTL could hide a newly published subscription.
-	await kv.put(
-		buildPackageSubscriptionTopicGenerationKey(input.userId),
-		String(next),
+	yield* kvOutbound('subscription-topic-cache.bumpGeneration', () =>
+		kv.put(
+			buildPackageSubscriptionTopicGenerationKey(input.userId),
+			String(next),
+		),
 	)
 	return next
-}
+})
 
 /**
  * Scan every saved package manifest for the user and build the topic map.
  * Callers must not write the map when `manifestLoadFailures > 0`.
  */
-export async function scanPackageSubscriptionTopicMap(input: {
+export const scanPackageSubscriptionTopicMap = Effect.fn(
+	'package-invocations.subscription-topic-cache.scanPackageSubscriptionTopicMap',
+)(function* (input: {
 	env: SubscriptionTopicCacheEnv
 	baseUrl: string
 	userId: string
 	generation?: number
-}): Promise<PackageSubscriptionTopicScanResult> {
+}): Effect.fn.Return<PackageSubscriptionTopicScanResult, unknown> {
 	const generation =
 		input.generation ??
-		(await readPackageSubscriptionTopicGeneration({
+		(yield* readPackageSubscriptionTopicGeneration({
 			env: input.env,
 			userId: input.userId,
 		}))
-	let savedPackages: Array<SavedPackageRecord>
-	try {
-		savedPackages = await listSavedPackagesByUserId(input.env.APP_DB, {
-			userId: input.userId,
-		})
-	} catch (error) {
-		if (isMissingSavedPackagesTableError(error)) {
-			return {
-				map: emptyTopicMap(input.userId, generation),
-				manifestLoadFailures: 0,
+	const savedPackagesAttempt = yield* legacy(
+		'package-registry.listSavedPackagesByUserId',
+		() =>
+			listSavedPackagesByUserId(input.env.APP_DB, {
+				userId: input.userId,
+			}),
+	).pipe(
+		Effect.map((value) => ({ ok: true as const, value })),
+		Effect.catch((error) => {
+			if (isMissingSavedPackagesTableError(error)) {
+				return Effect.succeed({ ok: false as const })
 			}
+			return Effect.fail(error)
+		}),
+	)
+	if (!savedPackagesAttempt.ok) {
+		const cachedAt = DateTime.formatIso(yield* DateTime.now)
+		return {
+			map: emptyTopicMap(input.userId, generation, cachedAt),
+			manifestLoadFailures: 0,
 		}
-		throw error
 	}
+	const savedPackages = savedPackagesAttempt.value
 	const byTopic = new Map<string, Set<string>>()
 	let manifestLoadFailures = 0
-	const settled = await loadManifestsForSavedPackages({
+	const settled = yield* loadManifestsForSavedPackages({
 		env: input.env,
 		userId: input.userId,
 		savedPackages,
@@ -246,43 +268,53 @@ export async function scanPackageSubscriptionTopicMap(input: {
 			left.localeCompare(right),
 		)
 	}
+	const cachedAt = DateTime.formatIso(yield* DateTime.now)
 	return {
 		map: {
 			version: packageSubscriptionTopicMapVersion,
 			userId: input.userId,
 			generation,
 			byTopic: serialized,
-			cachedAt: new Date().toISOString(),
+			cachedAt,
 		},
 		manifestLoadFailures,
 	}
-}
+})
 
-export async function readPackageSubscriptionTopicMap(input: {
+export const readPackageSubscriptionTopicMap = Effect.fn(
+	'package-invocations.subscription-topic-cache.readPackageSubscriptionTopicMap',
+)(function* (input: {
 	env: SubscriptionTopicCacheEnv
 	userId: string
-}): Promise<PackageSubscriptionTopicMap | null> {
+}): Effect.fn.Return<PackageSubscriptionTopicMap | null, unknown> {
 	const kv = getSubscriptionTopicKv(input.env)
 	if (!kv) return null
-	const [raw, generation] = await Promise.all([
-		kv.get(buildPackageSubscriptionTopicMapKey(input.userId), {
-			type: 'json',
-		}),
-		readPackageSubscriptionTopicGeneration(input),
-	])
+	const [raw, generation] = yield* Effect.all(
+		[
+			kvOutbound('subscription-topic-cache.readMap', () =>
+				kv.get(buildPackageSubscriptionTopicMapKey(input.userId), {
+					type: 'json',
+				}),
+			),
+			readPackageSubscriptionTopicGeneration(input),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	if (!isPackageSubscriptionTopicMap(raw, input.userId)) return null
 	// Stale write from a wake that finished after a publish bump is a miss.
 	if (raw.generation !== generation) return null
 	return raw
-}
+})
 
-export async function writePackageSubscriptionTopicMap(input: {
+export const writePackageSubscriptionTopicMap = Effect.fn(
+	'package-invocations.subscription-topic-cache.writePackageSubscriptionTopicMap',
+)(function* (input: {
 	env: SubscriptionTopicCacheEnv
 	map: PackageSubscriptionTopicMap
-}) {
+}): Effect.fn.Return<void, unknown> {
 	const kv = getSubscriptionTopicKv(input.env)
 	if (!kv) return
-	const generation = await readPackageSubscriptionTopicGeneration({
+	const generation = yield* readPackageSubscriptionTopicGeneration({
 		env: input.env,
 		userId: input.map.userId,
 	})
@@ -292,62 +324,81 @@ export async function writePackageSubscriptionTopicMap(input: {
 		return
 	}
 	// No expirationTtl: a TTL could hide a newly published subscription.
-	await kv.put(
-		buildPackageSubscriptionTopicMapKey(input.map.userId),
-		JSON.stringify(input.map),
+	yield* kvOutbound('subscription-topic-cache.writeMap', () =>
+		kv.put(
+			buildPackageSubscriptionTopicMapKey(input.map.userId),
+			JSON.stringify(input.map),
+		),
 	)
-}
+})
 
 /**
  * Drop the cached map so the next wake cannot match a stale projection.
  * Prefer this before a rebuild when a publish/unpublish changes manifests.
  */
-export async function invalidatePackageSubscriptionTopicMap(input: {
+export const invalidatePackageSubscriptionTopicMap = Effect.fn(
+	'package-invocations.subscription-topic-cache.invalidatePackageSubscriptionTopicMap',
+)(function* (input: {
 	env: SubscriptionTopicCacheEnv
 	userId: string
-}) {
+}): Effect.fn.Return<void, unknown> {
 	const kv = getSubscriptionTopicKv(input.env)
 	if (!kv || typeof kv.delete !== 'function') return
-	await kv.delete(buildPackageSubscriptionTopicMapKey(input.userId))
-}
+	yield* kvOutbound('subscription-topic-cache.invalidateMap', () =>
+		kv.delete(buildPackageSubscriptionTopicMapKey(input.userId)),
+	)
+})
 
 /**
  * Remove map and generation keys for account deletion.
  */
-export async function deletePackageSubscriptionTopicCacheForUser(input: {
+export const deletePackageSubscriptionTopicCacheForUser = Effect.fn(
+	'package-invocations.subscription-topic-cache.deletePackageSubscriptionTopicCacheForUser',
+)(function* (input: {
 	env: SubscriptionTopicCacheEnv
 	userId: string
-}) {
+}): Effect.fn.Return<void, unknown> {
 	const kv = getSubscriptionTopicKv(input.env)
 	if (!kv || typeof kv.delete !== 'function') return
-	await Promise.all([
-		kv.delete(buildPackageSubscriptionTopicMapKey(input.userId)),
-		kv.delete(buildPackageSubscriptionTopicGenerationKey(input.userId)),
-	])
-}
+	yield* Effect.all(
+		[
+			kvOutbound('subscription-topic-cache.deleteMap', () =>
+				kv.delete(buildPackageSubscriptionTopicMapKey(input.userId)),
+			),
+			kvOutbound('subscription-topic-cache.deleteGeneration', () =>
+				kv.delete(buildPackageSubscriptionTopicGenerationKey(input.userId)),
+			),
+		],
+		{ concurrency: 'unbounded', discard: true },
+	)
+})
 
 /**
  * Bump generation, delete the map, then recompute. Generation bumps first so a
  * failed delete still forces the next wake to miss (and rescan) instead of
  * matching a pre-publish map. Incomplete scans do not write.
  */
-export async function refreshPackageSubscriptionTopicMap(input: {
+export const refreshPackageSubscriptionTopicMap = Effect.fn(
+	'package-invocations.subscription-topic-cache.refreshPackageSubscriptionTopicMap',
+)(function* (input: {
 	env: SubscriptionTopicCacheEnv
 	baseUrl: string
 	userId: string
-}): Promise<PackageSubscriptionTopicMap | null> {
+}): Effect.fn.Return<PackageSubscriptionTopicMap | null, unknown> {
 	const kv = getSubscriptionTopicKv(input.env)
 	if (!kv) return null
-	const generation = await bumpPackageSubscriptionTopicGeneration(input)
-	try {
-		await invalidatePackageSubscriptionTopicMap(input)
-	} catch (error) {
-		console.warn('package-subscription-topic-map-invalidate-failed', {
-			userId: input.userId,
-			error,
-		})
-	}
-	const scanned = await scanPackageSubscriptionTopicMap({
+	const generation = yield* bumpPackageSubscriptionTopicGeneration(input)
+	yield* invalidatePackageSubscriptionTopicMap(input).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				console.warn('package-subscription-topic-map-invalidate-failed', {
+					userId: input.userId,
+					error,
+				})
+			}),
+		),
+	)
+	const scanned = yield* scanPackageSubscriptionTopicMap({
 		...input,
 		generation,
 	})
@@ -356,121 +407,141 @@ export async function refreshPackageSubscriptionTopicMap(input: {
 		// a partial map that dropped subscribers.
 		return null
 	}
-	await writePackageSubscriptionTopicMap({
+	yield* writePackageSubscriptionTopicMap({
 		env: input.env,
 		map: scanned.map,
 	})
 	return scanned.map
-}
+})
 
 /**
  * Wake path: one KV get on hit; on miss, scan once, fill KV only when the
  * scan was complete and generation is unchanged, return the map.
  */
-export async function getOrFillPackageSubscriptionTopicMap(input: {
+export const getOrFillPackageSubscriptionTopicMap = Effect.fn(
+	'package-invocations.subscription-topic-cache.getOrFillPackageSubscriptionTopicMap',
+)(function* (input: {
 	env: SubscriptionTopicCacheEnv
 	baseUrl: string
 	userId: string
-}): Promise<PackageSubscriptionTopicMap> {
-	const cached = await readPackageSubscriptionTopicMap(input)
+}): Effect.fn.Return<PackageSubscriptionTopicMap, unknown> {
+	const cached = yield* readPackageSubscriptionTopicMap(input)
 	if (cached) return cached
-	const generation = await readPackageSubscriptionTopicGeneration(input)
-	const scanned = await scanPackageSubscriptionTopicMap({
+	const generation = yield* readPackageSubscriptionTopicGeneration(input)
+	const scanned = yield* scanPackageSubscriptionTopicMap({
 		...input,
 		generation,
 	})
 	if (scanned.manifestLoadFailures === 0) {
-		try {
-			await writePackageSubscriptionTopicMap({
-				env: input.env,
-				map: scanned.map,
-			})
-		} catch (error) {
-			console.warn('package-subscription-topic-map-write-failed', {
-				userId: input.userId,
-				error,
-			})
-		}
+		yield* writePackageSubscriptionTopicMap({
+			env: input.env,
+			map: scanned.map,
+		}).pipe(
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					console.warn('package-subscription-topic-map-write-failed', {
+						userId: input.userId,
+						error,
+					})
+				}),
+			),
+		)
 	}
 	return scanned.map
-}
+})
 
 /**
  * Resolve candidate package ids for a topic from the per-user map (hit or
  * miss-fill). When KV is unavailable, returns null so callers can fall back to
  * a full uncached scan.
  */
-export async function resolvePackageIdsForSubscriptionTopic(input: {
+export const resolvePackageIdsForSubscriptionTopic = Effect.fn(
+	'package-invocations.subscription-topic-cache.resolvePackageIdsForSubscriptionTopic',
+)(function* (input: {
 	env: SubscriptionTopicCacheEnv
 	baseUrl: string
 	userId: string
 	topic: string
-}): Promise<Array<string> | null> {
+}): Effect.fn.Return<Array<string> | null, unknown> {
 	if (!getSubscriptionTopicKv(input.env)) return null
-	const map = await getOrFillPackageSubscriptionTopicMap(input)
+	const map = yield* getOrFillPackageSubscriptionTopicMap(input)
 	return map.byTopic[input.topic] ?? []
-}
+})
 
-export async function listSavedPackagesForSubscriptionTopic(input: {
+export const listSavedPackagesForSubscriptionTopic = Effect.fn(
+	'package-invocations.subscription-topic-cache.listSavedPackagesForSubscriptionTopic',
+)(function* (input: {
 	env: SubscriptionTopicCacheEnv
 	baseUrl: string
 	userId: string
 	topic: string
-}): Promise<{
-	savedPackages: Array<SavedPackageRecord>
-	/**
-	 * True when the topic map was consulted (hit or miss-fill). False when KV
-	 * was unavailable and the caller must scan every saved package.
-	 */
-	usedTopicMap: boolean
-}> {
-	const packageIds = await resolvePackageIdsForSubscriptionTopic(input)
+}): Effect.fn.Return<
+	{
+		savedPackages: Array<SavedPackageRecord>
+		/**
+		 * True when the topic map was consulted (hit or miss-fill). False when KV
+		 * was unavailable and the caller must scan every saved package.
+		 */
+		usedTopicMap: boolean
+	},
+	unknown
+> {
+	const packageIds = yield* resolvePackageIdsForSubscriptionTopic(input)
 	if (packageIds === null) {
 		return { savedPackages: [], usedTopicMap: false }
 	}
 	if (packageIds.length === 0) {
 		return { savedPackages: [], usedTopicMap: true }
 	}
-	const savedPackages = await listSavedPackagesByIds(input.env.APP_DB, {
-		userId: input.userId,
-		packageIds,
-	})
+	const savedPackages = yield* legacy(
+		'package-registry.listSavedPackagesByIds',
+		() =>
+			listSavedPackagesByIds(input.env.APP_DB, {
+				userId: input.userId,
+				packageIds,
+			}),
+	)
 	return { savedPackages, usedTopicMap: true }
-}
+})
 
 /**
  * Read the topic map when present and generation-current. Returns `null` when
  * KV is unavailable, the key is missing, or the map is stale.
  */
-export async function tryReadPackageSubscriptionTopicMap(input: {
+export const tryReadPackageSubscriptionTopicMap = Effect.fn(
+	'package-invocations.subscription-topic-cache.tryReadPackageSubscriptionTopicMap',
+)(function* (input: {
 	env: SubscriptionTopicCacheEnv
 	userId: string
-}): Promise<PackageSubscriptionTopicMap | null> {
+}): Effect.fn.Return<PackageSubscriptionTopicMap | null, unknown> {
 	if (!getSubscriptionTopicKv(input.env)) return null
-	return await readPackageSubscriptionTopicMap(input)
-}
+	return yield* readPackageSubscriptionTopicMap(input)
+})
 
 /**
  * Write a wake-built map only when it matches the current generation and the
  * scan had no manifest failures. Returns whether the write was attempted.
  */
-export async function fillPackageSubscriptionTopicMapFromWakeScan(input: {
+export const fillPackageSubscriptionTopicMapFromWakeScan = Effect.fn(
+	'package-invocations.subscription-topic-cache.fillPackageSubscriptionTopicMapFromWakeScan',
+)(function* (input: {
 	env: SubscriptionTopicCacheEnv
 	userId: string
 	generation: number
 	byTopic: Record<string, Array<string>>
 	manifestLoadFailures: number
-}) {
+}): Effect.fn.Return<boolean, unknown> {
 	if (input.manifestLoadFailures > 0) return false
-	await writePackageSubscriptionTopicMap({
+	const cachedAt = DateTime.formatIso(yield* DateTime.now)
+	yield* writePackageSubscriptionTopicMap({
 		env: input.env,
 		map: {
 			version: packageSubscriptionTopicMapVersion,
 			userId: input.userId,
 			generation: input.generation,
 			byTopic: input.byTopic,
-			cachedAt: new Date().toISOString(),
+			cachedAt,
 		},
 	})
 	return true
-}
+})

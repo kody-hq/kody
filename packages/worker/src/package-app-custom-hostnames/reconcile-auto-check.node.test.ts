@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { dirname, join } from 'node:path'
@@ -9,7 +11,7 @@ import type * as StatusNotice from './status-notice.ts'
 
 const notifyOwnersOfCustomHostnameStatus = vi.fn<
 	typeof StatusNotice.notifyOwnersOfCustomHostnameStatus
->(async () => ({ recipients: 1, delivered: 1 }))
+>(() => Effect.succeed({ recipients: 1, delivered: 1 }))
 
 vi.mock('./status-notice.ts', () => ({
 	notifyOwnersOfCustomHostnameStatus: (
@@ -17,7 +19,11 @@ vi.mock('./status-notice.ts', () => ({
 	) => notifyOwnersOfCustomHostnameStatus(...args),
 }))
 
-const { reconcilePackageAppCustomHostnames } = await import('./reconcile.ts')
+const { reconcilePackageAppCustomHostnames: reconcileEffect } =
+	await import('./reconcile.ts')
+const reconcilePackageAppCustomHostnames = (
+	...args: Parameters<typeof reconcileEffect>
+) => runEdge(reconcileEffect(...args))
 
 const migrationsDir = join(
 	dirname(fileURLToPath(import.meta.url)),

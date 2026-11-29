@@ -1,3 +1,5 @@
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
 export type PackageCapabilityApprovalRow = {
@@ -41,19 +43,22 @@ function mapRow(row: Record<string, unknown>): PackageCapabilityApprovalRecord {
 	}
 }
 
-export async function insertPackageCapabilityApproval(
+export const insertPackageCapabilityApproval = Effect.fn(
+	'package-capabilities.capability-approvals-repo.insertPackageCapabilityApproval',
+)(function* (
 	db: D1Database,
 	row: Omit<PackageCapabilityApprovalRow, 'created_at'> & {
 		created_at?: string
 	},
-): Promise<PackageCapabilityApprovalRecord> {
+) {
 	const createdAt = row.created_at ?? row.approved_at
 	// Approving the commit that already serves marks it served now; a commit
 	// still building (including a first build, with no serving pointer yet)
 	// is marked when its serving advance lands.
-	await db
-		.prepare(
-			`INSERT INTO package_capability_approvals (
+	yield* d1('package-capability-approvals.insert', () =>
+		db
+			.prepare(
+				`INSERT INTO package_capability_approvals (
 				id, package_id, owner_user_id, published_commit, fingerprint,
 				capability_set_json, dependency_snapshot_json,
 				approved_by_user_id, approved_at, created_at, served_at
@@ -63,47 +68,54 @@ export async function insertPackageCapabilityApproval(
 				WHERE package.id = ? AND source.user_id = ?
 					AND source.serving_commit = ?${andLiveDeletedAtSql('package')}${andLiveDeletedAtSql('source')}
 			))`,
-		)
-		.bind(
-			row.id,
-			row.package_id,
-			row.owner_user_id,
-			row.published_commit,
-			row.fingerprint,
-			row.capability_set_json,
-			row.dependency_snapshot_json,
-			row.approved_by_user_id,
-			row.approved_at,
-			createdAt,
-			row.approved_at,
-			row.package_id,
-			row.owner_user_id,
-			row.published_commit,
-		)
-		.run()
+			)
+			.bind(
+				row.id,
+				row.package_id,
+				row.owner_user_id,
+				row.published_commit,
+				row.fingerprint,
+				row.capability_set_json,
+				row.dependency_snapshot_json,
+				row.approved_by_user_id,
+				row.approved_at,
+				createdAt,
+				row.approved_at,
+				row.package_id,
+				row.owner_user_id,
+				row.published_commit,
+			)
+			.run(),
+	)
 	return mapRow({ ...row, created_at: createdAt })
-}
+})
 
-export async function getLatestPackageCapabilityApproval(
+export const getLatestPackageCapabilityApproval = Effect.fn(
+	'package-capabilities.capability-approvals-repo.getLatestPackageCapabilityApproval',
+)(function* (
 	db: D1Database,
 	input: { packageId: string; ownerUserId: string },
-): Promise<PackageCapabilityApprovalRecord | null> {
-	const row = await db
-		.prepare(
-			`SELECT id, package_id, owner_user_id, published_commit, fingerprint,
+) {
+	const row = yield* d1('package-capability-approvals.get-latest', () =>
+		db
+			.prepare(
+				`SELECT id, package_id, owner_user_id, published_commit, fingerprint,
 				capability_set_json, dependency_snapshot_json,
 				approved_by_user_id, approved_at, created_at
 			FROM package_capability_approvals
 			WHERE package_id = ? AND owner_user_id = ?
 			ORDER BY approved_at DESC
 			LIMIT 1`,
-		)
-		.bind(input.packageId, input.ownerUserId)
-		.first()
+			)
+			.bind(input.packageId, input.ownerUserId)
+			.first(),
+	)
 	return row ? mapRow(row) : null
-}
+})
 
-export async function updatePackageCapabilityApprovalSnapshot(
+export const updatePackageCapabilityApprovalSnapshot = Effect.fn(
+	'package-capabilities.capability-approvals-repo.updatePackageCapabilityApprovalSnapshot',
+)(function* (
 	db: D1Database,
 	input: {
 		id: string
@@ -112,37 +124,41 @@ export async function updatePackageCapabilityApprovalSnapshot(
 		approvedByUserId: string
 		approvedAt: string
 	},
-): Promise<PackageCapabilityApprovalRecord | null> {
-	await db
-		.prepare(
-			`UPDATE package_capability_approvals
+) {
+	yield* d1('package-capability-approvals.update-snapshot', () =>
+		db
+			.prepare(
+				`UPDATE package_capability_approvals
 			SET dependency_snapshot_json = ?,
 				capability_set_json = ?,
 				approved_by_user_id = ?,
 				approved_at = ?
 			WHERE id = ?`,
-		)
-		.bind(
-			input.dependencySnapshotJson,
-			input.capabilitySetJson,
-			input.approvedByUserId,
-			input.approvedAt,
-			input.id,
-		)
-		.run()
-	const row = await db
-		.prepare(
-			`SELECT id, package_id, owner_user_id, published_commit, fingerprint,
+			)
+			.bind(
+				input.dependencySnapshotJson,
+				input.capabilitySetJson,
+				input.approvedByUserId,
+				input.approvedAt,
+				input.id,
+			)
+			.run(),
+	)
+	const row = yield* d1('package-capability-approvals.get-by-id', () =>
+		db
+			.prepare(
+				`SELECT id, package_id, owner_user_id, published_commit, fingerprint,
 				capability_set_json, dependency_snapshot_json,
 				approved_by_user_id, approved_at, created_at
 			FROM package_capability_approvals
 			WHERE id = ?
 			LIMIT 1`,
-		)
-		.bind(input.id)
-		.first()
+			)
+			.bind(input.id)
+			.first(),
+	)
 	return row ? mapRow(row) : null
-}
+})
 
 export function isEmptyDependencySnapshotJson(raw: string | null | undefined) {
 	if (!raw) return true
@@ -150,7 +166,9 @@ export function isEmptyDependencySnapshotJson(raw: string | null | undefined) {
 	return trimmed === '' || trimmed === '{}'
 }
 
-export async function findPackageCapabilityApprovalByFingerprint(
+export const findPackageCapabilityApprovalByFingerprint = Effect.fn(
+	'package-capabilities.capability-approvals-repo.findPackageCapabilityApprovalByFingerprint',
+)(function* (
 	db: D1Database,
 	input: {
 		packageId: string
@@ -158,11 +176,14 @@ export async function findPackageCapabilityApprovalByFingerprint(
 		fingerprint: string
 		publishedCommit?: string
 	},
-): Promise<PackageCapabilityApprovalRecord | null> {
+) {
 	if (input.publishedCommit) {
-		const row = await db
-			.prepare(
-				`SELECT id, package_id, owner_user_id, published_commit, fingerprint,
+		const row = yield* d1(
+			'package-capability-approvals.find-by-fingerprint-commit',
+			() =>
+				db
+					.prepare(
+						`SELECT id, package_id, owner_user_id, published_commit, fingerprint,
 					capability_set_json, dependency_snapshot_json,
 					approved_by_user_id, approved_at, created_at
 				FROM package_capability_approvals
@@ -170,30 +191,35 @@ export async function findPackageCapabilityApprovalByFingerprint(
 					AND fingerprint = ? AND published_commit = ?
 				ORDER BY approved_at DESC
 				LIMIT 1`,
-			)
-			.bind(
-				input.packageId,
-				input.ownerUserId,
-				input.fingerprint,
-				input.publishedCommit,
-			)
-			.first()
+					)
+					.bind(
+						input.packageId,
+						input.ownerUserId,
+						input.fingerprint,
+						input.publishedCommit,
+					)
+					.first(),
+		)
 		return row ? mapRow(row) : null
 	}
-	const row = await db
-		.prepare(
-			`SELECT id, package_id, owner_user_id, published_commit, fingerprint,
+	const row = yield* d1(
+		'package-capability-approvals.find-by-fingerprint',
+		() =>
+			db
+				.prepare(
+					`SELECT id, package_id, owner_user_id, published_commit, fingerprint,
 				capability_set_json, dependency_snapshot_json,
 				approved_by_user_id, approved_at, created_at
 			FROM package_capability_approvals
 			WHERE package_id = ? AND owner_user_id = ? AND fingerprint = ?
 			ORDER BY approved_at DESC
 			LIMIT 1`,
-		)
-		.bind(input.packageId, input.ownerUserId, input.fingerprint)
-		.first()
+				)
+				.bind(input.packageId, input.ownerUserId, input.fingerprint)
+				.first(),
+	)
 	return row ? mapRow(row) : null
-}
+})
 
 /**
  * The approval anonymous visitors run (ADR 0069): the serving commit's own
@@ -201,15 +227,18 @@ export async function findPackageCapabilityApprovalByFingerprint(
  * approvals marked `served_at` qualify there, so a commit still building, or
  * one superseded before it served, never reaches visitors.
  */
-export async function getServedPackageCapabilityApproval(
+export const getServedPackageCapabilityApproval = Effect.fn(
+	'package-capabilities.capability-approvals-repo.getServedPackageCapabilityApproval',
+)(function* (
 	db: D1Database,
 	input: { packageId: string; ownerUserId: string; sourceId: string },
-): Promise<PackageCapabilityApprovalRecord | null> {
+) {
 	const servingCommitSql =
 		'COALESCE(source.serving_commit, source.published_commit)'
-	const row = await db
-		.prepare(
-			`SELECT approval.id, approval.package_id, approval.owner_user_id,
+	const row = yield* d1('package-capability-approvals.get-served', () =>
+		db
+			.prepare(
+				`SELECT approval.id, approval.package_id, approval.owner_user_id,
 				approval.published_commit, approval.fingerprint,
 				approval.capability_set_json, approval.dependency_snapshot_json,
 				approval.approved_by_user_id, approval.approved_at, approval.created_at
@@ -231,11 +260,12 @@ export async function getServedPackageCapabilityApproval(
 				approval.served_at DESC,
 				approval.approved_at DESC
 			LIMIT 1`,
-		)
-		.bind(input.sourceId, input.packageId, input.ownerUserId)
-		.first()
+			)
+			.bind(input.sourceId, input.packageId, input.ownerUserId)
+			.first(),
+	)
 	return row ? mapRow(row) : null
-}
+})
 
 /**
  * Insert an approval for `row.published_commit` only while that commit is
@@ -292,20 +322,24 @@ export function prepareCarriedForwardPackageCapabilityApproval(
  * right after the serving-pointer advance, so it marks nothing when the
  * advance lost its compare-and-set.
  */
-export async function hasPackageCapabilityApprovalForCommit(
+export const hasPackageCapabilityApprovalForCommit = Effect.fn(
+	'package-capabilities.capability-approvals-repo.hasPackageCapabilityApprovalForCommit',
+)(function* (
 	db: D1Database,
 	input: { packageId: string; ownerUserId: string; publishedCommit: string },
-): Promise<boolean> {
-	const row = await db
-		.prepare(
-			`SELECT 1 FROM package_capability_approvals
+) {
+	const row = yield* d1('package-capability-approvals.has-for-commit', () =>
+		db
+			.prepare(
+				`SELECT 1 FROM package_capability_approvals
 			WHERE package_id = ? AND owner_user_id = ? AND published_commit = ?
 			LIMIT 1`,
-		)
-		.bind(input.packageId, input.ownerUserId, input.publishedCommit)
-		.first()
+			)
+			.bind(input.packageId, input.ownerUserId, input.publishedCommit)
+			.first(),
+	)
 	return row != null
-}
+})
 
 export function prepareMarkServedPackageCapabilityApprovals(
 	db: D1Database,

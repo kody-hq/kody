@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import * as needsClosure from '#worker/credentials/credential-needs-closure.ts'
@@ -12,9 +13,13 @@ import {
 	setupPackageCredentialMappingFixture,
 } from '#worker/test-support/package-credential-mapping-fixture.ts'
 import {
-	computePackageCapabilitySet,
+	computePackageCapabilitySet as computePackageCapabilitySetEffect,
 	mergeOwnNeedsOntoClosure,
 } from './compute-package-capability-set.ts'
+
+const computePackageCapabilitySet = (
+	...args: Parameters<typeof computePackageCapabilitySetEffect>
+) => runEdge(computePackageCapabilitySetEffect(...args))
 
 const mocks = vi.hoisted(() => ({
 	loadPackageManifestBySourceId: vi.fn(),

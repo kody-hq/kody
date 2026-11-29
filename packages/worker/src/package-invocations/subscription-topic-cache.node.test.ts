@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
@@ -21,15 +22,40 @@ vi.mock('#worker/package-registry/source.ts', () =>
 const {
 	buildPackageSubscriptionTopicGenerationKey,
 	buildPackageSubscriptionTopicMapKey,
-	bumpPackageSubscriptionTopicGeneration,
-	getOrFillPackageSubscriptionTopicMap,
-	invalidatePackageSubscriptionTopicMap,
-	readPackageSubscriptionTopicMap,
-	refreshPackageSubscriptionTopicMap,
-	writePackageSubscriptionTopicMap,
+	bumpPackageSubscriptionTopicGeneration:
+		bumpPackageSubscriptionTopicGenerationEffect,
+	getOrFillPackageSubscriptionTopicMap:
+		getOrFillPackageSubscriptionTopicMapEffect,
+	invalidatePackageSubscriptionTopicMap:
+		invalidatePackageSubscriptionTopicMapEffect,
+	readPackageSubscriptionTopicMap: readPackageSubscriptionTopicMapEffect,
+	refreshPackageSubscriptionTopicMap: refreshPackageSubscriptionTopicMapEffect,
+	writePackageSubscriptionTopicMap: writePackageSubscriptionTopicMapEffect,
 } = await import('./subscription-topic-cache.ts')
-const { loadMatchingPackageSubscriptions } =
-	await import('./admin-package-subscriptions.ts')
+const bumpPackageSubscriptionTopicGeneration = (
+	...args: Parameters<typeof bumpPackageSubscriptionTopicGenerationEffect>
+) => runEdge(bumpPackageSubscriptionTopicGenerationEffect(...args))
+const getOrFillPackageSubscriptionTopicMap = (
+	...args: Parameters<typeof getOrFillPackageSubscriptionTopicMapEffect>
+) => runEdge(getOrFillPackageSubscriptionTopicMapEffect(...args))
+const invalidatePackageSubscriptionTopicMap = (
+	...args: Parameters<typeof invalidatePackageSubscriptionTopicMapEffect>
+) => runEdge(invalidatePackageSubscriptionTopicMapEffect(...args))
+const readPackageSubscriptionTopicMap = (
+	...args: Parameters<typeof readPackageSubscriptionTopicMapEffect>
+) => runEdge(readPackageSubscriptionTopicMapEffect(...args))
+const refreshPackageSubscriptionTopicMap = (
+	...args: Parameters<typeof refreshPackageSubscriptionTopicMapEffect>
+) => runEdge(refreshPackageSubscriptionTopicMapEffect(...args))
+const writePackageSubscriptionTopicMap = (
+	...args: Parameters<typeof writePackageSubscriptionTopicMapEffect>
+) => runEdge(writePackageSubscriptionTopicMapEffect(...args))
+const {
+	loadMatchingPackageSubscriptions: loadMatchingPackageSubscriptionsEffect,
+} = await import('./admin-package-subscriptions.ts')
+const loadMatchingPackageSubscriptions = (
+	...args: Parameters<typeof loadMatchingPackageSubscriptionsEffect>
+) => runEdge(loadMatchingPackageSubscriptionsEffect(...args))
 
 function createKv() {
 	const store = new Map<string, string>()

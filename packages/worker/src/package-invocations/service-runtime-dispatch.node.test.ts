@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as packageSourceModule from '#worker/package-registry/source.ts'
@@ -6,7 +7,10 @@ import {
 	consoleWarn,
 } from '#worker/test-support/console-spies.ts'
 import { sessionRequestLineage } from '#worker/test-support/request-context.ts'
-import { deliverPackageEvent } from './service.ts'
+import { deliverPackageEvent as deliverPackageEventEffect } from './service.ts'
+const deliverPackageEvent = (
+	...args: Parameters<typeof deliverPackageEventEffect>
+) => runEdge(deliverPackageEventEffect(...args))
 import {
 	packageInvocationsRepoMockModule as repoMockModule,
 	createDatabase,

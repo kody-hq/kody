@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { DatabaseSync } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
@@ -7,17 +8,36 @@ import {
 	utf8ByteLength,
 } from '@kody-internal/shared/backup-restore-safety.ts'
 import { publishBuildRetentionMs, publishOffloadLimits } from './policy.ts'
-import { sha256Hex } from './module-hashes.ts'
+import { sha256Hex as sha256HexEffect } from './module-hashes.ts'
 import {
-	authenticatePublishBuildTicket,
-	reservePublishBuildChunk,
+	authenticatePublishBuildTicket as authenticatePublishBuildTicketEffect,
+	reservePublishBuildChunk as reservePublishBuildChunkEffect,
 	publishBuildBlobKey,
 	publishBuildDocumentKey,
-	purgeExpiredPublishBuilds,
-	readPublishBuildDocument,
-	sealPublishBuild,
-	finishPublishBuild,
+	purgeExpiredPublishBuilds as purgeExpiredPublishBuildsEffect,
+	readPublishBuildDocument as readPublishBuildDocumentEffect,
+	sealPublishBuild as sealPublishBuildEffect,
+	finishPublishBuild as finishPublishBuildEffect,
 } from './store.ts'
+const sha256Hex = (...args: Parameters<typeof sha256HexEffect>) =>
+	runEdge(sha256HexEffect(...args))
+const authenticatePublishBuildTicket = (
+	...args: Parameters<typeof authenticatePublishBuildTicketEffect>
+) => runEdge(authenticatePublishBuildTicketEffect(...args))
+const reservePublishBuildChunk = (
+	...args: Parameters<typeof reservePublishBuildChunkEffect>
+) => runEdge(reservePublishBuildChunkEffect(...args))
+const purgeExpiredPublishBuilds = (
+	...args: Parameters<typeof purgeExpiredPublishBuildsEffect>
+) => runEdge(purgeExpiredPublishBuildsEffect(...args))
+const readPublishBuildDocument = (
+	...args: Parameters<typeof readPublishBuildDocumentEffect>
+) => runEdge(readPublishBuildDocumentEffect(...args))
+const sealPublishBuild = (...args: Parameters<typeof sealPublishBuildEffect>) =>
+	runEdge(sealPublishBuildEffect(...args))
+const finishPublishBuild = (
+	...args: Parameters<typeof finishPublishBuildEffect>
+) => runEdge(finishPublishBuildEffect(...args))
 
 function memoryBucket() {
 	const objects = new Map<string, string>()

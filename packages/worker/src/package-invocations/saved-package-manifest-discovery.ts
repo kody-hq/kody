@@ -1,4 +1,6 @@
 import { chunkArray } from '@kody-internal/shared/chunk.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import {
 	loadPackageManifestForSource,
 	loadPackageSourceRowsForUser,
@@ -8,7 +10,6 @@ import type {
 	SavedPackageRecord,
 } from '#worker/package-registry/types.ts'
 import { toUnheldSourceView } from '#worker/repo/serving-commit.ts'
-import type { EntitySourceRow } from '#worker/repo/types.ts'
 
 const savedPackageManifestDiscoveryConcurrency = 5
 
@@ -17,19 +18,38 @@ export type LoadedManifestForSavedPackage = {
 	manifest: AuthoredPackageJson
 }
 
-export async function mapSettledInChunks<T, TResult>(
+export const mapSettledInChunks = Effect.fn(
+	'package-invocations.saved-package-manifest-discovery.mapSettledInChunks',
+)(function* <T, TResult>(
 	items: ReadonlyArray<T>,
-	mapper: (item: T) => Promise<TResult>,
+	mapper: (item: T) => Effect.Effect<TResult, unknown>,
 ) {
 	const results: Array<PromiseSettledResult<TResult>> = []
 	for (const itemChunk of chunkArray(
 		items,
 		savedPackageManifestDiscoveryConcurrency,
 	)) {
-		results.push(...(await Promise.allSettled(itemChunk.map(mapper))))
+		const chunkResults = yield* Effect.forEach(
+			itemChunk,
+			(item) =>
+				mapper(item).pipe(
+					Effect.map((value): PromiseSettledResult<TResult> => ({
+						status: 'fulfilled',
+						value,
+					})),
+					Effect.catch((reason) =>
+						Effect.succeed<PromiseSettledResult<TResult>>({
+							status: 'rejected',
+							reason,
+						}),
+					),
+				),
+			{ concurrency: 'unbounded' },
+		)
+		results.push(...chunkResults)
 	}
 	return results
-}
+})
 
 /**
  * Prefetch every saved package source row in one `IN (…)` (KODY-BC), then
@@ -43,44 +63,63 @@ export async function mapSettledInChunks<T, TResult>(
  * publish/refresh topic-map scan so both paths issue one `entity_sources`
  * query instead of ceil(N/5) sequential `IN`s.
  */
-export async function loadManifestsForSavedPackages(input: {
+export const loadManifestsForSavedPackages = Effect.fn(
+	'package-invocations.saved-package-manifest-discovery.loadManifestsForSavedPackages',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV'>
 	userId: string
 	savedPackages: ReadonlyArray<SavedPackageRecord>
-}): Promise<Array<PromiseSettledResult<LoadedManifestForSavedPackage>>> {
+}): Effect.fn.Return<
+	Array<PromiseSettledResult<LoadedManifestForSavedPackage>>,
+	never
+> {
 	if (input.savedPackages.length === 0) return []
 
-	let sourcesById: Map<string, EntitySourceRow>
-	try {
-		sourcesById = await loadPackageSourceRowsForUser({
-			env: input.env,
-			userId: input.userId,
-			sourceIds: input.savedPackages.map(
-				(savedPackage) => savedPackage.sourceId,
-			),
-		})
-	} catch (error) {
+	const sourcesAttempt = yield* legacy(
+		'package-registry.loadPackageSourceRowsForUser',
+		() =>
+			loadPackageSourceRowsForUser({
+				env: input.env,
+				userId: input.userId,
+				sourceIds: input.savedPackages.map(
+					(savedPackage) => savedPackage.sourceId,
+				),
+			}),
+	).pipe(
+		Effect.map((value) => ({ ok: true as const, value })),
+		Effect.catch((error) => Effect.succeed({ ok: false as const, error })),
+	)
+	if (!sourcesAttempt.ok) {
 		return input.savedPackages.map(() => ({
 			status: 'rejected',
-			reason: error,
+			reason: sourcesAttempt.error,
 		}))
 	}
+	const sourcesById = sourcesAttempt.value
 
-	return await mapSettledInChunks(input.savedPackages, async (savedPackage) => {
-		const source = sourcesById.get(savedPackage.sourceId)
-		if (!source) {
-			throw new Error(
-				`Saved package source "${savedPackage.sourceId}" was not found.`,
+	return yield* mapSettledInChunks(input.savedPackages, (savedPackage) =>
+		Effect.gen(function* () {
+			const source = sourcesById.get(savedPackage.sourceId)
+			if (!source) {
+				return yield* Effect.fail(
+					new Error(
+						`Saved package source "${savedPackage.sourceId}" was not found.`,
+					),
+				)
+			}
+			const loaded = yield* legacy(
+				'package-registry.loadPackageManifestForSource',
+				() =>
+					loadPackageManifestForSource({
+						env: input.env as Env,
+						userId: input.userId,
+						source: toUnheldSourceView(source),
+					}),
 			)
-		}
-		const loaded = await loadPackageManifestForSource({
-			env: input.env as Env,
-			userId: input.userId,
-			source: toUnheldSourceView(source),
-		})
-		return {
-			savedPackage,
-			manifest: loaded.manifest,
-		} satisfies LoadedManifestForSavedPackage
-	})
-}
+			return {
+				savedPackage,
+				manifest: loaded.manifest,
+			} satisfies LoadedManifestForSavedPackage
+		}),
+	)
+})

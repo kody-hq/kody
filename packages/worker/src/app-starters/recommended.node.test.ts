@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import { listRecommendedAppStarters } from './service.ts'
@@ -19,19 +20,21 @@ const row = (packageId: string, rank: number) => ({
 })
 
 test('a stalled starter list read returns no recommendations within the budget', async () => {
-	mocks.listAppStarterRows.mockReturnValue(new Promise(() => {}))
+	mocks.listAppStarterRows.mockReturnValue(Effect.never)
 	await expect(
-		listRecommendedAppStarters(env, { budgetMs: 5 }),
+		Effect.runPromise(listRecommendedAppStarters(env, { budgetMs: 5 })),
 	).resolves.toEqual([])
 })
 
 test('a failed batch resolves with the starters validated so far instead of throwing', async () => {
 	consoleError.mockImplementation(() => {})
-	mocks.listAppStarterRows.mockResolvedValue([row('pkg-1', 1), row('pkg-2', 2)])
-	mocks.getOrgBySlug.mockRejectedValue(new Error('database unavailable'))
-	await expect(listRecommendedAppStarters(env, { limit: 1 })).resolves.toEqual(
-		[],
+	mocks.listAppStarterRows.mockReturnValue(
+		Effect.succeed([row('pkg-1', 1), row('pkg-2', 2)]),
 	)
+	mocks.getOrgBySlug.mockRejectedValue(new Error('database unavailable'))
+	await expect(
+		Effect.runPromise(listRecommendedAppStarters(env, { limit: 1 })),
+	).resolves.toEqual([])
 	expect(consoleError).toHaveBeenCalledWith(
 		'app-starters-recommendation-batch-failed',
 		expect.any(Error),

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 
 vi.mock('#app/package-app-origin.ts', () => ({
@@ -24,11 +25,13 @@ const env = {
 } as unknown as Env
 
 function resolve(address: string) {
-	return resolveAppAddress({
-		env,
-		address,
-		appBaseUrl: 'https://kody.example',
-	})
+	return Effect.runPromise(
+		resolveAppAddress({
+			env,
+			address,
+			appBaseUrl: 'https://kody.example',
+		}),
+	)
 }
 
 test('an app address names the owning org as @org/app or as a hosted URL', async () => {

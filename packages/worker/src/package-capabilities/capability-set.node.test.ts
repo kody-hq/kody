@@ -1,11 +1,16 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { expect, test } from 'vitest'
 import {
 	capabilitySetsEqual,
 	dedupeCapabilityEntries,
-	fingerprintCapabilityEntries,
+	fingerprintCapabilityEntries as fingerprintCapabilityEntriesEffect,
 	visitorCredentialIdsByNeedKey,
 } from './capability-set.ts'
+
+const fingerprintCapabilityEntries = (
+	...args: Parameters<typeof fingerprintCapabilityEntriesEffect>
+) => runEdge(fingerprintCapabilityEntriesEffect(...args))
 
 test('fingerprint ignores via paths and display names', async () => {
 	const first = await fingerprintCapabilityEntries([
