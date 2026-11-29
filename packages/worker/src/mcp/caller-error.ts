@@ -21,6 +21,7 @@ const mcpCallerErrorName = 'McpCallerError'
  * Durable Object and service-binding RPC rebuilds a thrown McpCallerError as a
  * plain Error, and `enhanced_error_serialization` keeps its `name`, so a
  * refusal raised inside a RepoSession or publish isolate is still recognized.
+ * Permanent: RPC does not carry the class across the boundary.
  */
 export function isMcpCallerError(error: unknown) {
 	return getErrorCauseChain(error).some(
