@@ -170,6 +170,7 @@ export async function collectWaitingSignals(input: {
 		contextNoticesProbe,
 		heldPublishesProbe,
 		appsWithoutRunsAsProbe,
+		appCallsDeniedProbe,
 		sessionAnalyticsChoice,
 	] = await Promise.all([
 		readOnboardingChecklistDismissed({
@@ -229,6 +230,17 @@ export async function collectWaitingSignals(input: {
 					user.stableUserId,
 					user.personId,
 					packages.ok ? packages.value : [],
+				),
+			),
+		),
+		packagesRead.then((packages) =>
+			probe(() =>
+				appCallsDenied(
+					env,
+					user.stableUserId,
+					user.personId,
+					packages.ok ? packages.value : [],
+					now.getTime(),
 				),
 			),
 		),
@@ -293,6 +305,7 @@ export async function collectWaitingSignals(input: {
 		appsWithoutRunsAs: appsWithoutRunsAsProbe.ok
 			? appsWithoutRunsAsProbe.value
 			: [],
+		appCallsDenied: appCallsDeniedProbe.ok ? appCallsDeniedProbe.value : [],
 		pendingEmailChange,
 		errorRate,
 		entitlementCaps,
@@ -526,6 +539,57 @@ async function appsWithoutRunsAs(
 			? [{ id: pkg.id, name: pkg.name, message: runsAs.message }]
 			: [],
 	)
+}
+
+const appCallDeniedWindowDays = 7
+
+/**
+ * Owners only: calls an app's hidden publisher profile was denied in the last
+ * week that its grants have not been set again since (ADR 0104).
+ */
+async function appCallsDenied(
+	env: WaitingEnv,
+	orgId: string,
+	personId: string,
+	packages: Awaited<ReturnType<typeof listSavedPackagesByUserId>>,
+	now: number,
+) {
+	const apps = new Map(
+		packages.filter((pkg) => pkg.hasApp).map((pkg) => [pkg.id, pkg]),
+	)
+	if (apps.size === 0) return []
+	const binding = await loadOrgBindingForOrg(env.APP_DB, personId, orgId)
+	if (binding?.role !== 'owner') return []
+	const since = new Date(now - appCallDeniedWindowDays * 86_400_000)
+		.toISOString()
+		.slice(0, 10)
+	const { results } = await env.APP_DB.prepare(
+		`SELECT r.package_id, r.call_name
+		 FROM package_app_authority_rejections r
+		 LEFT JOIN package_app_authority a
+			ON a.package_id = r.package_id AND a.owner_id = r.owner_id
+		 WHERE r.owner_id = ? AND r.difference_kind = 'profile_denied'
+			AND r.day >= ?
+		 GROUP BY r.package_id, r.call_name
+		 HAVING max(r.last_seen_at) > coalesce(max(a.profile_grants_applied_at), '')
+		 ORDER BY max(r.last_seen_at) DESC
+		 LIMIT 20`,
+	)
+		.bind(orgId, since)
+		.all<{ package_id: string; call_name: string }>()
+	return results.flatMap((row) => {
+		const pkg = apps.get(row.package_id)
+		return pkg
+			? [
+					{
+						id: pkg.id,
+						name: pkg.name,
+						kodyId: pkg.kodyId,
+						callName: row.call_name,
+					},
+				]
+			: []
+	})
 }
 
 function lockedSavedPackages(

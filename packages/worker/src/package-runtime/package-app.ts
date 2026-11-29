@@ -217,8 +217,11 @@ import {
 import {
 	PackageAppCapabilityNotDeclaredError,
 	PackageAppCapabilityUnavailableError,
+	type PackageAppAuthorityRejectionKind,
 	schedulePackageAppAuthorityRejection,
 } from './package-app-authority-rejections.ts'
+import { AuthorizationError } from '#worker/authorization/authorize.ts'
+import { PackageAppSiteAccessDeniedError } from '#mcp/capabilities/triggered-site-access.ts'
 import {
 	findLivePackageAppOauthGrant,
 	notePackageAppOauthGrantUse,
@@ -283,6 +286,15 @@ export const packageAppSandboxBridgeMethods = [
 
 type PackageAppSandboxBridgeMethod =
 	(typeof packageAppSandboxBridgeMethods)[number]
+
+/** A refusal of the app's hidden publisher profile, which its owner can fix. */
+function isProfileDenial(error: unknown) {
+	if (error instanceof PackageAppSiteAccessDeniedError) return true
+	return (
+		error instanceof AuthorizationError &&
+		(error.code === 'profile_grant' || error.code === 'profile_inactive')
+	)
+}
 
 function isPackageAppSandboxBridgeMethod(
 	name: unknown,
@@ -1847,6 +1859,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 	private async noteHardRejection(
 		callName: string,
 		visitTicket: string | null | undefined,
+		kind: PackageAppAuthorityRejectionKind = 'capability_not_declared',
 	) {
 		let visitor: RuntimePackageAppVisitor | null = null
 		try {
@@ -1858,7 +1871,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 				ownerId: this.ctx.props.userId,
 				packageId: this.ctx.props.packageId,
 				callName,
-				kind: 'capability_not_declared',
+				kind,
 				visitorId: visitor?.userId ?? null,
 			},
 			waitUntil: (promise) => this.ctx.waitUntil(promise),
@@ -1916,6 +1929,12 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		} catch (error) {
 			if (error instanceof PackageAppCapabilityNotDeclaredError) {
 				await this.noteHardRejection(input.callName, input.visitTicket)
+			} else if (isProfileDenial(error)) {
+				await this.noteHardRejection(
+					input.callName,
+					input.visitTicket,
+					'profile_denied',
+				)
 			}
 			throw error
 		}

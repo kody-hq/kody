@@ -44,6 +44,7 @@ import {
 	loadPackageAppProfileGrantNeeds,
 	loadPackageAppProfileSiteRoleNeed,
 	setPackageAppProfileSiteRole,
+	markPackageAppProfileGrantsApplied,
 	packageAppProfileGrantsMissing,
 	loadPublisherAccess,
 	PackageAppProfileGrantsMissingError,
@@ -316,6 +317,7 @@ export async function reconcilePackageAppProfile(input: {
 		now,
 	})
 	await setPackageAppProfileSiteRole({ db, orgId, profileId, siteRole, now })
+	await markPackageAppProfileGrantsApplied({ db, orgId, packageId, now })
 	await auditAddedProfileGrants({
 		env,
 		orgId,
@@ -465,6 +467,12 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 		orgId: input.orgId,
 		profileId: profile.profileId,
 		siteRole,
+		now: new Date().toISOString(),
+	})
+	await markPackageAppProfileGrantsApplied({
+		db,
+		orgId: input.orgId,
+		packageId: input.packageId,
 		now: new Date().toISOString(),
 	})
 	await auditAddedProfileGrants({

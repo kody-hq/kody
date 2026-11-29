@@ -134,3 +134,44 @@ test('a refusal that is not about declaration fails without a hard rejection, an
 	expect(run).toHaveBeenCalledTimes(1)
 	expect(scheduled.rejections).toEqual([])
 })
+
+test('a profile denial records a profile_denied rejection for the owner waiting item', async () => {
+	const { PackageAppSiteAccessDeniedError } =
+		await import('#mcp/capabilities/triggered-site-access.ts')
+	for (const denied of [
+		new AuthorizationError({
+			code: 'profile_grant',
+			permission: 'secret:read',
+			orgId: null,
+			resource: null,
+			message: 'no grant',
+		}),
+		new AuthorizationError({
+			code: 'profile_inactive',
+			permission: 'secret:read',
+			orgId: null,
+			resource: null,
+			message: 'revoked',
+		}),
+		new PackageAppSiteAccessDeniedError('no site role'),
+	]) {
+		const runWithAuthority = createBridge()
+		await expect(
+			runWithAuthority({
+				callName: 'secretList',
+				storageId: null,
+				visitTicket: null,
+				run: async () => {
+					throw denied
+				},
+			}),
+		).rejects.toBe(denied)
+		expect(scheduled.rejections).toEqual([
+			expect.objectContaining({
+				packageId: 'pkg-example-app',
+				callName: 'secretList',
+				kind: 'profile_denied',
+			}),
+		])
+	}
+})

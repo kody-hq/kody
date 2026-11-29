@@ -28,6 +28,7 @@ export const waitingItemKinds = [
 	'publish-lock',
 	'publish-held',
 	'app-runs-as',
+	'app-call-denied',
 	'email-change',
 	'entitlement',
 	'error-rate',
@@ -169,6 +170,14 @@ type WaitingAppRunsAsSignal = {
 	message: string
 }
 
+/** A package app call its hidden publisher profile was denied. */
+type WaitingAppCallDeniedSignal = {
+	id: string
+	name: string
+	kodyId: string
+	callName: string
+}
+
 type WaitingEntitlementCapSignal = {
 	resource: string
 	label: string
@@ -186,6 +195,7 @@ export type WaitingSignals = {
 	lockedPackages: Array<WaitingLockedPackageSignal>
 	heldPublishes?: Array<WaitingHeldPublishSignal>
 	appsWithoutRunsAs?: Array<WaitingAppRunsAsSignal>
+	appCallsDenied?: Array<WaitingAppCallDeniedSignal>
 	pendingEmailChange: string | null
 	/** Open (untriaged) Activity errors vs runs in the Activity window. */
 	errorRate: { errorCount: number; eventCount: number } | null
@@ -226,15 +236,16 @@ const kindRank: Record<WaitingItemKind, number> = {
 	'publish-lock': 5,
 	'publish-held': 6,
 	'app-runs-as': 7,
-	'email-change': 8,
-	entitlement: 9,
-	'error-rate': 10,
-	onboarding: 11,
-	'first-use': 12,
-	'context-misconfigured': 13,
-	'context-elevation': 14,
-	'context-open-shell': 15,
-	'session-analytics-choice': 16,
+	'app-call-denied': 8,
+	'email-change': 9,
+	entitlement: 10,
+	'error-rate': 11,
+	onboarding: 12,
+	'first-use': 13,
+	'context-misconfigured': 14,
+	'context-elevation': 15,
+	'context-open-shell': 16,
+	'session-analytics-choice': 17,
 }
 
 const firstUseRank = Object.fromEntries(
@@ -434,6 +445,27 @@ export function buildWaitingItems(
 			doLabel: 'See who apps run as',
 			href: appRunsAsDocHref,
 			severity: 'block',
+		})
+	}
+
+	for (const denied of signals.appCallsDenied ?? []) {
+		const scope = packageScopeFromNameOrOwner({
+			packageName: denied.name,
+			ownerUsername: signals.username,
+			kodyId: denied.kodyId,
+		})
+		items.push({
+			id: `app-call-denied:${denied.id}:${denied.callName}`,
+			kind: 'app-call-denied',
+			title: `${denied.name} was denied ${denied.callName}`,
+			why: 'The app acts for its publisher, and its access does not cover this call, or the publisher no longer has that access. Approve its access, or publish it again as the person the app should act as.',
+			who: 'you',
+			doLabel: 'Review access',
+			href: routes.communityPackageApproveCapabilities.href({
+				username: scope?.ownerUsername ?? signals.username,
+				kodyId: scope?.kodyId ?? denied.kodyId,
+			}),
+			severity: 'degraded',
 		})
 	}
 
