@@ -11,6 +11,7 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
+import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { deriveWaitingItems as deriveWaitingItemsEffect } from './derive-waiting.ts'
 
@@ -47,6 +48,7 @@ test('every org that has not answered asks its Owners and Admins once, from crea
 	const env = {
 		APP_DB: db,
 		BUNDLE_ARTIFACTS_KV: createMemoryKvNamespace().kv,
+		...createInMemoryUserMeterEnv().env,
 	} as unknown as Env
 	const audit = createTestOrgAuditWriter()
 

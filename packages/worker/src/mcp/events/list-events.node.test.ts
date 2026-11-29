@@ -133,11 +133,13 @@ function arrange() {
 		]),
 	)
 	mocks.loadPackageManifestBySourceId.mockImplementation(
-		async (input: { sourceId: string }) => {
-			const manifest = manifestsBySourceId.get(input.sourceId)
-			if (!manifest) throw new Error(`unknown source ${input.sourceId}`)
-			return { manifest }
-		},
+		(input: { sourceId: string }) =>
+			Effect.suspend(() => {
+				const manifest = manifestsBySourceId.get(input.sourceId)
+				return manifest
+					? Effect.succeed({ manifest })
+					: Effect.fail(new Error(`unknown source ${input.sourceId}`))
+			}),
 	)
 	return createCallerContext()
 }
@@ -227,11 +229,13 @@ test('a package whose manifest fails to load is skipped and logged', async () =>
 	consoleWarn.mockImplementation(() => {})
 	const callerContext = arrange()
 	mocks.loadPackageManifestBySourceId.mockImplementation(
-		async (input: { sourceId: string }) => {
+		(input: { sourceId: string }) => {
 			if (input.sourceId === 'source-pkg-alerts') {
-				throw new Error('artifact missing')
+				return Effect.fail(new Error('artifact missing'))
 			}
-			return { manifest: manifestsBySourceId.get(input.sourceId) }
+			return Effect.succeed({
+				manifest: manifestsBySourceId.get(input.sourceId),
+			})
 		},
 	)
 	const sources = await listMcpEventSources({ env, callerContext })

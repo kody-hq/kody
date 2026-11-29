@@ -136,6 +136,7 @@ const supported = { 'io.modelcontextprotocol/skills': {} }
 beforeEach(async () => {
 	kvStore.clear()
 	for (const mock of Object.values(mocks)) mock.mockReset()
+	mocks.recordRead.mockReturnValue(Effect.void)
 	const record = {
 		id: 'pkg-1',
 		userId: ownerIdFromStored('user-1'),

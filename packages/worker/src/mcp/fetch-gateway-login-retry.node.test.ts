@@ -86,10 +86,10 @@ const props = {
 const resolvePlacement = vi.hoisted(() => vi.fn())
 const recordRetried = vi.hoisted(() =>
 	vi.fn(
-		async (
+		(
 			_env: unknown,
 			_input: { sessionId: string; rejected: boolean },
-		) => {},
+		): Effect.Effect<void, unknown> => Effect.void,
 	),
 )
 vi.mock(
@@ -319,7 +319,7 @@ test('the retried session records whether the host refused it again', async () =
 test('a failed backoff record never fails a completed retry', async () => {
 	resolvePlacement.mockReset()
 	recordRetried.mockClear()
-	recordRetried.mockRejectedValueOnce(new Error('D1 unavailable'))
+	recordRetried.mockReturnValueOnce(Effect.fail(new Error('D1 unavailable')))
 	resolvePlacement
 		.mockResolvedValueOnce(loginPlacement('dummy-access-1', 'session-1'))
 		.mockResolvedValueOnce(loginPlacement('dummy-access-2', 'session-2'))

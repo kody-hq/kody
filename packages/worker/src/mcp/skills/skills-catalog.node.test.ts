@@ -132,6 +132,7 @@ beforeEach(() => {
 			),
 	)
 	mocks.readIndex.mockReturnValue(Effect.succeed(null))
+	mocks.writeIndex.mockReturnValue(Effect.void)
 	mocks.loadSource.mockReturnValue(
 		Effect.succeed({
 			files: packageFiles,

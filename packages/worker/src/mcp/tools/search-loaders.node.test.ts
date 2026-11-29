@@ -27,12 +27,15 @@ vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => {
 			input: Parameters<typeof actual.computeEffectivePermissions>[0],
 		) =>
 			mocks.access
-				? Promise.resolve(mocks.access)
+				? Effect.succeed(mocks.access)
 				: actual.computeEffectivePermissions(input),
 		runWithRequestPermissions: <T>(
 			ctx: Parameters<typeof actual.runWithRequestPermissions>[0],
 			run: () => Promise<T>,
-		) => (mocks.access ? run() : actual.runWithRequestPermissions(ctx, run)),
+		) =>
+			mocks.access
+				? Effect.promise(run)
+				: actual.runWithRequestPermissions(ctx, run),
 	}
 })
 

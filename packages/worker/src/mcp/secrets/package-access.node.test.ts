@@ -1,7 +1,7 @@
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
 	parsePackageAccessRequiredBatchMessage,
@@ -54,6 +54,10 @@ vi.mock('./service.ts', () => ({
 vi.mock('#worker/orgs/repo.ts', () => ({
 	getOrgById: (...args: Array<unknown>) => mockModule.getOrgById(...args),
 }))
+
+beforeEach(() => {
+	mockModule.getOrgById.mockReturnValue(Effect.succeed(null))
+})
 
 const {
 	assertCanSetSecrets: assertCanSetSecretsEffect,
@@ -239,6 +243,7 @@ test('package secret access authorizes the stamp package, not the importing run'
 			name: '@user/importer',
 		},
 		{ ...communityFork, forkedPackageId: 'pkg-2', targetKodyId: 'importer' },
+		{ packageLoads: 2 },
 	)
 	const importerRun = { sessionId: null, packageId: 'pkg-2' }
 	await expect(
@@ -285,7 +290,9 @@ test("package secret access does not resolve another org's package", async () =>
 
 test('package secret access shares one package load across concurrent use checks (KODY-9K)', async () => {
 	clearLookups()
-	mockModule.getSavedPackageById.mockReturnValue(Effect.succeed(savedPackage))
+	mockModule.getSavedPackageById.mockReturnValue(
+		Effect.promise(async () => savedPackage),
+	)
 	mockModule.getCommunityForkByForkedPackageId.mockReturnValue(
 		Effect.succeed(null),
 	)
