@@ -383,10 +383,17 @@ unstampable patterns. This module yields a publish gate failure for `index.ts`
 (computed integration/secret names and `|scope=`). Literal `kody.mcp.linear` is
 reported by this codemod as `kody.mcp` and is stampable once a `kind: "mcp"`
 slot is declared; dynamic `kody.mcp[variable]` in a scanned module fails the
-stamp gate. Modules over 256 KiB that no server runtime root reaches are omitted
-from those AST walks (`omitOversizedClientCredentialStampModules`) so prebuilt
-client bundles do not blow the Durable Object CPU budget. Server modules are
-walked whatever their size:
+stamp gate. A module is omitted from those AST walks
+(`omitOversizedClientCredentialStampModules`) only by its path: it sits under
+the declared `kody.app.assets` directory, under the directory of the
+`kody.app.client` entry (when no server module lives there), or under a build
+output directory (`dist`, `build`, `out`, `.output`), no server runtime root
+reaches it, and it is over 256 KiB. That keeps prebuilt client bundles from
+blowing the Durable Object CPU budget. Every other module is walked whatever its
+size, and one that cannot be walked fails the check with its path. Larger trees
+are walked in throwaway isolates, and the cloud keeps each module's result
+(keyed by its content and `credentialScanCacheVersion`) so the next check walks
+only what changed. Server modules are walked whatever their size:
 
 ```ts
 import { createAuthenticatedFetch, kody } from 'kody:runtime'
@@ -728,6 +735,18 @@ while both still serve.
 - Everything else `0019` reports (mount paths, build-time bases, browser
   storage, cookie scope, origin checks, PWA scope) stays with the owner.
 - Uses `applyMode: 'published-only'`.
+
+### `0021-detect-fork-upstream-updated-subscription`
+
+Scan-only count of packages whose `package.json#kody.subscriptions` still
+declares `community.fork.upstream_updated`. `transform` never changes a file:
+the topic's payload and fan-out differ from `follow.published`, so owners move
+their handler by hand. `applyMode: 'published-only'`, so a package whose default
+branch has moved past its published commit is scanned on its published tree.
+Count subscribers with `adminPackageCodemodScan` (`codemodId`
+`0021-detect-fork-upstream-updated-subscription`); the topic is removed once a
+scan reports zero. See
+[planned breaking changes](./planned-breaking-changes.md#communityforkupstream_updated).
 
 ## Engine
 

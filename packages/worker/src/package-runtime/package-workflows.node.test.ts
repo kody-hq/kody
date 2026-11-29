@@ -7,6 +7,11 @@ import type {
 	RequestLineage,
 } from '@kody-internal/shared/request-context.ts'
 import { sessionRequestLineage } from '#worker/test-support/request-context.ts'
+import {
+	reconciledPushPublishWorkflowCode,
+	reconciledPushPublishWorkflowName,
+} from '#worker/jobs/reconciled-push-publish.constants.ts'
+import { publishBuildContextRunDeadlineMs } from '#worker/publish-offload/policy.ts'
 import type * as PackageInvocationsService from '#worker/package-invocations/service.ts'
 import type * as RunKodyRegistry from '#mcp/run-kody-registry.ts'
 import type * as RunRecordsServiceModule from '#worker/run-records/service.ts'
@@ -46,6 +51,27 @@ vi.mock('#worker/package-invocations/service.ts', () => ({
 	invokePackageExport: (
 		...args: Parameters<typeof PackageInvocationsService.invokePackageExport>
 	) => invocationMocks.invokePackageExport(...args),
+}))
+
+const publishRunMocks = vi.hoisted(() => ({
+	routeDurablePublishBuild: vi.fn(),
+	publishReconciledPush: vi.fn(),
+	backOffReconciledPush: vi.fn(),
+}))
+
+vi.mock('#worker/publish-offload/durable-publish-route.ts', () => ({
+	routeDurablePublishBuild: (...args: Array<unknown>) =>
+		publishRunMocks.routeDurablePublishBuild(...args),
+}))
+
+vi.mock('#worker/jobs/reconciled-push-publish.ts', async (original) => ({
+	...(await original<
+		typeof import('#worker/jobs/reconciled-push-publish.ts')
+	>()),
+	publishReconciledPush: (...args: Array<unknown>) =>
+		publishRunMocks.publishReconciledPush(...args),
+	backOffReconciledPush: (...args: Array<unknown>) =>
+		publishRunMocks.backOffReconciledPush(...args),
 }))
 
 vi.mock('#mcp/run-kody-registry.ts', () => ({
@@ -1354,4 +1380,223 @@ test('the final failed attempt notifies subscribers and closes stopped attempts 
 		runRecordMocks.closeStoppedWorkflowAttemptRuns.mock.lastCall?.[0],
 	).toMatchObject({ workflowId: created.id, outcome: 'failed' })
 	invocationMocks.runModuleWithRegistry.mockReset()
+})
+
+const publishPackageContext = {
+	packageId: 'package-1',
+	kodyId: 'demo',
+	sourceId: 'source-1',
+}
+
+async function queuePublishRun(params: Record<string, unknown>) {
+	runRecordMocks.resetProjections()
+	publishRunMocks.routeDurablePublishBuild.mockReset()
+	const invoke = invocationMocks.runModuleWithRegistry
+	invoke.mockReset()
+	invoke.mockResolvedValue({ result: { status: 'published' }, logs: [] })
+	const { step, attempts } = createRetryingStep()
+	const queued = await queueWorkflow(
+		{
+			code: durablePublishWorkflowCode,
+			workflowName: 'packagePublishExternalPush',
+			runAt,
+			idempotencyKey: 'publish-route',
+			params,
+		},
+		publishPackageContext,
+		{ step },
+	)
+	const run = () =>
+		queued.run({
+			...(queued.queued.params as Record<string, unknown>),
+			enqueuedCommit: 'commit-new',
+		})
+	return { ...queued, run, step, attempts, invoke }
+}
+
+test('a durable publish routes its build in its own step and publishes with the build a context sealed', async () => {
+	const { run, step, invoke } = await queuePublishRun({
+		package_id: 'package-1',
+		context: 'laptop',
+	})
+	publishRunMocks.routeDurablePublishBuild.mockResolvedValueOnce('build-1')
+	await run()
+	expect(publishRunMocks.routeDurablePublishBuild).toHaveBeenCalledWith(
+		expect.objectContaining({
+			ownerUserId: ownerIdFromStored('user-1'),
+			packageId: 'package-1',
+			sourceId: 'source-1',
+			commit: 'commit-new',
+			requestedContext: 'laptop',
+			// Routing follows the person who started the run.
+			callerContext: expect.objectContaining({
+				request: expect.objectContaining({
+					actor: expect.objectContaining({ userId: 'user-1' }),
+				}),
+			}),
+		}),
+	)
+	// The step outlasts a context build and never starts a second one.
+	expect(step.do).toHaveBeenCalledWith(
+		'route publish build',
+		{
+			retries: expect.objectContaining({ limit: 0 }),
+			timeout: publishBuildContextRunDeadlineMs + 60_000,
+		},
+		expect.any(Function),
+	)
+	expect(invoke.mock.calls[0]?.[3]).toEqual({
+		package_id: 'package-1',
+		context: 'laptop',
+		publish_build_id: 'build-1',
+		expected_head: 'commit-new',
+	})
+})
+
+test('a durable publish routed to Kody cloud publishes without a build id', async () => {
+	const { run, invoke } = await queuePublishRun({ package_id: 'package-1' })
+	publishRunMocks.routeDurablePublishBuild.mockResolvedValueOnce(null)
+	await run()
+	expect(invoke.mock.calls[0]?.[3]).toEqual({
+		package_id: 'package-1',
+		expected_head: 'commit-new',
+	})
+})
+
+test.each([
+	['an uploaded build', { publish_build_id: 'build-uploaded' }],
+	['the cloud named', { context: 'cloud' }],
+])('a durable publish with %s does not route', async (_, params) => {
+	const { run, invoke } = await queuePublishRun(params)
+	await run()
+	expect(publishRunMocks.routeDurablePublishBuild).not.toHaveBeenCalled()
+	expect(invoke.mock.calls[0]?.[3]).toEqual({
+		...params,
+		expected_head: 'commit-new',
+	})
+})
+
+test('a durable publish whose routing is refused fails once with the refusal and never publishes', async () => {
+	const { created, run, attempts, invoke } = await queuePublishRun({
+		context: 'laptop',
+	})
+	publishRunMocks.routeDurablePublishBuild.mockRejectedValueOnce(
+		new Error('Package "demo" is bound to execution context "laptop"'),
+	)
+	await expect(run()).rejects.toBeInstanceOf(NonRetryableError)
+	expect(attempts.get('route publish build')).toBe(1)
+	expect(invoke).not.toHaveBeenCalled()
+	expect(findRun(created.id)).toMatchObject({
+		status: 'errored',
+		lastError: expect.stringContaining('bound to execution context'),
+	})
+})
+
+const reconcileLineage: RequestLineage = {
+	actor: null,
+	attribution: {
+		kind: 'automation',
+		source: 'event',
+		sourceId: 'artifacts-reconcile',
+	},
+	credential: {
+		kind: 'platform-event',
+		id: 'artifacts-reconcile',
+		orgId: ownerIdFromStored('user-1'),
+		scopes: null,
+	},
+	membership: null,
+}
+
+const reconciledPushParams = {
+	source_id: 'source-1',
+	package_id: 'package-1',
+	commit: 'commit-new',
+	base_url: 'https://app.example.com',
+	pusher: 'user-pusher',
+}
+
+async function queueReconciledPush(lineage: RequestLineage) {
+	runRecordMocks.resetProjections()
+	publishRunMocks.publishReconciledPush.mockReset()
+	publishRunMocks.backOffReconciledPush.mockReset()
+	invocationMocks.runModuleWithRegistry.mockReset()
+	const { step, attempts } = createRetryingStep()
+	const queued = await queueWorkflow(
+		{
+			code: reconciledPushPublishWorkflowCode,
+			workflowName: reconciledPushPublishWorkflowName,
+			runAt,
+			idempotencyKey: 'reconciled-push',
+			params: reconciledPushParams,
+		},
+		null,
+		{ step, lineage },
+	)
+	return { ...queued, step, attempts }
+}
+
+test('a reconciled push run publishes in one native step and completes', async () => {
+	const { created, run, step } = await queueReconciledPush(reconcileLineage)
+	publishRunMocks.publishReconciledPush.mockResolvedValueOnce({
+		status: 'published',
+		commit: 'commit-new',
+	})
+	await expect(run()).resolves.toEqual({
+		status: 'published',
+		commit: 'commit-new',
+	})
+	expect(publishRunMocks.publishReconciledPush).toHaveBeenCalledWith(
+		expect.objectContaining({
+			userId: ownerIdFromStored('user-1'),
+			params: reconciledPushParams,
+		}),
+	)
+	expect(step.do).toHaveBeenCalledWith(
+		'publish pushed head',
+		{ retries: expect.objectContaining({ limit: 0 }), timeout: '10 minutes' },
+		expect.any(Function),
+	)
+	expect(invocationMocks.runModuleWithRegistry).not.toHaveBeenCalled()
+	expect(publishRunMocks.backOffReconciledPush).not.toHaveBeenCalled()
+	expect(findRun(created.id)).toMatchObject({ status: 'complete' })
+})
+
+test('a reconciled push run that dies backs its head off and fails without a second publish', async () => {
+	const { created, run, attempts } = await queueReconciledPush(reconcileLineage)
+	publishRunMocks.publishReconciledPush.mockRejectedValue(
+		new Error('step timed out'),
+	)
+	await expect(run()).rejects.toThrow('step timed out')
+	expect(attempts.get('publish pushed head')).toBe(1)
+	expect(publishRunMocks.backOffReconciledPush).toHaveBeenCalledWith(
+		expect.objectContaining({ params: reconciledPushParams }),
+	)
+	expect(findRun(created.id)).toMatchObject({ status: 'errored' })
+})
+
+test('a reconciled push run that did not publish fails so the same head can be dispatched again', async () => {
+	const { created, run } = await queueReconciledPush(reconcileLineage)
+	publishRunMocks.publishReconciledPush.mockResolvedValueOnce({
+		status: 'checks_failed',
+		commit: 'commit-new',
+	})
+	await expect(run()).rejects.toBeInstanceOf(NonRetryableError)
+	// The publish already recorded the failed head.
+	expect(publishRunMocks.backOffReconciledPush).not.toHaveBeenCalled()
+	expect(findRun(created.id)).toMatchObject({
+		status: 'errored',
+		lastError: 'Publishing pushed commit commit-new returned checks_failed.',
+	})
+})
+
+test('a run a person starts with the reconciled push name and code is ordinary inline code, not a publish', async () => {
+	const { run } = await queueReconciledPush(sessionRequestLineage('user-1'))
+	invocationMocks.runModuleWithRegistry.mockResolvedValueOnce({
+		result: null,
+		logs: [],
+	})
+	await run()
+	expect(publishRunMocks.publishReconciledPush).not.toHaveBeenCalled()
+	expect(invocationMocks.runModuleWithRegistry).toHaveBeenCalledTimes(1)
 })

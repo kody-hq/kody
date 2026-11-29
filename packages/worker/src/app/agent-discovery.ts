@@ -512,15 +512,9 @@ export function buildNotFoundMarkdown(origin: string): string {
 	].join('\n')
 }
 
-export {
-	buildHomeSoftwareApplicationJsonLd,
-	homeSoftwareApplicationJsonLdScriptText,
-	kodyCanonicalMarketingOrigin,
-} from '#universal/home-json-ld.ts'
-
 /**
- * CSP `script-src` hash for {@link homeSoftwareApplicationJsonLdScriptText}
- * at {@link kodyCanonicalMarketingOrigin}. Recompute if that JSON changes.
+ * CSP `script-src` hash for `homeSoftwareApplicationJsonLdScriptText` in
+ * `#universal/home-json-ld.ts`. Recompute if that JSON changes.
  */
 export const homeSoftwareApplicationJsonLdCspHash =
 	"'sha256-M+uP/HENbGxRZOWd2/4MlETEUXL/WxQUaUi79Pg3bMw='"

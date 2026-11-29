@@ -180,18 +180,18 @@ test('account export includes newsletter consent and never-chosen defaults', asy
 	const { sqlite, db } = createMigratedDbWithUser()
 	const initial = await exportFor({ APP_DB: db } as Env)
 	expect(d1Table(initial, 'users').rows[0]).toMatchObject({
-		whats_new_email_opt_in: 0,
-		whats_new_email_opt_in_updated_at: null,
-		whats_new_email_opt_in_source: null,
+		marketing_email_opt_in: 0,
+		marketing_email_opt_in_updated_at: null,
+		marketing_email_opt_in_source: null,
 	})
 	sqlite.exec(
-		`UPDATE users SET whats_new_email_opt_in = 1, whats_new_email_opt_in_updated_at = '2026-11-14T00:00:00.000Z', whats_new_email_opt_in_source = 'email_link'`,
+		`UPDATE users SET marketing_email_opt_in = 1, marketing_email_opt_in_updated_at = '2026-11-14T00:00:00.000Z', marketing_email_opt_in_source = 'email_link'`,
 	)
 	const updated = await exportFor({ APP_DB: db } as Env)
 	expect(d1Table(updated, 'users').rows[0]).toMatchObject({
-		whats_new_email_opt_in: 1,
-		whats_new_email_opt_in_updated_at: '2026-11-14T00:00:00.000Z',
-		whats_new_email_opt_in_source: 'email_link',
+		marketing_email_opt_in: 1,
+		marketing_email_opt_in_updated_at: '2026-11-14T00:00:00.000Z',
+		marketing_email_opt_in_source: 'email_link',
 	})
 })
 

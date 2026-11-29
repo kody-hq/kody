@@ -21,7 +21,7 @@ setup, see [Subscriptions and events](./package-subscriptions.md).
   [sent](./admin-events.md#email.system-message.sent-admins),
   [feedback](./admin-events.md#platform.feedback.submitted-admins).
 - **Newsletter and community:**
-  [consent](./admin-events.md#whats_new.consent.changed-admins),
+  [consent](./admin-events.md#marketing.consent.changed-admins),
   [activity](./admin-events.md#community.activity.recorded-admins),
   [listing publishes](./admin-events.md#community.listing.published-admins).
 - **Incidents and fleet health:**
@@ -78,7 +78,7 @@ notifications, and the `adminSystemEmailGet` capability for full contents.
 ## `email.system-message.sent` (admins)
 
 A successful `adminSystemEmailSend` / `sendSystemEmail` or
-`adminWhatsNewEmailSend` / `sendNewsletterEmail` fans
+`adminMarketingEmailSend` / `sendNewsletterEmail` fans
 `email.system-message.sent` to packages saved by users who hold the admin role
 at dispatch time. This includes sends from the `@kentcdodds/system-email`
 utility and raw capability calls. A non-admin package may declare the topic, but
@@ -187,11 +187,11 @@ automatically rerunning; the DLQ is the recovery surface. Terminal handler
 execution failures are isolated without preventing attempts for sibling
 subscribers.
 
-## `whats_new.consent.changed` (admins)
+## `marketing.consent.changed` (admins)
 
-Every What's New in Kody consent or recipient change made on the site writes a
-`whats_new_consent_outbox` row and enqueues a durable
-`whats_new.consent.changed` attempt, so a newsletter package can keep its own
+Every marketing opt-in or recipient change made on the site writes a
+`marketing_consent_outbox` row and enqueues a durable
+`marketing.consent.changed` attempt, so a newsletter package can keep its own
 consent ledger current without polling.
 
 The payload carries subscriber addresses. The Queue consumer selects packages
@@ -207,17 +207,17 @@ Sources that emit it:
 - an account whose address was just verified, with its sign-up checkbox choice
   (`signup`) or no choice (`opted_in: null`): password sign-up, OAuth sign-up, a
   claimed guest, and an admin marking an address verified
-- `adminWhatsNewOptInSet` with source `admin`
+- `adminMarketingOptInSet` with source `admin`
 - a verified email change, with the account's current choice, so the
   subscriber's address stays current
 
-`adminWhatsNewOptInSet` with source `email_link` does not emit: that call is the
-newsletter package reporting a choice it already recorded. It passes
+`adminMarketingOptInSet` with source `email_link` does not emit: that call is
+the newsletter package reporting a choice it already recorded. It passes
 `occurred_at` so the site keeps the time the person made the choice.
 
 ```ts
-type WhatsNewConsentChangedEvent = {
-	event: 'whats_new.consent.changed'
+type MarketingConsentChangedEvent = {
+	event: 'marketing.consent.changed'
 	event_id: string
 	subscriber: { stable_user_id: string; email: string; username: string }
 	consent: {

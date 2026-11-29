@@ -39,6 +39,7 @@ import { Route as PendingVerificationRouteImport } from './routes/pending-verifi
 import { Route as PricingRouteImport } from './routes/pricing'
 import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
+import { Route as RestoreAccountRouteImport } from './routes/restore-account'
 import { Route as RobotsDottxtRouteImport } from './routes/robots[.]txt'
 import { Route as SentryTunnelRouteImport } from './routes/sentry-tunnel'
 import { Route as SessionRouteImport } from './routes/session'
@@ -472,6 +473,11 @@ const PrivacyRoute = PrivacyRouteImport.update({
 const ResetPasswordRoute = ResetPasswordRouteImport.update({
   id: '/reset-password',
   path: '/reset-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const RestoreAccountRoute = RestoreAccountRouteImport.update({
+  id: '/restore-account',
+  path: '/restore-account',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RobotsDottxtRoute = RobotsDottxtRouteImport.update({
@@ -2092,6 +2098,7 @@ export interface FileRoutesByFullPath {
   '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/restore-account': typeof RestoreAccountRoute
   '/robots.txt': typeof RobotsDottxtRoute
   '/sentry-tunnel': typeof SentryTunnelRoute
   '/session': typeof SessionRoute
@@ -2407,6 +2414,7 @@ export interface FileRoutesByTo {
   '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/restore-account': typeof RestoreAccountRoute
   '/robots.txt': typeof RobotsDottxtRoute
   '/sentry-tunnel': typeof SentryTunnelRoute
   '/session': typeof SessionRoute
@@ -2725,6 +2733,7 @@ export interface FileRoutesById {
   '/pricing': typeof PricingRoute
   '/privacy': typeof PrivacyRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/restore-account': typeof RestoreAccountRoute
   '/robots.txt': typeof RobotsDottxtRoute
   '/sentry-tunnel': typeof SentryTunnelRoute
   '/session': typeof SessionRoute
@@ -3043,6 +3052,7 @@ export interface FileRouteTypes {
     | '/pricing'
     | '/privacy'
     | '/reset-password'
+    | '/restore-account'
     | '/robots.txt'
     | '/sentry-tunnel'
     | '/session'
@@ -3358,6 +3368,7 @@ export interface FileRouteTypes {
     | '/pricing'
     | '/privacy'
     | '/reset-password'
+    | '/restore-account'
     | '/robots.txt'
     | '/sentry-tunnel'
     | '/session'
@@ -3675,6 +3686,7 @@ export interface FileRouteTypes {
     | '/pricing'
     | '/privacy'
     | '/reset-password'
+    | '/restore-account'
     | '/robots.txt'
     | '/sentry-tunnel'
     | '/session'
@@ -3993,6 +4005,7 @@ export interface RootRouteChildren {
   PricingRoute: typeof PricingRoute
   PrivacyRoute: typeof PrivacyRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
+  RestoreAccountRoute: typeof RestoreAccountRoute
   RobotsDottxtRoute: typeof RobotsDottxtRoute
   SentryTunnelRoute: typeof SentryTunnelRoute
   SessionRoute: typeof SessionRoute
@@ -4324,6 +4337,13 @@ declare module '@tanstack/react-router' {
       path: '/reset-password'
       fullPath: '/reset-password'
       preLoaderRoute: typeof ResetPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/restore-account': {
+      id: '/restore-account'
+      path: '/restore-account'
+      fullPath: '/restore-account'
+      preLoaderRoute: typeof RestoreAccountRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/robots.txt': {
@@ -6804,6 +6824,7 @@ const rootRouteChildren: RootRouteChildren = {
   PricingRoute: PricingRoute,
   PrivacyRoute: PrivacyRoute,
   ResetPasswordRoute: ResetPasswordRoute,
+  RestoreAccountRoute: RestoreAccountRoute,
   RobotsDottxtRoute: RobotsDottxtRoute,
   SentryTunnelRoute: SentryTunnelRoute,
   SessionRoute: SessionRoute,

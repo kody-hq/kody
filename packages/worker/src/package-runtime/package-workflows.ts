@@ -42,6 +42,12 @@ import {
 	getEntitySourceByIdForUser,
 	markEntitySourcePendingExternalReconcile,
 } from '#worker/repo/entity-sources.ts'
+import {
+	isReconcileLineage,
+	reconciledPushPublishWorkflowCode,
+	reconciledPushPublishWorkflowName,
+} from '#worker/jobs/reconciled-push-publish.constants.ts'
+import { publishBuildContextRunDeadlineMs } from '#worker/publish-offload/policy.ts'
 import { isPublishConcurrencyCallerMessage } from '#worker/repo/publish-concurrency-caller-error.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { packageWorkflowInvocationSource } from './package-invocation-sources.ts'
@@ -354,6 +360,20 @@ function isPackageCheckWorkflow(
 	)
 }
 
+function isReconciledPushPublishWorkflow(
+	payload: DynamicCallableWorkflowPayload,
+): payload is Extract<
+	DynamicCallableWorkflowPayload,
+	{ sourceType: 'inline' }
+> {
+	return (
+		payload.sourceType === 'inline' &&
+		payload.workflowName === reconciledPushPublishWorkflowName &&
+		payload.code === reconciledPushPublishWorkflowCode &&
+		isReconcileLineage(payload.lineage)
+	)
+}
+
 function shouldSuggestOffloadingPublish(
 	payload: DynamicCallableWorkflowPayload,
 ) {
@@ -368,6 +388,17 @@ function isPublishComputeFailure(
 	const message = getErrorMessage(error)
 	if (message.includes(publishOutsideCloudAdvice())) return false
 	return /timed out|CPU time|memory limit|compute limit/i.test(message)
+}
+
+/** Sits past the routed context run's own deadline, so that one reports. */
+const publishRouteStepDoConfig: WorkflowStepDoConfig = {
+	retries: { limit: 0, delay: '30 seconds' },
+	timeout: publishBuildContextRunDeadlineMs + 60_000,
+}
+
+const reconciledPushPublishStepDoConfig: WorkflowStepDoConfig = {
+	retries: { limit: 0, delay: '30 seconds' },
+	timeout: '10 minutes',
 }
 
 const packageWorkflowTokenId = 'internal:package-workflows'
@@ -2062,9 +2093,12 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 					event.instanceId,
 					typedStep,
 				)) as unknown as JsonValue
-			} else
+			} else if (isReconciledPushPublishWorkflow(payload)) {
+				result = await this.runReconciledPushPublish(payload, typedStep)
+			} else {
+				const runPayload = await this.withRoutedPublishBuild(payload, typedStep)
 				result = await typedStep.do(
-					payload.sourceType === 'package'
+					runPayload.sourceType === 'package'
 						? 'invoke saved package workflow export'
 						: 'execute inline workflow code',
 					workflowStepDoConfig,
@@ -2080,15 +2114,15 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 							})
 						}
 						try {
-							if (payload.sourceType === 'package') {
+							if (runPayload.sourceType === 'package') {
 								return await this.invokePackageWorkflowExport(
-									payload,
+									runPayload,
 									event.instanceId,
 									stepCtx,
 								)
 							}
 							return await this.invokeInlineWorkflowCode(
-								payload,
+								runPayload,
 								event.instanceId,
 								stepCtx,
 							)
@@ -2102,6 +2136,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 						}
 					},
 				)
+			}
 		} catch (error) {
 			await updateWorkflowRunStatus({
 				env: this.env,
@@ -2153,6 +2188,116 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 			startedAtMs,
 			outcome: 'success',
 		})
+		return result
+	}
+
+	/**
+	 * A publish run picks where it builds here, in its own step, so the call
+	 * that dispatched it returned without waiting on a context build. The step
+	 * outlasts a context build, and is not retried: a second attempt would
+	 * start a second build.
+	 */
+	private async withRoutedPublishBuild(
+		payload: DynamicCallableWorkflowPayload,
+		typedStep: DynamicCallableWorkflowStep,
+	): Promise<DynamicCallableWorkflowPayload> {
+		if (payload.sourceType !== 'inline' || !isPublishWorkflow(payload)) {
+			return payload
+		}
+		const { packageContext, enqueuedCommit, params } = payload
+		const requestedContext =
+			typeof params?.['context'] === 'string' ? params['context'] : null
+		if (
+			params?.['publish_build_id'] ||
+			requestedContext === 'cloud' ||
+			!payload.lineage.actor ||
+			!packageContext?.sourceId ||
+			!enqueuedCommit
+		) {
+			return payload
+		}
+		const sourceId = packageContext.sourceId
+		const buildId = await typedStep.do(
+			'route publish build',
+			publishRouteStepDoConfig,
+			async () => {
+				const { routeDurablePublishBuild } =
+					await import('#worker/publish-offload/durable-publish-route.ts')
+				try {
+					return await routeDurablePublishBuild({
+						env: this.env,
+						callerContext: createMcpCallerContext({
+							baseUrl: getAppBaseUrl({ env: this.env }),
+							executionOrigin: 'background',
+							user: await resolveBackgroundMcpUser(
+								this.env.APP_DB,
+								payload.userId,
+							),
+							source: await workflowRequestSource(this.env.APP_DB, payload),
+						}),
+						ownerUserId: payload.userId,
+						packageId: packageContext.packageId,
+						packageName: packageContext.kodyId,
+						sourceId,
+						commit: enqueuedCommit,
+						requestedContext,
+					})
+				} catch (error) {
+					throw terminalWorkflowStepError(getErrorMessage(error), error)
+				}
+			},
+		)
+		if (typeof buildId !== 'string') return payload
+		return { ...payload, params: { ...params, publish_build_id: buildId } }
+	}
+
+	/**
+	 * The publish runs once: a retry would repeat a publish that already
+	 * failed its checks or ran out of time. A run that dies backs its HEAD off
+	 * so the reconcile job does not start it again on the next tick.
+	 */
+	private async runReconciledPushPublish(
+		payload: Extract<DynamicCallableWorkflowPayload, { sourceType: 'inline' }>,
+		typedStep: DynamicCallableWorkflowStep,
+	): Promise<JsonValue> {
+		const {
+			backOffReconciledPush,
+			publishReconciledPush,
+			readReconciledPushPublishParams,
+			reconciledPushRefusalReason,
+		} = await import('#worker/jobs/reconciled-push-publish.ts')
+		const params = readReconciledPushPublishParams(payload.params)
+		let result: Awaited<ReturnType<typeof publishReconciledPush>>
+		try {
+			result = (await typedStep.do(
+				'publish pushed head',
+				reconciledPushPublishStepDoConfig,
+				async () =>
+					await publishReconciledPush({
+						env: this.env,
+						userId: payload.userId,
+						params,
+					}),
+			)) as typeof result
+		} catch (error) {
+			await typedStep.do(
+				'back off pushed head',
+				workflowStepDoConfig,
+				async () => {
+					await backOffReconciledPush({
+						env: this.env,
+						userId: payload.userId,
+						params,
+					})
+					return { ok: true }
+				},
+			)
+			throw error
+		}
+		// A run that did not publish fails, so its idempotency key is released
+		// and the same HEAD can be dispatched again after its retry window.
+		const refusal = reconciledPushRefusalReason(result)
+		if (refusal) throw terminalWorkflowStepError(refusal)
 		return result
 	}
 

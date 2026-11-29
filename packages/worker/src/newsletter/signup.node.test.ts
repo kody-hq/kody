@@ -1,9 +1,9 @@
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import {
-	listWhatsNewRecipients,
-	setWhatsNewOptIn,
-} from '#worker/admin/whats-new.ts'
+	listMarketingRecipients,
+	setMarketingOptIn,
+} from '#worker/admin/marketing.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
@@ -71,13 +71,13 @@ function setup() {
 		const id = 'a'.repeat(64)
 		sqlite
 			.prepare(
-				`INSERT INTO users (stable_user_id, personal_org_id, username, email, password_hash, email_verified_at, whats_new_email_opt_in, whats_new_email_opt_in_updated_at) VALUES (?, 'org-1', 'reader', ?, 'hash', '2026-11-14', ?, ?)`,
+				`INSERT INTO users (stable_user_id, personal_org_id, username, email, password_hash, email_verified_at, marketing_email_opt_in, marketing_email_opt_in_updated_at) VALUES (?, 'org-1', 'reader', ?, 'hash', '2026-11-14', ?, ?)`,
 			)
 			.run(id, email, optIn, updatedAt)
 		return id
 	}
 	const recipients = (audience: 'opted-in' | 'all-users' = 'opted-in') =>
-		listWhatsNewRecipients({ db, audience, limit: 100 })
+		listMarketingRecipients({ db, audience, limit: 100 })
 	const rows = () =>
 		sqlite.prepare('SELECT * FROM newsletter_signups').all() as Array<
 			Record<string, unknown>
@@ -137,7 +137,7 @@ test('a sign-up only emails a confirmation link; the address joins the list when
 
 	// Unsubscribing through the admin capability removes the address from
 	// the opted-in audience and keeps the stable id.
-	await setWhatsNewOptIn({
+	await setMarketingOptIn({
 		db,
 		stable_user_id: stableId,
 		opted_in: false,
@@ -172,7 +172,7 @@ test('a pending sign-up cannot be switched on without its link', async () => {
 	const { signup, rows, db, recipients } = setup()
 	await signup('pending@example.com')
 	await expect(
-		setWhatsNewOptIn({
+		setMarketingOptIn({
 			db,
 			stable_user_id: rows()[0]!.stable_id as string,
 			opted_in: true,
@@ -293,7 +293,7 @@ test('confirming an address with a verified account sets consent on the account 
 	// A later explicit choice on the account wins over the old sign-up.
 	sqlite
 		.prepare(
-			`UPDATE users SET whats_new_email_opt_in = 0, whats_new_email_opt_in_updated_at = '2026-11-16'`,
+			`UPDATE users SET marketing_email_opt_in = 0, marketing_email_opt_in_updated_at = '2026-11-16'`,
 		)
 		.run()
 	expect((await recipients()).users).toEqual([])
@@ -336,7 +336,7 @@ test('unsubscribing through either id leaves the list when an address has both a
 		await confirm(sentToken())
 		const signupId = rows()[0]!.stable_id as string
 		const userId = user('both@example.com', 1, '2026-11-16')
-		await setWhatsNewOptIn({
+		await setMarketingOptIn({
 			db,
 			stable_user_id: through === 'signup' ? signupId : userId,
 			opted_in: false,
@@ -348,7 +348,7 @@ test('unsubscribing through either id leaves the list when an address has both a
 		sqlite.prepare(`UPDATE users SET email = 'moved@example.com'`).run()
 		expect((await recipients()).users).toEqual([])
 		// Opening the same unsubscribe link again is not an error.
-		await setWhatsNewOptIn({
+		await setMarketingOptIn({
 			db,
 			stable_user_id: signupId,
 			opted_in: false,
@@ -423,7 +423,7 @@ test('repeating a consent choice reports the stored source and time', async () =
 	await signup('again@example.com')
 	await confirm(sentToken())
 	const stableId = rows()[0]!.stable_id as string
-	const repeated = await setWhatsNewOptIn({
+	const repeated = await setMarketingOptIn({
 		db,
 		stable_user_id: stableId,
 		opted_in: true,
@@ -443,7 +443,7 @@ test('confirming records the consent change for the newsletter ledger, under the
 	const outbox = () =>
 		sqlite
 			.prepare(
-				`SELECT recipient_id AS stable_user_id, opted_in, source, occurred_at FROM whats_new_consent_outbox ORDER BY created_at, rowid`,
+				`SELECT recipient_id AS stable_user_id, opted_in, source, occurred_at FROM marketing_consent_outbox ORDER BY created_at, rowid`,
 			)
 			.all()
 	await signup('guest@example.com')

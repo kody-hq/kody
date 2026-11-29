@@ -1,12 +1,12 @@
 /** Canonical marketing origin for homepage JSON-LD (stable for CSP hashing). */
-export const kodyCanonicalMarketingOrigin = 'https://kody.codes'
+const kodyCanonicalMarketingOrigin = 'https://kody.codes'
 
 /**
  * Homepage JSON-LD (`SoftwareApplication`) for crawlers. Always points at
  * production so the inline script hash stays fixed under CSP. Facts only:
  * free plan is $0 USD; sameAs is the public GitHub repo (no invented profiles).
  */
-export function buildHomeSoftwareApplicationJsonLd(
+function buildHomeSoftwareApplicationJsonLd(
 	origin: string = kodyCanonicalMarketingOrigin,
 ) {
 	return {

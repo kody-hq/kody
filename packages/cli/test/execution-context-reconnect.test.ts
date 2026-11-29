@@ -255,6 +255,63 @@ test('a socket drop mid-run keeps the daemon up and reports the result over the 
 	assert.match(lines.join('\n'), /Disconnected \(1006\)\. Reconnecting\./)
 })
 
+test('a run Kody asks to confirm starts only on run.start, and a drop before that discards it', async () => {
+	const { kody, runs, stop } = await startDaemon(2)
+	const confirmFrames = (runId: string) =>
+		runFrames(runId).map((frame) =>
+			frame.t === 'run.commit'
+				? { t: frame.t, body: { runId, startAck: true } }
+				: frame,
+		)
+	const readyFor = (runId: string) =>
+		kody.sockets[0]?.frames.some(
+			(frame) => frame.t === 'run.ready' && frame.body.runId === runId,
+		)
+	kody.onConnect((socket) => {
+		if (kody.sockets.length === 1) {
+			for (const frame of confirmFrames('run_confirmed'))
+				void socket.push(frame)
+			for (const frame of confirmFrames('run_unconfirmed'))
+				void socket.push(frame)
+		}
+	})
+	await until(
+		() => readyFor('run_confirmed') && readyFor('run_unconfirmed'),
+		'both runs ready',
+	)
+	const hello = kody.sockets[0]!.frames.find((frame) => frame.t === 'hello')
+	assert.ok(
+		(hello?.body.capabilities as { features: Array<string> }).features.includes(
+			'run-start-ack',
+		),
+	)
+	assert.deepEqual(runs.started, [], 'nothing starts on run.commit')
+	void kody.sockets[0]!.push({
+		t: 'run.start',
+		body: { runId: 'run_confirmed' },
+	})
+	await until(() => runs.started.includes('run_confirmed'), 'run started')
+	kody.sockets[0]!.drop()
+	await until(
+		() => kody.sockets[1]?.sentTypes().includes('hello') === true,
+		'reconnected',
+	)
+	const next = kody.sockets[1]!.frames.find((frame) => frame.t === 'hello')
+	assert.deepEqual(next?.body.heldRuns, ['run_confirmed'])
+	// A run.start that arrives for the discarded run starts nothing.
+	void kody.sockets[1]!.push({
+		t: 'run.start',
+		body: { runId: 'run_unconfirmed' },
+	})
+	runs.finish('run_confirmed', 'done')
+	await until(
+		() => resultOf(kody.sockets[1], 'run_confirmed') !== undefined,
+		'result',
+	)
+	assert.deepEqual(runs.started, ['run_confirmed'])
+	assert.equal(await stop(), 'shutdown')
+})
+
 test('a drop while the run.result is being sent queues it for the next connection', async () => {
 	const { kody, runs, stop } = await startDaemon()
 	kody.onConnect((socket) => {

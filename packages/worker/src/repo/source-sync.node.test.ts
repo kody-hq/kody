@@ -829,14 +829,8 @@ test('syncArtifactSourceSnapshot first-publishes a forked dest HEAD without forc
 	)
 	expect(fork.openSession).not.toHaveBeenCalled()
 	expect(fork.publishSession).not.toHaveBeenCalled()
-	expect(mockModule.writePublishedSourceSnapshot).toHaveBeenCalledWith(
-		expect.objectContaining({
-			files: destWorkspaceFiles,
-			source: expect.objectContaining({
-				published_commit: 'commit-fork-rewrite',
-			}),
-		}),
-	)
+	// bootstrapSource stores the snapshot itself, before `published_commit`.
+	expect(mockModule.writePublishedSourceSnapshot).not.toHaveBeenCalled()
 
 	setupSync(sourceRow(packageSource), {
 		bootstrapSource: bootstrapped('commit-fork-rewrite'),

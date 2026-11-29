@@ -95,7 +95,7 @@ test('newsletter confirmation mail uses the news sender with its own send kind',
 			.bind('newsletter-confirm-1')
 			.first(),
 	).toMatchObject({
-		kind: 'whats_new_confirm',
+		kind: 'marketing_confirm',
 		sender: 'news@kody.example.com',
 	})
 	await expect(
@@ -144,7 +144,7 @@ test('newsletter mail has a dedicated sender, quota, send kind, and one-recipien
 		await env.APP_DB.prepare(
 			`SELECT kind, sender FROM system_email_sends WHERE provider_message_id = 'newsletter-1'`,
 		).first(),
-	).toMatchObject({ kind: 'whats_new', sender: 'news@kody.example.com' })
+	).toMatchObject({ kind: 'marketing', sender: 'news@kody.example.com' })
 	for (const to of ['', ['reader@example.com']]) {
 		await expect(
 			sendNewsletterEmail({ ...input, to: to as string }),
@@ -743,7 +743,7 @@ test('a newsletter key whose attempt never finished is refused as outcome unknow
 		// A caller cut off mid-call leaves the key pending; retries are refused too.
 		await env.APP_DB.prepare(
 			`INSERT INTO system_email_send_keys (kind, idempotency_key, recipient, state, created_at, updated_at)
-			VALUES ('whats_new', 'campaign-b:user-2', 'reader@example.com', 'pending', ?1, ?1)`,
+			VALUES ('marketing', 'campaign-b:user-2', 'reader@example.com', 'pending', ?1, ?1)`,
 		)
 			.bind(now.toISOString())
 			.run()
@@ -795,7 +795,7 @@ test('simultaneous retries of a failed newsletter key make one provider call', a
 	await env.APP_DB.prepare(
 		`INSERT INTO system_email_send_keys
 			(kind, idempotency_key, recipient, state, created_at, updated_at)
-		VALUES ('whats_new', 'campaign-race:user-1', 'reader@example.com', 'failed', ?1, ?1)`,
+		VALUES ('marketing', 'campaign-race:user-1', 'reader@example.com', 'failed', ?1, ?1)`,
 	)
 		.bind(at)
 		.run()

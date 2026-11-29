@@ -502,6 +502,7 @@ export function OAuthAuthorizeRoute({
 				resolvePasswordAuthRedirect({
 					mode: 'login',
 					requiresTwoFactor: result.requiresTwoFactor === true,
+					accountRestoreRequired: result.accountRestoreRequired === true,
 					redirectTo,
 				}),
 			)

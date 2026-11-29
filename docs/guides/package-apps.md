@@ -2188,36 +2188,6 @@ Static `assets` paths are not fingerprinted (they carry a commit-scoped `ETag`
 and a five-minute max-age), so precache them keyed by `publishedCommit` and drop
 old caches on activate.
 
-### WebAssembly
-
-Server `.wasm` imports are in early access per org. There, the Worker graph
-(`kody.app.entry`, exports, jobs) can statically import a package `.wasm` file
-as a `WebAssembly.Module`: `import engine from './engine.wasm'`. Repo files stay
-under the 10 MiB file limit; list bigger binaries in `kody.wasm` (see
-`guide:package_authoring`). Publish refuses non-Wasm bytes, shared memory, and
-modules over 16 MiB (32 MiB per package).
-
-Elsewhere (other orgs, `kody.app.client`, ad hoc `execute`) publish and
-`kody dev check` fail with
-`Cannot import "./x.wasm": .wasm imports are not supported ...`, naming the
-importing file. Workers also block compiling WebAssembly from bytes at runtime,
-so a server-side WASM library cannot load its binary either.
-
-Run the WebAssembly in the browser instead: put the `.wasm` file in the
-`kody.app.assets` directory, render
-`data-asset-base="${packageContext?.assetBasePath}"` on `<html>` from the server
-entry, and load it from the client:
-
-```ts
-const assetBase = document.documentElement.dataset.assetBase
-const { instance } = await WebAssembly.instantiateStreaming(
-	fetch(`${assetBase}/engine.wasm`),
-)
-```
-
-For WASM that must run on a server, use a pure-JavaScript build of the library
-or deploy the WASM to a separate Worker you own and call it over `fetch`.
-
 ### Troubleshooting
 
 - **404 on `<assetBasePath>/__version.json`** — the host does not serve client
@@ -2249,6 +2219,43 @@ or deploy the WASM to a separate Worker you own and call it over `fetch`.
 Checked-in browser-ready `.js` served from the fetch handler with an explicit
 `Content-Type` is valid; `client` is the pit-of-success path for source you want
 compiled.
+
+## WebAssembly
+
+Server `.wasm` imports are in early access per org. There, the Worker graph
+(`kody.app.entry`, exports, jobs) statically imports a package `.wasm` file as a
+compiled `WebAssembly.Module`; instantiate it yourself:
+
+```ts
+import engine from './engine.wasm'
+
+const { exports } = new WebAssembly.Instance(engine, {})
+```
+
+Add
+`declare module '*.wasm' { const module: WebAssembly.Module; export default module }`
+for types. Repo files stay under the 10 MiB file limit; list bigger or
+third-party binaries in `kody.wasm` (see `guide:package_authoring`). Publish
+refuses non-Wasm bytes, shared memory (threads), dynamic `import()` of `.wasm`,
+and modules over 16 MiB (32 MiB per package). WASI and request-time compiling
+from bytes are not available: Workers block `WebAssembly.compile` on runtime
+bytes. Ad hoc `execute` cannot import `.wasm`; import a published package that
+does.
+
+Publish checks print one line per binary: size, SHA-256, repo file or
+`kody.wasm` URL, imports (what the binary can reach outside itself), exports,
+and declared provenance. The publish review shows a changed binary as
+`Binary changed (<old hash> to <new hash>)`, and a hash change is a code change
+for approval.
+
+Without the org flag, publish and `kody dev check` fail with
+`Cannot import "./x.wasm": A server .wasm import needs WebAssembly support, which is in early access ...`,
+naming the importing file.
+
+Browser `kody.app.client` bundles cannot import `.wasm` yet. Put the file in
+`kody.app.assets` (served as `application/wasm`) and load it with
+`WebAssembly.instantiateStreaming(fetch(<asset URL>))`, building the URL from
+`packageContext.assetBasePath` as in the asset examples above.
 
 ## Same-origin proxy
 

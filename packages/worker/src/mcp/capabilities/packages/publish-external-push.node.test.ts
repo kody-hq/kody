@@ -330,6 +330,7 @@ function publish(
 		confirm_destructive_overwrite?: boolean
 		baseline_published_commit?: string | null
 		expected_head?: string
+		context?: string
 	} = {},
 	executionOrigin: 'interactive' | 'background' | 'omit' = 'background',
 ) {
@@ -840,6 +841,23 @@ test('an interactive publish returns the dispatched handle with the baseline sta
 			commit: expect.any(String),
 		}),
 	)
+})
+
+test('a publish that names a context dispatches at once and leaves the build to the run', async () => {
+	setupDefaultMocks()
+	expect((await publish({ context: 'laptop' }, 'interactive')).status).toBe(
+		'dispatched',
+	)
+	const call = mockModule.dispatchDurableRun.mock.calls.at(-1)?.[0] as {
+		durableParams: Record<string, unknown>
+		idempotencyParts: Array<string>
+	}
+	// The run routes its own build: the call carries the context, not a build.
+	expect(call.durableParams).toMatchObject({ context: 'laptop' })
+	expect(call.durableParams).not.toHaveProperty('publish_build_id')
+	// A publish on another context is a different run.
+	expect(call.idempotencyParts.at(-1)).toContain('"context":"laptop"')
+	expect(mockModule.publishFromExternalRef).not.toHaveBeenCalled()
 })
 
 test('durable re-entry rejects a Git HEAD different from the enqueued commit', async () => {

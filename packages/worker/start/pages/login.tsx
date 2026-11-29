@@ -171,7 +171,7 @@ export function LoginPage({
 		const username =
 			mode === 'signup' ? String(formData.get('username') ?? '').trim() : ''
 		const rememberMe = mode === 'login' && formData.get('rememberMe') === 'on'
-		const whatsNewEmailOptIn = formData.get('whatsNewEmailOptIn') === 'on'
+		const marketingEmailOptIn = formData.get('marketingEmailOptIn') === 'on'
 		const protection = readPublicFormProtection(formData, form)
 
 		const clientValidation = validateAuthFormFields({
@@ -237,7 +237,7 @@ export function LoginPage({
 					...(mode === 'signup'
 						? {
 								username,
-								whatsNewEmailOptIn,
+								marketingEmailOptIn,
 								redirectTo: redirectTo,
 							}
 						: {}),
@@ -261,6 +261,7 @@ export function LoginPage({
 					const destination = resolvePasswordAuthRedirect({
 						mode,
 						requiresTwoFactor: payload?.requiresTwoFactor === true,
+						accountRestoreRequired: payload?.accountRestoreRequired === true,
 						emailVerificationRequired:
 							payload?.emailVerificationRequired === true,
 						redirectTo: redirectTo,
@@ -277,6 +278,7 @@ export function LoginPage({
 					resolvePasswordAuthRedirect({
 						mode,
 						requiresTwoFactor: payload?.requiresTwoFactor === true,
+						accountRestoreRequired: payload?.accountRestoreRequired === true,
 						emailVerificationRequired:
 							payload?.emailVerificationRequired === true,
 						redirectTo: redirectTo,
@@ -374,6 +376,8 @@ export function LoginPage({
 				resolvePasswordAuthRedirect({
 					mode: 'login',
 					requiresTwoFactor: verificationPayload.requiresTwoFactor === true,
+					accountRestoreRequired:
+						verificationPayload.accountRestoreRequired === true,
 					redirectTo: redirectTo,
 				}),
 			)

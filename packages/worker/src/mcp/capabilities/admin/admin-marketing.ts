@@ -1,10 +1,10 @@
 import { z } from 'zod'
-import { recordWhatsNewConsentChange } from '#worker/newsletter/consent-outbox.ts'
+import { recordMarketingConsentChange } from '#worker/newsletter/consent-outbox.ts'
 import {
-	listWhatsNewDeliveryEvents,
-	listWhatsNewRecipients,
-	setWhatsNewOptIn,
-} from '#worker/admin/whats-new.ts'
+	listMarketingDeliveryEvents,
+	listMarketingRecipients,
+	setMarketingOptIn,
+} from '#worker/admin/marketing.ts'
 import { defineDomainCapability } from '#mcp/capabilities/define-domain-capability.ts'
 import { capabilityDomainNames } from '#mcp/capabilities/domain-metadata.ts'
 import { redactEmailRecipient } from '#worker/audit-log.ts'
@@ -26,14 +26,14 @@ const optInSchema = z.object({
 		.nullable(),
 })
 
-export const adminWhatsNewDeliveryEventListCapability = defineDomainCapability(
+export const adminMarketingDeliveryEventListCapability = defineDomainCapability(
 	capabilityDomainNames.admin,
 	{
 		...adminCapabilityAccess,
-		name: 'adminWhatsNewDeliveryEventList',
+		name: 'adminMarketingDeliveryEventList',
 		contextRuns: 'deny',
 		description:
-			'List the latest matched delivery report per newsletter send, retained for 90 days. This is a mutable status snapshot, not a complete event history. Site admins only.',
+			'List the latest matched delivery report per marketing email send, retained for 90 days. This is a mutable status snapshot, not a complete event history. Site admins only.',
 		inputSchema: z.object({
 			since: z.iso.datetime({ offset: true }).optional(),
 			cursor: z.string().optional(),
@@ -53,21 +53,21 @@ export const adminWhatsNewDeliveryEventListCapability = defineDomainCapability(
 		async handler(args, ctx) {
 			return auditAdminCapabilityInvocation(
 				ctx,
-				'adminWhatsNewDeliveryEventList',
-				() => listWhatsNewDeliveryEvents({ db: ctx.env.APP_DB, ...args }),
+				'adminMarketingDeliveryEventList',
+				() => listMarketingDeliveryEvents({ db: ctx.env.APP_DB, ...args }),
 			)
 		},
 	},
 )
 
-export const adminWhatsNewRecipientListCapability = defineDomainCapability(
+export const adminMarketingRecipientListCapability = defineDomainCapability(
 	capabilityDomainNames.admin,
 	{
 		...adminCapabilityAccess,
-		name: 'adminWhatsNewRecipientList',
+		name: 'adminMarketingRecipientList',
 		contextRuns: 'deny',
 		description:
-			"List verified, live users for What's New in Kody emails. Site admins only.",
+			'List the marketing email opt-in list: verified, live users plus confirmed public sign-ups. Off unless the person opted in. Site admins only.',
 		inputSchema: z.object({
 			audience: z.enum(['opted-in', 'all-users']),
 			cursor: stableUserIdSchema.optional(),
@@ -86,21 +86,21 @@ export const adminWhatsNewRecipientListCapability = defineDomainCapability(
 		async handler(args, ctx) {
 			return auditAdminCapabilityInvocation(
 				ctx,
-				'adminWhatsNewRecipientList',
-				() => listWhatsNewRecipients({ db: ctx.env.APP_DB, ...args }),
+				'adminMarketingRecipientList',
+				() => listMarketingRecipients({ db: ctx.env.APP_DB, ...args }),
 			)
 		},
 	},
 )
 
-export const adminWhatsNewOptInSetCapability = defineDomainCapability(
+export const adminMarketingOptInSetCapability = defineDomainCapability(
 	capabilityDomainNames.admin,
 	{
 		...adminMutationCapabilityAccess,
-		name: 'adminWhatsNewOptInSet',
+		name: 'adminMarketingOptInSet',
 		contextRuns: 'deny',
 		description:
-			"Set or clear a user's What's New in Kody email consent. Site admins only.",
+			"Set or clear a recipient's marketing email opt-in. Site admins only.",
 		inputSchema: z.object({
 			stable_user_id: stableUserIdSchema,
 			opted_in: z.boolean(),
@@ -116,12 +116,12 @@ export const adminWhatsNewOptInSetCapability = defineDomainCapability(
 		async handler(args, ctx) {
 			return auditAdminCapabilityInvocation(
 				ctx,
-				'adminWhatsNewOptInSet',
+				'adminMarketingOptInSet',
 				async () => {
 					if (args.occurred_at && Date.parse(args.occurred_at) > Date.now()) {
 						throw new Error('occurred_at must not be in the future.')
 					}
-					const result = await setWhatsNewOptIn({
+					const result = await setMarketingOptIn({
 						db: ctx.env.APP_DB,
 						...args,
 					})
@@ -132,7 +132,7 @@ export const adminWhatsNewOptInSetCapability = defineDomainCapability(
 						result.opt_in_updated_at !==
 							new Date(args.occurred_at).toISOString()
 					if (args.source === 'admin' && !superseded) {
-						await recordWhatsNewConsentChange({
+						await recordMarketingConsentChange({
 							env: ctx.env,
 							stableUserId: result.stable_user_id,
 							optedIn: result.opted_in,
@@ -151,14 +151,14 @@ export const adminWhatsNewOptInSetCapability = defineDomainCapability(
 	},
 )
 
-export const adminWhatsNewEmailSendCapability = defineDomainCapability(
+export const adminMarketingEmailSendCapability = defineDomainCapability(
 	capabilityDomainNames.admin,
 	{
 		...adminMutationCapabilityAccess,
-		name: 'adminWhatsNewEmailSend',
+		name: 'adminMarketingEmailSend',
 		contextRuns: 'deny',
 		description:
-			"Send one What's New in Kody email from news@. Site admins only; the package manages consent and signed unsubscribe links. Pass idempotency_key (stable per campaign and recipient) so a retry after a lost response returns the original result instead of sending again.",
+			'Send one marketing email from news@ to an opted-in recipient. Site admins only; the package manages consent and signed unsubscribe links. Pass idempotency_key (stable per campaign and recipient) so a retry after a lost response returns the original result instead of sending again.',
 		inputSchema: z
 			.object({
 				to: z.email(),
@@ -204,7 +204,7 @@ export const adminWhatsNewEmailSendCapability = defineDomainCapability(
 		async handler(args, ctx) {
 			return auditAdminCapabilityInvocation(
 				ctx,
-				'adminWhatsNewEmailSend',
+				'adminMarketingEmailSend',
 				async () => {
 					const { idempotency_key, ...message } = args
 					const result = await sendNewsletterEmail({

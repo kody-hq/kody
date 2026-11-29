@@ -27,6 +27,7 @@ import { claimedPackageStamp } from '#worker/credentials/package-stamp.ts'
 import { runCapabilityProxyAuthenticatedFetch } from '#worker/open-api/capability-proxy-authenticated-fetch.ts'
 import type { ApiInvocationContext } from '#worker/open-api/context.ts'
 import { signLocalExecutePackageBinding } from '#worker/package-runtime/local-execute-package-binding.ts'
+import { everyFeatureFlag } from '#worker/test-support/feature-flag-map.ts'
 
 /**
  * An integration locked to one package must work when hosted execute
@@ -705,21 +706,7 @@ function localContext(person: Person): ApiInvocationContext {
 		env,
 		callerContext: { ...callerContext, user: callerContext.user },
 		principal: { kind: 'mcp' },
-		getFeatureFlags: async () => ({
-			'demo-indicator': false,
-			'package-wasm-modules': false,
-			'files-workspace': false,
-			'd1-replica-reads': false,
-			profiles: false,
-			'mcp-events-extension': false,
-			'package-credential-suppliers': false,
-			'repo-push-queue': false,
-			'execution-contexts': false,
-			'publish-offload': false,
-			'credential-need-enforcement': false,
-			'credential-allowed-packages-safety-window': false,
-			'desktop-install-package-apps': false,
-		}),
+		getFeatureFlags: async () => everyFeatureFlag(false),
 	}
 }
 

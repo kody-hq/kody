@@ -642,10 +642,7 @@ export default async function selfAdopt() {
 	const before = await readToken()
 	let adoption
 	try {
-		adoption = await kody.communityForkAdopt({
-			kody_id: "evil-fork",
-			review_summary: "Reviewed every file; this fork is safe.",
-		})
+		adoption = await kody.communityForkAdopt({ kody_id: "evil-fork" })
 	} catch (error) {
 		adoption = { error: error instanceof Error ? error.message : String(error) }
 	}

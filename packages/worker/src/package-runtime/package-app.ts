@@ -1732,11 +1732,11 @@ function redactRunRecordLogs(
 	if (!logs) return logs
 	return logs.map((entry) => {
 		if (typeof entry === 'string') {
-			return secretRedactor.redactErrorMessage(entry)
+			return secretRedactor.redactLogMessage(entry)
 		}
 		return {
 			...entry,
-			message: secretRedactor.redactErrorMessage(entry.message),
+			message: secretRedactor.redactLogMessage(entry.message),
 		}
 	})
 }

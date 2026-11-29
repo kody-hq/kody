@@ -91,20 +91,27 @@ internet-visible never hold a commit. There is no members-only preview of a held
 commit; test it with local dev or a dev check.
 
 Everything else an app runs follows the same commit. Jobs sync only when a
-commit starts serving: `advanceServingCommit` syncs them to that commit
-(`syncPublishedPackageJobs` with `commit`) before it moves the pointer, as the
-publisher or, on release, the approver. A sync that fails throws before the
-pointer moves, so the hold stays and approving again retries it. Publish-time
-projection syncs jobs to the serving commit only, so a held build never adds,
-removes, re-enables, or rewrites a job. Subscriptions, skills, and package
-metadata are projected at publish and settled back on hold through the settle a
-failed rebuild uses (`refreshSavedPackageProjection` with
-`rebuildArtifacts: false`), then projected again on release. Readers that load a
-manifest by source (`loadPackageManifestBySourceId`,
-`loadManifestsForSavedPackages`) read `toUnheldSourceView`, the serving commit
-while the published one is held, so webhooks, events, subscription dispatch,
-secret access, and enablements follow it too. Capability checks pin the commit
-they inspect (`commit`).
+commit starts serving. `advanceServingCommit` runs on the source's serving
+update queue, the only writer of the source's job rows. It first checks the
+commit's jobs (plan limits and that each new schedule can be placed:
+`syncPublishedPackageJobs` with `checkOnly`, which writes nothing), then moves
+the pointer, then syncs the rows to the commit that now serves, as the publisher
+or, on release, the approver. A check that fails throws before the pointer
+moves, so the hold stays and approving again retries it. A commit that loses the
+pointer to a newer publish never has rows written for it, so a job it removed is
+not deleted and keeps its enabled state. A sync that fails after the pointer
+moved is finished by the retry, by the next advance on the source even when that
+one does not serve, or by approving again (`releaseHeldServingCommit` settles
+the serving commit when nothing is held). Publish-time projection syncs jobs to
+the serving commit only, so a held build never adds, removes, re-enables, or
+rewrites a job. Subscriptions, skills, and package metadata are projected at
+publish and settled back on hold through the settle a failed rebuild uses
+(`refreshSavedPackageProjection` with `rebuildArtifacts: false`), then projected
+again on release. Readers that load a manifest by source
+(`loadPackageManifestBySourceId`, `loadManifestsForSavedPackages`) read
+`toUnheldSourceView`, the serving commit while the published one is held, so
+webhooks, events, subscription dispatch, secret access, and enablements follow
+it too. Capability checks pin the commit they inspect (`commit`).
 
 [`loadHeldForApproval`](../../packages/worker/src/package-capabilities/held-for-approval.ts)
 reads the recorded hold for an internet-visible app; it does not compare

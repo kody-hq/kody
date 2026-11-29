@@ -13,17 +13,21 @@ import {
 	accountSuspendedErrorCode,
 	isAccountSuspendedError,
 } from '#worker/account/account-suspension.ts'
-import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { loadServingPackageSourceBySourceId } from '#worker/package-registry/source.ts'
 import { packageRealtimeSessionDurableObjectName } from '#worker/user-scoped-durable-object-name.ts'
+import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import { resolveInternetVisibleApprovedCommit } from '#worker/app/package-app-internet-visible.ts'
 import { recordUsage } from '#worker/usage/record-usage.ts'
 import {
 	computeOverageLimitErrorCode,
 	isComputeOverageLimitError,
 } from '#worker/entitlements/errors.ts'
+import {
+	loadPackageAppRunsAs,
+	PackageAppRunsAsUnavailableError,
+} from './package-app-authority.ts'
 import { buildPackageAppWorker } from './package-app.ts'
 import { endPackageAppVisit } from './package-app-visit-ticket.ts'
 import { isWebSocketUpgradeRequest } from '#worker/package-runtime/websocket-upgrade.ts'
@@ -513,18 +517,19 @@ export async function resolvePackageAppWorkerBuildInput(input: {
 	env: Env
 	binding: PackageRealtimeBindingState
 }) {
-	// Realtime connects only through hosted serving, which serves a person's
-	// own personal-org apps, so the org id is that person and they are its
-	// Owner. A team org has no such person and is refused.
-	const orgBinding = await loadOrgBindingForOrg(
-		input.env.APP_DB,
-		input.binding.userId,
-		input.binding.userId,
-	)
-	if (!orgBinding) {
-		throw new Error(
-			"Package realtime serves only a person's own personal-org apps.",
-		)
+	// What a hook asks Kody to do runs as the app's runs-as person in the org
+	// that owns it, the same person its HTTP calls run as: the app worker
+	// resolves that person live on each call. With nobody to run as the hook
+	// is refused here.
+	const runsAs = await loadPackageAppRunsAs({
+		env: input.env,
+		scope: {
+			orgId: input.binding.userId,
+			packageId: input.binding.packageId,
+		},
+	})
+	if (runsAs.status !== 'ready') {
+		throw new PackageAppRunsAsUnavailableError(runsAs.reason)
 	}
 	const savedPackage = await getSavedPackageById(input.env.APP_DB, {
 		userId: input.binding.userId,
@@ -539,14 +544,31 @@ export async function resolvePackageAppWorkerBuildInput(input: {
 		userId: input.binding.userId,
 		sourceId: input.binding.sourceId,
 	})
+	const personalOrg = await isPersonalOrg(
+		input.env.APP_DB,
+		input.binding.userId,
+	)
 	const callerContext = createMcpCallerContext({
 		baseUrl: input.binding.baseUrl,
 		executionOrigin: 'background',
-		user: await resolveBackgroundMcpUser(
-			input.env.APP_DB,
-			input.binding.userId,
-		),
-		orgBinding,
+		// The visit a hook carries names a person only in a personal org, where
+		// the owner is the one person the app has. A team-org hook serves every
+		// socket, so it carries no visitor: naming the runs-as person would hand
+		// their identity, storage and consent to whoever sent the frame.
+		...(personalOrg
+			? {
+					user: {
+						userId: runsAs.personId,
+						email: runsAs.email,
+						username: runsAs.username,
+						displayName: runsAs.displayName,
+					},
+					orgBinding: {
+						org: { id: input.binding.userId, slug: runsAs.request.org.slug },
+						role: runsAs.role,
+					},
+				}
+			: { user: null }),
 		storageContext: {
 			sessionId: null,
 			appId: input.binding.packageId,
@@ -571,6 +593,11 @@ export async function resolvePackageAppWorkerBuildInput(input: {
 		sourceFiles: packageSource.files,
 		runtime: {
 			callerContext,
+			// With no visitor the visit has no org of its own, so name the
+			// owning org for what the hook reads about its publisher.
+			...(personalOrg || !runsAs.request.org.slug
+				? {}
+				: { servingUsername: runsAs.request.org.slug }),
 		},
 	}
 }
@@ -609,14 +636,31 @@ export async function resolvePackageAppWorkerCacheKey(input: {
 	env: Pick<Env, 'APP_DB'>
 	binding: PackageRealtimeBindingState
 }) {
-	const source = await getEntitySourceById(
-		input.env.APP_DB,
-		input.binding.sourceId,
-	)
+	// The build input carries the runs-as person, their role and whether the
+	// org is personal (a personal-org hook carries its owner as the visitor),
+	// so a change to any of them rebuilds it. With nobody to run as, the hook is refused the
+	// way the app's HTTP calls are.
+	const [source, personalOrg, runsAs] = await Promise.all([
+		getEntitySourceById(input.env.APP_DB, input.binding.sourceId),
+		isPersonalOrg(input.env.APP_DB, input.binding.userId),
+		loadPackageAppRunsAs({
+			env: input.env,
+			scope: {
+				orgId: input.binding.userId,
+				packageId: input.binding.packageId,
+			},
+		}),
+	])
 	if (!source || source.user_id !== input.binding.userId) {
 		throw new Error('Saved package source was not found.')
 	}
+	if (runsAs.status !== 'ready') {
+		throw new PackageAppRunsAsUnavailableError(runsAs.reason)
+	}
 	return JSON.stringify([
+		personalOrg,
+		runsAs.personId,
+		runsAs.role,
 		input.binding.userId,
 		input.binding.packageId,
 		input.binding.sourceId,

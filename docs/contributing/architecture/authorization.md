@@ -1032,8 +1032,8 @@ operator-owned mail with `adminSystemEmailDelete` (and the matching delete
 action on `/admin/system-email`), which removes the message row, attachments,
 delivery-event rows, blobs, and an empty parent thread — never user-owned
 mailbox content. Admins can also **send** from transactional reserved addresses
-with `adminSystemEmailSend` and from `news@` with `adminWhatsNewEmailSend` (also
-audit logged, with redacted recipients) and list or clear hard-bounce
+with `adminSystemEmailSend` and from `news@` with `adminMarketingEmailSend`
+(also audit logged, with redacted recipients) and list or clear hard-bounce
 suppressions of system mail with `adminEmailSuppressionList` /
 `adminEmailSuppressionClear` (clears are audit logged with redacted recipients),
 and trace sent system mail with its delivery reports via

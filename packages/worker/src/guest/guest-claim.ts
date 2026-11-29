@@ -1,4 +1,4 @@
-import { recordWhatsNewVerifiedAccount } from '#worker/newsletter/consent-outbox.ts'
+import { recordMarketingVerifiedAccount } from '#worker/newsletter/consent-outbox.ts'
 import { onEmailVerified } from '#worker/identity/email-verified.ts'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
 import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
@@ -269,7 +269,7 @@ export async function convertGuestInPlace(
 		email: input.email,
 		stableUserId: guest.personId,
 	})
-	await recordWhatsNewVerifiedAccount({ env, stableUserId: guest.personId })
+	await recordMarketingVerifiedAccount({ env, stableUserId: guest.personId })
 	await onEmailVerified({ env, stableUserId: guest.personId })
 	return {
 		mode: 'new',

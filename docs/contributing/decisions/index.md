@@ -54,6 +54,8 @@ Add new steering records to the steering list, not a catch-all numbered dump.
 
 - [0104: Package apps act as a hidden publisher profile](./0104-package-apps-act-as-a-publisher-profile.md)
 
+- [0103: One general marketing opt-in](./0103-marketing-opt-in.md)
+
 - [0102: Newsletter consent and a dedicated sender](./0102-whats-new-email.md)
 
 - [0101: Model operations, not arbitrary status-pair graphs](./0101-xstate-lifecycles.md)

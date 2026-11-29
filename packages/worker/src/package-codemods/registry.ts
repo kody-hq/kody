@@ -18,6 +18,7 @@ import { detectPackageAppVisitorAuthorityCodemod } from './codemods/0017-detect-
 import { declarePackageAppCapabilitiesCodemod } from './codemods/0018-declare-package-app-capabilities.ts'
 import { detectPackageAppHostMigrationCodemod } from './codemods/0019-detect-package-app-host-migration.ts'
 import { packageAppHostUrlsCodemod } from './codemods/0020-package-app-host-urls.ts'
+import { detectForkUpstreamUpdatedSubscriptionCodemod } from './codemods/0021-detect-fork-upstream-updated-subscription.ts'
 import type { PackageCodemod } from './types.ts'
 
 const packageCodemods: Array<PackageCodemod> = [
@@ -41,6 +42,7 @@ const packageCodemods: Array<PackageCodemod> = [
 	declarePackageAppCapabilitiesCodemod,
 	detectPackageAppHostMigrationCodemod,
 	packageAppHostUrlsCodemod,
+	detectForkUpstreamUpdatedSubscriptionCodemod,
 ]
 
 const packageCodemodsById = new Map(

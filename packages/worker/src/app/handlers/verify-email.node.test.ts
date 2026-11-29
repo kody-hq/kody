@@ -23,7 +23,7 @@ vi.mock('cloudflare:workers', async (importOriginal) => {
 })
 
 vi.mock('#worker/newsletter/consent-outbox.ts', () => ({
-	recordWhatsNewVerifiedAccount: vi.fn(async () => {}),
+	recordMarketingVerifiedAccount: vi.fn(async () => {}),
 }))
 
 vi.mock('#app/email-verification.ts', () => ({

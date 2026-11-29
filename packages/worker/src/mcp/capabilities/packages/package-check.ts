@@ -90,7 +90,12 @@ export const packageCheckCapability = defineDomainCapability(
 		readOnly: true,
 		idempotent: true,
 		destructive: false,
-		inputSchema: z.object({
+		// Loose on purpose: an old CLI sends the inline tree with fields this
+		// schema no longer names, and must get `upgrade_required`, not an
+		// unknown field error.
+		// Remove when: no `upgrade_required` responses appear in API logs for 4
+		// consecutive weeks (docs/contributing/planned-breaking-changes.md).
+		inputSchema: z.looseObject({
 			upload_id: z
 				.string()
 				.optional()

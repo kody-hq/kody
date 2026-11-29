@@ -13,7 +13,9 @@ import {
 	forEachScannableModule,
 	shareModulePasses,
 	getNodeName,
+	isPackageAppAssetPath,
 	parseModule,
+	readPackageAppAssetsDirectory,
 	readModuleParseError,
 	resolveStringExpression,
 	scannableModuleFilePattern,
@@ -66,14 +68,12 @@ export const credentialStampVersion = 1 as const
 export const credentialStampFileName = 'credential-stamp.json'
 
 /**
- * Soft cap for AST-walking a single module during stamp seal. Larger
- * prebuilt client bundles (e.g. @kentcdodds/world-builder's ~1.7MB
- * `public/client/main.js`) reset the Durable Object CPU budget when parsed.
- * Client/prebuilt assets never resolve credentials server-side, so
- * {@link omitOversizedClientCredentialStampModules} drops those modules from
- * the AST walks used by publish, fleet restamp, and credential-pattern-check.
- * Server-reachable modules are always walked, whatever their size.
- * UTF-8 byte length.
+ * Size above which a prebuilt client or static asset module is left out of
+ * the stamp walks. Larger prebuilt client bundles (e.g.
+ * @kentcdodds/world-builder's ~1.7MB `public/client/main.js`) reset the
+ * Durable Object CPU budget when parsed. The size never decides whether a
+ * module may be left out: only its path does
+ * ({@link isClientAssetCredentialStampPath}). UTF-8 byte length.
  */
 export const credentialStampMaxModuleScanBytes = 256 * 1024
 
@@ -83,22 +83,96 @@ export function measureCredentialStampModuleBytes(source: string): number {
 	return credentialStampUtf8Encoder.encode(source).byteLength
 }
 
+/** Directory names that hold build output, wherever they sit in a package. */
+const buildOutputDirectoryNames = new Set(['dist', 'build', 'out', '.output'])
+
 /**
- * Drop oversized scannable modules that no server runtime root reaches
- * (`serverPaths`, from {@link collectServerRuntimeModulePaths}) from a
- * package file map before stamp planning / sealing. Server modules,
- * non-module assets, and package.json are kept. Returns `files` itself when
- * nothing is dropped so the credential scans of one check share one module
- * index.
+ * The directory of the declared `kody.app.client` entry, or null when there
+ * is none or the entry sits at the package root.
+ */
+function readPackageAppClientDirectory(manifestSource: string | undefined) {
+	if (manifestSource == null) return null
+	let parsed: unknown
+	try {
+		parsed = JSON.parse(manifestSource)
+	} catch {
+		return null
+	}
+	const app = (parsed as { kody?: { app?: { client?: unknown } } } | null)?.kody
+		?.app
+	const client = app?.client
+	const entry =
+		typeof client === 'string'
+			? client
+			: typeof (client as { entry?: unknown } | null | undefined)?.entry ===
+				  'string'
+				? (client as { entry: string }).entry
+				: null
+	if (!entry?.trim()) return null
+	let normalized: string
+	try {
+		normalized = normalizePackageWorkspacePath(entry.trim())
+	} catch {
+		return null
+	}
+	const lastSlash = normalized.lastIndexOf('/')
+	return lastSlash > 0 ? normalized.slice(0, lastSlash) : null
+}
+
+/**
+ * Whether `path` is somewhere only the browser or a build tool reads: under
+ * the declared `kody.app.assets` directory, under the directory of the
+ * declared `kody.app.client` entry (when no server module lives there), or
+ * under a build output directory.
+ */
+function isClientAssetCredentialStampPath(
+	path: string,
+	directories: {
+		assets: string | null
+		client: string | null
+	},
+) {
+	if (isPackageAppAssetPath(path, directories.assets)) return true
+	if (directories.client != null && path.startsWith(`${directories.client}/`)) {
+		return true
+	}
+	return path
+		.split('/')
+		.slice(0, -1)
+		.some((segment) => buildOutputDirectoryNames.has(segment))
+}
+
+/**
+ * Drop oversized prebuilt client and static asset modules from a package
+ * file map before stamp planning / sealing. A module is dropped only when
+ * its path says it is client or build output
+ * ({@link isClientAssetCredentialStampPath}) and no server runtime root
+ * reaches it (`serverPaths`, from {@link collectServerRuntimeModulePaths}).
+ * Every other module is walked whatever its size, so a module that cannot
+ * be walked fails the check with its path instead of being skipped. Returns
+ * `files` itself when nothing is dropped so the credential scans of one
+ * check share one module index.
  */
 export function omitOversizedClientCredentialStampModules(
 	files: Record<string, string>,
 	serverPaths: ReadonlySet<string>,
 ): Record<string, string> {
+	const manifestSource = files[packageManifestPath]
+	const clientDirectory = readPackageAppClientDirectory(manifestSource)
+	const directories = {
+		assets: readPackageAppAssetsDirectory(manifestSource),
+		// A directory that also holds server modules is not a client directory.
+		client:
+			clientDirectory != null &&
+			![...serverPaths].some((path) => path.startsWith(`${clientDirectory}/`))
+				? clientDirectory
+				: null,
+	}
 	const oversized = Object.entries(files).filter(
 		([path, content]) =>
 			!serverPaths.has(path) &&
 			scannableModuleFilePattern.test(path) &&
+			isClientAssetCredentialStampPath(path, directories) &&
 			measureCredentialStampModuleBytes(content) >
 				credentialStampMaxModuleScanBytes,
 	)

@@ -1,4 +1,4 @@
-import { recordWhatsNewVerifiedAccount } from '#worker/newsletter/consent-outbox.ts'
+import { recordMarketingVerifiedAccount } from '#worker/newsletter/consent-outbox.ts'
 import { onEmailVerified } from '#worker/identity/email-verified.ts'
 import { z } from 'zod'
 import {
@@ -86,7 +86,7 @@ export const adminUserVerifyCapability = defineDomainCapability(
 								ctx.env.APP_DB,
 								target,
 							)
-							await recordWhatsNewVerifiedAccount({
+							await recordMarketingVerifiedAccount({
 								env: ctx.env,
 								stableUserId: user.stableUserId,
 							})
