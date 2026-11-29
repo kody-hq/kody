@@ -29,7 +29,6 @@ import {
 } from '#universal/permissions.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 import type { CapabilitySetEntry } from '#worker/package-capabilities/capability-set.ts'
-import { isProfilesEnabledFor } from '#worker/profiles/flag.ts'
 import {
 	isProfileOrgLevelPermission,
 	type ProfileGrantResourceType,
@@ -292,14 +291,6 @@ export async function loadPublisherAccess(input: {
 	})
 	if (!request) return null
 	return await computeEffectivePermissions({ env: input.env, request })
-}
-
-export async function isPackageAppProfileEnabled(input: {
-	db: D1Database
-	orgId: string
-	publisherId: string
-}) {
-	return await isProfilesEnabledFor(input.db, input.publisherId, input.orgId)
 }
 
 const profileInsertColumns = `id, org_id, owner_kind, acting_user_id, parent_profile_id, name,

@@ -303,7 +303,7 @@ test('publishing the live commit again reconciles once an unattributed publish f
 	expect(await packageAppProfileIsCurrent(input)).toBe(false)
 })
 
-test('with profiles off, publishing the live commit as someone else moves the app to them', async () => {
+test('with profiles off, the live commit is republished until its app profile grants are reconciled', async () => {
 	const t = await setup()
 	savedApp.hasApp = true
 	flag.off.add(t.member)
@@ -312,7 +312,7 @@ test('with profiles off, publishing the live commit as someone else moves the ap
 	const input = { db: t.db, scope: t.scope, commit: 'commit-1' }
 	expect(
 		await packageAppProfileIsCurrent({ ...input, personId: t.member }),
-	).toBe(true)
+	).toBe(false)
 	expect(
 		await packageAppProfileIsCurrent({ ...input, personId: t.owner }),
 	).toBe(false)

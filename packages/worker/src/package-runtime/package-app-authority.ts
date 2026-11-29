@@ -624,9 +624,6 @@ export async function packageAppProfileIsCurrent(input: {
 			profile_grants_commit: string | null
 		}>()
 	if (recorded?.published_by_person_id !== publisherId) return false
-	if (!(await isProfilesEnabledFor(input.db, publisherId, input.scope.orgId))) {
-		return true
-	}
 	// Grants this commit needs were never reconciled, such as a site role.
 	if (recorded.profile_grants_commit !== input.commit) return false
 	const profile = await loadPackageAppProfile({

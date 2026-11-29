@@ -27,7 +27,13 @@ declare module '*/node_modules/.kody-generated/local-execute-runtime-support.mjs
 	export const localExecuteHostRuntimeModuleName: 'kody:runtime'
 	export function createLocalExecuteRuntimeShimSource(
 		modulePath?: string,
-		options?: { packageBindings?: Record<string, string> },
+		options?: {
+			packageBindings?: Record<string, string>
+			packageApps?: Record<
+				string,
+				{ hostedUrl: string | null; appBasePath: string | null }
+			>
+		},
 	): string
 	export function createLocalExecutePackageRuntimeModuleSource(
 		packageId: string,
