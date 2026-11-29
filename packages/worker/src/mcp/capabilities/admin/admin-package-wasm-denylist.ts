@@ -87,8 +87,8 @@ export const adminPackageWasmDenyCapability = defineDomainCapability(
 					return { added, denylist: await listPackageWasmDenylist(ctx.env) }
 				},
 				{
-					successReason: ({ added, denylist }) =>
-						`added=${added.length};entries=${denylist.length}`,
+					successReason: ({ added }) =>
+						`added=${added.join(',')};reason=${args.reason}`,
 				},
 			)
 		},
@@ -105,7 +105,10 @@ export const adminPackageWasmAllowCapability = defineDomainCapability(
 			'Remove package WebAssembly binaries from the SHA-256 denylist so they publish and load again. Admin-only.',
 		keywords: ['admin', 'wasm', 'webassembly', 'denylist', 'allow', 'restore'],
 		inputSchema: z.object({ sha256s: sha256sSchema }),
-		outputSchema: outputSchema.extend({ removed: z.array(z.string()) }),
+		outputSchema: outputSchema.extend({
+			removed: z.array(z.string()),
+			restored: denylistSchema,
+		}),
 		async handler(args, ctx) {
 			return auditAdminCapabilityInvocation(
 				ctx,
@@ -116,11 +119,18 @@ export const adminPackageWasmAllowCapability = defineDomainCapability(
 						env: ctx.env,
 						sha256s: args.sha256s,
 					})
-					return { removed, denylist: await listPackageWasmDenylist(ctx.env) }
+					return {
+						removed: removed.map((entry) => entry.sha256),
+						restored: removed,
+						denylist: await listPackageWasmDenylist(ctx.env),
+					}
 				},
 				{
-					successReason: ({ removed, denylist }) =>
-						`removed=${removed.length};entries=${denylist.length}`,
+					// Keep each restored hash and why it was blocked: the entry is gone.
+					successReason: ({ restored }) =>
+						`removed=${restored
+							.map((entry) => `${entry.sha256}(${entry.reason})`)
+							.join(',')}`,
 				},
 			)
 		},
