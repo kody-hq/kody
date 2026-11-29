@@ -1034,10 +1034,11 @@ The run builds on Kody cloud and counts toward the account's concurrent workflow
 limit like any publish; when no slot is free, reconcile tries again on a later
 tick. A HEAD whose run fails its checks or dies is skipped for six hours; push a
 fix, or publish it yourself with `kody package publish` or
-`packagePublishExternalPush`. Both start a durable run at once, and the run
-picks where it builds (an execution context or Kody cloud) after that.
-`packagePublishExternalPush` returns the workflow id; the CLI follows the run to
-its result.
+`packagePublishExternalPush`. Both start a durable run at once. Unless the call
+brings a build (the CLI's `--build local` and `--build context` prepare one
+first), the run picks where it builds (an execution context or Kody cloud) after
+that. `packagePublishExternalPush` returns the workflow id; the CLI follows the
+run to its result.
 
 A reconcile publish runs as the person who pushed that HEAD over git (through
 the Kody git remote, or the one holder of a `packageGetGitRemote` write token),
