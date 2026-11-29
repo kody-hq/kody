@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
 import { isOrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
@@ -252,9 +253,11 @@ test('every operation routes to itself, and static segments beat params', () => 
 })
 
 test('the OpenAPI document covers every operation with resolvable refs', async () => {
-	const document = await buildOpenApiDocument({
-		serverUrl: 'https://api.kody.codes',
-	})
+	const document = await runEdge(
+		buildOpenApiDocument({
+			serverUrl: 'https://api.kody.codes',
+		}),
+	)
 	expect(document.openapi).toBe('3.1.0')
 	expect(document.servers).toEqual([{ url: 'https://api.kody.codes' }])
 	expect(document.externalDocs).toEqual({

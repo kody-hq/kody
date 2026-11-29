@@ -1,5 +1,7 @@
 import { z } from 'zod'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
+import * as Effect from 'effect/Effect'
 import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
 import type { BuiltCapabilityRegistry } from '#mcp/capabilities/build-capability-registry.ts'
 import {
@@ -693,9 +695,11 @@ const loadDocumentBody = isolateMemo(() =>
 )
 
 /** The OpenAPI document, built once per isolate. */
-export async function buildOpenApiDocument(input: {
-	serverUrl: string
-}): Promise<OpenApiDocument> {
-	const body = await loadDocumentBody()
-	return { ...body, servers: [{ url: input.serverUrl }] }
-}
+export const buildOpenApiDocument = Effect.fn('open-api.buildOpenApiDocument')(
+	function* (input: {
+		serverUrl: string
+	}): Effect.fn.Return<OpenApiDocument, unknown> {
+		const body = yield* legacy('open-api.loadDocumentBody', loadDocumentBody)
+		return { ...body, servers: [{ url: input.serverUrl }] }
+	},
+)

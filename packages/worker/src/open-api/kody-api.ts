@@ -1,4 +1,8 @@
+// effect-edge: Cloudflare WorkerEntrypoint fetch and RPC callbacks
 import * as Sentry from '@sentry/cloudflare'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import { WorkerEntrypoint } from 'cloudflare:workers'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { getWorkerEntrypointSentryOptions } from '#worker/sentry-options.ts'
@@ -27,29 +31,36 @@ const loadHttpHandler: () => Promise<typeof HttpHandler> = isolateMemo(
  * results use the configured app origin, never the API host.
  */
 class KodyApiEntrypoint extends WorkerEntrypoint<Env> {
-	async fetch(request: Request): Promise<Response> {
-		const { handleOpenApiRequest } = await loadHttpHandler()
-		return runWithApiRequestProgress(
-			{ env: this.env, requestId: request.headers.get(apiRequestIdHeader) },
-			() =>
-				handleOpenApiRequest({
-					request,
-					env: this.env,
-					appOrigin: getAppBaseUrl({ env: this.env }),
-					waitUntil: (promise) => this.ctx.waitUntil(promise),
-					loopbackExports: this.ctx.exports,
-				}),
-		)
+	fetch(request: Request): Promise<Response> {
+		const handler = Effect.fn('open-api.fetch')(function* (
+			env: Env,
+			ctx: ExecutionContext,
+		) {
+			const { handleOpenApiRequest } = yield* legacy(
+				'open-api.loadHttpHandler',
+				loadHttpHandler,
+			)
+			return yield* runWithApiRequestProgress(
+				{ env, requestId: request.headers.get(apiRequestIdHeader) },
+				() =>
+					handleOpenApiRequest({
+						request,
+						env,
+						appOrigin: getAppBaseUrl({ env }),
+						waitUntil: (promise) => ctx.waitUntil(promise),
+						loopbackExports: ctx.exports,
+					}),
+			)
+		})
+		return runEdge(handler(this.env, this.ctx))
 	}
 
 	/**
 	 * For the edge, after this entrypoint died on a CPU or memory limit: the
 	 * last step that request recorded, so the 503 can name it.
 	 */
-	async readRequestProgress(
-		requestId: string,
-	): Promise<ApiRequestProgress | null> {
-		return readApiRequestProgress({ env: this.env, requestId })
+	readRequestProgress(requestId: string): Promise<ApiRequestProgress | null> {
+		return runEdge(readApiRequestProgress({ env: this.env, requestId }))
 	}
 }
 

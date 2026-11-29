@@ -119,9 +119,7 @@ function operationNeedsAccountWriteLease(resolved: {
 const openApiResponseBody = isolateMemoByKey((serverUrl) =>
 	runEdge(
 		Effect.gen(function* () {
-			const document = yield* legacy('open-api.buildDocument', () =>
-				buildOpenApiDocument({ serverUrl }),
-			)
+			const document = yield* buildOpenApiDocument({ serverUrl })
 			const text = JSON.stringify(document)
 			const digest = yield* legacy('open-api.digestDocument', () =>
 				sha256Hex(text),
