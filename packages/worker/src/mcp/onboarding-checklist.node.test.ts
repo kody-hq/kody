@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -193,7 +194,7 @@ test('checklist derives wizard steps from grants and an access win, not integrat
 	expect(
 		await readOnboardingChecklistDismissed({ env, personId: userId }),
 	).toBe(false)
-	await dismissOnboardingChecklist({ env, personId: userId })
+	await runEdge(dismissOnboardingChecklist({ env, personId: userId }))
 	expect(
 		await readOnboardingChecklistDismissed({ env, personId: userId }),
 	).toBe(true)
@@ -222,14 +223,16 @@ test('search onboarding notice lists remaining steps without writing dismissal a
 	).toBe(null)
 	expect(await noticeWith(env)).toBe(null)
 
-	await dismissOnboardingChecklist({ env, personId: userId })
+	await runEdge(dismissOnboardingChecklist({ env, personId: userId }))
 	expect(await noticeWith(env, noGrants)).toBe(null)
 })
 
 test('access-win memory subject is the newest active subject and fails open', async () => {
 	const { env } = createEnv()
 	await seedUser(env.APP_DB)
-	expect(await loadOnboardingAccessWinMemorySubject(env, userId)).toBeNull()
+	expect(
+		await runEdge(loadOnboardingAccessWinMemorySubject(env, userId)),
+	).toBeNull()
 
 	await env.APP_DB.prepare(
 		`INSERT INTO mcp_memories (id, user_id, subject, summary)
@@ -237,7 +240,7 @@ test('access-win memory subject is the newest active subject and fails open', as
 	)
 		.bind('mem-1', userId, 'Preferred commute', 'Takes the train')
 		.run()
-	expect(await loadOnboardingAccessWinMemorySubject(env, userId)).toBe(
+	expect(await runEdge(loadOnboardingAccessWinMemorySubject(env, userId))).toBe(
 		'Preferred commute',
 	)
 
@@ -246,7 +249,9 @@ test('access-win memory subject is the newest active subject and fails open', as
 	)
 		.bind('mem-1')
 		.run()
-	expect(await loadOnboardingAccessWinMemorySubject(env, userId)).toBeNull()
+	expect(
+		await runEdge(loadOnboardingAccessWinMemorySubject(env, userId)),
+	).toBeNull()
 
 	const missingDb = {
 		APP_DB: {
@@ -256,7 +261,7 @@ test('access-win memory subject is the newest active subject and fails open', as
 		},
 	} as unknown as Env
 	expect(
-		await loadOnboardingAccessWinMemorySubject(missingDb, userId),
+		await runEdge(loadOnboardingAccessWinMemorySubject(missingDb, userId)),
 	).toBeNull()
 })
 
@@ -288,7 +293,7 @@ test('distinct personal orgs read owner resources but person activation and dism
 		.run()
 	expect(await loadOnboardingAccessWin(env, orgId, userId)).toBe(true)
 	expect(await loadOnboardingAccessWin(env, userId, userId)).toBe(false)
-	await dismissOnboardingChecklist({ env, personId: userId })
+	await runEdge(dismissOnboardingChecklist({ env, personId: userId }))
 	expect(
 		await readOnboardingChecklistDismissed({ env, personId: userId }),
 	).toBe(true)
