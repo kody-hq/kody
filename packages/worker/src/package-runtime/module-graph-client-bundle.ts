@@ -277,6 +277,7 @@ function createClientWasmExternalReader(input: {
 				(external) => external.target !== 'server',
 			)
 		: []
+	const scope = {}
 	return async (path: string) => {
 		const external = externals.find(
 			(candidate) => normalizePackageWorkspacePath(candidate.path) === path,
@@ -290,7 +291,7 @@ function createClientWasmExternalReader(input: {
 		const files = await loadPackageWasmExternalFiles({
 			env: input.env,
 			externals: [external],
-			scope: {},
+			scope,
 			side: 'client',
 		})
 		const content = files[external.path]
