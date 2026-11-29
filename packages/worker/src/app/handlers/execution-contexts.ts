@@ -16,7 +16,6 @@ import {
 	type OrgBinding,
 } from '#worker/orgs/repo.ts'
 import { listTeams } from '#worker/orgs/org-teams-list.ts'
-import { isProfilesEnabledFor } from '#worker/profiles/flag.ts'
 import { listGrantableProfiles } from '#worker/profiles/package-grants.ts'
 import type { AutomationExecutionSettingView } from '#universal/automation-execution.ts'
 import { executionContextsFlagKey } from '#universal/feature-flags/registry.ts'
@@ -975,14 +974,13 @@ async function readMachineAccess(
 ): Promise<ExecutionContextMachineAccess> {
 	const db = scope.ctx.env.APP_DB
 	const viewerId = scope.ctx.callerContext.request?.actor?.userId ?? null
-	const profiles =
-		viewerId && (await isProfilesEnabledFor(db, viewerId, scope.org.id))
-			? await listGrantableProfiles({
-					db,
-					orgId: scope.org.id,
-					actingUserId: viewerId,
-				})
-			: []
+	const profiles = viewerId
+		? await listGrantableProfiles({
+				db,
+				orgId: scope.org.id,
+				actingUserId: viewerId,
+			})
+		: []
 	return {
 		canGrant: result.canGrant === true,
 		capabilities: Array.isArray(result.capabilities)

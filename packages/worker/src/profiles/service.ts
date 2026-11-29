@@ -2,7 +2,6 @@
  * Profiles (ADR 0092): scoped identities a person creates for agents. This
  * module is the only writer; capabilities and routes call it.
  */
-import { experimentOffMessage } from '#universal/feature-flags/experiments.ts'
 import {
 	checkPermission,
 	computeEffectivePermissions,
@@ -13,7 +12,6 @@ import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { GrantPreset } from '@kody-internal/shared/grant-presets.ts'
 import { ProfileError } from './errors.ts'
-import { isProfilesEnabledFor } from './flag.ts'
 import { checkAppVisitAccess } from '#worker/app-visit/authorize.ts'
 import { getSavedPackageByIdInAnyOrg } from '#worker/package-registry/repo.ts'
 import { grantResourceToProfile, removeProfileGrant } from './package-grants.ts'
@@ -69,19 +67,6 @@ export async function requireProfilesCaller(input: {
 			status: 401,
 			code: 'insufficient_scope',
 			message: 'Profiles need a signed-in person.',
-		})
-	}
-	if (
-		!(await isProfilesEnabledFor(
-			input.env.APP_DB,
-			request.actor.userId,
-			request.org.id,
-		))
-	) {
-		throw new ProfileError({
-			status: 403,
-			code: 'feature_disabled',
-			message: experimentOffMessage('profiles'),
 		})
 	}
 	if (!request.membership) {

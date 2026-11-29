@@ -59,7 +59,6 @@ import {
 	typography,
 } from '#universal/styles/tokens.ts'
 import { CopyTextButton } from '../components/copy-text-button.tsx'
-import { ExperimentOptIn } from '../components/experiment-opt-in.tsx'
 import { SiteLink } from '../components/site-link.tsx'
 import { useRefreshProfilesPage } from '../profiles-query.ts'
 import {
@@ -75,7 +74,7 @@ import {
 import { Input, Select } from '../components/input.tsx'
 import { Checkbox } from '../components/choice-controls.tsx'
 
-type EnabledData = Extract<ProfilesPageData, { enabled: true }>
+type EnabledData = ProfilesPageData
 
 type MutationResult =
 	| ({ ok: true } & Record<string, unknown>)
@@ -90,42 +89,6 @@ export function ProfilesRoute(props: {
 	currentHref: string
 }) {
 	const { payload, currentHref } = props
-	if (!payload.enabled) {
-		return (
-			<AccountManagementShell layout="list" currentHref={currentHref}>
-				<AccountPageHeader
-					entity="profiles"
-					title={pageTitle}
-					description={pageDescription}
-					currentHref={currentHref}
-				/>
-				<AccountManagementPanel>
-					<div data-testid="profiles-flag-off" data-flag="profiles">
-						<p css={{ margin: 0 }}>
-							Agent profiles are an experiment. Turn them on to give each agent
-							or bot you run its own identity with only the access you choose,
-							nest sub-profiles under it, set an expiry, and revoke it in one
-							step.
-						</p>
-						<p css={{ margin: '0.5rem 0 0', color: colors.textMuted }}>
-							Read the{' '}
-							<TextLink href={routes.docDetail.href({ slug: 'profiles' })}>
-								profiles guide
-							</TextLink>
-							, or manage every experiment on{' '}
-							<TextLink href={routes.accountExperiments.href()}>
-								Experiments
-							</TextLink>
-							.
-						</p>
-						<ExperimentOptIn experiment="profiles">
-							Try agent profiles
-						</ExperimentOptIn>
-					</div>
-				</AccountManagementPanel>
-			</AccountManagementShell>
-		)
-	}
 	return <EnabledPage payload={payload} currentHref={currentHref} />
 }
 

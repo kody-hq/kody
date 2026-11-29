@@ -17,7 +17,6 @@ import { createApiInvocationContext } from '#worker/open-api/context.ts'
 import { invokeApiOperation } from '#worker/open-api/invoke.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
 import { loadOrgBindingForSlug, type OrgBinding } from '#worker/orgs/repo.ts'
-import { isProfilesEnabledFor } from '#worker/profiles/flag.ts'
 import { profileOrgLevelAllowlist } from '#worker/profiles/rules.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { packageCollaboratorPermissions } from '#universal/package-collaborators.ts'
@@ -401,9 +400,6 @@ export async function loadProfilesPageData(
 	const db = input.env.APP_DB
 	const org = scope.binding.org
 	const userId = input.user.mcpUser.userId
-	if (!(await isProfilesEnabledFor(db, userId, org.id))) {
-		return { enabled: false, orgSlug: input.orgSlug }
-	}
 	const isOwner =
 		scope.personal ||
 		scope.binding.role === 'owner' ||
@@ -428,7 +424,6 @@ export async function loadProfilesPageData(
 			),
 		])
 		return {
-			enabled: true,
 			orgSlug: input.orgSlug,
 			orgId: org.id,
 			personalOrg: scope.personal,
@@ -448,7 +443,6 @@ export async function loadProfilesPageData(
 		const failure = failureOf(error)
 		if (!failure) throw error
 		return {
-			enabled: true,
 			orgSlug: input.orgSlug,
 			orgId: org.id,
 			personalOrg: scope.personal,
