@@ -1,4 +1,5 @@
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
+import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { recordPackageAppPublisher } from '#worker/package-runtime/package-app-authority.ts'
 import {
@@ -26,7 +27,10 @@ export async function seedPackageAppPublisherProfile(
 	await ensureOrgsTestSchema(input.db)
 	await recordPackageAppPublisher({
 		db: input.db,
-		scope: { orgId: input.orgId, packageId: input.packageId },
+		scope: {
+			orgId: ownerIdFromStored(input.orgId),
+			packageId: input.packageId,
+		},
 		personId: input.publisherId,
 	})
 	const profile = await ensurePackageAppProfile({
