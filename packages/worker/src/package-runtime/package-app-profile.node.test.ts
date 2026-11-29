@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import { consoleError } from '#worker/test-support/console-spies.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { expect, test, vi } from 'vitest'
@@ -25,13 +26,18 @@ import {
 } from './package-app-authority.ts'
 import {
 	ensurePackageAppProfile,
+	loadPackageAppProfileGrantNeeds,
 	loadPublisherAccess,
 	packageAppProfileNeeds,
 	PackageAppProfileGrantsMissingError,
+	recordPackageAppProfileGrantNeeds,
 	replacePackageAppProfileGrants,
 	resolvePackageAppProfileNeeds,
 } from './package-app-profile.ts'
-import { scanPackageAppForProfile } from './package-app-profile-publish.ts'
+import {
+	applyApprovedPackageAppProfileGrants,
+	scanPackageAppForProfile,
+} from './package-app-profile-publish.ts'
 
 const flag = vi.hoisted(() => ({ enabled: true, off: new Set<string>() }))
 
@@ -479,4 +485,67 @@ test('republishing replaces the grant set and reports only what it added', async
 			?.flatMap((grant) => grant.permissions)
 			.sort(),
 	).toEqual(['org:read', 'search:read'])
+})
+
+test('grant needs are kept per commit for the approved fingerprint', async () => {
+	const t = await setup()
+	await t.publishAs(t.owner)
+	const grants = [
+		{
+			resourceType: 'org' as const,
+			resourceId: t.orgId,
+			permissions: ['org:read' as const],
+		},
+	]
+	await recordPackageAppProfileGrantNeeds({
+		db: t.db,
+		orgId: t.orgId,
+		packageId: t.scope.packageId,
+		commit: 'commit-1',
+		grants,
+	})
+	const load = (commit: string) =>
+		loadPackageAppProfileGrantNeeds({
+			db: t.db,
+			orgId: t.orgId,
+			packageId: t.scope.packageId,
+			commit,
+		})
+	expect(await load('commit-1')).toEqual(grants)
+	// A newer commit has no needs until its publish records them.
+	expect(await load('commit-2')).toBeNull()
+})
+
+test('an approval applies only grants the publisher still holds live', async () => {
+	// This test env has no audit binding; the audit write is best effort.
+	consoleError.mockImplementation(() => {})
+	const t = await setup()
+	const { profileId } = await t.publishAs(t.owner)
+	const approve = (permissions: Array<'org:read' | 'audit:read'>) =>
+		applyApprovedPackageAppProfileGrants({
+			env: t.env,
+			orgId: t.orgId,
+			packageId: t.scope.packageId,
+			commit: 'commit-1',
+			approvedByUserId: t.owner,
+			grants: [{ resourceType: 'org', resourceId: t.orgId, permissions }],
+		})
+	expect(await approve(['org:read'])).toEqual({ status: 'granted', added: 1 })
+	expect(consoleError).toHaveBeenCalledWith(
+		'package-app-profile-audit-failed',
+		expect.any(Error),
+	)
+	const grants = await loadProfileGrants(t.db, {
+		orgId: t.orgId,
+		profileIds: [profileId],
+	})
+	expect(grants.get(profileId)?.flatMap((grant) => grant.permissions)).toEqual([
+		'org:read',
+	])
+
+	await t.publishAs(t.member)
+	expect(await approve(['audit:read'])).toMatchObject({
+		status: 'missing',
+		missing: [expect.objectContaining({ permission: 'audit:read' })],
+	})
 })
