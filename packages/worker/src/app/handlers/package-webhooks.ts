@@ -1,6 +1,7 @@
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
+import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	loadPackageWebhooksData,
 	packageWebhookItemId,
@@ -22,6 +23,7 @@ import { deriveRequestContext } from '#worker/request-context/request-context.ts
 import { operationResult } from '../operation-result.ts'
 import { resolveSavedPackage } from '#worker/package-invocations/module-artifacts.ts'
 import {
+	deleteOrphanedWebhookEndpointForUser,
 	isWebhookUrlMinted,
 	mintWebhookUrlForUser,
 	revealWebhookUrlForWebsite,
@@ -156,6 +158,62 @@ export function revealPackageWebhook(input: PackageWebhookInput) {
 		approvalUrl: null,
 	}))
 }
+/** Same access as the rest of this page: org Owners and package managers. */
+export async function removeOrphanedPackageWebhookEndpoint(input: {
+	request: Request
+	params: { username: string; kodyId: string }
+	env: Env
+	endpointId: string
+}) {
+	const { request, params, env } = input
+	const access = await authorizePackageWebhooks(request, params, env)
+	if (access.status !== 200)
+		return operationResult({ ok: false, error: access.error }, access.status)
+	const { user, packageKodyId } = access
+	const endpointId = input.endpointId.trim()
+	const audit = (result: 'success' | 'failure', reason?: string) =>
+		logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'account',
+			action: 'webhook_endpoint_delete',
+			result,
+			email: user.email,
+			ip: getRequestIp(request) ?? undefined,
+			path: new URL(request.url).pathname,
+			reason: [
+				`package=${packageKodyId}`,
+				`endpoint=${endpointId}`,
+				...(reason ? [reason] : []),
+			].join(' '),
+		})
+	const failure = 'Unable to remove the webhook URL.'
+	try {
+		const removed = await deleteOrphanedWebhookEndpointForUser({
+			env,
+			request: user.request,
+			baseUrl: getAppBaseUrl({ env, requestUrl: request.url }),
+			userId: ownerIdFromCaller({ request: user.request, user: user.mcpUser }),
+			kodyId: packageKodyId,
+			endpointId,
+		})
+		await audit('success', `webhook=${removed.name}`)
+		const payload: PackageWebhooksActionPayload = { ok: true }
+		return operationResult(payload)
+	} catch (error) {
+		const detail = error instanceof Error ? error.message : failure
+		await audit('failure', detail)
+		if (isMcpCallerError(error)) {
+			return operationResult({ ok: false, error: detail }, 400)
+		}
+		console.error('package webhook endpoint removal failed', {
+			packageKodyId,
+			endpointId,
+			error,
+		})
+		return operationResult({ ok: false, error: failure }, 500)
+	}
+}
+
 function webhookTarget(
 	env: Env,
 	request: Request,

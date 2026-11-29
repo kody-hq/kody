@@ -11,7 +11,12 @@ import {
 	packageIdLookupDescription,
 	packageKodyIdOptionalCamelInput,
 } from '#worker/package-registry/package-name.ts'
-import { listedWebhookSchema, toListedWebhookCapability } from './shared.ts'
+import {
+	listedWebhookSchema,
+	orphanedWebhookEndpointSchema,
+	toListedWebhookCapability,
+	toOrphanedWebhookEndpointCapability,
+} from './shared.ts'
 
 export const webhookListCapability = defineDomainCapability(
 	capabilityDomainNames.webhooks,
@@ -20,7 +25,7 @@ export const webhookListCapability = defineDomainCapability(
 		contextRuns: 'allow',
 		orgPermission: 'package:read',
 		description:
-			"List package.json#kody.webhooks declarations across the signed-in user's saved packages, joined with minted handles and approval state. Declaring a webhook does not open ingress until webhookUrlMint is called; open approval_url and click Approve to turn it on, or use enablementDisable to turn it off. URL secrets and credential URLs are never returned.",
+			"List package.json#kody.webhooks declarations across the signed-in user's saved packages, joined with minted handles and approval state. Declaring a webhook does not open ingress until webhookUrlMint is called; open approval_url and click Approve to turn it on, or use enablementDisable to turn it off. orphaned_endpoints lists minted URLs whose webhook name the package no longer declares; remove one with webhookEndpointDelete. URL secrets and credential URLs are never returned.",
 		keywords: [
 			'webhook',
 			'list',
@@ -41,10 +46,15 @@ export const webhookListCapability = defineDomainCapability(
 		}),
 		outputSchema: z.object({
 			webhooks: z.array(listedWebhookSchema),
+			orphaned_endpoints: z
+				.array(orphanedWebhookEndpointSchema)
+				.describe(
+					'Minted URLs whose webhook name the package no longer declares. They cannot run. Remove one with webhookEndpointDelete.',
+				),
 		}),
 		async handler(args, ctx) {
 			requireMcpUser(ctx.callerContext)
-			const webhooks = await listWebhooksForUser({
+			const { webhooks, orphanedEndpoints } = await listWebhooksForUser({
 				env: ctx.env,
 				request: requireMcpRequest(ctx.callerContext),
 				baseUrl: ctx.callerContext.baseUrl,
@@ -52,7 +62,12 @@ export const webhookListCapability = defineDomainCapability(
 				packageId: args.packageId,
 				kodyId: args.kodyId,
 			})
-			return { webhooks: webhooks.map(toListedWebhookCapability) }
+			return {
+				webhooks: webhooks.map(toListedWebhookCapability),
+				orphaned_endpoints: orphanedEndpoints.map(
+					toOrphanedWebhookEndpointCapability,
+				),
+			}
 		},
 	},
 )

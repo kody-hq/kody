@@ -503,6 +503,7 @@ export const apiOperations: ReadonlyArray<ApiOperation> = [
 		['POST', '/v1/webhooks/{webhookName}/url', 'webhookUrlMint'],
 		['POST', '/v1/webhooks/{webhookName}/url/rotate', 'webhookUrlRotate'],
 		['GET', '/v1/webhooks/{webhookName}/deliveries', 'webhookDeliveryList'],
+		['DELETE', '/v1/webhooks/endpoints/{endpointId}', 'webhookEndpointDelete'],
 	]),
 	...capabilityRoutes('email', [
 		['GET', '/v1/email/inboxes', 'emailInboxList'],
