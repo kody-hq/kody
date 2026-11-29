@@ -173,6 +173,12 @@ test('marketing opt-in migration mirrors writes the previous Worker makes before
 		DELETE FROM whats_new_consent_outbox WHERE id = 'delivered-by-old-worker';
 		INSERT INTO system_email_sends (provider_message_id, recipient, sender, kind, sent_at)
 			VALUES ('m9', 'y@example.com', 'news@kody.codes', 'whats_new', '2026-11-29T00:00:00.000Z');
+		INSERT INTO system_email_send_keys (kind, idempotency_key, recipient, state, created_at, updated_at)
+			VALUES ('whats_new', 'newsletter:c:2', 'y@example.com', 'pending', '2026-11-29T00:00:00.000Z', '2026-11-29T00:00:00.000Z');
+		UPDATE system_email_send_keys SET state = 'sent', provider_message_id = 'm9'
+			WHERE kind = 'whats_new' AND idempotency_key = 'newsletter:c:2' AND state = 'pending';
+		INSERT INTO system_email_send_keys (kind, idempotency_key, recipient, state, created_at, updated_at)
+			VALUES ('whats_new', 'newsletter:c:3', 'z@example.com', 'pending', '2026-11-29T00:00:00.000Z', '2026-11-29T00:00:00.000Z');
 	`)
 
 	expect(
@@ -213,8 +219,28 @@ test('marketing opt-in migration mirrors writes the previous Worker makes before
 	expect(
 		sqlite
 			.prepare(
-				`SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'system_email_send_keys'`,
+				`SELECT kind, idempotency_key, state, provider_message_id FROM system_email_send_keys
+				 WHERE idempotency_key IN ('newsletter:c:2', 'newsletter:c:3') ORDER BY idempotency_key, kind`,
 			)
 			.all(),
-	).toEqual([])
+	).toEqual([
+		{
+			kind: 'marketing',
+			idempotency_key: 'newsletter:c:2',
+			state: 'sent',
+			provider_message_id: 'm9',
+		},
+		{
+			kind: 'whats_new',
+			idempotency_key: 'newsletter:c:2',
+			state: 'sent',
+			provider_message_id: 'm9',
+		},
+		{
+			kind: 'whats_new',
+			idempotency_key: 'newsletter:c:3',
+			state: 'pending',
+			provider_message_id: null,
+		},
+	])
 })

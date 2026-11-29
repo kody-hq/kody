@@ -5,9 +5,9 @@
 --
 -- Migrations apply before the Worker upload, so the previous Worker still
 -- writes the old columns, outbox, and send kinds for a few minutes. The
--- triggers below mirror those writes onto the new names. No trigger writes
--- system_email_send_keys: D1 counts trigger writes in meta.changes, which
--- would break the claim in system-email-send-keys.ts.
+-- triggers below mirror those writes onto the new names. D1 counts trigger
+-- writes in meta.changes, and the send key claim needs exactly one change, so
+-- send keys mirror only on the outcome update, which never reads changes.
 -- Remove when: the Worker that no longer writes the old names is live in
 -- production; a follow-up migration then drops the triggers, the old columns,
 -- the old outbox table, and the old send keys.
@@ -94,3 +94,11 @@ INSERT INTO system_email_send_keys (kind, idempotency_key, recipient, state, sen
 SELECT 'marketing', idempotency_key, recipient, state, sender, provider_message_id, created_at, updated_at
 FROM system_email_send_keys
 WHERE kind = 'whats_new';
+
+CREATE TRIGGER system_email_send_keys_whats_new_outcome
+AFTER UPDATE OF state ON system_email_send_keys
+WHEN NEW.kind = 'whats_new' AND NEW.state IN ('sent', 'failed', 'unknown')
+BEGIN
+	INSERT OR REPLACE INTO system_email_send_keys (kind, idempotency_key, recipient, state, sender, provider_message_id, created_at, updated_at)
+	VALUES ('marketing', NEW.idempotency_key, NEW.recipient, NEW.state, NEW.sender, NEW.provider_message_id, NEW.created_at, NEW.updated_at);
+END;
