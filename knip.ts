@@ -3,6 +3,12 @@ import { toolCliEntryFiles } from './tools/knip-tool-entries.ts'
 
 export default defineConfig({
 	include: ['files', 'exports', 'types'],
+	// Worker src has a backlog of unused exports and types. Unused files there
+	// are reported.
+	// Remove when: the worker src export backlog in #5038 is cleared.
+	ignoreIssues: {
+		'packages/worker/src/**': ['exports', 'types'],
+	},
 	workspaces: {
 		'.': {
 			entry: [
@@ -58,8 +64,23 @@ export default defineConfig({
 				'start/routes/**/*.{ts,tsx}',
 				// Vite builds these independent sandbox scripts by filename.
 				'start/pages/file-viewers/hosts/{docx,xlsx,pptx}.ts',
-				'src/mcp/capabilities/**/*.ts',
 				'src/mcp/instructions/**/*.ts',
+				// Wrangler mains of packages/platform-worker and packages/runtime-worker.
+				'src/platform-worker.ts',
+				'src/runtime-worker.ts',
+				// The Vite environment and preview workflow load these by path.
+				'src/production-worker.ts',
+				'src/og/harfbuzz-worker.ts',
+				// tools/build-worker-bundler-modules.ts and the CLI publish builder
+				// bundle these by path.
+				'src/email/postal-mime-module.ts',
+				'src/identity/disposable-email-domains-module.ts',
+				'src/mcp/codemode-normalize-module.ts',
+				'src/module-source-parser-module.ts',
+				'src/repo/isomorphic-git-module.ts',
+				'src/publish-offload/builder-workerd-entry.ts',
+				// Vitest configs alias Cloudflare modules to these by path.
+				'src/test-support/*-stub.ts',
 			],
 			project: [
 				'src/**/*.{ts,tsx}',
@@ -93,8 +114,9 @@ export default defineConfig({
 			entry: ['smoke-probe.ts'],
 			project: ['*.ts'],
 		},
+		// Every file here is an entry through the package's wildcard export,
+		// which the other workspaces need to import by subpath.
 		'packages/shared': {
-			entry: ['src/**/*.ts'],
 			project: ['src/**/*.ts'],
 		},
 		'packages/mock-servers/cloudflare': {
