@@ -20,6 +20,10 @@ type DenylistEnv = Pick<Env, 'BUNDLE_ARTIFACTS_KV'>
 const denylistRecords = createPromiseLruCacheByBinding<
 	Array<PackageWasmDenylistEntry>
 >({ ttlMs: packageWasmDenylistCacheTtlMs, limit: 1 })
+const deniedSha256s = createPromiseLruCacheByBinding<ReadonlySet<string>>({
+	ttlMs: packageWasmDenylistCacheTtlMs,
+	limit: 1,
+})
 
 function parseEntry(value: unknown): Array<PackageWasmDenylistEntry> {
 	const { sha256, reason, deniedAt, deniedBy } = (value ?? {}) as Record<
@@ -35,7 +39,7 @@ function parseEntry(value: unknown): Array<PackageWasmDenylistEntry> {
 		: []
 }
 
-async function readEntries(kv: KVNamespace) {
+async function listDeniedKeys(kv: KVNamespace) {
 	const keys: Array<string> = []
 	let cursor: string | undefined
 	do {
@@ -46,6 +50,11 @@ async function readEntries(kv: KVNamespace) {
 		keys.push(...page.keys.map((key) => key.name))
 		cursor = page.list_complete ? undefined : page.cursor
 	} while (cursor)
+	return keys
+}
+
+async function readEntries(kv: KVNamespace) {
+	const keys = await listDeniedKeys(kv)
 	const values = await Promise.all(keys.map((key) => kv.get(key, 'json')))
 	return values
 		.flatMap(parseEntry)
@@ -71,10 +80,33 @@ export async function listPackageWasmDenylist(
 	})
 }
 
+/** Denied sha256s from key names alone, so runtime checks skip per-entry reads. */
 export async function loadPackageWasmDeniedSha256s(
 	env: DenylistEnv,
 ): Promise<ReadonlySet<string>> {
-	return new Set((await listPackageWasmDenylist(env)).map((e) => e.sha256))
+	return await deniedSha256s.for(env).getOrCreate({
+		cacheKey: 'sha256s',
+		create: async () => {
+			const kv = env.BUNDLE_ARTIFACTS_KV
+			if (!kv) return new Set<string>()
+			try {
+				const keys = await listDeniedKeys(kv)
+				return new Set(
+					keys
+						.map((key) => key.slice(packageWasmDenylistKvPrefix.length))
+						.filter((sha256) => sha256Pattern.test(sha256)),
+				)
+			} catch (error) {
+				console.error(packageWasmDenylistKvReadFailedLogKey, error)
+				throw error
+			}
+		},
+	})
+}
+
+function clearDenylistCaches(env: DenylistEnv) {
+	denylistRecords.clear(env)
+	deniedSha256s.clear(env)
 }
 
 function requireDenylistKv(env: DenylistEnv) {
@@ -98,7 +130,7 @@ export async function denyPackageWasmSha256s(input: {
 		throw new Error(`Not lowercase hex SHA-256 values: ${invalid.join(', ')}.`)
 	}
 	const kv = requireDenylistKv(input.env)
-	denylistRecords.clear(input.env)
+	clearDenylistCaches(input.env)
 	const existing = await loadPackageWasmDeniedSha256s(input.env)
 	const deniedAt = new Date().toISOString()
 	const added = [...new Set(input.sha256s)].filter((sha) => !existing.has(sha))
@@ -115,7 +147,7 @@ export async function denyPackageWasmSha256s(input: {
 			),
 		),
 	)
-	denylistRecords.clear(input.env)
+	clearDenylistCaches(input.env)
 	return { added }
 }
 
@@ -124,7 +156,7 @@ export async function allowPackageWasmSha256s(input: {
 	sha256s: Array<string>
 }) {
 	const kv = requireDenylistKv(input.env)
-	denylistRecords.clear(input.env)
+	clearDenylistCaches(input.env)
 	const remove = new Set(input.sha256s)
 	const removed = (await listPackageWasmDenylist(input.env)).filter((entry) =>
 		remove.has(entry.sha256),
@@ -134,6 +166,6 @@ export async function allowPackageWasmSha256s(input: {
 			kv.delete(`${packageWasmDenylistKvPrefix}${sha256}`),
 		),
 	)
-	denylistRecords.clear(input.env)
+	clearDenylistCaches(input.env)
 	return { removed }
 }

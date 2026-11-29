@@ -1,7 +1,7 @@
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import {
 	assertWorkerModulesWasmAllowed,
@@ -15,6 +15,7 @@ import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import {
 	denyPackageWasmSha256s,
+	loadPackageWasmDeniedSha256s,
 	packageWasmDenylistKvPrefix,
 } from '#worker/package-runtime/package-wasm-denylist.ts'
 import {
@@ -142,4 +143,19 @@ test('a deny that reads a stale list keeps entries written elsewhere', async () 
 		`${packageWasmDenylistKvPrefix}${earlier}`,
 		`${packageWasmDenylistKvPrefix}${'b'.repeat(64)}`,
 	])
+})
+
+test('runtime denylist checks read key names only', async () => {
+	const { kv } = createMemoryKvNamespace()
+	const env = { BUNDLE_ARTIFACTS_KV: kv }
+	const sha256 = 'c'.repeat(64)
+	await denyPackageWasmSha256s({
+		env,
+		sha256s: [sha256],
+		reason: 'malware',
+		deniedBy: 'admin',
+	})
+	const get = vi.spyOn(kv, 'get')
+	expect(await loadPackageWasmDeniedSha256s(env)).toEqual(new Set([sha256]))
+	expect(get).not.toHaveBeenCalled()
 })
