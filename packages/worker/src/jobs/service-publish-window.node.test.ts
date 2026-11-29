@@ -265,23 +265,25 @@ async function setUpPublishedJob(input: { withCompleteBundle: boolean }) {
 			rebuildArtifacts: (
 				buildBundle: () => Promise<ReturnType<typeof bundleFor>>,
 			) =>
-				rebuildPublishedPackageArtifacts({
-					env: artifactEnv,
-					userId,
-					source,
-					savedPackage: {
-						id: packageId,
-						kodyId,
-						sourceId,
-					} as SavedPackageRecord,
-					manifest: parseAuthoredPackageJson({
-						content: JSON.stringify(manifest),
+				runEdge(
+					rebuildPublishedPackageArtifacts({
+						env: artifactEnv,
+						userId,
+						source,
+						savedPackage: {
+							id: packageId,
+							kodyId,
+							sourceId,
+						} as SavedPackageRecord,
+						manifest: parseAuthoredPackageJson({
+							content: JSON.stringify(manifest),
+						}),
+						buildAppBundle: buildBundle,
+						buildAppClientBundle: buildBundle,
+						buildModuleBundle: buildBundle,
+						buildImportableModuleBundle: buildBundle,
 					}),
-					buildAppBundle: buildBundle,
-					buildAppClientBundle: buildBundle,
-					buildModuleBundle: buildBundle,
-					buildImportableModuleBundle: buildBundle,
-				}),
+				),
 		}
 	}
 	const servingCommit = async () =>

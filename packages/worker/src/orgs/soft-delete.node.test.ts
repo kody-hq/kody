@@ -39,8 +39,8 @@ import * as JobManager from '#worker/jobs/manager-client.ts'
 
 vi.mock('#worker/jobs/jobs-data.ts', () => ({
 	jobsData: () => ({
-		softDeleteJobsForUser: vi.fn(async () => 0),
-		restoreJobsForUser: vi.fn(async () => 0),
+		softDeleteJobsForUser: vi.fn(() => Effect.succeed(0)),
+		restoreJobsForUser: vi.fn(() => Effect.succeed(0)),
 	}),
 	jobsService: () => null,
 }))

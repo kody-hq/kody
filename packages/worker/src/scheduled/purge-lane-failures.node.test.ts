@@ -54,7 +54,7 @@ const { pruneSoftDeleted } = await import('#worker/orgs/purge.ts')
 beforeEach(() => {
 	deleteUserAccount.mockReset()
 	finishLegacyUserDeletion.mockReset()
-	scheduleUserDeletedEvent.mockReset()
+	scheduleUserDeletedEvent.mockReset().mockReturnValue(Effect.void)
 	auditGate = null
 	auditEntered = 0
 	auditSettled = 0
@@ -146,7 +146,7 @@ const guestNow = new Date('2026-10-01T12:00:00.000Z')
 test('guest purge awaits its guest_account_purged audit write before returning', async () => {
 	const { db } = createAppDb()
 	await seedGuest(db, 'guest1', '2026-09-01T00:00:00.000Z')
-	deleteUserAccount.mockResolvedValue(undefined)
+	deleteUserAccount.mockReturnValue(Effect.void)
 	let release!: () => void
 	auditGate = new Promise((resolve) => {
 		release = resolve
@@ -174,30 +174,32 @@ test('guest purge retries a guest whose account deletion failed after the deleti
 	// Real deleteUserAccount leaves users.deleting_at set when out-of-band
 	// cleanup fails after markAccountDeleting (only inventory/billing/lease
 	// failures abort the fence).
-	deleteUserAccount.mockImplementationOnce(async () => {
-		await db
-			.prepare(
-				`UPDATE users SET deleting_at = ? WHERE stable_user_id = 'guest2'`,
-			)
-			.bind(guestNow.toISOString())
-			.run()
-		throw new Error('account_deletion_cleanup_incomplete')
-	})
-	deleteUserAccount.mockResolvedValue(undefined)
+	deleteUserAccount.mockReturnValueOnce(
+		Effect.tryPromise(async () => {
+			await db
+				.prepare(
+					`UPDATE users SET deleting_at = ? WHERE stable_user_id = 'guest2'`,
+				)
+				.bind(guestNow.toISOString())
+				.run()
+			throw new Error('account_deletion_cleanup_incomplete')
+		}),
+	)
+	deleteUserAccount.mockReturnValue(Effect.void)
 	const env = { APP_DB: db, AUDIT_DB: createAuditDb() } as unknown as Env
 	const first = await Effect.runPromise(
 		pruneExpiredGuestAccounts({ env, now: guestNow }),
 	)
 	expect(first.failed).toBe(1)
 	const later = new Date(guestNow.getTime() + 24 * 60 * 60 * 1000)
-	finishLegacyUserDeletion.mockImplementation(
-		async (input: { dbUserId: number }) => {
+	finishLegacyUserDeletion.mockImplementation((input: { dbUserId: number }) =>
+		Effect.tryPromise(async () => {
 			await db
 				.prepare(`DELETE FROM users WHERE id = ?`)
 				.bind(input.dbUserId)
 				.run()
 			return { alreadyGone: false }
-		},
+		}),
 	)
 	const second = await Effect.runPromise(
 		pruneExpiredGuestAccounts({ env, now: later }),
@@ -217,25 +219,27 @@ test('guest purge retries a guest whose account deletion failed after the deleti
 test('guest purge still sends the deletion event when a retry removes the guest and then fails', async () => {
 	const { db } = createAppDb()
 	await seedGuest(db, 'guest4', '2026-09-01T00:00:00.000Z')
-	deleteUserAccount.mockImplementationOnce(async () => {
-		await db
-			.prepare(
-				`UPDATE users SET deleting_at = ? WHERE stable_user_id = 'guest4'`,
-			)
-			.bind(guestNow.toISOString())
-			.run()
-		throw new Error('account_deletion_cleanup_incomplete')
-	})
+	deleteUserAccount.mockReturnValueOnce(
+		Effect.tryPromise(async () => {
+			await db
+				.prepare(
+					`UPDATE users SET deleting_at = ? WHERE stable_user_id = 'guest4'`,
+				)
+				.bind(guestNow.toISOString())
+				.run()
+			throw new Error('account_deletion_cleanup_incomplete')
+		}),
+	)
 	const env = { APP_DB: db, AUDIT_DB: createAuditDb() } as unknown as Env
 	await Effect.runPromise(pruneExpiredGuestAccounts({ env, now: guestNow }))
-	finishLegacyUserDeletion.mockImplementation(
-		async (input: { dbUserId: number }) => {
+	finishLegacyUserDeletion.mockImplementation((input: { dbUserId: number }) =>
+		Effect.tryPromise(async () => {
 			await db
 				.prepare(`DELETE FROM users WHERE id = ?`)
 				.bind(input.dbUserId)
 				.run()
 			throw new Error('personal_org_purge_failed')
-		},
+		}),
 	)
 	const later = new Date(guestNow.getTime() + 24 * 60 * 60 * 1000)
 	const second = await Effect.runPromise(
@@ -255,12 +259,14 @@ test('guest purge still sends the deletion event when a retry removes the guest 
 test('guest purge does not orphan the guest_accounts row when its delete fails after account deletion', async () => {
 	const { db } = createAppDb()
 	await seedGuest(db, 'guest3', '2026-09-01T00:00:00.000Z')
-	deleteUserAccount.mockImplementation(async (input: { dbUserId: number }) => {
-		await db
-			.prepare(`DELETE FROM users WHERE id = ?`)
-			.bind(input.dbUserId)
-			.run()
-	})
+	deleteUserAccount.mockImplementation((input: { dbUserId: number }) =>
+		Effect.tryPromise(async () => {
+			await db
+				.prepare(`DELETE FROM users WHERE id = ?`)
+				.bind(input.dbUserId)
+				.run()
+		}),
+	)
 	let failGuestDelete = true
 	const flakyDb = new Proxy(db, {
 		get(target, prop, receiver) {
@@ -300,14 +306,15 @@ test('soft-delete purge keeps processing candidates when the failure audit write
 	await seedUser(db, { id: 1, stableUserId: 'legacy-a', deletingAt })
 	await seedUser(db, { id: 2, stableUserId: 'legacy-b', deletingAt })
 	finishLegacyUserDeletion.mockImplementation(
-		async (input: { dbUserId: number; stableUserId: string }) => {
-			if (input.stableUserId === 'legacy-a') throw new Error('cleanup failed')
-			await db
-				.prepare(`DELETE FROM users WHERE id = ?`)
-				.bind(input.dbUserId)
-				.run()
-			return { alreadyGone: false }
-		},
+		(input: { dbUserId: number; stableUserId: string }) =>
+			Effect.tryPromise(async () => {
+				if (input.stableUserId === 'legacy-a') throw new Error('cleanup failed')
+				await db
+					.prepare(`DELETE FROM users WHERE id = ?`)
+					.bind(input.dbUserId)
+					.run()
+				return { alreadyGone: false }
+			}),
 	)
 	const env = {
 		APP_DB: db,

@@ -809,7 +809,7 @@ export const restoreOrg = Effect.fn('orgs/soft-delete.restoreOrg')(
 		if (isReleasedOrgSlug(row.slug)) {
 			return yield* Effect.fail(new Error('org_superseded_by_new_signup'))
 		}
-		if (!isWithinSoftDeleteRestoreWindow(row.deleted_at, now)) {
+		if (!(yield* isWithinSoftDeleteRestoreWindow(row.deleted_at, now))) {
 			return yield* Effect.fail(new OrgRestoreWindowExpiredError())
 		}
 		// Soft-delete cancels Kody subscriptions, so a tombstone's Stripe plan is stale.
@@ -1303,7 +1303,7 @@ export const restoreUserAccount = Effect.fn(
 	if (isReleasedAccountEmail(userRow.email)) {
 		return yield* Effect.fail(new Error('user_superseded_by_new_signup'))
 	}
-	if (!isWithinSoftDeleteRestoreWindow(userRow.deleted_at, now)) {
+	if (!(yield* isWithinSoftDeleteRestoreWindow(userRow.deleted_at, now))) {
 		return yield* Effect.fail(new OrgRestoreWindowExpiredError())
 	}
 	const deletedAt = userRow.deleted_at
@@ -1390,7 +1390,7 @@ export const restoreResourceRow = Effect.fn(
 			.first<{ deleted_at: string }>(),
 	).pipe(Effect.mapError(outboundCause))
 	if (!org?.deleted_at) return { restored: false }
-	if (!isWithinSoftDeleteRestoreWindow(org.deleted_at, input.now)) {
+	if (!(yield* isWithinSoftDeleteRestoreWindow(org.deleted_at, input.now))) {
 		return yield* Effect.fail(new OrgRestoreWindowExpiredError())
 	}
 	const result = yield* d1('orgs/soft-delete.restoreResourceRow.run', () =>

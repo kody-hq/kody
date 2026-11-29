@@ -34,9 +34,9 @@ vi.mock('#worker/jobs/manager-client.ts', () => ({
 }))
 vi.mock('#worker/jobs/jobs-data.ts', () => ({
 	jobsData: () => ({
-		purgeUserJobsData: vi.fn(async () => undefined),
-		softDeleteJobsForUser: vi.fn(async () => undefined),
-		listJobStorageIdsForUser: vi.fn(async () => [] as Array<string>),
+		purgeUserJobsData: vi.fn(() => Effect.void),
+		softDeleteJobsForUser: vi.fn(() => Effect.succeed(0)),
+		listJobStorageIdsForUser: vi.fn(() => Effect.succeed([] as Array<string>)),
 	}),
 	jobsService: () => ({
 		listJobIdsForUser: async () => [] as Array<string>,
