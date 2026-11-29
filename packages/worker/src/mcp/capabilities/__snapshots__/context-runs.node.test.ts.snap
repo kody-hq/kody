@@ -98,7 +98,6 @@ exports[`contextRuns allow list snapshot 1`] = `
   "orgMemberList",
   "packageAppConnectedPeopleList",
   "packageAppCustomHostnameList",
-  "packageAppRunsAsGet",
   "packageCheck",
   "packageCheckUploadCreate",
   "packageCollaboratorList",
