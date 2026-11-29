@@ -1,13 +1,10 @@
 /**
- * Who a package app runs as (ADR 0068 amendment 2026-10-24).
+ * Who a package app acts as (ADRs 0068 and 0104).
  *
- * Every package app runs as one person in the org that owns it: the runs-as
- * person an owner chose, or else the publisher. That person pays and their
- * credentials are used; visitors only bring their identity. The person is
- * checked live (not deleted or suspended, still a member of the owning org)
- * on every use, with their role there right now, the way triggers act as
- * their enabler. When nobody qualifies, the app fails with an owner-facing
- * message instead of running as nobody.
+ * With profiles enabled, the app acts as its publisher's derived profile.
+ * Otherwise it acts as the owner's pick, the publisher, or the personal org
+ * owner, in that order. The cached resolver checks for a live account and an
+ * org role. Missing authority returns an owner-facing error.
  */
 import {
 	personIdFromStored,
@@ -309,9 +306,7 @@ async function resolveRunsAs(
 }
 
 /**
- * Record who published an app package, so it runs as them by default. A
- * publish never clears the runs-as person an owner chose: that choice stays
- * until an owner changes it or the person can no longer act for the org.
+ * Record the publisher without changing the stored owner pick.
  */
 export async function recordPackageAppPublisher(input: {
 	db: D1Database
@@ -343,10 +338,7 @@ export async function recordPackageAppPublisher(input: {
 }
 
 /**
- * Someone published without a known person: forget the publisher so the new
- * code never runs as them. A runs-as person an owner chose stays. Without one
- * the app fails closed until a known person publishes or an owner picks
- * someone.
+ * Clear stale publisher attribution without changing the stored owner pick.
  */
 export async function recordPackageAppPublisherUnknown(input: {
 	db: D1Database

@@ -158,9 +158,9 @@ applies to self-serve deletion:
 Paths that hard-delete a live person (no restore window) call
 `hardDeleteLivePersonWithOrgs` in `packages/worker/src/orgs/hard-purge.ts`
 instead of `deleteUserAccount`. It applies the table above, deletes the person,
-then deletes the personal org row. Today those paths are the unverified-account
-purge, the guest purge, and guest claim into an existing account. A fenced retry
-goes through `finishLegacyUserDeletion`, which applies the same table. Admin
+then deletes the personal org row. Its callers are the unverified-account purge,
+the guest purge, and guest claim into an existing account. A fenced retry goes
+through `finishLegacyUserDeletion`, which applies the same table. Admin
 hard-delete and the soft-delete purge lane settle team orgs in
 `softDeleteUserAccount` first and pass `purgeSoftDeleted`.
 

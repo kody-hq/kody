@@ -129,19 +129,19 @@ behavior that the schemas do not express well.
 
 ### Unknown input fields
 
-`defineCapability` rejects a call that sends a top-level field the input schema
-does not declare. The error names the field, suggests the closest known field
-(for example `packageId is not a parameter; did you mean package_id?`), and
-lists the valid fields. Write `inputSchema` as a plain `z.object(...)` or a
+`defineCapability` checks top-level input fields against the schema. Its
+rejection names the field, suggests the closest known field (for example
+`packageId is not a parameter; did you mean package_id?`), and lists the valid
+fields. Write `inputSchema` as a plain `z.object(...)` or a
 `z.intersection(...)` of plain objects; any other schema (a union, a strict or
 loose object) decides for itself.
 
 - Read-only capabilities and every capability in the `admin` domain reject
-  unknown fields today.
-- Every other capability starts rejecting them on 2026-12-14 (America/Denver).
-  Until then it still drops them and logs the field names (never the values) as
-  `ignoredInputFields` on its `mcp-event` line, so callers that send extras can
-  be fixed first.
+  unknown fields.
+- For other capabilities the rejection is date-gated: before 2026-12-14
+  (America/Denver), the handler receives the parsed input without those fields
+  and the success `mcp-event` line records their names, not values, as
+  `ignoredInputFields`. On or after that date the call is rejected.
 
 ### Role-gated capabilities
 

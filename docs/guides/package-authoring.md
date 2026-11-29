@@ -331,11 +331,13 @@ published by someone else) can come from a pinned https URL instead:
 ```
 
 Code imports it like a repo file: `import engine from './vendor/engine.wasm'`.
-Publish fetches the URL once (no credentials, public hosts only, 15 second
-timeout, 16 MiB cap), checks the bytes against `sha256`, and stores them; later
-publishes with the same `sha256` reuse the stored copy. The path must not also
-exist in the repo. `target` defaults to `"server"`, the only value supported so
-far.
+The
+[publish fetcher](../../packages/worker/src/package-runtime/package-wasm-externals.ts)
+fetches without credentials, validates the HTTPS URL and every redirect for
+disallowed hosts, and checks the bytes against `sha256` before storing them
+(15-second timeout, 16 MiB cap). Publishes with the same pin reuse the stored
+copy. The path must not also exist in the repo. `target` accepts only
+`"server"`, which is the default.
 
 Declare provenance on any entry with `source` (a repo and commit, or a URL) and
 `build` (a one-line recipe). For a `.wasm` file committed to the repo, an entry
@@ -390,9 +392,9 @@ The steps below apply to existing packages that still use legacy placeholders or
    read `pending_secret_package_approvals` from the tool result — it is non-null
    only for unadopted community forks.
 3. When pending approvals are present, either review the fork source and send
-   the user the `approval_url` from `communityForkAdopt` (only the owner can
-   adopt, on the website), or send the user `bulk_approval_url` / each
-   `approval_url`.
+   the user the `approval_url` from `communityForkAdopt` (the
+   [website requires an Owner of the package's org](../../packages/worker/src/app/account-package-adopt.ts)),
+   or send the user `bulk_approval_url` / each `approval_url`.
 4. Wait for approval or adoption (when required), then smoke-test from `execute`
    with a static `kody:@scope/package/export` import. Use a read-only export or
    a package-supported dry-run input that actually reads the approved secret

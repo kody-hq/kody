@@ -49,10 +49,10 @@ enablements run; another member's enablement on the same package does not. The
 consent and D1 replica topics also include packages saved under the configured
 `FIRST_PARTY_ORG_IDS`.
 
-Removing someone's admin role stops their subscriptions on the next event.
-Losing access to the package's org, or Run on the package, pauses their
-enablement through the usual run gate. The payload is visible to members of the
-org that owns the receiving package.
+Removing someone's admin role excludes their enablements on the next dispatch,
+except where the topic includes the org through `FIRST_PARTY_ORG_IDS`. The
+[run gate](../../packages/worker/src/enablements/run-gate.ts) pauses an
+enablement if its enabler loses access to the owning org or Run on the package.
 
 Kody
 [runs the handler as the enabler](../../packages/worker/src/package-invocations/subscription-dispatch.ts)

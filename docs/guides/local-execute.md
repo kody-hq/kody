@@ -200,9 +200,13 @@ still auth or permission — use the Failure section below. Two workarounds for
   checkout so every `kody:@` import resolves from package-graph.
 
 Published packages that import `.wasm` run locally: the package graph carries
-small binaries inline, and the CLI downloads bigger ones once and caches them by
-SHA-256. The `--file` entry itself cannot import `.wasm`; put the binary in a
-package and import that.
+small binaries inline. For larger binaries it issues a
+[download grant for the specific SHA-256](../../packages/worker/src/open-api/local-execute-package-wasm-route.node.test.ts)
+that
+[expires after 24 hours](../../packages/worker/src/package-runtime/local-execute-package-wasm-grant.ts).
+The CLI caches downloads by SHA-256. To use Wasm from a standalone `--file`
+entry, import a package that contains it rather than importing the binary
+directly.
 
 ## Failure
 
