@@ -1,3 +1,8 @@
+import * as Effect from 'effect/Effect'
+import {
+	outboundCause,
+	outbound,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { maxPlanEmailLimits } from '#universal/plans.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import type { EmailAttachmentMetadata } from './types.ts'
@@ -49,10 +54,9 @@ type MimeMultipart = {
 
 type MimeNode = MimeLeaf | MimeMultipart
 
-export async function prepareInboundRawMime(
-	raw: Uint8Array,
-	options: { maxKeptBytes?: number } = {},
-): Promise<PreparedInboundRawMime> {
+export const prepareInboundRawMime = Effect.fn(
+	'skinny-inbound-mime.prepareInboundRawMime',
+)(function* (raw: Uint8Array, options: { maxKeptBytes?: number } = {}) {
 	const maxKeptBytes = options.maxKeptBytes ?? maxKeptInboundRawBytes
 	const originalRawSize = raw.byteLength
 	if (originalRawSize <= maxKeptBytes) {
@@ -63,12 +67,18 @@ export async function prepareInboundRawMime(
 			originalSha256: null,
 			reduced: false,
 			omittedAttachments: [],
-		}
+		} satisfies PreparedInboundRawMime
 	}
 	const digestInput = new Uint8Array(raw.byteLength)
 	digestInput.set(raw)
 	const originalSha256 = toHex(
-		new Uint8Array(await crypto.subtle.digest('SHA-256', digestInput)),
+		new Uint8Array(
+			yield* outbound(
+				'skinny-inbound-mime.prepareInboundRawMime.digest',
+				() => crypto.subtle.digest('SHA-256', digestInput),
+				{ timeout: '30 seconds' },
+			).pipe(Effect.mapError(outboundCause)),
+		),
 	)
 	const omittedAttachments: Array<EmailAttachmentMetadata> = []
 	const root = parseMimeNode(raw) ?? fallbackLeaf(raw)
@@ -106,8 +116,8 @@ export async function prepareInboundRawMime(
 		originalSha256,
 		reduced: true,
 		omittedAttachments,
-	}
-}
+	} satisfies PreparedInboundRawMime
+})
 
 function parseMimeNode(raw: Uint8Array): MimeNode | null {
 	const split = splitHeadersAndBody(raw)

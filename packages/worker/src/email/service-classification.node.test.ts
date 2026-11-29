@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { systemEmailOwnerId } from './email-owner.ts'
@@ -40,14 +42,16 @@ test('setEmailMessageClassification mutates the owner Mailbox', async () => {
 	})
 
 	await expect(
-		setEmailMessageClassification({
-			env,
-			db: env.APP_DB,
-			userId: ownerIdFromStored('user-1'),
-			messageId: 'message-1',
-			classification: 'quarantined',
-			classificationReason: 'Reclassified by user.',
-		}),
+		runEdge(
+			setEmailMessageClassification({
+				env,
+				db: env.APP_DB,
+				userId: ownerIdFromStored('user-1'),
+				messageId: 'message-1',
+				classification: 'quarantined',
+				classificationReason: 'Reclassified by user.',
+			}),
+		),
 	).resolves.toBe(true)
 
 	expect(mocks.setMessageClassification).toHaveBeenCalledWith({
@@ -61,17 +65,21 @@ test('setEmailMessageClassification mutates the owner Mailbox', async () => {
 
 test('setEmailMessageClassification preserves the dedicated system graph path', async () => {
 	const { env } = createEnv()
-	mocks.updateSystemEmailMessageClassification.mockResolvedValueOnce(true)
+	mocks.updateSystemEmailMessageClassification.mockReturnValueOnce(
+		Effect.succeed(true),
+	)
 
 	await expect(
-		setEmailMessageClassification({
-			env,
-			db: env.APP_DB,
-			userId: systemEmailOwnerId,
-			messageId: 'message-1',
-			classification: 'quarantined',
-			classificationReason: 'Reclassified by user.',
-		}),
+		runEdge(
+			setEmailMessageClassification({
+				env,
+				db: env.APP_DB,
+				userId: systemEmailOwnerId,
+				messageId: 'message-1',
+				classification: 'quarantined',
+				classificationReason: 'Reclassified by user.',
+			}),
+		),
 	).resolves.toBe(true)
 
 	expect(mocks.updateSystemEmailMessageClassification).toHaveBeenCalledWith({
@@ -89,14 +97,16 @@ test('setEmailMessageClassification stamps or clears archived_at on the owner Ma
 	const now = '2026-08-04T00:00:00.000Z'
 
 	await expect(
-		setEmailMessageClassification({
-			env,
-			db: env.APP_DB,
-			userId: ownerIdFromStored('user-1'),
-			messageId: 'message-1',
-			archived: true,
-			now,
-		}),
+		runEdge(
+			setEmailMessageClassification({
+				env,
+				db: env.APP_DB,
+				userId: ownerIdFromStored('user-1'),
+				messageId: 'message-1',
+				archived: true,
+				now,
+			}),
+		),
 	).resolves.toBe(true)
 	expect(mocks.setMessageClassification).toHaveBeenLastCalledWith({
 		ownerId: ownerIdFromStored('user-1'),
@@ -105,16 +115,18 @@ test('setEmailMessageClassification stamps or clears archived_at on the owner Ma
 		updatedAt: now,
 	})
 
-	await setEmailMessageClassification({
-		env,
-		db: env.APP_DB,
-		userId: ownerIdFromStored('user-1'),
-		messageId: 'message-1',
-		classification: 'spam',
-		classificationReason: 'Marked as spam.',
-		archived: false,
-		now,
-	})
+	await runEdge(
+		setEmailMessageClassification({
+			env,
+			db: env.APP_DB,
+			userId: ownerIdFromStored('user-1'),
+			messageId: 'message-1',
+			classification: 'spam',
+			classificationReason: 'Marked as spam.',
+			archived: false,
+			now,
+		}),
+	)
 	expect(mocks.setMessageClassification).toHaveBeenLastCalledWith({
 		ownerId: ownerIdFromStored('user-1'),
 		messageId: 'message-1',
@@ -126,36 +138,44 @@ test('setEmailMessageClassification stamps or clears archived_at on the owner Ma
 
 	mocks.setMessageClassification.mockResolvedValueOnce({ status: 'missing' })
 	await expect(
-		setEmailMessageClassification({
-			env,
-			db: env.APP_DB,
-			userId: ownerIdFromStored('user-1'),
-			messageId: 'missing',
-			classification: 'spam',
-		}),
+		runEdge(
+			setEmailMessageClassification({
+				env,
+				db: env.APP_DB,
+				userId: ownerIdFromStored('user-1'),
+				messageId: 'missing',
+				classification: 'spam',
+			}),
+		),
 	).resolves.toBe(false)
 
 	await expect(
-		setEmailMessageClassification({
-			env,
-			db: env.APP_DB,
-			userId: ownerIdFromStored('user-1'),
-			messageId: 'message-1',
-		}),
+		runEdge(
+			setEmailMessageClassification({
+				env,
+				db: env.APP_DB,
+				userId: ownerIdFromStored('user-1'),
+				messageId: 'message-1',
+			}),
+		),
 	).rejects.toThrow('requires classification or archived')
 })
 
 test('setEmailMessageClassification forwards archive to the system graph', async () => {
 	const { env } = createEnv()
-	mocks.updateSystemEmailMessageClassification.mockResolvedValueOnce(true)
-	await setEmailMessageClassification({
-		env,
-		db: env.APP_DB,
-		userId: systemEmailOwnerId,
-		messageId: 'message-1',
-		archived: true,
-		now: '2026-08-04T00:00:00.000Z',
-	})
+	mocks.updateSystemEmailMessageClassification.mockReturnValueOnce(
+		Effect.succeed(true),
+	)
+	await runEdge(
+		setEmailMessageClassification({
+			env,
+			db: env.APP_DB,
+			userId: systemEmailOwnerId,
+			messageId: 'message-1',
+			archived: true,
+			now: '2026-08-04T00:00:00.000Z',
+		}),
+	)
 	expect(mocks.updateSystemEmailMessageClassification).toHaveBeenLastCalledWith(
 		{
 			db: env.APP_DB,

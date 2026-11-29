@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -130,7 +131,7 @@ test('resolveUserPlatformSender sends from an unreserved built-in username and b
 
 	const blog = await seedUser('blog')
 	await expect(
-		resolveUserPlatformSender({ db, env, ...blog }),
+		runEdge(resolveUserPlatformSender({ db, env, ...blog })),
 	).resolves.toEqual({
 		from: 'blog@inbox.kody.example.com',
 		accountEmail: blog.accountEmail,
@@ -138,9 +139,9 @@ test('resolveUserPlatformSender sends from an unreserved built-in username and b
 		domain: 'inbox.kody.example.com',
 	})
 	const kody = await seedUser('kody')
-	await expect(resolveUserPlatformSender({ db, env, ...kody })).rejects.toThrow(
-		'Reserved usernames cannot send email',
-	)
+	await expect(
+		runEdge(resolveUserPlatformSender({ db, env, ...kody })),
+	).rejects.toThrow('Reserved usernames cannot send email')
 })
 
 test('resolveOwnedSenderAddress accepts only the sender base address and its plus aliases', () => {

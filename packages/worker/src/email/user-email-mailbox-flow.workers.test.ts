@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
@@ -205,7 +206,7 @@ function bundleArtifactsKv(bundleKv: Map<string, string>) {
 
 test('USER inbound attachment, package event, reply, and provider index stay Mailbox-authoritative', async () => {
 	silenceIncidentalRuntimeWarnings()
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	await ensureUsageRollupsTestSchema(env.APP_DB)
 	await ensurePackageSubscriptionTestSchema(env.APP_DB)
 	const username = `mailbox-flow-${crypto.randomUUID().slice(0, 8)}`
@@ -342,10 +343,12 @@ test('USER inbound attachment, package event, reply, and provider index stay Mai
 		inReplyToHeader: inboundMessage.messageIdHeader,
 	})
 	await expect(
-		getOutboundProviderIndexRow({
-			db: captured.db,
-			providerMessageId,
-		}),
+		runEdge(
+			getOutboundProviderIndexRow({
+				db: captured.db,
+				providerMessageId,
+			}),
+		),
 	).resolves.toMatchObject({
 		userId,
 		messageId: reply.id,

@@ -9,6 +9,10 @@
  * count exactly once.
  */
 
+import * as Effect from 'effect/Effect'
+import { outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import { emailD1 as d1 } from './outbound-d1.ts'
+import * as Clock from 'effect/Clock'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import type { EmailDeliveryStatus } from './types.ts'
@@ -25,67 +29,85 @@ const terminalFailureStatuses = new Set<EmailDeliveryStatus>([
 	'complained',
 ])
 
-async function ensurePendingFailureTracking(input: {
+const ensurePendingFailureTracking = Effect.fn(
+	'outbound-consecutive-failures.ensurePendingFailureTracking',
+)(function* (input: {
 	db: D1Database
 	providerEventId: string
 	ownerId: OwnerId
 	deliveryStatus: EmailDeliveryStatus
 	nowIso: string
-}): Promise<'pending' | 'applied'> {
-	await input.db
-		.prepare(
-			`INSERT OR IGNORE INTO email_outbound_failure_tracking (
+}) {
+	yield* d1(
+		'outbound-consecutive-failures.ensurePendingFailureTracking.run',
+		() =>
+			input.db
+				.prepare(
+					`INSERT OR IGNORE INTO email_outbound_failure_tracking (
 				provider_event_id, user_id, delivery_status, created_at, applied_at
 			) VALUES (?, ?, ?, ?, NULL)`,
-		)
-		.bind(
-			input.providerEventId,
-			input.ownerId,
-			input.deliveryStatus,
-			input.nowIso,
-		)
-		.run()
-	const row = await input.db
-		.prepare(
-			`SELECT applied_at AS appliedAt
+				)
+				.bind(
+					input.providerEventId,
+					input.ownerId,
+					input.deliveryStatus,
+					input.nowIso,
+				)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
+	const row = yield* d1(
+		'outbound-consecutive-failures.ensurePendingFailureTracking.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT applied_at AS appliedAt
 			 FROM email_outbound_failure_tracking
 			 WHERE provider_event_id = ?`,
-		)
-		.bind(input.providerEventId)
-		.first<{ appliedAt: string | null }>()
-	return row?.appliedAt == null ? 'pending' : 'applied'
-}
+				)
+				.bind(input.providerEventId)
+				.first<{ appliedAt: string | null }>(),
+	).pipe(Effect.mapError(outboundCause))
+	return (row?.appliedAt == null ? 'pending' : 'applied') satisfies
+		| 'pending'
+		| 'applied'
+})
 
 /**
  * Idempotent pause write. Safe on retries: only transitions NULL → set when
  * the consecutive-failure count is still at the threshold.
  */
-async function maybePauseOutboundDelivery(input: {
+const maybePauseOutboundDelivery = Effect.fn(
+	'outbound-consecutive-failures.maybePauseOutboundDelivery',
+)(function* (input: {
 	db: D1Database
 	ownerId: OwnerId
 	deliveryStatus: EmailDeliveryStatus
 	nowIso: string
 	consecutiveFailures: number
-}): Promise<boolean> {
+}) {
 	if (input.consecutiveFailures < outboundConsecutiveFailurePauseThreshold) {
-		return false
+		return false satisfies boolean
 	}
-	const pause = await input.db
-		.prepare(
-			`UPDATE orgs
+	const pause = yield* d1(
+		'outbound-consecutive-failures.maybePauseOutboundDelivery.run',
+		() =>
+			input.db
+				.prepare(
+					`UPDATE orgs
 			 SET email_outbound_delivery_paused_at = ?,
 			     updated_at = ?
 			 WHERE id = ?
 			   AND email_outbound_delivery_paused_at IS NULL
 			   AND email_outbound_consecutive_failures >= ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(
-			input.nowIso,
-			input.nowIso,
-			input.ownerId,
-			outboundConsecutiveFailurePauseThreshold,
-		)
-		.run()
+				)
+				.bind(
+					input.nowIso,
+					input.nowIso,
+					input.ownerId,
+					outboundConsecutiveFailurePauseThreshold,
+				)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
 	const paused = Number(pause.meta.changes ?? 0) > 0
 	if (paused) {
 		console.warn('email-outbound-delivery-paused', {
@@ -93,8 +115,8 @@ async function maybePauseOutboundDelivery(input: {
 			deliveryStatus: input.deliveryStatus,
 		})
 	}
-	return paused
-}
+	return paused satisfies boolean
+})
 
 function pauseStatement(input: {
 	db: D1Database
@@ -144,22 +166,30 @@ function canonicalIsoTimestamp(value: string): string {
 	return new Date(ms).toISOString()
 }
 
-async function markFailureTrackingApplied(input: {
+const markFailureTrackingApplied = Effect.fn(
+	'outbound-consecutive-failures.markFailureTrackingApplied',
+)(function* (input: {
 	db: D1Database
 	providerEventId: string
 	nowIso: string
 }) {
-	await input.db
-		.prepare(
-			`UPDATE email_outbound_failure_tracking
+	yield* d1(
+		'outbound-consecutive-failures.markFailureTrackingApplied.run',
+		() =>
+			input.db
+				.prepare(
+					`UPDATE email_outbound_failure_tracking
 			 SET applied_at = ?
 			 WHERE provider_event_id = ? AND applied_at IS NULL`,
-		)
-		.bind(input.nowIso, input.providerEventId)
-		.run()
-}
+				)
+				.bind(input.nowIso, input.providerEventId)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function applyOutboundConsecutiveFailureTracking(input: {
+export const applyOutboundConsecutiveFailureTracking = Effect.fn(
+	'outbound-consecutive-failures.applyOutboundConsecutiveFailureTracking',
+)(function* (input: {
 	db: D1Database
 	/** Personal-org / mailbox owner id (orgs.id). */
 	ownerId: OwnerId
@@ -179,12 +209,12 @@ export async function applyOutboundConsecutiveFailureTracking(input: {
 	 */
 	messageDeliveryStatusAt?: string | null
 	now?: Date
-}): Promise<{ paused: boolean; consecutiveFailures: number }> {
-	const now = input.now ?? new Date()
+}) {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const nowIso = now.toISOString()
 	const eventAt = canonicalIsoTimestamp(input.eventTimestamp)
 
-	const pending = await ensurePendingFailureTracking({
+	const pending = yield* ensurePendingFailureTracking({
 		db: input.db,
 		providerEventId: input.providerEventId,
 		ownerId: input.ownerId,
@@ -198,46 +228,55 @@ export async function applyOutboundConsecutiveFailureTracking(input: {
 			messageDeliveryStatusAt: input.messageDeliveryStatusAt,
 		})
 	) {
-		await markFailureTrackingApplied({
+		yield* markFailureTrackingApplied({
 			db: input.db,
 			providerEventId: input.providerEventId,
 			nowIso,
 		})
-		const current = await loadOutboundDeliveryPause({
+		const current = yield* loadOutboundDeliveryPause({
 			db: input.db,
 			ownerId: input.ownerId,
 		})
 		return {
 			paused: Boolean(current?.pausedAt),
 			consecutiveFailures: current?.consecutiveFailures ?? 0,
-		}
+		} satisfies { paused: boolean; consecutiveFailures: number }
 	}
 	if (pending === 'applied') {
 		// Count already landed. Still attempt the pause write so a crash
 		// between the applied batch and a later pause statement cannot leave
 		// the org at threshold without email_outbound_delivery_paused_at.
-		const current = await loadOutboundDeliveryPause({
+		const current = yield* loadOutboundDeliveryPause({
 			db: input.db,
 			ownerId: input.ownerId,
 		})
 		const consecutiveFailures = current?.consecutiveFailures ?? 0
 		if (current?.pausedAt) {
-			return { paused: true, consecutiveFailures }
+			return { paused: true, consecutiveFailures } satisfies {
+				paused: boolean
+				consecutiveFailures: number
+			}
 		}
 		if (
 			terminalFailureStatuses.has(input.deliveryStatus) &&
 			consecutiveFailures >= outboundConsecutiveFailurePauseThreshold
 		) {
-			const paused = await maybePauseOutboundDelivery({
+			const paused = yield* maybePauseOutboundDelivery({
 				db: input.db,
 				ownerId: input.ownerId,
 				deliveryStatus: input.deliveryStatus,
 				nowIso,
 				consecutiveFailures,
 			})
-			return { paused, consecutiveFailures }
+			return { paused, consecutiveFailures } satisfies {
+				paused: boolean
+				consecutiveFailures: number
+			}
 		}
-		return { paused: false, consecutiveFailures }
+		return { paused: false, consecutiveFailures } satisfies {
+			paused: boolean
+			consecutiveFailures: number
+		}
 	}
 
 	if (input.deliveryStatus === 'delivered') {
@@ -245,10 +284,13 @@ export async function applyOutboundConsecutiveFailureTracking(input: {
 		// batch so a crash leaves the row pending and a retry can still
 		// clear the counter. The watermark blocks concurrent older
 		// terminal events from re-incrementing after this reset.
-		await input.db.batch([
-			input.db
-				.prepare(
-					`UPDATE orgs
+		yield* d1(
+			'outbound-consecutive-failures.applyOutboundConsecutiveFailureTracking.batch',
+			() =>
+				input.db.batch([
+					input.db
+						.prepare(
+							`UPDATE orgs
 					 SET email_outbound_consecutive_failures = CASE
 					       WHEN email_outbound_failure_watermark_at IS NULL
 					         THEN 0
@@ -269,54 +311,59 @@ export async function applyOutboundConsecutiveFailureTracking(input: {
 					     SELECT 1 FROM email_outbound_failure_tracking
 					     WHERE provider_event_id = ? AND applied_at IS NULL
 					   )${andLiveDeletedAtSql()}`,
-				)
-				.bind(
-					eventAt,
-					eventAt,
-					eventAt,
-					eventAt,
-					nowIso,
-					input.ownerId,
-					input.providerEventId,
-				),
-			input.db
-				.prepare(
-					`UPDATE email_outbound_failure_tracking
+						)
+						.bind(
+							eventAt,
+							eventAt,
+							eventAt,
+							eventAt,
+							nowIso,
+							input.ownerId,
+							input.providerEventId,
+						),
+					input.db
+						.prepare(
+							`UPDATE email_outbound_failure_tracking
 					 SET applied_at = ?
 					 WHERE provider_event_id = ? AND applied_at IS NULL`,
-				)
-				.bind(nowIso, input.providerEventId),
-		])
-		const afterDelivered = await loadOutboundDeliveryPause({
+						)
+						.bind(nowIso, input.providerEventId),
+				]),
+		).pipe(Effect.mapError(outboundCause))
+		const afterDelivered = yield* loadOutboundDeliveryPause({
 			db: input.db,
 			ownerId: input.ownerId,
 		})
 		return {
 			paused: Boolean(afterDelivered?.pausedAt),
 			consecutiveFailures: afterDelivered?.consecutiveFailures ?? 0,
-		}
+		} satisfies { paused: boolean; consecutiveFailures: number }
 	}
 
 	if (!terminalFailureStatuses.has(input.deliveryStatus)) {
-		await input.db
-			.prepare(
-				`UPDATE email_outbound_failure_tracking
+		yield* d1(
+			'outbound-consecutive-failures.applyOutboundConsecutiveFailureTracking.run',
+			() =>
+				input.db
+					.prepare(
+						`UPDATE email_outbound_failure_tracking
 				 SET applied_at = ?
 				 WHERE provider_event_id = ? AND applied_at IS NULL`,
-			)
-			.bind(nowIso, input.providerEventId)
-			.run()
-		const current = await loadOutboundDeliveryPause({
+					)
+					.bind(nowIso, input.providerEventId)
+					.run(),
+		).pipe(Effect.mapError(outboundCause))
+		const current = yield* loadOutboundDeliveryPause({
 			db: input.db,
 			ownerId: input.ownerId,
 		})
 		return {
 			paused: Boolean(current?.pausedAt),
 			consecutiveFailures: current?.consecutiveFailures ?? 0,
-		}
+		} satisfies { paused: boolean; consecutiveFailures: number }
 	}
 
-	const before = await loadOutboundDeliveryPause({
+	const before = yield* loadOutboundDeliveryPause({
 		db: input.db,
 		ownerId: input.ownerId,
 	})
@@ -325,10 +372,13 @@ export async function applyOutboundConsecutiveFailureTracking(input: {
 	// mark applied, and pause (when at threshold) in one batch so a crash
 	// cannot leave applied_at set while skipping the pause write, and a
 	// concurrent older bounce cannot re-increment after a delivered reset.
-	await input.db.batch([
-		input.db
-			.prepare(
-				`UPDATE orgs
+	yield* d1(
+		'outbound-consecutive-failures.applyOutboundConsecutiveFailureTracking.batch',
+		() =>
+			input.db.batch([
+				input.db
+					.prepare(
+						`UPDATE orgs
 				 SET email_outbound_consecutive_failures =
 				       email_outbound_consecutive_failures + 1,
 				     updated_at = ?
@@ -341,19 +391,20 @@ export async function applyOutboundConsecutiveFailureTracking(input: {
 				     SELECT 1 FROM email_outbound_failure_tracking
 				     WHERE provider_event_id = ? AND applied_at IS NULL
 				   )${andLiveDeletedAtSql()}`,
-			)
-			.bind(nowIso, input.ownerId, eventAt, input.providerEventId),
-		input.db
-			.prepare(
-				`UPDATE email_outbound_failure_tracking
+					)
+					.bind(nowIso, input.ownerId, eventAt, input.providerEventId),
+				input.db
+					.prepare(
+						`UPDATE email_outbound_failure_tracking
 				 SET applied_at = ?
 				 WHERE provider_event_id = ? AND applied_at IS NULL`,
-			)
-			.bind(nowIso, input.providerEventId),
-		pauseStatement({ db: input.db, ownerId: input.ownerId, nowIso }),
-	])
+					)
+					.bind(nowIso, input.providerEventId),
+				pauseStatement({ db: input.db, ownerId: input.ownerId, nowIso }),
+			]),
+	).pipe(Effect.mapError(outboundCause))
 
-	const after = await loadOutboundDeliveryPause({
+	const after = yield* loadOutboundDeliveryPause({
 		db: input.db,
 		ownerId: input.ownerId,
 	})
@@ -365,49 +416,63 @@ export async function applyOutboundConsecutiveFailureTracking(input: {
 			deliveryStatus: input.deliveryStatus,
 		})
 	}
-	return { paused, consecutiveFailures: nextCount }
-}
+	return { paused, consecutiveFailures: nextCount } satisfies {
+		paused: boolean
+		consecutiveFailures: number
+	}
+})
 
-export async function clearOutboundDeliveryPause(input: {
-	db: D1Database
-	ownerId: OwnerId
-	now?: Date
-}): Promise<boolean> {
-	const nowIso = (input.now ?? new Date()).toISOString()
-	const result = await input.db
-		.prepare(
-			`UPDATE orgs
+export const clearOutboundDeliveryPause = Effect.fn(
+	'outbound-consecutive-failures.clearOutboundDeliveryPause',
+)(function* (input: { db: D1Database; ownerId: OwnerId; now?: Date }) {
+	const nowIso = (
+		input.now ?? new Date(yield* Clock.currentTimeMillis)
+	).toISOString()
+	const result = yield* d1(
+		'outbound-consecutive-failures.clearOutboundDeliveryPause.run',
+		() =>
+			input.db
+				.prepare(
+					`UPDATE orgs
 			 SET email_outbound_delivery_paused_at = NULL,
 			     email_outbound_consecutive_failures = 0,
 			     updated_at = ?
 			 WHERE id = ? AND email_outbound_delivery_paused_at IS NOT NULL${andLiveDeletedAtSql()}`,
-		)
-		.bind(nowIso, input.ownerId)
-		.run()
-	return Number(result.meta.changes ?? 0) > 0
-}
+				)
+				.bind(nowIso, input.ownerId)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
+	return (Number(result.meta.changes ?? 0) > 0) satisfies boolean
+})
 
-export async function loadOutboundDeliveryPause(input: {
-	db: D1Database
-	ownerId: OwnerId
-}): Promise<{
-	pausedAt: string | null
-	consecutiveFailures: number
-} | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT email_outbound_delivery_paused_at, email_outbound_consecutive_failures
+export const loadOutboundDeliveryPause = Effect.fn(
+	'outbound-consecutive-failures.loadOutboundDeliveryPause',
+)(function* (input: { db: D1Database; ownerId: OwnerId }) {
+	const row = yield* d1(
+		'outbound-consecutive-failures.loadOutboundDeliveryPause.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT email_outbound_delivery_paused_at, email_outbound_consecutive_failures
 			 FROM orgs
 			 WHERE id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.ownerId)
-		.first<{
-			email_outbound_delivery_paused_at: string | null
-			email_outbound_consecutive_failures: number
-		}>()
-	if (!row) return null
+				)
+				.bind(input.ownerId)
+				.first<{
+					email_outbound_delivery_paused_at: string | null
+					email_outbound_consecutive_failures: number
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
+	if (!row)
+		return null satisfies {
+			pausedAt: string | null
+			consecutiveFailures: number
+		} | null
 	return {
 		pausedAt: row.email_outbound_delivery_paused_at,
 		consecutiveFailures: Number(row.email_outbound_consecutive_failures ?? 0),
-	}
-}
+	} satisfies {
+		pausedAt: string | null
+		consecutiveFailures: number
+	} | null
+})

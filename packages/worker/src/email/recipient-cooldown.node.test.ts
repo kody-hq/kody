@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	assertEmailRecipientSendable,
@@ -88,18 +89,22 @@ test('blocklist deferred and failed classify as sender_block', () => {
 test('recipient cooldown blocks sends until expiry', async () => {
 	const { db } = createCooldownDb()
 	const now = new Date('2026-10-17T12:00:00.000Z')
-	await recordEmailRecipientCooldown({
-		db,
-		recipient: 'accounts+kody@coderunr.net',
-		status: 'failed',
-		smtpResponse: 'kody.codes is blacklisted - RLR613',
-		now,
-	})
-	const blocked = await assertEmailRecipientSendable({
-		db,
-		recipient: 'Accounts+kody@coderunr.net',
-		now,
-	})
+	await runEdge(
+		recordEmailRecipientCooldown({
+			db,
+			recipient: 'accounts+kody@coderunr.net',
+			status: 'failed',
+			smtpResponse: 'kody.codes is blacklisted - RLR613',
+			now,
+		}),
+	)
+	const blocked = await runEdge(
+		assertEmailRecipientSendable({
+			db,
+			recipient: 'Accounts+kody@coderunr.net',
+			now,
+		}),
+	)
 	expect(blocked).toMatchObject({
 		ok: false,
 		code: 'recipient_cooldown',
@@ -111,15 +116,19 @@ test('recipient cooldown blocks sends until expiry', async () => {
 
 	const later = new Date('2026-10-18T13:00:00.000Z')
 	expect(
-		await assertEmailRecipientSendable({
-			db,
-			recipient: 'accounts+kody@coderunr.net',
-			now: later,
-		}),
+		await runEdge(
+			assertEmailRecipientSendable({
+				db,
+				recipient: 'accounts+kody@coderunr.net',
+				now: later,
+			}),
+		),
 	).toEqual({ ok: true })
 
-	await clearEmailRecipientCooldown({
-		db,
-		recipient: 'accounts+kody@coderunr.net',
-	})
+	await runEdge(
+		clearEmailRecipientCooldown({
+			db,
+			recipient: 'accounts+kody@coderunr.net',
+		}),
+	)
 })

@@ -5,6 +5,11 @@
  * out or a successful delivery clears the provider.
  */
 
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import { emailD1 as d1 } from './outbound-d1.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { resolveRecipientMxProviders } from './mx-lookup.ts'
 import {
 	classifyRecipientDeliveryFailure,
@@ -42,29 +47,32 @@ function isRejectingProviderTimestampActive(
 	return now.getTime() - lastMs <= emailRejectingProviderTtlMs
 }
 
-export async function listActiveRejectingProviders(input: {
-	db: D1Database
-	now?: Date
-}): Promise<Array<RejectingProviderRow>> {
-	const now = input.now ?? new Date()
-	try {
+export const listActiveRejectingProviders = Effect.fn(
+	'rejecting-providers.listActiveRejectingProviders',
+)(function* (input: { db: D1Database; now?: Date }) {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+	return yield* Effect.gen(function* () {
 		// Filter in JS so SQLite CURRENT_TIMESTAMP seeds (space separator)
 		// and ISO writes from recordRejectingProvidersForRecipient both
 		// keep a true 24h window against Date-based cutoffs.
-		const result = await input.db
-			.prepare(
-				`SELECT provider_key, last_rejection_at, rejection_count,
+		const result = yield* d1(
+			'rejecting-providers.listActiveRejectingProviders.all',
+			() =>
+				input.db
+					.prepare(
+						`SELECT provider_key, last_rejection_at, rejection_count,
 				        last_recipient_domain, seeded
 				 FROM email_rejecting_providers
 				 ORDER BY last_rejection_at DESC`,
-			)
-			.all<{
-				provider_key: string
-				last_rejection_at: string
-				rejection_count: number
-				last_recipient_domain: string | null
-				seeded: number
-			}>()
+					)
+					.all<{
+						provider_key: string
+						last_rejection_at: string
+						rejection_count: number
+						last_recipient_domain: string | null
+						seeded: number
+					}>(),
+		).pipe(Effect.mapError(outboundCause))
 		return (result.results ?? [])
 			.filter((row) =>
 				isRejectingProviderTimestampActive(row.last_rejection_at, now),
@@ -75,37 +83,48 @@ export async function listActiveRejectingProviders(input: {
 				rejectionCount: row.rejection_count,
 				lastRecipientDomain: row.last_recipient_domain,
 				seeded: row.seeded === 1,
-			}))
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error)
-		if (
-			error instanceof TypeError ||
-			/no such table/i.test(message) ||
-			/\.all is not a function/i.test(message)
-		) {
-			return []
-		}
-		throw error
-	}
-}
+			})) satisfies Array<RejectingProviderRow>
+	})
+		.pipe(Effect.catchDefect((defect) => Effect.fail(defect)))
+		.pipe(
+			Effect.catch((error) =>
+				Effect.gen(function* () {
+					const message = error instanceof Error ? error.message : String(error)
+					if (
+						error instanceof TypeError ||
+						/no such table/i.test(message) ||
+						/\.all is not a function/i.test(message)
+					) {
+						return [] satisfies Array<RejectingProviderRow>
+					}
+					return yield* Effect.fail(error)
+				}),
+			),
+		)
+})
 
-export async function isRejectingProviderActive(input: {
-	db: D1Database
-	providerKey: string
-	now?: Date
-}): Promise<boolean> {
-	const now = input.now ?? new Date()
-	const row = await input.db
-		.prepare(
-			`SELECT last_rejection_at
+export const isRejectingProviderActive = Effect.fn(
+	'rejecting-providers.isRejectingProviderActive',
+)(function* (input: { db: D1Database; providerKey: string; now?: Date }) {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+	const row = yield* d1(
+		'rejecting-providers.isRejectingProviderActive.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT last_rejection_at
 			 FROM email_rejecting_providers
 			 WHERE provider_key = ?`,
-		)
-		.bind(input.providerKey)
-		.first<{ last_rejection_at: string }>()
-	if (!row) return false
-	return isRejectingProviderTimestampActive(row.last_rejection_at, now)
-}
+				)
+				.bind(input.providerKey)
+				.first<{ last_rejection_at: string }>(),
+	).pipe(Effect.mapError(outboundCause))
+	if (!row) return false satisfies boolean
+	return isRejectingProviderTimestampActive(
+		row.last_rejection_at,
+		now,
+	) satisfies boolean
+})
 
 type RejectingProvidersInput = {
 	db: D1Database
@@ -122,28 +141,34 @@ type RejectingProvidersInput = {
  * without running them. With `onlyIf`, each row is written only when that
  * condition holds at commit time.
  */
-export async function prepareRejectingProviderUpserts(
+export const prepareRejectingProviderUpserts = Effect.fn(
+	'rejecting-providers.prepareRejectingProviderUpserts',
+)(function* (
 	input: RejectingProvidersInput & { onlyIf?: EmailPolicyWriteGuard },
-): Promise<{
-	providerKeys: Array<string>
-	statements: Array<D1PreparedStatement>
-}> {
+) {
 	const deliveryClass = classifyRecipientDeliveryFailure({
 		status: input.status,
 		smtpResponse: input.smtpResponse,
 		smtpEnhancedStatusCode: input.smtpEnhancedStatusCode,
 	})
 	if (deliveryClass !== 'sender_block') {
-		return { providerKeys: [], statements: [] }
+		return { providerKeys: [], statements: [] } satisfies {
+			providerKeys: Array<string>
+			statements: Array<D1PreparedStatement>
+		}
 	}
 
-	const mx = await resolveRecipientMxProviders({
-		db: input.db,
-		recipientOrDomain: input.recipient,
-		now: input.now,
-		fetchImpl: input.fetchImpl,
-	})
-	const now = input.now ?? new Date()
+	const mx = yield* legacy(
+		'rejecting-providers.prepareRejectingProviderUpserts.resolveRecipientMxProviders',
+		() =>
+			resolveRecipientMxProviders({
+				db: input.db,
+				recipientOrDomain: input.recipient,
+				now: input.now,
+				fetchImpl: input.fetchImpl,
+			}),
+	)
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const nowIso = now.toISOString()
 	const statements = mx.providerKeys.map((providerKey) =>
 		input.db
@@ -167,80 +192,104 @@ export async function prepareRejectingProviderUpserts(
 				...(input.onlyIf?.binds ?? []),
 			),
 	)
-	return { providerKeys: mx.providerKeys, statements }
-}
-
-export async function recordRejectingProvidersForRecipient(
-	input: RejectingProvidersInput,
-): Promise<Array<string>> {
-	const prepared = await prepareRejectingProviderUpserts(input)
-	for (const statement of prepared.statements) {
-		await statement.run()
+	return { providerKeys: mx.providerKeys, statements } satisfies {
+		providerKeys: Array<string>
+		statements: Array<D1PreparedStatement>
 	}
-	return prepared.providerKeys
-}
+})
+
+export const recordRejectingProvidersForRecipient = Effect.fn(
+	'rejecting-providers.recordRejectingProvidersForRecipient',
+)(function* (input: RejectingProvidersInput) {
+	const prepared = yield* prepareRejectingProviderUpserts(input)
+	for (const statement of prepared.statements) {
+		yield* d1(
+			'rejecting-providers.recordRejectingProvidersForRecipient.run',
+			() => statement.run(),
+		).pipe(Effect.mapError(outboundCause))
+	}
+	return prepared.providerKeys satisfies Array<string>
+})
 
 /**
  * A successful delivery to a recipient clears every provider key that
  * currently resolves for that address, so the hold lifts as soon as the
  * provider accepts mail again (for example after Spamhaus delisting).
  */
-export async function clearRejectingProvidersForRecipient(input: {
+export const clearRejectingProvidersForRecipient = Effect.fn(
+	'rejecting-providers.clearRejectingProvidersForRecipient',
+)(function* (input: {
 	db: D1Database
 	recipient: string
 	now?: Date
 	fetchImpl?: typeof fetch
-}): Promise<Array<string>> {
+}) {
 	// Ordinary delivered mail should not pay for MX/DoH when nothing is
 	// currently marked rejecting.
-	const active = await listActiveRejectingProviders({
+	const active = yield* listActiveRejectingProviders({
 		db: input.db,
 		now: input.now,
 	})
-	if (active.length === 0) return []
+	if (active.length === 0) return [] satisfies Array<string>
 	const activeKeys = new Set(active.map((row) => row.providerKey))
 
-	const mx = await resolveRecipientMxProviders({
-		db: input.db,
-		recipientOrDomain: input.recipient,
-		now: input.now,
-		fetchImpl: input.fetchImpl,
-	})
+	const mx = yield* legacy(
+		'rejecting-providers.clearRejectingProvidersForRecipient.resolveRecipientMxProviders',
+		() =>
+			resolveRecipientMxProviders({
+				db: input.db,
+				recipientOrDomain: input.recipient,
+				now: input.now,
+				fetchImpl: input.fetchImpl,
+			}),
+	)
 	const cleared: Array<string> = []
 	for (const providerKey of mx.providerKeys) {
 		if (!activeKeys.has(providerKey)) continue
-		await input.db
-			.prepare(`DELETE FROM email_rejecting_providers WHERE provider_key = ?`)
-			.bind(providerKey)
-			.run()
+		yield* d1(
+			'rejecting-providers.clearRejectingProvidersForRecipient.run',
+			() =>
+				input.db
+					.prepare(
+						`DELETE FROM email_rejecting_providers WHERE provider_key = ?`,
+					)
+					.bind(providerKey)
+					.run(),
+		).pipe(Effect.mapError(outboundCause))
 		cleared.push(providerKey)
 	}
-	return cleared
-}
+	return cleared satisfies Array<string>
+})
 
-export async function findActiveRejectingProviderForRecipient(input: {
+export const findActiveRejectingProviderForRecipient = Effect.fn(
+	'rejecting-providers.findActiveRejectingProviderForRecipient',
+)(function* (input: {
 	db: D1Database
 	recipient: string
 	now?: Date
 	fetchImpl?: typeof fetch
-}): Promise<string | null> {
+}) {
 	// Skip MX/DoH when nothing is currently marked rejecting — the common
 	// path after delisting and in tests without the policy tables.
-	const active = await listActiveRejectingProviders({
+	const active = yield* listActiveRejectingProviders({
 		db: input.db,
 		now: input.now,
 	})
-	if (active.length === 0) return null
+	if (active.length === 0) return null satisfies string | null
 
-	const mx = await resolveRecipientMxProviders({
-		db: input.db,
-		recipientOrDomain: input.recipient,
-		now: input.now,
-		fetchImpl: input.fetchImpl,
-	})
+	const mx = yield* legacy(
+		'rejecting-providers.findActiveRejectingProviderForRecipient.resolveRecipientMxProviders',
+		() =>
+			resolveRecipientMxProviders({
+				db: input.db,
+				recipientOrDomain: input.recipient,
+				now: input.now,
+				fetchImpl: input.fetchImpl,
+			}),
+	)
 	const activeKeys = new Set(active.map((row) => row.providerKey))
 	for (const providerKey of mx.providerKeys) {
-		if (activeKeys.has(providerKey)) return providerKey
+		if (activeKeys.has(providerKey)) return providerKey satisfies string | null
 	}
-	return null
-}
+	return null satisfies string | null
+})

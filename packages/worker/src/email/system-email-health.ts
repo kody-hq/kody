@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import { emailD1 as d1 } from './outbound-d1.ts'
 import { systemEmailOwnerId } from './email-owner.ts'
 import { assertSystemEmailGraphAuthority } from './system-email-authority.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
@@ -18,13 +21,14 @@ export type SystemEmailHealth = {
 	healthy: boolean
 }
 
-export async function loadSystemEmailHealth(input: {
-	db: D1Database
-}): Promise<SystemEmailHealth> {
-	await assertSystemEmailGraphAuthority(input.db)
-	const row = await input.db
-		.prepare(
-			`SELECT
+export const loadSystemEmailHealth = Effect.fn(
+	'system-email-health.loadSystemEmailHealth',
+)(function* (input: { db: D1Database }) {
+	yield* assertSystemEmailGraphAuthority(input.db)
+	const row = yield* d1('system-email-health.loadSystemEmailHealth.first', () =>
+		input.db
+			.prepare(
+				`SELECT
 				authority.authority,
 				authority.cutover_at,
 				(SELECT COUNT(*) FROM system_email_threads) AS threads,
@@ -80,26 +84,29 @@ export async function loadSystemEmailHealth(input: {
 				) AS provider_links
 			FROM system_email_graph_authority authority
 			WHERE authority.singleton = 1${andLiveDeletedAtSql()}`,
-		)
-		.bind(
-			systemEmailOwnerId,
-			systemEmailOwnerId,
-			systemEmailOwnerId,
-			systemEmailOwnerId,
-			systemEmailOwnerId,
-		)
-		.first<{
-			authority: 'dedicated'
-			cutover_at: string
-			threads: number
-			messages: number
-			attachments: number
-			delivery_events: number
-			invalid_references: number
-			provider_links: number
-		}>()
+			)
+			.bind(
+				systemEmailOwnerId,
+				systemEmailOwnerId,
+				systemEmailOwnerId,
+				systemEmailOwnerId,
+				systemEmailOwnerId,
+			)
+			.first<{
+				authority: 'dedicated'
+				cutover_at: string
+				threads: number
+				messages: number
+				attachments: number
+				delivery_events: number
+				invalid_references: number
+				provider_links: number
+			}>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!row) {
-		throw new Error('System email dedicated authority marker is missing.')
+		return yield* Effect.fail(
+			new Error('System email dedicated authority marker is missing.'),
+		)
 	}
 	const invalidReferenceCount = Number(row.invalid_references)
 	const providerLinkCount = Number(row.provider_links)
@@ -117,5 +124,5 @@ export async function loadSystemEmailHealth(input: {
 		invalidReferenceCount,
 		providerLinkCount,
 		healthy: invalidReferenceCount === 0 && providerLinkCount === 0,
-	}
-}
+	} satisfies SystemEmailHealth
+})

@@ -1,3 +1,15 @@
+// effect-edge: account write leases and D1 retries require Promise callbacks
+import * as Effect from 'effect/Effect'
+import { emailD1 as d1 } from './outbound-d1.ts'
+import * as Schedule from 'effect/Schedule'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outboundCause,
+	durableObject,
+	r2,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Clock from 'effect/Clock'
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
 import {
 	personIdFromStored,
@@ -5,6 +17,7 @@ import {
 	type PersonId,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import { runD1WithRetry } from '#worker/d1-retry.ts'
 import {
 	accountSuspendedMessage,
 	getAccountRestrictionsByStableUserId,
@@ -15,7 +28,6 @@ import {
 } from '#worker/identity/email-verification-state.ts'
 import { sendViaCloudflareEmailProvider } from './provider-send.ts'
 import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
-import { runD1WithRetry } from '#worker/d1-retry.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
 	assertWithinEntitlement,
@@ -224,67 +236,77 @@ export class OutboundEmailPersistenceError extends Error {
 	}
 }
 
-async function resolveSelfRecipients(input: {
-	db: D1Database
-	stableUserId: string
-	to: string | Array<string> | null | undefined
-	accountEmail: string
-}) {
-	const { acceptable, defaultEmail } =
-		await resolveAcceptableNotificationEmails({
-			db: input.db,
-			stableUserId: input.stableUserId,
-			accountEmail: input.accountEmail,
-		})
-	const values =
-		input.to == null ? [] : Array.isArray(input.to) ? input.to : [input.to]
-	if (values.length === 0) {
-		return [defaultEmail]
-	}
-	const normalized = values.map((value) => {
-		const address = normalizeEmailAddress(value)
-		if (!address) {
-			// Caller-supplied address that does not parse — keep it off Sentry.
-			throw new McpCallerError(`Invalid recipient email address: ${value}`)
+const resolveSelfRecipients = Effect.fn('outbound.resolveSelfRecipients')(
+	function* (input: {
+		db: D1Database
+		stableUserId: string
+		to: string | Array<string> | null | undefined
+		accountEmail: string
+	}) {
+		const { acceptable, defaultEmail } = yield* legacy(
+			'outbound.resolveSelfRecipients.resolveAcceptableNotificationEmails',
+			() =>
+				resolveAcceptableNotificationEmails({
+					db: input.db,
+					stableUserId: input.stableUserId,
+					accountEmail: input.accountEmail,
+				}),
+		)
+		const values =
+			input.to == null ? [] : Array.isArray(input.to) ? input.to : [input.to]
+		if (values.length === 0) {
+			return [defaultEmail]
 		}
-		return address
-	})
-	const unique: Array<string> = []
-	for (const address of normalized) {
-		if (!unique.includes(address)) unique.push(address)
-	}
-	const disallowed = unique.filter((value) => !acceptable.has(value))
-	if (disallowed.length > 0) {
-		// emailSend is notify-self only; agents often pass a third-party
-		// address by mistake. That is a routine caller correction (use
-		// emailReply or add a verified destination), not a platform defect
-		// — keep it off Sentry.
-		throw new McpCallerError(
-			`emailSend only delivers to your verified email destinations. Not on the list: ${disallowed.join(', ')}. Add and verify addresses on the email inbox page, or use emailReply to answer stored inbound messages.`,
-		)
-	}
-	return unique
-}
+		const unique: Array<string> = []
+		for (const value of values) {
+			const address = normalizeEmailAddress(value)
+			if (!address) {
+				// Caller-supplied address that does not parse — keep it off Sentry.
+				return yield* Effect.fail(
+					new McpCallerError(`Invalid recipient email address: ${value}`),
+				)
+			}
+			if (!unique.includes(address)) unique.push(address)
+		}
+		const disallowed = unique.filter((value) => !acceptable.has(value))
+		if (disallowed.length > 0) {
+			// emailSend is notify-self only; agents often pass a third-party
+			// address by mistake. That is a routine caller correction (use
+			// emailReply or add a verified destination), not a platform defect
+			// — keep it off Sentry.
+			return yield* Effect.fail(
+				new McpCallerError(
+					`emailSend only delivers to your verified email destinations. Not on the list: ${disallowed.join(', ')}. Add and verify addresses on the email inbox page, or use emailReply to answer stored inbound messages.`,
+				),
+			)
+		}
+		return unique
+	},
+)
 
-function resolveRequestedSender(input: {
-	requested: string
-	sender: ResolvedPlatformSender
-	acceptedDomains: ReadonlyArray<string>
-}) {
-	const owned = resolveOwnedSenderAddress({
-		address: input.requested,
-		sender: input.sender,
-		acceptedDomains: input.acceptedDomains,
-	})
-	if (!owned) {
-		// A caller asking for an address it does not own is a routine
-		// correction, not a platform defect; keep it off Sentry.
-		throw new McpCallerError(
-			`Cannot send from ${input.requested}. Email can only be sent from your platform address ${input.sender.from} or a plus alias of it such as ${input.sender.username}+tag@${input.sender.domain} (tag: letters, digits, ".", "_", "-").`,
-		)
-	}
-	return owned
-}
+const resolveRequestedSender = Effect.fn('outbound.resolveRequestedSender')(
+	function* (input: {
+		requested: string
+		sender: ResolvedPlatformSender
+		acceptedDomains: ReadonlyArray<string>
+	}) {
+		const owned = resolveOwnedSenderAddress({
+			address: input.requested,
+			sender: input.sender,
+			acceptedDomains: input.acceptedDomains,
+		})
+		if (!owned) {
+			// A caller asking for an address it does not own is a routine
+			// correction, not a platform defect; keep it off Sentry.
+			return yield* Effect.fail(
+				new McpCallerError(
+					`Cannot send from ${input.requested}. Email can only be sent from your platform address ${input.sender.from} or a plus alias of it such as ${input.sender.username}+tag@${input.sender.domain} (tag: letters, digits, ".", "_", "-").`,
+				),
+			)
+		}
+		return owned
+	},
+)
 
 /**
  * The owned address the original was delivered to, so a reply to
@@ -311,21 +333,27 @@ function deriveReplySender(input: {
 	return input.sender.from
 }
 
-function deriveReplyRecipient(original: EmailMessageRecord) {
-	const candidates = [
-		...original.replyToAddresses,
-		original.fromAddress,
-		original.envelopeFrom,
-	]
-	for (const candidate of candidates) {
-		if (typeof candidate !== 'string') continue
-		const address = normalizeEmailAddress(candidate)
-		if (address) return address
-	}
-	throw new Error('Original message has no reply address.')
-}
+const deriveReplyRecipient = Effect.fn('outbound.deriveReplyRecipient')(
+	function* (original: EmailMessageRecord) {
+		const candidates = [
+			...original.replyToAddresses,
+			original.fromAddress,
+			original.envelopeFrom,
+		]
+		for (const candidate of candidates) {
+			if (typeof candidate !== 'string') continue
+			const address = normalizeEmailAddress(candidate)
+			if (address) return address
+		}
+		return yield* Effect.fail(
+			new Error('Original message has no reply address.'),
+		)
+	},
+)
 
-async function resolveReplyAllRecipients(input: {
+const resolveReplyAllRecipients = Effect.fn(
+	'outbound.resolveReplyAllRecipients',
+)(function* (input: {
 	env: SendEmailEnv
 	mailbox: ReturnType<typeof mailboxRpc>
 	ownerId: OwnerId
@@ -336,8 +364,8 @@ async function resolveReplyAllRecipients(input: {
 	dropRecipients: Array<string>
 }) {
 	const threadId = input.original.threadId
-	if (!threadId) throw new ReplyAllNotAllowedError()
-	const mailboxHandles = await loadMailboxHandles({
+	if (!threadId) return yield* Effect.fail(new ReplyAllNotAllowedError())
+	const mailboxHandles = yield* loadMailboxHandles({
 		db: input.env.APP_DB,
 		ownerId: input.ownerId,
 	})
@@ -354,22 +382,29 @@ async function resolveReplyAllRecipients(input: {
 		handles: [...mailboxHandles, input.sender.username],
 		acceptedDomains,
 	})
-	const { acceptable: ownerAddresses } =
-		await resolveAcceptableNotificationEmails({
-			db: input.env.APP_DB,
-			stableUserId: input.actorPersonId,
-			accountEmail: input.sender.accountEmail,
-		})
+	const { acceptable: ownerAddresses } = yield* legacy(
+		'outbound.resolveReplyAllRecipients.resolveAcceptableNotificationEmails',
+		() =>
+			resolveAcceptableNotificationEmails({
+				db: input.env.APP_DB,
+				stableUserId: input.actorPersonId,
+				accountEmail: input.sender.accountEmail,
+			}),
+	)
 	let cursor: string | null = null
 	let allowed = false
 	do {
 		const page: Awaited<ReturnType<typeof input.mailbox.listMessages>> =
-			await input.mailbox.listMessages({
-				threadId,
-				direction: 'inbound',
-				limit: 500,
-				cursor,
-			})
+			yield* durableObject(
+				'outbound.resolveReplyAllRecipients.listMessages',
+				() =>
+					input.mailbox.listMessages({
+						threadId,
+						direction: 'inbound',
+						limit: 500,
+						cursor,
+					}),
+			).pipe(Effect.mapError(outboundCause))
 		const threadMessages = page.messages.map((record) =>
 			mailboxMessageToEmailMessageRecord(record, input.ownerId),
 		)
@@ -385,38 +420,53 @@ async function resolveReplyAllRecipients(input: {
 		}
 		cursor = page.nextCursor
 	} while (cursor)
-	if (!allowed) throw new ReplyAllNotAllowedError()
-	return deriveReplyAllRecipients({
-		original: input.original,
-		isKodyInboxAddress,
-		dropRecipients: input.dropRecipients,
+	if (!allowed) return yield* Effect.fail(new ReplyAllNotAllowedError())
+	return yield* Effect.try({
+		try: () =>
+			deriveReplyAllRecipients({
+				original: input.original,
+				isKodyInboxAddress,
+				dropRecipients: input.dropRecipients,
+			}),
+		catch: (error) => error,
 	})
-}
+})
 
 /**
  * Handles that route inbound mail to this mailbox: claimed handles, the org
  * slug, and the local parts of its inbox address rows.
  */
-async function loadMailboxHandles(input: { db: D1Database; ownerId: OwnerId }) {
-	const [org, claimed, inboxAddresses] = await Promise.all([
-		input.db
-			.prepare(`SELECT slug FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`)
-			.bind(input.ownerId)
-			.first<{ slug: string | null }>(),
-		input.db
-			.prepare(`SELECT handle FROM handles WHERE org_id = ?`)
-			.bind(input.ownerId)
-			.all<{ handle: string }>(),
-		listEmailInboxAddressesForUser({ db: input.db, userId: input.ownerId }),
-	])
-	return [
-		org?.slug ?? '',
-		...(claimed.results ?? []).map((row) => row.handle),
-		...inboxAddresses.map(
-			(row) => splitEmailLocalPart(row.localPart.toLowerCase()).base,
-		),
-	].filter(Boolean)
-}
+const loadMailboxHandles = Effect.fn('outbound.loadMailboxHandles')(
+	function* (input: { db: D1Database; ownerId: OwnerId }) {
+		const [org, claimed, inboxAddresses] = yield* Effect.all(
+			[
+				d1('outbound.loadMailboxHandles.first', () =>
+					input.db
+						.prepare(
+							`SELECT slug FROM orgs WHERE id = ?${andLiveDeletedAtSql()}`,
+						)
+						.bind(input.ownerId)
+						.first<{ slug: string | null }>(),
+				).pipe(Effect.mapError(outboundCause)),
+				d1('outbound.loadMailboxHandles.all', () =>
+					input.db
+						.prepare(`SELECT handle FROM handles WHERE org_id = ?`)
+						.bind(input.ownerId)
+						.all<{ handle: string }>(),
+				).pipe(Effect.mapError(outboundCause)),
+				listEmailInboxAddressesForUser({ db: input.db, userId: input.ownerId }),
+			],
+			{ concurrency: 'unbounded' },
+		)
+		return [
+			org?.slug ?? '',
+			...(claimed.results ?? []).map((row) => row.handle),
+			...inboxAddresses.map(
+				(row) => splitEmailLocalPart(row.localPart.toLowerCase()).base,
+			),
+		].filter(Boolean)
+	},
+)
 
 function buildStoredHeaders(input: {
 	messageId: string
@@ -463,13 +513,15 @@ type PreparedOutboundAttachment = {
 	contentBase64: string
 }
 
-function prepareOutboundAttachments(
-	attachments: Array<OutboundEmailAttachmentInput> | undefined,
-): Array<PreparedOutboundAttachment> {
+const prepareOutboundAttachments = Effect.fn(
+	'outbound.prepareOutboundAttachments',
+)(function* (attachments: Array<OutboundEmailAttachmentInput> | undefined) {
 	if (!attachments || attachments.length === 0) return []
 	if (attachments.length > maxOutboundEmailAttachments) {
-		throw new McpCallerError(
-			`Outbound email supports at most ${maxOutboundEmailAttachments} attachments.`,
+		return yield* Effect.fail(
+			new McpCallerError(
+				`Outbound email supports at most ${maxOutboundEmailAttachments} attachments.`,
+			),
 		)
 	}
 	// Base64 encodes 3 bytes per 4 characters, so the string length bounds
@@ -480,39 +532,59 @@ function prepareOutboundAttachments(
 		0,
 	)
 	if (estimatedTotalBytes > maxOutboundEmailAttachmentTotalBytes) {
-		throw new McpCallerError(
-			`Outbound email attachments exceed the ${Math.floor(maxOutboundEmailAttachmentTotalBytes / (1024 * 1024))} MiB combined limit.`,
+		return yield* Effect.fail(
+			new McpCallerError(
+				`Outbound email attachments exceed the ${Math.floor(maxOutboundEmailAttachmentTotalBytes / (1024 * 1024))} MiB combined limit.`,
+			),
 		)
 	}
-	return attachments.map((attachment) => {
-		const filename = attachment.filename.trim()
-		if (!filename) throw new McpCallerError('Attachment filename is required.')
-		if (isUnsafeOutboundAttachmentFilename(filename)) {
-			throw new McpCallerError(
-				`Attachment filename is not allowed: ${filename}`,
-			)
-		}
-		const contentType = attachment.contentType.trim()
-		if (!contentType) {
-			throw new McpCallerError(
-				`Attachment content type is required: ${filename}`,
-			)
-		}
-		const contentBase64 = attachment.contentBase64.trim()
-		let bytes: Uint8Array
-		try {
-			bytes = base64ToBytes(contentBase64)
-		} catch {
-			throw new McpCallerError(
-				`Attachment content must be valid base64: ${filename}`,
-			)
-		}
-		if (bytes.byteLength === 0) {
-			throw new McpCallerError(`Attachment content is empty: ${filename}`)
-		}
-		return { filename, contentType, bytes, contentBase64 }
-	})
-}
+	return yield* Effect.forEach(
+		attachments,
+		(attachment) =>
+			Effect.gen(function* () {
+				const filename = attachment.filename.trim()
+				if (!filename)
+					return yield* Effect.fail(
+						new McpCallerError('Attachment filename is required.'),
+					)
+				if (isUnsafeOutboundAttachmentFilename(filename)) {
+					return yield* Effect.fail(
+						new McpCallerError(
+							`Attachment filename is not allowed: ${filename}`,
+						),
+					)
+				}
+				const contentType = attachment.contentType.trim()
+				if (!contentType) {
+					return yield* Effect.fail(
+						new McpCallerError(
+							`Attachment content type is required: ${filename}`,
+						),
+					)
+				}
+				const contentBase64 = attachment.contentBase64.trim()
+				const bytes = yield* Effect.try({
+					try: () => base64ToBytes(contentBase64),
+					catch: () =>
+						new McpCallerError(
+							`Attachment content must be valid base64: ${filename}`,
+						),
+				})
+				if (bytes.byteLength === 0) {
+					return yield* Effect.fail(
+						new McpCallerError(`Attachment content is empty: ${filename}`),
+					)
+				}
+				return {
+					filename,
+					contentType,
+					bytes,
+					contentBase64,
+				} satisfies PreparedOutboundAttachment
+			}),
+		{ concurrency: 1 },
+	)
+})
 
 /**
  * Persist outbound attachment bytes to R2 and prepare Mailbox metadata.
@@ -520,66 +592,78 @@ function prepareOutboundAttachments(
  * (storage_kind 'unavailable') rather than blocking the send — the provider
  * still receives the in-memory bytes.
  */
-async function storeOutboundAttachments(input: {
-	blobs: R2Bucket
-	userId: OwnerId
-	messageId: string
-	attachments: Array<PreparedOutboundAttachment>
-	now: string
-}): Promise<Array<MailboxAttachmentInput>> {
-	const rows: Array<MailboxAttachmentInput> = []
-	for (const attachment of input.attachments) {
-		const attachmentId = crypto.randomUUID()
-		const storageKey = emailAttachmentBlobKey(
-			input.userId,
-			input.messageId,
-			attachmentId,
-		)
-		let stored = false
-		try {
-			await input.blobs.put(storageKey, attachment.bytes, {
-				httpMetadata: { contentType: attachment.contentType },
-			})
-			stored = true
-		} catch (error) {
-			console.warn(
-				'email-outbound-attachment-blob-put-failed',
-				storageKey,
-				error,
+const storeOutboundAttachments = Effect.fn('outbound.storeOutboundAttachments')(
+	function* (input: {
+		blobs: R2Bucket
+		userId: OwnerId
+		messageId: string
+		attachments: Array<PreparedOutboundAttachment>
+		now: string
+	}) {
+		const rows: Array<MailboxAttachmentInput> = []
+		for (const attachment of input.attachments) {
+			const attachmentId = crypto.randomUUID()
+			const storageKey = emailAttachmentBlobKey(
+				input.userId,
+				input.messageId,
+				attachmentId,
 			)
+			let stored = false
+			const attempt2 = yield* Effect.result(
+				Effect.gen(function* () {
+					yield* r2('outbound.storeOutboundAttachments.put', () =>
+						input.blobs.put(storageKey, attachment.bytes, {
+							httpMetadata: { contentType: attachment.contentType },
+						}),
+					).pipe(Effect.mapError(outboundCause))
+					stored = true
+				}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+			)
+			if (attempt2._tag === 'Failure') {
+				const error = attempt2.failure
+				console.warn(
+					'email-outbound-attachment-blob-put-failed',
+					storageKey,
+					error,
+				)
+			}
+			rows.push({
+				id: attachmentId,
+				messageId: input.messageId,
+				filename: attachment.filename,
+				contentType: attachment.contentType,
+				contentId: null,
+				disposition: 'attachment',
+				size: attachment.bytes.byteLength,
+				storageKind: stored ? 'external' : 'unavailable',
+				storageKey: stored ? storageKey : null,
+				createdAt: input.now,
+			})
 		}
-		rows.push({
-			id: attachmentId,
-			messageId: input.messageId,
-			filename: attachment.filename,
-			contentType: attachment.contentType,
-			contentId: null,
-			disposition: 'attachment',
-			size: attachment.bytes.byteLength,
-			storageKind: stored ? 'external' : 'unavailable',
-			storageKey: stored ? storageKey : null,
-			createdAt: input.now,
-		})
-	}
-	return rows
-}
+		return rows satisfies Array<MailboxAttachmentInput>
+	},
+)
 
-async function requireStoredEmailMessage(input: {
-	env: SendEmailEnv
-	userId: OwnerId
-	messageId: string
-}) {
-	const stored = await mailboxRpc({
-		env: input.env,
-		userId: input.userId,
-	}).getMessage({ messageId: input.messageId })
+const requireStoredEmailMessage = Effect.fn(
+	'outbound.requireStoredEmailMessage',
+)(function* (input: { env: SendEmailEnv; userId: OwnerId; messageId: string }) {
+	const stored = yield* durableObject(
+		'outbound.requireStoredEmailMessage.getMessage',
+		() =>
+			mailboxRpc({
+				env: input.env,
+				userId: input.userId,
+			}).getMessage({ messageId: input.messageId }),
+	).pipe(Effect.mapError(outboundCause))
 	if (!stored) {
-		throw new Error(
-			`Email message disappeared after delivery update: ${input.messageId}`,
+		return yield* Effect.fail(
+			new Error(
+				`Email message disappeared after delivery update: ${input.messageId}`,
+			),
 		)
 	}
 	return mailboxMessageToEmailMessageRecord(stored, input.userId)
-}
+})
 
 function outboundEmailContentBytes(
 	text: string | null,
@@ -644,609 +728,731 @@ function outboundDeliveryEvent(input: {
 	}
 }
 
-async function retryMailboxTerminal<T>(
-	operation: () => Promise<T>,
-): Promise<T> {
-	let lastError: unknown
-	for (let attempt = 0; attempt < 3; attempt += 1) {
-		try {
-			return await operation()
-		} catch (error) {
-			lastError = error
-			if (attempt < 2) {
-				await new Promise<void>((resolve) =>
-					setTimeout(resolve, 50 * 2 ** attempt),
-				)
-			}
-		}
-	}
-	throw lastError
+function retryMailboxTerminal<T>(operation: () => Promise<T>) {
+	return durableObject('outbound.commitOutboundTerminal', operation).pipe(
+		Effect.retry({ schedule: Schedule.exponential('50 millis'), times: 2 }),
+		Effect.mapError(outboundCause),
+	)
 }
 
-export async function sendOutboundEmail(
-	unsafeInput: EmailSendInput,
-): Promise<EmailSendResult> {
-	if (unsafeInput.userId === systemEmailOwnerId) {
-		throw new Error('System outbound email is unsupported.')
-	}
-	const actorPersonId =
-		unsafeInput.actorPersonId ??
-		personIdFromStored(unsafeInput.userId as string)
-	const input: EmailSendInput = {
-		...unsafeInput,
-		actorPersonId,
-		env: {
-			...unsafeInput.env,
-			APP_DB: unsafeInput.env.APP_DB,
-		},
-	}
-	const write = async (): Promise<EmailSendResult> => {
-		await assertUserEmailGraphAuthority({
-			db: input.env.APP_DB,
-			ownerId: input.userId,
-		})
-		const mailbox = mailboxRpc({ env: input.env, userId: input.userId })
-		// The from address is always platform-assigned: {username}@<platform
-		// domain> or a plus alias of it. There is no self-service sender
-		// verification and no sending as another handle. The resolved
-		// account email (recovered from the person stable id when the caller
-		// context carried none, e.g. package subscription handlers) backs the
-		// verified-account gate and the entitlement plan lookup so plan limits
-		// can never be bypassed by an empty context email.
-		const sender = await resolveUserPlatformSender({
-			db: input.env.APP_DB,
-			env: input.env,
-			accountEmail: input.accountEmail,
-			userId: actorPersonId,
-		})
-		const entitlementEmail = entitlementEmailForOwner(
-			{
-				user: {
-					userId: actorPersonId,
-					email: sender.accountEmail,
-					personalOrgId: await loadPersonalOrgIdForPerson(
-						input.env.APP_DB,
-						actorPersonId,
-					),
-				},
+export const sendOutboundEmail = Effect.fn('outbound.sendOutboundEmail')(
+	function* (unsafeInput: EmailSendInput) {
+		if (unsafeInput.userId === systemEmailOwnerId) {
+			return yield* Effect.fail(
+				new Error('System outbound email is unsupported.'),
+			)
+		}
+		const actorPersonId =
+			unsafeInput.actorPersonId ??
+			personIdFromStored(unsafeInput.userId as string)
+		const input: EmailSendInput = {
+			...unsafeInput,
+			actorPersonId,
+			env: {
+				...unsafeInput.env,
+				APP_DB: unsafeInput.env.APP_DB,
 			},
-			input.userId,
-		)
-		const acceptedSenderDomains = getAcceptedUserEmailDomains(input.env)
-		const requestedFrom =
-			input.from == null
-				? null
-				: resolveRequestedSender({
-						requested: input.from.trim(),
+		}
+		const write = Effect.fn('outbound.write')(function* () {
+			yield* assertUserEmailGraphAuthority({
+				db: input.env.APP_DB,
+				ownerId: input.userId,
+			})
+			const mailbox = mailboxRpc({ env: input.env, userId: input.userId })
+			// The from address is always platform-assigned: {username}@<platform
+			// domain> or a plus alias of it. There is no self-service sender
+			// verification and no sending as another handle. The resolved
+			// account email (recovered from the person stable id when the caller
+			// context carried none, e.g. package subscription handlers) backs the
+			// verified-account gate and the entitlement plan lookup so plan limits
+			// can never be bypassed by an empty context email.
+			const sender = yield* resolveUserPlatformSender({
+				db: input.env.APP_DB,
+				env: input.env,
+				accountEmail: input.accountEmail,
+				userId: actorPersonId,
+			})
+			const entitlementEmail = entitlementEmailForOwner(
+				{
+					user: {
+						userId: actorPersonId,
+						email: sender.accountEmail,
+						personalOrgId: yield* legacy(
+							'outbound.write.loadPersonalOrgIdForPerson',
+							() => loadPersonalOrgIdForPerson(input.env.APP_DB, actorPersonId),
+						),
+					},
+				},
+				input.userId,
+			)
+			const acceptedSenderDomains = getAcceptedUserEmailDomains(input.env)
+			const requestedFrom =
+				input.from == null
+					? null
+					: yield* resolveRequestedSender({
+							requested: input.from.trim(),
+							sender,
+							acceptedDomains: acceptedSenderDomains,
+						})
+			const accountEmailVerified = yield* legacy(
+				'outbound.write.isAccountEmailVerified',
+				() =>
+					isAccountEmailVerified({
+						db: input.env.APP_DB,
+						email: sender.accountEmail,
+						stableUserId: actorPersonId,
+					}),
+			)
+			if (!accountEmailVerified) {
+				return yield* Effect.fail(
+					new McpCallerError(emailVerificationRequiredMessage),
+				)
+			}
+			// Abuse gates: a suspended account cannot send at all, and an
+			// account paused by the delivery-event abuse monitor (spam
+			// complaints / repeated bounces) stays blocked until an admin
+			// clears the pause. Both protect the shared platform sending
+			// domain's reputation.
+			const restrictions = yield* legacy(
+				'outbound.write.getAccountRestrictionsByStableUserId',
+				() =>
+					getAccountRestrictionsByStableUserId({
+						db: input.env.APP_DB,
+						stableUserId: actorPersonId,
+					}),
+			)
+			if (restrictions?.suspendedAt) {
+				return yield* Effect.fail(new McpCallerError(accountSuspendedMessage))
+			}
+			if (restrictions?.emailOutboundPausedAt) {
+				return yield* Effect.fail(
+					new McpCallerError(emailOutboundPausedMessage),
+				)
+			}
+			// Delivery-event pauses (abuse + consecutive-failure) are written to
+			// the mailbox owner org (`message.userId`). Gate on that owner —
+			// `input.userId` — so team-mailbox pauses actually stop team sends and
+			// match Account → Email resume for the selected org. Personal abuse
+			// pause above still blocks the actor's own sends.
+			const mailboxPauses = yield* d1('outbound.write.first', () =>
+				input.env.APP_DB.prepare(
+					`SELECT email_outbound_paused_at, email_outbound_delivery_paused_at
+			 FROM orgs
+			 WHERE id = ?${andLiveDeletedAtSql()}`,
+				)
+					.bind(input.userId)
+					.first<{
+						email_outbound_paused_at: string | null
+						email_outbound_delivery_paused_at: string | null
+					}>(),
+			).pipe(Effect.mapError(outboundCause))
+			if (mailboxPauses?.email_outbound_paused_at) {
+				return yield* Effect.fail(
+					new McpCallerError(emailOutboundPausedMessage),
+				)
+			}
+			if (mailboxPauses?.email_outbound_delivery_paused_at) {
+				return yield* Effect.fail(
+					new McpCallerError(emailOutboundDeliveryPausedMessage),
+				)
+			}
+			// Sends reference the platform-provisioned sender identity. It is
+			// normally created alongside the default inbox at signup; ensuring it
+			// here also covers accounts provisioned before the identity existed.
+			const senderIdentity = yield* ensurePlatformSenderIdentity({
+				db: input.env.APP_DB,
+				userId: input.userId,
+				email: sender.from,
+				domain: sender.domain,
+			})
+
+			let original: EmailMessageRecord | null = null
+			let to: Array<string>
+			let cc: Array<string> = []
+			let replyAll = false
+			let from = requestedFrom ?? sender.from
+			if (input.recipientPolicy === 'reply') {
+				// The recipient is derived from the stored inbound message — callers
+				// can never turn a reply into outreach.
+				const replyOriginalRecord = yield* durableObject(
+					'outbound.write.getMessage',
+					() =>
+						mailbox.getMessage({
+							messageId: input.replyToMessageId,
+						}),
+				).pipe(Effect.mapError(outboundCause))
+				const replyOriginal = replyOriginalRecord
+					? mailboxMessageToEmailMessageRecord(
+							replyOriginalRecord,
+							input.userId,
+						)
+					: null
+				if (!replyOriginal || replyOriginal.direction !== 'inbound') {
+					return yield* Effect.fail(
+						new McpCallerError('Replying requires a stored inbound message.'),
+					)
+				}
+				// Before recipient derivation, daily send quota, storage, or the
+				// provider. Quarantined mail is often spoofed; a reply backscatters.
+				switch (replyOriginal.classification) {
+					case 'quarantined':
+					case 'spam':
+						return yield* Effect.fail(
+							new QuarantinedInboundReplyError(replyOriginal.classification),
+						)
+					case 'accepted':
+						break
+					default: {
+						const unexpected: never = replyOriginal.classification
+						return yield* Effect.fail(
+							new Error(
+								`Unexpected inbound classification: ${String(unexpected)}`,
+							),
+						)
+					}
+				}
+				original = replyOriginal
+				if (input.replyAll) {
+					const recipients = yield* resolveReplyAllRecipients({
+						env: input.env,
+						mailbox,
+						ownerId: input.userId,
+						actorPersonId,
+						sender,
+						acceptedDomains: acceptedSenderDomains,
+						original: replyOriginal,
+						dropRecipients: input.replyAll.dropRecipients ?? [],
+					})
+					to = recipients.to
+					cc = recipients.cc
+					replyAll = true
+				} else {
+					to = [yield* deriveReplyRecipient(replyOriginal)]
+				}
+				from =
+					requestedFrom ??
+					deriveReplySender({
+						original: replyOriginal,
 						sender,
 						acceptedDomains: acceptedSenderDomains,
 					})
-		const accountEmailVerified = await isAccountEmailVerified({
-			db: input.env.APP_DB,
-			email: sender.accountEmail,
-			stableUserId: actorPersonId,
-		})
-		if (!accountEmailVerified) {
-			throw new McpCallerError(emailVerificationRequiredMessage)
-		}
-		// Abuse gates: a suspended account cannot send at all, and an
-		// account paused by the delivery-event abuse monitor (spam
-		// complaints / repeated bounces) stays blocked until an admin
-		// clears the pause. Both protect the shared platform sending
-		// domain's reputation.
-		const restrictions = await getAccountRestrictionsByStableUserId({
-			db: input.env.APP_DB,
-			stableUserId: actorPersonId,
-		})
-		if (restrictions?.suspendedAt) {
-			throw new McpCallerError(accountSuspendedMessage)
-		}
-		if (restrictions?.emailOutboundPausedAt) {
-			throw new McpCallerError(emailOutboundPausedMessage)
-		}
-		// Delivery-event pauses (abuse + consecutive-failure) are written to
-		// the mailbox owner org (`message.userId`). Gate on that owner —
-		// `input.userId` — so team-mailbox pauses actually stop team sends and
-		// match Account → Email resume for the selected org. Personal abuse
-		// pause above still blocks the actor's own sends.
-		const mailboxPauses = await input.env.APP_DB.prepare(
-			`SELECT email_outbound_paused_at, email_outbound_delivery_paused_at
-			 FROM orgs
-			 WHERE id = ?${andLiveDeletedAtSql()}`,
-		)
-			.bind(input.userId)
-			.first<{
-				email_outbound_paused_at: string | null
-				email_outbound_delivery_paused_at: string | null
-			}>()
-		if (mailboxPauses?.email_outbound_paused_at) {
-			throw new McpCallerError(emailOutboundPausedMessage)
-		}
-		if (mailboxPauses?.email_outbound_delivery_paused_at) {
-			throw new McpCallerError(emailOutboundDeliveryPausedMessage)
-		}
-		// Sends reference the platform-provisioned sender identity. It is
-		// normally created alongside the default inbox at signup; ensuring it
-		// here also covers accounts provisioned before the identity existed.
-		const senderIdentity = await ensurePlatformSenderIdentity({
-			db: input.env.APP_DB,
-			userId: input.userId,
-			email: sender.from,
-			domain: sender.domain,
-		})
-
-		let original: EmailMessageRecord | null = null
-		let to: Array<string>
-		let cc: Array<string> = []
-		let replyAll = false
-		let from = requestedFrom ?? sender.from
-		if (input.recipientPolicy === 'reply') {
-			// The recipient is derived from the stored inbound message — callers
-			// can never turn a reply into outreach.
-			const replyOriginalRecord = await mailbox.getMessage({
-				messageId: input.replyToMessageId,
-			})
-			const replyOriginal = replyOriginalRecord
-				? mailboxMessageToEmailMessageRecord(replyOriginalRecord, input.userId)
-				: null
-			if (!replyOriginal || replyOriginal.direction !== 'inbound') {
-				throw new McpCallerError('Replying requires a stored inbound message.')
-			}
-			// Before recipient derivation, daily send quota, storage, or the
-			// provider. Quarantined mail is often spoofed; a reply backscatters.
-			switch (replyOriginal.classification) {
-				case 'quarantined':
-				case 'spam':
-					throw new QuarantinedInboundReplyError(replyOriginal.classification)
-				case 'accepted':
-					break
-				default: {
-					const unexpected: never = replyOriginal.classification
-					throw new Error(
-						`Unexpected inbound classification: ${String(unexpected)}`,
-					)
-				}
-			}
-			original = replyOriginal
-			if (input.replyAll) {
-				const recipients = await resolveReplyAllRecipients({
-					env: input.env,
-					mailbox,
-					ownerId: input.userId,
-					actorPersonId,
-					sender,
-					acceptedDomains: acceptedSenderDomains,
-					original: replyOriginal,
-					dropRecipients: input.replyAll.dropRecipients ?? [],
-				})
-				to = recipients.to
-				cc = recipients.cc
-				replyAll = true
 			} else {
-				to = [deriveReplyRecipient(replyOriginal)]
-			}
-			from =
-				requestedFrom ??
-				deriveReplySender({
-					original: replyOriginal,
-					sender,
-					acceptedDomains: acceptedSenderDomains,
-				})
-		} else {
-			if (input.inReplyToHeader) {
-				const originalRecord = await mailbox.getMessageByMessageIdHeader({
-					messageIdHeader: input.inReplyToHeader,
-				})
-				original = originalRecord
-					? mailboxMessageToEmailMessageRecord(originalRecord, input.userId)
-					: null
-				if (!original) {
-					throw new Error(
-						`Cannot reply because original message ${input.inReplyToHeader} was not found.`,
-					)
-				}
-			}
-			to = await resolveSelfRecipients({
-				db: input.env.APP_DB,
-				stableUserId: actorPersonId,
-				to: input.to,
-				accountEmail: sender.accountEmail,
-			})
-		}
-		const replyTo = input.replyTo?.trim()
-			? input.replyTo
-			: from !== sender.from
-				? from
-				: null
-		const subject = input.subject.trim()
-		if (!subject) throw new McpCallerError('Email subject is required.')
-		const text = input.text?.trim() || null
-		const html = input.html?.trim() || null
-		if (!text && !html)
-			throw new McpCallerError('Email text or HTML body is required.')
-		const attachments = prepareOutboundAttachments(input.attachments)
-		const attachmentBytesTotal = attachments.reduce(
-			(total, attachment) => total + attachment.bytes.byteLength,
-			0,
-		)
-		if (attachments.length > 0) {
-			// Attachments put outbound mail under the same per-message ceiling
-			// as inbound mail. Body-only sends keep their pre-attachment
-			// behavior (no per-message cap).
-			await assertWithinEntitlement({
-				db: input.env.APP_DB,
-				userId: input.userId,
-				email: entitlementEmail,
-				resource: 'email_message_bytes',
-				requested: 0,
-				getCurrent: async () =>
-					(outboundEmailContentBytes(text, html) ?? 0) + attachmentBytesTotal,
-			})
-		}
-		const messageIdHeader = `<${crypto.randomUUID()}@kody.local>`
-		const storedHeaders = buildStoredHeaders({
-			messageId: messageIdHeader,
-			inReplyTo: input.inReplyToHeader ?? null,
-			references: input.references ?? [],
-			replyAll,
-		})
-		await assertWithinStorageBytesEntitlement({
-			db: input.env.APP_DB,
-			env: input.env,
-			userId: input.userId,
-			email: entitlementEmail,
-			requested:
-				estimateEntitlementStorageEntryBytes({
-					key: messageIdHeader,
-					value: {
-						from,
-						to,
-						cc,
-						subject,
-						replyTo,
-						text,
-						html,
-						headers: storedHeaders,
-					},
-				}) + attachmentBytesTotal,
-		})
-
-		// Atomic check-and-increment via UserMeter (sole daily authority).
-		const entitlementNow = new Date()
-		await consumeDailyEntitlement({
-			db: input.env.APP_DB,
-			env: input.env,
-			userId: input.userId,
-			email: entitlementEmail,
-			resource: 'email_sends_per_day',
-			now: entitlementNow,
-		})
-
-		const now = entitlementNow.toISOString()
-		const inboxId = original?.inboxId ?? input.inboxId ?? null
-		const existingThreadId = original?.threadId ?? input.threadId ?? null
-		let storedAttachments: Awaited<
-			ReturnType<typeof storeOutboundAttachments>
-		> = []
-		const messageId = crypto.randomUUID()
-		const providerHeaders = buildProviderHeaders(storedHeaders)
-		let thread: MailboxThreadInput
-		let message: MailboxMessageInput
-		try {
-			const existingThread = existingThreadId
-				? await mailbox.getThread({ threadId: existingThreadId })
-				: null
-			if (existingThreadId && !existingThread) {
-				throw new Error(`Email thread was not found: ${existingThreadId}`)
-			}
-			thread = existingThread
-				? {
-						...existingThread,
-						subjectNormalized: existingThread.subjectNormalized ?? '',
-						lastMessageAt:
-							existingThread.lastMessageAt > now
-								? existingThread.lastMessageAt
-								: now,
-						updatedAt: now,
+				const { inReplyToHeader } = input
+				if (inReplyToHeader) {
+					const originalRecord = yield* durableObject(
+						'outbound.write.getMessageByMessageIdHeader',
+						() =>
+							mailbox.getMessageByMessageIdHeader({
+								messageIdHeader: inReplyToHeader,
+							}),
+					).pipe(Effect.mapError(outboundCause))
+					original = originalRecord
+						? mailboxMessageToEmailMessageRecord(originalRecord, input.userId)
+						: null
+					if (!original) {
+						return yield* Effect.fail(
+							new Error(
+								`Cannot reply because original message ${input.inReplyToHeader} was not found.`,
+							),
+						)
 					}
-				: {
-						id: crypto.randomUUID(),
+				}
+				to = yield* resolveSelfRecipients({
+					db: input.env.APP_DB,
+					stableUserId: actorPersonId,
+					to: input.to,
+					accountEmail: sender.accountEmail,
+				})
+			}
+			const replyTo = input.replyTo?.trim()
+				? input.replyTo
+				: from !== sender.from
+					? from
+					: null
+			const subject = input.subject.trim()
+			if (!subject)
+				return yield* Effect.fail(
+					new McpCallerError('Email subject is required.'),
+				)
+			const text = input.text?.trim() || null
+			const html = input.html?.trim() || null
+			if (!text && !html)
+				return yield* Effect.fail(
+					new McpCallerError('Email text or HTML body is required.'),
+				)
+			const attachments = yield* prepareOutboundAttachments(input.attachments)
+			const attachmentBytesTotal = attachments.reduce(
+				(total, attachment) => total + attachment.bytes.byteLength,
+				0,
+			)
+			if (attachments.length > 0) {
+				// Attachments put outbound mail under the same per-message ceiling
+				// as inbound mail. Body-only sends keep their pre-attachment
+				// behavior (no per-message cap).
+				yield* legacy('outbound.write.assertWithinEntitlement', () =>
+					assertWithinEntitlement({
+						db: input.env.APP_DB,
+						userId: input.userId,
+						email: entitlementEmail,
+						resource: 'email_message_bytes',
+						requested: 0,
+						getCurrent: () =>
+							runEdge(
+								Effect.sync(
+									() =>
+										(outboundEmailContentBytes(text, html) ?? 0) +
+										attachmentBytesTotal,
+								),
+							),
+					}),
+				)
+			}
+			const messageIdHeader = `<${crypto.randomUUID()}@kody.local>`
+			const storedHeaders = buildStoredHeaders({
+				messageId: messageIdHeader,
+				inReplyTo: input.inReplyToHeader ?? null,
+				references: input.references ?? [],
+				replyAll,
+			})
+			yield* legacy('outbound.write.assertWithinStorageBytesEntitlement', () =>
+				assertWithinStorageBytesEntitlement({
+					db: input.env.APP_DB,
+					env: input.env,
+					userId: input.userId,
+					email: entitlementEmail,
+					requested:
+						estimateEntitlementStorageEntryBytes({
+							key: messageIdHeader,
+							value: {
+								from,
+								to,
+								cc,
+								subject,
+								replyTo,
+								text,
+								html,
+								headers: storedHeaders,
+							},
+						}) + attachmentBytesTotal,
+				}),
+			)
+
+			// Atomic check-and-increment via UserMeter (sole daily authority).
+			const entitlementNow = new Date(yield* Clock.currentTimeMillis)
+			yield* legacy('outbound.write.consumeDailyEntitlement', () =>
+				consumeDailyEntitlement({
+					db: input.env.APP_DB,
+					env: input.env,
+					userId: input.userId,
+					email: entitlementEmail,
+					resource: 'email_sends_per_day',
+					now: entitlementNow,
+				}),
+			)
+
+			const now = entitlementNow.toISOString()
+			const inboxId = original?.inboxId ?? input.inboxId ?? null
+			const existingThreadId = original?.threadId ?? input.threadId ?? null
+			let storedAttachments: Array<MailboxAttachmentInput> = []
+			const messageId = crypto.randomUUID()
+			const providerHeaders = buildProviderHeaders(storedHeaders)
+			let thread: MailboxThreadInput
+			let message: MailboxMessageInput
+			const attempt4 = yield* Effect.result(
+				Effect.gen(function* () {
+					const existingThread = existingThreadId
+						? yield* durableObject('outbound.write.getThread', () =>
+								mailbox.getThread({ threadId: existingThreadId }),
+							).pipe(Effect.mapError(outboundCause))
+						: null
+					if (existingThreadId && !existingThread) {
+						return yield* Effect.fail(
+							new Error(`Email thread was not found: ${existingThreadId}`),
+						)
+					}
+					thread = existingThread
+						? {
+								...existingThread,
+								subjectNormalized: existingThread.subjectNormalized ?? '',
+								lastMessageAt:
+									existingThread.lastMessageAt > now
+										? existingThread.lastMessageAt
+										: now,
+								updatedAt: now,
+							}
+						: {
+								id: crypto.randomUUID(),
+								inboxId,
+								subjectNormalized: subject.toLowerCase(),
+								rootMessageIdHeader: input.inReplyToHeader ?? null,
+								lastMessageAt: now,
+								createdAt: now,
+								updatedAt: now,
+							}
+					message = {
+						id: messageId,
+						direction: 'outbound',
 						inboxId,
-						subjectNormalized: subject.toLowerCase(),
-						rootMessageIdHeader: input.inReplyToHeader ?? null,
-						lastMessageAt: now,
+						threadId: thread.id,
+						senderIdentityId: senderIdentity.id,
+						fromAddress: from,
+						envelopeFrom: from,
+						toAddresses: to,
+						ccAddresses: cc,
+						bccAddresses: [],
+						replyToAddresses: replyTo
+							? [normalizeEmailAddress(replyTo)].filter(
+									(value): value is string => typeof value === 'string',
+								)
+							: [],
+						subject,
+						messageIdHeader,
+						inReplyToHeader: input.inReplyToHeader ?? null,
+						references: input.references ?? [],
+						headers: storedHeaders,
+						authResults: null,
+						textBody: text,
+						htmlBody: html,
+						rawMimeKey: null,
+						rawSize: 0,
+						processingStatus: 'stored',
+						classification: 'accepted',
+						classificationReason: null,
+						archivedAt: null,
+						providerMessageId: null,
+						deliveryStatus: null,
+						deliveryStatusAt: null,
+						error: null,
+						receivedAt: null,
+						sentAt: null,
 						createdAt: now,
 						updatedAt: now,
 					}
-			message = {
-				id: messageId,
-				direction: 'outbound',
-				inboxId,
-				threadId: thread.id,
-				senderIdentityId: senderIdentity.id,
-				fromAddress: from,
-				envelopeFrom: from,
-				toAddresses: to,
-				ccAddresses: cc,
-				bccAddresses: [],
-				replyToAddresses: replyTo
-					? [normalizeEmailAddress(replyTo)].filter(
-							(value): value is string => typeof value === 'string',
-						)
-					: [],
-				subject,
-				messageIdHeader,
-				inReplyToHeader: input.inReplyToHeader ?? null,
-				references: input.references ?? [],
-				headers: storedHeaders,
-				authResults: null,
-				textBody: text,
-				htmlBody: html,
-				rawMimeKey: null,
-				rawSize: 0,
-				processingStatus: 'stored',
-				classification: 'accepted',
-				classificationReason: null,
-				archivedAt: null,
-				providerMessageId: null,
-				deliveryStatus: null,
-				deliveryStatusAt: null,
-				error: null,
-				receivedAt: null,
-				sentAt: null,
-				createdAt: now,
-				updatedAt: now,
-			}
-			storedAttachments = await storeOutboundAttachments({
-				blobs: input.env.EMAIL_BLOBS,
-				userId: input.userId,
-				messageId: message.id,
-				attachments,
-				now,
-			})
-			const graph = await mailbox.upsertMessageGraph({
-				ownerId: input.userId,
-				thread,
-				message,
-				attachments: storedAttachments,
-				...(replyAll
-					? {
-							threadReplyAllLimit: {
-								threadId: thread.id,
-								since: new Date(
-									entitlementNow.getTime() - replyAllThreadWindowMs,
-								).toISOString(),
-								max: replyAllThreadSendLimit,
-							},
-						}
-					: {}),
-			})
-			if (graph.threadReplyAllLimited) {
-				throw new ReplyAllThreadLimitError()
-			}
-			if (!graph.accepted) {
-				throw new Error('Outbound Mailbox graph rejected the message.')
-			}
-		} catch (error) {
-			await refundDailyEntitlement({
-				env: input.env,
-				userId: input.userId,
-				resource: 'email_sends_per_day',
-				now: entitlementNow,
-			}).catch((refundError: unknown) => {
-				console.warn(
-					'email-outbound-send-entitlement-refund-failed',
-					refundError,
-				)
-			})
-			await Promise.all(
-				storedAttachments
-					.filter((attachment) => attachment.storageKey != null)
-					.map((attachment) =>
-						input.env.EMAIL_BLOBS.delete(attachment.storageKey!).catch(
-							(deleteError: unknown) => {
-								console.warn(
-									'email-outbound-attachment-blob-cleanup-failed',
-									attachment.storageKey,
-									deleteError,
-								)
-							},
-						),
-					),
-			)
-			throw error
-		}
-		recordEmailReportingEvent(input.env, {
-			userId: input.userId,
-			eventType: 'email_send',
-		})
-		await mailbox.upsertDeliveryEvent({
-			ownerId: input.userId,
-			event: outboundDeliveryEvent({
-				messageId: message.id,
-				inboxId,
-				eventType: 'send_requested',
-				providerMessageId: null,
-				detail: {
-					to,
-					...(replyAll ? { cc, replyAll: true } : {}),
-					from,
-					subject,
-					attachmentCount: attachments.length,
-				},
-				now,
-			}),
-		})
-
-		const messageContentBytes = outboundEmailContentBytes(
-			text,
-			html,
-			attachmentBytesTotal,
-		)
-		const sendStartedAtMs = Date.now()
-		let sendOutcome: 'success' | 'error' = 'success'
-		try {
-			let acceptedProviderMessageId: string | null
-			try {
-				const providerResult = await sendViaCloudflareEmailProvider({
-					env: input.env,
-					from,
-					to,
-					cc,
-					subject,
-					text,
-					html,
-					replyTo: replyTo
-						? (normalizeEmailAddress(replyTo) ?? undefined)
-						: undefined,
-					headers: providerHeaders,
-					attachments,
-				})
-				acceptedProviderMessageId = providerResult.messageId
-			} catch (error) {
-				// Provider did not accept the send. Safe to mark failed / clear id.
-				sendOutcome = 'error'
-				const messageText = getErrorMessage(error)
-				const failedAt = new Date().toISOString()
-				const failedEvent = outboundDeliveryEvent({
-					messageId: message.id,
-					inboxId,
-					eventType: 'failed',
-					providerMessageId: null,
-					detail: { error: messageText },
-					now: failedAt,
-				})
-				await retryMailboxTerminal(() =>
-					mailbox.commitOutboundTerminal({
-						ownerId: input.userId,
+					storedAttachments = yield* storeOutboundAttachments({
+						blobs: input.env.EMAIL_BLOBS,
+						userId: input.userId,
 						messageId: message.id,
-						processingStatus: 'failed',
-						providerMessageId: null,
-						error: messageText,
-						sentAt: null,
-						event: failedEvent,
-					}),
-				)
-				return {
-					message: await requireStoredEmailMessage({
+						attachments,
+						now,
+					})
+					const graph = yield* durableObject(
+						'outbound.write.upsertMessageGraph',
+						() =>
+							mailbox.upsertMessageGraph({
+								ownerId: input.userId,
+								thread,
+								message,
+								attachments: storedAttachments,
+								...(replyAll
+									? {
+											threadReplyAllLimit: {
+												threadId: thread.id,
+												since: new Date(
+													entitlementNow.getTime() - replyAllThreadWindowMs,
+												).toISOString(),
+												max: replyAllThreadSendLimit,
+											},
+										}
+									: {}),
+							}),
+					).pipe(Effect.mapError(outboundCause))
+					if (graph.threadReplyAllLimited) {
+						return yield* Effect.fail(new ReplyAllThreadLimitError())
+					}
+					if (!graph.accepted) {
+						return yield* Effect.fail(
+							new Error('Outbound Mailbox graph rejected the message.'),
+						)
+					}
+				}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+			)
+			if (attempt4._tag === 'Failure') {
+				const error = attempt4.failure
+				yield* legacy('outbound.write.refundDailyEntitlement', () =>
+					refundDailyEntitlement({
 						env: input.env,
 						userId: input.userId,
-						messageId: message.id,
+						resource: 'email_sends_per_day',
+						now: entitlementNow,
 					}),
-					providerMessageId: null,
-					status: 'failed',
-					error: messageText,
-				}
-			}
-
-			// Provider accepted — never re-enter the provider call. Persist the
-			// owner Mailbox terminal first.
-			const sentAt = new Date().toISOString()
-			const sentEvent = outboundDeliveryEvent({
-				messageId: message.id,
-				inboxId,
-				eventType: 'sent',
-				providerMessageId: acceptedProviderMessageId,
-				detail: {
-					providerMessageId: acceptedProviderMessageId,
-				},
-				now: sentAt,
-			})
-			try {
-				await retryMailboxTerminal(() =>
-					mailbox.commitOutboundTerminal({
-						ownerId: input.userId,
-						messageId: message.id,
-						processingStatus: 'sent',
-						providerMessageId: acceptedProviderMessageId,
-						error: null,
-						sentAt,
-						event: sentEvent,
-						...(acceptedProviderMessageId
-							? {
-									providerIndexRepair: {
-										provider: emailOutboundProviderCloudflare,
-										providerMessageId: acceptedProviderMessageId,
-										messageId: message.id,
-										inboxId,
-										createdAt: sentAt,
-									},
-								}
-							: {}),
-					}),
+				).pipe(
+					Effect.catch((refundError: unknown) =>
+						Effect.sync(() => {
+							console.warn(
+								'email-outbound-send-entitlement-refund-failed',
+								refundError,
+							)
+						}),
+					),
 				)
-			} catch (error) {
-				console.warn('email-outbound-terminal-persistence-failed', {
-					messageId: message.id,
-					providerMessageId: acceptedProviderMessageId,
-					error,
-				})
-				throw new OutboundEmailPersistenceError({
-					messageId: message.id,
-					providerMessageId: acceptedProviderMessageId,
-					cause: error,
-				})
+				yield* Effect.forEach(
+					storedAttachments.filter(
+						(attachment) => attachment.storageKey != null,
+					),
+					(attachment) =>
+						r2('outbound.cleanupAttachment', () =>
+							input.env.EMAIL_BLOBS.delete(attachment.storageKey!),
+						).pipe(
+							Effect.mapError(outboundCause),
+							Effect.catch((deleteError: unknown) => {
+								return Effect.sync(() =>
+									console.warn(
+										'email-outbound-attachment-blob-cleanup-failed',
+										attachment.storageKey,
+										deleteError,
+									),
+								)
+							}),
+						),
+					{ concurrency: 'unbounded' },
+				)
+				return yield* Effect.fail(error)
 			}
-			// The operational reverse index is independently idempotent. A failed
-			// index write must not turn provider acceptance into a resend signal;
-			// the Mailbox alarm retries its durable pending repair.
-			if (acceptedProviderMessageId) {
-				await runD1WithRetry(() =>
-					upsertOutboundProviderIndexRow({
-						db: input.env.APP_DB,
-						providerMessageId: acceptedProviderMessageId,
-						userId: input.userId,
+			yield* recordEmailReportingEvent(input.env, {
+				userId: input.userId,
+				eventType: 'email_send',
+			})
+			yield* durableObject('outbound.write.upsertDeliveryEvent', () =>
+				mailbox.upsertDeliveryEvent({
+					ownerId: input.userId,
+					event: outboundDeliveryEvent({
 						messageId: message.id,
 						inboxId,
-						now: sentAt,
+						eventType: 'send_requested',
+						providerMessageId: null,
+						detail: {
+							to,
+							...(replyAll ? { cc, replyAll: true } : {}),
+							from,
+							subject,
+							attachmentCount: attachments.length,
+						},
+						now,
+					}),
+				}),
+			).pipe(Effect.mapError(outboundCause))
+
+			const messageContentBytes = outboundEmailContentBytes(
+				text,
+				html,
+				attachmentBytesTotal,
+			)
+			const sendStartedAtMs = yield* Clock.currentTimeMillis
+			let sendOutcome: 'success' | 'error' = 'success'
+			return yield* Effect.gen(function* () {
+				const exit = yield* Effect.exit(
+					Effect.gen(function* () {
+						const attempt6 = yield* Effect.result(
+							Effect.gen(function* () {
+								const providerResult = yield* sendViaCloudflareEmailProvider({
+									env: input.env,
+									from,
+									to,
+									cc,
+									subject,
+									text,
+									html,
+									replyTo: replyTo
+										? (normalizeEmailAddress(replyTo) ?? undefined)
+										: undefined,
+									headers: providerHeaders,
+									attachments,
+								})
+								return providerResult.messageId
+							}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+						)
+						if (attempt6._tag === 'Failure') {
+							const error = attempt6.failure
+							// Provider did not accept the send. Safe to mark failed / clear id.
+							sendOutcome = 'error'
+							const messageText = getErrorMessage(error)
+							const failedAt = new Date(
+								yield* Clock.currentTimeMillis,
+							).toISOString()
+							const failedEvent = outboundDeliveryEvent({
+								messageId: message.id,
+								inboxId,
+								eventType: 'failed',
+								providerMessageId: null,
+								detail: { error: messageText },
+								now: failedAt,
+							})
+							yield* retryMailboxTerminal(() =>
+								mailbox.commitOutboundTerminal({
+									ownerId: input.userId,
+									messageId: message.id,
+									processingStatus: 'failed',
+									providerMessageId: null,
+									error: messageText,
+									sentAt: null,
+									event: failedEvent,
+								}),
+							)
+							return {
+								message: yield* requireStoredEmailMessage({
+									env: input.env,
+									userId: input.userId,
+									messageId: message.id,
+								}),
+								providerMessageId: null,
+								status: 'failed',
+								error: messageText,
+							} satisfies EmailSendResult
+						}
+
+						// Provider accepted — never re-enter the provider call. Persist the
+						// owner Mailbox terminal first.
+						const acceptedProviderMessageId = attempt6.success
+						const sentAt = new Date(
+							yield* Clock.currentTimeMillis,
+						).toISOString()
+						const sentEvent = outboundDeliveryEvent({
+							messageId: message.id,
+							inboxId,
+							eventType: 'sent',
+							providerMessageId: acceptedProviderMessageId,
+							detail: {
+								providerMessageId: acceptedProviderMessageId,
+							},
+							now: sentAt,
+						})
+						const attempt7 = yield* Effect.result(
+							Effect.gen(function* () {
+								yield* retryMailboxTerminal(() =>
+									mailbox.commitOutboundTerminal({
+										ownerId: input.userId,
+										messageId: message.id,
+										processingStatus: 'sent',
+										providerMessageId: acceptedProviderMessageId,
+										error: null,
+										sentAt,
+										event: sentEvent,
+										...(acceptedProviderMessageId
+											? {
+													providerIndexRepair: {
+														provider: emailOutboundProviderCloudflare,
+														providerMessageId: acceptedProviderMessageId,
+														messageId: message.id,
+														inboxId,
+														createdAt: sentAt,
+													},
+												}
+											: {}),
+									}),
+								)
+							}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+						)
+						if (attempt7._tag === 'Failure') {
+							const error = attempt7.failure
+							console.warn('email-outbound-terminal-persistence-failed', {
+								messageId: message.id,
+								providerMessageId: acceptedProviderMessageId,
+								error,
+							})
+							return yield* Effect.fail(
+								new OutboundEmailPersistenceError({
+									messageId: message.id,
+									providerMessageId: acceptedProviderMessageId,
+									cause: error,
+								}),
+							)
+						}
+						// The operational reverse index is independently idempotent. A failed
+						// index write must not turn provider acceptance into a resend signal;
+						// the Mailbox alarm retries its durable pending repair.
+						if (acceptedProviderMessageId) {
+							const providerMessageId = acceptedProviderMessageId
+							yield* legacy('outbound.write.runD1WithRetry', () =>
+								runD1WithRetry(() =>
+									runEdge(
+										upsertOutboundProviderIndexRow({
+											db: input.env.APP_DB,
+											providerMessageId,
+											userId: input.userId,
+											messageId: message.id,
+											inboxId,
+											now: sentAt,
+										}),
+									),
+								),
+							)
+								.pipe(
+									Effect.flatMap(() =>
+										Effect.gen(function* () {
+											yield* durableObject(
+												'outbound.outbound.completeOutboundProviderIndexRepair',
+												() =>
+													mailbox.completeOutboundProviderIndexRepair({
+														ownerId: input.userId,
+														provider: emailOutboundProviderCloudflare,
+														providerMessageId,
+													}),
+											).pipe(Effect.mapError(outboundCause))
+										}),
+									),
+								)
+								.pipe(
+									Effect.catch((error: unknown) =>
+										Effect.sync(() => {
+											console.warn(
+												'email-outbound-provider-index-persistence-failed',
+												{
+													messageId: message.id,
+													providerMessageId: acceptedProviderMessageId,
+													error,
+												},
+											)
+										}),
+									),
+								)
+						}
+
+						return {
+							message: yield* requireStoredEmailMessage({
+								env: input.env,
+								userId: input.userId,
+								messageId: message.id,
+							}),
+							providerMessageId: acceptedProviderMessageId,
+							status: 'sent',
+							error: null,
+						} satisfies EmailSendResult
 					}),
 				)
-					.then(async () => {
-						await mailbox.completeOutboundProviderIndexRepair({
-							ownerId: input.userId,
-							provider: emailOutboundProviderCloudflare,
-							providerMessageId: acceptedProviderMessageId,
+				{
+					if (input.userId) {
+						yield* Effect.gen(function* () {
+							const outboundArg0 = yield* Clock.currentTimeMillis
+							return yield* legacy('outbound.write.recordUsage', () =>
+								recordUsage(input.env, {
+									userId: billedOrgIdOf(input.request, input.userId),
+									eventType: 'email_send',
+									entityId: message.id,
+									bytes: messageContentBytes,
+									durationMs: outboundArg0 - sendStartedAtMs,
+									outcome: sendOutcome,
+									...usageAttributionFieldsFromRequest(input.request),
+								}),
+							)
 						})
-					})
-					.catch((error: unknown) => {
-						console.warn('email-outbound-provider-index-persistence-failed', {
-							messageId: message.id,
-							providerMessageId: acceptedProviderMessageId,
-							error,
-						})
-					})
-			}
-
-			return {
-				message: await requireStoredEmailMessage({
-					env: input.env,
-					userId: input.userId,
-					messageId: message.id,
-				}),
-				providerMessageId: acceptedProviderMessageId,
-				status: 'sent',
-				error: null,
-			}
-		} finally {
-			if (input.userId) {
-				await recordUsage(input.env, {
-					userId: billedOrgIdOf(input.request, input.userId),
-					eventType: 'email_send',
-					entityId: message.id,
-					bytes: messageContentBytes,
-					durationMs: Date.now() - sendStartedAtMs,
-					outcome: sendOutcome,
-					...usageAttributionFieldsFromRequest(input.request),
-				})
-			}
-		}
-	}
-	return input.userId
-		? await withAccountWriteLease({
-				db: input.env.APP_DB,
-				stableUserId: input.userId,
-				env: input.env,
-				write,
+					}
+				}
+				return yield* exit
 			})
-		: await write()
-}
+		})
+		return (
+			input.userId
+				? yield* legacy(
+						'outbound.sendOutboundEmail.withAccountWriteLease',
+						() =>
+							withAccountWriteLease({
+								db: input.env.APP_DB,
+								stableUserId: input.userId,
+								env: input.env,
+								write: () => runEdge(write()),
+							}),
+					)
+				: yield* write()
+		) satisfies EmailSendResult
+	},
+)

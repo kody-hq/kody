@@ -1,3 +1,9 @@
+import * as Effect from 'effect/Effect'
+import {
+	outboundCause,
+	outbound,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { sendCloudflareEmail } from '#app/email/cloudflare-email.ts'
 
 /**
@@ -40,84 +46,102 @@ export type ProviderSendResult = {
 	via: 'binding' | 'rest'
 }
 
-async function sendViaBinding(
+const sendViaBinding = Effect.fn('provider-send.sendViaBinding')(function* (
 	input: ProviderSendInput,
-): Promise<{ sent: false } | { sent: true; messageId: string | null }> {
+) {
 	const binding = input.env.EMAIL
-	if (!binding) return { sent: false }
+	if (!binding)
+		return { sent: false } satisfies
+			| { sent: false }
+			| { sent: true; messageId: string | null }
 	const attachments = input.attachments ?? []
 	const headers = input.headers ?? {}
 	const cc = input.cc ?? []
-	const result = await binding.send({
-		from: input.from,
-		to: input.to.length === 1 ? input.to[0]! : input.to,
-		...(cc.length > 0 ? { cc } : {}),
-		subject: input.subject,
-		...(input.replyTo ? { replyTo: input.replyTo } : {}),
-		headers,
-		...(input.text ? { text: input.text } : {}),
-		...(input.html ? { html: input.html } : {}),
-		...(attachments.length > 0
-			? {
-					// The binding treats string content as raw text, so binary
-					// payloads must go through as bytes rather than base64.
-					attachments: attachments.map((attachment) => ({
-						disposition: 'attachment' as const,
-						filename: attachment.filename,
-						type: attachment.contentType,
-						content: attachment.bytes,
-					})),
-				}
-			: {}),
-	})
-	return { sent: true, messageId: result.messageId ?? null }
-}
+	const result = yield* outbound(
+		'provider-send.sendViaBinding.send',
+		() =>
+			binding.send({
+				from: input.from,
+				to: input.to.length === 1 ? input.to[0]! : input.to,
+				...(cc.length > 0 ? { cc } : {}),
+				subject: input.subject,
+				...(input.replyTo ? { replyTo: input.replyTo } : {}),
+				headers,
+				...(input.text ? { text: input.text } : {}),
+				...(input.html ? { html: input.html } : {}),
+				...(attachments.length > 0
+					? {
+							// The binding treats string content as raw text, so binary
+							// payloads must go through as bytes rather than base64.
+							attachments: attachments.map((attachment) => ({
+								disposition: 'attachment' as const,
+								filename: attachment.filename,
+								type: attachment.contentType,
+								content: attachment.bytes,
+							})),
+						}
+					: {}),
+			}),
+		{ timeout: '30 seconds' },
+	).pipe(Effect.mapError(outboundCause))
+	return { sent: true, messageId: result.messageId ?? null } satisfies
+		| { sent: false }
+		| { sent: true; messageId: string | null }
+})
 
-async function sendViaRest(input: ProviderSendInput): Promise<string | null> {
+const sendViaRest = Effect.fn('provider-send.sendViaRest')(function* (
+	input: ProviderSendInput,
+) {
 	const html = input.html ?? input.text
 	if (!html) {
-		throw new Error('Email text or HTML body is required.')
+		return yield* Effect.fail(new Error('Email text or HTML body is required.'))
 	}
 	const attachments = input.attachments ?? []
 	const headers = input.headers ?? {}
-	const result = await sendCloudflareEmail(
-		{
-			accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-			apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-			apiToken: input.env.CLOUDFLARE_API_TOKEN,
-		},
-		{
-			from: input.from,
-			to: input.to.length === 1 ? input.to[0]! : input.to,
-			...(input.cc && input.cc.length > 0 ? { cc: input.cc } : {}),
-			subject: input.subject,
-			html,
-			text: input.text ?? undefined,
-			replyTo: input.replyTo ?? undefined,
-			headers: Object.keys(headers).length > 0 ? headers : undefined,
-			attachments:
-				attachments.length > 0
-					? // The REST API expects base64 string content.
-						attachments.map((attachment) => ({
-							content: attachment.contentBase64,
-							filename: attachment.filename,
-							type: attachment.contentType,
-							disposition: 'attachment' as const,
-							// The inferred schema output type requires this key even
-							// when undefined; JSON.stringify drops it from the payload.
-							contentId: undefined,
-						}))
-					: undefined,
-		},
+	const result = yield* legacy(
+		'provider-send.sendViaRest.sendCloudflareEmail',
+		() =>
+			sendCloudflareEmail(
+				{
+					accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+					apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+					apiToken: input.env.CLOUDFLARE_API_TOKEN,
+				},
+				{
+					from: input.from,
+					to: input.to.length === 1 ? input.to[0]! : input.to,
+					...(input.cc && input.cc.length > 0 ? { cc: input.cc } : {}),
+					subject: input.subject,
+					html,
+					text: input.text ?? undefined,
+					replyTo: input.replyTo ?? undefined,
+					headers: Object.keys(headers).length > 0 ? headers : undefined,
+					attachments:
+						attachments.length > 0
+							? // The REST API expects base64 string content.
+								attachments.map((attachment) => ({
+									content: attachment.contentBase64,
+									filename: attachment.filename,
+									type: attachment.contentType,
+									disposition: 'attachment' as const,
+									// The inferred schema output type requires this key even
+									// when undefined; JSON.stringify drops it from the payload.
+									contentId: undefined,
+								}))
+							: undefined,
+				},
+			),
 	)
 	if (!result.ok) {
 		if (result.skipped) {
-			throw new CloudflareEmailProviderSkippedError()
+			return yield* Effect.fail(new CloudflareEmailProviderSkippedError())
 		}
-		throw new Error(result.error ?? 'Cloudflare email send failed.')
+		return yield* Effect.fail(
+			new Error(result.error ?? 'Cloudflare email send failed.'),
+		)
 	}
-	return result.messageId ?? null
-}
+	return (result.messageId ?? null) satisfies string | null
+})
 
 /** REST fallback had no Cloudflare Email credentials configured. */
 export class CloudflareEmailProviderSkippedError extends Error {
@@ -134,16 +158,30 @@ export class CloudflareEmailProviderSkippedError extends Error {
  * binding is missing or throws (preview workers and some cold-send failures).
  * Throws when neither path accepts the message.
  */
-export async function sendViaCloudflareEmailProvider(
-	input: ProviderSendInput,
-): Promise<ProviderSendResult> {
-	try {
-		const bindingResult = await sendViaBinding(input)
-		if (bindingResult.sent) {
-			return { messageId: bindingResult.messageId, via: 'binding' }
-		}
-	} catch (error) {
+export const sendViaCloudflareEmailProvider = Effect.fn(
+	'provider-send.sendViaCloudflareEmailProvider',
+)(function* (input: ProviderSendInput) {
+	const attempt1 = yield* Effect.result(
+		Effect.gen(function* () {
+			const bindingResult = yield* sendViaBinding(input)
+			if (bindingResult.sent) {
+				return {
+					value: {
+						messageId: bindingResult.messageId,
+						via: 'binding',
+					} satisfies ProviderSendResult,
+				}
+			}
+		}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+	)
+	if (attempt1._tag === 'Failure') {
+		const error = attempt1.failure
 		console.warn('cloudflare-email-binding-failed-falling-back-to-rest', error)
+	} else if (attempt1.success) {
+		return attempt1.success.value
 	}
-	return { messageId: await sendViaRest(input), via: 'rest' }
-}
+	return {
+		messageId: yield* sendViaRest(input),
+		via: 'rest',
+	} satisfies ProviderSendResult
+})

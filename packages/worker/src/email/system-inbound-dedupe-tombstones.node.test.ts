@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -68,50 +69,60 @@ async function storeThroughReceived(input: {
 	target: InboundDelivery
 	now: Date
 }) {
-	await claimSystemInboundDeliveryWindow({
-		db: input.db,
-		delivery: input.target,
-		now: input.now,
-	})
-	const charged = (
-		await chargeSystemInboundDeliveryOnce({
+	await runEdge(
+		claimSystemInboundDeliveryWindow({
 			db: input.db,
 			delivery: input.target,
-			localPart: 'abuse',
-			limit: 100,
 			now: input.now,
-		})
+		}),
+	)
+	const charged = (
+		await runEdge(
+			chargeSystemInboundDeliveryOnce({
+				db: input.db,
+				delivery: input.target,
+				localPart: 'abuse',
+				limit: 100,
+				now: input.now,
+			}),
+		)
 	).delivery!
 	const claimed = (
-		await claimSystemInboundDeliveryStorage({
-			db: input.db,
-			delivery: charged,
-			expectedAttachmentCount: 0,
-			now: input.now,
-		})
+		await runEdge(
+			claimSystemInboundDeliveryStorage({
+				db: input.db,
+				delivery: charged,
+				expectedAttachmentCount: 0,
+				now: input.now,
+			}),
+		)
 	).delivery!
-	await insertSystemEmailMessage({
-		db: input.db,
-		inboundDeliveryFence: {
-			deliveryId: claimed.deliveryId,
-			storageLease: claimed.storageLease!,
-		},
-		message: {
-			id: input.target.messageId,
-			inboxId: input.target.inboxId,
-			fromAddress: input.target.envelopeFrom,
-			processingStatus: 'stored',
-			rawMimeKey: input.target.rawMimeKey,
-			receivedAt: input.now.toISOString(),
-		},
-	})
-	await markSystemInboundDeliveryReceived({
-		db: input.db,
-		delivery: claimed,
-		usageDurationMs: 8,
-		usageMonth: input.now.toISOString().slice(0, 7),
-		usageBytes: 16,
-	})
+	await runEdge(
+		insertSystemEmailMessage({
+			db: input.db,
+			inboundDeliveryFence: {
+				deliveryId: claimed.deliveryId,
+				storageLease: claimed.storageLease!,
+			},
+			message: {
+				id: input.target.messageId,
+				inboxId: input.target.inboxId,
+				fromAddress: input.target.envelopeFrom,
+				processingStatus: 'stored',
+				rawMimeKey: input.target.rawMimeKey,
+				receivedAt: input.now.toISOString(),
+			},
+		}),
+	)
+	await runEdge(
+		markSystemInboundDeliveryReceived({
+			db: input.db,
+			delivery: claimed,
+			usageDurationMs: 8,
+			usageMonth: input.now.toISOString().slice(0, 7),
+			usageBytes: 16,
+		}),
+	)
 	return claimed
 }
 
@@ -120,43 +131,51 @@ async function storeThroughMessageInsert(input: {
 	target: InboundDelivery
 	now: Date
 }) {
-	await claimSystemInboundDeliveryWindow({
-		db: input.db,
-		delivery: input.target,
-		now: input.now,
-	})
-	const charged = (
-		await chargeSystemInboundDeliveryOnce({
+	await runEdge(
+		claimSystemInboundDeliveryWindow({
 			db: input.db,
 			delivery: input.target,
-			localPart: 'abuse',
-			limit: 100,
 			now: input.now,
-		})
+		}),
+	)
+	const charged = (
+		await runEdge(
+			chargeSystemInboundDeliveryOnce({
+				db: input.db,
+				delivery: input.target,
+				localPart: 'abuse',
+				limit: 100,
+				now: input.now,
+			}),
+		)
 	).delivery!
 	const claimed = (
-		await claimSystemInboundDeliveryStorage({
-			db: input.db,
-			delivery: charged,
-			expectedAttachmentCount: 0,
-			now: input.now,
-		})
+		await runEdge(
+			claimSystemInboundDeliveryStorage({
+				db: input.db,
+				delivery: charged,
+				expectedAttachmentCount: 0,
+				now: input.now,
+			}),
+		)
 	).delivery!
-	await insertSystemEmailMessage({
-		db: input.db,
-		inboundDeliveryFence: {
-			deliveryId: claimed.deliveryId,
-			storageLease: claimed.storageLease!,
-		},
-		message: {
-			id: input.target.messageId,
-			inboxId: input.target.inboxId,
-			fromAddress: input.target.envelopeFrom,
-			processingStatus: 'stored',
-			rawMimeKey: input.target.rawMimeKey,
-			receivedAt: input.now.toISOString(),
-		},
-	})
+	await runEdge(
+		insertSystemEmailMessage({
+			db: input.db,
+			inboundDeliveryFence: {
+				deliveryId: claimed.deliveryId,
+				storageLease: claimed.storageLease!,
+			},
+			message: {
+				id: input.target.messageId,
+				inboxId: input.target.inboxId,
+				fromAddress: input.target.envelopeFrom,
+				processingStatus: 'stored',
+				rawMimeKey: input.target.rawMimeKey,
+				receivedAt: input.now.toISOString(),
+			},
+		}),
+	)
 	return claimed
 }
 
@@ -167,27 +186,33 @@ test('system email delete tombstones the inbound pointer and refuses a matching 
 	const target = delivery(now)
 	await storeThroughReceived({ db, target, now })
 
-	await deleteSystemEmailMessageById({
-		db,
-		blobs: { delete: async () => undefined } as unknown as R2Bucket,
-		messageId: target.messageId,
-	})
+	await runEdge(
+		deleteSystemEmailMessageById({
+			db,
+			blobs: { delete: async () => undefined } as unknown as R2Bucket,
+			messageId: target.messageId,
+		}),
+	)
 
-	const window = await getSystemInboundDeliveryWindow({
-		db,
-		fingerprint: target.fingerprint,
-		now,
-	})
+	const window = await runEdge(
+		getSystemInboundDeliveryWindow({
+			db,
+			fingerprint: target.fingerprint,
+			now,
+		}),
+	)
 	expect(window).toMatchObject({
 		state: 'rejected',
 		rejectionReason: systemInboundDeletedRejectionReason,
 		deliveryId: target.deliveryId,
 	})
 	expect(
-		await getSystemInboundDelivery({
-			db,
-			deliveryId: target.deliveryId,
-		}),
+		await runEdge(
+			getSystemInboundDelivery({
+				db,
+				deliveryId: target.deliveryId,
+			}),
+		),
 	).toBeNull()
 	const pointerRow = sqlite
 		.prepare(
@@ -208,22 +233,26 @@ test('system email delete tombstones the inbound pointer and refuses a matching 
 		message_id: null,
 	})
 
-	const reclaimed = await claimSystemInboundDeliveryWindow({
-		db,
-		delivery: { ...target, state: 'pending' },
-		now,
-	})
+	const reclaimed = await runEdge(
+		claimSystemInboundDeliveryWindow({
+			db,
+			delivery: { ...target, state: 'pending' },
+			now,
+		}),
+	)
 	expect(reclaimed).toMatchObject({
 		state: 'rejected',
 		rejectionReason: systemInboundDeletedRejectionReason,
 	})
-	const recharge = await chargeSystemInboundDeliveryOnce({
-		db,
-		delivery: target,
-		localPart: 'abuse',
-		limit: 100,
-		now,
-	})
+	const recharge = await runEdge(
+		chargeSystemInboundDeliveryOnce({
+			db,
+			delivery: target,
+			localPart: 'abuse',
+			limit: 100,
+			now,
+		}),
+	)
 	expect(recharge).toEqual({
 		delivery: expect.objectContaining({
 			state: 'rejected',
@@ -232,10 +261,12 @@ test('system email delete tombstones the inbound pointer and refuses a matching 
 		overLimit: false,
 	})
 	expect(
-		await getSystemInboundDelivery({
-			db,
-			deliveryId: target.deliveryId,
-		}),
+		await runEdge(
+			getSystemInboundDelivery({
+				db,
+				deliveryId: target.deliveryId,
+			}),
+		),
 	).toBeNull()
 	const counter = sqlite
 		.prepare(
@@ -288,17 +319,21 @@ test('deleting an older copy does not tombstone a newer pointer for the same fin
 	})
 	await storeThroughReceived({ db, target: newer, now: thursday })
 
-	await deleteSystemEmailMessageById({
-		db,
-		blobs: { delete: async () => undefined } as unknown as R2Bucket,
-		messageId: older.messageId,
-	})
+	await runEdge(
+		deleteSystemEmailMessageById({
+			db,
+			blobs: { delete: async () => undefined } as unknown as R2Bucket,
+			messageId: older.messageId,
+		}),
+	)
 
-	const window = await getSystemInboundDeliveryWindow({
-		db,
-		fingerprint,
-		now: thursday,
-	})
+	const window = await runEdge(
+		getSystemInboundDeliveryWindow({
+			db,
+			fingerprint,
+			now: thursday,
+		}),
+	)
 	// Pointer detail stays at the claim-time pending snapshot; only the charged
 	// event moves to received. Deleting the older copy must not reject it.
 	expect(window).toMatchObject({
@@ -307,10 +342,12 @@ test('deleting an older copy does not tombstone a newer pointer for the same fin
 		messageId: newer.messageId,
 	})
 	expect(
-		await getSystemInboundDelivery({
-			db,
-			deliveryId: newer.deliveryId,
-		}),
+		await runEdge(
+			getSystemInboundDelivery({
+				db,
+				deliveryId: newer.deliveryId,
+			}),
+		),
 	).toMatchObject({
 		state: 'received',
 		messageId: newer.messageId,
@@ -345,53 +382,63 @@ test('delete fences an unlinked charged event so an in-flight retry cannot recre
 		state: 'storing',
 	})
 
-	await deleteSystemEmailMessageById({
-		db,
-		blobs: { delete: async () => undefined } as unknown as R2Bucket,
-		messageId: target.messageId,
-	})
+	await runEdge(
+		deleteSystemEmailMessageById({
+			db,
+			blobs: { delete: async () => undefined } as unknown as R2Bucket,
+			messageId: target.messageId,
+		}),
+	)
 
 	expect(
-		await getSystemInboundDelivery({
-			db,
-			deliveryId: target.deliveryId,
-		}),
+		await runEdge(
+			getSystemInboundDelivery({
+				db,
+				deliveryId: target.deliveryId,
+			}),
+		),
 	).toBeNull()
-	const window = await getSystemInboundDeliveryWindow({
-		db,
-		fingerprint: target.fingerprint,
-		now,
-	})
+	const window = await runEdge(
+		getSystemInboundDeliveryWindow({
+			db,
+			fingerprint: target.fingerprint,
+			now,
+		}),
+	)
 	expect(window).toMatchObject({
 		state: 'rejected',
 		rejectionReason: systemInboundDeletedRejectionReason,
 	})
 
-	const retryClaim = await claimSystemInboundDeliveryStorage({
-		db,
-		delivery: claimed,
-		expectedAttachmentCount: 0,
-		now,
-	})
+	const retryClaim = await runEdge(
+		claimSystemInboundDeliveryStorage({
+			db,
+			delivery: claimed,
+			expectedAttachmentCount: 0,
+			now,
+		}),
+	)
 	expect(retryClaim.claimed).toBe(false)
 	expect(retryClaim.delivery).toBeNull()
 
 	await expect(
-		insertSystemEmailMessage({
-			db,
-			inboundDeliveryFence: {
-				deliveryId: claimed.deliveryId,
-				storageLease: claimed.storageLease!,
-			},
-			message: {
-				id: target.messageId,
-				inboxId: target.inboxId,
-				fromAddress: target.envelopeFrom,
-				processingStatus: 'stored',
-				rawMimeKey: target.rawMimeKey,
-				receivedAt: now.toISOString(),
-			},
-		}),
+		runEdge(
+			insertSystemEmailMessage({
+				db,
+				inboundDeliveryFence: {
+					deliveryId: claimed.deliveryId,
+					storageLease: claimed.storageLease!,
+				},
+				message: {
+					id: target.messageId,
+					inboxId: target.inboxId,
+					fromAddress: target.envelopeFrom,
+					processingStatus: 'stored',
+					rawMimeKey: target.rawMimeKey,
+					receivedAt: now.toISOString(),
+				},
+			}),
+		),
 	).rejects.toThrow(/storage lease was lost/)
 	expect(
 		sqlite
@@ -438,20 +485,24 @@ test('charge on a fresh quota day does not consume quota for a rejected pointer'
 		)
 
 	expect(
-		await getSystemInboundDeliveryWindow({
-			db,
-			fingerprint: target.fingerprint,
-			now,
-		}),
+		await runEdge(
+			getSystemInboundDeliveryWindow({
+				db,
+				fingerprint: target.fingerprint,
+				now,
+			}),
+		),
 	).toBeNull()
 
-	const recharge = await chargeSystemInboundDeliveryOnce({
-		db,
-		delivery: target,
-		localPart: 'abuse',
-		limit: 100,
-		now,
-	})
+	const recharge = await runEdge(
+		chargeSystemInboundDeliveryOnce({
+			db,
+			delivery: target,
+			localPart: 'abuse',
+			limit: 100,
+			now,
+		}),
+	)
 	expect(recharge.delivery).toBeNull()
 	expect(
 		sqlite
@@ -462,10 +513,12 @@ test('charge on a fresh quota day does not consume quota for a rejected pointer'
 			.get(target.quotaDay),
 	).toBeUndefined()
 	expect(
-		await getSystemInboundDelivery({
-			db,
-			deliveryId: target.deliveryId,
-		}),
+		await runEdge(
+			getSystemInboundDelivery({
+				db,
+				deliveryId: target.deliveryId,
+			}),
+		),
 	).toBeNull()
 })
 
@@ -523,18 +576,22 @@ test('deleting a newer copy does not block storage claim for an older incomplete
 		).toISOString(),
 	})
 	await storeThroughReceived({ db, target: newer, now: thursday })
-	await deleteSystemEmailMessageById({
-		db,
-		blobs: { delete: async () => undefined } as unknown as R2Bucket,
-		messageId: newer.messageId,
-	})
+	await runEdge(
+		deleteSystemEmailMessageById({
+			db,
+			blobs: { delete: async () => undefined } as unknown as R2Bucket,
+			messageId: newer.messageId,
+		}),
+	)
 
-	const recovered = await claimSystemInboundDeliveryStorage({
-		db,
-		delivery: olderClaimed,
-		expectedAttachmentCount: 0,
-		now: thursday,
-	})
+	const recovered = await runEdge(
+		claimSystemInboundDeliveryStorage({
+			db,
+			delivery: olderClaimed,
+			expectedAttachmentCount: 0,
+			now: thursday,
+		}),
+	)
 	expect(recovered.claimed).toBe(true)
 	expect(recovered.delivery).toMatchObject({
 		deliveryId: older.deliveryId,
@@ -561,11 +618,13 @@ test('admin delete removes linked delivery events from any provider', async () =
 		)
 		.run('linked-test-event', target.messageId, now.toISOString())
 
-	await deleteSystemEmailMessageById({
-		db,
-		blobs: { delete: async () => undefined } as unknown as R2Bucket,
-		messageId: target.messageId,
-	})
+	await runEdge(
+		deleteSystemEmailMessageById({
+			db,
+			blobs: { delete: async () => undefined } as unknown as R2Bucket,
+			messageId: target.messageId,
+		}),
+	)
 
 	expect(
 		sqlite

@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import { outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import { emailD1 as d1 } from './outbound-d1.ts'
+import * as Clock from 'effect/Clock'
 import {
 	isEmailVerificationDeliveryStatus,
 	isEmailVerificationResendBlocked,
@@ -104,7 +108,9 @@ function truncateDeliveryDetail(value: string | null | undefined) {
 		: trimmed
 }
 
-export async function registerTransactionalEmailDelivery(input: {
+export const registerTransactionalEmailDelivery = Effect.fn(
+	'verification-delivery.registerTransactionalEmailDelivery',
+)(function* (input: {
 	db: D1Database
 	providerMessageId: string
 	userId: number
@@ -112,70 +118,86 @@ export async function registerTransactionalEmailDelivery(input: {
 	kind?: string
 }) {
 	const kind = input.kind ?? transactionalEmailVerificationKind
-	await input.db
-		.prepare(
-			`INSERT OR REPLACE INTO transactional_email_delivery_index
+	yield* d1(
+		'verification-delivery.registerTransactionalEmailDelivery.run',
+		() =>
+			input.db
+				.prepare(
+					`INSERT OR REPLACE INTO transactional_email_delivery_index
 			 (provider_message_id, user_id, kind, recipient)
 			 VALUES (?, ?, ?, ?)`,
-		)
-		.bind(input.providerMessageId, input.userId, kind, input.recipient)
-		.run()
+				)
+				.bind(input.providerMessageId, input.userId, kind, input.recipient)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
 	// Latest send wins for this user + kind + recipient. Extra destination
 	// addresses share a kind, so recipient keeps sibling pending sends.
-	await input.db
-		.prepare(
-			`DELETE FROM transactional_email_delivery_index
+	yield* d1(
+		'verification-delivery.registerTransactionalEmailDelivery.run',
+		() =>
+			input.db
+				.prepare(
+					`DELETE FROM transactional_email_delivery_index
 			 WHERE user_id = ? AND kind = ? AND recipient = ?
 			   AND provider_message_id != ?`,
-		)
-		.bind(input.userId, kind, input.recipient, input.providerMessageId)
-		.run()
-}
+				)
+				.bind(input.userId, kind, input.recipient, input.providerMessageId)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function lookupTransactionalEmailDelivery(input: {
-	db: D1Database
-	providerMessageId: string
-}) {
-	return await input.db
-		.prepare(
-			`SELECT provider_message_id, user_id, kind, recipient
+export const lookupTransactionalEmailDelivery = Effect.fn(
+	'verification-delivery.lookupTransactionalEmailDelivery',
+)(function* (input: { db: D1Database; providerMessageId: string }) {
+	return yield* d1(
+		'verification-delivery.lookupTransactionalEmailDelivery.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT provider_message_id, user_id, kind, recipient
 			 FROM transactional_email_delivery_index
 			 WHERE provider_message_id = ?`,
-		)
-		.bind(input.providerMessageId)
-		.first<{
-			provider_message_id: string
-			user_id: number
-			kind: string
-			recipient: string
-		}>()
-}
+				)
+				.bind(input.providerMessageId)
+				.first<{
+					provider_message_id: string
+					user_id: number
+					kind: string
+					recipient: string
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function loadUserEmailVerificationDelivery(
-	db: D1Database,
-	userId: number,
-): Promise<EmailVerificationDelivery | null> {
-	const row = await db
-		.prepare(
-			`SELECT email_verification_delivery_status, email_verification_delivery_class, email_verification_delivery_at
+export const loadUserEmailVerificationDelivery = Effect.fn(
+	'verification-delivery.loadUserEmailVerificationDelivery',
+)(function* (db: D1Database, userId: number) {
+	const row = yield* d1(
+		'verification-delivery.loadUserEmailVerificationDelivery.first',
+		() =>
+			db
+				.prepare(
+					`SELECT email_verification_delivery_status, email_verification_delivery_class, email_verification_delivery_at
 			 FROM users
 			 WHERE id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(userId)
-		.first<{
-			email_verification_delivery_status: string | null
-			email_verification_delivery_class: string | null
-			email_verification_delivery_at: string | null
-		}>()
-	if (!row) return null
+				)
+				.bind(userId)
+				.first<{
+					email_verification_delivery_status: string | null
+					email_verification_delivery_class: string | null
+					email_verification_delivery_at: string | null
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
+	if (!row) return null satisfies EmailVerificationDelivery | null
 	return parseEmailVerificationDelivery({
 		status: row.email_verification_delivery_status,
 		class: row.email_verification_delivery_class,
 		at: row.email_verification_delivery_at,
-	})
-}
+	}) satisfies EmailVerificationDelivery | null
+})
 
-export async function setUserEmailVerificationDelivery(input: {
+export const setUserEmailVerificationDelivery = Effect.fn(
+	'verification-delivery.setUserEmailVerificationDelivery',
+)(function* (input: {
 	db: D1Database
 	userId: number
 	status: EmailVerificationDeliveryStatus
@@ -186,56 +208,60 @@ export async function setUserEmailVerificationDelivery(input: {
 	const at =
 		input.at instanceof Date
 			? input.at.toISOString()
-			: (input.at ?? new Date().toISOString())
-	await input.db
-		.prepare(
-			`UPDATE users
+			: (input.at ?? new Date(yield* Clock.currentTimeMillis).toISOString())
+	yield* d1('verification-delivery.setUserEmailVerificationDelivery.run', () =>
+		input.db
+			.prepare(
+				`UPDATE users
 			 SET email_verification_delivery_status = ?,
 			     email_verification_delivery_at = ?,
 			     email_verification_delivery_detail = ?,
 			     email_verification_delivery_class = ?,
 			     updated_at = ?
 			 WHERE id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(
-			input.status,
-			at,
-			truncateDeliveryDetail(input.detail),
-			input.class ?? null,
-			at,
-			input.userId,
-		)
-		.run()
-}
+			)
+			.bind(
+				input.status,
+				at,
+				truncateDeliveryDetail(input.detail),
+				input.class ?? null,
+				at,
+				input.userId,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function clearUserEmailVerificationDelivery(
-	db: D1Database,
-	userId: number,
-) {
-	const now = new Date().toISOString()
-	await db
-		.prepare(
-			`UPDATE users
+export const clearUserEmailVerificationDelivery = Effect.fn(
+	'verification-delivery.clearUserEmailVerificationDelivery',
+)(function* (db: D1Database, userId: number) {
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* d1(
+		'verification-delivery.clearUserEmailVerificationDelivery.run',
+		() =>
+			db
+				.prepare(
+					`UPDATE users
 			 SET email_verification_delivery_status = NULL,
 			     email_verification_delivery_at = NULL,
 			     email_verification_delivery_detail = NULL,
 			     email_verification_delivery_class = NULL,
 			     updated_at = ?
 			 WHERE id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(now, userId)
-		.run()
-}
+				)
+				.bind(now, userId)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function assertVerificationResendAllowed(
-	db: D1Database,
-	userId: number,
-) {
-	const delivery = await loadUserEmailVerificationDelivery(db, userId)
+export const assertVerificationResendAllowed = Effect.fn(
+	'verification-delivery.assertVerificationResendAllowed',
+)(function* (db: D1Database, userId: number) {
+	const delivery = yield* loadUserEmailVerificationDelivery(db, userId)
 	if (isEmailVerificationResendBlocked(delivery)) {
-		throw new EmailVerificationSendBlockedError()
+		return yield* Effect.fail(new EmailVerificationSendBlockedError())
 	}
-}
+})
 
 const terminalFailureStatuses = new Set<EmailVerificationDeliveryStatus>([
 	'bounced',
@@ -262,53 +288,61 @@ function isMissingDeliveryCursor(error: unknown) {
 	)
 }
 
-async function loadTransactionalDeliveryCursor(input: {
-	db: D1Database
-	providerMessageId: string
-}) {
-	try {
-		return await input.db
-			.prepare(
-				`SELECT last_status AS lastStatus, last_status_at AS lastStatusAt
+const loadTransactionalDeliveryCursor = Effect.fn(
+	'verification-delivery.loadTransactionalDeliveryCursor',
+)(function* (input: { db: D1Database; providerMessageId: string }) {
+	return yield* Effect.gen(function* () {
+		return yield* d1(
+			'verification-delivery.loadTransactionalDeliveryCursor.first',
+			() =>
+				input.db
+					.prepare(
+						`SELECT last_status AS lastStatus, last_status_at AS lastStatusAt
 				 FROM transactional_email_delivery_index
 				 WHERE provider_message_id = ?`,
-			)
-			.bind(input.providerMessageId)
-			.first<{ lastStatus: string | null; lastStatusAt: string | null }>()
-	} catch (error) {
-		if (isMissingDeliveryCursor(error)) return null
-		throw error
-	}
-}
+					)
+					.bind(input.providerMessageId)
+					.first<{ lastStatus: string | null; lastStatusAt: string | null }>(),
+		).pipe(Effect.mapError(outboundCause))
+	})
+		.pipe(Effect.catchDefect((defect) => Effect.fail(defect)))
+		.pipe(
+			Effect.catch((error) =>
+				Effect.gen(function* () {
+					if (isMissingDeliveryCursor(error)) return null
+					return yield* Effect.fail(error)
+				}),
+			),
+		)
+})
 
 /** True when the durable cursor still names this exact provider event. */
-export async function transactionalDeliveryCursorMatches(input: {
+export const transactionalDeliveryCursorMatches = Effect.fn(
+	'verification-delivery.transactionalDeliveryCursorMatches',
+)(function* (input: {
 	db: D1Database
 	providerMessageId: string
 	status: string
 	at: string
-}): Promise<boolean> {
-	const cursor = await loadTransactionalDeliveryCursor(input)
+}) {
+	const cursor = yield* loadTransactionalDeliveryCursor(input)
 	if (cursor?.lastStatus !== input.status || cursor.lastStatusAt == null) {
-		return false
+		return false satisfies boolean
 	}
 	const storedMs = Date.parse(cursor.lastStatusAt)
 	const eventMs = Date.parse(canonicalIsoTimestamp(input.at))
-	return (
-		Number.isFinite(storedMs) &&
+	return (Number.isFinite(storedMs) &&
 		Number.isFinite(eventMs) &&
-		storedMs === eventMs
-	)
-}
+		storedMs === eventMs) satisfies boolean
+})
 
 /** True when the durable cursor currently names a delivered event. */
-export async function transactionalDeliveryCursorIsDelivered(input: {
-	db: D1Database
-	providerMessageId: string
-}): Promise<boolean> {
-	const cursor = await loadTransactionalDeliveryCursor(input)
-	return cursor?.lastStatus === 'delivered'
-}
+export const transactionalDeliveryCursorIsDelivered = Effect.fn(
+	'verification-delivery.transactionalDeliveryCursorIsDelivered',
+)(function* (input: { db: D1Database; providerMessageId: string }) {
+	const cursor = yield* loadTransactionalDeliveryCursor(input)
+	return (cursor?.lastStatus === 'delivered') satisfies boolean
+})
 
 /**
  * Claim the per-message delivery cursor only when this event is strictly
@@ -320,91 +354,116 @@ export async function transactionalDeliveryCursorIsDelivered(input: {
  * A retry of the same event after the cursor write already committed returns
  * `recorded` so deliverability side effects can still run.
  */
-async function claimTransactionalDeliveryCursor(input: {
+const claimTransactionalDeliveryCursor = Effect.fn(
+	'verification-delivery.claimTransactionalDeliveryCursor',
+)(function* (input: {
 	db: D1Database
 	providerMessageId: string
 	status: string
 	at: string
-}): Promise<'recorded' | 'stale' | 'unavailable'> {
+}) {
 	const at = canonicalIsoTimestamp(input.at)
-	try {
-		const cursor = await loadTransactionalDeliveryCursor(input)
+	return yield* Effect.gen(function* () {
+		const cursor = yield* loadTransactionalDeliveryCursor(input)
 		if (cursor?.lastStatusAt != null) {
 			const existingMs = Date.parse(cursor.lastStatusAt)
 			const eventMs = Date.parse(at)
 			if (Number.isFinite(existingMs) && Number.isFinite(eventMs)) {
-				if (eventMs < existingMs) return 'stale'
+				if (eventMs < existingMs)
+					return 'stale' satisfies 'recorded' | 'stale' | 'unavailable'
 				if (eventMs === existingMs) {
 					// Same instant: retry of the same status recovers; a
 					// different status at the same clock loses.
-					return cursor.lastStatus === input.status ? 'recorded' : 'stale'
+					return (
+						cursor.lastStatus === input.status ? 'recorded' : 'stale'
+					) satisfies 'recorded' | 'stale' | 'unavailable'
 				}
 			}
 		}
 
 		const result =
 			cursor?.lastStatusAt == null
-				? await input.db
-						.prepare(
-							`UPDATE transactional_email_delivery_index
+				? yield* d1(
+						'verification-delivery.claimTransactionalDeliveryCursor.run',
+						() =>
+							input.db
+								.prepare(
+									`UPDATE transactional_email_delivery_index
 							 SET last_status = ?, last_status_at = ?
 							 WHERE provider_message_id = ?
 							   AND last_status_at IS NULL`,
-						)
-						.bind(input.status, at, input.providerMessageId)
-						.run()
-				: await input.db
-						.prepare(
-							`UPDATE transactional_email_delivery_index
+								)
+								.bind(input.status, at, input.providerMessageId)
+								.run(),
+					).pipe(Effect.mapError(outboundCause))
+				: yield* d1(
+						'verification-delivery.claimTransactionalDeliveryCursor.run',
+						() =>
+							input.db
+								.prepare(
+									`UPDATE transactional_email_delivery_index
 							 SET last_status = ?, last_status_at = ?
 							 WHERE provider_message_id = ?
 							   AND last_status_at = ?`,
-						)
-						.bind(
-							input.status,
-							at,
-							input.providerMessageId,
-							cursor.lastStatusAt,
-						)
-						.run()
-		if (Number(result.meta.changes ?? 0) > 0) return 'recorded'
+								)
+								.bind(
+									input.status,
+									at,
+									input.providerMessageId,
+									cursor.lastStatusAt,
+								)
+								.run(),
+					).pipe(Effect.mapError(outboundCause))
+		if (Number(result.meta.changes ?? 0) > 0)
+			return 'recorded' satisfies 'recorded' | 'stale' | 'unavailable'
 		// Lost the race, or same event already claimed after our read.
 		if (
-			await transactionalDeliveryCursorMatches({
+			yield* transactionalDeliveryCursorMatches({
 				...input,
 				at,
 			})
 		) {
-			return 'recorded'
+			return 'recorded' satisfies 'recorded' | 'stale' | 'unavailable'
 		}
-		return 'stale'
-	} catch (error) {
-		if (isMissingDeliveryCursor(error)) return 'unavailable'
-		throw error
-	}
-}
+		return 'stale' satisfies 'recorded' | 'stale' | 'unavailable'
+	})
+		.pipe(Effect.catchDefect((defect) => Effect.fail(defect)))
+		.pipe(
+			Effect.catch((error) =>
+				Effect.gen(function* () {
+					if (isMissingDeliveryCursor(error))
+						return 'unavailable' satisfies 'recorded' | 'stale' | 'unavailable'
+					return yield* Effect.fail(error)
+				}),
+			),
+		)
+})
 
-export async function recordTransactionalEmailDeliveryEvent(input: {
+export const recordTransactionalEmailDeliveryEvent = Effect.fn(
+	'verification-delivery.recordTransactionalEmailDeliveryEvent',
+)(function* (input: {
 	db: D1Database
 	providerMessageId: string
 	deliveryStatus: EmailDeliveryStatus
 	eventTimestamp: string
 	smtpResponse?: string | null
 	smtpEnhancedStatusCode?: string | null
-}): Promise<
-	| { outcome: 'unmatched' }
-	| { outcome: 'stale' }
-	| { outcome: 'recorded'; event: RecordedTransactionalDelivery }
-> {
-	const index = await lookupTransactionalEmailDelivery({
+}) {
+	const index = yield* lookupTransactionalEmailDelivery({
 		db: input.db,
 		providerMessageId: input.providerMessageId,
 	})
 	if (!index) {
-		return { outcome: 'unmatched' }
+		return { outcome: 'unmatched' } satisfies
+			| { outcome: 'unmatched' }
+			| { outcome: 'stale' }
+			| { outcome: 'recorded'; event: RecordedTransactionalDelivery }
 	}
 	if (!isEmailVerificationDeliveryStatus(input.deliveryStatus)) {
-		return { outcome: 'unmatched' }
+		return { outcome: 'unmatched' } satisfies
+			| { outcome: 'unmatched' }
+			| { outcome: 'stale' }
+			| { outcome: 'recorded'; event: RecordedTransactionalDelivery }
 	}
 
 	if (transactionalKindUsesDeliveryCursor(index.kind)) {
@@ -413,14 +472,17 @@ export async function recordTransactionalEmailDeliveryEvent(input: {
 		// delivery cursor still rejects out-of-order provider events so a
 		// late bounce after delivered cannot re-arm recipient cooldowns or
 		// rejecting-provider holds.
-		const claim = await claimTransactionalDeliveryCursor({
+		const claim = yield* claimTransactionalDeliveryCursor({
 			db: input.db,
 			providerMessageId: input.providerMessageId,
 			status: input.deliveryStatus,
 			at: input.eventTimestamp,
 		})
 		if (claim === 'stale') {
-			return { outcome: 'stale' }
+			return { outcome: 'stale' } satisfies
+				| { outcome: 'unmatched' }
+				| { outcome: 'stale' }
+				| { outcome: 'recorded'; event: RecordedTransactionalDelivery }
 		}
 		return {
 			outcome: 'recorded',
@@ -436,13 +498,19 @@ export async function recordTransactionalEmailDeliveryEvent(input: {
 				}),
 				alreadyTerminal: false,
 			},
-		}
+		} satisfies
+			| { outcome: 'unmatched' }
+			| { outcome: 'stale' }
+			| { outcome: 'recorded'; event: RecordedTransactionalDelivery }
 	}
 	if (index.kind !== transactionalEmailVerificationKind) {
-		return { outcome: 'unmatched' }
+		return { outcome: 'unmatched' } satisfies
+			| { outcome: 'unmatched' }
+			| { outcome: 'stale' }
+			| { outcome: 'recorded'; event: RecordedTransactionalDelivery }
 	}
 
-	const existing = await loadUserEmailVerificationDelivery(
+	const existing = yield* loadUserEmailVerificationDelivery(
 		input.db,
 		index.user_id,
 	)
@@ -461,7 +529,10 @@ export async function recordTransactionalEmailDeliveryEvent(input: {
 		) {
 			// Older than the status already on the user row — do not
 			// rewrite delivery state or re-arm deliverability holds.
-			return { outcome: 'stale' }
+			return { outcome: 'stale' } satisfies
+				| { outcome: 'unmatched' }
+				| { outcome: 'stale' }
+				| { outcome: 'recorded'; event: RecordedTransactionalDelivery }
 		}
 	}
 	const alreadyTerminal = Boolean(
@@ -476,7 +547,7 @@ export async function recordTransactionalEmailDeliveryEvent(input: {
 		existing?.class === 'sender_block' && input.deliveryStatus !== 'delivered'
 			? 'sender_block'
 			: classified
-	await setUserEmailVerificationDelivery({
+	yield* setUserEmailVerificationDelivery({
 		db: input.db,
 		userId: index.user_id,
 		status: input.deliveryStatus,
@@ -494,5 +565,8 @@ export async function recordTransactionalEmailDeliveryEvent(input: {
 			class: deliveryClass,
 			alreadyTerminal,
 		},
-	}
-}
+	} satisfies
+		| { outcome: 'unmatched' }
+		| { outcome: 'stale' }
+		| { outcome: 'recorded'; event: RecordedTransactionalDelivery }
+})

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { expect, test } from 'vitest'
@@ -52,7 +53,7 @@ async function seedVerifiedAccount(email: string) {
 
 test('sendOutboundEmail reserves storage bytes in UserMeter', async () => {
 	silenceIncidentalRuntimeWarnings()
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 
 	const accountEmail = `storage-meter-${crypto.randomUUID()}@example.com`
 	const { userId } = await seedVerifiedAccount(accountEmail)
@@ -65,14 +66,16 @@ test('sendOutboundEmail reserves storage bytes in UserMeter', async () => {
 		updatedAt: '2026-07-31T11:00:00.000Z',
 	})
 
-	const result = await sendOutboundEmail({
-		env: createBindingSendEnv(),
-		userId: ownerIdFromStored(userId),
-		accountEmail,
-		recipientPolicy: 'self',
-		subject: 'Storage meter reserve',
-		text: 'Outbound body for storage reservation.',
-	})
+	const result = await runEdge(
+		sendOutboundEmail({
+			env: createBindingSendEnv(),
+			userId: ownerIdFromStored(userId),
+			accountEmail,
+			recipientPolicy: 'self',
+			subject: 'Storage meter reserve',
+			text: 'Outbound body for storage reservation.',
+		}),
+	)
 
 	expect(result.status).toBe('sent')
 	expect(result.providerMessageId).toBe('provider-storage-meter')

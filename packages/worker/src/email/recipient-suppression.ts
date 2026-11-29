@@ -23,6 +23,10 @@
  * not write this table.
  */
 
+import * as Effect from 'effect/Effect'
+import { outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import { emailD1 as d1 } from './outbound-d1.ts'
+import * as Clock from 'effect/Clock'
 import { normalizeEmailAddress } from './address.ts'
 import { parseAccountEmail } from '#worker/identity/account-email-policy.ts'
 import { classifyVerificationDeliveryFailure } from './verification-delivery.ts'
@@ -181,48 +185,71 @@ function mapSuppressionRow(row: SuppressionRow): RecipientSuppression {
  * Current row for the address, including below-threshold tracking rows.
  * Fails open (returns null) when the table is missing.
  */
-export async function loadRecipientSuppression(input: {
-	db: D1Database
-	recipient: string
-}): Promise<RecipientSuppression | null> {
+export const loadRecipientSuppression = Effect.fn(
+	'recipient-suppression.loadRecipientSuppression',
+)(function* (input: { db: D1Database; recipient: string }) {
 	const recipient = canonicalSuppressionRecipient(input.recipient)
-	if (!recipient) return null
-	try {
-		const row = await input.db
-			.prepare(`SELECT * FROM email_recipient_suppressions WHERE recipient = ?`)
-			.bind(recipient)
-			.first<SuppressionRow>()
-		return row ? mapSuppressionRow(row) : null
-	} catch (error) {
-		if (isMissingSuppressionStore(error)) return null
-		throw error
-	}
-}
+	if (!recipient) return null satisfies RecipientSuppression | null
+	return yield* Effect.gen(function* () {
+		const row = yield* d1(
+			'recipient-suppression.loadRecipientSuppression.first',
+			() =>
+				input.db
+					.prepare(
+						`SELECT * FROM email_recipient_suppressions WHERE recipient = ?`,
+					)
+					.bind(recipient)
+					.first<SuppressionRow>(),
+		).pipe(Effect.mapError(outboundCause))
+		return (
+			row ? mapSuppressionRow(row) : null
+		) satisfies RecipientSuppression | null
+	})
+		.pipe(Effect.catchDefect((defect) => Effect.fail(defect)))
+		.pipe(
+			Effect.catch((error) =>
+				Effect.gen(function* () {
+					if (isMissingSuppressionStore(error))
+						return null satisfies RecipientSuppression | null
+					return yield* Effect.fail(error)
+				}),
+			),
+		)
+})
 
 /** Verification and password-reset mail stop at either suppression level. */
-export async function loadVerificationRecipientHardBounce(input: {
-	db: D1Database
-	recipient: string
-}): Promise<RecipientSuppression | null> {
-	const suppression = await loadRecipientSuppression(input)
-	return suppression && suppression.scope !== 'tracking' ? suppression : null
-}
+export const loadVerificationRecipientHardBounce = Effect.fn(
+	'recipient-suppression.loadVerificationRecipientHardBounce',
+)(function* (input: { db: D1Database; recipient: string }) {
+	const suppression = yield* loadRecipientSuppression(input)
+	return (
+		suppression && suppression.scope !== 'tracking' ? suppression : null
+	) satisfies RecipientSuppression | null
+})
 
-export async function recordVerificationRecipientHardBounce(
+export const recordVerificationRecipientHardBounce = Effect.fn(
+	'recipient-suppression.recordVerificationRecipientHardBounce',
+)(function* (
 	input: HardBounceInput & {
 		db: D1Database
 		recipient: string
 		now?: Date
 	},
-): Promise<boolean> {
-	if (!isHardBounce(input)) return false
+) {
+	if (!isHardBounce(input)) return false satisfies boolean
 	const recipient = canonicalSuppressionRecipient(input.recipient)
-	if (!recipient) return false
-	const at = (input.now ?? new Date()).toISOString()
-	try {
-		await input.db
-			.prepare(
-				`INSERT INTO email_recipient_suppressions (
+	if (!recipient) return false satisfies boolean
+	const at = (
+		input.now ?? new Date(yield* Clock.currentTimeMillis)
+	).toISOString()
+	const attempt2 = yield* Effect.result(
+		Effect.gen(function* () {
+			yield* d1(
+				'recipient-suppression.recordVerificationRecipientHardBounce.run',
+				() =>
+					input.db
+						.prepare(
+							`INSERT INTO email_recipient_suppressions (
 					recipient, hard_bounce_count, suppressed_at,
 					verification_suppressed_at, last_status, last_detail,
 					last_hard_bounce_at, created_at, updated_at
@@ -233,76 +260,110 @@ export async function recordVerificationRecipientHardBounce(
 					last_detail = excluded.last_detail,
 					last_hard_bounce_at = excluded.last_hard_bounce_at,
 					updated_at = excluded.updated_at`,
-			)
-			.bind(recipient, at, input.status, hardBounceDetail(input), at, at, at)
-			.run()
-	} catch (error) {
-		if (isMissingSuppressionStore(error)) return false
-		throw error
+						)
+						.bind(
+							recipient,
+							at,
+							input.status,
+							hardBounceDetail(input),
+							at,
+							at,
+							at,
+						)
+						.run(),
+			).pipe(Effect.mapError(outboundCause))
+		}).pipe(Effect.catchDefect((defect) => Effect.fail(defect))),
+	)
+	if (attempt2._tag === 'Failure') {
+		const error = attempt2.failure
+		if (isMissingSuppressionStore(error)) return false satisfies boolean
+		return yield* Effect.fail(error)
 	}
-	return true
-}
+	return true satisfies boolean
+})
 
 /** Deletes the row: suppression at both levels and the hard-bounce count. */
-export async function clearRecipientSuppression(input: {
-	db: D1Database
-	recipient: string
-}): Promise<boolean> {
+export const clearRecipientSuppression = Effect.fn(
+	'recipient-suppression.clearRecipientSuppression',
+)(function* (input: { db: D1Database; recipient: string }) {
 	const recipient = canonicalSuppressionRecipient(input.recipient)
-	if (!recipient) return false
-	try {
-		const result = await input.db
-			.prepare(`DELETE FROM email_recipient_suppressions WHERE recipient = ?`)
-			.bind(recipient)
-			.run()
-		return Number(result.meta.changes ?? 0) > 0
-	} catch (error) {
-		if (isMissingSuppressionStore(error)) return false
-		throw error
-	}
-}
+	if (!recipient) return false satisfies boolean
+	return yield* Effect.gen(function* () {
+		const result = yield* d1(
+			'recipient-suppression.clearRecipientSuppression.run',
+			() =>
+				input.db
+					.prepare(
+						`DELETE FROM email_recipient_suppressions WHERE recipient = ?`,
+					)
+					.bind(recipient)
+					.run(),
+		).pipe(Effect.mapError(outboundCause))
+		return (Number(result.meta.changes ?? 0) > 0) satisfies boolean
+	})
+		.pipe(Effect.catchDefect((defect) => Effect.fail(defect)))
+		.pipe(
+			Effect.catch((error) =>
+				Effect.gen(function* () {
+					if (isMissingSuppressionStore(error)) return false satisfies boolean
+					return yield* Effect.fail(error)
+				}),
+			),
+		)
+})
 
-export async function listRecipientSuppressions(input: {
+export const listRecipientSuppressions = Effect.fn(
+	'recipient-suppression.listRecipientSuppressions',
+)(function* (input: {
 	db: D1Database
 	recipient?: string | null
 	includeTracking?: boolean
 	limit: number
-}): Promise<{ suppressions: Array<RecipientSuppression>; hasMore: boolean }> {
+}) {
 	const recipient = input.recipient
 		? canonicalSuppressionRecipient(input.recipient)
 		: null
-	if (input.recipient && !recipient) return { suppressions: [], hasMore: false }
-	const rows = await input.db
-		.prepare(
-			`SELECT * FROM email_recipient_suppressions
+	if (input.recipient && !recipient)
+		return { suppressions: [], hasMore: false } satisfies {
+			suppressions: Array<RecipientSuppression>
+			hasMore: boolean
+		}
+	const rows = yield* d1(
+		'recipient-suppression.listRecipientSuppressions.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT * FROM email_recipient_suppressions
 			WHERE (?1 IS NULL OR recipient = ?1)
 				AND (?2 = 1 OR suppressed_at IS NOT NULL
 					OR verification_suppressed_at IS NOT NULL)
 			ORDER BY updated_at DESC, recipient ASC
 			LIMIT ?3`,
-		)
-		.bind(recipient, input.includeTracking ? 1 : 0, input.limit + 1)
-		.all<SuppressionRow>()
+				)
+				.bind(recipient, input.includeTracking ? 1 : 0, input.limit + 1)
+				.all<SuppressionRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	const results = rows.results ?? []
 	return {
 		suppressions: results.slice(0, input.limit).map(mapSuppressionRow),
 		hasMore: results.length > input.limit,
-	}
-}
+	} satisfies { suppressions: Array<RecipientSuppression>; hasMore: boolean }
+})
 
 /** Drops unsuppressed below-threshold rows whose last hard bounce is old. */
-export async function pruneRecipientSuppressionTracking(input: {
-	db: D1Database
-	now: Date
-	limit?: number
-}): Promise<number> {
+export const pruneRecipientSuppressionTracking = Effect.fn(
+	'recipient-suppression.pruneRecipientSuppressionTracking',
+)(function* (input: { db: D1Database; now: Date; limit?: number }) {
 	const cutoff = new Date(
 		input.now.getTime() -
 			recipientSuppressionTrackingRetentionDays * 24 * 60 * 60 * 1000,
 	).toISOString()
-	const result = await input.db
-		.prepare(
-			`DELETE FROM email_recipient_suppressions
+	const result = yield* d1(
+		'recipient-suppression.pruneRecipientSuppressionTracking.run',
+		() =>
+			input.db
+				.prepare(
+					`DELETE FROM email_recipient_suppressions
 			WHERE recipient IN (
 				SELECT recipient FROM email_recipient_suppressions
 				WHERE suppressed_at IS NULL
@@ -311,8 +372,9 @@ export async function pruneRecipientSuppressionTracking(input: {
 				ORDER BY last_hard_bounce_at ASC
 				LIMIT ?
 			)`,
-		)
-		.bind(cutoff, input.limit ?? 500)
-		.run()
-	return Number(result.meta.changes ?? 0)
-}
+				)
+				.bind(cutoff, input.limit ?? 500)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
+	return Number(result.meta.changes ?? 0) satisfies number
+})

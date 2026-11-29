@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
@@ -84,7 +85,7 @@ test(
 	{ timeout: 30_000 },
 	async () => {
 		consoleWarn.mockImplementation(() => {})
-		await ensureEmailTestSchema(env.APP_DB)
+		await runEdge(ensureEmailTestSchema(env.APP_DB))
 
 		const userOnly = await seedStaleUserDelivery(
 			'user-only',
@@ -95,10 +96,12 @@ test(
 		).run()
 
 		try {
-			const userOnlyResult = await sweepStaleInboundDeliveries({
-				env: { ...env, APP_BASE_URL: appBaseUrl },
-				now: sweepNow,
-			})
+			const userOnlyResult = await runEdge(
+				sweepStaleInboundDeliveries({
+					env: { ...env, APP_BASE_URL: appBaseUrl },
+					now: sweepNow,
+				}),
+			)
 			expect(userOnlyResult).toMatchObject({
 				usersProcessed: 1,
 				recovered: 0,
@@ -141,10 +144,12 @@ test(
 		).run()
 
 		try {
-			const isolatedResult = await sweepStaleInboundDeliveries({
-				env: { ...env, APP_BASE_URL: appBaseUrl },
-				now: sweepNow,
-			})
+			const isolatedResult = await runEdge(
+				sweepStaleInboundDeliveries({
+					env: { ...env, APP_BASE_URL: appBaseUrl },
+					now: sweepNow,
+				}),
+			)
 			expect(isolatedResult).toMatchObject({
 				recovered: 0,
 				cleaned: 1,

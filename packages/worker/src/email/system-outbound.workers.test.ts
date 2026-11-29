@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { env } from 'cloudflare:workers'
 import { expect, test, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
@@ -9,7 +11,7 @@ import { systemEmailDayKey, systemEmailLimits } from './system-email.ts'
 import { systemEmailSentTopic } from './system-email-sent-subscription-event.ts'
 
 const mocks = vi.hoisted(() => ({
-	dispatchSystemEmailSentSubscriptionEvent: vi.fn(async () => []),
+	dispatchSystemEmailSentSubscriptionEvent: vi.fn(() => Effect.succeed([])),
 }))
 
 vi.mock('./system-email-sent-package-subscriptions.ts', () => ({
@@ -50,17 +52,19 @@ async function readSendCounter(localPart: string, now = new Date()) {
 }
 
 function send(overrides: Partial<Parameters<typeof sendSystemEmail>[0]> = {}) {
-	return sendSystemEmail({
-		env: createSystemEnv(),
-		to: 'reporter@example.com',
-		subject: 'Hi',
-		text: 'Body',
-		...overrides,
-	})
+	return runEdge(
+		sendSystemEmail({
+			env: createSystemEnv(),
+			to: 'reporter@example.com',
+			subject: 'Hi',
+			text: 'Body',
+			...overrides,
+		}),
+	)
 }
 
 test('newsletter confirmation mail uses the news sender with its own send kind', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	const now = new Date('2026-11-15T05:06:07.000Z')
 	const payloads: Array<Record<string, unknown>> = []
 	using _server = createMswWorkerServer(
@@ -83,7 +87,7 @@ test('newsletter confirmation mail uses the news sender with its own send kind',
 		text: 'Confirm',
 		now,
 	}
-	await sendNewsletterConfirmationEmail(input)
+	await runEdge(sendNewsletterConfirmationEmail(input))
 	expect(payloads[0]).toMatchObject({
 		from: { address: 'news@kody.example.com' },
 		to: 'confirm-reader@example.com',
@@ -99,12 +103,14 @@ test('newsletter confirmation mail uses the news sender with its own send kind',
 		sender: 'news@kody.example.com',
 	})
 	await expect(
-		sendNewsletterConfirmationEmail({ ...input, to: 'not an address' }),
+		runEdge(
+			sendNewsletterConfirmationEmail({ ...input, to: 'not an address' }),
+		),
 	).rejects.toThrow('recipient')
 })
 
 test('newsletter mail has a dedicated sender, quota, send kind, and one-recipient contract', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	const now = new Date('2026-11-14T05:06:07.000Z')
 	const payloads: Array<Record<string, unknown>> = []
 	using _server = createMswWorkerServer(
@@ -129,7 +135,7 @@ test('newsletter mail has a dedicated sender, quota, send kind, and one-recipien
 		now,
 	}
 	const before = await readSendCounter('kody', now)
-	await sendNewsletterEmail(input)
+	await runEdge(sendNewsletterEmail(input))
 	expect(payloads[0]).toMatchObject({
 		from: { address: 'news@kody.example.com', name: 'Kent from Kody' },
 		to: 'reader@example.com',
@@ -147,21 +153,21 @@ test('newsletter mail has a dedicated sender, quota, send kind, and one-recipien
 	).toMatchObject({ kind: 'marketing', sender: 'news@kody.example.com' })
 	for (const to of ['', ['reader@example.com']]) {
 		await expect(
-			sendNewsletterEmail({ ...input, to: to as string }),
+			runEdge(sendNewsletterEmail({ ...input, to: to as string })),
 		).rejects.toThrow('One newsletter recipient')
 	}
 	await expect(
-		sendNewsletterEmail({ ...input, text: '', html: '' }),
+		runEdge(sendNewsletterEmail({ ...input, text: '', html: '' })),
 	).rejects.toThrow('Email text or HTML')
 	await expect(
-		sendSystemEmail({ ...input, localPart: 'news' }),
+		runEdge(sendSystemEmail({ ...input, localPart: 'news' })),
 	).rejects.toThrow('not available for transactional')
 	await env.APP_DB.prepare(
 		`UPDATE system_email_daily_counters SET count = ? WHERE local_part = 'send:news' AND day = ?`,
 	)
 		.bind(systemEmailLimits.maxNewsletterSendsPerDay, systemEmailDayKey(now))
 		.run()
-	await expect(sendNewsletterEmail(input)).rejects.toThrow(
+	await expect(runEdge(sendNewsletterEmail(input))).rejects.toThrow(
 		`newsletter send limit (${systemEmailLimits.maxNewsletterSendsPerDay})`,
 	)
 	expect(payloads).toHaveLength(1)
@@ -169,7 +175,7 @@ test('newsletter mail has a dedicated sender, quota, send kind, and one-recipien
 
 test('newsletter transport loss surfaces without retry while transactional mail still retries', async () => {
 	consoleWarn.mockImplementation(() => {})
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	const now = new Date('2026-11-16T05:06:07.000Z')
 	const lost = Object.assign(new Error('Network connection lost.'), {
 		retryable: true,
@@ -183,7 +189,7 @@ test('newsletter transport loss surfaces without retry while transactional mail 
 		now,
 	}
 	try {
-		await expect(sendNewsletterEmail(input)).rejects.toThrow(
+		await expect(runEdge(sendNewsletterEmail(input))).rejects.toThrow(
 			'Network connection lost.',
 		)
 		expect(fetchSpy).toHaveBeenCalledTimes(1)
@@ -195,7 +201,7 @@ test('newsletter transport loss surfaces without retry while transactional mail 
 				result: { message_id: 'transactional-retry' },
 			}),
 		)
-		await expect(sendSystemEmail(input)).resolves.toMatchObject({
+		await expect(runEdge(sendSystemEmail(input))).resolves.toMatchObject({
 			providerMessageId: 'transactional-retry',
 		})
 		expect(fetchSpy).toHaveBeenCalledTimes(2)
@@ -206,7 +212,7 @@ test('newsletter transport loss surfaces without retry while transactional mail 
 })
 
 test('system send paths never extract a different recipient from unsupported address syntax', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	const payloads: Array<Record<string, unknown>> = []
 	using _server = createMswWorkerServer(
 		[
@@ -226,14 +232,14 @@ test('system send paths never extract a different recipient from unsupported add
 		subject: 'Updates',
 		text: 'News',
 	}
-	await expect(sendNewsletterEmail(input)).rejects.toThrow('recipient')
-	await expect(sendSystemEmail(input)).rejects.toThrow('recipient')
+	await expect(runEdge(sendNewsletterEmail(input))).rejects.toThrow('recipient')
+	await expect(runEdge(sendSystemEmail(input))).rejects.toThrow('recipient')
 	expect(payloads).toEqual([])
 })
 
 test('newsletter mail respects suppression and refunds provider failures', async () => {
 	consoleWarn.mockImplementation(() => {})
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	const now = new Date('2026-11-15T05:06:07.000Z')
 	await env.APP_DB.prepare(
 		`INSERT INTO email_recipient_suppressions (recipient, hard_bounce_count, suppressed_at, last_status, last_hard_bounce_at, created_at, updated_at) VALUES ('newsletter-gone@example.com', 2, ?1, 'bounced', ?1, ?1, ?1)`,
@@ -247,7 +253,9 @@ test('newsletter mail respects suppression and refunds provider failures', async
 		text: 'News',
 		now,
 	}
-	await expect(sendNewsletterEmail(input)).rejects.toThrow('Email was not sent')
+	await expect(runEdge(sendNewsletterEmail(input))).rejects.toThrow(
+		'Email was not sent',
+	)
 	expect(await readSendCounter('news', now)).toBe(0)
 	using _server = createMswWorkerServer(
 		[
@@ -261,7 +269,7 @@ test('newsletter mail respects suppression and refunds provider failures', async
 		mswOptions,
 	)
 	await expect(
-		sendNewsletterEmail({ ...input, to: 'reader@example.com' }),
+		runEdge(sendNewsletterEmail({ ...input, to: 'reader@example.com' })),
 	).rejects.toThrow('Provider failed')
 	expect(await readSendCounter('news', now)).toBe(0)
 	expect(consoleWarn).toHaveBeenCalled()
@@ -269,7 +277,7 @@ test('newsletter mail respects suppression and refunds provider failures', async
 
 test('a Cloudflare 400 invalid-content rejection is a caller error and refunds the newsletter quota', async () => {
 	consoleWarn.mockImplementation(() => {})
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	const now = new Date('2026-11-15T07:19:37.000Z')
 	using _server = createMswWorkerServer(
 		[
@@ -287,17 +295,19 @@ test('a Cloudflare 400 invalid-content rejection is a caller error and refunds t
 		],
 		mswOptions,
 	)
-	const error = await sendNewsletterEmail({
-		env: createSystemEnv(),
-		to: 'reader@example.com',
-		subject: 'Updates',
-		text: 'News',
-		headers: {
-			'List-Unsubscribe': '<https://news.example.com/unsubscribe?t=1>',
-			'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-		},
-		now,
-	}).catch((caught: unknown) => caught)
+	const error = await runEdge(
+		sendNewsletterEmail({
+			env: createSystemEnv(),
+			to: 'reader@example.com',
+			subject: 'Updates',
+			text: 'News',
+			headers: {
+				'List-Unsubscribe': '<https://news.example.com/unsubscribe?t=1>',
+				'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+			},
+			now,
+		}),
+	).catch((caught: unknown) => caught)
 	expect(isMcpCallerError(error)).toBe(true)
 	expect((error as Error).message).toContain(
 		'HTTP 400, code 10202: email.sending.error.email.invalid',
@@ -308,7 +318,7 @@ test('a Cloudflare 400 invalid-content rejection is a caller error and refunds t
 
 test('Cloudflare auth, throttling, and outage responses stay server failures', async () => {
 	consoleWarn.mockImplementation(() => {})
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	const now = new Date('2026-11-15T07:20:00.000Z')
 	for (const [status, code, message] of [
 		[401, 10101, 'email.sending.error.authentication.unauthorized'],
@@ -338,7 +348,7 @@ test('Cloudflare auth, throttling, and outage responses stay server failures', a
 })
 
 test('custom headers Cloudflare refuses are caller errors before the provider or quota is touched', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	const now = new Date('2026-11-15T07:21:00.000Z')
 	const providerCalls: Array<unknown> = []
 	using _server = createMswWorkerServer(
@@ -362,32 +372,36 @@ test('custom headers Cloudflare refuses are caller errors before the provider or
 		[{ 'X-Campaign': ' ' }, 'empty value'],
 		[{ 'X-Campaign': 'a\r\nBcc: x@example.com' }, 'line breaks'],
 	] as const) {
-		const error = await sendNewsletterEmail({
-			env: createSystemEnv(),
-			to: 'reader@example.com',
-			subject: 'Updates',
-			text: 'News',
-			headers,
-			now,
-		}).catch((caught: unknown) => caught)
+		const error = await runEdge(
+			sendNewsletterEmail({
+				env: createSystemEnv(),
+				to: 'reader@example.com',
+				subject: 'Updates',
+				text: 'News',
+				headers,
+				now,
+			}),
+		).catch((caught: unknown) => caught)
 		expect(isMcpCallerError(error)).toBe(true)
 		expect((error as Error).message).toContain(expected)
 	}
 	expect(providerCalls).toEqual([])
 	expect(await readSendCounter('news', now)).toBe(0)
 
-	await sendNewsletterEmail({
-		env: createSystemEnv(),
-		to: 'reader@example.com',
-		subject: 'Updates',
-		text: 'News',
-		headers: {
-			'List-Unsubscribe': '<https://news.example.com/unsubscribe?t=1>',
-			'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-			'X-Campaign_Id': 'whats-new',
-		},
-		now,
-	})
+	await runEdge(
+		sendNewsletterEmail({
+			env: createSystemEnv(),
+			to: 'reader@example.com',
+			subject: 'Updates',
+			text: 'News',
+			headers: {
+				'List-Unsubscribe': '<https://news.example.com/unsubscribe?t=1>',
+				'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+				'X-Campaign_Id': 'whats-new',
+			},
+			now,
+		}),
+	)
 	expect(providerCalls).toHaveLength(1)
 	expect(providerCalls[0]).toMatchObject({
 		reply_to: 'kent@kody.example.com',
@@ -396,7 +410,7 @@ test('custom headers Cloudflare refuses are caller errors before the provider or
 })
 
 test('sendSystemEmail sends from the reserved system sender to external recipients', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	const now = new Date('2026-03-04T05:06:07.000Z')
 	const payloads: Array<Record<string, unknown>> = []
 	using _server = createMswWorkerServer(
@@ -479,7 +493,7 @@ test('sendSystemEmail sends from the reserved system sender to external recipien
 })
 
 test('sendSystemEmail rejects unusable senders, recipients, and bodies', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	using _server = createMswWorkerServer(
 		[
 			http.post(cloudflareEmailApi, () => {
@@ -522,7 +536,7 @@ test('sendSystemEmail rejects unusable senders, recipients, and bodies', async (
 })
 
 test('a failed provider call refunds the daily send budget and the cap blocks further sends', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	// The provider client warns on an API error response; that is the
 	// behavior under test here.
 	consoleWarn.mockImplementation(() => {})
@@ -576,7 +590,7 @@ test('a failed provider call refunds the daily send budget and the cap blocks fu
 })
 
 test('sendSystemEmail records each recipient for delivery reports and refuses suppressed recipients', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	const now = new Date('2026-03-06T05:06:07.000Z')
 	let sends = 0
 	using _server = createMswWorkerServer(
@@ -630,7 +644,7 @@ test('sendSystemEmail records each recipient for delivery reports and refuses su
 
 test('a newsletter idempotency key replays a finished send and never sends twice', async () => {
 	consoleWarn.mockImplementation(() => {})
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	const now = new Date('2026-11-27T18:00:00.000Z')
 	let status = 200
 	const payloads: Array<unknown> = []
@@ -664,12 +678,12 @@ test('a newsletter idempotency key replays a finished send and never sends twice
 		idempotencyKey: 'campaign-a:user-1',
 		now,
 	}
-	expect(await sendNewsletterEmail(input)).toEqual({
+	expect(await runEdge(sendNewsletterEmail(input))).toEqual({
 		from: 'news@kody.example.com',
 		to: ['reader@example.com'],
 		providerMessageId: 'keyed-1',
 	})
-	expect(await sendNewsletterEmail(input)).toEqual({
+	expect(await runEdge(sendNewsletterEmail(input))).toEqual({
 		from: 'news@kody.example.com',
 		to: ['reader@example.com'],
 		providerMessageId: 'keyed-1',
@@ -678,17 +692,17 @@ test('a newsletter idempotency key replays a finished send and never sends twice
 	expect(payloads).toHaveLength(1)
 	expect(await readSendCounter('news', now)).toBe(1)
 	await expect(
-		sendNewsletterEmail({ ...input, to: 'other@example.com' }),
+		runEdge(sendNewsletterEmail({ ...input, to: 'other@example.com' })),
 	).rejects.toThrow('different recipient')
 
 	// A definite rejection never reached a mailbox, so the key may be retried.
 	status = 400
 	const rejectedKey = { ...input, idempotencyKey: 'campaign-a:user-2' }
-	await expect(sendNewsletterEmail(rejectedKey)).rejects.toThrow(
+	await expect(runEdge(sendNewsletterEmail(rejectedKey))).rejects.toThrow(
 		'email.sending.error.email.invalid',
 	)
 	status = 200
-	expect(await sendNewsletterEmail(rejectedKey)).toMatchObject({
+	expect(await runEdge(sendNewsletterEmail(rejectedKey))).toMatchObject({
 		providerMessageId: 'keyed-3',
 	})
 	expect(payloads).toHaveLength(3)
@@ -700,7 +714,7 @@ test('a newsletter idempotency key replays a finished send and never sends twice
 	)
 		.bind(systemEmailLimits.maxNewsletterSendsPerDay, systemEmailDayKey(now))
 		.run()
-	await expect(sendNewsletterEmail(cappedKey)).rejects.toThrow(
+	await expect(runEdge(sendNewsletterEmail(cappedKey))).rejects.toThrow(
 		'newsletter send limit',
 	)
 	await env.APP_DB.prepare(
@@ -708,7 +722,7 @@ test('a newsletter idempotency key replays a finished send and never sends twice
 	)
 		.bind(systemEmailDayKey(now))
 		.run()
-	expect(await sendNewsletterEmail(cappedKey)).toMatchObject({
+	expect(await runEdge(sendNewsletterEmail(cappedKey))).toMatchObject({
 		providerMessageId: 'keyed-4',
 	})
 	expect(payloads).toHaveLength(4)
@@ -716,7 +730,7 @@ test('a newsletter idempotency key replays a finished send and never sends twice
 
 test('a newsletter key whose attempt never finished is refused as outcome unknown', async () => {
 	consoleWarn.mockImplementation(() => {})
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	const now = new Date('2026-11-27T18:05:00.000Z')
 	const lost = Object.assign(new Error('Network connection lost.'), {
 		retryable: true,
@@ -731,11 +745,11 @@ test('a newsletter key whose attempt never finished is refused as outcome unknow
 		now,
 	}
 	try {
-		await expect(sendNewsletterEmail(input)).rejects.toThrow(
+		await expect(runEdge(sendNewsletterEmail(input))).rejects.toThrow(
 			'Network connection lost.',
 		)
 		expect(fetchSpy).toHaveBeenCalledTimes(1)
-		const unknown = await sendNewsletterEmail(input).catch(
+		const unknown = await runEdge(sendNewsletterEmail(input)).catch(
 			(caught: unknown) => caught,
 		)
 		expect(isMcpCallerError(unknown)).toBe(true)
@@ -748,7 +762,9 @@ test('a newsletter key whose attempt never finished is refused as outcome unknow
 			.bind(now.toISOString())
 			.run()
 		await expect(
-			sendNewsletterEmail({ ...input, idempotencyKey: 'campaign-b:user-2' }),
+			runEdge(
+				sendNewsletterEmail({ ...input, idempotencyKey: 'campaign-b:user-2' }),
+			),
 		).rejects.toThrow('Outcome unknown')
 		expect(fetchSpy).toHaveBeenCalledTimes(1)
 	} finally {
@@ -758,7 +774,7 @@ test('a newsletter key whose attempt never finished is refused as outcome unknow
 
 test('an unreadable 4xx rejection leaves the newsletter key retryable', async () => {
 	consoleWarn.mockImplementation(() => {})
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	let calls = 0
 	using _server = createMswWorkerServer(
 		[
@@ -782,15 +798,15 @@ test('an unreadable 4xx rejection leaves the newsletter key retryable', async ()
 		idempotencyKey: 'campaign-unreadable:user-1',
 		now: new Date('2026-11-27T18:30:00.000Z'),
 	}
-	await expect(sendNewsletterEmail(input)).rejects.toThrow()
-	const retried = await sendNewsletterEmail(input)
+	await expect(runEdge(sendNewsletterEmail(input))).rejects.toThrow()
+	const retried = await runEdge(sendNewsletterEmail(input))
 	expect(retried.providerMessageId).toBe('after-unreadable')
 	expect(calls).toBe(2)
 })
 
 test('simultaneous retries of a failed newsletter key make one provider call', async () => {
 	consoleWarn.mockImplementation(() => {})
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	const at = '2026-11-27T19:00:00.000Z'
 	await env.APP_DB.prepare(
 		`INSERT INTO system_email_send_keys
@@ -821,8 +837,8 @@ test('simultaneous retries of a failed newsletter key make one provider call', a
 		now: new Date(at),
 	}
 	const results = await Promise.allSettled([
-		sendNewsletterEmail(input),
-		sendNewsletterEmail(input),
+		runEdge(sendNewsletterEmail(input)),
+		runEdge(sendNewsletterEmail(input)),
 	])
 	// The loser is refused while the winner is pending, or replays it after.
 	expect(calls).toBe(1)
@@ -842,7 +858,7 @@ test('simultaneous retries of a failed newsletter key make one provider call', a
 
 test('a 2xx without success or an error code leaves the newsletter key outcome unknown', async () => {
 	consoleWarn.mockImplementation(() => {})
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	let calls = 0
 	using _server = createMswWorkerServer(
 		[
@@ -861,8 +877,8 @@ test('a 2xx without success or an error code leaves the newsletter key outcome u
 		idempotencyKey: 'campaign-ambiguous:user-1',
 		now: new Date('2026-11-27T20:00:00.000Z'),
 	}
-	await expect(sendNewsletterEmail(input)).rejects.toThrow()
-	const retry = await sendNewsletterEmail(input).catch(
+	await expect(runEdge(sendNewsletterEmail(input))).rejects.toThrow()
+	const retry = await runEdge(sendNewsletterEmail(input)).catch(
 		(caught: unknown) => caught,
 	)
 	expect(isMcpCallerError(retry)).toBe(true)

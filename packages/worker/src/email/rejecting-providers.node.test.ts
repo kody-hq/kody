@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	emailRejectingProviderTtlMs,
@@ -31,14 +32,18 @@ test('SQLite-style seed timestamps stay active across UTC midnight for a full TT
 	} as unknown as D1Database
 
 	const justAfterMidnight = new Date('2026-10-18T00:30:00.000Z')
-	const active = await listActiveRejectingProviders({
-		db,
-		now: justAfterMidnight,
-	})
+	const active = await runEdge(
+		listActiveRejectingProviders({
+			db,
+			now: justAfterMidnight,
+		}),
+	)
 	expect(active.map((row) => row.providerKey)).toEqual(['messagingengine.com'])
 
 	const afterTtl = new Date(
 		Date.parse('2026-10-17T12:00:00.000Z') + emailRejectingProviderTtlMs + 1,
 	)
-	expect(await listActiveRejectingProviders({ db, now: afterTtl })).toEqual([])
+	expect(
+		await runEdge(listActiveRejectingProviders({ db, now: afterTtl })),
+	).toEqual([])
 })

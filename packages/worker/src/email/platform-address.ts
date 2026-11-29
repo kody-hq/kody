@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import { emailD1 as d1 } from './outbound-d1.ts'
 import { normalizeEmail } from '#worker/identity/normalize-email.ts'
 import { normalizeEmailAddress, splitEmailLocalPart } from './address.ts'
 import { isPermanentlyReservedUsername } from '#worker/identity/reserved-usernames.ts'
@@ -37,12 +40,8 @@ export function getSystemEmailDomain(env: {
 	// back to the derived default defensively (same as getPlatformEmailDomain).
 	const configuredBaseUrl = env.APP_BASE_URL?.trim()
 	if (!configuredBaseUrl) return null
-	try {
-		const hostname = new URL(configuredBaseUrl).hostname.toLowerCase()
-		return hostname.length > 0 ? hostname : null
-	} catch {
-		return null
-	}
+	const hostname = URL.parse(configuredBaseUrl)?.hostname.toLowerCase()
+	return hostname || null
 }
 
 /**
@@ -73,14 +72,8 @@ export function getPlatformEmailDomain(env: {
 	// back to the derived default defensively (same as getAppBaseUrl).
 	const configuredBaseUrl = env.APP_BASE_URL?.trim()
 	if (!configuredBaseUrl) return null
-	try {
-		const hostname = new URL(configuredBaseUrl).hostname.toLowerCase()
-		return hostname.length > 0
-			? `${defaultUserEmailSubdomainLabel}.${hostname}`
-			: null
-	} catch {
-		return null
-	}
+	const hostname = URL.parse(configuredBaseUrl)?.hostname.toLowerCase()
+	return hostname ? `${defaultUserEmailSubdomainLabel}.${hostname}` : null
 }
 
 function parseEmailDomainList(configured: string | null | undefined) {
@@ -138,62 +131,69 @@ export function buildPlatformEmailAddress(input: {
 	return `${input.username.trim().toLowerCase()}@${input.domain}`
 }
 
-async function findUserAccount(input: {
-	db: D1Database
-	accountEmail: string | null | undefined
-	userId: string
-}): Promise<{ email: string; username: string | null } | null> {
-	const userId = input.userId.trim()
-	if (!userId) return null
-	// The stored stable userId is the authoritative identity: a caller-supplied
-	// email is only trusted (as an indexed lookup) when it matches that
-	// `users.stable_user_id`, so a mismatched pair can never yield another
-	// account's platform sender address.
-	const email = normalizeEmail(input.accountEmail ?? '')
-	if (email) {
-		const row = await input.db
-			.prepare(
-				`SELECT email, stable_user_id, username
+const findUserAccount = Effect.fn('platform-address.findUserAccount')(
+	function* (input: {
+		db: D1Database
+		accountEmail: string | null | undefined
+		userId: string
+	}) {
+		const userId = input.userId.trim()
+		if (!userId)
+			return null satisfies { email: string; username: string | null } | null
+		// The stored stable userId is the authoritative identity: a caller-supplied
+		// email is only trusted (as an indexed lookup) when it matches that
+		// `users.stable_user_id`, so a mismatched pair can never yield another
+		// account's platform sender address.
+		const email = normalizeEmail(input.accountEmail ?? '')
+		if (email) {
+			const row = yield* d1('platform-address.findUserAccount.first', () =>
+				input.db
+					.prepare(
+						`SELECT email, stable_user_id, username
 				 FROM users
 				 WHERE email = ? AND stable_user_id = ?${andLiveDeletedAtSql()}`,
-			)
-			.bind(email, userId)
-			.first<{
-				email: string
-				stable_user_id: string
-				username: string | null
-			}>()
-		if (row && row.stable_user_id.trim() === userId) {
-			return {
-				email: row.email,
-				username: row.username?.trim().toLowerCase() || null,
+					)
+					.bind(email, userId)
+					.first<{
+						email: string
+						stable_user_id: string
+						username: string | null
+					}>(),
+			).pipe(Effect.mapError(outboundCause))
+			if (row && row.stable_user_id.trim() === userId) {
+				return {
+					email: row.email,
+					username: row.username?.trim().toLowerCase() || null,
+				} satisfies { email: string; username: string | null } | null
 			}
+			// Caller email did not match this stable id; ignore it and resolve by
+			// the authoritative indexed stable id below.
 		}
-		// Caller email did not match this stable id; ignore it and resolve by
-		// the authoritative indexed stable id below.
-	}
-	// Package runtime contexts (for example email subscription handlers) act
-	// with the stable userId but no account email; resolve the account the
-	// same way isAccountEmailVerified does.
-	const row = await input.db
-		.prepare(
-			`SELECT email, username
+		// Package runtime contexts (for example email subscription handlers) act
+		// with the stable userId but no account email; resolve the account the
+		// same way isAccountEmailVerified does.
+		const row = yield* d1('platform-address.findUserAccount.first', () =>
+			input.db
+				.prepare(
+					`SELECT email, username
 			 FROM users
 			 WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(userId)
-		.first<{
-			email: string
-			username: string | null
-		}>()
-	if (row) {
-		return {
-			email: normalizeEmail(row.email),
-			username: row.username?.trim().toLowerCase() || null,
+				)
+				.bind(userId)
+				.first<{
+					email: string
+					username: string | null
+				}>(),
+		).pipe(Effect.mapError(outboundCause))
+		if (row) {
+			return {
+				email: normalizeEmail(row.email),
+				username: row.username?.trim().toLowerCase() || null,
+			} satisfies { email: string; username: string | null } | null
 		}
-	}
-	return null
-}
+		return null satisfies { email: string; username: string | null } | null
+	},
+)
 
 export type ResolvedPlatformSender = {
 	/** Platform-assigned from address: {username}@<platform domain>. */
@@ -215,28 +215,38 @@ export type ResolvedPlatformSender = {
  * transactional system sender) can never send user mail. Other reserved
  * names may be unreserved and claimed; a live account may send.
  */
-export async function resolveUserPlatformSender(input: {
+export const resolveUserPlatformSender = Effect.fn(
+	'platform-address.resolveUserPlatformSender',
+)(function* (input: {
 	db: D1Database
 	env: { APP_BASE_URL?: string | null }
 	accountEmail: string | null | undefined
 	userId: string
-}): Promise<ResolvedPlatformSender> {
+}) {
 	const domain = getPlatformEmailDomain(input.env)
 	if (!domain) {
-		throw new Error(
-			'Outbound email is unavailable because no platform email domain is configured.',
+		return yield* Effect.fail(
+			new Error(
+				'Outbound email is unavailable because no platform email domain is configured.',
+			),
 		)
 	}
-	const account = await findUserAccount(input)
+	const account = yield* findUserAccount(input)
 	if (!account) {
-		throw new Error('A signed-in account email is required to send email.')
+		return yield* Effect.fail(
+			new Error('A signed-in account email is required to send email.'),
+		)
 	}
 	if (!account.username) {
-		throw new Error('No account username found for outbound email.')
+		return yield* Effect.fail(
+			new Error('No account username found for outbound email.'),
+		)
 	}
 	if (isPermanentlyReservedUsername(account.username)) {
-		throw new Error(
-			'Reserved usernames cannot send email; they are limited to system mail.',
+		return yield* Effect.fail(
+			new Error(
+				'Reserved usernames cannot send email; they are limited to system mail.',
+			),
 		)
 	}
 	return {
@@ -244,8 +254,8 @@ export async function resolveUserPlatformSender(input: {
 		accountEmail: account.email,
 		username: account.username,
 		domain,
-	}
-}
+	} satisfies ResolvedPlatformSender
+})
 
 const senderAliasTagPattern = /^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/
 const maxEmailLocalPartLength = 64

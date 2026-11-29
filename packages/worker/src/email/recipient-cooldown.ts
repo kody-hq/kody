@@ -7,6 +7,10 @@
  * failures get a shorter cooldown.
  */
 
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import { emailD1 as d1 } from './outbound-d1.ts'
 import { normalizeEmailAddress } from './address.ts'
 import { classifyVerificationDeliveryFailure } from './verification-delivery.ts'
 import type { EmailDeliveryStatus } from './types.ts'
@@ -70,35 +74,38 @@ export function classifyRecipientDeliveryFailure(input: {
 	return classifyVerificationDeliveryFailure(input)
 }
 
-export async function loadEmailRecipientCooldown(input: {
-	db: D1Database
-	recipient: string
-	now?: Date
-}): Promise<EmailRecipientCooldown | null> {
+export const loadEmailRecipientCooldown = Effect.fn(
+	'recipient-cooldown.loadEmailRecipientCooldown',
+)(function* (input: { db: D1Database; recipient: string; now?: Date }) {
 	const recipient = normalizeEmailAddress(input.recipient)
-	if (!recipient) return null
-	const now = input.now ?? new Date()
-	const row = await input.db
-		.prepare(
-			`SELECT recipient, class, reason, cooldown_until, last_failure_at, failure_count
+	if (!recipient) return null satisfies EmailRecipientCooldown | null
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+	const row = yield* d1(
+		'recipient-cooldown.loadEmailRecipientCooldown.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT recipient, class, reason, cooldown_until, last_failure_at, failure_count
 			 FROM email_recipient_cooldowns
 			 WHERE recipient = ?`,
-		)
-		.bind(recipient)
-		.first<{
-			recipient: string
-			class: string
-			reason: string | null
-			cooldown_until: string
-			last_failure_at: string
-			failure_count: number
-		}>()
-	if (!row) return null
+				)
+				.bind(recipient)
+				.first<{
+					recipient: string
+					class: string
+					reason: string | null
+					cooldown_until: string
+					last_failure_at: string
+					failure_count: number
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
+	if (!row) return null satisfies EmailRecipientCooldown | null
 	const untilMs = Date.parse(row.cooldown_until)
 	if (!Number.isFinite(untilMs) || untilMs <= now.getTime()) {
-		return null
+		return null satisfies EmailRecipientCooldown | null
 	}
-	if (row.class !== 'sender_block' && row.class !== 'other') return null
+	if (row.class !== 'sender_block' && row.class !== 'other')
+		return null satisfies EmailRecipientCooldown | null
 	return {
 		recipient: row.recipient,
 		class: row.class,
@@ -106,25 +113,23 @@ export async function loadEmailRecipientCooldown(input: {
 		cooldownUntil: row.cooldown_until,
 		lastFailureAt: row.last_failure_at,
 		failureCount: row.failure_count,
-	}
-}
+	} satisfies EmailRecipientCooldown | null
+})
 
-export async function assertEmailRecipientSendable(input: {
-	db: D1Database
-	recipient: string
-	now?: Date
-}): Promise<
-	| { ok: true }
-	| {
-			ok: false
-			code: 'recipient_cooldown'
-			class: EmailVerificationDeliveryClass
-			message: string
-			cooldownUntil: string
-	  }
-> {
-	const active = await loadEmailRecipientCooldown(input)
-	if (!active) return { ok: true }
+export const assertEmailRecipientSendable = Effect.fn(
+	'recipient-cooldown.assertEmailRecipientSendable',
+)(function* (input: { db: D1Database; recipient: string; now?: Date }) {
+	const active = yield* loadEmailRecipientCooldown(input)
+	if (!active)
+		return { ok: true } satisfies
+			| { ok: true }
+			| {
+					ok: false
+					code: 'recipient_cooldown'
+					class: EmailVerificationDeliveryClass
+					message: string
+					cooldownUntil: string
+			  }
 	return {
 		ok: false,
 		code: 'recipient_cooldown',
@@ -134,8 +139,16 @@ export async function assertEmailRecipientSendable(input: {
 				? emailRecipientCooldownBlockedMessage
 				: 'Delivery to this address recently failed. Wait before sending again, or try another address.',
 		cooldownUntil: active.cooldownUntil,
-	}
-}
+	} satisfies
+		| { ok: true }
+		| {
+				ok: false
+				code: 'recipient_cooldown'
+				class: EmailVerificationDeliveryClass
+				message: string
+				cooldownUntil: string
+		  }
+})
 
 /** Extra SQL condition (and its binds) a guarded write must satisfy. */
 export type EmailPolicyWriteGuard = { sql: string; binds: Array<unknown> }
@@ -154,9 +167,11 @@ type EmailRecipientCooldownInput = {
  * in one batch with its own bookkeeping. With `onlyIf`, the row is written
  * only when that condition holds at commit time.
  */
-export function prepareEmailRecipientCooldownUpsert(
+export const prepareEmailRecipientCooldownUpsert = Effect.fn(
+	'recipient-cooldown.prepareEmailRecipientCooldownUpsert',
+)(function* (
 	input: EmailRecipientCooldownInput & { onlyIf?: EmailPolicyWriteGuard },
-): { statement: D1PreparedStatement; cooldown: EmailRecipientCooldown } | null {
+) {
 	const recipient = normalizeEmailAddress(input.recipient)
 	if (!recipient) return null
 	const deliveryClass = classifyRecipientDeliveryFailure({
@@ -176,7 +191,7 @@ export function prepareEmailRecipientCooldownUpsert(
 		return null
 	}
 
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const nowIso = now.toISOString()
 	const cooldownUntil = new Date(
 		now.getTime() + cooldownMsForClass(deliveryClass),
@@ -225,28 +240,31 @@ export function prepareEmailRecipientCooldownUpsert(
 			failureCount: 1,
 		},
 	}
-}
+})
 
-export async function recordEmailRecipientCooldown(
-	input: EmailRecipientCooldownInput,
-): Promise<EmailRecipientCooldown | null> {
-	const prepared = prepareEmailRecipientCooldownUpsert(input)
-	if (!prepared) return null
-	await prepared.statement.run()
-	return prepared.cooldown
-}
+export const recordEmailRecipientCooldown = Effect.fn(
+	'recipient-cooldown.recordEmailRecipientCooldown',
+)(function* (input: EmailRecipientCooldownInput) {
+	const prepared = yield* prepareEmailRecipientCooldownUpsert(input)
+	if (!prepared) return null satisfies EmailRecipientCooldown | null
+	yield* d1('recipient-cooldown.recordEmailRecipientCooldown.run', () =>
+		prepared.statement.run(),
+	).pipe(Effect.mapError(outboundCause))
+	return prepared.cooldown satisfies EmailRecipientCooldown | null
+})
 
-export async function clearEmailRecipientCooldown(input: {
-	db: D1Database
-	recipient: string
-}) {
+export const clearEmailRecipientCooldown = Effect.fn(
+	'recipient-cooldown.clearEmailRecipientCooldown',
+)(function* (input: { db: D1Database; recipient: string }) {
 	const recipient = normalizeEmailAddress(input.recipient)
 	if (!recipient) return
-	await input.db
-		.prepare(`DELETE FROM email_recipient_cooldowns WHERE recipient = ?`)
-		.bind(recipient)
-		.run()
-}
+	yield* d1('recipient-cooldown.clearEmailRecipientCooldown.run', () =>
+		input.db
+			.prepare(`DELETE FROM email_recipient_cooldowns WHERE recipient = ?`)
+			.bind(recipient)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 function truncateReason(value: string | null) {
 	if (!value) return null

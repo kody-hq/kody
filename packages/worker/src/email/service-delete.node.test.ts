@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { systemEmailOwnerId } from './email-owner.ts'
@@ -61,15 +63,19 @@ test('deleteEmailMessage deletes the owner Mailbox message and outbound index', 
 		externalAttachmentsSeen: 0,
 		blobReferences: [],
 	})
-	mocks.deleteOutboundProviderIndexByMessageId.mockResolvedValueOnce(1)
+	mocks.deleteOutboundProviderIndexByMessageId.mockReturnValueOnce(
+		Effect.succeed(1),
+	)
 
 	await expect(
-		deleteEmailMessage({
-			env,
-			db: env.APP_DB,
-			userId: ownerIdFromStored('user-1'),
-			messageId: 'message-1',
-		}),
+		runEdge(
+			deleteEmailMessage({
+				env,
+				db: env.APP_DB,
+				userId: ownerIdFromStored('user-1'),
+				messageId: 'message-1',
+			}),
+		),
 	).resolves.toBe(true)
 
 	expect(mocks.deleteMessageWithBlobs).toHaveBeenCalledWith({
@@ -92,12 +98,14 @@ test('deleteEmailMessage reports missing and foreign Mailbox messages', async ()
 	})
 
 	await expect(
-		deleteEmailMessage({
-			env,
-			db: env.APP_DB,
-			userId: ownerIdFromStored('user-1'),
-			messageId: 'foreign-or-missing',
-		}),
+		runEdge(
+			deleteEmailMessage({
+				env,
+				db: env.APP_DB,
+				userId: ownerIdFromStored('user-1'),
+				messageId: 'foreign-or-missing',
+			}),
+		),
 	).resolves.toBe(false)
 
 	expect(mocks.deleteOutboundProviderIndexByMessageId).not.toHaveBeenCalled()
@@ -109,12 +117,14 @@ test('deleteEmailMessage refuses the system inbox owner', async () => {
 	const { env } = createEnv()
 
 	await expect(
-		deleteEmailMessage({
-			env,
-			db: env.APP_DB,
-			userId: systemEmailOwnerId,
-			messageId: 'message-1',
-		}),
+		runEdge(
+			deleteEmailMessage({
+				env,
+				db: env.APP_DB,
+				userId: systemEmailOwnerId,
+				messageId: 'message-1',
+			}),
+		),
 	).rejects.toThrow(
 		'System inbox messages cannot be deleted through the user email store.',
 	)

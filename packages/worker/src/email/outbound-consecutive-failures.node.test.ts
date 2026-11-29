@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
@@ -52,58 +53,74 @@ test('pauses after N consecutive terminal failures and clears on deliver or resu
 	const ownerId = ownerIdFromStored('org_user_1')
 
 	for (let i = 1; i < outboundConsecutiveFailurePauseThreshold; i++) {
-		const result = await applyOutboundConsecutiveFailureTracking({
-			db,
-			ownerId,
-			deliveryStatus: 'failed',
-			providerEventId: `event-fail-${i}`,
-			eventTimestamp: `2026-10-17T12:00:0${i}.000Z`,
-		})
+		const result = await runEdge(
+			applyOutboundConsecutiveFailureTracking({
+				db,
+				ownerId,
+				deliveryStatus: 'failed',
+				providerEventId: `event-fail-${i}`,
+				eventTimestamp: `2026-10-17T12:00:0${i}.000Z`,
+			}),
+		)
 		expect(result).toEqual({ paused: false, consecutiveFailures: i })
-		expect(await loadOutboundDeliveryPause({ db, ownerId })).toMatchObject({
+		expect(
+			await runEdge(loadOutboundDeliveryPause({ db, ownerId })),
+		).toMatchObject({
 			pausedAt: null,
 			consecutiveFailures: i,
 		})
 	}
 
-	const paused = await applyOutboundConsecutiveFailureTracking({
-		db,
-		ownerId,
-		deliveryStatus: 'failed',
-		providerEventId: 'event-fail-threshold',
-		eventTimestamp: '2026-10-17T12:00:00.000Z',
-		now: new Date('2026-10-17T12:00:00.000Z'),
-	})
+	const paused = await runEdge(
+		applyOutboundConsecutiveFailureTracking({
+			db,
+			ownerId,
+			deliveryStatus: 'failed',
+			providerEventId: 'event-fail-threshold',
+			eventTimestamp: '2026-10-17T12:00:00.000Z',
+			now: new Date('2026-10-17T12:00:00.000Z'),
+		}),
+	)
 	expect(paused.paused).toBe(true)
 	expect(paused.consecutiveFailures).toBe(
 		outboundConsecutiveFailurePauseThreshold,
 	)
-	expect(await loadOutboundDeliveryPause({ db, ownerId })).toMatchObject({
+	expect(
+		await runEdge(loadOutboundDeliveryPause({ db, ownerId })),
+	).toMatchObject({
 		pausedAt: '2026-10-17T12:00:00.000Z',
 		consecutiveFailures: outboundConsecutiveFailurePauseThreshold,
 	})
 
-	await applyOutboundConsecutiveFailureTracking({
-		db,
-		ownerId,
-		deliveryStatus: 'delivered',
-		providerEventId: 'event-delivered-1',
-		eventTimestamp: '2026-10-17T12:01:00.000Z',
-		messageDeliveryStatusAt: '2026-10-17T12:01:00.000Z',
-	})
-	expect(await loadOutboundDeliveryPause({ db, ownerId })).toMatchObject({
+	await runEdge(
+		applyOutboundConsecutiveFailureTracking({
+			db,
+			ownerId,
+			deliveryStatus: 'delivered',
+			providerEventId: 'event-delivered-1',
+			eventTimestamp: '2026-10-17T12:01:00.000Z',
+			messageDeliveryStatusAt: '2026-10-17T12:01:00.000Z',
+		}),
+	)
+	expect(
+		await runEdge(loadOutboundDeliveryPause({ db, ownerId })),
+	).toMatchObject({
 		pausedAt: '2026-10-17T12:00:00.000Z',
 		consecutiveFailures: 0,
 	})
 
 	expect(
-		await clearOutboundDeliveryPause({
-			db,
-			ownerId,
-			now: new Date('2026-10-17T13:00:00.000Z'),
-		}),
+		await runEdge(
+			clearOutboundDeliveryPause({
+				db,
+				ownerId,
+				now: new Date('2026-10-17T13:00:00.000Z'),
+			}),
+		),
 	).toBe(true)
-	expect(await loadOutboundDeliveryPause({ db, ownerId })).toMatchObject({
+	expect(
+		await runEdge(loadOutboundDeliveryPause({ db, ownerId })),
+	).toMatchObject({
 		pausedAt: null,
 		consecutiveFailures: 0,
 	})
@@ -118,25 +135,31 @@ test('duplicate provider event ids do not inflate the consecutive-failure counte
 	const ownerId = ownerIdFromStored('org_user_1')
 
 	expect(
-		await applyOutboundConsecutiveFailureTracking({
-			db,
-			ownerId,
-			deliveryStatus: 'bounced',
-			providerEventId: 'event-same',
-			eventTimestamp: '2026-10-17T12:00:00.000Z',
-		}),
+		await runEdge(
+			applyOutboundConsecutiveFailureTracking({
+				db,
+				ownerId,
+				deliveryStatus: 'bounced',
+				providerEventId: 'event-same',
+				eventTimestamp: '2026-10-17T12:00:00.000Z',
+			}),
+		),
 	).toEqual({ paused: false, consecutiveFailures: 1 })
 	expect(
-		await applyOutboundConsecutiveFailureTracking({
-			db,
-			ownerId,
-			deliveryStatus: 'bounced',
-			providerEventId: 'event-same',
-			eventTimestamp: '2026-10-17T12:00:00.000Z',
-			messageDeliveryStatusAt: '2026-10-17T12:00:00.000Z',
-		}),
+		await runEdge(
+			applyOutboundConsecutiveFailureTracking({
+				db,
+				ownerId,
+				deliveryStatus: 'bounced',
+				providerEventId: 'event-same',
+				eventTimestamp: '2026-10-17T12:00:00.000Z',
+				messageDeliveryStatusAt: '2026-10-17T12:00:00.000Z',
+			}),
+		),
 	).toEqual({ paused: false, consecutiveFailures: 1 })
-	expect(await loadOutboundDeliveryPause({ db, ownerId })).toMatchObject({
+	expect(
+		await runEdge(loadOutboundDeliveryPause({ db, ownerId })),
+	).toMatchObject({
 		consecutiveFailures: 1,
 	})
 })
@@ -157,14 +180,16 @@ test('a pending failure count is applied on retry after a mid-flight crash', asy
 		.run()
 
 	expect(
-		await applyOutboundConsecutiveFailureTracking({
-			db,
-			ownerId,
-			deliveryStatus: 'failed',
-			providerEventId: 'event-pending',
-			eventTimestamp: '2026-10-17T12:00:00.000Z',
-			messageDeliveryStatusAt: '2026-10-17T12:00:00.000Z',
-		}),
+		await runEdge(
+			applyOutboundConsecutiveFailureTracking({
+				db,
+				ownerId,
+				deliveryStatus: 'failed',
+				providerEventId: 'event-pending',
+				eventTimestamp: '2026-10-17T12:00:00.000Z',
+				messageDeliveryStatusAt: '2026-10-17T12:00:00.000Z',
+			}),
+		),
 	).toEqual({ paused: false, consecutiveFailures: 1 })
 
 	const tracking = await db
@@ -179,14 +204,16 @@ test('a pending failure count is applied on retry after a mid-flight crash', asy
 
 	// A later duplicate queue delivery must not count again.
 	expect(
-		await applyOutboundConsecutiveFailureTracking({
-			db,
-			ownerId,
-			deliveryStatus: 'failed',
-			providerEventId: 'event-pending',
-			eventTimestamp: '2026-10-17T12:00:00.000Z',
-			messageDeliveryStatusAt: '2026-10-17T12:00:00.000Z',
-		}),
+		await runEdge(
+			applyOutboundConsecutiveFailureTracking({
+				db,
+				ownerId,
+				deliveryStatus: 'failed',
+				providerEventId: 'event-pending',
+				eventTimestamp: '2026-10-17T12:00:00.000Z',
+				messageDeliveryStatusAt: '2026-10-17T12:00:00.000Z',
+			}),
+		),
 	).toEqual({ paused: false, consecutiveFailures: 1 })
 })
 
@@ -219,20 +246,24 @@ test('applied retry still pauses when the count already hit the threshold', asyn
 		)
 		.run()
 
-	const result = await applyOutboundConsecutiveFailureTracking({
-		db,
-		ownerId,
-		deliveryStatus: 'failed',
-		providerEventId: 'event-threshold',
-		eventTimestamp: '2026-10-17T12:00:00.000Z',
-		messageDeliveryStatusAt: '2026-10-17T12:00:00.000Z',
-		now: new Date('2026-10-17T12:00:02.000Z'),
-	})
+	const result = await runEdge(
+		applyOutboundConsecutiveFailureTracking({
+			db,
+			ownerId,
+			deliveryStatus: 'failed',
+			providerEventId: 'event-threshold',
+			eventTimestamp: '2026-10-17T12:00:00.000Z',
+			messageDeliveryStatusAt: '2026-10-17T12:00:00.000Z',
+			now: new Date('2026-10-17T12:00:02.000Z'),
+		}),
+	)
 	expect(result).toEqual({
 		paused: true,
 		consecutiveFailures: outboundConsecutiveFailurePauseThreshold,
 	})
-	expect(await loadOutboundDeliveryPause({ db, ownerId })).toMatchObject({
+	expect(
+		await runEdge(loadOutboundDeliveryPause({ db, ownerId })),
+	).toMatchObject({
 		pausedAt: '2026-10-17T12:00:02.000Z',
 		consecutiveFailures: outboundConsecutiveFailurePauseThreshold,
 	})
@@ -259,15 +290,17 @@ test('superseded pending failure does not mutate the consecutive-failure counter
 		.run()
 
 	expect(
-		await applyOutboundConsecutiveFailureTracking({
-			db,
-			ownerId,
-			deliveryStatus: 'failed',
-			providerEventId: 'event-old-failure',
-			eventTimestamp: '2026-10-17T12:00:00.000Z',
-			// A newer delivered status already won on the message.
-			messageDeliveryStatusAt: '2026-10-17T12:05:00.000Z',
-		}),
+		await runEdge(
+			applyOutboundConsecutiveFailureTracking({
+				db,
+				ownerId,
+				deliveryStatus: 'failed',
+				providerEventId: 'event-old-failure',
+				eventTimestamp: '2026-10-17T12:00:00.000Z',
+				// A newer delivered status already won on the message.
+				messageDeliveryStatusAt: '2026-10-17T12:05:00.000Z',
+			}),
+		),
 	).toEqual({ paused: false, consecutiveFailures: 2 })
 
 	const tracking = await db
@@ -279,7 +312,9 @@ test('superseded pending failure does not mutate the consecutive-failure counter
 		.bind('event-old-failure')
 		.first<{ appliedAt: string | null }>()
 	expect(tracking?.appliedAt).toEqual(expect.any(String))
-	expect(await loadOutboundDeliveryPause({ db, ownerId })).toMatchObject({
+	expect(
+		await runEdge(loadOutboundDeliveryPause({ db, ownerId })),
+	).toMatchObject({
 		consecutiveFailures: 2,
 	})
 })
@@ -295,14 +330,16 @@ test('supersession compares timestamps as instants across ISO forms', async () =
 	// Lexical compare would treat ...00Z as newer than ...00.500Z; instant
 	// compare correctly keeps the later failure event countable.
 	expect(
-		await applyOutboundConsecutiveFailureTracking({
-			db,
-			ownerId,
-			deliveryStatus: 'failed',
-			providerEventId: 'event-ms-form',
-			eventTimestamp: '2026-10-17T12:00:00.500Z',
-			messageDeliveryStatusAt: '2026-10-17T12:00:00Z',
-		}),
+		await runEdge(
+			applyOutboundConsecutiveFailureTracking({
+				db,
+				ownerId,
+				deliveryStatus: 'failed',
+				providerEventId: 'event-ms-form',
+				eventTimestamp: '2026-10-17T12:00:00.500Z',
+				messageDeliveryStatusAt: '2026-10-17T12:00:00Z',
+			}),
+		),
 	).toEqual({ paused: false, consecutiveFailures: 2 })
 })
 
@@ -310,33 +347,41 @@ test('older delivered event after newer watermark does not wipe failure counts',
 	const db = await createOrgDb()
 	const ownerId = ownerIdFromStored('org_user_1')
 
-	await applyOutboundConsecutiveFailureTracking({
-		db,
-		ownerId,
-		deliveryStatus: 'delivered',
-		providerEventId: 'event-delivered-newer',
-		eventTimestamp: '2026-10-17T12:05:00.000Z',
-	})
-	await applyOutboundConsecutiveFailureTracking({
-		db,
-		ownerId,
-		deliveryStatus: 'failed',
-		providerEventId: 'event-fail-after-newer-delivery',
-		eventTimestamp: '2026-10-17T12:06:00.000Z',
-	})
-	expect(await loadOutboundDeliveryPause({ db, ownerId })).toMatchObject({
+	await runEdge(
+		applyOutboundConsecutiveFailureTracking({
+			db,
+			ownerId,
+			deliveryStatus: 'delivered',
+			providerEventId: 'event-delivered-newer',
+			eventTimestamp: '2026-10-17T12:05:00.000Z',
+		}),
+	)
+	await runEdge(
+		applyOutboundConsecutiveFailureTracking({
+			db,
+			ownerId,
+			deliveryStatus: 'failed',
+			providerEventId: 'event-fail-after-newer-delivery',
+			eventTimestamp: '2026-10-17T12:06:00.000Z',
+		}),
+	)
+	expect(
+		await runEdge(loadOutboundDeliveryPause({ db, ownerId })),
+	).toMatchObject({
 		consecutiveFailures: 1,
 	})
 
 	// Stale older delivered must mark applied without clearing the count.
 	expect(
-		await applyOutboundConsecutiveFailureTracking({
-			db,
-			ownerId,
-			deliveryStatus: 'delivered',
-			providerEventId: 'event-delivered-older',
-			eventTimestamp: '2026-10-17T12:00:00.000Z',
-		}),
+		await runEdge(
+			applyOutboundConsecutiveFailureTracking({
+				db,
+				ownerId,
+				deliveryStatus: 'delivered',
+				providerEventId: 'event-delivered-older',
+				eventTimestamp: '2026-10-17T12:00:00.000Z',
+			}),
+		),
 	).toEqual({ paused: false, consecutiveFailures: 1 })
 })
 
@@ -344,26 +389,34 @@ test('older terminal event after delivered watermark does not re-increment', asy
 	const db = await createOrgDb()
 	const ownerId = ownerIdFromStored('org_user_1')
 
-	await applyOutboundConsecutiveFailureTracking({
-		db,
-		ownerId,
-		deliveryStatus: 'failed',
-		providerEventId: 'event-fail-early',
-		eventTimestamp: '2026-10-17T12:00:00.000Z',
-	})
-	expect(await loadOutboundDeliveryPause({ db, ownerId })).toMatchObject({
+	await runEdge(
+		applyOutboundConsecutiveFailureTracking({
+			db,
+			ownerId,
+			deliveryStatus: 'failed',
+			providerEventId: 'event-fail-early',
+			eventTimestamp: '2026-10-17T12:00:00.000Z',
+		}),
+	)
+	expect(
+		await runEdge(loadOutboundDeliveryPause({ db, ownerId })),
+	).toMatchObject({
 		consecutiveFailures: 1,
 	})
 
-	await applyOutboundConsecutiveFailureTracking({
-		db,
-		ownerId,
-		deliveryStatus: 'delivered',
-		providerEventId: 'event-delivered-win',
-		eventTimestamp: '2026-10-17T12:05:00.000Z',
-		messageDeliveryStatusAt: '2026-10-17T12:05:00.000Z',
-	})
-	expect(await loadOutboundDeliveryPause({ db, ownerId })).toMatchObject({
+	await runEdge(
+		applyOutboundConsecutiveFailureTracking({
+			db,
+			ownerId,
+			deliveryStatus: 'delivered',
+			providerEventId: 'event-delivered-win',
+			eventTimestamp: '2026-10-17T12:05:00.000Z',
+			messageDeliveryStatusAt: '2026-10-17T12:05:00.000Z',
+		}),
+	)
+	expect(
+		await runEdge(loadOutboundDeliveryPause({ db, ownerId })),
+	).toMatchObject({
 		consecutiveFailures: 0,
 	})
 
@@ -384,14 +437,16 @@ test('older terminal event after delivered watermark does not re-increment', asy
 		.run()
 
 	expect(
-		await applyOutboundConsecutiveFailureTracking({
-			db,
-			ownerId,
-			deliveryStatus: 'bounced',
-			providerEventId: 'event-old-bounce-race',
-			eventTimestamp: '2026-10-17T12:00:00.000Z',
-			messageDeliveryStatusAt: '2026-10-17T12:00:00.000Z',
-		}),
+		await runEdge(
+			applyOutboundConsecutiveFailureTracking({
+				db,
+				ownerId,
+				deliveryStatus: 'bounced',
+				providerEventId: 'event-old-bounce-race',
+				eventTimestamp: '2026-10-17T12:00:00.000Z',
+				messageDeliveryStatusAt: '2026-10-17T12:00:00.000Z',
+			}),
+		),
 	).toEqual({ paused: false, consecutiveFailures: 0 })
 
 	const tracking = await db

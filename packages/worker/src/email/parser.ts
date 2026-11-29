@@ -1,3 +1,9 @@
+import * as Effect from 'effect/Effect'
+import {
+	outboundCause,
+	outbound,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	loadPostalMime,
 	type PostalMimeAddress as PostalAddress,
@@ -136,43 +142,59 @@ function dedupeMailboxes(addresses: Array<EmailMailbox>) {
 	return out
 }
 
-export async function parseForwardableEmailMessage(
+export const parseForwardableEmailMessage = Effect.fn(
+	'parser.parseForwardableEmailMessage',
+)(function* (
 	message: ForwardableEmailMessage,
 	options: { maxRawSize?: number; maxKeptBytes?: number } = {},
-): Promise<ParsedInboundEmail> {
-	const prepared = await readAndPrepareForwardableEmailRawMime(message, {
+) {
+	const prepared = yield* readAndPrepareForwardableEmailRawMime(message, {
 		maxSurvivableBytes: options.maxRawSize,
 		maxKeptBytes: options.maxKeptBytes,
 	})
 	return mergePreparedInboundParse(
-		await parseForwardableEmailRawMime(message, prepared.rawMime),
+		yield* parseForwardableEmailRawMime(message, prepared.rawMime),
 		prepared,
-	)
-}
+	) satisfies ParsedInboundEmail
+})
 
-export async function readAndPrepareForwardableEmailRawMime(
+export const readAndPrepareForwardableEmailRawMime = Effect.fn(
+	'parser.readAndPrepareForwardableEmailRawMime',
+)(function* (
 	message: ForwardableEmailMessage,
 	options: { maxKeptBytes?: number; maxSurvivableBytes?: number } = {},
-): Promise<PreparedInboundRawMime> {
+) {
 	const maxSurvivableBytes =
 		options.maxSurvivableBytes ?? maxSurvivableInboundRawBytes
 	const maxKeptBytes = options.maxKeptBytes ?? maxKeptInboundRawBytes
 	if (message.rawSize > maxSurvivableBytes) {
-		throw new InboundRawMimeTooLargeError(message.rawSize, maxSurvivableBytes)
+		return yield* Effect.fail(
+			new InboundRawMimeTooLargeError(message.rawSize, maxSurvivableBytes),
+		)
 	}
-	const bytes = new Uint8Array(await new Response(message.raw).arrayBuffer())
+	const bytes = new Uint8Array(
+		yield* outbound(
+			'parser.readAndPrepareForwardableEmailRawMime.arrayBuffer',
+			() => new Response(message.raw).arrayBuffer(),
+			{ timeout: '30 seconds' },
+		).pipe(Effect.mapError(outboundCause)),
+	)
 	if (bytes.byteLength > maxSurvivableBytes) {
-		throw new InboundRawMimeTooLargeError(bytes.byteLength, maxSurvivableBytes)
+		return yield* Effect.fail(
+			new InboundRawMimeTooLargeError(bytes.byteLength, maxSurvivableBytes),
+		)
 	}
-	return await prepareInboundRawMime(bytes, { maxKeptBytes })
-}
+	return (yield* prepareInboundRawMime(bytes, {
+		maxKeptBytes,
+	})) satisfies PreparedInboundRawMime
+})
 
-export async function readForwardableEmailRawMime(
-	message: ForwardableEmailMessage,
-) {
-	const prepared = await readAndPrepareForwardableEmailRawMime(message)
+export const readForwardableEmailRawMime = Effect.fn(
+	'parser.readForwardableEmailRawMime',
+)(function* (message: ForwardableEmailMessage) {
+	const prepared = yield* readAndPrepareForwardableEmailRawMime(message)
 	return prepared.rawMime
-}
+})
 
 export function mergePreparedInboundParse(
 	parsed: ParsedInboundEmail,
@@ -185,14 +207,21 @@ export function mergePreparedInboundParse(
 	}
 }
 
-export async function parseForwardableEmailRawMime(
-	message: ForwardableEmailMessage,
-	rawMime: string,
-): Promise<ParsedInboundEmail> {
-	const PostalMime = await loadPostalMime()
-	const parsed = await PostalMime.parse(rawMime, {
-		attachmentEncoding: 'arraybuffer',
-	})
+export const parseForwardableEmailRawMime = Effect.fn(
+	'parser.parseForwardableEmailRawMime',
+)(function* (message: ForwardableEmailMessage, rawMime: string) {
+	const PostalMime = yield* legacy(
+		'parser.parseForwardableEmailRawMime.loadPostalMime',
+		() => loadPostalMime(),
+	)
+	const parsed = yield* outbound(
+		'parser.parseForwardableEmailRawMime.parse',
+		() =>
+			PostalMime.parse(rawMime, {
+				attachmentEncoding: 'arraybuffer',
+			}),
+		{ timeout: '30 seconds' },
+	).pipe(Effect.mapError(outboundCause))
 	const parsedHeaders = parsed.headers.map((header) => ({
 		name: header.originalKey || header.key,
 		value: header.value,
@@ -258,5 +287,5 @@ export async function parseForwardableEmailRawMime(
 		rawMime,
 		rawSize: message.rawSize,
 		attachments: toAttachmentMetadata(parsed.attachments),
-	}
-}
+	} satisfies ParsedInboundEmail
+})

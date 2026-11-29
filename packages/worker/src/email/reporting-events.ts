@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
 import type { EmailDeliveryStatus } from './types.ts'
 
 export type EmailReportingEnv = {
@@ -29,22 +31,28 @@ export type EmailReportingEvent =
  * The explicit source timestamp keeps daily provider outcomes aligned with the
  * provider event day even when a queue retry delays ingestion.
  */
-export function recordEmailReportingEvent(
-	env: EmailReportingEnv,
-	event: EmailReportingEvent,
-): void {
-	try {
+export const recordEmailReportingEvent = Effect.fn(
+	'reporting-events.recordEmailReportingEvent',
+)(function* (env: EmailReportingEnv, event: EmailReportingEvent) {
+	return yield* Effect.gen(function* () {
 		if (!env.EMAIL_EVENTS || !event.userId) return
 		env.EMAIL_EVENTS.writeDataPoint({
 			indexes: [event.userId],
 			blobs: [
 				event.eventType,
 				event.eventType === 'email_delivery' ? event.outcome : '',
-				event.timestamp ?? new Date().toISOString(),
+				event.timestamp ??
+					new Date(yield* Clock.currentTimeMillis).toISOString(),
 			],
 			doubles: [1],
 		})
-	} catch (error) {
-		console.warn('email-reporting-event-write-failed', error)
-	}
-}
+	})
+		.pipe(Effect.catchDefect((defect) => Effect.fail(defect)))
+		.pipe(
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					console.warn('email-reporting-event-write-failed', error)
+				}),
+			),
+		)
+})

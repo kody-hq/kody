@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { runInDurableObject } from 'cloudflare:test'
 import { expect, test } from 'vitest'
@@ -67,7 +68,7 @@ async function seedAccount(
 		verified?: boolean
 	} = {},
 ) {
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	const accountEmail = `account-${crypto.randomUUID()}@example.com`
 	const userId = testStableUserIdFromEmail(accountEmail)
 	const username = input.username ?? `sender-${crypto.randomUUID().slice(0, 8)}`
@@ -147,15 +148,17 @@ function restEnv() {
 }
 
 function sendAs(account: Account, overrides: Partial<EmailSendInput> = {}) {
-	return sendOutboundEmail({
-		env: bindingEnv(),
-		userId: account.userId,
-		accountEmail: account.accountEmail,
-		recipientPolicy: 'self',
-		subject: 'Hello from Kody',
-		text: 'Body',
-		...overrides,
-	} as EmailSendInput)
+	return runEdge(
+		sendOutboundEmail({
+			env: bindingEnv(),
+			userId: account.userId,
+			accountEmail: account.accountEmail,
+			recipientPolicy: 'self',
+			subject: 'Hello from Kody',
+			text: 'Body',
+			...overrides,
+		} as EmailSendInput),
+	)
 }
 
 function rejection(promise: Promise<unknown>) {
@@ -409,7 +412,7 @@ test('provider acceptance survives D1 index outage and the Mailbox alarm repairs
 	expect(result.status).toBe('sent')
 	expect(sendCount).toBe(1)
 	await expect(
-		getOutboundProviderIndexRow({ db: env.APP_DB, providerMessageId }),
+		runEdge(getOutboundProviderIndexRow({ db: env.APP_DB, providerMessageId })),
 	).resolves.toBeNull()
 	const mailbox = mailboxRpc({ env, userId: ownerIdFromStored(userId) })
 	await expect(
@@ -430,7 +433,7 @@ test('provider acceptance survives D1 index outage and the Mailbox alarm repairs
 
 	expect(sendCount).toBe(1)
 	await expect(
-		getOutboundProviderIndexRow({ db: env.APP_DB, providerMessageId }),
+		runEdge(getOutboundProviderIndexRow({ db: env.APP_DB, providerMessageId })),
 	).resolves.toMatchObject({ userId, messageId: result.message.id })
 	await expect(
 		mailbox.getOutboundProviderIndexRepairStatus({
@@ -898,13 +901,15 @@ test('sendOutboundEmail sends, stores, and re-serves reply attachments', async (
 	})
 	const storageKey = stored[0]?.storageKey
 	expect(storageKey).toContain(`email-attachment:v1:${userId}/`)
-	const loaded = await getEmailAttachmentById({
-		env,
-		db: env.APP_DB,
-		blobs: env.EMAIL_BLOBS,
-		userId: ownerIdFromStored(userId),
-		attachmentId: stored[0]!.id,
-	})
+	const loaded = await runEdge(
+		getEmailAttachmentById({
+			env,
+			db: env.APP_DB,
+			blobs: env.EMAIL_BLOBS,
+			userId: ownerIdFromStored(userId),
+			attachmentId: stored[0]!.id,
+		}),
+	)
 	expect(loaded?.contentBase64).toBe(bytesToBase64(pdfBytes))
 
 	// Usage bytes include the attachment payload.
@@ -1555,17 +1560,19 @@ test('sendOutboundEmail reply-all on a team inbox needs the team address on the 
 		return { messageId: `provider-team-${sent.length}` }
 	})
 	const teamReplyAll = (original: { id: string }) =>
-		sendOutboundEmail({
-			env: sendEnv,
-			userId: ownerIdFromStored(teamId),
-			actorPersonId: personIdFromStored(account.userId),
-			accountEmail: account.accountEmail,
-			recipientPolicy: 'reply',
-			replyToMessageId: original.id,
-			replyAll: { dropRecipients: [] },
-			subject: 'Re: Project kickoff',
-			text: 'Body',
-		})
+		runEdge(
+			sendOutboundEmail({
+				env: sendEnv,
+				userId: ownerIdFromStored(teamId),
+				actorPersonId: personIdFromStored(account.userId),
+				accountEmail: account.accountEmail,
+				recipientPolicy: 'reply',
+				replyToMessageId: original.id,
+				replyAll: { dropRecipients: [] },
+				subject: 'Re: Project kickoff',
+				text: 'Body',
+			}),
+		)
 	// Delivered to the team inbox by Bcc; only the member's personal Kody
 	// address is visible.
 	const personalOnly = await writeThreadMessage(

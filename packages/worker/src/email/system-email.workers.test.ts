@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { handleInboundEmail } from './inbound.ts'
@@ -121,14 +122,16 @@ async function seedVerifiedAccount(username: string) {
 }
 
 async function listSystemMessages() {
-	return await listSystemEmailMessages({ db: env.APP_DB, limit: 10 })
+	return await runEdge(listSystemEmailMessages({ db: env.APP_DB, limit: 10 }))
 }
 
 async function systemInboxNames() {
-	const inboxes = await listEmailInboxesForUser({
-		db: env.APP_DB,
-		userId: systemEmailOwnerId,
-	})
+	const inboxes = await runEdge(
+		listEmailInboxesForUser({
+			db: env.APP_DB,
+			userId: systemEmailOwnerId,
+		}),
+	)
 	return inboxes.map((inbox) => inbox.name).sort()
 }
 
@@ -142,7 +145,7 @@ async function listUserInbound(userId: string) {
 
 async function readSystemDailyReceiveCount(
 	localPart: string,
-	day = systemEmailDayKey(),
+	day = systemEmailDayKey(new Date()),
 ) {
 	const row = await env.APP_DB.prepare(
 		`SELECT count FROM system_email_daily_counters
@@ -214,7 +217,7 @@ function failingDeleteBlobs() {
 }
 
 test('reserved system locals store under the operator-owned system inbox', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	await ensureUsageRollupsTestSchema(env.APP_DB)
 	const fixtureUserId = await seedVerifiedAccount('kody')
 
@@ -232,7 +235,9 @@ test('reserved system locals store under the operator-owned system inbox', async
 		fromAddress: 'sender@example.net',
 		processingStatus: 'stored',
 	})
-	expect(await loadSystemEmailHealth({ db: env.APP_DB })).toMatchObject({
+	expect(
+		await runEdge(loadSystemEmailHealth({ db: env.APP_DB })),
+	).toMatchObject({
 		counts: { messages: 1, deliveryEvents: 2 },
 		healthy: true,
 	})
@@ -303,7 +308,7 @@ test('reserved system locals store under the operator-owned system inbox', async
 
 test('user-subdomain mail delivers to live users (including reserved-local plus-tags) and rejects permanent or unowned reserved locals', async () => {
 	silenceIncidentalRuntimeWarnings()
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	await ensureUsageRollupsTestSchema(env.APP_DB)
 	const username = `normal-${crypto.randomUUID().slice(0, 8)}`
 	const userId = await seedVerifiedAccount(username)
@@ -360,7 +365,7 @@ test('user-subdomain mail delivers to live users (including reserved-local plus-
 })
 
 test('refundSystemEmailDailyReceive decrements local/day counter and floors at zero', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	const now = new Date('2026-07-05T12:00:00.000Z')
 	const day = systemEmailDayKey(now)
 	await env.APP_DB.prepare(
@@ -371,11 +376,13 @@ test('refundSystemEmailDailyReceive decrements local/day counter and floors at z
 		.run()
 
 	for (let attempt = 0; attempt < 2; attempt += 1) {
-		await refundSystemEmailDailyReceive({
-			db: env.APP_DB,
-			localPart: 'abuse',
-			now,
-		})
+		await runEdge(
+			refundSystemEmailDailyReceive({
+				db: env.APP_DB,
+				localPart: 'abuse',
+				now,
+			}),
+		)
 		expect(await readSystemDailyReceiveCount('abuse', day)).toBe(0)
 	}
 	expect(await readSystemDailyReceiveCount('support', day)).toBe(2)
@@ -402,7 +409,7 @@ test('system inbox R2/D1 failures and retries keep one durable quota charge', as
 	})
 
 	for (const [index, failingEnv] of [r2FailingEnv, d1FailingEnv].entries()) {
-		await ensureEmailTestSchema(env.APP_DB)
+		await runEdge(ensureEmailTestSchema(env.APP_DB))
 		await ensureUsageRollupsTestSchema(env.APP_DB)
 		const input = {
 			to: `abuse@${systemDomain}`,
@@ -424,7 +431,7 @@ test('system inbox R2/D1 failures and retries keep one durable quota charge', as
 })
 
 test('admin delete tombstones the inbound fingerprint so SMTP redelivery stays discarded', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	await ensureUsageRollupsTestSchema(env.APP_DB)
 	const input = {
 		to: `abuse@${systemDomain}`,
@@ -450,11 +457,13 @@ test('admin delete tombstones the inbound fingerprint so SMTP redelivery stays d
 	})
 	expect(pointer?.id).toBe(`email-inbound-dedupe:${pointer?.fingerprint}`)
 
-	await deleteSystemEmailMessageById({
-		db: env.APP_DB,
-		blobs: env.EMAIL_BLOBS,
-		messageId: stored[0]!.id,
-	})
+	await runEdge(
+		deleteSystemEmailMessageById({
+			db: env.APP_DB,
+			blobs: env.EMAIL_BLOBS,
+			messageId: stored[0]!.id,
+		}),
+	)
 	expect(await listSystemMessages()).toEqual([])
 	const tombstone = await env.APP_DB.prepare(
 		`SELECT state, event_type, message_id, detail_json
@@ -493,7 +502,7 @@ test('admin delete tombstones the inbound fingerprint so SMTP redelivery stays d
 test('system inbox ambiguous quota batch response charges once across retry', async () => {
 	silenceIncidentalRuntimeWarnings()
 	consoleWarn.mockImplementation(() => {})
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	await ensureUsageRollupsTestSchema(env.APP_DB)
 	let batchResponseFailed = false
 	const ambiguousDb = proxyWith(env.APP_DB, {
@@ -523,7 +532,7 @@ test('system inbox ambiguous quota batch response charges once across retry', as
 })
 
 test('system stored-message count failure occurs before quota charge', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	const countFailure = async () => {
 		throw new Error('simulated system stored count failure')
 	}
@@ -544,7 +553,7 @@ test('system stored-message count failure occurs before quota charge', async () 
 })
 
 test('system email size and daily caps reject before storage with bounded events', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	await ensureUsageRollupsTestSchema(env.APP_DB)
 
 	const oversize = buildInboundMessage({ to: `abuse@${systemDomain}` })
@@ -593,7 +602,7 @@ test('system email size and daily caps reject before storage with bounded events
 
 test('system email retention deletes blobs before rows, keeps rows when the blob delete fails, and prunes old messages, events, and counters', async () => {
 	silenceIncidentalRuntimeWarnings(['system-email-raw-mime-blob-delete-failed'])
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	const fresh = retentionNow.toISOString()
 	const rawMimeKey = `email-raw:v1:${systemEmailOwnerId}/blob-ordering-message`
 	await env.EMAIL_BLOBS.put(rawMimeKey, 'raw mime payload')
@@ -627,11 +636,13 @@ test('system email retention deletes blobs before rows, keeps rows when the blob
 	const messageIds = () =>
 		selectIds(`SELECT id FROM system_email_messages ORDER BY id`)
 
-	const failed = await pruneSystemEmailRetention({
-		db: env.APP_DB,
-		blobs: failingDeleteBlobs(),
-		now: retentionNow,
-	})
+	const failed = await runEdge(
+		pruneSystemEmailRetention({
+			db: env.APP_DB,
+			blobs: failingDeleteBlobs(),
+			now: retentionNow,
+		}),
+	)
 	// The simulated outage is warned for operators.
 	expect(consoleWarn).toHaveBeenCalledWith(
 		'system-email-raw-mime-blob-delete-failed',
@@ -654,11 +665,13 @@ test('system email retention deletes blobs before rows, keeps rows when the blob
 		'plain-old-message',
 	])
 
-	const retried = await pruneSystemEmailRetention({
-		db: env.APP_DB,
-		blobs: env.EMAIL_BLOBS,
-		now: retentionNow,
-	})
+	const retried = await runEdge(
+		pruneSystemEmailRetention({
+			db: env.APP_DB,
+			blobs: env.EMAIL_BLOBS,
+			now: retentionNow,
+		}),
+	)
 	expect(retried).toMatchObject({
 		deletedMessages: 2,
 		deletedRawMimeBlobs: 1,
@@ -681,7 +694,7 @@ test('system email retention deletes blobs before rows, keeps rows when the blob
 
 test('system email retention advances past skipped blob rows at the head of a batch', async () => {
 	silenceIncidentalRuntimeWarnings(['system-email-raw-mime-blob-delete-failed'])
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	const oldMs = Date.parse(expiredAt)
 	// A full batch of blob-backed rows sits at the head of the newest-first
 	// expired ordering; the plain rows behind it are even older.
@@ -702,11 +715,13 @@ test('system email retention advances past skipped blob rows at the head of a ba
 
 	// Every message attempts the deterministic raw-MIME key, so an R2 outage
 	// skips every selected batch while the keyset cursor still advances.
-	const result = await pruneSystemEmailRetention({
-		db: env.APP_DB,
-		blobs: failingDeleteBlobs(),
-		now: retentionNow,
-	})
+	const result = await runEdge(
+		pruneSystemEmailRetention({
+			db: env.APP_DB,
+			blobs: failingDeleteBlobs(),
+			now: retentionNow,
+		}),
+	)
 	expect(result.blobDeleteErrors).toBe(blockedCount + plainCount)
 	expect(result.deletedMessages).toBe(0)
 	// The simulated outage is warned for operators.
@@ -727,16 +742,18 @@ test('system email retention advances past skipped blob rows at the head of a ba
 
 	// A working binding then deletes the skipped rows (deleting absent R2
 	// keys is a no-op).
-	const cleanup = await pruneSystemEmailRetention({
-		db: env.APP_DB,
-		blobs: env.EMAIL_BLOBS,
-		now: retentionNow,
-	})
+	const cleanup = await runEdge(
+		pruneSystemEmailRetention({
+			db: env.APP_DB,
+			blobs: env.EMAIL_BLOBS,
+			now: retentionNow,
+		}),
+	)
 	expect(cleanup.deletedMessages).toBe(blockedCount + plainCount)
 })
 
 test('system email retention drains delivery-event backlogs larger than one batch', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	const backlog = systemEmailLimits.pruneBatchSize + 5
 	await env.APP_DB.prepare(
 		`WITH RECURSIVE sequence(value) AS (
@@ -751,11 +768,13 @@ test('system email retention drains delivery-event backlogs larger than one batc
 		.bind(backlog - 1, expiredAt)
 		.run()
 
-	const result = await pruneSystemEmailRetention({
-		db: env.APP_DB,
-		blobs: env.EMAIL_BLOBS,
-		now: retentionNow,
-	})
+	const result = await runEdge(
+		pruneSystemEmailRetention({
+			db: env.APP_DB,
+			blobs: env.EMAIL_BLOBS,
+			now: retentionNow,
+		}),
+	)
 
 	expect(result.deletedDeliveryEvents).toBeGreaterThanOrEqual(backlog)
 	expect(
@@ -767,7 +786,7 @@ test('system email retention drains delivery-event backlogs larger than one batc
 })
 
 test('kent@ mail reaching the Worker lands in the system inbox', async () => {
-	await ensureEmailTestSchema(env.APP_DB)
+	await runEdge(ensureEmailTestSchema(env.APP_DB))
 	await ensureUsageRollupsTestSchema(env.APP_DB)
 	const kentTo = `kent@${systemDomain}`
 	expect(

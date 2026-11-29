@@ -1,10 +1,19 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import { emailD1 as d1 } from './outbound-d1.ts'
 import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
 import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
 
-export async function ensureEmailTestSchema(db: D1Database) {
+export const ensureEmailTestSchema = Effect.fn(
+	'test-schema.ensureEmailTestSchema',
+)(function* (db: D1Database) {
 	// Outbound sends increment the entitlement daily counter, so any suite
 	// exercising email sends needs the entitlement tables too.
-	await ensureEntitlementTestSchema(db)
+	yield* legacy(
+		'test-schema.ensureEmailTestSchema.ensureEntitlementTestSchema',
+		() => ensureEntitlementTestSchema(db),
+	)
 	const statements = [
 		`DROP TABLE IF EXISTS pending_email_destination_verifications;`,
 		`DROP TABLE IF EXISTS email_notification_destinations;`,
@@ -422,7 +431,12 @@ ON email_mx_lookup_cache(expires_at);`,
 );`,
 	]
 	for (const statement of statements) {
-		await db.prepare(statement).run()
+		yield* d1('test-schema.ensureEmailTestSchema.run', () =>
+			db.prepare(statement).run(),
+		).pipe(Effect.mapError(outboundCause))
 	}
-	await ensureSoftDeleteTestColumns(db)
-}
+	yield* legacy(
+		'test-schema.ensureEmailTestSchema.ensureSoftDeleteTestColumns',
+		() => ensureSoftDeleteTestColumns(db),
+	)
+})

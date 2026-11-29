@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -91,14 +92,16 @@ async function recordSend(
 	messageId: string,
 	to: Array<string>,
 ) {
-	await recordSystemEmailSends({
-		db,
-		providerMessageId: messageId,
-		recipients: to,
-		sender: 'kody@kody.codes',
-		kind: 'connect_agent',
-		now: new Date('2026-11-03T09:00:00.000Z'),
-	})
+	await runEdge(
+		recordSystemEmailSends({
+			db,
+			providerMessageId: messageId,
+			recipients: to,
+			sender: 'kody@kody.codes',
+			kind: 'connect_agent',
+			now: new Date('2026-11-03T09:00:00.000Z'),
+		}),
+	)
 }
 
 test('delivery reports for recorded system sends match per recipient', async () => {
@@ -133,10 +136,14 @@ test('delivery reports for recorded system sends match per recipient', async () 
 		suppressed: false,
 	})
 	expect(
-		await loadRecipientSuppression({ db, recipient: 'grace@example.com' }),
+		await runEdge(
+			loadRecipientSuppression({ db, recipient: 'grace@example.com' }),
+		),
 	).toMatchObject({ scope: 'tracking', hardBounceCount: 1 })
 	expect(
-		await loadRecipientSuppression({ db, recipient: 'ada@example.com' }),
+		await runEdge(
+			loadRecipientSuppression({ db, recipient: 'ada@example.com' }),
+		),
 	).toBeNull()
 
 	expect(
@@ -171,18 +178,22 @@ test('repeated hard bounces suppress all system mail until a delivery or clear',
 	await process(db, first)
 	// A queue retry of the same event does not count twice.
 	await process(db, first)
-	expect(await loadRecipientSuppression({ db, recipient })).toMatchObject({
+	expect(
+		await runEdge(loadRecipientSuppression({ db, recipient })),
+	).toMatchObject({
 		scope: 'tracking',
 		hardBounceCount: 1,
 	})
 	expect(
-		await gateTransactionalSend({
-			db,
-			recipient,
-			category: 'essential',
-			kind: 'billing_success',
-			now: afterCooldown(),
-		}),
+		await runEdge(
+			gateTransactionalSend({
+				db,
+				recipient,
+				category: 'essential',
+				kind: 'billing_success',
+				now: afterCooldown(),
+			}),
+		),
 	).toEqual({ allowed: true })
 
 	// Temporary failures and sender-domain blocks never count.
@@ -208,7 +219,9 @@ test('repeated hard bounces suppress all system mail until a delivery or clear',
 			at: '2026-11-03T10:02:00.000Z',
 		}),
 	)
-	expect(await loadRecipientSuppression({ db, recipient })).toMatchObject({
+	expect(
+		await runEdge(loadRecipientSuppression({ db, recipient })),
+	).toMatchObject({
 		hardBounceCount: 1,
 	})
 
@@ -231,7 +244,9 @@ test('repeated hard bounces suppress all system mail until a delivery or clear',
 			status: 'failed',
 		},
 	)
-	expect(await loadRecipientSuppression({ db, recipient })).toMatchObject({
+	expect(
+		await runEdge(loadRecipientSuppression({ db, recipient })),
+	).toMatchObject({
 		scope: 'all',
 		hardBounceCount: 2,
 		lastStatus: 'failed',
@@ -242,29 +257,33 @@ test('repeated hard bounces suppress all system mail until a delivery or clear',
 		'password_reset',
 	]) {
 		expect(
-			await gateTransactionalSend({
-				db,
-				recipient,
-				category: 'essential',
-				kind,
-			}),
+			await runEdge(
+				gateTransactionalSend({
+					db,
+					recipient,
+					category: 'essential',
+					kind,
+				}),
+			),
 		).toMatchObject({ allowed: false, code: 'recipient_suppressed' })
 		expect(
-			await gateTransactionalSend({
-				db,
-				recipient,
-				category: 'essential',
-				kind,
-				now: afterCooldown(),
-			}),
+			await runEdge(
+				gateTransactionalSend({
+					db,
+					recipient,
+					category: 'essential',
+					kind,
+					now: afterCooldown(),
+				}),
+			),
 		).toMatchObject({ allowed: false, code: 'recipient_suppressed' })
 	}
 	// Verification and password reset stop at full suppression too.
 	expect(
-		await loadVerificationRecipientHardBounce({ db, recipient }),
+		await runEdge(loadVerificationRecipientHardBounce({ db, recipient })),
 	).toMatchObject({ scope: 'all' })
 	expect(
-		(await listRecipientSuppressions({ db, limit: 10 })).suppressions,
+		(await runEdge(listRecipientSuppressions({ db, limit: 10 }))).suppressions,
 	).toEqual([expect.objectContaining({ recipient, scope: 'all' })])
 
 	await recordSend(db, 'cf-4', [recipient])
@@ -278,7 +297,7 @@ test('repeated hard bounces suppress all system mail until a delivery or clear',
 			at: '2026-11-03T11:00:00.000Z',
 		}),
 	)
-	expect(await loadRecipientSuppression({ db, recipient })).toBeNull()
+	expect(await runEdge(loadRecipientSuppression({ db, recipient }))).toBeNull()
 })
 
 test('a late bounce after delivery of the same send is stale', async () => {
@@ -306,7 +325,7 @@ test('a late bounce after delivery of the same send is stale', async () => {
 		}),
 	)
 	expect(late.outcome).toBe('stale_system')
-	expect(await loadRecipientSuppression({ db, recipient })).toBeNull()
+	expect(await runEdge(loadRecipientSuppression({ db, recipient }))).toBeNull()
 })
 
 test('a verification hard bounce suppresses verification at once and counts toward full suppression', async () => {
@@ -319,20 +338,24 @@ test('a verification hard bounce suppresses verification at once and counts towa
 		)
 		.bind(recipient, 'a'.repeat(64))
 		.run()
-	await registerTransactionalEmailDelivery({
-		db,
-		providerMessageId: 'cf-reset',
-		userId: Number(inserted.meta.last_row_id),
-		recipient,
-		kind: 'password_reset',
-	})
-	await recordSystemEmailSends({
-		db,
-		providerMessageId: 'cf-reset',
-		recipients: [recipient],
-		sender: 'kody@kody.codes',
-		kind: 'password_reset',
-	})
+	await runEdge(
+		registerTransactionalEmailDelivery({
+			db,
+			providerMessageId: 'cf-reset',
+			userId: Number(inserted.meta.last_row_id),
+			recipient,
+			kind: 'password_reset',
+		}),
+	)
+	await runEdge(
+		recordSystemEmailSends({
+			db,
+			providerMessageId: 'cf-reset',
+			recipients: [recipient],
+			sender: 'kody@kody.codes',
+			kind: 'password_reset',
+		}),
+	)
 	const result = await process(
 		db,
 		providerEvent({
@@ -343,27 +366,33 @@ test('a verification hard bounce suppresses verification at once and counts towa
 		}),
 	)
 	expect(result.outcome).toBe('recorded_transactional')
-	expect(await loadRecipientSuppression({ db, recipient })).toMatchObject({
+	expect(
+		await runEdge(loadRecipientSuppression({ db, recipient })),
+	).toMatchObject({
 		scope: 'verification',
 		hardBounceCount: 1,
 	})
 	expect(
-		await gateTransactionalSend({
-			db,
-			recipient,
-			category: 'essential',
-			kind: 'password_reset',
-		}),
+		await runEdge(
+			gateTransactionalSend({
+				db,
+				recipient,
+				category: 'essential',
+				kind: 'password_reset',
+			}),
+		),
 	).toMatchObject({ allowed: false, code: 'recipient_hard_bounce' })
 	// Other system mail still sends until the threshold.
 	expect(
-		await gateTransactionalSend({
-			db,
-			recipient,
-			category: 'essential',
-			kind: 'billing_success',
-			now: afterCooldown(),
-		}),
+		await runEdge(
+			gateTransactionalSend({
+				db,
+				recipient,
+				category: 'essential',
+				kind: 'billing_success',
+				now: afterCooldown(),
+			}),
+		),
 	).toEqual({ allowed: true })
 })
 
@@ -380,10 +409,12 @@ test('retention prunes old send records and stale below-threshold tracking rows'
 		}),
 	)
 	const now = new Date('2027-03-01T00:00:00.000Z')
-	expect(await pruneSystemEmailSends({ db, now })).toBe(1)
-	expect(await pruneRecipientSuppressionTracking({ db, now })).toBe(1)
+	expect(await runEdge(pruneSystemEmailSends({ db, now }))).toBe(1)
+	expect(await runEdge(pruneRecipientSuppressionTracking({ db, now }))).toBe(1)
 	expect(
-		await loadRecipientSuppression({ db, recipient: 'old@example.com' }),
+		await runEdge(
+			loadRecipientSuppression({ db, recipient: 'old@example.com' }),
+		),
 	).toBeNull()
 })
 
@@ -412,10 +443,12 @@ test('migration 0246 carries existing verification hard bounces forward', async 
 	)
 	const db = createD1FromSqlite(sqlite)
 	expect(
-		await loadVerificationRecipientHardBounce({
-			db,
-			recipient: 'ada@example.com',
-		}),
+		await runEdge(
+			loadVerificationRecipientHardBounce({
+				db,
+				recipient: 'ada@example.com',
+			}),
+		),
 	).toMatchObject({
 		scope: 'verification',
 		hardBounceCount: 1,
@@ -464,7 +497,7 @@ test('a bounce older than a later delivery on another send does not count', asyn
 			}),
 		)
 	}
-	expect(await loadRecipientSuppression({ db, recipient })).toBeNull()
+	expect(await runEdge(loadRecipientSuppression({ db, recipient }))).toBeNull()
 })
 
 test('gated transactional mail is held when any recipient is suppressed', async () => {
@@ -489,21 +522,23 @@ test('gated transactional mail is held when any recipient is suppressed', async 
 		)
 	}
 	const fetchImpl = vi.fn(stubMxFetch)
-	const result = await sendGatedTransactionalEmail({
-		db,
-		config: { accountId: 'account-1', apiToken: 'test-token' },
-		category: 'essential',
-		kind: 'billing_success',
-		message: {
-			from: 'kody@kody.codes',
-			to: ['ok@example.com', suppressed],
-			subject: 'Receipt',
-			text: 'Thanks',
-			html: '<p>Thanks</p>',
-		},
-		now: afterCooldown(),
-		fetchImpl,
-	})
+	const result = await runEdge(
+		sendGatedTransactionalEmail({
+			db,
+			config: { accountId: 'account-1', apiToken: 'test-token' },
+			category: 'essential',
+			kind: 'billing_success',
+			message: {
+				from: 'kody@kody.codes',
+				to: ['ok@example.com', suppressed],
+				subject: 'Receipt',
+				text: 'Thanks',
+				html: '<p>Thanks</p>',
+			},
+			now: afterCooldown(),
+			fetchImpl,
+		}),
+	)
 	expect(result).toMatchObject({
 		ok: false,
 		hold: true,
