@@ -1,3 +1,6 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	buildPlatformConnectOauthHref,
 	selectConnectablePlatformApps,
@@ -51,19 +54,30 @@ export function toConnectablePlatformApp(
  * given, is an allowlist: only listed slugs appear, in that order. Fails open
  * to an empty catalog so a D1 blip never breaks the host page.
  */
-export async function loadPlatformIntegrationCatalog(input: {
+export const loadPlatformIntegrationCatalog = Effect.fn(
+	'platform-integration-catalog.loadPlatformIntegrationCatalog',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: string | null
 	order?: ReadonlyArray<string>
-}): Promise<Array<PlatformIntegrationCatalogItem>> {
-	try {
-		const [platformApps, joined, marks] = await Promise.all([
-			listAvailablePlatformApps({ env: input.env }),
-			input.userId
-				? listJoinedIntegrations({ env: input.env, userId: input.userId })
-				: Promise.resolve([]),
-			listPlatformProviderMarks({ db: input.env.APP_DB }),
-		])
+}): Effect.fn.Return<Array<PlatformIntegrationCatalogItem>, unknown> {
+	return yield* Effect.gen(function* () {
+		const [platformApps, joined, marks] = yield* Effect.all(
+			[
+				legacy('service.listAvailablePlatformApps', () =>
+					listAvailablePlatformApps({ env: input.env }),
+				),
+				input.userId
+					? legacy('service.listJoinedIntegrations', () =>
+							listJoinedIntegrations({ env: input.env, userId: input.userId! }),
+						)
+					: Effect.succeed([]),
+				legacy('provider-marks.listPlatformProviderMarks', () =>
+					listPlatformProviderMarks({ db: input.env.APP_DB }),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
 		const connectable = selectConnectablePlatformApps({
 			platformApps,
 			connections: joined.map((entry) => ({
@@ -83,7 +97,12 @@ export async function loadPlatformIntegrationCatalog(input: {
 			description: app.description,
 			connectHref: buildPlatformConnectOauthHref(app.slug),
 		}))
-	} catch {
-		return []
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				return []
+			}),
+		),
+	)
+})

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -158,7 +159,7 @@ function claimVerifiedNoMcp(db: D1Database, userId: string, at = now) {
 
 async function sweep(env: Env, at: Date) {
 	sendCloudflareEmail.mockClear()
-	return await sendUserUsageCampaignEmails({ env, now: at })
+	return await runEdge(sendUserUsageCampaignEmails({ env, now: at }))
 }
 
 const noSends = (evaluatedUsers = 1) => ({
@@ -190,11 +191,13 @@ test('campaign sweep seeds without mailing, then event-origin sends are ledger-i
 	expect((await readUsageCampaign(db, 'user-paid'))?.state).toBe('Paid')
 
 	const recordEvent = () =>
-		recordVerifiedNoMcpCampaignSend({
-			env,
-			userId: ownerIdFromStored('user-event'),
-			now,
-		})
+		runEdge(
+			recordVerifiedNoMcpCampaignSend({
+				env,
+				userId: ownerIdFromStored('user-event'),
+				now,
+			}),
+		)
 	expect(await recordEvent()).toBe(true)
 	expect(await recordEvent()).toBe(false)
 	expect(await listUsageCampaignSends(db, 'user-event')).toEqual([
@@ -250,11 +253,13 @@ test('failed campaign sends release the ledger claim so a later sweep can retry'
 		email: 'retry@example.com',
 		clientName: 'Cursor',
 	})
-	await recordVerifiedNoMcpCampaignSend({
-		env,
-		userId: ownerIdFromStored('user-retry'),
-		now,
-	})
+	await runEdge(
+		recordVerifiedNoMcpCampaignSend({
+			env,
+			userId: ownerIdFromStored('user-retry'),
+			now,
+		}),
+	)
 	const connected = { firstMcpConnectedAt: '2026-09-08T00:00:00.000Z' }
 	gatherUsageCampaignSnapshot.mockResolvedValue(
 		snapshot({ ...connected, now: later }),
@@ -273,7 +278,7 @@ test('failed campaign sends release the ledger claim so a later sweep can retry'
 		error: 'unconfigured',
 	})
 	consoleWarn.mockImplementation(() => {})
-	expect(await sendUserUsageCampaignEmails({ env, now: due })).toEqual(
+	expect(await runEdge(sendUserUsageCampaignEmails({ env, now: due }))).toEqual(
 		noSends(),
 	)
 	expect(consoleWarn).toHaveBeenCalledWith(
@@ -285,7 +290,7 @@ test('failed campaign sends release the ledger claim so a later sweep can retry'
 	)
 
 	sendCloudflareEmail.mockResolvedValueOnce({ ok: true })
-	expect(await sendUserUsageCampaignEmails({ env, now: due })).toEqual(
+	expect(await runEdge(sendUserUsageCampaignEmails({ env, now: due }))).toEqual(
 		notified(),
 	)
 	const keep = sendCloudflareEmail.mock.calls.at(-1)?.[1] as {
@@ -313,11 +318,13 @@ test('tips opt-out skips campaign mail and does not consume a send slot', async 
 		)
 		.bind('user-opted', '2026-09-06T00:00:00.000Z')
 		.run()
-	await recordVerifiedNoMcpCampaignSend({
-		env,
-		userId: ownerIdFromStored('user-opted'),
-		now,
-	})
+	await runEdge(
+		recordVerifiedNoMcpCampaignSend({
+			env,
+			userId: ownerIdFromStored('user-opted'),
+			now,
+		}),
+	)
 	gatherUsageCampaignSnapshot.mockResolvedValue(snapshot({ now: later }))
 	expect(await sweep(env, later)).toEqual(noSends())
 	expect(sendCloudflareEmail).not.toHaveBeenCalled()
@@ -371,11 +378,13 @@ test('campaign upsert keeps verify-time event rows over later seeds and never cl
 		{ id: 'user-sticky', email: 'sticky@example.com' },
 	)
 	expect(
-		await recordVerifiedNoMcpCampaignSend({
-			env,
-			userId: ownerIdFromStored('user-verify'),
-			now,
-		}),
+		await runEdge(
+			recordVerifiedNoMcpCampaignSend({
+				env,
+				userId: ownerIdFromStored('user-verify'),
+				now,
+			}),
+		),
 	).toBe(true)
 	const eventRow = {
 		state: 'VerifiedNoMcp',
@@ -458,7 +467,7 @@ test('campaign sweep selects referral overlay expiry for stock-cap plan reads', 
 			'user-overlay',
 		)
 		.run()
-	expect(await listUsersForUsageCampaignSweep(db, 10)).toEqual([
+	expect(await runEdge(listUsersForUsageCampaignSweep(db, 10))).toEqual([
 		expect.objectContaining({
 			stable_user_id: 'user-overlay',
 			referral_standard_credit_expires_at: '2026-10-01T00:00:00.000Z',

@@ -1,3 +1,6 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	redirectToLogin,
 	redirectToLoginWhenUnauthenticated,
@@ -15,59 +18,82 @@ import { requireUserWithRole } from '#app/permissions-server.ts'
 import { loadResolvedRequestAuth } from '#app/request-auth-cache.ts'
 import type { RoleName } from '#universal/permissions.ts'
 
-export async function requirePageSession(
-	request: Request,
-): Promise<Response | null> {
-	const { session } = await readAuthSessionResult(request)
-	if (!session) {
-		return redirectToLogin(request)
-	}
+export const requirePageSession = Effect.fn('page-auth.requirePageSession')(
+	function* (request: Request): Effect.fn.Return<Response | null, unknown> {
+		const { session } = yield* legacy(
+			'auth-session.readAuthSessionResult',
+			() => readAuthSessionResult(request),
+		)
+		if (!session) {
+			return redirectToLogin(request)
+		}
 
-	return null
-}
+		return null
+	},
+)
 
-export async function requireAuthenticatedPageUser(
+export const requireAuthenticatedPageUser = Effect.fn(
+	'page-auth.requireAuthenticatedPageUser',
+)(function* (
 	request: Request,
 	env: Env,
 	options: { redirectTo?: string; resourceRequest?: Request } = {},
-): Promise<AuthenticatedAppUser | Response> {
-	const { session } = await readAuthSessionResult(request)
+): Effect.fn.Return<AuthenticatedAppUser | Response, unknown> {
+	const { session } = yield* legacy('auth-session.readAuthSessionResult', () =>
+		readAuthSessionResult(request),
+	)
 	if (!session) {
 		return redirectToLogin(request, options)
 	}
 
-	const user = await readAuthenticatedAppUser(request, env, {
-		prefetchFeatureFlags: true,
-		resourceRequest: options.resourceRequest,
-	})
+	const user = yield* legacy(
+		'authenticated-user.readAuthenticatedAppUser',
+		() =>
+			readAuthenticatedAppUser(request, env, {
+				prefetchFeatureFlags: true,
+				resourceRequest: options.resourceRequest,
+			}),
+	)
 	if (user) {
 		return user
 	}
 
-	const resolved = await loadResolvedRequestAuth(request, env)
+	const resolved = yield* loadResolvedRequestAuth(request, env)
 	if (resolved.user?.accountDeleting) {
 		return redirectToLogin(request, {
 			...options,
-			setCookie: await destroyAuthCookie(isSecureRequest(request)),
+			setCookie: yield* legacy('auth-session.destroyAuthCookie', () =>
+				destroyAuthCookie(isSecureRequest(request)),
+			),
 		})
 	}
 
-	return redirectToLoginWhenUnauthenticated(request, env, options)
-}
+	return yield* legacy('auth-redirect.redirectToLoginWhenUnauthenticated', () =>
+		redirectToLoginWhenUnauthenticated(request, env, options),
+	)
+})
 
-export async function requirePageUserWithRole(
+export const requirePageUserWithRole = Effect.fn(
+	'page-auth.requirePageUserWithRole',
+)(function* (
 	request: Request,
 	env: Env,
 	role: RoleName,
-): Promise<AuthenticatedAppUser | Response> {
-	try {
-		return await requireUserWithRole(request, env, role, {
+): Effect.fn.Return<AuthenticatedAppUser | Response, unknown> {
+	return yield* Effect.gen(function* () {
+		return yield* requireUserWithRole(request, env, role, {
 			prefetchFeatureFlags: true,
 		})
-	} catch (error) {
-		if (error instanceof Response) {
-			return error
-		}
-		throw error
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				const error = Cause.squash(cause)
+				if (error instanceof Response) {
+					return error
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})

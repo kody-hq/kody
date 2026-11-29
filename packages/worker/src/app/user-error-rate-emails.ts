@@ -1,3 +1,12 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	d1,
+	kv as callKv,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { redactKodyCredentials } from '@kody-internal/shared/api-token-format.ts'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -60,11 +69,13 @@ export type UserErrorRateEmailResult =
 	| { status: 'no_warnings' }
 	| { status: 'notified'; emailedUsers: number }
 
-export async function sendUserErrorRateEmails(input: {
+export const sendUserErrorRateEmails = Effect.fn(
+	'user-error-rate-emails.sendUserErrorRateEmails',
+)(function* (input: {
 	env: Env
 	now?: Date
-}): Promise<UserErrorRateEmailResult> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<UserErrorRateEmailResult, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	if (!input.env.BUNDLE_ARTIFACTS_KV) {
 		return { status: 'skipped', reason: 'no_kv' }
 	}
@@ -74,8 +85,11 @@ export async function sendUserErrorRateEmails(input: {
 	}
 
 	const month = utcMonthKey(now)
-	const candidates = await input.env.APP_DB.prepare(
-		`SELECT u.stable_user_id, ${personalOrgIdSql} AS org_id, u.email,
+	const candidates = yield* d1(
+		'user-error-rate-emails.sendUserErrorRateEmails.all',
+		() =>
+			input.env.APP_DB.prepare(
+				`SELECT u.stable_user_id, ${personalOrgIdSql} AS org_id, u.email,
 		        SUM(r.event_count) AS event_count,
 		        SUM(r.error_count) AS error_count
 		 FROM usage_rollups r
@@ -88,14 +102,15 @@ export async function sendUserErrorRateEmails(input: {
 		 HAVING SUM(r.error_count) >= ?
 		 ORDER BY SUM(r.error_count) DESC
 		 LIMIT ?`,
-	)
-		.bind(
-			month,
-			...observeOnlyUsageEventTypes,
-			userErrorRateMinErrors,
-			userErrorRateEmailSweepLimit,
-		)
-		.all<ErrorRateCandidate>()
+			)
+				.bind(
+					month,
+					...observeOnlyUsageEventTypes,
+					userErrorRateMinErrors,
+					userErrorRateEmailSweepLimit,
+				)
+				.all<ErrorRateCandidate>(),
+	).pipe(Effect.mapError(outboundCause))
 
 	const rows = candidates.results ?? []
 	let emailedUsers = 0
@@ -108,7 +123,7 @@ export async function sendUserErrorRateEmails(input: {
 		) {
 			continue
 		}
-		const sent = await sendOneUserErrorRateEmail({
+		const sent = yield* sendOneUserErrorRateEmail({
 			env: input.env,
 			emailConfig,
 			user: {
@@ -124,80 +139,111 @@ export async function sendUserErrorRateEmails(input: {
 	if (emailedUsers === 0) return { status: 'no_warnings' }
 	console.info('user-error-rate-emailed', { emailedUsers, month })
 	return { status: 'notified', emailedUsers }
-}
+})
 
 /**
  * Most recent open error per package export (or per run name when the run has
  * no package), so the email names what is failing instead of only a count. A
  * lookup failure degrades to the count-only email rather than skipping it.
  */
-async function loadFailingRuns(input: {
-	env: Env
-	appBaseUrl: string
-	userId: string
-	month: string
-}): Promise<Array<UserErrorRateEmailRun>> {
-	let runs: Array<RunRecord>
-	try {
-		const page = await listRunRecords({
-			env: input.env,
-			userId: ownerIdFromStored(input.userId),
-			filter: {
-				status: 'error',
-				since: `${input.month}-01T00:00:00.000Z`,
-				errorTriage: 'open',
-			},
-			limit: userErrorRateEmailRunScanLimit,
-		})
-		runs = page.runs
-	} catch (error) {
-		console.warn('user-error-rate-email-runs-failed', error)
-		return []
-	}
-
-	const seen = new Set<string>()
-	const picked: Array<RunRecord> = []
-	for (const run of runs) {
-		const key = run.packageId
-			? `package:${run.packageId}:${run.surface}:${run.name ?? ''}`
-			: `name:${run.name}`
-		if (seen.has(key)) continue
-		seen.add(key)
-		picked.push(run)
-		if (picked.length >= userErrorRateEmailMaxRuns) break
-	}
-
-	return await Promise.all(
-		picked.map(async (run) => ({
-			label: await failingRunLabel({ env: input.env, run }),
-			error: summarizeRunError(run),
-			runUrl: new URL(
-				`/account/activity/${encodeURIComponent(run.id)}`,
-				input.appBaseUrl,
-			).toString(),
-		})),
-	)
-}
-
-async function failingRunLabel(input: { env: Env; run: RunRecord }) {
-	if (input.run.packageId) {
-		try {
-			const saved = await getSavedPackageByIdInAnyOrg(
-				input.env.APP_DB,
-				input.run.packageId,
+const loadFailingRuns = Effect.fn('user-error-rate-emails.loadFailingRuns')(
+	function* (input: {
+		env: Env
+		appBaseUrl: string
+		userId: string
+		month: string
+	}): Effect.fn.Return<Array<UserErrorRateEmailRun>, unknown> {
+		let runs!: Array<RunRecord>
+		{
+			const outcome1 = yield* Effect.gen(function* () {
+				const page = yield* legacy('service.listRunRecords', () =>
+					listRunRecords({
+						env: input.env,
+						userId: ownerIdFromStored(input.userId),
+						filter: {
+							status: 'error',
+							since: `${input.month}-01T00:00:00.000Z`,
+							errorTriage: 'open',
+						},
+						limit: userErrorRateEmailRunScanLimit,
+					}),
+				)
+				runs = page.runs
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+						const error = Cause.squash(cause)
+						console.warn('user-error-rate-email-runs-failed', error)
+						return ['return', [] as Array<UserErrorRateEmailRun>] as const
+					}),
+				),
 			)
-			if (saved) {
-				const part = packageRunPart(input.run)
-				return part
-					? `Package ${saved.name} (${part})`
-					: `Package ${saved.name}`
-			}
-		} catch (error) {
-			console.warn('user-error-rate-email-package-lookup-failed', error)
+			if (outcome1) return outcome1[1]
 		}
-	}
-	return input.run.name?.trim() || 'A run'
-}
+
+		const seen = new Set<string>()
+		const picked: Array<RunRecord> = []
+		for (const run of runs) {
+			const key = run.packageId
+				? `package:${run.packageId}:${run.surface}:${run.name ?? ''}`
+				: `name:${run.name}`
+			if (seen.has(key)) continue
+			seen.add(key)
+			picked.push(run)
+			if (picked.length >= userErrorRateEmailMaxRuns) break
+		}
+
+		return yield* Effect.forEach(
+			picked,
+			(run: RunRecord) =>
+				Effect.gen(function* () {
+					return yield* Effect.succeed({
+						label: yield* failingRunLabel({ env: input.env, run }),
+						error: summarizeRunError(run),
+						runUrl: new URL(
+							`/account/activity/${encodeURIComponent(run.id)}`,
+							input.appBaseUrl,
+						).toString(),
+					})
+				}),
+			{ concurrency: 'unbounded' },
+		)
+	},
+)
+
+const failingRunLabel = Effect.fn('user-error-rate-emails.failingRunLabel')(
+	function* (input: { env: Env; run: RunRecord }) {
+		if (input.run.packageId) {
+			{
+				const outcome2 = yield* Effect.gen(function* () {
+					const saved = yield* legacy('repo.getSavedPackageByIdInAnyOrg', () =>
+						getSavedPackageByIdInAnyOrg(input.env.APP_DB, input.run.packageId!),
+					)
+					if (saved) {
+						const part = packageRunPart(input.run)
+						return [
+							'return',
+							part
+								? `Package ${saved.name} (${part})`
+								: `Package ${saved.name}`,
+						] as const
+					}
+				}).pipe(
+					Effect.catchCause((cause) =>
+						Effect.gen(function* () {
+							if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+							const error = Cause.squash(cause)
+							console.warn('user-error-rate-email-package-lookup-failed', error)
+						}),
+					),
+				)
+				if (outcome2) return outcome2[1]
+			}
+		}
+		return input.run.name?.trim() || 'A run'
+	},
+)
 
 const packageRunNouns: Record<RunRecord['surface'], string | null> = {
 	export: 'export',
@@ -236,19 +282,26 @@ export function summarizeRunError(run: Pick<RunRecord, 'errorMessage'>) {
 	return `${firstLine.slice(0, userErrorRateEmailErrorMaxLength - 1).trimEnd()}…`
 }
 
-async function sendOneUserErrorRateEmail(input: {
+const sendOneUserErrorRateEmail = Effect.fn(
+	'user-error-rate-emails.sendOneUserErrorRateEmail',
+)(function* (input: {
 	env: Env
 	emailConfig: { appBaseUrl: string; fromEmail: string }
 	user: ErrorRateCandidate
 	month: string
-}): Promise<boolean> {
+}): Effect.fn.Return<boolean, unknown> {
 	const kv = input.env.BUNDLE_ARTIFACTS_KV
 	if (!kv) return false
 	const key = userErrorRateEmailKvKey({
 		userId: input.user.stable_user_id,
 		month: input.month,
 	})
-	if (await kv.get(key)) return false
+	if (
+		yield* callKv('user-error-rate-emails.sendOneUserErrorRateEmail.get', () =>
+			kv.get(key),
+		).pipe(Effect.mapError(outboundCause))
+	)
+		return false
 
 	const activityUrl = new URL(
 		'/account/activity',
@@ -264,7 +317,7 @@ async function sendOneUserErrorRateEmail(input: {
 		supportUrl,
 		errorCount: input.user.error_count,
 		eventCount: input.user.event_count,
-		failingRuns: await loadFailingRuns({
+		failingRuns: yield* loadFailingRuns({
 			env: input.env,
 			appBaseUrl: input.emailConfig.appBaseUrl,
 			userId: input.user.org_id,
@@ -272,28 +325,41 @@ async function sendOneUserErrorRateEmail(input: {
 		}),
 	})
 
-	let sendResult: Awaited<ReturnType<typeof sendGatedTransactionalEmail>>
-	try {
-		sendResult = await sendGatedTransactionalEmail({
-			db: input.env.APP_DB,
-			config: {
-				accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-				apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-				apiToken: input.env.CLOUDFLARE_API_TOKEN,
-			},
-			category: 'holdable',
-			kind: 'error_rate',
-			message: {
-				to: input.user.email,
-				from: input.emailConfig.fromEmail,
-				subject: email.subject,
-				html: email.html,
-				text: email.text,
-			},
-		})
-	} catch (error) {
-		console.warn('user-error-rate-email-send-failed', error)
-		return false
+	let sendResult!: Awaited<ReturnType<typeof sendGatedTransactionalEmail>>
+	{
+		const outcome3 = yield* Effect.gen(function* () {
+			sendResult = yield* legacy(
+				'transactional-send-policy.sendGatedTransactionalEmail',
+				() =>
+					sendGatedTransactionalEmail({
+						db: input.env.APP_DB,
+						config: {
+							accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+							apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+							apiToken: input.env.CLOUDFLARE_API_TOKEN,
+						},
+						category: 'holdable',
+						kind: 'error_rate',
+						message: {
+							to: input.user.email,
+							from: input.emailConfig.fromEmail,
+							subject: email.subject,
+							html: email.html,
+							text: email.text,
+						},
+					}),
+			)
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+					const error = Cause.squash(cause)
+					console.warn('user-error-rate-email-send-failed', error)
+					return ['return', false] as const
+				}),
+			),
+		)
+		if (outcome3) return outcome3[1]
 	}
 	if (!sendResult.ok) {
 		console.warn('user-error-rate-email-send-skipped', {
@@ -302,12 +368,25 @@ async function sendOneUserErrorRateEmail(input: {
 		return false
 	}
 
-	try {
-		await kv.put(key, String(Date.now()), {
-			expirationTtl: userErrorRateEmailClaimTtlSeconds,
+	yield* Effect.gen(function* () {
+		yield* Effect.gen(function* () {
+			const arg1 = String(yield* Clock.currentTimeMillis)
+			return yield* callKv(
+				'user-error-rate-emails.sendOneUserErrorRateEmail.put',
+				() =>
+					kv.put(key, arg1, {
+						expirationTtl: userErrorRateEmailClaimTtlSeconds,
+					}),
+			).pipe(Effect.mapError(outboundCause))
 		})
-	} catch (error) {
-		console.warn('user-error-rate-email-claim-failed', error)
-	}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				const error = Cause.squash(cause)
+				console.warn('user-error-rate-email-claim-failed', error)
+			}),
+		),
+	)
 	return true
-}
+})

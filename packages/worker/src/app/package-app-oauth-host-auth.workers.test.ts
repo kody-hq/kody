@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { env, exports } from 'cloudflare:workers'
 import { beforeEach, expect, test } from 'vitest'
@@ -58,20 +59,24 @@ test('shared-host logout clears only the requesting app session', async () => {
 
 	const expiresAt = Date.now() + 60 * 60 * 1000
 	const session = { stableUserId, username: ownerUsername }
-	const cookiesA = await createPackageAppSessionCookie({
-		env,
-		session,
-		slug: 'notes',
-		secure: true,
-		expiresAt,
-	})
-	const cookiesB = await createPackageAppSessionCookie({
-		env,
-		session,
-		slug: 'worlds',
-		secure: true,
-		expiresAt,
-	})
+	const cookiesA = await runEdge(
+		createPackageAppSessionCookie({
+			env,
+			session,
+			slug: 'notes',
+			secure: true,
+			expiresAt,
+		}),
+	)
+	const cookiesB = await runEdge(
+		createPackageAppSessionCookie({
+			env,
+			session,
+			slug: 'worlds',
+			secure: true,
+			expiresAt,
+		}),
+	)
 	const pairA = cookiesA[0]?.split(';')[0] ?? ''
 	const pairB = cookiesB[0]?.split(';')[0] ?? ''
 	const cookieHeader = `${pairA}; ${pairB}`
@@ -111,22 +116,26 @@ test('shared-host logout clears only the requesting app session', async () => {
 
 	const remaining = remainingCookiesAfterLogout(cookieHeader, logout)
 	await expect(
-		readPackageAppSession({
-			request: new Request(`${ownerPackageAppOrigin}/packages/notes`, {
-				headers: { Cookie: remaining },
+		runEdge(
+			readPackageAppSession({
+				request: new Request(`${ownerPackageAppOrigin}/packages/notes`, {
+					headers: { Cookie: remaining },
+				}),
+				env,
+				slug: 'notes',
 			}),
-			env,
-			slug: 'notes',
-		}),
+		),
 	).resolves.toBeNull()
 	await expect(
-		readPackageAppSession({
-			request: new Request(`${ownerPackageAppOrigin}/packages/worlds`, {
-				headers: { Cookie: remaining },
+		runEdge(
+			readPackageAppSession({
+				request: new Request(`${ownerPackageAppOrigin}/packages/worlds`, {
+					headers: { Cookie: remaining },
+				}),
+				env,
+				slug: 'worlds',
 			}),
-			env,
-			slug: 'worlds',
-		}),
+		),
 	).resolves.toMatchObject({ session })
 })
 
@@ -135,20 +144,24 @@ test('shared-host logout prefers Referer leaf over a sibling ?app=', async () =>
 	configureOrigins()
 	const expiresAt = Date.now() + 60 * 60 * 1000
 	const session = { stableUserId, username: ownerUsername }
-	const cookiesA = await createPackageAppSessionCookie({
-		env,
-		session,
-		slug: 'notes',
-		secure: true,
-		expiresAt,
-	})
-	const cookiesB = await createPackageAppSessionCookie({
-		env,
-		session,
-		slug: 'worlds',
-		secure: true,
-		expiresAt,
-	})
+	const cookiesA = await runEdge(
+		createPackageAppSessionCookie({
+			env,
+			session,
+			slug: 'notes',
+			secure: true,
+			expiresAt,
+		}),
+	)
+	const cookiesB = await runEdge(
+		createPackageAppSessionCookie({
+			env,
+			session,
+			slug: 'worlds',
+			secure: true,
+			expiresAt,
+		}),
+	)
 	const pairA = cookiesA[0]?.split(';')[0] ?? ''
 	const pairB = cookiesB[0]?.split(';')[0] ?? ''
 	const cookieHeader = `${pairA}; ${pairB}`
@@ -166,22 +179,26 @@ test('shared-host logout prefers Referer leaf over a sibling ?app=', async () =>
 	expect(logout.status).toBe(302)
 	const remaining = remainingCookiesAfterLogout(cookieHeader, logout)
 	await expect(
-		readPackageAppSession({
-			request: new Request(`${ownerPackageAppOrigin}/packages/notes`, {
-				headers: { Cookie: remaining },
+		runEdge(
+			readPackageAppSession({
+				request: new Request(`${ownerPackageAppOrigin}/packages/notes`, {
+					headers: { Cookie: remaining },
+				}),
+				env,
+				slug: 'notes',
 			}),
-			env,
-			slug: 'notes',
-		}),
+		),
 	).resolves.toBeNull()
 	await expect(
-		readPackageAppSession({
-			request: new Request(`${ownerPackageAppOrigin}/packages/worlds`, {
-				headers: { Cookie: remaining },
+		runEdge(
+			readPackageAppSession({
+				request: new Request(`${ownerPackageAppOrigin}/packages/worlds`, {
+					headers: { Cookie: remaining },
+				}),
+				env,
+				slug: 'worlds',
 			}),
-			env,
-			slug: 'worlds',
-		}),
+		),
 	).resolves.toMatchObject({ session })
 })
 
@@ -189,13 +206,15 @@ test('shared-host logout without Referer does not guess a per-app cookie', async
 	resetIsolateState()
 	configureOrigins()
 	const expiresAt = Date.now() + 60 * 60 * 1000
-	const cookies = await createPackageAppSessionCookie({
-		env,
-		session: { stableUserId, username: ownerUsername },
-		slug: 'notes',
-		secure: true,
-		expiresAt,
-	})
+	const cookies = await runEdge(
+		createPackageAppSessionCookie({
+			env,
+			session: { stableUserId, username: ownerUsername },
+			slug: 'notes',
+			secure: true,
+			expiresAt,
+		}),
+	)
 	const pair = cookies[0]?.split(';')[0] ?? ''
 	const response = await workerFetch(
 		`${ownerPackageAppOrigin}${packageAppOauthPaths.logout}?app=notes&return_to=/`,
@@ -211,13 +230,15 @@ test('shared-host logout without Referer does not guess a per-app cookie', async
 		cleared.some((header) => header.startsWith(`${pair.split('=')[0]}=`)),
 	).toBe(false)
 	await expect(
-		readPackageAppSession({
-			request: new Request(`${ownerPackageAppOrigin}/packages/notes`, {
-				headers: { Cookie: pair },
+		runEdge(
+			readPackageAppSession({
+				request: new Request(`${ownerPackageAppOrigin}/packages/notes`, {
+					headers: { Cookie: pair },
+				}),
+				env,
+				slug: 'notes',
 			}),
-			env,
-			slug: 'notes',
-		}),
+		),
 	).resolves.toMatchObject({
 		session: { stableUserId, username: ownerUsername },
 	})

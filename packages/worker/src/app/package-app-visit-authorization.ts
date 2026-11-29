@@ -1,3 +1,6 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type {
 	RuntimePackageAppIdentity,
@@ -52,7 +55,9 @@ export type AuthorizedPackageAppServe =
  * exactly like that token's `appFetch`. The visitor keeps their live org
  * role; the owner is the org, not the visitor's personal account.
  */
-export async function authorizePackageAppVisitorForOrg(input: {
+export const authorizePackageAppVisitorForOrg = Effect.fn(
+	'package-app-visit-authorization.authorizePackageAppVisitorForOrg',
+)(function* (input: {
 	env: Env
 	stableUserId: string
 	issuedAt: number
@@ -61,8 +66,8 @@ export async function authorizePackageAppVisitorForOrg(input: {
 	kodyId?: string
 	/** The agent credential the visit session carries, when it has one. */
 	credential?: AppVisitSessionCredential | null
-}): Promise<AuthorizedPackageAppServe> {
-	const person = await resolvePackageAppOwnerByStableUserId({
+}): Effect.fn.Return<AuthorizedPackageAppServe, unknown> {
+	const person = yield* resolvePackageAppOwnerByStableUserId({
 		env: input.env,
 		stableUserId: input.stableUserId,
 		issuedAt: input.issuedAt,
@@ -71,7 +76,7 @@ export async function authorizePackageAppVisitorForOrg(input: {
 	const credential = input.credential ?? null
 	if (
 		credential &&
-		!(await packageAppSessionCredentialIsLive({
+		!(yield* packageAppSessionCredentialIsLive({
 			env: input.env,
 			stableUserId: input.stableUserId,
 			credential,
@@ -84,12 +89,14 @@ export async function authorizePackageAppVisitorForOrg(input: {
 		userId: personIdFromStored(input.stableUserId),
 		username: person.username,
 	}
-	const visit = await authorizeAppVisit({
-		env: input.env,
-		callerRequest: visitSessionRequestFor(viewer, credential),
-		ownerHandle: input.handle,
-		appSlug: input.kodyId,
-	})
+	const visit = yield* legacy('authorize.authorizeAppVisit', () =>
+		authorizeAppVisit({
+			env: input.env,
+			callerRequest: visitSessionRequestFor(viewer, credential),
+			ownerHandle: input.handle,
+			appSlug: input.kodyId,
+		}),
+	)
 	if (visit.kind === 'not-found') return { kind: 'session-required' }
 	if (visit.kind === 'forbidden') {
 		return {
@@ -119,7 +126,7 @@ export async function authorizePackageAppVisitorForOrg(input: {
 		sessionIssuedAt: input.issuedAt,
 		agent: credential !== null,
 	}
-}
+})
 
 /** What a realtime socket opened from this session needs to be re-authorized. */
 export function packageAppVisitSessionFor(input: {
@@ -148,16 +155,19 @@ export type PackageAppVisitSessionStatus = 'live' | 'expired' | 'revoked'
  * or an outside visitor's "Run as me" approval is removed, or once its slug
  * names a different app.
  */
-export async function checkPackageAppVisitSession(input: {
+export const checkPackageAppVisitSession = Effect.fn(
+	'package-app-visit-authorization.checkPackageAppVisitSession',
+)(function* (input: {
 	env: Env
 	session: RuntimePackageAppVisitSession
 	/** Saved package the socket runs; the session's slug must still name it. */
 	appId: string
 	now?: number
-}): Promise<PackageAppVisitSessionStatus> {
+}): Effect.fn.Return<PackageAppVisitSessionStatus, unknown> {
 	const { session } = input
-	if (session.expiresAt <= (input.now ?? Date.now())) return 'expired'
-	const authorized = await authorizePackageAppVisitorForOrg({
+	if (session.expiresAt <= (input.now ?? (yield* Clock.currentTimeMillis)))
+		return 'expired'
+	const authorized = yield* authorizePackageAppVisitorForOrg({
 		env: input.env,
 		stableUserId: session.stableUserId,
 		issuedAt: session.issuedAt,
@@ -171,4 +181,4 @@ export async function checkPackageAppVisitSession(input: {
 		!authorized.needsRunConsent
 		? 'live'
 		: 'revoked'
-}
+})

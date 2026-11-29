@@ -1,3 +1,9 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	checkRateLimit,
 	releaseRateLimit,
@@ -57,41 +63,53 @@ export const sentryTunnelRateLimitConfig: RateLimitConfig = {
  * Uses Cloudflare's per-location rate-limit binding when deployed, keeping a
  * D1 fallback for local development, tests, and self-hosted configs.
  */
-async function checkBoundRateLimit(
-	limiter: RateLimit | undefined,
-	db: D1Database,
-	key: string,
-	config: RateLimitConfig,
-): Promise<RateLimitResult> {
-	if (!limiter) {
-		return checkRateLimit(db, key, config)
-	}
-	const result = await limiter.limit({ key })
-	return result.success
-		? { allowed: true, retryAfterSeconds: null }
-		: { allowed: false, retryAfterSeconds: config.windowSeconds }
-}
+const checkBoundRateLimit = Effect.fn('rate-limit.checkBoundRateLimit')(
+	function* (
+		limiter: RateLimit | undefined,
+		db: D1Database,
+		key: string,
+		config: RateLimitConfig,
+	): Effect.fn.Return<RateLimitResult, unknown> {
+		if (!limiter) {
+			return yield* legacy('rate-limit.checkRateLimit', () =>
+				checkRateLimit(db, key, config),
+			)
+		}
+		const result = yield* outbound(
+			'rate-limit.checkBoundRateLimit.limit',
+			() => limiter.limit({ key }),
+			{ timeout: '30 seconds' },
+		).pipe(Effect.mapError(outboundCause))
+		return result.success
+			? { allowed: true, retryAfterSeconds: null }
+			: { allowed: false, retryAfterSeconds: config.windowSeconds }
+	},
+)
 
-export async function checkAuthRateLimit(
-	env: AuthRateLimitEnv,
-	key: string,
-): Promise<RateLimitResult> {
-	return checkBoundRateLimit(
-		env.AUTH_RATE_LIMITER,
-		env.APP_DB,
-		key,
-		authRateLimitConfig,
-	)
-}
+export const checkAuthRateLimit = Effect.fn('rate-limit.checkAuthRateLimit')(
+	function* (
+		env: AuthRateLimitEnv,
+		key: string,
+	): Effect.fn.Return<RateLimitResult, unknown> {
+		return yield* checkBoundRateLimit(
+			env.AUTH_RATE_LIMITER,
+			env.APP_DB,
+			key,
+			authRateLimitConfig,
+		)
+	},
+)
 
-export async function checkSentryTunnelRateLimit(
+export const checkSentryTunnelRateLimit = Effect.fn(
+	'rate-limit.checkSentryTunnelRateLimit',
+)(function* (
 	env: SentryTunnelRateLimitEnv,
 	key: string,
-): Promise<RateLimitResult> {
-	return checkBoundRateLimit(
+): Effect.fn.Return<RateLimitResult, unknown> {
+	return yield* checkBoundRateLimit(
 		env.SENTRY_TUNNEL_RATE_LIMITER,
 		env.APP_DB,
 		key,
 		sentryTunnelRateLimitConfig,
 	)
-}
+})

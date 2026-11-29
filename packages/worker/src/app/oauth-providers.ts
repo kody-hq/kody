@@ -1,3 +1,9 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { isNonProductionRuntime } from '#app/deployment-env.ts'
 
 /**
@@ -209,15 +215,21 @@ export function generateOauthRandomValue() {
 	return base64UrlEncode(bytes)
 }
 
-export async function createPkceCodeChallenge(codeVerifier: string) {
-	const digest = await crypto.subtle.digest(
-		'SHA-256',
-		new TextEncoder().encode(codeVerifier),
-	)
+export const createPkceCodeChallenge = Effect.fn(
+	'oauth-providers.createPkceCodeChallenge',
+)(function* (codeVerifier: string) {
+	const digest = yield* outbound(
+		'oauth-providers.createPkceCodeChallenge.digest',
+		() =>
+			crypto.subtle.digest('SHA-256', new TextEncoder().encode(codeVerifier)),
+		{ timeout: '10 seconds' },
+	).pipe(Effect.mapError(outboundCause))
 	return base64UrlEncode(new Uint8Array(digest))
-}
+})
 
-export async function buildAuthorizeRedirectUrl(input: {
+export const buildAuthorizeRedirectUrl = Effect.fn(
+	'oauth-providers.buildAuthorizeRedirectUrl',
+)(function* (input: {
 	env: OauthProviderEnv
 	provider: OauthProviderId
 	state: string
@@ -227,7 +239,9 @@ export async function buildAuthorizeRedirectUrl(input: {
 	const { env, provider, state, codeVerifier, redirectUri } = input
 	const config = getOauthClientConfig(env, provider)
 	if (!config) {
-		throw new Error(`OAuth provider not configured: ${provider}`)
+		return yield* Effect.fail(
+			new Error(`OAuth provider not configured: ${provider}`),
+		)
 	}
 
 	if (isMockOauthProvider(env, provider)) {
@@ -247,12 +261,12 @@ export async function buildAuthorizeRedirectUrl(input: {
 	if (definition.usesPkce) {
 		authorizeUrl.searchParams.set(
 			'code_challenge',
-			await createPkceCodeChallenge(codeVerifier),
+			yield* createPkceCodeChallenge(codeVerifier),
 		)
 		authorizeUrl.searchParams.set('code_challenge_method', 'S256')
 	}
 	return authorizeUrl.toString()
-}
+})
 
 // A hung provider endpoint must not pin the callback request open for the
 // Worker's full wall-time budget.
@@ -265,7 +279,9 @@ export class OauthProviderRequestError extends Error {
 	}
 }
 
-async function exchangeCodeForAccessToken(input: {
+const exchangeCodeForAccessToken = Effect.fn(
+	'oauth-providers.exchangeCodeForAccessToken',
+)(function* (input: {
 	env: OauthProviderEnv
 	provider: OauthProviderId
 	code: string
@@ -275,8 +291,10 @@ async function exchangeCodeForAccessToken(input: {
 	const { env, provider, code, codeVerifier, redirectUri } = input
 	const config = getOauthClientConfig(env, provider)
 	if (!config) {
-		throw new OauthProviderRequestError(
-			`OAuth provider not configured: ${provider}`,
+		return yield* Effect.fail(
+			new OauthProviderRequestError(
+				`OAuth provider not configured: ${provider}`,
+			),
 		)
 	}
 	const definition = oauthProviderDefinitions[provider]
@@ -303,13 +321,24 @@ async function exchangeCodeForAccessToken(input: {
 		body.set('client_secret', config.clientSecret)
 	}
 
-	const response = await fetch(definition.tokenEndpoint, {
-		method: 'POST',
-		headers,
-		body: body.toString(),
-		signal: AbortSignal.timeout(providerRequestTimeoutMs),
-	})
-	const payload = (await response.json().catch(() => null)) as Record<
+	const response = yield* outbound(
+		'oauth-providers.exchangeCodeForAccessToken.fetch',
+		(signal) =>
+			fetch(definition.tokenEndpoint, {
+				method: 'POST',
+				headers,
+				body: body.toString(),
+				signal,
+			}),
+		{ timeout: providerRequestTimeoutMs },
+	).pipe(Effect.mapError(outboundCause))
+	const payload = (yield* outbound(
+		'oauth-providers.exchangeCodeForAccessToken.json',
+		() => response.json(),
+		{ timeout: '30 seconds' },
+	)
+		.pipe(Effect.mapError(outboundCause))
+		.pipe(Effect.catch(() => Effect.succeed(null)))) as Record<
 		string,
 		unknown
 	> | null
@@ -318,30 +347,45 @@ async function exchangeCodeForAccessToken(input: {
 			? payload.access_token
 			: null
 	if (!response.ok || !accessToken) {
-		throw new OauthProviderRequestError(
-			`OAuth token exchange failed for ${provider} (status ${response.status}).`,
+		return yield* Effect.fail(
+			new OauthProviderRequestError(
+				`OAuth token exchange failed for ${provider} (status ${response.status}).`,
+			),
 		)
 	}
 	return accessToken
-}
+})
 
-async function fetchProviderJson(url: string, accessToken: string) {
-	const response = await fetch(url, {
-		headers: {
-			Authorization: `Bearer ${accessToken}`,
-			Accept: 'application/json',
-			// GitHub's API rejects requests without a User-Agent.
-			'User-Agent': 'kody',
-		},
-		signal: AbortSignal.timeout(providerRequestTimeoutMs),
-	})
-	if (!response.ok) {
-		throw new OauthProviderRequestError(
-			`OAuth profile request failed (${url}, status ${response.status}).`,
-		)
-	}
-	return (await response.json()) as unknown
-}
+const fetchProviderJson = Effect.fn('oauth-providers.fetchProviderJson')(
+	function* (url: string, accessToken: string) {
+		const response = yield* outbound(
+			'oauth-providers.fetchProviderJson.fetch',
+			(signal) =>
+				fetch(url, {
+					headers: {
+						Authorization: `Bearer ${accessToken}`,
+						Accept: 'application/json',
+						// GitHub's API rejects requests without a User-Agent.
+						'User-Agent': 'kody',
+					},
+					signal,
+				}),
+			{ timeout: providerRequestTimeoutMs },
+		).pipe(Effect.mapError(outboundCause))
+		if (!response.ok) {
+			return yield* Effect.fail(
+				new OauthProviderRequestError(
+					`OAuth profile request failed (${url}, status ${response.status}).`,
+				),
+			)
+		}
+		return (yield* outbound(
+			'oauth-providers.fetchProviderJson.json',
+			() => response.json(),
+			{ timeout: '30 seconds' },
+		).pipe(Effect.mapError(outboundCause))) as unknown
+	},
+)
 
 function readString(record: unknown, key: string) {
 	if (!record || typeof record !== 'object') return null
@@ -349,110 +393,129 @@ function readString(record: unknown, key: string) {
 	return typeof value === 'string' && value.length > 0 ? value : null
 }
 
-async function fetchGithubProfile(accessToken: string): Promise<OauthProfile> {
-	const user = await fetchProviderJson(
-		'https://api.github.com/user',
-		accessToken,
-	)
-	const providerUserId =
-		user && typeof user === 'object' && 'id' in user
-			? String((user as Record<string, unknown>).id ?? '')
-			: ''
-	if (!providerUserId) {
-		throw new OauthProviderRequestError('GitHub profile is missing an id.')
-	}
-
-	let email: string | null = null
-	let emailVerified = false
-	try {
-		const emails = await fetchProviderJson(
-			'https://api.github.com/user/emails',
+const fetchGithubProfile = Effect.fn('oauth-providers.fetchGithubProfile')(
+	function* (accessToken: string): Effect.fn.Return<OauthProfile, unknown> {
+		const user = yield* fetchProviderJson(
+			'https://api.github.com/user',
 			accessToken,
 		)
-		if (Array.isArray(emails)) {
-			const primaryVerified = emails.find(
-				(entry) =>
-					entry &&
-					typeof entry === 'object' &&
-					(entry as Record<string, unknown>).primary === true &&
-					(entry as Record<string, unknown>).verified === true,
+		const providerUserId =
+			user && typeof user === 'object' && 'id' in user
+				? String((user as Record<string, unknown>).id ?? '')
+				: ''
+		if (!providerUserId) {
+			return yield* Effect.fail(
+				new OauthProviderRequestError('GitHub profile is missing an id.'),
 			)
-			email = readString(primaryVerified, 'email')
-			emailVerified = Boolean(email)
 		}
-	} catch {
-		// The user:email scope can be revoked per-user; fall back to the
-		// public profile email (unverified).
-	}
-	if (!email) {
-		email = readString(user, 'email')
-		emailVerified = false
-	}
 
-	return {
-		providerUserId,
-		email,
-		emailVerified,
-		username: readString(user, 'login'),
-		displayName: readString(user, 'name') ?? readString(user, 'login'),
-	}
-}
-
-async function fetchGoogleProfile(accessToken: string): Promise<OauthProfile> {
-	const user = await fetchProviderJson(
-		'https://openidconnect.googleapis.com/v1/userinfo',
-		accessToken,
-	)
-	const providerUserId = readString(user, 'sub')
-	if (!providerUserId) {
-		throw new OauthProviderRequestError('Google profile is missing a subject.')
-	}
-	const email = readString(user, 'email')
-	const emailVerified =
-		Boolean(email) &&
-		Boolean(
-			user &&
-			typeof user === 'object' &&
-			(user as Record<string, unknown>).email_verified === true,
+		let email: string | null = null
+		let emailVerified = false
+		yield* Effect.gen(function* () {
+			const emails = yield* fetchProviderJson(
+				'https://api.github.com/user/emails',
+				accessToken,
+			)
+			if (Array.isArray(emails)) {
+				const primaryVerified = emails.find(
+					(entry) =>
+						entry &&
+						typeof entry === 'object' &&
+						(entry as Record<string, unknown>).primary === true &&
+						(entry as Record<string, unknown>).verified === true,
+				)
+				email = readString(primaryVerified, 'email')
+				emailVerified = Boolean(email)
+			}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+					// The user:email scope can be revoked per-user; fall back to the
+					// public profile email (unverified).
+				}),
+			),
 		)
-	return {
-		providerUserId,
-		email,
-		emailVerified,
-		username: null,
-		displayName: readString(user, 'name'),
-	}
-}
+		if (!email) {
+			email = readString(user, 'email')
+			emailVerified = false
+		}
 
-async function fetchDiscordProfile(accessToken: string): Promise<OauthProfile> {
-	const user = await fetchProviderJson(
-		'https://discord.com/api/v10/users/@me',
-		accessToken,
-	)
-	const providerUserId = readString(user, 'id')
-	if (!providerUserId) {
-		throw new OauthProviderRequestError('Discord profile is missing an id.')
-	}
-	const email = readString(user, 'email')
-	const emailVerified =
-		Boolean(email) &&
-		Boolean(
-			user &&
-			typeof user === 'object' &&
-			(user as Record<string, unknown>).verified === true,
+		return {
+			providerUserId,
+			email,
+			emailVerified,
+			username: readString(user, 'login'),
+			displayName: readString(user, 'name') ?? readString(user, 'login'),
+		}
+	},
+)
+
+const fetchGoogleProfile = Effect.fn('oauth-providers.fetchGoogleProfile')(
+	function* (accessToken: string): Effect.fn.Return<OauthProfile, unknown> {
+		const user = yield* fetchProviderJson(
+			'https://openidconnect.googleapis.com/v1/userinfo',
+			accessToken,
 		)
-	return {
-		providerUserId,
-		email,
-		emailVerified,
-		username: readString(user, 'username'),
-		displayName:
-			readString(user, 'global_name') ?? readString(user, 'username'),
-	}
-}
+		const providerUserId = readString(user, 'sub')
+		if (!providerUserId) {
+			return yield* Effect.fail(
+				new OauthProviderRequestError('Google profile is missing a subject.'),
+			)
+		}
+		const email = readString(user, 'email')
+		const emailVerified =
+			Boolean(email) &&
+			Boolean(
+				user &&
+				typeof user === 'object' &&
+				(user as Record<string, unknown>).email_verified === true,
+			)
+		return {
+			providerUserId,
+			email,
+			emailVerified,
+			username: null,
+			displayName: readString(user, 'name'),
+		}
+	},
+)
 
-async function fetchXProfile(accessToken: string): Promise<OauthProfile> {
-	const payload = await fetchProviderJson(
+const fetchDiscordProfile = Effect.fn('oauth-providers.fetchDiscordProfile')(
+	function* (accessToken: string): Effect.fn.Return<OauthProfile, unknown> {
+		const user = yield* fetchProviderJson(
+			'https://discord.com/api/v10/users/@me',
+			accessToken,
+		)
+		const providerUserId = readString(user, 'id')
+		if (!providerUserId) {
+			return yield* Effect.fail(
+				new OauthProviderRequestError('Discord profile is missing an id.'),
+			)
+		}
+		const email = readString(user, 'email')
+		const emailVerified =
+			Boolean(email) &&
+			Boolean(
+				user &&
+				typeof user === 'object' &&
+				(user as Record<string, unknown>).verified === true,
+			)
+		return {
+			providerUserId,
+			email,
+			emailVerified,
+			username: readString(user, 'username'),
+			displayName:
+				readString(user, 'global_name') ?? readString(user, 'username'),
+		}
+	},
+)
+
+const fetchXProfile = Effect.fn('oauth-providers.fetchXProfile')(function* (
+	accessToken: string,
+): Effect.fn.Return<OauthProfile, unknown> {
+	const payload = yield* fetchProviderJson(
 		'https://api.x.com/2/users/me?user.fields=confirmed_email',
 		accessToken,
 	)
@@ -462,7 +525,9 @@ async function fetchXProfile(accessToken: string): Promise<OauthProfile> {
 			: null
 	const providerUserId = readString(data, 'id')
 	if (!providerUserId) {
-		throw new OauthProviderRequestError('X profile is missing an id.')
+		return yield* Effect.fail(
+			new OauthProviderRequestError('X profile is missing an id.'),
+		)
 	}
 	const email = readString(data, 'confirmed_email')
 	return {
@@ -473,37 +538,44 @@ async function fetchXProfile(accessToken: string): Promise<OauthProfile> {
 		username: readString(data, 'username'),
 		displayName: readString(data, 'name') ?? readString(data, 'username'),
 	}
-}
+})
 
 /**
  * Runs the code-for-token exchange and profile fetch for a callback. In mock
  * mode this returns the canned profile without any network access.
  */
-export async function resolveOauthProfile(input: {
+export const resolveOauthProfile = Effect.fn(
+	'oauth-providers.resolveOauthProfile',
+)(function* (input: {
 	env: OauthProviderEnv
 	provider: OauthProviderId
 	code: string
 	codeVerifier: string
 	redirectUri: string
-}): Promise<{ profile: OauthProfile; accessToken: string | null }> {
+}): Effect.fn.Return<
+	{ profile: OauthProfile; accessToken: string | null },
+	unknown
+> {
 	const { env, provider } = input
 	if (isMockOauthProvider(env, provider)) {
 		return { profile: getMockOauthProfile(provider), accessToken: null }
 	}
 
-	const accessToken = await exchangeCodeForAccessToken(input)
+	const accessToken = yield* exchangeCodeForAccessToken(input)
 	switch (provider) {
 		case 'github':
-			return { profile: await fetchGithubProfile(accessToken), accessToken }
+			return { profile: yield* fetchGithubProfile(accessToken), accessToken }
 		case 'google':
-			return { profile: await fetchGoogleProfile(accessToken), accessToken }
+			return { profile: yield* fetchGoogleProfile(accessToken), accessToken }
 		case 'x':
-			return { profile: await fetchXProfile(accessToken), accessToken }
+			return { profile: yield* fetchXProfile(accessToken), accessToken }
 		case 'discord':
-			return { profile: await fetchDiscordProfile(accessToken), accessToken }
+			return { profile: yield* fetchDiscordProfile(accessToken), accessToken }
 		default: {
 			const exhaustiveCheck: never = provider
-			throw new Error(`Unhandled OAuth provider: ${String(exhaustiveCheck)}`)
+			return yield* Effect.fail(
+				new Error(`Unhandled OAuth provider: ${String(exhaustiveCheck)}`),
+			)
 		}
 	}
-}
+})

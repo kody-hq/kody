@@ -1,3 +1,6 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getAppBaseUrl, getPackageAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	lookupVerifiedAppCustomHostnameForPackage,
@@ -25,12 +28,8 @@ import type { PackageAppOauthClientId } from '#app/package-app-oauth-client-id.t
  */
 
 function normalizeCallbackUrl(raw: string): URL | null {
-	let url: URL
-	try {
-		url = new URL(raw)
-	} catch {
-		return null
-	}
+	const url = URL.parse(raw)
+	if (!url) return null
 	if (url.username || url.password) return null
 	if (url.hash) return null
 	if (url.search) return null
@@ -55,15 +54,17 @@ function pushCallbackUrls(allowed: Array<string>, origin: string) {
 	}
 }
 
-export async function listAllowedPackageAppOauthRedirectUris(input: {
+export const listAllowedPackageAppOauthRedirectUris = Effect.fn(
+	'package-app-oauth-redirect-uris.listAllowedPackageAppOauthRedirectUris',
+)(function* (input: {
 	env: Env
 	client: PackageAppOauthClientId
 	requestUrl?: string | URL | null
-}): Promise<Array<string>> {
+}): Effect.fn.Return<Array<string>, unknown> {
 	const allowed: Array<string> = []
 	const packageAppOrigin = getPackageAppBaseUrl({ env: input.env })
 	if (packageAppOrigin) {
-		try {
+		yield* Effect.sync(() => {
 			const subdomain = new URL(
 				buildPackageAppSubdomainUrl({
 					packageAppOrigin,
@@ -78,14 +79,19 @@ export async function listAllowedPackageAppOauthRedirectUris(input: {
 				kodyId: input.client.kodyId,
 			})
 			if (appHostOrigin) pushCallbackUrls(allowed, appHostOrigin)
-		} catch {
-			// Ignore unparsable package-app origin.
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+					// Ignore unparsable package-app origin.
+				}),
+			),
+		)
 	} else {
 		// Preview and other non-production envs leave PACKAGE_APP_BASE_URL
 		// unset and serve package apps inline on the app origin. Consent still
 		// needs an allowlisted callback on that same origin.
-		try {
+		yield* Effect.sync(() => {
 			const appOrigin = new URL(
 				getAppBaseUrl({
 					env: input.env,
@@ -93,45 +99,60 @@ export async function listAllowedPackageAppOauthRedirectUris(input: {
 				}),
 			).origin
 			pushCallbackUrls(allowed, appOrigin)
-		} catch {
-			// Ignore unparsable app origin.
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+					// Ignore unparsable app origin.
+				}),
+			),
+		)
 	}
 
-	const appMapping = await lookupVerifiedAppCustomHostnameForPackage({
-		db: input.env.APP_DB,
-		username: input.client.username,
-		kodyId: input.client.kodyId,
-	})
+	const appMapping = yield* legacy(
+		'lookup.lookupVerifiedAppCustomHostnameForPackage',
+		() =>
+			lookupVerifiedAppCustomHostnameForPackage({
+				db: input.env.APP_DB,
+				username: input.client.username,
+				kodyId: input.client.kodyId,
+			}),
+	)
 	if (appMapping) {
 		pushCallbackUrls(allowed, `https://${appMapping.hostname}`)
 	}
 
-	const orgMapping = await lookupVerifiedOrgCustomHostnameForPackage({
-		db: input.env.APP_DB,
-		username: input.client.username,
-		kodyId: input.client.kodyId,
-	})
+	const orgMapping = yield* legacy(
+		'lookup.lookupVerifiedOrgCustomHostnameForPackage',
+		() =>
+			lookupVerifiedOrgCustomHostnameForPackage({
+				db: input.env.APP_DB,
+				username: input.client.username,
+				kodyId: input.client.kodyId,
+			}),
+	)
 	if (orgMapping) {
 		pushCallbackUrls(allowed, `https://${orgMapping.hostname}`)
 	}
 
 	return allowed
-}
+})
 
-export async function isAllowedPackageAppOauthRedirectUri(input: {
+export const isAllowedPackageAppOauthRedirectUri = Effect.fn(
+	'package-app-oauth-redirect-uris.isAllowedPackageAppOauthRedirectUri',
+)(function* (input: {
 	env: Env
 	client: PackageAppOauthClientId
 	redirectUri: string
 	requestUrl?: string | URL | null
-}): Promise<boolean> {
+}): Effect.fn.Return<boolean, unknown> {
 	const normalized = normalizeCallbackUrl(input.redirectUri)
 	if (!normalized) return false
-	const allowed = await listAllowedPackageAppOauthRedirectUris({
+	const allowed = yield* listAllowedPackageAppOauthRedirectUris({
 		env: input.env,
 		client: input.client,
 		requestUrl: input.requestUrl,
 	})
 	const candidate = normalized.toString().replace(/\/$/, '')
 	return allowed.some((entry) => entry.replace(/\/$/, '') === candidate)
-}
+})

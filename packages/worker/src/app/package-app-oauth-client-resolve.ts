@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	formatPackageAppOauthClientId,
 	parsePackageAppOauthClientId,
@@ -21,11 +23,13 @@ export type ResolvedPackageAppOauthClient = {
 	savedPackage: SavedPackageRecord
 }
 
-export async function resolvePackageAppOauthClient(input: {
+export const resolvePackageAppOauthClient = Effect.fn(
+	'package-app-oauth-client-resolve.resolvePackageAppOauthClient',
+)(function* (input: {
 	env: Env
 	username: string
 	kodyId: string
-}): Promise<ResolvedPackageAppOauthClient | null> {
+}): Effect.fn.Return<ResolvedPackageAppOauthClient | null, unknown> {
 	const parsed = parsePackageAppOauthClientId(
 		formatPackageAppOauthClientId({
 			username: input.username,
@@ -34,17 +38,21 @@ export async function resolvePackageAppOauthClient(input: {
 	)
 	if (!parsed) return null
 
-	const org = await resolvePackageAppOrgOwnerByHandle({
+	const org = yield* resolvePackageAppOrgOwnerByHandle({
 		env: input.env,
 		handle: parsed.username,
 	})
 	if (!org) return null
 
-	const lookup = await resolveSavedPackageForPackageAppSlug({
-		db: input.env.APP_DB,
-		userId: org.userId,
-		slug: parsed.kodyId,
-	})
+	const lookup = yield* legacy(
+		'module-artifacts.resolveSavedPackageForPackageAppSlug',
+		() =>
+			resolveSavedPackageForPackageAppSlug({
+				db: input.env.APP_DB,
+				userId: org.userId,
+				slug: parsed.kodyId,
+			}),
+	)
 	// Require the live leaf: retired slug redirects must not rewrite OAuth
 	// client_id to a different leaf (custom host / grant identity stays bound
 	// to the requested owner/leaf only when that leaf is current).
@@ -61,4 +69,4 @@ export async function resolvePackageAppOauthClient(input: {
 		org,
 		savedPackage: lookup.savedPackage,
 	}
-}
+})

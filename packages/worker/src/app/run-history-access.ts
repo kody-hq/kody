@@ -1,3 +1,6 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import {
 	AuthorizationError,
@@ -9,15 +12,22 @@ import {
  * run summary, charts, and recent runs): the same org-wide `job:read` that
  * `runList` requires. A grant on one job is not enough.
  */
-export async function canReadOrgRunHistory(input: {
-	env: Env
-	request: RequestContext | null
-}) {
-	try {
-		await authorizeOrgWide(input, 'job:read')
+export const canReadOrgRunHistory = Effect.fn(
+	'run-history-access.canReadOrgRunHistory',
+)(function* (input: { env: Env; request: RequestContext | null }) {
+	return yield* Effect.gen(function* () {
+		yield* legacy('authorize.authorizeOrgWide', () =>
+			authorizeOrgWide(input, 'job:read'),
+		)
 		return true
-	} catch (error) {
-		if (error instanceof AuthorizationError) return false
-		throw error
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				const error = Cause.squash(cause)
+				if (error instanceof AuthorizationError) return false
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})

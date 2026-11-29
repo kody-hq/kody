@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { createCookie } from 'remix/cookie'
 import { expect, test } from 'vitest'
@@ -18,13 +19,15 @@ function createTestEnv(): Env {
 
 test('ignores unrelated cookies without requiring the package-app cookie secret', async () => {
 	await expect(
-		readPackageAppSession({
-			request: new Request('https://owner.kody.run/packages/notes', {
-				headers: { Cookie: 'kody_session=account-session; theme=dark' },
+		runEdge(
+			readPackageAppSession({
+				request: new Request('https://owner.kody.run/packages/notes', {
+					headers: { Cookie: 'kody_session=account-session; theme=dark' },
+				}),
+				env: {} as Env,
+				slug: 'notes',
 			}),
-			env: {} as Env,
-			slug: 'notes',
-		}),
+		),
 	).resolves.toBeNull()
 })
 
@@ -35,22 +38,26 @@ test('per-app sessions on one host: logout of A leaves B signed in', async () =>
 	const expiresAt = now + 60 * 60 * 1000
 	const session = { stableUserId, username: 'owner' }
 
-	const cookiesA = await createPackageAppSessionCookie({
-		env,
-		session,
-		slug: 'notes',
-		secure: true,
-		expiresAt,
-		now,
-	})
-	const cookiesB = await createPackageAppSessionCookie({
-		env,
-		session,
-		slug: 'worlds',
-		secure: true,
-		expiresAt,
-		now: now + 1,
-	})
+	const cookiesA = await runEdge(
+		createPackageAppSessionCookie({
+			env,
+			session,
+			slug: 'notes',
+			secure: true,
+			expiresAt,
+			now,
+		}),
+	)
+	const cookiesB = await runEdge(
+		createPackageAppSessionCookie({
+			env,
+			session,
+			slug: 'worlds',
+			secure: true,
+			expiresAt,
+			now: now + 1,
+		}),
+	)
 	const pairA = cookiesA[0]?.split(';')[0] ?? ''
 	const pairB = cookiesB[0]?.split(';')[0] ?? ''
 	expect(pairA).toMatch(/^__Host-kody_pkg_session_[\w-]+=/)
@@ -62,27 +69,33 @@ test('per-app sessions on one host: logout of A leaves B signed in', async () =>
 		headers: { Cookie: both },
 	})
 	await expect(
-		readPackageAppSession({
-			request: requestBoth,
-			env,
-			slug: 'notes',
-			now,
-		}),
+		runEdge(
+			readPackageAppSession({
+				request: requestBoth,
+				env,
+				slug: 'notes',
+				now,
+			}),
+		),
 	).resolves.toMatchObject({ session })
 	await expect(
-		readPackageAppSession({
-			request: requestBoth,
-			env,
-			slug: 'worlds',
-			now,
-		}),
+		runEdge(
+			readPackageAppSession({
+				request: requestBoth,
+				env,
+				slug: 'worlds',
+				now,
+			}),
+		),
 	).resolves.toMatchObject({ session })
 
-	const clearedA = await destroyPackageAppSessionCookie({
-		env,
-		slug: 'notes',
-		secure: true,
-	})
+	const clearedA = await runEdge(
+		destroyPackageAppSessionCookie({
+			env,
+			slug: 'notes',
+			secure: true,
+		}),
+	)
 	expect(
 		clearedA.some((header) => header.startsWith(`${pairA.split('=')[0]}=`)),
 	).toBe(true)
@@ -100,24 +113,28 @@ test('per-app sessions on one host: logout of A leaves B signed in', async () =>
 		.join('; ')
 
 	await expect(
-		readPackageAppSession({
-			request: new Request('https://owner.kody.run/packages/notes', {
-				headers: { Cookie: remaining },
+		runEdge(
+			readPackageAppSession({
+				request: new Request('https://owner.kody.run/packages/notes', {
+					headers: { Cookie: remaining },
+				}),
+				env,
+				slug: 'notes',
+				now,
 			}),
-			env,
-			slug: 'notes',
-			now,
-		}),
+		),
 	).resolves.toBeNull()
 	await expect(
-		readPackageAppSession({
-			request: new Request('https://owner.kody.run/packages/worlds', {
-				headers: { Cookie: remaining },
+		runEdge(
+			readPackageAppSession({
+				request: new Request('https://owner.kody.run/packages/worlds', {
+					headers: { Cookie: remaining },
+				}),
+				env,
+				slug: 'worlds',
+				now,
 			}),
-			env,
-			slug: 'worlds',
-			now,
-		}),
+		),
 	).resolves.toMatchObject({ session })
 })
 
@@ -148,21 +165,25 @@ test('host-wide pre-per-app cookie names are ignored', async () => {
 		).split(';')[0] ?? ''
 
 	await expect(
-		readPackageAppSession({
-			request: new Request('https://owner.kody.run/packages/notes', {
-				headers: { Cookie: legacyPair },
+		runEdge(
+			readPackageAppSession({
+				request: new Request('https://owner.kody.run/packages/notes', {
+					headers: { Cookie: legacyPair },
+				}),
+				env,
+				slug: 'notes',
+				now,
 			}),
-			env,
-			slug: 'notes',
-			now,
-		}),
+		),
 	).resolves.toBeNull()
 
-	const cleared = await destroyPackageAppSessionCookie({
-		env,
-		slug: 'notes',
-		secure: true,
-	})
+	const cleared = await runEdge(
+		destroyPackageAppSessionCookie({
+			env,
+			slug: 'notes',
+			secure: true,
+		}),
+	)
 	expect(
 		cleared.some((header) => header.startsWith('__Host-kody_pkg_session=')),
 	).toBe(false)
@@ -177,14 +198,16 @@ test('secure requests ignore unprefixed session cookie names a sibling subdomain
 	const now = 1_700_000_000_000
 	const expiresAt = now + 60 * 60 * 1000
 	const session = { stableUserId, username: 'owner' }
-	const [secureSetCookie] = await createPackageAppSessionCookie({
-		env,
-		session,
-		slug: 'notes',
-		secure: true,
-		expiresAt,
-		now,
-	})
+	const [secureSetCookie] = await runEdge(
+		createPackageAppSessionCookie({
+			env,
+			session,
+			slug: 'notes',
+			secure: true,
+			expiresAt,
+			now,
+		}),
+	)
 	const securePair = secureSetCookie?.split(';')[0] ?? ''
 	const separator = securePair.indexOf('=')
 	const secureName = securePair.slice(0, separator)
@@ -192,12 +215,14 @@ test('secure requests ignore unprefixed session cookie names a sibling subdomain
 	const unprefixedName = secureName.replace(/^__Host-/, '')
 	expect(unprefixedName).toMatch(/^kody_pkg_session_[\w-]+$/)
 	const read = (url: string, cookie: string) =>
-		readPackageAppSession({
-			request: new Request(url, { headers: { Cookie: cookie } }),
-			env,
-			slug: 'notes',
-			now,
-		})
+		runEdge(
+			readPackageAppSession({
+				request: new Request(url, { headers: { Cookie: cookie } }),
+				env,
+				slug: 'notes',
+				now,
+			}),
+		)
 
 	await expect(
 		read('https://owner.kody.run/notes', `${unprefixedName}=${signedValue}`),

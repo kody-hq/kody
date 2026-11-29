@@ -1,3 +1,7 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { filesWorkspaceOverride } from '#worker/files/feature.ts'
 /**
  * Per-request feature-flag evaluation cache.
@@ -41,7 +45,7 @@ export type FeatureFlagRequestUser = {
 
 const requestFeatureFlagsStore = new WeakMap<
 	Request,
-	Map<string, Promise<EvaluatedFeatureFlags>>
+	Map<string, Effect.Effect<EvaluatedFeatureFlags, unknown>>
 >()
 
 const orgPathPattern = /^\/@([^/]+)(?:\/|$)/
@@ -50,19 +54,31 @@ const orgPathPattern = /^\/@([^/]+)(?:\/|$)/
 export function featureFlagOrgSlugFromPathname(pathname: string) {
 	const match = orgPathPattern.exec(pathname)
 	if (!match?.[1]) return null
-	try {
-		return decodeURIComponent(match[1]).trim().toLowerCase() || null
-	} catch {
-		return null
-	}
+	return Result.match(
+		Result.try(() => {
+			return decodeURIComponent(match[1]!).trim().toLowerCase() || null
+		}),
+		{
+			onSuccess: (value) => value,
+			onFailure: () => {
+				return null
+			},
+		},
+	)
 }
 
 function requestPathname(request: Request) {
-	try {
-		return new URL(request.url).pathname
-	} catch {
-		return '/'
-	}
+	return Result.match(
+		Result.try(() => {
+			return new URL(request.url).pathname
+		}),
+		{
+			onSuccess: (value) => value,
+			onFailure: () => {
+				return '/'
+			},
+		},
+	)
 }
 
 function defaultFeatureFlags(): EvaluatedFeatureFlags {
@@ -81,25 +97,37 @@ function disabledFeatureFlags(): EvaluatedFeatureFlags {
 	return flags
 }
 
-async function resolveRequestFeatureFlags(
+const resolveRequestFeatureFlags = Effect.fn(
+	'request-feature-flags-cache.resolveRequestFeatureFlags',
+)(function* (
 	env: Env,
 	user: FeatureFlagRequestUser | null,
 	orgSlug: string | null,
-): Promise<EvaluatedFeatureFlags> {
+): Effect.fn.Return<EvaluatedFeatureFlags, unknown> {
 	if (user === null) {
 		return defaultFeatureFlags()
 	}
-	try {
-		const org = orgSlug ? await getOrgBySlug(env.APP_DB, orgSlug) : null
-		const evaluations = await getFeatureFlagEvaluationsForUser(
-			env.APP_DB,
-			user.userId,
-			org ? { orgId: org.id } : null,
+	return yield* Effect.gen(function* () {
+		const org = orgSlug
+			? yield* legacy('repo.getOrgBySlug', () =>
+					getOrgBySlug(env.APP_DB, orgSlug),
+				)
+			: null
+		const evaluations = yield* legacy(
+			'service.getFeatureFlagEvaluationsForUser',
+			() =>
+				getFeatureFlagEvaluationsForUser(
+					env.APP_DB,
+					user.userId,
+					org ? { orgId: org.id } : null,
+				),
 		)
-		await recordFeatureFlagExposures(env, {
-			stableUserId: user.stableUserId,
-			evaluations,
-		})
+		yield* legacy('exposure.recordFeatureFlagExposures', () =>
+			recordFeatureFlagExposures(env, {
+				stableUserId: user.stableUserId,
+				evaluations,
+			}),
+		)
 		const flags = {} as EvaluatedFeatureFlags
 		for (const key of featureFlagKeys) {
 			flags[key] = evaluations[key].enabled
@@ -107,22 +135,33 @@ async function resolveRequestFeatureFlags(
 		flags['files-workspace'] =
 			filesWorkspaceOverride(env) ?? flags['files-workspace']
 		return flags
-	} catch (error) {
-		console.error('Failed to load feature flags for authenticated user:', error)
-		return disabledFeatureFlags()
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				const error = Cause.squash(cause)
+				console.error(
+					'Failed to load feature flags for authenticated user:',
+					error,
+				)
+				return disabledFeatureFlags()
+			}),
+		),
+	)
+})
 
 /**
  * `pathname` is the page being rendered when it differs from `request.url`
  * (the shell server function); it supplies the org context.
  */
-export function loadRequestFeatureFlags(
+export const loadRequestFeatureFlags = Effect.fn(
+	'request-feature-flags-cache.loadRequestFeatureFlags',
+)(function* (
 	request: Request,
 	env: Env,
 	user: FeatureFlagRequestUser | null,
 	pathname: string = requestPathname(request),
-): Promise<EvaluatedFeatureFlags> {
+): Effect.fn.Return<EvaluatedFeatureFlags, unknown> {
 	const orgSlug = featureFlagOrgSlugFromPathname(pathname)
 	let byOrg = requestFeatureFlagsStore.get(request)
 	if (!byOrg) {
@@ -130,24 +169,24 @@ export function loadRequestFeatureFlags(
 		requestFeatureFlagsStore.set(request, byOrg)
 	}
 	const cacheKey = orgSlug ?? ''
-	let promise = byOrg.get(cacheKey)
-	if (!promise) {
-		promise = resolveRequestFeatureFlags(env, user, orgSlug)
-		byOrg.set(cacheKey, promise)
+	let pending = byOrg.get(cacheKey)
+	if (!pending) {
+		pending = yield* Effect.cached(
+			resolveRequestFeatureFlags(env, user, orgSlug),
+		)
+		byOrg.set(cacheKey, pending)
 	}
-	return promise
-}
+	return yield* pending
+})
 
 /**
  * Start flag evaluation for an authenticated first-party HTML render so
  * `loadSessionInfo` can await an already-in-flight promise. Callers opt in
  * explicitly. No-ops for test stubs whose D1 fake has no `prepare`/`batch`.
  */
-export function prefetchRequestFeatureFlagsForHtmlPage(
-	request: Request,
-	env: Env,
-	user: FeatureFlagRequestUser,
-): void {
+export const prefetchRequestFeatureFlagsForHtmlPage = Effect.fn(
+	'request-feature-flags-cache.prefetchRequestFeatureFlagsForHtmlPage',
+)(function* (request: Request, env: Env, user: FeatureFlagRequestUser) {
 	if (
 		typeof env.APP_DB?.prepare !== 'function' ||
 		typeof env.APP_DB.batch !== 'function'
@@ -155,10 +194,13 @@ export function prefetchRequestFeatureFlagsForHtmlPage(
 		return
 	}
 	// Overlap flag evaluation with page-data loading. `loadSessionInfo`
-	// awaits the same cached promise; the rejection handler is so a
-	// prefetch that never reaches a render cannot become unhandled.
-	void loadRequestFeatureFlags(request, env, user).then(undefined, () => {})
-}
+	// joins the same cached evaluation.
+	yield* Effect.forkDetach(
+		loadRequestFeatureFlags(request, env, user).pipe(
+			Effect.catchCause(() => Effect.void),
+		),
+	)
+})
 
 /** True when this request already resolved (and recorded) feature-flag exposures. */
 export function hasResolvedRequestFeatureFlags(request: Request): boolean {

@@ -1,3 +1,7 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type {
 	OwnerId,
 	PersonId,
@@ -11,7 +15,9 @@ import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { loadOrgBindingForOrg } from '#worker/orgs/repo.ts'
 
 /** Check whether a signed-in nonmember still needs to confirm "Run as me". */
-export async function needsPackageAppRunConsent(input: {
+export const needsPackageAppRunConsent = Effect.fn(
+	'package-app-run-consent.needsPackageAppRunConsent',
+)(function* (input: {
 	db: D1Database
 	packageId: string
 	visitor: Pick<RuntimePackageAppVisitor, 'userId' | 'role'> | null
@@ -20,81 +26,100 @@ export async function needsPackageAppRunConsent(input: {
 	if (!visitor || visitor.role !== null) return false
 	// Read from D1 on each outside visit, including visits with a cached access
 	// ticket. Removing approval takes effect on the next request.
-	const approved = await db
-		.prepare(
-			'SELECT 1 FROM package_app_run_consents WHERE person_id = ? AND package_id = ?',
-		)
-		.bind(visitor.userId, packageId)
-		.first()
+	const approved = yield* d1(
+		'package-app-run-consent.needsPackageAppRunConsent.first',
+		() =>
+			db
+				.prepare(
+					'SELECT 1 FROM package_app_run_consents WHERE person_id = ? AND package_id = ?',
+				)
+				.bind(visitor.userId, packageId)
+				.first(),
+	).pipe(Effect.mapError(outboundCause))
 	return approved === null
-}
+})
 
-export async function needsPackageAppRunConsentForPerson(input: {
+export const needsPackageAppRunConsentForPerson = Effect.fn(
+	'package-app-run-consent.needsPackageAppRunConsentForPerson',
+)(function* (input: {
 	db: D1Database
 	packageId: string | null
 	ownerId: OwnerId
 	personId: PersonId
 }) {
 	const { db, packageId, ownerId, personId } = input
-	const binding = await loadOrgBindingForOrg(db, personId, ownerId)
+	const binding = yield* legacy('repo.loadOrgBindingForOrg', () =>
+		loadOrgBindingForOrg(db, personId, ownerId),
+	)
 	if (!packageId) return !binding?.role
-	return needsPackageAppRunConsent({
+	return yield* needsPackageAppRunConsent({
 		db,
 		packageId,
 		visitor: { userId: personId, role: binding?.role ?? null },
 	})
-}
+})
 
-export function approvePackageAppRun(
-	db: D1Database,
-	personId: PersonId,
-	packageId: string,
-) {
-	return db
-		.prepare(
-			`INSERT INTO package_app_run_consents (person_id, package_id, approved_at)
+export const approvePackageAppRun = Effect.fn(
+	'package-app-run-consent.approvePackageAppRun',
+)(function* (db: D1Database, personId: PersonId, packageId: string) {
+	return yield* Effect.gen(function* () {
+		const target = db
+			.prepare(
+				`INSERT INTO package_app_run_consents (person_id, package_id, approved_at)
 			 VALUES (?, ?, ?) ON CONFLICT (person_id, package_id) DO NOTHING`,
-		)
-		.bind(personId, packageId, new Date().toISOString())
-		.run()
-}
+			)
+			.bind(
+				personId,
+				packageId,
+				new Date(yield* Clock.currentTimeMillis).toISOString(),
+			)
+		return yield* d1('package-app-run-consent.approvePackageAppRun.run', () =>
+			target.run(),
+		).pipe(Effect.mapError(outboundCause))
+	})
+})
 
-export function removePackageAppRunApproval(
-	db: D1Database,
-	personId: PersonId,
-	packageId: string,
-) {
-	return db
-		.prepare(
-			'DELETE FROM package_app_run_consents WHERE person_id = ? AND package_id = ?',
-		)
-		.bind(personId, packageId)
-		.run()
-}
+export const removePackageAppRunApproval = Effect.fn(
+	'package-app-run-consent.removePackageAppRunApproval',
+)(function* (db: D1Database, personId: PersonId, packageId: string) {
+	return yield* d1(
+		'package-app-run-consent.removePackageAppRunApproval.run',
+		() =>
+			db
+				.prepare(
+					'DELETE FROM package_app_run_consents WHERE person_id = ? AND package_id = ?',
+				)
+				.bind(personId, packageId)
+				.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function listPackageAppRunApprovals(
-	db: D1Database,
-	personId: PersonId,
-) {
-	const { results } = await db
-		.prepare(
-			`SELECT p.id AS packageId, p.name AS name, o.slug AS publisher,
+export const listPackageAppRunApprovals = Effect.fn(
+	'package-app-run-consent.listPackageAppRunApprovals',
+)(function* (db: D1Database, personId: PersonId) {
+	const { results } = yield* d1(
+		'package-app-run-consent.listPackageAppRunApprovals.all',
+		() =>
+			db
+				.prepare(
+					`SELECT p.id AS packageId, p.name AS name, o.slug AS publisher,
 			        COALESCE(NULLIF(trim(o.display_name), ''), o.slug) AS publisherName
 			 FROM package_app_run_consents c
 			 JOIN saved_packages p ON p.id = c.package_id${andLiveDeletedAtSql('p')}
 			 JOIN orgs o ON o.id = p.user_id${andLiveDeletedAtSql('o')}
 			 WHERE c.person_id = ?
 			 ORDER BY c.approved_at DESC, p.id`,
-		)
-		.bind(personId)
-		.all<{
-			packageId: string
-			name: string
-			publisher: string
-			publisherName: string
-		}>()
+				)
+				.bind(personId)
+				.all<{
+					packageId: string
+					name: string
+					publisher: string
+					publisherName: string
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	return results
-}
+})
 
 export function packageAppRunConsentResponse(input: {
 	request: Request

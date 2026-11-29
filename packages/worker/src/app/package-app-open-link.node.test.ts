@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -135,27 +136,31 @@ test('an open link is not a handoff token and its session is not a Kody account 
 	const env = await createTestEnv()
 	const { token } = await createPackageAppOpenLinkToken({ env, claims })
 	await expect(
-		consumePackageAppHandoffToken({
-			env,
-			token,
-			expected: { username: 'acme', kodyId: 'board' },
-		}),
+		runEdge(
+			consumePackageAppHandoffToken({
+				env,
+				token,
+				expected: { username: 'acme', kodyId: 'board' },
+			}),
+		),
 	).resolves.toBeNull()
 
 	const now = Date.now()
-	const [setCookie = ''] = await createPackageAppSessionCookie({
-		env,
-		session: {
-			stableUserId: personId,
-			username: 'acme',
-			credential: profileCredential,
-			host: claims.host,
-		},
-		slug: 'board',
-		secure: true,
-		expiresAt: now + packageAppOpenLinkSessionTtlMs,
-		now,
-	})
+	const [setCookie = ''] = await runEdge(
+		createPackageAppSessionCookie({
+			env,
+			session: {
+				stableUserId: personId,
+				username: 'acme',
+				credential: profileCredential,
+				host: claims.host,
+			},
+			slug: 'board',
+			secure: true,
+			expiresAt: now + packageAppOpenLinkSessionTtlMs,
+			now,
+		}),
+	)
 	// Host-only and app-scoped: `__Host-`, no Domain, an hour at most.
 	expect(setCookie).toMatch(/^__Host-kody_pkg_session_[\w-]{12}=/)
 	expect(setCookie).toContain('Path=/')
@@ -172,22 +177,36 @@ test('an open link is not a handoff token and its session is not a Kody account 
 	const cookieName = cookie.split('=')[0] ?? ''
 	// The same app reads the credential back; another app on the host does not.
 	await expect(
-		readPackageAppSession({ request: request(cookieName), env, slug: 'board' }),
+		runEdge(
+			readPackageAppSession({
+				request: request(cookieName),
+				env,
+				slug: 'board',
+			}),
+		),
 	).resolves.toMatchObject({
 		session: { stableUserId: personId, credential: profileCredential },
 	})
 	await expect(
-		readPackageAppSession({ request: request(cookieName), env, slug: 'notes' }),
+		runEdge(
+			readPackageAppSession({
+				request: request(cookieName),
+				env,
+				slug: 'notes',
+			}),
+		),
 	).resolves.toBeNull()
 	// A same-named app on another host does not accept it either.
 	await expect(
-		readPackageAppSession({
-			request: new Request('https://board--other.kody.run/', {
-				headers: { Cookie: cookie },
+		runEdge(
+			readPackageAppSession({
+				request: new Request('https://board--other.kody.run/', {
+					headers: { Cookie: cookie },
+				}),
+				env,
+				slug: 'board',
 			}),
-			env,
-			slug: 'board',
-		}),
+		),
 	).resolves.toBeNull()
 	// Replayed under the account cookie name, it is not an account session.
 	setAuthSessionSecret(cookieSecret)

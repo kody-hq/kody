@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import {
@@ -69,9 +70,11 @@ test('loadSessionInfo signs out a deleting account and clears the session cookie
 		} as unknown as D1Database,
 	} as Env
 
-	const loaded = await loadSessionInfo(
-		new Request('https://example.com/', { headers: { Cookie: cookie } }),
-		env,
+	const loaded = await runEdge(
+		loadSessionInfo(
+			new Request('https://example.com/', { headers: { Cookie: cookie } }),
+			env,
+		),
 	)
 	expect(loaded.session).toBeNull()
 	expect(loaded.setCookie ?? '').toContain('kody_session=')

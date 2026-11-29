@@ -1,3 +1,12 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	kv as callKv,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	buildBillingSuccessEmail,
 	buildCreditsAutoRefilledEmail,
@@ -42,112 +51,165 @@ export function userAccountEmailKvKey(input: {
 
 type EmailConfig = { appBaseUrl: string; fromEmail: string }
 
-async function claimAndSend(input: {
-	env: Env
-	to: string
-	userId: string
-	kind: UserAccountEmailKind
-	suffix?: string
-	emailConfig?: EmailConfig
-	build: (config: EmailConfig) =>
-		| Promise<{
-				subject: string
-				html: string
-				text: string
-				headers?: Record<string, string>
-		  }>
-		| {
-				subject: string
-				html: string
-				text: string
-				headers?: Record<string, string>
-		  }
-}): Promise<boolean> {
-	const kv = input.env.BUNDLE_ARTIFACTS_KV
-	const emailConfig =
-		input.emailConfig ?? resolveTransactionalEmailConfig({ env: input.env })
-	if (!kv || !emailConfig) return false
+const claimAndSend = Effect.fn('user-account-emails.claimAndSend')(
+	function* (input: {
+		env: Env
+		to: string
+		userId: string
+		kind: UserAccountEmailKind
+		suffix?: string
+		emailConfig?: EmailConfig
+		build: (config: EmailConfig) =>
+			| Promise<{
+					subject: string
+					html: string
+					text: string
+					headers?: Record<string, string>
+			  }>
+			| {
+					subject: string
+					html: string
+					text: string
+					headers?: Record<string, string>
+			  }
+	}): Effect.fn.Return<boolean, unknown> {
+		const kv = input.env.BUNDLE_ARTIFACTS_KV
+		const emailConfig =
+			input.emailConfig ?? resolveTransactionalEmailConfig({ env: input.env })
+		if (!kv || !emailConfig) return false
 
-	const key = userAccountEmailKvKey({
-		userId: input.userId,
-		kind: input.kind,
-		suffix: input.suffix,
-	})
-	if (await kv.get(key)) return false
+		const key = userAccountEmailKvKey({
+			userId: input.userId,
+			kind: input.kind,
+			suffix: input.suffix,
+		})
+		if (
+			yield* callKv('user-account-emails.claimAndSend.get', () =>
+				kv.get(key),
+			).pipe(Effect.mapError(outboundCause))
+		)
+			return false
 
-	try {
-		await kv.put(key, String(Date.now()), {
-			expirationTtl: userAccountEmailClaimTtlSeconds,
-		})
-	} catch (error) {
-		console.warn('user-account-email-claim-failed', {
-			kind: input.kind,
-			error,
-		})
-		return false
-	}
+		{
+			const outcome1 = yield* Effect.gen(function* () {
+				yield* Effect.gen(function* () {
+					const arg1 = String(yield* Clock.currentTimeMillis)
+					return yield* callKv('user-account-emails.claimAndSend.put', () =>
+						kv.put(key, arg1, {
+							expirationTtl: userAccountEmailClaimTtlSeconds,
+						}),
+					).pipe(Effect.mapError(outboundCause))
+				})
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+						const error = Cause.squash(cause)
+						console.warn('user-account-email-claim-failed', {
+							kind: input.kind,
+							error,
+						})
+						return ['return', false] as const
+					}),
+				),
+			)
+			if (outcome1) return outcome1[1]
+		}
 
-	const email = await input.build(emailConfig)
-	let sendResult: Awaited<ReturnType<typeof sendGatedTransactionalEmail>>
-	try {
-		sendResult = await sendGatedTransactionalEmail({
-			db: input.env.APP_DB,
-			config: {
-				accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-				apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-				apiToken: input.env.CLOUDFLARE_API_TOKEN,
-			},
-			category: categoryForTransactionalEmailKind(input.kind),
-			kind: input.kind,
-			message: {
-				to: input.to,
-				from: emailConfig.fromEmail,
-				subject: email.subject,
-				html: email.html,
-				text: email.text,
-				headers: email.headers,
-			},
-		})
-	} catch (error) {
-		console.warn('user-account-email-send-failed', {
-			kind: input.kind,
-			error,
-		})
-		await releaseEmailClaim(kv, key)
-		return false
-	}
-	if (!sendResult.ok) {
-		console.warn('user-account-email-send-skipped', {
-			kind: input.kind,
-			reason: sendResult.error ?? 'unconfigured',
-			hold: 'hold' in sendResult ? sendResult.hold : false,
-		})
-		await releaseEmailClaim(kv, key)
-		return false
-	}
-	return true
-}
+		const email = yield* outbound(
+			'user-account-emails.claimAndSend.build',
+			() => input.build(emailConfig),
+			{ timeout: '30 seconds' },
+		).pipe(Effect.mapError(outboundCause))
+		let sendResult!: Awaited<ReturnType<typeof sendGatedTransactionalEmail>>
+		{
+			const outcome2 = yield* Effect.gen(function* () {
+				sendResult = yield* legacy(
+					'transactional-send-policy.sendGatedTransactionalEmail',
+					() =>
+						sendGatedTransactionalEmail({
+							db: input.env.APP_DB,
+							config: {
+								accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+								apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+								apiToken: input.env.CLOUDFLARE_API_TOKEN,
+							},
+							category: categoryForTransactionalEmailKind(input.kind),
+							kind: input.kind,
+							message: {
+								to: input.to,
+								from: emailConfig.fromEmail,
+								subject: email.subject,
+								html: email.html,
+								text: email.text,
+								headers: email.headers,
+							},
+						}),
+				)
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+						const error = Cause.squash(cause)
+						console.warn('user-account-email-send-failed', {
+							kind: input.kind,
+							error,
+						})
+						yield* releaseEmailClaim(kv, key)
+						return ['return', false] as const
+					}),
+				),
+			)
+			if (outcome2) return outcome2[1]
+		}
+		if (!sendResult.ok) {
+			console.warn('user-account-email-send-skipped', {
+				kind: input.kind,
+				reason: sendResult.error ?? 'unconfigured',
+				hold: 'hold' in sendResult ? sendResult.hold : false,
+			})
+			yield* releaseEmailClaim(kv, key)
+			return false
+		}
+		return true
+	},
+)
 
-async function releaseEmailClaim(kv: KVNamespace, key: string) {
-	try {
-		await kv.delete(key)
-	} catch (error) {
-		console.warn('user-account-email-claim-release-failed', { key, error })
-	}
-}
+const releaseEmailClaim = Effect.fn('user-account-emails.releaseEmailClaim')(
+	function* (kv: KVNamespace, key: string) {
+		yield* Effect.gen(function* () {
+			yield* callKv('user-account-emails.releaseEmailClaim.delete', () =>
+				kv.delete(key),
+			).pipe(Effect.mapError(outboundCause))
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+					const error = Cause.squash(cause)
+					console.warn('user-account-email-claim-release-failed', {
+						key,
+						error,
+					})
+				}),
+			),
+		)
+	},
+)
 
 function orgBillingUrl(appBaseUrl: string, orgSlug: string) {
 	return new URL(orgBillingPath(orgSlug), appBaseUrl).toString()
 }
 
-export async function sendBillingSuccessEmail(input: {
+export const sendBillingSuccessEmail = Effect.fn(
+	'user-account-emails.sendBillingSuccessEmail',
+)(function* (input: {
 	env: Env
 	email: string
 	userId: string
 	orgSlug: string
 	planLabel: string
-}): Promise<boolean> {
-	return await claimAndSend({
+}): Effect.fn.Return<boolean, unknown> {
+	return yield* claimAndSend({
 		env: input.env,
 		to: input.email,
 		userId: input.userId,
@@ -161,16 +223,18 @@ export async function sendBillingSuccessEmail(input: {
 				planLabel: input.planLabel,
 			}),
 	})
-}
+})
 
-export async function sendPaymentFailedEmail(input: {
+export const sendPaymentFailedEmail = Effect.fn(
+	'user-account-emails.sendPaymentFailedEmail',
+)(function* (input: {
 	env: Env
 	email: string
 	userId: string
 	orgSlug: string
 	day: string
-}): Promise<boolean> {
-	return await claimAndSend({
+}): Effect.fn.Return<boolean, unknown> {
+	return yield* claimAndSend({
 		env: input.env,
 		to: input.email,
 		userId: input.userId,
@@ -182,16 +246,18 @@ export async function sendPaymentFailedEmail(input: {
 				billingUrl: orgBillingUrl(config.appBaseUrl, input.orgSlug),
 			}),
 	})
-}
+})
 
-export async function sendPastDueEmail(input: {
+export const sendPastDueEmail = Effect.fn(
+	'user-account-emails.sendPastDueEmail',
+)(function* (input: {
 	env: Env
 	email: string
 	userId: string
 	orgSlug: string
 	day: string
-}): Promise<boolean> {
-	return await claimAndSend({
+}): Effect.fn.Return<boolean, unknown> {
+	return yield* claimAndSend({
 		env: input.env,
 		to: input.email,
 		userId: input.userId,
@@ -203,17 +269,19 @@ export async function sendPastDueEmail(input: {
 				billingUrl: orgBillingUrl(config.appBaseUrl, input.orgSlug),
 			}),
 	})
-}
+})
 
-export async function sendCreditAutoRefilledEmail(input: {
+export const sendCreditAutoRefilledEmail = Effect.fn(
+	'user-account-emails.sendCreditAutoRefilledEmail',
+)(function* (input: {
 	env: Env
 	email: string
 	userId: string
 	paymentIntentId: string
 	amountCents: number
 	balanceMicroUsd: number
-}): Promise<boolean> {
-	return await claimAndSend({
+}): Effect.fn.Return<boolean, unknown> {
+	return yield* claimAndSend({
 		env: input.env,
 		to: input.email,
 		userId: input.userId,
@@ -227,15 +295,17 @@ export async function sendCreditAutoRefilledEmail(input: {
 				balanceLabel: formatMicroUsd(input.balanceMicroUsd),
 			}),
 	})
-}
+})
 
-export async function sendCreditMonthlyCapEmail(input: {
+export const sendCreditMonthlyCapEmail = Effect.fn(
+	'user-account-emails.sendCreditMonthlyCapEmail',
+)(function* (input: {
 	env: Env
 	email: string
 	userId: string
 	month: string
-}): Promise<boolean> {
-	return await claimAndSend({
+}): Effect.fn.Return<boolean, unknown> {
+	return yield* claimAndSend({
 		env: input.env,
 		to: input.email,
 		userId: input.userId,
@@ -247,16 +317,18 @@ export async function sendCreditMonthlyCapEmail(input: {
 				creditsUrl: new URL(accountCreditsPath, config.appBaseUrl).toString(),
 			}),
 	})
-}
+})
 
-export async function sendCreditLowBalanceEmail(input: {
+export const sendCreditLowBalanceEmail = Effect.fn(
+	'user-account-emails.sendCreditLowBalanceEmail',
+)(function* (input: {
 	env: Env
 	email: string
 	userId: string
 	balanceMicroUsd: number
 	now: Date
-}): Promise<boolean> {
-	return await claimAndSend({
+}): Effect.fn.Return<boolean, unknown> {
+	return yield* claimAndSend({
 		env: input.env,
 		to: input.email,
 		userId: input.userId,
@@ -269,4 +341,4 @@ export async function sendCreditLowBalanceEmail(input: {
 				balanceLabel: formatMicroUsd(input.balanceMicroUsd),
 			}),
 	})
-}
+})

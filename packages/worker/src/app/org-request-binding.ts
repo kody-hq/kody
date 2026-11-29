@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { loadOrgBindingForSlug, type OrgBinding } from '#worker/orgs/repo.ts'
 import { readOrgSlugFromUrl } from '#universal/org-binding/url.ts'
 import {
@@ -8,20 +10,27 @@ import { routes } from '#universal/routes.ts'
 
 export type RequestOrgResolution = OrgBinding | 'personal' | 'denied'
 
-const resolutions = new WeakMap<Request, Promise<RequestOrgResolution>>()
+const resolutions = new WeakMap<
+	Request,
+	Effect.Effect<RequestOrgResolution, unknown>
+>()
 
 /** Organization pages and explicit OAuth/download query scopes bind the session principal. */
-export function loadRequestOrgResolution(
+export const loadRequestOrgResolution = Effect.fn(
+	'org-request-binding.loadRequestOrgResolution',
+)(function* (
 	request: Request,
 	env: Env,
 	personId: string,
-): Promise<RequestOrgResolution> {
+): Effect.fn.Return<RequestOrgResolution, unknown> {
 	const cached = resolutions.get(request)
-	if (cached) return cached
-	const pending = resolveRequestOrg(request, env, personId)
+	if (cached) return yield* cached
+	const pending = yield* Effect.cached(
+		resolveRequestOrg(request, env, personId),
+	)
 	resolutions.set(request, pending)
-	return pending
-}
+	return yield* pending
+})
 
 /**
  * Why `/@slug/-/<section>` is closed to this person, or null when it is open.
@@ -72,16 +81,20 @@ function orgSlugFromExplicitOrgUrl(url: URL): string | null {
 	return hasExplicitOrgQuery(url.pathname) ? readOrgSlugFromUrl(url) : null
 }
 
-async function resolveRequestOrg(
-	request: Request,
-	env: Env,
-	personId: string,
-): Promise<RequestOrgResolution> {
-	const url = new URL(request.url)
-	if (hasInvalidExplicitOrg(url)) return 'denied'
-	const slug =
-		orgSlugFromPageUrl(url.pathname) ?? orgSlugFromExplicitOrgUrl(url)
-	if (!slug) return 'personal'
-	const binding = await loadOrgBindingForSlug(env.APP_DB, personId, slug)
-	return binding ?? 'denied'
-}
+const resolveRequestOrg = Effect.fn('org-request-binding.resolveRequestOrg')(
+	function* (
+		request: Request,
+		env: Env,
+		personId: string,
+	): Effect.fn.Return<RequestOrgResolution, unknown> {
+		const url = new URL(request.url)
+		if (hasInvalidExplicitOrg(url)) return 'denied'
+		const slug =
+			orgSlugFromPageUrl(url.pathname) ?? orgSlugFromExplicitOrgUrl(url)
+		if (!slug) return 'personal'
+		const binding = yield* legacy('repo.loadOrgBindingForSlug', () =>
+			loadOrgBindingForSlug(env.APP_DB, personId, slug),
+		)
+		return binding ?? 'denied'
+	},
+)

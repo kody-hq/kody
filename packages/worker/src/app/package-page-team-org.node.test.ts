@@ -1,5 +1,7 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
+import type * as AccountPackagesData from '#app/account-packages-data.ts'
 import { retirePackageSlug } from '#worker/community/package-url.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -15,8 +17,7 @@ vi.mock('#app/authenticated-user.ts', () => ({
 }))
 
 vi.mock('#app/account-packages-data.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#app/account-packages-data.ts')>()
+	const actual = await importOriginal<typeof AccountPackagesData>()
 	return {
 		...actual,
 		loadAccountPackageDetail: (
@@ -121,12 +122,14 @@ function loadAs(env: Env, personId: string | null, kodyId: string) {
 				}
 			: null,
 	)
-	return loadPackagePage({
-		env,
-		request: new Request(`https://kody.test/@acme/${kodyId}`),
-		username: 'acme',
-		kodyId,
-	})
+	return runEdge(
+		loadPackagePage({
+			env,
+			request: new Request(`https://kody.test/@acme/${kodyId}`),
+			username: 'acme',
+			kodyId,
+		}),
+	)
 }
 
 test('team package pages open for viewers who can read the package in the team org', async () => {

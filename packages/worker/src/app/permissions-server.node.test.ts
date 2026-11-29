@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
@@ -97,40 +98,46 @@ test('requireUserWithPermission and requireUserWithRole enforce auth and authori
 	const signedInJson = { Accept: 'application/json', Cookie: cookie }
 
 	await expect(
-		requireUserWithPermission(
-			request('/admin/users.json', signedInJson),
-			adminEnv,
-			'read:user:any',
+		runEdge(
+			requireUserWithPermission(
+				request('/admin/users.json', signedInJson),
+				adminEnv,
+				'read:user:any',
+			),
 		),
 	).resolves.toMatchObject({ userId: 1, roles: ['admin'] })
 	await expect(
-		requireUserWithPermission(
-			request('/admin/users.json', signedInJson),
-			userOnlyEnv,
-			'read:user:any',
+		runEdge(
+			requireUserWithPermission(
+				request('/admin/users.json', signedInJson),
+				userOnlyEnv,
+				'read:user:any',
+			),
 		),
 	).rejects.toMatchObject({ status: 403 })
 
-	const forbiddenHtml = await requireUserWithRole(
-		request('/admin/users', { Cookie: cookie }),
-		userOnlyEnv,
-		'admin',
+	const forbiddenHtml = await runEdge(
+		requireUserWithRole(
+			request('/admin/users', { Cookie: cookie }),
+			userOnlyEnv,
+			'admin',
+		),
 	).catch((response) => response)
 	expect(forbiddenHtml).toBeInstanceOf(Response)
 	expect(forbiddenHtml.status).toBe(403)
 
 	await expect(
-		requireUserWithRole(
-			request('/admin/users.json', { Accept: 'application/json' }),
-			adminEnv,
-			'admin',
+		runEdge(
+			requireUserWithRole(
+				request('/admin/users.json', { Accept: 'application/json' }),
+				adminEnv,
+				'admin',
+			),
 		),
 	).rejects.toMatchObject({ status: 401 })
 
-	const redirect = await requireUserWithRole(
-		request('/admin/users'),
-		adminEnv,
-		'admin',
+	const redirect = await runEdge(
+		requireUserWithRole(request('/admin/users'), adminEnv, 'admin'),
 	).catch((response) => response)
 	expect(redirect).toBeInstanceOf(Response)
 	expect(redirect.status).toBe(302)

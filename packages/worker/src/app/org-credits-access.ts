@@ -1,3 +1,6 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
@@ -11,7 +14,9 @@ import {
 import { getOrgById } from '#worker/orgs/repo.ts'
 
 /** The caller supplies a context bound to the explicitly authorized organization. */
-export async function loadAuthorizedOrgCredits({
+export const loadAuthorizedOrgCredits = Effect.fn(
+	'org-credits-access.loadAuthorizedOrgCredits',
+)(function* ({
 	env,
 	user,
 	cursor,
@@ -21,15 +26,26 @@ export async function loadAuthorizedOrgCredits({
 	cursor?: string | null
 }) {
 	let canReadBilling = true
-	try {
-		await authorize({ env, request: user.request }, 'billing:read')
-	} catch (error) {
-		if (!(error instanceof AuthorizationError)) throw error
-		canReadBilling = false
-	}
-	const record = await getOrgById(env.APP_DB, user.request.org.id)
+	yield* Effect.gen(function* () {
+		yield* legacy('authorize.authorize', () =>
+			authorize({ env, request: user.request }, 'billing:read'),
+		)
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				const error = Cause.squash(cause)
+				if (!(error instanceof AuthorizationError))
+					return yield* Effect.fail(error)
+				canReadBilling = false
+			}),
+		),
+	)
+	const record = yield* legacy('repo.getOrgById', () =>
+		getOrgById(env.APP_DB, user.request.org.id),
+	)
 	if (!record) return null
-	return loadOrgCreditsData({
+	return yield* loadOrgCreditsData({
 		env,
 		org: {
 			id: user.request.org.id,
@@ -41,4 +57,4 @@ export async function loadAuthorizedOrgCredits({
 		canReadBilling,
 		before: decodeCreditLedgerCursor(cursor ?? null),
 	})
-}
+})

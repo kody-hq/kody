@@ -1,3 +1,6 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { loadRequestOrgResolution } from '#app/org-request-binding.ts'
 import {
@@ -31,7 +34,9 @@ export type OrgManagementAccess =
  * reach is a 404. Grant-only collaborators are also a 404 — these pages are for
  * members.
  */
-export async function resolveOrgManagementAccess(input: {
+export const resolveOrgManagementAccess = Effect.fn(
+	'org-management-access.resolveOrgManagementAccess',
+)(function* (input: {
 	request: Request
 	orgSlug?: string
 	env: Env
@@ -48,14 +53,16 @@ export async function resolveOrgManagementAccess(input: {
 		| 'team:write'
 		| 'team:delete'
 	>
-}): Promise<OrgManagementAccess> {
+}): Effect.fn.Return<OrgManagementAccess, unknown> {
 	const resolution = input.orgSlug
-		? ((await loadOrgBindingForSlug(
-				input.env.APP_DB,
-				input.user.mcpUser.userId,
-				input.orgSlug,
+		? ((yield* legacy('repo.loadOrgBindingForSlug', () =>
+				loadOrgBindingForSlug(
+					input.env.APP_DB,
+					input.user.mcpUser.userId,
+					input.orgSlug!,
+				),
 			)) ?? 'denied')
-		: await loadRequestOrgResolution(
+		: yield* loadRequestOrgResolution(
 				input.request,
 				input.env,
 				input.user.mcpUser.userId,
@@ -69,22 +76,42 @@ export async function resolveOrgManagementAccess(input: {
 	if (resolution.org.id !== input.user.request.org.id) {
 		return { ok: false, status: 404, error: 'Organization unavailable.' }
 	}
-	try {
-		await authorize(
-			{ env: input.env, request: input.user.request },
-			input.permission,
+	{
+		const outcome1 = yield* Effect.gen(function* () {
+			yield* legacy('authorize.authorize', () =>
+				authorize(
+					{ env: input.env, request: input.user.request },
+					input.permission,
+				),
+			)
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+					const error = Cause.squash(cause)
+					if (!(error instanceof AuthorizationError))
+						return yield* Effect.fail(error)
+					return [
+						'return',
+						{
+							ok: false,
+							status: 403,
+							error:
+								'You do not have permission to do that in this organization.',
+						},
+					] as const
+				}),
+			),
 		)
-	} catch (error) {
-		if (!(error instanceof AuthorizationError)) throw error
-		return {
-			ok: false,
-			status: 403,
-			error: 'You do not have permission to do that in this organization.',
-		}
+		if (outcome1) return outcome1[1]
 	}
-	const record = await getOrgById(input.env.APP_DB, resolution.org.id)
+	const record = yield* legacy('repo.getOrgById', () =>
+		getOrgById(input.env.APP_DB, resolution.org.id),
+	)
 	if (!record) {
-		throw new Error(`Cannot load organization ${resolution.org.id}.`)
+		return yield* Effect.fail(
+			new Error(`Cannot load organization ${resolution.org.id}.`),
+		)
 	}
 	const slug = record.slug
 	return {
@@ -97,13 +124,17 @@ export async function resolveOrgManagementAccess(input: {
 				slug,
 				avatarKey: record.avatar_key,
 			}),
-			personal: await isPersonalOrg(input.env.APP_DB, resolution.org.id),
+			personal: yield* legacy('is-personal-org.isPersonalOrg', () =>
+				isPersonalOrg(input.env.APP_DB, resolution.org.id),
+			),
 			role: resolution.role,
 		},
 	}
-}
+})
 
-export async function orgHasPermission(
+export const orgHasPermission = Effect.fn(
+	'org-management-access.orgHasPermission',
+)(function* (
 	env: Env,
 	user: AuthenticatedAppUser,
 	permission: Extract<
@@ -119,11 +150,19 @@ export async function orgHasPermission(
 		| 'team:delete'
 	>,
 ) {
-	try {
-		await authorize({ env, request: user.request }, permission)
+	return yield* Effect.gen(function* () {
+		yield* legacy('authorize.authorize', () =>
+			authorize({ env, request: user.request }, permission),
+		)
 		return true
-	} catch (error) {
-		if (error instanceof AuthorizationError) return false
-		throw error
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				const error = Cause.squash(cause)
+				if (error instanceof AuthorizationError) return false
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+})

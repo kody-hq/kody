@@ -1,3 +1,9 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { createCookie } from 'remix/cookie'
 import {
 	isOauthProviderId,
@@ -79,36 +85,60 @@ function isGuestClaimField(value: unknown) {
 	)
 }
 
-export async function createOauthLoginStateCookie(
-	state: OauthLoginState,
-	secure: boolean,
-) {
-	return getStateCookie().serialize(JSON.stringify(state), { secure })
-}
+export const createOauthLoginStateCookie = Effect.fn(
+	'oauth-login-state.createOauthLoginStateCookie',
+)(function* (state: OauthLoginState, secure: boolean) {
+	return yield* outbound(
+		'oauth-login-state.createOauthLoginStateCookie.serialize',
+		() => getStateCookie().serialize(JSON.stringify(state), { secure }),
+		{ timeout: '10 seconds' },
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function destroyOauthLoginStateCookie(secure: boolean) {
-	return getStateCookie().serialize('', {
-		secure,
-		maxAge: 0,
-		expires: new Date(0),
-	})
-}
+export const destroyOauthLoginStateCookie = Effect.fn(
+	'oauth-login-state.destroyOauthLoginStateCookie',
+)(function* (secure: boolean) {
+	return yield* outbound(
+		'oauth-login-state.destroyOauthLoginStateCookie.serialize',
+		() =>
+			getStateCookie().serialize('', {
+				secure,
+				maxAge: 0,
+				expires: new Date(0),
+			}),
+		{ timeout: '10 seconds' },
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function readOauthLoginState(
+export const readOauthLoginState = Effect.fn(
+	'oauth-login-state.readOauthLoginState',
+)(function* (
 	request: Request,
-): Promise<OauthLoginState | null> {
+): Effect.fn.Return<OauthLoginState | null, unknown> {
 	const cookieHeader = request.headers.get('Cookie')
 	if (!cookieHeader) return null
 
-	const stored = await getStateCookie().parse(cookieHeader)
+	const stored = yield* outbound(
+		'oauth-login-state.readOauthLoginState.parse',
+		() => getStateCookie().parse(cookieHeader),
+		{ timeout: '10 seconds' },
+	).pipe(Effect.mapError(outboundCause))
 	if (!stored || typeof stored !== 'string') return null
 
-	try {
-		const parsed = JSON.parse(stored)
-		if (isOauthLoginState(parsed)) return parsed
-	} catch {
-		return null
+	{
+		const outcome1 = yield* Effect.sync(() => {
+			const parsed = JSON.parse(stored)
+			if (isOauthLoginState(parsed)) return ['return', parsed] as const
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+					return ['return', null] as const
+				}),
+			),
+		)
+		if (outcome1) return outcome1[1]
 	}
 
 	return null
-}
+})

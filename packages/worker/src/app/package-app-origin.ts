@@ -1,3 +1,10 @@
+// effect-edge: Promise callbacks for request infrastructure
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { hasProfilePackageApp } from '#worker/package-app-profile-host.ts'
 import { buildPackageAppPathMountCutoverLocation } from '#worker/package-runtime/package-app-path-mount-cutover.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -254,7 +261,9 @@ function createUnmatchedPackageAppPathResponse() {
  * the shared public-urls helpers) so hosted path shape stays in one place.
  * Falls back to the subdomain builder when the public helper returns null.
  */
-async function buildHandoffHostedTarget(input: {
+const buildHandoffHostedTarget = Effect.fn(
+	'package-app-origin.buildHandoffHostedTarget',
+)(function* (input: {
 	env: Env
 	packageAppOrigin: string
 	packagePath: PackageAppPath
@@ -281,12 +290,16 @@ async function buildHandoffHostedTarget(input: {
 		).search
 		return target
 	}
-	const publicLocation = await resolvePublicPackageAppLocation({
-		env: input.env,
-		username: input.packagePath.username,
-		kodyId: input.kodyId,
-		restPath,
-	})
+	const publicLocation = yield* legacy(
+		'package-app-public-url.resolvePublicPackageAppLocation',
+		() =>
+			resolvePublicPackageAppLocation({
+				env: input.env,
+				username: input.packagePath.username,
+				kodyId: input.kodyId,
+				restPath,
+			}),
+	)
 	const target = new URL(
 		publicLocation?.hostedUrl ??
 			resolveHostedPackageAppUrl({
@@ -301,7 +314,7 @@ async function buildHandoffHostedTarget(input: {
 		withoutHandoffToken(input.url),
 	).search
 	return target
-}
+})
 
 /**
  * Sync hosted URL for call sites that already know there is no custom
@@ -510,7 +523,9 @@ function settledValue<T>(result: PromiseSettledResult<T>): T {
  * current leaf so handoff tokens and the served app stay on one canonical path.
  * Returns null when the slug is live or unknown (caller continues as today).
  */
-async function redirectRetiredPackageAppSlug(input: {
+const redirectRetiredPackageAppSlug = Effect.fn(
+	'package-app-origin.redirectRetiredPackageAppSlug',
+)(function* (input: {
 	env: Env
 	url: URL
 	packagePath: PackageAppPath
@@ -519,17 +534,21 @@ async function redirectRetiredPackageAppSlug(input: {
 	 * path mount; subdomain serve uses the subdomain mount.
 	 */
 	buildLocation: (currentSlug: string) => string
-}): Promise<Response | null> {
-	const org = await resolvePackageAppOrgOwnerByHandle({
+}): Effect.fn.Return<Response | null, unknown> {
+	const org = yield* resolvePackageAppOrgOwnerByHandle({
 		env: input.env,
 		handle: input.packagePath.username,
 	})
 	if (!org) return null
-	const lookup = await resolveSavedPackageForPackageAppSlug({
-		db: input.env.APP_DB,
-		userId: org.userId,
-		slug: input.packagePath.kodyId,
-	})
+	const lookup = yield* legacy(
+		'module-artifacts.resolveSavedPackageForPackageAppSlug',
+		() =>
+			resolveSavedPackageForPackageAppSlug({
+				db: input.env.APP_DB,
+				userId: org.userId,
+				slug: input.packagePath.kodyId,
+			}),
+	)
 	if (!lookup?.retired) return null
 	// Location must use the name leaf (Kent: slug = package name leaf), not
 	// savedPackage.kodyId — those can diverge until Phase 2's single writer.
@@ -546,7 +565,7 @@ async function redirectRetiredPackageAppSlug(input: {
 		// would keep sending browsers to the wrong app.
 		cacheControl: 'no-store',
 	})
-}
+})
 
 function requestHostname(url: URL) {
 	return url.hostname.toLowerCase().replace(/\.+$/, '')
@@ -556,11 +575,17 @@ function configuredAppHostnames(env: Env) {
 	const hostnames: Array<string> = []
 	const configured = env.APP_BASE_URL?.trim()
 	if (configured) {
-		try {
-			hostnames.push(requestHostname(new URL(configured)))
-		} catch {
-			// Ignore an unparsable app origin; custom-host lookup stays closed.
-		}
+		Result.match(
+			Result.try(() => {
+				hostnames.push(requestHostname(new URL(configured)))
+			}),
+			{
+				onSuccess: (value) => value,
+				onFailure: () => {
+					// Ignore an unparsable app origin; custom-host lookup stays closed.
+				},
+			},
+		)
 	}
 	for (const hostname of parseLegacyHosts(env.APP_LEGACY_HOSTS)) {
 		if (!hostnames.includes(hostname)) hostnames.push(hostname)
@@ -574,16 +599,14 @@ function configuredAppHostnames(env: Env) {
  * any hostname that is not both active and serving an app binding. Callers
  * that already refused the host can then let the request through.
  */
-export async function resolveVerifiedCustomHostnameIfEnabled(
+export const resolveVerifiedCustomHostnameIfEnabled = Effect.fn(
+	'package-app-origin.resolveVerifiedCustomHostnameIfEnabled',
+)(function* (
 	request: Request,
 	env: Env,
-): Promise<VerifiedPackageAppCustomHostname | null> {
-	let url: URL
-	try {
-		url = new URL(request.url)
-	} catch {
-		return null
-	}
+): Effect.fn.Return<VerifiedPackageAppCustomHostname | null, unknown> {
+	const url = URL.parse(request.url)
+	if (!url) return null
 	const hostname = normalizeCustomHostname(url.hostname)
 	if (!hostname) return null
 	const appHostnames = configuredAppHostnames(env)
@@ -595,37 +618,52 @@ export async function resolveVerifiedCustomHostnameIfEnabled(
 	// Author code on a customer host must stay cross-site from Kody cookies.
 	// Registration refuses the same hosts (see addPackageAppCustomHostname).
 	if (isKodyReservedCustomHostname({ env, hostname })) return null
-	const mapping = await lookupCachedPackageAppCustomHostname({
-		db: env.APP_DB,
-		hostname,
-	})
+	const mapping = yield* legacy(
+		'lookup-cache.lookupCachedPackageAppCustomHostname',
+		() =>
+			lookupCachedPackageAppCustomHostname({
+				db: env.APP_DB,
+				hostname,
+			}),
+	)
 	if (!mapping) return null
 	if (isVerifiedAppCustomHostname(mapping)) return mapping
 	if (isVerifiedOrgCustomHostname(mapping)) return mapping
 	return null
-}
+})
 
-async function buildCustomHostnameHandoffTarget(input: {
+const buildCustomHostnameHandoffTarget = Effect.fn(
+	'package-app-origin.buildCustomHostnameHandoffTarget',
+)(function* (input: {
 	env: Env
 	packagePath: PackageAppPath
 	url: URL
-}): Promise<{
-	target: URL
-	kodyId: string
-	bindingKind: 'app' | 'org'
-} | null> {
-	const appMapping = await lookupVerifiedAppCustomHostnameForPackage({
-		db: input.env.APP_DB,
-		username: input.packagePath.username,
-		kodyId: input.packagePath.kodyId,
-	})
+}): Effect.fn.Return<
+	{
+		target: URL
+		kodyId: string
+		bindingKind: 'app' | 'org'
+	} | null,
+	unknown
+> {
+	const appMapping = yield* legacy(
+		'lookup.lookupVerifiedAppCustomHostnameForPackage',
+		() =>
+			lookupVerifiedAppCustomHostnameForPackage({
+				db: input.env.APP_DB,
+				username: input.packagePath.username,
+				kodyId: input.packagePath.kodyId,
+			}),
+	)
 	const mapping =
 		appMapping ??
-		(await lookupVerifiedOrgCustomHostnameForPackage({
-			db: input.env.APP_DB,
-			username: input.packagePath.username,
-			kodyId: input.packagePath.kodyId,
-		}))
+		(yield* legacy('lookup.lookupVerifiedOrgCustomHostnameForPackage', () =>
+			lookupVerifiedOrgCustomHostnameForPackage({
+				db: input.env.APP_DB,
+				username: input.packagePath.username,
+				kodyId: input.packagePath.kodyId,
+			}),
+		))
 	if (!mapping) return null
 	const target =
 		mapping.bindingKind === 'app'
@@ -652,7 +690,7 @@ async function buildCustomHostnameHandoffTarget(input: {
 	const handoffKodyId =
 		mapping.bindingKind === 'app' ? mapping.kodyId : input.packagePath.kodyId
 	return { target, kodyId: handoffKodyId, bindingKind: mapping.bindingKind }
-}
+})
 
 /**
  * The app's own sign-in start (`/-/auth/login` on its hosted origin) for a
@@ -660,7 +698,9 @@ async function buildCustomHostnameHandoffTarget(input: {
  * another device" (ADR 0094) goes through it so the limited browser holds the
  * app host's PKCE cookie, exactly like the app's normal Sign in link.
  */
-export async function resolvePackageAppSignInStartUrl(input: {
+export const resolvePackageAppSignInStartUrl = Effect.fn(
+	'package-app-origin.resolvePackageAppSignInStartUrl',
+)(function* (input: {
 	env: Env
 	requestUrl: URL
 	packagePath: PackageAppPath
@@ -671,7 +711,7 @@ export async function resolvePackageAppSignInStartUrl(input: {
 	let target = entry
 	let kodyId = packagePath.kodyId
 	if (packageAppOrigin) {
-		const custom = await buildCustomHostnameHandoffTarget({
+		const custom = yield* buildCustomHostnameHandoffTarget({
 			env,
 			packagePath,
 			url: entry,
@@ -679,7 +719,7 @@ export async function resolvePackageAppSignInStartUrl(input: {
 		kodyId = custom?.kodyId ?? packagePath.kodyId
 		target =
 			custom?.target ??
-			(await buildHandoffHostedTarget({
+			(yield* buildHandoffHostedTarget({
 				env,
 				packageAppOrigin,
 				packagePath,
@@ -705,7 +745,7 @@ export async function resolvePackageAppSignInStartUrl(input: {
 	login.searchParams.set('app', kodyId)
 	login.searchParams.set('return_to', `${returnTo.pathname}${returnTo.search}`)
 	return login
-}
+})
 
 /**
  * App-origin `/@{username}/packages/…` when a separate package-app origin is
@@ -719,7 +759,9 @@ export async function resolvePackageAppSignInStartUrl(input: {
  * hide a private internet-visible app. Nothing here redirects anonymous
  * visitors or signed-in outsiders off the app origin.
  */
-async function handleAppOriginPackageAppPath(input: {
+const handleAppOriginPackageAppPath = Effect.fn(
+	'package-app-origin.handleAppOriginPackageAppPath',
+)(function* (input: {
 	request: Request
 	env: Env
 	url: URL
@@ -731,64 +773,104 @@ async function handleAppOriginPackageAppPath(input: {
 	// Resolve retired slugs before minting a handoff bound to the URL slug.
 	// The 308 stays on the app origin.
 	const serverTiming = packageAppServerTiming()
-	const retiredRedirect = await pushServerTiming(
-		serverTiming,
-		'retiredSlug',
-		() =>
-			redirectRetiredPackageAppSlug({
-				env,
-				url,
-				packagePath,
-				buildLocation: (currentSlug) =>
-					buildPackageAppOpenPath({
-						username: packagePath.username,
-						kodyId: currentSlug,
-						restPath:
-							packagePath.restPath === '/' ? null : packagePath.restPath,
-					}),
-			}),
+	const retiredRedirect = yield* legacy('server-timing.pushServerTiming', () =>
+		pushServerTiming(serverTiming, 'retiredSlug', () =>
+			runEdge(
+				redirectRetiredPackageAppSlug({
+					env,
+					url,
+					packagePath,
+					buildLocation: (currentSlug) =>
+						buildPackageAppOpenPath({
+							username: packagePath.username,
+							kodyId: currentSlug,
+							restPath:
+								packagePath.restPath === '/' ? null : packagePath.restPath,
+						}),
+				}),
+			),
+		),
 	)
 	if (retiredRedirect) return retiredRedirect
 
-	const org = await pushServerTiming(serverTiming, 'org', () =>
-		resolvePackageAppOrgOwnerByHandle({
-			env,
-			handle: packagePath.username,
-		}),
+	const org = yield* legacy('server-timing.pushServerTiming', () =>
+		pushServerTiming(serverTiming, 'org', () =>
+			runEdge(
+				resolvePackageAppOrgOwnerByHandle({
+					env,
+					handle: packagePath.username,
+				}),
+			),
+		),
 	)
 	const slugLookup = org
-		? await pushServerTiming(serverTiming, 'appSlug', () =>
-				resolveSavedPackageForPackageAppSlug({
-					db: env.APP_DB,
-					userId: org.userId,
-					slug: packagePath.kodyId,
-				}),
+		? yield* legacy('server-timing.pushServerTiming', () =>
+				pushServerTiming(serverTiming, 'appSlug', () =>
+					runEdge(
+						legacy(
+							'module-artifacts.resolveSavedPackageForPackageAppSlug',
+							() =>
+								resolveSavedPackageForPackageAppSlug({
+									db: env.APP_DB,
+									userId: org.userId,
+									slug: packagePath.kodyId,
+								}),
+						),
+					),
+				),
 			)
 		: null
 	// The approved commit and the visitor's access are independent reads;
 	// outcomes are taken in the original order.
-	const [approvedCommitRead, userRead] = await Promise.allSettled([
-		pushServerTiming(serverTiming, 'approvedCommit', () =>
-			resolveInternetVisibleApprovedCommit({
-				env,
-				lookup: slugLookup,
-			}),
-		),
-		pushServerTiming(serverTiming, 'appUser', () =>
-			readAuthenticatedAppUser(request, env),
-		),
-	])
+	const [approvedCommitRead, userRead] = yield* Effect.all(
+		[
+			legacy('server-timing.pushServerTiming', () =>
+				pushServerTiming(serverTiming, 'approvedCommit', () =>
+					runEdge(
+						resolveInternetVisibleApprovedCommit({
+							env,
+							lookup: slugLookup,
+						}),
+					),
+				),
+			).pipe(
+				Effect.match({
+					onSuccess: (value) => ({ status: 'fulfilled', value }) as const,
+					onFailure: (reason) => ({ status: 'rejected', reason }) as const,
+				}),
+			),
+			legacy('server-timing.pushServerTiming', () =>
+				pushServerTiming(serverTiming, 'appUser', () =>
+					runEdge(
+						legacy('authenticated-user.readAuthenticatedAppUser', () =>
+							readAuthenticatedAppUser(request, env),
+						),
+					),
+				),
+			).pipe(
+				Effect.match({
+					onSuccess: (value) => ({ status: 'fulfilled', value }) as const,
+					onFailure: (reason) => ({ status: 'rejected', reason }) as const,
+				}),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const internetVisible = Boolean(settledValue(approvedCommitRead))
 	const user = settledValue(userRead)
 	const canExecute =
 		user && org
-			? await pushServerTiming(serverTiming, 'owner', () =>
-					viewerCanExecutePackageApp({
-						env,
-						viewer: user.mcpUser,
-						ownerId: org.userId,
-						appId: slugLookup?.savedPackage.id ?? null,
-					}),
+			? yield* legacy('server-timing.pushServerTiming', () =>
+					pushServerTiming(serverTiming, 'owner', () =>
+						runEdge(
+							viewerCanExecutePackageApp({
+								env,
+								viewer: user.mcpUser,
+								ownerId: org.userId,
+								appId: slugLookup?.savedPackage.id ?? null,
+							}),
+						),
+					),
 				)
 			: false
 
@@ -802,9 +884,12 @@ async function handleAppOriginPackageAppPath(input: {
 			!internetVisible &&
 			(request.method === 'GET' || request.method === 'HEAD')
 		) {
-			return await redirectToLoginWhenUnauthenticated(request, env)
+			return yield* legacy(
+				'auth-redirect.redirectToLoginWhenUnauthenticated',
+				() => redirectToLoginWhenUnauthenticated(request, env),
+			)
 		}
-		return await stayOnAppOriginPackagePage({
+		return yield* stayOnAppOriginPackagePage({
 			request,
 			env,
 			url,
@@ -818,7 +903,7 @@ async function handleAppOriginPackageAppPath(input: {
 
 	if (
 		slugLookup?.savedPackage.hasApp &&
-		(await needsPackageAppRunConsentForPerson({
+		(yield* needsPackageAppRunConsentForPerson({
 			db: env.APP_DB,
 			packageId: slugLookup.savedPackage.id,
 			ownerId: org.userId,
@@ -837,7 +922,7 @@ async function handleAppOriginPackageAppPath(input: {
 	const fromAppHost = url.searchParams.has(packageAppHostEntryQueryParam)
 	const customHandoff = fromAppHost
 		? null
-		: await buildCustomHostnameHandoffTarget({
+		: yield* buildCustomHostnameHandoffTarget({
 				env,
 				packagePath,
 				url,
@@ -853,7 +938,7 @@ async function handleAppOriginPackageAppPath(input: {
 	const handoffKodyId = usableCustomHandoff?.kodyId ?? packagePath.kodyId
 	const target =
 		usableCustomHandoff?.target ??
-		(await buildHandoffHostedTarget({
+		(yield* buildHandoffHostedTarget({
 			env,
 			packageAppOrigin,
 			packagePath,
@@ -868,14 +953,20 @@ async function handleAppOriginPackageAppPath(input: {
 		return redirectResponse({ location: target.toString(), status: 307 })
 	}
 
-	const parsedSession = await readParsedAuthSession(request)
+	const parsedSession = yield* legacy(
+		'auth-session.readParsedAuthSession',
+		() => readParsedAuthSession(request),
+	)
 	if (!parsedSession) {
-		return await redirectToLoginWhenUnauthenticated(request, env)
+		return yield* legacy(
+			'auth-redirect.redirectToLoginWhenUnauthenticated',
+			() => redirectToLoginWhenUnauthenticated(request, env),
+		)
 	}
 
 	target.searchParams.set(
 		packageAppHandoffQueryParam,
-		await createPackageAppHandoffToken({
+		yield* createPackageAppHandoffToken({
 			env,
 			claims: {
 				// Visitor person; the org handle lives in `username`.
@@ -890,7 +981,7 @@ async function handleAppOriginPackageAppPath(input: {
 		}),
 	)
 	return redirectResponse({ location: target.toString(), status: 302 })
-}
+})
 
 /**
  * The saved-package page includes a hosted-app link for a signed-in viewer of
@@ -898,7 +989,9 @@ async function handleAppOriginPackageAppPath(input: {
  * package is public and listed. An unlisted public package renders
  * unauthorized and has no link.
  */
-async function packagePageShowsHostedAppLink(input: {
+const packagePageShowsHostedAppLink = Effect.fn(
+	'package-app-origin.packagePageShowsHostedAppLink',
+)(function* (input: {
 	env: Env
 	savedPackage: {
 		id: string
@@ -911,19 +1004,25 @@ async function packagePageShowsHostedAppLink(input: {
 	const saved = input.savedPackage
 	if (!saved) return false
 	if (saved.isPrivate || saved.hidden) return input.signedIn
-	try {
-		const listing = await getCommunityListingByOwnerAndPackage(
-			input.env.APP_DB,
-			{
-				ownerUserId: saved.userId,
-				packageId: saved.id,
-			},
+	return yield* Effect.gen(function* () {
+		const listing = yield* legacy(
+			'repo.getCommunityListingByOwnerAndPackage',
+			() =>
+				getCommunityListingByOwnerAndPackage(input.env.APP_DB, {
+					ownerUserId: saved.userId,
+					packageId: saved.id,
+				}),
 		)
 		return listing?.status === 'active'
-	} catch {
-		return false
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				return false
+			}),
+		),
+	)
+})
 
 /**
  * Anonymous visitors and signed-in outsiders never leave the app origin.
@@ -933,7 +1032,9 @@ async function packagePageShowsHostedAppLink(input: {
  * 303 to the package page so a body is not replayed onto an author-controlled
  * host.
  */
-async function stayOnAppOriginPackagePage(input: {
+const stayOnAppOriginPackagePage = Effect.fn(
+	'package-app-origin.stayOnAppOriginPackagePage',
+)(function* (input: {
 	request: Request
 	env: Env
 	url: URL
@@ -961,15 +1062,19 @@ async function stayOnAppOriginPackagePage(input: {
 	if (input.request.method !== 'GET' && input.request.method !== 'HEAD') {
 		return packagePageRedirect()
 	}
-	if (input.internetVisible && !(await packagePageShowsHostedAppLink(input))) {
+	if (input.internetVisible && !(yield* packagePageShowsHostedAppLink(input))) {
 		const restPath =
 			input.packagePath.restPath === '/' ? null : input.packagePath.restPath
-		const location = await resolvePublicPackageAppLocation({
-			env: input.env,
-			username: input.packagePath.username,
-			kodyId: input.packagePath.kodyId,
-			restPath,
-		})
+		const location = yield* legacy(
+			'package-app-public-url.resolvePublicPackageAppLocation',
+			() =>
+				resolvePublicPackageAppLocation({
+					env: input.env,
+					username: input.packagePath.username,
+					kodyId: input.packagePath.kodyId,
+					restPath,
+				}),
+		)
 		const target = location
 			? new URL(location.hostedUrl)
 			: buildHostedTarget({
@@ -989,7 +1094,7 @@ async function stayOnAppOriginPackagePage(input: {
 		})
 	}
 	return packagePageRedirect()
-}
+})
 
 /**
  * Same-origin page for an old `/@{username}/packages/…` link whose package
@@ -1058,37 +1163,44 @@ function createPackageAppOriginLinkResponse(input: {
  * subdomain. Everything else fails closed.
  * Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
  */
-async function handleApexRequest(input: {
-	request: Request
-	env: Env
-	url: URL
-	packagePath: PackageAppPath | null
-	packageAppOrigin: string
-}) {
-	const { request, env, url, packagePath, packageAppOrigin } = input
-	const health = handlePackageAppHostHealth({ request, env, url })
-	if (health) return health
-	if (packagePath) {
-		const target = await buildHandoffHostedTarget({
-			env,
-			packageAppOrigin,
-			packagePath,
-			kodyId: packagePath.kodyId,
-			url,
-		})
-		return redirectResponse({
-			location: target.toString(),
-			status: request.method === 'GET' || request.method === 'HEAD' ? 302 : 307,
-		})
-	}
-	if (url.pathname === '/') {
-		return redirectResponse({
-			location: `${getAppBaseUrl({ env })}/`,
-			status: 302,
-		})
-	}
-	return createUnmatchedPackageAppPathResponse()
-}
+const handleApexRequest = Effect.fn('package-app-origin.handleApexRequest')(
+	function* (input: {
+		request: Request
+		env: Env
+		url: URL
+		packagePath: PackageAppPath | null
+		packageAppOrigin: string
+	}) {
+		const { request, env, url, packagePath, packageAppOrigin } = input
+		const health = handlePackageAppHostHealth({ request, env, url })
+		if (health)
+			return yield* legacy(
+				'package-app-origin.handleApexRequest.health',
+				() => health,
+			)
+		if (packagePath) {
+			const target = yield* buildHandoffHostedTarget({
+				env,
+				packageAppOrigin,
+				packagePath,
+				kodyId: packagePath.kodyId,
+				url,
+			})
+			return redirectResponse({
+				location: target.toString(),
+				status:
+					request.method === 'GET' || request.method === 'HEAD' ? 302 : 307,
+			})
+		}
+		if (url.pathname === '/') {
+			return redirectResponse({
+				location: `${getAppBaseUrl({ env })}/`,
+				status: 302,
+			})
+		}
+		return createUnmatchedPackageAppPathResponse()
+	},
+)
 
 /**
  * Serve an internet-visible app to a visitor who is not acting as themselves
@@ -1097,7 +1209,9 @@ async function handleApexRequest(input: {
  * and approved-commit lookups are per-isolate freshness caches, so a warm
  * anonymous request reads nothing from storage.
  */
-async function serveInternetVisiblePackageApp(input: {
+const serveInternetVisiblePackageApp = Effect.fn(
+	'package-app-origin.serveInternetVisiblePackageApp',
+)(function* (input: {
 	request: Request
 	env: Env
 	handle: string
@@ -1110,74 +1224,100 @@ async function serveInternetVisiblePackageApp(input: {
 	 */
 	resolveIdentity?: (
 		kodyId: string,
-	) => Promise<RuntimePackageAppIdentity | null>
+	) => Effect.Effect<RuntimePackageAppIdentity | null, unknown>
 	/**
 	 * The signed-in person without identity, so serve can offer consent for
 	 * optional executor needs. Never reaches package code.
 	 */
 	consentPrincipal?: RuntimePackageAppIdentity | null
-}): Promise<Response | null> {
-	const org = await pushServerTiming(input.serverTiming, 'org', () =>
-		resolvePackageAppOrgOwnerByHandle({
-			env: input.env,
-			handle: input.handle,
-		}),
+}): Effect.fn.Return<Response | null, unknown> {
+	const org = yield* legacy('server-timing.pushServerTiming', () =>
+		pushServerTiming(input.serverTiming, 'org', () =>
+			runEdge(
+				resolvePackageAppOrgOwnerByHandle({
+					env: input.env,
+					handle: input.handle,
+				}),
+			),
+		),
 	)
 	if (!org) return null
-	const lookup = await pushServerTiming(input.serverTiming, 'appSlug', () =>
-		resolveSavedPackageForPackageAppSlug({
-			db: input.env.APP_DB,
-			userId: org.userId,
-			slug: input.packagePath.kodyId,
-		}),
+	const lookup = yield* legacy('server-timing.pushServerTiming', () =>
+		pushServerTiming(input.serverTiming, 'appSlug', () =>
+			runEdge(
+				legacy('module-artifacts.resolveSavedPackageForPackageAppSlug', () =>
+					resolveSavedPackageForPackageAppSlug({
+						db: input.env.APP_DB,
+						userId: org.userId,
+						slug: input.packagePath.kodyId,
+					}),
+				),
+			),
+		),
 	)
-	const approvedPublishedCommit = await pushServerTiming(
-		input.serverTiming,
-		'approvedCommit',
+	const approvedPublishedCommit = yield* legacy(
+		'server-timing.pushServerTiming',
 		() =>
-			resolveInternetVisibleApprovedCommit({
-				env: input.env,
-				lookup,
-			}),
+			pushServerTiming(input.serverTiming, 'approvedCommit', () =>
+				runEdge(
+					resolveInternetVisibleApprovedCommit({
+						env: input.env,
+						lookup,
+					}),
+				),
+			),
 	)
 	if (!approvedPublishedCommit) return null
 	// Only an app that will actually serve pays the identity lookup.
 	// The lookup only adds identity, so a failure serves the visitor anonymously.
 	let identity: RuntimePackageAppIdentity | null = null
-	try {
-		identity = input.resolveIdentity
-			? await pushServerTiming(input.serverTiming, 'identity', async () =>
-					input.resolveIdentity
-						? await input.resolveIdentity(
+	const resolveIdentity = input.resolveIdentity
+	yield* Effect.gen(function* () {
+		identity = resolveIdentity
+			? yield* legacy('server-timing.pushServerTiming', () =>
+					pushServerTiming(input.serverTiming, 'identity', () =>
+						runEdge(
+							resolveIdentity(
 								lookup?.savedPackage.kodyId ?? input.packagePath.kodyId,
-							)
-						: null,
+							),
+						),
+					),
 				)
 			: null
-	} catch (error) {
-		console.warn('package-app-identity-lookup-failed', error)
-	}
-	const response = await servePackageAppRequest({
-		request: input.request,
-		env: input.env,
-		owner: {
-			userId: org.userId,
-			username: org.username,
-			email: '',
-			displayName: org.displayName,
-		},
-		visitor: null,
-		identity,
-		consentPrincipal: identity ? null : (input.consentPrincipal ?? null),
-		approvedPublishedCommit,
-		packagePath: input.packagePath,
-		serverTiming: input.serverTiming,
-	})
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				const error = Cause.squash(cause)
+				console.warn('package-app-identity-lookup-failed', error)
+			}),
+		),
+	)
+	const response = yield* legacy(
+		'package-app-serve.servePackageAppRequest',
+		() =>
+			servePackageAppRequest({
+				request: input.request,
+				env: input.env,
+				owner: {
+					userId: org.userId,
+					username: org.username,
+					email: '',
+					displayName: org.displayName,
+				},
+				visitor: null,
+				identity,
+				consentPrincipal: identity ? null : (input.consentPrincipal ?? null),
+				approvedPublishedCommit,
+				packagePath: input.packagePath,
+				serverTiming: input.serverTiming,
+			}),
+	)
 	// A response that may name the visitor must never reach a shared cache.
 	return deferPackageAppResponseRewrite(response, {
 		cacheAudience: identity ? 'signed-in' : 'anonymous',
 	})
-}
+})
 
 /**
  * The identity-only visitor for an internet-visible serve: a live session
@@ -1185,25 +1325,27 @@ async function serveInternetVisiblePackageApp(input: {
  * Kody grant for it (the same bar `/-/auth/me` uses). A stale handoff session
  * from someone who lost access gets nothing.
  */
-export async function resolvePackageAppIdentityOnlyVisitor(input: {
+export const resolvePackageAppIdentityOnlyVisitor = Effect.fn(
+	'package-app-origin.resolvePackageAppIdentityOnlyVisitor',
+)(function* (input: {
 	env: Env
 	authorized: AuthorizedPackageAppServe
 	handle: string
 	packagePath: PackageAppPath
 	/** The saved package's kodyId, the key serve and the runtime read grants by. */
 	kodyId?: string
-}): Promise<RuntimePackageAppIdentity | null> {
+}): Effect.fn.Return<RuntimePackageAppIdentity | null, unknown> {
 	if (input.authorized.kind !== 'forbidden') return null
-	const grant = await findLivePackageAppOauthGrant({
+	const grant = yield* findLivePackageAppOauthGrant({
 		db: input.env.APP_DB,
 		personId: input.authorized.person.userId,
 		orgUsername: input.handle.toLowerCase(),
 		kodyId: input.kodyId ?? input.packagePath.kodyId,
 	})
 	if (!grant) return null
-	await notePackageAppOauthGrantUse({ db: input.env.APP_DB, grant })
+	yield* notePackageAppOauthGrantUse({ db: input.env.APP_DB, grant })
 	return input.authorized.person
-}
+})
 
 /**
  * Exchange an `appOpenLink` token for this app's host-only visit session
@@ -1213,7 +1355,9 @@ export async function resolvePackageAppIdentityOnlyVisitor(input: {
  * an internet-visible app: serving it anonymously would look like a
  * signed-in visit to the agent that opened it.
  */
-async function exchangePackageAppOpenLink(input: {
+const exchangePackageAppOpenLink = Effect.fn(
+	'package-app-origin.exchangePackageAppOpenLink',
+)(function* (input: {
 	request: Request
 	env: Env
 	url: URL
@@ -1222,22 +1366,24 @@ async function exchangePackageAppOpenLink(input: {
 	token: string
 }) {
 	const { request, env, url, handle, packagePath } = input
-	const now = Date.now()
+	const now = yield* Clock.currentTimeMillis
 	const claims =
 		request.method === 'GET' && input.token
-			? await consumePackageAppOpenLinkToken({
-					env,
-					token: input.token,
-					expected: {
-						username: packagePath.username,
-						kodyId: packagePath.kodyId,
-						host: url.host,
-					},
-					now,
-				})
+			? yield* legacy('open-link.consumePackageAppOpenLinkToken', () =>
+					consumePackageAppOpenLinkToken({
+						env,
+						token: input.token,
+						expected: {
+							username: packagePath.username,
+							kodyId: packagePath.kodyId,
+							host: url.host,
+						},
+						now,
+					}),
+				)
 			: null
 	const authorized = claims
-		? await authorizePackageAppVisitorForOrg({
+		? yield* authorizePackageAppVisitorForOrg({
 				env,
 				stableUserId: claims.stableUserId,
 				issuedAt: now,
@@ -1273,7 +1419,7 @@ async function exchangePackageAppOpenLink(input: {
 		location: withoutHandoffToken(url).toString(),
 		status: 302,
 		setCookie: [
-			...(await createPackageAppSessionCookie({
+			...(yield* createPackageAppSessionCookie({
 				env,
 				session: {
 					stableUserId: claims.stableUserId,
@@ -1288,14 +1434,14 @@ async function exchangePackageAppOpenLink(input: {
 			})),
 			// A ticket left by a person's session on this host must not
 			// outlive the switch to the agent's.
-			await destroyPackageAppTicketCookie({
+			yield* destroyPackageAppTicketCookie({
 				env,
 				slug: packagePath.kodyId,
 				secure: isSecureRequest(request),
 			}),
 		],
 	})
-}
+})
 
 /**
  * Shared tail of the per-user subdomain and app-level custom hostname:
@@ -1303,7 +1449,9 @@ async function exchangePackageAppOpenLink(input: {
  * session visitor, and serve. A visitor without a usable session (or one who
  * cannot run the app) still gets an internet-visible app anonymously.
  */
-async function servePackageAppForSession(input: {
+const servePackageAppForSession = Effect.fn(
+	'package-app-origin.servePackageAppForSession',
+)(function* (input: {
 	request: Request
 	env: Env
 	url: URL
@@ -1315,47 +1463,59 @@ async function servePackageAppForSession(input: {
 	const serverTiming = packageAppServerTiming()
 	const openLinkToken = url.searchParams.get(packageAppOpenLinkQueryParam)
 	if (openLinkToken !== null) {
-		return await pushServerTiming(serverTiming, 'appOpenLink', () =>
-			exchangePackageAppOpenLink({
-				request,
-				env,
-				url,
-				handle,
-				packagePath,
-				token: openLinkToken,
-			}),
+		return yield* legacy('server-timing.pushServerTiming', () =>
+			pushServerTiming(serverTiming, 'appOpenLink', () =>
+				runEdge(
+					exchangePackageAppOpenLink({
+						request,
+						env,
+						url,
+						handle,
+						packagePath,
+						token: openLinkToken,
+					}),
+				),
+			),
 		)
 	}
 	const handoffToken = url.searchParams.get(packageAppHandoffQueryParam)
 	if (handoffToken) {
-		const now = Date.now()
-		const claims = await pushServerTiming(serverTiming, 'appHandoff', () =>
-			consumePackageAppHandoffToken({
-				env,
-				token: handoffToken,
-				expected: {
-					username: packagePath.username,
-					kodyId: packagePath.kodyId,
-				},
-				now,
-			}),
+		const now = yield* Clock.currentTimeMillis
+		const claims = yield* legacy('server-timing.pushServerTiming', () =>
+			pushServerTiming(serverTiming, 'appHandoff', () =>
+				runEdge(
+					consumePackageAppHandoffToken({
+						env,
+						token: handoffToken,
+						expected: {
+							username: packagePath.username,
+							kodyId: packagePath.kodyId,
+						},
+						now,
+					}),
+				),
+			),
 		)
 		if (claims) {
-			const org = await resolvePackageAppOrgOwnerByHandle({ env, handle })
+			const org = yield* resolvePackageAppOrgOwnerByHandle({ env, handle })
 			const app =
 				org &&
-				(await resolveSavedPackageForPackageAppSlug({
-					db: env.APP_DB,
-					userId: org.userId,
-					slug: packagePath.kodyId,
-				}))
+				(yield* legacy(
+					'module-artifacts.resolveSavedPackageForPackageAppSlug',
+					() =>
+						resolveSavedPackageForPackageAppSlug({
+							db: env.APP_DB,
+							userId: org.userId,
+							slug: packagePath.kodyId,
+						}),
+				))
 			if (!org) {
 				return createUnmatchedPackageAppPathResponse()
 			}
 			const packageId =
 				app?.savedPackage.hasApp && !app.retired ? app.savedPackage.id : null
 			if (
-				await needsPackageAppRunConsentForPerson({
+				yield* needsPackageAppRunConsentForPerson({
 					db: env.APP_DB,
 					packageId,
 					ownerId: org.userId,
@@ -1377,7 +1537,7 @@ async function servePackageAppForSession(input: {
 			return redirectResponse({
 				location: withoutHandoffToken(url).toString(),
 				status: 302,
-				setCookie: await createPackageAppSessionCookie({
+				setCookie: yield* createPackageAppSessionCookie({
 					env,
 					session: {
 						stableUserId: claims.stableUserId,
@@ -1399,30 +1559,38 @@ async function servePackageAppForSession(input: {
 	const servedRequest = url.searchParams.has(packageAppHandoffQueryParam)
 		? new Request(withoutHandoffToken(url), request)
 		: request
-	const parsedSession = await pushServerTiming(serverTiming, 'appSession', () =>
-		readPackageAppSession({
-			request,
-			env,
-			slug: packagePath.kodyId,
-		}),
+	const parsedSession = yield* legacy('server-timing.pushServerTiming', () =>
+		pushServerTiming(serverTiming, 'appSession', () =>
+			runEdge(
+				readPackageAppSession({
+					request,
+					env,
+					slug: packagePath.kodyId,
+				}),
+			),
+		),
 	)
 	const secure = isSecureRequest(request)
 	// An agent's session is checked live on every request: a ticket carries
 	// no credential, and profile grants and token scopes can change any time.
 	const sessionCredential = parsedSession?.session.credential ?? null
 	if (parsedSession && !sessionCredential) {
-		const ticket = await pushServerTiming(serverTiming, 'appTicket', () =>
-			readPackageAppTicket({
-				request,
-				env,
-				host: url.host,
-				slug: packagePath.kodyId,
-				session: {
-					stableUserId: parsedSession.session.stableUserId,
-					issuedAt: parsedSession.issuedAt,
-				},
-				secure,
-			}),
+		const ticket = yield* legacy('server-timing.pushServerTiming', () =>
+			pushServerTiming(serverTiming, 'appTicket', () =>
+				runEdge(
+					readPackageAppTicket({
+						request,
+						env,
+						host: url.host,
+						slug: packagePath.kodyId,
+						session: {
+							stableUserId: parsedSession.session.stableUserId,
+							issuedAt: parsedSession.issuedAt,
+						},
+						secure,
+					}),
+				),
+			),
 		)
 		if (ticket) {
 			logSampledPackageAppTicketAllow({
@@ -1430,34 +1598,42 @@ async function servePackageAppForSession(input: {
 				appSlug: packagePath.kodyId,
 				role: ticket.visitor.role,
 			})
-			const response = await servePackageAppRequest({
-				request: servedRequest,
-				env,
-				owner: ticket.owner,
-				visitor: ticket.visitor,
-				visitSession: packageAppVisitSessionFor({
-					parsed: parsedSession,
-					handle,
-					kodyId: packagePath.kodyId,
-				}),
-				packagePath,
-				serverTiming,
-			})
+			const response = yield* legacy(
+				'package-app-serve.servePackageAppRequest',
+				() =>
+					servePackageAppRequest({
+						request: servedRequest,
+						env,
+						owner: ticket.owner,
+						visitor: ticket.visitor,
+						visitSession: packageAppVisitSessionFor({
+							parsed: parsedSession,
+							handle,
+							kodyId: packagePath.kodyId,
+						}),
+						packagePath,
+						serverTiming,
+					}),
+			)
 			return deferPackageAppResponseRewrite(response, {
 				cacheAudience: 'signed-in',
 			})
 		}
 	}
 	const authorized: AuthorizedPackageAppServe = parsedSession
-		? await pushServerTiming(serverTiming, 'owner', () =>
-				authorizePackageAppVisitorForOrg({
-					env,
-					stableUserId: parsedSession.session.stableUserId,
-					issuedAt: parsedSession.issuedAt,
-					handle,
-					kodyId: packagePath.kodyId,
-					credential: sessionCredential,
-				}),
+		? yield* legacy('server-timing.pushServerTiming', () =>
+				pushServerTiming(serverTiming, 'owner', () =>
+					runEdge(
+						authorizePackageAppVisitorForOrg({
+							env,
+							stableUserId: parsedSession.session.stableUserId,
+							issuedAt: parsedSession.issuedAt,
+							handle,
+							kodyId: packagePath.kodyId,
+							credential: sessionCredential,
+						}),
+					),
+				),
 			)
 		: { kind: 'session-required' }
 
@@ -1477,23 +1653,27 @@ async function servePackageAppForSession(input: {
 	}
 
 	if (authorized.kind === 'ok') {
-		const response = await servePackageAppRequest({
-			request: servedRequest,
-			env,
-			owner: authorized.owner,
-			visitor: authorized.visitor,
-			visitSession: parsedSession
-				? packageAppVisitSessionFor({
-						parsed: parsedSession,
-						handle,
-						kodyId: packagePath.kodyId,
-					})
-				: null,
-			packagePath,
-			serverTiming,
-			// Agents never give consent: a missing one is reported, not offered.
-			...(authorized.agent ? { dispatch: { agent: true } } : {}),
-		})
+		const response = yield* legacy(
+			'package-app-serve.servePackageAppRequest',
+			() =>
+				servePackageAppRequest({
+					request: servedRequest,
+					env,
+					owner: authorized.owner,
+					visitor: authorized.visitor,
+					visitSession: parsedSession
+						? packageAppVisitSessionFor({
+								parsed: parsedSession,
+								handle,
+								kodyId: packagePath.kodyId,
+							})
+						: null,
+					packagePath,
+					serverTiming,
+					// Agents never give consent: a missing one is reported, not offered.
+					...(authorized.agent ? { dispatch: { agent: true } } : {}),
+				}),
+		)
 		if (response.headers.has(packageAppRunConsentRequiredHeader))
 			return response
 		if (authorized.agent) {
@@ -1501,7 +1681,7 @@ async function servePackageAppForSession(input: {
 				cacheAudience: 'signed-in',
 			})
 		}
-		const ticketCookie = await mintPackageAppTicketCookie({
+		const ticketCookie = yield* mintPackageAppTicketCookie({
 			env,
 			host: url.host,
 			slug: packagePath.kodyId,
@@ -1528,7 +1708,7 @@ async function servePackageAppForSession(input: {
 		})
 	}
 
-	const anonymous = await serveInternetVisiblePackageApp({
+	const anonymous = yield* serveInternetVisiblePackageApp({
 		request: servedRequest,
 		env,
 		handle,
@@ -1584,7 +1764,7 @@ async function servePackageAppForSession(input: {
 			})
 		}
 	}
-}
+})
 
 /**
  * Sibling package-app subdomains are same-site, so until the package-app
@@ -1680,18 +1860,20 @@ function handlePackageAppHostRootFiles(input: {
 	return new Response(packageAppHostDefaultRobotsTxt, { status: 200, headers })
 }
 
-async function timePackageAppOauthHostAuth(input: {
-	request: Request
-	env: Env
-	url: URL
-}) {
+const timePackageAppOauthHostAuth = Effect.fn(
+	'package-app-origin.timePackageAppOauthHostAuth',
+)(function* (input: { request: Request; env: Env; url: URL }) {
 	if (!isPackageAppOauthHostAuthPath(input.url.pathname)) return null
-	return await pushServerTiming(packageAppServerTiming(), 'hostAuth', () =>
-		handlePackageAppOauthHostAuth(input),
+	return yield* legacy('server-timing.pushServerTiming', () =>
+		pushServerTiming(packageAppServerTiming(), 'hostAuth', () =>
+			runEdge(handlePackageAppOauthHostAuth(input)),
+		),
 	)
-}
+})
 
-async function handleUserSubdomainRequest(input: {
+const handleUserSubdomainRequest = Effect.fn(
+	'package-app-origin.handleUserSubdomainRequest',
+)(function* (input: {
 	request: Request
 	env: Env
 	url: URL
@@ -1705,11 +1887,15 @@ async function handleUserSubdomainRequest(input: {
 }) {
 	const { request, env, url, username } = input
 	const health = handlePackageAppHostHealth({ request, env, url })
-	if (health) return await health
+	if (health)
+		return yield* legacy(
+			'package-app-origin.handleUserSubdomainRequest.health',
+			() => health,
+		)
 	const rootFiles = handlePackageAppHostRootFiles({ request, url })
 	if (rootFiles) return rootFiles
 	const appBaseUrl = getAppBaseUrl({ env })
-	const hostAuth = await timePackageAppOauthHostAuth({ request, env, url })
+	const hostAuth = yield* timePackageAppOauthHostAuth({ request, env, url })
 	if (hostAuth) return hostAuth
 	const packagePath = parsePackageAppSubdomainPath({
 		pathname: url.pathname,
@@ -1730,21 +1916,22 @@ async function handleUserSubdomainRequest(input: {
 	// renamed leaf becomes one hop to `/{current}` instead of `/packages/old`
 	// → `/{old}` → `/{current}`.
 	// Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
-	const retiredRedirect = await pushServerTiming(
-		packageAppServerTiming(),
-		'retiredSlug',
-		() =>
-			redirectRetiredPackageAppSlug({
-				env,
-				url,
-				packagePath,
-				buildLocation: (currentSlug) =>
-					buildPackageAppSubdomainPath({
-						kodyId: currentSlug,
-						restPath:
-							packagePath.restPath === '/' ? null : packagePath.restPath,
-					}),
-			}),
+	const retiredRedirect = yield* legacy('server-timing.pushServerTiming', () =>
+		pushServerTiming(packageAppServerTiming(), 'retiredSlug', () =>
+			runEdge(
+				redirectRetiredPackageAppSlug({
+					env,
+					url,
+					packagePath,
+					buildLocation: (currentSlug) =>
+						buildPackageAppSubdomainPath({
+							kodyId: currentSlug,
+							restPath:
+								packagePath.restPath === '/' ? null : packagePath.restPath,
+						}),
+				}),
+			),
+		),
 	)
 	if (retiredRedirect) {
 		// Still count legacy `/packages/{old}` hits when the retired slug
@@ -1794,7 +1981,7 @@ async function handleUserSubdomainRequest(input: {
 	})
 	if (crossOriginMutating) return crossOriginMutating
 
-	return await servePackageAppForSession({
+	return yield* servePackageAppForSession({
 		request,
 		env,
 		url,
@@ -1802,7 +1989,7 @@ async function handleUserSubdomainRequest(input: {
 		handle: username,
 		packagePath,
 	})
-}
+})
 
 /**
  * Serve the package bound to a verified custom hostname at the host root.
@@ -1810,7 +1997,9 @@ async function handleUserSubdomainRequest(input: {
  * (`__Host-` prefix, no Domain), and a missing session links back to the
  * app-origin entry URL instead of redirecting.
  */
-async function handleOrgCustomHostnameRequest(input: {
+const handleOrgCustomHostnameRequest = Effect.fn(
+	'package-app-origin.handleOrgCustomHostnameRequest',
+)(function* (input: {
 	request: Request
 	env: Env
 	url: URL
@@ -1818,11 +2007,15 @@ async function handleOrgCustomHostnameRequest(input: {
 }) {
 	const { request, env, url, mapping } = input
 	const health = handlePackageAppHostHealth({ request, env, url })
-	if (health) return await health
+	if (health)
+		return yield* legacy(
+			'package-app-origin.handleOrgCustomHostnameRequest.health',
+			() => health,
+		)
 	const rootFiles = handlePackageAppHostRootFiles({ request, url })
 	if (rootFiles) return rootFiles
 	const appBaseUrl = getAppBaseUrl({ env })
-	const hostAuth = await timePackageAppOauthHostAuth({ request, env, url })
+	const hostAuth = yield* timePackageAppOauthHostAuth({ request, env, url })
 	if (hostAuth) return hostAuth
 	const packagePath = parsePackageAppSubdomainPath({
 		pathname: url.pathname,
@@ -1835,15 +2028,18 @@ async function handleOrgCustomHostnameRequest(input: {
 		return createUnmatchedPackageAppPathResponse()
 	}
 
-	const slugLookup = await pushServerTiming(
-		packageAppServerTiming(),
-		'appSlug',
-		() =>
-			resolveSavedPackageForPackageAppSlug({
-				db: env.APP_DB,
-				userId: mapping.orgId,
-				slug: packagePath.kodyId,
-			}),
+	const slugLookup = yield* legacy('server-timing.pushServerTiming', () =>
+		pushServerTiming(packageAppServerTiming(), 'appSlug', () =>
+			runEdge(
+				legacy('module-artifacts.resolveSavedPackageForPackageAppSlug', () =>
+					resolveSavedPackageForPackageAppSlug({
+						db: env.APP_DB,
+						userId: mapping.orgId,
+						slug: packagePath.kodyId,
+					}),
+				),
+			),
+		),
 	)
 	if (
 		!slugLookup ||
@@ -1853,15 +2049,17 @@ async function handleOrgCustomHostnameRequest(input: {
 		return createUnmatchedPackageAppPathResponse()
 	}
 
-	return await handleUserSubdomainRequest({
+	return yield* handleUserSubdomainRequest({
 		request,
 		env,
 		url,
 		username: mapping.username,
 	})
-}
+})
 
-async function handleCustomHostnameRequest(input: {
+const handleCustomHostnameRequest = Effect.fn(
+	'package-app-origin.handleCustomHostnameRequest',
+)(function* (input: {
 	request: Request
 	env: Env
 	url: URL
@@ -1874,7 +2072,7 @@ async function handleCustomHostnameRequest(input: {
 		return createUnmatchedPackageAppPathResponse()
 	}
 	const appBaseUrl = getAppBaseUrl({ env })
-	const hostAuth = await timePackageAppOauthHostAuth({ request, env, url })
+	const hostAuth = yield* timePackageAppOauthHostAuth({ request, env, url })
 	if (hostAuth) return hostAuth
 	const packagePath = parsePackageAppCustomHostnamePath({
 		pathname: url.pathname,
@@ -1890,7 +2088,7 @@ async function handleCustomHostnameRequest(input: {
 	})
 	if (crossOriginMutating) return crossOriginMutating
 
-	return await servePackageAppForSession({
+	return yield* servePackageAppForSession({
 		request,
 		env,
 		url,
@@ -1898,14 +2096,16 @@ async function handleCustomHostnameRequest(input: {
 		handle: mapping.username,
 		packagePath,
 	})
-}
+})
 
 /**
  * One package app's own host, `{leaf}--{handle}.<package-app host>`. The host
  * label names the app, so the request path is the app path and the app is
  * mounted at `/`, exactly like an app-level custom hostname.
  */
-async function handleAppSubdomainRequest(input: {
+const handleAppSubdomainRequest = Effect.fn(
+	'package-app-origin.handleAppSubdomainRequest',
+)(function* (input: {
 	request: Request
 	env: Env
 	url: URL
@@ -1915,12 +2115,16 @@ async function handleAppSubdomainRequest(input: {
 }) {
 	const { request, env, url, username, kodyId, packageAppOrigin } = input
 	const health = handlePackageAppHostHealth({ request, env, url })
-	if (health) return await health
+	if (health)
+		return yield* legacy(
+			'package-app-origin.handleAppSubdomainRequest.health',
+			() => health,
+		)
 	if (isPackageAppHostProbePath(url.pathname)) {
 		return createUnmatchedPackageAppPathResponse()
 	}
 	const appBaseUrl = getAppBaseUrl({ env })
-	const hostAuth = await timePackageAppOauthHostAuth({ request, env, url })
+	const hostAuth = yield* timePackageAppOauthHostAuth({ request, env, url })
 	if (hostAuth) return hostAuth
 	const packagePath = parsePackageAppCustomHostnamePath({
 		pathname: url.pathname,
@@ -1929,23 +2133,24 @@ async function handleAppSubdomainRequest(input: {
 	})
 
 	// A renamed leaf moves to another host, so the redirect is one absolute hop.
-	const retiredRedirect = await pushServerTiming(
-		packageAppServerTiming(),
-		'retiredSlug',
-		() =>
-			redirectRetiredPackageAppSlug({
-				env,
-				url,
-				packagePath,
-				buildLocation: (currentSlug) => {
-					const origin = buildPackageAppRootOrigin({
-						packageAppOrigin,
-						username,
-						kodyId: currentSlug,
-					})
-					return origin ? `${origin}${url.pathname}` : url.pathname
-				},
-			}),
+	const retiredRedirect = yield* legacy('server-timing.pushServerTiming', () =>
+		pushServerTiming(packageAppServerTiming(), 'retiredSlug', () =>
+			runEdge(
+				redirectRetiredPackageAppSlug({
+					env,
+					url,
+					packagePath,
+					buildLocation: (currentSlug) => {
+						const origin = buildPackageAppRootOrigin({
+							packageAppOrigin,
+							username,
+							kodyId: currentSlug,
+						})
+						return origin ? `${origin}${url.pathname}` : url.pathname
+					},
+				}),
+			),
+		),
 	)
 	if (retiredRedirect) return retiredRedirect
 
@@ -1957,7 +2162,7 @@ async function handleAppSubdomainRequest(input: {
 	})
 	if (crossOriginMutating) return crossOriginMutating
 
-	return await servePackageAppForSession({
+	return yield* servePackageAppForSession({
 		request,
 		env,
 		url,
@@ -1965,7 +2170,7 @@ async function handleAppSubdomainRequest(input: {
 		handle: username,
 		packagePath,
 	})
-}
+})
 
 // First request this isolate serves through the package-app boundary: a cold
 // start whose script load ran before any phase could start.
@@ -1978,7 +2183,9 @@ let workerIsolateServed = false
  * origin, or when the request is ordinary first-party traffic on the app origin.
  * A production package-app request with unsafe origin configuration fails closed.
  */
-export async function handlePackageAppOriginRequest(
+export const handlePackageAppOriginRequest = Effect.fn(
+	'package-app-origin.handlePackageAppOriginRequest',
+)(function* (
 	request: Request,
 	env: Env,
 	ctx?: Pick<ExecutionContext, 'waitUntil'>,
@@ -1990,82 +2197,85 @@ export async function handlePackageAppOriginRequest(
 	// One request context per package-app request so per-request memos (org
 	// binding, handle) dedupe across the auth gate and serve. Audit rows and
 	// access-decision writes run after the response via `ctx.waitUntil`.
-	const startedAt = Date.now()
+	const startedAt = yield* Clock.currentTimeMillis
+	const clock = yield* Clock.Clock
 	const receivedAt = Math.min(options?.receivedAt ?? startedAt, startedAt)
 	const url = new URL(request.url)
-	return await runWithDeferredWork(
-		ctx ? (promise) => ctx.waitUntil(promise) : undefined,
-		() =>
-			runWithRequestContext(request, () => {
-				// Every phase from here on lands in this list, and the boundary
-				// reports whatever no phase covered as `unaccounted`.
-				const serverTiming = packageAppServerTiming()
-				if (!workerIsolateServed) {
-					workerIsolateServed = true
-					serverTiming.push({
-						name: 'workerIsolate',
-						durationMs: 0,
-						desc: 'new',
-					})
-				}
-				if (options?.receivedAt !== undefined) {
-					recordServerTimingPhase(serverTiming, {
-						name: 'pre',
-						startedAt: receivedAt,
-						endedAt: startedAt,
-					})
-				}
-				return runWithPackageAppResponseRewrite(
-					() => dispatchPackageAppOriginRequest(request, env),
-					// Serve, cache headers, and ticket cookies registered their
-					// parts; this boundary adds its own and the response is
-					// rewritten once.
-					({ reported }) => {
-						const endedAt = Date.now()
+	return yield* legacy('deferred-work.runWithDeferredWork', () =>
+		runWithDeferredWork(
+			ctx ? (promise) => ctx.waitUntil(promise) : undefined,
+			() =>
+				runWithRequestContext(request, () => {
+					// Every phase from here on lands in this list, and the boundary
+					// reports whatever no phase covered as `unaccounted`.
+					const serverTiming = packageAppServerTiming()
+					if (!workerIsolateServed) {
+						workerIsolateServed = true
 						serverTiming.push({
-							name: 'unaccounted',
-							durationMs: unaccountedServerTimingMs(serverTiming, {
-								startedAt: receivedAt,
-								endedAt,
-							}),
+							name: 'workerIsolate',
+							durationMs: 0,
+							desc: 'new',
 						})
-						serverTiming.push({
-							name: 'total',
-							durationMs: endedAt - receivedAt,
+					}
+					if (options?.receivedAt !== undefined) {
+						recordServerTimingPhase(serverTiming, {
+							name: 'pre',
+							startedAt: receivedAt,
+							endedAt: startedAt,
 						})
-						return {
-							// servePackageAppRequest logs x-kody-runtime-run-id; a
-							// browser on the package-app origin never sees it.
-							stripRuntimeRunId: true,
-							// Defense in depth for every package-app host response
-							// (author apps, /-/ system routes, apex redirects): never
-							// let Set-Cookie Domain cover the shared apex or another
-							// tenant host.
-							domainScrub: {
-								responseHostname: url.hostname,
-								packageAppApexHostnames: listPackageAppOrigins({ env }).map(
-									(origin) => origin.hostname,
-								),
-							},
-							serverTiming,
-							// Serve already logs its own strips.
-							onReport: reported
-								? []
-								: [
-										(report) =>
-											logPackageAppSetCookieDomainStripped({
-												hostname: url.hostname,
-												pathname: url.pathname,
-												stripped: report.stripped,
-												surface: 'package-app-origin',
-											}),
-									],
-						}
-					},
-				)
-			}),
+					}
+					return runWithPackageAppResponseRewrite(
+						() => runEdge(dispatchPackageAppOriginRequest(request, env)),
+						// Serve, cache headers, and ticket cookies registered their
+						// parts; this boundary adds its own and the response is
+						// rewritten once.
+						({ reported }) => {
+							const endedAt = clock.currentTimeMillisUnsafe()
+							serverTiming.push({
+								name: 'unaccounted',
+								durationMs: unaccountedServerTimingMs(serverTiming, {
+									startedAt: receivedAt,
+									endedAt,
+								}),
+							})
+							serverTiming.push({
+								name: 'total',
+								durationMs: endedAt - receivedAt,
+							})
+							return {
+								// servePackageAppRequest logs x-kody-runtime-run-id; a
+								// browser on the package-app origin never sees it.
+								stripRuntimeRunId: true,
+								// Defense in depth for every package-app host response
+								// (author apps, /-/ system routes, apex redirects): never
+								// let Set-Cookie Domain cover the shared apex or another
+								// tenant host.
+								domainScrub: {
+									responseHostname: url.hostname,
+									packageAppApexHostnames: listPackageAppOrigins({ env }).map(
+										(origin) => origin.hostname,
+									),
+								},
+								serverTiming,
+								// Serve already logs its own strips.
+								onReport: reported
+									? []
+									: [
+											(report) =>
+												logPackageAppSetCookieDomainStripped({
+													hostname: url.hostname,
+													pathname: url.pathname,
+													stripped: report.stripped,
+													surface: 'package-app-origin',
+												}),
+										],
+							}
+						},
+					)
+				}),
+		),
 	)
-}
+})
 
 /**
  * The request's Server-Timing bag. Every package-app phase (host routing,
@@ -2075,7 +2285,9 @@ function packageAppServerTiming(): Array<ServerTimingEntry> {
 	return getRequestContext()?.serverTiming ?? []
 }
 
-async function dispatchPackageAppOriginRequest(request: Request, env: Env) {
+const dispatchPackageAppOriginRequest = Effect.fn(
+	'package-app-origin.dispatchPackageAppOriginRequest',
+)(function* (request: Request, env: Env) {
 	const url = new URL(request.url)
 	const requestHost = parsePackageAppRequestHost({ env, url })
 	const packagePath = parsePackageAppPath(url.pathname)
@@ -2085,21 +2297,21 @@ async function dispatchPackageAppOriginRequest(request: Request, env: Env) {
 	}
 
 	if (!requestHost) {
-		const customHostname = await pushServerTiming(
-			packageAppServerTiming(),
-			'customHost',
-			() => resolveVerifiedCustomHostnameIfEnabled(request, env),
+		const customHostname = yield* legacy('server-timing.pushServerTiming', () =>
+			pushServerTiming(packageAppServerTiming(), 'customHost', () =>
+				runEdge(resolveVerifiedCustomHostnameIfEnabled(request, env)),
+			),
 		)
 		if (customHostname) {
 			if (customHostname.bindingKind === 'org') {
-				return handleOrgCustomHostnameRequest({
+				return yield* handleOrgCustomHostnameRequest({
 					request,
 					env,
 					url,
 					mapping: customHostname,
 				})
 			}
-			return handleCustomHostnameRequest({
+			return yield* handleCustomHostnameRequest({
 				request,
 				env,
 				url,
@@ -2114,7 +2326,7 @@ async function dispatchPackageAppOriginRequest(request: Request, env: Env) {
 	if (requestHost) {
 		switch (requestHost.kind) {
 			case 'apex':
-				return handleApexRequest({
+				return yield* handleApexRequest({
 					request,
 					env,
 					url,
@@ -2130,11 +2342,17 @@ async function dispatchPackageAppOriginRequest(request: Request, env: Env) {
 				if (legacyRedirect) return legacyRedirect
 				if (
 					url.pathname !== packageAppHostHealthPath &&
-					(await pushServerTiming(packageAppServerTiming(), 'profileApp', () =>
-						hasProfilePackageApp({ env, username: requestHost.username }),
+					(yield* legacy('server-timing.pushServerTiming', () =>
+						pushServerTiming(packageAppServerTiming(), 'profileApp', () =>
+							runEdge(
+								legacy('package-app-profile-host.hasProfilePackageApp', () =>
+									hasProfilePackageApp({ env, username: requestHost.username }),
+								),
+							),
+						),
 					))
 				) {
-					return await handleAppSubdomainRequest({
+					return yield* handleAppSubdomainRequest({
 						request,
 						env,
 						url,
@@ -2143,7 +2361,7 @@ async function dispatchPackageAppOriginRequest(request: Request, env: Env) {
 						packageAppOrigin,
 					})
 				}
-				return await handleUserSubdomainRequest({
+				return yield* handleUserSubdomainRequest({
 					request,
 					env,
 					url,
@@ -2171,7 +2389,7 @@ async function dispatchPackageAppOriginRequest(request: Request, env: Env) {
 						status: 308,
 					})
 				}
-				return await handleAppSubdomainRequest({
+				return yield* handleAppSubdomainRequest({
 					request,
 					env,
 					url,
@@ -2190,11 +2408,11 @@ async function dispatchPackageAppOriginRequest(request: Request, env: Env) {
 	}
 	if (!packagePath) return null
 
-	return await handleAppOriginPackageAppPath({
+	return yield* handleAppOriginPackageAppPath({
 		request,
 		env,
 		url,
 		packagePath,
 		packageAppOrigin,
 	})
-}
+})

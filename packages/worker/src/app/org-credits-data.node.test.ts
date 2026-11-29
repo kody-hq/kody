@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -143,24 +144,30 @@ beforeEach(async () => {
 
 test('ledger pages walk newest first with the balance after every row', async () => {
 	seedLedger()
-	const { balanceMicroUsd, page: first } = await loadOrgCreditsLedgerPage({
-		db,
-		orgId,
-		before: null,
-		limit: 2,
-	})
-	const { page: second } = await loadOrgCreditsLedgerPage({
-		db,
-		orgId,
-		before: decodeCreditLedgerCursor(first.nextCursor),
-		limit: 2,
-	})
-	const { page: third } = await loadOrgCreditsLedgerPage({
-		db,
-		orgId,
-		before: decodeCreditLedgerCursor(second.nextCursor),
-		limit: 2,
-	})
+	const { balanceMicroUsd, page: first } = await runEdge(
+		loadOrgCreditsLedgerPage({
+			db,
+			orgId,
+			before: null,
+			limit: 2,
+		}),
+	)
+	const { page: second } = await runEdge(
+		loadOrgCreditsLedgerPage({
+			db,
+			orgId,
+			before: decodeCreditLedgerCursor(first.nextCursor),
+			limit: 2,
+		}),
+	)
+	const { page: third } = await runEdge(
+		loadOrgCreditsLedgerPage({
+			db,
+			orgId,
+			before: decodeCreditLedgerCursor(second.nextCursor),
+			limit: 2,
+		}),
+	)
 	const rows = [...first.entries, ...second.entries, ...third.entries].map(
 		(entry) => [entry.id, entry.amountMicroUsd, entry.balanceAfterMicroUsd],
 	)
@@ -177,11 +184,13 @@ test('ledger pages walk newest first with the balance after every row', async ()
 
 test('ledger rows say what they are without leaking internal grant notes', async () => {
 	seedLedger()
-	const { page } = await loadOrgCreditsLedgerPage({
-		db,
-		orgId,
-		before: null,
-	})
+	const { page } = await runEdge(
+		loadOrgCreditsLedgerPage({
+			db,
+			orgId,
+			before: null,
+		}),
+	)
 	expect(
 		page.entries.map((entry) => [
 			entry.typeLabel,
@@ -233,14 +242,16 @@ test('billing readers get balance, org budgets, spend, and the ledger', async ()
 		users: { 'person-ada': 1_500_000 },
 		automationMicroUsd: 250_000,
 	})
-	const data = await loadOrgCreditsData({
-		env: env(),
-		org,
-		viewerUserId: 'person-ada',
-		canReadBilling: true,
-		before: null,
-		now,
-	})
+	const data = await runEdge(
+		loadOrgCreditsData({
+			env: env(),
+			org,
+			viewerUserId: 'person-ada',
+			canReadBilling: true,
+			before: null,
+			now,
+		}),
+	)
 	expect(mocks.getBudgetSpend).toHaveBeenCalledWith({ month: '2026-10' })
 	expect(data).toMatchObject({
 		ok: true,
@@ -289,14 +300,16 @@ test('members see only their own budget, never the balance or ledger', async () 
 		users: { 'person-bob': 400_000, 'person-ada': 9_000_000 },
 		automationMicroUsd: 250_000,
 	})
-	const data = await loadOrgCreditsData({
-		env: env(),
-		org,
-		viewerUserId: 'person-bob',
-		canReadBilling: false,
-		before: null,
-		now,
-	})
+	const data = await runEdge(
+		loadOrgCreditsData({
+			env: env(),
+			org,
+			viewerUserId: 'person-bob',
+			canReadBilling: false,
+			before: null,
+			now,
+		}),
+	)
 	expect(data).toEqual({
 		ok: true,
 		access: 'member',
@@ -323,14 +336,16 @@ test('an unreadable spend counter keeps the page and reports spend as unknown', 
 		)
 		.run(orgId)
 	mocks.getBudgetSpend.mockRejectedValueOnce(new Error('meter down'))
-	const data = await loadOrgCreditsData({
-		env: env(),
-		org,
-		viewerUserId: 'person-bob',
-		canReadBilling: false,
-		before: null,
-		now,
-	})
+	const data = await runEdge(
+		loadOrgCreditsData({
+			env: env(),
+			org,
+			viewerUserId: 'person-bob',
+			canReadBilling: false,
+			before: null,
+			now,
+		}),
+	)
 	expect(data?.budgets.yours).toEqual({
 		source: 'orgDefault',
 		budgetMicroUsd: 20_000_000,

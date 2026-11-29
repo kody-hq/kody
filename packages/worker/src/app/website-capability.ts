@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { waitUntil } from 'cloudflare:workers'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import type { Capability, CapabilityContext } from '#mcp/capabilities/types.ts'
@@ -42,12 +44,14 @@ export function websiteCapabilityContext(
  * Run a capability for the website, so its permission checks, input parsing,
  * and side effects match API, MCP, CLI, and package callers exactly.
  */
-export function callCapabilityAsWebsite<TOutput>(
+export const callCapabilityAsWebsite = Effect.fn(
+	'website-capability.callCapabilityAsWebsite',
+)(function* <TOutput>(
 	caller: WebsiteCapabilityCaller | CapabilityContext,
 	capability: Capability<TOutput>,
 	args: Record<string, unknown>,
-): Promise<TOutput> {
+): Effect.fn.Return<TOutput, unknown> {
 	const ctx =
 		'callerContext' in caller ? caller : websiteCapabilityContext(caller)
-	return capability.handler(args, ctx)
-}
+	return yield* legacy('types.handler', () => capability.handler(args, ctx))
+})

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	readAuthenticatedAppUser,
 	type AuthenticatedAppUser,
@@ -32,7 +34,9 @@ function unauthorizedResponse(request: Request) {
 	return new Response('Forbidden', { status: 403 })
 }
 
-async function unauthenticatedResponse(request: Request, env: Env) {
+const unauthenticatedResponse = Effect.fn(
+	'permissions-server.unauthenticatedResponse',
+)(function* (request: Request, env: Env) {
 	if (wantsJson(request)) {
 		return new Response(JSON.stringify({ ok: false, error: 'Unauthorized.' }), {
 			status: 401,
@@ -42,45 +46,56 @@ async function unauthenticatedResponse(request: Request, env: Env) {
 			},
 		})
 	}
-	return redirectToLoginWhenUnauthenticated(request, env)
-}
+	return yield* legacy('auth-redirect.redirectToLoginWhenUnauthenticated', () =>
+		redirectToLoginWhenUnauthenticated(request, env),
+	)
+})
 
-async function requireAuthorizedUser(
+const requireAuthorizedUser = Effect.fn(
+	'permissions-server.requireAuthorizedUser',
+)(function* (
 	request: Request,
 	env: Env,
 	check: (user: AuthenticatedAppUser) => boolean,
 	options?: ReadAuthenticatedAppUserOptions,
-): Promise<AuthenticatedAppUser> {
-	const user = await readAuthenticatedAppUser(request, env, options)
+): Effect.fn.Return<AuthenticatedAppUser, unknown> {
+	const user = yield* legacy(
+		'authenticated-user.readAuthenticatedAppUser',
+		() => readAuthenticatedAppUser(request, env, options),
+	)
 	if (!user) {
-		throw await unauthenticatedResponse(request, env)
+		return yield* Effect.fail(yield* unauthenticatedResponse(request, env))
 	}
 	if (!check(user)) {
-		throw unauthorizedResponse(request)
+		return yield* Effect.fail(unauthorizedResponse(request))
 	}
 	return user
-}
+})
 
-export async function requireUserWithPermission(
+export const requireUserWithPermission = Effect.fn(
+	'permissions-server.requireUserWithPermission',
+)(function* (
 	request: Request,
 	env: Env,
 	permission: PermissionString,
-): Promise<AuthenticatedAppUser> {
-	return requireAuthorizedUser(request, env, (user) =>
+): Effect.fn.Return<AuthenticatedAppUser, unknown> {
+	return yield* requireAuthorizedUser(request, env, (user) =>
 		userHasPermission(user, permission),
 	)
-}
+})
 
-export async function requireUserWithRole(
+export const requireUserWithRole = Effect.fn(
+	'permissions-server.requireUserWithRole',
+)(function* (
 	request: Request,
 	env: Env,
 	role: RoleName,
 	options?: ReadAuthenticatedAppUserOptions,
-): Promise<AuthenticatedAppUser> {
-	return requireAuthorizedUser(
+): Effect.fn.Return<AuthenticatedAppUser, unknown> {
+	return yield* requireAuthorizedUser(
 		request,
 		env,
 		(user) => userHasRole(user, role),
 		options,
 	)
-}
+})

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
@@ -117,7 +118,9 @@ function createEnv(kv?: KVNamespace) {
 }
 
 function emit(env: ReturnType<typeof createEnv>, iso: string) {
-	return emitFleetEntitlementCrossingEvents({ env, now: new Date(iso) })
+	return runEdge(
+		emitFleetEntitlementCrossingEvents({ env, now: new Date(iso) }),
+	)
 }
 
 function emitted(count: number) {
@@ -160,13 +163,15 @@ test('fleet entitlement crossings emit once per threshold, then rematch after a 
 
 	loadFleetEntitlementCrossingSnapshots.mockResolvedValueOnce([])
 	expect(
-		await emitFleetEntitlementCrossingEvents({ env: createEnv(createKv().kv) }),
+		await runEdge(
+			emitFleetEntitlementCrossingEvents({ env: createEnv(createKv().kv) }),
+		),
 	).toEqual({ status: 'no_pressure' })
 	expect(
 		dispatchFleetEntitlementCrossingSubscriptionEvent,
 	).not.toHaveBeenCalled()
 	expect(
-		await emitFleetEntitlementCrossingEvents({ env: createEnv() }),
+		await runEdge(emitFleetEntitlementCrossingEvents({ env: createEnv() })),
 	).toEqual({ status: 'skipped', reason: 'no_kv' })
 
 	silenceExpectedConsoleWarns(['fleet-entitlement-crossing-emitted'])

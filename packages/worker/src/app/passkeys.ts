@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 export type PasskeyRow = {
 	id: string
 	aaguid: string
@@ -16,31 +18,40 @@ export type PasskeyRow = {
 const passkeySelectColumns = `id, aaguid, public_key, user_id, webauthn_user_handle, counter,
 				device_type, backed_up, transports, name, created_at, last_used_at`
 
-export async function listPasskeysForUser(db: D1Database, userId: number) {
-	const result = await db
-		.prepare(
-			`SELECT ${passkeySelectColumns}
+export const listPasskeysForUser = Effect.fn('passkeys.listPasskeysForUser')(
+	function* (db: D1Database, userId: number) {
+		const result = yield* d1('passkeys.listPasskeysForUser.all', () =>
+			db
+				.prepare(
+					`SELECT ${passkeySelectColumns}
 			 FROM passkeys
 			 WHERE user_id = ?
 			 ORDER BY created_at DESC, id DESC`,
-		)
-		.bind(userId)
-		.all<PasskeyRow>()
-	return result.results
-}
+				)
+				.bind(userId)
+				.all<PasskeyRow>(),
+		).pipe(Effect.mapError(outboundCause))
+		return result.results
+	},
+)
 
-export async function findPasskeyById(db: D1Database, id: string) {
-	return db
-		.prepare(
-			`SELECT ${passkeySelectColumns}
+export const findPasskeyById = Effect.fn('passkeys.findPasskeyById')(function* (
+	db: D1Database,
+	id: string,
+) {
+	return yield* d1('passkeys.findPasskeyById.first', () =>
+		db
+			.prepare(
+				`SELECT ${passkeySelectColumns}
 			 FROM passkeys
 			 WHERE id = ?`,
-		)
-		.bind(id)
-		.first<PasskeyRow>()
-}
+			)
+			.bind(id)
+			.first<PasskeyRow>(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function createPasskey(
+export const createPasskey = Effect.fn('passkeys.createPasskey')(function* (
 	db: D1Database,
 	input: {
 		id: string
@@ -55,78 +66,80 @@ export async function createPasskey(
 		name: string
 	},
 ) {
-	await db
-		.prepare(
-			`INSERT INTO passkeys (
+	yield* d1('passkeys.createPasskey.run', () =>
+		db
+			.prepare(
+				`INSERT INTO passkeys (
 				id, aaguid, public_key, user_id, webauthn_user_handle, counter,
 				device_type, backed_up, transports, name
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		)
-		.bind(
-			input.id,
-			input.aaguid,
-			input.publicKey,
-			input.userId,
-			input.webauthnUserId,
-			input.counter,
-			input.deviceType,
-			input.backedUp ? 1 : 0,
-			input.transports,
-			input.name,
-		)
-		.run()
-}
+			)
+			.bind(
+				input.id,
+				input.aaguid,
+				input.publicKey,
+				input.userId,
+				input.webauthnUserId,
+				input.counter,
+				input.deviceType,
+				input.backedUp ? 1 : 0,
+				input.transports,
+				input.name,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function updatePasskeyCounter(
-	db: D1Database,
-	id: string,
-	counter: number,
-) {
-	await db
-		.prepare(
-			`UPDATE passkeys
+export const updatePasskeyCounter = Effect.fn('passkeys.updatePasskeyCounter')(
+	function* (db: D1Database, id: string, counter: number) {
+		yield* d1('passkeys.updatePasskeyCounter.run', () =>
+			db
+				.prepare(
+					`UPDATE passkeys
 			 SET counter = ?, last_used_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
 			 WHERE id = ?`,
-		)
-		.bind(counter, id)
-		.run()
-}
+				)
+				.bind(counter, id)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+	},
+)
 
 /** Ownership is enforced in the WHERE clause: cross-user renames are no-ops. */
-export async function renamePasskeyForUser(
-	db: D1Database,
-	id: string,
-	userId: number,
-	name: string,
-) {
-	const result = await db
-		.prepare(
-			`UPDATE passkeys
+export const renamePasskeyForUser = Effect.fn('passkeys.renamePasskeyForUser')(
+	function* (db: D1Database, id: string, userId: number, name: string) {
+		const result = yield* d1('passkeys.renamePasskeyForUser.run', () =>
+			db
+				.prepare(
+					`UPDATE passkeys
 			 SET name = ?, updated_at = CURRENT_TIMESTAMP
 			 WHERE id = ? AND user_id = ?`,
-		)
-		.bind(name, id, userId)
-		.run()
-	return (result.meta?.changes ?? 0) > 0
-}
+				)
+				.bind(name, id, userId)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+		return (result.meta?.changes ?? 0) > 0
+	},
+)
 
 /** Ownership is enforced in the WHERE clause: cross-user deletes are no-ops. */
-export async function deletePasskeyForUser(
-	db: D1Database,
-	id: string,
-	userId: number,
-) {
-	const result = await db
-		.prepare(`DELETE FROM passkeys WHERE id = ? AND user_id = ?`)
-		.bind(id, userId)
-		.run()
-	return (result.meta?.changes ?? 0) > 0
-}
+export const deletePasskeyForUser = Effect.fn('passkeys.deletePasskeyForUser')(
+	function* (db: D1Database, id: string, userId: number) {
+		const result = yield* d1('passkeys.deletePasskeyForUser.run', () =>
+			db
+				.prepare(`DELETE FROM passkeys WHERE id = ? AND user_id = ?`)
+				.bind(id, userId)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+		return (result.meta?.changes ?? 0) > 0
+	},
+)
 
-export async function deletePasskeysForUser(db: D1Database, userId: number) {
-	const result = await db
-		.prepare(`DELETE FROM passkeys WHERE user_id = ?`)
-		.bind(userId)
-		.run()
+export const deletePasskeysForUser = Effect.fn(
+	'passkeys.deletePasskeysForUser',
+)(function* (db: D1Database, userId: number) {
+	const result = yield* d1('passkeys.deletePasskeysForUser.run', () =>
+		db.prepare(`DELETE FROM passkeys WHERE user_id = ?`).bind(userId).run(),
+	).pipe(Effect.mapError(outboundCause))
 	return result.meta?.changes ?? 0
-}
+})

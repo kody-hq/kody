@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import {
 	scopesIncludeEmail,
 	visitorNeedKeysOfScopes,
@@ -69,9 +70,15 @@ export function packageAppOauthOwnerClaimLabels(
 }
 
 export function packageAppOauthAppDomain(redirectUri: string) {
-	try {
-		return new URL(redirectUri).hostname
-	} catch {
-		return null
-	}
+	return Result.match(
+		Result.try(() => {
+			return new URL(redirectUri).hostname
+		}),
+		{
+			onSuccess: (value) => value,
+			onFailure: () => {
+				return null
+			},
+		},
+	)
 }

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -93,39 +94,51 @@ test('package app consent scopes merge and optional grants revoke independently'
 		kodyId: 'calendar',
 	}
 
-	const grantId = await upsertPackageAppOauthGrant({
-		...target,
-		scopes: ['profile', 'email'],
-	})
-	await upsertPackageAppGrantCredentialMapping({
-		db,
-		grantId,
-		needKey: 'calendar',
-		credentialIds: ['credential-a'],
-	})
-	await upsertPackageAppOauthGrant({
-		...target,
-		scopes: ['profile', 'need:calendar'],
-	})
-	await expect(findLivePackageAppOauthGrant(target)).resolves.toMatchObject({
+	const grantId = await runEdge(
+		upsertPackageAppOauthGrant({
+			...target,
+			scopes: ['profile', 'email'],
+		}),
+	)
+	await runEdge(
+		upsertPackageAppGrantCredentialMapping({
+			db,
+			grantId,
+			needKey: 'calendar',
+			credentialIds: ['credential-a'],
+		}),
+	)
+	await runEdge(
+		upsertPackageAppOauthGrant({
+			...target,
+			scopes: ['profile', 'need:calendar'],
+		}),
+	)
+	await expect(
+		runEdge(findLivePackageAppOauthGrant(target)),
+	).resolves.toMatchObject({
 		scopes: ['email', 'need:calendar', 'profile'],
 	})
 
 	await expect(
-		revokePackageAppOauthGrantScope({ ...target, scope: 'email' }),
+		runEdge(revokePackageAppOauthGrantScope({ ...target, scope: 'email' })),
 	).resolves.toBe(true)
 	await expect(
-		revokePackageAppOauthGrantScope({ ...target, scope: 'profile' }),
+		runEdge(revokePackageAppOauthGrantScope({ ...target, scope: 'profile' })),
 	).resolves.toBe(false)
-	await expect(findLivePackageAppOauthGrant(target)).resolves.toMatchObject({
+	await expect(
+		runEdge(findLivePackageAppOauthGrant(target)),
+	).resolves.toMatchObject({
 		scopes: ['need:calendar', 'profile'],
 	})
 	await expect(
-		findPackageAppGrantCredentialMapping({
-			db,
-			grantId,
-			needKey: 'calendar',
-		}),
+		runEdge(
+			findPackageAppGrantCredentialMapping({
+				db,
+				grantId,
+				needKey: 'calendar',
+			}),
+		),
 	).resolves.toEqual(['credential-a'])
 	sqlite.close()
 })
@@ -139,35 +152,45 @@ test('package app consent batches grant scope and credential mapping updates', a
 		kodyId: 'calendar',
 	}
 
-	await upsertPackageAppOauthGrantWithCredentialMappings({
-		...target,
-		scopes: ['profile', 'need:calendar'],
-		mappings: [{ needKey: 'calendar', credentialIds: ['credential-a'] }],
-	})
-	const grant = await findLivePackageAppOauthGrant(target)
+	await runEdge(
+		upsertPackageAppOauthGrantWithCredentialMappings({
+			...target,
+			scopes: ['profile', 'need:calendar'],
+			mappings: [{ needKey: 'calendar', credentialIds: ['credential-a'] }],
+		}),
+	)
+	const grant = await runEdge(findLivePackageAppOauthGrant(target))
 	expect(grant?.scopes).toEqual(['need:calendar', 'profile'])
 	await expect(
-		findPackageAppGrantCredentialMapping({
-			db,
-			grantId: grant!.id,
-			needKey: 'calendar',
-		}),
+		runEdge(
+			findPackageAppGrantCredentialMapping({
+				db,
+				grantId: grant!.id,
+				needKey: 'calendar',
+			}),
+		),
 	).resolves.toEqual(['credential-a'])
 
-	await upsertPackageAppOauthGrantWithCredentialMappings({
-		...target,
-		scopes: ['profile', 'email'],
-		mappings: [{ needKey: 'calendar', credentialIds: [] }],
-	})
-	await expect(findLivePackageAppOauthGrant(target)).resolves.toMatchObject({
+	await runEdge(
+		upsertPackageAppOauthGrantWithCredentialMappings({
+			...target,
+			scopes: ['profile', 'email'],
+			mappings: [{ needKey: 'calendar', credentialIds: [] }],
+		}),
+	)
+	await expect(
+		runEdge(findLivePackageAppOauthGrant(target)),
+	).resolves.toMatchObject({
 		scopes: ['email', 'need:calendar', 'profile'],
 	})
 	await expect(
-		findPackageAppGrantCredentialMapping({
-			db,
-			grantId: grant!.id,
-			needKey: 'calendar',
-		}),
+		runEdge(
+			findPackageAppGrantCredentialMapping({
+				db,
+				grantId: grant!.id,
+				needKey: 'calendar',
+			}),
+		),
 	).resolves.toEqual([])
 	sqlite.close()
 })
@@ -180,11 +203,13 @@ test('grant scope upserts retry after concurrent revocation', async () => {
 		orgUsername: 'acme',
 		kodyId: 'calendar',
 	}
-	await upsertPackageAppOauthGrant({
-		...target,
-		scopes: ['profile', 'email'],
-	})
-	const existing = await findLivePackageAppOauthGrant(target)
+	await runEdge(
+		upsertPackageAppOauthGrant({
+			...target,
+			scopes: ['profile', 'email'],
+		}),
+	)
+	const existing = await runEdge(findLivePackageAppOauthGrant(target))
 	expect(existing).not.toBeNull()
 	const racingDb = raceFirstScopeUpdate(db, () => {
 		sqlite
@@ -192,13 +217,17 @@ test('grant scope upserts retry after concurrent revocation', async () => {
 			.run('profile', existing!.id)
 	})
 
-	await upsertPackageAppOauthGrant({
-		...target,
-		db: racingDb,
-		scopes: ['profile', 'need:calendar'],
-	})
+	await runEdge(
+		upsertPackageAppOauthGrant({
+			...target,
+			db: racingDb,
+			scopes: ['profile', 'need:calendar'],
+		}),
+	)
 
-	await expect(findLivePackageAppOauthGrant(target)).resolves.toMatchObject({
+	await expect(
+		runEdge(findLivePackageAppOauthGrant(target)),
+	).resolves.toMatchObject({
 		scopes: ['need:calendar', 'profile'],
 	})
 	sqlite.close()
@@ -212,95 +241,127 @@ test('revoking a need scope or whole app grant deletes its credential mapping', 
 		orgUsername: 'acme',
 		kodyId: 'calendar',
 	}
-	const grantId = await upsertPackageAppOauthGrant({
-		...target,
-		scopes: ['profile', 'need:calendar'],
-	})
-	await upsertPackageAppGrantCredentialMapping({
-		db,
-		grantId,
-		needKey: 'calendar',
-		credentialIds: ['credential-a'],
-	})
-	await revokePackageAppOauthGrantScope({
-		...target,
-		scope: 'need:calendar',
-	})
+	const grantId = await runEdge(
+		upsertPackageAppOauthGrant({
+			...target,
+			scopes: ['profile', 'need:calendar'],
+		}),
+	)
+	await runEdge(
+		upsertPackageAppGrantCredentialMapping({
+			db,
+			grantId,
+			needKey: 'calendar',
+			credentialIds: ['credential-a'],
+		}),
+	)
+	await runEdge(
+		revokePackageAppOauthGrantScope({
+			...target,
+			scope: 'need:calendar',
+		}),
+	)
 	await expect(
-		findPackageAppGrantCredentialMapping({ db, grantId, needKey: 'calendar' }),
+		runEdge(
+			findPackageAppGrantCredentialMapping({
+				db,
+				grantId,
+				needKey: 'calendar',
+			}),
+		),
 	).resolves.toEqual([])
-	const nextGrantId = await upsertPackageAppOauthGrant({
-		...target,
-		scopes: ['profile', 'need:calendar'],
-	})
-	await upsertPackageAppGrantCredentialMapping({
-		db,
-		grantId: nextGrantId,
-		needKey: 'calendar',
-		credentialIds: ['credential-b'],
-	})
-	await revokePackageAppOauthGrantsForPersonApp(target)
-	await expect(
-		findPackageAppGrantCredentialMapping({
+	const nextGrantId = await runEdge(
+		upsertPackageAppOauthGrant({
+			...target,
+			scopes: ['profile', 'need:calendar'],
+		}),
+	)
+	await runEdge(
+		upsertPackageAppGrantCredentialMapping({
 			db,
 			grantId: nextGrantId,
 			needKey: 'calendar',
+			credentialIds: ['credential-b'],
 		}),
+	)
+	await runEdge(revokePackageAppOauthGrantsForPersonApp(target))
+	await expect(
+		runEdge(
+			findPackageAppGrantCredentialMapping({
+				db,
+				grantId: nextGrantId,
+				needKey: 'calendar',
+			}),
+		),
 	).resolves.toEqual([])
 	sqlite.close()
 })
 
 test('disconnect candidates exclude credentials mapped elsewhere, including another need in the same grant', async () => {
 	const { sqlite, db } = createGrantDatabase()
-	const firstGrantId = await upsertPackageAppOauthGrant({
-		db,
-		personId: 'person-a',
-		orgUsername: 'publisher',
-		kodyId: 'app-one',
-		scopes: ['profile', 'need:calendar'],
-	})
-	await upsertPackageAppGrantCredentialMapping({
-		db,
-		grantId: firstGrantId,
-		needKey: 'calendar',
-		credentialIds: [
-			'unused-credential',
-			'shared-credential',
-			'same-grant-other-need',
-		],
-	})
-	await upsertPackageAppGrantCredentialMapping({
-		db,
-		grantId: firstGrantId,
-		needKey: 'events',
-		credentialIds: ['same-grant-other-need'],
-	})
-	const otherGrantId = await upsertPackageAppOauthGrant({
-		db,
-		personId: 'person-a',
-		orgUsername: 'publisher',
-		kodyId: 'app-two',
-		scopes: ['profile', 'need:calendar'],
-	})
-	await upsertPackageAppGrantCredentialMapping({
-		db,
-		grantId: otherGrantId,
-		needKey: 'calendar',
-		credentialIds: ['shared-credential'],
-	})
-	const otherPersonGrantId = await upsertPackageAppOauthGrant({
-		db,
-		personId: 'person-b',
-		orgUsername: 'publisher',
-		kodyId: 'app-three',
-		scopes: ['profile', 'need:calendar'],
-	})
-	await upsertPackageAppGrantCredentialMapping({
-		db,
-		grantId: otherPersonGrantId,
-		needKey: 'calendar',
-		credentialIds: ['other-person-credential'],
-	})
+	const firstGrantId = await runEdge(
+		upsertPackageAppOauthGrant({
+			db,
+			personId: 'person-a',
+			orgUsername: 'publisher',
+			kodyId: 'app-one',
+			scopes: ['profile', 'need:calendar'],
+		}),
+	)
+	await runEdge(
+		upsertPackageAppGrantCredentialMapping({
+			db,
+			grantId: firstGrantId,
+			needKey: 'calendar',
+			credentialIds: [
+				'unused-credential',
+				'shared-credential',
+				'same-grant-other-need',
+			],
+		}),
+	)
+	await runEdge(
+		upsertPackageAppGrantCredentialMapping({
+			db,
+			grantId: firstGrantId,
+			needKey: 'events',
+			credentialIds: ['same-grant-other-need'],
+		}),
+	)
+	const otherGrantId = await runEdge(
+		upsertPackageAppOauthGrant({
+			db,
+			personId: 'person-a',
+			orgUsername: 'publisher',
+			kodyId: 'app-two',
+			scopes: ['profile', 'need:calendar'],
+		}),
+	)
+	await runEdge(
+		upsertPackageAppGrantCredentialMapping({
+			db,
+			grantId: otherGrantId,
+			needKey: 'calendar',
+			credentialIds: ['shared-credential'],
+		}),
+	)
+	const otherPersonGrantId = await runEdge(
+		upsertPackageAppOauthGrant({
+			db,
+			personId: 'person-b',
+			orgUsername: 'publisher',
+			kodyId: 'app-three',
+			scopes: ['profile', 'need:calendar'],
+		}),
+	)
+	await runEdge(
+		upsertPackageAppGrantCredentialMapping({
+			db,
+			grantId: otherPersonGrantId,
+			needKey: 'calendar',
+			credentialIds: ['other-person-credential'],
+		}),
+	)
 	const insertCredentialMapping = sqlite.prepare(
 		`INSERT INTO credential_mappings
 		 (id, org_id, person_user_id, credential_ids_json)
@@ -320,88 +381,106 @@ test('disconnect candidates exclude credentials mapped elsewhere, including anot
 	)
 
 	await expect(
-		hasCredentialMappingOutsidePackageAppRevoke({
-			db,
-			credentialId: 'unused-credential',
-			grantId: firstGrantId,
-			personId: 'person-a',
-			personOrgId: 'personal-org-a',
-		}),
-	).resolves.toBe(false)
-	await expect(
-		hasCredentialMappingOutsidePackageAppRevoke({
-			db,
-			credentialId: 'shared-credential',
-			grantId: firstGrantId,
-			personId: 'person-a',
-			personOrgId: 'personal-org-a',
-		}),
-	).resolves.toBe(true)
-	await expect(
-		hasCredentialMappingOutsidePackageAppRevoke({
-			db,
-			credentialId: 'same-grant-other-need',
-			grantId: firstGrantId,
-			personId: 'person-a',
-			personOrgId: 'personal-org-a',
-			needKey: 'calendar',
-		}),
-	).resolves.toBe(true)
-	await expect(
-		hasCredentialMappingOutsidePackageAppRevoke({
-			db,
-			credentialId: 'unused-credential',
-			grantId: firstGrantId,
-			personId: 'person-a',
-			personOrgId: 'personal-org-a',
-			needKey: 'calendar',
-		}),
-	).resolves.toBe(false)
-	await expect(
-		hasCredentialMappingOutsidePackageAppRevoke({
-			db,
-			credentialId: 'org-mapped-credential',
-			grantId: firstGrantId,
-			personId: 'person-a',
-			personOrgId: 'personal-org-a',
-		}),
-	).resolves.toBe(true)
-	await expect(
-		hasCredentialMappingOutsidePackageAppRevoke({
-			db,
-			credentialId: 'other-person-credential',
-			grantId: firstGrantId,
-			personId: 'person-a',
-			personOrgId: 'personal-org-a',
-		}),
-	).resolves.toBe(false)
-	await expect(
-		hasCredentialMappingOutsidePackageAppRevoke({
-			db,
-			credentialId: 'other-person-mapped-credential',
-			grantId: firstGrantId,
-			personId: 'person-a',
-			personOrgId: 'personal-org-a',
-		}),
-	).resolves.toBe(false)
-	const deleted: Array<string> = []
-	await disconnectSelectedCredentials({
-		selectedCredentialIds: ['same-grant-other-need'],
-		mappedCredentialIds: new Set(['same-grant-other-need']),
-		isReferenced: (credentialId) =>
+		runEdge(
 			hasCredentialMappingOutsidePackageAppRevoke({
 				db,
-				credentialId,
+				credentialId: 'unused-credential',
+				grantId: firstGrantId,
+				personId: 'person-a',
+				personOrgId: 'personal-org-a',
+			}),
+		),
+	).resolves.toBe(false)
+	await expect(
+		runEdge(
+			hasCredentialMappingOutsidePackageAppRevoke({
+				db,
+				credentialId: 'shared-credential',
+				grantId: firstGrantId,
+				personId: 'person-a',
+				personOrgId: 'personal-org-a',
+			}),
+		),
+	).resolves.toBe(true)
+	await expect(
+		runEdge(
+			hasCredentialMappingOutsidePackageAppRevoke({
+				db,
+				credentialId: 'same-grant-other-need',
 				grantId: firstGrantId,
 				personId: 'person-a',
 				personOrgId: 'personal-org-a',
 				needKey: 'calendar',
 			}),
-		deleteCredential: async (credentialId) => {
-			deleted.push(credentialId)
-			return true
-		},
-	})
+		),
+	).resolves.toBe(true)
+	await expect(
+		runEdge(
+			hasCredentialMappingOutsidePackageAppRevoke({
+				db,
+				credentialId: 'unused-credential',
+				grantId: firstGrantId,
+				personId: 'person-a',
+				personOrgId: 'personal-org-a',
+				needKey: 'calendar',
+			}),
+		),
+	).resolves.toBe(false)
+	await expect(
+		runEdge(
+			hasCredentialMappingOutsidePackageAppRevoke({
+				db,
+				credentialId: 'org-mapped-credential',
+				grantId: firstGrantId,
+				personId: 'person-a',
+				personOrgId: 'personal-org-a',
+			}),
+		),
+	).resolves.toBe(true)
+	await expect(
+		runEdge(
+			hasCredentialMappingOutsidePackageAppRevoke({
+				db,
+				credentialId: 'other-person-credential',
+				grantId: firstGrantId,
+				personId: 'person-a',
+				personOrgId: 'personal-org-a',
+			}),
+		),
+	).resolves.toBe(false)
+	await expect(
+		runEdge(
+			hasCredentialMappingOutsidePackageAppRevoke({
+				db,
+				credentialId: 'other-person-mapped-credential',
+				grantId: firstGrantId,
+				personId: 'person-a',
+				personOrgId: 'personal-org-a',
+			}),
+		),
+	).resolves.toBe(false)
+	const deleted: Array<string> = []
+	await runEdge(
+		disconnectSelectedCredentials({
+			selectedCredentialIds: ['same-grant-other-need'],
+			mappedCredentialIds: new Set(['same-grant-other-need']),
+			isReferenced: (credentialId) =>
+				runEdge(
+					hasCredentialMappingOutsidePackageAppRevoke({
+						db,
+						credentialId,
+						grantId: firstGrantId,
+						personId: 'person-a',
+						personOrgId: 'personal-org-a',
+						needKey: 'calendar',
+					}),
+				),
+			deleteCredential: async (credentialId) => {
+				deleted.push(credentialId)
+				return true
+			},
+		}),
+	)
 	expect(deleted).toEqual([])
 	sqlite.close()
 })
@@ -414,11 +493,13 @@ test('scope revocation retries after concurrent consent', async () => {
 		orgUsername: 'acme',
 		kodyId: 'calendar',
 	}
-	await upsertPackageAppOauthGrant({
-		...target,
-		scopes: ['profile', 'email'],
-	})
-	const existing = await findLivePackageAppOauthGrant(target)
+	await runEdge(
+		upsertPackageAppOauthGrant({
+			...target,
+			scopes: ['profile', 'email'],
+		}),
+	)
+	const existing = await runEdge(findLivePackageAppOauthGrant(target))
 	expect(existing).not.toBeNull()
 	const racingDb = raceFirstScopeUpdate(db, () => {
 		sqlite
@@ -427,14 +508,18 @@ test('scope revocation retries after concurrent consent', async () => {
 	})
 
 	await expect(
-		revokePackageAppOauthGrantScope({
-			...target,
-			db: racingDb,
-			scope: 'email',
-		}),
+		runEdge(
+			revokePackageAppOauthGrantScope({
+				...target,
+				db: racingDb,
+				scope: 'email',
+			}),
+		),
 	).resolves.toBe(true)
 
-	await expect(findLivePackageAppOauthGrant(target)).resolves.toMatchObject({
+	await expect(
+		runEdge(findLivePackageAppOauthGrant(target)),
+	).resolves.toMatchObject({
 		scopes: ['need:calendar', 'profile'],
 	})
 	sqlite.close()
@@ -443,37 +528,47 @@ test('scope revocation retries after concurrent consent', async () => {
 test('a signed-in visit records last use at most once a minute', async () => {
 	const { db } = createGrantDatabase()
 	const grantOf = () =>
-		findLivePackageAppOauthGrant({
+		runEdge(
+			findLivePackageAppOauthGrant({
+				db,
+				personId: 'person-a',
+				orgUsername: 'zeta',
+				kodyId: 'demo',
+			}),
+		)
+	await runEdge(
+		upsertPackageAppOauthGrant({
 			db,
 			personId: 'person-a',
 			orgUsername: 'zeta',
 			kodyId: 'demo',
-		})
-	await upsertPackageAppOauthGrant({
-		db,
-		personId: 'person-a',
-		orgUsername: 'zeta',
-		kodyId: 'demo',
-		scopes: ['profile'],
-		now: new Date('2026-01-01T00:00:00.000Z'),
-	})
+			scopes: ['profile'],
+			now: new Date('2026-01-01T00:00:00.000Z'),
+		}),
+	)
 	expect((await grantOf())?.lastUsedAt).toBeNull()
-	await notePackageAppOauthGrantUse({
-		db,
-		grant: (await grantOf())!,
-		now: new Date('2026-01-01T00:05:00.000Z'),
-	})
+	await runEdge(
+		notePackageAppOauthGrantUse({
+			db,
+			grant: (await grantOf())!,
+			now: new Date('2026-01-01T00:05:00.000Z'),
+		}),
+	)
 	expect((await grantOf())?.lastUsedAt).toBe('2026-01-01T00:05:00.000Z')
-	await notePackageAppOauthGrantUse({
-		db,
-		grant: (await grantOf())!,
-		now: new Date('2026-01-01T00:05:30.000Z'),
-	})
+	await runEdge(
+		notePackageAppOauthGrantUse({
+			db,
+			grant: (await grantOf())!,
+			now: new Date('2026-01-01T00:05:30.000Z'),
+		}),
+	)
 	expect((await grantOf())?.lastUsedAt).toBe('2026-01-01T00:05:00.000Z')
-	await notePackageAppOauthGrantUse({
-		db,
-		grant: (await grantOf())!,
-		now: new Date('2026-01-01T00:07:00.000Z'),
-	})
+	await runEdge(
+		notePackageAppOauthGrantUse({
+			db,
+			grant: (await grantOf())!,
+			now: new Date('2026-01-01T00:07:00.000Z'),
+		}),
+	)
 	expect((await grantOf())?.lastUsedAt).toBe('2026-01-01T00:07:00.000Z')
 })

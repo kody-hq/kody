@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type * as CloudflareWorkers from 'cloudflare:workers'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -54,7 +55,7 @@ function rawRequest(headers?: HeadersInit) {
 
 test('raw viewer defers to the session cookie when no Authorization is sent', async () => {
 	expect(
-		await resolvePackageFileRawViewer({ env, request: rawRequest() }),
+		await runEdge(resolvePackageFileRawViewer({ env, request: rawRequest() })),
 	).toEqual({ kind: 'session' })
 	expect(mockModule.authenticateApiRequest).not.toHaveBeenCalled()
 })
@@ -64,7 +65,7 @@ test('raw viewer uses a package:read token and reads as anonymous without it', a
 		tokenContext(['package:read']),
 	)
 	const request = rawRequest({ Authorization: 'Bearer kody_at_abc_def' })
-	expect(await resolvePackageFileRawViewer({ env, request })).toEqual({
+	expect(await runEdge(resolvePackageFileRawViewer({ env, request }))).toEqual({
 		kind: 'token',
 		callerContext: { user: tokenUser },
 		user: tokenUser,
@@ -77,7 +78,7 @@ test('raw viewer uses a package:read token and reads as anonymous without it', a
 	mockModule.authenticateApiRequest.mockResolvedValue(
 		tokenContext(['org:execute']),
 	)
-	expect(await resolvePackageFileRawViewer({ env, request })).toEqual({
+	expect(await runEdge(resolvePackageFileRawViewer({ env, request }))).toEqual({
 		kind: 'token',
 		callerContext: { user: tokenUser },
 		user: null,
@@ -87,7 +88,7 @@ test('raw viewer uses a package:read token and reads as anonymous without it', a
 	mockModule.authenticateApiRequest.mockResolvedValue(
 		tokenContext(['package:read'], { org_binding: 'org', org_id: 'team-a' }),
 	)
-	expect(await resolvePackageFileRawViewer({ env, request })).toEqual({
+	expect(await runEdge(resolvePackageFileRawViewer({ env, request }))).toEqual({
 		kind: 'token',
 		callerContext: { user: tokenUser },
 		user: tokenUser,
@@ -103,9 +104,11 @@ test('raw viewer reports invalid credentials instead of reading as anonymous', a
 	})
 	mockModule.authenticateApiRequest.mockRejectedValue(error)
 	expect(
-		await resolvePackageFileRawViewer({
-			env,
-			request: rawRequest({ Authorization: 'Bearer nope' }),
-		}),
+		await runEdge(
+			resolvePackageFileRawViewer({
+				env,
+				request: rawRequest({ Authorization: 'Bearer nope' }),
+			}),
+		),
 	).toEqual({ kind: 'invalid', error })
 })

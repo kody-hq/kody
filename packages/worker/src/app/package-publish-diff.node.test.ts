@@ -1,18 +1,21 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { buildPublishCommitDiff } from '#app/package-publish-diff.ts'
 
 test('buildPublishCommitDiff classifies added, removed, and modified files', async () => {
-	const diff = await buildPublishCommitDiff(
-		{
-			'README.md': '# Hello\n',
-			'gone.ts': 'export const gone = true\n',
-			'same.ts': 'export const same = 1\n',
-		},
-		{
-			'README.md': '# Hello world\n',
-			'new.ts': 'export const added = true\n',
-			'same.ts': 'export const same = 1\n',
-		},
+	const diff = await runEdge(
+		buildPublishCommitDiff(
+			{
+				'README.md': '# Hello\n',
+				'gone.ts': 'export const gone = true\n',
+				'same.ts': 'export const same = 1\n',
+			},
+			{
+				'README.md': '# Hello world\n',
+				'new.ts': 'export const added = true\n',
+				'same.ts': 'export const same = 1\n',
+			},
+		),
 	)
 
 	expect(diff.omittedCount).toBe(0)
@@ -29,7 +32,7 @@ test('buildPublishCommitDiff classifies added, removed, and modified files', asy
 
 test('buildPublishCommitDiff omits identical trees and binary or oversized files', async () => {
 	expect(
-		await buildPublishCommitDiff({ 'a.ts': 'one' }, { 'a.ts': 'one' }),
+		await runEdge(buildPublishCommitDiff({ 'a.ts': 'one' }, { 'a.ts': 'one' })),
 	).toEqual({
 		files: [],
 		omittedCount: 0,
@@ -37,9 +40,11 @@ test('buildPublishCommitDiff omits identical trees and binary or oversized files
 
 	const huge = 'x'.repeat(80_001)
 	const binary = 'ok\0nope'
-	const diff = await buildPublishCommitDiff(
-		{ 'huge.txt': 'old', 'bin.dat': 'plain' },
-		{ 'huge.txt': huge, 'bin.dat': binary },
+	const diff = await runEdge(
+		buildPublishCommitDiff(
+			{ 'huge.txt': 'old', 'bin.dat': 'plain' },
+			{ 'huge.txt': huge, 'bin.dat': binary },
+		),
 	)
 	expect(diff.files).toEqual([
 		{
@@ -61,16 +66,20 @@ test('buildPublishCommitDiff omits identical trees and binary or oversized files
 		Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0, 2]),
 	)
 	expect(
-		await buildPublishCommitDiff(
-			{ 'community-icon.png': iconA },
-			{ 'community-icon.png': iconA },
+		await runEdge(
+			buildPublishCommitDiff(
+				{ 'community-icon.png': iconA },
+				{ 'community-icon.png': iconA },
+			),
 		),
 	).toEqual({ files: [], omittedCount: 0 })
 	expect(
 		(
-			await buildPublishCommitDiff(
-				{ 'community-icon.png': iconA },
-				{ 'community-icon.png': iconB },
+			await runEdge(
+				buildPublishCommitDiff(
+					{ 'community-icon.png': iconA },
+					{ 'community-icon.png': iconB },
+				),
 			)
 		).files,
 	).toMatchObject([
@@ -79,21 +88,25 @@ test('buildPublishCommitDiff omits identical trees and binary or oversized files
 })
 
 test('buildPublishCommitDiff uses code-unit path order and own-property reads', async () => {
-	const diff = await buildPublishCommitDiff(
-		{
-			'é.md': 'old accent',
-			'z.md': 'old z',
-		},
-		{
-			'A.md': 'new A',
-			'é.md': 'new accent',
-		},
+	const diff = await runEdge(
+		buildPublishCommitDiff(
+			{
+				'é.md': 'old accent',
+				'z.md': 'old z',
+			},
+			{
+				'A.md': 'new A',
+				'é.md': 'new accent',
+			},
+		),
 	)
 	expect(diff.files.map((file) => file.path)).toEqual(['A.md', 'z.md', 'é.md'])
 
-	const inheritedName = await buildPublishCommitDiff(
-		Object.fromEntries([['toString', 'old']]) as Record<string, string>,
-		{},
+	const inheritedName = await runEdge(
+		buildPublishCommitDiff(
+			Object.fromEntries([['toString', 'old']]) as Record<string, string>,
+			{},
+		),
 	)
 	expect(inheritedName.files).toEqual([
 		{
@@ -145,9 +158,11 @@ test('buildPublishCommitDiff reports a changed Wasm binary by hash with its impo
 		0x0b,
 	])
 	const empty = latin1(header)
-	const diff = await buildPublishCommitDiff(
-		{ 'src/engine.wasm': empty },
-		{ 'src/engine.wasm': mul, 'src/new.wasm': empty },
+	const diff = await runEdge(
+		buildPublishCommitDiff(
+			{ 'src/engine.wasm': empty },
+			{ 'src/engine.wasm': mul, 'src/new.wasm': empty },
+		),
 	)
 	const [changed, added] = diff.files
 	expect(changed).toMatchObject({
@@ -177,9 +192,11 @@ test('buildPublishCommitDiff reports a changed Wasm binary by hash with its impo
 })
 
 test('binary file types without NUL bytes still get a hash row, not a text patch', async () => {
-	const diff = await buildPublishCommitDiff(
-		{ 'docs/spec.pdf': '%PDF-1.7 old' },
-		{ 'docs/spec.pdf': '%PDF-1.7 new' },
+	const diff = await runEdge(
+		buildPublishCommitDiff(
+			{ 'docs/spec.pdf': '%PDF-1.7 old' },
+			{ 'docs/spec.pdf': '%PDF-1.7 new' },
+		),
 	)
 	const [file] = diff.files
 	expect(file?.patch).toBeNull()

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { createAuthCookie, setAuthSessionSecret } from './auth-session.ts'
 import { requireAuthenticatedPageUser } from './page-auth.ts'
@@ -87,9 +88,11 @@ test('RPC page targets survive anonymous, missing, deleting and suspended accoun
 			condition === 'anonymous'
 				? new Request('https://example.com/_serverFn/read-account')
 				: await request()
-		const result = await requireAuthenticatedPageUser(original, env, {
-			redirectTo: target,
-		})
+		const result = await runEdge(
+			requireAuthenticatedPageUser(original, env, {
+				redirectTo: target,
+			}),
+		)
 		expect(result).toBeInstanceOf(Response)
 		if (!(result instanceof Response))
 			throw new Error('Expected login redirect')
@@ -101,9 +104,11 @@ test('RPC page targets survive anonymous, missing, deleting and suspended accoun
 			expect(result.headers.get('Set-Cookie')).toContain('Max-Age=0')
 		}
 	}
-	const regular = await requireAuthenticatedPageUser(
-		new Request('https://example.com/account?tab=profile'),
-		env,
+	const regular = await runEdge(
+		requireAuthenticatedPageUser(
+			new Request('https://example.com/account?tab=profile'),
+			env,
+		),
 	)
 	expect(regular).toBeInstanceOf(Response)
 	if (!(regular instanceof Response)) throw new Error('Expected login redirect')

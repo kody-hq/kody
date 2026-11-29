@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -48,11 +49,11 @@ test('auth binding preserves the ten requests per sixty seconds contract', async
 
 	for (let index = 0; index < authRateLimitConfig.maxRequests; index++) {
 		await expect(
-			checkAuthRateLimit(env, 'auth:ip:198.51.100.42'),
+			runEdge(checkAuthRateLimit(env, 'auth:ip:198.51.100.42')),
 		).resolves.toEqual({ allowed: true, retryAfterSeconds: null })
 	}
 	await expect(
-		checkAuthRateLimit(env, 'auth:ip:198.51.100.42'),
+		runEdge(checkAuthRateLimit(env, 'auth:ip:198.51.100.42')),
 	).resolves.toEqual({
 		allowed: false,
 		retryAfterSeconds: authRateLimitConfig.windowSeconds,

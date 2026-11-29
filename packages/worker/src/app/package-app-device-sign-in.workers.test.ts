@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { beforeAll, expect, test } from 'vitest'
@@ -91,7 +92,7 @@ async function authorizePath(state: string) {
 	url.searchParams.set('state', state)
 	url.searchParams.set(
 		'code_challenge',
-		await createS256CodeChallenge(verifier),
+		await runEdge(createS256CodeChallenge(verifier)),
 	)
 	url.searchParams.set('code_challenge_method', 'S256')
 	url.searchParams.set('scope', 'profile email')
@@ -100,19 +101,21 @@ async function authorizePath(state: string) {
 
 /** The limited browser presses "Sign in on another device". */
 async function startOnLimitedBrowser(state: string, ip = '198.51.100.7') {
-	const response = await startPackageAppDeviceSignIn({
-		env,
-		request: new Request(`${appOrigin}${packageAppOauthPaths.device}`, {
-			method: 'POST',
-			headers: {
-				Origin: appOrigin,
-				'Content-Type': 'application/x-www-form-urlencoded',
-				'User-Agent': kindleUserAgent,
-				'CF-Connecting-IP': ip,
-			},
-			body: new URLSearchParams({ authorize: await authorizePath(state) }),
+	const response = await runEdge(
+		startPackageAppDeviceSignIn({
+			env,
+			request: new Request(`${appOrigin}${packageAppOauthPaths.device}`, {
+				method: 'POST',
+				headers: {
+					Origin: appOrigin,
+					'Content-Type': 'application/x-www-form-urlencoded',
+					'User-Agent': kindleUserAgent,
+					'CF-Connecting-IP': ip,
+				},
+				body: new URLSearchParams({ authorize: await authorizePath(state) }),
+			}),
 		}),
-	})
+	)
 	expect(response.status).toBe(303)
 	expect(response.headers.get('Location')).toBe(packageAppOauthPaths.device)
 	const cookie = response.headers.get('Set-Cookie')?.split(';')[0] ?? ''
@@ -127,32 +130,36 @@ function limitedRequest(cookie: string) {
 }
 
 async function pendingCode(cookie: string) {
-	const view = await loadPackageAppDeviceSignInView({
-		env,
-		request: limitedRequest(cookie),
-		error: null,
-	})
+	const view = await runEdge(
+		loadPackageAppDeviceSignInView({
+			env,
+			request: limitedRequest(cookie),
+			error: null,
+		}),
+	)
 	if (view.kind !== 'pending') throw new Error(`Expected pending, ${view.kind}`)
 	return view
 }
 
 /** The visitor decides on their signed-in phone, on the app's consent page. */
 async function decideOnPhone(userCode: string, decision: 'approve' | 'deny') {
-	return handlePackageAppOauthAuthorizeRequest(
-		new Request(`${appOrigin}${packageAppOauthPaths.authorize}`, {
-			method: 'POST',
-			headers: {
-				Cookie: visitorCookie,
-				Origin: appOrigin,
-				'Content-Type': 'application/x-www-form-urlencoded',
-			},
-			body: new URLSearchParams({
-				device_user_code: userCode,
-				selected_scopes: 'profile email',
-				decision,
+	return runEdge(
+		handlePackageAppOauthAuthorizeRequest(
+			new Request(`${appOrigin}${packageAppOauthPaths.authorize}`, {
+				method: 'POST',
+				headers: {
+					Cookie: visitorCookie,
+					Origin: appOrigin,
+					'Content-Type': 'application/x-www-form-urlencoded',
+				},
+				body: new URLSearchParams({
+					device_user_code: userCode,
+					selected_scopes: 'profile email',
+					decision,
+				}),
 			}),
-		}),
-		env,
+			env,
+		),
 	)
 }
 
@@ -166,18 +173,22 @@ test('an approved device sign-in lands the limited browser on the app callback, 
 	expect(view.qr.path.length).toBeGreaterThan(100)
 	expect(view.appDomain).toBe(`${ownerUsername}.packages.isolated.test`)
 	await expect(
-		handlePackageAppDeviceSignInDocument({
-			env,
-			request: limitedRequest(cookie),
-		}),
+		runEdge(
+			handlePackageAppDeviceSignInDocument({
+				env,
+				request: limitedRequest(cookie),
+			}),
+		),
 	).resolves.toEqual({ pending: true })
 
-	const consent = await handlePackageAppOauthAuthorizeRequest(
-		new Request(
-			`${appOrigin}${packageAppOauthPaths.authorize}?device_user_code=${view.userCode}`,
-			{ headers: { Cookie: visitorCookie } },
+	const consent = await runEdge(
+		handlePackageAppOauthAuthorizeRequest(
+			new Request(
+				`${appOrigin}${packageAppOauthPaths.authorize}?device_user_code=${view.userCode}`,
+				{ headers: { Cookie: visitorCookie } },
+			),
+			env,
 		),
-		env,
 	)
 	if (consent instanceof Response) throw new Error('Expected consent data')
 	expect(consent.consent).toMatchObject({
@@ -197,22 +208,26 @@ test('an approved device sign-in lands the limited browser on the app callback, 
 		'/device?result=approved&kind=package_app',
 	)
 
-	const finished = await handlePackageAppDeviceSignInDocument({
-		env,
-		request: limitedRequest(cookie),
-	})
+	const finished = await runEdge(
+		handlePackageAppDeviceSignInDocument({
+			env,
+			request: limitedRequest(cookie),
+		}),
+	)
 	if (!(finished instanceof Response)) throw new Error('Expected a redirect')
 	expect(finished.status).toBe(303)
 	expect(finished.headers.get('Set-Cookie')).toMatch(/kody_pkg_device=;/)
 	const target = new URL(finished.headers.get('Location') ?? '')
 	expect(`${target.origin}${target.pathname}`).toBe(redirectUri)
 	expect(target.searchParams.get('state')).toBe('state-approve')
-	const record = await consumePackageAppOauthCode({
-		env,
-		code: target.searchParams.get('code') ?? '',
-		redirectUri,
-		codeVerifier: verifier,
-	})
+	const record = await runEdge(
+		consumePackageAppOauthCode({
+			env,
+			code: target.searchParams.get('code') ?? '',
+			redirectUri,
+			codeVerifier: verifier,
+		}),
+	)
 	expect(record).toMatchObject({
 		personId: testStableUserIdFromEmail(visitorEmail),
 		username: visitorUsername,
@@ -230,17 +245,21 @@ test('an approved device sign-in lands the limited browser on the app callback, 
 
 	// Single use: the same browser cookie cannot mint a second code.
 	await expect(
-		handlePackageAppDeviceSignInDocument({
-			env,
-			request: limitedRequest(cookie),
-		}),
+		runEdge(
+			handlePackageAppDeviceSignInDocument({
+				env,
+				request: limitedRequest(cookie),
+			}),
+		),
 	).resolves.toEqual({ pending: false })
 	await expect(
-		loadPackageAppDeviceSignInView({
-			env,
-			request: limitedRequest(cookie),
-			error: null,
-		}),
+		runEdge(
+			loadPackageAppDeviceSignInView({
+				env,
+				request: limitedRequest(cookie),
+				error: null,
+			}),
+		),
 	).resolves.toMatchObject({ kind: 'none' })
 })
 
@@ -253,16 +272,20 @@ test('a denied device sign-in shares nothing and offers to start again', async (
 		'/device?result=denied&kind=package_app',
 	)
 	await expect(
-		handlePackageAppDeviceSignInDocument({
+		runEdge(
+			handlePackageAppDeviceSignInDocument({
+				env,
+				request: limitedRequest(cookie),
+			}),
+		),
+	).resolves.toEqual({ pending: false })
+	const view = await runEdge(
+		loadPackageAppDeviceSignInView({
 			env,
 			request: limitedRequest(cookie),
+			error: null,
 		}),
-	).resolves.toEqual({ pending: false })
-	const view = await loadPackageAppDeviceSignInView({
-		env,
-		request: limitedRequest(cookie),
-		error: null,
-	})
+	)
 	expect(view).toMatchObject({ kind: 'denied', appName: 'notes' })
 	if (view.kind !== 'denied') throw new Error('Expected denied')
 	const startAgain = new URL(view.startAgainUrl)
@@ -284,11 +307,13 @@ test('an expired device code cannot be approved and asks the browser to start ag
 		/^\/device\?.*error=not_found/,
 	)
 	await expect(
-		loadPackageAppDeviceSignInView({
-			env,
-			request: limitedRequest(cookie),
-			error: null,
-		}),
+		runEdge(
+			loadPackageAppDeviceSignInView({
+				env,
+				request: limitedRequest(cookie),
+				error: null,
+			}),
+		),
 	).resolves.toMatchObject({ kind: 'expired' })
 })
 
@@ -317,35 +342,39 @@ test('the CLI device paths never approve or redeem an app visitor code', async (
 })
 
 test('a cross-origin start is refused', async () => {
-	const response = await startPackageAppDeviceSignIn({
-		env,
-		request: new Request(`${appOrigin}${packageAppOauthPaths.device}`, {
-			method: 'POST',
-			headers: {
-				Origin: 'https://evil.example',
-				'Content-Type': 'application/x-www-form-urlencoded',
-			},
-			body: new URLSearchParams({ authorize: await authorizePath('x') }),
+	const response = await runEdge(
+		startPackageAppDeviceSignIn({
+			env,
+			request: new Request(`${appOrigin}${packageAppOauthPaths.device}`, {
+				method: 'POST',
+				headers: {
+					Origin: 'https://evil.example',
+					'Content-Type': 'application/x-www-form-urlencoded',
+				},
+				body: new URLSearchParams({ authorize: await authorizePath('x') }),
+			}),
 		}),
-	})
+	)
 	expect(response.status).toBe(403)
 	expect(response.headers.get('Set-Cookie')).toBeNull()
 })
 
 function startFromPackagePath(target: string, ip: string) {
-	return startPackageAppDeviceSignIn({
-		env,
-		request: new Request(`${appOrigin}${packageAppOauthPaths.device}`, {
-			method: 'POST',
-			headers: {
-				Origin: appOrigin,
-				'Content-Type': 'application/x-www-form-urlencoded',
-				'User-Agent': kindleUserAgent,
-				'CF-Connecting-IP': ip,
-			},
-			body: new URLSearchParams({ authorize: target }),
+	return runEdge(
+		startPackageAppDeviceSignIn({
+			env,
+			request: new Request(`${appOrigin}${packageAppOauthPaths.device}`, {
+				method: 'POST',
+				headers: {
+					Origin: appOrigin,
+					'Content-Type': 'application/x-www-form-urlencoded',
+					'User-Agent': kindleUserAgent,
+					'CF-Connecting-IP': ip,
+				},
+				body: new URLSearchParams({ authorize: target }),
+			}),
 		}),
-	})
+	)
 }
 
 function cookiePair(response: Response, name: string) {
@@ -383,11 +412,13 @@ test('a package app Open link starts on the app host and resumes as a device sig
 
 	// The app host's sign-in start sends the browser back to authorize with a
 	// fresh PKCE request; the intent turns that into the device code page.
-	const resumed = await handlePackageAppOauthAuthorizeRequest(
-		new Request(`${appOrigin}${await authorizePath('state-open-link')}`, {
-			headers: { Cookie: intent, 'User-Agent': kindleUserAgent },
-		}),
-		env,
+	const resumed = await runEdge(
+		handlePackageAppOauthAuthorizeRequest(
+			new Request(`${appOrigin}${await authorizePath('state-open-link')}`, {
+				headers: { Cookie: intent, 'User-Agent': kindleUserAgent },
+			}),
+			env,
+		),
 	)
 	if (!(resumed instanceof Response)) throw new Error('Expected a redirect')
 	expect(resumed.status).toBe(303)
@@ -402,10 +433,12 @@ test('a package app Open link starts on the app host and resumes as a device sig
 	const decided = await decideOnPhone(view.userCode, 'approve')
 	if (!(decided instanceof Response)) throw new Error('Expected a redirect')
 	expect(decided.status).toBe(303)
-	const finished = await handlePackageAppDeviceSignInDocument({
-		env,
-		request: limitedRequest(deviceCookie),
-	})
+	const finished = await runEdge(
+		handlePackageAppDeviceSignInDocument({
+			env,
+			request: limitedRequest(deviceCookie),
+		}),
+	)
 	if (!(finished instanceof Response)) throw new Error('Expected a redirect')
 	const callback = new URL(finished.headers.get('Location') ?? '')
 	expect(`${callback.origin}${callback.pathname}`).toBe(redirectUri)
@@ -413,9 +446,11 @@ test('a package app Open link starts on the app host and resumes as a device sig
 })
 
 test('authorize still asks for sign-in without an intent for that app', async () => {
-	const plain = await handlePackageAppOauthAuthorizeRequest(
-		new Request(`${appOrigin}${await authorizePath('state-no-intent')}`),
-		env,
+	const plain = await runEdge(
+		handlePackageAppOauthAuthorizeRequest(
+			new Request(`${appOrigin}${await authorizePath('state-no-intent')}`),
+			env,
+		),
 	)
 	if (!(plain instanceof Response)) throw new Error('Expected a redirect')
 	expect(plain.status).toBe(302)
@@ -427,11 +462,13 @@ test('authorize still asks for sign-in without an intent for that app', async ()
 	)
 	const otherIntent = cookiePair(otherApp, 'kody_pkg_device_intent')
 	expect(otherIntent).toMatch(/kody_pkg_device_intent=./)
-	const mismatched = await handlePackageAppOauthAuthorizeRequest(
-		new Request(`${appOrigin}${await authorizePath('state-other-intent')}`, {
-			headers: { Cookie: otherIntent },
-		}),
-		env,
+	const mismatched = await runEdge(
+		handlePackageAppOauthAuthorizeRequest(
+			new Request(`${appOrigin}${await authorizePath('state-other-intent')}`, {
+				headers: { Cookie: otherIntent },
+			}),
+			env,
+		),
 	)
 	if (!(mismatched instanceof Response)) throw new Error('Expected a redirect')
 	expect(mismatched.status).toBe(302)
@@ -440,11 +477,13 @@ test('authorize still asks for sign-in without an intent for that app', async ()
 	)
 
 	// A hand-made intent value is not signed, so it is ignored.
-	const forged = await handlePackageAppOauthAuthorizeRequest(
-		new Request(`${appOrigin}${await authorizePath('state-forged')}`, {
-			headers: { Cookie: `kody_pkg_device_intent=${ownerUsername}%2Fnotes` },
-		}),
-		env,
+	const forged = await runEdge(
+		handlePackageAppOauthAuthorizeRequest(
+			new Request(`${appOrigin}${await authorizePath('state-forged')}`, {
+				headers: { Cookie: `kody_pkg_device_intent=${ownerUsername}%2Fnotes` },
+			}),
+			env,
+		),
 	)
 	if (!(forged instanceof Response)) throw new Error('Expected a redirect')
 	expect(forged.status).toBe(302)

@@ -1,3 +1,7 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Per-request auth deduplication.
  *
@@ -82,7 +86,10 @@ export type ResolvedRequestAuth = {
 	sessionExpiresAt?: number
 }
 
-const requestAuthStore = new WeakMap<Request, Promise<ResolvedRequestAuth>>()
+const requestAuthStore = new WeakMap<
+	Request,
+	Effect.Effect<ResolvedRequestAuth, unknown>
+>()
 
 // Soft-deleted people must not resolve as authenticated (same live filter as
 // MCP/token auth). A leftover session cookie is destroyed below when the row
@@ -100,165 +107,207 @@ function d1ResultRows<T>(result: D1Result<T> | undefined): Array<T> {
 	return result?.results ?? []
 }
 
-async function loadUserAndRoles(
-	env: Env,
-	stableUserId: string,
-): Promise<{
-	userRecord: AuthUserRow | null
-	roles: Array<RoleName>
-	permissions: Array<PermissionString>
-}> {
-	try {
-		const [userResult, rolesResult] = await env.APP_DB.batch([
-			env.APP_DB.prepare(authUserLookupSql).bind(stableUserId),
-			env.APP_DB.prepare(authRolesLookupSql).bind(stableUserId),
-		])
-		const userRecord =
-			d1ResultRows<AuthUserRow>(userResult as D1Result<AuthUserRow>)[0] ?? null
-		let roles: Array<RoleName> = []
-		let permissions: Array<PermissionString> = []
-		try {
-			;({ roles, permissions } = parseUserRolesAndPermissionRows(
-				d1ResultRows<PermissionRow>(rolesResult as D1Result<PermissionRow>),
-			))
-		} catch (error) {
-			console.error('Failed to load roles for authenticated user:', error)
+const loadUserAndRoles = Effect.fn('request-auth-cache.loadUserAndRoles')(
+	function* (
+		env: Env,
+		stableUserId: string,
+	): Effect.fn.Return<
+		{
+			userRecord: AuthUserRow | null
+			roles: Array<RoleName>
+			permissions: Array<PermissionString>
+		},
+		unknown
+	> {
+		return yield* Effect.gen(function* () {
+			const [userResult, rolesResult] = yield* d1(
+				'request-auth-cache.loadUserAndRoles.batch',
+				() =>
+					env.APP_DB.batch([
+						env.APP_DB.prepare(authUserLookupSql).bind(stableUserId),
+						env.APP_DB.prepare(authRolesLookupSql).bind(stableUserId),
+					]),
+			).pipe(Effect.mapError(outboundCause))
+			const userRecord =
+				d1ResultRows<AuthUserRow>(userResult as D1Result<AuthUserRow>)[0] ??
+				null
+			let roles: Array<RoleName> = []
+			let permissions: Array<PermissionString> = []
+			yield* Effect.sync(() => {
+				;({ roles, permissions } = parseUserRolesAndPermissionRows(
+					d1ResultRows<PermissionRow>(rolesResult as D1Result<PermissionRow>),
+				))
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+						const error = Cause.squash(cause)
+						console.error('Failed to load roles for authenticated user:', error)
+					}),
+				),
+			)
+			return { userRecord, roles, permissions }
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+					const error = Cause.squash(cause)
+					console.error('Failed to load roles for authenticated user:', error)
+					const db = createDb(env.APP_DB)
+					const userRecord = (yield* d1(
+						'request-auth-cache.loadUserAndRoles.findOne',
+						() =>
+							db.findOne(usersTable, {
+								where: { stable_user_id: stableUserId },
+							}),
+					).pipe(Effect.mapError(outboundCause))) as AuthUserRow | null
+					// findOne is unfiltered; refuse soft-deleted people the same way the
+					// primary live SQL path does when the batch lookup fails.
+					if (userRecord?.deleted_at) {
+						return { userRecord: null, roles: [], permissions: [] }
+					}
+					return {
+						userRecord,
+						roles: [],
+						permissions: [],
+					}
+				}),
+			),
+		)
+	},
+)
+
+const resolveRequestAuth = Effect.fn('request-auth-cache.resolveRequestAuth')(
+	function* (
+		request: Request,
+		env: Env,
+	): Effect.fn.Return<ResolvedRequestAuth, unknown> {
+		const parsedSession = yield* legacy(
+			'auth-session.readParsedAuthSession',
+			() => readParsedAuthSession(request),
+		)
+		if (!parsedSession) {
+			return {
+				sessionUserId: null,
+				setCookie: undefined,
+				user: null,
+			}
 		}
-		return { userRecord, roles, permissions }
-	} catch (error) {
-		console.error('Failed to load roles for authenticated user:', error)
-		const db = createDb(env.APP_DB)
-		const userRecord = (await db.findOne(usersTable, {
-			where: { stable_user_id: stableUserId },
-		})) as AuthUserRow | null
-		// findOne is unfiltered; refuse soft-deleted people the same way the
-		// primary live SQL path does when the batch lookup fails.
-		if (userRecord?.deleted_at) {
-			return { userRecord: null, roles: [], permissions: [] }
+		const { session, issuedAt, setCookie } = parsedSession
+
+		if (
+			isAuthSessionExpired({
+				issuedAt,
+				rememberMe: session.rememberMe,
+			})
+		) {
+			return {
+				sessionUserId: session.stableUserId,
+				setCookie: yield* legacy('auth-session.destroyAuthCookie', () =>
+					destroyAuthCookie(isSecureRequest(request)),
+				),
+				user: null,
+			}
 		}
-		return {
-			userRecord,
-			roles: [],
-			permissions: [],
+
+		const { userRecord, roles, permissions } = yield* loadUserAndRoles(
+			env,
+			session.stableUserId,
+		)
+
+		if (!userRecord || userRecord.deleted_at) {
+			return {
+				sessionUserId: session.stableUserId,
+				setCookie: yield* legacy('auth-session.destroyAuthCookie', () =>
+					destroyAuthCookie(isSecureRequest(request)),
+				),
+				user: null,
+			}
 		}
-	}
-}
 
-async function resolveRequestAuth(
-	request: Request,
-	env: Env,
-): Promise<ResolvedRequestAuth> {
-	const parsedSession = await readParsedAuthSession(request)
-	if (!parsedSession) {
-		return {
-			sessionUserId: null,
-			setCookie: undefined,
-			user: null,
+		if (
+			isSessionInvalidatedByStoredPasswordChange({
+				issuedAt,
+				storedPasswordChangedAt: userRecord.password_changed_at,
+			})
+		) {
+			return {
+				sessionUserId: session.stableUserId,
+				setCookie: yield* legacy('auth-session.destroyAuthCookie', () =>
+					destroyAuthCookie(isSecureRequest(request)),
+				),
+				user: null,
+			}
 		}
-	}
-	const { session, issuedAt, setCookie } = parsedSession
 
-	if (
-		isAuthSessionExpired({
-			issuedAt,
-			rememberMe: session.rememberMe,
-		})
-	) {
-		return {
-			sessionUserId: session.stableUserId,
-			setCookie: await destroyAuthCookie(isSecureRequest(request)),
-			user: null,
-		}
-	}
-
-	const { userRecord, roles, permissions } = await loadUserAndRoles(
-		env,
-		session.stableUserId,
-	)
-
-	if (!userRecord || userRecord.deleted_at) {
-		return {
-			sessionUserId: session.stableUserId,
-			setCookie: await destroyAuthCookie(isSecureRequest(request)),
-			user: null,
-		}
-	}
-
-	if (
-		isSessionInvalidatedByStoredPasswordChange({
-			issuedAt,
-			storedPasswordChangedAt: userRecord.password_changed_at,
-		})
-	) {
-		return {
-			sessionUserId: session.stableUserId,
-			setCookie: await destroyAuthCookie(isSecureRequest(request)),
-			user: null,
-		}
-	}
-
-	const stableUserId = personIdFromStored(userRecord.stable_user_id)
-	const displayName = resolveStoredDisplayName(
-		userRecord.display_name,
-		resolveDisplayName({
-			email: userRecord.email,
-			username: userRecord.username,
-		}),
-	)
-	const accountDeleting = Boolean(userRecord.deleting_at)
-	const accountSuspended = Boolean(userRecord.suspended_at)
-
-	// Associate uncaught request errors with the signed-in user in Sentry.
-	// Id only: sendDefaultPii is false and emails stay out of Sentry. Must
-	// never break auth resolution.
-	try {
-		if (Sentry.isInitialized()) Sentry.setUser({ id: stableUserId })
-	} catch {
-		// Observability must not affect auth.
-	}
-
-	return {
-		sessionUserId: session.stableUserId,
-		setCookie: setCookie ?? undefined,
-		sessionExpiresAt: getAuthSessionExpiresAtMs({
-			rememberMe: session.rememberMe,
-			issuedAt,
-		}),
-		user: {
-			userId: userRecord.id,
-			email: userRecord.email,
-			emailVerified: Boolean(userRecord.email_verified_at),
-			emailVerificationDelivery: parseEmailVerificationDelivery({
-				status: userRecord.email_verification_delivery_status,
-				class: userRecord.email_verification_delivery_class,
-				at: userRecord.email_verification_delivery_at,
-			}),
-			username: userRecord.username,
-			avatarKey: userRecord.avatar_key ?? null,
-			displayName,
-			accountDeleting,
-			accountSuspended,
-			roles,
-			permissions,
-			mcpUser: {
-				userId: stableUserId,
+		const stableUserId = personIdFromStored(userRecord.stable_user_id)
+		const displayName = resolveStoredDisplayName(
+			userRecord.display_name,
+			resolveDisplayName({
 				email: userRecord.email,
 				username: userRecord.username,
+			}),
+		)
+		const accountDeleting = Boolean(userRecord.deleting_at)
+		const accountSuspended = Boolean(userRecord.suspended_at)
+
+		// Associate uncaught request errors with the signed-in user in Sentry.
+		// Id only: sendDefaultPii is false and emails stay out of Sentry. Must
+		// never break auth resolution.
+		yield* Effect.sync(() => {
+			if (Sentry.isInitialized()) Sentry.setUser({ id: stableUserId })
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+					// Observability must not affect auth.
+				}),
+			),
+		)
+
+		return {
+			sessionUserId: session.stableUserId,
+			setCookie: setCookie ?? undefined,
+			sessionExpiresAt: getAuthSessionExpiresAtMs({
+				rememberMe: session.rememberMe,
+				issuedAt,
+			}),
+			user: {
+				userId: userRecord.id,
+				email: userRecord.email,
+				emailVerified: Boolean(userRecord.email_verified_at),
+				emailVerificationDelivery: parseEmailVerificationDelivery({
+					status: userRecord.email_verification_delivery_status,
+					class: userRecord.email_verification_delivery_class,
+					at: userRecord.email_verification_delivery_at,
+				}),
+				username: userRecord.username,
+				avatarKey: userRecord.avatar_key ?? null,
 				displayName,
-				personalOrgId: personalOrgIdFromUserRow({
-					personal_org_id: userRecord.personal_org_id,
-					stable_user_id: userRecord.stable_user_id ?? stableUserId,
-				}),
+				accountDeleting,
+				accountSuspended,
+				roles,
+				permissions,
+				mcpUser: {
+					userId: stableUserId,
+					email: userRecord.email,
+					username: userRecord.username,
+					displayName,
+					personalOrgId: personalOrgIdFromUserRow({
+						personal_org_id: userRecord.personal_org_id,
+						stable_user_id: userRecord.stable_user_id ?? stableUserId,
+					}),
+				},
+				artifactOwnerIds: [
+					personalOrgIdFromUserRow({
+						personal_org_id: userRecord.personal_org_id,
+						stable_user_id: userRecord.stable_user_id ?? stableUserId,
+					}),
+				],
 			},
-			artifactOwnerIds: [
-				personalOrgIdFromUserRow({
-					personal_org_id: userRecord.personal_org_id,
-					stable_user_id: userRecord.stable_user_id ?? stableUserId,
-				}),
-			],
-		},
-	}
-}
+		}
+	},
+)
 
 /**
  * Parse a stored password_changed_at / SQLite-style timestamp to epoch ms.
@@ -291,17 +340,19 @@ export function isSessionInvalidatedByStoredPasswordChange(input: {
 	})
 }
 
-export function loadResolvedRequestAuth(
+export const loadResolvedRequestAuth = Effect.fn(
+	'request-auth-cache.loadResolvedRequestAuth',
+)(function* (
 	request: Request,
 	env: Env,
-): Promise<ResolvedRequestAuth> {
-	let promise = requestAuthStore.get(request)
-	if (!promise) {
-		promise = resolveRequestAuth(request, env)
-		requestAuthStore.set(request, promise)
+): Effect.fn.Return<ResolvedRequestAuth, unknown> {
+	let pending = requestAuthStore.get(request)
+	if (!pending) {
+		pending = yield* Effect.cached(resolveRequestAuth(request, env))
+		requestAuthStore.set(request, pending)
 	}
-	return promise
-}
+	return yield* pending
+})
 
 /**
  * The parsed `kody_session` only when `resolveRequestAuth` accepts it (not
@@ -309,18 +360,25 @@ export function loadResolvedRequestAuth(
  * `readParsedAuthSession`, wherever the cookie's identity authorizes an action.
  * A rejected cookie returns `parsed: null` and a `setCookie` that clears it.
  */
-export async function readLiveAuthSession(
+export const readLiveAuthSession = Effect.fn(
+	'request-auth-cache.readLiveAuthSession',
+)(function* (
 	request: Request,
 	env: Env,
-): Promise<{ parsed: ParsedAuthSession | null; setCookie: string | null }> {
-	const parsed = await readParsedAuthSession(request)
+): Effect.fn.Return<
+	{ parsed: ParsedAuthSession | null; setCookie: string | null },
+	unknown
+> {
+	const parsed = yield* legacy('auth-session.readParsedAuthSession', () =>
+		readParsedAuthSession(request),
+	)
 	if (!parsed) return { parsed: null, setCookie: null }
-	const resolved = await loadResolvedRequestAuth(request, env)
+	const resolved = yield* loadResolvedRequestAuth(request, env)
 	if (!resolved.user) {
 		return { parsed: null, setCookie: resolved.setCookie ?? null }
 	}
 	return { parsed, setCookie: parsed.setCookie }
-}
+})
 
 /**
  * Replace this request's cached auth with signed-out + destroy-cookie.
@@ -328,15 +386,18 @@ export async function readLiveAuthSession(
  * person who still resolved as a live users row — so SSR/login see the same
  * signed-out state and clear the cookie instead of redirect-looping.
  */
-export async function markResolvedRequestAuthSignedOut(
-	request: Request,
-): Promise<ResolvedRequestAuth> {
-	const previous = await requestAuthStore.get(request)
+export const markResolvedRequestAuthSignedOut = Effect.fn(
+	'request-auth-cache.markResolvedRequestAuthSignedOut',
+)(function* (request: Request): Effect.fn.Return<ResolvedRequestAuth, unknown> {
+	const existing = requestAuthStore.get(request)
+	const previous = existing ? yield* existing : undefined
 	const signedOut: ResolvedRequestAuth = {
 		sessionUserId: previous?.sessionUserId ?? null,
-		setCookie: await destroyAuthCookie(isSecureRequest(request)),
+		setCookie: yield* legacy('auth-session.destroyAuthCookie', () =>
+			destroyAuthCookie(isSecureRequest(request)),
+		),
 		user: null,
 	}
-	requestAuthStore.set(request, Promise.resolve(signedOut))
+	requestAuthStore.set(request, Effect.succeed(signedOut))
 	return signedOut
-}
+})

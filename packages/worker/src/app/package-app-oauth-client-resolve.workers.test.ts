@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { resolvePackageAppOauthClient } from '#app/package-app-oauth-client-resolve.ts'
@@ -54,11 +55,13 @@ async function seedOwnerWithApp(input?: {
 
 test('resolvePackageAppOauthClient accepts a real owner/leaf with has_app', async () => {
 	await seedOwnerWithApp()
-	const resolved = await resolvePackageAppOauthClient({
-		env,
-		username: ownerUsername,
-		kodyId: appSlug,
-	})
+	const resolved = await runEdge(
+		resolvePackageAppOauthClient({
+			env,
+			username: ownerUsername,
+			kodyId: appSlug,
+		}),
+	)
 	expect(resolved).not.toBeNull()
 	expect(resolved?.client).toEqual({
 		username: ownerUsername,
@@ -77,33 +80,39 @@ test('resolvePackageAppOauthClient rejects packages without has_app', async () =
 		packageId: 'pkg-oauth-resolve-library-only',
 	})
 	await expect(
-		resolvePackageAppOauthClient({
-			env,
-			username: ownerUsername,
-			kodyId: slug,
-		}),
+		runEdge(
+			resolvePackageAppOauthClient({
+				env,
+				username: ownerUsername,
+				kodyId: slug,
+			}),
+		),
 	).resolves.toBeNull()
 })
 
 test('resolvePackageAppOauthClient rejects unknown owner labels', async () => {
 	await seedOwnerWithApp()
 	await expect(
-		resolvePackageAppOauthClient({
-			env,
-			username: 'kentcdodds-world-builder',
-			kodyId: 'world-builder',
-		}),
+		runEdge(
+			resolvePackageAppOauthClient({
+				env,
+				username: 'kentcdodds-world-builder',
+				kodyId: 'world-builder',
+			}),
+		),
 	).resolves.toBeNull()
 })
 
 test('resolvePackageAppOauthClient rejects missing leaf under a real owner', async () => {
 	await seedOwnerWithApp()
 	await expect(
-		resolvePackageAppOauthClient({
-			env,
-			username: ownerUsername,
-			kodyId: 'no-such-app',
-		}),
+		runEdge(
+			resolvePackageAppOauthClient({
+				env,
+				username: ownerUsername,
+				kodyId: 'no-such-app',
+			}),
+		),
 	).resolves.toBeNull()
 })
 
@@ -122,18 +131,22 @@ test('resolvePackageAppOauthClient rejects a retired slug instead of rewriting c
 		.bind(ownerId, 'retired-leaf', 'pkg-oauth-resolve-live-leaf', now)
 		.run()
 	await expect(
-		resolvePackageAppOauthClient({
-			env,
-			username: ownerUsername,
-			kodyId: 'retired-leaf',
-		}),
+		runEdge(
+			resolvePackageAppOauthClient({
+				env,
+				username: ownerUsername,
+				kodyId: 'retired-leaf',
+			}),
+		),
 	).resolves.toBeNull()
 	await expect(
-		resolvePackageAppOauthClient({
-			env,
-			username: ownerUsername,
-			kodyId: liveSlug,
-		}),
+		runEdge(
+			resolvePackageAppOauthClient({
+				env,
+				username: ownerUsername,
+				kodyId: liveSlug,
+			}),
+		),
 	).resolves.toMatchObject({
 		client: { clientId: `${ownerUsername}/${liveSlug}` },
 	})

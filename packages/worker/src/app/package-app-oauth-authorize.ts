@@ -1,3 +1,12 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	d1,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { escapeHtml } from '@kody-internal/shared/escape-html.ts'
 import {
 	buildPackageAppOpenPath,
@@ -150,7 +159,9 @@ export function readAuthorizeQuery(url: URL): AuthorizeQuery {
 	}
 }
 
-async function shouldSkipConsent(input: {
+const shouldSkipConsent = Effect.fn(
+	'package-app-oauth-authorize.shouldSkipConsent',
+)(function* (input: {
 	env: Env
 	personId: string
 	orgUsername: string
@@ -159,8 +170,8 @@ async function shouldSkipConsent(input: {
 	appId: string
 	viewer: Parameters<typeof viewerCanExecutePackageApp>[0]['viewer']
 	scopes: ReadonlyArray<PackageAppOauthScope>
-}): Promise<boolean> {
-	const grant = await findLivePackageAppOauthGrant({
+}): Effect.fn.Return<boolean, unknown> {
+	const grant = yield* findLivePackageAppOauthGrant({
 		db: input.env.APP_DB,
 		personId: input.personId,
 		orgUsername: input.orgUsername,
@@ -173,13 +184,13 @@ async function shouldSkipConsent(input: {
 	) {
 		return false
 	}
-	return await viewerCanExecutePackageApp({
+	return yield* viewerCanExecutePackageApp({
 		env: input.env,
 		viewer: input.viewer,
 		ownerId: input.ownerId,
 		appId: input.appId,
 	})
-}
+})
 
 /**
  * Ends a sign-in that cannot finish here. Retry starts over on the app host,
@@ -190,7 +201,9 @@ function isOwnerHost(input: { env: Env; url: URL; username: string }) {
 	return host?.kind === 'user-subdomain' && host.username === input.username
 }
 
-async function renderPackageAppSignInError(input: {
+const renderPackageAppSignInError = Effect.fn(
+	'package-app-oauth-authorize.renderPackageAppSignInError',
+)(function* (input: {
 	env: Env
 	request: Request
 	redirectUri: string
@@ -234,16 +247,20 @@ async function renderPackageAppSignInError(input: {
 		'Referrer-Policy': 'no-referrer',
 	})
 	const setCookie = input.destroySession
-		? await destroyAuthCookie(isSecureRequest(input.request))
+		? yield* legacy('auth-session.destroyAuthCookie', () =>
+				destroyAuthCookie(isSecureRequest(input.request)),
+			)
 		: input.setCookie
 	if (setCookie) headers.append('Set-Cookie', setCookie)
 	return new Response(
 		`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign-in did not finish</title></head><body><main><h1>Sign-in did not finish</h1><p>Kody could not confirm your session for this app. Sign in again from the app to continue.</p><p><a href="${href}">Try signing in again</a></p></main></body></html>`,
 		{ status: 400, headers },
 	)
-}
+})
 
-async function issueCodeAndRedirect(input: {
+const issueCodeAndRedirect = Effect.fn(
+	'package-app-oauth-authorize.issueCodeAndRedirect',
+)(function* (input: {
 	env: Env
 	request: Request
 	personId: string
@@ -259,12 +276,12 @@ async function issueCodeAndRedirect(input: {
 	// The session readAuthenticatedAppUser accepted for this request, not a
 	// fresh parse. Without it there is nothing to bind the code to, and
 	// sending the visitor to /login again could loop.
-	const { sessionExpiresAt } = await loadResolvedRequestAuth(
+	const { sessionExpiresAt } = yield* loadResolvedRequestAuth(
 		input.request,
 		input.env,
 	)
 	if (!sessionExpiresAt) {
-		return await renderPackageAppSignInError({
+		return yield* renderPackageAppSignInError({
 			env: input.env,
 			request: input.request,
 			redirectUri: input.redirectUri,
@@ -274,7 +291,7 @@ async function issueCodeAndRedirect(input: {
 		})
 	}
 	if (input.recordGrant) {
-		await upsertPackageAppOauthGrant({
+		yield* upsertPackageAppOauthGrant({
 			db: input.env.APP_DB,
 			personId: input.personId,
 			orgUsername: input.orgUsername,
@@ -282,7 +299,7 @@ async function issueCodeAndRedirect(input: {
 			scopes: input.scopes,
 		})
 	}
-	const minted = await mintPackageAppOauthCode({
+	const minted = yield* mintPackageAppOauthCode({
 		env: input.env,
 		record: {
 			personId: input.personId,
@@ -312,35 +329,36 @@ async function issueCodeAndRedirect(input: {
 			'Referrer-Policy': 'no-referrer',
 		},
 	})
-}
+})
 
-export async function loadConsentPackageMeta(input: {
-	env: Env
-	orgUsername: string
-	kodyId: string
-}) {
+export const loadConsentPackageMeta = Effect.fn(
+	'package-app-oauth-authorize.loadConsentPackageMeta',
+)(function* (input: { env: Env; orgUsername: string; kodyId: string }) {
 	let packageName = input.kodyId
 	let publisherDisplayName = input.orgUsername
 	let iconUrl: string | null = null
 	let internetVisible = true
-	try {
-		const org = await resolvePackageAppOrgOwnerByHandle({
+	yield* Effect.gen(function* () {
+		const org = yield* resolvePackageAppOrgOwnerByHandle({
 			env: input.env,
 			handle: input.orgUsername,
 		})
 		if (org) {
 			publisherDisplayName = org.displayName || input.orgUsername
-			const lookup = await resolveSavedPackageForPackageAppSlug({
-				db: input.env.APP_DB,
-				userId: org.userId,
-				slug: input.kodyId,
-			})
+			const lookup = yield* legacy(
+				'module-artifacts.resolveSavedPackageForPackageAppSlug',
+				() =>
+					resolveSavedPackageForPackageAppSlug({
+						db: input.env.APP_DB,
+						userId: org.userId,
+						slug: input.kodyId,
+					}),
+			)
 			if (lookup) {
 				packageName = getPackageNameLeaf(lookup.savedPackage.name)
 				internetVisible = lookup.savedPackage.isInternetVisible
-				const source = await getEntitySourceById(
-					input.env.APP_DB,
-					lookup.savedPackage.sourceId,
+				const source = yield* legacy('entity-sources.getEntitySourceById', () =>
+					getEntitySourceById(input.env.APP_DB, lookup.savedPackage.sourceId),
 				)
 				iconUrl = resolvePackageListIconUrl({
 					username: input.orgUsername,
@@ -351,35 +369,46 @@ export async function loadConsentPackageMeta(input: {
 				})
 			}
 		}
-	} catch {
-		// Consent still renders when package metadata tables are unavailable.
-	}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				// Consent still renders when package metadata tables are unavailable.
+			}),
+		),
+	)
 	return { packageName, publisherDisplayName, iconUrl, internetVisible }
-}
+})
 
 /**
  * Who pays for the visitor's use of the app (ADR 0095). Members of the owning
  * org and every visitor of an internet-visible app: the publisher. Someone
  * from outside the org on an internal app: their own personal org.
  */
-async function loadConsentBilling(input: {
+const loadConsentBilling = Effect.fn(
+	'package-app-oauth-authorize.loadConsentBilling',
+)(function* (input: {
 	env: Env
 	personId: string
 	viewerUsername: string
 	orgUsername: string
 	internetVisible: boolean
-}): Promise<NonNullable<PackageAppOauthConsentLoaderData['billing']>> {
+}): Effect.fn.Return<
+	NonNullable<PackageAppOauthConsentLoaderData['billing']>,
+	unknown
+> {
 	if (input.internetVisible) return { payer: 'publisher' }
-	try {
-		const binding = await loadOrgBindingForSlug(
-			input.env.APP_DB,
-			input.personId,
-			input.orgUsername,
+	return yield* Effect.gen(function* () {
+		const binding = yield* legacy('repo.loadOrgBindingForSlug', () =>
+			loadOrgBindingForSlug(
+				input.env.APP_DB,
+				input.personId,
+				input.orgUsername,
+			),
 		)
-		if (!binding) return { payer: 'publisher' }
-		const personal = await loadOrgBindingForPerson(
-			input.env.APP_DB,
-			input.personId,
+		if (!binding) return { payer: 'publisher' } as const
+		const personal = yield* legacy('repo.loadOrgBindingForPerson', () =>
+			loadOrgBindingForPerson(input.env.APP_DB, input.personId),
 		)
 		const billing = decidePackageAppBilling({
 			ownerId: binding.org.id,
@@ -387,17 +416,24 @@ async function loadConsentBilling(input: {
 			internetVisible: false,
 			visitorPersonalOrgId: personal.org.id,
 		})
-		if (!billing) return { payer: 'publisher' }
+		if (!billing) return { payer: 'publisher' } as const
 		return {
 			payer: 'visitor-org',
 			orgSlug: personal.org.slug ?? input.viewerUsername,
-		}
-	} catch {
-		return { payer: 'publisher' }
-	}
-}
+		} as const
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+				return { payer: 'publisher' } as const
+			}),
+		),
+	)
+})
 
-export async function parseAndValidateAuthorizeRequest(input: {
+export const parseAndValidateAuthorizeRequest = Effect.fn(
+	'package-app-oauth-authorize.parseAndValidateAuthorizeRequest',
+)(function* (input: {
 	env: Env
 	query: AuthorizeQuery
 	requestUrl: string | URL
@@ -415,7 +451,7 @@ export async function parseAndValidateAuthorizeRequest(input: {
 			}),
 		}
 	}
-	const resolved = await resolvePackageAppOauthClient({
+	const resolved = yield* resolvePackageAppOauthClient({
 		env: input.env,
 		username: parsed.username,
 		kodyId: parsed.kodyId,
@@ -446,7 +482,7 @@ export async function parseAndValidateAuthorizeRequest(input: {
 			}),
 		}
 	}
-	const allowed = await isAllowedPackageAppOauthRedirectUri({
+	const allowed = yield* isAllowedPackageAppOauthRedirectUri({
 		env: input.env,
 		client,
 		redirectUri: input.query.redirectUri,
@@ -509,17 +545,25 @@ export async function parseAndValidateAuthorizeRequest(input: {
 	const visitorNeedDescriptions: Record<string, string> = {}
 	let credentialNeeds: Array<SavedCredentialNeed> = []
 	if (needKeys.length > 0) {
-		const { manifest } = await loadInvokeManifestBySourceId({
-			env: input.env,
-			userId: resolved.org.userId,
-			sourceId: resolved.savedPackage.sourceId,
-		})
-		const allCredentialNeeds = await loadPublishedCredentialNeeds({
-			env: input.env,
-			userId: resolved.org.userId,
-			sourceId: resolved.savedPackage.sourceId,
-			request: input.request,
-		})
+		const { manifest } = yield* legacy(
+			'module-artifacts.loadInvokeManifestBySourceId',
+			() =>
+				loadInvokeManifestBySourceId({
+					env: input.env,
+					userId: resolved.org.userId,
+					sourceId: resolved.savedPackage.sourceId,
+				}),
+		)
+		const allCredentialNeeds = yield* legacy(
+			'credential-needs-closure.loadPublishedCredentialNeeds',
+			() =>
+				loadPublishedCredentialNeeds({
+					env: input.env,
+					userId: resolved.org.userId,
+					sourceId: resolved.savedPackage.sourceId,
+					request: input.request,
+				}),
+		)
 		credentialNeeds = savedCredentialNeeds(allCredentialNeeds)
 		const declared = manifest.kody.app?.visitorNeeds ?? {}
 		for (const key of needKeys) {
@@ -584,7 +628,7 @@ export async function parseAndValidateAuthorizeRequest(input: {
 		visitorNeedDescriptions,
 		credentialNeeds,
 	}
-}
+})
 
 export function isSameOriginAuthorizePost(request: Request, env: Env) {
 	const appOrigin = new URL(getAppBaseUrl({ env, requestUrl: request.url }))
@@ -597,14 +641,22 @@ export function isSameOriginAuthorizePost(request: Request, env: Env) {
 	// Referer when Origin is absent and Sec-Fetch-Site is missing.
 	const referer = request.headers.get('Referer')
 	if (!referer) return false
-	try {
-		return new URL(referer).origin === appOrigin
-	} catch {
-		return false
-	}
+	return Result.match(
+		Result.try(() => {
+			return new URL(referer).origin === appOrigin
+		}),
+		{
+			onSuccess: (value) => value,
+			onFailure: () => {
+				return false
+			},
+		},
+	)
 }
 
-async function loadExecutorNeedConsentData(input: {
+const loadExecutorNeedConsentData = Effect.fn(
+	'package-app-oauth-authorize.loadExecutorNeedConsentData',
+)(function* (input: {
 	env: Env
 	request: Request
 	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
@@ -623,10 +675,12 @@ async function loadExecutorNeedConsentData(input: {
 	})
 	if (needs.length === 0) return []
 	const usable = liveUsableCredentials(
-		await listUsableCredentials({
-			env: input.env,
-			request: input.user.request,
-		}),
+		yield* legacy('credential-candidates.listUsableCredentials', () =>
+			listUsableCredentials({
+				env: input.env,
+				request: input.user.request,
+			}),
+		),
 	)
 	const candidateIds = new Set(
 		needs.flatMap(({ need }) =>
@@ -635,8 +689,11 @@ async function loadExecutorNeedConsentData(input: {
 	)
 	const usage = new Map<string, { usedByApps: number; recent: string | null }>()
 	if (candidateIds.size > 0) {
-		const result = await input.env.APP_DB.prepare(
-			`SELECT credential.value AS credential_id,
+		const result = yield* d1(
+			'package-app-oauth-authorize.loadExecutorNeedConsentData.all',
+			() =>
+				input.env.APP_DB.prepare(
+					`SELECT credential.value AS credential_id,
 			        COUNT(DISTINCT app_grant.id) AS used_by_apps,
 			        MAX(COALESCE(app_grant.last_used_at, app_grant.created_at)) AS recent
 			 FROM package_app_grant_credential_mappings AS mapping
@@ -645,13 +702,14 @@ async function loadExecutorNeedConsentData(input: {
 			 JOIN json_each(mapping.credential_ids_json) AS credential
 			 WHERE app_grant.person_id = ?
 			 GROUP BY credential.value`,
-		)
-			.bind(input.user.mcpUser.userId)
-			.all<{
-				credential_id: string
-				used_by_apps: number
-				recent: string | null
-			}>()
+				)
+					.bind(input.user.mcpUser.userId)
+					.all<{
+						credential_id: string
+						used_by_apps: number
+						recent: string | null
+					}>(),
+		).pipe(Effect.mapError(outboundCause))
 		for (const row of result.results ?? []) {
 			if (candidateIds.has(row.credential_id)) {
 				usage.set(row.credential_id, {
@@ -663,15 +721,19 @@ async function loadExecutorNeedConsentData(input: {
 	}
 	const mappedIds = new Map<string, Array<string>>()
 	if (input.grantId) {
-		const mapped = await input.env.APP_DB.prepare(
-			`SELECT need_key, credential_ids_json
+		const mapped = yield* d1(
+			'package-app-oauth-authorize.loadExecutorNeedConsentData.all',
+			() =>
+				input.env.APP_DB.prepare(
+					`SELECT need_key, credential_ids_json
 			 FROM package_app_grant_credential_mappings
 			 WHERE grant_id = ?`,
-		)
-			.bind(input.grantId)
-			.all<{ need_key: string; credential_ids_json: string }>()
+				)
+					.bind(input.grantId)
+					.all<{ need_key: string; credential_ids_json: string }>(),
+		).pipe(Effect.mapError(outboundCause))
 		for (const row of mapped.results ?? []) {
-			try {
+			yield* Effect.sync(() => {
 				const ids: unknown = JSON.parse(row.credential_ids_json)
 				if (Array.isArray(ids)) {
 					mappedIds.set(
@@ -679,65 +741,83 @@ async function loadExecutorNeedConsentData(input: {
 						ids.filter((id): id is string => typeof id === 'string'),
 					)
 				}
-			} catch {
-				// A malformed row just loses its preselection.
-			}
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+						// A malformed row just loses its preselection.
+					}),
+				),
+			)
 		}
 	}
 	const baseUrl = getAppBaseUrl({
 		env: input.env,
 		requestUrl: input.request.url,
 	})
-	return await Promise.all(
-		needs.map(async ({ need, scope }) => {
-			// Only credentials for the need's provider; provider-less ones are
-			// not offered as matches.
-			const credentials = resolveNeedCandidates(need, usable).candidates
-			const ranked = [...credentials].sort((left, right) => {
-				const leftUsage = usage.get(left.id)
-				const rightUsage = usage.get(right.id)
-				return (
-					(rightUsage?.usedByApps ?? 0) - (leftUsage?.usedByApps ?? 0) ||
-					(rightUsage?.recent ?? '').localeCompare(leftUsage?.recent ?? '') ||
-					left.name.localeCompare(right.name)
+	return yield* Effect.forEach(
+		needs,
+		({
+			need,
+			scope,
+		}: {
+			need: SavedCredentialNeed
+			scope: PackageAppOauthScope
+		}) =>
+			Effect.gen(function* () {
+				// Only credentials for the need's provider; provider-less ones are
+				// not offered as matches.
+				const credentials = resolveNeedCandidates(need, usable).candidates
+				const ranked = [...credentials].sort((left, right) => {
+					const leftUsage = usage.get(left.id)
+					const rightUsage = usage.get(right.id)
+					return (
+						(rightUsage?.usedByApps ?? 0) - (leftUsage?.usedByApps ?? 0) ||
+						(rightUsage?.recent ?? '').localeCompare(leftUsage?.recent ?? '') ||
+						left.name.localeCompare(right.name)
+					)
+				})
+				// Renewed consent keeps the credential this grant already maps.
+				const current = ranked.find((credential) =>
+					mappedIds.get(need.key)?.includes(credential.id),
 				)
-			})
-			// Renewed consent keeps the credential this grant already maps.
-			const current = ranked.find((credential) =>
-				mappedIds.get(need.key)?.includes(credential.id),
-			)
-			const recommended = current ?? ranked[0]
-			const createUrl = await buildNeedCreateUrl({
-				db: input.env.APP_DB,
-				baseUrl,
-				orgSlug: input.user.request.org.slug,
-				key: need.key,
-				provider: need.provider,
-				need,
-				packageKodyId: input.kodyId,
-			})
-			return {
-				key: need.key,
-				description: need.description,
-				required: need.required === true,
-				scope,
-				credentials: ranked.map((credential) => ({
-					id: credential.id,
-					name: credential.name,
-					usedByApps: usage.get(credential.id)?.usedByApps ?? 0,
-				})),
-				recommendedCredentialId: recommended?.id ?? null,
-				createUrl,
-				provider: need.provider,
-				kindLabel:
-					need.kind && isCredentialKind(need.kind)
-						? credentialKindLabel(need.kind)
-						: null,
-				createDestination: input.user.request.org.slug ?? null,
-			}
-		}),
+				const recommended = current ?? ranked[0]
+				const createUrl = yield* legacy(
+					'need-create-url.buildNeedCreateUrl',
+					() =>
+						buildNeedCreateUrl({
+							db: input.env.APP_DB,
+							baseUrl,
+							orgSlug: input.user.request.org.slug,
+							key: need.key,
+							provider: need.provider,
+							need,
+							packageKodyId: input.kodyId,
+						}),
+				)
+				return {
+					key: need.key,
+					description: need.description,
+					required: need.required === true,
+					scope,
+					credentials: ranked.map((credential) => ({
+						id: credential.id,
+						name: credential.name,
+						usedByApps: usage.get(credential.id)?.usedByApps ?? 0,
+					})),
+					recommendedCredentialId: recommended?.id ?? null,
+					createUrl,
+					provider: need.provider,
+					kindLabel:
+						need.kind && isCredentialKind(need.kind)
+							? credentialKindLabel(need.kind)
+							: null,
+					createDestination: input.user.request.org.slug ?? null,
+				}
+			}),
+		{ concurrency: 'unbounded' },
 	)
-}
+})
 
 function seeOther(location: string) {
 	return new Response(null, {
@@ -778,17 +858,29 @@ function logDeviceDecision(input: {
 	})
 }
 
-export async function handlePackageAppOauthAuthorizeRequest(
+export const handlePackageAppOauthAuthorizeRequest = Effect.fn(
+	'package-app-oauth-authorize.handlePackageAppOauthAuthorizeRequest',
+)(function* (
 	request: Request,
 	env: Env,
 	options: { allowConsentSkip?: boolean } = {},
-): Promise<Response | { consent: PackageAppOauthConsentLoaderData }> {
+): Effect.fn.Return<
+	Response | { consent: PackageAppOauthConsentLoaderData },
+	unknown
+> {
 	const url = new URL(request.url)
 	if (url.pathname !== packageAppOauthPaths.authorize) {
 		return new Response('Not found.', { status: 404 })
 	}
 
-	const form = request.method === 'POST' ? await request.formData() : null
+	const form =
+		request.method === 'POST'
+			? yield* outbound(
+					'package-app-oauth-authorize.handlePackageAppOauthAuthorizeRequest.formData',
+					() => request.formData(),
+					{ timeout: '30 seconds' },
+				).pipe(Effect.mapError(outboundCause))
+			: null
 	const deviceUserCode =
 		(form
 			? String(form.get('device_user_code') ?? '')
@@ -799,16 +891,26 @@ export async function handlePackageAppOauthAuthorizeRequest(
 	// from the query, and the code is looked up under the `/device` limits.
 	let deviceRow: DeviceAuthorizationRow | null = null
 	if (deviceUserCode) {
-		const approver = await readAuthenticatedAppUser(request, env)
+		const approver = yield* legacy(
+			'authenticated-user.readAuthenticatedAppUser',
+			() => readAuthenticatedAppUser(request, env),
+		)
 		if (!approver) {
-			return await redirectToLoginWhenUnauthenticated(request, env)
+			return yield* legacy(
+				'auth-redirect.redirectToLoginWhenUnauthenticated',
+				() => redirectToLoginWhenUnauthenticated(request, env),
+			)
 		}
-		const found = await findPendingPackageAppDeviceAuthorization({
-			request,
-			env,
-			user: { personId: approver.mcpUser.userId, email: approver.email },
-			userCode: deviceUserCode,
-		})
+		const found = yield* legacy(
+			'verification.findPendingPackageAppDeviceAuthorization',
+			() =>
+				findPendingPackageAppDeviceAuthorization({
+					request,
+					env,
+					user: { personId: approver.mcpUser.userId, email: approver.email },
+					userCode: deviceUserCode,
+				}),
+		)
 		if (found.kind !== 'found') {
 			const devicePage = new URL(oauthPaths.device, request.url)
 			devicePage.searchParams.set('user_code', deviceUserCode)
@@ -848,7 +950,7 @@ export async function handlePackageAppOauthAuthorizeRequest(
 			}
 		: { ...baseQuery, decision: '' }
 
-	const validated = await parseAndValidateAuthorizeRequest({
+	const validated = yield* parseAndValidateAuthorizeRequest({
 		env,
 		query,
 		requestUrl: request.url,
@@ -856,7 +958,10 @@ export async function handlePackageAppOauthAuthorizeRequest(
 	})
 	if (!validated.ok) return validated.response
 
-	const user = await readAuthenticatedAppUser(request, env)
+	const user = yield* legacy(
+		'authenticated-user.readAuthenticatedAppUser',
+		() => readAuthenticatedAppUser(request, env),
+	)
 	if (!user) {
 		// A limited browser that pressed "Sign in on another device" on a Kody
 		// package path comes back here from the app host with a fresh PKCE
@@ -864,10 +969,14 @@ export async function handlePackageAppOauthAuthorizeRequest(
 		// same-origin POST, and it names this app.
 		if (request.method === 'GET' && !deviceRow) {
 			const { createPackageAppDeviceSignIn, readPackageAppDeviceIntent } =
-				await import('#app/package-app-device-sign-in.ts')
-			const intent = await readPackageAppDeviceIntent(request, env)
+				yield* outbound(
+					'package-app-oauth-authorize.handlePackageAppOauthAuthorizeRequest.import',
+					() => import('#app/package-app-device-sign-in.ts'),
+					{ timeout: '30 seconds' },
+				).pipe(Effect.mapError(outboundCause))
+			const intent = yield* readPackageAppDeviceIntent(request, env)
 			if (intent && intent === validated.client.clientId.toLowerCase()) {
-				return await createPackageAppDeviceSignIn({
+				return yield* createPackageAppDeviceSignIn({
 					request,
 					env,
 					validated,
@@ -875,11 +984,11 @@ export async function handlePackageAppOauthAuthorizeRequest(
 				})
 			}
 		}
-		const resolved = await loadResolvedRequestAuth(request, env)
+		const resolved = yield* loadResolvedRequestAuth(request, env)
 		// A live session that the app gate still refuses would bounce between
 		// /login and here, so it is cleared instead.
 		if (resolved.user) {
-			return await renderPackageAppSignInError({
+			return yield* renderPackageAppSignInError({
 				env,
 				request,
 				redirectUri: validated.redirectUri,
@@ -889,7 +998,7 @@ export async function handlePackageAppOauthAuthorizeRequest(
 			})
 		}
 		if (url.searchParams.has(packageAppOauthLoginAttemptParam)) {
-			return await renderPackageAppSignInError({
+			return yield* renderPackageAppSignInError({
 				env,
 				request,
 				redirectUri: validated.redirectUri,
@@ -917,13 +1026,13 @@ export async function handlePackageAppOauthAuthorizeRequest(
 		(request.method === 'GET' ||
 			request.method === 'HEAD' ||
 			query.decision === 'approve') &&
-		(await needsPackageAppRunConsentForPerson({
+		(yield* needsPackageAppRunConsentForPerson({
 			db: env.APP_DB,
 			packageId: validated.savedPackage.id,
 			ownerId: validated.org.userId,
 			personId: user.mcpUser.userId,
 		})) &&
-		(await viewerCanExecutePackageApp({
+		(yield* viewerCanExecutePackageApp({
 			env,
 			viewer: user.mcpUser,
 			ownerId: validated.org.userId,
@@ -978,11 +1087,15 @@ export async function handlePackageAppOauthAuthorizeRequest(
 					headers: { 'Cache-Control': 'no-store' },
 				})
 			}
-			const denied = await decidePackageAppDeviceAuthorization(env.APP_DB, {
-				id: deviceRow.id,
-				decision: 'denied',
-				userId: user.mcpUser.userId,
-			})
+			const denied = yield* legacy(
+				'store.decidePackageAppDeviceAuthorization',
+				() =>
+					decidePackageAppDeviceAuthorization(env.APP_DB, {
+						id: deviceRow.id,
+						decision: 'denied',
+						userId: user.mcpUser.userId,
+					}),
+			)
 			logDeviceDecision({ env, request, user, row: deviceRow, denied })
 			return seeOther(deviceResultPath(denied ? 'denied' : null))
 		}
@@ -1002,7 +1115,7 @@ export async function handlePackageAppOauthAuthorizeRequest(
 				description: 'Unknown consent decision.',
 			})
 		}
-		const executorNeeds = await loadExecutorNeedConsentData({
+		const executorNeeds = yield* loadExecutorNeedConsentData({
 			env,
 			request,
 			user,
@@ -1042,7 +1155,7 @@ export async function handlePackageAppOauthAuthorizeRequest(
 			}
 			mappings.push({ needKey: need.key, credentialIds: [selectedId] })
 		}
-		await upsertPackageAppOauthGrantWithCredentialMappings({
+		yield* upsertPackageAppOauthGrantWithCredentialMappings({
 			db: env.APP_DB,
 			personId: user.mcpUser.userId,
 			orgUsername: validated.client.username,
@@ -1051,16 +1164,20 @@ export async function handlePackageAppOauthAuthorizeRequest(
 			mappings,
 		})
 		if (deviceRow) {
-			const approved = await decidePackageAppDeviceAuthorization(env.APP_DB, {
-				id: deviceRow.id,
-				decision: 'approved',
-				userId: user.mcpUser.userId,
-				approvedScope: [...selectedScopes].join(' '),
-			})
+			const approved = yield* legacy(
+				'store.decidePackageAppDeviceAuthorization',
+				() =>
+					decidePackageAppDeviceAuthorization(env.APP_DB, {
+						id: deviceRow.id,
+						decision: 'approved',
+						userId: user.mcpUser.userId,
+						approvedScope: [...selectedScopes].join(' '),
+					}),
+			)
 			logDeviceDecision({ env, request, user, row: deviceRow, approved })
 			return seeOther(deviceResultPath(approved ? 'approved' : null))
 		}
-		return await issueCodeAndRedirect({
+		return yield* issueCodeAndRedirect({
 			env,
 			request,
 			personId: user.mcpUser.userId,
@@ -1079,7 +1196,7 @@ export async function handlePackageAppOauthAuthorizeRequest(
 		return new Response('Method not allowed.', { status: 405 })
 	}
 
-	const skip = await shouldSkipConsent({
+	const skip = yield* shouldSkipConsent({
 		env,
 		personId: user.mcpUser.userId,
 		orgUsername: validated.client.username,
@@ -1098,7 +1215,7 @@ export async function handlePackageAppOauthAuthorizeRequest(
 		options.allowConsentSkip !== false &&
 		url.searchParams.get('prompt') !== 'consent'
 	) {
-		return await issueCodeAndRedirect({
+		return yield* issueCodeAndRedirect({
 			env,
 			request,
 			personId: user.mcpUser.userId,
@@ -1113,7 +1230,7 @@ export async function handlePackageAppOauthAuthorizeRequest(
 		})
 	}
 
-	const meta = await loadConsentPackageMeta({
+	const meta = yield* loadConsentPackageMeta({
 		env,
 		orgUsername: validated.client.username,
 		kodyId: validated.client.kodyId,
@@ -1135,7 +1252,7 @@ export async function handlePackageAppOauthAuthorizeRequest(
 				scope: validated.scopes.join(' '),
 			}
 	if (validated.state && !deviceRow) hiddenFields.state = validated.state
-	const grant = await findLivePackageAppOauthGrant({
+	const grant = yield* findLivePackageAppOauthGrant({
 		db: env.APP_DB,
 		personId: user.mcpUser.userId,
 		orgUsername: validated.client.username,
@@ -1170,7 +1287,7 @@ export async function handlePackageAppOauthAuthorizeRequest(
 					validated.visitorNeedDescriptions,
 				).at(-1) ?? scope,
 		}))
-	const executorNeeds = await loadExecutorNeedConsentData({
+	const executorNeeds = yield* loadExecutorNeedConsentData({
 		env,
 		request,
 		user,
@@ -1179,7 +1296,7 @@ export async function handlePackageAppOauthAuthorizeRequest(
 		kodyId: validated.client.kodyId,
 		grantId: grant?.id ?? null,
 	})
-	const billing = await loadConsentBilling({
+	const billing = yield* loadConsentBilling({
 		env,
 		personId: user.mcpUser.userId,
 		viewerUsername: user.username,
@@ -1224,4 +1341,4 @@ export async function handlePackageAppOauthAuthorizeRequest(
 				: null,
 		},
 	}
-}
+})

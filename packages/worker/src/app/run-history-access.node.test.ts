@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -82,17 +83,23 @@ test('Owners can read org run history; Members and Billing cannot by role', asyn
 	const { env, ownerId, requestFor } = await setup()
 	const memberId = testStableUserIdFromEmail('member@example.com')
 	await expect(
-		canReadOrgRunHistory({ env, request: requestFor(ownerId, 'owner') }),
+		runEdge(
+			canReadOrgRunHistory({ env, request: requestFor(ownerId, 'owner') }),
+		),
 	).resolves.toBe(true)
 	await expect(
-		canReadOrgRunHistory({ env, request: requestFor(memberId, 'member') }),
+		runEdge(
+			canReadOrgRunHistory({ env, request: requestFor(memberId, 'member') }),
+		),
 	).resolves.toBe(false)
 	await expect(
-		canReadOrgRunHistory({ env, request: requestFor(memberId, 'billing') }),
+		runEdge(
+			canReadOrgRunHistory({ env, request: requestFor(memberId, 'billing') }),
+		),
 	).resolves.toBe(false)
-	await expect(canReadOrgRunHistory({ env, request: null })).resolves.toBe(
-		false,
-	)
+	await expect(
+		runEdge(canReadOrgRunHistory({ env, request: null })),
+	).resolves.toBe(false)
 })
 
 test('an org job:read grant opens run history; a grant on one job does not', async () => {
@@ -107,9 +114,9 @@ test('an org job:read grant opens run history; a grant on one job does not', asy
 		resourceId: 'job-1',
 		permissions: ['job:read', 'job:execute'],
 	})
-	await expect(canReadOrgRunHistory({ env, request: request() })).resolves.toBe(
-		false,
-	)
+	await expect(
+		runEdge(canReadOrgRunHistory({ env, request: request() })),
+	).resolves.toBe(false)
 
 	await grant({
 		subjectId: memberId,
@@ -117,7 +124,7 @@ test('an org job:read grant opens run history; a grant on one job does not', asy
 		resourceId: ownerId,
 		permissions: ['job:read'],
 	})
-	await expect(canReadOrgRunHistory({ env, request: request() })).resolves.toBe(
-		true,
-	)
+	await expect(
+		runEdge(canReadOrgRunHistory({ env, request: request() })),
+	).resolves.toBe(true)
 })

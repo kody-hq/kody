@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -45,12 +46,14 @@ test('RPC scope never comes from Referer or an arbitrary org query', async () =>
 		'https://evil.test/@acme/-/secrets',
 	]) {
 		await expect(
-			loadRequestOrgResolution(
-				new Request('https://kody.test/_serverFn/read?org=acme', {
-					headers: { referer },
-				}),
-				env,
-				adaId,
+			runEdge(
+				loadRequestOrgResolution(
+					new Request('https://kody.test/_serverFn/read?org=acme', {
+						headers: { referer },
+					}),
+					env,
+					adaId,
+				),
 			),
 		).resolves.toBe('personal')
 	}
@@ -59,21 +62,31 @@ test('RPC scope never comes from Referer or an arbitrary org query', async () =>
 test('organization documents bind their explicit path', async () => {
 	const env = await createEnv()
 	await expect(
-		loadRequestOrgResolution(
-			new Request('https://kody.test/@acme/-/memories'),
-			env,
-			adaId,
+		runEdge(
+			loadRequestOrgResolution(
+				new Request('https://kody.test/@acme/-/memories'),
+				env,
+				adaId,
+			),
 		),
 	).resolves.toMatchObject({ org: { id: acmeId, slug: 'acme' } })
 	await expect(
-		loadRequestOrgResolution(
-			new Request('https://kody.test/@ada/-/memories'),
-			env,
-			adaId,
+		runEdge(
+			loadRequestOrgResolution(
+				new Request('https://kody.test/@ada/-/memories'),
+				env,
+				adaId,
+			),
 		),
 	).resolves.toBe('denied')
 	await expect(
-		loadRequestOrgResolution(new Request('https://kody.test/@ada'), env, adaId),
+		runEdge(
+			loadRequestOrgResolution(
+				new Request('https://kody.test/@ada'),
+				env,
+				adaId,
+			),
+		),
 	).resolves.toBe('personal')
 })
 
@@ -82,30 +95,36 @@ test.each(['/connect/oauth', '/account/memories-export.json'])(
 	async (path) => {
 		const env = await createEnv()
 		await expect(
-			loadRequestOrgResolution(
-				new Request(`https://kody.test${path}?org=acme`, {
-					headers: { referer: 'https://evil.test/@ada/-/memories' },
-				}),
-				env,
-				adaId,
+			runEdge(
+				loadRequestOrgResolution(
+					new Request(`https://kody.test${path}?org=acme`, {
+						headers: { referer: 'https://evil.test/@ada/-/memories' },
+					}),
+					env,
+					adaId,
+				),
 			),
 		).resolves.toMatchObject({ org: { id: acmeId, slug: 'acme' } })
 		for (const org of ['ada', '', 'Not%20A%20Slug', 'missing']) {
 			await expect(
-				loadRequestOrgResolution(
-					new Request(`https://kody.test${path}?org=${org}`),
-					env,
-					adaId,
+				runEdge(
+					loadRequestOrgResolution(
+						new Request(`https://kody.test${path}?org=${org}`),
+						env,
+						adaId,
+					),
 				),
 			).resolves.toBe('denied')
 		}
 		await expect(
-			loadRequestOrgResolution(
-				new Request(`https://kody.test${path}`, {
-					headers: { referer: 'https://kody.test/@acme/-/memories' },
-				}),
-				env,
-				adaId,
+			runEdge(
+				loadRequestOrgResolution(
+					new Request(`https://kody.test${path}`, {
+						headers: { referer: 'https://kody.test/@acme/-/memories' },
+					}),
+					env,
+					adaId,
+				),
 			),
 		).resolves.toBe('personal')
 	},
@@ -124,10 +143,12 @@ test('org sections follow the page gate for grant-only collaborators', async () 
 			 VALUES ('grant-1', ?, 'secret', 'secret-1', 'user', ?, 'use', ?, ?, ?)`,
 		)
 		.run(acmeId, adaId, acmeId, now, now)
-	const resolution = await loadRequestOrgResolution(
-		new Request('https://kody.test/@acme/-/agents'),
-		env,
-		adaId,
+	const resolution = await runEdge(
+		loadRequestOrgResolution(
+			new Request('https://kody.test/@acme/-/agents'),
+			env,
+			adaId,
+		),
 	)
 	expect(orgSectionDenial(resolution, 'agents')).toBeNull()
 	expect(orgSectionDenial(resolution, 'execution-contexts')).toBeNull()

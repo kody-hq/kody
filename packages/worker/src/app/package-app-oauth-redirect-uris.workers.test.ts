@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { beforeEach, expect, test } from 'vitest'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
@@ -29,27 +30,33 @@ test('when PACKAGE_APP_BASE_URL is unset, app-origin callback is allowlisted', a
 		const client = parsePackageAppOauthClientId('user-me/consent-demo')
 		expect(client).not.toBeNull()
 		if (!client) return
-		const allowed = await listAllowedPackageAppOauthRedirectUris({
-			env,
-			client,
-		})
+		const allowed = await runEdge(
+			listAllowedPackageAppOauthRedirectUris({
+				env,
+				client,
+			}),
+		)
 		const expected = `https://kody-pr-3889.kody-a99.workers.dev${packageAppOauthPaths.callback}`
 		expect(allowed).toContain(expected)
 		const legacy = `https://kody-pr-3889.kody-a99.workers.dev${packageAppOauthLegacyPaths.callback}`
 		expect(allowed).toContain(legacy)
 		expect(
-			await isAllowedPackageAppOauthRedirectUri({
-				env,
-				client,
-				redirectUri: legacy,
-			}),
+			await runEdge(
+				isAllowedPackageAppOauthRedirectUri({
+					env,
+					client,
+					redirectUri: legacy,
+				}),
+			),
 		).toBe(true)
 		expect(
-			await isAllowedPackageAppOauthRedirectUri({
-				env,
-				client,
-				redirectUri: expected,
-			}),
+			await runEdge(
+				isAllowedPackageAppOauthRedirectUri({
+					env,
+					client,
+					redirectUri: expected,
+				}),
+			),
 		).toBe(true)
 	} finally {
 		mutableEnv.PACKAGE_APP_BASE_URL = previous
@@ -65,10 +72,12 @@ test("the app's own {leaf}--{handle} host callback is allowlisted next to the ow
 		const client = parsePackageAppOauthClientId('user-me/consent-demo')
 		expect(client).not.toBeNull()
 		if (!client) return
-		const allowed = await listAllowedPackageAppOauthRedirectUris({
-			env,
-			client,
-		})
+		const allowed = await runEdge(
+			listAllowedPackageAppOauthRedirectUris({
+				env,
+				client,
+			}),
+		)
 		expect(allowed).toContain(
 			`https://consent-demo--user-me.packages.isolated.test${packageAppOauthPaths.callback}`,
 		)
@@ -77,11 +86,13 @@ test("the app's own {leaf}--{handle} host callback is allowlisted next to the ow
 		)
 		// Another app's host is a different origin and never allowlisted.
 		expect(
-			await isAllowedPackageAppOauthRedirectUri({
-				env,
-				client,
-				redirectUri: `https://other--user-me.packages.isolated.test${packageAppOauthPaths.callback}`,
-			}),
+			await runEdge(
+				isAllowedPackageAppOauthRedirectUri({
+					env,
+					client,
+					redirectUri: `https://other--user-me.packages.isolated.test${packageAppOauthPaths.callback}`,
+				}),
+			),
 		).toBe(false)
 	} finally {
 		mutableEnv.PACKAGE_APP_BASE_URL = previous

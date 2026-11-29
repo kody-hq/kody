@@ -1,3 +1,9 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { createCookie } from 'remix/cookie'
 import { parsePersonId } from '@kody-internal/shared/owner-person-ids.ts'
 
@@ -65,48 +71,76 @@ function isPendingTwoFactorSession(
 	)
 }
 
-export async function createVerifySessionCookie(
-	session: PendingTwoFactorSession,
-	secure: boolean,
-) {
-	return getPendingCookie().serialize(
-		JSON.stringify({
-			...session,
-			v: 2,
-		} satisfies StoredPendingTwoFactorSession),
-		{ secure },
-	)
-}
+export const createVerifySessionCookie = Effect.fn(
+	'verify-session.createVerifySessionCookie',
+)(function* (session: PendingTwoFactorSession, secure: boolean) {
+	return yield* outbound(
+		'verify-session.createVerifySessionCookie.serialize',
+		() =>
+			getPendingCookie().serialize(
+				JSON.stringify({
+					...session,
+					v: 2,
+				} satisfies StoredPendingTwoFactorSession),
+				{ secure },
+			),
+		{ timeout: '10 seconds' },
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function destroyVerifySessionCookie(secure: boolean) {
-	return getPendingCookie().serialize('', {
-		secure,
-		maxAge: 0,
-		expires: new Date(0),
-	})
-}
+export const destroyVerifySessionCookie = Effect.fn(
+	'verify-session.destroyVerifySessionCookie',
+)(function* (secure: boolean) {
+	return yield* outbound(
+		'verify-session.destroyVerifySessionCookie.serialize',
+		() =>
+			getPendingCookie().serialize('', {
+				secure,
+				maxAge: 0,
+				expires: new Date(0),
+			}),
+		{ timeout: '10 seconds' },
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function readVerifySession(
-	request: Request,
-): Promise<PendingTwoFactorSession | null> {
-	const cookieHeader = request.headers.get('Cookie')
-	if (!cookieHeader) return null
+export const readVerifySession = Effect.fn('verify-session.readVerifySession')(
+	function* (
+		request: Request,
+	): Effect.fn.Return<PendingTwoFactorSession | null, unknown> {
+		const cookieHeader = request.headers.get('Cookie')
+		if (!cookieHeader) return null
 
-	const stored = await getPendingCookie().parse(cookieHeader)
-	if (!stored || typeof stored !== 'string') return null
+		const stored = yield* outbound(
+			'verify-session.readVerifySession.parse',
+			() => getPendingCookie().parse(cookieHeader),
+			{ timeout: '10 seconds' },
+		).pipe(Effect.mapError(outboundCause))
+		if (!stored || typeof stored !== 'string') return null
 
-	try {
-		const parsed = JSON.parse(stored)
-		if (isPendingTwoFactorSession(parsed)) {
-			return {
-				stableUserId: parsed.stableUserId,
-				email: parsed.email,
-				rememberMe: parsed.rememberMe,
-			}
+		{
+			const outcome1 = yield* Effect.sync(() => {
+				const parsed = JSON.parse(stored)
+				if (isPendingTwoFactorSession(parsed)) {
+					return [
+						'return',
+						{
+							stableUserId: parsed.stableUserId,
+							email: parsed.email,
+							rememberMe: parsed.rememberMe,
+						},
+					] as const
+				}
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						if (Cause.hasInterrupts(cause)) return yield* Effect.interrupt
+						return ['return', null] as const
+					}),
+				),
+			)
+			if (outcome1) return outcome1[1]
 		}
-	} catch {
-		return null
-	}
 
-	return null
-}
+		return null
+	},
+)

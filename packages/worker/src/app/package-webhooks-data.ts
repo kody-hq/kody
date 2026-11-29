@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromCaller } from '#worker/request-context/owner-id.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
@@ -64,63 +66,73 @@ function toPackageWebhookListItem(
  * optionally narrowed to one package. The credential URL is deliberately
  * absent; only the package webhooks API's `reveal` intent hands it out.
  */
-async function listWebhookItems(input: {
-	env: Env
-	requestUrl: string | URL
-	user: WebhooksUser
-	kodyId?: string
-}) {
-	const baseUrl = getAppBaseUrl({
-		env: input.env,
-		requestUrl: input.requestUrl,
-	})
-	const { webhooks, orphanedEndpoints } = await listWebhooksForUser({
-		env: input.env,
-		request: input.user.request,
-		baseUrl,
-		userId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
-		kodyId: input.kodyId,
-	})
-	return {
-		webhooks: webhooks.map(toPackageWebhookListItem),
-		orphanedEndpoints: orphanedEndpoints.map((endpoint) => ({
-			endpointId: endpoint.endpointId,
-			name: endpoint.name,
-			instanceLabel: endpoint.instanceLabel,
-			handle: endpoint.handle,
-			approved: endpoint.approved,
-			createdAt: endpoint.createdAt,
-		})),
-	}
-}
+const listWebhookItems = Effect.fn('package-webhooks-data.listWebhookItems')(
+	function* (input: {
+		env: Env
+		requestUrl: string | URL
+		user: WebhooksUser
+		kodyId?: string
+	}) {
+		const baseUrl = getAppBaseUrl({
+			env: input.env,
+			requestUrl: input.requestUrl,
+		})
+		const { webhooks, orphanedEndpoints } = yield* legacy(
+			'service.listWebhooksForUser',
+			() =>
+				listWebhooksForUser({
+					env: input.env,
+					request: input.user.request,
+					baseUrl,
+					userId: ownerIdFromCaller({
+						request: input.user.request,
+						user: input.user.mcpUser,
+					}),
+					kodyId: input.kodyId,
+				}),
+		)
+		return {
+			webhooks: webhooks.map(toPackageWebhookListItem),
+			orphanedEndpoints: orphanedEndpoints.map((endpoint) => ({
+				endpointId: endpoint.endpointId,
+				name: endpoint.name,
+				instanceLabel: endpoint.instanceLabel,
+				handle: endpoint.handle,
+				approved: endpoint.approved,
+				createdAt: endpoint.createdAt,
+			})),
+		}
+	},
+)
 
 /** `/account/webhooks.json`: every package's declared webhooks. */
-export async function loadAccountWebhooksData(input: {
+export const loadAccountWebhooksData = Effect.fn(
+	'package-webhooks-data.loadAccountWebhooksData',
+)(function* (input: {
 	env: Env
 	requestUrl: string | URL
 	user: WebhooksUser
-}): Promise<AccountWebhooksLoaderData> {
+}): Effect.fn.Return<AccountWebhooksLoaderData, unknown> {
 	return {
 		ok: true,
 		username: boundOrgSlugForUrls(input.user),
-		webhooks: (await listWebhookItems(input)).webhooks,
+		webhooks: (yield* listWebhookItems(input)).webhooks,
 	}
-}
+})
 
 /** `/profiles/:username/packages/:kodyId/webhooks.json`: one package. */
-export async function loadPackageWebhooksData(input: {
+export const loadPackageWebhooksData = Effect.fn(
+	'package-webhooks-data.loadPackageWebhooksData',
+)(function* (input: {
 	env: Env
 	requestUrl: string | URL
 	user: WebhooksUser
 	kodyId: string
-}): Promise<PackageWebhooksLoaderData> {
+}): Effect.fn.Return<PackageWebhooksLoaderData, unknown> {
 	return {
 		ok: true,
 		username: boundOrgSlugForUrls(input.user),
 		kodyId: input.kodyId,
-		...(await listWebhookItems(input)),
+		...(yield* listWebhookItems(input)),
 	}
-}
+})
