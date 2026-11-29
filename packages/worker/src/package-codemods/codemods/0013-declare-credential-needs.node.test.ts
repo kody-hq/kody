@@ -670,3 +670,80 @@ test('0013 does not read a return inside a nested callback as the return of the 
 	expect(declaredSlots(result)).toEqual({ acme: slot })
 	expect(result.needsManual).toEqual([])
 })
+
+test('0013 does not declare plain strings passed to unrelated helpers', async () => {
+	const result = await transform(
+		[
+			"const API_KEY_SECRET = 'calComApiKey'",
+			'function hasHeader(headers, name) {',
+			'	return Object.keys(headers).some((key) => key.toLowerCase() === name)',
+			'}',
+			'function assertSecretName(name) {',
+			"	if (!/^[A-Za-z0-9._-]+$/.test(name)) throw new Error('bad name')",
+			'	return name',
+			'}',
+			'function resolveSecretName(input = {}) {',
+			'	if (input.secretName) return assertSecretName(input.secretName.trim())',
+			'	if (input.account) return assertSecretName(`${API_KEY_SECRET}-${input.account}`)',
+			'	return API_KEY_SECRET',
+			'}',
+			'export async function call(input = {}) {',
+			"	const headers = { 'content-type': 'application/json' }",
+			"	if (!hasHeader(headers, 'content-type')) headers.accept = 'x'",
+			'	return fetch("https://api.cal.com/v2/me", {',
+			'		headers: { ...headers, Authorization: `Bearer {{secret:${resolveSecretName(input)}|scope=user}}` },',
+			'	})',
+			'}',
+		].join('\n'),
+	)
+	expect(declaredSlots(result)).toEqual({
+		calComApiKey: {
+			description:
+				'Used by this package by name: this name, or this name, a hyphen, then an account or purpose. Declared automatically from its source; describe what it is for.',
+			prefix: true,
+		},
+	})
+})
+
+test('0013 does not declare a literal an unrelated object holds in a field of the same name', async () => {
+	const result = await transform(
+		[
+			"import { createAuthenticatedFetch } from 'kody:runtime'",
+			"const DEFAULT = 'google'",
+			'function describe(name) {',
+			"	const purpose = name.startsWith('google-') ? name.slice(7) : null",
+			"	return { account: purpose ?? 'default', integrationName: name }",
+			'}',
+			'function resolveAccount(input = {}) {',
+			'	const account = input.account?.trim()',
+			'	if (!account) return describe(DEFAULT)',
+			"	return describe('google-' + account)",
+			'}',
+			'export async function request(input) {',
+			'	const account = resolveAccount(input)',
+			'	return await createAuthenticatedFetch(account.integrationName)',
+			'}',
+		].join('\n'),
+	)
+	expect(Object.keys(declaredSlots(result))).toEqual(['google'])
+})
+
+test('0013 reads a shared helper only through the call it traces', async () => {
+	const result = await transform(
+		[
+			"import { secretHeaders } from 'kody:runtime'",
+			'function requireString(value, label) {',
+			'	const trimmed = String(value).trim()',
+			'	if (!trimmed) throw new Error(label)',
+			'	return trimmed',
+			'}',
+			"export const path = requireString('/tickets', 'path')",
+			"export const host = requireString('acme', 'subdomain')",
+			'export function auth(input = {}) {',
+			"	const secretName = input.account ? requireString('zendeskApiToken-' + input.account, 'account') : 'zendeskApiToken'",
+			'	return secretHeaders.basic({ usernameSecret: secretName, passwordSecret: secretName })',
+			'}',
+		].join('\n'),
+	)
+	expect(Object.keys(declaredSlots(result))).toEqual(['zendeskApiToken'])
+})

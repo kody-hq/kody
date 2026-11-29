@@ -28,12 +28,19 @@ type Value =
 	/** `head`, a hyphen, then anything. */
 	| { t: 'prefix'; head: Value }
 	| { t: 'lower'; of: Value }
-	| { t: 'ref'; name: string }
+	/** A name in `scope`: the function that declares it, or `module`. */
+	| { t: 'ref'; name: string; scope?: string }
 	| { t: 'field'; name: string }
-	| { t: 'call'; name: string }
+	/** `args` are the values this call passes, when it has any. */
+	| { t: 'call'; name: string; args?: Array<Value> }
 	| { t: 'unknown' }
 
-type FunctionSummary = { exported: boolean; returns: Array<Value> }
+type FunctionSummary = {
+	exported: boolean
+	returns: Array<Value>
+	/** The scope its parameters and locals are bound in. */
+	scope?: string
+}
 type ParameterSummary = { fn: string | null; index: number }
 
 export type CredentialNameSite = { kind: NameKind; value: Value }
@@ -95,6 +102,122 @@ function push<Key, Item>(map: Map<Key, Array<Item>>, key: Key, item: Item) {
 	const items = map.get(key)
 	if (items) items.push(item)
 	else map.set(key, [item])
+}
+
+/** Names a function declares: its parameters and its own locals. */
+const declaredNamesCache = new WeakMap<AstNode, Set<string>>()
+const scopeIds = new WeakMap<AstNode, string>()
+let nextScopeId = 0
+
+function patternNames(pattern: AstNode | null | undefined, into: Set<string>) {
+	if (!pattern) return
+	switch (pattern.type) {
+		case 'Identifier': {
+			const name = getNodeName(pattern)
+			if (name) into.add(name)
+			return
+		}
+		case 'AssignmentPattern':
+			patternNames(pattern.left, into)
+			return
+		case 'ObjectPattern':
+			for (const property of pattern.properties ?? []) {
+				patternNames(
+					property.type === 'RestElement'
+						? property.argument
+						: ((property as { value?: AstNode }).value ?? null),
+					into,
+				)
+			}
+			return
+		case 'ArrayPattern':
+			for (const element of pattern.elements ?? []) patternNames(element, into)
+			return
+		case 'RestElement':
+			patternNames(pattern.argument, into)
+			return
+		case 'TSParameterProperty':
+			patternNames(pattern.parameter, into)
+			return
+		default:
+			return
+	}
+}
+
+function declaredNames(fn: AstNode) {
+	const cached = declaredNamesCache.get(fn)
+	if (cached) return cached
+	const names = new Set<string>()
+	for (const parameter of fn.params ?? []) patternNames(parameter, names)
+	if (fn.type === 'FunctionExpression') patternNames(fn.id, names)
+	const body = fn.body
+	if (body && !Array.isArray(body)) {
+		walkAst(body, (node, ancestors) => {
+			if (ancestors.some((ancestor) => functionTypes.has(ancestor.type))) {
+				return
+			}
+			if (node.type === 'VariableDeclarator') patternNames(node.id, names)
+			else if (
+				node.type === 'FunctionDeclaration' ||
+				node.type === 'ClassDeclaration'
+			) {
+				patternNames(node.id, names)
+			} else if (node.type === 'CatchClause') {
+				patternNames((node as { param?: AstNode }).param, names)
+			}
+		})
+	}
+	declaredNamesCache.set(fn, names)
+	return names
+}
+
+/** The innermost enclosing function that declares `name`, else `module`. */
+function scopeOf(name: string, ancestors: ReadonlyArray<AstNode>) {
+	for (let index = ancestors.length - 1; index >= 0; index -= 1) {
+		const ancestor = ancestors[index]!
+		if (!functionTypes.has(ancestor.type)) continue
+		if (!declaredNames(ancestor).has(name)) continue
+		return scopeIdOf(ancestor)
+	}
+	return 'module'
+}
+
+function scopeIdOf(fn: AstNode) {
+	let id = scopeIds.get(fn)
+	if (id == null) {
+		id = `fn${nextScopeId++}`
+		scopeIds.set(fn, id)
+	}
+	return id
+}
+
+/** `value` with each name bound to the scope it is read in. */
+function scopeValue(value: Value, ancestors: ReadonlyArray<AstNode>): Value {
+	switch (value.t) {
+		case 'ref':
+			return value.scope != null
+				? value
+				: { ...value, scope: scopeOf(value.name, ancestors) }
+		case 'any':
+			return { t: 'any', of: value.of.map((of) => scopeValue(of, ancestors)) }
+		case 'prefix':
+			return { t: 'prefix', head: scopeValue(value.head, ancestors) }
+		case 'lower':
+			return { t: 'lower', of: scopeValue(value.of, ancestors) }
+		case 'call':
+			return value.args
+				? {
+						...value,
+						args: value.args.map((arg) => scopeValue(arg, ancestors)),
+					}
+				: value
+		default:
+			return value
+	}
+}
+
+function scopedName(name: string, ancestors: ReadonlyArray<AstNode>) {
+	return `${scopeOf(name, ancestors)}:${name}`
 }
 
 type Part = string | AstNode
@@ -219,7 +342,8 @@ function toValue(
 			if (name === 'String' && callee?.type === 'Identifier') {
 				return next(inner.arguments?.[0])
 			}
-			return { t: 'call', name }
+			const args = (inner.arguments ?? []).map(next)
+			return args.length > 0 ? { t: 'call', name, args } : { t: 'call', name }
 		}
 		default:
 			return unknownValue
@@ -256,7 +380,12 @@ function returnedValues(
 	// walkAst pushes onto the array it is given.
 	const depth = scope.length
 	if (body.type !== 'BlockStatement') {
-		return [toValue(body, constantsWithoutShadows(moduleConstants, scope))]
+		return [
+			scopeValue(
+				toValue(body, constantsWithoutShadows(moduleConstants, scope)),
+				scope,
+			),
+		]
 	}
 	const returns: Array<Value> = []
 	walkAst(
@@ -272,9 +401,12 @@ function returnedValues(
 			}
 			returns.push(
 				node.argument
-					? toValue(
-							node.argument,
-							constantsWithoutShadows(moduleConstants, ancestors),
+					? scopeValue(
+							toValue(
+								node.argument,
+								constantsWithoutShadows(moduleConstants, ancestors),
+							),
+							ancestors,
 						)
 					: unknownValue,
 			)
@@ -414,8 +546,22 @@ export function summarizeModuleNames(
 	}
 	const exportedNames = new Set<string>()
 	let callCount = 0
-	const bind = (name: string, value: Value) =>
-		push(summary.bindings, name, value)
+	/** Binds names declared at `ancestors` (the last is their scope). */
+	const bindAt =
+		(ancestors: ReadonlyArray<AstNode>) => (name: string, value: Value) =>
+			push(
+				summary.bindings,
+				scopedName(name, ancestors),
+				scopeValue(value, ancestors),
+			)
+	const valueAt = (
+		node: AstNode | null | undefined,
+		ancestors: ReadonlyArray<AstNode>,
+	) =>
+		scopeValue(
+			toValue(node, constantsWithoutShadows(moduleConstants, ancestors)),
+			ancestors,
+		)
 	walkAst(parsed, (node, ancestors) => {
 		const parent = ancestors.at(-1)
 		const constants = () => constantsWithoutShadows(moduleConstants, ancestors)
@@ -430,6 +576,7 @@ export function summarizeModuleNames(
 				push(summary.functions, name, {
 					exported,
 					returns: returnedValues(node, moduleConstants, ancestors),
+					scope: scopeIdOf(node),
 				})
 			}
 			// An array method callback takes one element of the array.
@@ -440,12 +587,14 @@ export function summarizeModuleNames(
 				parent.callee &&
 				memberTypes.has(parent.callee.type) &&
 				elementCallbackMethods.has(getCalleeName(parent.callee) ?? '')
+			const inside = [...ancestors, node]
+			const bind = bindAt(inside)
 			for (const [index, parameter] of (node.params ?? []).entries()) {
 				if (isElementCallback) {
 					bindPattern(
 						parameter,
 						index === 0
-							? toValue(parent.callee?.object, constants())
+							? valueAt(parent.callee?.object, ancestors)
 							: unknownValue,
 						constants(),
 						bind,
@@ -456,7 +605,12 @@ export function summarizeModuleNames(
 					parameter.type === 'AssignmentPattern' ? parameter.left : parameter
 				if (target?.type === 'Identifier') {
 					const local = getNodeName(target)
-					if (local) push(summary.parameters, local, { fn: name, index })
+					if (local) {
+						push(summary.parameters, scopedName(local, inside), {
+							fn: name,
+							index,
+						})
+					}
 					if (parameter.type === 'AssignmentPattern' && local) {
 						bind(local, toValue(parameter.right, constants()))
 					}
@@ -486,20 +640,25 @@ export function summarizeModuleNames(
 							node.id,
 							toValue(loop.right, constants()),
 							constants(),
-							bind,
+							bindAt(ancestors),
 						)
 					}
 					return
 				}
 				if (functionTypes.has(node.init.type)) return
-				bindPattern(node.id, toValue(node.init, constants()), constants(), bind)
+				bindPattern(
+					node.id,
+					toValue(node.init, constants()),
+					constants(),
+					bindAt(ancestors),
+				)
 				return
 			}
 			case 'AssignmentExpression': {
-				const value = toValue(node.right, constants())
+				const value = valueAt(node.right, ancestors)
 				if (node.left?.type === 'Identifier') {
 					const name = getNodeName(node.left)
-					if (name) bind(name, value)
+					if (name) bindAt(ancestors)(name, value)
 				} else if (
 					node.left &&
 					memberTypes.has(node.left.type) &&
@@ -517,7 +676,7 @@ export function summarizeModuleNames(
 				const name = getNodeName(node.key)
 				const value = (node as { value?: AstNode }).value
 				if (!name || !value || functionTypes.has(value.type)) return
-				push(summary.fields, name, toValue(value, constants()))
+				push(summary.fields, name, valueAt(value, ancestors))
 				return
 			}
 			case 'CallExpression':
@@ -532,7 +691,7 @@ export function summarizeModuleNames(
 					) {
 						summary.sites.push({
 							kind: 'integration',
-							value: toValue(argument, constants()),
+							value: valueAt(argument, ancestors),
 						})
 					}
 				}
@@ -544,7 +703,13 @@ export function summarizeModuleNames(
 				) {
 					const checked = getNodeName(node.callee.object)
 					const guard = guardValue(node.arguments?.[0], constants())
-					if (checked && guard) push(summary.guards, checked, guard)
+					if (checked && guard) {
+						push(
+							summary.guards,
+							scopedName(checked, ancestors),
+							scopeValue(guard, ancestors),
+						)
+					}
 				}
 				const nameFields = Object.hasOwn(nameFieldsByCallee, name)
 					? nameFieldsByCallee[name]
@@ -559,7 +724,7 @@ export function summarizeModuleNames(
 						if (resolveStringExpression(value, constants()) != null) continue
 						summary.sites.push({
 							kind: 'secret',
-							value: toValue(value, constants()),
+							value: valueAt(value, ancestors),
 						})
 					}
 				}
@@ -572,7 +737,7 @@ export function summarizeModuleNames(
 					summary.calls,
 					name,
 					(node.arguments ?? []).map((argument) =>
-						toValue(argument, constants()),
+						valueAt(argument, ancestors),
 					),
 				)
 				return
@@ -588,7 +753,12 @@ export function summarizeModuleNames(
 				) {
 					return
 				}
-				summary.sites.push(...placeholderSites(node, constants()))
+				for (const site of placeholderSites(node, constants())) {
+					summary.sites.push({
+						...site,
+						value: scopeValue(site.value, ancestors),
+					})
+				}
 				return
 			}
 			default:
@@ -599,6 +769,48 @@ export function summarizeModuleNames(
 		for (const fn of summary.functions.get(name) ?? []) fn.exported = true
 	}
 	return summary
+}
+
+/** A {@link ModuleNameSummary} as plain JSON, to cross an isolate or cache. */
+export type StoredModuleNameSummary = {
+	bindings: Array<[string, Array<Value>]>
+	fields: Array<[string, Array<Value>]>
+	functions: Array<[string, Array<FunctionSummary>]>
+	parameters: Array<[string, Array<ParameterSummary>]>
+	calls: Array<[string, Array<Array<Value>>]>
+	guards: Array<[string, Array<Value>]>
+	callsTruncated: boolean
+	sites: Array<CredentialNameSite>
+}
+
+export function storeModuleNameSummary(
+	summary: ModuleNameSummary,
+): StoredModuleNameSummary {
+	return {
+		bindings: [...summary.bindings],
+		fields: [...summary.fields],
+		functions: [...summary.functions],
+		parameters: [...summary.parameters],
+		calls: [...summary.calls],
+		guards: [...summary.guards],
+		callsTruncated: summary.callsTruncated,
+		sites: summary.sites,
+	}
+}
+
+export function loadModuleNameSummary(
+	stored: StoredModuleNameSummary,
+): ModuleNameSummary {
+	return {
+		bindings: new Map(stored.bindings),
+		fields: new Map(stored.fields),
+		functions: new Map(stored.functions),
+		parameters: new Map(stored.parameters),
+		calls: new Map(stored.calls),
+		guards: new Map(stored.guards),
+		callsTruncated: stored.callsTruncated,
+		sites: stored.sites,
+	}
 }
 
 /**
@@ -629,10 +841,18 @@ export function inferCredentialNames(
 			(read(summary) ?? []).map((item) => ({ item, path: modulePath })),
 		)
 	}
+	/**
+	 * The values one call passes to a function's parameters, by scoped name:
+	 * a name traced through that call is what this call passes, not what
+	 * every other caller of the function passes.
+	 */
+	type Bound = Map<string, { value: Value; path: string; env: Bound }>
+	const noBindings: Bound = new Map()
 	const resolve = (
 		current: Value,
 		home: string,
 		into: InferredCredentialNames,
+		env: Bound = noBindings,
 	) => {
 		steps += 1
 		if (steps > maxResolveSteps) {
@@ -647,7 +867,7 @@ export function inferCredentialNames(
 				into.unknown = true
 				return
 			case 'any':
-				for (const option of current.of) resolve(option, home, into)
+				for (const option of current.of) resolve(option, home, into, env)
 				return
 			case 'lower':
 			case 'prefix': {
@@ -656,7 +876,12 @@ export function inferCredentialNames(
 					prefix: new Set(),
 					unknown: false,
 				}
-				resolve(current.t === 'lower' ? current.of : current.head, home, inner)
+				resolve(
+					current.t === 'lower' ? current.of : current.head,
+					home,
+					inner,
+					env,
+				)
 				if (current.t === 'lower') {
 					for (const name of inner.exact) into.exact.add(name.toLowerCase())
 					for (const name of inner.prefix) into.prefix.add(name.toLowerCase())
@@ -679,9 +904,24 @@ export function inferCredentialNames(
 				const key = `field:${current.name}`
 				if (active.has(key)) return
 				active.add(key)
+				// Fields match by spelling across every object, so a literal one
+				// holds is only a name when it also follows a convention: plain
+				// strings like `content-type` or `default` in an unrelated object
+				// are not credential names.
+				const held: InferredCredentialNames = {
+					exact: new Set(),
+					prefix: new Set(),
+					unknown: false,
+				}
 				for (const [modulePath, summary] of modules) {
 					for (const option of summary.fields.get(current.name) ?? []) {
-						resolve(option, modulePath, into)
+						resolve(option, modulePath, held)
+					}
+				}
+				for (const name of held.prefix) into.prefix.add(name)
+				for (const name of held.exact) {
+					if ([...held.prefix].some((head) => name === head)) {
+						into.exact.add(name)
 					}
 				}
 				active.delete(key)
@@ -697,36 +937,62 @@ export function inferCredentialNames(
 				if (functions.length === 0) into.unknown = true
 				for (const fn of functions) {
 					if (fn.item.returns.length === 0) into.unknown = true
+					const scope = fn.item.scope
+					const bound: Bound = new Map()
+					if (current.args && scope != null) {
+						for (const [scoped, parameters] of modules.get(fn.path)!
+							.parameters) {
+							if (!scoped.startsWith(`${scope}:`)) continue
+							for (const parameter of parameters) {
+								// A parameter this call leaves out takes its default.
+								const value = current.args[parameter.index]
+								if (value) bound.set(scoped, { value, path: home, env })
+							}
+						}
+					}
 					for (const returned of fn.item.returns) {
-						resolve(returned, fn.path, into)
+						resolve(returned, fn.path, into, bound)
 					}
 				}
 				active.delete(key)
 				return
 			}
 			case 'ref': {
-				const key = `ref:${home}:${current.name}`
+				const scope = current.scope ?? 'module'
+				const scoped = `${scope}:${current.name}`
+				const key = `ref:${home}:${scoped}`
 				if (active.has(key)) return
 				active.add(key)
-				const bindings = everywhere(home, (summary) =>
-					summary.bindings.get(current.name),
-				)
-				const parameters = everywhere(home, (summary) =>
-					summary.parameters.get(current.name),
-				)
+				// A function's own name is only in that function. A module name
+				// can come from another module by import, which keeps its name.
+				const read = <Item>(
+					select: (summary: ModuleNameSummary) => Array<Item> | undefined,
+				) =>
+					scope === 'module'
+						? everywhere(home, (summary) => select(summary))
+						: (select(modules.get(home)!) ?? []).map((item) => ({
+								item,
+								path: home,
+							}))
+				const passed = env.get(scoped)
+				const bindings = read((summary) => summary.bindings.get(scoped))
+				const parameters = passed
+					? []
+					: read((summary) => summary.parameters.get(scoped))
 				// A name the package checks against a prefix is bounded by that
 				// prefix and by the literals it can also be, whatever passes it.
-				const guards = modules.get(home)?.guards.get(current.name) ?? []
-				for (const guard of guards) resolve(guard, home, into)
+				const guards = modules.get(home)?.guards.get(scoped) ?? []
+				for (const guard of guards) resolve(guard, home, into, env)
 				const target: InferredCredentialNames =
 					guards.length > 0
 						? { exact: into.exact, prefix: into.prefix, unknown: false }
 						: into
-				if (bindings.length === 0 && parameters.length === 0) {
+				if (bindings.length === 0 && parameters.length === 0 && !passed) {
 					target.unknown = true
 				}
+				if (passed) resolve(passed.value, passed.path, target, passed.env)
 				for (const binding of bindings) {
-					resolve(binding.item, binding.path, target)
+					resolve(binding.item, binding.path, target, env)
 				}
 				for (const parameter of parameters) {
 					const fn = parameter.item.fn

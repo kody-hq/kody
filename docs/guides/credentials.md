@@ -327,6 +327,14 @@ Declare `kind` only when the package needs a specific shape:
   `{{integration-token:NAME}}`, `createAuthenticatedFetch(name)`, a secret
   mount). `credential(key)` still takes the exact key. It is valid with no
   `kind`, or `secret` or `oauth`. There is no wider wildcard.
+- Write these slots by hand for a package that builds names at run time from
+  `account` or `secretName` parameters, such as
+  `` `{{secret:${name}|scope=user}}` ``. Publish checks that each slot has a
+  description and a valid `prefix`, and that every name the source can build
+  (its literal default and its `<name>-<account>` convention) matches a slot key
+  or a prefix slot. A name a caller passes in is checked when it is used: an
+  undeclared name is refused. Callers keep passing `account` or `secretName`;
+  nothing has to move to `credential('key')`.
 - Needs have no hosts or inject fields (those belong to the credential). An
   optional `placement` on a need is the reviewable default for package-scope
   secrets that need inserts as that name (Connect / `secretSet` when no row

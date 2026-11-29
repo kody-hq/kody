@@ -187,7 +187,9 @@ credentials; opt-in types (`url`, `login`, `signing`) are in
   affects matching, and says why the package wants access. `multiple: true`
   means the package uses several accounts at once. `prefix: true` makes the need
   also cover names that are its key, a hyphen, then a purpose (`google` covers
-  `google-work`) for credentials the package fills by name; see
+  `google-work`) for credentials the package fills by name, including names it
+  builds at run time from an `account` or `secretName` parameter (publish checks
+  that each name the source can build matches the key or the prefix); see
   [credentials](../guides/credentials.md#declare-needs-in-kodycredentials). A
   typical need looks like
   `"github": { "description": "Read PRs to summarize them" }`. When the

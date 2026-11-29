@@ -346,7 +346,7 @@ finding message starts with one fixed pattern label:
 | `computed secret`      | A secret placeholder built at runtime, or a secret helper called with a runtime name                                                                                                                                                                                                     |
 | `computed integration` | `createAuthenticatedFetch`, `integrationTokenRefresh`, or `{{integration-token:…}}` with a runtime name                                                                                                                                                                                  |
 | `kody.mcp`             | Any `kody.mcp` access, including `const { mcp } = kody`                                                                                                                                                                                                                                  |
-| `\|scope=`             | A `\|scope=` placeholder suffix with a literal or computed scope, or a `scope` option on a secret helper                                                                                                                                                                                 |
+| `\|scope=`             | A `\|scope=package` or `\|scope=session` placeholder suffix, a computed scope, or a `scope` option other than `'user'` on a secret helper (`\|scope=user` is the caller's own secret)                                                                                                    |
 | `secretMounts`         | `package.json#kody.secretMounts`. Detected, and a manifest-only declaration is a non-failing compat finding: keep mounts stale static dependents still read (`static_dependents`) and delete a mount only once none do. `packageSecrets.get` in new source still fails the publish gate. |
 | `webhook secretName`   | `verification.secretName` or `challenge.prove.secretName` on a `kody.webhooks` entry                                                                                                                                                                                                     |
 | `plain http`           | A `fetch` or `new Request` of an `http://` URL in a module that uses placeholders                                                                                                                                                                                                        |
@@ -411,11 +411,38 @@ export default async function digest(input: { account: string; key: string }) {
 ```
 
 Publish error (credentials check `ok: false`): the package must be
-**conversion-ready**. Declare every credential as a fixed `kody.credentials`
-slot with a real description, call only literal keys (`credential("SLOT")` /
-`createAuthenticatedFetch("SLOT")` / `{{secret:SLOT}}`), and remove `|scope=`,
+**conversion-ready**. Declare every credential as a `kody.credentials` slot with
+a real description, use literal keys (`credential("SLOT")` /
+`createAuthenticatedFetch("SLOT")` / `{{secret:SLOT}}`) or names built at run
+time that match a declared slot, and remove `|scope=package` / `|scope=session`,
 `packageSecrets.get`, vault placeholders, server `eval` / `new Function` /
-non-literal `import()`, and computed names. A manifest that still declares
+non-literal `import()`, and computed `credential()` keys.
+
+A secret or integration name built at run time (from an `account` or
+`secretName` parameter, for example) passes when hand-written slots cover it.
+The check traces the name with the
+[0013 name tracer](#computed-credential-names) and requires each literal it can
+be to match a slot key, and each `<name>-<suffix>` convention to match a
+`prefix: true` slot keyed `<name>`. Each slot must have a description, no kind
+or the kind the name fills (`secret` / `oauth`), and `prefix` only as `true`. A
+name a caller passes in (`secretName: "otherKey"`) is checked when the package
+uses it: an undeclared name is refused at run time. For the example above, these
+slots pass (the `|scope=package` placeholder still fails):
+
+````json
+"kody": {
+  "credentials": {
+    "exampleApiKey": {
+      "description": "Example API key; account \"work\" uses exampleApiKey-work.",
+      "prefix": true
+    },
+    "google": {
+      "description": "Google OAuth; google-<purpose> for more accounts.",
+      "prefix": true
+    }
+  }
+}
+``` A manifest that still declares
 `kody.secretMounts`, with no `packageSecrets.get` in the new source, does not
 fail the gate: the check stays `ok: true` and notes the aliases kept for stale
 static dependents. Removing a mount or deleting its secret breaks those
@@ -434,7 +461,7 @@ of them:
 
 ```bash
 node tools/credential-pattern-report.ts .tmp/scan/
-```
+````
 
 It takes any number of files or directories. A directory reads its `.json` files
 in natural order (`step-2.json` before `step-10.json`). When a package appears
@@ -521,9 +548,14 @@ Codemod `0013` traces names built at run time, declares the literal names and
 prefixes it finds, and flags names it still considers unbounded.
 
 It traces names through the package's own source (variables, parameters and
-their call sites inside the package, returned values, and object fields, matched
-by name). The codemod declares each literal the name can be. Where the traced
-value is a literal, a hyphen, then anything (`` `${DEFAULT}-${purpose}` ``,
+their call sites inside the package, returned values, and object fields). A
+variable or parameter is read in the function that declares it, and a helper's
+return is read through the call being traced, so a plain string another call
+passes to the same helper (`hasHeader(headers, 'content-type')`) is not a name.
+Object fields match by spelling across every object, so a literal a field holds
+(`{ account: 'default' }`) counts only when it is also a `<name>-<suffix>` head.
+The codemod declares each literal the name can be. Where the traced value is a
+literal, a hyphen, then anything (`` `${DEFAULT}-${purpose}` ``,
 `prefix + '-' + account`, `{{secret:stripe-${env}}}`), it declares that literal
 as a `prefix: true` slot, or sets `prefix: true` on the slot already declared.
 It never writes a prefix that is not a literal in the source.
@@ -618,9 +650,10 @@ Skips without writing when:
 
 - The package is a Kent holdout (`@kentcdodds/raycast`,
   `@kentcdodds/oauth-integration-health`).
-- Blocking stamp-gate failures remain (computed names, any `|scope=`,
-  `packageSecrets.get`, vault placeholders, `server_eval`, `credential.named`,
-  …). Manifest-only `kody.secretMounts` does not block.
+- Blocking stamp-gate failures remain (run-time names no slot covers,
+  `|scope=package` / `|scope=session`, `packageSecrets.get`, vault placeholders,
+  `server_eval`, `credential.named`, …). Manifest-only `kody.secretMounts` does
+  not block.
 
 Never emails or notifies owners, never creates credential values, and relies on
 the existing republish path so job/trigger enablements stay as they are. Uses
