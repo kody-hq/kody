@@ -153,11 +153,9 @@ export const restoreToBookmark = Effect.fn('do-pitr.restoreToBookmark')(
 			options.scheduleAbort(reset)
 		} else {
 			// Reset on a later task, after the RPC result has been handed back.
-			yield* Effect.forkDetach(
-				Effect.sleep(Duration.millis(1)).pipe(
-					Effect.andThen(Effect.sync(reset)),
-				),
-			)
+			yield* Effect.sleep(Duration.millis(1))
+				.pipe(Effect.andThen(Effect.sync(reset)))
+				.pipe(Effect.forkDetach())
 		}
 		return { undoBookmark }
 	},

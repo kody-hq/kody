@@ -31,7 +31,9 @@ test('a failed batch resolves with the starters validated so far instead of thro
 	mocks.listAppStarterRows.mockReturnValue(
 		Effect.succeed([row('pkg-1', 1), row('pkg-2', 2)]),
 	)
-	mocks.getOrgBySlug.mockRejectedValue(new Error('database unavailable'))
+	mocks.getOrgBySlug.mockReturnValue(
+		Effect.fail(new Error('database unavailable')),
+	)
 	await expect(
 		Effect.runPromise(listRecommendedAppStarters(env, { limit: 1 })),
 	).resolves.toEqual([])

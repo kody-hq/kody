@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -8,6 +9,7 @@ import { adminUserAccountDeleteCapability } from '#mcp/capabilities/admin/admin-
 import { isUsernameClaimedInIdentity } from '#worker/identity/generated-username.ts'
 import { getOrgHandleClaimError } from '#worker/orgs/org-handle-claim.ts'
 import { createSuccessfulDeletionEnv } from '#worker/test-support/account-deletion.ts'
+// effect-migration: needs packages/worker/src/test-support/audit-log-spy.ts:logAuditEventSpy return an Effect so audited admin calls can compose it
 import {
 	auditEventSummaries,
 	logAuditEventSpy,
@@ -36,7 +38,7 @@ vi.mock(
 			typeof import('#worker/identity/schedule-user-lifecycle-event.ts')
 		>()),
 		scheduleUserDeletedEvent: (...args: Array<unknown>) =>
-			lifecycleMocks.scheduleUserDeletedEvent(...args),
+			Effect.sync(() => lifecycleMocks.scheduleUserDeletedEvent(...args)),
 	}),
 )
 
@@ -334,9 +336,11 @@ test('adminUserAccountDelete returns an approval URL and deletes only after appr
 
 	const userCtx = caller(env, adminId, ['user'])
 	await expect(
-		adminUserAccountDeleteCapability.handler(
-			{ stableUserId: targetId },
-			userCtx,
+		runEdge(
+			adminUserAccountDeleteCapability.handler(
+				{ stableUserId: targetId },
+				userCtx,
+			),
 		),
 	).rejects.toThrow('lacks required role "admin"')
 	expect(await userCount(appDb, 'ada-lovelace')).toBe(1)
@@ -368,9 +372,11 @@ test('adminUserAccountDelete returns an approval URL and deletes only after appr
 	})
 
 	const adminCtx = caller(env, adminId, ['admin'])
-	const started = await adminUserAccountDeleteCapability.handler(
-		{ username: 'ada-lovelace' },
-		adminCtx,
+	const started = await runEdge(
+		adminUserAccountDeleteCapability.handler(
+			{ username: 'ada-lovelace' },
+			adminCtx,
+		),
 	)
 	expect(started.status).toBe('approval_required')
 	expect(started.approvalUrl).toContain('/admin/account-deletions/')
@@ -378,7 +384,9 @@ test('adminUserAccountDelete returns an approval URL and deletes only after appr
 	expect(started.message).toContain('Nothing was deleted')
 	expect(await userCount(appDb, 'ada-lovelace')).toBe(1)
 	lifecycleMocks.scheduleUserDeletedEvent.mockClear()
-	expect(await isUsernameClaimedInIdentity(appDb, 'ada-lovelace')).toBe(true)
+	expect(
+		await runEdge(isUsernameClaimedInIdentity(appDb, 'ada-lovelace')),
+	).toBe(true)
 
 	const approvalId =
 		new URL(started.approvalUrl).pathname.split('/').at(-1) ?? ''
@@ -420,8 +428,12 @@ test('adminUserAccountDelete returns an approval URL and deletes only after appr
 		},
 		createdAt,
 	})
-	expect(await isUsernameClaimedInIdentity(appDb, 'ada-lovelace')).toBe(false)
-	expect(await getOrgHandleClaimError('ada-lovelace', appDb)).toBeNull()
+	expect(
+		await runEdge(isUsernameClaimedInIdentity(appDb, 'ada-lovelace')),
+	).toBe(false)
+	expect(
+		await runEdge(getOrgHandleClaimError('ada-lovelace', appDb)),
+	).toBeNull()
 	expect(await userCount(appDb, 'grace-hopper')).toBe(1)
 	expect(await userCount(appDb, 'ops-admin')).toBe(1)
 	const shared = await appDb
@@ -505,9 +517,11 @@ test('sole ownership of a non-personal org and paid billing require acknowledgem
 	)
 	expect(soleSummary?.acknowledgementReasons).toContain('sole_owner')
 	const adminCtx = caller(env, adminId, ['admin'])
-	const started = await adminUserAccountDeleteCapability.handler(
-		{ email: 'solo@example.com' },
-		adminCtx,
+	const started = await runEdge(
+		adminUserAccountDeleteCapability.handler(
+			{ email: 'solo@example.com' },
+			adminCtx,
+		),
 	)
 	const approvalId =
 		new URL(started.approvalUrl).pathname.split('/').at(-1) ?? ''
@@ -540,8 +554,12 @@ test('sole ownership of a non-personal org and paid billing require acknowledgem
 		}),
 	)
 	expect(await userCount(appDb, 'solo-owner')).toBe(0)
-	expect(await isUsernameClaimedInIdentity(appDb, 'solo-owner')).toBe(false)
-	expect(await isUsernameClaimedInIdentity(appDb, 'solo-team')).toBe(false)
+	expect(await runEdge(isUsernameClaimedInIdentity(appDb, 'solo-owner'))).toBe(
+		false,
+	)
+	expect(await runEdge(isUsernameClaimedInIdentity(appDb, 'solo-team'))).toBe(
+		false,
+	)
 	expect(await userCount(appDb, 'team-member')).toBe(1)
 	const memberPackage = await appDb
 		.prepare(`SELECT id FROM saved_packages WHERE id = 'pkg-member'`)
@@ -601,7 +619,9 @@ test('sole ownership of a non-personal org and paid billing require acknowledgem
 	)
 	expect(removed).toEqual({ ok: true, handle: 'paid-user' })
 	expect(await userCount(appDb, 'paid-user')).toBe(0)
-	expect(await isUsernameClaimedInIdentity(appDb, 'paid-user')).toBe(false)
+	expect(await runEdge(isUsernameClaimedInIdentity(appDb, 'paid-user'))).toBe(
+		false,
+	)
 })
 
 test('a partial delete resumes from the tombstone and the last admin is kept', async () => {
@@ -652,12 +672,14 @@ test('a partial delete resumes from the tombstone and the last admin is kept', a
 			target: { stableUserId: targetId },
 		}),
 	)
-	await softDeleteUserAccount({
-		env,
-		userId: targetId as never,
-		actorUserId: adminId,
-		actorUsername: 'only-admin',
-	})
+	await runEdge(
+		softDeleteUserAccount({
+			env,
+			userId: targetId as never,
+			actorUserId: adminId,
+			actorUsername: 'only-admin',
+		}),
+	)
 	const page = await runEdge(
 		readAdminAccountDeletionApproval({
 			env,
@@ -668,7 +690,9 @@ test('a partial delete resumes from the tombstone and the last admin is kept', a
 	if (page.status === 'pending') {
 		expect(page.summary.handle).toBe('half-deleted')
 	}
-	expect(await isUsernameClaimedInIdentity(appDb, 'half-deleted')).toBe(true)
+	expect(
+		await runEdge(isUsernameClaimedInIdentity(appDb, 'half-deleted')),
+	).toBe(true)
 	const finished = await runEdge(
 		executeAdminAccountHardDelete({
 			env,
@@ -680,6 +704,8 @@ test('a partial delete resumes from the tombstone and the last admin is kept', a
 	)
 	expect(finished.handle).toBe('half-deleted')
 	expect(await userCount(appDb, 'half-deleted')).toBe(0)
-	expect(await isUsernameClaimedInIdentity(appDb, 'half-deleted')).toBe(false)
+	expect(
+		await runEdge(isUsernameClaimedInIdentity(appDb, 'half-deleted')),
+	).toBe(false)
 	expect(await userCount(appDb, 'only-admin')).toBe(1)
 })

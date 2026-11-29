@@ -9,7 +9,6 @@ import {
 	reportHandledError,
 } from '#worker/outbound/typed-failure.ts'
 import {
-	type DeadlineClock,
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
@@ -101,7 +100,6 @@ export const createPublishBuild = Effect.fn(
 	contextId?: string | null
 	contextName?: string | null
 	now?: number
-	clock?: DeadlineClock
 }) {
 	const now = input.now ?? (yield* Clock.currentTimeMillis)
 	const id = `pb_${randomToken(12)}`
@@ -110,38 +108,37 @@ export const createPublishBuild = Effect.fn(
 	const expiresAt = new Date(now + publishBuildTicketTtlMs).toISOString()
 	const ticketSha256 = yield* sha256Hex(ticket)
 	yield* withDeadline(
-			{
-				label: 'publish_builds.insert',
-				timeoutMs: outboundTimeoutMs.d1,
-				clock: input.clock,
-			},
-			() =>
-				input.db
-					.prepare(
-						`INSERT INTO publish_builds (
+		{
+			label: 'publish_builds.insert',
+			timeoutMs: outboundTimeoutMs.d1,
+		},
+		() =>
+			input.db
+				.prepare(
+					`INSERT INTO publish_builds (
 				id, package_id, source_id, owner_user_id, requester_user_id, org_id,
 				commit_sha, origin, context_id, context_name, ticket_sha256, status,
 				created_at, updated_at, expires_at
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'uploading', ?, ?, ?)`,
-					)
-					.bind(
-						id,
-						input.packageId,
-						input.sourceId,
-						input.ownerUserId,
-						input.requesterUserId,
-						input.orgId,
-						input.commit,
-						input.origin,
-						input.contextId ?? null,
-						input.contextName ?? null,
-						ticketSha256,
-						nowIso,
-						nowIso,
-						expiresAt,
-					)
-					.run(),
-		)
+				)
+				.bind(
+					id,
+					input.packageId,
+					input.sourceId,
+					input.ownerUserId,
+					input.requesterUserId,
+					input.orgId,
+					input.commit,
+					input.origin,
+					input.contextId ?? null,
+					input.contextName ?? null,
+					ticketSha256,
+					nowIso,
+					nowIso,
+					expiresAt,
+				)
+				.run(),
+	)
 	return { buildId: id, ticket, expiresAt }
 })
 
@@ -150,29 +147,29 @@ export const discardUnstartedPublishBuild = Effect.fn(
 	'publish-offload.store.discardUnstartedPublishBuild',
 )(function* (db: D1Database, buildId: string) {
 	yield* withDeadline(
-			{ label: 'publish_builds.discard', timeoutMs: outboundTimeoutMs.d1 },
-			() =>
-				db
-					.prepare(
-						`DELETE FROM publish_builds WHERE id = ? AND status = 'uploading'`,
-					)
-					.bind(buildId)
-					.run(),
-		)
+		{ label: 'publish_builds.discard', timeoutMs: outboundTimeoutMs.d1 },
+		() =>
+			db
+				.prepare(
+					`DELETE FROM publish_builds WHERE id = ? AND status = 'uploading'`,
+				)
+				.bind(buildId)
+				.run(),
+	)
 	yield* deletePublishBuildChunks(db, buildId)
 })
 
 export const getPublishBuild = Effect.fn(
 	'publish-offload.store.getPublishBuild',
-)(function* (db: D1Database, buildId: string, clock?: DeadlineClock) {
+)(function* (db: D1Database, buildId: string) {
 	return yield* withDeadline(
-			{ label: 'publish_builds.get', timeoutMs: outboundTimeoutMs.d1, clock },
-			() =>
-				db
-					.prepare(`SELECT * FROM publish_builds WHERE id = ?`)
-					.bind(buildId)
-					.first<PublishBuildRow>(),
-		)
+		{ label: 'publish_builds.get', timeoutMs: outboundTimeoutMs.d1 },
+		() =>
+			db
+				.prepare(`SELECT * FROM publish_builds WHERE id = ?`)
+				.bind(buildId)
+				.first<PublishBuildRow>(),
+	)
 })
 
 function timingSafeEqualHex(a: string, b: string) {
@@ -197,10 +194,9 @@ export const authenticatePublishBuildTicket = Effect.fn(
 	buildId: string
 	ticket: string | null
 	now?: number
-	clock?: DeadlineClock
 }) {
 	if (!input.ticket?.startsWith(ticketPrefix)) return null
-	const row = yield* getPublishBuild(input.db, input.buildId, input.clock)
+	const row = yield* getPublishBuild(input.db, input.buildId)
 	if (!row) return null
 	if (!timingSafeEqualHex(yield* sha256Hex(input.ticket), row.ticket_sha256)) {
 		return null
@@ -229,20 +225,18 @@ export const reservePublishBuildChunk = Effect.fn(
 	buildId: string
 	sha256: string
 	bytes: number
-	clock?: DeadlineClock
 }): Effect.fn.Return<PublishBuildChunkReservation, unknown> {
 	const { maxBlobsPerBuild, maxUploadBytes } = publishOffloadLimits
-	const { db, buildId, sha256, bytes, clock } = input
+	const { db, buildId, sha256, bytes } = input
 	const inserted = yield* withDeadline(
-			{
-				label: 'publish_build_chunks.reserve',
-				timeoutMs: outboundTimeoutMs.d1,
-				clock,
-			},
-			() =>
-				db
-					.prepare(
-						`INSERT INTO publish_build_chunks (build_id, sha256, bytes)
+		{
+			label: 'publish_build_chunks.reserve',
+			timeoutMs: outboundTimeoutMs.d1,
+		},
+		() =>
+			db
+				.prepare(
+					`INSERT INTO publish_build_chunks (build_id, sha256, bytes)
 					SELECT ?, ?, ?
 					WHERE EXISTS (
 						SELECT 1 FROM publish_builds WHERE id = ? AND status = 'uploading'
@@ -254,42 +248,41 @@ export const reservePublishBuildChunk = Effect.fn(
 					AND (
 						SELECT COALESCE(SUM(bytes), 0) FROM publish_build_chunks WHERE build_id = ?
 					) + ? <= ?`,
-					)
-					.bind(
-						buildId,
-						sha256,
-						bytes,
-						buildId,
-						buildId,
-						sha256,
-						buildId,
-						maxBlobsPerBuild,
-						buildId,
-						bytes,
-						maxUploadBytes,
-					)
-					.run(),
-		)
+				)
+				.bind(
+					buildId,
+					sha256,
+					bytes,
+					buildId,
+					buildId,
+					sha256,
+					buildId,
+					maxBlobsPerBuild,
+					buildId,
+					bytes,
+					maxUploadBytes,
+				)
+				.run(),
+	)
 	if ((inserted.meta.changes ?? 0) > 0) return { kind: 'reserved' }
 	const state = yield* withDeadline(
-			{
-				label: 'publish_build_chunks.reserve_state',
-				timeoutMs: outboundTimeoutMs.d1,
-				clock,
-			},
-			() =>
-				db
-					.prepare(
-						`SELECT
+		{
+			label: 'publish_build_chunks.reserve_state',
+			timeoutMs: outboundTimeoutMs.d1,
+		},
+		() =>
+			db
+				.prepare(
+					`SELECT
 						(SELECT status FROM publish_builds WHERE id = ?) AS status,
 						EXISTS (
 							SELECT 1 FROM publish_build_chunks WHERE build_id = ? AND sha256 = ?
 						) AS counted,
 						(SELECT COUNT(*) FROM publish_build_chunks WHERE build_id = ?) AS chunks`,
-					)
-					.bind(buildId, buildId, sha256, buildId)
-					.first<{ status: string | null; counted: number; chunks: number }>(),
-		)
+				)
+				.bind(buildId, buildId, sha256, buildId)
+				.first<{ status: string | null; counted: number; chunks: number }>(),
+	)
 	if (!state?.status || state.status !== 'uploading') {
 		return { kind: 'not_uploading', status: state?.status ?? 'expired' }
 	}
@@ -302,16 +295,16 @@ const deletePublishBuildChunks = Effect.fn(
 	'publish-offload.store.deletePublishBuildChunks',
 )(function* (db: D1Database, buildId: string) {
 	yield* withDeadline(
-			{
-				label: 'publish_build_chunks.delete',
-				timeoutMs: outboundTimeoutMs.d1,
-			},
-			() =>
-				db
-					.prepare(`DELETE FROM publish_build_chunks WHERE build_id = ?`)
-					.bind(buildId)
-					.run(),
-		)
+		{
+			label: 'publish_build_chunks.delete',
+			timeoutMs: outboundTimeoutMs.d1,
+		},
+		() =>
+			db
+				.prepare(`DELETE FROM publish_build_chunks WHERE build_id = ?`)
+				.bind(buildId)
+				.run(),
+	)
 })
 
 /** The content address of a sealed document; the same document seals to the same sha. */
@@ -328,38 +321,35 @@ export const sealPublishBuild = Effect.fn(
 	bucket: R2Bucket
 	buildId: string
 	document: PublishBuildDocument
-	clock?: DeadlineClock
 }) {
 	const body = JSON.stringify(input.document)
 	const sha256 = yield* publishBuildDocumentSha256(input.document)
 	yield* withDeadline(
-			{
-				label: 'publish_build_document.put',
-				timeoutMs: outboundTimeoutMs.r2,
-				clock: input.clock,
-			},
-			() =>
-				input.bucket.put(publishBuildDocumentKey(input.buildId, sha256), body, {
-					httpMetadata: { contentType: 'application/json' },
-				}),
-		)
+		{
+			label: 'publish_build_document.put',
+			timeoutMs: outboundTimeoutMs.r2,
+		},
+		() =>
+			input.bucket.put(publishBuildDocumentKey(input.buildId, sha256), body, {
+				httpMetadata: { contentType: 'application/json' },
+			}),
+	)
 	const nowIso = DateTime.formatIso(yield* DateTime.now)
 	const result = yield* withDeadline(
-			{
-				label: 'publish_builds.seal',
-				timeoutMs: outboundTimeoutMs.d1,
-				clock: input.clock,
-			},
-			() =>
-				input.db
-					.prepare(
-						`UPDATE publish_builds
+		{
+			label: 'publish_builds.seal',
+			timeoutMs: outboundTimeoutMs.d1,
+		},
+		() =>
+			input.db
+				.prepare(
+					`UPDATE publish_builds
 					SET status = 'sealed', document_sha256 = ?, updated_at = ?
 					WHERE id = ? AND status IN ${sealGuard}`,
-					)
-					.bind(sha256, nowIso, input.buildId)
-					.run(),
-		)
+				)
+				.bind(sha256, nowIso, input.buildId)
+				.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
 })
 
@@ -373,25 +363,25 @@ export const finishPublishBuild = Effect.fn(
 }) {
 	const now = DateTime.formatIso(yield* DateTime.now)
 	yield* withDeadline(
-			{ label: 'publish_builds.finish', timeoutMs: outboundTimeoutMs.d1 },
-			() =>
-				input.db
-					.prepare(
-						`UPDATE publish_builds
+		{ label: 'publish_builds.finish', timeoutMs: outboundTimeoutMs.d1 },
+		() =>
+			input.db
+				.prepare(
+					`UPDATE publish_builds
 					SET status = ?, message = ?, updated_at = ?,
 						committed_at = CASE WHEN ? = 'committed' THEN ? ELSE committed_at END
 					WHERE id = ? AND status IN ${finishGuard}`,
-					)
-					.bind(
-						input.status,
-						input.message ?? null,
-						now,
-						input.status,
-						now,
-						input.buildId,
-					)
-					.run(),
-		)
+				)
+				.bind(
+					input.status,
+					input.message ?? null,
+					now,
+					input.status,
+					now,
+					input.buildId,
+				)
+				.run(),
+	)
 })
 
 const deletePrefix = Effect.fn('publish-offload.store.deletePrefix')(function* (
@@ -401,18 +391,18 @@ const deletePrefix = Effect.fn('publish-offload.store.deletePrefix')(function* (
 	let cursor: string | undefined
 	do {
 		const page = yield* withDeadline(
-				{ label: 'publish_build_blobs.list', timeoutMs: outboundTimeoutMs.r2 },
-				() => bucket.list({ prefix, ...(cursor ? { cursor } : {}) }),
-			)
+			{ label: 'publish_build_blobs.list', timeoutMs: outboundTimeoutMs.r2 },
+			() => bucket.list({ prefix, ...(cursor ? { cursor } : {}) }),
+		)
 		const keys = page.objects.map((object) => object.key)
 		if (keys.length > 0) {
 			yield* withDeadline(
-					{
-						label: 'publish_build_blobs.delete',
-						timeoutMs: outboundTimeoutMs.r2,
-					},
-					() => bucket.delete(keys),
-				)
+				{
+					label: 'publish_build_blobs.delete',
+					timeoutMs: outboundTimeoutMs.r2,
+				},
+				() => bucket.delete(keys),
+			)
 		}
 		cursor = page.truncated ? page.cursor : undefined
 	} while (cursor)
@@ -443,50 +433,50 @@ export const purgeExpiredPublishBuilds = Effect.fn(
 	const nowMs = input.now ?? (yield* Clock.currentTimeMillis)
 	const cutoff = new Date(nowMs - publishBuildRetentionMs).toISOString()
 	const { results } = yield* withDeadline(
-			{ label: 'publish_builds.list_expired', timeoutMs: outboundTimeoutMs.d1 },
-			() =>
-				input.db
-					.prepare(
-						`SELECT id, status FROM publish_builds
+		{ label: 'publish_builds.list_expired', timeoutMs: outboundTimeoutMs.d1 },
+		() =>
+			input.db
+				.prepare(
+					`SELECT id, status FROM publish_builds
 					WHERE expires_at < ?
 						AND (status != 'committed' OR document_sha256 IS NOT NULL)
 					ORDER BY expires_at LIMIT ?`,
-					)
-					.bind(cutoff, input.limit ?? 10)
-					.all<{ id: string; status: PublishBuildStatus }>(),
-		)
+				)
+				.bind(cutoff, input.limit ?? 10)
+				.all<{ id: string; status: PublishBuildStatus }>(),
+	)
 	for (const row of results) {
 		yield* deletePublishBuildBlobs(input.bucket, row.id)
 		if (row.status === 'committed') {
 			const updatedAt = DateTime.formatIso(yield* DateTime.now)
 			yield* withDeadline(
-					{
-						label: 'publish_builds.clear_manifest',
-						timeoutMs: outboundTimeoutMs.d1,
-					},
-					() =>
-						input.db
-							.prepare(
-								`UPDATE publish_builds SET document_sha256 = NULL, updated_at = ?
+				{
+					label: 'publish_builds.clear_manifest',
+					timeoutMs: outboundTimeoutMs.d1,
+				},
+				() =>
+					input.db
+						.prepare(
+							`UPDATE publish_builds SET document_sha256 = NULL, updated_at = ?
 							WHERE id = ?`,
-							)
-							.bind(updatedAt, row.id)
-							.run(),
-				)
+						)
+						.bind(updatedAt, row.id)
+						.run(),
+			)
 		} else {
 			yield* withDeadline(
-					{
-						label: 'publish_builds.delete_expired',
-						timeoutMs: outboundTimeoutMs.d1,
-					},
-					() =>
-						input.db
-							.prepare(
-								`DELETE FROM publish_builds WHERE id = ? AND status != 'committed'`,
-							)
-							.bind(row.id)
-							.run(),
-				)
+				{
+					label: 'publish_builds.delete_expired',
+					timeoutMs: outboundTimeoutMs.d1,
+				},
+				() =>
+					input.db
+						.prepare(
+							`DELETE FROM publish_builds WHERE id = ? AND status != 'committed'`,
+						)
+						.bind(row.id)
+						.run(),
+			)
 		}
 		yield* deletePublishBuildChunks(input.db, row.id)
 	}
@@ -502,12 +492,12 @@ export const readPublishBuildDocument = Effect.fn(
 	const sha256 = input.row.document_sha256
 	if (!sha256) return { kind: 'missing' as const }
 	const text = yield* withDeadline(
-			{ label: 'publish_build_document.get', timeoutMs: outboundTimeoutMs.r2 },
-			() =>
-				input.bucket
-					.get(publishBuildDocumentKey(input.row.id, sha256))
-					.then((object) => (object ? object.text() : null)),
-		)
+		{ label: 'publish_build_document.get', timeoutMs: outboundTimeoutMs.r2 },
+		() =>
+			input.bucket
+				.get(publishBuildDocumentKey(input.row.id, sha256))
+				.then((object) => (object ? object.text() : null)),
+	)
 	if (text === null) return { kind: 'missing' as const }
 	return parseJsonText(text)
 })
@@ -523,20 +513,20 @@ export const getCommittedPublishBuildOrigin = Effect.fn(
 	const commit = input.commit
 	if (!commit) return null
 	return yield* withDeadline(
-			{
-				label: 'publish_builds.committed_origin',
-				timeoutMs: outboundTimeoutMs.d1,
-			},
-			() =>
-				input.db
-					.prepare(
-						`SELECT origin, context_name FROM publish_builds
+		{
+			label: 'publish_builds.committed_origin',
+			timeoutMs: outboundTimeoutMs.d1,
+		},
+		() =>
+			input.db
+				.prepare(
+					`SELECT origin, context_name FROM publish_builds
 						WHERE source_id = ? AND commit_sha = ? AND status = 'committed'
 						ORDER BY committed_at DESC LIMIT 1`,
-					)
-					.bind(input.sourceId, commit)
-					.first<{ origin: PublishBuildOrigin; context_name: string | null }>(),
-		).pipe(
+				)
+				.bind(input.sourceId, commit)
+				.first<{ origin: PublishBuildOrigin; context_name: string | null }>(),
+	).pipe(
 		Effect.catch((error) => {
 			// Package info shows the build origin only when it can read it.
 			reportHandledError('publish_builds.committed_origin', error)

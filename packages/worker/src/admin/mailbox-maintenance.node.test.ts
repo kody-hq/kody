@@ -1,44 +1,57 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
 	mailboxRpc: vi.fn(),
 	deleteOutboundProviderIndexByMessageId: vi.fn(),
-	loadOutboundProviderIndexHealthReport: vi.fn(async () => ({
-		indexCount: 2,
-		distinctOwnerCount: 2,
-		malformedCount: 0,
-		healthy: true,
-	})),
-	loadUserEmailGraphAuthorityMarker: vi.fn(async () => ({
-		ownerCount: 2,
-		frozenAt: '2026-08-01T00:00:00.000Z',
-		droppedAt: '2026-08-03T00:00:00.000Z',
-	})),
-	assertUserEmailGraphAuthority: vi.fn(async () => undefined),
-	loadProviderIndexRepairHealth: vi.fn(async () => ({
-		pendingOwners: 0,
-		pendingCount: 0,
-		oldestPendingAt: null,
-	})),
-	loadInboundDueOwnersHealth: vi.fn(async () => ({
-		pendingOwners: 0,
-		dueOwners: 0,
-		oldestDueAt: null,
-	})),
-	loadDeliveryAlertEventsHealth: vi.fn(async () => ({
-		retainedEvents: 0,
-		lastHourEvents: 0,
-		oldestEventAt: null,
-	})),
-	loadSystemEmailHealth: vi.fn(async () => ({
-		authority: { authority: 'dedicated', cutoverAt: '2026-08-01T00:00:00Z' },
-		counts: { threads: 1, messages: 2, attachments: 3, deliveryEvents: 4 },
-		invalidReferenceCount: 0,
-		providerLinkCount: 0,
-		healthy: true,
-	})),
+	loadOutboundProviderIndexHealthReport: vi.fn(() =>
+		Effect.succeed({
+			indexCount: 2,
+			distinctOwnerCount: 2,
+			malformedCount: 0,
+			healthy: true,
+		}),
+	),
+	loadUserEmailGraphAuthorityMarker: vi.fn(() =>
+		Effect.succeed({
+			ownerCount: 2,
+			frozenAt: '2026-08-01T00:00:00.000Z',
+			droppedAt: '2026-08-03T00:00:00.000Z',
+		}),
+	),
+	assertUserEmailGraphAuthority: vi.fn(() => Effect.void),
+	loadProviderIndexRepairHealth: vi.fn(() =>
+		Effect.succeed({
+			pendingOwners: 0,
+			pendingCount: 0,
+			oldestPendingAt: null,
+		}),
+	),
+	loadInboundDueOwnersHealth: vi.fn(() =>
+		Effect.succeed({
+			pendingOwners: 0,
+			dueOwners: 0,
+			oldestDueAt: null,
+		}),
+	),
+	loadDeliveryAlertEventsHealth: vi.fn(() =>
+		Effect.succeed({
+			retainedEvents: 0,
+			lastHourEvents: 0,
+			oldestEventAt: null,
+		}),
+	),
+	loadSystemEmailHealth: vi.fn(() =>
+		Effect.succeed({
+			authority: { authority: 'dedicated', cutoverAt: '2026-08-01T00:00:00Z' },
+			counts: { threads: 1, messages: 2, attachments: 3, deliveryEvents: 4 },
+			invalidReferenceCount: 0,
+			providerLinkCount: 0,
+			healthy: true,
+		}),
+	),
 }))
 
 vi.mock('#worker/email/mailbox-client.ts', () => ({
@@ -193,7 +206,9 @@ test('maintenance USER delete removes Mailbox/R2 data and only the thin provider
 		],
 	}))
 	mocks.mailboxRpc.mockReturnValue({ deleteMessageWithBlobs })
-	mocks.deleteOutboundProviderIndexByMessageId.mockResolvedValueOnce(1)
+	mocks.deleteOutboundProviderIndexByMessageId.mockReturnValueOnce(
+		Effect.succeed(1),
+	)
 	const head = vi.fn(async () => null)
 	const env = {
 		APP_DB: db,

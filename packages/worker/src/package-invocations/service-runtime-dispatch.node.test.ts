@@ -1,7 +1,7 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
-import type * as packageSourceModule from '#worker/package-registry/source.ts'
 import {
 	consoleError,
 	consoleWarn,
@@ -18,97 +18,124 @@ import {
 	seedRuntimeDispatchPackages,
 	createRuntimeEventTools,
 } from '#worker/test-support/package-invocations.ts'
+import { packageSourceMocks } from './package-source.test-support.ts'
+
+function runMock<A>(mock: () => PromiseLike<A> | A) {
+	return Effect.tryPromise({
+		try: () => Promise.resolve(mock()),
+		catch: (error) => error,
+	})
+}
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	getSavedPackageById: (...args: Array<unknown>) =>
-		repoMockModule.getSavedPackageById(...args),
+		runMock(() => repoMockModule.getSavedPackageById(...args)),
 	resolveSavedPackageRef: (...args: Array<unknown>) =>
-		repoMockModule.resolveSavedPackageRef(...args),
+		runMock(() => repoMockModule.resolveSavedPackageRef(...args)),
 	getSavedPackageByName: (...args: Array<unknown>) =>
-		repoMockModule.getSavedPackageByName(...args),
+		runMock(() => repoMockModule.getSavedPackageByName(...args)),
 	listSavedPackagesByUserId: (...args: Array<unknown>) =>
-		repoMockModule.listSavedPackagesByUserId(...args),
+		runMock(() => repoMockModule.listSavedPackagesByUserId(...args)),
 }))
 
 vi.mock('#worker/package-registry/source.ts', () => ({
-	loadPackageManifestBySourceId: (...args: Array<unknown>) =>
-		repoMockModule.loadPackageManifestBySourceId(...args),
-	loadServingPackageManifestBySourceId: (...args: Array<unknown>) =>
-		repoMockModule.loadPackageManifestBySourceId(...args),
-	loadPackageSourceBySourceId: (...args: Array<unknown>) =>
-		repoMockModule.loadPackageSourceBySourceId(...args),
-	loadServingPackageSourceBySourceId: (...args: Array<unknown>) =>
-		repoMockModule.loadPackageSourceBySourceId(...args),
 	loadPackageSourceRowForUser: (
-		...args: Parameters<typeof packageSourceModule.loadPackageSourceRowForUser>
-	) => repoMockModule.loadPackageSourceRowForUser(...args),
+		input: Parameters<typeof packageSourceMocks.loadPackageSourceRowForUser>[0],
+	) => packageSourceMocks.loadPackageSourceRowForUser(input),
 	loadPackageSourceRowsForUser: (
-		...args: Parameters<typeof packageSourceModule.loadPackageSourceRowsForUser>
-	) => repoMockModule.loadPackageSourceRowsForUser(...args),
+		input: Parameters<
+			typeof packageSourceMocks.loadPackageSourceRowsForUser
+		>[0],
+	) => packageSourceMocks.loadPackageSourceRowsForUser(input),
 	loadPackageManifestForSource: (
-		...args: Parameters<typeof packageSourceModule.loadPackageManifestForSource>
-	) => repoMockModule.loadPackageManifestForSource(...args),
+		input: Parameters<
+			typeof packageSourceMocks.loadPackageManifestForSource
+		>[0],
+	) => packageSourceMocks.loadPackageManifestForSource(input),
+	loadPackageManifestBySourceId: (...args: Array<unknown>) =>
+		runMock(() => repoMockModule.loadPackageManifestBySourceId(...args)),
+	loadServingPackageManifestBySourceId: (...args: Array<unknown>) =>
+		runMock(() => repoMockModule.loadPackageManifestBySourceId(...args)),
+	loadPackageSourceBySourceId: (...args: Array<unknown>) =>
+		runMock(() => repoMockModule.loadPackageSourceBySourceId(...args)),
+	loadServingPackageSourceBySourceId: (...args: Array<unknown>) =>
+		runMock(() => repoMockModule.loadPackageSourceBySourceId(...args)),
 }))
 
 vi.mock('#worker/repo/entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>
-		repoMockModule.getEntitySourceById(...args),
+		runMock(() => repoMockModule.getEntitySourceById(...args)),
 }))
 
 vi.mock('#worker/package-runtime/published-bundle-artifacts.ts', () => ({
 	loadPublishedBundleArtifactByIdentity: (...args: Array<unknown>) =>
-		repoMockModule.loadPublishedBundleArtifactByIdentity(...args),
+		runMock(() =>
+			repoMockModule.loadPublishedBundleArtifactByIdentity(...args),
+		),
 	persistPublishedBundleArtifact: (...args: Array<unknown>) =>
-		repoMockModule.persistPublishedBundleArtifact(...args),
+		runMock(() => repoMockModule.persistPublishedBundleArtifact(...args)),
 }))
 
 vi.mock('#mcp/run-kody-registry.ts', () => ({
 	runBundledModuleWithRegistry: (...args: Array<unknown>) =>
-		repoMockModule.runBundledModuleWithRegistry(...args),
+		runMock(() => repoMockModule.runBundledModuleWithRegistry(...args)),
 }))
 
 vi.mock('#worker/usage/agent-package-conversation-uses.ts', () => ({
 	recordAgentPackageConversationUse: (...args: Array<unknown>) =>
-		repoMockModule.recordAgentPackageConversationUse(...args),
+		runMock(() => repoMockModule.recordAgentPackageConversationUse(...args)),
 }))
 
 vi.mock('#worker/run-records/package-subscriptions.ts', () => ({
 	dispatchRunErrorSubscriptionEvents: (...args: Array<unknown>) =>
-		repoMockModule.dispatchRunErrorSubscriptionEvents(...args),
+		runMock(() => repoMockModule.dispatchRunErrorSubscriptionEvents(...args)),
 }))
 
 const fanOutMocks = vi.hoisted(() => ({
-	fanOutPackageEventToMcpSubscriptions: vi.fn(async () => ({
-		status: 'skipped_not_mcp',
-		delivered: 0,
-		failed: 0,
-		denied: 0,
-	})),
+	fanOutPackageEventToMcpSubscriptions: vi.fn(
+		(): Effect.Effect<
+			{
+				status: string
+				delivered: number
+				failed: number
+				denied: number
+			},
+			unknown
+		> =>
+			Effect.succeed({
+				status: 'skipped_not_mcp',
+				delivered: 0,
+				failed: 0,
+				denied: 0,
+			}),
+	),
 }))
 
 vi.mock('#mcp/events/fan-out.ts', () => fanOutMocks)
 
 // Every trigger runs as its enabler; here the personal org's own person.
 vi.mock('#worker/enablements/run-gate.ts', () => ({
-	planEnablementRuns: async (input: { orgId: string }) => ({
-		runs: [
-			{
-				id: `enablement-${input.orgId}`,
-				enabler: { userId: input.orgId, username: 'owner' },
-				role: 'owner',
-			},
-		],
-		skipped: [],
-	}),
+	planEnablementRuns: (input: { orgId: string }) =>
+		Effect.succeed({
+			runs: [
+				{
+					id: `enablement-${input.orgId}`,
+					enabler: { userId: input.orgId, username: 'owner' },
+					role: 'owner',
+				},
+			],
+			skipped: [],
+		}),
 }))
 
 vi.mock('#worker/identity/background-mcp-user.ts', () => ({
-	resolveBackgroundMcpUser: async (_db: D1Database, userId: string) => ({
-		userId,
-		email: 'owner@example.com',
-		username: 'owner',
-		displayName: 'Owner',
-	}),
+	resolveBackgroundMcpUser: (_db: D1Database, userId: string) =>
+		Effect.succeed({
+			userId,
+			email: 'owner@example.com',
+			username: 'owner',
+			displayName: 'Owner',
+		}),
 }))
 
 const messageCreated = '@kentcdodds/discord.message.created'
@@ -339,8 +366,8 @@ test('package event delivery fans out to MCP subscriptions on the same consumer 
 
 	// An MCP fan-out failure is logged and never fails package delivery.
 	consoleError.mockImplementation(() => {})
-	fanOutMocks.fanOutPackageEventToMcpSubscriptions.mockRejectedValueOnce(
-		new Error('fan-out exploded'),
+	fanOutMocks.fanOutPackageEventToMcpSubscriptions.mockImplementationOnce(() =>
+		Effect.fail(new Error('fan-out exploded')),
 	)
 	await expect(
 		deliver(db, { ...message, idempotencyKey: 'discord:mcp-fan-out-error' }),

@@ -23,10 +23,12 @@ const moderateReport = Effect.fn('community-reports-operations.moderateReport')(
 	function* (
 		input: ReportInput,
 		write: (context: {
-			adminUserId: Awaited<
+			adminUserId: Effect.Success<
 				ReturnType<typeof requireUserWithRole>
 			>['mcpUser']['userId']
-			report: NonNullable<Awaited<ReturnType<typeof getCommunityReportById>>>
+			report: NonNullable<
+				Effect.Success<ReturnType<typeof getCommunityReportById>>
+			>
 			note?: string
 		}) => Effect.Effect<void, unknown>,
 		errorMessage: string,
@@ -43,7 +45,10 @@ const moderateReport = Effect.fn('community-reports-operations.moderateReport')(
 				},
 				400,
 			)
-		const report = yield* getCommunityReportById(input.env.APP_DB, parsed.data.reportId)
+		const report = yield* getCommunityReportById(
+			input.env.APP_DB,
+			parsed.data.reportId,
+		)
 		if (!report)
 			return yield* adminOperationFailure(
 				{ ok: false, error: 'Report not found.' },
@@ -89,12 +94,12 @@ export const dismissAdminCommunityReport = Effect.fn(
 		input,
 		Effect.fnUntraced(function* ({ adminUserId, note }) {
 			yield* resolveCommunityReport({
-					env: input.env,
-					adminUserId,
-					reportId: input.reportId,
-					action: 'dismiss',
-					resolutionNote: note,
-				})
+				env: input.env,
+				adminUserId,
+				reportId: input.reportId,
+				action: 'dismiss',
+				resolutionNote: note,
+			})
 		}),
 		'Unable to resolve report.',
 	)
@@ -106,12 +111,12 @@ export const delistAdminCommunityReport = Effect.fn(
 		input,
 		Effect.fnUntraced(function* ({ adminUserId, note }) {
 			yield* resolveCommunityReport({
-					env: input.env,
-					adminUserId,
-					reportId: input.reportId,
-					action: 'delist',
-					resolutionNote: note,
-				})
+				env: input.env,
+				adminUserId,
+				reportId: input.reportId,
+				action: 'delist',
+				resolutionNote: note,
+			})
 		}),
 		'Unable to resolve report.',
 	)
@@ -123,12 +128,12 @@ export const deleteAdminCommunityReport = Effect.fn(
 		input,
 		Effect.fnUntraced(function* ({ adminUserId, note }) {
 			yield* resolveCommunityReport({
-					env: input.env,
-					adminUserId,
-					reportId: input.reportId,
-					action: 'delete',
-					resolutionNote: note,
-				})
+				env: input.env,
+				adminUserId,
+				reportId: input.reportId,
+				action: 'delete',
+				resolutionNote: note,
+			})
 		}),
 		'Unable to resolve report.',
 	)
@@ -140,12 +145,12 @@ export const banAdminReportReporter = Effect.fn(
 		input,
 		Effect.fnUntraced(function* ({ adminUserId, note, report }) {
 			yield* banCommunityUser({
-					env: input.env,
-					adminUserId,
-					userId: report.reporterUserId,
-					reason:
-						note ?? `Banned via community report moderation (${report.id}).`,
-				})
+				env: input.env,
+				adminUserId,
+				userId: report.reporterUserId,
+				reason:
+					note ?? `Banned via community report moderation (${report.id}).`,
+			})
 		}),
 		'Unable to ban user.',
 	)
@@ -157,12 +162,12 @@ export const banAdminReportOwner = Effect.fn(
 		input,
 		Effect.fnUntraced(function* ({ adminUserId, note, report }) {
 			yield* banCommunityUser({
-					env: input.env,
-					adminUserId,
-					userId: report.listingOwnerUserId,
-					reason:
-						note ?? `Banned via community report moderation (${report.id}).`,
-				})
+				env: input.env,
+				adminUserId,
+				userId: report.listingOwnerUserId,
+				reason:
+					note ?? `Banned via community report moderation (${report.id}).`,
+			})
 		}),
 		'Unable to ban user.',
 	)

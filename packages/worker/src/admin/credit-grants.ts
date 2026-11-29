@@ -152,10 +152,10 @@ const readAdminCreditWallet = Effect.fn('credit-grants.readAdminCreditWallet')(
 				resolveUserEntitlementFromRow({ db, stableUserId: orgId, row }),
 				readCreditWallet(db, orgId),
 				listCreditLedgerEntries({
-						db,
-						userId: orgId,
-						limit: adminCreditLedgerLimit,
-					}),
+					db,
+					userId: orgId,
+					limit: adminCreditLedgerLimit,
+				}),
 			],
 			{ concurrency: 'unbounded' },
 		)
@@ -251,44 +251,41 @@ export const grantAdminCreditsToUser = Effect.fn(
 	if (!row) throw new AdminCreditGrantError(404, 'User not found.')
 	const orgId = row.org_id
 	const entitlement = yield* resolveUserEntitlementFromRow({
-			db,
-			stableUserId: orgId,
-			row,
-			now,
-		})
+		db,
+		stableUserId: orgId,
+		row,
+		now,
+	})
 	yield* ensureCreditWallet({
-			db,
-			userId: orgId,
-			entitlement,
-			now,
-		})
+		db,
+		userId: orgId,
+		entitlement,
+		now,
+	})
 	const grant = yield* grantAdminCredits({
-			db,
-			recipientUserId: orgId,
-			grantedByUserId: input.grantedBy.stableUserId,
-			amountCents: amount.cents,
-			note,
-			now,
-		})
+		db,
+		recipientUserId: orgId,
+		grantedByUserId: input.grantedBy.stableUserId,
+		amountCents: amount.cents,
+		note,
+		now,
+	})
 	invalidateCachedUserEntitlement(db, orgId)
 	if (input.audit !== false) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(input.env),
-					category: 'admin',
-					action: 'grant_credits',
-					result: 'success',
-					email: input.grantedBy.email,
-					ip: input.ip,
-					path: input.path,
-					reason: formatAdminCreditGrantAuditReason({
-						stableUserId: row.stable_user_id,
-						amountCents: amount.cents,
-						entryId: grant.entryId,
-					}),
-				}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(input.env),
+			category: 'admin',
+			action: 'grant_credits',
+			result: 'success',
+			email: input.grantedBy.email,
+			ip: input.ip,
+			path: input.path,
+			reason: formatAdminCreditGrantAuditReason({
+				stableUserId: row.stable_user_id,
+				amountCents: amount.cents,
+				entryId: grant.entryId,
+			}),
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 	}
 	const wallet = yield* loadAdminCreditWallet(input.env, {
 		stableUserId: row.stable_user_id,

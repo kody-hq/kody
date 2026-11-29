@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -18,27 +19,31 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
-	listSavedPackagesByUserId: mocks.listSavedPackagesByUserId,
-	listSavedPackagesByIds: mocks.listSavedPackagesByIds,
+	listSavedPackagesByUserId: (...args: Array<unknown>) =>
+		Effect.tryPromise(() => mocks.listSavedPackagesByUserId(...args)),
+	listSavedPackagesByIds: (...args: Array<unknown>) =>
+		Effect.tryPromise(() => mocks.listSavedPackagesByIds(...args)),
 }))
 
 vi.mock('#worker/repo/published-source.ts', () => ({
 	loadPublishedEntitySource: vi.fn(),
-	loadPublishedEntityManifest: vi.fn(async (input: { sourceId: string }) => ({
-		content: JSON.stringify({
-			name: `@user/${input.sourceId}`,
-			exports: { '.': './index.js' },
-			kody: {
-				id: input.sourceId,
-				description: 'Discovery fixture',
-				subscriptions: {
-					'repo.pushed': {
-						handler: './src/on-push.ts',
+	loadPublishedEntityManifest: vi.fn((input: { sourceId: string }) =>
+		Effect.succeed({
+			content: JSON.stringify({
+				name: `@user/${input.sourceId}`,
+				exports: { '.': './index.js' },
+				kody: {
+					id: input.sourceId,
+					description: 'Discovery fixture',
+					subscriptions: {
+						'repo.pushed': {
+							handler: './src/on-push.ts',
+						},
 					},
 				},
-			},
+			}),
 		}),
-	})),
+	),
 }))
 
 const {

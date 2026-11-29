@@ -351,6 +351,7 @@ const inspectUploadedModule = Effect.fn(
 	'publish-offload.verify.inspectUploadedModule',
 )(function* (input: { source: string; label: string }) {
 	const { source, label } = input
+	// effect-migration: needs packages/worker/src/isolate-memo.ts:isolateMemo pass the lazy parser loader to the converted cache as an Effect
 	const program = yield* parseModuleSource(source).pipe(
 		Effect.mapError(
 			(error) =>

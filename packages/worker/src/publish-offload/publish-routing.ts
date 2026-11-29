@@ -12,7 +12,7 @@ import {
 } from '#worker/outbound/typed-failure.ts'
 import {
 	outboundTimeoutMs,
-	withDeadline,
+	DeadlineExceededError,
 } from '@kody-internal/shared/with-deadline.ts'
 import { packagePublishDefinitionSchema } from '#worker/package-registry/types.ts'
 import { readArtifactFileAtCommit } from '#worker/repo/artifact-file.ts'
@@ -245,13 +245,19 @@ export function publishRouteDeps(input: {
 			Effect.gen(function* () {
 				const [contexts, offload] = yield* Effect.all(
 					[
-						withDeadline(
-								{
-									label: 'feature_flags.execution_contexts',
-									timeoutMs: outboundTimeoutMs.d1,
-								},
-								() => isExecutionContextsEnabledFor(db, input.personId, orgId),
-							),
+						// oxlint-disable-next-line kody-custom/require-outbound-deadline -- The Effect is bounded by the typed timeout below.
+						isExecutionContextsEnabledFor(db, input.personId, orgId).pipe(
+							Effect.timeoutOrElse({
+								duration: outboundTimeoutMs.d1,
+								orElse: () =>
+									Effect.fail(
+										new DeadlineExceededError(
+											'feature_flags.execution_contexts',
+											outboundTimeoutMs.d1,
+										),
+									),
+							}),
+						),
 						isPublishOffloadEnabledFor(db, input.personId, orgId),
 					],
 					{ concurrency: 'unbounded' },
@@ -260,32 +266,46 @@ export function publishRouteDeps(input: {
 			}),
 		readBoundContext: () =>
 			Effect.gen(function* () {
-				const bytes = yield* withDeadline(
-						{
-							label: 'artifacts.read_publish_binding',
-							timeoutMs: outboundTimeoutMs.durableObject,
-						},
-						() =>
-							readArtifactFileAtCommit({
-								env: input.env,
-								repoId: input.source.repo_id,
-								commit: input.commit,
-								filePath: input.source.manifest_path,
-							}),
-					)
+				// oxlint-disable-next-line kody-custom/require-outbound-deadline -- The Effect is bounded by the typed timeout below.
+				const bytes = yield* readArtifactFileAtCommit({
+					env: input.env,
+					repoId: input.source.repo_id,
+					commit: input.commit,
+					filePath: input.source.manifest_path,
+				}).pipe(
+					Effect.timeoutOrElse({
+						duration: outboundTimeoutMs.durableObject,
+						orElse: () =>
+							Effect.fail(
+								new DeadlineExceededError(
+									'artifacts.read_publish_binding',
+									outboundTimeoutMs.durableObject,
+								),
+							),
+					}),
+				)
 				return parsePublishBinding(
 					bytes ? new TextDecoder().decode(bytes) : null,
 				)
 			}),
 		chainMayUseContexts: () =>
 			Effect.gen(function* () {
-				const chain = yield* withDeadline(
-						{
-							label: 'execution_context_chain.get',
-							timeoutMs: outboundTimeoutMs.d1,
-						},
-						() => getChain(db, { orgId, userId: input.personId }),
-					)
+				// oxlint-disable-next-line kody-custom/require-outbound-deadline -- The Effect is bounded by the typed timeout below.
+				const chain = yield* getChain(db, {
+					orgId,
+					userId: input.personId,
+				}).pipe(
+					Effect.timeoutOrElse({
+						duration: outboundTimeoutMs.d1,
+						orElse: () =>
+							Effect.fail(
+								new DeadlineExceededError(
+									'execution_context_chain.get',
+									outboundTimeoutMs.d1,
+								),
+							),
+					}),
+				)
 				return (
 					chain.strict ||
 					chain.entries.some((entry) => entry.kind === 'context')

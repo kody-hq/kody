@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import { readFileSync } from 'node:fs'
@@ -78,7 +77,7 @@ function createMemoryS3() {
 	const objects = new Map<string, { bytes: Uint8Array; etag: string }>()
 	const client: DrBackupS3Client = {
 		head(key) {
-			return legacy('test.head', async () => {
+			return Effect.sync(() => {
 				const entry = objects.get(key)
 				return entry
 					? { exists: true, status: 200, etag: entry.etag }
@@ -86,7 +85,7 @@ function createMemoryS3() {
 			})
 		},
 		getText(key) {
-			return legacy('test.getText', async () => {
+			return Effect.sync(() => {
 				const entry = objects.get(key)
 				if (!entry) return null
 				return {
@@ -96,19 +95,19 @@ function createMemoryS3() {
 			})
 		},
 		getBytes(key) {
-			return legacy('test.getBytes', async () => {
+			return Effect.sync(() => {
 				return objects.get(key)?.bytes ?? null
 			})
 		},
 		put(key, body, options: DrBackupS3PutOptions = {}) {
-			return legacy('test.put', async () => {
+			return Effect.gen(function* () {
 				const existing = objects.get(key)
 				if (options.ifNoneMatch === '*' && existing) {
-					throw new DrBackupPreconditionFailedError(key)
+					return yield* Effect.fail(new DrBackupPreconditionFailedError(key))
 				}
 				if (options.ifMatch) {
 					if (!existing || existing.etag !== options.ifMatch) {
-						throw new DrBackupPreconditionFailedError(key)
+						return yield* Effect.fail(new DrBackupPreconditionFailedError(key))
 					}
 				}
 				const bytes = typeof body === 'string' ? encode(body) : body
@@ -499,9 +498,10 @@ test('resume mid-table continues from lastRowid across ticks', async () => {
 				minPage: 1,
 				maxPage: 1,
 				minGapMs: 0,
-				sleep: () => Effect.sync(() => {
-					nowMs = 100
-				}),
+				sleep: () =>
+					Effect.sync(() => {
+						nowMs = 100
+					}),
 				now: () => nowMs,
 			},
 		}),
@@ -642,9 +642,9 @@ test('seal resume skips already-sealed tables instead of re-verifying them', asy
 	const putKeys: Array<string> = []
 	const originalPut = client.put.bind(client)
 	client.put = (key, body, options) =>
-		legacy('test.fake', async () => {
+		Effect.gen(function* () {
 			putKeys.push(key)
-			return await runEdge(originalPut(key, body, options))
+			return yield* originalPut(key, body, options)
 		})
 
 	const source = {
@@ -706,9 +706,10 @@ test('catch-up seeds today after finishing a stranded older night', async () => 
 				minPage: 1,
 				maxPage: 1,
 				minGapMs: 0,
-				sleep: () => Effect.sync(() => {
-					nowMs = 100
-				}),
+				sleep: () =>
+					Effect.sync(() => {
+						nowMs = 100
+					}),
 				now: () => nowMs,
 			},
 		}),
@@ -838,9 +839,9 @@ test('delta resume seeks the previous index part instead of rereading from part 
 	let prevIndexReads = 0
 	const getBytes = client.getBytes.bind(client)
 	client.getBytes = (key) =>
-		legacy('test.fake', async () => {
+		Effect.gen(function* () {
 			if (prevIndexPartKeyPattern.test(key)) prevIndexReads += 1
-			return await runEdge(getBytes(key))
+			return yield* getBytes(key)
 		})
 	let nowMs = 0
 	const perTickReads: Array<number> = []
@@ -858,9 +859,10 @@ test('delta resume seeks the previous index part instead of rereading from part 
 					maxPage: 2,
 					minGapMs: 0,
 					budgetMs: 50,
-					sleep: () => Effect.sync(() => {
-						nowMs += 100
-					}),
+					sleep: () =>
+						Effect.sync(() => {
+							nowMs += 100
+						}),
 					now: () => nowMs,
 				},
 			}),
@@ -1367,17 +1369,15 @@ function startPausedTick(input: {
 				maxPage: input.pageSize,
 				minGapMs: 0,
 				sleep: () => Effect.void,
-				onPage: Effect.gen(function* () {
-					pages += 1
-					if (pages !== 1) return
-					paused.open()
-					yield* Effect.callback<void>((resumeEffect) => {
-						void resume.opened.then(() =>
-							resumeEffect(Effect.void),
-						)
-						return Effect.void
-					})
-				}),
+				onPage: () =>
+					Effect.gen(function* () {
+						pages += 1
+						if (pages !== 1) return
+						paused.open()
+						yield* Effect.callback<void>((resumeEffect) => {
+							void resume.opened.then(() => resumeEffect(Effect.void))
+						})
+					}),
 			},
 		}),
 	)
@@ -1579,11 +1579,11 @@ async function repeatLastItemsPart(input: {
 	pointer.partCount += 1
 	pointer.dataPartDigests.push(pointer.dataPartDigests[last]!)
 	pointer.indexPartDigests.push(pointer.indexPartDigests[last]!)
-	pointer.dataSha256 = await sha256HexOfText(
-		`${pointer.dataPartDigests.join('\n')}\n`,
+	pointer.dataSha256 = await runEdge(
+		sha256HexOfText(`${pointer.dataPartDigests.join('\n')}\n`),
 	)
-	pointer.indexSha256 = await sha256HexOfText(
-		`${pointer.indexPartDigests.join('\n')}\n`,
+	pointer.indexSha256 = await runEdge(
+		sha256HexOfText(`${pointer.indexPartDigests.join('\n')}\n`),
 	)
 	writeText(keys.data, `${JSON.stringify(pointer)}\n`)
 	writeText(keys.index, `${JSON.stringify(pointer)}\n`)
@@ -1869,9 +1869,9 @@ test('a large parted table seal stops between parts on budget and resumes withou
 	const putKeys: Array<string> = []
 	const originalPut = client.put.bind(client)
 	client.put = (key, body, options) =>
-		legacy('test.fake', async () => {
+		Effect.gen(function* () {
 			putKeys.push(key)
-			const result = await runEdge(originalPut(key, body, options))
+			const result = yield* originalPut(key, body, options)
 			// Each sealed part pair costs one simulated second.
 			if (partKeys.some(([, indexKey]) => indexKey === key)) {
 				vi.setSystemTime(Date.now() + 1_000)
@@ -1942,11 +1942,11 @@ test('a parted table seal makes progress when index validation alone uses the wh
 	)
 	const originalGetBytes = client.getBytes.bind(client)
 	client.getBytes = (key) =>
-		legacy('test.fake', async () => {
+		Effect.gen(function* () {
 			// Each staging index read costs one simulated second, so validating the
 			// whole index outlasts a 2s budget on its own.
 			if (stagingIndexKeys.has(key)) vi.setSystemTime(Date.now() + 1_000)
-			return await runEdge(originalGetBytes(key))
+			return yield* originalGetBytes(key)
 		})
 	const source = { binding: 'APP_DB' as const, name: 'kody', id: appId }
 	vi.useFakeTimers({ toFake: ['Date'] })

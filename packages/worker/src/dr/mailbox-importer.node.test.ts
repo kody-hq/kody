@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { generateKeyPairSync, sign as signBytes } from 'node:crypto'
@@ -79,7 +78,7 @@ function createMemoryS3(seed: Record<string, string>) {
 	for (const [key, value] of Object.entries(seed)) put(key, value)
 	const client: DrBackupS3Client = {
 		head(key) {
-			return legacy('test.head', async () => {
+			return Effect.sync(() => {
 				return {
 					exists: objects.has(key),
 					status: objects.has(key) ? 200 : 404,
@@ -88,7 +87,7 @@ function createMemoryS3(seed: Record<string, string>) {
 			})
 		},
 		getText(key) {
-			return legacy('test.getText', async () => {
+			return Effect.sync(() => {
 				const bytes = objects.get(key)
 				return bytes
 					? { text: new TextDecoder().decode(bytes), etag: '"etag"' }
@@ -96,12 +95,12 @@ function createMemoryS3(seed: Record<string, string>) {
 			})
 		},
 		getBytes(key) {
-			return legacy('test.getBytes', async () => {
+			return Effect.sync(() => {
 				return objects.get(key) ?? null
 			})
 		},
 		put(key, body, _options?: DrBackupS3PutOptions) {
-			return legacy('test.put', async () => {
+			return Effect.sync(() => {
 				put(key, body)
 				return { etag: '"etag"' }
 			})

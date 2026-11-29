@@ -1,11 +1,11 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { addInProcessExecuteBundleIsolates } from '#worker/test-support/execute-bundle-isolates.ts'
 import { runIsolatedModuleArtifactRebuild as runIsolatedModuleArtifactRebuildEffect } from './module-artifacts.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import * as credentialClientModule from '#worker/credentials/credential-client.ts'
 import { CredentialClientError } from '#worker/credentials/credential-client.ts'
-import type * as packageSourceModule from '#worker/package-registry/source.ts'
 import {
 	AccountSuspendedError,
 	accountSuspendedMessage,
@@ -37,63 +37,83 @@ import {
 	createToken,
 	seedPackageResolution,
 } from '#worker/test-support/package-invocations.ts'
+import { packageSourceMocks } from './package-source.test-support.ts'
+
+function runPromiseMock<A>(mock: () => PromiseLike<A> | A) {
+	return Effect.tryPromise({
+		try: () => Promise.resolve(mock()),
+		catch: (error) => error,
+	})
+}
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	getSavedPackageById: (...args: Array<unknown>) =>
-		repoMockModule.getSavedPackageById(...args),
+		runPromiseMock(() => repoMockModule.getSavedPackageById(...args)),
 	resolveSavedPackageRef: (...args: Array<unknown>) =>
-		repoMockModule.resolveSavedPackageRef(...args),
+		runPromiseMock(() => repoMockModule.resolveSavedPackageRef(...args)),
 	getSavedPackageByName: (...args: Array<unknown>) =>
-		repoMockModule.getSavedPackageByName(...args),
+		runPromiseMock(() => repoMockModule.getSavedPackageByName(...args)),
 	listSavedPackagesByUserId: (...args: Array<unknown>) =>
-		repoMockModule.listSavedPackagesByUserId(...args),
+		runPromiseMock(() => repoMockModule.listSavedPackagesByUserId(...args)),
 }))
 
 vi.mock('#worker/package-registry/source.ts', () => ({
-	loadPackageManifestBySourceId: (...args: Array<unknown>) =>
-		repoMockModule.loadPackageManifestBySourceId(...args),
-	loadServingPackageManifestBySourceId: (...args: Array<unknown>) =>
-		repoMockModule.loadPackageManifestBySourceId(...args),
-	loadPackageSourceBySourceId: (...args: Array<unknown>) =>
-		repoMockModule.loadPackageSourceBySourceId(...args),
-	loadServingPackageSourceBySourceId: (...args: Array<unknown>) =>
-		repoMockModule.loadPackageSourceBySourceId(...args),
 	loadPackageSourceRowForUser: (
-		...args: Parameters<typeof packageSourceModule.loadPackageSourceRowForUser>
-	) => repoMockModule.loadPackageSourceRowForUser(...args),
+		input: Parameters<typeof packageSourceMocks.loadPackageSourceRowForUser>[0],
+	) => packageSourceMocks.loadPackageSourceRowForUser(input),
 	loadPackageSourceRowsForUser: (
-		...args: Parameters<typeof packageSourceModule.loadPackageSourceRowsForUser>
-	) => repoMockModule.loadPackageSourceRowsForUser(...args),
+		input: Parameters<
+			typeof packageSourceMocks.loadPackageSourceRowsForUser
+		>[0],
+	) => packageSourceMocks.loadPackageSourceRowsForUser(input),
 	loadPackageManifestForSource: (
-		...args: Parameters<typeof packageSourceModule.loadPackageManifestForSource>
-	) => repoMockModule.loadPackageManifestForSource(...args),
+		input: Parameters<
+			typeof packageSourceMocks.loadPackageManifestForSource
+		>[0],
+	) => packageSourceMocks.loadPackageManifestForSource(input),
+	loadPackageManifestBySourceId: (...args: Array<unknown>) =>
+		runPromiseMock(() => repoMockModule.loadPackageManifestBySourceId(...args)),
+	loadServingPackageManifestBySourceId: (...args: Array<unknown>) =>
+		runPromiseMock(() => repoMockModule.loadPackageManifestBySourceId(...args)),
+	loadPackageSourceBySourceId: (...args: Array<unknown>) =>
+		runPromiseMock(() => repoMockModule.loadPackageSourceBySourceId(...args)),
+	loadServingPackageSourceBySourceId: (...args: Array<unknown>) =>
+		runPromiseMock(() => repoMockModule.loadPackageSourceBySourceId(...args)),
 }))
 
 vi.mock('#worker/repo/entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>
-		repoMockModule.getEntitySourceById(...args),
+		runPromiseMock(() => repoMockModule.getEntitySourceById(...args)),
 }))
 
 vi.mock('#worker/package-runtime/published-bundle-artifacts.ts', () => ({
 	loadPublishedBundleArtifactByIdentity: (...args: Array<unknown>) =>
-		repoMockModule.loadPublishedBundleArtifactByIdentity(...args),
+		runPromiseMock(() =>
+			repoMockModule.loadPublishedBundleArtifactByIdentity(...args),
+		),
 	persistPublishedBundleArtifact: (...args: Array<unknown>) =>
-		repoMockModule.persistPublishedBundleArtifact(...args),
+		runPromiseMock(() =>
+			repoMockModule.persistPublishedBundleArtifact(...args),
+		),
 }))
 
 vi.mock('#mcp/run-kody-registry.ts', () => ({
 	runBundledModuleWithRegistry: (...args: Array<unknown>) =>
-		repoMockModule.runBundledModuleWithRegistry(...args),
+		runPromiseMock(() => repoMockModule.runBundledModuleWithRegistry(...args)),
 }))
 
 vi.mock('#worker/usage/agent-package-conversation-uses.ts', () => ({
 	recordAgentPackageConversationUse: (...args: Array<unknown>) =>
-		repoMockModule.recordAgentPackageConversationUse(...args),
+		runPromiseMock(() =>
+			repoMockModule.recordAgentPackageConversationUse(...args),
+		),
 }))
 
 vi.mock('#worker/run-records/package-subscriptions.ts', () => ({
 	dispatchRunErrorSubscriptionEvents: (...args: Array<unknown>) =>
-		repoMockModule.dispatchRunErrorSubscriptionEvents(...args),
+		runPromiseMock(() =>
+			repoMockModule.dispatchRunErrorSubscriptionEvents(...args),
+		),
 }))
 
 const backgroundUserMocks = vi.hoisted(() => ({
@@ -107,21 +127,24 @@ const backgroundUserMocks = vi.hoisted(() => ({
 
 // Every trigger runs as its enabler; here the personal org's own person.
 vi.mock('#worker/enablements/run-gate.ts', () => ({
-	planEnablementRuns: async (input: { orgId: string }) => ({
-		runs: [
-			{
-				id: `enablement-${input.orgId}`,
-				enabler: { userId: input.orgId, username: 'owner' },
-				role: 'owner',
-			},
-		],
-		skipped: [],
-	}),
+	planEnablementRuns: (input: { orgId: string }) =>
+		Effect.succeed({
+			runs: [
+				{
+					id: `enablement-${input.orgId}`,
+					enabler: { userId: input.orgId, username: 'owner' },
+					role: 'owner',
+				},
+			],
+			skipped: [],
+		}),
 }))
 
 vi.mock('#worker/identity/background-mcp-user.ts', () => ({
 	resolveBackgroundMcpUser: (db: D1Database, userId: string) =>
-		backgroundUserMocks.resolveBackgroundMcpUser(db, userId),
+		runPromiseMock(() =>
+			backgroundUserMocks.resolveBackgroundMcpUser(db, userId),
+		),
 }))
 
 type ExportRequest = Parameters<typeof invokePackageExport>[0]['request']
@@ -151,7 +174,8 @@ const openCredentialClientSpy = vi.spyOn(
 )
 
 vi.mock('#worker/credentials/credential-suppliers-flag.ts', () => ({
-	isPackageCredentialSuppliersEnabled: () => supplierPreflightMocks.isEnabled(),
+	isPackageCredentialSuppliersEnabled: () =>
+		runPromiseMock(() => supplierPreflightMocks.isEnabled()),
 }))
 
 const runMock = repoMockModule.runBundledModuleWithRegistry
@@ -297,10 +321,12 @@ beforeEach(() => {
 	supplierPreflightMocks.needs = new Map()
 	loadRunNeedsSpy
 		.mockReset()
-		.mockImplementation(async () => supplierPreflightMocks.needs)
-	openCredentialClientSpy.mockReset().mockImplementation(async () => {
-		throw new Error('Unexpected credential preflight')
-	})
+		.mockImplementation(() => Effect.succeed(supplierPreflightMocks.needs))
+	openCredentialClientSpy
+		.mockReset()
+		.mockImplementation(() =>
+			Effect.fail(new Error('Unexpected credential preflight')),
+		)
 })
 
 test('invokePackageExport executes a scoped package export successfully', async () => {
@@ -347,12 +373,14 @@ test('a direct run blocks before execution when a required executor credential i
 		],
 	])
 	supplierPreflightMocks.isEnabled.mockResolvedValue(true)
-	openCredentialClientSpy.mockRejectedValue(
-		new CredentialClientError({
-			code: 'credential_unbound',
-			message: 'No credential is connected.',
-			retryWith: [],
-		}),
+	openCredentialClientSpy.mockImplementation(() =>
+		Effect.fail(
+			new CredentialClientError({
+				code: 'credential_unbound',
+				message: 'No credential is connected.',
+				retryWith: [],
+			}),
+		),
 	)
 	const token = directRunToken()
 
@@ -392,7 +420,7 @@ test('a direct run proceeds when its required executor credential is available',
 		],
 	])
 	supplierPreflightMocks.isEnabled.mockResolvedValue(true)
-	openCredentialClientSpy.mockResolvedValue({} as never)
+	openCredentialClientSpy.mockImplementation(() => Effect.succeed({} as never))
 	const token = directRunToken()
 
 	const response = await invoke(
@@ -1240,9 +1268,9 @@ test('disconnect finish failure still allows a terminal ledger finish', async ()
 	const realFinish = runRecords.finishPackageInvocationRecord
 	const finishSpy = vi
 		.spyOn(runRecords, 'finishPackageInvocationRecord')
-		.mockImplementationOnce(async () => {
-			throw new Error('transient disconnect finish failure')
-		})
+		.mockImplementationOnce(() =>
+			Effect.fail(new Error('transient disconnect finish failure')),
+		)
 		.mockImplementation((...args) => realFinish(...args))
 
 	try {
@@ -1285,18 +1313,20 @@ test('disconnect finish fence loss returns the durable ledger response', async (
 	}
 	const finishSpy = vi
 		.spyOn(runRecords, 'finishPackageInvocationRecord')
-		.mockImplementationOnce(async (input) => {
-			// Simulate a competing terminal write winning the fence first.
-			await realFinish({
-				...input,
-				ledgerStatus: 'completed',
-				responseJson: JSON.stringify({ status: 200, body: winnerBody }),
-				status: 'success',
-				result: { winner: true },
-				error: undefined,
-			})
-			return realFinish(input)
-		})
+		.mockImplementationOnce(
+			Effect.fnUntraced(function* (input) {
+				// Simulate a competing terminal write winning the fence first.
+				yield* realFinish({
+					...input,
+					ledgerStatus: 'completed',
+					responseJson: JSON.stringify({ status: 200, body: winnerBody }),
+					status: 'success',
+					result: { winner: true },
+					error: undefined,
+				})
+				return yield* realFinish(input)
+			}),
+		)
 	const request = dispatchRequest('disconnect-fence-loss')
 	const durableReplay = {
 		status: 200,

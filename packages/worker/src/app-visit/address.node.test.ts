@@ -2,19 +2,20 @@ import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 
 vi.mock('#app/package-app-origin.ts', () => ({
-	async resolveVerifiedCustomHostnameIfEnabled(request: Request) {
-		const { host } = new URL(request.url)
-		if (host === 'board.example.org') {
-			return { bindingKind: 'app', username: 'acme', kodyId: 'board' }
-		}
-		if (host === 'apps.example.org') {
-			return { bindingKind: 'org', username: 'acme' }
-		}
-		return null
-	},
+	resolveVerifiedCustomHostnameIfEnabled: (request: Request) =>
+		Effect.sync(() => {
+			const { host } = new URL(request.url)
+			if (host === 'board.example.org') {
+				return { bindingKind: 'app', username: 'acme', kodyId: 'board' }
+			}
+			if (host === 'apps.example.org') {
+				return { bindingKind: 'org', username: 'acme' }
+			}
+			return null
+		}),
 }))
 vi.mock('#worker/package-app-profile-host.ts', () => ({
-	hasProfilePackageApp: async () => false,
+	hasProfilePackageApp: () => Effect.succeed(false),
 }))
 
 const { resolveAppAddress } = await import('./address.ts')

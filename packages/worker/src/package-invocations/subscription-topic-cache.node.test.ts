@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
@@ -11,13 +12,31 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
-	listSavedPackagesByUserId: mocks.listSavedPackagesByUserId,
-	listSavedPackagesByIds: mocks.listSavedPackagesByIds,
+	listSavedPackagesByUserId: (...args: Array<unknown>) =>
+		Effect.tryPromise(() => mocks.listSavedPackagesByUserId(...args)),
+	listSavedPackagesByIds: (...args: Array<unknown>) =>
+		Effect.tryPromise(() => mocks.listSavedPackagesByIds(...args)),
 }))
 
-vi.mock('#worker/package-registry/source.ts', () =>
-	createSubscriptionDiscoverySourceMocks(mocks.loadPackageManifestBySourceId),
-)
+vi.mock('#worker/package-registry/source.ts', () => {
+	const source = createSubscriptionDiscoverySourceMocks(
+		mocks.loadPackageManifestBySourceId,
+	)
+	return {
+		loadPackageManifestBySourceId: (...args: Array<unknown>) =>
+			Effect.tryPromise(() => source.loadPackageManifestBySourceId(...args)),
+		loadServingPackageManifestBySourceId: (...args: Array<unknown>) =>
+			Effect.tryPromise(() =>
+				source.loadServingPackageManifestBySourceId(...args),
+			),
+		loadPackageSourceRowsForUser: (
+			input: Parameters<typeof source.loadPackageSourceRowsForUser>[0],
+		) => Effect.tryPromise(() => source.loadPackageSourceRowsForUser(input)),
+		loadPackageManifestForSource: (
+			input: Parameters<typeof source.loadPackageManifestForSource>[0],
+		) => Effect.tryPromise(() => source.loadPackageManifestForSource(input)),
+	}
+})
 
 const {
 	buildPackageSubscriptionTopicGenerationKey,

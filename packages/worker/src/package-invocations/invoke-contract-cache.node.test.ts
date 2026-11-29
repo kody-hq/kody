@@ -1,5 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import { addInProcessExecuteBundleIsolates } from '#worker/test-support/execute-bundle-isolates.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -11,6 +11,8 @@ import {
 	invokeContractFreshnessTtlMs,
 	loadModuleArtifactWithCommitCache as loadModuleArtifactWithCommitCacheEffect,
 	resolvePackageAppSlugWithFreshnessCache as resolvePackageAppSlugWithFreshnessCacheEffect,
+	type CachedInvokeModuleArtifact,
+	type PackageAppSlugLookup,
 } from './invoke-contract-cache.ts'
 import {
 	ensureModuleArtifact as ensureModuleArtifactEffect,
@@ -20,32 +22,28 @@ import {
 const checkPackageInvokeForRuntimeWithPreloads = (
 	...args: Parameters<typeof checkPackageInvokeForRuntimeWithPreloadsEffect>
 ) => runEdge(checkPackageInvokeForRuntimeWithPreloadsEffect(...args))
-const loadModuleArtifactWithCommitCache = <
-	T extends { artifact: { publishedCommit: string } },
->(
+const loadModuleArtifactWithCommitCache = (
 	input: Omit<
-		Parameters<typeof loadModuleArtifactWithCommitCacheEffect<T>>[0],
+		Parameters<typeof loadModuleArtifactWithCommitCacheEffect>[0],
 		'load'
-	> & { load: () => Promise<T> },
+	> & { load: () => CachedInvokeModuleArtifact },
 ) =>
 	runEdge(
 		loadModuleArtifactWithCommitCacheEffect({
 			...input,
-			load: () => legacy('test.load', input.load),
+			load: () => Effect.sync(input.load),
 		}),
 	)
-const resolvePackageAppSlugWithFreshnessCache = <
-	T extends { savedPackage: SavedPackageRecord; retired: boolean },
->(
+const resolvePackageAppSlugWithFreshnessCache = (
 	input: Omit<
-		Parameters<typeof resolvePackageAppSlugWithFreshnessCacheEffect<T>>[0],
+		Parameters<typeof resolvePackageAppSlugWithFreshnessCacheEffect>[0],
 		'load'
-	> & { load: () => Promise<T | null> },
+	> & { load: () => PackageAppSlugLookup | null },
 ) =>
 	runEdge(
 		resolvePackageAppSlugWithFreshnessCacheEffect({
 			...input,
-			load: () => legacy('test.load', input.load),
+			load: () => Effect.sync(input.load),
 		}),
 	)
 const ensureModuleArtifact = (
@@ -67,37 +65,44 @@ const mockModule = vi.hoisted(() => ({
 	buildKodyModuleBundle: vi.fn(),
 }))
 
+function runMock<A>(mock: () => PromiseLike<A> | A) {
+	return Effect.tryPromise({
+		try: () => Promise.resolve(mock()),
+		catch: (error) => error,
+	})
+}
+
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	getSavedPackageById: (...args: Array<unknown>) =>
-		mockModule.getSavedPackageById(...args),
+		runMock(() => mockModule.getSavedPackageById(...args)),
 	resolveSavedPackageRef: (...args: Array<unknown>) =>
-		mockModule.resolveSavedPackageRef(...args),
+		runMock(() => mockModule.resolveSavedPackageRef(...args)),
 	getSavedPackageByName: (...args: Array<unknown>) =>
-		mockModule.getSavedPackageByName(...args),
+		runMock(() => mockModule.getSavedPackageByName(...args)),
 }))
 
 vi.mock('#worker/repo/entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>
-		mockModule.getEntitySourceById(...args),
+		runMock(() => mockModule.getEntitySourceById(...args)),
 }))
 
 vi.mock('#worker/repo/published-source.ts', () => ({
 	loadPublishedEntityManifest: (...args: Array<unknown>) =>
-		mockModule.loadPublishedEntityManifest(...args),
+		runMock(() => mockModule.loadPublishedEntityManifest(...args)),
 	loadPublishedEntitySource: (...args: Array<unknown>) =>
-		mockModule.loadPublishedEntitySource(...args),
+		runMock(() => mockModule.loadPublishedEntitySource(...args)),
 }))
 
 vi.mock('#worker/package-runtime/published-bundle-artifacts.ts', () => ({
 	loadPublishedBundleArtifactByIdentity: (...args: Array<unknown>) =>
-		mockModule.loadPublishedBundleArtifactByIdentity(...args),
+		runMock(() => mockModule.loadPublishedBundleArtifactByIdentity(...args)),
 	persistPublishedBundleArtifact: (...args: Array<unknown>) =>
-		mockModule.persistPublishedBundleArtifact(...args),
+		runMock(() => mockModule.persistPublishedBundleArtifact(...args)),
 }))
 
 vi.mock('#worker/package-runtime/module-graph.ts', () => ({
 	buildKodyModuleBundle: (...args: Array<unknown>) =>
-		mockModule.buildKodyModuleBundle(...args),
+		runMock(() => mockModule.buildKodyModuleBundle(...args)),
 }))
 
 /**
@@ -713,7 +718,7 @@ test('ensureModuleArtifact stops serving a previous npm-backed bundle after the 
 })
 
 test('an artifact from a different commit is served but never retained', async () => {
-	const load = vi.fn(async () => ({
+	const load = vi.fn(() => ({
 		artifact: { publishedCommit: 'commit-old' } as never,
 		source: { id: 'source-mismatch' } as never,
 		entryPoint: 'src/index.ts',
@@ -743,7 +748,7 @@ test('package-app slug cache evicts by name leaf from kody:@ refs and packageApp
 		name: '@kentcdodds/new-leaf',
 		kodyId: 'legacy-kody-id',
 	} as SavedPackageRecord
-	const load = vi.fn(async () => ({
+	const load = vi.fn(() => ({
 		savedPackage,
 		retired: true,
 	}))
@@ -757,7 +762,7 @@ test('package-app slug cache evicts by name leaf from kody:@ refs and packageApp
 		resolvePackageAppSlugWithFreshnessCache({
 			userId,
 			slug: 'new-leaf',
-			load: async () => ({ savedPackage, retired: false }),
+			load: () => ({ savedPackage, retired: false }),
 		})
 
 	expect((await loadOld())?.retired).toBe(true)
@@ -779,7 +784,7 @@ test('package-app slug cache evicts by name leaf from kody:@ refs and packageApp
 		packageIdOrKodyIds: [savedPackage.id, savedPackage.kodyId],
 		packageAppSlugs: ['new-leaf', 'prior-redirect'],
 	})
-	const loadPrior = vi.fn(async () => null)
+	const loadPrior = vi.fn(() => null)
 	await resolvePackageAppSlugWithFreshnessCache({
 		userId,
 		slug: 'prior-redirect',
@@ -789,7 +794,7 @@ test('package-app slug cache evicts by name leaf from kody:@ refs and packageApp
 	await resolvePackageAppSlugWithFreshnessCache({
 		userId,
 		slug: 'new-leaf',
-		load: async () => ({ savedPackage, retired: false }),
+		load: () => ({ savedPackage, retired: false }),
 	})
 })
 

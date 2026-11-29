@@ -1,4 +1,10 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+// effect-edge: AbortSignal callback and waitUntil run disconnect finalization
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import * as Clock from 'effect/Clock'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
@@ -200,7 +206,10 @@ export const invokeSavedPackageModule = Effect.fn(
 	// response nor leave a terminal denial that outlives the suspension.
 	// Other identity failures fall through to module execution, which
 	// reports them as before. Keep a successful identity for started_by.
-	const backgroundIdentity = yield* resolveBackgroundMcpUser(input.env.APP_DB, input.actor.orgId).pipe(
+	const backgroundIdentity = yield* resolveBackgroundMcpUser(
+		input.env.APP_DB,
+		input.actor.orgId,
+	).pipe(
 		Effect.map((user) => ({ ok: true as const, user })),
 		Effect.catch((error) =>
 			Effect.succeed(
@@ -305,33 +314,33 @@ export const invokeSavedPackageModule = Effect.fn(
 		Effect.gen(function* () {
 			const nowMs = yield* Clock.currentTimeMillis
 			return yield* claimPackageInvocationRecord({
-					env: input.env,
-					userId: input.actor.orgId,
-					context: buildRunRecordContext(),
-					request: claimRequest,
-					invocation: {
-						id: crypto.randomUUID(),
-						...ledgerKey,
-						packageKodyId: input.savedPackage.kodyId,
-						requestHash,
-						source: input.source,
-						topic: input.topic,
-						claimOwner,
-					},
-					staleBefore: new Date(
-						nowMs - packageInvocationStaleAfterMs,
-					).toISOString(),
-					sameOwnerStaleBefore: new Date(
-						nowMs - packageInvocationSameOwnerStaleAfterMs,
-					).toISOString(),
-				})
+				env: input.env,
+				userId: input.actor.orgId,
+				context: buildRunRecordContext(),
+				request: claimRequest,
+				invocation: {
+					id: crypto.randomUUID(),
+					...ledgerKey,
+					packageKodyId: input.savedPackage.kodyId,
+					requestHash,
+					source: input.source,
+					topic: input.topic,
+					claimOwner,
+				},
+				staleBefore: new Date(
+					nowMs - packageInvocationStaleAfterMs,
+				).toISOString(),
+				sameOwnerStaleBefore: new Date(
+					nowMs - packageInvocationSameOwnerStaleAfterMs,
+				).toISOString(),
+			})
 		})
 	const lookupLedger = () =>
 		getPackageInvocationRecord({
-				env: input.env,
-				userId: input.actor.orgId,
-				key: ledgerKey,
-			})
+			env: input.env,
+			userId: input.actor.orgId,
+			key: ledgerKey,
+		})
 	const initialClaim = yield* attemptClaim().pipe(
 		Effect.map((value) => ({ ok: true as const, value })),
 		Effect.catch((error) => {
@@ -352,16 +361,16 @@ export const invokeSavedPackageModule = Effect.fn(
 				record.responseJson,
 			)
 			const finished = yield* finishPackageInvocationRecord({
-						env: input.env,
-						userId: input.actor.orgId,
-						handle: null,
-						invocationId: record.id,
-						claimUpdatedAt: record.updatedAt,
-						ledgerStatus: 'completed',
-						responseJson: terminalResponseJson,
-						status: 'success',
-						waitUntil: input.waitUntil,
-					})
+				env: input.env,
+				userId: input.actor.orgId,
+				handle: null,
+				invocationId: record.id,
+				claimUpdatedAt: record.updatedAt,
+				ledgerStatus: 'completed',
+				responseJson: terminalResponseJson,
+				status: 'success',
+				waitUntil: input.waitUntil,
+			})
 			if (finished.ledgerUpdated) {
 				return (
 					parseStoredResponse(terminalResponseJson) ??
@@ -486,19 +495,21 @@ export const invokeSavedPackageModule = Effect.fn(
 			message: error.message,
 			idempotencyKey: input.idempotencyKey,
 		})
-		const pending = finishPackageInvocationRecord({
-			env: input.env,
-			userId: input.actor.orgId,
-			handle: claimed.handle,
-			invocationId: claimed.invocationId,
-			claimUpdatedAt: claimed.claimUpdatedAt,
-			ledgerStatus: 'failed',
-			responseJson: boundedResponseJson(disconnectResponse),
-			status: 'error',
-			logs: [startedLog],
-			error,
-			waitUntil: input.waitUntil,
-		}).then(
+		const pending = runEdge(
+			finishPackageInvocationRecord({
+				env: input.env,
+				userId: input.actor.orgId,
+				handle: claimed.handle,
+				invocationId: claimed.invocationId,
+				claimUpdatedAt: claimed.claimUpdatedAt,
+				ledgerStatus: 'failed',
+				responseJson: boundedResponseJson(disconnectResponse),
+				status: 'error',
+				logs: [startedLog],
+				error,
+				waitUntil: input.waitUntil,
+			}),
+		).then(
 			(finished) => {
 				if (!finished.ledgerUpdated) {
 					// Another terminal write won the fence. Replay that durable
@@ -544,10 +555,11 @@ export const invokeSavedPackageModule = Effect.fn(
 		if (disconnectResponse) return disconnectResponse
 	} else if (disconnectFinish) {
 		const pendingDisconnect = disconnectFinish
-		yield* legacy(
+		yield* outbound(
 			'package-invocations.disconnectFinish',
 			() => pendingDisconnect,
-		)
+			{ timeout: outboundTimeoutMs.durableObject },
+		).pipe(Effect.mapError(outboundCause))
 		if (disconnectFinishSucceeded && disconnectResponse) {
 			return disconnectResponse
 		}
@@ -577,10 +589,11 @@ export const invokeSavedPackageModule = Effect.fn(
 	input.signal?.removeEventListener('abort', onCallerDisconnect)
 	if (disconnectFinish) {
 		const pendingDisconnect = disconnectFinish
-		yield* legacy(
+		yield* outbound(
 			'package-invocations.disconnectFinish',
 			() => pendingDisconnect,
-		)
+			{ timeout: outboundTimeoutMs.durableObject },
+		).pipe(Effect.mapError(outboundCause))
 	}
 	if (disconnectFinishSucceeded && disconnectResponse) {
 		return disconnectResponse
@@ -612,28 +625,28 @@ export const invokeSavedPackageModule = Effect.fn(
 				: releaseSummary
 			const releaseErrorCode = readInvocationErrorCode(outcome.response.body)
 			const release = yield* releasePackageInvocationRecord({
-						env: input.env,
-						userId: input.actor.orgId,
-						invocationId: claimed.invocationId,
-						claimUpdatedAt: claimed.claimUpdatedAt,
-						handle: claimed.handle,
-						error: {
-							name: releaseErrorCode ?? outcome.kind,
-							message: releaseReason,
+				env: input.env,
+				userId: input.actor.orgId,
+				invocationId: claimed.invocationId,
+				claimUpdatedAt: claimed.claimUpdatedAt,
+				handle: claimed.handle,
+				error: {
+					name: releaseErrorCode ?? outcome.kind,
+					message: releaseReason,
+				},
+				logs: [
+					startedLog,
+					{
+						level: 'error',
+						message: releaseReason,
+						fields: {
+							kind: outcome.kind,
+							...(releaseErrorCode ? { code: releaseErrorCode } : {}),
 						},
-						logs: [
-							startedLog,
-							{
-								level: 'error',
-								message: releaseReason,
-								fields: {
-									kind: outcome.kind,
-									...(releaseErrorCode ? { code: releaseErrorCode } : {}),
-								},
-							},
-						],
-						waitUntil: input.waitUntil,
-					})
+					},
+				],
+				waitUntil: input.waitUntil,
+			})
 			if (!release.released) {
 				const current = release.record
 				if (current?.status !== 'in_progress') {
@@ -655,18 +668,18 @@ export const invokeSavedPackageModule = Effect.fn(
 		case 'completed': {
 			return yield* Effect.gen(function* () {
 				const finished = yield* finishPackageInvocationRecord({
-							env: input.env,
-							userId: input.actor.orgId,
-							handle: claimed.handle,
-							invocationId: claimed.invocationId,
-							claimUpdatedAt: claimed.claimUpdatedAt,
-							ledgerStatus: 'completed',
-							responseJson: boundedResponseJson(outcome.response),
-							status: 'success',
-							logs: outcome.logs,
-							result: outcome.result,
-							waitUntil: input.waitUntil,
-						})
+					env: input.env,
+					userId: input.actor.orgId,
+					handle: claimed.handle,
+					invocationId: claimed.invocationId,
+					claimUpdatedAt: claimed.claimUpdatedAt,
+					ledgerStatus: 'completed',
+					responseJson: boundedResponseJson(outcome.response),
+					status: 'success',
+					logs: outcome.logs,
+					result: outcome.result,
+					waitUntil: input.waitUntil,
+				})
 				if (finished.ledgerUpdated) return outcome.response
 				return finished.record
 					? resolveLedgerRecord(finished.record)
@@ -692,26 +705,26 @@ export const invokeSavedPackageModule = Effect.fn(
 						)
 						yield* Effect.gen(function* () {
 							const staged = yield* stagePackageInvocationResultRecord({
-										env: input.env,
-										userId: input.actor.orgId,
-										handle: claimed.handle,
-										invocationId: claimed.invocationId,
-										claimUpdatedAt: claimed.claimUpdatedAt,
-										responseJson,
-										status: 'success',
-										logs: outcome.logs,
-										result: outcome.result,
-										waitUntil: input.waitUntil,
-									})
+								env: input.env,
+								userId: input.actor.orgId,
+								handle: claimed.handle,
+								invocationId: claimed.invocationId,
+								claimUpdatedAt: claimed.claimUpdatedAt,
+								responseJson,
+								status: 'success',
+								logs: outcome.logs,
+								result: outcome.result,
+								waitUntil: input.waitUntil,
+							})
 							if (staged.staged && staged.claimUpdatedAt) {
 								claimed.claimUpdatedAt = staged.claimUpdatedAt
 							} else {
 								const touched = yield* touchPackageInvocationRecord({
-											env: input.env,
-											userId: input.actor.orgId,
-											invocationId: claimed.invocationId,
-											claimUpdatedAt: claimed.claimUpdatedAt,
-										})
+									env: input.env,
+									userId: input.actor.orgId,
+									invocationId: claimed.invocationId,
+									claimUpdatedAt: claimed.claimUpdatedAt,
+								})
 								if (touched.touched && touched.claimUpdatedAt) {
 									claimed.claimUpdatedAt = touched.claimUpdatedAt
 								}
@@ -724,11 +737,11 @@ export const invokeSavedPackageModule = Effect.fn(
 										getErrorMessage(stageError),
 									)
 									yield* touchPackageInvocationRecord({
-												env: input.env,
-												userId: input.actor.orgId,
-												invocationId: claimed.invocationId,
-												claimUpdatedAt: claimed.claimUpdatedAt,
-											}).pipe(
+										env: input.env,
+										userId: input.actor.orgId,
+										invocationId: claimed.invocationId,
+										claimUpdatedAt: claimed.claimUpdatedAt,
+									}).pipe(
 										Effect.tap((touched) =>
 											Effect.sync(() => {
 												if (touched.touched && touched.claimUpdatedAt) {
@@ -756,18 +769,18 @@ export const invokeSavedPackageModule = Effect.fn(
 		case 'failed': {
 			return yield* Effect.gen(function* () {
 				const finished = yield* finishPackageInvocationRecord({
-							env: input.env,
-							userId: input.actor.orgId,
-							handle: claimed.handle,
-							invocationId: claimed.invocationId,
-							claimUpdatedAt: claimed.claimUpdatedAt,
-							ledgerStatus: 'failed',
-							responseJson: boundedResponseJson(outcome.response),
-							status: 'error',
-							logs: logsWithStartedLine(outcome.logs),
-							error: outcome.error,
-							waitUntil: input.waitUntil,
-						})
+					env: input.env,
+					userId: input.actor.orgId,
+					handle: claimed.handle,
+					invocationId: claimed.invocationId,
+					claimUpdatedAt: claimed.claimUpdatedAt,
+					ledgerStatus: 'failed',
+					responseJson: boundedResponseJson(outcome.response),
+					status: 'error',
+					logs: logsWithStartedLine(outcome.logs),
+					error: outcome.error,
+					waitUntil: input.waitUntil,
+				})
 				if (finished.ledgerUpdated) return outcome.response
 				return finished.record
 					? resolveLedgerRecord(finished.record)

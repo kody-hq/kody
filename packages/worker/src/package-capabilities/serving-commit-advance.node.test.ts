@@ -56,13 +56,15 @@ const releaseHeldServingCommit = (
 ) => runEdge(releaseHeldServingCommitEffect(...args))
 
 const projection = vi.hoisted(() => ({
-	refreshSavedPackageProjection: vi.fn(async () => undefined),
+	refreshSavedPackageProjection: vi.fn(() => Effect.void),
 }))
 
 vi.mock('#worker/package-registry/service.ts', () => projection)
 
 const jobs = vi.hoisted(() => ({
-	syncPublishedPackageJobs: vi.fn(async (_input: unknown) => false),
+	syncPublishedPackageJobs: vi.fn(
+		(_input: unknown): Effect.Effect<boolean, unknown> => Effect.succeed(false),
+	),
 }))
 
 type JobSyncCall = { commit: string; checkOnly: boolean; actorUserId?: string }
@@ -121,9 +123,11 @@ vi.mock('./compute-package-capability-set.ts', () => ({
 }))
 
 const profileGrants = vi.hoisted(() => ({
-	applyApprovedPackageAppProfileGrants: vi.fn(async () => ({
-		status: 'skipped' as const,
-	})),
+	applyApprovedPackageAppProfileGrants: vi.fn(() =>
+		Effect.succeed({
+			status: 'skipped' as const,
+		}),
+	),
 }))
 vi.mock(
 	'#worker/package-runtime/package-app-profile-publish.ts',
@@ -164,7 +168,7 @@ beforeEach(() => {
 	projection.refreshSavedPackageProjection.mockClear()
 	ownerNotice.notifyOwnersOfHeldPublish.mockClear()
 	jobs.syncPublishedPackageJobs.mockReset()
-	jobs.syncPublishedPackageJobs.mockResolvedValue(false)
+	jobs.syncPublishedPackageJobs.mockReturnValue(Effect.succeed(false))
 	approvedCommitCache.delete(packageId)
 	profileGrants.applyApprovedPackageAppProfileGrants.mockClear()
 	vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -219,12 +223,14 @@ async function setUp(input: { approvedEntries?: Array<CapabilitySetEntry> }) {
 					advancePackageServingCommitEffect({ env, ...update }),
 				)
 			}
-			await jobs.syncPublishedPackageJobs({
-				env,
-				...update,
-				actorUserId: update.actor?.userId,
-				actorCredential: update.actor?.credential ?? null,
-			})
+			await runEdge(
+				jobs.syncPublishedPackageJobs({
+					env,
+					...update,
+					actorUserId: update.actor?.userId,
+					actorCredential: update.actor?.credential ?? null,
+				}),
+			)
 			return { advanced: false }
 		})
 		queueTail = next.then(
@@ -253,29 +259,32 @@ async function setUp(input: { approvedEntries?: Array<CapabilitySetEntry> }) {
 	} as SavedPackageRecord
 	const publicCommit = async () => {
 		approvedCommitCache.delete(packageId)
-		return await approvedCommitCache.getOrCreate({
-			cacheKey: savedPackage.id,
-			create: async () => {
-				const approval = await runEdge(
-					getServedPackageCapabilityApprovalEffect(env.APP_DB, {
-						packageId: savedPackage.id,
-						ownerUserId: savedPackage.userId,
-						sourceId: savedPackage.sourceId,
-					}),
-				)
-				return approval?.publishedCommit ?? null
-			},
-		})
+		return await runEdge(
+			approvedCommitCache.getOrCreate({
+				cacheKey: savedPackage.id,
+				create: () =>
+					Effect.map(
+						getServedPackageCapabilityApprovalEffect(env.APP_DB, {
+							packageId: savedPackage.id,
+							ownerUserId: savedPackage.userId,
+							sourceId: savedPackage.sourceId,
+						}),
+						(approval) => approval?.publishedCommit ?? null,
+					),
+			}),
+		)
 	}
 	const publish = async (commit: string) => {
-		await updateEntitySource(db, {
-			id: sourceId,
-			userId: ownerId,
-			publishedCommit: commit,
-			manifestPath: 'package.json',
-			sourceRoot: '/',
-			externalCheckUntil: null,
-		})
+		await runEdge(
+			updateEntitySource(db, {
+				id: sourceId,
+				userId: ownerId,
+				publishedCommit: commit,
+				manifestPath: 'package.json',
+				sourceRoot: '/',
+				externalCheckUntil: null,
+			}),
+		)
 	}
 	const approvalCommits = () =>
 		sqlite
@@ -445,7 +454,9 @@ test('a job sync that fails on approval keeps the hold so approving again releas
 		userId: ownerId,
 		commit: 'commit-b',
 	})
-	jobs.syncPublishedPackageJobs.mockRejectedValueOnce(new Error('d1 busy'))
+	jobs.syncPublishedPackageJobs.mockReturnValueOnce(
+		Effect.fail(new Error('d1 busy')),
+	)
 
 	await expect(site.approveLive()).rejects.toThrow('d1 busy')
 	await site.expectEveryoneOn('commit-a')
@@ -468,8 +479,8 @@ test('a job sync that fails after approval moved the pointer is finished by appr
 	})
 	// The check passes and the pointer moves, then the sync fails.
 	jobs.syncPublishedPackageJobs
-		.mockResolvedValueOnce(false)
-		.mockRejectedValueOnce(new Error('jobs store busy'))
+		.mockReturnValueOnce(Effect.succeed(false))
+		.mockReturnValueOnce(Effect.fail(new Error('jobs store busy')))
 	await expect(site.approveLive()).rejects.toThrow('jobs store busy')
 	await site.expectEveryoneOn('commit-b')
 	expect(site.heldCommit()).toBeNull()
@@ -491,10 +502,12 @@ test('a commit that loses the pointer to a newer publish never has job rows writ
 	const advance = (commit: string) =>
 		advanceServingCommit({ env: site.env, sourceId, userId: ownerId, commit })
 	// commit-b is being checked when commit-c is published.
-	jobs.syncPublishedPackageJobs.mockImplementationOnce(async () => {
-		started.resolve()
-		return await finish.promise
-	})
+	jobs.syncPublishedPackageJobs.mockImplementationOnce(() =>
+		Effect.promise(() => {
+			started.resolve()
+			return finish.promise
+		}),
+	)
 	await site.publish('commit-b')
 	const older = advance('commit-b')
 	await started.promise
@@ -521,10 +534,15 @@ test('a commit that loses the pointer to a newer publish never has job rows writ
 test('job rows are written for a commit only after it serves', async () => {
 	const site = await setUp({})
 	const servingAtSync: Array<[boolean, unknown]> = []
-	jobs.syncPublishedPackageJobs.mockImplementation(async (input) => {
-		servingAtSync.push([(input as JobSyncCall).checkOnly, site.servingCommit()])
-		return false
-	})
+	jobs.syncPublishedPackageJobs.mockImplementation((input) =>
+		Effect.sync(() => {
+			servingAtSync.push([
+				(input as JobSyncCall).checkOnly,
+				site.servingCommit(),
+			])
+			return false
+		}),
+	)
 	await site.publish('commit-b')
 	await advanceServingCommit({
 		env: site.env,
@@ -540,8 +558,8 @@ test('job rows are written for a commit only after it serves', async () => {
 
 test('a commit whose jobs the plan refuses does not serve and writes no job rows', async () => {
 	const site = await setUp({})
-	jobs.syncPublishedPackageJobs.mockRejectedValueOnce(
-		new Error('too many scheduled jobs'),
+	jobs.syncPublishedPackageJobs.mockReturnValueOnce(
+		Effect.fail(new Error('too many scheduled jobs')),
 	)
 	await site.publish('commit-b')
 	await expect(
@@ -562,8 +580,8 @@ test('a job sync that fails after its commit serves is finished by the next adva
 		advanceServingCommit({ env: site.env, sourceId, userId: ownerId, commit })
 	await site.publish('commit-b')
 	jobs.syncPublishedPackageJobs
-		.mockResolvedValueOnce(false)
-		.mockRejectedValueOnce(new Error('jobs store busy'))
+		.mockReturnValueOnce(Effect.succeed(false))
+		.mockReturnValueOnce(Effect.fail(new Error('jobs store busy')))
 	await expect(advance('commit-b')).rejects.toThrow('jobs store busy')
 	expect(site.servingCommit()).toBe('commit-b')
 	jobs.syncPublishedPackageJobs.mockClear()

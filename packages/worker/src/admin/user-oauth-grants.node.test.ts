@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -11,28 +12,29 @@ const stableUserId = testStableUserIdFromEmail('grants@example.com')
 const teamOrgId = testStableUserIdFromEmail('team@example.com')
 
 vi.mock('#worker/oauth-helpers.ts', () => ({
-	resolveOAuthHelpers: async () => ({
-		async listUserGrants() {
-			return {
-				items: [
-					{
-						id: 'grant-personal',
-						clientId: 'client-a',
-						scope: ['profile'],
-						createdAt: 1_700_000_000,
-						metadata: {},
-					},
-					{
-						id: 'grant-team',
-						clientId: 'client-b',
-						scope: ['profile'],
-						createdAt: 1_700_000_100,
-						metadata: { orgId: teamOrgId },
-					},
-				],
-			}
-		},
-	}),
+	resolveOAuthHelpers: () =>
+		Effect.succeed({
+			async listUserGrants() {
+				return {
+					items: [
+						{
+							id: 'grant-personal',
+							clientId: 'client-a',
+							scope: ['profile'],
+							createdAt: 1_700_000_000,
+							metadata: {},
+						},
+						{
+							id: 'grant-team',
+							clientId: 'client-b',
+							scope: ['profile'],
+							createdAt: 1_700_000_100,
+							metadata: { orgId: teamOrgId },
+						},
+					],
+				}
+			},
+		}),
 }))
 
 function createDb() {

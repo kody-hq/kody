@@ -18,7 +18,7 @@ import {
 	materializeDependencyArtifactModules,
 } from '#worker/package-runtime/module-graph-artifacts.ts'
 import { resolveCurrentDynamicPackageArtifact } from '#worker/package-runtime/module-graph-hydration.ts'
-import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
+import { DeadlineExceededError } from '@kody-internal/shared/with-deadline.ts'
 import { runtimeModulePath } from '#worker/package-runtime/module-graph-path-basics.ts'
 import {
 	createRelativeImportSpecifier,
@@ -61,21 +61,19 @@ export const collectLinkedPackageImports = Effect.fn(
 			path: input.entryPoint,
 		}) ?? normalizePackageWorkspacePath(input.entryPoint)
 	const reachable = yield* collectReachableSourceFilePaths({
-				files: input.sourceFiles,
-				entryPoint,
-				rootPackage,
-				...(input.importNodesCache
-					? { importNodesCache: input.importNodesCache }
-					: {}),
-			})
+		files: input.sourceFiles,
+		entryPoint,
+		rootPackage,
+		...(input.importNodesCache
+			? { importNodesCache: input.importNodesCache }
+			: {}),
+	})
 	const linked = new Map<string, string>()
 	const importedPackages = yield* collectStaticKodyPackageImportsFromFiles(
-				Object.fromEntries(
-					Object.entries(input.sourceFiles).filter(([path]) =>
-						reachable.has(path),
-					),
-				),
-			)
+		Object.fromEntries(
+			Object.entries(input.sourceFiles).filter(([path]) => reachable.has(path)),
+		),
+	)
 	for (const imported of importedPackages) {
 		if (imported.packageName === rootPackage?.manifest.name) continue
 		linked.set(linkedPackageImportPath(imported.specifier), imported.specifier)
@@ -113,19 +111,24 @@ const linkDependency = Effect.fn(
 	}) => Effect.Effect<void, unknown>
 }): Effect.fn.Return<LinkedDependency, unknown> {
 	const { placeholder, specifier } = input
-	const artifact = yield* withDeadline(
-			{
-				label: 'publish_build.linked_artifact',
-				timeoutMs: publishBuildLinkedArtifactDeadlineMs,
-			},
-			() =>
-				resolveCurrentDynamicPackageArtifact({
-					env: input.env,
-					baseUrl: input.baseUrl,
-					userId: input.userId,
-					specifier,
-				}),
-		)
+	// oxlint-disable-next-line kody-custom/require-outbound-deadline -- The Effect is bounded by the typed timeout below.
+	const artifact = yield* resolveCurrentDynamicPackageArtifact({
+		env: input.env,
+		baseUrl: input.baseUrl,
+		userId: input.userId,
+		specifier,
+	}).pipe(
+		Effect.timeoutOrElse({
+			duration: publishBuildLinkedArtifactDeadlineMs,
+			orElse: () =>
+				Effect.fail(
+					new DeadlineExceededError(
+						'publish_build.linked_artifact',
+						publishBuildLinkedArtifactDeadlineMs,
+					),
+				),
+		}),
+	)
 	const packageId = artifact.packageContext?.packageId
 	if (!packageId) {
 		return yield* Effect.fail(
@@ -146,17 +149,18 @@ const linkDependency = Effect.fn(
 		publishedCommit: artifact.publishedCommit,
 	})
 	const modules = yield* materializeDependencyArtifactModules({
-				artifactPrefix,
-				modules: artifact.modules,
-				linkedRoot: '',
-				// linkUploadedPackageImports strips runtime modules from the result.
-				omitRuntimeModules: true,
-			})
+		artifactPrefix,
+		modules: artifact.modules,
+		linkedRoot: '',
+		// linkUploadedPackageImports strips runtime modules from the result.
+		omitRuntimeModules: true,
+	})
 	const mainPath = joinPath(artifactPrefix, artifact.mainModule)
+	// effect-migration: needs packages/worker/src/module-source.ts:parseModuleSource execute the Promise-based parser loader before yielding the parse
 	const exportNames = yield* collectModuleExportNames({
-				files: modules,
-				modulePath: mainPath,
-			})
+		files: modules,
+		modulePath: mainPath,
+	})
 	modules[placeholder] = createMeteredPackageImportProxySource({
 		targetPath: createRelativeImportSpecifier(placeholder, mainPath),
 		runtimeSpecifier: createRelativeImportSpecifier(

@@ -202,7 +202,7 @@ export const runPersonalOrgRepair = Effect.fn(
 							 ON CONFLICT (org_id, user_id) DO UPDATE SET role = 'owner', deleted_at = NULL`,
 						)
 						.bind(row.org_id, row.stable_user_id, now),
-					bumpAccessEpochStatement(db, row.org_id),
+					yield* bumpAccessEpochStatement(db, row.org_id),
 				)
 			}
 			if (missingHandle && slug !== '') {
@@ -224,19 +224,19 @@ export const runPersonalOrgRepair = Effect.fn(
 				outcome: 'repaired',
 			})
 			yield* logAuditEvent({
-					db: auditDatabaseFromEnv(input.env),
-					category: 'admin',
-					action: 'personal_org_repair',
-					result: 'success',
-					email: input.actorEmail ?? undefined,
-					path: '/mcp',
-					reason: [
-						`target_stable_user_id=${row.stable_user_id}`,
-						`org=${missingOrg ? 1 : 0}`,
-						`membership=${missingMembership ? 1 : 0}`,
-						`handle=${missingHandle ? 1 : 0}`,
-					].join(';'),
-				})
+				db: auditDatabaseFromEnv(input.env),
+				category: 'admin',
+				action: 'personal_org_repair',
+				result: 'success',
+				email: input.actorEmail ?? undefined,
+				path: '/mcp',
+				reason: [
+					`target_stable_user_id=${row.stable_user_id}`,
+					`org=${missingOrg ? 1 : 0}`,
+					`membership=${missingMembership ? 1 : 0}`,
+					`handle=${missingHandle ? 1 : 0}`,
+				].join(';'),
+			})
 		}).pipe(
 			recoverThrown((error) =>
 				Effect.sync(() => {

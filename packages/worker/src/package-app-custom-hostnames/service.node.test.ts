@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { dirname, join } from 'node:path'
@@ -121,12 +122,14 @@ test('add rejects app-level hostnames for non-internet-visible packages', async 
 			`INSERT INTO orgs (id, slug, suspended_at, deleted_at, plan, stripe_plan) VALUES ('org-1', 'acme', NULL, NULL, 'free', 'pro')`,
 		)
 		.run()
-	vi.spyOn(packageRepo, 'getSavedPackageById').mockResolvedValue({
-		id: 'pkg-1',
-		userId: 'org-1',
-		name: '@acme/demo',
-		isInternetVisible: false,
-	} as Awaited<ReturnType<typeof packageRepo.getSavedPackageById>>)
+	vi.spyOn(packageRepo, 'getSavedPackageById').mockReturnValue(
+		Effect.succeed({
+			id: 'pkg-1',
+			userId: 'org-1',
+			name: '@acme/demo',
+			isInternetVisible: false,
+		} as Effect.Success<ReturnType<typeof packageRepo.getSavedPackageById>>),
+	)
 
 	const fetcher = {
 		fetch: vi.fn(async () => cfHostnameResponse()),
@@ -364,12 +367,14 @@ test('add stores app binding against the migrated schema with check_window_start
 			) VALUES ('pkg-1', 'org-1', '@acme/demo', 'demo', 1, NULL)`,
 		)
 		.run()
-	vi.spyOn(packageRepo, 'getSavedPackageById').mockResolvedValue({
-		id: 'pkg-1',
-		userId: 'org-1',
-		name: '@acme/demo',
-		isInternetVisible: true,
-	} as Awaited<ReturnType<typeof packageRepo.getSavedPackageById>>)
+	vi.spyOn(packageRepo, 'getSavedPackageById').mockReturnValue(
+		Effect.succeed({
+			id: 'pkg-1',
+			userId: 'org-1',
+			name: '@acme/demo',
+			isInternetVisible: true,
+		} as Effect.Success<ReturnType<typeof packageRepo.getSavedPackageById>>),
+	)
 
 	const fetcher = {
 		fetch: vi.fn(async (_url: string, init?: RequestInit) => {

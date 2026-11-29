@@ -74,15 +74,15 @@ export const setAdminGlobalFeatureFlag = Effect.fn(
 
 	const tried = yield* Effect.gen(function* () {
 		yield* setFeatureFlagGlobalState(input.env.APP_DB, {
-				key,
-				enabled,
-				rolloutPercent,
-				...(Object.hasOwn(fields, 'note') ? { note: fields.note } : {}),
-				...(Object.hasOwn(fields, 'audience')
-					? { audience: fields.audience }
-					: {}),
-				updatedBy: actor.userId,
-			})
+			key,
+			enabled,
+			rolloutPercent,
+			...(Object.hasOwn(fields, 'note') ? { note: fields.note } : {}),
+			...(Object.hasOwn(fields, 'audience')
+				? { audience: fields.audience }
+				: {}),
+			updatedBy: actor.userId,
+		})
 		return { done: false as const }
 	}).pipe(
 		recoverThrown((error) =>
@@ -106,28 +106,25 @@ export const setAdminGlobalFeatureFlag = Effect.fn(
 	if (tried.done) return tried.value
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(input.env),
-				category: 'admin',
-				action: 'feature_flag_set_global',
-				result: 'success',
-				email: actor.email,
-				ip: requestIp,
-				path: '/admin/feature-flags',
-				reason: [
-					`key=${key}`,
-					`enabled=${enabled}`,
-					`rollout_percent=${rolloutPercent === null ? 'null' : String(rolloutPercent)}`,
-					Object.hasOwn(fields, 'audience')
-						? `audience=${String(fields.audience)}`
-						: null,
-				]
-					.filter((part) => part !== null)
-					.join(';'),
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(input.env),
+		category: 'admin',
+		action: 'feature_flag_set_global',
+		result: 'success',
+		email: actor.email,
+		ip: requestIp,
+		path: '/admin/feature-flags',
+		reason: [
+			`key=${key}`,
+			`enabled=${enabled}`,
+			`rollout_percent=${rolloutPercent === null ? 'null' : String(rolloutPercent)}`,
+			Object.hasOwn(fields, 'audience')
+				? `audience=${String(fields.audience)}`
+				: null,
+		]
+			.filter((part) => part !== null)
+			.join(';'),
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 
 	return adminOperationResult({ ok: true as const })
 })
@@ -176,30 +173,27 @@ export const setAdminFeatureFlagOverride = Effect.fn(
 	const targetStableUserId = resolvedUserId.stableUserId
 
 	yield* setFeatureFlagUserOverride(input.env.APP_DB, {
-			key,
-			userId: targetUserId,
-			enabled,
-			updatedBy: actor.userId,
-		})
+		key,
+		userId: targetUserId,
+		enabled,
+		updatedBy: actor.userId,
+	})
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(input.env),
-				category: 'admin',
-				action: 'feature_flag_set_user_override',
-				result: 'success',
-				email: actor.email,
-				ip: requestIp,
-				path: '/admin/feature-flags',
-				reason: [
-					`key=${key}`,
-					`target_stable_user_id=${targetStableUserId}`,
-					`enabled=${enabled}`,
-				].join(';'),
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(input.env),
+		category: 'admin',
+		action: 'feature_flag_set_user_override',
+		result: 'success',
+		email: actor.email,
+		ip: requestIp,
+		path: '/admin/feature-flags',
+		reason: [
+			`key=${key}`,
+			`target_stable_user_id=${targetStableUserId}`,
+			`enabled=${enabled}`,
+		].join(';'),
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 
 	return adminOperationResult({ ok: true as const })
 })
@@ -238,9 +232,9 @@ export const clearAdminFeatureFlagOverride = Effect.fn(
 	}
 
 	const cleared = yield* clearFeatureFlagUserOverride(input.env.APP_DB, {
-			key,
-			userId: resolvedUserId.dbUserId,
-		})
+		key,
+		userId: resolvedUserId.dbUserId,
+	})
 	if (!cleared) {
 		return yield* adminOperationFailure(
 			{ ok: false, error: 'User override not found.' },
@@ -249,22 +243,19 @@ export const clearAdminFeatureFlagOverride = Effect.fn(
 	}
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(input.env),
-				category: 'admin',
-				action: 'feature_flag_clear_user_override',
-				result: 'success',
-				email: actor.email,
-				ip: requestIp,
-				path: '/admin/feature-flags',
-				reason: [
-					`key=${key}`,
-					`target_stable_user_id=${resolvedUserId.stableUserId}`,
-				].join(';'),
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(input.env),
+		category: 'admin',
+		action: 'feature_flag_clear_user_override',
+		result: 'success',
+		email: actor.email,
+		ip: requestIp,
+		path: '/admin/feature-flags',
+		reason: [
+			`key=${key}`,
+			`target_stable_user_id=${resolvedUserId.stableUserId}`,
+		].join(';'),
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 
 	return adminOperationResult({ ok: true as const })
 })
@@ -319,31 +310,28 @@ export const setAdminFeatureFlagOrgOverride = Effect.fn(
 	}
 
 	yield* setFeatureFlagOrgOverride(input.env.APP_DB, {
-			key,
-			orgId: org.orgId,
-			enabled,
-			note: input.fields.note ?? undefined,
-			updatedByStableUserId: actor.mcpUser.userId,
-		})
+		key,
+		orgId: org.orgId,
+		enabled,
+		note: input.fields.note ?? undefined,
+		updatedByStableUserId: actor.mcpUser.userId,
+	})
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(input.env),
-				category: 'admin',
-				action: 'feature_flag_set_org_override',
-				result: 'success',
-				email: actor.email,
-				ip: requestIp,
-				path: '/admin/feature-flags',
-				reason: [
-					`key=${key}`,
-					`target_org_id=${org.orgId}`,
-					`enabled=${enabled}`,
-				].join(';'),
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(input.env),
+		category: 'admin',
+		action: 'feature_flag_set_org_override',
+		result: 'success',
+		email: actor.email,
+		ip: requestIp,
+		path: '/admin/feature-flags',
+		reason: [
+			`key=${key}`,
+			`target_org_id=${org.orgId}`,
+			`enabled=${enabled}`,
+		].join(';'),
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 
 	return adminOperationResult({ ok: true as const })
 })
@@ -372,9 +360,9 @@ export const clearAdminFeatureFlagOrgOverride = Effect.fn(
 	}
 
 	const cleared = yield* clearFeatureFlagOrgOverride(input.env.APP_DB, {
-			key,
-			orgId: org.orgId,
-		})
+		key,
+		orgId: org.orgId,
+	})
 	if (!cleared) {
 		return yield* adminOperationFailure(
 			{ ok: false, error: 'Organization override not found.' },
@@ -383,19 +371,16 @@ export const clearAdminFeatureFlagOrgOverride = Effect.fn(
 	}
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(input.env),
-				category: 'admin',
-				action: 'feature_flag_clear_org_override',
-				result: 'success',
-				email: actor.email,
-				ip: requestIp,
-				path: '/admin/feature-flags',
-				reason: [`key=${key}`, `target_org_id=${org.orgId}`].join(';'),
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(input.env),
+		category: 'admin',
+		action: 'feature_flag_clear_org_override',
+		result: 'success',
+		email: actor.email,
+		ip: requestIp,
+		path: '/admin/feature-flags',
+		reason: [`key=${key}`, `target_org_id=${org.orgId}`].join(';'),
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 
 	return adminOperationResult({ ok: true as const })
 })
@@ -414,12 +399,12 @@ export const deleteAdminStaleFeatureFlag = Effect.fn(
 
 	const tried2 = yield* Effect.gen(function* () {
 		const deleted = yield* deleteStaleFeatureFlagWithAudit({
-				env: input.env,
-				key,
-				actorEmail: actor.email,
-				ip: getRequestIp(input.request) ?? undefined,
-				path: '/admin/feature-flags',
-			})
+			env: input.env,
+			key,
+			actorEmail: actor.email,
+			ip: getRequestIp(input.request) ?? undefined,
+			path: '/admin/feature-flags',
+		})
 		if (!deleted) {
 			return {
 				done: true as const,

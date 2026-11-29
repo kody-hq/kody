@@ -1,4 +1,4 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -46,7 +46,7 @@ function createMemoryS3(seed: Record<string, string | Uint8Array> = {}) {
 	}
 	const client: DrBackupS3Client = {
 		head(key) {
-			return legacy('test.head', async () => {
+			return Effect.sync(() => {
 				return {
 					exists: objects.has(key),
 					status: objects.has(key) ? 200 : 404,
@@ -55,7 +55,7 @@ function createMemoryS3(seed: Record<string, string | Uint8Array> = {}) {
 			})
 		},
 		getText(key) {
-			return legacy('test.getText', async () => {
+			return Effect.sync(() => {
 				const bytes = objects.get(key)
 				return bytes
 					? { text: new TextDecoder().decode(bytes), etag: '"etag"' }
@@ -63,12 +63,12 @@ function createMemoryS3(seed: Record<string, string | Uint8Array> = {}) {
 			})
 		},
 		getBytes(key) {
-			return legacy('test.getBytes', async () => {
+			return Effect.sync(() => {
 				return objects.get(key) ?? null
 			})
 		},
 		put(key, body, _options?: DrBackupS3PutOptions) {
-			return legacy('test.put', async () => {
+			return Effect.sync(() => {
 				objects.set(
 					key,
 					typeof body === 'string' ? new TextEncoder().encode(body) : body,

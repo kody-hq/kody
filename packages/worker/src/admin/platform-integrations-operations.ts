@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
 import { canonicalIntegrationName } from '#mcp/capabilities/integrations/integration-shared.ts'
 import { requireUserWithRole } from '#app/permissions-server.ts'
@@ -95,51 +94,51 @@ export const saveAdminPlatformIntegration = Effect.fn(
 	const tried = yield* Effect.gen(function* () {
 		if (renameTo) {
 			const renamed = yield* renamePlatformOauthApp({
-					db: input.env.APP_DB,
-					env: input.env,
-					slug,
-					newSlug: renameTo,
-				})
+				db: input.env.APP_DB,
+				env: input.env,
+				slug,
+				newSlug: renameTo,
+			})
 			renamedSlug = renamed.slug
 		}
 		const targetSlug = renamedSlug ?? slug
 		const app = yield* upsertPlatformOauthApp({
-				db: input.env.APP_DB,
-				env: input.env,
-				app: {
-					slug: targetSlug,
-					provider: optionalText(record.provider),
-					label: optionalText(record.label),
-					description: optionalText(record.description),
-					clientId,
-					clientSecret: optionalText(record.clientSecret),
-					tokenUrl,
-					authorizeUrl,
-					deviceAuthorizationUrl,
-					apiBaseUrl: optionalText(record.apiBaseUrl),
-					flow,
-					usePkce: record.usePkce,
-					tokenExchangeStyle: record.tokenExchangeStyle,
-					scopeSeparator: optionalText(record.scopeSeparator),
-					extraAuthorizeParams: record.extraAuthorizeParams,
-					allowedScopes: record.allowedScopes,
-					defaultScopes: record.defaultScopes,
-					requiredHosts: record.requiredHosts,
-					enabled: record.enabled ?? undefined,
-					visibility,
-				},
-			})
+			db: input.env.APP_DB,
+			env: input.env,
+			app: {
+				slug: targetSlug,
+				provider: optionalText(record.provider),
+				label: optionalText(record.label),
+				description: optionalText(record.description),
+				clientId,
+				clientSecret: optionalText(record.clientSecret),
+				tokenUrl,
+				authorizeUrl,
+				deviceAuthorizationUrl,
+				apiBaseUrl: optionalText(record.apiBaseUrl),
+				flow,
+				usePkce: record.usePkce,
+				tokenExchangeStyle: record.tokenExchangeStyle,
+				scopeSeparator: optionalText(record.scopeSeparator),
+				extraAuthorizeParams: record.extraAuthorizeParams,
+				allowedScopes: record.allowedScopes,
+				defaultScopes: record.defaultScopes,
+				requiredHosts: record.requiredHosts,
+				enabled: record.enabled ?? undefined,
+				visibility,
+			},
+		})
 		const logoBase64 = record.logoBase64
 		if (logoBase64 !== undefined) {
 			yield* setPlatformOauthAppLogo({
-					db: input.env.APP_DB,
-					env: input.env,
-					slug: app.slug,
-					sourceBytes:
-						typeof logoBase64 === 'string' && logoBase64.trim()
-							? base64ToBytes(logoBase64.trim())
-							: null,
-				})
+				db: input.env.APP_DB,
+				env: input.env,
+				slug: app.slug,
+				sourceBytes:
+					typeof logoBase64 === 'string' && logoBase64.trim()
+						? base64ToBytes(logoBase64.trim())
+						: null,
+			})
 		}
 		return { done: false as const }
 	}).pipe(
@@ -149,14 +148,12 @@ export const saveAdminPlatformIntegration = Effect.fn(
 				// so a rejected edit never leaves the row under a half-applied slug.
 				const committedSlug = renamedSlug
 				if (committedSlug) {
-					yield* legacy('renamePlatformOauthApp', () =>
-						renamePlatformOauthApp({
-							db: input.env.APP_DB,
-							env: input.env,
-							slug: committedSlug,
-							newSlug: slug,
-						}).catch(() => {}),
-					)
+					yield* renamePlatformOauthApp({
+						db: input.env.APP_DB,
+						env: input.env,
+						slug: committedSlug,
+						newSlug: slug,
+					}).pipe(recoverThrown(() => Effect.void))
 				}
 				return {
 					done: true as const,
@@ -176,19 +173,16 @@ export const saveAdminPlatformIntegration = Effect.fn(
 	)
 	if (tried.done) return tried.value
 
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(input.env),
-				category: 'admin',
-				action: 'platform_oauth_app_admin_save',
-				result: 'success',
-				email: actor.email,
-				ip: getRequestIp(input.request) ?? undefined,
-				path: '/admin/platform-integrations',
-				reason: `platform_oauth_app=${slug}`,
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(input.env),
+		category: 'admin',
+		action: 'platform_oauth_app_admin_save',
+		result: 'success',
+		email: actor.email,
+		ip: getRequestIp(input.request) ?? undefined,
+		path: '/admin/platform-integrations',
+		reason: `platform_oauth_app=${slug}`,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	return adminOperationResult({ ok: true as const })
 })
 
@@ -205,14 +199,14 @@ export const deleteAdminPlatformIntegration = Effect.fn(
 	}
 	const tried2 = yield* Effect.gen(function* () {
 		const existing = yield* getPlatformOauthAppBySlug({
-				db: input.env.APP_DB,
-				slug,
-				includeDisabled: true,
-			})
+			db: input.env.APP_DB,
+			slug,
+			includeDisabled: true,
+		})
 		const deleted = yield* deletePlatformOauthApp({
-				db: input.env.APP_DB,
-				slug,
-			})
+			db: input.env.APP_DB,
+			slug,
+		})
 		if (!deleted) {
 			return {
 				done: true as const,
@@ -223,9 +217,9 @@ export const deleteAdminPlatformIntegration = Effect.fn(
 			}
 		}
 		yield* deletePlatformOauthAppLogoAsset({
-				env: input.env,
-				logoKey: existing?.logoKey ?? null,
-			})
+			env: input.env,
+			logoKey: existing?.logoKey ?? null,
+		})
 		return { done: false as const }
 	}).pipe(
 		recoverThrown((error) =>
@@ -248,19 +242,16 @@ export const deleteAdminPlatformIntegration = Effect.fn(
 	)
 	if (tried2.done) return tried2.value
 
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(input.env),
-				category: 'admin',
-				action: 'platform_oauth_app_admin_delete',
-				result: 'success',
-				email: actor.email,
-				ip: getRequestIp(input.request) ?? undefined,
-				path: '/admin/platform-integrations',
-				reason: `platform_oauth_app=${slug}`,
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(input.env),
+		category: 'admin',
+		action: 'platform_oauth_app_admin_delete',
+		result: 'success',
+		email: actor.email,
+		ip: getRequestIp(input.request) ?? undefined,
+		path: '/admin/platform-integrations',
+		reason: `platform_oauth_app=${slug}`,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	return adminOperationResult({ ok: true as const })
 })
 

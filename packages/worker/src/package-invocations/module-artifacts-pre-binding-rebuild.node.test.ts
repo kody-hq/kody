@@ -143,36 +143,38 @@ async function seedPreBindingModuleBundle(input: {
 			'src/nightly.ts': 'export default async () => ({ version: "source" })',
 		},
 	})
-	const source = await getEntitySourceById(db, savedPackage.sourceId)
+	const source = await runEdge(getEntitySourceById(db, savedPackage.sourceId))
 	if (!source) throw new Error('Expected source row.')
 	const bundledEntry =
 		input.bundledEntry ??
 		'export default async () => { await fetch("https://example.com/"); return { version: "pre-binding-bundle" } }'
-	const kvKey = await persistPublishedBundleArtifact({
-		env: { APP_DB: db, BUNDLE_ARTIFACTS_KV: bundleKv } as Env,
-		userId,
-		source,
-		kind: 'module',
-		artifactName: input.artifactName ?? './nightly',
-		entryPoint: 'src/nightly.ts',
-		mainModule: 'dist/bundled-entry.js',
-		modules: {
-			'dist/bundled-entry.js': bundledEntry,
-		},
-		dependencies: [
-			{
-				sourceId: 'source-dependency',
-				publishedCommit: 'dependency-commit',
-				kodyId: 'dependency',
-				packageId: 'pkg-dependency',
+	const kvKey = await runEdge(
+		persistPublishedBundleArtifact({
+			env: { APP_DB: db, BUNDLE_ARTIFACTS_KV: bundleKv } as Env,
+			userId,
+			source,
+			kind: 'module',
+			artifactName: input.artifactName ?? './nightly',
+			entryPoint: 'src/nightly.ts',
+			mainModule: 'dist/bundled-entry.js',
+			modules: {
+				'dist/bundled-entry.js': bundledEntry,
 			},
-		],
-		packageContext: {
-			packageId: savedPackage.id,
-			kodyId: savedPackage.kodyId,
-			sourceId: savedPackage.sourceId,
-		},
-	})
+			dependencies: [
+				{
+					sourceId: 'source-dependency',
+					publishedCommit: 'dependency-commit',
+					kodyId: 'dependency',
+					packageId: 'pkg-dependency',
+				},
+			],
+			packageContext: {
+				packageId: savedPackage.id,
+				kodyId: savedPackage.kodyId,
+				sourceId: savedPackage.sourceId,
+			},
+		}),
+	)
 	if (!kvKey) throw new Error('Expected stored module bundle.')
 	const stored = (await bundleKv.get(kvKey, 'json')) as Record<string, unknown>
 	delete stored.packageBindingRewrite
@@ -362,14 +364,16 @@ test('a rebuild runs under the permissions its caller was bound to', async () =>
 		credentialScopes: null,
 	}
 
-	await runWithBoundPermissions(access, () =>
-		ensureModuleArtifact({
-			env,
-			baseUrl: 'https://kody.dev',
-			savedPackage,
-			selector: { kind: 'export', exportName: 'nightly' },
-			userId,
-		}),
+	await runEdge(
+		runWithBoundPermissions(access, () =>
+			ensureModuleArtifact({
+				env,
+				baseUrl: 'https://kody.dev',
+				savedPackage,
+				selector: { kind: 'export', exportName: 'nightly' },
+				userId,
+			}),
+		),
 	)
 
 	expect(received).toEqual([access])

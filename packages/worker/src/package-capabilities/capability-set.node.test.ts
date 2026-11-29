@@ -79,16 +79,18 @@ test('sharing a need credential with visitors is part of the fingerprint, per ke
 	const plain = await fingerprintCapabilityEntries([need])
 	// Sets without visitor sharing keep the fingerprint they always had.
 	expect(plain).toBe(
-		await sha256Hex(
-			JSON.stringify([
-				{
-					kind: 'credential',
-					credentialId: 'cred-1',
-					credentialKind: 'secret',
-					hosts: ['db.example.com'],
-					placement: null,
-				},
-			]),
+		await runEdge(
+			sha256Hex(
+				JSON.stringify([
+					{
+						kind: 'credential',
+						credentialId: 'cred-1',
+						credentialKind: 'secret',
+						hosts: ['db.example.com'],
+						placement: null,
+					},
+				]),
+			),
 		),
 	)
 	expect(

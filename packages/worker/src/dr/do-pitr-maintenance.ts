@@ -1,9 +1,14 @@
 // effect-edge: handleSecretMaintenanceRequest run callback must return a Promise
+import * as Duration from 'effect/Duration'
+import {
+	outboundCause,
+	outbound,
+	durableObject,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import {
@@ -112,7 +117,11 @@ const runDoPitrOperation = Effect.fn('do-pitr-maintenance.runDoPitrOperation')(
 	function* (request: Request, env: Env, logger: Pick<Console, 'log'>) {
 		let body: Record<string, unknown>
 		yield* Effect.gen(function* () {
-			const parsed = (yield* legacy('json', () => request.json())) as unknown
+			const parsed = (yield* outbound(
+				'do-pitr-maintenance.json',
+				() => request.json(),
+				{ timeout: Duration.infinity },
+			).pipe(Effect.mapError(outboundCause))) as unknown
 			if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
 				throw new Error('body must be an object')
 			}
@@ -148,9 +157,10 @@ const runDoPitrOperation = Effect.fn('do-pitr-maintenance.runDoPitrOperation')(
 							'timestampMs must be within the previous 30 days and not in the future.',
 						)
 					}
-					const result = yield* legacy('getRecoveryBookmark', () =>
-						rpc.getRecoveryBookmark({ timestampMs }),
-					)
+					const result = yield* durableObject(
+						'do-pitr-maintenance.getRecoveryBookmark',
+						() => rpc.getRecoveryBookmark({ timestampMs }),
+					).pipe(Effect.mapError(outboundCause))
 					return {
 						done: true as const,
 						value: { operation, ...target, ...result },
@@ -161,9 +171,10 @@ const runDoPitrOperation = Effect.fn('do-pitr-maintenance.runDoPitrOperation')(
 						body['bookmark'],
 						'bookmark',
 					)
-					const result = yield* legacy('restoreToBookmark', () =>
-						rpc.restoreToBookmark({ bookmark }),
-					)
+					const result = yield* durableObject(
+						'do-pitr-maintenance.restoreToBookmark',
+						() => rpc.restoreToBookmark({ bookmark }),
+					).pipe(Effect.mapError(outboundCause))
 					const operationId = crypto.randomUUID()
 					logger.log(
 						JSON.stringify({
@@ -216,9 +227,9 @@ export const handleDoPitrRequest = Effect.fn(
 		return new Response('Forbidden', { status: 403 })
 	}
 	return yield* handleSecretMaintenanceRequest({
-			request,
-			secret: env.DR_RESTORE_SECRET,
-			notConfiguredMessage: 'Durable Object PITR is not configured',
-			run: () => runEdge(runDoPitrOperation(request, env, logger)),
-		})
+		request,
+		secret: env.DR_RESTORE_SECRET,
+		notConfiguredMessage: 'Durable Object PITR is not configured',
+		run: () => runEdge(runDoPitrOperation(request, env, logger)),
+	})
 })

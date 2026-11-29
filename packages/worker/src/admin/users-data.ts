@@ -520,7 +520,7 @@ export const updateAdminUserSuspension = Effect.fn(
 	const existing = yield* loadAdminUserRowByStableUserId(db, input.stableUserId)
 	if (!existing) return null
 
-	const now = utcSqliteTimestamp()
+	const now = utcSqliteTimestamp(new Date(yield* Clock.currentTimeMillis))
 	yield* d1('users-data.updateAdminUserSuspension', () =>
 		db
 			.prepare(
@@ -556,11 +556,11 @@ export const clearAdminUserEmailOutboundPause = Effect.fn(
 	const orgId = existing.org_id
 
 	yield* updateOrgBillingColumns({
-			db,
-			orgId,
-			setClause: 'email_outbound_paused_at = NULL, updated_at = ?',
-			values: [utcSqliteTimestamp()],
-		})
+		db,
+		orgId,
+		setClause: 'email_outbound_paused_at = NULL, updated_at = ?',
+		values: [utcSqliteTimestamp(new Date(yield* Clock.currentTimeMillis))],
+	})
 
 	return yield* loadAdminUserByTarget(db, { stableUserId: input.stableUserId })
 })

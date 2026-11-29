@@ -94,7 +94,11 @@ export const checkAppVisitAccess = Effect.fn(
 		const denied: AppVisitAccess = { allowed: false, error: null }
 		return denied
 	}
-	const binding = yield* loadOrgBindingForOrg(input.env.APP_DB, actor.userId, input.ownerId)
+	const binding = yield* loadOrgBindingForOrg(
+		input.env.APP_DB,
+		actor.userId,
+		input.ownerId,
+	)
 	if (!binding) {
 		const denied: AppVisitAccess = { allowed: false, error: null }
 		return denied
@@ -179,10 +183,11 @@ export const authorizeAppVisit = Effect.fn(
 	appSlug?: string | null
 }) {
 	const { env, callerRequest } = input
+	// effect-migration: needs packages/worker/src/app/package-app-owner.ts:resolvePackageAppOrgOwnerByHandle return the resolved owner from the converted cache
 	const owner = yield* resolvePackageAppOrgOwnerByHandle({
-				env,
-				handle: input.ownerHandle,
-			})
+		env,
+		handle: input.ownerHandle,
+	})
 	if (!owner) {
 		const result: AppVisitAuthorization = { kind: 'not-found' }
 		return result
@@ -201,9 +206,7 @@ export const authorizeAppVisit = Effect.fn(
 						})
 					: Effect.succeed(null),
 			),
-			Effect.exit(
-				readOrgAccessEpoch(env.APP_DB, owner.userId),
-			),
+			Effect.exit(readOrgAccessEpoch(env.APP_DB, owner.userId)),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -291,17 +294,17 @@ export const authorizeAppVisit = Effect.fn(
 	const [billing, needsRunConsent] = yield* Effect.all(
 		[
 			resolvePackageAppBilling({
-					db: env.APP_DB,
-					ownerId: owner.userId,
-					visitor,
-					internetVisible: app?.isInternetVisible ?? false,
-				}),
+				db: env.APP_DB,
+				ownerId: owner.userId,
+				visitor,
+				internetVisible: app?.isInternetVisible ?? false,
+			}),
 			app
 				? needsPackageAppRunConsent({
-							db: env.APP_DB,
-							packageId: app.id,
-							visitor,
-						})
+						db: env.APP_DB,
+						packageId: app.id,
+						visitor,
+					})
 				: Effect.succeed(decision.role === null),
 		],
 		{ concurrency: 'unbounded' },

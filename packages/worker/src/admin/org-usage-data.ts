@@ -1,10 +1,14 @@
 // effect-edge: cachified getFreshValue callback must return a Promise
+import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Clock from 'effect/Clock'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
-import { d1 } from '@kody-internal/shared/effect/outbound.ts'
+import {
+	d1,
+	outboundCause,
+	outbound,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { cachified, type Cache } from '@epic-web/cachified'
 import { utcDayKey, utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -120,11 +124,11 @@ export const loadAdminOrgUsageData = Effect.fn(
 
 	const usageUserId = ownerIdFromStored(row.id)
 	const entitlement = yield* resolveUserEntitlementFromRow({
-			db: env.APP_DB,
-			stableUserId: usageUserId,
-			row,
-			now,
-		})
+		db: env.APP_DB,
+		stableUserId: usageUserId,
+		row,
+		now,
+	})
 	const plan = entitlement.plan
 	const includedUniqueWorkerDays = resolvePlanLimits(
 		plan,
@@ -289,14 +293,17 @@ const loadOwnerMonthRollups = Effect.fn('org-usage-data.loadOwnerMonthRollups')(
 	}) {
 		const cache = input.cache
 		if (!cache) return yield* queryOwnerMonthRollups(input)
-		return yield* legacy('cachified', () =>
-			cachified<Array<AdminUsageRollupRow>>({
-				key: `usage-rollups:org:${input.userId}:asof:${input.currentMonth}`,
-				cache,
-				ttl: rollupCacheTtlMs,
-				getFreshValue: () => runEdge(queryOwnerMonthRollups(input)),
-			}),
-		)
+		return yield* outbound(
+			'org-usage-data.cachified',
+			() =>
+				cachified<Array<AdminUsageRollupRow>>({
+					key: `usage-rollups:org:${input.userId}:asof:${input.currentMonth}`,
+					cache,
+					ttl: rollupCacheTtlMs,
+					getFreshValue: () => runEdge(queryOwnerMonthRollups(input)),
+				}),
+			{ timeout: Duration.infinity },
+		).pipe(Effect.mapError(outboundCause))
 	},
 )
 

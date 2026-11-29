@@ -76,35 +76,32 @@ export const saveAdminProviderMark = Effect.fn(
 	}
 	const tried2 = yield* Effect.gen(function* () {
 		let mark = yield* upsertPlatformProviderMark({
-				db: input.env.APP_DB,
-				slug,
-				...(label ? { label } : {}),
-				...(aliases ? { aliases } : {}),
-			})
+			db: input.env.APP_DB,
+			slug,
+			...(label ? { label } : {}),
+			...(aliases ? { aliases } : {}),
+		})
 		const sourceBytes = logoBytes
 		const markEnv = logoEnv
 		if (sourceBytes !== undefined && markEnv) {
 			const markSlug = mark.slug
 			mark = yield* setPlatformProviderMarkLogo({
-					db: input.env.APP_DB,
-					env: markEnv,
-					slug: markSlug,
-					sourceBytes,
-				})
+				db: input.env.APP_DB,
+				env: markEnv,
+				slug: markSlug,
+				sourceBytes,
+			})
 		}
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(input.env),
-					category: 'admin',
-					action: 'platform_provider_mark_admin_save',
-					result: 'success',
-					email: actor.email,
-					ip: getRequestIp(input.request) ?? undefined,
-					path: '/admin/provider-marks',
-					reason: `platform_provider_mark=${mark.slug}`,
-				}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(input.env),
+			category: 'admin',
+			action: 'platform_provider_mark_admin_save',
+			result: 'success',
+			email: actor.email,
+			ip: getRequestIp(input.request) ?? undefined,
+			path: '/admin/provider-marks',
+			reason: `platform_provider_mark=${mark.slug}`,
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return {
 			done: true as const,
 			value: adminOperationResult({ ok: true as const }),
@@ -140,9 +137,9 @@ export const deleteAdminProviderMark = Effect.fn(
 		)
 	}
 	const existing = yield* getPlatformProviderMarkBySlug({
-			db: input.env.APP_DB,
-			slug,
-		})
+		db: input.env.APP_DB,
+		slug,
+	})
 	if (existing?.logoKey && !input.env.COMMUNITY_ASSETS) {
 		return yield* adminOperationFailure(
 			{ ok: false, error: 'Logo storage is not configured.' },
@@ -150,27 +147,24 @@ export const deleteAdminProviderMark = Effect.fn(
 		)
 	}
 	const deleted = yield* deletePlatformProviderMark({
-			db: input.env.APP_DB,
-			slug,
-		})
+		db: input.env.APP_DB,
+		slug,
+	})
 	if (deleted && input.env.COMMUNITY_ASSETS) {
 		yield* deletePlatformProviderMarkLogoAsset({
-				env: { COMMUNITY_ASSETS: input.env.COMMUNITY_ASSETS },
-				logoKey: existing?.logoKey ?? null,
-			})
+			env: { COMMUNITY_ASSETS: input.env.COMMUNITY_ASSETS },
+			logoKey: existing?.logoKey ?? null,
+		})
 	}
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(input.env),
-				category: 'admin',
-				action: 'platform_provider_mark_admin_delete',
-				result: 'success',
-				email: actor.email,
-				ip: getRequestIp(input.request) ?? undefined,
-				path: '/admin/provider-marks',
-				reason: `platform_provider_mark=${slug}`,
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(input.env),
+		category: 'admin',
+		action: 'platform_provider_mark_admin_delete',
+		result: 'success',
+		email: actor.email,
+		ip: getRequestIp(input.request) ?? undefined,
+		path: '/admin/provider-marks',
+		reason: `platform_provider_mark=${slug}`,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	return adminOperationResult({ ok: true as const })
 })

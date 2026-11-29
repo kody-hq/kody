@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import * as needsClosure from '#worker/credentials/credential-needs-closure.ts'
@@ -36,9 +37,13 @@ async function setup(input: {
 	files?: Record<string, string> | null
 	closure?: Array<CredentialNeed>
 }) {
-	const t = await setupPackageCredentialMappingFixture({
+	// effect-migration: needs packages/worker/src/test-support/package-credential-mapping-fixture.ts:setupPackageCredentialMappingFixture run the Effect-based fixture setup and return the resolved package
+	const fixture = await setupPackageCredentialMappingFixture({
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
+	const savedPackage = await runEdge(fixture.savedPackage)
+	if (!savedPackage) throw new Error('Expected a saved package in the fixture')
+	const t = { ...fixture, savedPackage }
 	await t.db
 		.prepare(
 			`INSERT INTO entity_sources (
@@ -61,23 +66,29 @@ async function setup(input: {
 		kody: { id: 'digest', description: 'digest', ...input.kody },
 	}
 	mocks.loadPackageManifestBySourceId.mockResolvedValue({ manifest })
-	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue(
-		input.closure ??
-			ownCredentialNeeds(
-				input.kody?.credentials as Parameters<typeof ownCredentialNeeds>[0],
-			),
+	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockReturnValue(
+		Effect.succeed(
+			input.closure ??
+				ownCredentialNeeds(
+					input.kody?.credentials as Parameters<typeof ownCredentialNeeds>[0],
+				),
+		),
 	)
 	if (input.files !== null) {
-		const source = await getEntitySourceById(t.db, t.savedPackage.sourceId)
-		await writePublishedSourceSnapshot({
-			env: t.env,
-			source: source!,
-			files: {
-				'package.json': JSON.stringify(manifest),
-				'app/router.ts': 'export default { fetch: () => new Response("hi") }',
-				...input.files,
-			},
-		})
+		const source = await runEdge(
+			getEntitySourceById(t.db, t.savedPackage.sourceId),
+		)
+		await runEdge(
+			writePublishedSourceSnapshot({
+				env: t.env,
+				source: source!,
+				files: {
+					'package.json': JSON.stringify(manifest),
+					'app/router.ts': 'export default { fetch: () => new Response("hi") }',
+					...input.files,
+				},
+			}),
+		)
 	}
 	// Account-wide credentials the package never declares. Self-authored
 	// packages can read these implicitly, which is not a declared need.
@@ -367,8 +378,10 @@ test('a stale stored closure without the visitor flag still fingerprints visitor
 		}),
 	])
 
-	vi.mocked(needsClosure.loadPublishedCredentialNeeds).mockResolvedValue(
-		ownCredentialNeeds({ resend: { description: 'Send the digest' } }),
+	vi.mocked(needsClosure.loadPublishedCredentialNeeds).mockReturnValue(
+		Effect.succeed(
+			ownCredentialNeeds({ resend: { description: 'Send the digest' } }),
+		),
 	)
 	mocks.loadPackageManifestBySourceId.mockResolvedValue({
 		manifest: {
@@ -436,8 +449,10 @@ test('a need that shares a credential with visitors lists it as its own entry, e
 	)
 	expect(granted.capabilitySet.entries).toHaveLength(2)
 
-	vi.mocked(needsClosure.loadPublishedCredentialNeeds).mockResolvedValue(
-		ownCredentialNeeds({ resend: { description: 'Send the digest' } }),
+	vi.mocked(needsClosure.loadPublishedCredentialNeeds).mockReturnValue(
+		Effect.succeed(
+			ownCredentialNeeds({ resend: { description: 'Send the digest' } }),
+		),
 	)
 	mocks.loadPackageManifestBySourceId.mockResolvedValue({
 		manifest: {

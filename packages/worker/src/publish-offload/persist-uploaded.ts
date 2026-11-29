@@ -1,6 +1,11 @@
+// effect-edge: package artifact builder callbacks must return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import {
@@ -22,12 +27,14 @@ import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
+import { recoverThrown } from '#worker/admin/recover-thrown.ts'
 import {
 	parseJsonText,
 	reportHandledError,
 } from '#worker/outbound/typed-failure.ts'
 import {
 	outboundTimeoutMs,
+	DeadlineExceededError,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 import { decodeUntrusted } from '#worker/decode-request-body.ts'
@@ -73,16 +80,16 @@ const readModule = Effect.fn('publish-offload.persist-uploaded.readModule')(
 		let size = 0
 		for (const chunk of input.entry.chunks) {
 			const bytes = yield* withDeadline(
-					{ label: 'publish_build_blob.get', timeoutMs: outboundTimeoutMs.r2 },
-					() =>
-						input.bucket
-							.get(publishBuildBlobKey(input.buildId, chunk))
-							.then((object) =>
-								object
-									? object.arrayBuffer().then((buf) => new Uint8Array(buf))
-									: null,
-							),
-				)
+				{ label: 'publish_build_blob.get', timeoutMs: outboundTimeoutMs.r2 },
+				() =>
+					input.bucket
+						.get(publishBuildBlobKey(input.buildId, chunk))
+						.then((object) =>
+							object
+								? object.arrayBuffer().then((buf) => new Uint8Array(buf))
+								: null,
+						),
+			)
 			if (!bytes) {
 				return yield* Effect.fail(
 					new PublishBuildVerificationError(
@@ -248,7 +255,7 @@ export const persistUploadedPublishBuild = Effect.fn(
 	onLinkedArtifact?: (artifact: {
 		path: string
 		bytes: number
-	}) => Promise<void>
+	}) => Promise<void> | Effect.Effect<void, unknown>
 }): Effect.fn.Return<PersistUploadedPublishBuildResult, unknown> {
 	const db = input.env.APP_DB
 	const reject = (message: string) =>
@@ -344,9 +351,23 @@ export const persistUploadedPublishBuild = Effect.fn(
 				wasmAllowed !== undefined
 					? Effect.succeed(wasmAllowed)
 					: isPackageWasmModulesEnabledForOwner(
-									input.env.APP_DB,
-									input.userId,
+							input.env.APP_DB,
+							input.userId,
+						).pipe(
+							// effect-migration: needs packages/worker/src/package-runtime/package-wasm-flag.ts:isPackageWasmModulesEnabledForOwner yield the converted flag lookup and handle its failure
+							Effect.flatMap((allowed) =>
+								(Effect.isEffect(allowed)
+									? allowed
+									: Effect.succeed(allowed)
 								).pipe(
+									recoverThrown((error) =>
+										Effect.sync(() => {
+											reportHandledError('package_wasm_modules_flag', error)
+											return false
+										}),
+									),
+								),
+							),
 							Effect.tap((allowed) =>
 								Effect.sync(() => {
 									wasmAllowed = allowed
@@ -382,22 +403,27 @@ export const persistUploadedPublishBuild = Effect.fn(
 				const dependencies =
 					target.bundleKind === 'app-client'
 						? []
-						: yield* withDeadline(
-									{
-										label: 'publish_build.resolve_dependencies',
-										timeoutMs: publishBuildDependencyResolveDeadlineMs,
-									},
-									() =>
-										resolveKodyDependenciesForEntryPoint({
-											env: input.env,
-											baseUrl: input.baseUrl,
-											userId: input.userId,
-											sourceFiles: input.sourceFiles,
-											entryPoint: target.entryPoint,
-											importNodesCache,
-											loadedPackages,
-										}),
-								)
+						: // oxlint-disable-next-line kody-custom/require-outbound-deadline -- The Effect is bounded by the typed timeout below.
+							yield* resolveKodyDependenciesForEntryPoint({
+								env: input.env,
+								baseUrl: input.baseUrl,
+								userId: input.userId,
+								sourceFiles: input.sourceFiles,
+								entryPoint: target.entryPoint,
+								importNodesCache,
+								loadedPackages,
+							}).pipe(
+								Effect.timeoutOrElse({
+									duration: publishBuildDependencyResolveDeadlineMs,
+									orElse: () =>
+										Effect.fail(
+											new DeadlineExceededError(
+												'publish_build.resolve_dependencies',
+												publishBuildDependencyResolveDeadlineMs,
+											),
+										),
+								}),
+							)
 				yield* endStep('resolve-dependencies')
 				const linkedImports =
 					target.bundleKind === 'app-client'
@@ -431,9 +457,18 @@ export const persistUploadedPublishBuild = Effect.fn(
 					artifactCache,
 					onArtifact: input.onLinkedArtifact
 						? (artifact) =>
-								legacy('publish-offload.onLinkedArtifact', () =>
-									input.onLinkedArtifact!(artifact),
-								)
+								Effect.suspend(() => {
+									const reported = input.onLinkedArtifact!(artifact)
+									return Effect.isEffect(reported)
+										? reported
+										: outbound(
+												'publish-offload.onLinkedArtifact',
+												() => reported,
+												{
+													timeout: Duration.infinity,
+												},
+											).pipe(Effect.mapError(outboundCause))
+								})
 						: undefined,
 				})
 				yield* endStep('link-imports')
@@ -446,25 +481,30 @@ export const persistUploadedPublishBuild = Effect.fn(
 					}),
 				})
 			}
-			const results = yield* withDeadline(
-					{
-						label: 'publish_build.write_artifacts',
-						timeoutMs: publishBuildArtifactWriteDeadlineMs,
-					},
-					() =>
-						persistPublishedPackageArtifactTargets({
-							env: input.env,
-							userId: input.userId,
-							source: {
-								...input.source,
-								published_commit: input.publishedCommit,
-							},
-							savedPackage: input.savedPackage,
-							targets: input.targets,
-							builtIn: { origin: row.origin, contextName: row.context_name },
-							...createUploadedTargetBuilders(prepared),
-						}),
-				)
+			// oxlint-disable-next-line kody-custom/require-outbound-deadline -- The Effect is bounded by the typed timeout below.
+			const results = yield* persistPublishedPackageArtifactTargets({
+				env: input.env,
+				userId: input.userId,
+				source: {
+					...input.source,
+					published_commit: input.publishedCommit,
+				},
+				savedPackage: input.savedPackage,
+				targets: input.targets,
+				builtIn: { origin: row.origin, contextName: row.context_name },
+				...createUploadedTargetBuilders(prepared),
+			}).pipe(
+				Effect.timeoutOrElse({
+					duration: publishBuildArtifactWriteDeadlineMs,
+					orElse: () =>
+						Effect.fail(
+							new DeadlineExceededError(
+								'publish_build.write_artifacts',
+								publishBuildArtifactWriteDeadlineMs,
+							),
+						),
+				}),
+			)
 			yield* endStep('write-artifacts')
 			const failed = results.filter((result) => !result.ok)
 			if (failed.length > 0) {

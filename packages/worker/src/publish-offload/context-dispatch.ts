@@ -1,5 +1,5 @@
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
+import { recoverThrown } from '#worker/admin/recover-thrown.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -9,10 +9,10 @@ import {
 	routePublishBuild,
 	type RoutePublishBuildFailure,
 } from '#worker/execution-contexts/route-publish-build.ts'
-import { assertNever, catchDeadline } from '#worker/outbound/typed-failure.ts'
+import { assertNever, deadlineFailure } from '#worker/outbound/typed-failure.ts'
 import {
-	type DeadlineClock,
 	outboundTimeoutMs,
+	DeadlineExceededError,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 import { resolveArtifactSourceRepo } from '#worker/repo/artifacts.ts'
@@ -82,68 +82,73 @@ export const dispatchContextPublishBuild = Effect.fn(
 	context: string | null
 	/** Follow the chain to Kody cloud instead of failing (default publish). */
 	fallbackToCloud?: boolean
-	clock?: DeadlineClock
 }): Effect.fn.Return<
 	| { kind: 'cloud' }
 	| { kind: 'context'; contextName: string }
 	| ContextDispatchFailure,
 	unknown
 > {
-	const clock = input.clock
-	const artifacts = (label: string) => ({
-		label,
-		timeoutMs: outboundTimeoutMs.durableObject,
-		clock,
+	const artifactDeadline = (label: string) =>
+		Effect.timeoutOrElse({
+			duration: outboundTimeoutMs.durableObject,
+			orElse: () =>
+				Effect.fail(
+					new DeadlineExceededError(label, outboundTimeoutMs.durableObject),
+				),
+		})
+	const recoverDeadline = recoverThrown((error) => {
+		const failure = deadlineFailure(error)
+		return failure ? Effect.succeed(failure) : Effect.fail(error)
 	})
-	const clone = yield* catchDeadline(() =>
-			runEdge(
-				Effect.gen(function* () {
-					const repo = yield* withDeadline(artifacts('artifacts.resolve_repo'), () =>
-							resolveArtifactSourceRepo(input.env, input.repoId),
-						)
-					const info = yield* withDeadline(artifacts('artifacts.repo_info'), () => repo.info())
-					if (!info) return null
-					const token = yield* withDeadline(artifacts('artifacts.clone_token'), () =>
-							repo.createToken('read', publishBuildCloneTokenTtlSeconds),
-						)
-					return { info, token }
-				}),
-			),
+	const clone = yield* Effect.gen(function* () {
+		// oxlint-disable-next-line kody-custom/require-outbound-deadline -- The Effect is bounded by the typed timeout below.
+		const repo = yield* resolveArtifactSourceRepo(input.env, input.repoId).pipe(
+			artifactDeadline('artifacts.resolve_repo'),
 		)
+		// oxlint-disable-next-line kody-custom/require-outbound-deadline -- The Effect is bounded by the typed timeout below.
+		const info = yield* repo
+			.info()
+			.pipe(artifactDeadline('artifacts.repo_info'))
+		if (!info) return null
+		// oxlint-disable-next-line kody-custom/require-outbound-deadline -- The Effect is bounded by the typed timeout below.
+		const token = yield* repo
+			.createToken('read', publishBuildCloneTokenTtlSeconds)
+			.pipe(artifactDeadline('artifacts.clone_token'))
+		return { info, token }
+	}).pipe(recoverDeadline)
 	if (clone === null) {
 		return { kind: 'no_git_repo', packageName: input.packageName }
 	}
 	if ('kind' in clone) return clone
 	const { info, token } = clone
 	const routed = yield* routePublishBuild({
-			env: input.env,
-			request: input.request,
-			apiUrl: input.callerContext.baseUrl,
-			context: input.context,
-			source: {
-				kind: 'publish-build',
-				buildId: input.buildId,
-				packageId: input.packageId,
-				packageName: input.packageName,
-				commit: input.commit,
-				builderVersion: publishBuilderVersion,
-				sourceRoot: input.sourceRoot,
-				manifestPath: input.manifestPath,
-				clone: {
-					remote: info.remote,
-					token: token.plaintext,
-					expiresAt: token.expiresAt,
-				},
-				upload: { path: input.uploadPath, ticket: input.ticket },
+		env: input.env,
+		request: input.request,
+		apiUrl: input.callerContext.baseUrl,
+		context: input.context,
+		source: {
+			kind: 'publish-build',
+			buildId: input.buildId,
+			packageId: input.packageId,
+			packageName: input.packageName,
+			commit: input.commit,
+			builderVersion: publishBuilderVersion,
+			sourceRoot: input.sourceRoot,
+			manifestPath: input.manifestPath,
+			clone: {
+				remote: info.remote,
+				token: token.plaintext,
+				expiresAt: token.expiresAt,
 			},
-			limits: {
-				timeoutMs: publishOffloadLimits.contextTimeoutMs,
-				memoryMb: publishOffloadLimits.contextMemoryMb,
-			},
-			runDeadlineMs: publishBuildContextRunDeadlineMs,
-			...(input.fallbackToCloud ? { fallbackToCloud: true } : {}),
-			clock,
-		})
+			upload: { path: input.uploadPath, ticket: input.ticket },
+		},
+		limits: {
+			timeoutMs: publishOffloadLimits.contextTimeoutMs,
+			memoryMb: publishOffloadLimits.contextMemoryMb,
+		},
+		runDeadlineMs: publishBuildContextRunDeadlineMs,
+		...(input.fallbackToCloud ? { fallbackToCloud: true } : {}),
+	})
 	if (routed.kind !== 'context') return routed
 	if (routed.result.isError) {
 		const text = routed.result.content
@@ -160,32 +165,23 @@ export const dispatchContextPublishBuild = Effect.fn(
 			details: text,
 		}
 	}
-	const recorded = yield* catchDeadline(() =>
-				runEdge(
-					Effect.gen(function* () {
-						const row = yield* getPublishBuild(
-							input.env.APP_DB,
-							input.buildId,
-							clock,
-						)
-						if (row?.status !== 'sealed') return false
-						yield* withDeadline(
-								{
-									label: 'publish_builds.context_name',
-									timeoutMs: outboundTimeoutMs.d1,
-									clock,
-								},
-								() =>
-									input.env.APP_DB.prepare(
-										`UPDATE publish_builds SET context_name = ? WHERE id = ?`,
-									)
-										.bind(routed.contextName, input.buildId)
-										.run(),
-							)
-						return true
-					}),
-				),
-			)
+	const recorded = yield* Effect.gen(function* () {
+		const row = yield* getPublishBuild(input.env.APP_DB, input.buildId)
+		if (row?.status !== 'sealed') return false
+		yield* withDeadline(
+			{
+				label: 'publish_builds.context_name',
+				timeoutMs: outboundTimeoutMs.d1,
+			},
+			() =>
+				input.env.APP_DB.prepare(
+					`UPDATE publish_builds SET context_name = ? WHERE id = ?`,
+				)
+					.bind(routed.contextName, input.buildId)
+					.run(),
+		)
+		return true
+	}).pipe(recoverDeadline)
 	if (recorded === false) {
 		return { kind: 'not_sealed', contextName: routed.contextName }
 	}

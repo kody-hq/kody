@@ -10,7 +10,10 @@ import * as Effect from 'effect/Effect'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import { listPackageCodemodRunItems } from '#worker/package-codemods/ledger.ts'
+import {
+	listPackageCodemodRunItems,
+	type PackageCodemodRunItemRecord,
+} from '#worker/package-codemods/ledger.ts'
 import {
 	packageFailureSummaryMaxPackageIds,
 	type RunLogFailureCounts,
@@ -103,16 +106,16 @@ export const loadPackagePlacementFailures = Effect.fn(
 		Effect.fnUntraced(function* (ownerId) {
 			const tried = yield* Effect.gen(function* () {
 				const summary = yield* summarizePackageFailures({
-						env,
-						userId: ownerId,
-						window: {
-							since,
-							until,
-							packageIds: (flaggedByOwner.get(ownerId) ?? []).map(
-								(item) => item.packageId,
-							),
-						},
-					})
+					env,
+					userId: ownerId,
+					window: {
+						since,
+						until,
+						packageIds: (flaggedByOwner.get(ownerId) ?? []).map(
+							(item) => item.packageId,
+						),
+					},
+				})
 				return { done: true as const, value: { ownerId, summary } }
 			}).pipe(
 				recoverThrown((error) =>
@@ -259,7 +262,8 @@ const loadFlaggedPackages = Effect.fn(
 		const findingPrefix = `${codemodRun.finding}:`
 		let afterId: string | null = null
 		for (;;) {
-			const items = yield* listPackageCodemodRunItems(db, {
+			const items: Array<PackageCodemodRunItemRecord> =
+				yield* listPackageCodemodRunItems(db, {
 					runId: codemodRun.runId,
 					afterId,
 					limit: codemodRunItemsPageSize,

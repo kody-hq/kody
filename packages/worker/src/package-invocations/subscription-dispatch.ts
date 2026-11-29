@@ -1,7 +1,12 @@
+// effect-edge: Worker queue, waitUntil, and Loader callbacks require Promises
+import * as Duration from 'effect/Duration'
 import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
-import { queueSend } from '@kody-internal/shared/effect/outbound.ts'
+import {
+	queueSend,
+	outboundCause,
+	outbound,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { listJsonSchemaSubsetValueErrors } from '@kody-internal/shared/json-schema-subset.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import * as DateTime from 'effect/DateTime'
@@ -107,12 +112,15 @@ const buildPackageEventSubscriptionIdempotencyKey = Effect.fn(
 	topic: string
 	idempotencyKey: string
 }) {
-	const digest = yield* legacy('crypto.subtle.digest', () =>
-		crypto.subtle.digest(
-			'SHA-256',
-			new TextEncoder().encode(canonicalJsonStringify(input)),
-		),
-	)
+	const digest = yield* outbound(
+		'crypto.subtle.digest',
+		() =>
+			crypto.subtle.digest(
+				'SHA-256',
+				new TextEncoder().encode(canonicalJsonStringify(input)),
+			),
+		{ timeout: Duration.infinity },
+	).pipe(Effect.mapError(outboundCause))
 	return [
 		'pkgevent',
 		input.sourcePackageId,
@@ -222,10 +230,10 @@ export const deliverPackageEvent = Effect.fn(
 	// and inline dispatch both reach this path).
 	const fanOutMcp = () =>
 		fanOutPackageEventToMcpSubscriptions({
-				env: input.env,
-				baseUrl: input.baseUrl,
-				message,
-			}).pipe(
+			env: input.env,
+			baseUrl: input.baseUrl,
+			message,
+		}).pipe(
 			Effect.catch((error) =>
 				Effect.sync(() => {
 					console.error('mcp-events-fan-out-failed', {
@@ -265,64 +273,61 @@ export const deliverPackageEvent = Effect.fn(
 	const subscribers: PackageEventDeliveryResult['subscribers'] = []
 	const retryableInfrastructureErrors: Array<Error> = []
 	yield* runQueueableDynamicWorkerWork(() =>
-				runEdge(
-					Effect.gen(function* () {
-						for (const { savedPackage, subscription } of subscriptions) {
-							const idempotencyKey =
-								yield* buildPackageEventSubscriptionIdempotencyKey({
-									sourcePackageId: message.source.packageId,
-									subscriberPackageId: savedPackage.id,
-									topic: message.topic,
-									idempotencyKey: message.idempotencyKey,
-								})
-							const response = yield* invokePackageSubscription({
-								env: input.env,
-								baseUrl: input.baseUrl,
-								savedPackage,
-								topic: message.topic,
-								params: envelope,
-								idempotencyKey,
-								source: `package:${message.source.kodyId}`,
-								actorTokenId: `${internalPackageEventSubscriptionTokenId}:${message.source.packageId}`,
-								request: packageEventRequestSource(message),
-								runtimeInvokeDepth: message.invokeDepth,
-								resourceEventDepth: message.resourceEventDepth,
-								waitUntil: input.waitUntil,
-							})
-							const retryableCode =
-								readPreExecutionPackageInvocationInfrastructureCode(response)
-							if (retryableCode) {
-								retryableInfrastructureErrors.push(
-									new Error(
-										`Retryable package invocation infrastructure response: ${retryableCode}.`,
-									),
-								)
-							}
-							const replayed =
-								(
-									response.body['idempotency'] as
-										| { replayed?: unknown }
-										| undefined
-								)?.replayed === true
-							const status =
-								response.status >= 200 && response.status < 400
-									? replayed
-										? 'replayed'
-										: 'completed'
-									: 'failed'
-							subscribers.push({
-								packageId: savedPackage.id,
-								kodyId: savedPackage.kodyId,
-								handler: subscription.handler,
-								status,
-								...(status === 'failed'
-									? { error: readInvocationError(response) }
-									: {}),
-							})
-						}
-					}),
-				),
-			)
+		runEdge(
+			Effect.gen(function* () {
+				for (const { savedPackage, subscription } of subscriptions) {
+					const idempotencyKey =
+						yield* buildPackageEventSubscriptionIdempotencyKey({
+							sourcePackageId: message.source.packageId,
+							subscriberPackageId: savedPackage.id,
+							topic: message.topic,
+							idempotencyKey: message.idempotencyKey,
+						})
+					const response = yield* invokePackageSubscription({
+						env: input.env,
+						baseUrl: input.baseUrl,
+						savedPackage,
+						topic: message.topic,
+						params: envelope,
+						idempotencyKey,
+						source: `package:${message.source.kodyId}`,
+						actorTokenId: `${internalPackageEventSubscriptionTokenId}:${message.source.packageId}`,
+						request: packageEventRequestSource(message),
+						runtimeInvokeDepth: message.invokeDepth,
+						resourceEventDepth: message.resourceEventDepth,
+						waitUntil: input.waitUntil,
+					})
+					const retryableCode =
+						readPreExecutionPackageInvocationInfrastructureCode(response)
+					if (retryableCode) {
+						retryableInfrastructureErrors.push(
+							new Error(
+								`Retryable package invocation infrastructure response: ${retryableCode}.`,
+							),
+						)
+					}
+					const replayed =
+						(response.body['idempotency'] as { replayed?: unknown } | undefined)
+							?.replayed === true
+					const status =
+						response.status >= 200 && response.status < 400
+							? replayed
+								? 'replayed'
+								: 'completed'
+							: 'failed'
+					subscribers.push({
+						packageId: savedPackage.id,
+						kodyId: savedPackage.kodyId,
+						handler: subscription.handler,
+						status,
+						...(status === 'failed'
+							? { error: readInvocationError(response) }
+							: {}),
+					})
+				}
+			}),
+		),
+	)
 	// Runs before the incomplete-dispatch throw so MCP subscribers are not
 	// held hostage by a package subscriber's infrastructure retry; a queue
 	// redelivery re-sends with the same eventId for receiver dedupe.
@@ -401,9 +406,9 @@ export function createRunPackageEventTools(input: {
 		)
 		if (known) return known
 		const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
-					userId: ownerIdFromCaller(input.callerContext),
-					packageId,
-				})
+			userId: ownerIdFromCaller(input.callerContext),
+			packageId,
+		})
 		if (!savedPackage) {
 			return yield* Effect.fail(
 				new Error(
@@ -486,11 +491,11 @@ const dispatchPackageEventEffect = Effect.fn(
 	}
 	const packageOwnerId = ownerIdFromCaller(input.callerContext)
 	const sourceManifest = yield* loadServingPackageManifestBySourceId({
-				env: input.env,
-				baseUrl: input.baseUrl,
-				userId: packageOwnerId,
-				sourceId,
-			})
+		env: input.env,
+		baseUrl: input.baseUrl,
+		userId: packageOwnerId,
+		sourceId,
+	})
 	const declaredEvent = listPackageEmittedEvents(sourceManifest.manifest).find(
 		(event) => event.topic === request.topic,
 	)
@@ -750,27 +755,27 @@ export const invokePackageSubscription = Effect.fn(
 	const orgId = input.savedPackage.userId
 	const scope = subscriptionEnablerScope(input.request)
 	const plan = yield* planEnablementRuns({
-			env: input.env,
-			orgId,
-			packageId: input.savedPackage.id,
-			trigger: {
-				kind: 'subscription',
-				instanceId: input.savedPackage.id,
-				triggerName: topic,
-			},
-			onlyEnablerId: scope?.onlyEnablerId,
-			enablerIds: input.enablerIds,
-			...(input.request.kind === 'inbound-email'
-				? {
-						inboundSender: {
-							sender: input.request.sender,
-							fromAddress: input.inboundFromAddress ?? null,
-							authenticated: input.inboundFromAuthenticated === true,
-						},
-					}
-				: {}),
-			audience: input.audience,
-		})
+		env: input.env,
+		orgId,
+		packageId: input.savedPackage.id,
+		trigger: {
+			kind: 'subscription',
+			instanceId: input.savedPackage.id,
+			triggerName: topic,
+		},
+		onlyEnablerId: scope?.onlyEnablerId,
+		enablerIds: input.enablerIds,
+		...(input.request.kind === 'inbound-email'
+			? {
+					inboundSender: {
+						sender: input.request.sender,
+						fromAddress: input.inboundFromAddress ?? null,
+						authenticated: input.inboundFromAuthenticated === true,
+					},
+				}
+			: {}),
+		audience: input.audience,
+	})
 	const runs = scope ? plan.runs : []
 	if (runs.length === 0) {
 		if (synthetic) {

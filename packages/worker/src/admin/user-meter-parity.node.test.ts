@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
@@ -14,7 +15,7 @@ const mockModule = vi.hoisted(() => ({
 	/** Physical D1 payload recompute; the minimal test DB has no payload tables. */
 	calculateUserD1StorageBytes: vi.fn<
 		typeof EntitlementsService.calculateUserD1StorageBytes
-	>(async () => 0),
+	>(() => Effect.succeed(0)),
 }))
 
 vi.mock('#worker/entitlements/service.ts', async (importOriginal) => {
@@ -115,7 +116,7 @@ test('loadAdminUserMeterParityReport verifies daily, storage, and deletion state
 		userId: ownerIdFromStored(stableUserId),
 	})
 	insertUser(sqlite, { stableUserId })
-	mockModule.calculateUserD1StorageBytes.mockResolvedValue(4096)
+	mockModule.calculateUserD1StorageBytes.mockReturnValue(Effect.succeed(4096))
 	await initializeDailyCounters({
 		meter,
 		counts: {
@@ -187,7 +188,7 @@ test('loadAdminUserMeterParityReport surfaces bootstrap and tombstone mismatch w
 		stableUserId,
 		deletingAt: '2026-08-01T08:00:00.000Z',
 	})
-	mockModule.calculateUserD1StorageBytes.mockResolvedValue(100)
+	mockModule.calculateUserD1StorageBytes.mockReturnValue(Effect.succeed(100))
 	await meterStub.initialize({
 		resource: 'email_sends_per_day',
 		day,
@@ -254,7 +255,7 @@ test('loadAdminUserMeterParityReport accepts a team org owner id', async () => {
 			`INSERT INTO orgs (id, slug, display_name, plan) VALUES (?, ?, ?, ?)`,
 		)
 		.run(teamOrgId, 'acme', 'Acme', 'pro')
-	mockModule.calculateUserD1StorageBytes.mockResolvedValue(0)
+	mockModule.calculateUserD1StorageBytes.mockReturnValue(Effect.succeed(0))
 
 	const report = await runEdge(
 		loadAdminUserMeterParityReport({

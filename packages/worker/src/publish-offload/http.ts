@@ -7,7 +7,6 @@ import {
 	type DeadlineFailure,
 } from '#worker/outbound/typed-failure.ts'
 import {
-	type DeadlineClock,
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
@@ -174,19 +173,18 @@ export function mapPublishBuildRouteFailure(
 }
 
 const listUploadedChunks = Effect.fn('publish-offload.http.listUploadedChunks')(
-	function* (bucket: R2Bucket, buildId: string, clock?: DeadlineClock) {
+	function* (bucket: R2Bucket, buildId: string) {
 		const prefix = publishBuildBlobPrefix(buildId)
 		const chunks: Array<string> = []
 		let cursor: string | undefined
 		do {
 			const page = yield* withDeadline(
-					{
-						label: 'publish_build_blobs.list',
-						timeoutMs: outboundTimeoutMs.r2,
-						clock,
-					},
-					() => bucket.list({ prefix, ...(cursor ? { cursor } : {}) }),
-				)
+				{
+					label: 'publish_build_blobs.list',
+					timeoutMs: outboundTimeoutMs.r2,
+				},
+				() => bucket.list({ prefix, ...(cursor ? { cursor } : {}) }),
+			)
 			for (const object of page.objects)
 				chunks.push(object.key.slice(prefix.length))
 			cursor = page.truncated ? page.cursor : undefined
@@ -231,7 +229,6 @@ export const handlePublishBuildRoute = Effect.fn(
 	request: Request
 	env: Env
 	url: URL
-	clock?: DeadlineClock
 }): Effect.fn.Return<Response, unknown> {
 	const outcome = yield* runPublishBuildRoute(input).pipe(
 		Effect.catch((error) => {
@@ -252,16 +249,14 @@ const runPublishBuildRoute = Effect.fn(
 	request: Request
 	env: Env
 	url: URL
-	clock?: DeadlineClock
 }): Effect.fn.Return<Response | PublishBuildRouteFailure, unknown> {
 	const route = parseRoute(input.request.method, input.url.pathname)
 	if (!route) return { kind: 'route_not_found' }
-	const clock = input.clock
+
 	const row = yield* authenticatePublishBuildTicket({
 		db: input.env.APP_DB,
 		buildId: route.buildId,
 		ticket: bearer(input.request),
-		clock,
 	})
 	if (!row) return { kind: 'invalid_ticket' }
 	const bucket = input.env.REPO_SESSION_BLOBS
@@ -272,7 +267,7 @@ const runPublishBuildRoute = Effect.fn(
 			status: row.status,
 			message: row.message,
 			expires_at: row.expires_at,
-			uploaded_chunks: yield* listUploadedChunks(bucket, row.id, clock),
+			uploaded_chunks: yield* listUploadedChunks(bucket, row.id),
 		})
 	}
 	if (route.kind === 'seal') {
@@ -280,7 +275,6 @@ const runPublishBuildRoute = Effect.fn(
 			request: input.request,
 			env: input.env,
 			row,
-			clock,
 		})
 	}
 	if (row.status !== 'uploading') {
@@ -289,15 +283,17 @@ const runPublishBuildRoute = Effect.fn(
 	const key = publishBuildBlobKey(row.id, route.sha256)
 	// Content-addressed: a retried chunk is already there.
 	const existing = yield* withDeadline(
-			{
-				label: 'publish_build_blob.head',
-				timeoutMs: outboundTimeoutMs.r2,
-				clock,
-			},
-			() => bucket.head(key),
-		)
+		{
+			label: 'publish_build_blob.head',
+			timeoutMs: outboundTimeoutMs.r2,
+		},
+		() => bucket.head(key),
+	)
 	if (existing) return json({ ok: true, sha256: route.sha256 })
-	const read = yield* readRequestBodyUpTo(input.request, publishOffloadLimits.chunkBytes)
+	const read = yield* readRequestBodyUpTo(
+		input.request,
+		publishOffloadLimits.chunkBytes,
+	)
 	if (!read.ok) return { kind: 'chunk_too_large' }
 	const bytes = read.bytes
 	if ((yield* sha256Hex(bytes)) !== route.sha256) {
@@ -308,17 +304,15 @@ const runPublishBuildRoute = Effect.fn(
 		buildId: row.id,
 		sha256: route.sha256,
 		bytes: bytes.byteLength,
-		clock,
 	})
 	if (reserved.kind !== 'reserved') return reserved
 	yield* withDeadline(
-			{
-				label: 'publish_build_blob.put',
-				timeoutMs: outboundTimeoutMs.r2,
-				clock,
-			},
-			() => bucket.put(key, bytes),
-		)
+		{
+			label: 'publish_build_blob.put',
+			timeoutMs: outboundTimeoutMs.r2,
+		},
+		() => bucket.put(key, bytes),
+	)
 	return json({ ok: true, sha256: route.sha256 })
 })
 
@@ -327,14 +321,13 @@ const sealRoute = Effect.fn('publish-offload.http.sealRoute')(
 		request: Request
 		env: Env
 		row: PublishBuildRow
-		clock?: DeadlineClock
 	}): Effect.fn.Return<Response | PublishBuildRouteFailure, unknown> {
-		const { row, clock } = input
+		const { row } = input
 		const bucket = input.env.REPO_SESSION_BLOBS
 		const decoded = yield* decodeJsonRequestBody(input.request, {
-				schema: publishBuildDocumentSchema,
-				maxBytes: publishOffloadLimits.maxSealDocumentBytes,
-			})
+			schema: publishBuildDocumentSchema,
+			maxBytes: publishOffloadLimits.maxSealDocumentBytes,
+		})
 		switch (decoded.kind) {
 			case 'ok':
 				break
@@ -375,7 +368,7 @@ const sealRoute = Effect.fn('publish-offload.http.sealRoute')(
 		if (row.status !== 'uploading') {
 			return { kind: 'not_uploading', status: row.status }
 		}
-		const uploaded = new Set(yield* listUploadedChunks(bucket, row.id, clock))
+		const uploaded = new Set(yield* listUploadedChunks(bucket, row.id))
 		const missing = [...referencedChunks(document)].filter(
 			(chunk) => !uploaded.has(chunk),
 		)
@@ -385,11 +378,10 @@ const sealRoute = Effect.fn('publish-offload.http.sealRoute')(
 			bucket,
 			buildId: row.id,
 			document,
-			clock,
 		})
 		if (sealed) return sealedResponse
 		// Another request moved the build out of `uploading` first.
-		const current = yield* getPublishBuild(input.env.APP_DB, row.id, clock)
+		const current = yield* getPublishBuild(input.env.APP_DB, row.id)
 		if (current && (yield* sealedAs(current))) return sealedResponse
 		return { kind: 'seal_lost_race' }
 	},

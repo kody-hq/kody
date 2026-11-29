@@ -39,7 +39,7 @@ const updateReservedUsernames = Effect.fn(
 )(function* (input: {
 	env: Env
 	request: Request
-	actor: Awaited<ReturnType<typeof requireUserWithRole>>
+	actor: Effect.Success<ReturnType<typeof requireUserWithRole>>
 	usernames: string[]
 	kind: 'add' | 'remove'
 }) {
@@ -47,15 +47,15 @@ const updateReservedUsernames = Effect.fn(
 	const failure = yield* (
 		input.kind === 'add'
 			? addReservedUsernames({
-						env: input.env,
-						usernames,
-						updatedBy: input.actor.mcpUser.userId,
-					})
+					env: input.env,
+					usernames,
+					updatedBy: input.actor.mcpUser.userId,
+				})
 			: removeReservedUsernames({
-						env: input.env,
-						usernames,
-						updatedBy: input.actor.mcpUser.userId,
-					})
+					env: input.env,
+					usernames,
+					updatedBy: input.actor.mcpUser.userId,
+				})
 	).pipe(
 		Effect.as(null),
 		Effect.catch((error) => Effect.succeed({ error })),
@@ -77,22 +77,19 @@ const updateReservedUsernames = Effect.fn(
 	}
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(input.env),
-				category: 'admin',
-				action:
-					input.kind === 'add'
-						? 'reserved_username_add'
-						: 'reserved_username_remove',
-				result: 'success',
-				email: input.actor.email,
-				ip: requestIp,
-				path: '/admin/reserved-usernames',
-				reason: `usernames=${usernames.join(',')}`,
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(input.env),
+		category: 'admin',
+		action:
+			input.kind === 'add'
+				? 'reserved_username_add'
+				: 'reserved_username_remove',
+		result: 'success',
+		email: input.actor.email,
+		ip: requestIp,
+		path: '/admin/reserved-usernames',
+		reason: `usernames=${usernames.join(',')}`,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 
 	return adminOperationResult({ ok: true as const })
 })

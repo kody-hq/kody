@@ -1,7 +1,11 @@
+import * as Duration from 'effect/Duration'
+import {
+	outboundCause,
+	outbound,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	backupFullManifestSignatureAlgorithm,
 	canonicalBackupFullManifestPayload,
@@ -78,30 +82,36 @@ const verifyFullManifestSignature = Effect.fn(
 		return false
 	}
 	const tried = yield* Effect.gen(function* () {
-		const publicKey = yield* legacy('importKey', () =>
-			crypto.subtle.importKey(
-				'spki',
-				decodeBase64(
-					configuration.publicKeySpkiBase64,
-					'manifest verifying public key',
+		const publicKey = yield* outbound(
+			'mailbox-import-media.importKey',
+			() =>
+				crypto.subtle.importKey(
+					'spki',
+					decodeBase64(
+						configuration.publicKeySpkiBase64,
+						'manifest verifying public key',
+					),
+					backupFullManifestSignatureAlgorithm,
+					false,
+					['verify'],
 				),
-				backupFullManifestSignatureAlgorithm,
-				false,
-				['verify'],
-			),
-		)
+			{ timeout: Duration.infinity },
+		).pipe(Effect.mapError(outboundCause))
 		return {
 			done: true as const,
-			value: yield* legacy('verify', () =>
-				crypto.subtle.verify(
-					backupFullManifestSignatureAlgorithm,
-					publicKey,
-					decodeBase64(manifest.signature.value, 'full manifest signature'),
-					new TextEncoder().encode(
-						canonicalBackupFullManifestPayload(manifest.payload),
+			value: yield* outbound(
+				'mailbox-import-media.verify',
+				() =>
+					crypto.subtle.verify(
+						backupFullManifestSignatureAlgorithm,
+						publicKey,
+						decodeBase64(manifest.signature.value, 'full manifest signature'),
+						new TextEncoder().encode(
+							canonicalBackupFullManifestPayload(manifest.payload),
+						),
 					),
-				),
-			),
+				{ timeout: Duration.infinity },
+			).pipe(Effect.mapError(outboundCause)),
 		}
 	}).pipe(
 		recoverThrown(() =>
