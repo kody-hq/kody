@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -21,22 +22,26 @@ function createAuditDb() {
 test('persisted audit events write only the dedicated sink while optional persistence stays optional', async () => {
 	const audit = createAuditDb()
 
-	await logAuditEvent({
-		db: audit.db,
-		category: 'auth',
-		action: 'authenticate',
-		result: 'failure',
-		email: 'Person@Example.com',
-		ip: '192.0.2.1',
-		path: '/login',
-		reason: 'invalid_password',
-	})
-	await logAuditEvent({
-		db: undefined,
-		category: 'account',
-		action: 'profile_view',
-		result: 'success',
-	})
+	await runEdge(
+		logAuditEvent({
+			db: audit.db,
+			category: 'auth',
+			action: 'authenticate',
+			result: 'failure',
+			email: 'Person@Example.com',
+			ip: '192.0.2.1',
+			path: '/login',
+			reason: 'invalid_password',
+		}),
+	)
+	await runEdge(
+		logAuditEvent({
+			db: undefined,
+			category: 'account',
+			action: 'profile_view',
+			result: 'success',
+		}),
+	)
 
 	const query = `SELECT category, action, result, email_hash, ip_hash, path, reason
 		FROM audit_events`
@@ -74,34 +79,40 @@ test('audit writes retry transient errors and report dedicated sink failures', a
 		.fn()
 		.mockRejectedValueOnce(new Error('D1_ERROR: Network connection lost'))
 		.mockResolvedValueOnce({ meta: { changes: 1 } })
-	const retryResult = await logAuditEvent({
-		db: createAuditDbWithRun(transientRun),
-		category: 'account',
-		action: 'transient_retry',
-		result: 'success',
-	})
+	const retryResult = await runEdge(
+		logAuditEvent({
+			db: createAuditDbWithRun(transientRun),
+			category: 'account',
+			action: 'transient_retry',
+			result: 'success',
+		}),
+	)
 	expect(retryResult).toEqual({ persisted: true, failedSinks: [] })
 	expect(transientRun).toHaveBeenCalledTimes(2)
 
-	const failedAuditResult = await logAuditEvent({
-		db: createAuditDbWithRun(() =>
-			Promise.reject(new Error('AUDIT_DB permanent failure')),
-		),
-		category: 'account',
-		action: 'audit_failed',
-		result: 'failure',
-	})
+	const failedAuditResult = await runEdge(
+		logAuditEvent({
+			db: createAuditDbWithRun(() =>
+				Promise.reject(new Error('AUDIT_DB permanent failure')),
+			),
+			category: 'account',
+			action: 'audit_failed',
+			result: 'failure',
+		}),
+	)
 	expect(failedAuditResult).toEqual({
 		persisted: false,
 		failedSinks: ['AUDIT_DB'],
 	})
 
-	const missingBindingResult = await logAuditEvent({
-		db: null,
-		category: 'account',
-		action: 'audit_binding_missing',
-		result: 'failure',
-	})
+	const missingBindingResult = await runEdge(
+		logAuditEvent({
+			db: null,
+			category: 'account',
+			action: 'audit_binding_missing',
+			result: 'failure',
+		}),
+	)
 	expect(missingBindingResult).toEqual({
 		persisted: false,
 		failedSinks: ['AUDIT_DB'],

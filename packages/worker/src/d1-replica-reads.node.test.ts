@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import {
 	allowReplicaReads,
@@ -31,7 +32,7 @@ async function setup(flag: Flag) {
 	const d1 = fakeReplicatedD1(flag)
 	const env = { APP_DB: d1.db } as Env
 	installD1ReplicaReads(env)
-	await refreshD1ReplicaReadRollout(env)
+	await runEdge(refreshD1ReplicaReadRollout(env))
 	d1.served.length = 0
 	return { ...d1, env, real: d1.db }
 }
@@ -62,7 +63,7 @@ async function visit(
 		return {
 			member: row?.member,
 			batchedMember: (batched?.results[0] as { member?: boolean })?.member,
-			setCookie: await d1FreshReadSetCookie(request, env),
+			setCookie: await runEdge(d1FreshReadSetCookie(request, env)),
 			timing: d1RoundTripServerTiming(getRequestContext(request)?.d1),
 		}
 	})
@@ -219,7 +220,7 @@ test('telemetry on a page load leaves no bookmark', async () => {
 		allowReplicaReads(request)
 		await env.APP_DB.prepare('SELECT role').first()
 		await runOnD1Primary(() => env.APP_DB.prepare('UPDATE revoke').run())
-		return d1FreshReadSetCookie(request, env)
+		return runEdge(d1FreshReadSetCookie(request, env))
 	})
 	expect(cookie).toBeUndefined()
 })
@@ -250,19 +251,19 @@ test('a percentage rollout keeps a signed-in browser on one side', async () => {
 test('turning the flag off, or a failed flag read, returns reads to the primary', async () => {
 	const { env, sessions, setFlag, failFlagReads } = await setup(on)
 	setFlag({ enabled: 0, rollout_percent: null })
-	await refreshD1ReplicaReadRollout(env)
+	await runEdge(refreshD1ReplicaReadRollout(env))
 	await visit(env, 'SELECT role')
 	expect(sessions).toEqual([])
 
 	setFlag(on)
-	await refreshD1ReplicaReadRollout(env)
+	await runEdge(refreshD1ReplicaReadRollout(env))
 	await visit(env, 'SELECT role')
 	expect(sessions).toEqual(['first-unconstrained'])
 
 	sessions.length = 0
 	failFlagReads()
 	consoleWarn.mockImplementation(() => {})
-	await refreshD1ReplicaReadRollout(env)
+	await runEdge(refreshD1ReplicaReadRollout(env))
 	expect(consoleWarn).toHaveBeenCalledWith(
 		'D1 replica read rollout was not read:',
 		'Error: D1 is down',
@@ -285,7 +286,7 @@ test('a flag read that never settles is replaced, and cannot set the flag late',
 		expect(sessions).toEqual(['first-unconstrained', 'first-unconstrained'])
 		vi.advanceTimersByTime(31_000)
 		await visit(env, 'SELECT role')
-		await refreshD1ReplicaReadRollout(env)
+		await runEdge(refreshD1ReplicaReadRollout(env))
 		// The stalled read saw the flag on; it settles after its replacement.
 		settleStalled()
 		await Promise.resolve()
@@ -342,15 +343,17 @@ test('a GET that writes after a replica read runs again on the primary', async (
 	const response = await runWithRequestContext(request, async () => {
 		beginD1ReplicaReads(request, env)
 		allowReplicaReads(request)
-		return renderWithReplicaReads(request, async () => {
-			runs++
-			const row = await env.APP_DB.prepare('SELECT role').first<{
-				member: boolean
-			}>()
-			// The stale replica still grants; the write must not follow it.
-			if (row?.member) await env.APP_DB.prepare('UPDATE revoke').run()
-			return new Response(String(row?.member))
-		})
+		return runEdge(
+			renderWithReplicaReads(request, async () => {
+				runs++
+				const row = await env.APP_DB.prepare('SELECT role').first<{
+					member: boolean
+				}>()
+				// The stale replica still grants; the write must not follow it.
+				if (row?.member) await env.APP_DB.prepare('UPDATE revoke').run()
+				return new Response(String(row?.member))
+			}),
+		)
 	})
 	expect(await response.text()).toBe('false')
 	expect(runs).toBe(2)
@@ -372,12 +375,14 @@ test('a GET that writes before reading just uses the primary, once', async () =>
 	await runWithRequestContext(request, async () => {
 		beginD1ReplicaReads(request, env)
 		allowReplicaReads(request)
-		return renderWithReplicaReads(request, async () => {
-			runs++
-			await env.APP_DB.batch([env.APP_DB.prepare('UPDATE revoke')])
-			await env.APP_DB.prepare('SELECT role').first()
-			return new Response('ok')
-		})
+		return runEdge(
+			renderWithReplicaReads(request, async () => {
+				runs++
+				await env.APP_DB.batch([env.APP_DB.prepare('UPDATE revoke')])
+				await env.APP_DB.prepare('SELECT role').first()
+				return new Response('ok')
+			}),
+		)
 	})
 	expect(runs).toBe(1)
 	expect(sessions).toEqual([])
@@ -391,10 +396,12 @@ test('a write after the response has been returned runs on the primary', async (
 	await runWithRequestContext(request, async () => {
 		beginD1ReplicaReads(request, env)
 		allowReplicaReads(request)
-		await renderWithReplicaReads(request, async () => {
-			await env.APP_DB.prepare('SELECT role').first()
-			return new Response('ok')
-		})
+		await runEdge(
+			renderWithReplicaReads(request, async () => {
+				await env.APP_DB.prepare('SELECT role').first()
+				return new Response('ok')
+			}),
+		)
 		await env.APP_DB.prepare('UPDATE revoke').run()
 		await env.APP_DB.prepare('SELECT role').first()
 	})
@@ -416,13 +423,15 @@ test('telemetry marked for the primary writes there without a second run', async
 	await runWithRequestContext(request, async () => {
 		beginD1ReplicaReads(request, env)
 		allowReplicaReads(request)
-		return renderWithReplicaReads(request, async () => {
-			runs++
-			await env.APP_DB.prepare('SELECT role').first()
-			await runOnD1Primary(() => env.APP_DB.prepare('UPDATE revoke').run())
-			await env.APP_DB.prepare('SELECT role').first()
-			return new Response('ok')
-		})
+		return runEdge(
+			renderWithReplicaReads(request, async () => {
+				runs++
+				await env.APP_DB.prepare('SELECT role').first()
+				await runOnD1Primary(() => env.APP_DB.prepare('UPDATE revoke').run())
+				await env.APP_DB.prepare('SELECT role').first()
+				return new Response('ok')
+			}),
+		)
 	})
 	expect(runs).toBe(1)
 	expect(served).toEqual([
@@ -469,20 +478,22 @@ test.each(['first', 'batch', 'caught'] as const)(
 		const response = await runWithRequestContext(request, async () => {
 			beginD1ReplicaReads(request, env)
 			allowReplicaReads(request)
-			return renderWithReplicaReads(request, async () => {
-				runs++
-				const statement = env.APP_DB.prepare('SELECT role')
-				if (call === 'first') await statement.first()
-				else if (call === 'batch') await env.APP_DB.batch([statement])
-				else {
-					try {
-						await statement.first()
-					} catch {
-						return new Response('error page', { status: 500 })
+			return runEdge(
+				renderWithReplicaReads(request, async () => {
+					runs++
+					const statement = env.APP_DB.prepare('SELECT role')
+					if (call === 'first') await statement.first()
+					else if (call === 'batch') await env.APP_DB.batch([statement])
+					else {
+						try {
+							await statement.first()
+						} catch {
+							return new Response('error page', { status: 500 })
+						}
 					}
-				}
-				return new Response('ok')
-			})
+					return new Response('ok')
+				}),
+			)
 		})
 		expect(await response.text()).toBe('ok')
 		expect(runs).toBe(2)
@@ -508,7 +519,7 @@ test('each request that read a replica writes one countable point', async () => 
 		return runWithRequestContext(request, async () => {
 			beginD1ReplicaReads(request, env)
 			allowReplicaReads(request)
-			return renderWithReplicaReads(request, work)
+			return runEdge(renderWithReplicaReads(request, work))
 		})
 	}
 
@@ -549,16 +560,18 @@ test('a document error counts only when the primary rerun still fails', async ()
 		return runWithRequestContext(request, async () => {
 			beginD1ReplicaReads(request, env)
 			allowReplicaReads(request)
-			return renderWithReplicaReads(request, async () => {
-				try {
-					await env.APP_DB.prepare('SELECT role').first()
-					if (primaryFails) throw new Error('loader failed')
-					return new Response('ok')
-				} catch (error) {
-					logDocumentErrors([{ status: 'error', routeId: '/$handle', error }])
-					return new Response('error page', { status: 500 })
-				}
-			})
+			return runEdge(
+				renderWithReplicaReads(request, async () => {
+					try {
+						await env.APP_DB.prepare('SELECT role').first()
+						if (primaryFails) throw new Error('loader failed')
+						return new Response('ok')
+					} catch (error) {
+						logDocumentErrors([{ status: 'error', routeId: '/$handle', error }])
+						return new Response('error page', { status: 500 })
+					}
+				}),
+			)
 		})
 	}
 

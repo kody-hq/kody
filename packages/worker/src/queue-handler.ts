@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { handleDeadLetterQueueBatch } from '#worker/dead-letter/consumer.ts'
 import { resolveDeadLetterQueue } from '#worker/dead-letter/queues.ts'
 import {
@@ -73,46 +75,62 @@ function resolveWorkerQueue(batchQueue: string): KnownWorkerQueue | null {
 	return null
 }
 
-export async function handleQueueBatch(
-	batch: MessageBatch<unknown>,
-	env: Env,
-	ctx: ExecutionContext,
-) {
-	const deadLetterQueue = resolveDeadLetterQueue(batch.queue)
-	if (deadLetterQueue) {
-		await handleDeadLetterQueueBatch(batch, env, deadLetterQueue)
-		return
-	}
-	const kind = resolveWorkerQueue(batch.queue)
-	switch (kind) {
-		case 'email-delivery':
-			await handleEmailDeliveryQueue(batch, env, ctx)
+export const handleQueueBatch = Effect.fn('queueHandler.handleQueueBatch')(
+	function* (batch: MessageBatch<unknown>, env: Env, ctx: ExecutionContext) {
+		const deadLetterQueue = resolveDeadLetterQueue(batch.queue)
+		if (deadLetterQueue) {
+			yield* legacy('handleDeadLetterQueueBatch', () =>
+				handleDeadLetterQueueBatch(batch, env, deadLetterQueue),
+			)
 			return
-		case 'artifacts-repo-events':
-			await handleArtifactsRepoEventsQueue(batch, env, ctx)
-			return
-		case 'platform-feedback':
-			await handlePlatformFeedbackDispatchQueue(batch, env, ctx)
-			return
-		case 'community-activity':
-			await handleCommunityActivityDispatchQueue(batch, env, ctx)
-			return
-		case 'community-listing-published':
-			await handleCommunityListingPublishedDispatchQueue(batch, env, ctx)
-			return
-		case 'package-events':
-			await handlePackageEventsDispatchQueue(batch, env, ctx)
-			return
-		case 'webhook':
-			await handleWebhookDispatchQueue(batch, env)
-			return
-		case null:
-			console.error('unknown-worker-queue', { queue: batch.queue })
-			batch.retryAll({ delaySeconds: unknownQueueRetryDelaySeconds })
-			return
-		default: {
-			const unhandled: never = kind
-			throw new Error(`Unhandled worker queue ${String(unhandled)}`)
 		}
-	}
-}
+		const kind = resolveWorkerQueue(batch.queue)
+		switch (kind) {
+			case 'email-delivery':
+				yield* legacy('handleEmailDeliveryQueue', () =>
+					handleEmailDeliveryQueue(batch, env, ctx),
+				)
+				return
+			case 'artifacts-repo-events':
+				yield* legacy('handleArtifactsRepoEventsQueue', () =>
+					handleArtifactsRepoEventsQueue(batch, env, ctx),
+				)
+				return
+			case 'platform-feedback':
+				yield* legacy('handlePlatformFeedbackDispatchQueue', () =>
+					handlePlatformFeedbackDispatchQueue(batch, env, ctx),
+				)
+				return
+			case 'community-activity':
+				yield* legacy('handleCommunityActivityDispatchQueue', () =>
+					handleCommunityActivityDispatchQueue(batch, env, ctx),
+				)
+				return
+			case 'community-listing-published':
+				yield* legacy('handleCommunityListingPublishedDispatchQueue', () =>
+					handleCommunityListingPublishedDispatchQueue(batch, env, ctx),
+				)
+				return
+			case 'package-events':
+				yield* legacy('handlePackageEventsDispatchQueue', () =>
+					handlePackageEventsDispatchQueue(batch, env, ctx),
+				)
+				return
+			case 'webhook':
+				yield* legacy('handleWebhookDispatchQueue', () =>
+					handleWebhookDispatchQueue(batch, env),
+				)
+				return
+			case null:
+				console.error('unknown-worker-queue', { queue: batch.queue })
+				batch.retryAll({ delaySeconds: unknownQueueRetryDelaySeconds })
+				return
+			default: {
+				const unhandled: never = kind
+				return yield* Effect.fail(
+					new Error(`Unhandled worker queue ${String(unhandled)}`),
+				)
+			}
+		}
+	},
+)

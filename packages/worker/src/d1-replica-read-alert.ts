@@ -1,3 +1,12 @@
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Result from 'effect/Result'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { firstPartyOrgIds } from '#worker/first-party-orgs.ts'
 import { d1ReplicaReadsFlagKey } from '#worker/d1-replica-reads.ts'
@@ -234,19 +243,25 @@ export type D1ReplicaReadAlertResult =
 
 function parseState(raw: string | null): D1ReplicaReadAlertState | null {
 	if (!raw) return null
-	try {
-		const value = JSON.parse(raw) as Partial<D1ReplicaReadAlertState>
-		return typeof value.incidentKey === 'string' &&
-			typeof value.notifiedAt === 'number' &&
-			typeof value.lastBreachAt === 'number'
-			? (value as D1ReplicaReadAlertState)
-			: null
-	} catch {
-		console.warn(
-			'd1-replica-read-alert-state-unreadable: incident key and cooldown start over',
-		)
-		return null
-	}
+	const parsed = Result.try({
+		try: () => JSON.parse(raw) as Partial<D1ReplicaReadAlertState>,
+		catch: (error) => error,
+	})
+	return Result.match(parsed, {
+		onSuccess: (value) => {
+			return typeof value.incidentKey === 'string' &&
+				typeof value.notifiedAt === 'number' &&
+				typeof value.lastBreachAt === 'number'
+				? (value as D1ReplicaReadAlertState)
+				: null
+		},
+		onFailure: () => {
+			console.warn(
+				'd1-replica-read-alert-state-unreadable: incident key and cooldown start over',
+			)
+			return null
+		},
+	})
 }
 
 /**
@@ -255,16 +270,18 @@ function parseState(raw: string | null): D1ReplicaReadAlertState | null {
  * threshold trips. The event carries the factory card to file; a sustained
  * spike keeps one incident key and re-sends at most once per cooldown.
  */
-export async function checkD1ReplicaReadsAndAlert(input: {
+export const checkD1ReplicaReadsAndAlert = Effect.fn(
+	'd1ReplicaReadAlert.checkD1ReplicaReadsAndAlert',
+)(function* (input: {
 	env: D1ReplicaReadAlertEnv
 	now?: Date
-}): Promise<D1ReplicaReadAlertResult> {
+}): Effect.fn.Return<D1ReplicaReadAlertResult, unknown> {
 	const accountId = input.env.CLOUDFLARE_ACCOUNT_ID?.trim()
 	const apiToken = input.env.CLOUDFLARE_API_TOKEN?.trim()
 	if (!input.env.D1_REPLICA_READ_EVENTS || !accountId || !apiToken) {
 		return { status: 'skipped', reason: 'missing-analytics-config' }
 	}
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const windowEnd = new Date(Math.floor(now.getTime() / 60_000) * 60_000)
 	const windowStart = new Date(
 		windowEnd.getTime() - d1ReplicaReadAlertWindowMinutes * 60_000,
@@ -280,53 +297,71 @@ export async function checkD1ReplicaReadsAndAlert(input: {
 		windowStart,
 		windowEnd,
 	}
-	let counts: D1ReplicaReadCounts
-	try {
-		counts = parseD1ReplicaReadTotals(
-			await queryAnalyticsEngineSql({
-				...query,
-				query: buildD1ReplicaReadTotalsQuery(window),
-			}),
-		)
-	} catch (error) {
-		console.warn('d1-replica-read-alert-query-failed', error)
+	const totals = yield* legacy('queryAnalyticsEngineSql.totals', () =>
+		queryAnalyticsEngineSql<
+			Parameters<typeof parseD1ReplicaReadTotals>[0][number]
+		>({ ...query, query: buildD1ReplicaReadTotalsQuery(window) }),
+	).pipe(Effect.map(parseD1ReplicaReadTotals), Effect.result)
+	if (Result.isFailure(totals)) {
+		console.warn('d1-replica-read-alert-query-failed', totals.failure)
 		return { status: 'skipped', reason: 'query_failed' }
 	}
+	const counts = totals.success
 
 	const kv = input.env.BUNDLE_ARTIFACTS_KV
 	const decision = decideD1ReplicaReadAlert({
 		counts,
-		state: parseState(kv ? await kv.get(d1ReplicaReadAlertKvKey) : null),
+		state: parseState(
+			kv
+				? yield* outbound(
+						'd1ReplicaReadAlert.checkD1ReplicaReadsAndAlert.get',
+						() => kv.get(d1ReplicaReadAlertKvKey),
+						{ timeout: Duration.infinity },
+					).pipe(Effect.mapError(outboundCause))
+				: null,
+		),
 		now: windowEnd,
 	})
 	const { retryRatePercent } = decision
 	if (decision.action === 'below_threshold') {
 		return { status: 'below_threshold', retryRatePercent, ...counts }
 	}
-	const saveState = async () => {
-		await kv?.put(d1ReplicaReadAlertKvKey, JSON.stringify(decision.nextState), {
-			expirationTtl: (d1ReplicaReadAlertCooldownMinutes + 60) * 60,
-		})
-	}
+	const saveState = () =>
+		kv
+			? outbound(
+					'd1ReplicaAlert.saveState',
+					() =>
+						kv.put(
+							d1ReplicaReadAlertKvKey,
+							JSON.stringify(decision.nextState),
+							{
+								expirationTtl: (d1ReplicaReadAlertCooldownMinutes + 60) * 60,
+							},
+						),
+					{ timeout: Duration.infinity },
+				).pipe(Effect.mapError(outboundCause), Effect.asVoid)
+			: Effect.void
 	if (decision.action === 'cooldown') {
-		await saveState()
+		yield* saveState()
 		return { status: 'cooldown', retryRatePercent, ...counts }
 	}
 
-	let colos: Array<D1ReplicaReadColo> = []
-	try {
-		colos = parseD1ReplicaReadColos(
-			await queryAnalyticsEngineSql({
-				...query,
-				query: buildD1ReplicaReadColoQuery(window),
+	const colos = yield* legacy('queryAnalyticsEngineSql.colos', () =>
+		queryAnalyticsEngineSql<
+			Parameters<typeof parseD1ReplicaReadColos>[0][number]
+		>({ ...query, query: buildD1ReplicaReadColoQuery(window) }),
+	).pipe(
+		Effect.map(parseD1ReplicaReadColos),
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				console.warn(
+					'd1-replica-read-alert-colo-query-failed: the card omits the colo breakdown',
+					error,
+				)
+				return [] as Array<D1ReplicaReadColo>
 			}),
-		)
-	} catch (error) {
-		console.warn(
-			'd1-replica-read-alert-colo-query-failed: the card omits the colo breakdown',
-			error,
-		)
-	}
+		),
+	)
 	const event = buildD1ReplicaReadAlertEvent({
 		counts,
 		colos,
@@ -336,9 +371,8 @@ export async function checkD1ReplicaReadsAndAlert(input: {
 		windowStart,
 		windowEnd,
 	})
-	let delivered = false
-	try {
-		const responses = await dispatchAdminPackageSubscriptionEvent({
+	const notified = yield* legacy('dispatchAdminPackageSubscriptionEvent', () =>
+		dispatchAdminPackageSubscriptionEvent({
 			env: input.env,
 			baseUrl: getAppBaseUrl({ env: input.env }),
 			topic: d1ReplicaReadAlertTopic,
@@ -349,21 +383,23 @@ export async function checkD1ReplicaReadsAndAlert(input: {
 			actorTokenId: 'internal:d1-replica-read-alert-subscriptions',
 			// The kody org's @kody/kody-factory turns the event into a card.
 			additionalOwnerIds: firstPartyOrgIds(input.env),
-		})
-		delivered = responses.some(
-			(response) => response && response.status >= 200 && response.status < 400,
-		)
-	} catch (error) {
-		console.warn('d1-replica-read-alert-notification-failed', error)
+		}),
+	).pipe(Effect.result)
+	if (Result.isFailure(notified)) {
+		console.warn('d1-replica-read-alert-notification-failed', notified.failure)
 		return { status: 'skipped', reason: 'notify_failed' }
 	}
+	const delivered = notified.success.some(
+		(response: Response | null) =>
+			response && response.status >= 200 && response.status < 400,
+	)
 	if (!delivered) {
 		console.warn(
 			'd1-replica-read-alert-notification-failed: no subscribed handler accepted the event, cooldown not started',
 		)
 		return { status: 'skipped', reason: 'notify_failed' }
 	}
-	await saveState()
+	yield* saveState()
 	console.warn('d1-replica-read-alerted', {
 		window_minutes: event.window_minutes,
 		replica_reads: event.replica_reads,
@@ -374,4 +410,4 @@ export async function checkD1ReplicaReadsAndAlert(input: {
 		triggers: event.triggers,
 	})
 	return { status: 'notified', retryRatePercent, ...counts }
-}
+})

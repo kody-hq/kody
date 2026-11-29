@@ -1,6 +1,9 @@
+// effect-edge: Cloudflare Worker fetch handler
 import { FileRoom } from '#worker/files/room.ts'
 import { FileStore } from '#worker/files/store.ts'
 import * as Sentry from '@sentry/cloudflare'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import {
 	buildPlatformWorkerHealth,
 	platformWorkerHealthPath,
@@ -53,27 +56,31 @@ export {
 	PackageAppRuntimeBridge,
 }
 
+function fetchPlatformWorkerRequest(request: Request, env: Env) {
+	const url = new URL(request.url)
+
+	const nonCanonicalHost = refuseNonCanonicalProductionHost({
+		request,
+		env,
+		allowedHealthPath: platformWorkerHealthPath,
+	})
+	if (nonCanonicalHost) return nonCanonicalHost
+
+	if (url.pathname === platformWorkerHealthPath) {
+		return Response.json(
+			buildPlatformWorkerHealth({
+				commitSha: (env as { APP_COMMIT_SHA?: string }).APP_COMMIT_SHA,
+				cookieSecretConfigured: Boolean(env.COOKIE_SECRET?.trim()),
+			}),
+		)
+	}
+
+	return new Response('Not Found', { status: 404 })
+}
+
 const platformWorkerHandler = {
-	async fetch(request: Request, env: Env) {
-		const url = new URL(request.url)
-
-		const nonCanonicalHost = refuseNonCanonicalProductionHost({
-			request,
-			env,
-			allowedHealthPath: platformWorkerHealthPath,
-		})
-		if (nonCanonicalHost) return nonCanonicalHost
-
-		if (url.pathname === platformWorkerHealthPath) {
-			return Response.json(
-				buildPlatformWorkerHealth({
-					commitSha: (env as { APP_COMMIT_SHA?: string }).APP_COMMIT_SHA,
-					cookieSecretConfigured: Boolean(env.COOKIE_SECRET?.trim()),
-				}),
-			)
-		}
-
-		return new Response('Not Found', { status: 404 })
+	fetch(request: Request, env: Env) {
+		return runEdge(Effect.sync(() => fetchPlatformWorkerRequest(request, env)))
 	},
 } satisfies ExportedHandler<Env>
 

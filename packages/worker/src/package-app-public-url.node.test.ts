@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { dirname, join } from 'node:path'
@@ -129,11 +130,13 @@ function createEnv(input?: {
 test('resolvePublicPackageAppLocation uses a verified custom domain when present', async () => {
 	const env = createEnv({ withHostname: 'verified' })
 	await expect(
-		resolvePublicPackageAppLocation({
-			env,
-			username: 'pkg-owner',
-			kodyId: 'demo',
-		}),
+		runEdge(
+			resolvePublicPackageAppLocation({
+				env,
+				username: 'pkg-owner',
+				kodyId: 'demo',
+			}),
+		),
 	).resolves.toEqual({
 		hostedUrl: 'https://app.example.com/',
 		appBasePath: '',
@@ -143,11 +146,13 @@ test('resolvePublicPackageAppLocation uses a verified custom domain when present
 test('resolvePublicPackageAppLocation falls back to kody.run when only pending hostnames exist', async () => {
 	const env = createEnv({ withHostname: 'pending' })
 	await expect(
-		resolvePublicPackageAppLocation({
-			env,
-			username: 'pkg-owner',
-			kodyId: 'demo',
-		}),
+		runEdge(
+			resolvePublicPackageAppLocation({
+				env,
+				username: 'pkg-owner',
+				kodyId: 'demo',
+			}),
+		),
 	).resolves.toEqual({
 		hostedUrl: 'https://demo--pkg-owner.kody.run/',
 		appBasePath: '',
@@ -157,11 +162,13 @@ test('resolvePublicPackageAppLocation falls back to kody.run when only pending h
 test('resolvePublicPackageAppLocation falls back to kody.run when no custom hostname exists', async () => {
 	const env = createEnv({ withHostname: 'none' })
 	await expect(
-		resolvePublicPackageAppLocation({
-			env,
-			username: 'pkg-owner',
-			kodyId: 'demo',
-		}),
+		runEdge(
+			resolvePublicPackageAppLocation({
+				env,
+				username: 'pkg-owner',
+				kodyId: 'demo',
+			}),
+		),
 	).resolves.toEqual({
 		hostedUrl: 'https://demo--pkg-owner.kody.run/',
 		appBasePath: '',
@@ -172,19 +179,21 @@ test('resolvePackageAppRunLocations loads every run package in one query and giv
 	const queries: Array<string> = []
 	const env = createEnv({ withHostname: 'verified', queries })
 	await expect(
-		resolvePackageAppRunLocations({
-			env,
-			baseUrl: 'https://kody.codes',
-			packageIds: [
-				'pkg-demo',
-				'pkg-plain',
-				'pkg-demo',
-				'pkg-no-app',
-				'pkg-deleted',
-				'pkg-missing',
-				'pkg-plain',
-			],
-		}),
+		runEdge(
+			resolvePackageAppRunLocations({
+				env,
+				baseUrl: 'https://kody.codes',
+				packageIds: [
+					'pkg-demo',
+					'pkg-plain',
+					'pkg-demo',
+					'pkg-no-app',
+					'pkg-deleted',
+					'pkg-missing',
+					'pkg-plain',
+				],
+			}),
+		),
 	).resolves.toEqual({
 		'pkg-demo': { hostedUrl: 'https://app.example.com/', appBasePath: '' },
 		'pkg-plain': {
@@ -207,11 +216,13 @@ test('resolvePackageAppRunLocations chunks large package id lists under the boun
 		...Array.from({ length: 120 }, (_, index) => `pkg-missing-${index}`),
 		'pkg-demo',
 	]
-	const locations = await resolvePackageAppRunLocations({
-		env,
-		baseUrl: 'https://kody.codes',
-		packageIds,
-	})
+	const locations = await runEdge(
+		resolvePackageAppRunLocations({
+			env,
+			baseUrl: 'https://kody.codes',
+			packageIds,
+		}),
+	)
 	expect(Object.keys(locations)).toHaveLength(packageIds.length)
 	expect(locations['pkg-demo']).toEqual({
 		hostedUrl: 'https://demo--pkg-owner.kody.run/',
@@ -224,12 +235,14 @@ test('resolvePackageAppRunLocations chunks large package id lists under the boun
 
 test('resolvePublicPackageAppLocation never links the shared owner host path address', async () => {
 	const env = createEnv({ withHostname: 'none' })
-	const location = await resolvePublicPackageAppLocation({
-		env,
-		username: 'pkg-owner',
-		kodyId: 'demo',
-		restPath: '/inbox',
-	})
+	const location = await runEdge(
+		resolvePublicPackageAppLocation({
+			env,
+			username: 'pkg-owner',
+			kodyId: 'demo',
+			restPath: '/inbox',
+		}),
+	)
 	expect(location?.hostedUrl).toBe('https://demo--pkg-owner.kody.run/inbox')
 	expect(location?.hostedUrl).not.toMatch(/^https:\/\/pkg-owner\.kody\.run\//)
 	expect(location?.hostedUrl).not.toContain('/packages/')

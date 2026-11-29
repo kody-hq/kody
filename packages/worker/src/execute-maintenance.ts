@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { exports as workerExports } from 'cloudflare:workers'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { createExecuteExecutor } from '#mcp/executor.ts'
@@ -22,13 +24,19 @@ const executeSmokeProviders = [
 export const executeSmokeScope = 'origin-only' as const
 export const executeSmokeProves = 'origin-kody-fetch-gateway' as const
 
-export async function runExecuteSmokeCheck(env: Env) {
+export const runExecuteSmokeCheck = Effect.fn(
+	'executeMaintenance.runExecuteSmokeCheck',
+)(function* (env: Env) {
 	if (!env.LOADER) {
-		throw new Error('Execute smoke check requires the LOADER binding.')
+		return yield* Effect.fail(
+			new Error('Execute smoke check requires the LOADER binding.'),
+		)
 	}
 	if (!workerExports?.KodyFetchGateway) {
-		throw new Error(
-			'Execute smoke check requires the KodyFetchGateway worker export.',
+		return yield* Effect.fail(
+			new Error(
+				'Execute smoke check requires the KodyFetchGateway worker export.',
+			),
 		)
 	}
 
@@ -45,15 +53,19 @@ export async function runExecuteSmokeCheck(env: Env) {
 		},
 		timeoutMs: 10_000,
 	})
-	const result = await executor.execute(executeSmokeCode, [
-		...executeSmokeProviders,
-	])
+	const result = yield* legacy('executor.execute', () =>
+		executor.execute(executeSmokeCode, [...executeSmokeProviders]),
+	)
 	if (result.error) {
-		throw new Error(`Execute smoke check failed: ${result.error}`)
+		return yield* Effect.fail(
+			new Error(`Execute smoke check failed: ${result.error}`),
+		)
 	}
 	if (result.result !== 42) {
-		throw new Error(
-			`Execute smoke check returned unexpected result: ${getErrorMessage(result.result)}`,
+		return yield* Effect.fail(
+			new Error(
+				`Execute smoke check returned unexpected result: ${getErrorMessage(result.result)}`,
+			),
 		)
 	}
 	return {
@@ -62,16 +74,13 @@ export async function runExecuteSmokeCheck(env: Env) {
 		proves: executeSmokeProves,
 		notMcpExecute: true,
 	}
-}
+})
 
-export async function handleExecuteSmokeRequest(
-	request: Request,
-	env: Env,
-): Promise<Response> {
+export function handleExecuteSmokeRequest(request: Request, env: Env) {
 	return handleSecretMaintenanceRequest({
 		request,
 		secret: env.CAPABILITY_REINDEX_SECRET,
 		notConfiguredMessage: 'Origin-only execute smoke check is not configured',
-		run: async () => await runExecuteSmokeCheck(env),
+		run: () => runExecuteSmokeCheck(env),
 	})
 }

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 
 const createExecuteExecutorMock = vi.hoisted(() => vi.fn())
@@ -29,7 +30,7 @@ test('runExecuteSmokeCheck executes trivial code through the origin gateway and 
 		LOADER: {},
 	} as Env
 
-	await expect(runExecuteSmokeCheck(env)).resolves.toEqual({
+	await expect(runEdge(runExecuteSmokeCheck(env))).resolves.toEqual({
 		result: 42,
 		scope: executeSmokeScope,
 		proves: executeSmokeProves,
@@ -66,22 +67,26 @@ test('handleExecuteSmokeRequest enforces auth and reports origin-only smoke resu
 		LOADER: {},
 	} as Env
 
-	const unauthorized = await handleExecuteSmokeRequest(
-		new Request('https://example.com/__maintenance/execute-smoke', {
-			method: 'POST',
-		}),
-		env,
+	const unauthorized = await runEdge(
+		handleExecuteSmokeRequest(
+			new Request('https://example.com/__maintenance/execute-smoke', {
+				method: 'POST',
+			}),
+			env,
+		),
 	)
 	expect(unauthorized.status).toBe(401)
 
-	const success = await handleExecuteSmokeRequest(
-		new Request('https://example.com/__maintenance/execute-smoke', {
-			method: 'POST',
-			headers: {
-				Authorization: 'Bearer secret',
-			},
-		}),
-		env,
+	const success = await runEdge(
+		handleExecuteSmokeRequest(
+			new Request('https://example.com/__maintenance/execute-smoke', {
+				method: 'POST',
+				headers: {
+					Authorization: 'Bearer secret',
+				},
+			}),
+			env,
+		),
 	)
 	expect(success.status).toBe(200)
 	await expect(success.json()).resolves.toEqual({

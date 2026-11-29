@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 import { isolateMemo } from '#worker/isolate-memo.ts'
 /**
  * `@babel/parser` loads from the deferred
@@ -15,12 +17,11 @@ type ParserPlugin = import('@babel/parser').ParserPlugin
  * sync parse functions. Code that parses many files in a sync walk awaits
  * this once and passes the parser down.
  */
-export const loadModuleSourceParser: () => Promise<ModuleSourceParser> =
-	isolateMemo(() =>
-		import('./node_modules/.kody-generated/module-source-parser.mjs').then(
-			(module) => createModuleSourceParser(module.parse),
-		),
-	)
+export const loadModuleSourceParser = isolateMemo(() =>
+	import('./node_modules/.kody-generated/module-source-parser.mjs').then(
+		(module) => createModuleSourceParser(module.parse),
+	),
+)
 
 export type ModuleAstNode = {
 	type: string
@@ -61,12 +62,15 @@ export function moduleSourceParserPlugins(filePath?: string | null) {
 	}
 }
 
-export async function parseModuleSource(
-	source: string,
-	options?: { filePath?: string | null },
-) {
-	return (await loadModuleSourceParser()).parseModuleSource(source, options)
-}
+export const parseModuleSource = Effect.fn('moduleSource.parseModuleSource')(
+	function* (source: string, options?: { filePath?: string | null }) {
+		const parser = yield* loadModuleSourceParser()
+		return yield* Effect.try({
+			try: () => parser.parseModuleSource(source, options),
+			catch: (error) => error,
+		})
+	},
+)
 
 export type ModuleSourceParseError = {
 	/** 1-based line. */
@@ -102,11 +106,15 @@ const fallbackParserPlugins: Array<ParserPlugin[]> = [
  * `<T>value` type assertions (a JSX parse error) still yields an AST, and with
  * decorators so decorated classes are scanned instead of skipped.
  */
-export async function parseModuleSourceAllowingTypeAssertions(source: string) {
-	return (
-		await loadModuleSourceParser()
-	).parseModuleSourceAllowingTypeAssertions(source)
-}
+export const parseModuleSourceAllowingTypeAssertions = Effect.fn(
+	'moduleSource.parseModuleSourceAllowingTypeAssertions',
+)(function* (source: string) {
+	const parser = yield* loadModuleSourceParser()
+	return yield* Effect.try({
+		try: () => parser.parseModuleSourceAllowingTypeAssertions(source),
+		catch: (error) => error,
+	})
+})
 
 export type ModuleSourceParser = ReturnType<typeof createModuleSourceParser>
 
@@ -122,22 +130,24 @@ function createModuleSourceParser(parse: BabelParse) {
 		})
 	}
 	function parseModuleSourceAllowingTypeAssertions(source: string) {
-		try {
-			return parseModuleSource(source)
-		} catch (error) {
-			for (const plugins of fallbackParserPlugins) {
-				try {
-					return parse(source, {
+		const first = Result.try({
+			try: () => parseModuleSource(source),
+			catch: (error) => error,
+		})
+		if (Result.isSuccess(first)) return first.success
+		for (const plugins of fallbackParserPlugins) {
+			const next = Result.try({
+				try: () =>
+					parse(source, {
 						sourceType: 'module',
 						plugins,
 						createImportExpressions: true,
-					})
-				} catch {
-					// Try the next plugin set; rethrow the original error if none parse.
-				}
-			}
-			throw error
+					}),
+				catch: (error) => error,
+			})
+			if (Result.isSuccess(next)) return next.success
 		}
+		throw first.failure
 	}
 	return { parseModuleSource, parseModuleSourceAllowingTypeAssertions }
 }
@@ -157,11 +167,13 @@ function getNodeName(node: unknown) {
 	return null
 }
 
-export async function hasTopLevelDefaultExport(source: string) {
+export const hasTopLevelDefaultExport = Effect.fn(
+	'moduleSource.hasTopLevelDefaultExport',
+)(function* (source: string) {
 	if (!source) return false
-	try {
+	return yield* Effect.gen(function* () {
 		const body = getProgramBody(
-			(await parseModuleSource(source)) as unknown as ModuleAstNode,
+			(yield* parseModuleSource(source)) as unknown as ModuleAstNode,
 		)
 		return body.some((statement) => {
 			if (statement.type === 'ExportDefaultDeclaration') return true
@@ -173,7 +185,5 @@ export async function hasTopLevelDefaultExport(source: string) {
 					getNodeName((specifier as ModuleAstNode).exported) === 'default',
 			)
 		})
-	} catch {
-		return false
-	}
-}
+	}).pipe(Effect.orElseSucceed(() => false))
+})

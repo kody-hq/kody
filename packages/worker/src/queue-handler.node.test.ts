@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { packageEventsDispatchQueueName } from '#worker/package-events/dispatch-queue-names.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
@@ -114,7 +115,7 @@ test('worker queue routing isolates known queues and retries unknown queues', as
 	const batches = routes.map(([queue]) => createBatch(queue))
 	const unknownBatch = createBatch('unexpected-queue')
 	for (const batch of [...batches, unknownBatch]) {
-		await handleQueueBatch(batch, env, ctx)
+		await runEdge(handleQueueBatch(batch, env, ctx))
 	}
 
 	expect(routes.map(([, handler]) => handler.mock.calls)).toEqual(
@@ -129,7 +130,7 @@ test('worker queue routing isolates known queues and retries unknown queues', as
 	})
 
 	const previewBatch = createBatch('kody-pr-3155-platform-feedback-dispatch')
-	await handleQueueBatch(previewBatch, env, ctx)
+	await runEdge(handleQueueBatch(previewBatch, env, ctx))
 	expect(mocks.handlePlatformFeedbackDispatchQueue).toHaveBeenCalledTimes(2)
 	expect(mocks.handlePlatformFeedbackDispatchQueue).toHaveBeenLastCalledWith(
 		previewBatch,
@@ -140,7 +141,7 @@ test('worker queue routing isolates known queues and retries unknown queues', as
 	const deadLetterBatch = createBatch(
 		'kody-pr-3155-platform-feedback-dispatch-dlq',
 	)
-	await handleQueueBatch(deadLetterBatch, env, ctx)
+	await runEdge(handleQueueBatch(deadLetterBatch, env, ctx))
 	expect(deadLetterBatch.retryAll).not.toHaveBeenCalled()
 	expect(mocks.handlePlatformFeedbackDispatchQueue).toHaveBeenCalledTimes(2)
 	expect(mocks.handleDeadLetterQueueBatch).toHaveBeenCalledWith(

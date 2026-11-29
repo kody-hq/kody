@@ -1,3 +1,15 @@
+// effect-edge: Durable Object methods and capability callbacks require Promises
+import * as Duration from 'effect/Duration'
+import * as Clock from 'effect/Clock'
+import * as Fiber from 'effect/Fiber'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Result from 'effect/Result'
 import { getSecretAuthorityScope } from '#mcp/secrets/secret-authority.ts'
 import * as Sentry from '@sentry/cloudflare'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -116,13 +128,16 @@ const readOnlyStorageSqlPrefixes = [
  * accounts for its own earlier accepted writes without re-reading.
  */
 export type StorageBytesEntitlementRunCache = {
-	baseline: Promise<{
-		bytes: number
-		storageIds: ReadonlySet<string>
-	}> | null
+	baseline: Effect.Effect<
+		{
+			bytes: number
+			storageIds: ReadonlySet<string>
+		},
+		unknown
+	> | null
 	reservedBytes: number
 	/** Usage outside storage buckets plus each bucket's stored estimate. */
-	usage: Promise<StorageEntitlementUsageSnapshot> | null
+	usage: Effect.Effect<StorageEntitlementUsageSnapshot, unknown> | null
 	/** Bucket sizes measured by this run (in-write results or live probes). */
 	bucketBytes: Map<string, number>
 }
@@ -175,28 +190,34 @@ function runWithinDatabaseLimit<T>(
 	write: () => T,
 ): StorageWriteWithinLimitResult<T> {
 	const previousDatabaseBytes = storage.sql.databaseSize
-	try {
-		const result = storage.transactionSync(() => {
-			const value = write()
-			const databaseBytes = storage.sql.databaseSize
-			if (databaseBytes > maxDatabaseBytes) {
-				throw new StorageWriteLimitExceeded(databaseBytes)
-			}
-			return value
-		})
+	const transaction = Result.try({
+		try: () =>
+			storage.transactionSync(() => {
+				const value = write()
+				const databaseBytes = storage.sql.databaseSize
+				if (databaseBytes > maxDatabaseBytes) {
+					throw new StorageWriteLimitExceeded(databaseBytes)
+				}
+				return value
+			}),
+		catch: (error) => error,
+	})
+	if (Result.isSuccess(transaction)) {
+		const result = transaction.success
 		return {
 			withinLimit: true,
 			result,
 			databaseBytes: storage.sql.databaseSize,
 			previousDatabaseBytes,
 		}
-	} catch (error) {
-		if (!(error instanceof StorageWriteLimitExceeded)) throw error
-		return {
-			withinLimit: false,
-			databaseBytes: error.databaseBytes,
-			previousDatabaseBytes,
-		}
+	}
+	const error = transaction.failure
+
+	if (!(error instanceof StorageWriteLimitExceeded)) throw error
+	return {
+		withinLimit: false,
+		databaseBytes: error.databaseBytes,
+		previousDatabaseBytes,
 	}
 }
 
@@ -268,7 +289,9 @@ export type StorageEstimateResult = {
  *   `'first'` again restarts the replace (idempotent retry of page 1).
  * - Empty `'first'` pages are valid and leave the bucket empty.
  */
-export async function applyImportStoragePage(
+export const applyImportStoragePage = Effect.fn(
+	'storageRunner.applyImportStoragePage',
+)(function* (
 	storage: {
 		deleteAll: () => Promise<void> | void
 		put: (key: string, value: unknown) => Promise<void> | void
@@ -278,38 +301,44 @@ export async function applyImportStoragePage(
 		replacePage: 'first' | 'continue'
 		entries: Array<{ key: string; valueJson: string }>
 	},
-): Promise<{ ok: true; written: number; cleared: boolean }> {
+): Effect.fn.Return<{ ok: true; written: number; cleared: boolean }, unknown> {
 	switch (input.mode) {
 		case 'replace':
 			break
 		default: {
 			const exhaustive: never = input.mode
-			throw new Error(`Unsupported importStorage mode: ${String(exhaustive)}`)
+			return yield* Effect.fail(
+				new Error(`Unsupported importStorage mode: ${String(exhaustive)}`),
+			)
 		}
 	}
-	return await applyReplaceStoragePage(storage, {
+	return yield* applyReplaceStoragePage(storage, {
 		replacePage: input.replacePage,
 		entries: input.entries.map((entry) => ({
 			key: entry.key,
 			read: () => {
-				try {
-					return JSON.parse(entry.valueJson) as unknown
-				} catch {
-					throw new Error(
-						`importStorage received invalid valueJson for key ${normalizeStorageKey(entry.key)}`,
-					)
-				}
+				const parsed = Result.try({
+					try: () => JSON.parse(entry.valueJson) as unknown,
+					catch: () =>
+						new Error(
+							`importStorage received invalid valueJson for key ${normalizeStorageKey(entry.key)}`,
+						),
+				})
+				if (Result.isFailure(parsed)) throw parsed.failure
+				return parsed.success
 			},
 		})),
 	})
-}
+})
 
 /**
  * Same replace protocol as {@link applyImportStoragePage}, but values arrive
  * already structured-cloned over RPC, so Dates, Maps, typed arrays, and other
  * cloneable values survive (JSON would flatten them).
  */
-export async function applyImportStorageValuesPage(
+export const applyImportStorageValuesPage = Effect.fn(
+	'storageRunner.applyImportStorageValuesPage',
+)(function* (
 	storage: {
 		deleteAll: () => Promise<void> | void
 		put: (key: string, value: unknown) => Promise<void> | void
@@ -318,17 +347,19 @@ export async function applyImportStorageValuesPage(
 		replacePage: 'first' | 'continue'
 		entries: Array<{ key: string; value: unknown }>
 	},
-): Promise<{ ok: true; written: number; cleared: boolean }> {
-	return await applyReplaceStoragePage(storage, {
+): Effect.fn.Return<{ ok: true; written: number; cleared: boolean }, unknown> {
+	return yield* applyReplaceStoragePage(storage, {
 		replacePage: input.replacePage,
 		entries: input.entries.map((entry) => ({
 			key: entry.key,
 			read: () => entry.value,
 		})),
 	})
-}
+})
 
-async function applyReplaceStoragePage(
+const applyReplaceStoragePage = Effect.fn(
+	'storageRunner.applyReplaceStoragePage',
+)(function* (
 	storage: {
 		deleteAll: () => Promise<void> | void
 		put: (key: string, value: unknown) => Promise<void> | void
@@ -337,11 +368,11 @@ async function applyReplaceStoragePage(
 		replacePage: 'first' | 'continue'
 		entries: Array<{ key: string; read: () => unknown }>
 	},
-): Promise<{ ok: true; written: number; cleared: boolean }> {
+): Effect.fn.Return<{ ok: true; written: number; cleared: boolean }, unknown> {
 	let cleared = false
 	switch (input.replacePage) {
 		case 'first': {
-			await storage.deleteAll()
+			yield* storageIo('storage.import.deleteAll', () => storage.deleteAll())
 			cleared = true
 			break
 		}
@@ -349,19 +380,21 @@ async function applyReplaceStoragePage(
 			break
 		default: {
 			const exhaustive: never = input.replacePage
-			throw new Error(
-				`Unsupported importStorage replacePage: ${String(exhaustive)}`,
+			return yield* Effect.fail(
+				new Error(
+					`Unsupported importStorage replacePage: ${String(exhaustive)}`,
+				),
 			)
 		}
 	}
 	let written = 0
 	for (const entry of input.entries) {
 		const key = normalizeStorageKey(entry.key)
-		await storage.put(key, entry.read())
+		yield* storageIo('storage.import.put', () => storage.put(key, entry.read()))
 		written += 1
 	}
 	return { ok: true, written, cleared }
-}
+})
 
 export function createExecuteStorageId() {
 	return `exec:${crypto.randomUUID()}`
@@ -390,20 +423,17 @@ export const storageValueNotCloneableMessage =
  * type" and can make a later read of any key look broken.
  */
 export function assertCloneableStorageValue(value: unknown) {
-	try {
-		structuredClone(value)
-	} catch (error) {
-		throw new Error(storageValueNotCloneableMessage, { cause: error })
-	}
+	readCloneableStorageValue(value)
 }
 
 function readCloneableStorageValue(value: unknown) {
 	if (value == null) return null
-	try {
-		return structuredClone(value)
-	} catch (error) {
-		throw new Error(storageValueNotCloneableMessage, { cause: error })
-	}
+	const result = Result.try({
+		try: () => structuredClone(value),
+		catch: (cause) => new Error(storageValueNotCloneableMessage, { cause }),
+	})
+	if (Result.isFailure(result)) throw result.failure
+	return result.success
 }
 
 const storageExportByteEncoder = new TextEncoder()
@@ -413,12 +443,12 @@ function utf8Bytes(value: string) {
 }
 
 function estimateStorageValueJsonBytes(value: unknown) {
-	try {
-		const json = JSON.stringify(value)
-		return json === undefined ? 0 : utf8Bytes(json)
-	} catch {
-		return 0
-	}
+	const result = Result.try({
+		try: () => JSON.stringify(value),
+		catch: () => undefined,
+	})
+	const json = Result.getOrElse(result, () => undefined)
+	return json === undefined ? 0 : utf8Bytes(json)
 }
 
 function normalizePageSize(pageSize: number | undefined) {
@@ -645,154 +675,209 @@ export function assertStorageSqlAllowed(
 	return trimmed
 }
 
-/**
- * Resolves with whichever read fulfills first; rejects with the later
- * failure only when both reject.
- */
-function firstFulfilled<T>(first: Promise<T>, second: Promise<T>) {
-	return new Promise<T>((resolve, reject) => {
-		let rejections = 0
-		const onReject = (error: unknown) => {
-			rejections += 1
-			if (rejections === 2) reject(error)
-		}
-		first.then(resolve, onReject)
-		second.then(resolve, onReject)
-	})
+function withStorageEstimateReadTimeout<T>(
+	read: Effect.Effect<T, unknown>,
+	storageId: string,
+) {
+	return read.pipe(
+		Effect.timeoutOrElse({
+			duration: storageEstimateReadTimeoutMs,
+			orElse: () =>
+				Effect.fail(
+					createStorageEstimateReadError({
+						storageId,
+						attempts: 1,
+						cause: new Error(
+							`Storage estimate read timed out after ${storageEstimateReadTimeoutMs}ms.`,
+						),
+					}),
+				),
+		}),
+	)
 }
 
-async function withStorageEstimateReadTimeout<T>(
-	read: () => Promise<T>,
-	storageId: string,
-): Promise<T> {
-	let timeoutId: ReturnType<typeof setTimeout> | undefined
-	try {
-		return await Promise.race([
-			read(),
-			new Promise<never>((_resolve, reject) => {
-				timeoutId = setTimeout(() => {
-					reject(
-						createStorageEstimateReadError({
-							storageId,
-							attempts: 1,
-							cause: new Error(
-								`Storage estimate read timed out after ${storageEstimateReadTimeoutMs}ms.`,
-							),
-						}),
-					)
-				}, storageEstimateReadTimeoutMs)
-			}),
-		])
-	} finally {
-		if (timeoutId !== undefined) {
-			clearTimeout(timeoutId)
-		}
-	}
+function storageIo<T>(label: string, run: () => PromiseLike<T> | T) {
+	return outbound(label, run, { timeout: Duration.infinity }).pipe(
+		Effect.mapError(outboundCause),
+	)
 }
 
 class StorageRunnerBase extends DurableObject<Env> {
-	async getRecoveryBookmark(input: {
+	getRecoveryBookmark(input: {
 		timestampMs: number
 	}): Promise<{ bookmark: string }> {
-		return await getRecoveryBookmark(this.ctx, input, {
-			environment: this.env,
-		})
+		return runEdge(
+			Effect.gen(
+				function* (
+					this: StorageRunnerBase,
+				): Effect.fn.Return<{ bookmark: string }, unknown> {
+					return yield* legacy('getRecoveryBookmark', () =>
+						getRecoveryBookmark(this.ctx, input, {
+							environment: this.env,
+						}),
+					)
+				}.bind(this),
+			),
+		)
 	}
 
-	async restoreToBookmark(input: {
+	restoreToBookmark(input: {
 		bookmark: string
 	}): Promise<{ undoBookmark: string }> {
-		return await restoreToBookmark(this.ctx, input, {
-			objectKind: 'storage-runner',
-			environment: this.env,
-		})
+		return runEdge(
+			Effect.gen(
+				function* (
+					this: StorageRunnerBase,
+				): Effect.fn.Return<{ undoBookmark: string }, unknown> {
+					return yield* legacy('restoreToBookmark', () =>
+						restoreToBookmark(this.ctx, input, {
+							objectKind: 'storage-runner',
+							environment: this.env,
+						}),
+					)
+				}.bind(this),
+			),
+		)
 	}
 
-	async getValue(input: { key: string }) {
-		const key = normalizeStorageKey(input.key)
-		return {
-			key,
-			value: readCloneableStorageValue(await this.ctx.storage.get(key)),
-		}
+	getValue(input: { key: string }) {
+		return runEdge(
+			Effect.gen(
+				function* (this: StorageRunnerBase) {
+					const key = normalizeStorageKey(input.key)
+					return {
+						key,
+						value: readCloneableStorageValue(
+							yield* storageIo('storage.get', () => this.ctx.storage.get(key)),
+						),
+					}
+				}.bind(this),
+			),
+		)
 	}
 
-	async setValue(input: {
-		key: string
-		value: unknown
-	}): Promise<StorageSetResult> {
-		const key = normalizeStorageKey(input.key)
-		assertCloneableStorageValue(input.value)
-		await this.ctx.storage.put(key, input.value)
-		return { ok: true, key }
+	setValue(input: { key: string; value: unknown }): Promise<StorageSetResult> {
+		return runEdge(
+			Effect.gen(
+				function* (
+					this: StorageRunnerBase,
+				): Effect.fn.Return<StorageSetResult, unknown> {
+					const key = normalizeStorageKey(input.key)
+					assertCloneableStorageValue(input.value)
+					yield* storageIo('storage.put', () =>
+						this.ctx.storage.put(key, input.value),
+					)
+					return { ok: true, key }
+				}.bind(this),
+			),
+		)
 	}
 
-	async setValueWithinLimit(input: {
+	setValueWithinLimit(input: {
 		key: string
 		value: unknown
 		maxDatabaseBytes: number
 	}): Promise<StorageWriteWithinLimitResult<StorageSetResult>> {
-		const key = normalizeStorageKey(input.key)
-		assertCloneableStorageValue(input.value)
-		return runWithinDatabaseLimit(
-			this.ctx.storage,
-			input.maxDatabaseBytes,
-			() => {
-				this.ctx.storage.kv.put(key, input.value)
-				return { ok: true as const, key }
-			},
+		return runEdge(
+			Effect.sync((): StorageWriteWithinLimitResult<StorageSetResult> => {
+				const key = normalizeStorageKey(input.key)
+				assertCloneableStorageValue(input.value)
+				return runWithinDatabaseLimit(
+					this.ctx.storage,
+					input.maxDatabaseBytes,
+					() => {
+						this.ctx.storage.kv.put(key, input.value)
+						return { ok: true as const, key }
+					},
+				)
+			}),
 		)
 	}
 
-	async deleteValue(input: { key: string }): Promise<StorageDeleteResult> {
-		const key = normalizeStorageKey(input.key)
-		const deleted = await this.ctx.storage.delete(key)
-		return {
-			ok: true,
-			key,
-			deleted,
-		}
+	deleteValue(input: { key: string }): Promise<StorageDeleteResult> {
+		return runEdge(
+			Effect.gen(
+				function* (
+					this: StorageRunnerBase,
+				): Effect.fn.Return<StorageDeleteResult, unknown> {
+					const key = normalizeStorageKey(input.key)
+					const deleted = yield* storageIo('storage.delete', () =>
+						this.ctx.storage.delete(key),
+					)
+					return {
+						ok: true,
+						key,
+						deleted,
+					}
+				}.bind(this),
+			),
+		)
 	}
 
-	async clearStorage(): Promise<StorageClearResult> {
-		await this.ctx.storage.deleteAll()
-		return { ok: true }
+	clearStorage(): Promise<StorageClearResult> {
+		return runEdge(
+			Effect.gen(
+				function* (
+					this: StorageRunnerBase,
+				): Effect.fn.Return<StorageClearResult, unknown> {
+					yield* storageIo('storage.deleteAll', () =>
+						this.ctx.storage.deleteAll(),
+					)
+					return { ok: true }
+				}.bind(this),
+			),
+		)
 	}
 
-	async getEstimatedBytes(): Promise<StorageEstimateResult> {
-		return { estimatedBytes: this.ctx.storage.sql.databaseSize }
+	getEstimatedBytes(): Promise<StorageEstimateResult> {
+		return runEdge(
+			Effect.sync((): StorageEstimateResult => {
+				return { estimatedBytes: this.ctx.storage.sql.databaseSize }
+			}),
+		)
 	}
 
-	async listValues(input: {
+	listValues(input: {
 		prefix?: string | null
 		pageSize?: number
 		startAfter?: string | null
 	}): Promise<StorageListResult> {
-		const pageSize = normalizePageSize(input.pageSize)
-		const prefix = input.prefix?.trim() || undefined
-		const startAfter = input.startAfter?.trim() || undefined
-		const listedEntries = await this.ctx.storage.list({
-			...(prefix ? { prefix } : {}),
-			...(startAfter ? { startAfter } : {}),
-			limit: pageSize + 1,
-		})
-		const entries: Array<StorageEntry> = []
-		let nextStartAfter: string | null = null
-		let truncated = false
-		for (const [key, value] of listedEntries) {
-			if (entries.length === pageSize) {
-				truncated = true
-				break
-			}
-			entries.push({ key, value: readCloneableStorageValue(value) })
-			nextStartAfter = key
-		}
-		return {
-			entries,
-			estimatedBytes: this.ctx.storage.sql.databaseSize,
-			truncated,
-			nextStartAfter: truncated ? nextStartAfter : null,
-			pageSize,
-		}
+		return runEdge(
+			Effect.gen(
+				function* (
+					this: StorageRunnerBase,
+				): Effect.fn.Return<StorageListResult, unknown> {
+					const pageSize = normalizePageSize(input.pageSize)
+					const prefix = input.prefix?.trim() || undefined
+					const startAfter = input.startAfter?.trim() || undefined
+					const listedEntries = yield* storageIo('storage.list', () =>
+						this.ctx.storage.list({
+							...(prefix ? { prefix } : {}),
+							...(startAfter ? { startAfter } : {}),
+							limit: pageSize + 1,
+						}),
+					)
+					const entries: Array<StorageEntry> = []
+					let nextStartAfter: string | null = null
+					let truncated = false
+					for (const [key, value] of listedEntries) {
+						if (entries.length === pageSize) {
+							truncated = true
+							break
+						}
+						entries.push({ key, value: readCloneableStorageValue(value) })
+						nextStartAfter = key
+					}
+					return {
+						entries,
+						estimatedBytes: this.ctx.storage.sql.databaseSize,
+						truncated,
+						nextStartAfter: truncated ? nextStartAfter : null,
+						pageSize,
+					}
+				}.bind(this),
+			),
+		)
 	}
 
 	/**
@@ -802,64 +887,76 @@ class StorageRunnerBase extends DurableObject<Env> {
 	 * payload that can exceed Worker memory. `truncated` may then be true with
 	 * an empty next page.
 	 */
-	async exportStorage(input: {
+	exportStorage(input: {
 		pageSize?: number
 		startAfter?: string | null
 		maxBytes?: number
 	}): Promise<StorageExportResult> {
-		if (
-			typeof input.maxBytes !== 'number' ||
-			!Number.isFinite(input.maxBytes)
-		) {
-			return await this.listValues({
-				pageSize: input.pageSize,
-				startAfter: input.startAfter,
-			})
-		}
-		const pageSize = normalizePageSize(input.pageSize)
-		const maxBytes = Math.max(1, Math.trunc(input.maxBytes))
-		const entries: Array<StorageEntry> = []
-		let cursor = input.startAfter?.trim() || undefined
-		let bytes = 0
-		for (;;) {
-			const batch = await this.ctx.storage.list({
-				...(cursor ? { startAfter: cursor } : {}),
-				limit: storageExportByteBoundedBatchSize,
-			})
-			let listed = 0
-			for (const [key, value] of batch) {
-				listed += 1
-				cursor = key
-				const readable = readCloneableStorageValue(value)
-				entries.push({ key, value: readable })
-				bytes += utf8Bytes(key) + estimateStorageValueJsonBytes(readable)
-				if (entries.length >= pageSize || bytes >= maxBytes) {
-					return {
-						entries,
-						estimatedBytes: this.ctx.storage.sql.databaseSize,
-						truncated: true,
-						nextStartAfter: key,
-						pageSize,
+		return runEdge(
+			Effect.gen(
+				function* (
+					this: StorageRunnerBase,
+				): Effect.fn.Return<StorageExportResult, unknown> {
+					if (
+						typeof input.maxBytes !== 'number' ||
+						!Number.isFinite(input.maxBytes)
+					) {
+						return yield* storageIo('storage.listValues', () =>
+							this.listValues({
+								pageSize: input.pageSize,
+								startAfter: input.startAfter,
+							}),
+						)
 					}
-				}
-			}
-			if (listed < storageExportByteBoundedBatchSize) {
-				return {
-					entries,
-					estimatedBytes: this.ctx.storage.sql.databaseSize,
-					truncated: false,
-					nextStartAfter: null,
-					pageSize,
-				}
-			}
-		}
+					const pageSize = normalizePageSize(input.pageSize)
+					const maxBytes = Math.max(1, Math.trunc(input.maxBytes))
+					const entries: Array<StorageEntry> = []
+					let cursor = input.startAfter?.trim() || undefined
+					let bytes = 0
+					for (;;) {
+						const batch = yield* storageIo('storage.list', () =>
+							this.ctx.storage.list({
+								...(cursor ? { startAfter: cursor } : {}),
+								limit: storageExportByteBoundedBatchSize,
+							}),
+						)
+						let listed = 0
+						for (const [key, value] of batch) {
+							listed += 1
+							cursor = key
+							const readable = readCloneableStorageValue(value)
+							entries.push({ key, value: readable })
+							bytes += utf8Bytes(key) + estimateStorageValueJsonBytes(readable)
+							if (entries.length >= pageSize || bytes >= maxBytes) {
+								return {
+									entries,
+									estimatedBytes: this.ctx.storage.sql.databaseSize,
+									truncated: true,
+									nextStartAfter: key,
+									pageSize,
+								}
+							}
+						}
+						if (listed < storageExportByteBoundedBatchSize) {
+							return {
+								entries,
+								estimatedBytes: this.ctx.storage.sql.databaseSize,
+								truncated: false,
+								nextStartAfter: null,
+								pageSize,
+							}
+						}
+					}
+				}.bind(this),
+			),
+		)
 	}
 
 	/**
 	 * Paged restore counterpart of {@link exportStorage}.
 	 * See {@link applyImportStoragePage} for the replace protocol.
 	 */
-	async importStorage(input: {
+	importStorage(input: {
 		mode: 'replace'
 		replacePage: 'first' | 'continue'
 		entries: Array<{ key: string; valueJson: string }>
@@ -868,11 +965,24 @@ class StorageRunnerBase extends DurableObject<Env> {
 		written: number
 		cleared: boolean
 	}> {
-		return await applyImportStoragePage(this.ctx.storage, input)
+		return runEdge(
+			Effect.gen(
+				function* (this: StorageRunnerBase): Effect.fn.Return<
+					{
+						ok: true
+						written: number
+						cleared: boolean
+					},
+					unknown
+				> {
+					return yield* applyImportStoragePage(this.ctx.storage, input)
+				}.bind(this),
+			),
+		)
 	}
 
 	/** Owner-to-owner copy counterpart of {@link exportStorage}; lossless. */
-	async importStorageValues(input: {
+	importStorageValues(input: {
 		replacePage: 'first' | 'continue'
 		entries: Array<{ key: string; value: unknown }>
 	}): Promise<{
@@ -880,72 +990,115 @@ class StorageRunnerBase extends DurableObject<Env> {
 		written: number
 		cleared: boolean
 	}> {
-		return await applyImportStorageValuesPage(this.ctx.storage, input)
+		return runEdge(
+			Effect.gen(
+				function* (this: StorageRunnerBase): Effect.fn.Return<
+					{
+						ok: true
+						written: number
+						cleared: boolean
+					},
+					unknown
+				> {
+					return yield* applyImportStorageValuesPage(this.ctx.storage, input)
+				}.bind(this),
+			),
+		)
 	}
 
 	private readonly sqlExec: StorageSqlExec = (query, ...params) =>
 		this.ctx.storage.sql.exec<Record<string, DumpSqlValue>>(query, ...params)
 
-	async exportSqlSchema(): Promise<Array<StorageSqlSchemaObject>> {
-		return readStorageSqlSchema(this.sqlExec)
+	exportSqlSchema(): Promise<Array<StorageSqlSchemaObject>> {
+		return runEdge(
+			Effect.sync((): Array<StorageSqlSchemaObject> => {
+				return readStorageSqlSchema(this.sqlExec)
+			}),
+		)
 	}
 
-	async exportSqlRows(input: {
+	exportSqlRows(input: {
 		table: string
 		cursor: number | null
 		pageSize?: number
 	}): Promise<StorageSqlRowsPage> {
-		return readStorageSqlRowsPage(this.sqlExec, input)
+		return runEdge(
+			Effect.sync((): StorageSqlRowsPage => {
+				return readStorageSqlRowsPage(this.sqlExec, input)
+			}),
+		)
 	}
 
-	async importSqlSchema(input: {
+	importSqlSchema(input: {
 		objects: Array<StorageSqlSchemaObject>
 		phase: 'tables' | 'finish'
 	}): Promise<{ ok: true }> {
-		this.ctx.storage.transactionSync(() =>
-			writeStorageSqlSchema(this.sqlExec, input),
+		return runEdge(
+			Effect.sync((): { ok: true } => {
+				this.ctx.storage.transactionSync(() =>
+					writeStorageSqlSchema(this.sqlExec, input),
+				)
+				return { ok: true }
+			}),
 		)
-		return { ok: true }
 	}
 
-	async importSqlRows(input: {
+	importSqlRows(input: {
 		table: string
 		columns: Array<string>
 		rows: Array<Array<DumpSqlValue>>
 	}): Promise<{ written: number }> {
-		return {
-			written: this.ctx.storage.transactionSync(() =>
-				writeStorageSqlRows(this.sqlExec, input),
-			),
-		}
+		return runEdge(
+			Effect.sync((): { written: number } => {
+				return {
+					written: this.ctx.storage.transactionSync(() =>
+						writeStorageSqlRows(this.sqlExec, input),
+					),
+				}
+			}),
+		)
 	}
 
-	async countSqlRows(): Promise<Record<string, number>> {
-		return countStorageSqlRows(this.sqlExec)
+	countSqlRows(): Promise<Record<string, number>> {
+		return runEdge(
+			Effect.sync((): Record<string, number> => {
+				return countStorageSqlRows(this.sqlExec)
+			}),
+		)
 	}
 
-	async sqlQuery(input: {
+	sqlQuery(input: {
 		query: string
 		params?: Array<unknown>
 		writable?: boolean
 	}): Promise<StorageSqlReadCollection> {
-		return execStorageSqlQuery(this.ctx.storage, input)
+		return runEdge(
+			Effect.sync((): StorageSqlReadCollection => {
+				return execStorageSqlQuery(this.ctx.storage, input)
+			}),
+		)
 	}
 
-	async sqlQueryWithinLimit(input: {
+	sqlQueryWithinLimit(input: {
 		query: string
 		params?: Array<unknown>
 		maxDatabaseBytes: number
 	}): Promise<StorageWriteWithinLimitResult<StorageSqlReadCollection>> {
-		return runWithinDatabaseLimit(
-			this.ctx.storage,
-			input.maxDatabaseBytes,
-			() =>
-				execStorageSqlQuery(this.ctx.storage, {
-					query: input.query,
-					params: input.params,
-					writable: true,
-				}),
+		return runEdge(
+			Effect.sync(
+				(): StorageWriteWithinLimitResult<StorageSqlReadCollection> => {
+					return runWithinDatabaseLimit(
+						this.ctx.storage,
+						input.maxDatabaseBytes,
+						() =>
+							execStorageSqlQuery(this.ctx.storage, {
+								query: input.query,
+								params: input.params,
+								writable: true,
+							}),
+					)
+				},
+			),
 		)
 	}
 }
@@ -1099,13 +1252,15 @@ export function storageRunnerRpc(input: {
 			env: input.env,
 			userId: input.userId,
 			storageId: input.storageId,
-			readEstimatedBytes: async () =>
-				(
-					await withStorageEstimateReadTimeout(
-						() => runner.getEstimatedBytes(),
+			readEstimatedBytes: () =>
+				runEdge(
+					withStorageEstimateReadTimeout(
+						storageIo('storage.refreshEstimate', () =>
+							runner.getEstimatedBytes(),
+						),
 						input.storageId,
-					)
-				).estimatedBytes,
+					).pipe(Effect.map((estimate) => estimate.estimatedBytes)),
+				),
 		})
 	}
 
@@ -1116,7 +1271,7 @@ export function storageRunnerRpc(input: {
 			env: input.env,
 			userId: input.userId,
 			storageId: input.storageId,
-			readEstimatedBytes: async () => estimatedBytes,
+			readEstimatedBytes: () => runEdge(Effect.succeed(estimatedBytes)),
 		})
 	}
 
@@ -1177,34 +1332,59 @@ export function storageRunnerRpc(input: {
 	}
 
 	return {
-		getValue: async (payload: { key: string }) => {
-			const result = await runner.getValue(payload)
-			recordRowsRead(1)
-			return result
+		getValue: (payload: { key: string }) => {
+			return runEdge(
+				Effect.gen(function* () {
+					const result = yield* storageIo('storage.getValue', () =>
+						runner.getValue(payload),
+					)
+					recordRowsRead(1)
+					return result
+				}),
+			)
 		},
-		setValue: async (payload: { key: string; value: unknown }) => {
-			assertCloneableStorageValue(payload.value)
-			registerOwnedBucket()
-			const result = await runner.setValue(payload)
-			refreshOwnedBucketEstimate()
-			return result
+		setValue: (payload: { key: string; value: unknown }) => {
+			return runEdge(
+				Effect.gen(function* () {
+					assertCloneableStorageValue(payload.value)
+					registerOwnedBucket()
+					const result = yield* storageIo('storage.setValue', () =>
+						runner.setValue(payload),
+					)
+					refreshOwnedBucketEstimate()
+					return result
+				}),
+			)
 		},
-		setValueWithinLimit: async (payload: {
+		setValueWithinLimit: (payload: {
 			key: string
 			value: unknown
 			maxDatabaseBytes: number
 		}) => {
-			assertCloneableStorageValue(payload.value)
-			registerOwnedBucket()
-			const result = await runner.setValueWithinLimit(payload)
-			if (result.withinLimit) recordMeasuredBucketEstimate(result.databaseBytes)
-			return result
+			return runEdge(
+				Effect.gen(function* () {
+					assertCloneableStorageValue(payload.value)
+					registerOwnedBucket()
+					const result = yield* storageIo('storage.setValueWithinLimit', () =>
+						runner.setValueWithinLimit(payload),
+					)
+					if (result.withinLimit)
+						recordMeasuredBucketEstimate(result.databaseBytes)
+					return result
+				}),
+			)
 		},
-		deleteValue: async (payload: { key: string }) => {
-			registerOwnedBucket()
-			const result = await runner.deleteValue(payload)
-			refreshOwnedBucketEstimate()
-			return result
+		deleteValue: (payload: { key: string }) => {
+			return runEdge(
+				Effect.gen(function* () {
+					registerOwnedBucket()
+					const result = yield* storageIo('storage.deleteValue', () =>
+						runner.deleteValue(payload),
+					)
+					refreshOwnedBucketEstimate()
+					return result
+				}),
+			)
 		},
 		// clearStorage intentionally does not refresh the stored estimate:
 		// nearly every clear precedes deletion of the inventory row (account,
@@ -1213,62 +1393,92 @@ export function storageRunnerRpc(input: {
 		// bucket's next mutating write measures it live again.
 		clearStorage: () => runner.clearStorage(),
 		getEstimatedBytes: () => runner.getEstimatedBytes(),
-		listValues: async (payload: {
+		listValues: (payload: {
 			prefix?: string | null
 			pageSize?: number
 			startAfter?: string | null
 		}) => {
-			const result = await runner.listValues(payload)
-			// The DO lists one extra entry to detect truncation.
-			recordRowsRead(result.entries.length + (result.truncated ? 1 : 0))
-			return result
+			return runEdge(
+				Effect.gen(function* () {
+					const result = yield* storageIo('storage.listValues', () =>
+						runner.listValues(payload),
+					)
+					// The DO lists one extra entry to detect truncation.
+					recordRowsRead(result.entries.length + (result.truncated ? 1 : 0))
+					return result
+				}),
+			)
 		},
 		exportStorage: (payload: {
 			pageSize?: number
 			startAfter?: string | null
 			maxBytes?: number
 		}) => runner.exportStorage(payload),
-		importStorage: async (payload: {
+		importStorage: (payload: {
 			mode: 'replace'
 			replacePage: 'first' | 'continue'
 			entries: Array<{ key: string; valueJson: string }>
 		}) => {
-			registerOwnedBucket()
-			const result = await runner.importStorage(payload)
-			refreshOwnedBucketEstimate()
-			return result
+			return runEdge(
+				Effect.gen(function* () {
+					registerOwnedBucket()
+					const result = yield* storageIo('storage.importStorage', () =>
+						runner.importStorage(payload),
+					)
+					refreshOwnedBucketEstimate()
+					return result
+				}),
+			)
 		},
-		sqlQuery: async (payload: {
+		sqlQuery: (payload: {
 			query: string
 			params?: Array<unknown>
 			writable?: boolean
 		}) => {
-			const mutating =
-				Boolean(payload.writable) && !isReadOnlyStorageSqlQuery(payload.query)
-			if (payload.writable) {
-				registerOwnedBucket()
-			}
-			const result = await runner.sqlQuery(payload)
-			if (mutating) {
-				refreshOwnedBucketEstimate()
-			}
-			return finishSqlQuery(result)
+			return runEdge(
+				Effect.gen(function* () {
+					const mutating =
+						Boolean(payload.writable) &&
+						!isReadOnlyStorageSqlQuery(payload.query)
+					if (payload.writable) {
+						registerOwnedBucket()
+					}
+					const result = yield* storageIo('storage.sqlQuery', () =>
+						runner.sqlQuery(payload),
+					)
+					if (mutating) {
+						refreshOwnedBucketEstimate()
+					}
+					return finishSqlQuery(result)
+				}),
+			)
 		},
-		sqlQueryWithinLimit: async (payload: {
+		sqlQueryWithinLimit: (payload: {
 			query: string
 			params?: Array<unknown>
 			maxDatabaseBytes: number
 		}): Promise<StorageWriteWithinLimitResult<StorageSqlReadResult>> => {
-			registerOwnedBucket()
-			const limited = await runner.sqlQueryWithinLimit(payload)
-			if (!limited.withinLimit) return limited
-			recordMeasuredBucketEstimate(limited.databaseBytes)
-			return { ...limited, result: finishSqlQuery(limited.result) }
+			return runEdge(
+				Effect.gen(function* (): Effect.fn.Return<
+					StorageWriteWithinLimitResult<StorageSqlReadResult>,
+					unknown
+				> {
+					registerOwnedBucket()
+					const limited = yield* storageIo('storage.sqlQueryWithinLimit', () =>
+						runner.sqlQueryWithinLimit(payload),
+					)
+					if (!limited.withinLimit) return limited
+					recordMeasuredBucketEstimate(limited.databaseBytes)
+					return { ...limited, result: finishSqlQuery(limited.result) }
+				}),
+			)
 		},
 	}
 }
 
-async function readStorageEstimateChunkWithRetry(input: {
+const readStorageEstimateChunkWithRetry = Effect.fn(
+	'storageRunner.readStorageEstimateChunkWithRetry',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	buckets: Array<{ storageId: string; kind: StorageBucketKind }>
@@ -1276,24 +1486,24 @@ async function readStorageEstimateChunkWithRetry(input: {
 	retryDelaysMs?: ReadonlyArray<number>
 	/** When set, an exhausted read is reported to Sentry under this name. */
 	reportOperation?: string
-}): Promise<Array<StorageEstimateResult>> {
+}): Effect.fn.Return<Array<StorageEstimateResult>, unknown> {
 	const retryDelaysMs = input.retryDelaysMs ?? storageEstimateReadRetryDelaysMs
 	const maxAttempts = retryDelaysMs.length + 1
-	const inflightReads = new Map<string, Promise<StorageEstimateResult>>()
+	const inflightReads = new Map<
+		string,
+		Fiber.Fiber<StorageEstimateResult, unknown>
+	>()
 	const timedOutStorageIds = new Set<string>()
 	const hedgedStorageIds = new Set<string>()
 	const fulfilledStorageIds = new Set<string>()
-	const sendRpc = (bucket: {
-		storageId: string
-		kind: StorageBucketKind
-	}): Promise<StorageEstimateResult> => {
-		const rpc = sendRawRpc(bucket)
-		rpc.then(
-			() => fulfilledStorageIds.add(bucket.storageId),
-			() => undefined,
+	const sendRpc = (bucket: { storageId: string; kind: StorageBucketKind }) =>
+		storageIo('storage.readEstimate', () => sendRawRpc(bucket)).pipe(
+			Effect.tap(() =>
+				Effect.sync(() => {
+					fulfilledStorageIds.add(bucket.storageId)
+				}),
+			),
 		)
-		return rpc
-	}
 	const sendRawRpc = (bucket: {
 		storageId: string
 		kind: StorageBucketKind
@@ -1321,45 +1531,38 @@ async function readStorageEstimateChunkWithRetry(input: {
 			}
 		}
 	}
-	const startOrReuseRead = (bucket: {
+	const startOrReuseRead = Effect.fnUntraced(function* (bucket: {
 		storageId: string
 		kind: StorageBucketKind
-	}) => {
+	}) {
 		const existing = inflightReads.get(bucket.storageId)
-		let rpc: Promise<StorageEstimateResult>
-		if (!existing) {
-			rpc = sendRpc(bucket)
-		} else if (
-			timedOutStorageIds.has(bucket.storageId) &&
-			!hedgedStorageIds.has(bucket.storageId) &&
-			!fulfilledStorageIds.has(bucket.storageId)
-		) {
-			// One hedged resend per bucket on a fresh stub after a timeout, so
-			// a lost RPC cannot fail every attempt. Capped at two calls per
-			// bucket so a slow DO never sees a stacked queue of retries.
+		let read = sendRpc(bucket)
+		if (existing) {
+			if (
+				!timedOutStorageIds.has(bucket.storageId) ||
+				hedgedStorageIds.has(bucket.storageId) ||
+				fulfilledStorageIds.has(bucket.storageId)
+			) {
+				return yield* Fiber.join(existing)
+			}
+			// Keep the original RPC alive and send at most one hedge.
 			hedgedStorageIds.add(bucket.storageId)
-			rpc = firstFulfilled(existing, sendRpc(bucket))
-		} else {
-			return existing
+			read = Effect.race(Fiber.join(existing), read)
 		}
-		// Keep a fulfilled read in the map until this baseline returns so a
-		// timeout-then-success during backoff is reused instead of opening
-		// another stub call. Only rejected RPCs are dropped so the next
-		// attempt can start a new one.
-		inflightReads.set(bucket.storageId, rpc)
-		void rpc.catch(() => {
-			if (inflightReads.get(bucket.storageId) === rpc) {
+		const fiber = yield* Effect.forkDetach(read, { startImmediately: true })
+		inflightReads.set(bucket.storageId, fiber)
+		fiber.addObserver((exit) => {
+			if (
+				exit._tag === 'Failure' &&
+				inflightReads.get(bucket.storageId) === fiber
+			) {
 				inflightReads.delete(bucket.storageId)
 			}
 		})
-		return rpc
-	}
+		return yield* Fiber.join(fiber)
+	})
 	const readOne = (bucket: { storageId: string; kind: StorageBucketKind }) =>
-		withStorageEstimateReadTimeout(
-			() => startOrReuseRead(bucket),
-			bucket.storageId,
-		)
-
+		withStorageEstimateReadTimeout(startOrReuseRead(bucket), bucket.storageId)
 	const values: Array<StorageEstimateResult | undefined> = Array.from({
 		length: input.buckets.length,
 	})
@@ -1368,32 +1571,30 @@ async function readStorageEstimateChunkWithRetry(input: {
 		// Wait for every attempt's reads to settle before retrying so a fast
 		// rejection cannot overlap still-pending peers and exceed the fan-out
 		// cap.
-		const results = await Promise.allSettled(
-			pendingIndexes.map((index) =>
+		const results = yield* Effect.forEach(
+			pendingIndexes,
+			(index) =>
 				readOne(
-					input.buckets[index] ?? {
-						storageId: 'unknown',
-						kind: 'unknown',
-					},
-				),
-			),
+					input.buckets[index] ?? { storageId: 'unknown', kind: 'unknown' },
+				).pipe(Effect.result),
+			{ concurrency: 'unbounded' },
 		)
 		const failedIndexes: Array<number> = []
 		let firstFailureReason: unknown
 		for (const [resultIndex, result] of results.entries()) {
 			const index = pendingIndexes[resultIndex]
 			if (index === undefined) continue
-			if (result.status === 'fulfilled') {
-				values[index] = result.value
+			if (Result.isSuccess(result)) {
+				values[index] = result.success
 				continue
 			}
 			const storageId = input.buckets[index]?.storageId
 			// readOne only produces a storage estimate error from its timer.
-			if (storageId && isStorageEstimateReadError(result.reason)) {
+			if (storageId && isStorageEstimateReadError(result.failure)) {
 				timedOutStorageIds.add(storageId)
 			}
 			if (failedIndexes.length === 0) {
-				firstFailureReason = result.reason
+				firstFailureReason = result.failure
 			}
 			failedIndexes.push(index)
 		}
@@ -1401,7 +1602,7 @@ async function readStorageEstimateChunkWithRetry(input: {
 		if (attempt === maxAttempts) {
 			const failedBucket = input.buckets[failedIndexes[0] ?? -1]
 			if (input.reportOperation) {
-				void reportInfraHiccup({
+				yield* reportInfraHiccup({
 					kind: 'storage_estimate_unavailable',
 					operation: input.reportOperation,
 					attempts: maxAttempts,
@@ -1410,14 +1611,16 @@ async function readStorageEstimateChunkWithRetry(input: {
 						: 'fast_failure',
 					storageId: failedBucket?.storageId,
 					bucketKind: failedBucket?.kind,
-				})
+				}).pipe(Effect.forkDetach({ startImmediately: true }))
 			}
 			// An unreadable bucket cannot safely be treated as zero usage.
-			throw createStorageEstimateReadError({
-				storageId: failedBucket?.storageId ?? 'unknown',
-				attempts: maxAttempts,
-				cause: firstFailureReason,
-			})
+			return yield* Effect.fail(
+				createStorageEstimateReadError({
+					storageId: failedBucket?.storageId ?? 'unknown',
+					attempts: maxAttempts,
+					cause: firstFailureReason,
+				}),
+			)
 		}
 		pendingIndexes = failedIndexes
 		const pendingReads = failedIndexes
@@ -1425,27 +1628,32 @@ async function readStorageEstimateChunkWithRetry(input: {
 				const storageId = input.buckets[index]?.storageId
 				return storageId ? inflightReads.get(storageId) : undefined
 			})
-			.filter((value): value is Promise<StorageEstimateResult> => value != null)
-		await Promise.race([
-			new Promise<void>((resolve) => {
-				setTimeout(resolve, retryDelaysMs[attempt - 1] ?? 0)
-			}),
-			pendingReads.length > 0
-				? Promise.allSettled(pendingReads).then(() => undefined)
-				: new Promise<void>(() => {}),
-		])
+			.filter((value) => value != null)
+		const delay = Effect.sleep(retryDelaysMs[attempt - 1] ?? 0)
+		yield* pendingReads.length > 0
+			? Effect.raceFirst(
+					delay,
+					Effect.forEach(pendingReads, Fiber.await, {
+						concurrency: 'unbounded',
+						discard: true,
+					}),
+				)
+			: delay
 	}
-	return values.map((value, index) => {
-		if (value === undefined) {
-			throw createStorageEstimateReadError({
-				storageId: input.buckets[index]?.storageId ?? 'unknown',
-				attempts: maxAttempts,
-				cause: new Error('Storage estimate retry completed without a value.'),
-			})
-		}
-		return value
-	})
-}
+	return yield* Effect.forEach(values, (value, index) =>
+		value === undefined
+			? Effect.fail(
+					createStorageEstimateReadError({
+						storageId: input.buckets[index]?.storageId ?? 'unknown',
+						attempts: maxAttempts,
+						cause: new Error(
+							'Storage estimate retry completed without a value.',
+						),
+					}),
+				)
+			: Effect.succeed(value),
+	)
+})
 
 /**
  * One bucket's live `getEstimatedBytes`, bounded by the estimate read
@@ -1453,13 +1661,15 @@ async function readStorageEstimateChunkWithRetry(input: {
  * policy). Throws the fail-closed estimate read error when every attempt
  * fails. Used by the estimate backfill lane.
  */
-export async function readStorageBucketEstimatedBytes(input: {
+export const readStorageBucketEstimatedBytes = Effect.fn(
+	'storageRunner.readStorageBucketEstimatedBytes',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	storageId: string
 	retryDelaysMs?: ReadonlyArray<number>
-}): Promise<number> {
-	const estimates = await readStorageEstimateChunkWithRetry({
+}): Effect.fn.Return<number, unknown> {
+	const estimates = yield* readStorageEstimateChunkWithRetry({
 		env: input.env,
 		userId: input.userId,
 		buckets: [
@@ -1471,41 +1681,49 @@ export async function readStorageBucketEstimatedBytes(input: {
 		retryDelaysMs: input.retryDelaysMs,
 	})
 	return estimates[0]?.estimatedBytes ?? 0
-}
+})
 
-export async function readInventoriedStorageBucketEstimatedBytes(input: {
+export const readInventoriedStorageBucketEstimatedBytes = Effect.fn(
+	'storageRunner.readInventoriedStorageBucketEstimatedBytes',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	storageId: string
 	kind: StorageBucketKind
 	retryDelaysMs?: ReadonlyArray<number>
-}): Promise<number> {
-	const estimates = await readStorageEstimateChunkWithRetry({
+}): Effect.fn.Return<number, unknown> {
+	const estimates = yield* readStorageEstimateChunkWithRetry({
 		env: input.env,
 		userId: input.userId,
 		buckets: [{ storageId: input.storageId, kind: input.kind }],
 		retryDelaysMs: input.retryDelaysMs,
 	})
 	return estimates[0]?.estimatedBytes ?? 0
-}
+})
 
-async function readStorageBytesEntitlementBaseline(input: {
-	env: Env
-	userId: OwnerId
-	storageId: string
-}) {
-	const [d1Bytes, bucketEstimates] = await Promise.all([
-		readStorageBytesFromUserMeter({
-			db: input.env.APP_DB,
-			env: input.env,
-			userId: input.userId,
-			now: new Date(),
-		}),
-		listUserStorageBucketEstimates({
-			env: input.env,
-			userId: input.userId,
-		}),
-	])
+const readStorageBytesEntitlementBaseline = Effect.fn(
+	'storageRunner.readStorageBytesEntitlementBaseline',
+)(function* (input: { env: Env; userId: OwnerId; storageId: string }) {
+	const now = new Date(yield* Clock.currentTimeMillis)
+	const [d1Bytes, bucketEstimates] = yield* Effect.all(
+		[
+			legacy('readStorageBytesFromUserMeter', () =>
+				readStorageBytesFromUserMeter({
+					db: input.env.APP_DB,
+					env: input.env,
+					userId: input.userId,
+					now,
+				}),
+			),
+			legacy('listUserStorageBucketEstimates', () =>
+				listUserStorageBucketEstimates({
+					env: input.env,
+					userId: input.userId,
+				}),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	// Registration is asynchronous, so include the bucket being written even
 	// when its inventory row has not landed yet. The Map avoids double-counting
 	// once it is registered.
@@ -1555,7 +1773,7 @@ async function readStorageBytesEntitlementBaseline(input: {
 			offset,
 			offset + maxConcurrentStorageEstimateReads,
 		)
-		const estimates = await readStorageEstimateChunkWithRetry({
+		const estimates = yield* readStorageEstimateChunkWithRetry({
 			env: input.env,
 			userId: input.userId,
 			buckets: chunk,
@@ -1577,41 +1795,53 @@ async function readStorageBytesEntitlementBaseline(input: {
 		bytes: d1Bytes + durableObjectBytes,
 		storageIds: new Set(estimatesByStorageId.keys()),
 	}
-}
+})
 
-async function assertStorageBytesWithKindSummary(input: {
+const assertStorageBytesWithKindSummary = Effect.fn(
+	'storageRunner.assertStorageBytesWithKindSummary',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	email: string | null | undefined
 	requested?: number
 	getCurrent: () => Promise<number>
 }) {
-	try {
-		await assertWithinStorageBytesEntitlement({
+	const checked = yield* legacy('assertWithinStorageBytesEntitlement', () =>
+		assertWithinStorageBytesEntitlement({
 			db: input.env.APP_DB,
 			userId: input.userId,
 			email: input.email,
 			requested: input.requested,
 			getCurrent: input.getCurrent,
-		})
-	} catch (error) {
-		if (!(error instanceof EntitlementLimitError)) throw error
-		if (error.details.resource !== 'storage_bytes') throw error
-		const buckets = await listUserStorageBucketEstimates({
-			env: input.env,
-			userId: input.userId,
-		}).catch(() => [])
+		}),
+	).pipe(Effect.result)
+	if (Result.isFailure(checked)) {
+		const error = checked.failure
+		if (!(error instanceof EntitlementLimitError))
+			return yield* Effect.fail(error)
+		if (error.details.resource !== 'storage_bytes')
+			return yield* Effect.fail(error)
+		const buckets = yield* legacy('listUserStorageBucketEstimates', () =>
+			listUserStorageBucketEstimates({
+				env: input.env,
+				userId: input.userId,
+			}),
+		).pipe(Effect.orElseSucceed(() => []))
 		const summary = formatStorageBucketKindSummary(buckets)
-		if (!summary) throw error
+		if (!summary) return yield* Effect.fail(error)
 		const { code: _code, ...details } = error.details
-		throw new EntitlementLimitError({
-			...details,
-			upgradeHint: `${details.upgradeHint} ${summary}`,
-		})
+		return yield* Effect.fail(
+			new EntitlementLimitError({
+				...details,
+				upgradeHint: `${details.upgradeHint} ${summary}`,
+			}),
+		)
 	}
-}
+})
 
-export async function assertStorageRunnerWriteWithinEntitlement(input: {
+export const assertStorageRunnerWriteWithinEntitlement = Effect.fn(
+	'storageRunner.assertStorageRunnerWriteWithinEntitlement',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	email: string | null | undefined
@@ -1626,77 +1856,93 @@ export async function assertStorageRunnerWriteWithinEntitlement(input: {
 }) {
 	const cache = input.cache
 	if (cache) {
-		const beginBaselineRead = (storageId: string) => {
-			const pending = readStorageBytesEntitlementBaseline({
-				env: input.env,
-				userId: input.userId,
-				storageId,
-			}).catch((error: unknown) => {
-				// Do not memoize a transient failure for the whole run — the
-				// uncached path recovers on retry; the cache must too.
-				if (cache.baseline === pending) {
-					cache.baseline = null
-				}
-				throw error
-			})
+		const beginBaselineRead = Effect.fnUntraced(function* (storageId: string) {
+			const pending = yield* Effect.cached(
+				readStorageBytesEntitlementBaseline({
+					env: input.env,
+					userId: input.userId,
+					storageId,
+				}).pipe(
+					Effect.tapError(() =>
+						Effect.sync(() => {
+							// Do not memoize a transient failure for the whole run — the
+							// uncached path recovers on retry; the cache must too.
+							if (cache.baseline === pending) {
+								cache.baseline = null
+							}
+						}),
+					),
+				),
+			)
 			cache.baseline = pending
-			return pending
-		}
+			return yield* pending
+		})
 		const loadBaseline = () => {
 			if (!cache.baseline) {
 				return beginBaselineRead(input.storageId)
 			}
 			return cache.baseline
 		}
-		let baseline = await loadBaseline()
+		let baseline = yield* loadBaseline()
 		if (!baseline.storageIds.has(input.storageId)) {
 			// A write targeted a bucket missing from the first scan (registration
 			// race or first touch). Recompute so the new bucket is counted.
-			baseline = await beginBaselineRead(input.storageId)
+			baseline = yield* beginBaselineRead(input.storageId)
 		}
-		await assertStorageBytesWithKindSummary({
+		yield* assertStorageBytesWithKindSummary({
 			env: input.env,
 			userId: input.userId,
 			email: input.email,
 			requested: input.requested,
-			getCurrent: async () => baseline.bytes + cache.reservedBytes,
+			getCurrent: () =>
+				runEdge(Effect.sync(() => baseline.bytes + cache.reservedBytes)),
 		})
 		cache.reservedBytes += input.requested ?? 0
 		return
 	}
 
-	await assertStorageBytesWithKindSummary({
+	yield* assertStorageBytesWithKindSummary({
 		env: input.env,
 		userId: input.userId,
 		email: input.email,
 		requested: input.requested,
-		getCurrent: async () =>
-			(
-				await readStorageBytesEntitlementBaseline({
+		getCurrent: () =>
+			runEdge(
+				readStorageBytesEntitlementBaseline({
 					env: input.env,
 					userId: input.userId,
 					storageId: input.storageId,
-				})
-			).bytes,
+				}).pipe(Effect.map((baseline) => baseline.bytes)),
+			),
 	})
-}
+})
 
-async function readStorageEntitlementUsageSnapshot(input: {
+const readStorageEntitlementUsageSnapshot = Effect.fn(
+	'storageRunner.readStorageEntitlementUsageSnapshot',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
-}): Promise<StorageEntitlementUsageSnapshot> {
-	const [meterBytes, bucketEstimates] = await Promise.all([
-		readStorageBytesFromUserMeter({
-			db: input.env.APP_DB,
-			env: input.env,
-			userId: input.userId,
-			now: new Date(),
-		}),
-		listUserStorageBucketEstimates({
-			env: input.env,
-			userId: input.userId,
-		}),
-	])
+}): Effect.fn.Return<StorageEntitlementUsageSnapshot, unknown> {
+	const now = new Date(yield* Clock.currentTimeMillis)
+	const [meterBytes, bucketEstimates] = yield* Effect.all(
+		[
+			legacy('readStorageBytesFromUserMeter', () =>
+				readStorageBytesFromUserMeter({
+					db: input.env.APP_DB,
+					env: input.env,
+					userId: input.userId,
+					now,
+				}),
+			),
+			legacy('listUserStorageBucketEstimates', () =>
+				listUserStorageBucketEstimates({
+					env: input.env,
+					userId: input.userId,
+				}),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return {
 		meterBytes,
 		buckets: new Map(
@@ -1706,7 +1952,7 @@ async function readStorageEntitlementUsageSnapshot(input: {
 			]),
 		),
 	}
-}
+})
 
 /**
  * Storage bytes the owner uses outside `storageId`: UserMeter usage plus
@@ -1714,24 +1960,28 @@ async function readStorageEntitlementUsageSnapshot(input: {
  * others use their stored estimate, and only buckets without one are
  * probed live. Unreadable probes fail closed.
  */
-async function readStorageBytesOutsideBucket(input: {
+const readStorageBytesOutsideBucket = Effect.fn(
+	'storageRunner.readStorageBytesOutsideBucket',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	storageId: string
 	cache: StorageBytesEntitlementRunCache
-}): Promise<number> {
+}): Effect.fn.Return<number, unknown> {
 	const cache = input.cache
 	if (!cache.usage) {
-		const pending = readStorageEntitlementUsageSnapshot(input).catch(
-			(error: unknown) => {
-				// Do not memoize a transient failure for the whole run.
-				if (cache.usage === pending) cache.usage = null
-				throw error
-			},
+		const pending = yield* Effect.cached(
+			readStorageEntitlementUsageSnapshot(input).pipe(
+				Effect.tapError(() =>
+					Effect.sync(() => {
+						if (cache.usage === pending) cache.usage = null
+					}),
+				),
+			),
 		)
 		cache.usage = pending
 	}
-	const usage = await cache.usage
+	const usage = yield* cache.usage
 	const bucketsToProbe: Array<{ storageId: string; kind: StorageBucketKind }> =
 		[]
 	for (const [storageId, bucket] of usage.buckets) {
@@ -1750,7 +2000,7 @@ async function readStorageBytesOutsideBucket(input: {
 			offset,
 			offset + maxConcurrentStorageEstimateReads,
 		)
-		const estimates = await readStorageEstimateChunkWithRetry({
+		const estimates = yield* readStorageEstimateChunkWithRetry({
 			env: input.env,
 			userId: input.userId,
 			buckets: chunk,
@@ -1780,7 +2030,7 @@ async function readStorageBytesOutsideBucket(input: {
 	// Bytes reserved by pre-write checks (older StorageRunner fallback) are
 	// counted on top, which can only over-count.
 	return bytes + cache.reservedBytes
-}
+})
 
 /**
  * True when the StorageRunner handling the call predates `method` (a
@@ -1809,7 +2059,9 @@ export function isMissingStorageRunnerMethodError(
  * pre-write check (`legacyRequested` then `legacyWrite`), which still fails
  * closed.
  */
-export async function writeStorageWithinEntitlement<T>(input: {
+export const writeStorageWithinEntitlement = Effect.fn(
+	'storageRunner.writeStorageWithinEntitlement',
+)(function* <T>(input: {
 	env: Env
 	userId: OwnerId
 	email: string | null | undefined
@@ -1819,15 +2071,17 @@ export async function writeStorageWithinEntitlement<T>(input: {
 	write: (maxDatabaseBytes: number) => Promise<StorageWriteWithinLimitResult<T>>
 	legacyRequested: () => Promise<number> | number
 	legacyWrite: () => Promise<T>
-}): Promise<T> {
+}): Effect.fn.Return<T, unknown> {
 	const cache = input.cache ?? createStorageBytesEntitlementRunCache()
-	const limit = await readStorageBytesEntitlementLimit({
-		db: input.env.APP_DB,
-		userId: input.userId,
-		email: input.email,
-	})
+	const limit = yield* legacy('readStorageBytesEntitlementLimit', () =>
+		readStorageBytesEntitlementLimit({
+			db: input.env.APP_DB,
+			userId: input.userId,
+			email: input.email,
+		}),
+	)
 	const outsideBytes = Number.isFinite(limit)
-		? await readStorageBytesOutsideBucket({
+		? yield* readStorageBytesOutsideBucket({
 				env: input.env,
 				userId: input.userId,
 				storageId: input.storageId,
@@ -1837,21 +2091,28 @@ export async function writeStorageWithinEntitlement<T>(input: {
 	const maxDatabaseBytes = Number.isFinite(limit)
 		? limit - outsideBytes
 		: Number.MAX_SAFE_INTEGER
-	let limited: StorageWriteWithinLimitResult<T>
-	try {
-		limited = await input.write(maxDatabaseBytes)
-	} catch (error) {
-		if (!isMissingStorageRunnerMethodError(error, input.method)) throw error
-		await assertStorageRunnerWriteWithinEntitlement({
+	const written = yield* storageIo('storage.writeWithinLimit', () =>
+		input.write(maxDatabaseBytes),
+	).pipe(Effect.result)
+	if (Result.isFailure(written)) {
+		const error = written.failure
+		if (!isMissingStorageRunnerMethodError(error, input.method))
+			return yield* Effect.fail(error)
+		const requested = yield* storageIo(
+			'storage.legacyRequested',
+			input.legacyRequested,
+		)
+		yield* assertStorageRunnerWriteWithinEntitlement({
 			env: input.env,
 			userId: input.userId,
 			email: input.email,
 			storageId: input.storageId,
-			requested: await input.legacyRequested(),
+			requested,
 			cache,
 		})
-		return await input.legacyWrite()
+		return yield* storageIo('storage.legacyWrite', input.legacyWrite)
 	}
+	const limited = written.success
 	if (limited.withinLimit) {
 		cache.bucketBytes.set(input.storageId, limited.databaseBytes)
 		return limited.result
@@ -1859,7 +2120,7 @@ export async function writeStorageWithinEntitlement<T>(input: {
 	cache.bucketBytes.set(input.storageId, limited.previousDatabaseBytes)
 	// Same error (and bucket summary) as the pre-write check: current is the
 	// usage before this write, requested is what the write would have added.
-	await assertStorageBytesWithKindSummary({
+	yield* assertStorageBytesWithKindSummary({
 		env: input.env,
 		userId: input.userId,
 		email: input.email,
@@ -1867,14 +2128,17 @@ export async function writeStorageWithinEntitlement<T>(input: {
 			0,
 			limited.databaseBytes - limited.previousDatabaseBytes,
 		),
-		getCurrent: async () => outsideBytes + limited.previousDatabaseBytes,
+		getCurrent: () =>
+			runEdge(Effect.succeed(outsideBytes + limited.previousDatabaseBytes)),
 	})
 	// The limit was raised between the read above and this check; the write
 	// was still rolled back, so ask the caller to retry rather than succeed.
-	throw new Error(
-		'Storage write was rolled back because it exceeded the storage byte limit. Retry the write.',
+	return yield* Effect.fail(
+		new Error(
+			'Storage write was rolled back because it exceeded the storage byte limit. Retry the write.',
+		),
 	)
-}
+})
 
 export function createStorageKodyTools(input: {
 	env: Env
@@ -1908,108 +2172,152 @@ export function createStorageKodyTools(input: {
 			...write,
 		})
 	return {
-		storageGet: async (args: unknown) => {
-			const key =
-				typeof args === 'object' && args !== null && 'key' in args
-					? String((args as { key: unknown }).key ?? '')
-					: ''
-			return await runner.getValue({ key })
-		},
-		storageList: async (args: unknown) => {
-			const payload =
-				typeof args === 'object' && args !== null
-					? (args as {
-							prefix?: string | null
-							pageSize?: number
-							startAfter?: string | null
-						})
-					: {}
-			return await runner.listValues({
-				prefix: typeof payload.prefix === 'string' ? payload.prefix : undefined,
-				pageSize:
-					typeof payload.pageSize === 'number' ? payload.pageSize : undefined,
-				startAfter:
-					typeof payload.startAfter === 'string'
-						? payload.startAfter
-						: undefined,
-			})
-		},
-		storageSql: async (args: unknown) => {
-			const payload =
-				typeof args === 'object' && args !== null
-					? (args as {
-							query?: unknown
-							params?: unknown
-							writable?: unknown
-						})
-					: {}
-			const writable = input.writable
-				? payload.writable === undefined
-					? true
-					: Boolean(payload.writable)
-				: false
-			const query = assertStorageSqlAllowed(
-				typeof payload.query === 'string' ? payload.query : '',
-				writable,
+		storageGet: (args: unknown) => {
+			return runEdge(
+				Effect.gen(function* () {
+					const key =
+						typeof args === 'object' && args !== null && 'key' in args
+							? String((args as { key: unknown }).key ?? '')
+							: ''
+					return yield* storageIo('storage.getValue', () =>
+						runner.getValue({ key }),
+					)
+				}),
 			)
-			const params = normalizeSqlParams(payload.params)
-			// packageStorage()/writable helpers always pass writable:true so
-			// CREATE/INSERT are allowed, but pure reads must not pay the
-			// all-bucket entitlement fan-out.
-			if (writable && storageSqlNeedsWriteEntitlement(query)) {
-				return await writeWithinEntitlement({
-					method: 'sqlQueryWithinLimit',
-					write: (maxDatabaseBytes) =>
-						runner.sqlQueryWithinLimit({ query, params, maxDatabaseBytes }),
-					legacyRequested: () =>
-						estimateEntitlementStorageSqlWriteBytes({ query, params }),
-					legacyWrite: () => runner.sqlQuery({ query, params, writable }),
-				})
-			}
-			return await runner.sqlQuery({
-				query,
-				params,
-				writable,
-			})
+		},
+		storageList: (args: unknown) => {
+			return runEdge(
+				Effect.gen(function* () {
+					const payload =
+						typeof args === 'object' && args !== null
+							? (args as {
+									prefix?: string | null
+									pageSize?: number
+									startAfter?: string | null
+								})
+							: {}
+					return yield* storageIo('storage.listValues', () =>
+						runner.listValues({
+							prefix:
+								typeof payload.prefix === 'string' ? payload.prefix : undefined,
+							pageSize:
+								typeof payload.pageSize === 'number'
+									? payload.pageSize
+									: undefined,
+							startAfter:
+								typeof payload.startAfter === 'string'
+									? payload.startAfter
+									: undefined,
+						}),
+					)
+				}),
+			)
+		},
+		storageSql: (args: unknown) => {
+			return runEdge(
+				Effect.gen(function* () {
+					const payload =
+						typeof args === 'object' && args !== null
+							? (args as {
+									query?: unknown
+									params?: unknown
+									writable?: unknown
+								})
+							: {}
+					const writable = input.writable
+						? payload.writable === undefined
+							? true
+							: Boolean(payload.writable)
+						: false
+					const query = assertStorageSqlAllowed(
+						typeof payload.query === 'string' ? payload.query : '',
+						writable,
+					)
+					const params = normalizeSqlParams(payload.params)
+					// packageStorage()/writable helpers always pass writable:true so
+					// CREATE/INSERT are allowed, but pure reads must not pay the
+					// all-bucket entitlement fan-out.
+					if (writable && storageSqlNeedsWriteEntitlement(query)) {
+						return yield* writeWithinEntitlement({
+							method: 'sqlQueryWithinLimit',
+							write: (maxDatabaseBytes) =>
+								runner.sqlQueryWithinLimit({ query, params, maxDatabaseBytes }),
+							legacyRequested: () =>
+								estimateEntitlementStorageSqlWriteBytes({ query, params }),
+							legacyWrite: () => runner.sqlQuery({ query, params, writable }),
+						})
+					}
+					return yield* storageIo('storage.sqlQuery', () =>
+						runner.sqlQuery({
+							query,
+							params,
+							writable,
+						}),
+					)
+				}),
+			)
 		},
 		...(input.writable
 			? {
-					storageSet: async (args: unknown) => {
-						const payload =
-							typeof args === 'object' && args !== null
-								? (args as { key?: unknown; value?: unknown })
-								: {}
-						const key = typeof payload.key === 'string' ? payload.key : ''
-						return await writeWithinEntitlement({
-							method: 'setValueWithinLimit',
-							write: (maxDatabaseBytes) =>
-								runner.setValueWithinLimit({
-									key,
-									value: payload.value,
-									maxDatabaseBytes,
-								}),
-							legacyRequested: async () => {
-								const existing = await runner.getValue({ key })
-								return estimateEntitlementStorageEntryByteDelta({
-									next: { key, value: payload.value },
-									existing:
-										existing.value === null
-											? null
-											: { key, value: existing.value },
+					storageSet: (args: unknown) => {
+						return runEdge(
+							Effect.gen(function* () {
+								const payload =
+									typeof args === 'object' && args !== null
+										? (args as { key?: unknown; value?: unknown })
+										: {}
+								const key = typeof payload.key === 'string' ? payload.key : ''
+								return yield* writeWithinEntitlement({
+									method: 'setValueWithinLimit',
+									write: (maxDatabaseBytes) =>
+										runner.setValueWithinLimit({
+											key,
+											value: payload.value,
+											maxDatabaseBytes,
+										}),
+									legacyRequested: () =>
+										runEdge(
+											Effect.gen(function* () {
+												const existing = yield* storageIo(
+													'storage.getValue',
+													() => runner.getValue({ key }),
+												)
+												return estimateEntitlementStorageEntryByteDelta({
+													next: { key, value: payload.value },
+													existing:
+														existing.value === null
+															? null
+															: { key, value: existing.value },
+												})
+											}),
+										),
+									legacyWrite: () =>
+										runner.setValue({ key, value: payload.value }),
 								})
-							},
-							legacyWrite: () => runner.setValue({ key, value: payload.value }),
-						})
+							}),
+						)
 					},
-					storageDelete: async (args: unknown) => {
-						const key =
-							typeof args === 'object' && args !== null && 'key' in args
-								? String((args as { key: unknown }).key ?? '')
-								: ''
-						return await runner.deleteValue({ key })
+					storageDelete: (args: unknown) => {
+						return runEdge(
+							Effect.gen(function* () {
+								const key =
+									typeof args === 'object' && args !== null && 'key' in args
+										? String((args as { key: unknown }).key ?? '')
+										: ''
+								return yield* storageIo('storage.deleteValue', () =>
+									runner.deleteValue({ key }),
+								)
+							}),
+						)
 					},
-					storageClear: async () => {
-						return await runner.clearStorage()
+					storageClear: () => {
+						return runEdge(
+							Effect.gen(function* () {
+								return yield* storageIo('storage.clearStorage', () =>
+									runner.clearStorage(),
+								)
+							}),
+						)
 					},
 				}
 			: {}),
@@ -2132,18 +2440,42 @@ export function createPackageStorageKodyTools(input: {
 		return tools
 	}
 	return {
-		packageStorageGet: async (args: unknown) =>
-			await resolveTools(args).storageGet(args),
-		packageStorageList: async (args: unknown) =>
-			await resolveTools(args).storageList(args),
-		packageStorageSql: async (args: unknown) =>
-			await resolveTools(args).storageSql(args),
-		packageStorageSet: async (args: unknown) =>
-			await resolveTools(args).storageSet!(args),
-		packageStorageDelete: async (args: unknown) =>
-			await resolveTools(args).storageDelete!(args),
-		packageStorageClear: async (args: unknown) =>
-			await resolveTools(args).storageClear!(),
+		packageStorageGet: (args: unknown) =>
+			runEdge(
+				storageIo('storage.packageStorageGet', () =>
+					resolveTools(args).storageGet(args),
+				),
+			),
+		packageStorageList: (args: unknown) =>
+			runEdge(
+				storageIo('storage.packageStorageList', () =>
+					resolveTools(args).storageList(args),
+				),
+			),
+		packageStorageSql: (args: unknown) =>
+			runEdge(
+				storageIo('storage.packageStorageSql', () =>
+					resolveTools(args).storageSql(args),
+				),
+			),
+		packageStorageSet: (args: unknown) =>
+			runEdge(
+				storageIo('storage.packageStorageSet', () =>
+					resolveTools(args).storageSet!(args),
+				),
+			),
+		packageStorageDelete: (args: unknown) =>
+			runEdge(
+				storageIo('storage.packageStorageDelete', () =>
+					resolveTools(args).storageDelete!(args),
+				),
+			),
+		packageStorageClear: (args: unknown) =>
+			runEdge(
+				storageIo('storage.packageStorageClear', () =>
+					resolveTools(args).storageClear!(),
+				),
+			),
 	}
 }
 

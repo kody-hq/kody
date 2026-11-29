@@ -1,3 +1,9 @@
+import * as Duration from 'effect/Duration'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
 import { guideMetadata } from './generated/guide-metadata.mjs'
 import type { Guide, GuideMetadata } from './guides/guide-types.ts'
 
@@ -29,8 +35,15 @@ import type { Guide, GuideMetadata } from './guides/guide-types.ts'
 
 export const guideMetadataList: ReadonlyArray<GuideMetadata> = guideMetadata
 
-export function importGuideCatalog(): Promise<{
-	guides: ReadonlyArray<Guide>
-}> {
-	return import('./generated/guide-catalog.mjs')
+export function importGuideCatalog(): Effect.Effect<
+	{
+		guides: ReadonlyArray<Guide>
+	},
+	unknown
+> {
+	return outbound(
+		'guide-catalog-modules.import',
+		() => import('./generated/guide-catalog.mjs'),
+		{ timeout: Duration.infinity },
+	).pipe(Effect.mapError(outboundCause))
 }

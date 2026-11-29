@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { deleteKvKeys } from './kv-delete.ts'
 
@@ -16,7 +17,7 @@ test('deleteKvKeys deletes every key with bounded parallelism', async () => {
 		},
 	} as KVNamespace
 
-	await deleteKvKeys(kv, keys)
+	await runEdge(deleteKvKeys(kv, keys))
 
 	expect(deleted.sort()).toEqual(keys.sort())
 	expect(maxActive).toBeGreaterThan(1)

@@ -1,3 +1,5 @@
+import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	resetIsolateState,
 	settleIsolateState,
@@ -39,6 +41,7 @@ import { storageSqlParitySteps } from '@kody-internal/shared/storage-sql-parity.
 import { runStorageKvContract } from '@kody-internal/shared/storage-kv-contract.fixture.ts'
 
 async function ensureStorageRunnerTestSchema() {
+	await runEdge(ensureUsersTestSchema({ db: env.APP_DB }))
 	await ensureUserStorageBucketsTestSchema(env.APP_DB)
 	await ensureUsageRollupsTestSchema(env.APP_DB)
 	resetIsolateState()
@@ -55,6 +58,9 @@ async function seedPlannedStorageUser(
 	plan: 'pro' | 'max',
 	meterBytes: number,
 ) {
+	await runEdge(
+		ensureUsersTestSchema({ db: env.APP_DB, columns: ['email_verified_at'] }),
+	)
 	await ensureEntitlementTestSchema(env.APP_DB)
 	await ensureUsageRollupsTestSchema(env.APP_DB)
 	resetIsolateState()
@@ -411,13 +417,15 @@ test('storage runner storage byte entitlement aggregates only inventoried user b
 	// estimates by the baseline read.
 	await setMeterBytes(userId, targetD1Bytes)
 	const assertWrite = () =>
-		assertStorageRunnerWriteWithinEntitlement({
-			env,
-			userId,
-			email,
-			storageId: storageIdB,
-			requested: 1,
-		})
+		runEdge(
+			assertStorageRunnerWriteWithinEntitlement({
+				env,
+				userId,
+				email,
+				storageId: storageIdB,
+				requested: 1,
+			}),
+		)
 
 	const aggregateDenied = await entitlementRejection(assertWrite())
 	expect(aggregateDenied.details).toMatchObject({
@@ -475,13 +483,15 @@ test('storage byte entitlement composes repo-session workspace estimates', async
 	const d1Bytes = limit - runnerBytes - sessionBytes
 	await setMeterBytes(userId, d1Bytes)
 	const assertWrite = () =>
-		assertStorageRunnerWriteWithinEntitlement({
-			env,
-			userId,
-			email,
-			storageId,
-			requested: 1,
-		})
+		runEdge(
+			assertStorageRunnerWriteWithinEntitlement({
+				env,
+				userId,
+				email,
+				storageId,
+				requested: 1,
+			}),
+		)
 
 	const denied = await entitlementRejection(assertWrite())
 	expect(denied.details.current).toBe(d1Bytes + runnerBytes + sessionBytes)

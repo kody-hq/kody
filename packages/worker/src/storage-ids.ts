@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 /**
  * Durable storage id naming and ownership, kept free of Durable Object imports
  * so authorization checks can use them from any layer.
@@ -27,12 +28,16 @@ export function packageIdFromCanonicalPackageStorageId(
 ): string | null {
 	const id = storageId.trim()
 	if (!id.startsWith('package:')) return null
-	try {
-		const decoded = decodeURIComponent(id.slice('package:'.length)).trim()
-		return decoded.length > 0 ? decoded : null
-	} catch {
-		return null
-	}
+	return Result.match(
+		Result.try({
+			try: () => {
+				const decoded = decodeURIComponent(id.slice('package:'.length)).trim()
+				return decoded.length > 0 ? decoded : null
+			},
+			catch: () => undefined,
+		}),
+		{ onSuccess: (value) => value, onFailure: () => null },
+	)
 }
 
 /**

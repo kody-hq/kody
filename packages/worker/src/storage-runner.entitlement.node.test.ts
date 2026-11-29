@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { isEntitlementLimitError } from '#worker/entitlements/errors.ts'
@@ -28,7 +30,8 @@ const mockModule = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/infra-hiccup-sentry.ts', () => ({
-	reportInfraHiccup: (report: unknown) => mockModule.reportInfraHiccup(report),
+	reportInfraHiccup: (report: unknown) =>
+		Effect.promise(() => mockModule.reportInfraHiccup(report)),
 }))
 
 vi.mock('#worker/storage-buckets/service.ts', async (importOriginal) => {
@@ -91,13 +94,15 @@ function assertWrite(
 	getEstimatedBytes: (storageId: string) => Promise<{ estimatedBytes: number }>,
 	storageId: string,
 ) {
-	return assertStorageRunnerWriteWithinEntitlement({
-		env: createEstimateEnv(getEstimatedBytes),
-		userId: ownerIdFromStored('user-1'),
-		email: null,
-		storageId,
-		requested: 1,
-	})
+	return runEdge(
+		assertStorageRunnerWriteWithinEntitlement({
+			env: createEstimateEnv(getEstimatedBytes),
+			userId: ownerIdFromStored('user-1'),
+			email: null,
+			storageId,
+			requested: 1,
+		}),
+	)
 }
 
 function unestimatedBuckets(...storageIds: Array<string>) {

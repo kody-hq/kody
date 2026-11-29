@@ -19,7 +19,7 @@ export type PostalMimeAttachment = import('postal-mime').Attachment
  * Every MIME parse is already async (inbound delivery, attachment reads), so
  * the parser loads on first use and is cached for the isolate.
  */
-export const loadPostalMime: () => Promise<PostalMimeParser> = isolateMemo(() =>
+export const loadPostalMime = isolateMemo(() =>
 	import('./node_modules/.kody-generated/postal-mime.mjs').then(
 		(module) => module.PostalMime,
 	),

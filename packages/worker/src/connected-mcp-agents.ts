@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	type ConnectedMcpAgent,
@@ -46,7 +48,9 @@ function grantsBoundToOrg(
 	)
 }
 
-export async function loadInboundMcpConnectionState(
+export const loadInboundMcpConnectionState = Effect.fn(
+	'connectedMcpAgents.loadInboundMcpConnectionState',
+)(function* (
 	helpers: OAuthGrantListHelpers | undefined,
 	userId: OwnerId,
 	options?: {
@@ -54,27 +58,35 @@ export async function loadInboundMcpConnectionState(
 		/** Only agents whose grants are bound to this org. */
 		orgId?: OwnerId
 	},
-): Promise<InboundMcpConnectionState> {
+): Effect.fn.Return<InboundMcpConnectionState, unknown> {
 	if (!helpers) {
 		return { uniqueClientCount: 0, agents: [] }
 	}
-	try {
-		const [grants, lastUsedByClientId] = await Promise.all([
-			listUserOAuthGrants(helpers, userId).then((all) =>
-				grantsBoundToOrg(all, userId, options?.orgId),
-			),
-			options?.env
-				? listInboundMcpConnectionLastUsed({
-						env: options.env,
-						userId,
-					}).catch(() => new Map<string, string>())
-				: Promise.resolve(new Map<string, string>()),
-		])
-		return await labelInboundMcpGrants(helpers, grants, lastUsedByClientId)
-	} catch {
-		return { uniqueClientCount: 0, agents: [], listingFailed: true }
-	}
-}
+	return yield* Effect.gen(function* () {
+		const [grants, lastUsedByClientId] = yield* Effect.all(
+			[
+				legacy('listUserOAuthGrants', () =>
+					listUserOAuthGrants(helpers, userId),
+				).pipe(
+					Effect.map((all) => grantsBoundToOrg(all, userId, options?.orgId)),
+				),
+				options?.env
+					? listInboundMcpConnectionLastUsed({ env: options.env, userId }).pipe(
+							Effect.orElseSucceed(() => new Map<string, string>()),
+						)
+					: Effect.succeed(new Map<string, string>()),
+			],
+			{ concurrency: 'unbounded' },
+		)
+		return yield* labelInboundMcpGrants(helpers, grants, lastUsedByClientId)
+	}).pipe(
+		Effect.orElseSucceed(() => ({
+			uniqueClientCount: 0,
+			agents: [],
+			listingFailed: true,
+		})),
+	)
+})
 
 /**
  * Kinds of the person's connected agents across all orgs, for counting
@@ -82,14 +94,18 @@ export async function loadInboundMcpConnectionState(
  * a person with many grants never holds every grant (and its metadata) at
  * once. Throws when listing fails.
  */
-export async function loadInboundMcpAgentKinds(
+export const loadInboundMcpAgentKinds = Effect.fn(
+	'connectedMcpAgents.loadInboundMcpAgentKinds',
+)(function* (
 	helpers: OAuthGrantListHelpers,
 	userId: OwnerId,
-): Promise<Array<Pick<ConnectedMcpAgent, 'kind'>>> {
+): Effect.fn.Return<Array<Pick<ConnectedMcpAgent, 'kind'>>, unknown> {
 	const redirectUriByClient = new Map<string, string | undefined>()
 	let cursor: string | undefined
 	do {
-		const page = await helpers.listUserGrants(userId, { cursor })
+		const page = yield* legacy('helpers.listUserGrants', () =>
+			helpers.listUserGrants(userId, { cursor }),
+		)
 		for (const grant of page.items) {
 			const clientId = grant.clientId?.trim() ?? ''
 			if (!grant.id || !clientId) continue
@@ -106,7 +122,7 @@ export async function loadInboundMcpAgentKinds(
 	const clientCache = new Map<string, OAuthClientInfo | null>()
 	const kinds = new Array<Pick<ConnectedMcpAgent, 'kind'>>()
 	for (const [clientId, grantRedirectUri] of redirectUriByClient) {
-		const client = await lookupClientBestEffort(helpers, clientCache, clientId)
+		const client = yield* lookupClientBestEffort(helpers, clientCache, clientId)
 		const labeled = labelInboundMcpClient({
 			clientId,
 			clientName: client?.clientName,
@@ -117,52 +133,57 @@ export async function loadInboundMcpAgentKinds(
 		kinds.push({ kind: labeled.kind })
 	}
 	return kinds
-}
+})
 
 /**
  * Revoke the person's grants for `clientId`. With `orgId`, only grants bound
  * to that org go; `clientRemains` reports grants the same client still holds
  * in other orgs, so per-client state is kept for them.
  */
-export async function revokeConnectedMcpAgent(input: {
+export const revokeConnectedMcpAgent = Effect.fn(
+	'connectedMcpAgents.revokeConnectedMcpAgent',
+)(function* (input: {
 	helpers: OAuthGrantHelpers
 	userId: OwnerId
 	clientId: string
 	orgId?: OwnerId
 	env?: UserMeterEnv
-}): Promise<
+}): Effect.fn.Return<
 	| { revoked: number; clientRemains: boolean }
-	| { error: 'not_found'; clientRemains: boolean }
+	| { error: 'not_found'; clientRemains: boolean },
+	unknown
 > {
-	const clientGrants = await listUserOAuthGrantsForClient(
-		input.helpers,
-		input.userId,
-		input.clientId,
+	const clientGrants = yield* legacy('listUserOAuthGrantsForClient', () =>
+		listUserOAuthGrantsForClient(input.helpers, input.userId, input.clientId),
 	)
 	const grants = grantsBoundToOrg(clientGrants, input.userId, input.orgId)
 	if (grants.length === 0) {
 		return { error: 'not_found', clientRemains: clientGrants.length > 0 }
 	}
 	for (const grant of grants) {
-		await revokeOAuthGrant(input.helpers, grant.id, input.userId)
+		yield* legacy('revokeOAuthGrant', () =>
+			revokeOAuthGrant(input.helpers, grant.id, input.userId),
+		)
 	}
 	const clientRemains = clientGrants.length > grants.length
 	if (clientRemains) return { revoked: grants.length, clientRemains }
 	if (input.env) {
-		await forgetInboundMcpConnectionLastUsed({
+		yield* forgetInboundMcpConnectionLastUsed({
 			env: input.env,
 			userId: input.userId,
 			clientId: input.clientId,
-		}).catch(() => undefined)
+		}).pipe(Effect.ignore)
 	}
 	return { revoked: grants.length, clientRemains }
-}
+})
 
-async function labelInboundMcpGrants(
+const labelInboundMcpGrants = Effect.fn(
+	'connectedMcpAgents.labelInboundMcpGrants',
+)(function* (
 	helpers: OAuthGrantListHelpers,
 	grants: Array<OAuthGrantListItem>,
 	lastUsedByClientId: ReadonlyMap<string, string>,
-): Promise<InboundMcpConnectionState> {
+): Effect.fn.Return<InboundMcpConnectionState, unknown> {
 	const byClient = new Map<string, Array<OAuthGrantListItem>>()
 	for (const grant of grants) {
 		if (!grant.clientId) continue
@@ -174,7 +195,7 @@ async function labelInboundMcpGrants(
 	const clientCache = new Map<string, OAuthClientInfo | null>()
 	const agents = new Array<ConnectedMcpAgentListItem>()
 	for (const [clientId, clientGrants] of byClient) {
-		const client = await lookupClientBestEffort(helpers, clientCache, clientId)
+		const client = yield* lookupClientBestEffort(helpers, clientCache, clientId)
 		const labeled = labelInboundMcpClient({
 			clientId,
 			clientName: client?.clientName,
@@ -197,27 +218,25 @@ async function labelInboundMcpGrants(
 		uniqueClientCount: byClient.size,
 		agents,
 	}
-}
+})
 
-async function lookupClientBestEffort(
+const lookupClientBestEffort = Effect.fn(
+	'connectedMcpAgents.lookupClientBestEffort',
+)(function* (
 	helpers: OAuthGrantListHelpers,
 	cache: Map<string, OAuthClientInfo | null>,
 	clientId: string,
-): Promise<OAuthClientInfo | null> {
+): Effect.fn.Return<OAuthClientInfo | null, unknown> {
 	if (cache.has(clientId)) return cache.get(clientId) ?? null
-	if (!helpers.lookupClient) {
-		cache.set(clientId, null)
-		return null
-	}
-	try {
-		const client = await helpers.lookupClient(clientId)
-		cache.set(clientId, client)
-		return client
-	} catch {
-		cache.set(clientId, null)
-		return null
-	}
-}
+	const lookupClient = helpers.lookupClient
+	const client = lookupClient
+		? yield* legacy('lookupClient', () =>
+				lookupClient.call(helpers, clientId),
+			).pipe(Effect.orElseSucceed(() => null))
+		: null
+	cache.set(clientId, client)
+	return client
+})
 
 function firstGrantRedirectUri(grants: Array<OAuthGrantListItem>) {
 	for (const grant of grants) {

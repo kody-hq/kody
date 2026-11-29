@@ -1,3 +1,12 @@
+// effect-edge: CORS wrapper implements the OAuth provider fetch callback
+import * as Duration from 'effect/Duration'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
+
 export function withCors<Props>({
 	getCorsHeaders,
 	handler,
@@ -7,35 +16,46 @@ export function withCors<Props>({
 	): Record<string, string> | Headers | null | undefined
 	handler: CustomExportedHandler<Props>['fetch']
 }): CustomExportedHandler<Props>['fetch'] {
-	return async (request, env, ctx) => {
-		const corsHeaders = getCorsHeaders(request)
-		if (!corsHeaders) {
-			return handler(request, env, ctx)
-		}
+	return (request, env, ctx) =>
+		runEdge(
+			Effect.gen(function* () {
+				const corsHeaders = getCorsHeaders(request)
+				if (!corsHeaders) {
+					return yield* outbound(
+						'withCors.handler',
+						() => handler(request, env, ctx),
+						{ timeout: Duration.infinity },
+					).pipe(Effect.mapError(outboundCause))
+				}
 
-		if (request.method === 'OPTIONS') {
-			const headers = mergeHeaders(corsHeaders, {
-				'Access-Control-Max-Age': '86400',
-			})
+				if (request.method === 'OPTIONS') {
+					const headers = mergeHeaders(corsHeaders, {
+						'Access-Control-Max-Age': '86400',
+					})
 
-			return new Response(null, { status: 204, headers })
-		}
+					return new Response(null, { status: 204, headers })
+				}
 
-		const response = await handler(request, env, ctx)
+				const response = yield* outbound(
+					'withCors.handler',
+					() => handler(request, env, ctx),
+					{ timeout: Duration.infinity },
+				).pipe(Effect.mapError(outboundCause))
 
-		// WebSocket upgrade responses must be returned as-is or the upgrade breaks.
-		if (response.status === 101) {
-			return response
-		}
+				// WebSocket upgrade responses must be returned as-is or the upgrade breaks.
+				if (response.status === 101) {
+					return response
+				}
 
-		const newHeaders = mergeHeaders(response.headers, corsHeaders)
+				const newHeaders = mergeHeaders(response.headers, corsHeaders)
 
-		return new Response(response.body, {
-			status: response.status,
-			statusText: response.statusText,
-			headers: newHeaders,
-		})
-	}
+				return new Response(response.body, {
+					status: response.status,
+					statusText: response.statusText,
+					headers: newHeaders,
+				})
+			}),
+		)
 }
 
 /**

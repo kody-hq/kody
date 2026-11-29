@@ -1,3 +1,4 @@
+// effect-edge: Cloudflare Worker entrypoint delegating to the origin handlers
 import { KodyFetchGateway } from '#mcp/fetch-gateway.ts'
 import { DynamicWorkerUsageTail } from '#worker/usage/dynamic-worker-cpu.ts'
 import { JobsHost } from './jobs/jobs-host.ts'

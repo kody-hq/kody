@@ -1,3 +1,14 @@
+// effect-edge: ExecutionContext waitUntil accepts a Promise
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Clock from 'effect/Clock'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Cause from 'effect/Cause'
+import * as Result from 'effect/Result'
 /**
  * Best-effort coalesced fleet last-success heartbeat for MCP execute.
  *
@@ -21,88 +32,102 @@ const isolateMemory: FleetExecuteHeartbeatMemory = { lastWriteAt: 0 }
 
 export type FleetExecuteHeartbeatKv = Pick<KVNamespace, 'get' | 'put'>
 
-export async function recordFleetExecuteLastSuccess(input: {
-	kv?: FleetExecuteHeartbeatKv | null
-	now?: number
-	coalesceMs?: number
-	memory?: FleetExecuteHeartbeatMemory
-}): Promise<void> {
-	try {
+export const recordFleetExecuteLastSuccess = Effect.fn(
+	'executeHealth.recordLastSuccess',
+)(
+	function* (input: {
+		kv?: FleetExecuteHeartbeatKv | null
+		now?: number
+		coalesceMs?: number
+		memory?: FleetExecuteHeartbeatMemory
+	}) {
 		const kv = input.kv
 		if (!kv) return
-		const now = input.now ?? Date.now()
+		const now = input.now ?? (yield* Clock.currentTimeMillis)
 		const coalesceMs = input.coalesceMs ?? fleetExecuteHeartbeatCoalesceMs
 		const memory = input.memory ?? isolateMemory
 		if (now - memory.lastWriteAt < coalesceMs) return
 		const reservedAt = memory.lastWriteAt
-		// Reserve before the first await so concurrent isolate calls cannot
-		// all pass the coalesce check and each write KV.
+		// Reserve before I/O so isolate calls cannot each write KV.
 		memory.lastWriteAt = now
-		try {
-			const existing = await readFleetExecuteLastSuccess({ kv })
-			if (existing && now - existing.at < coalesceMs) {
-				memory.lastWriteAt = existing.at
-				return
-			}
-			await kv.put(
-				fleetExecuteLastSuccessKvKey,
-				JSON.stringify({ at: now } satisfies FleetExecuteLastSuccess),
-			)
-		} catch (error) {
-			memory.lastWriteAt = reservedAt
-			throw error
+		const existing = yield* readFleetExecuteLastSuccess({ kv })
+		if (existing && now - existing.at < coalesceMs) {
+			memory.lastWriteAt = existing.at
+			return
 		}
-	} catch (error) {
-		console.warn(
-			'fleet-execute-heartbeat-failed',
-			error instanceof Error ? error.message : String(error),
+		yield* outbound(
+			'executeHealth.putLastSuccess',
+			() =>
+				kv.put(
+					fleetExecuteLastSuccessKvKey,
+					JSON.stringify({ at: now } satisfies FleetExecuteLastSuccess),
+				),
+			{ timeout: Duration.infinity },
+		).pipe(
+			Effect.mapError(outboundCause),
+			Effect.tapError(() =>
+				Effect.sync(() => {
+					memory.lastWriteAt = reservedAt
+				}),
+			),
 		)
-	}
-}
+	},
+	Effect.catchCause((cause) =>
+		Effect.sync(() =>
+			warnHeartbeat('fleet-execute-heartbeat-failed', Cause.squash(cause)),
+		),
+	),
+)
 
-export async function readFleetExecuteLastSuccess(input: {
-	kv?: FleetExecuteHeartbeatKv | null
-}): Promise<FleetExecuteLastSuccess | null> {
-	try {
-		const raw = await input.kv?.get(fleetExecuteLastSuccessKvKey)
-		if (!raw) return null
-		const parsed = JSON.parse(raw) as Partial<FleetExecuteLastSuccess>
-		if (
-			typeof parsed.at !== 'number' ||
-			!Number.isFinite(parsed.at) ||
-			Number.isNaN(new Date(parsed.at).getTime())
-		) {
-			return null
-		}
-		return { at: parsed.at }
-	} catch {
+export const readFleetExecuteLastSuccess = Effect.fn(
+	'executeHealth.readLastSuccess',
+)(function* (input: { kv?: FleetExecuteHeartbeatKv | null }) {
+	const kv = input.kv
+	if (!kv) return null
+	const raw = yield* outbound(
+		'executeHealth.getLastSuccess',
+		() => kv.get(fleetExecuteLastSuccessKvKey),
+		{ timeout: Duration.infinity },
+	).pipe(Effect.orElseSucceed(() => null))
+	if (!raw) return null
+	const parsed = Result.getOrElse(
+		Result.try({
+			try: () => JSON.parse(raw) as Partial<FleetExecuteLastSuccess> | null,
+			catch: () => null,
+		}),
+		() => null,
+	)
+	if (
+		typeof parsed?.at !== 'number' ||
+		!Number.isFinite(parsed.at) ||
+		Number.isNaN(new Date(parsed.at).getTime())
+	)
 		return null
-	}
-}
+	return { at: parsed.at }
+})
 
-export async function scheduleFleetExecuteLastSuccess(input: {
+export const scheduleFleetExecuteLastSuccess = Effect.fn(
+	'executeHealth.scheduleLastSuccess',
+)(function* (input: {
 	waitUntil?: ((promise: Promise<unknown>) => void) | undefined
 	kv?: FleetExecuteHeartbeatKv | null
 	now?: number
 	memory?: FleetExecuteHeartbeatMemory
-}): Promise<void> {
+}) {
 	const work = recordFleetExecuteLastSuccess({
 		kv: input.kv,
 		now: input.now,
 		memory: input.memory,
 	})
-	try {
-		if (input.waitUntil) {
-			input.waitUntil(work)
-			return
-		}
-		// No Durable Object waitUntil: finish the fail-open write before the
-		// execute handler returns so the isolate cannot drop it.
-		await work
-	} catch (error) {
-		console.warn(
-			'fleet-execute-heartbeat-schedule-failed',
-			error instanceof Error ? error.message : String(error),
-		)
-	}
+	if (!input.waitUntil) return yield* work
+	const result = Result.try({
+		try: () => input.waitUntil!(runEdge(work)),
+		catch: (error) => error,
+	})
+	if (Result.isFailure(result))
+		warnHeartbeat('fleet-execute-heartbeat-schedule-failed', result.failure)
+})
+
+function warnHeartbeat(event: string, error: unknown) {
+	console.warn(event, error instanceof Error ? error.message : String(error))
 }

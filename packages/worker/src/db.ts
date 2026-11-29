@@ -1,3 +1,5 @@
+import * as Clock from 'effect/Clock'
+import * as Context from 'effect/Context'
 import { column as c, Database, sql, table } from 'remix/data-table'
 import { createD1DatabaseDriver } from './d1-data-table-adapter.ts'
 
@@ -218,9 +220,11 @@ export const handlesTable = table({
 	primaryKey: 'handle',
 })
 
+const clock = Context.get(Context.empty(), Clock.Clock)
+
 export function createDb(db: D1Database) {
 	return new Database(createD1DatabaseDriver(db), {
-		now: () => new Date().toISOString(),
+		now: () => new Date(clock.currentTimeMillisUnsafe()).toISOString(),
 	})
 }
 

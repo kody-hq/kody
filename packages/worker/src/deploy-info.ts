@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import {
 	negotiatedAcceptQuality,
 	parseAcceptHeader,
@@ -88,12 +89,18 @@ export function parseDeployInfo(raw: string | undefined) {
 	if (!raw) return null
 	const trimmed = raw.trim()
 	if (!trimmed) return null
-	try {
-		const json = trimmed.startsWith('{') ? trimmed : decodeBase64Url(trimmed)
-		return validateDeployInfo(JSON.parse(json) as unknown)
-	} catch {
-		return null
-	}
+	return Result.match(
+		Result.try({
+			try: () => {
+				const json = trimmed.startsWith('{')
+					? trimmed
+					: decodeBase64Url(trimmed)
+				return validateDeployInfo(JSON.parse(json) as unknown)
+			},
+			catch: () => undefined,
+		}),
+		{ onSuccess: (value) => value, onFailure: () => null },
+	)
 }
 
 export function buildHealthReport(env: {

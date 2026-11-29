@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import type { CloudflareOptions } from '@sentry/cloudflare'
 import type { ErrorEvent, EventHint } from '@sentry/core'
 import { redactKodyCredentials } from '@kody-internal/shared/api-token-format.ts'
@@ -84,11 +85,15 @@ const credentialSchemePattern =
 const maxRedactionDepth = 16
 
 function decodeQueryParamName(name: string) {
-	try {
-		return decodeURIComponent(name.replace(/\+/g, ' '))
-	} catch {
-		return name
-	}
+	return Result.match(
+		Result.try({
+			try: () => {
+				return decodeURIComponent(name.replace(/\+/g, ' '))
+			},
+			catch: () => undefined,
+		}),
+		{ onSuccess: (value) => value, onFailure: () => name },
+	)
 }
 
 function isSensitiveQueryParamName(name: string) {
@@ -172,12 +177,12 @@ function assignRedacted(
 	inPlace: boolean,
 ): void {
 	if (inPlace && next === previous) return
-	try {
-		Reflect.set(target, key, next)
-	} catch {
-		// Mutable hosts from clone shells / plain objects should not throw;
-		// ignore rather than abort beforeSend.
-	}
+	Result.try({
+		try: () => {
+			Reflect.set(target, key, next)
+		},
+		catch: () => undefined,
+	})
 }
 
 /**

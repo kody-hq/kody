@@ -1,5 +1,10 @@
+// effect-edge: Cloudflare Worker and WorkerEntrypoint handlers
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { WorkerEntrypoint } from 'cloudflare:workers'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
 import {
 	buildRuntimeWorkerHealth,
 	runtimeWorkerHealthPath,
@@ -71,36 +76,28 @@ class RuntimeWorkerServiceEntrypoint
 	extends WorkerEntrypoint<Env>
 	implements RuntimeWorkerServiceContract
 {
-	async fetch(request: Request): Promise<Response> {
-		const receivedAt = Date.now()
-		return respondToRuntimeStorageUnavailable(() =>
-			runWithDynamicWorkerEvaluationBudget(
-				async () =>
-					await fetchRuntimeWorkerRequest(
-						request,
-						this.env,
-						this.ctx,
-						receivedAt,
-					),
-			),
-		)
+	fetch(request: Request): Promise<Response> {
+		return runEdge(fetchRuntimeWorker(request, this.env, this.ctx))
 	}
 
-	async servePackageApp(input: RuntimePackageAppServeInput): Promise<Response> {
-		return runWithDynamicWorkerEvaluationBudget(
-			async () =>
-				await servePackageAppRequest({
-					request: input.request,
-					env: this.env,
-					owner: input.owner,
-					visitor: input.visitor,
-					identity: input.identity ?? null,
-					consentPrincipal: input.consentPrincipal ?? null,
-					approvedPublishedCommit: input.approvedPublishedCommit,
-					visitSession: input.visitSession ?? null,
-					packagePath: input.packagePath,
-					dispatch: input.dispatch,
-				}),
+	servePackageApp(input: RuntimePackageAppServeInput): Promise<Response> {
+		return runEdge(
+			runWithDynamicWorkerEvaluationBudget(() =>
+				legacy('servePackageAppRequest', () =>
+					servePackageAppRequest({
+						request: input.request,
+						env: this.env,
+						owner: input.owner,
+						visitor: input.visitor,
+						identity: input.identity ?? null,
+						consentPrincipal: input.consentPrincipal ?? null,
+						approvedPublishedCommit: input.approvedPublishedCommit,
+						visitSession: input.visitSession ?? null,
+						packagePath: input.packagePath,
+						dispatch: input.dispatch,
+					}),
+				),
+			),
 		)
 	}
 }
@@ -112,70 +109,85 @@ export const RuntimeWorkerService = Sentry.withSentry(
 export type RuntimeWorkerService = RuntimeWorkerServiceEntrypoint
 
 const runtimeWorkerHandler = {
-	async fetch(request: Request, env: Env, ctx: ExecutionContext) {
-		const receivedAt = Date.now()
-		return respondToRuntimeStorageUnavailable(() =>
-			runWithDynamicWorkerEvaluationBudget(
-				async () =>
-					await fetchRuntimeWorkerRequest(request, env, ctx, receivedAt),
-			),
-		)
+	fetch(request: Request, env: Env, ctx: ExecutionContext) {
+		return runEdge(fetchRuntimeWorker(request, env, ctx))
 	},
 } satisfies ExportedHandler<Env>
 
-async function fetchRuntimeWorkerRequest(
+const fetchRuntimeWorker = Effect.fn('runtimeWorker.fetch')(function* (
 	request: Request,
 	env: Env,
-	ctx: Pick<ExecutionContext, 'waitUntil'>,
-	receivedAt?: number,
+	ctx: ExecutionContext,
 ) {
-	const url = new URL(request.url)
+	const receivedAt = yield* Clock.currentTimeMillis
+	return yield* respondToRuntimeStorageUnavailable(() =>
+		runWithDynamicWorkerEvaluationBudget(() =>
+			fetchRuntimeWorkerRequest(request, env, ctx, receivedAt),
+		),
+	)
+})
 
-	if (
-		url.pathname === runtimeWorkerHealthPath &&
-		isAllowedRequestHost({
+const fetchRuntimeWorkerRequest = Effect.fn('runtimeWorker.fetchRequest')(
+	function* (
+		request: Request,
+		env: Env,
+		ctx: Pick<ExecutionContext, 'waitUntil'>,
+		receivedAt?: number,
+	) {
+		const url = new URL(request.url)
+
+		if (
+			url.pathname === runtimeWorkerHealthPath &&
+			isAllowedRequestHost({
+				request,
+				env,
+				allowedHealthPath: runtimeWorkerHealthPath,
+			})
+		) {
+			return Response.json(
+				buildRuntimeWorkerHealth({
+					commitSha: (env as { APP_COMMIT_SHA?: string }).APP_COMMIT_SHA,
+					cookieSecretConfigured: Boolean(env.COOKIE_SECRET?.trim()),
+				}),
+			)
+		}
+
+		const nonCanonicalHost = refuseNonCanonicalProductionHost({
 			request,
 			env,
 			allowedHealthPath: runtimeWorkerHealthPath,
 		})
-	) {
-		return Response.json(
-			buildRuntimeWorkerHealth({
-				commitSha: (env as { APP_COMMIT_SHA?: string }).APP_COMMIT_SHA,
-				cookieSecretConfigured: Boolean(env.COOKIE_SECRET?.trim()),
-			}),
+		if (nonCanonicalHost) {
+			// Customer custom hostnames are not in the sync allowlist. Let a
+			// verified app binding through; everything else keeps the 404.
+			const customHostname = yield* legacy(
+				'resolveVerifiedCustomHostnameIfEnabled',
+				() => resolveVerifiedCustomHostnameIfEnabled(request, env),
+			)
+			if (!customHostname) return nonCanonicalHost
+		}
+
+		const packageAppOriginResponse = yield* legacy(
+			'handlePackageAppOriginRequest',
+			() =>
+				handlePackageAppOriginRequest(
+					request,
+					env,
+					ctx,
+					receivedAt === undefined ? undefined : { receivedAt },
+				),
 		)
-	}
+		if (packageAppOriginResponse) return packageAppOriginResponse
 
-	const nonCanonicalHost = refuseNonCanonicalProductionHost({
-		request,
-		env,
-		allowedHealthPath: runtimeWorkerHealthPath,
-	})
-	if (nonCanonicalHost) {
-		// Customer custom hostnames are not in the sync allowlist. Let a
-		// verified app binding through; everything else keeps the 404.
-		const customHostname = await resolveVerifiedCustomHostnameIfEnabled(
-			request,
-			env,
-		)
-		if (!customHostname) return nonCanonicalHost
-	}
+		if (isPackageAppRequestPath(url.pathname)) {
+			return yield* legacy('handlePackageAppRequest', () =>
+				handlePackageAppRequest(request, env),
+			)
+		}
 
-	const packageAppOriginResponse = await handlePackageAppOriginRequest(
-		request,
-		env,
-		ctx,
-		receivedAt === undefined ? undefined : { receivedAt },
-	)
-	if (packageAppOriginResponse) return packageAppOriginResponse
-
-	if (isPackageAppRequestPath(url.pathname)) {
-		return handlePackageAppRequest(request, env)
-	}
-
-	return new Response('Not Found', { status: 404 })
-}
+		return new Response('Not Found', { status: 404 })
+	},
+)
 
 export default Sentry.withSentry(
 	(env: Env) => getWorkerSentryOptions(env),

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -44,8 +45,8 @@ test('back-to-back searches resolve the rate-limit plan from the hot-path cache'
 		userId: stableUserId,
 		email: 'cached@example.com',
 	}
-	expect(await consumeSearchRateLimit(input)).toBe('standard')
-	expect(await consumeSearchRateLimit(input)).toBe('standard')
+	expect(await runEdge(consumeSearchRateLimit(input))).toBe('standard')
+	expect(await runEdge(consumeSearchRateLimit(input))).toBe('standard')
 	// One org-first JOIN (FROM users … INNER JOIN orgs); the second call hits cache.
 	expect(
 		statements.filter((query) => /\bFROM users\b/i.test(query)),

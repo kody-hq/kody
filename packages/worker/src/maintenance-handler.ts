@@ -1,5 +1,8 @@
+import * as Cause from 'effect/Cause'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 
 type MaintenanceResult = Record<string, unknown> & { ok?: never }
 
@@ -24,7 +27,9 @@ type SecretMaintenanceRequestInput = {
 	request: Request
 	secret: string | null | undefined
 	notConfiguredMessage: string
-	run: () => Promise<MaintenanceResult>
+	run: () =>
+		| Promise<MaintenanceResult>
+		| Effect.Effect<MaintenanceResult, unknown>
 }
 
 function readBearerToken(request: Request) {
@@ -34,9 +39,9 @@ function readBearerToken(request: Request) {
 		: null
 }
 
-export async function handleSecretMaintenanceRequest(
-	input: SecretMaintenanceRequestInput,
-): Promise<Response> {
+export const handleSecretMaintenanceRequest = Effect.fn(
+	'maintenance.handleSecretRequest',
+)(function* (input: SecretMaintenanceRequestInput) {
 	if (input.request.method !== 'POST') {
 		return new Response('Method Not Allowed', { status: 405 })
 	}
@@ -47,26 +52,42 @@ export async function handleSecretMaintenanceRequest(
 	}
 
 	const bearer = readBearerToken(input.request)
-	if (bearer === null || !(await timingSafeEqualString(bearer, secret))) {
+	if (
+		bearer === null ||
+		!(yield* legacy('timingSafeEqualString', () =>
+			timingSafeEqualString(bearer, secret),
+		))
+	) {
 		return new Response('Unauthorized', { status: 401 })
 	}
 
-	try {
-		const result = await input.run()
-		return Response.json({ ...result, ok: true })
-	} catch (error) {
-		if (error instanceof MaintenanceClientError) {
-			return Response.json({ ok: false, error: error.message }, { status: 400 })
-		}
-		if (error instanceof MaintenanceFailureError) {
-			return Response.json(
-				{ ...error.result, ok: false, error: error.message },
-				{ status: 500 },
-			)
-		}
-		return Response.json(
-			{ ok: false, error: getErrorMessage(error) },
-			{ status: 500 },
-		)
-	}
-}
+	return yield* Effect.suspend(() => {
+		const pending = input.run()
+		return Effect.isEffect(pending)
+			? pending
+			: legacy('maintenance.run', () => pending)
+	}).pipe(
+		Effect.matchCause({
+			onSuccess: (result) => Response.json({ ...result, ok: true }),
+			onFailure: (cause) => {
+				const error = Cause.squash(cause)
+				if (error instanceof MaintenanceClientError) {
+					return Response.json(
+						{ ok: false, error: error.message },
+						{ status: 400 },
+					)
+				}
+				if (error instanceof MaintenanceFailureError) {
+					return Response.json(
+						{ ...error.result, ok: false, error: error.message },
+						{ status: 500 },
+					)
+				}
+				return Response.json(
+					{ ok: false, error: getErrorMessage(error) },
+					{ status: 500 },
+				)
+			},
+		}),
+	)
+})

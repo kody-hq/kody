@@ -5,9 +5,8 @@ import { isolateMemo } from '#worker/isolate-memo.ts'
  * `./node_modules/.kody-generated/…` relative to `packages/worker/src`, like
  * `postal-mime-load.ts`.
  */
-export const loadDisposableEmailDomains: () => Promise<ReadonlySet<string>> =
-	isolateMemo(() =>
-		import('./node_modules/.kody-generated/disposable-email-domains.mjs').then(
-			(module) => new Set<string>(module.disposableEmailDomainList),
-		),
-	)
+export const loadDisposableEmailDomains = isolateMemo(() =>
+	import('./node_modules/.kody-generated/disposable-email-domains.mjs').then(
+		(module) => new Set<string>(module.disposableEmailDomainList),
+	),
+)

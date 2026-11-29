@@ -1,3 +1,4 @@
+// effect-edge: Cachified Cache SDK methods require Promises
 /**
  * KV-backed cache adapter for `@epic-web/cachified`, used for short-TTL
  * derived read models (for example the admin usage rollup page). Entries are
@@ -12,6 +13,13 @@
  */
 
 import { totalTtl, type Cache, type CacheEntry } from '@epic-web/cachified'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import {
+	kv as kvCall,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
 
 export const derivedCacheKeyPrefix = 'derived-cache:v1:'
 
@@ -21,33 +29,60 @@ const minimumKvExpirationTtlSeconds = 60
 export function createKvCachifiedCache(kv: KVNamespace): Cache {
 	return {
 		name: 'kv-derived-cache',
-		async get(key) {
-			try {
-				return await kv.get<CacheEntry>(derivedCacheKeyPrefix + key, 'json')
-			} catch (error) {
-				console.debug('kv-cachified-get-failed', key, error)
-				return null
-			}
+		get(key) {
+			return runEdge(
+				kvCall('kvCachified.get', () =>
+					kv.get<CacheEntry>(derivedCacheKeyPrefix + key, 'json'),
+				).pipe(
+					Effect.mapError(outboundCause),
+					Effect.catchCause((cause) =>
+						Effect.sync(() => {
+							console.debug('kv-cachified-get-failed', key, Cause.squash(cause))
+							return null
+						}),
+					),
+				),
+			)
 		},
-		async set(key, entry) {
-			try {
-				const ttlMs = totalTtl(entry.metadata)
-				const expirationTtl = Number.isFinite(ttlMs)
-					? Math.max(Math.ceil(ttlMs / 1000), minimumKvExpirationTtlSeconds)
-					: undefined
-				await kv.put(derivedCacheKeyPrefix + key, JSON.stringify(entry), {
-					expirationTtl,
-				})
-			} catch (error) {
-				console.debug('kv-cachified-set-failed', key, error)
-			}
+		set(key, entry) {
+			return runEdge(
+				kvCall('kvCachified.set', () => {
+					const ttlMs = totalTtl(entry.metadata)
+					const expirationTtl = Number.isFinite(ttlMs)
+						? Math.max(Math.ceil(ttlMs / 1000), minimumKvExpirationTtlSeconds)
+						: undefined
+					return kv.put(derivedCacheKeyPrefix + key, JSON.stringify(entry), {
+						expirationTtl,
+					})
+				}).pipe(
+					Effect.catch((error) =>
+						Effect.sync(() =>
+							console.debug(
+								'kv-cachified-set-failed',
+								key,
+								outboundCause(error),
+							),
+						),
+					),
+				),
+			)
 		},
-		async delete(key) {
-			try {
-				await kv.delete(derivedCacheKeyPrefix + key)
-			} catch (error) {
-				console.debug('kv-cachified-delete-failed', key, error)
-			}
+		delete(key) {
+			return runEdge(
+				kvCall('kvCachified.delete', () =>
+					kv.delete(derivedCacheKeyPrefix + key),
+				).pipe(
+					Effect.catch((error) =>
+						Effect.sync(() =>
+							console.debug(
+								'kv-cachified-delete-failed',
+								key,
+								outboundCause(error),
+							),
+						),
+					),
+				),
+			)
 		},
 	}
 }

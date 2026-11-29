@@ -1,3 +1,8 @@
+// effect-edge: DatabaseDriver SDK methods require Promises
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	getTableName,
 	getTablePrimaryKey,
@@ -93,151 +98,226 @@ export class D1DatabaseDriver implements DatabaseDriver<'sqlite'> {
 		return [compileSqliteStatement(operation)]
 	}
 
-	async execute(
-		request: DataManipulationRequest,
-	): Promise<DataManipulationResult> {
-		if (
-			request.operation.kind === 'insertMany' &&
-			request.operation.values.length === 0
-		) {
-			return {
-				affectedRows: 0,
-				insertId: undefined,
-				rows: request.operation.returning ? [] : undefined,
-			}
-		}
+	execute(request: DataManipulationRequest): Promise<DataManipulationResult> {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				if (
+					request.operation.kind === 'insertMany' &&
+					request.operation.values.length === 0
+				) {
+					return {
+						affectedRows: 0,
+						insertId: undefined,
+						rows: request.operation.returning ? [] : undefined,
+					}
+				}
 
-		const statement = compileSqliteStatement(request.operation)
-		const prepared = this.#database
-			.prepare(statement.text)
-			.bind(...statement.values) as unknown as D1PreparedQuery
+				const statement = compileSqliteStatement(request.operation)
+				const prepared = this.#database
+					.prepare(statement.text)
+					.bind(...statement.values) as unknown as D1PreparedQuery
 
-		const shouldReadRows = shouldReadOperation(request.operation, statement)
+				const shouldReadRows = shouldReadOperation(request.operation, statement)
 
-		if (shouldReadRows) {
-			const result = (await prepared.all()) as D1StatementResult
-			let rows = normalizeRows(result.results ?? [])
-			if (
-				request.operation.kind === 'count' ||
-				request.operation.kind === 'exists'
-			) {
-				rows = normalizeCountRows(rows)
-			}
-			return {
-				rows,
-				affectedRows: normalizeAffectedRowsForReader(
-					request.operation.kind,
-					rows,
-					result.meta,
-				),
-				insertId: normalizeInsertIdForReader(
-					request.operation.kind,
-					request.operation,
-					rows,
-					result.meta,
-				),
-			}
-		}
+				if (shouldReadRows) {
+					const result = (yield* outbound(
+						'd1Driver.execute.all',
+						() => prepared.all(),
+						{ timeout: Duration.infinity },
+					)) as D1StatementResult
+					let rows = normalizeRows(result.results ?? [])
+					if (
+						request.operation.kind === 'count' ||
+						request.operation.kind === 'exists'
+					) {
+						rows = normalizeCountRows(rows)
+					}
+					return {
+						rows,
+						affectedRows: normalizeAffectedRowsForReader(
+							request.operation.kind,
+							rows,
+							result.meta,
+						),
+						insertId: normalizeInsertIdForReader(
+							request.operation.kind,
+							request.operation,
+							rows,
+							result.meta,
+						),
+					}
+				}
 
-		const result = (await prepared.run()) as D1StatementResult
-		return {
-			affectedRows: normalizeAffectedRowsForRun(request.operation.kind, result),
-			insertId: normalizeInsertIdForRun(
-				request.operation.kind,
-				request.operation,
-				result,
-			),
-		}
-	}
-
-	async executeScript(
-		sql: string,
-		transaction?: TransactionToken,
-	): Promise<void> {
-		if (transaction) this.#assertTransaction(transaction)
-		await this.#database.exec(sql)
-	}
-
-	async hasTable(table: TableRef): Promise<boolean> {
-		const result = await this.#database
-			.prepare(
-				"select 1 from sqlite_master where type = 'table' and name = ? limit 1",
-			)
-			.bind(table.name)
-			.all()
-		return Boolean(result.results?.length)
-	}
-
-	async hasColumn(table: TableRef, column: string): Promise<boolean> {
-		const result = await this.#database
-			.prepare('pragma table_info(' + quotePath(table.name) + ')')
-			.all<{ name?: unknown }>()
-		return (result.results ?? []).some((row) => row.name === column)
-	}
-
-	async beginTransaction(
-		options?: TransactionOptions,
-	): Promise<TransactionToken> {
-		if (options?.isolationLevel === 'read uncommitted') {
-			await this.#database.exec('PRAGMA read_uncommitted = true')
-		}
-
-		await this.#database.exec('BEGIN')
-		this.#transactionCounter += 1
-		const token = { id: 'tx_' + String(this.#transactionCounter) }
-		this.#transactions.add(token.id)
-		return token
-	}
-
-	async commitTransaction(token: TransactionToken): Promise<void> {
-		this.#assertTransaction(token)
-		await this.#database.exec('COMMIT')
-		this.#transactions.delete(token.id)
-	}
-
-	async rollbackTransaction(token: TransactionToken): Promise<void> {
-		this.#assertTransaction(token)
-		await this.#database.exec('ROLLBACK')
-		this.#transactions.delete(token.id)
-	}
-
-	async createSavepoint(
-		_token: TransactionToken,
-		_name: string,
-	): Promise<void> {
-		throw new Error('D1DatabaseDriver savepoints are not supported')
-	}
-
-	async rollbackToSavepoint(
-		_token: TransactionToken,
-		_name: string,
-	): Promise<void> {
-		throw new Error('D1DatabaseDriver savepoints are not supported')
-	}
-
-	async releaseSavepoint(
-		_token: TransactionToken,
-		_name: string,
-	): Promise<void> {
-		throw new Error('D1DatabaseDriver savepoints are not supported')
-	}
-
-	async wipe(): Promise<void> {
-		const result = await this.#database
-			.prepare(
-				"select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name not like '_cf_%'",
-			)
-			.all<{ name?: unknown }>()
-		const tableNames = (result.results ?? []).flatMap((row) =>
-			typeof row.name === 'string' && row.name.length > 0 ? [row.name] : [],
+				const result = (yield* outbound(
+					'd1Driver.execute.run',
+					() => prepared.run(),
+					{ timeout: Duration.infinity },
+				)) as D1StatementResult
+				return {
+					affectedRows: normalizeAffectedRowsForRun(
+						request.operation.kind,
+						result,
+					),
+					insertId: normalizeInsertIdForRun(
+						request.operation.kind,
+						request.operation,
+						result,
+					),
+				}
+			}),
 		)
-		if (tableNames.length === 0) return
-		await this.#database.batch([
-			this.#database.prepare('PRAGMA defer_foreign_keys = ON'),
-			...tableNames.map((name) =>
-				this.#database.prepare(`drop table if exists ${quotePath(name)}`),
-			),
-		])
+	}
+
+	executeScript(sql: string, transaction?: TransactionToken): Promise<void> {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				if (transaction) this.#assertTransaction(transaction)
+				yield* outbound(
+					'd1Driver.executeScript.exec',
+					() => this.#database.exec(sql),
+					{ timeout: Duration.infinity },
+				)
+			}),
+		)
+	}
+
+	hasTable(table: TableRef): Promise<boolean> {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const result = yield* outbound(
+					'd1Driver.hasTable.all',
+					() =>
+						this.#database
+							.prepare(
+								"select 1 from sqlite_master where type = 'table' and name = ? limit 1",
+							)
+							.bind(table.name)
+							.all(),
+					{ timeout: Duration.infinity },
+				)
+				return Boolean(result.results?.length)
+			}),
+		)
+	}
+
+	hasColumn(table: TableRef, column: string): Promise<boolean> {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const result = yield* outbound(
+					'd1Driver.hasColumn.all',
+					() =>
+						this.#database
+							.prepare('pragma table_info(' + quotePath(table.name) + ')')
+							.all<{ name?: unknown }>(),
+					{ timeout: Duration.infinity },
+				)
+				return (result.results ?? []).some((row) => row.name === column)
+			}),
+		)
+	}
+
+	beginTransaction(options?: TransactionOptions): Promise<TransactionToken> {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				if (options?.isolationLevel === 'read uncommitted') {
+					yield* outbound(
+						'd1Driver.beginTransaction.exec',
+						() => this.#database.exec('PRAGMA read_uncommitted = true'),
+						{ timeout: Duration.infinity },
+					)
+				}
+
+				yield* outbound(
+					'd1Driver.beginTransaction.exec',
+					() => this.#database.exec('BEGIN'),
+					{ timeout: Duration.infinity },
+				)
+				this.#transactionCounter += 1
+				const token = { id: 'tx_' + String(this.#transactionCounter) }
+				this.#transactions.add(token.id)
+				return token
+			}),
+		)
+	}
+
+	commitTransaction(token: TransactionToken): Promise<void> {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				this.#assertTransaction(token)
+				yield* outbound(
+					'd1Driver.commitTransaction.exec',
+					() => this.#database.exec('COMMIT'),
+					{ timeout: Duration.infinity },
+				)
+				this.#transactions.delete(token.id)
+			}),
+		)
+	}
+
+	rollbackTransaction(token: TransactionToken): Promise<void> {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				this.#assertTransaction(token)
+				yield* outbound(
+					'd1Driver.rollbackTransaction.exec',
+					() => this.#database.exec('ROLLBACK'),
+					{ timeout: Duration.infinity },
+				)
+				this.#transactions.delete(token.id)
+			}),
+		)
+	}
+
+	createSavepoint(_token: TransactionToken, _name: string): Promise<void> {
+		return runEdge(
+			Effect.fail(new Error('D1DatabaseDriver savepoints are not supported')),
+		)
+	}
+
+	rollbackToSavepoint(_token: TransactionToken, _name: string): Promise<void> {
+		return runEdge(
+			Effect.fail(new Error('D1DatabaseDriver savepoints are not supported')),
+		)
+	}
+
+	releaseSavepoint(_token: TransactionToken, _name: string): Promise<void> {
+		return runEdge(
+			Effect.fail(new Error('D1DatabaseDriver savepoints are not supported')),
+		)
+	}
+
+	wipe(): Promise<void> {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const result = yield* outbound(
+					'd1Driver.wipe.all',
+					() =>
+						this.#database
+							.prepare(
+								"select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name not like '_cf_%'",
+							)
+							.all<{ name?: unknown }>(),
+					{ timeout: Duration.infinity },
+				)
+				const tableNames = (result.results ?? []).flatMap((row) =>
+					typeof row.name === 'string' && row.name.length > 0 ? [row.name] : [],
+				)
+				if (tableNames.length === 0) return
+				yield* outbound(
+					'd1Driver.wipe.batch',
+					() =>
+						this.#database.batch([
+							this.#database.prepare('PRAGMA defer_foreign_keys = ON'),
+							...tableNames.map((name) =>
+								this.#database.prepare(
+									`drop table if exists ${quotePath(name)}`,
+								),
+							),
+						]),
+					{ timeout: Duration.infinity },
+				)
+			}),
+		)
 	}
 
 	close(): void {

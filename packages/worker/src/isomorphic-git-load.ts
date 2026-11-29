@@ -32,7 +32,7 @@ export type IsomorphicGit = {
  * pre-bundled additional module instead. Import this helper; never import
  * those packages on the startup path.
  */
-export const loadIsomorphicGit: () => Promise<IsomorphicGit> = isolateMemo(
+export const loadIsomorphicGit = isolateMemo(
 	() =>
 		import('./node_modules/.kody-generated/isomorphic-git.mjs') as Promise<IsomorphicGit>,
 )

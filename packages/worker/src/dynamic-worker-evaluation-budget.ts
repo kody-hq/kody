@@ -1,4 +1,8 @@
+// effect-edge: AsyncLocalStorage scope for Worker Loader evaluations
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { executorSandboxTimeoutMessage } from '#worker/sentry-options.ts'
 
 /**
@@ -46,21 +50,20 @@ export function isDynamicWorkerCapacityErrorMessage(message: string) {
  * inside one. Nested callers inherit the same gate so sibling evaluations
  * share Cloudflare's four-slot cap.
  */
-export async function runWithDynamicWorkerEvaluationBudget<T>(
-	callback: () => Promise<T>,
-): Promise<T> {
-	const inheritedContext = dynamicWorkerEvaluationGateStorage.getStore()
-	if (inheritedContext) {
-		return await callback()
-	}
-	const requestContext: DynamicWorkerEvaluationContext = {
-		gate: {
-			active: 0,
-			queue: [],
-		},
-		depth: 0,
-	}
-	return await dynamicWorkerEvaluationGateStorage.run(requestContext, callback)
+export function runWithDynamicWorkerEvaluationBudget<T>(
+	callback: () => Promise<T> | Effect.Effect<T, unknown>,
+) {
+	return legacy('dynamicWorkerEvaluationBudget.callback', () => {
+		const run = () => {
+			const work = callback()
+			return Effect.isEffect(work) ? runEdge(work) : work
+		}
+		if (dynamicWorkerEvaluationGateStorage.getStore()) return run()
+		return dynamicWorkerEvaluationGateStorage.run(
+			{ gate: { active: 0, queue: [] }, depth: 0 },
+			run,
+		)
+	})
 }
 
 /**
@@ -68,23 +71,15 @@ export async function runWithDynamicWorkerEvaluationBudget<T>(
  * Fire-and-forget subscription handlers must use this so extras wait for a
  * free slot instead of fail-fast (depth > 0) or opening a second gate.
  */
-export async function runQueueableDynamicWorkerWork<T>(
-	callback: () => Promise<T>,
-): Promise<T> {
-	const inheritedContext = dynamicWorkerEvaluationGateStorage.getStore()
-	if (!inheritedContext) {
-		return await runWithDynamicWorkerEvaluationBudget(callback)
-	}
-	if (inheritedContext.depth === 0) {
-		return await callback()
-	}
-	return await dynamicWorkerEvaluationGateStorage.run(
-		{
-			gate: inheritedContext.gate,
-			depth: 0,
-		},
-		callback,
-	)
+export function runQueueableDynamicWorkerWork<T>(callback: () => Promise<T>) {
+	return Effect.suspend(() => {
+		const inheritedContext = dynamicWorkerEvaluationGateStorage.getStore()
+		if (!inheritedContext) return runWithDynamicWorkerEvaluationBudget(callback)
+		return runWithCapturedDynamicWorkerEvaluationContext(
+			{ gate: inheritedContext.gate, depth: 0 },
+			callback,
+		)
+	})
 }
 
 /**
@@ -92,68 +87,69 @@ export async function runQueueableDynamicWorkerWork<T>(
  * capability RPC often loses AsyncLocalStorage; without this, each refresh
  * opens an isolated 4-slot budget and Cloudflare rejects the extras.
  */
-export async function runWithCapturedDynamicWorkerEvaluationContext<T>(
+export function runWithCapturedDynamicWorkerEvaluationContext<T>(
 	context: DynamicWorkerEvaluationContext | undefined,
 	callback: () => Promise<T>,
-): Promise<T> {
-	if (!context) {
-		return await callback()
-	}
-	return await dynamicWorkerEvaluationGateStorage.run(context, callback)
+) {
+	return legacy('capturedDynamicWorkerEvaluationContext.callback', () =>
+		context
+			? dynamicWorkerEvaluationGateStorage.run(context, callback)
+			: callback(),
+	)
 }
 
-function throwIfEvaluationDeadlineAborted(signal?: AbortSignal) {
-	if (!signal?.aborted) return
-	const reason = signal.reason
-	if (reason instanceof Error) throw reason
-	throw new Error(executorSandboxTimeoutMessage)
+function evaluationDeadlineError(signal?: AbortSignal) {
+	return signal?.reason instanceof Error
+		? signal.reason
+		: new Error(executorSandboxTimeoutMessage)
 }
 
 /**
  * Acquire one of the four Worker Loader slots, queueing at depth 0 and
  * failing fast at nested depth so a saturated ancestor cannot deadlock.
  */
-export async function withDynamicWorkerEvaluationPermit<T>(
+export function withDynamicWorkerEvaluationPermit<T>(
 	evaluate: () => Promise<T>,
 	signal?: AbortSignal,
-): Promise<T> {
-	return await runWithDynamicWorkerEvaluationBudget(async () => {
-		const context = dynamicWorkerEvaluationGateStorage.getStore()
-		if (!context) {
-			throw new Error('Dynamic worker evaluation budget was not initialized.')
+) {
+	return Effect.suspend(() => {
+		const context = dynamicWorkerEvaluationGateStorage.getStore() ?? {
+			gate: { active: 0, queue: [] },
+			depth: 0,
 		}
-		return await runWithDynamicWorkerEvaluationPermit(context, evaluate, signal)
+		return runWithDynamicWorkerEvaluationPermit(context, evaluate, signal)
 	})
 }
 
-async function runWithDynamicWorkerEvaluationPermit<T>(
+function runWithDynamicWorkerEvaluationPermit<T>(
 	context: DynamicWorkerEvaluationContext,
 	evaluate: () => Promise<T>,
 	signal?: AbortSignal,
-): Promise<T> {
+) {
 	const { gate } = context
-	throwIfEvaluationDeadlineAborted(signal)
-	let acquired = false
-	if (gate.active < maxConcurrentDynamicWorkerEvaluationsPerRequest) {
-		gate.active += 1
-		acquired = true
-	} else if (context.depth > 0) {
-		// A nested evaluation cannot wait safely once the request is saturated:
-		// every active permit may belong to an ancestor/sibling that is itself
-		// awaiting a descendant. Only independent roots in an explicit request
-		// budget (depth 0) may queue because another root can finish without
-		// waiting for the queued evaluation.
-		throw new Error(dynamicWorkerCapacityErrorMessages[1])
-	} else {
-		await new Promise<void>((resolve, reject) => {
+	const acquire = Effect.suspend(() => {
+		if (signal?.aborted) return Effect.fail(evaluationDeadlineError(signal))
+		if (gate.active < maxConcurrentDynamicWorkerEvaluationsPerRequest) {
+			gate.active += 1
+			return Effect.void
+		}
+		if (context.depth > 0) {
+			// A nested evaluation cannot wait safely once the request is saturated:
+			// every active permit may belong to an ancestor/sibling that is itself
+			// awaiting a descendant. Only independent roots in an explicit request
+			// budget (depth 0) may queue because another root can finish without
+			// waiting for the queued evaluation.
+			return Effect.fail(new Error(dynamicWorkerCapacityErrorMessages[1]))
+		}
+		return Effect.callback<void, Error>((resume) => {
 			const waiter: DynamicWorkerPermitWaiter = {
 				resolve: () => {
 					cleanup()
-					resolve()
+					resume(Effect.void)
 				},
 				reject: (error) => {
 					cleanup()
-					reject(error)
+					resume(Effect.fail(error))
 				},
 			}
 			const onAbort = () => {
@@ -161,11 +157,7 @@ async function runWithDynamicWorkerEvaluationPermit<T>(
 				if (index >= 0) {
 					gate.queue.splice(index, 1)
 				}
-				waiter.reject(
-					signal?.reason instanceof Error
-						? signal.reason
-						: new Error(executorSandboxTimeoutMessage),
-				)
+				waiter.reject(evaluationDeadlineError(signal))
 			}
 			const cleanup = () => {
 				if (signal) {
@@ -181,25 +173,26 @@ async function runWithDynamicWorkerEvaluationPermit<T>(
 			}
 			gate.queue.push(waiter)
 		})
-		acquired = true
-	}
-	try {
-		throwIfEvaluationDeadlineAborted(signal)
-		return await dynamicWorkerEvaluationGateStorage.run(
-			{
-				gate,
-				depth: context.depth + 1,
-			},
-			evaluate,
-		)
-	} finally {
-		if (acquired) {
-			const next = gate.queue.shift()
-			if (next) {
-				next.resolve()
-			} else {
-				gate.active -= 1
-			}
-		}
-	}
+	})
+	return Effect.acquireUseRelease(
+		acquire,
+		() =>
+			Effect.suspend(() =>
+				signal?.aborted
+					? Effect.fail(evaluationDeadlineError(signal))
+					: runWithCapturedDynamicWorkerEvaluationContext(
+							{ gate, depth: context.depth + 1 },
+							evaluate,
+						).pipe(Effect.uninterruptible),
+			),
+		() =>
+			Effect.sync(() => {
+				const next = gate.queue.shift()
+				if (next) {
+					next.resolve()
+				} else {
+					gate.active -= 1
+				}
+			}),
+	)
 }

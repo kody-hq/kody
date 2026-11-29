@@ -79,12 +79,9 @@ const optionalUrlStringSchema = createSchema<unknown, string | undefined>(
 		const trimmed = value.trim()
 		if (!trimmed) return { value: undefined }
 
-		try {
-			new URL(trimmed)
-			return { value: trimmed }
-		} catch {
-			return fail('Expected valid URL', context.path)
-		}
+		return URL.canParse(trimmed)
+			? { value: trimmed }
+			: fail('Expected valid URL', context.path)
 	},
 )
 
