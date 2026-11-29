@@ -1,3 +1,13 @@
+// effect-edge: promise LRU cache create callbacks must return Promises
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	kv as kvCall,
+	OutboundCallError,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { createPromiseLruCacheByBinding } from '#worker/package-registry/published-package-cache.ts'
 
 /** One KV key per denied hash, so concurrent edits never overwrite each other. */
@@ -7,6 +17,9 @@ export const packageWasmDenylistKvReadFailedLogKey =
 	'package-wasm-denylist-kv-read-failed'
 const packageWasmDenylistCacheTtlMs = 30_000
 const sha256Pattern = /^[0-9a-f]{64}$/
+
+const causeOf = (error: unknown) =>
+	error instanceof OutboundCallError ? outboundCause(error) : error
 
 export type PackageWasmDenylistEntry = {
 	sha256: string
@@ -39,70 +52,101 @@ function parseEntry(value: unknown): Array<PackageWasmDenylistEntry> {
 		: []
 }
 
-async function listDeniedKeys(kv: KVNamespace) {
+const listDeniedKeys = Effect.fnUntraced(function* (kv: KVNamespace) {
 	const keys: Array<string> = []
 	let cursor: string | undefined
 	do {
-		const page = await kv.list({
-			prefix: packageWasmDenylistKvPrefix,
-			...(cursor ? { cursor } : {}),
-		})
+		const pageCursor = cursor
+		const page = yield* kvCall('bundle_artifacts.list_wasm_denylist', () =>
+			kv.list({
+				prefix: packageWasmDenylistKvPrefix,
+				...(pageCursor ? { cursor: pageCursor } : {}),
+			}),
+		)
 		keys.push(...page.keys.map((key) => key.name))
 		cursor = page.list_complete ? undefined : page.cursor
 	} while (cursor)
 	return keys
-}
+})
 
-async function readEntries(kv: KVNamespace) {
-	const keys = await listDeniedKeys(kv)
-	const values = await Promise.all(keys.map((key) => kv.get(key, 'json')))
+const readEntries = Effect.fnUntraced(function* (kv: KVNamespace) {
+	const keys = yield* listDeniedKeys(kv)
+	const values = yield* Effect.forEach(
+		keys,
+		(key) =>
+			kvCall('bundle_artifacts.get_wasm_denylist_entry', () =>
+				kv.get(key, 'json'),
+			),
+		{ concurrency: 'unbounded' },
+	)
 	return values
 		.flatMap(parseEntry)
 		.sort((a, b) => b.deniedAt.localeCompare(a.deniedAt))
-}
+})
 
 /** Denied Wasm binaries, newest first. Cached per isolate for 30 seconds. */
-export async function listPackageWasmDenylist(
+export const listPackageWasmDenylist = Effect.fn(
+	'package-wasm-denylist.listPackageWasmDenylist',
+)(function* (
 	env: DenylistEnv,
-): Promise<Array<PackageWasmDenylistEntry>> {
-	return await denylistRecords.for(env).getOrCreate({
-		cacheKey: 'record',
-		create: async () => {
-			const kv = env.BUNDLE_ARTIFACTS_KV
-			if (!kv) return []
-			try {
-				return await readEntries(kv)
-			} catch (error) {
-				console.error(packageWasmDenylistKvReadFailedLogKey, error)
-				throw error
-			}
-		},
-	})
-}
+): Effect.fn.Return<Array<PackageWasmDenylistEntry>, unknown> {
+	return yield* legacy('packageWasmDenylist.records', () =>
+		denylistRecords.for(env).getOrCreate({
+			cacheKey: 'record',
+			create: () => {
+				const kv = env.BUNDLE_ARTIFACTS_KV
+				if (!kv) return Promise.resolve([])
+				return runEdge(
+					readEntries(kv).pipe(
+						Effect.tapError((error) =>
+							Effect.sync(() =>
+								console.error(
+									packageWasmDenylistKvReadFailedLogKey,
+									causeOf(error),
+								),
+							),
+						),
+					),
+				)
+			},
+		}),
+	)
+})
 
 /** Denied sha256s from key names alone, so runtime checks skip per-entry reads. */
-export async function loadPackageWasmDeniedSha256s(
-	env: DenylistEnv,
-): Promise<ReadonlySet<string>> {
-	return await deniedSha256s.for(env).getOrCreate({
-		cacheKey: 'sha256s',
-		create: async () => {
-			const kv = env.BUNDLE_ARTIFACTS_KV
-			if (!kv) return new Set<string>()
-			try {
-				const keys = await listDeniedKeys(kv)
-				return new Set(
-					keys
-						.map((key) => key.slice(packageWasmDenylistKvPrefix.length))
-						.filter((sha256) => sha256Pattern.test(sha256)),
+export const loadPackageWasmDeniedSha256s = Effect.fn(
+	'package-wasm-denylist.loadPackageWasmDeniedSha256s',
+)(function* (env: DenylistEnv): Effect.fn.Return<ReadonlySet<string>, unknown> {
+	return yield* legacy('packageWasmDenylist.sha256s', () =>
+		deniedSha256s.for(env).getOrCreate({
+			cacheKey: 'sha256s',
+			create: () => {
+				const kv = env.BUNDLE_ARTIFACTS_KV
+				if (!kv) return Promise.resolve(new Set<string>())
+				return runEdge(
+					listDeniedKeys(kv).pipe(
+						Effect.map(
+							(keys): ReadonlySet<string> =>
+								new Set(
+									keys
+										.map((key) => key.slice(packageWasmDenylistKvPrefix.length))
+										.filter((sha256) => sha256Pattern.test(sha256)),
+								),
+						),
+						Effect.tapError((error) =>
+							Effect.sync(() =>
+								console.error(
+									packageWasmDenylistKvReadFailedLogKey,
+									causeOf(error),
+								),
+							),
+						),
+					),
 				)
-			} catch (error) {
-				console.error(packageWasmDenylistKvReadFailedLogKey, error)
-				throw error
-			}
-		},
-	})
-}
+			},
+		}),
+	)
+})
 
 function clearDenylistCaches(env: DenylistEnv) {
 	denylistRecords.clear(env)
@@ -119,7 +163,9 @@ function requireDenylistKv(env: DenylistEnv) {
 	return kv
 }
 
-export async function denyPackageWasmSha256s(input: {
+export const denyPackageWasmSha256s = Effect.fn(
+	'package-wasm-denylist.denyPackageWasmSha256s',
+)(function* (input: {
 	env: DenylistEnv
 	sha256s: Array<string>
 	reason: string
@@ -127,45 +173,58 @@ export async function denyPackageWasmSha256s(input: {
 }) {
 	const invalid = input.sha256s.filter((sha) => !sha256Pattern.test(sha))
 	if (invalid.length > 0) {
-		throw new Error(`Not lowercase hex SHA-256 values: ${invalid.join(', ')}.`)
+		return yield* Effect.fail(
+			new Error(`Not lowercase hex SHA-256 values: ${invalid.join(', ')}.`),
+		)
 	}
-	const kv = requireDenylistKv(input.env)
+	const kv = yield* Effect.try({
+		try: () => requireDenylistKv(input.env),
+		catch: (error) => error,
+	})
 	clearDenylistCaches(input.env)
-	const existing = await loadPackageWasmDeniedSha256s(input.env)
-	const deniedAt = new Date().toISOString()
+	const existing = yield* loadPackageWasmDeniedSha256s(input.env)
+	const deniedAt = new Date(yield* Clock.currentTimeMillis).toISOString()
 	const added = [...new Set(input.sha256s)].filter((sha) => !existing.has(sha))
-	await Promise.all(
-		added.map((sha256) =>
-			kv.put(
-				`${packageWasmDenylistKvPrefix}${sha256}`,
-				JSON.stringify({
-					sha256,
-					reason: input.reason,
-					deniedAt,
-					deniedBy: input.deniedBy,
-				} satisfies PackageWasmDenylistEntry),
+	yield* Effect.forEach(
+		added,
+		(sha256) =>
+			kvCall('bundle_artifacts.put_wasm_denylist_entry', () =>
+				kv.put(
+					`${packageWasmDenylistKvPrefix}${sha256}`,
+					JSON.stringify({
+						sha256,
+						reason: input.reason,
+						deniedAt,
+						deniedBy: input.deniedBy,
+					} satisfies PackageWasmDenylistEntry),
+				),
 			),
-		),
+		{ concurrency: 'unbounded' },
 	)
 	clearDenylistCaches(input.env)
 	return { added }
-}
+})
 
-export async function allowPackageWasmSha256s(input: {
-	env: DenylistEnv
-	sha256s: Array<string>
-}) {
-	const kv = requireDenylistKv(input.env)
+export const allowPackageWasmSha256s = Effect.fn(
+	'package-wasm-denylist.allowPackageWasmSha256s',
+)(function* (input: { env: DenylistEnv; sha256s: Array<string> }) {
+	const kv = yield* Effect.try({
+		try: () => requireDenylistKv(input.env),
+		catch: (error) => error,
+	})
 	clearDenylistCaches(input.env)
 	const remove = new Set(input.sha256s)
-	const removed = (await listPackageWasmDenylist(input.env)).filter((entry) =>
+	const removed = (yield* listPackageWasmDenylist(input.env)).filter((entry) =>
 		remove.has(entry.sha256),
 	)
-	await Promise.all(
-		[...remove].map((sha256) =>
-			kv.delete(`${packageWasmDenylistKvPrefix}${sha256}`),
-		),
+	yield* Effect.forEach(
+		[...remove],
+		(sha256) =>
+			kvCall('bundle_artifacts.delete_wasm_denylist_entry', () =>
+				kv.delete(`${packageWasmDenylistKvPrefix}${sha256}`),
+			),
+		{ concurrency: 'unbounded' },
 	)
 	clearDenylistCaches(input.env)
 	return { removed }
-}
+})

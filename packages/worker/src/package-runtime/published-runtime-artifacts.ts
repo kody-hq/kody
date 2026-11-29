@@ -1,3 +1,11 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	kv as kvCall,
+	OutboundCallError,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { base64ToBytes, bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
@@ -210,6 +218,9 @@ export function isUsableStoredPublishedBundleArtifact(artifact: {
 	return typeof artifact.modules === 'object' && artifact.modules != null
 }
 
+const bundleArtifactsKv = (env: Env) =>
+	Effect.try({ try: () => getBundleArtifactsKv(env), catch: (error) => error })
+
 function getBundleArtifactsKv(env: Env) {
 	const kv = (env as Env & { BUNDLE_ARTIFACTS_KV?: KVNamespace })
 		.BUNDLE_ARTIFACTS_KV
@@ -221,13 +232,16 @@ function getBundleArtifactsKv(env: Env) {
 	return kv
 }
 
-async function serializeWorkerLoaderModules(input: {
+const serializeWorkerLoaderModules = Effect.fnUntraced(function* (input: {
 	env: Env
 	modules: WorkerLoaderModules
-}): Promise<{
-	modules: Record<string, SerializedWorkerLoaderModule>
-	wasmModules: WasmModuleRecords
-}> {
+}): Effect.fn.Return<
+	{
+		modules: Record<string, SerializedWorkerLoaderModule>
+		wasmModules: WasmModuleRecords
+	},
+	unknown
+> {
 	const wasmModules: WasmModuleRecords = {}
 	const entries: Array<[string, SerializedWorkerLoaderModule]> = []
 	for (const [path, module] of Object.entries(input.modules)) {
@@ -237,7 +251,7 @@ async function serializeWorkerLoaderModules(input: {
 		}
 		let wasm: SerializedWasmModuleRef | undefined
 		if (module.wasm !== undefined) {
-			wasm = await writeWasmModuleRecord({
+			wasm = yield* writeWasmModuleRecord({
 				env: input.env,
 				bytes: module.wasm,
 				records: wasmModules,
@@ -258,13 +272,13 @@ async function serializeWorkerLoaderModules(input: {
 		])
 	}
 	return { modules: Object.fromEntries(entries), wasmModules }
-}
+})
 
-async function deserializeWorkerLoaderModules(input: {
+const deserializeWorkerLoaderModules = Effect.fnUntraced(function* (input: {
 	env: Env
 	modules: Record<string, SerializedWorkerLoaderModule>
 	wasmModules: WasmModuleRecords | undefined
-}): Promise<WorkerLoaderModules> {
+}): Effect.fn.Return<WorkerLoaderModules, unknown> {
 	const wasmShas = Object.values(input.modules).flatMap((module) =>
 		typeof module !== 'string' && module.wasm ? [module.wasm.sha256] : [],
 	)
@@ -274,7 +288,7 @@ async function deserializeWorkerLoaderModules(input: {
 	>()
 	const wasmBytes =
 		wasmShas.length > 0
-			? await hydrateWasmModuleRecords({
+			? yield* hydrateWasmModuleRecords({
 					env: input.env,
 					records: input.wasmModules,
 					shas: wasmShas,
@@ -312,7 +326,7 @@ async function deserializeWorkerLoaderModules(input: {
 			]
 		}),
 	)
-}
+})
 
 function normalizeArtifactName(artifactName: string | null | undefined) {
 	return artifactName?.trim() || '_'
@@ -344,29 +358,37 @@ export function buildPublishedCredentialNeedsKvKey(input: {
 	return `${credentialNeedsPrefix}:v${credentialNeedsVersion}:${input.sourceId}:${input.publishedCommit}`
 }
 
-export async function writePublishedCredentialNeeds(input: {
+export const writePublishedCredentialNeeds = Effect.fn(
+	'published-runtime-artifacts.writePublishedCredentialNeeds',
+)(function* (input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string
 	needs: unknown
 }) {
-	await getBundleArtifactsKv(input.env).put(
-		buildPublishedCredentialNeedsKvKey(input),
-		JSON.stringify(input.needs),
+	yield* kvCall('bundle_artifacts.put', () =>
+		getBundleArtifactsKv(input.env).put(
+			buildPublishedCredentialNeedsKvKey(input),
+			JSON.stringify(input.needs),
+		),
 	)
-}
+})
 
 /** The stored closure as written, or null when that publish stored none. */
-export async function readPublishedCredentialNeeds(input: {
+export const readPublishedCredentialNeeds = Effect.fn(
+	'published-runtime-artifacts.readPublishedCredentialNeeds',
+)(function* (input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string
-}): Promise<unknown> {
-	return await getBundleArtifactsKv(input.env).get(
-		buildPublishedCredentialNeedsKvKey(input),
-		'json',
+}): Effect.fn.Return<unknown, unknown> {
+	return yield* kvCall('bundle_artifacts.get', () =>
+		getBundleArtifactsKv(input.env).get(
+			buildPublishedCredentialNeedsKvKey(input),
+			'json',
+		),
 	)
-}
+})
 
 /** A package's sealed credential stamp at one publish (issue #3836). */
 export function buildPublishedCredentialStampKvKey(input: {
@@ -376,29 +398,37 @@ export function buildPublishedCredentialStampKvKey(input: {
 	return `${credentialStampPrefix}:v${credentialStampVersion}:${input.sourceId}:${input.publishedCommit}`
 }
 
-export async function writePublishedCredentialStamp(input: {
+export const writePublishedCredentialStamp = Effect.fn(
+	'published-runtime-artifacts.writePublishedCredentialStamp',
+)(function* (input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string
 	stamp: unknown
 }) {
-	await getBundleArtifactsKv(input.env).put(
-		buildPublishedCredentialStampKvKey(input),
-		JSON.stringify(input.stamp),
+	yield* kvCall('bundle_artifacts.put', () =>
+		getBundleArtifactsKv(input.env).put(
+			buildPublishedCredentialStampKvKey(input),
+			JSON.stringify(input.stamp),
+		),
 	)
-}
+})
 
 /** The stored stamp as written, or null when that publish stored none. */
-export async function readPublishedCredentialStamp(input: {
+export const readPublishedCredentialStamp = Effect.fn(
+	'published-runtime-artifacts.readPublishedCredentialStamp',
+)(function* (input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string
-}): Promise<unknown> {
-	return await getBundleArtifactsKv(input.env).get(
-		buildPublishedCredentialStampKvKey(input),
-		'json',
+}): Effect.fn.Return<unknown, unknown> {
+	return yield* kvCall('bundle_artifacts.get', () =>
+		getBundleArtifactsKv(input.env).get(
+			buildPublishedCredentialStampKvKey(input),
+			'json',
+		),
 	)
-}
+})
 
 export function buildPublishedPublishChecksKvKey(input: {
 	sourceId: string
@@ -420,7 +450,9 @@ function bundleArtifactsKvSupportsGetPut(env: Env) {
 	)
 }
 
-export async function writePublishedPublishChecksVersion(input: {
+export const writePublishedPublishChecksVersion = Effect.fn(
+	'published-runtime-artifacts.writePublishedPublishChecksVersion',
+)(function* (input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string
@@ -432,49 +464,57 @@ export async function writePublishedPublishChecksVersion(input: {
 	const record: StoredPublishChecksRecord = {
 		version: input.version ?? publishChecksVersion,
 	}
-	try {
-		await getBundleArtifactsKv(input.env).put(
+	yield* kvCall('bundle_artifacts.put', () =>
+		getBundleArtifactsKv(input.env).put(
 			buildPublishedPublishChecksKvKey(input),
 			JSON.stringify(record),
-		)
-	} catch (error) {
-		console.warn('publish-checks-version write failed', {
-			sourceId: input.sourceId,
-			publishedCommit: input.publishedCommit,
-			error,
-		})
-	}
-}
+		),
+	).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				console.warn('publish-checks-version write failed', {
+					sourceId: input.sourceId,
+					publishedCommit: input.publishedCommit,
+					error: outboundCause(error),
+				})
+			}),
+		),
+	)
+})
 
 /**
  * Drop this tip's publish-checks seal so a retry of the same commit re-runs
  * checks instead of returning a sealed no-op. Used when a publish advanced the
  * tip but its artifact rebuild failed, so the publish did not succeed.
  */
-export async function clearPublishedPublishChecksVersion(input: {
-	env: Env
-	sourceId: string
-	publishedCommit: string
-}) {
+export const clearPublishedPublishChecksVersion = Effect.fn(
+	'published-runtime-artifacts.clearPublishedPublishChecksVersion',
+)(function* (input: { env: Env; sourceId: string; publishedCommit: string }) {
 	if (!bundleArtifactsKvSupportsGetPut(input.env)) return
-	await getBundleArtifactsKv(input.env).delete(
-		buildPublishedPublishChecksKvKey(input),
+	yield* kvCall('bundle_artifacts.delete', () =>
+		getBundleArtifactsKv(input.env).delete(
+			buildPublishedPublishChecksKvKey(input),
+		),
 	)
-}
+})
 
 /**
  * Stored authoring-check version for this tip, or null when never recorded
  * (pre-version publishes and failed attempts).
  */
-export async function readPublishedPublishChecksVersion(input: {
+export const readPublishedPublishChecksVersion = Effect.fn(
+	'published-runtime-artifacts.readPublishedPublishChecksVersion',
+)(function* (input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string
-}): Promise<number | null> {
+}): Effect.fn.Return<number | null, unknown> {
 	if (!bundleArtifactsKvSupportsGetPut(input.env)) return null
-	const raw = await getBundleArtifactsKv(input.env).get(
-		buildPublishedPublishChecksKvKey(input),
-		'json',
+	const raw = yield* kvCall('bundle_artifacts.get', () =>
+		getBundleArtifactsKv(input.env).get(
+			buildPublishedPublishChecksKvKey(input),
+			'json',
+		),
 	)
 	if (raw == null || typeof raw !== 'object' || Array.isArray(raw)) {
 		return null
@@ -483,32 +523,37 @@ export async function readPublishedPublishChecksVersion(input: {
 	return typeof version === 'number' && Number.isFinite(version)
 		? version
 		: null
-}
+})
 
 /** True when this tip was sealed under the current publish-checks semantics. */
-export async function publishedPublishChecksAreCurrent(input: {
+export const publishedPublishChecksAreCurrent = Effect.fn(
+	'published-runtime-artifacts.publishedPublishChecksAreCurrent',
+)(function* (input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string
-}): Promise<boolean> {
+}): Effect.fn.Return<boolean, unknown> {
 	if (!bundleArtifactsKvSupportsGetPut(input.env)) {
 		// Local / test envs without a real KV cannot store a version; treat
 		// matching tip as current so unit tests keep a true no-op short-circuit.
 		return true
 	}
-	try {
-		const stored = await readPublishedPublishChecksVersion(input)
-		return stored === publishChecksVersion
-	} catch (error) {
+	return yield* readPublishedPublishChecksVersion(input).pipe(
+		Effect.map((stored) => stored === publishChecksVersion),
 		// Fail open to re-check rather than skipping checks on a KV read error.
-		console.warn('publish-checks-version read failed', {
-			sourceId: input.sourceId,
-			publishedCommit: input.publishedCommit,
-			error,
-		})
-		return false
-	}
-}
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				console.warn('publish-checks-version read failed', {
+					sourceId: input.sourceId,
+					publishedCommit: input.publishedCommit,
+					error:
+						error instanceof OutboundCallError ? outboundCause(error) : error,
+				})
+				return false
+			}),
+		),
+	)
+})
 
 export function buildPublishedBundleArtifactKvKey(input: {
 	sourceId: string
@@ -535,7 +580,9 @@ export function hasPublishedRuntimeArtifacts(env: Env) {
 	)
 }
 
-export async function writePublishedSourceSnapshot(input: {
+export const writePublishedSourceSnapshot = Effect.fn(
+	'published-runtime-artifacts.writePublishedSourceSnapshot',
+)(function* (input: {
 	env: Env
 	source: EntitySourceRow
 	files: Record<string, string>
@@ -550,7 +597,7 @@ export async function writePublishedSourceSnapshot(input: {
 		source: input.source,
 		files: input.files,
 	})
-	const createdAt = new Date().toISOString()
+	const createdAt = new Date(yield* Clock.currentTimeMillis).toISOString()
 	const snapshot: PublishedSourceSnapshot = {
 		version: sourceSnapshotVersion,
 		sourceId: input.source.id,
@@ -573,8 +620,10 @@ export async function writePublishedSourceSnapshot(input: {
 	})
 	const manifestContent = files[input.source.manifest_path]
 	if (typeof manifestContent !== 'string') {
-		throw new Error(
-			`Published source snapshot is missing manifest "${input.source.manifest_path}".`,
+		return yield* Effect.fail(
+			new Error(
+				`Published source snapshot is missing manifest "${input.source.manifest_path}".`,
+			),
 		)
 	}
 	const manifestKey = buildPublishedSourceManifestSnapshotKvKey({
@@ -593,29 +642,42 @@ export async function writePublishedSourceSnapshot(input: {
 		sourceId: input.source.id,
 		publishedCommit: input.source.published_commit,
 	}
-	await Promise.all([
-		getBundleArtifactsKv(input.env).put(key, JSON.stringify(snapshot)),
-		getBundleArtifactsKv(input.env).put(
-			manifestKey,
-			JSON.stringify(manifestSnapshot),
-		),
-		// Same-commit repair: drop the publish-time template so cold builds take
-		// the identity-row path until the rebuild writes a fresh one.
-		...(input.invalidateExistingArtifacts
-			? [
-					getBundleArtifactsKv(input.env).delete(
-						buildPackageAppWorkerTemplateKvKey(identity),
-					),
-					getBundleArtifactsKv(input.env).delete(
-						buildPackageAppClientPointerKvKey(identity),
-					),
-				]
-			: []),
-	])
+	yield* Effect.all(
+		[
+			kvCall('bundle_artifacts.put', () =>
+				getBundleArtifactsKv(input.env).put(key, JSON.stringify(snapshot)),
+			),
+			kvCall('bundle_artifacts.put', () =>
+				getBundleArtifactsKv(input.env).put(
+					manifestKey,
+					JSON.stringify(manifestSnapshot),
+				),
+			),
+			// Same-commit repair: drop the publish-time template so cold builds take
+			// the identity-row path until the rebuild writes a fresh one.
+			...(input.invalidateExistingArtifacts
+				? [
+						kvCall('bundle_artifacts.delete', () =>
+							getBundleArtifactsKv(input.env).delete(
+								buildPackageAppWorkerTemplateKvKey(identity),
+							),
+						),
+						kvCall('bundle_artifacts.delete', () =>
+							getBundleArtifactsKv(input.env).delete(
+								buildPackageAppClientPointerKvKey(identity),
+							),
+						),
+					]
+				: []),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return key
-}
+})
 
-export async function readPublishedSourceSnapshot(input: {
+export const readPublishedSourceSnapshot = Effect.fn(
+	'published-runtime-artifacts.readPublishedSourceSnapshot',
+)(function* (input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string | null
@@ -625,7 +687,9 @@ export async function readPublishedSourceSnapshot(input: {
 		sourceId: input.sourceId,
 		publishedCommit: input.publishedCommit,
 	})
-	const stored = await getBundleArtifactsKv(input.env).get(key, 'json')
+	const stored = yield* kvCall('bundle_artifacts.get', () =>
+		getBundleArtifactsKv(input.env).get(key, 'json'),
+	)
 	if (!stored || typeof stored !== 'object') return null
 	const snapshot = stored as PublishedSourceSnapshot
 	if (
@@ -636,20 +700,18 @@ export async function readPublishedSourceSnapshot(input: {
 		return null
 	}
 	return snapshot
-}
+})
 
-export async function loadPublishedSourceSnapshot(input: {
-	env: Env
-	userId: string
-	source: EntitySourceRow
-}) {
+export const loadPublishedSourceSnapshot = Effect.fn(
+	'published-runtime-artifacts.loadPublishedSourceSnapshot',
+)(function* (input: { env: Env; userId: string; source: EntitySourceRow }) {
 	void input.userId
-	return await readPublishedSourceSnapshot({
+	return yield* readPublishedSourceSnapshot({
 		env: input.env,
 		sourceId: input.source.id,
 		publishedCommit: input.source.published_commit,
 	})
-}
+})
 
 /**
  * True when the stored snapshot file map is the same set of paths and
@@ -670,7 +732,9 @@ export function publishedSourceSnapshotFilesMatch(
 	return true
 }
 
-export async function readPublishedSourceManifestSnapshot(input: {
+export const readPublishedSourceManifestSnapshot = Effect.fn(
+	'published-runtime-artifacts.readPublishedSourceManifestSnapshot',
+)(function* (input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string | null
@@ -680,7 +744,9 @@ export async function readPublishedSourceManifestSnapshot(input: {
 		sourceId: input.sourceId,
 		publishedCommit: input.publishedCommit,
 	})
-	const stored = await getBundleArtifactsKv(input.env).get(key, 'json')
+	const stored = yield* kvCall('bundle_artifacts.get', () =>
+		getBundleArtifactsKv(input.env).get(key, 'json'),
+	)
 	if (!stored || typeof stored !== 'object') return null
 	const snapshot = stored as PublishedSourceManifestSnapshot
 	if (
@@ -691,22 +757,22 @@ export async function readPublishedSourceManifestSnapshot(input: {
 		return null
 	}
 	return snapshot
-}
+})
 
-export async function loadPublishedSourceManifestSnapshot(input: {
-	env: Env
-	userId: string
-	source: EntitySourceRow
-}) {
+export const loadPublishedSourceManifestSnapshot = Effect.fn(
+	'published-runtime-artifacts.loadPublishedSourceManifestSnapshot',
+)(function* (input: { env: Env; userId: string; source: EntitySourceRow }) {
 	void input.userId
-	return await readPublishedSourceManifestSnapshot({
+	return yield* readPublishedSourceManifestSnapshot({
 		env: input.env,
 		sourceId: input.source.id,
 		publishedCommit: input.source.published_commit,
 	})
-}
+})
 
-export async function persistPublishedSourceSnapshot(input: {
+export const persistPublishedSourceSnapshot = Effect.fn(
+	'published-runtime-artifacts.persistPublishedSourceSnapshot',
+)(function* (input: {
 	env: Env
 	userId: string
 	source: EntitySourceRow
@@ -714,13 +780,13 @@ export async function persistPublishedSourceSnapshot(input: {
 	recoveredFromArtifacts?: boolean
 }) {
 	void input.userId
-	return await writePublishedSourceSnapshot({
+	return yield* writePublishedSourceSnapshot({
 		env: input.env,
 		source: input.source,
 		files: input.snapshot.files,
 		recoveredFromArtifacts: input.recoveredFromArtifacts,
 	})
-}
+})
 
 /** Publish clock for npm-bundle rebuild windows; recovered heals are not publishes. */
 export function publishedSourceSnapshotCreatedAt(
@@ -733,7 +799,9 @@ export function publishedSourceSnapshotCreatedAt(
 	return snapshot.createdAt
 }
 
-export async function persistPublishedSourceManifestSnapshot(input: {
+export const persistPublishedSourceManifestSnapshot = Effect.fn(
+	'published-runtime-artifacts.persistPublishedSourceManifestSnapshot',
+)(function* (input: {
 	env: Env
 	userId: string
 	source: EntitySourceRow
@@ -747,42 +815,53 @@ export async function persistPublishedSourceManifestSnapshot(input: {
 		publishedCommit: input.source.published_commit,
 		manifestPath: input.source.manifest_path,
 		manifestContent: input.snapshot.manifestContent,
-		createdAt: new Date().toISOString(),
+		createdAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
 	}
 	const key = buildPublishedSourceManifestSnapshotKvKey({
 		sourceId: input.source.id,
 		publishedCommit: input.source.published_commit,
 	})
-	await getBundleArtifactsKv(input.env).put(
-		key,
-		JSON.stringify(manifestSnapshot),
+	yield* kvCall('bundle_artifacts.put', () =>
+		getBundleArtifactsKv(input.env).put(key, JSON.stringify(manifestSnapshot)),
 	)
 	return key
-}
+})
 
-export async function deletePublishedSourceSnapshot(input: {
+export const deletePublishedSourceSnapshot = Effect.fn(
+	'published-runtime-artifacts.deletePublishedSourceSnapshot',
+)(function* (input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string | null
 }) {
 	if (!input.publishedCommit) return
-	await Promise.all([
-		getBundleArtifactsKv(input.env).delete(
-			buildPublishedSourceSnapshotKvKey({
-				sourceId: input.sourceId,
-				publishedCommit: input.publishedCommit,
-			}),
-		),
-		getBundleArtifactsKv(input.env).delete(
-			buildPublishedSourceManifestSnapshotKvKey({
-				sourceId: input.sourceId,
-				publishedCommit: input.publishedCommit,
-			}),
-		),
-	])
-}
+	const publishedCommit = input.publishedCommit
+	yield* Effect.all(
+		[
+			kvCall('bundle_artifacts.delete', () =>
+				getBundleArtifactsKv(input.env).delete(
+					buildPublishedSourceSnapshotKvKey({
+						sourceId: input.sourceId,
+						publishedCommit,
+					}),
+				),
+			),
+			kvCall('bundle_artifacts.delete', () =>
+				getBundleArtifactsKv(input.env).delete(
+					buildPublishedSourceManifestSnapshotKvKey({
+						sourceId: input.sourceId,
+						publishedCommit,
+					}),
+				),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
+})
 
-export async function writePublishedBundleArtifact(input: {
+export const writePublishedBundleArtifact = Effect.fn(
+	'published-runtime-artifacts.writePublishedBundleArtifact',
+)(function* (input: {
 	env: Env
 	artifact: PublishedBundleArtifact
 	kvKey?: string
@@ -796,17 +875,21 @@ export async function writePublishedBundleArtifact(input: {
 			artifactName: input.artifact.artifactName,
 			entryPoint: input.artifact.entryPoint,
 		})
-	const kv = getBundleArtifactsKv(input.env)
-	const serializedModules = await serializeWorkerLoaderModules({
+	const kv = yield* bundleArtifactsKv(input.env)
+	const serializedModules = yield* serializeWorkerLoaderModules({
 		env: input.env,
 		modules: input.artifact.modules,
 	})
-	const { modules, linkedArtifacts } = await storeLinkedArtifactGroups({
-		kv,
-		sourceId: input.artifact.sourceId,
-		publishedCommit: input.artifact.publishedCommit,
-		modules: serializedModules.modules,
-	})
+	const { modules, linkedArtifacts } = yield* legacy(
+		'storeLinkedArtifactGroups',
+		() =>
+			storeLinkedArtifactGroups({
+				kv,
+				sourceId: input.artifact.sourceId,
+				publishedCommit: input.artifact.publishedCommit,
+				modules: serializedModules.modules,
+			}),
+	)
 	const hasWasmModules = Object.keys(serializedModules.wasmModules).length > 0
 	const stored = {
 		...input.artifact,
@@ -818,24 +901,27 @@ export async function writePublishedBundleArtifact(input: {
 			? { ...stored, wasmModules: serializedModules.wasmModules }
 			: stored,
 	)
-	await Promise.all([
-		kv.put(kvKey, serialized),
-		writePackageAppWorkerTemplatePart({
-			kv,
-			artifact: input.artifact,
-			serialized: hasWasmModules
-				? JSON.stringify({
-						...stored,
-						wasmModules: wasmModuleRecordsForTemplate({
-							records: serializedModules.wasmModules,
-							artifactKvKey: kvKey,
-						}),
-					})
-				: serialized,
-		}),
-	])
+	yield* Effect.all(
+		[
+			kvCall('bundle_artifacts.put', () => kv.put(kvKey, serialized)),
+			writePackageAppWorkerTemplatePart({
+				kv,
+				artifact: input.artifact,
+				serialized: hasWasmModules
+					? JSON.stringify({
+							...stored,
+							wasmModules: wasmModuleRecordsForTemplate({
+								records: serializedModules.wasmModules,
+								artifactKvKey: kvKey,
+							}),
+						})
+					: serialized,
+			}),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return kvKey
-}
+})
 
 /** Publish-time worker template for the package app at one commit. */
 export function buildPackageAppWorkerTemplateKvKey(input: {
@@ -868,7 +954,7 @@ type StoredPackageAppClientPointer = {
  * work that must stay current (runtime module refresh, dynamic `kody:@…`
  * imports, mount, binding token, visitor) still runs per build.
  */
-async function writePackageAppWorkerTemplatePart(input: {
+const writePackageAppWorkerTemplatePart = Effect.fnUntraced(function* (input: {
 	kv: KVNamespace
 	artifact: PublishedBundleArtifact
 	serialized: string
@@ -880,9 +966,11 @@ async function writePackageAppWorkerTemplatePart(input: {
 		publishedCommit: artifact.publishedCommit,
 	}
 	if (artifact.kind === 'app') {
-		await input.kv.put(
-			buildPackageAppWorkerTemplateKvKey(identity),
-			input.serialized,
+		yield* kvCall('bundle_artifacts.put', () =>
+			input.kv.put(
+				buildPackageAppWorkerTemplateKvKey(identity),
+				input.serialized,
+			),
 		)
 		return
 	}
@@ -893,12 +981,14 @@ async function writePackageAppWorkerTemplatePart(input: {
 			entryPoint: artifact.entryPoint,
 			mainModule: artifact.mainModule,
 		}
-		await input.kv.put(
-			buildPackageAppClientPointerKvKey(identity),
-			JSON.stringify(pointer),
+		yield* kvCall('bundle_artifacts.put', () =>
+			input.kv.put(
+				buildPackageAppClientPointerKvKey(identity),
+				JSON.stringify(pointer),
+			),
 		)
 	}
-}
+})
 
 export type PackageAppWorkerTemplateParts = {
 	/** The published `app` bundle, or null when publish stored no template. */
@@ -915,27 +1005,40 @@ export type PackageAppWorkerTemplateParts = {
  * (both halves in parallel). Packages published before templates existed
  * read nothing here, and callers fall back to the identity-row path.
  */
-export async function readPackageAppWorkerTemplate(input: {
+export const readPackageAppWorkerTemplate = Effect.fn(
+	'published-runtime-artifacts.readPackageAppWorkerTemplate',
+)(function* (input: {
 	env: Env
 	sourceId: string
 	publishedCommit: string
 	appEntry: string
 	clientEntry: string | null
-}): Promise<PackageAppWorkerTemplateParts> {
-	const kv = getBundleArtifactsKv(input.env)
+}): Effect.fn.Return<PackageAppWorkerTemplateParts, unknown> {
+	const kv = yield* bundleArtifactsKv(input.env)
 	const identity = {
 		sourceId: input.sourceId,
 		publishedCommit: input.publishedCommit,
 	}
-	const [storedApp, storedClient] = await Promise.all([
-		kv
-			.get(buildPackageAppWorkerTemplateKvKey(identity), 'json')
-			.then((stored) => restoreLinkedArtifactGroups({ kv, stored })),
-		input.clientEntry
-			? kv.get(buildPackageAppClientPointerKvKey(identity), 'json')
-			: null,
-	])
-	const app = await parseStoredPublishedBundleArtifact(input.env, storedApp)
+	const [storedApp, storedClient] = yield* Effect.all(
+		[
+			kvCall('bundle_artifacts.get', () =>
+				kv.get(buildPackageAppWorkerTemplateKvKey(identity), 'json'),
+			).pipe(
+				Effect.flatMap((stored) =>
+					legacy('restoreLinkedArtifactGroups', () =>
+						restoreLinkedArtifactGroups({ kv, stored }),
+					),
+				),
+			),
+			input.clientEntry
+				? kvCall('bundle_artifacts.get', () =>
+						kv.get(buildPackageAppClientPointerKvKey(identity), 'json'),
+					)
+				: Effect.succeed(null),
+		],
+		{ concurrency: 'unbounded' },
+	)
+	const app = yield* parseStoredPublishedBundleArtifact(input.env, storedApp)
 	const appMatches =
 		app?.kind === 'app' &&
 		app.sourceId === input.sourceId &&
@@ -956,26 +1059,25 @@ export async function readPackageAppWorkerTemplate(input: {
 		}
 	}
 	return { app: appMatches ? app : null, client }
-}
+})
 
-export async function readPublishedBundleArtifact(input: {
-	env: Env
-	kvKey: string
-}) {
-	const kv = getBundleArtifactsKv(input.env)
-	return await parseStoredPublishedBundleArtifact(
-		input.env,
-		await restoreLinkedArtifactGroups({
-			kv,
-			stored: await kv.get(input.kvKey, 'json'),
-		}),
+export const readPublishedBundleArtifact = Effect.fn(
+	'published-runtime-artifacts.readPublishedBundleArtifact',
+)(function* (input: { env: Env; kvKey: string }) {
+	const kv = yield* bundleArtifactsKv(input.env)
+	const stored = yield* kvCall('bundle_artifacts.get', () =>
+		kv.get(input.kvKey, 'json'),
 	)
-}
+	const restored = yield* legacy('restoreLinkedArtifactGroups', () =>
+		restoreLinkedArtifactGroups({ kv, stored }),
+	)
+	return yield* parseStoredPublishedBundleArtifact(input.env, restored)
+})
 
-async function parseStoredPublishedBundleArtifact(
+const parseStoredPublishedBundleArtifact = Effect.fnUntraced(function* (
 	env: Env,
 	stored: unknown,
-): Promise<PublishedBundleArtifact | null> {
+): Effect.fn.Return<PublishedBundleArtifact | null, unknown> {
 	if (!stored || typeof stored !== 'object') return null
 	const artifact = stored as StoredPublishedBundleArtifact
 	if (!isUsableStoredPublishedBundleArtifact(artifact)) {
@@ -997,7 +1099,7 @@ async function parseStoredPublishedBundleArtifact(
 					sourceId: artifact.packageContext.sourceId ?? artifact.sourceId,
 				}
 			: null,
-		modules: await deserializeWorkerLoaderModules({
+		modules: yield* deserializeWorkerLoaderModules({
 			env,
 			modules: artifact.modules,
 			wasmModules: artifact.wasmModules,
@@ -1012,15 +1114,16 @@ async function parseStoredPublishedBundleArtifact(
 	// Worker isolate. Only isolate-loaded kinds get the read-time repair.
 	if (!isRepairableArtifactKind(loaded.kind)) return loaded
 	return repairInlinedFacadeBindingsInArtifact(
-		await repairGlobalObjectFetchReadsInArtifact(
-			await repairPreBindingPublishedArtifact(loaded),
+		yield* repairGlobalObjectFetchReadsInArtifact(
+			yield* repairPreBindingPublishedArtifact(loaded),
 		),
 	)
-}
+})
 
-export async function deletePublishedBundleArtifact(input: {
-	env: Env
-	kvKey: string
-}) {
-	await getBundleArtifactsKv(input.env).delete(input.kvKey)
-}
+export const deletePublishedBundleArtifact = Effect.fn(
+	'published-runtime-artifacts.deletePublishedBundleArtifact',
+)(function* (input: { env: Env; kvKey: string }) {
+	yield* kvCall('bundle_artifacts.delete', () =>
+		getBundleArtifactsKv(input.env).delete(input.kvKey),
+	)
+})
