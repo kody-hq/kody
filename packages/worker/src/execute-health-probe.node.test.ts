@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { MaintenanceFailureError } from './maintenance-handler.ts'
 import {
@@ -50,11 +51,13 @@ function fakeMcp(options: {
 }
 
 function probe(callMcp: (request: Request) => Promise<Response>) {
-	return runAuthenticatedMcpExecuteHealthProbe({
-		token: 'canary-token',
-		mcpOrigin: 'https://kody.codes',
-		callMcp,
-	})
+	return runEdge(
+		runAuthenticatedMcpExecuteHealthProbe({
+			token: 'canary-token',
+			mcpOrigin: 'https://kody.codes',
+			callMcp,
+		}),
+	)
 }
 
 test('authenticated probe uses the legacy MCP execute path and rejects caller errors', async () => {
@@ -121,11 +124,13 @@ test('maintenance route never runs execute on GET and public callers cannot trig
 	]
 	const statuses = []
 	for (const [init, caseEnv] of cases) {
-		const response = await handleExecuteHealthProbeRequest(
-			new Request(url, init),
-			caseEnv,
-			{} as ExecutionContext,
-			fetchMcp,
+		const response = await runEdge(
+			handleExecuteHealthProbeRequest(
+				new Request(url, init),
+				caseEnv,
+				{} as ExecutionContext,
+				fetchMcp,
+			),
 		)
 		statuses.push(response.status)
 	}

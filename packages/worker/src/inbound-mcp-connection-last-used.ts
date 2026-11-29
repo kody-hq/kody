@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	userMeterNamespace,
@@ -42,51 +45,63 @@ export function shouldSkipInboundMcpConnectionLastUsedTouch(input: {
 	)
 }
 
-export async function recordInboundMcpConnectionLastUsed(input: {
+export const recordInboundMcpConnectionLastUsed = Effect.fn(
+	'inboundMcpConnectionLastUsed.recordInboundMcpConnectionLastUsed',
+)(function* (input: {
 	env: UserMeterEnv
 	userId: OwnerId
 	clientId: string
 	lastUsedAt?: string
 	nowMs?: number
-}): Promise<void> {
+}): Effect.fn.Return<void, unknown> {
 	const clientId = input.clientId.trim()
 	if (!clientId || !userMeterNamespace(input.env)) return
-	const nowMs = input.nowMs ?? Date.now()
+	const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis)
 	const lastUsedAt = input.lastUsedAt ?? new Date(nowMs).toISOString()
-	await userMeterRpc({
-		env: input.env,
-		userId: input.userId,
-	}).touchInboundConnectionLastUsed({
-		clientId,
-		lastUsedAt,
-	})
-}
+	yield* legacy('userMeterRpc.touchInboundConnectionLastUsed', () =>
+		userMeterRpc({
+			env: input.env,
+			userId: input.userId,
+		}).touchInboundConnectionLastUsed({
+			clientId,
+			lastUsedAt,
+		}),
+	)
+})
 
-export async function listInboundMcpConnectionLastUsed(input: {
+export const listInboundMcpConnectionLastUsed = Effect.fn(
+	'inboundMcpConnectionLastUsed.listInboundMcpConnectionLastUsed',
+)(function* (input: {
 	env: UserMeterEnv
 	userId: OwnerId
-}): Promise<Map<string, string>> {
+}): Effect.fn.Return<Map<string, string>, unknown> {
 	const lastUsed = new Map<string, string>()
 	if (!userMeterNamespace(input.env)) return lastUsed
-	const rows = await userMeterRpc({
-		env: input.env,
-		userId: input.userId,
-	}).listInboundConnectionLastUsed()
+	const rows = yield* legacy('userMeterRpc.listInboundConnectionLastUsed', () =>
+		userMeterRpc({
+			env: input.env,
+			userId: input.userId,
+		}).listInboundConnectionLastUsed(),
+	)
 	for (const row of rows) {
 		lastUsed.set(row.clientId, row.lastUsedAt)
 	}
 	return lastUsed
-}
+})
 
-export async function forgetInboundMcpConnectionLastUsed(input: {
+export const forgetInboundMcpConnectionLastUsed = Effect.fn(
+	'inboundMcpConnectionLastUsed.forgetInboundMcpConnectionLastUsed',
+)(function* (input: {
 	env: UserMeterEnv
 	userId: OwnerId
 	clientId: string
-}): Promise<void> {
+}): Effect.fn.Return<void, unknown> {
 	const clientId = input.clientId.trim()
 	if (!clientId || !userMeterNamespace(input.env)) return
-	await userMeterRpc({
-		env: input.env,
-		userId: input.userId,
-	}).forgetInboundConnectionLastUsed({ clientId })
-}
+	yield* legacy('userMeterRpc.forgetInboundConnectionLastUsed', () =>
+		userMeterRpc({
+			env: input.env,
+			userId: input.userId,
+		}).forgetInboundConnectionLastUsed({ clientId }),
+	)
+})

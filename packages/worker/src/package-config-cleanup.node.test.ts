@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 /**
  * Deleting a package's secrets removes the grants, pending grant invites, and
  * personal-credential org grants on every deleted package secret, in the same
@@ -164,11 +165,13 @@ test('deleting package secrets leaves no grants on any of them and keeps grants 
 	const epochBefore = accessEpoch()
 
 	await expect(
-		deleteAllPackageScopedSecrets({
-			env,
-			userId: ownerId,
-			packageId: buckets.doomed.bindingKey,
-		}),
+		runEdge(
+			deleteAllPackageScopedSecrets({
+				env,
+				userId: ownerId,
+				packageId: buckets.doomed.bindingKey,
+			}),
+		),
 	).resolves.toBe(1)
 
 	expect(secretCount(buckets.doomed.id)).toBe(0)
@@ -194,11 +197,13 @@ test('deleting package secrets with no grants leaves the access epoch alone', as
 	const { env, buckets, accessEpoch } = setup()
 	const epochBefore = accessEpoch()
 
-	await deleteAllPackageScopedSecrets({
-		env,
-		userId: ownerId,
-		packageId: buckets.doomed.bindingKey,
-	})
+	await runEdge(
+		deleteAllPackageScopedSecrets({
+			env,
+			userId: ownerId,
+			packageId: buckets.doomed.bindingKey,
+		}),
+	)
 
 	expect(accessEpoch()).toBe(epochBefore)
 })

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { readRequestBodyUpTo } from './read-request-body-up-to.ts'
 
@@ -42,7 +43,7 @@ test('readRequestBodyUpTo stops reading a chunked body once it passes the cap', 
 	const source = chunkedRequest(Array.from({ length: 100 }, () => chunk))
 	expect(source.request.headers.get('Content-Length')).toBeNull()
 
-	const result = await readRequestBodyUpTo(source.request, 4096)
+	const result = await runEdge(readRequestBodyUpTo(source.request, 4096))
 
 	expect(result).toEqual({ ok: false, byteLength: 5120 })
 	expect(source.pulled()).toBeLessThan(10)
@@ -54,7 +55,7 @@ test('readRequestBodyUpTo refuses a declared Content-Length over the cap without
 		'Content-Length': '999999',
 	})
 
-	expect(await readRequestBodyUpTo(source.request, 4096)).toEqual({
+	expect(await runEdge(readRequestBodyUpTo(source.request, 4096))).toEqual({
 		ok: false,
 		byteLength: 999999,
 	})
@@ -67,7 +68,7 @@ test('readRequestBodyUpTo returns the whole body at or under the cap', async () 
 		new TextEncoder().encode('world'),
 	])
 
-	const result = await readRequestBodyUpTo(source.request, 11)
+	const result = await runEdge(readRequestBodyUpTo(source.request, 11))
 
 	expect(result.ok).toBe(true)
 	if (!result.ok) return
@@ -75,9 +76,11 @@ test('readRequestBodyUpTo returns the whole body at or under the cap', async () 
 })
 
 test('readRequestBodyUpTo returns empty bytes for a bodyless request', async () => {
-	const result = await readRequestBodyUpTo(
-		new Request('https://example.test/', { method: 'POST' }),
-		10,
+	const result = await runEdge(
+		readRequestBodyUpTo(
+			new Request('https://example.test/', { method: 'POST' }),
+			10,
+		),
 	)
 	expect(result).toEqual({ ok: true, bytes: new Uint8Array() })
 })

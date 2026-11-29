@@ -1,3 +1,10 @@
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+
 export type RequestBodyUpTo =
 	| { ok: true; bytes: Uint8Array }
 	| { ok: false; byteLength: number }
@@ -9,10 +16,10 @@ export type RequestBodyUpTo =
  * once it passes the cap. `byteLength` on failure is the declared length or
  * the bytes counted before cancelling.
  */
-export async function readRequestBodyUpTo(
+export const readRequestBodyUpTo = Effect.fn('requestBody.readUpTo')(function* (
 	request: Request,
 	maxBytes: number,
-): Promise<RequestBodyUpTo> {
+): Effect.fn.Return<RequestBodyUpTo, unknown> {
 	const declaredLength = Number(request.headers.get('Content-Length') ?? '')
 	if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
 		return { ok: false, byteLength: declaredLength }
@@ -22,21 +29,26 @@ export async function readRequestBodyUpTo(
 	const reader = request.body.getReader()
 	const chunks: Array<Uint8Array> = []
 	let total = 0
-	try {
-		for (;;) {
-			const { done, value } = await reader.read()
-			if (done) break
-			if (!value || value.byteLength === 0) continue
-			total += value.byteLength
-			if (total > maxBytes) {
-				void reader.cancel().catch(() => {})
-				return { ok: false, byteLength: total }
-			}
-			chunks.push(value)
+	const cancel = outbound('requestBody.cancelReader', () => reader.cancel(), {
+		timeout: Duration.infinity,
+	}).pipe(Effect.ignore, Effect.forkDetach({ startImmediately: true }))
+	for (;;) {
+		const { done, value } = yield* outbound(
+			'requestBody.readChunk',
+			() => reader.read(),
+			{ timeout: Duration.infinity },
+		).pipe(
+			Effect.mapError(outboundCause),
+			Effect.tapError(() => cancel),
+		)
+		if (done) break
+		if (!value || value.byteLength === 0) continue
+		total += value.byteLength
+		if (total > maxBytes) {
+			yield* cancel
+			return { ok: false, byteLength: total }
 		}
-	} catch (error) {
-		void reader.cancel().catch(() => {})
-		throw error
+		chunks.push(value)
 	}
 
 	if (chunks.length === 1) return { ok: true, bytes: chunks[0]! }
@@ -47,4 +59,4 @@ export async function readRequestBodyUpTo(
 		offset += chunk.byteLength
 	}
 	return { ok: true, bytes }
-}
+})

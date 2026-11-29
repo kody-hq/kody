@@ -1,4 +1,6 @@
 import { checkRateLimit, releaseRateLimit } from '#app/rate-limit.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import type { PlanName } from '#universal/plans.ts'
 import { getCachedUserPlan } from '#worker/entitlements/service.ts'
 import { SearchRateLimitError } from '#worker/search-rate-limit-error.ts'
@@ -62,42 +64,53 @@ export function searchDailyRateLimitKey(userId: string) {
  * Returns the plan the ceilings were resolved against (`free` without a
  * user) so callers do not look it up again.
  */
-export async function consumeSearchRateLimit(input: {
-	db: D1Database
-	userId: string | null
-	email: string | null | undefined
-}): Promise<PlanName> {
-	if (!input.userId) return 'free'
+export const consumeSearchRateLimit = Effect.fn('searchRateLimit.consume')(
+	function* (input: {
+		db: D1Database
+		userId: string | null
+		email: string | null | undefined
+	}): Effect.fn.Return<PlanName, unknown> {
+		const userId = input.userId
+		if (!userId) return 'free'
 
-	// Abuse ceilings are plan-limit resolution: the shared 60s plan cache
-	// applies, so a search does not pay a users read before its writes.
-	const plan = await getCachedUserPlan(input.db, {
-		userId: input.userId,
-		email: input.email,
-	})
-	const limits = searchRateLimitByPlan[plan]
-	const burstKey = searchBurstRateLimitKey(input.userId)
-	const dailyKey = searchDailyRateLimitKey(input.userId)
+		// Abuse ceilings are plan-limit resolution: the shared 60s plan cache
+		// applies, so a search does not pay a users read before its writes.
+		const plan = yield* legacy('getCachedUserPlan', () =>
+			getCachedUserPlan(input.db, {
+				userId,
+				email: input.email,
+			}),
+		)
+		const limits = searchRateLimitByPlan[plan]
+		const burstKey = searchBurstRateLimitKey(userId)
+		const dailyKey = searchDailyRateLimitKey(userId)
 
-	const burst = await checkRateLimit(input.db, burstKey, limits.burst)
-	if (!burst.allowed) {
-		throw new SearchRateLimitError({
-			window: 'burst',
-			retryAfterSeconds: burst.retryAfterSeconds ?? limits.burst.windowSeconds,
-			limit: limits.burst.maxRequests,
-			plan,
-		})
-	}
+		const burst = yield* checkRateLimit(input.db, burstKey, limits.burst)
+		if (!burst.allowed) {
+			return yield* Effect.fail(
+				new SearchRateLimitError({
+					window: 'burst',
+					retryAfterSeconds:
+						burst.retryAfterSeconds ?? limits.burst.windowSeconds,
+					limit: limits.burst.maxRequests,
+					plan,
+				}),
+			)
+		}
 
-	const daily = await checkRateLimit(input.db, dailyKey, limits.daily)
-	if (!daily.allowed) {
-		await releaseRateLimit(input.db, burstKey).catch(() => undefined)
-		throw new SearchRateLimitError({
-			window: 'day',
-			retryAfterSeconds: daily.retryAfterSeconds ?? limits.daily.windowSeconds,
-			limit: limits.daily.maxRequests,
-			plan,
-		})
-	}
-	return plan
-}
+		const daily = yield* checkRateLimit(input.db, dailyKey, limits.daily)
+		if (!daily.allowed) {
+			yield* releaseRateLimit(input.db, burstKey).pipe(Effect.ignore)
+			return yield* Effect.fail(
+				new SearchRateLimitError({
+					window: 'day',
+					retryAfterSeconds:
+						daily.retryAfterSeconds ?? limits.daily.windowSeconds,
+					limit: limits.daily.maxRequests,
+					plan,
+				}),
+			)
+		}
+		return plan
+	},
+)

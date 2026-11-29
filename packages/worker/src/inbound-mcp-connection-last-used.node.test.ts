@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import {
@@ -34,11 +35,13 @@ test('inbound MCP last-used debounce, record, list, and forget stay per user and
 
 	const noMeter = { env: {}, userId: ownerIdFromStored('user-no-meter') }
 	await expect(
-		recordInboundMcpConnectionLastUsed({ ...noMeter, clientId: 'client-a' }),
+		runEdge(
+			recordInboundMcpConnectionLastUsed({ ...noMeter, clientId: 'client-a' }),
+		),
 	).resolves.toBeUndefined()
-	await expect(listInboundMcpConnectionLastUsed(noMeter)).resolves.toEqual(
-		new Map(),
-	)
+	await expect(
+		runEdge(listInboundMcpConnectionLastUsed(noMeter)),
+	).resolves.toEqual(new Map())
 
 	const meter = createInMemoryUserMeterEnv()
 	const userId = `user-${crypto.randomUUID()}`
@@ -47,18 +50,22 @@ test('inbound MCP last-used debounce, record, list, and forget stay per user and
 	const firstUsedAt = '2026-03-20T12:00:00.000Z'
 	const laterUsedAt = '2026-03-20T12:05:01.000Z'
 	const record = (forUserId: string, lastUsedAt: string, nowMs?: number) =>
-		recordInboundMcpConnectionLastUsed({
-			env: meter.env,
-			userId: ownerIdFromStored(forUserId),
-			clientId,
-			lastUsedAt,
-			nowMs: nowMs ?? Date.parse(lastUsedAt),
-		})
+		runEdge(
+			recordInboundMcpConnectionLastUsed({
+				env: meter.env,
+				userId: ownerIdFromStored(forUserId),
+				clientId,
+				lastUsedAt,
+				nowMs: nowMs ?? Date.parse(lastUsedAt),
+			}),
+		)
 	const list = (forUserId: string) =>
-		listInboundMcpConnectionLastUsed({
-			env: meter.env,
-			userId: ownerIdFromStored(forUserId),
-		})
+		runEdge(
+			listInboundMcpConnectionLastUsed({
+				env: meter.env,
+				userId: ownerIdFromStored(forUserId),
+			}),
+		)
 
 	await record(userId, firstUsedAt)
 	await record(
@@ -74,11 +81,13 @@ test('inbound MCP last-used debounce, record, list, and forget stay per user and
 	await record(otherUserId, firstUsedAt)
 	expect(await list(otherUserId)).toEqual(new Map([[clientId, firstUsedAt]]))
 
-	await forgetInboundMcpConnectionLastUsed({
-		env: meter.env,
-		userId: ownerIdFromStored(userId),
-		clientId,
-	})
+	await runEdge(
+		forgetInboundMcpConnectionLastUsed({
+			env: meter.env,
+			userId: ownerIdFromStored(userId),
+			clientId,
+		}),
+	)
 	expect(await list(userId)).toEqual(new Map())
 	expect(await list(otherUserId)).toEqual(new Map([[clientId, firstUsedAt]]))
 
@@ -117,19 +126,23 @@ test('inbound MCP last-used records again after a failed UserMeter touch', async
 	}
 
 	const recordFailing = () =>
-		recordInboundMcpConnectionLastUsed({
-			env: failingEnv,
-			userId: ownerIdFromStored(userId),
-			clientId,
-			lastUsedAt: usedAt,
-			nowMs: Date.parse(usedAt),
-		})
+		runEdge(
+			recordInboundMcpConnectionLastUsed({
+				env: failingEnv,
+				userId: ownerIdFromStored(userId),
+				clientId,
+				lastUsedAt: usedAt,
+				nowMs: Date.parse(usedAt),
+			}),
+		)
 	await expect(recordFailing()).rejects.toThrow(/meter down/)
 	await recordFailing()
 	expect(
-		await listInboundMcpConnectionLastUsed({
-			env: meter.env,
-			userId: ownerIdFromStored(userId),
-		}),
+		await runEdge(
+			listInboundMcpConnectionLastUsed({
+				env: meter.env,
+				userId: ownerIdFromStored(userId),
+			}),
+		),
 	).toEqual(new Map([[clientId, usedAt]]))
 })

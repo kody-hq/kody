@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { EntitlementLimitError } from '#worker/entitlements/errors.ts'
@@ -160,14 +161,16 @@ function assertWrite(
 		cache?: ReturnType<typeof createStorageBytesEntitlementRunCache>
 	} = {},
 ) {
-	return assertStorageRunnerWriteWithinEntitlement({
-		env: options.env ?? createEstimateEnv(),
-		userId: ownerIdFromStored('user-1'),
-		email: null,
-		storageId,
-		requested: options.requested ?? 1,
-		cache: options.cache,
-	})
+	return runEdge(
+		assertStorageRunnerWriteWithinEntitlement({
+			env: options.env ?? createEstimateEnv(),
+			userId: ownerIdFromStored('user-1'),
+			email: null,
+			storageId,
+			requested: options.requested ?? 1,
+			cache: options.cache,
+		}),
+	)
 }
 
 function fakeTimers() {
@@ -326,16 +329,18 @@ function writeWithinLimit(
 		'write'
 	> & { legacyWrite?: () => Promise<string> },
 ) {
-	return writeStorageWithinEntitlement<string>({
-		env: createEstimateEnv(),
-		userId: ownerIdFromStored('user-1'),
-		email: null,
-		storageId: 'package:skills',
-		method: 'sqlQueryWithinLimit',
-		legacyRequested: () => 1,
-		legacyWrite: options.legacyWrite ?? (async () => 'legacy'),
-		write: options.write,
-	})
+	return runEdge(
+		writeStorageWithinEntitlement<string>({
+			env: createEstimateEnv(),
+			userId: ownerIdFromStored('user-1'),
+			email: null,
+			storageId: 'package:skills',
+			method: 'sqlQueryWithinLimit',
+			legacyRequested: () => 1,
+			legacyWrite: options.legacyWrite ?? (async () => 'legacy'),
+			write: options.write,
+		}),
+	)
 }
 
 const olderRunnerError = () =>

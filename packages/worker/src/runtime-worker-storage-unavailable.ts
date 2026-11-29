@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	classifyRetryableD1Error,
 	isRetryableD1StorageUnavailabilityError,
@@ -14,26 +16,35 @@ const retryAfterSeconds = '5'
  * exception, which Cloudflare renders as a 1101 page through the origin
  * forward. Every other error still throws.
  */
-export async function respondToRuntimeStorageUnavailable(
-	run: () => Promise<Response>,
-): Promise<Response> {
-	try {
-		return await run()
-	} catch (error) {
-		if (!isRetryableD1StorageUnavailabilityError(error)) throw error
-		void reportInfraHiccup({
-			kind: 'd1_transient',
-			operation: 'runtime_worker_fetch',
-			attempts: readD1RetryAttempts(error),
-			errorClass: classifyRetryableD1Error(error) ?? 'unknown',
-		})
-		return new Response(transientDatabaseUnavailableMessage, {
-			status: 503,
-			headers: {
-				'Cache-Control': 'no-store',
-				'Content-Type': 'text/plain; charset=utf-8',
-				'Retry-After': retryAfterSeconds,
-			},
-		})
-	}
+export function respondToRuntimeStorageUnavailable(
+	run: () => Promise<Response> | Effect.Effect<Response, unknown>,
+) {
+	return Effect.try({ try: run, catch: (error) => error }).pipe(
+		Effect.flatMap((response) =>
+			Effect.isEffect(response)
+				? response
+				: legacy('runtimeStorageResponse.callback', () => response),
+		),
+
+		Effect.catch(
+			Effect.fnUntraced(function* (error) {
+				if (!isRetryableD1StorageUnavailabilityError(error))
+					return yield* Effect.fail(error)
+				yield* reportInfraHiccup({
+					kind: 'd1_transient',
+					operation: 'runtime_worker_fetch',
+					attempts: readD1RetryAttempts(error),
+					errorClass: classifyRetryableD1Error(error) ?? 'unknown',
+				})
+				return new Response(transientDatabaseUnavailableMessage, {
+					status: 503,
+					headers: {
+						'Cache-Control': 'no-store',
+						'Content-Type': 'text/plain; charset=utf-8',
+						'Retry-After': retryAfterSeconds,
+					},
+				})
+			}),
+		),
+	)
 }

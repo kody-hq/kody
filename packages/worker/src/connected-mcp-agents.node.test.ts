@@ -1,6 +1,8 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import {
+	type InboundMcpConnectionState,
 	loadInboundMcpConnectionState,
 	revokeConnectedMcpAgent,
 } from '#worker/connected-mcp-agents.ts'
@@ -67,9 +69,11 @@ function createHelpers(input: {
 }
 
 function loadState(input: Parameters<typeof createHelpers>[0]) {
-	return loadInboundMcpConnectionState(
-		createHelpers(input),
-		ownerIdFromStored('user-1'),
+	return runEdge(
+		loadInboundMcpConnectionState(
+			createHelpers(input),
+			ownerIdFromStored('user-1'),
+		),
 	)
 }
 
@@ -164,21 +168,23 @@ test('a ChatGPT grant never marks Claude connected, including a phone callback w
 })
 
 test('inbound labels fall back when lookupClient is missing or throws', async () => {
-	const withoutLookup = await loadInboundMcpConnectionState(
-		{
-			async listUserGrants() {
-				return {
-					items: [
-						{
-							id: 'grant-1',
-							clientId: 'opaque-client-id-abcdefghijklmnopqrstuvwxyz',
-							scope: ['profile'],
-						},
-					],
-				}
+	const withoutLookup = await runEdge(
+		loadInboundMcpConnectionState(
+			{
+				async listUserGrants() {
+					return {
+						items: [
+							{
+								id: 'grant-1',
+								clientId: 'opaque-client-id-abcdefghijklmnopqrstuvwxyz',
+								scope: ['profile'],
+							},
+						],
+					}
+				},
 			},
-		},
-		ownerIdFromStored('user-1'),
+			ownerIdFromStored('user-1'),
+		),
 	)
 	expect(withoutLookup.agents[0]).toMatchObject({
 		kind: null,
@@ -195,19 +201,23 @@ test('inbound labels fall back when lookupClient is missing or throws', async ()
 	})
 
 	expect(
-		await loadInboundMcpConnectionState(undefined, ownerIdFromStored('user-1')),
+		await runEdge(
+			loadInboundMcpConnectionState(undefined, ownerIdFromStored('user-1')),
+		),
 	).toEqual({
 		uniqueClientCount: 0,
 		agents: [],
 	})
 
-	const listingFailed = await loadInboundMcpConnectionState(
-		{
-			async listUserGrants() {
-				throw new Error('provider unavailable')
+	const listingFailed = await runEdge(
+		loadInboundMcpConnectionState(
+			{
+				async listUserGrants() {
+					throw new Error('provider unavailable')
+				},
 			},
-		},
-		ownerIdFromStored('user-1'),
+			ownerIdFromStored('user-1'),
+		),
 	)
 	expect(listingFailed).toEqual({
 		uniqueClientCount: 0,
@@ -225,19 +235,23 @@ test('revokeConnectedMcpAgent revokes every grant for that clientId', async () =
 		],
 	})
 	await expect(
-		revokeConnectedMcpAgent({
-			helpers,
-			userId: ownerIdFromStored('user-1'),
-			clientId: 'client-a',
-		}),
+		runEdge(
+			revokeConnectedMcpAgent({
+				helpers,
+				userId: ownerIdFromStored('user-1'),
+				clientId: 'client-a',
+			}),
+		),
 	).resolves.toEqual({ revoked: 2, clientRemains: false })
 	expect(helpers.revoked).toEqual(['grant-1', 'grant-2'])
 	await expect(
-		revokeConnectedMcpAgent({
-			helpers,
-			userId: ownerIdFromStored('user-1'),
-			clientId: 'missing',
-		}),
+		runEdge(
+			revokeConnectedMcpAgent({
+				helpers,
+				userId: ownerIdFromStored('user-1'),
+				clientId: 'missing',
+			}),
+		),
 	).resolves.toEqual({ error: 'not_found', clientRemains: false })
 })
 
@@ -260,20 +274,23 @@ test('inbound connection state joins last-used and revoke forgets that stamp', a
 		['client-stale', '2026-03-10T00:00:00.000Z'],
 		['client-active', '2026-03-20T00:00:00.000Z'],
 	] as const) {
-		await recordInboundMcpConnectionLastUsed({
-			env: meter.env,
-			userId,
-			clientId,
-			lastUsedAt,
-			nowMs: Date.parse(lastUsedAt),
-		})
+		await runEdge(
+			recordInboundMcpConnectionLastUsed({
+				env: meter.env,
+				userId,
+				clientId,
+				lastUsedAt,
+				nowMs: Date.parse(lastUsedAt),
+			}),
+		)
 	}
-	const lastUsedByClient = (
-		state: Awaited<ReturnType<typeof loadInboundMcpConnectionState>>,
-	) => state.agents.map((agent) => [agent.clientId, agent.lastUsedAt])
+	const lastUsedByClient = (state: InboundMcpConnectionState) =>
+		state.agents.map((agent) => [agent.clientId, agent.lastUsedAt])
 
 	expect(
-		lastUsedByClient(await loadInboundMcpConnectionState(helpers, userId)),
+		lastUsedByClient(
+			await runEdge(loadInboundMcpConnectionState(helpers, userId)),
+		),
 	).toEqual([
 		['client-unused', null],
 		['client-stale', null],
@@ -281,7 +298,9 @@ test('inbound connection state joins last-used and revoke forgets that stamp', a
 	])
 	expect(
 		lastUsedByClient(
-			await loadInboundMcpConnectionState(helpers, userId, { env: meter.env }),
+			await runEdge(
+				loadInboundMcpConnectionState(helpers, userId, { env: meter.env }),
+			),
 		),
 	).toEqual([
 		['client-active', '2026-03-20T00:00:00.000Z'],
@@ -290,15 +309,19 @@ test('inbound connection state joins last-used and revoke forgets that stamp', a
 	])
 
 	await expect(
-		revokeConnectedMcpAgent({
-			helpers,
-			userId,
-			clientId: 'client-active',
-			env: meter.env,
-		}),
+		runEdge(
+			revokeConnectedMcpAgent({
+				helpers,
+				userId,
+				clientId: 'client-active',
+				env: meter.env,
+			}),
+		),
 	).resolves.toEqual({ revoked: 1, clientRemains: false })
 	expect(
-		await listInboundMcpConnectionLastUsed({ env: meter.env, userId: userId }),
+		await runEdge(
+			listInboundMcpConnectionLastUsed({ env: meter.env, userId: userId }),
+		),
 	).toEqual(new Map([['client-stale', '2026-03-10T00:00:00.000Z']]))
 })
 
@@ -323,22 +346,25 @@ test('an org filter lists only agents approved for that org', async () => {
 			'client-chatgpt': { clientName: 'ChatGPT' },
 		},
 	})
-	const agentGrants = (
-		state: Awaited<ReturnType<typeof loadInboundMcpConnectionState>>,
-	) => state.agents.map((agent) => [agent.clientId, agent.grantIds])
+	const agentGrants = (state: InboundMcpConnectionState) =>
+		state.agents.map((agent) => [agent.clientId, agent.grantIds])
 
 	expect(
 		agentGrants(
-			await loadInboundMcpConnectionState(helpers, personId, {
-				orgId: teamId,
-			}),
+			await runEdge(
+				loadInboundMcpConnectionState(helpers, personId, {
+					orgId: teamId,
+				}),
+			),
 		),
 	).toEqual([['client-cursor', ['grant-team']]])
 	expect(
 		agentGrants(
-			await loadInboundMcpConnectionState(helpers, personId, {
-				orgId: personId,
-			}),
+			await runEdge(
+				loadInboundMcpConnectionState(helpers, personId, {
+					orgId: personId,
+				}),
+			),
 		),
 	).toEqual([['client-chatgpt', ['grant-personal']]])
 })
@@ -354,37 +380,45 @@ test('revoking from an org keeps the same agent in other orgs and its last-used 
 			grant('grant-other', 'client-chatgpt'),
 		],
 	})
-	await recordInboundMcpConnectionLastUsed({
-		env: meter.env,
-		userId: personId,
-		clientId: 'client-cursor',
-		lastUsedAt: '2026-03-20T00:00:00.000Z',
-		nowMs: Date.parse('2026-03-20T00:00:00.000Z'),
-	})
-
-	await expect(
-		revokeConnectedMcpAgent({
-			helpers,
-			userId: personId,
-			clientId: 'client-chatgpt',
-			orgId: teamId,
+	await runEdge(
+		recordInboundMcpConnectionLastUsed({
 			env: meter.env,
-		}),
-	).resolves.toEqual({ error: 'not_found', clientRemains: true })
-	await expect(
-		revokeConnectedMcpAgent({
-			helpers,
 			userId: personId,
 			clientId: 'client-cursor',
-			orgId: teamId,
-			env: meter.env,
+			lastUsedAt: '2026-03-20T00:00:00.000Z',
+			nowMs: Date.parse('2026-03-20T00:00:00.000Z'),
 		}),
+	)
+
+	await expect(
+		runEdge(
+			revokeConnectedMcpAgent({
+				helpers,
+				userId: personId,
+				clientId: 'client-chatgpt',
+				orgId: teamId,
+				env: meter.env,
+			}),
+		),
+	).resolves.toEqual({ error: 'not_found', clientRemains: true })
+	await expect(
+		runEdge(
+			revokeConnectedMcpAgent({
+				helpers,
+				userId: personId,
+				clientId: 'client-cursor',
+				orgId: teamId,
+				env: meter.env,
+			}),
+		),
 	).resolves.toEqual({ revoked: 1, clientRemains: true })
 	expect(helpers.revoked).toEqual(['grant-team'])
 	expect(
-		await listInboundMcpConnectionLastUsed({
-			env: meter.env,
-			userId: personId,
-		}),
+		await runEdge(
+			listInboundMcpConnectionLastUsed({
+				env: meter.env,
+				userId: personId,
+			}),
+		),
 	).toEqual(new Map([['client-cursor', '2026-03-20T00:00:00.000Z']]))
 })

@@ -1,3 +1,8 @@
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Clock from 'effect/Clock'
 import {
 	handleSecretMaintenanceRequest,
 	MaintenanceClientError,
@@ -44,19 +49,19 @@ const skippedReindexStep: ReindexStepResult = {
 	afterId: null,
 }
 
-async function runReindexStep(
-	run: () => Promise<VectorReindexSweepResult>,
-): Promise<ReindexStepResult> {
-	try {
-		return await run()
-	} catch (error) {
-		return {
-			upserted: 0,
-			complete: false,
-			afterId: null,
-			error: getErrorMessage(error),
-		}
-	}
+function runReindexStep(
+	run: Effect.Effect<VectorReindexSweepResult, unknown>,
+): Effect.Effect<ReindexStepResult> {
+	return run.pipe(
+		Effect.catch((error) =>
+			Effect.succeed({
+				upserted: 0,
+				complete: false,
+				afterId: null,
+				error: getErrorMessage(error),
+			}),
+		),
+	)
 }
 
 function parseCapabilityReindexBody(body: unknown):
@@ -143,62 +148,77 @@ function parseCapabilityReindexBody(body: unknown):
 	}
 }
 
-async function runReindexPhase(
-	env: Env,
-	input: {
-		baseUrl: string
-		phase: CapabilityReindexPhase
-		afterId: string | null
-		deadlineMs: number
-		force: boolean
-	},
-): Promise<ReindexStepResult> {
-	switch (input.phase) {
-		case 'capabilities':
-			return runReindexStep(async () =>
-				reindexCapabilityVectors(
-					env,
-					(await getStaticRegistry()).capabilitySpecs,
-					{
-						afterId: input.afterId,
-						deadlineMs: input.deadlineMs,
-						force: input.force,
-					},
-				),
-			)
-		case 'memories':
-			return runReindexStep(() =>
-				reindexMemoryVectors(env, {
-					afterId: input.afterId,
-					deadlineMs: input.deadlineMs,
-					force: input.force,
-				}),
-			)
-		case 'jobs':
-			return runReindexStep(() =>
-				reindexJobVectors(env, {
-					afterId: input.afterId,
-					deadlineMs: input.deadlineMs,
-					force: input.force,
-				}),
-			)
-		case 'packages':
-			return runReindexStep(() =>
-				reindexSavedPackageVectors(env, {
-					baseUrl: input.baseUrl,
-					afterId: input.afterId,
-					deadlineMs: input.deadlineMs,
-					force: input.force,
-				}),
-			)
-		default: {
-			const exhaustive: never = input.phase
-			throw new Error(`Unexpected reindex phase: ${exhaustive}`)
+const runReindexPhase = Effect.fn('capabilityMaintenance.runReindexPhase')(
+	function* (
+		env: Env,
+		input: {
+			baseUrl: string
+			phase: CapabilityReindexPhase
+			afterId: string | null
+			deadlineMs: number
+			force: boolean
+		},
+	): Effect.fn.Return<ReindexStepResult, unknown> {
+		switch (input.phase) {
+			case 'capabilities':
+				return yield* runReindexStep(
+					Effect.gen(function* () {
+						const registry = yield* legacy('getStaticRegistry', () =>
+							getStaticRegistry(),
+						)
+						return yield* legacy('reindexCapabilityVectors', () =>
+							reindexCapabilityVectors(env, registry.capabilitySpecs, {
+								afterId: input.afterId,
+								deadlineMs: input.deadlineMs,
+								force: input.force,
+							}),
+						)
+					}),
+				)
+			case 'memories':
+				return yield* runReindexStep(
+					legacy('reindexMemoryVectors', () =>
+						reindexMemoryVectors(env, {
+							afterId: input.afterId,
+							deadlineMs: input.deadlineMs,
+							force: input.force,
+						}),
+					),
+				)
+			case 'jobs':
+				return yield* runReindexStep(
+					legacy('reindexJobVectors', () =>
+						reindexJobVectors(env, {
+							afterId: input.afterId,
+							deadlineMs: input.deadlineMs,
+							force: input.force,
+						}),
+					),
+				)
+			case 'packages':
+				return yield* runReindexStep(
+					legacy('reindexSavedPackageVectors', () =>
+						reindexSavedPackageVectors(env, {
+							baseUrl: input.baseUrl,
+							afterId: input.afterId,
+							deadlineMs: input.deadlineMs,
+							force: input.force,
+						}),
+					),
+				)
+			default: {
+				const exhaustive: never = input.phase
+				return yield* Effect.fail(
+					new Error(`Unexpected reindex phase: ${exhaustive}`),
+				)
+			}
 		}
-	}
-}
+	},
+)
 
-async function reindexAllCapabilitySearchVectors(
+const reindexAllCapabilitySearchVectors = Effect.fn(
+	'capabilityMaintenance.reindexAllCapabilitySearchVectors',
+)(function* (
 	env: Env,
 	input: {
 		baseUrl: string
@@ -233,7 +253,7 @@ async function reindexAllCapabilitySearchVectors(
 			afterId = null
 		}
 
-		const step = await runReindexPhase(env, {
+		const step = yield* runReindexPhase(env, {
 			baseUrl: input.baseUrl,
 			phase,
 			afterId,
@@ -257,27 +277,28 @@ async function reindexAllCapabilitySearchVectors(
 		phases: input.phases,
 		complete: true as const,
 	}
-}
+})
 
-export async function handleCapabilityReindexRequest(
-	request: Request,
-	env: Env,
-): Promise<Response> {
+export function handleCapabilityReindexRequest(request: Request, env: Env) {
 	return handleSecretMaintenanceRequest({
 		request,
 		secret: env.CAPABILITY_REINDEX_SECRET,
 		notConfiguredMessage: 'Capability reindex is not configured',
-		run: async () => {
-			const body = await request.json().catch(() => null)
+		run: Effect.fnUntraced(function* () {
+			const body = yield* outbound(
+				'capabilityReindex.readRequest',
+				() => request.json(),
+				{ timeout: Duration.infinity },
+			).pipe(Effect.orElseSucceed(() => null))
 			const parsed = parseCapabilityReindexBody(body)
 			if (!parsed.ok) {
-				throw new MaintenanceClientError(parsed.error)
+				return yield* Effect.fail(new MaintenanceClientError(parsed.error))
 			}
-			const result = await reindexAllCapabilitySearchVectors(env, {
+			const result = yield* reindexAllCapabilitySearchVectors(env, {
 				baseUrl: new URL(request.url).origin,
 				cursor: parsed.cursor,
 				phases: parsed.phases,
-				deadlineMs: Date.now() + parsed.timeBudgetMs,
+				deadlineMs: (yield* Clock.currentTimeMillis) + parsed.timeBudgetMs,
 				force: parsed.force,
 			})
 			const kindResults = (
@@ -300,22 +321,24 @@ export async function handleCapabilityReindexRequest(
 						...(step.failures ? { failures: step.failures } : {}),
 					}),
 				)
-				throw new MaintenanceFailureError(
-					`Capability search vector reindex failed for ${failed
-						.map(([kind]) => kind)
-						.join(', ')}: ${failed
-						.map(([kind, step]) => `${kind}: ${step.error}`)
-						.join('; ')}`,
-					{
-						...result,
-						failure: {
-							phase: 'reindex-capability-vectors',
-							failedPhases,
+				return yield* Effect.fail(
+					new MaintenanceFailureError(
+						`Capability search vector reindex failed for ${failed
+							.map(([kind]) => kind)
+							.join(', ')}: ${failed
+							.map(([kind, step]) => `${kind}: ${step.error}`)
+							.join('; ')}`,
+						{
+							...result,
+							failure: {
+								phase: 'reindex-capability-vectors',
+								failedPhases,
+							},
 						},
-					},
+					),
 				)
 			}
 			return result
-		},
+		}),
 	})
 }

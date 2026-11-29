@@ -1,3 +1,12 @@
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Cause from 'effect/Cause'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
 
@@ -52,11 +61,17 @@ export type AuditLogQuery = {
 const defaultAuditLogLimit = 50
 const maxAuditLogLimit = 100
 
-async function hashIdentifier(value: string) {
+const hashIdentifier = Effect.fn('auditLog.hashIdentifier')(function* (
+	value: string,
+) {
 	const data = new TextEncoder().encode(value.trim().toLowerCase())
-	const digest = await crypto.subtle.digest('SHA-256', data)
+	const digest = yield* outbound(
+		'auditLog.hashIdentifier.digest',
+		() => crypto.subtle.digest('SHA-256', data),
+		{ timeout: Duration.infinity },
+	).pipe(Effect.mapError(outboundCause))
 	return toHex(new Uint8Array(digest))
-}
+})
 
 export function redactEmailRecipient(email: string) {
 	const at = email.lastIndexOf('@')
@@ -77,11 +92,16 @@ function normalizeOptionalString(value: string | undefined) {
 	return trimmed && trimmed.length > 0 ? trimmed : undefined
 }
 
-async function buildAuditPayload(event: AuditEvent) {
-	const [emailHash, ipHash] = await Promise.all([
-		event.email ? hashIdentifier(event.email) : undefined,
-		event.ip ? hashIdentifier(event.ip) : undefined,
-	])
+const buildAuditPayload = Effect.fn('auditLog.buildAuditPayload')(function* (
+	event: AuditEvent,
+) {
+	const [emailHash, ipHash] = yield* Effect.all(
+		[
+			event.email ? hashIdentifier(event.email) : Effect.succeed(undefined),
+			event.ip ? hashIdentifier(event.ip) : Effect.succeed(undefined),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return {
 		category: event.category,
 		action: event.action,
@@ -91,19 +111,20 @@ async function buildAuditPayload(event: AuditEvent) {
 		clientId: event.clientId,
 		path: event.path,
 		reason: event.reason,
-		timestamp: new Date().toISOString(),
+		timestamp: new Date(yield* Clock.currentTimeMillis).toISOString(),
 	}
-}
+})
 
-async function persistAuditEvent(
+const persistAuditEvent = Effect.fn('auditLog.persistAuditEvent')(function* (
 	db: D1Database | undefined,
-	payload: Awaited<ReturnType<typeof buildAuditPayload>>,
+	payload: Effect.Success<ReturnType<typeof buildAuditPayload>>,
 ) {
 	if (!db) return
-	await runD1WithRetry(() =>
-		db
-			.prepare(
-				`INSERT INTO audit_events (
+	yield* legacy('runD1WithRetry', () =>
+		runD1WithRetry(() =>
+			db
+				.prepare(
+					`INSERT INTO audit_events (
 				category,
 				action,
 				result,
@@ -114,21 +135,22 @@ async function persistAuditEvent(
 				reason,
 				timestamp
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			)
-			.bind(
-				payload.category,
-				payload.action,
-				payload.result,
-				payload.emailHash ?? null,
-				payload.ipHash ?? null,
-				payload.clientId ?? null,
-				payload.path ?? null,
-				payload.reason ?? null,
-				payload.timestamp,
-			)
-			.run(),
+				)
+				.bind(
+					payload.category,
+					payload.action,
+					payload.result,
+					payload.emailHash ?? null,
+					payload.ipHash ?? null,
+					payload.clientId ?? null,
+					payload.path ?? null,
+					payload.reason ?? null,
+					payload.timestamp,
+				)
+				.run(),
+		),
 	)
-}
+})
 
 export function auditDatabaseFromEnv(runtimeEnv: {
 	AUDIT_DB?: D1Database
@@ -141,9 +163,11 @@ export function auditDatabaseFromEnv(runtimeEnv: {
 		: (runtimeEnv.AUDIT_DB ?? null)
 }
 
-export async function logAuditEvent(event: AuditEvent) {
-	try {
-		const payload = await buildAuditPayload(event)
+export const logAuditEvent = Effect.fn('auditLog.logAuditEvent')(function* (
+	event: AuditEvent,
+) {
+	return yield* Effect.gen(function* () {
+		const payload = yield* buildAuditPayload(event)
 		console.info('audit-event', JSON.stringify(payload))
 		if (event.db === undefined) {
 			return { persisted: false, failedSinks: [] }
@@ -156,23 +180,35 @@ export async function logAuditEvent(event: AuditEvent) {
 			})
 			return { persisted: false, failedSinks: ['AUDIT_DB'] }
 		}
-		try {
-			await persistAuditEvent(event.db, payload)
-			return { persisted: true, failedSinks: [] }
-		} catch (error) {
-			console.warn('audit-event-write-failed', {
-				failedSinks: ['AUDIT_DB'],
-				errors: [error],
-			})
-			return { persisted: false, failedSinks: ['AUDIT_DB'] }
-		}
-	} catch (error) {
-		console.warn('audit-event-failed', error)
-		return { persisted: false, failedSinks: ['event'] }
-	}
-}
+		return yield* persistAuditEvent(event.db, payload).pipe(
+			Effect.match({
+				onSuccess: () => ({
+					persisted: true,
+					failedSinks: [] as Array<string>,
+				}),
+				onFailure: (error) => {
+					console.warn('audit-event-write-failed', {
+						failedSinks: ['AUDIT_DB'],
+						errors: [error],
+					})
+					return { persisted: false, failedSinks: ['AUDIT_DB'] }
+				},
+			}),
+		)
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				console.warn('audit-event-failed', Cause.squash(cause))
+				return { persisted: false, failedSinks: ['event'] }
+			}),
+		),
+	)
+})
 
-export async function queryAuditLog(db: D1Database, query: AuditLogQuery) {
+export const queryAuditLog = Effect.fn('auditLog.queryAuditLog')(function* (
+	db: D1Database,
+	query: AuditLogQuery,
+) {
 	const limit = Math.max(
 		1,
 		Math.min(Math.floor(query.limit ?? defaultAuditLogLimit), maxAuditLogLimit),
@@ -198,7 +234,7 @@ export async function queryAuditLog(db: D1Database, query: AuditLogQuery) {
 	const emailHash = normalizeOptionalString(query.emailHash)
 	const user = normalizeOptionalString(query.user)
 	const resolvedEmailHash =
-		emailHash ?? (user ? await hashIdentifier(user) : null)
+		emailHash ?? (user ? yield* hashIdentifier(user) : null)
 	if (resolvedEmailHash) {
 		where.push('email_hash = ?')
 		bindings.push(resolvedEmailHash)
@@ -220,11 +256,19 @@ export async function queryAuditLog(db: D1Database, query: AuditLogQuery) {
 	)
 	const countQuery =
 		bindings.length > 0 ? countStatement.bind(...bindings) : countStatement
-	const [totalRow, rows] = await Promise.all([
-		countQuery.first<{ total: number }>(),
-		db
-			.prepare(
-				`SELECT
+	const [totalRow, rows] = yield* Effect.all(
+		[
+			outbound(
+				'auditLog.countEvents',
+				() => countQuery.first<{ total: number }>(),
+				{ timeout: Duration.infinity },
+			).pipe(Effect.mapError(outboundCause)),
+			outbound(
+				'auditLog.queryEvents',
+				() =>
+					db
+						.prepare(
+							`SELECT
 					id,
 					category,
 					action,
@@ -239,10 +283,14 @@ export async function queryAuditLog(db: D1Database, query: AuditLogQuery) {
 				 ${whereSql}
 				 ORDER BY timestamp DESC, id DESC
 				 LIMIT ? OFFSET ?`,
-			)
-			.bind(...bindings, limit, offset)
-			.all<AuditLogEntry>(),
-	])
+						)
+						.bind(...bindings, limit, offset)
+						.all<AuditLogEntry>(),
+				{ timeout: Duration.infinity },
+			).pipe(Effect.mapError(outboundCause)),
+		],
+		{ concurrency: 'unbounded' },
+	)
 
 	return {
 		total: totalRow?.total ?? 0,
@@ -250,4 +298,4 @@ export async function queryAuditLog(db: D1Database, query: AuditLogQuery) {
 		limit,
 		events: rows.results ?? [],
 	}
-}
+})

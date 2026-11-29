@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readFileSync } from 'node:fs'
 import { expect, test, vi } from 'vitest'
 
@@ -72,16 +73,21 @@ const allComplete = {
 }
 
 function reindex(body?: Record<string, unknown>) {
-	return handleCapabilityReindexRequest(
-		new Request('https://kody.example.com/__maintenance/reindex-capabilities', {
-			method: 'POST',
-			headers: {
-				Authorization: 'Bearer secret',
-				'Content-Type': 'application/json',
-			},
-			body: body === undefined ? undefined : JSON.stringify(body),
-		}),
-		env,
+	return runEdge(
+		handleCapabilityReindexRequest(
+			new Request(
+				'https://kody.example.com/__maintenance/reindex-capabilities',
+				{
+					method: 'POST',
+					headers: {
+						Authorization: 'Bearer secret',
+						'Content-Type': 'application/json',
+					},
+					body: body === undefined ? undefined : JSON.stringify(body),
+				},
+			),
+			env,
+		),
 	)
 }
 

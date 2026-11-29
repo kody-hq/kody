@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	handleSecretMaintenanceRequest,
@@ -27,12 +28,14 @@ test('handleSecretMaintenanceRequest enforces auth and reports maintenance resul
 		secret = 'secret',
 		runner: () => Promise<Record<string, unknown>> = run,
 	) =>
-		handleSecretMaintenanceRequest({
-			request,
-			secret,
-			notConfiguredMessage: 'Not configured',
-			run: runner,
-		})
+		runEdge(
+			handleSecretMaintenanceRequest({
+				request,
+				secret,
+				notConfiguredMessage: 'Not configured',
+				run: runner,
+			}),
+		)
 	const authorized = () => createRequest({ authorization: 'Bearer secret' })
 
 	const rejections: Array<[Request, string, number, string]> = [

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import {
 	buildD1ReplicaReadAlertEvent,
@@ -208,7 +209,7 @@ test('the lane fans one event per breach, then holds during the cooldown', async
 	dispatch.mockResolvedValue([new Response(null, { status: 200 })])
 
 	expect(
-		await checkD1ReplicaReadsAndAlert({ env: env(store), now }),
+		await runEdge(checkD1ReplicaReadsAndAlert({ env: env(store), now })),
 	).toMatchObject({
 		status: 'notified',
 		replicaReads: 900,
@@ -233,7 +234,7 @@ test('the lane fans one event per breach, then holds during the cooldown', async
 
 	const later = new Date(now.getTime() + minutes(5))
 	expect(
-		await checkD1ReplicaReadsAndAlert({ env: env(store), now: later }),
+		await runEdge(checkD1ReplicaReadsAndAlert({ env: env(store), now: later })),
 	).toMatchObject({ status: 'cooldown' })
 	expect(dispatch).toHaveBeenCalledTimes(1)
 	vi.unstubAllGlobals()
@@ -243,7 +244,9 @@ test('a failed dispatch does not start the cooldown', async () => {
 	vi.stubGlobal('fetch', analytics({ replica_reads: 100, retries: 50 }))
 	const store = kv()
 	dispatch.mockRejectedValue(new Error('down'))
-	expect(await checkD1ReplicaReadsAndAlert({ env: env(store), now })).toEqual({
+	expect(
+		await runEdge(checkD1ReplicaReadsAndAlert({ env: env(store), now })),
+	).toEqual({
 		status: 'skipped',
 		reason: 'notify_failed',
 	})
@@ -256,9 +259,9 @@ test('a handler error or no subscriber does not start the cooldown', async () =>
 	const store = kv()
 	for (const responses of [[new Response(null, { status: 500 }), null], []]) {
 		dispatch.mockResolvedValueOnce(responses)
-		expect(await checkD1ReplicaReadsAndAlert({ env: env(store), now })).toEqual(
-			{ status: 'skipped', reason: 'notify_failed' },
-		)
+		expect(
+			await runEdge(checkD1ReplicaReadsAndAlert({ env: env(store), now })),
+		).toEqual({ status: 'skipped', reason: 'notify_failed' })
 	}
 	expect(store.put).not.toHaveBeenCalled()
 	vi.unstubAllGlobals()
@@ -266,9 +269,11 @@ test('a handler error or no subscriber does not start the cooldown', async () =>
 
 test('without the dataset or API token the lane skips', async () => {
 	expect(
-		await checkD1ReplicaReadsAndAlert({
-			env: { ...env(kv()), CLOUDFLARE_API_TOKEN: undefined },
-			now,
-		}),
+		await runEdge(
+			checkD1ReplicaReadsAndAlert({
+				env: { ...env(kv()), CLOUDFLARE_API_TOKEN: undefined },
+				now,
+			}),
+		),
 	).toEqual({ status: 'skipped', reason: 'missing-analytics-config' })
 })

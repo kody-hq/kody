@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 export type ServerTimingEntry = {
 	name: string
 	durationMs: number
@@ -16,19 +19,27 @@ const phaseStartedAt = new WeakMap<ServerTimingEntry, number>()
  * `Date.now()` in Workers only advances across I/O, which is what we want for
  * attributing Artifacts/git round trips.
  */
-export async function pushServerTiming<T>(
-	timings: Array<ServerTimingEntry> | undefined,
-	name: string,
-	run: () => Promise<T>,
-): Promise<T> {
-	if (!timings) return await run()
-	const startedAt = Date.now()
-	try {
-		return await run()
-	} finally {
-		recordServerTimingPhase(timings, { name, startedAt, endedAt: Date.now() })
-	}
-}
+export const pushServerTiming = Effect.fn('serverTiming.pushServerTiming')(
+	function* <T>(
+		timings: Array<ServerTimingEntry> | undefined,
+		name: string,
+		run: () => Promise<T>,
+	): Effect.fn.Return<T, unknown> {
+		if (!timings) return yield* legacy('pushServerTiming.callback', run)
+		const startedAt = yield* Clock.currentTimeMillis
+		return yield* legacy('pushServerTiming.callback', run).pipe(
+			Effect.ensuring(
+				Effect.gen(function* () {
+					recordServerTimingPhase(timings, {
+						name,
+						startedAt,
+						endedAt: yield* Clock.currentTimeMillis,
+					})
+				}),
+			),
+		)
+	},
+)
 
 /** Record a phase measured outside `pushServerTiming`, keeping its interval. */
 export function recordServerTimingPhase(

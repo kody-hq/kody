@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import { getDomain } from 'tldts'
 import {
 	buildPackageAppHostOrigin,
@@ -56,22 +57,24 @@ export function getPackageAppBaseUrl(input: { env: PackageAppBaseUrlEnv }) {
 	const configured = input.env.PACKAGE_APP_BASE_URL?.trim()
 	if (!configured) return null
 
-	try {
-		const configuredUrl = new URL(configured)
-		// Exact 'true' like `isNonProductionRuntime`: any other value must not be
-		// able to switch package apps back to the app origin in a real deployment.
-		if (
-			input.env.WRANGLER_IS_LOCAL_DEV === 'true' &&
-			!isLocallyServableHostname(configuredUrl.hostname)
-		) {
-			return null
-		}
-		return configuredUrl.origin
-	} catch {
-		// Runtime env validation should already catch this; fall back to the
-		// same-origin behavior instead of routing to a bogus host.
-		return null
-	}
+	return Result.match(
+		Result.try({
+			try: () => {
+				const configuredUrl = new URL(configured)
+				// Exact 'true' like `isNonProductionRuntime`: any other value must not be
+				// able to switch package apps back to the app origin in a real deployment.
+				if (
+					input.env.WRANGLER_IS_LOCAL_DEV === 'true' &&
+					!isLocallyServableHostname(configuredUrl.hostname)
+				) {
+					return null
+				}
+				return configuredUrl.origin
+			},
+			catch: () => undefined,
+		}),
+		{ onSuccess: (value) => value, onFailure: () => null },
+	)
 }
 
 export function getRegistrableDomain(url: URL) {
@@ -94,13 +97,14 @@ export function listKodyRegistrableDomains(env: AppBaseUrlEnv): Array<string> {
 		...parseLegacyHosts(env.PACKAGE_APP_LEGACY_HOSTS),
 	]) {
 		if (!raw) continue
-		try {
-			const value = raw.includes('://') ? raw : `https://${raw}`
-			const domain = getRegistrableDomain(new URL(value))
-			if (!domains.includes(domain)) domains.push(domain)
-		} catch {
-			// Ignore unparsable configured hosts.
-		}
+		Result.try({
+			try: () => {
+				const value = raw.includes('://') ? raw : `https://${raw}`
+				const domain = getRegistrableDomain(new URL(value))
+				if (!domains.includes(domain)) domains.push(domain)
+			},
+			catch: () => undefined,
+		})
 	}
 	return domains
 }
@@ -300,10 +304,8 @@ export function getPackageAppOriginConfigurationError(
 		return 'Production requires APP_BASE_URL when hosted package apps are enabled.'
 	}
 
-	let appOrigin: string
-	try {
-		appOrigin = new URL(configuredAppBaseUrl).origin
-	} catch {
+	const appOrigin = URL.parse(configuredAppBaseUrl)?.origin
+	if (!appOrigin) {
 		return 'Production requires APP_BASE_URL to be a valid origin when hosted package apps are enabled.'
 	}
 	const packageAppUrl = new URL(packageAppOrigin)
@@ -347,23 +349,18 @@ export function getAppBaseUrl(input: {
 	requestUrl?: string | URL | null
 }) {
 	if (input.requestUrl != null && input.requestUrl !== '') {
-		try {
-			const requestUrl = new URL(input.requestUrl)
-			if (!parsePackageAppRequestHost({ env: input.env, url: requestUrl })) {
-				return requestUrl.origin
-			}
-		} catch {
-			// Fall through to configured / default origin.
-		}
+		const requestUrl = URL.parse(input.requestUrl)
+		if (
+			requestUrl &&
+			!parsePackageAppRequestHost({ env: input.env, url: requestUrl })
+		)
+			return requestUrl.origin
 	}
 
 	const configuredBaseUrl = input.env.APP_BASE_URL?.trim()
 	if (configuredBaseUrl) {
-		try {
-			return new URL(configuredBaseUrl).origin
-		} catch {
-			// Runtime env validation should already catch this; fall back defensively.
-		}
+		const configuredUrl = URL.parse(configuredBaseUrl)
+		if (configuredUrl) return configuredUrl.origin
 	}
 
 	return DEFAULT_APP_BASE_URL
@@ -390,11 +387,8 @@ export function getCanonicalAppBaseUrl(input: {
 }) {
 	const configuredBaseUrl = input.env.APP_BASE_URL?.trim()
 	if (configuredBaseUrl) {
-		try {
-			return new URL(configuredBaseUrl).origin
-		} catch {
-			// Runtime env validation should already catch this; fall back defensively.
-		}
+		const configuredUrl = URL.parse(configuredBaseUrl)
+		if (configuredUrl) return configuredUrl.origin
 	}
 	return getAppBaseUrl(input)
 }
@@ -452,10 +446,8 @@ export function getPackageAppLegacySubdomainRedirect(input: {
 	const packageAppOrigin = getPackageAppBaseUrl({ env: input.env })
 	if (!packageAppOrigin) return null
 
-	let url: URL
-	try {
-		url = new URL(input.request.url)
-	} catch {
+	const url = URL.parse(input.request.url)
+	if (!url) {
 		return null
 	}
 

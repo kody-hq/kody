@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
@@ -51,17 +52,23 @@ test('heartbeat coalesces writes and stays fail-open so customer execute is not 
 	const now = Date.parse('2026-09-07T17:00:00.000Z')
 
 	for (const at of [now, now + 1_000, now + fleetExecuteHeartbeatCoalesceMs]) {
-		await recordFleetExecuteLastSuccess({ kv: store, now: at, memory: shared })
+		await runEdge(
+			recordFleetExecuteLastSuccess({ kv: store, now: at, memory: shared }),
+		)
 	}
 	expect(writes).toHaveLength(2)
-	await expect(readFleetExecuteLastSuccess({ kv: store })).resolves.toEqual({
+	await expect(
+		runEdge(readFleetExecuteLastSuccess({ kv: store })),
+	).resolves.toEqual({
 		at: now + fleetExecuteHeartbeatCoalesceMs,
 	})
 
 	consoleWarn.mockImplementation(() => {})
 	const failing = kv(null, { putError: new Error('kv unavailable') })
 	await expect(
-		recordFleetExecuteLastSuccess({ kv: failing, now, memory: memory() }),
+		runEdge(
+			recordFleetExecuteLastSuccess({ kv: failing, now, memory: memory() }),
+		),
 	).resolves.toBeUndefined()
 	expect(consoleWarn).toHaveBeenCalledWith(
 		'fleet-execute-heartbeat-failed',
@@ -69,15 +76,17 @@ test('heartbeat coalesces writes and stays fail-open so customer execute is not 
 	)
 
 	const scheduled: Array<Promise<unknown>> = []
-	scheduleFleetExecuteLastSuccess({
-		waitUntil: (promise) => {
-			scheduled.push(promise)
-			throw new Error('waitUntil exploded')
-		},
-		kv: store,
-		now: now + 90_000,
-		memory: memory(),
-	})
+	runEdge(
+		scheduleFleetExecuteLastSuccess({
+			waitUntil: (promise) => {
+				scheduled.push(promise)
+				throw new Error('waitUntil exploded')
+			},
+			kv: store,
+			now: now + 90_000,
+			memory: memory(),
+		}),
+	)
 	expect(scheduled).toHaveLength(1)
 	expect(consoleWarn).toHaveBeenCalledWith(
 		'fleet-execute-heartbeat-schedule-failed',
@@ -86,13 +95,15 @@ test('heartbeat coalesces writes and stays fail-open so customer execute is not 
 
 	const fallbackStore = kv(null)
 	const fallbackNow = now + 180_000
-	await scheduleFleetExecuteLastSuccess({
-		kv: fallbackStore,
-		now: fallbackNow,
-		memory: memory(),
-	})
+	await runEdge(
+		scheduleFleetExecuteLastSuccess({
+			kv: fallbackStore,
+			now: fallbackNow,
+			memory: memory(),
+		}),
+	)
 	await expect(
-		readFleetExecuteLastSuccess({ kv: fallbackStore }),
+		runEdge(readFleetExecuteLastSuccess({ kv: fallbackStore })),
 	).resolves.toEqual({ at: fallbackNow })
 })
 
@@ -104,7 +115,7 @@ test('public evidence reads stay cheap and treat missing or invalid telemetry as
 			kv(null, { getError: new Error('read failed') }),
 			kv(JSON.stringify({ at: 1_725_000_000_000 })),
 			kv(JSON.stringify({ at: 8_640_000_000_000_001 })),
-		].map((store) => readFleetExecuteLastSuccess({ kv: store })),
+		].map((store) => runEdge(readFleetExecuteLastSuccess({ kv: store }))),
 	)
 	expect(reads).toEqual([null, null, null, { at: 1_725_000_000_000 }, null])
 })
@@ -119,8 +130,8 @@ test('concurrent heartbeat calls in one isolate write once', async () => {
 	const shared = memory()
 	const now = Date.parse('2026-09-07T17:00:00.000Z')
 	await Promise.all([
-		recordFleetExecuteLastSuccess({ kv: store, now, memory: shared }),
-		recordFleetExecuteLastSuccess({ kv: store, now, memory: shared }),
+		runEdge(recordFleetExecuteLastSuccess({ kv: store, now, memory: shared })),
+		runEdge(recordFleetExecuteLastSuccess({ kv: store, now, memory: shared })),
 	])
 	expect(puts).toBe(1)
 })

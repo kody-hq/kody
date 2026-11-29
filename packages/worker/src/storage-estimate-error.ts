@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import { errorCauseChainIncludes } from '@kody-internal/shared/error-message.ts'
 
 // Deliberately unanchored: transport layers can prefix/wrap this sentence, and
@@ -29,20 +30,24 @@ export function parseStorageEstimateReadErrorMessage(
 	const serializedStorageId = match[1]
 	const serializedAttempts = match[2]
 	if (!serializedStorageId || !serializedAttempts) return null
-	try {
-		const storageId = JSON.parse(serializedStorageId) as unknown
-		const attempts = Number(serializedAttempts)
-		if (
-			typeof storageId !== 'string' ||
-			!Number.isSafeInteger(attempts) ||
-			attempts < 1
-		) {
-			return null
-		}
-		return { storageId, attempts }
-	} catch {
-		return null
-	}
+	return Result.match(
+		Result.try({
+			try: () => {
+				const storageId = JSON.parse(serializedStorageId) as unknown
+				const attempts = Number(serializedAttempts)
+				if (
+					typeof storageId !== 'string' ||
+					!Number.isSafeInteger(attempts) ||
+					attempts < 1
+				) {
+					return null
+				}
+				return { storageId, attempts }
+			},
+			catch: () => undefined,
+		}),
+		{ onSuccess: (value) => value, onFailure: () => null },
+	)
 }
 
 export function isStorageEstimateReadError(error: unknown) {

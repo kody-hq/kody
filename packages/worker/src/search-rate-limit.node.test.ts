@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -27,11 +28,13 @@ test('consumeSearchRateLimit returns the resolved plan so search does not look i
 	vi.mocked(getCachedUserPlan).mockClear()
 	vi.mocked(getCachedUserPlan).mockResolvedValueOnce('pro')
 	expect(
-		await consumeSearchRateLimit({
-			db,
-			userId: ownerIdFromStored('user-search-plan'),
-			email: 'plan@example.com',
-		}),
+		await runEdge(
+			consumeSearchRateLimit({
+				db,
+				userId: ownerIdFromStored('user-search-plan'),
+				email: 'plan@example.com',
+			}),
+		),
 	).toBe('pro')
 	expect(getCachedUserPlan).toHaveBeenCalledTimes(1)
 })
@@ -39,11 +42,13 @@ test('consumeSearchRateLimit returns the resolved plan so search does not look i
 test('consumeSearchRateLimit no-ops without a userId', async () => {
 	const { sqlite, db } = createDb()
 	expect(
-		await consumeSearchRateLimit({
-			db,
-			userId: null,
-			email: null,
-		}),
+		await runEdge(
+			consumeSearchRateLimit({
+				db,
+				userId: null,
+				email: null,
+			}),
+		),
 	).toBe('free')
 	expect(
 		sqlite
@@ -56,11 +61,13 @@ test('consumeSearchRateLimit allows searches under the free burst ceiling', asyn
 	const { db } = createDb()
 	const limit = searchRateLimitByPlan.free.burst.maxRequests
 	for (let index = 0; index < limit; index++) {
-		await consumeSearchRateLimit({
-			db,
-			userId: ownerIdFromStored('user-search-1'),
-			email: 'user@example.com',
-		})
+		await runEdge(
+			consumeSearchRateLimit({
+				db,
+				userId: ownerIdFromStored('user-search-1'),
+				email: 'user@example.com',
+			}),
+		)
 	}
 })
 
@@ -68,17 +75,21 @@ test('consumeSearchRateLimit rejects over the free burst ceiling', async () => {
 	const { db } = createDb()
 	const limit = searchRateLimitByPlan.free.burst.maxRequests
 	for (let index = 0; index < limit; index++) {
-		await consumeSearchRateLimit({
+		await runEdge(
+			consumeSearchRateLimit({
+				db,
+				userId: ownerIdFromStored('user-search-2'),
+				email: 'user@example.com',
+			}),
+		)
+	}
+	const error = await runEdge(
+		consumeSearchRateLimit({
 			db,
 			userId: ownerIdFromStored('user-search-2'),
 			email: 'user@example.com',
-		})
-	}
-	const error = await consumeSearchRateLimit({
-		db,
-		userId: ownerIdFromStored('user-search-2'),
-		email: 'user@example.com',
-	}).then(
+		}),
+	).then(
 		() => null,
 		(cause: unknown) => cause,
 	)
@@ -104,11 +115,13 @@ test('consumeSearchRateLimit rejects over the daily ceiling and refunds the burs
 	const burstKey = searchBurstRateLimitKey('user-search-3')
 	const now = Math.floor(Date.now() / 1000)
 
-	await consumeSearchRateLimit({
-		db,
-		userId: ownerIdFromStored('user-search-3'),
-		email: 'user@example.com',
-	})
+	await runEdge(
+		consumeSearchRateLimit({
+			db,
+			userId: ownerIdFromStored('user-search-3'),
+			email: 'user@example.com',
+		}),
+	)
 	sqlite.prepare(`DELETE FROM _rate_limits WHERE key = ?`).run(burstKey)
 	sqlite.prepare(`DELETE FROM _rate_limits WHERE key = ?`).run(dailyKey)
 	const insert = sqlite.prepare(
@@ -118,11 +131,13 @@ test('consumeSearchRateLimit rejects over the daily ceiling and refunds the burs
 		insert.run(dailyKey, now)
 	}
 
-	const error = await consumeSearchRateLimit({
-		db,
-		userId: ownerIdFromStored('user-search-3'),
-		email: 'user@example.com',
-	}).then(
+	const error = await runEdge(
+		consumeSearchRateLimit({
+			db,
+			userId: ownerIdFromStored('user-search-3'),
+			email: 'user@example.com',
+		}),
+	).then(
 		() => null,
 		(cause: unknown) => cause,
 	)

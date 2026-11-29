@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	buildPackageAppCustomHostnameUrl,
 	resolveHostedPackageAppLocation,
@@ -36,15 +38,17 @@ export type PublicPackageAppLocation = {
 	appBasePath: string
 }
 
-export async function resolvePublicPackageAppLocation(input: {
+export const resolvePublicPackageAppLocation = Effect.fn(
+	'packageAppPublicUrl.resolvePublicPackageAppLocation',
+)(function* (input: {
 	env: Env
 	username: string
 	kodyId: string
 	restPath?: string | null
-}): Promise<PublicPackageAppLocation | null> {
+}): Effect.fn.Return<PublicPackageAppLocation | null, unknown> {
 	const packageAppBaseUrl = getPackageAppBaseUrl({ env: input.env })
 	if (!packageAppBaseUrl) return null
-	const customOrigin = await verifiedAppCustomOrigin(input)
+	const customOrigin = yield* verifiedAppCustomOrigin(input)
 	if (customOrigin) {
 		return {
 			hostedUrl: buildPackageAppCustomHostnameUrl({
@@ -61,27 +65,26 @@ export async function resolvePublicPackageAppLocation(input: {
 		kodyId: input.kodyId,
 		restPath: input.restPath,
 	})
-}
+})
 
-async function verifiedAppCustomOrigin(input: {
+const verifiedAppCustomOrigin = Effect.fn(
+	'packageAppPublicUrl.verifiedAppCustomOrigin',
+)(function* (input: {
 	env: Env
 	username: string
 	kodyId: string
-}): Promise<string | null> {
-	try {
-		const mapping = await lookupVerifiedAppCustomHostnameForPackage({
-			db: input.env.APP_DB,
-			username: input.username,
-			kodyId: input.kodyId,
-		})
-		if (!mapping) return null
-		return `https://${mapping.hostname}`
-	} catch {
-		// Unit tests often have no custom-hostname table. The subdomain URL
-		// is still the public origin.
-		return null
-	}
-}
+}): Effect.fn.Return<string | null, unknown> {
+	const mapping = yield* legacy(
+		'lookupVerifiedAppCustomHostnameForPackage',
+		() =>
+			lookupVerifiedAppCustomHostnameForPackage({
+				db: input.env.APP_DB,
+				username: input.username,
+				kodyId: input.kodyId,
+			}),
+	).pipe(Effect.orElseSucceed(() => null))
+	return mapping ? `https://${mapping.hostname}` : null
+})
 
 /**
  * The app URL a package's code reads in `packageContext` when no request is
@@ -99,20 +102,24 @@ export const noPackageAppRunLocation: PackageAppRunLocation = Object.freeze({
 	appBasePath: null,
 })
 
-export async function resolveCanonicalPackageAppLocation(input: {
+export const resolveCanonicalPackageAppLocation = Effect.fn(
+	'packageAppPublicUrl.resolveCanonicalPackageAppLocation',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	packageName: string
-}): Promise<PublicPackageAppLocation> {
+}): Effect.fn.Return<PublicPackageAppLocation, unknown> {
 	const username = getPackageNameScope(input.packageName)
 	if (!username) {
-		throw new Error(
-			`Saved package name "${input.packageName}" must include a username scope.`,
+		return yield* Effect.fail(
+			new Error(
+				`Saved package name "${input.packageName}" must include a username scope.`,
+			),
 		)
 	}
 	// Public URLs use the name leaf; kodyId stays identity only.
 	const kodyId = getPackageNameLeaf(input.packageName)
-	const canonical = await resolvePublicPackageAppLocation({
+	const canonical = yield* resolvePublicPackageAppLocation({
 		env: input.env,
 		username,
 		kodyId,
@@ -125,42 +132,47 @@ export async function resolveCanonicalPackageAppLocation(input: {
 		kodyId,
 	})
 	return { hostedUrl, appBasePath: new URL(hostedUrl).pathname }
-}
+})
 
-export async function resolvePackageAppRunLocation(input: {
+export const resolvePackageAppRunLocation = Effect.fn(
+	'packageAppPublicUrl.resolvePackageAppRunLocation',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	savedPackage: { name: string; hasApp: boolean }
-}): Promise<PackageAppRunLocation> {
+}): Effect.fn.Return<PackageAppRunLocation, unknown> {
 	if (!input.savedPackage.hasApp) return noPackageAppRunLocation
-	return await resolveCanonicalPackageAppLocation({
+	return yield* resolveCanonicalPackageAppLocation({
 		env: input.env,
 		baseUrl: input.baseUrl,
 		packageName: input.savedPackage.name,
 	})
-}
+})
 
 /**
  * App locations for every package a run may act as (its own package plus the
  * saved packages it imports), keyed by package id, so each package's code
  * reads its own `packageContext.hostedUrl` the same way on every surface.
  */
-export async function resolvePackageAppRunLocations(input: {
+export const resolvePackageAppRunLocations = Effect.fn(
+	'packageAppPublicUrl.resolvePackageAppRunLocations',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	packageIds: Iterable<string>
-}): Promise<Record<string, PackageAppRunLocation>> {
+}): Effect.fn.Return<Record<string, PackageAppRunLocation>, unknown> {
 	const packageIds = [...new Set(input.packageIds)]
 	const savedPackages = new Map(
-		(await listSavedPackagesByIdsInAnyOrg(input.env.APP_DB, packageIds)).map(
-			(savedPackage) => [savedPackage.id, savedPackage],
-		),
+		(yield* legacy('listSavedPackagesByIdsInAnyOrg', () =>
+			listSavedPackagesByIdsInAnyOrg(input.env.APP_DB, packageIds),
+		)).map((savedPackage) => [savedPackage.id, savedPackage]),
 	)
-	const entries = await Promise.all(
-		packageIds.map(async (packageId) => {
+	const entries = yield* Effect.forEach(
+		packageIds,
+		Effect.fnUntraced(function* (packageId) {
 			const savedPackage = savedPackages.get(packageId)
 			const location = savedPackage
-				? await resolvePackageAppRunLocation({
+				? yield* resolvePackageAppRunLocation({
 						env: input.env,
 						baseUrl: input.baseUrl,
 						savedPackage,
@@ -168,6 +180,7 @@ export async function resolvePackageAppRunLocations(input: {
 				: noPackageAppRunLocation
 			return [packageId, location] as const
 		}),
+		{ concurrency: 'unbounded' },
 	)
 	return Object.fromEntries(entries)
-}
+})

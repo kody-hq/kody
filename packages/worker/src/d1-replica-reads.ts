@@ -1,3 +1,16 @@
+// effect-edge: D1Database methods and deferred waitUntil callbacks require Promises
+import * as Duration from 'effect/Duration'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Clock from 'effect/Clock'
+import * as Cause from 'effect/Cause'
+import * as Context from 'effect/Context'
+import * as Result from 'effect/Result'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { fnv1a32 } from '@kody-internal/shared/fnv1a.ts'
 import { deferWork } from '#worker/deferred-work.ts'
@@ -56,7 +69,7 @@ type RolloutCache = {
 	/** When the latest read started; 0 before the first. */
 	loadedAt: number
 	loaded: boolean
-	loading?: Promise<void>
+	loading?: Effect.Effect<void>
 }
 
 const off: Rollout = { enabled: false, percent: null }
@@ -68,66 +81,74 @@ const realDatabases = new WeakMap<object, D1Database>()
  * Requests never wait on it: until the first read lands the flag is off, and
  * a change reaches an isolate within {@link rolloutTtlMs}.
  */
-export function refreshD1ReplicaReadRollout(env: Env): Promise<void> {
+export const refreshD1ReplicaReadRollout = Effect.fn(
+	'd1ReplicaReads.refreshRollout',
+)(function* (env: Env) {
 	const real = realDatabases.get(env)
-	if (!real) return Promise.resolve()
-	const cache = rollouts.get(real) ?? {
+	if (!real) return
+	const cache: RolloutCache = rollouts.get(real) ?? {
 		value: off,
 		loadedAt: 0,
 		loaded: false,
 	}
 	rollouts.set(real, cache)
-	// Workers can drop a read whose request already answered; such a read
-	// never settles, so one older than the interval is started again.
-	if (cache.loading && Date.now() - cache.loadedAt <= rolloutTtlMs)
-		return cache.loading
-	cache.loadedAt = Date.now()
-	// A read replaced after the interval may still settle, later than its
-	// replacement; only the latest read sets the flag.
+	const now = yield* Clock.currentTimeMillis
+	if (cache.loading && now - cache.loadedAt <= rolloutTtlMs)
+		return yield* cache.loading
+	cache.loadedAt = now
 	const apply = (value: Rollout) => {
 		if (cache.loading !== loading) return
 		cache.value = value
 		cache.loaded = true
 	}
-	const loading: Promise<void> = (async () => {
-		// Let `cache.loading` be set before a result can arrive.
-		await Promise.resolve()
-		try {
-			const row = await real
-				.prepare(
-					`SELECT enabled, rollout_percent FROM feature_flags WHERE key = ?`,
-				)
-				.bind(d1ReplicaReadsFlagKey)
-				.first<{ enabled: number; rollout_percent: number | null }>()
-			apply(
-				row
-					? { enabled: row.enabled === 1, percent: row.rollout_percent }
-					: off,
-			)
-		} catch (error) {
-			// A database that cannot answer the flag read keeps reading the primary.
-			apply(off)
-			// Permanent: a database without the flags table (a test or preview
-			// database created without migrations) has no flag; that is not a
-			// failed read.
-			if (!String(error).includes('no such table: feature_flags'))
-				console.warn('D1 replica read rollout was not read:', String(error))
-		}
-	})()
+	const loading: Effect.Effect<void> = yield* Effect.cached(
+		outbound(
+			'd1ReplicaReads.readRollout',
+			() =>
+				real
+					.prepare(
+						'SELECT enabled, rollout_percent FROM feature_flags WHERE key = ?',
+					)
+					.bind(d1ReplicaReadsFlagKey)
+					.first<{ enabled: number; rollout_percent: number | null }>(),
+			{ timeout: Duration.infinity },
+		).pipe(
+			Effect.mapError(outboundCause),
+			Effect.match({
+				onSuccess: (row) =>
+					apply(
+						row
+							? { enabled: row.enabled === 1, percent: row.rollout_percent }
+							: off,
+					),
+				onFailure: (error) => {
+					apply(off)
+					if (!String(error).includes('no such table: feature_flags'))
+						console.warn('D1 replica read rollout was not read:', String(error))
+				},
+			}),
+			Effect.ensuring(
+				Effect.sync(() => {
+					if (cache.loading === loading) cache.loading = undefined
+				}),
+			),
+		),
+	)
 	cache.loading = loading
-	void loading.then(() => {
-		if (cache.loading === loading) cache.loading = undefined
-	})
-	return loading
-}
+	yield* loading
+})
+const clock = Context.get(Context.empty(), Clock.Clock)
 
 function currentRollout(env: Env) {
 	const real = realDatabases.get(env)
 	const cache = real && rollouts.get(real)
-	if (!cache || Date.now() - cache.loadedAt > rolloutTtlMs) {
+	if (
+		!cache ||
+		clock.currentTimeMillisUnsafe() - cache.loadedAt > rolloutTtlMs
+	) {
 		// Deferred so the read outlives a response that finishes first.
 		void deferWork('D1 replica read rollout was not read:', () =>
-			refreshD1ReplicaReadRollout(env),
+			runEdge(refreshD1ReplicaReadRollout(env)),
 		)
 	}
 	return cache?.value ?? off
@@ -260,26 +281,37 @@ function requestSession(real: D1Database, sqls: Array<string | undefined>) {
  * again on the primary, so its permission checks and its data come from the
  * same copy and an unavailable replica does not fail the page.
  */
-async function readWithPrimaryRetry<Result>(
+function readWithPrimaryRetry<T>(
 	real: D1Database,
 	sqls: Array<string | undefined>,
-	run: (session: D1DatabaseSession | undefined) => Promise<Result>,
+	run: (session: D1DatabaseSession | undefined) => Promise<T>,
 ) {
-	const session = requestSession(real, sqls)
-	if (!session) return run(undefined)
-	try {
-		return await run(session)
-	} catch (error) {
-		const state = getRequestContext()?.d1ReplicaReads
-		if (state && !state.responded) {
-			state.allowed = false
-			state.retry = {
-				reason: 'read_failed',
-				detail: `a read failed (${String(error).slice(0, 200)})`,
-			}
-		}
-		throw error
-	}
+	return runEdge(
+		Effect.gen(function* () {
+			const session = yield* Effect.try({
+				try: () => requestSession(real, sqls),
+				catch: (error) => error,
+			})
+			const query = outbound('d1ReplicaReads.query', () => run(session), {
+				timeout: Duration.infinity,
+			}).pipe(Effect.mapError(outboundCause))
+			if (!session) return yield* query
+			return yield* query.pipe(
+				Effect.tapError((error) =>
+					Effect.sync(() => {
+						const state = getRequestContext()?.d1ReplicaReads
+						if (state && !state.responded) {
+							state.allowed = false
+							state.retry = {
+								reason: 'read_failed',
+								detail: `a read failed (${String(error).slice(0, 200)})`,
+							}
+						}
+					}),
+				),
+			)
+		}),
+	)
 }
 
 function statementFor(
@@ -366,27 +398,30 @@ const installedWrappers = new WeakMap<object, D1Database>()
  */
 export function installD1ReplicaReads(env: Env | undefined) {
 	if (!env || typeof env !== 'object') return
-	try {
-		if (installedEnvs.has(env)) return
-		installedEnvs.add(env)
-		if (!env.APP_DB) return
-		const installed = installedDatabases.get(env.APP_DB)
-		if (installed) {
-			realDatabases.set(env, installed)
-			return
-		}
-		const real = env.APP_DB
-		let wrapped = installedWrappers.get(real)
-		if (!wrapped) {
-			wrapped = timeD1RoundTrips(routeD1ReplicaReads(real))
-			installedWrappers.set(real, wrapped)
-			installedDatabases.set(wrapped, real)
-		}
-		realDatabases.set(env, real)
-		env.APP_DB = wrapped
-	} catch (error) {
-		console.warn('D1 replica reads are not installed:', String(error))
-	}
+	const result = Result.try({
+		try: () => {
+			if (installedEnvs.has(env)) return
+			installedEnvs.add(env)
+			if (!env.APP_DB) return
+			const installed = installedDatabases.get(env.APP_DB)
+			if (installed) {
+				realDatabases.set(env, installed)
+				return
+			}
+			const real = env.APP_DB
+			let wrapped = installedWrappers.get(real)
+			if (!wrapped) {
+				wrapped = timeD1RoundTrips(routeD1ReplicaReads(real))
+				installedWrappers.set(real, wrapped)
+				installedDatabases.set(wrapped, real)
+			}
+			realDatabases.set(env, real)
+			env.APP_DB = wrapped
+		},
+		catch: (error) => error,
+	})
+	if (Result.isFailure(result))
+		console.warn('D1 replica reads are not installed:', String(result.failure))
 }
 
 /**
@@ -395,32 +430,41 @@ export function installD1ReplicaReads(env: Env | undefined) {
  * next replica reads are at least that fresh. A GET that wrote counts too:
  * a sign-in callback creates the session its redirect target reads.
  */
-export async function d1FreshReadSetCookie(
-	request: Request,
-	env: Env,
-): Promise<string | undefined> {
-	const state = getRequestContext(request)?.d1ReplicaReads
-	const real = realDatabases.get(env)
-	if (!state || !real) return undefined
-	if (isRead(request) && !state.wrote) return undefined
-	// On a new Worker instance the flag may not have loaded yet, and the next
-	// page load could already read a replica, so an unknown flag counts as on.
-	// Never wait for the flag: its read may not settle.
-	const cache = rollouts.get(real)
-	if (cache?.loaded && !cache.value.enabled) return undefined
-	let value = noBookmark
-	try {
-		const session = timeD1RoundTrips(real).withSession('first-primary')
-		await session.prepare('SELECT 1').run()
-		const bookmark = session.getBookmark()
-		if (bookmark && bookmarkPattern.test(bookmark)) value = bookmark
-	} catch (error) {
-		// Without a bookmark the browser's next reads start on the primary.
-		console.warn('D1 bookmark was not taken:', String(error))
-	}
-	const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : ''
-	return `${d1FreshReadCookieName}=${value}; Path=/; Max-Age=${freshReadCookieSeconds}; HttpOnly; SameSite=Lax${secure}`
-}
+export const d1FreshReadSetCookie = Effect.fn('d1ReplicaReads.freshCookie')(
+	function* (request: Request, env: Env): Effect.fn.Return<string | undefined> {
+		const state = getRequestContext(request)?.d1ReplicaReads
+		const real = realDatabases.get(env)
+		if (!state || !real) return undefined
+		if (isRead(request) && !state.wrote) return undefined
+		// On a new Worker instance the flag may not have loaded yet, and the next
+		// page load could already read a replica, so an unknown flag counts as on.
+		// Never wait for the flag: its read may not settle.
+		const cache = rollouts.get(real)
+		if (cache?.loaded && !cache.value.enabled) return undefined
+		const value = yield* Effect.gen(function* () {
+			const session = timeD1RoundTrips(real).withSession('first-primary')
+			yield* outbound(
+				'd1ReplicaReads.takeBookmark',
+				() => session.prepare('SELECT 1').run(),
+				{ timeout: Duration.infinity },
+			).pipe(Effect.mapError(outboundCause))
+			const bookmark = session.getBookmark()
+			return bookmark && bookmarkPattern.test(bookmark) ? bookmark : noBookmark
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(() => {
+					console.warn(
+						'D1 bookmark was not taken:',
+						String(Cause.squash(cause)),
+					)
+					return noBookmark
+				}),
+			),
+		)
+		const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : ''
+		return `${d1FreshReadCookieName}=${value}; Path=/; Max-Age=${freshReadCookieSeconds}; HttpOnly; SameSite=Lax${secure}`
+	},
+)
 
 function takePrimaryRetry(request: Request) {
 	const context = getRequestContext(request)
@@ -447,54 +491,62 @@ function takePrimaryRetry(request: Request) {
  * telemetry. Only GET and HEAD requests read replicas, so a rerun has no body
  * to replay.
  */
-export async function renderWithReplicaReads(
+export function renderWithReplicaReads(
 	request: Request,
 	render: () => Promise<Response>,
-): Promise<Response> {
-	let status = 500
-	try {
-		const response = await renderWithPrimaryRetry(request, render)
-		status = response.status
-		return response
-	} finally {
-		recordD1ReplicaRead(request, status)
-	}
+) {
+	return renderWithPrimaryRetry(request, render).pipe(
+		Effect.onExit((exit) =>
+			Effect.sync(() =>
+				recordD1ReplicaRead(
+					request,
+					exit._tag === 'Success' ? exit.value.status : 500,
+				),
+			),
+		),
+	)
 }
 
 /** One countable point per request that read a replica, see `d1-replica-read-events.ts`. */
 function recordD1ReplicaRead(request: Request, status: number) {
 	const state = getRequestContext(request)?.d1ReplicaReads
 	if (!state?.replicaRead || !state.events) return
-	try {
-		state.events.writeDataPoint(
-			buildD1ReplicaReadDataPoint({
-				retry: state.retried,
-				status,
-				documentFailed: state.documentFailed === true,
-				colo: state.colo,
-			}),
-		)
-	} catch (error) {
-		console.warn('d1-replica-read-analytics-failed', error)
-	}
+	const events = state.events
+	const result = Result.try({
+		try: () =>
+			events.writeDataPoint(
+				buildD1ReplicaReadDataPoint({
+					retry: state.retried,
+					status,
+					documentFailed: state.documentFailed === true,
+					colo: state.colo,
+				}),
+			),
+		catch: (error) => error,
+	})
+	if (Result.isFailure(result))
+		console.warn('d1-replica-read-analytics-failed', result.failure)
 }
 
-async function renderWithPrimaryRetry(
-	request: Request,
-	render: () => Promise<Response>,
-): Promise<Response> {
-	let response: Response
-	try {
-		response = await render()
-	} catch (error) {
-		if (!takePrimaryRetry(request)) throw error
-		return render()
+const renderWithPrimaryRetry = Effect.fn(
+	'd1ReplicaReads.renderWithPrimaryRetry',
+)(function* (request: Request, render: () => Promise<Response>) {
+	const renderOnce = legacy('d1ReplicaReads.render', render)
+	const rendered = yield* Effect.result(renderOnce)
+	if (Result.isFailure(rendered)) {
+		if (!takePrimaryRetry(request)) return yield* Effect.fail(rendered.failure)
+		return yield* renderOnce
 	}
+	const response = rendered.success
 	if (takePrimaryRetry(request)) {
-		void response.body?.cancel().catch(() => undefined)
-		return render()
+		const body = response.body
+		if (body)
+			yield* outbound('d1ReplicaReads.discardResponse', () => body.cancel(), {
+				timeout: Duration.infinity,
+			}).pipe(Effect.ignore, Effect.forkDetach({ startImmediately: true }))
+		return yield* renderOnce
 	}
 	const state = getRequestContext(request)?.d1ReplicaReads
 	if (state) state.responded = true
 	return response
-}
+})

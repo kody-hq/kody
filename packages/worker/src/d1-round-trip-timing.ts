@@ -1,3 +1,5 @@
+import * as Clock from 'effect/Clock'
+import * as Context from 'effect/Context'
 import { getRequestContext } from '#worker/request-context.ts'
 import type { ServerTimingEntry } from '#worker/server-timing.ts'
 
@@ -60,13 +62,15 @@ function servedByToken(meta: D1Meta) {
 		.join('-')
 }
 
+const clock = Context.get(Context.empty(), Clock.Clock)
+
 function timed<Result>(roundTrip: Promise<Result>): Promise<Result> {
 	const totals = totalsForCurrentRequest()
 	if (!totals) return roundTrip
-	const startedAt = Date.now()
+	const startedAt = clock.currentTimeMillisUnsafe()
 	roundTrip.then(
 		(result) => {
-			const wallMs = Date.now() - startedAt
+			const wallMs = clock.currentTimeMillisUnsafe() - startedAt
 			totals.calls += 1
 			totals.wallMs += wallMs
 			const metas = metaOf(result)
@@ -81,7 +85,7 @@ function timed<Result>(roundTrip: Promise<Result>): Promise<Result> {
 		},
 		() => {
 			totals.calls += 1
-			totals.wallMs += Date.now() - startedAt
+			totals.wallMs += clock.currentTimeMillisUnsafe() - startedAt
 		},
 	)
 	return roundTrip

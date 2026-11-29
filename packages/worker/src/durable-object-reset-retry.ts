@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Result from 'effect/Result'
 import {
 	errorCauseChainIncludes,
 	getErrorCauseChain,
@@ -47,29 +50,19 @@ export function isTransientDurableObjectResetError(error: unknown) {
 	return errorCauseChainIncludes(error, isDurableObjectIsolateResetMessage)
 }
 
-function assertNotAborted(signal: AbortSignal | undefined) {
-	if (signal?.aborted) {
-		throw new DOMException('The operation was aborted.', 'AbortError')
-	}
+function abortError() {
+	return new DOMException('The operation was aborted.', 'AbortError')
 }
 
-async function delay(ms: number, signal?: AbortSignal) {
-	assertNotAborted(signal)
-	if (!signal) {
-		await new Promise((resolve) => setTimeout(resolve, ms))
-		return
-	}
-	await new Promise<void>((resolve, reject) => {
-		const timer = setTimeout(() => {
-			signal.removeEventListener('abort', onAbort)
-			resolve()
-		}, ms)
-		const onAbort = () => {
-			clearTimeout(timer)
-			reject(new DOMException('The operation was aborted.', 'AbortError'))
-		}
-		signal.addEventListener('abort', onAbort, { once: true })
+function delay(ms: number, signal?: AbortSignal) {
+	if (!signal) return Effect.sleep(ms)
+	const aborted = Effect.callback<never, DOMException>((resume) => {
+		const onAbort = () => resume(Effect.fail(abortError()))
+		if (signal.aborted) onAbort()
+		else signal.addEventListener('abort', onAbort, { once: true })
+		return Effect.sync(() => signal.removeEventListener('abort', onAbort))
 	})
+	return Effect.raceFirst(Effect.sleep(ms), aborted)
 }
 
 /**
@@ -81,7 +74,9 @@ async function delay(ms: number, signal?: AbortSignal) {
  * returns the platform string on `result.error` instead of throwing).
  * Exhausted result-errors return the last value so callers can record it.
  */
-export async function runWithTransientDurableObjectResetRetry<T>(input: {
+export const runWithTransientDurableObjectResetRetry = Effect.fn(
+	'durableObjectResetRetry.runWithTransientDurableObjectResetRetry',
+)(function* <T>(input: {
 	operation: () => Promise<T>
 	retryableResultError?: (result: T) => unknown | null
 	/**
@@ -96,35 +91,48 @@ export async function runWithTransientDurableObjectResetRetry<T>(input: {
 		error: unknown
 	}) => void
 	signal?: AbortSignal
-}): Promise<T> {
+}): Effect.fn.Return<T, unknown> {
 	const delays = durableObjectResetRetryDelaysMs
 	const maxAttempts = delays.length + 1
 	let lastResult: T | undefined
 	let hasLastResult = false
 	let lastError: unknown
 	for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-		assertNotAborted(input.signal)
-		try {
-			const result = await input.operation()
-			lastResult = result
-			hasLastResult = true
-			const resultError = input.retryableResultError?.(result) ?? null
-			if (
-				resultError == null ||
-				!isTransientDurableObjectResetError(resultError) ||
-				input.shouldRetry?.({ error: resultError, result }) === false
-			) {
-				return result
-			}
-			lastError = resultError
-		} catch (error) {
+		if (input.signal?.aborted) return yield* Effect.fail(abortError())
+		const attemptResult = yield* legacy(
+			'durableObjectResetRetry.operation',
+			input.operation,
+		).pipe(
+			Effect.flatMap((result) =>
+				Effect.try({
+					try: () => {
+						lastResult = result
+						hasLastResult = true
+						const error = input.retryableResultError?.(result) ?? null
+						const retry =
+							error != null &&
+							isTransientDurableObjectResetError(error) &&
+							input.shouldRetry?.({ error, result }) !== false
+						return { result, error, retry }
+					},
+					catch: (error) => error,
+				}),
+			),
+			Effect.result,
+		)
+		if (Result.isSuccess(attemptResult)) {
+			const { result, error, retry } = attemptResult.success
+			if (!retry) return result
+			lastError = error
+		} else {
+			const error = attemptResult.failure
 			lastError = error
 			if (
 				!isTransientDurableObjectResetError(error) ||
 				attempt === maxAttempts ||
 				input.shouldRetry?.({ error }) === false
 			) {
-				throw error
+				return yield* Effect.fail(error)
 			}
 		}
 		if (attempt === maxAttempts) {
@@ -136,12 +144,14 @@ export async function runWithTransientDurableObjectResetRetry<T>(input: {
 			nextDelayMs,
 			error: lastError,
 		})
-		await delay(nextDelayMs, input.signal)
+		yield* delay(nextDelayMs, input.signal)
 	}
 	if (hasLastResult) {
 		return lastResult as T
 	}
-	throw lastError instanceof Error
-		? lastError
-		: new Error(getErrorMessage(lastError))
-}
+	return yield* Effect.fail(
+		lastError instanceof Error
+			? lastError
+			: new Error(getErrorMessage(lastError)),
+	)
+})

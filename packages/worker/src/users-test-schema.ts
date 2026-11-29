@@ -1,3 +1,10 @@
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 import { liveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { ensureSoftDeleteTestColumns } from '#worker/soft-delete/test-schema.ts'
@@ -127,7 +134,9 @@ const optionalColumns: Record<UsersTestSchemaColumn, UsersColumnDefinition> = {
 	onboarding_checklist_dismissed_at: { create: 'TEXT' },
 }
 
-export async function ensureUsersTestSchema(input: {
+export const ensureUsersTestSchema = Effect.fn(
+	'usersTestSchema.ensureUsersTestSchema',
+)(function* (input: {
 	db: D1Database
 	columns?: ReadonlyArray<UsersTestSchemaColumn>
 }) {
@@ -143,64 +152,89 @@ export async function ensureUsersTestSchema(input: {
 		...additive.map(([name, definition]) => `${name} ${definition.create}`),
 		...timestampColumns,
 	]
-	await input.db
-		.prepare(
-			`CREATE TABLE IF NOT EXISTS users (\n\t${createColumns.join(',\n\t')}\n)`,
-		)
-		.run()
+	yield* outbound(
+		'usersTestSchema.ensureUsersTestSchema.run',
+		() =>
+			input.db
+				.prepare(
+					`CREATE TABLE IF NOT EXISTS users (\n\t${createColumns.join(',\n\t')}\n)`,
+				)
+				.run(),
+		{ timeout: Duration.infinity },
+	).pipe(Effect.mapError(outboundCause))
 
 	for (const [name, definition] of additive) {
-		try {
-			await input.db
-				.prepare(
-					`ALTER TABLE users ADD COLUMN ${name} ${definition.alter ?? definition.create}`,
-				)
-				.run()
-		} catch {
-			// The column already exists (fresh CREATE above, or a prior suite).
-		}
+		// The column already exists (fresh CREATE above, or a prior suite).
+		yield* Effect.gen(function* () {
+			yield* outbound(
+				'users-test-schema.extendSchema',
+				() =>
+					input.db
+						.prepare(
+							`ALTER TABLE users ADD COLUMN ${name} ${definition.alter ?? definition.create}`,
+						)
+						.run(),
+				{ timeout: Duration.infinity },
+			)
+		}).pipe(Effect.ignore)
 	}
 
-	try {
-		await input.db
-			.prepare(
-				`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_stable_user_id
+	// Index already exists, or a partial legacy index remains from an
+	// earlier suite sharing this database.
+	// Permanent: stored data or clients from before this change still exist.
+	yield* Effect.gen(function* () {
+		yield* outbound(
+			'users-test-schema.extendSchema',
+			() =>
+				input.db
+					.prepare(
+						`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_stable_user_id
 				 ON users(stable_user_id) WHERE ${liveDeletedAtSql()}`,
-			)
-			.run()
-	} catch {
-		// Index already exists, or a partial legacy index remains from an
-		// earlier suite sharing this database.
-		// Permanent: stored data or clients from before this change still exist.
-	}
-	try {
+					)
+					.run(),
+			{ timeout: Duration.infinity },
+		)
+	}).pipe(Effect.ignore)
+
+	// Index already exists on a suite that shares this database.
+	yield* Effect.gen(function* () {
 		// Ignore blank defaults from fixture inserts that omit the column.
 		// Migration 0142 indexes every live row after backfill.
-		await input.db
-			.prepare(
-				`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_personal_org_id
+		yield* outbound(
+			'users-test-schema.extendSchema',
+			() =>
+				input.db
+					.prepare(
+						`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_personal_org_id
 				 ON users(personal_org_id)
 				 WHERE ${liveDeletedAtSql()}
 				   AND length(trim(personal_org_id)) > 0`,
-			)
-			.run()
-	} catch {
-		// Index already exists on a suite that shares this database.
-	}
-	await ensureCreditWalletsTestTable(input.db)
-	await ensureOrgLimitOverridesTestTable(input.db)
-	await ensureOrgsTestSchema(input.db)
-	await ensureSoftDeleteTestColumns(input.db)
-}
+					)
+					.run(),
+			{ timeout: Duration.infinity },
+		)
+	}).pipe(Effect.ignore)
+	yield* ensureCreditWalletsTestTable(input.db)
+	yield* ensureOrgLimitOverridesTestTable(input.db)
+	yield* legacy('ensureOrgsTestSchema', () => ensureOrgsTestSchema(input.db))
+	yield* legacy('ensureSoftDeleteTestColumns', () =>
+		ensureSoftDeleteTestColumns(input.db),
+	)
+})
 
 /**
  * Mirrors `org_limit_overrides` from `0103-org-limit-overrides.sql`. Every
  * entitlement resolution reads it, so it is created with `users`.
  */
-export async function ensureOrgLimitOverridesTestTable(db: D1Database) {
-	await db
-		.prepare(
-			`CREATE TABLE IF NOT EXISTS org_limit_overrides (
+export const ensureOrgLimitOverridesTestTable = Effect.fn(
+	'usersTestSchema.ensureOrgLimitOverridesTestTable',
+)(function* (db: D1Database) {
+	yield* outbound(
+		'usersTestSchema.ensureOrgLimitOverridesTestTable.run',
+		() =>
+			db
+				.prepare(
+					`CREATE TABLE IF NOT EXISTS org_limit_overrides (
 	org_id TEXT NOT NULL,
 	limit_key TEXT NOT NULL,
 	limit_value INTEGER CHECK (limit_value IS NULL OR limit_value >= 0),
@@ -211,19 +245,26 @@ export async function ensureOrgLimitOverridesTestTable(db: D1Database) {
 	updated_at TEXT NOT NULL,
 	PRIMARY KEY (org_id, limit_key)
 )`,
-		)
-		.run()
-}
+				)
+				.run(),
+		{ timeout: Duration.infinity },
+	).pipe(Effect.mapError(outboundCause))
+})
 
 /**
  * Mirrors `credit_wallets` from `0069-prepaid-credits.sql`. Created with
  * `users` because entitlement resolution reads the wallet balance for any
  * account on the purchasable Pro (including gift and referral overlays).
  */
-export async function ensureCreditWalletsTestTable(db: D1Database) {
-	await db
-		.prepare(
-			`CREATE TABLE IF NOT EXISTS credit_wallets (
+export const ensureCreditWalletsTestTable = Effect.fn(
+	'usersTestSchema.ensureCreditWalletsTestTable',
+)(function* (db: D1Database) {
+	yield* outbound(
+		'usersTestSchema.ensureCreditWalletsTestTable.run',
+		() =>
+			db
+				.prepare(
+					`CREATE TABLE IF NOT EXISTS credit_wallets (
 	user_id TEXT PRIMARY KEY NOT NULL,
 	balance_micro_usd INTEGER NOT NULL DEFAULT 0,
 	auto_refill_enabled INTEGER NOT NULL DEFAULT 0,
@@ -238,6 +279,8 @@ export async function ensureCreditWalletsTestTable(db: D1Database) {
 	created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL
 )`,
-		)
-		.run()
-}
+				)
+				.run(),
+		{ timeout: Duration.infinity },
+	).pipe(Effect.mapError(outboundCause))
+})

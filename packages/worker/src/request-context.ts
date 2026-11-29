@@ -109,7 +109,7 @@ function reloadMemo<Value>(
 	memo: Map<string, Promise<unknown>>,
 	key: string,
 	load: () => Promise<Value>,
-): Promise<Value> {
+) {
 	const loading = load()
 	memo.set(key, loading)
 	loading.catch(() => {
@@ -126,7 +126,7 @@ export function recordServerTiming<Value>(
 	name: string,
 	run: () => Promise<Value>,
 	request?: Request,
-): Promise<Value> {
+) {
 	return pushServerTiming(getRequestContext(request)?.serverTiming, name, run)
 }
 

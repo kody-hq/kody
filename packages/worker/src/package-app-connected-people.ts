@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { packageAppOauthOwnerClaimLabels } from '#app/package-app-oauth-consent-copy.ts'
 import {
@@ -45,21 +47,27 @@ export type ConnectedPeopleTargetResult =
  * (or it was deleted), forbidden without Manage (`package:write`), the same
  * permission as the package Settings tab.
  */
-export async function loadConnectedPeopleTarget(input: {
+export const loadConnectedPeopleTarget = Effect.fn(
+	'packageAppConnectedPeople.loadConnectedPeopleTarget',
+)(function* (input: {
 	env: Env
 	request: RequestContext
 	packageIdOrKodyId: string
-}): Promise<ConnectedPeopleTargetResult> {
-	const savedPackage = await resolveSavedPackage({
-		db: input.env.APP_DB,
-		userId: input.request.org.id,
-		packageIdOrKodyId: input.packageIdOrKodyId.trim(),
-	})
+}): Effect.fn.Return<ConnectedPeopleTargetResult, unknown> {
+	const savedPackage = yield* legacy('resolveSavedPackage', () =>
+		resolveSavedPackage({
+			db: input.env.APP_DB,
+			userId: input.request.org.id,
+			packageIdOrKodyId: input.packageIdOrKodyId.trim(),
+		}),
+	)
 	if (!savedPackage) return { kind: 'not_found' }
-	const access = await computeEffectivePermissions({
-		env: input.env,
-		request: input.request,
-	})
+	const access = yield* legacy('computeEffectivePermissions', () =>
+		computeEffectivePermissions({
+			env: input.env,
+			request: input.request,
+		}),
+	)
 	const resource = packageResource({
 		id: savedPackage.id,
 		userId: savedPackage.userId,
@@ -86,7 +94,7 @@ export async function loadConnectedPeopleTarget(input: {
 			},
 		},
 	}
-}
+})
 
 export function readConnectedPeoplePage(input: {
 	page?: number | null
@@ -103,62 +111,67 @@ export function readConnectedPeoplePage(input: {
 	return { page, pageSize }
 }
 
-async function loadVisitorNeedDescriptions(
-	env: Env,
-	target: ConnectedPeopleTarget,
-) {
+const loadVisitorNeedDescriptions = Effect.fn(
+	'packageAppConnectedPeople.loadVisitorNeedDescriptions',
+)(function* (env: Env, target: ConnectedPeopleTarget) {
 	const descriptions: Record<string, string> = {}
-	try {
-		const { manifest } = await loadInvokeManifestBySourceId({
-			env,
-			userId: target.orgId,
-			sourceId: target.package.sourceId,
-		})
+	yield* Effect.gen(function* () {
+		const { manifest } = yield* legacy('loadInvokeManifestBySourceId', () =>
+			loadInvokeManifestBySourceId({
+				env,
+				userId: target.orgId,
+				sourceId: target.package.sourceId,
+			}),
+		)
 		for (const [key, need] of Object.entries(
 			manifest.kody.app?.visitorNeeds ?? {},
 		)) {
 			descriptions[key] = need.description
 		}
-	} catch {
-		// Without the manifest, needs still read as credentials, never raw keys.
-	}
-	try {
-		const needs = await loadPublishedCredentialNeeds({
-			env,
-			userId: target.orgId,
-			sourceId: target.package.sourceId,
-		})
+	}).pipe(Effect.ignore)
+	yield* Effect.gen(function* () {
+		const needs = yield* legacy('loadPublishedCredentialNeeds', () =>
+			loadPublishedCredentialNeeds({
+				env,
+				userId: target.orgId,
+				sourceId: target.package.sourceId,
+			}),
+		)
 		// Same precedence as the consent screen: executor needs win.
 		for (const need of savedCredentialNeeds(needs)) {
 			if (need.supplier === 'executor' && need.description) {
 				descriptions[need.key] = need.description
 			}
 		}
-	} catch {
-		// Fall back to the visitorNeeds wording loaded above.
-	}
+	}).pipe(Effect.ignore)
 	return descriptions
-}
+})
 
 /** People signed in to the app, most recently used first. */
-export async function listPackageAppConnectedPeople(input: {
+export const listPackageAppConnectedPeople = Effect.fn(
+	'packageAppConnectedPeople.listPackageAppConnectedPeople',
+)(function* (input: {
 	env: Env
 	target: ConnectedPeopleTarget
 	page?: number | null
 	pageSize?: number | null
-}): Promise<PackageAppConnectedPeopleView> {
+}): Effect.fn.Return<PackageAppConnectedPeopleView, unknown> {
 	const { page, pageSize } = readConnectedPeoplePage(input)
-	const { grants, total } = await listLivePackageAppOauthGrantsForApp({
-		db: input.env.APP_DB,
-		orgUsername: input.target.orgHandle,
-		kodyId: input.target.package.kodyId,
-		limit: pageSize,
-		offset: (page - 1) * pageSize,
-	})
+	const { grants, total } = yield* legacy(
+		'listLivePackageAppOauthGrantsForApp',
+		() =>
+			listLivePackageAppOauthGrantsForApp({
+				db: input.env.APP_DB,
+				orgUsername: input.target.orgHandle,
+				kodyId: input.target.package.kodyId,
+				limit: pageSize,
+				offset: (page - 1) * pageSize,
+			}),
+	)
 	const needDescriptions = grants.some(
 		(grant) => visitorNeedKeysOfScopes(grant.scopes).length > 0,
 	)
-		? await loadVisitorNeedDescriptions(input.env, input.target)
+		? yield* loadVisitorNeedDescriptions(input.env, input.target)
 		: {}
 	return {
 		ok: true,
@@ -189,34 +202,40 @@ export async function listPackageAppConnectedPeople(input: {
 		page,
 		pageSize,
 	}
-}
+})
 
 /**
  * End one person's grant, the same as when they revoke it themselves: their
  * next call to the app is signed out. Their own credentials stay in their
  * account; only this app's link to them is removed. Audited.
  */
-export async function revokePackageAppConnectedPerson(input: {
+export const revokePackageAppConnectedPerson = Effect.fn(
+	'packageAppConnectedPeople.revokePackageAppConnectedPerson',
+)(function* (input: {
 	env: Env
 	target: ConnectedPeopleTarget
 	grantId: string
 	audit: { email?: string; ip?: string; path?: string }
-}): Promise<boolean> {
+}): Effect.fn.Return<boolean, unknown> {
 	const db = input.env.APP_DB
-	const grant = await findLivePackageAppOauthGrantForApp({
-		db,
-		orgUsername: input.target.orgHandle,
-		kodyId: input.target.package.kodyId,
-		grantId: input.grantId.trim(),
-	})
+	const grant = yield* legacy('findLivePackageAppOauthGrantForApp', () =>
+		findLivePackageAppOauthGrantForApp({
+			db,
+			orgUsername: input.target.orgHandle,
+			kodyId: input.target.package.kodyId,
+			grantId: input.grantId.trim(),
+		}),
+	)
 	if (!grant) return false
-	await revokePackageAppOauthGrantsForPersonApp({
-		db,
-		personId: grant.personId,
-		orgUsername: grant.orgUsername,
-		kodyId: grant.kodyId,
-	})
-	await logAuditEvent({
+	yield* legacy('revokePackageAppOauthGrantsForPersonApp', () =>
+		revokePackageAppOauthGrantsForPersonApp({
+			db,
+			personId: grant.personId,
+			orgUsername: grant.orgUsername,
+			kodyId: grant.kodyId,
+		}),
+	)
+	yield* logAuditEvent({
 		db: auditDatabaseFromEnv(input.env),
 		category: 'oauth',
 		action: 'package_app_grant_owner_revoke',
@@ -228,4 +247,4 @@ export async function revokePackageAppConnectedPerson(input: {
 		reason: `grant:${grant.id}`,
 	})
 	return true
-}
+})

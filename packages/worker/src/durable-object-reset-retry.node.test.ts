@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import {
 	agentsSdkSqlErrorMessagePrefix,
@@ -125,12 +126,14 @@ test('transient Durable Object reset retry recovers thrown and result errors the
 		const retries: Array<{ attempt: number; nextDelayMs: number }> = []
 		await expect(
 			settle(
-				runWithTransientDurableObjectResetRetry({
-					operation: thrownThenOk,
-					onRetry: ({ attempt, nextDelayMs }) => {
-						retries.push({ attempt, nextDelayMs })
-					},
-				}),
+				runEdge(
+					runWithTransientDurableObjectResetRetry({
+						operation: thrownThenOk,
+						onRetry: ({ attempt, nextDelayMs }) => {
+							retries.push({ attempt, nextDelayMs })
+						},
+					}),
+				),
 			),
 		).resolves.toEqual({ ok: true })
 		expect(thrownThenOk).toHaveBeenCalledTimes(2)
@@ -142,10 +145,12 @@ test('transient Durable Object reset retry recovers thrown and result errors the
 			.mockResolvedValueOnce({ result: 'recovered' })
 		await expect(
 			settle(
-				runWithTransientDurableObjectResetRetry({
-					operation: resultThenOk,
-					retryableResultError: errorField,
-				}),
+				runEdge(
+					runWithTransientDurableObjectResetRetry({
+						operation: resultThenOk,
+						retryableResultError: errorField,
+					}),
+				),
 			),
 		).resolves.toEqual({ result: 'recovered' })
 		expect(resultThenOk).toHaveBeenCalledTimes(2)
@@ -154,7 +159,9 @@ test('transient Durable Object reset retry recovers thrown and result errors the
 			.fn<() => Promise<never>>()
 			.mockRejectedValue(new Error('user code failed'))
 		await expect(
-			runWithTransientDurableObjectResetRetry({ operation: permanent }),
+			runEdge(
+				runWithTransientDurableObjectResetRetry({ operation: permanent }),
+			),
 		).rejects.toThrow('user code failed')
 		expect(permanent).toHaveBeenCalledTimes(1)
 
@@ -162,7 +169,9 @@ test('transient Durable Object reset retry recovers thrown and result errors the
 			.fn<() => Promise<never>>()
 			.mockRejectedValue(new Error(durableObjectIsolateMemoryResetMessage))
 		await expect(
-			runWithTransientDurableObjectResetRetry({ operation: memoryLimit }),
+			runEdge(
+				runWithTransientDurableObjectResetRetry({ operation: memoryLimit }),
+			),
 		).rejects.toThrow(durableObjectIsolateMemoryResetMessage)
 		expect(memoryLimit).toHaveBeenCalledTimes(1)
 
@@ -171,10 +180,12 @@ test('transient Durable Object reset retry recovers thrown and result errors the
 			.mockResolvedValue({ error: durableObjectCodeUpdatedResetMessage })
 		await expect(
 			settle(
-				runWithTransientDurableObjectResetRetry({
-					operation: exhausted,
-					retryableResultError: errorField,
-				}),
+				runEdge(
+					runWithTransientDurableObjectResetRetry({
+						operation: exhausted,
+						retryableResultError: errorField,
+					}),
+				),
 			),
 		).resolves.toEqual({ error: durableObjectCodeUpdatedResetMessage })
 		expect(exhausted).toHaveBeenCalledTimes(4)
@@ -186,11 +197,13 @@ test('transient Durable Object reset retry recovers thrown and result errors the
 				dirty: true,
 			})
 		await expect(
-			runWithTransientDurableObjectResetRetry({
-				operation: dirtyResult,
-				retryableResultError: (value) => value.error,
-				shouldRetry: ({ result }) => result?.dirty !== true,
-			}),
+			runEdge(
+				runWithTransientDurableObjectResetRetry({
+					operation: dirtyResult,
+					retryableResultError: (value) => value.error,
+					shouldRetry: ({ result }) => result?.dirty !== true,
+				}),
+			),
 		).resolves.toEqual({
 			error: durableObjectCodeUpdatedResetMessage,
 			dirty: true,
@@ -201,10 +214,12 @@ test('transient Durable Object reset retry recovers thrown and result errors the
 			.fn<() => Promise<never>>()
 			.mockRejectedValue(new Error(durableObjectCodeUpdatedResetMessage))
 		await expect(
-			runWithTransientDurableObjectResetRetry({
-				operation: dirtyThrown,
-				shouldRetry: () => false,
-			}),
+			runEdge(
+				runWithTransientDurableObjectResetRetry({
+					operation: dirtyThrown,
+					shouldRetry: () => false,
+				}),
+			),
 		).rejects.toThrow(durableObjectCodeUpdatedResetMessage)
 		expect(dirtyThrown).toHaveBeenCalledTimes(1)
 
@@ -213,10 +228,12 @@ test('transient Durable Object reset retry recovers thrown and result errors the
 			.mockResolvedValue(undefined)
 		await expect(
 			settle(
-				runWithTransientDurableObjectResetRetry({
-					operation: exhaustedUndefined,
-					retryableResultError: () => durableObjectCodeUpdatedResetMessage,
-				}),
+				runEdge(
+					runWithTransientDurableObjectResetRetry({
+						operation: exhaustedUndefined,
+						retryableResultError: () => durableObjectCodeUpdatedResetMessage,
+					}),
+				),
 			),
 		).resolves.toBeUndefined()
 		expect(exhaustedUndefined).toHaveBeenCalledTimes(4)

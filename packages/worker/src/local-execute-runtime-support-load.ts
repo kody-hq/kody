@@ -25,8 +25,7 @@ export type LocalExecuteRuntimeSupport = {
 	createLocalExecutePackageRuntimeModuleSource: (packageId: string) => string
 }
 
-export const loadLocalExecuteRuntimeSupport: () => Promise<LocalExecuteRuntimeSupport> =
-	isolateMemo(
-		() =>
-			import('./node_modules/.kody-generated/local-execute-runtime-support.mjs') as Promise<LocalExecuteRuntimeSupport>,
-	)
+export const loadLocalExecuteRuntimeSupport = isolateMemo(
+	() =>
+		import('./node_modules/.kody-generated/local-execute-runtime-support.mjs') as Promise<LocalExecuteRuntimeSupport>,
+)

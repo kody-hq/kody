@@ -74,10 +74,8 @@ export function getLegacyHostRedirectResponse(input: {
 	const legacyHosts = parseLegacyHosts(input.env.APP_LEGACY_HOSTS)
 	if (legacyHosts.length === 0) return null
 
-	let url: URL
-	try {
-		url = new URL(input.request.url)
-	} catch {
+	const url = URL.parse(input.request.url)
+	if (!url) {
 		return null
 	}
 	if (!legacyHosts.includes(url.hostname.toLowerCase())) return null
@@ -89,10 +87,8 @@ export function getLegacyHostRedirectResponse(input: {
 	// Remove when: issue #3836 phase 3 enforces credential stamps on every package.
 	const configuredBaseUrl = input.env.APP_BASE_URL?.trim()
 	if (!configuredBaseUrl) return null
-	let canonical: URL
-	try {
-		canonical = new URL(configuredBaseUrl)
-	} catch {
+	const canonical = URL.parse(configuredBaseUrl)
+	if (!canonical) {
 		return null
 	}
 	if (canonical.hostname.toLowerCase() === url.hostname.toLowerCase()) {

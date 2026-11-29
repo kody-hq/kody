@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { resolvePackageAppOauthClient } from '#app/package-app-oauth-client-resolve.ts'
 
 /**
@@ -7,14 +9,15 @@ import { resolvePackageAppOauthClient } from '#app/package-app-oauth-client-reso
  * apps, legacy mounts, or platform redirects are served there.
  * Permanent: a platform compatibility setting, not a legacy path.
  */
-export async function hasProfilePackageApp(input: {
-	env: Env
-	username: string
-}) {
-	const resolved = await resolvePackageAppOauthClient({
-		env: input.env,
-		username: input.username,
-		kodyId: input.username,
-	})
+export const hasProfilePackageApp = Effect.fn(
+	'packageAppProfileHost.hasProfilePackageApp',
+)(function* (input: { env: Env; username: string }) {
+	const resolved = yield* legacy('resolvePackageAppOauthClient', () =>
+		resolvePackageAppOauthClient({
+			env: input.env,
+			username: input.username,
+			kodyId: input.username,
+		}),
+	)
 	return resolved !== null
-}
+})

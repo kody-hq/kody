@@ -14,7 +14,7 @@ import { isolateMemo } from '#worker/isolate-memo.ts'
 
 export type NormalizeCode = typeof import('@cloudflare/codemode').normalizeCode
 
-export const loadNormalizeCode: () => Promise<NormalizeCode> = isolateMemo(() =>
+export const loadNormalizeCode = isolateMemo(() =>
 	import('./node_modules/.kody-generated/codemode-normalize.mjs').then(
 		(module) => module.normalizeCode,
 	),
@@ -23,9 +23,8 @@ export const loadNormalizeCode: () => Promise<NormalizeCode> = isolateMemo(() =>
 export type ParseJavaScript = typeof import('acorn').parse
 
 /** Acorn's `parse`, from the same deferred module as `normalizeCode`. */
-export const loadJavaScriptParser: () => Promise<ParseJavaScript> = isolateMemo(
-	() =>
-		import('./node_modules/.kody-generated/codemode-normalize.mjs').then(
-			(module) => module.parseJavaScript,
-		),
+export const loadJavaScriptParser = isolateMemo(() =>
+	import('./node_modules/.kody-generated/codemode-normalize.mjs').then(
+		(module) => module.parseJavaScript,
+	),
 )

@@ -1,4 +1,5 @@
 import type { z } from 'zod'
+import * as Effect from 'effect/Effect'
 import { parseJsonText } from '#worker/outbound/typed-failure.ts'
 import { readRequestBodyUpTo } from '#worker/read-request-body-up-to.ts'
 
@@ -39,19 +40,21 @@ export function decodeUntrusted<Schema extends z.ZodType>(
 }
 
 /** Read at most `maxBytes` of a JSON request body and decode it with `schema`. */
-export async function decodeJsonRequestBody<Schema extends z.ZodType>(
-	request: Request,
-	input: { schema: Schema; maxBytes: number },
-): Promise<UntrustedDecodeResult<Schema>> {
-	const read = await readRequestBodyUpTo(request, input.maxBytes)
-	if (!read.ok) {
-		return {
-			kind: 'body_too_large',
-			maxBytes: input.maxBytes,
-			byteLength: read.byteLength,
+export const decodeJsonRequestBody = Effect.fn('requestBody.decodeJson')(
+	function* <Schema extends z.ZodType>(
+		request: Request,
+		input: { schema: Schema; maxBytes: number },
+	): Effect.fn.Return<UntrustedDecodeResult<Schema>, unknown> {
+		const read = yield* readRequestBodyUpTo(request, input.maxBytes)
+		if (!read.ok) {
+			return {
+				kind: 'body_too_large',
+				maxBytes: input.maxBytes,
+				byteLength: read.byteLength,
+			}
 		}
-	}
-	const parsed = parseJsonText(new TextDecoder().decode(read.bytes))
-	if (parsed.kind === 'invalid_json') return parsed
-	return decodeUntrusted(input.schema, parsed.value)
-}
+		const parsed = parseJsonText(new TextDecoder().decode(read.bytes))
+		if (parsed.kind === 'invalid_json') return parsed
+		return decodeUntrusted(input.schema, parsed.value)
+	},
+)
