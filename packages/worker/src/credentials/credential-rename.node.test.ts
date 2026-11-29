@@ -22,9 +22,14 @@ import {
 	vaultBindingRenameRefusal,
 } from './credential-rename.ts'
 
-const hub = vi.hoisted(() => ({ renameServer: vi.fn(async () => {}) }))
+const hub = vi.hoisted(() => ({ renameServer: vi.fn() }))
 vi.mock('#worker/mcp-client/hub-client.ts', () => ({
-	createMcpClientHubClient: () => hub,
+	createMcpClientHubClient: () => ({
+		renameServer: (...args: Array<unknown>) => {
+			hub.renameServer(...args)
+			return Effect.void
+		},
+	}),
 }))
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)

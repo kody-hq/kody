@@ -42,12 +42,16 @@ vi.mock('./credential-needs-closure.ts', async (importOriginal) => ({
 }))
 
 vi.mock('#worker/repo/entity-sources.ts', () => ({
-	getEntitySourceById: async () => mocks.source,
+	getEntitySourceById: () => Effect.sync(() => mocks.source),
 }))
 
 vi.mock('#worker/repo/repo-sessions.ts', () => ({
-	getRepoSessionById: async (_env: unknown, input: { sessionId: string }) =>
-		mocks.liveSessionIds.has(input.sessionId) ? { id: input.sessionId } : null,
+	getRepoSessionById: (_env: unknown, input: { sessionId: string }) =>
+		Effect.sync(() =>
+			mocks.liveSessionIds.has(input.sessionId)
+				? { id: input.sessionId }
+				: null,
+		),
 }))
 
 vi.mock('#worker/repo/repo-session-rpc.ts', () => ({
@@ -62,14 +66,23 @@ vi.mock('#worker/repo/repo-session-rpc.ts', () => ({
 
 vi.mock('#worker/package-capabilities/serving-commit-advance.ts', () => ({
 	advanceServingCommit: (...args: Array<unknown>) =>
-		mocks.advanceServingCommit(...args),
+		Effect.tryPromise({
+			try: () => Promise.resolve(mocks.advanceServingCommit(...args)),
+			catch: (error) => error,
+		}),
 }))
 
 vi.mock('#worker/package-capabilities/capability-approval-service.ts', () => ({
 	loadCapabilityApprovalSummary: (...args: Array<unknown>) =>
-		mocks.loadCapabilityApprovalSummary(...args),
+		Effect.tryPromise({
+			try: () => Promise.resolve(mocks.loadCapabilityApprovalSummary(...args)),
+			catch: (error) => error,
+		}),
 	approvePackageCapabilitySet: (...args: Array<unknown>) =>
-		mocks.approvePackageCapabilitySet(...args),
+		Effect.tryPromise({
+			try: () => Promise.resolve(mocks.approvePackageCapabilitySet(...args)),
+			catch: (error) => error,
+		}),
 	CapabilityApprovalError: mocks.CapabilityApprovalError,
 }))
 

@@ -756,9 +756,7 @@ const resolveKey = Effect.fn('credential-client.resolveKey')(function* (
 				references: [{ use: 'key', key }],
 			}).pipe(
 				Effect.catch((error: unknown) =>
-					Effect.sync(() => {
-						throw toCredentialClientError(error) ?? error
-					}),
+					Effect.fail(toCredentialClientError(error) ?? error),
 				),
 			)
 		: null
@@ -960,82 +958,100 @@ const issueClient = Effect.fn('credential-client.issueClient')(function* (
 	}
 })
 
+const catchClientDefects = <A, E, R>(
+	effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | CredentialClientError, R> =>
+	effect.pipe(
+		Effect.catchDefect((defect) =>
+			defect instanceof CredentialClientError
+				? Effect.fail(defect)
+				: Effect.die(defect),
+		),
+	)
+
 export const openCredentialClient = Effect.fn(
 	'credential-client.openCredentialClient',
 )(function* (
 	ctx: CredentialClientContext,
 	input: { key?: unknown; name?: unknown; scope?: unknown },
 ): Effect.fn.Return<OpenedCredentialClient, unknown> {
-	if (input.name != null) {
-		const request = requireActorRequest(ctx)
-		const usable = liveUsableCredentials(
-			yield* listUsableCredentials({
-				env: ctx.env,
-				request,
-				packageId: ctx.packageId,
-			}),
-		)
-		yield* assertNamedAllowed(ctx)
-		const pick = {
-			name: readText(input.name, 'A credential name'),
-			scope: readScope(input.scope),
-		}
-		return yield* issueClient(ctx, null, {
-			credential: findByName(usable, pick, null, {
-				baseUrl: ctx.callerContext.baseUrl,
-				orgSlug: request.org.slug,
-			}),
-			hint: null,
-		})
-	}
-	const key = readText(input.key, 'A credential key')
-	// A visitor from outside the app's org has no acting request there; only
-	// their own executor credentials, under their live grant, can open.
-	if (
-		!ctx.callerContext.request?.actor &&
-		ctx.packageAppAuthority?.issue &&
-		'visitorNeed' in ctx.packageAppAuthority.issue
-	) {
-		const need = yield* loadNeed(ctx, key)
-		if (need?.supplier === 'executor') {
-			const orgId = ctx.packageAppAuthority.orgId
-			if (!orgId) requireActorRequest(ctx)
-			// The run's needs are the entry app's; the opening package itself
-			// must declare the key too.
-			yield* assertCredentialUsesDeclared({
-				env: ctx.env,
-				request: null,
-				orgId: orgId!,
-				packageId: ctx.packageId,
-				references: [{ use: 'key', key }],
-			}).pipe(
-				Effect.catch((error: unknown) =>
-					Effect.sync(() => {
-						throw toCredentialClientError(error) ?? error
+	return yield* catchClientDefects(
+		Effect.gen(function* () {
+			if (input.name != null) {
+				const request = requireActorRequest(ctx)
+				const usable = liveUsableCredentials(
+					yield* listUsableCredentials({
+						env: ctx.env,
+						request,
+						packageId: ctx.packageId,
 					}),
-				),
+				)
+				yield* assertNamedAllowed(ctx)
+				const pick = {
+					name: readText(input.name, 'A credential name'),
+					scope: readScope(input.scope),
+				}
+				return yield* issueClient(ctx, null, {
+					credential: findByName(usable, pick, null, {
+						baseUrl: ctx.callerContext.baseUrl,
+						orgSlug: request.org.slug,
+					}),
+					hint: null,
+				})
+			}
+			const key = readText(input.key, 'A credential key')
+			// A visitor from outside the app's org has no acting request there; only
+			// their own executor credentials, under their live grant, can open.
+			if (
+				!ctx.callerContext.request?.actor &&
+				ctx.packageAppAuthority?.issue &&
+				'visitorNeed' in ctx.packageAppAuthority.issue
+			) {
+				const need = yield* loadNeed(ctx, key)
+				if (need?.supplier === 'executor') {
+					const orgId = ctx.packageAppAuthority.orgId
+					if (!orgId) requireActorRequest(ctx)
+					// The run's needs are the entry app's; the opening package itself
+					// must declare the key too.
+					yield* assertCredentialUsesDeclared({
+						env: ctx.env,
+						request: null,
+						orgId: orgId!,
+						packageId: ctx.packageId,
+						references: [{ use: 'key', key }],
+					}).pipe(
+						Effect.catch((error: unknown) =>
+							Effect.fail(toCredentialClientError(error) ?? error),
+						),
+					)
+					const [picked] = yield* resolveExecutorNeedPicks(
+						ctx,
+						key,
+						need,
+						'one',
+					)
+					return yield* issueClient(ctx, key, picked!, {
+						packageAppIssue: { executorNeed: key },
+					})
+				}
+			}
+			const usable = liveUsableCredentials(
+				yield* listUsableCredentials({
+					env: ctx.env,
+					request: requireActorRequest(ctx),
+					packageId: ctx.packageId,
+				}),
 			)
-			const [picked] = yield* resolveExecutorNeedPicks(ctx, key, need, 'one')
-			return yield* issueClient(ctx, key, picked!, {
-				packageAppIssue: { executorNeed: key },
-			})
-		}
-	}
-	const usable = liveUsableCredentials(
-		yield* listUsableCredentials({
-			env: ctx.env,
-			request: requireActorRequest(ctx),
-			packageId: ctx.packageId,
+			const picked = yield* resolveKey(ctx, key, usable, 'one')
+			return yield* issueClient(
+				ctx,
+				key,
+				picked[0]!,
+				'packageAppIssue' in picked[0]!
+					? { packageAppIssue: picked[0]!.packageAppIssue }
+					: {},
+			)
 		}),
-	)
-	const picked = yield* resolveKey(ctx, key, usable, 'one')
-	return yield* issueClient(
-		ctx,
-		key,
-		picked[0]!,
-		'packageAppIssue' in picked[0]!
-			? { packageAppIssue: picked[0]!.packageAppIssue }
-			: {},
 	)
 })
 
@@ -1049,27 +1065,31 @@ export const openCredentialClients = Effect.fn(
 	ctx: CredentialClientContext,
 	input: { key?: unknown },
 ): Effect.fn.Return<Array<OpenedCredentialClient>, unknown> {
-	const key = readText(input.key, 'A credential key')
-	const usable = liveUsableCredentials(
-		yield* listUsableCredentials({
-			env: ctx.env,
-			request: requireActorRequest(ctx),
-			packageId: ctx.packageId,
+	return yield* catchClientDefects(
+		Effect.gen(function* () {
+			const key = readText(input.key, 'A credential key')
+			const usable = liveUsableCredentials(
+				yield* listUsableCredentials({
+					env: ctx.env,
+					request: requireActorRequest(ctx),
+					packageId: ctx.packageId,
+				}),
+			)
+			const picked = yield* resolveKey(ctx, key, usable, 'many')
+			return yield* Effect.forEach(
+				picked,
+				(one) =>
+					issueClient(
+						ctx,
+						key,
+						one,
+						'packageAppIssue' in one
+							? { packageAppIssue: one.packageAppIssue }
+							: {},
+					),
+				{ concurrency: 'unbounded' },
+			)
 		}),
-	)
-	const picked = yield* resolveKey(ctx, key, usable, 'many')
-	return yield* Effect.forEach(
-		picked,
-		(one) =>
-			issueClient(
-				ctx,
-				key,
-				one,
-				'packageAppIssue' in one
-					? { packageAppIssue: one.packageAppIssue }
-					: {},
-			),
-		{ concurrency: 'unbounded' },
 	)
 })
 

@@ -1,6 +1,7 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import type * as SecretsCryptoModule from '#mcp/secrets/crypto.ts'
+import * as Effect from 'effect/Effect'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
@@ -52,12 +53,13 @@ vi.mock('#mcp/secrets/crypto.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof SecretsCryptoModule>()
 	return {
 		...actual,
-		decryptSecretValue: async (
+		decryptSecretValue: (
 			...args: Parameters<typeof actual.decryptSecretValue>
-		) => {
-			valueReads.count += 1
-			return await runEdge(actual.decryptSecretValue(...args))
-		},
+		) =>
+			Effect.suspend(() => {
+				valueReads.count += 1
+				return actual.decryptSecretValue(...args)
+			}),
 	}
 })
 

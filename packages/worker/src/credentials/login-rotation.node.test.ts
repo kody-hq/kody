@@ -52,12 +52,13 @@ vi.mock('#mcp/secrets/crypto.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof SecretsCryptoModule>()
 	return {
 		...actual,
-		decryptSecretValue: async (
+		decryptSecretValue: (
 			...args: Parameters<typeof actual.decryptSecretValue>
-		) => {
-			valueReads.count += 1
-			return await runEdge(actual.decryptSecretValue(...args))
-		},
+		) =>
+			Effect.suspend(() => {
+				valueReads.count += 1
+				return actual.decryptSecretValue(...args)
+			}),
 	}
 })
 
