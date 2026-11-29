@@ -48,6 +48,9 @@ export const packageWebhookInput = packageAccessInput.extend({
 	createInstance: z.boolean().optional(),
 	instanceLabel: z.string().trim().min(1).max(64).optional(),
 })
+export const packageWebhookEndpointInput = packageAccessInput.extend({
+	endpointId: z.string().trim().min(1),
+})
 export const packageAppConnectedPeopleInput = packageAccessInput.extend({
 	page: z.number().int().min(1).max(100_000).optional(),
 })

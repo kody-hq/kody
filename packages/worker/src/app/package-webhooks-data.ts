@@ -74,7 +74,7 @@ async function listWebhookItems(input: {
 		env: input.env,
 		requestUrl: input.requestUrl,
 	})
-	const webhooks = await listWebhooksForUser({
+	const { webhooks, orphanedEndpoints } = await listWebhooksForUser({
 		env: input.env,
 		request: input.user.request,
 		baseUrl,
@@ -84,7 +84,17 @@ async function listWebhookItems(input: {
 		}),
 		kodyId: input.kodyId,
 	})
-	return webhooks.map(toPackageWebhookListItem)
+	return {
+		webhooks: webhooks.map(toPackageWebhookListItem),
+		orphanedEndpoints: orphanedEndpoints.map((endpoint) => ({
+			endpointId: endpoint.endpointId,
+			name: endpoint.name,
+			instanceLabel: endpoint.instanceLabel,
+			handle: endpoint.handle,
+			approved: endpoint.approved,
+			createdAt: endpoint.createdAt,
+		})),
+	}
 }
 
 /** `/account/webhooks.json`: every package's declared webhooks. */
@@ -96,7 +106,7 @@ export async function loadAccountWebhooksData(input: {
 	return {
 		ok: true,
 		username: boundOrgSlugForUrls(input.user),
-		webhooks: await listWebhookItems(input),
+		webhooks: (await listWebhookItems(input)).webhooks,
 	}
 }
 
@@ -111,6 +121,6 @@ export async function loadPackageWebhooksData(input: {
 		ok: true,
 		username: boundOrgSlugForUrls(input.user),
 		kodyId: input.kodyId,
-		webhooks: await listWebhookItems(input),
+		...(await listWebhookItems(input)),
 	}
 }

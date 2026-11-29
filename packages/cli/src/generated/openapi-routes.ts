@@ -1651,6 +1651,12 @@ export const bakedOpenApiRoutes = [
 		pathParamNames: ['webhookName'],
 	},
 	{
+		operationId: 'webhookEndpointDelete',
+		method: 'DELETE',
+		pathTemplate: '/v1/webhooks/endpoints/{endpointId}',
+		pathParamNames: ['endpointId'],
+	},
+	{
 		operationId: 'webhookList',
 		method: 'GET',
 		pathTemplate: '/v1/webhooks',

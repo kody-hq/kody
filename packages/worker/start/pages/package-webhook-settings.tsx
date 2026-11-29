@@ -1,5 +1,7 @@
 /** @jsxImportSource @emotion/react */
+import { Button } from '../components/button.tsx'
 import { TextLink } from '../components/text-link.tsx'
+import { removeOrphanedPackageWebhookEndpoint } from '#start/server/package-webhooks'
 import { LoadingIndicator } from '../components/loading-indicator.tsx'
 import { createUiFeedback, type UiFeedback } from '#client/ui-feedback.ts'
 import { useSubmitterScope } from '../use-submitter-scope.ts'
@@ -43,6 +45,7 @@ export function PackageWebhookSettings({
 	const read = useQuery({ ...query, retry: false, retryOnMount: false })
 	const loaded = read.data?.ok ? read.data : null
 	const webhooks = loaded?.webhooks ?? []
+	const orphanedEndpoints = loaded?.orphanedEndpoints ?? []
 	const loadError = read.isError
 		? isNotFound(read.error)
 			? 'Package not found.'
@@ -65,7 +68,54 @@ export function PackageWebhookSettings({
 		mutationKey: ['packageWebhooks', actorKey, username, kodyId],
 		...packageWebhookMutationOptions(queryClient),
 	})
-	const mutating = mutation.isPending
+	const removal = useMutation({
+		mutationKey: ['packageWebhookEndpointRemove', actorKey, username, kodyId],
+		gcTime: 0,
+		mutationFn: async (endpointId: string) => {
+			const payload = await removeOrphanedPackageWebhookEndpoint({
+				data: { username, kodyId, endpointId },
+			})
+			if (!payload.ok)
+				throw new Error(payload.error || 'Unable to remove the webhook URL.')
+			return payload
+		},
+		onSettled: () =>
+			Promise.all([
+				queryClient.invalidateQueries({
+					queryKey: query.queryKey,
+					refetchType: 'all',
+					exact: true,
+				}),
+				invalidatePages(),
+			]),
+	})
+	const mutating = mutation.isPending || removal.isPending
+	async function removeOrphaned(endpointId: string) {
+		const key = `${endpointId}:remove`
+		if (confirmed !== key) {
+			setConfirmed(key)
+			return
+		}
+		if (mutating) return
+		const isCurrent = capture()
+		setFeedback(createUiFeedback(null))
+		try {
+			await removal.mutateAsync(endpointId)
+			if (!isCurrent()) return
+			setConfirmed(null)
+			setFeedback(createUiFeedback('Webhook URL removed.', 'info'))
+		} catch (error) {
+			if (!isCurrent()) return
+			setFeedback(
+				createUiFeedback(
+					error instanceof Error
+						? error.message
+						: 'Unable to remove the webhook URL.',
+					'error',
+				),
+			)
+		}
+	}
 	async function runIntent(
 		webhook: PackageWebhookListItem,
 		payload: PackageWebhookCardIntent,
@@ -204,6 +254,58 @@ export function PackageWebhookSettings({
 						))}
 					</div>
 				</>
+			) : null}
+			{status === 'ready' && orphanedEndpoints.length ? (
+				<div
+					css={{ display: 'grid', gap: spacing.sm }}
+					data-testid="package-webhook-orphaned"
+				>
+					<p css={mutedCss}>
+						No longer declared. These URLs were minted for webhooks this package
+						has since removed from <code>package.json</code>. They cannot run.
+					</p>
+					{orphanedEndpoints.map((endpoint) => {
+						const armed = confirmed === `${endpoint.endpointId}:remove`
+						const label = endpoint.instanceLabel
+							? `${endpoint.name} (${endpoint.instanceLabel})`
+							: endpoint.name
+						return (
+							<div
+								key={endpoint.endpointId}
+								css={{
+									display: 'flex',
+									flexWrap: 'wrap',
+									alignItems: 'center',
+									justifyContent: 'space-between',
+									gap: spacing.sm,
+								}}
+							>
+								<span>
+									<code>{label}</code>{' '}
+									<span css={{ color: colors.textMuted }}>
+										{endpoint.handle}
+										{endpoint.approved ? ' · still approved' : ''}
+									</span>
+								</span>
+								<Button
+									type="button"
+									variant="danger"
+									disabled={mutating}
+									aria-label={
+										armed
+											? `Confirm remove URL for ${label}`
+											: `Remove URL for ${label}`
+									}
+									data-testid="package-webhook-orphaned-remove"
+									onClick={() => void removeOrphaned(endpoint.endpointId)}
+									onBlur={() => setConfirmed(null)}
+								>
+									{armed ? 'Confirm remove' : 'Remove URL'}
+								</Button>
+							</div>
+						)
+					})}
+				</div>
 			) : null}
 		</AccountManagementPanel>
 	)

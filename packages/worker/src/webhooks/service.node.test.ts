@@ -21,6 +21,7 @@ import { WebhookEndpointIdRaceError } from './errors.ts'
 import { parseWebhookUrlHandle } from './handle.ts'
 import * as webhookRepo from './repo.ts'
 import {
+	deleteOrphanedWebhookEndpointForUser,
 	listWebhooksForUser,
 	mintWebhookUrlForUser,
 	revealWebhookUrlForWebsite,
@@ -172,7 +173,7 @@ async function setupOwner(email: string, username: string) {
 				request: sessionRequestContext(forUserId),
 				baseUrl: 'https://heykody.dev',
 				userId: ownerIdFromStored(forUserId),
-			}),
+			}).then((listing) => listing.webhooks),
 		readEndpoint: <T>(endpointId: string, columns: string) =>
 			db
 				.prepare(`SELECT ${columns} FROM webhook_endpoints WHERE id = ?`)
@@ -199,7 +200,7 @@ test('minting never turns a webhook on: it links to Approve until someone has, a
 			request: input.request,
 			baseUrl: 'https://heykody.dev',
 			userId: input.userId,
-		})
+		}).then((listing) => listing.webhooks)
 	const webhookEnablements = () =>
 		db
 			.prepare(
@@ -625,7 +626,7 @@ test('createInstance mints a second URL under the same declared webhook name', a
 			request,
 			baseUrl: 'https://heykody.dev',
 			userId: ownerIdFromStored(userId),
-		})
+		}).then((listing) => listing.webhooks)
 	const listed = await listNow()
 	const sentry = listed.filter((row) => row.name === 'sentry')
 	expect(sentry).toHaveLength(2)
@@ -640,4 +641,83 @@ test('createInstance mints a second URL under the same declared webhook name', a
 		`enable=webhook%3Asentry%3A${second.endpointId}`,
 	)
 	expect(stagingRow?.approvalUrl).not.toContain(first.endpointId)
+})
+
+test('a URL minted for a webhook the package no longer declares is listed as orphaned and can be removed; a declared one cannot', async () => {
+	const owner = await setupOwner('orphan@example.com', 'orphan')
+	const { env, db, userId } = owner
+	const declared = await owner.mint()
+	const stale = await mintWebhookUrlForUser({
+		env,
+		request: sessionRequestContext(userId),
+		userId: ownerIdFromStored(userId),
+		username: 'orphan',
+		...sentryHook,
+		createInstance: true,
+		instanceLabel: 'old',
+	})
+	// The package used to declare "ship-report" and published without it.
+	await db
+		.prepare(
+			`UPDATE webhook_endpoints SET webhook_name = 'ship-report' WHERE id = ?`,
+		)
+		.bind(stale.endpointId)
+		.run()
+	const listing = () =>
+		listWebhooksForUser({
+			env,
+			request: sessionRequestContext(userId),
+			baseUrl: 'https://heykody.dev',
+			userId: ownerIdFromStored(userId),
+		})
+	const remove = (endpointId: string) =>
+		deleteOrphanedWebhookEndpointForUser({
+			env,
+			request: sessionRequestContext(userId),
+			baseUrl: 'https://heykody.dev',
+			userId: ownerIdFromStored(userId),
+			kodyId: 'sentry-bridge',
+			endpointId,
+		})
+
+	const before = await listing()
+	expect(before.webhooks.map((row) => row.endpointId)).toEqual([
+		declared.endpointId,
+	])
+	expect(before.orphanedEndpoints).toMatchObject([
+		{
+			packageKodyId: 'sentry-bridge',
+			name: 'ship-report',
+			endpointId: stale.endpointId,
+			instanceLabel: 'old',
+			approved: false,
+		},
+	])
+
+	await expect(remove(declared.endpointId)).rejects.toThrow(
+		'still declares webhook "sentry", so its URL is not orphaned',
+	)
+	await expect(remove('missing-endpoint')).rejects.toThrow(
+		'has no webhook endpoint "missing-endpoint"',
+	)
+
+	await expect(remove(stale.endpointId)).resolves.toEqual({
+		packageKodyId: 'sentry-bridge',
+		name: 'ship-report',
+		endpointId: stale.endpointId,
+	})
+	const after = await listing()
+	expect(after.orphanedEndpoints).toEqual([])
+	expect(after.webhooks.map((row) => row.endpointId)).toEqual([
+		declared.endpointId,
+	])
+	await expect(
+		owner.readEndpoint<{ deleted_at: string | null }>(
+			stale.endpointId,
+			'deleted_at',
+		),
+	).resolves.toMatchObject({ deleted_at: expect.any(String) })
+	await expect(remove(stale.endpointId)).rejects.toThrow(
+		'has no webhook endpoint',
+	)
 })

@@ -1,6 +1,9 @@
 import type { PackageWebhooksDenied } from '#universal/loader-data.ts'
 import { packageWebhookApprovalHref } from '../package-webhook-approval.ts'
-import { packageWebhookInput } from '#universal/package-access-mutations.ts'
+import {
+	packageWebhookEndpointInput,
+	packageWebhookInput,
+} from '#universal/package-access-mutations.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { notFound, redirect } from '@tanstack/react-router'
 export const loadPackageWebhooks = createServerFn({ method: 'GET' })
@@ -117,6 +120,27 @@ export const revealPackageWebhook = createServerFn({ method: 'POST' })
 						endpointId: data.endpointId,
 						createInstance: data.createInstance,
 						instanceLabel: data.instanceLabel,
+					})
+				).data,
+		)
+	})
+export const removeOrphanedPackageWebhookEndpoint = createServerFn({
+	method: 'POST',
+})
+	.validator(packageWebhookEndpointInput)
+	.handler(async ({ data }) => {
+		const { withWebsiteMutation } = await import('./mutation-context.ts')
+		const { removeOrphanedPackageWebhookEndpoint } =
+			await import('../../src/app/handlers/package-webhooks.ts')
+		return withWebsiteMutation(
+			{},
+			async ({ request, env }) =>
+				(
+					await removeOrphanedPackageWebhookEndpoint({
+						request,
+						env,
+						params: { username: data.username, kodyId: data.kodyId },
+						endpointId: data.endpointId,
 					})
 				).data,
 		)

@@ -123,6 +123,20 @@ history also appears under [Activity](./activity.md) (`/@<slug>/-/activity` and
 the `runs` capabilities). List, mint, rotate, apply, and synthetic dispatch
 never return the credential URL.
 
+### Remove a URL the package no longer declares
+
+When a package publishes without a webhook it used to declare, the URLs minted
+for that webhook stay behind. They cannot run. `webhookList` returns them in
+`orphaned_endpoints`, and the package's settings page lists them under Webhooks
+as "No longer declared" with a Remove URL button. Remove one with
+`webhookEndpointDelete` (`packageId` or `kodyId`, plus `endpointId`), or
+`DELETE /v1/webhooks/endpoints/{endpointId}` on the Open API. The URL stops
+resolving, any enablement for it is turned off, and the removal is written to
+the audit log. A URL for a webhook the package still declares is refused: turn
+that off from Triggers, or rotate it. Publishing never removes a URL on its own,
+so a publish that drops a declaration by mistake does not break a provider's
+saved URL.
+
 ## Manage webhook URLs in package settings
 
 Webhooks belong to the package that declares them, so the signed-in owner

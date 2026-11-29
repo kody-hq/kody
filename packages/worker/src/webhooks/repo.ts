@@ -489,3 +489,35 @@ export async function clearWebhookEndpointPreviousUrlSecret(input: {
 		.bind(input.userId, input.endpointId, input.urlSecretHash)
 		.run()
 }
+
+/**
+ * Soft-delete one endpoint and turn off its enablements in one batch, so its
+ * URL stops resolving and nothing stays approved for it. Returns false when
+ * the endpoint was already gone.
+ */
+export async function deleteWebhookEndpoint(input: {
+	db: D1Database
+	userId: string
+	endpointId: string
+	now?: string
+}): Promise<boolean> {
+	const now = input.now ?? new Date().toISOString()
+	const [deleted] = await input.db.batch([
+		input.db
+			.prepare(
+				`UPDATE webhook_endpoints
+				SET deleted_at = ?
+				WHERE user_id = ? AND id = ?${andLiveDeletedAtSql()}`,
+			)
+			.bind(now, input.userId, input.endpointId),
+		input.db
+			.prepare(
+				`UPDATE enablements
+				SET state = 'off', disabled_at = ?, updated_at = ?
+				WHERE org_id = ? AND trigger_kind = 'webhook' AND instance_id = ?
+					AND state <> 'off'`,
+			)
+			.bind(now, now, input.userId, input.endpointId),
+	])
+	return (deleted?.meta.changes ?? 0) > 0
+}
