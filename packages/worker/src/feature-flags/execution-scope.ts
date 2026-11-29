@@ -1,5 +1,5 @@
-import { AsyncLocalStorage } from 'node:async_hooks'
 import * as Clock from 'effect/Clock'
+import * as Context from 'effect/Context'
 import * as Effect from 'effect/Effect'
 
 /**
@@ -29,15 +29,20 @@ const readsByExecution = new Map<
 	string,
 	{ settled: SettledReads; expiresAtMs: number }
 >()
-const callReadsStorage = new AsyncLocalStorage<CallReads>()
+const CurrentCallReads = Context.Reference<CallReads | null>(
+	'feature-flags/current-call-reads',
+	{ defaultValue: () => null },
+)
 
 /** Runs one gateway call in its execution's scope. */
-export function runInFeatureFlagExecution<Result>(
+export const runInFeatureFlagExecution = Effect.fn(
+	'feature-flags.execution-scope.runInFeatureFlagExecution',
+)(function* <Value, Failure, Services>(
 	executionId: string | null | undefined,
-	run: () => Result,
-): Result {
-	if (!executionId) return run()
-	const nowMs = Clock.Clock.defaultValue().currentTimeMillisUnsafe()
+	effect: Effect.Effect<Value, Failure, Services>,
+) {
+	if (!executionId) return yield* effect
+	const nowMs = yield* Clock.currentTimeMillis
 	const existing = readsByExecution.get(executionId)
 	const settled: SettledReads =
 		existing && existing.expiresAtMs > nowMs ? existing.settled : new Map()
@@ -53,8 +58,10 @@ export function runInFeatureFlagExecution<Result>(
 		}
 		readsByExecution.delete(id)
 	}
-	return callReadsStorage.run({ settled, inFlight: new Map() }, run)
-}
+	return yield* effect.pipe(
+		Effect.provideService(CurrentCallReads, { settled, inFlight: new Map() }),
+	)
+})
 
 /**
  * Reuses `load`'s result for `key` within the current
@@ -67,7 +74,7 @@ export const memoizeForFeatureFlagExecution = Effect.fn(
 	key: string,
 	load: () => Effect.Effect<Value, Failure, Services>,
 ) {
-	const reads = callReadsStorage.getStore()
+	const reads = yield* CurrentCallReads
 	if (!reads) return yield* load()
 	const settled = reads.settled.get(key)
 	if (settled) return settled.value as Value

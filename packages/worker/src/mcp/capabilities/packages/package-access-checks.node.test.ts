@@ -487,9 +487,11 @@ test('"Members can create packages and apps" lets a member with no grant create 
 	})
 
 	await expect(
-		getGitRemoteCapability.handler(
-			{ name: '@rocket-co/fresh', create: true, scope: 'write' },
-			ctx,
+		runCapabilityEffect(
+			getGitRemoteCapability.handler(
+				{ name: '@rocket-co/fresh', create: true, scope: 'write' },
+				ctx,
+			),
 		),
 	).resolves.toMatchObject({ created: true, scope: 'write' })
 	expect(stubWriter.create).toHaveBeenCalledTimes(1)

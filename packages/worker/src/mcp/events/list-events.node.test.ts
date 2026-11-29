@@ -4,7 +4,7 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { afterEach, expect, test, vi } from 'vitest'
-import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
+import { createEffectSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
@@ -27,7 +27,9 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 }))
 
 vi.mock('#worker/package-registry/source.ts', () =>
-	createSubscriptionDiscoverySourceMocks(mocks.loadPackageManifestBySourceId),
+	createEffectSubscriptionDiscoverySourceMocks(
+		mocks.loadPackageManifestBySourceId,
+	),
 )
 
 const env = { APP_DB: {} } as Env

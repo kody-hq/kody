@@ -8,7 +8,6 @@ import {
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import { captureAsyncContext } from './effect-async-context.ts'
 import { WorkerEntrypoint } from 'cloudflare:workers'
 import {
 	gatewayErrorResponse,
@@ -363,17 +362,15 @@ export const executeGatewayFetch = Effect.fn('mcp.executeGatewayFetch')(
 		if (!hasRunContext(input.props)) {
 			return yield* Effect.fail(new Error(gatewayWithoutRunContextMessage))
 		}
-		const inExecution = runInFeatureFlagExecution(
+		return yield* runInFeatureFlagExecution(
 			input.props.executionId,
-			captureAsyncContext,
+			fetchThroughGateway(input),
 		)
-		return yield* fetchThroughGateway(input, inExecution)
 	},
 )
 
 const fetchThroughGateway = Effect.fn('mcp.fetchThroughGateway')(function* (
 	input: Parameters<typeof executeGatewayFetch>[0],
-	inExecution: <A>(run: () => A) => A,
 ): Effect.fn.Return<Response, unknown> {
 	const resolved = yield* applyPackageAppVisitTicketToGateway(input)
 	const devOutboundFetch = resolved.globalFetch
@@ -422,21 +419,18 @@ const fetchThroughGateway = Effect.fn('mcp.fetchThroughGateway')(function* (
 		let credentialClient =
 			credentialClientToken === null
 				? null
-				: yield* inExecution(() =>
-						resolveCredentialClientPlacement({
-							env: input.env,
-							props: input.props,
-							token: credentialClientToken,
-							request: input.request,
-							registerLogout: (cleanup) => {
-								logout = cleanup
-							},
-							...(packageStamp?.kind === 'attested' &&
-							input.props.boundPackageId
-								? { attestedPackageId: packageStamp.packageId }
-								: {}),
-						}),
-					)
+				: yield* resolveCredentialClientPlacement({
+						env: input.env,
+						props: input.props,
+						token: credentialClientToken,
+						request: input.request,
+						registerLogout: (cleanup) => {
+							logout = cleanup
+						},
+						...(packageStamp?.kind === 'attested' && input.props.boundPackageId
+							? { attestedPackageId: packageStamp.packageId }
+							: {}),
+					})
 		const codeRequest = credentialClient
 			? withoutCodePlacement(input.request, credentialClient.placement)
 			: input.request
@@ -455,14 +449,12 @@ const fetchThroughGateway = Effect.fn('mcp.fetchThroughGateway')(function* (
 					mintedWith: [],
 					usedLegacyPlaceholders: () => false,
 				}
-			: yield* inExecution(() =>
-					expandAsPackageAppAuthority({
-						request: codeRequest,
-						props: input.props,
-						env: input.env,
-						waitUntil: input.waitUntil,
-					}),
-				)
+			: yield* expandAsPackageAppAuthority({
+					request: codeRequest,
+					props: input.props,
+					env: input.env,
+					waitUntil: input.waitUntil,
+				})
 		const { bodyFillDone, deferRedirectFollow } = expanded
 		let transformed = expanded.request
 		let substitutedValues = expanded.substitutedValues
@@ -545,15 +537,13 @@ const fetchThroughGateway = Effect.fn('mcp.fetchThroughGateway')(function* (
 				// While the login's exchange cools down after a recent failure or
 				// a repeated 401, the host's 401 is returned instead.
 				const rejectedLoginSessionId = credentialClient.login.sessionId
-				const retried = yield* inExecution(() =>
-					resolveCredentialClientPlacement({
-						env: input.env,
-						props: input.props,
-						token: credentialClientToken,
-						request: input.request,
-						rejectedLoginSessionId,
-					}),
-				).pipe(
+				const retried = yield* resolveCredentialClientPlacement({
+					env: input.env,
+					props: input.props,
+					token: credentialClientToken,
+					request: input.request,
+					rejectedLoginSessionId,
+				}).pipe(
 					Effect.catch((error) =>
 						isLoginRetryLater(error)
 							? Effect.succeed(null)

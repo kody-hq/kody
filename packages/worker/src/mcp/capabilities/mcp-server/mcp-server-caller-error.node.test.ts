@@ -91,9 +91,11 @@ function createContext() {
 
 test('mcp-server tool and availability failures throw McpCallerError', async () => {
 	mocks.assertCanUseMcpServer.mockReturnValue(Effect.succeed(undefined))
-	mocks.callTool.mockRejectedValueOnce(
-		new Error(
-			"ProtocolError: Structured content does not match the tool's output schema",
+	mocks.callTool.mockReturnValueOnce(
+		Effect.fail(
+			new Error(
+				"ProtocolError: Structured content does not match the tool's output schema",
+			),
 		),
 	)
 	mocks.getMcpServerStatus.mockReturnValueOnce(
@@ -128,7 +130,7 @@ test('mcp-server tool and availability failures throw McpCallerError', async () 
 	)
 	expect((protocolError as Error).message).toContain('Structured content')
 
-	mocks.callTool.mockRejectedValueOnce(new Error('fetch failed'))
+	mocks.callTool.mockReturnValueOnce(Effect.fail(new Error('fetch failed')))
 	mocks.getMcpServerStatus.mockReturnValueOnce(
 		Effect.succeed({
 			state: 'disconnected',
@@ -163,9 +165,11 @@ test('mcp-server tool and availability failures throw McpCallerError', async () 
 	expect(denied).toBeInstanceOf(McpCallerError)
 	expect(mocks.callTool).toHaveBeenCalledTimes(2)
 
-	mocks.callTool.mockResolvedValueOnce({
-		content: Array.from({ length: 33 }, () => ({ type: 'text', text: 'x' })),
-	})
+	mocks.callTool.mockReturnValueOnce(
+		Effect.succeed({
+			content: Array.from({ length: 33 }, () => ({ type: 'text', text: 'x' })),
+		}),
+	)
 	const rejected = await runCapabilityEffect(
 		capability!.handler({}, createContext()),
 	).then(

@@ -12,12 +12,19 @@ import type { EntitySourceRow } from '#worker/repo/types.ts'
 export function createSubscriptionDiscoverySourceMocks(
 	loadPackageManifestBySourceId: Mock,
 ) {
-	const loadManifestBySourceId = (...args: Array<unknown>) =>
+	return createEffectSubscriptionDiscoverySourceMocks((...args) =>
 		Effect.tryPromise({
 			try: () => loadPackageManifestBySourceId(...args),
 			catch: (error) => error,
-		})
+		}),
+	)
+}
 
+export function createEffectSubscriptionDiscoverySourceMocks(
+	loadManifestBySourceId: (
+		...args: Array<unknown>
+	) => Effect.Effect<unknown, unknown>,
+) {
 	return {
 		loadPackageManifestBySourceId: loadManifestBySourceId,
 		loadServingPackageManifestBySourceId: loadManifestBySourceId,

@@ -2,7 +2,7 @@ import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edg
 import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
-import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
+import { createEffectSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import type * as PackageInvocations from '#worker/package-invocations/service.ts'
 
@@ -55,7 +55,9 @@ vi.mock('#worker/package-registry/package-owner.ts', () => ({
 }))
 
 vi.mock('#worker/package-registry/source.ts', () =>
-	createSubscriptionDiscoverySourceMocks(mocks.loadPackageManifestBySourceId),
+	createEffectSubscriptionDiscoverySourceMocks(
+		mocks.loadPackageManifestBySourceId,
+	),
 )
 
 vi.mock('#worker/email/mailbox-internal-read.ts', () => ({

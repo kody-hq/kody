@@ -33,11 +33,12 @@ vi.mock('#worker/package-registry/source.ts', async (importOriginal) => ({
 		mockModule.loadPackageSourceBySourceId(...args),
 	loadServingPackageSourceBySourceId: (...args: Array<unknown>) =>
 		mockModule.loadPackageSourceBySourceId(...args),
-	loadPackageSourceRowForUser: async () => ({
-		id: 'source-1',
-		published_commit: 'commit-1',
-		serving_commit: 'commit-1',
-	}),
+	loadPackageSourceRowForUser: () =>
+		Effect.succeed({
+			id: 'source-1',
+			published_commit: 'commit-1',
+			serving_commit: 'commit-1',
+		}),
 }))
 
 vi.mock(
@@ -67,43 +68,49 @@ const greetSource =
 	'export function greet(name) { return "hi " + name }\nexport default greet'
 
 function stubPublishedGreetPackage(ownerUserId: string) {
-	mockModule.getSavedPackageByName.mockResolvedValue({
-		...createSavedPackageRecord({ name: packageName, kodyId: packageKodyId }),
-		userId: personalOrgId(personIdFromStored(ownerUserId)),
-	})
+	mockModule.getSavedPackageByName.mockReturnValue(
+		Effect.succeed({
+			...createSavedPackageRecord({ name: packageName, kodyId: packageKodyId }),
+			userId: personalOrgId(personIdFromStored(ownerUserId)),
+		}),
+	)
 	const manifest = {
 		name: packageName,
 		exports: { './hello': './src/hello.ts' },
 		kody: { id: packageKodyId, description: 'Example package' },
 	}
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue({
-		source: { id: 'source-1', published_commit: 'commit-1' },
-		manifest,
-		files: {
-			'package.json': JSON.stringify(manifest),
-			'src/hello.ts': greetSource,
-		},
-	})
-	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue({
-		row: { id: 'artifact-hello' },
-		artifact: {
-			version: 1,
-			kind: 'importable-module',
-			sourceId: 'source-1',
-			publishedCommit: 'commit-1',
-			artifactName: './hello',
-			entryPoint: 'src/hello.ts',
-			mainModule: 'dist/hello.js',
-			modules: { 'dist/hello.js': greetSource },
-			dependencies: [],
-			packageContext: {
-				packageId: 'pkg-1',
-				kodyId: packageKodyId,
-				sourceId: 'source-1',
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed({
+			source: { id: 'source-1', published_commit: 'commit-1' },
+			manifest,
+			files: {
+				'package.json': JSON.stringify(manifest),
+				'src/hello.ts': greetSource,
 			},
-			createdAt: '2026-05-01T00:00:00.000Z',
-		},
-	})
+		}),
+	)
+	mockModule.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed({
+			row: { id: 'artifact-hello' },
+			artifact: {
+				version: 1,
+				kind: 'importable-module',
+				sourceId: 'source-1',
+				publishedCommit: 'commit-1',
+				artifactName: './hello',
+				entryPoint: 'src/hello.ts',
+				mainModule: 'dist/hello.js',
+				modules: { 'dist/hello.js': greetSource },
+				dependencies: [],
+				packageContext: {
+					packageId: 'pkg-1',
+					kodyId: packageKodyId,
+					sourceId: 'source-1',
+				},
+				createdAt: '2026-05-01T00:00:00.000Z',
+			},
+		}),
+	)
 }
 
 async function createApiWithExhaustedOutboundMeter() {

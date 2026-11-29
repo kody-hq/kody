@@ -244,6 +244,7 @@ test('secretList from execute returns caller-owned package metadata with package
 })
 
 test('secretList package scope uses declaring-package authority like secretSet', async () => {
+	mockModule.getSavedPackageById.mockReturnValue(Effect.succeed(null))
 	const sqlite = new DatabaseSync(':memory:')
 	applyRepositoryMigrations(
 		sqlite,
@@ -342,14 +343,14 @@ test('secretList package scope uses declaring-package authority like secretSet',
 	})
 	expect(JSON.stringify(direct)).not.toContain(secretValue)
 
-	const imported = await runCapabilityEffect(
-		runWithSecretAuthorityScope(
-			new Set([providerPackageId, consumerPackageId]),
-			() =>
-				runWithCurrentSecretAuthority(providerPackageId, () =>
+	const imported = await runWithSecretAuthorityScope(
+		new Set([providerPackageId, consumerPackageId]),
+		() =>
+			runWithCurrentSecretAuthority(providerPackageId, () =>
+				runCapabilityEffect(
 					secretListCapability.handler({ scope: 'package' }, consumerContext),
 				),
-		),
+			),
 	)
 	expect(imported.secrets.map((secret) => secret.name)).toEqual([
 		'providerToken',
@@ -361,17 +362,20 @@ test('secretList package scope uses declaring-package authority like secretSet',
 	})
 	expect(JSON.stringify(imported)).not.toContain(secretValue)
 
-	const forged = await runCapabilityEffect(
-		runWithSecretAuthorityScope(new Set([consumerPackageId]), () =>
+	const forged = await runWithSecretAuthorityScope(
+		new Set([consumerPackageId]),
+		() =>
 			runWithCurrentSecretAuthority(providerPackageId, () =>
-				secretListCapability.handler({ scope: 'package' }, consumerContext),
+				runCapabilityEffect(
+					secretListCapability.handler({ scope: 'package' }, consumerContext),
+				),
 			),
-		),
 	)
 	expect(forged.secrets.map((secret) => secret.name)).toEqual(['consumerToken'])
 	expect(forged.secrets[0]).toMatchObject({
 		package_id: consumerPackageId,
 	})
+	mockModule.getSavedPackageById.mockReset()
 })
 
 test('secretList hides user secrets whose non-empty list excludes even an implicit package (#4129)', async () => {

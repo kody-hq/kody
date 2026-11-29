@@ -513,7 +513,7 @@ export const tokenOperationDefinitions: Record<
 			ctx: ApiInvocationContext,
 		) {
 			parseNativeInput(emptyInputSchema, params)
-			return toApiTokenView(requireTokenPrincipal(ctx))
+			return yield* toApiTokenView(requireTokenPrincipal(ctx))
 		}),
 	},
 	tokenRotateCurrent: {
@@ -565,7 +565,7 @@ export const tokenOperationDefinitions: Record<
 			})
 			if (!record)
 				return yield* Effect.fail(notFound(`API token "${tokenId}" not found.`))
-			return toApiTokenView(record)
+			return yield* toApiTokenView(record)
 		}),
 	},
 	tokenRotate: {
