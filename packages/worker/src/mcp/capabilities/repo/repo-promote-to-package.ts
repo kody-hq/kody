@@ -324,13 +324,23 @@ export const repoPromoteToPackageCapability = defineDomainCapability(
 			// is still owed and the recovered promote writes it here.
 			// Permanent: finalize and the projection refresh are separate
 			// writes, so an interruption between them is always possible.
+			// An unreadable stamp counts as owed: failing here would strand a
+			// committed promote, and a missing creation event is never repaired.
 			const firstPublishAuditPending = recoveredAfterFinalize
-				? (
-						await getSavedPackageById(ctx.env.APP_DB, {
-							userId: owner.ownerUserId,
-							packageId,
-						})
-					)?.updatedAt === now
+				? await getSavedPackageById(ctx.env.APP_DB, {
+						userId: owner.ownerUserId,
+						packageId,
+					}).then(
+						(savedPackage) => savedPackage?.updatedAt === now,
+						(error: unknown) => {
+							console.error(
+								'repo-promote-to-package-audit-stamp-read-failed: the package.created event may be written twice',
+								packageId,
+								error,
+							)
+							return true
+						},
+					)
 				: false
 			await refreshSavedPackageProjection({
 				env: ctx.env,
@@ -351,7 +361,7 @@ export const repoPromoteToPackageCapability = defineDomainCapability(
 					: null,
 			}).catch((error: unknown) => {
 				console.error(
-					'repo-promote-to-package-projection-refresh-failed',
+					'repo-promote-to-package-projection-refresh-failed: package search, skills and jobs stay stale until the next publish or reindex',
 					packageId,
 					error,
 				)

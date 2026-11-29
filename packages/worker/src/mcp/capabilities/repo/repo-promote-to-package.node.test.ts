@@ -359,6 +359,26 @@ test('repoPromoteToPackage writes no second audit row when publish threw after i
 	)
 })
 
+test('repoPromoteToPackage finishes a recovered promote when the saved package stamp cannot be read', async () => {
+	const { rpc, promote } = setup()
+	rpc.publishSession.mockRejectedValue(new Error('session bookkeeping failed'))
+	mockModule.getEntitySourceById.mockResolvedValue({
+		id: 'source-1',
+		published_commit: 'commit-1',
+	})
+	mockModule.readPublishedSourceSnapshot.mockResolvedValue({ files: {} })
+	mockModule.getSavedPackageById.mockRejectedValue(new Error('D1 is down'))
+	const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+	await promote()
+	consoleError.mockRestore()
+
+	expect(mockModule.refreshSavedPackageProjection).toHaveBeenCalledWith(
+		expect.objectContaining({ firstPublish: true, audit: auditWriter }),
+	)
+	expect(mockModule.deleteUserRepo).toHaveBeenCalledWith(...deletedRepo)
+})
+
 test('repoPromoteToPackage inherits repo visibility, not package.json private', async () => {
 	const { promote } = setup({
 		repoIsPrivate: true,
