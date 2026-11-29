@@ -349,11 +349,15 @@ sign-in.
 
 The app's authority depends on the `profiles` flag:
 
-- **Profiles enabled:** The app acts as a hidden profile derived from its
-  publisher. Capability calls need a declared name, a profile grant, and the
-  publisher's live access. A missing or revoked profile does not fall back to a
-  person. For an internet-visible app or an uncertain scan, new profile grants
-  are part of the capability approval for that publish. See the
+- **Profiles enabled:** Ordinary capability calls use a hidden publisher profile
+  and need a declaration or
+  [published-version allowance](#capability-allowances-for-published-versions),
+  a profile grant, and the publisher's live access. Visitor identity and
+  consented visitor needs bypass publisher authority
+  ([dispatch](../../packages/worker/src/package-runtime/package-app.ts)). A
+  missing or revoked profile does not fall back to a person. For an
+  internet-visible app or an uncertain scan, new profile grants are part of the
+  capability approval for that publish. See the
   [profile contract tests](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts)
   and
   [ADR 0104](../contributing/decisions/0104-package-apps-act-as-a-publisher-profile.md).
