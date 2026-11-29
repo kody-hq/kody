@@ -1,7 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as PublishLock from '#worker/package-registry/package-publish-lock.ts'
-import type { PackageAppProfileReconcileResult } from '#worker/package-runtime/package-app-profile-publish.ts'
 import type * as PublishedRuntimeArtifacts from '#worker/package-runtime/published-runtime-artifacts.ts'
 import type { ArtifactBootstrapAccess } from './artifacts.ts'
 import type * as EntitySources from './entity-sources.ts'
@@ -57,26 +56,11 @@ const mockModule = vi.hoisted(() => ({
 		): Promise<{ info: () => Promise<{ remote: string }> } | null> => null,
 	),
 	recordPackageAppPublish: vi.fn(async (_input: unknown) => {}),
-	resolvePackageAppPublishingPerson: vi.fn(
-		async (input: { personId: string | null }) => input.personId,
-	),
-	reconcilePackageAppProfile: vi.fn(
-		async (_input: unknown): Promise<PackageAppProfileReconcileResult> => ({
-			status: 'skipped',
-		}),
-	),
 }))
 
 vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
 	recordPackageAppPublish: (input: unknown) =>
 		mockModule.recordPackageAppPublish(input),
-	resolvePackageAppPublishingPerson: (input: { personId: string | null }) =>
-		mockModule.resolvePackageAppPublishingPerson(input),
-}))
-
-vi.mock('#worker/package-runtime/package-app-profile-publish.ts', () => ({
-	reconcilePackageAppProfile: (input: unknown) =>
-		mockModule.reconcilePackageAppProfile(input),
 }))
 
 vi.mock('./entity-sources.ts', () => ({
@@ -459,46 +443,6 @@ test('a first publish records who published it before the code serves', async ()
 		expect.objectContaining({ personId: null }),
 	)
 	mockModule.recordPackageAppPublish.mockReset()
-})
-
-test('a first publish gives the app its profile from the published files', async () => {
-	setupSync(sourceRow(), { bootstrapSource: bootstrapped('commit-profiled') })
-	await expect(
-		syncArtifactSourceSnapshot({
-			...syncInput,
-			files: packageFiles,
-			requestedByUserId: 'person-1',
-		}),
-	).resolves.toBe('commit-profiled')
-	expect(mockModule.reconcilePackageAppProfile).toHaveBeenLastCalledWith(
-		expect.objectContaining({
-			publishedCommit: 'commit-profiled',
-			publisherId: 'person-1',
-			files: packageFiles,
-		}),
-	)
-
-	mockModule.reconcilePackageAppProfile.mockResolvedValueOnce({
-		status: 'missing',
-		missing: [{ label: 'this org', permission: 'org:read' }],
-	})
-	setupSync(sourceRow(), { bootstrapSource: bootstrapped('commit-missing') })
-	await expect(
-		syncArtifactSourceSnapshot({
-			...syncInput,
-			files: packageFiles,
-			requestedByUserId: 'person-1',
-		}),
-	).rejects.toThrow('org:read for this org')
-
-	mockModule.reconcilePackageAppProfile.mockClear()
-	setupSync(sourceRow(), { bootstrapSource: bootstrapped('commit-nobody') })
-	await syncArtifactSourceSnapshot({
-		...syncInput,
-		files: packageFiles,
-		requestedByUserId: null,
-	})
-	expect(mockModule.reconcilePackageAppProfile).not.toHaveBeenCalled()
 })
 
 test('syncArtifactSourceSnapshot runs package checks before updating a published package', async () => {

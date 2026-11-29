@@ -54,6 +54,9 @@ const { mockModule, pickMocks } = vi.hoisted(() => {
 		invalidateCommunityPublicCache: vi.fn(),
 		scheduleKitSubscriberSync: vi.fn(),
 		stampFirstSavedPackage: vi.fn(),
+		reconcileFirstPublishedPackageAppProfile: vi.fn(
+			async (_input: unknown) => {},
+		),
 	}
 	const pickMocks = (...names: Array<keyof typeof mockModule>) =>
 		Object.fromEntries(names.map((name) => [name, mockModule[name]]))
@@ -61,6 +64,9 @@ const { mockModule, pickMocks } = vi.hoisted(() => {
 })
 
 vi.mock('./manifest.ts', () => pickMocks('buildPackageSearchProjection'))
+vi.mock('#worker/package-runtime/package-app-profile-publish.ts', () =>
+	pickMocks('reconcileFirstPublishedPackageAppProfile'),
+)
 vi.mock('./embed.ts', () => pickMocks('buildSavedPackageEmbedText'))
 vi.mock('#worker/package-runtime/published-bundle-artifacts.ts', () => ({
 	rebuildPublishedPackageArtifacts: mockModule.buildPublishedPackageArtifacts,
@@ -476,6 +482,32 @@ test('refreshSavedPackageProjection Kit-syncs the actor on a team insert, not th
 	expect(mockModule.scheduleKitSubscriberSync).not.toHaveBeenCalledWith(
 		expect.objectContaining({ stableUserId: teamId }),
 	)
+})
+
+test('a first publish reconciles the app profile for its creator', async () => {
+	setupDefaultMocks()
+	const reconcile = mockModule.reconcileFirstPublishedPackageAppProfile
+	mockSource()
+	mockModule.getSavedPackageById.mockResolvedValue(null)
+	await refresh(createEnv(), { firstPublish: true, creatorUserId: 'person-1' })
+	expect(reconcile).toHaveBeenCalledWith(
+		expect.objectContaining({
+			creatorUserId: 'person-1',
+			files: { 'package.json': '{}' },
+			source: expect.objectContaining({ published_commit: 'commit-1' }),
+		}),
+	)
+
+	reconcile.mockClear()
+	mockModule.getSavedPackageById.mockResolvedValue(savedPackageRecord())
+	await refresh(createEnv(), { creatorUserId: 'person-1' })
+	expect(reconcile).not.toHaveBeenCalled()
+
+	reconcile.mockRejectedValueOnce(new Error('needs org:read'))
+	mockModule.getSavedPackageById.mockResolvedValue(null)
+	await expect(
+		refresh(createEnv(), { firstPublish: true, creatorUserId: 'person-1' }),
+	).rejects.toThrow('needs org:read')
 })
 
 test('refreshSavedPackageProjection preserves hidden and isPrivate across projection refresh', async () => {

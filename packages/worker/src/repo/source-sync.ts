@@ -25,11 +25,7 @@ import {
 	loadLockedSavedPackage,
 	PackagePublishLockedError,
 } from '#worker/package-registry/package-publish-lock.ts'
-import {
-	recordPackageAppPublish,
-	resolvePackageAppPublishingPerson,
-} from '#worker/package-runtime/package-app-authority.ts'
-import { PackageAppProfileGrantsMissingError } from '#worker/package-runtime/package-app-profile.ts'
+import { recordPackageAppPublish } from '#worker/package-runtime/package-app-authority.ts'
 import { repoSessionRpc } from './repo-session-rpc.ts'
 import {
 	buildPublishedSourceSnapshotKvKey,
@@ -174,45 +170,6 @@ async function hasSnapshotOnlySourceRemote(env: Env, repoId: string) {
 	return (
 		typeof remote === 'string' && isSnapshotOnlyArtifactsRemote(env, remote)
 	)
-}
-
-/**
- * A first publish gets its app profile once its commit exists. Nothing served
- * before it, and an app with no ready profile fails closed.
- */
-async function reconcileFirstPublishedAppProfile({
-	input,
-	source,
-	publishedCommit,
-	files,
-}: {
-	input: SyncArtifactSourceInput
-	source: EntitySourceRow
-	publishedCommit: string
-	files: Record<string, string>
-}) {
-	if (source.entity_kind !== 'package' || input.requestedByUserId == null) {
-		return
-	}
-	const publisherId = await resolvePackageAppPublishingPerson({
-		db: input.env.APP_DB,
-		scope: { orgId: source.user_id, packageId: source.entity_id },
-		personId: input.requestedByUserId,
-	})
-	if (!publisherId) return
-	const { reconcilePackageAppProfile } =
-		await import('#worker/package-runtime/package-app-profile-publish.ts')
-	const profile = await reconcilePackageAppProfile({
-		env: input.env,
-		source,
-		publishedCommit,
-		publisherId,
-		files,
-		baseUrl: input.baseUrl,
-	})
-	if (profile.status === 'missing') {
-		throw new PackageAppProfileGrantsMissingError({ missing: profile.missing })
-	}
 }
 
 export async function syncArtifactSourceSnapshot(
@@ -375,14 +332,7 @@ export async function syncArtifactSourceSnapshot(
 				) &&
 				input.existingHeadCommit == null
 			) {
-				const publishedCommit = await publishThroughLoopbackSnapshot()
-				await reconcileFirstPublishedAppProfile({
-					input,
-					source,
-					publishedCommit,
-					files: input.files,
-				})
-				return publishedCommit
+				return await publishThroughLoopbackSnapshot()
 			}
 			const bootstrapResult = await pushServerTiming(
 				input.serverTiming,
@@ -436,12 +386,6 @@ export async function syncArtifactSourceSnapshot(
 			})
 			await storePublishedCredentialStamp({
 				env: input.env,
-				source,
-				publishedCommit: bootstrapResult.publishedCommit,
-				files: snapshotFiles,
-			})
-			await reconcileFirstPublishedAppProfile({
-				input,
 				source,
 				publishedCommit: bootstrapResult.publishedCommit,
 				files: snapshotFiles,

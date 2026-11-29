@@ -30,10 +30,16 @@ import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import { declaredCapabilitiesOf } from './package-app-effective-capabilities.ts'
+import type { EntitySourceRow } from '#worker/repo/types.ts'
+import {
+	packageAppProfileIsCurrent,
+	resolvePackageAppPublishingPerson,
+} from './package-app-authority.ts'
 import {
 	ensurePackageAppProfile,
 	isPackageAppProfileEnabled,
 	loadPublisherAccess,
+	PackageAppProfileGrantsMissingError,
 	packageAppProfileNeeds,
 	type PackageAppProfileMissing,
 	replacePackageAppProfileGrants,
@@ -305,6 +311,51 @@ export async function reconcilePackageAppProfile(input: {
 		}
 	}
 	return { status: 'granted', profileId, added: added.length }
+}
+
+/**
+ * A first publish reconciles once the package exists and its creator holds
+ * their creator grant, so it can rely on that access. A missing grant fails
+ * the save, which rolls the new package back.
+ */
+export async function reconcileFirstPublishedPackageAppProfile(input: {
+	env: Env
+	baseUrl: string
+	source: EntitySourceRow
+	files: Record<string, string>
+	creatorUserId: string
+}) {
+	const { env, source } = input
+	const commit = source.published_commit
+	if (source.entity_kind !== 'package' || !commit) return
+	const scope = { orgId: source.user_id, packageId: source.entity_id }
+	const publisherId = await resolvePackageAppPublishingPerson({
+		db: env.APP_DB,
+		scope,
+		personId: input.creatorUserId,
+	})
+	if (
+		!publisherId ||
+		(await packageAppProfileIsCurrent({
+			db: env.APP_DB,
+			scope,
+			personId: publisherId,
+			commit,
+		}))
+	) {
+		return
+	}
+	const profile = await reconcilePackageAppProfile({
+		env,
+		source,
+		publishedCommit: commit,
+		publisherId,
+		files: input.files,
+		baseUrl: input.baseUrl,
+	})
+	if (profile.status === 'missing') {
+		throw new PackageAppProfileGrantsMissingError({ missing: profile.missing })
+	}
 }
 
 export const packageAppProfileGrantAddedAuditAction =
