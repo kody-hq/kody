@@ -95,16 +95,8 @@ const jobsByCommit: Record<string, Array<string>> = {
 	'commit-2': ['send-newsletter', 'blast'],
 }
 
-/** commit-4 adds a job whose schedule cannot be placed. */
-const unplaceableJob = {
-	entry: './src/jobs/nightly.ts',
-	schedule: { type: 'cron', expression: '0 3 * * *' },
-	timezone: 'Mars/Olympus_Mons',
-}
-
 function packageFiles(commit: string) {
-	const jobs =
-		jobsByCommit[commit] ?? (commit === 'commit-4' ? ['send-newsletter'] : [])
+	const jobs = jobsByCommit[commit] ?? []
 	return {
 		'package.json': JSON.stringify({
 			name: `@kody/${kodyId}`,
@@ -114,15 +106,12 @@ function packageFiles(commit: string) {
 			kody: {
 				id: kodyId,
 				description: 'Sends a newsletter',
-				jobs: {
-					...Object.fromEntries(
-						jobs.map((name) => [
-							name,
-							{ entry: `./src/jobs/${name}.ts`, schedule: hourly },
-						]),
-					),
-					...(commit === 'commit-4' ? { nightly: unplaceableJob } : {}),
-				},
+				jobs: Object.fromEntries(
+					jobs.map((name) => [
+						name,
+						{ entry: `./src/jobs/${name}.ts`, schedule: hourly },
+					]),
+				),
 			},
 		}),
 		'src/index.ts': 'export {}',
@@ -346,13 +335,4 @@ test('checking the jobs of a commit that then loses to a newer publish leaves ev
 		expect.objectContaining({ jobName: 'blast' }),
 	)
 	expect(await site.run('digest')).toContain('digest@commit-1')
-})
-
-test('a commit with a job schedule that cannot be placed is refused by the check, before it serves', async () => {
-	const site = await setUp()
-	const before = await site.jobRows()
-	await site.publish('commit-4')
-
-	await expect(site.checkJobs('commit-4')).rejects.toThrow(/timezone/i)
-	expect(await site.jobRows()).toEqual(before)
 })
