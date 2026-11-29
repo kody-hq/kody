@@ -55,19 +55,21 @@ const mockModule = vi.hoisted(() => ({
 	syncActiveCommunityListingToPublishedCommit: vi.fn(
 		async (_input?: unknown) => 'skipped' as const,
 	),
-	recordPackageAppPublish: vi.fn(async (_input: unknown) => {}),
+	recordPackageAppPublisher: vi.fn(async (_input: unknown) => {}),
 	recordPackageAppPublisherUnknown: vi.fn(async (_input: unknown) => {}),
+	resolvePackageAppPublishingPerson: vi.fn(
+		async (input: { personId: string | null }) => input.personId,
+	),
 }))
 
 vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
-	recordPackageAppPublish: (input: unknown) =>
-		mockModule.recordPackageAppPublish(input),
+	recordPackageAppPublisher: (input: unknown) =>
+		mockModule.recordPackageAppPublisher(input),
 	recordPackageAppPublisherUnknown: (input: unknown) =>
 		mockModule.recordPackageAppPublisherUnknown(input),
 	packageAppProfileIsCurrent: async () => true,
-	resolvePackageAppPublishingPerson: async (input: {
-		personId: string | null
-	}) => input.personId,
+	resolvePackageAppPublishingPerson: (input: { personId: string | null }) =>
+		mockModule.resolvePackageAppPublishingPerson(input),
 }))
 
 vi.mock(
@@ -490,7 +492,7 @@ test('same-commit republish re-runs checks when stored checker version is stale'
 		expect.objectContaining({ publishedCommit: 'commit-old' }),
 	)
 	expect(mockModule.refreshSavedPackageProjection).toHaveBeenCalled()
-	expect(mockModule.recordPackageAppPublish).not.toHaveBeenCalled()
+	expect(mockModule.recordPackageAppPublisher).not.toHaveBeenCalled()
 })
 
 test('storage failure after the pointer advances leaves the commit unsealed and a same-commit retry finishes it', async () => {
@@ -898,8 +900,8 @@ test('finalize forwards actorUserId into listing auto-follow sync', async () => 
 test('finalize records who published a package before the new code serves', async () => {
 	const callOrder: Array<string> = []
 	mockModule.hasPublishedRuntimeArtifacts.mockReturnValue(false)
-	mockModule.recordPackageAppPublish.mockImplementation(async () => {
-		callOrder.push('recordPackageAppPublish')
+	mockModule.recordPackageAppPublisher.mockImplementation(async () => {
+		callOrder.push('recordPackageAppPublisher')
 	})
 	mockModule.recordPackageAppPublisherUnknown.mockImplementation(async () => {
 		callOrder.push('recordPackageAppPublisherUnknown')
@@ -925,8 +927,8 @@ test('finalize records who published a package before the new code serves', asyn
 		})
 
 	await finalize({ actorUserId: 'member-1' })
-	expect(callOrder).toEqual(['recordPackageAppPublish', 'updateEntitySource'])
-	expect(mockModule.recordPackageAppPublish).toHaveBeenLastCalledWith(
+	expect(callOrder).toEqual(['recordPackageAppPublisher', 'updateEntitySource'])
+	expect(mockModule.recordPackageAppPublisher).toHaveBeenLastCalledWith(
 		expect.objectContaining({ personId: 'member-1' }),
 	)
 
@@ -941,7 +943,19 @@ test('finalize records who published a package before the new code serves', asyn
 	await finalize({})
 	expect(callOrder).toEqual(['updateEntitySource'])
 
-	mockModule.recordPackageAppPublish.mockRejectedValueOnce(new Error('d1 down'))
+	// The person the profile was built for is recorded, even if the
+	// requester noted for the commit changes while the profile reconciles.
+	mockModule.resolvePackageAppPublishingPerson
+		.mockResolvedValueOnce('member-1')
+		.mockResolvedValueOnce('member-2')
+	await finalize({ actorUserId: 'org-1' })
+	expect(mockModule.recordPackageAppPublisher).toHaveBeenLastCalledWith(
+		expect.objectContaining({ personId: 'member-1' }),
+	)
+
+	mockModule.recordPackageAppPublisher.mockRejectedValueOnce(
+		new Error('d1 down'),
+	)
 	callOrder.length = 0
 	await expect(finalize({ actorUserId: 'member-1' })).rejects.toThrow('d1 down')
 	expect(callOrder).toEqual([])

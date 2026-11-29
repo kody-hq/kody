@@ -31,7 +31,7 @@ import type { EntitySourceRow, RepoExternalPublishResult } from './types.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	packageAppProfileIsCurrent,
-	recordPackageAppPublish,
+	recordPackageAppPublisher,
 	recordPackageAppPublisherUnknown,
 	resolvePackageAppPublishingPerson,
 } from '#worker/package-runtime/package-app-authority.ts'
@@ -152,13 +152,21 @@ export async function finalizePublishedEntitySource(
 				missing: profile.missing,
 			})
 		}
-		await recordPublisherOfPackage({
-			db: input.env.APP_DB,
+		// Record the person the profile was built for, even if someone else
+		// asked for this commit meanwhile.
+		const scope = {
 			orgId: input.source.user_id,
 			packageId: input.source.entity_id,
-			personId: input.actorUserId,
-			commit: input.publishedCommit,
-		})
+		}
+		if (publisherId) {
+			await recordPackageAppPublisher({
+				db: input.env.APP_DB,
+				scope,
+				personId: publisherId,
+			})
+		} else {
+			await recordPackageAppPublisherUnknown({ db: input.env.APP_DB, scope })
+		}
 	} else if (
 		!resuming &&
 		input.source.entity_kind === 'package' &&
@@ -364,20 +372,6 @@ function resolveFinalizeWork(input: FinalizePublishedSourceInput) {
 }
 
 /** The publisher runs the app by default (ADR 0068 amendment 2026-10-24). */
-async function recordPublisherOfPackage(input: {
-	db: D1Database
-	orgId: OwnerId
-	packageId: string
-	personId: string
-	commit: string
-}) {
-	await recordPackageAppPublish({
-		db: input.db,
-		scope: { orgId: input.orgId, packageId: input.packageId },
-		personId: input.personId,
-		commit: input.commit,
-	})
-}
 
 export async function publishFromExternalRef(input: {
 	env: Env
