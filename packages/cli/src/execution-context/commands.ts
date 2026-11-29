@@ -9,6 +9,7 @@ import {
 	watchFile,
 } from 'node:fs'
 import { cpus, platform, totalmem } from 'node:os'
+import * as Effect from 'effect/Effect'
 import {
 	ed25519JwkThumbprint,
 	ecpMaxConcurrentRunsCap,
@@ -391,7 +392,9 @@ async function runCommand(
 		}
 		const { publicKeyJwk, privateKeyJwk } = await generateContextKey()
 		const privateKey = await importContextKey(privateKeyJwk)
-		const thumbprint = await ed25519JwkThumbprint(publicKeyJwk)
+		const thumbprint = await Effect.runPromise(
+			ed25519JwkThumbprint(publicKeyJwk),
+		)
 		const registered = await registerContext({
 			...base,
 			token: await input.token(),

@@ -1,3 +1,5 @@
+// effect-edge: preview rehearsal CLI
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { createPasswordHash } from '@kody-internal/shared/password-hash.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { apiTokenScopes } from '#worker/api-tokens/scopes.ts'
@@ -491,8 +493,8 @@ async function seedPersonData(
 		),
 		'package secret proof',
 	)
-	const expectedUserHash = await sha256Hex(userSecretValue)
-	const expectedPackageHash = await sha256Hex(packageSecretValue)
+	const expectedUserHash = await runEdge(sha256Hex(userSecretValue))
+	const expectedPackageHash = await runEdge(sha256Hex(packageSecretValue))
 	if (userProof.sha256 !== expectedUserHash) {
 		throw new Error(
 			`${user.role}: user secret proof mismatch ${JSON.stringify(userProof)}`,
@@ -639,7 +641,9 @@ export async function seedRehearsal(
 			buildSeedUserSql({
 				email: user.email,
 				username: user.username,
-				passwordHash: await createPasswordHash(passwords.get(user.role) ?? ''),
+				passwordHash: await runEdge(
+					createPasswordHash(passwords.get(user.role) ?? ''),
+				),
 				admin: user.siteAdmin,
 			}),
 		)

@@ -1,5 +1,8 @@
+// effect-edge: backup control plane maintenance request handler
 import { assertBackupDay } from '@kody-internal/shared/backup-staging.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
+import * as Effect from 'effect/Effect'
 
 import { BackupError, safeLog } from './backup-policy.ts'
 import type { BackupEnvironment } from './backup-types.ts'
@@ -43,17 +46,19 @@ function isDrOpsMaintenancePath(pathname: string) {
 	)
 }
 
-async function assertDrOpsBearer(request: Request, env: BackupEnvironment) {
-	const secret = env.DR_OPS_SECRET?.trim()
-	if (!secret) {
-		return notConfiguredResponse()
-	}
-	const bearer = readBearerToken(request)
-	if (bearer === null || !(await timingSafeEqualString(bearer, secret))) {
-		return unauthorizedResponse()
-	}
-	return null
-}
+const assertDrOpsBearer = Effect.fn('backupControlPlane.assertDrOpsBearer')(
+	function* (request: Request, env: BackupEnvironment) {
+		const secret = env.DR_OPS_SECRET?.trim()
+		if (!secret) {
+			return notConfiguredResponse()
+		}
+		const bearer = readBearerToken(request)
+		if (bearer === null || !(yield* timingSafeEqualString(bearer, secret))) {
+			return unauthorizedResponse()
+		}
+		return null
+	},
+)
 
 function parseSealDayBody(value: unknown): string {
 	if (value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -238,7 +243,7 @@ export async function handleDrOpsMaintenanceRequest(
 		return null
 	}
 
-	const authFailure = await assertDrOpsBearer(request, env)
+	const authFailure = await runEdge(assertDrOpsBearer(request, env))
 	if (authFailure) return authFailure
 
 	if (url.pathname === drSealPath) {

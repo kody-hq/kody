@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { createPasswordHash } from '@kody-internal/shared/password-hash.ts'
+import * as Effect from 'effect/Effect'
 import {
 	buildDeleteUserAndPersonalOrgSql,
 	buildRoleAssignmentSql,
@@ -64,7 +65,9 @@ export async function seedUserInE2eDatabase(input: {
 	password: string
 	admin?: boolean
 }) {
-	const passwordHash = await createPasswordHash(input.password)
+	const passwordHash = await Effect.runPromise(
+		createPasswordHash(input.password),
+	)
 	executeE2eD1Command(
 		buildSeedUserSql({
 			email: input.email,

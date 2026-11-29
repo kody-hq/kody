@@ -90,7 +90,9 @@ const returnedExpression = (
 	if (!ts.isBlock(thunk.body)) return thunk.body
 	if (thunk.body.statements.length !== 1) return undefined
 	const statement = thunk.body.statements[0]
-	return ts.isReturnStatement(statement) ? statement.expression : undefined
+	return statement && ts.isReturnStatement(statement)
+		? statement.expression
+		: undefined
 }
 
 const targetFile = (
@@ -126,14 +128,18 @@ const targetFile = (
 
 for (const project of projects) {
 	const configPath = path.join(root, project)
-	const parsed = ts.getParsedCommandLineOfConfigFile(configPath, {}, {
-		...ts.sys,
-		onUnRecoverableConfigFileDiagnostic(diagnostic) {
-			console.error(
-				`${project}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')}`,
-			)
+	const parsed = ts.getParsedCommandLineOfConfigFile(
+		configPath,
+		{},
+		{
+			...ts.sys,
+			onUnRecoverableConfigFileDiagnostic(diagnostic) {
+				console.error(
+					`${project}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')}`,
+				)
+			},
 		},
-	})
+	)
 	if (!parsed) {
 		console.error(`Could not load ${project}`)
 		process.exitCode = 1
@@ -160,6 +166,7 @@ for (const project of projects) {
 			) {
 				const wrapped = node.arguments[0]
 				if (
+					wrapped &&
 					ts.isCallExpression(wrapped) &&
 					ts.isIdentifier(wrapped.expression) &&
 					wrapped.expression.text === 'legacy' &&
@@ -223,9 +230,15 @@ for (const project of projects) {
 				const location = `${relativeFile}:${sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1}`
 				const description = `${location} (${sourceFile.text.slice(node.getStart(sourceFile), node.getEnd()).replace(/\s+/gu, ' ')})`
 				if (target && isInScope(target)) {
-					unresolvedInScope.set(key, `${description} -> ${path.relative(root, target)}`)
+					unresolvedInScope.set(
+						key,
+						`${description} -> ${path.relative(root, target)}`,
+					)
 				} else if (target) {
-					outOfScope.set(key, `${description} -> ${path.relative(root, target)}`)
+					outOfScope.set(
+						key,
+						`${description} -> ${path.relative(root, target)}`,
+					)
 				} else {
 					unknownTargets.set(key, description)
 				}
@@ -271,7 +284,7 @@ for (const file of packageFiles) {
 			!statement.importClause?.namedBindings ||
 			!ts.isNamedImports(statement.importClause.namedBindings) ||
 			statement.importClause.namedBindings.elements.length !== 1 ||
-			statement.importClause.namedBindings.elements[0].name.text !== 'legacy'
+			statement.importClause.namedBindings.elements[0]?.name.text !== 'legacy'
 		) {
 			continue
 		}
@@ -286,8 +299,7 @@ for (const file of packageFiles) {
 		let end = statement.getEnd()
 		if (source[end] === '\r' && source[end + 1] === '\n') end += 2
 		else if (source[end] === '\n') end += 1
-		source =
-			source.slice(0, statement.getStart(sourceFile)) + source.slice(end)
+		source = source.slice(0, statement.getStart(sourceFile)) + source.slice(end)
 		unusedLegacyImportsRemoved += 1
 		break
 	}
@@ -298,11 +310,15 @@ console.log(`Unwrapped ${unwrapped} legacy() calls in ${edits.size} files`)
 console.log(`Removed ${unusedLegacyImportsRemoved} unused legacy imports`)
 console.log(`Out-of-scope Promise targets: ${outOfScope.size}`)
 for (const value of outOfScope.values()) console.log(`out of scope: ${value}`)
-console.log(`In-scope Promise targets requiring conversion: ${unresolvedInScope.size}`)
+console.log(
+	`In-scope Promise targets requiring conversion: ${unresolvedInScope.size}`,
+)
 for (const value of unresolvedInScope.values()) {
 	console.error(`in scope: ${value}`)
 }
-console.log(`Unresolved Promise targets requiring inspection: ${unknownTargets.size}`)
+console.log(
+	`Unresolved Promise targets requiring inspection: ${unknownTargets.size}`,
+)
 for (const value of unknownTargets.values()) console.error(`unknown: ${value}`)
 
 if (unresolvedInScope.size > 0 || unknownTargets.size > 0) {

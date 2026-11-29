@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import * as Effect from 'effect/Effect'
 import {
 	decodeEnvelopePayload,
 	ecpPingFrame,
@@ -59,19 +60,21 @@ async function fakeKody() {
 		async sign(frame: Frame) {
 			if (this.readyState !== this.OPEN) return
 			this.seq += 1
-			const data = await signFrame({
-				privateKey,
-				kid: 'srv_test',
-				payload: {
-					v: 1,
-					t: frame.t,
-					ec: 'ec_test',
-					sid: `sid_${sockets.indexOf(this) + 1}`,
-					seq: this.seq,
-					ts: Date.now(),
-					body: frame.body,
-				},
-			})
+			const data = await Effect.runPromise(
+				signFrame({
+					privateKey,
+					kid: 'srv_test',
+					payload: {
+						v: 1,
+						t: frame.t,
+						ec: 'ec_test',
+						sid: `sid_${sockets.indexOf(this) + 1}`,
+						seq: this.seq,
+						ts: Date.now(),
+						body: frame.body,
+					},
+				}),
+			)
 			this.dispatchEvent(Object.assign(new Event('message'), { data }))
 		}
 		override send(data = '') {

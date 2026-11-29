@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto'
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { outbound } from '@kody-internal/shared/effect/outbound.ts'
+import { outbound, r2 } from '@kody-internal/shared/effect/outbound.ts'
 
 import {
 	pacedD1TargetPageSql,
@@ -61,14 +61,30 @@ const maxChunkBytes = 16 * 1024 * 1024
 
 export function bucketReader(bucket: R2Bucket): PacedD1ObjectReader {
 	return {
-		async getText(key) {
-			const object = await bucket.get(key)
-			return object ? { text: await object.text() } : null
-		},
-		async getBytes(key) {
-			const object = await bucket.get(key)
-			return object ? new Uint8Array(await object.arrayBuffer()) : null
-		},
+		getText: Effect.fn('pacedD1TargetRestore.getText')(function* (key) {
+			const object = yield* r2('pacedD1TargetRestore.getObject', () =>
+				bucket.get(key),
+			)
+			return object
+				? {
+						text: yield* r2('pacedD1TargetRestore.readText', () =>
+							object.text(),
+						),
+					}
+				: null
+		}),
+		getBytes: Effect.fn('pacedD1TargetRestore.getBytes')(function* (key) {
+			const object = yield* r2('pacedD1TargetRestore.getObject', () =>
+				bucket.get(key),
+			)
+			return object
+				? new Uint8Array(
+						yield* r2('pacedD1TargetRestore.readBytes', () =>
+							object.arrayBuffer(),
+						),
+					)
+				: null
+		}),
 	}
 }
 
@@ -92,29 +108,29 @@ export async function planPacedTargetRestore(input: {
 					source,
 					day,
 				})
-		if (chain.length === 0) {
+				if (chain.length === 0) {
 					return yield* Effect.fail(
 						new BackupError(
 							input.missingCode,
 							`no sealed paced manifest for ${source.name} on ${day}`,
 						),
 					)
-		}
-		const tip = chain[chain.length - 1]!.manifest
-		return {
-			chainDays: chain.map((night) => night.manifest.day),
+				}
+				const tip = chain[chain.length - 1]!.manifest
+				return {
+					chainDays: chain.map((night) => night.manifest.day),
 					units: yield* planPacedD1Restore({
 						reader,
 						source,
 						chain,
 						partsPerUnit,
 					}),
-			tables: Object.entries(tip.tables).map(([table, manifest]) => ({
-				table,
-				cols: manifest.cols,
-				manifestCount: manifest.count,
-				manifestChecksum: manifest.checksum,
-			})),
+					tables: Object.entries(tip.tables).map(([table, manifest]) => ({
+						table,
+						cols: manifest.cols,
+						manifestCount: manifest.count,
+						manifestChecksum: manifest.checksum,
+					})),
 				}
 			}),
 		),
@@ -153,12 +169,12 @@ export async function importPacedTargetUnits(input: {
 									'backupControlPlane.importPacedTargetUnit',
 									() =>
 										importSqlIntoD1({
-								accountId: target.accountId,
-								databaseId: target.databaseId,
-								token: target.token,
-							sourceMd5Etag: md5Hex(sql),
-							loadSqlBody: async () => sql,
-								options: target.options,
+											accountId: target.accountId,
+											databaseId: target.databaseId,
+											token: target.token,
+											sourceMd5Etag: md5Hex(sql),
+											loadSqlBody: async () => sql,
+											options: target.options,
 										}),
 									{ timeout: Duration.millis(300_000) },
 								),
@@ -249,16 +265,16 @@ export async function scanPacedTargetTable(input: {
 						scanPacedD1TargetPage({
 							cols: table.cols,
 							rows: await queryD1Database({
-							accountId: target.accountId,
-							databaseId: target.databaseId,
-							token: target.token,
-							sql: pacedD1TargetPageSql({
-								table: table.table,
-								cols: table.cols,
-								afterRowid: next.lastRowid,
-								limit: verifyPageRows,
-							}),
-							options: target.options,
+								accountId: target.accountId,
+								databaseId: target.databaseId,
+								token: target.token,
+								sql: pacedD1TargetPageSql({
+									table: table.table,
+									cols: table.cols,
+									afterRowid: next.lastRowid,
+									limit: verifyPageRows,
+								}),
+								options: target.options,
 							}),
 							limit: verifyPageRows,
 							scan: next,

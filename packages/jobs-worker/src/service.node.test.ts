@@ -1,4 +1,5 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { createD1JobsStore } from '@kody-internal/shared/jobs/store.ts'
 import { buildPackageJobId } from '@kody-internal/shared/jobs/package-job-id.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -47,20 +48,24 @@ test('retrying a committed package job insert preserves the existing runtime sta
 	const userId = ownerIdFromStored('org-jobs')
 	const jobId = buildPackageJobId('package-1', 'nightly')
 	insertJob(sqlite, { id: jobId, userId })
-	const row = await store.getJobById({ userId, jobId })
+	const row = await runEdge(store.getJobById({ userId, jobId }))
 	if (!row) throw new Error('Expected the committed job.')
 	const insert = {
 		userId,
 		job: { ...row.record, enabled: !row.record.enabled },
 		callerContextJson: '{"attempt":2}',
 	}
-	await expect(store.insertJob(insert)).resolves.toBeUndefined()
-	await expect(store.getJobById({ userId, jobId })).resolves.toEqual(row)
+	await expect(runEdge(store.insertJob(insert))).resolves.toBeUndefined()
+	await expect(runEdge(store.getJobById({ userId, jobId }))).resolves.toEqual(
+		row,
+	)
 	await expect(
-		store.insertJob({
-			...insert,
-			job: { ...insert.job, publishedCommit: 'different' },
-		}),
+		runEdge(
+			store.insertJob({
+				...insert,
+				job: { ...insert.job, publishedCommit: 'different' },
+			}),
+		),
 	).rejects.toThrow('conflicts with an existing job')
 })
 
@@ -92,10 +97,12 @@ test('soft-delete records each job enabled flag and restore puts it back', async
 	const store = createD1JobsStore(db)
 	const deletedAt = '2026-10-01T12:00:00.000Z'
 	expect(
-		await store.softDeleteJobsForUser({
-			userId: ownerIdFromStored('org-jobs'),
-			deletedAt,
-		}),
+		await runEdge(
+			store.softDeleteJobsForUser({
+				userId: ownerIdFromStored('org-jobs'),
+				deletedAt,
+			}),
+		),
 	).toBe(2)
 	const tombstoned = sqlite
 		.prepare(
@@ -108,10 +115,12 @@ test('soft-delete records each job enabled flag and restore puts it back', async
 		{ id: 'job-on', enabled: 0, before: 1 },
 	])
 	expect(
-		await store.softDeleteJobsForUser({
-			userId: ownerIdFromStored('org-jobs'),
-			deletedAt: '2026-10-02T00:00:00.000Z',
-		}),
+		await runEdge(
+			store.softDeleteJobsForUser({
+				userId: ownerIdFromStored('org-jobs'),
+				deletedAt: '2026-10-02T00:00:00.000Z',
+			}),
+		),
 	).toBe(0)
 	const stillOriginal = sqlite
 		.prepare(
@@ -121,11 +130,13 @@ test('soft-delete records each job enabled flag and restore puts it back', async
 		.get() as { deleted_at: string; before: number }
 	expect(stillOriginal).toEqual({ deleted_at: deletedAt, before: 1 })
 	expect(
-		await store.restoreJobsForUser({
-			userId: ownerIdFromStored('org-jobs'),
-			deletedAt,
-			restoredAt: '2026-10-03T00:00:00.000Z',
-		}),
+		await runEdge(
+			store.restoreJobsForUser({
+				userId: ownerIdFromStored('org-jobs'),
+				deletedAt,
+				restoredAt: '2026-10-03T00:00:00.000Z',
+			}),
+		),
 	).toBe(2)
 	const restored = sqlite
 		.prepare(
@@ -160,11 +171,13 @@ test('restore leaves a pre-column tombstone disabled', async () => {
 		.run(deletedAt)
 	const store = createD1JobsStore(db)
 	expect(
-		await store.restoreJobsForUser({
-			userId: ownerIdFromStored('org-legacy'),
-			deletedAt,
-			restoredAt: '2026-09-02T00:00:00.000Z',
-		}),
+		await runEdge(
+			store.restoreJobsForUser({
+				userId: ownerIdFromStored('org-legacy'),
+				deletedAt,
+				restoredAt: '2026-09-02T00:00:00.000Z',
+			}),
+		),
 	).toBe(1)
 	const row = sqlite
 		.prepare(`SELECT enabled, deleted_at FROM jobs WHERE id = 'job-legacy'`)
@@ -234,33 +247,37 @@ test('the jobs store saves a disabled reason only while the job is off', async (
 	const userId = ownerIdFromStored('org-reasons')
 	insertJob(sqlite, { id: 'job-reason', userId })
 	const store = createD1JobsStore(db)
-	const row = await store.getJobById({ userId, jobId: 'job-reason' })
+	const row = await runEdge(store.getJobById({ userId, jobId: 'job-reason' }))
 	if (!row) throw new Error('expected the seeded job')
 	expect(row.record.disabledReason).toBeNull()
 
-	await store.updateJob({
-		userId,
-		job: {
-			...row.record,
-			enabled: false,
-			disabledReason: 'Paused for the migration.',
-		},
-		callerContextJson: row.callerContextJson,
-	})
+	await runEdge(
+		store.updateJob({
+			userId,
+			job: {
+				...row.record,
+				enabled: false,
+				disabledReason: 'Paused for the migration.',
+			},
+			callerContextJson: row.callerContextJson,
+		}),
+	)
 	expect(
 		sqlite
 			.prepare(`SELECT disabled_reason FROM jobs WHERE id = 'job-reason'`)
 			.get(),
 	).toEqual({ disabled_reason: 'Paused for the migration.' })
-	const off = await store.getJobById({ userId, jobId: 'job-reason' })
+	const off = await runEdge(store.getJobById({ userId, jobId: 'job-reason' }))
 	expect(off?.record.disabledReason).toBe('Paused for the migration.')
 
 	// A job that is on never carries a stale reason.
-	await store.updateJob({
-		userId,
-		job: { ...off!.record, enabled: true },
-		callerContextJson: row.callerContextJson,
-	})
+	await runEdge(
+		store.updateJob({
+			userId,
+			job: { ...off!.record, enabled: true },
+			callerContextJson: row.callerContextJson,
+		}),
+	)
 	expect(
 		sqlite
 			.prepare(`SELECT disabled_reason FROM jobs WHERE id = 'job-reason'`)
@@ -279,12 +296,14 @@ test('an expired job turns off with the expiry saved as its disabled reason', as
 		.run()
 	const store = createD1JobsStore(db)
 	expect(
-		await store.disableExpiredJobsForUser({
-			userId,
-			nowIso: '2026-09-04T00:00:00.000Z',
-		}),
+		await runEdge(
+			store.disableExpiredJobsForUser({
+				userId,
+				nowIso: '2026-09-04T00:00:00.000Z',
+			}),
+		),
 	).toBe(1)
-	const row = await store.getJobById({ userId, jobId: 'job-expired' })
+	const row = await runEdge(store.getJobById({ userId, jobId: 'job-expired' }))
 	expect(row?.record.enabled).toBe(false)
 	expect(row?.record.disabledReason).toBe('The job passed its expiry time.')
 })

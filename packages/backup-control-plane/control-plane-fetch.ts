@@ -1,4 +1,6 @@
+// effect-edge: backup control plane HTTP handler
 import { assertBackupDay } from '@kody-internal/shared/backup-staging.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 
 import {
 	accessForbiddenResponse,
@@ -216,8 +218,8 @@ async function handleAuthenticated(
 			const now = new Date()
 			const requestedDay = form.get('day')?.trim() ?? ''
 			const day = requestedDay
-				? await requirePacedSealedDay(env, requireDay(requestedDay))
-				: await latestPacedSealedDay(env, now)
+				? await runEdge(requirePacedSealedDay(env, requireDay(requestedDay)))
+				: await runEdge(latestPacedSealedDay(env, now))
 			const runId = pacedDrillRunId(day, now)
 			await enqueueWorkflow(env.PACED_DRILL_WORKFLOW, runId, { runId, day })
 			safeLog({
@@ -233,7 +235,7 @@ async function handleAuthenticated(
 		case '/actions/restore/prepare': {
 			const day = requireDay(form.get('day'))
 			const validated = await validateSealedDayForRestore(env, day)
-			const token = await issueRestoreConfirmToken(env, day)
+			const token = await runEdge(issueRestoreConfirmToken(env, day))
 			safeLog({
 				event: 'ui-restore-prepare',
 				status: 'success',
@@ -254,11 +256,13 @@ async function handleAuthenticated(
 			const expiresAt = form.get('expiresAt') ?? ''
 			const confirmToken = form.get('confirmToken') ?? ''
 			const typedDatabaseName = form.get('typedDatabaseName') ?? ''
-			await verifyRestoreConfirmToken(env, {
-				day,
-				expiresAt,
-				token: confirmToken,
-			})
+			await runEdge(
+				verifyRestoreConfirmToken(env, {
+					day,
+					expiresAt,
+					token: confirmToken,
+				}),
+			)
 			if (typedDatabaseName !== env.SOURCE_DATABASE_NAME) {
 				throw new BackupError(
 					'restore-name-mismatch',

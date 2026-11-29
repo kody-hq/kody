@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import * as Effect from 'effect/Effect'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -435,13 +436,17 @@ test('the machine tells Kody names and argument shapes, never executable paths, 
 		request.headers.get(ecpSignatureHeader),
 	)
 	assert.equal(
-		await verifyEcpHttpSignature({
-			signature: signature!,
-			method: 'POST',
-			pathAndQuery: '/v1/execution-contexts/capabilities',
-			body,
-			publicKey: await importEd25519PublicKey(publicKeyJwk),
-		}),
+		await Effect.runPromise(
+			verifyEcpHttpSignature({
+				signature: signature!,
+				method: 'POST',
+				pathAndQuery: '/v1/execution-contexts/capabilities',
+				body,
+				publicKey: await Effect.runPromise(
+					importEd25519PublicKey(publicKeyJwk),
+				),
+			}),
+		),
 		'ok',
 	)
 })

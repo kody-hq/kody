@@ -1,3 +1,5 @@
+// effect-migration: needs packages/shared/src/effect/outbound.ts:http Replace the DOM-only RequestInfo type with a Node-compatible fetch input.
+import * as Effect from 'effect/Effect'
 import {
 	ecpRunHeader,
 	ecpSignatureHeader,
@@ -120,13 +122,15 @@ export async function signedFetch(input: {
 	signal?: AbortSignal
 }) {
 	const body = input.body ?? ''
-	const signature = await signEcpHttpRequest({
-		ec: input.ecid,
-		method: input.method,
-		pathAndQuery: input.pathAndQuery,
-		body,
-		privateKey: input.privateKey,
-	})
+	const signature = await Effect.runPromise(
+		signEcpHttpRequest({
+			ec: input.ecid,
+			method: input.method,
+			pathAndQuery: input.pathAndQuery,
+			body,
+			privateKey: input.privateKey,
+		}),
+	)
 	try {
 		return await (input.fetchFn ?? fetch)(
 			new URL(input.pathAndQuery, input.apiUrl),
@@ -170,7 +174,9 @@ export async function generateContextKey() {
 }
 
 export function importContextKey(privateJwk: unknown) {
-	return importEd25519PrivateKey(privateJwk as Ed25519PrivateJwk)
+	return Effect.runPromise(
+		importEd25519PrivateKey(privateJwk as Ed25519PrivateJwk),
+	)
 }
 
 export type RegistrationResult = {
@@ -423,10 +429,12 @@ export async function fetchServerKeys(input: {
 		throwUnreachableApi(input.apiUrl, error)
 	}
 	if (!response.ok) throw await readError(response)
-	const set = await verifyServerKeySet({
-		document: await response.json(),
-		roots: serverKeyRootsFor(input.apiUrl, input.env),
-	})
+	const set = await Effect.runPromise(
+		verifyServerKeySet({
+			document: await response.json(),
+			roots: serverKeyRootsFor(input.apiUrl, input.env),
+		}),
+	)
 	if (!set) {
 		throw new Error(
 			'Kody server keys failed root signature verification. Refusing to connect.',

@@ -1,4 +1,5 @@
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
+import * as Effect from 'effect/Effect'
 
 /**
  * Public, stateless routes for the preview migration rehearsal
@@ -87,7 +88,7 @@ async function handleEcho(request: Request) {
 	const hashes: Record<string, string | null> = {}
 	for (const name of echoedHeaders) {
 		const value = request.headers.get(name)
-		hashes[name] = value ? await sha256Hex(value) : null
+		hashes[name] = value ? await Effect.runPromise(sha256Hex(value)) : null
 	}
 	return Response.json(
 		{ ok: true, method: request.method, sha256: hashes },

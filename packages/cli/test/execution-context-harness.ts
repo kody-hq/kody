@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import {
 	ecpPingFrame,
 	ecpPongFrame,
@@ -97,19 +98,21 @@ export async function serverFrames(
 	const privateKey = await importContextKey(privateKeyJwk)
 	const signed = await Promise.all(
 		frames.map((frame, index) =>
-			signFrame({
-				privateKey,
-				kid: frame.kid ?? 'srv_test',
-				payload: {
-					v: 1,
-					t: frame.t,
-					ec: 'ec_test',
-					sid: 'sid_test',
-					seq: index + 1,
-					ts: Date.now(),
-					body: frame.body,
-				},
-			}),
+			Effect.runPromise(
+				signFrame({
+					privateKey,
+					kid: frame.kid ?? 'srv_test',
+					payload: {
+						v: 1,
+						t: frame.t,
+						ec: 'ec_test',
+						sid: 'sid_test',
+						seq: index + 1,
+						ts: Date.now(),
+						body: frame.body,
+					},
+				}),
+			),
 		),
 	)
 	return {

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import type { HostCommandFinished, HostCommands } from './host-commands.js'
 import { type EffectiveFs, emptyEffectiveFs, fsFeatures } from './fs-access.js'
 import {
@@ -433,11 +434,13 @@ export async function runDaemonConnection(
 				body,
 			}
 			ws.send(
-				await signFrame({
-					privateKey: input.privateKey,
-					kid: ecpContextKeyId,
-					payload,
-				}),
+				await Effect.runPromise(
+					signFrame({
+						privateKey: input.privateKey,
+						kid: ecpContextKeyId,
+						payload,
+					}),
+				),
 			)
 		})
 		// A failed send would leave a sequence gap the server rejects, so it
@@ -900,12 +903,16 @@ export async function runDaemonConnection(
 			if (!sid) {
 				sid = peekSid(classified.envelope.p)
 			}
-			const verified = await verifyFrame({
-				envelope: classified.envelope,
-				publicKey: await importEd25519PublicKey(publishedKeyJwk(key)),
-				expect: { ec: input.ecid, sid, lastSeq: inSeq },
-				now: Date.now(),
-			})
+			const verified = await Effect.runPromise(
+				verifyFrame({
+					envelope: classified.envelope,
+					publicKey: await Effect.runPromise(
+						importEd25519PublicKey(publishedKeyJwk(key)),
+					),
+					expect: { ec: input.ecid, sid, lastSeq: inSeq },
+					now: Date.now(),
+				}),
+			)
 			if (!verified.ok) {
 				rejectFrame(verified.code)
 				return
