@@ -1,7 +1,11 @@
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
-import { grantPackageAppProfile } from '#worker/test-support/package-app-publisher-profile.ts'
+import { saveSecret } from '#mcp/secrets/service.ts'
+import {
+	credentialGrant,
+	grantPackageAppProfile,
+} from '#worker/test-support/package-app-publisher-profile.ts'
 import { setupServedPackageApp } from '#worker/test-support/served-package-app.ts'
 import {
 	createPackageAppSessionCookie,
@@ -41,20 +45,28 @@ const notDeclared = /not listed in kody\.app\.capabilities/
 
 async function setup(input: { capabilities?: Array<string> } = {}) {
 	const t = await setupServedPackageApp({ ...input, appSource })
-	// A clean publish grants a declared secretList its org-level secret:use.
 	if (input.capabilities?.includes('secretList')) {
+		// A publish that scans a credential use grants secret:use on it, which
+		// is what lets secretList's org-wide check pass for the app profile.
+		await saveSecret({
+			env,
+			userId: t.appOwnerId,
+			scope: 'user',
+			name: `app-credential-${t.packageId}`,
+			value: 'unused',
+			audit: null,
+		} as never)
+		const grant = await credentialGrant(
+			env.APP_DB,
+			`app-credential-${t.packageId}`,
+		)
+		if (!grant) throw new Error('Credential was not saved.')
 		await grantPackageAppProfile({
 			db: env.APP_DB,
 			orgId: t.appOwnerId,
 			packageId: t.packageId,
 			publisherId: t.ownerId,
-			grants: [
-				{
-					resourceType: 'org',
-					resourceId: t.appOwnerId,
-					permissions: ['secret:use'],
-				},
-			],
+			grants: [grant],
 		})
 	}
 	return t
