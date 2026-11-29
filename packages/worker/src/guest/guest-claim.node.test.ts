@@ -248,6 +248,59 @@ test('a concurrent merge loses its reservation without transferring resources', 
 	).toBeNull()
 })
 
+test('a merge stops before the next step after its reservation is taken over', async () => {
+	const { sqlite, db, env, guest, created } = await setup()
+	const originalBatch = db.batch.bind(db)
+	let batchCalls = 0
+	db.batch = async (statements) => {
+		batchCalls++
+		return await originalBatch(statements)
+	}
+	runOrgResourceTransfer.mockReset().mockImplementationOnce(async () => {
+		await db
+			.prepare(
+				`UPDATE guest_accounts SET claim_attempt_id = ?, claim_attempt_at = ?
+				 WHERE person_id = ? AND claimed_at IS NULL`,
+			)
+			.bind('replacement-attempt', new Date().toISOString(), guest.personId)
+			.run()
+		return { outcome: 'completed', leftovers: {} }
+	})
+
+	await expect(
+		mergeGuestIntoAccount({
+			env,
+			guest,
+			target: {
+				dbUserId: 2,
+				personId: 'target-person',
+				personalOrgId: 'target-org',
+				username: 'target',
+				email: 'target@example.test',
+			},
+			baseUrl: 'https://kody.test',
+			now: start,
+		}),
+	).rejects.toMatchObject({
+		code: 'already_claimed',
+		message: 'This guest account was already claimed.',
+	})
+	expect(runOrgResourceTransfer).toHaveBeenCalledTimes(1)
+	expect(batchCalls).toBe(0)
+	expect(
+		sqlite
+			.prepare('SELECT username FROM users WHERE stable_user_id = ?')
+			.get(created.personId),
+	).toEqual({ username: created.username })
+	expect(
+		sqlite
+			.prepare(
+				'SELECT claim_attempt_id FROM guest_accounts WHERE person_id = ?',
+			)
+			.get(guest.personId),
+	).toEqual({ claim_attempt_id: 'replacement-attempt' })
+})
+
 test('a merge reservation prevents a concurrent in-place conversion', async () => {
 	const { sqlite, db, env, guest, created } = await setup()
 	expect(

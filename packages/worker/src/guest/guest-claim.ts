@@ -36,6 +36,7 @@ import {
 	guestClaimReservationStaleWindowMs,
 	guestPhase,
 	releaseGuestClaim,
+	renewGuestClaim,
 	reserveGuestClaim,
 	type GuestAccount,
 } from './guest-accounts.ts'
@@ -137,6 +138,24 @@ async function withGuestClaimReservation<T>(
 	} catch (error) {
 		await releaseGuestClaim(db, { personId, attemptId }).catch(() => false)
 		throw error
+	}
+}
+
+async function assertGuestClaimReservation(
+	db: D1Database,
+	personId: string,
+	attemptId: string,
+) {
+	const renewed = await renewGuestClaim(db, {
+		personId,
+		attemptId,
+		now: new Date().toISOString(),
+	})
+	if (!renewed) {
+		throw new GuestClaimError(
+			'already_claimed',
+			'This guest account was already claimed.',
+		)
 	}
 }
 
@@ -323,6 +342,7 @@ export async function convertGuestInPlace(
 				attemptId,
 				convertedUser: { id: user.id, username },
 			})
+			await assertGuestClaimReservation(db, guest.personId, attemptId)
 			const results = await db.batch([...statements, ...conversion.statements])
 			if (
 				(results[0]?.meta.changes ?? 0) === 0 ||
@@ -379,6 +399,7 @@ async function renameClashingPackages(
 	db: D1Database,
 	fromOrgId: string,
 	toOrgId: string,
+	beforeWrite: () => Promise<void>,
 ) {
 	const clashes = await db
 		.prepare(
@@ -403,6 +424,7 @@ async function renameClashingPackages(
 				.bind(candidate, fromOrgId, toOrgId)
 				.first<{ present: number }>()
 			if (taken) continue
+			await beforeWrite()
 			await db
 				.prepare(
 					`UPDATE saved_packages SET kody_id = ? WHERE id = ? AND deleted_at IS NULL`,
@@ -416,7 +438,12 @@ async function renameClashingPackages(
 	return renamed
 }
 
-async function moveMemories(env: Env, fromOrgId: string, toOrgId: string) {
+async function moveMemories(
+	env: Env,
+	fromOrgId: string,
+	toOrgId: string,
+	beforeWrite: () => Promise<void>,
+) {
 	const db = env.APP_DB
 	const rows = await db
 		.prepare(
@@ -424,6 +451,7 @@ async function moveMemories(env: Env, fromOrgId: string, toOrgId: string) {
 		)
 		.bind(fromOrgId)
 		.all<McpMemoryRow>()
+	await beforeWrite()
 	await db.batch([
 		db
 			.prepare(
@@ -437,8 +465,10 @@ async function moveMemories(env: Env, fromOrgId: string, toOrgId: string) {
 			.bind(toOrgId, fromOrgId),
 	])
 	for (const row of rows.results ?? []) {
+		await beforeWrite()
 		try {
 			await deleteMemoryVector(env, row.id)
+			await beforeWrite()
 			await upsertMemoryVector(env, {
 				memoryId: row.id,
 				userId: toOrgId as never,
@@ -447,13 +477,19 @@ async function moveMemories(env: Env, fromOrgId: string, toOrgId: string) {
 				embedText: buildMemoryEmbedTextFromRow(row),
 			})
 		} catch (error) {
+			if (error instanceof GuestClaimError) throw error
 			console.warn('guest-claim-memory-vector-move-failed', error)
 		}
 	}
 	return rows.results?.length ?? 0
 }
 
-async function moveRunHistory(env: Env, fromOrgId: string, toOrgId: string) {
+async function moveRunHistory(
+	env: Env,
+	fromOrgId: string,
+	toOrgId: string,
+	beforeWrite: () => Promise<void>,
+) {
 	const from = runLogRpc({ env, userId: fromOrgId as never })
 	const to = runLogRpc({ env, userId: toOrgId as never })
 	let afterId: string | null = null
@@ -461,6 +497,7 @@ async function moveRunHistory(env: Env, fromOrgId: string, toOrgId: string) {
 	for (let page = 0; page < 400; page++) {
 		const batch = await from.exportRunHistoryPage({ afterId, limit: 50 })
 		if (batch.runs.length > 0) {
+			await beforeWrite()
 			moved += (await to.importRunHistory(batch)).imported
 		}
 		if (!batch.nextAfterId) break
@@ -522,13 +559,16 @@ export async function mergeGuestIntoAccount(
 				db,
 				fromOrgId,
 				toOrgId,
+				() => assertGuestClaimReservation(db, guest.personId, attemptId),
 			)
-			await db
+			const updateEnablements = db
 				.prepare(
 					`UPDATE enablements SET enabler_user_id = ? WHERE enabler_user_id = ?`,
 				)
 				.bind(target.personId, guest.personId)
-				.run()
+			await assertGuestClaimReservation(db, guest.personId, attemptId)
+			await updateEnablements.run()
+			await assertGuestClaimReservation(db, guest.personId, attemptId)
 			const transfer = await runOrgResourceTransfer({
 				db,
 				effects: defaultOrgTransferEffects({
@@ -565,8 +605,13 @@ export async function mergeGuestIntoAccount(
 					'Kody moved part of this guest account but not all of it. Nothing was deleted. Try the claim again.',
 				)
 			}
-			await moveMemories(env, fromOrgId, toOrgId)
-			await moveRunHistory(env, fromOrgId, toOrgId).catch((error: unknown) => {
+			await moveMemories(env, fromOrgId, toOrgId, () =>
+				assertGuestClaimReservation(db, guest.personId, attemptId),
+			)
+			await moveRunHistory(env, fromOrgId, toOrgId, () =>
+				assertGuestClaimReservation(db, guest.personId, attemptId),
+			).catch((error: unknown) => {
+				if (error instanceof GuestClaimError) throw error
 				console.error('guest-claim-run-history-move-failed', error)
 				throw new GuestClaimError(
 					'merge_blocked',
@@ -627,6 +672,7 @@ export async function mergeGuestIntoAccount(
 				intoPersonId: target.personId,
 				intoOrgId: toOrgId,
 			})
+			await assertGuestClaimReservation(db, guest.personId, attemptId)
 			const results = await db.batch([...statements, ...conversion.statements])
 			if (
 				(results[statements.length + conversion.claimStatementIndex]?.meta

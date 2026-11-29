@@ -232,6 +232,20 @@ export async function reserveGuestClaim(
 	return (result.meta.changes ?? 0) > 0
 }
 
+export async function renewGuestClaim(
+	db: D1Database,
+	input: { personId: string; attemptId: string; now: string },
+): Promise<boolean> {
+	const result = await db
+		.prepare(
+			`UPDATE guest_accounts SET claim_attempt_at = ?
+			 WHERE person_id = ? AND claim_attempt_id = ? AND claimed_at IS NULL`,
+		)
+		.bind(input.now, input.personId, input.attemptId)
+		.run()
+	return (result.meta.changes ?? 0) > 0
+}
+
 export async function releaseGuestClaim(
 	db: D1Database,
 	input: { personId: string; attemptId: string },
