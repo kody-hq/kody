@@ -202,3 +202,15 @@ test('publishedPackageArtifactTargetInputsChanged rebuilds when a browser .wasm?
 		}),
 	).toBe(true)
 })
+
+test('collectPublishedPackageArtifactInputPaths does not mistake a script for an absent .wasm?url binary', async () => {
+	const paths = await collectPublishedPackageArtifactInputPaths({
+		files: {
+			'package.json': packageJson,
+			'src/a.ts': "import url from './engine.wasm?url'\nexport default url\n",
+			'src/engine.wasm.ts': "import 'cloudflare:workers'\n",
+		},
+		entryPoint: 'src/a.ts',
+	})
+	expect([...paths].sort()).toEqual(['package.json', 'src/a.ts'])
+})

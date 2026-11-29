@@ -153,13 +153,19 @@ export async function collectReachableSourceFilePaths(input: {
 				}
 				continue
 			}
+			// A browser `./x.wasm?url` import still reads `./x.wasm`.
+			const specifier = node.specifier.replace(/\.wasm\?url$/, '.wasm')
 			const localPath = resolveLocalImportPath({
 				files: input.files,
 				fromPath: filePath,
-				// A browser `./x.wasm?url` import still reads `./x.wasm`.
-				specifier: node.specifier.replace(/\.wasm\?url$/, '.wasm'),
+				specifier,
 			})
-			if (localPath && !reachable.has(localPath)) {
+			if (
+				localPath &&
+				// A Wasm import never reaches a script such as `x.wasm.ts`.
+				(!specifier.endsWith('.wasm') || localPath.endsWith('.wasm')) &&
+				!reachable.has(localPath)
+			) {
 				stack.push(localPath)
 			}
 		}
