@@ -1,3 +1,5 @@
+import { effectRoute } from '../effect-route.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { createFileRoute } from '@tanstack/react-router'
 import { createElement } from 'react'
 import { staticDocumentHead } from '../components/document-head.ts'
@@ -12,9 +14,11 @@ import { PackageAppDeviceSignInPage } from '../pages/package-app-device-sign-in.
 export const Route = createFileRoute('/oauth/package-app/device')({
 	server: {
 		handlers: {
-			GET: packageAppDeviceSignInDocument,
-			HEAD: packageAppDeviceSignInDocument,
-			POST: packageAppDeviceSignInPost,
+			GET: ({ request, next }) =>
+				runEdge(packageAppDeviceSignInDocument({ request, next })),
+			HEAD: ({ request, next }) =>
+				runEdge(packageAppDeviceSignInDocument({ request, next })),
+			POST: effectRoute(packageAppDeviceSignInPost),
 			PUT: rejectPackageAppDeviceMethod,
 			PATCH: rejectPackageAppDeviceMethod,
 			DELETE: rejectPackageAppDeviceMethod,

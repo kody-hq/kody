@@ -1,7 +1,6 @@
 // effect-edge: anonymous document cache render callback
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { anonymousDocumentCachePolicy } from '../document-cache-policy.ts'
 import {
 	getResponseHeaders,
@@ -22,9 +21,11 @@ export const serveNativeDocument = Effect.fn(
 			new Error('Document cache requires its request nonce'),
 		)
 	const env = getStartRequestEnv()
-	const router = yield* legacy('getRouterInstance', () =>
-		Promise.resolve(getRouterInstance()),
-	)
+	const router = yield* // effect-check: allow TanStack router getter may resolve asynchronously.
+		Effect.tryPromise({
+			try: () => Promise.resolve(getRouterInstance()),
+			catch: (cause) => cause,
+		})
 	const policy = anonymousDocumentCachePolicy(
 		router,
 		new URL(request.url).pathname,
@@ -41,10 +42,12 @@ export const serveNativeDocument = Effect.fn(
 			() =>
 				runEdge(
 					Effect.gen(function* () {
-						source = yield* legacy('document-cache.next', () => next())
+						const sourceResponse = yield* // effect-check: allow TanStack route continuation returns a Promise.
+							Effect.tryPromise({ try: next, catch: (cause) => cause })
+						source = sourceResponse
 						const response = secureNativeResponse(
 							request,
-							source,
+							sourceResponse,
 							env,
 							context.nonce,
 							context.documentFailure,

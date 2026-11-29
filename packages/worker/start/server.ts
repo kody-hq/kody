@@ -1,7 +1,11 @@
 // effect-edge: TanStack Start streaming callback
+import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { getGlobalStartContext } from '@tanstack/react-start'
 import type {} from './request-context.ts'
 import {
@@ -39,9 +43,11 @@ const startHandler = createStartHandler((context) =>
 			)
 			const status = denied ? 403 : getResponseStatus()
 			if (!denied) logDocumentErrors(context.router.state.matches)
-			const result = yield* legacy('defaultStreamHandler', () =>
-				Promise.resolve(defaultStreamHandler(context)),
-			)
+			const result = yield* outbound(
+				'server.defaultStreamHandler',
+				() => defaultStreamHandler(context),
+				{ timeout: Duration.infinity },
+			).pipe(Effect.mapError(outboundCause))
 			const response = result instanceof Response ? result : result.response
 			if (status === 200 || (response.status !== 200 && !denied)) return result
 			const withStatus = new Response(response.body, {
@@ -65,7 +71,10 @@ export const renderNativeDocument = Effect.fn('server.renderNativeDocument')(
 		const response = yield* pushServerTiming(
 			getRequestContext(request)?.serverTiming,
 			'ssr',
-			() => legacy('startHandler', () => Promise.resolve(renderStart())),
+			() =>
+				outbound('server.renderStart', renderStart, {
+					timeout: Duration.infinity,
+				}).pipe(Effect.mapError(outboundCause)),
 		)
 		function renderStart() {
 			return startHandler(request, {

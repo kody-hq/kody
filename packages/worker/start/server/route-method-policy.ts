@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getRouterInstance } from '@tanstack/react-start'
 import { allowReplicaReads } from '../../src/d1-replica-reads.ts'
 import {
@@ -11,9 +10,11 @@ export const rejectUnsupportedRouteMethod = Effect.fn(
 	'route-method-policy.rejectUnsupportedRouteMethod',
 )(function* (request: Request) {
 	const method = request.method.toUpperCase()
-	const router = yield* legacy('getRouterInstance', () =>
-		Promise.resolve(getRouterInstance()),
-	)
+	const router = yield* // effect-check: allow TanStack router getter may resolve asynchronously.
+		Effect.tryPromise({
+			try: () => Promise.resolve(getRouterInstance()),
+			catch: (cause) => cause,
+		})
 	const [, params, route] = router.getMatchedRoutes(
 		new URL(request.url).pathname,
 	)

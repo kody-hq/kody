@@ -203,7 +203,7 @@ export type RunPackageEventTools = {
 	dispatch: (
 		input: PackageEventDispatchInput,
 		emittingPackageId: string | null,
-	) => Promise<unknown>
+	) => Effect.Effect<unknown, unknown>
 }
 
 export type PackageWorkflowTools = {

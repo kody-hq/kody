@@ -61,10 +61,17 @@ const highlightTokenCache = () =>
 		timeout: Duration.infinity,
 	})
 
+const highlightCacheRequestEffect = (snippets: Array<HighlightSnippet>) =>
+	// effect-check: allow WebCrypto digest computes a local cache key.
+	Effect.tryPromise({
+		try: () => highlightCacheRequest(snippets),
+		catch: (cause) => cause,
+	})
+
 const readCachedResults = Effect.fn('highlight.readCachedResults')(
 	function* (snippets: Array<HighlightSnippet>) {
 		const cache = yield* highlightTokenCache()
-		const key = yield* highlightCacheRequest(snippets)
+		const key = yield* highlightCacheRequestEffect(snippets)
 		const cached = yield* outbound(
 			'highlight.matchTokenCache',
 			() => cache.match(key),
@@ -92,7 +99,7 @@ const writeCachedResults = Effect.fn('highlight.writeCachedResults')(
 		results: Array<HighlightedCode>,
 	) {
 		const cache = yield* highlightTokenCache()
-		const key = yield* highlightCacheRequest(snippets)
+		const key = yield* highlightCacheRequestEffect(snippets)
 		const response = new Response(JSON.stringify({ results }), {
 			headers: {
 				'content-type': 'application/json',

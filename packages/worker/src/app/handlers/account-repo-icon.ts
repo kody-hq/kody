@@ -51,8 +51,7 @@ export function createAccountRepoIconHandler(env: Env) {
 					includePackageAppIcon: false,
 					cacheControl: ownerIdentityIconCacheControl,
 					isServableCommit: () =>
-						runEdge(
-							Effect.gen(function* () {
+						Effect.gen(function* () {
 								const current = yield* getEntitySourceByEntity(env.APP_DB, {
 											userId: repo.userId,
 											entityKind: 'repo',
@@ -63,7 +62,6 @@ export function createAccountRepoIconHandler(env: Env) {
 									identityIconCommitForSource(current) === params.iconCommit
 								)
 							}),
-						),
 					logLabel: 'repo-identity-icon',
 				})
 			}),

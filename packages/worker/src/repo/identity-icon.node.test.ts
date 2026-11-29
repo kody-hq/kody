@@ -167,7 +167,7 @@ test('getIdentityIconObject prefers .kody/icon and skips package-app icons unles
 			ownerUserId: ownerIdFromStored('user-1'),
 			leafName: 'notes',
 			includePackageAppIcon: true,
-			isServableCommit: async () => true,
+			isServableCommit: () => Effect.succeed(true),
 		}),
 	)
 
@@ -194,7 +194,7 @@ test('getIdentityIconObject prefers .kody/icon and skips package-app icons unles
 			ownerUserId: ownerIdFromStored('user-1'),
 			leafName: 'plain-repo',
 			includePackageAppIcon: false,
-			isServableCommit: async () => true,
+			isServableCommit: () => Effect.succeed(true),
 		}),
 	)
 	const [lookup] = mocks.readFirstArtifactFileAtCommit.mock.calls[0] as [

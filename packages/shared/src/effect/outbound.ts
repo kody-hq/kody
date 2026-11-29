@@ -104,3 +104,11 @@ export const queueSend = <A>(
 	evaluate: (signal: AbortSignal) => PromiseLike<A> | A,
 ): Effect.Effect<A, OutboundCallError> =>
 	withDeadline('queueSend', operation, evaluate)
+
+export const workflowCall = <A>(
+	operation: string,
+	evaluate: (signal: AbortSignal) => PromiseLike<A> | A,
+): Effect.Effect<A, unknown> =>
+	withDeadline('workflow', operation, evaluate).pipe(
+		Effect.mapError(outboundCause),
+	)

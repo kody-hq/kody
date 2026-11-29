@@ -1,3 +1,4 @@
+import { effectRoute } from '../effect-route.ts'
 /** @jsxImportSource @emotion/react */
 import { createFileRoute } from '@tanstack/react-router'
 import { loadGuestClaimPage } from '#start/server/guest-claim'
@@ -10,7 +11,7 @@ import { GuestClaimRoute } from '../pages/guest-claim.tsx'
 export const Route = createFileRoute('/claim/$code')({
 	server: {
 		handlers: {
-			POST: handleGuestClaimPost,
+			POST: effectRoute(handleGuestClaimPost),
 			PUT: rejectGuestClaimMethod,
 			PATCH: rejectGuestClaimMethod,
 			DELETE: rejectGuestClaimMethod,

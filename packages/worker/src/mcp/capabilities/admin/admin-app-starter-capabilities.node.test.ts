@@ -1,6 +1,6 @@
+import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type * as Effect from 'effect/Effect'
 import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edge.ts'
-import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -76,11 +76,9 @@ async function captureFailure(run: () => Effect.Effect<unknown, unknown>) {
 test('adding an existing starter returns a 409 caller error and skips Sentry', async () => {
 	const ctx = createStarterContext()
 	const { error } = await captureFailure(() =>
-		Effect.runPromise(
-			adminAppStarterAddCapability.handler(
-				{ package: '@kody/example-habit-log' },
-				ctx,
-			),
+		adminAppStarterAddCapability.handler(
+			{ package: '@kody/example-habit-log' },
+			ctx,
 		),
 	)
 	expect(error).toBeInstanceOf(AppStarterError)
@@ -99,28 +97,22 @@ test('other starter refusals reach the caller with their message and skip Sentry
 	const cases = [
 		{
 			run: () =>
-				Effect.runPromise(
-					adminAppStarterAddCapability.handler({ package: '@other/app' }, ctx),
-				),
+				adminAppStarterAddCapability.handler({ package: '@other/app' }, ctx),
 			status: 400,
 			message: 'Starters are packages in the @kody org. Enter @kody/app.',
 		},
 		{
 			run: () =>
-				Effect.runPromise(
-					adminAppStarterAddCapability.handler(
-						{ package: '@kody/missing' },
-						ctx,
-					),
+				adminAppStarterAddCapability.handler(
+					{ package: '@kody/missing' },
+					ctx,
 				),
 			status: 404,
 			message: '@kody/missing was not found.',
 		},
 		{
 			run: () =>
-				Effect.runPromise(
-					adminAppStarterAddCapability.handler({ package: '@kody/draft' }, ctx),
-				),
+				adminAppStarterAddCapability.handler({ package: '@kody/draft' }, ctx),
 			status: 400,
 			message: expect.stringMatching(
 				/^@kody\/draft is not a valid starter\. Fix these fields:\n.*kody\.starter/,
@@ -128,22 +120,18 @@ test('other starter refusals reach the caller with their message and skip Sentry
 		},
 		{
 			run: () =>
-				Effect.runPromise(
-					adminAppStarterUpdateCapability.handler(
-						{ package_id: 'pkg-draft', enabled: false },
-						ctx,
-					),
+				adminAppStarterUpdateCapability.handler(
+					{ package_id: 'pkg-draft', enabled: false },
+					ctx,
 				),
 			status: 404,
 			message: 'That starter is not on the list.',
 		},
 		{
 			run: () =>
-				Effect.runPromise(
-					adminAppStarterRemoveCapability.handler(
-						{ package_id: 'pkg-draft' },
-						ctx,
-					),
+				adminAppStarterRemoveCapability.handler(
+					{ package_id: 'pkg-draft' },
+					ctx,
 				),
 			status: 404,
 			message: 'That starter is not on the list.',
@@ -155,9 +143,7 @@ test('other starter refusals reach the caller with their message and skip Sentry
 		expect(error).toMatchObject({ status, message })
 	}
 	const invalid = await captureFailure(() =>
-		Effect.runPromise(
-			adminAppStarterAddCapability.handler({ package: '@kody/draft' }, ctx),
-		),
+		adminAppStarterAddCapability.handler({ package: '@kody/draft' }, ctx),
 	)
 	expect(invalid.error).toMatchObject({
 		fieldErrors: expect.arrayContaining([

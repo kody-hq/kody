@@ -1,5 +1,3 @@
-// effect-edge: package artifact builder callbacks must return Promises
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	outbound,
 	outboundCause,
@@ -169,7 +167,7 @@ const readTargetModules = Effect.fn(
 	return modules
 })
 
-type UploadedTargetBundle = Awaited<
+type UploadedTargetBundle = Effect.Success<
 	ReturnType<PublishedPackageArtifactBuilders['buildModuleBundle']>
 >
 
@@ -187,8 +185,7 @@ export function createUploadedTargetBuilders(
 	const fromUpload =
 		(bundleKind: PublishedPackageArtifactBuildTarget['bundleKind']) =>
 		({ entryPoint }: { entryPoint: string }) =>
-			runEdge(
-				Effect.gen(function* () {
+			Effect.gen(function* () {
 					for (const [target, bundle] of prepared) {
 						if (
 							target.bundleKind === bundleKind &&
@@ -202,8 +199,7 @@ export function createUploadedTargetBuilders(
 							`no verified ${bundleKind} upload for "${entryPoint}".`,
 						),
 					)
-				}),
-			)
+				})
 	return {
 		buildAppBundle: fromUpload('app'),
 		buildAppClientBundle: fromUpload('app-client'),
@@ -368,7 +364,7 @@ export const persistUploadedPublishBuild = Effect.fn(
 			const bucket = input.env.REPO_SESSION_BLOBS
 			const prepared = new Map<
 				PublishedPackageArtifactBuildTarget,
-				Awaited<
+				Effect.Success<
 					ReturnType<PublishedPackageArtifactBuilders['buildModuleBundle']>
 				>
 			>()

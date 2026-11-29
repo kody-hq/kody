@@ -301,7 +301,7 @@ function publish(
 		sourceId: 'source-1',
 		userId: ownerIdFromStored('user-1'),
 		newCommit: 'commit-new',
-		isFastForward: async () => true,
+		isFastForward: () => Effect.succeed(true),
 		workspace: {
 			readFile: vi.fn(async () => '{}'),
 			glob: vi.fn(async () => []),
@@ -495,9 +495,10 @@ test('returns no-op when commit is already current', async () => {
 		publish({
 			newCommit: 'commit-old',
 			files: {},
-			isFastForward: async () => {
-				throw new Error('must not check ancestry when already published')
-			},
+			isFastForward: () =>
+				Effect.fail(
+					new Error('must not check ancestry when already published'),
+				),
 		}),
 	).resolves.toEqual(alreadyPublished)
 	expect(mockModule.runRepoChecks).not.toHaveBeenCalled()
@@ -704,7 +705,7 @@ test('non-fast-forward publish requires allowForce, destructive confirmation, an
 	setupPublish()
 	const rewrite = {
 		newCommit: 'commit-rewritten',
-		isFastForward: async () => false,
+		isFastForward: () => Effect.succeed(false),
 	}
 
 	await expect(publish({ ...rewrite, files: {} })).resolves.toMatchObject({
@@ -755,8 +756,8 @@ test('rechecks fast-forward against the latest source row before publishing', as
 	await expect(
 		publish({
 			files: {},
-			isFastForward: async ({ previousCommit }) =>
-				previousCommit === 'commit-old',
+			isFastForward: ({ previousCommit }) =>
+				Effect.succeed(previousCommit === 'commit-old'),
 		}),
 	).resolves.toMatchObject({
 		status: 'not_fast_forward',

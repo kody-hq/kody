@@ -1,6 +1,5 @@
 // effect-edge: timePublishExternalPushPhase callback requires Promise
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
@@ -310,13 +309,18 @@ function sourceFilesAsyncIterable(
 	}
 }
 
+const hostRepoOperation = <A>(
+	evaluate: () => PromiseLike<A>,
+): Effect.Effect<A, unknown> =>
+	// effect-check: allow Host-side workspace and bundler APIs are not outbound Worker calls.
+	Effect.tryPromise({ try: evaluate, catch: (cause) => cause })
+
 const loadWorkerBundlerSnapshotTools = Effect.fn(
 	'repo.loadWorkerBundlerSnapshotTools',
 )(function* () {
 	// Keep the experimental bundler out of the Worker's top-level deploy graph.
-	const { createFileSystemSnapshot } = yield* legacy(
-		'worker.importWorkerBundler',
-		() => importWorkerBundler(),
+	const { createFileSystemSnapshot } = yield* hostRepoOperation(() =>
+		importWorkerBundler(),
 	)
 	return {
 		createFileSystemSnapshot,
@@ -326,9 +330,8 @@ const loadWorkerBundlerSnapshotTools = Effect.fn(
 const loadWorkerBundlerTypescriptTools = Effect.fn(
 	'repo.loadWorkerBundlerTypescriptTools',
 )(function* () {
-	const { createTypescriptLanguageService } = yield* legacy(
-		'worker.importWorkerBundlerTypescript',
-		() => importWorkerBundlerTypescript(),
+	const { createTypescriptLanguageService } = yield* hostRepoOperation(() =>
+		importWorkerBundlerTypescript(),
 	)
 	return {
 		createTypescriptLanguageService,
@@ -442,17 +445,13 @@ const collectWorkspaceSnapshotFiles = Effect.fn(
 		input.applyKodyIgnore === false
 			? null
 			: createKodyIgnoreMatcher(
-					yield* legacy('repo.workspace.readFile', () =>
-						input.workspace.readFile(
+					yield* hostRepoOperation(() => input.workspace.readFile(
 							normalizedRoot === ''
 								? kodyIgnoreFileName
 								: `${normalizedRoot}/${kodyIgnoreFileName}`,
-						),
-					),
+						)),
 				)
-	const files = yield* legacy('repo.workspace.glob', () =>
-		input.workspace.glob(pattern),
-	)
+	const files = yield* hostRepoOperation(() => input.workspace.glob(pattern))
 	const collected: Record<string, string> = {}
 	let fileCount = 0
 	let totalBytes = 0
@@ -470,7 +469,7 @@ const collectWorkspaceSnapshotFiles = Effect.fn(
 			input.onKodyIgnored?.(relativePath)
 			continue
 		}
-		const content = yield* legacy('repo.workspace.readFile', () =>
+		const content = yield* hostRepoOperation(() =>
 			input.workspace.readFile(file.path),
 		)
 		if (content == null) continue
@@ -478,9 +477,7 @@ const collectWorkspaceSnapshotFiles = Effect.fn(
 		// blobs lossily, so re-encoding the string can overstate a binary
 		// file's size by up to 3x.
 		const stats = input.workspace.stat
-			? yield* legacy('repo.workspace.stat', () =>
-					input.workspace.stat!(file.path),
-				)
+			? yield* hostRepoOperation(() => input.workspace.stat!(file.path))
 			: null
 		const fileBytes = stats?.size ?? encoder.encode(content).byteLength
 		fileCount += 1
@@ -572,7 +569,7 @@ const createRepoChecksTypescriptLanguageService = Effect.fn(
 > {
 	const { createTypescriptLanguageService } =
 		yield* loadWorkerBundlerTypescriptTools()
-	return yield* legacy('worker-bundler.createTypescriptLanguageService', () =>
+	return yield* hostRepoOperation(() =>
 		createTypescriptLanguageService({
 			fileSystem: input.fileSystem,
 		}),
@@ -1556,9 +1553,8 @@ export const runPackageTypecheckLanguageService = Effect.fn(
 	targets: Array<PackageTypecheckTarget>
 }): Effect.fn.Return<{ ok: boolean; message: string }, unknown> {
 	const { createFileSystemSnapshot } = yield* loadWorkerBundlerSnapshotTools()
-	const snapshot = yield* legacy(
-		'worker-bundler.createFileSystemSnapshot',
-		() => createFileSystemSnapshot(sourceFilesAsyncIterable(input.sourceFiles)),
+	const snapshot = yield* hostRepoOperation(() =>
+		createFileSystemSnapshot(sourceFilesAsyncIterable(input.sourceFiles)),
 	)
 	const typecheckFileSystem = createRepoChecksFileSystem({
 		fileSystem: snapshot,
@@ -2088,7 +2084,7 @@ export const runRepoChecks = Effect.fn('repo.runRepoChecks')(function* (input: {
 	 */
 	followCapabilityImports?: boolean
 }): Effect.fn.Return<RepoCheckRunResult, unknown> {
-	const manifestContent = yield* legacy('repo.workspace.readFile', () =>
+	const manifestContent = yield* hostRepoOperation(() =>
 		input.workspace.readFile(input.manifestPath),
 	)
 	if (manifestContent == null) {
@@ -2384,9 +2380,8 @@ export const runRepoChecks = Effect.fn('repo.runRepoChecks')(function* (input: {
 	const lintCheck = yield* buildLintCheck(sourceFiles)
 	if (input.onStep) yield* input.onStep('bundle')
 	const { createFileSystemSnapshot } = yield* loadWorkerBundlerSnapshotTools()
-	const snapshot = yield* legacy(
-		'worker-bundler.createFileSystemSnapshot',
-		() => createFileSystemSnapshot(sourceFilesAsyncIterable(sourceFiles)),
+	const snapshot = yield* hostRepoOperation(() =>
+		createFileSystemSnapshot(sourceFilesAsyncIterable(sourceFiles)),
 	)
 
 	const packageJson = snapshot.read('package.json')

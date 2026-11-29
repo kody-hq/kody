@@ -1,3 +1,5 @@
+import { effectRoute } from '../effect-route.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { createFileRoute } from '@tanstack/react-router'
 import { staticDocumentHead } from '../components/document-head.ts'
 import {
@@ -12,9 +14,11 @@ import { createElement } from 'react'
 export const Route = createFileRoute('/oauth/package-app/authorize')({
 	server: {
 		handlers: {
-			GET: packageAppOauthAuthorizeDocument,
-			HEAD: packageAppOauthAuthorizeDocument,
-			POST: packageAppOauthAuthorizePost,
+			GET: ({ request, next }) =>
+				runEdge(packageAppOauthAuthorizeDocument({ request, next })),
+			HEAD: ({ request, next }) =>
+				runEdge(packageAppOauthAuthorizeDocument({ request, next })),
+			POST: effectRoute(packageAppOauthAuthorizePost),
 			PUT: rejectPackageAppOauthMethod,
 			PATCH: rejectPackageAppOauthMethod,
 			DELETE: rejectPackageAppOauthMethod,

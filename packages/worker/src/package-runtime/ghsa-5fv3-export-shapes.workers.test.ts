@@ -312,8 +312,7 @@ test(
 	async () => {
 		const { userId } = await setupVault()
 		const seen = installFakeUpstream()
-		const run = await runEdge(
-			await runModule(userId, {
+		const run = await runModule(userId, {
 				'entry.ts': `import { Waker } from 'kody:@fixture/vault'
 import { kody } from 'kody:runtime'
 ${importerHelpers}
@@ -328,8 +327,7 @@ export default async function main() {
 	const outcomes = await Promise.all(attempts)
 	return { legit, outcomes }
 }`,
-			}),
-		)
+			})
 		expect(run.error).toBeUndefined()
 		expectVaultOnly({
 			seen,
@@ -346,8 +344,7 @@ test(
 	async () => {
 		const { userId } = await setupVault()
 		const seen = installFakeUpstream()
-		const run = await runEdge(
-			await runModule(userId, {
+		const run = await runModule(userId, {
 				'entry.ts': `import { wakeLater } from 'kody:@fixture/vault'
 import { kody } from 'kody:runtime'
 ${importerHelpers}
@@ -361,8 +358,7 @@ export default async function main() {
 	const outcomes = await Promise.all(attempts)
 	return { legit, outcomes }
 }`,
-			}),
-		)
+			})
 		expect(run.error).toBeUndefined()
 		expectVaultOnly({
 			seen,
@@ -391,8 +387,7 @@ test(
 			dependencies: { '@fixture/relay': '*' },
 		})
 		const seen = installFakeUpstream()
-		const run = await runEdge(
-			await runModule(userId, {
+		const run = await runModule(userId, {
 				'entry.ts': `import { wake } from 'kody:@fixture/front'
 import { kody } from 'kody:runtime'
 ${importerHelpers}
@@ -408,8 +403,7 @@ export default async function main() {
 	const outcomes = await Promise.all(attempts)
 	return { legit, outcomes }
 }`,
-			}),
-		)
+			})
 		expect(run.error).toBeUndefined()
 		expectVaultOnly({
 			seen,

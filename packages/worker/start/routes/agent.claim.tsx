@@ -1,3 +1,4 @@
+import { effectRoute } from '../effect-route.ts'
 /** @jsxImportSource @emotion/react */
 import { staticDocumentHead } from '../components/document-head.ts'
 import { createFileRoute } from '@tanstack/react-router'
@@ -11,7 +12,7 @@ import { AgentClaimRoute } from '../pages/agent-claim.tsx'
 export const Route = createFileRoute('/agent/claim')({
 	server: {
 		handlers: {
-			POST: handleAgentClaimPost,
+			POST: effectRoute(handleAgentClaimPost),
 			PUT: rejectAgentClaimMethod,
 			PATCH: rejectAgentClaimMethod,
 			DELETE: rejectAgentClaimMethod,

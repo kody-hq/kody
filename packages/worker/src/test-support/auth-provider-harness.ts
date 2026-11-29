@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { startWebsiteOAuth } from '#worker/identity/oauth-start-operation.ts'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -30,7 +31,7 @@ export async function seedUser(
 		emailVerified?: boolean
 	},
 ) {
-	const passwordHash = await createPasswordHash('test-password')
+	const passwordHash = await runEdge(createPasswordHash('test-password'))
 	const stableUserId =
 		input.stableUserId ?? testStableUserIdFromEmail(input.email)
 	const verifiedAt = input.emailVerified ? 'CURRENT_TIMESTAMP' : 'NULL'
@@ -109,13 +110,15 @@ export async function startProviderFlow(
 	provider: string,
 	url: string,
 ) {
-	const startResponse = await startWebsiteOAuth({
-		env,
-		provider,
-		url: new URL(url),
-		request: new Request(url),
-		body: {},
-	})
+	const startResponse = await runEdge(
+		startWebsiteOAuth({
+			env,
+			provider,
+			url: new URL(url),
+			request: new Request(url),
+			body: {},
+		}),
+	)
 	expect(startResponse.status).toBe(200)
 	if (!('authorizeUrl' in startResponse.data))
 		throw new Error('Expected OAuth authorization URL')

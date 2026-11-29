@@ -244,14 +244,12 @@ function relayAuthorization(seen: Array<Seen>, path: string) {
 test('a direct call of the owning package export from ad hoc code acts as that package (pre-fix bundle)', async () => {
 	const { userId } = await setupRelay()
 	const seen = installFakeUpstream()
-	const result = await runEdge(
-		await runModule(userId, {
+	const result = await runModule(userId, {
 			'entry.ts': `import { wake } from 'kody:@fixture/relay'
 export default async function main() {
 	return await wake('direct')
 }`,
-		}),
-	)
+		})
 	expect(result.error, JSON.stringify(result.error)).toBeUndefined()
 	expect(relayAuthorization(seen, 'direct')).toBe(`Bearer ${DUMMY_SECRET}`)
 	expect(JSON.stringify(result.result)).not.toContain(DUMMY_SECRET)
@@ -279,8 +277,7 @@ test('a cross-package kody:@ import uses the dependency package-scoped secret (p
 	})
 	void relay
 	const seen = installFakeUpstream()
-	const result = await runEdge(
-		await runModule(
+	const result = await runModule(
 			userId,
 			{
 				'package.json': manifest(
@@ -310,8 +307,7 @@ export default async function main() {
 }`,
 			},
 			{ asPackage: front },
-		),
-	)
+		)
 	expect(result.error, JSON.stringify(result.error)).toBeUndefined()
 	expect(relayAuthorization(seen, 'cross')).toBe(`Bearer ${DUMMY_SECRET}`)
 	const leaked = seen.filter(

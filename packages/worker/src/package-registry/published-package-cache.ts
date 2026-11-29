@@ -1,4 +1,3 @@
-// effect-migration: blocked integration validation requires Promise cache callers in isolate-memo and entitlements to consume Effects
 import * as Clock from 'effect/Clock'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'

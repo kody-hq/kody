@@ -2,7 +2,6 @@
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	kv,
 	OutboundCallError,
@@ -154,9 +153,9 @@ type CheckOutcome =
 
 const runCheck = Effect.fnUntraced(function* (
 	env: BreakerEnv,
-	check: () => Promise<void>,
+	check: () => Effect.Effect<void, unknown>,
 ): Effect.fn.Return<CheckOutcome, unknown> {
-	return yield* legacy('packageAppUsage.check', check).pipe(
+	return yield* check().pipe(
 		Effect.as<CheckOutcome>({ kind: 'allow' }),
 		Effect.catch((error) =>
 			Effect.sync((): CheckOutcome => {
@@ -265,7 +264,7 @@ const closeBreaker = Effect.fnUntraced(function* (
 const checkAfterResponse = Effect.fnUntraced(function* (input: {
 	env: BreakerEnv
 	scope: string
-	check: () => Promise<void>
+	check: () => Effect.Effect<void, unknown>
 	clock: Effect.Effect<number>
 }) {
 	const outcome = yield* runCheck(input.env, input.check)
@@ -298,7 +297,7 @@ const checkAfterResponse = Effect.fnUntraced(function* (input: {
 const probe = Effect.fnUntraced(function* (input: {
 	env: BreakerEnv
 	scope: string
-	check: () => Promise<void>
+	check: () => Effect.Effect<void, unknown>
 	now: number
 }) {
 	const outcome = yield* runCheck(input.env, input.check)
@@ -344,7 +343,7 @@ export const gatePackageAppUsage = Effect.fn(
 	/** Visitor person id, or null for an anonymous visitor. */
 	actorId: string | null
 	/** The usage check; throws a usage denial when the org is over its limit. */
-	check: () => Promise<void>
+	check: () => Effect.Effect<void, unknown>
 	waitUntil: (promise: Promise<unknown>) => void
 	now?: number
 }): Effect.fn.Return<void, unknown> {

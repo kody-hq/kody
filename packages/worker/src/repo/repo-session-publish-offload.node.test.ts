@@ -554,6 +554,7 @@ function recordHeavyMocks() {
 	vi.mocked(refreshSavedPackageProjection).mockImplementation(() =>
 		Effect.sync(() => {
 			offload.record('projection')
+			return null as never
 		}),
 	)
 }

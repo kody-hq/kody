@@ -1,5 +1,3 @@
-// effect-edge: framework callbacks return Promises
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import { escapeHtml } from '@kody-internal/shared/escape-html.ts'
 import {
@@ -15,9 +13,8 @@ type HealthEnv = {
 }
 
 export function createHealthHandler(appEnv: HealthEnv) {
-	return ({ request }: { request: Request }) =>
-		runEdge(
-			Effect.sync(() => {
+	return ({ request }: { request: Request }): Effect.Effect<Response> =>
+		Effect.sync(() => {
 				const report = buildHealthReport(appEnv)
 				const commitSha = report.commitSha ?? 'unknown'
 				const headers = {
@@ -35,8 +32,7 @@ export function createHealthHandler(appEnv: HealthEnv) {
 					})
 				}
 				return Response.json(report, { headers })
-			}),
-		)
+			})
 }
 
 /** Absolute http(s) URL safe for href, otherwise null. */

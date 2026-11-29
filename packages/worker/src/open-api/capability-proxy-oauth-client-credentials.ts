@@ -1,7 +1,12 @@
 // effect-edge: the integration client accepts a fetch callback that returns a Promise
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import { executeGatewayFetch } from '#mcp/fetch-gateway.ts'
 import { capabilityProxyCredentialClientBinding } from '#worker/credentials/credential-client-handle.ts'
 import {
@@ -184,7 +189,9 @@ export const runCapabilityProxyOauthClientCredentials = Effect.fn(
 		)
 
 	// The gateway seals the token fields, so the result holds no token.
-	return yield* legacy('open-api.oauthClientCredentials', () =>
-		oauthClientCredentials(oauthInput, { fetch: gatewayFetch }),
-	)
+	return yield* outbound(
+		'capabilityProxy.oauthClientCredentials',
+		() => oauthClientCredentials(oauthInput, { fetch: gatewayFetch }),
+		{ timeout: Duration.millis(outboundTimeoutMs.http) },
+	).pipe(Effect.mapError(outboundCause))
 })

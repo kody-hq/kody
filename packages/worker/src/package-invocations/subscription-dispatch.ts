@@ -424,8 +424,7 @@ export function createRunPackageEventTools(input: {
 	})
 	return {
 		dispatch: (rawInput, emittingPackageId) =>
-			runEdge(
-				Effect.gen(function* () {
+			Effect.gen(function* () {
 					const packageId =
 						emittingPackageId?.trim() ||
 						input.runPackageContext?.packageId?.trim() ||
@@ -445,7 +444,6 @@ export function createRunPackageEventTools(input: {
 						rawInput,
 					})
 				}),
-			),
 	}
 }
 

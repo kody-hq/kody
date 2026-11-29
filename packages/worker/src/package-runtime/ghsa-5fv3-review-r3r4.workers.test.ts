@@ -38,7 +38,7 @@ import {
 
 async function runAttack(...args: Parameters<typeof prepareAttackRun>) {
 	const { seen, run } = await prepareAttackRun(...args)
-	return { seen, run: await runEdge(run) }
+	return { seen, run }
 }
 
 /**

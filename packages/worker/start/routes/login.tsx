@@ -1,3 +1,4 @@
+import { effectRoute } from '../effect-route.ts'
 /** @jsxImportSource @emotion/react */
 import { staticDocumentHead } from '../components/document-head.ts'
 import { createFileRoute } from '@tanstack/react-router'
@@ -6,7 +7,7 @@ import { LoginPage } from '../pages/login.tsx'
 import { loadAuthPage } from '#start/server/auth-page'
 import { loginDocumentPost } from '#start/server/auth-document-protocol'
 export const Route = createFileRoute('/login')({
-	server: { handlers: { POST: loginDocumentPost } },
+	server: { handlers: { POST: effectRoute(loginDocumentPost) } },
 	staticData: { anonymousDocumentCache: 'marketing', shell: { mode: 'auth' } },
 	head: staticDocumentHead('login'),
 	loaderDeps: ({ search }) => search,

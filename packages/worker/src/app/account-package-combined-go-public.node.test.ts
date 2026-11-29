@@ -38,7 +38,7 @@ async function setup() {
 	const fixture = await setupPackageCredentialMappingFixture({
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
-	const savedPackage = (await Effect.runPromise(fixture.savedPackage))!
+	const savedPackage = fixture.savedPackage!
 	const t = { ...fixture, savedPackage }
 	await t.db
 		.prepare(

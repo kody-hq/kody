@@ -1,7 +1,11 @@
 import * as DateTime from 'effect/DateTime'
+import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	applyServerTimingHeader,
 	type ServerTimingEntry,
@@ -276,9 +280,11 @@ export const runWithPackageAppResponseRewrite = Effect.fn(
 	}) => PackageAppResponseRewrite,
 ): Effect.fn.Return<Response | null, unknown> {
 	const scope: RewriteScope = { pending: new WeakMap() }
-	const response = yield* legacy('runWithPackageAppResponseRewrite.serve', () =>
-		rewriteScope.run(scope, serve),
-	)
+	const response = yield* outbound(
+		'package-app-response-rewrite.runScope',
+		() => rewriteScope.run(scope, serve),
+		{ timeout: Duration.infinity },
+	).pipe(Effect.mapError(outboundCause))
 	if (!response) return null
 	const pending = scope.pending.get(response)
 	const rewritten = yield* applyPackageAppResponseRewrite(

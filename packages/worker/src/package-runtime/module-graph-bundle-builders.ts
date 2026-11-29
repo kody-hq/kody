@@ -2,7 +2,7 @@ import {
 	outbound,
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import * as Effect from 'effect/Effect'
 import { executeModuleTarget } from '@kody-internal/shared/execute-module.ts'
 import { sha256Base64Url } from '@kody-internal/shared/sha256.ts'
@@ -219,9 +219,11 @@ const createWorkerBundle = Effect.fn(
 		bundleLabel: 'Package bundle',
 	})
 	// Keep the experimental bundler out of the Worker's top-level deploy graph.
-	const { createWorker } = yield* legacy('importWorkerBundler', () =>
-		importWorkerBundler(),
-	)
+	const { createWorker } = yield* outbound(
+		'packageBundle.importWorkerBundler',
+		() => importWorkerBundler(),
+		{ timeout: outboundTimeoutMs.durableObject },
+	).pipe(Effect.mapError(outboundCause))
 	const bundle = yield* outbound(
 		'packageBundle.createWorker',
 		() =>

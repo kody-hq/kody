@@ -3,7 +3,6 @@ import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { normalizeDeploySkewBuildId } from '#universal/deploy-skew.ts'
 import { buildSsrSentryClientConfig } from '#universal/sentry-config.ts'
 import { createServerFn } from '@tanstack/react-start'
@@ -222,14 +221,17 @@ export const loadShell = createServerFn({ method: 'GET' })
 					youtubeWatch,
 					blackFridayBanner: yield* Effect.gen(function* () {
 						const effectValue1 = yield* Clock.currentTimeMillis
-						return yield* legacy('loadBlackFridayBanner', () =>
-							loadBlackFridayBanner({
-								env,
-								user: session ? resolvedAuth.user : null,
-								organizations: session?.organizations ?? null,
-								now: new Date(effectValue1),
-							}),
-						)
+						// effect-check: allow lazily loaded server banner loader exposes a Promise API.
+						return yield* Effect.tryPromise({
+							try: () =>
+								loadBlackFridayBanner({
+									env,
+									user: session ? resolvedAuth.user : null,
+									organizations: session?.organizations ?? null,
+									now: new Date(effectValue1),
+								}),
+							catch: (cause) => cause,
+						})
 					}),
 					canonicalOrigin: getCanonicalAppBaseUrl({
 						env: appEnv,

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	runIsolatedModuleArtifactRebuild,
 	type IsolatedModuleArtifactRebuildRequest,
@@ -38,7 +39,9 @@ export function addInProcessExecuteBundleIsolates(
 						return structuredClone(
 							rebuildIsolate
 								? await rebuildIsolate(cloned)
-								: await runIsolatedModuleArtifactRebuild(env, cloned),
+								: await runEdge(
+										runIsolatedModuleArtifactRebuild(env, cloned),
+									),
 						)
 					},
 					async buildIsolatedExecuteBundle(
@@ -47,7 +50,7 @@ export function addInProcessExecuteBundleIsolates(
 						const cloned = structuredClone(input)
 						return isolate
 							? await isolate(cloned)
-							: await runIsolatedExecuteBundleBuild(env, cloned)
+							: await runEdge(runIsolatedExecuteBundleBuild(env, cloned))
 					},
 				}
 			},

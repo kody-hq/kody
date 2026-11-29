@@ -5,7 +5,6 @@ import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Short-lived signed visit ticket for one package-app request.
@@ -506,12 +505,14 @@ export const watchPackageAppVisitBody = Effect.fnUntraced(function* (
 	const watched = Option.liftThrowable(() => {
 		const reader = body.getReader()
 		return new ReadableStream<Uint8Array>({
-			pull: (controller) =>
-				runEdge(
-					Effect.gen(function* () {
-						const { done, value } = yield* legacy('visitBody.read', () =>
-							reader.read(),
-						)
+				pull: (controller) =>
+					runEdge(
+						Effect.gen(function* () {
+							const { done, value } = yield* // effect-check: allow ReadableStream reader API returns a Promise.
+								Effect.tryPromise({
+									try: () => reader.read(),
+									catch: (cause) => cause,
+								})
 						if (done) {
 							yield* settle
 							controller.close()
@@ -532,7 +533,11 @@ export const watchPackageAppVisitBody = Effect.fnUntraced(function* (
 				runEdge(
 					settle.pipe(
 						Effect.andThen(
-							legacy('visitBody.cancel', () => reader.cancel(reason)),
+							// effect-check: allow ReadableStream reader cancel API returns a Promise.
+							Effect.tryPromise({
+								try: () => reader.cancel(reason),
+								catch: (cause) => cause,
+							}),
 						),
 					),
 				),

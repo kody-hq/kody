@@ -4,11 +4,11 @@ import * as Clock from 'effect/Clock'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	OutboundCallError,
 	outboundCause,
 	r2,
+	workflowCall,
 } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -144,6 +144,10 @@ const squashCause = (cause: Cause.Cause<unknown>) => {
 	const error = Cause.squash(cause)
 	return error instanceof OutboundCallError ? outboundCause(error) : error
 }
+
+const loadHostWorkflowModule = <A>(load: () => Promise<A>) =>
+	// effect-check: allow Lazy-load host-side modules for Workflow handlers.
+	Effect.tryPromise({ try: load, catch: (cause) => cause })
 
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso)
 
@@ -896,7 +900,9 @@ function validateDynamicCallableWorkflowPayload(
 const readWorkflowInstanceSummary = Effect.fnUntraced(function* (
 	instance: WorkflowInstance,
 ): Effect.fn.Return<{ id: string; status?: string }, unknown> {
-	const status = yield* legacy('instance.status', () => instance.status())
+	const status = yield* workflowCall('package_workflows.instance_status', () =>
+		instance.status(),
+	)
 	return {
 		id: instance.id,
 		status: typeof status?.status === 'string' ? status.status : undefined,
@@ -907,7 +913,9 @@ const getExistingWorkflowInstance = Effect.fnUntraced(function* (
 	workflow: Workflow<DynamicCallableWorkflowPayload>,
 	id: string,
 ) {
-	return yield* legacy('workflow.get', () => workflow.get(id)).pipe(
+	return yield* workflowCall('package_workflows.get_instance', () =>
+		workflow.get(id),
+	).pipe(
 		Effect.flatMap(readWorkflowInstanceSummary),
 		Effect.catchCause((cause) =>
 			isMissingWorkflowInstanceError(squashCause(cause))
@@ -1587,7 +1595,7 @@ export const createDynamicCallableWorkflow = Effect.fn(
 		),
 	)
 
-	const created = yield* legacy('workflowBinding.create', () =>
+	const created = yield* workflowCall('package_workflows.create_instance', () =>
 		workflowBinding.create({
 			id,
 			params: payload,
@@ -1705,8 +1713,8 @@ export const cancelWorkflowRunForUser = Effect.fn(
 		return { outcome: 'already_terminal', run: row }
 	}
 	const workflowBinding = resolveWorkflowEngineBinding(env, row.bindingName)
-	const instance: WorkflowInstance | null = yield* legacy(
-		'workflowBinding.get',
+	const instance: WorkflowInstance | null = yield* workflowCall(
+		'package_workflows.get_instance',
 		() => workflowBinding.get(row.id),
 	).pipe(
 		Effect.catchCause((cause) =>
@@ -1718,8 +1726,9 @@ export const cancelWorkflowRunForUser = Effect.fn(
 	if (instance) {
 		// Terminate before projecting cancelled: if the run finishes first,
 		// terminate throws instead of stamping cancelled over a finished run.
-		const terminated = yield* legacy('instance.terminate', () =>
-			instance.terminate(),
+		const terminated = yield* workflowCall(
+			'package_workflows.terminate_instance',
+			() => instance.terminate(),
 		).pipe(
 			Effect.as(null),
 			Effect.catchCause((cause) =>
@@ -1727,8 +1736,8 @@ export const cancelWorkflowRunForUser = Effect.fn(
 					// Per Cloudflare WorkflowInstance.terminate (worker-configuration.d.ts):
 					// "Terminate the instance. If it is errored, terminated or complete, an
 					// error will be thrown." — that contract makes catch-and-reread correct.
-					const statusResult: { status?: string } | null = yield* legacy(
-						'instance.status',
+					const statusResult: { status?: string } | null = yield* workflowCall(
+						'package_workflows.instance_status',
 						() => instance.status(),
 					).pipe(Effect.catchCause(() => Effect.failCause(cause)))
 					const engineStatus =
@@ -2095,8 +2104,9 @@ const refreshListedWorkflowRunStatuses = Effect.fnUntraced(function* (input: {
 					input.env,
 					row.bindingName,
 				)
-				const instance = yield* legacy('workflowBinding.get', () =>
-					workflowBinding.get(row.id),
+				const instance = yield* workflowCall(
+					'package_workflows.get_instance',
+					() => workflowBinding.get(row.id),
 				).pipe(
 					Effect.catchCause((cause) =>
 						isMissingWorkflowInstanceError(squashCause(cause))
@@ -2136,7 +2146,7 @@ const stepDo = (
 	config: WorkflowStepDoConfig,
 	run: (ctx?: WorkflowStepAttemptContext) => Effect.Effect<JsonValue, unknown>,
 ) =>
-	legacy(`step.${name}`, () =>
+	workflowCall(`package_workflows.step.${name}`, () =>
 		typedStep.do(name, config, (ctx) => runEdge(run(ctx))),
 	)
 
@@ -2158,8 +2168,9 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				})
 				const runAt = new Date(payload.runAt)
 				if (runAt.getTime() > (yield* Clock.currentTimeMillis)) {
-					yield* legacy('step.sleepUntil', () =>
-						step.sleepUntil('wait until dynamic workflow runAt', runAt),
+					yield* workflowCall(
+						'package_workflows.step_sleep_until',
+						() => step.sleepUntil('wait until dynamic workflow runAt', runAt),
 					)
 				}
 				const typedStep = step as unknown as DynamicCallableWorkflowStep
@@ -2345,8 +2356,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				publishRouteStepDoConfig,
 				() =>
 					Effect.gen(function* () {
-						const { routeDurablePublishBuild } = yield* legacy(
-							'import',
+						const { routeDurablePublishBuild } = yield* loadHostWorkflowModule(
 							() => import('#worker/publish-offload/durable-publish-route.ts'),
 						)
 						return yield* Effect.gen(function* () {
@@ -2406,8 +2416,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 				publishReconciledPush,
 				readReconciledPushPublishParams,
 				reconciledPushRefusalReason,
-			} = yield* legacy(
-				'import',
+			} = yield* loadHostWorkflowModule(
 				() => import('#worker/jobs/reconciled-push-publish.ts'),
 			)
 			const params = readReconciledPushPublishParams(payload.params)
@@ -2449,7 +2458,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 		const self = this
 		return Effect.gen(function* () {
 			const { runPackageCheckWorkflow, readPackageCheckRunParams } =
-				yield* legacy('import', () => import('./package-check-run.ts'))
+				yield* loadHostWorkflowModule(() => import('./package-check-run.ts'))
 			const user = yield* resolveBackgroundMcpUser(
 				self.env.APP_DB,
 				payload.userId,
@@ -2760,8 +2769,7 @@ export class DynamicCallableWorkflowBase extends WorkflowEntrypoint<
 			}
 			// This stays lazy because run-kody-registry imports package-workflows to
 			// expose workflow helpers to executed modules.
-			const { runModuleWithRegistry } = yield* legacy(
-				'import',
+			const { runModuleWithRegistry } = yield* loadHostWorkflowModule(
 				() => import('#mcp/run-kody-registry.ts'),
 			)
 			const waitUntil = (promise: Promise<unknown>) => {

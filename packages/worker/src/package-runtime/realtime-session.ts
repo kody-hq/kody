@@ -5,7 +5,6 @@ import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { durableObject } from '@kody-internal/shared/effect/outbound.ts'
 import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import { DurableObject } from 'cloudflare:workers'
@@ -712,7 +711,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 	)
 	private connectsByIp = new Map<string, Array<number>>()
 	private publicAccessLookup: {
-		commit: Promise<string | null>
+		commit: Effect.Effect<string | null, unknown>
 		expiresAt: number
 	} | null = null
 	private cachedAppWorkerKey: string | null = null
@@ -725,8 +724,9 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 	// The worker stub itself is request-bound and must be re-acquired per
 	// event via buildPackageAppWorker, which reuses cached worker options and
 	// warm loader isolates internally.
-	private cachedAppWorkerBuildInputPromise: Promise<
-		Effect.Success<ReturnType<typeof resolvePackageAppWorkerBuildInput>>
+	private cachedAppWorkerBuildInputEffect: Effect.Effect<
+		Effect.Success<ReturnType<typeof resolvePackageAppWorkerBuildInput>>,
+		unknown
 	> | null = null
 
 	constructor(ctx: DurableObjectState, env: Env) {
@@ -868,7 +868,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			self.persistedSessionIds.clear()
 			self.cachedAppWorkerKey = null
 			self.cachedAppWorkerKeyLookup = null
-			self.cachedAppWorkerBuildInputPromise = null
+			self.cachedAppWorkerBuildInputEffect = null
 			self.publicAccessLookup = null
 			yield* durableObject('package_realtime.storage_deleteAll', () =>
 				self.ctx.storage.deleteAll(),
@@ -921,30 +921,34 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			const cacheKey = yield* self.getResolvedPackageAppWorkerCacheKey(binding)
 			if (
 				self.cachedAppWorkerKey !== cacheKey ||
-				!self.cachedAppWorkerBuildInputPromise
+				!self.cachedAppWorkerBuildInputEffect
 			) {
 				self.cachedAppWorkerKey = cacheKey
-				self.cachedAppWorkerBuildInputPromise = runEdge(
-					resolvePackageAppWorkerBuildInput({
-						env: self.env,
-						binding,
-					}).pipe(
-						Effect.tapError(() =>
-							Effect.sync(() => {
-								if (self.cachedAppWorkerKey === cacheKey) {
-									self.cachedAppWorkerKey = null
-									self.cachedAppWorkerBuildInputPromise = null
-								}
-							}),
+				Object.assign(self, {
+					cachedAppWorkerBuildInputEffect: yield* Effect.cached(
+						resolvePackageAppWorkerBuildInput({
+							env: self.env,
+							binding,
+						}).pipe(
+							Effect.tapError(() =>
+								Effect.sync(() => {
+									if (self.cachedAppWorkerKey === cacheKey) {
+										self.cachedAppWorkerKey = null
+										self.cachedAppWorkerBuildInputEffect = null
+									}
+								}),
+							),
 						),
 					),
+				})
+			}
+			const buildInputEffect = self.cachedAppWorkerBuildInputEffect
+			if (!buildInputEffect) {
+				return yield* Effect.fail(
+					new Error('Package app worker build input cache was not initialized'),
 				)
 			}
-			const buildInputPromise = self.cachedAppWorkerBuildInputPromise
-			const buildInput = yield* legacy(
-				'cachedAppWorkerBuildInput',
-				() => buildInputPromise,
-			)
+			const buildInput = yield* buildInputEffect
 			// Public sockets run only the commit the owner approved (ADR 0069).
 			if (
 				requiredCommit !== null &&
@@ -997,22 +1001,35 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 	 * same rule anonymous HTTP applies. Null when public access is off.
 	 */
 	private resolvePublicAccessCommit(binding: PackageRealtimeBindingState) {
-		const now = DateTime.nowUnsafe().epochMilliseconds
-		const cached = this.publicAccessLookup
-		if (cached && cached.expiresAt > now) return cached.commit
-		const commit = runEdge(
-			resolvePublicRealtimeCommit({ env: this.env, binding }),
-		)
-		this.publicAccessLookup = {
-			commit,
-			expiresAt: now + packageAppWorkerCacheKeyRefreshMs,
-		}
-		commit.catch(() => {
-			if (this.publicAccessLookup?.commit === commit) {
-				this.publicAccessLookup = null
+		const self = this
+		return Effect.gen(function* () {
+			const now = DateTime.nowUnsafe().epochMilliseconds
+			const cached = self.publicAccessLookup
+			if (cached && cached.expiresAt > now) return yield* cached.commit
+			let lookup:
+				| {
+						commit: Effect.Effect<string | null, unknown>
+						expiresAt: number
+				  }
+				| null = null
+			const commit = yield* Effect.cached(
+				resolvePublicRealtimeCommit({ env: self.env, binding }).pipe(
+					Effect.tapError(() =>
+						Effect.sync(() => {
+							if (self.publicAccessLookup === lookup) {
+								self.publicAccessLookup = null
+							}
+						}),
+					),
+				),
+			)
+			lookup = {
+				commit,
+				expiresAt: now + packageAppWorkerCacheKeyRefreshMs,
 			}
+			self.publicAccessLookup = lookup
+			return yield* commit
 		})
-		return commit
 	}
 
 	private publicAccessAllowed(
@@ -1021,9 +1038,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 	) {
 		const self = this
 		return Effect.gen(function* () {
-			const commit = yield* legacy('resolvePublicAccessCommit', () =>
-				self.resolvePublicAccessCommit(binding),
-			)
+			const commit = yield* self.resolvePublicAccessCommit(binding)
 			return commit !== null && commit === session.approvedCommit
 		})
 	}
@@ -1192,15 +1207,17 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 					return []
 				}
 				const handleRealtimeEvent = entrypoint.handleRealtimeEvent
-				const result = yield* legacy('entrypoint.handleRealtimeEvent', () =>
-					handleRealtimeEvent({
-						...input.payload,
-						userId: input.binding.userId,
-						packageId: input.binding.packageId,
-						kodyId: input.binding.kodyId,
-						baseUrl: input.binding.baseUrl,
-						__kodyVisitTicket: appWorker.visit.ticket,
-					}),
+				const result = yield* durableObject(
+					'package_realtime.handleRealtimeEvent',
+					() =>
+						handleRealtimeEvent({
+							...input.payload,
+							userId: input.binding.userId,
+							packageId: input.binding.packageId,
+							kodyId: input.binding.kodyId,
+							baseUrl: input.binding.baseUrl,
+							__kodyVisitTicket: appWorker.visit.ticket,
+						}),
 				)
 				return normalizeHookActions(result)
 			}).pipe(
@@ -1374,9 +1391,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 
 	private recheckPublicAccessCommit(binding: PackageRealtimeBindingState) {
 		this.publicAccessLookup = null
-		return legacy('resolvePublicAccessCommit', () =>
-			this.resolvePublicAccessCommit(binding),
-		).pipe(
+		return this.resolvePublicAccessCommit(binding).pipe(
 			Effect.map((value) => ({ ok: true as const, value })),
 			Effect.catch((error) =>
 				Effect.sync(() => {

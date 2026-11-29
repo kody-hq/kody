@@ -556,10 +556,8 @@ export const refreshSavedPackageProjection = Effect.fn(
 							userId: input.actorUserId,
 							credential: input.actorCredential ?? null,
 						},
-						// effect-migration: needs packages/worker/src/package-runtime/published-bundle-artifact-persist.ts:PublishedPackageArtifactBuilders callbacks still return Promises
 						buildAppBundle: ({ entryPoint }) =>
-							runEdge(
-								Effect.gen(function* () {
+							Effect.gen(function* () {
 									const { buildKodyAppBundle } = yield* outbound(
 										'service.buildAppBundle.import.module-graph',
 										() => import('#worker/package-runtime/module-graph.ts'),
@@ -577,10 +575,8 @@ export const refreshSavedPackageProjection = Effect.fn(
 										prepareCache,
 									})
 								}),
-							),
 						buildAppClientBundle: ({ entryPoint }) =>
-							runEdge(
-								Effect.gen(function* () {
+							Effect.gen(function* () {
 									const { buildKodyAppClientBundle } = yield* outbound(
 										'service.buildAppClientBundle.import.module-graph',
 										() => import('#worker/package-runtime/module-graph.ts'),
@@ -592,10 +588,8 @@ export const refreshSavedPackageProjection = Effect.fn(
 										entryPoint,
 									})
 								}),
-							),
 						buildModuleBundle: ({ entryPoint }) =>
-							runEdge(
-								Effect.gen(function* () {
+							Effect.gen(function* () {
 									const { buildKodyModuleBundle } = yield* outbound(
 										'service.buildModuleBundle.import.module-graph',
 										() => import('#worker/package-runtime/module-graph.ts'),
@@ -611,10 +605,8 @@ export const refreshSavedPackageProjection = Effect.fn(
 										prepareCache,
 									})
 								}),
-							),
 						buildImportableModuleBundle: ({ entryPoint }) =>
-							runEdge(
-								Effect.gen(function* () {
+							Effect.gen(function* () {
 									const { buildKodyImportableModuleBundle } = yield* outbound(
 										'service.buildImportableModuleBundle.import.module-graph',
 										() => import('#worker/package-runtime/module-graph.ts'),
@@ -630,7 +622,6 @@ export const refreshSavedPackageProjection = Effect.fn(
 										prepareCache,
 									})
 								}),
-							),
 					})
 					// A complete build that asks for wider capabilities is held, and
 					// holding it already settled the projection to the commit

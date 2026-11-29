@@ -5,10 +5,11 @@ import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
 import * as Option from 'effect/Option'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	OutboundCallError,
 	d1,
+	durableObject,
+	http,
 	outbound,
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
@@ -1791,6 +1792,11 @@ function isKodyDevMockSecrets(env: Env) {
 	return env.KODY_DEV_MOCK_SECRETS?.trim() === 'true'
 }
 
+const packageAppStorageCall = <A>(
+	operation: string,
+	evaluate: () => PromiseLike<A>,
+) => durableObject(`package-app.storage.${operation}`, evaluate)
+
 export function buildKodyDevMockSecret(alias: string) {
 	return `kody-dev-mock-secret:${alias.trim()}`
 }
@@ -1806,7 +1812,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 > {
 	private readonly credentialClientTools = new Map<
 		string,
-		Promise<RuntimeHelperKodyTools>
+		Effect.Effect<RuntimeHelperKodyTools, unknown>
 	>()
 	private readonly secretRedactor: ExecutionSecretRedactor =
 		createExecutionSecretRedactor()
@@ -1831,9 +1837,14 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 					}
 				}
 				const call = self[method] as (...input: Array<unknown>) => unknown
-				return yield* legacy('settle.call', () =>
-					Promise.resolve(call.apply(self, Array.isArray(args) ? args : [])),
-				).pipe(
+				// effect-check: allow Worker Entrypoint bridge methods may return PromiseLike values.
+				return yield* Effect.tryPromise({
+					try: () =>
+						Promise.resolve(
+							call.apply(self, Array.isArray(args) ? args : []),
+						),
+					catch: (error) => error,
+				}).pipe(
 					Effect.map((value) => ({ ok: true as const, value })),
 					Effect.catch((error) =>
 						Effect.succeed({ ok: false as const, error }),
@@ -2437,28 +2448,31 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 				)
 				const gatewayProps = self.ctx.props.gatewayProps
 				if (!gatewayProps || !workerExports?.KodyFetchGateway) {
-					return yield* legacy('fetch', () => fetch(request))
+					return yield* http('package-app.boundFetch', request)
 				}
 				const visit = yield* self.requireVisit(visitTicket)
 				const forwarded =
 					typeof visitTicket === 'string'
 						? withPackageAppVisitTicket(request, visitTicket)
 						: request
-				return workerExports
-					.KodyFetchGateway({
-						props: {
-							...gatewayProps,
-							boundPackageId,
-							request: visit
-								? ((yield* self.createCallerContext(null, visitTicket))
-										.request ?? null)
-								: null,
-							credentialClientBinding: self.credentialBindingFor(visit),
-							changedIntrinsics:
-								normalizeChangedIntrinsicNames(changedIntrinsics),
-						},
-					})
-					.fetch(forwarded)
+				const callerRequest = visit
+					? ((yield* self.createCallerContext(null, visitTicket)).request ??
+						null)
+					: null
+				return yield* durableObject(
+					'package-app.KodyFetchGateway.fetch',
+					() =>
+						workerExports.KodyFetchGateway!({
+							props: {
+								...gatewayProps,
+								boundPackageId,
+								request: callerRequest,
+								credentialClientBinding: self.credentialBindingFor(visit),
+								changedIntrinsics:
+									normalizeChangedIntrinsicNames(changedIntrinsics),
+							},
+						}).fetch(forwarded),
+				)
 			}),
 		)
 	}
@@ -2530,13 +2544,11 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			// Host functions, not capabilities: no declaration needed, and they
 			// stay scoped to the app package even when an import calls them.
 			if (name === 'appRateLimit')
-				return yield* legacy('appRateLimit', () =>
-					self.appRateLimit(capabilityArgs),
-				)
+				return yield* self.appRateLimitEffect(capabilityArgs)
 			if (name === 'appSpendGet')
-				return yield* legacy('appSpendGet', () => self.appSpendGet())
+				return yield* self.appSpendGetEffect()
 			if (name === 'appPublisherGet')
-				return yield* legacy('appPublisherGet', () => self.appPublisherGet())
+				return yield* self.appPublisherGetEffect()
 			const declared = new Set([
 				...(self.ctx.props.declaredCapabilities ?? []),
 				...(self.ctx.props.capabilityAllowance ?? []),
@@ -2719,23 +2731,25 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		org: { slug: string }
 		source: PackageAppRunsAsSource
 	}> {
+		return runEdge(this.appPublisherGetEffect())
+	}
+
+	private appPublisherGetEffect() {
 		const self = this
-		return runEdge(
-			Effect.gen(function* () {
-				const runsAs = yield* self.loadRunsAs()
-				if (runsAs.status !== 'ready') {
-					throw new PackageAppRunsAsUnavailableError(runsAs.reason)
-				}
-				return {
-					user_id: runsAs.personId,
-					username: runsAs.username,
-					email: runsAs.email,
-					display_name: runsAs.displayName,
-					org: { slug: self.ctx.props.orgSlug ?? '' },
-					source: runsAs.source,
-				}
-			}),
-		)
+		return Effect.gen(function* () {
+			const runsAs = yield* self.loadRunsAs()
+			if (runsAs.status !== 'ready') {
+				throw new PackageAppRunsAsUnavailableError(runsAs.reason)
+			}
+			return {
+				user_id: runsAs.personId,
+				username: runsAs.username,
+				email: runsAs.email,
+				display_name: runsAs.displayName,
+				org: { slug: self.ctx.props.orgSlug ?? '' },
+				source: runsAs.source,
+			}
+		})
 	}
 
 	private findVisitorGrant(visitor: RuntimePackageAppVisitor) {
@@ -2851,10 +2865,12 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			Effect.gen(function* () {
 				const storageId = self.assertAppOwnedStorageId(input.storageId)
 				const billedOrgId = yield* self.facetBilledOrgId(input.visitTicket)
-				return yield* legacy('getStorageRunner', () =>
-					self.getStorageRunner(storageId, undefined, billedOrgId).getValue({
-						key: input.key,
-					}),
+				return yield* packageAppStorageCall(
+					'getValue',
+					() =>
+						self
+							.getStorageRunner(storageId, undefined, billedOrgId)
+							.getValue({ key: input.key }),
 				)
 			}),
 		)
@@ -2872,12 +2888,16 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			Effect.gen(function* () {
 				const storageId = self.assertAppOwnedStorageId(input.storageId)
 				const billedOrgId = yield* self.facetBilledOrgId(input.visitTicket)
-				return yield* legacy('getStorageRunner', () =>
-					self.getStorageRunner(storageId, undefined, billedOrgId).listValues({
-						prefix: input.prefix,
-						pageSize: input.pageSize,
-						startAfter: input.startAfter,
-					}),
+				return yield* packageAppStorageCall(
+					'listValues',
+					() =>
+						self
+							.getStorageRunner(storageId, undefined, billedOrgId)
+							.listValues({
+								prefix: input.prefix,
+								pageSize: input.pageSize,
+								startAfter: input.startAfter,
+							}),
 				)
 			}),
 		)
@@ -2906,12 +2926,16 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 				return yield* self.writeStorageAllowed({
 					storageId: input.storageId,
 					method: 'sqlQueryWithinLimit',
-					write: (maxDatabaseBytes) =>
-						runner.sqlQueryWithinLimit({
-							query: input.query,
-							params: input.params,
-							maxDatabaseBytes,
-						}),
+				write: (maxDatabaseBytes) =>
+					runEdge(
+						packageAppStorageCall('sqlQueryWithinLimit', () =>
+							runner.sqlQueryWithinLimit({
+								query: input.query,
+								params: input.params,
+								maxDatabaseBytes,
+							}),
+						),
+					),
 					legacyRequested: () =>
 						estimateEntitlementStorageSqlWriteBytes({
 							query: input.query,
@@ -2925,7 +2949,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 						}),
 				})
 			}
-			return yield* legacy('runner.sqlQuery', () =>
+			return yield* packageAppStorageCall('sqlQuery', () =>
 				runner.sqlQuery({
 					query: input.query,
 					params: input.params,
@@ -2955,15 +2979,19 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 				storageId: input.storageId,
 				method: 'setValueWithinLimit',
 				write: (maxDatabaseBytes) =>
-					runner.setValueWithinLimit({
-						key: input.key,
-						value: input.value,
-						maxDatabaseBytes,
-					}),
+					runEdge(
+						packageAppStorageCall('setValueWithinLimit', () =>
+							runner.setValueWithinLimit({
+								key: input.key,
+								value: input.value,
+								maxDatabaseBytes,
+							}),
+						),
+					),
 				legacyRequested: () =>
 					runEdge(
 						Effect.gen(function* () {
-							const existing = yield* legacy('runner.getValue', () =>
+							const existing = yield* packageAppStorageCall('getValue', () =>
 								runner.getValue({ key: input.key }),
 							)
 							return estimateEntitlementStorageEntryByteDelta({
@@ -2976,7 +3004,11 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 						}),
 					),
 				legacyWrite: () =>
-					runner.setValue({ key: input.key, value: input.value }),
+					runEdge(
+						packageAppStorageCall('setValue', () =>
+							runner.setValue({ key: input.key, value: input.value }),
+						),
+					),
 			})
 		})
 	}
@@ -3024,10 +3056,10 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			Effect.gen(function* () {
 				const storageId = self.assertAppOwnedStorageId(input.storageId)
 				const billedOrgId = yield* self.facetBilledOrgId(input.visitTicket)
-				return yield* legacy('getStorageRunner', () =>
-					self.getStorageRunner(storageId, undefined, billedOrgId).deleteValue({
-						key: input.key,
-					}),
+				return yield* packageAppStorageCall('deleteValue', () =>
+					self
+						.getStorageRunner(storageId, undefined, billedOrgId)
+						.deleteValue({ key: input.key }),
 				)
 			}),
 		)
@@ -3039,7 +3071,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			Effect.gen(function* () {
 				const storageId = self.assertAppOwnedStorageId(input.storageId)
 				const billedOrgId = yield* self.facetBilledOrgId(input.visitTicket)
-				return yield* legacy('getStorageRunner', () =>
+				return yield* packageAppStorageCall('clearStorage', () =>
 					self
 						.getStorageRunner(storageId, undefined, billedOrgId)
 						.clearStorage(),
@@ -3053,31 +3085,39 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		limit?: unknown
 		windowSeconds?: unknown
 	}) {
+		return runEdge(this.appRateLimitEffect(input))
+	}
+
+	private appRateLimitEffect(input: {
+		key?: unknown
+		limit?: unknown
+		windowSeconds?: unknown
+	}) {
 		const self = this
-		return runEdge(
-			Effect.gen(function* () {
-				return yield* checkPackageAppRateLimit({
-					db: self.env.APP_DB,
-					packageId: self.ctx.props.packageId,
-					key: input?.key,
-					limit: input?.limit,
-					windowSeconds: input?.windowSeconds,
-				})
-			}),
-		)
+		return Effect.gen(function* () {
+			return yield* checkPackageAppRateLimit({
+				db: self.env.APP_DB,
+				packageId: self.ctx.props.packageId,
+				key: input?.key,
+				limit: input?.limit,
+				windowSeconds: input?.windowSeconds,
+			})
+		})
 	}
 
 	appSpendGet() {
+		return runEdge(this.appSpendGetEffect())
+	}
+
+	private appSpendGetEffect() {
 		const self = this
-		return runEdge(
-			Effect.gen(function* () {
-				return yield* packageAppSpendGet({
-					db: self.env.APP_DB,
-					orgId: self.ctx.props.userId,
-					packageId: self.ctx.props.packageId,
-				})
-			}),
-		)
+		return Effect.gen(function* () {
+			return yield* packageAppSpendGet({
+				db: self.env.APP_DB,
+				orgId: self.ctx.props.userId,
+				packageId: self.ctx.props.packageId,
+			})
+		})
 	}
 
 	packageStorageGet(input: { packageId: string; key: string }) {
@@ -3222,7 +3262,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			)
 			// Provenance-granted package: buckets intentionally bypass the app
 			// namespace lock on raw storage* (assertAppOwnedStorageId).
-			return yield* legacy('getStorageRunner', () =>
+			return yield* packageAppStorageCall('getValue', () =>
 				self
 					.getStorageRunner(
 						buildPackageStorageId(packageId),
@@ -3230,9 +3270,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 						input.billedOrgId,
 						input.packageAppVisitorProfileId,
 					)
-					.getValue({
-						key: input.key,
-					}),
+					.getValue({ key: input.key }),
 			)
 		})
 	}
@@ -3255,7 +3293,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 				input.packageId,
 				boundPackageId,
 			)
-			return yield* legacy('getStorageRunner', () =>
+			return yield* packageAppStorageCall('listValues', () =>
 				self
 					.getStorageRunner(
 						buildPackageStorageId(packageId),
@@ -3340,10 +3378,10 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 				input.packageId,
 				boundPackageId,
 			)
-			return yield* legacy('getStorageRunner', () =>
-				self.getStorageRunner(buildPackageStorageId(packageId)).deleteValue({
-					key: input.key,
-				}),
+			return yield* packageAppStorageCall('deleteValue', () =>
+				self
+					.getStorageRunner(buildPackageStorageId(packageId))
+					.deleteValue({ key: input.key }),
 			)
 		})
 	}
@@ -3358,7 +3396,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 				input.packageId,
 				boundPackageId,
 			)
-			return yield* legacy('getStorageRunner', () =>
+			return yield* packageAppStorageCall('clearStorage', () =>
 				self.getStorageRunner(buildPackageStorageId(packageId)).clearStorage(),
 			)
 		})
@@ -3383,8 +3421,8 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 					visitTicket: input.visitTicket,
 					run: (callerContext) =>
 						Effect.gen(function* () {
-							const authenticatedFetch = yield* legacy(
-								'createAuthenticatedFetch',
+							const authenticatedFetch = yield* outbound(
+								'package-app.createAuthenticatedFetch',
 								() =>
 									createAuthenticatedFetch(
 										createHostIntegrationAuthority({
@@ -3396,13 +3434,18 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 										}),
 										input.providerName,
 									),
+								{ timeout: Duration.seconds(30) },
 							)
-							return yield* legacy('authenticatedFetch', () =>
-								authenticatedFetch(input.request.url, {
-									method: input.request.method,
-									headers: input.request.headers,
-									body: input.request.body,
-								}),
+							return yield* outbound(
+								'package-app.authenticatedFetch',
+								(signal) =>
+									authenticatedFetch(input.request.url, {
+										method: input.request.method,
+										headers: input.request.headers,
+										body: input.request.body,
+										signal,
+									}),
+								{ timeout: Duration.seconds(30) },
 							)
 						}),
 				})
@@ -3656,12 +3699,12 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 						// Avoid a top-level package-app -> package-invocations cycle during
 						// worker startup. Do not cache: a warm isolate would reuse the
 						// first visitor's caller.
-						const { createRunPackageEventTools } = yield* legacy(
-							'import',
-							() => import('#worker/package-invocations/service.ts'),
-						)
-						return yield* legacy('createRunPackageEventTools', () =>
-							createRunPackageEventTools({
+						// effect-check: allow Lazy host import preserves the package-invocation cycle boundary.
+						const { createRunPackageEventTools } = yield* Effect.tryPromise({
+							try: () => import('#worker/package-invocations/service.ts'),
+							catch: (cause) => cause,
+						})
+						return yield* createRunPackageEventTools({
 								env: self.env,
 								baseUrl: self.ctx.props.baseUrl,
 								callerContext,
@@ -3678,8 +3721,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 							}).dispatch(
 								(input ?? {}) as Record<string, unknown>,
 								boundPackageId,
-							),
-						)
+							)
 					}),
 			})
 		})
@@ -3727,8 +3769,8 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 						: null,
 			])
 			const cached = self.credentialClientTools.get(cacheKey)
-			if (cached) return yield* legacy('cached', () => cached)
-			const tools = runEdge(
+			if (cached) return yield* cached
+			const tools = yield* Effect.cached(
 				Effect.gen(function* () {
 					const visitorContext = yield* self.createCallerContext(
 						null,
@@ -3748,18 +3790,14 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 									visitor: visit?.visitor ?? null,
 								})
 							: visitorContext.request
-					let runNeedEntries: Promise<
-						Effect.Success<ReturnType<typeof loadRunCredentialNeedEntries>>
-					> | null = null
-					const loadRunNeedEntries = () =>
-						(runNeedEntries ??= runEdge(
-							loadRunCredentialNeedEntries({
-								env: self.env,
-								orgId: self.ctx.props.userId,
-								packageIds: [self.ctx.props.packageId],
-								request: callerContext.request,
-							}),
-						))
+					const runNeedEntries = yield* Effect.cached(
+						loadRunCredentialNeedEntries({
+							env: self.env,
+							orgId: self.ctx.props.userId,
+							packageIds: [self.ctx.props.packageId],
+							request: callerContext.request,
+						}),
+					)
 					return createCredentialClientKodyTools({
 						env: self.env,
 						callerContext,
@@ -3775,11 +3813,15 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 							// Needs load for anonymous visitors too: an opted-in need is the
 							// only way they reach a credential.
 							runNeeds: () =>
-								loadRunNeedEntries().then((loaded) => loaded.needs),
+								runEdge(
+									Effect.map(runNeedEntries, (loaded) => loaded.needs),
+								),
 							// The app package is the entry: a bound dependency's need reads
 							// the app's mappings.
 							runEntries: () =>
-								loadRunNeedEntries().then((loaded) => loaded.entries),
+								runEdge(
+									Effect.map(runNeedEntries, (loaded) => loaded.entries),
+								),
 							packageAppAuthority: createPackageAppCredentialAuthority({
 								env: self.env,
 								scope: self.authorityScope(),
@@ -3801,7 +3843,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 				}),
 			)
 			self.credentialClientTools.set(cacheKey, tools)
-			return yield* legacy('tools', () => tools)
+			return yield* tools
 		})
 	}
 
@@ -5007,21 +5049,19 @@ export const buildPackageAppWorker = Effect.fn(
 				actorId: request?.actor?.userId ?? null,
 				waitUntil: input.waitUntil ?? scheduleWorkerWaitUntil,
 				check: () =>
-					runEdge(
-						assertWithinComputeInclude({
-							db: input.env.APP_DB,
-							env: input.env,
-							userId: billedOrgId,
-							orgBudget: request
-								? {
-										orgId: billing ? billedOrgId : request.org.id,
-										orgSlug: billing ? null : request.org.slug,
-										actorUserId: request.actor?.userId ?? null,
-										actorUsername: request.actor?.username ?? null,
-									}
-								: undefined,
-						}),
-					),
+					assertWithinComputeInclude({
+						db: input.env.APP_DB,
+						env: input.env,
+						userId: billedOrgId,
+						orgBudget: request
+							? {
+									orgId: billing ? billedOrgId : request.org.id,
+									orgSlug: billing ? null : request.org.slug,
+									actorUserId: request.actor?.userId ?? null,
+									actorUsername: request.actor?.username ?? null,
+								}
+							: undefined,
+					}),
 			})
 		}),
 	)

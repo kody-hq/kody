@@ -42,15 +42,17 @@ export function createExternalClone(headCommit: string) {
 			readlink: vi.fn(async () => ''),
 			symlink: vi.fn(async () => undefined),
 		},
-		isAncestorCommit: vi.fn(async () => true),
-		releaseGitObjects: vi.fn(async () => undefined),
-		collectFiles: vi.fn(async () => ({
+		isAncestorCommit: vi.fn(() => Effect.succeed(true)),
+		releaseGitObjects: vi.fn(() => Effect.void),
+		collectFiles: vi.fn(() =>
+			Effect.succeed({
 			files: {
 				'package.json': '{"name":"@kody/demo"}',
 				'index.ts': 'export const ready = true\n',
 			},
 			ignoredPaths: [],
-		})),
+			}),
+		),
 	}
 }
 
@@ -177,7 +179,7 @@ export const repoSessionMockModule = (() => {
 		workspaceGlob: vi.fn<Workspace['glob']>(async () => []),
 		cloneExternalPublishWorkspace: vi.fn<
 			typeof externalPublishCloneModule.cloneExternalPublishWorkspace
-		>(async () => createExternalClone('commit-head')),
+		>(() => Effect.succeed(createExternalClone('commit-head'))),
 		storageGet: vi.fn(async () => ({
 			runId: 'run-1',
 			treeHash: '',
@@ -200,60 +202,64 @@ export const repoSessionMockModule = (() => {
 		),
 		markEntitySourcePendingExternalReconcile: vi.fn<
 			typeof entitySourcesModule.markEntitySourcePendingExternalReconcile
-		>(async () => true),
+		>(() => Effect.succeed(true)),
 		resolveArtifactSourceRepo: vi.fn(),
 		resolveExistingArtifactSourceRepo: vi.fn(),
 		resolveArtifactDefaultBranchHead: vi.fn<
 			typeof artifactsModule.resolveArtifactDefaultBranchHead
-		>(async () => ({
-			defaultBranch: 'main',
-			commit: 'commit-base',
-			remote: sourceRepoRemote,
-		})),
+		>(() =>
+			Effect.succeed({
+				defaultBranch: 'main',
+				commit: 'commit-base',
+				remote: sourceRepoRemote,
+			}),
+		),
 		resolveArtifactSourceHead: vi.fn<
 			typeof artifactsModule.resolveArtifactSourceHead
-		>(async () => ({
-			branch: 'main',
-			commit: 'commit-base',
-		})),
+		>(() => Effect.succeed({ branch: 'main', commit: 'commit-base' })),
 		listArtifactServerRefs: vi.fn<
 			typeof artifactsModule.listArtifactServerRefs
-		>(async () => []),
-		runRepoChecks: vi.fn<typeof checksModule.runRepoChecks>(async () => ({
-			ok: true,
-			results: [{ kind: 'manifest', ok: true, message: 'Manifest ok' }],
-			manifest: {
-				name: '@kody/demo',
-				exports: { '.': './index.ts' },
-				kody: { id: 'demo', description: 'Demo package' },
-			},
-			sourceFiles: {
-				'package.json': '{"name":"@kody/demo"}',
-				'index.ts': 'export const ready = true\n',
-			},
-		})),
+		>(() => Effect.succeed([])),
+		runRepoChecks: vi.fn<typeof checksModule.runRepoChecks>(() =>
+			Effect.succeed({
+				ok: true,
+				results: [{ kind: 'manifest', ok: true, message: 'Manifest ok' }],
+				manifest: {
+					name: '@kody/demo',
+					exports: { '.': './index.ts' },
+					kody: { id: 'demo', description: 'Demo package' },
+				},
+				sourceFiles: {
+					'package.json': '{"name":"@kody/demo"}',
+					'index.ts': 'export const ready = true\n',
+				},
+			}),
+		),
 		writePublishedSourceSnapshot: vi.fn<
 			typeof publishedRuntimeArtifactsModule.writePublishedSourceSnapshot
-		>(async () => 'snapshot-key'),
+		>(() => Effect.succeed('snapshot-key')),
 		loadPublishedSourceSnapshot: vi.fn<
 			typeof publishedRuntimeArtifactsModule.loadPublishedSourceSnapshot
-		>(async () => null),
+		>(() => Effect.succeed(null)),
 		loadPublishedSourceManifestSnapshot: vi.fn<
 			typeof publishedRuntimeArtifactsModule.loadPublishedSourceManifestSnapshot
-		>(async () => null),
+		>(() => Effect.succeed(null)),
 		validatePackageBundles: vi.fn<typeof checksModule.validatePackageBundles>(
-			async () => ({
+			() =>
+				Effect.succeed({
 				ok: true,
 				message: 'Bundled 2 package target(s) successfully.',
 			}),
 		),
 		runPackageTypecheckLanguageService: vi.fn<
 			typeof checksModule.runPackageTypecheckLanguageService
-		>(async () => ({
-			ok: true,
-			message:
-				'No semantic diagnostics for 1 callable package runtime entrypoint(s).',
-		})),
+		>(() =>
+			Effect.succeed({
+				ok: true,
+				message:
+					'No semantic diagnostics for 1 callable package runtime entrypoint(s).',
+			}),
+		),
 		isPublishedPackageArtifactBuiltForCommit: vi.fn<
 			typeof publishedBundleArtifactsModule.isPublishedPackageArtifactBuiltForCommit
 		>(() => Effect.succeed(false)),
@@ -381,9 +387,7 @@ export function restoreRepoSessionMockBaseline() {
 	mocks.loadPublishedBundleArtifactsForPackageTargets.mockReturnValue(
 		Effect.succeed(new Map()),
 	)
-	mocks.publishedBundleArtifactForPackageTarget.mockReturnValue(
-		Effect.succeed(null),
-	)
+	mocks.publishedBundleArtifactForPackageTarget.mockReturnValue(null)
 
 	mocks.workspaceExists.mockResolvedValue(false)
 	mocks.workspaceStat.mockResolvedValue(null)

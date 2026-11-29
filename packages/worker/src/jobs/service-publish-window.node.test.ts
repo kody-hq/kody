@@ -269,7 +269,8 @@ async function setUpPublishedJob(input: { withCompleteBundle: boolean }) {
 		)
 		return {
 			rebuildArtifacts: (
-				buildBundle: () => Promise<ReturnType<typeof bundleFor>>,
+				buildBundle: () =>
+					Effect.Effect<ReturnType<typeof bundleFor>, unknown>,
 			) =>
 				// effect-migration: needs packages/worker/src/package-runtime/published-bundle-artifacts.ts:rebuildPublishedPackageArtifacts to expose its Effect requirements
 				rebuildPublishedPackageArtifacts({
@@ -325,9 +326,7 @@ test('a failed publish rebuild keeps the previous bundle serving', async () => {
 	const publish = await publishCommit('commit-2')
 
 	await expect(
-		publish.rebuildArtifacts(async () => {
-			throw new Error('esbuild failed')
-		}),
+		publish.rebuildArtifacts(() => Effect.fail(new Error('esbuild failed'))),
 	).rejects.toThrow('esbuild failed')
 	const outcome = await runJob()
 
@@ -342,7 +341,9 @@ test('a finished publish rebuild switches jobs to the new bundle', async () => {
 			withCompleteBundle: true,
 		})
 	const publish = await publishCommit('commit-2')
-	await publish.rebuildArtifacts(async () => bundleFor('commit-2'))
+	await runEdge(
+		publish.rebuildArtifacts(() => Effect.succeed(bundleFor('commit-2'))),
+	)
 
 	expect(await servingCommit()).toBe('commit-2')
 

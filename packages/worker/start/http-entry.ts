@@ -151,9 +151,11 @@ export function createHttpRequestHandler(renderDocument: RenderDocument) {
 }
 
 export const handleRequest = createHttpRequestHandler((...args) =>
-	outbound('httpEntry.loadNativeRenderer', () => import('./server.ts'), {
-		timeout: Duration.infinity,
-	}).pipe(
+	outbound<typeof import('./server.ts')>(
+		'httpEntry.loadNativeRenderer',
+		() => import('./server.ts'),
+		{ timeout: Duration.infinity },
+	).pipe(
 		Effect.flatMap(({ renderNativeDocument }) =>
 			renderNativeDocument(...args),
 		),

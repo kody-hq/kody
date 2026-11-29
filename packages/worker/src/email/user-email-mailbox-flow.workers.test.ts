@@ -78,14 +78,12 @@ async function seedSubscribedPackage(input: {
 					'package.json', '/', ?, ?)`,
 		).bind(sourceId, input.userId, packageId, now, now),
 	])
-	await Effect.runPromise(
-		await enableSubscriptionForOwner({
-			db: env.APP_DB,
-			userId: input.userId,
-			packageId,
-			topic: inboundTopic,
-		}),
-	)
+	await enableSubscriptionForOwner({
+		db: env.APP_DB,
+		userId: input.userId,
+		packageId,
+		topic: inboundTopic,
+	})
 	const manifest = {
 		name: '@flow/mailbox-flow',
 		exports: { '.': './src/index.ts' },

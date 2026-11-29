@@ -2,10 +2,13 @@
 import { loadServerModule } from './load-server-module.ts'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createServerFn } from '@tanstack/react-start'
 import { z } from 'zod'
 import { type Command, rankCommands } from '../commands/model.ts'
+
+const serverFunctionCall = <A>(call: () => PromiseLike<A>) =>
+	// effect-check: allow TanStack server functions expose Promise transport boundaries.
+	Effect.tryPromise({ try: call, catch: (cause) => cause })
 
 /** Reuse the page loaders' authorization, project only searchable metadata. */
 export const searchCommands = createServerFn({ method: 'GET' })
@@ -27,15 +30,14 @@ export const searchCommands = createServerFn({ method: 'GET' })
 				const base = `/@${data.orgSlug}/-/`
 				let commands: Command[] = []
 				if (data.kind === 'repository') {
-					const { loadOrgRepositories } = yield* loadServerModule(
+					const { loadOrgRepositoriesEffect } = yield* loadServerModule(
 						'./org-management.ts',
 						() => import('./org-management.ts'),
 					)
-					const result = yield* legacy('loadOrgRepositories', () =>
-						loadOrgRepositories({
-							data: { slug: data.orgSlug, query: '' },
-						}),
-					)
+					const result = yield* loadOrgRepositoriesEffect({
+						slug: data.orgSlug,
+						query: '',
+					})
 					commands = result.packages
 						.filter((item) => item.canOpenDetail !== false)
 						.map((item) => ({
@@ -52,7 +54,7 @@ export const searchCommands = createServerFn({ method: 'GET' })
 						'./account-collections.ts',
 						() => import('./account-collections.ts'),
 					)
-					const { payload } = yield* legacy('loadJobsPage', () =>
+					const { payload } = yield* serverFunctionCall(() =>
 						loadJobsPage({
 							data: { orgSlug: data.orgSlug },
 						}),
@@ -103,7 +105,7 @@ export const searchCommands = createServerFn({ method: 'GET' })
 						'./account-collections.ts',
 						() => import('./account-collections.ts'),
 					)
-					const { payload } = yield* legacy('loadWorkflowsPage', () =>
+					const { payload } = yield* serverFunctionCall(() =>
 						loadWorkflowsPage({
 							data: { orgSlug: data.orgSlug },
 						}),
@@ -121,7 +123,7 @@ export const searchCommands = createServerFn({ method: 'GET' })
 						'./credentials.ts',
 						() => import('./credentials.ts'),
 					)
-					const { payload } = yield* legacy('loadCredentialsPage', () =>
+					const { payload } = yield* serverFunctionCall(() =>
 						loadCredentialsPage({
 							data: { orgSlug: data.orgSlug, create: false, search: [] },
 						}),

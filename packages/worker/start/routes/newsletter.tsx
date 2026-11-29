@@ -1,3 +1,4 @@
+import { effectRoute } from '../effect-route.ts'
 /** @jsxImportSource @emotion/react */
 import { staticDocumentHead } from '../components/document-head.ts'
 import { createFileRoute } from '@tanstack/react-router'
@@ -11,7 +12,7 @@ import { NewsletterRoute } from '../pages/newsletter.tsx'
 export const Route = createFileRoute('/newsletter')({
 	server: {
 		handlers: {
-			POST: handleNewsletterSignupPost,
+			POST: effectRoute(handleNewsletterSignupPost),
 			PUT: rejectNewsletterMethod,
 			PATCH: rejectNewsletterMethod,
 			DELETE: rejectNewsletterMethod,

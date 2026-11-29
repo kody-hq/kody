@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import { publishedArtifactNeedsPackageBindingRebuild } from './pre-binding-artifact-repair.ts'
 import {
@@ -422,7 +421,10 @@ const materializePackageSourceIntoFiles = Effect.fn(
 
 const ensurePackageProxy = Effect.fn(
 	'module-graph-import-rewriting.ensurePackageProxy',
-)(function* (state: RewriteState, specifier: string) {
+)(function* (
+	state: RewriteState,
+	specifier: string,
+): Effect.fn.Return<string, unknown> {
 	const existing = state.proxies.get(specifier)
 	if (existing) return existing
 	const parsed = parseKodyPackageSpecifier(specifier)
@@ -678,7 +680,7 @@ const rewriteKodyImports = Effect.fn(
 	 * module so `packageStorage()` resolves to the declaring package.
 	 */
 	sourcePackageId: string | null
-}) {
+}): Effect.fn.Return<string, unknown> {
 	// Stamped package modules get a lexical, module-bound `fetch` so outbound
 	// calls carry their own identity (GHSA-5fv3). Callbacks/getters from other
 	// modules keep their own binding.
@@ -879,7 +881,7 @@ export const prepareKodyGraphFiles = Effect.fn(
 	linkKodyPackageImports?: boolean
 	/** Request-scoped object; graphs sharing it share external Wasm reads. */
 	wasmExternalScope?: object
-}) {
+}): Effect.fn.Return<PreparedKodyGraph, unknown> {
 	const files: Record<string, string> = {
 		[runtimeModulePath]: createRuntimeModuleSource(),
 	}
@@ -1002,9 +1004,7 @@ export const prepareKodyGraphFiles = Effect.fn(
 		})
 	}
 	return {
-		files: (yield* legacy('refreshKodyRuntimeModules', () =>
-			refreshKodyRuntimeModules(files),
-		)) as Record<string, string>,
+		files: refreshKodyRuntimeModules(files) as Record<string, string>,
 		moduleRoles,
 		packages: state.packages,
 		publishedArtifactDependencies: state.publishedArtifactDependencies,
@@ -1025,7 +1025,7 @@ export const getOrPrepareKodyGraphFiles = Effect.fn(
 	input: Parameters<typeof prepareKodyGraphFiles>[0] & {
 		prepareCache?: PreparedKodyGraphCache
 	},
-) {
+): Effect.fn.Return<PreparedKodyGraph, unknown> {
 	const rootPackageId = input.rootPackageId?.trim() || null
 	const cache = input.prepareCache
 	if (!cache) {

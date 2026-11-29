@@ -178,9 +178,9 @@ test('a publish that retires the commit while the icon renders is seen by the po
 
 	await callHandler()
 	const { isServableCommit } = mocks.serveIdentityIcon.mock.lastCall?.[0] as {
-		isServableCommit: () => Promise<boolean>
+		isServableCommit: () => Effect.Effect<boolean, unknown>
 	}
-	expect(await isServableCommit()).toBe(false)
+	expect(await Effect.runPromise(isServableCommit())).toBe(false)
 })
 
 test('private package identity icons use a private cache for the owner and 404 for other viewers', async () => {

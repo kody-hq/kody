@@ -41,7 +41,7 @@ async function setup(input: {
 	const fixture = await setupPackageCredentialMappingFixture({
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
-	const savedPackage = await runEdge(fixture.savedPackage)
+	const savedPackage = fixture.savedPackage
 	if (!savedPackage) throw new Error('Expected a saved package in the fixture')
 	const t = { ...fixture, savedPackage }
 	await t.db

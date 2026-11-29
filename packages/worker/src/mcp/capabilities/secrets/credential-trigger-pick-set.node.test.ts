@@ -141,11 +141,9 @@ test('an agent sets a trigger pick back to a value it proposed and the person ap
 	expect(await t.dailyChatPick()).toEqual([t.team])
 
 	// effect-migration: needs packages/worker/src/test-support/package-credential-mapping-fixture.ts:setupPackageCredentialMappingFixture to resolve and write mapping changes inside apply
-	await runCapabilityEffect(
-		await t.apply('bea', 'owner', [
-			{ target: daily, needKey: 'chat', credentials: [{ name: 'ops-slack' }] },
-		]),
-	)
+	await t.apply('bea', 'owner', [
+		{ target: daily, needKey: 'chat', credentials: [{ name: 'ops-slack' }] },
+	])
 	expect(await t.dailyChatPick()).toEqual([t.ops])
 
 	const result = await runCapabilityEffect(t.setPick('team-slack'))

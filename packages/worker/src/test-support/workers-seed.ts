@@ -1,4 +1,5 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { insertEnablement } from '#worker/enablements/repo.ts'
 import { ensureEntitlementTestSchema } from '#worker/entitlements/test-schema.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
@@ -15,7 +16,7 @@ import { entitySourcesTableSql } from '#worker/repo/entity-sources-test-schema.t
  */
 
 export async function ensureRbacTestSchema(db: D1Database) {
-	await ensureEntitlementTestSchema(db)
+	await runEdge(ensureEntitlementTestSchema(db))
 	await db
 		.prepare(
 			`CREATE TABLE IF NOT EXISTS roles (
@@ -125,7 +126,7 @@ export async function ensurePackageSubscriptionTestSchema(db: D1Database) {
 	} catch {
 		// Column already present on newer schemas.
 	}
-	await ensureSavedPackageInternetVisibleColumn(db)
+	await runEdge(ensureSavedPackageInternetVisibleColumn(db))
 	try {
 		await db
 			.prepare(`ALTER TABLE saved_packages ADD COLUMN locked_at TEXT`)
@@ -133,7 +134,7 @@ export async function ensurePackageSubscriptionTestSchema(db: D1Database) {
 	} catch {
 		// Column already present on newer schemas.
 	}
-	await ensureSoftDeleteTestColumns(db)
+	await runEdge(ensureSoftDeleteTestColumns(db))
 }
 
 /**
@@ -182,11 +183,13 @@ export async function seedAccount(input: {
 			stableUserId,
 		)
 		.run()
-	await ensurePersonalOrg(input.db, {
-		stableUserId,
-		username: input.username,
-		...(input.plan === undefined ? {} : { plan: input.plan }),
-	})
+	await runEdge(
+		ensurePersonalOrg(input.db, {
+			stableUserId,
+			username: input.username,
+			...(input.plan === undefined ? {} : { plan: input.plan }),
+		}),
+	)
 	if (input.plan !== undefined) {
 		await input.db
 			.prepare(
@@ -227,8 +230,8 @@ export async function enableSubscriptionForOwner(input: {
 	packageId: string
 	topic: string
 }) {
-	await ensureOrgsTestSchema(input.db)
-	return await insertEnablement({
+	await runEdge(ensureOrgsTestSchema(input.db))
+	return runEdge(insertEnablement({
 		db: input.db,
 		enablement: {
 			orgId: ownerIdFromStored(input.userId),
@@ -243,5 +246,5 @@ export async function enableSubscriptionForOwner(input: {
 				? { senderKind: 'any_authenticated' as const }
 				: {}),
 		},
-	})
+	}))
 }

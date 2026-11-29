@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import * as Sentry from '@sentry/cloudflare'
@@ -122,12 +121,10 @@ export const finalizePublishedEntitySource = Effect.fn(
 	// require the D1 pointer to move first. Previous tip keeps serving until
 	// this write succeeds and D1 advances.
 	if (hasPublishedRuntimeArtifacts(input.env)) {
-		const { written } = yield* legacy('repo.publishWork.writeSnapshot', () =>
-			work.writeSnapshot({
+		const { written } = yield* work.writeSnapshot({
 				source: input.source,
 				publishedCommit: input.publishedCommit,
-			}),
-		)
+			})
 		wrotePublishedSnapshot = written
 	}
 	// Before the new code serves.
@@ -151,14 +148,12 @@ export const finalizePublishedEntitySource = Effect.fn(
 			commit: input.publishedCommit,
 		})
 		const profile = publisherId
-			? yield* legacy('repo.publishWork.reconcilePackageAppProfile', () =>
-					work.reconcilePackageAppProfile({
+			? yield* work.reconcilePackageAppProfile({
 						source: input.source,
 						publishedCommit: input.publishedCommit,
 						publisherId,
 						baseUrl: input.baseUrl ?? input.source.source_root,
-					}),
-				)
+					})
 			: null
 		if (profile?.status === 'missing') {
 			return yield* Effect.fail(
@@ -272,24 +267,17 @@ export const finalizePublishedEntitySource = Effect.fn(
 	// so the checker version that marks the commit "done" is sealed last.
 	let stamped = false
 	if (wrotePublishedSnapshot) {
-		yield* legacy('repo.publishWork.storeCredentialNeeds', () =>
-			work.storeCredentialNeeds({
+		yield* work.storeCredentialNeeds({
 				source: input.source,
 				publishedCommit: input.publishedCommit,
-			}),
-		)
-		const stampResult = yield* legacy(
-			'repo.publishWork.storeCredentialStamp',
-			() =>
-				work.storeCredentialStamp({
+			})
+		const stampResult = yield* work.storeCredentialStamp({
 					source: input.source,
 					publishedCommit: input.publishedCommit,
-				}),
-		)
+				})
 		stamped = stampResult.stamped
 	}
-	yield* legacy('repo.publishWork.refreshProjection', () =>
-		work.refreshProjection({
+	yield* work.refreshProjection({
 			source: input.source,
 			baseUrl: input.baseUrl ?? input.source.source_root,
 			rebuildArtifacts: input.rebuildPackageArtifacts ?? true,
@@ -300,8 +288,7 @@ export const finalizePublishedEntitySource = Effect.fn(
 			// new publish, so it writes no audit row.
 			writeAudit: previousPublishedCommit !== input.publishedCommit,
 			auditUserId: input.actorUserId ?? null,
-		}),
-	).pipe(
+		}).pipe(
 		Effect.catch((projectionError) =>
 			Effect.gen(function* () {
 				yield* revertEntitySourcePublishedCommitTo(input.env.APP_DB, {
@@ -421,16 +408,18 @@ function resolveFinalizeWork(
 
 export const publishFromExternalRef = Effect.fn('repo.publishFromExternalRef')(
 	function* (input: {
-		env: Env
-		sourceId: string
-		userId: OwnerId
-		newCommit: string
-		isFastForward(input: { previousCommit: string }): Promise<boolean>
+	env: Env
+	sourceId: string
+	userId: OwnerId
+	newCommit: string
+	isFastForward(input: {
+		previousCommit: string
+	}): Effect.Effect<boolean, unknown>
 		/**
 		 * Drop ephemeral clone `.git` objects after ancestry is settled and before
 		 * checks, so pack + inflated objects do not stack on the check/staging heap.
 		 */
-		releaseCloneGitObjects?: () => void | Promise<void>
+	releaseCloneGitObjects?: () => Effect.Effect<void, unknown>
 		allowForce?: boolean
 		destructiveOverwriteConfirmed?: boolean
 		/** Inline checks only; ignored when `work` is set. */
@@ -468,9 +457,7 @@ export const publishFromExternalRef = Effect.fn('repo.publishFromExternalRef')(
 	}): Effect.fn.Return<RepoExternalPublishResult, unknown> {
 		const releaseCloneGitObjects = () =>
 			input.releaseCloneGitObjects
-				? legacy('repo.externalPublish.releaseCloneGitObjects', () =>
-						Promise.resolve(input.releaseCloneGitObjects?.()),
-					)
+				? input.releaseCloneGitObjects()
 				: Effect.void
 
 		const source = yield* getEntitySourceById(input.env.APP_DB, input.sourceId)
@@ -517,10 +504,7 @@ export const publishFromExternalRef = Effect.fn('repo.publishFromExternalRef')(
 		}
 		if (source.published_commit && !sameCommitRepublish) {
 			const previousCommit = source.published_commit
-			const isFastForward = yield* legacy(
-				'repo.externalPublish.isFastForward',
-				() => input.isFastForward({ previousCommit }),
-			)
+			const isFastForward = yield* input.isFastForward({ previousCommit })
 			if (!isFastForward && !input.allowForce) {
 				yield* releaseCloneGitObjects()
 				return {
@@ -558,8 +542,7 @@ export const publishFromExternalRef = Effect.fn('repo.publishFromExternalRef')(
 		// Checks run before the locked answer and before any approval request, so
 		// no approval link is ever issued for a commit that cannot publish.
 		const checks = input.work
-			? yield* legacy('repo.publishWork.runChecks', () =>
-					input.work!.runChecks({
+			? yield* input.work!.runChecks({
 						mode: 'authoring',
 						manifestPath: source.manifest_path,
 						sourceRoot: source.source_root || '/',
@@ -572,8 +555,7 @@ export const publishFromExternalRef = Effect.fn('repo.publishFromExternalRef')(
 							? { deferBundleCheckToRebuild: true }
 							: {}),
 						...(input.uploadedBuildId ? { typecheckRanOffWorker: true } : {}),
-					}),
-				)
+					})
 			: yield* runAuthoringPublishChecks({
 					workspace: yield* requireInlineWorkspace(input.workspace),
 					manifestPath: input.manifestPath ?? source.manifest_path,
@@ -635,18 +617,14 @@ export const publishFromExternalRef = Effect.fn('repo.publishFromExternalRef')(
 						}),
 				publishedFilesSourceRoot: source.source_root,
 			})
-		const { secretMountCompat, allowedPackagesPublishNotice } = yield* legacy(
-			'repo.publishWork.loadNotices',
-			() =>
-				work.loadNotices({
+		const { secretMountCompat, allowedPackagesPublishNotice } = yield* work.loadNotices({
 					source,
 					nextCommit: input.newCommit,
 					baseUrl: input.baseUrl ?? getAppBaseUrl({ env: input.env }),
 					...(checks.manifest?.kody?.credentials
 						? { slots: checks.manifest.kody.credentials }
 						: {}),
-				}),
-		)
+				})
 		const publishNotices = {
 			...(secretMountCompat ? { secret_mount_compat: secretMountCompat } : {}),
 			...(allowedPackagesPublishNotice
@@ -711,8 +689,7 @@ export const publishFromExternalRef = Effect.fn('repo.publishFromExternalRef')(
 		const approval =
 			input.credentialNeedsApproved === true
 				? null
-				: yield* legacy('repo.publishWork.requireApproval', () =>
-						work.requireApproval({
+				: yield* work.requireApproval({
 							source,
 							pendingCommit: input.newCommit,
 							requestedByUserId: input.requestedByUserId,
@@ -724,8 +701,7 @@ export const publishFromExternalRef = Effect.fn('repo.publishFromExternalRef')(
 									? { uploadedBuildId: input.uploadedBuildId }
 									: {}),
 							},
-						}),
-					)
+						})
 		if (approval) {
 			return {
 				status: 'approval_required',

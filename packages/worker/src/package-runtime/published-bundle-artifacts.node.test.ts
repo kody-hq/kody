@@ -235,9 +235,13 @@ function makeKvArtifact(overrides: Record<string, unknown> = {}) {
 }
 
 function makeBuilder(prefix: string, body: string) {
-	return vi.fn(async ({ entryPoint }: { entryPoint: string }) => {
+	return vi.fn(({ entryPoint }: { entryPoint: string }) => {
 		const mainModule = `dist/${prefix}${entryPoint.replaceAll('/', '_')}.js`
-		return { mainModule, modules: { [mainModule]: body }, dependencies: [] }
+		return Effect.succeed({
+			mainModule,
+			modules: { [mainModule]: body },
+			dependencies: [],
+		})
 	})
 }
 
@@ -553,7 +557,7 @@ test('rebuildPublishedPackageArtifacts bundles declared subscription handlers', 
 
 test('rebuildPublishedPackageArtifacts stores app bundles with artifactName null', async () => {
 	stubFreshRebuildPersistence('kv:app')
-	const buildAppBundle = vi.fn(async () => ({
+	const buildAppBundle = vi.fn(() => Effect.succeed({
 		mainModule: 'dist/app.js',
 		modules: {
 			'dist/app.js':

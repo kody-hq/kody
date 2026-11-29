@@ -69,16 +69,21 @@ test('status incident dispatch fans metadata-only events through admin package f
 		>[0]
 	}> = []
 	mocks.dispatchAdminPackageSubscriptionEvent.mockImplementation((input) =>
-		Effect.tryPromise({
-			try: async () => {
-				dispatched.push({
-					params: await input.getParams(),
-					idempotencyKey: input.buildIdempotencyKey(adminSavedPackage),
-					input,
-				})
-				return []
-			},
-			catch: (error) => error,
+		Effect.gen(function* () {
+			const paramsResult = input.getParams()
+			const params = yield* Effect.tryPromise({
+				try: () =>
+					Effect.isEffect(paramsResult)
+						? runEdge(paramsResult)
+						: Promise.resolve(paramsResult),
+				catch: (error) => error,
+			})
+			dispatched.push({
+				params,
+				idempotencyKey: input.buildIdempotencyKey(adminSavedPackage),
+				input,
+			})
+			return []
 		}),
 	)
 

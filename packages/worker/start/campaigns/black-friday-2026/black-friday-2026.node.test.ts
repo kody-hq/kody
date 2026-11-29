@@ -90,7 +90,7 @@ beforeEach(async () => {
 	vi.clearAllMocks()
 	sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
-	await ensureUsersTestSchema({ db })
+	await runEdge(ensureUsersTestSchema({ db }))
 	for (const [username, person] of Object.entries(people)) {
 		sqlite
 			.prepare(

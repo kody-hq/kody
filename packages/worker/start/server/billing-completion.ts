@@ -96,8 +96,7 @@ export const loadBillingCompletion = createServerFn({ method: 'GET' })
 					() => import('../../src/app/account-write-lease-middleware.ts'),
 				)
 				const result = yield* withAccountRequestWriteLease(request, bindings, () =>
-						runEdge(
-							Effect.gen(function* () {
+					Effect.gen(function* () {
 								const authenticated = yield* requireAuthenticatedPageUser(request, bindings, {
 											redirectTo: href,
 										})
@@ -128,9 +127,8 @@ export const loadBillingCompletion = createServerFn({ method: 'GET' })
 										user,
 										...data,
 									})
-							}),
-						),
-					)
+					}),
+				)
 
 				if (result instanceof Response) {
 					const cookies = result.headers.getSetCookie()

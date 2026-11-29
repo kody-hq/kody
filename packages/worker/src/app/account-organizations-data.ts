@@ -1,11 +1,5 @@
-// effect-edge: request memoizer requires a Promise loader
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import {
-	outbound,
-	outboundCause,
-} from '@kody-internal/shared/effect/outbound.ts'
 import { grantPresets } from '@kody-internal/shared/grant-presets.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import type {
@@ -13,7 +7,7 @@ import type {
 	AccountPendingInvite,
 	AccountRestorableOrganization,
 } from '#universal/loader-data.ts'
-import { memoizeReadPerRequest } from '#worker/request-context.ts'
+import { memoizeOrgRequest } from '#worker/orgs/request-memo.ts'
 import { orgRoleLabel } from '#universal/org-pages.ts'
 import { packageCollaboratorPresetLabel } from '#universal/package-collaborators.ts'
 import {
@@ -155,25 +149,18 @@ export const loadAccountOrganizationSnapshot = Effect.fn(
 	const [[organizations, pendingInvites], restorableOrganizations] =
 		yield* Effect.all(
 			[
-				// effect-migration: needs packages/worker/src/request-context.ts:memoizeReadPerRequest accept an Effect loader
-				outbound(
-					'account-organizations-data.memoizeReadPerRequest',
-					() =>
-						memoizeReadPerRequest({
-							key: `account-organizations:${userId}`,
-							load: () =>
-								runEdge(
-									Effect.all(
-										[
-											listOrganizationsForPerson(env.APP_DB, userId),
-											listPendingInvitesForViewer(env, user),
-										],
-										{ concurrency: 'unbounded' },
-									),
-								),
-						}),
-					{ timeout: Infinity },
-				).pipe(Effect.mapError(outboundCause)),
+				memoizeOrgRequest({
+					key: `account-organizations:${userId}`,
+					readOnly: true,
+					load: () =>
+						Effect.all(
+							[
+								listOrganizationsForPerson(env.APP_DB, userId),
+								listPendingInvitesForViewer(env, user),
+							],
+							{ concurrency: 'unbounded' },
+						),
+				}),
 				options?.includeRestorable === true
 					? listRestorableOrganizationsForPerson({
 							db: env.APP_DB,

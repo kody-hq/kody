@@ -7,6 +7,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
@@ -39,14 +40,14 @@ export const collaboratorsNow = '2026-01-01T00:00:00.000Z'
 export async function seedPackageCollaborators() {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
+	await runEdge(ensureOrgsTestSchema(db))
 	// Read by the unmappable-credential lock; empty means no package is locked.
 	sqlite.exec(
 		`CREATE TABLE IF NOT EXISTS saved_packages (
 		   id TEXT PRIMARY KEY, user_id TEXT NOT NULL, source_id TEXT, deleted_at TEXT
 		 )`,
 	)
-	await ensureUsersTestSchema({ db, columns: ['avatar_key'] })
+	await runEdge(ensureUsersTestSchema({ db, columns: ['avatar_key'] }))
 	for (const [username, person] of Object.entries(collaboratorPeople)) {
 		sqlite
 			.prepare(
@@ -60,21 +61,25 @@ export async function seedPackageCollaborators() {
 				person.personId,
 				username === 'bob' ? 'Bob Builder' : null,
 			)
-		await provisionPersonalOrg(db, {
-			stableUserId: person.personId,
-			username,
-			createdAt: collaboratorsNow,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId: person.personId,
+				username,
+				createdAt: collaboratorsNow,
+			}),
+		)
 	}
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
-			personId: collaboratorPeople.ada.personId,
-			audit: createTestOrgAuditWriter(),
-			slug: 'zeta-co',
-			displayName: 'Zeta Co',
-		},
+	const created = await runEdge(
+		createOrganization(
+			db,
+			{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
+			{
+				personId: collaboratorPeople.ada.personId,
+				audit: createTestOrgAuditWriter(),
+				slug: 'zeta-co',
+				displayName: 'Zeta Co',
+			},
+		),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const orgId = (await db

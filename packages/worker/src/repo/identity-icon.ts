@@ -1,7 +1,6 @@
 // effect-edge: cachified and withAccountWriteLease callbacks require Promise
 import { cachified } from '@epic-web/cachified'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	kv as kvOutbound,
 	outbound,
@@ -108,7 +107,7 @@ export const getIdentityIconObject = Effect.fn('repo.getIdentityIconObject')(
 		ownerUserId: OwnerId
 		leafName: string
 		includePackageAppIcon?: boolean
-		isServableCommit: () => Promise<boolean>
+		isServableCommit: () => Effect.Effect<boolean, unknown>
 	}) {
 		const baseCache = createKvCachifiedCache(input.env.BUNDLE_ARTIFACTS_KV)
 		const cache = {
@@ -116,10 +115,7 @@ export const getIdentityIconObject = Effect.fn('repo.getIdentityIconObject')(
 			set(key: string, entry: Parameters<typeof baseCache.set>[1]) {
 				return runEdge(
 					Effect.gen(function* () {
-						const servable = yield* legacy(
-							'repo.identityIcon.isServableCommit',
-							() => input.isServableCommit(),
-						)
+						const servable = yield* input.isServableCommit()
 						if (!servable) return
 						const write = () => Promise.resolve(baseCache.set(key, entry))
 						if (typeof input.env.APP_DB.prepare === 'function') {
@@ -298,7 +294,7 @@ const createIdentityIconDescriptor = Effect.fn(
 	ownerUserId: OwnerId
 	leafName: string
 	includePackageAppIcon?: boolean
-	isServableCommit: () => Promise<boolean>
+	isServableCommit: () => Effect.Effect<boolean, unknown>
 }): Effect.fn.Return<IdentityIconDescriptor, unknown> {
 	const writeEffect = Effect.gen(function* () {
 		if (typeof input.env.APP_DB.prepare === 'function') {
@@ -337,10 +333,7 @@ const createIdentityIconDescriptor = Effect.fn(
 				}),
 			}),
 		).pipe(Effect.mapError(outboundCause))
-		const stillServable = yield* legacy(
-			'repo.identityIcon.isServableCommit',
-			() => input.isServableCommit(),
-		)
+		const stillServable = yield* input.isServableCommit()
 		if (!stillServable) {
 			yield* r2('repo.identityIcon.r2DeleteStale', () =>
 				input.env.COMMUNITY_ASSETS.delete(r2Key),

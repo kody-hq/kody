@@ -97,7 +97,7 @@ test('the usage check leaves the critical path: 0 blocking D1 statements while c
 			env,
 			ownerId: within.ownerId,
 			actorId: within.ownerId,
-			check: () => runEdge(check()),
+			check: () => check(),
 			waitUntil: (promise) => deferred.push(promise),
 		}),
 	)
@@ -131,7 +131,7 @@ test('past the include: the first request is served, then the breaker refuses fr
 				env,
 				ownerId: past.ownerId,
 				actorId: past.ownerId,
-				check: () => runEdge(check()),
+				check: () => check(),
 				waitUntil: (promise) => deferred.push(promise),
 				now: at,
 			}),

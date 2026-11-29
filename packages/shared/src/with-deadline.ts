@@ -19,6 +19,7 @@ export const outboundTimeoutMs = {
 	durableObject: 150_000,
 	http: 30_000,
 	queueSend: 30_000,
+	workflow: 150_000,
 	webCrypto: 30_000,
 } as const
 

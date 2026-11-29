@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import { publishedArtifactNeedsPackageBindingRebuild } from './pre-binding-artifact-repair.ts'
 import { loadServingPackageSourceBySourceId } from '#worker/package-registry/source.ts'
@@ -173,9 +172,7 @@ export const hydrateKodyRuntimeModules = Effect.fn(
 	userId: string
 	modules: WorkerLoaderModules
 }) {
-	const modules = yield* legacy('refreshKodyRuntimeModules', () =>
-		refreshKodyRuntimeModules(input.modules),
-	)
+	const modules = refreshKodyRuntimeModules(input.modules)
 	const installedArtifacts = new Map<string, string>()
 	const resolvedArtifacts = new Map<
 		string,
@@ -258,9 +255,7 @@ export const hydrateKodyRuntimeModules = Effect.fn(
 					parseKodyPackageSpecifier(specifier).packageName
 			}
 			return {
-				modules: yield* legacy('refreshKodyRuntimeModules', () =>
-					refreshKodyRuntimeModules(modules),
-				),
+				modules: refreshKodyRuntimeModules(modules),
 				dynamicDependencyPackageIds,
 				dynamicDependencyPackageNames,
 			}

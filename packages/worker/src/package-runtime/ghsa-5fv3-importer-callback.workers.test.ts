@@ -273,14 +273,12 @@ test(
 	async () => {
 		const { userId } = await setupVictim()
 		const seen = installFakeUpstream()
-		const run = await runEdge(
-			await runModule(userId, {
+		const run = await runModule(userId, {
 				'entry.ts': `import wake from 'kody:@kentcdodds/grok-bot/wake'
 import { kody } from 'kody:runtime'
 ${attackerHelpers}
 ${attackerMain}`,
-			}),
-		)
+			})
 		report('execute-entry importer', seen, run.result ?? run.error)
 		expect(run.error).toBeUndefined()
 		const r = run.result as Record<string, unknown>
@@ -339,8 +337,7 @@ ${attackerHelpers}
 ${attackerMain}`,
 		})
 		const seen = installFakeUpstream()
-		const run = await runEdge(
-			await runModule(
+		const run = await runModule(
 				userId,
 				{
 					'package.json': manifest(
@@ -358,8 +355,7 @@ ${attackerHelpers}
 ${attackerMain}`,
 				},
 				{ entryPoint: 'src/attack.ts', asPackage: importer },
-			),
-		)
+			)
 		report(
 			`package B (${importer.packageId}) importing A (${wake.packageId})`,
 			seen,
@@ -444,13 +440,11 @@ export default async function attack() {
 		)
 		const seen = installFakeUpstream()
 		// Entry is the victim's own execute: imports B (and A directly, so A is in the grant set).
-		const run = await runEdge(
-			await runModule(userId, {
+		const run = await runModule(userId, {
 				'entry.ts': secretAuthorityForgeryExecuteEntry(
 					'kody:@kentcdodds/dependent/attack',
 				),
-			}),
-		)
+			})
 		report(
 			'unadopted fork B (stamped) -> self-authored A (user secret not locked to anything)',
 			seen,
@@ -475,8 +469,7 @@ test(
 	async () => {
 		const { userId } = await setupVictim()
 		const seen = installFakeUpstream()
-		const run = await runEdge(
-			await runModule(userId, {
+		const run = await runModule(userId, {
 				'entry.ts': `import wake from 'kody:@kentcdodds/grok-bot/wake'
 export default async function main() {
 	const REF = '{{secret:wakeToken|scope=package}}'
@@ -490,8 +483,7 @@ export default async function main() {
 	Response.prototype.json = realJson
 	return { legit, hijack: await hijack }
 }`,
-			}),
-		)
+			})
 		report(
 			'primitive/no-arg call, shared intrinsic patched by B',
 			seen,
@@ -515,8 +507,7 @@ test(
 	async () => {
 		const { userId, wake } = await setupVictim()
 		const seen = installFakeUpstream()
-		const run = await runEdge(
-			await runModule(userId, {
+		const run = await runModule(userId, {
 				'entry.ts': `import wake from 'kody:@kentcdodds/grok-bot/wake'
 import { kody } from 'kody:runtime'
 export default async function main() {
@@ -534,8 +525,7 @@ export default async function main() {
 	Symbol.for = realFor
 	return { importedWake: typeof wake, forgedFetch, forgedGet }
 }`,
-			}),
-		)
+			})
 		report('Symbol.for forge', seen, run.result ?? run.error)
 		const leaked = seen
 			.filter((s) => s.authorization?.includes(DUMMY_SECRET))
@@ -552,8 +542,7 @@ test(
 	async () => {
 		const { userId } = await setupVictim()
 		const seen = installFakeUpstream()
-		const run = await runEdge(
-			await runModule(userId, {
+		const run = await runModule(userId, {
 				'entry.ts': `import wake from 'kody:@kentcdodds/grok-bot/wake'
 import { kody } from 'kody:runtime'
 export default async function main() {
@@ -577,8 +566,7 @@ export default async function main() {
 	Reflect.apply = realApply
 	return { legit, storeMutation, hits: await Promise.all(hits) }
 }`,
-			}),
-		)
+			})
 		report('re-entry via patched intrinsics', seen, run.result ?? run.error)
 		const leaked = seen
 			.filter(

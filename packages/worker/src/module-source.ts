@@ -29,6 +29,7 @@ export const loadModuleSourceParser = () =>
 	moduleSourceParserCache.getOrCreate({
 		cacheKey: 'value',
 		create: () =>
+			// effect-check: allow Load the host-side bundled Babel parser.
 			Effect.tryPromise({
 				try: () =>
 					import('./node_modules/.kody-generated/module-source-parser.mjs'),

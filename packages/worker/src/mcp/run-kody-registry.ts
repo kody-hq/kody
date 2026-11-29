@@ -1077,16 +1077,10 @@ function createLazyRunPackageEventTools(
 					() => import('#worker/package-invocations/service.ts'),
 					{ timeout: outboundTimeoutMs.durableObject },
 				).pipe(Effect.mapError(outboundCause))
-				// effect-migration: needs packages/worker/src/package-invocations/subscription-dispatch.ts:createRunPackageEventTools return dispatch Effect directly
-				return yield* outbound(
-					'packageEvent.dispatch',
-					() =>
-						createRunPackageEventTools(input).dispatch(
-							rawInput,
-							emittingPackageId,
-						),
-					{ timeout: 'Infinity' },
-				).pipe(Effect.mapError(outboundCause))
+				return yield* createRunPackageEventTools(input).dispatch(
+					rawInput,
+					emittingPackageId,
+				)
 			}),
 	}
 }

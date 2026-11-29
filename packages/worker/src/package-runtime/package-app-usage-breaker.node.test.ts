@@ -1,4 +1,7 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { outbound, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -16,6 +19,10 @@ import {
 
 const ownerId = ownerIdFromStored('org-1')
 const start = 1_800_000_000_000
+const checkEffect = (check: () => Promise<void>) =>
+	outbound('packageAppUsageBreaker.test.check', check, {
+		timeout: Duration.infinity,
+	}).pipe(Effect.mapError(outboundCause))
 
 function computeDenial(current = 412) {
 	return new ComputeOverageLimitError({
@@ -77,7 +84,7 @@ function setup(options: { limitPercent?: number | string } = {}) {
 					env,
 					ownerId,
 					actorId: input.actorId === undefined ? 'person-1' : input.actorId,
-					check,
+					check: () => checkEffect(check),
 					waitUntil: (promise) => deferred.push(promise),
 					now: input.now,
 				}),
@@ -261,7 +268,7 @@ test('a KV read that started before the breaker opened does not erase the open s
 				env,
 				ownerId,
 				actorId: 'person-1',
-				check: t.check,
+				check: () => checkEffect(t.check),
 				waitUntil: (promise) => deferred.push(promise),
 				now,
 			}),
@@ -312,7 +319,7 @@ test('a KV read that overlaps a successful probe does not resurrect the closed b
 				env,
 				ownerId,
 				actorId: 'person-1',
-				check,
+				check: () => checkEffect(check),
 				waitUntil: (promise) => deferred.push(promise),
 				now,
 			}),

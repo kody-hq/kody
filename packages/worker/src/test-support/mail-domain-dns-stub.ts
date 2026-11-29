@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { vi } from 'vitest'
 import type * as MailDomainAcceptance from '#worker/identity/mail-domain-acceptance.ts'
 
@@ -16,7 +17,7 @@ vi.mock(
 				fetchImpl: typeof fetch,
 			): ReturnType<typeof actual.lookupMailDomainAcceptance> =>
 				fetchImpl === globalThis.fetch
-					? Promise.resolve({ ok: true })
+					? Effect.succeed({ ok: true })
 					: actual.lookupMailDomainAcceptance(domain, fetchImpl),
 		}
 	},

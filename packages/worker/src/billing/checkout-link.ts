@@ -7,13 +7,14 @@
  * Stripe Checkout Session exists until the person confirms on the link page.
  */
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
+	outbound,
 	outboundCause,
 	OutboundCallError,
 } from '@kody-internal/shared/effect/outbound.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import { orgBillingPath } from '#universal/org-pages.ts'
 import {
 	authorize,
@@ -235,17 +236,18 @@ export const evaluateCheckoutLink = Effect.fn(
 	// after 2026-12-04); see its README. Every code is then unknown and
 	// `offer` is always null.
 	const codeInterval = code
-		? yield* legacy(
-				'checkout-link.evaluateCheckoutLink.resolveBlackFridayCodeInterval',
+		? yield* outbound(
+				'checkout-link.blackFriday.resolveCodeInterval',
 				() => resolveBlackFridayCodeInterval({ env, code, now }),
-			)
+				{ timeout: outboundTimeoutMs.http },
+			).pipe(Effect.mapError(outboundCause))
 		: null
 	const interval = codeInterval ?? givenInterval ?? 'month'
 	if (!getPriceIdForPlan(env, checkoutLinkPlan, interval)) {
 		return { ok: false, reason: checkoutLinkReasons.notConfigured }
 	}
-	const offer = yield* legacy(
-		'checkout-link.evaluateCheckoutLink.loadBlackFridayCheckoutOffer',
+	const offer = yield* outbound(
+		'checkout-link.blackFriday.loadCheckoutOffer',
 		() =>
 			loadBlackFridayCheckoutOffer({
 				db: env.APP_DB,
@@ -254,7 +256,8 @@ export const evaluateCheckoutLink = Effect.fn(
 				interval,
 				now,
 			}),
-	)
+		{ timeout: outboundTimeoutMs.http },
+	).pipe(Effect.mapError(outboundCause))
 	return {
 		ok: true,
 		org: {

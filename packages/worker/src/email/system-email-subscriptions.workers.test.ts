@@ -68,14 +68,12 @@ async function seedSubscribedPackage(input: {
 			),
 	])
 
-	const enablement = await Effect.runPromise(
-		await enableSubscriptionForOwner({
-			db: env.APP_DB,
-			userId: input.userId,
-			packageId,
-			topic: systemTopic,
-		}),
-	)
+	const enablement = await enableSubscriptionForOwner({
+		db: env.APP_DB,
+		userId: input.userId,
+		packageId,
+		topic: systemTopic,
+	})
 
 	const manifest = {
 		name,

@@ -725,7 +725,7 @@ function localContext(person: Person): ApiInvocationContext {
 		env,
 		callerContext: { ...callerContext, user: callerContext.user },
 		principal: { kind: 'mcp' },
-		getFeatureFlags: async () => everyFeatureFlag(false),
+		getFeatureFlags: () => Effect.succeed(everyFeatureFlag(false)),
 	}
 }
 

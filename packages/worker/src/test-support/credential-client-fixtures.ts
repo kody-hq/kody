@@ -1,9 +1,11 @@
 import { DatabaseSync } from 'node:sqlite'
+import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
 	type OwnerId,
 } from '@kody-internal/shared/owner-person-ids.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { vi } from 'vitest'
@@ -63,22 +65,26 @@ export function createCredentialClientFixtures(
 			{ stableUserId: string; personId: ReturnType<typeof personIdFromStored> }
 		>
 		for (const [username, person] of Object.entries(people)) {
-			await provisionPersonalOrg(db, {
-				stableUserId: person.stableUserId,
-				username,
-				createdAt: now,
-			})
+			await runEdge(
+				provisionPersonalOrg(db, {
+					stableUserId: person.stableUserId,
+					username,
+					createdAt: now,
+				}),
+			)
 		}
 		// Bea owns Acme; Ann is a member.
-		const created = await createOrganization(
-			db,
-			{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-			{
-				personId: people.bea.personId,
-				audit: createTestOrgAuditWriter(),
-				slug: 'acme-clients',
-				displayName: 'Acme',
-			},
+		const created = await runEdge(
+			createOrganization(
+				db,
+				{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
+				{
+					personId: people.bea.personId,
+					audit: createTestOrgAuditWriter(),
+					slug: 'acme-clients',
+					displayName: 'Acme',
+				},
+			),
 		)
 		if (!created.ok) throw new Error(created.error)
 		const acme = await db
@@ -102,14 +108,16 @@ export function createCredentialClientFixtures(
 			placement?: unknown
 		}) => {
 			const ownerId = input.ownerId ?? acmeId
-			await saveSecret({
-				env,
-				userId: ownerId,
-				scope: 'user',
-				name: input.name,
-				value: input.value ?? resendKey,
-				audit: null,
-			})
+			await runEdge(
+				saveSecret({
+					env,
+					userId: ownerId,
+					scope: 'user',
+					name: input.name,
+					value: input.value ?? resendKey,
+					audit: null,
+				}),
+			)
 			const row = await db
 				.prepare(
 					`UPDATE secret_entries
@@ -143,26 +151,28 @@ export function createCredentialClientFixtures(
 		}
 		const savePackage = async (input: { ownerId: OwnerId; name: string }) => {
 			const packageId = crypto.randomUUID()
-			await insertSavedPackage(
-				db,
-				{
-					id: packageId,
-					user_id: input.ownerId,
-					name: input.name,
-					kody_id: input.name.split('/')[1]!,
-					description: 'test package',
-					tags_json: '[]',
-					search_text: null,
-					source_id: `source-${packageId}`,
-					has_app: 0,
-					has_skills: 0,
-					hidden: 0,
-					is_private: 1,
-					created_at: now,
-					updated_at: now,
-				},
-				null,
-				{ stamp: false },
+			await runEdge(
+				insertSavedPackage(
+					db,
+					{
+						id: packageId,
+						user_id: input.ownerId,
+						name: input.name,
+						kody_id: input.name.split('/')[1]!,
+						description: 'test package',
+						tags_json: '[]',
+						search_text: null,
+						source_id: `source-${packageId}`,
+						has_app: 0,
+						has_skills: 0,
+						hidden: 0,
+						is_private: 1,
+						created_at: now,
+						updated_at: now,
+					},
+					null,
+					{ stamp: false },
+				),
 			)
 			return packageId
 		}
@@ -239,14 +249,16 @@ export function mockNeeds(
 ) {
 	return vi
 		.spyOn(needsClosure, 'loadPublishedCredentialNeeds')
-		.mockResolvedValue(
-			needs.map((need) => ({
-				kind: 'secret',
-				provider: need.key,
-				description: '',
-				multiple: false,
-				...need,
-			})),
+		.mockReturnValue(
+			Effect.succeed(
+				needs.map((need) => ({
+					kind: 'secret',
+					provider: need.key,
+					description: '',
+					multiple: false,
+					...need,
+				})),
+			),
 		)
 }
 

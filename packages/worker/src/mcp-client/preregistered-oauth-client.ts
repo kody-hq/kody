@@ -1,7 +1,7 @@
 // effect-edge: DurableObjectOAuthClientProvider clientInformation and saveClientInformation callbacks must return Promise
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { durableObject } from '@kody-internal/shared/effect/outbound.ts'
 import type { DurableObjectOAuthClientProvider } from 'agents/mcp/do-oauth-client-provider'
 
 /**
@@ -105,8 +105,8 @@ export function installMcpPreRegisteredOAuthClient(
 					provider.clientId = preRegistered.client_id
 					return { ...preRegistered }
 				}
-				return yield* legacy(
-					'mcp-client.preregistered-oauth-client.readClientInformation',
+				return yield* durableObject(
+					'mcp-client.preregisteredOAuthClient.clientInformation',
 					() => readClientInformation(context),
 				)
 			}),
@@ -122,8 +122,8 @@ export function installMcpPreRegisteredOAuthClient(
 					provider.clientId = preRegistered.client_id
 					return
 				}
-				yield* legacy(
-					'mcp-client.preregistered-oauth-client.saveClientInformation',
+				yield* durableObject(
+					'mcp-client.preregisteredOAuthClient.saveClientInformation',
 					() => saveClientInformation(information, context),
 				)
 			}),

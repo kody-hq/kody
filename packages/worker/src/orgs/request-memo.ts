@@ -13,11 +13,12 @@ export const memoizeOrgRequest = Effect.fn(
 	'orgs/request-memo.memoizeOrgRequest',
 )(function* <A>(input: {
 	key: string
+	request?: Request
 	load: () => Effect.Effect<A, unknown>
 	isFresh?: (value: A) => Effect.Effect<boolean, unknown>
 	readOnly?: boolean
 }): Effect.fn.Return<A, unknown> {
-	const request = getRequestContext()
+	const request = getRequestContext(input.request)
 	const method = request?.request.method
 	if (!request || (input.readOnly && method !== 'GET' && method !== 'HEAD')) {
 		return yield* input.load()

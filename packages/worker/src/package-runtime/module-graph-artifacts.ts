@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import {
@@ -199,11 +198,9 @@ export const materializePublishedArtifactModules = Effect.fn(
 			})
 	}
 	if (input.omitRuntimeModules) return materializedModules
-	return (yield* legacy('refreshKodyRuntimeModules', () =>
-		refreshKodyRuntimeModules(materializedModules, {
+	return (refreshKodyRuntimeModules(materializedModules, {
 			includeDefaultRuntimePath: false,
-		}),
-	)) as Record<string, string>
+		})) as Record<string, string>
 })
 
 const linkedArtifactsRoot = joinPath(linkedPackageImportPrefix, 'artifacts')

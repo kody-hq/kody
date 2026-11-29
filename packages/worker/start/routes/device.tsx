@@ -1,3 +1,4 @@
+import { effectRoute } from '../effect-route.ts'
 /** @jsxImportSource @emotion/react */
 import { staticDocumentHead } from '../components/document-head.ts'
 import { createFileRoute } from '@tanstack/react-router'
@@ -11,7 +12,7 @@ import { DeviceRoute } from '../pages/device.tsx'
 export const Route = createFileRoute('/device')({
 	server: {
 		handlers: {
-			POST: handleDevicePost,
+			POST: effectRoute(handleDevicePost),
 			PUT: rejectDeviceMethod,
 			PATCH: rejectDeviceMethod,
 			DELETE: rejectDeviceMethod,

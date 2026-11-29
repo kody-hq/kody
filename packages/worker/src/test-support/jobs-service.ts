@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import {
 	personIdFromStored,
 	ownerIdFromStored,
@@ -27,23 +28,30 @@ import type {
 	McpCallerContext,
 	McpUserContext,
 } from '@kody-internal/shared/chat.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 export function mockRepoPersistence() {
 	repoMockModule.ensureEntitySource.mockImplementation(
-		async ({ db, id, userId, entityKind, entityId, sourceRoot }) => {
+		(input) =>
+			Effect.gen(function* () {
+				const { db, id, userId, entityKind, entityId, sourceRoot } = input
 			const sourceId =
 				typeof id === 'string' && id.length > 0
 					? id
 					: `${entityKind}-${entityId}`
-			await insertPublishedEntitySource({
-				db,
-				userId,
-				sourceId,
-				entityKind,
-				entityId,
-				publishedCommit: 'published-commit-1',
-				manifestPath: 'package.json',
-				sourceRoot: sourceRoot ?? '/',
-			})
+				yield* Effect.tryPromise({
+					try: () =>
+						insertPublishedEntitySource({
+							db,
+							userId,
+							sourceId,
+							entityKind,
+							entityId,
+							publishedCommit: 'published-commit-1',
+							manifestPath: 'package.json',
+							sourceRoot: sourceRoot ?? '/',
+						}),
+					catch: (error) => error,
+				})
 			return {
 				id: sourceId,
 				user_id: userId,
@@ -60,33 +68,50 @@ export function mockRepoPersistence() {
 				updated_at: '2026-04-18T00:00:00.000Z',
 				bootstrapAccess: null,
 			}
-		},
+			}),
 	)
 	repoMockModule.syncArtifactSourceSnapshot.mockImplementation(
-		async ({ env, userId, sourceId, files }) => {
+		({ env, userId, sourceId, files }) =>
+			Effect.gen(function* () {
 			if (typeof sourceId !== 'string' || !sourceId) {
 				return 'published-commit-1'
 			}
-			const existing = await (env.APP_DB as ReturnType<typeof createDatabase>)
-				.prepare(`SELECT * FROM entity_sources WHERE id = ?`)
-				.bind(sourceId)
-				.first<Record<string, unknown>>()
-			if (existing) {
-				await insertPublishedEntitySource({
-					db: env.APP_DB as ReturnType<typeof createDatabase>,
-					userId,
-					sourceId,
-					entityKind:
-						(existing['entity_kind'] as EntityKind | undefined) ?? 'package',
-					entityId: String(existing['entity_id'] ?? sourceId),
-					publishedCommit: 'published-commit-1',
-					manifestPath: String(existing['manifest_path'] ?? 'package.json'),
-					sourceRoot: String(existing['source_root'] ?? '/'),
+				const existing = yield* Effect.tryPromise({
+					try: () =>
+						(env.APP_DB as ReturnType<typeof createDatabase>)
+							.prepare(`SELECT * FROM entity_sources WHERE id = ?`)
+							.bind(sourceId)
+							.first<Record<string, unknown>>(),
+					catch: (error) => error,
 				})
+			if (existing) {
+					yield* Effect.tryPromise({
+						try: () =>
+							insertPublishedEntitySource({
+								db: env.APP_DB as ReturnType<typeof createDatabase>,
+								userId,
+								sourceId,
+								entityKind:
+									(existing['entity_kind'] as EntityKind | undefined) ??
+									'package',
+								entityId: String(existing['entity_id'] ?? sourceId),
+								publishedCommit: 'published-commit-1',
+								manifestPath: String(
+									existing['manifest_path'] ?? 'package.json',
+								),
+								sourceRoot: String(existing['source_root'] ?? '/'),
+							}),
+						catch: (error) => error,
+					})
 				if (env.BUNDLE_ARTIFACTS_KV) {
-					const { writePublishedSourceSnapshot } =
-						await import('#worker/package-runtime/published-runtime-artifacts.ts')
-					await writePublishedSourceSnapshot({
+						const { writePublishedSourceSnapshot } = yield* Effect.tryPromise({
+							try: () =>
+								import(
+									'#worker/package-runtime/published-runtime-artifacts.ts'
+								),
+							catch: (error) => error,
+						})
+						yield* writePublishedSourceSnapshot({
 						env,
 						source: {
 							id: sourceId,
@@ -116,7 +141,7 @@ export function mockRepoPersistence() {
 				}
 			}
 			return 'published-commit-1'
-		},
+			}),
 	)
 }
 
@@ -1118,9 +1143,10 @@ export async function insertPublishedEntitySource(input: {
 	if (snapshotEnv && input.files) {
 		const { writePublishedSourceSnapshot } =
 			await import('#worker/package-runtime/published-runtime-artifacts.ts')
-		await writePublishedSourceSnapshot({
-			env: snapshotEnv,
-			source: {
+		await runEdge(
+			writePublishedSourceSnapshot({
+				env: snapshotEnv,
+				source: {
 				id: input.sourceId,
 				user_id: ownerIdFromStored(input.userId),
 				entity_kind: input.entityKind ?? 'package',
@@ -1133,10 +1159,11 @@ export async function insertPublishedEntitySource(input: {
 				last_external_check_at: null,
 				external_check_until: null,
 				created_at: '2026-04-16T00:00:00.000Z',
-				updated_at: '2026-04-16T00:00:00.000Z',
-			},
-			files: input.files,
-		})
+					updated_at: '2026-04-16T00:00:00.000Z',
+				},
+				files: input.files,
+			}),
+		)
 	}
 }
 
@@ -1214,6 +1241,7 @@ export async function insertPackageJob(input: {
 		nextRunAt: computeNextRunAt({
 			schedule: input.body.schedule,
 			timezone,
+			from: now,
 		}),
 		runCount: 0,
 		successCount: 0,
@@ -1243,11 +1271,13 @@ export async function insertPackageJob(input: {
 				}
 			: undefined,
 	})
-	await jobsData(input.env).insertJob({
-		userId: ownerId,
-		job,
-		callerContextJson: JSON.stringify(input.callerContext),
-	})
+	await runEdge(
+		jobsData(input.env).insertJob({
+			userId: ownerId,
+			job,
+			callerContextJson: JSON.stringify(input.callerContext),
+		}),
+	)
 	return toJobView(job)
 }
 
@@ -1270,15 +1300,16 @@ export async function syncSinglePackageJob(input: {
 		publishedCommit: input.publishedCommit ?? 'package-published-commit',
 		manifestPath: 'package.json',
 	})
-	await syncPackageJobsForPackage({
-		env: input.env,
-		userId: ownerIdFromStored(input.userId),
-		baseUrl: input.baseUrl,
-		packageId: input.packageId,
-		sourceId: input.sourceId,
-		publishedCommit: input.publishedCommit ?? 'package-published-commit',
-		manifest: parseAuthoredPackageJson({
-			content: JSON.stringify({
+	await runEdge(
+		syncPackageJobsForPackage({
+			env: input.env,
+			userId: ownerIdFromStored(input.userId),
+			baseUrl: input.baseUrl,
+			packageId: input.packageId,
+			sourceId: input.sourceId,
+			publishedCommit: input.publishedCommit ?? 'package-published-commit',
+			manifest: parseAuthoredPackageJson({
+				content: JSON.stringify({
 				name: `@owner/${input.packageId}`,
 				exports: { '.': './index.ts' },
 				kody: {
@@ -1294,13 +1325,15 @@ export async function syncSinglePackageJob(input: {
 						},
 					},
 				},
+				}),
 			}),
 		}),
-	})
+	)
 	const jobId = buildPackageJobId(input.packageId, input.jobName)
-	const row = await (
-		await import('@kody-internal/shared/jobs/repo.ts')
-	).getJobRowById(input.env.APP_DB, input.userId, jobId)
+	const { getJobRowById } = await import('@kody-internal/shared/jobs/repo.ts')
+	const row = await runEdge(
+		getJobRowById(input.env.APP_DB, input.userId, jobId),
+	)
 	if (!row) {
 		throw new Error(`Expected package job "${jobId}".`)
 	}

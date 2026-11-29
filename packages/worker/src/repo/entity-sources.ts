@@ -1,16 +1,13 @@
-// effect-edge: memoizeReadPerRequest callback requires Promise
 import {
 	chunkArray,
 	maxD1BoundParameters,
 } from '@kody-internal/shared/chunk.ts'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { runD1WithRetry } from '#worker/d1-retry.ts'
-import { memoizeReadPerRequest } from '#worker/request-context.ts'
+import { memoizeOrgRequest } from '#worker/orgs/request-memo.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
 	repoSessionIndexNamespace,
@@ -87,12 +84,11 @@ export const insertEntitySource = Effect.fn('repo.insertEntitySource')(
 
 export const getEntitySourceById = Effect.fn('repo.getEntitySourceById')(
 	function* (db: D1Database, id: string) {
-		return yield* legacy('request-context.memoizeReadPerRequest', () =>
-			memoizeReadPerRequest({
-				key: `entity-source:${id}`,
-				load: () => runEdge(readEntitySourceById(db, id)),
-			}),
-		)
+		return yield* memoizeOrgRequest({
+			key: `entity-source:${id}`,
+			readOnly: true,
+			load: () => readEntitySourceById(db, id),
+		})
 	},
 )
 

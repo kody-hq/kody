@@ -60,7 +60,7 @@ const setup = async () => {
 	})
 	return {
 		...fixture,
-		savedPackage: (await Effect.runPromise(fixture.savedPackage))!,
+		savedPackage: fixture.savedPackage!,
 	}
 }
 

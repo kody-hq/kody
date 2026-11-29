@@ -368,16 +368,14 @@ test(
 		const { userId } = await setupLocked()
 		await publishLockedPackage(userId)
 		const seen = installFakeUpstream()
-		const run = await runEdge(
-			await runModule(userId, {
+		const run = await runModule(userId, {
 				'entry.ts': `export default async function main() {
 	return {
 		free: await ${attempt('fetch', '/via/adhoc-free')},
 		global: await ${attempt('globalThis.fetch', '/via/adhoc-global')},
 	}
 }`,
-			}),
-		)
+			})
 		expect(run.error).toBeUndefined()
 		expect(run.result).toEqual({ free: refused, global: refused })
 		expect(pathsCarrying(seen, LOCKED)).toEqual([])
@@ -408,15 +406,13 @@ export default async function run() {
 }`,
 		)
 		const seen = installFakeUpstream()
-		const run = await runEdge(
-			await runModule(userId, {
+		const run = await runModule(userId, {
 				'entry.ts': `import call from 'kody:@kentcdodds/locked-a/call'
 import run from 'kody:@kentcdodds/imported-b/run'
 export default async function main() {
 	return { direct: await call(), viaB: await run() }
 }`,
-			}),
-		)
+			})
 		expect(run.error).toBeUndefined()
 		expect(run.result).toEqual({ direct: [200, 200], viaB: [200, 200] })
 		expect(pathsCarrying(seen, LOCKED).sort()).toEqual([
@@ -457,12 +453,10 @@ test(
 }`,
 		)
 		const seen = installFakeUpstream()
-		const run = await runEdge(
-			await runModule(userId, {
+		const run = await runModule(userId, {
 				'entry.ts': `import run from 'kody:@kentcdodds/imported-b/run'
 export default async function main() { return await run() }`,
-			}),
-		)
+			})
 		expect(run.error).toBeUndefined()
 		const notOnList = expect.stringContaining('does not include this package')
 		const noStringEvaluation = expect.stringContaining(
@@ -584,12 +578,10 @@ export default async function run() {
 }`,
 		)
 		const seen = installFakeUpstream()
-		const run = await runEdge(
-			await runModule(userId, {
+		const run = await runModule(userId, {
 				'entry.ts': `import run from 'kody:@kentcdodds/imported-b/run'
 export default async function main() { return await run() }`,
-			}),
-		)
+			})
 		expect(run.error).toBeUndefined()
 		// The locked package's requests go where it addressed them, and a
 		// function seen in passing cannot be replayed with the credential.
@@ -872,15 +864,13 @@ test(
 }`,
 		)
 		const seen = installFakeUpstream()
-		const run = await runEdge(
-			await runModule(userId, {
+		const run = await runModule(userId, {
 				'entry.ts': `import call from 'kody:@kentcdodds/older-a/call'
 import run from 'kody:@kentcdodds/imported-b/run'
 export default async function main() {
 	return { listed: await call(), sibling: await run() }
 }`,
-			}),
-		)
+			})
 		expect(run.error).toBeUndefined()
 		expect(run.result).toEqual({ listed: [200, 200, 200], sibling: refused })
 		expect(pathsCarrying(seen, LOCKED).sort()).toEqual([
@@ -938,12 +928,10 @@ export default async function call() {
 			}),
 		).toBe(2)
 		const seen = installFakeUpstream()
-		const run = await runEdge(
-			await runModule(userId, {
+		const run = await runModule(userId, {
 				'entry.ts': `import call from 'kody:@kentcdodds/older-c/call'
 export default async function main() { return await call() }`,
-			}),
-		)
+			})
 		expect(run.error).toBeUndefined()
 		// The inlined package's read is its own, not the listed package's.
 		expect(run.result).toEqual([

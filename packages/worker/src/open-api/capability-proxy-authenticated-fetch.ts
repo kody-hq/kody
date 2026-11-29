@@ -1,8 +1,13 @@
 // effect-edge: the integration client accepts a fetch callback that returns a Promise
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import { base64ToBytes, bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import {
 	BoundedBodyTooLargeError,
@@ -227,24 +232,28 @@ export const runCapabilityProxyAuthenticatedFetch = Effect.fn(
 					})
 			}),
 		)
-	const authenticatedFetch = yield* legacy(
-		'open-api.createAuthenticatedFetch',
+	const authenticatedFetch = yield* outbound(
+		'capabilityProxy.createAuthenticatedFetch',
 		() =>
 			createAuthenticatedFetch(authority, call.providerName, {
 				fetch: gatewayFetch,
 			}),
-	)
+		{ timeout: Duration.millis(outboundTimeoutMs.http) },
+	).pipe(Effect.mapError(outboundCause))
 	const requestBody =
 		call.request.bodyBase64 !== undefined
 			? base64ToBytes(call.request.bodyBase64)
 			: call.request.body
-	const response = yield* legacy('open-api.authenticatedFetch', () =>
-		authenticatedFetch(call.request.url, {
-			method: call.request.method,
-			headers: call.request.headers,
-			body: requestBody,
-		}),
-	)
+	const response = yield* outbound(
+		'capabilityProxy.authenticatedFetch',
+		() =>
+			authenticatedFetch(call.request.url, {
+				method: call.request.method,
+				headers: call.request.headers,
+				body: requestBody,
+			}),
+		{ timeout: Duration.millis(outboundTimeoutMs.http) },
+	).pipe(Effect.mapError(outboundCause))
 	return yield* serializeAuthenticatedFetchResponse(response)
 })
 

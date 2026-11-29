@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import {
 	encodeDeployInfo,
@@ -82,7 +83,9 @@ test('health JSON stays stable for non-browser Accept values and format override
 	})
 	const accepts = [undefined, '*/*', 'application/json'] as const
 	for (const accept of accepts) {
-		const response = await handler(createHealthRequestContext(accept))
+		const response = await Effect.runPromise(
+			handler(createHealthRequestContext(accept)),
+		)
 		const json = await readJsonResponse(response)
 		expect(json).toEqual({
 			status: 200,
@@ -94,10 +97,12 @@ test('health JSON stays stable for non-browser Accept values and format override
 		})
 	}
 
-	const formatOverrideResponse = await handler(
-		createHealthRequestContext(
-			browserAccept,
-			'https://example.com/health?format=json',
+	const formatOverrideResponse = await Effect.runPromise(
+		handler(
+			createHealthRequestContext(
+				browserAccept,
+				'https://example.com/health?format=json',
+			),
 		),
 	)
 	const formatOverride = await readJsonResponse(formatOverrideResponse)
@@ -116,7 +121,9 @@ test('health handler reports commit, PR, and deploy metadata for JSON and HTML c
 		APP_COMMIT_SHA: undefined,
 		APP_DEPLOY_INFO: undefined,
 	})
-	const unsetResponse = await unsetHandler(createHealthRequestContext())
+	const unsetResponse = await Effect.runPromise(
+		unsetHandler(createHealthRequestContext()),
+	)
 	expect(unsetResponse.status).toBe(200)
 	expect(unsetResponse.headers.get('Cache-Control')).toBe('no-store')
 	expect(unsetResponse.headers.get('X-App-Commit-Sha')).toBe('unknown')
@@ -132,8 +139,8 @@ test('health handler reports commit, PR, and deploy metadata for JSON and HTML c
 		APP_COMMIT_SHA: commitSha,
 		APP_DEPLOY_INFO: undefined,
 	})
-	const shaOnlyResponse = await shaOnlyHandler(
-		createHealthRequestContext('application/json'),
+	const shaOnlyResponse = await Effect.runPromise(
+		shaOnlyHandler(createHealthRequestContext('application/json')),
 	)
 	expect(shaOnlyResponse.headers.get('X-App-Commit-Sha')).toBe(commitSha)
 	expect(await shaOnlyResponse.json()).toEqual({
@@ -153,11 +160,13 @@ test('health handler reports commit, PR, and deploy metadata for JSON and HTML c
 		APP_COMMIT_SHA: commitSha,
 		APP_DEPLOY_INFO: encodeDeployInfo(deployInfo),
 	})
-	const jsonResponse = await deployedHandler(createHealthRequestContext())
+	const jsonResponse = await Effect.runPromise(
+		deployedHandler(createHealthRequestContext()),
+	)
 	expect(await jsonResponse.json()).toEqual(expectedDeployedReport)
 
-	const htmlResponse = await deployedHandler(
-		createHealthRequestContext(browserAccept),
+	const htmlResponse = await Effect.runPromise(
+		deployedHandler(createHealthRequestContext(browserAccept)),
 	)
 	expect(htmlResponse.headers.get('Content-Type')).toBe(
 		'text/html; charset=utf-8',
@@ -206,7 +215,7 @@ test('health HTML escapes hostile field values and refuses non-http hrefs', asyn
 		APP_DEPLOY_INFO: encodeDeployInfo(hostile),
 	})
 	const html = await (
-		await handler(createHealthRequestContext(browserAccept))
+		await Effect.runPromise(handler(createHealthRequestContext(browserAccept)))
 	).text()
 
 	expect(html).not.toContain('<script>alert(1)</script>')

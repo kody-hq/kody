@@ -1,3 +1,5 @@
+import { effectRoute } from '../effect-route.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 /** @jsxImportSource @emotion/react */
 import {
 	oauthAuthorizeDocument,
@@ -12,8 +14,9 @@ import { OAuthAuthorizeRoute } from '../pages/oauth-authorize.tsx'
 export const Route = createFileRoute('/oauth/authorize')({
 	server: {
 		handlers: {
-			GET: oauthAuthorizeDocument,
-			POST: oauthAuthorizePost,
+			GET: ({ request, next }) =>
+				runEdge(oauthAuthorizeDocument({ request, next })),
+			POST: effectRoute(oauthAuthorizePost),
 			HEAD: rejectOAuthAuthorizeMethod,
 			PUT: rejectOAuthAuthorizeMethod,
 			PATCH: rejectOAuthAuthorizeMethod,

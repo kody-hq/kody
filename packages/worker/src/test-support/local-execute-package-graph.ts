@@ -7,6 +7,7 @@ import {
 	buildUnsignedLocalExecutePackageGraph,
 	signLocalExecutePackageGraph,
 } from '#worker/package-runtime/local-execute-package-graph.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 
 /** Build and sign a package graph in-process, as the isolated builder and API do. */
 export async function buildLocalExecutePackageGraph(input: {
@@ -16,12 +17,14 @@ export async function buildLocalExecutePackageGraph(input: {
 	actorUserId: string | null
 	code: string
 }) {
-	const graph = await buildUnsignedLocalExecutePackageGraph(input)
-	return await signLocalExecutePackageGraph({
-		env: input.env,
-		graph,
-		subject: { org: input.userId, actor: input.actorUserId },
-	})
+	const graph = await runEdge(buildUnsignedLocalExecutePackageGraph(input))
+	return runEdge(
+		signLocalExecutePackageGraph({
+			env: input.env,
+			graph,
+			subject: { org: input.userId, actor: input.actorUserId },
+		}),
+	)
 }
 
 /**
@@ -44,10 +47,9 @@ export function addInProcessPackageGraphIsolates(env: Env) {
 					async buildIsolatedLocalExecutePackageGraph(
 						input: IsolatedLocalExecutePackageGraphRequest,
 					) {
-						return await runIsolatedLocalExecutePackageGraphBuild(
-							env,
-							structuredClone(input),
-						)
+		return await runEdge(
+			runIsolatedLocalExecutePackageGraphBuild(env, structuredClone(input)),
+		)
 					},
 				}
 			},

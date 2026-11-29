@@ -158,8 +158,7 @@ const servePackageIdentityIcon = Effect.fn(
 		includePackageAppIcon: true,
 		cacheControl: guestVisible ? undefined : ownerIdentityIconCacheControl,
 		isServableCommit: () =>
-			runEdge(
-				Effect.gen(function* () {
+			Effect.gen(function* () {
 					const current = yield* readEntitySourceById(env.APP_DB, source.id)
 					if (
 						!current ||
@@ -180,7 +179,6 @@ const servePackageIdentityIcon = Effect.fn(
 						input.iconCommit === currentListing?.pinnedCommit
 					)
 				}),
-			),
 		logLabel: 'package-identity-icon',
 	})
 })
@@ -244,8 +242,7 @@ const servePlainRepoIdentityIcon = Effect.fn(
 		includePackageAppIcon: false,
 		cacheControl: repo.isPrivate ? ownerIdentityIconCacheControl : undefined,
 		isServableCommit: () =>
-			runEdge(
-				Effect.gen(function* () {
+			Effect.gen(function* () {
 					const current = yield* getEntitySourceByEntity(input.env.APP_DB, {
 						userId: identity.ownerId,
 						entityKind: 'repo',
@@ -256,7 +253,6 @@ const servePlainRepoIdentityIcon = Effect.fn(
 						identityIconCommitForSource(current) === input.iconCommit
 					)
 				}),
-			),
 		logLabel: 'repo-identity-icon',
 	})
 })

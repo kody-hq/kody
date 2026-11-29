@@ -107,9 +107,11 @@ test('an approved org default resolves an ambiguous need in packageGet', async (
 		chat: { status: 'unbound', autoPick: null, source: 'auto' },
 	})
 
-	const outcome = await t.approve([
-		{ target: orgDefault, needKey: 'mail', credentials: [{ id: picked }] },
-	])
+	const outcome = await runEdge(
+		await t.approve([
+			{ target: orgDefault, needKey: 'mail', credentials: [{ id: picked }] },
+		]),
+	)
 	expect(outcome.status).toBe('approved')
 	expect(await t.needsFor('bea', 'owner')).toEqual({
 		mail: { status: 'ready', autoPick: 'resend-b', source: 'org' },

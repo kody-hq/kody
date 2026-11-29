@@ -4,7 +4,6 @@ import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { hasProfilePackageApp } from '#worker/package-app-profile-host.ts'
 import { buildPackageAppPathMountCutoverLocation } from '#worker/package-runtime/package-app-path-mount-cutover.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -1710,10 +1709,7 @@ function handlePackageAppHostHealth(input: {
 	if (input.request.method !== 'GET' && input.request.method !== 'HEAD') {
 		return null
 	}
-	// effect-migration: needs packages/worker/src/app/handlers/health.ts:createHealthHandler an Effect-native health response for internal callers
-	return legacy('package-app-origin.health', () =>
-		createHealthHandler(input.env)({ request: input.request }),
-	)
+	return createHealthHandler(input.env)({ request: input.request })
 }
 
 /**

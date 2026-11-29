@@ -6,9 +6,9 @@ import * as Effect from 'effect/Effect'
 import * as Fiber from 'effect/Fiber'
 import * as Option from 'effect/Option'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	OutboundCallError,
+	durableObject,
 	outbound,
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
@@ -1017,7 +1017,7 @@ const servePackageAppRequestWithId = Effect.fnUntraced(function* (input: {
 				cause: packageAppRuntimeForwardUnavailableMessage,
 			})
 		}
-		return yield* legacy('runtime.servePackageApp', () =>
+		return yield* durableObject('package-app.runtime.servePackageApp', () =>
 			runtime.servePackageApp({
 				request: input.request,
 				owner: input.owner,
@@ -1819,7 +1819,9 @@ const servePackageAppRequestWithId = Effect.fnUntraced(function* (input: {
 		})
 	return yield* Effect.gen(function* () {
 		const attempt = yield* timed(serverTiming, 'entrypoint', () =>
-			legacy('entrypoint.fetch', () => entrypoint.fetch(forwardedRequest)),
+			durableObject('package-app.entrypoint.fetch', () =>
+				entrypoint.fetch(forwardedRequest),
+			),
 		).pipe(
 			Effect.map((fetched) => ({ ok: true as const, fetched })),
 			Effect.catch((error) => Effect.succeed({ ok: false as const, error })),

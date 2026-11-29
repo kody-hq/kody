@@ -427,31 +427,37 @@ export type ExternalRefCloneFiles = (
  * session publish, and finalize call these instead of the scans directly.
  */
 export type PublishHeavyWork = {
-	runChecks(input: PublishWorkChecksInput): Promise<PublishWorkChecksResult>
-	loadNotices(input: PublishWorkNoticesInput): Promise<PublishWorkNotices>
+	runChecks(
+		input: PublishWorkChecksInput,
+	): Effect.Effect<PublishWorkChecksResult, unknown>
+	loadNotices(
+		input: PublishWorkNoticesInput,
+	): Effect.Effect<PublishWorkNotices, unknown>
 	requireApproval(
 		input: PublishWorkApprovalInput,
-	): Promise<CredentialNeedsApprovalRequired | null>
+	): Effect.Effect<CredentialNeedsApprovalRequired | null, unknown>
 	writeSnapshot(input: {
 		source: EntitySourceRow
 		publishedCommit: string
-	}): Promise<{ written: boolean }>
+	}): Effect.Effect<{ written: boolean }, unknown>
 	storeCredentialNeeds(input: {
 		source: EntitySourceRow
 		publishedCommit: string
-	}): Promise<void>
+	}): Effect.Effect<void, unknown>
 	storeCredentialStamp(input: {
 		source: EntitySourceRow
 		publishedCommit: string
-	}): Promise<{ stamped: boolean }>
-	refreshProjection(input: PublishWorkProjectionInput): Promise<void>
+	}): Effect.Effect<{ stamped: boolean }, unknown>
+	refreshProjection(
+		input: PublishWorkProjectionInput,
+	): Effect.Effect<void, unknown>
 	refreshAlreadyPublishedSnapshot(input: {
 		source: EntitySourceRow
 		publishedCommit: string
-	}): Promise<{ forceArtifactRebuild: boolean }>
+	}): Effect.Effect<{ forceArtifactRebuild: boolean }, unknown>
 	reconcilePackageAppProfile(
 		input: PublishWorkPackageAppProfileInput,
-	): Promise<PackageAppProfileReconcileResult>
+	): Effect.Effect<PackageAppProfileReconcileResult, unknown>
 }
 
 /**
@@ -476,8 +482,7 @@ export function createInlinePublishHeavyWork(input: {
 	const { env, publishedFiles } = input
 	return {
 		runChecks(checksInput) {
-			return runEdge(
-				Effect.gen(function* () {
+			return Effect.gen(function* () {
 					const workspace =
 						input.checkWorkspace ??
 						createPublishSnapshotCheckWorkspace(publishedFiles)
@@ -533,12 +538,10 @@ export function createInlinePublishHeavyWork(input: {
 						manifest: checks.manifest,
 						phaseTimings,
 					}
-				}),
-			)
+				})
 		},
 		loadNotices(noticesInput) {
-			return runEdge(
-				Effect.gen(function* () {
+			return Effect.gen(function* () {
 					const { source } = noticesInput
 					if (source.entity_kind !== 'package') {
 						return {
@@ -579,12 +582,10 @@ export function createInlinePublishHeavyWork(input: {
 						secretMountCompat,
 						allowedPackagesPublishNotice,
 					}
-				}),
-			)
+				})
 		},
 		requireApproval(approvalInput) {
-			return runEdge(
-				Effect.gen(function* () {
+			return Effect.gen(function* () {
 					return yield* requireCredentialNeedsApproval({
 						env,
 						source: approvalInput.source,
@@ -598,12 +599,10 @@ export function createInlinePublishHeavyWork(input: {
 							? { pausedExternalPublish: approvalInput.pausedExternalPublish }
 							: {}),
 					})
-				}),
-			)
+				})
 		},
 		writeSnapshot(snapshotInput) {
-			return runEdge(
-				Effect.gen(function* () {
+			return Effect.gen(function* () {
 					if (!hasPublishedRuntimeArtifacts(env)) return { written: false }
 					yield* writePublishedSourceSnapshot({
 						env,
@@ -614,24 +613,20 @@ export function createInlinePublishHeavyWork(input: {
 						files: publishedFiles,
 					})
 					return { written: true }
-				}),
-			)
+				})
 		},
 		storeCredentialNeeds(needsInput) {
-			return runEdge(
-				Effect.gen(function* () {
+			return Effect.gen(function* () {
 					yield* storePublishedCredentialNeeds({
 						env,
 						source: needsInput.source,
 						publishedCommit: needsInput.publishedCommit,
 						files: publishedFiles,
 					})
-				}),
-			)
+				})
 		},
 		storeCredentialStamp(stampInput) {
-			return runEdge(
-				Effect.gen(function* () {
+			return Effect.gen(function* () {
 					const stamp = yield* storePublishedCredentialStamp({
 						env,
 						source: stampInput.source,
@@ -641,13 +636,10 @@ export function createInlinePublishHeavyWork(input: {
 					// The checker version is sealed by finalize once the whole publish is
 					// durable, so an interrupted finalize stays resumable.
 					return { stamped: Boolean(stamp) }
-				}),
-			)
+				})
 		},
 		refreshProjection(projectionInput) {
-			return runEdge(
-				// effect-migration: needs packages/worker/src/package-registry/service.ts:refreshSavedPackageProjection infer a context-free Effect after its internal calls are migrated.
-				Effect.gen(function* () {
+			return Effect.gen(function* () {
 					const { source } = projectionInput
 					yield* refreshSavedPackageProjection({
 						env,
@@ -669,12 +661,10 @@ export function createInlinePublishHeavyWork(input: {
 								})
 							: null,
 					})
-				}),
-			)
+				})
 		},
 		reconcilePackageAppProfile(profileInput) {
-			return runEdge(
-				Effect.gen(function* () {
+			return Effect.gen(function* () {
 					const { reconcilePackageAppProfile } = yield* publishIo(
 						'import.package-app-profile-publish',
 						() =>
@@ -688,12 +678,10 @@ export function createInlinePublishHeavyWork(input: {
 						files: publishedFiles,
 						baseUrl: profileInput.baseUrl,
 					})
-				}),
-			)
+				})
 		},
 		refreshAlreadyPublishedSnapshot(refreshInput) {
-			return runEdge(
-				Effect.gen(function* () {
+			return Effect.gen(function* () {
 					// D1 stays a no-op. Rewrite the KV snapshot only when the tip's
 					// files differ from it, so a prior finalize that tagged this commit
 					// with stale files cannot keep winning artifact rebuilds.
@@ -731,8 +719,7 @@ export function createInlinePublishHeavyWork(input: {
 						invalidateExistingArtifacts: snapshotExisted,
 					})
 					return { forceArtifactRebuild: snapshotExisted }
-				}),
-			)
+				})
 		},
 	}
 }
@@ -780,45 +767,25 @@ export const runPublishWorkStep = Effect.fn('publish-work.runPublishWorkStep')(
 			const typed = request as PublishWorkRequest
 			switch (typed.op) {
 				case 'checks':
-					return yield* publishIo('PublishHeavyWork.runChecks', () =>
-						work.runChecks(typed.input),
-					)
+					return yield* work.runChecks(typed.input)
 				case 'notices':
-					return yield* publishIo('PublishHeavyWork.loadNotices', () =>
-						work.loadNotices(typed.input),
-					)
+					return yield* work.loadNotices(typed.input)
 				case 'approval':
-					return yield* publishIo('PublishHeavyWork.requireApproval', () =>
-						work.requireApproval(typed.input),
-					)
+					return yield* work.requireApproval(typed.input)
 				case 'write-snapshot':
-					return yield* publishIo('PublishHeavyWork.writeSnapshot', () =>
-						work.writeSnapshot(typed.input),
-					)
+					return yield* work.writeSnapshot(typed.input)
 				case 'store-credential-needs':
-					yield* publishIo('PublishHeavyWork.storeCredentialNeeds', () =>
-						work.storeCredentialNeeds(typed.input),
-					)
+					yield* work.storeCredentialNeeds(typed.input)
 					return null
 				case 'store-credential-stamp':
-					return yield* publishIo('PublishHeavyWork.storeCredentialStamp', () =>
-						work.storeCredentialStamp(typed.input),
-					)
+					return yield* work.storeCredentialStamp(typed.input)
 				case 'refresh-projection':
-					yield* publishIo('PublishHeavyWork.refreshProjection', () =>
-						work.refreshProjection(typed.input),
-					)
+					yield* work.refreshProjection(typed.input)
 					return null
 				case 'refresh-already-published-snapshot':
-					return yield* publishIo(
-						'PublishHeavyWork.refreshAlreadyPublishedSnapshot',
-						() => work.refreshAlreadyPublishedSnapshot(typed.input),
-					)
+					return yield* work.refreshAlreadyPublishedSnapshot(typed.input)
 				case 'package-app-profile':
-					return yield* publishIo(
-						'PublishHeavyWork.reconcilePackageAppProfile',
-						() => work.reconcilePackageAppProfile(typed.input),
-					)
+					return yield* work.reconcilePackageAppProfile(typed.input)
 				default: {
 					const exhaustive: never = typed
 					return yield* Effect.fail(
@@ -1131,91 +1098,73 @@ export function bindPublishHeavyWork(input: {
 	const { runner, stagingKey, userId } = input
 	return {
 		runChecks: (checksInput) =>
-			runEdge(
-				runner.run({
+			runner.run({
 					op: 'checks',
 					stagingKey,
 					userId,
 					input: checksInput,
 				}),
-			),
 		loadNotices: (noticesInput) =>
-			runEdge(
-				runner.run({
+			runner.run({
 					op: 'notices',
 					stagingKey,
 					userId,
 					input: noticesInput,
 				}),
-			),
 		requireApproval: (approvalInput) =>
-			runEdge(
-				runner.run({
+			runner.run({
 					op: 'approval',
 					stagingKey,
 					userId,
 					input: approvalInput,
 				}),
-			),
 		writeSnapshot: (snapshotInput) =>
-			runEdge(
-				runner.run({
+			runner.run({
 					op: 'write-snapshot',
 					stagingKey,
 					userId,
 					input: snapshotInput,
 				}),
-			),
 		storeCredentialNeeds: (needsInput) => {
-			return runEdge(
-				Effect.gen(function* () {
+			return Effect.gen(function* () {
 					yield* runner.run({
 						op: 'store-credential-needs',
 						stagingKey,
 						userId,
 						input: needsInput,
 					})
-				}),
-			)
+				})
 		},
 		storeCredentialStamp: (stampInput) =>
-			runEdge(
-				runner.run({
+			runner.run({
 					op: 'store-credential-stamp',
 					stagingKey,
 					userId,
 					input: stampInput,
 				}),
-			),
 		refreshProjection: (projectionInput) => {
-			return runEdge(
-				Effect.gen(function* () {
+			return Effect.gen(function* () {
 					yield* runner.run({
 						op: 'refresh-projection',
 						stagingKey,
 						userId,
 						input: projectionInput,
 					})
-				}),
-			)
+				})
 		},
 		refreshAlreadyPublishedSnapshot: (refreshInput) =>
-			runEdge(
-				runner.run({
+			runner.run({
 					op: 'refresh-already-published-snapshot',
 					stagingKey,
 					userId,
 					input: refreshInput,
 				}),
-			),
 		reconcilePackageAppProfile: (profileInput) =>
-			runEdge(
-				runner.run({
+			runner.run({
 					op: 'package-app-profile',
 					stagingKey,
 					userId,
 					input: profileInput,
 				}),
-			),
 	}
 }

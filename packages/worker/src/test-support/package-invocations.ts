@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import type { EntitySourceRow } from '#worker/repo/types.ts'
 import { addInProcessExecuteBundleIsolates } from './execute-bundle-isolates.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, vi } from 'vitest'
@@ -20,30 +22,39 @@ export const packageInvocationsRepoMockModule = (() => {
 		// combined mock is configured with.
 		loadPackageSourceRowForUser: vi.fn<
 			typeof packageSourceModule.loadPackageSourceRowForUser
-		>(async (input) => (await loadPackageManifestBySourceId(input)).source),
+		>((input) =>
+			Effect.tryPromise({
+				try: () =>
+					Promise.resolve(loadPackageManifestBySourceId(input)).then(
+						(result) => result.source,
+					),
+				catch: (error) => error,
+			}),
+		),
 		loadPackageManifestForSource: vi.fn<
 			typeof packageSourceModule.loadPackageManifestForSource
 		>(
-			async (input) =>
-				await loadPackageManifestBySourceId({
-					...input,
-					sourceId: input.source.id,
+			(input) =>
+				Effect.tryPromise({
+					try: () =>
+						Promise.resolve(
+							loadPackageManifestBySourceId({
+								...input,
+								sourceId: input.source.id,
+							}),
+						),
+					catch: (error) => error,
 				}),
 		),
 		loadPackageSourceRowsForUser: vi.fn<
 			typeof packageSourceModule.loadPackageSourceRowsForUser
-		>(async (input) => {
+		>((input) => {
 			// Stub rows for every requested id so subscription discovery can
 			// exercise loadPackageManifestForSource (and any per-source
 			// reject wired onto loadPackageManifestBySourceId) without a D1
 			// prefetch. Real missing-source behavior is covered by the
 			// admin-package-subscriptions node test against sqlite.
-			const byId = new Map<
-				string,
-				Awaited<
-					ReturnType<typeof packageSourceModule.loadPackageSourceRowForUser>
-				>
-			>()
+			const byId = new Map<string, EntitySourceRow>()
 			for (const sourceId of [...new Set(input.sourceIds)]) {
 				byId.set(sourceId, {
 					id: sourceId,
@@ -61,17 +72,27 @@ export const packageInvocationsRepoMockModule = (() => {
 					updated_at: '2026-01-01T00:00:00.000Z',
 				} as never)
 			}
-			return byId
+			return Effect.succeed(byId)
 		}),
 		loadPackageSourceBySourceId,
 		// Runtime readers load at the serving commit; tests drive both through
 		// the same per-test mocks.
 		loadServingPackageSourceBySourceId: vi.fn<
 			typeof packageSourceModule.loadServingPackageSourceBySourceId
-		>(async (input) => await loadPackageSourceBySourceId(input)),
+		>((input) =>
+			Effect.tryPromise({
+				try: () => Promise.resolve(loadPackageSourceBySourceId(input)),
+				catch: (error) => error,
+			}),
+		),
 		loadServingPackageManifestBySourceId: vi.fn<
 			typeof packageSourceModule.loadServingPackageManifestBySourceId
-		>(async (input) => await loadPackageManifestBySourceId(input)),
+		>((input) =>
+			Effect.tryPromise({
+				try: () => Promise.resolve(loadPackageManifestBySourceId(input)),
+				catch: (error) => error,
+			}),
+		),
 		getEntitySourceById: vi.fn(),
 		loadPublishedBundleArtifactByIdentity: vi.fn(),
 		persistPublishedBundleArtifact: vi.fn(),

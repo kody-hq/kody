@@ -1,9 +1,13 @@
 // effect-edge: TanStack Start server functions
 import { loadServerModule } from './load-server-module.ts'
+import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { z } from 'zod'
 import { createServerFn, createServerOnlyFn } from '@tanstack/react-start'
 import { redirect, notFound } from '@tanstack/react-router'
@@ -193,9 +197,11 @@ export const loadConnectOauth = createServerFn({ method: 'GET' })
 							'./shell.ts',
 							() => import('./shell.ts'),
 						)
-						yield* legacy('verifySession', () =>
-							verifySession({ data: { orgSlug } }),
-						)
+						yield* outbound(
+							'connectOauth.verifySession',
+							() => verifySession({ data: { orgSlug } }),
+							{ timeout: Duration.infinity },
+						).pipe(Effect.mapError(outboundCause))
 					}
 
 					const [

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -182,10 +183,11 @@ test('memoized builders build an export and the jobs on its entry once', async (
 	} =
 		await import('#worker/package-runtime/published-bundle-artifact-persist.ts')
 	const calls: Array<string> = []
-	const bundle = (label: string) => async (args: { entryPoint: string }) => {
-		calls.push(`${label}:${args.entryPoint}`)
-		return { mainModule: 'bundle.js', modules: {}, dependencies: [] }
-	}
+	const bundle = (label: string) => (args: { entryPoint: string }) =>
+		Effect.sync(() => {
+			calls.push(`${label}:${args.entryPoint}`)
+			return { mainModule: 'bundle.js', modules: {}, dependencies: [] }
+		})
 	const builders = memoizePublishedPackageArtifactBuilders({
 		buildAppBundle: bundle('app'),
 		buildAppClientBundle: bundle('app-client'),

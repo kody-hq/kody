@@ -1,5 +1,6 @@
 import { applyD1Migrations, type D1Migration } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { createPackageAppSessionCookie } from '#app/package-app-session.ts'
 import { ensureOpenLinkTestSchema } from '#worker/app-visit/open-link-test-schema.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
@@ -54,9 +55,9 @@ async function run(sql: string, ...values: Array<unknown>) {
 
 export async function seedPackageAppAccessFixture() {
 	await ensureRbacTestSchema(env.APP_DB)
-	await ensureOpenLinkTestSchema(env.APP_DB)
+	await runEdge(ensureOpenLinkTestSchema(env.APP_DB))
 	await ensurePackageSubscriptionTestSchema(env.APP_DB)
-	await ensureOrgsTestSchema(env.APP_DB)
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
 	const { TEST_MIGRATIONS } = env as Env & {
 		TEST_MIGRATIONS: Array<D1Migration>
 	}
@@ -234,17 +235,19 @@ export async function packageAppSessionCookieFor(
 	person: AccessFixturePerson,
 	slug: string = accessFixture.privateApp.slug,
 ) {
-	const setCookies = await createPackageAppSessionCookie({
-		env,
-		session: {
-			stableUserId: testStableUserIdFromEmail(
-				accessFixture.people[person].email,
-			),
-			username: accessFixture.orgSlug,
-		},
-		slug,
-		secure: true,
-		expiresAt: Date.now() + 60 * 60 * 1000,
-	})
+	const setCookies = await runEdge(
+		createPackageAppSessionCookie({
+			env,
+			session: {
+				stableUserId: testStableUserIdFromEmail(
+					accessFixture.people[person].email,
+				),
+				username: accessFixture.orgSlug,
+			},
+			slug,
+			secure: true,
+			expiresAt: Date.now() + 60 * 60 * 1000,
+		}),
+	)
 	return setCookies[0]?.split(';')[0] ?? ''
 }

@@ -1,3 +1,5 @@
+import { effectRoute } from '../effect-route.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { createFileRoute } from '@tanstack/react-router'
 import { createElement } from 'react'
 import { PackageAppRunConsentPage } from '../pages/package-app-run-consent.tsx'
@@ -7,7 +9,7 @@ import { postPackageAppRunConsent } from '#start/server/package-app-run-consent-
 export const Route = createFileRoute('/oauth/package-app/run-as-me')({
 	server: {
 		handlers: {
-			POST: ({ request }) => postPackageAppRunConsent({ request }),
+			POST: ({ request }) => runEdge(postPackageAppRunConsent({ request })),
 		},
 	},
 	staticData: {

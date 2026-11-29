@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { vi } from 'vitest'
 import * as stripeClient from '#worker/billing/stripe-client.ts'
 import { createTestDb } from '#worker/test-support/account-deletion.ts'
@@ -60,13 +61,13 @@ export function createStripeUserDb(input: {
 export function spyOnStripeRefundClient() {
 	const listPaidInvoicesForSubscription = vi
 		.spyOn(stripeClient, 'listPaidInvoicesForSubscription')
-		.mockResolvedValue([])
+		.mockReturnValue(Effect.succeed([]))
 	const listCreditNotesForInvoice = vi
 		.spyOn(stripeClient, 'listCreditNotesForInvoice')
-		.mockResolvedValue([])
+		.mockReturnValue(Effect.succeed([]))
 	const listCreditNotesForCustomer = vi
 		.spyOn(stripeClient, 'listCreditNotesForCustomer')
-		.mockResolvedValue([])
+		.mockReturnValue(Effect.succeed([]))
 	const createProratedRefundCreditNote = vi
 		.spyOn(stripeClient, 'createProratedRefundCreditNote')
 		.mockRejectedValue(new Error('unexpected credit note'))

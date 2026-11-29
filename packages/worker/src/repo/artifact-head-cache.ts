@@ -1,7 +1,6 @@
 // effect-edge: @epic-web/cachified getFreshValue and deferWork callbacks must return Promises
 import { cachified, createCacheEntry } from '@epic-web/cachified'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	kv as kvOutbound,
 	outbound,
@@ -11,10 +10,8 @@ import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import { deferWork } from '#worker/deferred-work.ts'
 import { createKvCachifiedCache } from '#worker/kv-cachified.ts'
-import {
-	getRequestContext,
-	memoizePerRequest,
-} from '#worker/request-context.ts'
+import { getRequestContext } from '#worker/request-context.ts'
+import { memoizeOrgRequest } from '#worker/orgs/request-memo.ts'
 import { pushServerTiming } from '#worker/server-timing.ts'
 import {
 	getArtifactsNamespace,
@@ -112,20 +109,16 @@ const loadArtifactSourceHead = Effect.fn('repo.loadArtifactSourceHead')(
 export const resolveCachedArtifactSourceHead = Effect.fn(
 	'repo.resolveCachedArtifactSourceHead',
 )(function* (env: Env, repoId: string, options?: { request?: Request }) {
-	return yield* legacy('worker.memoizePerRequest', () =>
-		memoizePerRequest({
-			request: options?.request,
-			key: `artifact-head:${repoId}`,
-			load: () =>
-				runEdge(
-					pushServerTiming(
-						getRequestContext(options?.request)?.serverTiming,
-						'artifacts-head',
-						() => loadArtifactSourceHead({ env, repoId }),
-					),
-				),
-		}),
-	)
+	return yield* memoizeOrgRequest({
+		request: options?.request,
+		key: `artifact-head:${repoId}`,
+		load: () =>
+			pushServerTiming(
+				getRequestContext(options?.request)?.serverTiming,
+				'artifacts-head',
+				() => loadArtifactSourceHead({ env, repoId }),
+			),
+	})
 })
 
 const freshHeadTimeoutMs = 3_000

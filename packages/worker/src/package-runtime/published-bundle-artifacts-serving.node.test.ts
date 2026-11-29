@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	servingArtifactCommitForSource,
@@ -21,6 +22,7 @@ import {
 	loadPublishedBundleArtifactByIdentity,
 	rebuildPublishedPackageArtifacts,
 } from './published-bundle-artifacts.ts'
+import type { PublishedPackageArtifactBuilders } from './published-bundle-artifact-persist.ts'
 import { writePublishedSourceSnapshot } from './published-runtime-artifacts.ts'
 
 import type { advanceServingCommit } from '#worker/package-capabilities/serving-commit-advance.ts'
@@ -65,8 +67,10 @@ function packageFiles(commit: string) {
 	}
 }
 
-function bundleFor(commit: string) {
-	return async () => ({
+function bundleFor(
+	commit: string,
+): PublishedPackageArtifactBuilders['buildModuleBundle'] {
+	return () => Effect.succeed({
 		mainModule: 'dist/entry.js',
 		modules: { 'dist/entry.js': `export const bundle = "bundle-${commit}"` },
 		dependencies: [],
@@ -93,8 +97,8 @@ async function setUp() {
 		return row
 	}
 	const rebuild = async (input: {
-		module: () => Promise<unknown>
-		importable: () => Promise<unknown>
+		module: PublishedPackageArtifactBuilders['buildModuleBundle']
+		importable: PublishedPackageArtifactBuilders['buildImportableModuleBundle']
 	}) =>
 		await runEdge(
 			rebuildPublishedPackageArtifacts({
@@ -107,8 +111,8 @@ async function setUp() {
 				}),
 				buildAppBundle: bundleFor('unused'),
 				buildAppClientBundle: bundleFor('unused'),
-				buildModuleBundle: input.module as never,
-				buildImportableModuleBundle: input.importable as never,
+				buildModuleBundle: input.module,
+				buildImportableModuleBundle: input.importable,
 			}),
 		)
 	/** Finalize moves `published_commit` before publish builds the targets. */
@@ -191,9 +195,7 @@ test('a failed rebuild keeps the previous build serving even for targets it save
 
 	await expect(
 		rebuild({
-			module: async () => {
-				throw new Error('esbuild failed')
-			},
+			module: () => Effect.fail(new Error('esbuild failed')),
 			importable: bundleFor('commit-2'),
 		}),
 	).rejects.toThrow('esbuild failed')

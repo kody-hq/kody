@@ -2,8 +2,11 @@
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
-import { durableObject, r2 } from '@kody-internal/shared/effect/outbound.ts'
+import {
+	durableObject,
+	r2,
+	workflowCall,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import {
@@ -190,7 +193,7 @@ export const runPackageCheckWorkflow = Effect.fn(
 		)
 	}
 	const runStep = <A>(name: string, run: Effect.Effect<A, unknown>) =>
-		legacy(`step.${name}`, () => step(name, () => runEdge(run)))
+		workflowCall(name, () => step(name, () => runEdge(run)))
 	const artifactRunner = createIsolatedArtifactRebuildRunner(env)
 	const progress = (value: WorkflowProjectionProgress) =>
 		// Progress is advisory; a failed write must not fail the check.
@@ -276,8 +279,7 @@ export const runPackageCheckWorkflow = Effect.fn(
 		const checks = yield* runStep(
 			'run publish checks',
 			Effect.gen(function* () {
-				const result = yield* legacy('bindPublishHeavyWork.runChecks', () =>
-					bindPublishHeavyWork({
+				const result = yield* bindPublishHeavyWork({
 						runner: workRunner,
 						stagingKey: prepared.stagingKey,
 						userId,
@@ -291,8 +293,7 @@ export const runPackageCheckWorkflow = Effect.fn(
 						...(prepared.artifactStagingKey
 							? { deferBundleCheckToRebuild: true }
 							: {}),
-					}),
-				)
+					})
 				return { ok: result.ok, results: result.results }
 			}),
 		)

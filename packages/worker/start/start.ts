@@ -1,4 +1,5 @@
 import { applyDocumentPolicies } from '#start/server/document-policy'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { protocolCsrf } from '../src/app/cross-origin-protection.ts'
 import {
 	createCsrfMiddleware,
@@ -44,7 +45,7 @@ const rpcResponsePolicy = createMiddleware().server(({ handlerType, next }) => {
 const documentPolicies = createMiddleware().server(
 	({ request, handlerType, next }) => {
 		if (handlerType === 'serverFn') return next()
-		return applyDocumentPolicies(request, async () => next())
+		return runEdge(applyDocumentPolicies(request, async () => next()))
 	},
 )
 

@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	mintApiToken,
 	apiTokenLifetimeAliases,
@@ -55,10 +56,12 @@ export async function createOpenApiTestHarness(
 			input.suspended ? '2026-01-01T00:00:00.000Z' : null,
 		)
 	const db = createD1FromSqlite(sqlite)
-	await provisionPersonalOrg(db, {
-		stableUserId: userId,
-		username: 'api-user',
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: userId,
+			username: 'api-user',
+		}),
+	)
 	const oauthAccessToken = input.oauthAccessToken
 	const userMeter = createInMemoryUserMeterEnv()
 	const oauthExpiresAtUnix =
@@ -159,15 +162,17 @@ export async function createOpenApiTestHarness(
 		}
 	}
 	async function mint(scopes: Array<string>) {
-		const minted = await mintApiToken({
-			db,
-			userId,
-			name: 'test',
-			scopes,
-			idleTtlSeconds: apiTokenLifetimeAliases.short.idleTtlSeconds,
-			maxLifetimeSeconds: apiTokenLifetimeAliases.short.maxLifetimeSeconds,
-			createdVia: 'api',
-		})
+		const minted = await runEdge(
+			mintApiToken({
+				db,
+				userId,
+				name: 'test',
+				scopes,
+				idleTtlSeconds: apiTokenLifetimeAliases.short.idleTtlSeconds,
+				maxLifetimeSeconds: apiTokenLifetimeAliases.short.maxLifetimeSeconds,
+				createdVia: 'api',
+			}),
+		)
 		return minted.token
 	}
 	return { sqlite, db, env, userId, userMeter, call, mint, oauthAccessToken }

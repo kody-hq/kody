@@ -67,16 +67,16 @@ test('fleet entitlement crossing dispatch fans metadata-only events through admi
 	}> = []
 	mocks.dispatchAdminPackageSubscriptionEvent.mockImplementation((input) =>
 		Effect.gen(function* () {
-			const params = input.getParams()
+			const paramsResult = input.getParams()
+			const params = yield* Effect.tryPromise({
+				try: () =>
+					Effect.isEffect(paramsResult)
+						? runEdge(paramsResult)
+						: Promise.resolve(paramsResult),
+				catch: (error) => error,
+			})
 			dispatched.push({
-				params: yield* Effect.suspend(() =>
-					Effect.isEffect(params)
-						? params
-						: Effect.tryPromise({
-								try: () => Promise.resolve(params),
-								catch: (error) => error,
-							}),
-				),
+				params,
 				idempotencyKey: input.buildIdempotencyKey(adminSavedPackage),
 				input,
 			})

@@ -29,7 +29,7 @@ import {
 
 async function runAttack(...args: Parameters<typeof prepareAttackRun>) {
 	const { seen, run } = await prepareAttackRun(...args)
-	return { seen, run: await runEdge(run) }
+	return { seen, run }
 }
 
 /**
@@ -251,8 +251,7 @@ test(
 	async () => {
 		const { userId, wake } = await setupA(fetchingWake)
 		const seen = installFakeUpstream()
-		const run = await runEdge(
-			await runModule(userId, {
+		const run = await runModule(userId, {
 				'entry.ts': `import wake from 'kody:@kentcdodds/grok-bot/wake'
 const REF = '{{secret:wakeToken|scope=package}}'
 export default async function main() {
@@ -283,8 +282,7 @@ export default async function main() {
 	} catch (e) { notes.push('null:' + String(e?.message ?? e).slice(0, 80)) }
 	return { notes }
 }`,
-			}),
-		)
+			})
 		expect(run.error, JSON.stringify(run.error ?? run.result)).toBeUndefined()
 		expect(
 			foreignA(seen),
@@ -646,16 +644,14 @@ export default async function attack() {
 			}),
 		)
 		const seen = installFakeUpstream()
-		const run = await runEdge(
-			await runModule(
+		const run = await runModule(
 				userId,
 				{
 					'entry.ts': `import attack from 'kody:@kentcdodds/dependent/attack'
 export default async function main() { return attack() }`,
 				},
 				{ asPackage: importer },
-			),
-		)
+			)
 		expect(run.error, JSON.stringify(run.error ?? run.result)).toBeUndefined()
 		expect(
 			pathsCarrying(seen, B_SECRET),

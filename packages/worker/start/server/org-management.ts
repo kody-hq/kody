@@ -557,6 +557,58 @@ export const loadOrgOverview = createServerFn({ method: 'GET' })
 		),
 	)
 
+export const loadOrgRepositoriesEffect = Effect.fn(
+	'org-management.loadOrgRepositories',
+)(function* (data: { slug: string; query: string; limit?: number }) {
+	const input = yield* orgContext(data.slug, 'repositories')
+	const [
+		{ orgSectionDenial },
+		{ personalOrgIdForPerson },
+		{ loadOrgRepositoriesData },
+		{ loadProfileData },
+	] = yield* Effect.all(
+		[
+			loadServerModule(
+				'../../src/app/org-request-binding.ts',
+				() => import('../../src/app/org-request-binding.ts'),
+			),
+			loadServerModule(
+				'../../src/orgs/personal-org-id.ts',
+				() => import('../../src/orgs/personal-org-id.ts'),
+			),
+			loadServerModule(
+				'../../src/app/org-repositories-data.ts',
+				() => import('../../src/app/org-repositories-data.ts'),
+			),
+			loadServerModule(
+				'../../src/app/profile-data.ts',
+				() => import('../../src/app/profile-data.ts'),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
+	const binding = input.binding
+	if (orgSectionDenial(binding, 'repositories'))
+		return yield* Effect.fail(notFound())
+	const payload =
+		binding.org.id === personalOrgIdForPerson(input.user.mcpUser)
+			? yield* loadProfileData(
+					input.env,
+					input.request,
+					input.user.username,
+					undefined,
+					{ query: data.query, limit: data.limit },
+				)
+			: yield* loadOrgRepositoriesData({
+					...input,
+					binding,
+					query: data.query,
+					limit: data.limit,
+				})
+	if (!payload) return yield* Effect.fail(notFound())
+	return payload
+})
+
 export const loadOrgRepositories = createServerFn({ method: 'GET' })
 	.validator(
 		slugInput.extend({
@@ -564,59 +616,7 @@ export const loadOrgRepositories = createServerFn({ method: 'GET' })
 			limit: z.number().int().positive().max(100).optional(),
 		}),
 	)
-	.handler(({ data }) =>
-		runEdge(
-			Effect.gen(function* () {
-				const input = yield* orgContext(data.slug, 'repositories')
-				const [
-					{ orgSectionDenial },
-					{ personalOrgIdForPerson },
-					{ loadOrgRepositoriesData },
-					{ loadProfileData },
-				] = yield* Effect.all(
-					[
-						loadServerModule(
-							'../../src/app/org-request-binding.ts',
-							() => import('../../src/app/org-request-binding.ts'),
-						),
-						loadServerModule(
-							'../../src/orgs/personal-org-id.ts',
-							() => import('../../src/orgs/personal-org-id.ts'),
-						),
-						loadServerModule(
-							'../../src/app/org-repositories-data.ts',
-							() => import('../../src/app/org-repositories-data.ts'),
-						),
-						loadServerModule(
-							'../../src/app/profile-data.ts',
-							() => import('../../src/app/profile-data.ts'),
-						),
-					],
-					{ concurrency: 'unbounded' },
-				)
-				const binding = input.binding
-				if (orgSectionDenial(binding, 'repositories'))
-					return yield* Effect.fail(notFound())
-				const payload =
-					binding.org.id === personalOrgIdForPerson(input.user.mcpUser)
-						? yield* loadProfileData(
-									input.env,
-									input.request,
-									input.user.username,
-									undefined,
-									{ query: data.query, limit: data.limit },
-								)
-						: yield* loadOrgRepositoriesData({
-									...input,
-									binding,
-									query: data.query,
-									limit: data.limit,
-								})
-				if (!payload) return yield* Effect.fail(notFound())
-				return payload
-			}),
-		),
-	)
+	.handler(({ data }) => runEdge(loadOrgRepositoriesEffect(data)))
 
 export const loadOrgApps = createServerFn({ method: 'GET' })
 	.validator(slugInput)

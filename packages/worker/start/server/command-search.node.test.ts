@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest'
+import * as Effect from 'effect/Effect'
 const state = vi.hoisted(() => ({
 	repositories: vi.fn(),
 	credentials: vi.fn(),
@@ -20,14 +21,14 @@ vi.mock('@tanstack/react-start', () => ({
 	},
 }))
 vi.mock('./org-management.ts', () => ({
-	loadOrgRepositories: state.repositories,
+	loadOrgRepositoriesEffect: state.repositories,
 }))
 vi.mock('./credentials.ts', () => ({ loadCredentialsPage: state.credentials }))
 vi.mock('./account-collections.ts', () => ({ loadJobsPage: state.jobs }))
 import { searchCommands } from './command-search.ts'
 
 test('repository search preserves visibility decisions and the authenticated workspace', async () => {
-	state.repositories.mockResolvedValue({
+	state.repositories.mockReturnValue(Effect.succeed({
 		profile: { username: 'team' },
 		packages: [
 			{
@@ -45,12 +46,13 @@ test('repository search preserves visibility decisions and the authenticated wor
 				canOpenDetail: false,
 			},
 		],
-	})
+	}))
 	const results = await searchCommands({
 		data: { orgSlug: 'team', kind: 'repository', query: '' },
 	})
 	expect(state.repositories).toHaveBeenLastCalledWith({
-		data: { slug: 'team', query: '' },
+		slug: 'team',
+		query: '',
 	})
 	expect(results.map((item) => item.title)).toEqual(['Visible'])
 	expect(results[0]?.href).toBe('/@team/visible')
@@ -141,7 +143,7 @@ test('job filters apply before the result cap and expired jobs cannot run', asyn
 })
 
 test('server ranking treats an already parsed resource query as literal text', async () => {
-	state.repositories.mockResolvedValue({
+	state.repositories.mockReturnValue(Effect.succeed({
 		profile: { username: 'team' },
 		packages: [
 			{
@@ -152,7 +154,7 @@ test('server ranking treats an already parsed resource query as literal text', a
 				canOpenDetail: true,
 			},
 		],
-	})
+	}))
 	const results = await searchCommands({
 		data: {
 			orgSlug: 'team',

@@ -125,14 +125,12 @@ async function seedSubscribedPackage(input: {
 		.bind(sourceId, input.userId, packageId, now, now)
 		.run()
 
-	const enablement = await runEdge(
-		await enableSubscriptionForOwner({
-			db: env.APP_DB,
-			userId: input.userId,
-			packageId,
-			topic: platformFeedbackSubmittedTopic,
-		}),
-	)
+	const enablement = await enableSubscriptionForOwner({
+		db: env.APP_DB,
+		userId: input.userId,
+		packageId,
+		topic: platformFeedbackSubmittedTopic,
+	})
 
 	const manifest = {
 		name: `@${input.scope}/${kodyId}`,

@@ -4,7 +4,6 @@ import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { durableObject } from '@kody-internal/shared/effect/outbound.ts'
 
 import { DurableObjectOAuthClientProvider } from 'agents/mcp/do-oauth-client-provider'
@@ -48,7 +47,7 @@ const sdkCall = <A>(
 	operation: string,
 	evaluate: () => PromiseLike<A> | A,
 ): Effect.Effect<A, unknown> =>
-	legacy(operation, () => Promise.resolve(evaluate()))
+	durableObject(operation, evaluate)
 
 export const mcpClientIdMetadataPath = '/oauth/client-metadata.json'
 export const mcpServerOAuthCallbackPath = '/account/mcp-servers/oauth/callback'

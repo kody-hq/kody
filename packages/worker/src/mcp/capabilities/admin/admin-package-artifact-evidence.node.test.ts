@@ -960,7 +960,7 @@ test('job attribution repair refuses mismatched, newer, or in-flight state witho
 		t.sqlite.prepare(`SELECT * FROM jobs ORDER BY id`).all()
 	const before = snapshot()
 	const apply = (overrides: Record<string, unknown>) =>
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminPackageJobAttributionRepairCapability.handler(
 				{
 					packageId,
@@ -974,36 +974,36 @@ test('job attribution repair refuses mismatched, newer, or in-flight state witho
 			),
 		)
 	expect(
-		await runCapabilityEffect(apply({ expectedRecordedCommit: newerCommit })),
+		await apply({ expectedRecordedCommit: newerCommit }),
 	).toMatchObject({
 		outcome: 'refused',
 		refusalReasons: ['recorded_commit_mismatch'],
 	})
 	expect(
-		await runCapabilityEffect(apply({ expectedServingCommit: newerCommit })),
+		await apply({ expectedServingCommit: newerCommit }),
 	).toMatchObject({
 		outcome: 'refused',
 		refusalReasons: ['serving_commit_mismatch'],
 	})
 	expect(
-		await runCapabilityEffect(apply({ jobId: 'job-other-source' })),
+		await apply({ jobId: 'job-other-source' }),
 	).toMatchObject({
 		outcome: 'refused',
 		refusalReasons: expect.arrayContaining(['job_not_in_package']),
 	})
 	expect(
-		await runCapabilityEffect(apply({ jobId: 'job-missing' })),
+		await apply({ jobId: 'job-missing' }),
 	).toMatchObject({
 		outcome: 'refused',
 		refusalReasons: ['job_not_found'],
 	})
 	t.setSource(newerCommit, oldCommit)
-	expect(await runCapabilityEffect(apply({}))).toMatchObject({
+	expect(await apply({})).toMatchObject({
 		outcome: 'refused',
 		refusalReasons: ['publish_in_progress'],
 	})
 	t.setSource(newerCommit, newerCommit)
-	expect(await runCapabilityEffect(apply({}))).toMatchObject({
+	expect(await apply({})).toMatchObject({
 		outcome: 'refused',
 		refusalReasons: ['serving_commit_mismatch'],
 	})
@@ -1027,7 +1027,7 @@ test('job attribution repair guards CAS mismatch and pointer races at write time
 		},
 	}
 	const apply = () =>
-		Effect.runPromise(
+		runCapabilityEffect(
 			adminPackageJobAttributionRepairCapability.handler(
 				{
 					packageId,
@@ -1046,7 +1046,7 @@ test('job attribution repair guards CAS mismatch and pointer races at write time
 				`UPDATE jobs SET published_commit = ? WHERE id = 'job-reconcile'`,
 			)
 			.run(newerCommit)
-	expect(await runCapabilityEffect(apply())).toMatchObject({
+	expect(await apply()).toMatchObject({
 		outcome: 'refused',
 		refusalReasons: ['write_conflict', 'recorded_commit_mismatch'],
 	})
@@ -1060,16 +1060,19 @@ test('job attribution repair guards CAS mismatch and pointer races at write time
 		repairPackageJobPublishedCommit(
 			input: Parameters<typeof d1Store.repairPackageJobPublishedCommit>[0],
 		) {
-			const wrote = await runCapabilityEffect(
-				d1Store.repairPackageJobPublishedCommit(input),
-			)
-			if (input.publishedCommit === oldCommit) {
-				t.setSource(newerCommit, newerCommit)
-			}
-			return wrote
+			return d1Store
+				.repairPackageJobPublishedCommit(input)
+				.pipe(
+					Effect.map((wrote) => {
+						if (input.publishedCommit === oldCommit) {
+							t.setSource(newerCommit, newerCommit)
+						}
+						return wrote
+					}),
+				)
 		},
 	}
-	expect(await runCapabilityEffect(apply())).toMatchObject({
+	expect(await apply()).toMatchObject({
 		outcome: 'refused',
 		refusalReasons: ['source_changed_during_apply'],
 		compensated: true,

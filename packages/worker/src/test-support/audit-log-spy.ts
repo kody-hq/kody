@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { vi } from 'vitest'
 import type * as AuditLog from '#worker/audit-log.ts'
 
@@ -16,7 +17,7 @@ import type * as AuditLog from '#worker/audit-log.ts'
 // - Files that need to override other exports (e.g. `getRequestIp`) declare
 //   their own `vi.mock('#worker/audit-log.ts', ...)`, which takes precedence.
 export const logAuditEventSpy = vi.fn<typeof AuditLog.logAuditEvent>(
-	async () => ({ persisted: false, failedSinks: [] }),
+	() => Effect.succeed({ persisted: false, failedSinks: [] }),
 )
 
 vi.mock('#worker/audit-log.ts', async (importOriginal) => {

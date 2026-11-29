@@ -1507,12 +1507,12 @@ function collectReferencedPublicRuntimeModulePaths(
 	return publicRuntimePaths
 }
 
-export async function refreshKodyRuntimeModules(
+export function refreshKodyRuntimeModules(
 	modules: WorkerLoaderModules,
 	options?: {
 		includeDefaultRuntimePath?: boolean
 	},
-): Promise<WorkerLoaderModules> {
+): WorkerLoaderModules {
 	const refreshed: WorkerLoaderModules = { ...modules }
 	const includeCanonicalRoot = options?.includeDefaultRuntimePath !== false
 	const importedPaths = collectResolvedRuntimeImportPaths(modules)

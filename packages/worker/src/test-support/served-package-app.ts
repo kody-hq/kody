@@ -42,10 +42,10 @@ async function runSql(sql: string, ...values: Array<unknown>) {
 }
 
 async function ensureSchema() {
-	await ensureEntitlementTestSchema(env.APP_DB)
-	await ensureOrgsTestSchema(env.APP_DB)
-	await ensureCreditWalletTestSchema(env.APP_DB)
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
+	await runEdge(ensureCreditWalletTestSchema(env.APP_DB))
+	await runEdge(ensureUsageRollupsTestSchema(env.APP_DB))
 	await runSql(entitySourcesTableSql)
 	await runSql(`CREATE TABLE IF NOT EXISTS saved_packages (
 		id TEXT PRIMARY KEY NOT NULL,
@@ -110,8 +110,8 @@ async function ensureSchema() {
 		window_start INTEGER NOT NULL,
 		count INTEGER NOT NULL
 	)`)
-	await ensureSecretBucketsTestSchema(env.APP_DB)
-	await ensureSoftDeleteTestColumns(env.APP_DB)
+	await runEdge(ensureSecretBucketsTestSchema(env.APP_DB))
+	await runEdge(ensureSoftDeleteTestColumns(env.APP_DB))
 }
 
 export async function setupServedPackageApp(input: {
@@ -126,15 +126,17 @@ export async function setupServedPackageApp(input: {
 	await ensureSchema()
 	const ownerId = mintPersonId() as string
 	const username = `wt-${ownerId.slice(-12)}`
-	await ensureUsersTestSchema({ db: env.APP_DB })
-	await ensureCommunityFlowSchema(env.APP_DB)
+	await runEdge(ensureUsersTestSchema({ db: env.APP_DB }))
+	await runEdge(ensureCommunityFlowSchema(env.APP_DB))
 	await env.APP_DB.prepare(
 		`INSERT INTO users (username, email, password_hash, stable_user_id)
 		 VALUES (?, ?, 'hash', ?)`,
 	)
 		.bind(username, `${username}@example.com`, ownerId)
 		.run()
-	await ensurePersonalOrg(env.APP_DB, { stableUserId: ownerId, username })
+	await runEdge(
+		ensurePersonalOrg(env.APP_DB, { stableUserId: ownerId, username }),
+	)
 	// A team org app: the owner is an Owner member and the app runs as them.
 	const appOwnerId = input.teamOrg ? (mintPersonId() as string) : ownerId
 	const appSlug = input.teamOrg ? `team-${appOwnerId.slice(-12)}` : username
@@ -227,12 +229,14 @@ export async function setupServedPackageApp(input: {
 		}),
 		'src/app.ts': input.appSource,
 	}
-	await persistPublishedSourceSnapshot({
-		env,
-		userId: appOwnerId,
-		source,
-		snapshot: { files: sourceFiles },
-	})
+	await runEdge(
+		persistPublishedSourceSnapshot({
+			env,
+			userId: appOwnerId,
+			source,
+			snapshot: { files: sourceFiles },
+		}),
+	)
 	const owner = {
 		userId: ownerIdFromStored(appOwnerId),
 		username: appSlug,

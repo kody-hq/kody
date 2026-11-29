@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { vi } from 'vitest'
 import type * as backgroundMcpUserModule from '#worker/identity/background-mcp-user.ts'
@@ -22,16 +23,13 @@ export const repoMockModule = {
 		vi.fn<typeof sourceSyncModule.syncArtifactSourceSnapshot>(),
 	cleanupArtifactReposForSource: vi.fn<
 		typeof artifactRepoCleanupModule.cleanupArtifactReposForSource
-	>(async () => ({
-		deleted: 0,
-		artifactAccessUnavailable: false,
-	})),
+	>(() => Effect.succeed({ deleted: 0, artifactAccessUnavailable: false })),
 	listRepoSessionsBySource: vi.fn<
 		typeof repoSessionsModule.listRepoSessionsBySource
-	>(async () => []),
+	>(() => Effect.succeed([])),
 	deleteRepoSessionsBySourceForUser: vi.fn<
 		typeof repoSessionsModule.deleteRepoSessionsBySourceForUser
-	>(async () => 0),
+	>(() => Effect.succeed(0)),
 	cleanupSessionBranch: vi.fn(async (_payload: CleanupSessionBranchInput) => ({
 		ok: true,
 	})),
@@ -52,21 +50,16 @@ export const storageRunnerMockModule = {
 	})),
 }
 
-async function mockBackgroundMcpUser(
+function mockBackgroundMcpUser(
 	_db: D1Database,
 	userId: string,
-): Promise<{
-	userId: ReturnType<typeof personIdFromStored>
-	email: string
-	username: string
-	displayName: string
-}> {
-	return {
+): ReturnType<typeof backgroundMcpUserModule.resolveBackgroundMcpUser> {
+	return Effect.succeed({
 		userId: personIdFromStored(userId),
 		email: `${userId}@example.com`,
 		username: userId,
 		displayName: userId,
-	}
+	})
 }
 
 export const identityMockModule = {
@@ -185,27 +178,30 @@ export function storageRunnerMock(actual: Record<string, unknown>) {
 export function resetJobServiceMocks() {
 	vi.restoreAllMocks()
 	repoMockModule.cleanupArtifactReposForSource.mockClear()
-	repoMockModule.cleanupArtifactReposForSource.mockResolvedValue({
-		deleted: 0,
-		artifactAccessUnavailable: false,
-	})
+	repoMockModule.cleanupArtifactReposForSource.mockReturnValue(
+		Effect.succeed({ deleted: 0, artifactAccessUnavailable: false }),
+	)
 	repoMockModule.listRepoSessionsBySource.mockClear()
-	repoMockModule.listRepoSessionsBySource.mockResolvedValue([])
+	repoMockModule.listRepoSessionsBySource.mockReturnValue(Effect.succeed([]))
 	repoMockModule.deleteRepoSessionsBySourceForUser.mockClear()
-	repoMockModule.deleteRepoSessionsBySourceForUser.mockResolvedValue(0)
+	repoMockModule.deleteRepoSessionsBySourceForUser.mockReturnValue(
+		Effect.succeed(0),
+	)
 	repoMockModule.cleanupSessionBranch.mockClear()
 	repoMockModule.cleanupSessionBranch.mockResolvedValue({ ok: true })
 	jobManagerMockModule.syncJobManagerAlarm.mockClear()
 	jobManagerMockModule.getJobManagerDebugState.mockReset()
-	jobManagerMockModule.getJobManagerDebugState.mockResolvedValue({
-		bindingAvailable: false,
-		status: 'missing_binding',
-		storedUserId: null,
-		alarmScheduledFor: null,
-		nextRunnableJobId: null,
-		nextRunnableRunAt: null,
-		alarmInSync: null,
-	})
+	jobManagerMockModule.getJobManagerDebugState.mockReturnValue(
+		Effect.succeed({
+			bindingAvailable: false,
+			status: 'missing_binding',
+			storedUserId: null,
+			alarmScheduledFor: null,
+			nextRunnableJobId: null,
+			nextRunnableRunAt: null,
+			alarmInSync: null,
+		}),
+	)
 	storageRunnerMockModule.clearStorage.mockClear()
 	storageRunnerMockModule.clearStorage.mockResolvedValue({ ok: true })
 	storageRunnerMockModule.getEstimatedBytes.mockClear()

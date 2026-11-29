@@ -3,6 +3,7 @@ import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { OrgRole } from '@kody-internal/shared/request-context.ts'
 import { vi, type Mock } from 'vitest'
@@ -103,21 +104,25 @@ export async function setupPackageCredentialMappingFixture(input: {
 		{ stableUserId: string; personId: ReturnType<typeof personIdFromStored> }
 	>
 	for (const [username, person] of Object.entries(people)) {
-		await provisionPersonalOrg(db, {
-			stableUserId: person.stableUserId,
-			username,
-			createdAt: now,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId: person.stableUserId,
+				username,
+				createdAt: now,
+			}),
+		)
 	}
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
-			personId: people.bea.personId,
-			audit: createTestOrgAuditWriter(),
-			slug: 'acme-clients',
-			displayName: 'Acme',
-		},
+	const created = await runEdge(
+		createOrganization(
+			db,
+			{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
+			{
+				personId: people.bea.personId,
+				audit: createTestOrgAuditWriter(),
+				slug: 'acme-clients',
+				displayName: 'Acme',
+			},
+		),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const acme = await db
@@ -142,15 +147,17 @@ export async function setupPackageCredentialMappingFixture(input: {
 		provider: string | null,
 		options: { expiresAt?: string } = {},
 	) => {
-		await saveSecret({
-			env,
-			userId: acmeId,
-			scope: 'user',
-			name,
-			value: 'v',
-			...(options.expiresAt ? { expiresAt: options.expiresAt } : {}),
-			audit: null,
-		})
+		await runEdge(
+			saveSecret({
+				env,
+				userId: acmeId,
+				scope: 'user',
+				name,
+				value: 'v',
+				...(options.expiresAt ? { expiresAt: options.expiresAt } : {}),
+				audit: null,
+			}),
+		)
 		const row = await db
 			.prepare(
 				`UPDATE secret_entries SET provider = ?, allowed_hosts = '["api.example.com"]'
@@ -166,41 +173,45 @@ export async function setupPackageCredentialMappingFixture(input: {
 		credentialId: string,
 		person: MappingFixturePerson,
 	) => {
-		await upsertGrant({
-			db,
-			orgId: acmeId,
-			resourceType: 'credential',
-			resourceId: credentialId,
-			family: 'secret',
-			subject: { type: 'user', id: people[person].stableUserId },
-			preset: 'use',
-			permissions: null,
-			createdByUserId: people.bea.stableUserId,
-			audit: createTestOrgAuditWriter(),
-		})
+		await runEdge(
+			upsertGrant({
+				db,
+				orgId: acmeId,
+				resourceType: 'credential',
+				resourceId: credentialId,
+				family: 'secret',
+				subject: { type: 'user', id: people[person].stableUserId },
+				preset: 'use',
+				permissions: null,
+				createdByUserId: people.bea.stableUserId,
+				audit: createTestOrgAuditWriter(),
+			}),
+		)
 		await bumpAccessEpoch()
 	}
 	const packageId = crypto.randomUUID()
-	await insertSavedPackage(
-		db,
-		{
-			id: packageId,
-			user_id: acmeId,
-			name: '@acme/digest',
-			kody_id: 'digest',
-			description: 'test package',
-			tags_json: '[]',
-			search_text: null,
-			source_id: `source-${packageId}`,
-			has_app: 0,
-			has_skills: 0,
-			hidden: 0,
-			is_private: 1,
-			created_at: now,
-			updated_at: now,
-		},
-		null,
-		{ stamp: false },
+	await runEdge(
+		insertSavedPackage(
+			db,
+			{
+				id: packageId,
+				user_id: acmeId,
+				name: '@acme/digest',
+				kody_id: 'digest',
+				description: 'test package',
+				tags_json: '[]',
+				search_text: null,
+				source_id: `source-${packageId}`,
+				has_app: 0,
+				has_skills: 0,
+				hidden: 0,
+				is_private: 1,
+				created_at: now,
+				updated_at: now,
+			},
+			null,
+			{ stamp: false },
+		),
 	)
 	const savedPackage = (await runEdge(
 		getSavedPackageById(db, {
@@ -209,18 +220,20 @@ export async function setupPackageCredentialMappingFixture(input: {
 		}),
 	))!
 	const grantPackageUse = async (person: MappingFixturePerson) => {
-		await upsertGrant({
-			db,
-			orgId: acmeId,
-			resourceType: 'package',
-			resourceId: packageId,
-			family: 'package',
-			subject: { type: 'user', id: people[person].stableUserId },
-			preset: 'use',
-			permissions: null,
-			createdByUserId: people.bea.stableUserId,
-			audit: createTestOrgAuditWriter(),
-		})
+		await runEdge(
+			upsertGrant({
+				db,
+				orgId: acmeId,
+				resourceType: 'package',
+				resourceId: packageId,
+				family: 'package',
+				subject: { type: 'user', id: people[person].stableUserId },
+				preset: 'use',
+				permissions: null,
+				createdByUserId: people.bea.stableUserId,
+				audit: createTestOrgAuditWriter(),
+			}),
+		)
 		await bumpAccessEpoch()
 	}
 	input.loadPackageManifestBySourceId.mockResolvedValue({
@@ -242,8 +255,8 @@ export async function setupPackageCredentialMappingFixture(input: {
 			},
 		},
 	})
-	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue(
-		mappingFixtureNeeds,
+	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockReturnValue(
+		Effect.succeed(mappingFixtureNeeds),
 	)
 	const requestAs = (person: MappingFixturePerson, role: OrgRole | null) =>
 		deriveRequestContext({
@@ -264,10 +277,10 @@ export async function setupPackageCredentialMappingFixture(input: {
 		role: OrgRole,
 		changes: Array<CredentialMappingChange>,
 	) => {
-		const scope = await scopeFor(person, role)
-		const resolved = await resolveMappingChanges(scope, changes)
+		const scope = await runEdge(scopeFor(person, role))
+		const resolved = await runEdge(resolveMappingChanges(scope, changes))
 		if (!resolved.some((change) => change.error)) {
-			await writeMappingChanges(scope, resolved, { now })
+			await runEdge(writeMappingChanges(scope, resolved, { now }))
 		}
 		return resolved
 	}

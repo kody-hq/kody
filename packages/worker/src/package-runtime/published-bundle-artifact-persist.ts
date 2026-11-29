@@ -8,7 +8,6 @@ import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import * as Exit from 'effect/Exit'
 import * as Option from 'effect/Option'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	OutboundCallError,
 	outboundCause,
@@ -95,30 +94,30 @@ export const bundleArtifactSha256 = Effect.fn(
 })
 
 export type PublishedPackageArtifactBuilders = {
-	buildAppBundle: (args: { entryPoint: string }) => Promise<{
+	buildAppBundle: (args: { entryPoint: string }) => Effect.Effect<{
 		mainModule: string
 		modules: WorkerLoaderModules
 		dependencies: Array<BundleArtifactDependency>
 		dynamicDependencies?: Array<BundleArtifactDynamicDependency>
-	}>
-	buildAppClientBundle: (args: { entryPoint: string }) => Promise<{
+	}, unknown>
+	buildAppClientBundle: (args: { entryPoint: string }) => Effect.Effect<{
 		mainModule: string
 		modules: WorkerLoaderModules
 		dependencies: Array<BundleArtifactDependency>
 		dynamicDependencies?: Array<BundleArtifactDynamicDependency>
-	}>
-	buildModuleBundle: (args: { entryPoint: string }) => Promise<{
+	}, unknown>
+	buildModuleBundle: (args: { entryPoint: string }) => Effect.Effect<{
 		mainModule: string
 		modules: WorkerLoaderModules
 		dependencies: Array<BundleArtifactDependency>
 		dynamicDependencies?: Array<BundleArtifactDynamicDependency>
-	}>
-	buildImportableModuleBundle: (args: { entryPoint: string }) => Promise<{
+	}, unknown>
+	buildImportableModuleBundle: (args: { entryPoint: string }) => Effect.Effect<{
 		mainModule: string
 		modules: WorkerLoaderModules
 		dependencies: Array<BundleArtifactDependency>
 		dynamicDependencies?: Array<BundleArtifactDynamicDependency>
-	}>
+	}, unknown>
 }
 
 export function normalizeArtifactName(artifactName: string | null | undefined) {
@@ -428,21 +427,13 @@ export const buildPublishedPackageArtifactTargetBundle = Effect.fn(
 	const { entryPoint } = input.target
 	switch (input.target.bundleKind) {
 		case 'app':
-			return yield* legacy('buildAppBundle', () =>
-				input.buildAppBundle({ entryPoint }),
-			)
+			return yield* input.buildAppBundle({ entryPoint })
 		case 'app-client':
-			return yield* legacy('buildAppClientBundle', () =>
-				input.buildAppClientBundle({ entryPoint }),
-			)
+			return yield* input.buildAppClientBundle({ entryPoint })
 		case 'importable-module':
-			return yield* legacy('buildImportableModuleBundle', () =>
-				input.buildImportableModuleBundle({ entryPoint }),
-			)
+			return yield* input.buildImportableModuleBundle({ entryPoint })
 		case 'module':
-			return yield* legacy('buildModuleBundle', () =>
-				input.buildModuleBundle({ entryPoint }),
-			)
+			return yield* input.buildModuleBundle({ entryPoint })
 		default: {
 			const bundleKind: never = input.target.bundleKind
 			return yield* Effect.fail(
@@ -461,24 +452,25 @@ export function memoizePublishedPackageArtifactBuilders(
 	builders: PublishedPackageArtifactBuilders,
 ): PublishedPackageArtifactBuilders {
 	type Build = PublishedPackageArtifactBuilders['buildModuleBundle']
-	const built = new Map<string, ReturnType<Build>>()
+	type Bundle = Effect.Success<ReturnType<Build>>
+	const built = new Map<string, Effect.Effect<Bundle, unknown>>()
 	const once =
 		(
 			bundleKind: PublishedPackageArtifactBuildTarget['bundleKind'],
 			build: Build,
 		): Build =>
-		(args) => {
+		(args) =>
+			Effect.gen(function* () {
 			const key = publishedPackageArtifactBuildKey({
 				bundleKind,
 				entryPoint: args.entryPoint,
 			})
-			let pending = built.get(key)
-			if (!pending) {
-				pending = build(args)
-				built.set(key, pending)
-			}
-			return pending
-		}
+			const pending = built.get(key)
+			if (pending) return yield* pending
+			const cached = yield* Effect.cached(build(args))
+			built.set(key, cached)
+			return yield* cached
+		})
 	return {
 		buildAppBundle: once('app', builders.buildAppBundle),
 		buildAppClientBundle: once('app-client', builders.buildAppClientBundle),

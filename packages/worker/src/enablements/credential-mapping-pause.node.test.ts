@@ -21,9 +21,7 @@ async function setup() {
 	const t = await setupPackageCredentialMappingFixture({
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
-	const savedPackage = Effect.isEffect(t.savedPackage)
-		? await Effect.runPromise(t.savedPackage)
-		: t.savedPackage
+	const savedPackage = t.savedPackage
 	if (!savedPackage) throw new Error('Expected a saved package')
 	// The run gate only runs live enablers.
 	for (const [username, person] of Object.entries(t.people)) {
@@ -201,9 +199,7 @@ test('remapping the need resumes a paused enablement on the next event', async (
 	const remapped = await t.apply('bea', 'owner', [
 		{ target: daily, needKey: 'chat', credentials: [{ name: 'backup-slack' }] },
 	])
-	const remappedChanges = Effect.isEffect(remapped)
-		? await Effect.runPromise(remapped)
-		: remapped
+	const remappedChanges = remapped
 	expect(remappedChanges.map((change) => change.error)).toEqual([null])
 	expect((await t.plan()).runs).toHaveLength(1)
 	expect((await t.readEnablement())?.state).toBe('on')
@@ -233,9 +229,7 @@ test('a stored credential-access pause stays in place while a mapping breaks and
 	const applied = await t.apply('ann', 'member', [
 		{ target: daily, needKey: 'chat', credentials: [{ name: 'team-slack' }] },
 	])
-	const appliedChanges = Effect.isEffect(applied)
-		? await Effect.runPromise(applied)
-		: applied
+	const appliedChanges = applied
 	expect(appliedChanges.map((change) => change.error)).toEqual([null])
 	// Paused at run time on a permission ann lacks (she only has Use).
 	const storedPause = {

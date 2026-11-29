@@ -24,7 +24,7 @@ export const serveIdentityIcon = Effect.fn(
 	leafName: string
 	includePackageAppIcon?: boolean
 	cacheControl?: string
-	isServableCommit: () => Promise<boolean>
+	isServableCommit: () => Effect.Effect<boolean, unknown>
 	logLabel: string
 }) {
 	return yield* Effect.gen(function* () {

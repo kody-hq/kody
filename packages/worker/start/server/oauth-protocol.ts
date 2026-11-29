@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -30,9 +29,11 @@ export const oauthAuthorizeDocument = Effect.fn(
 			const error = Cause.squash(cause1)
 			return Effect.gen(function* () {
 				Sentry.captureException(error)
-				return yield* legacy('handleAuthorizeRouteException', () =>
-					Promise.resolve(handleAuthorizeRouteException(request)),
-				)
+				// effect-check: allow TanStack authorization error handling may return a Promise.
+				return yield* Effect.tryPromise({
+					try: () => Promise.resolve(handleAuthorizeRouteException(request)),
+					catch: (cause) => cause,
+				})
 			})
 		},
 	)
@@ -79,9 +80,11 @@ export const handleOAuthAuthorizePost = Effect.fn(
 			const error = Cause.squash(cause2)
 			return Effect.gen(function* () {
 				Sentry.captureException(error)
-				return yield* legacy('handleAuthorizeRouteException', () =>
-					Promise.resolve(handleAuthorizeRouteException(request)),
-				)
+			// effect-check: allow TanStack authorization error handling may return a Promise.
+			return yield* Effect.tryPromise({
+				try: () => Promise.resolve(handleAuthorizeRouteException(request)),
+				catch: (cause) => cause,
+			})
 			})
 		},
 	)
