@@ -97,8 +97,25 @@ vi.mock('#mcp/run-kody-registry.ts', () => ({
 						: []),
 				],
 			},
+			{
+				name: 'fresh',
+				serverId: 'fresh-server',
+				status: {
+					state: 'ready',
+					connected: true,
+					toolCount: 0,
+					message: 'connected',
+					unavailableMessage: 'unavailable',
+				},
+				capabilities: homeServer.refreshed
+					? [{ name: 'first_tool', dispatchName: 'mcpfreshfirst_tool' }]
+					: [],
+			},
 		],
 		tools: {
+			...(homeServer.refreshed
+				? { 'mcp:fresh:first_tool': async () => ({ first: true }) }
+				: {}),
 			...(homeServer.refreshed
 				? { 'mcp:home:play_video': async () => ({ playing: true }) }
 				: {}),
@@ -464,6 +481,18 @@ test('a tool the server added after a restart works without a manual refresh', a
 		}),
 	).resolves.toEqual({ result: { playing: true } })
 	expect(homeServer.refreshes).toEqual(['home-server'])
+})
+
+test('a connected server with no saved tools is asked for its first tool', async () => {
+	const { db } = createDb()
+	resetHomeServer()
+	await expect(
+		runCapabilityProxyCall({
+			ctx: createContext(db),
+			call: { path: ['kody', 'mcp', 'fresh', 'first_tool'], args: [{}] },
+		}),
+	).resolves.toEqual({ result: { first: true } })
+	expect(homeServer.refreshes).toEqual(['fresh-server'])
 })
 
 test('a known tool never refreshes, and a truly unknown tool refreshes once then lists the fresh tools', async () => {

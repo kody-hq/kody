@@ -250,6 +250,7 @@ test('kody namespaced proxy dispatches, enumerates tools, and reports entry/capa
 		[
 			mcpServerEntry('home', true, ['set_pin']),
 			mcpServerEntry('lights', false, []),
+			mcpServerEntry('fresh', true, []),
 		],
 		async (dispatchName, args) => {
 			calls.push({ dispatchName, args })
@@ -265,7 +266,7 @@ test('kody namespaced proxy dispatches, enumerates tools, and reports entry/capa
 	])
 	for (const name of ['missing', 'toString', 'constructor']) {
 		expect(() => mcp[name]).toThrow(
-			`Unknown MCP server "${name}". Available MCP servers: "home", "lights".`,
+			`Unknown MCP server "${name}". Available MCP servers: "home", "lights", "fresh".`,
 		)
 	}
 	// A tool the saved list does not have goes to Kody, which asks the server
@@ -281,9 +282,18 @@ test('kody namespaced proxy dispatches, enumerates tools, and reports entry/capa
 		},
 	])
 	expect(() => mcp['lights']?.set_pin).toThrow(notConnected('lights'))
+	// A connected server with no saved tools yet is asked for its first tool.
+	calls.length = 0
+	await mcp['fresh']?.first_tool?.({})
+	expect(calls).toEqual([
+		{
+			dispatchName: 'mcpUnlistedToolCall',
+			args: { server: 'fresh', tool: 'first_tool', args: {} },
+		},
+	])
 
 	expect('home' in mcp).toBe(true)
-	expect(Object.keys(mcp).sort()).toEqual(['home', 'lights'])
+	expect(Object.keys(mcp).sort()).toEqual(['fresh', 'home', 'lights'])
 	const { home } = mcp
 	if (!home) throw new Error('Expected home MCP server proxy')
 	await expect(home.set_pin?.({ pin: '9999' })).resolves.toEqual({ ok: true })
