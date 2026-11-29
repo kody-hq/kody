@@ -171,27 +171,27 @@ export async function approvePackageCapabilitySet(input: {
 		)
 	}
 
-	if (input.savedPackage.hasApp) {
-		const { applyApprovedPackageAppProfileGrants } =
-			await import('#worker/package-runtime/package-app-profile-publish.ts')
-		const applied = await applyApprovedPackageAppProfileGrants({
-			env: input.env,
-			orgId: input.ownerUserId,
-			packageId: input.savedPackage.id,
-			commit: summary.publishedCommit,
-			approvedByUserId: input.actorUserId,
-		})
-		if (applied.status === 'missing') {
-			throw new CapabilityApprovalError(
-				new PackageAppProfileGrantsMissingError({ missing: applied.missing })
-					.message,
-			)
-		}
-		if (applied.status === 'unavailable') {
-			throw new CapabilityApprovalError(
-				"This app's publisher can no longer act for it, so its access cannot be approved. Publish it again as the person the app should act as, then approve.",
-			)
-		}
+	// Keyed on recorded grant needs for the published commit, not on the
+	// serving release, so a held release that adds an app is covered too.
+	const { applyApprovedPackageAppProfileGrants } =
+		await import('#worker/package-runtime/package-app-profile-publish.ts')
+	const applied = await applyApprovedPackageAppProfileGrants({
+		env: input.env,
+		orgId: input.ownerUserId,
+		packageId: input.savedPackage.id,
+		commit: summary.publishedCommit,
+		approvedByUserId: input.actorUserId,
+	})
+	if (applied.status === 'missing') {
+		throw new CapabilityApprovalError(
+			new PackageAppProfileGrantsMissingError({ missing: applied.missing })
+				.message,
+		)
+	}
+	if (applied.status === 'unavailable') {
+		throw new CapabilityApprovalError(
+			"This app's publisher can no longer act for it, so its access cannot be approved. Publish it again as the person the app should act as, then approve.",
+		)
 	}
 
 	const existing = await findPackageCapabilityApprovalByFingerprint(
