@@ -295,7 +295,7 @@ export type PackageSecurityAuditView = {
 }
 
 /** Metadata a public package page may show. */
-export type PackageSecurityAuditPublicMetadata = Pick<
+type PackageSecurityAuditPublicMetadata = Pick<
 	PackageSecurityAuditMetadata,
 	| 'publishedCommit'
 	| 'model'
