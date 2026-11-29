@@ -133,6 +133,7 @@ export function bundleInputs(
 export function localBundleOptions(
 	entry: string,
 	wasmModules: Map<string, BundledWasmModule>,
+	wasmInputs?: Set<string>,
 ) {
 	return {
 		absWorkingDir: process.cwd(),
@@ -150,7 +151,7 @@ export function localBundleOptions(
 			...nodeBuiltinModuleNames.flatMap((name) => [name, `${name}/*`]),
 		],
 		plugins: [
-			createLocalWasmModulesPlugin(wasmModules),
+			createLocalWasmModulesPlugin(wasmModules, wasmInputs),
 			nodeModulesResolutionPlugin,
 		],
 	} satisfies esbuild.BuildOptions
@@ -158,15 +159,17 @@ export function localBundleOptions(
 
 function createLocalWasmModulesPlugin(
 	collected: Map<string, BundledWasmModule>,
+	readPaths?: Set<string>,
 ): esbuild.Plugin {
 	return createWasmModulesBundlePlugin({
 		collected,
 		readBytes: async ({ path, resolveDir }) => {
 			if (!path.startsWith('.') && !path.startsWith('/')) return undefined
+			const absolutePath = resolve(resolveDir ?? process.cwd(), path)
 			try {
-				return new Uint8Array(
-					await readFile(resolve(resolveDir ?? process.cwd(), path)),
-				)
+				const bytes = new Uint8Array(await readFile(absolutePath))
+				readPaths?.add(absolutePath)
+				return bytes
 			} catch {
 				return undefined
 			}
@@ -241,8 +244,9 @@ export async function bundleLocalUserModuleWithInputs(
 ): Promise<LocalUserBundle> {
 	const entry = resolve(modulePath)
 	const wasmModules = new Map<string, BundledWasmModule>()
+	const wasmInputs = new Set<string>()
 	const options = {
-		...localBundleOptions(entry, wasmModules),
+		...localBundleOptions(entry, wasmModules, wasmInputs),
 		metafile: true as const,
 	}
 	let result: esbuild.BuildResult<{ metafile: true; write: false }>
@@ -263,7 +267,10 @@ export async function bundleLocalUserModuleWithInputs(
 	}
 	return {
 		code: output.text,
-		inputs: bundleInputs(result.metafile, options.absWorkingDir),
+		inputs: [
+			...bundleInputs(result.metafile, options.absWorkingDir),
+			...wasmInputs,
+		],
 		wasmModules: [...wasmModules.values()],
 	}
 }
