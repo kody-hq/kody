@@ -21,6 +21,7 @@
  * ```
  */
 
+import * as Result from 'effect/Result'
 import type { SearchPhaseTimings } from './search-types.ts'
 
 export type SearchObservabilityMode = 'list' | 'entity' | 'entity-batch'
@@ -92,7 +93,7 @@ export function recordSearchObservabilityEvent(
 	env: SearchObservabilityEnv,
 	input: SearchObservabilityPoint,
 ): void {
-	try {
+	const write = Result.try(() =>
 		env.MCP_SEARCH_EVENTS?.writeDataPoint({
 			indexes: [searchObservabilityTelemetryIndex],
 			blobs: [
@@ -129,8 +130,9 @@ export function recordSearchObservabilityEvent(
 				input.jevInputTokens ?? -1,
 				input.jevOutputTokens ?? -1,
 			],
-		})
-	} catch (error) {
-		console.warn('mcp-search-event-failed', error)
+		}),
+	)
+	if (Result.isFailure(write)) {
+		console.warn('mcp-search-event-failed', write.failure)
 	}
 }

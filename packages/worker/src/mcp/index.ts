@@ -1,10 +1,18 @@
+// effect-edge: Durable Object lifecycle and RPC entrypoints
 import * as Sentry from '@sentry/cloudflare'
+import * as Effect from 'effect/Effect'
 import type { exports as workerExports } from 'cloudflare:workers'
 import { invariant } from '@epic-web/invariant'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/cfworker-provider.js'
 import { McpAgent } from 'agents/mcp'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { buildSentryOptions } from '../sentry-options.ts'
 import { parseMcpCallerContext, type McpServerProps } from './context.ts'
 import { assembleMcpServerInstructionsForCaller } from './assemble-mcp-server-instructions.ts'
@@ -48,53 +56,73 @@ class MCPBase extends McpAgent<Env, State, Props> {
 		},
 	}
 	declare server: McpServer
-	async init() {
-		const caller = this.getCallerContext()
-		const userId = caller.user?.userId ?? null
-		const [, instructions] = await Promise.all([
-			userId !== null &&
-				registerMcpAgentSession({
-					db: this.env.APP_DB,
-					userId,
-					orgId: caller.request?.org.id ?? userId,
-					doId: this.ctx.id.toString(),
-				}),
-			assembleMcpServerInstructionsForCaller({
-				env: this.env,
-				callerContext: caller,
-			}),
-		])
-		if (userId !== null) {
-			this.ctx.waitUntil(
-				(async () => {
-					const before = await this.env.APP_DB.prepare(
-						`SELECT first_mcp_connected_at FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
-					)
-						.bind(userId)
-						.first<{ first_mcp_connected_at: string | null }>()
-					await stampFirstMcpConnected(this.env.APP_DB, {
-						stableUserId: userId,
-					})
-					if (!before?.first_mcp_connected_at) {
-						scheduleKitSubscriberSync({
-							env: this.env,
-							stableUserId: userId,
-							email: caller.user?.email,
-						})
-					}
-				})().catch((error) => {
-					console.warn('mcp-first-connected-kit-sync-failed', error)
-				}),
+	init() {
+		return runEdge(this.initializeServer())
+	}
+	private initializeServer() {
+		return Effect.gen({ self: this }, function* () {
+			const caller = this.getCallerContext()
+			const userId = caller.user?.userId ?? null
+			const [, instructions] = yield* Effect.all(
+				[
+					userId === null
+						? Effect.void
+						: registerMcpAgentSession({
+								db: this.env.APP_DB,
+								userId,
+								orgId: caller.request?.org.id ?? userId,
+								doId: this.ctx.id.toString(),
+							}),
+					assembleMcpServerInstructionsForCaller({
+						env: this.env,
+						callerContext: caller,
+					}),
+				],
+				{ concurrency: 'unbounded' },
 			)
-		}
-		this.server = createKodyMcpServer(
-			{
-				instructions,
-				jsonSchemaValidator: new CfWorkerJsonSchemaValidator(),
-			},
-			buildKodyMcpServerInfo(),
-		)
-		await registerTools(this.getRegistrationAgent())
+			if (userId !== null) {
+				this.ctx.waitUntil(
+					runEdge(
+						Effect.gen({ self: this }, function* () {
+							const before = yield* outbound(
+								'mcp.firstMcpConnected',
+								() =>
+									this.env.APP_DB.prepare(
+										`SELECT first_mcp_connected_at FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
+									)
+										.bind(userId)
+										.first<{ first_mcp_connected_at: string | null }>(),
+								{ timeout: 'Infinity' },
+							).pipe(Effect.mapError(outboundCause))
+							yield* legacy('stampFirstMcpConnected', () =>
+								stampFirstMcpConnected(this.env.APP_DB, {
+									stableUserId: userId,
+								}),
+							)
+							if (!before?.first_mcp_connected_at) {
+								scheduleKitSubscriberSync({
+									env: this.env,
+									stableUserId: userId,
+									email: caller.user?.email,
+								})
+							}
+						}).pipe(
+							Effect.catch((error) =>
+								Effect.logWarning('mcp-first-connected-kit-sync-failed', error),
+							),
+						),
+					),
+				)
+			}
+			this.server = createKodyMcpServer(
+				{
+					instructions,
+					jsonSchemaValidator: new CfWorkerJsonSchemaValidator(),
+				},
+				buildKodyMcpServerInfo(),
+			)
+			yield* registerTools(this.getRegistrationAgent())
+		})
 	}
 	/**
 	 * Registration surface shared with the stateless lane (see
@@ -151,10 +179,10 @@ class MCPBase extends McpAgent<Env, State, Props> {
 	waitUntil(promise: Promise<unknown>) {
 		this.ctx.waitUntil(promise)
 	}
-	override async fetch(request: Request): Promise<Response> {
-		return runWithInboundRequestSignal(request.signal, async () =>
-			runWithDynamicWorkerEvaluationBudget(
-				async () => await super.fetch(request),
+	override fetch(request: Request): Promise<Response> {
+		return runEdge(
+			runWithInboundRequestSignal(request.signal, () =>
+				runWithDynamicWorkerEvaluationBudget(() => super.fetch(request)),
 			),
 		)
 	}
@@ -166,12 +194,14 @@ class MCPBase extends McpAgent<Env, State, Props> {
 		)
 		return baseUrl
 	}
-	async purgeForAccountDeletion(input: { userId: string }) {
-		await purgePersistedMcpAgentSession({
-			storage: this.ctx.storage,
-			doId: this.ctx.id.toString(),
-			userId: input.userId,
-		})
+	purgeForAccountDeletion(input: { userId: string }) {
+		return runEdge(
+			purgePersistedMcpAgentSession({
+				storage: this.ctx.storage,
+				doId: this.ctx.id.toString(),
+				userId: input.userId,
+			}),
+		)
 	}
 }
 

@@ -1,3 +1,6 @@
+// effect-migration: blocked search tool invocation still returns a Promise
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { McpRegistrationAgent } from '#mcp/mcp-registration-agent.ts'
 
 import {
@@ -11,32 +14,38 @@ import { callerOrgSessionAnalyticsEnabled } from '#worker/session-analytics/cons
 import { memoryContextInputFieldFor } from './tool-call-context.ts'
 import { buildKodyToolIcons } from './tool-icons.ts'
 
-export async function registerSearchTool(agent: McpRegistrationAgent) {
-	const icons = buildKodyToolIcons(agent.getCallerContext().baseUrl)
-	const sessionAnalyticsEnabled = await callerOrgSessionAnalyticsEnabled(
-		agent.getEnv(),
-		agent.getCallerContext(),
-	)
-	agent.server.registerTool(
-		searchTool.name,
-		{
-			title: searchTool.title,
-			description: searchTool.description,
-			inputSchema: {
-				...searchToolInputSchema,
-				memoryContext: memoryContextInputFieldFor(sessionAnalyticsEnabled),
+export const registerSearchTool = Effect.fn('mcp.registerSearchTool')(
+	function* (agent: McpRegistrationAgent) {
+		const icons = buildKodyToolIcons(agent.getCallerContext().baseUrl)
+		const sessionAnalyticsEnabled = yield* legacy(
+			'callerOrgSessionAnalyticsEnabled',
+			() =>
+				callerOrgSessionAnalyticsEnabled(
+					agent.getEnv(),
+					agent.getCallerContext(),
+				),
+		)
+		agent.server.registerTool(
+			searchTool.name,
+			{
+				title: searchTool.title,
+				description: searchTool.description,
+				inputSchema: {
+					...searchToolInputSchema,
+					memoryContext: memoryContextInputFieldFor(sessionAnalyticsEnabled),
+				},
+				outputSchema: searchToolOutputSchema,
+				annotations: searchTool.annotations,
+				...(icons ? { icons } : {}),
 			},
-			outputSchema: searchToolOutputSchema,
-			annotations: searchTool.annotations,
-			...(icons ? { icons } : {}),
-		},
-		async (args: SearchToolArgs) =>
-			runSearchTool({
-				env: agent.getEnv(),
-				callerContext: agent.getCallerContext(),
-				args,
-				mcpAgent: agent,
-				waitUntil: agent.waitUntil?.bind(agent),
-			}),
-	)
-}
+			async (args: SearchToolArgs) =>
+				runSearchTool({
+					env: agent.getEnv(),
+					callerContext: agent.getCallerContext(),
+					args,
+					mcpAgent: agent,
+					waitUntil: agent.waitUntil?.bind(agent),
+				}),
+		)
+	},
+)

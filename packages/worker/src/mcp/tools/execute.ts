@@ -1,3 +1,6 @@
+// effect-migration: blocked execution orchestration still uses Promise-based admission and detachment
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { callerOrgSessionAnalyticsEnabled } from '#worker/session-analytics/consent.ts'
 import {
 	importedPackageNames,
@@ -311,71 +314,76 @@ function executeCodeMissingError(issue: { input: unknown }) {
 const executeCodeFieldDescription =
 	'Single ESM module string with imports/exports and a default export to execute. Imports may be arbitrary npm packages compatible with the Cloudflare Workers runtime; prefer packages over rewriting helpers.'
 
-export async function registerExecuteTool(agent: McpRegistrationAgent) {
-	const icons = buildKodyToolIcons(agent.getCallerContext().baseUrl)
-	const featureFlags = await resolveCallerFeatureFlags(
-		agent.getEnv(),
-		agent.getCallerContext(),
-	)
-	const executionContextsEnabled =
-		featureFlags[executionContextsFlagKey] === true
-	const sessionAnalyticsEnabled = await callerOrgSessionAnalyticsEnabled(
-		agent.getEnv(),
-		agent.getCallerContext(),
-	)
-	agent.server.registerTool(
-		executeTool.name,
-		{
-			title: executeTool.title,
-			description: executeTool.description,
-			outputSchema: executeToolOutputSchema,
-			...(icons ? { icons } : {}),
-			inputSchema: z.object({
-				code: z
-					.string({ error: executeCodeMissingError })
-					.describe(executeCodeFieldDescription),
-				params: z
-					.record(z.string(), z.unknown())
-					.optional()
-					.describe(
-						'JSON object passed as the first argument to the default export. Put varying capability args here so the same `code` graph is reused.',
-					),
-				responseLimit: z
-					.number()
-					.int()
-					.min(1)
-					.optional()
-					.describe(
-						"Soft cap on the default export's JSON/text result. Oversized results are truncated. Project large API payloads before returning. Protocol __mcpContent media uses a separate limit and fails explicitly when oversized; oversized text-only protocol content is truncated.",
-					),
-				conversationId: conversationIdInputField,
-				memoryContext: memoryContextInputFieldFor(sessionAnalyticsEnabled),
-				idempotencyKey: z
-					.string()
-					.min(1)
-					.max(runRecordMaxIdempotencyKeyLength)
-					.optional()
-					.describe(
-						'Optional idempotency key. Omit it for ordinary calls. If the call is still running at the transport budget, Kody assigns one and returns it with runId. Reuse that key to read the in-progress or retained run instead of starting the mutation again.',
-					),
-				credentials: credentialCallMapSchema.optional(),
-				...(executionContextsEnabled ? executeRoutingInputFields : {}),
-			}),
-			annotations: executeTool.annotations,
-		},
-		async (args, toolExtra) =>
-			runExecuteToolCall({
-				env: agent.getEnv(),
-				callerContext: agent.getCallerContext(),
-				loopbackExports: agent.getLoopbackExports(),
-				waitUntil: agent.waitUntil?.bind(agent),
-				mcpAgent: agent,
-				detachedWorkLimitMs: agent.detachedWorkLimitMs,
-				args,
-				extra: toolExtra,
-			}),
-	)
-}
+export const registerExecuteTool = Effect.fn('mcp.registerExecuteTool')(
+	function* (agent: McpRegistrationAgent) {
+		const icons = buildKodyToolIcons(agent.getCallerContext().baseUrl)
+		const featureFlags = yield* legacy('resolveCallerFeatureFlags', () =>
+			resolveCallerFeatureFlags(agent.getEnv(), agent.getCallerContext()),
+		)
+		const executionContextsEnabled =
+			featureFlags[executionContextsFlagKey] === true
+		const sessionAnalyticsEnabled = yield* legacy(
+			'callerOrgSessionAnalyticsEnabled',
+			() =>
+				callerOrgSessionAnalyticsEnabled(
+					agent.getEnv(),
+					agent.getCallerContext(),
+				),
+		)
+		agent.server.registerTool(
+			executeTool.name,
+			{
+				title: executeTool.title,
+				description: executeTool.description,
+				outputSchema: executeToolOutputSchema,
+				...(icons ? { icons } : {}),
+				inputSchema: z.object({
+					code: z
+						.string({ error: executeCodeMissingError })
+						.describe(executeCodeFieldDescription),
+					params: z
+						.record(z.string(), z.unknown())
+						.optional()
+						.describe(
+							'JSON object passed as the first argument to the default export. Put varying capability args here so the same `code` graph is reused.',
+						),
+					responseLimit: z
+						.number()
+						.int()
+						.min(1)
+						.optional()
+						.describe(
+							"Soft cap on the default export's JSON/text result. Oversized results are truncated. Project large API payloads before returning. Protocol __mcpContent media uses a separate limit and fails explicitly when oversized; oversized text-only protocol content is truncated.",
+						),
+					conversationId: conversationIdInputField,
+					memoryContext: memoryContextInputFieldFor(sessionAnalyticsEnabled),
+					idempotencyKey: z
+						.string()
+						.min(1)
+						.max(runRecordMaxIdempotencyKeyLength)
+						.optional()
+						.describe(
+							'Optional idempotency key. Omit it for ordinary calls. If the call is still running at the transport budget, Kody assigns one and returns it with runId. Reuse that key to read the in-progress or retained run instead of starting the mutation again.',
+						),
+					credentials: credentialCallMapSchema.optional(),
+					...(executionContextsEnabled ? executeRoutingInputFields : {}),
+				}),
+				annotations: executeTool.annotations,
+			},
+			async (args, toolExtra) =>
+				runExecuteToolCall({
+					env: agent.getEnv(),
+					callerContext: agent.getCallerContext(),
+					loopbackExports: agent.getLoopbackExports(),
+					waitUntil: agent.waitUntil?.bind(agent),
+					mcpAgent: agent,
+					detachedWorkLimitMs: agent.detachedWorkLimitMs,
+					args,
+					extra: toolExtra,
+				}),
+		)
+	},
+)
 
 export type ExecuteToolCallArgs = {
 	code?: string

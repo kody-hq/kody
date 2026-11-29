@@ -1,3 +1,4 @@
+// effect-edge: stateless MCP SDK server factory callback
 /**
  * Stateless `/mcp` lane for protocol revision 2026-07-28.
  *
@@ -17,10 +18,13 @@
  */
 
 import type { exports as workerExports } from 'cloudflare:workers'
+import * as Effect from 'effect/Effect'
 import { invariant } from '@epic-web/invariant'
 import { McpServer, createMcpHandler } from '@modelcontextprotocol/server'
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/server/validators/cf-worker'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { assembleMcpServerInstructionsForCaller } from './assemble-mcp-server-instructions.ts'
 import { registerTools } from './register-tools.ts'
 import { registerPackageSkillsExtensionWhenEnabled } from './skills/register-package-skills.ts'
@@ -39,7 +43,9 @@ import { detachedExecuteWorkLimitMs } from './execute-transport-budget.ts'
  * authenticated the bearer token and built the caller context; this handler
  * performs no token verification of its own.
  */
-export async function handleStatelessMcpRequest(input: {
+export const handleStatelessMcpRequest = Effect.fn(
+	'mcp.handleStatelessMcpRequest',
+)(function* (input: {
 	request: Request
 	env: Env
 	ctx: ExecutionContext
@@ -48,42 +54,52 @@ export async function handleStatelessMcpRequest(input: {
 	parsedBody?: unknown
 	/** OAuth client the bearer grant was issued to (MCP Events principal). */
 	oauthClientId?: string | null
-}): Promise<Response> {
+}) {
 	const { request, env, ctx, callerContext } = input
 	const handler = createMcpHandler(
-		async () => {
-			// `server/discover` is the only modern method that returns server
-			// metadata, so instruction assembly stays off the tools/call hot
-			// path. Modern Streamable HTTP requires the Mcp-Method header, and
-			// the SDK rejects header/body mismatches.
-			const instructions =
-				request.headers.get('Mcp-Method') === 'server/discover'
-					? await assembleMcpServerInstructionsForCaller({
+		() =>
+			runEdge(
+				Effect.gen(function* () {
+					// `server/discover` is the only modern method that returns server
+					// metadata, so instruction assembly stays off the tools/call hot
+					// path. Modern Streamable HTTP requires the Mcp-Method header, and
+					// the SDK rejects header/body mismatches.
+					const instructions =
+						request.headers.get('Mcp-Method') === 'server/discover'
+							? yield* assembleMcpServerInstructionsForCaller({
+									env,
+									callerContext,
+								})
+							: undefined
+					const server = new McpServer(buildKodyMcpServerInfo(), {
+						...(instructions ? { instructions } : {}),
+						jsonSchemaValidator: new CfWorkerJsonSchemaValidator(),
+					})
+					yield* registerTools(
+						createStatelessRegistrationAgent({
+							server,
+							env,
+							ctx,
+							callerContext,
+						}),
+					)
+					registerPackageSkillsExtensionWhenEnabled({
+						server,
+						env,
+						callerContext,
+						parsedBody: input.parsedBody,
+					})
+					yield* legacy('registerMcpEvents', () =>
+						registerMcpEvents({
+							server,
 							env,
 							callerContext,
-						})
-					: undefined
-			const server = new McpServer(buildKodyMcpServerInfo(), {
-				...(instructions ? { instructions } : {}),
-				jsonSchemaValidator: new CfWorkerJsonSchemaValidator(),
-			})
-			await registerTools(
-				createStatelessRegistrationAgent({ server, env, ctx, callerContext }),
-			)
-			registerPackageSkillsExtensionWhenEnabled({
-				server,
-				env,
-				callerContext,
-				parsedBody: input.parsedBody,
-			})
-			await registerMcpEvents({
-				server,
-				env,
-				callerContext,
-				oauthClientId: input.oauthClientId ?? null,
-			})
-			return server
-		},
+							oauthClientId: input.oauthClientId ?? null,
+						}),
+					)
+					return server
+				}),
+			),
 		{
 			// The Durable Object McpAgent lane owns 2025-era traffic (sessions,
 			// SSE streams, resumability); rejecting legacy here keeps exactly
@@ -93,18 +109,17 @@ export async function handleStatelessMcpRequest(input: {
 			onerror: (error) => console.warn('mcp-stateless-lane-error', error),
 		},
 	)
-	return runWithInboundRequestSignal(request.signal, () =>
-		runWithDynamicWorkerEvaluationBudget(
-			async () =>
-				await handler.fetch(
-					request,
-					input.parsedBody === undefined
-						? undefined
-						: { parsedBody: input.parsedBody },
-				),
+	return yield* runWithInboundRequestSignal(request.signal, () =>
+		runWithDynamicWorkerEvaluationBudget(() =>
+			handler.fetch(
+				request,
+				input.parsedBody === undefined
+					? undefined
+					: { parsedBody: input.parsedBody },
+			),
 		),
 	)
-}
+})
 
 /**
  * Per-request registration agent for the stateless lane. Unlike the Durable

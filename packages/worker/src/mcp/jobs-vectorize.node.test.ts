@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 
@@ -44,12 +45,14 @@ test('job vectors use the same length-safe id for upsert and delete', async () =
 	expect(vectorId).toMatch(/^job_sha256:[0-9a-f]+$/)
 	expect(byteLength(vectorId)).toBeLessThanOrEqual(64)
 
-	await upsertJobVector(env, {
-		jobId: rawJobId,
-		userId: ownerIdFromStored('user-1'),
-		embedText: 'event runner job',
-	})
-	await deleteJobVector(env, rawJobId)
+	await runEdge(
+		upsertJobVector(env, {
+			jobId: rawJobId,
+			userId: ownerIdFromStored('user-1'),
+			embedText: 'event runner job',
+		}),
+	)
+	await runEdge(deleteJobVector(env, rawJobId))
 
 	expect(upsert).toHaveBeenCalledWith([
 		{

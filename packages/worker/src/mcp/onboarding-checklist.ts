@@ -1,3 +1,10 @@
+import * as DateTime from 'effect/DateTime'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	readCurrentEntitlementResourceUsage,
@@ -67,20 +74,19 @@ export async function loadOnboardingAccessWin(
  * if nothing sensible remains. Fail-open to null so a storage blip never
  * invents an artifact.
  */
-export async function loadOnboardingAccessWinMemorySubject(
+export function loadOnboardingAccessWinMemorySubject(
 	env: OnboardingChecklistEnv,
 	userId: OwnerId,
-): Promise<string | null> {
-	try {
-		const rows = await listMemoriesByUserId(env.APP_DB, userId, {
+) {
+	return legacy('listMemoriesByUserId.onboardingSubject', () =>
+		listMemoriesByUserId(env.APP_DB, userId, {
 			statuses: ['active'],
 			limit: 1,
-		})
-		const subject = rows[0]?.subject.trim()
-		return subject ? subject : null
-	} catch {
-		return null
-	}
+		}),
+	).pipe(
+		Effect.map((rows) => rows[0]?.subject.trim() || null),
+		Effect.catchCause(() => Effect.succeed(null)),
+	)
 }
 
 export async function deriveOnboardingChecklist(input: {
@@ -141,16 +147,15 @@ export async function readOnboardingChecklistDismissed(input: {
 	}
 }
 
-export async function dismissOnboardingChecklist(input: {
+export const dismissOnboardingChecklist = Effect.fn(
+	'mcp.dismissOnboardingChecklist',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	personId: OwnerId
-}): Promise<void> {
-	await writeDismissedAtColumn(
-		input.env.APP_DB,
-		input.personId,
-		new Date().toISOString(),
-	)
-}
+}): Effect.fn.Return<void, unknown> {
+	const dismissedAt = (yield* DateTime.nowAsDate).toISOString()
+	yield* writeDismissedAtColumn(input.env.APP_DB, input.personId, dismissedAt)
+})
 
 async function readDismissedAtColumn(db: D1Database, personId: OwnerId) {
 	const row = await db
@@ -166,18 +171,23 @@ async function readDismissedAtColumn(db: D1Database, personId: OwnerId) {
 	return dismissedAt ? dismissedAt : null
 }
 
-async function writeDismissedAtColumn(
+function writeDismissedAtColumn(
 	db: D1Database,
 	personId: OwnerId,
 	dismissedAt: string,
 ) {
-	await db
-		.prepare(
-			`UPDATE users
+	return outbound(
+		'mcp.onboardingChecklist.dismiss',
+		() =>
+			db
+				.prepare(
+					`UPDATE users
 			 SET onboarding_checklist_dismissed_at = ?,
 			     updated_at = CURRENT_TIMESTAMP
 			 WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(dismissedAt, personId)
-		.run()
+				)
+				.bind(dismissedAt, personId)
+				.run(),
+		{ timeout: 'Infinity' },
+	).pipe(Effect.mapError(outboundCause))
 }

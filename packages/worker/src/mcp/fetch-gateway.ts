@@ -1,4 +1,15 @@
+// effect-edge: WorkerEntrypoint fetch RPC and waitUntil callbacks
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import { captureAsyncContext } from './effect-async-context.ts'
 import { WorkerEntrypoint } from 'cloudflare:workers'
 import {
 	gatewayErrorResponse,
@@ -176,7 +187,9 @@ export type FetchGatewayEnv = Pick<
  */
 export const outboundFetchTimeoutMs = 5 * 60_000
 
-async function applyPackageAppVisitTicketToGateway(input: {
+const applyPackageAppVisitTicketToGateway = Effect.fn(
+	'mcp.applyPackageAppVisitTicketToGateway',
+)(function* (input: {
 	env: FetchGatewayEnv
 	props: FetchGatewayProps
 	request: Request
@@ -203,13 +216,17 @@ async function applyPackageAppVisitTicketToGateway(input: {
 	}
 	const audience = input.props.visitAudience
 	if (!audience) {
-		throw new Error('Package app visit ticket is not valid.')
+		return yield* Effect.fail(
+			new Error('Package app visit ticket is not valid.'),
+		)
 	}
-	const claims = await verifyPackageAppVisitTicket({
-		env: input.env,
-		ticket,
-		audience,
-	})
+	const claims = yield* legacy('verifyPackageAppVisitTicket', () =>
+		verifyPackageAppVisitTicket({
+			env: input.env,
+			ticket,
+			audience,
+		}),
+	)
 	const headers = new Headers(input.request.headers)
 	headers.delete(packageAppVisitTicketHeaderName)
 	if (!claims.visitor) {
@@ -236,68 +253,68 @@ async function applyPackageAppVisitTicketToGateway(input: {
 				? null
 				: requestContextFromVisitClaims(claims),
 			executorVisitorRequest: claims.executorOnly
-				? await createPackageAppVisitorPersonalRequest({
-						db: input.env.APP_DB,
-						visitor: claims.visitor,
-					})
+				? yield* legacy('createPackageAppVisitorPersonalRequest', () =>
+						createPackageAppVisitorPersonalRequest({
+							db: input.env.APP_DB,
+							visitor: claims.visitor!,
+						}),
+					)
 				: null,
 			credentialClientBinding: claims.credentialClientBinding,
 		},
 	}
-}
+})
 
 export class KodyFetchGateway extends WorkerEntrypoint<Env, FetchGatewayProps> {
 	/** Refusals come back as a marked response; see `sandbox-rpc-outcome.ts`. */
-	async fetch(request: Request) {
-		return await this.gatewayFetch(request, this.ctx.props?.changedIntrinsics)
+	fetch(request: Request) {
+		return this.gatewayFetch(request, this.ctx.props?.changedIntrinsics)
 	}
 
 	/**
 	 * A package-bound fetch from a run whose shared globals changed since the
 	 * sandbox started. The names are recorded, never acted on.
 	 */
-	async fetchWithChangedIntrinsics(request: Request, changed: unknown) {
-		return await this.gatewayFetch(
-			request,
-			normalizeChangedIntrinsicNames(changed),
-		)
+	fetchWithChangedIntrinsics(request: Request, changed: unknown) {
+		return this.gatewayFetch(request, normalizeChangedIntrinsicNames(changed))
 	}
 
-	private async gatewayFetch(
+	private gatewayFetch(
 		request: Request,
 		changedIntrinsics: ReadonlyArray<string> | null | undefined,
 	) {
-		try {
-			const props = this.ctx.props
-			const surface = props?.packageAppAuthority ? 'app' : 'hosted'
-			const boundPackageId = props?.boundPackageId?.trim() || null
-			// Run code reaches this entrypoint. Only the per-package binding
-			// says which package's code is fetching.
-			const unboundCall: UnboundSandboxCall | null = boundPackageId
-				? null
-				: {
-						surface,
-						pattern: 'shared_fetch',
-						loadedPackageIds: props?.grantedSecretAuthorityPackageIds ?? null,
-					}
-			return withoutForgedGatewayErrorHeader(
-				await runAsSandboxCall(
-					unboundCall,
-					() =>
-						executeGatewayFetch({
-							env: this.env,
-							props,
-							request,
-							waitUntil: (promise) => this.ctx.waitUntil(promise),
-						}),
-					boundPackageId && changedIntrinsics?.length
-						? { surface, packageId: boundPackageId, changedIntrinsics }
-						: null,
+		const props = this.ctx.props
+		const surface = props?.packageAppAuthority ? 'app' : 'hosted'
+		const boundPackageId = props?.boundPackageId?.trim() || null
+		// Run code reaches this entrypoint. Only the per-package binding
+		// says which package's code is fetching.
+		const unboundCall: UnboundSandboxCall | null = boundPackageId
+			? null
+			: {
+					surface,
+					pattern: 'shared_fetch',
+					loadedPackageIds: props?.grantedSecretAuthorityPackageIds ?? null,
+				}
+		return runAsSandboxCall(
+			unboundCall,
+			() =>
+				runEdge(
+					executeGatewayFetch({
+						env: this.env,
+						props,
+						request,
+						waitUntil: (promise) => this.ctx.waitUntil(promise),
+					}).pipe(
+						Effect.map(withoutForgedGatewayErrorHeader),
+						Effect.catchCause((cause) =>
+							Effect.succeed(gatewayErrorResponse(Cause.squash(cause))),
+						),
+					),
 				),
-			)
-		} catch (error) {
-			return gatewayErrorResponse(error)
-		}
+			boundPackageId && changedIntrinsics?.length
+				? { surface, packageId: boundPackageId, changedIntrinsics }
+				: null,
+		)
 	}
 }
 
@@ -314,49 +331,64 @@ function hasRunContext(props: FetchGatewayProps | undefined) {
  * login retries and redirects it follows itself. This does not inspect DNS
  * results or redirects followed inside the underlying fetch. Dev mocks skip it.
  */
-function publicHostsOnly(fetcher: typeof fetch): typeof fetch {
-	return async (resource, init) => {
-		const url = new URL(
-			resource instanceof Request ? resource.url : String(resource),
-		)
-		if (!isPublicFetchHostname(url.hostname)) {
-			throw new Error(
-				`Outbound fetch to "${url.hostname}" was refused: sandbox fetch only reaches public hosts, not loopback, private, link-local, or reserved addresses.`,
-			)
+type GatewayFetch = (request: Request) => Effect.Effect<Response, unknown>
+
+function gatewayFetcher(
+	fetcher: typeof fetch,
+	allowDevHosts: boolean,
+): GatewayFetch {
+	return (request) =>
+		Effect.suspend(() => {
+			const url = new URL(request.url)
+			if (!allowDevHosts && !isPublicFetchHostname(url.hostname)) {
+				return Effect.fail(
+					new Error(
+						`Outbound fetch to "${url.hostname}" was refused: sandbox fetch only reaches public hosts, not loopback, private, link-local, or reserved addresses.`,
+					),
+				)
+			}
+			return outbound('mcp.gateway.fetch', () => fetcher(request), {
+				timeout: 'Infinity',
+			}).pipe(Effect.mapError(outboundCause))
+		})
+}
+
+export const executeGatewayFetch = Effect.fn('mcp.executeGatewayFetch')(
+	function* (input: {
+		env: FetchGatewayEnv
+		props: FetchGatewayProps
+		request: Request
+		globalFetch?: typeof fetch
+		waitUntil?: (promise: Promise<unknown>) => void
+		/** Override {@link outboundFetchTimeoutMs}. Tests use short values. */
+		timeoutMs?: number
+		/** Override {@link outboundFetchIdleTimeoutMs}. Tests use short values. */
+		idleTimeoutMs?: number
+	}): Effect.fn.Return<Response, unknown> {
+		if (!hasRunContext(input.props)) {
+			return yield* Effect.fail(new Error(gatewayWithoutRunContextMessage))
 		}
-		return await fetcher(resource, init)
-	}
-}
+		const inExecution = runInFeatureFlagExecution(
+			input.props.executionId,
+			captureAsyncContext,
+		)
+		return yield* fetchThroughGateway(input, inExecution)
+	},
+)
 
-export async function executeGatewayFetch(input: {
-	env: FetchGatewayEnv
-	props: FetchGatewayProps
-	request: Request
-	globalFetch?: typeof fetch
-	waitUntil?: (promise: Promise<unknown>) => void
-	/** Override {@link outboundFetchTimeoutMs}. Tests use short values. */
-	timeoutMs?: number
-	/** Override {@link outboundFetchIdleTimeoutMs}. Tests use short values. */
-	idleTimeoutMs?: number
-}): Promise<Response> {
-	if (!hasRunContext(input.props)) {
-		throw new Error(gatewayWithoutRunContextMessage)
-	}
-	return await runInFeatureFlagExecution(input.props.executionId, () =>
-		fetchThroughGateway(input),
-	)
-}
-
-async function fetchThroughGateway(
+const fetchThroughGateway = Effect.fn('mcp.fetchThroughGateway')(function* (
 	input: Parameters<typeof executeGatewayFetch>[0],
-): Promise<Response> {
-	const resolved = await applyPackageAppVisitTicketToGateway(input)
+	inExecution: <A>(run: () => A) => A,
+): Effect.fn.Return<Response, unknown> {
+	const resolved = yield* applyPackageAppVisitTicketToGateway(input)
 	const devOutboundFetch = resolved.globalFetch
 		? null
 		: kodyDevOutboundFetch(resolved.env)
-	const globalFetch =
-		devOutboundFetch ?? publicHostsOnly(resolved.globalFetch ?? fetch)
-	const startedAtMs = Date.now()
+	const globalFetch = gatewayFetcher(
+		devOutboundFetch ?? resolved.globalFetch ?? fetch,
+		devOutboundFetch !== null,
+	)
+	const startedAtMs = yield* Clock.currentTimeMillis
 	let response: Response | undefined
 	let deadline: OutboundFetchDeadline | undefined
 	let logout: (() => Promise<void>) | undefined
@@ -364,7 +396,7 @@ async function fetchThroughGateway(
 	let meteredEntityId = readMeteredRequestHostname(resolved.request.url, null)
 	input = resolved
 
-	try {
+	const result = yield* Effect.gen(function* () {
 		// Daily outbound-fetch quota: every sandbox fetch leaves through
 		// this gateway, so the atomic counter here bounds cost abuse and
 		// third-party hammering from user code. Consumed before secret
@@ -377,13 +409,15 @@ async function fetchThroughGateway(
 			// itself, so team orgs and converted orgs bill their own plan.
 			const email =
 				billedUserId === input.props.userId ? input.props.email : null
-			await consumeDailyEntitlement({
-				db: input.env.APP_DB,
-				env: input.env,
-				userId: billedUserId,
-				email,
-				resource: 'outbound_fetches_per_day',
-			})
+			yield* legacy('consumeDailyEntitlement', () =>
+				consumeDailyEntitlement({
+					db: input.env.APP_DB,
+					env: input.env,
+					userId: billedUserId,
+					email,
+					resource: 'outbound_fetches_per_day',
+				}),
+			)
 		}
 		const credentialClientToken = input.request.headers.get(
 			credentialClientHeaderName,
@@ -395,18 +429,21 @@ async function fetchThroughGateway(
 		let credentialClient =
 			credentialClientToken === null
 				? null
-				: await resolveCredentialClientPlacement({
-						env: input.env,
-						props: input.props,
-						token: credentialClientToken,
-						request: input.request,
-						registerLogout: (cleanup) => {
-							logout = cleanup
-						},
-						...(packageStamp?.kind === 'attested' && input.props.boundPackageId
-							? { attestedPackageId: packageStamp.packageId }
-							: {}),
-					})
+				: yield* inExecution(() =>
+						resolveCredentialClientPlacement({
+							env: input.env,
+							props: input.props,
+							token: credentialClientToken,
+							request: input.request,
+							registerLogout: (cleanup) => {
+								logout = cleanup
+							},
+							...(packageStamp?.kind === 'attested' &&
+							input.props.boundPackageId
+								? { attestedPackageId: packageStamp.packageId }
+								: {}),
+						}),
+					)
 		const codeRequest = credentialClient
 			? withoutCodePlacement(input.request, credentialClient.placement)
 			: input.request
@@ -419,18 +456,22 @@ async function fetchThroughGateway(
 			? {
 					request: codeRequest,
 					substitutedValues: [],
-					bodyFillDone: Promise.resolve(),
+					bodyFillDone: undefined,
 					deferRedirectFollow: false,
 					pathSegmentEncodedNames: [],
 					mintedWith: [],
 					usedLegacyPlaceholders: () => false,
 				}
-			: await expandAsPackageAppAuthority({
-					request: codeRequest,
-					props: input.props,
-					env: input.env,
-					waitUntil: input.waitUntil,
-				})
+			: yield* legacy('expandAsPackageAppAuthority', () =>
+					inExecution(() =>
+						expandAsPackageAppAuthority({
+							request: codeRequest,
+							props: input.props,
+							env: input.env,
+							waitUntil: input.waitUntil,
+						}),
+					),
+				)
 		const { bodyFillDone, deferRedirectFollow } = expanded
 		let transformed = expanded.request
 		let substitutedValues = expanded.substitutedValues
@@ -450,21 +491,25 @@ async function fetchThroughGateway(
 			input.request.url,
 			transformed.url,
 		)
-		deadline = createOutboundFetchDeadline({
+		const activeDeadline = yield* createOutboundFetchDeadline({
 			totalMs: input.timeoutMs ?? outboundFetchTimeoutMs,
 			idleMs: input.idleTimeoutMs ?? outboundFetchIdleTimeoutMs,
 			callerSignal: transformed.signal,
 		})
-		try {
+		deadline = activeDeadline
+		response = yield* Effect.gen(function* () {
 			// Do not track until after optional redirect follow: cancelling a
 			// tracked 3xx body would settle the outbound deadline and leave
 			// later hops without idle/overall timeouts.
-			let upstream = await globalFetch(
-				new Request(transformed, { signal: deadline.signal }),
+			let upstream = yield* globalFetch(
+				new Request(transformed, { signal: activeDeadline.signal }),
 			)
 			// Body placeholders may resolve while the upload streams; wait so
 			// echo redaction and redirect policy see every substituted value.
-			await bodyFillDone
+			if (bodyFillDone)
+				yield* outbound('mcp.gateway.bodyFill', () => bodyFillDone, {
+					timeout: 'Infinity',
+				}).pipe(Effect.mapError(outboundCause))
 			if (credentialClient) {
 				substitutedValues = [
 					...expanded.substitutedValues,
@@ -473,13 +518,18 @@ async function fetchThroughGateway(
 			}
 			if (isApprovedRequestPlacement && credentialClient) {
 				if (isRedirectStatus(upstream.status)) {
-					void upstream.body?.cancel().catch(() => {})
-					throw new CredentialClientError({
-						code: 'invalid_request',
-						message:
-							'The approved credential placement does not follow redirects.',
-						retryWith: [],
-					})
+					yield* Effect.forkDetach(
+						cancelUpstreamBody(upstream).pipe(Effect.ignore),
+						{ startImmediately: true },
+					)
+					return yield* Effect.fail(
+						new CredentialClientError({
+							code: 'invalid_request',
+							message:
+								'The approved credential placement does not follow redirects.',
+							retryWith: [],
+						}),
+					)
 				}
 				if (
 					(credentialClient.placement.kind === 'body' ||
@@ -487,7 +537,10 @@ async function fetchThroughGateway(
 					credentialClient.placement.sealed
 				) {
 					// Do not return even transformed or encoded ciphertext echoes.
-					void upstream.body?.cancel().catch(() => {})
+					yield* Effect.forkDetach(
+						cancelUpstreamBody(upstream).pipe(Effect.ignore),
+						{ startImmediately: true },
+					)
 					upstream = new Response(null, { status: upstream.status })
 				}
 			}
@@ -502,18 +555,24 @@ async function fetchThroughGateway(
 			) {
 				// While the login's exchange cools down after a recent failure or
 				// a repeated 401, the host's 401 is returned instead.
-				const retried = await resolveCredentialClientPlacement({
-					env: input.env,
-					props: input.props,
-					token: credentialClientToken,
-					request: input.request,
-					rejectedLoginSessionId: credentialClient.login.sessionId,
-				}).catch((error: unknown) => {
-					if (isLoginRetryLater(error)) return null
-					throw error
-				})
+				const rejectedLoginSessionId = credentialClient.login.sessionId
+				const retried = yield* inExecution(() =>
+					resolveCredentialClientPlacement({
+						env: input.env,
+						props: input.props,
+						token: credentialClientToken,
+						request: input.request,
+						rejectedLoginSessionId,
+					}),
+				).pipe(
+					Effect.catch((error) =>
+						isLoginRetryLater(error)
+							? Effect.succeed(null)
+							: Effect.fail(error),
+					),
+				)
 				if (retried) {
-					await upstream.body?.cancel()
+					yield* cancelUpstreamBody(upstream)
 					substitutedValues = [
 						...substitutedValues,
 						...retried.substitutedValues,
@@ -524,19 +583,17 @@ async function fetchThroughGateway(
 						retried.placement,
 						codeRequest,
 					)
-					upstream = await globalFetch(
-						new Request(transformed, { signal: deadline.signal }),
+					upstream = yield* globalFetch(
+						new Request(transformed, { signal: activeDeadline.signal }),
 					)
 					const retriedSessionId = retried.login?.sessionId
 					if (retriedSessionId) {
-						try {
-							await recordRetriedLoginSession(input.env, {
+						yield* legacy('recordRetriedLoginSession', () =>
+							recordRetriedLoginSession(input.env, {
 								sessionId: retriedSessionId,
 								rejected: upstream.status === 401,
-							})
-						} catch {
-							// Backoff bookkeeping only; never fail a completed retry.
-						}
+							}),
+						).pipe(Effect.ignore)
 					}
 				}
 			}
@@ -549,32 +606,41 @@ async function fetchThroughGateway(
 				substitutedValues.length === 0 &&
 				isRedirectStatus(upstream.status)
 			) {
-				upstream = await followRedirectsWithoutCredentialReplay({
+				upstream = yield* followRedirectsWithoutCredentialReplay({
 					response: upstream,
 					request: transformed,
 					fetch: globalFetch,
-					signal: deadline.signal,
+					signal: activeDeadline.signal,
 				})
 			}
-			response = deadline.track(upstream)
+			const tracked = activeDeadline.track(upstream)
+			response = tracked
 			// A token minted with a credential comes back sealed (ADR 0068).
 			if (substitutedValues.length > 0 && input.props.userId) {
-				response = await sealTokenResponse({
-					env: input.env,
-					response,
-					requestUrl: transformed.url,
-					mintedWith: expanded.mintedWith,
-					filledValues: substitutedValues,
-					org: input.props.userId,
-					binding: input.props.credentialClientBinding ?? null,
-				})
+				const org = input.props.userId
+				return yield* legacy('sealTokenResponse', () =>
+					sealTokenResponse({
+						env: input.env,
+						response: tracked,
+						requestUrl: transformed.url,
+						mintedWith: expanded.mintedWith,
+						filledValues: substitutedValues,
+						org,
+						binding: input.props.credentialClientBinding ?? null,
+					}),
+				)
 			}
-		} catch (error) {
-			throw redactEchoedSecretsInError(
-				asCallerFacingBodyFillError(error),
-				substitutedValues,
-			)
-		}
+			return tracked
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.fail(
+					redactEchoedSecretsInError(
+						asCallerFacingBodyFillError(Cause.squash(cause)),
+						substitutedValues,
+					),
+				),
+			),
+		)
 		let redacted = withPathSegmentEncodingWarning(
 			redactEchoedSecrets(response, substitutedValues),
 			pathSegmentEncodedNames,
@@ -601,44 +667,60 @@ async function fetchThroughGateway(
 			: redacted
 		streamingResponse = result.body !== null
 		return result
-	} catch (error) {
-		deadline?.fail()
-		throw asCallerFacingBodyFillError(error)
-	} finally {
-		if (logout) {
-			if (streamingResponse && deadline) {
-				const cleanup = deadline.done.then(logout)
-				input.waitUntil?.(cleanup)
-			} else {
-				await logout()
-			}
-		}
-		const userId = billedOrgIdOf(input.props.request, input.props.userId)
-		if (userId) {
-			const meteredResponse = response
-			// Outcome is settled at headers; duration waits for the body so a
-			// streamed response reports how long it stayed open.
-			const usagePromise = (deadline?.done ?? Promise.resolve()).then(() =>
-				recordUsage(input.env, {
-					userId,
-					eventType: 'outbound_fetch',
-					entityId: meteredEntityId,
-					durationMs: Date.now() - startedAtMs,
-					outcome: meteredResponse ? 'success' : 'error',
-					...usageAttributionFieldsFromRequest(input.props.request),
-					...(meteredResponse
-						? readResponseContentLengthBytes(meteredResponse)
-						: {}),
-				}),
-			)
-			if (input.waitUntil) {
-				input.waitUntil(usagePromise)
-			} else if (!meteredResponse) {
-				await usagePromise
-			}
+	}).pipe(
+		Effect.catchCause((cause) => {
+			deadline?.fail()
+			return Effect.fail(asCallerFacingBodyFillError(Cause.squash(cause)))
+		}),
+		Effect.exit,
+	)
+	const activeDeadline = deadline as OutboundFetchDeadline | undefined
+	const logoutNow = logout as (() => Promise<void>) | undefined
+	if (logoutNow) {
+		const cleanup = legacy('credentialLoginLogout', logoutNow)
+		if (streamingResponse && activeDeadline) {
+			const deferredCleanup = activeDeadline.done.pipe(Effect.andThen(cleanup))
+			if (input.waitUntil) input.waitUntil(runEdge(deferredCleanup))
+			else yield* Effect.forkDetach(deferredCleanup, { startImmediately: true })
+		} else {
+			yield* cleanup
 		}
 	}
-}
+	const userId = billedOrgIdOf(input.props.request, input.props.userId)
+	if (userId) {
+		const meteredResponse = response
+		// Outcome is settled at headers; duration waits for the body so a
+		// streamed response reports how long it stayed open.
+		const usage = (activeDeadline?.done ?? Effect.void).pipe(
+			Effect.andThen(
+				Effect.gen(function* () {
+					const durationMs = (yield* Clock.currentTimeMillis) - startedAtMs
+					yield* legacy('recordUsage', () =>
+						recordUsage(input.env, {
+							userId,
+							eventType: 'outbound_fetch',
+							entityId: meteredEntityId,
+							durationMs,
+							outcome: meteredResponse ? 'success' : 'error',
+							...usageAttributionFieldsFromRequest(input.props.request),
+							...(meteredResponse
+								? readResponseContentLengthBytes(meteredResponse)
+								: {}),
+						}),
+					)
+				}),
+			),
+		)
+		if (input.waitUntil) {
+			input.waitUntil(runEdge(usage))
+		} else if (!meteredResponse) {
+			yield* usage
+		} else {
+			yield* Effect.forkDetach(usage, { startImmediately: true })
+		}
+	}
+	return yield* result
+})
 
 /**
  * The hostname to meter. The gateway refuses a placeholder in the URL host,
@@ -654,11 +736,13 @@ function readMeteredRequestHostname(
 }
 
 function readRequestHostname(url: string) {
-	try {
-		return new URL(url).hostname
-	} catch {
-		return ''
-	}
+	return URL.parse(url)?.hostname ?? ''
+}
+
+function cancelUpstreamBody(response: Response) {
+	return outbound('mcp.gateway.cancelBody', () => response.body?.cancel(), {
+		timeout: 'Infinity',
+	}).pipe(Effect.mapError(outboundCause))
 }
 
 function readResponseContentLengthBytes(
@@ -707,12 +791,14 @@ function sameOrigin(a: URL, b: URL) {
  * buffering a streamed upload for 307/308 body replay. Hops that would need
  * that replay, or that would downgrade https→http, are returned as-is.
  */
-async function followRedirectsWithoutCredentialReplay(input: {
+const followRedirectsWithoutCredentialReplay = Effect.fn(
+	'mcp.followRedirectsWithoutCredentialReplay',
+)(function* (input: {
 	response: Response
 	request: Request
-	fetch: typeof fetch
+	fetch: GatewayFetch
 	signal: AbortSignal
-}): Promise<Response> {
+}): Effect.fn.Return<Response, unknown> {
 	let response = input.response
 	let request = input.request
 	let followed = false
@@ -740,7 +826,7 @@ async function followRedirectsWithoutCredentialReplay(input: {
 			// Match browser fail-closed on scheme downgrade for followed hops.
 			return response
 		}
-		await response.body?.cancel().catch(() => {})
+		yield* cancelUpstreamBody(response).pipe(Effect.ignore)
 		const headers = new Headers(request.headers)
 		if (rewritesToGet) {
 			headers.delete('content-type')
@@ -760,11 +846,11 @@ async function followRedirectsWithoutCredentialReplay(input: {
 			signal: input.signal,
 			redirect: 'manual',
 		})
-		response = await input.fetch(request)
+		response = yield* input.fetch(request)
 		followed = true
 	}
-	throw new TypeError('Too many redirects.')
-}
+	return yield* Effect.fail(new TypeError('Too many redirects.'))
+})
 
 function isLoginRetryLater(error: unknown) {
 	return (

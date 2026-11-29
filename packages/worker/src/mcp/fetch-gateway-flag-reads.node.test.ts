@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 /**
  * KODY-CS: one execution's gateway fetches read each feature flag (and the
  * org-owner lookup behind it) from D1 once; the next execution reads again.
@@ -136,34 +137,39 @@ async function setup() {
 		},
 	)
 	const fetchInExecution = async (executionId: string) => {
-		const response = await executeGatewayFetch({
-			env,
-			props: {
-				baseUrl: 'https://example.com',
-				userId: orgId,
-				email: null,
-				// Gateway props are deserialized per call, so each fetch gets a
-				// fresh request context.
-				request: deriveRequestContext({
-					user: { userId: personId, username: 'bea' },
-					source: { kind: 'mcp-oauth' },
-					orgBinding: { org: { id: orgId, slug: 'acme-tools' }, role: 'owner' },
-				}),
-				storageContext: {
-					sessionId: null,
-					appId: packageId,
-					packageId,
-					storageId: packageId,
+		const response = await runEdge(
+			executeGatewayFetch({
+				env,
+				props: {
+					baseUrl: 'https://example.com',
+					userId: orgId,
+					email: null,
+					// Gateway props are deserialized per call, so each fetch gets a
+					// fresh request context.
+					request: deriveRequestContext({
+						user: { userId: personId, username: 'bea' },
+						source: { kind: 'mcp-oauth' },
+						orgBinding: {
+							org: { id: orgId, slug: 'acme-tools' },
+							role: 'owner',
+						},
+					}),
+					storageContext: {
+						sessionId: null,
+						appId: packageId,
+						packageId,
+						storageId: packageId,
+					},
+					grantedSecretAuthorityPackageIds: [packageId],
+					executionId,
 				},
-				grantedSecretAuthorityPackageIds: [packageId],
-				executionId,
-			},
-			request: new Request('https://api.github.com/repos/o/r/compare/a...b', {
-				headers: { Authorization: 'Bearer {{secret:GITHUB_TOKEN}}' },
+				request: new Request('https://api.github.com/repos/o/r/compare/a...b', {
+					headers: { Authorization: 'Bearer {{secret:GITHUB_TOKEN}}' },
+				}),
+				globalFetch: (async (request: Request) =>
+					new Response(request.headers.get('Authorization'))) as typeof fetch,
 			}),
-			globalFetch: (async (request: Request) =>
-				new Response(request.headers.get('Authorization'))) as typeof fetch,
-		})
+		)
 		expect(await response.text()).toBe('Bearer [REDACTED SECRET]')
 	}
 	const takeFlagReads = () => {

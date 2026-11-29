@@ -1,10 +1,15 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
-import { d1LockRetryBaseDelayMs } from '#worker/d1-retry.ts'
+import {
+	d1LockRetryBaseDelayMs,
+	d1LockRetryMaxAttempts,
+	readD1RetryAttempts,
+} from '#worker/d1-retry.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
 	listMcpAgentSessionsForUser,
@@ -25,37 +30,45 @@ test('MCP agent session registry is idempotent and user scoped', async () => {
 		);
 	`)
 	const db = createD1FromSqlite(sqlite)
-	await registerMcpAgentSession({
-		db,
-		userId: ownerIdFromStored('user-a'),
-		doId: 'do-a',
-	})
-	await registerMcpAgentSession({
-		db,
-		userId: ownerIdFromStored('user-a'),
-		doId: 'do-a',
-	})
-	await registerMcpAgentSession({
-		db,
-		userId: ownerIdFromStored('user-b'),
-		doId: 'do-b',
-	})
-	await expect(listMcpAgentSessionsForUser(db, 'user-a')).resolves.toEqual([
-		{ doId: 'do-a' },
-	])
-	await expect(listMcpAgentSessionsForUser(db, 'user-b')).resolves.toEqual([
-		{ doId: 'do-b' },
-	])
-	await expect(
+	await runEdge(
+		registerMcpAgentSession({
+			db,
+			userId: ownerIdFromStored('user-a'),
+			doId: 'do-a',
+		}),
+	)
+	await runEdge(
+		registerMcpAgentSession({
+			db,
+			userId: ownerIdFromStored('user-a'),
+			doId: 'do-a',
+		}),
+	)
+	await runEdge(
 		registerMcpAgentSession({
 			db,
 			userId: ownerIdFromStored('user-b'),
-			doId: 'do-a',
+			doId: 'do-b',
 		}),
+	)
+	await expect(
+		runEdge(listMcpAgentSessionsForUser(db, 'user-a')),
+	).resolves.toEqual([{ doId: 'do-a' }])
+	await expect(
+		runEdge(listMcpAgentSessionsForUser(db, 'user-b')),
+	).resolves.toEqual([{ doId: 'do-b' }])
+	await expect(
+		runEdge(
+			registerMcpAgentSession({
+				db,
+				userId: ownerIdFromStored('user-b'),
+				doId: 'do-a',
+			}),
+		),
 	).rejects.toThrow('ownership conflict')
-	await expect(listMcpAgentSessionsForUser(db, 'user-a')).resolves.toEqual([
-		{ doId: 'do-a' },
-	])
+	await expect(
+		runEdge(listMcpAgentSessionsForUser(db, 'user-a')),
+	).resolves.toEqual([{ doId: 'do-a' }])
 })
 
 test('registerMcpAgentSession retries a transient D1 internal error with an underscored reference', async () => {
@@ -84,14 +97,36 @@ test('registerMcpAgentSession retries a transient D1 internal error with an unde
 
 	vi.useFakeTimers()
 	try {
-		const resultPromise = registerMcpAgentSession({
-			db,
-			userId: ownerIdFromStored('user-a'),
-			doId: 'do-a',
-		})
+		const resultPromise = runEdge(
+			registerMcpAgentSession({
+				db,
+				userId: ownerIdFromStored('user-a'),
+				doId: 'do-a',
+			}),
+		)
 		await vi.advanceTimersByTimeAsync(d1LockRetryBaseDelayMs)
 		await expect(resultPromise).resolves.toBeUndefined()
 		expect(attempts).toBe(2)
+	} finally {
+		vi.useRealTimers()
+	}
+})
+
+test('registerMcpAgentSession preserves D1 retry metadata on the original exhausted error', async () => {
+	const error = new Error('D1_ERROR: Network connection lost.')
+	const run = vi.fn().mockRejectedValue(error)
+	const db = {
+		prepare: () => ({ bind: () => ({ run }) }),
+	} as unknown as D1Database
+	vi.useFakeTimers()
+	try {
+		const result = runEdge(
+			registerMcpAgentSession({ db, userId: 'user-a', doId: 'do-a' }),
+		).catch((failure: unknown) => failure)
+		await vi.runAllTimersAsync()
+		expect(await result).toBe(error)
+		expect(run).toHaveBeenCalledTimes(d1LockRetryMaxAttempts)
+		expect(readD1RetryAttempts(error)).toBe(d1LockRetryMaxAttempts)
 	} finally {
 		vi.useRealTimers()
 	}
@@ -115,22 +150,26 @@ test('cold MCP session owner discovery reads persisted Agents SDK props', async 
 		}) as DurableObjectStorage['get'],
 	}
 	await expect(
-		readPersistedMcpAgentOwner({
-			storage,
-			doId: 'cold-do',
-		}),
+		runEdge(
+			readPersistedMcpAgentOwner({
+				storage,
+				doId: 'cold-do',
+			}),
+		),
 	).resolves.toEqual({ doId: 'cold-do', userId: ownerIdFromStored('user-a') })
 	let purged = false
-	await purgePersistedMcpAgentSession({
-		storage: {
-			...storage,
-			async deleteAll() {
-				purged = true
+	await runEdge(
+		purgePersistedMcpAgentSession({
+			storage: {
+				...storage,
+				async deleteAll() {
+					purged = true
+				},
 			},
-		},
-		doId: 'cold-do',
-		userId: ownerIdFromStored('user-a'),
-	})
+			doId: 'cold-do',
+			userId: ownerIdFromStored('user-a'),
+		}),
+	)
 	expect(purged).toBe(true)
 })
 
@@ -147,16 +186,20 @@ test('purge tolerates an already-empty MCP session DO from a prior deletion atte
 		},
 	}
 	await expect(
-		readPersistedMcpAgentOwner({
+		runEdge(
+			readPersistedMcpAgentOwner({
+				storage: emptyStorage,
+				doId: 'already-wiped-do',
+			}),
+		),
+	).resolves.toEqual({ doId: 'already-wiped-do', userId: null })
+	await runEdge(
+		purgePersistedMcpAgentSession({
 			storage: emptyStorage,
 			doId: 'already-wiped-do',
+			userId: ownerIdFromStored('user-a'),
 		}),
-	).resolves.toEqual({ doId: 'already-wiped-do', userId: null })
-	await purgePersistedMcpAgentSession({
-		storage: emptyStorage,
-		doId: 'already-wiped-do',
-		userId: ownerIdFromStored('user-a'),
-	})
+	)
 	expect(deleted).toBe(true)
 })
 
@@ -173,17 +216,19 @@ test('purge still rejects an MCP session DO owned by a different user', async ()
 	})
 	let deleted = false
 	await expect(
-		purgePersistedMcpAgentSession({
-			storage: {
-				get: (async (_key: string | Array<string>) =>
-					props) as DurableObjectStorage['get'],
-				async deleteAll() {
-					deleted = true
+		runEdge(
+			purgePersistedMcpAgentSession({
+				storage: {
+					get: (async (_key: string | Array<string>) =>
+						props) as DurableObjectStorage['get'],
+					async deleteAll() {
+						deleted = true
+					},
 				},
-			},
-			doId: 'other-user-do',
-			userId: ownerIdFromStored('user-a'),
-		}),
+				doId: 'other-user-do',
+				userId: ownerIdFromStored('user-a'),
+			}),
+		),
 	).rejects.toThrow('MCP agent session user scope mismatch.')
 	expect(deleted).toBe(false)
 })

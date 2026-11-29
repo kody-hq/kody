@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { executeGatewayFetch } from '#mcp/fetch-gateway.ts'
@@ -101,12 +102,16 @@ test('fetch gateway seals token fields of a credential-filled response and fills
 	}) as unknown as typeof fetch
 	const runProps = { ...props, credentialClientBinding: 'run-a' }
 	const send = (url: string, authorization: string, gatewayProps = runProps) =>
-		executeGatewayFetch({
-			env,
-			props: gatewayProps,
-			request: new Request(url, { headers: { Authorization: authorization } }),
-			globalFetch,
-		})
+		runEdge(
+			executeGatewayFetch({
+				env,
+				props: gatewayProps,
+				request: new Request(url, {
+					headers: { Authorization: authorization },
+				}),
+				globalFetch,
+			}),
+		)
 	const secret = buildSecretPlaceholder({ name: 'clientSecret', scope: null })
 	const text = await (
 		await send('https://auth.example.com/token', `Bearer ${secret}`)
@@ -144,12 +149,16 @@ test('a token minted on a separate auth domain fills on the client secret approv
 			: Response.json({ ok: true })
 	}) as unknown as typeof fetch
 	const send = (url: string, authorization: string) =>
-		executeGatewayFetch({
-			env,
-			props: { ...props, credentialClientBinding: 'run-a' },
-			request: new Request(url, { headers: { Authorization: authorization } }),
-			globalFetch,
-		})
+		runEdge(
+			executeGatewayFetch({
+				env,
+				props: { ...props, credentialClientBinding: 'run-a' },
+				request: new Request(url, {
+					headers: { Authorization: authorization },
+				}),
+				globalFetch,
+			}),
+		)
 	const secret = buildSecretPlaceholder({ name: 'clientSecret', scope: null })
 	const token = (await (
 		await send('https://login.example-auth.com/token', `Bearer ${secret}`)
@@ -187,12 +196,14 @@ test('an Entra client-credentials token reaches its audience APIs with the secre
 		})
 	}) as unknown as typeof fetch
 	const send = (url: string, init: RequestInit) =>
-		executeGatewayFetch({
-			env,
-			props: { ...props, credentialClientBinding: 'run-a' },
-			request: new Request(url, init),
-			globalFetch,
-		})
+		runEdge(
+			executeGatewayFetch({
+				env,
+				props: { ...props, credentialClientBinding: 'run-a' },
+				request: new Request(url, init),
+				globalFetch,
+			}),
+		)
 	const mint = async (scope: string) => {
 		const body = new URLSearchParams({
 			grant_type: 'client_credentials',
@@ -267,15 +278,17 @@ test('an any-host JWT fill counts the host it was sent to for the caller that mi
 			},
 		})
 		const pending: Array<Promise<unknown>> = []
-		await executeGatewayFetch({
-			env,
-			props: runProps,
-			request: new Request('https://API.Partner.example/v1', {
-				headers: { Authorization: `Bearer ${anyHost}` },
+		await runEdge(
+			executeGatewayFetch({
+				env,
+				props: runProps,
+				request: new Request('https://API.Partner.example/v1', {
+					headers: { Authorization: `Bearer ${anyHost}` },
+				}),
+				globalFetch,
+				waitUntil: (promise) => pending.push(promise),
 			}),
-			globalFetch,
-			waitUntil: (promise) => pending.push(promise),
-		})
+		)
 		expect(seen).toEqual(['Bearer signed-jwt'])
 		await Promise.all(pending)
 		expect(record).toHaveBeenCalledWith({
@@ -296,14 +309,16 @@ test('an any-host JWT fill counts the host it was sent to for the caller that mi
 				source: 'jwt-sign',
 			},
 		})
-		await executeGatewayFetch({
-			env,
-			props: runProps,
-			request: new Request('https://api.partner.example/v1', {
-				headers: { Authorization: `Bearer ${bound}` },
+		await runEdge(
+			executeGatewayFetch({
+				env,
+				props: runProps,
+				request: new Request('https://api.partner.example/v1', {
+					headers: { Authorization: `Bearer ${bound}` },
+				}),
+				globalFetch,
 			}),
-			globalFetch,
-		})
+		)
 		expect(record).not.toHaveBeenCalled()
 	} finally {
 		vi.useRealTimers()
@@ -355,7 +370,7 @@ test('a token exchanged for a secretJwtSign JWT fills on the signing secret appr
 		},
 	})
 	const send = (request: Request) =>
-		executeGatewayFetch({ env, props: runProps, request, globalFetch })
+		runEdge(executeGatewayFetch({ env, props: runProps, request, globalFetch }))
 	const token = (await (
 		await send(
 			new Request('https://oauth2.googleapis.com/token', {
@@ -413,14 +428,16 @@ test('a refused token minted with another package secret names it without a link
 		},
 	})
 	await expect(
-		executeGatewayFetch({
-			env,
-			props: { ...props, credentialClientBinding: 'run-a' },
-			request: new Request('https://monitoring.googleapis.com/v3/x', {
-				headers: { Authorization: `Bearer ${token}` },
+		runEdge(
+			executeGatewayFetch({
+				env,
+				props: { ...props, credentialClientBinding: 'run-a' },
+				request: new Request('https://monitoring.googleapis.com/v3/x', {
+					headers: { Authorization: `Bearer ${token}` },
+				}),
+				globalFetch,
 			}),
-			globalFetch,
-		}),
+		),
 	).rejects.toThrow(
 		/It was minted with secret "gcpPackageKey", approved for run\.googleapis\.com\. None of those approves monitoring\.googleapis\.com; to send it there, approve monitoring\.googleapis\.com on "gcpPackageKey"\. \(credential_placement_refused\)$/,
 	)

@@ -1,3 +1,4 @@
+// effect-migration: blocked colocated audit tests drive the out-of-slice assertCallerCanAccessCapability, which awaits this Promise
 import { logAuditEvent } from '#worker/audit-log.ts'
 
 /**

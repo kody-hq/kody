@@ -1,6 +1,15 @@
+// effect-edge: MCP SDK api tool callback
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
 import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
 import { redactKodyCredentials } from '@kody-internal/shared/api-token-format.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	defaultExecutionResponseLimitBytes,
 	formatLimitedExecutionOutput,
@@ -73,123 +82,141 @@ export type ApiToolStructuredContent = StructuredContentFromFields<
 >
 
 /** Register the MCP `api` tool for signed-in callers. */
-export async function registerApiTool(agent: McpRegistrationAgent) {
-	const env = agent.getEnv()
-	const icons = buildKodyToolIcons(agent.getCallerContext().baseUrl)
-	agent.server.registerTool(
-		'api',
-		{
-			title: 'Kody API',
-			description: apiToolDescription,
-			inputSchema: {
-				operationId: z
-					.string()
-					.min(1)
-					.describe(
-						'Operation id: a Kody capability name or a token operation such as tokenCreate.',
-					),
-				params: z
-					.record(z.string(), z.unknown())
-					.optional()
-					.describe('Operation input as one flat JSON object.'),
+export function registerApiTool(agent: McpRegistrationAgent) {
+	return Effect.sync(() => {
+		const env = agent.getEnv()
+		const icons = buildKodyToolIcons(agent.getCallerContext().baseUrl)
+		agent.server.registerTool(
+			'api',
+			{
+				title: 'Kody API',
+				description: apiToolDescription,
+				inputSchema: {
+					operationId: z
+						.string()
+						.min(1)
+						.describe(
+							'Operation id: a Kody capability name or a token operation such as tokenCreate.',
+						),
+					params: z
+						.record(z.string(), z.unknown())
+						.optional()
+						.describe('Operation input as one flat JSON object.'),
+				},
+				outputSchema: apiToolOutputSchema,
+				annotations: apiToolAnnotations,
+				...(icons ? { icons } : {}),
 			},
-			outputSchema: apiToolOutputSchema,
-			annotations: apiToolAnnotations,
-			...(icons ? { icons } : {}),
-		},
-		async ({
-			operationId,
-			params,
-		}: {
-			operationId: string
-			params?: Record<string, unknown>
-		}) => {
-			const timingStart = startToolTiming()
-			const callerContext = agent.getCallerContext()
-			const fields = callerContextFields(callerContext)
-			const logFields = {
-				category: 'mcp' as const,
-				tool: 'api' as const,
-				toolName: 'api',
-				capabilityName: operationId,
-				baseUrl: fields.baseUrl,
-				hasUser: fields.hasUser,
-				...(fields.userId ? { userId: fields.userId } : {}),
-			}
-			try {
-				const user = callerContext.user
-				if (!user) {
-					throw new ApiError({
-						status: 401,
-						code: 'unauthorized',
-						message: 'The api tool requires a signed-in Kody user.',
-					})
-				}
-				const { invokeApiOperation } = await loadOpenApiInvoke()
-				const result = await invokeApiOperation({
-					operationId,
-					params: params ?? {},
-					ctx: createApiInvocationContext({
-						env,
-						callerContext: { ...callerContext, user },
-						principal: { kind: 'mcp' },
-						...(agent.waitUntil
-							? { waitUntil: agent.waitUntil.bind(agent) }
-							: {}),
+			({
+				operationId,
+				params,
+			}: {
+				operationId: string
+				params?: Record<string, unknown>
+			}) =>
+				runEdge(
+					Effect.gen(function* () {
+						const timingStart = startToolTiming()
+						const callerContext = agent.getCallerContext()
+						const fields = callerContextFields(callerContext)
+						const logFields = {
+							category: 'mcp' as const,
+							tool: 'api' as const,
+							toolName: 'api',
+							capabilityName: operationId,
+							baseUrl: fields.baseUrl,
+							hasUser: fields.hasUser,
+							...(fields.userId ? { userId: fields.userId } : {}),
+						}
+						return yield* Effect.gen(function* () {
+							const user = callerContext.user
+							if (!user) {
+								return yield* Effect.fail(
+									new ApiError({
+										status: 401,
+										code: 'unauthorized',
+										message: 'The api tool requires a signed-in Kody user.',
+									}),
+								)
+							}
+							const { invokeApiOperation } = yield* outbound(
+								'mcp.api.loadOpenApiInvoke',
+								loadOpenApiInvoke,
+								{ timeout: 'Infinity' },
+							).pipe(Effect.mapError(outboundCause))
+							const result = yield* legacy('invokeApiOperation', () =>
+								invokeApiOperation({
+									operationId,
+									params: params ?? {},
+									ctx: createApiInvocationContext({
+										env,
+										callerContext: { ...callerContext, user },
+										principal: { kind: 'mcp' },
+										...(agent.waitUntil
+											? { waitUntil: agent.waitUntil.bind(agent) }
+											: {}),
+									}),
+								}),
+							)
+							const limited = limitExecutionResultValue(
+								result ?? null,
+								defaultExecutionResponseLimitBytes,
+							)
+							logMcpEvent({
+								...logFields,
+								outcome: 'success',
+								durationMs: finishToolTiming(timingStart).durationMs,
+							})
+							return {
+								content: [
+									{
+										type: 'text' as const,
+										text: formatLimitedExecutionOutput(limited),
+									},
+								],
+								structuredContent: {
+									operationId,
+									result: limited.value,
+									...(limited.truncated
+										? { truncated: true, note: limited.note }
+										: {}),
+								},
+							}
+						}).pipe(
+							Effect.catchCause((cause) =>
+								Effect.sync(() => {
+									const error = Cause.squash(cause)
+									const apiError = toApiError(error, { operation: 'mcp_api' })
+									logMcpEvent({
+										...logFields,
+										outcome: 'failure',
+										durationMs: finishToolTiming(timingStart).durationMs,
+										failurePhase: 'handler',
+										errorName: apiError.code,
+										errorMessage: redactKodyCredentials(apiError.message),
+										callerError: apiError.status < 500,
+										cause: error,
+									})
+									const body = apiError.toBody()
+									return {
+										isError: true,
+										content: [
+											{
+												type: 'text' as const,
+												text: `Error (${body.error.code}): ${body.error.message}${
+													body.error.details === undefined
+														? ''
+														: `\n\n${JSON.stringify(body.error.details, null, 2)}`
+												}`,
+											},
+										],
+										structuredContent: { operationId, error: body.error },
+									}
+								}),
+							),
+						)
 					}),
-				})
-				const limited = limitExecutionResultValue(
-					result ?? null,
-					defaultExecutionResponseLimitBytes,
-				)
-				logMcpEvent({
-					...logFields,
-					outcome: 'success',
-					durationMs: finishToolTiming(timingStart).durationMs,
-				})
-				return {
-					content: [
-						{
-							type: 'text' as const,
-							text: formatLimitedExecutionOutput(limited),
-						},
-					],
-					structuredContent: {
-						operationId,
-						result: limited.value,
-						...(limited.truncated
-							? { truncated: true, note: limited.note }
-							: {}),
-					},
-				}
-			} catch (error) {
-				const apiError = toApiError(error, { operation: 'mcp_api' })
-				logMcpEvent({
-					...logFields,
-					outcome: 'failure',
-					durationMs: finishToolTiming(timingStart).durationMs,
-					failurePhase: 'handler',
-					errorName: apiError.code,
-					errorMessage: redactKodyCredentials(apiError.message),
-					callerError: apiError.status < 500,
-					cause: error,
-				})
-				const body = apiError.toBody()
-				return {
-					isError: true,
-					content: [
-						{
-							type: 'text' as const,
-							text: `Error (${body.error.code}): ${body.error.message}${
-								body.error.details === undefined
-									? ''
-									: `\n\n${JSON.stringify(body.error.details, null, 2)}`
-							}`,
-						},
-					],
-					structuredContent: { operationId, error: body.error },
-				}
-			}
-		},
-	)
+				),
+		)
+	}).pipe(Effect.withSpan('mcp.registerApiTool'))
 }

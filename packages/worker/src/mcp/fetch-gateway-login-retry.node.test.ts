@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { sessionRequestContext } from '#worker/test-support/request-context.ts'
@@ -102,7 +104,11 @@ vi.mock('#mcp/credential-client-gateway.ts', async (importOriginal) => ({
 	...(await importOriginal<
 		typeof import('#mcp/credential-client-gateway.ts')
 	>()),
-	resolveCredentialClientPlacement: resolvePlacement,
+	resolveCredentialClientPlacement: (input: unknown) =>
+		Effect.tryPromise({
+			try: () => resolvePlacement(input),
+			catch: (error) => error,
+		}),
 }))
 
 function loginPlacement(session: string, sessionId: string | null) {
@@ -143,12 +149,14 @@ test('a 401 to a login session drops it, signs in once more, and retries once', 
 		.mockResolvedValueOnce(loginPlacement('dummy-access-1', 'session-1'))
 		.mockResolvedValueOnce(loginPlacement('dummy-access-2', 'session-2'))
 	const { seen, fetchStub } = upstream([401, 200])
-	const response = await executeGatewayFetch({
-		env,
-		props,
-		request: clientRequest(),
-		globalFetch: fetchStub as unknown as typeof fetch,
-	})
+	const response = await runEdge(
+		executeGatewayFetch({
+			env,
+			props,
+			request: clientRequest(),
+			globalFetch: fetchStub as unknown as typeof fetch,
+		}),
+	)
 	expect(response.status).toBe(200)
 	expect(seen).toEqual(['Bearer dummy-access-1', 'Bearer dummy-access-2'])
 	expect(resolvePlacement).toHaveBeenCalledTimes(2)
@@ -165,12 +173,14 @@ test('a second 401 is returned as is: the retry never loops', async () => {
 		.mockResolvedValueOnce(loginPlacement('dummy-access-1', 'session-1'))
 		.mockResolvedValueOnce(loginPlacement('dummy-access-2', 'session-2'))
 	const { seen, fetchStub } = upstream([401, 401, 200])
-	const response = await executeGatewayFetch({
-		env,
-		props,
-		request: clientRequest(),
-		globalFetch: fetchStub as unknown as typeof fetch,
-	})
+	const response = await runEdge(
+		executeGatewayFetch({
+			env,
+			props,
+			request: clientRequest(),
+			globalFetch: fetchStub as unknown as typeof fetch,
+		}),
+	)
 	expect(response.status).toBe(401)
 	expect(seen).toHaveLength(2)
 	expect(resolvePlacement).toHaveBeenCalledTimes(2)
@@ -185,12 +195,14 @@ test('a request with a body, or a credential that is not a login, is not retried
 		loginPlacement('dummy-access-1', 'session-1'),
 	)
 	const withBody = upstream([401, 200])
-	const response = await executeGatewayFetch({
-		env,
-		props,
-		request: clientRequest({ method: 'POST', body: 'report=1' }),
-		globalFetch: withBody.fetchStub as unknown as typeof fetch,
-	})
+	const response = await runEdge(
+		executeGatewayFetch({
+			env,
+			props,
+			request: clientRequest({ method: 'POST', body: 'report=1' }),
+			globalFetch: withBody.fetchStub as unknown as typeof fetch,
+		}),
+	)
 	expect(response.status).toBe(401)
 	expect(withBody.seen).toHaveLength(1)
 
@@ -200,12 +212,14 @@ test('a request with a body, or a credential that is not a login, is not retried
 		login: undefined,
 	})
 	const key = upstream([401, 200])
-	const keyResponse = await executeGatewayFetch({
-		env,
-		props,
-		request: clientRequest(),
-		globalFetch: key.fetchStub as unknown as typeof fetch,
-	})
+	const keyResponse = await runEdge(
+		executeGatewayFetch({
+			env,
+			props,
+			request: clientRequest(),
+			globalFetch: key.fetchStub as unknown as typeof fetch,
+		}),
+	)
 	expect(keyResponse.status).toBe(401)
 	expect(key.seen).toHaveLength(1)
 	expect(resolvePlacement).toHaveBeenCalledTimes(1)
@@ -218,12 +232,14 @@ test('a refused retry (host or placement no longer allowed) surfaces the refusal
 		.mockRejectedValueOnce(new Error('Credential host not allowed.'))
 	const { seen, fetchStub } = upstream([401, 200])
 	await expect(
-		executeGatewayFetch({
-			env,
-			props,
-			request: clientRequest(),
-			globalFetch: fetchStub as unknown as typeof fetch,
-		}),
+		runEdge(
+			executeGatewayFetch({
+				env,
+				props,
+				request: clientRequest(),
+				globalFetch: fetchStub as unknown as typeof fetch,
+			}),
+		),
 	).rejects.toThrow('Credential host not allowed.')
 	expect(seen).toHaveLength(1)
 })
@@ -237,12 +253,14 @@ test('while the exchange cools down, the retry is skipped and the 401 is returne
 			toCredentialClientError(new CredentialLoginRetryLaterError(30)),
 		)
 	const { seen, fetchStub } = upstream([401, 200])
-	const response = await executeGatewayFetch({
-		env,
-		props,
-		request: clientRequest(),
-		globalFetch: fetchStub as unknown as typeof fetch,
-	})
+	const response = await runEdge(
+		executeGatewayFetch({
+			env,
+			props,
+			request: clientRequest(),
+			globalFetch: fetchStub as unknown as typeof fetch,
+		}),
+	)
 	expect(response.status).toBe(401)
 	expect(seen).toHaveLength(1)
 	expect(recordRetried).not.toHaveBeenCalled()
@@ -258,12 +276,14 @@ test('a login that needs reconnecting rejects the retry with its code', async ()
 		)
 	const { seen, fetchStub } = upstream([401, 200])
 	await expect(
-		executeGatewayFetch({
-			env,
-			props,
-			request: clientRequest(),
-			globalFetch: fetchStub as unknown as typeof fetch,
-		}),
+		runEdge(
+			executeGatewayFetch({
+				env,
+				props,
+				request: clientRequest(),
+				globalFetch: fetchStub as unknown as typeof fetch,
+			}),
+		),
 	).rejects.toThrow('[login_needs_reconnect]')
 	expect(seen).toHaveLength(1)
 })
@@ -279,12 +299,14 @@ test('the retried session records whether the host refused it again', async () =
 			.mockResolvedValueOnce(loginPlacement('dummy-access-1', 'session-1'))
 			.mockResolvedValueOnce(loginPlacement('dummy-access-2', 'session-2'))
 		const { fetchStub } = upstream([...statuses])
-		await executeGatewayFetch({
-			env,
-			props,
-			request: clientRequest(),
-			globalFetch: fetchStub as unknown as typeof fetch,
-		})
+		await runEdge(
+			executeGatewayFetch({
+				env,
+				props,
+				request: clientRequest(),
+				globalFetch: fetchStub as unknown as typeof fetch,
+			}),
+		)
 		expect(recordRetried).toHaveBeenCalledTimes(1)
 		expect(recordRetried.mock.calls[0]?.[1]).toEqual({
 			sessionId: 'session-2',
@@ -301,12 +323,14 @@ test('a failed backoff record never fails a completed retry', async () => {
 		.mockResolvedValueOnce(loginPlacement('dummy-access-1', 'session-1'))
 		.mockResolvedValueOnce(loginPlacement('dummy-access-2', 'session-2'))
 	const { fetchStub } = upstream([401, 200])
-	const response = await executeGatewayFetch({
-		env,
-		props,
-		request: clientRequest(),
-		globalFetch: fetchStub as unknown as typeof fetch,
-	})
+	const response = await runEdge(
+		executeGatewayFetch({
+			env,
+			props,
+			request: clientRequest(),
+			globalFetch: fetchStub as unknown as typeof fetch,
+		}),
+	)
 	expect(response.status).toBe(200)
 	expect(recordRetried).toHaveBeenCalledTimes(1)
 })

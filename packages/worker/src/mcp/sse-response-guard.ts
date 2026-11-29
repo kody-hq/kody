@@ -1,3 +1,8 @@
+// effect-edge: Web Streams pull and cancel callbacks
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
 
 /**
@@ -72,33 +77,47 @@ export function guardLegacyLaneSseResponse(
 	}
 
 	const guarded = new ReadableStream<Uint8Array>({
-		async pull(controller) {
-			try {
-				const { done, value } = await reader.read()
-				if (done) {
-					if (pendingIds.size > 0) injectOrphanErrors(controller)
-					controller.close()
-					return
-				}
+		pull(controller) {
+			return runEdge(
+				Effect.gen(function* () {
+					const { done, value } = yield* outbound(
+						'mcp.sse.read',
+						() => reader.read(),
+						{ timeout: 'Infinity' },
+					)
+					if (done) {
+						if (pendingIds.size > 0) injectOrphanErrors(controller)
+						controller.close()
+						return
+					}
 
-				const chunk = decoder.decode(value, { stream: true })
-				buffered += chunk
+					const chunk = decoder.decode(value, { stream: true })
+					buffered += chunk
 
-				let boundary: number
-				while ((boundary = buffered.indexOf('\n\n')) !== -1) {
-					const event = buffered.slice(0, boundary + 2)
-					buffered = buffered.slice(boundary + 2)
-					trackResponseIds(event, pendingIds)
-				}
+					let boundary: number
+					while ((boundary = buffered.indexOf('\n\n')) !== -1) {
+						const event = buffered.slice(0, boundary + 2)
+						buffered = buffered.slice(boundary + 2)
+						trackResponseIds(event, pendingIds)
+					}
 
-				controller.enqueue(value)
-			} catch {
-				if (pendingIds.size > 0) injectOrphanErrors(controller)
-				controller.close()
-			}
+					controller.enqueue(value)
+				}).pipe(
+					Effect.catchCause(() =>
+						Effect.sync(() => {
+							if (pendingIds.size > 0) injectOrphanErrors(controller)
+							controller.close()
+						}),
+					),
+				),
+			)
 		},
 		cancel(reason) {
-			reader.cancel(reason).catch(() => {})
+			void runEdge(
+				outbound('mcp.sse.cancel', () => reader.cancel(reason), {
+					timeout: 'Infinity',
+				}).pipe(Effect.ignore),
+			)
 		},
 	})
 
@@ -112,17 +131,14 @@ export function guardLegacyLaneSseResponse(
 function trackResponseIds(sseText: string, pendingIds: Set<string>): void {
 	for (const line of sseText.split('\n')) {
 		if (!line.startsWith('data: ')) continue
-		try {
-			const parsed: unknown = JSON.parse(line.slice(6))
-			if (!isRecord(parsed)) continue
-			if (
-				parsed['id'] !== undefined &&
-				('result' in parsed || 'error' in parsed)
-			) {
-				pendingIds.delete(JSON.stringify(parsed['id']))
-			}
-		} catch {
-			// Non-JSON data line; ignore.
+		const result = Result.try((): unknown => JSON.parse(line.slice(6)))
+		if (Result.isFailure(result) || !isRecord(result.success)) continue
+		const parsed = result.success
+		if (
+			parsed['id'] !== undefined &&
+			('result' in parsed || 'error' in parsed)
+		) {
+			pendingIds.delete(JSON.stringify(parsed['id']))
 		}
 	}
 }

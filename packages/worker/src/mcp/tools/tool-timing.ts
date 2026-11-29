@@ -1,3 +1,6 @@
+import * as Clock from 'effect/Clock'
+import * as Context from 'effect/Context'
+
 export type ToolTiming = {
 	startedAt: string
 	endedAt: string
@@ -11,7 +14,9 @@ type ToolTimingStart = {
 
 export function startToolTiming(): ToolTimingStart {
 	return {
-		startedAt: new Date().toISOString(),
+		startedAt: new Date(
+			Context.get(Context.empty(), Clock.Clock).currentTimeMillisUnsafe(),
+		).toISOString(),
 		startedAtMs: performance.now(),
 	}
 }

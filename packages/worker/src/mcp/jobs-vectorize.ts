@@ -1,3 +1,9 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	embedTextForVectorize,
@@ -16,52 +22,70 @@ export function jobVectorId(jobId: string): string {
 	return buildLengthSafeVectorId({ prefix: 'job', rawId: jobId })
 }
 
-export async function upsertJobVector(
+export const upsertJobVector = Effect.fn('mcp.upsertJobVector')(function* (
 	env: Env,
 	input: {
 		jobId: string
 		userId: OwnerId
 		embedText: string
 	},
-): Promise<void> {
+) {
 	const index = getCapabilityVectorIndex(env)
 	if (!index || isCapabilitySearchOffline(env)) return
 	const vectorId = jobVectorId(input.jobId)
 	const namespace = userVectorNamespace(input.userId)
 	const metadata = { kind: 'job', userId: input.userId }
 	if (
-		await shouldSkipVectorEmbed({
+		yield* legacy('shouldSkipVectorEmbed', () =>
+			shouldSkipVectorEmbed({
+				env,
+				userId: namespace,
+				vectorId,
+				text: input.embedText,
+				metadata,
+			}),
+		)
+	) {
+		return
+	}
+	const values = yield* legacy('embedTextForVectorize', () =>
+		embedTextForVectorize(env, input.embedText),
+	)
+	yield* outbound(
+		'mcp.jobVector.upsert',
+		() =>
+			index.upsert([
+				{
+					id: vectorId,
+					values,
+					namespace,
+					metadata,
+				},
+			]),
+		{ timeout: 'Infinity' },
+	).pipe(Effect.mapError(outboundCause))
+	yield* legacy('recordVectorEmbedFingerprint', () =>
+		recordVectorEmbedFingerprint({
 			env,
 			userId: namespace,
 			vectorId,
 			text: input.embedText,
 			metadata,
-		})
-	) {
-		return
-	}
-	const values = await embedTextForVectorize(env, input.embedText)
-	await index.upsert([
-		{
-			id: vectorId,
-			values,
-			namespace,
-			metadata,
-		},
-	])
-	await recordVectorEmbedFingerprint({
-		env,
-		userId: namespace,
-		vectorId,
-		text: input.embedText,
-		metadata,
-	})
-}
+		}),
+	)
+})
 
-export async function deleteJobVector(env: Env, jobId: string): Promise<void> {
+export const deleteJobVector = Effect.fn('mcp.deleteJobVector')(function* (
+	env: Env,
+	jobId: string,
+) {
 	const vectorId = jobVectorId(jobId)
-	await tryDeleteVectorEmbedFingerprint({ env, vectorId })
+	yield* legacy('tryDeleteVectorEmbedFingerprint', () =>
+		tryDeleteVectorEmbedFingerprint({ env, vectorId }),
+	)
 	const index = getCapabilityVectorIndex(env)
 	if (!index || isCapabilitySearchOffline(env)) return
-	await index.deleteByIds([vectorId])
-}
+	yield* outbound('mcp.jobVector.delete', () => index.deleteByIds([vectorId]), {
+		timeout: 'Infinity',
+	}).pipe(Effect.mapError(outboundCause))
+})

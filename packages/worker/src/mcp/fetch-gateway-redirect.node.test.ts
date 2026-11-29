@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { lookupSecretsThroughResolveSecret } from '#worker/test-support/secret-lookup.ts'
@@ -136,18 +137,20 @@ test('stream body credential in a later chunk does not follow 307 to another hos
 		}
 		return redirect
 	})
-	const response = await executeGatewayFetch({
-		env,
-		props,
-		request: new Request('https://api.example.com/upload', {
-			method: 'POST',
-			headers: { 'Content-Type': 'text/plain' },
-			body,
-			redirect: 'follow',
-			duplex: 'half',
-		} as RequestInit & { duplex: 'half' }),
-		globalFetch: fetchStub as unknown as typeof fetch,
-	})
+	const response = await runEdge(
+		executeGatewayFetch({
+			env,
+			props,
+			request: new Request('https://api.example.com/upload', {
+				method: 'POST',
+				headers: { 'Content-Type': 'text/plain' },
+				body,
+				redirect: 'follow',
+				duplex: 'half',
+			} as RequestInit & { duplex: 'half' }),
+			globalFetch: fetchStub as unknown as typeof fetch,
+		}),
+	)
 	expect(fetchStub).toHaveBeenCalledTimes(1)
 	expect(fetchStub.mock.calls[0]?.[0]?.url).toBe(
 		'https://api.example.com/upload',
@@ -180,18 +183,20 @@ test('ordinary streamed POST without credentials still follows a 302', async () 
 			headers: { Location: 'https://api.example.com/final' },
 		})
 	})
-	const response = await executeGatewayFetch({
-		env,
-		props,
-		request: new Request('https://api.example.com/start', {
-			method: 'POST',
-			headers: { 'Content-Type': 'text/plain' },
-			body,
-			redirect: 'follow',
-			duplex: 'half',
-		} as RequestInit & { duplex: 'half' }),
-		globalFetch: fetchStub as unknown as typeof fetch,
-	})
+	const response = await runEdge(
+		executeGatewayFetch({
+			env,
+			props,
+			request: new Request('https://api.example.com/start', {
+				method: 'POST',
+				headers: { 'Content-Type': 'text/plain' },
+				body,
+				redirect: 'follow',
+				duplex: 'half',
+			} as RequestInit & { duplex: 'half' }),
+			globalFetch: fetchStub as unknown as typeof fetch,
+		}),
+	)
 	expect(response.status).toBe(200)
 	expect(response.redirected).toBe(true)
 	expect(await response.text()).toBe('landed')
@@ -217,23 +222,25 @@ test('ordinary redirect follow strips privileged headers across origins', async 
 			headers: { Location: 'https://other.example.net/next' },
 		})
 	})
-	const response = await executeGatewayFetch({
-		env,
-		props,
-		request: new Request('https://api.example.com/start', {
-			method: 'POST',
-			headers: {
-				Authorization: 'Bearer caller-token',
-				Cookie: 'session=1',
-				'Proxy-Authorization': 'Basic abc',
-				'X-Custom': 'keep',
-				'Content-Type': 'text/plain',
-			},
-			body: 'ping',
-			redirect: 'follow',
+	const response = await runEdge(
+		executeGatewayFetch({
+			env,
+			props,
+			request: new Request('https://api.example.com/start', {
+				method: 'POST',
+				headers: {
+					Authorization: 'Bearer caller-token',
+					Cookie: 'session=1',
+					'Proxy-Authorization': 'Basic abc',
+					'X-Custom': 'keep',
+					'Content-Type': 'text/plain',
+				},
+				body: 'ping',
+				redirect: 'follow',
+			}),
+			globalFetch: fetchStub as unknown as typeof fetch,
 		}),
-		globalFetch: fetchStub as unknown as typeof fetch,
-	})
+	)
 	expect(response.status).toBe(200)
 	expect(fetchStub).toHaveBeenCalledTimes(2)
 })
@@ -246,17 +253,19 @@ test('ordinary redirect follow does not downgrade https to http', async () => {
 			headers: { Location: 'http://api.example.com/insecure' },
 		})
 	})
-	const response = await executeGatewayFetch({
-		env,
-		props,
-		request: new Request('https://api.example.com/start', {
-			method: 'POST',
-			headers: { 'Content-Type': 'text/plain' },
-			body: 'ping',
-			redirect: 'follow',
+	const response = await runEdge(
+		executeGatewayFetch({
+			env,
+			props,
+			request: new Request('https://api.example.com/start', {
+				method: 'POST',
+				headers: { 'Content-Type': 'text/plain' },
+				body: 'ping',
+				redirect: 'follow',
+			}),
+			globalFetch: fetchStub as unknown as typeof fetch,
 		}),
-		globalFetch: fetchStub as unknown as typeof fetch,
-	})
+	)
 	expect(response.status).toBe(302)
 	expect(fetchStub).toHaveBeenCalledTimes(1)
 	expect(response.headers.get('location')).toBe(
@@ -277,12 +286,14 @@ test('outbound fetch to loopback, private, or metadata hosts is refused before s
 		'http://[::ffff:127.0.0.1]/',
 	]) {
 		await expect(
-			executeGatewayFetch({
-				env,
-				props,
-				request: new Request(url),
-				globalFetch: fetchStub as unknown as typeof fetch,
-			}),
+			runEdge(
+				executeGatewayFetch({
+					env,
+					props,
+					request: new Request(url),
+					globalFetch: fetchStub as unknown as typeof fetch,
+				}),
+			),
 		).rejects.toThrow(/only reaches public hosts/)
 	}
 	expect(fetchStub).not.toHaveBeenCalled()
@@ -305,18 +316,20 @@ test('a followed redirect to a private host is refused', async () => {
 		})
 	})
 	await expect(
-		executeGatewayFetch({
-			env,
-			props,
-			request: new Request('https://api.example.com/start', {
-				method: 'POST',
-				headers: { 'Content-Type': 'text/plain' },
-				body,
-				redirect: 'follow',
-				duplex: 'half',
-			} as RequestInit & { duplex: 'half' }),
-			globalFetch: fetchStub as unknown as typeof fetch,
-		}),
+		runEdge(
+			executeGatewayFetch({
+				env,
+				props,
+				request: new Request('https://api.example.com/start', {
+					method: 'POST',
+					headers: { 'Content-Type': 'text/plain' },
+					body,
+					redirect: 'follow',
+					duplex: 'half',
+				} as RequestInit & { duplex: 'half' }),
+				globalFetch: fetchStub as unknown as typeof fetch,
+			}),
+		),
 	).rejects.toThrow(/only reaches public hosts/)
 	expect(fetchStub).toHaveBeenCalledTimes(1)
 })

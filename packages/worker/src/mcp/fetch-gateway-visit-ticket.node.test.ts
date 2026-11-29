@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import {
 	ownerIdFromStored,
@@ -79,25 +80,29 @@ test('executeGatewayFetch verifies a visit ticket and refuses a forged one', asy
 		visitAudience: audience,
 		credentialClientBinding: 'run:stale',
 	}
-	const ok = await executeGatewayFetch({
-		env,
-		props: visitProps,
-		request: new Request('https://example.com', {
-			headers: { 'X-Kody-Visit-Ticket': minted.ticket },
-		}),
-		globalFetch: globalFetch as unknown as typeof fetch,
-	})
-	expect(ok.status).toBe(200)
-	expect(seen[0]?.headers.has('X-Kody-Visit-Ticket')).toBe(false)
-	await expect(
+	const ok = await runEdge(
 		executeGatewayFetch({
 			env,
 			props: visitProps,
 			request: new Request('https://example.com', {
-				headers: { 'X-Kody-Visit-Ticket': forgeSignature(minted.ticket) },
+				headers: { 'X-Kody-Visit-Ticket': minted.ticket },
 			}),
 			globalFetch: globalFetch as unknown as typeof fetch,
 		}),
+	)
+	expect(ok.status).toBe(200)
+	expect(seen[0]?.headers.has('X-Kody-Visit-Ticket')).toBe(false)
+	await expect(
+		runEdge(
+			executeGatewayFetch({
+				env,
+				props: visitProps,
+				request: new Request('https://example.com', {
+					headers: { 'X-Kody-Visit-Ticket': forgeSignature(minted.ticket) },
+				}),
+				globalFetch: globalFetch as unknown as typeof fetch,
+			}),
+		),
 	).rejects.toThrow('Package app visit ticket is not valid.')
 })
 
@@ -107,53 +112,55 @@ test('a ticketless gateway fetch does not inherit a warm isolate first visitor',
 		.spyOn(usageModule, 'recordUsage')
 		.mockResolvedValue(undefined)
 	const waitUntilTasks: Array<Promise<unknown>> = []
-	const response = await executeGatewayFetch({
-		env,
-		props: {
-			baseUrl: 'https://kody.example',
-			userId: ownerIdFromStored('org-1'),
-			email: null,
-			request: {
-				org: { id: ownerIdFromStored('org-1'), slug: 'acme' },
-				actor: {
-					userId: personIdFromStored('person-stale'),
-					username: 'stale',
+	const response = await runEdge(
+		executeGatewayFetch({
+			env,
+			props: {
+				baseUrl: 'https://kody.example',
+				userId: ownerIdFromStored('org-1'),
+				email: null,
+				request: {
+					org: { id: ownerIdFromStored('org-1'), slug: 'acme' },
+					actor: {
+						userId: personIdFromStored('person-stale'),
+						username: 'stale',
+					},
+					attribution: {
+						kind: 'user',
+						userId: personIdFromStored('person-stale'),
+					},
+					credential: {
+						kind: 'package-app',
+						id: null,
+						orgId: ownerIdFromStored('org-1'),
+						scopes: null,
+					},
+					membership: { role: 'owner' },
 				},
-				attribution: {
-					kind: 'user',
-					userId: personIdFromStored('person-stale'),
+				storageContext: {
+					sessionId: null,
+					appId: 'pkg-1',
+					packageId: 'pkg-1',
+					storageId: null,
 				},
-				credential: {
-					kind: 'package-app',
-					id: null,
-					orgId: ownerIdFromStored('org-1'),
-					scopes: null,
+				visitAudience: {
+					host: 'https://apps.example',
+					packageId: 'pkg-1',
+					kodyId: 'demo',
+					sourceId: 'src-1',
+					publishedCommit: 'commit-1',
 				},
-				membership: { role: 'owner' },
+				credentialClientBinding: 'run:first-visitor',
 			},
-			storageContext: {
-				sessionId: null,
-				appId: 'pkg-1',
-				packageId: 'pkg-1',
-				storageId: null,
+			request: new Request('https://example.com/anon'),
+			globalFetch: vi.fn(
+				async () => new Response('anon'),
+			) as unknown as typeof fetch,
+			waitUntil: (promise) => {
+				waitUntilTasks.push(promise)
 			},
-			visitAudience: {
-				host: 'https://apps.example',
-				packageId: 'pkg-1',
-				kodyId: 'demo',
-				sourceId: 'src-1',
-				publishedCommit: 'commit-1',
-			},
-			credentialClientBinding: 'run:first-visitor',
-		},
-		request: new Request('https://example.com/anon'),
-		globalFetch: vi.fn(
-			async () => new Response('anon'),
-		) as unknown as typeof fetch,
-		waitUntil: (promise) => {
-			waitUntilTasks.push(promise)
-		},
-	})
+		}),
+	)
 	await response.arrayBuffer()
 	await Promise.all(waitUntilTasks)
 	expect(recordUsageSpy).toHaveBeenCalled()

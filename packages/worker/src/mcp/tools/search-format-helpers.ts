@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import type { CapabilitySpec } from '#mcp/capabilities/types.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { buildKodyCapabilityAccessor } from '#mcp/kody-capability-accessors.ts'
@@ -197,11 +198,10 @@ function isSearchEntityRefType(type: string): type is SearchEntityType {
 function decodeEntitySection(raw: string) {
 	const trimmed = raw.trim()
 	if (!trimmed) return undefined
-	try {
-		return decodeURIComponent(trimmed).trim() || undefined
-	} catch {
-		return trimmed
-	}
+	return Result.getOrElse(
+		Result.try(() => decodeURIComponent(trimmed).trim() || undefined),
+		() => trimmed,
+	)
 }
 
 function formatOneLineSummary(value: string, maxLength = 180) {

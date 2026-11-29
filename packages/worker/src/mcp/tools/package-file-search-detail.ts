@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
 	FileAnchorError,
@@ -88,14 +89,18 @@ export function formatPackageFileEntityDetail(input: {
 }
 
 function splitPackageFileSection(section: string) {
-	try {
-		return splitFileAnchor(section)
-	} catch (error) {
-		if (error instanceof FileAnchorError) {
-			throw new McpCallerError(error.message, { cause: error })
-		}
-		throw error
-	}
+	return Result.getOrThrow(
+		Result.try({
+			try: () => splitFileAnchor(section),
+			catch: remapFileAnchorError,
+		}),
+	)
+}
+
+function remapFileAnchorError(error: unknown) {
+	return error instanceof FileAnchorError
+		? new McpCallerError(error.message, { cause: error })
+		: error
 }
 
 function openPackageFileContent(input: {
@@ -117,23 +122,23 @@ function openPackageFileContent(input: {
 			anchor: null,
 		}
 	}
-	try {
-		const anchored = readAnchoredText({
-			path: input.path,
-			content: input.content,
-			fragment: input.fragment,
-			maxChars: input.maxChars,
-		})
-		return {
-			content: anchored.content,
-			truncated: anchored.truncated,
-			anchor: anchored.anchor,
-		}
-	} catch (error) {
-		if (error instanceof FileAnchorError) {
-			throw new McpCallerError(error.message, { cause: error })
-		}
-		throw error
+	const { fragment } = input
+	const anchored = Result.getOrThrow(
+		Result.try({
+			try: () =>
+				readAnchoredText({
+					path: input.path,
+					content: input.content,
+					fragment,
+					maxChars: input.maxChars,
+				}),
+			catch: remapFileAnchorError,
+		}),
+	)
+	return {
+		content: anchored.content,
+		truncated: anchored.truncated,
+		anchor: anchored.anchor,
 	}
 }
 

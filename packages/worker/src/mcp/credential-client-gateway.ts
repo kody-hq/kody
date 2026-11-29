@@ -15,9 +15,11 @@ import {
 	CredentialClientError,
 	type CredentialClientPlacement,
 } from '#worker/credentials/credential-client.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { createPackageAppCredentialAuthority } from '#worker/package-runtime/package-app-authority.ts'
 import { withLanding } from './secrets/echo-redaction.ts'
 import type { FetchGatewayProps } from './fetch-gateway.ts'
+import { captureAsyncContext } from './effect-async-context.ts'
 
 /** Response header naming the inject shape (never a value) on a 401 / 403 / 429. */
 export const credentialClientHintHeaderName = 'x-kody-credential-hint'
@@ -28,7 +30,7 @@ export const credentialClientHintHeaderName = 'x-kody-credential-hint'
  */
 export const credentialProviderErrorHeaderName = 'x-kody-provider-error'
 
-export async function resolveCredentialClientPlacement(input: {
+export function resolveCredentialClientPlacement(input: {
 	env: Pick<Env, 'APP_DB' | 'SECRET_STORE_KEY'>
 	props: FetchGatewayProps
 	token: string
@@ -37,34 +39,39 @@ export async function resolveCredentialClientPlacement(input: {
 	rejectedLoginSessionId?: string | null
 	registerLogout?: (logout: () => Promise<void>) => void
 }) {
-	return await applyCredentialClient({
-		env: input.env as Env,
-		request: input.props.request,
-		baseUrl: input.props.baseUrl,
-		packageId:
-			input.props.claimedPackageId ??
-			input.props.storageContext?.packageId ??
-			null,
-		binding: input.props.credentialClientBinding,
-		packageAppAuthority: input.props.packageAppAuthority
-			? createPackageAppCredentialAuthority({
-					env: input.env,
-					scope: input.props.packageAppAuthority.scope,
-					grantScope: input.props.packageAppAuthority.grantScope,
-					visitorRequest:
-						input.props.executorVisitorRequest ?? input.props.request,
-					issue: null,
-				})
-			: null,
-		token: input.token,
-		requestUrl: new URL(input.request.url),
-		outboundRequest: input.request,
-		...(input.attestedPackageId
-			? { attestedPackageId: input.attestedPackageId }
-			: {}),
-		rejectedLoginSessionId: input.rejectedLoginSessionId ?? null,
-		registerLogout: input.registerLogout,
-	})
+	const inExecution = captureAsyncContext()
+	return legacy('applyCredentialClient', () =>
+		inExecution(() =>
+			applyCredentialClient({
+				env: input.env as Env,
+				request: input.props.request,
+				baseUrl: input.props.baseUrl,
+				packageId:
+					input.props.claimedPackageId ??
+					input.props.storageContext?.packageId ??
+					null,
+				binding: input.props.credentialClientBinding,
+				packageAppAuthority: input.props.packageAppAuthority
+					? createPackageAppCredentialAuthority({
+							env: input.env,
+							scope: input.props.packageAppAuthority.scope,
+							grantScope: input.props.packageAppAuthority.grantScope,
+							visitorRequest:
+								input.props.executorVisitorRequest ?? input.props.request,
+							issue: null,
+						})
+					: null,
+				token: input.token,
+				requestUrl: new URL(input.request.url),
+				outboundRequest: input.request,
+				...(input.attestedPackageId
+					? { attestedPackageId: input.attestedPackageId }
+					: {}),
+				rejectedLoginSessionId: input.rejectedLoginSessionId ?? null,
+				registerLogout: input.registerLogout,
+			}),
+		),
+	)
 }
 
 /** The code's request with whatever the placement replaces taken out. */

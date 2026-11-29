@@ -1,4 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import * as Effect from 'effect/Effect'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 
 const inboundRequestSignalStorage = new AsyncLocalStorage<AbortSignal>()
 
@@ -12,10 +17,14 @@ export function getInboundRequestSignal() {
  * carry AsyncLocalStorage, so each lane sets this inside the isolate that
  * actually runs the tool.
  */
-export async function runWithInboundRequestSignal<T>(
+export function runWithInboundRequestSignal<T>(
 	signal: AbortSignal | undefined,
 	callback: () => Promise<T>,
-): Promise<T> {
-	if (!signal) return await callback()
-	return await inboundRequestSignalStorage.run(signal, callback)
+) {
+	return outbound(
+		'mcp.inboundRequestDispatch',
+		() =>
+			signal ? inboundRequestSignalStorage.run(signal, callback) : callback(),
+		{ timeout: 'Infinity' },
+	).pipe(Effect.mapError(outboundCause))
 }

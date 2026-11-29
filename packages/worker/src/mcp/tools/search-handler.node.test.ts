@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as CapabilityRegistry from '#mcp/capabilities/registry.ts'
@@ -269,15 +270,17 @@ async function getSearchHandler(
 ) {
 	const registerTool = vi.fn()
 	const state: Record<string, unknown> = {}
-	await registerSearchTool({
-		server: { registerTool } as never,
-		getEnv: vi.fn(() => ({ APP_DB: {} })),
-		getCallerContext: vi.fn(() => ({ baseUrl: 'https://example.com', user })),
-		state,
-		setState: vi.fn((nextState: typeof state) => {
-			Object.assign(state, nextState)
-		}),
-	} as never)
+	await runEdge(
+		registerSearchTool({
+			server: { registerTool } as never,
+			getEnv: vi.fn(() => ({ APP_DB: {} })),
+			getCallerContext: vi.fn(() => ({ baseUrl: 'https://example.com', user })),
+			state,
+			setState: vi.fn((nextState: typeof state) => {
+				Object.assign(state, nextState)
+			}),
+		} as never),
+	)
 	expect(registerTool).toHaveBeenCalledTimes(1)
 	const [name, , handler] = registerTool.mock.calls[0] ?? []
 	expect(name).toBe('search')
