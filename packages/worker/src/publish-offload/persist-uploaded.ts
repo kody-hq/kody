@@ -2,6 +2,7 @@ import {
 	publishedPackageArtifactBuildKey,
 	type PublishedPackageArtifactBuildTarget,
 } from '#worker/package-runtime/package-artifact-targets.ts'
+import { isPackageWasmModulesEnabledForOwner } from '#worker/package-runtime/package-wasm-flag.ts'
 import {
 	persistPublishedPackageArtifactTargets,
 	type PublishedPackageArtifactBuilders,
@@ -187,6 +188,28 @@ export function createUploadedTargetBuilders(
  * here, but verification, linking and writes still use Kody compute. The caller
  * advances `serving_commit` only after this returns ok.
  */
+/** The org flag publish checks apply to `.wasm` imports, for uploaded builds. */
+async function assertUploadedWasmAllowed(input: {
+	env: Env
+	ownerId: string
+	modules: WorkerLoaderModules
+}) {
+	const wasmPath = Object.entries(input.modules).find(
+		([, module]) => typeof module !== 'string' && module.wasm !== undefined,
+	)?.[0]
+	if (
+		wasmPath &&
+		!(await isPackageWasmModulesEnabledForOwner(
+			input.env.APP_DB,
+			input.ownerId,
+		))
+	) {
+		throw new PublishBuildVerificationError(
+			`"${wasmPath}" is WebAssembly, which needs WebAssembly support (early access) for this package's org.`,
+		)
+	}
+}
+
 export async function persistUploadedPublishBuild(input: {
 	env: Env
 	buildId: string
@@ -335,6 +358,11 @@ export async function persistUploadedPublishBuild(input: {
 				uploaded,
 			})
 			endStep('read-modules')
+			await assertUploadedWasmAllowed({
+				env: input.env,
+				ownerId: input.userId,
+				modules,
+			})
 			const { referencedLinkedImports } = await verifyUploadedTargetModules({
 				uploaded,
 				modules,

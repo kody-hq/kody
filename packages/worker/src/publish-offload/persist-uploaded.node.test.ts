@@ -65,6 +65,10 @@ vi.mock('./link-dependencies.ts', () => ({
 	linkUploadedPackageImports: vi.fn(),
 }))
 
+vi.mock('#worker/package-runtime/package-wasm-flag.ts', () => ({
+	isPackageWasmModulesEnabledForOwner: vi.fn(async () => false),
+}))
+
 const { persistUploadedPublishBuild } = await import('./persist-uploaded.ts')
 
 function persist(bucket: unknown) {
@@ -172,4 +176,36 @@ test('a sealed document with a malformed files entry rejects the build instead o
 	expect(finished).toHaveBeenCalledWith(
 		expect.objectContaining({ status: 'rejected' }),
 	)
+})
+
+test('an uploaded Wasm module from an org without WebAssembly support rejects the build', async () => {
+	const tagged = new Uint8Array([
+		...new TextEncoder().encode('wasm\0'),
+		0,
+		97,
+		115,
+		109,
+		1,
+		0,
+		0,
+		0,
+	])
+	state.document = documentWith({
+		...jsonModuleTarget,
+		mainModule: 'engine.wasm',
+		modules: {
+			'engine.wasm': {
+				sha256: chunkSha,
+				size: tagged.byteLength,
+				chunks: [chunkSha],
+			},
+		},
+	})
+	const result = await persist({
+		get: async () => ({ arrayBuffer: async () => tagged.slice().buffer }),
+	})
+	expect(result).toMatchObject({
+		ok: false,
+		message: expect.stringContaining('early access'),
+	})
 })
