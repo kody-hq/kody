@@ -58,12 +58,12 @@ export function tripResultCopy(host: SecretHost, sent: boolean) {
 	}
 }
 function authStatus(host: SecretHost, sent: boolean) {
-	if (!sent) return 'Ready — waiting for a request'
+	if (!sent) return 'Ready. Waiting for a request'
 	switch (host) {
 		case 'approved':
 			return 'Added at request boundary'
 		case 'blocked':
-			return 'Not sent — key withheld'
+			return 'Not sent. Key withheld'
 		default: {
 			const never: never = host
 			return never
@@ -519,7 +519,9 @@ export function SecretsDraftScene() {
 						<span className="pw-sec-who">Morgan Chen</span>
 						<span className="pw-sec-pill">Draft</span>
 						<strong>Re: March invoice</strong>
-						<p>Thanks — attaching the receipt for 2041. I'll wait for you.</p>
+						<p>
+							Thanks. I am attaching the receipt for 2041. I'll wait for you.
+						</p>
 					</div>
 					<div className="pw-sec-mail">
 						<span className="pw-sec-who">Northwind</span>

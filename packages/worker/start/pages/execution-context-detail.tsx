@@ -1240,7 +1240,7 @@ function AccessRosterPanel(props: {
 				}}
 			>
 				<li>
-					Machine operator @{roster.operator.handle} —{' '}
+					Machine operator @{roster.operator.handle}:{' '}
 					{accessBitsLabel(roster.operator)}
 				</li>
 				{roster.people.map((person) => (
@@ -1248,14 +1248,14 @@ function AccessRosterPanel(props: {
 						@{person.handle}
 						{person.outside ? ' (outside collaborator)' : ''}
 						{person.source === 'all_members'
-							? ` — everyone in @${roster.orgSlug}`
-							: ''}{' '}
-						— {accessBitsLabel(person)}
+							? ` (everyone in @${roster.orgSlug})`
+							: ''}
+						: {accessBitsLabel(person)}
 					</li>
 				))}
 				{roster.teams.map((team) => (
 					<li key={`team:${team.grantId}`}>
-						Team {team.name ?? team.slug} — {accessBitsLabel(team)}
+						Team {team.name ?? team.slug}: {accessBitsLabel(team)}
 					</li>
 				))}
 			</ul>

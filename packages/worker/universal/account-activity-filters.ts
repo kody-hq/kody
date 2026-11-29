@@ -224,7 +224,7 @@ export function activityEmptyLabel(input: {
 			if (input.summaryTotal > 0) {
 				return 'No open failures in the last 7 days. Switch to Recent runs to see what ran.'
 			}
-			return 'No failures in the last 7 days. That is good news — when something breaks, it will show up here with its logs.'
+			return 'No failures in the last 7 days. When something breaks, it shows up here with its logs.'
 		case 'recent':
 			return 'Nothing ran in the last 7 days.'
 		default: {

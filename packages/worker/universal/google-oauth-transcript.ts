@@ -139,7 +139,7 @@ export const googleOauthTranscriptActs: Array<TranscriptAct> = [
 		lines: [
 			{
 				role: 'user',
-				text: 'I want Kody to read my Gmail inbox for invoices from Acme. I have no idea how to connect Google — can you walk me through it?',
+				text: 'I want Kody to read my Gmail inbox for invoices from Acme. I have no idea how to connect Google. Can you walk me through it?',
 			},
 			{
 				role: 'agent',
@@ -206,7 +206,7 @@ export const googleOauthTranscriptActs: Array<TranscriptAct> = [
 	},
 	{
 		id: 'console',
-		kicker: 'Same conversation — one console step at a time',
+		kicker: 'Same conversation, one console step at a time',
 		title: 'Build the OAuth client',
 		lines: [
 			{
@@ -231,7 +231,7 @@ export const googleOauthTranscriptActs: Array<TranscriptAct> = [
 			},
 			{
 				role: 'agent',
-				text: 'On the `Clients` tab, click `Create Client`, choose application type `Web application`, and add this redirect URI exactly: `https://kody.codes/connect/oauth`. Copy the client ID and client secret when Google shows them — you will paste those into Kody later, not here.',
+				text: 'On the `Clients` tab, click `Create Client`, choose application type `Web application`, and add this redirect URI exactly: `https://kody.codes/connect/oauth`. Copy the client ID and client secret when Google shows them. You will paste those into Kody later, not here.',
 			},
 			{
 				role: 'user',
@@ -239,7 +239,7 @@ export const googleOauthTranscriptActs: Array<TranscriptAct> = [
 			},
 			{
 				role: 'agent',
-				text: 'A redirect URI is the URL the provider sends the browser back to after you approve access. For Kody it is always `https://kody.codes/connect/oauth` — register it exactly, no trailing slash. Do not paste the client secret in chat. When we get to the connect form, paste the client ID and client secret only on that Kody page.',
+				text: 'A redirect URI is the URL the provider sends the browser back to after you approve access. For Kody it is always `https://kody.codes/connect/oauth`. Register it exactly, no trailing slash. Do not paste the client secret in chat. When we get to the connect form, paste the client ID and client secret only on that Kody page.',
 			},
 			{
 				role: 'user',
@@ -263,7 +263,7 @@ export const googleOauthTranscriptActs: Array<TranscriptAct> = [
 			},
 			{
 				role: 'agent',
-				text: 'Almost — but stay on `Testing` and refresh tokens expire after seven days. Everything looks fine during setup, then the integration dies a week later with `invalid_grant` on refresh. On the `Audience` page, click `Publish app` to move to `Production`. Google shows an “unverified app” warning on consent; for a personal app that is expected — click Advanced, then continue to your app when you authorize. Reply when status is Production.',
+				text: 'Almost. Stay on `Testing` and refresh tokens expire after seven days. Everything looks fine during setup, then the integration dies a week later with `invalid_grant` on refresh. On the `Audience` page, click `Publish app` to move to `Production`. Google shows an “unverified app” warning on consent; for a personal app that is expected. Click Advanced, then continue to your app when you authorize. Reply when status is Production.',
 			},
 			{
 				role: 'user',
@@ -273,7 +273,7 @@ export const googleOauthTranscriptActs: Array<TranscriptAct> = [
 	},
 	{
 		id: 'connect',
-		kicker: 'Same conversation — connect on Kody, then prove it',
+		kicker: 'Same conversation: connect on Kody, then prove it',
 		title: 'Connect and verify',
 		lines: [
 			{
@@ -282,11 +282,11 @@ export const googleOauthTranscriptActs: Array<TranscriptAct> = [
 			},
 			{
 				role: 'user',
-				text: 'Here is my client secret — can I paste it here so you finish setup?',
+				text: 'Here is my client secret. Can I paste it here so you finish setup?',
 			},
 			{
 				role: 'agent',
-				text: 'No — never paste a client secret into chat. Delete that message if you can. Paste the client ID and client secret only on the Kody `/connect/oauth` form I linked, then authorize in the browser.',
+				text: 'No. Never paste a client secret into chat. Delete that message if you can. Paste the client ID and client secret only on the Kody `/connect/oauth` form I linked, then authorize in the browser.',
 			},
 			{
 				role: 'user',
@@ -328,7 +328,7 @@ export const googleOauthTranscriptActs: Array<TranscriptAct> = [
 					{
 						name: 'execute',
 						summary: 'List a couple of recent message subjects',
-						note: 'Optional second check after profile succeeds. Still no package — the payoff is a working integration.',
+						note: 'Optional second check after profile succeeds. Still no package. The payoff is a working integration.',
 						inputs: [
 							{
 								name: 'code',
@@ -351,7 +351,7 @@ export const googleOauthTranscriptActs: Array<TranscriptAct> = [
 			},
 			{
 				role: 'agent',
-				text: 'Connected. Your Gmail profile loads, and recent mail includes an Acme invoice subject. Later reconnects can use `/connect/oauth?provider=google` alone — Kody already has the endpoints from this setup.',
+				text: 'Connected. Your Gmail profile loads, and recent mail includes an Acme invoice subject. Later reconnects can use `/connect/oauth?provider=google` alone. Kody already has the endpoints from this setup.',
 			},
 		],
 	},

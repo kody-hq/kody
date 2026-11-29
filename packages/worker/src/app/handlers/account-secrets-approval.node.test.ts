@@ -592,7 +592,7 @@ test('host approval rejects truncated and malformed hosts instead of writing the
 	expect(invalidOnlyApprove.data).toMatchObject({
 		ok: false,
 		error:
-			'None of the requested hosts are valid. The approval link may have been truncated — copy it again.',
+			'None of the requested hosts are valid. The approval link may have been truncated. Copy it again.',
 	})
 	expect(mockModule.setSecretsAllowedHosts).not.toHaveBeenCalled()
 })

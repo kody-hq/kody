@@ -1515,7 +1515,7 @@ async function handleApprovalAction(input: {
 						{
 							ok: false,
 							error:
-								'None of the requested hosts are valid. The approval link may have been truncated — copy it again.',
+								'None of the requested hosts are valid. The approval link may have been truncated. Copy it again.',
 						},
 						400,
 					)
@@ -1576,7 +1576,7 @@ async function handleApprovalAction(input: {
 						{
 							ok: false,
 							error:
-								'None of the requested hosts are valid. The approval link may have been truncated — copy it again.',
+								'None of the requested hosts are valid. The approval link may have been truncated. Copy it again.',
 						},
 						400,
 					)

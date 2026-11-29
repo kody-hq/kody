@@ -145,7 +145,7 @@ export const docsNav: ReadonlyArray<DocsNavSection> = [
 		id: 'integrations',
 		label: 'Integrations',
 		description:
-			'Bring your own keys, OAuth apps, OpenAPI documents, and MCP servers — and lock them to the code that should use them.',
+			'Bring your own keys, OAuth apps, OpenAPI documents, and MCP servers, and lock them to the code that should use them.',
 		items: [
 			{ slug: 'integration-bootstrap', label: 'Integration bootstrap' },
 			{ slug: 'oauth', label: 'OAuth (bring your own app)' },

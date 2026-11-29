@@ -94,7 +94,7 @@ test('native Start flags invalid connect-secrets hosts instead of offering Allow
 					host: 'api.ope',
 					reason: 'unknown_suffix',
 					message:
-						"This host doesn't look complete (unknown public suffix). The approval link may have been truncated — copy it again.",
+						"This host doesn't look complete (unknown public suffix). The approval link may have been truncated. Copy it again.",
 				},
 			],
 		},
