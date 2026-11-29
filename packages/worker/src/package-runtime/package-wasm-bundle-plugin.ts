@@ -52,11 +52,11 @@ export function createWasmUrlPlugin(input: {
 	const readSnapshot = createSnapshotWasmReader(input.files)
 	return createWasmUrlBundlePlugin({
 		collected: input.collected,
-		readBytes: async (args) => {
+		readBytes: (args) => {
 			const bytes = readSnapshot(args)
 			if (bytes !== undefined || !input.readExternal) return bytes
 			const path = resolveSnapshotWasmPath(args)
-			return path == null ? undefined : await input.readExternal(path)
+			return path == null ? undefined : input.readExternal(path)
 		},
 	})
 }

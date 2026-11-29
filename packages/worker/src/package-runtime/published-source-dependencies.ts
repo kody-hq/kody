@@ -1,3 +1,5 @@
+import * as DateTime from 'effect/DateTime'
+import * as Option from 'effect/Option'
 const packageManifestPath = 'package.json'
 
 export const publishedRuntimeBundleMissingMessage =
@@ -13,7 +15,7 @@ export function isPublishedSourceWithinNpmBundleRebuildWindow(input: {
 	const publishedAtMs = Date.parse(input.publishedAt ?? '')
 	if (!Number.isFinite(publishedAtMs)) return false
 	return (
-		(input.nowMs ?? Date.now()) - publishedAtMs <=
+		(input.nowMs ?? DateTime.nowUnsafe().epochMilliseconds) - publishedAtMs <=
 		publishedNpmBundleRebuildWindowMs
 	)
 }
@@ -38,16 +40,16 @@ export function canKeepPreviousNpmBundleDuringRebuild(input: {
 function getDeclaredPackageDependencies(sourceFiles: Record<string, string>) {
 	const packageJson = sourceFiles[packageManifestPath]
 	if (!packageJson) return []
-	try {
-		const parsed = JSON.parse(packageJson) as {
-			dependencies?: Record<string, string>
-		}
-		return Object.keys(parsed.dependencies ?? {}).sort((left, right) =>
-			left.localeCompare(right),
-		)
-	} catch {
-		return []
-	}
+	const parsed = Option.liftThrowable(
+		() =>
+			JSON.parse(packageJson) as {
+				dependencies?: Record<string, string>
+			},
+	)()
+	if (Option.isNone(parsed)) return []
+	return Object.keys(parsed.value.dependencies ?? {}).sort((left, right) =>
+		left.localeCompare(right),
+	)
 }
 
 function getMissingInstalledDependencies(input: {

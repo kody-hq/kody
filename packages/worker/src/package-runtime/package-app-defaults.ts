@@ -1,3 +1,6 @@
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { html } from 'remix/html-template'
 import { createHtmlResponse } from 'remix/response/html'
 import { buildCommunityIconFallbackSvg } from '#worker/community/community-icon-fallback.ts'
@@ -315,9 +318,11 @@ function injectPackageAppHeadDefaults(
  * Supplies a fallback for non-HTML 404 page visits and fills missing HTML
  * head tags on successful and 404 GET responses.
  */
-export async function applyPackageAppDefaults(
+export const applyPackageAppDefaults = Effect.fn(
+	'package-app-defaults.applyPackageAppDefaults',
+)(function* (
 	input: PackageAppDefaultsInput,
-): Promise<Response> {
+): Effect.fn.Return<Response, unknown> {
 	const { request, response } = input
 	if (response.webSocket || response.status === 101) return response
 	if (
@@ -325,7 +330,11 @@ export async function applyPackageAppDefaults(
 		isPackageAppPageVisit(request) &&
 		!isHtmlResponse(response)
 	) {
-		await response.body?.cancel()
+		yield* outbound(
+			'package_app.defaults_cancel_body',
+			() => response.body?.cancel(),
+			{ timeout: Duration.seconds(30) },
+		)
 		const page = buildPackageAppNotFoundPage({
 			appName: input.appName,
 			appHomePath: input.appHomePath,
@@ -346,4 +355,4 @@ export async function applyPackageAppDefaults(
 		return injectPackageAppHeadDefaults(response, input)
 	}
 	return response
-}
+})

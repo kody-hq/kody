@@ -1,7 +1,9 @@
+import * as Effect from 'effect/Effect'
 import {
 	parseKodyPackageSpecifier,
 	packageSpecifierPrefix,
 } from './package-import-resolution.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { collectLiteralImportNodes } from './import-specifiers.ts'
 
 export type StaticKodyPackageImport = {
@@ -15,36 +17,47 @@ export function isTypeDeclarationFilePath(filePath: string) {
 	return /\.d\.[cm]?ts$/.test(filePath)
 }
 
-async function collectStaticKodyPackageImportsFromSource(input: {
-	filePath: string
-	source: string
-	includeTypeOnly?: boolean
-}): Promise<Array<StaticKodyPackageImport>> {
-	const imports: Array<StaticKodyPackageImport> = []
-	for (const node of await collectLiteralImportNodes(input.source, {
-		includeTypeOnly: input.includeTypeOnly,
-		filePath: input.filePath,
-	})) {
-		if (node.kind !== 'static') continue
-		if (!node.specifier.startsWith(packageSpecifierPrefix)) continue
-		const parsedSpecifier = parseKodyPackageSpecifier(node.specifier)
-		imports.push({
-			filePath: input.filePath,
-			specifier: node.specifier,
-			packageName: parsedSpecifier.packageName,
-			exportName: parsedSpecifier.exportName,
-		})
-	}
-	return imports
-}
+const collectStaticKodyPackageImportsFromSource = Effect.fnUntraced(
+	function* (input: {
+		filePath: string
+		source: string
+		includeTypeOnly?: boolean
+	}): Effect.fn.Return<Array<StaticKodyPackageImport>, unknown> {
+		const imports: Array<StaticKodyPackageImport> = []
+		const nodes = yield* legacy('collectLiteralImportNodes', () =>
+			collectLiteralImportNodes(input.source, {
+				includeTypeOnly: input.includeTypeOnly,
+				filePath: input.filePath,
+			}),
+		)
+		for (const node of nodes) {
+			if (node.kind !== 'static') continue
+			if (!node.specifier.startsWith(packageSpecifierPrefix)) continue
+			const specifier = node.specifier
+			const parsedSpecifier = yield* Effect.try({
+				try: () => parseKodyPackageSpecifier(specifier),
+				catch: (error) => error,
+			})
+			imports.push({
+				filePath: input.filePath,
+				specifier: node.specifier,
+				packageName: parsedSpecifier.packageName,
+				exportName: parsedSpecifier.exportName,
+			})
+		}
+		return imports
+	},
+)
 
-export async function collectStaticKodyPackageImportsFromFiles(
+export const collectStaticKodyPackageImportsFromFiles = Effect.fn(
+	'static-kody-imports.collectStaticKodyPackageImportsFromFiles',
+)(function* (
 	files: Record<string, string>,
 	options?: {
 		includeTypeDeclarations?: boolean
 		includeTypeOnly?: boolean
 	},
-): Promise<Array<StaticKodyPackageImport>> {
+): Effect.fn.Return<Array<StaticKodyPackageImport>, unknown> {
 	const imports: Array<StaticKodyPackageImport> = []
 	for (const [filePath, source] of Object.entries(files)) {
 		if (
@@ -54,7 +67,7 @@ export async function collectStaticKodyPackageImportsFromFiles(
 			continue
 		}
 		imports.push(
-			...(await collectStaticKodyPackageImportsFromSource({
+			...(yield* collectStaticKodyPackageImportsFromSource({
 				filePath,
 				source,
 				includeTypeOnly: options?.includeTypeOnly,
@@ -67,4 +80,4 @@ export async function collectStaticKodyPackageImportsFromFiles(
 			left.exportName.localeCompare(right.exportName) ||
 			left.filePath.localeCompare(right.filePath),
 	)
-}
+})

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 
 import {
@@ -109,11 +110,13 @@ test('runtime worker forward logs a 500 with request id and run id, not cookies'
 			})
 		},
 	}
-	const response = await forwardRuntimeWorkerFetch(
-		fetcher,
-		new Request('https://example.com/@user-me/packages/notes?token=secret', {
-			headers: { Cookie: 'kody_session=do-not-log' },
-		}),
+	const response = await runEdge(
+		forwardRuntimeWorkerFetch(
+			fetcher,
+			new Request('https://example.com/@user-me/packages/notes?token=secret', {
+				headers: { Cookie: 'kody_session=do-not-log' },
+			}),
+		),
 	)
 	expect(response.status).toBe(500)
 	expect(response.headers.get(packageAppRuntimeRunIdHeader)).toBeNull()
@@ -139,9 +142,11 @@ test('runtime worker forward logs thrown failures without the error message', as
 		},
 	}
 	await expect(
-		forwardRuntimeWorkerFetch(
-			fetcher,
-			new Request('https://example.com/@user-me/packages/notes'),
+		runEdge(
+			forwardRuntimeWorkerFetch(
+				fetcher,
+				new Request('https://example.com/@user-me/packages/notes'),
+			),
 		),
 	).rejects.toThrow('do-not-log')
 	expect(consoleError).toHaveBeenCalledWith(

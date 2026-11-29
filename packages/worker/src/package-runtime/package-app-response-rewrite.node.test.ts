@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	applyPackageAppResponseRewrite,
@@ -107,30 +108,32 @@ test('WebSocket handshakes only get cookie rewrites and keep the paired socket',
 
 test('inside the boundary scope, layers defer and the response is rewritten once', async () => {
 	let served: Response | null = null
-	const result = await runWithPackageAppResponseRewrite(
-		async () => {
-			served = appResponse({ headers: { 'x-kody-runtime-run-id': 'run-2' } })
-			const fromServe = deferPackageAppResponseRewrite(served, {
-				cookiePrefix: prefix,
-				serverTiming: [{ name: 'entrypoint', durationMs: 2 }],
-			})
-			expect(fromServe).toBe(served)
-			const fromOrigin = deferPackageAppResponseRewrite(fromServe, {
-				cacheAudience: 'anonymous',
-				appendSetCookies: ['ticket=1; Path=/'],
-			})
-			expect(fromOrigin).toBe(served)
-			expect(fromOrigin.headers.get('Vary')).toBeNull()
-			return fromOrigin
-		},
-		({ reported }) => {
-			expect(reported).toBe(false)
-			return {
-				stripRuntimeRunId: true,
-				domainScrub,
-				serverTiming: [{ name: 'total', durationMs: 9 }],
-			}
-		},
+	const result = await runEdge(
+		runWithPackageAppResponseRewrite(
+			async () => {
+				served = appResponse({ headers: { 'x-kody-runtime-run-id': 'run-2' } })
+				const fromServe = deferPackageAppResponseRewrite(served, {
+					cookiePrefix: prefix,
+					serverTiming: [{ name: 'entrypoint', durationMs: 2 }],
+				})
+				expect(fromServe).toBe(served)
+				const fromOrigin = deferPackageAppResponseRewrite(fromServe, {
+					cacheAudience: 'anonymous',
+					appendSetCookies: ['ticket=1; Path=/'],
+				})
+				expect(fromOrigin).toBe(served)
+				expect(fromOrigin.headers.get('Vary')).toBeNull()
+				return fromOrigin
+			},
+			({ reported }) => {
+				expect(reported).toBe(false)
+				return {
+					stripRuntimeRunId: true,
+					domainScrub,
+					serverTiming: [{ name: 'total', durationMs: 9 }],
+				}
+			},
+		),
 	)
 	expect(result).not.toBe(served)
 	expect(result?.headers.getSetCookie()).toEqual([

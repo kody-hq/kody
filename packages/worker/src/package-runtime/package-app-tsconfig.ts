@@ -1,3 +1,4 @@
+import * as Option from 'effect/Option'
 const packageTsconfigPath = 'tsconfig.json'
 
 type EsbuildJsx = 'automatic' | 'transform' | 'preserve'
@@ -50,24 +51,22 @@ function readRootTsconfigCompilerOptions(
 ): Record<string, unknown> | null {
 	const raw = files[packageTsconfigPath]
 	if (raw == null) return null
-	try {
-		const parsed: unknown = parseTsconfigJsonc(raw)
-		if (parsed == null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-			return null
-		}
-		const compilerOptions = (parsed as { compilerOptions?: unknown })
-			.compilerOptions
-		if (
-			compilerOptions == null ||
-			typeof compilerOptions !== 'object' ||
-			Array.isArray(compilerOptions)
-		) {
-			return null
-		}
-		return compilerOptions as Record<string, unknown>
-	} catch {
+	const parsedOption = Option.liftThrowable(parseTsconfigJsonc)(raw)
+	if (Option.isNone(parsedOption)) return null
+	const parsed: unknown = parsedOption.value
+	if (parsed == null || typeof parsed !== 'object' || Array.isArray(parsed)) {
 		return null
 	}
+	const compilerOptions = (parsed as { compilerOptions?: unknown })
+		.compilerOptions
+	if (
+		compilerOptions == null ||
+		typeof compilerOptions !== 'object' ||
+		Array.isArray(compilerOptions)
+	) {
+		return null
+	}
+	return compilerOptions as Record<string, unknown>
 }
 
 /**

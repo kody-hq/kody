@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	countStaticDependentBundleArtifactPackages,
 	listStaticDependentBundleArtifactRows,
@@ -171,32 +173,41 @@ export function buildStaticPackageDependentsSummary(
 	}
 }
 
-export async function getStaticPackageDependentsSummary(input: {
+export const getStaticPackageDependentsSummary = Effect.fn(
+	'static-package-dependents.getStaticPackageDependentsSummary',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	sourceId: string
 	currentDependencyCommit: string
 	packageLimit?: number
 	artifactsPerPackageLimit?: number
-}): Promise<StaticPackageDependentsSummary> {
+}): Effect.fn.Return<StaticPackageDependentsSummary, unknown> {
 	const packageLimit = input.packageLimit ?? defaultStaticDependentPackageLimit
 	const artifactsPerPackageLimit =
 		input.artifactsPerPackageLimit ??
 		defaultStaticDependentArtifactsPerPackageLimit
-	const [counts, rows] = await Promise.all([
-		countStaticDependentBundleArtifactPackages(input.db, {
-			userId: input.userId,
-			sourceId: input.sourceId,
-			currentDependencyCommit: input.currentDependencyCommit,
-		}),
-		listStaticDependentBundleArtifactRows(input.db, {
-			userId: input.userId,
-			sourceId: input.sourceId,
-			currentDependencyCommit: input.currentDependencyCommit,
-			packageLimit,
-			artifactsPerPackageLimit,
-		}),
-	])
+	const [counts, rows] = yield* Effect.all(
+		[
+			legacy('countStaticDependentBundleArtifactPackages', () =>
+				countStaticDependentBundleArtifactPackages(input.db, {
+					userId: input.userId,
+					sourceId: input.sourceId,
+					currentDependencyCommit: input.currentDependencyCommit,
+				}),
+			),
+			legacy('listStaticDependentBundleArtifactRows', () =>
+				listStaticDependentBundleArtifactRows(input.db, {
+					userId: input.userId,
+					sourceId: input.sourceId,
+					currentDependencyCommit: input.currentDependencyCommit,
+					packageLimit,
+					artifactsPerPackageLimit,
+				}),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return buildStaticPackageDependentsSummary({
 		total: counts.totalPackages,
 		stale: counts.stalePackages,
@@ -205,4 +216,4 @@ export async function getStaticPackageDependentsSummary(input: {
 		packageLimit,
 		artifactsPerPackageLimit,
 	})
-}
+})

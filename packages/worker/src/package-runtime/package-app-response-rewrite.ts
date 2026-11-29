@@ -1,3 +1,6 @@
+import * as DateTime from 'effect/DateTime'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import {
 	applyServerTimingHeader,
@@ -142,7 +145,7 @@ export function applyPackageAppResponseRewrite(
 		if (rewrite.httpOnly) {
 			const enforced = enforcePackageAppSetCookieHttpOnly(next, {
 				clientReadable: rewrite.httpOnly.clientReadable,
-				now: Date.now(),
+				now: DateTime.nowUnsafe().epochMilliseconds,
 			})
 			if (enforced.finding && report.findings.length < 20) {
 				report.findings.push(enforced.finding)
@@ -257,15 +260,19 @@ const rewriteScope = new AsyncLocalStorage<RewriteScope>()
  * through one {@link applyPackageAppResponseRewrite} with `boundary` merged
  * last.
  */
-export async function runWithPackageAppResponseRewrite(
+export const runWithPackageAppResponseRewrite = Effect.fn(
+	'package-app-response-rewrite.runWithPackageAppResponseRewrite',
+)(function* (
 	serve: () => Promise<Response | null>,
 	boundary: (input: {
 		/** A layer inside the scope registered an `onReport` for this response. */
 		reported: boolean
 	}) => PackageAppResponseRewrite,
-): Promise<Response | null> {
+): Effect.fn.Return<Response | null, unknown> {
 	const scope: RewriteScope = { pending: new WeakMap() }
-	const response = await rewriteScope.run(scope, serve)
+	const response = yield* legacy('runWithPackageAppResponseRewrite.serve', () =>
+		rewriteScope.run(scope, serve),
+	)
 	if (!response) return null
 	const pending = scope.pending.get(response)
 	return applyPackageAppResponseRewrite(
@@ -275,7 +282,7 @@ export async function runWithPackageAppResponseRewrite(
 			boundary({ reported: (pending?.onReport?.length ?? 0) > 0 }),
 		),
 	).response
-}
+})
 
 /**
  * Register part of a package-app response rewrite. Inside
