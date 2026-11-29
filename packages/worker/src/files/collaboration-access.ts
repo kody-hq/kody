@@ -23,7 +23,10 @@ import type {
 export type FileAccessLookups = {
 	bindings: Map<
 		string,
-		Effect.Effect<Awaited<ReturnType<typeof loadLiveOrgBindingForOrg>>, unknown>
+		Effect.Effect<
+			Effect.Success<ReturnType<typeof loadLiveOrgBindingForOrg>>,
+			unknown
+		>
 	>
 	enabled: Map<string, Effect.Effect<boolean, unknown>>
 }
@@ -35,11 +38,10 @@ function memo<T>(
 ) {
 	return Effect.gen(function* () {
 		if (!lookups) return yield* load
-		let value = lookups.get(key)
-		if (!value) {
-			value = yield* Effect.cached(load)
-			lookups.set(key, value)
-		}
+		const existing = lookups.get(key)
+		if (existing) return yield* existing
+		const value = yield* Effect.cached(load)
+		lookups.set(key, value)
 		return yield* value
 	})
 }

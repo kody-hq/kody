@@ -1,5 +1,5 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	type ConnectedMcpAgent,
@@ -101,8 +101,9 @@ export const loadInboundMcpAgentKinds = Effect.fn(
 	const redirectUriByClient = new Map<string, string | undefined>()
 	let cursor: string | undefined
 	do {
-		const page = yield* legacy('helpers.listUserGrants', () =>
-			helpers.listUserGrants(userId, { cursor }),
+		const page = yield* withDeadline(
+			{ label: 'helpers.listUserGrants', timeoutMs: Number.POSITIVE_INFINITY },
+			() => helpers.listUserGrants(userId, { cursor }),
 		)
 		for (const grant of page.items) {
 			const clientId = grant.clientId?.trim() ?? ''
@@ -151,7 +152,11 @@ export const revokeConnectedMcpAgent = Effect.fn(
 	| { error: 'not_found'; clientRemains: boolean },
 	unknown
 > {
-	const clientGrants = yield* listUserOAuthGrantsForClient(input.helpers, input.userId, input.clientId)
+	const clientGrants = yield* listUserOAuthGrantsForClient(
+		input.helpers,
+		input.userId,
+		input.clientId,
+	)
 	const grants = grantsBoundToOrg(clientGrants, input.userId, input.orgId)
 	if (grants.length === 0) {
 		return { error: 'not_found', clientRemains: clientGrants.length > 0 }
@@ -224,8 +229,9 @@ const lookupClientBestEffort = Effect.fn(
 	if (cache.has(clientId)) return cache.get(clientId) ?? null
 	const lookupClient = helpers.lookupClient
 	const client = lookupClient
-		? yield* legacy('lookupClient', () =>
-				lookupClient.call(helpers, clientId),
+		? yield* withDeadline(
+				{ label: 'lookupClient', timeoutMs: Number.POSITIVE_INFINITY },
+				() => lookupClient.call(helpers, clientId),
 			).pipe(Effect.orElseSucceed(() => null))
 		: null
 	cache.set(clientId, client)

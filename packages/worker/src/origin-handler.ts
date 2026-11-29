@@ -1,7 +1,7 @@
 // effect-edge: Cloudflare Worker and OAuth provider callbacks
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import {
 	outbound,
 	outboundCause,
@@ -140,6 +140,21 @@ const loadLegacyMcpFetch = isolateMemo(() =>
 			MCP.serve(mcpResourcePath, { binding: 'MCP_OBJECT' })
 				.fetch as LegacyMcpFetch,
 	),
+)
+const loadAgentIdentityEndpoint = isolateMemo(
+	() => import('#worker/agent-registration/identity-endpoint.ts'),
+)
+const loadDeviceAuthorizationEndpoint = isolateMemo(
+	() => import('#worker/oauth-device/authorization-endpoint.ts'),
+)
+const loadDeviceDiscovery = isolateMemo(
+	() => import('#worker/oauth-device/discovery.ts'),
+)
+const loadAgentClaimTokenGrant = isolateMemo(
+	() => import('#worker/agent-registration/token-grant.ts'),
+)
+const loadDeviceTokenGrant = isolateMemo(
+	() => import('#worker/oauth-device/token-grant.ts'),
 )
 
 function shouldApplyLongLivedAssetCaching(pathname: string, env: Env) {
@@ -327,10 +342,10 @@ const handleAppRoutes = Effect.fn('originHandler.handleAppRoutes')(function* (
 			{ timeout: Duration.infinity },
 		).pipe(Effect.orElseSucceed(() => ({})))) as Record<string, unknown>
 		const protection = yield* verifyPublicFormProtection({
-				env,
-				request,
-				body: typeof body === 'object' && body !== null ? body : {},
-			})
+			env,
+			request,
+			body: typeof body === 'object' && body !== null ? body : {},
+		})
 		if (!protection.ok) {
 			// The clone was the only branch we read. Drain the original
 			// before returning so workerd does not keep a teed body
@@ -359,8 +374,13 @@ const handleAppRoutes = Effect.fn('originHandler.handleAppRoutes')(function* (
 				runEdge(
 					loadLegacyMcpFetch().pipe(
 						Effect.flatMap((fetchLegacy) =>
-							legacy('fetchLegacyMcp', () =>
-								Promise.resolve(fetchLegacy(mcpRequest, mcpEnv, mcpContext)),
+							withDeadline(
+								{
+									label: 'fetchLegacyMcp',
+									timeoutMs: Number.POSITIVE_INFINITY,
+								},
+								() =>
+									Promise.resolve(fetchLegacy(mcpRequest, mcpEnv, mcpContext)),
 							),
 						),
 					),
@@ -492,13 +512,11 @@ const handleAppRoutes = Effect.fn('originHandler.handleAppRoutes')(function* (
 		}
 	}
 
-	return yield* legacy('handleRequest', () =>
-		handleRequest(request, env, ctx),
-	).pipe(
-		Effect.flatMap((response) =>
-			Effect.isEffect(response) ? response : Effect.succeed(response),
-		),
-	)
+	return yield* outbound(
+		'originHandler.handleRequest',
+		() => handleRequest(request, env, ctx),
+		{ timeout: Duration.infinity },
+	).pipe(Effect.mapError(outboundCause))
 })
 
 // Endpoints, scopes, TTLs, CIMD, resource, and onError live in
@@ -512,22 +530,27 @@ const mcpApiHandler = {
 	fetch(request: Request, env: Env, ctx: ExecutionContext) {
 		return runEdge(
 			handleMcpRequest({
-					request,
-					env,
-					ctx,
-					fetchMcp: (mcpRequest, mcpEnv, mcpContext) =>
-						runEdge(
-							loadLegacyMcpFetch().pipe(
-								Effect.flatMap((fetchLegacy) =>
-									legacy('fetchLegacyMcp', () =>
+				request,
+				env,
+				ctx,
+				fetchMcp: (mcpRequest, mcpEnv, mcpContext) =>
+					runEdge(
+						loadLegacyMcpFetch().pipe(
+							Effect.flatMap((fetchLegacy) =>
+								withDeadline(
+									{
+										label: 'fetchLegacyMcp',
+										timeoutMs: Number.POSITIVE_INFINITY,
+									},
+									() =>
 										Promise.resolve(
 											fetchLegacy(mcpRequest, mcpEnv, mcpContext),
 										),
-									),
 								),
 							),
 						),
-				}),
+					),
+			}),
 		)
 	},
 } satisfies ExportedHandler<Env>
@@ -760,7 +783,9 @@ const readRequestTextUpTo = Effect.fn('origin.readRequestTextUpTo')(function* (
 			duration: deadlineMs,
 			orElse: () => cancel.pipe(Effect.as(null)),
 		}),
-		Effect.ensuring(Effect.ignore(Effect.try(() => reader.releaseLock()))),
+		Effect.onExit(() =>
+			Effect.try(() => reader.releaseLock()).pipe(Effect.ignore),
+		),
 	)
 })
 
@@ -936,7 +961,7 @@ const workerHandler = {
 	email(message: ForwardableEmailMessage, env: Env, ctx: ExecutionContext) {
 		return runEdge(
 			runWithDynamicWorkerEvaluationBudget(() =>
-				handleInboundEmail(message, env, ctx),
+				handleInboundEmail(message, env, ctx).pipe(Effect.asVoid),
 			),
 		)
 	},
@@ -957,14 +982,12 @@ const fetchWithDynamicWorkerBudget = Effect.fn(
 	if (isLocalDevRequest(env, url)) {
 		yield* ensureLocalCliClientRegistration(env, url.origin)
 		if (isLocalDevApiRequest(env, url)) {
-			return yield* legacy('handleLocalDevApiRequest', () =>
-				handleLocalDevApiRequest({
-					request,
-					env,
-					ctx,
-					appOrigin: url.origin,
-				}),
-			)
+			return yield* handleLocalDevApiRequest({
+				request,
+				env,
+				ctx,
+				appOrigin: url.origin,
+			})
 		}
 	}
 
@@ -978,7 +1001,10 @@ const fetchWithDynamicWorkerBudget = Effect.fn(
 	if (nonCanonicalHost) {
 		// Workers tests and any custom hostname that reaches this script
 		// (instead of the runtime Worker) still need the verified mapping.
-		const customHostname = yield* resolveVerifiedCustomHostnameIfEnabled(request, env)
+		const customHostname = yield* resolveVerifiedCustomHostnameIfEnabled(
+			request,
+			env,
+		)
 		if (!customHostname) return nonCanonicalHost
 		// Custom hosts are not in the sync runtime-ownership predicate (D1).
 		// When the binding exists, forward wholesale so handoff HMAC and
@@ -1004,16 +1030,22 @@ const fetchWithDynamicWorkerBudget = Effect.fn(
 	// Host isolation for hosted package apps before first-party surfaces,
 	// including the public `.git` proxy (which must also stay ahead of the
 	// anonymous HTML edge cache).
-	const packageAppOriginResponse = yield* handlePackageAppOriginRequest(request, env, ctx)
+	const packageAppOriginResponse = yield* handlePackageAppOriginRequest(
+		request,
+		env,
+		ctx,
+	)
 	if (packageAppOriginResponse) return packageAppOriginResponse
 
 	// Public package `.git` smart HTTP must run before the anonymous HTML edge
 	// cache: `/@owner/pkg.git` can otherwise match the community package route
 	// matcher as a visibility-gated HTML path.
 	if (isPublicPackageGitHttpRequest(url.pathname)) {
-		const gitResponse = yield* handlePublicPackageGitHttpRequest(request, env, (promise) =>
-				ctx.waitUntil(promise),
-			)
+		const gitResponse = yield* handlePublicPackageGitHttpRequest(
+			request,
+			env,
+			(promise) => ctx.waitUntil(promise),
+		)
 		if (gitResponse) return gitResponse
 	}
 
@@ -1033,7 +1065,11 @@ const handleOriginAppFetch = Effect.fn('originHandler.handleOriginAppFetch')(
 		// Host isolation for hosted package apps runs before every other route:
 		// nothing first-party may be reachable on the package-app origin, and the
 		// app origin must not execute package code once that origin is configured.
-		const packageAppOriginResponse = yield* handlePackageAppOriginRequest(request, env, ctx)
+		const packageAppOriginResponse = yield* handlePackageAppOriginRequest(
+			request,
+			env,
+			ctx,
+		)
 		if (packageAppOriginResponse) return packageAppOriginResponse
 
 		if (isWebhookIngressRequest(url.pathname)) {
@@ -1158,33 +1194,25 @@ const handleOriginAppFetch = Effect.fn('originHandler.handleOriginAppFetch')(
 		let mcpPeekCloned = false
 		return yield* Effect.gen(function* () {
 			if (url.pathname === oauthPaths.agentIdentity) {
-				const { handleAgentIdentityRequest } = yield* legacy(
-					'originHandler.load.identity-endpoint.ts',
-					() => import('#worker/agent-registration/identity-endpoint.ts'),
-				)
+				const { handleAgentIdentityRequest } =
+					yield* loadAgentIdentityEndpoint()
 				return yield* handleAgentIdentityRequest(request, env)
 			}
 			if (url.pathname === oauthPaths.agentIdentityClaim) {
-				const { handleAgentClaimRestartRequest } = yield* legacy(
-					'originHandler.load.identity-endpoint.ts',
-					() => import('#worker/agent-registration/identity-endpoint.ts'),
-				)
+				const { handleAgentClaimRestartRequest } =
+					yield* loadAgentIdentityEndpoint()
 				return yield* handleAgentClaimRestartRequest(request, env)
 			}
 			if (url.pathname === oauthPaths.deviceAuthorization) {
-				const { handleDeviceAuthorizationRequest } = yield* legacy(
-					'originHandler.load.authorization-endpoint.ts',
-					() => import('#worker/oauth-device/authorization-endpoint.ts'),
-				)
+				const { handleDeviceAuthorizationRequest } =
+					yield* loadDeviceAuthorizationEndpoint()
 				return yield* handleDeviceAuthorizationRequest(request, env)
 			}
 			if (url.pathname === oauthPaths.discovery && request.method === 'GET') {
-				const { withDeviceGrantDiscovery } = yield* legacy(
-					'originHandler.load.discovery.ts',
-					() => import('#worker/oauth-device/discovery.ts'),
-				)
-				const discovery = yield* legacy('oauthProvider.fetch', () =>
-					oauthProvider.fetch(request, env, ctx),
+				const { withDeviceGrantDiscovery } = yield* loadDeviceDiscovery()
+				const discovery = yield* withDeadline(
+					{ label: 'oauthProvider.fetch', timeoutMs: Number.POSITIVE_INFINITY },
+					() => oauthProvider.fetch(request, env, ctx),
 				)
 				return yield* withDeviceGrantDiscovery(request, env, discovery)
 			}
@@ -1192,58 +1220,59 @@ const handleOriginAppFetch = Effect.fn('originHandler.handleOriginAppFetch')(
 				const internalGrant = yield* readInternalTokenGrantForm(request)
 				if (internalGrant?.grantType === agentClaimGrantType) {
 					yield* discardUnreadRequestBody(request)
-					const { handleAgentClaimTokenRequest } = yield* legacy(
-						'originHandler.load.token-grant.ts',
-						() => import('#worker/agent-registration/token-grant.ts'),
-					)
+					const { handleAgentClaimTokenRequest } =
+						yield* loadAgentClaimTokenGrant()
 					return yield* handleAgentClaimTokenRequest({
-							request,
-							env,
-							form: internalGrant.form,
-						})
+						request,
+						env,
+						form: internalGrant.form,
+					})
 				}
 				const deviceForm = internalGrant?.form ?? null
 				if (deviceForm) {
 					yield* discardUnreadRequestBody(request)
-					const { handleDeviceCodeTokenRequest } = yield* legacy(
-						'originHandler.load.token-grant.ts',
-						() => import('#worker/oauth-device/token-grant.ts'),
-					)
+					const { handleDeviceCodeTokenRequest } = yield* loadDeviceTokenGrant()
 					const fetchProvider = (providerRequest: Request) =>
 						oauthProvider.fetch(providerRequest, env, ctx)
 					const result = yield* handleDeviceCodeTokenRequest({
-							request,
-							env,
-							form: deviceForm,
-							fetchProvider,
-						})
+						request,
+						env,
+						form: deviceForm,
+						fetchProvider,
+					})
 					if ('response' in result) return result.response
 					const { response, grantType } = yield* handleMcpOAuthTokenRequest({
-								request: result.providerRequest,
-								env,
-								fetchProvider,
-							})
-					return yield* enrichOAuthTokenResponse(result.providerRequest, response, env, {
+						request: result.providerRequest,
+						env,
+						fetchProvider,
+					})
+					return yield* enrichOAuthTokenResponse(
+						result.providerRequest,
+						response,
+						env,
+						{
 							grantType,
-						})
+						},
+					)
 				}
 				const { response, grantType } = yield* handleMcpOAuthTokenRequest({
-							request,
-							env,
-							fetchProvider: (providerRequest) =>
-								oauthProvider.fetch(providerRequest, env, ctx),
-						})
+					request,
+					env,
+					fetchProvider: (providerRequest) =>
+						oauthProvider.fetch(providerRequest, env, ctx),
+				})
 				return yield* enrichOAuthTokenResponse(request, response, env, {
-						grantType,
-					})
+					grantType,
+				})
 			}
 			if (isMcpResourceOwnedPath(url.pathname) && request.method === 'POST') {
 				const peeked = yield* peekMcpJsonRpcRequestIds(request)
 				mcpPeek = peeked.peek
 				mcpPeekCloned = peeked.cloned
 			}
-			return yield* legacy('oauthProvider.fetch', () =>
-				oauthProvider.fetch(request, env, ctx),
+			return yield* withDeadline(
+				{ label: 'oauthProvider.fetch', timeoutMs: Number.POSITIVE_INFINITY },
+				() => oauthProvider.fetch(request, env, ctx),
 			)
 		}).pipe(
 			Effect.catchCause((cause) =>

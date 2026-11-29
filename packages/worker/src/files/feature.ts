@@ -1,4 +1,4 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { isolateMemo } from '#worker/isolate-memo.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
@@ -22,7 +22,11 @@ export const fileLinkEnabled = Effect.fn('files.fileLinkEnabled')(function* (
 ) {
 	return (
 		filesWorkspaceOverride(env) ??
-		(yield* isFeatureEnabledForAnonymousOrg(env.APP_DB, 'files-workspace', orgId))
+		(yield* isFeatureEnabledForAnonymousOrg(
+			env.APP_DB,
+			'files-workspace',
+			orgId,
+		))
 	)
 })
 
@@ -43,14 +47,18 @@ export const fileCollaborationEnabled = Effect.fn(
 	).pipe(Effect.mapError(outboundCause))
 	if (!user) return false
 	return yield* getFeatureFlagEvaluationsForUser(env.APP_DB, user.id, {
-			orgId: request.org.id,
-		}).pipe(
+		orgId: request.org.id,
+	}).pipe(
 		Effect.map((flags) => flags['files-workspace'].enabled),
 		Effect.catchCause(() => Effect.succeed(false)),
 	)
 })
 
 /** Root file visibility is a workspace policy, not a change to unrelated authorization. */
+const loadAuthorize = isolateMemo(
+	() => import('#worker/authorization/authorize.ts'),
+)
+
 export const fileEffectivePermissions = Effect.fn(
 	'files.fileEffectivePermissions',
 )(function* (
@@ -60,10 +68,7 @@ export const fileEffectivePermissions = Effect.fn(
 	collaborationEnabled: () => Effect.Effect<boolean, unknown> = () =>
 		fileCollaborationEnabled(env, request),
 ) {
-	const { computeEffectivePermissions } = yield* legacy(
-		'files.loadAuthorize',
-		() => import('#worker/authorization/authorize.ts'),
-	)
+	const { computeEffectivePermissions } = yield* loadAuthorize()
 	const effective = yield* computeEffectivePermissions({ env, request })
 	return request.membership?.role === 'member' &&
 		(yield* collaborationEnabled())

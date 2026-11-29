@@ -1,3 +1,4 @@
+// effect-migration: needs packages/worker/src/app/package-app-origin.ts:dispatchPackageAppOriginRequest compose the timed custom-host lookup so first-party requests can reach CLI metadata
 import { exports } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import {

@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { readFileSync } from 'node:fs'
 import { expect, test, vi } from 'vitest'
 
@@ -10,13 +11,14 @@ const mockModule = vi.hoisted(() => ({
 }))
 
 vi.mock('./mcp/capabilities/registry.ts', () => ({
-	getStaticRegistry: async () => ({
-		capabilitySpecs: {
-			example_capability: {
-				name: 'example_capability',
+	getStaticRegistry: () =>
+		Effect.succeed({
+			capabilitySpecs: {
+				example_capability: {
+					name: 'example_capability',
+				},
 			},
-		},
-	}),
+		}),
 }))
 
 vi.mock('./mcp/capabilities/capability-reindex.ts', () => ({
@@ -60,8 +62,8 @@ function mockSteps(steps: Partial<Record<keyof typeof phaseMocks, unknown>>) {
 	for (const [phase, step] of Object.entries(steps)) {
 		const mock = phaseMocks[phase as keyof typeof phaseMocks]
 		if (step === undefined) continue
-		if (step instanceof Error) mock.mockRejectedValue(step)
-		else mock.mockResolvedValue(step)
+		if (step instanceof Error) mock.mockReturnValue(Effect.fail(step))
+		else mock.mockReturnValue(Effect.succeed(step))
 	}
 }
 

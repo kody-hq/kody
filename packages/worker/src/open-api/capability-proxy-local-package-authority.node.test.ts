@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -42,14 +43,15 @@ vi.mock('#worker/storage-runner.ts', () => ({
 }))
 
 vi.mock('#worker/credentials/resolve-credential.ts', () => ({
-	resolveCredential: async () => ({
-		ref: 'owned-secret-ref',
-		name: 'client-token',
-		alias: 'client-token',
-		scope: 'user',
-		packageId: 'owned-package',
-		kodyId: 'owned-package',
-	}),
+	resolveCredential: () =>
+		Effect.succeed({
+			ref: 'owned-secret-ref',
+			name: 'client-token',
+			alias: 'client-token',
+			scope: 'user',
+			packageId: 'owned-package',
+			kodyId: 'owned-package',
+		}),
 }))
 
 const mcpToolCalls = vi.hoisted(
@@ -65,71 +67,73 @@ const homeServer = vi.hoisted(() => ({
 
 vi.mock('#worker/mcp-client/hub-client.ts', () => ({
 	createMcpClientHubClient: () => ({
-		refreshServer: async (input: { serverId: string }) => {
-			homeServer.refreshes.push(input.serverId)
-			homeServer.refreshed = homeServer.refreshState === 'ready'
-			return { state: homeServer.refreshState, toolCount: 2, error: null }
-		},
+		refreshServer: (input: { serverId: string }) =>
+			Effect.sync(() => {
+				homeServer.refreshes.push(input.serverId)
+				homeServer.refreshed = homeServer.refreshState === 'ready'
+				return { state: homeServer.refreshState, toolCount: 2, error: null }
+			}),
 	}),
 }))
 
 vi.mock('#mcp/run-kody-registry.ts', () => ({
-	buildKodyFns: async () => ({}),
+	buildKodyFns: () => Effect.succeed({}),
 	createWorkflowTools: () => ({ create: async () => null }),
-	buildKodyToolContext: async (
+	buildKodyToolContext: (
 		_env: unknown,
 		_callerContext: unknown,
 		options?: { localPackageStamp?: unknown },
-	) => ({
-		mcpServers: [
-			{
-				name: 'home',
-				serverId: 'home-server',
-				status: {
-					state: 'ready',
-					connected: true,
-					toolCount: 1,
-					message: 'connected',
-					unavailableMessage: 'unavailable',
+	) =>
+		Effect.succeed({
+			mcpServers: [
+				{
+					name: 'home',
+					serverId: 'home-server',
+					status: {
+						state: 'ready',
+						connected: true,
+						toolCount: 1,
+						message: 'connected',
+						unavailableMessage: 'unavailable',
+					},
+					capabilities: [
+						{ name: 'lights_on', dispatchName: 'mcphomelights_on' },
+						...(homeServer.refreshed
+							? [{ name: 'play_video', dispatchName: 'mcphomeplay_video' }]
+							: []),
+					],
 				},
-				capabilities: [
-					{ name: 'lights_on', dispatchName: 'mcphomelights_on' },
-					...(homeServer.refreshed
-						? [{ name: 'play_video', dispatchName: 'mcphomeplay_video' }]
-						: []),
-				],
-			},
-			{
-				name: 'fresh',
-				serverId: 'fresh-server',
-				status: {
-					state: 'ready',
-					connected: true,
-					toolCount: 0,
-					message: 'connected',
-					unavailableMessage: 'unavailable',
+				{
+					name: 'fresh',
+					serverId: 'fresh-server',
+					status: {
+						state: 'ready',
+						connected: true,
+						toolCount: 0,
+						message: 'connected',
+						unavailableMessage: 'unavailable',
+					},
+					capabilities: homeServer.refreshed
+						? [{ name: 'first_tool', dispatchName: 'mcpfreshfirst_tool' }]
+						: [],
 				},
-				capabilities: homeServer.refreshed
-					? [{ name: 'first_tool', dispatchName: 'mcpfreshfirst_tool' }]
-					: [],
+			],
+			tools: {
+				...(homeServer.refreshed
+					? { 'mcp:fresh:first_tool': async () => ({ first: true }) }
+					: {}),
+				...(homeServer.refreshed
+					? { 'mcp:home:play_video': async () => ({ playing: true }) }
+					: {}),
+				'mcp:home:lights_on': async (args: unknown) => {
+					mcpToolCalls.push({
+						localPackageStamp: options?.localPackageStamp ?? null,
+						args,
+					})
+					return { ok: true }
+				},
 			},
-		],
-		tools: {
-			...(homeServer.refreshed
-				? { 'mcp:fresh:first_tool': async () => ({ first: true }) }
-				: {}),
-			...(homeServer.refreshed
-				? { 'mcp:home:play_video': async () => ({ playing: true }) }
-				: {}),
-			'mcp:home:lights_on': async (args: unknown) => {
-				mcpToolCalls.push({
-					localPackageStamp: options?.localPackageStamp ?? null,
-					args,
-				})
-				return { ok: true }
-			},
-		},
-	}),
+		}),
 }))
 
 const authorityStamps = vi.hoisted(() => [] as Array<unknown>)
@@ -200,7 +204,7 @@ function createContext(db: D1Database): ApiInvocationContext {
 		env: testEnv(db),
 		callerContext: { ...callerContext, user: callerContext.user },
 		principal: { kind: 'mcp' },
-		getFeatureFlags: async () => everyFeatureFlag(false),
+		getFeatureFlags: () => Effect.succeed(everyFeatureFlag(false)),
 	}
 }
 
@@ -214,18 +218,20 @@ async function bindingFor(
 	overrides: { actor?: string | null; now?: number } = {},
 ) {
 	const { callerContext } = createContext(db)
-	return await signLocalExecutePackageBinding({
-		env: testEnv(db),
-		packageId,
-		subject: {
-			org: ownerIdFromCaller(callerContext),
-			actor:
-				overrides.actor === undefined
-					? (callerContext.request?.actor?.userId ?? null)
-					: overrides.actor,
-		},
-		...(overrides.now === undefined ? {} : { now: overrides.now }),
-	})
+	return await Effect.runPromise(
+		signLocalExecutePackageBinding({
+			env: testEnv(db),
+			packageId,
+			subject: {
+				org: ownerIdFromCaller(callerContext),
+				actor:
+					overrides.actor === undefined
+						? (callerContext.request?.actor?.userId ?? null)
+						: overrides.actor,
+			},
+			...(overrides.now === undefined ? {} : { now: overrides.now }),
+		}),
+	)
 }
 
 async function packageStorageGet(db: D1Database, packageId: string) {

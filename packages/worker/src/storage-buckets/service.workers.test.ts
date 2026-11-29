@@ -128,11 +128,13 @@ test('missing repo-session inventory reconciliation registers only active sessio
 	]) {
 		await index.insertSession({ ownerId: userId, row })
 	}
-	await replaceRepoSessionDueOwner({
-		db: env.APP_DB,
-		userId,
-		dueAt: '2099-01-01T00:00:00.000Z',
-	})
+	await Effect.runPromise(
+		replaceRepoSessionDueOwner({
+			db: env.APP_DB,
+			userId,
+			dueAt: '2099-01-01T00:00:00.000Z',
+		}),
+	)
 	// Pre-existing inventory row: reconciliation must not duplicate or touch it.
 	await env.APP_DB.prepare(
 		`INSERT INTO user_storage_buckets (

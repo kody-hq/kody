@@ -1,3 +1,5 @@
+// effect-migration: needs packages/worker/src/test-support/open-api-http.ts:createOpenApiTestHarness run mintApiToken before reading the bearer token in mint
+import * as Effect from 'effect/Effect'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import {
 	personalOrgId,
@@ -113,15 +115,17 @@ async function createApiWithExhaustedOutboundMeter() {
 		day: utcDayKey(now),
 		count: planLimits.free.maxOutboundFetchesPerDay,
 	})
-	const { token } = await mintApiToken({
-		db: api.db,
-		userId: api.userId,
-		name: 'local-execute',
-		scopes: ['org:execute', 'package:execute'],
-		idleTtlSeconds: apiTokenLifetimeAliases.short.idleTtlSeconds,
-		maxLifetimeSeconds: apiTokenLifetimeAliases.short.maxLifetimeSeconds,
-		createdVia: 'mcp-api',
-	})
+	const { token } = await Effect.runPromise(
+		mintApiToken({
+			db: api.db,
+			userId: api.userId,
+			name: 'local-execute',
+			scopes: ['org:execute', 'package:execute'],
+			idleTtlSeconds: apiTokenLifetimeAliases.short.idleTtlSeconds,
+			maxLifetimeSeconds: apiTokenLifetimeAliases.short.maxLifetimeSeconds,
+			createdVia: 'mcp-api',
+		}),
+	)
 	return { api, token }
 }
 

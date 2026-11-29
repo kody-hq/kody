@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -16,17 +17,20 @@ const usedBytes = 22_900_000
 
 vi.mock('#worker/entitlements/service.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof EntitlementsService>()
-	return { ...actual, readStorageBytesFromUserMeter: async () => usedBytes }
+	return {
+		...actual,
+		readStorageBytesFromUserMeter: () => Effect.succeed(usedBytes),
+	}
 })
 
 vi.mock('#worker/storage-buckets/service.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof StorageBucketsService>()
 	return {
 		...actual,
-		listUserStorageBucketEstimates: async () => [],
-		registerStorageBucket: async () => undefined,
-		recordStorageBucketEstimate: async () => undefined,
-		maybeRefreshStorageBucketEstimate: async () => undefined,
+		listUserStorageBucketEstimates: () => Effect.succeed([]),
+		registerStorageBucket: () => Effect.void,
+		recordStorageBucketEstimate: () => Effect.void,
+		maybeRefreshStorageBucketEstimate: () => Effect.void,
 	}
 })
 
@@ -120,14 +124,16 @@ async function setFromLocalRun(teamPlan: 'free' | 'pro') {
 	const { env, writeLimits } = createEnv(db)
 	const callerContext = memberInTeamOrg()
 	expect(ownerIdFromCaller(callerContext)).toBe(teamOrgId)
-	const binding = await signLocalExecutePackageBinding({
-		env,
-		packageId,
-		subject: {
-			org: ownerIdFromCaller(callerContext),
-			actor: callerContext.request?.actor?.userId ?? null,
-		},
-	})
+	const binding = await Effect.runPromise(
+		signLocalExecutePackageBinding({
+			env,
+			packageId,
+			subject: {
+				org: ownerIdFromCaller(callerContext),
+				actor: callerContext.request?.actor?.userId ?? null,
+			},
+		}),
+	)
 	const tools = await runEdge(
 		createCapabilityProxyPackageHostTools({
 			env,

@@ -297,8 +297,11 @@ export const checkD1ReplicaReadsAndAlert = Effect.fn(
 		windowEnd,
 	}
 	const totals = yield* queryAnalyticsEngineSql<
-			Parameters<typeof parseD1ReplicaReadTotals>[0][number]
-		>({ ...query, query: buildD1ReplicaReadTotalsQuery(window) }).pipe(Effect.map(parseD1ReplicaReadTotals), Effect.result)
+		Parameters<typeof parseD1ReplicaReadTotals>[0][number]
+	>({ ...query, query: buildD1ReplicaReadTotalsQuery(window) }).pipe(
+		Effect.map(parseD1ReplicaReadTotals),
+		Effect.result,
+	)
 	if (Result.isFailure(totals)) {
 		console.warn('d1-replica-read-alert-query-failed', totals.failure)
 		return { status: 'skipped', reason: 'query_failed' }
@@ -344,8 +347,8 @@ export const checkD1ReplicaReadsAndAlert = Effect.fn(
 	}
 
 	const colos = yield* queryAnalyticsEngineSql<
-			Parameters<typeof parseD1ReplicaReadColos>[0][number]
-		>({ ...query, query: buildD1ReplicaReadColoQuery(window) }).pipe(
+		Parameters<typeof parseD1ReplicaReadColos>[0][number]
+	>({ ...query, query: buildD1ReplicaReadColoQuery(window) }).pipe(
 		Effect.map(parseD1ReplicaReadColos),
 		Effect.catch((error) =>
 			Effect.sync(() => {
@@ -367,24 +370,24 @@ export const checkD1ReplicaReadsAndAlert = Effect.fn(
 		windowEnd,
 	})
 	const notified = yield* dispatchAdminPackageSubscriptionEvent({
-			env: input.env,
-			baseUrl: getAppBaseUrl({ env: input.env }),
-			topic: d1ReplicaReadAlertTopic,
-			getParams: () => event as unknown as Record<string, unknown>,
-			source: 'd1-replica-read-alert',
-			buildIdempotencyKey: (savedPackage) =>
-				`d1-replica-alert:${event.incident_key}:${event.observed_at}:${savedPackage.id}`,
-			actorTokenId: 'internal:d1-replica-read-alert-subscriptions',
-			// The kody org's @kody/kody-factory turns the event into a card.
-			additionalOwnerIds: firstPartyOrgIds(input.env),
-		}).pipe(Effect.result)
+		env: input.env,
+		baseUrl: getAppBaseUrl({ env: input.env }),
+		topic: d1ReplicaReadAlertTopic,
+		getParams: () => event as unknown as Record<string, unknown>,
+		source: 'd1-replica-read-alert',
+		buildIdempotencyKey: (savedPackage) =>
+			`d1-replica-alert:${event.incident_key}:${event.observed_at}:${savedPackage.id}`,
+		actorTokenId: 'internal:d1-replica-read-alert-subscriptions',
+		// The kody org's @kody/kody-factory turns the event into a card.
+		additionalOwnerIds: firstPartyOrgIds(input.env),
+	}).pipe(Effect.result)
 	if (Result.isFailure(notified)) {
 		console.warn('d1-replica-read-alert-notification-failed', notified.failure)
 		return { status: 'skipped', reason: 'notify_failed' }
 	}
 	const delivered = notified.success.some(
-		(response: Response | null) =>
-			response && response.status >= 200 && response.status < 400,
+		(response) =>
+			response !== null && response.status >= 200 && response.status < 400,
 	)
 	if (!delivered) {
 		console.warn(

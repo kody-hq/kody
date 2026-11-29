@@ -33,10 +33,10 @@ export const searchToolOperationDefinition: NativeApiOperationDefinition = {
 	) {
 		const args = parseNativeInput(searchToolHttpInputSchema, params)
 		const result = yield* runSearchTool({
-				env: ctx.env,
-				callerContext: ctx.callerContext,
-				args,
-			})
-		return { ...result, isError: result.isError ?? false }
+			env: ctx.env,
+			callerContext: ctx.callerContext,
+			args,
+		})
+		return { ...result, isError: 'isError' in result ? result.isError : false }
 	}),
 }

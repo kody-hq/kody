@@ -1,3 +1,5 @@
+// effect-migration: needs packages/worker/src/app/package-app-origin.ts:dispatchPackageAppOriginRequest compose the timed profile-app lookup directly instead of supplying a Promise to pushServerTiming
+// effect-migration: needs packages/worker/src/app/package-app-owner.ts:resolvePackageAppOrgOwnerByHandle run the cached owner lookup before passing org.userId to the saved package query
 import {
 	applyD1Migrations,
 	createExecutionContext,

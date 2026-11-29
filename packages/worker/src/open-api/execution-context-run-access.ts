@@ -1,5 +1,3 @@
-// effect-edge: the request-aware run access cache loads through a Promise callback
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
 import {
@@ -30,16 +28,20 @@ type RunAccessLease = {
 }
 
 type RequesterContext = NonNullable<
-	Awaited<ReturnType<typeof buildMcpUserContextFromGrantProps>>
+	Effect.Success<ReturnType<typeof buildMcpUserContextFromGrantProps>>
 >
 
 export type ExecutionContextRunAccess =
 	| {
 			ok: true
 			authContext: RequesterContext
-			orgBinding: NonNullable<Awaited<ReturnType<typeof loadOrgBindingForOrg>>>
-			context: NonNullable<Awaited<ReturnType<typeof getExecutionContext>>>
-			profileChain: Awaited<ReturnType<typeof loadProfileChain>> | null
+			orgBinding: NonNullable<
+				Effect.Success<ReturnType<typeof loadOrgBindingForOrg>>
+			>
+			context: NonNullable<
+				Effect.Success<ReturnType<typeof getExecutionContext>>
+			>
+			profileChain: Effect.Success<ReturnType<typeof loadProfileChain>> | null
 	  }
 	| { ok: false; reason: 'requester' | 'org' | 'context' }
 
@@ -62,7 +64,9 @@ const readRunAccess = Effect.fn('open-api.readRunAccess')(function* (
 	env: Env,
 	lease: RunAccessLease,
 ): Effect.fn.Return<ExecutionContextRunAccess, unknown> {
-	const authContext = yield* buildMcpUserContextFromGrantProps(env, { userId: lease.requester.userId })
+	const authContext = yield* buildMcpUserContextFromGrantProps(env, {
+		userId: lease.requester.userId,
+	})
 	if (!authContext || authContext.suspended || !authContext.emailVerified) {
 		return { ok: false, reason: 'requester' }
 	}
@@ -75,16 +79,16 @@ const readRunAccess = Effect.fn('open-api.readRunAccess')(function* (
 	)
 	if (!orgBinding || !context) return { ok: false, reason: 'org' }
 	const access = yield* loadContextAccess(env.APP_DB, context, {
-			userId: authContext.user.userId,
-			orgId: lease.orgId,
-		})
+		userId: authContext.user.userId,
+		orgId: lease.orgId,
+	})
 	if (!access.usable) return { ok: false, reason: 'context' }
 	const profileId = lease.profileId
 	const profileChain = profileId
 		? yield* loadProfileChain(env.APP_DB, {
-					orgId: lease.orgId,
-					profileId,
-				})
+				orgId: lease.orgId,
+				profileId,
+			})
 		: null
 	return { ok: true, authContext, orgBinding, context, profileChain }
 })
@@ -102,9 +106,9 @@ export const loadExecutionContextRunAccess = Effect.fn(
 ): Effect.fn.Return<ExecutionContextRunAccess, unknown> {
 	const cacheKey = runAccessCacheKey(lease)
 	const access = yield* runAccessCache.getOrCreate({
-			cacheKey,
-			create: () => runEdge(readRunAccess(env, lease)),
-		})
+		cacheKey,
+		create: () => readRunAccess(env, lease),
+	})
 	if (!access.ok) {
 		runAccessCache.delete(cacheKey)
 		return access

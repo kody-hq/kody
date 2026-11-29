@@ -1,7 +1,7 @@
 import * as Cause from 'effect/Cause'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import * as Effect from 'effect/Effect'
 
 type MaintenanceResult = Record<string, unknown> & { ok?: never }
@@ -23,13 +23,11 @@ export class MaintenanceClientError extends Error {
 	}
 }
 
-type SecretMaintenanceRequestInput = {
+type SecretMaintenanceRequestInput<Run> = {
 	request: Request
 	secret: string | null | undefined
 	notConfiguredMessage: string
-	run: () =>
-		| Promise<MaintenanceResult>
-		| Effect.Effect<MaintenanceResult, unknown>
+	run: () => Run
 }
 
 function readBearerToken(request: Request) {
@@ -41,7 +39,11 @@ function readBearerToken(request: Request) {
 
 export const handleSecretMaintenanceRequest = Effect.fn(
 	'maintenance.handleSecretRequest',
-)(function* (input: SecretMaintenanceRequestInput) {
+)(function* <
+	Run extends
+		| Promise<MaintenanceResult>
+		| Effect.Effect<MaintenanceResult, unknown>,
+>(input: SecretMaintenanceRequestInput<Run>) {
 	if (input.request.method !== 'POST') {
 		return new Response('Method Not Allowed', { status: 405 })
 	}
@@ -52,18 +54,20 @@ export const handleSecretMaintenanceRequest = Effect.fn(
 	}
 
 	const bearer = readBearerToken(input.request)
-	if (
-		bearer === null ||
-		!(yield* timingSafeEqualString(bearer, secret))
-	) {
+	if (bearer === null || !(yield* timingSafeEqualString(bearer, secret))) {
 		return new Response('Unauthorized', { status: 401 })
 	}
 
 	return yield* Effect.suspend(() => {
-		const pending = input.run()
+		const pending:
+			| Promise<MaintenanceResult>
+			| Effect.Effect<MaintenanceResult, unknown> = input.run()
 		return Effect.isEffect(pending)
 			? pending
-			: legacy('maintenance.run', () => pending)
+			: withDeadline(
+					{ label: 'maintenance.run', timeoutMs: Number.POSITIVE_INFINITY },
+					() => pending,
+				)
 	}).pipe(
 		Effect.matchCause({
 			onSuccess: (result) => Response.json({ ...result, ok: true }),

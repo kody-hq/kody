@@ -1,3 +1,4 @@
+// effect-migration: needs packages/worker/src/orgs/soft-delete.ts:loadRestorableOrganizationBySlugForPerson run softDeletePurgeCutoffIso before binding the cutoff to D1
 import * as Effect from 'effect/Effect'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 /**
@@ -32,7 +33,6 @@ import { buildPackageJobId } from '#worker/jobs/package-job-id.ts'
 import { upsertGrant } from '#worker/orgs/access-writes.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
-import type { PackageInvocationResponse } from '#worker/package-invocations/common.ts'
 import type * as IdempotentModuleInvocation from '#worker/package-invocations/idempotent-module-invocation.ts'
 import type * as ModuleArtifacts from '#worker/package-invocations/module-artifacts.ts'
 import { dispatchAdminPackageSubscriptionEvent } from '#worker/package-invocations/admin-package-subscriptions.ts'
@@ -124,11 +124,13 @@ vi.mock(
 			input: Parameters<typeof runSavedPackageModuleOnce>[0],
 		) =>
 			(
-				await runSavedPackageModuleOnce({
-					...input,
-					idempotencyKey: null,
-					invocationId: null,
-				})
+				await Effect.runPromise(
+					runSavedPackageModuleOnce({
+						...input,
+						idempotencyKey: null,
+						invocationId: null,
+					}),
+				)
 			).response,
 	}),
 )
@@ -168,11 +170,13 @@ async function insertAccount(
 		)
 		.bind(input.username, input.email, now, stableUserId)
 		.run()
-	await provisionPersonalOrg(db, {
-		stableUserId,
-		username: input.username,
-		createdAt: now,
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId,
+			username: input.username,
+			createdAt: now,
+		}),
+	)
 	return personIdFromStored(stableUserId)
 }
 
@@ -198,15 +202,13 @@ async function setup() {
 		email: 'cy@acme.example',
 		username: 'cy',
 	})
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await Effect.runPromise(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: ownerId,
 			audit: createTestOrgAuditWriter(),
 			slug: 'quillworks',
 			displayName: 'Acme',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const teamOrg = await db
@@ -237,28 +239,32 @@ async function setup() {
 		resourceType: 'package' | 'secret',
 		resourceId: string,
 	) =>
-		await upsertGrant({
-			db,
-			orgId,
-			subject: { type: 'user', id: subjectId },
-			preset: 'use',
-			permissions: null,
-			createdByUserId: ownerId,
-			audit: createTestOrgAuditWriter(),
-			...(resourceType === 'secret'
-				? {
-						resourceType: 'credential',
-						resourceId:
-							(
-								await findCredentialIdsByLegacyName(db, orgId, {
-									type: 'secret',
-									name: resourceId,
-								})
-							)[0] ?? '',
-						family: 'secret',
-					}
-				: { resourceType, resourceId }),
-		})
+		await Effect.runPromise(
+			upsertGrant({
+				db,
+				orgId,
+				subject: { type: 'user', id: subjectId },
+				preset: 'use',
+				permissions: null,
+				createdByUserId: ownerId,
+				audit: createTestOrgAuditWriter(),
+				...(resourceType === 'secret'
+					? {
+							resourceType: 'credential',
+							resourceId:
+								(
+									await Effect.runPromise(
+										findCredentialIdsByLegacyName(db, orgId, {
+											type: 'secret',
+											name: resourceId,
+										}),
+									)
+								)[0] ?? '',
+							family: 'secret',
+						}
+					: { resourceType, resourceId }),
+			}),
+		)
 	// Bea and Cy may run pkg-shared.
 	await grant(beaId, 'package', 'pkg-shared')
 	await grant(cyId, 'package', 'pkg-shared')
@@ -270,14 +276,16 @@ async function setup() {
 		...createInMemoryUserMeterEnv().env,
 		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
 	} as unknown as Env
-	await saveSecret({
-		env,
-		userId: orgId,
-		scope: 'user',
-		name: 'teamToken',
-		value: teamSecretValue,
-		audit: null,
-	})
+	await Effect.runPromise(
+		saveSecret({
+			env,
+			userId: orgId,
+			scope: 'user',
+			name: 'teamToken',
+			value: teamSecretValue,
+			audit: null,
+		}),
+	)
 	// Only Cy holds Use on the team secret.
 	await grant(cyId, 'secret', 'teamToken')
 
@@ -367,7 +375,7 @@ async function setup() {
 			},
 		})
 	let packageCode: PackageCode = (callerContext, packageId) =>
-		resolveTeamToken(callerContext.request, packageId)
+		Effect.runPromise(resolveTeamToken(callerContext.request, packageId))
 	mocks.runBundledModuleWithRegistry.mockImplementation(
 		async (
 			_env: Env,
@@ -481,30 +489,32 @@ async function setup() {
 		)
 
 	const sendEmail = (from: string, authResults = dmarcPass) =>
-		dispatchInboundEmailSubscriptionEvents({
-			env,
-			userId: orgId,
-			message: {
-				id: `message-${crypto.randomUUID()}`,
+		Effect.runPromise(
+			dispatchInboundEmailSubscriptionEvents({
+				env,
 				userId: orgId,
-				inboxId: 'inbox-acme',
-				fromAddress: from,
-				envelopeFrom: from,
-				toAddresses: ['team@acme.kody.example'],
-				ccAddresses: [],
-				replyToAddresses: [],
-				subject: 'Hello',
-				messageIdHeader: null,
-				inReplyToHeader: null,
-				references: [],
-				authResults,
-				processingStatus: 'stored',
-				classification: 'accepted',
-				classificationReason: null,
-				receivedAt: now,
-				createdAt: now,
-			} as never,
-		}) as Promise<Array<PackageInvocationResponse | null>>
+				message: {
+					id: `message-${crypto.randomUUID()}`,
+					userId: orgId,
+					inboxId: 'inbox-acme',
+					fromAddress: from,
+					envelopeFrom: from,
+					toAddresses: ['team@acme.kody.example'],
+					ccAddresses: [],
+					replyToAddresses: [],
+					subject: 'Hello',
+					messageIdHeader: null,
+					inReplyToHeader: null,
+					references: [],
+					authResults,
+					processingStatus: 'stored',
+					classification: 'accepted',
+					classificationReason: null,
+					receivedAt: now,
+					createdAt: now,
+				} as never,
+			}),
+		)
 
 	const deliverWebhook = (endpointId: string) =>
 		dispatchWebhookInvocation({
@@ -526,21 +536,25 @@ async function setup() {
 		request: RequestSource,
 		audience?: EnablementAudience,
 	) => {
-		const savedPackage = await getSavedPackageById(db, {
-			userId: orgId,
-			packageId: 'pkg-shared',
-		})
+		const savedPackage = await Effect.runPromise(
+			getSavedPackageById(db, {
+				userId: orgId,
+				packageId: 'pkg-shared',
+			}),
+		)
 		if (!savedPackage) throw new Error('Expected pkg-shared.')
-		return await invokePackageSubscription({
-			env,
-			baseUrl: 'https://kody.example',
-			savedPackage,
-			topic: eventTopic,
-			params: { thing: 1 },
-			idempotencyKey: `event-${crypto.randomUUID()}`,
-			request,
-			...(audience ? { audience } : {}),
-		})
+		return await Effect.runPromise(
+			invokePackageSubscription({
+				env,
+				baseUrl: 'https://kody.example',
+				savedPackage,
+				topic: eventTopic,
+				params: { thing: 1 },
+				idempotencyKey: `event-${crypto.randomUUID()}`,
+				request,
+				...(audience ? { audience } : {}),
+			}),
+		)
 	}
 
 	const enablement = async (id: string) => {
@@ -667,10 +681,12 @@ test("a member's subscription cannot use an org credential they lack; it pauses,
 
 test('a pause keeps the credential name people read and its id, and a pause on a credential that did not exist yet resumes once it exists and is granted', async () => {
 	const t = await setup()
-	const [teamTokenId] = await findCredentialIdsByLegacyName(t.db, t.orgId, {
-		type: 'secret',
-		name: 'teamToken',
-	})
+	const [teamTokenId] = await Effect.runPromise(
+		findCredentialIdsByLegacyName(t.db, t.orgId, {
+			type: 'secret',
+			name: 'teamToken',
+		}),
+	)
 	const beas = await t.enable('bea', 'subscription', emailTopic)
 	await t.sendEmail('bea@acme.example')
 	await expect(t.enablement(beas.id)).resolves.toMatchObject({
@@ -683,18 +699,20 @@ test('a pause keeps the credential name people read and its id, and a pause on a
 
 	const cys = await t.enable('cy', 'subscription', emailTopic)
 	t.setPackageCode(async (callerContext, packageId) => {
-		await resolveCredential({
-			env: t.env,
-			orgId: t.orgId,
-			actor: callerContext.request,
-			packageStamp: attestedPackageStamp(packageId),
-			baseUrl: 'https://kody.example',
-			credential: {
-				use: 'secret',
-				name: 'futureToken',
-				storageContext: { sessionId: null, appId: packageId, packageId },
-			},
-		})
+		await Effect.runPromise(
+			resolveCredential({
+				env: t.env,
+				orgId: t.orgId,
+				actor: callerContext.request,
+				packageStamp: attestedPackageStamp(packageId),
+				baseUrl: 'https://kody.example',
+				credential: {
+					use: 'secret',
+					name: 'futureToken',
+					storageContext: { sessionId: null, appId: packageId, packageId },
+				},
+			}),
+		)
 	})
 	t.runs.splice(0)
 	await t.sendEmail('cy@acme.example')
@@ -712,14 +730,16 @@ test('a pause keeps the credential name people read and its id, and a pause on a
 	})
 
 	t.runs.splice(0)
-	await saveSecret({
-		env: t.env,
-		userId: t.orgId,
-		scope: 'user',
-		name: 'futureToken',
-		value: 'future-secret-value',
-		audit: null,
-	})
+	await Effect.runPromise(
+		saveSecret({
+			env: t.env,
+			userId: t.orgId,
+			scope: 'user',
+			name: 'futureToken',
+			value: 'future-secret-value',
+			audit: null,
+		}),
+	)
 	await t.sendEmail('cy@acme.example')
 	expect(t.runs).toEqual([])
 
@@ -737,19 +757,21 @@ test('a run that references a vault with no binding pauses the enablement on Use
 	const t = await setup()
 	const cys = await t.enable('cy', 'subscription', emailTopic)
 	t.setPackageCode(async (callerContext, packageId) => {
-		await resolveCredential({
-			env: t.env,
-			orgId: t.orgId,
-			actor: callerContext.request,
-			packageStamp: attestedPackageStamp(packageId),
-			baseUrl: 'https://kody.example',
-			credential: {
-				use: 'provider-secret',
-				provider: '1password',
-				ref: 'i/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/password',
-				storageContext: { sessionId: null, appId: packageId, packageId },
-			},
-		})
+		await Effect.runPromise(
+			resolveCredential({
+				env: t.env,
+				orgId: t.orgId,
+				actor: callerContext.request,
+				packageStamp: attestedPackageStamp(packageId),
+				baseUrl: 'https://kody.example',
+				credential: {
+					use: 'provider-secret',
+					provider: '1password',
+					ref: 'i/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/password',
+					storageContext: { sessionId: null, appId: packageId, packageId },
+				},
+			}),
+		)
 	})
 	t.runs.splice(0)
 	await t.sendEmail('cy@acme.example')
@@ -768,14 +790,16 @@ test('a run that references a vault with no binding pauses the enablement on Use
 	})
 
 	// A stored secret with the provider's name is not the vault.
-	await saveSecret({
-		env: t.env,
-		userId: t.orgId,
-		scope: 'user',
-		name: '1password',
-		value: 'not-the-vault',
-		audit: null,
-	})
+	await Effect.runPromise(
+		saveSecret({
+			env: t.env,
+			userId: t.orgId,
+			scope: 'user',
+			name: '1password',
+			value: 'not-the-vault',
+			audit: null,
+		}),
+	)
 	await t.grant(t.people.cy.userId, 'secret', '1password')
 	t.runs.splice(0)
 	await t.sendEmail('cy@acme.example')
@@ -796,18 +820,20 @@ test('a run that references a vault with no binding pauses the enablement on Use
 		.prepare(`SELECT id FROM secret_provider_bindings WHERE user_id = ?`)
 		.bind(t.orgId)
 		.first<{ id: string }>()
-	await upsertGrant({
-		db: t.db,
-		orgId: t.orgId,
-		resourceType: 'credential',
-		resourceId: binding?.id ?? '',
-		family: 'secret',
-		subject: { type: 'user', id: t.people.cy.userId },
-		preset: 'use',
-		permissions: null,
-		createdByUserId: t.people.owner.userId,
-		audit: createTestOrgAuditWriter(),
-	})
+	await Effect.runPromise(
+		upsertGrant({
+			db: t.db,
+			orgId: t.orgId,
+			resourceType: 'credential',
+			resourceId: binding?.id ?? '',
+			family: 'secret',
+			subject: { type: 'user', id: t.people.cy.userId },
+			preset: 'use',
+			permissions: null,
+			createdByUserId: t.people.owner.userId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 	t.setPackageCode(async () => {})
 	await t.sendEmail('cy@acme.example')
 	expect(t.runs).toHaveLength(1)
@@ -826,13 +852,15 @@ test('a grant on a credential deleted since the pause does not resume the enable
 	})
 
 	await t.grant(t.people.bea.userId, 'secret', 'teamToken')
-	await deleteSecret({
-		env: t.env,
-		userId: t.orgId,
-		scope: 'user',
-		name: 'teamToken',
-		audit: null,
-	})
+	await Effect.runPromise(
+		deleteSecret({
+			env: t.env,
+			userId: t.orgId,
+			scope: 'user',
+			name: 'teamToken',
+			audit: null,
+		}),
+	)
 	t.runs.splice(0)
 	await t.sendEmail('bea@acme.example')
 	expect(t.runs).toEqual([])
@@ -904,18 +932,20 @@ test('a pause on an integration name shared by two credentials resumes once eith
 	await t.sendEmail('bea@acme.example')
 	expect(t.runs).toEqual([])
 
-	await upsertGrant({
-		db: t.db,
-		orgId: t.orgId,
-		resourceType: 'credential',
-		resourceId: serverId,
-		family: 'integration',
-		subject: { type: 'user', id: t.people.bea.userId },
-		preset: 'use',
-		permissions: null,
-		createdByUserId: t.people.owner.userId,
-		audit: createTestOrgAuditWriter(),
-	})
+	await Effect.runPromise(
+		upsertGrant({
+			db: t.db,
+			orgId: t.orgId,
+			resourceType: 'credential',
+			resourceId: serverId,
+			family: 'integration',
+			subject: { type: 'user', id: t.people.bea.userId },
+			preset: 'use',
+			permissions: null,
+			createdByUserId: t.people.owner.userId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 	await t.sendEmail('bea@acme.example')
 	expect(t.runs).toHaveLength(1)
 	expect(t.runs[0]?.error).toBeNull()
@@ -943,18 +973,20 @@ test("a member's paused email subscription waits on that member's own list, not 
 			.prepare(`SELECT id FROM users WHERE stable_user_id = ?`)
 			.bind(personId)
 			.first<{ id: number }>()
-		const signals = await collectWaitingSignals({
-			env: t.env,
-			user: {
-				userId: row!.id,
-				stableUserId: orgId,
-				actorStableUserId: personalOrgId(personId),
-				personId,
-				email: `${person}@acme.example`,
-				username: t.people[person].username,
-				emailVerified: true,
-			},
-		})
+		const signals = await Effect.runPromise(
+			collectWaitingSignals({
+				env: t.env,
+				user: {
+					userId: row!.id,
+					stableUserId: orgId,
+					actorStableUserId: personalOrgId(personId),
+					personId,
+					email: `${person}@acme.example`,
+					username: t.people[person].username,
+					emailVerified: true,
+				},
+			}),
+		)
 		return buildWaitingItems(signals, 'quillworks')
 			.filter((item) => item.kind === 'enablement-paused')
 			.map((item) => ({ id: item.id, title: item.title, why: item.why }))
@@ -976,12 +1008,14 @@ test("a member's paused email subscription waits on that member's own list, not 
 	// Agents read the same queue for the org their connection is bound to.
 	const mcpWaitingIds = async (orgId: OwnerId | null) =>
 		(
-			await deriveWaitingItemsForStableUser({
-				env: t.env,
-				personId: t.people.bea.userId,
-				orgId,
-				email: 'bea@acme.example',
-			})
+			await Effect.runPromise(
+				deriveWaitingItemsForStableUser({
+					env: t.env,
+					personId: t.people.bea.userId,
+					orgId,
+					email: 'bea@acme.example',
+				}),
+			)
 		)
 			.filter((item) => item.kind === 'enablement-paused')
 			.map((item) => item.id)
@@ -998,7 +1032,7 @@ test("a member's webhook runs as its enabler, never as Owner, and a paused one a
 	const t = await setup()
 	const beas = await t.enableWebhook('bea', 'endpoint-bea')
 
-	const first = await t.deliverWebhook('endpoint-bea')
+	const first = await Effect.runPromise(t.deliverWebhook('endpoint-bea'))
 
 	expect(t.runs).toHaveLength(1)
 	expect(t.runs[0]?.request).toMatchObject({
@@ -1014,7 +1048,7 @@ test("a member's webhook runs as its enabler, never as Owner, and a paused one a
 	})
 
 	t.runs.splice(0)
-	const second = await t.deliverWebhook('endpoint-bea')
+	const second = await Effect.runPromise(t.deliverWebhook('endpoint-bea'))
 	expect(t.runs).toEqual([])
 	expect(second).toMatchObject({
 		status: 409,
@@ -1022,7 +1056,7 @@ test("a member's webhook runs as its enabler, never as Owner, and a paused one a
 	})
 
 	// A webhook nobody turned on runs nothing, not even as Owner.
-	const unenabled = await t.deliverWebhook('endpoint-nobody')
+	const unenabled = await Effect.runPromise(t.deliverWebhook('endpoint-nobody'))
 	expect(t.runs).toEqual([])
 	expect(unenabled.status).toBe(409)
 })
@@ -1055,7 +1089,7 @@ test("a member's cron job runs as its enabler and cannot use an org credential t
 				},
 			})
 			outcomes.push(
-				await t.resolveTeamToken(request, 'pkg-shared').then(
+				await Effect.runPromise(t.resolveTeamToken(request, 'pkg-shared')).then(
 					(secret) => ({ enabler: run.enabler.userId, secret }),
 					(error: unknown) => ({ enabler: run.enabler.userId, error }),
 				),
@@ -1112,9 +1146,12 @@ test('a cron job turned on through a scoped credential never exceeds those scope
 	})
 	expect(request.credential.scopes).toEqual(['package:execute'])
 	// Cy holds Use on the team secret; the credential that enabled it does not.
-	await expect(t.resolveTeamToken(request, 'pkg-shared')).rejects.toMatchObject(
-		{ name: 'AuthorizationError', permission: 'secret:use' },
-	)
+	await expect(
+		Effect.runPromise(t.resolveTeamToken(request, 'pkg-shared')),
+	).rejects.toMatchObject({
+		name: 'AuthorizationError',
+		permission: 'secret:use',
+	})
 })
 
 test('a credential without package:execute cannot turn a trigger on, and a stored one pauses before it runs', async () => {
@@ -1162,14 +1199,14 @@ test("a just-removed member's enablements pause on the next run and resume when 
 	const cyWebhook = await t.enableWebhook('cy', 'endpoint-cy')
 	const cyEvents = await t.enable('cy', 'subscription', eventTopic)
 
-	await t.deliverWebhook('endpoint-cy')
+	await Effect.runPromise(t.deliverWebhook('endpoint-cy'))
 	expect(t.runs).toHaveLength(1)
 	expect(t.runs[0]?.error).toBeNull()
 
 	await t.removeFromOrg('cy')
 	t.runs.splice(0)
 
-	const webhook = await t.deliverWebhook('endpoint-cy')
+	const webhook = await Effect.runPromise(t.deliverWebhook('endpoint-cy'))
 	expect(webhook.status).toBe(409)
 	await expect(t.enablement(cyWebhook.id)).resolves.toMatchObject({
 		state: 'paused',
@@ -1199,7 +1236,7 @@ test("a just-removed member's enablements pause on the next run and resume when 
 		)
 		.bind(t.orgId, t.people.cy.userId)
 		.run()
-	await t.deliverWebhook('endpoint-cy')
+	await Effect.runPromise(t.deliverWebhook('endpoint-cy'))
 	await expect(t.enablement(cyWebhook.id)).resolves.toMatchObject({
 		state: 'on',
 	})
@@ -1214,7 +1251,7 @@ test("webhook- and run-raised events reach only that run's enabler's subscriptio
 	const cyWebhook = await t.enableWebhook('cy', 'endpoint-cy')
 
 	// The event a webhook run raises inherits that run's request.
-	await t.deliverWebhook('endpoint-cy')
+	await Effect.runPromise(t.deliverWebhook('endpoint-cy'))
 	const webhookRun = t.runs[0]?.request
 	expect(webhookRun?.credential.id).toBe(cyWebhook.id)
 	t.runs.splice(0)
@@ -1294,7 +1331,7 @@ test('an admin event reaches packages in any org a current admin turned it on in
 	// Bea is an admin and a member of the team org (not her personal org):
 	// her enablement runs; the non-admin Owner's on the same package does not.
 	await setAdmin('bea', true)
-	await dispatch()
+	await Effect.runPromise(dispatch())
 	expect(t.runs.map((run) => String(run.request?.actor?.userId))).toEqual([
 		String(t.people.bea.userId),
 	])
@@ -1302,13 +1339,13 @@ test('an admin event reaches packages in any org a current admin turned it on in
 	// Admin role revoked: nothing runs on the next event.
 	t.runs.splice(0)
 	await setAdmin('bea', false)
-	await expect(dispatch()).resolves.toEqual([])
+	await expect(Effect.runPromise(dispatch())).resolves.toEqual([])
 	expect(t.runs).toEqual([])
 
 	// Admin again but out of the org: the run gate pauses it and drops it.
 	await setAdmin('bea', true)
 	await t.removeFromOrg('bea')
-	await dispatch()
+	await Effect.runPromise(dispatch())
 	expect(t.runs).toEqual([])
 	await expect(t.enablement(beas.id)).resolves.toMatchObject({
 		state: 'paused',
@@ -1637,17 +1674,19 @@ test('an org-wide event reaches an enabler holding any permission on its resourc
 	await t.enable('owner', 'subscription', eventTopic)
 	await t.enable('bea', 'subscription', eventTopic)
 	await t.enable('cy', 'subscription', eventTopic)
-	await upsertGrant({
-		db: t.db,
-		orgId: t.orgId,
-		resourceType: 'package',
-		resourceId: 'pkg-other',
-		subject: { type: 'user', id: t.people.bea.userId },
-		preset: null,
-		permissions: ['package:write'],
-		createdByUserId: t.people.owner.userId,
-		audit: createTestOrgAuditWriter(),
-	})
+	await Effect.runPromise(
+		upsertGrant({
+			db: t.db,
+			orgId: t.orgId,
+			resourceType: 'package',
+			resourceId: 'pkg-other',
+			subject: { type: 'user', id: t.people.bea.userId },
+			preset: null,
+			permissions: ['package:write'],
+			createdByUserId: t.people.owner.userId,
+			audit: createTestOrgAuditWriter(),
+		}),
+	)
 
 	await t.raiseEvent(
 		{ kind: 'platform-event', sourceId: 'run-error:pkg-other' },
@@ -1745,7 +1784,9 @@ test('a member cannot make themselves Owner through a job or webhook in a packag
 			{ username: 'bea', role: 'owner' },
 			{ env: t.env, callerContext },
 		)
-	t.setPackageCode(promoteBea)
+	t.setPackageCode((callerContext) =>
+		Effect.runPromise(promoteBea(callerContext)),
+	)
 	const beasRole = async () =>
 		(
 			await t.db
@@ -1779,7 +1820,7 @@ test('a member cannot make themselves Owner through a job or webhook in a packag
 					source: { kind: 'schedule', jobId, enablement: run },
 					orgBinding: { ...orgBinding, role: run.role },
 				})
-				return promoteBea(callerContext).then(
+				return Effect.runPromise(promoteBea(callerContext)).then(
 					() => ({ request: callerContext.request, error: null }),
 					(error: unknown) => ({ request: callerContext.request, error }),
 				)
@@ -1789,7 +1830,9 @@ test('a member cannot make themselves Owner through a job or webhook in a packag
 
 	// Saved but turned on by nobody: neither trigger runs.
 	expect(await tick()).toEqual([])
-	expect((await t.deliverWebhook('endpoint-bea')).status).toBe(409)
+	expect(
+		(await Effect.runPromise(t.deliverWebhook('endpoint-bea'))).status,
+	).toBe(409)
 	expect(t.runs).toEqual([])
 
 	// Turned on by Bea: both run as Bea, and a role change needs a live person.
@@ -1804,7 +1847,7 @@ test('a member cannot make themselves Owner through a job or webhook in a packag
 			capabilityName: 'orgMemberUpdate',
 		},
 	})
-	await t.deliverWebhook('endpoint-bea')
+	await Effect.runPromise(t.deliverWebhook('endpoint-bea'))
 	expect(t.runs).toHaveLength(1)
 	expect(t.runs[0]).toMatchObject({
 		request: { actor: { userId: t.people.bea.userId } },
@@ -1828,7 +1871,7 @@ test('a member cannot make themselves Owner through a job or webhook in a packag
 		orgBinding: { ...orgBinding, role: 'owner' },
 	})
 	expect(nobody.request?.actor).toBeNull()
-	await expect(promoteBea(nobody)).rejects.toMatchObject({
+	await expect(Effect.runPromise(promoteBea(nobody))).rejects.toMatchObject({
 		name: 'LivePersonRequiredError',
 	})
 	expect(await beasRole()).toBe('member')
@@ -1889,9 +1932,9 @@ test("an Owner's job, webhook, and email handler cannot change roles, and reach 
 		siteAdmin: Record<string, string>
 	}
 	const attempts: Array<Attempt> = []
-	const outcomeOf = async (call: () => Promise<unknown>) => {
+	const outcomeOf = async (call: () => Effect.Effect<unknown, unknown>) => {
 		try {
-			await call()
+			await Effect.runPromise(call())
 			return 'ok'
 		} catch (error) {
 			if (!(error instanceof Error)) throw error
@@ -1917,7 +1960,7 @@ test("an Owner's job, webhook, and email handler cannot change roles, and reach 
 	await t.enableWebhook('owner', 'endpoint-owner')
 	await t.enable('owner', 'cron', jobName)
 	await t.sendEmail('owner@acme.example')
-	await t.deliverWebhook('endpoint-owner')
+	await Effect.runPromise(t.deliverWebhook('endpoint-owner'))
 	const jobId = buildPackageJobId('pkg-shared', jobName)
 	const plan = await Effect.runPromise(
 		planEnablementRuns({
@@ -1986,17 +2029,19 @@ test("an Owner's job, webhook, and email handler cannot change roles, and reach 
 	expect(await roleOf('bea')).toBe('member')
 
 	// The same Owner, live in a web session, may change the role.
-	await roleChange(
-		createMcpCallerContext({
-			baseUrl: 'https://kody.example',
-			user: {
-				...t.people.owner,
-				email: 'owner@acme.example',
-				displayName: 'owner',
-			},
-			source: { kind: 'session' },
-			orgBinding: { org: { id: t.orgId, slug: 'quillworks' }, role: 'owner' },
-		}),
+	await Effect.runPromise(
+		roleChange(
+			createMcpCallerContext({
+				baseUrl: 'https://kody.example',
+				user: {
+					...t.people.owner,
+					email: 'owner@acme.example',
+					displayName: 'owner',
+				},
+				source: { kind: 'session' },
+				orgBinding: { org: { id: t.orgId, slug: 'quillworks' }, role: 'owner' },
+			}),
+		),
 	)
 	expect(await roleOf('bea')).toBe('owner')
 })

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -20,7 +21,11 @@ const mockFns = vi.hoisted(() => ({
 }))
 
 vi.mock('#mcp/run-kody-registry.ts', () => ({
-	buildKodyToolContext: mockFns.buildKodyToolContext,
+	buildKodyToolContext: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => mockFns.buildKodyToolContext(...args),
+			catch: (error) => error,
+		}),
 	createWorkflowTools: () => ({ create: async () => null }),
 }))
 
@@ -32,7 +37,7 @@ const ctx = {
 	env: {},
 	callerContext: { user: { userId: ownerIdFromStored('user-1') } },
 	principal: { kind: 'mcp' },
-	getFeatureFlags: async () => ({}),
+	getFeatureFlags: () => Effect.succeed({}),
 } as unknown as ApiInvocationContext
 
 function mockToolContext(secretSet: (args: unknown) => unknown) {
@@ -68,24 +73,26 @@ function mockBootstrapToolContext(db: D1Database) {
 			mcpServers: [],
 			tools: {
 				cliCredentialBootstrap: (args: unknown) =>
-					cliCredentialBootstrapCapability.handler(
-						args as Record<string, unknown>,
-						{
-							env: { APP_DB: db } as Env,
-							callerContext: createMcpCallerContext({
-								source: { kind: 'mcp-oauth' },
-								baseUrl: 'https://kody.codes',
-								user: {
-									userId: personIdFromStored(callerContext.user.userId),
-									email: 'caller@example.com',
-									displayName: 'Caller',
-								},
-							}),
-							...(options.openApiPrincipal
-								? { openApiPrincipal: options.openApiPrincipal }
-								: {}),
-							...(options.localExecuteHop ? { localExecuteHop: true } : {}),
-						},
+					Effect.runPromise(
+						cliCredentialBootstrapCapability.handler(
+							args as Record<string, unknown>,
+							{
+								env: { APP_DB: db } as Env,
+								callerContext: createMcpCallerContext({
+									source: { kind: 'mcp-oauth' },
+									baseUrl: 'https://kody.codes',
+									user: {
+										userId: personIdFromStored(callerContext.user.userId),
+										email: 'caller@example.com',
+										displayName: 'Caller',
+									},
+								}),
+								...(options.openApiPrincipal
+									? { openApiPrincipal: options.openApiPrincipal }
+									: {}),
+								...(options.localExecuteHop ? { localExecuteHop: true } : {}),
+							},
+						),
 					),
 			},
 		}),
@@ -228,21 +235,25 @@ test('CapabilityProxy refuses cliCredentialBootstrap from execute --local', asyn
 })
 
 test('Open API token callers cannot escalate scopes when minting CLI bootstrap credentials', async () => {
-	const error = await openApiBootstrap(bootstrapDb(), {
-		scopes: ['token:delete'],
-		idle_ttl_seconds: 60,
-	}).catch((value: unknown) => value)
+	const error = await Effect.runPromise(
+		openApiBootstrap(bootstrapDb(), {
+			scopes: ['token:delete'],
+			idle_ttl_seconds: 60,
+		}),
+	).catch((value: unknown) => value)
 	expect(error).toMatchObject({
 		message: expect.stringMatching(/scopes it does not hold/),
 	})
 })
 
 test('Open API token callers get bootstrap lifetime capped to the parent token lifetime', async () => {
-	const result = (await openApiBootstrap(bootstrapDb(), {
-		scopes: ['org:execute'],
-		idle_ttl_seconds: 60,
-		max_lifetime_seconds: 7200,
-	})) as { max_lifetime_seconds: number }
+	const result = (await Effect.runPromise(
+		openApiBootstrap(bootstrapDb(), {
+			scopes: ['org:execute'],
+			idle_ttl_seconds: 60,
+			max_lifetime_seconds: 7200,
+		}),
+	)) as { max_lifetime_seconds: number }
 	expect(result.max_lifetime_seconds).toBeLessThanOrEqual(3600)
 	expect(result.max_lifetime_seconds).toBeGreaterThan(3000)
 })

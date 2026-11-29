@@ -12,7 +12,6 @@ import { McpCallerError } from '#mcp/caller-error.ts'
 import { getInviteByTokenHash } from '#worker/orgs/access-writes.ts'
 import { getOrgById, isOrgActive } from '#worker/orgs/repo.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	durableObject,
 	outboundCause,
@@ -48,10 +47,7 @@ export const fileInvitationOffer = Effect.fn('files.fileInvitationOffer')(
 		)
 			return unavailable
 		const org = yield* getOrgById(ctx.env.APP_DB, invite.orgId)
-		if (
-			!org?.slug ||
-			!(yield* isOrgActive(ctx.env.APP_DB, org.id))
-		)
+		if (!org?.slug || !(yield* isOrgActive(ctx.env.APP_DB, org.id)))
 			return unavailable
 		const owner = ownerIdFromStored(org.id)
 		const resourceId = invite.resourceId
@@ -74,10 +70,7 @@ export const acceptFileInvitation = Effect.fn('files.acceptFileInvitation')(
 		yield* Effect.try(() => requireMcpRequest(ctx.callerContext))
 		const offer = yield* fileInvitationOffer(ctx, token)
 		if (!offer.ok) return yield* Effect.fail(new McpCallerError(offer.message))
-		if (!offer.accepted)
-			yield* legacy('files.acceptInvite', () =>
-				Promise.resolve(inviteAcceptCapability.handler({ token }, ctx)),
-			)
+		if (!offer.accepted) yield* inviteAcceptCapability.handler({ token }, ctx)
 		return { href: offer.href }
 	},
 )

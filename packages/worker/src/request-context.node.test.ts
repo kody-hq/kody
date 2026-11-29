@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import {
 	collectServerTiming,
@@ -84,8 +85,10 @@ test('a rejected load is forgotten so the request can retry', async () => {
 test('recordServerTiming appends to the request entries and collectServerTiming merges', async () => {
 	const request = makeRequest()
 	await runWithRequestContext(request, async () => {
-		await runEdge(recordServerTiming('resolve-url', async () => 'x'))
-		await runEdge(recordServerTiming('auth', async () => 'y', request))
+		await runEdge(recordServerTiming('resolve-url', () => Effect.succeed('x')))
+		await runEdge(
+			recordServerTiming('auth', () => Effect.succeed('y'), request),
+		)
 	})
 
 	const own = [{ name: 'highlight', durationMs: 3 }]

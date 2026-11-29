@@ -1,3 +1,4 @@
+// effect-migration: needs packages/worker/src/test-support/package-credential-mapping-fixture.ts:setupPackageCredentialMappingFixture run createOrganization during setup and compose the fixture's other Effect callees; setup fails before tests can run returned Effects
 import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
@@ -68,7 +69,11 @@ test('a republish is found by its source: a rename still notes added needs, anot
 			}),
 		)
 	expect(await renamed(null)).toBeNull()
-	expect(await renamed(t.savedPackage.sourceId)).toContain(
+	const savedPackage = Effect.isEffect(t.savedPackage)
+		? await Effect.runPromise(t.savedPackage)
+		: t.savedPackage
+	if (!savedPackage) throw new Error('Expected a saved package')
+	expect(await renamed(savedPackage.sourceId)).toContain(
 		'This publish adds credential needs calendar.',
 	)
 	expect(

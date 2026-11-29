@@ -163,37 +163,41 @@ const runReindexPhase = Effect.fn('capabilityMaintenance.runReindexPhase')(
 				return yield* runReindexStep(
 					Effect.gen(function* () {
 						const registry = yield* getStaticRegistry()
-						return yield* reindexCapabilityVectors(env, registry.capabilitySpecs, {
+						return yield* reindexCapabilityVectors(
+							env,
+							registry.capabilitySpecs,
+							{
 								afterId: input.afterId,
 								deadlineMs: input.deadlineMs,
 								force: input.force,
-							})
+							},
+						)
 					}),
 				)
 			case 'memories':
 				return yield* runReindexStep(
 					reindexMemoryVectors(env, {
-							afterId: input.afterId,
-							deadlineMs: input.deadlineMs,
-							force: input.force,
-						}),
+						afterId: input.afterId,
+						deadlineMs: input.deadlineMs,
+						force: input.force,
+					}),
 				)
 			case 'jobs':
 				return yield* runReindexStep(
 					reindexJobVectors(env, {
-							afterId: input.afterId,
-							deadlineMs: input.deadlineMs,
-							force: input.force,
-						}),
+						afterId: input.afterId,
+						deadlineMs: input.deadlineMs,
+						force: input.force,
+					}),
 				)
 			case 'packages':
 				return yield* runReindexStep(
 					reindexSavedPackageVectors(env, {
-							baseUrl: input.baseUrl,
-							afterId: input.afterId,
-							deadlineMs: input.deadlineMs,
-							force: input.force,
-						}),
+						baseUrl: input.baseUrl,
+						afterId: input.afterId,
+						deadlineMs: input.deadlineMs,
+						force: input.force,
+					}),
 				)
 			default: {
 				const exhaustive: never = input.phase
@@ -231,7 +235,7 @@ const reindexAllCapabilitySearchVectors = Effect.fn(
 		if (!started) {
 			if (phase !== startPhase) continue
 			started = true
-		} else if (hasReachedReindexDeadline(input.deadlineMs)) {
+		} else if (yield* hasReachedReindexDeadline(input.deadlineMs)) {
 			return {
 				...result,
 				phases: input.phases,

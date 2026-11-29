@@ -133,7 +133,7 @@ export const refreshD1ReplicaReadRollout = Effect.fn(
 			),
 		),
 	)
-	cache.loading = loading
+	Object.assign(cache, { loading })
 	yield* loading
 })
 const clock = Context.get(Context.empty(), Clock.Clock)
@@ -529,10 +529,7 @@ function recordD1ReplicaRead(request: Request, status: number) {
 
 const renderWithPrimaryRetry = Effect.fn(
 	'd1ReplicaReads.renderWithPrimaryRetry',
-)(function* (
-	request: Request,
-	render: () => Effect.Effect<Response, unknown>,
-) {
+)(function* (request: Request, render: () => Effect.Effect<Response, unknown>) {
 	const rendered = yield* Effect.result(render())
 	if (Result.isFailure(rendered)) {
 		if (!takePrimaryRetry(request)) return yield* Effect.fail(rendered.failure)

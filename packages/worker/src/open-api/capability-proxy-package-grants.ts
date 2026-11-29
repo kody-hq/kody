@@ -1,8 +1,8 @@
 // effect-edge: host tools and the Promise cache loader require Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import type { AdditionalKodyTools } from '#mcp/runtime-helper-manifest.ts'
@@ -107,23 +107,23 @@ export const authorizeLocalExecuteOwnedPackageId = Effect.fn(
 	packageId: string
 }) {
 	const owned = yield* getSavedPackageById(input.db, {
-			userId: input.orgUserId,
-			packageId: input.packageId,
-		})
+		userId: input.orgUserId,
+		packageId: input.packageId,
+	})
 	if (!owned) {
 		return yield* Effect.fail(
 			new Error(createPackageStorageAccessDeniedMessage(input.packageId)),
 		)
 	}
 	yield* authorize(
-			{ env: input.env, request: input.request },
-			'package:execute',
-			packageResource({
-				id: input.packageId,
-				userId: input.orgUserId,
-				label: owned.name || owned.kodyId,
-			}),
-		)
+		{ env: input.env, request: input.request },
+		'package:execute',
+		packageResource({
+			id: input.packageId,
+			userId: input.orgUserId,
+			label: owned.name || owned.kodyId,
+		}),
+	)
 	return input.packageId
 })
 
@@ -153,13 +153,13 @@ export const authorizeLocalExecutePackageBinding = Effect.fn(
 	packageBinding: unknown
 }) {
 	const packageId = yield* verifyLocalExecutePackageBinding({
-				env: input.env,
-				token: input.packageBinding,
-				subject: {
-					org: input.orgUserId,
-					actor: input.request?.actor?.userId ?? null,
-				},
-			})
+		env: input.env,
+		token: input.packageBinding,
+		subject: {
+			org: input.orgUserId,
+			actor: input.request?.actor?.userId ?? null,
+		},
+	})
 	const authorizeOwned = () =>
 		authorizeLocalExecuteOwnedPackageId({
 			db: input.db,
@@ -174,9 +174,9 @@ export const authorizeLocalExecutePackageBinding = Effect.fn(
 	// The whole request context is in the key, so only the same run, actor,
 	// org, membership, profile, and scopes reuse a grant.
 	return yield* runPackageExecuteGrants.getOrCreate({
-			cacheKey: JSON.stringify([input.orgUserId, packageId, input.request]),
-			create: () => runEdge(authorizeOwned()),
-		})
+		cacheKey: JSON.stringify([input.orgUserId, packageId, input.request]),
+		create: () => authorizeOwned(),
+	})
 })
 
 export const createCapabilityProxyPackageHostTools = Effect.fn(
@@ -249,18 +249,18 @@ export const createCapabilityProxyPackageHostTools = Effect.fn(
 		access?: 'presence' | 'value'
 	}) =>
 		resolveCredential({
-				env: input.env,
-				orgId: orgUserId,
-				actor: input.callerContext.request,
-				packageStamp: claimedPackageStamp(inputMount.packageId),
-				baseUrl: input.callerContext.baseUrl,
-				credential: {
-					use: 'package-secret-mount',
-					alias: inputMount.alias,
-					callerContext: input.callerContext,
-					...(inputMount.access ? { access: inputMount.access } : {}),
-				},
-			})
+			env: input.env,
+			orgId: orgUserId,
+			actor: input.callerContext.request,
+			packageStamp: claimedPackageStamp(inputMount.packageId),
+			baseUrl: input.callerContext.baseUrl,
+			credential: {
+				use: 'package-secret-mount',
+				alias: inputMount.alias,
+				callerContext: input.callerContext,
+				...(inputMount.access ? { access: inputMount.access } : {}),
+			},
+		})
 
 	const packageSecretTools = {
 		get: (alias: string, requestedPackageId: string | null) =>
@@ -310,8 +310,9 @@ export const createCapabilityProxyPackageHostTools = Effect.fn(
 				new Error(`${name} is not available in this context.`),
 			)
 		}
-		return yield* legacy<unknown>('open-api.packageStorageTool', () =>
-			tool({ ...rest, packageId: authorizedPackageId }),
+		return yield* withDeadline<unknown>(
+			{ label: `open-api.${name}`, timeoutMs: Number.POSITIVE_INFINITY },
+			() => tool({ ...rest, packageId: authorizedPackageId }),
 		)
 	})
 

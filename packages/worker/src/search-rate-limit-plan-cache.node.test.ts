@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -21,11 +22,13 @@ test('back-to-back searches resolve the rate-limit plan from the hot-path cache'
 		)
 		.bind(stableUserId)
 		.run()
-	await provisionPersonalOrg(db, {
-		stableUserId,
-		username: 'cached',
-		plan: 'standard',
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(db, {
+			stableUserId,
+			username: 'cached',
+			plan: 'standard',
+		}),
+	)
 	const statements: Array<string> = []
 	const counted = new Proxy(db, {
 		get(target, property, receiver) {

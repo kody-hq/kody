@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { beforeEach, expect, test, vi } from 'vitest'
 import {
 	buildD1ReplicaReadAlertEvent,
@@ -206,7 +207,9 @@ beforeEach(() => {
 test('the lane fans one event per breach, then holds during the cooldown', async () => {
 	vi.stubGlobal('fetch', analytics({ replica_reads: 900, retries: 18 }))
 	const store = kv()
-	dispatch.mockResolvedValue([new Response(null, { status: 200 })])
+	dispatch.mockReturnValue(
+		Effect.succeed([new Response(null, { status: 200 })]),
+	)
 
 	expect(
 		await runEdge(checkD1ReplicaReadsAndAlert({ env: env(store), now })),
@@ -243,7 +246,7 @@ test('the lane fans one event per breach, then holds during the cooldown', async
 test('a failed dispatch does not start the cooldown', async () => {
 	vi.stubGlobal('fetch', analytics({ replica_reads: 100, retries: 50 }))
 	const store = kv()
-	dispatch.mockRejectedValue(new Error('down'))
+	dispatch.mockReturnValue(Effect.fail(new Error('down')))
 	expect(
 		await runEdge(checkD1ReplicaReadsAndAlert({ env: env(store), now })),
 	).toEqual({
@@ -258,7 +261,7 @@ test('a handler error or no subscriber does not start the cooldown', async () =>
 	vi.stubGlobal('fetch', analytics({ replica_reads: 100, retries: 50 }))
 	const store = kv()
 	for (const responses of [[new Response(null, { status: 500 }), null], []]) {
-		dispatch.mockResolvedValueOnce(responses)
+		dispatch.mockReturnValueOnce(Effect.succeed(responses))
 		expect(
 			await runEdge(checkD1ReplicaReadsAndAlert({ env: env(store), now })),
 		).toEqual({ status: 'skipped', reason: 'notify_failed' })

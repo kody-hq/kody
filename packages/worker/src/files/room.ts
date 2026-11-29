@@ -666,9 +666,10 @@ export class FileRoom extends DurableObject<Env> {
 		{ self: this },
 		function* (request: RequestContext, issuedAt: number, pass?: AccessPass) {
 			const userId = request.actor!.userId
-			let lookup = pass?.liveUsers.get(userId)
-			if (!lookup) {
-				lookup = yield* Effect.cached(this.loadLiveUser(userId))
+			const existing = pass?.liveUsers.get(userId)
+			const lookup =
+				existing ?? (yield* Effect.cached(this.loadLiveUser(userId)))
+			if (!existing) {
 				pass?.liveUsers.set(userId, lookup)
 			}
 			const person = yield* lookup
@@ -693,13 +694,12 @@ export class FileRoom extends DurableObject<Env> {
 		): Effect.fn.Return<SessionAccess, unknown> {
 			yield* assertUnexpired(attachment.session)
 			const key = sessionKey(attachment)
-			let access = pass.sessions.get(key)
-			if (!access) {
-				access = yield* Effect.cached(
-					this.resolveAccess(attachment, fileId, pass),
-				)
-				pass.sessions.set(key, access)
-			}
+			const existing = pass.sessions.get(key)
+			if (existing) return yield* existing
+			const access = yield* Effect.cached(
+				this.resolveAccess(attachment, fileId, pass),
+			)
+			pass.sessions.set(key, access)
 			return yield* access
 		},
 	)
@@ -991,10 +991,10 @@ export class FileRoom extends DurableObject<Env> {
 							new Error('File edit access is required.'),
 						)
 					const fingerprint = yield* sha256Hex(
-							new TextEncoder().encode(
-								JSON.stringify({ actor: actor.id, update }),
-							),
-						)
+						new TextEncoder().encode(
+							JSON.stringify({ actor: actor.id, update }),
+						),
+					)
 					const receipt = yield* durableObject('files.room.update.get', () =>
 						this.ctx.storage.get<{
 							fingerprint: string
@@ -1079,10 +1079,10 @@ export class FileRoom extends DurableObject<Env> {
 							new Error('File edit access is required.'),
 						)
 					const fingerprint = yield* sha256Hex(
-							new TextEncoder().encode(
-								JSON.stringify({ actor: actor.id, baseRevisionId, content }),
-							),
-						)
+						new TextEncoder().encode(
+							JSON.stringify({ actor: actor.id, baseRevisionId, content }),
+						),
+					)
 					const receipt = yield* durableObject('files.room.write.get', () =>
 						this.ctx.storage.get<{
 							revisionId: string
@@ -1354,12 +1354,12 @@ export class FileRoom extends DurableObject<Env> {
 			).pipe(Effect.mapError(outboundCause))
 			if (!state || state.checkpointId === state.revisionId) return
 			return yield* withAccountWriteLease({
-					db: this.env.APP_DB,
-					env: this.env,
-					stableUserId: state.ownerId,
-					holder: 'file-checkpoint',
-					write: () => runEdge(this.persistCheckpoint()),
-				})
+				db: this.env.APP_DB,
+				env: this.env,
+				stableUserId: state.ownerId,
+				holder: 'file-checkpoint',
+				write: () => this.persistCheckpoint(),
+			})
 		},
 	)
 	private persistCheckpoint = Effect.fn('files.room.persistCheckpoint')(
@@ -1451,20 +1451,18 @@ export class FileRoom extends DurableObject<Env> {
 				}
 				if (message.type === 'update') {
 					const receipt = yield* withAccountWriteLease({
-								db: this.env.APP_DB,
-								env: this.env,
-								stableUserId: state.ownerId,
-								holder: 'file-socket',
-								write: () =>
-									runEdge(
-										this.updateEffect(
-											attachment.request,
-											state.fileId,
-											message.operationId,
-											message.update,
-										),
-									),
-							})
+						db: this.env.APP_DB,
+						env: this.env,
+						stableUserId: state.ownerId,
+						holder: 'file-socket',
+						write: () =>
+							this.updateEffect(
+								attachment.request,
+								state.fileId,
+								message.operationId,
+								message.update,
+							),
+					})
 					ws.send(
 						JSON.stringify({
 							type: 'ack',
@@ -1474,19 +1472,17 @@ export class FileRoom extends DurableObject<Env> {
 					)
 				} else if (message.type === 'comment') {
 					const receipt = yield* withAccountWriteLease({
-								db: this.env.APP_DB,
-								env: this.env,
-								stableUserId: state.ownerId,
-								holder: 'file-comment-socket',
-								write: () =>
-									runEdge(
-										this.commentEffect(
-											attachment.request,
-											state.fileId,
-											message.command,
-										),
-									),
-							})
+						db: this.env.APP_DB,
+						env: this.env,
+						stableUserId: state.ownerId,
+						holder: 'file-comment-socket',
+						write: () =>
+							this.commentEffect(
+								attachment.request,
+								state.fileId,
+								message.command,
+							),
+					})
 					const current = yield* durableObject(
 						'files.room.webSocketMessage.get',
 						() => this.ctx.storage.get<RoomState>('room'),

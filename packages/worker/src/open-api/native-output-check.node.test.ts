@@ -1,3 +1,5 @@
+// effect-migration: needs packages/worker/src/test-support/open-api-http.ts:createOpenApiTestHarness run mintApiToken before reading the bearer token in mint
+// effect-migration: needs packages/worker/src/mcp/capabilities/builtin-domains.ts:loadBuiltinDomains run the memoized loader before building the capability registry
 import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { z } from 'zod'
@@ -37,20 +39,23 @@ test('a native handler that drifts from its outputSchema fails under the test ha
 
 test('bootstrap redeem fails under the test harness when login_org is dropped', async () => {
 	const api = await createOpenApiTestHarness()
-	const minted = await cliCredentialBootstrap.mintCliCredentialBootstrap({
-		db: api.db,
-		userId: ownerIdFromStored(api.userId),
-		orgId: api.userId,
-		lifetime: 'short',
-	})
+	const minted = await Effect.runPromise(
+		cliCredentialBootstrap.mintCliCredentialBootstrap({
+			db: api.db,
+			userId: ownerIdFromStored(api.userId),
+			orgId: api.userId,
+			lifetime: 'short',
+		}),
+	)
 	const realRedeem = cliCredentialBootstrap.redeemCliCredentialBootstrap
 	vi.spyOn(
 		cliCredentialBootstrap,
 		'redeemCliCredentialBootstrap',
-	).mockImplementationOnce(async (input) => {
-		const redeemed = await realRedeem(input)
-		return { ...redeemed, loginOrg: undefined as never }
-	})
+	).mockImplementationOnce((input) =>
+		realRedeem(input).pipe(
+			Effect.map((redeemed) => ({ ...redeemed, loginOrg: undefined as never })),
+		),
+	)
 	consoleError.mockImplementation(() => {})
 	const redeemed = await api.call('POST', '/v1/tokens/bootstrap/redeem', {
 		body: { code: minted.bootstrap_code },

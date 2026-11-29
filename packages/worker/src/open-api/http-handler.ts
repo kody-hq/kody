@@ -1,6 +1,5 @@
 // effect-edge: Open API route and isolate memo callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
@@ -117,14 +116,12 @@ function operationNeedsAccountWriteLease(resolved: {
  * age. Built once per isolate per origin, like the document itself.
  */
 const openApiResponseBody = isolateMemoByKey((serverUrl) =>
-	runEdge(
-		Effect.gen(function* () {
-			const document = yield* buildOpenApiDocument({ serverUrl })
-			const text = JSON.stringify(document)
-			const digest = yield* sha256Hex(text)
-			return { text, etag: `"${digest}"` }
-		}),
-	),
+	Effect.gen(function* () {
+		const document = yield* buildOpenApiDocument({ serverUrl })
+		const text = JSON.stringify(document)
+		const digest = yield* sha256Hex(text)
+		return { text, etag: `"${digest}"` }
+	}),
 )
 
 function enqueueApiUsage(
@@ -132,11 +129,7 @@ function enqueueApiUsage(
 	event: Parameters<typeof recordUsage>[1],
 	waitUntil: (promise: Promise<unknown>) => void,
 ) {
-	waitUntil(
-		runEdge(
-			recordUsage(env, event, { waitUntil }),
-		),
-	)
+	waitUntil(runEdge(recordUsage(env, event, { waitUntil })))
 }
 
 const timePhase = Effect.fn('open-api.timePhase')(function* <A, E>(
@@ -295,7 +288,7 @@ const handleOperation = Effect.fn('open-api.handleOperation')(
 			}
 			const resolved = resolveApiOperation(
 				matchedOperation,
-				yield* legacy('open-api.getStaticRegistry', getStaticRegistry),
+				yield* getStaticRegistry(),
 			)
 			const params = yield* readOperationParams({
 				request: input.request,
@@ -308,19 +301,19 @@ const handleOperation = Effect.fn('open-api.handleOperation')(
 				catch: (error) => error,
 			})
 			const redeemed = yield* redeemCliCredentialBootstrap({
-						db: input.env.APP_DB,
-						code: redeemInput.code,
-						env: input.env,
-						...(redeemInput.lifetime === undefined
-							? {}
-							: { lifetime: redeemInput.lifetime }),
-						...(redeemInput.idle_ttl_seconds === undefined
-							? {}
-							: { idleTtlSeconds: redeemInput.idle_ttl_seconds }),
-						...(redeemInput.max_lifetime_seconds === undefined
-							? {}
-							: { maxLifetimeSeconds: redeemInput.max_lifetime_seconds }),
-					})
+				db: input.env.APP_DB,
+				code: redeemInput.code,
+				env: input.env,
+				...(redeemInput.lifetime === undefined
+					? {}
+					: { lifetime: redeemInput.lifetime }),
+				...(redeemInput.idle_ttl_seconds === undefined
+					? {}
+					: { idleTtlSeconds: redeemInput.idle_ttl_seconds }),
+				...(redeemInput.max_lifetime_seconds === undefined
+					? {}
+					: { maxLifetimeSeconds: redeemInput.max_lifetime_seconds }),
+			})
 			const durationMs = (yield* Clock.currentTimeMillis) - startedAt
 			enqueueApiUsage(
 				input.env,
@@ -403,7 +396,7 @@ const handleOperation = Effect.fn('open-api.handleOperation')(
 		ctx.clientCapabilities = readClientCapabilities(input.request.headers)
 		const resolved = resolveApiOperation(
 			matchedOperation,
-			yield* legacy('open-api.getStaticRegistry', getStaticRegistry),
+			yield* getStaticRegistry(),
 		)
 		// Authorize before param parse so under-scoped tokens get 403
 		// insufficient_scope instead of 400 parse errors. CapabilityProxy
@@ -413,9 +406,9 @@ const handleOperation = Effect.fn('open-api.handleOperation')(
 			serverTiming,
 			'authorize',
 			authorizeSurface(
-					{ env: ctx.env, request: ctx.callerContext.request },
-					resolved.permission,
-				),
+				{ env: ctx.env, request: ctx.callerContext.request },
+				resolved.permission,
+			),
 		).pipe(
 			Effect.tapError((error) => {
 				const apiError = toApiError(error)
@@ -442,18 +435,18 @@ const handleOperation = Effect.fn('open-api.handleOperation')(
 		const guestExpiresAt = ctx.callerContext.user?.guestExpiresAt
 		if (
 			guestExpiresAt &&
-			guestPhase(guestExpiresAt) === 'hold' &&
+			(yield* guestPhase(guestExpiresAt)) === 'hold' &&
 			matchedOperation.operationId !== guestClaimCapabilityName &&
 			matchedOperation.operationId !== guestClaimFinishCapabilityName &&
 			operationNeedsAccountWriteLease(resolved)
 		) {
 			const error = yield* guestRestrictionError({
-					env: input.env,
-					baseUrl: input.appOrigin,
-					personId: ctx.callerContext.user.userId,
-					blocked: 'running code and saving changes',
-					code: 'guest_claim_required',
-				})
+				env: input.env,
+				baseUrl: input.appOrigin,
+				personId: ctx.callerContext.user.userId,
+				blocked: 'running code and saving changes',
+				code: 'guest_claim_required',
+			})
 			return yield* Effect.fail(toApiError(error))
 		}
 		const params = yield* readOperationParams({
@@ -490,12 +483,12 @@ const handleOperation = Effect.fn('open-api.handleOperation')(
 		}
 		return respond(
 			yield* withAccountWriteLease({
-					db: input.env.APP_DB,
-					stableUserId: userId,
-					holder: `api:${matchedOperation.operationId}`,
-					env: input.env,
-					write: () => runEdge(run),
-				}),
+				db: input.env.APP_DB,
+				stableUserId: userId,
+				holder: `api:${matchedOperation.operationId}`,
+				env: input.env,
+				write: () => run,
+			}),
 		)
 	},
 )
@@ -526,12 +519,12 @@ const handleCapabilityProxyGatewayFetchStream = Effect.fn(
 			response = yield* run
 		} else {
 			response = yield* withAccountWriteLease({
-					db: input.env.APP_DB,
-					stableUserId: userId,
-					holder: `api:${input.operationId}`,
-					env: input.env,
-					write: () => runEdge(run),
-				})
+				db: input.env.APP_DB,
+				stableUserId: userId,
+				holder: `api:${input.operationId}`,
+				env: input.env,
+				write: () => run,
+			})
 		}
 		outcome = 'success'
 		return response
@@ -589,63 +582,63 @@ export function handleOpenApiRequest(input: {
 	return runEdge(handleOpenApiRequestEffect(input))
 }
 
-const handleOpenApiRequestEffect = Effect.fn('open-api.handleOpenApiRequest')(
-	function* (input: Parameters<typeof handleOpenApiRequest>[0]) {
-		const url = new URL(input.request.url)
-		return yield* Effect.gen(function* () {
-			if (url.pathname === openApiDocumentPath) {
-				if (input.request.method !== 'GET' && input.request.method !== 'HEAD') {
-					return yield* Effect.fail(
-						new ApiError({
-							status: 405,
-							code: 'method_not_allowed',
-							message: 'Use GET.',
-							headers: { Allow: 'GET, HEAD' },
-						}),
-					)
+export const handleOpenApiRequestEffect = Effect.fn(
+	'open-api.handleOpenApiRequest',
+)(function* (input: Parameters<typeof handleOpenApiRequest>[0]) {
+	const url = new URL(input.request.url)
+	return yield* Effect.gen(function* () {
+		if (url.pathname === openApiDocumentPath) {
+			if (input.request.method !== 'GET' && input.request.method !== 'HEAD') {
+				return yield* Effect.fail(
+					new ApiError({
+						status: 405,
+						code: 'method_not_allowed',
+						message: 'Use GET.',
+						headers: { Allow: 'GET, HEAD' },
+					}),
+				)
+			}
+			const { text, etag } = yield* openApiResponseBody(url.origin)
+			const headers = { 'Cache-Control': 'public, max-age=300', ETag: etag }
+			if (etagMatches(input.request.headers.get('If-None-Match'), etag)) {
+				return new Response(null, { status: 304, headers })
+			}
+			return new Response(text, {
+				headers: { ...headers, 'Content-Type': 'application/json' },
+			})
+		}
+		if (url.pathname === '/' && input.request.method === 'GET') {
+			return json({
+				name: 'Kody API',
+				version: kodyApiVersion,
+				openapi: `${url.origin}${openApiDocumentPath}`,
+			})
+		}
+		if (isExecutionContextKeyRoute(input.request.method, url.pathname)) {
+			return yield* handleExecutionContextKeyRoute({ ...input, url })
+		}
+		if (isPublishBuildRoute(input.request.method, url.pathname)) {
+			return yield* handlePublishBuildRoute({ ...input, url })
+		}
+		if (isLocalExecutePackageWasmRoute(url.pathname)) {
+			return yield* handleLocalExecutePackageWasmRoute({ ...input, url })
+		}
+		return yield* handleOperation({ ...input, url })
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(cause)
+				const apiError = toApiError(error)
+				if (apiError.status >= 500 && !(error instanceof ApiError)) {
+					console.error('open-api-request-failed', url.pathname, error)
 				}
-				const { text, etag } = yield* openApiResponseBody(url.origin)
-				const headers = { 'Cache-Control': 'public, max-age=300', ETag: etag }
-				if (etagMatches(input.request.headers.get('If-None-Match'), etag)) {
-					return new Response(null, { status: 304, headers })
+				// Auth and routing failures on the streaming gateway hop are Kody's
+				// own errors too, so mark them like the handler's.
+				if (url.pathname === '/v1/capability-proxy/gateway-fetch') {
+					apiError.headers[gatewayFetchErrorHeaderName] = apiError.code
 				}
-				return new Response(text, {
-					headers: { ...headers, 'Content-Type': 'application/json' },
-				})
-			}
-			if (url.pathname === '/' && input.request.method === 'GET') {
-				return json({
-					name: 'Kody API',
-					version: kodyApiVersion,
-					openapi: `${url.origin}${openApiDocumentPath}`,
-				})
-			}
-			if (isExecutionContextKeyRoute(input.request.method, url.pathname)) {
-				return yield* handleExecutionContextKeyRoute({ ...input, url })
-			}
-			if (isPublishBuildRoute(input.request.method, url.pathname)) {
-				return yield* handlePublishBuildRoute({ ...input, url })
-			}
-			if (isLocalExecutePackageWasmRoute(url.pathname)) {
-				return yield* handleLocalExecutePackageWasmRoute({ ...input, url })
-			}
-			return yield* handleOperation({ ...input, url })
-		}).pipe(
-			Effect.catchCause((cause) =>
-				Effect.sync(() => {
-					const error = Cause.squash(cause)
-					const apiError = toApiError(error)
-					if (apiError.status >= 500 && !(error instanceof ApiError)) {
-						console.error('open-api-request-failed', url.pathname, error)
-					}
-					// Auth and routing failures on the streaming gateway hop are Kody's
-					// own errors too, so mark them like the handler's.
-					if (url.pathname === '/v1/capability-proxy/gateway-fetch') {
-						apiError.headers[gatewayFetchErrorHeaderName] = apiError.code
-					}
-					return apiErrorResponse(apiError)
-				}),
-			),
-		)
-	},
-)
+				return apiErrorResponse(apiError)
+			}),
+		),
+	)
+})

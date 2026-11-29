@@ -1,6 +1,5 @@
 // effect-edge: the local origin calls this route and cache loader with Promises
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { isolateMemo } from '#worker/isolate-memo.ts'
 import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
@@ -72,31 +71,24 @@ export function buildLocalDevApiRequest(request: Request) {
 	return new Request(request.url, init)
 }
 
-export function handleLocalDevApiRequest(input: {
+const loadLocalDevHttpHandler = isolateMemo(() => import('./http-handler.ts'))
+
+export const handleLocalDevApiRequest = Effect.fn(
+	'open-api.handleLocalDevApiRequest',
+)(function* (input: {
 	request: Request
 	env: Env
 	ctx: ExecutionContext
 	appOrigin: string
 }) {
-	return runEdge(handleLocalDevApiRequestEffect(input))
-}
-
-const handleLocalDevApiRequestEffect = Effect.fn(
-	'open-api.handleLocalDevApiRequest',
-)(function* (input: Parameters<typeof handleLocalDevApiRequest>[0]) {
-	const { handleOpenApiRequest } = yield* legacy(
-		'open-api.loadLocalDevHttpHandler',
-		() => import('./http-handler.ts'),
-	)
-	return yield* legacy('open-api.forwardLocalDevRequest', () =>
-		handleOpenApiRequest({
-			request: buildLocalDevApiRequest(input.request),
-			env: input.env,
-			appOrigin: input.appOrigin,
-			waitUntil: (promise) => input.ctx.waitUntil(promise),
-			loopbackExports: input.ctx.exports,
-		}),
-	)
+	const { handleOpenApiRequestEffect } = yield* loadLocalDevHttpHandler()
+	return yield* handleOpenApiRequestEffect({
+		request: buildLocalDevApiRequest(input.request),
+		env: input.env,
+		appOrigin: input.appOrigin,
+		waitUntil: (promise) => input.ctx.waitUntil(promise),
+		loopbackExports: input.ctx.exports,
+	})
 })
 
 const seededCliClientOrigins = new PromiseLruCache<void>({
@@ -115,9 +107,9 @@ export const ensureLocalCliClientRegistration = Effect.fn(
 	'open-api.ensureLocalCliClientRegistration',
 )(function* (env: Env, origin: string) {
 	return yield* seededCliClientOrigins.getOrCreate({
-			cacheKey: origin,
-			create: () => runEdge(registerLocalCliClient(env, origin)),
-		})
+		cacheKey: origin,
+		create: () => registerLocalCliClient(env, origin),
+	})
 })
 
 const registerLocalCliClient = Effect.fn('open-api.registerLocalCliClient')(
@@ -125,12 +117,12 @@ const registerLocalCliClient = Effect.fn('open-api.registerLocalCliClient')(
 		const document = buildCliClientIdMetadataDocument(origin)
 		const key = `client:${document.client_id}`
 		const existing = yield* withDeadline(
-				{
-					label: 'oauth_kv.get_cli_client',
-					timeoutMs: localCliClientKvDeadlineMs,
-				},
-				() => env.OAUTH_KV.get(key),
-			)
+			{
+				label: 'oauth_kv.get_cli_client',
+				timeoutMs: localCliClientKvDeadlineMs,
+			},
+			() => env.OAUTH_KV.get(key),
+		)
 		if (existing) return
 		const registration = JSON.stringify({
 			clientId: document.client_id,
@@ -143,11 +135,11 @@ const registerLocalCliClient = Effect.fn('open-api.registerLocalCliClient')(
 			registrationDate: Math.floor((yield* Clock.currentTimeMillis) / 1000),
 		})
 		yield* withDeadline(
-				{
-					label: 'oauth_kv.put_cli_client',
-					timeoutMs: localCliClientKvDeadlineMs,
-				},
-				() => env.OAUTH_KV.put(key, registration),
-			)
+			{
+				label: 'oauth_kv.put_cli_client',
+				timeoutMs: localCliClientKvDeadlineMs,
+			},
+			() => env.OAUTH_KV.put(key, registration),
+		)
 	},
 )

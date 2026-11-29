@@ -1,10 +1,4 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
-import {
-	outbound,
-	outboundCause,
-} from '@kody-internal/shared/effect/outbound.ts'
 import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
-import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -35,20 +29,16 @@ function progressKv(env: Env) {
  * Bind the edge's request id for this `KodyApi` request so long operations
  * can record their step with {@link recordApiRequestProgress}.
  */
-export const runWithApiRequestProgress = Effect.fn(
-	'open-api.runWithApiRequestProgress',
-)(function* <T>(
+export function runWithApiRequestProgress<T>(
 	input: { env: Env; requestId: string | null },
-	callback: () => Promise<T>,
-): Effect.fn.Return<T, unknown> {
+	callback: () => T,
+): T {
 	const kv = progressKv(input.env)
 	const requestId = input.requestId
-	return yield* legacy('open-api.apiRequestProgressCallback', () =>
-		kv && isApiRequestId(requestId)
-			? apiRequestProgressStorage.run({ requestId, kv }, callback)
-			: callback(),
-	)
-})
+	return kv && isApiRequestId(requestId)
+		? apiRequestProgressStorage.run({ requestId, kv }, callback)
+		: callback()
+}
 
 /**
  * Best effort and awaited, so the step is stored before the CPU-heavy work
@@ -60,20 +50,17 @@ export const recordApiRequestProgress = Effect.fn(
 	const scope = apiRequestProgressStorage.getStore()
 	if (!scope) return
 	const operation = 'api_request_progress.write'
-	yield* outbound(
-		operation,
+	yield* withDeadline(
+		{ label: operation, timeoutMs: progressKvDeadlineMs },
 		() =>
-			withDeadline({ label: operation, timeoutMs: progressKvDeadlineMs }, () =>
-				scope.kv.put(
-					apiRequestProgressKvKey(scope.requestId, progress.step),
-					JSON.stringify(progress),
-					{ expirationTtl: progressTtlSeconds },
-				),
+			scope.kv.put(
+				apiRequestProgressKvKey(scope.requestId, progress.step),
+				JSON.stringify(progress),
+				{ expirationTtl: progressTtlSeconds },
 			),
-		{ timeout: Duration.infinity },
 	).pipe(
 		Effect.tapError((error) =>
-			Effect.sync(() => reportHandledError(operation, outboundCause(error))),
+			Effect.sync(() => reportHandledError(operation, error)),
 		),
 		Effect.ignore,
 	)
@@ -92,20 +79,12 @@ export const readApiRequestProgress = Effect.fn(
 		apiRequestProgressSteps,
 		(step) => {
 			const operation = 'api_request_progress.read'
-			return outbound(
-				operation,
-				() =>
-					withDeadline(
-						{ label: operation, timeoutMs: progressKvDeadlineMs },
-						() =>
-							kv.get(apiRequestProgressKvKey(input.requestId, step), 'json'),
-					),
-				{ timeout: Duration.infinity },
+			return withDeadline(
+				{ label: operation, timeoutMs: progressKvDeadlineMs },
+				() => kv.get(apiRequestProgressKvKey(input.requestId, step), 'json'),
 			).pipe(
 				Effect.tapError((error) =>
-					Effect.sync(() =>
-						reportHandledError(operation, outboundCause(error)),
-					),
+					Effect.sync(() => reportHandledError(operation, error)),
 				),
 				Effect.orElseSucceed(() => null),
 			)

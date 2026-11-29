@@ -1,5 +1,5 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import * as Result from 'effect/Result'
 import {
 	errorCauseChainIncludes,
@@ -56,11 +56,19 @@ function abortError() {
 
 function delay(ms: number, signal?: AbortSignal) {
 	if (!signal) return Effect.sleep(ms)
-	const aborted = Effect.callback<never, DOMException>((resume) => {
-		const onAbort = () => resume(Effect.fail(abortError()))
-		if (signal.aborted) onAbort()
-		else signal.addEventListener('abort', onAbort, { once: true })
-		return Effect.sync(() => signal.removeEventListener('abort', onAbort))
+	const aborted = Effect.suspend(() => {
+		let onAbort: (() => void) | undefined
+		return Effect.callback<never, DOMException>((resume) => {
+			onAbort = () => resume(Effect.fail(abortError()))
+			if (signal.aborted) onAbort()
+			else signal.addEventListener('abort', onAbort, { once: true })
+		}).pipe(
+			Effect.onExit(() =>
+				Effect.sync(() => {
+					if (onAbort) signal.removeEventListener('abort', onAbort)
+				}),
+			),
+		)
 	})
 	return Effect.raceFirst(Effect.sleep(ms), aborted)
 }
@@ -99,8 +107,11 @@ export const runWithTransientDurableObjectResetRetry = Effect.fn(
 	let lastError: unknown
 	for (let attempt = 1; attempt <= maxAttempts; attempt++) {
 		if (input.signal?.aborted) return yield* Effect.fail(abortError())
-		const attemptResult = yield* legacy(
-			'durableObjectResetRetry.operation',
+		const attemptResult = yield* withDeadline(
+			{
+				label: 'durableObjectResetRetry.operation',
+				timeoutMs: Number.POSITIVE_INFINITY,
+			},
 			input.operation,
 		).pipe(
 			Effect.flatMap((result) =>

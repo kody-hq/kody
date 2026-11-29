@@ -1,4 +1,4 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
@@ -183,7 +183,10 @@ export const ensureOwnerCronEnablementForJob = Effect.fn(
 	})
 	const onInserted = input.onInserted
 	if (onInserted)
-		yield* legacy('enablements.onInserted', () => onInserted(inserted))
+		yield* withDeadline(
+			{ label: 'enablements.onInserted', timeoutMs: Number.POSITIVE_INFINITY },
+			() => onInserted(inserted),
+		)
 	return 'inserted'
 })
 
@@ -240,9 +243,9 @@ export const backfillOwnerCronEnablements = Effect.fn(
 	const db = input.env.APP_DB
 
 	const page = yield* jobsData(input.env).listJobsPage({
-			afterId: cursor,
-			limit,
-		})
+		afterId: cursor,
+		limit,
+	})
 
 	const counts: OwnerCronEnablementBackfillCounts = {
 		scanned: page.length,

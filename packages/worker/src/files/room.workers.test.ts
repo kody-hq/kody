@@ -1,5 +1,6 @@
+// effect-migration: needs packages/worker/src/mcp/secrets/crypto.ts:deriveEncryptionKey run derivedEncryptionKeys before passing the key to Web Crypto
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import type * as Effect from 'effect/Effect'
+import * as Effect from 'effect/Effect'
 import {
 	env,
 	applyD1Migrations,
@@ -45,10 +46,12 @@ async function fixture() {
 	)
 		.bind(personId, name, `${name}@example.com`)
 		.run()
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId: personId,
-		username: name,
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId: personId,
+			username: name,
+		}),
+	)
 	const request = deriveRequestContext({
 		user: { userId: personId, username: name, personalOrgId: ownerId },
 		source: { kind: 'session' },
@@ -275,7 +278,9 @@ test('a second identity can comment without editing and a revoked grant closes i
 	)
 		.bind(reader, username, `${username}@example.com`)
 		.run()
-	await provisionPersonalOrg(env.APP_DB, { stableUserId: reader, username })
+	await Effect.runPromise(
+		provisionPersonalOrg(env.APP_DB, { stableUserId: reader, username }),
+	)
 	const grantId = crypto.randomUUID()
 	await env.APP_DB.batch([
 		env.APP_DB.prepare(
@@ -399,7 +404,7 @@ test('public directory tokens exclude restricted subtrees and revocation invalid
 	await f.store.setPublicLink(
 		f.ownerId,
 		hidden,
-		await sha256Hex(new TextEncoder().encode(childToken)),
+		await Effect.runPromise(sha256Hex(new TextEncoder().encode(childToken))),
 	)
 	expect(
 		(
@@ -423,16 +428,13 @@ test('public directory tokens exclude restricted subtrees and revocation invalid
 		runEdge(publicFileScope(env, f.request.org.slug!, hidden, childToken)),
 	).rejects.toThrow('unavailable')
 	const token = 'a'.repeat(64)
-	const sealed = await sealFileShareValue(
-		env,
-		'public-link',
-		`${f.ownerId}:${root}`,
-		token,
+	const sealed = await Effect.runPromise(
+		sealFileShareValue(env, 'public-link', `${f.ownerId}:${root}`, token),
 	)
 	await f.store.setPublicLink(
 		f.ownerId,
 		root,
-		await sha256Hex(new TextEncoder().encode(token)),
+		await Effect.runPromise(sha256Hex(new TextEncoder().encode(token))),
 		sealed,
 	)
 	expect(await f.store.publicLinkSecret(f.ownerId, root)).toBe(sealed)
@@ -468,13 +470,15 @@ test('external revisions retain their provider through default changes, range re
 	const keySecret = 'local-storage-fixture-key-only'
 	const bucketId = crypto.randomUUID(),
 		credentialId = crypto.randomUUID()
-	const encrypted = await encryptSecretValue(
-		{ SECRET_STORE_KEY: keySecret },
-		JSON.stringify({
-			accessKeyId: 'fixture-access',
-			secretAccessKey: 'fixture-secret',
-		}),
-		userSecretContext(f.ownerId),
+	const encrypted = await Effect.runPromise(
+		encryptSecretValue(
+			{ SECRET_STORE_KEY: keySecret },
+			JSON.stringify({
+				accessKeyId: 'fixture-access',
+				secretAccessKey: 'fixture-secret',
+			}),
+			userSecretContext(f.ownerId),
+		),
 	)
 	await env.APP_DB.prepare(
 		"INSERT INTO secret_buckets(id,user_id,scope,binding_key) VALUES(?,?,'user','')",
@@ -901,7 +905,9 @@ test('a password change invalidates only room sessions issued before it', async 
 					(ws) =>
 						ws.deserializeAttachment().presence.sessionId === fresh!.sessionId,
 				)!
-			await (instance as unknown as RoomInternals).broadcastPresence()
+			await Effect.runPromise(
+				(instance as unknown as RoomInternals).broadcastPresence(),
+			)
 			expect(target.readyState).toBe(WebSocket.OPEN)
 		})
 		expect(await old!.closed).toBe(4003)
@@ -936,7 +942,9 @@ test('a shared session lookup still closes an expired socket with 4000', async (
 			const attachment = target.deserializeAttachment()
 			attachment.session.expiresAt = Date.now() - 1
 			target.serializeAttachment(attachment)
-			await (instance as unknown as RoomInternals).broadcastPresence()
+			await Effect.runPromise(
+				(instance as unknown as RoomInternals).broadcastPresence(),
+			)
 		})
 		expect(await expired!.closed).toBe(4000)
 		await presence

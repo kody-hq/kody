@@ -26,7 +26,8 @@ const mockListJobsPage = vi.hoisted(() => vi.fn())
 
 vi.mock('#worker/jobs/jobs-data.ts', () => ({
 	jobsData: () => ({
-		listJobsPage: (...args: Array<unknown>) => mockListJobsPage(...args),
+		listJobsPage: (...args: Array<unknown>) =>
+			Effect.tryPromise(() => mockListJobsPage(...args)),
 	}),
 }))
 

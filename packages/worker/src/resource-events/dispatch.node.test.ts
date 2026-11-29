@@ -7,23 +7,24 @@ import type { invokePackageSubscription } from '#worker/package-invocations/serv
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 
 vi.mock('#worker/orgs/repo.ts', () => ({
-	getOrgById: async () => ({ slug: 'acme' }),
+	getOrgById: () => Effect.succeed({ slug: 'acme' }),
 }))
 vi.mock('#worker/app-base-url.ts', () => ({
 	getAppBaseUrl: () => 'https://kody.test',
 }))
 vi.mock('#worker/package-invocations/service.ts', () => ({
-	invokePackageSubscription: async () => ({ ok: true }),
+	invokePackageSubscription: () => Effect.succeed({ ok: true }),
 }))
 vi.mock('#worker/package-invocations/admin-package-subscriptions.ts', () => ({
-	loadMatchingPackageSubscriptions: async () => ({
-		subscriptions: [],
-		discoveryErrors: [],
-	}),
+	loadMatchingPackageSubscriptions: () =>
+		Effect.succeed({
+			subscriptions: [],
+			discoveryErrors: [],
+		}),
 	readPreExecutionPackageInvocationInfrastructureCode: () => null,
 }))
 vi.mock('#worker/run-records/service.ts', () => ({
-	recordRunRecord: vi.fn(async () => {}),
+	recordRunRecord: vi.fn(() => Effect.void),
 }))
 
 const { dispatchResourceChangeEvent, recordDroppedResourceEvent } =
@@ -91,8 +92,8 @@ function access(permissions: Array<string>): EffectivePermissions {
 }
 
 function harness(subscribers: Array<string>) {
-	const invoke = vi.fn<typeof invokePackageSubscription>(
-		async () => ({ ok: true }) as never,
+	const invoke = vi.fn<typeof invokePackageSubscription>(() =>
+		Effect.succeed({ ok: true } as never),
 	)
 	const recordDrop = vi.fn(async () => {})
 	return {

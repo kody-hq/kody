@@ -1,5 +1,5 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import {
 	classifyRetryableD1Error,
 	isRetryableD1StorageUnavailabilityError,
@@ -17,13 +17,25 @@ const retryAfterSeconds = '5'
  * forward. Every other error still throws.
  */
 export function respondToRuntimeStorageUnavailable(
+	run: () => Effect.Effect<Response, unknown>,
+): Effect.Effect<Response, unknown>
+export function respondToRuntimeStorageUnavailable(
+	run: () => Promise<Response>,
+): Effect.Effect<Response, unknown>
+export function respondToRuntimeStorageUnavailable(
 	run: () => Promise<Response> | Effect.Effect<Response, unknown>,
 ) {
 	return Effect.try({ try: run, catch: (error) => error }).pipe(
 		Effect.flatMap((response) =>
 			Effect.isEffect(response)
 				? response
-				: legacy('runtimeStorageResponse.callback', () => response),
+				: withDeadline(
+						{
+							label: 'runtimeStorageResponse.callback',
+							timeoutMs: Number.POSITIVE_INFINITY,
+						},
+						() => response,
+					),
 		),
 
 		Effect.catch(

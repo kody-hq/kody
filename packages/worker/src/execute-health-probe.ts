@@ -1,6 +1,5 @@
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -24,7 +23,9 @@ export const executeHealthProbeExpectedResult = 1
 
 type LegacyMcpFetch = Parameters<typeof handleMcpRequest>[0]['fetchMcp']
 
-export type ExecuteHealthProbeCallMcp = (request: Request) => Promise<Response>
+export type ExecuteHealthProbeCallMcp = (
+	request: Request,
+) => Effect.Effect<Response, unknown>
 
 export const runAuthenticatedMcpExecuteHealthProbe = Effect.fn(
 	'executeHealthProbe.runAuthenticatedMcpExecuteHealthProbe',
@@ -49,23 +50,21 @@ export const runAuthenticatedMcpExecuteHealthProbe = Effect.fn(
 		)
 	}
 	const mcpUrl = `${input.mcpOrigin}${mcpResourcePath}`
-	const initialize = yield* legacy('input.callMcp', () =>
-		input.callMcp(
-			mcpJsonRpcRequest({
-				url: mcpUrl,
-				token,
-				id: 1,
-				method: 'initialize',
-				params: {
-					protocolVersion: '2025-06-18',
-					capabilities: {},
-					clientInfo: {
-						name: executeHealthProbeClientName,
-						version: '1.0.0',
-					},
+	const initialize = yield* input.callMcp(
+		mcpJsonRpcRequest({
+			url: mcpUrl,
+			token,
+			id: 1,
+			method: 'initialize',
+			params: {
+				protocolVersion: '2025-06-18',
+				capabilities: {},
+				clientInfo: {
+					name: executeHealthProbeClientName,
+					version: '1.0.0',
 				},
-			}),
-		),
+			},
+		}),
 	)
 	yield* assertMcpOk(initialize, 'initialize')
 	const sessionId = initialize.headers.get('mcp-session-id')
@@ -78,16 +77,14 @@ export const runAuthenticatedMcpExecuteHealthProbe = Effect.fn(
 		)
 	}
 
-	const initialized = yield* legacy('input.callMcp', () =>
-		input.callMcp(
-			mcpJsonRpcRequest({
-				url: mcpUrl,
-				token,
-				sessionId,
-				method: 'notifications/initialized',
-				params: {},
-			}),
-		),
+	const initialized = yield* input.callMcp(
+		mcpJsonRpcRequest({
+			url: mcpUrl,
+			token,
+			sessionId,
+			method: 'notifications/initialized',
+			params: {},
+		}),
 	)
 	if (!initialized.ok) {
 		return yield* Effect.fail(
@@ -98,22 +95,20 @@ export const runAuthenticatedMcpExecuteHealthProbe = Effect.fn(
 		)
 	}
 
-	const call = yield* legacy('input.callMcp', () =>
-		input.callMcp(
-			mcpJsonRpcRequest({
-				url: mcpUrl,
-				token,
-				sessionId,
-				id: 2,
-				method: 'tools/call',
-				params: {
-					name: 'execute',
-					arguments: {
-						code: executeHealthProbeCode,
-					},
+	const call = yield* input.callMcp(
+		mcpJsonRpcRequest({
+			url: mcpUrl,
+			token,
+			sessionId,
+			id: 2,
+			method: 'tools/call',
+			params: {
+				name: 'execute',
+				arguments: {
+					code: executeHealthProbeCode,
 				},
-			}),
-		),
+			},
+		}),
 	)
 	const body = yield* assertMcpOk(call, 'tools/call')
 	const result = readExecuteToolResult(body)

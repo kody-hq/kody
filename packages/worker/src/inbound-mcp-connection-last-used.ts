@@ -1,6 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	userMeterNamespace,
@@ -58,14 +58,19 @@ export const recordInboundMcpConnectionLastUsed = Effect.fn(
 	if (!clientId || !userMeterNamespace(input.env)) return
 	const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis)
 	const lastUsedAt = input.lastUsedAt ?? new Date(nowMs).toISOString()
-	yield* legacy('userMeterRpc.touchInboundConnectionLastUsed', () =>
-		userMeterRpc({
-			env: input.env,
-			userId: input.userId,
-		}).touchInboundConnectionLastUsed({
-			clientId,
-			lastUsedAt,
-		}),
+	yield* withDeadline(
+		{
+			label: 'userMeterRpc.touchInboundConnectionLastUsed',
+			timeoutMs: Number.POSITIVE_INFINITY,
+		},
+		() =>
+			userMeterRpc({
+				env: input.env,
+				userId: input.userId,
+			}).touchInboundConnectionLastUsed({
+				clientId,
+				lastUsedAt,
+			}),
 	)
 })
 
@@ -77,11 +82,16 @@ export const listInboundMcpConnectionLastUsed = Effect.fn(
 }): Effect.fn.Return<Map<string, string>, unknown> {
 	const lastUsed = new Map<string, string>()
 	if (!userMeterNamespace(input.env)) return lastUsed
-	const rows = yield* legacy('userMeterRpc.listInboundConnectionLastUsed', () =>
-		userMeterRpc({
-			env: input.env,
-			userId: input.userId,
-		}).listInboundConnectionLastUsed(),
+	const rows = yield* withDeadline(
+		{
+			label: 'userMeterRpc.listInboundConnectionLastUsed',
+			timeoutMs: Number.POSITIVE_INFINITY,
+		},
+		() =>
+			userMeterRpc({
+				env: input.env,
+				userId: input.userId,
+			}).listInboundConnectionLastUsed(),
 	)
 	for (const row of rows) {
 		lastUsed.set(row.clientId, row.lastUsedAt)
@@ -98,10 +108,15 @@ export const forgetInboundMcpConnectionLastUsed = Effect.fn(
 }): Effect.fn.Return<void, unknown> {
 	const clientId = input.clientId.trim()
 	if (!clientId || !userMeterNamespace(input.env)) return
-	yield* legacy('userMeterRpc.forgetInboundConnectionLastUsed', () =>
-		userMeterRpc({
-			env: input.env,
-			userId: input.userId,
-		}).forgetInboundConnectionLastUsed({ clientId }),
+	yield* withDeadline(
+		{
+			label: 'userMeterRpc.forgetInboundConnectionLastUsed',
+			timeoutMs: Number.POSITIVE_INFINITY,
+		},
+		() =>
+			userMeterRpc({
+				env: input.env,
+				userId: input.userId,
+			}).forgetInboundConnectionLastUsed({ clientId }),
 	)
 })

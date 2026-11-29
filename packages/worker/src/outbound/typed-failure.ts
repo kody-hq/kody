@@ -1,4 +1,3 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { isDeadlineExceededError } from '@kody-internal/shared/with-deadline.ts'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
@@ -36,8 +35,8 @@ export function deadlineFailure(error: unknown): DeadlineFailure | null {
  * other error still throws.
  */
 export const catchDeadline = Effect.fn('typed-failure.catchDeadline')(
-	function* <T>(step: () => Promise<T>) {
-		return yield* legacy('catchDeadline.step', step).pipe(
+	function* <T>(step: () => Effect.Effect<T, unknown>) {
+		return yield* Effect.suspend(step).pipe(
 			Effect.catch((error) => {
 				const expired = deadlineFailure(error)
 				return expired ? Effect.succeed(expired) : Effect.fail(error)

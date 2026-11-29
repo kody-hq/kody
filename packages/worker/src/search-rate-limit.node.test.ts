@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -14,7 +15,7 @@ import {
 } from './search-rate-limit.ts'
 
 vi.mock('#worker/entitlements/service.ts', () => ({
-	getCachedUserPlan: vi.fn(async () => 'free'),
+	getCachedUserPlan: vi.fn(() => Effect.succeed('free')),
 }))
 
 function createDb() {
@@ -26,7 +27,7 @@ function createDb() {
 test('consumeSearchRateLimit returns the resolved plan so search does not look it up again', async () => {
 	const { db } = createDb()
 	vi.mocked(getCachedUserPlan).mockClear()
-	vi.mocked(getCachedUserPlan).mockResolvedValueOnce('pro')
+	vi.mocked(getCachedUserPlan).mockReturnValueOnce(Effect.succeed('pro'))
 	expect(
 		await runEdge(
 			consumeSearchRateLimit({

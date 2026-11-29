@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { MaintenanceFailureError } from './maintenance-handler.ts'
 import {
@@ -55,7 +56,7 @@ function probe(callMcp: (request: Request) => Promise<Response>) {
 		runAuthenticatedMcpExecuteHealthProbe({
 			token: 'canary-token',
 			mcpOrigin: 'https://kody.codes',
-			callMcp,
+			callMcp: (request) => Effect.tryPromise(() => callMcp(request)),
 		}),
 	)
 }

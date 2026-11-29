@@ -22,7 +22,7 @@ const mockModule = vi.hoisted(() => ({
 		vi.fn<typeof StorageBucketsService.listUserStorageBucketEstimates>(),
 	readStorageBytesFromUserMeter: vi.fn<
 		typeof EntitlementsService.readStorageBytesFromUserMeter
-	>(async () => 0),
+	>(() => Effect.succeed(0)),
 	registerStorageBucket: vi.fn(),
 	recordStorageBucketEstimate: vi.fn(),
 	maybeRefreshStorageBucketEstimate: vi.fn(),
@@ -126,8 +126,8 @@ const unreadableMessage = (storageId: string) =>
 	`Unable to verify the storage byte entitlement because the bucket estimate for storageId "${storageId}" could not be read after ${maxEstimateReadAttempts} attempts.`
 
 test('assertStorageRunnerWriteWithinEntitlement retries estimate reads with backoff, fails closed, and waits for peers', async () => {
-	mockModule.listUserStorageBucketEstimates.mockResolvedValue(
-		unestimatedBuckets('bucket-a'),
+	mockModule.listUserStorageBucketEstimates.mockReturnValue(
+		Effect.succeed(unestimatedBuckets('bucket-a')),
 	)
 	const retryOnce = vi
 		.fn()
@@ -170,8 +170,8 @@ test('assertStorageRunnerWriteWithinEntitlement retries estimate reads with back
 	}
 
 	const chunkStorageIds = ['fast-fail', 'slow-ok'] as const
-	mockModule.listUserStorageBucketEstimates.mockResolvedValue(
-		unestimatedBuckets(...chunkStorageIds),
+	mockModule.listUserStorageBucketEstimates.mockReturnValue(
+		Effect.succeed(unestimatedBuckets(...chunkStorageIds)),
 	)
 
 	let inFlight = 0
@@ -238,8 +238,8 @@ test('assertStorageRunnerWriteWithinEntitlement retries estimate reads with back
 	// Fulfill during the first backoff (timeout + 50ms < 150ms) is the
 	// CodeRabbit case: dropping a fulfilled promise from the map would start
 	// a second RPC.
-	mockModule.listUserStorageBucketEstimates.mockResolvedValue(
-		unestimatedBuckets('slow-wake'),
+	mockModule.listUserStorageBucketEstimates.mockReturnValue(
+		Effect.succeed(unestimatedBuckets('slow-wake')),
 	)
 	let slowWakeCalls = 0
 	const slowWake = () => {
@@ -292,8 +292,8 @@ test('assertStorageRunnerWriteWithinEntitlement retries estimate reads with back
 })
 
 test('a lost estimate RPC is rescued by one hedged resend after the timeout', async () => {
-	mockModule.listUserStorageBucketEstimates.mockResolvedValue(
-		unestimatedBuckets('lost-rpc'),
+	mockModule.listUserStorageBucketEstimates.mockReturnValue(
+		Effect.succeed(unestimatedBuckets('lost-rpc')),
 	)
 	mockModule.reportInfraHiccup.mockClear()
 	let calls = 0
@@ -324,14 +324,16 @@ test('peer estimates stay out of the live probe path while D1 + target compose t
 		{ length: 40 },
 		(_value, index) => `package:peer-${String(index)}`,
 	)
-	mockModule.listUserStorageBucketEstimates.mockResolvedValue([
-		...peerStorageIds.map((storageId) => ({
-			storageId,
-			kind: 'package' as const,
-			estimatedBytes: 64,
-		})),
-		{ storageId: 'package:target', kind: 'package', estimatedBytes: 128 },
-	])
+	mockModule.listUserStorageBucketEstimates.mockReturnValue(
+		Effect.succeed([
+			...peerStorageIds.map((storageId) => ({
+				storageId,
+				kind: 'package' as const,
+				estimatedBytes: 64,
+			})),
+			{ storageId: 'package:target', kind: 'package', estimatedBytes: 128 },
+		]),
+	)
 	const probedStorageIds: Array<string> = []
 	const getEstimatedBytes = async (storageId: string) => {
 		probedStorageIds.push(storageId)
@@ -351,15 +353,17 @@ test('peer estimates stay out of the live probe path while D1 + target compose t
 	const userId = ownerIdFromStored('user-1')
 	const limit = planLimits.free.maxStorageBytes
 	mockModule.readStorageBytesFromUserMeter.mockImplementation(
-		async (input: { userId: string }) => {
+		(input: { userId: string }) => {
 			expect(input.userId).toBe(userId)
-			return limit - 100
+			return Effect.succeed(limit - 100)
 		},
 	)
-	mockModule.listUserStorageBucketEstimates.mockResolvedValue([
-		{ storageId: 'package:peer', kind: 'package', estimatedBytes: 50 },
-		{ storageId: 'package:target', kind: 'package', estimatedBytes: 200 },
-	])
+	mockModule.listUserStorageBucketEstimates.mockReturnValue(
+		Effect.succeed([
+			{ storageId: 'package:peer', kind: 'package', estimatedBytes: 50 },
+			{ storageId: 'package:target', kind: 'package', estimatedBytes: 200 },
+		]),
+	)
 	probedStorageIds.length = 0
 	const composeEstimate = async (storageId: string) => {
 		probedStorageIds.push(storageId)

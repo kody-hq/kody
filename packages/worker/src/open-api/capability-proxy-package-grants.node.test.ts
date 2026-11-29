@@ -1,19 +1,21 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { afterEach, expect, test, vi } from 'vitest'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 
 const mocks = vi.hoisted(() => ({
-	verifyLocalExecutePackageBinding: vi.fn(
-		async ({ token }: { token: unknown }) => String(token),
+	verifyLocalExecutePackageBinding: vi.fn(({ token }: { token: unknown }) =>
+		Effect.succeed(String(token)),
 	),
 	getSavedPackageById: vi.fn(
-		async (_db: unknown, { packageId }: { packageId: string }) => ({
-			id: packageId,
-			name: packageId,
-			kodyId: packageId,
-		}),
+		(_db: unknown, { packageId }: { packageId: string }) =>
+			Effect.succeed({
+				id: packageId,
+				name: packageId,
+				kodyId: packageId,
+			}),
 	),
-	authorize: vi.fn(async () => {}),
+	authorize: vi.fn<() => Effect.Effect<void, unknown>>(() => Effect.void),
 }))
 
 vi.mock(
@@ -113,7 +115,7 @@ test('callers outside an execution-context run check every call', async () => {
 
 test('a denial is never reused', async () => {
 	const request = makeRequest()
-	mocks.authorize.mockRejectedValueOnce(new Error('denied'))
+	mocks.authorize.mockReturnValueOnce(Effect.fail(new Error('denied')))
 	await expect(authorizeBinding(request)).rejects.toThrow('denied')
 	await expect(authorizeBinding(request)).resolves.toBe('pkg_1')
 	expect(mocks.authorize).toHaveBeenCalledTimes(2)
@@ -123,7 +125,7 @@ test('a revoked grant is honored once the reuse window passes', async () => {
 	vi.useFakeTimers()
 	const request = makeRequest()
 	await authorizeBinding(request)
-	mocks.authorize.mockRejectedValue(new Error('revoked'))
+	mocks.authorize.mockReturnValue(Effect.fail(new Error('revoked')))
 	vi.advanceTimersByTime(executionContextRunAccessReuseMs - 1)
 	await expect(authorizeBinding(request)).resolves.toBe('pkg_1')
 	vi.advanceTimersByTime(1)

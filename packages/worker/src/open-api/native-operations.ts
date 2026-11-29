@@ -34,7 +34,9 @@ import {
 	tokenOperationDefinitions,
 } from './token-operations.ts'
 
-function capabilityProxySessionFromPrincipal(
+const capabilityProxySessionFromPrincipal = Effect.fn(
+	'open-api.capabilityProxySessionFromPrincipal',
+)(function* (
 	ctx: Parameters<NativeApiOperationDefinition['handler']>[1],
 	now: number,
 ) {
@@ -51,7 +53,7 @@ function capabilityProxySessionFromPrincipal(
 	const features = [...capabilityProxyFeatures]
 	switch (principal.kind) {
 		case 'token': {
-			const token = toApiTokenView(principal.token)
+			const token = yield* toApiTokenView(principal.token)
 			return {
 				scopes: token.scopes,
 				expiresAt: token.expires_at,
@@ -103,7 +105,7 @@ function capabilityProxySessionFromPrincipal(
 			)
 		}
 	}
-}
+})
 
 const capabilityProxyOperationDefinitions: Record<
 	Extract<NativeApiOperationId, `capabilityProxy${string}`>,
@@ -121,7 +123,7 @@ const capabilityProxyOperationDefinitions: Record<
 			ctx: ApiInvocationContext,
 		) {
 			parseNativeInput(emptyInputSchema, params)
-			return capabilityProxySessionFromPrincipal(
+			return yield* capabilityProxySessionFromPrincipal(
 				ctx,
 				yield* Clock.currentTimeMillis,
 			)
@@ -198,16 +200,16 @@ const cliLoginDeviceTokenDefinition: NativeApiOperationDefinition = {
 			params,
 		)
 		return yield* mintCliLoginDeviceToken({
-				ctx,
-				...(input.lifetime === undefined ? {} : { lifetime: input.lifetime }),
-				...(input.idle_ttl_seconds === undefined
-					? {}
-					: { idleTtlSeconds: input.idle_ttl_seconds }),
-				...(input.max_lifetime_seconds === undefined
-					? {}
-					: { maxLifetimeSeconds: input.max_lifetime_seconds }),
-				...(input.name === undefined ? {} : { name: input.name }),
-			})
+			ctx,
+			...(input.lifetime === undefined ? {} : { lifetime: input.lifetime }),
+			...(input.idle_ttl_seconds === undefined
+				? {}
+				: { idleTtlSeconds: input.idle_ttl_seconds }),
+			...(input.max_lifetime_seconds === undefined
+				? {}
+				: { maxLifetimeSeconds: input.max_lifetime_seconds }),
+			...(input.name === undefined ? {} : { name: input.name }),
+		})
 	}),
 }
 

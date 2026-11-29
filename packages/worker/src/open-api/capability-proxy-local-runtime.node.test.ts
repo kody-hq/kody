@@ -16,13 +16,25 @@ const mockFns = vi.hoisted(() => ({
 }))
 
 vi.mock('#mcp/run-kody-registry.ts', () => ({
-	buildKodyToolContext: mockFns.buildKodyToolContext,
-	buildKodyFns: mockFns.buildKodyFns,
+	buildKodyToolContext: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => mockFns.buildKodyToolContext(...args),
+			catch: (error) => error,
+		}),
+	buildKodyFns: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => mockFns.buildKodyFns(...args),
+			catch: (error) => error,
+		}),
 	createWorkflowTools: () => ({ create: async () => null }),
 }))
 
 vi.mock('#mcp/fetch-gateway.ts', () => ({
-	executeGatewayFetch: mockFns.executeGatewayFetch,
+	executeGatewayFetch: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => mockFns.executeGatewayFetch(...args),
+			catch: (error) => error,
+		}),
 }))
 
 vi.mock('#mcp/execute-modules/kody-runtime-utils.ts', () => ({
@@ -42,7 +54,7 @@ const ctx = {
 		storageContext: null,
 	},
 	principal: { kind: 'mcp' },
-	getFeatureFlags: async () => ({}),
+	getFeatureFlags: () => Effect.succeed({}),
 } as unknown as ApiInvocationContext
 
 afterEach(() => {

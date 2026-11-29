@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeAll, expect, test, vi } from 'vitest'
 import * as Sentry from '@sentry/cloudflare'
@@ -23,63 +24,76 @@ beforeAll(async () => {
 })
 
 const mocks = vi.hoisted(() => ({
-	reconcileArtifactsPushes: vi.fn(async () => ({})),
-	sweepStaleInboundDeliveries: vi.fn(async () => ({})),
-	cleanupRepoSessionBranches: vi.fn(async () => ({})),
-	pruneSystemEmailRetention: vi.fn(async () => ({})),
-	pruneRetention: vi.fn(async () => ({})),
-	checkAuthDenialBurstAndNotify: vi.fn(async () => ({
-		status: 'below_threshold',
-		count: 0,
-	})),
-	checkWebhookAuthRegressionsAndAlert: vi.fn(async () => ({
-		ownersScanned: 0,
-		ownersFailed: 0,
-		candidates: 0,
-		regressions: [],
-		alerted: 0,
-		cooldown: 0,
-	})),
-	aggregateUsageRollups: vi.fn(async () => ({ skipped: true })),
-	runCreditDebits: vi.fn(async () => ({
-		scanned: 0,
-		debitedUsers: 0,
-		debitedMicroUsd: 0,
-		autoRefilled: 0,
-		failed: 0,
-		done: true,
-	})),
-	refreshAdminInsightsRunLogSnapshot: vi.fn(async () => ({
-		complete: true,
-		snapshotUpdatedAt: '2026-09-10T00:00:00.000Z',
-		usersWithRunLog: 0,
-		usersMissingRunLog: 0,
-		runs: 0,
-		medianRunDurationMs: null,
-		hours: [],
-	})),
-	backfillStorageBucketEstimates: vi.fn(async () => ({
-		scanned: 0,
-		updated: 0,
-		failed: 0,
-	})),
-	reconcileSecondAgentStandardGifts: vi.fn(
-		async (
-			_input: Parameters<
-				typeof SecondAgentGiftReconciliation.reconcileSecondAgentStandardGifts
-			>[0],
-		) => ({ scanned: 0, granted: 0, failed: 0 }),
+	reconcileArtifactsPushes: vi.fn<() => Effect.Effect<object, Error>>(() =>
+		Effect.succeed({}),
 	),
-	reconcileD1StorageBytes: vi.fn(
-		async (
-			_input: Parameters<
-				typeof D1StorageReconciliation.reconcileD1StorageBytes
-			>[0],
-		) => ({
+	sweepStaleInboundDeliveries: vi.fn(() => Effect.succeed({})),
+	cleanupRepoSessionBranches: vi.fn(() => Effect.succeed({})),
+	pruneSystemEmailRetention: vi.fn(() => Effect.succeed({})),
+	pruneRetention: vi.fn(() => Effect.succeed({})),
+	checkAuthDenialBurstAndNotify: vi.fn(() =>
+		Effect.succeed({
+			status: 'below_threshold',
+			count: 0,
+		}),
+	),
+	checkWebhookAuthRegressionsAndAlert: vi.fn(() =>
+		Effect.succeed({
+			ownersScanned: 0,
+			ownersFailed: 0,
+			candidates: 0,
+			regressions: [],
+			alerted: 0,
+			cooldown: 0,
+		}),
+	),
+	aggregateUsageRollups: vi.fn(() => Effect.succeed({ skipped: true })),
+	runCreditDebits: vi.fn(() =>
+		Effect.succeed({
+			scanned: 0,
+			debitedUsers: 0,
+			debitedMicroUsd: 0,
+			autoRefilled: 0,
+			failed: 0,
+			done: true,
+		}),
+	),
+	refreshAdminInsightsRunLogSnapshot: vi.fn(() =>
+		Effect.succeed({
+			complete: true,
+			snapshotUpdatedAt: '2026-09-10T00:00:00.000Z',
+			usersWithRunLog: 0,
+			usersMissingRunLog: 0,
+			runs: 0,
+			medianRunDurationMs: null,
+			hours: [],
+		}),
+	),
+	backfillStorageBucketEstimates: vi.fn(() =>
+		Effect.succeed({
 			scanned: 0,
 			updated: 0,
 			failed: 0,
 		}),
+	),
+	reconcileSecondAgentStandardGifts: vi.fn(
+		(
+			_input: Parameters<
+				typeof SecondAgentGiftReconciliation.reconcileSecondAgentStandardGifts
+			>[0],
+		) => Effect.succeed({ scanned: 0, granted: 0, failed: 0 }),
+	),
+	reconcileD1StorageBytes: vi.fn(
+		(
+			_input: Parameters<
+				typeof D1StorageReconciliation.reconcileD1StorageBytes
+			>[0],
+		) =>
+			Effect.succeed({
+				scanned: 0,
+				updated: 0,
+				failed: 0,
+			}),
 	),
 }))
 
@@ -196,17 +210,19 @@ test('platform lanes execute with their expected inputs and jobs-owned lanes are
 		'usage_aggregation',
 		'auth_denial_alert',
 	] as const) {
-		await runScheduledLane({ env, lane, scheduledAt })
+		await Effect.runPromise(runScheduledLane({ env, lane, scheduledAt }))
 	}
 	// community_listing_behind_backfill runs live (mocking it breaks OAuth
 	// Durable Object RPC in this file) against the migrated, empty
 	// community_listings table. Behavior is covered in node tests.
 	await expect(
-		runScheduledLane({
-			env,
-			lane: 'community_listing_behind_backfill',
-			scheduledAt,
-		}),
+		Effect.runPromise(
+			runScheduledLane({
+				env,
+				lane: 'community_listing_behind_backfill',
+				scheduledAt,
+			}),
+		),
 	).resolves.toEqual({ scanned: 0, synced: 0, failed: 0 })
 
 	for (const laneMock of [
@@ -243,11 +259,13 @@ test('platform lanes execute with their expected inputs and jobs-owned lanes are
 	expect(reconciliationInput?.now).toEqual(scheduledAt)
 
 	await expect(
-		runScheduledLane({
-			env,
-			lane: 'job_schedule_watchdog',
-			scheduledAt: new Date(),
-		}),
+		Effect.runPromise(
+			runScheduledLane({
+				env,
+				lane: 'job_schedule_watchdog',
+				scheduledAt: new Date(),
+			}),
+		),
 	).rejects.toThrow(/owned by the jobs worker/)
 })
 
@@ -296,22 +314,22 @@ test('scheduled OAuth purge advances and revokes every grant token before the gr
 			scheduledAt: new Date(scheduledTime + minutes * 60_000),
 		})
 
-	await runPurgeTick(0)
+	await Effect.runPromise(runPurgeTick(0))
 	expect(await kvHas(orphanGrantKey)).toBe(true)
 	expect(await kvHas(orphanTokenKeys[0])).toBe(true)
 
-	await runPurgeTick(5)
+	await Effect.runPromise(runPurgeTick(5))
 	expect(await kvHas(orphanGrantKey)).toBe(true)
 
-	await runPurgeTick(10)
+	await Effect.runPromise(runPurgeTick(10))
 	expect(await kvHas(orphanGrantKey)).toBe(true)
 	expect(await kvHas(orphanTokenKeys[0])).toBe(false)
 	expect(await kvHas(orphanTokenKeys.at(-1))).toBe(true)
 
-	await runPurgeTick(15)
+	await Effect.runPromise(runPurgeTick(15))
 	expect(await kvHas(orphanGrantKey)).toBe(true)
 
-	await runPurgeTick(20)
+	await Effect.runPromise(runPurgeTick(20))
 	expect(await kvHas(orphanGrantKey)).toBe(false)
 	await expect(
 		Promise.all(orphanTokenKeys.map((key) => env.OAUTH_KV.get(key))),
@@ -380,17 +398,19 @@ test('lane failure isolation reports ordinary errors to Sentry and treats D1 loc
 	const captureException = vi
 		.spyOn(Sentry, 'captureException')
 		.mockImplementation(() => '')
-	mocks.reconcileArtifactsPushes.mockRejectedValueOnce(
-		new Error('reconcile exploded'),
+	mocks.reconcileArtifactsPushes.mockReturnValueOnce(
+		Effect.fail(new Error('reconcile exploded')),
 	)
 	const failedTime = Date.parse('2026-07-05T10:10:00.000Z')
 
 	try {
 		await expect(
-			runScheduledLaneWithFailureIsolation({
-				env,
-				message: createMessage('reconcile_artifacts_pushes', failedTime),
-			}),
+			Effect.runPromise(
+				runScheduledLaneWithFailureIsolation({
+					env,
+					message: createMessage('reconcile_artifacts_pushes', failedTime),
+				}),
+			),
 		).resolves.toBe('failed')
 
 		expect(consoleErrorSpy).toHaveBeenCalledWith(
@@ -425,15 +445,19 @@ test('lane failure isolation reports ordinary errors to Sentry and treats D1 loc
 		)
 
 		captureException.mockClear()
-		mocks.reconcileArtifactsPushes.mockRejectedValueOnce(
-			new Error('D1_ERROR: NOSENTRY database is locked: SQLITE_BUSY'),
+		mocks.reconcileArtifactsPushes.mockReturnValueOnce(
+			Effect.fail(
+				new Error('D1_ERROR: NOSENTRY database is locked: SQLITE_BUSY'),
+			),
 		)
 		const lockTime = Date.parse('2026-07-05T10:20:00.000Z')
 		await expect(
-			runScheduledLaneWithFailureIsolation({
-				env,
-				message: createMessage('reconcile_artifacts_pushes', lockTime),
-			}),
+			Effect.runPromise(
+				runScheduledLaneWithFailureIsolation({
+					env,
+					message: createMessage('reconcile_artifacts_pushes', lockTime),
+				}),
+			),
 		).resolves.toBe('d1_lock_contention')
 
 		expect(consoleWarnSpy).toHaveBeenCalledWith(

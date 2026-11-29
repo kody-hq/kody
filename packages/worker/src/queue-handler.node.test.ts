@@ -1,18 +1,19 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { packageEventsDispatchQueueName } from '#worker/package-events/dispatch-queue-names.ts'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import { webhookDispatchQueueName } from '#worker/webhooks/dispatch-queue-names.ts'
 
 const mocks = vi.hoisted(() => ({
-	handleCommunityActivityDispatchQueue: vi.fn(),
-	handleCommunityListingPublishedDispatchQueue: vi.fn(),
-	handleEmailDeliveryQueue: vi.fn(),
-	handleArtifactsRepoEventsQueue: vi.fn(),
-	handlePackageEventsDispatchQueue: vi.fn(),
-	handlePlatformFeedbackDispatchQueue: vi.fn(),
-	handleWebhookDispatchQueue: vi.fn(),
-	handleDeadLetterQueueBatch: vi.fn(),
+	handleCommunityActivityDispatchQueue: vi.fn(() => Effect.void),
+	handleCommunityListingPublishedDispatchQueue: vi.fn(() => Effect.void),
+	handleEmailDeliveryQueue: vi.fn(async () => {}),
+	handleArtifactsRepoEventsQueue: vi.fn(() => Effect.void),
+	handlePackageEventsDispatchQueue: vi.fn(() => Effect.void),
+	handlePlatformFeedbackDispatchQueue: vi.fn(() => Effect.void),
+	handleWebhookDispatchQueue: vi.fn(() => Effect.void),
+	handleDeadLetterQueueBatch: vi.fn(() => Effect.void),
 }))
 
 vi.mock('#worker/community/activity-dispatch-queue.ts', () => ({

@@ -1,3 +1,5 @@
+// effect-migration: needs packages/worker/src/mcp/capabilities/builtin-domains.ts:loadBuiltinDomains run the memoized loader before building the capability registry
+import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
 import {
@@ -7,7 +9,7 @@ import {
 import { apiOperationsById } from './operations.ts'
 
 test('search and api agree on which capabilities api can call', async () => {
-	const registry = await getStaticRegistry()
+	const registry = await Effect.runPromise(getStaticRegistry())
 	const executeOnlySamples = [
 		'webhookSyntheticDispatch',
 		'adminPlatformFeedbackGet',

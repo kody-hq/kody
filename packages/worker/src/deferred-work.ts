@@ -1,7 +1,7 @@
 // effect-edge: ExecutionContext waitUntil sink requires a Promise
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import * as Effect from 'effect/Effect'
 
 type DeferredWorkSink = (promise: Promise<unknown>) => void
@@ -30,7 +30,10 @@ export function deferWork(
 	work: () => Promise<unknown>,
 ): Promise<void> {
 	const promise = runEdge(
-		legacy('deferredWork.callback', work).pipe(
+		withDeadline(
+			{ label: 'deferredWork.callback', timeoutMs: Number.POSITIVE_INFINITY },
+			work,
+		).pipe(
 			Effect.asVoid,
 			Effect.catch((error) =>
 				Effect.sync(() => console.warn(errorLabel, error)),

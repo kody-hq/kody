@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
@@ -42,8 +43,8 @@ import { runStorageKvContract } from '@kody-internal/shared/storage-kv-contract.
 
 async function ensureStorageRunnerTestSchema() {
 	await runEdge(ensureUsersTestSchema({ db: env.APP_DB }))
-	await ensureUserStorageBucketsTestSchema(env.APP_DB)
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureUserStorageBucketsTestSchema(env.APP_DB))
+	await Effect.runPromise(ensureUsageRollupsTestSchema(env.APP_DB))
 	resetIsolateState()
 }
 
@@ -61,8 +62,8 @@ async function seedPlannedStorageUser(
 	await runEdge(
 		ensureUsersTestSchema({ db: env.APP_DB, columns: ['email_verified_at'] }),
 	)
-	await ensureEntitlementTestSchema(env.APP_DB)
-	await ensureUsageRollupsTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureEntitlementTestSchema(env.APP_DB))
+	await Effect.runPromise(ensureUsageRollupsTestSchema(env.APP_DB))
 	resetIsolateState()
 	const email = `${prefix}-${crypto.randomUUID()}@example.com`
 	const userId = testStableUserIdFromEmail(email)
@@ -80,11 +81,13 @@ async function seedPlannedStorageUser(
 			userId,
 		)
 		.run()
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId: userId,
-		username,
-		plan,
-	})
+	await Effect.runPromise(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId: userId,
+			username,
+			plan,
+		}),
+	)
 	// UserMeter is the storage-bytes authority; seed it directly.
 	await userMeterRpc({
 		env,
@@ -146,8 +149,10 @@ async function entitlementRejection(promise: Promise<unknown>) {
 }
 
 async function bucketIds(userId: string) {
-	await settleIsolateState()
-	return listUserStorageBucketIds({ env, userId: ownerIdFromStored(userId) })
+	await Effect.runPromise(settleIsolateState())
+	return Effect.runPromise(
+		listUserStorageBucketIds({ env, userId: ownerIdFromStored(userId) }),
+	)
 }
 
 test('storage runner preserves isolated state per storage id', async () => {
@@ -442,9 +447,9 @@ test('storage runner storage byte entitlement aggregates only inventoried user b
 	)
 		.bind(userId, storageIdA)
 		.run()
-	await expect(listUserStorageBucketIds({ env, userId })).resolves.toEqual([
-		storageIdB,
-	])
+	await expect(
+		Effect.runPromise(listUserStorageBucketIds({ env, userId })),
+	).resolves.toEqual([storageIdB])
 	await expect(assertWrite()).resolves.toBeUndefined()
 	await expect(runnerA.getValue({ key: 'first-bucket' })).resolves.toEqual({
 		key: 'first-bucket',
@@ -473,7 +478,7 @@ test('storage byte entitlement composes repo-session workspace estimates', async
 		waitUntil: (promise) => pending.push(promise),
 	})
 	await Promise.all(pending)
-	await settleIsolateState()
+	await Effect.runPromise(settleIsolateState())
 
 	const runnerBytes = (await runner.getEstimatedBytes()).estimatedBytes
 	const sessionBytes = (
@@ -704,10 +709,12 @@ test('storage runner registers buckets on writes but not on reads', async () => 
 
 	// The mutating write also persists this bucket's byte estimate on its
 	// inventory row so entitlement baselines can read it without a DO probe.
-	const estimates = await listUserStorageBucketEstimates({
-		env,
-		userId: ownerIdFromStored(userId),
-	})
+	const estimates = await Effect.runPromise(
+		listUserStorageBucketEstimates({
+			env,
+			userId: ownerIdFromStored(userId),
+		}),
+	)
 	expect(estimates).toHaveLength(1)
 	expect(estimates[0]?.storageId).toBe(writeStorageId)
 	expect(estimates[0]?.estimatedBytes).toBeGreaterThan(0)
@@ -939,23 +946,25 @@ test('StorageRunner key-value methods match the shared kody dev contract', async
 			),
 		),
 	})
-	const results = await runStorageKvContract({
-		get: async (key) => (await runner.getValue({ key })).value,
-		set: async (key, value) => {
-			await runner.setValue({ key, value })
-		},
-		delete: async (key) => (await runner.deleteValue({ key })).deleted,
-		// Stored values are `unknown`, which the RPC stub types as never.
-		list: async (input) =>
-			(
-				(await runner.listValues({
-					prefix: input?.prefix ?? null,
-				})) as unknown as { entries: Array<{ key: string; value: unknown }> }
-			).entries,
-		clear: async () => {
-			await runner.clearStorage()
-		},
-	})
+	const results = await Effect.runPromise(
+		runStorageKvContract({
+			get: async (key) => (await runner.getValue({ key })).value,
+			set: async (key, value) => {
+				await runner.setValue({ key, value })
+			},
+			delete: async (key) => (await runner.deleteValue({ key })).deleted,
+			// Stored values are `unknown`, which the RPC stub types as never.
+			list: async (input) =>
+				(
+					(await runner.listValues({
+						prefix: input?.prefix ?? null,
+					})) as unknown as { entries: Array<{ key: string; value: unknown }> }
+				).entries,
+			clear: async () => {
+				await runner.clearStorage()
+			},
+		}),
+	)
 	expect(results.map(({ step, actual }) => ({ step, value: actual }))).toEqual(
 		results.map(({ step, expected }) => ({ step, value: expected })),
 	)

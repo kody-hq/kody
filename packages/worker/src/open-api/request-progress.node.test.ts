@@ -31,37 +31,31 @@ const progress = {
 test('records nothing outside an API request or for an unsafe request id', async () => {
 	const { env, store } = createKv()
 	await Effect.runPromise(recordApiRequestProgress(progress))
-	await Effect.runPromise(
-		runWithApiRequestProgress(
-			{ env, requestId: 'not a ray id: x' },
-			async () => {
-				await Effect.runPromise(recordApiRequestProgress(progress))
-			},
-		),
-	)
-	await Effect.runPromise(
-		runWithApiRequestProgress({ env, requestId: null }, async () => {
+	await runWithApiRequestProgress(
+		{ env, requestId: 'not a ray id: x' },
+		async () => {
 			await Effect.runPromise(recordApiRequestProgress(progress))
-		}),
+		},
 	)
+	await runWithApiRequestProgress({ env, requestId: null }, async () => {
+		await Effect.runPromise(recordApiRequestProgress(progress))
+	})
 	expect(store.size).toBe(0)
 })
 
 test('reads back the run an execute request started', async () => {
 	const { env } = createKv()
-	await Effect.runPromise(
-		runWithApiRequestProgress(
-			{ env, requestId: 'a59c8773280b0071' },
-			async () => {
-				await Effect.runPromise(
-					recordApiRequestProgress({
-						step: 'execute_run',
-						runId: '55088ed5-95c8-4aa3-96b1-7e4d4b9368e0',
-						idempotencyKey: null,
-					}),
-				)
-			},
-		),
+	await runWithApiRequestProgress(
+		{ env, requestId: 'a59c8773280b0071' },
+		async () => {
+			await Effect.runPromise(
+				recordApiRequestProgress({
+					step: 'execute_run',
+					runId: '55088ed5-95c8-4aa3-96b1-7e4d4b9368e0',
+					idempotencyKey: null,
+				}),
+			)
+		},
 	)
 	expect(
 		await Effect.runPromise(
@@ -87,10 +81,8 @@ test('reports KV deadlines without failing request progress writes or reads', as
 			BUNDLE_ARTIFACTS_KV: { put: never, get: never },
 		} as unknown as Env
 		const input = { env, requestId: 'a59c8773280b0071' }
-		const write = Effect.runPromise(
-			runWithApiRequestProgress(input, () =>
-				Effect.runPromise(recordApiRequestProgress(progress)),
-			),
+		const write = runWithApiRequestProgress(input, () =>
+			Effect.runPromise(recordApiRequestProgress(progress)),
 		)
 		const read = Effect.runPromise(readApiRequestProgress(input))
 

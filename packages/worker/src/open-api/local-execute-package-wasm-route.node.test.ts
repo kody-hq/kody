@@ -1,3 +1,5 @@
+// effect-migration: needs packages/worker/src/package-runtime/package-wasm-denylist.ts:loadPackageWasmDeniedSha256s return an Effect from the cache's create callback
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { signLocalExecuteWasmGrant } from '#worker/package-runtime/local-execute-package-wasm-grant.ts'
@@ -37,11 +39,13 @@ async function request(env: Env, token: string | null, sha = sha256) {
 }
 
 async function grantFor(env: Env, sha = sha256) {
-	return await signLocalExecuteWasmGrant({
-		env,
-		sha256: sha,
-		subject: { org: 'org-1', actor: null },
-	})
+	return await Effect.runPromise(
+		signLocalExecuteWasmGrant({
+			env,
+			sha256: sha,
+			subject: { org: 'org-1', actor: null },
+		}),
+	)
 }
 
 test('a package-graph grant downloads the Wasm bytes it names', async () => {
