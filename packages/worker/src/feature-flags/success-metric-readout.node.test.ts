@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { silenceExpectedConsoleWarns } from '#worker/test-support/console-spies.ts'
 import type { FeatureFlagSuccessMetric } from '#universal/feature-flags/registry.ts'
@@ -61,10 +62,12 @@ function createReadoutTestDb(input: {
 type ReadoutEnv = Parameters<typeof loadFeatureFlagSuccessMetricReadout>[0]
 
 const load = (env: ReadoutEnv) =>
-	loadFeatureFlagSuccessMetricReadout(
-		env,
-		{ flagKey: 'metric-test-flag', successMetric },
-		now,
+	runEdge(
+		loadFeatureFlagSuccessMetricReadout(
+			env,
+			{ flagKey: 'metric-test-flag', successMetric },
+			now,
+		),
 	)
 
 const analyticsEnv = {
@@ -275,7 +278,7 @@ test('attachFeatureFlagMetricReadouts only fills measured non-stale flags', asyn
 			stale: true,
 		}),
 	]
-	await attachFeatureFlagMetricReadouts({ APP_DB: db }, flags, now)
+	await runEdge(attachFeatureFlagMetricReadouts({ APP_DB: db }, flags, now))
 	expect(flags.map((entry) => entry.metricReadout)).toEqual([
 		expect.objectContaining({ status: 'ok' }),
 		undefined,

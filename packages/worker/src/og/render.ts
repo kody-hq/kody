@@ -1,3 +1,8 @@
+// effect-edge: Satori asset callback and Promise memo initializer
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { Resvg } from '@resvg/resvg-wasm'
 import satori, { init as initSatori } from 'satori/standalone'
 import { createElement, type ReactNode } from 'react'
@@ -92,20 +97,31 @@ function renderSatoriChild(child: SatoriChild): ReactNode {
 	)
 }
 
-export const ensureOgWasmReady: () => Promise<void> = isolateMemo(() =>
-	Promise.all([initSatori(ogYogaWasm), ensureResvgWasmReady()]).then(
-		() => undefined,
+const memoizedOgWasm = isolateMemo(() =>
+	runEdge(
+		Effect.all(
+			[
+				outbound('og.render.initSatori', () => initSatori(ogYogaWasm), {
+					timeout: '30 seconds',
+				}),
+				ensureResvgWasmReady(),
+			],
+			{ concurrency: 'unbounded', discard: true },
+		),
 	),
 )
-
-export async function ensureRenderPipelineReady(input?: {
-	assets?: OgAssetsFetcher
-}): Promise<void> {
-	await Promise.all([
-		ensureOgWasmReady(),
-		ensureOgBinaryAssetsReady({ assets: input?.assets }),
-	])
+export function ensureOgWasmReady() {
+	return legacy('isolateMemo.ogWasm', memoizedOgWasm)
 }
+
+export const ensureRenderPipelineReady = Effect.fn(
+	'og.render.ensureRenderPipelineReady',
+)(function* (input?: { assets?: OgAssetsFetcher }) {
+	yield* Effect.all(
+		[ensureOgWasmReady(), ensureOgBinaryAssetsReady({ assets: input?.assets })],
+		{ concurrency: 'unbounded' },
+	)
+})
 
 /**
  * Clamp card copy to a character budget, breaking on a word boundary so an
@@ -314,36 +330,42 @@ export function createOgFrame(input: {
  * Wix Madefor Text 400 for body copy and Bricolage Grotesque 700/opsz 96 for
  * headings and the wordmark.
  */
-export async function renderOgImage(
+export const renderOgImage = Effect.fn('og.render.renderOgImage')(function* (
 	markup: SatoriElement,
 	input?: { assets?: OgAssetsFetcher },
-): Promise<Uint8Array<ArrayBuffer>> {
-	await ensureRenderPipelineReady({ assets: input?.assets })
+) {
+	yield* ensureRenderPipelineReady({ assets: input?.assets })
 
 	const bodyFontData = getWixMadeforTextLatin400FontData()
 	const displayFontData = getBricolageGrotesqueLatin700FontData()
-	const svg = await satori(renderSatoriChild(markup), {
-		width: OG_WIDTH,
-		height: OG_HEIGHT,
-		// Latin fonts have no color-emoji glyphs. Twemoji images fill the gap
-		// the same way epic-camp-tickets does: satori asks for each grapheme
-		// via `loadAdditionalAsset` and we return a data URI.
-		loadAdditionalAsset: loadAdditionalOgAsset,
-		fonts: [
-			{
-				name: 'Wix Madefor Text',
-				data: bodyFontData,
-				weight: 400,
-				style: 'normal',
-			},
-			{
-				name: 'Bricolage Grotesque',
-				data: displayFontData,
-				weight: 700,
-				style: 'normal',
-			},
-		],
-	})
+	const svg = yield* outbound(
+		'og.render.renderOgImage.satori',
+		() =>
+			satori(renderSatoriChild(markup), {
+				width: OG_WIDTH,
+				height: OG_HEIGHT,
+				// Latin fonts have no color-emoji glyphs. Twemoji images fill the gap
+				// the same way epic-camp-tickets does: satori asks for each grapheme
+				// via `loadAdditionalAsset` and we return a data URI.
+				loadAdditionalAsset: (languageCode, segment) =>
+					runEdge(loadAdditionalOgAsset(languageCode, segment)),
+				fonts: [
+					{
+						name: 'Wix Madefor Text',
+						data: bodyFontData,
+						weight: 400,
+						style: 'normal',
+					},
+					{
+						name: 'Bricolage Grotesque',
+						data: displayFontData,
+						weight: 700,
+						style: 'normal',
+					},
+				],
+			}),
+		{ timeout: '30 seconds' },
+	)
 
 	const resvg = new Resvg(svg, {
 		fitTo: { mode: 'width', value: OG_WIDTH },
@@ -364,4 +386,4 @@ export async function renderOgImage(
 	// asPng returns a fresh ArrayBuffer-backed copy; narrow the generic so
 	// callers can pass the bytes straight to Response as BodyInit.
 	return png as Uint8Array<ArrayBuffer>
-}
+})

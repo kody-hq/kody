@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -54,10 +55,12 @@ function createDb() {
 
 test('finds an unpublished fork by the package_id communityFork returned', async () => {
 	const { db } = createDb()
-	const fork = await findPendingCommunityForkForLookup(db, {
-		forkerUserId: ownerId,
-		packageIdOrKodyId: packageId,
-	})
+	const fork = await runEdge(
+		findPendingCommunityForkForLookup(db, {
+			forkerUserId: ownerId,
+			packageIdOrKodyId: packageId,
+		}),
+	)
 	expect(fork).toMatchObject({
 		forkedPackageId: packageId,
 		forkedSourceId: sourceId,
@@ -67,20 +70,24 @@ test('finds an unpublished fork by the package_id communityFork returned', async
 
 test('finds an unpublished fork by its name leaf', async () => {
 	const { db } = createDb()
-	const fork = await findPendingCommunityForkForLookup(db, {
-		forkerUserId: ownerId,
-		packageIdOrKodyId: 'starter-site',
-	})
+	const fork = await runEdge(
+		findPendingCommunityForkForLookup(db, {
+			forkerUserId: ownerId,
+			packageIdOrKodyId: 'starter-site',
+		}),
+	)
 	expect(fork?.forkedSourceId).toBe(sourceId)
 })
 
 test('ignores forks owned by another org', async () => {
 	const { db } = createDb()
 	await expect(
-		findPendingCommunityForkForLookup(db, {
-			forkerUserId: otherOwnerId,
-			packageIdOrKodyId: packageId,
-		}),
+		runEdge(
+			findPendingCommunityForkForLookup(db, {
+				forkerUserId: otherOwnerId,
+				packageIdOrKodyId: packageId,
+			}),
+		),
 	).resolves.toBeNull()
 })
 
@@ -92,10 +99,12 @@ test('ignores a fork once its saved package exists (published)', async () => {
 		)
 		.run(packageId, ownerId, 'starter-site')
 	await expect(
-		findPendingCommunityForkForLookup(db, {
-			forkerUserId: ownerId,
-			packageIdOrKodyId: packageId,
-		}),
+		runEdge(
+			findPendingCommunityForkForLookup(db, {
+				forkerUserId: ownerId,
+				packageIdOrKodyId: packageId,
+			}),
+		),
 	).resolves.toBeNull()
 })
 
@@ -107,9 +116,11 @@ test('ignores a fork whose saved package was published and later soft-deleted', 
 		)
 		.run(packageId, ownerId, 'starter-site', '2026-01-02T00:00:00.000Z')
 	await expect(
-		findPendingCommunityForkForLookup(db, {
-			forkerUserId: ownerId,
-			packageIdOrKodyId: 'starter-site',
-		}),
+		runEdge(
+			findPendingCommunityForkForLookup(db, {
+				forkerUserId: ownerId,
+				packageIdOrKodyId: 'starter-site',
+			}),
+		),
 	).resolves.toBeNull()
 })

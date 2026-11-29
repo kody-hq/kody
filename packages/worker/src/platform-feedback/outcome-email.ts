@@ -1,3 +1,12 @@
+import * as Effect from 'effect/Effect'
+import {
+	OutboundCallError,
+	kv as callKv,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
 import { buildPlatformFeedbackOutcomeEmail } from '#app/email/messages.ts'
 import { resolveTransactionalEmailConfig } from '#app/email/sender-config.ts'
@@ -105,7 +114,9 @@ export function isPlatformFeedbackOutcomeEmailConfigured(env: Env): boolean {
 	)
 }
 
-export async function sendPlatformFeedbackOutcomeEmail(input: {
+export const sendPlatformFeedbackOutcomeEmail = Effect.fn(
+	'platform-feedback.outcome-email.sendPlatformFeedbackOutcomeEmail',
+)(function* (input: {
 	env: Env
 	feedback: PlatformFeedbackRecord
 	status: PlatformFeedbackOutcomeStatus
@@ -116,14 +127,14 @@ export async function sendPlatformFeedbackOutcomeEmail(input: {
 	 * per-version key instead of the once-per-status outcome key.
 	 */
 	followUpVersion?: string
-}): Promise<PlatformFeedbackOutcomeEmailResult> {
+}) {
 	if (input.feedback.status !== input.status) return notSent('status_mismatch')
 
 	const kv = input.env.BUNDLE_ARTIFACTS_KV
 	const emailConfig = resolveTransactionalEmailConfig({ env: input.env })
 	if (!kv || !emailConfig) return notSent('email_not_configured')
 
-	const submitter = await readPlatformFeedbackSubmitterMailTarget({
+	const submitter = yield* readPlatformFeedbackSubmitterMailTarget({
 		db: input.env.APP_DB,
 		stableUserId: input.feedback.submitterUserId,
 	})
@@ -139,20 +150,42 @@ export async function sendPlatformFeedbackOutcomeEmail(input: {
 		status: input.status,
 		followUpVersion: input.followUpVersion,
 	})
-	if (await kv.get(key)) return notSent('already_sent')
+	if (
+		yield* callKv(
+			'platform-feedback.outcome-email.sendPlatformFeedbackOutcomeEmail.get',
+			() => kv.get(key),
+		)
+	)
+		return notSent('already_sent')
 
-	try {
-		await kv.put(key, String(Date.now()), {
-			expirationTtl: platformFeedbackOutcomeEmailClaimTtlSeconds,
-		})
-	} catch (error) {
-		console.warn('platform-feedback-outcome-email-claim-failed', {
-			feedbackId: input.feedback.id,
-			status: input.status,
-			error,
-		})
-		return notSent('claim_failed')
-	}
+	const attempt144 = yield* Effect.gen(function* () {
+		const clock = yield* Clock.Clock
+
+		yield* callKv(
+			'platform-feedback.outcome-email.sendPlatformFeedbackOutcomeEmail.put',
+			() =>
+				kv.put(key, String(clock.currentTimeMillisUnsafe()), {
+					expirationTtl: platformFeedbackOutcomeEmailClaimTtlSeconds,
+				}),
+		)
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const failure = Cause.squash(cause)
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				console.warn('platform-feedback-outcome-email-claim-failed', {
+					feedbackId: input.feedback.id,
+					status: input.status,
+					error,
+				})
+				return { value: notSent('claim_failed') }
+			}),
+		),
+	)
+	if (attempt144) return attempt144.value
 
 	const email = buildPlatformFeedbackOutcomeEmail({
 		appBaseUrl: emailConfig.appBaseUrl,
@@ -163,25 +196,36 @@ export async function sendPlatformFeedbackOutcomeEmail(input: {
 		followUp: Boolean(input.followUpVersion),
 	})
 	let acknowledgementMessageId: string | null = null
-	try {
+	yield* Effect.gen(function* () {
 		acknowledgementMessageId =
-			await getPlatformFeedbackAcknowledgementMessageId(
+			yield* getPlatformFeedbackAcknowledgementMessageId(
 				input.env.APP_DB,
 				input.feedback.id,
 			)
-	} catch (error) {
-		console.warn('platform-feedback-acknowledgement-message-id-lookup-failed', {
-			feedbackId: input.feedback.id,
-			error,
-		})
-	}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const failure = Cause.squash(cause)
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				console.warn(
+					'platform-feedback-acknowledgement-message-id-lookup-failed',
+					{
+						feedbackId: input.feedback.id,
+						error,
+					},
+				)
+			}),
+		),
+	)
 	const followUp = buildPlatformFeedbackFollowUpMailMeta({
 		acknowledgementMessageId,
 		fallbackSubject: email.subject,
 	})
-	let sendResult: Awaited<ReturnType<typeof sendGatedTransactionalEmail>>
-	try {
-		sendResult = await sendGatedTransactionalEmail({
+	const sendResult = yield* legacy('sendGatedTransactionalEmail', () =>
+		sendGatedTransactionalEmail({
 			db: input.env.APP_DB,
 			config: {
 				accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
@@ -198,32 +242,42 @@ export async function sendPlatformFeedbackOutcomeEmail(input: {
 				text: email.text,
 				...(followUp.headers ? { headers: followUp.headers } : {}),
 			},
-		})
-	} catch (error) {
-		console.warn('platform-feedback-outcome-email-send-failed', {
-			feedbackId: input.feedback.id,
-			status: input.status,
-			error,
-		})
-		await releasePlatformFeedbackEmailClaim(
-			kv,
-			key,
-			'platform-feedback-outcome-email-claim-release-failed',
-		)
-		return notSent('send_failed')
-	}
+		}),
+	).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const failure = Cause.squash(cause)
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				console.warn('platform-feedback-outcome-email-send-failed', {
+					feedbackId: input.feedback.id,
+					status: input.status,
+					error,
+				})
+				yield* releasePlatformFeedbackEmailClaim(
+					kv,
+					key,
+					'platform-feedback-outcome-email-claim-release-failed',
+				)
+				return null
+			}),
+		),
+	)
+	if (sendResult === null) return notSent('send_failed')
 	if (!sendResult.ok) {
 		console.warn('platform-feedback-outcome-email-send-skipped', {
 			feedbackId: input.feedback.id,
 			status: input.status,
 			reason: sendResult.error ?? 'unconfigured',
 		})
-		await releasePlatformFeedbackEmailClaim(
+		yield* releasePlatformFeedbackEmailClaim(
 			kv,
 			key,
 			'platform-feedback-outcome-email-claim-release-failed',
 		)
 		return notSent('send_not_delivered')
 	}
-	return { sent: true }
-}
+	return { sent: true } satisfies PlatformFeedbackOutcomeEmailResult
+})

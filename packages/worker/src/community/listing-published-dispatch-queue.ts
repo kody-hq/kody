@@ -1,3 +1,5 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
 import { CommunityListingPublishedDispatchCancelledError } from './errors.ts'
 import type { CommunityListingPublishedDispatchQueueMessage } from './listing-published-dispatch-queue-producer.ts'
 import { dispatchCommunityListingPublishedSubscriptionEvent } from './listing-published-package-subscriptions.ts'
@@ -26,22 +28,19 @@ function parseCommunityListingPublishedDispatchQueueMessage(
 	return { kind: 'published', eventId, listingId }
 }
 
-async function dispatchParsedMessage(
-	env: Env,
-	parsed: ParsedCommunityListingDispatchQueueMessage,
-) {
-	await dispatchCommunityListingPublishedSubscriptionEvent({
+const dispatchParsedMessage = Effect.fn(
+	'community.listing-published-dispatch-queue.dispatchParsedMessage',
+)(function* (env: Env, parsed: ParsedCommunityListingDispatchQueueMessage) {
+	yield* dispatchCommunityListingPublishedSubscriptionEvent({
 		env,
 		eventId: parsed.eventId,
 		listingId: parsed.listingId,
 	})
-}
+})
 
-export async function handleCommunityListingPublishedDispatchQueue(
-	batch: MessageBatch<unknown>,
-	env: Env,
-	_ctx: ExecutionContext,
-) {
+export const handleCommunityListingPublishedDispatchQueue = Effect.fn(
+	'community.listing-published-dispatch-queue.handleCommunityListingPublishedDispatchQueue',
+)(function* (batch: MessageBatch<unknown>, env: Env, _ctx: ExecutionContext) {
 	for (const queueMessage of batch.messages) {
 		const parsed = parseCommunityListingPublishedDispatchQueueMessage(
 			queueMessage.body,
@@ -50,27 +49,34 @@ export async function handleCommunityListingPublishedDispatchQueue(
 			queueMessage.ack()
 			continue
 		}
-		try {
-			await dispatchParsedMessage(env, parsed)
+		yield* Effect.gen(function* () {
+			yield* dispatchParsedMessage(env, parsed)
 			queueMessage.ack()
-		} catch (error) {
-			if (error instanceof CommunityListingPublishedDispatchCancelledError) {
-				queueMessage.ack()
-				continue
-			}
-			console.error(
-				'community-listing-published-dispatch-queue-processing-failed',
-				{
-					queueMessageId: queueMessage.id,
-					kind: parsed.kind,
-					eventId: parsed.eventId,
-					listingId: parsed.listingId,
-					error,
-				},
-			)
-			queueMessage.retry({
-				delaySeconds: communityListingPublishedDispatchRetryDelaySeconds,
-			})
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(() => {
+					const error = Cause.squash(cause)
+					if (
+						error instanceof CommunityListingPublishedDispatchCancelledError
+					) {
+						queueMessage.ack()
+						return
+					}
+					console.error(
+						'community-listing-published-dispatch-queue-processing-failed',
+						{
+							queueMessageId: queueMessage.id,
+							kind: parsed.kind,
+							eventId: parsed.eventId,
+							listingId: parsed.listingId,
+							error,
+						},
+					)
+					queueMessage.retry({
+						delaySeconds: communityListingPublishedDispatchRetryDelaySeconds,
+					})
+				}),
+			),
+		)
 	}
-}
+})

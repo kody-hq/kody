@@ -1,9 +1,3 @@
-/**
- * Mirrors the `platform_feedback` schema in
- * `packages/worker/migrations/0001-squashed-init.sql` plus later
- * platform_feedback migrations (0235 resolution_history, 0257 reopen_history) for `*.node.test.ts`
- * suites that build their sqlite fixture by hand.
- */
 export const platformFeedbackTestSchemaSql = `
 CREATE TABLE IF NOT EXISTS "platform_feedback" (
 	id TEXT PRIMARY KEY NOT NULL,

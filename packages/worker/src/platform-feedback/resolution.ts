@@ -1,3 +1,6 @@
+import { parseJsonArray } from '@kody-internal/shared/json-parsing.ts'
+import * as Effect from 'effect/Effect'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	platformFeedbackResolutionHistoryMaxEntries,
 	platformFeedbackResolutionNoteMaxLength,
@@ -54,10 +57,8 @@ export function normalizePlatformFeedbackResolutionPrUrls(
 				`Each pr_urls entry must be at most ${platformFeedbackResolutionPrUrlMaxLength} characters.`,
 			)
 		}
-		let parsed: URL
-		try {
-			parsed = new URL(trimmed)
-		} catch {
+		const parsed = URL.parse(trimmed)
+		if (!parsed) {
 			throw new Error(`pr_urls entry is not a valid URL: ${trimmed}`)
 		}
 		if (parsed.protocol !== 'https:') {
@@ -93,16 +94,11 @@ export function parsePlatformFeedbackResolutionPrUrls(
 ): Array<string> {
 	if (value == null) return []
 	if (typeof value !== 'string' || value.length < 1) return []
-	try {
-		const parsed: unknown = JSON.parse(value)
-		if (!Array.isArray(parsed)) return []
-		return parsed.filter(
-			(entry): entry is string =>
-				typeof entry === 'string' && entry.trim().length > 0,
-		)
-	} catch {
-		return []
-	}
+	const parsed = parseJsonArray(value)
+	return parsed.filter(
+		(entry): entry is string =>
+			typeof entry === 'string' && entry.trim().length > 0,
+	)
 }
 
 /** Serialize resolution history (newest kept when over the cap), or null when empty. */
@@ -125,30 +121,25 @@ export function parsePlatformFeedbackResolutionHistory(
 	value: unknown,
 ): Array<PlatformFeedbackResolutionHistoryEntry> {
 	if (typeof value !== 'string' || value.length < 1) return []
-	try {
-		const parsed: unknown = JSON.parse(value)
-		if (!Array.isArray(parsed)) return []
-		return parsed.flatMap((entry) => {
-			if (!entry || typeof entry !== 'object') return []
-			const record = entry as Record<string, unknown>
-			const recordedAt =
-				typeof record['recorded_at'] === 'string' ? record['recorded_at'] : ''
-			if (!recordedAt) return []
-			return [
-				{
-					note: typeof record['note'] === 'string' ? record['note'] : null,
-					prUrls: Array.isArray(record['pr_urls'])
-						? record['pr_urls'].filter(
-								(url): url is string => typeof url === 'string',
-							)
-						: [],
-					recordedAt,
-				},
-			]
-		})
-	} catch {
-		return []
-	}
+	const parsed = parseJsonArray(value)
+	return parsed.flatMap((entry) => {
+		if (!entry || typeof entry !== 'object') return []
+		const record = entry as Record<string, unknown>
+		const recordedAt =
+			typeof record['recorded_at'] === 'string' ? record['recorded_at'] : ''
+		if (!recordedAt) return []
+		return [
+			{
+				note: typeof record['note'] === 'string' ? record['note'] : null,
+				prUrls: Array.isArray(record['pr_urls'])
+					? record['pr_urls'].filter(
+							(url): url is string => typeof url === 'string',
+						)
+					: [],
+				recordedAt,
+			},
+		]
+	})
 }
 
 /**
@@ -156,11 +147,13 @@ export function parsePlatformFeedbackResolutionHistory(
  * version. Derived from the written note, PR URLs, and history so retries
  * and internal admin-note edits reuse it while each new follow-up differs.
  */
-export async function platformFeedbackFollowUpVersion(input: {
+export const platformFeedbackFollowUpVersion = Effect.fn(
+	'platform-feedback.resolution.platformFeedbackFollowUpVersion',
+)(function* (input: {
 	note: string
 	prUrls: ReadonlyArray<string>
 	history: ReadonlyArray<PlatformFeedbackResolutionHistoryEntry>
-}): Promise<string> {
+}) {
 	const bytes = new TextEncoder().encode(
 		JSON.stringify([
 			input.note,
@@ -168,11 +161,17 @@ export async function platformFeedbackFollowUpVersion(input: {
 			serializePlatformFeedbackResolutionHistory(input.history),
 		]),
 	)
-	const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+	const digest = new Uint8Array(
+		yield* outbound(
+			'platform-feedback.resolution.platformFeedbackFollowUpVersion.digest',
+			() => crypto.subtle.digest('SHA-256', bytes),
+			{ timeout: '30 seconds' },
+		),
+	)
 	return Array.from(digest.slice(0, 12), (byte) =>
 		byte.toString(16).padStart(2, '0'),
 	).join('')
-}
+})
 
 /** Serialize reopen history (callers enforce the cap), or null when empty. */
 export function serializePlatformFeedbackReopenHistory(
@@ -195,38 +194,33 @@ export function parsePlatformFeedbackReopenHistory(
 	value: unknown,
 ): Array<PlatformFeedbackReopenHistoryEntry> {
 	if (typeof value !== 'string' || value.length < 1) return []
-	try {
-		const parsed: unknown = JSON.parse(value)
-		if (!Array.isArray(parsed)) return []
-		return parsed.flatMap((entry) => {
-			if (!entry || typeof entry !== 'object') return []
-			const record = entry as Record<string, unknown>
-			const fromStatus = platformFeedbackOutcomeStatuses.find(
-				(status) => status === record['from_status'],
-			)
-			const note = record['note']
-			const actorUserId = record['actor_user_id']
-			const recordedAt = record['recorded_at']
-			if (
-				!fromStatus ||
-				record['to_status'] !== 'triaged' ||
-				typeof note !== 'string' ||
-				typeof actorUserId !== 'string' ||
-				typeof recordedAt !== 'string'
-			) {
-				return []
-			}
-			return [
-				{
-					fromStatus,
-					toStatus: 'triaged' as const,
-					note,
-					actorUserId,
-					recordedAt,
-				},
-			]
-		})
-	} catch {
-		return []
-	}
+	const parsed = parseJsonArray(value)
+	return parsed.flatMap((entry) => {
+		if (!entry || typeof entry !== 'object') return []
+		const record = entry as Record<string, unknown>
+		const fromStatus = platformFeedbackOutcomeStatuses.find(
+			(status) => status === record['from_status'],
+		)
+		const note = record['note']
+		const actorUserId = record['actor_user_id']
+		const recordedAt = record['recorded_at']
+		if (
+			!fromStatus ||
+			record['to_status'] !== 'triaged' ||
+			typeof note !== 'string' ||
+			typeof actorUserId !== 'string' ||
+			typeof recordedAt !== 'string'
+		) {
+			return []
+		}
+		return [
+			{
+				fromStatus,
+				toStatus: 'triaged' as const,
+				note,
+				actorUserId,
+				recordedAt,
+			},
+		]
+	})
 }

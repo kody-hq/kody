@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { http, HttpResponse } from 'msw'
@@ -117,12 +118,14 @@ test('guild join uses the ephemeral access token once and classifies outcomes', 
 	const join = (
 		overrides: Partial<Parameters<typeof maybeJoinOfficialDiscordGuild>[0]>,
 	) =>
-		maybeJoinOfficialDiscordGuild({
-			env: configuredEnv,
-			discordUserId,
-			accessToken: 'discord-access-token',
-			...overrides,
-		})
+		runEdge(
+			maybeJoinOfficialDiscordGuild({
+				env: configuredEnv,
+				discordUserId,
+				accessToken: 'discord-access-token',
+				...overrides,
+			}),
+		)
 
 	expect(await join({ accessToken: '  discord-access-token  ' })).toEqual({
 		status: 'joined',
@@ -175,11 +178,13 @@ test('official guild membership lookup classifies member, absent, and fail-open'
 			Parameters<typeof readOfficialDiscordGuildMembership>[0]
 		> = {},
 	) =>
-		readOfficialDiscordGuildMembership({
-			env: configuredEnv,
-			discordUserId,
-			...overrides,
-		})
+		runEdge(
+			readOfficialDiscordGuildMembership({
+				env: configuredEnv,
+				discordUserId,
+				...overrides,
+			}),
+		)
 	expect(await lookup()).toEqual({ status: 'member' })
 	expect(calls).toEqual([
 		{ url: memberUrl, method: 'GET', authorization: 'Bot bot-token-test' },
@@ -219,10 +224,12 @@ test('official guild membership lookup classifies member, absent, and fail-open'
 			.bind(11, providerId)
 			.run()
 	const forUser = (env: Record<string, unknown> = configuredEnv) =>
-		readOfficialDiscordMembershipForUser({
-			env: { ...env, APP_DB: db },
-			userId: 11,
-		})
+		runEdge(
+			readOfficialDiscordMembershipForUser({
+				env: { ...env, APP_DB: db },
+				userId: 11,
+			}),
+		)
 
 	msw.resetHandlers()
 	expect(await forUser()).toBe(false)
@@ -276,16 +283,20 @@ test('assign and remove call the Discord member-role routes and classify outcome
 		}),
 	])
 	expect(
-		await assignDiscordMemberRole({
-			env: configuredEnv,
-			discordUserId,
-		}),
+		await runEdge(
+			assignDiscordMemberRole({
+				env: configuredEnv,
+				discordUserId,
+			}),
+		),
 	).toEqual({ status: 'assigned' })
 	expect(
-		await removeDiscordMemberRole({
-			env: configuredEnv,
-			discordUserId,
-		}),
+		await runEdge(
+			removeDiscordMemberRole({
+				env: configuredEnv,
+				discordUserId,
+			}),
+		),
 	).toEqual({ status: 'removed' })
 	expect(calls).toEqual([
 		{ url: memberRole, method: 'PUT', authorization: 'Bot bot-token-test' },
@@ -293,38 +304,48 @@ test('assign and remove call the Discord member-role routes and classify outcome
 	])
 
 	expect(
-		await assignDiscordMemberRole({
-			env: {},
-			discordUserId,
-		}),
+		await runEdge(
+			assignDiscordMemberRole({
+				env: {},
+				discordUserId,
+			}),
+		),
 	).toEqual({ status: 'skipped', reason: 'not-configured' })
 	expect(
-		await assignDiscordMemberRole({
-			env: configuredEnv,
-			discordUserId: 'mock-discord-user-1',
-		}),
+		await runEdge(
+			assignDiscordMemberRole({
+				env: configuredEnv,
+				discordUserId: 'mock-discord-user-1',
+			}),
+		),
 	).toEqual({ status: 'skipped', reason: 'invalid-user-id' })
 
 	msw.use(http.put(memberRole, () => jsonResponse(404)))
 	expect(
-		await assignDiscordMemberRole({
-			env: configuredEnv,
-			discordUserId,
-		}),
+		await runEdge(
+			assignDiscordMemberRole({
+				env: configuredEnv,
+				discordUserId,
+			}),
+		),
 	).toEqual({ status: 'not-in-guild' })
 	msw.use(http.put(memberRole, () => jsonResponse(403)))
 	expect(
-		await assignDiscordMemberRole({
-			env: configuredEnv,
-			discordUserId,
-		}),
+		await runEdge(
+			assignDiscordMemberRole({
+				env: configuredEnv,
+				discordUserId,
+			}),
+		),
 	).toEqual({ status: 'forbidden' })
 	msw.use(http.put(memberRole, () => jsonResponse(500)))
 	expect(
-		await assignDiscordMemberRole({
-			env: configuredEnv,
-			discordUserId,
-		}),
+		await runEdge(
+			assignDiscordMemberRole({
+				env: configuredEnv,
+				discordUserId,
+			}),
+		),
 	).toEqual({
 		status: 'error',
 		message: 'Discord member-role PUT failed (500).',
@@ -358,11 +379,13 @@ test('plan role sync assigns the subscribed plan and removes the other', async (
 		const calls: Array<Call> = []
 		using _server = createMswNodeServer(noContentHandlers(calls))
 		expect(
-			await syncDiscordPlanRoles({
-				env: configuredEnv,
-				discordUserId,
-				stripePlan,
-			}),
+			await runEdge(
+				syncDiscordPlanRoles({
+					env: configuredEnv,
+					discordUserId,
+					stripePlan,
+				}),
+			),
 		).toEqual({ status: 'assigned' })
 		expect(routes(calls)).toEqual(expect.arrayContaining([...expectedRoutes]))
 		expect(routes(calls)).toHaveLength(expectedRoutes.length)
@@ -372,14 +395,16 @@ test('plan role sync assigns the subscribed plan and removes the other', async (
 	}
 
 	expect(
-		await syncDiscordPlanRoles({
-			env: {
-				...botOnlyEnv,
-				DISCORD_MEMBER_ROLE_ID: configuredEnv.DISCORD_MEMBER_ROLE_ID,
-			},
-			discordUserId,
-			stripePlan: 'pro',
-		}),
+		await runEdge(
+			syncDiscordPlanRoles({
+				env: {
+					...botOnlyEnv,
+					DISCORD_MEMBER_ROLE_ID: configuredEnv.DISCORD_MEMBER_ROLE_ID,
+				},
+				discordUserId,
+				stripePlan: 'pro',
+			}),
+		),
 	).toEqual({ status: 'skipped', reason: 'not-configured' })
 
 	expect(
@@ -408,19 +433,23 @@ test('maybe helpers swallow Discord failures instead of throwing', async () => {
 		http.delete(roleByIdUrl, () => HttpResponse.error()),
 	)
 	expect(
-		await maybeAssignDiscordMemberRole({
-			env: configuredEnv,
-			discordUserId,
-		}),
+		await runEdge(
+			maybeAssignDiscordMemberRole({
+				env: configuredEnv,
+				discordUserId,
+			}),
+		),
 	).toMatchObject({ status: 'error', message: expect.any(String) })
 	expect(consoleWarn).toHaveBeenCalledTimes(1)
 
 	msw.use(http.delete(memberRole, () => jsonResponse(403)))
 	expect(
-		await maybeRemoveDiscordMemberRole({
-			env: configuredEnv,
-			discordUserId,
-		}),
+		await runEdge(
+			maybeRemoveDiscordMemberRole({
+				env: configuredEnv,
+				discordUserId,
+			}),
+		),
 	).toEqual({ status: 'forbidden' })
 	expect(consoleWarn).toHaveBeenCalledTimes(2)
 
@@ -429,11 +458,13 @@ test('maybe helpers swallow Discord failures instead of throwing', async () => {
 		http.delete(roleByIdUrl, () => HttpResponse.error()),
 	)
 	expect(
-		await maybeSyncDiscordPlanRoles({
-			env: configuredEnv,
-			discordUserId,
-			stripePlan: 'pro',
-		}),
+		await runEdge(
+			maybeSyncDiscordPlanRoles({
+				env: configuredEnv,
+				discordUserId,
+				stripePlan: 'pro',
+			}),
+		),
 	).toMatchObject({ status: 'error', message: expect.any(String) })
 	expect(consoleWarn).toHaveBeenCalledTimes(3)
 })
@@ -466,10 +497,12 @@ test('user-level sync looks up Discord and stripe_plan, then disconnect removes 
 	const calls: Array<Call> = []
 	using _server = createMswNodeServer(noContentHandlers(calls))
 
-	const synced = await maybeSyncDiscordGuildRolesForUser({
-		env,
-		userId: 7,
-	})
+	const synced = await runEdge(
+		maybeSyncDiscordGuildRolesForUser({
+			env,
+			userId: 7,
+		}),
+	)
 	expect('member' in synced && synced.member).toEqual({ status: 'assigned' })
 	expect('plan' in synced && synced.plan).toEqual({ status: 'assigned' })
 	expect(
@@ -489,16 +522,20 @@ test('user-level sync looks up Discord and stripe_plan, then disconnect removes 
 	).toBe(true)
 
 	const afterSync = calls.length
-	expect(await maybeSyncDiscordGuildRolesForUser({ env, userId: 99 })).toEqual({
+	expect(
+		await runEdge(maybeSyncDiscordGuildRolesForUser({ env, userId: 99 })),
+	).toEqual({
 		status: 'skipped',
 		reason: 'no-discord-connection',
 	})
 	expect(calls).toHaveLength(afterSync)
 
-	const removed = await maybeRemoveDiscordGuildRoles({
-		env,
-		discordUserId,
-	})
+	const removed = await runEdge(
+		maybeRemoveDiscordGuildRoles({
+			env,
+			discordUserId,
+		}),
+	)
 	expect(removed.member).toEqual({ status: 'removed' })
 	expect(removed.plan).toEqual({ status: 'assigned' })
 	expect(routes(calls.slice(afterSync))).toEqual(

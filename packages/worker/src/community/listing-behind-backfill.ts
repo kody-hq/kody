@@ -1,3 +1,9 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import {
+	OutboundCallError,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import {
 	listActiveCommunityListingsBehindPublished,
@@ -14,33 +20,40 @@ import { syncActiveCommunityListingToPublishedCommit } from '#worker/community/s
  */
 export const communityListingBehindBackfillBatchSize = 16
 
-export async function backfillCommunityListingsBehindPublished(input: {
-	env: Env
-	batchSize?: number
-}): Promise<{ scanned: number; synced: number; failed: number }> {
+export const backfillCommunityListingsBehindPublished = Effect.fn(
+	'community.listing-behind-backfill.backfillCommunityListingsBehindPublished',
+)(function* (input: { env: Env; batchSize?: number }) {
 	const batchSize = input.batchSize ?? communityListingBehindBackfillBatchSize
-	let rows: Awaited<
-		ReturnType<typeof listActiveCommunityListingsBehindPublished>
-	>
-	try {
-		rows = await listActiveCommunityListingsBehindPublished(input.env.APP_DB, {
+	const rows = yield* listActiveCommunityListingsBehindPublished(
+		input.env.APP_DB,
+		{
 			limit: batchSize,
-		})
-	} catch (error) {
-		// Keep the lane soft-failing so one schema/query blip does not fail the
-		// whole scheduled batch; the next tick retries.
-		console.warn(
-			'community-listing-behind-backfill-scan-failed',
-			error instanceof Error ? error.message : error,
-		)
-		return { scanned: 0, synced: 0, failed: 0 }
-	}
+		},
+	).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const failure = Cause.squash(cause)
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				// Keep the lane soft-failing so one schema/query blip does not fail the
+				// whole scheduled batch; the next tick retries.
+				console.warn(
+					'community-listing-behind-backfill-scan-failed',
+					error instanceof Error ? error.message : error,
+				)
+				return null
+			}),
+		),
+	)
+	if (rows === null) return { scanned: 0, synced: 0, failed: 0 }
 	const baseUrl = getAppBaseUrl({ env: input.env })
 	let synced = 0
 	let failed = 0
 	for (const row of rows) {
-		try {
-			const result = await syncActiveCommunityListingToPublishedCommit({
+		yield* Effect.gen(function* () {
+			const result = yield* syncActiveCommunityListingToPublishedCommit({
 				env: input.env,
 				baseUrl,
 				ownerUserId: row.listing.ownerUserId,
@@ -53,28 +66,50 @@ export async function backfillCommunityListingsBehindPublished(input: {
 					: {}),
 			})
 			if (result === 'synced') synced += 1
-		} catch (error) {
-			failed += 1
-			console.warn(
-				'community-listing-behind-backfill-row-failed',
-				row.listing.id,
-				error instanceof Error ? error.message : error,
-			)
-			// Rotate failed rows off the front of ORDER BY updated_at ASC so a
-			// permanently stuck listing cannot monopolize every backfill batch.
-			try {
-				await updateCommunityListing(input.env.APP_DB, {
-					listingId: row.listing.id,
-					ownerUserId: row.listing.ownerUserId,
-				})
-			} catch (touchError) {
-				console.warn(
-					'community-listing-behind-backfill-touch-failed',
-					row.listing.id,
-					touchError instanceof Error ? touchError.message : touchError,
-				)
-			}
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					const failure = Cause.squash(cause)
+					const error =
+						failure instanceof OutboundCallError
+							? outboundCause(failure)
+							: failure
+					failed += 1
+					console.warn(
+						'community-listing-behind-backfill-row-failed',
+						row.listing.id,
+						error instanceof Error ? error.message : error,
+					)
+					// Rotate failed rows off the front of ORDER BY updated_at ASC so a
+					// permanently stuck listing cannot monopolize every backfill batch.
+					yield* Effect.gen(function* () {
+						yield* updateCommunityListing(input.env.APP_DB, {
+							listingId: row.listing.id,
+							ownerUserId: row.listing.ownerUserId,
+						})
+					}).pipe(
+						Effect.catchCause((cause) =>
+							Effect.sync(() => {
+								const failure = Cause.squash(cause)
+								const touchError =
+									failure instanceof OutboundCallError
+										? outboundCause(failure)
+										: failure
+								console.warn(
+									'community-listing-behind-backfill-touch-failed',
+									row.listing.id,
+									touchError instanceof Error ? touchError.message : touchError,
+								)
+							}),
+						),
+					)
+				}),
+			),
+		)
 	}
-	return { scanned: rows.length, synced, failed }
-}
+	return { scanned: rows.length, synced, failed } satisfies {
+		scanned: number
+		synced: number
+		failed: number
+	}
+})

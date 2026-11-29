@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { colors } from '#universal/styles/tokens.ts'
 import {
 	getOgPalette,
@@ -297,11 +298,11 @@ export function createCommunityOgMarkup(
 	})
 }
 
-export async function renderCommunityOgImage(
-	input: CommunityOgImageInput & { assets?: OgAssetsFetcher },
-): Promise<Uint8Array<ArrayBuffer>> {
-	await ensureRenderPipelineReady({ assets: input.assets })
-	return renderOgImage(createCommunityOgMarkup(input), {
+export const renderCommunityOgImage = Effect.fn(
+	'community.og-image.renderCommunityOgImage',
+)(function* (input: CommunityOgImageInput & { assets?: OgAssetsFetcher }) {
+	yield* ensureRenderPipelineReady({ assets: input.assets })
+	return yield* renderOgImage(createCommunityOgMarkup(input), {
 		assets: input.assets,
 	})
-}
+})

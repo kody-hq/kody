@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -19,7 +20,7 @@ import type { CommunityListingStatus } from './types.ts'
 
 async function createListingsDb() {
 	const sqlite = new DatabaseSync(':memory:')
-	await ensureCommunityFlowSchema(createD1FromSqlite(sqlite))
+	await runEdge(ensureCommunityFlowSchema(createD1FromSqlite(sqlite)))
 	await ensureOrgsTestSchema(createD1FromSqlite(sqlite))
 	const queries: Array<string> = []
 	const db = createD1FromSqlite(sqlite, { queries })
@@ -32,22 +33,24 @@ async function insertListing(
 	kodyId: string,
 	input: { status?: CommunityListingStatus; ownerUserId?: string } = {},
 ) {
-	await insertCommunityListing(db, {
-		id,
-		owner_user_id: input.ownerUserId ?? 'owner-1',
-		package_id: `pkg-${id}`,
-		source_id: `src-${id}`,
-		kody_id: kodyId,
-		name: `@owner/${kodyId}`,
-		description: `${kodyId} helpers`,
-		tags_json: '[]',
-		category: 'other',
-		search_text: null,
-		readme_content: null,
-		license: 'MIT',
-		pinned_commit: 'commit-1',
-		status: input.status ?? 'active',
-	})
+	await runEdge(
+		insertCommunityListing(db, {
+			id,
+			owner_user_id: input.ownerUserId ?? 'owner-1',
+			package_id: `pkg-${id}`,
+			source_id: `src-${id}`,
+			kody_id: kodyId,
+			name: `@owner/${kodyId}`,
+			description: `${kodyId} helpers`,
+			tags_json: '[]',
+			category: 'other',
+			search_text: null,
+			readme_content: null,
+			license: 'MIT',
+			pinned_commit: 'commit-1',
+			status: input.status ?? 'active',
+		}),
+	)
 }
 
 test('getCommunityListingsByIds returns public listings in input order with batched aggregates', async () => {
@@ -55,7 +58,9 @@ test('getCommunityListingsByIds returns public listings in input order with batc
 
 	queries.length = 0
 	expect(
-		await getCommunityListingsByIds(db, [], { includeDelisted: false }),
+		await runEdge(
+			getCommunityListingsByIds(db, [], { includeDelisted: false }),
+		),
 	).toEqual([])
 	expect(queries).toEqual([])
 
@@ -68,19 +73,23 @@ test('getCommunityListingsByIds returns public listings in input order with batc
 	await insertListing(db, 'listing-banned-owner', 'banned-pkg', {
 		ownerUserId: ownerIdFromStored('owner-banned'),
 	})
-	await insertCommunityBan(db, {
-		user_id: ownerIdFromStored('owner-banned'),
-		banned_by_user_id: 'admin-1',
-		reason: 'spam',
-	})
-	await upsertCommunityRating(db, {
-		id: 'rating-b',
-		listing_id: 'listing-b',
-		user_id: ownerIdFromStored('rater-1'),
-		stars: 4,
-		adaptation_effort: 2,
-		note: null,
-	})
+	await runEdge(
+		insertCommunityBan(db, {
+			user_id: ownerIdFromStored('owner-banned'),
+			banned_by_user_id: 'admin-1',
+			reason: 'spam',
+		}),
+	)
+	await runEdge(
+		upsertCommunityRating(db, {
+			id: 'rating-b',
+			listing_id: 'listing-b',
+			user_id: ownerIdFromStored('rater-1'),
+			stars: 4,
+			adaptation_effort: 2,
+			note: null,
+		}),
+	)
 	// Forks 1 and 2 are public copies; fork 3 is private and must not count.
 	for (const index of [1, 2, 3]) {
 		await db
@@ -103,21 +112,23 @@ test('getCommunityListingsByIds returns public listings in input order with batc
 				index === 3 ? 1 : 0,
 			)
 			.run()
-		await insertCommunityFork(db, {
-			id: `fork-b-${index}`,
-			listing_id: 'listing-b',
-			forker_user_id: `forker-${index}`,
-			origin_commit: 'commit-1',
-			forked_package_id: `pkg-fork-b-${index}`,
-			forked_source_id: `src-fork-b-${index}`,
-			target_kody_id: 'beta',
-			listing_name: '@owner/beta',
-			listing_kody_id: 'beta',
-		})
+		await runEdge(
+			insertCommunityFork(db, {
+				id: `fork-b-${index}`,
+				listing_id: 'listing-b',
+				forker_user_id: `forker-${index}`,
+				origin_commit: 'commit-1',
+				forked_package_id: `pkg-fork-b-${index}`,
+				forked_source_id: `src-fork-b-${index}`,
+				target_kody_id: 'beta',
+				listing_name: '@owner/beta',
+				listing_kody_id: 'beta',
+			}),
+		)
 	}
 
 	const getById = (listingId: string, includeDelisted: boolean) =>
-		getCommunityListingById(db, { listingId, includeDelisted })
+		runEdge(getCommunityListingById(db, { listingId, includeDelisted }))
 	expect(await getById('listing-delisted', false)).toBeNull()
 	expect(await getById('missing', false)).toBeNull()
 	expect(await getById('listing-banned-owner', false)).toMatchObject({
@@ -130,17 +141,19 @@ test('getCommunityListingsByIds returns public listings in input order with batc
 	})
 
 	queries.length = 0
-	const publicRows = await getCommunityListingsByIds(
-		db,
-		[
-			'listing-c',
-			'missing',
-			'listing-a',
-			'listing-delisted',
-			'listing-b',
-			'listing-banned-owner',
-		],
-		{ includeDelisted: false },
+	const publicRows = await runEdge(
+		getCommunityListingsByIds(
+			db,
+			[
+				'listing-c',
+				'missing',
+				'listing-a',
+				'listing-delisted',
+				'listing-b',
+				'listing-banned-owner',
+			],
+			{ includeDelisted: false },
+		),
 	)
 	expect(publicRows.map((listing) => listing.id)).toEqual([
 		'listing-c',
@@ -158,10 +171,12 @@ test('getCommunityListingsByIds returns public listings in input order with batc
 	expect(queries).toHaveLength(3)
 	expect(queries.filter((query) => query.includes(' IN ('))).toHaveLength(3)
 
-	const withDelisted = await getCommunityListingsByIds(
-		db,
-		['listing-delisted', 'listing-a', 'missing'],
-		{ includeDelisted: true },
+	const withDelisted = await runEdge(
+		getCommunityListingsByIds(
+			db,
+			['listing-delisted', 'listing-a', 'missing'],
+			{ includeDelisted: true },
+		),
 	)
 	expect(withDelisted.map((listing) => listing.id)).toEqual([
 		'listing-delisted',
@@ -169,10 +184,12 @@ test('getCommunityListingsByIds returns public listings in input order with batc
 	])
 
 	expect(
-		await getCommunityListingWithAggregates({
-			env: { APP_DB: db } as Env,
-			listingId: 'listing-b',
-			includeDelisted: false,
-		}),
+		await runEdge(
+			getCommunityListingWithAggregates({
+				env: { APP_DB: db } as Env,
+				listingId: 'listing-b',
+				includeDelisted: false,
+			}),
+		),
 	).toEqual(listingB)
 })

@@ -1,18 +1,3 @@
-/**
- * Palettes for Satori-rendered Open Graph images.
- *
- * Satori cannot read CSS custom properties, so these values mirror the design
- * tokens in `packages/worker/public/styles.css`. Keep the two in sync when the
- * app palette changes. Cards default to dark so Kody's lantern can light the
- * brand's signature graphite canvas; `?theme=light` on an OG route renders the
- * pale variant instead.
- *
- * `textReading` is the one deliberate departure from the app tokens: a share
- * card is usually read at a third of its rendered size in a feed, where
- * `textMuted` turns to grey mush. It sits between `textMuted` and `text` —
- * 11.1:1 on the dark ground versus 7.4:1, and 8.6:1 on the pale one versus
- * 6.3:1 — and is only for body copy on a card.
- */
 export const ogPalettes = {
 	light: {
 		primary: '#008819',

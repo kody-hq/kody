@@ -1,12 +1,9 @@
-/**
- * Dedicated exposure writes for flags with
- * `exposureRecording: 'mcp-events-clients'` (currently `mcp-events-extension`).
- *
- * The experiment frame is OAuth callers whose modern MCP client calls an
- * `events/*` method served by `registerMcpEvents`. Execute and other
- * non-events clients stay outside the on/off cohorts.
- */
-
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import {
+	OutboundCallError,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	getFeatureFlagExposureRecording,
 	mcpEventsExtensionFlagKey,
@@ -31,22 +28,31 @@ export type McpEventsClientsExposureInput = {
  * Record one MCP-events-clients exposure. Never throws: registration must
  * not fail because attribution failed.
  */
-export async function recordMcpEventsClientsFlagExposure(
-	input: McpEventsClientsExposureInput,
-): Promise<void> {
-	try {
+export const recordMcpEventsClientsFlagExposure = Effect.fn(
+	'feature-flags.mcp-events-clients-exposure.recordMcpEventsClientsFlagExposure',
+)(function* (input: McpEventsClientsExposureInput) {
+	return yield* Effect.gen(function* () {
 		const stableUserId = input.stableUserId?.trim() ?? ''
-		if (!stableUserId) return
+		if (!stableUserId) return undefined
 		const flagKey = input.flagKey ?? mcpEventsExtensionFlagKey
 		if (getFeatureFlagExposureRecording(flagKey) !== 'mcp-events-clients') {
-			return
+			return undefined
 		}
-		await recordFeatureFlagExposures(input.env, {
+		yield* recordFeatureFlagExposures(input.env, {
 			stableUserId,
 			evaluations: { [flagKey]: input.evaluation },
 			recordingSite: 'dedicated',
 		})
-	} catch (error) {
-		console.warn('mcp-events-clients-exposure-failed', error)
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const failure = Cause.squash(cause)
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				console.warn('mcp-events-clients-exposure-failed', error)
+			}),
+		),
+	)
+})

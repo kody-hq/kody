@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -11,6 +13,15 @@ import type * as CommunityRepo from './repo.ts'
 import type * as PackageUrl from './package-url.ts'
 import type { CommunityListingRecord } from './types.ts'
 
+function effectMock<Args extends ReadonlyArray<unknown>, A>(
+	fn: (...args: Args) => A,
+) {
+	return (...args: Args) =>
+		Effect.tryPromise({
+			try: () => Promise.resolve(fn(...args)),
+			catch: (error) => error,
+		})
+}
 const { mockModule, pickMocks } = vi.hoisted(() => {
 	const mockModule = {
 		enqueueCommunityActivityDispatch: vi.fn(),
@@ -83,12 +94,18 @@ const { mockModule, pickMocks } = vi.hoisted(() => {
 	return { mockModule, pickMocks }
 })
 
-vi.mock('./activity-dispatch-queue-producer.ts', () =>
-	pickMocks('enqueueCommunityActivityDispatch'),
-)
-vi.mock('./listing-published-dispatch-queue-producer.ts', () =>
-	pickMocks('enqueueCommunityListingPublishedDispatch'),
-)
+vi.mock('./activity-dispatch-queue-producer.ts', () => ({
+	...pickMocks('enqueueCommunityActivityDispatch'),
+	enqueueCommunityActivityDispatch: effectMock(
+		mockModule.enqueueCommunityActivityDispatch,
+	),
+}))
+vi.mock('./listing-published-dispatch-queue-producer.ts', () => ({
+	...pickMocks('enqueueCommunityListingPublishedDispatch'),
+	enqueueCommunityListingPublishedDispatch: effectMock(
+		mockModule.enqueueCommunityListingPublishedDispatch,
+	),
+}))
 vi.mock('#worker/follow/notify.ts', () =>
 	pickMocks('notifyFollowsOfPublishedPackage'),
 )
@@ -150,46 +167,77 @@ vi.mock('./repo.ts', async (importOriginal) => {
 	return {
 		// Pure helper; keep the real implementation.
 		extractCommunityListingLikeTokens: actual.extractCommunityListingLikeTokens,
-		...pickMocks(
-			'getCommunityBan',
-			'getCommunityListingByOwnerAndPackage',
-			'getCommunityListingByOwnerAndKodyId',
-			'getCommunityListingById',
-			'listCommunityListingCandidates',
-			'getCommunityRatingAggregatesByListingIds',
-			'countCommunityForksByListingIds',
-			'insertCommunityListing',
-			'repointOrphanedCommunityForksToListing',
-			'updateCommunityListing',
-			'getCommunityForkByListingAndUser',
-			'getCommunityForkByForkedPackageId',
-			'listCommunityForksByListingAndUser',
-			'markCommunityForkAdopted',
-			'updateCommunityForkOriginCommit',
-			'upsertCommunityRating',
-			'insertCommunityReport',
-			'getCommunityReportById',
-			'insertCommunityFork',
-			'deleteCommunityForksForPackage',
-			'deleteCommunityListing',
-			'deleteCommunityRatingsByListingId',
-			'resolveCommunityReportRow',
-			'setCommunityListingStatus',
+		getCommunityBan: effectMock(mockModule.getCommunityBan),
+		getCommunityListingByOwnerAndPackage: effectMock(
+			mockModule.getCommunityListingByOwnerAndPackage,
 		),
+		getCommunityListingByOwnerAndKodyId: effectMock(
+			mockModule.getCommunityListingByOwnerAndKodyId,
+		),
+		getCommunityListingById: effectMock(mockModule.getCommunityListingById),
+		listCommunityListingCandidates: effectMock(
+			mockModule.listCommunityListingCandidates,
+		),
+		getCommunityRatingAggregatesByListingIds: effectMock(
+			mockModule.getCommunityRatingAggregatesByListingIds,
+		),
+		countCommunityForksByListingIds: effectMock(
+			mockModule.countCommunityForksByListingIds,
+		),
+		insertCommunityListing: effectMock(mockModule.insertCommunityListing),
+		repointOrphanedCommunityForksToListing: effectMock(
+			mockModule.repointOrphanedCommunityForksToListing,
+		),
+		updateCommunityListing: effectMock(mockModule.updateCommunityListing),
+		getCommunityForkByListingAndUser: effectMock(
+			mockModule.getCommunityForkByListingAndUser,
+		),
+		getCommunityForkByForkedPackageId: effectMock(
+			mockModule.getCommunityForkByForkedPackageId,
+		),
+		listCommunityForksByListingAndUser: effectMock(
+			mockModule.listCommunityForksByListingAndUser,
+		),
+		markCommunityForkAdopted: effectMock(mockModule.markCommunityForkAdopted),
+		updateCommunityForkOriginCommit: effectMock(
+			mockModule.updateCommunityForkOriginCommit,
+		),
+		upsertCommunityRating: effectMock(mockModule.upsertCommunityRating),
+		insertCommunityReport: effectMock(mockModule.insertCommunityReport),
+		getCommunityReportById: effectMock(mockModule.getCommunityReportById),
+		insertCommunityFork: effectMock(mockModule.insertCommunityFork),
+		deleteCommunityForksForPackage: effectMock(
+			mockModule.deleteCommunityForksForPackage,
+		),
+		deleteCommunityListing: effectMock(mockModule.deleteCommunityListing),
+		deleteCommunityRatingsByListingId: effectMock(
+			mockModule.deleteCommunityRatingsByListingId,
+		),
+		resolveCommunityReportRow: effectMock(mockModule.resolveCommunityReportRow),
+		setCommunityListingStatus: effectMock(mockModule.setCommunityListingStatus),
 	}
 })
 vi.mock('./package-url.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof PackageUrl>()),
-	...pickMocks('deletePackageSlugRedirects'),
+	deletePackageSlugRedirects: effectMock(mockModule.deletePackageSlugRedirects),
 }))
 vi.mock('#app/data-cache.ts', () => pickMocks('invalidateCommunityPublicCache'))
-vi.mock('./snapshot.ts', () => pickMocks('deleteCommunitySnapshot'))
-vi.mock('./profile-repo.ts', () =>
-	pickMocks(
+vi.mock('./snapshot.ts', () => ({
+	...pickMocks('deleteCommunitySnapshot'),
+	deleteCommunitySnapshot: effectMock(mockModule.deleteCommunitySnapshot),
+}))
+vi.mock('./profile-repo.ts', () => ({
+	...pickMocks(
 		'insertCommunityActivityEvent',
 		'deleteCommunityActivityEventsByListingId',
 	),
-)
+	insertCommunityActivityEvent: effectMock(
+		mockModule.insertCommunityActivityEvent,
+	),
+	deleteCommunityActivityEventsByListingId: effectMock(
+		mockModule.deleteCommunityActivityEventsByListingId,
+	),
+}))
 
 const {
 	publishCommunityListing,
@@ -393,13 +441,15 @@ function mockPublishable() {
 }
 
 function publish(overrides: Record<string, unknown> = {}) {
-	return publishCommunityListing({
-		env: createEnv(),
-		baseUrl: 'https://heykody.dev',
-		userId: ownerIdFromStored('user-1'),
-		packageId: 'package-1',
-		...overrides,
-	})
+	return runEdge(
+		publishCommunityListing({
+			env: createEnv(),
+			baseUrl: 'https://heykody.dev',
+			userId: ownerIdFromStored('user-1'),
+			packageId: 'package-1',
+			...overrides,
+		}),
+	)
 }
 
 function mockForkable(
@@ -429,14 +479,16 @@ function mockForkable(
 }
 
 function fork(overrides: Record<string, unknown> = {}) {
-	return forkCommunityListing({
-		env: createEnv(),
-		baseUrl: 'https://heykody.dev',
-		userId: ownerIdFromStored('user-2'),
-		expectedPackageScope: 'jane',
-		listingId: 'listing-1',
-		...overrides,
-	})
+	return runEdge(
+		forkCommunityListing({
+			env: createEnv(),
+			baseUrl: 'https://heykody.dev',
+			userId: ownerIdFromStored('user-2'),
+			expectedPackageScope: 'jane',
+			listingId: 'listing-1',
+			...overrides,
+		}),
+	)
 }
 
 function isActionError(message: string | RegExp) {
@@ -479,12 +531,14 @@ test('community operations reject banned users', async () => {
 		}),
 	).rejects.toThrow(/banned from community participation/)
 	await expect(
-		unpublishCommunityListing({
-			env: createEnv(),
-			userId: ownerIdFromStored('org-owner-1'),
-			actorUserId: 'user-1',
-			listingId: 'listing-1',
-		}),
+		runEdge(
+			unpublishCommunityListing({
+				env: createEnv(),
+				userId: ownerIdFromStored('org-owner-1'),
+				actorUserId: 'user-1',
+				listingId: 'listing-1',
+			}),
+		),
 	).rejects.toThrow(/banned from community participation/)
 })
 
@@ -520,11 +574,13 @@ test('a failed publish gives the listing it displaced its page back', async () =
 
 test('unpublishCommunityListing refuses delisted, missing, and unowned listings without deleting anything', async () => {
 	const unpublish = (listingId = 'listing-1') =>
-		unpublishCommunityListing({
-			env: createEnv(),
-			userId: ownerIdFromStored('owner-1'),
-			listingId,
-		})
+		runEdge(
+			unpublishCommunityListing({
+				env: createEnv(),
+				userId: ownerIdFromStored('owner-1'),
+				listingId,
+			}),
+		)
 
 	mockModule.getCommunityListingById.mockResolvedValue(
 		sampleListing({ status: 'delisted' }),
@@ -564,12 +620,15 @@ test('publish and adopt treat missing packages as CommunityActionError', async (
 	expect(mockModule.loadPackageSourceBySourceId).not.toHaveBeenCalled()
 
 	await expect(
-		adoptCommunityFork({
-			env: createEnv(),
-			userId: ownerIdFromStored('owner-1'),
-			packageId: 'missing-package',
-			reviewSummary: 'Reviewed the fork source and trust the upstream listing.',
-		}),
+		runEdge(
+			adoptCommunityFork({
+				env: createEnv(),
+				userId: ownerIdFromStored('owner-1'),
+				packageId: 'missing-package',
+				reviewSummary:
+					'Reviewed the fork source and trust the upstream listing.',
+			}),
+		),
 	).rejects.toSatisfy(notFound)
 	expect(mockModule.getCommunityForkByForkedPackageId).not.toHaveBeenCalled()
 })
@@ -586,18 +645,22 @@ test('unpublish and hard delete keep the listing row when the legacy snapshot de
 	mockModule.resolveCommunityReportRow.mockResolvedValue(true)
 	mockModule.deleteCommunitySnapshot.mockRejectedValue(new Error('kv down'))
 	const unpublish = () =>
-		unpublishCommunityListing({
-			env: createEnv(),
-			userId: ownerIdFromStored('owner-1'),
-			listingId: 'listing-1',
-		})
+		runEdge(
+			unpublishCommunityListing({
+				env: createEnv(),
+				userId: ownerIdFromStored('owner-1'),
+				listingId: 'listing-1',
+			}),
+		)
 	const hardDelete = () =>
-		resolveCommunityReport({
-			env: createEnv(),
-			adminUserId: 'admin-1',
-			reportId: 'report-1',
-			action: 'delete',
-		})
+		runEdge(
+			resolveCommunityReport({
+				env: createEnv(),
+				adminUserId: 'admin-1',
+				reportId: 'report-1',
+				action: 'delete',
+			}),
+		)
 
 	await expect(unpublish()).rejects.toThrow('kv down')
 	await expect(hardDelete()).rejects.toThrow('kv down')
@@ -646,14 +709,16 @@ test('rateCommunityListing finds a fork owned by the rater org when it differs f
 				: null,
 	)
 
-	await rateCommunityListing({
-		env: createEnv(),
-		userId: ownerIdFromStored('person-2'),
-		forkOwnerId: ownerIdFromStored('org-2'),
-		listingId: 'listing-1',
-		stars: 4,
-		adaptationEffort: 1,
-	})
+	await runEdge(
+		rateCommunityListing({
+			env: createEnv(),
+			userId: ownerIdFromStored('person-2'),
+			forkOwnerId: ownerIdFromStored('org-2'),
+			listingId: 'listing-1',
+			stars: 4,
+			adaptationEffort: 1,
+		}),
+	)
 
 	expect(mockModule.upsertCommunityRating).toHaveBeenCalledWith(
 		expect.anything(),
@@ -672,14 +737,16 @@ test('rateCommunityListing rejects rating a listing the rater org owns', async (
 	)
 
 	await expect(
-		rateCommunityListing({
-			env: createEnv(),
-			userId: ownerIdFromStored('person-1'),
-			forkOwnerId: ownerIdFromStored('owner-1'),
-			listingId: 'listing-1',
-			stars: 5,
-			adaptationEffort: 1,
-		}),
+		runEdge(
+			rateCommunityListing({
+				env: createEnv(),
+				userId: ownerIdFromStored('person-1'),
+				forkOwnerId: ownerIdFromStored('owner-1'),
+				listingId: 'listing-1',
+				stars: 5,
+				adaptationEffort: 1,
+			}),
+		),
 	).rejects.toSatisfy(
 		(error: unknown) =>
 			error instanceof CommunityActionError &&
@@ -790,10 +857,12 @@ test('forkCommunityListing reports an in-progress fork instead of starting a sec
 	const env = { ...createEnv(), APP_DB: createClaimsDb() } as Env
 	const { acquireCommunityForkClaim } = await import('./fork-claims.ts')
 	expect(
-		await acquireCommunityForkClaim(env.APP_DB, {
-			ownerId: 'user-2',
-			listingId: 'listing-1',
-		}),
+		await runEdge(
+			acquireCommunityForkClaim(env.APP_DB, {
+				ownerId: 'user-2',
+				listingId: 'listing-1',
+			}),
+		),
 	).toEqual(expect.any(String))
 
 	await expect(fork({ env, claimPollMs: 5, claimWaitMs: 30 })).rejects.toThrow(
@@ -928,13 +997,15 @@ test('forkCommunityListing does not insert a fork when fallback snapshot sync re
 })
 
 function adopt(reviewSummary: string, overrides: Record<string, unknown> = {}) {
-	return adoptCommunityFork({
-		env: createEnv(),
-		userId: ownerIdFromStored('user-2'),
-		packageId: 'package-fork-1',
-		reviewSummary,
-		...overrides,
-	})
+	return runEdge(
+		adoptCommunityFork({
+			env: createEnv(),
+			userId: ownerIdFromStored('user-2'),
+			packageId: 'package-fork-1',
+			reviewSummary,
+			...overrides,
+		}),
+	)
 }
 
 test('adoptCommunityFork rejects self-authored packages and short review summaries', async () => {
@@ -993,11 +1064,13 @@ test('adoptCommunityFork keeps the first adoption when a concurrent adopt wins',
 
 test('inspectCommunityForkAdoption reports adoption state without writing and rejects foreign scopes before lookup', async () => {
 	const inspect = (kodyId: string) =>
-		inspectCommunityForkAdoption({
-			env: createEnvWithUsername('jane'),
-			userId: ownerIdFromStored('user-2'),
-			kodyId,
-		})
+		runEdge(
+			inspectCommunityForkAdoption({
+				env: createEnvWithUsername('jane'),
+				userId: ownerIdFromStored('user-2'),
+				kodyId,
+			}),
+		)
 
 	await expect(inspect('@other/discord-gateway-fork')).rejects.toSatisfy(
 		isActionError('does not match the acting owner "@jane"'),
@@ -1019,11 +1092,13 @@ test('inspectCommunityForkAdoption reports adoption state without writing and re
 
 test('absorbCommunityForkUpstream records the current listing pin and is idempotent', async () => {
 	const absorb = () =>
-		absorbCommunityForkUpstream({
-			env: createEnv(),
-			userId: ownerIdFromStored('user-2'),
-			packageId: 'package-fork-1',
-		})
+		runEdge(
+			absorbCommunityForkUpstream({
+				env: createEnv(),
+				userId: ownerIdFromStored('user-2'),
+				packageId: 'package-fork-1',
+			}),
+		)
 	mockModule.getSavedPackageById.mockResolvedValue(forkedSavedPackage())
 	mockModule.getCommunityForkByForkedPackageId.mockResolvedValue(forkRecord())
 	mockModule.getCommunityListingById.mockResolvedValue(

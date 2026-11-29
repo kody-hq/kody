@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -45,15 +46,17 @@ function submit(
 	userId: string,
 	input: Partial<Pick<SubmitInput, 'category' | 'summary' | 'details'>> = {},
 ) {
-	return submitPlatformFeedback({
-		db,
-		submitterUserId: userId,
-		submitterUsername: `${userId}-name`,
-		submitterEmail: `${userId}@example.com`,
-		category: input.category ?? 'friction',
-		summary: input.summary ?? 'Feedback',
-		details: input.details ?? 'Feedback details',
-	})
+	return runEdge(
+		submitPlatformFeedback({
+			db,
+			submitterUserId: userId,
+			submitterUsername: `${userId}-name`,
+			submitterEmail: `${userId}@example.com`,
+			category: input.category ?? 'friction',
+			summary: input.summary ?? 'Feedback',
+			details: input.details ?? 'Feedback details',
+		}),
+	)
 }
 
 function review(
@@ -67,19 +70,21 @@ function review(
 		resolutionPrUrls?: Array<string>
 	},
 ) {
-	return updatePlatformFeedbackForAdmin({
-		db,
-		feedbackId,
-		reviewerUserId,
-		action,
-		...(adminNote === undefined ? {} : { adminNote }),
-		...(outcome?.resolutionNote === undefined
-			? {}
-			: { resolutionNote: outcome.resolutionNote }),
-		...(outcome?.resolutionPrUrls === undefined
-			? {}
-			: { resolutionPrUrls: outcome.resolutionPrUrls }),
-	})
+	return runEdge(
+		updatePlatformFeedbackForAdmin({
+			db,
+			feedbackId,
+			reviewerUserId,
+			action,
+			...(adminNote === undefined ? {} : { adminNote }),
+			...(outcome?.resolutionNote === undefined
+				? {}
+				: { resolutionNote: outcome.resolutionNote }),
+			...(outcome?.resolutionPrUrls === undefined
+				? {}
+				: { resolutionPrUrls: outcome.resolutionPrUrls }),
+		}),
+	)
 }
 
 test('platform feedback workflow submits, lists, reads, transitions, and preserves submitter attribution', async () => {
@@ -106,7 +111,9 @@ test('platform feedback workflow submits, lists, reads, transitions, and preserv
 	expect(second.submitterUserId).toBe('user-b')
 	expect(third.submitterUserId).toBe('user-a')
 
-	const page = await listPlatformFeedbackForAdmin({ db, page: 1, pageSize: 2 })
+	const page = await runEdge(
+		listPlatformFeedbackForAdmin({ db, page: 1, pageSize: 2 }),
+	)
 	expect(page).toMatchObject({ total: 3, page: 1, pageSize: 2 })
 	expect(page.items.map((item) => Object.keys(item).sort())).toEqual(
 		Array(2).fill([
@@ -122,11 +129,13 @@ test('platform feedback workflow submits, lists, reads, transitions, and preserv
 		]),
 	)
 	queries.length = 0
-	const clampedPage = await listPlatformFeedbackForAdmin({
-		db,
-		page: 99,
-		pageSize: 2,
-	})
+	const clampedPage = await runEdge(
+		listPlatformFeedbackForAdmin({
+			db,
+			page: 99,
+			pageSize: 2,
+		}),
+	)
 	expect(clampedPage).toMatchObject({ total: 3, page: 2, pageSize: 2 })
 	expect(clampedPage.items).toHaveLength(1)
 	expect(
@@ -137,24 +146,26 @@ test('platform feedback workflow submits, lists, reads, transitions, and preserv
 			query.startsWith('SELECT id, submitter_user_id, category, summary'),
 		),
 	).toHaveLength(2)
-	const bugFeedback = await listPlatformFeedbackForAdmin({
-		db,
-		status: 'open',
-		category: 'bug',
-	})
+	const bugFeedback = await runEdge(
+		listPlatformFeedbackForAdmin({
+			db,
+			status: 'open',
+			category: 'bug',
+		}),
+	)
 	expect(bugFeedback).toMatchObject({ page: 1, pageSize: 20, total: 1 })
 	expect(bugFeedback.items).toEqual([
 		expect.objectContaining({ id: second.id, submitterUserId: 'user-b' }),
 	])
 
 	expect(
-		await getPlatformFeedbackForAdmin({ db, feedbackId: first.id }),
+		await runEdge(getPlatformFeedbackForAdmin({ db, feedbackId: first.id })),
 	).toMatchObject({
 		submitterUsername: 'user-a-name',
 		submitterEmail: 'user-a@example.com',
 	})
 	expect(
-		await getPlatformFeedbackForAdmin({ db, feedbackId: second.id }),
+		await runEdge(getPlatformFeedbackForAdmin({ db, feedbackId: second.id })),
 	).toMatchObject({
 		id: second.id,
 		submitterUsername: 'user-b-name',
@@ -267,34 +278,38 @@ test('platform feedback workflow submits, lists, reads, transitions, and preserv
 test('platform feedback admin note updates reject the same stale revision', async () => {
 	const { db } = createPlatformFeedbackDb()
 	const submitted = await submit(db, 'user-a')
-	const stale = await getPlatformFeedbackByIdForAdmin(db, submitted.id)
+	const stale = await runEdge(getPlatformFeedbackByIdForAdmin(db, submitted.id))
 	if (!stale) throw new Error('Expected submitted platform feedback.')
 	expect(stale.revision).toBe(0)
 
 	const updateNote = (reviewedByUserId: string, adminNote: string) =>
-		updatePlatformFeedbackStatusForAdmin(db, {
-			feedbackId: stale.id,
-			expectedStatus: stale.status,
-			expectedRevision: stale.revision,
-			status: stale.status,
-			reviewedByUserId,
-			reviewedAt: '2026-07-19T01:00:00.000Z',
-			adminNote,
-			resolutionNote: undefined,
-			resolutionPrUrlsJson: undefined,
-		})
+		runEdge(
+			updatePlatformFeedbackStatusForAdmin(db, {
+				feedbackId: stale.id,
+				expectedStatus: stale.status,
+				expectedRevision: stale.revision,
+				status: stale.status,
+				reviewedByUserId,
+				reviewedAt: '2026-07-19T01:00:00.000Z',
+				adminNote,
+				resolutionNote: undefined,
+				resolutionPrUrlsJson: undefined,
+			}),
+		)
 	expect(await updateNote('admin-a', 'First competing note.')).toBe(true)
 	expect(await updateNote('admin-b', 'Second competing note.')).toBe(false)
-	expect(await getPlatformFeedbackByIdForAdmin(db, submitted.id)).toMatchObject(
-		{
-			status: 'open',
-			reviewedByUserId: 'admin-a',
-			adminNote: 'First competing note.',
-			revision: 1,
-		},
-	)
 	expect(
-		await getPlatformFeedbackForAdmin({ db, feedbackId: submitted.id }),
+		await runEdge(getPlatformFeedbackByIdForAdmin(db, submitted.id)),
+	).toMatchObject({
+		status: 'open',
+		reviewedByUserId: 'admin-a',
+		adminNote: 'First competing note.',
+		revision: 1,
+	})
+	expect(
+		await runEdge(
+			getPlatformFeedbackForAdmin({ db, feedbackId: submitted.id }),
+		),
 	).not.toHaveProperty('revision')
 })
 
@@ -393,11 +408,13 @@ test('submitter get and list are owner-scoped and omit reviewer fields', async (
 	await review(db, owned.id, 'admin-a', 'resolve', 'Internal note')
 	await review(db, other.id, 'admin-a', 'triage', 'Other note')
 
-	const got = await getPlatformFeedbackForSubmitter({
-		db,
-		feedbackId: owned.id,
-		submitterUserId: 'user-a',
-	})
+	const got = await runEdge(
+		getPlatformFeedbackForSubmitter({
+			db,
+			feedbackId: owned.id,
+			submitterUserId: 'user-a',
+		}),
+	)
 	expect(got).toEqual({
 		id: owned.id,
 		category: 'friction',
@@ -415,24 +432,30 @@ test('submitter get and list are owner-scoped and omit reviewer fields', async (
 	expect(got).not.toHaveProperty('submitterUserId')
 
 	expect(
-		await getPlatformFeedbackForSubmitter({
-			db,
-			feedbackId: other.id,
-			submitterUserId: 'user-a',
-		}),
+		await runEdge(
+			getPlatformFeedbackForSubmitter({
+				db,
+				feedbackId: other.id,
+				submitterUserId: 'user-a',
+			}),
+		),
 	).toBeNull()
 	expect(
-		await getPlatformFeedbackForSubmitter({
-			db,
-			feedbackId: 'missing-feedback',
-			submitterUserId: 'user-a',
-		}),
+		await runEdge(
+			getPlatformFeedbackForSubmitter({
+				db,
+				feedbackId: 'missing-feedback',
+				submitterUserId: 'user-a',
+			}),
+		),
 	).toBeNull()
 
-	const listed = await listPlatformFeedbackForSubmitter({
-		db,
-		submitterUserId: 'user-a',
-	})
+	const listed = await runEdge(
+		listPlatformFeedbackForSubmitter({
+			db,
+			submitterUserId: 'user-a',
+		}),
+	)
 	expect(listed).toMatchObject({
 		total: 1,
 		page: 1,
@@ -460,18 +483,22 @@ test('submitter get and list are owner-scoped and omit reviewer fields', async (
 	expect(listed.items[0]).not.toHaveProperty('reviewedByUserId')
 	expect(listed.items.map((item) => item.id)).not.toContain(other.id)
 
-	const openOnly = await listPlatformFeedbackForSubmitter({
-		db,
-		submitterUserId: 'user-a',
-		status: 'open',
-	})
+	const openOnly = await runEdge(
+		listPlatformFeedbackForSubmitter({
+			db,
+			submitterUserId: 'user-a',
+			status: 'open',
+		}),
+	)
 	expect(openOnly).toMatchObject({ total: 0, page: 1, items: [] })
 
-	const resolvedOnly = await listPlatformFeedbackForSubmitter({
-		db,
-		submitterUserId: 'user-a',
-		status: 'resolved',
-	})
+	const resolvedOnly = await runEdge(
+		listPlatformFeedbackForSubmitter({
+			db,
+			submitterUserId: 'user-a',
+			status: 'resolved',
+		}),
+	)
 	expect(resolvedOnly.total).toBe(1)
 	expect(resolvedOnly.items[0]?.id).toBe(owned.id)
 })
@@ -485,11 +512,13 @@ test('platform feedback submission quota: fresh, partial, at cap, and window rol
 		const { sqlite, db } = createPlatformFeedbackDb()
 
 		expect(
-			await getPlatformFeedbackSubmissionQuota({
-				db,
-				submitterUserId: 'quota-user',
-				now: nowIso,
-			}),
+			await runEdge(
+				getPlatformFeedbackSubmissionQuota({
+					db,
+					submitterUserId: 'quota-user',
+					now: nowIso,
+				}),
+			),
 		).toEqual({
 			limit: platformFeedbackSubmissionRateLimit,
 			remaining: platformFeedbackSubmissionRateLimit,
@@ -524,21 +553,25 @@ test('platform feedback submission quota: fresh, partial, at cap, and window rol
 			insertFeedback.run(`partial-${index}`, createdAt, createdAt)
 		}
 		expect(
-			await getPlatformFeedbackSubmissionQuota({
-				db,
-				submitterUserId: 'quota-user',
-				now: nowIso,
-			}),
+			await runEdge(
+				getPlatformFeedbackSubmissionQuota({
+					db,
+					submitterUserId: 'quota-user',
+					now: nowIso,
+				}),
+			),
 		).toEqual({
 			limit: platformFeedbackSubmissionRateLimit,
 			remaining: platformFeedbackSubmissionRateLimit - 3,
 			nextSlotAt: null,
 		})
-		const partialList = await listPlatformFeedbackForSubmitter({
-			db,
-			submitterUserId: 'quota-user',
-			now: nowIso,
-		})
+		const partialList = await runEdge(
+			listPlatformFeedbackForSubmitter({
+				db,
+				submitterUserId: 'quota-user',
+				now: nowIso,
+			}),
+		)
 		expect(partialList.submissionQuota).toEqual({
 			limit: platformFeedbackSubmissionRateLimit,
 			remaining: platformFeedbackSubmissionRateLimit - 3,
@@ -559,11 +592,13 @@ test('platform feedback submission quota: fresh, partial, at cap, and window rol
 			new Date(oldestInWindow).getTime() + 24 * 60 * 60 * 1_000,
 		).toISOString()
 		expect(
-			await getPlatformFeedbackSubmissionQuota({
-				db,
-				submitterUserId: 'quota-user',
-				now: nowIso,
-			}),
+			await runEdge(
+				getPlatformFeedbackSubmissionQuota({
+					db,
+					submitterUserId: 'quota-user',
+					now: nowIso,
+				}),
+			),
 		).toEqual({
 			limit: platformFeedbackSubmissionRateLimit,
 			remaining: 0,
@@ -582,11 +617,13 @@ test('platform feedback submission quota: fresh, partial, at cap, and window rol
 			remaining: 0,
 			nextSlotAt,
 		})
-		const cappedList = await listPlatformFeedbackForSubmitter({
-			db,
-			submitterUserId: 'quota-user',
-			now: nowIso,
-		})
+		const cappedList = await runEdge(
+			listPlatformFeedbackForSubmitter({
+				db,
+				submitterUserId: 'quota-user',
+				now: nowIso,
+			}),
+		)
 		expect(cappedList.submissionQuota).toEqual({
 			limit: platformFeedbackSubmissionRateLimit,
 			remaining: 0,
@@ -597,21 +634,25 @@ test('platform feedback submission quota: fresh, partial, at cap, and window rol
 			new Date(oldestInWindow).getTime() + 24 * 60 * 60 * 1_000 + 1,
 		)
 		vi.setSystemTime(afterOldestAgesOut)
-		const rolled = await getPlatformFeedbackSubmissionQuota({
-			db,
-			submitterUserId: 'quota-user',
-			now: afterOldestAgesOut.toISOString(),
-		})
+		const rolled = await runEdge(
+			getPlatformFeedbackSubmissionQuota({
+				db,
+				submitterUserId: 'quota-user',
+				now: afterOldestAgesOut.toISOString(),
+			}),
+		)
 		expect(rolled).toEqual({
 			limit: platformFeedbackSubmissionRateLimit,
 			remaining: 1,
 			nextSlotAt: null,
 		})
-		const rolledList = await listPlatformFeedbackForSubmitter({
-			db,
-			submitterUserId: 'quota-user',
-			now: afterOldestAgesOut.toISOString(),
-		})
+		const rolledList = await runEdge(
+			listPlatformFeedbackForSubmitter({
+				db,
+				submitterUserId: 'quota-user',
+				now: afterOldestAgesOut.toISOString(),
+			}),
+		)
 		expect(rolledList.submissionQuota).toEqual({
 			limit: platformFeedbackSubmissionRateLimit,
 			remaining: 1,
@@ -655,11 +696,13 @@ test('resolve stores submitter-visible resolution note and PR URLs separate from
 		},
 	})
 
-	const forSubmitter = await getPlatformFeedbackForSubmitter({
-		db,
-		feedbackId: submitted.id,
-		submitterUserId: 'user-a',
-	})
+	const forSubmitter = await runEdge(
+		getPlatformFeedbackForSubmitter({
+			db,
+			feedbackId: submitted.id,
+			submitterUserId: 'user-a',
+		}),
+	)
 	expect(forSubmitter).toEqual({
 		id: submitted.id,
 		category: 'friction',
@@ -679,11 +722,13 @@ test('resolve stores submitter-visible resolution note and PR URLs separate from
 	)
 	expect(forSubmitter).not.toHaveProperty('adminNote')
 
-	const listed = await listPlatformFeedbackForSubmitter({
-		db,
-		submitterUserId: 'user-a',
-		status: 'resolved',
-	})
+	const listed = await runEdge(
+		listPlatformFeedbackForSubmitter({
+			db,
+			submitterUserId: 'user-a',
+			status: 'resolved',
+		}),
+	)
 	expect(listed.items[0]).toMatchObject({
 		id: submitted.id,
 		resolutionNote: 'We fixed the save path and shipped it.',
@@ -721,11 +766,13 @@ test('dismiss stores resolution_note for the submitter without leaking admin_not
 			'We are not planning a purple theme, but thanks for asking.',
 		resolutionPrUrls: [],
 	})
-	const forSubmitter = await getPlatformFeedbackForSubmitter({
-		db,
-		feedbackId: submitted.id,
-		submitterUserId: 'user-a',
-	})
+	const forSubmitter = await runEdge(
+		getPlatformFeedbackForSubmitter({
+			db,
+			feedbackId: submitted.id,
+			submitterUserId: 'user-a',
+		}),
+	)
 	expect(forSubmitter).toMatchObject({
 		status: 'dismissed',
 		resolutionNote:
@@ -744,16 +791,20 @@ test('another user cannot read someone else resolution fields', async () => {
 		resolutionPrUrls: ['https://github.com/example/repo/pull/9'],
 	})
 	expect(
-		await getPlatformFeedbackForSubmitter({
+		await runEdge(
+			getPlatformFeedbackForSubmitter({
+				db,
+				feedbackId: owned.id,
+				submitterUserId: 'user-b',
+			}),
+		),
+	).toBeNull()
+	const listed = await runEdge(
+		listPlatformFeedbackForSubmitter({
 			db,
-			feedbackId: owned.id,
 			submitterUserId: 'user-b',
 		}),
-	).toBeNull()
-	const listed = await listPlatformFeedbackForSubmitter({
-		db,
-		submitterUserId: 'user-b',
-	})
+	)
 	expect(listed.total).toBe(0)
 	expect(listed.items).toEqual([])
 })
@@ -761,15 +812,17 @@ test('another user cannot read someone else resolution fields', async () => {
 test('triage and terminal no-ops ignore invalid resolution fields without validating them', async () => {
 	const { db } = createPlatformFeedbackDb()
 	const submitted = await submit(db, 'user-a')
-	const triaged = await updatePlatformFeedbackForAdmin({
-		db,
-		feedbackId: submitted.id,
-		reviewerUserId: 'admin-a',
-		action: 'triage',
-		adminNote: 'Keep triage moving.',
-		resolutionNote: 'x'.repeat(2_001),
-		resolutionPrUrls: ['http://example.com/not-https'],
-	})
+	const triaged = await runEdge(
+		updatePlatformFeedbackForAdmin({
+			db,
+			feedbackId: submitted.id,
+			reviewerUserId: 'admin-a',
+			action: 'triage',
+			adminNote: 'Keep triage moving.',
+			resolutionNote: 'x'.repeat(2_001),
+			resolutionPrUrls: ['http://example.com/not-https'],
+		}),
+	)
 	expect(triaged).toMatchObject({
 		didChangeStatus: true,
 		feedback: {
@@ -791,14 +844,16 @@ test('triage and terminal no-ops ignore invalid resolution fields without valida
 		},
 	)
 	expect(resolved.feedback.resolutionNote).toBe('Shipped.')
-	const noop = await updatePlatformFeedbackForAdmin({
-		db,
-		feedbackId: submitted.id,
-		reviewerUserId: 'admin-b',
-		action: 'resolve',
-		resolutionNote: 'Shipped.',
-		resolutionPrUrls: ['https://example.com/pull/1'],
-	})
+	const noop = await runEdge(
+		updatePlatformFeedbackForAdmin({
+			db,
+			feedbackId: submitted.id,
+			reviewerUserId: 'admin-b',
+			action: 'resolve',
+			resolutionNote: 'Shipped.',
+			resolutionPrUrls: ['https://example.com/pull/1'],
+		}),
+	)
 	expect(noop).toMatchObject({
 		didChangeStatus: false,
 		feedback: {
@@ -808,36 +863,44 @@ test('triage and terminal no-ops ignore invalid resolution fields without valida
 		},
 	})
 	await expect(
-		updatePlatformFeedbackForAdmin({
-			db,
-			feedbackId: submitted.id,
-			reviewerUserId: 'admin-b',
-			action: 'resolve',
-			resolutionNote: 'A different note.',
-		}),
+		runEdge(
+			updatePlatformFeedbackForAdmin({
+				db,
+				feedbackId: submitted.id,
+				reviewerUserId: 'admin-b',
+				action: 'resolve',
+				resolutionNote: 'A different note.',
+			}),
+		),
 	).rejects.toThrow(/already resolved.*follow_up/)
 	await expect(
-		updatePlatformFeedbackForAdmin({
-			db,
-			feedbackId: submitted.id,
-			reviewerUserId: 'admin-b',
-			action: 'resolve',
-			resolutionPrUrls: ['https://example.com/pull/2'],
-		}),
+		runEdge(
+			updatePlatformFeedbackForAdmin({
+				db,
+				feedbackId: submitted.id,
+				reviewerUserId: 'admin-b',
+				action: 'resolve',
+				resolutionPrUrls: ['https://example.com/pull/2'],
+			}),
+		),
 	).rejects.toThrow(/already resolved.*follow_up/)
 	await expect(
-		updatePlatformFeedbackForAdmin({
-			db,
-			feedbackId: submitted.id,
-			reviewerUserId: 'admin-b',
-			action: 'resolve',
-			resolutionNote: 'x'.repeat(2_001),
-		}),
+		runEdge(
+			updatePlatformFeedbackForAdmin({
+				db,
+				feedbackId: submitted.id,
+				reviewerUserId: 'admin-b',
+				action: 'resolve',
+				resolutionNote: 'x'.repeat(2_001),
+			}),
+		),
 	).rejects.toThrow(/at most 2000/)
-	const unchanged = await getPlatformFeedbackForAdmin({
-		db,
-		feedbackId: submitted.id,
-	})
+	const unchanged = await runEdge(
+		getPlatformFeedbackForAdmin({
+			db,
+			feedbackId: submitted.id,
+		}),
+	)
 	expect(unchanged).toMatchObject({
 		resolutionNote: 'Shipped.',
 		resolutionPrUrls: ['https://example.com/pull/1'],
@@ -849,12 +912,14 @@ test('follow-ups store a new outcome note on closed feedback and keep history', 
 	const { db } = createPlatformFeedbackDb()
 	const submitted = await submit(db, 'user-a')
 	await expect(
-		recordPlatformFeedbackFollowUpForAdmin({
-			db,
-			feedbackId: submitted.id,
-			reviewerUserId: 'admin-a',
-			resolutionNote: 'Too early.',
-		}),
+		runEdge(
+			recordPlatformFeedbackFollowUpForAdmin({
+				db,
+				feedbackId: submitted.id,
+				reviewerUserId: 'admin-a',
+				resolutionNote: 'Too early.',
+			}),
+		),
 	).rejects.toThrow(/status "open".*Resolve or dismiss it first/)
 	const resolved = await review(
 		db,
@@ -868,19 +933,23 @@ test('follow-ups store a new outcome note on closed feedback and keep history', 
 		},
 	)
 	await expect(
+		runEdge(
+			recordPlatformFeedbackFollowUpForAdmin({
+				db,
+				feedbackId: submitted.id,
+				reviewerUserId: 'admin-a',
+				resolutionNote: '   ',
+			}),
+		),
+	).rejects.toThrow(/non-empty user_message/)
+	const first = await runEdge(
 		recordPlatformFeedbackFollowUpForAdmin({
 			db,
 			feedbackId: submitted.id,
-			reviewerUserId: 'admin-a',
-			resolutionNote: '   ',
+			reviewerUserId: 'admin-b',
+			resolutionNote: 'Follow-up: also fixed on mobile.',
 		}),
-	).rejects.toThrow(/non-empty user_message/)
-	const first = await recordPlatformFeedbackFollowUpForAdmin({
-		db,
-		feedbackId: submitted.id,
-		reviewerUserId: 'admin-b',
-		resolutionNote: 'Follow-up: also fixed on mobile.',
-	})
+	)
 	expect(first).toMatchObject({
 		didChange: true,
 		feedback: {
@@ -897,32 +966,38 @@ test('follow-ups store a new outcome note on closed feedback and keep history', 
 			],
 		},
 	})
-	const retry = await recordPlatformFeedbackFollowUpForAdmin({
-		db,
-		feedbackId: submitted.id,
-		reviewerUserId: 'admin-b',
-		resolutionNote: 'Follow-up: also fixed on mobile.',
-	})
+	const retry = await runEdge(
+		recordPlatformFeedbackFollowUpForAdmin({
+			db,
+			feedbackId: submitted.id,
+			reviewerUserId: 'admin-b',
+			resolutionNote: 'Follow-up: also fixed on mobile.',
+		}),
+	)
 	expect(retry.didChange).toBe(false)
 	expect(retry.feedback.updatedAt).toBe(first.feedback.updatedAt)
 	expect(retry.followUp).toEqual(first.followUp)
-	const adminNoteOnly = await recordPlatformFeedbackFollowUpForAdmin({
-		db,
-		feedbackId: submitted.id,
-		reviewerUserId: 'admin-b',
-		adminNote: 'Internal only.',
-		resolutionNote: 'Follow-up: also fixed on mobile.',
-	})
+	const adminNoteOnly = await runEdge(
+		recordPlatformFeedbackFollowUpForAdmin({
+			db,
+			feedbackId: submitted.id,
+			reviewerUserId: 'admin-b',
+			adminNote: 'Internal only.',
+			resolutionNote: 'Follow-up: also fixed on mobile.',
+		}),
+	)
 	expect(adminNoteOnly.feedback.adminNote).toBe('Internal only.')
 	expect(adminNoteOnly.followUp.version).toBe(first.followUp.version)
 	expect(retry.feedback.resolutionHistory).toHaveLength(1)
-	const second = await recordPlatformFeedbackFollowUpForAdmin({
-		db,
-		feedbackId: submitted.id,
-		reviewerUserId: 'admin-b',
-		resolutionNote: 'Follow-up two.',
-		resolutionPrUrls: [],
-	})
+	const second = await runEdge(
+		recordPlatformFeedbackFollowUpForAdmin({
+			db,
+			feedbackId: submitted.id,
+			reviewerUserId: 'admin-b',
+			resolutionNote: 'Follow-up two.',
+			resolutionPrUrls: [],
+		}),
+	)
 	expect(second.feedback).toMatchObject({
 		resolutionNote: 'Follow-up two.',
 		resolutionPrUrls: [],
@@ -965,7 +1040,9 @@ test('resolution PR URL validation rejects non-https, oversize lists, and overlo
 		}),
 	).rejects.toThrow(/at most 2048/)
 	expect(
-		await getPlatformFeedbackForAdmin({ db, feedbackId: submitted.id }),
+		await runEdge(
+			getPlatformFeedbackForAdmin({ db, feedbackId: submitted.id }),
+		),
 	).toMatchObject({
 		status: 'open',
 		resolutionNote: null,
@@ -1106,20 +1183,24 @@ test('admin reopen moves resolved and dismissed feedback to triaged and records 
 		vi.useRealTimers()
 	}
 
-	const submitterView = await getPlatformFeedbackForSubmitter({
-		db,
-		feedbackId: resolvedSubmission.id,
-		submitterUserId: 'user-a',
-	})
+	const submitterView = await runEdge(
+		getPlatformFeedbackForSubmitter({
+			db,
+			feedbackId: resolvedSubmission.id,
+			submitterUserId: 'user-a',
+		}),
+	)
 	expect(submitterView).toMatchObject({
 		status: 'triaged',
 		resolutionNote: null,
 	})
 	expect(JSON.stringify(submitterView)).not.toMatch(/regression|reopen|admin-/i)
-	const submitterList = await listPlatformFeedbackForSubmitter({
-		db,
-		submitterUserId: 'user-a',
-	})
+	const submitterList = await runEdge(
+		listPlatformFeedbackForSubmitter({
+			db,
+			submitterUserId: 'user-a',
+		}),
+	)
 	expect(JSON.stringify(submitterList.items)).not.toMatch(
 		/regression|reopen|mistake|admin-/i,
 	)
@@ -1205,10 +1286,12 @@ test('concurrent admin reopens record exactly one reopen_history entry', async (
 		review(db, submitted.id, 'admin-b', 'triage', 'Reopen from admin B.'),
 	])
 	expect(results.filter((result) => result.didChangeStatus)).toHaveLength(1)
-	const stored = await getPlatformFeedbackForAdmin({
-		db,
-		feedbackId: submitted.id,
-	})
+	const stored = await runEdge(
+		getPlatformFeedbackForAdmin({
+			db,
+			feedbackId: submitted.id,
+		}),
+	)
 	expect(stored?.status).toBe('triaged')
 	expect(stored?.reopenHistory).toHaveLength(1)
 })

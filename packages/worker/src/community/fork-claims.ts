@@ -1,3 +1,12 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import {
+	OutboundCallError,
+	d1,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Cause from 'effect/Cause'
 import {
 	CommunityForkClaimLostError,
 	CommunityForkInProgressError,
@@ -19,7 +28,10 @@ export type CommunityForkClaimHold = {
 	 * {@link CommunityForkClaimLostError} after a takeover so create cannot
 	 * run without the lease.
 	 */
-	assertHeld: () => Promise<void>
+	assertHeld: () => Effect.Effect<
+		void,
+		OutboundCallError | CommunityForkClaimLostError
+	>
 }
 
 /** A crashed request releases its claim after this long. */
@@ -69,7 +81,9 @@ function mapClaimRow(row: ClaimRow): CommunityForkClaim {
  * caller now holds it, or null while another live claim exists. An expired
  * claim is taken over in the same statement.
  */
-export async function acquireCommunityForkClaim(
+export const acquireCommunityForkClaim = Effect.fn(
+	'community.fork-claims.acquireCommunityForkClaim',
+)(function* (
 	db: D1Database,
 	input: {
 		ownerId: string
@@ -78,16 +92,19 @@ export async function acquireCommunityForkClaim(
 		now?: Date
 		leaseMs?: number
 	},
-): Promise<string | null> {
-	const now = input.now ?? new Date()
+) {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const startedAt = now.toISOString()
 	const expiresAt = new Date(
 		now.getTime() + (input.leaseMs ?? communityForkClaimLeaseMs),
 	).toISOString()
 	const claimId = crypto.randomUUID()
-	const row = await db
-		.prepare(
-			`INSERT INTO community_fork_claims (
+	const row = yield* d1(
+		'community.fork-claims.acquireCommunityForkClaim.first',
+		() =>
+			db
+				.prepare(
+					`INSERT INTO community_fork_claims (
 				owner_id, listing_id, claim_id, requested_kody_id, started_at,
 				expires_at
 			) VALUES (?, ?, ?, ?, ?, ?)
@@ -98,37 +115,44 @@ export async function acquireCommunityForkClaim(
 				expires_at = excluded.expires_at
 			WHERE community_fork_claims.expires_at <= excluded.started_at
 			RETURNING claim_id`,
-		)
-		.bind(
-			input.ownerId,
-			input.listingId,
-			claimId,
-			input.requestedKodyId ?? null,
-			startedAt,
-			expiresAt,
-		)
-		.first<{ claim_id: string }>()
+				)
+				.bind(
+					input.ownerId,
+					input.listingId,
+					claimId,
+					input.requestedKodyId ?? null,
+					startedAt,
+					expiresAt,
+				)
+				.first<{ claim_id: string }>(),
+	)
 	return row?.claim_id === claimId ? claimId : null
-}
+})
 
-export async function releaseCommunityForkClaim(
+export const releaseCommunityForkClaim = Effect.fn(
+	'community.fork-claims.releaseCommunityForkClaim',
+)(function* (
 	db: D1Database,
 	input: { ownerId: string; listingId: string; claimId: string },
 ) {
-	await db
-		.prepare(
-			`DELETE FROM community_fork_claims
+	yield* d1('community.fork-claims.releaseCommunityForkClaim.run', () =>
+		db
+			.prepare(
+				`DELETE FROM community_fork_claims
 			WHERE owner_id = ? AND listing_id = ? AND claim_id = ?`,
-		)
-		.bind(input.ownerId, input.listingId, input.claimId)
-		.run()
-}
+			)
+			.bind(input.ownerId, input.listingId, input.claimId)
+			.run(),
+	)
+})
 
 /**
  * Push this holder's lease out again. Returns false when the claim is no
  * longer held by `claimId` (released, or expired and taken over).
  */
-export async function renewCommunityForkClaim(
+export const renewCommunityForkClaim = Effect.fn(
+	'community.fork-claims.renewCommunityForkClaim',
+)(function* (
 	db: D1Database,
 	input: {
 		ownerId: string
@@ -137,44 +161,55 @@ export async function renewCommunityForkClaim(
 		now?: Date
 		leaseMs?: number
 	},
-): Promise<boolean> {
-	const now = input.now ?? new Date()
+) {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const expiresAt = new Date(
 		now.getTime() + (input.leaseMs ?? communityForkClaimLeaseMs),
 	).toISOString()
-	const row = await db
-		.prepare(
-			`UPDATE community_fork_claims SET expires_at = ?
+	const row = yield* d1(
+		'community.fork-claims.renewCommunityForkClaim.first',
+		() =>
+			db
+				.prepare(
+					`UPDATE community_fork_claims SET expires_at = ?
 			WHERE owner_id = ? AND listing_id = ? AND claim_id = ?
 			RETURNING claim_id`,
-		)
-		.bind(expiresAt, input.ownerId, input.listingId, input.claimId)
-		.first<{ claim_id: string }>()
+				)
+				.bind(expiresAt, input.ownerId, input.listingId, input.claimId)
+				.first<{ claim_id: string }>(),
+	)
 	return row?.claim_id === input.claimId
-}
+})
 
 /** Live (unexpired) claims for a listing held by any of these owners. */
-export async function getActiveCommunityForkClaim(
+export const getActiveCommunityForkClaim = Effect.fn(
+	'community.fork-claims.getActiveCommunityForkClaim',
+)(function* (
 	db: D1Database,
 	input: { ownerIds: Array<string>; listingId: string; now?: Date },
-): Promise<CommunityForkClaim | null> {
+) {
 	const ownerIds = [...new Set(input.ownerIds)].filter(Boolean)
 	if (ownerIds.length === 0) return null
 	const placeholders = ownerIds.map(() => '?').join(', ')
-	const row = await db
-		.prepare(
-			`SELECT owner_id, listing_id, claim_id, requested_kody_id,
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+	const row = yield* d1(
+		'community.fork-claims.getActiveCommunityForkClaim.first',
+		() =>
+			db
+				.prepare(
+					`SELECT owner_id, listing_id, claim_id, requested_kody_id,
 				started_at, expires_at
 			FROM community_fork_claims
 			WHERE listing_id = ? AND owner_id IN (${placeholders})
 				AND expires_at > ?
 			ORDER BY started_at DESC
 			LIMIT 1`,
-		)
-		.bind(input.listingId, ...ownerIds, (input.now ?? new Date()).toISOString())
-		.first<ClaimRow>()
+				)
+				.bind(input.listingId, ...ownerIds, now.toISOString())
+				.first<ClaimRow>(),
+	)
 	return row ? mapClaimRow(row) : null
-}
+})
 
 /**
  * Run `work` while holding the (owner, listing) claim. When another request
@@ -186,7 +221,9 @@ export async function getActiveCommunityForkClaim(
  * after a takeover. Callers that create should also `assertHeld()` immediately
  * before the create write.
  */
-export async function withCommunityForkClaim<T>(
+export const withCommunityForkClaim = Effect.fn(
+	'community.fork-claims.withCommunityForkClaim',
+)(function* <T, E>(
 	input: {
 		db: D1Database
 		ownerId: string
@@ -198,17 +235,20 @@ export async function withCommunityForkClaim<T>(
 		sleep?: (ms: number) => Promise<void>
 		onWaiting?: (claim: CommunityForkClaim | null) => void | Promise<void>
 	},
-	work: (hold: CommunityForkClaimHold) => Promise<T>,
-): Promise<T> {
+	work: (hold: CommunityForkClaimHold) => Effect.Effect<T, E>,
+) {
 	const waitMs = input.waitMs ?? communityForkClaimWaitMs
 	const pollMs = input.pollMs ?? communityForkClaimPollMs
-	const sleep =
-		input.sleep ??
-		((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
-	const deadline = Date.now() + waitMs
+	const sleep = (ms: number) =>
+		input.sleep
+			? outbound('community.fork-claims.wait', () => input.sleep!(ms), {
+					timeout: waitMs,
+				})
+			: Effect.sleep(ms)
+	const deadline = (yield* Clock.currentTimeMillis) + waitMs
 	let notified = false
 	for (;;) {
-		const claimId = await acquireCommunityForkClaim(input.db, {
+		const claimId = yield* acquireCommunityForkClaim(input.db, {
 			ownerId: input.ownerId,
 			listingId: input.listingId,
 			requestedKodyId: input.requestedKodyId,
@@ -219,73 +259,72 @@ export async function withCommunityForkClaim<T>(
 				listingId: input.listingId,
 				claimId,
 			}
-			let claimLost = false
-			let rejectLost: ((error: Error) => void) | null = null
-			const lost = new Promise<never>((_, reject) => {
-				rejectLost = reject
-			})
-			const markLost = () => {
-				if (claimLost) return
-				claimLost = true
+			const markLost = Effect.suspend(() => {
 				console.error('community fork claim lost before the fork finished')
-				rejectLost?.(new CommunityForkClaimLostError())
-			}
+				return Effect.fail(new CommunityForkClaimLostError())
+			})
 			const hold: CommunityForkClaimHold = {
 				claimId,
-				assertHeld: async () => {
-					const held = await renewCommunityForkClaim(input.db, claimKey)
+				assertHeld: Effect.fnUntraced(function* () {
+					const held = yield* renewCommunityForkClaim(input.db, claimKey)
 					if (!held) {
-						markLost()
-						throw new CommunityForkClaimLostError()
+						return yield* markLost
 					}
-				},
+				}),
 			}
-			const renewal = setInterval(() => {
-				void renewCommunityForkClaim(input.db, claimKey)
-					.then((held) => {
-						if (!held) markLost()
-					})
-					.catch((error: unknown) => {
-						// Transient renewal failures keep the lease until expiry;
-						// only a confirmed false (takeover) aborts create.
-						console.error('community fork claim renewal failed', error)
-					})
-			}, input.renewMs ?? communityForkClaimRenewMs)
-			try {
-				return await Promise.race([
-					work(hold).then((value) => {
-						if (claimLost) throw new CommunityForkClaimLostError()
-						return value
+			const renewal = Effect.gen(function* () {
+				yield* Effect.sleep(input.renewMs ?? communityForkClaimRenewMs)
+				const held = yield* renewCommunityForkClaim(input.db, claimKey).pipe(
+					Effect.catch((error) =>
+						Effect.sync(() => {
+							// Only a confirmed takeover aborts create.
+							console.error(
+								'community fork claim renewal failed',
+								outboundCause(error),
+							)
+							return true
+						}),
+					),
+				)
+				if (!held) return yield* markLost
+			}).pipe(Effect.forever)
+			const release = releaseCommunityForkClaim(input.db, claimKey).pipe(
+				Effect.asVoid,
+				Effect.catchCause((cause) =>
+					Effect.sync(() => {
+						const failure = Cause.squash(cause)
+						const error =
+							failure instanceof OutboundCallError
+								? outboundCause(failure)
+								: failure
+						console.error('community fork claim release failed', error)
 					}),
-					lost,
-				])
-			} finally {
-				clearInterval(renewal)
-				rejectLost = null
-				try {
-					await releaseCommunityForkClaim(input.db, {
-						ownerId: input.ownerId,
-						listingId: input.listingId,
-						claimId,
-					})
-				} catch (error) {
-					// The lease still expires; a failed release only delays the
-					// next fork of this listing, it never duplicates one.
-					console.error('community fork claim release failed', error)
-				}
-			}
+				),
+			)
+			return yield* Effect.suspend(() => work(hold)).pipe(
+				Effect.raceFirst(renewal),
+				Effect.ensuring(release),
+			)
 		}
-		const holder = await getActiveCommunityForkClaim(input.db, {
+		const holder = yield* getActiveCommunityForkClaim(input.db, {
 			ownerIds: [input.ownerId],
 			listingId: input.listingId,
 		})
 		if (!notified) {
 			notified = true
-			await input.onWaiting?.(holder)
+			if (input.onWaiting) {
+				yield* outbound(
+					'community.fork-claims.onWaiting',
+					() => input.onWaiting?.(holder),
+					{ timeout: waitMs },
+				)
+			}
 		}
-		if (Date.now() >= deadline) {
-			throw new CommunityForkInProgressError(holder?.startedAt ?? null)
+		if ((yield* Clock.currentTimeMillis) >= deadline) {
+			return yield* Effect.fail(
+				new CommunityForkInProgressError(holder?.startedAt ?? null),
+			)
 		}
-		await sleep(pollMs)
+		yield* sleep(pollMs)
 	}
-}
+})

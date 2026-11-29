@@ -1,9 +1,3 @@
-/**
- * Current `community_forks` table (migrations through 0218). Test-local
- * schemas use this instead of their own copy, so a column change is one
- * edit here. `community-forks-test-schema.node.test.ts` fails when it
- * drifts from the migrations.
- */
 export const communityForksTableSql = `CREATE TABLE IF NOT EXISTS community_forks (
 	id TEXT PRIMARY KEY NOT NULL,
 	listing_id TEXT,

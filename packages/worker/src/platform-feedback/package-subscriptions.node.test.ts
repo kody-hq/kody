@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
@@ -11,6 +13,15 @@ import {
 } from './subscription-event.ts'
 import type { PlatformFeedbackRecord } from './types.ts'
 
+function effectMock<Args extends ReadonlyArray<unknown>, A>(
+	fn: (...args: Args) => A,
+) {
+	return (...args: Args) =>
+		Effect.tryPromise({
+			try: () => Promise.resolve(fn(...args)),
+			catch: (error) => error,
+		})
+}
 const mocks = vi.hoisted(() => ({
 	getPlatformFeedbackForAdmin: vi.fn(),
 	invokePackageSubscription: vi.fn(),
@@ -42,7 +53,7 @@ vi.mock('#worker/package-registry/source.ts', () =>
 )
 
 vi.mock('./service.ts', () => ({
-	getPlatformFeedbackForAdmin: mocks.getPlatformFeedbackForAdmin,
+	getPlatformFeedbackForAdmin: effectMock(mocks.getPlatformFeedbackForAdmin),
 }))
 
 const { dispatchPlatformFeedbackSubmittedSubscriptionEvent } =
@@ -166,14 +177,16 @@ function stubInvocations(results: Record<string, unknown>) {
 }
 
 function dispatch(feedbackId = openFeedback.id) {
-	return dispatchPlatformFeedbackSubmittedSubscriptionEvent({
-		env: {
-			APP_DB: {} as D1Database,
-			BUNDLE_ARTIFACTS_KV: {} as KVNamespace,
-			APP_BASE_URL: 'https://heykody.dev',
-		},
-		feedbackId,
-	})
+	return runEdge(
+		dispatchPlatformFeedbackSubmittedSubscriptionEvent({
+			env: {
+				APP_DB: {} as D1Database,
+				BUNDLE_ARTIFACTS_KV: {} as KVNamespace,
+				APP_BASE_URL: 'https://heykody.dev',
+			},
+			feedbackId,
+		}),
+	)
 }
 
 function invokedIds() {

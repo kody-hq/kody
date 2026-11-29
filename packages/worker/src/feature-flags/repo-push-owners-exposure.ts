@@ -1,15 +1,9 @@
-/**
- * Dedicated exposure writes for flags with
- * `exposureRecording: 'repo-push-owners'` (currently `repo-push-queue`).
- *
- * The flag is evaluated per repo, so the experiment frame is repo owners who
- * push: each receive-pack records the repo owner's id (`entity_sources.user_id`,
- * a person's stable id or an org id) with the same evaluation that routed the
- * push. That id is also the `git_push` usage event's billing id, so the readout
- * joins exposures and pushes on the same key. Owners whose repos landed on both
- * values in the window count as mixed; per-repo allowlist rows are `override`.
- */
-
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import {
+	OutboundCallError,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	getFeatureFlagExposureRecording,
 	repoPushQueueFlagKey,
@@ -31,22 +25,31 @@ export type RepoPushOwnersExposureInput = {
 }
 
 /** Record one repo-owner exposure. Never throws: pushes must not fail on attribution. */
-export async function recordRepoPushOwnersFlagExposure(
-	input: RepoPushOwnersExposureInput,
-): Promise<void> {
-	try {
+export const recordRepoPushOwnersFlagExposure = Effect.fn(
+	'feature-flags.repo-push-owners-exposure.recordRepoPushOwnersFlagExposure',
+)(function* (input: RepoPushOwnersExposureInput) {
+	return yield* Effect.gen(function* () {
 		const ownerId = input.ownerId?.trim() ?? ''
-		if (!ownerId) return
+		if (!ownerId) return undefined
 		const flagKey = input.flagKey ?? repoPushQueueFlagKey
 		if (getFeatureFlagExposureRecording(flagKey) !== 'repo-push-owners') {
-			return
+			return undefined
 		}
-		await recordFeatureFlagExposures(input.env, {
+		yield* recordFeatureFlagExposures(input.env, {
 			stableUserId: ownerId,
 			evaluations: { [flagKey]: input.evaluation },
 			recordingSite: 'dedicated',
 		})
-	} catch (error) {
-		console.warn('repo-push-owners-exposure-failed', error)
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const failure = Cause.squash(cause)
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				console.warn('repo-push-owners-exposure-failed', error)
+			}),
+		),
+	)
+})

@@ -1,3 +1,11 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import {
+	OutboundCallError,
+	d1,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { dispatchAdminPackageSubscriptionEvent } from '#worker/package-invocations/admin-package-subscriptions.ts'
 import type { SessionStuckKind } from '#universal/session-analytics.ts'
@@ -27,29 +35,40 @@ export type SessionStuckPatternCrossedEvent = {
 type EventEnv = Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'> &
 	Partial<Pick<Env, 'PACKAGE_EVENTS_DISPATCH_QUEUE'>>
 
-async function dispatch(
+const dispatch = Effect.fn('session-analytics.weekly.dispatch')(function* (
 	env: EventEnv,
 	event: SessionStuckPatternCrossedEvent,
 	key: string,
 ) {
-	try {
-		await dispatchAdminPackageSubscriptionEvent({
-			env,
-			baseUrl: getAppBaseUrl({ env }),
-			topic: event.event,
-			getParams: () => event as Record<string, unknown>,
-			source: 'session-analytics',
-			buildIdempotencyKey: (savedPackage) =>
-				`${event.event}:${key}:${savedPackage.id}`,
-			actorTokenId: sessionAnalyticsEventActorTokenId,
-		})
-	} catch (error) {
-		console.warn('session-analytics-event-dispatch-failed', {
-			topic: event.event,
-			error: String(error),
-		})
-	}
-}
+	yield* Effect.gen(function* () {
+		yield* legacy('dispatchAdminPackageSubscriptionEvent', () =>
+			dispatchAdminPackageSubscriptionEvent({
+				env,
+				baseUrl: getAppBaseUrl({ env }),
+				topic: event.event,
+				getParams: () => event as Record<string, unknown>,
+				source: 'session-analytics',
+				buildIdempotencyKey: (savedPackage) =>
+					`${event.event}:${key}:${savedPackage.id}`,
+				actorTokenId: sessionAnalyticsEventActorTokenId,
+			}),
+		)
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const failure = Cause.squash(cause)
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				console.warn('session-analytics-event-dispatch-failed', {
+					topic: event.event,
+					error: String(error),
+				})
+			}),
+		),
+	)
+})
 
 /** Words reduced to a comparable form: order, plurals, and "-ing" ignored. */
 export function categoryMergeKey(name: string) {
@@ -69,13 +88,19 @@ export function categoryMergeKey(name: string) {
  * into the oldest one. Count rows keep their category id and are resolved
  * through `merged_into` when read.
  */
-export async function mergeNearDuplicateCategories(db: D1Database) {
-	const rows = await db
-		.prepare(
-			`SELECT id, name FROM session_analytics_categories
+export const mergeNearDuplicateCategories = Effect.fn(
+	'session-analytics.weekly.mergeNearDuplicateCategories',
+)(function* (db: D1Database) {
+	const rows = yield* d1(
+		'session-analytics.weekly.mergeNearDuplicateCategories.all',
+		() =>
+			db
+				.prepare(
+					`SELECT id, name FROM session_analytics_categories
 			 WHERE status = 'active' ORDER BY created_at, name`,
-		)
-		.all<{ id: string; name: string }>()
+				)
+				.all<{ id: string; name: string }>(),
+	)
 	const keepers = new Map<string, { id: string; name: string }>()
 	const merges: Array<{
 		from: { id: string; name: string }
@@ -91,27 +116,31 @@ export async function mergeNearDuplicateCategories(db: D1Database) {
 		merges.push({ from: row, into: keeper })
 	}
 	for (const merge of merges) {
-		await db.batch([
-			db
-				.prepare(
-					`UPDATE session_analytics_categories
+		yield* d1(
+			'session-analytics.weekly.mergeNearDuplicateCategories.batch',
+			() =>
+				db.batch([
+					db
+						.prepare(
+							`UPDATE session_analytics_categories
 					 SET status = 'merged', merged_into = ? WHERE id = ?`,
-				)
-				.bind(merge.into.id, merge.from.id),
-			db
-				.prepare(
-					`UPDATE session_analytics_categories SET merged_into = ? WHERE merged_into = ?`,
-				)
-				.bind(merge.into.id, merge.from.id),
-			db
-				.prepare(
-					`UPDATE session_analytics_open_sessions SET category_id = ? WHERE category_id = ?`,
-				)
-				.bind(merge.into.id, merge.from.id),
-		])
+						)
+						.bind(merge.into.id, merge.from.id),
+					db
+						.prepare(
+							`UPDATE session_analytics_categories SET merged_into = ? WHERE merged_into = ?`,
+						)
+						.bind(merge.into.id, merge.from.id),
+					db
+						.prepare(
+							`UPDATE session_analytics_open_sessions SET category_id = ? WHERE category_id = ?`,
+						)
+						.bind(merge.into.id, merge.from.id),
+				]),
+		)
 	}
 	return merges
-}
+})
 
 function dayKey(date: Date) {
 	return date.toISOString().slice(0, 10)
@@ -121,15 +150,14 @@ function dayKey(date: Date) {
  * Weekly: merge near-duplicate categories, then emit one event per stuck
  * pattern over the minimum in the seven days ending the day before yesterday.
  */
-export async function runWeeklySessionAnalytics(input: {
-	env: EventEnv
-	now: Date
-}) {
+export const runWeeklySessionAnalytics = Effect.fn(
+	'session-analytics.weekly.runWeeklySessionAnalytics',
+)(function* (input: { env: EventEnv; now: Date }) {
 	const db = input.env.APP_DB
 	const observedAt = input.now.toISOString()
-	const merges = await mergeNearDuplicateCategories(db)
+	const merges = yield* mergeNearDuplicateCategories(db)
 	for (const merge of merges) {
-		await enqueueSessionCategoryMerged({
+		yield* enqueueSessionCategoryMerged({
 			env: input.env,
 			event: {
 				event: 'session.category.merged',
@@ -147,9 +175,9 @@ export async function runWeeklySessionAnalytics(input: {
 	const start = dayKey(
 		new Date(input.now.getTime() - (weeklyWindowDays + 1) * dayMs),
 	)
-	const patterns = await loadStuckPatterns(db, { since: start, until: end })
+	const patterns = yield* loadStuckPatterns(db, { since: start, until: end })
 	for (const pattern of patterns) {
-		await dispatch(
+		yield* dispatch(
 			input.env,
 			{
 				event: sessionStuckPatternCrossedTopic,
@@ -166,20 +194,19 @@ export async function runWeeklySessionAnalytics(input: {
 		)
 	}
 	return { merged: merges.length, patterns: patterns.length }
-}
+})
 
 /**
  * Hourly upkeep: close idle sessions and drop rows past retention. The
  * weekly pass runs in the first hour of each UTC Monday.
  */
-export async function runSessionAnalyticsMaintenance(input: {
-	env: EventEnv
-	now: Date
-}) {
-	const swept = await sweepSessionAnalytics(input.env.APP_DB, input.now)
+export const runSessionAnalyticsMaintenance = Effect.fn(
+	'session-analytics.weekly.runSessionAnalyticsMaintenance',
+)(function* (input: { env: EventEnv; now: Date }) {
+	const swept = yield* sweepSessionAnalytics(input.env.APP_DB, input.now)
 	const weekly =
 		input.now.getUTCDay() === 1 && input.now.getUTCHours() === 0
-			? await runWeeklySessionAnalytics(input)
+			? yield* runWeeklySessionAnalytics(input)
 			: null
 	return { ...swept, weekly }
-}
+})

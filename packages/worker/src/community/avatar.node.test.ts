@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import { buildUserAvatarUrl } from './public-urls.ts'
@@ -170,12 +171,19 @@ test('getUserAvatarObject refuses keys outside the user-avatars prefix', async (
 	} as Pick<Env, 'COMMUNITY_ASSETS'>
 
 	await expect(
-		getUserAvatarObject({ env, avatarKey: 'community-icon:v1/listing/asset' }),
+		runEdge(
+			getUserAvatarObject({
+				env,
+				avatarKey: 'community-icon:v1/listing/asset',
+			}),
+		),
 	).resolves.toBeNull()
 	expect(gets).toEqual([])
 
 	const avatarKey = 'user-avatars/stable-1/abcdef.png'
-	await expect(getUserAvatarObject({ env, avatarKey })).resolves.toEqual({
+	await expect(
+		runEdge(getUserAvatarObject({ env, avatarKey })),
+	).resolves.toEqual({
 		key: avatarKey,
 	})
 	expect(gets).toEqual([avatarKey])
@@ -186,26 +194,28 @@ test('saveUserAvatar removes an in-flight upload when deletion starts', async ()
 	const putReleased = Promise.withResolvers<void>()
 	const deleted: Array<string> = []
 	const { db, setDeleting } = createAvatarDeletionRaceDbMock()
-	const save = saveUserAvatar({
-		env: {
-			APP_DB: db,
-			COMMUNITY_ASSETS: {
-				async put() {
-					putStarted.resolve()
-					await putReleased.promise
-					return {} as R2Object
-				},
-				async delete(key: string) {
-					deleted.push(key)
-				},
-			} as unknown as R2Bucket,
-			USER_METER: createInMemoryUserMeterEnv().env.USER_METER,
-		},
-		numericUserId: 1,
-		stableUserId: ownerIdFromStored('stable-1'),
-		bytes: createPngHeader(128, 128),
-		contentType: 'image/png',
-	})
+	const save = runEdge(
+		saveUserAvatar({
+			env: {
+				APP_DB: db,
+				COMMUNITY_ASSETS: {
+					async put() {
+						putStarted.resolve()
+						await putReleased.promise
+						return {} as R2Object
+					},
+					async delete(key: string) {
+						deleted.push(key)
+					},
+				} as unknown as R2Bucket,
+				USER_METER: createInMemoryUserMeterEnv().env.USER_METER,
+			},
+			numericUserId: 1,
+			stableUserId: ownerIdFromStored('stable-1'),
+			bytes: createPngHeader(128, 128),
+			contentType: 'image/png',
+		}),
+	)
 	await putStarted.promise
 	setDeleting(true)
 	putReleased.resolve()

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -110,11 +111,13 @@ export function resetOgBinaryAssetsCache() {
 	cache = null
 }
 
-export async function ensureOgBinaryAssetsReady(_input?: {
-	assets?: OgAssetsFetcher
-}): Promise<void> {
-	ensureCache()
-}
+export const ensureOgBinaryAssetsReady = Effect.fn(
+	'og.og-binary-assets.node.ensureOgBinaryAssetsReady',
+)((_input?: { assets?: OgAssetsFetcher }) =>
+	Effect.sync(() => {
+		ensureCache()
+	}),
+)
 
 export function getBricolageGrotesqueLatin700FontData(): ArrayBuffer {
 	return ensureCache().bricolageGrotesqueLatin700

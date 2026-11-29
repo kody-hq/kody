@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 
@@ -36,10 +37,12 @@ beforeEach(() => {
 
 test('a merge is handed to the queue as a message the consumer can parse', async () => {
 	const sent: Array<unknown> = []
-	await enqueueSessionCategoryMerged({
-		env: createEnv({ send: async (body) => void sent.push(body) }),
-		event,
-	})
+	await runEdge(
+		enqueueSessionCategoryMerged({
+			env: createEnv({ send: async (body) => void sent.push(body) }),
+			event,
+		}),
+	)
 	expect(mocks.dispatchAdminPackageSubscriptionEvent).not.toHaveBeenCalled()
 	expect(sent).toHaveLength(1)
 	expect(parseSessionCategoryMergedQueueMessage(sent[0])?.event).toEqual(event)
@@ -53,8 +56,8 @@ test('a merge is handed to the queue as a message the consumer can parse', async
 
 test('delivery asks for retries and keeps one idempotency key per merge and package', async () => {
 	mocks.dispatchAdminPackageSubscriptionEvent.mockResolvedValue([])
-	await deliverSessionCategoryMerged({ env: createEnv(), event })
-	await deliverSessionCategoryMerged({ env: createEnv(), event })
+	await runEdge(deliverSessionCategoryMerged({ env: createEnv(), event }))
+	await runEdge(deliverSessionCategoryMerged({ env: createEnv(), event }))
 	const calls = mocks.dispatchAdminPackageSubscriptionEvent.mock.calls.map(
 		([input]) => input,
 	)
@@ -75,20 +78,22 @@ test('delivery asks for retries and keeps one idempotency key per merge and pack
 test('a merge is delivered inline when there is no queue or the send fails, and never throws', async () => {
 	consoleWarn.mockImplementation(() => {})
 	mocks.dispatchAdminPackageSubscriptionEvent.mockResolvedValueOnce([])
-	await enqueueSessionCategoryMerged({ env: createEnv(), event })
+	await runEdge(enqueueSessionCategoryMerged({ env: createEnv(), event }))
 	expect(mocks.dispatchAdminPackageSubscriptionEvent).toHaveBeenCalledTimes(1)
 
 	mocks.dispatchAdminPackageSubscriptionEvent.mockRejectedValueOnce(
 		new Error('discovery failed'),
 	)
-	await enqueueSessionCategoryMerged({
-		env: createEnv({
-			send: async () => {
-				throw new Error('queue down')
-			},
+	await runEdge(
+		enqueueSessionCategoryMerged({
+			env: createEnv({
+				send: async () => {
+					throw new Error('queue down')
+				},
+			}),
+			event,
 		}),
-		event,
-	})
+	)
 	expect(mocks.dispatchAdminPackageSubscriptionEvent).toHaveBeenCalledTimes(2)
 	expect(consoleWarn).toHaveBeenCalledWith(
 		'session-category-merged-enqueue-failed',

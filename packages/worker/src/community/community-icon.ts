@@ -1,3 +1,16 @@
+// effect-edge: Cachified and account-write lease callbacks
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Option from 'effect/Option'
+import * as Effect from 'effect/Effect'
+import {
+	OutboundCallError,
+	kv,
+	outbound,
+	outboundCause,
+	r2,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Cause from 'effect/Cause'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { cachified } from '@epic-web/cachified'
 import { invalidateCommunityPublicCache } from '#app/data-cache.ts'
@@ -13,7 +26,6 @@ import {
 import { deleteKvKeys } from '#worker/kv-delete.ts'
 import { readFirstArtifactFileAtCommit } from '#worker/repo/artifact-file.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
-import type { EntitySourceRow } from '#worker/repo/types.ts'
 import {
 	fitIconRaster,
 	iconFitCustomMetadata,
@@ -96,32 +108,42 @@ export function findCommunityIconPath(
 	return findIdentityIconPath(files, { includePackageAppIcon: true })
 }
 
-export async function getCommunityIconObject(input: {
+export const getCommunityIconObject = Effect.fn(
+	'community.community-icon.getCommunityIconObject',
+)(function* (input: {
 	env: Env
 	listing: CommunityListingRecord
 	iconCommit: string
-}): Promise<{
-	descriptor: CommunityIconDescriptor
-	object: R2ObjectBody
-}> {
+}) {
 	const baseCache = createKvCachifiedCache(input.env.BUNDLE_ARTIFACTS_KV)
 	const cache = {
 		...baseCache,
-		async set(key: string, entry: Parameters<typeof baseCache.set>[1]) {
-			if (await isServableIconCommit(input)) {
-				const write = async () => await baseCache.set(key, entry)
-				if (typeof input.env.APP_DB.prepare === 'function') {
-					await withAccountWriteLease({
-						db: input.env.APP_DB,
-						stableUserId: input.listing.ownerUserId,
-						env: input.env,
-						write,
-					})
-				} else {
-					await write()
-				}
-			}
-		},
+		set: (key: string, entry: Parameters<typeof baseCache.set>[1]) =>
+			runEdge(
+				Effect.gen(function* () {
+					if (yield* isServableIconCommit(input)) {
+						const write = Effect.fnUntraced(function* () {
+							return yield* outbound(
+								'community.community-icon.write.set',
+								() => baseCache.set(key, entry),
+								{ timeout: '30 seconds' },
+							)
+						})
+						if (typeof input.env.APP_DB.prepare === 'function') {
+							yield* legacy('withAccountWriteLease', () =>
+								withAccountWriteLease({
+									db: input.env.APP_DB,
+									stableUserId: input.listing.ownerUserId,
+									env: input.env,
+									write: () => runEdge(write()),
+								}),
+							)
+						} else {
+							yield* write()
+						}
+					}
+				}),
+			),
 	}
 	const key = buildCommunityIconCacheKey({
 		listingId: input.listing.id,
@@ -132,40 +154,62 @@ export async function getCommunityIconObject(input: {
 		commit: input.iconCommit,
 	})
 	const loadDescriptor = (forceFresh = false) =>
-		cachified({
-			key,
-			cache,
-			ttl: communityIconDescriptorTtlMs,
-			forceFresh,
-			checkValue: (value) =>
-				isCommunityIconDescriptor(value) &&
-				value.listingId === input.listing.id &&
-				value.iconCommit === input.iconCommit &&
-				value.r2Key === expectedR2Key,
-			getFreshValue: () => createCommunityIconDescriptor(input),
-		})
+		outbound(
+			'community.community-icon.loadDescriptor',
+			() =>
+				cachified({
+					key,
+					cache,
+					ttl: communityIconDescriptorTtlMs,
+					forceFresh,
+					checkValue: (value) =>
+						isCommunityIconDescriptor(value) &&
+						value.listingId === input.listing.id &&
+						value.iconCommit === input.iconCommit &&
+						value.r2Key === expectedR2Key,
+					getFreshValue: () => runEdge(createCommunityIconDescriptor(input)),
+				}),
+			{ timeout: '30 seconds' },
+		)
 
-	let descriptor = await loadDescriptor()
-	let object = await input.env.COMMUNITY_ASSETS.get(descriptor.r2Key)
+	let descriptor = yield* loadDescriptor()
+	let object = yield* r2(
+		'community.community-icon.getCommunityIconObject.get',
+		() => input.env.COMMUNITY_ASSETS.get(descriptor.r2Key),
+	)
 	if (!object) {
-		await cache.delete(key)
-		descriptor = await loadDescriptor(true)
-		object = await input.env.COMMUNITY_ASSETS.get(descriptor.r2Key)
-	}
-	if (!object) {
-		throw new Error(
-			`Community icon object "${descriptor.r2Key}" was not available after regeneration.`,
+		yield* outbound(
+			'community.community-icon.getCommunityIconObject.delete',
+			() => cache.delete(key),
+			{ timeout: '30 seconds' },
+		)
+		descriptor = yield* loadDescriptor(true)
+		object = yield* r2(
+			'community.community-icon.getCommunityIconObject.get',
+			() => input.env.COMMUNITY_ASSETS.get(descriptor.r2Key),
 		)
 	}
-	return { descriptor, object }
-}
+	if (!object) {
+		return yield* Effect.fail(
+			new Error(
+				`Community icon object "${descriptor.r2Key}" was not available after regeneration.`,
+			),
+		)
+	}
+	return { descriptor, object } satisfies {
+		descriptor: CommunityIconDescriptor
+		object: R2ObjectBody
+	}
+})
 
 /**
  * Deletes cached community icon descriptors (KV) and derived assets (R2) for
  * a listing, keeping only entries for the provided commits. Publish paths
  * pass the commits that remain servable; unpublish/delete paths pass none.
  */
-export async function deleteCommunityIconAssets(input: {
+export const deleteCommunityIconAssets = Effect.fn(
+	'community.community-icon.deleteCommunityIconAssets',
+)(function* (input: {
 	env: Pick<Env, 'BUNDLE_ARTIFACTS_KV' | 'COMMUNITY_ASSETS'>
 	listingId: string
 	keepCommits?: ReadonlyArray<string>
@@ -185,18 +229,24 @@ export async function deleteCommunityIconAssets(input: {
 	for (const prefix of communityIconKvListingPrefixes(input.listingId)) {
 		let kvCursor: string | undefined
 		do {
-			const page = await input.env.BUNDLE_ARTIFACTS_KV.list({
-				prefix,
-				cursor: kvCursor,
-			})
+			const page = yield* kv(
+				'community.community-icon.deleteCommunityIconAssets.list',
+				() =>
+					input.env.BUNDLE_ARTIFACTS_KV.list({
+						prefix,
+						cursor: kvCursor,
+					}),
+			)
 			const keepCurrentVersion = prefix.includes(
 				`community-icon:v${communityIconVersion}:`,
 			)
-			await deleteKvKeys(
-				input.env.BUNDLE_ARTIFACTS_KV,
-				page.keys
-					.map((key) => key.name)
-					.filter((name) => !keepCurrentVersion || !keptKvKeys.has(name)),
+			yield* legacy('deleteKvKeys', () =>
+				deleteKvKeys(
+					input.env.BUNDLE_ARTIFACTS_KV,
+					page.keys
+						.map((key) => key.name)
+						.filter((name) => !keepCurrentVersion || !keptKvKeys.has(name)),
+				),
 			)
 			kvCursor = page.list_complete ? undefined : page.cursor
 		} while (kvCursor)
@@ -204,25 +254,33 @@ export async function deleteCommunityIconAssets(input: {
 	for (const prefix of communityIconR2ListingPrefixes(input.listingId)) {
 		let r2Cursor: string | undefined
 		do {
-			const page = await input.env.COMMUNITY_ASSETS.list({
-				prefix,
-				cursor: r2Cursor,
-			})
+			const page = yield* r2(
+				'community.community-icon.deleteCommunityIconAssets.list',
+				() =>
+					input.env.COMMUNITY_ASSETS.list({
+						prefix,
+						cursor: r2Cursor,
+					}),
+			)
 			const keepCurrentVersion = prefix.includes(
 				`community-icon:v${communityIconVersion}/`,
 			)
-			await Promise.all(
+			yield* Effect.forEach(
 				page.objects
 					.map((object) => object.key)
 					.filter(
 						(objectKey) => !keepCurrentVersion || !keptR2Keys.has(objectKey),
-					)
-					.map((objectKey) => input.env.COMMUNITY_ASSETS.delete(objectKey)),
+					),
+				(objectKey) =>
+					r2('community.community-icon.deleteCommunityIconAssets.delete', () =>
+						input.env.COMMUNITY_ASSETS.delete(objectKey),
+					),
+				{ concurrency: 'unbounded' },
 			)
 			r2Cursor = page.truncated ? page.cursor : undefined
 		} while (r2Cursor)
 	}
-}
+})
 
 /**
  * Package-publish hook: when the owner republishes the package behind an
@@ -230,54 +288,61 @@ export async function deleteCommunityIconAssets(input: {
  * and bust the public listing data cache so pages emit the new icon URL
  * (which embeds the new published commit) promptly.
  */
-export async function refreshCommunityIconForPackagePublish(input: {
+export const refreshCommunityIconForPackagePublish = Effect.fn(
+	'community.community-icon.refreshCommunityIconForPackagePublish',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	packageId: string
 	publishedCommit: string
 }) {
-	const listing = await getCommunityListingByOwnerAndPackage(input.env.APP_DB, {
-		ownerUserId: input.userId,
-		packageId: input.packageId,
-	})
-	if (!listing || listing.status !== 'active') return
-	await deleteCommunityIconAssets({
+	const listing = yield* getCommunityListingByOwnerAndPackage(
+		input.env.APP_DB,
+		{
+			ownerUserId: input.userId,
+			packageId: input.packageId,
+		},
+	)
+	if (!listing || listing.status !== 'active') return undefined
+	yield* deleteCommunityIconAssets({
 		env: input.env,
 		listingId: listing.id,
 		keepCommits: [listing.pinnedCommit, input.publishedCommit],
 	})
 	invalidateCommunityPublicCache()
-}
+})
 
-async function loadCommunityIconSource(input: {
+const loadCommunityIconSource = Effect.fn(
+	'community.community-icon.loadCommunityIconSource',
+)(function* (input: {
 	env: Env
 	listing: CommunityListingRecord
 	iconCommit: string
-}): Promise<{
-	path: IdentityIconSourcePath
-	bytes: Uint8Array
-} | null> {
+}) {
 	// Icons come straight from the owner package's Artifacts repo at the icon
 	// commit so raster bytes stay byte-accurate.
-	const source = await getValidatedListingPackageSource(input)
-	const found = await readFirstArtifactFileAtCommit({
-		env: input.env,
-		repoId: source.repo_id,
-		commit: input.iconCommit,
-		filePaths: communityIconPaths,
-	})
+	const source = yield* getValidatedListingPackageSource(input)
+	const found = yield* legacy('readFirstArtifactFileAtCommit', () =>
+		readFirstArtifactFileAtCommit({
+			env: input.env,
+			repoId: source.repo_id,
+			commit: input.iconCommit,
+			filePaths: communityIconPaths,
+		}),
+	)
 	if (!found) return null
 	if (!isIdentityIconSourcePath(found.path)) return null
-	return { path: found.path, bytes: found.bytes }
-}
+	return { path: found.path, bytes: found.bytes } satisfies {
+		path: IdentityIconSourcePath
+		bytes: Uint8Array
+	} | null
+})
 
-async function getValidatedListingPackageSource(input: {
-	env: Env
-	listing: CommunityListingRecord
-}): Promise<EntitySourceRow> {
-	const source = await getEntitySourceById(
-		input.env.APP_DB,
-		input.listing.sourceId,
+const getValidatedListingPackageSource = Effect.fn(
+	'community.community-icon.getValidatedListingPackageSource',
+)(function* (input: { env: Env; listing: CommunityListingRecord }) {
+	const source = yield* legacy('getEntitySourceById', () =>
+		getEntitySourceById(input.env.APP_DB, input.listing.sourceId),
 	)
 	if (
 		!source ||
@@ -285,29 +350,33 @@ async function getValidatedListingPackageSource(input: {
 		source.entity_kind !== 'package' ||
 		source.entity_id !== input.listing.packageId
 	) {
-		throw new Error(
-			`Catalog entry "${input.listing.id}" has an invalid package source.`,
+		return yield* Effect.fail(
+			new Error(
+				`Catalog entry "${input.listing.id}" has an invalid package source.`,
+			),
 		)
 	}
 	return source
-}
+})
 
-async function createCommunityIconDescriptor(input: {
+const createCommunityIconDescriptor = Effect.fn(
+	'community.community-icon.createCommunityIconDescriptor',
+)(function* (input: {
 	env: Env
 	listing: CommunityListingRecord
 	iconCommit: string
-}): Promise<CommunityIconDescriptor> {
-	const write = async () => {
-		const iconSource = await loadCommunityIconSource(input)
+}) {
+	const write = Effect.fnUntraced(function* () {
+		const iconSource = yield* loadCommunityIconSource(input)
 		const processed: ProcessedCommunityIcon = iconSource
-			? await processCommunityIcon({
+			? yield* processCommunityIcon({
 					path: iconSource.path,
 					sourceBytes: iconSource.bytes,
 					images: input.env.IMAGES,
 				})
-			: await fitIconRaster({
+			: yield* fitIconRaster({
 					images: input.env.IMAGES,
-					bytes: await renderCommunitySvgIcon(
+					bytes: yield* renderCommunitySvgIcon(
 						buildCommunityIconFallbackSvg(input.listing.name),
 					),
 				})
@@ -316,21 +385,27 @@ async function createCommunityIconDescriptor(input: {
 			listingId: input.listing.id,
 			commit: input.iconCommit,
 		})
-		await input.env.COMMUNITY_ASSETS.put(r2Key, processed.bytes, {
-			httpMetadata: {
-				contentType: processed.contentType,
-				cacheControl: communityIconCacheControl,
-			},
-			customMetadata: iconFitCustomMetadata({
-				listingId: input.listing.id,
-				iconCommit: input.iconCommit,
-				sourcePath: iconSource?.path ?? '',
+		yield* r2('community.community-icon.write.put', () =>
+			input.env.COMMUNITY_ASSETS.put(r2Key, processed.bytes, {
+				httpMetadata: {
+					contentType: processed.contentType,
+					cacheControl: communityIconCacheControl,
+				},
+				customMetadata: iconFitCustomMetadata({
+					listingId: input.listing.id,
+					iconCommit: input.iconCommit,
+					sourcePath: iconSource?.path ?? '',
+				}),
 			}),
-		})
-		if (!(await isServableIconCommit(input))) {
-			await input.env.COMMUNITY_ASSETS.delete(r2Key)
-			throw new Error(
-				`Catalog entry "${input.listing.id}" was removed while its icon was generated.`,
+		)
+		if (!(yield* isServableIconCommit(input))) {
+			yield* r2('community.community-icon.write.delete', () =>
+				input.env.COMMUNITY_ASSETS.delete(r2Key),
+			)
+			return yield* Effect.fail(
+				new Error(
+					`Catalog entry "${input.listing.id}" was removed while its icon was generated.`,
+				),
 			)
 		}
 		return {
@@ -342,16 +417,18 @@ async function createCommunityIconDescriptor(input: {
 			sourcePath: iconSource?.path ?? null,
 			byteLength: processed.bytes.byteLength,
 		}
-	}
+	})
 	return typeof input.env.APP_DB.prepare === 'function'
-		? await withAccountWriteLease({
-				db: input.env.APP_DB,
-				stableUserId: input.listing.ownerUserId,
-				env: input.env,
-				write,
-			})
-		: await write()
-}
+		? yield* legacy('withAccountWriteLease', () =>
+				withAccountWriteLease({
+					db: input.env.APP_DB,
+					stableUserId: input.listing.ownerUserId,
+					env: input.env,
+					write: () => runEdge(write()),
+				}),
+			)
+		: yield* write()
+})
 
 /**
  * A commit stays cacheable while the listing is still active with the same
@@ -359,20 +436,35 @@ async function createCommunityIconDescriptor(input: {
  * commit or the current icon commit. This keeps unpublish/delete cleanup
  * race-free: assets are never re-persisted for removed or superseded state.
  */
-async function isServableIconCommit(input: {
+const isServableIconCommit = Effect.fn(
+	'community.community-icon.isServableIconCommit',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	listing: CommunityListingRecord
 	iconCommit: string
 }) {
 	if (typeof input.env.APP_DB.prepare === 'function') {
-		try {
-			await assertAccountWritableDb(input.env.APP_DB, input.listing.ownerUserId)
-		} catch (error) {
-			if (error instanceof AccountDeletionInProgressError) return false
-			throw error
-		}
+		const attempt368 = yield* Effect.gen(function* () {
+			yield* legacy('assertAccountWritableDb', () =>
+				assertAccountWritableDb(input.env.APP_DB, input.listing.ownerUserId),
+			)
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					const failure = Cause.squash(cause)
+					const error =
+						failure instanceof OutboundCallError
+							? outboundCause(failure)
+							: failure
+					if (error instanceof AccountDeletionInProgressError)
+						return { value: false }
+					return yield* Effect.fail(error)
+				}),
+			),
+		)
+		if (attempt368) return attempt368.value
 	}
-	const current = await getCommunityListingById(input.env.APP_DB, {
+	const current = yield* getCommunityListingById(input.env.APP_DB, {
 		listingId: input.listing.id,
 		includeDelisted: false,
 	})
@@ -383,28 +475,30 @@ async function isServableIconCommit(input: {
 		(current.pinnedCommit === input.iconCommit ||
 			current.iconCommit === input.iconCommit)
 	)
-}
+})
 
-export async function processCommunityIcon(input: {
+export const processCommunityIcon = Effect.fn(
+	'community.community-icon.processCommunityIcon',
+)(function* (input: {
 	path: IdentityIconSourcePath
 	sourceBytes: Uint8Array
 	images: ImagesBinding
-}): Promise<ProcessedCommunityIcon> {
+}) {
 	assertCommunityIconSourceSize(input.sourceBytes)
 	if (input.path.endsWith('.svg')) {
 		const source = decodeSvg(input.sourceBytes)
 		assertSafeCommunitySvg(source)
-		const bytes = await renderCommunitySvgIcon(source)
-		return await fitIconRaster({ images: input.images, bytes })
+		const bytes = yield* renderCommunitySvgIcon(source)
+		return yield* fitIconRaster({ images: input.images, bytes })
 	}
 
 	const dimensions = readRasterDimensions(input.path, input.sourceBytes)
 	assertCommunityIconDimensions(dimensions)
-	return await fitIconRaster({
+	return yield* fitIconRaster({
 		images: input.images,
 		bytes: input.sourceBytes,
 	})
-}
+})
 
 function assertCommunityIconSourceSize(bytes: Uint8Array) {
 	if (
@@ -418,11 +512,12 @@ function assertCommunityIconSourceSize(bytes: Uint8Array) {
 }
 
 function decodeSvg(bytes: Uint8Array) {
-	try {
-		return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-	} catch {
-		throw new Error('Community SVG icons must be valid UTF-8.')
-	}
+	return Option.getOrThrowWith(
+		Option.liftThrowable(() =>
+			new TextDecoder('utf-8', { fatal: true }).decode(bytes),
+		)(),
+		() => new Error('Community SVG icons must be valid UTF-8.'),
+	)
 }
 
 function assertSafeCommunitySvg(source: string) {
@@ -443,35 +538,54 @@ function assertSafeCommunitySvg(source: string) {
 	}
 }
 
-async function renderCommunitySvgIcon(source: string) {
+const renderCommunitySvgIcon = Effect.fn(
+	'community.community-icon.renderCommunitySvgIcon',
+)(function* (source: string) {
 	// SVG icons are uncommon. Keep Resvg's WASM glue and module-scope setup
 	// outside the startup path of every Worker that imports the community
 	// capability graph.
-	const [{ Resvg }, { ensureResvgWasmReady }] = await Promise.all([
-		import('@resvg/resvg-wasm'),
-		import('#worker/og/resvg-wasm-init.ts'),
-	])
-	await ensureResvgWasmReady()
+	const [{ Resvg }, { ensureResvgWasmReady }] = yield* Effect.all(
+		[
+			outbound(
+				'community.community-icon.renderCommunitySvgIcon.import',
+				() => import('@resvg/resvg-wasm'),
+				{ timeout: '30 seconds' },
+			),
+			outbound(
+				'community.community-icon.renderCommunitySvgIcon.import',
+				() => import('#worker/og/resvg-wasm-init.ts'),
+				{ timeout: '30 seconds' },
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
+	yield* ensureResvgWasmReady()
 	const resvg = new Resvg(source, {
 		fitTo: { mode: 'width', value: communityIconOutputSize },
 	})
 	const rendered = resvg.render()
-	try {
+	return yield* Effect.gen(function* () {
 		const width = rendered.width
 		const height = rendered.height
 		assertCommunityIconDimensions({ width, height })
 		const png = rendered.asPng()
 		if (png.byteLength > maxCommunityIconRenderedBytes) {
-			throw new Error(
-				`Rendered community icons must not exceed ${maxCommunityIconRenderedBytes} bytes.`,
+			return yield* Effect.fail(
+				new Error(
+					`Rendered community icons must not exceed ${maxCommunityIconRenderedBytes} bytes.`,
+				),
 			)
 		}
 		return png
-	} finally {
-		rendered.free()
-		resvg.free()
-	}
-}
+	}).pipe(
+		Effect.ensuring(
+			Effect.sync(() => {
+				rendered.free()
+				resvg.free()
+			}),
+		),
+	)
+})
 
 function readRasterDimensions(path: IdentityIconSourcePath, bytes: Uint8Array) {
 	if (path.endsWith('.png')) return readPngDimensions(bytes)
@@ -613,9 +727,11 @@ function readUint32BigEndian(bytes: Uint8Array, offset: number) {
 	)
 }
 
-export async function renderCommunityIconFallbackPng(name: string) {
-	return await renderCommunitySvgIcon(buildCommunityIconFallbackSvg(name))
-}
+export const renderCommunityIconFallbackPng = Effect.fn(
+	'community.community-icon.renderCommunityIconFallbackPng',
+)(function* (name: string) {
+	return yield* renderCommunitySvgIcon(buildCommunityIconFallbackSvg(name))
+})
 
 function isCommunityIconDescriptor(
 	value: unknown,

@@ -1,8 +1,19 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { applySavedPackageForkListingAncestry } from './fork-listing-relation.ts'
 import type { SavedPackageWithCommunityProvenanceRecord } from '#worker/package-registry/types.ts'
 
+function effectMock<Args extends ReadonlyArray<unknown>, A>(
+	fn: (...args: Args) => A,
+) {
+	return (...args: Args) =>
+		Effect.tryPromise({
+			try: () => Promise.resolve(fn(...args)),
+			catch: (error) => error,
+		})
+}
 const mocks = vi.hoisted(() => ({
 	getCommunityListingById: vi.fn(),
 	getEntitySourceById: vi.fn(),
@@ -10,8 +21,9 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/community/repo.ts', () => ({
-	getCommunityListingById: (...args: Array<unknown>) =>
+	getCommunityListingById: effectMock((...args: Array<unknown>) =>
 		mocks.getCommunityListingById(...args),
+	),
 }))
 
 vi.mock('#worker/repo/entity-sources.ts', () => ({
@@ -20,8 +32,9 @@ vi.mock('#worker/repo/entity-sources.ts', () => ({
 }))
 
 vi.mock('#worker/community/fork-listing-ancestry.ts', () => ({
-	listingPinIsAncestorOfForkTip: (...args: Array<unknown>) =>
+	listingPinIsAncestorOfForkTip: effectMock((...args: Array<unknown>) =>
 		mocks.listingPinIsAncestorOfForkTip(...args),
+	),
 }))
 
 function forkRecord(
@@ -58,15 +71,17 @@ function forkRecord(
 }
 
 test('package provenance enrichment marks outdated only when the pin is not an ancestor', async () => {
-	const synced = await applySavedPackageForkListingAncestry({
-		env: { APP_DB: {} } as Env,
-		records: [
-			forkRecord({
-				originCommit: 'commit-same',
-				listingPinnedCommit: 'commit-same',
-			}),
-		],
-	})
+	const synced = await runEdge(
+		applySavedPackageForkListingAncestry({
+			env: { APP_DB: {} } as Env,
+			records: [
+				forkRecord({
+					originCommit: 'commit-same',
+					listingPinnedCommit: 'commit-same',
+				}),
+			],
+		}),
+	)
 	expect(synced[0]).toMatchObject({
 		listingAhead: false,
 		forkListingRelation: 'synced',
@@ -84,15 +99,19 @@ test('package provenance enrichment marks outdated only when the pin is not an a
 	})
 	const resolvedRepoIds: Array<string | null> = []
 	mocks.listingPinIsAncestorOfForkTip.mockImplementation(
-		async (input: { resolveOriginRepoId: () => Promise<string | null> }) => {
-			resolvedRepoIds.push(await input.resolveOriginRepoId())
+		async (input: {
+			resolveOriginRepoId: () => Effect.Effect<string | null, unknown>
+		}) => {
+			resolvedRepoIds.push(await runEdge(input.resolveOriginRepoId()))
 			return true
 		},
 	)
-	const ahead = await applySavedPackageForkListingAncestry({
-		env: { APP_DB: {} } as Env,
-		records: [forkRecord({ originCommit: 'commit-tip' })],
-	})
+	const ahead = await runEdge(
+		applySavedPackageForkListingAncestry({
+			env: { APP_DB: {} } as Env,
+			records: [forkRecord({ originCommit: 'commit-tip' })],
+		}),
+	)
 	expect(ahead[0]).toMatchObject({
 		listingAhead: false,
 		forkListingRelation: 'ahead',
@@ -118,10 +137,12 @@ test('package provenance enrichment marks outdated only when the pin is not an a
 
 	mocks.listingPinIsAncestorOfForkTip.mockReset()
 	mocks.listingPinIsAncestorOfForkTip.mockResolvedValue(false)
-	const outdated = await applySavedPackageForkListingAncestry({
-		env: { APP_DB: {} } as Env,
-		records: [forkRecord()],
-	})
+	const outdated = await runEdge(
+		applySavedPackageForkListingAncestry({
+			env: { APP_DB: {} } as Env,
+			records: [forkRecord()],
+		}),
+	)
 	expect(outdated[0]).toMatchObject({
 		listingAhead: true,
 		forkListingRelation: 'outdated',

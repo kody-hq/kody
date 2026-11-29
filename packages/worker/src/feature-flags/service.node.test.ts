@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test } from 'vitest'
 import {
@@ -318,22 +319,26 @@ function setGlobal(
 	enabled: boolean,
 	extra: Partial<Parameters<typeof setFeatureFlagGlobalState>[1]> = {},
 ) {
-	return setFeatureFlagGlobalState(db, {
-		key: 'demo-indicator',
-		enabled,
-		rolloutPercent: null,
-		updatedBy: 1,
-		...extra,
-	})
+	return runEdge(
+		setFeatureFlagGlobalState(db, {
+			key: 'demo-indicator',
+			enabled,
+			rolloutPercent: null,
+			updatedBy: 1,
+			...extra,
+		}),
+	)
 }
 
 function setOverride(db: TestDb, userId: number, enabled: boolean) {
-	return setFeatureFlagUserOverride(db, {
-		key: 'demo-indicator',
-		userId,
-		enabled,
-		updatedBy: 1,
-	})
+	return runEdge(
+		setFeatureFlagUserOverride(db, {
+			key: 'demo-indicator',
+			userId,
+			enabled,
+			updatedBy: 1,
+		}),
+	)
 }
 
 function enabledFor(
@@ -341,12 +346,16 @@ function enabledFor(
 	userIds: Array<number | null>,
 	key: FlagKey = 'demo-indicator',
 ) {
-	return Promise.all(userIds.map((userId) => isFeatureEnabled(db, key, userId)))
+	return Promise.all(
+		userIds.map((userId) => runEdge(isFeatureEnabled(db, key, userId))),
+	)
 }
 
 async function userInBucket(db: TestDb, inRollout: boolean) {
 	for (let userId = 1; userId < 10_000; userId += 1) {
-		const enabled = await isFeatureEnabled(db, 'demo-indicator', userId)
+		const enabled = await runEdge(
+			isFeatureEnabled(db, 'demo-indicator', userId),
+		)
 		if (enabled === inRollout) {
 			return userId
 		}
@@ -357,7 +366,9 @@ async function userInBucket(db: TestDb, inRollout: boolean) {
 test('isFeatureEnabled falls back to registry default when no DB state exists', async () => {
 	const db = createFeatureFlagsTestDb()
 	expect(await enabledFor(db, [1, null])).toEqual([false, false])
-	await expect(getFeatureFlagsForUser(db, 1)).resolves.toEqual(featureFlagMap())
+	await expect(runEdge(getFeatureFlagsForUser(db, 1))).resolves.toEqual(
+		featureFlagMap(),
+	)
 })
 
 test('global on/off and percentage rollout evaluation', async () => {
@@ -368,9 +379,9 @@ test('global on/off and percentage rollout evaluation', async () => {
 
 	await setGlobal(db, true, { note: 'fully on' })
 	expect(await enabledFor(db, [1, null])).toEqual([true, true])
-	await expect(isFeatureGloballyEnabled(db, 'demo-indicator')).resolves.toBe(
-		true,
-	)
+	await expect(
+		runEdge(isFeatureGloballyEnabled(db, 'demo-indicator')),
+	).resolves.toBe(true)
 
 	await setGlobal(db, true, { rolloutPercent: 50 })
 	expect(
@@ -380,9 +391,9 @@ test('global on/off and percentage rollout evaluation', async () => {
 			null,
 		]),
 	).toEqual([true, false, false])
-	await expect(isFeatureGloballyEnabled(db, 'demo-indicator')).resolves.toBe(
-		true,
-	)
+	await expect(
+		runEdge(isFeatureGloballyEnabled(db, 'demo-indicator')),
+	).resolves.toBe(true)
 
 	const invalidInputs: Array<
 		[Partial<Parameters<typeof setFeatureFlagGlobalState>[1]>, RegExp]
@@ -415,8 +426,12 @@ test('percentage rollout is deterministic per user and both outcomes appear', as
 	expect(results).toContain(false)
 
 	const sampleUserId = 42
-	const first = await isFeatureEnabled(db, 'demo-indicator', sampleUserId)
-	const second = await isFeatureEnabled(db, 'demo-indicator', sampleUserId)
+	const first = await runEdge(
+		isFeatureEnabled(db, 'demo-indicator', sampleUserId),
+	)
+	const second = await runEdge(
+		isFeatureEnabled(db, 'demo-indicator', sampleUserId),
+	)
 	expect(first).toBe(second)
 })
 
@@ -426,7 +441,7 @@ test('user override wins over global off and global on; clear restores evaluatio
 	await setGlobal(db, false)
 	await setOverride(db, 7, true)
 	expect(await enabledFor(db, [7, 8])).toEqual([true, false])
-	await expect(getFeatureFlagsForUser(db, 7)).resolves.toEqual(
+	await expect(runEdge(getFeatureFlagsForUser(db, 7))).resolves.toEqual(
 		featureFlagMap({ 'demo-indicator': true }),
 	)
 
@@ -435,7 +450,9 @@ test('user override wins over global off and global on; clear restores evaluatio
 	expect(await enabledFor(db, [7, 8])).toEqual([false, true])
 
 	const clear = () =>
-		clearFeatureFlagUserOverride(db, { key: 'demo-indicator', userId: 7 })
+		runEdge(
+			clearFeatureFlagUserOverride(db, { key: 'demo-indicator', userId: 7 }),
+		)
 	await expect(clear()).resolves.toBe(true)
 	expect(await enabledFor(db, [7])).toEqual([true])
 	await expect(clear()).resolves.toBe(false)
@@ -443,20 +460,22 @@ test('user override wins over global off and global on; clear restores evaluatio
 
 test('setFeatureFlagUserOverrides writes paired keys atomically', async () => {
 	const db = createFeatureFlagsTestDb()
-	await setFeatureFlagUserOverrides(db, [
-		{
-			key: 'mcp-events-extension',
-			userId: 7,
-			enabled: true,
-			updatedBy: 7,
-		},
-		{
-			key: 'profiles',
-			userId: 7,
-			enabled: true,
-			updatedBy: 7,
-		},
-	])
+	await runEdge(
+		setFeatureFlagUserOverrides(db, [
+			{
+				key: 'mcp-events-extension',
+				userId: 7,
+				enabled: true,
+				updatedBy: 7,
+			},
+			{
+				key: 'profiles',
+				userId: 7,
+				enabled: true,
+				updatedBy: 7,
+			},
+		]),
+	)
 	expect(await enabledFor(db, [7], 'mcp-events-extension')).toEqual([true])
 	expect(await enabledFor(db, [7], 'profiles')).toEqual([true])
 
@@ -483,20 +502,22 @@ test('setFeatureFlagUserOverrides writes paired keys atomically', async () => {
 	}) as typeof db.prepare
 
 	await expect(
-		setFeatureFlagUserOverrides(db, [
-			{
-				key: 'demo-indicator',
-				userId: 7,
-				enabled: true,
-				updatedBy: 7,
-			},
-			{
-				key: 'mcp-events-extension',
-				userId: 7,
-				enabled: true,
-				updatedBy: 7,
-			},
-		]),
+		runEdge(
+			setFeatureFlagUserOverrides(db, [
+				{
+					key: 'demo-indicator',
+					userId: 7,
+					enabled: true,
+					updatedBy: 7,
+				},
+				{
+					key: 'mcp-events-extension',
+					userId: 7,
+					enabled: true,
+					updatedBy: 7,
+				},
+			]),
+		),
 	).rejects.toThrow('second override write failed')
 	expect(db.overrides.has('demo-indicator:7')).toBe(false)
 	expect(db.overrides.has('mcp-events-extension:7')).toBe(true)
@@ -507,9 +528,13 @@ test('setFeatureFlagUserOverrides writes paired keys atomically', async () => {
 test('getFeatureFlagEvaluationsForUser reports assignment sources', async () => {
 	const db = createFeatureFlagsTestDb()
 	const demoFor = async (userId: number | null) =>
-		(await getFeatureFlagEvaluationsForUser(db, userId))['demo-indicator']
+		(await runEdge(getFeatureFlagEvaluationsForUser(db, userId)))[
+			'demo-indicator'
+		]
 
-	await expect(getFeatureFlagEvaluationsForUser(db, 7)).resolves.toEqual(
+	await expect(
+		runEdge(getFeatureFlagEvaluationsForUser(db, 7)),
+	).resolves.toEqual(
 		Object.fromEntries(
 			Object.entries(featureFlagMap()).map(([key, enabled]) => [
 				key,
@@ -582,7 +607,7 @@ test('listFeatureFlagsForAdmin includes registry flags and stale DB-only keys', 
 		],
 	})
 
-	const listed = await listFeatureFlagsForAdmin(db)
+	const listed = await runEdge(listFeatureFlagsForAdmin(db))
 	const byKey = (key: string) => listed.find((flag) => flag.key === key)
 	const executeMetric = {
 		eventType: 'execute',
@@ -697,12 +722,14 @@ test('deleteStaleFeatureFlag refuses registry keys and removes stale rows', asyn
 		],
 	})
 
-	await expect(deleteStaleFeatureFlag(db, 'demo-indicator')).rejects.toThrow(
-		/Cannot delete registry feature flag/,
-	)
+	await expect(
+		runEdge(deleteStaleFeatureFlag(db, 'demo-indicator')),
+	).rejects.toThrow(/Cannot delete registry feature flag/)
 	expect(db.globals.has('demo-indicator')).toBe(true)
 
-	await expect(deleteStaleFeatureFlag(db, 'retired-flag')).resolves.toEqual({
+	await expect(
+		runEdge(deleteStaleFeatureFlag(db, 'retired-flag')),
+	).resolves.toEqual({
 		global: 1,
 		userOverrides: 1,
 		orgOverrides: 0,
@@ -713,14 +740,16 @@ test('deleteStaleFeatureFlag refuses registry keys and removes stale rows', asyn
 	expect(db.repoOverrides).toEqual([
 		{ flag_key: 'retired-repo-only', source_id: 'repo-b' },
 	])
-	await expect(deleteStaleFeatureFlag(db, 'retired-flag')).resolves.toEqual({
+	await expect(
+		runEdge(deleteStaleFeatureFlag(db, 'retired-flag')),
+	).resolves.toEqual({
 		global: 0,
 		userOverrides: 0,
 		orgOverrides: 0,
 		repoOverrides: 0,
 	})
 	await expect(
-		deleteStaleFeatureFlag(db, 'retired-repo-only'),
+		runEdge(deleteStaleFeatureFlag(db, 'retired-repo-only')),
 	).resolves.toMatchObject({ repoOverrides: 1 })
 	expect(db.repoOverrides).toEqual([])
 })
@@ -878,7 +907,7 @@ test('evaluateFeatureFlag reads every layer of a flag in one batch', async () =>
 			},
 		}) as D1Database
 		await expect(
-			evaluateFeatureFlag(counted, 'package-credential-suppliers', 3),
+			runEdge(evaluateFeatureFlag(counted, 'package-credential-suppliers', 3)),
 		).resolves.toEqual(scenario.expected)
 		expect({ scenario: scenario.name, batches, prepares }).toEqual({
 			scenario: scenario.name,

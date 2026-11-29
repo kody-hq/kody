@@ -1,3 +1,6 @@
+import { parseJsonStringArray } from '@kody-internal/shared/json-parsing.ts'
+import * as Effect from 'effect/Effect'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type {
 	SessionAnalyticsState,
 	SessionOutcome,
@@ -66,17 +69,6 @@ type OpenSessionRow = {
 	package_ids: string
 }
 
-function parsePackageIds(value: string): Array<string> {
-	try {
-		const parsed: unknown = JSON.parse(value)
-		return Array.isArray(parsed)
-			? parsed.filter((id): id is string => typeof id === 'string')
-			: []
-	} catch {
-		return []
-	}
-}
-
 function fromRow(row: OpenSessionRow): OpenSession {
 	return {
 		sessionId: row.session_id,
@@ -100,7 +92,7 @@ function fromRow(row: OpenSessionRow): OpenSession {
 		recovered: row.recovered === 1,
 		nudged: row.nudged === 1,
 		lastCallFailed: row.last_call_failed === 1,
-		packageIds: parsePackageIds(row.package_ids),
+		packageIds: parseJsonStringArray(row.package_ids),
 	}
 }
 
@@ -245,23 +237,27 @@ export function isSessionExpired(session: OpenSession, now: Date) {
 }
 
 /** The open session any of these links belongs to, strongest link first. */
-export async function findOpenSession(
+export const findOpenSession = Effect.fn(
+	'session-analytics.store.findOpenSession',
+)(function* (
 	db: D1Database,
 	input: { orgId: string; userId: string; links: ReadonlyArray<SessionLink> },
-): Promise<OpenSession | null> {
+) {
 	for (const link of input.links) {
-		const row = await db
-			.prepare(
-				`SELECT s.* FROM session_analytics_links l
+		const row = yield* d1('session-analytics.store.findOpenSession.first', () =>
+			db
+				.prepare(
+					`SELECT s.* FROM session_analytics_links l
 				 JOIN session_analytics_open_sessions s ON s.session_id = l.session_id
 				 WHERE l.org_id = ? AND l.user_id = ? AND l.link_kind = ? AND l.link_key = ?`,
-			)
-			.bind(input.orgId, input.userId, link.kind, link.key)
-			.first<OpenSessionRow>()
+				)
+				.bind(input.orgId, input.userId, link.kind, link.key)
+				.first<OpenSessionRow>(),
+		)
 		if (row) return fromRow(row)
 	}
 	return null
-}
+})
 
 function saveSessionStatements(
 	db: D1Database,
@@ -349,13 +345,17 @@ function saveSessionStatements(
 	]
 }
 
-export async function saveOpenSession(
+export const saveOpenSession = Effect.fn(
+	'session-analytics.store.saveOpenSession',
+)(function* (
 	db: D1Database,
 	session: OpenSession,
 	links: ReadonlyArray<SessionLink>,
 ) {
-	await db.batch(saveSessionStatements(db, session, links))
-}
+	yield* d1('session-analytics.store.saveOpenSession.batch', () =>
+		db.batch(saveSessionStatements(db, session, links)),
+	)
+})
 
 /**
  * Close a session: add it to the count rows and delete the session row and
@@ -363,15 +363,16 @@ export async function saveOpenSession(
  * Every write checks the org is still opted in inside the statement, so a
  * call that raced an opt-out stores nothing.
  */
-export async function closeSession(db: D1Database, session: OpenSession) {
-	const result = sessionResult(session)
-	const day = session.lastCallAt.slice(0, 10)
-	const linked = session.callCount >= 2 ? 1 : 0
-	const stuckKind = result.stuckKind ?? ''
-	const statements = [
-		db
-			.prepare(
-				`INSERT INTO session_analytics_counts (
+export const closeSession = Effect.fn('session-analytics.store.closeSession')(
+	function* (db: D1Database, session: OpenSession) {
+		const result = sessionResult(session)
+		const day = session.lastCallAt.slice(0, 10)
+		const linked = session.callCount >= 2 ? 1 : 0
+		const stuckKind = result.stuckKind ?? ''
+		const statements = [
+			db
+				.prepare(
+					`INSERT INTO session_analytics_counts (
 					org_id, user_id, day, category_id, outcome, stuck_kind, stuck_tool,
 					client_name, surface, sessions, linked_sessions, calls, errors,
 					nudged_sessions
@@ -389,27 +390,27 @@ export async function closeSession(db: D1Database, session: OpenSession) {
 					calls = calls + excluded.calls,
 					errors = errors + excluded.errors,
 					nudged_sessions = nudged_sessions + excluded.nudged_sessions`,
-			)
-			.bind(
-				session.orgId,
-				session.userId,
-				day,
-				session.categoryId ?? '',
-				result.outcome,
-				stuckKind,
-				result.stuckTool ?? '',
-				session.clientName,
-				session.surface,
-				linked,
-				session.callCount,
-				session.errorCount,
-				session.nudged ? 1 : 0,
-				session.orgId,
-			),
-		...session.packageIds.map((packageId) =>
-			db
-				.prepare(
-					`INSERT INTO session_analytics_package_counts (
+				)
+				.bind(
+					session.orgId,
+					session.userId,
+					day,
+					session.categoryId ?? '',
+					result.outcome,
+					stuckKind,
+					result.stuckTool ?? '',
+					session.clientName,
+					session.surface,
+					linked,
+					session.callCount,
+					session.errorCount,
+					session.nudged ? 1 : 0,
+					session.orgId,
+				),
+			...session.packageIds.map((packageId) =>
+				db
+					.prepare(
+						`INSERT INTO session_analytics_package_counts (
 						package_id, org_id, user_id, day, category_id, outcome, stuck_kind,
 						stuck_tool, sessions
 					) SELECT ?, ?, ?, ?, ?, ?, ?, ?, 1
@@ -422,74 +423,87 @@ export async function closeSession(db: D1Database, session: OpenSession) {
 						stuck_tool
 					)
 					DO UPDATE SET sessions = sessions + 1`,
+					)
+					.bind(
+						packageId,
+						session.orgId,
+						session.userId,
+						day,
+						session.categoryId ?? '',
+						result.outcome,
+						stuckKind,
+						result.stuckTool ?? '',
+						session.orgId,
+					),
+			),
+			db
+				.prepare(`DELETE FROM session_analytics_links WHERE session_id = ?`)
+				.bind(session.sessionId),
+			db
+				.prepare(
+					`DELETE FROM session_analytics_open_sessions WHERE session_id = ?`,
 				)
-				.bind(
-					packageId,
-					session.orgId,
-					session.userId,
-					day,
-					session.categoryId ?? '',
-					result.outcome,
-					stuckKind,
-					result.stuckTool ?? '',
-					session.orgId,
-				),
-		),
-		db
-			.prepare(`DELETE FROM session_analytics_links WHERE session_id = ?`)
-			.bind(session.sessionId),
-		db
-			.prepare(
-				`DELETE FROM session_analytics_open_sessions WHERE session_id = ?`,
-			)
-			.bind(session.sessionId),
-	]
-	await db.batch(statements)
-}
+				.bind(session.sessionId),
+		]
+		yield* d1('session-analytics.store.closeSession.batch', () =>
+			db.batch(statements),
+		)
+	},
+)
 
 /**
  * Close every session past its idle or age limit, drop sessions of orgs that
  * are no longer opted in, and delete count rows past retention.
  */
-export async function sweepSessionAnalytics(db: D1Database, now: Date) {
-	await db.batch([
-		db.prepare(
-			`DELETE FROM session_analytics_links WHERE org_id NOT IN (
+export const sweepSessionAnalytics = Effect.fn(
+	'session-analytics.store.sweepSessionAnalytics',
+)(function* (db: D1Database, now: Date) {
+	yield* d1('session-analytics.store.sweepSessionAnalytics.batch', () =>
+		db.batch([
+			db.prepare(
+				`DELETE FROM session_analytics_links WHERE org_id NOT IN (
 				SELECT id FROM orgs WHERE session_analytics = 'enabled' AND deleted_at IS NULL
 			)`,
-		),
-		db.prepare(
-			`DELETE FROM session_analytics_open_sessions WHERE org_id NOT IN (
+			),
+			db.prepare(
+				`DELETE FROM session_analytics_open_sessions WHERE org_id NOT IN (
 				SELECT id FROM orgs WHERE session_analytics = 'enabled' AND deleted_at IS NULL
 			)`,
-		),
-	])
+			),
+		]),
+	)
 	const idleBefore = new Date(now.getTime() - sessionIdleCloseMs).toISOString()
 	const startedBefore = new Date(now.getTime() - sessionMaxAgeMs).toISOString()
-	const expired = await db
-		.prepare(
-			`SELECT * FROM session_analytics_open_sessions
+	const expired = yield* d1(
+		'session-analytics.store.sweepSessionAnalytics.all',
+		() =>
+			db
+				.prepare(
+					`SELECT * FROM session_analytics_open_sessions
 			 WHERE last_call_at < ? OR started_at < ? LIMIT 500`,
-		)
-		.bind(idleBefore, startedBefore)
-		.all<OpenSessionRow>()
-	for (const row of expired.results) await closeSession(db, fromRow(row))
+				)
+				.bind(idleBefore, startedBefore)
+				.all<OpenSessionRow>(),
+	)
+	for (const row of expired.results) yield* closeSession(db, fromRow(row))
 	const cutoff = new Date(
 		now.getTime() - sessionCountsRetentionDays * 24 * 60 * 60 * 1000,
 	)
 		.toISOString()
 		.slice(0, 10)
-	await db.batch(
-		[
-			'session_analytics_counts',
-			'session_analytics_package_counts',
-			'session_analytics_label_stats',
-		].map((table) =>
-			db.prepare(`DELETE FROM ${table} WHERE day < ?`).bind(cutoff),
+	yield* d1('session-analytics.store.sweepSessionAnalytics.batch', () =>
+		db.batch(
+			[
+				'session_analytics_counts',
+				'session_analytics_package_counts',
+				'session_analytics_label_stats',
+			].map((table) =>
+				db.prepare(`DELETE FROM ${table} WHERE day < ?`).bind(cutoff),
+			),
 		),
 	)
 	return { closed: expired.results.length }
-}
+})
 
 const orgScopedTables = [
 	'session_analytics_links',

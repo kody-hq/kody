@@ -1,8 +1,13 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import {
+	OutboundCallError,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	buildCommunityListingBehindHint,
 	buildUpdatePublicListingHref,
-	type CommunityListingBehindHint,
 } from '#universal/update-public-listing.ts'
 import { getCommunityListingByOwnerAndPackage } from '#worker/community/repo.ts'
 import { readPackageManifestVersion } from '#worker/community/package-version.ts'
@@ -14,7 +19,9 @@ import { listingNeedsRepublish } from '#worker/community/listing-needs-republish
  * listing; this only surfaces when sync or the scheduled backfill has not
  * caught up yet. Never moves the listing itself.
  */
-export async function resolveListingBehindPublishHint(input: {
+export const resolveListingBehindPublishHint = Effect.fn(
+	'community.resolve-listing-behind-publish-hint.resolveListingBehindPublishHint',
+)(function* (input: {
 	db: D1Database
 	ownerUserId: OwnerId | string
 	packageId: string
@@ -25,11 +32,11 @@ export async function resolveListingBehindPublishHint(input: {
 	promotedVersion?: string | null
 	/** Absolute or path update URL. Defaults to package settings fragment. */
 	updateUrl?: string
-}): Promise<CommunityListingBehindHint | null> {
+}) {
 	// Optional discoverability only — callers (publish/promote) must still
 	// return success when the catalog lookup rejects.
-	try {
-		const listing = await getCommunityListingByOwnerAndPackage(input.db, {
+	return yield* Effect.gen(function* () {
+		const listing = yield* getCommunityListingByOwnerAndPackage(input.db, {
 			ownerUserId: input.ownerUserId,
 			packageId: input.packageId,
 		})
@@ -54,14 +61,23 @@ export async function resolveListingBehindPublishHint(input: {
 					kodyId: input.kodyId,
 				}),
 		})
-	} catch (error) {
-		console.warn(
-			`[listing-behind-hint] lookup failed for ${input.ownerUsername}/${input.kodyId}:`,
-			error instanceof Error ? error.message : error,
-		)
-		return null
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const failure = Cause.squash(cause)
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				console.warn(
+					`[listing-behind-hint] lookup failed for ${input.ownerUsername}/${input.kodyId}:`,
+					error instanceof Error ? error.message : error,
+				)
+				return null
+			}),
+		),
+	)
+})
 
 export function readPromotedVersionFromManifest(
 	manifest: unknown,

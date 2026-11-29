@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -19,6 +21,15 @@ import {
 } from '#worker/test-support/images-binding.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 
+function effectMock<Args extends ReadonlyArray<unknown>, A>(
+	fn: (...args: Args) => A,
+) {
+	return (...args: Args) =>
+		Effect.tryPromise({
+			try: () => Promise.resolve(fn(...args)),
+			catch: (error) => error,
+		})
+}
 const mocks = vi.hoisted(() => ({
 	readFirstArtifactFileAtCommit: vi.fn(),
 	getEntitySourceById: vi.fn(),
@@ -35,9 +46,10 @@ vi.mock('#worker/repo/entity-sources.ts', () => ({
 }))
 
 vi.mock('./repo.ts', () => ({
-	getCommunityListingById: mocks.getCommunityListingById,
-	getCommunityListingByOwnerAndPackage:
+	getCommunityListingById: effectMock(mocks.getCommunityListingById),
+	getCommunityListingByOwnerAndPackage: effectMock(
 		mocks.getCommunityListingByOwnerAndPackage,
+	),
 }))
 
 vi.mock('./snapshot.ts', () => ({}))
@@ -215,11 +227,13 @@ function mockArtifactIcon(path: string, bytes: Uint8Array) {
 }
 
 function getPinnedIcon(env: Env) {
-	return getCommunityIconObject({
-		env,
-		listing,
-		iconCommit: listing.pinnedCommit,
-	})
+	return runEdge(
+		getCommunityIconObject({
+			env,
+			listing,
+			iconCommit: listing.pinnedCommit,
+		}),
+	)
 }
 
 const iconVersions = ['v1', 'v2', 'v3'] as const
@@ -250,11 +264,13 @@ test('community raster icon formats are validated then fitted to WebP', async ()
 		path: Parameters<typeof processCommunityIcon>[0]['path'],
 		sourceBytes: Uint8Array,
 	) =>
-		processCommunityIcon({
-			path,
-			sourceBytes,
-			images: createFakeImagesBinding(),
-		})
+		runEdge(
+			processCommunityIcon({
+				path,
+				sourceBytes,
+				images: createFakeImagesBinding(),
+			}),
+		)
 	const fitted = { bytes: tinyWebpBytes, contentType: 'image/webp' as const }
 
 	await expect(
@@ -272,8 +288,8 @@ test('community raster icon formats are validated then fitted to WebP', async ()
 			),
 		),
 	).rejects.toThrow('active external content')
-	const fallbackPng = await renderCommunityIconFallbackPng(
-		'@kentcdodds/github-tools',
+	const fallbackPng = await runEdge(
+		renderCommunityIconFallbackPng('@kentcdodds/github-tools'),
 	)
 	expect(Array.from(fallbackPng.slice(0, 4))).toEqual([0x89, 0x50, 0x4e, 0x47])
 	expect(
@@ -359,11 +375,13 @@ test('community icons ahead of the pinned commit load from the artifact repo at 
 	})
 	mocks.getCommunityListingById.mockResolvedValue(publishedListing)
 
-	const result = await getCommunityIconObject({
-		env: createIconEnv().env,
-		listing: publishedListing,
-		iconCommit,
-	})
+	const result = await runEdge(
+		getCommunityIconObject({
+			env: createIconEnv().env,
+			listing: publishedListing,
+			iconCommit,
+		}),
+	)
 
 	expect(result.descriptor.iconCommit).toBe(iconCommit)
 	expect(result.descriptor.r2Key).toContain(`/${iconCommit}/`)
@@ -378,11 +396,13 @@ test('deleteCommunityIconAssets removes superseded revisions and keeps servable 
 	seedIconAssets(stores, listing.id, ['commit-1', 'commit-2', 'commit-3'])
 	seedIconAssets(stores, 'other-listing', ['commit-1'], ['v1', 'v2'])
 
-	await deleteCommunityIconAssets({
-		env: { BUNDLE_ARTIFACTS_KV: kv, COMMUNITY_ASSETS: bucket },
-		listingId: listing.id,
-		keepCommits: ['commit-2'],
-	})
+	await runEdge(
+		deleteCommunityIconAssets({
+			env: { BUNDLE_ARTIFACTS_KV: kv, COMMUNITY_ASSETS: bucket },
+			listingId: listing.id,
+			keepCommits: ['commit-2'],
+		}),
+	)
 
 	const kept: Array<[version: string, listingId: string, commit: string]> = [
 		['v3', listing.id, 'commit-2'],
@@ -412,12 +432,14 @@ test('refreshCommunityIconForPackagePublish drops superseded icon caches for act
 		iconCommit: 'new-publish',
 	})
 	const refresh = (publishedCommit: string) =>
-		refreshCommunityIconForPackagePublish({
-			env,
-			userId: listing.ownerUserId,
-			packageId: listing.packageId,
-			publishedCommit,
-		})
+		runEdge(
+			refreshCommunityIconForPackagePublish({
+				env,
+				userId: listing.ownerUserId,
+				packageId: listing.packageId,
+				publishedCommit,
+			}),
+		)
 	await refresh('new-publish')
 
 	const kept = [listing.pinnedCommit, 'new-publish']

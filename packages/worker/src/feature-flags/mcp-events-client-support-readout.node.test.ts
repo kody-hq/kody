@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
@@ -83,7 +84,9 @@ test('clients that cannot use events count as not advertising, not as idle subsc
 })
 
 test('loader queries MCP protocol events and degrades without Analytics Engine', async () => {
-	await expect(loadMcpEventsClientSupportReadout({})).resolves.toMatchObject({
+	await expect(
+		runEdge(loadMcpEventsClientSupportReadout({})),
+	).resolves.toMatchObject({
 		status: 'unavailable',
 	})
 
@@ -97,9 +100,11 @@ test('loader queries MCP protocol events and degrades without Analytics Engine',
 			CLOUDFLARE_ACCOUNT_ID: 'account',
 			CLOUDFLARE_API_TOKEN: 'token',
 		}
-		const readout = await loadMcpEventsClientSupportReadout(
-			env,
-			new Date('2026-11-19T12:00:00.000Z'),
+		const readout = await runEdge(
+			loadMcpEventsClientSupportReadout(
+				env,
+				new Date('2026-11-19T12:00:00.000Z'),
+			),
 		)
 		expect(readout).toMatchObject({
 			status: 'ok',
@@ -116,9 +121,9 @@ test('loader queries MCP protocol events and degrades without Analytics Engine',
 		fetchMock.mockImplementation(
 			async () => new Response('nope', { status: 500 }),
 		)
-		await expect(loadMcpEventsClientSupportReadout(env)).resolves.toMatchObject(
-			{ status: 'unavailable' },
-		)
+		await expect(
+			runEdge(loadMcpEventsClientSupportReadout(env)),
+		).resolves.toMatchObject({ status: 'unavailable' })
 		expect(consoleWarn).toHaveBeenCalledWith(
 			'mcp-events-client-support-readout-failed',
 			expect.anything(),

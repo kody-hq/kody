@@ -21,4 +21,4 @@ export {
 
 export { ogResvgWasm } from './og-resvg-wasm.node.ts'
 
-export const ogYogaWasm = await WebAssembly.compile(readFileSync(yogaWasmPath))
+export const ogYogaWasm = new WebAssembly.Module(readFileSync(yogaWasmPath))

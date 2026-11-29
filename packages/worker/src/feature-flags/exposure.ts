@@ -1,31 +1,11 @@
-/**
- * Feature-flag success-metric exposure recording.
- *
- * For every flag that declares a `successMetric` in the registry, exposures
- * record which value the user saw and how it was assigned. Most flags write
- * at the two evaluation chokepoints (the app session flag cache and the MCP
- * caller flag resolver). Flags with `exposureRecording: 'mcp-events-clients'`
- * write only after an events-capable MCP client registers, so other MCP
- * callers stay outside the experiment frame.
- *
- * Exposures are what make the admin metric readout honest: current flag state
- * cannot reconstruct who was inside a percentage rollout last week, and
- * hand-picked override users must be excluded from on/off comparisons.
- *
- * The write path mirrors `packages/worker/src/usage/record-usage.ts`:
- *
- * - With the `FLAG_EXPOSURES` Analytics Engine binding (production/preview),
- *   each exposure is a single non-blocking `writeDataPoint` call.
- * - Without it — or in local Wrangler dev, where the binding is a local
- *   emulation whose data the SQL API can never read — exposures are upserted
- *   into the D1 `feature_flag_exposure_rollups` table (one row per
- *   flag/user/day/state) so the readout keeps working without Analytics
- *   Engine access.
- *
- * `recordFeatureFlagExposures` never throws and never rejects: exposure
- * recording must not break session loading or MCP request handling.
- */
-
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import {
+	OutboundCallError,
+	d1,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Clock from 'effect/Clock'
 import { runOnD1Primary } from '#worker/d1-replica-reads.ts'
 import {
 	measuredFeatureFlagKeys,
@@ -60,7 +40,9 @@ export type FeatureFlagExposureRecordingSite = 'evaluation' | 'dedicated'
  * dedicated exposure path (for example `mcp-events-clients`). Pass
  * `'dedicated'` from that path so those flags still write.
  */
-export async function recordFeatureFlagExposures(
+export const recordFeatureFlagExposures = Effect.fn(
+	'feature-flags.exposure.recordFeatureFlagExposures',
+)(function* (
 	env: FeatureFlagExposureEnv,
 	input: {
 		stableUserId: string
@@ -68,9 +50,9 @@ export async function recordFeatureFlagExposures(
 		timestamp?: string
 		recordingSite?: FeatureFlagExposureRecordingSite
 	},
-): Promise<void> {
-	try {
-		if (!input.stableUserId) return
+) {
+	return yield* Effect.gen(function* () {
+		if (!input.stableUserId) return undefined
 		const recordingSite = input.recordingSite ?? 'evaluation'
 		const exposures = Object.entries(input.evaluations).filter(([key]) => {
 			const flagKey = key as FeatureFlagKey
@@ -78,31 +60,47 @@ export async function recordFeatureFlagExposures(
 			if (recordingSite === 'dedicated') return true
 			return recordsFeatureFlagExposureAtEvaluation(flagKey)
 		}) as Array<[FeatureFlagKey, FeatureFlagEvaluation]>
-		if (exposures.length === 0) return
-		const timestamp = input.timestamp ?? new Date().toISOString()
+		if (exposures.length === 0) return undefined
+		const timestamp =
+			input.timestamp ?? new Date(yield* Clock.currentTimeMillis).toISOString()
 		if (env.FLAG_EXPOSURES && env.WRANGLER_IS_LOCAL_DEV !== 'true') {
-			writeExposureDataPoints(env, input.stableUserId, exposures, timestamp)
-			return
+			yield* writeExposureDataPoints(
+				env,
+				input.stableUserId,
+				exposures,
+				timestamp,
+			)
+			return undefined
 		}
 		// Telemetry: it must not send a page reading a replica back to the primary.
-		await runOnD1Primary(() =>
-			writeExposureRollups(env, input.stableUserId, exposures, timestamp),
-		)
-	} catch (error) {
-		console.warn('flag-exposure-record-failed', error)
-	}
-}
+		yield* writeExposureRollups(env, input.stableUserId, exposures, timestamp)
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const failure = Cause.squash(cause)
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				console.warn('flag-exposure-record-failed', error)
+			}),
+		),
+	)
+})
 
-function writeExposureDataPoints(
+const writeExposureDataPoints = Effect.fn(
+	'feature-flags.exposure.writeExposureDataPoints',
+)(function* (
 	env: FeatureFlagExposureEnv,
 	stableUserId: string,
 	exposures: Array<[FeatureFlagKey, FeatureFlagEvaluation]>,
 	timestamp: string,
 ) {
-	if (!env.FLAG_EXPOSURES) return
+	const dataset = env.FLAG_EXPOSURES
+	if (!dataset) return
 	for (const [flagKey, evaluation] of exposures) {
-		try {
-			env.FLAG_EXPOSURES.writeDataPoint({
+		yield* Effect.sync(() =>
+			dataset.writeDataPoint({
 				indexes: [stableUserId],
 				blobs: [
 					stableUserId,
@@ -112,14 +110,20 @@ function writeExposureDataPoints(
 					timestamp,
 				],
 				doubles: [],
-			})
-		} catch (error) {
-			console.warn('flag-exposure-analytics-failed', error)
-		}
+			}),
+		).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(() =>
+					console.warn('flag-exposure-analytics-failed', Cause.squash(cause)),
+				),
+			),
+		)
 	}
-}
+})
 
-async function writeExposureRollups(
+const writeExposureRollups = Effect.fn(
+	'feature-flags.exposure.writeExposureRollups',
+)(function* (
 	env: FeatureFlagExposureEnv,
 	stableUserId: string,
 	exposures: Array<[FeatureFlagKey, FeatureFlagEvaluation]>,
@@ -132,25 +136,38 @@ async function writeExposureRollups(
 		typeof db.prepare !== 'function'
 	) {
 		console.debug('flag-exposure-skipped', 'missing APP_DB binding')
-		return
+		return undefined
 	}
-	try {
+	yield* Effect.gen(function* () {
 		const day = timestamp.slice(0, 'YYYY-MM-DD'.length)
-		await db.batch(
-			exposures.map(([flagKey, evaluation]) =>
-				db
-					.prepare(exposureRollupUpsertStatement)
-					.bind(
-						flagKey,
-						stableUserId,
-						day,
-						evaluation.enabled ? 1 : 0,
-						evaluation.source,
-						timestamp,
+		yield* d1('feature-flags.exposure.writeExposureRollups.batch', () =>
+			runOnD1Primary(() =>
+				db.batch(
+					exposures.map(([flagKey, evaluation]) =>
+						db
+							.prepare(exposureRollupUpsertStatement)
+							.bind(
+								flagKey,
+								stableUserId,
+								day,
+								evaluation.enabled ? 1 : 0,
+								evaluation.source,
+								timestamp,
+							),
 					),
+				),
 			),
 		)
-	} catch (error) {
-		console.warn('flag-exposure-rollup-failed', error)
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const failure = Cause.squash(cause)
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				console.warn('flag-exposure-rollup-failed', error)
+			}),
+		),
+	)
+})

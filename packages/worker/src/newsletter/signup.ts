@@ -1,3 +1,13 @@
+import * as Effect from 'effect/Effect'
+import {
+	OutboundCallError,
+	d1,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Clock from 'effect/Clock'
+import * as Cause from 'effect/Cause'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import {
 	auditDatabaseFromEnv,
@@ -54,13 +64,16 @@ function randomHex(bytes: number) {
 	return toHex(crypto.getRandomValues(new Uint8Array(bytes)))
 }
 
-async function hashToken(token: string) {
-	const digest = await crypto.subtle.digest(
-		'SHA-256',
-		new TextEncoder().encode(token),
+const hashToken = Effect.fn('newsletter.signup.hashToken')(function* (
+	token: string,
+) {
+	const digest = yield* outbound(
+		'newsletter.signup.hashToken.digest',
+		() => crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)),
+		{ timeout: '30 seconds' },
 	)
 	return toHex(new Uint8Array(digest))
-}
+})
 
 export function buildNewsletterConfirmEmail(input: {
 	appBaseUrl: string
@@ -89,13 +102,15 @@ export function buildNewsletterConfirmEmail(input: {
  * address is new, pending, already subscribed, or throttled per address, so the
  * form cannot be used to learn who is subscribed.
  */
-export async function requestNewsletterSignup(input: {
+export const requestNewsletterSignup = Effect.fn(
+	'newsletter.signup.requestNewsletterSignup',
+)(function* (input: {
 	env: SignupEnv
 	request: Request
 	form: Record<string, unknown>
 	now?: Date
 	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<NewsletterSignupResult> {
+}) {
 	const { env, request } = input
 	const db = env.APP_DB
 	const ip = getRequestIp(request) ?? undefined
@@ -119,33 +134,37 @@ export async function requestNewsletterSignup(input: {
 	const trap = input.form[honeypotFieldName]
 	if (typeof trap === 'string' && trap.trim()) {
 		audit('failure', 'honeypot')
-		return { ok: true }
+		return { ok: true } satisfies NewsletterSignupResult
 	}
 
-	const ipLimit = await checkRateLimit(
-		db,
-		`newsletter-signup:ip:${ip ?? 'unknown'}`,
-		newsletterSignupIpRateLimit,
+	const ipLimit = yield* legacy('checkRateLimit', () =>
+		checkRateLimit(
+			db,
+			`newsletter-signup:ip:${ip ?? 'unknown'}`,
+			newsletterSignupIpRateLimit,
+		),
 	)
 	if (!ipLimit.allowed) {
 		audit('rate_limited', 'ip')
-		return { ok: false, error: 'rate_limited' }
+		return { ok: false, error: 'rate_limited' } satisfies NewsletterSignupResult
 	}
 
 	// Human verification comes before any row or email exists, so a failed
 	// or missing Turnstile token never produces a confirmation email.
-	const protection = await checkPublicFormProtection({
-		env,
-		request,
-		body: input.form,
-	})
+	const protection = yield* legacy('checkPublicFormProtection', () =>
+		checkPublicFormProtection({
+			env,
+			request,
+			body: input.form,
+		}),
+	)
 	if (!protection.ok) {
 		const unavailable = protection.status === 503
 		audit('failure', unavailable ? 'turnstile_unconfigured' : 'turnstile')
 		return {
 			ok: false,
 			error: unavailable ? 'unavailable' : 'verification_failed',
-		}
+		} satisfies NewsletterSignupResult
 	}
 
 	const rawEmail = input.form.email
@@ -159,33 +178,43 @@ export async function requestNewsletterSignup(input: {
 		!normalizeAddrSpec(email)
 	) {
 		audit('failure', 'invalid_email')
-		return { ok: false, error: 'invalid_email' }
+		return {
+			ok: false,
+			error: 'invalid_email',
+		} satisfies NewsletterSignupResult
 	}
 
-	const subscribed = await db
-		.prepare(
-			`SELECT 1 AS found FROM newsletter_signups WHERE email = ? AND status = 'confirmed'
+	const subscribed = yield* d1(
+		'newsletter.signup.requestNewsletterSignup.first',
+		() =>
+			db
+				.prepare(
+					`SELECT 1 AS found FROM newsletter_signups WHERE email = ? AND status = 'confirmed'
 			 UNION ALL
 			 SELECT 1 AS found FROM users
 			 WHERE email = ? AND deleted_at IS NULL AND deleting_at IS NULL
 				AND email_verified_at IS NOT NULL AND marketing_email_opt_in = 1
 			 LIMIT 1`,
-		)
-		.bind(email, email)
-		.first<{ found: number }>()
+				)
+				.bind(email, email)
+				.first<{ found: number }>(),
+	)
 	if (subscribed) {
 		audit('success', 'already_subscribed', email)
-		return { ok: true }
+		return { ok: true } satisfies NewsletterSignupResult
 	}
 
-	const emailLimit = await checkRateLimit(
-		db,
-		`newsletter-signup:email:${await hashToken(email)}`,
-		newsletterSignupEmailRateLimit,
+	const emailHash = yield* hashToken(email)
+	const emailLimit = yield* legacy('checkRateLimit', () =>
+		checkRateLimit(
+			db,
+			`newsletter-signup:email:${emailHash}`,
+			newsletterSignupEmailRateLimit,
+		),
 	)
 	if (!emailLimit.allowed) {
 		audit('rate_limited', 'email', email)
-		return { ok: true }
+		return { ok: true } satisfies NewsletterSignupResult
 	}
 
 	const config = resolveTransactionalEmailConfig({
@@ -194,31 +223,36 @@ export async function requestNewsletterSignup(input: {
 	})
 	if (!config) {
 		audit('failure', 'email_unconfigured', email)
-		return { ok: false, error: 'unavailable' }
+		return { ok: false, error: 'unavailable' } satisfies NewsletterSignupResult
 	}
 
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const token = randomHex(32)
 	const nowIso = now.toISOString()
-	await db
-		.prepare(
-			`INSERT INTO newsletter_signups (stable_id, email, token_hash, token_expires_at, requested_at, updated_at)
+	yield* Effect.gen(function* () {
+		const argument1 = yield* hashToken(token)
+		return yield* d1('newsletter.signup.requestNewsletterSignup.run', () =>
+			db
+				.prepare(
+					`INSERT INTO newsletter_signups (stable_id, email, token_hash, token_expires_at, requested_at, updated_at)
 			 VALUES (?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(email) DO UPDATE SET
 				token_hash = excluded.token_hash,
 				token_expires_at = excluded.token_expires_at,
 				requested_at = excluded.requested_at,
 				updated_at = excluded.updated_at`,
+				)
+				.bind(
+					randomHex(32),
+					email,
+					argument1,
+					now.getTime() + newsletterConfirmTokenExpiryMs,
+					nowIso,
+					nowIso,
+				)
+				.run(),
 		)
-		.bind(
-			randomHex(32),
-			email,
-			await hashToken(token),
-			now.getTime() + newsletterConfirmTokenExpiryMs,
-			nowIso,
-			nowIso,
-		)
-		.run()
+	})
 
 	const confirmUrl = new URL('/newsletter/confirm', config.appBaseUrl)
 	confirmUrl.searchParams.set('token', token)
@@ -226,29 +260,43 @@ export async function requestNewsletterSignup(input: {
 		appBaseUrl: config.appBaseUrl,
 		confirmUrl: confirmUrl.toString(),
 	})
-	try {
-		await sendNewsletterConfirmationEmail({
-			env,
-			to: email,
-			subject: message.subject,
-			html: message.html,
-			text: message.text,
-			now,
-			waitUntil: input.waitUntil,
-		})
-	} catch (error) {
-		// A suppressed or rejected recipient looks like any other request, so
-		// the form does not reveal delivery state. Outages are reported.
-		console.warn(
-			'newsletter-signup-confirm-email-failed',
-			error instanceof Error ? error.message.replaceAll(email, '[email]') : '',
+	const attempt229 = yield* Effect.gen(function* () {
+		yield* legacy('sendNewsletterConfirmationEmail', () =>
+			sendNewsletterConfirmationEmail({
+				env,
+				to: email,
+				subject: message.subject,
+				html: message.html,
+				text: message.text,
+				now,
+				waitUntil: input.waitUntil,
+			}),
 		)
-		audit('failure', 'send_failed', email)
-		return { ok: true }
-	}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const failure = Cause.squash(cause)
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				// A suppressed or rejected recipient looks like any other request, so
+				// the form does not reveal delivery state. Outages are reported.
+				console.warn(
+					'newsletter-signup-confirm-email-failed',
+					error instanceof Error
+						? error.message.replaceAll(email, '[email]')
+						: '',
+				)
+				audit('failure', 'send_failed', email)
+				return { value: { ok: true } satisfies NewsletterSignupResult }
+			}),
+		),
+	)
+	if (attempt229) return attempt229.value
 	audit('success', 'confirmation_sent', email)
-	return { ok: true }
-}
+	return { ok: true } satisfies NewsletterSignupResult
+})
 
 export type NewsletterConfirmResult =
 	| { ok: true }
@@ -258,29 +306,38 @@ export type NewsletterConfirmResult =
  * Confirm a sign-up from its emailed link. This is the only step that adds an
  * address to the newsletter list. Tokens are single use.
  */
-export async function confirmNewsletterSignup(input: {
+export const confirmNewsletterSignup = Effect.fn(
+	'newsletter.signup.confirmNewsletterSignup',
+)(function* (input: {
 	env: Pick<SignupEnv, 'APP_DB'> &
 		Parameters<typeof auditDatabaseFromEnv>[0] &
 		Parameters<typeof recordMarketingConsentChange>[0]['env']
 	request: Request
 	token: string | null
 	now?: Date
-}): Promise<NewsletterConfirmResult> {
+}) {
 	const db = input.env.APP_DB
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const nowIso = now.toISOString()
 	const ip = getRequestIp(input.request) ?? undefined
 	const token = input.token?.trim() ?? ''
 	const row = /^[a-f0-9]{64}$/.test(token)
-		? await db
-				.prepare(
-					`UPDATE newsletter_signups
+		? yield* Effect.gen(function* () {
+				const argument1 = yield* hashToken(token)
+				return yield* d1(
+					'newsletter.signup.confirmNewsletterSignup.first',
+					() =>
+						db
+							.prepare(
+								`UPDATE newsletter_signups
 					 SET status = 'confirmed', source = 'newsletter_page', confirmed_at = ?, updated_at = ?, token_hash = NULL, token_expires_at = NULL
 					 WHERE token_hash = ? AND token_expires_at > ? AND status IN ${confirmGuard}
 					 RETURNING email, stable_id`,
+							)
+							.bind(nowIso, nowIso, argument1, now.getTime())
+							.first<{ email: string; stable_id: string }>(),
 				)
-				.bind(nowIso, nowIso, await hashToken(token), now.getTime())
-				.first<{ email: string; stable_id: string }>()
+			})
 		: null
 	if (!row) {
 		void logAuditEvent({
@@ -292,20 +349,27 @@ export async function confirmNewsletterSignup(input: {
 			path: '/newsletter/confirm',
 			reason: 'invalid_link',
 		})
-		return { ok: false, error: 'invalid_link' }
+		return {
+			ok: false,
+			error: 'invalid_link',
+		} satisfies NewsletterConfirmResult
 	}
 	// An address that already has a verified account keeps its consent on the
 	// account, which is what account settings and exports read.
-	const account = await db
-		.prepare(
-			`UPDATE users SET marketing_email_opt_in = 1, marketing_email_opt_in_updated_at = ?, marketing_email_opt_in_source = 'email_link'
+	const account = yield* d1(
+		'newsletter.signup.confirmNewsletterSignup.first',
+		() =>
+			db
+				.prepare(
+					`UPDATE users SET marketing_email_opt_in = 1, marketing_email_opt_in_updated_at = ?, marketing_email_opt_in_source = 'email_link'
 			 WHERE email = ? AND deleted_at IS NULL AND deleting_at IS NULL AND email_verified_at IS NOT NULL
 			 RETURNING stable_user_id`,
-		)
-		.bind(nowIso, row.email)
-		.first<{ stable_user_id: string }>()
+				)
+				.bind(nowIso, row.email)
+				.first<{ stable_user_id: string }>(),
+	)
 	// The page already confirmed; telling subscribers never fails the confirm.
-	await recordMarketingConsentChange({
+	yield* recordMarketingConsentChange({
 		env: input.env,
 		stableUserId: account?.stable_user_id ?? row.stable_id,
 		optedIn: true,
@@ -322,5 +386,5 @@ export async function confirmNewsletterSignup(input: {
 		path: '/newsletter/confirm',
 		email: row.email,
 	})
-	return { ok: true }
-}
+	return { ok: true } satisfies NewsletterConfirmResult
+})

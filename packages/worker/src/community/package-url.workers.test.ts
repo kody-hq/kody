@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
@@ -24,7 +25,7 @@ function uniqueSuffix() {
 }
 
 async function insertUser(username: string): Promise<Owner> {
-	await ensureCommunityFlowSchema(env.APP_DB)
+	await runEdge(ensureCommunityFlowSchema(env.APP_DB))
 	const email = `${username}-${uniqueSuffix()}@example.com`
 	const userId = testStableUserIdFromEmail(email)
 	await runSql(
@@ -97,11 +98,13 @@ async function createPublishedPackage(
 }
 
 function resolve(username: string, kodyId: string) {
-	return resolveCommunityPackageUrl({ db: env.APP_DB, username, kodyId })
+	return runEdge(
+		resolveCommunityPackageUrl({ db: env.APP_DB, username, kodyId }),
+	)
 }
 
 function resolvePage(username: string, kodyId: string) {
-	return resolvePackagePageUrl({ db: env.APP_DB, username, kodyId })
+	return runEdge(resolvePackagePageUrl({ db: env.APP_DB, username, kodyId }))
 }
 
 function retireSlug(
@@ -110,13 +113,15 @@ function retireSlug(
 	oldSlug: string,
 	newSlug: string,
 ) {
-	return retirePackageSlug({
-		db: env.APP_DB,
-		userId: owner.userId,
-		packageId,
-		oldSlug,
-		newSlug,
-	})
+	return runEdge(
+		retirePackageSlug({
+			db: env.APP_DB,
+			userId: owner.userId,
+			packageId,
+			oldSlug,
+			newSlug,
+		}),
+	)
 }
 
 /** A local rename moves the name leaf (and the derived `kody_id` copy). */
@@ -143,7 +148,7 @@ async function countRedirects(packageId: string) {
 }
 
 test('team org handles resolve package pages without a users row (P9)', async () => {
-	await ensureCommunityFlowSchema(env.APP_DB)
+	await runEdge(ensureCommunityFlowSchema(env.APP_DB))
 	const suffix = uniqueSuffix()
 	const orgId = `org-team-${suffix}`
 	const handle = `team${suffix}`
@@ -249,11 +254,13 @@ test('retired kody ids follow the package, die when unpublished, and clear on cl
 
 	const released = await createPublishedPackage('release-me')
 	await retireSlug(released, released.packageId, 'release-old', released.kodyId)
-	await deletePackageSlugRedirects({
-		db: env.APP_DB,
-		userId: released.userId,
-		packageId: released.packageId,
-	})
+	await runEdge(
+		deletePackageSlugRedirects({
+			db: env.APP_DB,
+			userId: released.userId,
+			packageId: released.packageId,
+		}),
+	)
 	await expect(countRedirects(released.packageId)).resolves.toEqual({
 		package_slug_redirects: 0,
 		package_kody_id_redirects: 0,
@@ -269,11 +276,13 @@ test('retired kody ids follow the package, die when unpublished, and clear on cl
 		'claim-old',
 		'claim-new',
 	)
-	await releasePackageSlugRedirect({
-		db: env.APP_DB,
-		userId: claim.userId,
-		slug: 'claim-old',
-	})
+	await runEdge(
+		releasePackageSlugRedirect({
+			db: env.APP_DB,
+			userId: claim.userId,
+			slug: 'claim-old',
+		}),
+	)
 	await expect(resolve(claim.username, 'claim-old')).resolves.toBeNull()
 })
 
@@ -379,11 +388,13 @@ test('slug redirects write only the slug table and read the legacy table as fall
 		kodyId: 'dual-write-two',
 	})
 
-	await releasePackageSlugRedirect({
-		db: env.APP_DB,
-		userId: pkg.userId,
-		slug: pkg.kodyId,
-	})
+	await runEdge(
+		releasePackageSlugRedirect({
+			db: env.APP_DB,
+			userId: pkg.userId,
+			slug: pkg.kodyId,
+		}),
+	)
 	await expect(countRedirects(pkg.packageId)).resolves.toEqual({
 		package_slug_redirects: 0,
 		package_kody_id_redirects: 0,
@@ -413,11 +424,13 @@ test('public listing URL finds the listing by package id after a local rename', 
 
 	// A new package that takes the retired slug does not inherit the listing
 	// pair: the listing's own slug still resolves to the listing.
-	await releasePackageSlugRedirect({
-		db: env.APP_DB,
-		userId: pkg.userId,
-		slug: pkg.kodyId,
-	})
+	await runEdge(
+		releasePackageSlugRedirect({
+			db: env.APP_DB,
+			userId: pkg.userId,
+			slug: pkg.kodyId,
+		}),
+	)
 	await insertPackage(pkg, pkg.kodyId)
 	await expect(resolve(pkg.username, pkg.kodyId)).resolves.toEqual({
 		kind: 'listing',

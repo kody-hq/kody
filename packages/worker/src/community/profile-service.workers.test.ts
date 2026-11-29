@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
 import {
@@ -33,7 +34,7 @@ async function insertUser(
 	prefix: string,
 	input: { visibility?: 'public' | 'private'; displayName?: string } = {},
 ) {
-	await ensureCommunityFlowSchema(env.APP_DB)
+	await runEdge(ensureCommunityFlowSchema(env.APP_DB))
 	const email = `${prefix}-${crypto.randomUUID()}@example.com`
 	const username = `${prefix}${crypto.randomUUID().slice(0, 8)}`
 	const userId = testStableUserIdFromEmail(email)
@@ -178,12 +179,14 @@ function listPackages(
 	owner: TestUser,
 	input: { query?: string; includePrivate?: boolean } = {},
 ) {
-	return listPublicProfilePackages({
-		env,
-		ownerStableUserId: owner.userId,
-		limit: 10,
-		...input,
-	})
+	return runEdge(
+		listPublicProfilePackages({
+			env,
+			ownerStableUserId: owner.userId,
+			limit: 10,
+			...input,
+		}),
+	)
 }
 
 function needsRepublishByKodyId(
@@ -200,14 +203,18 @@ test('private profiles and their activity are hidden from public reads', async (
 		displayName: 'Hidden Person',
 	})
 	expect(
-		await getCommunityProfileByUsername({ env, username: user.username }),
+		await runEdge(
+			getCommunityProfileByUsername({ env, username: user.username }),
+		),
 	).toBeNull()
 	expect(
-		await getCommunityProfileByUsername({
-			env,
-			username: user.username,
-			includePrivate: true,
-		}),
+		await runEdge(
+			getCommunityProfileByUsername({
+				env,
+				username: user.username,
+				includePrivate: true,
+			}),
+		),
 	).toMatchObject({
 		userId: user.userId,
 		username: user.username,
@@ -221,15 +228,19 @@ test('private profiles and their activity are hidden from public reads', async (
 		'notes',
 		{},
 	)
-	await insertCommunityActivityEvent(env.APP_DB, {
-		id: crypto.randomUUID(),
-		actorUserId: user.userId,
-		eventType: 'listing_published',
-		listingId,
-		createdAt: fixedNow,
-	})
+	await runEdge(
+		insertCommunityActivityEvent(env.APP_DB, {
+			id: crypto.randomUUID(),
+			actorUserId: user.userId,
+			eventType: 'listing_published',
+			listingId,
+			createdAt: fixedNow,
+		}),
+	)
 	const activity = (isSelf: boolean) =>
-		getProfileActivity({ env, actorUserId: user.userId, limit: 10, isSelf })
+		runEdge(
+			getProfileActivity({ env, actorUserId: user.userId, limit: 10, isSelf }),
+		)
 	expect(
 		(await activity(true)).some((item) => item.type === 'listing_published'),
 	).toBe(true)
@@ -242,7 +253,10 @@ test('updateCommunityProfile validates display name and bio bounds', async () =>
 		displayName?: string
 		bio?: string
 		visibility?: 'public' | 'private'
-	}) => updateCommunityProfile({ env, numericUserId: user.numericId, ...input })
+	}) =>
+		runEdge(
+			updateCommunityProfile({ env, numericUserId: user.numericId, ...input }),
+		)
 
 	await expect(update({ displayName: 'x'.repeat(51) })).rejects.toThrow(
 		/Display name must be at most 50/,
@@ -262,11 +276,13 @@ test('updateCommunityProfile validates display name and bio bounds', async () =>
 		versionBeforeVisibilityChange + 1,
 	)
 	expect(
-		await getCommunityProfileByUsername({
-			env,
-			username: user.username,
-			includePrivate: true,
-		}),
+		await runEdge(
+			getCommunityProfileByUsername({
+				env,
+				username: user.username,
+				includePrivate: true,
+			}),
+		),
 	).toMatchObject({
 		displayName: 'Nice Name',
 		bio: 'Hello world',
@@ -280,7 +296,9 @@ test('updateCommunityProfile validates display name and bio bounds', async () =>
 	await update({ visibility: 'public' })
 	expect(getCommunityPublicCacheVersion()).toBe(versionBeforePublicRestore + 1)
 	expect(
-		await getCommunityProfileByUsername({ env, username: user.username }),
+		await runEdge(
+			getCommunityProfileByUsername({ env, username: user.username }),
+		),
 	).toMatchObject({
 		displayName: user.username,
 		bio: null,
@@ -318,8 +336,11 @@ test('listPublicProfilePackages filters private/hidden packages and supports que
 		'public-notes',
 	])
 	expect(
-		(await getCommunityProfileByUsername({ env, username: owner.username }))
-			?.publicPackageCount,
+		(
+			await runEdge(
+				getCommunityProfileByUsername({ env, username: owner.username }),
+			)
+		)?.publicPackageCount,
 	).toBe(2)
 
 	// search_text is not publicly searchable (substring-probing oracle).

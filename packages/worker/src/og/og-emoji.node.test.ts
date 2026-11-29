@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import {
 	emojiToTwemojiCodes,
@@ -38,28 +39,28 @@ test('Twemoji OG helpers map codes, fetch/cache SVG data URIs, and ignore non-em
 		})
 
 	try {
-		const koala = await loadTwemojiDataUri('🐨')
+		const koala = await runEdge(loadTwemojiDataUri('🐨'))
 		expect(koala.startsWith('data:image/svg+xml;base64,')).toBe(true)
 		expect(fetchSpy).toHaveBeenCalledTimes(1)
 		expect(fetchSpy.mock.calls[0]?.[1]).toEqual(
 			expect.objectContaining({ signal: expect.any(AbortSignal) }),
 		)
 
-		const koalaAgain = await loadTwemojiDataUri('🐨')
+		const koalaAgain = await runEdge(loadTwemojiDataUri('🐨'))
 		expect(koalaAgain).toBe(koala)
 		expect(fetchSpy).toHaveBeenCalledTimes(1)
 
-		const heart = await loadTwemojiDataUri('❤️')
+		const heart = await runEdge(loadTwemojiDataUri('❤️'))
 		expect(heart.startsWith('data:image/svg+xml;base64,')).toBe(true)
 		expect(fetchSpy).toHaveBeenCalledTimes(3)
 
-		expect(await loadAdditionalOgAsset('emoji', '🐨')).toBe(koala)
-		expect(await loadAdditionalOgAsset('unknown', '中')).toBe('')
+		expect(await runEdge(loadAdditionalOgAsset('emoji', '🐨'))).toBe(koala)
+		expect(await runEdge(loadAdditionalOgAsset('unknown', '中'))).toBe('')
 
 		fetchSpy.mockImplementation(async () => {
 			throw new Error('network down')
 		})
-		expect(await loadTwemojiDataUri('🔥')).toBe('')
+		expect(await runEdge(loadTwemojiDataUri('🔥'))).toBe('')
 	} finally {
 		fetchSpy.mockRestore()
 		resetTwemojiCache()

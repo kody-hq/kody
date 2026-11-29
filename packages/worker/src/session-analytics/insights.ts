@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	sessionInsightsMinOrgs,
 	sessionInsightsMinSessions,
@@ -93,22 +95,27 @@ function toSummary(row: SummaryRow | null) {
 }
 
 /** Insights for one member or one org: their own data, no minimum counts. */
-export async function loadSessionInsights(
+export const loadSessionInsights = Effect.fn(
+	'session-analytics.insights.loadSessionInsights',
+)(function* (
 	db: D1Database,
 	input: { owner: SessionInsightsOwner; now: Date },
-): Promise<SessionInsightsView> {
+) {
 	const where = ownerWhere(input.owner)
 	const since = dayKey(input.now, sessionInsightsWindowDays)
-	const [summary, entries, clients] = await db.batch([
-		db
-			.prepare(
-				`SELECT ${summarySelect} FROM session_analytics_counts
+	const [summary, entries, clients] = yield* d1(
+		'session-analytics.insights.loadSessionInsights.batch',
+		() =>
+			db.batch([
+				db
+					.prepare(
+						`SELECT ${summarySelect} FROM session_analytics_counts
 				 WHERE ${where.sql} AND day >= ?`,
-			)
-			.bind(...where.binds, since),
-		db
-			.prepare(
-				`SELECT c.category_id, cat.name AS category_name, c.outcome,
+					)
+					.bind(...where.binds, since),
+				db
+					.prepare(
+						`SELECT c.category_id, cat.name AS category_name, c.outcome,
 					c.stuck_kind, c.stuck_tool, SUM(c.sessions) AS sessions,
 					SUM(c.calls) AS calls, SUM(c.errors) AS errors
 				 FROM session_analytics_counts c
@@ -116,19 +123,20 @@ export async function loadSessionInsights(
 				 WHERE ${where.sql.replaceAll('org_id', 'c.org_id').replaceAll('user_id', 'c.user_id')} AND c.day >= ?
 				 GROUP BY c.category_id, c.outcome, c.stuck_kind, c.stuck_tool
 				 ORDER BY sessions DESC, cat.name LIMIT 200`,
-			)
-			.bind(...where.binds, since),
-		db
-			.prepare(
-				`SELECT client_name, SUM(sessions) AS sessions,
+					)
+					.bind(...where.binds, since),
+				db
+					.prepare(
+						`SELECT client_name, SUM(sessions) AS sessions,
 					SUM(CASE WHEN outcome IN ('succeeded', 'recovered') THEN sessions ELSE 0 END) AS ended_without_errors,
 					SUM(CASE WHEN outcome = 'stuck' THEN sessions ELSE 0 END) AS stuck
 				 FROM session_analytics_counts
 				 WHERE ${where.sql} AND day >= ?
 				 GROUP BY client_name ORDER BY sessions DESC LIMIT 20`,
-			)
-			.bind(...where.binds, since),
-	])
+					)
+					.bind(...where.binds, since),
+			]),
+	)
 	return {
 		windowDays: sessionInsightsWindowDays,
 		summary: toSummary((summary?.results[0] as SummaryRow | undefined) ?? null),
@@ -146,8 +154,8 @@ export async function loadSessionInsights(
 			endedWithoutErrors: row.ended_without_errors,
 			stuck: row.stuck,
 		})),
-	}
-}
+	} satisfies SessionInsightsView
+})
 
 export type SessionInsightsEntryKey = {
 	categoryId: string
@@ -160,57 +168,72 @@ export type SessionInsightsEntryKey = {
  * Delete one entry, or everything, for a member or an org. Deleting is the
  * only change anyone can make to an insight: there is no update path.
  */
-export async function deleteSessionInsights(
+export const deleteSessionInsights = Effect.fn(
+	'session-analytics.insights.deleteSessionInsights',
+)(function* (
 	db: D1Database,
 	input: { owner: SessionInsightsOwner; entry?: SessionInsightsEntryKey },
-): Promise<{ deletedRows: number }> {
+) {
 	const where = ownerWhere(input.owner)
 	if (!input.entry) {
-		const results = await db.batch(
-			[
-				'session_analytics_counts',
-				'session_analytics_package_counts',
-				'session_analytics_links',
-				'session_analytics_open_sessions',
-			].map((table) =>
-				db
-					.prepare(`DELETE FROM ${table} WHERE ${where.sql}`)
-					.bind(...where.binds),
-			),
+		const results = yield* d1(
+			'session-analytics.insights.deleteSessionInsights.batch',
+			() =>
+				db.batch(
+					[
+						'session_analytics_counts',
+						'session_analytics_package_counts',
+						'session_analytics_links',
+						'session_analytics_open_sessions',
+					].map((table) =>
+						db
+							.prepare(`DELETE FROM ${table} WHERE ${where.sql}`)
+							.bind(...where.binds),
+					),
+				),
 		)
-		return { deletedRows: results[0]?.meta.changes ?? 0 }
+		return { deletedRows: results[0]?.meta.changes ?? 0 } satisfies {
+			deletedRows: number
+		}
 	}
-	const stuckKind = input.entry.stuckKind ?? ''
-	const results = await db.batch([
-		db
-			.prepare(
-				`DELETE FROM session_analytics_counts
+	const entry = input.entry
+	const stuckKind = entry.stuckKind ?? ''
+	const results = yield* d1(
+		'session-analytics.insights.deleteSessionInsights.batch',
+		() =>
+			db.batch([
+				db
+					.prepare(
+						`DELETE FROM session_analytics_counts
 				 WHERE ${where.sql} AND category_id = ? AND outcome = ?
 				 AND stuck_kind = ? AND stuck_tool = ?`,
-			)
-			.bind(
-				...where.binds,
-				input.entry.categoryId,
-				input.entry.outcome,
-				stuckKind,
-				input.entry.stuckTool ?? '',
-			),
-		db
-			.prepare(
-				`DELETE FROM session_analytics_package_counts
+					)
+					.bind(
+						...where.binds,
+						entry.categoryId,
+						entry.outcome,
+						stuckKind,
+						entry.stuckTool ?? '',
+					),
+				db
+					.prepare(
+						`DELETE FROM session_analytics_package_counts
 				 WHERE ${where.sql} AND category_id = ? AND outcome = ?
 				 AND stuck_kind = ? AND stuck_tool = ?`,
-			)
-			.bind(
-				...where.binds,
-				input.entry.categoryId,
-				input.entry.outcome,
-				stuckKind,
-				input.entry.stuckTool ?? '',
-			),
-	])
-	return { deletedRows: results[0]?.meta.changes ?? 0 }
-}
+					)
+					.bind(
+						...where.binds,
+						entry.categoryId,
+						entry.outcome,
+						stuckKind,
+						entry.stuckTool ?? '',
+					),
+			]),
+	)
+	return { deletedRows: results[0]?.meta.changes ?? 0 } satisfies {
+		deletedRows: number
+	}
+})
 
 /** A cross-org cell is shown only over both minimums. */
 export function meetsCrossOrgMinimum(cell: { sessions: number; orgs: number }) {
@@ -275,14 +298,16 @@ type PatternRow = {
 }
 
 /** Stuck patterns over the minimum, with merged categories resolved. */
-export async function loadStuckPatterns(
-	db: D1Database,
-	input: { since: string; until?: string },
-) {
+export const loadStuckPatterns = Effect.fn(
+	'session-analytics.insights.loadStuckPatterns',
+)(function* (db: D1Database, input: { since: string; until?: string }) {
 	const until = input.until ?? '9999-12-31'
-	const rows = await db
-		.prepare(
-			`WITH resolved AS (
+	const rows = yield* d1(
+		'session-analytics.insights.loadStuckPatterns.all',
+		() =>
+			db
+				.prepare(
+					`WITH resolved AS (
 				SELECT COALESCE(cat.merged_into, c.category_id) AS category_id,
 					c.org_id, c.outcome, c.stuck_kind, c.stuck_tool, c.sessions
 				FROM session_analytics_counts c
@@ -302,14 +327,15 @@ export async function loadStuckPatterns(
 			GROUP BY r.category_id, r.stuck_kind, r.stuck_tool
 			HAVING SUM(r.sessions) >= ? AND COUNT(DISTINCT r.org_id) >= ?
 			ORDER BY sessions DESC LIMIT 50`,
-		)
-		.bind(
-			input.since,
-			until,
-			sessionInsightsMinSessions,
-			sessionInsightsMinOrgs,
-		)
-		.all<PatternRow>()
+				)
+				.bind(
+					input.since,
+					until,
+					sessionInsightsMinSessions,
+					sessionInsightsMinOrgs,
+				)
+				.all<PatternRow>(),
+	)
 	return rows.results.flatMap((row) => {
 		const stuckKind = parseStuckKind(row.stuck_kind)
 		if (!stuckKind) return []
@@ -326,41 +352,51 @@ export async function loadStuckPatterns(
 			},
 		]
 	})
-}
+})
 
 /**
  * Share of a category's sessions that ended stuck on one pattern in a window,
  * merged categories included. Null when the category's window is under the
  * cross-org minimum, so a thin window never shows a number.
  */
-async function stuckShareBetween(
+const stuckShareBetween = Effect.fn(
+	'session-analytics.insights.stuckShareBetween',
+)(function* (
 	db: D1Database,
 	pattern: { categoryId: string; stuckKind: string; stuckTool: string },
 	since: string,
 	until: string,
 ) {
-	const row = await db
-		.prepare(
-			`SELECT SUM(c.sessions) AS sessions, COUNT(DISTINCT c.org_id) AS orgs,
+	const row = yield* d1(
+		'session-analytics.insights.stuckShareBetween.first',
+		() =>
+			db
+				.prepare(
+					`SELECT SUM(c.sessions) AS sessions, COUNT(DISTINCT c.org_id) AS orgs,
 				SUM(CASE WHEN c.outcome = 'stuck' AND c.stuck_kind = ? AND c.stuck_tool = ?
 					THEN c.sessions ELSE 0 END) AS stuck
 			 FROM session_analytics_counts c
 			 LEFT JOIN session_analytics_categories cat ON cat.id = c.category_id
 			 WHERE COALESCE(cat.merged_into, c.category_id) = ?
 			 AND c.day >= ? AND c.day < ?`,
-		)
-		.bind(
-			pattern.stuckKind,
-			pattern.stuckTool,
-			pattern.categoryId,
-			since,
-			until,
-		)
-		.first<{ sessions: number | null; orgs: number; stuck: number | null }>()
+				)
+				.bind(
+					pattern.stuckKind,
+					pattern.stuckTool,
+					pattern.categoryId,
+					since,
+					until,
+				)
+				.first<{
+					sessions: number | null
+					orgs: number
+					stuck: number | null
+				}>(),
+	)
 	const sessions = row?.sessions ?? 0
 	if (!meetsCrossOrgMinimum({ sessions, orgs: row?.orgs ?? 0 })) return null
 	return (row?.stuck ?? 0) / sessions
-}
+})
 
 function shiftDay(day: string, days: number) {
 	return new Date(Date.parse(`${day}T00:00:00Z`) + days * 24 * 60 * 60 * 1000)
@@ -369,57 +405,60 @@ function shiftDay(day: string, days: number) {
 }
 
 /** The Kody staff view: every opted-in org combined, minimum counts applied. */
-export async function loadAdminSessionInsights(
-	db: D1Database,
-	now: Date,
-): Promise<AdminSessionInsights> {
+export const loadAdminSessionInsights = Effect.fn(
+	'session-analytics.insights.loadAdminSessionInsights',
+)(function* (db: D1Database, now: Date) {
 	const since = dayKey(now, sessionInsightsWindowDays)
-	const [orgs, summary, categories, clients, labels, fixes] = await db.batch([
-		db.prepare(
-			`SELECT COUNT(*) AS n FROM orgs WHERE session_analytics = 'enabled' AND deleted_at IS NULL`,
-		),
-		db
-			.prepare(
-				`SELECT ${summarySelect}, COUNT(DISTINCT org_id) AS orgs
+	const [orgs, summary, categories, clients, labels, fixes] = yield* d1(
+		'session-analytics.insights.loadAdminSessionInsights.batch',
+		() =>
+			db.batch([
+				db.prepare(
+					`SELECT COUNT(*) AS n FROM orgs WHERE session_analytics = 'enabled' AND deleted_at IS NULL`,
+				),
+				db
+					.prepare(
+						`SELECT ${summarySelect}, COUNT(DISTINCT org_id) AS orgs
 				 FROM session_analytics_counts WHERE day >= ?`,
-			)
-			.bind(since),
-		db
-			.prepare(
-				`SELECT cat.id, cat.name, cat.status,
+					)
+					.bind(since),
+				db
+					.prepare(
+						`SELECT cat.id, cat.name, cat.status,
 					COALESCE(SUM(c.sessions), 0) AS sessions,
 					COUNT(DISTINCT c.org_id) AS orgs
 				 FROM session_analytics_categories cat
 				 LEFT JOIN session_analytics_counts c
 					ON c.category_id = cat.id AND c.day >= ?
 				 GROUP BY cat.id ORDER BY sessions DESC, cat.name LIMIT 200`,
-			)
-			.bind(since),
-		db
-			.prepare(
-				`SELECT client_name, SUM(sessions) AS sessions,
+					)
+					.bind(since),
+				db
+					.prepare(
+						`SELECT client_name, SUM(sessions) AS sessions,
 					SUM(CASE WHEN outcome IN ('succeeded', 'recovered') THEN sessions ELSE 0 END) AS ended_without_errors,
 					SUM(CASE WHEN outcome = 'stuck' THEN sessions ELSE 0 END) AS stuck,
 					COUNT(DISTINCT org_id) AS orgs
 				 FROM session_analytics_counts WHERE day >= ?
 				 GROUP BY client_name ORDER BY sessions DESC LIMIT 20`,
-			)
-			.bind(since),
-		db
-			.prepare(
-				`SELECT SUM(labeled) AS labeled, SUM(reused) AS reused,
+					)
+					.bind(since),
+				db
+					.prepare(
+						`SELECT SUM(labeled) AS labeled, SUM(reused) AS reused,
 					SUM(proposed_passes) AS proposed_passes, SUM(proposals) AS proposals,
 					SUM(rejected_precheck) AS rejected_precheck,
 					SUM(rejected_judge) AS rejected_judge, SUM(accepted) AS accepted,
 					SUM(failed_three_attempts) AS failed_three_attempts,
 					SUM(model_failed) AS model_failed
 				 FROM session_analytics_label_stats WHERE day >= ?`,
-			)
-			.bind(since),
-		db.prepare(
-			`SELECT category_id, stuck_kind, stuck_tool, fixed_on FROM session_analytics_fix_marks`,
-		),
-	])
+					)
+					.bind(since),
+				db.prepare(
+					`SELECT category_id, stuck_kind, stuck_tool, fixed_on FROM session_analytics_fix_marks`,
+				),
+			]),
+	)
 	const totals = summary?.results[0] as
 		| (SummaryRow & { orgs: number })
 		| undefined
@@ -439,7 +478,7 @@ export async function loadAdminSessionInsights(
 			row.fixed_on,
 		]),
 	)
-	const patterns = await loadStuckPatterns(db, { since })
+	const patterns = yield* loadStuckPatterns(db, { since })
 	const withFixes: Array<AdminSessionPattern> = []
 	for (const pattern of patterns) {
 		const fixedOn =
@@ -450,10 +489,10 @@ export async function loadAdminSessionInsights(
 			...pattern,
 			fixedOn,
 			before: fixedOn
-				? await stuckShareBetween(db, pattern, shiftDay(fixedOn, -14), fixedOn)
+				? yield* stuckShareBetween(db, pattern, shiftDay(fixedOn, -14), fixedOn)
 				: null,
 			after: fixedOn
-				? await stuckShareBetween(db, pattern, fixedOn, shiftDay(fixedOn, 14))
+				? yield* stuckShareBetween(db, pattern, fixedOn, shiftDay(fixedOn, 14))
 				: null,
 		})
 	}
@@ -516,10 +555,12 @@ export async function loadAdminSessionInsights(
 					? count('failed_three_attempts') / count('proposed_passes')
 					: null,
 		},
-	}
-}
+	} satisfies AdminSessionInsights
+})
 
-export async function markStuckPatternFixed(
+export const markStuckPatternFixed = Effect.fn(
+	'session-analytics.insights.markStuckPatternFixed',
+)(function* (
 	db: D1Database,
 	input: {
 		categoryId: string
@@ -529,58 +570,61 @@ export async function markStuckPatternFixed(
 		now: Date
 	},
 ) {
-	await db
-		.prepare(
-			`INSERT INTO session_analytics_fix_marks (category_id, stuck_kind, stuck_tool, fixed_on, created_at)
+	yield* d1('session-analytics.insights.markStuckPatternFixed.run', () =>
+		db
+			.prepare(
+				`INSERT INTO session_analytics_fix_marks (category_id, stuck_kind, stuck_tool, fixed_on, created_at)
 			 VALUES (?, ?, ?, ?, ?)
 			 ON CONFLICT (category_id, stuck_kind, stuck_tool)
 			 DO UPDATE SET fixed_on = excluded.fixed_on`,
-		)
-		.bind(
-			input.categoryId,
-			input.stuckKind,
-			input.stuckTool,
-			input.fixedOn,
-			input.now.toISOString(),
-		)
-		.run()
-}
+			)
+			.bind(
+				input.categoryId,
+				input.stuckKind,
+				input.stuckTool,
+				input.fixedOn,
+				input.now.toISOString(),
+			)
+			.run(),
+	)
+})
 
-export async function retireSessionCategory(
-	db: D1Database,
-	categoryId: string,
-) {
-	await db.batch([
-		db
-			.prepare(
-				`UPDATE session_analytics_categories SET status = 'retired', name = 'retired ' || id WHERE id = ?`,
-			)
-			.bind(categoryId),
-		// Counts of names merged into this one keep their own category id, so
-		// they are deleted with it.
-		db
-			.prepare(
-				`DELETE FROM session_analytics_counts
+export const retireSessionCategory = Effect.fn(
+	'session-analytics.insights.retireSessionCategory',
+)(function* (db: D1Database, categoryId: string) {
+	yield* d1('session-analytics.insights.retireSessionCategory.batch', () =>
+		db.batch([
+			db
+				.prepare(
+					`UPDATE session_analytics_categories SET status = 'retired', name = 'retired ' || id WHERE id = ?`,
+				)
+				.bind(categoryId),
+			// Counts of names merged into this one keep their own category id, so
+			// they are deleted with it.
+			db
+				.prepare(
+					`DELETE FROM session_analytics_counts
 				 WHERE category_id = ? OR category_id IN (
 					SELECT id FROM session_analytics_categories WHERE merged_into = ?
 				 )`,
-			)
-			.bind(categoryId, categoryId),
-		db
-			.prepare(
-				`DELETE FROM session_analytics_package_counts
+				)
+				.bind(categoryId, categoryId),
+			db
+				.prepare(
+					`DELETE FROM session_analytics_package_counts
 				 WHERE category_id = ? OR category_id IN (
 					SELECT id FROM session_analytics_categories WHERE merged_into = ?
 				 )`,
-			)
-			.bind(categoryId, categoryId),
-		db
-			.prepare(
-				`UPDATE session_analytics_open_sessions SET category_id = NULL WHERE category_id = ?`,
-			)
-			.bind(categoryId),
-	])
-}
+				)
+				.bind(categoryId, categoryId),
+			db
+				.prepare(
+					`UPDATE session_analytics_open_sessions SET category_id = NULL WHERE category_id = ?`,
+				)
+				.bind(categoryId),
+		]),
+	)
+})
 
 export type PackageSessionInsights =
 	| {
@@ -602,29 +646,32 @@ export type PackageSessionInsights =
  * What a publisher sees for one public package: combined totals only, and
  * nothing until the package and each stuck kind are over the minimum.
  */
-export async function loadPackageSessionInsights(
-	db: D1Database,
-	input: { packageId: string; now: Date },
-): Promise<PackageSessionInsights> {
+export const loadPackageSessionInsights = Effect.fn(
+	'session-analytics.insights.loadPackageSessionInsights',
+)(function* (db: D1Database, input: { packageId: string; now: Date }) {
 	const since = dayKey(input.now, sessionInsightsWindowDays)
-	const [totals, kinds] = await db.batch([
-		db
-			.prepare(
-				`SELECT SUM(sessions) AS sessions, COUNT(DISTINCT org_id) AS orgs,
+	const [totals, kinds] = yield* d1(
+		'session-analytics.insights.loadPackageSessionInsights.batch',
+		() =>
+			db.batch([
+				db
+					.prepare(
+						`SELECT SUM(sessions) AS sessions, COUNT(DISTINCT org_id) AS orgs,
 					SUM(CASE WHEN outcome IN ('succeeded', 'recovered') THEN sessions ELSE 0 END) AS ended_without_errors
 				 FROM session_analytics_package_counts
 				 WHERE package_id = ? AND day >= ?`,
-			)
-			.bind(input.packageId, since),
-		db
-			.prepare(
-				`SELECT stuck_kind, SUM(sessions) AS sessions, COUNT(DISTINCT org_id) AS orgs
+					)
+					.bind(input.packageId, since),
+				db
+					.prepare(
+						`SELECT stuck_kind, SUM(sessions) AS sessions, COUNT(DISTINCT org_id) AS orgs
 				 FROM session_analytics_package_counts
 				 WHERE package_id = ? AND day >= ? AND outcome = 'stuck' AND stuck_kind != ''
 				 GROUP BY stuck_kind ORDER BY sessions DESC`,
-			)
-			.bind(input.packageId, since),
-	])
+					)
+					.bind(input.packageId, since),
+			]),
+	)
 	const total = totals?.results[0] as
 		| {
 				sessions: number | null
@@ -640,7 +687,7 @@ export async function loadPackageSessionInsights(
 			minSessions: sessionInsightsMinSessions,
 			minOrgs: sessionInsightsMinOrgs,
 			windowDays: sessionInsightsWindowDays,
-		}
+		} satisfies PackageSessionInsights
 	}
 	return {
 		available: true,
@@ -660,5 +707,5 @@ export async function loadPackageSessionInsights(
 				? [{ stuckKind, sessions: row.sessions }]
 				: []
 		}),
-	}
-}
+	} satisfies PackageSessionInsights
+})

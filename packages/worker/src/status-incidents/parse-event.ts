@@ -38,12 +38,7 @@ function readDetail(value: unknown) {
 function readHttpsUrl(value: unknown) {
 	const raw = readNonEmptyString(value)
 	if (!raw) return null
-	try {
-		const url = new URL(raw)
-		return url.protocol === 'https:' ? raw : null
-	} catch {
-		return null
-	}
+	return URL.parse(raw)?.protocol === 'https:' ? raw : null
 }
 
 /**

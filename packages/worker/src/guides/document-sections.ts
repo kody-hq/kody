@@ -1,3 +1,5 @@
+import * as Option from 'effect/Option'
+import * as Result from 'effect/Result'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import {
 	FileAnchorError,
@@ -211,32 +213,37 @@ function resolveLineAnchor(input: {
 		requestedStartLine: input.startLine,
 		requestedEndLine: input.endLine,
 	})}`
-	try {
-		const excerpt = formatLineExcerpt({
-			label,
-			lines: splitSourceLines(input.markdown),
-			startLine: input.startLine,
-			endLine: input.endLine,
-			maxChars: input.maxChars,
-		})
-		return {
-			mode: 'lines',
-			markdown: excerpt.content,
-			headings: input.headings,
-			selected: null,
-			lines: {
-				startLine: excerpt.startLine,
-				endLine: excerpt.endLine,
-				requestedStartLine: excerpt.requestedStartLine,
-				requestedEndLine: excerpt.requestedEndLine,
-				totalLines: excerpt.totalLines,
-			},
-		}
-	} catch (error) {
+	const formatted = Result.try({
+		try: () =>
+			formatLineExcerpt({
+				label,
+				lines: splitSourceLines(input.markdown),
+				startLine: input.startLine,
+				endLine: input.endLine,
+				maxChars: input.maxChars,
+			}),
+		catch: (error) => error,
+	})
+	if (Result.isFailure(formatted)) {
+		const error = formatted.failure
 		if (error instanceof FileAnchorError) {
 			throw new McpCallerError(error.message, { cause: error })
 		}
 		throw error
+	}
+	const excerpt = formatted.success
+	return {
+		mode: 'lines',
+		markdown: excerpt.content,
+		headings: input.headings,
+		selected: null,
+		lines: {
+			startLine: excerpt.startLine,
+			endLine: excerpt.endLine,
+			requestedStartLine: excerpt.requestedStartLine,
+			requestedEndLine: excerpt.requestedEndLine,
+			totalLines: excerpt.totalLines,
+		},
 	}
 }
 
@@ -312,11 +319,12 @@ function formatHeadingLabel(title: string) {
 function decodeSectionFragment(section: string) {
 	const trimmed = section.trim()
 	if (!trimmed) return ''
-	try {
-		return normalizeHeadingKey(decodeURIComponent(trimmed.replace(/\+/g, ' ')))
-	} catch {
-		return normalizeHeadingKey(trimmed)
-	}
+	return normalizeHeadingKey(
+		Option.getOrElse(
+			Option.liftThrowable(decodeURIComponent)(trimmed.replace(/\+/g, ' ')),
+			() => trimmed,
+		),
+	)
 }
 
 function normalizeHeadingKey(value: string) {

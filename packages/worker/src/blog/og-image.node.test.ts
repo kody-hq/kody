@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -25,11 +26,13 @@ test('blog OG renderer produces a PNG for a post with JPEG artwork', async () =>
 		),
 	)
 	assertPng(
-		await renderBlogPostOgImage({
-			title: post!.title,
-			description: post!.description,
-			date: post!.date,
-			imageDataUri: `data:image/jpeg;base64,${bytesToBase64(artwork)}`,
-		}),
+		await runEdge(
+			renderBlogPostOgImage({
+				title: post!.title,
+				description: post!.description,
+				date: post!.date,
+				imageDataUri: `data:image/jpeg;base64,${bytesToBase64(artwork)}`,
+			}),
+		),
 	)
 })

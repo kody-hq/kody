@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	ownerIdFromStored,
 	type OwnerId,
@@ -21,7 +23,6 @@ import {
 	type UserSocialRow,
 } from './profile-repo.ts'
 import type {
-	CommunityActivityItem,
 	CommunityProfileRecord,
 	ProfileVisibility,
 	PublicProfilePackage,
@@ -57,59 +58,63 @@ function toCommunityProfileRecord(input: {
 	}
 }
 
-async function loadCommunityProfileFromRow(input: {
-	env: Env
-	row: UserSocialRow
-	includePrivate: boolean
-}): Promise<CommunityProfileRecord | null> {
+const loadCommunityProfileFromRow = Effect.fn(
+	'community.profile-service.loadCommunityProfileFromRow',
+)(function* (input: { env: Env; row: UserSocialRow; includePrivate: boolean }) {
 	if (input.row.profile_visibility === 'private' && !input.includePrivate) {
 		return null
 	}
 	const stableUserId = resolveStableUserIdFromRow(input.row)
 	// Inventory is keyed by personal org id, not person id (ADR 0063 / #3053).
 	const ownerOrgId = personalOrgIdFromUserRow(input.row)
-	const [publicPackageCount, listingCount] = await Promise.all([
-		countPublicSavedPackagesForUser(input.env.APP_DB, ownerOrgId),
-		countActiveListingsForOwner(input.env.APP_DB, ownerOrgId),
-	])
+	const [publicPackageCount, listingCount] = yield* Effect.all(
+		[
+			countPublicSavedPackagesForUser(input.env.APP_DB, ownerOrgId),
+			countActiveListingsForOwner(input.env.APP_DB, ownerOrgId),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return toCommunityProfileRecord({
 		row: input.row,
 		stableUserId,
 		publicPackageCount,
 		listingCount,
 	})
-}
+})
 
-export async function getCommunityProfileByUsername(input: {
-	env: Env
-	username: string
-	includePrivate?: boolean
-}): Promise<CommunityProfileRecord | null> {
-	const row = await getUserSocialRowByUsername(input.env.APP_DB, input.username)
+export const getCommunityProfileByUsername = Effect.fn(
+	'community.profile-service.getCommunityProfileByUsername',
+)(function* (input: { env: Env; username: string; includePrivate?: boolean }) {
+	const row = yield* getUserSocialRowByUsername(
+		input.env.APP_DB,
+		input.username,
+	)
 	if (!row) return null
-	return await loadCommunityProfileFromRow({
+	return yield* loadCommunityProfileFromRow({
 		env: input.env,
 		row,
 		includePrivate: input.includePrivate ?? false,
 	})
-}
+})
 
-export async function getCommunityProfileByStableId(input: {
+export const getCommunityProfileByStableId = Effect.fn(
+	'community.profile-service.getCommunityProfileByStableId',
+)(function* (input: {
 	env: Env
 	stableUserId: string
 	includePrivate?: boolean
-}): Promise<CommunityProfileRecord | null> {
-	const row = await getUserSocialRowByStableId(
+}) {
+	const row = yield* getUserSocialRowByStableId(
 		input.env.APP_DB,
 		input.stableUserId,
 	)
 	if (!row) return null
-	return await loadCommunityProfileFromRow({
+	return yield* loadCommunityProfileFromRow({
 		env: input.env,
 		row,
 		includePrivate: input.includePrivate ?? false,
 	})
-}
+})
 
 export type CommunityTeamOrgProfileRecord = {
 	orgId: OwnerId
@@ -128,11 +133,12 @@ export type CommunityTeamOrgProfileRecord = {
  * suspended, and personal orgs. Private orgs come back with `visibility:
  * 'private'` so callers decide (members still reach the org home).
  */
-export async function getCommunityTeamOrgProfileBySlug(input: {
-	env: Env
-	slug: string
-}): Promise<CommunityTeamOrgProfileRecord | null> {
-	const org = await loadTeamOrgProfileBySlug(input.env.APP_DB, input.slug)
+export const getCommunityTeamOrgProfileBySlug = Effect.fn(
+	'community.profile-service.getCommunityTeamOrgProfileBySlug',
+)(function* (input: { env: Env; slug: string }) {
+	const org = yield* legacy('loadTeamOrgProfileBySlug', () =>
+		loadTeamOrgProfileBySlug(input.env.APP_DB, input.slug),
+	)
 	if (!org) return null
 	const base = {
 		orgId: ownerIdFromStored(org.id),
@@ -147,21 +153,34 @@ export async function getCommunityTeamOrgProfileBySlug(input: {
 		joinedAt: org.created_at,
 	}
 	if (org.profile_visibility === 'private')
-		return { ...base, publicPackageCount: 0, listingCount: 0 }
-	const [publicPackageCount, listingCount] = await Promise.all([
-		countPublicSavedPackagesForUser(input.env.APP_DB, org.id),
-		countActiveListingsForOwner(input.env.APP_DB, org.id),
-	])
-	return { ...base, publicPackageCount, listingCount }
-}
+		return {
+			...base,
+			publicPackageCount: 0,
+			listingCount: 0,
+		} satisfies CommunityTeamOrgProfileRecord | null
+	const [publicPackageCount, listingCount] = yield* Effect.all(
+		[
+			countPublicSavedPackagesForUser(input.env.APP_DB, org.id),
+			countActiveListingsForOwner(input.env.APP_DB, org.id),
+		],
+		{ concurrency: 'unbounded' },
+	)
+	return {
+		...base,
+		publicPackageCount,
+		listingCount,
+	} satisfies CommunityTeamOrgProfileRecord | null
+})
 
-export async function updateCommunityProfile(input: {
+export const updateCommunityProfile = Effect.fn(
+	'community.profile-service.updateCommunityProfile',
+)(function* (input: {
 	env: Env
 	numericUserId: number
 	displayName?: string
 	bio?: string
 	visibility?: ProfileVisibility
-}): Promise<void> {
+}) {
 	const patch: {
 		displayName?: string | null
 		bio?: string | null
@@ -171,8 +190,10 @@ export async function updateCommunityProfile(input: {
 	if (input.displayName !== undefined) {
 		const trimmed = input.displayName.trim()
 		if (trimmed.length > maxDisplayNameLength) {
-			throw new CommunityActionError(
-				`Display name must be at most ${maxDisplayNameLength} characters.`,
+			return yield* Effect.fail(
+				new CommunityActionError(
+					`Display name must be at most ${maxDisplayNameLength} characters.`,
+				),
 			)
 		}
 		patch.displayName = trimmed.length === 0 ? null : trimmed
@@ -180,15 +201,19 @@ export async function updateCommunityProfile(input: {
 	if (input.bio !== undefined) {
 		const trimmed = input.bio.trim()
 		if (trimmed.length > maxBioLength) {
-			throw new CommunityActionError(
-				`Bio must be at most ${maxBioLength} characters.`,
+			return yield* Effect.fail(
+				new CommunityActionError(
+					`Bio must be at most ${maxBioLength} characters.`,
+				),
 			)
 		}
 		patch.bio = trimmed.length === 0 ? null : trimmed
 	}
 	if (input.visibility !== undefined) {
 		if (input.visibility !== 'public' && input.visibility !== 'private') {
-			throw new CommunityActionError('Profile visibility is invalid.')
+			return yield* Effect.fail(
+				new CommunityActionError('Profile visibility is invalid.'),
+			)
 		}
 		patch.visibility = input.visibility
 	}
@@ -198,50 +223,54 @@ export async function updateCommunityProfile(input: {
 		patch.bio === undefined &&
 		patch.visibility === undefined
 	) {
-		return
+		return undefined
 	}
 
-	await updateUserProfileFields(input.env.APP_DB, {
+	yield* updateUserProfileFields(input.env.APP_DB, {
 		numericUserId: input.numericUserId,
 		...patch,
 	})
 	if (patch.visibility !== undefined) {
 		invalidateCommunityPublicCache()
 	}
-}
+})
 
-export async function getProfileActivity(input: {
+export const getProfileActivity = Effect.fn(
+	'community.profile-service.getProfileActivity',
+)(function* (input: {
 	env: Env
 	actorUserId: string
 	limit: number
 	isSelf: boolean
-}): Promise<Array<CommunityActivityItem>> {
-	return await listCommunityActivityForActors(input.env.APP_DB, {
+}) {
+	return yield* listCommunityActivityForActors(input.env.APP_DB, {
 		actorUserIds: [input.actorUserId],
 		limit: input.limit,
 		requirePublicActorProfile: !input.isSelf,
 	})
-}
+})
 
-export async function listPublicProfilePackages(input: {
+export const listPublicProfilePackages = Effect.fn(
+	'community.profile-service.listPublicProfilePackages',
+)(function* (input: {
 	env: Env
 	ownerStableUserId: string
 	query?: string
 	limit?: number
 	includePrivate?: boolean
-}): Promise<Array<PublicProfilePackage>> {
-	const packages = await listPublicProfilePackagesFromDb(input.env.APP_DB, {
+}) {
+	const packages = yield* listPublicProfilePackagesFromDb(input.env.APP_DB, {
 		ownerStableUserId: input.ownerStableUserId,
 		query: input.query,
 		limit: input.limit,
 		includePrivate: input.includePrivate,
 	})
-	return await attachProfilePackageSignifierCounts({
+	return yield* attachProfilePackageSignifierCounts({
 		env: input.env,
 		ownerStableUserId: input.ownerStableUserId,
 		packages,
 	})
-}
+})
 
 function compareProfileRepositoryUpdatedDesc(
 	left: PublicProfilePackage,
@@ -257,30 +286,35 @@ function compareProfileRepositoryUpdatedDesc(
  * profile list. MCP `communityProfileGet` keeps packages-only via
  * {@link listPublicProfilePackages}; plain repos stay on `repoList`.
  */
-export async function listProfileRepositories(input: {
+export const listProfileRepositories = Effect.fn(
+	'community.profile-service.listProfileRepositories',
+)(function* (input: {
 	env: Env
 	ownerStableUserId: string
 	ownerUsername: string
 	query?: string
 	limit?: number
 	includePrivate?: boolean
-}): Promise<Array<PublicProfilePackage>> {
+}) {
 	// Fetch both uncapped, then merge and apply `limit` so a full package
 	// page cannot crowd out plain repos (and the reverse).
-	const [packages, repos] = await Promise.all([
-		listPublicProfilePackages({
-			env: input.env,
-			ownerStableUserId: input.ownerStableUserId,
-			...(input.query ? { query: input.query } : {}),
-			includePrivate: input.includePrivate,
-		}),
-		listPublicProfileReposFromDb(input.env.APP_DB, {
-			ownerStableUserId: input.ownerStableUserId,
-			ownerUsername: input.ownerUsername,
-			...(input.query ? { query: input.query } : {}),
-			includePrivate: input.includePrivate,
-		}),
-	])
+	const [packages, repos] = yield* Effect.all(
+		[
+			listPublicProfilePackages({
+				env: input.env,
+				ownerStableUserId: input.ownerStableUserId,
+				...(input.query ? { query: input.query } : {}),
+				includePrivate: input.includePrivate,
+			}),
+			listPublicProfileReposFromDb(input.env.APP_DB, {
+				ownerStableUserId: input.ownerStableUserId,
+				ownerUsername: input.ownerUsername,
+				...(input.query ? { query: input.query } : {}),
+				includePrivate: input.includePrivate,
+			}),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	// One URL namespace (`/@owner/leaf`): when a saved package and plain repo
 	// share a leaf, keep the package — the page resolver already prefers it.
 	const byLeaf = new Map<string, (typeof packages)[number]>()
@@ -293,23 +327,32 @@ export async function listProfileRepositories(input: {
 	}
 	const merged = [...byLeaf.values()].sort(compareProfileRepositoryUpdatedDesc)
 	return input.limit == null ? merged : merged.slice(0, input.limit)
-}
+})
 
-async function attachProfilePackageSignifierCounts(input: {
+const attachProfilePackageSignifierCounts = Effect.fn(
+	'community.profile-service.attachProfilePackageSignifierCounts',
+)(function* (input: {
 	env: Env
 	ownerStableUserId: string
 	packages: Array<PublicProfilePackageListRow>
-}): Promise<Array<PublicProfilePackage>> {
+}) {
 	if (input.packages.length === 0) return []
-	const [webhookCounts, jobCountRows] = await Promise.all([
-		countWebhooksByPackageId(input.env.APP_DB, {
-			ownerStableUserId: input.ownerStableUserId,
-			packageIds: input.packages.map((pkg) => pkg.packageId),
-		}).catch(() => new Map<string, number>()),
-		jobsData(input.env)
-			.countJobsBySourceId({ userId: input.ownerStableUserId })
-			.catch(() => []),
-	])
+	const [webhookCounts, jobCountRows] = yield* Effect.all(
+		[
+			countWebhooksByPackageId(input.env.APP_DB, {
+				ownerStableUserId: input.ownerStableUserId,
+				packageIds: input.packages.map((pkg) => pkg.packageId),
+			}).pipe(
+				Effect.catchCause(() => Effect.succeed(new Map<string, number>())),
+			),
+			legacy('countJobsBySourceId', () =>
+				jobsData(input.env).countJobsBySourceId({
+					userId: input.ownerStableUserId,
+				}),
+			).pipe(Effect.catchCause(() => Effect.succeed([]))),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const jobCounts = new Map(
 		jobCountRows.map((row) => [row.sourceId, row.count] as const),
 	)
@@ -318,4 +361,4 @@ async function attachProfilePackageSignifierCounts(input: {
 		webhookCount: webhookCounts.get(pkg.packageId) ?? 0,
 		jobCount: jobCounts.get(sourceId) ?? 0,
 	}))
-}
+})

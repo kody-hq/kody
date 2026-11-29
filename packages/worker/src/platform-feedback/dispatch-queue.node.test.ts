@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import {
 	consoleError,
@@ -5,6 +7,15 @@ import {
 } from '#worker/test-support/console-spies.ts'
 import { PlatformFeedbackDispatchCancelledError } from './errors.ts'
 
+function effectMock<Args extends ReadonlyArray<unknown>, A>(
+	fn: (...args: Args) => A,
+) {
+	return (...args: Args) =>
+		Effect.tryPromise({
+			try: () => Promise.resolve(fn(...args)),
+			catch: (error) => error,
+		})
+}
 const mocks = vi.hoisted(() => ({
 	dispatchPlatformFeedbackSubmittedSubscriptionEvent: vi.fn(),
 	getPlatformFeedbackForAdmin: vi.fn(),
@@ -12,18 +23,22 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('./package-subscriptions.ts', () => ({
-	dispatchPlatformFeedbackSubmittedSubscriptionEvent:
+	dispatchPlatformFeedbackSubmittedSubscriptionEvent: effectMock(
 		mocks.dispatchPlatformFeedbackSubmittedSubscriptionEvent,
+	),
 }))
 
 vi.mock('./service.ts', () => ({
-	getPlatformFeedbackForAdmin: (...args: Array<unknown>) =>
+	getPlatformFeedbackForAdmin: effectMock((...args: Array<unknown>) =>
 		mocks.getPlatformFeedbackForAdmin(...args),
+	),
 }))
 
 vi.mock('./acknowledgement-email.ts', () => ({
-	sendPlatformFeedbackAcknowledgementEmail: (...args: Array<unknown>) =>
-		mocks.sendPlatformFeedbackAcknowledgementEmail(...args),
+	sendPlatformFeedbackAcknowledgementEmail: effectMock(
+		(...args: Array<unknown>) =>
+			mocks.sendPlatformFeedbackAcknowledgementEmail(...args),
+	),
 }))
 
 const { handlePlatformFeedbackDispatchQueue } =
@@ -85,19 +100,21 @@ test('platform feedback queue acks valid, invalid, and cancelled messages and re
 		.mockRejectedValueOnce(new Error('D1 lookup unavailable'))
 		.mockRejectedValueOnce(new Error('subscription wrapper unavailable'))
 
-	await handlePlatformFeedbackDispatchQueue(
-		createBatch([
-			first,
-			duplicate,
-			missing,
-			invalid,
-			extraFields,
-			deleted,
-			loadFailure,
-			dispatchFailure,
-		]),
-		{ APP_DB: {} } as Env,
-		{} as ExecutionContext,
+	await runEdge(
+		handlePlatformFeedbackDispatchQueue(
+			createBatch([
+				first,
+				duplicate,
+				missing,
+				invalid,
+				extraFields,
+				deleted,
+				loadFailure,
+				dispatchFailure,
+			]),
+			{ APP_DB: {} } as Env,
+			{} as ExecutionContext,
+		),
 	)
 
 	expect(
@@ -151,10 +168,12 @@ test('platform feedback queue keeps admin dispatch moving when acknowledgement f
 	)
 	mocks.dispatchPlatformFeedbackSubmittedSubscriptionEvent.mockResolvedValue([])
 
-	await handlePlatformFeedbackDispatchQueue(
-		createBatch([message]),
-		{ APP_DB: {} } as Env,
-		{} as ExecutionContext,
+	await runEdge(
+		handlePlatformFeedbackDispatchQueue(
+			createBatch([message]),
+			{ APP_DB: {} } as Env,
+			{} as ExecutionContext,
+		),
 	)
 
 	expect(

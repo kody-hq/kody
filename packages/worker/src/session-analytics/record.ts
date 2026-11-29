@@ -1,3 +1,15 @@
+// effect-edge: MCP waitUntil background recording
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import {
+	OutboundCallError,
+	d1,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Clock from 'effect/Clock'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type {
 	SessionStuckKind,
@@ -121,7 +133,9 @@ type OAuthClientLookup = {
 }
 
 /** The connected client's registered name, lowercased and bounded. */
-async function resolveClientName(env: Env, callerContext: McpCallerContext) {
+const resolveClientName = Effect.fn(
+	'session-analytics.record.resolveClientName',
+)(function* (env: Env, callerContext: McpCallerContext) {
 	const surface = surfaceOf(callerContext)
 	if (surface === 'cli') return 'kody cli'
 	if (surface === 'api') return 'api token'
@@ -129,14 +143,22 @@ async function resolveClientName(env: Env, callerContext: McpCallerContext) {
 	const helpers = (env as Env & { OAUTH_PROVIDER?: OAuthClientLookup })
 		.OAUTH_PROVIDER
 	if (!clientId || !helpers) return 'unknown'
-	try {
-		const client = await helpers.lookupClient(clientId)
+	return yield* Effect.gen(function* () {
+		const client = yield* outbound(
+			'session-analytics.record.lookupClient',
+			() => helpers.lookupClient(clientId),
+			{ timeout: '30 seconds' },
+		)
 		const name = client?.clientName?.trim().toLowerCase().slice(0, 60)
 		return name || 'unknown'
-	} catch {
-		return 'unknown'
-	}
-}
+	}).pipe(
+		Effect.catchCause(() =>
+			Effect.sync(() => {
+				return 'unknown'
+			}),
+		),
+	)
+})
 
 const packageImportPattern = /kody:(@[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9._-]*)/g
 
@@ -151,22 +173,24 @@ export function importedPackageNames(code: string): Array<string> {
 }
 
 /** Ids of the public packages among these names that another org owns. */
-async function publicPackageIdsOf(
-	db: D1Database,
-	orgId: string,
-	names: ReadonlyArray<string>,
-) {
+const publicPackageIdsOf = Effect.fn(
+	'session-analytics.record.publicPackageIdsOf',
+)(function* (db: D1Database, orgId: string, names: ReadonlyArray<string>) {
 	if (names.length === 0) return []
-	const rows = await db
-		.prepare(
-			`SELECT id FROM saved_packages
+	const rows = yield* d1(
+		'session-analytics.record.publicPackageIdsOf.all',
+		() =>
+			db
+				.prepare(
+					`SELECT id FROM saved_packages
 			 WHERE name IN (${names.map(() => '?').join(', ')})
 			 AND is_private = 0 AND deleted_at IS NULL AND user_id != ?`,
-		)
-		.bind(...names, orgId)
-		.all<{ id: string }>()
+				)
+				.bind(...names, orgId)
+				.all<{ id: string }>(),
+	)
 	return rows.results.map((row) => row.id)
-}
+})
 
 export type SessionCallInput = {
 	env: Env
@@ -196,19 +220,25 @@ function scopeOf(callerContext: McpCallerContext): SessionScope | null {
  * first: an org that has not opted in gets no read of session state and no
  * nudge. One database read for the org, one for the session, no model.
  */
-export async function sessionNudgeForFailure(
+export const sessionNudgeForFailure = Effect.fn(
+	'session-analytics.record.sessionNudgeForFailure',
+)(function* (
 	input: Pick<SessionCallInput, 'env' | 'callerContext' | 'tool' | 'links'> & {
 		stuckKind: SessionStuckKind
 	},
-): Promise<string | null> {
+) {
 	const scope = scopeOf(input.callerContext)
 	if (!scope || input.links.length === 0) return null
 	const db = input.env.APP_DB
-	if ((await loadOrgSessionAnalyticsState(db, scope.orgId)) !== 'enabled') {
+	if ((yield* loadOrgSessionAnalyticsState(db, scope.orgId)) !== 'enabled') {
 		return null
 	}
-	const session = await findOpenSession(db, { ...scope, links: input.links })
-	if (!session || isSessionExpired(session, new Date())) return null
+	const session = yield* findOpenSession(db, { ...scope, links: input.links })
+	if (
+		!session ||
+		isSessionExpired(session, new Date(yield* Clock.currentTimeMillis))
+	)
+		return null
 	if (
 		session.streakKind !== input.stuckKind ||
 		session.streakTool !== input.tool
@@ -219,37 +249,39 @@ export async function sessionNudgeForFailure(
 		stuckKind: input.stuckKind,
 		priorStreak: session.streakLength,
 	})
-}
+})
 
 /**
  * The only writer of session analytics. Returns at once unless the org's
  * choice is `enabled`: no model call, no row, no counter.
  */
-export async function recordSessionCall(
+export const recordSessionCall = Effect.fn(
+	'session-analytics.record.recordSessionCall',
+)(function* (
 	input: SessionCallInput & {
 		stuckKind: SessionStuckKind | null
 		nudged?: boolean
 		pending?: boolean
 	},
-): Promise<void> {
+) {
 	const scope = scopeOf(input.callerContext)
-	if (!scope) return
+	if (!scope) return undefined
 	const db = input.env.APP_DB
-	if ((await loadOrgSessionAnalyticsState(db, scope.orgId)) !== 'enabled') {
-		return
+	if ((yield* loadOrgSessionAnalyticsState(db, scope.orgId)) !== 'enabled') {
+		return undefined
 	}
-	const now = input.now ?? new Date()
-	let session: OpenSession | null = await findOpenSession(db, {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+	let session: OpenSession | null = yield* findOpenSession(db, {
 		...scope,
 		links: input.links,
 	})
 	if (session && isSessionExpired(session, now)) {
-		await closeSession(db, session)
+		yield* closeSession(db, session)
 		session = null
 	}
 	session ??= newOpenSession({
 		...scope,
-		clientName: await resolveClientName(input.env, input.callerContext),
+		clientName: yield* resolveClientName(input.env, input.callerContext),
 		surface: surfaceOf(input.callerContext),
 		now,
 	})
@@ -259,7 +291,7 @@ export async function recordSessionCall(
 			tool: input.tool,
 			stuckKind: input.stuckKind,
 			searchTask: input.searchTask,
-			publicPackageIds: await publicPackageIdsOf(
+			publicPackageIds: yield* publicPackageIdsOf(
 				db,
 				scope.orgId,
 				input.packageNames ?? [],
@@ -283,7 +315,7 @@ export async function recordSessionCall(
 					: null
 	if (labelInput) {
 		const ai = input.ai ?? workersAiRunner(input.env.AI)
-		const labeled = await labelSessionCategory({
+		const labeled = yield* labelSessionCategory({
 			db,
 			ai,
 			task: labelInput.task,
@@ -294,10 +326,10 @@ export async function recordSessionCall(
 			categoryId: labeled.categoryId ?? session.categoryId,
 			categorySource: labelInput.source,
 		}
-		await recordLabelStats(db, labeled.stats, now)
+		yield* recordLabelStats(db, labeled.stats, now)
 	}
-	await saveOpenSession(db, session, input.links)
-}
+	yield* saveOpenSession(db, session, input.links)
+})
 
 function conversationLinks(
 	...ids: Array<string | null | undefined>
@@ -324,7 +356,9 @@ function objectLinks(structured: Record<string, unknown>): Array<SessionLink> {
  * may get one extra line. Analytics can never fail or change the call
  * otherwise.
  */
-export async function observeSessionToolCall<T extends ToolResultLike>(input: {
+export const observeSessionToolCall = Effect.fn(
+	'session-analytics.record.observeSessionToolCall',
+)(function* <T extends ToolResultLike>(input: {
 	env: Env
 	callerContext: McpCallerContext
 	tool: string
@@ -334,8 +368,8 @@ export async function observeSessionToolCall<T extends ToolResultLike>(input: {
 	searchTask?: () => string | null
 	packageNames?: ReadonlyArray<string>
 	run: () => Promise<T>
-}): Promise<T> {
-	let result = await input.run()
+}) {
+	let result = yield* legacy('observeSessionToolCall.run', input.run)
 	if (!scopeOf(input.callerContext)) return result
 	const structured = isRecord(result.structuredContent)
 		? result.structuredContent
@@ -351,9 +385,10 @@ export async function observeSessionToolCall<T extends ToolResultLike>(input: {
 	]
 	const stuckKind = result.isError === true ? classifyStuckKind(result) : null
 	let nudged = false
-	if (stuckKind && Array.isArray(result.content)) {
-		try {
-			const line = await sessionNudgeForFailure({
+	const content = result.content
+	if (stuckKind && Array.isArray(content)) {
+		yield* Effect.gen(function* () {
+			const line = yield* sessionNudgeForFailure({
 				env: input.env,
 				callerContext: input.callerContext,
 				tool: input.tool,
@@ -364,12 +399,16 @@ export async function observeSessionToolCall<T extends ToolResultLike>(input: {
 				nudged = true
 				result = {
 					...result,
-					content: [...result.content, { type: 'text', text: line }],
+					content: [...content, { type: 'text', text: line }],
 				}
 			}
-		} catch {
-			// A nudge is optional. The error goes out as it was.
-		}
+		}).pipe(
+			Effect.catchCause(() =>
+				Effect.gen(function* () {
+					// A nudge is optional. The error goes out as it was.
+				}),
+			),
+		)
 	}
 	const recorded = recordSessionCall({
 		env: input.env,
@@ -382,10 +421,19 @@ export async function observeSessionToolCall<T extends ToolResultLike>(input: {
 		stuckKind,
 		nudged,
 		pending: result.isError !== true && structured.inProgress === true,
-	}).catch((error: unknown) => {
-		console.warn('session-analytics-record-failed', String(error))
-	})
-	if (input.waitUntil) input.waitUntil(recorded)
-	else await recorded
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const failure = Cause.squash(cause)
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				console.warn('session-analytics-record-failed', String(error))
+			}),
+		),
+	)
+	if (input.waitUntil) input.waitUntil(runEdge(recorded))
+	else yield* recorded
 	return result
-}
+})

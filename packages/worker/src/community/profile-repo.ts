@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
+import * as Clock from 'effect/Clock'
 import { d1ContainsLikePattern } from '#worker/d1-like-pattern.ts'
 import { chunkArray } from '@kody-internal/shared/chunk.ts'
 import { utcSqliteTimestamp } from '@kody-internal/shared/date-keys.ts'
@@ -9,7 +12,6 @@ import type {
 	CommunityActivityEventType,
 	CommunityActivityItem,
 	ProfileVisibility,
-	PublicProfilePackageListRow,
 } from './types.ts'
 
 // D1 caps bound parameters per statement; 90 leaves headroom for fixed binds.
@@ -57,39 +59,47 @@ export function resolveCommunityDisplayName(input: {
 	return input.username
 }
 
-export async function getUserSocialRowByUsername(
-	db: D1Database,
-	username: string,
-): Promise<UserSocialRow | null> {
-	const row = await db
-		.prepare(
-			`SELECT ${userSocialSelectColumns}
+export const getUserSocialRowByUsername = Effect.fn(
+	'community.profile-repo.getUserSocialRowByUsername',
+)(function* (db: D1Database, username: string) {
+	const row = yield* d1(
+		'community.profile-repo.getUserSocialRowByUsername.first',
+		() =>
+			db
+				.prepare(
+					`SELECT ${userSocialSelectColumns}
 			FROM users
 			WHERE username = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(username)
-		.first<Record<string, unknown>>()
+				)
+				.bind(username)
+				.first<Record<string, unknown>>(),
+	)
 	return row ? mapUserSocialRow(row) : null
-}
+})
 
-export async function getUserSocialRowByStableId(
-	db: D1Database,
-	stableUserId: string,
-): Promise<UserSocialRow | null> {
+export const getUserSocialRowByStableId = Effect.fn(
+	'community.profile-repo.getUserSocialRowByStableId',
+)(function* (db: D1Database, stableUserId: string) {
 	const trimmed = stableUserId.trim()
 	if (!trimmed) return null
-	const row = await db
-		.prepare(
-			`SELECT ${userSocialSelectColumns}
+	const row = yield* d1(
+		'community.profile-repo.getUserSocialRowByStableId.first',
+		() =>
+			db
+				.prepare(
+					`SELECT ${userSocialSelectColumns}
 			FROM users
 			WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(trimmed)
-		.first<Record<string, unknown>>()
+				)
+				.bind(trimmed)
+				.first<Record<string, unknown>>(),
+	)
 	return row ? mapUserSocialRow(row) : null
-}
+})
 
-export async function updateUserProfileFields(
+export const updateUserProfileFields = Effect.fn(
+	'community.profile-repo.updateUserProfileFields',
+)(function* (
 	db: D1Database,
 	input: {
 		numericUserId: number
@@ -97,7 +107,7 @@ export async function updateUserProfileFields(
 		bio?: string | null
 		visibility?: ProfileVisibility
 	},
-): Promise<boolean> {
+) {
 	const assignments: Array<string> = []
 	const values: Array<unknown> = []
 
@@ -118,18 +128,24 @@ export async function updateUserProfileFields(
 	assignments.push('updated_at = ?')
 	values.push(utcSqliteTimestamp())
 
-	const result = await db
-		.prepare(
-			`UPDATE users
+	const result = yield* d1(
+		'community.profile-repo.updateUserProfileFields.run',
+		() =>
+			db
+				.prepare(
+					`UPDATE users
 			SET ${assignments.join(', ')}
 			WHERE id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(...values, input.numericUserId)
-		.run()
+				)
+				.bind(...values, input.numericUserId)
+				.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
-export async function insertCommunityActivityEvent(
+export const insertCommunityActivityEvent = Effect.fn(
+	'community.profile-repo.insertCommunityActivityEvent',
+)(function* (
 	db: D1Database,
 	input: {
 		id: string
@@ -138,42 +154,55 @@ export async function insertCommunityActivityEvent(
 		listingId: string
 		createdAt?: string
 	},
-): Promise<void> {
-	await db
-		.prepare(
-			`INSERT INTO community_activity_events (
+) {
+	const clock = yield* Clock.Clock
+
+	yield* d1('community.profile-repo.insertCommunityActivityEvent.run', () =>
+		db
+			.prepare(
+				`INSERT INTO community_activity_events (
 				id, actor_user_id, event_type, listing_id, created_at
 			) VALUES (?, ?, ?, ?, ?)`,
-		)
-		.bind(
-			input.id,
-			input.actorUserId,
-			input.eventType,
-			input.listingId,
-			input.createdAt ?? new Date().toISOString(),
-		)
-		.run()
-}
+			)
+			.bind(
+				input.id,
+				input.actorUserId,
+				input.eventType,
+				input.listingId,
+				input.createdAt ??
+					new Date(clock.currentTimeMillisUnsafe()).toISOString(),
+			)
+			.run(),
+	)
+})
 
-export async function deleteCommunityActivityEventsByListingId(
-	db: D1Database,
-	listingId: string,
-): Promise<void> {
-	await db
-		.prepare(`DELETE FROM community_activity_events WHERE listing_id = ?`)
-		.bind(listingId)
-		.run()
-}
+export const deleteCommunityActivityEventsByListingId = Effect.fn(
+	'community.profile-repo.deleteCommunityActivityEventsByListingId',
+)(function* (db: D1Database, listingId: string) {
+	yield* d1(
+		'community.profile-repo.deleteCommunityActivityEventsByListingId.run',
+		() =>
+			db
+				.prepare(`DELETE FROM community_activity_events WHERE listing_id = ?`)
+				.bind(listingId)
+				.run(),
+	)
+})
 
-export async function deleteCommunityActivityEventsByActor(
-	db: D1Database,
-	actorUserId: string,
-): Promise<void> {
-	await db
-		.prepare(`DELETE FROM community_activity_events WHERE actor_user_id = ?`)
-		.bind(actorUserId)
-		.run()
-}
+export const deleteCommunityActivityEventsByActor = Effect.fn(
+	'community.profile-repo.deleteCommunityActivityEventsByActor',
+)(function* (db: D1Database, actorUserId: string) {
+	yield* d1(
+		'community.profile-repo.deleteCommunityActivityEventsByActor.run',
+		() =>
+			db
+				.prepare(
+					`DELETE FROM community_activity_events WHERE actor_user_id = ?`,
+				)
+				.bind(actorUserId)
+				.run(),
+	)
+})
 
 function mapActivityRow(
 	row: Record<string, unknown>,
@@ -212,29 +241,34 @@ function compareActivityItems(
 	return left.actorUserId.localeCompare(right.actorUserId)
 }
 
-export async function listCommunityActivityForActors(
+export const listCommunityActivityForActors = Effect.fn(
+	'community.profile-repo.listCommunityActivityForActors',
+)(function* (
 	db: D1Database,
 	input: {
 		actorUserIds: Array<string>
 		limit: number
 		requirePublicActorProfile: boolean
 	},
-): Promise<Array<CommunityActivityItem>> {
+) {
 	if (input.actorUserIds.length === 0 || input.limit <= 0) return []
 
 	const publicProfileClause = input.requirePublicActorProfile
 		? `AND u.profile_visibility = 'public'`
 		: ''
 	const idChunks = chunkArray(input.actorUserIds, maxSqlBindingsPerChunk)
-	const chunkResults = await Promise.all(
-		idChunks.map(async (idChunk) => {
+	const chunkResults = yield* Effect.forEach(
+		idChunks,
+		Effect.fnUntraced(function* (idChunk: string[]) {
 			const placeholders = idChunk.map(() => '?').join(', ')
 			const items: Array<CommunityActivityItem> = []
 
-			const [storedRows, forkRows] = await Promise.all([
-				db
-					.prepare(
-						`SELECT e.event_type AS event_type, e.actor_user_id AS actor_user_id,
+			const [storedRows, forkRows] = yield* Effect.all(
+				[
+					d1('community.profile-repo.listCommunityActivityForActors.all', () =>
+						db
+							.prepare(
+								`SELECT e.event_type AS event_type, e.actor_user_id AS actor_user_id,
 							e.created_at AS created_at, l.id AS listing_id, l.name AS listing_name,
 							l.kody_id AS listing_kody_id, u.username, u.display_name,
 							u.avatar_key
@@ -244,12 +278,14 @@ export async function listCommunityActivityForActors(
 						WHERE e.actor_user_id IN (${placeholders})
 						ORDER BY e.created_at DESC
 						LIMIT ?`,
-					)
-					.bind(...idChunk, input.limit)
-					.all<Record<string, unknown>>(),
-				db
-					.prepare(
-						`SELECT 'listing_forked' AS event_type, f.forker_user_id AS actor_user_id,
+							)
+							.bind(...idChunk, input.limit)
+							.all<Record<string, unknown>>(),
+					),
+					d1('community.profile-repo.listCommunityActivityForActors.all', () =>
+						db
+							.prepare(
+								`SELECT 'listing_forked' AS event_type, f.forker_user_id AS actor_user_id,
 							f.created_at AS created_at, l.id AS listing_id, l.name AS listing_name,
 							l.kody_id AS listing_kody_id, u.username, u.display_name,
 							u.avatar_key
@@ -262,10 +298,13 @@ export async function listCommunityActivityForActors(
 						WHERE f.forker_user_id IN (${placeholders})
 						ORDER BY f.created_at DESC
 						LIMIT ?`,
-					)
-					.bind(...idChunk, input.limit)
-					.all<Record<string, unknown>>(),
-			])
+							)
+							.bind(...idChunk, input.limit)
+							.all<Record<string, unknown>>(),
+					),
+				],
+				{ concurrency: 'unbounded' },
+			)
 
 			for (const row of storedRows.results ?? []) {
 				const eventType = String(row['event_type'])
@@ -282,42 +321,49 @@ export async function listCommunityActivityForActors(
 			}
 			return items
 		}),
+		{ concurrency: 'unbounded' },
 	)
 
 	const items = chunkResults.flat()
 	items.sort(compareActivityItems)
 	return items.slice(0, input.limit)
-}
+})
 
-export async function countPublicSavedPackagesForUser(
-	db: D1Database,
-	userId: string,
-): Promise<number> {
-	const row = await db
-		.prepare(
-			`SELECT COUNT(*) AS count
+export const countPublicSavedPackagesForUser = Effect.fn(
+	'community.profile-repo.countPublicSavedPackagesForUser',
+)(function* (db: D1Database, userId: string) {
+	const row = yield* d1(
+		'community.profile-repo.countPublicSavedPackagesForUser.first',
+		() =>
+			db
+				.prepare(
+					`SELECT COUNT(*) AS count
 			FROM saved_packages
 			WHERE user_id = ? AND is_private = 0 AND hidden = 0${andLiveDeletedAtSql()}`,
-		)
-		.bind(userId)
-		.first<{ count: number }>()
+				)
+				.bind(userId)
+				.first<{ count: number }>(),
+	)
 	return Number(row?.count ?? 0)
-}
+})
 
-export async function countActiveListingsForOwner(
-	db: D1Database,
-	ownerUserId: string,
-): Promise<number> {
-	const row = await db
-		.prepare(
-			`SELECT COUNT(*) AS count
+export const countActiveListingsForOwner = Effect.fn(
+	'community.profile-repo.countActiveListingsForOwner',
+)(function* (db: D1Database, ownerUserId: string) {
+	const row = yield* d1(
+		'community.profile-repo.countActiveListingsForOwner.first',
+		() =>
+			db
+				.prepare(
+					`SELECT COUNT(*) AS count
 			FROM community_listings
 			WHERE owner_user_id = ? AND status = 'active'${andLiveDeletedAtSql()}`,
-		)
-		.bind(ownerUserId)
-		.first<{ count: number }>()
+				)
+				.bind(ownerUserId)
+				.first<{ count: number }>(),
+	)
 	return Number(row?.count ?? 0)
-}
+})
 
 const publicPackageSearchColumns = [
 	'name',
@@ -326,7 +372,9 @@ const publicPackageSearchColumns = [
 	'tags_json',
 ] as const
 
-export async function listPublicProfilePackages(
+export const listPublicProfilePackages = Effect.fn(
+	'community.profile-repo.listPublicProfilePackages',
+)(function* (
 	db: D1Database,
 	input: {
 		ownerStableUserId: string
@@ -335,7 +383,7 @@ export async function listPublicProfilePackages(
 		/** When true, include private and hidden packages (own-profile inventory). */
 		includePrivate?: boolean
 	},
-): Promise<Array<PublicProfilePackageListRow>> {
+) {
 	const conditions = input.includePrivate
 		? ['saved_packages.user_id = ?', 'saved_packages.deleted_at IS NULL']
 		: [
@@ -380,7 +428,10 @@ export async function listPublicProfilePackages(
 		input.limit == null
 			? statement.bind(...bindings)
 			: statement.bind(...bindings, input.limit)
-	const rows = await bound.all<Record<string, unknown>>()
+	const rows = yield* d1(
+		'community.profile-repo.listPublicProfilePackages.all',
+		() => bound.all<Record<string, unknown>>(),
+	)
 
 	const packages = (rows.results ?? []).map((row) => ({
 		packageId: String(row['id']),
@@ -424,9 +475,12 @@ export async function listPublicProfilePackages(
 	>()
 	for (const idChunk of chunkArray(packageIds, maxSqlBindingsPerChunk)) {
 		const placeholders = idChunk.map(() => '?').join(', ')
-		const listingRows = await db
-			.prepare(
-				`SELECT cl.id, cl.package_id, cl.kody_id, cl.published_at, cl.pinned_commit,
+		const listingRows = yield* d1(
+			'community.profile-repo.listPublicProfilePackages.all',
+			() =>
+				db
+					.prepare(
+						`SELECT cl.id, cl.package_id, cl.kody_id, cl.published_at, cl.pinned_commit,
 					es.published_commit AS source_published_commit
 				FROM community_listings AS cl
 				JOIN saved_packages AS sp
@@ -440,16 +494,17 @@ export async function listPublicProfilePackages(
 				WHERE cl.owner_user_id = ?
 					AND cl.status = 'active'
 					AND cl.package_id IN (${placeholders})${andLiveDeletedAtSql('cl')}${andLiveDeletedAtSql('sp')}${andLiveDeletedAtSql('es')}`,
-			)
-			.bind(input.ownerStableUserId, ...idChunk)
-			.all<{
-				id: string
-				package_id: string
-				kody_id: string | null
-				published_at: string
-				pinned_commit: string
-				source_published_commit: string | null
-			}>()
+					)
+					.bind(input.ownerStableUserId, ...idChunk)
+					.all<{
+						id: string
+						package_id: string
+						kody_id: string | null
+						published_at: string
+						pinned_commit: string
+						source_published_commit: string | null
+					}>(),
+		)
 		for (const listingRow of listingRows.results ?? []) {
 			listingByPackageId.set(listingRow.package_id, {
 				id: listingRow.id,
@@ -479,7 +534,7 @@ export async function listPublicProfilePackages(
 				listing?.sourcePublishedCommit ?? listing?.pinnedCommit ?? null,
 		}
 	})
-}
+})
 
 const publicRepoSearchColumns = ['name', 'description'] as const
 
@@ -487,7 +542,9 @@ const publicRepoSearchColumns = ['name', 'description'] as const
  * Plain repos (`user_repos`) for the repositories list. Same owner key and
  * private filter as {@link listPublicProfilePackages}; no community listing.
  */
-export async function listPublicProfileRepos(
+export const listPublicProfileRepos = Effect.fn(
+	'community.profile-repo.listPublicProfileRepos',
+)(function* (
 	db: D1Database,
 	input: {
 		ownerStableUserId: string
@@ -497,7 +554,7 @@ export async function listPublicProfileRepos(
 		/** When true, include private repos (own-profile / org inventory). */
 		includePrivate?: boolean
 	},
-): Promise<Array<PublicProfilePackageListRow>> {
+) {
 	const conditions = input.includePrivate
 		? ['user_repos.user_id = ?', 'user_repos.deleted_at IS NULL']
 		: [
@@ -544,7 +601,10 @@ export async function listPublicProfileRepos(
 		input.limit == null
 			? statement.bind(...bindings)
 			: statement.bind(...bindings, input.limit)
-	const rows = await bound.all<Record<string, unknown>>()
+	const rows = yield* d1(
+		'community.profile-repo.listPublicProfileRepos.all',
+		() => bound.all<Record<string, unknown>>(),
+	)
 
 	return (rows.results ?? []).map((row) => {
 		const leaf = String(row['name'])
@@ -576,31 +636,37 @@ export async function listPublicProfileRepos(
 			repoIconCommit: indexed ?? published,
 		}
 	})
-}
+})
 
-export async function countWebhooksByPackageId(
+export const countWebhooksByPackageId = Effect.fn(
+	'community.profile-repo.countWebhooksByPackageId',
+)(function* (
 	db: D1Database,
 	input: {
 		ownerStableUserId: string
 		packageIds: Array<string>
 	},
-): Promise<Map<string, number>> {
+) {
 	const counts = new Map<string, number>()
 	if (input.packageIds.length === 0) return counts
 	for (const idChunk of chunkArray(input.packageIds, maxSqlBindingsPerChunk)) {
 		const placeholders = idChunk.map(() => '?').join(', ')
-		const rows = await db
-			.prepare(
-				`SELECT package_id, COUNT(*) AS count
+		const rows = yield* d1(
+			'community.profile-repo.countWebhooksByPackageId.all',
+			() =>
+				db
+					.prepare(
+						`SELECT package_id, COUNT(*) AS count
 				FROM webhook_endpoints
 				WHERE user_id = ? AND package_id IN (${placeholders})${andLiveDeletedAtSql()}
 				GROUP BY package_id`,
-			)
-			.bind(input.ownerStableUserId, ...idChunk)
-			.all<{ package_id: string; count: number }>()
+					)
+					.bind(input.ownerStableUserId, ...idChunk)
+					.all<{ package_id: string; count: number }>(),
+		)
 		for (const row of rows.results ?? []) {
 			counts.set(String(row.package_id), Number(row.count ?? 0))
 		}
 	}
 	return counts
-}
+})

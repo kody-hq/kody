@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	defaultFeatureFlagAudience,
 	isFeatureFlagAudience,
@@ -46,89 +48,104 @@ export type FeatureFlagRepoOverride = {
 	updatedAt: string
 }
 
-async function readOwnerUser(
-	db: D1Database,
-	ownerId: string,
-): Promise<{
-	id: number
-	experimentsOptIn: boolean
-	personalOrgId: string | null
-} | null> {
-	const row = await db
-		.prepare(
-			`SELECT id, experiments_opt_in, personal_org_id FROM users
+const readOwnerUser = Effect.fn('feature-flags.repo-flags.readOwnerUser')(
+	function* (db: D1Database, ownerId: string) {
+		const row = yield* d1('feature-flags.repo-flags.readOwnerUser.first', () =>
+			db
+				.prepare(
+					`SELECT id, experiments_opt_in, personal_org_id FROM users
 			 WHERE (stable_user_id = ? OR personal_org_id = ?)${andLiveDeletedAtSql()}
 			 LIMIT 1`,
+				)
+				.bind(ownerId, ownerId)
+				.first<{
+					id: number
+					experiments_opt_in: number
+					personal_org_id: string | null
+				}>(),
 		)
-		.bind(ownerId, ownerId)
-		.first<{
+		if (!row) return null
+		return {
+			id: row.id,
+			experimentsOptIn: row.experiments_opt_in === 1,
+			personalOrgId: row.personal_org_id,
+		} satisfies {
 			id: number
-			experiments_opt_in: number
-			personal_org_id: string | null
-		}>()
-	if (!row) return null
-	return {
-		id: row.id,
-		experimentsOptIn: row.experiments_opt_in === 1,
-		personalOrgId: row.personal_org_id,
-	}
-}
+			experimentsOptIn: boolean
+			personalOrgId: string | null
+		} | null
+	},
+)
 
-export async function evaluateRepoFeatureFlag(
+export const evaluateRepoFeatureFlag = Effect.fn(
+	'feature-flags.repo-flags.evaluateRepoFeatureFlag',
+)(function* (
 	db: D1Database,
 	key: FeatureFlagKey,
 	subject: RepoFeatureFlagSubject,
-): Promise<RepoFeatureFlagEvaluation> {
-	const repoOverride = await db
-		.prepare(
-			`SELECT enabled FROM feature_flag_repo_overrides
+) {
+	const repoOverride = yield* d1(
+		'feature-flags.repo-flags.evaluateRepoFeatureFlag.first',
+		() =>
+			db
+				.prepare(
+					`SELECT enabled FROM feature_flag_repo_overrides
 			 WHERE flag_key = ? AND source_id = ?`,
-		)
-		.bind(key, subject.sourceId)
-		.first<{ enabled: number }>()
+				)
+				.bind(key, subject.sourceId)
+				.first<{ enabled: number }>(),
+	)
 	if (repoOverride) {
 		return {
 			enabled: repoOverride.enabled === 1,
 			source: 'override',
 			repoOverride: true,
-		}
+		} satisfies RepoFeatureFlagEvaluation
 	}
 
-	const owner = await readOwnerUser(db, subject.ownerId)
+	const owner = yield* readOwnerUser(db, subject.ownerId)
 	const userOverride = owner
-		? await db
-				.prepare(
-					`SELECT enabled FROM feature_flag_user_overrides
+		? yield* d1('feature-flags.repo-flags.evaluateRepoFeatureFlag.first', () =>
+				db
+					.prepare(
+						`SELECT enabled FROM feature_flag_user_overrides
 					 WHERE flag_key = ? AND user_id = ?`,
-				)
-				.bind(key, owner.id)
-				.first<{ enabled: number }>()
+					)
+					.bind(key, owner.id)
+					.first<{ enabled: number }>(),
+			)
 		: null
 	const repoOrgId = owner
 		? (owner.personalOrgId ?? subject.ownerId)
 		: subject.ownerId
 	const orgRow = userOverride
 		? null
-		: await db
-				.prepare(
-					`SELECT f.enabled FROM feature_flag_org_overrides f
+		: yield* d1('feature-flags.repo-flags.evaluateRepoFeatureFlag.first', () =>
+				db
+					.prepare(
+						`SELECT f.enabled FROM feature_flag_org_overrides f
 					 JOIN orgs o ON o.id = f.org_id${andActiveOrgSql('o')}
 					 WHERE f.flag_key = ? AND f.org_id = ?`,
-				)
-				.bind(key, repoOrgId)
-				.first<{ enabled: number }>()
-	const global = await db
-		.prepare(
-			`SELECT enabled, rollout_percent, audience
+					)
+					.bind(key, repoOrgId)
+					.first<{ enabled: number }>(),
+			)
+	const global = yield* d1(
+		'feature-flags.repo-flags.evaluateRepoFeatureFlag.first',
+		() =>
+			db
+				.prepare(
+					`SELECT enabled, rollout_percent, audience
 			 FROM feature_flags
 			 WHERE key = ?`,
-		)
-		.bind(key)
-		.first<{
-			enabled: number
-			rollout_percent: number | null
-			audience: string | null
-		}>()
+				)
+				.bind(key)
+				.first<{
+					enabled: number
+					rollout_percent: number | null
+					audience: string | null
+				}>(),
+	)
 
 	const evaluation = evaluateFlagState({
 		key,
@@ -148,10 +165,15 @@ export async function evaluateRepoFeatureFlag(
 		defaultAudience: getFeatureFlagDefaultAudience(key),
 		experimentsOptIn: owner?.experimentsOptIn ?? false,
 	})
-	return { ...evaluation, repoOverride: false }
-}
+	return {
+		...evaluation,
+		repoOverride: false,
+	} satisfies RepoFeatureFlagEvaluation
+})
 
-export async function setFeatureFlagRepoOverride(
+export const setFeatureFlagRepoOverride = Effect.fn(
+	'feature-flags.repo-flags.setFeatureFlagRepoOverride',
+)(function* (
 	db: D1Database,
 	input: {
 		key: FeatureFlagKey
@@ -159,62 +181,70 @@ export async function setFeatureFlagRepoOverride(
 		enabled: boolean
 		updatedByStableUserId: string | null
 	},
-): Promise<void> {
-	await db
-		.prepare(
-			`INSERT INTO feature_flag_repo_overrides
+) {
+	yield* d1('feature-flags.repo-flags.setFeatureFlagRepoOverride.run', () =>
+		db
+			.prepare(
+				`INSERT INTO feature_flag_repo_overrides
 				(flag_key, source_id, enabled, updated_by, updated_at)
 			 VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
 			 ON CONFLICT(flag_key, source_id) DO UPDATE SET
 				enabled = excluded.enabled,
 				updated_by = excluded.updated_by,
 				updated_at = CURRENT_TIMESTAMP`,
-		)
-		.bind(
-			input.key,
-			input.sourceId,
-			input.enabled ? 1 : 0,
-			input.updatedByStableUserId,
-		)
-		.run()
-}
+			)
+			.bind(
+				input.key,
+				input.sourceId,
+				input.enabled ? 1 : 0,
+				input.updatedByStableUserId,
+			)
+			.run(),
+	)
+})
 
-export async function clearFeatureFlagRepoOverride(
-	db: D1Database,
-	input: { key: FeatureFlagKey; sourceId: string },
-): Promise<boolean> {
-	const result = await db
-		.prepare(
-			`DELETE FROM feature_flag_repo_overrides
+export const clearFeatureFlagRepoOverride = Effect.fn(
+	'feature-flags.repo-flags.clearFeatureFlagRepoOverride',
+)(function* (db: D1Database, input: { key: FeatureFlagKey; sourceId: string }) {
+	const result = yield* d1(
+		'feature-flags.repo-flags.clearFeatureFlagRepoOverride.run',
+		() =>
+			db
+				.prepare(
+					`DELETE FROM feature_flag_repo_overrides
 			 WHERE flag_key = ? AND source_id = ?`,
-		)
-		.bind(input.key, input.sourceId)
-		.run()
+				)
+				.bind(input.key, input.sourceId)
+				.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
-export async function listFeatureFlagRepoOverrides(
-	db: D1Database,
-	key: FeatureFlagKey,
-): Promise<Array<FeatureFlagRepoOverride>> {
-	const result = await db
-		.prepare(
-			`SELECT source_id, enabled, updated_by, updated_at
+export const listFeatureFlagRepoOverrides = Effect.fn(
+	'feature-flags.repo-flags.listFeatureFlagRepoOverrides',
+)(function* (db: D1Database, key: FeatureFlagKey) {
+	const result = yield* d1(
+		'feature-flags.repo-flags.listFeatureFlagRepoOverrides.all',
+		() =>
+			db
+				.prepare(
+					`SELECT source_id, enabled, updated_by, updated_at
 			 FROM feature_flag_repo_overrides
 			 WHERE flag_key = ?
 			 ORDER BY updated_at DESC, source_id ASC`,
-		)
-		.bind(key)
-		.all<{
-			source_id: string
-			enabled: number
-			updated_by: string | null
-			updated_at: string
-		}>()
+				)
+				.bind(key)
+				.all<{
+					source_id: string
+					enabled: number
+					updated_by: string | null
+					updated_at: string
+				}>(),
+	)
 	return (result.results ?? []).map((row) => ({
 		sourceId: row.source_id,
 		enabled: row.enabled === 1,
 		updatedByStableUserId: row.updated_by,
 		updatedAt: row.updated_at,
 	}))
-}
+})

@@ -1,3 +1,9 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import {
+	OutboundCallError,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { listingNeedsRepublish } from '#worker/community/listing-needs-republish.ts'
 import { getCommunityListingByOwnerAndPackage } from '#worker/community/repo.ts'
@@ -12,30 +18,39 @@ import { publishCommunityListing } from '#worker/community/service.ts'
  * Best-effort: callers must not unwind a successful runtime publish when this
  * rejects.
  */
-export async function syncActiveCommunityListingToPublishedCommit(input: {
+export const syncActiveCommunityListingToPublishedCommit = Effect.fn(
+	'community.sync-active-community-listing.syncActiveCommunityListingToPublishedCommit',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	ownerUserId: OwnerId | string
 	packageId: string
 	publishedCommit: string
 	actorUserId?: string
-}): Promise<'synced' | 'skipped'> {
+}) {
 	if (typeof input.env.APP_DB?.prepare !== 'function') return 'skipped'
-	let listing: Awaited<
-		ReturnType<typeof getCommunityListingByOwnerAndPackage>
-	> | null = null
-	try {
-		listing = await getCommunityListingByOwnerAndPackage(input.env.APP_DB, {
+	const listing = yield* getCommunityListingByOwnerAndPackage(
+		input.env.APP_DB,
+		{
 			ownerUserId: input.ownerUserId,
 			packageId: input.packageId,
-		})
-	} catch (error) {
-		console.warn(
-			`[listing-auto-follow] lookup failed for ${input.packageId}:`,
-			error instanceof Error ? error.message : error,
-		)
-		return 'skipped'
-	}
+		},
+	).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const failure = Cause.squash(cause)
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				console.warn(
+					`[listing-auto-follow] lookup failed for ${input.packageId}:`,
+					error instanceof Error ? error.message : error,
+				)
+				return null
+			}),
+		),
+	)
 	if (!listing || listing.status !== 'active') return 'skipped'
 	if (
 		!listingNeedsRepublish({
@@ -45,7 +60,7 @@ export async function syncActiveCommunityListingToPublishedCommit(input: {
 	) {
 		return 'skipped'
 	}
-	await publishCommunityListing({
+	yield* publishCommunityListing({
 		env: input.env,
 		baseUrl: input.baseUrl,
 		userId: input.ownerUserId as OwnerId,
@@ -53,4 +68,4 @@ export async function syncActiveCommunityListingToPublishedCommit(input: {
 		packageId: input.packageId,
 	})
 	return 'synced'
-}
+})

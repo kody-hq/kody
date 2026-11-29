@@ -1,8 +1,5 @@
-/**
- * Picks a general work category for a session. The task description is read
- * once here, sent to Workers AI, and never stored or logged. Only a category
- * id leaves this module.
- */
+import * as Effect from 'effect/Effect'
+import { d1, outbound } from '@kody-internal/shared/effect/outbound.ts'
 export const sessionCategoryModel = '@cf/cloudflare/clairic-flash'
 export const sessionCategoryJudgeModel = '@cf/cloudflare/clef-flash'
 export const maxCategoryNameAttempts = 3
@@ -87,106 +84,138 @@ export function categoryNamePassesPrecheck(name: string) {
 	return words.every((word) => /^[a-z]{2,16}$/.test(word))
 }
 
-async function loadActiveCategories(db: D1Database) {
-	const rows = await db
-		.prepare(
-			`SELECT id, name FROM session_analytics_categories
+const loadActiveCategories = Effect.fn(
+	'session-analytics.labeler.loadActiveCategories',
+)(function* (db: D1Database) {
+	const rows = yield* d1(
+		'session-analytics.labeler.loadActiveCategories.all',
+		() =>
+			db
+				.prepare(
+					`SELECT id, name FROM session_analytics_categories
 			 WHERE status = 'active' ORDER BY created_at, name LIMIT ?`,
-		)
-		.bind(maxActiveCategories)
-		.all<SessionCategory>()
+				)
+				.bind(maxActiveCategories)
+				.all<SessionCategory>(),
+	)
 	return rows.results
-}
+})
 
-async function ensureCategory(db: D1Database, name: string, now: Date) {
-	await db
-		.prepare(
-			`INSERT INTO session_analytics_categories (id, name, created_at)
+const ensureCategory = Effect.fn('session-analytics.labeler.ensureCategory')(
+	function* (db: D1Database, name: string, now: Date) {
+		yield* d1('session-analytics.labeler.ensureCategory.run', () =>
+			db
+				.prepare(
+					`INSERT INTO session_analytics_categories (id, name, created_at)
 			 VALUES (?, ?, ?) ON CONFLICT (name) DO NOTHING`,
+				)
+				.bind(crypto.randomUUID(), name, now.toISOString())
+				.run(),
 		)
-		.bind(crypto.randomUUID(), name, now.toISOString())
-		.run()
-	const row = await db
-		.prepare(
-			`SELECT id, status, merged_into FROM session_analytics_categories WHERE name = ?`,
+		const row = yield* d1(
+			'session-analytics.labeler.ensureCategory.first',
+			() =>
+				db
+					.prepare(
+						`SELECT id, status, merged_into FROM session_analytics_categories WHERE name = ?`,
+					)
+					.bind(name)
+					.first<{ id: string; status: string; merged_into: string | null }>(),
 		)
-		.bind(name)
-		.first<{ id: string; status: string; merged_into: string | null }>()
-	if (!row || row.status === 'retired') return null
-	return row.status === 'merged' ? row.merged_into : row.id
-}
+		if (!row || row.status === 'retired') return null
+		return row.status === 'merged' ? row.merged_into : row.id
+	},
+)
 
-async function chooseCategory(
-	ai: SessionAiRunner,
-	input: { task: string; names: ReadonlyArray<string>; rejected: number },
-) {
-	const raw = await ai(sessionCategoryModel, {
-		state: input.task,
-		fields: {
-			category: {
-				type: 'enum',
-				enum: [...input.names, newCategoryChoice],
-				instructions: `The general kind of work described. Choose "${newCategoryChoice}" only when no option fits.`,
-			},
-			new_category: {
-				type: 'text',
-				knowledge: true,
-				nullable: true,
-				maxLength: 40,
-				instructions:
-					input.rejected === 0
-						? 'A new general category for this kind of work: two or three plain lowercase English words, a verb then a noun, such as "connect service". Never include a name of a person, company, product, project, file, or place.'
-						: 'A more general category for this kind of work: two plain lowercase English words, a common verb then a common noun, such as "manage files". The previous answer was too specific. Use no names at all.',
-			},
-		},
-	})
-	const answers = readAnswers(raw)
-	if (!answers) throw new Error('category model returned no answers')
-	const category = isRecord(answers.category) ? answers.category.value : null
-	const proposed = isRecord(answers.new_category)
-		? answers.new_category.value
-		: null
-	return {
-		category: typeof category === 'string' ? category : null,
-		proposed: typeof proposed === 'string' ? proposed : null,
-	}
-}
+const chooseCategory = Effect.fn('session-analytics.labeler.chooseCategory')(
+	function* (
+		ai: SessionAiRunner,
+		input: { task: string; names: ReadonlyArray<string>; rejected: number },
+	) {
+		const raw = yield* outbound(
+			'session-analytics.labeler.chooseCategory.ai',
+			() =>
+				ai(sessionCategoryModel, {
+					state: input.task,
+					fields: {
+						category: {
+							type: 'enum',
+							enum: [...input.names, newCategoryChoice],
+							instructions: `The general kind of work described. Choose "${newCategoryChoice}" only when no option fits.`,
+						},
+						new_category: {
+							type: 'text',
+							knowledge: true,
+							nullable: true,
+							maxLength: 40,
+							instructions:
+								input.rejected === 0
+									? 'A new general category for this kind of work: two or three plain lowercase English words, a verb then a noun, such as "connect service". Never include a name of a person, company, product, project, file, or place.'
+									: 'A more general category for this kind of work: two plain lowercase English words, a common verb then a common noun, such as "manage files". The previous answer was too specific. Use no names at all.',
+						},
+					},
+				}),
+			{ timeout: '30 seconds' },
+		)
+		const answers = readAnswers(raw)
+		if (!answers)
+			return yield* Effect.fail(new Error('category model returned no answers'))
+		const category = isRecord(answers.category) ? answers.category.value : null
+		const proposed = isRecord(answers.new_category)
+			? answers.new_category.value
+			: null
+		return {
+			category: typeof category === 'string' ? category : null,
+			proposed: typeof proposed === 'string' ? proposed : null,
+		}
+	},
+)
 
 /** The judge sees only the proposed name, never the task description. */
-async function judgeSaysUserData(ai: SessionAiRunner, name: string) {
-	const raw = await ai(sessionCategoryJudgeModel, {
-		state: { name },
-		questions: {
-			user_data: {
-				type: 'noul',
-				instructions:
-					'Does state.name contain the name of a person, company, product, project, file, place, or any other identifying detail, rather than only generic words for a kind of work?',
-			},
-		},
-	})
+const judgeSaysUserData = Effect.fn(
+	'session-analytics.labeler.judgeSaysUserData',
+)(function* (ai: SessionAiRunner, name: string) {
+	const raw = yield* outbound(
+		'session-analytics.labeler.judgeSaysUserData.ai',
+		() =>
+			ai(sessionCategoryJudgeModel, {
+				state: { name },
+				questions: {
+					user_data: {
+						type: 'noul',
+						instructions:
+							'Does state.name contain the name of a person, company, product, project, file, place, or any other identifying detail, rather than only generic words for a kind of work?',
+					},
+				},
+			}),
+		{ timeout: '30 seconds' },
+	)
 	const answers = readAnswers(raw)
 	const answer =
 		answers && isRecord(answers.user_data) ? answers.user_data : null
 	const noul = answer ? answer.noul : null
-	if (typeof noul !== 'number') throw new Error('judge returned no answer')
+	if (typeof noul !== 'number')
+		return yield* Effect.fail(new Error('judge returned no answer'))
 	return noul > judgeRejectAbove
-}
+})
 
 /**
  * Category id for a task description, or null for uncategorized. A proposed
  * new name must pass the shape check and then the judge; a rejected name is
  * regenerated, up to three attempts. Every failure ends as uncategorized.
  */
-export async function labelSessionCategory(input: {
+export const labelSessionCategory = Effect.fn(
+	'session-analytics.labeler.labelSessionCategory',
+)(function* (input: {
 	db: D1Database
 	ai: SessionAiRunner
 	task: string
 	now: Date
-}): Promise<{ categoryId: string | null; stats: LabelStats }> {
+}) {
 	const stats = emptyStats()
 	stats.labeled = 1
-	try {
-		const active = await loadActiveCategories(input.db)
+	return yield* Effect.gen(function* () {
+		const active = yield* loadActiveCategories(input.db)
 		const known = new Map(
 			active.map((category) => [category.name, category.id]),
 		)
@@ -194,7 +223,7 @@ export async function labelSessionCategory(input: {
 			...new Set([...seedSessionCategories, ...active.map((c) => c.name)]),
 		]
 		for (let attempt = 0; attempt < maxCategoryNameAttempts; attempt++) {
-			const choice = await chooseCategory(input.ai, {
+			const choice = yield* chooseCategory(input.ai, {
 				task: input.task,
 				names,
 				rejected: attempt,
@@ -207,8 +236,11 @@ export async function labelSessionCategory(input: {
 				stats.reused = 1
 				const categoryId =
 					known.get(choice.category) ??
-					(await ensureCategory(input.db, choice.category, input.now))
-				return { categoryId, stats }
+					(yield* ensureCategory(input.db, choice.category, input.now))
+				return { categoryId, stats } satisfies {
+					categoryId: string | null
+					stats: LabelStats
+				}
 			}
 			if (attempt === 0) stats.proposedPasses = 1
 			stats.proposals += 1
@@ -219,34 +251,46 @@ export async function labelSessionCategory(input: {
 			}
 			if (known.has(name)) {
 				stats.accepted = 1
-				return { categoryId: known.get(name) ?? null, stats }
+				return { categoryId: known.get(name) ?? null, stats } satisfies {
+					categoryId: string | null
+					stats: LabelStats
+				}
 			}
-			if (await judgeSaysUserData(input.ai, name)) {
+			if (yield* judgeSaysUserData(input.ai, name)) {
 				stats.rejectedJudge += 1
 				continue
 			}
 			stats.accepted = 1
 			return {
-				categoryId: await ensureCategory(input.db, name, input.now),
+				categoryId: yield* ensureCategory(input.db, name, input.now),
 				stats,
-			}
+			} satisfies { categoryId: string | null; stats: LabelStats }
 		}
 		stats.failedThreeAttempts = 1
-		return { categoryId: null, stats }
-	} catch {
-		stats.modelFailed = 1
-		return { categoryId: null, stats }
-	}
-}
+		return { categoryId: null, stats } satisfies {
+			categoryId: string | null
+			stats: LabelStats
+		}
+	}).pipe(
+		Effect.catchCause(() =>
+			Effect.sync(() => {
+				stats.modelFailed = 1
+				return { categoryId: null, stats } satisfies {
+					categoryId: string | null
+					stats: LabelStats
+				}
+			}),
+		),
+	)
+})
 
-export async function recordLabelStats(
-	db: D1Database,
-	stats: LabelStats,
-	now: Date,
-) {
-	await db
-		.prepare(
-			`INSERT INTO session_analytics_label_stats (
+export const recordLabelStats = Effect.fn(
+	'session-analytics.labeler.recordLabelStats',
+)(function* (db: D1Database, stats: LabelStats, now: Date) {
+	yield* d1('session-analytics.labeler.recordLabelStats.run', () =>
+		db
+			.prepare(
+				`INSERT INTO session_analytics_label_stats (
 				day, labeled, reused, proposed_passes, proposals, rejected_precheck,
 				rejected_judge, accepted, failed_three_attempts, model_failed
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -260,18 +304,19 @@ export async function recordLabelStats(
 				accepted = accepted + excluded.accepted,
 				failed_three_attempts = failed_three_attempts + excluded.failed_three_attempts,
 				model_failed = model_failed + excluded.model_failed`,
-		)
-		.bind(
-			now.toISOString().slice(0, 10),
-			stats.labeled,
-			stats.reused,
-			stats.proposedPasses,
-			stats.proposals,
-			stats.rejectedPrecheck,
-			stats.rejectedJudge,
-			stats.accepted,
-			stats.failedThreeAttempts,
-			stats.modelFailed,
-		)
-		.run()
-}
+			)
+			.bind(
+				now.toISOString().slice(0, 10),
+				stats.labeled,
+				stats.reused,
+				stats.proposedPasses,
+				stats.proposals,
+				stats.rejectedPrecheck,
+				stats.rejectedJudge,
+				stats.accepted,
+				stats.failedThreeAttempts,
+				stats.modelFailed,
+			)
+			.run(),
+	)
+})
