@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
 import { testAccountConnectionsApiHandler } from '#app/handlers/account-connections.test-support.ts'
@@ -35,7 +36,9 @@ import type { DatabaseSync } from 'node:sqlite'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 const lifecycleMocks = vi.hoisted(() => ({
-	scheduleUserCreatedEvent: vi.fn(),
+	scheduleUserCreatedEvent: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 	scheduleGuestClaimedEvent: vi.fn(),
 	scheduleFounderWelcomeEmail: vi.fn(),
 }))
@@ -48,7 +51,9 @@ vi.mock('#app/founder-welcome-email.ts', () => ({
 vi.mock('#worker/identity/schedule-user-lifecycle-event.ts', () => ({
 	scheduleUserCreatedEvent: (...args: Array<unknown>) =>
 		lifecycleMocks.scheduleUserCreatedEvent(...args),
-	scheduleUserDeletedEvent: vi.fn(),
+	scheduleUserDeletedEvent: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 	scheduleGuestClaimedEvent: (...args: Array<unknown>) =>
 		lifecycleMocks.scheduleGuestClaimedEvent(...args),
 }))

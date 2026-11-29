@@ -21,7 +21,12 @@ const mockSendCloudflareEmail = vi.fn(
 
 const deferredWork = vi.hoisted(() => new Array<Promise<unknown>>())
 const mockRecordMarketingVerifiedAccount = vi.hoisted(() =>
-	vi.fn(async () => {}),
+	vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => {},
+			catch: (error) => error as never,
+		}),
+	),
 )
 
 vi.mock('cloudflare:workers', async (importOriginal) => {

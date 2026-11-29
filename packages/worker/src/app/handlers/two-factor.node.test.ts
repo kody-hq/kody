@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	createAuthCookie,
@@ -31,8 +32,12 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 
 vi.mock('#worker/identity/schedule-user-lifecycle-event.ts', () => ({
-	scheduleUserCreatedEvent: vi.fn(),
-	scheduleUserDeletedEvent: vi.fn(),
+	scheduleUserCreatedEvent: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	scheduleUserDeletedEvent: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 const { createAuthHandler } = await import('#app/handlers/auth.ts')

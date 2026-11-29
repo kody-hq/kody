@@ -6,7 +6,9 @@ import type * as signupWelcomeCredits from '#worker/billing/signup-welcome-credi
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
 const lifecycleMocks = vi.hoisted(() => ({
-	scheduleUserCreatedEvent: vi.fn(),
+	scheduleUserCreatedEvent: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 const welcomeCreditMocks = vi.hoisted(() => ({
@@ -28,7 +30,9 @@ const welcomeCreditMocks = vi.hoisted(() => ({
 vi.mock('#worker/identity/schedule-user-lifecycle-event.ts', () => ({
 	scheduleUserCreatedEvent: (...args: Array<unknown>) =>
 		lifecycleMocks.scheduleUserCreatedEvent(...args),
-	scheduleUserDeletedEvent: vi.fn(),
+	scheduleUserDeletedEvent: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#worker/billing/signup-welcome-credits.ts', () => ({

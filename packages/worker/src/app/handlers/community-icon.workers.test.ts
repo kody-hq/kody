@@ -14,9 +14,15 @@ import {
 } from './community-icon.ts'
 
 const mocks = vi.hoisted(() => ({
-	getCommunityIconObject: vi.fn(),
-	getCommunityListingById: vi.fn(),
-	renderCommunityIconFallbackPng: vi.fn(),
+	getCommunityIconObject: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	getCommunityListingById: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	renderCommunityIconFallbackPng: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#worker/community/community-icon.ts', async (importOriginal) => {
@@ -125,14 +131,12 @@ test('a cached community icon is served without D1, KV, or R2 reads', async () =
 	mocks.getCommunityListingById
 		.mockReset()
 		.mockReturnValue(Effect.succeed(listing))
-	mocks.getCommunityIconObject
-		.mockReset()
-		.mockImplementation(() =>
-			Effect.tryPromise({
-				try: async () => iconObject(),
-				catch: (error) => error as never,
-			}),
-		)
+	mocks.getCommunityIconObject.mockReset().mockImplementation(() =>
+		Effect.tryPromise({
+			try: async () => iconObject(),
+			catch: (error) => error as never,
+		}),
+	)
 
 	const miss = await requestIcon(
 		{ APP_BASE_URL: origin } as unknown as Env,
@@ -191,7 +195,7 @@ test('fallback icons and 404s are never stored', async () => {
 		.mockReturnValue(Effect.succeed(listing))
 	mocks.getCommunityIconObject
 		.mockReset()
-		.mockReturnValue(Effect.fail(new Error('R2 unavailable')))
+		.mockReturnValue(Effect.fail(new Error('R2 unavailable')) as never)
 	mocks.renderCommunityIconFallbackPng
 		.mockReset()
 		.mockReturnValue(Effect.succeed(Uint8Array.from([0x89, 0x50, 0x4e, 0x47])))

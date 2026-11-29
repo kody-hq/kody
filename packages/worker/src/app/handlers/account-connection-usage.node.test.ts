@@ -14,7 +14,9 @@ import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
+	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 	loadConnectionUsage: vi.fn((input: Record<string, unknown>) =>
 		Effect.tryPromise({
 			try: async () => ({

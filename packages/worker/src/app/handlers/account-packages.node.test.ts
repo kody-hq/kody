@@ -151,7 +151,9 @@ const mockModule = vi.hoisted(() => {
 		getCommunityListingByOwnerAndPackage: vi.fn<
 			typeof communityRepo.getCommunityListingByOwnerAndPackage
 		>(() => Effect.succeed(null)),
-		requireAuthenticatedPageUser: vi.fn(),
+		requireAuthenticatedPageUser: vi.fn<(...args: Array<any>) => any>(() =>
+			Effect.succeed(undefined),
+		),
 	}
 })
 

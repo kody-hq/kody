@@ -7,9 +7,15 @@ import type * as CommunityIconModule from '#worker/community/community-icon.ts'
 import type { CommunityListingRecord } from '#worker/community/types.ts'
 
 const mocks = vi.hoisted(() => ({
-	getCommunityIconObject: vi.fn(),
-	getCommunityListingById: vi.fn(),
-	renderCommunityIconFallbackPng: vi.fn(),
+	getCommunityIconObject: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	getCommunityListingById: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	renderCommunityIconFallbackPng: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#worker/community/community-icon.ts', async (importOriginal) => {
@@ -113,7 +119,7 @@ test('community icon handler rejects stale commit URLs and degrades to a safe fa
 	expect((await callHandler('old-commit')).status).toBe(404)
 
 	mocks.getCommunityIconObject.mockReturnValue(
-		Effect.fail(new Error('Artifacts unavailable')),
+		Effect.fail(new Error('Artifacts unavailable')) as never,
 	)
 	const fallbackPng = Uint8Array.from([0x89, 0x50, 0x4e, 0x47])
 	mocks.renderCommunityIconFallbackPng.mockReturnValue(
@@ -129,7 +135,7 @@ test('community icon handler rejects stale commit URLs and degrades to a safe fa
 	expect(new Uint8Array(await response.arrayBuffer())).toEqual(fallbackPng)
 
 	mocks.renderCommunityIconFallbackPng.mockReturnValue(
-		Effect.fail(new Error('Renderer unavailable')),
+		Effect.fail(new Error('Renderer unavailable')) as never,
 	)
 	const lastResortResponse = await callHandler()
 	expect(lastResortResponse.headers.get('Content-Type')).toBe(

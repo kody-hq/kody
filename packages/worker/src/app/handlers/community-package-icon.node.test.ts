@@ -7,15 +7,33 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { createCommunityPackageIconHandler } from './community-package-icon.ts'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
-	resolvePackagePageUrl: vi.fn(),
-	getCommunityListingById: vi.fn(),
-	getEntitySourceById: vi.fn(),
-	readEntitySourceById: vi.fn(),
-	getEntitySourceByEntity: vi.fn(),
-	findPublicOwnerIdentityByHandle: vi.fn(),
-	getUserRepoByName: vi.fn(),
-	serveIdentityIcon: vi.fn(),
+	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	resolvePackagePageUrl: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	getCommunityListingById: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	getEntitySourceById: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	readEntitySourceById: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	getEntitySourceByEntity: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	findPublicOwnerIdentityByHandle: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	getUserRepoByName: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	serveIdentityIcon: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({

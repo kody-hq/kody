@@ -34,7 +34,9 @@ vi.mock('#worker/newsletter/consent-outbox.ts', () => ({
 }))
 
 vi.mock('#app/email-verification.ts', () => ({
-	verifyEmailToken: vi.fn(),
+	verifyEmailToken: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#app/founder-welcome-email.ts', () => ({

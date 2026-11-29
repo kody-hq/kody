@@ -5,7 +5,9 @@ import { expect, test, vi } from 'vitest'
 import type { PermissionString, RoleName } from '#universal/permissions.ts'
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
+	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({

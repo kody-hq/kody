@@ -3,9 +3,9 @@ import * as Effect from 'effect/Effect'
 import { beforeEach, expect, test, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
 	scope: vi.fn(),
-	create: vi.fn(),
-	revoke: vi.fn(),
-	list: vi.fn(),
+	create: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
+	revoke: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
+	list: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
 }))
 vi.mock('#app/handlers/package-collaborators.ts', () => ({
 	loadCollaboratorsScope: (...args: Array<unknown>) =>
@@ -47,8 +47,12 @@ beforeEach(() => {
 		kind: 'ready',
 		scope: { org: { id: 'org' }, savedPackage: { id: 'package' } },
 	})
-	mocks.create.mockResolvedValue({ id: 'link', expiresAt: null, maxUses: 1 })
-	mocks.list.mockRejectedValue(new Error('List read unavailable'))
+	mocks.create.mockReturnValue(
+		Effect.succeed({ id: 'link', expiresAt: null, maxUses: 1 }),
+	)
+	mocks.list.mockReturnValue(
+		Effect.fail(new Error('List read unavailable')) as never,
+	)
 })
 test('accepted creation returns its one-time link without a postwrite list read', async () => {
 	const result = await runEdge(createPackageInviteLink(input))

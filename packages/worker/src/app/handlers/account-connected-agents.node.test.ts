@@ -29,7 +29,9 @@ const userOneSession: AuthSession = {
 }
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
+	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({

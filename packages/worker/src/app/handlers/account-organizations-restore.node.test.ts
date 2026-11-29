@@ -1,9 +1,10 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
-	lookup: vi.fn(),
-	restore: vi.fn(),
-	create: vi.fn(),
+	lookup: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
+	restore: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
+	create: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
 }))
 vi.mock('#worker/orgs/soft-delete.ts', async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
@@ -15,7 +16,9 @@ vi.mock('#worker/orgs/create-organization.ts', () => ({
 }))
 vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
-	authorize: vi.fn(),
+	authorize: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 vi.mock('#worker/orgs/org-audit.ts', () => ({
 	orgAuditWriterFromRequest: () => ({}),
@@ -31,15 +34,17 @@ const user = {
 	request: {},
 } as unknown as Parameters<typeof restoreWebsiteOrganization>[0]['user']
 test('website restore resolves a reserved handle against the signed-in Owner before restoring that org', async () => {
-	state.lookup.mockResolvedValueOnce(null)
+	state.lookup.mockReturnValueOnce(Effect.succeed(null))
 	await expect(
 		runEdge(restoreWebsiteOrganization({ env, user, orgSlug: 'private-team' })),
 	).rejects.toThrow('not available to restore')
 	expect(state.restore).not.toHaveBeenCalled()
-	state.lookup.mockResolvedValueOnce({
-		orgId: 'deleted-team',
-		slug: 'reserved-team',
-	})
+	state.lookup.mockReturnValueOnce(
+		Effect.succeed({
+			orgId: 'deleted-team',
+			slug: 'reserved-team',
+		}),
+	)
 	expect(
 		await runEdge(
 			restoreWebsiteOrganization({ env, user, orgSlug: 'Reserved-Team' }),
@@ -58,21 +63,27 @@ test('website restore resolves a reserved handle against the signed-in Owner bef
 	})
 })
 test('restore races fail safely and creation offers restore only for an authorized reserved handle', async () => {
-	state.lookup.mockResolvedValueOnce({
-		orgId: 'deleted-team',
-		slug: 'reserved-team',
-	})
-	state.restore.mockRejectedValueOnce(new Error('org_restore_race'))
+	state.lookup.mockReturnValueOnce(
+		Effect.succeed({
+			orgId: 'deleted-team',
+			slug: 'reserved-team',
+		}),
+	)
+	state.restore.mockReturnValueOnce(
+		Effect.fail(new Error('org_restore_race')) as never,
+	)
 	await expect(
 		runEdge(
 			restoreWebsiteOrganization({ env, user, orgSlug: 'reserved-team' }),
 		),
 	).rejects.toThrow('already restored')
-	state.create.mockResolvedValueOnce({
-		ok: false,
-		error: 'Restore this organization instead.',
-		restorableSlug: 'reserved-team',
-	})
+	state.create.mockReturnValueOnce(
+		Effect.succeed({
+			ok: false,
+			error: 'Restore this organization instead.',
+			restorableSlug: 'reserved-team',
+		}),
+	)
 	expect(
 		await runEdge(
 			createWebsiteOrganization({
@@ -87,10 +98,12 @@ test('restore races fail safely and creation offers restore only for an authoriz
 		error: 'Restore this organization instead.',
 		restorableSlug: 'reserved-team',
 	})
-	state.create.mockResolvedValueOnce({
-		ok: false,
-		error: 'That name is taken.',
-	})
+	state.create.mockReturnValueOnce(
+		Effect.succeed({
+			ok: false,
+			error: 'That name is taken.',
+		}),
+	)
 	await expect(
 		runEdge(
 			createWebsiteOrganization({

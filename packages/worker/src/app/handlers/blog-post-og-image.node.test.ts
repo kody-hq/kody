@@ -4,7 +4,9 @@ import { listBlogPosts } from '#worker/blog/catalog.ts'
 import { createBlogPostOgImageHandler } from './blog.ts'
 
 const mocks = vi.hoisted(() => ({
-	renderBlogPostOgImage: vi.fn(),
+	renderBlogPostOgImage: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#worker/blog/og-image.ts', () => ({

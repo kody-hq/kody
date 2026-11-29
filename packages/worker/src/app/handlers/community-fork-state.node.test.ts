@@ -11,8 +11,12 @@ import {
 } from '#worker/community/fork-claims.ts'
 
 const mocks = vi.hoisted(() => ({
-	findExistingCommunityFork: vi.fn(),
-	getSavedPackageById: vi.fn(),
+	findExistingCommunityFork: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	getSavedPackageById: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 	getPackageScopeByUserId: vi.fn(() =>
 		Effect.tryPromise({
 			try: async () => 'viewer',

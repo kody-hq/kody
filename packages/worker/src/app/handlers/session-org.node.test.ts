@@ -4,7 +4,12 @@ import type * as AuthSession from '#app/auth-session.ts'
 import { createSessionHandler } from '#app/handlers/session.ts'
 
 const loadSessionInfo = vi.hoisted(() =>
-	vi.fn(async () => ({ session: { username: 'kent' }, setCookie: null })),
+	vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => ({ session: { username: 'kent' }, setCookie: null }),
+			catch: (error) => error as never,
+		}),
+	),
 )
 
 vi.mock('#app/session-info.ts', () => ({ loadSessionInfo }))

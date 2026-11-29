@@ -11,7 +11,9 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
+	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 	loadOrgCreditsData: vi.fn((input: Record<string, unknown>) =>
 		Effect.tryPromise({
 			try: async () => ({
@@ -168,7 +170,13 @@ function signInAs(person: Person | null) {
 			}),
 		} satisfies AuthenticatedAppUser
 	}
-	mocks.readAuthenticatedAppUser.mockImplementation(sign)
+	mocks.readAuthenticatedAppUser.mockImplementation(
+		(...args: Parameters<typeof sign>) =>
+			Effect.tryPromise({
+				try: () => sign(...args),
+				catch: (error) => error as never,
+			}),
+	)
 }
 
 function call(orgSlug: string, cursor?: string) {

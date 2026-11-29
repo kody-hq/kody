@@ -24,8 +24,12 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
-	syncSeatsAfterMembershipChange: vi.fn(),
+	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	syncSeatsAfterMembershipChange: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({

@@ -142,7 +142,9 @@ const { testAccountMemoriesApiHandler } =
 
 const { createAccountMemoriesExportHandler } =
 	await import('../../../start/server/memories-export.ts')
-const exportOrgBinding = vi.hoisted(() => vi.fn())
+const exportOrgBinding = vi.hoisted(() =>
+	vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
+)
 vi.mock('#worker/orgs/repo.ts', () => ({
 	loadOrgBindingForSlug: exportOrgBinding,
 }))
@@ -446,7 +448,7 @@ test('memories download rejects invalid, missing, and grant-only explicit org sc
 		null,
 		{ org: { id: 'org-team', slug: 'team' }, role: null },
 	]) {
-		exportOrgBinding.mockResolvedValueOnce(binding)
+		exportOrgBinding.mockReturnValueOnce(Effect.succeed(binding))
 		mockModule.listMemoriesByUserIdPage.mockClear()
 		expect((await runEdge(request('?org=team'))).status).toBe(404)
 		expect(mockModule.listMemoriesByUserIdPage).not.toHaveBeenCalled()
@@ -456,10 +458,12 @@ test('memories download rejects invalid, missing, and grant-only explicit org sc
 	expect(mockModule.listMemoriesByUserIdPage).not.toHaveBeenCalled()
 })
 test('memories download explicitly binds a normalized member org, without relying on auth URL binding', async () => {
-	exportOrgBinding.mockResolvedValueOnce({
-		org: { id: 'org-team', slug: 'team' },
-		role: 'member',
-	})
+	exportOrgBinding.mockReturnValueOnce(
+		Effect.succeed({
+			org: { id: 'org-team', slug: 'team' },
+			role: 'member',
+		}),
+	)
 	const request = createExportClient(
 		createAccountMemoriesExportHandler,
 		'/account/memories-export.json',
@@ -486,7 +490,7 @@ test('memories download authenticates the original session independently of the 
 		'https://example.com/account/memories-export.json?org=team',
 		{ headers: { cookie: 'session=original' } },
 	)
-	exportOrgBinding.mockResolvedValueOnce(null)
+	exportOrgBinding.mockReturnValueOnce(Effect.succeed(null))
 	expect(
 		(await runEdge(createAccountMemoriesExportHandler(env)({ request })))
 			.status,

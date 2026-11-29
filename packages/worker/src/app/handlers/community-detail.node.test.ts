@@ -6,8 +6,12 @@ import { CommunityActionError } from '#worker/community/errors.ts'
 import { reportWebsiteCommunityPackage } from './community-detail.ts'
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
-	reportCommunityListing: vi.fn(),
+	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	reportCommunityListing: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -18,7 +22,9 @@ vi.mock('#app/authenticated-user.ts', () => ({
 vi.mock('#worker/community/service.ts', () => ({
 	reportCommunityListing: (...args: Array<unknown>) =>
 		mockModule.reportCommunityListing(...args),
-	getCommunityListingWithAggregates: vi.fn(),
+	getCommunityListingWithAggregates: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 const env = {} as Env
@@ -82,7 +88,7 @@ test('community report POST enforces auth, validation, and error mapping', async
 	mockModule.reportCommunityListing.mockReturnValue(
 		Effect.fail(
 			new CommunityActionError('banned from community participation'),
-		),
+		) as never,
 	)
 	const userFacingError = await runEdge(
 		reportWebsiteCommunityPackage({
@@ -109,7 +115,7 @@ test('community report POST enforces auth, validation, and error mapping', async
 
 	const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
 	mockModule.reportCommunityListing.mockReturnValue(
-		Effect.fail(new Error('db timeout')),
+		Effect.fail(new Error('db timeout')) as never,
 	)
 	const serverError = await runEdge(
 		reportWebsiteCommunityPackage({

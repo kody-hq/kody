@@ -38,7 +38,9 @@ vi.mock('#app/community-package-payload.ts', () => ({
 			}),
 			catch: (error) => error as never,
 		}),
-	loadCommunityDetailPayload: vi.fn(),
+	loadCommunityDetailPayload: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 const settings = () =>

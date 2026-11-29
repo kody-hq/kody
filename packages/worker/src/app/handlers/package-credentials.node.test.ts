@@ -7,8 +7,15 @@ const mocks = vi.hoisted(() => ({
 	user: { mcpUser: { userId: 'person-1' } } as unknown,
 	scope: { baseUrl: 'https://kody.test' } as unknown,
 	resolved: [] as Array<Record<string, unknown>>,
-	write: vi.fn(async () => {}),
-	loadScope: vi.fn(),
+	write: vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => {},
+			catch: (error) => error as never,
+		}),
+	),
+	loadScope: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -65,7 +72,7 @@ const change = {
 }
 
 test('writes apply every change or none and return the fresh view', async () => {
-	mocks.loadScope.mockResolvedValue(mocks.scope)
+	mocks.loadScope.mockReturnValue(Effect.succeed(mocks.scope))
 	const bad = await post({ changes: [{ ...change, needKey: '' }] })
 	expect(bad.status).toBe(400)
 	expect(bad.data).toMatchObject({ ok: false })
@@ -102,27 +109,35 @@ test('writes apply every change or none and return the fresh view', async () => 
 	expect(saved.data).toEqual({ ok: true, view: 'fresh' })
 	expect(mocks.write).toHaveBeenCalledTimes(1)
 
-	mocks.write.mockRejectedValueOnce(
-		new McpCallerError('Webhook "incoming" is already on for another person.'),
+	mocks.write.mockReturnValueOnce(
+		Effect.fail(
+			new McpCallerError(
+				'Webhook "incoming" is already on for another person.',
+			),
+		) as never,
 	)
 	expect((await post({ changes: [change] })).status).toBe(409)
 
 	const resolvedChange = { ...change, error: null } as never
-	mocks.write.mockRejectedValueOnce(
-		new MappingWriteRefused(
-			resolvedChange,
-			'webhook_other_enabler',
-			'Webhook "incoming" is already on for another person.',
-		),
+	mocks.write.mockReturnValueOnce(
+		Effect.fail(
+			new MappingWriteRefused(
+				resolvedChange,
+				'webhook_other_enabler',
+				'Webhook "incoming" is already on for another person.',
+			),
+		) as never,
 	)
 	expect((await post({ changes: [change] })).status).toBe(409)
 
-	mocks.write.mockRejectedValueOnce(
-		new MappingWriteRefused(
-			resolvedChange,
-			'trigger_unknown',
-			'No cron "daily".',
-		),
+	mocks.write.mockReturnValueOnce(
+		Effect.fail(
+			new MappingWriteRefused(
+				resolvedChange,
+				'trigger_unknown',
+				'No cron "daily".',
+			),
+		) as never,
 	)
 	const gone = await post({ changes: [change] })
 	expect(gone.status).toBe(400)

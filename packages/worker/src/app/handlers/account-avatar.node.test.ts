@@ -4,11 +4,19 @@ import { expect, test, vi } from 'vitest'
 import { testAccountAvatarApiPostHandler } from './account-avatar.test-support.ts'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
+	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 	processUserAvatar: vi.fn(),
-	saveUserAvatar: vi.fn(),
-	deleteUserAvatar: vi.fn(),
-	loadAccountProfileData: vi.fn(),
+	saveUserAvatar: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	deleteUserAvatar: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	loadAccountProfileData: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -74,7 +82,7 @@ test('account avatar API auth, upload, remove, and invalid type', async () => {
 		Effect.succeed('user-avatars/stable-alice/hash.png'),
 	)
 	mocks.loadAccountProfileData.mockReturnValue(
-		Effect.fail(new Error('Profile read unavailable')),
+		Effect.fail(new Error('Profile read unavailable')) as never,
 	)
 
 	const form = new FormData()

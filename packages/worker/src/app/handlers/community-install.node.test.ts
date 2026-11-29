@@ -14,13 +14,25 @@ import type * as CloudflareWorkers from 'cloudflare:workers'
 import type * as Authorize from '#worker/authorization/authorize.ts'
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
-	getCommunityListingById: vi.fn(),
-	installCommunityListing: vi.fn(),
-	getPackageScopeByUserId: vi.fn(),
+	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	getCommunityListingById: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	installCommunityListing: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	getPackageScopeByUserId: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 	waitUntil: vi.fn(),
-	loadOrgBindingForSlug: vi.fn(),
-	authorizePackageCreate: vi.fn(),
+	loadOrgBindingForSlug: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	authorizePackageCreate: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#worker/orgs/repo.ts', () => ({
@@ -237,7 +249,7 @@ test('community install POST enforces gates and maps install outcomes', async ()
 			new CommunityActionError(
 				'You already have a saved package named "demo". Pass a different package name leaf to fork this listing.',
 			),
-		),
+		) as never,
 	)
 	const userFacingError = await post()
 	expect(userFacingError.status).toBe(400)
@@ -248,7 +260,7 @@ test('community install POST enforces gates and maps install outcomes', async ()
 
 	consoleError.mockImplementation(() => {})
 	mockModule.installCommunityListing.mockReturnValue(
-		Effect.fail(new Error('artifacts unavailable')),
+		Effect.fail(new Error('artifacts unavailable')) as never,
 	)
 	expect(await post()).toEqual({
 		status: 500,
@@ -277,7 +289,7 @@ test('community install POST enforces gates and maps install outcomes', async ()
 				'Artifacts git clone failed for https://example.test/repo.git: HTTP Error: 500 Internal Server Error',
 				{ cause: artifactsClone },
 			),
-		),
+		) as never,
 	)
 	expect(await post()).toEqual({
 		status: 503,
@@ -290,7 +302,7 @@ test('community install POST enforces gates and maps install outcomes', async ()
 	})
 
 	mockModule.installCommunityListing.mockReturnValue(
-		Effect.fail(new Error(durableObjectIsolateMemoryResetMessage)),
+		Effect.fail(new Error(durableObjectIsolateMemoryResetMessage)) as never,
 	)
 	expect(await post()).toEqual({
 		status: 503,
@@ -438,7 +450,7 @@ describe('community install `org` param', () => {
 					resource: null,
 					message: 'Not allowed.',
 				}),
-			),
+			) as never,
 		)
 		const result = await installInto({ org: 'example-team' })
 		expect(result.status).toBe(403)

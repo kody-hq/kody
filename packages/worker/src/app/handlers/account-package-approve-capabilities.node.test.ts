@@ -3,12 +3,22 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 
 const mockModule = vi.hoisted(() => ({
-	getSavedPackageByIdInAnyOrg: vi.fn(),
-	loadAccountPackageApproveCapabilitiesData: vi.fn(),
-	loadPackagePage: vi.fn(),
-	readAuthenticatedAppUser: vi.fn(),
+	getSavedPackageByIdInAnyOrg: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	loadAccountPackageApproveCapabilitiesData: vi.fn<
+		(...args: Array<any>) => any
+	>(() => Effect.succeed(undefined)),
+	loadPackagePage: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 
-	requireAuthenticatedPageUser: vi.fn(),
+	requireAuthenticatedPageUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#app/account-package-capability-approval.ts', () => ({

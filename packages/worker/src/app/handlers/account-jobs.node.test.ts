@@ -116,13 +116,21 @@ const mockModule = vi.hoisted(() => ({
 			catch: (error) => error as never,
 		}),
 	),
-	inspectJobsForUser: vi.fn(),
-	updateJob: vi.fn(),
-	runJobNowViaManager: vi.fn(),
+	inspectJobsForUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	updateJob: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	runJobNowViaManager: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 	getAppBaseUrl: vi.fn<typeof appBaseUrl.getAppBaseUrl>(
 		() => 'https://example.com',
 	),
-	listRunRecords: vi.fn(),
+	listRunRecords: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 	listSavedPackagesByUserId: vi.fn<
 		typeof packageRepo.listSavedPackagesByUserId
 	>(() =>
@@ -486,7 +494,7 @@ test('accepted job changes do not depend on a jobs page read', async () => {
 	const { post } = createJobsClient()
 	const original = mockModule.inspectJobsForUser.getMockImplementation()
 	mockModule.inspectJobsForUser.mockReturnValue(
-		Effect.fail(new Error('Page unavailable')),
+		Effect.fail(new Error('Page unavailable')) as never,
 	)
 	mockModule.inspectJobsForUser.mockClear()
 	mockModule.updateJob.mockReturnValue(Effect.succeed(packageJob))

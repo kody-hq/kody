@@ -9,15 +9,29 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
+	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 	listPackageCodemods: vi.fn(),
 	getPackageCodemodById: vi.fn(),
-	listPackageCodemodRuns: vi.fn(),
-	listPackageCodemodRunItems: vi.fn(),
-	getPackageCodemodRunById: vi.fn(),
-	markAbandonedPackageCodemodRuns: vi.fn(),
-	updatePackageCodemodRunStatus: vi.fn(),
-	runPackageCodemodStep: vi.fn(),
+	listPackageCodemodRuns: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	listPackageCodemodRunItems: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	getPackageCodemodRunById: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	markAbandonedPackageCodemodRuns: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	updatePackageCodemodRunStatus: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	runPackageCodemodStep: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({

@@ -5,9 +5,15 @@ import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import { createProfileAvatarHandler } from './profile-avatar.ts'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
-	getUserSocialRowByUsername: vi.fn(),
-	getUserAvatarObject: vi.fn(),
+	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	getUserSocialRowByUsername: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	getUserAvatarObject: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({

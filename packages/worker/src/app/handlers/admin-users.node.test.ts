@@ -17,9 +17,15 @@ import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
-	adminCreateUserWithPasswordSetup: vi.fn(),
-	scheduleUserCreatedEvent: vi.fn(),
+	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	adminCreateUserWithPasswordSetup: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	scheduleUserCreatedEvent: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 	loadAdminUsersData: undefined as
 		| ((...args: Array<unknown>) => Promise<unknown>)
 		| undefined,
@@ -838,7 +844,7 @@ test('create_user action returns setup link, logs audit, maps duplicate email to
 				'email_exists',
 				'That email is already in use.',
 			),
-		),
+		) as never,
 	)
 	const duplicate = await post({
 		action: 'create_user',

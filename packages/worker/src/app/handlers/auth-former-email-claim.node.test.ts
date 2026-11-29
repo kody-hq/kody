@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { beforeAll, expect, test, vi } from 'vitest'
@@ -15,13 +16,17 @@ import {
 } from '#universal/email-claim-errors.ts'
 
 const lifecycleMocks = vi.hoisted(() => ({
-	scheduleUserCreatedEvent: vi.fn(),
+	scheduleUserCreatedEvent: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#worker/identity/schedule-user-lifecycle-event.ts', () => ({
 	scheduleUserCreatedEvent: (...args: Array<unknown>) =>
 		lifecycleMocks.scheduleUserCreatedEvent(...args),
-	scheduleUserDeletedEvent: vi.fn(),
+	scheduleUserDeletedEvent: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 const { createAuthHandler } = await import('#app/handlers/auth.ts')

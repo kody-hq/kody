@@ -4,11 +4,26 @@ import type * as InviteLinks from '#worker/orgs/invite-links.ts'
 import { expect, test, vi } from 'vitest'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 const mocks = vi.hoisted(() => ({
-	read: vi.fn(async () => {
-		throw new Error('Teams unavailable')
-	}),
-	create: vi.fn(async () => ({ id: 'link-1', expiresAt: null, maxUses: null })),
-	revoke: vi.fn(async () => undefined),
+	read: vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => {
+				throw new Error('Teams unavailable')
+			},
+			catch: (error) => error as never,
+		}),
+	),
+	create: vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => ({ id: 'link-1', expiresAt: null, maxUses: null }),
+			catch: (error) => error as never,
+		}),
+	),
+	revoke: vi.fn(() =>
+		Effect.tryPromise({
+			try: async () => undefined,
+			catch: (error) => error as never,
+		}),
+	),
 }))
 vi.mock('#app/handlers/org-teams.ts', () => ({
 	loadOrgTeamsData: mocks.read,

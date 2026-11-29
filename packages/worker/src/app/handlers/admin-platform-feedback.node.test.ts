@@ -8,8 +8,12 @@ import type * as AdminPlatformFeedbackData from '#app/admin-platform-feedback-da
 import type * as AuditLog from '#worker/audit-log.ts'
 
 const mockModule = vi.hoisted(() => ({
-	requireUserWithRole: vi.fn(),
-	loadAdminPlatformFeedbackData: vi.fn(),
+	requireUserWithRole: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	loadAdminPlatformFeedbackData: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#app/permissions-server.ts', () => ({
@@ -98,7 +102,7 @@ test('admin platform feedback JSON requires admin and audits list and detail rea
 				status: 403,
 				headers: { 'Content-Type': 'application/json' },
 			}),
-		),
+		) as never,
 	)
 	const forbidden = await requestHandler()
 	expect(forbidden.status).toBe(403)

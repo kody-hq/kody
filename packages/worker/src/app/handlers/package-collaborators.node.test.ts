@@ -27,7 +27,9 @@ import {
 } from '#worker/test-support/package-collaborators-seed.ts'
 
 const mocks = vi.hoisted(() => ({
-	resolveSavedPackage: vi.fn(),
+	resolveSavedPackage: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 	failListReads: false,
 	listReads: 0,
 	unmappableLocked: new Set<string>(),

@@ -18,8 +18,12 @@ import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
-	authorize: vi.fn(),
+	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	authorize: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -125,7 +129,7 @@ test('web create organization POST requires org:write like MCP orgCreate', async
 				resource: null,
 				message: 'Missing org:write',
 			}),
-		),
+		) as never,
 	)
 	signIn()
 	const request = new Request('https://kody.test/account/organizations/new', {

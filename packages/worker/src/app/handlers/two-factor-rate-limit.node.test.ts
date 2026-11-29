@@ -22,14 +22,24 @@ import {
 } from './account-two-factor.ts'
 vi.mock('#app/rate-limit.ts', async (original) => ({
 	...(await original<typeof RateLimitModule>()),
-	checkAuthRateLimit: vi.fn(),
-	checkRateLimit: vi.fn(),
+	checkAuthRateLimit: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	checkRateLimit: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 vi.mock('#worker/identity/two-factor.ts', async (original) => ({
 	...(await original<typeof TwoFactorModule>()),
-	verifyTwoFactorCode: vi.fn(),
-	isTwoFactorEnabled: vi.fn(),
-	cancelTwoFactorSetup: vi.fn(),
+	verifyTwoFactorCode: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	isTwoFactorEnabled: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	cancelTwoFactorSetup: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 const env = { APP_DB: {} } as Env
 const user = {

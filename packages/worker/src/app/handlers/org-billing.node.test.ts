@@ -30,8 +30,12 @@ import { consoleError } from '#worker/test-support/console-spies.ts'
 import { ensureUsersTestSchema } from '#worker/users-test-schema.ts'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
-	requireAuthenticatedPageUser: vi.fn(),
+	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	requireAuthenticatedPageUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 	userHasMcpOAuthGrants: vi.fn((..._args: Array<unknown>) =>
 		Effect.tryPromise({
 			try: async () => false,
@@ -271,7 +275,13 @@ function signInAs(person: Person | null) {
 			}),
 		} satisfies AuthenticatedAppUser
 	}
-	mocks.readAuthenticatedAppUser.mockImplementation(sign)
+	mocks.readAuthenticatedAppUser.mockImplementation(
+		(...args: Parameters<typeof sign>) =>
+			Effect.tryPromise({
+				try: () => sign(...args),
+				catch: (error) => error as never,
+			}),
+	)
 	mocks.requireAuthenticatedPageUser.mockImplementation(
 		(request: Request, env: Env) =>
 			Effect.tryPromise({

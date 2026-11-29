@@ -6,9 +6,15 @@ import { consoleError } from '#worker/test-support/console-spies.ts'
 import { createProfileOgImageHandler } from './profile.ts'
 
 const mocks = vi.hoisted(() => ({
-	getCommunityProfileByUsername: vi.fn(),
-	getUserAvatarObject: vi.fn(),
-	renderProfileOgImage: vi.fn(),
+	getCommunityProfileByUsername: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	getUserAvatarObject: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	renderProfileOgImage: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#worker/community/profile-service.ts', () => ({
@@ -51,12 +57,10 @@ test('profile OG image public PNG, avatar fallback, and unavailable profiles', a
 	mocks.getCommunityProfileByUsername.mockReturnValue(
 		Effect.succeed(publicProfile),
 	)
-	mocks.getUserAvatarObject.mockReturnValue(
-		Effect.succeed({
-			httpMetadata: { contentType: 'image/png' },
-			arrayBuffer: async () => tinyPng.buffer.slice(0),
-		}),
-	)
+	mocks.getUserAvatarObject.mockResolvedValue({
+		httpMetadata: { contentType: 'image/png' },
+		arrayBuffer: async () => tinyPng.buffer.slice(0),
+	})
 	mocks.renderProfileOgImage.mockReturnValue(Effect.succeed(tinyPng))
 
 	const handler = createProfileOgImageHandler({} as Env)
@@ -83,7 +87,7 @@ test('profile OG image public PNG, avatar fallback, and unavailable profiles', a
 		Effect.succeed(publicProfile),
 	)
 	mocks.getUserAvatarObject.mockReturnValue(
-		Effect.fail(new Error('r2 unavailable')),
+		Effect.fail(new Error('r2 unavailable')) as never,
 	)
 	mocks.renderProfileOgImage.mockReturnValue(Effect.succeed(tinyPng))
 	const fallbackResponse = await handler({

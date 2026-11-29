@@ -17,10 +17,18 @@ import type * as OnboardingChecklist from '#mcp/onboarding-checklist.ts'
 const testCookieSecret = 'test-cookie-secret-0123456789abcdef0123456789'
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
-	listMcpServerSettings: vi.fn(),
-	loadMcpClientHubReadSnapshotOrNull: vi.fn(),
-	listSavedPackagesByUserId: vi.fn(),
+	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	listMcpServerSettings: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	loadMcpClientHubReadSnapshotOrNull: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	listSavedPackagesByUserId: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 	loadOnboardingAccessWin: vi.fn<
 		typeof OnboardingChecklist.loadOnboardingAccessWin
 	>(() => Effect.succeed(false)),
@@ -231,7 +239,7 @@ test('onboarding featured MCP servers overlay Notion and Linear connection state
 	})
 
 	mockModule.listMcpServerSettings.mockReturnValue(
-		Effect.fail(new Error('d1 blip')),
+		Effect.fail(new Error('d1 blip')) as never,
 	)
 	expectDisconnectedFeaturedCatalog(
 		await runEdge(
@@ -294,7 +302,7 @@ test('onboarding persist chrome uses the newest saved-package name in the privat
 	).resolves.toBeNull()
 
 	mockModule.listSavedPackagesByUserId.mockReturnValue(
-		Effect.fail(new Error('d1 blip')),
+		Effect.fail(new Error('d1 blip')) as never,
 	)
 	await expect(
 		runEdge(loadPersistedPackageName(env, ownerIdFromStored('user-1'))),

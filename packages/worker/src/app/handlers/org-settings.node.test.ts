@@ -23,8 +23,12 @@ import {
 import { consoleError } from '#worker/test-support/console-spies.ts'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
-	requireAuthenticatedPageUser: vi.fn(),
+	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	requireAuthenticatedPageUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 	renderAppPage: vi.fn(async (input: { status?: number; notFound?: boolean }) =>
 		Response.json(
 			{
@@ -34,9 +38,13 @@ const mocks = vi.hoisted(() => ({
 			{ status: input.status ?? 200 },
 		),
 	),
-	softDeleteOrg: vi.fn(),
+	softDeleteOrg: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 	processUserAvatar: vi.fn(),
-	saveOrgAvatar: vi.fn(),
+	saveOrgAvatar: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 vi.mock('#app/authenticated-user.ts', () => ({
 	readAuthenticatedAppUser: (...args: Array<unknown>) =>
@@ -422,7 +430,7 @@ test('org avatar upload keeps validation as 400 and storage failures as 500', as
 		contentType: 'image/png',
 	})
 	mocks.saveOrgAvatar.mockReturnValue(
-		Effect.fail(new Error('Organization was not found.')),
+		Effect.fail(new Error('Organization was not found.')) as never,
 	)
 	const form = new FormData()
 	form.set(

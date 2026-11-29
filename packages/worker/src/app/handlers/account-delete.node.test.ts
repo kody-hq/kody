@@ -10,11 +10,19 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeAll, expect, test, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUserForDeletion: vi.fn(),
-	softDeleteUserAccount: vi.fn(),
-	scheduleUserDeletedEvent: vi.fn(),
+	readAuthenticatedAppUserForDeletion: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	softDeleteUserAccount: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	scheduleUserDeletedEvent: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 	findOne: vi.fn(),
-	verifyPassword: vi.fn(),
+	verifyPassword: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -33,7 +41,9 @@ vi.mock('#worker/orgs/soft-delete.ts', async (importOriginal) => {
 })
 
 vi.mock('#worker/identity/schedule-user-lifecycle-event.ts', () => ({
-	scheduleUserCreatedEvent: vi.fn(),
+	scheduleUserCreatedEvent: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 	scheduleUserDeletedEvent: (...args: Array<unknown>) =>
 		mocks.scheduleUserDeletedEvent(...args),
 }))
@@ -194,7 +204,7 @@ test('sole Owner of an org with other members is blocked with a 409', async () =
 			new UserDeleteBlockedSoleOwnerError([
 				{ orgId: ownerIdFromStored('org-acme'), orgSlug: 'acme' },
 			]),
-		),
+		) as never,
 	)
 
 	const response = await requestDelete({

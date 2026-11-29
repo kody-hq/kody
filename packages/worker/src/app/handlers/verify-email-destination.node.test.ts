@@ -5,13 +5,17 @@ import { executeVerifyEmailDestination } from '#app/handlers/verify-email-destin
 import { verifyEmailDestinationToken } from '#worker/email/destination-verification.ts'
 
 vi.mock('#worker/email/destination-verification.ts', () => ({
-	verifyEmailDestinationToken: vi.fn(),
+	verifyEmailDestinationToken: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#worker/audit-log.ts', () => ({
 	auditDatabaseFromEnv: vi.fn(),
 	getRequestIp: vi.fn(() => null),
-	logAuditEvent: vi.fn(),
+	logAuditEvent: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 test('verified destination CTA returns to the email inbox destinations panel', async () => {

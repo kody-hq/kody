@@ -8,9 +8,15 @@ import { loadExperimentsPage } from '../../../start/server/account-collections.t
 import { testAccountExperimentsApiHandler } from './account-experiments.test-support.ts'
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
-	requireAuthenticatedPageUser: vi.fn(),
-	loadAccountExperimentsData: vi.fn(),
+	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	requireAuthenticatedPageUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	loadAccountExperimentsData: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 	setExperimentsOptIn: vi.fn<typeof accountExperimentsData.setExperimentsOptIn>(
 		() => Effect.succeed(undefined),
 	),
@@ -128,7 +134,7 @@ test('account experiments API persists opt-in and opt-out with audit', async () 
 	const user = createUser()
 	mockModule.readAuthenticatedAppUser.mockReturnValue(Effect.succeed(user))
 	mockModule.loadAccountExperimentsData.mockReturnValue(
-		Effect.fail(new Error('Preference read unavailable')),
+		Effect.fail(new Error('Preference read unavailable')) as never,
 	)
 	const optIn = await handler.execute({
 		request: new Request(url, {

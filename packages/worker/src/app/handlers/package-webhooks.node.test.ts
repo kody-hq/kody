@@ -22,7 +22,9 @@ import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
+	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -87,7 +89,9 @@ vi.mock('#worker/package-registry/repo.ts', () => ({
 			catch: (error) => error as never,
 		}),
 	),
-	resolveSavedPackageRef: vi.fn(),
+	resolveSavedPackageRef: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#worker/package-registry/source.ts', () => ({

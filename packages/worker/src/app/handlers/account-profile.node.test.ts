@@ -3,7 +3,9 @@ import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { beforeAll, expect, test, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-	updateCommunityProfile: vi.fn(),
+	updateCommunityProfile: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#worker/community/profile-service.ts', () => ({
@@ -335,7 +337,7 @@ test('account profile API round trips and validates displayName, bio, and visibi
 	mocks.updateCommunityProfile.mockReturnValue(
 		Effect.fail(
 			new CommunityActionError('Display name must be at most 50 characters.'),
-		),
+		) as never,
 	)
 	const invalidDisplayName = await post({ displayName: 'x'.repeat(51) })
 	expect(invalidDisplayName.status).toBe(400)

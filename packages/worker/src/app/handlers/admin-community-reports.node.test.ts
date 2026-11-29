@@ -13,11 +13,21 @@ import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 
 const mockModule = vi.hoisted(() => ({
-	requireUserWithRole: vi.fn(),
-	getCommunityReportById: vi.fn(),
-	resolveCommunityReport: vi.fn(),
-	banCommunityUser: vi.fn(),
-	listCommunityReports: vi.fn(),
+	requireUserWithRole: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	getCommunityReportById: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	resolveCommunityReport: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	banCommunityUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	listCommunityReports: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#app/permissions-server.ts', () => ({

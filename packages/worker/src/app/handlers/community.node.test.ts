@@ -7,11 +7,21 @@ import type { CommunityIndexLoaderData } from '#universal/loader-data.ts'
 import type { CommunityListingWithAggregates } from '#worker/community/types.ts'
 
 const mockModule = vi.hoisted(() => ({
-	listCommunityIndexOverview: vi.fn(),
-	getCommunityCategoryCounts: vi.fn(),
-	listCommunityListingsWithAggregates: vi.fn(),
-	searchCommunityListings: vi.fn(),
-	readAuthenticatedAppUser: vi.fn(),
+	listCommunityIndexOverview: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	getCommunityCategoryCounts: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	listCommunityListingsWithAggregates: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	searchCommunityListings: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#worker/community/service.ts', () => ({

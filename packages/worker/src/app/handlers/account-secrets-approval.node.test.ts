@@ -16,7 +16,12 @@ import {
 } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 const credentialAuditCalls = vi.hoisted(() => ({
-	record: vi.fn(async (_writer: unknown, _change: unknown) => {}),
+	record: vi.fn((_writer: unknown, _change: unknown) =>
+		Effect.tryPromise({
+			try: async () => {},
+			catch: (error) => error as never,
+		}),
+	),
 }))
 
 const mockModule = vi.hoisted(() => ({

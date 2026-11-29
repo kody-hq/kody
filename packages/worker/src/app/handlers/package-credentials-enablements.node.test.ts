@@ -2,15 +2,15 @@ import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
-	row: vi.fn(),
-	resolve: vi.fn(),
-	write: vi.fn(),
-	disable: vi.fn(),
-	enable: vi.fn(),
-	plan: vi.fn(),
-	apply: vi.fn(),
-	arm: vi.fn(),
-	narrow: vi.fn(),
+	row: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
+	resolve: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
+	write: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
+	disable: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
+	enable: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
+	plan: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
+	apply: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
+	arm: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
+	narrow: vi.fn<(...args: Array<any>) => any>(() => Effect.succeed(undefined)),
 }))
 vi.mock('#worker/enablements/repo.ts', () => ({
 	getEnablementById: state.row,
@@ -74,14 +74,16 @@ const scope = {
 } as unknown as Parameters<typeof mutatePackageCredentialMappings>[0]['scope']
 beforeEach(() => {
 	vi.clearAllMocks()
-	state.resolve.mockResolvedValue([])
-	state.row.mockResolvedValue({
-		packageId: 'package-a',
-		enablerUserId: 'actor-a',
-		triggerKind: 'cron',
-		triggerName: 'daily',
-		state: 'on',
-	})
+	state.resolve.mockReturnValue(Effect.succeed([]))
+	state.row.mockReturnValue(
+		Effect.succeed({
+			packageId: 'package-a',
+			enablerUserId: 'actor-a',
+			triggerKind: 'cron',
+			triggerName: 'daily',
+			state: 'on',
+		}),
+	)
 })
 
 test('foreign actor, package or trigger ids are rejected before combined mapping writes', async () => {
@@ -90,14 +92,16 @@ test('foreign actor, package or trigger ids are rejected before combined mapping
 		{ enablerUserId: 'actor-b' },
 		{ triggerName: 'different' },
 	]) {
-		state.row.mockResolvedValueOnce({
-			packageId: 'package-a',
-			enablerUserId: 'actor-a',
-			triggerKind: 'cron',
-			triggerName: 'daily',
-			state: 'on',
-			...row,
-		})
+		state.row.mockReturnValueOnce(
+			Effect.succeed({
+				packageId: 'package-a',
+				enablerUserId: 'actor-a',
+				triggerKind: 'cron',
+				triggerName: 'daily',
+				state: 'on',
+				...row,
+			}),
+		)
 		const result = await runEdge(
 			mutatePackageCredentialMappings({
 				scope,
@@ -143,11 +147,13 @@ test('the viewer can disable its scoped instance and explicitly add another with
 	expect(state.disable).toHaveBeenCalledWith(
 		expect.objectContaining({ request: scope.request, enablementId: 'mine' }),
 	)
-	state.plan.mockResolvedValue({
-		enablement: null,
-		new: true,
-		enablementId: 'new-instance',
-	})
+	state.plan.mockReturnValue(
+		Effect.succeed({
+			enablement: null,
+			new: true,
+			enablementId: 'new-instance',
+		}),
+	)
 	await runEdge(
 		mutatePackageCredentialMappings({
 			scope,
@@ -181,12 +187,16 @@ test('the viewer can disable its scoped instance and explicitly add another with
 })
 
 test('a createInstance arm failure does not fail the committed enablement', async () => {
-	state.plan.mockResolvedValue({
-		enablement: null,
-		new: true,
-		enablementId: 'new-instance',
-	})
-	state.arm.mockRejectedValueOnce(new Error('alarm sync failed'))
+	state.plan.mockReturnValue(
+		Effect.succeed({
+			enablement: null,
+			new: true,
+			enablementId: 'new-instance',
+		}),
+	)
+	state.arm.mockReturnValueOnce(
+		Effect.fail(new Error('alarm sync failed')) as never,
+	)
 	const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
 	try {
 		const result = await runEdge(
@@ -289,13 +299,15 @@ test('a named webhook enablement is validated against its endpoint sibling, not 
 			},
 		],
 	} as unknown as typeof scope
-	state.row.mockResolvedValue({
-		packageId: 'package-a',
-		enablerUserId: 'actor-a',
-		triggerKind: 'webhook',
-		triggerName: 'notify',
-		state: 'on',
-	})
+	state.row.mockReturnValue(
+		Effect.succeed({
+			packageId: 'package-a',
+			enablerUserId: 'actor-a',
+			triggerKind: 'webhook',
+			triggerName: 'notify',
+			state: 'on',
+		}),
+	)
 	const result = await runEdge(
 		mutatePackageCredentialMappings({
 			scope: multiScope,
@@ -325,7 +337,7 @@ test('limiting a carried-over email catch-all needs the viewer’s own migrated 
 		triggerName: 'email.message.received',
 		state: 'on',
 	}
-	state.row.mockResolvedValue({ ...emailRow, origin: 'enabled' })
+	state.row.mockReturnValue(Effect.succeed({ ...emailRow, origin: 'enabled' }))
 	for (const action of [
 		{ trigger: emailTrigger, state: 'on', narrowTo },
 		{ trigger: emailTrigger, state: 'off', enablementId: 'rule-a', narrowTo },
@@ -342,7 +354,7 @@ test('limiting a carried-over email catch-all needs the viewer’s own migrated 
 	expect(state.narrow).not.toHaveBeenCalled()
 	expect(state.disable).not.toHaveBeenCalled()
 
-	state.row.mockResolvedValue({ ...emailRow, origin: 'migrated' })
+	state.row.mockReturnValue(Effect.succeed({ ...emailRow, origin: 'migrated' }))
 	const result = await runEdge(
 		mutatePackageCredentialMappings({
 			scope,

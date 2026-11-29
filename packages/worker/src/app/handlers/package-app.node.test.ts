@@ -105,8 +105,12 @@ const mockModule = vi.hoisted(() => ({
 	>(async () => {
 		throw new Error('manifest load failed')
 	}),
-	createPackageAppCallerContext: vi.fn(),
-	buildPackageAppWorker: vi.fn(),
+	createPackageAppCallerContext: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	buildPackageAppWorker: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 	packageRealtimeConnect: vi.fn(
 		async (_request: Request, _facet?: string | null) =>
 			new Response(JSON.stringify({ ok: true }), { status: 200 }),
@@ -280,13 +284,11 @@ function servePackageEntrypoint(
 			kody: { id: 'example', app: { entry: 'app.js' } },
 		},
 	})
-	mockModule.buildPackageAppWorker.mockReturnValueOnce(
-		Effect.succeed({
-			entrypointName: 'entry',
-			visit: { ticket: null, nonce: null },
-			stub: { getEntrypoint: () => ({ fetch }) },
-		}),
-	)
+	mockModule.buildPackageAppWorker.mockResolvedValueOnce({
+		entrypointName: 'entry',
+		visit: { ticket: null, nonce: null },
+		stub: { getEntrypoint: () => ({ fetch }) },
+	})
 }
 
 function request(path: string, init?: RequestInit) {
@@ -318,7 +320,9 @@ test('handlePackageAppRequest treats a missing published runtime bundle as a ret
 			kody: { id: 'example', app: { entry: 'app.js' } },
 		},
 	})
-	mockModule.buildPackageAppWorker.mockReturnValueOnce(Effect.fail(pending))
+	mockModule.buildPackageAppWorker.mockReturnValueOnce(
+		Effect.fail(pending) as never,
+	)
 
 	const response = await request('/@test-user/packages/example', {
 		headers: { accept: 'application/json' },

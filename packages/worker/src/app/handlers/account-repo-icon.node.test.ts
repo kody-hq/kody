@@ -5,10 +5,18 @@ import { createAccountRepoIconHandler } from './account-repo-icon.ts'
 import type * as IdentityIconResponse from './identity-icon-response.ts'
 
 const mocks = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
-	getUserRepoById: vi.fn(),
-	getEntitySourceByEntity: vi.fn(),
-	serveIdentityIcon: vi.fn(),
+	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	getUserRepoById: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	getEntitySourceByEntity: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	serveIdentityIcon: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({

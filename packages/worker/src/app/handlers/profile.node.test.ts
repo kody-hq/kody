@@ -14,15 +14,33 @@ const alicePersonId = 'stable-alice'
 const aliceOrgId = 'org-alice-personal'
 
 const mockModule = vi.hoisted(() => ({
-	readAuthenticatedAppUser: vi.fn(),
-	getCommunityProfileByUsername: vi.fn(),
-	getCommunityTeamOrgProfileBySlug: vi.fn(),
-	getProfileActivity: vi.fn(),
-	listProfileRepositories: vi.fn(),
-	listOrganizationsForPerson: vi.fn(),
-	findPublicOwnerIdentityByHandle: vi.fn(),
-	loadOrgBindingForOrg: vi.fn(),
-	computeEffectivePermissions: vi.fn(),
+	readAuthenticatedAppUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	getCommunityProfileByUsername: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	getCommunityTeamOrgProfileBySlug: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	getProfileActivity: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	listProfileRepositories: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	listOrganizationsForPerson: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	findPublicOwnerIdentityByHandle: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	loadOrgBindingForOrg: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	computeEffectivePermissions: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 	canSeeResource: vi.fn(),
 	checkPermission: vi.fn(),
 }))

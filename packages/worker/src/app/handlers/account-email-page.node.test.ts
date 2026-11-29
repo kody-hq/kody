@@ -14,8 +14,12 @@ import {
 import { identityEmailDestinationId } from '#universal/email-destinations.ts'
 
 const state = vi.hoisted(() => ({
-	collection: vi.fn(),
-	authenticate: vi.fn(),
+	collection: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	authenticate: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 	env: { APP_DB: {}, SENTRY_ENVIRONMENT: 'test' },
 	request: new Request('https://example.com/_serverFn/read'),
 }))
@@ -42,14 +46,18 @@ vi.mock('#app/page-auth.ts', () => ({
 }))
 
 vi.mock('#app/account-email-data.ts', () => ({
-	readAccountEmailData: vi.fn(),
+	readAccountEmailData: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#worker/email/destinations.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof EmailDestinations>()
 	return {
 		...actual,
-		listEmailNotificationDestinations: vi.fn(),
+		listEmailNotificationDestinations: vi.fn<(...args: Array<any>) => any>(() =>
+			Effect.succeed(undefined),
+		),
 	}
 })
 
@@ -77,7 +85,7 @@ test('email server resources return independent message lists and actor destinat
 			displayName: 'user',
 		},
 	}
-	state.authenticate.mockResolvedValue(user)
+	state.authenticate.mockReturnValue(Effect.succeed(user))
 	vi.mocked(readAccountEmailData).mockReturnValue(
 		Effect.succeed({
 			ok: true,
@@ -158,11 +166,13 @@ test('email server resources return independent message lists and actor destinat
 })
 
 test('org inbox passes explicit filters and never derives selection from a request URL', async () => {
-	state.collection.mockResolvedValue({
-		bindings: { APP_DB: {} },
-		user: { userId: 42 },
-		request: new Request('https://example.com/_serverFn/read?selected=other'),
-	})
+	state.collection.mockReturnValue(
+		Effect.succeed({
+			bindings: { APP_DB: {} },
+			user: { userId: 42 },
+			request: new Request('https://example.com/_serverFn/read?selected=other'),
+		}),
+	)
 	vi.mocked(readAccountEmailData).mockReturnValue(
 		Effect.succeed({
 			selectedMessage: null,

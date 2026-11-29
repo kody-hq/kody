@@ -51,9 +51,15 @@ const mockModule = vi.hoisted(() => ({
 			request: sessionRequestContext('stable-user-1'),
 		}),
 	),
-	listWorkflowRunsForUser: vi.fn(),
-	cancelWorkflowRunForUser: vi.fn(),
-	getWorkflowProjection: vi.fn(),
+	listWorkflowRunsForUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	cancelWorkflowRunForUser: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
+	getWorkflowProjection: vi.fn<(...args: Array<any>) => any>(() =>
+		Effect.succeed(undefined),
+	),
 }))
 
 vi.mock('#app/authenticated-user.ts', () => ({
@@ -136,7 +142,7 @@ test('workflows API lists, cancels, and rejects unauthenticated or invalid reque
 	)
 	mockModule.listWorkflowRunsForUser.mockClear()
 	mockModule.listWorkflowRunsForUser.mockReturnValue(
-		Effect.fail(new Error('Page unavailable')),
+		Effect.fail(new Error('Page unavailable')) as never,
 	)
 	const cancelResponse = await handler.execute({
 		request: new Request('https://example.com/account/workflows.json', {
