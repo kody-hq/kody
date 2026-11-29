@@ -5,7 +5,7 @@ import {
 	personIdFromStored,
 } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
-import { expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
@@ -61,6 +61,13 @@ const { packageSecurityAuditRecordCapability } =
 
 const publishedCommit = '34f338c19f91c698c3a28edd2992e0ab87dcb4e0'
 const fingerprint = 'fp-current'
+
+beforeEach(() => {
+	logAuditEventSpy.mockReturnValue(
+		Effect.succeed({ persisted: false, failedSinks: [] }),
+	)
+	mockModule.getPendingWentPublicApproval.mockReturnValue(Effect.succeed(null))
+})
 
 function createCtx(userId = 'user-1') {
 	mockModule.resolvePackageOwnerContext.mockReturnValue(
