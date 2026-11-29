@@ -40,13 +40,6 @@ import {
 	resolvePackageAppProfileNeeds,
 } from './package-app-profile.ts'
 
-/** Runtime host functions an app calls without declaring (not capabilities). */
-const packageAppHostFunctions = new Set([
-	'appPublisherGet',
-	'appRateLimit',
-	'appSpendGet',
-])
-
 export type PackageAppProfileScan =
 	| {
 			status: 'clean'
@@ -122,12 +115,7 @@ export async function scanPackageAppForProfile(input: {
 	} finally {
 		clearTimeout(timer)
 	}
-	const capabilities = [...called]
-		.filter(
-			(name) =>
-				needsCapabilityDeclaration(name) && !packageAppHostFunctions.has(name),
-		)
-		.sort()
+	const capabilities = [...called].filter(needsCapabilityDeclaration).sort()
 	const undeclared = capabilities.filter((name) => !declared.has(name))
 	if (undeclared.length > 0) {
 		reasons.push(

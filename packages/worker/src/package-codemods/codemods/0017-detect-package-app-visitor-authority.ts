@@ -62,7 +62,14 @@ export function packageAppVisitorAuthorityPatternFromMessage(
 const packageManifestPath = 'package.json'
 const identityCapabilityName = 'metaGetCurrentUser'
 /** Bridge calls that never need a kody.app.capabilities entry. */
-const alwaysAvailableCalls = new Set([identityCapabilityName, 'visitorNeed'])
+const alwaysAvailableCalls = new Set([
+	identityCapabilityName,
+	'visitorNeed',
+	// Runtime host functions an app calls without declaring.
+	'appPublisherGet',
+	'appRateLimit',
+	'appSpendGet',
+])
 
 export type AppManifest = {
 	capabilities: Set<string>
