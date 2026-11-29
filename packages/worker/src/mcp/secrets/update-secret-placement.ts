@@ -1,3 +1,5 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
 import {
 	type CredentialFillPlacement,
 	serializeCredentialFillPlacement,
@@ -8,14 +10,18 @@ import type { CredentialPlacementOrigin } from '#worker/credentials/placement-or
  * Update stored fill placement and origin on an existing secret entry. Run it
  * in the same D1 batch as the value write so the two cannot diverge.
  */
-export function prepareUpdateSecretEntryPlacementStatement(input: {
+export const prepareUpdateSecretEntryPlacementStatement = Effect.fn(
+	'secrets-placement.prepareUpdateSecretEntryPlacementStatement',
+)(function* (input: {
 	db: D1Database
 	bucketId: string
 	name: string
 	placement: CredentialFillPlacement | null
 	origin: CredentialPlacementOrigin
 	updatedAt?: string
-}): D1PreparedStatement {
+}) {
+	const updatedAt =
+		input.updatedAt ?? new Date(yield* Clock.currentTimeMillis).toISOString()
 	return input.db
 		.prepare(
 			`UPDATE secret_entries
@@ -25,8 +31,8 @@ export function prepareUpdateSecretEntryPlacementStatement(input: {
 		.bind(
 			serializeCredentialFillPlacement(input.placement),
 			input.origin,
-			input.updatedAt ?? new Date().toISOString(),
+			updatedAt,
 			input.bucketId,
 			input.name,
 		)
-}
+})

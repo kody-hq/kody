@@ -4,21 +4,59 @@ import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { mcpEventSecretRotationGraceMs } from './constants.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
-	buildMcpEventSubscriptionId,
-	countLiveMcpEventSubscriptionsForPrincipal,
-	deleteExpiredMcpEventSubscriptions,
-	deleteMcpEventSubscription,
-	deleteMcpEventSubscriptionsForOauthClient,
-	deleteMcpEventSubscriptionsForUser,
-	findRecentMcpEventCallbackVerification,
-	getMcpEventSubscription,
-	listDeliverableMcpEventSubscriptions,
-	readMcpEventSubscriptionSigningSecrets,
-	recordMcpEventDeliveryOutcome,
-	upsertMcpEventSubscription,
+	buildMcpEventSubscriptionId as buildMcpEventSubscriptionIdEffect,
+	countLiveMcpEventSubscriptionsForPrincipal as countLiveMcpEventSubscriptionsForPrincipalEffect,
+	deleteExpiredMcpEventSubscriptions as deleteExpiredMcpEventSubscriptionsEffect,
+	deleteMcpEventSubscription as deleteMcpEventSubscriptionEffect,
+	deleteMcpEventSubscriptionsForOauthClient as deleteMcpEventSubscriptionsForOauthClientEffect,
+	deleteMcpEventSubscriptionsForUser as deleteMcpEventSubscriptionsForUserEffect,
+	findRecentMcpEventCallbackVerification as findRecentMcpEventCallbackVerificationEffect,
+	getMcpEventSubscription as getMcpEventSubscriptionEffect,
+	listDeliverableMcpEventSubscriptions as listDeliverableMcpEventSubscriptionsEffect,
+	readMcpEventSubscriptionSigningSecrets as readMcpEventSubscriptionSigningSecretsEffect,
+	recordMcpEventDeliveryOutcome as recordMcpEventDeliveryOutcomeEffect,
+	upsertMcpEventSubscription as upsertMcpEventSubscriptionEffect,
 	type McpEventSubscriptionKey,
 } from './subscriptions-repo.ts'
+
+const buildMcpEventSubscriptionId = (
+	...args: Parameters<typeof buildMcpEventSubscriptionIdEffect>
+) => runEdge(buildMcpEventSubscriptionIdEffect(...args))
+const countLiveMcpEventSubscriptionsForPrincipal = (
+	...args: Parameters<typeof countLiveMcpEventSubscriptionsForPrincipalEffect>
+) => runEdge(countLiveMcpEventSubscriptionsForPrincipalEffect(...args))
+const deleteExpiredMcpEventSubscriptions = (
+	...args: Parameters<typeof deleteExpiredMcpEventSubscriptionsEffect>
+) => runEdge(deleteExpiredMcpEventSubscriptionsEffect(...args))
+const deleteMcpEventSubscription = (
+	...args: Parameters<typeof deleteMcpEventSubscriptionEffect>
+) => runEdge(deleteMcpEventSubscriptionEffect(...args))
+const deleteMcpEventSubscriptionsForOauthClient = (
+	...args: Parameters<typeof deleteMcpEventSubscriptionsForOauthClientEffect>
+) => runEdge(deleteMcpEventSubscriptionsForOauthClientEffect(...args))
+const deleteMcpEventSubscriptionsForUser = (
+	...args: Parameters<typeof deleteMcpEventSubscriptionsForUserEffect>
+) => runEdge(deleteMcpEventSubscriptionsForUserEffect(...args))
+const findRecentMcpEventCallbackVerification = (
+	...args: Parameters<typeof findRecentMcpEventCallbackVerificationEffect>
+) => runEdge(findRecentMcpEventCallbackVerificationEffect(...args))
+const getMcpEventSubscription = (
+	...args: Parameters<typeof getMcpEventSubscriptionEffect>
+) => runEdge(getMcpEventSubscriptionEffect(...args))
+const listDeliverableMcpEventSubscriptions = (
+	...args: Parameters<typeof listDeliverableMcpEventSubscriptionsEffect>
+) => runEdge(listDeliverableMcpEventSubscriptionsEffect(...args))
+const readMcpEventSubscriptionSigningSecrets = (
+	...args: Parameters<typeof readMcpEventSubscriptionSigningSecretsEffect>
+) => runEdge(readMcpEventSubscriptionSigningSecretsEffect(...args))
+const recordMcpEventDeliveryOutcome = (
+	...args: Parameters<typeof recordMcpEventDeliveryOutcomeEffect>
+) => runEdge(recordMcpEventDeliveryOutcomeEffect(...args))
+const upsertMcpEventSubscription = (
+	...args: Parameters<typeof upsertMcpEventSubscriptionEffect>
+) => runEdge(upsertMcpEventSubscriptionEffect(...args))
 
 const env = { SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum' }
 const secretA = `whsec_${Buffer.alloc(32, 1).toString('base64')}`

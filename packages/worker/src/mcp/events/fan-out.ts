@@ -1,4 +1,7 @@
-import { chunkArray } from '@kody-internal/shared/chunk.ts'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	personIdFromStored,
 	type OwnerId,
@@ -43,71 +46,85 @@ export type McpEventFanOutResult = {
 	denied: number
 }
 
-async function isMcpEventsExtensionEnabledForUser(input: {
-	db: D1Database
-	userId: OwnerId
-}): Promise<boolean> {
-	const row = await input.db
-		.prepare(
-			`SELECT id FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.userId)
-		.first<{ id: number }>()
+const isMcpEventsExtensionEnabledForUser = Effect.fn(
+	'events-fan-out.isMcpEventsExtensionEnabledForUser',
+)(function* (input: { db: D1Database; userId: OwnerId }) {
+	const row = yield* d1('events-fan-out.loadUserRow', () =>
+		input.db
+			.prepare(
+				`SELECT id FROM users WHERE stable_user_id = ?${andLiveDeletedAtSql()}`,
+			)
+			.bind(input.userId)
+			.first<{ id: number }>(),
+	)
 	if (!row) return false
-	return await isFeatureEnabled(input.db, mcpEventsExtensionFlagKey, row.id)
-}
+	return yield* legacy('feature-flags.isFeatureEnabled', () =>
+		isFeatureEnabled(input.db, mcpEventsExtensionFlagKey, row.id),
+	)
+})
 
 /**
  * Re-check the live package manifest so a topic that withdrew `mcp: true`
  * after enqueue does not still reach webhooks. Fail closed on load errors.
  */
-async function sourcePackageStillExposesTopicOverMcp(input: {
+const sourcePackageStillExposesTopicOverMcp = Effect.fn(
+	'events-fan-out.sourcePackageStillExposesTopicOverMcp',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	message: PackageEventsDispatchQueueMessage
-}): Promise<boolean> {
-	try {
-		const saved = await getSavedPackageById(input.env.APP_DB, {
-			userId: input.message.userId,
-			packageId: input.message.source.packageId,
-		})
+}) {
+	return yield* Effect.gen(function* () {
+		const saved = yield* legacy('package-registry.getSavedPackageById', () =>
+			getSavedPackageById(input.env.APP_DB, {
+				userId: input.message.userId,
+				packageId: input.message.source.packageId,
+			}),
+		)
 		if (!saved) return false
-		const loaded = await loadPackageManifestBySourceId({
-			env: input.env,
-			baseUrl: input.baseUrl,
-			userId: input.message.userId,
-			sourceId: saved.sourceId,
-		})
+		const loaded = yield* legacy(
+			'package-registry.loadPackageManifestBySourceId',
+			() =>
+				loadPackageManifestBySourceId({
+					env: input.env,
+					baseUrl: input.baseUrl,
+					userId: input.message.userId,
+					sourceId: saved.sourceId,
+				}),
+		)
 		return listPackageEmittedEvents(loaded.manifest).some(
 			(event) => event.topic === input.message.topic && event.mcp === true,
 		)
-	} catch (error) {
-		console.warn('mcp-events-live-mcp-check-failed', {
-			packageId: input.message.source.packageId,
-			topic: input.message.topic,
-			error,
-		})
-		return false
-	}
-}
+	}).pipe(
+		Effect.catch((error) => {
+			console.warn('mcp-events-live-mcp-check-failed', {
+				packageId: input.message.source.packageId,
+				topic: input.message.topic,
+				error,
+			})
+			return Effect.succeed(false)
+		}),
+	)
+})
 
 /**
  * Owned OAuth clients that were revoked must not receive deliveries even when
  * subscription cleanup lagged. Third-party clients (no ownership row) stay
  * eligible; revoke paths delete those rows and retry on already-revoked.
  */
-async function isOwnedOauthClientRevoked(input: {
-	db: D1Database
-	oauthClientId: string
-}): Promise<boolean> {
-	const row = await input.db
-		.prepare(
-			`SELECT revoked_at FROM user_mcp_oauth_clients WHERE client_id = ?`,
-		)
-		.bind(input.oauthClientId)
-		.first<{ revoked_at: string | null }>()
+const isOwnedOauthClientRevoked = Effect.fn(
+	'events-fan-out.isOwnedOauthClientRevoked',
+)(function* (input: { db: D1Database; oauthClientId: string }) {
+	const row = yield* d1('events-fan-out.isOwnedOauthClientRevoked', () =>
+		input.db
+			.prepare(
+				`SELECT revoked_at FROM user_mcp_oauth_clients WHERE client_id = ?`,
+			)
+			.bind(input.oauthClientId)
+			.first<{ revoked_at: string | null }>(),
+	)
 	return Boolean(row?.revoked_at)
-}
+})
 
 /**
  * MCP Events leg of package event delivery. Runs inside the same
@@ -122,12 +139,14 @@ async function isOwnedOauthClientRevoked(input: {
  * thrown, so a dead callback cannot force a queue redelivery that would
  * replay every other subscriber.
  */
-export async function fanOutPackageEventToMcpSubscriptions(input: {
+export const fanOutPackageEventToMcpSubscriptions = Effect.fn(
+	'events-fan-out.fanOutPackageEventToMcpSubscriptions',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	message: PackageEventsDispatchQueueMessage
 	now?: Date
-}): Promise<McpEventFanOutResult> {
+}) {
 	const { message } = input
 	const result: McpEventFanOutResult = {
 		status: 'skipped_not_mcp',
@@ -137,7 +156,7 @@ export async function fanOutPackageEventToMcpSubscriptions(input: {
 	}
 	if (message.mcp !== true) return result
 	if (
-		!(await sourcePackageStillExposesTopicOverMcp({
+		!(yield* sourcePackageStillExposesTopicOverMcp({
 			env: input.env,
 			baseUrl: input.baseUrl,
 			message,
@@ -147,10 +166,10 @@ export async function fanOutPackageEventToMcpSubscriptions(input: {
 	}
 
 	const db = input.env.APP_DB
-	const now = input.now ?? new Date()
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	// Read-only on the hot path: expired rows are filtered here and pruned by
 	// events/subscribe, which keeps each principal's row count bounded.
-	const subscriptions = await listDeliverableMcpEventSubscriptions({
+	const subscriptions = yield* listDeliverableMcpEventSubscriptions({
 		db,
 		userId: message.userId,
 		eventName: message.topic,
@@ -162,45 +181,43 @@ export async function fanOutPackageEventToMcpSubscriptions(input: {
 	}
 
 	if (
-		!(await isMcpEventsExtensionEnabledForUser({ db, userId: message.userId }))
+		!(yield* isMcpEventsExtensionEnabledForUser({ db, userId: message.userId }))
 	) {
 		result.status = 'skipped_flag_off'
 		return result
 	}
 
-	const accessByProfile = new Map<string, Promise<EffectivePermissions>>()
-	const subscriberAccess = (profileId: string | null) => {
-		const key = profileId ?? ''
-		let pending = accessByProfile.get(key)
-		if (!pending) {
-			pending = computeEffectivePermissions({
-				env: input.env,
-				request: deriveRequestContext({
-					user: { userId: personIdFromStored(message.userId as string) },
-					source: { kind: 'mcp-oauth' },
-					profileId,
-				}),
-			})
-			accessByProfile.set(key, pending)
-		}
-		return pending
-	}
-	const revokedClientCache = new Map<string, Promise<boolean>>()
+	const accessByProfile = new Map<string, EffectivePermissions>()
+	const revokedClientCache = new Map<string, boolean>()
 	const allowed: Array<McpEventSubscriptionRecord> = []
 	for (const subscription of subscriptions) {
-		let revokedPending = revokedClientCache.get(subscription.oauthClientId)
-		if (!revokedPending) {
-			revokedPending = isOwnedOauthClientRevoked({
+		let revoked = revokedClientCache.get(subscription.oauthClientId)
+		if (revoked === undefined) {
+			revoked = yield* isOwnedOauthClientRevoked({
 				db,
 				oauthClientId: subscription.oauthClientId,
 			})
-			revokedClientCache.set(subscription.oauthClientId, revokedPending)
+			revokedClientCache.set(subscription.oauthClientId, revoked)
 		}
-		if (await revokedPending) {
+		if (revoked) {
 			result.denied += 1
 			continue
 		}
-		const access = await subscriberAccess(subscription.profileId)
+		const profileKey = subscription.profileId ?? ''
+		let access = accessByProfile.get(profileKey)
+		if (!access) {
+			access = yield* legacy('authorization.computeEffectivePermissions', () =>
+				computeEffectivePermissions({
+					env: input.env,
+					request: deriveRequestContext({
+						user: { userId: personIdFromStored(message.userId as string) },
+						source: { kind: 'mcp-oauth' },
+						profileId: subscription.profileId,
+					}),
+				}),
+			)
+			accessByProfile.set(profileKey, access)
+		}
 		const decision = checkPermission(
 			access,
 			'package:read',
@@ -218,7 +235,7 @@ export async function fanOutPackageEventToMcpSubscriptions(input: {
 
 	result.status = 'fanned_out'
 	const occurrence: McpEventOccurrence = {
-		eventId: await buildMcpEventId({
+		eventId: yield* buildMcpEventId({
 			sourcePackageId: message.source.packageId,
 			topic: message.topic,
 			idempotencyKey: message.idempotencyKey,
@@ -228,55 +245,66 @@ export async function fanOutPackageEventToMcpSubscriptions(input: {
 		data: message.payload,
 		cursor: null,
 	}
-	const body = serializeMcpEventOccurrence(occurrence)
+	const body = yield* Effect.try({
+		try: () => serializeMcpEventOccurrence(occurrence),
+		catch: (cause) =>
+			cause instanceof Error ? cause : new Error(String(cause)),
+	})
 
-	for (const chunk of chunkArray(allowed, mcpEventDeliveryConcurrency)) {
-		const settled = await Promise.allSettled(
-			chunk.map(async (subscription) => {
-				const secrets = await readMcpEventSubscriptionSigningSecrets({
+	const outcomes = yield* Effect.forEach(
+		allowed,
+		(subscription) =>
+			Effect.gen(function* () {
+				const secrets = yield* readMcpEventSubscriptionSigningSecrets({
 					db,
 					env: input.env,
 					userId: message.userId,
 					id: subscription.id,
 					now,
 				})
-				const delivery = await deliverMcpEventOccurrence({
+				const delivery = yield* deliverMcpEventOccurrence({
 					subscriptionId: subscription.id,
 					callbackUrl: subscription.callbackUrl,
 					secrets,
 					occurrence,
 					body,
 				})
-				await recordMcpEventDeliveryOutcome({
+				const deliveredAt = new Date(yield* Clock.currentTimeMillis)
+				yield* recordMcpEventDeliveryOutcome({
 					db,
 					userId: message.userId,
 					id: subscription.id,
-					now: new Date(),
+					now: deliveredAt,
 					outcome: delivery.ok
 						? { ok: true }
 						: { ok: false, error: delivery.error },
 				})
-				return delivery
-			}),
-		)
-		for (const [index, settledResult] of settled.entries()) {
-			if (settledResult.status === 'fulfilled' && settledResult.value.ok) {
-				result.delivered += 1
-				continue
-			}
-			result.failed += 1
-			console.warn('mcp-event-delivery-failed', {
-				subscriptionId: chunk[index]?.id,
-				topic: message.topic,
-				eventId: occurrence.eventId,
-				...(settledResult.status === 'fulfilled'
-					? {
-							error: settledResult.value.ok ? null : settledResult.value.error,
-							attempts: settledResult.value.attempts,
-						}
-					: { error: settledResult.reason }),
-			})
+				return { ok: true as const, subscription, delivery }
+			}).pipe(
+				Effect.catch((error) =>
+					Effect.succeed({ ok: false as const, subscription, error }),
+				),
+			),
+		{ concurrency: mcpEventDeliveryConcurrency },
+	)
+
+	for (const outcome of outcomes) {
+		if (outcome.ok && outcome.delivery.ok) {
+			result.delivered += 1
+			continue
 		}
+		result.failed += 1
+		console.warn('mcp-event-delivery-failed', {
+			subscriptionId: outcome.subscription.id,
+			topic: message.topic,
+			eventId: occurrence.eventId,
+			...(outcome.ok
+				? {
+						error: outcome.delivery.ok ? null : outcome.delivery.error,
+						attempts: outcome.delivery.attempts,
+					}
+				: { error: outcome.error }),
+		})
 	}
 	return result
-}
+})

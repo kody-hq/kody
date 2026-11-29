@@ -1,3 +1,5 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
 import { isolateCollection } from '@kody-internal/shared/isolate-state.ts'
 import { secretProviderCacheTtlMs } from './errors.ts'
 
@@ -17,24 +19,28 @@ function cacheKey(input: {
 	return `${input.userId}\u0000${input.providerId}\u0000${input.canonicalRef}`
 }
 
-export function readProviderSecretCache(input: {
+export const readProviderSecretCache = Effect.fn(
+	'secret-providers-cache.readProviderSecretCache',
+)(function* (input: {
 	userId: string
 	providerId: string
 	canonicalRef: string
 	nowMs?: number
-}): { value: string; hosts: Array<string> } | null {
+}) {
 	const key = cacheKey(input)
 	const entry = cache.get(key)
 	if (!entry) return null
-	const nowMs = input.nowMs ?? Date.now()
+	const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis)
 	if (entry.expiresAtMs <= nowMs) {
 		cache.delete(key)
 		return null
 	}
 	return { value: entry.value, hosts: entry.hosts }
-}
+})
 
-export function writeProviderSecretCache(input: {
+export const writeProviderSecretCache = Effect.fn(
+	'secret-providers-cache.writeProviderSecretCache',
+)(function* (input: {
 	userId: string
 	providerId: string
 	canonicalRef: string
@@ -43,14 +49,14 @@ export function writeProviderSecretCache(input: {
 	ttlMs?: number
 	nowMs?: number
 }) {
-	const nowMs = input.nowMs ?? Date.now()
+	const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis)
 	const ttlMs = input.ttlMs ?? secretProviderCacheTtlMs
 	cache.set(cacheKey(input), {
 		value: input.value,
 		hosts: input.hosts,
 		expiresAtMs: nowMs + ttlMs,
 	})
-}
+})
 
 export function clearProviderSecretCacheForBinding(input: {
 	userId: string

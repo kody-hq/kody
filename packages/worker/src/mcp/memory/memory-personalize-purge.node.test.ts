@@ -15,11 +15,20 @@ import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { legacyOrgMemoryProvenanceUri } from './memory-owner.ts'
-import { runMemoryPersonalizeCopy } from './memory-personalize.ts'
-import { runMemoryPersonalizePurge } from './memory-personalize-purge.ts'
+import { runMemoryPersonalizeCopy as runMemoryPersonalizeCopyEffect } from './memory-personalize.ts'
+import { runMemoryPersonalizePurge as runMemoryPersonalizePurgeEffect } from './memory-personalize-purge.ts'
 import * as memoryRepo from './repo.ts'
 import { deleteMemoryVector } from './memory-vectorize.ts'
+
+const runMemoryPersonalizeCopy = (
+	...args: Parameters<typeof runMemoryPersonalizeCopyEffect>
+) => runEdge(runMemoryPersonalizeCopyEffect(...args))
+const runMemoryPersonalizePurge = (
+	...args: Parameters<typeof runMemoryPersonalizePurgeEffect>
+) => runEdge(runMemoryPersonalizePurgeEffect(...args))
 
 vi.mock('#worker/entitlements/service.ts', () => ({
 	assertWithinStorageBytesEntitlement: vi.fn(async () => undefined),
@@ -27,8 +36,8 @@ vi.mock('#worker/entitlements/service.ts', () => ({
 }))
 
 vi.mock('./memory-vectorize.ts', () => ({
-	upsertMemoryVector: vi.fn(async () => undefined),
-	deleteMemoryVector: vi.fn(async () => undefined),
+	upsertMemoryVector: vi.fn(() => Effect.void),
+	deleteMemoryVector: vi.fn(() => Effect.void),
 }))
 
 async function createDb() {
@@ -504,7 +513,7 @@ test('failed soft-delete leaves the live memory grant in place', async () => {
 
 	const updateSpy = vi
 		.spyOn(memoryRepo, 'updateMemory')
-		.mockResolvedValue(false)
+		.mockReturnValue(Effect.succeed(false))
 	try {
 		const result = await runMemoryPersonalizePurge({
 			env,
@@ -607,7 +616,7 @@ test('vector delete failure is surfaced, retried, and still counts the soft-dele
 	expect(copied.copied).toBeGreaterThanOrEqual(2)
 
 	const deleteMock = vi.mocked(deleteMemoryVector)
-	deleteMock.mockRejectedValue(new Error('vectorize unavailable'))
+	deleteMock.mockReturnValue(Effect.fail(new Error('vectorize unavailable')))
 	try {
 		const result = await runMemoryPersonalizePurge({
 			env,
@@ -632,7 +641,7 @@ test('vector delete failure is surfaced, retried, and still counts the soft-dele
 		expect(deleteMock.mock.calls.length).toBeGreaterThanOrEqual(3)
 	} finally {
 		deleteMock.mockReset()
-		deleteMock.mockResolvedValue(undefined)
+		deleteMock.mockReturnValue(Effect.void)
 	}
 
 	const teamRow = await db
@@ -685,7 +694,7 @@ test('later purge run retries stranded vector cleanup for soft-deleted rows', as
 	} as unknown as Env
 	const deleteMock = vi.mocked(deleteMemoryVector)
 	deleteMock.mockClear()
-	deleteMock.mockResolvedValue(undefined)
+	deleteMock.mockReturnValue(Effect.void)
 
 	const result = await runMemoryPersonalizePurge({
 		env,
@@ -794,7 +803,7 @@ test('paged org retries pending vectors before returning mid-org cursor', async 
 	}
 
 	const deleteMock = vi.mocked(deleteMemoryVector)
-	deleteMock.mockRejectedValue(new Error('vectorize unavailable'))
+	deleteMock.mockReturnValue(Effect.fail(new Error('vectorize unavailable')))
 	try {
 		const page1 = await runMemoryPersonalizePurge({
 			env,
@@ -821,7 +830,7 @@ test('paged org retries pending vectors before returning mid-org cursor', async 
 		expect(pending?.vector_deleted_at).toBeNull()
 	} finally {
 		deleteMock.mockReset()
-		deleteMock.mockResolvedValue(undefined)
+		deleteMock.mockReturnValue(Effect.void)
 	}
 })
 
@@ -874,7 +883,7 @@ test('vector retry prefers older pending rows and skips already-cleaned ones', a
 	} as unknown as Env
 	const deleteMock = vi.mocked(deleteMemoryVector)
 	deleteMock.mockClear()
-	deleteMock.mockResolvedValue(undefined)
+	deleteMock.mockReturnValue(Effect.void)
 
 	const result = await runMemoryPersonalizePurge({
 		env,
@@ -944,10 +953,11 @@ test('failed vector attempts rotate so newer pending rows are reached', async ()
 	} as unknown as Env
 	const deleteMock = vi.mocked(deleteMemoryVector)
 	deleteMock.mockClear()
-	deleteMock.mockImplementation(async (_env, memoryId) => {
+	deleteMock.mockImplementation((_env, memoryId) => {
 		if (memoryId === stickyFailId) {
-			throw new Error('vectorize permanently unavailable')
+			return Effect.fail(new Error('vectorize permanently unavailable'))
 		}
+		return Effect.void
 	})
 
 	const result = await runMemoryPersonalizePurge({
@@ -1065,7 +1075,7 @@ test('mid-org page retries only this invocation pending vectors', async () => {
 	} as unknown as Env
 	const deleteMock = vi.mocked(deleteMemoryVector)
 	deleteMock.mockClear()
-	deleteMock.mockRejectedValue(new Error('vectorize unavailable'))
+	deleteMock.mockReturnValue(Effect.fail(new Error('vectorize unavailable')))
 	try {
 		const page1 = await runMemoryPersonalizePurge({
 			env,
@@ -1082,7 +1092,7 @@ test('mid-org page retries only this invocation pending vectors', async () => {
 		expect(calledIds).not.toContain(strandedId)
 	} finally {
 		deleteMock.mockReset()
-		deleteMock.mockResolvedValue(undefined)
+		deleteMock.mockReturnValue(Effect.void)
 	}
 })
 
@@ -1156,7 +1166,7 @@ test('soft_delete_failed is distinct from already_gone when the live row remains
 
 	const updateSpy = vi
 		.spyOn(memoryRepo, 'updateMemory')
-		.mockResolvedValue(false)
+		.mockReturnValue(Effect.succeed(false))
 	try {
 		const result = await runMemoryPersonalizePurge({
 			env,

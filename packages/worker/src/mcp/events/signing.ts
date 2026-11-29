@@ -1,3 +1,7 @@
+import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { base64ToBytes, bytesToBase64 } from '@kody-internal/shared/base64.ts'
 
 /**
@@ -36,14 +40,7 @@ export function decodeWebhookSecret(secret: string): Uint8Array<ArrayBuffer> {
 			'delivery.secret must be "whsec_" followed by standard base64.',
 		)
 	}
-	let bytes: Uint8Array<ArrayBuffer>
-	try {
-		bytes = base64ToBytes(encoded)
-	} catch {
-		throw new InvalidWebhookSecretError(
-			'delivery.secret must be "whsec_" followed by standard base64.',
-		)
-	}
+	const bytes = base64ToBytes(encoded)
 	if (bytes.byteLength < minSecretBytes || bytes.byteLength > maxSecretBytes) {
 		throw new InvalidWebhookSecretError(
 			`delivery.secret must decode to ${minSecretBytes}-${maxSecretBytes} bytes (got ${bytes.byteLength}).`,
@@ -52,75 +49,101 @@ export function decodeWebhookSecret(secret: string): Uint8Array<ArrayBuffer> {
 	return bytes
 }
 
-export async function signWebhookPayload(input: {
+export const signWebhookPayload = Effect.fn(
+	'events-signing.signWebhookPayload',
+)(function* (input: {
 	secret: string
 	webhookId: string
 	timestampSeconds: number
 	body: string
-}): Promise<string> {
-	const key = await crypto.subtle.importKey(
-		'raw',
-		decodeWebhookSecret(input.secret),
-		{ name: 'HMAC', hash: 'SHA-256' },
-		false,
-		['sign'],
+}) {
+	const keyBytes = yield* Effect.try({
+		try: () => decodeWebhookSecret(input.secret),
+		catch: (cause) =>
+			cause instanceof Error
+				? cause
+				: new InvalidWebhookSecretError(String(cause)),
+	})
+	const key = yield* outbound(
+		'crypto.subtle.importKey',
+		() =>
+			crypto.subtle.importKey(
+				'raw',
+				keyBytes,
+				{ name: 'HMAC', hash: 'SHA-256' },
+				false,
+				['sign'],
+			),
+		{ timeout: Duration.seconds(10) },
 	)
-	const signature = await crypto.subtle.sign(
-		'HMAC',
-		key,
-		new TextEncoder().encode(
-			`${input.webhookId}.${input.timestampSeconds}.${input.body}`,
-		),
+	const signature = yield* outbound(
+		'crypto.subtle.sign',
+		() =>
+			crypto.subtle.sign(
+				'HMAC',
+				key,
+				new TextEncoder().encode(
+					`${input.webhookId}.${input.timestampSeconds}.${input.body}`,
+				),
+			),
+		{ timeout: Duration.seconds(10) },
 	)
 	return `v1,${bytesToBase64(new Uint8Array(signature))}`
-}
+})
 
 /**
  * `webhook-signature` header value. Multiple secrets (rotation grace) yield
  * space-delimited signatures; receivers accept if any verifies.
  */
-export async function buildWebhookSignatureHeader(input: {
+export const buildWebhookSignatureHeader = Effect.fn(
+	'events-signing.buildWebhookSignatureHeader',
+)(function* (input: {
 	secrets: ReadonlyArray<string>
 	webhookId: string
 	timestampSeconds: number
 	body: string
-}): Promise<string> {
+}) {
 	if (input.secrets.length === 0) {
-		throw new Error('At least one webhook signing secret is required.')
+		return yield* Effect.fail(
+			new Error('At least one webhook signing secret is required.'),
+		)
 	}
-	const signatures = await Promise.all(
-		input.secrets.map((secret) =>
+	const signatures = yield* Effect.forEach(
+		input.secrets,
+		(secret) =>
 			signWebhookPayload({
 				secret,
 				webhookId: input.webhookId,
 				timestampSeconds: input.timestampSeconds,
 				body: input.body,
 			}),
-		),
+		{ concurrency: 'unbounded' },
 	)
 	return signatures.join(' ')
-}
+})
 
-export async function buildSignedWebhookHeaders(input: {
+export const buildSignedWebhookHeaders = Effect.fn(
+	'events-signing.buildSignedWebhookHeaders',
+)(function* (input: {
 	secrets: ReadonlyArray<string>
 	webhookId: string
 	subscriptionId: string
 	body: string
 	now?: Date
-}): Promise<Record<string, string>> {
-	const timestampSeconds = Math.floor(
-		(input.now ?? new Date()).getTime() / 1000,
-	)
+}) {
+	const nowMs = input.now ? input.now.getTime() : yield* Clock.currentTimeMillis
+	const timestampSeconds = Math.floor(nowMs / 1000)
+	const signature = yield* buildWebhookSignatureHeader({
+		secrets: input.secrets,
+		webhookId: input.webhookId,
+		timestampSeconds,
+		body: input.body,
+	})
 	return {
 		'Content-Type': 'application/json',
 		'webhook-id': input.webhookId,
 		'webhook-timestamp': String(timestampSeconds),
-		'webhook-signature': await buildWebhookSignatureHeader({
-			secrets: input.secrets,
-			webhookId: input.webhookId,
-			timestampSeconds,
-			body: input.body,
-		}),
+		'webhook-signature': signature,
 		'X-MCP-Subscription-Id': input.subscriptionId,
-	}
-}
+	} as Record<string, string>
+})

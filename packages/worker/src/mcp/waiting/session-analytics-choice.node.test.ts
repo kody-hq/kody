@@ -10,7 +10,12 @@ import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
-import { deriveWaitingItems } from './derive-waiting.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { deriveWaitingItems as deriveWaitingItemsEffect } from './derive-waiting.ts'
+
+const deriveWaitingItems = (
+	...args: Parameters<typeof deriveWaitingItemsEffect>
+) => runEdge(deriveWaitingItemsEffect(...args))
 
 const createdAt = '2026-11-01T00:00:00.000Z'
 

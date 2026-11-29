@@ -1,3 +1,5 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
 import { ProtocolError } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -115,51 +117,68 @@ function callbackEndpointError(
 	)
 }
 
-export async function subscribeMcpEvent(
+export const subscribeMcpEvent = Effect.fn(
+	'events-subscribe.subscribeMcpEvent',
+)(function* (
 	principal: McpEventsPrincipal,
 	params: McpEventsSubscribeParams,
-	now: Date = new Date(),
-): Promise<McpEventsSubscribeResult> {
-	const userId = requireMcpEventsUserId(principal)
+	nowInput?: Date,
+) {
+	const now = nowInput ?? new Date(yield* Clock.currentTimeMillis)
+	const userId = yield* Effect.try({
+		try: () => requireMcpEventsUserId(principal),
+		catch: (cause) =>
+			cause instanceof Error ? cause : new Error(String(cause)),
+	})
 	const db = principal.env.APP_DB
 	if (params.delivery.mode !== 'webhook') {
-		throw new ProtocolError(mcpEventsErrorCodes.unsupported, 'Unsupported', {
-			feature: 'deliveryMode',
-			value: params.delivery.mode,
-		})
+		return yield* Effect.fail(
+			new ProtocolError(mcpEventsErrorCodes.unsupported, 'Unsupported', {
+				feature: 'deliveryMode',
+				value: params.delivery.mode,
+			}),
+		)
 	}
 	const secret = params.delivery.secret
 	if (!secret) {
-		throw invalidParams('delivery.secret is required for webhook delivery.')
-	}
-	let callbackUrl: string
-	try {
-		decodeWebhookSecret(secret)
-		callbackUrl = assertMcpEventCallbackUrl(params.delivery.url).href
-	} catch (error) {
-		if (
-			error instanceof InvalidWebhookSecretError ||
-			error instanceof McpEventCallbackUrlError
-		) {
-			throw invalidParams(error.message)
-		}
-		throw error
-	}
-	const subscriptionArguments = params.arguments ?? {}
-	if (Object.keys(subscriptionArguments).length > 0) {
-		throw invalidParams(
-			`Event "${params.name}" accepts no arguments; pass {} or omit arguments.`,
+		return yield* Effect.fail(
+			invalidParams('delivery.secret is required for webhook delivery.'),
 		)
 	}
-	const sources = await listMcpEventSources({
+	const callbackUrl = yield* Effect.try({
+		try: () => {
+			decodeWebhookSecret(secret)
+			return assertMcpEventCallbackUrl(params.delivery.url).href
+		},
+		catch: (error) => {
+			if (
+				error instanceof InvalidWebhookSecretError ||
+				error instanceof McpEventCallbackUrlError
+			) {
+				return invalidParams(error.message)
+			}
+			return error instanceof Error ? error : new Error(String(error))
+		},
+	})
+	const subscriptionArguments = params.arguments ?? {}
+	if (Object.keys(subscriptionArguments).length > 0) {
+		return yield* Effect.fail(
+			invalidParams(
+				`Event "${params.name}" accepts no arguments; pass {} or omit arguments.`,
+			),
+		)
+	}
+	const sources = yield* listMcpEventSources({
 		env: principal.env,
 		callerContext: principal.callerContext,
 	})
 	if (!sources.has(params.name)) {
-		throw new ProtocolError(mcpEventsErrorCodes.notFound, 'NotFound', {
-			kind: 'event',
-			name: params.name,
-		})
+		return yield* Effect.fail(
+			new ProtocolError(mcpEventsErrorCodes.notFound, 'NotFound', {
+				kind: 'event',
+				name: params.name,
+			}),
+		)
 	}
 
 	const key: McpEventSubscriptionKey = {
@@ -170,21 +189,26 @@ export async function subscribeMcpEvent(
 		arguments: subscriptionArguments,
 		callbackUrl,
 	}
-	const id = await buildMcpEventSubscriptionId(key)
-	await deleteExpiredMcpEventSubscriptions({ db, userId, now })
-	const existing = await getMcpEventSubscription({ db, userId, id })
+	const id = yield* buildMcpEventSubscriptionId(key)
+	yield* deleteExpiredMcpEventSubscriptions({ db, userId, now })
+	const existing = yield* getMcpEventSubscription({ db, userId, id })
 	if (!existing) {
-		const live = await countLiveMcpEventSubscriptionsForPrincipal({
+		const live = yield* countLiveMcpEventSubscriptionsForPrincipal({
 			db,
 			userId,
 			oauthClientId: principal.oauthClientId,
 			now,
 		})
 		if (live >= mcpEventSubscriptionsPerPrincipalMax) {
-			throw new ProtocolError(
-				mcpEventsErrorCodes.resourceExhausted,
-				'ResourceExhausted',
-				{ limit: 'subscriptions', max: mcpEventSubscriptionsPerPrincipalMax },
+			return yield* Effect.fail(
+				new ProtocolError(
+					mcpEventsErrorCodes.resourceExhausted,
+					'ResourceExhausted',
+					{
+						limit: 'subscriptions',
+						max: mcpEventSubscriptionsPerPrincipalMax,
+					},
+				),
 			)
 		}
 	}
@@ -193,7 +217,7 @@ export async function subscribeMcpEvent(
 		now.getTime() - mcpEventCallbackVerificationTtlMs,
 	)
 	const existingSecretMatches = existing
-		? await mcpEventSubscriptionSecretMatches({
+		? yield* mcpEventSubscriptionSecretMatches({
 				db,
 				env: principal.env,
 				userId,
@@ -209,7 +233,7 @@ export async function subscribeMcpEvent(
 	) {
 		verifiedAt = existing.verifiedAt
 	} else {
-		const cachedVerifiedAt = await findRecentMcpEventCallbackVerification({
+		const cachedVerifiedAt = yield* findRecentMcpEventCallbackVerification({
 			db,
 			env: principal.env,
 			userId,
@@ -221,18 +245,17 @@ export async function subscribeMcpEvent(
 		if (cachedVerifiedAt) {
 			verifiedAt = cachedVerifiedAt
 		} else {
-			try {
-				await verifyMcpEventCallback({
-					callbackUrl,
-					subscriptionId: id,
-					secret,
-				})
-			} catch (error) {
-				if (error instanceof McpEventCallbackVerificationError) {
-					throw callbackEndpointError(error.reason)
-				}
-				throw error
-			}
+			yield* verifyMcpEventCallback({
+				callbackUrl,
+				subscriptionId: id,
+				secret,
+			}).pipe(
+				Effect.mapError((error) =>
+					error instanceof McpEventCallbackVerificationError
+						? callbackEndpointError(error.reason)
+						: error,
+				),
+			)
 			verifiedAt = now.toISOString()
 		}
 	}
@@ -240,7 +263,7 @@ export async function subscribeMcpEvent(
 	const refreshBefore = new Date(
 		now.getTime() + grantMcpEventSubscriptionTtlMs(params.ttlMs),
 	)
-	await upsertMcpEventSubscription({
+	yield* upsertMcpEventSubscription({
 		db,
 		env: principal.env,
 		id,
@@ -265,5 +288,5 @@ export async function subscribeMcpEvent(
 					},
 				}
 			: {}),
-	}
-}
+	} satisfies McpEventsSubscribeResult
+})

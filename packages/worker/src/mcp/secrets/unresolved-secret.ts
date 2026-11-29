@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { packageJobIdPrefix } from '@kody-internal/shared/jobs/package-job-id.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { isSecretExpired } from '@kody-internal/shared/secret-expires-at.ts'
@@ -26,7 +29,9 @@ const inaccessibleScopeRank: Record<SecretScope, number> = {
 	user: 2,
 }
 
-export async function createUnresolvedSecretMessage(input: {
+export const createUnresolvedSecretMessage = Effect.fn(
+	'secrets-unresolved.createUnresolvedSecretMessage',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: string
 	name: string
@@ -37,32 +42,37 @@ export async function createUnresolvedSecretMessage(input: {
 	const secretName = input.name.trim()
 	if (!secretName) return createMissingSecretMessage(input.name)
 	if (!input.env.APP_DB) return createMissingSecretMessage(secretName)
-	try {
-		const matches = await listInaccessibleSecretMatches({
-			env: input.env,
-			userId: input.userId,
-			name: secretName,
-			requestedScope: input.scope ?? null,
-			storageContext: input.storageContext ?? null,
-			baseUrl: input.baseUrl,
-		})
-		if (matches.length === 0) return createMissingSecretMessage(secretName)
-		return createSecretScopeUnavailableMessage(matches)
-	} catch {
-		return createMissingSecretMessage(secretName)
-	}
-}
+	return yield* listInaccessibleSecretMatches({
+		env: input.env,
+		userId: input.userId,
+		name: secretName,
+		requestedScope: input.scope ?? null,
+		storageContext: input.storageContext ?? null,
+		baseUrl: input.baseUrl,
+	}).pipe(
+		Effect.map((matches) =>
+			matches.length === 0
+				? createMissingSecretMessage(secretName)
+				: createSecretScopeUnavailableMessage(matches),
+		),
+		Effect.catch(() => Effect.succeed(createMissingSecretMessage(secretName))),
+	)
+})
 
-async function listInaccessibleSecretMatches(input: {
+const listInaccessibleSecretMatches = Effect.fn(
+	'secrets-unresolved.listInaccessibleSecretMatches',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: string
 	name: string
 	requestedScope: SecretScope | null
 	storageContext: StorageContext | null
 	baseUrl: string
-}): Promise<Array<SecretScopeUnavailableMatch>> {
-	if (isReservedSecretName(input.name)) return []
-	const locations = await listSecretLocationsByNameForUser({
+}) {
+	if (isReservedSecretName(input.name)) {
+		return [] as Array<SecretScopeUnavailableMatch>
+	}
+	const locations = yield* listSecretLocationsByNameForUser({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		name: input.name,
@@ -76,7 +86,9 @@ async function listInaccessibleSecretMatches(input: {
 			storageContext: input.storageContext,
 		})
 	})
-	if (inaccessible.length === 0) return []
+	if (inaccessible.length === 0) {
+		return [] as Array<SecretScopeUnavailableMatch>
+	}
 
 	const packageIds = [
 		...new Set(
@@ -86,32 +98,37 @@ async function listInaccessibleSecretMatches(input: {
 				.filter((packageId) => packageId.length > 0),
 		),
 	]
-	const orgSlug = await getOrgById(
-		input.env.APP_DB,
-		ownerIdFromStored(input.userId),
-	).then(
-		(org) => org?.slug.trim() || null,
-		() => null,
+	const orgSlug = yield* legacy('orgs.getOrgById', () =>
+		getOrgById(input.env.APP_DB, ownerIdFromStored(input.userId)),
+	).pipe(
+		Effect.map((org) => org?.slug.trim() || null),
+		Effect.catch(() => Effect.succeed(null as string | null)),
 	)
 	const packageNames = new Map<string, string>()
 	const packageUpdatedAt = new Map<string, string>()
-	await Promise.all(
-		packageIds.map(async (packageId) => {
-			try {
-				const savedPackage = await getSavedPackageById(input.env.APP_DB, {
+	yield* Effect.forEach(
+		packageIds,
+		(packageId) =>
+			legacy('package-registry.getSavedPackageById', () =>
+				getSavedPackageById(input.env.APP_DB, {
 					userId: input.userId,
 					packageId,
-				})
-				if (savedPackage?.kodyId) {
-					packageNames.set(packageId, savedPackage.kodyId)
-				}
-				if (savedPackage?.updatedAt) {
-					packageUpdatedAt.set(packageId, savedPackage.updatedAt)
-				}
-			} catch {
+				}),
+			).pipe(
+				Effect.tap((savedPackage) =>
+					Effect.sync(() => {
+						if (savedPackage?.kodyId) {
+							packageNames.set(packageId, savedPackage.kodyId)
+						}
+						if (savedPackage?.updatedAt) {
+							packageUpdatedAt.set(packageId, savedPackage.updatedAt)
+						}
+					}),
+				),
 				// Keep the package id in the error when the title lookup fails.
-			}
-		}),
+				Effect.catch(() => Effect.void),
+			),
+		{ concurrency: 'unbounded' },
 	)
 
 	return inaccessible
@@ -156,7 +173,7 @@ async function listInaccessibleSecretMatches(input: {
 				right.packageId ?? right.sessionId ?? '',
 			)
 		})
-}
+})
 
 /**
  * The storage bucket still belongs to the secret's package (job/app/webhook),
@@ -213,11 +230,10 @@ function jobNameFromPackageJobId(jobId: string): string | null {
 	if (separatorIndex <= 0) return null
 	const encodedName = rest.slice(separatorIndex + 1)
 	if (!encodedName) return null
-	try {
-		return decodeURIComponent(encodedName)
-	} catch {
-		return encodedName
-	}
+	return Result.getOrElse(
+		Result.try(() => decodeURIComponent(encodedName)),
+		() => encodedName,
+	)
 }
 
 function isSecretVisibleToLookup(input: {
@@ -242,16 +258,17 @@ function buildSecretScopeEditorUrl(input: {
 	sessionId: string | null
 }) {
 	if (!input.orgSlug) return null
-	try {
-		return buildSecretEditorUrl({
-			baseUrl: input.baseUrl,
-			orgSlug: input.orgSlug,
-			name: input.name,
-			scope: input.scope,
-			packageId: input.packageId,
-			sessionId: input.sessionId,
-		})
-	} catch {
-		return null
-	}
+	return Result.getOrElse(
+		Result.try(() =>
+			buildSecretEditorUrl({
+				baseUrl: input.baseUrl,
+				orgSlug: input.orgSlug!,
+				name: input.name,
+				scope: input.scope,
+				packageId: input.packageId,
+				sessionId: input.sessionId,
+			}),
+		),
+		() => null,
+	)
 }

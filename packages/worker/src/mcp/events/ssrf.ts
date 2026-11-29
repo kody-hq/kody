@@ -1,3 +1,6 @@
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { mcpEventRequestTimeoutMs } from './constants.ts'
 
 /**
@@ -64,10 +67,8 @@ export function assertPublicHttpsUrl(
 	field: string,
 	createError: (message: string) => Error = (message) => new Error(message),
 ): URL {
-	let url: URL
-	try {
-		url = new URL(value)
-	} catch {
+	const url = URL.parse(value)
+	if (!url) {
 		throw createError(`${field} must be an absolute URL.`)
 	}
 	if (url.protocol !== 'https:') {
@@ -119,19 +120,32 @@ export function assertPublicHttpsUrl(
  * every call (delivery-time, not just subscribe-time), never follows
  * redirects, and bounds the request.
  */
-export async function fetchMcpEventCallback(
+export const fetchMcpEventCallback = Effect.fn(
+	'events-ssrf.fetchMcpEventCallback',
+)(function* (
 	url: string,
 	init: { headers: Record<string, string>; body: string },
-): Promise<Response> {
-	const validated = assertMcpEventCallbackUrl(url)
-	return await fetch(validated, {
-		method: 'POST',
-		headers: init.headers,
-		body: init.body,
-		redirect: 'error',
-		signal: AbortSignal.timeout(mcpEventRequestTimeoutMs),
+) {
+	const validated = yield* Effect.try({
+		try: () => assertMcpEventCallbackUrl(url),
+		catch: (cause) =>
+			cause instanceof Error
+				? cause
+				: new McpEventCallbackUrlError(String(cause)),
 	})
-}
+	return yield* outbound(
+		'events.fetchMcpEventCallback',
+		() =>
+			fetch(validated, {
+				method: 'POST',
+				headers: init.headers,
+				body: init.body,
+				redirect: 'error',
+				signal: AbortSignal.timeout(mcpEventRequestTimeoutMs),
+			}),
+		{ timeout: Duration.millis(mcpEventRequestTimeoutMs + 5_000) },
+	)
+})
 
 /**
  * False for loopback names and IP-literal hosts outside globally routable

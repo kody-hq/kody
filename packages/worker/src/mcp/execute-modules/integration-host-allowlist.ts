@@ -42,11 +42,10 @@ export function getIntegrationAllowedHosts(
 		}
 	}
 	if (integration.apiBaseUrl) {
-		try {
-			const apiHost = normalizeHost(new URL(integration.apiBaseUrl).hostname)
+		const parsed = URL.parse(integration.apiBaseUrl)
+		if (parsed) {
+			const apiHost = normalizeHost(parsed.hostname)
 			if (apiHost) hosts.add(apiHost)
-		} catch {
-			// apiBaseUrl is not a valid URL; skip
 		}
 	}
 	return Array.from(hosts)
@@ -66,12 +65,11 @@ export function assertIntegrationHostAllowed(
 	const resolvedUrl = resolveUrlString(url)
 	if (!resolvedUrl) return // relative paths will be resolved to apiBaseUrl later
 
-	let requestHost: string
-	try {
-		requestHost = normalizeHost(new URL(resolvedUrl).hostname)
-	} catch {
+	const parsed = URL.parse(resolvedUrl)
+	if (!parsed) {
 		return // non-parseable URLs fail at fetch time
 	}
+	const requestHost = normalizeHost(parsed.hostname)
 
 	if (!requestHost) return
 

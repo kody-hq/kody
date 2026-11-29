@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -9,23 +10,74 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import { parseSecretScopeUnavailableMessage } from './errors.ts'
 import {
-	disconnectSecret,
-	findStoredCredentialForUse,
-	listPackageSecretsByPackageIds,
-	listSecrets,
-	listUserSecretsForSearch,
-	resolveSecret,
-	saveSecret,
-	setSecretAllowedHosts,
-	setSecretAllowedPackages,
-	setSecretsAllowedHosts,
-	setSecretsAllowedPackages,
-	setSecretsAtomically,
-	updateSecret,
-	updateUserSecretForPackage,
-	updateUserSecretsForPackageAtomically,
+	disconnectSecret as disconnectSecretEffect,
+	findStoredCredentialForUse as findStoredCredentialForUseEffect,
+	listPackageSecretsByPackageIds as listPackageSecretsByPackageIdsEffect,
+	listSecrets as listSecretsEffect,
+	listUserSecretsForSearch as listUserSecretsForSearchEffect,
+	resolveSecret as resolveSecretEffect,
+	saveSecret as saveSecretEffect,
+	setSecretAllowedHosts as setSecretAllowedHostsEffect,
+	setSecretAllowedPackages as setSecretAllowedPackagesEffect,
+	setSecretsAllowedHosts as setSecretsAllowedHostsEffect,
+	setSecretsAllowedPackages as setSecretsAllowedPackagesEffect,
+	setSecretsAtomically as setSecretsAtomicallyEffect,
+	updateSecret as updateSecretEffect,
+	updateUserSecretForPackage as updateUserSecretForPackageEffect,
+	updateUserSecretsForPackageAtomically as updateUserSecretsForPackageAtomicallyEffect,
 } from './service.ts'
-import { createUnresolvedSecretMessage } from './unresolved-secret.ts'
+import { createUnresolvedSecretMessage as createUnresolvedSecretMessageEffect } from './unresolved-secret.ts'
+
+const disconnectSecret = (...args: Parameters<typeof disconnectSecretEffect>) =>
+	runEdge(disconnectSecretEffect(...args))
+const findStoredCredentialForUse = async (
+	...args: Parameters<typeof findStoredCredentialForUseEffect>
+) => {
+	const result = await runEdge(findStoredCredentialForUseEffect(...args))
+	if (!result) return null
+	return {
+		found: result.found,
+		readValue: () => runEdge(result.readValue()),
+	}
+}
+const listPackageSecretsByPackageIds = (
+	...args: Parameters<typeof listPackageSecretsByPackageIdsEffect>
+) => runEdge(listPackageSecretsByPackageIdsEffect(...args))
+const listSecrets = (...args: Parameters<typeof listSecretsEffect>) =>
+	runEdge(listSecretsEffect(...args))
+const listUserSecretsForSearch = (
+	...args: Parameters<typeof listUserSecretsForSearchEffect>
+) => runEdge(listUserSecretsForSearchEffect(...args))
+const resolveSecret = (...args: Parameters<typeof resolveSecretEffect>) =>
+	runEdge(resolveSecretEffect(...args))
+const saveSecret = (...args: Parameters<typeof saveSecretEffect>) =>
+	runEdge(saveSecretEffect(...args))
+const setSecretAllowedHosts = (
+	...args: Parameters<typeof setSecretAllowedHostsEffect>
+) => runEdge(setSecretAllowedHostsEffect(...args))
+const setSecretAllowedPackages = (
+	...args: Parameters<typeof setSecretAllowedPackagesEffect>
+) => runEdge(setSecretAllowedPackagesEffect(...args))
+const setSecretsAllowedHosts = (
+	...args: Parameters<typeof setSecretsAllowedHostsEffect>
+) => runEdge(setSecretsAllowedHostsEffect(...args))
+const setSecretsAllowedPackages = (
+	...args: Parameters<typeof setSecretsAllowedPackagesEffect>
+) => runEdge(setSecretsAllowedPackagesEffect(...args))
+const setSecretsAtomically = (
+	...args: Parameters<typeof setSecretsAtomicallyEffect>
+) => runEdge(setSecretsAtomicallyEffect(...args))
+const updateSecret = (...args: Parameters<typeof updateSecretEffect>) =>
+	runEdge(updateSecretEffect(...args))
+const updateUserSecretForPackage = (
+	...args: Parameters<typeof updateUserSecretForPackageEffect>
+) => runEdge(updateUserSecretForPackageEffect(...args))
+const updateUserSecretsForPackageAtomically = (
+	...args: Parameters<typeof updateUserSecretsForPackageAtomicallyEffect>
+) => runEdge(updateUserSecretsForPackageAtomicallyEffect(...args))
+const createUnresolvedSecretMessage = (
+	...args: Parameters<typeof createUnresolvedSecretMessageEffect>
+) => runEdge(createUnresolvedSecretMessageEffect(...args))
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import * as packageManifestPlacement from '#worker/credentials/package-manifest-fill-placement.ts'
 import { readFillPlacementOptIn } from '#worker/credentials/fill-placement-opt-ins.ts'

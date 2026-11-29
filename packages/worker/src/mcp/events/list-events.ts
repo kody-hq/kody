@@ -1,4 +1,5 @@
-import { chunkArray } from '@kody-internal/shared/chunk.ts'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import {
 	checkPermission,
@@ -42,87 +43,111 @@ export type McpEventSource = {
  * sorted by name; the first package (by kodyId) owns a shared topic's
  * descriptor.
  */
-export async function listMcpEventSources(input: {
-	env: Env
-	callerContext: McpCallerContext
-}): Promise<Map<string, McpEventSource>> {
-	const userId = input.callerContext.user?.userId
-	const { request } = input.callerContext
-	if (!userId || !request) {
-		throw new Error('MCP events require an authenticated user.')
-	}
-	const ownerId = request.org.id
-	const [access, savedPackages] = await Promise.all([
-		computeEffectivePermissions({ env: input.env, request }),
-		listSavedPackagesByUserId(input.env.APP_DB, { userId: ownerId }),
-	])
-	const readablePackages = savedPackages
-		.filter(
-			(savedPackage) =>
-				checkPermission(access, 'package:read', packageResource(savedPackage))
-					.allowed,
+export const listMcpEventSources = Effect.fn('events-list.listMcpEventSources')(
+	function* (input: { env: Env; callerContext: McpCallerContext }) {
+		const userId = input.callerContext.user?.userId
+		const { request } = input.callerContext
+		if (!userId || !request) {
+			return yield* Effect.fail(
+				new Error('MCP events require an authenticated user.'),
+			)
+		}
+		const ownerId = request.org.id
+		const [access, savedPackages] = yield* Effect.all(
+			[
+				legacy('authorization.computeEffectivePermissions', () =>
+					computeEffectivePermissions({ env: input.env, request }),
+				),
+				legacy('package-registry.listSavedPackagesByUserId', () =>
+					listSavedPackagesByUserId(input.env.APP_DB, { userId: ownerId }),
+				),
+			],
+			{ concurrency: 'unbounded' },
 		)
-		.sort((left, right) => left.kodyId.localeCompare(right.kodyId))
+		const readablePackages = savedPackages
+			.filter(
+				(savedPackage) =>
+					checkPermission(access, 'package:read', packageResource(savedPackage))
+						.allowed,
+			)
+			.sort((left, right) => left.kodyId.localeCompare(right.kodyId))
 
-	const sources = new Map<string, McpEventSource>()
-	for (const chunk of chunkArray(readablePackages, manifestLoadConcurrency)) {
-		const settled = await Promise.allSettled(
-			chunk.map((savedPackage) =>
+		const sources = new Map<string, McpEventSource>()
+		const results = yield* Effect.forEach(
+			readablePackages,
+			(savedPackage) =>
 				loadMcpEventsForPackage({
 					env: input.env,
 					baseUrl: input.callerContext.baseUrl,
 					userId: ownerId,
 					savedPackage,
-				}),
-			),
+				}).pipe(
+					Effect.map((definitions) => ({
+						ok: true as const,
+						savedPackage,
+						definitions,
+					})),
+					Effect.catch((error) => {
+						console.warn('mcp-events-manifest-load-failed', {
+							packageId: savedPackage.id,
+							sourceId: savedPackage.sourceId,
+							error,
+						})
+						return Effect.succeed({
+							ok: false as const,
+							savedPackage,
+						})
+					}),
+				),
+			{ concurrency: manifestLoadConcurrency },
 		)
-		for (const [index, result] of settled.entries()) {
-			const savedPackage = chunk[index]!
-			if (result.status === 'rejected') {
-				console.warn('mcp-events-manifest-load-failed', {
-					packageId: savedPackage.id,
-					sourceId: savedPackage.sourceId,
-					error: result.reason,
-				})
-				continue
-			}
-			for (const definition of result.value) {
+		for (const result of results) {
+			if (!result.ok) continue
+			for (const definition of result.definitions) {
 				const existing = sources.get(definition.name)
 				if (existing) {
-					existing.packageIds.push(savedPackage.id)
+					existing.packageIds.push(result.savedPackage.id)
 				} else {
 					sources.set(definition.name, {
 						definition,
-						packageIds: [savedPackage.id],
+						packageIds: [result.savedPackage.id],
 					})
 				}
 			}
 		}
-	}
-	return new Map(
-		[...sources.entries()].sort(([left], [right]) => left.localeCompare(right)),
-	)
-}
+		return new Map(
+			[...sources.entries()].sort(([left], [right]) =>
+				left.localeCompare(right),
+			),
+		)
+	},
+)
 
-async function loadMcpEventsForPackage(input: {
+const loadMcpEventsForPackage = Effect.fn(
+	'events-list.loadMcpEventsForPackage',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	userId: string
 	savedPackage: SavedPackageRecord
-}): Promise<Array<McpEventDefinition>> {
-	const loaded = await loadPackageManifestBySourceId({
-		env: input.env,
-		baseUrl: input.baseUrl,
-		userId: input.userId,
-		sourceId: input.savedPackage.sourceId,
-	})
+}) {
+	const loaded = yield* legacy(
+		'package-registry.loadPackageManifestBySourceId',
+		() =>
+			loadPackageManifestBySourceId({
+				env: input.env,
+				baseUrl: input.baseUrl,
+				userId: input.userId,
+				sourceId: input.savedPackage.sourceId,
+			}),
+	)
 	return listPackageEmittedEvents(loaded.manifest)
 		.filter((event) => event.mcp)
-		.map((event) => ({
+		.map((event): McpEventDefinition => ({
 			name: event.topic,
 			description: event.description,
 			delivery: ['webhook'],
 			inputSchema: mcpEventInputSchema,
 			payloadSchema: event.payloadSchema ?? genericPayloadSchema,
 		}))
-}
+})

@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { createMswNodeServer } from '#worker/test-support/msw-node-server.ts'
@@ -85,10 +86,12 @@ test('Cloudflare REST clients read mock responses, enforce API paths, and send J
 		apiToken: token,
 		baseUrl,
 	})
-	const accountsResponse = await directClient.rawRequest({
-		method: 'GET',
-		path: '/client/v4/accounts',
-	})
+	const accountsResponse = await Effect.runPromise(
+		directClient.rawRequest({
+			method: 'GET',
+			path: '/client/v4/accounts',
+		}),
+	)
 	expect(accountsResponse.status).toBe(200)
 	expect(accountsResponse.cfRay).toBe('accounts-ray-1')
 	const accountsBody = accountsResponse.body as {
@@ -107,28 +110,34 @@ test('Cloudflare REST clients read mock responses, enforce API paths, and send J
 		CLOUDFLARE_API_TOKEN: token,
 		CLOUDFLARE_API_BASE_URL: baseUrl,
 	} as Pick<Env, 'CLOUDFLARE_API_TOKEN' | 'CLOUDFLARE_API_BASE_URL'>)
-	const verifyResponse = await envClient.rawRequest({
-		method: 'GET',
-		path: '/client/v4/user/tokens/verify',
-	})
+	const verifyResponse = await Effect.runPromise(
+		envClient.rawRequest({
+			method: 'GET',
+			path: '/client/v4/user/tokens/verify',
+		}),
+	)
 	expect(verifyResponse.status).toBe(200)
 	expect(verifyRequest?.headers.get('authorization')).toBe(`Bearer ${token}`)
 	await expect(
-		envClient.rawRequest({
-			method: 'GET',
-			path: '/zones',
-		}),
+		Effect.runPromise(
+			envClient.rawRequest({
+				method: 'GET',
+				path: '/zones',
+			}),
+		),
 	).rejects.toThrow('path must start with `/client/v4/`')
 
 	const patchClient = new CloudflareRestClient({
 		apiToken: 'patch-token',
 		baseUrl,
 	})
-	const patchResponse = await patchClient.rawRequest({
-		method: 'PATCH',
-		path: '/client/v4/zones/example-zone-id/settings/always_online',
-		body: { value: 'on' },
-	})
+	const patchResponse = await Effect.runPromise(
+		patchClient.rawRequest({
+			method: 'PATCH',
+			path: '/client/v4/zones/example-zone-id/settings/always_online',
+			body: { value: 'on' },
+		}),
+	)
 
 	expect(patchResponse.status).toBe(200)
 	expect(patchRequest).not.toBeNull()

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	recordCommittedOrgAuditEvent,
 	type OrgAuditWriter,
@@ -65,24 +67,28 @@ export function changedMemoryFields(
 	return fields
 }
 
-export async function recordMemoryAudit(
-	writer: OrgAuditWriter | null,
-	input: {
-		orgId: string
-		memoryId: string
-		subject: string
-		action: MemoryAuditAction
-		fields?: Array<MemoryAuditField>
-	},
-) {
-	return await recordCommittedOrgAuditEvent(writer, {
-		orgId: input.orgId,
-		action: input.action,
-		resourceType: 'memory',
-		resourceId: input.memoryId,
-		details: {
-			name: memoryAuditName(input.subject),
-			fields: input.fields ?? [],
+export const recordMemoryAudit = Effect.fn('memory-audit.recordMemoryAudit')(
+	function* (
+		writer: OrgAuditWriter | null,
+		input: {
+			orgId: string
+			memoryId: string
+			subject: string
+			action: MemoryAuditAction
+			fields?: Array<MemoryAuditField>
 		},
-	})
-}
+	) {
+		return yield* legacy('org-audit.recordCommittedOrgAuditEvent', () =>
+			recordCommittedOrgAuditEvent(writer, {
+				orgId: input.orgId,
+				action: input.action,
+				resourceType: 'memory',
+				resourceId: input.memoryId,
+				details: {
+					name: memoryAuditName(input.subject),
+					fields: input.fields ?? [],
+				},
+			}),
+		)
+	},
+)

@@ -15,17 +15,40 @@ vi.mock('#worker/orgs/is-personal-org.ts', () => ({
 	isPersonalOrg: async () => true,
 }))
 
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
-import { rankMemoryVectorIdsWithin } from './memory-search.ts'
+import { rankMemoryVectorIdsWithin as rankMemoryVectorIdsWithinEffect } from './memory-search.ts'
 import {
-	acknowledgeSurfacedMemories,
-	deleteMemory,
-	getMemory,
-	searchMemoryRecords,
-	surfaceRelevantMemories,
-	upsertMemory,
-	verifyMemoryCandidate,
+	acknowledgeSurfacedMemories as acknowledgeSurfacedMemoriesEffect,
+	deleteMemory as deleteMemoryEffect,
+	getMemory as getMemoryEffect,
+	searchMemoryRecords as searchMemoryRecordsEffect,
+	surfaceRelevantMemories as surfaceRelevantMemoriesEffect,
+	upsertMemory as upsertMemoryEffect,
+	verifyMemoryCandidate as verifyMemoryCandidateEffect,
 } from './service.ts'
+
+const rankMemoryVectorIdsWithin = (
+	...args: Parameters<typeof rankMemoryVectorIdsWithinEffect>
+) => runEdge(rankMemoryVectorIdsWithinEffect(...args))
+const acknowledgeSurfacedMemories = (
+	...args: Parameters<typeof acknowledgeSurfacedMemoriesEffect>
+) => runEdge(acknowledgeSurfacedMemoriesEffect(...args))
+const deleteMemory = (...args: Parameters<typeof deleteMemoryEffect>) =>
+	runEdge(deleteMemoryEffect(...args))
+const getMemory = (...args: Parameters<typeof getMemoryEffect>) =>
+	runEdge(getMemoryEffect(...args))
+const searchMemoryRecords = (
+	...args: Parameters<typeof searchMemoryRecordsEffect>
+) => runEdge(searchMemoryRecordsEffect(...args))
+const surfaceRelevantMemories = (
+	...args: Parameters<typeof surfaceRelevantMemoriesEffect>
+) => runEdge(surfaceRelevantMemoriesEffect(...args))
+const upsertMemory = (...args: Parameters<typeof upsertMemoryEffect>) =>
+	runEdge(upsertMemoryEffect(...args))
+const verifyMemoryCandidate = (
+	...args: Parameters<typeof verifyMemoryCandidateEffect>
+) => runEdge(verifyMemoryCandidateEffect(...args))
 import type {
 	McpMemoryConversationSuppressionRow,
 	McpMemoryRow,

@@ -5,6 +5,8 @@
  * writable.
  * Remove when: the ADR 0072 cleanup has deleted every team-org memory.
  */
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type {
 	OwnerId,
 	PersonId,
@@ -60,18 +62,20 @@ export function personalMemoryOwnerRequest(input: {
 	}
 }
 
-export async function assertPersonalMemoryWritable(
-	db: D1Database,
-	ownerId: OwnerId,
-) {
-	if (await isPersonalOrg(db, ownerId)) return
-	throw new McpCallerError(memoryLegacyWriteFrozenMessage)
-}
+export const assertPersonalMemoryWritable = Effect.fn(
+	'memory-owner.assertPersonalMemoryWritable',
+)(function* (db: D1Database, ownerId: OwnerId) {
+	if (yield* legacy('orgs.isPersonalOrg', () => isPersonalOrg(db, ownerId))) {
+		return
+	}
+	return yield* Effect.fail(new McpCallerError(memoryLegacyWriteFrozenMessage))
+})
 
-export async function assertMemoryGrantsAllowedOnOrg(
-	db: D1Database,
-	orgId: OwnerId,
-) {
-	if (await isPersonalOrg(db, orgId)) return
-	throw new McpCallerError(memoryLegacyGrantBlockedMessage)
-}
+export const assertMemoryGrantsAllowedOnOrg = Effect.fn(
+	'memory-owner.assertMemoryGrantsAllowedOnOrg',
+)(function* (db: D1Database, orgId: OwnerId) {
+	if (yield* legacy('orgs.isPersonalOrg', () => isPersonalOrg(db, orgId))) {
+		return
+	}
+	return yield* Effect.fail(new McpCallerError(memoryLegacyGrantBlockedMessage))
+})

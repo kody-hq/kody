@@ -8,7 +8,12 @@ import { createMcpCallerContext } from '#mcp/context.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
-import { listMcpEventSources } from './list-events.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { listMcpEventSources as listMcpEventSourcesEffect } from './list-events.ts'
+
+const listMcpEventSources = (
+	...args: Parameters<typeof listMcpEventSourcesEffect>
+) => runEdge(listMcpEventSourcesEffect(...args))
 
 const mocks = vi.hoisted(() => ({
 	listSavedPackagesByUserId: vi.fn(),

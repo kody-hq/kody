@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import {
@@ -21,7 +22,9 @@ export type PendingPackageSecretApprovalsSummary = {
 	bulk_approval_url: string | null
 }
 
-export async function buildPendingPackageSecretApprovalsSummary(input: {
+export const buildPendingPackageSecretApprovalsSummary = Effect.fn(
+	'secrets-approvals.buildPendingPackageSecretApprovalsSummary',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	userId: OwnerId
@@ -37,7 +40,7 @@ export async function buildPendingPackageSecretApprovalsSummary(input: {
 	> | null
 	files?: Record<string, string> | null
 	storageContext?: McpCallerContext['storageContext']
-}): Promise<PendingPackageSecretApprovalsSummary | null> {
+}) {
 	const refs = collectUserSecretRefsFromPackageSource({
 		secretMounts: input.secretMounts,
 		files: input.files,
@@ -50,7 +53,7 @@ export async function buildPendingPackageSecretApprovalsSummary(input: {
 		packageId: input.storageContext?.packageId ?? input.packageId,
 		storageId: input.storageContext?.storageId ?? null,
 	}
-	const missing = await findMissingPackageApprovals({
+	const missing = yield* findMissingPackageApprovals({
 		env: input.env,
 		baseUrl: input.baseUrl,
 		orgSlug: input.orgSlug,
@@ -66,18 +69,10 @@ export async function buildPendingPackageSecretApprovalsSummary(input: {
 		approval_url: entry.approvalUrl,
 	}))
 	const firstApprovalUrl = missing[0]?.approvalUrl?.trim() ?? ''
-	const orgSlug = firstApprovalUrl
-		? (() => {
-				try {
-					return (
-						/^\/@([^/]+)\/-\/secrets(?:\/|$)/.exec(
-							new URL(firstApprovalUrl).pathname,
-						)?.[1] ?? null
-					)
-				} catch {
-					return null
-				}
-			})()
+	const parsedFirstUrl = firstApprovalUrl ? URL.parse(firstApprovalUrl) : null
+	const orgSlug = parsedFirstUrl
+		? (/^\/@([^/]+)\/-\/secrets(?:\/|$)/.exec(parsedFirstUrl.pathname)?.[1] ??
+			null)
 		: null
 	return {
 		package_id: input.packageId,
@@ -94,8 +89,8 @@ export async function buildPendingPackageSecretApprovalsSummary(input: {
 						kodyId: input.kodyId,
 						names: secrets.map((secret) => secret.secret_name),
 					}),
-	}
-}
+	} satisfies PendingPackageSecretApprovalsSummary
+})
 
 export function formatPendingPackageSecretApprovalsGuidance(
 	summary: PendingPackageSecretApprovalsSummary,

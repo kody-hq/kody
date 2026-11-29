@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import {
 	ownerIdFromStored,
@@ -9,7 +11,10 @@ import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 import { applyAllMigrations as applyRepositoryMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
-import { resolveSecret, saveSecret } from '#mcp/secrets/service.ts'
+import {
+	resolveSecret as resolveSecretEffect,
+	saveSecret as saveSecretEffect,
+} from '#mcp/secrets/service.ts'
 import { createVaultItemCredential } from '#worker/credentials/vault-item-credential.ts'
 import { resolveCredential } from '#worker/credentials/resolve-credential.ts'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
@@ -18,7 +23,7 @@ import { deriveRequestContext } from '#worker/request-context/request-context.ts
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 import { invokeSealedSecretProvider } from './sealed-invoke.ts'
 import { readDeclaredSecretProviderId } from './declared-provider.ts'
-import { getSecretProviderBinding } from './repo.ts'
+import { getSecretProviderBinding as getSecretProviderBindingEffect } from './repo.ts'
 import {
 	createBrokenProviderRefMessage,
 	createMissingProviderBindingMessage,
@@ -27,14 +32,40 @@ import {
 	createProviderPackageNotGrantedMessage,
 } from './errors.ts'
 import {
-	bindSecretProvider,
-	grantSecretProviderToPackage,
-	inspectSecretProviderPackageGrant,
-	resolveProviderSecret,
-	revokeSecretProviderGrant,
-	unbindSecretProvider,
+	bindSecretProvider as bindSecretProviderEffect,
+	grantSecretProviderToPackage as grantSecretProviderToPackageEffect,
+	inspectSecretProviderPackageGrant as inspectSecretProviderPackageGrantEffect,
+	resolveProviderSecret as resolveProviderSecretEffect,
+	revokeSecretProviderGrant as revokeSecretProviderGrantEffect,
+	unbindSecretProvider as unbindSecretProviderEffect,
 	type SecretProviderInvoker,
 } from './service.ts'
+
+const resolveSecret = (...args: Parameters<typeof resolveSecretEffect>) =>
+	runEdge(resolveSecretEffect(...args))
+const saveSecret = (...args: Parameters<typeof saveSecretEffect>) =>
+	runEdge(saveSecretEffect(...args))
+const getSecretProviderBinding = (
+	...args: Parameters<typeof getSecretProviderBindingEffect>
+) => runEdge(getSecretProviderBindingEffect(...args))
+const bindSecretProvider = (
+	...args: Parameters<typeof bindSecretProviderEffect>
+) => runEdge(bindSecretProviderEffect(...args))
+const grantSecretProviderToPackage = (
+	...args: Parameters<typeof grantSecretProviderToPackageEffect>
+) => runEdge(grantSecretProviderToPackageEffect(...args))
+const inspectSecretProviderPackageGrant = (
+	...args: Parameters<typeof inspectSecretProviderPackageGrantEffect>
+) => runEdge(inspectSecretProviderPackageGrantEffect(...args))
+const resolveProviderSecret = (
+	...args: Parameters<typeof resolveProviderSecretEffect>
+) => runEdge(resolveProviderSecretEffect(...args))
+const revokeSecretProviderGrant = (
+	...args: Parameters<typeof revokeSecretProviderGrantEffect>
+) => runEdge(revokeSecretProviderGrantEffect(...args))
+const unbindSecretProvider = (
+	...args: Parameters<typeof unbindSecretProviderEffect>
+) => runEdge(unbindSecretProviderEffect(...args))
 
 vi.mock('./declared-provider.ts', () => ({
 	readDeclaredSecretProviderId: vi.fn(),
@@ -119,12 +150,16 @@ async function createHarness(input: { bound?: boolean; userId?: string } = {}) {
 			.bind(userId, providerId, doorSecretName)
 			.run()
 	}
-	vi.mocked(readDeclaredSecretProviderId).mockResolvedValue(providerId)
+	vi.mocked(readDeclaredSecretProviderId).mockReturnValue(
+		Effect.succeed(providerId),
+	)
 
-	const invokeProvider = vi.fn<SecretProviderInvoker>(async (call) =>
-		call.action === 'canonicalize'
-			? { canonicalRef }
-			: { value: 'item-password', hosts: ['https://app.example.com/login'] },
+	const invokeProvider = vi.fn<SecretProviderInvoker>((call) =>
+		Effect.succeed(
+			call.action === 'canonicalize'
+				? { canonicalRef }
+				: { value: 'item-password', hosts: ['https://app.example.com/login'] },
+		),
 	)
 	return {
 		sqlite,
@@ -226,10 +261,12 @@ test('a vault Key is usable by ID only through scoped egress with a live item gr
 	).resolves.toMatchObject({ found: false, value: null })
 
 	const invoke = vi.mocked(invokeSealedSecretProvider)
-	invoke.mockReset().mockResolvedValue({
-		value: 'item-password',
-		hosts: ['https://app.example.com/login'],
-	})
+	invoke.mockReset().mockReturnValue(
+		Effect.succeed({
+			value: 'item-password',
+			hosts: ['https://app.example.com/login'],
+		}),
+	)
 	const apply = (host: string, attestedPackageId?: string) =>
 		resolveCredential({
 			env: h.env,
@@ -303,12 +340,14 @@ test('provider resolve grants, hosts, cache, owner execute, share owner binding,
 
 	resetIsolateState()
 	await expect(
-		h.resolve({ invokeProvider: async () => ({ value: 'x', hosts: [] }) }),
+		h.resolve({
+			invokeProvider: () => Effect.succeed({ value: 'x', hosts: [] }),
+		}),
 	).rejects.toThrow(createProviderNoWebsitesMessage(providerId))
 	await expect(
 		h.resolve({
 			ref: 'op://Vault/Item/password',
-			invokeProvider: async () => ({ canonicalRef: 'not-canonical' }),
+			invokeProvider: () => Effect.succeed({ canonicalRef: 'not-canonical' }),
 		}),
 	).rejects.toThrow(createBrokenProviderRefMessage(providerId))
 

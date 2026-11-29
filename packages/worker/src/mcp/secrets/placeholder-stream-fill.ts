@@ -1,3 +1,11 @@
+// effect-edge: Web ReadableStream pull callback and stream completion promise must return Promises
+import * as Deferred from 'effect/Deferred'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Result from 'effect/Result'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Fills literal secret placeholders in a request body as it streams, with a
  * carry-over buffer so a placeholder split across chunks is still found.
@@ -362,21 +370,19 @@ export function createPlaceholderFillStream(input: {
 			substitutedValues.push(value)
 		}
 	}
-	let settleDone: () => void
-	let rejectDone: (error: unknown) => void
+	const doneDeferred = Deferred.makeUnsafe<void, unknown>()
+	const done = runEdge(Deferred.await(doneDeferred))
 	let settled = false
-	const done = new Promise<void>((resolve, reject) => {
-		settleDone = () => {
-			if (settled) return
-			settled = true
-			resolve()
-		}
-		rejectDone = (error) => {
-			if (settled) return
-			settled = true
-			reject(error)
-		}
-	})
+	const settleDone = () => {
+		if (settled) return
+		settled = true
+		Deferred.doneUnsafe(doneDeferred, Exit.void)
+	}
+	const rejectDone = (error: unknown) => {
+		if (settled) return
+		settled = true
+		Deferred.doneUnsafe(doneDeferred, Exit.fail(error))
+	}
 	done.catch(() => {})
 
 	let carry = ''
@@ -396,15 +402,24 @@ export function createPlaceholderFillStream(input: {
 		assertNoUnfilledEncodedPlaceholder(text)
 	}
 
-	const fillCompletePlaceholders = async (text: string) => {
-		refuseEncoded(text)
+	const fillCompletePlaceholders = Effect.fn(
+		'placeholder-stream-fill.fillCompletePlaceholders',
+	)(function* (text: string) {
+		yield* Effect.try({
+			try: () => refuseEncoded(text),
+			catch: (error) => error,
+		})
 		const batch = collectLiteralPlaceholderReferences(
 			input.allowPercentEncoded
 				? decodeSecretPlaceholderPunctuation(text)
 				: text,
 		)
 		if (batchHasPlaceholders(batch)) {
-			const values = await input.resolve(batch)
+			const values = yield* outbound(
+				'placeholder-stream-fill.resolve',
+				() => input.resolve(batch),
+				{ timeout: Duration.seconds(30) },
+			)
 			recordValues(values)
 		}
 		recordValues([...input.replacements.values()])
@@ -422,7 +437,7 @@ export function createPlaceholderFillStream(input: {
 			const next = replaceSecretPlaceholders(decoded, escaped)
 			return next === decoded ? span : next
 		})
-	}
+	})
 
 	let sourceBytes = 0
 	let emittedBytes = 0
@@ -437,70 +452,86 @@ export function createPlaceholderFillStream(input: {
 	}
 
 	const reader = input.source.getReader()
-	const stream = new ReadableStream<Uint8Array>({
-		async pull(controller) {
+	const pullEffect = (
+		controller: ReadableStreamDefaultController<Uint8Array>,
+	) =>
+		Effect.gen(function* () {
 			if (failed) {
 				controller.close()
 				settleDone()
 				return
 			}
-			try {
-				// Keep reading while a holdback emits nothing so the consumer
-				// is not stalled waiting for a second pull scheduling edge.
-				while (controller.desiredSize === null || controller.desiredSize > 0) {
-					const { done: sourceDone, value } = await reader.read()
-					if (sourceDone) {
-						if (carry.length > 0) {
-							refuseEncoded(carry)
-							if (eofHasUnresolvedSecret(carry)) {
-								throw new Error(
+			// Keep reading while a holdback emits nothing so the consumer
+			// is not stalled waiting for a second pull scheduling edge.
+			while (controller.desiredSize === null || controller.desiredSize > 0) {
+				const { done: sourceDone, value } = yield* outbound(
+					'placeholder-stream-fill.read',
+					() => reader.read(),
+					{ timeout: Duration.seconds(30) },
+				)
+				if (sourceDone) {
+					if (carry.length > 0) {
+						yield* Effect.try({
+							try: () => refuseEncoded(carry),
+							catch: (error) => error,
+						})
+						if (eofHasUnresolvedSecret(carry)) {
+							return yield* Effect.fail(
+								new Error(
 									'The request body ends with an unclosed credential placeholder. Close the {{…}} form or remove it.',
-								)
-							}
-							const filled = await fillCompletePlaceholders(carry)
-							carry = ''
-							emit(controller, filled)
+								),
+							)
 						}
-						if (sourceBytes > 0 && emittedBytes === 0) {
-							throw new EmptiedBodyError(sourceBytes)
-						}
-						controller.close()
-						settleDone()
-						return
+						const filled = yield* fillCompletePlaceholders(carry)
+						carry = ''
+						emit(controller, filled)
 					}
-					// Hold and scan original body bytes only. Filling before
-					// holdback would re-scan credential text on the next chunk
-					// when a value ends with an unclosed `{{secret…` opener.
-					sourceBytes += value.byteLength
-					const text = carry + bytesToBinary(value)
-					carry = ''
-					const hold = streamingHoldBytes(text)
-					if (hold.reject === 'window') {
-						throw new Error(
+					if (sourceBytes > 0 && emittedBytes === 0) {
+						return yield* Effect.fail(new EmptiedBodyError(sourceBytes))
+					}
+					controller.close()
+					settleDone()
+					return
+				}
+				// Hold and scan original body bytes only. Filling before
+				// holdback would re-scan credential text on the next chunk
+				// when a value ends with an unclosed `{{secret…` opener.
+				sourceBytes += value.byteLength
+				const text = carry + bytesToBinary(value)
+				carry = ''
+				const hold = streamingHoldBytes(text)
+				if (hold.reject === 'window') {
+					return yield* Effect.fail(
+						new Error(
 							`A credential placeholder in the request body exceeds the ${placeholderStreamHoldLimitBytes}-byte inspection window. Shorten the placeholder or buffer the body.`,
-						)
-					}
-					const emitLength = text.length - hold.hold
-					if (hold.hold > 0) {
-						carry = text.slice(emitLength)
-					}
-					if (emitLength > 0) {
-						const filled = await fillCompletePlaceholders(
-							text.slice(0, emitLength),
-						)
-						// A chunk that filled to nothing reads on, or the stream stalls.
-						if (emit(controller, filled)) return
-					}
+						),
+					)
 				}
-			} catch (error) {
-				fail(error)
-				try {
-					reader.releaseLock()
-				} catch {
-					// Reader may already be released.
+				const emitLength = text.length - hold.hold
+				if (hold.hold > 0) {
+					carry = text.slice(emitLength)
 				}
-				controller.error(error)
+				if (emitLength > 0) {
+					const filled = yield* fillCompletePlaceholders(
+						text.slice(0, emitLength),
+					)
+					// A chunk that filled to nothing reads on, or the stream stalls.
+					if (emit(controller, filled)) return
+				}
 			}
+		}).pipe(
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					fail(error)
+					Result.try(() => reader.releaseLock())
+					controller.error(error)
+				}),
+			),
+		)
+
+	const stream = new ReadableStream<Uint8Array>({
+		pull(controller) {
+			return runEdge(pullEffect(controller))
 		},
 		cancel(reason) {
 			settleDone()

@@ -1,3 +1,9 @@
+import * as Clock from 'effect/Clock'
+import * as Deferred from 'effect/Deferred'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	chunkArray,
 	maxD1BoundParameters,
@@ -67,7 +73,7 @@ type SecretEntryLookup = SecretEntryRow & {
 
 /**
  * Concurrent identical bucket lookups (fetch-gateway resolving N secrets via
- * Promise.allSettled) share one D1 round-trip (KODY-9K). Cleared when the
+ * Effect.forEach) share one D1 round-trip (KODY-9K). Cleared when the
  * promise settles so a later write in the same isolate still re-reads.
  */
 const inflightSecretBuckets =
@@ -78,8 +84,7 @@ const inflightSecretBuckets =
 type PendingSecretEntryRequest = {
 	bucketId: string
 	name: string
-	resolve: (entry: SecretEntryLookup | null) => void
-	reject: (error: unknown) => void
+	deferred: Deferred.Deferred<SecretEntryLookup | null, unknown>
 }
 
 /**
@@ -93,141 +98,155 @@ const pendingSecretEntryBatches = new WeakMap<
 	Array<PendingSecretEntryRequest>
 >()
 
-export async function getSecretBucket(input: {
-	db: D1Database
-	userId: string
-	scope: SecretScope
-	bindingKey: string
-	now?: string
-}): Promise<SecretBucketRow | null> {
-	// Capture each caller's effective `now` before sharing the D1 load so a
-	// later caller that crosses an expiry boundary does not inherit a
-	// pre-expiry row from the first coalesced request (KODY-9K follow-up).
-	const now = input.now ?? new Date().toISOString()
-	const cacheKey = `${input.userId}\0${input.scope}\0${input.bindingKey}`
-	const bucket = await inflightSecretBuckets.for(input.db).getOrCreate({
-		cacheKey,
-		create: () => loadSecretBucket({ ...input, now }),
-	})
-	if (bucket && bucket.expires_at != null && bucket.expires_at <= now) {
-		return null
-	}
-	return bucket
-}
+export const getSecretBucket = Effect.fn('secrets-repo.getSecretBucket')(
+	function* (input: {
+		db: D1Database
+		userId: string
+		scope: SecretScope
+		bindingKey: string
+		now?: string
+	}) {
+		// Capture each caller's effective `now` before sharing the D1 load so a
+		// later caller that crosses an expiry boundary does not inherit a
+		// pre-expiry row from the first coalesced request (KODY-9K follow-up).
+		const now =
+			input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+		const cacheKey = `${input.userId}\0${input.scope}\0${input.bindingKey}`
+		const bucket = yield* legacy('secrets-repo.inflightSecretBuckets', () =>
+			inflightSecretBuckets.for(input.db).getOrCreate({
+				cacheKey,
+				create: () => runEdge(loadSecretBucket({ ...input, now })),
+			}),
+		)
+		if (bucket && bucket.expires_at != null && bucket.expires_at <= now) {
+			return null
+		}
+		return bucket
+	},
+)
 
-async function loadSecretBucket(input: {
-	db: D1Database
-	userId: string
-	scope: SecretScope
-	bindingKey: string
-	now?: string
-}): Promise<SecretBucketRow | null> {
-	const now = input.now ?? new Date().toISOString()
-	const row = await input.db
-		.prepare(
-			`SELECT id, user_id, scope, binding_key, expires_at, created_at, updated_at
+const loadSecretBucket = Effect.fn('secrets-repo.loadSecretBucket')(
+	function* (input: {
+		db: D1Database
+		userId: string
+		scope: SecretScope
+		bindingKey: string
+		now?: string
+	}) {
+		const now =
+			input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+		const row = yield* d1('secrets.loadSecretBucket', () =>
+			input.db
+				.prepare(
+					`SELECT id, user_id, scope, binding_key, expires_at, created_at, updated_at
 			FROM secret_buckets
 			WHERE user_id = ? AND scope = ? AND binding_key = ?
 				AND (expires_at IS NULL OR expires_at > ?)
 			${andLiveDeletedAtSql()} LIMIT 1`,
+				)
+				.bind(input.userId, input.scope, input.bindingKey, now)
+				.first<Record<string, unknown>>(),
 		)
-		.bind(input.userId, input.scope, input.bindingKey, now)
-		.first<Record<string, unknown>>()
-	return row ? mapSecretBucketRow(row) : null
-}
+		return row ? mapSecretBucketRow(row) : null
+	},
+)
 
-export async function upsertSecretBucket(input: {
-	db: D1Database
-	row: Omit<SecretBucketRow, 'created_at' | 'updated_at'> & {
-		created_at?: string
-		updated_at?: string
-	}
-}): Promise<void> {
-	const now = new Date().toISOString()
-	await input.db
-		.prepare(
-			`INSERT INTO secret_buckets (
+export const upsertSecretBucket = Effect.fn('secrets-repo.upsertSecretBucket')(
+	function* (input: {
+		db: D1Database
+		row: Omit<SecretBucketRow, 'created_at' | 'updated_at'> & {
+			created_at?: string
+			updated_at?: string
+		}
+	}) {
+		const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+		yield* d1('secrets.upsertSecretBucket', () =>
+			input.db
+				.prepare(
+					`INSERT INTO secret_buckets (
 				id, user_id, scope, binding_key, expires_at, created_at, updated_at
 			) VALUES (?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(user_id, scope, binding_key)
 			DO UPDATE SET
 				expires_at = excluded.expires_at,
 				updated_at = excluded.updated_at`,
+				)
+				.bind(
+					input.row.id,
+					input.row.user_id,
+					input.row.scope,
+					input.row.binding_key,
+					input.row.expires_at,
+					input.row.created_at ?? now,
+					input.row.updated_at ?? now,
+				)
+				.run(),
 		)
-		.bind(
-			input.row.id,
-			input.row.user_id,
-			input.row.scope,
-			input.row.binding_key,
-			input.row.expires_at,
-			input.row.created_at ?? now,
-			input.row.updated_at ?? now,
-		)
-		.run()
-}
+	},
+)
 
-export async function getSecretEntry(input: {
-	db: D1Database
-	bucketId: string
-	name: string
-}): Promise<SecretEntryLookup | null> {
-	const db = input.db
-	return await new Promise<SecretEntryLookup | null>((resolve, reject) => {
+export const getSecretEntry = Effect.fn('secrets-repo.getSecretEntry')(
+	function* (input: { db: D1Database; bucketId: string; name: string }) {
+		const db = input.db
+		const deferred = yield* Deferred.make<SecretEntryLookup | null, unknown>()
 		const pending = pendingSecretEntryBatches.get(db)
 		if (pending) {
 			pending.push({
 				bucketId: input.bucketId,
 				name: input.name,
-				resolve,
-				reject,
+				deferred,
 			})
-			return
+		} else {
+			pendingSecretEntryBatches.set(db, [
+				{
+					bucketId: input.bucketId,
+					name: input.name,
+					deferred,
+				},
+			])
+			yield* Effect.forkDetach(
+				Effect.yieldNow.pipe(Effect.andThen(flushSecretEntryBatch(db))),
+			)
 		}
-		pendingSecretEntryBatches.set(db, [
-			{
-				bucketId: input.bucketId,
-				name: input.name,
-				resolve,
-				reject,
-			},
-		])
-		queueMicrotask(() => {
-			void flushSecretEntryBatch(db)
-		})
-	})
-}
+		return yield* Deferred.await(deferred)
+	},
+)
 
-async function loadSecretEntry(input: {
-	db: D1Database
-	bucketId: string
-	name: string
-}): Promise<SecretEntryLookup | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT ${secretEntryColumns}, kind, config_json FROM secret_entries
+const loadSecretEntry = Effect.fn('secrets-repo.loadSecretEntry')(
+	function* (input: { db: D1Database; bucketId: string; name: string }) {
+		const row = yield* d1('secrets.loadSecretEntry', () =>
+			input.db
+				.prepare(
+					`SELECT ${secretEntryColumns}, kind, config_json FROM secret_entries
 			WHERE bucket_id = ? AND name = ?
 			${andLiveDeletedAtSql()} LIMIT 1`,
+				)
+				.bind(input.bucketId, input.name)
+				.first<Record<string, unknown>>(),
 		)
-		.bind(input.bucketId, input.name)
-		.first<Record<string, unknown>>()
-	return mapSecretEntryLookup(row)
-}
+		return mapSecretEntryLookup(row)
+	},
+)
 
-export async function getSecretEntryById(input: {
-	db: D1Database
-	bucketId: string
-	credentialId: string
-}): Promise<SecretEntryLookup | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT ${secretEntryColumns}, kind, config_json FROM secret_entries
+export const getSecretEntryById = Effect.fn('secrets-repo.getSecretEntryById')(
+	function* (input: {
+		db: D1Database
+		bucketId: string
+		credentialId: string
+	}) {
+		const row = yield* d1('secrets.getSecretEntryById', () =>
+			input.db
+				.prepare(
+					`SELECT ${secretEntryColumns}, kind, config_json FROM secret_entries
 			WHERE bucket_id = ? AND id = ?
 			${andLiveDeletedAtSql()} LIMIT 1`,
+				)
+				.bind(input.bucketId, input.credentialId)
+				.first<Record<string, unknown>>(),
 		)
-		.bind(input.bucketId, input.credentialId)
-		.first<Record<string, unknown>>()
-	return mapSecretEntryLookup(row)
-}
+		return mapSecretEntryLookup(row)
+	},
+)
 
 function mapSecretEntryLookup(
 	row: Record<string, unknown> | null,
@@ -245,80 +264,96 @@ function mapSecretEntryLookup(
 	}
 }
 
-async function flushSecretEntryBatch(db: D1Database) {
-	const pending = pendingSecretEntryBatches.get(db)
-	pendingSecretEntryBatches.delete(db)
-	if (!pending || pending.length === 0) return
+const flushSecretEntryBatch = Effect.fn('secrets-repo.flushSecretEntryBatch')(
+	function* (db: D1Database) {
+		const pending = pendingSecretEntryBatches.get(db)
+		pendingSecretEntryBatches.delete(db)
+		if (!pending || pending.length === 0) return
 
-	const byBucket = new Map<string, Array<PendingSecretEntryRequest>>()
-	for (const request of pending) {
-		const group = byBucket.get(request.bucketId)
-		if (group) group.push(request)
-		else byBucket.set(request.bucketId, [request])
-	}
+		const byBucket = new Map<string, Array<PendingSecretEntryRequest>>()
+		for (const request of pending) {
+			const group = byBucket.get(request.bucketId)
+			if (group) group.push(request)
+			else byBucket.set(request.bucketId, [request])
+		}
 
-	await Promise.all(
-		[...byBucket.entries()].map(async ([bucketId, requests]) => {
-			try {
-				const uniqueNames = [
-					...new Set(requests.map((request) => request.name)),
-				]
-				const [singleName] = uniqueNames
-				if (uniqueNames.length === 1 && singleName) {
-					const entry = await loadSecretEntry({
+		yield* Effect.forEach(
+			[...byBucket.entries()],
+			([bucketId, requests]) =>
+				Effect.gen(function* () {
+					const uniqueNames = [
+						...new Set(requests.map((request) => request.name)),
+					]
+					const [singleName] = uniqueNames
+					if (uniqueNames.length === 1 && singleName) {
+						const entry = yield* loadSecretEntry({
+							db,
+							bucketId,
+							name: singleName,
+						})
+						for (const request of requests) {
+							yield* Deferred.succeed(request.deferred, entry)
+						}
+						return
+					}
+					const byName = yield* loadSecretEntriesByNames({
 						db,
 						bucketId,
-						name: singleName,
+						names: uniqueNames,
 					})
-					for (const request of requests) request.resolve(entry)
-					return
-				}
-				const byName = await loadSecretEntriesByNames({
-					db,
-					bucketId,
-					names: uniqueNames,
-				})
-				for (const request of requests) {
-					request.resolve(byName.get(request.name) ?? null)
-				}
-			} catch (error) {
-				// Isolate failures per bucket so one D1 error does not reject
-				// unrelated secrets that share the same microtask flush.
-				for (const request of requests) request.reject(error)
-			}
-		}),
-	)
-}
+					for (const request of requests) {
+						yield* Deferred.succeed(
+							request.deferred,
+							byName.get(request.name) ?? null,
+						)
+					}
+				}).pipe(
+					Effect.catch((error) =>
+						Effect.forEach(
+							requests,
+							(request) => Deferred.fail(request.deferred, error),
+							{ discard: true },
+						),
+					),
+				),
+			{ concurrency: 'unbounded', discard: true },
+		)
+	},
+)
 
 /**
  * Fresh D1 read of live secret entries for `names` in one bucket. Chunks to
  * stay within D1's bound-parameter cap (one binding for bucket id).
  */
-async function loadSecretEntriesByNames(input: {
+const loadSecretEntriesByNames = Effect.fn(
+	'secrets-repo.loadSecretEntriesByNames',
+)(function* (input: {
 	db: D1Database
 	bucketId: string
 	names: ReadonlyArray<string>
-}): Promise<Map<string, SecretEntryLookup>> {
+}) {
 	const byName = new Map<string, SecretEntryLookup>()
 	if (input.names.length === 0) return byName
 	const nameChunks = chunkArray([...input.names], maxD1BoundParameters - 1)
 	for (const names of nameChunks) {
 		const placeholders = names.map(() => '?').join(', ')
-		const { results } = await input.db
-			.prepare(
-				`SELECT ${secretEntryColumns}, kind, config_json FROM secret_entries
+		const { results } = yield* d1('secrets.loadSecretEntriesByNames', () =>
+			input.db
+				.prepare(
+					`SELECT ${secretEntryColumns}, kind, config_json FROM secret_entries
 				WHERE bucket_id = ? AND name IN (${placeholders})
 				${andLiveDeletedAtSql()}`,
-			)
-			.bind(input.bucketId, ...names)
-			.all<Record<string, unknown>>()
+				)
+				.bind(input.bucketId, ...names)
+				.all<Record<string, unknown>>(),
+		)
 		for (const row of results ?? []) {
 			const entry = mapSecretEntryLookup(row)
 			if (entry) byName.set(entry.name, entry)
 		}
 	}
 	return byName
-}
+})
 
 export function readStoredCredentialKind(value: unknown): StoredCredentialKind {
 	const kind = storedCredentialKinds.find((candidate) => candidate === value)
@@ -345,16 +380,20 @@ export type StoredCredentialRow = {
  * package-bound Keys (which can fill that package's declared needs). Session
  * secrets are never credentials of a kind.
  */
-export async function getStoredCredentialEntry(input: {
+export const getStoredCredentialEntry = Effect.fn(
+	'secrets-repo.getStoredCredentialEntry',
+)(function* (input: {
 	db: D1Database
 	ownerId: string
 	credentialId: string
 	now?: string
-}): Promise<StoredCredentialRow | null> {
-	const now = input.now ?? new Date().toISOString()
-	const row = await input.db
-		.prepare(
-			`SELECT e.id AS id, e.name AS name, e.kind AS kind,
+}) {
+	const now =
+		input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+	const row = yield* d1('secrets.getStoredCredentialEntry', () =>
+		input.db
+			.prepare(
+				`SELECT e.id AS id, e.name AS name, e.kind AS kind,
 				CASE WHEN b.scope = 'package' THEN b.binding_key END AS package_id,
 				e.encrypted_value AS encrypted_value, e.allowed_hosts AS allowed_hosts,
 				e.inject_json AS inject_json, e.config_json AS config_json,
@@ -370,9 +409,10 @@ export async function getStoredCredentialEntry(input: {
 				AND (e.expires_at IS NULL OR e.expires_at > ?)
 				AND (b.expires_at IS NULL OR b.expires_at > ?)
 			LIMIT 1`,
-		)
-		.bind(input.ownerId, input.credentialId, now, now)
-		.first<Record<string, unknown>>()
+			)
+			.bind(input.ownerId, input.credentialId, now, now)
+			.first<Record<string, unknown>>(),
+	)
 	if (!row) return null
 	return {
 		id: String(row['id']),
@@ -385,11 +425,12 @@ export async function getStoredCredentialEntry(input: {
 		config_json: row['config_json'] == null ? null : String(row['config_json']),
 		placement_json:
 			row['placement_json'] == null ? null : String(row['placement_json']),
-	}
-}
+	} satisfies StoredCredentialRow
+})
 
 function prepareUpsertSecretEntryStatement(input: {
 	db: D1Database
+	now: string
 	row: Omit<SecretEntryRow, 'id' | 'created_at' | 'updated_at'> & {
 		created_at?: string
 		updated_at?: string
@@ -403,7 +444,6 @@ function prepareUpsertSecretEntryStatement(input: {
 	/** Set only on insert with placement; conflict leaves existing origin. */
 	newCredentialPlacementOrigin?: CredentialPlacementOrigin | null
 }): D1PreparedStatement {
-	const now = new Date().toISOString()
 	return input.db
 		.prepare(
 			`INSERT INTO secret_entries (
@@ -427,8 +467,8 @@ function prepareUpsertSecretEntryStatement(input: {
 			input.row.allowed_hosts,
 			input.row.allowed_packages,
 			input.row.expires_at,
-			input.row.created_at ?? now,
-			input.row.updated_at ?? now,
+			input.row.created_at ?? input.now,
+			input.row.updated_at ?? input.now,
 			input.newCredentialPlacementJson,
 			input.newCredentialPlacementOrigin ?? null,
 		)
@@ -504,47 +544,55 @@ export function prepareUpsertCredentialSecretEntryStatement(input: {
 		)
 }
 
-export async function upsertSecretEntry(input: {
-	db: D1Database
-	row: Omit<SecretEntryRow, 'id' | 'created_at' | 'updated_at'> & {
-		created_at?: string
-		updated_at?: string
-	}
-	/**
-	 * Placement written only on INSERT. Omitted → headers-only default for
-	 * brand-new credentials. Explicit `null` keeps anywhere when copying an
-	 * existing row into a new bucket (scope / package move).
-	 */
-	placementOnInsert?: CredentialFillPlacement | null
-	placementOriginOnInsert?: CredentialPlacementOrigin | null
-	/** Statements committed in the same D1 batch, after the upsert. */
-	alsoRun?: Array<D1PreparedStatement>
-}): Promise<void> {
-	const upsert = prepareUpsertSecretEntryStatement({
-		db: input.db,
-		row: input.row,
-		newCredentialPlacementJson:
-			'placementOnInsert' in input
-				? serializeCredentialFillPlacement(input.placementOnInsert ?? null)
-				: newCredentialPlacementJson,
-		newCredentialPlacementOrigin:
-			'placementOriginOnInsert' in input
-				? (input.placementOriginOnInsert ?? null)
-				: null,
-	})
-	if (input.alsoRun?.length) {
-		await input.db.batch([upsert, ...input.alsoRun])
-		return
-	}
-	await upsert.run()
-}
+export const upsertSecretEntry = Effect.fn('secrets-repo.upsertSecretEntry')(
+	function* (input: {
+		db: D1Database
+		row: Omit<SecretEntryRow, 'id' | 'created_at' | 'updated_at'> & {
+			created_at?: string
+			updated_at?: string
+		}
+		/**
+		 * Placement written only on INSERT. Omitted → headers-only default for
+		 * brand-new credentials. Explicit `null` keeps anywhere when copying an
+		 * existing row into a new bucket (scope / package move).
+		 */
+		placementOnInsert?: CredentialFillPlacement | null
+		placementOriginOnInsert?: CredentialPlacementOrigin | null
+		/** Statements committed in the same D1 batch, after the upsert. */
+		alsoRun?: Array<D1PreparedStatement>
+	}) {
+		const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+		const upsert = prepareUpsertSecretEntryStatement({
+			db: input.db,
+			now,
+			row: input.row,
+			newCredentialPlacementJson:
+				'placementOnInsert' in input
+					? serializeCredentialFillPlacement(input.placementOnInsert ?? null)
+					: newCredentialPlacementJson,
+			newCredentialPlacementOrigin:
+				'placementOriginOnInsert' in input
+					? (input.placementOriginOnInsert ?? null)
+					: null,
+		})
+		if (input.alsoRun?.length) {
+			yield* d1('secrets.upsertSecretEntryBatch', () =>
+				input.db.batch([upsert, ...input.alsoRun!]),
+			)
+			return
+		}
+		yield* d1('secrets.upsertSecretEntry', () => upsert.run())
+	},
+)
 
 /**
  * Persist multiple secret entry upserts in one D1 batch so a worker eviction
  * cannot leave a partial write. Statement order is preserved (callers that
  * rotate OAuth refresh tokens must put the refresh-token write first).
  */
-export async function upsertSecretEntriesAtomically(input: {
+export const upsertSecretEntriesAtomically = Effect.fn(
+	'secrets-repo.upsertSecretEntriesAtomically',
+)(function* (input: {
 	db: D1Database
 	rows: Array<
 		Omit<SecretEntryRow, 'id' | 'created_at' | 'updated_at'> & {
@@ -560,24 +608,28 @@ export async function upsertSecretEntriesAtomically(input: {
 	>
 	/** Statements committed in the same D1 batch, after every upsert. */
 	alsoRun?: Array<D1PreparedStatement>
-}): Promise<void> {
+}) {
 	if (input.rows.length === 0) return
-	await input.db.batch([
-		...input.rows.map((row) => {
-			const { placementOnInsert, placementOriginOnInsert, ...entry } = row
-			return prepareUpsertSecretEntryStatement({
-				db: input.db,
-				row: entry,
-				newCredentialPlacementJson:
-					placementOnInsert !== undefined
-						? serializeCredentialFillPlacement(placementOnInsert ?? null)
-						: newCredentialPlacementJson,
-				newCredentialPlacementOrigin: placementOriginOnInsert ?? null,
-			})
-		}),
-		...(input.alsoRun ?? []),
-	])
-}
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* d1('secrets.upsertSecretEntriesAtomically', () =>
+		input.db.batch([
+			...input.rows.map((row) => {
+				const { placementOnInsert, placementOriginOnInsert, ...entry } = row
+				return prepareUpsertSecretEntryStatement({
+					db: input.db,
+					now,
+					row: entry,
+					newCredentialPlacementJson:
+						placementOnInsert !== undefined
+							? serializeCredentialFillPlacement(placementOnInsert ?? null)
+							: newCredentialPlacementJson,
+					newCredentialPlacementOrigin: placementOriginOnInsert ?? null,
+				})
+			}),
+			...(input.alsoRun ?? []),
+		]),
+	)
+})
 
 function prepareUpdateApprovedUserSecretEntryForPackageStatement(input: {
 	db: D1Database
@@ -617,7 +669,9 @@ function prepareUpdateApprovedUserSecretEntryForPackageStatement(input: {
 		)
 }
 
-export async function updateApprovedUserSecretEntryForPackage(input: {
+export const updateApprovedUserSecretEntryForPackage = Effect.fn(
+	'secrets-repo.updateApprovedUserSecretEntryForPackage',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	packageId: string
@@ -625,11 +679,12 @@ export async function updateApprovedUserSecretEntryForPackage(input: {
 	description: string
 	encryptedValue: string
 	updatedAt: string
-}): Promise<boolean> {
-	const result =
-		await prepareUpdateApprovedUserSecretEntryForPackageStatement(input).run()
+}) {
+	const result = yield* d1('secrets.updateApprovedUserSecretEntry', () =>
+		prepareUpdateApprovedUserSecretEntryForPackageStatement(input).run(),
+	)
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
 /**
  * Atomically update multiple package-approved user secrets. Uses one UPDATE so
@@ -637,7 +692,9 @@ export async function updateApprovedUserSecretEntryForPackage(input: {
  * secret is missing or lacks the package in `allowed_packages`). Statement
  * order of `updates` is preserved in the CASE bindings for determinism.
  */
-export async function updateApprovedUserSecretEntriesForPackageAtomically(input: {
+export const updateApprovedUserSecretEntriesForPackageAtomically = Effect.fn(
+	'secrets-repo.updateApprovedUserSecretEntriesForPackageAtomically',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	packageId: string
@@ -647,12 +704,12 @@ export async function updateApprovedUserSecretEntriesForPackageAtomically(input:
 		encryptedValue: string
 		updatedAt: string
 	}>
-}): Promise<void> {
+}) {
 	if (input.updates.length === 0) return
 	if (input.updates.length === 1) {
 		const only = input.updates[0]
 		if (!only) return
-		const updated = await updateApprovedUserSecretEntryForPackage({
+		const updated = yield* updateApprovedUserSecretEntryForPackage({
 			db: input.db,
 			userId: input.userId,
 			packageId: input.packageId,
@@ -662,7 +719,9 @@ export async function updateApprovedUserSecretEntriesForPackageAtomically(input:
 			updatedAt: only.updatedAt,
 		})
 		if (!updated) {
-			throw new Error('package cannot mutate one or more secrets')
+			return yield* Effect.fail(
+				new Error('package cannot mutate one or more secrets'),
+			)
 		}
 		return
 	}
@@ -673,12 +732,17 @@ export async function updateApprovedUserSecretEntriesForPackageAtomically(input:
 	const encryptedCase = names.map(() => 'WHEN ? THEN ?').join(' ')
 	const updatedAt = input.updates[0]?.updatedAt
 	if (!updatedAt) {
-		throw new Error('At least one secret update is required.')
+		return yield* Effect.fail(
+			new Error('At least one secret update is required.'),
+		)
 	}
 
-	const result = await input.db
-		.prepare(
-			`UPDATE secret_entries
+	const result = yield* d1(
+		'secrets.updateApprovedUserSecretEntriesAtomically',
+		() =>
+			input.db
+				.prepare(
+					`UPDATE secret_entries
 			SET
 				description = CASE name ${descriptionCase} ELSE description END,
 				encrypted_value = CASE name ${encryptedCase} ELSE encrypted_value END,
@@ -714,141 +778,165 @@ export async function updateApprovedUserSecretEntriesForPackageAtomically(input:
 						AND e.deleted_at IS NULL
 						AND b.deleted_at IS NULL
 				) = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(
-			...input.updates.flatMap((update) => [update.name, update.description]),
-			...input.updates.flatMap((update) => [
-				update.name,
-				update.encryptedValue,
-			]),
-			updatedAt,
-			...names,
-			input.userId,
-			input.packageId,
-			input.userId,
-			...names,
-			input.packageId,
-			names.length,
-		)
-		.run()
+				)
+				.bind(
+					...input.updates.flatMap((update) => [
+						update.name,
+						update.description,
+					]),
+					...input.updates.flatMap((update) => [
+						update.name,
+						update.encryptedValue,
+					]),
+					updatedAt,
+					...names,
+					input.userId,
+					input.packageId,
+					input.userId,
+					...names,
+					input.packageId,
+					names.length,
+				)
+				.run(),
+	)
 
 	if ((result.meta.changes ?? 0) !== names.length) {
-		throw new Error('package cannot mutate one or more secrets')
+		return yield* Effect.fail(
+			new Error('package cannot mutate one or more secrets'),
+		)
 	}
-}
+})
 
 /**
  * Rename a live secret entry in place (same row, same credential id). Names
  * compare exactly: lookup and uniqueness are case-sensitive, so a case-only
  * change such as Henry → henry must update the stored name.
  */
-export async function renameSecretEntry(input: {
-	db: D1Database
-	bucketId: string
-	fromName: string
-	toName: string
-	updatedAt?: string
-}): Promise<boolean> {
-	const fromName = input.fromName.trim()
-	const toName = input.toName.trim()
-	if (!fromName || !toName) {
-		throw new Error('Secret name is required.')
-	}
-	if (fromName === toName) return false
-	const updatedAt = input.updatedAt ?? new Date().toISOString()
-	const result = await input.db
-		.prepare(
-			`UPDATE secret_entries
+export const renameSecretEntry = Effect.fn('secrets-repo.renameSecretEntry')(
+	function* (input: {
+		db: D1Database
+		bucketId: string
+		fromName: string
+		toName: string
+		updatedAt?: string
+	}) {
+		const fromName = input.fromName.trim()
+		const toName = input.toName.trim()
+		if (!fromName || !toName) {
+			return yield* Effect.fail(new Error('Secret name is required.'))
+		}
+		if (fromName === toName) return false
+		const updatedAt =
+			input.updatedAt ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+		const result = yield* d1('secrets.renameSecretEntry', () =>
+			input.db
+				.prepare(
+					`UPDATE secret_entries
 			SET name = ?, updated_at = ?
 			WHERE bucket_id = ? AND name = ?${andLiveDeletedAtSql()}`,
+				)
+				.bind(toName, updatedAt, input.bucketId, fromName)
+				.run(),
 		)
-		.bind(toName, updatedAt, input.bucketId, fromName)
-		.run()
-	return (result.meta.changes ?? 0) > 0
-}
+		return (result.meta.changes ?? 0) > 0
+	},
+)
 
-export async function deleteSecretEntry(input: {
-	db: D1Database
-	userId: string
-	bucketId: string
-	name: string
-}): Promise<boolean> {
-	const liveRowSql = `FROM secret_entries WHERE bucket_id = ? AND name = ?${andLiveDeletedAtSql()}`
-	const results = await input.db.batch([
-		...credentialGrantCleanupStatements(input.db, {
-			ownerId: input.userId,
-			credentialIdSql: `SELECT id ${liveRowSql}`,
-			credentialIdBindings: [input.bucketId, input.name],
-		}),
-		deleteLoginSessionsStatement(input.db, {
-			credentialIdSql: `SELECT id ${liveRowSql}`,
-			credentialIdBindings: [input.bucketId, input.name],
-		}),
-		input.db.prepare(`DELETE ${liveRowSql}`).bind(input.bucketId, input.name),
-	])
-	return (results.at(-1)?.meta.changes ?? 0) > 0
-}
+export const deleteSecretEntry = Effect.fn('secrets-repo.deleteSecretEntry')(
+	function* (input: {
+		db: D1Database
+		userId: string
+		bucketId: string
+		name: string
+	}) {
+		const liveRowSql = `FROM secret_entries WHERE bucket_id = ? AND name = ?${andLiveDeletedAtSql()}`
+		const results = yield* d1('secrets.deleteSecretEntry', () =>
+			input.db.batch([
+				...credentialGrantCleanupStatements(input.db, {
+					ownerId: input.userId,
+					credentialIdSql: `SELECT id ${liveRowSql}`,
+					credentialIdBindings: [input.bucketId, input.name],
+				}),
+				deleteLoginSessionsStatement(input.db, {
+					credentialIdSql: `SELECT id ${liveRowSql}`,
+					credentialIdBindings: [input.bucketId, input.name],
+				}),
+				input.db
+					.prepare(`DELETE ${liveRowSql}`)
+					.bind(input.bucketId, input.name),
+			]),
+		)
+		return (results.at(-1)?.meta.changes ?? 0) > 0
+	},
+)
 
-export async function listSecretBucketsByScope(input: {
+export const listSecretBucketsByScope = Effect.fn(
+	'secrets-repo.listSecretBucketsByScope',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	scope: SecretScope
 	now?: string
-}): Promise<Array<SecretBucketRow>> {
-	const now = input.now ?? new Date().toISOString()
-	const { results } = await input.db
-		.prepare(
-			`SELECT id, user_id, scope, binding_key, expires_at, created_at, updated_at
+}) {
+	const now =
+		input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+	const { results } = yield* d1('secrets.listSecretBucketsByScope', () =>
+		input.db
+			.prepare(
+				`SELECT id, user_id, scope, binding_key, expires_at, created_at, updated_at
 			FROM secret_buckets
 			WHERE user_id = ? AND scope = ?
 				AND (expires_at IS NULL OR expires_at > ?)${andLiveDeletedAtSql()}
 			ORDER BY binding_key ASC`,
-		)
-		.bind(input.userId, input.scope, now)
-		.all<Record<string, unknown>>()
+			)
+			.bind(input.userId, input.scope, now)
+			.all<Record<string, unknown>>(),
+	)
 	return (results ?? []).map(mapSecretBucketRow)
-}
+})
 
-export async function listSecretMetadataForBucket(input: {
-	db: D1Database
-	bucket: SecretBucketRow
-}): Promise<Array<SecretMetadataRow>> {
-	const { results } = await input.db
-		.prepare(
-			`SELECT id, ? AS scope, ? AS binding_key, name, description, allowed_hosts, allowed_packages, created_at, updated_at, expires_at AS entry_expires_at, ? AS bucket_expires_at, placement_json, placement_origin, encrypted_value
+export const listSecretMetadataForBucket = Effect.fn(
+	'secrets-repo.listSecretMetadataForBucket',
+)(function* (input: { db: D1Database; bucket: SecretBucketRow }) {
+	const { results } = yield* d1('secrets.listSecretMetadataForBucket', () =>
+		input.db
+			.prepare(
+				`SELECT id, ? AS scope, ? AS binding_key, name, description, allowed_hosts, allowed_packages, created_at, updated_at, expires_at AS entry_expires_at, ? AS bucket_expires_at, placement_json, placement_origin, encrypted_value
 			FROM secret_entries
 			WHERE bucket_id = ?${andLiveDeletedAtSql()}
 			ORDER BY name ASC`,
-		)
-		.bind(
-			input.bucket.scope,
-			input.bucket.binding_key,
-			input.bucket.expires_at,
-			input.bucket.id,
-		)
-		.all<Record<string, unknown>>()
+			)
+			.bind(
+				input.bucket.scope,
+				input.bucket.binding_key,
+				input.bucket.expires_at,
+				input.bucket.id,
+			)
+			.all<Record<string, unknown>>(),
+	)
 	return (results ?? []).map(mapSecretMetadataRow)
-}
+})
 
-export async function listUserScopeSecretMetadata(input: {
-	db: D1Database
-	userId: string
-	now?: string
-}): Promise<Array<SecretMetadataRow>> {
-	const now = input.now ?? new Date().toISOString()
-	const { results } = await input.db
-		.prepare(
-			`SELECT e.id, b.scope, b.binding_key, e.name, e.description, e.allowed_hosts, e.allowed_packages, e.created_at, e.updated_at, e.expires_at AS entry_expires_at, b.expires_at AS bucket_expires_at, e.placement_json AS placement_json, e.placement_origin AS placement_origin, e.encrypted_value AS encrypted_value
+export const listUserScopeSecretMetadata = Effect.fn(
+	'secrets-repo.listUserScopeSecretMetadata',
+)(function* (input: { db: D1Database; userId: string; now?: string }) {
+	const now =
+		input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+	const { results } = yield* d1('secrets.listUserScopeSecretMetadata', () =>
+		input.db
+			.prepare(
+				`SELECT e.id, b.scope, b.binding_key, e.name, e.description, e.allowed_hosts, e.allowed_packages, e.created_at, e.updated_at, e.expires_at AS entry_expires_at, b.expires_at AS bucket_expires_at, e.placement_json AS placement_json, e.placement_origin AS placement_origin, e.encrypted_value AS encrypted_value
 			FROM secret_buckets b
 			JOIN secret_entries e ON e.bucket_id = b.id
 			WHERE b.user_id = ? AND b.scope = 'user'
 				AND (b.expires_at IS NULL OR b.expires_at > ?)${andLiveDeletedAtSql('b')}${andLiveDeletedAtSql('e')}
 			ORDER BY e.name ASC`,
-		)
-		.bind(input.userId, now)
-		.all<Record<string, unknown>>()
+			)
+			.bind(input.userId, now)
+			.all<Record<string, unknown>>(),
+	)
 	return (results ?? []).map(mapSecretMetadataRow)
-}
+})
 
 export type SecretLocationRow = {
 	scope: SecretScope
@@ -862,26 +950,33 @@ export type SecretLocationRow = {
  * return ciphertext. Used to distinguish a true miss from a scope the current
  * runtime cannot see.
  */
-export async function listSecretLocationsByNameForUser(input: {
+export const listSecretLocationsByNameForUser = Effect.fn(
+	'secrets-repo.listSecretLocationsByNameForUser',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	name: string
 	now?: string
-}): Promise<Array<SecretLocationRow>> {
-	const now = input.now ?? new Date().toISOString()
-	const { results } = await input.db
-		.prepare(
-			`SELECT e.id, b.scope, b.binding_key, e.name, e.expires_at AS entry_expires_at, b.expires_at AS bucket_expires_at
+}) {
+	const now =
+		input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+	const { results } = yield* d1(
+		'secrets.listSecretLocationsByNameForUser',
+		() =>
+			input.db
+				.prepare(
+					`SELECT e.id, b.scope, b.binding_key, e.name, e.expires_at AS entry_expires_at, b.expires_at AS bucket_expires_at
 			FROM secret_buckets b
 			JOIN secret_entries e ON e.bucket_id = b.id
 			WHERE b.user_id = ? AND e.name = ?
 				AND (b.expires_at IS NULL OR b.expires_at > ?)
 				AND (e.expires_at IS NULL OR e.expires_at > ?)${andLiveDeletedAtSql('b')}${andLiveDeletedAtSql('e')}
 			ORDER BY b.scope ASC, b.binding_key ASC`,
-		)
-		.bind(input.userId, input.name, now, now)
-		.all<Record<string, unknown>>()
-	return (results ?? []).map((row) => {
+				)
+				.bind(input.userId, input.name, now, now)
+				.all<Record<string, unknown>>(),
+	)
+	return (results ?? []).map((row): SecretLocationRow => {
 		const mapped = mapSecretMetadataRow(row)
 		return {
 			scope: mapped.scope,
@@ -890,16 +985,19 @@ export async function listSecretLocationsByNameForUser(input: {
 			expires_at: mapped.expires_at,
 		}
 	})
-}
+})
 
-export async function listPackageScopeSecretMetadata(input: {
+export const listPackageScopeSecretMetadata = Effect.fn(
+	'secrets-repo.listPackageScopeSecretMetadata',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	packageIds: Array<string>
 	now?: string
-}): Promise<Array<SecretMetadataRow>> {
-	if (input.packageIds.length === 0) return []
-	const now = input.now ?? new Date().toISOString()
+}) {
+	if (input.packageIds.length === 0) return [] as Array<SecretMetadataRow>
+	const now =
+		input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()
 	const uniquePackageIds = [...new Set(input.packageIds)]
 	const rows: Array<SecretMetadataRow> = []
 	// `/account/secrets` lists every saved package, then binds those ids in one
@@ -910,24 +1008,28 @@ export async function listPackageScopeSecretMetadata(input: {
 		maxD1BoundParameters - listPackageScopeSecretFixedBindings,
 	)) {
 		const placeholders = idChunk.map(() => '?').join(', ')
-		const { results } = await input.db
-			.prepare(
-				`SELECT e.id, b.scope, b.binding_key, e.name, e.description, e.allowed_hosts, e.allowed_packages, e.created_at, e.updated_at, e.expires_at AS entry_expires_at, b.expires_at AS bucket_expires_at, e.placement_json AS placement_json, e.placement_origin AS placement_origin, e.encrypted_value AS encrypted_value
+		const { results } = yield* d1(
+			'secrets.listPackageScopeSecretMetadata',
+			() =>
+				input.db
+					.prepare(
+						`SELECT e.id, b.scope, b.binding_key, e.name, e.description, e.allowed_hosts, e.allowed_packages, e.created_at, e.updated_at, e.expires_at AS entry_expires_at, b.expires_at AS bucket_expires_at, e.placement_json AS placement_json, e.placement_origin AS placement_origin, e.encrypted_value AS encrypted_value
 				FROM secret_buckets b
 				JOIN secret_entries e ON e.bucket_id = b.id
 				WHERE b.user_id = ? AND b.scope = 'package'
 					AND b.binding_key IN (${placeholders})
 					AND (b.expires_at IS NULL OR b.expires_at > ?)${andLiveDeletedAtSql('b')}${andLiveDeletedAtSql('e')}
 				ORDER BY e.name ASC`,
-			)
-			.bind(input.userId, ...idChunk, now)
-			.all<Record<string, unknown>>()
+					)
+					.bind(input.userId, ...idChunk, now)
+					.all<Record<string, unknown>>(),
+		)
 		for (const row of results ?? []) {
 			rows.push(mapSecretMetadataRow(row))
 		}
 	}
 	return rows.sort((left, right) => left.name.localeCompare(right.name))
-}
+})
 
 function mapSecretBucketRow(row: Record<string, unknown>): SecretBucketRow {
 	return {
@@ -993,24 +1095,28 @@ function mapSecretMetadataRow(row: Record<string, unknown>): SecretMetadataRow {
  * Clear the secret value while keeping the row, placement, hosts, and grants.
  * Empty ciphertext is the disconnected sentinel. Does not touch grants.
  */
-export async function clearSecretValueEntry(input: {
+export const clearSecretValueEntry = Effect.fn(
+	'secrets-repo.clearSecretValueEntry',
+)(function* (input: {
 	db: D1Database
 	bucketId: string
 	name: string
 	updatedAt: string
-}): Promise<boolean> {
-	const result = await input.db
-		.prepare(
-			`UPDATE secret_entries
+}) {
+	const result = yield* d1('secrets.clearSecretValueEntry', () =>
+		input.db
+			.prepare(
+				`UPDATE secret_entries
 			SET encrypted_value = ?, updated_at = ?
 			WHERE bucket_id = ? AND name = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(
-			disconnectedSecretEncryptedValue,
-			input.updatedAt,
-			input.bucketId,
-			input.name,
-		)
-		.run()
+			)
+			.bind(
+				disconnectedSecretEncryptedValue,
+				input.updatedAt,
+				input.bucketId,
+				input.name,
+			)
+			.run(),
+	)
 	return (result.meta.changes ?? 0) > 0
-}
+})

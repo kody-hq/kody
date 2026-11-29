@@ -1,3 +1,7 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	listNoticesForViewer,
 	noticePayload,
@@ -70,55 +74,62 @@ type WaitingEnv = Env & {
  * Current-state waiting queue for one signed-in user. Every probe fails open
  * so a storage blip cannot hide the page or invent another user's items.
  */
-export async function deriveWaitingItems(input: {
-	env: WaitingEnv
-	user: DeriveWaitingUser
-	orgSlug: string
-	now?: Date
-	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<Array<WaitingItem>> {
-	const signals = await collectWaitingSignals(input)
-	return buildWaitingItems(signals, input.orgSlug)
-}
+export const deriveWaitingItems = Effect.fn('waiting.deriveWaitingItems')(
+	function* (input: {
+		env: WaitingEnv
+		user: DeriveWaitingUser
+		orgSlug: string
+		now?: Date
+		waitUntil?: (promise: Promise<unknown>) => void
+	}) {
+		const signals = yield* collectWaitingSignals(input)
+		return buildWaitingItems(signals, input.orgSlug)
+	},
+)
 
 /**
  * Same queue as `deriveWaitingItems`, for an MCP caller: the person's queue in
  * the org their connection is bound to (their personal org when unbound).
  * Fail-open: missing user or a probe blip returns no items.
  */
-export async function deriveWaitingItemsForStableUser(input: {
+export const deriveWaitingItemsForStableUser = Effect.fn(
+	'waiting.deriveWaitingItemsForStableUser',
+)(function* (input: {
 	env: WaitingEnv
 	personId: PersonId
 	orgId?: OwnerId | null
 	email: string
 	now?: Date
 	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<Array<WaitingItem>> {
-	try {
-		const userRow = await input.env.APP_DB.prepare(
-			`SELECT id, username, email_verified_at FROM users WHERE stable_user_id = ? ${andLiveDeletedAtSql()} LIMIT 1`,
+}) {
+	return yield* Effect.gen(function* () {
+		const userRow = yield* d1('waiting.loadStableUser', () =>
+			input.env.APP_DB.prepare(
+				`SELECT id, username, email_verified_at FROM users WHERE stable_user_id = ? ${andLiveDeletedAtSql()} LIMIT 1`,
+			)
+				.bind(input.personId)
+				.first<{
+					id: number
+					username: string
+					email_verified_at: string | null
+				}>(),
 		)
-			.bind(input.personId)
-			.first<{
-				id: number
-				username: string
-				email_verified_at: string | null
-			}>()
-		if (!userRow) return []
+		if (!userRow) return [] as Array<WaitingItem>
 		// person-keyed (not personal org): agent OAuth grants and similar
 		const actorStableUserId = personalOrgId(input.personId)
 		const orgId =
 			input.orgId ??
-			(await loadPersonalOrgIdForPerson(input.env.APP_DB, input.personId))
-		let orgSlug = userRow.username?.trim() ?? ''
-		try {
-			const org = await getOrgById(input.env.APP_DB, orgId)
-			const slug = org?.slug?.trim()
-			if (slug) orgSlug = slug
-		} catch {
+			(yield* legacy('orgs.loadPersonalOrgIdForPerson', () =>
+				loadPersonalOrgIdForPerson(input.env.APP_DB, input.personId),
+			))
+		const orgSlug = yield* legacy('orgs.getOrgById', () =>
+			getOrgById(input.env.APP_DB, orgId),
+		).pipe(
+			Effect.map((org) => org?.slug?.trim() || userRow.username?.trim() || ''),
 			// Test doubles that do not model orgs keep the username slug.
-		}
-		return await deriveWaitingItems({
+			Effect.catch(() => Effect.succeed(userRow.username?.trim() ?? '')),
+		)
+		return yield* deriveWaitingItems({
 			env: input.env,
 			user: {
 				userId: userRow.id,
@@ -133,221 +144,255 @@ export async function deriveWaitingItemsForStableUser(input: {
 			now: input.now,
 			waitUntil: input.waitUntil,
 		})
-	} catch {
-		return []
-	}
-}
+	}).pipe(Effect.catch(() => Effect.succeed([] as Array<WaitingItem>)))
+})
 
-export async function collectWaitingSignals(input: {
-	env: WaitingEnv
-	user: DeriveWaitingUser
-	now?: Date
-	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<WaitingSignals> {
-	const now = input.now ?? new Date()
-	const { env, user } = input
+export const collectWaitingSignals = Effect.fn('waiting.collectWaitingSignals')(
+	function* (input: {
+		env: WaitingEnv
+		user: DeriveWaitingUser
+		now?: Date
+		waitUntil?: (promise: Promise<unknown>) => void
+	}) {
+		const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+		const { env, user } = input
 
-	const packagesRead = probe(() =>
-		listSavedPackagesByUserId(env.APP_DB, {
-			userId: user.stableUserId,
-		}),
-	)
-	const [
-		onboardingDismissed,
-		hasMcpClient,
-		mcpServers,
-		integrationsProbe,
-		secretsProbe,
-		packagesProbe,
-		pendingEmailChange,
-		errorRate,
-		entitlementCaps,
-		activationStamps,
-		firstMemory,
-		firstJob,
-		discordJoined,
-		enablementsProbe,
-		contextNoticesProbe,
-		heldPublishesProbe,
-		appsWithoutRunsAsProbe,
-		appCallsDeniedProbe,
-		sessionAnalyticsChoice,
-	] = await Promise.all([
-		readOnboardingChecklistDismissed({
-			env,
-			personId: user.actorStableUserId ?? user.stableUserId,
-		}).catch(() => true),
-		userHasMcpOAuthGrants(env, user.actorStableUserId ?? user.stableUserId),
-		collectMcpServerSignals(env, user.stableUserId, input.waitUntil),
-		probe(() => listJoinedIntegrations({ env, userId: user.stableUserId })),
-		probe(() =>
-			listSecrets({
-				env,
-				userId: user.stableUserId,
-				scope: 'user',
-			}),
-		),
-		packagesRead,
-		collectPendingEmailChange(env, user.userId, now),
-		collectErrorRate(env, user.stableUserId, now),
-		collectEntitlementCaps(env, user, now),
-		probeActivationStamps(
-			env.APP_DB,
-			user.actorStableUserId ?? user.stableUserId,
-		),
-		probeHasMemory(env.APP_DB, user.stableUserId),
-		probeHasJob(env, user.stableUserId),
-		readOfficialDiscordMembershipForUser({
-			env,
-			userId: user.userId,
-		}),
-		// The viewer's own enablements in this org, never another member's.
-		probe(() =>
-			listEnablementsForOrg({
-				db: env.APP_DB,
-				orgId: user.stableUserId,
-				enablerUserId: user.actorStableUserId ?? user.stableUserId,
-			}),
-		),
-		probe(() =>
-			listNoticesForViewer(env.APP_DB, {
-				userId: user.actorStableUserId ?? user.stableUserId,
-				orgId: user.stableUserId,
-			}),
-		),
-		packagesRead.then((packages) =>
-			probe(() =>
-				listHeldForApprovalPackages(
-					env.APP_DB,
-					packages.ok ? packages.value : [],
+		const packagesAndDependents = Effect.gen(function* () {
+			const packagesProbe = yield* probe(
+				legacy('package-registry.listSavedPackagesByUserId', () =>
+					listSavedPackagesByUserId(env.APP_DB, {
+						userId: user.stableUserId,
+					}),
 				),
-			),
-		),
-		packagesRead.then((packages) =>
-			probe(() =>
-				appsWithoutRunsAs(
-					env,
-					user.stableUserId,
-					user.personId,
-					packages.ok ? packages.value : [],
-				),
-			),
-		),
-		packagesRead.then((packages) =>
-			probe(() =>
-				appCallsDenied(
-					env,
-					user.stableUserId,
-					user.personId,
-					packages.ok ? packages.value : [],
-					now.getTime(),
-				),
-			),
-		),
-		collectSessionAnalyticsChoice(env.APP_DB, user),
-	])
-
-	// A failed package probe leaves both inputs unknown so the checklist
-	// re-derives them itself.
-	const checklist = await deriveOnboardingChecklist({
-		env,
-		personId: user.actorStableUserId ?? user.stableUserId,
-		userId: user.stableUserId,
-		emailVerified: user.emailVerified,
-		hasMcpClient,
-		...(packagesProbe.ok && {
-			hasAccessWin: !!(
-				activationStamps?.first_search_at ||
-				activationStamps?.first_execute_at ||
-				firstMemory ||
-				packagesProbe.value.length
-			),
-			savedPackageCount: packagesProbe.value.length,
-		}),
-		now,
-	}).catch(() => ({
-		items: [],
-		complete: true,
-	}))
-
-	return {
-		username: user.username,
-		emailVerified: user.emailVerified,
-		onboardingDismissed: onboardingDismissed || checklist.complete,
-		onboardingRemaining: checklist.items
-			.filter((item) => !item.done)
-			.map((item) => item.id),
-		mcpServers,
-		integrationAuth: integrationsProbe.ok
-			? reconnectableIntegrationAuth(integrationsProbe.value)
-			: [],
-		pausedEnablements: enablementsProbe.ok
-			? pausedEnablementSignals(
-					enablementsProbe.value,
-					packagesProbe.ok ? packagesProbe.value : [],
+			)
+			const pkgs = packagesProbe.ok ? packagesProbe.value : []
+			const [heldPublishesProbe, appsWithoutRunsAsProbe, appCallsDeniedProbe] =
+				yield* Effect.all(
+					[
+						probe(
+							legacy('package-capabilities.listHeldForApprovalPackages', () =>
+								listHeldForApprovalPackages(env.APP_DB, pkgs),
+							),
+						),
+						probe(
+							appsWithoutRunsAs(env, user.stableUserId, user.personId, pkgs),
+						),
+						probe(
+							appCallsDenied(
+								env,
+								user.stableUserId,
+								user.personId,
+								pkgs,
+								now.getTime(),
+							),
+						),
+					],
+					{ concurrency: 'unbounded' },
 				)
-			: [],
-		expiredSecrets: secretsProbe.ok
-			? expiredUserSecrets(secretsProbe.value)
-			: [],
-		lockedPackages: packagesProbe.ok
-			? lockedSavedPackages(packagesProbe.value)
-			: [],
-		heldPublishes: heldPublishesProbe.ok
-			? heldPublishesProbe.value.map((held) => ({
-					id: held.packageId,
-					name: held.name,
-					kodyId: held.kodyId,
-					servingCommit: held.servingCommit,
-					heldCommit: held.heldCommit,
-				}))
-			: [],
-		appsWithoutRunsAs: appsWithoutRunsAsProbe.ok
-			? appsWithoutRunsAsProbe.value
-			: [],
-		appCallsDenied: appCallsDeniedProbe.ok ? appCallsDeniedProbe.value : [],
-		pendingEmailChange,
-		errorRate,
-		entitlementCaps,
-		sessionAnalyticsChoice,
-		contextNotices: contextNoticesProbe.ok
-			? contextNoticesProbe.value.map((notice) => ({
-					contextId: notice.contextId,
-					contextName: notice.contextName,
-					kind: notice.kind,
-					summary: noticePayload(notice, '').summary,
-				}))
-			: [],
-		firstUseMissing: collectFirstUseMissing({
-			search: activationStamp(activationStamps, 'first_search_at'),
-			memory: firstMemory,
-			execute: activationStamp(activationStamps, 'first_execute_at'),
-			package: combineFirstPackage(
-				activationStamp(activationStamps, 'first_saved_package_at'),
+			return {
 				packagesProbe,
+				heldPublishesProbe,
+				appsWithoutRunsAsProbe,
+				appCallsDeniedProbe,
+			}
+		})
+
+		const [
+			onboardingDismissed,
+			hasMcpClient,
+			mcpServers,
+			integrationsProbe,
+			secretsProbe,
+			packageSignals,
+			pendingEmailChange,
+			errorRate,
+			entitlementCaps,
+			activationStamps,
+			firstMemory,
+			firstJob,
+			discordJoined,
+			enablementsProbe,
+			contextNoticesProbe,
+			sessionAnalyticsChoice,
+		] = yield* Effect.all(
+			[
+				legacy('onboarding.readOnboardingChecklistDismissed', () =>
+					readOnboardingChecklistDismissed({
+						env,
+						personId: user.actorStableUserId ?? user.stableUserId,
+					}),
+				).pipe(Effect.catch(() => Effect.succeed(true))),
+				userHasMcpOAuthGrants(env, user.actorStableUserId ?? user.stableUserId),
+				collectMcpServerSignals(env, user.stableUserId, input.waitUntil),
+				probe(
+					legacy('integrations.listJoinedIntegrations', () =>
+						listJoinedIntegrations({ env, userId: user.stableUserId }),
+					),
+				),
+				probe(
+					listSecrets({
+						env,
+						userId: user.stableUserId,
+						scope: 'user',
+					}),
+				),
+				packagesAndDependents,
+				collectPendingEmailChange(env, user.userId, now),
+				collectErrorRate(env, user.stableUserId, now),
+				collectEntitlementCaps(env, user, now),
+				probeActivationStamps(
+					env.APP_DB,
+					user.actorStableUserId ?? user.stableUserId,
+				),
+				probeHasMemory(env.APP_DB, user.stableUserId),
+				probeHasJob(env, user.stableUserId),
+				legacy('discord.readOfficialDiscordMembershipForUser', () =>
+					readOfficialDiscordMembershipForUser({
+						env,
+						userId: user.userId,
+					}),
+				),
+				// The viewer's own enablements in this org, never another member's.
+				probe(
+					legacy('enablements.listEnablementsForOrg', () =>
+						listEnablementsForOrg({
+							db: env.APP_DB,
+							orgId: user.stableUserId,
+							enablerUserId: user.actorStableUserId ?? user.stableUserId,
+						}),
+					),
+				),
+				probe(
+					legacy('execution-contexts.listNoticesForViewer', () =>
+						listNoticesForViewer(env.APP_DB, {
+							userId: user.actorStableUserId ?? user.stableUserId,
+							orgId: user.stableUserId,
+						}),
+					),
+				),
+				collectSessionAnalyticsChoice(env.APP_DB, user),
+			],
+			{ concurrency: 'unbounded' },
+		)
+
+		const {
+			packagesProbe,
+			heldPublishesProbe,
+			appsWithoutRunsAsProbe,
+			appCallsDeniedProbe,
+		} = packageSignals
+
+		// A failed package probe leaves both inputs unknown so the checklist
+		// re-derives them itself.
+		const checklist = yield* legacy(
+			'onboarding.deriveOnboardingChecklist',
+			() =>
+				deriveOnboardingChecklist({
+					env,
+					personId: user.actorStableUserId ?? user.stableUserId,
+					userId: user.stableUserId,
+					emailVerified: user.emailVerified,
+					hasMcpClient,
+					...(packagesProbe.ok && {
+						hasAccessWin: !!(
+							activationStamps?.first_search_at ||
+							activationStamps?.first_execute_at ||
+							firstMemory ||
+							packagesProbe.value.length
+						),
+						savedPackageCount: packagesProbe.value.length,
+					}),
+					now,
+				}),
+		).pipe(
+			Effect.catch(() =>
+				Effect.succeed({
+					items: [] as Awaited<
+						ReturnType<typeof deriveOnboardingChecklist>
+					>['items'],
+					complete: true,
+				}),
 			),
-			job: firstJob,
-			integration: integrationsProbe.ok
-				? integrationsProbe.value.length > 0
-				: null,
-			secret: secretsProbe.ok
-				? secretsProbe.value.some((secret) => !secret.disconnected)
-				: null,
-			discord: discordJoined,
-		}),
-	}
-}
+		)
+
+		return {
+			username: user.username,
+			emailVerified: user.emailVerified,
+			onboardingDismissed: onboardingDismissed || checklist.complete,
+			onboardingRemaining: checklist.items
+				.filter((item) => !item.done)
+				.map((item) => item.id),
+			mcpServers,
+			integrationAuth: integrationsProbe.ok
+				? reconnectableIntegrationAuth(integrationsProbe.value)
+				: [],
+			pausedEnablements: enablementsProbe.ok
+				? pausedEnablementSignals(
+						enablementsProbe.value,
+						packagesProbe.ok ? packagesProbe.value : [],
+					)
+				: [],
+			expiredSecrets: secretsProbe.ok
+				? expiredUserSecrets(secretsProbe.value)
+				: [],
+			lockedPackages: packagesProbe.ok
+				? lockedSavedPackages(packagesProbe.value)
+				: [],
+			heldPublishes: heldPublishesProbe.ok
+				? heldPublishesProbe.value.map((held) => ({
+						id: held.packageId,
+						name: held.name,
+						kodyId: held.kodyId,
+						servingCommit: held.servingCommit,
+						heldCommit: held.heldCommit,
+					}))
+				: [],
+			appsWithoutRunsAs: appsWithoutRunsAsProbe.ok
+				? appsWithoutRunsAsProbe.value
+				: [],
+			appCallsDenied: appCallsDeniedProbe.ok ? appCallsDeniedProbe.value : [],
+			pendingEmailChange,
+			errorRate,
+			entitlementCaps,
+			sessionAnalyticsChoice,
+			contextNotices: contextNoticesProbe.ok
+				? contextNoticesProbe.value.map((notice) => ({
+						contextId: notice.contextId,
+						contextName: notice.contextName,
+						kind: notice.kind,
+						summary: noticePayload(notice, '').summary,
+					}))
+				: [],
+			firstUseMissing: collectFirstUseMissing({
+				search: activationStamp(activationStamps, 'first_search_at'),
+				memory: firstMemory,
+				execute: activationStamp(activationStamps, 'first_execute_at'),
+				package: combineFirstPackage(
+					activationStamp(activationStamps, 'first_saved_package_at'),
+					packagesProbe,
+				),
+				job: firstJob,
+				integration: integrationsProbe.ok
+					? integrationsProbe.value.length > 0
+					: null,
+				secret: secretsProbe.ok
+					? secretsProbe.value.some((secret) => !secret.disconnected)
+					: null,
+				discord: discordJoined,
+			}),
+		} satisfies WaitingSignals
+	},
+)
 
 /**
  * The org has not answered the session analytics question and the viewer is
  * an Owner or Admin, the roles that can answer it. Fails closed to no item.
  */
-async function collectSessionAnalyticsChoice(
-	db: D1Database,
-	user: DeriveWaitingUser,
-) {
-	try {
-		const row = await db
+const collectSessionAnalyticsChoice = Effect.fn(
+	'waiting.collectSessionAnalyticsChoice',
+)(function* (db: D1Database, user: DeriveWaitingUser) {
+	return yield* d1('waiting.collectSessionAnalyticsChoice', () =>
+		db
 			.prepare(
 				`SELECT o.display_name, o.slug
 				 FROM orgs o
@@ -358,21 +403,22 @@ async function collectSessionAnalyticsChoice(
 				 LIMIT 1`,
 			)
 			.bind(user.stableUserId, user.actorStableUserId ?? user.stableUserId)
-			.first<{ display_name: string | null; slug: string }>()
-		return row ? { orgName: row.display_name?.trim() || row.slug } : null
-	} catch {
-		return null
-	}
-}
+			.first<{ display_name: string | null; slug: string }>(),
+	).pipe(
+		Effect.map((row) =>
+			row ? { orgName: row.display_name?.trim() || row.slug } : null,
+		),
+		Effect.catch(() => Effect.succeed(null)),
+	)
+})
 
 type Probe<T> = { ok: true; value: T } | { ok: false }
 
-async function probe<T>(fn: () => Promise<T>): Promise<Probe<T>> {
-	try {
-		return { ok: true, value: await fn() }
-	} catch {
-		return { ok: false }
-	}
+function probe<T, E>(effect: Effect.Effect<T, E>): Effect.Effect<Probe<T>> {
+	return effect.pipe(
+		Effect.map((value): Probe<T> => ({ ok: true, value })),
+		Effect.catch(() => Effect.succeed<Probe<T>>({ ok: false })),
+	)
 }
 
 function collectFirstUseMissing(
@@ -399,56 +445,71 @@ function combineFirstPackage(
  * run in the sessionful `MCP` Durable Object on kody-platform, where
  * `resolveOAuthHelpers` builds the same helpers through the library.
  */
-async function userHasMcpOAuthGrants(env: WaitingEnv, stableUserId: OwnerId) {
-	try {
-		const helpers = await resolveOAuthHelpers<OAuthGrantListHelpers>(env)
-		if (!helpers) return false
-		const inbound = await loadInboundMcpConnectionState(helpers, stableUserId)
-		return inbound.uniqueClientCount > 0
-	} catch {
-		return false
-	}
-}
+const userHasMcpOAuthGrants = Effect.fn('waiting.userHasMcpOAuthGrants')(
+	function* (env: WaitingEnv, stableUserId: OwnerId) {
+		return yield* Effect.gen(function* () {
+			const helpers = yield* legacy('oauth.resolveOAuthHelpers', () =>
+				resolveOAuthHelpers<OAuthGrantListHelpers>(env),
+			)
+			if (!helpers) return false
+			const inbound = yield* legacy(
+				'connected-mcp-agents.loadInboundMcpConnectionState',
+				() => loadInboundMcpConnectionState(helpers, stableUserId),
+			)
+			return inbound.uniqueClientCount > 0
+		}).pipe(Effect.catch(() => Effect.succeed(false)))
+	},
+)
 
-async function collectMcpServerSignals(
-	env: Env,
-	userId: OwnerId,
-	waitUntil?: (promise: Promise<unknown>) => void,
-): Promise<Array<WaitingMcpServerSignal>> {
-	const settings = await listMcpServerSettings({ env, userId }).catch(
-		() => [] as Awaited<ReturnType<typeof listMcpServerSettings>>,
-	)
-	const enabled = settings.filter((server) => server.enabled)
-	if (enabled.length === 0) return []
+const collectMcpServerSignals = Effect.fn('waiting.collectMcpServerSignals')(
+	function* (
+		env: Env,
+		userId: OwnerId,
+		waitUntil?: (promise: Promise<unknown>) => void,
+	) {
+		const settings = yield* legacy('mcp-client.listMcpServerSettings', () =>
+			listMcpServerSettings({ env, userId }),
+		).pipe(
+			Effect.catch(() =>
+				Effect.succeed([] as Awaited<ReturnType<typeof listMcpServerSettings>>),
+			),
+		)
+		const enabled = settings.filter((server) => server.enabled)
+		if (enabled.length === 0) return [] as Array<WaitingMcpServerSignal>
 
-	let snapshot: Pick<McpClientHubSnapshot, 'servers'>
-	try {
-		snapshot = await getCachedMcpClientHubServers({
-			env,
-			userId,
-			waitUntil,
-		})
-	} catch {
-		// A hub blip must not invent reconnect cards for every enabled server.
-		return []
-	}
-	const byId = new Map(
-		snapshot.servers.map((server) => [server.serverId, server]),
-	)
+		const snapshot = yield* legacy(
+			'mcp-client.getCachedMcpClientHubServers',
+			() =>
+				getCachedMcpClientHubServers({
+					env,
+					userId,
+					waitUntil,
+				}),
+		).pipe(
+			Effect.map((s): Pick<McpClientHubSnapshot, 'servers'> | null => s),
+			// A hub blip must not invent reconnect cards for every enabled server.
+			Effect.catch(() => Effect.succeed(null)),
+		)
+		if (!snapshot) return [] as Array<WaitingMcpServerSignal>
 
-	const items: Array<WaitingMcpServerSignal> = []
-	for (const server of enabled) {
-		const live = byId.get(server.id)
-		if (!live || !isWaitingMcpServerState(live.state)) continue
-		items.push({
-			id: server.id,
-			name: server.name,
-			state: live.state,
-			error: live.error ?? null,
-		})
-	}
-	return items
-}
+		const byId = new Map(
+			snapshot.servers.map((server) => [server.serverId, server]),
+		)
+
+		const items: Array<WaitingMcpServerSignal> = []
+		for (const server of enabled) {
+			const live = byId.get(server.id)
+			if (!live || !isWaitingMcpServerState(live.state)) continue
+			items.push({
+				id: server.id,
+				name: server.name,
+				state: live.state,
+				error: live.error ?? null,
+			})
+		}
+		return items
+	},
+)
 
 function reconnectableIntegrationAuth(
 	rows: Awaited<ReturnType<typeof listJoinedIntegrations>>,
@@ -493,7 +554,7 @@ function pausedEnablementSignals(
 }
 
 function expiredUserSecrets(
-	secrets: Awaited<ReturnType<typeof listSecrets>>,
+	secrets: Effect.Success<ReturnType<typeof listSecrets>>,
 ): Array<WaitingExpiredSecretSignal> {
 	return secrets
 		.filter((secret) => secret.ttlMs != null && secret.ttlMs <= 0)
@@ -501,7 +562,7 @@ function expiredUserSecrets(
 }
 
 /** Owners only: they can fix it and can read every package in the org. */
-async function appsWithoutRunsAs(
+const appsWithoutRunsAs = Effect.fn('waiting.appsWithoutRunsAs')(function* (
 	env: WaitingEnv,
 	orgId: string,
 	personId: string,
@@ -509,37 +570,44 @@ async function appsWithoutRunsAs(
 ) {
 	const apps = packages.filter((pkg) => pkg.hasApp)
 	if (apps.length === 0) return []
-	const binding = await loadOrgBindingForOrg(env.APP_DB, personId, orgId).catch(
-		(error: unknown) => {
+	const binding = yield* legacy('orgs.loadOrgBindingForOrg', () =>
+		loadOrgBindingForOrg(env.APP_DB, personId, orgId),
+	).pipe(
+		Effect.catch((error) => {
 			console.warn(
 				'waiting: could not read the org role, so app-runs-as items are omitted',
 				error,
 			)
-			return null
-		},
+			return Effect.succeed(null)
+		}),
 	)
 	if (binding?.role !== 'owner') return []
-	const resolved = await Promise.all(
-		apps.map(async (pkg) => ({
-			pkg,
-			runsAs: await loadPackageAppRunsAs({
-				env,
-				scope: { orgId: ownerIdFromStored(orgId), packageId: pkg.id },
-			}).catch((error: unknown) => {
-				console.warn(
-					'waiting: could not read who an app runs as, so its app-runs-as item is omitted',
-					error,
-				)
-				return null
-			}),
-		})),
+	const resolved = yield* Effect.forEach(
+		apps,
+		(pkg) =>
+			legacy('package-runtime.loadPackageAppRunsAs', () =>
+				loadPackageAppRunsAs({
+					env,
+					scope: { orgId: ownerIdFromStored(orgId), packageId: pkg.id },
+				}),
+			).pipe(
+				Effect.catch((error) => {
+					console.warn(
+						'waiting: could not read who an app runs as, so its app-runs-as item is omitted',
+						error,
+					)
+					return Effect.succeed(null)
+				}),
+				Effect.map((runsAs) => ({ pkg, runsAs })),
+			),
+		{ concurrency: 'unbounded' },
 	)
 	return resolved.flatMap(({ pkg, runsAs }) =>
 		runsAs?.status === 'unavailable'
 			? [{ id: pkg.id, name: pkg.name, message: runsAs.message }]
 			: [],
 	)
-}
+})
 
 const appCallDeniedWindowDays = 7
 
@@ -547,7 +615,7 @@ const appCallDeniedWindowDays = 7
  * Owners only: calls an app's hidden publisher profile was denied in the last
  * week that its grants have not been set again since (ADR 0104).
  */
-async function appCallsDenied(
+const appCallsDenied = Effect.fn('waiting.appCallsDenied')(function* (
 	env: WaitingEnv,
 	orgId: string,
 	personId: string,
@@ -558,13 +626,16 @@ async function appCallsDenied(
 		packages.filter((pkg) => pkg.hasApp).map((pkg) => [pkg.id, pkg]),
 	)
 	if (apps.size === 0) return []
-	const binding = await loadOrgBindingForOrg(env.APP_DB, personId, orgId)
+	const binding = yield* legacy('orgs.loadOrgBindingForOrg', () =>
+		loadOrgBindingForOrg(env.APP_DB, personId, orgId),
+	)
 	if (binding?.role !== 'owner') return []
 	const since = new Date(now - appCallDeniedWindowDays * 86_400_000)
 		.toISOString()
 		.slice(0, 10)
-	const { results } = await env.APP_DB.prepare(
-		`SELECT r.package_id, r.call_name
+	const { results } = yield* d1('waiting.appCallsDenied', () =>
+		env.APP_DB.prepare(
+			`SELECT r.package_id, r.call_name
 		 FROM package_app_authority_rejections r
 		 LEFT JOIN package_app_authority a
 			ON a.package_id = r.package_id AND a.owner_id = r.owner_id
@@ -575,9 +646,10 @@ async function appCallsDenied(
 		 HAVING max(r.last_seen_at) > coalesce(max(a.profile_grants_applied_at), '')
 		 ORDER BY max(r.last_seen_at) DESC
 		 LIMIT 20`,
+		)
+			.bind(orgId, since, JSON.stringify([...apps.keys()]))
+			.all<{ package_id: string; call_name: string }>(),
 	)
-		.bind(orgId, since, JSON.stringify([...apps.keys()]))
-		.all<{ package_id: string; call_name: string }>()
 	return results.flatMap((row) => {
 		const pkg = apps.get(row.package_id)
 		return pkg
@@ -591,7 +663,7 @@ async function appCallsDenied(
 				]
 			: []
 	})
-}
+})
 
 function lockedSavedPackages(
 	packages: Awaited<ReturnType<typeof listSavedPackagesByUserId>>,
@@ -612,21 +684,21 @@ type ActivationStampRow = {
 }
 
 /** `null` (missing row or read failure) means every stamp is unknown. */
-async function probeActivationStamps(db: D1Database, userId: OwnerId) {
-	try {
-		return await db
-			.prepare(
-				`SELECT first_search_at, first_execute_at, first_saved_package_at
+const probeActivationStamps = Effect.fn('waiting.probeActivationStamps')(
+	function* (db: D1Database, userId: OwnerId) {
+		return yield* d1('waiting.probeActivationStamps', () =>
+			db
+				.prepare(
+					`SELECT first_search_at, first_execute_at, first_saved_package_at
 				 FROM users
 				 WHERE stable_user_id = ?
 				 ${andLiveDeletedAtSql()} LIMIT 1`,
-			)
-			.bind(userId)
-			.first<ActivationStampRow>()
-	} catch {
-		return null
-	}
-}
+				)
+				.bind(userId)
+				.first<ActivationStampRow>(),
+		).pipe(Effect.catch(() => Effect.succeed(null)))
+	},
+)
 
 function activationStamp(
 	row: ActivationStampRow | null,
@@ -635,27 +707,33 @@ function activationStamp(
 	return row ? Boolean(row[column]) : null
 }
 
-async function probeHasMemory(db: D1Database, userId: OwnerId) {
-	try {
-		const rows = await listMemoriesByUserId(db, userId, { limit: 1 })
-		return rows.length > 0
-	} catch {
-		return null
-	}
-}
+const probeHasMemory = Effect.fn('waiting.probeHasMemory')(function* (
+	db: D1Database,
+	userId: OwnerId,
+) {
+	return yield* listMemoriesByUserId(db, userId, { limit: 1 }).pipe(
+		Effect.map((rows) => rows.length > 0),
+		Effect.catch(() => Effect.succeed(null)),
+	)
+})
 
-async function probeHasJob(env: WaitingEnv, userId: OwnerId) {
-	try {
-		const count = await jobsData(env).countJobsForUser({ userId })
-		return count > 0
-	} catch {
-		return null
-	}
-}
+const probeHasJob = Effect.fn('waiting.probeHasJob')(function* (
+	env: WaitingEnv,
+	userId: OwnerId,
+) {
+	return yield* legacy('jobs.countJobsForUser', () =>
+		jobsData(env).countJobsForUser({ userId }),
+	).pipe(
+		Effect.map((count) => count > 0),
+		Effect.catch(() => Effect.succeed(null)),
+	)
+})
 
-async function collectPendingEmailChange(env: Env, userId: number, now: Date) {
-	try {
-		const row = await env.APP_DB.prepare(
+const collectPendingEmailChange = Effect.fn(
+	'waiting.collectPendingEmailChange',
+)(function* (env: Env, userId: number, now: Date) {
+	return yield* d1('waiting.collectPendingEmailChange', () =>
+		env.APP_DB.prepare(
 			`SELECT new_email, expires_at
 			 FROM pending_email_changes
 			 WHERE user_id = ?
@@ -663,72 +741,80 @@ async function collectPendingEmailChange(env: Env, userId: number, now: Date) {
 			 LIMIT 1`,
 		)
 			.bind(userId)
-			.first<{ new_email: string; expires_at: number }>()
-		if (!row || !isUnexpiredEpochMs(Number(row.expires_at), now)) {
-			return null
-		}
-		const email = row.new_email?.trim()
-		return email ? email : null
-	} catch {
-		return null
-	}
-}
+			.first<{ new_email: string; expires_at: number }>(),
+	).pipe(
+		Effect.map((row) => {
+			if (!row || !isUnexpiredEpochMs(Number(row.expires_at), now)) {
+				return null
+			}
+			const email = row.new_email?.trim()
+			return email ? email : null
+		}),
+		Effect.catch(() => Effect.succeed(null)),
+	)
+})
 
-async function collectErrorRate(env: Env, userId: OwnerId, now: Date) {
-	try {
-		// Count open (untriaged) Activity errors in the same 7-day window as
-		// `/account/activity`. Monthly usage_rollups never drop when the user
-		// ignores or resolves a run, so they cannot be the Waiting gate.
-		const summary = await summarizeRunRecords({
+const collectErrorRate = Effect.fn('waiting.collectErrorRate')(function* (
+	env: Env,
+	userId: OwnerId,
+	now: Date,
+) {
+	// Count open (untriaged) Activity errors in the same 7-day window as
+	// `/account/activity`. Monthly usage_rollups never drop when the user
+	// ignores or resolves a run, so they cannot be the Waiting gate.
+	return yield* legacy('run-records.summarizeRunRecords', () =>
+		summarizeRunRecords({
 			env,
 			userId,
 			since: new Date(
 				now.getTime() - accountActivitySummaryWindowMs,
 			).toISOString(),
-		})
-		return {
+		}),
+	).pipe(
+		Effect.map((summary) => ({
 			errorCount: summary.errors,
 			eventCount: summary.total,
-		}
-	} catch {
-		return null
-	}
-}
+		})),
+		Effect.catch(() => Effect.succeed(null)),
+	)
+})
 
-async function collectEntitlementCaps(
-	env: Env,
-	user: DeriveWaitingUser,
-	now: Date,
-) {
-	try {
-		const entitlement = await getUserEntitlement(env.APP_DB, {
-			userId: user.stableUserId,
-			// stableUserId is always an org id, so the plan resolves from its row.
-			email: null,
-		})
-		const snapshot = await readEntitlementUsageSnapshot({
-			db: env.APP_DB,
-			env,
-			usageUserId: user.stableUserId,
-			entitlement,
-			now,
-		})
-		return snapshot.resources
-			.filter(
-				(row) =>
-					(row.percentOfLimit != null &&
-						row.percentOfLimit >= 1 &&
-						row.limit > 0) ||
-					(row.week != null &&
-						row.week.percentOfLimit != null &&
-						row.week.percentOfLimit >= 1 &&
-						row.week.limit > 0),
+const collectEntitlementCaps = Effect.fn('waiting.collectEntitlementCaps')(
+	function* (env: Env, user: DeriveWaitingUser, now: Date) {
+		return yield* Effect.gen(function* () {
+			const entitlement = yield* legacy('entitlements.getUserEntitlement', () =>
+				getUserEntitlement(env.APP_DB, {
+					userId: user.stableUserId,
+					// stableUserId is always an org id, so the plan resolves from its row.
+					email: null,
+				}),
 			)
-			.map((row) => ({
-				resource: row.resource,
-				label: row.label,
-			}))
-	} catch {
-		return []
-	}
-}
+			const snapshot = yield* legacy(
+				'entitlements.readEntitlementUsageSnapshot',
+				() =>
+					readEntitlementUsageSnapshot({
+						db: env.APP_DB,
+						env,
+						usageUserId: user.stableUserId,
+						entitlement,
+						now,
+					}),
+			)
+			return snapshot.resources
+				.filter(
+					(row) =>
+						(row.percentOfLimit != null &&
+							row.percentOfLimit >= 1 &&
+							row.limit > 0) ||
+						(row.week != null &&
+							row.week.percentOfLimit != null &&
+							row.week.percentOfLimit >= 1 &&
+							row.week.limit > 0),
+				)
+				.map((row) => ({
+					resource: row.resource,
+					label: row.label,
+				}))
+		}).pipe(Effect.catch(() => Effect.succeed([])))
+	},
+)

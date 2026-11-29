@@ -8,6 +8,11 @@
  * stranded Vectorize entries after a successful D1 soft-delete.
  * Remove when: the ADR 0072 cleanup has deleted every team-org memory.
  */
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	chunkArray,
 	maxD1BoundParameters,
@@ -92,31 +97,29 @@ type SoftDeleteTeamMemoryResult =
 	| { status: 'not_updated' }
 	| { status: 'soft_deleted'; vectorDeleted: boolean }
 
-async function tryDeleteMemoryVector(
+const tryDeleteMemoryVector = (
 	env: Env,
 	memoryId: string,
 	retries: number,
-): Promise<boolean> {
-	for (let attempt = 0; attempt <= retries; attempt++) {
-		try {
-			await deleteMemoryVector(env, memoryId)
-			return true
-		} catch {
-			// Retry below; caller surfaces a warning if all attempts fail.
-		}
-	}
-	return false
-}
+): Effect.Effect<boolean> =>
+	Effect.suspend(() => deleteMemoryVector(env, memoryId)).pipe(
+		Effect.retry({ times: retries }),
+		Effect.as(true),
+		Effect.catch(() => Effect.succeed(false)),
+	)
 
-async function markMemoryVectorDeleted(input: {
+const markMemoryVectorDeleted = Effect.fn(
+	'memory-personalize-purge.markMemoryVectorDeleted',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	memoryId: string
 	at: string
-}): Promise<void> {
-	await input.db
-		.prepare(
-			`UPDATE mcp_memories
+}) {
+	yield* d1('memory-personalize-purge.markMemoryVectorDeleted', () =>
+		input.db
+			.prepare(
+				`UPDATE mcp_memories
 			 SET vector_deleted_at = ?,
 			     vector_cleanup_attempted_at = ?
 			 WHERE user_id = ?
@@ -124,111 +127,131 @@ async function markMemoryVectorDeleted(input: {
 			   AND status = 'deleted'
 			   AND deleted_at IS NOT NULL
 			   AND vector_deleted_at IS NULL`,
-		)
-		.bind(input.at, input.at, input.orgId, input.memoryId)
-		.run()
-}
+			)
+			.bind(input.at, input.at, input.orgId, input.memoryId)
+			.run(),
+	)
+})
 
-async function markMemoryVectorCleanupAttempted(input: {
+const markMemoryVectorCleanupAttempted = Effect.fn(
+	'memory-personalize-purge.markMemoryVectorCleanupAttempted',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	memoryId: string
 	at: string
-}): Promise<void> {
-	await input.db
-		.prepare(
-			`UPDATE mcp_memories
+}) {
+	yield* d1('memory-personalize-purge.markMemoryVectorCleanupAttempted', () =>
+		input.db
+			.prepare(
+				`UPDATE mcp_memories
 			 SET vector_cleanup_attempted_at = ?
 			 WHERE user_id = ?
 			   AND id = ?
 			   AND status = 'deleted'
 			   AND deleted_at IS NOT NULL
 			   AND vector_deleted_at IS NULL`,
-		)
-		.bind(input.at, input.orgId, input.memoryId)
-		.run()
-}
+			)
+			.bind(input.at, input.orgId, input.memoryId)
+			.run(),
+	)
+})
 
-async function softDeleteTeamMemory(input: {
-	env: Env
-	orgId: string
-	memory: McpMemoryRow
-}): Promise<SoftDeleteTeamMemoryResult> {
+const softDeleteTeamMemory = Effect.fn(
+	'memory-personalize-purge.softDeleteTeamMemory',
+)(function* (input: { env: Env; orgId: string; memory: McpMemoryRow }) {
 	const ownerId = parseOwnerId(input.orgId)
 	if (!ownerId) {
-		throw new Error(`Team org id is not a valid OwnerId: ${input.orgId}`)
-	}
-	const now = new Date().toISOString()
-	return await withAccountWriteLease({
-		db: input.env.APP_DB,
-		stableUserId: ownerId,
-		env: input.env,
-		async write() {
-			const updated = await updateMemory(
-				input.env.APP_DB,
-				input.orgId,
-				input.memory.id,
-				{
-					category: input.memory.category,
-					status: 'deleted',
-					subject: input.memory.subject,
-					summary: input.memory.summary,
-					details: input.memory.details,
-					tags_json: input.memory.tags_json,
-					source_uris_json: input.memory.source_uris_json,
-					dedupe_key: input.memory.dedupe_key,
-					last_accessed_at: input.memory.last_accessed_at,
-					deleted_at: now,
-				},
-			)
-			if (!updated) return { status: 'not_updated' }
-			// One immediate retry: D1 soft-delete stands even if Vectorize fails.
-			const vectorDeleted = await tryDeleteMemoryVector(
-				input.env,
-				input.memory.id,
-				1,
-			)
-			if (vectorDeleted) {
-				await markMemoryVectorDeleted({
-					db: input.env.APP_DB,
-					orgId: input.orgId,
-					memoryId: input.memory.id,
-					at: now,
-				})
-			} else {
-				await markMemoryVectorCleanupAttempted({
-					db: input.env.APP_DB,
-					orgId: input.orgId,
-					memoryId: input.memory.id,
-					at: now,
-				})
-			}
-			return { status: 'soft_deleted', vectorDeleted }
-		},
-	})
-}
-
-async function isLiveOrgMemory(input: {
-	db: D1Database
-	orgId: string
-	memoryId: string
-}): Promise<boolean> {
-	const live = await input.db
-		.prepare(
-			`SELECT 1 AS x FROM mcp_memories
-			 WHERE user_id = ? AND id = ? AND deleted_at IS NULL`,
+		return yield* Effect.fail(
+			new Error(`Team org id is not a valid OwnerId: ${input.orgId}`),
 		)
-		.bind(input.orgId, input.memoryId)
-		.first<{ x: number }>()
-	return live != null
-}
+	}
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+	return yield* legacy('account.withAccountWriteLease', () =>
+		withAccountWriteLease<SoftDeleteTeamMemoryResult>({
+			db: input.env.APP_DB,
+			stableUserId: ownerId,
+			env: input.env,
+			// Remove runEdge when: account/deletion-state migrates to Effect.
+			write: () =>
+				runEdge(
+					Effect.gen(function* () {
+						const updated = yield* updateMemory(
+							input.env.APP_DB,
+							input.orgId,
+							input.memory.id,
+							{
+								category: input.memory.category,
+								status: 'deleted',
+								subject: input.memory.subject,
+								summary: input.memory.summary,
+								details: input.memory.details,
+								tags_json: input.memory.tags_json,
+								source_uris_json: input.memory.source_uris_json,
+								dedupe_key: input.memory.dedupe_key,
+								last_accessed_at: input.memory.last_accessed_at,
+								deleted_at: now,
+							},
+						)
+						if (!updated) {
+							return {
+								status: 'not_updated',
+							} satisfies SoftDeleteTeamMemoryResult
+						}
+						// One immediate retry: D1 soft-delete stands even if Vectorize fails.
+						const vectorDeleted = yield* tryDeleteMemoryVector(
+							input.env,
+							input.memory.id,
+							1,
+						)
+						if (vectorDeleted) {
+							yield* markMemoryVectorDeleted({
+								db: input.env.APP_DB,
+								orgId: input.orgId,
+								memoryId: input.memory.id,
+								at: now,
+							})
+						} else {
+							yield* markMemoryVectorCleanupAttempted({
+								db: input.env.APP_DB,
+								orgId: input.orgId,
+								memoryId: input.memory.id,
+								at: now,
+							})
+						}
+						return {
+							status: 'soft_deleted',
+							vectorDeleted,
+						} satisfies SoftDeleteTeamMemoryResult
+					}),
+				),
+		}),
+	)
+})
+
+const isLiveOrgMemory = Effect.fn('memory-personalize-purge.isLiveOrgMemory')(
+	function* (input: { db: D1Database; orgId: string; memoryId: string }) {
+		const live = yield* d1('memory-personalize-purge.isLiveOrgMemory', () =>
+			input.db
+				.prepare(
+					`SELECT 1 AS x FROM mcp_memories
+			 WHERE user_id = ? AND id = ? AND deleted_at IS NULL`,
+				)
+				.bind(input.orgId, input.memoryId)
+				.first<{ x: number }>(),
+		)
+		return live != null
+	},
+)
 
 /** Live memory ids among `memoryIds` for one org (chunked for D1 bind limits). */
-async function listLiveOrgMemoryIds(input: {
+const listLiveOrgMemoryIds = Effect.fn(
+	'memory-personalize-purge.listLiveOrgMemoryIds',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	memoryIds: ReadonlyArray<string>
-}): Promise<Set<string>> {
+}) {
 	const live = new Set<string>()
 	const uniqueIds = [...new Set(input.memoryIds)]
 	if (uniqueIds.length === 0) return live
@@ -236,19 +259,23 @@ async function listLiveOrgMemoryIds(input: {
 	const idChunkSize = Math.max(1, maxD1BoundParameters - 1)
 	for (const chunk of chunkArray(uniqueIds, idChunkSize)) {
 		const placeholders = chunk.map(() => '?').join(', ')
-		const { results } = await input.db
-			.prepare(
-				`SELECT id FROM mcp_memories
+		const { results } = yield* d1(
+			'memory-personalize-purge.listLiveOrgMemoryIds',
+			() =>
+				input.db
+					.prepare(
+						`SELECT id FROM mcp_memories
 				 WHERE user_id = ?
 				   AND deleted_at IS NULL
 				   AND id IN (${placeholders})`,
-			)
-			.bind(input.orgId, ...chunk)
-			.all<{ id: string }>()
+					)
+					.bind(input.orgId, ...chunk)
+					.all<{ id: string }>(),
+		)
 		for (const row of results ?? []) live.add(row.id)
 	}
 	return live
-}
+})
 
 /**
  * Soft-deleted memories whose Vectorize cleanup has not been recorded yet.
@@ -256,14 +283,15 @@ async function listLiveOrgMemoryIds(input: {
  * oldest ids do not starve newer pending rows. Already-clean rows
  * (vector_deleted_at set) are excluded so they do not consume the budget.
  */
-async function listSoftDeletedMemoriesPendingVectorPage(input: {
-	db: D1Database
-	orgId: string
-	limit: number
-}): Promise<Array<string>> {
-	const { results } = await input.db
-		.prepare(
-			`SELECT id FROM mcp_memories
+const listSoftDeletedMemoriesPendingVectorPage = Effect.fn(
+	'memory-personalize-purge.listSoftDeletedMemoriesPendingVectorPage',
+)(function* (input: { db: D1Database; orgId: string; limit: number }) {
+	const { results } = yield* d1(
+		'memory-personalize-purge.listSoftDeletedMemoriesPendingVectorPage',
+		() =>
+			input.db
+				.prepare(
+					`SELECT id FROM mcp_memories
 			 WHERE user_id = ?
 			   AND status = 'deleted'
 			   AND deleted_at IS NOT NULL
@@ -274,13 +302,16 @@ async function listSoftDeletedMemoriesPendingVectorPage(input: {
 			   deleted_at ASC,
 			   id ASC
 			 LIMIT ?`,
-		)
-		.bind(input.orgId, input.limit)
-		.all<{ id: string }>()
+				)
+				.bind(input.orgId, input.limit)
+				.all<{ id: string }>(),
+	)
 	return (results ?? []).map((row) => row.id)
-}
+})
 
-async function reconcileOrgVectorCleanup(input: {
+const reconcileOrgVectorCleanup = Effect.fn(
+	'memory-personalize-purge.reconcileOrgVectorCleanup',
+)(function* (input: {
 	env: Env
 	orgId: string
 	orgSlug: string | null
@@ -289,23 +320,24 @@ async function reconcileOrgVectorCleanup(input: {
 	warnings: Array<string>
 	/** When false, only retry this invocation's pending ids (mid-org pages). */
 	includeStrandedPage?: boolean
-}): Promise<number> {
+}) {
 	const retryIds = new Set(input.pendingVectorMemoryIds)
 	if (input.includeStrandedPage !== false) {
-		for (const id of await listSoftDeletedMemoriesPendingVectorPage({
+		const strandedIds = yield* listSoftDeletedMemoriesPendingVectorPage({
 			db: input.env.APP_DB,
 			orgId: input.orgId,
 			limit: input.memoryLimit,
-		})) {
+		})
+		for (const id of strandedIds) {
 			retryIds.add(id)
 		}
 	}
 	let vectorCleanupFailed = 0
-	const cleanedAt = new Date().toISOString()
+	const cleanedAt = new Date(yield* Clock.currentTimeMillis).toISOString()
 	for (const memoryId of retryIds) {
-		const ok = await tryDeleteMemoryVector(input.env, memoryId, 0)
+		const ok = yield* tryDeleteMemoryVector(input.env, memoryId, 0)
 		if (ok) {
-			await markMemoryVectorDeleted({
+			yield* markMemoryVectorDeleted({
 				db: input.env.APP_DB,
 				orgId: input.orgId,
 				memoryId,
@@ -314,7 +346,7 @@ async function reconcileOrgVectorCleanup(input: {
 			input.pendingVectorMemoryIds.delete(memoryId)
 			continue
 		}
-		await markMemoryVectorCleanupAttempted({
+		yield* markMemoryVectorCleanupAttempted({
 			db: input.env.APP_DB,
 			orgId: input.orgId,
 			memoryId,
@@ -326,18 +358,16 @@ async function reconcileOrgVectorCleanup(input: {
 		)
 	}
 	return vectorCleanupFailed
-}
+})
 
-async function verifyReadersHaveCopies(input: {
+const verifyReadersHaveCopies = Effect.fn(
+	'memory-personalize-purge.verifyReadersHaveCopies',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	memory: McpMemoryRow
 	readers: Array<PersonId>
-}): Promise<{
-	verifiedCopyCount: number
-	missingReaderPersonIds: Array<string>
-	provenanceUrisChecked: Array<string>
-}> {
+}) {
 	const provenanceUri = legacyOrgMemoryProvenanceUri(
 		input.orgId,
 		input.memory.id,
@@ -345,9 +375,12 @@ async function verifyReadersHaveCopies(input: {
 	const missingReaderPersonIds: Array<string> = []
 	let verifiedCopyCount = 0
 	for (const personId of input.readers) {
-		const skip = await findPersonalSkip({
+		const personalOrgId = yield* legacy('orgs.loadPersonalOrgIdForPerson', () =>
+			loadPersonalOrgIdForPerson(input.db, personId),
+		)
+		const skip = yield* findPersonalSkip({
 			db: input.db,
-			personalOrgId: await loadPersonalOrgIdForPerson(input.db, personId),
+			personalOrgId,
 			source: input.memory,
 			provenanceUri,
 		})
@@ -359,13 +392,15 @@ async function verifyReadersHaveCopies(input: {
 		missingReaderPersonIds,
 		provenanceUrisChecked: [provenanceUri],
 	}
-}
+})
 
 /**
  * Soft-delete live team-org memories only when every reader has a personal
  * copy. Also soft-deletes `resource_type: memory` grants on scanned team orgs.
  */
-export async function runMemoryPersonalizePurge(input: {
+export const runMemoryPersonalizePurge = Effect.fn(
+	'memory-personalize-purge.runMemoryPersonalizePurge',
+)(function* (input: {
 	env: Env
 	audit: OrgAuditWriter
 	dryRun?: boolean
@@ -382,7 +417,7 @@ export async function runMemoryPersonalizePurge(input: {
 	orgIds?: Array<string> | null
 	/** When true (default), soft-delete team memories with zero readers. */
 	purgeOrphans?: boolean
-}): Promise<MemoryPersonalizePurgeResult> {
+}) {
 	const dryRun = input.dryRun !== false
 	const purgeOrphans = input.purgeOrphans !== false
 	const orgLimit = Math.max(
@@ -407,7 +442,7 @@ export async function runMemoryPersonalizePurge(input: {
 	let grantsRevoked = 0
 	let vectorCleanupFailed = 0
 
-	const orgs = await listTeamOrgsPage({
+	const orgs = yield* listTeamOrgsPage({
 		db: input.env.APP_DB,
 		afterOrgId: input.orgCursor ?? null,
 		limit: orgLimit,
@@ -440,7 +475,7 @@ export async function runMemoryPersonalizePurge(input: {
 
 		while (orgMemoryCount < memoryLimit) {
 			const pageLimit = Math.min(50, memoryLimit - orgMemoryCount)
-			const memories = await listMemoriesByUserIdPage({
+			const memories = yield* listMemoriesByUserIdPage({
 				db: input.env.APP_DB,
 				userId: org.id,
 				afterId: afterMemoryId,
@@ -455,7 +490,7 @@ export async function runMemoryPersonalizePurge(input: {
 				scannedMemories += 1
 				orgMemoryCount += 1
 				afterMemoryId = memory.id
-				const readers = await listMemoryReadersForOrgMemory({
+				const readers = yield* listMemoryReadersForOrgMemory({
 					db: input.env.APP_DB,
 					orgId: org.id,
 					memoryId: memory.id,
@@ -495,7 +530,7 @@ export async function runMemoryPersonalizePurge(input: {
 						})
 						continue
 					}
-					const deleted = await softDeleteTeamMemory({
+					const deleted = yield* softDeleteTeamMemory({
 						env: input.env,
 						orgId: org.id,
 						memory,
@@ -530,7 +565,7 @@ export async function runMemoryPersonalizePurge(input: {
 					continue
 				}
 
-				const verified = await verifyReadersHaveCopies({
+				const verified = yield* verifyReadersHaveCopies({
 					db: input.env.APP_DB,
 					orgId: org.id,
 					memory,
@@ -567,7 +602,7 @@ export async function runMemoryPersonalizePurge(input: {
 					continue
 				}
 
-				const deleted = await softDeleteTeamMemory({
+				const deleted = yield* softDeleteTeamMemory({
 					env: input.env,
 					orgId: org.id,
 					memory,
@@ -575,7 +610,7 @@ export async function runMemoryPersonalizePurge(input: {
 				if (deleted.status !== 'soft_deleted') {
 					// Soft-delete failed while the row may still be live — do not
 					// treat as purged; grant sweep keeps grants for live rows.
-					const stillLive = await isLiveOrgMemory({
+					const stillLive = yield* isLiveOrgMemory({
 						db: input.env.APP_DB,
 						orgId: org.id,
 						memoryId: memory.id,
@@ -634,7 +669,7 @@ export async function runMemoryPersonalizePurge(input: {
 		}
 
 		if (!orgExhausted) {
-			const peek = await listMemoriesByUserIdPage({
+			const peek = yield* listMemoriesByUserIdPage({
 				db: input.env.APP_DB,
 				userId: org.id,
 				afterId: afterMemoryId,
@@ -647,7 +682,7 @@ export async function runMemoryPersonalizePurge(input: {
 				if (!dryRun) {
 					// Mid-org: retry only this page's pending deletes. The bounded
 					// stranded-row scan runs once the org is exhausted.
-					vectorCleanupFailed += await reconcileOrgVectorCleanup({
+					vectorCleanupFailed += yield* reconcileOrgVectorCleanup({
 						env: input.env,
 						orgId: org.id,
 						orgSlug: org.slug,
@@ -672,7 +707,7 @@ export async function runMemoryPersonalizePurge(input: {
 		// Retry Vectorize deletes for this-run failures and a bounded page of
 		// soft-deleted rows still pending vector cleanup, before grant sweep.
 		if (!dryRun) {
-			vectorCleanupFailed += await reconcileOrgVectorCleanup({
+			vectorCleanupFailed += yield* reconcileOrgVectorCleanup({
 				env: input.env,
 				orgId: org.id,
 				orgSlug: org.slug,
@@ -687,12 +722,14 @@ export async function runMemoryPersonalizePurge(input: {
 		// plannedPurgeMemoryIds) or the row is no longer live. Live rows that
 		// failed soft-delete, stayed blocked, or were blocked on an earlier
 		// page keep their grants so readers remain visible on retry.
-		const memoryGrants = await listGrants({
-			db: input.env.APP_DB,
-			orgId: org.id,
-			resourceType: 'memory',
-		})
-		const liveMemoryIds = await listLiveOrgMemoryIds({
+		const memoryGrants = yield* legacy('orgs.listGrants', () =>
+			listGrants({
+				db: input.env.APP_DB,
+				orgId: org.id,
+				resourceType: 'memory',
+			}),
+		)
+		const liveMemoryIds = yield* listLiveOrgMemoryIds({
 			db: input.env.APP_DB,
 			orgId: org.id,
 			memoryIds: memoryGrants.map((grant) => grant.resourceId),
@@ -711,35 +748,44 @@ export async function runMemoryPersonalizePurge(input: {
 				})
 				continue
 			}
-			try {
-				await softDeleteGrant({
+			yield* legacy('orgs.softDeleteGrant', () =>
+				softDeleteGrant({
 					db: input.env.APP_DB,
 					orgId: org.id,
 					grantId: grant.id,
 					audit: input.audit,
-				})
-				grantsRevoked += 1
-				grantRows.push({
-					grantId: grant.id,
-					orgId: org.id,
-					orgSlug: org.slug,
-					resourceId: grant.resourceId,
-					outcome: 'revoked',
-				})
-			} catch (error) {
-				const message = error instanceof Error ? error.message : String(error)
-				warnings.push(
-					`Failed revoking memory grant ${grant.id} on org ${org.slug ?? org.id}: ${message}`,
-				)
-				grantRows.push({
-					grantId: grant.id,
-					orgId: org.id,
-					orgSlug: org.slug,
-					resourceId: grant.resourceId,
-					outcome: 'skipped_error',
-					error: message,
-				})
-			}
+				}),
+			).pipe(
+				Effect.tap(() =>
+					Effect.sync(() => {
+						grantsRevoked += 1
+						grantRows.push({
+							grantId: grant.id,
+							orgId: org.id,
+							orgSlug: org.slug,
+							resourceId: grant.resourceId,
+							outcome: 'revoked',
+						})
+					}),
+				),
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						const message =
+							error instanceof Error ? error.message : String(error)
+						warnings.push(
+							`Failed revoking memory grant ${grant.id} on org ${org.slug ?? org.id}: ${message}`,
+						)
+						grantRows.push({
+							grantId: grant.id,
+							orgId: org.id,
+							orgSlug: org.slug,
+							resourceId: grant.resourceId,
+							outcome: 'skipped_error',
+							error: message,
+						})
+					}),
+				),
+			)
 		}
 
 		lastCompletedOrgId = org.id
@@ -769,5 +815,5 @@ export async function runMemoryPersonalizePurge(input: {
 		nextMemoryCursor,
 		nextPlannedPurgeMemoryIds,
 		warnings,
-	}
-}
+	} satisfies MemoryPersonalizePurgeResult
+})

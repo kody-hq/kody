@@ -1,3 +1,8 @@
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	embedTextForVectorize,
@@ -17,7 +22,9 @@ export function memoryVectorId(memoryId: string): string {
 	return buildLengthSafeVectorId({ prefix: 'memory', rawId: memoryId })
 }
 
-export async function upsertMemoryVector(
+export const upsertMemoryVector = Effect.fn(
+	'memory-vectorize.upsertMemoryVector',
+)(function* (
 	env: Env,
 	input: {
 		memoryId: string
@@ -26,7 +33,7 @@ export async function upsertMemoryVector(
 		status: MemoryStatus
 		embedText: string
 	},
-): Promise<void> {
+) {
 	const index = getCapabilityVectorIndex(env)
 	if (!index || isCapabilitySearchOffline(env)) return
 	const vectorId = memoryVectorId(input.memoryId)
@@ -38,41 +45,57 @@ export async function upsertMemoryVector(
 		...(input.category ? { category: input.category } : {}),
 	}
 	if (
-		await shouldSkipVectorEmbed({
+		yield* legacy('vectorize.shouldSkipVectorEmbed', () =>
+			shouldSkipVectorEmbed({
+				env,
+				userId: namespace,
+				vectorId,
+				text: input.embedText,
+				metadata,
+			}),
+		)
+	) {
+		return
+	}
+	const values = yield* legacy('vectorize.embedTextForVectorize', () =>
+		embedTextForVectorize(env, input.embedText),
+	)
+	yield* outbound(
+		'memory-vectorize.upsert',
+		() =>
+			index.upsert([
+				{
+					id: vectorId,
+					values,
+					namespace,
+					metadata,
+				},
+			]),
+		{ timeout: Duration.millis(outboundTimeoutMs.http) },
+	)
+	yield* legacy('vectorize.recordVectorEmbedFingerprint', () =>
+		recordVectorEmbedFingerprint({
 			env,
 			userId: namespace,
 			vectorId,
 			text: input.embedText,
 			metadata,
-		})
-	) {
-		return
-	}
-	const values = await embedTextForVectorize(env, input.embedText)
-	await index.upsert([
-		{
-			id: vectorId,
-			values,
-			namespace,
-			metadata,
-		},
-	])
-	await recordVectorEmbedFingerprint({
-		env,
-		userId: namespace,
-		vectorId,
-		text: input.embedText,
-		metadata,
-	})
-}
+		}),
+	)
+})
 
-export async function deleteMemoryVector(
-	env: Env,
-	memoryId: string,
-): Promise<void> {
+export const deleteMemoryVector = Effect.fn(
+	'memory-vectorize.deleteMemoryVector',
+)(function* (env: Env, memoryId: string) {
 	const vectorId = memoryVectorId(memoryId)
-	await tryDeleteVectorEmbedFingerprint({ env, vectorId })
+	yield* legacy('vectorize.tryDeleteVectorEmbedFingerprint', () =>
+		tryDeleteVectorEmbedFingerprint({ env, vectorId }),
+	)
 	const index = getCapabilityVectorIndex(env)
 	if (!index || isCapabilitySearchOffline(env)) return
-	await index.deleteByIds([vectorId])
-}
+	yield* outbound(
+		'memory-vectorize.deleteByIds',
+		() => index.deleteByIds([vectorId]),
+		{ timeout: Duration.millis(outboundTimeoutMs.http) },
+	)
+})

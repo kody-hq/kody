@@ -7,11 +7,19 @@ import { provisionPersonalOrg } from '#worker/orgs/provision.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
-	assertMemoryGrantsAllowedOnOrg,
-	assertPersonalMemoryWritable,
+	assertMemoryGrantsAllowedOnOrg as assertMemoryGrantsAllowedOnOrgEffect,
+	assertPersonalMemoryWritable as assertPersonalMemoryWritableEffect,
 } from './memory-owner.ts'
+
+const assertPersonalMemoryWritable = (
+	...args: Parameters<typeof assertPersonalMemoryWritableEffect>
+) => runEdge(assertPersonalMemoryWritableEffect(...args))
+const assertMemoryGrantsAllowedOnOrg = (
+	...args: Parameters<typeof assertMemoryGrantsAllowedOnOrgEffect>
+) => runEdge(assertMemoryGrantsAllowedOnOrgEffect(...args))
 
 async function createDb() {
 	const sqlite = new DatabaseSync(':memory:')

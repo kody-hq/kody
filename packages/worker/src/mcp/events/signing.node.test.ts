@@ -1,12 +1,23 @@
 import { createHmac } from 'node:crypto'
 import { expect, test } from 'vitest'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
-	buildSignedWebhookHeaders,
-	buildWebhookSignatureHeader,
+	buildSignedWebhookHeaders as buildSignedWebhookHeadersEffect,
+	buildWebhookSignatureHeader as buildWebhookSignatureHeaderEffect,
 	decodeWebhookSecret,
 	InvalidWebhookSecretError,
-	signWebhookPayload,
+	signWebhookPayload as signWebhookPayloadEffect,
 } from './signing.ts'
+
+const buildSignedWebhookHeaders = (
+	...args: Parameters<typeof buildSignedWebhookHeadersEffect>
+) => runEdge(buildSignedWebhookHeadersEffect(...args))
+const buildWebhookSignatureHeader = (
+	...args: Parameters<typeof buildWebhookSignatureHeaderEffect>
+) => runEdge(buildWebhookSignatureHeaderEffect(...args))
+const signWebhookPayload = (
+	...args: Parameters<typeof signWebhookPayloadEffect>
+) => runEdge(signWebhookPayloadEffect(...args))
 
 function secretFromBytes(byteLength: number, fill = 7) {
 	return `whsec_${Buffer.alloc(byteLength, fill).toString('base64')}`

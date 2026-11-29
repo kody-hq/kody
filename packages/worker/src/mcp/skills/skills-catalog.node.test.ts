@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -44,9 +45,16 @@ vi.mock('#worker/package-registry/source.ts', () => ({
 const {
 	buildSkillsGetResult,
 	buildSkillsListResult,
-	loadCallerSkillsCatalog,
-	readCatalogSkillResource,
+	loadCallerSkillsCatalog: loadCallerSkillsCatalogEffect,
+	readCatalogSkillResource: readCatalogSkillResourceEffect,
 } = await import('./skills-catalog.ts')
+
+const loadCallerSkillsCatalog = (
+	...args: Parameters<typeof loadCallerSkillsCatalogEffect>
+) => runEdge(loadCallerSkillsCatalogEffect(...args))
+const readCatalogSkillResource = (
+	...args: Parameters<typeof readCatalogSkillResourceEffect>
+) => runEdge(readCatalogSkillResourceEffect(...args))
 
 const env = { APP_DB: {} } as unknown as Env
 const callerContext = createMcpCallerContext({

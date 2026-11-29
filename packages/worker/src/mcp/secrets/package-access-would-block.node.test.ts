@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 
@@ -39,8 +40,14 @@ vi.mock('#worker/credentials/allowed-packages-would-block.ts', () => ({
 		mockModule.scheduleAllowedPackagesWouldBlock(...args),
 }))
 
-const { assertPackageCanAccessResolvedSecret, PackageSecretAccessDeniedError } =
-	await import('./package-access.ts')
+const {
+	assertPackageCanAccessResolvedSecret:
+		assertPackageCanAccessResolvedSecretEffect,
+	PackageSecretAccessDeniedError,
+} = await import('./package-access.ts')
+const assertPackageCanAccessResolvedSecret = (
+	...args: Parameters<typeof assertPackageCanAccessResolvedSecretEffect>
+) => runEdge(assertPackageCanAccessResolvedSecretEffect(...args))
 
 const savedPackage = {
 	id: 'pkg-1',

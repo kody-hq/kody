@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { findSecretForUse, resolveSecret } from '#mcp/secrets/service.ts'
@@ -70,7 +72,10 @@ export type SecretProviderInvoker = (
 		request: RequestSource
 		savedPackage: SavedPackageRecord
 	},
-) => Promise<SealedProviderCanonicalizeResult | SealedProviderResolveResult>
+) => Effect.Effect<
+	SealedProviderCanonicalizeResult | SealedProviderResolveResult,
+	unknown
+>
 
 export function normalizeProviderId(providerId: string) {
 	const trimmed = providerId.trim().toLowerCase()
@@ -117,39 +122,45 @@ export function normalizeSecretProviderConfig(
 	return normalized
 }
 
-async function requireOwnedPackage(input: {
-	db: D1Database
-	userId: OwnerId
-	packageId: string
-}) {
-	const savedPackage = await getSavedPackageById(input.db, {
-		userId: input.userId,
-		packageId: input.packageId,
-	})
+const requireOwnedPackage = Effect.fn(
+	'secret-providers-service.requireOwnedPackage',
+)(function* (input: { db: D1Database; userId: OwnerId; packageId: string }) {
+	const savedPackage = yield* legacy(
+		'package-registry.getSavedPackageById',
+		() =>
+			getSavedPackageById(input.db, {
+				userId: input.userId,
+				packageId: input.packageId,
+			}),
+	)
 	if (!savedPackage) {
-		throw new McpCallerError('Saved package not found for this user.')
+		return yield* Effect.fail(
+			new McpCallerError('Saved package not found for this user.'),
+		)
 	}
 	return savedPackage
-}
+})
 
-async function requireBoundProvider(input: {
-	db: D1Database
-	userId: OwnerId
-	providerId: string
-}) {
-	const binding = await getSecretProviderBinding(input.db, {
+const requireBoundProvider = Effect.fn(
+	'secret-providers-service.requireBoundProvider',
+)(function* (input: { db: D1Database; userId: OwnerId; providerId: string }) {
+	const binding = yield* getSecretProviderBinding(input.db, {
 		userId: input.userId,
 		providerId: input.providerId,
 	})
 	if (!binding) {
-		throw new SecretProviderError(
-			createMissingProviderBindingMessage(input.providerId),
+		return yield* Effect.fail(
+			new SecretProviderError(
+				createMissingProviderBindingMessage(input.providerId),
+			),
 		)
 	}
 	return binding
-}
+})
 
-export async function bindSecretProvider(input: {
+export const bindSecretProvider = Effect.fn(
+	'secret-providers-service.bindSecretProvider',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	userId: OwnerId
@@ -160,32 +171,40 @@ export async function bindSecretProvider(input: {
 	config?: Record<string, unknown> | null
 	audit: OrgAuditWriter | null
 }) {
-	const providerId = normalizeProviderId(input.providerId)
+	const providerId = yield* Effect.try({
+		try: () => normalizeProviderId(input.providerId),
+		catch: (cause) =>
+			cause instanceof Error ? cause : new SecretProviderError(String(cause)),
+	})
 	const selectedId = input.doorCredentialId?.trim()
 	const selectedName = input.doorSecretName?.trim()
 	if (Boolean(selectedId) === Boolean(selectedName)) {
-		throw new SecretProviderError('Select one door-key credential.')
+		return yield* Effect.fail(
+			new SecretProviderError('Select one door-key credential.'),
+		)
 	}
-	const savedPackage = await requireOwnedPackage({
+	const savedPackage = yield* requireOwnedPackage({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		packageId: input.packageId,
 	})
-	const declaredId = await readDeclaredSecretProviderId({
+	const declaredId = yield* readDeclaredSecretProviderId({
 		env: input.env,
 		baseUrl: input.baseUrl,
 		userId: input.userId,
 		savedPackage,
 	})
 	if (declaredId !== providerId) {
-		throw new SecretProviderError(
-			createProviderPackageMismatchMessage({
-				providerId,
-				packageName: savedPackage.kodyId,
-			}),
+		return yield* Effect.fail(
+			new SecretProviderError(
+				createProviderPackageMismatchMessage({
+					providerId,
+					packageName: savedPackage.kodyId,
+				}),
+			),
 		)
 	}
-	const doorLookup = await findSecretForUse({
+	const doorLookup = yield* findSecretForUse({
 		env: input.env,
 		userId: input.userId,
 		name: selectedName ?? '',
@@ -195,22 +214,28 @@ export async function bindSecretProvider(input: {
 	})
 	const doorSecret = doorLookup.found
 	if (!doorSecret.found || !doorSecret.credentialId || !doorLookup.storedName) {
-		throw new SecretProviderError(
-			createMissingProviderDoorSecretMessage({
-				providerId,
-				doorSecretName: selectedName ?? 'Selected credential',
-			}),
+		return yield* Effect.fail(
+			new SecretProviderError(
+				createMissingProviderDoorSecretMessage({
+					providerId,
+					doorSecretName: selectedName ?? 'Selected credential',
+				}),
+			),
 		)
 	}
 	const doorSecretName = doorLookup.storedName
-	const config = normalizeSecretProviderConfig(input.config)
+	const config = yield* Effect.try({
+		try: () => normalizeSecretProviderConfig(input.config),
+		catch: (cause) =>
+			cause instanceof Error ? cause : new SecretProviderError(String(cause)),
+	})
 	const before = input.audit
-		? await getSecretProviderBinding(input.env.APP_DB, {
+		? yield* getSecretProviderBinding(input.env.APP_DB, {
 				userId: input.userId,
 				providerId,
 			})
 		: null
-	await upsertSecretProviderBinding(input.env.APP_DB, {
+	yield* upsertSecretProviderBinding(input.env.APP_DB, {
 		userId: input.userId,
 		providerId,
 		packageId: savedPackage.id,
@@ -222,7 +247,7 @@ export async function bindSecretProvider(input: {
 		userId: input.userId,
 		providerId,
 	})
-	await auditVaultBind({
+	yield* auditVaultBind({
 		db: input.env.APP_DB,
 		audit: input.audit,
 		orgId: input.userId,
@@ -237,94 +262,113 @@ export async function bindSecretProvider(input: {
 		doorCredentialId: doorSecret.credentialId,
 		config,
 	}
-}
+})
 
-async function auditVaultBind(input: {
-	db: D1Database
-	audit: OrgAuditWriter | null
-	orgId: OwnerId
-	providerId: string
-	before: Awaited<ReturnType<typeof getSecretProviderBinding>>
-}) {
-	if (!input.audit) return
-	const after = await getSecretProviderBinding(input.db, {
-		userId: input.orgId,
-		providerId: input.providerId,
-	})
-	if (!after?.credentialId) return
-	const credential = {
-		id: after.credentialId,
-		kind: 'vault' as const,
-		name: input.providerId,
-	}
-	if (!input.before) {
-		await recordCredentialAudit(input.audit, {
-			orgId: input.orgId,
-			credential,
-			action: credentialAuditActions.created,
-			details: { fields: [] },
+const auditVaultBind = Effect.fn('secret-providers-service.auditVaultBind')(
+	function* (input: {
+		db: D1Database
+		audit: OrgAuditWriter | null
+		orgId: OwnerId
+		providerId: string
+		before: SecretProviderBindingRecord | null
+	}) {
+		if (!input.audit) return
+		const after = yield* getSecretProviderBinding(input.db, {
+			userId: input.orgId,
+			providerId: input.providerId,
 		})
-		return
-	}
-	const fields: Array<CredentialDetailField> = []
-	if (
-		input.before.packageId !== after.packageId ||
-		input.before.doorCredentialId !== after.doorCredentialId ||
-		JSON.stringify(input.before.config) !== JSON.stringify(after.config)
-	) {
-		fields.push('config')
-	}
-	if (fields.length === 0) return
-	await recordCredentialAudit(input.audit, {
-		orgId: input.orgId,
-		credential,
-		action: credentialAuditActions.detailsUpdated,
-		details: { fields },
-	})
-}
+		if (!after?.credentialId) return
+		const credential = {
+			id: after.credentialId,
+			kind: 'vault' as const,
+			name: input.providerId,
+		}
+		if (!input.before) {
+			yield* legacy('credentials.recordCredentialAudit', () =>
+				recordCredentialAudit(input.audit, {
+					orgId: input.orgId,
+					credential,
+					action: credentialAuditActions.created,
+					details: { fields: [] },
+				}),
+			)
+			return
+		}
+		const fields: Array<CredentialDetailField> = []
+		if (
+			input.before.packageId !== after.packageId ||
+			input.before.doorCredentialId !== after.doorCredentialId ||
+			JSON.stringify(input.before.config) !== JSON.stringify(after.config)
+		) {
+			fields.push('config')
+		}
+		if (fields.length === 0) return
+		yield* legacy('credentials.recordCredentialAudit', () =>
+			recordCredentialAudit(input.audit, {
+				orgId: input.orgId,
+				credential,
+				action: credentialAuditActions.detailsUpdated,
+				details: { fields },
+			}),
+		)
+	},
+)
 
-export async function unbindSecretProvider(input: {
+export const unbindSecretProvider = Effect.fn(
+	'secret-providers-service.unbindSecretProvider',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	providerId: string
 	audit: OrgAuditWriter | null
 }) {
-	const providerId = normalizeProviderId(input.providerId)
+	const providerId = yield* Effect.try({
+		try: () => normalizeProviderId(input.providerId),
+		catch: (cause) =>
+			cause instanceof Error ? cause : new SecretProviderError(String(cause)),
+	})
 	const before = input.audit
-		? await getSecretProviderBinding(input.env.APP_DB, {
+		? yield* getSecretProviderBinding(input.env.APP_DB, {
 				userId: input.userId,
 				providerId,
 			})
 		: null
-	await deleteSecretProviderBinding(input.env.APP_DB, {
+	yield* deleteSecretProviderBinding(input.env.APP_DB, {
 		userId: input.userId,
 		providerId,
 	})
 	if (before?.credentialId) {
-		await recordCredentialAudit(input.audit, {
-			orgId: input.userId,
-			credential: { id: before.credentialId, kind: 'vault', name: providerId },
-			action: credentialAuditActions.deleted,
-			details: { fields: [] },
-		})
+		yield* legacy('credentials.recordCredentialAudit', () =>
+			recordCredentialAudit(input.audit, {
+				orgId: input.userId,
+				credential: {
+					id: before.credentialId,
+					kind: 'vault',
+					name: providerId,
+				},
+				action: credentialAuditActions.deleted,
+				details: { fields: [] },
+			}),
+		)
 	}
 	clearProviderSecretCacheForBinding({
 		userId: input.userId,
 		providerId,
 	})
 	return { providerId }
-}
+})
 
-export async function listBoundSecretProviders(input: {
-	env: Pick<Env, 'APP_DB'>
-	userId: OwnerId
-}) {
-	return await listSecretProviderBindings(input.env.APP_DB, {
+export const listBoundSecretProviders = Effect.fn(
+	'secret-providers-service.listBoundSecretProviders',
+)(function* (input: { env: Pick<Env, 'APP_DB'>; userId: OwnerId }) {
+	return yield* listSecretProviderBindings(input.env.APP_DB, {
 		userId: input.userId,
 	})
-}
+})
 
-export async function grantSecretProviderToPackage(input: {
+export const grantSecretProviderToPackage = Effect.fn(
+	'secret-providers-service.grantSecretProviderToPackage',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	providerId: string
@@ -332,34 +376,42 @@ export async function grantSecretProviderToPackage(input: {
 	packageId: string
 	audit: OrgAuditWriter | null
 }) {
-	const providerId = normalizeProviderId(input.providerId)
-	const canonicalRef = requireLocalCanonicalRef(providerId, input.ref)
-	await requireBoundProvider({
+	const providerId = yield* Effect.try({
+		try: () => normalizeProviderId(input.providerId),
+		catch: (cause) =>
+			cause instanceof Error ? cause : new SecretProviderError(String(cause)),
+	})
+	const canonicalRef = yield* Effect.try({
+		try: () => requireLocalCanonicalRef(providerId, input.ref),
+		catch: (cause) =>
+			cause instanceof Error ? cause : new SecretProviderError(String(cause)),
+	})
+	yield* requireBoundProvider({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		providerId,
 	})
-	const savedPackage = await requireOwnedPackage({
+	const savedPackage = yield* requireOwnedPackage({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		packageId: input.packageId,
 	})
 	const existingGrant = input.audit
-		? await getSecretProviderGrant(input.env.APP_DB, {
+		? yield* getSecretProviderGrant(input.env.APP_DB, {
 				userId: input.userId,
 				providerId,
 				canonicalRef,
 				packageId: savedPackage.id,
 			})
 		: null
-	await insertSecretProviderGrant(input.env.APP_DB, {
+	yield* insertSecretProviderGrant(input.env.APP_DB, {
 		userId: input.userId,
 		providerId,
 		canonicalRef,
 		packageId: savedPackage.id,
 	})
 	if (input.audit && !existingGrant) {
-		await auditVaultGrant({
+		yield* auditVaultGrant({
 			db: input.env.APP_DB,
 			audit: input.audit,
 			orgId: input.userId,
@@ -373,33 +425,39 @@ export async function grantSecretProviderToPackage(input: {
 		packageId: savedPackage.id,
 		kodyId: savedPackage.kodyId,
 	}
-}
+})
 
-async function auditVaultGrant(input: {
-	db: D1Database
-	audit: OrgAuditWriter
-	orgId: OwnerId
-	providerId: string
-	packages: { added: Array<string>; removed: Array<string> }
-}) {
-	const binding = await getSecretProviderBinding(input.db, {
-		userId: input.orgId,
-		providerId: input.providerId,
-	})
-	if (!binding?.credentialId) return
-	await recordCredentialAudit(input.audit, {
-		orgId: input.orgId,
-		credential: {
-			id: binding.credentialId,
-			kind: 'vault',
-			name: input.providerId,
-		},
-		action: credentialAuditActions.allowedPackagesUpdated,
-		details: { packages: input.packages, fields: ['allowed_packages'] },
-	})
-}
+const auditVaultGrant = Effect.fn('secret-providers-service.auditVaultGrant')(
+	function* (input: {
+		db: D1Database
+		audit: OrgAuditWriter
+		orgId: OwnerId
+		providerId: string
+		packages: { added: Array<string>; removed: Array<string> }
+	}) {
+		const binding = yield* getSecretProviderBinding(input.db, {
+			userId: input.orgId,
+			providerId: input.providerId,
+		})
+		if (!binding?.credentialId) return
+		yield* legacy('credentials.recordCredentialAudit', () =>
+			recordCredentialAudit(input.audit, {
+				orgId: input.orgId,
+				credential: {
+					id: binding.credentialId,
+					kind: 'vault',
+					name: input.providerId,
+				},
+				action: credentialAuditActions.allowedPackagesUpdated,
+				details: { packages: input.packages, fields: ['allowed_packages'] },
+			}),
+		)
+	},
+)
 
-export async function revokeSecretProviderGrant(input: {
+export const revokeSecretProviderGrant = Effect.fn(
+	'secret-providers-service.revokeSecretProviderGrant',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	providerId: string
@@ -407,29 +465,37 @@ export async function revokeSecretProviderGrant(input: {
 	packageId: string
 	audit: OrgAuditWriter | null
 }) {
-	const providerId = normalizeProviderId(input.providerId)
-	const canonicalRef = requireLocalCanonicalRef(providerId, input.ref)
-	const savedPackage = await requireOwnedPackage({
+	const providerId = yield* Effect.try({
+		try: () => normalizeProviderId(input.providerId),
+		catch: (cause) =>
+			cause instanceof Error ? cause : new SecretProviderError(String(cause)),
+	})
+	const canonicalRef = yield* Effect.try({
+		try: () => requireLocalCanonicalRef(providerId, input.ref),
+		catch: (cause) =>
+			cause instanceof Error ? cause : new SecretProviderError(String(cause)),
+	})
+	const savedPackage = yield* requireOwnedPackage({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		packageId: input.packageId,
 	})
 	const existingGrant = input.audit
-		? await getSecretProviderGrant(input.env.APP_DB, {
+		? yield* getSecretProviderGrant(input.env.APP_DB, {
 				userId: input.userId,
 				providerId,
 				canonicalRef,
 				packageId: savedPackage.id,
 			})
 		: null
-	await deleteSecretProviderGrant(input.env.APP_DB, {
+	yield* deleteSecretProviderGrant(input.env.APP_DB, {
 		userId: input.userId,
 		providerId,
 		canonicalRef,
 		packageId: savedPackage.id,
 	})
 	if (input.audit && existingGrant) {
-		await auditVaultGrant({
+		yield* auditVaultGrant({
 			db: input.env.APP_DB,
 			audit: input.audit,
 			orgId: input.userId,
@@ -437,28 +503,38 @@ export async function revokeSecretProviderGrant(input: {
 			packages: { added: [], removed: [savedPackage.id] },
 		})
 	}
-}
+})
 
-export async function inspectSecretProviderPackageGrant(input: {
+export const inspectSecretProviderPackageGrant = Effect.fn(
+	'secret-providers-service.inspectSecretProviderPackageGrant',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	providerId: string
 	ref: string
 	packageId: string
 }) {
-	const providerId = normalizeProviderId(input.providerId)
-	const canonicalRef = requireLocalCanonicalRef(providerId, input.ref)
-	await requireBoundProvider({
+	const providerId = yield* Effect.try({
+		try: () => normalizeProviderId(input.providerId),
+		catch: (cause) =>
+			cause instanceof Error ? cause : new SecretProviderError(String(cause)),
+	})
+	const canonicalRef = yield* Effect.try({
+		try: () => requireLocalCanonicalRef(providerId, input.ref),
+		catch: (cause) =>
+			cause instanceof Error ? cause : new SecretProviderError(String(cause)),
+	})
+	yield* requireBoundProvider({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		providerId,
 	})
-	const savedPackage = await requireOwnedPackage({
+	const savedPackage = yield* requireOwnedPackage({
 		db: input.env.APP_DB,
 		userId: input.userId,
 		packageId: input.packageId,
 	})
-	const grant = await getSecretProviderGrant(input.env.APP_DB, {
+	const grant = yield* getSecretProviderGrant(input.env.APP_DB, {
 		userId: input.userId,
 		providerId,
 		canonicalRef,
@@ -473,24 +549,25 @@ export async function inspectSecretProviderPackageGrant(input: {
 			kodyId: savedPackage.kodyId,
 		},
 	}
-}
+})
 
-export async function listSecretProviderGrants(input: {
+export const listSecretProviderGrants = Effect.fn(
+	'secret-providers-service.listSecretProviderGrants',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	userId: OwnerId
 	packageId: string
 }) {
-	return await listSecretProviderGrantsForPackage(input.env.APP_DB, input)
-}
+	return yield* listSecretProviderGrantsForPackage(input.env.APP_DB, input)
+})
 
-export async function listAccountSecretProviderGrants(input: {
-	env: Pick<Env, 'APP_DB'>
-	userId: OwnerId
-}) {
-	return await listSecretProviderGrantsForUser(input.env.APP_DB, {
+export const listAccountSecretProviderGrants = Effect.fn(
+	'secret-providers-service.listAccountSecretProviderGrants',
+)(function* (input: { env: Pick<Env, 'APP_DB'>; userId: OwnerId }) {
+	return yield* listSecretProviderGrantsForUser(input.env.APP_DB, {
 		userId: input.userId,
 	})
-}
+})
 
 function requireLocalCanonicalRef(providerId: string, ref: string) {
 	const canonicalRef =
@@ -508,7 +585,9 @@ function requireLocalCanonicalRef(providerId: string, ref: string) {
  * `authorityPackageId` is the stamped package (attested or claimed), whose
  * provider grant is checked here.
  */
-export async function resolveProviderSecret(input: {
+export const resolveProviderSecret = Effect.fn(
+	'secret-providers-service.resolveProviderSecret',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	userId: OwnerId
@@ -521,41 +600,55 @@ export async function resolveProviderSecret(input: {
 	storageContext?: StorageContext | null
 	authorityPackageId?: string | null
 	invokeProvider: SecretProviderInvoker
-}): Promise<ResolvedProviderSecret> {
-	const providerId = normalizeProviderId(input.provider)
-	const rawRef = normalizeProviderRef(input.ref)
+}) {
+	const providerId = yield* Effect.try({
+		try: () => normalizeProviderId(input.provider),
+		catch: (cause) =>
+			cause instanceof Error ? cause : new SecretProviderError(String(cause)),
+	})
+	const rawRef = yield* Effect.try({
+		try: () => normalizeProviderRef(input.ref),
+		catch: (cause) =>
+			cause instanceof Error ? cause : new SecretProviderError(String(cause)),
+	})
 	const authorityPackageId = input.authorityPackageId?.trim() || null
 	const ownerUserId = input.userId
 	const binding = input.binding
 	if (!binding || binding.providerId !== providerId) {
-		throw new SecretProviderError(
-			createMissingProviderBindingMessage(providerId),
+		return yield* Effect.fail(
+			new SecretProviderError(createMissingProviderBindingMessage(providerId)),
 		)
 	}
-	const providerPackage = await getSavedPackageById(input.env.APP_DB, {
-		userId: ownerUserId,
-		packageId: binding.packageId,
-	})
+	const providerPackage = yield* legacy(
+		'package-registry.getSavedPackageById',
+		() =>
+			getSavedPackageById(input.env.APP_DB, {
+				userId: ownerUserId,
+				packageId: binding.packageId,
+			}),
+	)
 	if (!providerPackage) {
-		throw new SecretProviderError(
-			createMissingProviderBindingMessage(providerId),
+		return yield* Effect.fail(
+			new SecretProviderError(createMissingProviderBindingMessage(providerId)),
 		)
 	}
-	const declaredId = await readDeclaredSecretProviderId({
+	const declaredId = yield* readDeclaredSecretProviderId({
 		env: input.env,
 		baseUrl: input.baseUrl,
 		userId: ownerUserId,
 		savedPackage: providerPackage,
 	})
 	if (declaredId !== providerId) {
-		throw new SecretProviderError(
-			createProviderPackageMismatchMessage({
-				providerId,
-				packageName: providerPackage.kodyId,
-			}),
+		return yield* Effect.fail(
+			new SecretProviderError(
+				createProviderPackageMismatchMessage({
+					providerId,
+					packageName: providerPackage.kodyId,
+				}),
+			),
 		)
 	}
-	const canonicalRef = await resolveCanonicalProviderRef({
+	const canonicalRef = yield* resolveCanonicalProviderRef({
 		env: input.env,
 		baseUrl: input.baseUrl,
 		ownerUserId,
@@ -567,7 +660,7 @@ export async function resolveProviderSecret(input: {
 		invokeProvider: input.invokeProvider,
 	})
 	if (authorityPackageId) {
-		await assertProviderGrant({
+		yield* assertProviderGrant({
 			db: input.env.APP_DB,
 			baseUrl: input.baseUrl,
 			ownerUserId,
@@ -577,7 +670,7 @@ export async function resolveProviderSecret(input: {
 			packageId: authorityPackageId,
 		})
 	}
-	const cached = readProviderSecretCache({
+	const cached = yield* readProviderSecretCache({
 		userId: ownerUserId,
 		providerId,
 		canonicalRef,
@@ -589,9 +682,9 @@ export async function resolveProviderSecret(input: {
 			canonicalRef,
 			value: cached.value,
 			hosts: cached.hosts,
-		}
+		} satisfies ResolvedProviderSecret
 	}
-	const doorSecret = await resolveSecret({
+	const doorSecret = yield* resolveSecret({
 		env: input.env,
 		userId: ownerUserId,
 		name: binding.doorSecretName,
@@ -600,16 +693,17 @@ export async function resolveProviderSecret(input: {
 		storageContext: null,
 	})
 	if (!doorSecret.found || typeof doorSecret.value !== 'string') {
-		throw new SecretProviderError(
-			createMissingProviderDoorSecretMessage({
-				providerId,
-				doorSecretName: binding.doorSecretName,
-			}),
+		return yield* Effect.fail(
+			new SecretProviderError(
+				createMissingProviderDoorSecretMessage({
+					providerId,
+					doorSecretName: binding.doorSecretName,
+				}),
+			),
 		)
 	}
-	let resolved: SealedProviderResolveResult
-	try {
-		const result = await input.invokeProvider({
+	const resolved = yield* input
+		.invokeProvider({
 			env: input.env,
 			baseUrl: input.baseUrl,
 			ownerUserId,
@@ -623,18 +717,28 @@ export async function resolveProviderSecret(input: {
 			doorSecretValue: doorSecret.value,
 			config: binding.config,
 		})
-		resolved = parseSealedResolveResult(providerId, result)
-	} catch (error) {
-		if (error instanceof SecretProviderError) throw error
-		throw new SecretProviderError(createProviderErrorMessage(providerId), {
-			cause: error,
-		})
-	}
+		.pipe(
+			Effect.flatMap((result) =>
+				Effect.try({
+					try: () => parseSealedResolveResult(providerId, result),
+					catch: (error) => error,
+				}),
+			),
+			Effect.mapError((error) =>
+				error instanceof SecretProviderError
+					? error
+					: new SecretProviderError(createProviderErrorMessage(providerId), {
+							cause: error,
+						}),
+			),
+		)
 	const hosts = normalizeProviderHosts(resolved.hosts)
 	if (hosts.length === 0) {
-		throw new SecretProviderError(createProviderNoWebsitesMessage(providerId))
+		return yield* Effect.fail(
+			new SecretProviderError(createProviderNoWebsitesMessage(providerId)),
+		)
 	}
-	writeProviderSecretCache({
+	yield* writeProviderSecretCache({
 		userId: ownerUserId,
 		providerId,
 		canonicalRef,
@@ -647,10 +751,12 @@ export async function resolveProviderSecret(input: {
 		canonicalRef,
 		value: resolved.value,
 		hosts,
-	}
-}
+	} satisfies ResolvedProviderSecret
+})
 
-async function resolveCanonicalProviderRef(input: {
+const resolveCanonicalProviderRef = Effect.fn(
+	'secret-providers-service.resolveCanonicalProviderRef',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	ownerUserId: OwnerId
@@ -663,7 +769,7 @@ async function resolveCanonicalProviderRef(input: {
 }) {
 	const local = tryCanonicalizeProviderRef(input.rawRef)
 	if (local) return local
-	const doorSecret = await resolveSecret({
+	const doorSecret = yield* resolveSecret({
 		env: input.env,
 		userId: input.ownerUserId,
 		name: input.binding.doorSecretName,
@@ -672,15 +778,17 @@ async function resolveCanonicalProviderRef(input: {
 		storageContext: null,
 	})
 	if (!doorSecret.found || typeof doorSecret.value !== 'string') {
-		throw new SecretProviderError(
-			createMissingProviderDoorSecretMessage({
-				providerId: input.providerId,
-				doorSecretName: input.binding.doorSecretName,
-			}),
+		return yield* Effect.fail(
+			new SecretProviderError(
+				createMissingProviderDoorSecretMessage({
+					providerId: input.providerId,
+					doorSecretName: input.binding.doorSecretName,
+				}),
+			),
 		)
 	}
-	try {
-		const result = await input.invokeProvider({
+	return yield* input
+		.invokeProvider({
 			env: input.env,
 			baseUrl: input.baseUrl,
 			ownerUserId: input.ownerUserId,
@@ -694,31 +802,38 @@ async function resolveCanonicalProviderRef(input: {
 			doorSecretValue: doorSecret.value,
 			config: input.binding.config,
 		})
-		const canonicalRef =
-			'canonicalRef' in result && typeof result.canonicalRef === 'string'
-				? (tryCanonicalizeProviderRef(result.canonicalRef) ??
-					(isCanonicalProviderRef(result.canonicalRef)
-						? result.canonicalRef.trim()
-						: null))
-				: null
-		if (!canonicalRef) {
-			throw new SecretProviderError(
-				createBrokenProviderRefMessage(input.providerId),
-			)
-		}
-		return canonicalRef
-	} catch (error) {
-		if (error instanceof SecretProviderError) throw error
-		throw new SecretProviderError(
-			createBrokenProviderRefMessage(input.providerId),
-			{
-				cause: error,
-			},
+		.pipe(
+			Effect.flatMap((result) => {
+				const canonicalRef =
+					'canonicalRef' in result && typeof result.canonicalRef === 'string'
+						? (tryCanonicalizeProviderRef(result.canonicalRef) ??
+							(isCanonicalProviderRef(result.canonicalRef)
+								? result.canonicalRef.trim()
+								: null))
+						: null
+				if (!canonicalRef) {
+					return Effect.fail(
+						new SecretProviderError(
+							createBrokenProviderRefMessage(input.providerId),
+						),
+					)
+				}
+				return Effect.succeed(canonicalRef)
+			}),
+			Effect.mapError((error) =>
+				error instanceof SecretProviderError
+					? error
+					: new SecretProviderError(
+							createBrokenProviderRefMessage(input.providerId),
+							{ cause: error },
+						),
+			),
 		)
-	}
-}
+})
 
-async function assertProviderGrant(input: {
+const assertProviderGrant = Effect.fn(
+	'secret-providers-service.assertProviderGrant',
+)(function* (input: {
 	db: D1Database
 	baseUrl: string
 	ownerUserId: string
@@ -727,17 +842,21 @@ async function assertProviderGrant(input: {
 	canonicalRef: string
 	packageId: string
 }) {
-	const grant = await getSecretProviderGrant(input.db, {
+	const grant = yield* getSecretProviderGrant(input.db, {
 		userId: input.ownerUserId,
 		providerId: input.providerId,
 		canonicalRef: input.canonicalRef,
 		packageId: input.packageId,
 	})
 	if (grant) return
-	const savedPackage = await getSavedPackageById(input.db, {
-		userId: input.ownerUserId,
-		packageId: input.packageId,
-	})
+	const savedPackage = yield* legacy(
+		'package-registry.getSavedPackageById',
+		() =>
+			getSavedPackageById(input.db, {
+				userId: input.ownerUserId,
+				packageId: input.packageId,
+			}),
+	)
 	const packageName = savedPackage?.kodyId ?? input.packageId
 	const approvalUrl = buildSecretProviderPackageApprovalUrl({
 		baseUrl: input.baseUrl,
@@ -746,15 +865,17 @@ async function assertProviderGrant(input: {
 		packageId: input.packageId,
 		kodyId: savedPackage?.kodyId ?? null,
 	})
-	throw new SecretProviderGrantDeniedError(
-		createProviderPackageNotGrantedMessage({
-			providerId: input.providerId,
-			canonicalRef: input.canonicalRef,
-			packageName,
-			approvalUrl,
-		}),
+	return yield* Effect.fail(
+		new SecretProviderGrantDeniedError(
+			createProviderPackageNotGrantedMessage({
+				providerId: input.providerId,
+				canonicalRef: input.canonicalRef,
+				packageName,
+				approvalUrl,
+			}),
+		),
 	)
-}
+})
 
 function parseSealedResolveResult(
 	providerId: string,

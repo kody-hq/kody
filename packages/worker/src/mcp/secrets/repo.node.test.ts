@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { maxD1BoundParameters } from '@kody-internal/shared/chunk.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -5,12 +6,26 @@ import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import {
-	getSecretBucket,
-	getSecretEntry,
-	getStoredCredentialEntry,
-	listPackageScopeSecretMetadata,
-	listSecretBucketsByScope,
+	getSecretBucket as getSecretBucketEffect,
+	getSecretEntry as getSecretEntryEffect,
+	getStoredCredentialEntry as getStoredCredentialEntryEffect,
+	listPackageScopeSecretMetadata as listPackageScopeSecretMetadataEffect,
+	listSecretBucketsByScope as listSecretBucketsByScopeEffect,
 } from './repo.ts'
+
+const getSecretBucket = (...args: Parameters<typeof getSecretBucketEffect>) =>
+	runEdge(getSecretBucketEffect(...args))
+const getSecretEntry = (...args: Parameters<typeof getSecretEntryEffect>) =>
+	runEdge(getSecretEntryEffect(...args))
+const getStoredCredentialEntry = (
+	...args: Parameters<typeof getStoredCredentialEntryEffect>
+) => runEdge(getStoredCredentialEntryEffect(...args))
+const listPackageScopeSecretMetadata = (
+	...args: Parameters<typeof listPackageScopeSecretMetadataEffect>
+) => runEdge(listPackageScopeSecretMetadataEffect(...args))
+const listSecretBucketsByScope = (
+	...args: Parameters<typeof listSecretBucketsByScopeEffect>
+) => runEdge(listSecretBucketsByScopeEffect(...args))
 
 function createSecretsDb(options?: {
 	maxBindings?: number

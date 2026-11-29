@@ -1,3 +1,6 @@
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	base64UrlToBytes,
 	bytesToBase64Url,
@@ -33,58 +36,82 @@ function buildAad(purpose: string, context: string) {
 	return textEncoder.encode(`kody.${ciphertextVersion}|${purpose}|${context}`)
 }
 
-function deriveEncryptionKey(secret: string, purpose: string) {
-	return derivedEncryptionKeys(`${purpose}:${secret}`)
-}
+const deriveEncryptionKey = (secret: string, purpose: string) =>
+	outbound(
+		'crypto.subtle.deriveEncryptionKey',
+		() => derivedEncryptionKeys(`${purpose}:${secret}`),
+		{ timeout: Duration.seconds(10) },
+	)
 
-async function encryptWithKey(
+const encryptWithKey = Effect.fn('secrets-crypto.encryptWithKey')(function* (
 	keySecret: string,
 	purpose: string,
 	context: string,
 	value: string,
 ) {
-	const key = await deriveEncryptionKey(keySecret, purpose)
+	const key = yield* deriveEncryptionKey(keySecret, purpose)
 	const iv = crypto.getRandomValues(new Uint8Array(ivBytes))
-	const ciphertext = await crypto.subtle.encrypt(
-		{
-			name: 'AES-GCM',
-			iv,
-			additionalData: buildAad(purpose, context),
-		},
-		key,
-		textEncoder.encode(value),
+	const ciphertext = yield* outbound(
+		'crypto.subtle.encrypt',
+		() =>
+			crypto.subtle.encrypt(
+				{
+					name: 'AES-GCM',
+					iv,
+					additionalData: buildAad(purpose, context),
+				},
+				key,
+				textEncoder.encode(value),
+			),
+		{ timeout: Duration.seconds(10) },
 	)
 	return `${ciphertextVersion}.${bytesToBase64Url(iv)}.${bytesToBase64Url(
 		new Uint8Array(ciphertext),
 	)}`
-}
+})
 
-async function decryptWithKey(
+const decryptWithKey = Effect.fn('secrets-crypto.decryptWithKey')(function* (
 	keySecret: string,
 	purpose: string,
 	context: string,
 	payload: string,
 ) {
 	const parts = payload.split('.')
-	const key = await deriveEncryptionKey(keySecret, purpose)
+	const key = yield* deriveEncryptionKey(keySecret, purpose)
 	if (parts.length !== 3) {
-		throw new Error('Invalid encrypted secret payload.')
+		return yield* Effect.fail(new Error('Invalid encrypted secret payload.'))
 	}
 	const [version, ivPart, ciphertextPart] = parts
 	if (version !== ciphertextVersion || !ivPart || !ciphertextPart) {
-		throw new Error('Invalid encrypted secret payload.')
+		return yield* Effect.fail(new Error('Invalid encrypted secret payload.'))
 	}
-	const plaintext = await crypto.subtle.decrypt(
-		{
-			name: 'AES-GCM',
-			iv: base64UrlToBytes(ivPart),
-			additionalData: buildAad(purpose, context),
-		},
-		key,
-		base64UrlToBytes(ciphertextPart),
+	const plaintext = yield* outbound(
+		'crypto.subtle.decrypt',
+		() =>
+			crypto.subtle.decrypt(
+				{
+					name: 'AES-GCM',
+					iv: base64UrlToBytes(ivPart),
+					additionalData: buildAad(purpose, context),
+				},
+				key,
+				base64UrlToBytes(ciphertextPart),
+			),
+		{ timeout: Duration.seconds(10) },
 	)
 	return textDecoder.decode(plaintext)
-}
+})
+
+const decryptWithFriendlyError = (
+	keySecret: string,
+	purpose: string,
+	context: string,
+	payload: string,
+	message: string,
+) =>
+	decryptWithKey(keySecret, purpose, context, payload).pipe(
+		Effect.mapError(() => new Error(message)),
+	)
 
 const secretStorePurpose = 'mcp-secret-store'
 
@@ -132,125 +159,129 @@ export function userOauthAppCredentialContext(userId: OwnerId, slug: string) {
 	return `user:${userId}:oauth-app:${slug}`
 }
 
-export async function encryptPlatformOauthClientSecret(
+export const encryptPlatformOauthClientSecret = Effect.fn(
+	'secrets-crypto.encryptPlatformOauthClientSecret',
+)(function* (
 	env: Pick<Env, 'SECRET_STORE_KEY'>,
 	value: string,
 	context: string,
 ) {
-	return encryptWithKey(
+	return yield* encryptWithKey(
 		env.SECRET_STORE_KEY,
 		platformOauthClientSecretPurpose,
 		context,
 		value,
 	)
-}
+})
 
-export async function decryptPlatformOauthClientSecret(
+export const decryptPlatformOauthClientSecret = Effect.fn(
+	'secrets-crypto.decryptPlatformOauthClientSecret',
+)(function* (
 	env: Pick<Env, 'SECRET_STORE_KEY'>,
 	payload: string,
 	context: string,
 ) {
-	try {
-		return await decryptWithKey(
-			env.SECRET_STORE_KEY,
-			platformOauthClientSecretPurpose,
-			context,
-			payload,
-		)
-	} catch {
-		throw new Error('Unable to decrypt platform client secret.')
-	}
-}
+	return yield* decryptWithFriendlyError(
+		env.SECRET_STORE_KEY,
+		platformOauthClientSecretPurpose,
+		context,
+		payload,
+		'Unable to decrypt platform client secret.',
+	)
+})
 
-export async function encryptUserOauthAccessToken(
+export const encryptUserOauthAccessToken = Effect.fn(
+	'secrets-crypto.encryptUserOauthAccessToken',
+)(function* (
 	env: Pick<Env, 'SECRET_STORE_KEY'>,
 	value: string,
 	context: string,
 ) {
-	return encryptWithKey(
+	return yield* encryptWithKey(
 		env.SECRET_STORE_KEY,
 		userOauthAccessTokenPurpose,
 		context,
 		value,
 	)
-}
+})
 
-export async function decryptUserOauthAccessToken(
+export const decryptUserOauthAccessToken = Effect.fn(
+	'secrets-crypto.decryptUserOauthAccessToken',
+)(function* (
 	env: Pick<Env, 'SECRET_STORE_KEY'>,
 	payload: string,
 	context: string,
 ) {
-	try {
-		return await decryptWithKey(
-			env.SECRET_STORE_KEY,
-			userOauthAccessTokenPurpose,
-			context,
-			payload,
-		)
-	} catch {
-		throw new Error('Unable to decrypt integration access token.')
-	}
-}
+	return yield* decryptWithFriendlyError(
+		env.SECRET_STORE_KEY,
+		userOauthAccessTokenPurpose,
+		context,
+		payload,
+		'Unable to decrypt integration access token.',
+	)
+})
 
-export async function encryptUserOauthRefreshToken(
+export const encryptUserOauthRefreshToken = Effect.fn(
+	'secrets-crypto.encryptUserOauthRefreshToken',
+)(function* (
 	env: Pick<Env, 'SECRET_STORE_KEY'>,
 	value: string,
 	context: string,
 ) {
-	return encryptWithKey(
+	return yield* encryptWithKey(
 		env.SECRET_STORE_KEY,
 		userOauthRefreshTokenPurpose,
 		context,
 		value,
 	)
-}
+})
 
-export async function decryptUserOauthRefreshToken(
+export const decryptUserOauthRefreshToken = Effect.fn(
+	'secrets-crypto.decryptUserOauthRefreshToken',
+)(function* (
 	env: Pick<Env, 'SECRET_STORE_KEY'>,
 	payload: string,
 	context: string,
 ) {
-	try {
-		return await decryptWithKey(
-			env.SECRET_STORE_KEY,
-			userOauthRefreshTokenPurpose,
-			context,
-			payload,
-		)
-	} catch {
-		throw new Error('Unable to decrypt integration refresh token.')
-	}
-}
+	return yield* decryptWithFriendlyError(
+		env.SECRET_STORE_KEY,
+		userOauthRefreshTokenPurpose,
+		context,
+		payload,
+		'Unable to decrypt integration refresh token.',
+	)
+})
 
-export async function encryptUserOauthClientSecret(
+export const encryptUserOauthClientSecret = Effect.fn(
+	'secrets-crypto.encryptUserOauthClientSecret',
+)(function* (
 	env: Pick<Env, 'SECRET_STORE_KEY'>,
 	value: string,
 	context: string,
 ) {
-	return encryptWithKey(
+	return yield* encryptWithKey(
 		env.SECRET_STORE_KEY,
 		userOauthClientSecretPurpose,
 		context,
 		value,
 	)
-}
+})
 
-export async function decryptUserOauthClientSecret(
+export const decryptUserOauthClientSecret = Effect.fn(
+	'secrets-crypto.decryptUserOauthClientSecret',
+)(function* (
 	env: Pick<Env, 'SECRET_STORE_KEY'>,
 	payload: string,
 	context: string,
 ) {
-	try {
-		return await decryptWithKey(
-			env.SECRET_STORE_KEY,
-			userOauthClientSecretPurpose,
-			context,
-			payload,
-		)
-	} catch {
-		throw new Error('Unable to decrypt OAuth app client secret.')
-	}
-}
+	return yield* decryptWithFriendlyError(
+		env.SECRET_STORE_KEY,
+		userOauthClientSecretPurpose,
+		context,
+		payload,
+		'Unable to decrypt OAuth app client secret.',
+	)
+})
 
 /** AAD context for a minted webhook URL secret ciphertext. */
 export function userWebhookUrlSecretContext(
@@ -260,35 +291,36 @@ export function userWebhookUrlSecretContext(
 	return `user:${userId}:webhook-endpoint:${endpointId}`
 }
 
-export async function encryptWebhookUrlSecret(
+export const encryptWebhookUrlSecret = Effect.fn(
+	'secrets-crypto.encryptWebhookUrlSecret',
+)(function* (
 	env: Pick<Env, 'SECRET_STORE_KEY'>,
 	value: string,
 	context: string,
 ) {
-	return encryptWithKey(
+	return yield* encryptWithKey(
 		env.SECRET_STORE_KEY,
 		webhookUrlSecretPurpose,
 		context,
 		value,
 	)
-}
+})
 
-export async function decryptWebhookUrlSecret(
+export const decryptWebhookUrlSecret = Effect.fn(
+	'secrets-crypto.decryptWebhookUrlSecret',
+)(function* (
 	env: Pick<Env, 'SECRET_STORE_KEY'>,
 	payload: string,
 	context: string,
 ) {
-	try {
-		return await decryptWithKey(
-			env.SECRET_STORE_KEY,
-			webhookUrlSecretPurpose,
-			context,
-			payload,
-		)
-	} catch {
-		throw new Error('Unable to decrypt webhook URL secret.')
-	}
-}
+	return yield* decryptWithFriendlyError(
+		env.SECRET_STORE_KEY,
+		webhookUrlSecretPurpose,
+		context,
+		payload,
+		'Unable to decrypt webhook URL secret.',
+	)
+})
 
 /**
  * AAD context for package-owned webhook HMAC ciphertext. Same endpoint
@@ -301,35 +333,36 @@ export function userWebhookHmacSecretContext(
 	return `user:${userId}:webhook-endpoint:${endpointId}:hmac`
 }
 
-export async function encryptWebhookHmacSecret(
+export const encryptWebhookHmacSecret = Effect.fn(
+	'secrets-crypto.encryptWebhookHmacSecret',
+)(function* (
 	env: Pick<Env, 'SECRET_STORE_KEY'>,
 	value: string,
 	context: string,
 ) {
-	return encryptWithKey(
+	return yield* encryptWithKey(
 		env.SECRET_STORE_KEY,
 		webhookHmacSecretPurpose,
 		context,
 		value,
 	)
-}
+})
 
-export async function decryptWebhookHmacSecret(
+export const decryptWebhookHmacSecret = Effect.fn(
+	'secrets-crypto.decryptWebhookHmacSecret',
+)(function* (
 	env: Pick<Env, 'SECRET_STORE_KEY'>,
 	payload: string,
 	context: string,
 ) {
-	try {
-		return await decryptWithKey(
-			env.SECRET_STORE_KEY,
-			webhookHmacSecretPurpose,
-			context,
-			payload,
-		)
-	} catch {
-		throw new Error('Unable to decrypt webhook HMAC secret.')
-	}
-}
+	return yield* decryptWithFriendlyError(
+		env.SECRET_STORE_KEY,
+		webhookHmacSecretPurpose,
+		context,
+		payload,
+		'Unable to decrypt webhook HMAC secret.',
+	)
+})
 
 /** AAD context for an MCP event subscription signing secret ciphertext. */
 export function userMcpEventSubscriptionSecretContext(
@@ -339,35 +372,36 @@ export function userMcpEventSubscriptionSecretContext(
 	return `user:${userId}:mcp-event-subscription:${subscriptionId}`
 }
 
-export async function encryptMcpEventSubscriptionSecret(
+export const encryptMcpEventSubscriptionSecret = Effect.fn(
+	'secrets-crypto.encryptMcpEventSubscriptionSecret',
+)(function* (
 	env: Pick<Env, 'SECRET_STORE_KEY'>,
 	value: string,
 	context: string,
 ) {
-	return encryptWithKey(
+	return yield* encryptWithKey(
 		env.SECRET_STORE_KEY,
 		mcpEventSubscriptionSecretPurpose,
 		context,
 		value,
 	)
-}
+})
 
-export async function decryptMcpEventSubscriptionSecret(
+export const decryptMcpEventSubscriptionSecret = Effect.fn(
+	'secrets-crypto.decryptMcpEventSubscriptionSecret',
+)(function* (
 	env: Pick<Env, 'SECRET_STORE_KEY'>,
 	payload: string,
 	context: string,
 ) {
-	try {
-		return await decryptWithKey(
-			env.SECRET_STORE_KEY,
-			mcpEventSubscriptionSecretPurpose,
-			context,
-			payload,
-		)
-	} catch {
-		throw new Error('Unable to decrypt MCP event subscription secret.')
-	}
-}
+	return yield* decryptWithFriendlyError(
+		env.SECRET_STORE_KEY,
+		mcpEventSubscriptionSecretPurpose,
+		context,
+		payload,
+		'Unable to decrypt MCP event subscription secret.',
+	)
+})
 
 /**
  * AAD context for an MCP server's pre-registered OAuth client secret. The
@@ -378,65 +412,67 @@ export function mcpServerOAuthClientSecretContext(serverId: string) {
 	return `mcp-server:${serverId}:oauth-client`
 }
 
-export async function encryptMcpServerOAuthClientSecret(
+export const encryptMcpServerOAuthClientSecret = Effect.fn(
+	'secrets-crypto.encryptMcpServerOAuthClientSecret',
+)(function* (
 	env: Pick<Env, 'SECRET_STORE_KEY'>,
 	value: string,
 	context: string,
 ) {
-	return encryptWithKey(
+	return yield* encryptWithKey(
 		env.SECRET_STORE_KEY,
 		mcpServerOAuthClientSecretPurpose,
 		context,
 		value,
 	)
-}
+})
 
-export async function decryptMcpServerOAuthClientSecret(
+export const decryptMcpServerOAuthClientSecret = Effect.fn(
+	'secrets-crypto.decryptMcpServerOAuthClientSecret',
+)(function* (
 	env: Pick<Env, 'SECRET_STORE_KEY'>,
 	payload: string,
 	context: string,
 ) {
-	try {
-		return await decryptWithKey(
-			env.SECRET_STORE_KEY,
-			mcpServerOAuthClientSecretPurpose,
-			context,
-			payload,
-		)
-	} catch {
-		throw new Error('Unable to decrypt MCP server OAuth client secret.')
-	}
-}
+	return yield* decryptWithFriendlyError(
+		env.SECRET_STORE_KEY,
+		mcpServerOAuthClientSecretPurpose,
+		context,
+		payload,
+		'Unable to decrypt MCP server OAuth client secret.',
+	)
+})
 
-export async function encryptSecretValue(
+export const encryptSecretValue = Effect.fn(
+	'secrets-crypto.encryptSecretValue',
+)(function* (
 	env: Pick<Env, 'SECRET_STORE_KEY'>,
 	value: string,
 	context: string,
 ) {
-	return encryptWithKey(
+	return yield* encryptWithKey(
 		env.SECRET_STORE_KEY,
 		secretStorePurpose,
 		context,
 		value,
 	)
-}
+})
 
-export async function decryptSecretValue(
+export const decryptSecretValue = Effect.fn(
+	'secrets-crypto.decryptSecretValue',
+)(function* (
 	env: Pick<Env, 'SECRET_STORE_KEY'>,
 	payload: string,
 	context: string,
 ) {
-	try {
-		return await decryptWithKey(
-			env.SECRET_STORE_KEY,
-			secretStorePurpose,
-			context,
-			payload,
-		)
-	} catch {
-		throw new Error('Unable to decrypt secret value.')
-	}
-}
+	return yield* decryptWithFriendlyError(
+		env.SECRET_STORE_KEY,
+		secretStorePurpose,
+		context,
+		payload,
+		'Unable to decrypt secret value.',
+	)
+})
 
 /** AAD context for a login session: its credential and revision. */
 export function loginCredentialSessionContext(input: {
@@ -447,66 +483,71 @@ export function loginCredentialSessionContext(input: {
 	return `user:${input.ownerId}:login-session:${input.credentialId}:${input.revision}`
 }
 
-export async function encryptLoginCredentialSession(
+export const encryptLoginCredentialSession = Effect.fn(
+	'secrets-crypto.encryptLoginCredentialSession',
+)(function* (
 	env: Pick<Env, 'SECRET_STORE_KEY'>,
 	value: string,
 	context: string,
 ) {
-	return encryptWithKey(
+	return yield* encryptWithKey(
 		env.SECRET_STORE_KEY,
 		loginCredentialSessionPurpose,
 		context,
 		value,
 	)
-}
+})
 
-export async function decryptLoginCredentialSession(
+export const decryptLoginCredentialSession = Effect.fn(
+	'secrets-crypto.decryptLoginCredentialSession',
+)(function* (
 	env: Pick<Env, 'SECRET_STORE_KEY'>,
 	payload: string,
 	context: string,
 ) {
-	try {
-		return await decryptWithKey(
-			env.SECRET_STORE_KEY,
-			loginCredentialSessionPurpose,
-			context,
-			payload,
-		)
-	} catch {
-		throw new Error('Unable to decrypt login session.')
-	}
-}
+	return yield* decryptWithFriendlyError(
+		env.SECRET_STORE_KEY,
+		loginCredentialSessionPurpose,
+		context,
+		payload,
+		'Unable to decrypt login session.',
+	)
+})
 
 // File sharing state is platform-owned, not an organization credential. A
 // distinct purpose keeps these ciphertexts out of the secret resolver lane.
 type FileSharePayload = 'public-link' | 'copy-plan' | 'asset-url'
-export function sealFileShareValue(
+export const sealFileShareValue = Effect.fn(
+	'secrets-crypto.sealFileShareValue',
+)(function* (
 	env: Pick<Env, 'SECRET_STORE_KEY'>,
 	purpose: FileSharePayload,
 	context: string,
 	value: string,
 ) {
-	return encryptWithKey(
+	return yield* encryptWithKey(
 		env.SECRET_STORE_KEY,
 		`file-share-${purpose}`,
 		context,
 		value,
 	)
-}
+})
 
-export function openFileShareValue(
+export const openFileShareValue = Effect.fn(
+	'secrets-crypto.openFileShareValue',
+)(function* (
 	env: Pick<Env, 'SECRET_STORE_KEY'>,
 	purpose: FileSharePayload,
 	context: string,
 	ciphertext: string,
 ) {
-	return decryptWithKey(
+	return yield* decryptWithKey(
 		env.SECRET_STORE_KEY,
 		`file-share-${purpose}`,
 		context,
 		ciphertext,
 	)
-}
+})
 
 /**
  * Platform-owned bearer material at rest (not organization credentials). Each
@@ -519,39 +560,44 @@ export type PlatformSecretPurpose =
 	| 'guest-claim-code'
 	| 'integration-device-session'
 
-export function sealPlatformSecret(
+const requirePlatformKey = (
+	env: Pick<Env, 'SECRET_STORE_KEY'>,
+): Effect.Effect<string, Error> =>
+	env.SECRET_STORE_KEY
+		? Effect.succeed(env.SECRET_STORE_KEY)
+		: Effect.fail(new Error('SECRET_STORE_KEY is not configured.'))
+
+export const sealPlatformSecret = Effect.fn(
+	'secrets-crypto.sealPlatformSecret',
+)(function* (
 	env: Pick<Env, 'SECRET_STORE_KEY'>,
 	purpose: PlatformSecretPurpose,
 	context: string,
 	value: string,
 ) {
-	return encryptWithKey(requirePlatformKey(env), purpose, context, value)
-}
+	const key = yield* requirePlatformKey(env)
+	return yield* encryptWithKey(key, purpose, context, value)
+})
 
-function requirePlatformKey(env: Pick<Env, 'SECRET_STORE_KEY'>) {
-	if (!env.SECRET_STORE_KEY) {
-		throw new Error('SECRET_STORE_KEY is not configured.')
-	}
-	return env.SECRET_STORE_KEY
-}
-
-export async function openPlatformSecret(
+export const openPlatformSecret = Effect.fn(
+	'secrets-crypto.openPlatformSecret',
+)(function* (
 	env: Pick<Env, 'SECRET_STORE_KEY'>,
 	purpose: PlatformSecretPurpose,
 	context: string,
 	payload: string,
 ) {
-	try {
-		return await decryptWithKey(
-			requirePlatformKey(env),
-			purpose,
-			context,
-			payload,
-		)
-	} catch {
-		throw new Error('Unable to decrypt platform secret.')
-	}
-}
+	const key = yield* requirePlatformKey(env).pipe(
+		Effect.mapError(() => new Error('Unable to decrypt platform secret.')),
+	)
+	return yield* decryptWithFriendlyError(
+		key,
+		purpose,
+		context,
+		payload,
+		'Unable to decrypt platform secret.',
+	)
+})
 
 /** Shape check only: `v2.<iv>.<ciphertext>`. Opening still verifies the AAD. */
 export function isSealedSecretPayload(value: unknown): value is string {
