@@ -1,12 +1,10 @@
 /**
  * Who a package app acts as (ADRs 0068 and 0104).
  *
- * The app acts as its last publisher: through their derived profile with
- * profiles enabled, or directly otherwise. Nobody picks someone else. With no
- * known publisher, a personal-org app acts as the org owner while profiles are
- * off for them, and fails closed once they are on. The cached
- * resolver checks for a live account and an org role. Missing authority
- * returns an owner-facing error.
+ * The app acts as its last publisher, through their derived profile. Nobody
+ * picks someone else, and an app with no known publisher fails closed. The
+ * cached resolver checks for a live account, an org role, and a ready
+ * profile. Missing authority returns an owner-facing error.
  */
 import {
 	personIdFromStored,
@@ -31,7 +29,6 @@ import {
 	loadOrgBindingForOrg,
 	loadOrgBindingForPerson,
 } from '#worker/orgs/repo.ts'
-import { isProfilesEnabledFor } from '#worker/profiles/flag.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import { loadPackageAppProfile } from './package-app-profile.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
@@ -63,7 +60,7 @@ export type PackageAppAuthorityScope = {
 }
 
 /** Where the runs-as person came from. */
-export type PackageAppRunsAsSource = 'publisher' | 'personal-org'
+export type PackageAppRunsAsSource = 'publisher'
 
 export type PackageAppRunsAs =
 	| {
@@ -156,19 +153,10 @@ export async function loadPackageAppRunsAs(input: {
 	})
 }
 
-type Candidate = {
-	personId: string
-	source: PackageAppRunsAsSource
-	/** Set when the app acts as its hidden profile (ADR 0104). */
-	profiled?: true
-	/** The last publisher, whose flag decides whether the app has a profile. */
-	publisherId?: string
-}
-
-async function resolveCandidate(
+async function resolvePublisher(
 	db: D1Database,
 	scope: PackageAppAuthorityScope,
-): Promise<Candidate | null> {
+): Promise<string | null> {
 	const row = await db
 		.prepare(
 			`SELECT published_by_person_id FROM package_app_authority
@@ -176,58 +164,19 @@ async function resolveCandidate(
 		)
 		.bind(scope.packageId, scope.orgId)
 		.first<{ published_by_person_id: string | null }>()
-	const publisher = row?.published_by_person_id?.trim()
-	// Behind the profiles flag the app acts as its publisher's derived
-	// profile, never as a personal-org fallback.
-	if (publisher && (await isProfilesEnabledFor(db, publisher, scope.orgId))) {
-		return { personId: publisher, source: 'publisher', profiled: true }
-	}
-	// An unknown publisher clears `published_by_person_id`, so a personal org
-	// still falls through to its owner (its only person) and a team org fails
-	// closed.
-	if (publisher) {
-		return { personId: publisher, source: 'publisher', publisherId: publisher }
-	}
-	const personal = await db
-		.prepare(
-			`SELECT stable_user_id FROM users
-			 WHERE (personal_org_id = ? OR stable_user_id = ?)${andLiveDeletedAtSql()}
-			 LIMIT 1`,
-		)
-		.bind(scope.orgId, scope.orgId)
-		.first<{ stable_user_id: string }>()
-	if (personal?.stable_user_id) {
-		return { personId: personal.stable_user_id, source: 'personal-org' }
-	}
-	return null
+	return row?.published_by_person_id?.trim() || null
 }
 
 async function resolveRunsAs(
 	db: D1Database,
 	scope: PackageAppAuthorityScope,
 ): Promise<PackageAppRunsAs> {
-	const candidate = await resolveCandidate(db, scope)
-	if (!candidate) {
+	const publisher = await resolvePublisher(db, scope)
+	if (!publisher) {
 		return {
 			status: 'unavailable',
 			reason: 'not-set',
 			message: packageAppRunsAsUnavailableMessages['not-set'],
-		}
-	}
-	// With profiles on, an app with no known publisher has no profile to act
-	// as, and never falls back to a chosen person or a personal-org owner.
-	if (
-		!candidate.profiled &&
-		(await isProfilesEnabledFor(
-			db,
-			candidate.publisherId ?? candidate.personId,
-			scope.orgId,
-		))
-	) {
-		return {
-			status: 'unavailable',
-			reason: 'profile-unavailable',
-			message: packageAppRunsAsUnavailableMessages['profile-unavailable'],
 		}
 	}
 	const person = await db
@@ -238,7 +187,7 @@ async function resolveRunsAs(
 			   AND deleting_at IS NULL${andLiveDeletedAtSql()}
 			 LIMIT 1`,
 		)
-		.bind(candidate.personId)
+		.bind(publisher)
 		.first<{
 			stable_user_id: string
 			username: string | null
@@ -257,15 +206,13 @@ async function resolveRunsAs(
 	}
 	const personId = personIdFromStored(person.stable_user_id)
 	const username = person.username ?? ''
-	const profile = candidate.profiled
-		? await loadPackageAppProfile({
-				db,
-				orgId: scope.orgId,
-				packageId: scope.packageId,
-				publisherId: person.stable_user_id,
-			})
-		: null
-	if (profile && profile.status !== 'ready') {
+	const profile = await loadPackageAppProfile({
+		db,
+		orgId: scope.orgId,
+		packageId: scope.packageId,
+		publisherId: person.stable_user_id,
+	})
+	if (profile.status !== 'ready') {
 		return {
 			status: 'unavailable',
 			reason: 'profile-unavailable',
@@ -275,7 +222,7 @@ async function resolveRunsAs(
 	return {
 		status: 'ready',
 		personId,
-		source: candidate.source,
+		source: 'publisher',
 		role: binding.role,
 		email: person.email ?? '',
 		username,
@@ -284,13 +231,9 @@ async function resolveRunsAs(
 			user: { userId: personId, username: username || undefined },
 			source: { kind: 'package-app' },
 			orgBinding: binding,
-			...(profile?.status === 'ready'
-				? {
-						profileId: profile.profileId,
-						profileChain: profile.chain,
-						profileOrgId: scope.orgId,
-					}
-				: {}),
+			profileId: profile.profileId,
+			profileChain: profile.chain,
+			profileOrgId: scope.orgId,
 		}),
 	}
 }

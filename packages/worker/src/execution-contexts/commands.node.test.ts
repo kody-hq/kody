@@ -39,10 +39,6 @@ const published = vi.hoisted(() => ({
 	machine: new Map<string, Record<string, unknown>>(),
 }))
 
-vi.mock('#worker/profiles/flag.ts', () => ({
-	isProfilesEnabledFor: async () => true,
-}))
-
 vi.mock('#worker/repo/published-source.ts', () => ({
 	loadPublishedEntityManifest: async (input: {
 		sourceId: string

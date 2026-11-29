@@ -451,14 +451,14 @@ test('setFeatureFlagUserOverrides writes paired keys atomically', async () => {
 			updatedBy: 7,
 		},
 		{
-			key: 'profiles',
+			key: 'execution-contexts',
 			userId: 7,
 			enabled: true,
 			updatedBy: 7,
 		},
 	])
 	expect(await enabledFor(db, [7], 'mcp-events-extension')).toEqual([true])
-	expect(await enabledFor(db, [7], 'profiles')).toEqual([true])
+	expect(await enabledFor(db, [7], 'execution-contexts')).toEqual([true])
 
 	const originalPrepare = db.prepare.bind(db)
 	let overrideRuns = 0
@@ -501,7 +501,7 @@ test('setFeatureFlagUserOverrides writes paired keys atomically', async () => {
 	expect(db.overrides.has('demo-indicator:7')).toBe(false)
 	expect(db.overrides.has('mcp-events-extension:7')).toBe(true)
 	expect(await enabledFor(db, [7], 'mcp-events-extension')).toEqual([true])
-	expect(await enabledFor(db, [7], 'profiles')).toEqual([true])
+	expect(await enabledFor(db, [7], 'execution-contexts')).toEqual([true])
 })
 
 test('getFeatureFlagEvaluationsForUser reports assignment sources', async () => {
@@ -584,15 +584,17 @@ test('listFeatureFlagsForAdmin includes registry flags and stale DB-only keys', 
 
 	const listed = await listFeatureFlagsForAdmin(db)
 	const byKey = (key: string) => listed.find((flag) => flag.key === key)
-	const executeMetric = {
-		eventType: 'execute',
-		measure: 'event_count',
-		goal: 'increase',
-	}
 	const registryExpectations: Array<[string, Record<string, unknown>]> = [
 		[
-			'profiles',
-			{ defaultAudience: 'experiments_opt_in', successMetric: executeMetric },
+			'execution-contexts',
+			{
+				defaultAudience: 'experiments_opt_in',
+				successMetric: {
+					eventType: 'dynamic_worker_day',
+					measure: 'event_count',
+					goal: 'decrease',
+				},
+			},
 		],
 		[
 			'demo-indicator',
@@ -756,7 +758,7 @@ test('experiments_opt_in audience requires users.experiments_opt_in; overrides s
 	).rejects.toThrow(/audience must be one of/)
 })
 
-test('profiles first insert without audience uses registry defaultAudience', async () => {
+test('execution-contexts first insert without audience uses registry defaultAudience', async () => {
 	const db = createFeatureFlagsTestDb({
 		users: [
 			{ id: 7, username: 'opted', experiments_opt_in: 1 },
@@ -764,9 +766,14 @@ test('profiles first insert without audience uses registry defaultAudience', asy
 		],
 	})
 
-	await setGlobal(db, true, { key: 'profiles' })
-	expect(db.globals.get('profiles')?.audience).toBe('experiments_opt_in')
-	expect(await enabledFor(db, [7, 8], 'profiles')).toEqual([true, false])
+	await setGlobal(db, true, { key: 'execution-contexts' })
+	expect(db.globals.get('execution-contexts')?.audience).toBe(
+		'experiments_opt_in',
+	)
+	expect(await enabledFor(db, [7, 8], 'execution-contexts')).toEqual([
+		true,
+		false,
+	])
 })
 
 test('evaluateFeatureFlag reads every layer of a flag in one batch', async () => {

@@ -1,6 +1,6 @@
 # 0104: Package apps act as a hidden profile derived from their publisher
 
-- **Status:** accepted (rolling out behind the `profiles` flag)
+- **Status:** accepted (on for everyone; the `profiles` flag is gone)
 - **Date:** 2026-11-28
 
 ## Context
@@ -65,11 +65,10 @@ Kent decided on 2026-11-28:
    the waiting item.
 9. **No runs-as pick.** The Owner's runs-as pick (`packageAppRunsAsSet`,
    `packageAppRunsAsGet`, and `package_app_authority.runs_as_person_id`) is
-   gone, with or without the flag. An app that had a pick now acts as its
-   publisher and fails closed on what the publisher lacks. To change who an app
-   acts as, publish it again as that person. The column was dropped
-   (migration 0312) after a one-off site-admin report listed the apps that
-   switched.
+   gone. An app that had a pick now acts as its publisher and fails closed on
+   what the publisher lacks. To change who an app acts as, publish it again as
+   that person. The column was dropped (migration 0312) after a one-off
+   site-admin report listed the apps that switched.
 
 ### Why org-level surface grants stay within the ADR 0092 allowlist
 

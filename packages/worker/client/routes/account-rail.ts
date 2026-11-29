@@ -390,16 +390,9 @@ function executionContextsRailItem(
 	}
 }
 
-/**
- * Agent profiles (ADR 0092). Shown with the flag off too, marked as an
- * experiment, so people find the page and its opt-in.
- */
-function profilesRailItem(
-	orgSlug: string | null | undefined,
-	enabled: boolean,
-): AccountRailItem {
+/** Agent profiles (ADR 0092). */
+function profilesRailItem(orgSlug: string | null | undefined): AccountRailItem {
 	return {
-		...(enabled ? {} : { badge: 'Experiment' }),
 		href: orgSectionHref(orgSlug, 'profiles'),
 		id: 'profiles',
 		label: 'Agent profiles',
@@ -537,7 +530,6 @@ function workspaceResourceGroups(
 	orgSlug: string | null | undefined,
 	personal: boolean,
 	executionContexts = false,
-	profiles = false,
 	files = false,
 ): Array<AccountRailGroup> {
 	return [
@@ -599,7 +591,7 @@ function workspaceResourceGroups(
 						]
 					: []),
 				agentsRailItem(orgSlug),
-				profilesRailItem(orgSlug, profiles),
+				profilesRailItem(orgSlug),
 				{
 					href: orgSectionHref(orgSlug, 'skills'),
 					id: 'skills',
@@ -646,8 +638,6 @@ export function workspaceRailGroups(input: {
 	profileUsername?: string | null
 	/** The `execution-contexts` flag is on for the viewer. */
 	executionContexts?: boolean
-	/** The `profiles` flag is on for the viewer. */
-	profiles?: boolean
 	files?: boolean
 }): Array<AccountRailGroup> {
 	const { orgSlug, personal, role } = input
@@ -729,7 +719,6 @@ export function workspaceRailGroups(input: {
 			orgSlug,
 			personal,
 			input.executionContexts,
-			input.profiles,
 			input.files,
 		),
 		{ label: 'Organization', items: organizationItems },

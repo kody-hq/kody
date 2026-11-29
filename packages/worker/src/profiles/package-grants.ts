@@ -5,8 +5,6 @@ import {
 } from '@kody-internal/shared/grant-presets.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
-import { experimentOffMessage } from '#universal/feature-flags/experiments.ts'
-import { isProfilesEnabledFor } from './flag.ts'
 import {
 	maxGrantsPerProfile,
 	profileStatus,
@@ -77,11 +75,8 @@ export async function grantResourceToProfile(input: {
 	const permissions = [...new Set(input.permissions)]
 	const db = env.APP_DB
 	const orgId = request.org.id
-	if (
-		!request.actor ||
-		!(await isProfilesEnabledFor(db, request.actor.userId, orgId))
-	) {
-		throw new McpCallerError(experimentOffMessage('profiles'))
+	if (!request.actor) {
+		throw new McpCallerError('Sharing with a profile needs a signed-in person.')
 	}
 	const chain = await loadProfileChain(db, {
 		orgId,
