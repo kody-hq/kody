@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	readAccountJobsSelectedJobId,
 	loadAccountJobsData,
@@ -55,12 +56,14 @@ export function testAccountJobsApiHandler(env: Env) {
 					throw new Error('killSwitchEnabled must be a boolean.')
 				result =
 					fields.action === 'set_kill_switch'
-						? await setAccountJobKillSwitch({
-								...context,
-								killSwitchEnabled: fields.killSwitchEnabled === true,
-							})
+						? await runEdge(
+								setAccountJobKillSwitch({
+									...context,
+									killSwitchEnabled: fields.killSwitchEnabled === true,
+								}),
+							)
 						: fields.action === 'run_now'
-							? await runAccountJobNow(context)
+							? await runEdge(runAccountJobNow(context))
 							: operationResult({ ok: false, error: 'Invalid action.' }, 400)
 			} catch (error) {
 				result = operationResult(

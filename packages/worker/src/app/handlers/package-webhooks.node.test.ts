@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as webhookReads from '#app/package-webhooks-data.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -193,10 +194,8 @@ async function setup(sessionUsername = 'owner') {
 		SENTRY_ENVIRONMENT: 'test',
 	} as unknown as Env
 	const get = async (params = ownerParams) => {
-		const result = await readPackageWebhooksData(
-			new Request(apiUrl),
-			params,
-			env,
+		const result = await runEdge(
+			readPackageWebhooksData(new Request(apiUrl), params, env),
 		)
 		return result.status === 200
 			? { status: 200, data: result.data }
@@ -217,15 +216,17 @@ async function setup(sessionUsername = 'owner') {
 		},
 		params = ownerParams,
 	) =>
-		operations[body.intent]({
-			env,
-			request: new Request(apiUrl),
-			params,
-			webhookName: body.webhookName,
-			endpointId: body.endpointId,
-			createInstance: body.createInstance,
-			instanceLabel: body.instanceLabel,
-		})
+		runEdge(
+			operations[body.intent]({
+				env,
+				request: new Request(apiUrl),
+				params,
+				webhookName: body.webhookName,
+				endpointId: body.endpointId,
+				createInstance: body.createInstance,
+				instanceLabel: body.instanceLabel,
+			}),
+		)
 	const act = async (
 		intent: keyof typeof operations,
 		webhookName = 'launcher',
@@ -445,24 +446,32 @@ test('package webhook operations reject unknown webhooks, empty names, and anony
 test('native webhook reads share API data and owner-only denials', async () => {
 	const { env, get } = await setup()
 	const request = new Request(apiUrl)
-	const result = await readPackageWebhooksData(request, ownerParams, env)
+	const result = await runEdge(
+		readPackageWebhooksData(request, ownerParams, env),
+	)
 	expect(result.status).toBe(200)
 	if (result.status !== 200) throw new Error('Expected authorized webhook data')
 	expect(result.data).toEqual((await get()).data)
 	expect(result.data).not.toHaveProperty('revealed')
-	expect(await readPackageWebhooksData(request, otherParams, env)).toEqual({
+	expect(
+		await runEdge(readPackageWebhooksData(request, otherParams, env)),
+	).toEqual({
 		status: 404,
 		error: 'Package not found.',
 	})
 	expect(
-		await readPackageWebhooksData(
-			request,
-			{ ...ownerParams, kodyId: 'missing' },
-			env,
+		await runEdge(
+			readPackageWebhooksData(
+				request,
+				{ ...ownerParams, kodyId: 'missing' },
+				env,
+			),
 		),
 	).toEqual({ status: 404, error: 'Package not found.' })
 	mockModule.readAuthenticatedAppUser.mockResolvedValueOnce(null)
-	expect(await readPackageWebhooksData(request, ownerParams, env)).toEqual({
+	expect(
+		await runEdge(readPackageWebhooksData(request, ownerParams, env)),
+	).toEqual({
 		status: 401,
 		error: 'Unauthorized.',
 	})

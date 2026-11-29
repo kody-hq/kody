@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import type * as PackageRegistrySourceModule from '#worker/package-registry/source.ts'
 import {
@@ -72,10 +73,8 @@ async function setup() {
 		})
 	}
 	const list = async () => {
-		const result = await readPackageWebhooksData(
-			new Request(requestUrl),
-			teamParams,
-			fixture.env,
+		const result = await runEdge(
+			readPackageWebhooksData(new Request(requestUrl), teamParams, fixture.env),
 		)
 		return result.status === 200
 			? { status: result.status, body: result.data }
@@ -87,12 +86,14 @@ async function setup() {
 			| typeof rotatePackageWebhook
 			| typeof revealPackageWebhook,
 	) => {
-		const response = await operation({
-			env: fixture.env,
-			request: new Request(requestUrl),
-			params: teamParams,
-			webhookName: 'incoming',
-		})
+		const response = await runEdge(
+			operation({
+				env: fixture.env,
+				request: new Request(requestUrl),
+				params: teamParams,
+				webhookName: 'incoming',
+			}),
+		)
 		return {
 			status: response.status,
 			body: response.data as PackageWebhooksActionPayload & { error?: string },

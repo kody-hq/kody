@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
@@ -35,10 +36,12 @@ async function readDetail(
 	bindings: Env = env,
 	headers?: HeadersInit,
 ) {
-	const detail = await loadAccessibleDocDetail(
-		new Request(`https://kody.example/docs/${slug}`, { headers }),
-		bindings,
-		slug,
+	const detail = await runEdge(
+		loadAccessibleDocDetail(
+			new Request(`https://kody.example/docs/${slug}`, { headers }),
+			bindings,
+			slug,
+		),
 	)
 	return detail?.doc ?? null
 }

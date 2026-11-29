@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import {
@@ -221,7 +222,7 @@ test('owner options keep visibility and package:create for every org shape', asy
 	const expected = await ownersCheckedOneByOne(seed.db)
 	const fresh = await seedOrgs(1)
 	const options = await inRequest(() =>
-		loadRepositoryCreateOptions(caller(fresh.db)),
+		runEdge(loadRepositoryCreateOptions(caller(fresh.db))),
 	)
 	expect(options).toEqual({ ok: true, owners: expected })
 	expect(options).toEqual({
@@ -241,7 +242,7 @@ test('owner options prepare a fixed set of D1 statements however many orgs a per
 		const seed = await seedOrgs(copies)
 		seed.queries.length = 0
 		const options = await inRequest(() =>
-			loadRepositoryCreateOptions(caller(seed.db)),
+			runEdge(loadRepositoryCreateOptions(caller(seed.db))),
 		)
 		expect(options.ok && options.owners).toHaveLength(1 + copies * 4)
 		// Bound lists grow with the orgs; the statements themselves must not.

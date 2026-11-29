@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import {
@@ -16,7 +17,7 @@ export function testAccountMcpOauthClientsApiHandler(env: Env) {
 
 			if (request.method === 'GET') {
 				return operationResult(
-					await loadClientsPayload(env.APP_DB, user.userId),
+					await runEdge(loadClientsPayload(env.APP_DB, user.userId)),
 				)
 			}
 
@@ -37,20 +38,24 @@ export function testAccountMcpOauthClientsApiHandler(env: Env) {
 				(fields.label === undefined || typeof fields.label === 'string') &&
 				(fields.redirectUris === undefined ||
 					typeof fields.redirectUris === 'string')
-					? await createAccountMcpOauthClient({
-							...context,
-							label: typeof fields.label === 'string' ? fields.label : '',
-							redirectUris:
-								typeof fields.redirectUris === 'string'
-									? fields.redirectUris
-									: '',
-						})
+					? await runEdge(
+							createAccountMcpOauthClient({
+								...context,
+								label: typeof fields.label === 'string' ? fields.label : '',
+								redirectUris:
+									typeof fields.redirectUris === 'string'
+										? fields.redirectUris
+										: '',
+							}),
+						)
 					: fields.intent === 'revoke' &&
 						  (fields.id === undefined || typeof fields.id === 'string')
-						? await revokeAccountMcpOauthClient({
-								...context,
-								id: typeof fields.id === 'string' ? fields.id : '',
-							})
+						? await runEdge(
+								revokeAccountMcpOauthClient({
+									...context,
+									id: typeof fields.id === 'string' ? fields.id : '',
+								}),
+							)
 						: operationResult(
 								{ ok: false, error: 'Invalid request body.' },
 								400,

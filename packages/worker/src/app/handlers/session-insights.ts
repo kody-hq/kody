@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { operationResult } from '../operation-result.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import {
@@ -20,24 +23,43 @@ type AppUser = NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
  * The insights Kody staff see, limited to this org: the member's own data,
  * and the whole org for people who can change org settings.
  */
-export async function loadOrgSessionInsightsData(input: {
+export const loadOrgSessionInsightsData = Effect.fn(
+	'session-insights.loadOrgSessionInsightsData',
+)(function* (input: {
 	env: Env
 	user: AppUser
 	org: ManagedOrg
-}): Promise<OrgSessionInsightsLoaderData> {
+}): Effect.fn.Return<OrgSessionInsightsLoaderData, unknown> {
 	const db = input.env.APP_DB
-	const now = new Date()
-	const canSeeOrg = await orgHasPermission(input.env, input.user, 'org:write')
-	const [state, mine, org] = await Promise.all([
-		loadOrgSessionAnalyticsState(db, input.org.id),
-		loadSessionInsights(db, {
-			owner: { orgId: input.org.id, userId: input.user.mcpUser.userId },
-			now,
-		}),
-		canSeeOrg
-			? loadSessionInsights(db, { owner: { orgId: input.org.id }, now })
-			: null,
-	])
+	const now = new Date(yield* Clock.currentTimeMillis)
+	const canSeeOrg = yield* legacy(
+		'session-insights.loadOrgSessionInsightsData.orgHasPermission',
+		() => orgHasPermission(input.env, input.user, 'org:write'),
+	)
+	const [state, mine, org] = yield* Effect.all(
+		[
+			legacy(
+				'session-insights.loadOrgSessionInsightsData.loadOrgSessionAnalyticsState',
+				() => loadOrgSessionAnalyticsState(db, input.org.id),
+			),
+			legacy(
+				'session-insights.loadOrgSessionInsightsData.loadSessionInsights',
+				() =>
+					loadSessionInsights(db, {
+						owner: { orgId: input.org.id, userId: input.user.mcpUser.userId },
+						now,
+					}),
+			),
+			canSeeOrg
+				? legacy(
+						'session-insights.loadOrgSessionInsightsData.loadSessionInsights',
+						() =>
+							loadSessionInsights(db, { owner: { orgId: input.org.id }, now }),
+					)
+				: Effect.sync(() => null),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return {
 		org: {
 			slug: input.org.slug,
@@ -48,9 +70,11 @@ export async function loadOrgSessionInsightsData(input: {
 		mine,
 		organization: org,
 	}
-}
+})
 
-export async function deleteOrganizationSessionInsights(input: {
+export const deleteOrganizationSessionInsights = Effect.fn(
+	'session-insights.deleteOrganizationSessionInsights',
+)(function* (input: {
 	env: Env
 	request: Request
 	user: AppUser
@@ -59,22 +83,36 @@ export async function deleteOrganizationSessionInsights(input: {
 	entry?: SessionInsightsEntryKey
 }) {
 	const { env, request, user } = input
-	const access = await resolveOrgManagementAccess({
-		request,
-		env,
-		user,
-		orgSlug: input.orgSlug,
-		permission: input.scope === 'org' ? 'org:write' : 'org:read',
-	})
+	const access = yield* legacy(
+		'session-insights.deleteOrganizationSessionInsights.resolveOrgManagementAccess',
+		() =>
+			resolveOrgManagementAccess({
+				request,
+				env,
+				user,
+				orgSlug: input.orgSlug,
+				permission: input.scope === 'org' ? 'org:write' : 'org:read',
+			}),
+	)
 	if (!access.ok) {
-		return operationResult({ ok: false, error: access.error }, access.status)
+		return operationResult(
+			{ ok: false as const, error: access.error },
+			access.status,
+		)
 	}
-	const deleted = await deleteSessionInsights(env.APP_DB, {
-		owner:
-			input.scope === 'org'
-				? { orgId: access.org.id }
-				: { orgId: access.org.id, userId: user.mcpUser.userId },
-		...(input.entry ? { entry: input.entry } : {}),
+	const deleted = yield* legacy(
+		'session-insights.deleteOrganizationSessionInsights.deleteSessionInsights',
+		() =>
+			deleteSessionInsights(env.APP_DB, {
+				owner:
+					input.scope === 'org'
+						? { orgId: access.org.id }
+						: { orgId: access.org.id, userId: user.mcpUser.userId },
+				...(input.entry ? { entry: input.entry } : {}),
+			}),
+	)
+	return operationResult({
+		ok: true as const,
+		deletedRows: deleted.deletedRows,
 	})
-	return operationResult({ ok: true, deletedRows: deleted.deletedRows })
-}
+})

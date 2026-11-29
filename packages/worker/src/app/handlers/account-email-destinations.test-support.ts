@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import {
@@ -64,24 +65,32 @@ export function testAccountEmailDestinationsHandler(env: Env) {
 			const context = { request, env, user }
 			const result =
 				input.action === 'add'
-					? await addAccountEmailDestination({
-							...context,
-							email: String(input.email ?? ''),
-						})
-					: input.action === 'resend'
-						? await resendAccountEmailDestination({
+					? await runEdge(
+							addAccountEmailDestination({
 								...context,
-								destinationId: String(input.id ?? ''),
-							})
+								email: String(input.email ?? ''),
+							}),
+						)
+					: input.action === 'resend'
+						? await runEdge(
+								resendAccountEmailDestination({
+									...context,
+									destinationId: String(input.id ?? ''),
+								}),
+							)
 						: input.action === 'setDefault'
-							? await setDefaultAccountEmailDestination({
-									...context,
-									destinationId: String(input.id ?? ''),
-								})
-							: await removeAccountEmailDestination({
-									...context,
-									destinationId: String(input.id ?? ''),
-								})
+							? await runEdge(
+									setDefaultAccountEmailDestination({
+										...context,
+										destinationId: String(input.id ?? ''),
+									}),
+								)
+							: await runEdge(
+									removeAccountEmailDestination({
+										...context,
+										destinationId: String(input.id ?? ''),
+									}),
+								)
 
 			return operationResult(result.data, {
 				status: result.status,

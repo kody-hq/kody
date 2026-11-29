@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readAuthenticatedAppUserForDeletion } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import { deleteAccount } from './account-delete.ts'
@@ -22,12 +23,13 @@ export function testAccountDeleteHandler(env: Env) {
 				)
 			}
 
-			const result = await deleteAccount({ env, request, user, body })
+			const result = await runEdge(deleteAccount({ env, request, user, body }))
 			return operationResult(result.payload, {
 				status: result.status,
-				headers: result.sessionCookie
-					? { 'Set-Cookie': result.sessionCookie }
-					: {},
+				headers:
+					'sessionCookie' in result && result.sessionCookie
+						? { 'Set-Cookie': result.sessionCookie }
+						: {},
 			})
 		},
 	}

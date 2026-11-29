@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -31,7 +33,9 @@ function buildCallerContext(input: {
 	})
 }
 
-export async function setAccountJobKillSwitch(input: {
+export const setAccountJobKillSwitch = Effect.fn(
+	'account-jobs.setAccountJobKillSwitch',
+)(function* (input: {
 	env: Env
 	user: AuthenticatedUser
 	id: string
@@ -39,55 +43,65 @@ export async function setAccountJobKillSwitch(input: {
 	request: Request
 }) {
 	const id = input.id.trim()
-	if (!id) throw new Error('Job id is required.')
+	if (!id) return yield* Effect.fail(new Error('Job id is required.'))
 	const killSwitchEnabled = input.killSwitchEnabled
 	if (typeof killSwitchEnabled !== 'boolean') {
-		throw new Error('killSwitchEnabled must be a boolean.')
+		return yield* Effect.fail(new Error('killSwitchEnabled must be a boolean.'))
 	}
-	await updateJob({
-		env: input.env,
-		callerContext: buildCallerContext(input),
-		body: { id, killSwitchEnabled },
-	})
-	return operationResult({ ok: true, jobId: id, killSwitchEnabled })
-}
-
-export async function runAccountJobNow(input: {
-	env: Env
-	user: AuthenticatedUser
-	id: string
-	request: Request
-}) {
-	const id = input.id.trim()
-	if (!id) throw new Error('Job id is required.')
-	const request = input.user.request
-	await authorize(
-		{ env: input.env, request },
-		'job:execute',
-		orgResource(request, 'job', id),
-	)
-	const result = await runJobNowViaManager({
-		env: input.env,
-		userId: ownerIdFromCaller({
-			request,
-			user: input.user.mcpUser,
+	yield* legacy('account-jobs.setAccountJobKillSwitch.updateJob', () =>
+		updateJob({
+			env: input.env,
+			callerContext: buildCallerContext(input),
+			body: { id, killSwitchEnabled },
 		}),
-		jobId: id,
-		callerContext: buildCallerContext(input),
-	})
-	const contextRun = result.execution.ok
-		? contextRunFrom((result.execution as { result?: unknown }).result)
-		: null
-	return operationResult({
-		ok: true,
-		jobId: id,
-		runNow: {
-			ok: result.execution.ok,
-			error: result.execution.ok ? null : result.execution.error,
-			...(contextRun ? { contextRun } : {}),
-		},
-	})
-}
+	)
+	return operationResult({ ok: true as const, jobId: id, killSwitchEnabled })
+})
+
+export const runAccountJobNow = Effect.fn('account-jobs.runAccountJobNow')(
+	function* (input: {
+		env: Env
+		user: AuthenticatedUser
+		id: string
+		request: Request
+	}) {
+		const id = input.id.trim()
+		if (!id) return yield* Effect.fail(new Error('Job id is required.'))
+		const request = input.user.request
+		yield* legacy('account-jobs.runAccountJobNow.authorize', () =>
+			authorize(
+				{ env: input.env, request },
+				'job:execute',
+				orgResource(request, 'job', id),
+			),
+		)
+		const result = yield* legacy(
+			'account-jobs.runAccountJobNow.runJobNowViaManager',
+			() =>
+				runJobNowViaManager({
+					env: input.env,
+					userId: ownerIdFromCaller({
+						request,
+						user: input.user.mcpUser,
+					}),
+					jobId: id,
+					callerContext: buildCallerContext(input),
+				}),
+		)
+		const contextRun = result.execution.ok
+			? contextRunFrom((result.execution as { result?: unknown }).result)
+			: null
+		return operationResult({
+			ok: true as const,
+			jobId: id,
+			runNow: {
+				ok: result.execution.ok,
+				error: result.execution.ok ? null : result.execution.error,
+				...(contextRun ? { contextRun } : {}),
+			},
+		})
+	},
+)
 
 /** A Run now that handed off to an execution context has not finished yet. */
 function contextRunFrom(value: unknown) {

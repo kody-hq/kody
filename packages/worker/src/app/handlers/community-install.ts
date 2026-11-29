@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { z } from 'zod'
 import { waitUntil } from 'cloudflare:workers'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
@@ -53,7 +56,9 @@ function alreadyInstalledFields(result: {
 function installResult<T>(data: T, status = 200) {
 	return { data, status }
 }
-export async function installWebsiteCommunityPackage(input: {
+export const installWebsiteCommunityPackage = Effect.fn(
+	'community-install.installWebsiteCommunityPackage',
+)(function* (input: {
 	env: Env
 	request: Request
 	user: AuthenticatedAppUser
@@ -63,20 +68,30 @@ export async function installWebsiteCommunityPackage(input: {
 	const { env, request, user, listingId } = input
 	const parsed = communityInstallPostSchema.safeParse(input.body)
 	if (!parsed.success)
-		return installResult({ ok: false, error: 'Invalid request body.' }, 400)
-	const listing = await getCommunityListingById(env.APP_DB, {
-		listingId: listingId,
-		includeDelisted: false,
-	})
+		return installResult(
+			{ ok: false as const, error: 'Invalid request body.' as const },
+			400,
+		)
+	const listing = yield* legacy(
+		'community-install.installWebsiteCommunityPackage.getCommunityListingById',
+		() =>
+			getCommunityListingById(env.APP_DB, {
+				listingId: listingId,
+				includeDelisted: false,
+			}),
+	)
 	if (!listing) {
-		return installResult({ ok: false, error: 'Catalog entry not found.' }, 404)
+		return installResult(
+			{ ok: false as const, error: 'Catalog entry not found.' as const },
+			404,
+		)
 	}
 	// Every listing requires acknowledged: true. The listing page sends
 	// that flag when the viewer presses Fork (or confirms the Fork into dialog).
 	if (parsed.data.acknowledged !== true) {
 		return installResult(
 			{
-				ok: false,
+				ok: false as const,
 				requiresAcknowledgement: true,
 				error: thirdPartyInstallConfirmError,
 			},
@@ -84,76 +99,110 @@ export async function installWebsiteCommunityPackage(input: {
 		)
 	}
 
-	try {
-		const installOwner = await resolveCommunityInstallOwner({
-			env,
-			request,
-			user,
-			orgSlug: parsed.data.org,
-		})
+	return yield* Effect.gen(function* () {
+		const installOwner = yield* legacy(
+			'community-install.installWebsiteCommunityPackage.resolveCommunityInstallOwner',
+			() =>
+				resolveCommunityInstallOwner({
+					env,
+					request,
+					user,
+					orgSlug: parsed.data.org,
+				}),
+		)
 		if (!installOwner.ok) {
 			return installResult(
-				{ ok: false, error: installOwner.error },
+				{ ok: false as const, error: installOwner.error },
 				installOwner.status,
 			)
 		}
 		// Only the body `org` picks another org; URL params and the last-org
 		// cookie never redirect an install away from the personal org.
 		const installOwnerId = installOwner.ownerId
-		const expectedPackageScope = await getPackageScopeByUserId(
-			env.APP_DB,
-			installOwnerId,
+		const expectedPackageScope = yield* legacy(
+			'community-install.installWebsiteCommunityPackage.getPackageScopeByUserId',
+			() => getPackageScopeByUserId(env.APP_DB, installOwnerId),
 		)
 		let expectedPinnedCommit = listing.pinnedCommit
 		if (listing.sourceId) {
-			const [source, isStarter] = await Promise.all([
-				getEntitySourceById(env.APP_DB, listing.sourceId),
-				isAppStarterPackage(env.APP_DB, listing.packageId),
-			])
+			const [source, isStarter] = yield* Effect.all(
+				[
+					legacy(
+						'community-install.installWebsiteCommunityPackage.getEntitySourceById',
+						() => getEntitySourceById(env.APP_DB, listing.sourceId),
+					),
+					legacy(
+						'community-install.installWebsiteCommunityPackage.isAppStarterPackage',
+						() => isAppStarterPackage(env.APP_DB, listing.packageId),
+					),
+				],
+				{ concurrency: 'unbounded' },
+			)
 			if (source && isStarter) {
 				// Starter forks copy the published revision that passed the checks.
 				expectedPinnedCommit = source.published_commit || listing.pinnedCommit
 			} else if (source?.repo_id) {
-				try {
-					const head = await resolveArtifactSourceHead(env, source.repo_id)
+				yield* Effect.gen(function* () {
+					const head = yield* legacy(
+						'community-install.installWebsiteCommunityPackage.resolveArtifactSourceHead',
+						() => resolveArtifactSourceHead(env, source.repo_id),
+					)
 					if (head.commit) expectedPinnedCommit = head.commit
-				} catch {
-					// Fall back to the listing pin when HEAD cannot be read.
-				}
+				}).pipe(
+					Effect.catchCause((cause) =>
+						Effect.gen(function* () {
+							if (Cause.hasInterrupts(cause))
+								return yield* Effect.failCause(cause)
+							// Fall back to the listing pin when HEAD cannot be read.
+						}),
+					),
+				)
 			}
 		}
-		const result = await installCommunityListing({
-			env,
-			baseUrl: getAppBaseUrl({ env, requestUrl: request.url }),
-			userId: installOwnerId,
-			followerOrgId: installOwnerId,
-			creatorUserId: user.mcpUser.userId,
-			userEmail: entitlementEmailForOwner(
-				{ user: { ...user.mcpUser, email: user.email } },
-				installOwnerId,
-			),
-			expectedPackageScope,
-			listingId: listing.id,
-			kodyId: parsed.data.kody_id,
-			// Bind the install to origin HEAD (the commit the fork copies)
-			// so a concurrent push cannot activate content the user never saw.
-			expectedPinnedCommit,
-			// Search-index upsert can run after the install response; without
-			// waitUntil it stretches one-click / onboarding latency.
-			waitUntil,
-		})
+		const result = yield* legacy(
+			'community-install.installWebsiteCommunityPackage.installCommunityListing',
+			() =>
+				installCommunityListing({
+					env,
+					baseUrl: getAppBaseUrl({ env, requestUrl: request.url }),
+					userId: installOwnerId,
+					followerOrgId: installOwnerId,
+					creatorUserId: user.mcpUser.userId,
+					userEmail: entitlementEmailForOwner(
+						{ user: { ...user.mcpUser, email: user.email } },
+						installOwnerId,
+					),
+					expectedPackageScope,
+					listingId: listing.id,
+					kodyId: parsed.data.kody_id,
+					// Bind the install to origin HEAD (the commit the fork copies)
+					// so a concurrent push cannot activate content the user never saw.
+					expectedPinnedCommit,
+					// Search-index upsert can run after the install response; without
+					// waitUntil it stretches one-click / onboarding latency.
+					waitUntil,
+				}),
+		)
 		return installResultPayload(result)
-	} catch (error) {
-		return installErrorResult(error)
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				return installErrorResult(error)
+			}),
+		),
+	)
+})
 
 /**
  * Website Fork for a package the viewer may read that has no listing
  * (private or never listed). Same install flow and responses as a listing;
  * a viewer without package:read gets the same 404 as a missing package.
  */
-export async function installWebsitePrivatePackageFork(input: {
+export const installWebsitePrivatePackageFork = Effect.fn(
+	'community-install.installWebsitePrivatePackageFork',
+)(function* (input: {
 	env: Env
 	request: Request
 	user: AuthenticatedAppUser
@@ -164,67 +213,92 @@ export async function installWebsitePrivatePackageFork(input: {
 	const { env, request, user } = input
 	const parsed = communityInstallPostSchema.safeParse(input.body)
 	if (!parsed.success)
-		return installResult({ ok: false, error: 'Invalid request body.' }, 400)
+		return installResult(
+			{ ok: false as const, error: 'Invalid request body.' as const },
+			400,
+		)
 	const notFound = installResult(
 		{ ok: false, error: privatePackageForkNotFoundMessage },
 		404,
 	)
-	const sourcePackage = await resolvePackageForkSource(env, {
-		ownerHandle: input.ownerHandle,
-		kodyId: input.kodyId,
-	})
+	const sourcePackage = yield* legacy(
+		'community-install.installWebsitePrivatePackageFork.resolvePackageForkSource',
+		() =>
+			resolvePackageForkSource(env, {
+				ownerHandle: input.ownerHandle,
+				kodyId: input.kodyId,
+			}),
+	)
 	if (!sourcePackage) return notFound
-	const readable = await loadReadablePrivateForkSource({
-		env,
-		reader: user.mcpUser,
-		sourcePackage,
-	})
+	const readable = yield* legacy(
+		'community-install.installWebsitePrivatePackageFork.loadReadablePrivateForkSource',
+		() =>
+			loadReadablePrivateForkSource({
+				env,
+				reader: user.mcpUser,
+				sourcePackage,
+			}),
+	)
 	if (!readable) return notFound
-	try {
-		const installOwner = await resolveCommunityInstallOwner({
-			env,
-			request,
-			user,
-			orgSlug: parsed.data.org,
-		})
+	return yield* Effect.gen(function* () {
+		const installOwner = yield* legacy(
+			'community-install.installWebsitePrivatePackageFork.resolveCommunityInstallOwner',
+			() =>
+				resolveCommunityInstallOwner({
+					env,
+					request,
+					user,
+					orgSlug: parsed.data.org,
+				}),
+		)
 		if (!installOwner.ok) {
 			return installResult(
-				{ ok: false, error: installOwner.error },
+				{ ok: false as const, error: installOwner.error },
 				installOwner.status,
 			)
 		}
 		const installOwnerId = installOwner.ownerId
-		const expectedPackageScope = await getPackageScopeByUserId(
-			env.APP_DB,
-			installOwnerId,
+		const expectedPackageScope = yield* legacy(
+			'community-install.installWebsitePrivatePackageFork.getPackageScopeByUserId',
+			() => getPackageScopeByUserId(env.APP_DB, installOwnerId),
 		)
-		const result = await installPrivatePackageFork({
-			env,
-			baseUrl: getAppBaseUrl({ env, requestUrl: request.url }),
-			userId: installOwnerId,
-			followerOrgId: installOwnerId,
-			creatorUserId: user.mcpUser.userId,
-			userEmail: entitlementEmailForOwner(
-				{ user: { ...user.mcpUser, email: user.email } },
-				installOwnerId,
-			),
-			expectedPackageScope,
-			sourcePackage,
-			reader: user.mcpUser,
-			kodyId: parsed.data.kody_id,
-			waitUntil,
-		})
+		const result = yield* legacy(
+			'community-install.installWebsitePrivatePackageFork.installPrivatePackageFork',
+			() =>
+				installPrivatePackageFork({
+					env,
+					baseUrl: getAppBaseUrl({ env, requestUrl: request.url }),
+					userId: installOwnerId,
+					followerOrgId: installOwnerId,
+					creatorUserId: user.mcpUser.userId,
+					userEmail: entitlementEmailForOwner(
+						{ user: { ...user.mcpUser, email: user.email } },
+						installOwnerId,
+					),
+					expectedPackageScope,
+					sourcePackage,
+					reader: user.mcpUser,
+					kodyId: parsed.data.kody_id,
+					waitUntil,
+				}),
+		)
 		return installResultPayload(result)
-	} catch (error) {
-		if (
-			error instanceof CommunityActionError &&
-			error.message === privatePackageForkNotFoundMessage
-		) {
-			return notFound
-		}
-		return installErrorResult(error)
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				if (
+					error instanceof CommunityActionError &&
+					error.message === privatePackageForkNotFoundMessage
+				) {
+					return notFound
+				}
+				return installErrorResult(error)
+			}),
+		),
+	)
+})
 
 function installResultPayload(
 	result: Awaited<ReturnType<typeof installCommunityListing>>,

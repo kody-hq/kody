@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -92,21 +93,23 @@ function installed(kodyId: string, overrides: Record<string, unknown> = {}) {
 
 test('community install POST enforces gates and maps install outcomes', async () => {
 	const post = async (body: unknown = { acknowledged: true }) => {
-		const response = await installWebsiteCommunityPackage({
-			env,
-			user: await mockModule.readAuthenticatedAppUser(),
-			request: new Request(
-				'https://example.com/community/listing-1/install.json',
-				{
-					method: 'POST',
-					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify(body),
-				},
-			),
-			listingId: 'listing-1',
-			body,
-			url: new URL('https://example.com/community/listing-1/install.json'),
-		} as never)
+		const response = await runEdge(
+			installWebsiteCommunityPackage({
+				env,
+				user: await mockModule.readAuthenticatedAppUser(),
+				request: new Request(
+					'https://example.com/community/listing-1/install.json',
+					{
+						method: 'POST',
+						headers: { 'Content-Type': 'application/json' },
+						body: JSON.stringify(body),
+					},
+				),
+				listingId: 'listing-1',
+				body,
+				url: new URL('https://example.com/community/listing-1/install.json'),
+			} as never),
+		)
 		return {
 			status: response.status,
 			payload: response.data as Record<string, unknown>,
@@ -309,16 +312,18 @@ test('community install uses the personal org despite a leftover team cookie or 
 		listing('listing-1', '@someone/demo'),
 	)
 	mockModule.installCommunityListing.mockResolvedValue(installed('demo'))
-	const result = await installWebsiteCommunityPackage({
-		env,
-		user: await mockModule.readAuthenticatedAppUser(),
-		request: new Request('https://example.com/_serverFn/install?org=acme', {
-			method: 'POST',
-			headers: { Cookie: 'kody_last_org=acme' },
+	const result = await runEdge(
+		installWebsiteCommunityPackage({
+			env,
+			user: await mockModule.readAuthenticatedAppUser(),
+			request: new Request('https://example.com/_serverFn/install?org=acme', {
+				method: 'POST',
+				headers: { Cookie: 'kody_last_org=acme' },
+			}),
+			listingId: 'listing-1',
+			body: { acknowledged: true },
 		}),
-		listingId: 'listing-1',
-		body: { acknowledged: true },
-	})
+	)
 	expect(result.status).toBe(200)
 	expect(mockModule.getPackageScopeByUserId).toHaveBeenCalledWith(
 		env.APP_DB,
@@ -358,16 +363,18 @@ describe('community install `org` param', () => {
 		)
 		mockModule.installCommunityListing.mockReset()
 		mockModule.installCommunityListing.mockResolvedValue(installed('demo'))
-		return installWebsiteCommunityPackage({
-			env,
-			user: await mockModule.readAuthenticatedAppUser(),
-			request: new Request(
-				'https://example.com/community/listing-1/install.json',
-				{ method: 'POST' },
-			),
-			listingId: 'listing-1',
-			body: { acknowledged: true, ...body },
-		})
+		return runEdge(
+			installWebsiteCommunityPackage({
+				env,
+				user: await mockModule.readAuthenticatedAppUser(),
+				request: new Request(
+					'https://example.com/community/listing-1/install.json',
+					{ method: 'POST' },
+				),
+				listingId: 'listing-1',
+				body: { acknowledged: true, ...body },
+			}),
+		)
 	}
 
 	test('an org where the viewer may create packages receives the fork', async () => {

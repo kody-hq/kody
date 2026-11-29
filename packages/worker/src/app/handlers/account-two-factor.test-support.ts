@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { z } from 'zod'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
@@ -18,7 +19,7 @@ export function testAccountTwoFactorApiHandler(env: Env) {
 
 			if (request.method === 'GET') {
 				return operationResult(
-					await loadTwoFactorStatus(env.APP_DB, user.userId),
+					await runEdge(loadTwoFactorStatus(env.APP_DB, user.userId)),
 				)
 			}
 
@@ -35,23 +36,27 @@ export function testAccountTwoFactorApiHandler(env: Env) {
 			const result = await (async () => {
 				switch (body?.intent) {
 					case 'setup':
-						return startAccountTwoFactorSetup({ env, request, user })
+						return runEdge(startAccountTwoFactorSetup({ env, request, user }))
 					case 'confirm':
-						return confirmAccountTwoFactorSetup({
-							env,
-							request,
-							user,
-							code: typeof body.code === 'string' ? body.code : '',
-						})
+						return runEdge(
+							confirmAccountTwoFactorSetup({
+								env,
+								request,
+								user,
+								code: typeof body.code === 'string' ? body.code : '',
+							}),
+						)
 					case 'cancel':
-						return cancelAccountTwoFactorSetup({ env, request, user })
+						return runEdge(cancelAccountTwoFactorSetup({ env, request, user }))
 					case 'disable':
-						return disableAccountTwoFactor({
-							env,
-							request,
-							user,
-							code: typeof body.code === 'string' ? body.code : '',
-						})
+						return runEdge(
+							disableAccountTwoFactor({
+								env,
+								request,
+								user,
+								code: typeof body.code === 'string' ? body.code : '',
+							}),
+						)
 					default:
 						throw new Error('Unsupported security fixture intent')
 				}

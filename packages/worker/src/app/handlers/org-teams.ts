@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { endMemberExecutionContextLeases } from '#worker/execution-contexts/service.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
@@ -94,53 +98,74 @@ function toTeamInviteLinkView(
 	]
 }
 
-export async function loadOrgTeamsData(input: {
-	env: Env
-	user: Parameters<typeof orgHasPermission>[1]
-	org: ManagedOrg
-}): Promise<OrgTeamsLoaderData> {
-	const canManage =
-		!input.org.personal &&
-		(await orgHasPermission(input.env, input.user, 'team:write'))
-	const canRemoveMembers = canManage
-	// A team link also adds the person to the org, so it needs both.
-	const canCreateInviteLinks =
-		canManage && (await orgHasPermission(input.env, input.user, 'member:write'))
-	const [teams, orgMembers, inviteLinks] = await Promise.all([
-		listTeamsWithMembers(input.env.APP_DB, input.org.id),
-		canManage
-			? listOrgMembers(input.env.APP_DB, input.org.id)
-			: Promise.resolve([]),
-		canCreateInviteLinks
-			? listActiveOrgInviteLinks(
-					input.env.APP_DB,
-					input.org.id,
-					new Date().toISOString(),
-					{ kind: 'team' },
-				)
-			: Promise.resolve([]),
-	])
-	const teamNames = new Map(teams.map((team) => [team.id, team.name]))
-	return {
-		ok: true,
-		org: input.org,
-		teams: teams.map((team): OrgTeamView => ({
-			id: team.id,
-			slug: team.slug,
-			name: team.name,
-			description: team.description,
-			memberCount: team.memberCount,
-			members: team.members.map(toTeamMemberView),
-		})),
-		orgMembers: orgMembers.map(toOrgMemberView),
-		canManage,
-		canRemoveMembers,
-		canCreateInviteLinks,
-		inviteLinks: inviteLinks.flatMap((link) =>
-			toTeamInviteLinkView(link, teamNames),
-		),
-	}
-}
+export const loadOrgTeamsData = Effect.fn('org-teams.loadOrgTeamsData')(
+	function* (input: {
+		env: Env
+		user: Parameters<typeof orgHasPermission>[1]
+		org: ManagedOrg
+	}): Effect.fn.Return<OrgTeamsLoaderData, unknown> {
+		const canManage =
+			!input.org.personal &&
+			(yield* legacy('org-teams.loadOrgTeamsData.orgHasPermission', () =>
+				orgHasPermission(input.env, input.user, 'team:write'),
+			))
+		const canRemoveMembers = canManage
+		// A team link also adds the person to the org, so it needs both.
+		const canCreateInviteLinks =
+			canManage &&
+			(yield* legacy('org-teams.loadOrgTeamsData.orgHasPermission', () =>
+				orgHasPermission(input.env, input.user, 'member:write'),
+			))
+		const [teams, orgMembers, inviteLinks] = yield* Effect.all(
+			[
+				legacy('org-teams.loadOrgTeamsData.listTeamsWithMembers', () =>
+					listTeamsWithMembers(input.env.APP_DB, input.org.id),
+				),
+				canManage
+					? legacy('org-teams.loadOrgTeamsData.listOrgMembers', () =>
+							listOrgMembers(input.env.APP_DB, input.org.id),
+						)
+					: Effect.succeed([]),
+				canCreateInviteLinks
+					? Effect.gen(function* () {
+							const argument1 = new Date(yield* Clock.currentTimeMillis)
+							return yield* legacy(
+								'org-teams.loadOrgTeamsData.listActiveOrgInviteLinks',
+								() =>
+									listActiveOrgInviteLinks(
+										input.env.APP_DB,
+										input.org.id,
+										argument1.toISOString(),
+										{ kind: 'team' },
+									),
+							)
+						})
+					: Effect.succeed([]),
+			],
+			{ concurrency: 'unbounded' },
+		)
+		const teamNames = new Map(teams.map((team) => [team.id, team.name]))
+		return {
+			ok: true as const,
+			org: input.org,
+			teams: teams.map((team): OrgTeamView => ({
+				id: team.id,
+				slug: team.slug,
+				name: team.name,
+				description: team.description,
+				memberCount: team.memberCount,
+				members: team.members.map(toTeamMemberView),
+			})),
+			orgMembers: orgMembers.map(toOrgMemberView),
+			canManage,
+			canRemoveMembers,
+			canCreateInviteLinks,
+			inviteLinks: inviteLinks.flatMap((link) =>
+				toTeamInviteLinkView(link, teamNames),
+			),
+		}
+	},
+)
 
 export function personalOrgTeamWriteResponse() {
 	return operationResult(
@@ -153,7 +178,9 @@ export function personalOrgTeamWriteResponse() {
 	)
 }
 
-export async function createOrganizationTeam({
+export const createOrganizationTeam = Effect.fn(
+	'org-teams.createOrganizationTeam',
+)(function* ({
 	request,
 	env,
 	user,
@@ -168,15 +195,22 @@ export async function createOrganizationTeam({
 	description?: unknown
 	orgSlug?: string
 }) {
-	const access = await resolveOrgManagementAccess({
-		request,
-		orgSlug,
-		env,
-		user,
-		permission: 'team:write',
-	})
+	const access = yield* legacy(
+		'org-teams.createOrganizationTeam.resolveOrgManagementAccess',
+		() =>
+			resolveOrgManagementAccess({
+				request,
+				orgSlug,
+				env,
+				user,
+				permission: 'team:write',
+			}),
+	)
 	if (!access.ok) {
-		return operationResult({ ok: false, error: access.error }, access.status)
+		return operationResult(
+			{ ok: false as const, error: access.error },
+			access.status,
+		)
 	}
 	if (access.org.personal) return personalOrgTeamWriteResponse()
 
@@ -187,42 +221,57 @@ export async function createOrganizationTeam({
 	const slug = normalizeUsername(slugRaw)
 	const formatError = getUsernameFormatValidationError(slug)
 	if (formatError) {
-		return operationResult({ ok: false, error: formatError }, 400)
+		return operationResult({ ok: false as const, error: formatError }, 400)
 	}
 	const name = nameRaw.trim() || slug
 	if (!name) {
 		return operationResult(
-			{ ok: false, error: 'A team name is required.' },
+			{ ok: false as const, error: 'A team name is required.' as const },
 			400,
 		)
 	}
-	try {
-		await createTeam({
-			db: env.APP_DB,
-			orgId: access.org.id,
-			slug,
-			name,
-			description,
-			createdByUserId: user.mcpUser.userId,
-			audit: orgAuditWriterFromRequest(env, user.request),
-		})
-	} catch (error) {
-		const message =
-			error instanceof Error ? error.message : 'Unable to create that team.'
-		const conflict =
-			/UNIQUE|unique|already exists/i.test(message) ||
-			message.includes('constraint')
-		return operationResult(
-			{
-				ok: false,
-				error: conflict ? 'A team with that handle already exists.' : message,
-			},
-			conflict ? 409 : 400,
+	const outcome1 = yield* Effect.gen(function* () {
+		yield* legacy('org-teams.createOrganizationTeam.createTeam', () =>
+			createTeam({
+				db: env.APP_DB,
+				orgId: access.org.id,
+				slug,
+				name,
+				description,
+				createdByUserId: user.mcpUser.userId,
+				audit: orgAuditWriterFromRequest(env, user.request),
+			}),
 		)
-	}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				const message =
+					error instanceof Error ? error.message : 'Unable to create that team.'
+				const conflict =
+					/UNIQUE|unique|already exists/i.test(message) ||
+					message.includes('constraint')
+				return {
+					value: operationResult(
+						{
+							ok: false as const,
+							error: conflict
+								? 'A team with that handle already exists.'
+								: message,
+						},
+						conflict ? 409 : 400,
+					),
+				}
+			}),
+		),
+	)
+	if (outcome1) return outcome1.value
 	return operationResult({ ok: true as const })
-}
-export async function addOrganizationTeamMember({
+})
+export const addOrganizationTeamMember = Effect.fn(
+	'org-teams.addOrganizationTeamMember',
+)(function* ({
 	request,
 	env,
 	user,
@@ -236,15 +285,22 @@ export async function addOrganizationTeamMember({
 	userId?: unknown
 	orgSlug?: string
 }) {
-	const access = await resolveOrgManagementAccess({
-		request,
-		orgSlug,
-		env,
-		user,
-		permission: 'team:write',
-	})
+	const access = yield* legacy(
+		'org-teams.addOrganizationTeamMember.resolveOrgManagementAccess',
+		() =>
+			resolveOrgManagementAccess({
+				request,
+				orgSlug,
+				env,
+				user,
+				permission: 'team:write',
+			}),
+	)
 	if (!access.ok) {
-		return operationResult({ ok: false, error: access.error }, access.status)
+		return operationResult(
+			{ ok: false as const, error: access.error },
+			access.status,
+		)
 	}
 	if (access.org.personal) return personalOrgTeamWriteResponse()
 
@@ -252,29 +308,42 @@ export async function addOrganizationTeamMember({
 	const userId = typeof fields.userId === 'string' ? fields.userId.trim() : ''
 	if (!teamId || !userId) {
 		return operationResult(
-			{ ok: false, error: 'A team and member are required.' },
+			{ ok: false as const, error: 'A team and member are required.' as const },
 			400,
 		)
 	}
-	try {
-		await addTeamMember({
-			db: env.APP_DB,
-			orgId: access.org.id,
-			teamId,
-			userId,
-			addedByUserId: user.mcpUser.userId,
-			audit: orgAuditWriterFromRequest(env, user.request),
-		})
-	} catch (error) {
-		const message =
-			error instanceof Error
-				? error.message
-				: 'Unable to add that person to the team.'
-		return operationResult({ ok: false, error: message }, 400)
-	}
+	const outcome2 = yield* Effect.gen(function* () {
+		yield* legacy('org-teams.addOrganizationTeamMember.addTeamMember', () =>
+			addTeamMember({
+				db: env.APP_DB,
+				orgId: access.org.id,
+				teamId,
+				userId,
+				addedByUserId: user.mcpUser.userId,
+				audit: orgAuditWriterFromRequest(env, user.request),
+			}),
+		)
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				const message =
+					error instanceof Error
+						? error.message
+						: 'Unable to add that person to the team.'
+				return {
+					value: operationResult({ ok: false as const, error: message }, 400),
+				}
+			}),
+		),
+	)
+	if (outcome2) return outcome2.value
 	return operationResult({ ok: true as const })
-}
-export async function removeOrganizationTeamMember({
+})
+export const removeOrganizationTeamMember = Effect.fn(
+	'org-teams.removeOrganizationTeamMember',
+)(function* ({
 	request,
 	env,
 	user,
@@ -288,15 +357,22 @@ export async function removeOrganizationTeamMember({
 	userId?: unknown
 	orgSlug?: string
 }) {
-	const access = await resolveOrgManagementAccess({
-		request,
-		orgSlug,
-		env,
-		user,
-		permission: 'team:write',
-	})
+	const access = yield* legacy(
+		'org-teams.removeOrganizationTeamMember.resolveOrgManagementAccess',
+		() =>
+			resolveOrgManagementAccess({
+				request,
+				orgSlug,
+				env,
+				user,
+				permission: 'team:write',
+			}),
+	)
 	if (!access.ok) {
-		return operationResult({ ok: false, error: access.error }, access.status)
+		return operationResult(
+			{ ok: false as const, error: access.error },
+			access.status,
+		)
 	}
 	if (access.org.personal) return personalOrgTeamWriteResponse()
 
@@ -304,28 +380,45 @@ export async function removeOrganizationTeamMember({
 	const userId = typeof fields.userId === 'string' ? fields.userId.trim() : ''
 	if (!teamId || !userId) {
 		return operationResult(
-			{ ok: false, error: 'A team and member are required.' },
+			{ ok: false as const, error: 'A team and member are required.' as const },
 			400,
 		)
 	}
-	try {
-		await removeTeamMember({
-			db: env.APP_DB,
-			orgId: access.org.id,
-			teamId,
-			userId,
-			audit: orgAuditWriterFromRequest(env, user.request),
-		})
-		await endMemberExecutionContextLeases(env, {
-			orgId: access.org.id,
-			userId,
-		})
-	} catch (error) {
-		const message =
-			error instanceof Error
-				? error.message
-				: 'Unable to remove that person from the team.'
-		return operationResult({ ok: false, error: message }, 400)
-	}
+	const outcome3 = yield* Effect.gen(function* () {
+		yield* legacy(
+			'org-teams.removeOrganizationTeamMember.removeTeamMember',
+			() =>
+				removeTeamMember({
+					db: env.APP_DB,
+					orgId: access.org.id,
+					teamId,
+					userId,
+					audit: orgAuditWriterFromRequest(env, user.request),
+				}),
+		)
+		yield* legacy(
+			'org-teams.removeOrganizationTeamMember.endMemberExecutionContextLeases',
+			() =>
+				endMemberExecutionContextLeases(env, {
+					orgId: access.org.id,
+					userId,
+				}),
+		)
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				const message =
+					error instanceof Error
+						? error.message
+						: 'Unable to remove that person from the team.'
+				return {
+					value: operationResult({ ok: false as const, error: message }, 400),
+				}
+			}),
+		),
+	)
+	if (outcome3) return outcome3.value
 	return operationResult({ ok: true as const })
-}
+})

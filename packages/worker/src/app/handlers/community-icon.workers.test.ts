@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
 import { expect, test, vi } from 'vitest'
@@ -256,13 +257,15 @@ test('only 200 responses with the immutable policy are stored, without viewer he
 			`${origin}/community/${params.listingId}/icon/${params.iconCommit}`,
 		)
 		const ctx = createExecutionContext()
-		const response = await serveCommunityIconFromCache({
-			request,
-			env,
-			ctx,
-			params,
-			next: async () => upstream(),
-		})
+		const response = await runEdge(
+			serveCommunityIconFromCache({
+				request,
+				env,
+				ctx,
+				params,
+				next: async () => upstream(),
+			}),
+		)
 		await response.arrayBuffer()
 		await waitOnExecutionContext(ctx)
 		const cached = await defaultCache().match(

@@ -1,3 +1,14 @@
+// effect-edge: device polling invokes a Promise authorization callback
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	http,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	recordConnectGrantedScopes,
 	resolveTokenEndpointClientSecret,
@@ -159,7 +170,9 @@ type SecretRefresh = Pick<
 	'selectedSecretId' | 'approval'
 >
 
-export async function saveAccountOAuthApp(input: {
+export const saveAccountOAuthApp = Effect.fn(
+	'account-secrets.saveAccountOAuthApp',
+)(function* (input: {
 	env: Env
 	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
 	fields: SaveOAuthAppInput
@@ -177,26 +190,41 @@ export async function saveAccountOAuthApp(input: {
 	const extraAuthorizeParams = input.fields.extraAuthorizeParams ?? {}
 
 	if (!provider) {
-		return operationResult({ ok: false, error: 'Provider is required.' }, 400)
+		return operationResult(
+			{ ok: false as const, error: 'Provider is required.' as const },
+			400,
+		)
 	}
 	if (!tokenUrl) {
-		return operationResult({ ok: false, error: 'Token URL is required.' }, 400)
+		return operationResult(
+			{ ok: false as const, error: 'Token URL is required.' as const },
+			400,
+		)
 	}
 	const tokenUrlError = assertSafeTokenUrl(tokenUrl)
 	if (tokenUrlError) {
-		return operationResult({ ok: false, error: tokenUrlError }, 400)
+		return operationResult({ ok: false as const, error: tokenUrlError }, 400)
 	}
 	if (!clientId) {
-		return operationResult({ ok: false, error: 'Client ID is required.' }, 400)
+		return operationResult(
+			{ ok: false as const, error: 'Client ID is required.' as const },
+			400,
+		)
 	}
 	if (flow && flow !== 'pkce' && flow !== 'confidential' && flow !== 'device') {
-		return operationResult({ ok: false, error: 'Invalid OAuth flow.' }, 400)
+		return operationResult(
+			{ ok: false as const, error: 'Invalid OAuth flow.' as const },
+			400,
+		)
 	}
 	const resolvedFlow =
 		flow === 'confidential' || flow === 'device' ? flow : 'pkce'
 	if (resolvedFlow === 'device' && !deviceAuthorizationUrl) {
 		return operationResult(
-			{ ok: false, error: 'Device authorization URL is required.' },
+			{
+				ok: false as const,
+				error: 'Device authorization URL is required.' as const,
+			},
 			400,
 		)
 	}
@@ -204,7 +232,7 @@ export async function saveAccountOAuthApp(input: {
 		const authorizeHost = safeParseHost(authorizeUrl)
 		if (!authorizeHost) {
 			return operationResult(
-				{ ok: false, error: 'Authorize URL is invalid.' },
+				{ ok: false as const, error: 'Authorize URL is invalid.' as const },
 				400,
 			)
 		}
@@ -214,81 +242,97 @@ export async function saveAccountOAuthApp(input: {
 			deviceAuthorizationUrl,
 		)
 		if (deviceUrlError) {
-			return operationResult({ ok: false, error: deviceUrlError }, 400)
+			return operationResult({ ok: false as const, error: deviceUrlError }, 400)
 		}
 		const deviceHost = safeParseHost(deviceAuthorizationUrl)
 		if (!deviceHost) {
 			return operationResult(
-				{ ok: false, error: 'Device authorization URL is invalid.' },
+				{
+					ok: false as const,
+					error: 'Device authorization URL is invalid.' as const,
+				},
 				400,
 			)
 		}
 	}
 
-	await requireWebsiteIntegrationPermission({
+	yield* requireWebsiteIntegrationPermission({
 		env: input.env,
 		user: input.user,
 		permission: 'integration:write',
 		action: 'save OAuth apps',
 	})
-	try {
-		const app = await upsertOauthAppWithoutConnection({
-			env: input.env,
-			liveConnectionGuard: {
-				confirmed: input.fields.replaceLiveConnection === true,
-				newConnection: input.fields.newConnection === true,
-			},
-			userId: ownerIdFromCaller({
-				request: input.user.request,
-				user: input.user.mcpUser,
-			}),
-			waitUntil,
-			config: {
-				name: provider,
-				tokenUrl,
-				apiBaseUrl,
-				flow: resolvedFlow,
-				...(usePkce == null ? {} : { usePkce }),
-				clientId,
-				tokenExchangeStyle: resolveTokenExchangeStyle({
-					tokenUrl,
-					tokenExchangeStyle: input.fields.tokenExchangeStyle?.trim() ?? null,
+	return yield* Effect.gen(function* () {
+		const app = yield* legacy(
+			'account-secrets.saveAccountOAuthApp.upsertOauthAppWithoutConnection',
+			() =>
+				upsertOauthAppWithoutConnection({
+					env: input.env,
+					liveConnectionGuard: {
+						confirmed: input.fields.replaceLiveConnection === true,
+						newConnection: input.fields.newConnection === true,
+					},
+					userId: ownerIdFromCaller({
+						request: input.user.request,
+						user: input.user.mcpUser,
+					}),
+					waitUntil,
+					config: {
+						name: provider,
+						tokenUrl,
+						apiBaseUrl,
+						flow: resolvedFlow,
+						...(usePkce == null ? {} : { usePkce }),
+						clientId,
+						tokenExchangeStyle: resolveTokenExchangeStyle({
+							tokenUrl,
+							tokenExchangeStyle:
+								input.fields.tokenExchangeStyle?.trim() ?? null,
+						}),
+						...(deviceAuthorizationUrl ? { deviceAuthorizationUrl } : {}),
+						authorization: authorizeUrl
+							? {
+									authorizeUrl,
+									scopes: [],
+									scopeSeparator,
+									extraAuthorizeParams,
+								}
+							: null,
+					},
 				}),
-				...(deviceAuthorizationUrl ? { deviceAuthorizationUrl } : {}),
-				authorization: authorizeUrl
-					? {
-							authorizeUrl,
-							scopes: [],
-							scopeSeparator,
-							extraAuthorizeParams,
-						}
-					: null,
-			},
-		})
-		const clientSecret = await resolveTokenEndpointClientSecret({
-			env: input.env,
-			userId: ownerIdFromCaller({
-				request: input.user.request,
-				user: input.user.mcpUser,
-			}),
-			provider,
-			clientId: app.clientId,
-			tokenUrl: app.tokenUrl,
-			clientSecret: input.fields.clientSecret?.trim() ?? null,
-		})
+		)
+		const clientSecret = yield* legacy(
+			'account-secrets.saveAccountOAuthApp.resolveTokenEndpointClientSecret',
+			() =>
+				resolveTokenEndpointClientSecret({
+					env: input.env,
+					userId: ownerIdFromCaller({
+						request: input.user.request,
+						user: input.user.mcpUser,
+					}),
+					provider,
+					clientId: app.clientId,
+					tokenUrl: app.tokenUrl,
+					clientSecret: input.fields.clientSecret?.trim() ?? null,
+				}),
+		)
 		if (clientSecret) {
-			await persistUserOauthAppClientSecret({
-				env: input.env,
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
-				slug: app.slug,
-				value: clientSecret,
-			})
+			yield* legacy(
+				'account-secrets.saveAccountOAuthApp.persistUserOauthAppClientSecret',
+				() =>
+					persistUserOauthAppClientSecret({
+						env: input.env,
+						userId: ownerIdFromCaller({
+							request: input.user.request,
+							user: input.user.mcpUser,
+						}),
+						slug: app.slug,
+						value: clientSecret,
+					}),
+			)
 		}
 		return operationResult({
-			ok: true,
+			ok: true as const,
 			app: {
 				slug: app.slug,
 				provider: app.provider,
@@ -303,24 +347,32 @@ export async function saveAccountOAuthApp(input: {
 				tokenExchangeStyle: app.tokenExchangeStyle,
 			},
 		})
-	} catch (error) {
-		return operationResult(
-			{
-				ok: false,
-				error:
-					error instanceof Error
-						? error.message
-						: 'Unable to save OAuth app configuration.',
-				...(error instanceof LiveOauthAppReplaceError
-					? { code: error.code }
-					: {}),
-			},
-			400,
-		)
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				return operationResult(
+					{
+						ok: false as const,
+						error:
+							error instanceof Error
+								? error.message
+								: 'Unable to save OAuth app configuration.',
+						...(error instanceof LiveOauthAppReplaceError
+							? { code: error.code }
+							: {}),
+					},
+					400,
+				)
+			}),
+		),
+	)
+})
 
-export async function connectAccountOAuth(input: {
+export const connectAccountOAuth = Effect.fn(
+	'account-secrets.connectAccountOAuth',
+)(function* (input: {
 	request: Request
 	refresh: SecretRefresh
 	env: Env
@@ -329,35 +381,49 @@ export async function connectAccountOAuth(input: {
 }) {
 	const pinnedAppSlug = input.fields.pinnedAppSlug?.trim() ?? null
 	if (pinnedAppSlug) {
-		const target = await resolvePinnedConnectTarget({
-			env: input.env,
-			request: input.user.request,
-			mcpUser: input.user.mcpUser,
-			appSlug: pinnedAppSlug,
-		})
+		const target = yield* legacy(
+			'account-secrets.connectAccountOAuth.resolvePinnedConnectTarget',
+			() =>
+				resolvePinnedConnectTarget({
+					env: input.env,
+					request: input.user.request,
+					mcpUser: input.user.mcpUser,
+					appSlug: pinnedAppSlug,
+				}),
+		)
 		if (!target.ok) {
-			return operationResult({ ok: false, error: target.error }, target.status)
+			return operationResult(
+				{ ok: false as const, error: target.error },
+				target.status,
+			)
 		}
 		const tokenPayload = input.fields.tokenPayload
 		if (!tokenPayload || typeof tokenPayload !== 'object') {
 			return operationResult(
-				{ ok: false, error: 'Token payload is required.' },
+				{ ok: false as const, error: 'Token payload is required.' as const },
 				400,
 			)
 		}
-		const saved = await savePinnedConnection({
-			env: input.env,
-			request: input.user.request,
-			target,
-			scopes: input.fields.scopes ?? [],
-			allowedHosts: input.fields.allowedHosts ?? [],
-			tokenRecord: tokenPayload as Record<string, unknown>,
-		})
+		const saved = yield* legacy(
+			'account-secrets.connectAccountOAuth.savePinnedConnection',
+			() =>
+				savePinnedConnection({
+					env: input.env,
+					request: input.user.request,
+					target,
+					scopes: input.fields.scopes ?? [],
+					allowedHosts: input.fields.allowedHosts ?? [],
+					tokenRecord: tokenPayload as Record<string, unknown>,
+				}),
+		)
 		if (!saved.ok) {
-			return operationResult({ ok: false, error: saved.error }, saved.status)
+			return operationResult(
+				{ ok: false as const, error: saved.error },
+				saved.status,
+			)
 		}
 		return operationResult({
-			ok: true,
+			ok: true as const,
 			accessTokenSaved: true,
 			refreshTokenSaved: saved.refreshTokenSaved,
 			allowedHosts: saved.allowedHosts,
@@ -368,11 +434,18 @@ export async function connectAccountOAuth(input: {
 	const provider = input.fields.provider?.trim() || null
 	const platformAppSlug = input.fields.platformAppSlug?.trim() ?? null
 	const platformApp = platformAppSlug
-		? await getAvailablePlatformApp({ env: input.env, slug: platformAppSlug })
+		? yield* legacy(
+				'account-secrets.connectAccountOAuth.getAvailablePlatformApp',
+				() =>
+					getAvailablePlatformApp({ env: input.env, slug: platformAppSlug }),
+			)
 		: null
 	if (platformAppSlug && !platformApp) {
 		return operationResult(
-			{ ok: false, error: 'Platform integration is not available.' },
+			{
+				ok: false as const,
+				error: 'Platform integration is not available.' as const,
+			},
 			400,
 		)
 	}
@@ -415,10 +488,16 @@ export async function connectAccountOAuth(input: {
 	const tokenPayload = input.fields.tokenPayload
 
 	if (!provider) {
-		return operationResult({ ok: false, error: 'Provider is required.' }, 400)
+		return operationResult(
+			{ ok: false as const, error: 'Provider is required.' as const },
+			400,
+		)
 	}
 	if (!tokenUrl) {
-		return operationResult({ ok: false, error: 'Token URL is required.' }, 400)
+		return operationResult(
+			{ ok: false as const, error: 'Token URL is required.' as const },
+			400,
+		)
 	}
 	const tokenHost = safeParseHost(tokenUrl)
 	const normalizedHosts = normalizeAllowedHosts([
@@ -428,24 +507,30 @@ export async function connectAccountOAuth(input: {
 	allowedHosts.splice(0, allowedHosts.length, ...normalizedHosts)
 	if (!allowedHosts.length) {
 		return operationResult(
-			{ ok: false, error: 'Allowed hosts are required.' },
+			{ ok: false as const, error: 'Allowed hosts are required.' as const },
 			400,
 		)
 	}
 	if (flow && flow !== 'pkce' && flow !== 'confidential' && flow !== 'device') {
-		return operationResult({ ok: false, error: 'Invalid OAuth flow.' }, 400)
+		return operationResult(
+			{ ok: false as const, error: 'Invalid OAuth flow.' as const },
+			400,
+		)
 	}
 	if (!clientId) {
-		return operationResult({ ok: false, error: 'Client ID is required.' }, 400)
+		return operationResult(
+			{ ok: false as const, error: 'Client ID is required.' as const },
+			400,
+		)
 	}
 	if (!tokenPayload || typeof tokenPayload !== 'object') {
 		return operationResult(
-			{ ok: false, error: 'Token payload is required.' },
+			{ ok: false as const, error: 'Token payload is required.' as const },
 			400,
 		)
 	}
 	if (!platformApp) {
-		await requireWebsiteOauthAppConnectAccess({
+		yield* requireWebsiteOauthAppConnectAccess({
 			env: input.env,
 			user: input.user,
 			clientSecret: input.fields.clientSecret,
@@ -472,43 +557,57 @@ export async function connectAccountOAuth(input: {
 	const refreshToken = readTokenField(tokenRecord, 'refresh_token')
 	if (!accessToken) {
 		return operationResult(
-			{ ok: false, error: 'Token payload did not include an access_token.' },
+			{
+				ok: false as const,
+				error: 'Token payload did not include an access_token.' as const,
+			},
 			400,
 		)
 	}
 	// Scope validation must precede token persistence: a rejected scope set
 	// must not leave orphan token rows behind.
 	if (platformApp) {
-		try {
+		const outcome2 = yield* Effect.sync(() => {
 			assertScopesAllowedForPlatformApp(platformApp, scopes)
-		} catch (error) {
-			return operationResult(
-				{
-					ok: false,
-					error:
-						error instanceof Error
-							? error.message
-							: 'Requested scopes are not allowed.',
-				},
-				400,
-			)
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+					const error = Cause.squash(cause)
+					return {
+						value: operationResult(
+							{
+								ok: false as const,
+								error:
+									error instanceof Error
+										? error.message
+										: 'Requested scopes are not allowed.',
+							},
+							400,
+						),
+					}
+				}),
+			),
+		)
+		if (outcome2) return outcome2.value
 	}
 	const integrationName = platformApp
-		? (
-				await upsertPlatformIntegration({
-					env: input.env,
-					userId: ownerIdFromCaller({
-						request: input.user.request,
-						user: input.user.mcpUser,
+		? (yield* legacy(
+				'account-secrets.connectAccountOAuth.upsertPlatformIntegration',
+				() =>
+					upsertPlatformIntegration({
+						env: input.env,
+						userId: ownerIdFromCaller({
+							request: input.user.request,
+							user: input.user.mcpUser,
+						}),
+						platformAppSlug: platformApp.slug,
+						name: provider,
+						scopes,
+						audit: orgAuditWriterFromRequest(input.env, input.user.request),
 					}),
-					platformAppSlug: platformApp.slug,
-					name: provider,
-					scopes,
-					audit: orgAuditWriterFromRequest(input.env, input.user.request),
-				})
-			).name
-		: await saveIntegrationConfig({
+			)).name
+		: yield* saveIntegrationConfig({
 				env: input.env,
 				liveConnectionGuard: {
 					confirmed: input.fields.replaceLiveConnection === true,
@@ -543,48 +642,68 @@ export async function connectAccountOAuth(input: {
 		request: input.user.request,
 		user: input.user.mcpUser,
 	})
-	await persistIntegrationTokens({
-		env: input.env,
-		userId: ownerId,
-		name: integrationName,
-		accessToken,
-		refreshToken,
-		refreshPolicy: inferIntegrationRefreshPolicy(tokenRecord),
-		audit: orgAuditWriterFromRequest(input.env, input.user.request),
-	})
-	const connected = await getJoinedIntegration({
-		env: input.env,
-		userId: ownerId,
-		name: integrationName,
-	})
-	const scopeGrant = await recordConnectGrantedScopes({
-		env: input.env,
-		userId: ownerId,
-		name: integrationName,
-		app: {
-			provider: platformApp?.provider ?? connected?.app.provider ?? null,
-			tokenUrl,
-		},
-		accessToken,
-		tokenRecord,
-		requestedScopes: connected?.connection.scopes ?? scopes,
-	})
-	if (!platformApp && connected?.lane === 'user') {
-		const clientSecret = await resolveTokenEndpointClientSecret({
-			env: input.env,
-			userId: ownerId,
-			provider: integrationName,
-			clientId: connected.app.clientId,
-			tokenUrl: connected.app.tokenUrl,
-			clientSecret: input.fields.clientSecret?.trim() ?? null,
-		})
-		if (clientSecret) {
-			await persistUserOauthAppClientSecret({
+	yield* legacy(
+		'account-secrets.connectAccountOAuth.persistIntegrationTokens',
+		() =>
+			persistIntegrationTokens({
 				env: input.env,
 				userId: ownerId,
-				slug: connected.app.slug,
-				value: clientSecret,
-			})
+				name: integrationName,
+				accessToken,
+				refreshToken,
+				refreshPolicy: inferIntegrationRefreshPolicy(tokenRecord),
+				audit: orgAuditWriterFromRequest(input.env, input.user.request),
+			}),
+	)
+	const connected = yield* legacy(
+		'account-secrets.connectAccountOAuth.getJoinedIntegration',
+		() =>
+			getJoinedIntegration({
+				env: input.env,
+				userId: ownerId,
+				name: integrationName,
+			}),
+	)
+	const scopeGrant = yield* legacy(
+		'account-secrets.connectAccountOAuth.recordConnectGrantedScopes',
+		() =>
+			recordConnectGrantedScopes({
+				env: input.env,
+				userId: ownerId,
+				name: integrationName,
+				app: {
+					provider: platformApp?.provider ?? connected?.app.provider ?? null,
+					tokenUrl,
+				},
+				accessToken,
+				tokenRecord,
+				requestedScopes: connected?.connection.scopes ?? scopes,
+			}),
+	)
+	if (!platformApp && connected?.lane === 'user') {
+		const clientSecret = yield* legacy(
+			'account-secrets.connectAccountOAuth.resolveTokenEndpointClientSecret',
+			() =>
+				resolveTokenEndpointClientSecret({
+					env: input.env,
+					userId: ownerId,
+					provider: integrationName,
+					clientId: connected.app.clientId,
+					tokenUrl: connected.app.tokenUrl,
+					clientSecret: input.fields.clientSecret?.trim() ?? null,
+				}),
+		)
+		if (clientSecret) {
+			yield* legacy(
+				'account-secrets.connectAccountOAuth.persistUserOauthAppClientSecret',
+				() =>
+					persistUserOauthAppClientSecret({
+						env: input.env,
+						userId: ownerId,
+						slug: connected.app.slug,
+						value: clientSecret,
+					}),
+			)
 		}
 	}
 
@@ -604,7 +723,7 @@ export async function connectAccountOAuth(input: {
 		},
 	})
 
-	await emitConnectOauthAuthSucceeded({
+	yield* emitConnectOauthAuthSucceeded({
 		env: input.env,
 		userId: ownerId,
 		integration: {
@@ -621,7 +740,7 @@ export async function connectAccountOAuth(input: {
 	})
 
 	return operationResult({
-		ok: true,
+		ok: true as const,
 		accessTokenSaved: true,
 		refreshTokenSaved: Boolean(refreshToken),
 		allowedHosts,
@@ -629,9 +748,11 @@ export async function connectAccountOAuth(input: {
 		nextSteps,
 		scopeGrant,
 	})
-}
+})
 
-async function emitConnectOauthAuthSucceeded(input: {
+const emitConnectOauthAuthSucceeded = Effect.fn(
+	'account-secrets.emitConnectOauthAuthSucceeded',
+)(function* (input: {
 	env: Env
 	userId: OwnerId
 	integration: {
@@ -646,89 +767,119 @@ async function emitConnectOauthAuthSucceeded(input: {
 		token_refreshed_at: string | null
 	}
 }) {
-	try {
-		await dispatchIntegrationAuthSucceededSubscriptionEvents({
-			env: input.env,
-			userId: input.userId,
-			eventId: crypto.randomUUID(),
-			occurredAt: new Date().toISOString(),
-			integration: input.integration,
-			source: 'oauth_connect',
+	yield* Effect.gen(function* () {
+		yield* Effect.gen(function* () {
+			const argument1 = new Date(yield* Clock.currentTimeMillis)
+			return yield* legacy(
+				'account-secrets.emitConnectOauthAuthSucceeded.dispatchIntegrationAuthSucceededSubscriptionEvents',
+				() =>
+					dispatchIntegrationAuthSucceededSubscriptionEvents({
+						env: input.env,
+						userId: input.userId,
+						eventId: crypto.randomUUID(),
+						occurredAt: argument1.toISOString(),
+						integration: input.integration,
+						source: 'oauth_connect',
+					}),
+			)
 		})
-	} catch (error) {
-		console.warn(
-			'integration.auth.succeeded package subscription dispatch failed',
-			{
-				integrationName: input.integration.name,
-				error,
-			},
-		)
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				console.warn(
+					'integration.auth.succeeded package subscription dispatch failed',
+					{
+						integrationName: input.integration.name,
+						error,
+					},
+				)
+			}),
+		),
+	)
+})
 
 /**
  * Device connects persist after the poll, so refuse to start one that would
  * swap a live connection's app before the user confirmed it.
  */
-async function refuseUnconfirmedDeviceReplace(input: {
+const refuseUnconfirmedDeviceReplace = Effect.fn(
+	'account-secrets.refuseUnconfirmedDeviceReplace',
+)(function* (input: {
 	env: Env
 	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
-	fields: Parameters<typeof startAccountDeviceConnect>[0]['fields']
+	fields: DeviceConnectFields
 }) {
 	const { fields } = input
 	const tokenUrl = fields.tokenUrl?.trim()
 	const clientId = fields.clientId?.trim()
 	if (fields.platformAppSlug?.trim() || !tokenUrl || !clientId) return null
-	try {
-		await assertOauthAppReplaceConfirmed({
-			env: input.env,
-			userId: ownerIdFromCaller({
-				request: input.user.request,
-				user: input.user.mcpUser,
-			}),
-			guard: { confirmed: fields.replaceLiveConnection === true },
-			config: {
-				name: fields.provider,
-				tokenUrl,
-				apiBaseUrl: fields.apiBaseUrl?.trim() || null,
-				flow: 'device',
-				clientId,
-				deviceAuthorizationUrl: fields.deviceAuthorizationUrl?.trim() || null,
-				authorization: fields.authorizeUrl?.trim()
-					? { authorizeUrl: fields.authorizeUrl.trim() }
-					: null,
-			},
-		})
-		return null
-	} catch (error) {
-		if (!(error instanceof LiveOauthAppReplaceError)) return null
-		return operationResult(
-			{ ok: false, error: error.message, code: error.code },
-			400,
+	return yield* Effect.gen(function* () {
+		yield* legacy(
+			'account-secrets.refuseUnconfirmedDeviceReplace.assertOauthAppReplaceConfirmed',
+			() =>
+				assertOauthAppReplaceConfirmed({
+					env: input.env,
+					userId: ownerIdFromCaller({
+						request: input.user.request,
+						user: input.user.mcpUser,
+					}),
+					guard: { confirmed: fields.replaceLiveConnection === true },
+					config: {
+						name: fields.provider,
+						tokenUrl,
+						apiBaseUrl: fields.apiBaseUrl?.trim() || null,
+						flow: 'device',
+						clientId,
+						deviceAuthorizationUrl:
+							fields.deviceAuthorizationUrl?.trim() || null,
+						authorization: fields.authorizeUrl?.trim()
+							? { authorizeUrl: fields.authorizeUrl.trim() }
+							: null,
+					},
+				}),
 		)
-	}
+		return null
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				if (!(error instanceof LiveOauthAppReplaceError)) return null
+				return operationResult(
+					{ ok: false as const, error: error.message, code: error.code },
+					400,
+				)
+			}),
+		),
+	)
+})
+
+type DeviceConnectFields = {
+	provider: string
+	platformAppSlug?: string | null
+	tokenUrl?: string | null
+	apiBaseUrl?: string | null
+	authorizeUrl?: string | null
+	deviceAuthorizationUrl?: string | null
+	clientId?: string | null
+	clientSecret?: string | null
+	usePkce?: boolean | null
+	scopes?: Array<string>
+	scopeSeparator?: string | null
+	extraAuthorizeParams?: Record<string, string>
+	allowedHosts?: Array<string>
+	tokenExchangeStyle?: string | null
+	replaceLiveConnection?: boolean
 }
 
-export async function startAccountDeviceConnect(input: {
+export const startAccountDeviceConnect = Effect.fn(
+	'account-secrets.startAccountDeviceConnect',
+)(function* (input: {
 	env: Env
 	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
-	fields: {
-		provider: string
-		platformAppSlug?: string | null
-		tokenUrl?: string | null
-		apiBaseUrl?: string | null
-		authorizeUrl?: string | null
-		deviceAuthorizationUrl?: string | null
-		clientId?: string | null
-		clientSecret?: string | null
-		usePkce?: boolean | null
-		scopes?: Array<string>
-		scopeSeparator?: string | null
-		extraAuthorizeParams?: Record<string, string>
-		allowedHosts?: Array<string>
-		tokenExchangeStyle?: string | null
-		replaceLiveConnection?: boolean
-	}
+	fields: DeviceConnectFields
 }) {
 	const deviceTokenUrl = input.fields.tokenUrl?.trim()
 	const deviceClientId = input.fields.clientId?.trim()
@@ -738,7 +889,7 @@ export async function startAccountDeviceConnect(input: {
 		deviceClientId
 	) {
 		const authorizeUrl = input.fields.authorizeUrl?.trim() || null
-		await requireWebsiteOauthAppConnectAccess({
+		yield* requireWebsiteOauthAppConnectAccess({
 			env: input.env,
 			user: input.user,
 			clientSecret: input.fields.clientSecret,
@@ -766,33 +917,37 @@ export async function startAccountDeviceConnect(input: {
 			},
 		})
 	}
-	const guardFailure = await refuseUnconfirmedDeviceReplace(input)
+	const guardFailure = yield* refuseUnconfirmedDeviceReplace(input)
 	if (guardFailure) return guardFailure
-	const started = await startIntegrationDeviceConnect({
-		env: input.env,
-		request: input.user.request,
-		mcpUser: input.user.mcpUser,
-		liveConnectionGuard: {
-			confirmed: input.fields.replaceLiveConnection === true,
-		},
-		provider: input.fields.provider ?? '',
-		platformAppSlug: input.fields.platformAppSlug,
-		tokenUrl: input.fields.tokenUrl,
-		apiBaseUrl: input.fields.apiBaseUrl,
-		authorizeUrl: input.fields.authorizeUrl,
-		deviceAuthorizationUrl: input.fields.deviceAuthorizationUrl,
-		clientId: input.fields.clientId,
-		clientSecret: input.fields.clientSecret,
-		usePkce: input.fields.usePkce,
-		scopes: input.fields.scopes,
-		scopeSeparator: input.fields.scopeSeparator,
-		extraAuthorizeParams: input.fields.extraAuthorizeParams,
-		allowedHosts: input.fields.allowedHosts,
-		tokenExchangeStyle: input.fields.tokenExchangeStyle,
-	})
+	const started = yield* legacy(
+		'account-secrets.startAccountDeviceConnect.startIntegrationDeviceConnect',
+		() =>
+			startIntegrationDeviceConnect({
+				env: input.env,
+				request: input.user.request,
+				mcpUser: input.user.mcpUser,
+				liveConnectionGuard: {
+					confirmed: input.fields.replaceLiveConnection === true,
+				},
+				provider: input.fields.provider ?? '',
+				platformAppSlug: input.fields.platformAppSlug,
+				tokenUrl: input.fields.tokenUrl,
+				apiBaseUrl: input.fields.apiBaseUrl,
+				authorizeUrl: input.fields.authorizeUrl,
+				deviceAuthorizationUrl: input.fields.deviceAuthorizationUrl,
+				clientId: input.fields.clientId,
+				clientSecret: input.fields.clientSecret,
+				usePkce: input.fields.usePkce,
+				scopes: input.fields.scopes,
+				scopeSeparator: input.fields.scopeSeparator,
+				extraAuthorizeParams: input.fields.extraAuthorizeParams,
+				allowedHosts: input.fields.allowedHosts,
+				tokenExchangeStyle: input.fields.tokenExchangeStyle,
+			}),
+	)
 	if (!started.ok) {
 		return operationResult(
-			{ ok: false, error: started.error },
+			{ ok: false as const, error: started.error },
 			started.status === 429 && started.retryAfterSeconds
 				? {
 						status: started.status,
@@ -804,7 +959,7 @@ export async function startAccountDeviceConnect(input: {
 		)
 	}
 	return operationResult({
-		ok: true,
+		ok: true as const,
 		sessionId: started.sessionId,
 		userCode: started.userCode,
 		verificationUri: started.verificationUri,
@@ -812,53 +967,64 @@ export async function startAccountDeviceConnect(input: {
 		expiresIn: started.expiresIn,
 		interval: started.interval,
 	})
-}
+})
 
-export async function pollAccountDeviceConnect(input: {
+export const pollAccountDeviceConnect = Effect.fn(
+	'account-secrets.pollAccountDeviceConnect',
+)(function* (input: {
 	env: Env
 	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
 	fields: { sessionId: string }
 }) {
 	const sessionId = input.fields.sessionId?.trim() ?? ''
 	if (!sessionId) {
-		return operationResult({ ok: false, error: 'Session id is required.' }, 400)
+		return operationResult(
+			{ ok: false as const, error: 'Session id is required.' as const },
+			400,
+		)
 	}
-	const polled = await pollIntegrationDeviceConnect({
-		env: input.env,
-		request: input.user.request,
-		mcpUser: input.user.mcpUser,
-		sessionId,
-		authorizePersist: (session) =>
-			requireWebsiteOauthAppConnectAccess({
+	const polled = yield* legacy(
+		'account-secrets.pollAccountDeviceConnect.pollIntegrationDeviceConnect',
+		() =>
+			pollIntegrationDeviceConnect({
 				env: input.env,
-				user: input.user,
-				config: {
-					name: session.provider,
-					tokenUrl: session.tokenUrl,
-					apiBaseUrl: session.apiBaseUrl,
-					flow: 'device',
-					usePkce: session.usePkce,
-					clientId: session.clientId,
-					tokenExchangeStyle: resolveTokenExchangeStyle({
-						tokenUrl: session.tokenUrl,
-						tokenExchangeStyle: session.tokenExchangeStyle,
-					}),
-					deviceAuthorizationUrl: session.deviceAuthorizationUrl,
-					authorization: session.authorizeUrl
-						? {
-								authorizeUrl: session.authorizeUrl,
-								scopes: session.scopes,
-								scopeSeparator: session.scopeSeparator,
-								extraAuthorizeParams: session.extraAuthorizeParams,
-							}
-						: null,
-				},
+				request: input.user.request,
+				mcpUser: input.user.mcpUser,
+				sessionId,
+				authorizePersist: (session) =>
+					runEdge(
+						requireWebsiteOauthAppConnectAccess({
+							env: input.env,
+							user: input.user,
+							config: {
+								name: session.provider,
+								tokenUrl: session.tokenUrl,
+								apiBaseUrl: session.apiBaseUrl,
+								flow: 'device',
+								usePkce: session.usePkce,
+								clientId: session.clientId,
+								tokenExchangeStyle: resolveTokenExchangeStyle({
+									tokenUrl: session.tokenUrl,
+									tokenExchangeStyle: session.tokenExchangeStyle,
+								}),
+								deviceAuthorizationUrl: session.deviceAuthorizationUrl,
+								authorization: session.authorizeUrl
+									? {
+											authorizeUrl: session.authorizeUrl,
+											scopes: session.scopes,
+											scopeSeparator: session.scopeSeparator,
+											extraAuthorizeParams: session.extraAuthorizeParams,
+										}
+									: null,
+							},
+						}),
+					),
 			}),
-	})
+	)
 	if (!polled.ok) {
 		return operationResult(
 			{
-				ok: false,
+				ok: false as const,
 				status: polled.status,
 				error: polled.error,
 			},
@@ -867,15 +1033,15 @@ export async function pollAccountDeviceConnect(input: {
 	}
 	if (polled.status !== 'approved') {
 		return operationResult({
-			ok: true,
+			ok: true as const,
 			status: polled.status,
 			interval: polled.interval,
 			expiresIn: polled.expiresIn,
 		})
 	}
 	return operationResult({
-		ok: true,
-		status: 'approved',
+		ok: true as const,
+		status: 'approved' as const,
 		accessTokenSaved: true,
 		refreshTokenSaved: polled.refreshTokenSaved,
 		allowedHosts: polled.allowedHosts,
@@ -883,9 +1049,11 @@ export async function pollAccountDeviceConnect(input: {
 		integrationName: polled.integrationName,
 		nextSteps: polled.nextSteps,
 	})
-}
+})
 
-export async function exchangeAccountOAuthToken(input: {
+export const exchangeAccountOAuthToken = Effect.fn(
+	'account-secrets.exchangeAccountOAuthToken',
+)(function* (input: {
 	env: Env
 	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
 	fields: ExchangeOAuthTokenInput
@@ -893,13 +1061,13 @@ export async function exchangeAccountOAuthToken(input: {
 	const paramsRaw = input.fields.params?.trim() ?? null
 	if (!paramsRaw) {
 		return operationResult(
-			{ ok: false, error: 'Token params are required.' },
+			{ ok: false as const, error: 'Token params are required.' as const },
 			400,
 		)
 	}
 	const pinnedAppSlug = input.fields.pinnedAppSlug?.trim() ?? null
 	if (pinnedAppSlug) {
-		return handlePinnedOAuthExchange({
+		return yield* handlePinnedOAuthExchange({
 			env: input.env,
 			user: input.user,
 			paramsRaw,
@@ -908,7 +1076,7 @@ export async function exchangeAccountOAuthToken(input: {
 	}
 	const platformAppSlug = input.fields.platformAppSlug?.trim() ?? null
 	if (platformAppSlug) {
-		return handlePlatformOAuthExchange({
+		return yield* handlePlatformOAuthExchange({
 			env: input.env,
 			paramsRaw,
 			platformAppSlug,
@@ -921,18 +1089,30 @@ export async function exchangeAccountOAuthToken(input: {
 	let clientSecret: string | null = null
 
 	if (!tokenUrl) {
-		return operationResult({ ok: false, error: 'Token URL is required.' }, 400)
+		return operationResult(
+			{ ok: false as const, error: 'Token URL is required.' as const },
+			400,
+		)
 	}
 	if (flow !== 'pkce' && flow !== 'confidential') {
-		return operationResult({ ok: false, error: 'Invalid OAuth flow.' }, 400)
+		return operationResult(
+			{ ok: false as const, error: 'Invalid OAuth flow.' as const },
+			400,
+		)
 	}
 	const tokenHost = safeParseHost(tokenUrl)
 	if (!tokenHost) {
-		return operationResult({ ok: false, error: 'Token URL is invalid.' }, 400)
+		return operationResult(
+			{ ok: false as const, error: 'Token URL is invalid.' as const },
+			400,
+		)
 	}
 	if (allowedHosts.length > 0 && !allowedHosts.includes(tokenHost)) {
 		return operationResult(
-			{ ok: false, error: 'Token host is not in allowed hosts.' },
+			{
+				ok: false as const,
+				error: 'Token host is not in allowed hosts.' as const,
+			},
 			400,
 		)
 	}
@@ -949,70 +1129,93 @@ export async function exchangeAccountOAuthToken(input: {
 	) {
 		// A saved client secret only ever backs the browser code exchange.
 		return operationResult(
-			{ ok: false, error: 'Only the authorization_code grant is allowed.' },
+			{
+				ok: false as const,
+				error: 'Only the authorization_code grant is allowed.' as const,
+			},
 			400,
 		)
 	}
 	if (flow === 'confidential') {
-		clientSecret = await resolveTokenEndpointClientSecret({
-			env: input.env,
-			userId: ownerIdFromCaller({
-				request: input.user.request,
-				user: input.user.mcpUser,
-			}),
-			provider: input.fields.provider?.trim() ?? '',
-			clientId: new URLSearchParams(paramsRaw).get('client_id'),
-			tokenUrl,
-			clientSecret: input.fields.clientSecret?.trim() ?? null,
-		})
+		clientSecret = yield* legacy(
+			'account-secrets.exchangeAccountOAuthToken.resolveTokenEndpointClientSecret',
+			() =>
+				resolveTokenEndpointClientSecret({
+					env: input.env,
+					userId: ownerIdFromCaller({
+						request: input.user.request,
+						user: input.user.mcpUser,
+					}),
+					provider: input.fields.provider?.trim() ?? '',
+					clientId: new URLSearchParams(paramsRaw).get('client_id'),
+					tokenUrl,
+					clientSecret: input.fields.clientSecret?.trim() ?? null,
+				}),
+		)
 		if (!clientSecret) {
 			return operationResult(
 				{
-					ok: false,
+					ok: false as const,
 					error:
-						'No saved client secret matches this client ID and token URL. Go back to setup and enter the client secret.',
+						'No saved client secret matches this client ID and token URL. Go back to setup and enter the client secret.' as const,
 				},
 				400,
 			)
 		}
 	}
 
-	return exchangeOAuthToken({
+	return yield* exchangeOAuthToken({
 		tokenUrl,
 		params: new URLSearchParams(paramsRaw),
 		flow,
 		clientSecret,
 		style: tokenExchangeStyle,
 	})
-}
+})
 
 /**
  * A member connecting their own account through the scoped org's app: the
  * token URL, client id, and client secret come from the org's app row, never
  * from the request body (ADR 0068 amendment 2026-10-29).
  */
-async function handlePinnedOAuthExchange(input: {
+const handlePinnedOAuthExchange = Effect.fn(
+	'account-secrets.handlePinnedOAuthExchange',
+)(function* (input: {
 	env: Env
 	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
 	paramsRaw: string
 	appSlug: string
 }) {
-	const target = await resolvePinnedConnectTarget({
-		env: input.env,
-		request: input.user.request,
-		mcpUser: input.user.mcpUser,
-		appSlug: input.appSlug,
-	})
+	const target = yield* legacy(
+		'account-secrets.handlePinnedOAuthExchange.resolvePinnedConnectTarget',
+		() =>
+			resolvePinnedConnectTarget({
+				env: input.env,
+				request: input.user.request,
+				mcpUser: input.user.mcpUser,
+				appSlug: input.appSlug,
+			}),
+	)
 	if (!target.ok) {
-		return operationResult({ ok: false, error: target.error }, target.status)
+		return operationResult(
+			{ ok: false as const, error: target.error },
+			target.status,
+		)
 	}
-	const clientSecret = await resolvePinnedConnectClientSecret({
-		env: input.env,
-		target,
-	})
+	const clientSecret = yield* legacy(
+		'account-secrets.handlePinnedOAuthExchange.resolvePinnedConnectClientSecret',
+		() =>
+			resolvePinnedConnectClientSecret({
+				env: input.env,
+				target,
+			}),
+	)
 	if (target.app.flow === 'confidential' && !clientSecret) {
 		return operationResult(
-			{ ok: false, error: "The org's OAuth app has no client secret saved." },
+			{
+				ok: false as const,
+				error: "The org's OAuth app has no client secret saved." as const,
+			},
 			400,
 		)
 	}
@@ -1020,13 +1223,16 @@ async function handlePinnedOAuthExchange(input: {
 	// Host-side client credentials only ever back the browser code exchange.
 	if (params.get('grant_type') !== 'authorization_code') {
 		return operationResult(
-			{ ok: false, error: 'Only the authorization_code grant is allowed.' },
+			{
+				ok: false as const,
+				error: 'Only the authorization_code grant is allowed.' as const,
+			},
 			400,
 		)
 	}
 	params.set('client_id', target.app.clientId)
 	params.delete('client_secret')
-	return exchangeOAuthToken({
+	return yield* exchangeOAuthToken({
 		tokenUrl: target.app.tokenUrl,
 		params,
 		flow: target.app.flow === 'confidential' ? 'confidential' : 'pkce',
@@ -1036,7 +1242,7 @@ async function handlePinnedOAuthExchange(input: {
 			tokenExchangeStyle: target.app.tokenExchangeStyle,
 		}),
 	})
-}
+})
 
 /**
  * Every exchange input comes from the operator-provisioned app row, never
@@ -1044,31 +1250,43 @@ async function handlePinnedOAuthExchange(input: {
  * secret at an arbitrary token URL. Only discoverable (enabled + published)
  * apps exchange; drafts keep refreshing existing connections server-side.
  */
-async function handlePlatformOAuthExchange(input: {
-	env: Env
-	paramsRaw: string
-	platformAppSlug: string
-}) {
-	const platformApp = await getAvailablePlatformApp({
-		env: input.env,
-		slug: input.platformAppSlug,
-	})
+const handlePlatformOAuthExchange = Effect.fn(
+	'account-secrets.handlePlatformOAuthExchange',
+)(function* (input: { env: Env; paramsRaw: string; platformAppSlug: string }) {
+	const platformApp = yield* legacy(
+		'account-secrets.handlePlatformOAuthExchange.getAvailablePlatformApp',
+		() =>
+			getAvailablePlatformApp({
+				env: input.env,
+				slug: input.platformAppSlug,
+			}),
+	)
 	if (!platformApp) {
 		return operationResult(
-			{ ok: false, error: 'Platform integration is not available.' },
+			{
+				ok: false as const,
+				error: 'Platform integration is not available.' as const,
+			},
 			400,
 		)
 	}
 	let clientSecret: string | null = null
 	if (platformApp.flow === 'confidential') {
-		clientSecret = await getPlatformOauthAppClientSecret({
-			db: input.env.APP_DB,
-			env: input.env,
-			slug: platformApp.slug,
-		})
+		clientSecret = yield* legacy(
+			'account-secrets.handlePlatformOAuthExchange.getPlatformOauthAppClientSecret',
+			() =>
+				getPlatformOauthAppClientSecret({
+					db: input.env.APP_DB,
+					env: input.env,
+					slug: platformApp.slug,
+				}),
+		)
 		if (!clientSecret) {
 			return operationResult(
-				{ ok: false, error: 'Platform client secret is not configured.' },
+				{
+					ok: false as const,
+					error: 'Platform client secret is not configured.' as const,
+				},
 				500,
 			)
 		}
@@ -1076,8 +1294,8 @@ async function handlePlatformOAuthExchange(input: {
 	if (platformApp.flow === 'device') {
 		return operationResult(
 			{
-				ok: false,
-				error: 'Device flow does not use authorization code exchange.',
+				ok: false as const,
+				error: 'Device flow does not use authorization code exchange.' as const,
 			},
 			400,
 		)
@@ -1086,13 +1304,16 @@ async function handlePlatformOAuthExchange(input: {
 	// Host-side client credentials only ever back the browser code exchange.
 	if (params.get('grant_type') !== 'authorization_code') {
 		return operationResult(
-			{ ok: false, error: 'Only the authorization_code grant is allowed.' },
+			{
+				ok: false as const,
+				error: 'Only the authorization_code grant is allowed.' as const,
+			},
 			400,
 		)
 	}
 	params.set('client_id', platformApp.clientId)
 	params.delete('client_secret')
-	return exchangeOAuthToken({
+	return yield* exchangeOAuthToken({
 		tokenUrl: platformApp.tokenUrl,
 		params,
 		flow: platformApp.flow === 'confidential' ? 'confidential' : 'pkce',
@@ -1102,96 +1323,125 @@ async function handlePlatformOAuthExchange(input: {
 			tokenExchangeStyle: platformApp.tokenExchangeStyle,
 		}),
 	})
-}
+})
 
-async function exchangeOAuthToken(input: {
-	tokenUrl: string
-	params: URLSearchParams
-	flow: 'pkce' | 'confidential'
-	clientSecret: string | null
-	style: TokenExchangeStyle
-}) {
-	let exchangeRequest: { headers: Record<string, string>; body: string }
-	try {
-		exchangeRequest = buildOAuthTokenExchangeRequest({
-			params: input.params,
-			flow: input.flow,
-			clientSecret: input.clientSecret,
-			style: input.style,
-		})
-	} catch (error) {
-		return operationResult(
+const exchangeOAuthToken = Effect.fn('account-secrets.exchangeOAuthToken')(
+	function* (input: {
+		tokenUrl: string
+		params: URLSearchParams
+		flow: 'pkce' | 'confidential'
+		clientSecret: string | null
+		style: TokenExchangeStyle
+	}) {
+		let exchangeRequest!: { headers: Record<string, string>; body: string }
+		const outcome5 = yield* Effect.sync(() => {
+			exchangeRequest = buildOAuthTokenExchangeRequest({
+				params: input.params,
+				flow: input.flow,
+				clientSecret: input.clientSecret,
+				style: input.style,
+			})
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+					const error = Cause.squash(cause)
+					return {
+						value: operationResult(
+							{
+								ok: false as const,
+								error:
+									error instanceof Error
+										? error.message
+										: 'Unable to build token exchange request.',
+							},
+							400,
+						),
+					}
+				}),
+			),
+		)
+		if (outcome5) return outcome5.value
+
+		if (!isPublicCredentialEndpoint(input.tokenUrl)) {
+			return operationResult(
+				{
+					ok: false as const,
+					error: 'Token URL must use https and a public host.' as const,
+				},
+				400,
+			)
+		}
+		const response = yield* http(
+			'account-secrets.exchangeOAuthToken.fetch',
+			input.tokenUrl,
 			{
-				ok: false,
-				error:
-					error instanceof Error
-						? error.message
-						: 'Unable to build token exchange request.',
+				method: 'POST',
+				headers: exchangeRequest.headers,
+				body: exchangeRequest.body,
 			},
-			400,
+		).pipe(Effect.mapError(outboundCause))
+		const text = yield* outbound(
+			'account-secrets.exchangeOAuthToken.text',
+			() => response.text(),
+			{ timeout: 5_000 },
+		).pipe(Effect.mapError(outboundCause))
+		let payload: unknown = null
+		yield* Effect.sync(() => {
+			payload = JSON.parse(text)
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+					payload = null
+				}),
+			),
 		)
-	}
-
-	if (!isPublicCredentialEndpoint(input.tokenUrl)) {
+		const payloadRecord =
+			payload && typeof payload === 'object' && !Array.isArray(payload)
+				? (payload as Record<string, unknown>)
+				: null
+		if (
+			!response.ok ||
+			!payloadRecord ||
+			isOAuthTokenExchangeSoftFailure(payloadRecord)
+		) {
+			const failure = buildOAuthTokenExchangeFailurePayload({
+				providerStatus: response.status,
+				payload: payloadRecord,
+				sentCredentials: [
+					input.clientSecret,
+					input.params.get('client_secret'),
+					input.params.get('code'),
+					input.params.get('code_verifier'),
+					input.params.get('refresh_token'),
+				],
+			})
+			// The only record of why a provider refused an exchange.
+			console.warn(
+				'oauth-token-exchange-failed',
+				JSON.stringify({
+					tokenHost: safeParseHost(input.tokenUrl),
+					providerStatus: failure.providerStatus,
+					providerError: failure.providerError ?? null,
+					providerErrorDescription: failure.error_description ?? null,
+					contentType: response.headers.get('content-type'),
+				}),
+			)
+			return operationResult(failure, oauthTokenExchangeFailureHttpStatus())
+		}
 		return operationResult(
-			{ ok: false, error: 'Token URL must use https and a public host.' },
-			400,
+			z
+				.record(z.string(), z.json())
+				.parse(normalizeOAuthTokenExchangePayload(payloadRecord)),
+			response.status,
 		)
-	}
-	const response = await fetch(input.tokenUrl, {
-		method: 'POST',
-		headers: exchangeRequest.headers,
-		body: exchangeRequest.body,
-	})
-	const text = await response.text()
-	let payload: unknown = null
-	try {
-		payload = JSON.parse(text)
-	} catch {
-		payload = null
-	}
-	const payloadRecord =
-		payload && typeof payload === 'object' && !Array.isArray(payload)
-			? (payload as Record<string, unknown>)
-			: null
-	if (
-		!response.ok ||
-		!payloadRecord ||
-		isOAuthTokenExchangeSoftFailure(payloadRecord)
-	) {
-		const failure = buildOAuthTokenExchangeFailurePayload({
-			providerStatus: response.status,
-			payload: payloadRecord,
-			sentCredentials: [
-				input.clientSecret,
-				input.params.get('client_secret'),
-				input.params.get('code'),
-				input.params.get('code_verifier'),
-				input.params.get('refresh_token'),
-			],
-		})
-		// The only record of why a provider refused an exchange.
-		console.warn(
-			'oauth-token-exchange-failed',
-			JSON.stringify({
-				tokenHost: safeParseHost(input.tokenUrl),
-				providerStatus: failure.providerStatus,
-				providerError: failure.providerError ?? null,
-				providerErrorDescription: failure.error_description ?? null,
-				contentType: response.headers.get('content-type'),
-			}),
-		)
-		return operationResult(failure, oauthTokenExchangeFailureHttpStatus())
-	}
-	return operationResult(
-		z
-			.record(z.string(), z.json())
-			.parse(normalizeOAuthTokenExchangePayload(payloadRecord)),
-		response.status,
-	)
-}
+	},
+)
 
-async function saveIntegrationConfig(input: {
+const saveIntegrationConfig = Effect.fn(
+	'account-secrets.saveIntegrationConfig',
+)(function* (input: {
 	env: Env
 	liveConnectionGuard: LiveConnectionGuard
 	userId: OwnerId
@@ -1214,7 +1464,9 @@ async function saveIntegrationConfig(input: {
 }) {
 	const providerKey = canonicalIntegrationName(input.provider)
 	if (!providerKey) {
-		throw new Error('Provider must contain letters or numbers.')
+		return yield* Effect.fail(
+			new Error('Provider must contain letters or numbers.'),
+		)
 	}
 	const parsed = integrationConfigSchema.safeParse({
 		name: input.provider,
@@ -1233,18 +1485,24 @@ async function saveIntegrationConfig(input: {
 		...(input.authorization ? { authorization: input.authorization } : {}),
 	})
 	if (!parsed.success) {
-		throw new Error('OAuth integration configuration is invalid.')
+		return yield* Effect.fail(
+			new Error('OAuth integration configuration is invalid.'),
+		)
 	}
-	const integration = await upsertIntegration({
-		env: input.env,
-		userId: input.userId,
-		config: normalizeIntegrationConfig(parsed.data),
-		liveConnectionGuard: input.liveConnectionGuard,
-		waitUntil,
-		audit: input.audit,
-	})
+	const integration = yield* legacy(
+		'account-secrets.saveIntegrationConfig.upsertIntegration',
+		() =>
+			upsertIntegration({
+				env: input.env,
+				userId: input.userId,
+				config: normalizeIntegrationConfig(parsed.data),
+				liveConnectionGuard: input.liveConnectionGuard,
+				waitUntil,
+				audit: input.audit,
+			}),
+	)
 	return integration.name
-}
+})
 
 function readTokenField(
 	payload: Record<string, unknown>,
@@ -1269,15 +1527,27 @@ function websiteSecretAuthorization(input: {
 }
 
 /** Runs the shared credential checks; a denial becomes a 403 result. */
-async function refuseUnauthorized(check: () => Promise<void>) {
-	try {
-		await check()
-		return null
-	} catch (error) {
-		if (!(error instanceof AuthorizationError)) throw error
-		return operationResult({ ok: false, error: credentialDenial(error) }, 403)
-	}
-}
+const refuseUnauthorized = Effect.fn('account-secrets.refuseUnauthorized')(
+	function* (check: () => Effect.Effect<void, unknown>) {
+		return yield* Effect.gen(function* () {
+			yield* check()
+			return null
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+					const error = Cause.squash(cause)
+					if (!(error instanceof AuthorizationError))
+						return yield* Effect.fail(error)
+					return operationResult(
+						{ ok: false as const, error: credentialDenial(error) },
+						403,
+					)
+				}),
+			),
+		)
+	},
+)
 
 function credentialDenial(error: AuthorizationError) {
 	const access = error.permission === 'secret:delete' ? 'Delete' : 'Write'
@@ -1290,7 +1560,9 @@ function credentialDenial(error: AuthorizationError) {
  * `authorizeSecret` the capabilities use. A bulk approval with any credential
  * lacking Write is refused whole. Personal-org owners hold Write on their own.
  */
-async function refuseApprovalWithoutWrite(input: {
+const refuseApprovalWithoutWrite = Effect.fn(
+	'account-secrets.refuseApprovalWithoutWrite',
+)(function* (input: {
 	env: Env
 	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
 	names: ReadonlyArray<string>
@@ -1300,22 +1572,33 @@ async function refuseApprovalWithoutWrite(input: {
 	const ctx = websiteSecretAuthorization(input)
 	const denied: Array<string> = []
 	for (const name of input.names) {
-		try {
-			await authorizeSecret(ctx, 'secret:write', {
-				name,
-				scope: input.scope,
-				storageContext: input.storageContext,
-			})
-		} catch (error) {
-			if (!(error instanceof AuthorizationError)) throw error
-			denied.push(name)
-		}
+		yield* Effect.gen(function* () {
+			yield* legacy(
+				'account-secrets.refuseApprovalWithoutWrite.authorizeSecret',
+				() =>
+					authorizeSecret(ctx, 'secret:write', {
+						name,
+						scope: input.scope,
+						storageContext: input.storageContext,
+					}),
+			)
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+					const error = Cause.squash(cause)
+					if (!(error instanceof AuthorizationError))
+						return yield* Effect.fail(error)
+					denied.push(name)
+				}),
+			),
+		)
 	}
 	if (denied.length === 0) return null
 	const list = denied.map((name) => `"${name}"`).join(', ')
 	return operationResult(
 		{
-			ok: false,
+			ok: false as const,
 			error:
 				input.names.length === 1
 					? `You need Write on the credential ${list} to approve this. Ask an org Owner for Write on it. Nothing was changed.`
@@ -1323,1052 +1606,1311 @@ async function refuseApprovalWithoutWrite(input: {
 		},
 		403,
 	)
-}
+})
 
-async function handleApprovalAction(input: {
-	request: Request
-	refresh: SecretRefresh
-	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
-	action: SecretApprovalAction
-}) {
-	try {
-		const fields = input.refresh.approval
-		const classifiedHosts = classifyBulkApprovalHosts(
-			fields.hosts.flatMap((value) => value.split(',')),
-		)
-		const scope = fields.scope
-		const storageContext: StorageContext | null =
-			scope === 'package' && fields.storagePackageId?.trim()
-				? {
-						packageId: fields.storagePackageId.trim(),
-						sessionId: null,
-						appId: null,
-					}
-				: scope === 'session' && fields.sessionId?.trim()
-					? { sessionId: fields.sessionId.trim(), packageId: null, appId: null }
-					: null
-		const approval = resolveApprovalRequest({
-			secretId: input.refresh.selectedSecretId,
-			requestedHosts: classifiedHosts.valid,
-			rejectedHosts: classifiedHosts.rejected,
-			requestedPackageId: fields.packageId?.trim() || null,
-			requestedSecretNames: normalizeBulkPackageSecretApprovalNames(
-				fields.names.flatMap((value) => value.split(',')),
-			),
-			requestedHostScope: scope,
-			requestedHostStorageContext: storageContext,
-		})
+const handleApprovalAction = Effect.fn('account-secrets.handleApprovalAction')(
+	function* (input: {
+		request: Request
+		refresh: SecretRefresh
+		env: Env
+		user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+		action: SecretApprovalAction
+	}) {
+		return yield* Effect.gen(function* () {
+			const fields = input.refresh.approval
+			const classifiedHosts = classifyBulkApprovalHosts(
+				fields.hosts.flatMap((value) => value.split(',')),
+			)
+			const scope = fields.scope
+			const storageContext: StorageContext | null =
+				scope === 'package' && fields.storagePackageId?.trim()
+					? {
+							packageId: fields.storagePackageId.trim(),
+							sessionId: null,
+							appId: null,
+						}
+					: scope === 'session' && fields.sessionId?.trim()
+						? {
+								sessionId: fields.sessionId.trim(),
+								packageId: null,
+								appId: null,
+							}
+						: null
+			const approval = resolveApprovalRequest({
+				secretId: input.refresh.selectedSecretId,
+				requestedHosts: classifiedHosts.valid,
+				rejectedHosts: classifiedHosts.rejected,
+				requestedPackageId: fields.packageId?.trim() || null,
+				requestedSecretNames: normalizeBulkPackageSecretApprovalNames(
+					fields.names.flatMap((value) => value.split(',')),
+				),
+				requestedHostScope: scope,
+				requestedHostStorageContext: storageContext,
+			})
 
-		if (approval.kind === 'package_bulk') {
-			if (input.action === 'approve') {
-				const savedPackages = await listSavedPackagesByUserId(
-					input.env.APP_DB,
-					{
-						userId: ownerIdFromCaller({
-							request: input.user.request,
-							user: input.user.mcpUser,
-						}),
-					},
-				)
-				if (!savedPackages.some((entry) => entry.id === approval.packageId)) {
-					return operationResult(
-						{ ok: false, error: 'Package not found for approval.' },
-						404,
+			if (approval.kind === 'package_bulk') {
+				if (input.action === 'approve') {
+					const savedPackages = yield* legacy(
+						'account-secrets.handleApprovalAction.listSavedPackagesByUserId',
+						() =>
+							listSavedPackagesByUserId(input.env.APP_DB, {
+								userId: ownerIdFromCaller({
+									request: input.user.request,
+									user: input.user.mcpUser,
+								}),
+							}),
 					)
-				}
-				const current = await listSecrets({
-					env: input.env,
-					userId: ownerIdFromCaller({
-						request: input.user.request,
-						user: input.user.mcpUser,
-					}),
-					scope: 'user',
-				})
-				const byName = new Map(
-					current
-						.filter((item) => item.scope === 'user')
-						.map((item) => [item.name, item]),
-				)
-				const missingNames: Array<string> = []
-				const updates: Array<{
-					name: string
-					allowedPackages: Array<string>
-				}> = []
-				for (const name of approval.names) {
-					const secret = byName.get(name)
-					if (!secret) {
-						missingNames.push(name)
-						continue
+					if (!savedPackages.some((entry) => entry.id === approval.packageId)) {
+						return operationResult(
+							{
+								ok: false as const,
+								error: 'Package not found for approval.' as const,
+							},
+							404,
+						)
 					}
-					if (secret.allowedPackages.includes(approval.packageId)) continue
-					updates.push({
-						name,
-						allowedPackages: Array.from(
-							new Set([...secret.allowedPackages, approval.packageId]),
-						),
-					})
-				}
-				if (missingNames.length === approval.names.length) {
-					return operationResult(
-						{ ok: false, error: 'None of the listed secrets were found.' },
-						404,
+					const current = yield* legacy(
+						'account-secrets.handleApprovalAction.listSecrets',
+						() =>
+							listSecrets({
+								env: input.env,
+								userId: ownerIdFromCaller({
+									request: input.user.request,
+									user: input.user.mcpUser,
+								}),
+								scope: 'user',
+							}),
 					)
-				}
-				const refused = await refuseApprovalWithoutWrite({
-					env: input.env,
-					user: input.user,
-					names: updates.map((update) => update.name),
-					scope: 'user',
-					storageContext: null,
-				})
-				if (refused) return refused
-				if (updates.length > 0) {
-					await setSecretsAllowedPackages({
+					const byName = new Map(
+						current
+							.filter((item) => item.scope === 'user')
+							.map((item) => [item.name, item]),
+					)
+					const missingNames: Array<string> = []
+					const updates: Array<{
+						name: string
+						allowedPackages: Array<string>
+					}> = []
+					for (const name of approval.names) {
+						const secret = byName.get(name)
+						if (!secret) {
+							missingNames.push(name)
+							continue
+						}
+						if (secret.allowedPackages.includes(approval.packageId)) continue
+						updates.push({
+							name,
+							allowedPackages: Array.from(
+								new Set([...secret.allowedPackages, approval.packageId]),
+							),
+						})
+					}
+					if (missingNames.length === approval.names.length) {
+						return operationResult(
+							{
+								ok: false as const,
+								error: 'None of the listed secrets were found.' as const,
+							},
+							404,
+						)
+					}
+					const refused = yield* refuseApprovalWithoutWrite({
 						env: input.env,
-						audit: orgAuditWriterFromRequest(input.env, input.user.request),
-						userId: ownerIdFromCaller({
-							request: input.user.request,
-							user: input.user.mcpUser,
-						}),
+						user: input.user,
+						names: updates.map((update) => update.name),
 						scope: 'user',
-						updates,
 						storageContext: null,
 					})
-				}
-			}
-			return operationResult({
-				ok: true,
-				action: input.action,
-				approvalKind: approval.kind,
-			})
-		}
-
-		if (approval.kind === 'package') {
-			if (input.action === 'approve') {
-				const savedPackages = await listSavedPackagesByUserId(
-					input.env.APP_DB,
-					{
-						userId: ownerIdFromCaller({
-							request: input.user.request,
-							user: input.user.mcpUser,
-						}),
-					},
-				)
-				if (!savedPackages.some((entry) => entry.id === approval.packageId)) {
-					return operationResult(
-						{ ok: false, error: 'Package not found for approval.' },
-						404,
-					)
-				}
-				const current = await listSecrets({
-					env: input.env,
-					userId: ownerIdFromCaller({
-						request: input.user.request,
-						user: input.user.mcpUser,
-					}),
-					scope: approval.scope,
-					storageContext: approval.storageContext,
-				})
-				const secret = current.find(
-					(item) =>
-						item.name === approval.name && item.scope === approval.scope,
-				)
-				if (!secret) {
-					return operationResult({ ok: false, error: 'Secret not found.' }, 404)
-				}
-				const refused = await refuseApprovalWithoutWrite({
-					env: input.env,
-					user: input.user,
-					names: [approval.name],
-					scope: approval.scope,
-					storageContext: approval.storageContext,
-				})
-				if (refused) return refused
-				await setSecretAllowedPackages({
-					env: input.env,
-					audit: orgAuditWriterFromRequest(input.env, input.user.request),
-					userId: ownerIdFromCaller({
-						request: input.user.request,
-						user: input.user.mcpUser,
-					}),
-					name: approval.name,
-					scope: approval.scope,
-					allowedPackages: Array.from(
-						new Set([...secret.allowedPackages, approval.packageId]),
-					),
-					storageContext: approval.storageContext,
-				})
-			}
-			return operationResult({
-				ok: true,
-				action: input.action,
-				approvalKind: approval.kind,
-			})
-		}
-
-		if (approval.kind === 'host') {
-			if (input.action === 'approve') {
-				const hostsToGrant = filterValidApprovalHosts([approval.requestedHost])
-				if (hostsToGrant.length === 0) {
-					return operationResult(
-						{
-							ok: false,
-							error:
-								'None of the requested hosts are valid. The approval link may have been truncated. Copy it again.',
-						},
-						400,
-					)
-				}
-				const current = await listSecrets({
-					env: input.env,
-					userId: ownerIdFromCaller({
-						request: input.user.request,
-						user: input.user.mcpUser,
-					}),
-					scope: approval.scope,
-					storageContext: approval.storageContext,
-				})
-				const secret = current.find(
-					(item) =>
-						item.name === approval.name && item.scope === approval.scope,
-				)
-				if (!secret) {
-					return operationResult({ ok: false, error: 'Secret not found.' }, 404)
-				}
-				const refused = await refuseApprovalWithoutWrite({
-					env: input.env,
-					user: input.user,
-					names: [approval.name],
-					scope: approval.scope,
-					storageContext: approval.storageContext,
-				})
-				if (refused) return refused
-				await setSecretAllowedHosts({
-					env: input.env,
-					audit: orgAuditWriterFromRequest(input.env, input.user.request),
-					userId: ownerIdFromCaller({
-						request: input.user.request,
-						user: input.user.mcpUser,
-					}),
-					name: approval.name,
-					scope: approval.scope,
-					allowedHosts: normalizeAllowedHosts([
-						...secret.allowedHosts,
-						...hostsToGrant,
-					]),
-					storageContext: approval.storageContext,
-				})
-			}
-
-			return operationResult({
-				ok: true,
-				action: input.action,
-				approvalKind: approval.kind,
-			})
-		}
-
-		if (approval.kind === 'host_bulk') {
-			if (input.action === 'approve') {
-				const hostsToGrant = filterValidApprovalHosts(approval.hosts)
-				if (hostsToGrant.length === 0) {
-					return operationResult(
-						{
-							ok: false,
-							error:
-								'None of the requested hosts are valid. The approval link may have been truncated. Copy it again.',
-						},
-						400,
-					)
-				}
-				const current = await listSecrets({
-					env: input.env,
-					userId: ownerIdFromCaller({
-						request: input.user.request,
-						user: input.user.mcpUser,
-					}),
-					scope: approval.scope,
-					storageContext: approval.storageContext,
-				})
-				const byName = new Map(
-					current
-						.filter((item) => item.scope === approval.scope)
-						.map((item) => [item.name, item]),
-				)
-				const missingNames: Array<string> = []
-				const updates: Array<{
-					name: string
-					allowedHosts: Array<string>
-				}> = []
-				for (const name of approval.names) {
-					const secret = byName.get(name)
-					if (!secret) {
-						missingNames.push(name)
-						continue
+					if (refused) return refused
+					if (updates.length > 0) {
+						yield* legacy(
+							'account-secrets.handleApprovalAction.setSecretsAllowedPackages',
+							() =>
+								setSecretsAllowedPackages({
+									env: input.env,
+									audit: orgAuditWriterFromRequest(
+										input.env,
+										input.user.request,
+									),
+									userId: ownerIdFromCaller({
+										request: input.user.request,
+										user: input.user.mcpUser,
+									}),
+									scope: 'user',
+									updates,
+									storageContext: null,
+								}),
+						)
 					}
-					updates.push({
-						name,
-						allowedHosts: normalizeAllowedHosts([
-							...secret.allowedHosts,
-							...hostsToGrant,
-						]),
-					})
 				}
-				if (missingNames.length === approval.names.length) {
-					return operationResult(
-						{ ok: false, error: 'None of the listed secrets were found.' },
-						404,
-					)
-				}
-				const refused = await refuseApprovalWithoutWrite({
-					env: input.env,
-					user: input.user,
-					names: updates.map((update) => update.name),
-					scope: approval.scope,
-					storageContext: approval.storageContext,
+				return operationResult({
+					ok: true as const,
+					action: input.action,
+					approvalKind: approval.kind,
 				})
-				if (refused) return refused
-				if (updates.length > 0) {
-					await setSecretsAllowedHosts({
+			}
+
+			if (approval.kind === 'package') {
+				if (input.action === 'approve') {
+					const savedPackages = yield* legacy(
+						'account-secrets.handleApprovalAction.listSavedPackagesByUserId',
+						() =>
+							listSavedPackagesByUserId(input.env.APP_DB, {
+								userId: ownerIdFromCaller({
+									request: input.user.request,
+									user: input.user.mcpUser,
+								}),
+							}),
+					)
+					if (!savedPackages.some((entry) => entry.id === approval.packageId)) {
+						return operationResult(
+							{
+								ok: false as const,
+								error: 'Package not found for approval.' as const,
+							},
+							404,
+						)
+					}
+					const current = yield* legacy(
+						'account-secrets.handleApprovalAction.listSecrets',
+						() =>
+							listSecrets({
+								env: input.env,
+								userId: ownerIdFromCaller({
+									request: input.user.request,
+									user: input.user.mcpUser,
+								}),
+								scope: approval.scope,
+								storageContext: approval.storageContext,
+							}),
+					)
+					const secret = current.find(
+						(item) =>
+							item.name === approval.name && item.scope === approval.scope,
+					)
+					if (!secret) {
+						return operationResult(
+							{ ok: false as const, error: 'Secret not found.' as const },
+							404,
+						)
+					}
+					const refused = yield* refuseApprovalWithoutWrite({
 						env: input.env,
-						audit: orgAuditWriterFromRequest(input.env, input.user.request),
-						userId: ownerIdFromCaller({
-							request: input.user.request,
-							user: input.user.mcpUser,
-						}),
+						user: input.user,
+						names: [approval.name],
 						scope: approval.scope,
-						updates,
 						storageContext: approval.storageContext,
 					})
-				}
-			}
-			return operationResult({
-				ok: true,
-				action: input.action,
-				approvalKind: approval.kind,
-			})
-		}
-
-		const _exhaustive: never = approval
-		throw new Error(`Unsupported approval kind: ${String(_exhaustive)}`)
-	} catch (error) {
-		return operationResult(
-			{
-				ok: false,
-				error:
-					error instanceof Error
-						? error.message
-						: 'Unable to process approval request.',
-			},
-			400,
-		)
-	}
-}
-
-export async function saveAccountSecret(input: {
-	request: Request
-	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
-	fields: SaveSecretInput
-}) {
-	const currentId = input.fields.currentId?.trim() ?? null
-	const name = input.fields.name?.trim() || null
-	let value = input.fields.value?.trim() || null
-	const scope =
-		input.fields.scope === 'user' || input.fields.scope === 'package'
-			? input.fields.scope
-			: null
-	const description = input.fields.description?.trim() ?? ''
-	const expiresAt = readOptionalExpiresAt(input.fields)
-	if (expiresAt === false) {
-		return operationResult(
-			{
-				ok: false,
-				error:
-					'Expiry must be a UTC ISO timestamp (for example 2026-12-01T00:00:00Z), a YYYY-MM-DD date, or empty.',
-			},
-			400,
-		)
-	}
-	const allowedHosts = normalizeAllowedHosts(input.fields.allowedHosts ?? [])
-	const allowedPackages = normalizeAllowedPackages(
-		input.fields.allowedPackages ?? [],
-	)
-	const providerText = input.fields.provider?.trim() ?? null
-	const provider = providerText
-		? credentialProviderSchema.safeParse(providerText)
-		: null
-	// An empty string clears the provider; null or a missing field keeps it.
-	const clearProvider = providerText === ''
-	if (provider && !provider.success) {
-		return operationResult(
-			{ ok: false, error: provider.error.issues[0]?.message },
-			400,
-		)
-	}
-	const optIn = readOptInCredentialInput(input.fields)
-	if (!optIn.ok) {
-		return operationResult({ ok: false, error: optIn.error }, 400)
-	}
-	let requestedPlacement: CredentialFillPlacement | null | undefined
-	if (input.fields.placement !== undefined) {
-		if (input.fields.placement === null) {
-			requestedPlacement = null
-		} else {
-			const parsedPlacement = credentialFillPlacementSchema.safeParse(
-				input.fields.placement,
-			)
-			if (!parsedPlacement.success) {
-				return operationResult(
-					{
-						ok: false,
-						error:
-							parsedPlacement.error.issues[0]?.message ??
-							'Placement must allow at least one request part.',
-					},
-					400,
-				)
-			}
-			requestedPlacement = parsedPlacement.data
-		}
-	}
-	const touchesKind =
-		optIn.kind !== undefined ||
-		optIn.hosts !== undefined ||
-		optIn.loginExchange !== undefined
-	if (touchesKind && !value) {
-		return operationResult(
-			{
-				ok: false,
-				error:
-					'Enter the value again to set its kind or hosts: whoever supplies the value decides where it may go.',
-			},
-			400,
-		)
-	}
-	if (touchesKind && optIn.kind !== 'secret' && allowedHosts.length > 0) {
-		return operationResult(
-			{
-				ok: false,
-				error:
-					'URL, login, and signing credentials take hosts, not approved hosts.',
-			},
-			400,
-		)
-	}
-
-	if (!name) {
-		return operationResult(
-			{ ok: false, error: 'Secret name is required.' },
-			400,
-		)
-	}
-	if (!scope) {
-		return operationResult(
-			{ ok: false, error: 'Secret scope is required.' },
-			400,
-		)
-	}
-	if (scope === 'package' && allowedPackages.length > 0) {
-		return operationResult(
-			{
-				ok: false,
-				error: 'Package secrets are accessible only to their owning package.',
-			},
-			400,
-		)
-	}
-
-	if (!value && currentId) {
-		const parsed = parseAccountSecretId(currentId)
-		if (parsed) {
-			const existing = await resolveSecret({
-				env: input.env,
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
-				name: parsed.name,
-				scope: parsed.scope,
-				includeExpired: true,
-				storageContext: getSecretContextForAccountSecret(parsed),
-			})
-			if (existing.found && existing.value != null) {
-				value = existing.value
-			}
-		}
-	}
-
-	if (!value) {
-		return operationResult(
-			{ ok: false, error: 'Secret value is required.' },
-			400,
-		)
-	}
-
-	const savedPackages = await listSavedPackagesByUserId(input.env.APP_DB, {
-		userId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
-	})
-	const packageOptions = toPackageOptions(savedPackages)
-	const packageId = readPackageIdForScope({
-		packageId: input.fields.packageId,
-		scope,
-		packageOptions,
-	})
-	if (scope === 'package' && !packageId) {
-		return operationResult(
-			{ ok: false, error: 'Choose a package for package secrets.' },
-			400,
-		)
-	}
-
-	const secrets = await listAccountSecrets({
-		env: input.env,
-		user: input.user,
-		packageOptions,
-	})
-	const secretById = new Map(secrets.map((secret) => [secret.id, secret]))
-	const currentSecret = currentId ? (secretById.get(currentId) ?? null) : null
-	if (currentId && !currentSecret) {
-		return operationResult({ ok: false, error: 'Secret not found.' }, 404)
-	}
-
-	const nextId = buildAccountSecretId({
-		name,
-		scope,
-		packageId,
-	})
-	// Uniqueness matches lookup: exact (case-sensitive) name + scope. A
-	// case-only rename of the current secret is therefore not a collision.
-	if (currentId !== nextId && secretById.has(nextId)) {
-		return operationResult(
-			{
-				ok: false,
-				error: 'A secret with that name and scope already exists.',
-			},
-			409,
-		)
-	}
-
-	const samePlacement =
-		currentSecret != null &&
-		currentSecret.scope === scope &&
-		(currentSecret.packageId ?? null) === (packageId ?? null)
-	const refused = await refuseUnauthorized(async () => {
-		const ctx = websiteSecretAuthorization(input)
-		if (currentSecret) {
-			const current = {
-				name: currentSecret.name,
-				scope: currentSecret.scope,
-				storageContext: getSecretContextForAccountSecret(currentSecret),
-			}
-			await authorizeSecret(ctx, 'secret:write', current)
-			if (!samePlacement) await authorizeSecret(ctx, 'secret:delete', current)
-		}
-	})
-	if (refused) return refused
-	// A same-placement rename keeps the credential id, so Write is enough.
-	// A new credential or a move lands at a free name, which needs Create.
-	if (!currentSecret || !samePlacement) {
-		await requireWebsitePermission({
-			user: input.user,
-			permission: 'secret:create',
-			action: 'add credentials',
-			check: () =>
-				authorizeSecretSet(websiteSecretAuthorization(input), {
-					name,
-					scope,
-					storageContext: getSecretContextForAccountSecret({
-						scope,
-						packageId,
-					}),
-				}),
-		})
-	}
-
-	const nameChanged = currentSecret != null && currentSecret.name !== name
-	// Same-scope renames (including Henry → henry) update the row in place so
-	// the credential id and opt-in kind stay put. Scope/package moves still use
-	// create-under-new + delete-old below. Validate before renaming so a failed
-	// save cannot leave the editor pointing at a name that no longer exists.
-	const willRenameInPlace = nameChanged && samePlacement
-
-	const orgId = ownerIdFromCaller({
-		request: input.user.request,
-		user: input.user.mcpUser,
-	})
-	let credential: SaveSecretCredential | null = null
-	// Without an explicit kind an existing opt-in credential keeps its hosts;
-	// Key host approvals below must not overwrite them.
-	let keepsOptInHosts = false
-	try {
-		if (touchesKind) {
-			const plan = await planOptInCredentialFieldsForOrg({
-				db: input.env.APP_DB,
-				orgId,
-				input: {
-					name,
-					scope,
-					value,
-					kind: optIn.kind,
-					hosts: optIn.hosts,
-					login_exchange: optIn.loginExchange,
-					...(requestedPlacement !== undefined
-						? { placement: requestedPlacement }
-						: {}),
-					...(provider?.success
-						? { provider: provider.data }
-						: clearProvider
-							? { provider: null }
-							: {}),
-				},
-				authorityPackageId: null,
-			})
-			if (plan.mode === 'with-value') {
-				credential = withCredentialAudit(
-					plan,
-					orgAuditWriterFromRequest(input.env, input.user.request),
-				)
-			}
-		} else if (scope === 'user' || currentSecret?.scope === 'user') {
-			const placement = await readStoredCredentialPlacement({
-				db: input.env.APP_DB,
-				orgId,
-				// Still under the prior name until rename commits below.
-				name: currentSecret?.scope === 'user' ? currentSecret.name : name,
-			})
-			keepsOptInHosts = placement != null && placement.kind !== 'secret'
-			if (placement && keepsOptInHosts) {
-				if (currentSecret && currentId !== nextId && !willRenameInPlace) {
-					return operationResult(
-						{
-							ok: false,
-							error:
-								'Renaming or moving a URL, login, or signing credential here would drop its kind. Create it again under the new name instead.',
-						},
-						400,
+					if (refused) return refused
+					yield* legacy(
+						'account-secrets.handleApprovalAction.setSecretAllowedPackages',
+						() =>
+							setSecretAllowedPackages({
+								env: input.env,
+								audit: orgAuditWriterFromRequest(input.env, input.user.request),
+								userId: ownerIdFromCaller({
+									request: input.user.request,
+									user: input.user.mcpUser,
+								}),
+								name: approval.name,
+								scope: approval.scope,
+								allowedPackages: Array.from(
+									new Set([...secret.allowedPackages, approval.packageId]),
+								),
+								storageContext: approval.storageContext,
+							}),
 					)
 				}
-				if (
-					allowedHosts.length > 0 &&
-					!sameHostList(allowedHosts, placement.allowedHosts)
-				) {
-					return operationResult(
-						{
-							ok: false,
-							error:
-								'URL, login, and signing credentials take hosts, not approved hosts. Edit its hosts from the credential creation page with its value.',
-						},
-						400,
-					)
-				}
-			}
-		}
-	} catch (error) {
-		return operationResult(
-			{
-				ok: false,
-				error:
-					error instanceof Error ? error.message : 'Unable to save secret.',
-			},
-			400,
-		)
-	}
-
-	let renamedInPlace = false
-	if (willRenameInPlace && currentSecret) {
-		try {
-			assertPlaceholderSecretName(name)
-			// Audited once below, after the save succeeds, so a rolled back
-			// rename leaves no audit row.
-			const renamed = await renameSecret({
-				env: input.env,
-				audit: null,
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
-				scope: currentSecret.scope,
-				fromName: currentSecret.name,
-				toName: name,
-				storageContext: getSecretContextForAccountSecret(currentSecret),
-			})
-			if (renamed.name !== name) {
-				return operationResult(
-					{
-						ok: false,
-						error: 'Secret rename did not persist the new name.',
-					},
-					500,
-				)
-			}
-			renamedInPlace = true
-		} catch (error) {
-			return operationResult(
-				{
-					ok: false,
-					error:
-						error instanceof Error ? error.message : 'Unable to rename secret.',
-				},
-				error instanceof Error && error.message.includes('already exists')
-					? 409
-					: 400,
-			)
-		}
-	}
-
-	const setsKeyHosts =
-		credential == null ? !keepsOptInHosts : credential.kind === 'secret'
-
-	// Scope/package moves insert under a new bucket. Preserve the source
-	// placement (including null = anywhere) so headers-only default does not
-	// narrow an existing credential. An explicit form placement wins. For a
-	// new package-scope secret without form placement, saveSecret reads the
-	// package declaration (and marks unread when the manifest cannot be read).
-	let placementOnInsert: CredentialFillPlacement | null | undefined
-	let placementOriginOnInsert: CredentialPlacementOrigin | null | undefined
-	let fillPlacementOptInOnInsert: FillPlacementOptIn | undefined
-	// A website placement save is the owner's opt-in, whichever path writes it.
-	if (requestedPlacement !== undefined) {
-		fillPlacementOptInOnInsert =
-			fillPlacementOptInFromPlacement(requestedPlacement)
-	}
-	if (requestedPlacement !== undefined && credential == null) {
-		placementOnInsert = requestedPlacement
-		placementOriginOnInsert = 'owner'
-	} else if (currentSecret && !samePlacement && credential == null) {
-		const source = await findSecret({
-			env: input.env,
-			userId: ownerIdFromCaller({
-				request: input.user.request,
-				user: input.user.mcpUser,
-			}),
-			name: currentSecret.name,
-			scope: currentSecret.scope,
-			storageContext: getSecretContextForAccountSecret(currentSecret),
-			// Moves must preserve placement even when the source is expired.
-			includeExpired: true,
-		})
-		if (source.found) {
-			placementOnInsert = source.placement
-			placementOriginOnInsert = source.placementOrigin
-			// A move keeps the source's opt-in; it never grants a new one.
-			if (source.credentialId) {
-				fillPlacementOptInOnInsert = await readFillPlacementOptIn(
-					input.env.APP_DB,
-					source.credentialId,
-				)
-			}
-		}
-	}
-
-	const secretCaller = {
-		request: input.user.request,
-		user: input.user.mcpUser,
-	}
-	let saved: Awaited<ReturnType<typeof saveSecret>>
-	try {
-		saved = await saveSecret({
-			env: input.env,
-			audit: orgAuditWriterFromRequest(input.env, input.user.request),
-			userId: ownerIdFromCaller(secretCaller),
-			userEmail: entitlementEmailForOwner(
-				secretCaller,
-				ownerIdFromCaller(secretCaller),
-			),
-			name,
-			value,
-			scope,
-			description,
-			expiresAt,
-			storageContext: getSecretContextForAccountSecret({
-				scope,
-				packageId,
-			}),
-			baseUrl: new URL(input.request.url).origin,
-			...(credential ? { credential } : {}),
-			...(placementOnInsert !== undefined
-				? {
-						placementOnInsert,
-						placementOriginOnInsert: placementOriginOnInsert ?? null,
-					}
-				: {}),
-			...(fillPlacementOptInOnInsert ? { fillPlacementOptInOnInsert } : {}),
-		})
-		if (
-			requestedPlacement !== undefined &&
-			credential == null &&
-			currentSecret &&
-			samePlacement &&
-			serializeCredentialFillPlacement(currentSecret.placement) !==
-				serializeCredentialFillPlacement(requestedPlacement)
-		) {
-			const found = await findSecret({
-				env: input.env,
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
-				name,
-				scope,
-				storageContext: getSecretContextForAccountSecret({
-					scope,
-					packageId,
-				}),
-				includeExpired: true,
-			})
-			if (found.found && found.credentialId) {
-				await updateCredentialFields({
-					db: input.env.APP_DB,
-					orgId,
-					credentialId: found.credentialId,
-					update: { placement: requestedPlacement },
-					audit: orgAuditWriterFromRequest(input.env, input.user.request),
-					ownerOptIn: true,
+				return operationResult({
+					ok: true as const,
+					action: input.action,
+					approvalKind: approval.kind,
 				})
 			}
-		}
-		if (setsKeyHosts) {
-			await setSecretAllowedHosts({
-				env: input.env,
-				audit: orgAuditWriterFromRequest(input.env, input.user.request),
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
+
+			if (approval.kind === 'host') {
+				if (input.action === 'approve') {
+					const hostsToGrant = filterValidApprovalHosts([
+						approval.requestedHost,
+					])
+					if (hostsToGrant.length === 0) {
+						return operationResult(
+							{
+								ok: false as const,
+								error:
+									'None of the requested hosts are valid. The approval link may have been truncated. Copy it again.' as const,
+							},
+							400,
+						)
+					}
+					const current = yield* legacy(
+						'account-secrets.handleApprovalAction.listSecrets',
+						() =>
+							listSecrets({
+								env: input.env,
+								userId: ownerIdFromCaller({
+									request: input.user.request,
+									user: input.user.mcpUser,
+								}),
+								scope: approval.scope,
+								storageContext: approval.storageContext,
+							}),
+					)
+					const secret = current.find(
+						(item) =>
+							item.name === approval.name && item.scope === approval.scope,
+					)
+					if (!secret) {
+						return operationResult(
+							{ ok: false as const, error: 'Secret not found.' as const },
+							404,
+						)
+					}
+					const refused = yield* refuseApprovalWithoutWrite({
+						env: input.env,
+						user: input.user,
+						names: [approval.name],
+						scope: approval.scope,
+						storageContext: approval.storageContext,
+					})
+					if (refused) return refused
+					yield* legacy(
+						'account-secrets.handleApprovalAction.setSecretAllowedHosts',
+						() =>
+							setSecretAllowedHosts({
+								env: input.env,
+								audit: orgAuditWriterFromRequest(input.env, input.user.request),
+								userId: ownerIdFromCaller({
+									request: input.user.request,
+									user: input.user.mcpUser,
+								}),
+								name: approval.name,
+								scope: approval.scope,
+								allowedHosts: normalizeAllowedHosts([
+									...secret.allowedHosts,
+									...hostsToGrant,
+								]),
+								storageContext: approval.storageContext,
+							}),
+					)
+				}
+
+				return operationResult({
+					ok: true as const,
+					action: input.action,
+					approvalKind: approval.kind,
+				})
+			}
+
+			if (approval.kind === 'host_bulk') {
+				if (input.action === 'approve') {
+					const hostsToGrant = filterValidApprovalHosts(approval.hosts)
+					if (hostsToGrant.length === 0) {
+						return operationResult(
+							{
+								ok: false as const,
+								error:
+									'None of the requested hosts are valid. The approval link may have been truncated. Copy it again.' as const,
+							},
+							400,
+						)
+					}
+					const current = yield* legacy(
+						'account-secrets.handleApprovalAction.listSecrets',
+						() =>
+							listSecrets({
+								env: input.env,
+								userId: ownerIdFromCaller({
+									request: input.user.request,
+									user: input.user.mcpUser,
+								}),
+								scope: approval.scope,
+								storageContext: approval.storageContext,
+							}),
+					)
+					const byName = new Map(
+						current
+							.filter((item) => item.scope === approval.scope)
+							.map((item) => [item.name, item]),
+					)
+					const missingNames: Array<string> = []
+					const updates: Array<{
+						name: string
+						allowedHosts: Array<string>
+					}> = []
+					for (const name of approval.names) {
+						const secret = byName.get(name)
+						if (!secret) {
+							missingNames.push(name)
+							continue
+						}
+						updates.push({
+							name,
+							allowedHosts: normalizeAllowedHosts([
+								...secret.allowedHosts,
+								...hostsToGrant,
+							]),
+						})
+					}
+					if (missingNames.length === approval.names.length) {
+						return operationResult(
+							{
+								ok: false as const,
+								error: 'None of the listed secrets were found.' as const,
+							},
+							404,
+						)
+					}
+					const refused = yield* refuseApprovalWithoutWrite({
+						env: input.env,
+						user: input.user,
+						names: updates.map((update) => update.name),
+						scope: approval.scope,
+						storageContext: approval.storageContext,
+					})
+					if (refused) return refused
+					if (updates.length > 0) {
+						yield* legacy(
+							'account-secrets.handleApprovalAction.setSecretsAllowedHosts',
+							() =>
+								setSecretsAllowedHosts({
+									env: input.env,
+									audit: orgAuditWriterFromRequest(
+										input.env,
+										input.user.request,
+									),
+									userId: ownerIdFromCaller({
+										request: input.user.request,
+										user: input.user.mcpUser,
+									}),
+									scope: approval.scope,
+									updates,
+									storageContext: approval.storageContext,
+								}),
+						)
+					}
+				}
+				return operationResult({
+					ok: true as const,
+					action: input.action,
+					approvalKind: approval.kind,
+				})
+			}
+
+			const _exhaustive: never = approval
+			return yield* Effect.fail(
+				new Error(`Unsupported approval kind: ${String(_exhaustive)}`),
+			)
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+					const error = Cause.squash(cause)
+					return operationResult(
+						{
+							ok: false as const,
+							error:
+								error instanceof Error
+									? error.message
+									: 'Unable to process approval request.',
+						},
+						400,
+					)
 				}),
-				name,
-				scope,
-				allowedHosts,
-				storageContext: getSecretContextForAccountSecret({
-					scope,
-					packageId,
-				}),
-			})
+			),
+		)
+	},
+)
+
+export const saveAccountSecret = Effect.fn('account-secrets.saveAccountSecret')(
+	function* (input: {
+		request: Request
+		env: Env
+		user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+		fields: SaveSecretInput
+	}) {
+		const currentId = input.fields.currentId?.trim() ?? null
+		const name = input.fields.name?.trim() || null
+		let value = input.fields.value?.trim() || null
+		const scope =
+			input.fields.scope === 'user' || input.fields.scope === 'package'
+				? input.fields.scope
+				: null
+		const description = input.fields.description?.trim() ?? ''
+		const expiresAt = yield* readOptionalExpiresAt(input.fields)
+		if (expiresAt === false) {
+			return operationResult(
+				{
+					ok: false as const,
+					error:
+						'Expiry must be a UTC ISO timestamp (for example 2026-12-01T00:00:00Z), a YYYY-MM-DD date, or empty.' as const,
+				},
+				400,
+			)
 		}
-		await setSecretAllowedPackages({
-			env: input.env,
-			audit: orgAuditWriterFromRequest(input.env, input.user.request),
-			userId: ownerIdFromCaller({
-				request: input.user.request,
-				user: input.user.mcpUser,
-			}),
-			name,
-			scope,
-			allowedPackages,
-			storageContext: getSecretContextForAccountSecret({
-				scope,
-				packageId,
-			}),
-		})
-	} catch (error) {
-		const saveError =
-			error instanceof Error ? error.message : 'Unable to save secret.'
-		if (renamedInPlace && currentSecret) {
-			try {
-				await renameSecret({
-					env: input.env,
-					audit: null,
+		const allowedHosts = normalizeAllowedHosts(input.fields.allowedHosts ?? [])
+		const allowedPackages = normalizeAllowedPackages(
+			input.fields.allowedPackages ?? [],
+		)
+		const providerText = input.fields.provider?.trim() ?? null
+		const provider = providerText
+			? credentialProviderSchema.safeParse(providerText)
+			: null
+		// An empty string clears the provider; null or a missing field keeps it.
+		const clearProvider = providerText === ''
+		if (provider && !provider.success) {
+			return operationResult(
+				{ ok: false as const, error: provider.error.issues[0]?.message },
+				400,
+			)
+		}
+		const optIn = readOptInCredentialInput(input.fields)
+		if (!optIn.ok) {
+			return operationResult({ ok: false as const, error: optIn.error }, 400)
+		}
+		let requestedPlacement: CredentialFillPlacement | null | undefined
+		if (input.fields.placement !== undefined) {
+			if (input.fields.placement === null) {
+				requestedPlacement = null
+			} else {
+				const parsedPlacement = credentialFillPlacementSchema.safeParse(
+					input.fields.placement,
+				)
+				if (!parsedPlacement.success) {
+					return operationResult(
+						{
+							ok: false as const,
+							error:
+								parsedPlacement.error.issues[0]?.message ??
+								'Placement must allow at least one request part.',
+						},
+						400,
+					)
+				}
+				requestedPlacement = parsedPlacement.data
+			}
+		}
+		const touchesKind =
+			optIn.kind !== undefined ||
+			optIn.hosts !== undefined ||
+			optIn.loginExchange !== undefined
+		if (touchesKind && !value) {
+			return operationResult(
+				{
+					ok: false as const,
+					error:
+						'Enter the value again to set its kind or hosts: whoever supplies the value decides where it may go.' as const,
+				},
+				400,
+			)
+		}
+		if (touchesKind && optIn.kind !== 'secret' && allowedHosts.length > 0) {
+			return operationResult(
+				{
+					ok: false as const,
+					error:
+						'URL, login, and signing credentials take hosts, not approved hosts.' as const,
+				},
+				400,
+			)
+		}
+
+		if (!name) {
+			return operationResult(
+				{ ok: false as const, error: 'Secret name is required.' as const },
+				400,
+			)
+		}
+		if (!scope) {
+			return operationResult(
+				{ ok: false as const, error: 'Secret scope is required.' as const },
+				400,
+			)
+		}
+		if (scope === 'package' && allowedPackages.length > 0) {
+			return operationResult(
+				{
+					ok: false as const,
+					error:
+						'Package secrets are accessible only to their owning package.' as const,
+				},
+				400,
+			)
+		}
+
+		if (!value && currentId) {
+			const parsed = parseAccountSecretId(currentId)
+			if (parsed) {
+				const existing = yield* legacy(
+					'account-secrets.saveAccountSecret.resolveSecret',
+					() =>
+						resolveSecret({
+							env: input.env,
+							userId: ownerIdFromCaller({
+								request: input.user.request,
+								user: input.user.mcpUser,
+							}),
+							name: parsed.name,
+							scope: parsed.scope,
+							includeExpired: true,
+							storageContext: getSecretContextForAccountSecret(parsed),
+						}),
+				)
+				if (existing.found && existing.value != null) {
+					value = existing.value
+				}
+			}
+		}
+
+		if (!value) {
+			return operationResult(
+				{ ok: false as const, error: 'Secret value is required.' as const },
+				400,
+			)
+		}
+
+		const savedPackages = yield* legacy(
+			'account-secrets.saveAccountSecret.listSavedPackagesByUserId',
+			() =>
+				listSavedPackagesByUserId(input.env.APP_DB, {
 					userId: ownerIdFromCaller({
 						request: input.user.request,
 						user: input.user.mcpUser,
 					}),
-					scope: currentSecret.scope,
-					fromName: name,
-					toName: currentSecret.name,
-					storageContext: getSecretContextForAccountSecret(currentSecret),
-				})
-				renamedInPlace = false
-			} catch {
-				// Rename stuck at the new name, surface it so the editor can
-				// retarget currentId instead of 404ing on the prior casing.
-				return operationResult(
-					{
-						ok: false,
-						error: saveError,
-						selectedSecret: { id: nextId, name },
-					},
-					400,
-				)
-			}
+				}),
+		)
+		const packageOptions = toPackageOptions(savedPackages)
+		const packageId = readPackageIdForScope({
+			packageId: input.fields.packageId,
+			scope,
+			packageOptions,
+		})
+		if (scope === 'package' && !packageId) {
+			return operationResult(
+				{
+					ok: false as const,
+					error: 'Choose a package for package secrets.' as const,
+				},
+				400,
+			)
 		}
-		return operationResult({ ok: false, error: saveError }, 400)
-	}
 
-	if (renamedInPlace && currentSecret?.scope === 'user') {
+		const secrets = yield* legacy(
+			'account-secrets.saveAccountSecret.listAccountSecrets',
+			() =>
+				listAccountSecrets({
+					env: input.env,
+					user: input.user,
+					packageOptions,
+				}),
+		)
+		const secretById = new Map(secrets.map((secret) => [secret.id, secret]))
+		const currentSecret = currentId ? (secretById.get(currentId) ?? null) : null
+		if (currentId && !currentSecret) {
+			return operationResult(
+				{ ok: false as const, error: 'Secret not found.' as const },
+				404,
+			)
+		}
+
+		const nextId = buildAccountSecretId({
+			name,
+			scope,
+			packageId,
+		})
+		// Uniqueness matches lookup: exact (case-sensitive) name + scope. A
+		// case-only rename of the current secret is therefore not a collision.
+		if (currentId !== nextId && secretById.has(nextId)) {
+			return operationResult(
+				{
+					ok: false as const,
+					error: 'A secret with that name and scope already exists.' as const,
+				},
+				409,
+			)
+		}
+
+		const samePlacement =
+			currentSecret != null &&
+			currentSecret.scope === scope &&
+			(currentSecret.packageId ?? null) === (packageId ?? null)
+		const refused = yield* refuseUnauthorized(
+			Effect.fnUntraced(function* () {
+				const ctx = websiteSecretAuthorization(input)
+				if (currentSecret) {
+					const current = {
+						name: currentSecret.name,
+						scope: currentSecret.scope,
+						storageContext: getSecretContextForAccountSecret(currentSecret),
+					}
+					yield* legacy(
+						'account-secrets.saveAccountSecret.authorizeSecret',
+						() => authorizeSecret(ctx, 'secret:write', current),
+					)
+					if (!samePlacement)
+						yield* legacy(
+							'account-secrets.saveAccountSecret.authorizeSecret',
+							() => authorizeSecret(ctx, 'secret:delete', current),
+						)
+				}
+			}),
+		)
+		if (refused) return refused
+		// A same-placement rename keeps the credential id, so Write is enough.
+		// A new credential or a move lands at a free name, which needs Create.
+		if (!currentSecret || !samePlacement) {
+			yield* requireWebsitePermission({
+				user: input.user,
+				permission: 'secret:create',
+				action: 'add credentials',
+				check: () =>
+					authorizeSecretSet(websiteSecretAuthorization(input), {
+						name,
+						scope,
+						storageContext: getSecretContextForAccountSecret({
+							scope,
+							packageId,
+						}),
+					}),
+			})
+		}
+
+		const nameChanged = currentSecret != null && currentSecret.name !== name
+		// Same-scope renames (including Henry → henry) update the row in place so
+		// the credential id and opt-in kind stay put. Scope/package moves still use
+		// create-under-new + delete-old below. Validate before renaming so a failed
+		// save cannot leave the editor pointing at a name that no longer exists.
+		const willRenameInPlace = nameChanged && samePlacement
+
 		const orgId = ownerIdFromCaller({
 			request: input.user.request,
 			user: input.user.mcpUser,
 		})
-		const stored = await findSecret({
-			env: input.env,
-			userId: orgId,
-			name,
-			scope: currentSecret.scope,
-			includeExpired: true,
-			storageContext: getSecretContextForAccountSecret(currentSecret),
-		})
-		if (stored.credentialId) {
-			await recordCredentialAudit(
-				orgAuditWriterFromRequest(input.env, input.user.request),
-				{
-					orgId,
-					credential: { id: stored.credentialId, kind: 'secret', name },
-					action: credentialAuditActions.renamed,
-					details: { previousName: currentSecret.name, fields: ['name'] },
-				},
+		let credential!: SaveSecretCredential | null
+		// Without an explicit kind an existing opt-in credential keeps its hosts;
+		// Key host approvals below must not overwrite them.
+		let keepsOptInHosts = false
+		const outcome10 = yield* Effect.gen(function* () {
+			credential = null
+			if (touchesKind) {
+				const plan = yield* legacy(
+					'account-secrets.saveAccountSecret.planOptInCredentialFieldsForOrg',
+					() =>
+						planOptInCredentialFieldsForOrg({
+							db: input.env.APP_DB,
+							orgId,
+							input: {
+								name,
+								scope,
+								value,
+								kind: optIn.kind,
+								hosts: optIn.hosts,
+								login_exchange: optIn.loginExchange,
+								...(requestedPlacement !== undefined
+									? { placement: requestedPlacement }
+									: {}),
+								...(provider?.success
+									? { provider: provider.data }
+									: clearProvider
+										? { provider: null }
+										: {}),
+							},
+							authorityPackageId: null,
+						}),
+				)
+				if (plan.mode === 'with-value') {
+					credential = withCredentialAudit(
+						plan,
+						orgAuditWriterFromRequest(input.env, input.user.request),
+					)
+				}
+			} else if (scope === 'user' || currentSecret?.scope === 'user') {
+				const placement = yield* legacy(
+					'account-secrets.saveAccountSecret.readStoredCredentialPlacement',
+					() =>
+						readStoredCredentialPlacement({
+							db: input.env.APP_DB,
+							orgId,
+							// Still under the prior name until rename commits below.
+							name: currentSecret?.scope === 'user' ? currentSecret.name : name,
+						}),
+				)
+				keepsOptInHosts = placement != null && placement.kind !== 'secret'
+				if (placement && keepsOptInHosts) {
+					if (currentSecret && currentId !== nextId && !willRenameInPlace) {
+						return {
+							value: operationResult(
+								{
+									ok: false as const,
+									error:
+										'Renaming or moving a URL, login, or signing credential here would drop its kind. Create it again under the new name instead.' as const,
+								},
+								400,
+							),
+						}
+					}
+					if (
+						allowedHosts.length > 0 &&
+						!sameHostList(allowedHosts, placement.allowedHosts)
+					) {
+						return {
+							value: operationResult(
+								{
+									ok: false as const,
+									error:
+										'URL, login, and signing credentials take hosts, not approved hosts. Edit its hosts from the credential creation page with its value.' as const,
+								},
+								400,
+							),
+						}
+					}
+				}
+			}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+					const error = Cause.squash(cause)
+					return {
+						value: operationResult(
+							{
+								ok: false as const,
+								error:
+									error instanceof Error
+										? error.message
+										: 'Unable to save secret.',
+							},
+							400,
+						),
+					}
+				}),
+			),
+		)
+		if (outcome10) return outcome10.value
+
+		let renamedInPlace = false
+		if (willRenameInPlace && currentSecret) {
+			const outcome11 = yield* Effect.gen(function* () {
+				assertPlaceholderSecretName(name)
+				// Audited once below, after the save succeeds, so a rolled back
+				// rename leaves no audit row.
+				const renamed = yield* legacy(
+					'account-secrets.saveAccountSecret.renameSecret',
+					() =>
+						renameSecret({
+							env: input.env,
+							audit: null,
+							userId: ownerIdFromCaller({
+								request: input.user.request,
+								user: input.user.mcpUser,
+							}),
+							scope: currentSecret.scope,
+							fromName: currentSecret.name,
+							toName: name,
+							storageContext: getSecretContextForAccountSecret(currentSecret),
+						}),
+				)
+				if (renamed.name !== name) {
+					return {
+						value: operationResult(
+							{
+								ok: false as const,
+								error: 'Secret rename did not persist the new name.' as const,
+							},
+							500,
+						),
+					}
+				}
+				renamedInPlace = true
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						if (Cause.hasInterrupts(cause))
+							return yield* Effect.failCause(cause)
+						const error = Cause.squash(cause)
+						return {
+							value: operationResult(
+								{
+									ok: false as const,
+									error:
+										error instanceof Error
+											? error.message
+											: 'Unable to rename secret.',
+								},
+								error instanceof Error &&
+									error.message.includes('already exists')
+									? 409
+									: 400,
+							),
+						}
+					}),
+				),
+			)
+			if (outcome11) return outcome11.value
+		}
+
+		const setsKeyHosts =
+			credential == null ? !keepsOptInHosts : credential.kind === 'secret'
+
+		// Scope/package moves insert under a new bucket. Preserve the source
+		// placement (including null = anywhere) so headers-only default does not
+		// narrow an existing credential. An explicit form placement wins. For a
+		// new package-scope secret without form placement, saveSecret reads the
+		// package declaration (and marks unread when the manifest cannot be read).
+		let placementOnInsert: CredentialFillPlacement | null | undefined
+		let placementOriginOnInsert: CredentialPlacementOrigin | null | undefined
+		let fillPlacementOptInOnInsert: FillPlacementOptIn | undefined
+		// A website placement save is the owner's opt-in, whichever path writes it.
+		if (requestedPlacement !== undefined) {
+			fillPlacementOptInOnInsert =
+				fillPlacementOptInFromPlacement(requestedPlacement)
+		}
+		if (requestedPlacement !== undefined && credential == null) {
+			placementOnInsert = requestedPlacement
+			placementOriginOnInsert = 'owner'
+		} else if (currentSecret && !samePlacement && credential == null) {
+			const source = yield* legacy(
+				'account-secrets.saveAccountSecret.findSecret',
+				() =>
+					findSecret({
+						env: input.env,
+						userId: ownerIdFromCaller({
+							request: input.user.request,
+							user: input.user.mcpUser,
+						}),
+						name: currentSecret.name,
+						scope: currentSecret.scope,
+						storageContext: getSecretContextForAccountSecret(currentSecret),
+						// Moves must preserve placement even when the source is expired.
+						includeExpired: true,
+					}),
+			)
+			if (source.found) {
+				placementOnInsert = source.placement
+				placementOriginOnInsert = source.placementOrigin
+				// A move keeps the source's opt-in; it never grants a new one.
+				if (source.credentialId) {
+					fillPlacementOptInOnInsert = yield* legacy(
+						'account-secrets.saveAccountSecret.readFillPlacementOptIn',
+						() =>
+							readFillPlacementOptIn(input.env.APP_DB, source.credentialId!),
+					)
+				}
+			}
+		}
+
+		const secretCaller = {
+			request: input.user.request,
+			user: input.user.mcpUser,
+		}
+		let saved!: Awaited<ReturnType<typeof saveSecret>>
+		const outcome12 = yield* Effect.gen(function* () {
+			saved = yield* legacy(
+				'account-secrets.saveAccountSecret.saveSecret',
+				() =>
+					saveSecret({
+						env: input.env,
+						audit: orgAuditWriterFromRequest(input.env, input.user.request),
+						userId: ownerIdFromCaller(secretCaller),
+						userEmail: entitlementEmailForOwner(
+							secretCaller,
+							ownerIdFromCaller(secretCaller),
+						),
+						name,
+						value,
+						scope,
+						description,
+						expiresAt,
+						storageContext: getSecretContextForAccountSecret({
+							scope,
+							packageId,
+						}),
+						baseUrl: new URL(input.request.url).origin,
+						...(credential ? { credential } : {}),
+						...(placementOnInsert !== undefined
+							? {
+									placementOnInsert,
+									placementOriginOnInsert: placementOriginOnInsert ?? null,
+								}
+							: {}),
+						...(fillPlacementOptInOnInsert
+							? { fillPlacementOptInOnInsert }
+							: {}),
+					}),
+			)
+			if (
+				requestedPlacement !== undefined &&
+				credential == null &&
+				currentSecret &&
+				samePlacement &&
+				serializeCredentialFillPlacement(currentSecret.placement) !==
+					serializeCredentialFillPlacement(requestedPlacement)
+			) {
+				const found = yield* legacy(
+					'account-secrets.saveAccountSecret.findSecret',
+					() =>
+						findSecret({
+							env: input.env,
+							userId: ownerIdFromCaller({
+								request: input.user.request,
+								user: input.user.mcpUser,
+							}),
+							name,
+							scope,
+							storageContext: getSecretContextForAccountSecret({
+								scope,
+								packageId,
+							}),
+							includeExpired: true,
+						}),
+				)
+				if (found.found && found.credentialId) {
+					yield* legacy(
+						'account-secrets.saveAccountSecret.updateCredentialFields',
+						() =>
+							updateCredentialFields({
+								db: input.env.APP_DB,
+								orgId,
+								credentialId: found.credentialId!,
+								update: { placement: requestedPlacement },
+								audit: orgAuditWriterFromRequest(input.env, input.user.request),
+								ownerOptIn: true,
+							}),
+					)
+				}
+			}
+			if (setsKeyHosts) {
+				yield* legacy(
+					'account-secrets.saveAccountSecret.setSecretAllowedHosts',
+					() =>
+						setSecretAllowedHosts({
+							env: input.env,
+							audit: orgAuditWriterFromRequest(input.env, input.user.request),
+							userId: ownerIdFromCaller({
+								request: input.user.request,
+								user: input.user.mcpUser,
+							}),
+							name,
+							scope,
+							allowedHosts,
+							storageContext: getSecretContextForAccountSecret({
+								scope,
+								packageId,
+							}),
+						}),
+				)
+			}
+			yield* legacy(
+				'account-secrets.saveAccountSecret.setSecretAllowedPackages',
+				() =>
+					setSecretAllowedPackages({
+						env: input.env,
+						audit: orgAuditWriterFromRequest(input.env, input.user.request),
+						userId: ownerIdFromCaller({
+							request: input.user.request,
+							user: input.user.mcpUser,
+						}),
+						name,
+						scope,
+						allowedPackages,
+						storageContext: getSecretContextForAccountSecret({
+							scope,
+							packageId,
+						}),
+					}),
+			)
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+					const error = Cause.squash(cause)
+					const saveError =
+						error instanceof Error ? error.message : 'Unable to save secret.'
+					if (renamedInPlace && currentSecret) {
+						const outcome13 = yield* Effect.gen(function* () {
+							yield* legacy(
+								'account-secrets.saveAccountSecret.renameSecret',
+								() =>
+									renameSecret({
+										env: input.env,
+										audit: null,
+										userId: ownerIdFromCaller({
+											request: input.user.request,
+											user: input.user.mcpUser,
+										}),
+										scope: currentSecret.scope,
+										fromName: name,
+										toName: currentSecret.name,
+										storageContext:
+											getSecretContextForAccountSecret(currentSecret),
+									}),
+							)
+							renamedInPlace = false
+						}).pipe(
+							Effect.catchCause((cause) =>
+								Effect.gen(function* () {
+									if (Cause.hasInterrupts(cause))
+										return yield* Effect.failCause(cause)
+									// Rename stuck at the new name, surface it so the editor can
+									// retarget currentId instead of 404ing on the prior casing.
+									return {
+										value: operationResult(
+											{
+												ok: false as const,
+												error: saveError,
+												selectedSecret: { id: nextId, name },
+											},
+											400,
+										),
+									}
+								}),
+							),
+						)
+						if (outcome13) return { value: outcome13.value }
+					}
+					return {
+						value: operationResult(
+							{ ok: false as const, error: saveError },
+							400,
+						),
+					}
+				}),
+			),
+		)
+		if (outcome12) return outcome12.value
+
+		if (renamedInPlace && currentSecret?.scope === 'user') {
+			const orgId = ownerIdFromCaller({
+				request: input.user.request,
+				user: input.user.mcpUser,
+			})
+			const stored = yield* legacy(
+				'account-secrets.saveAccountSecret.findSecret',
+				() =>
+					findSecret({
+						env: input.env,
+						userId: orgId,
+						name,
+						scope: currentSecret.scope,
+						includeExpired: true,
+						storageContext: getSecretContextForAccountSecret(currentSecret),
+					}),
+			)
+			if (stored.credentialId) {
+				yield* legacy(
+					'account-secrets.saveAccountSecret.recordCredentialAudit',
+					() =>
+						recordCredentialAudit(
+							orgAuditWriterFromRequest(input.env, input.user.request),
+							{
+								orgId,
+								credential: { id: stored.credentialId!, kind: 'secret', name },
+								action: credentialAuditActions.renamed,
+								details: { previousName: currentSecret.name, fields: ['name'] },
+							},
+						),
+				)
+			}
+		}
+
+		// Post-commit provider link must not claim the save failed — a create retry
+		// with currentId null would 409 on the same name (#3725 / #3698).
+		let providerLinkError: string | null = null
+		let renameCleanupError: string | null = null
+		if (
+			(provider?.success || clearProvider) &&
+			scope === 'user' &&
+			!credential
+		) {
+			yield* Effect.gen(function* () {
+				const stored = yield* legacy(
+					'account-secrets.saveAccountSecret.findSecret',
+					() =>
+						findSecret({
+							env: input.env,
+							userId: ownerIdFromCaller({
+								request: input.user.request,
+								user: input.user.mcpUser,
+							}),
+							name,
+							scope,
+							includeExpired: true,
+							storageContext: getSecretContextForAccountSecret({
+								scope,
+								packageId,
+							}),
+						}),
+				)
+				if (stored.credentialId) {
+					yield* legacy(
+						'account-secrets.saveAccountSecret.updateCredentialFields',
+						() =>
+							updateCredentialFields({
+								db: input.env.APP_DB,
+								orgId: ownerIdFromCaller({
+									request: input.user.request,
+									user: input.user.mcpUser,
+								}),
+								credentialId: stored.credentialId!,
+								update: { provider: provider?.success ? provider.data : null },
+								audit: orgAuditWriterFromRequest(input.env, input.user.request),
+							}),
+					)
+				}
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						if (Cause.hasInterrupts(cause))
+							return yield* Effect.failCause(cause)
+						const error = Cause.squash(cause)
+						providerLinkError =
+							error instanceof Error
+								? error.message
+								: 'Secret saved, but linking the credential provider failed.'
+					}),
+				),
 			)
 		}
-	}
 
-	// Post-commit provider link must not claim the save failed — a create retry
-	// with currentId null would 409 on the same name (#3725 / #3698).
-	let providerLinkError: string | null = null
-	let renameCleanupError: string | null = null
-	if ((provider?.success || clearProvider) && scope === 'user' && !credential) {
-		try {
-			const stored = await findSecret({
-				env: input.env,
-				userId: ownerIdFromCaller({
-					request: input.user.request,
-					user: input.user.mcpUser,
-				}),
-				name,
-				scope,
-				includeExpired: true,
-				storageContext: getSecretContextForAccountSecret({
-					scope,
-					packageId,
-				}),
-			})
-			if (stored.credentialId) {
-				await updateCredentialFields({
-					db: input.env.APP_DB,
-					orgId: ownerIdFromCaller({
-						request: input.user.request,
-						user: input.user.mcpUser,
+		if (currentSecret && currentSecret.id !== nextId && !renamedInPlace) {
+			yield* Effect.gen(function* () {
+				yield* legacy('account-secrets.saveAccountSecret.deleteSecret', () =>
+					deleteSecret({
+						env: input.env,
+						audit: orgAuditWriterFromRequest(input.env, input.user.request),
+						userId: ownerIdFromCaller({
+							request: input.user.request,
+							user: input.user.mcpUser,
+						}),
+						name: currentSecret.name,
+						scope: currentSecret.scope,
+						storageContext: getSecretContextForAccountSecret(currentSecret),
 					}),
-					credentialId: stored.credentialId,
-					update: { provider: provider?.success ? provider.data : null },
-					audit: orgAuditWriterFromRequest(input.env, input.user.request),
-				})
-			}
-		} catch (error) {
-			providerLinkError =
-				error instanceof Error
-					? error.message
-					: 'Secret saved, but linking the credential provider failed.'
+				)
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						if (Cause.hasInterrupts(cause))
+							return yield* Effect.failCause(cause)
+						const error = Cause.squash(cause)
+						// New secret is already saved; leaving the prior name is recoverable.
+						renameCleanupError =
+							error instanceof Error
+								? error.message
+								: 'Secret saved under the new name, but removing the previous secret failed.'
+					}),
+				),
+			)
 		}
+
+		const selectedSecret = {
+			id: nextId,
+			name,
+			scope,
+			description,
+			packageId: packageId ?? null,
+			packageTitle:
+				packageId == null
+					? null
+					: (packageOptions.find((option) => option.id === packageId)?.title ??
+						null),
+			allowedHosts,
+			allowedPackages,
+			createdAt: saved.createdAt,
+			updatedAt: saved.updatedAt,
+			expiresAt: saved.expiresAt,
+			ttlMs: saved.ttlMs,
+			// saveSecret returns the pre-update row for existing secrets; when this
+			// handler wrote placement (insert or updateCredentialFields), prefer it.
+			placement:
+				requestedPlacement !== undefined && credential == null
+					? requestedPlacement
+					: saved.placement,
+			// A successful save always stores a value, so the row is connected.
+			disconnected: false,
+			value,
+		}
+		return operationResult({
+			ok: true as const,
+			selectedSecret,
+			...(providerLinkError ? { providerLinkError } : {}),
+			...(renameCleanupError ? { renameCleanupError } : {}),
+		})
+	},
+)
+
+export const deleteAccountSecret = Effect.fn(
+	'account-secrets.deleteAccountSecret',
+)(function* (input: {
+	request: Request
+	env: Env
+	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	fields: { currentId: string }
+}) {
+	const currentId = input.fields.currentId?.trim() || null
+	if (!currentId) {
+		return operationResult(
+			{ ok: false as const, error: 'Secret id is required.' as const },
+			400,
+		)
 	}
 
-	if (currentSecret && currentSecret.id !== nextId && !renamedInPlace) {
-		try {
-			await deleteSecret({
+	const secret = parseAccountSecretId(currentId)
+	// Authorization trims names, so a padded id must not reach the exact-name write.
+	if (
+		!secret ||
+		secret.scope === 'session' ||
+		secret.name !== secret.name.trim()
+	) {
+		return operationResult(
+			{ ok: false as const, error: 'Invalid secret id.' as const },
+			400,
+		)
+	}
+
+	const refused = yield* refuseUnauthorized(() =>
+		legacy('account-secrets.deleteAccountSecret.authorizeSecret', () =>
+			authorizeSecret(websiteSecretAuthorization(input), 'secret:delete', {
+				name: secret.name,
+				scope: secret.scope,
+				storageContext: getSecretContextForAccountSecret(secret),
+			}),
+		),
+	)
+	if (refused) return refused
+
+	const deleted = yield* legacy(
+		'account-secrets.deleteAccountSecret.deleteSecret',
+		() =>
+			deleteSecret({
 				env: input.env,
 				audit: orgAuditWriterFromRequest(input.env, input.user.request),
 				userId: ownerIdFromCaller({
 					request: input.user.request,
 					user: input.user.mcpUser,
 				}),
-				name: currentSecret.name,
-				scope: currentSecret.scope,
-				storageContext: getSecretContextForAccountSecret(currentSecret),
-			})
-		} catch (error) {
-			// New secret is already saved; leaving the prior name is recoverable.
-			renameCleanupError =
-				error instanceof Error
-					? error.message
-					: 'Secret saved under the new name, but removing the previous secret failed.'
-		}
-	}
-
-	const selectedSecret = {
-		id: nextId,
-		name,
-		scope,
-		description,
-		packageId: packageId ?? null,
-		packageTitle:
-			packageId == null
-				? null
-				: (packageOptions.find((option) => option.id === packageId)?.title ??
-					null),
-		allowedHosts,
-		allowedPackages,
-		createdAt: saved.createdAt,
-		updatedAt: saved.updatedAt,
-		expiresAt: saved.expiresAt,
-		ttlMs: saved.ttlMs,
-		// saveSecret returns the pre-update row for existing secrets; when this
-		// handler wrote placement (insert or updateCredentialFields), prefer it.
-		placement:
-			requestedPlacement !== undefined && credential == null
-				? requestedPlacement
-				: saved.placement,
-		// A successful save always stores a value, so the row is connected.
-		disconnected: false,
-		value,
-	}
-	return operationResult({
-		ok: true,
-		selectedSecret,
-		...(providerLinkError ? { providerLinkError } : {}),
-		...(renameCleanupError ? { renameCleanupError } : {}),
-	})
-}
-
-export async function deleteAccountSecret(input: {
-	request: Request
-	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
-	fields: { currentId: string }
-}) {
-	const currentId = input.fields.currentId?.trim() || null
-	if (!currentId) {
-		return operationResult({ ok: false, error: 'Secret id is required.' }, 400)
-	}
-
-	const secret = parseAccountSecretId(currentId)
-	// Authorization trims names, so a padded id must not reach the exact-name write.
-	if (
-		!secret ||
-		secret.scope === 'session' ||
-		secret.name !== secret.name.trim()
-	) {
-		return operationResult({ ok: false, error: 'Invalid secret id.' }, 400)
-	}
-
-	const refused = await refuseUnauthorized(() =>
-		authorizeSecret(websiteSecretAuthorization(input), 'secret:delete', {
-			name: secret.name,
-			scope: secret.scope,
-			storageContext: getSecretContextForAccountSecret(secret),
-		}),
+				name: secret.name,
+				scope: secret.scope,
+				storageContext: getSecretContextForAccountSecret(secret),
+			}),
 	)
-	if (refused) return refused
-
-	const deleted = await deleteSecret({
-		env: input.env,
-		audit: orgAuditWriterFromRequest(input.env, input.user.request),
-		userId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
-		name: secret.name,
-		scope: secret.scope,
-		storageContext: getSecretContextForAccountSecret(secret),
-	})
 	if (!deleted) {
-		return operationResult({ ok: false, error: 'Secret not found.' }, 404)
+		return operationResult(
+			{ ok: false as const, error: 'Secret not found.' as const },
+			404,
+		)
 	}
 
-	return operationResult({ ok: true, deleted: true, secretId: currentId })
-}
+	return operationResult({
+		ok: true as const,
+		deleted: true,
+		secretId: currentId,
+	})
+})
 
-export async function disconnectAccountSecret(input: {
+export const disconnectAccountSecret = Effect.fn(
+	'account-secrets.disconnectAccountSecret',
+)(function* (input: {
 	request: Request
 	env: Env
 	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
@@ -2376,7 +2918,10 @@ export async function disconnectAccountSecret(input: {
 }) {
 	const currentId = input.fields.currentId?.trim() || null
 	if (!currentId) {
-		return operationResult({ ok: false, error: 'Secret id is required.' }, 400)
+		return operationResult(
+			{ ok: false as const, error: 'Secret id is required.' as const },
+			400,
+		)
 	}
 
 	const secret = parseAccountSecretId(currentId)
@@ -2386,51 +2931,63 @@ export async function disconnectAccountSecret(input: {
 		secret.scope === 'session' ||
 		secret.name !== secret.name.trim()
 	) {
-		return operationResult({ ok: false, error: 'Invalid secret id.' }, 400)
+		return operationResult(
+			{ ok: false as const, error: 'Invalid secret id.' as const },
+			400,
+		)
 	}
 
-	const refused = await refuseUnauthorized(() =>
-		authorizeSecret(websiteSecretAuthorization(input), 'secret:write', {
-			name: secret.name,
-			scope: secret.scope,
-			storageContext: getSecretContextForAccountSecret(secret),
-		}),
+	const refused = yield* refuseUnauthorized(() =>
+		legacy('account-secrets.disconnectAccountSecret.authorizeSecret', () =>
+			authorizeSecret(websiteSecretAuthorization(input), 'secret:write', {
+				name: secret.name,
+				scope: secret.scope,
+				storageContext: getSecretContextForAccountSecret(secret),
+			}),
+		),
 	)
 	if (refused) return refused
 
-	const disconnected = await disconnectSecret({
-		env: input.env,
-		audit: orgAuditWriterFromRequest(input.env, input.user.request),
-		userId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
-		name: secret.name,
-		scope: secret.scope,
-		storageContext: getSecretContextForAccountSecret(secret),
-	})
+	const disconnected = yield* legacy(
+		'account-secrets.disconnectAccountSecret.disconnectSecret',
+		() =>
+			disconnectSecret({
+				env: input.env,
+				audit: orgAuditWriterFromRequest(input.env, input.user.request),
+				userId: ownerIdFromCaller({
+					request: input.user.request,
+					user: input.user.mcpUser,
+				}),
+				name: secret.name,
+				scope: secret.scope,
+				storageContext: getSecretContextForAccountSecret(secret),
+			}),
+	)
 	if (!disconnected) {
-		return operationResult({ ok: false, error: 'Secret not found.' }, 404)
+		return operationResult(
+			{ ok: false as const, error: 'Secret not found.' as const },
+			404,
+		)
 	}
 
 	return operationResult({
-		ok: true,
+		ok: true as const,
 		disconnected: true,
 		secretId: currentId,
 	})
-}
+})
 
-function readOptionalExpiresAt(body: object) {
+const readOptionalExpiresAt = Effect.fn(
+	'account-secrets.readOptionalExpiresAt',
+)(function* (body: object) {
 	if (!Object.hasOwn(body, 'expiresAt')) return undefined
 	const value = (body as Record<string, unknown>).expiresAt
 	if (value == null) return null
 	if (typeof value !== 'string') return false
-	try {
-		return normalizeSecretExpiresAt(value)
-	} catch {
-		return false
-	}
-}
+	return yield* Effect.try(() => normalizeSecretExpiresAt(value)).pipe(
+		Effect.catch(() => Effect.succeed(false as const)),
+	)
+})
 
 function sameHostList(left: Array<string>, right: Array<string>) {
 	const rightSet = new Set(right.map((host) => host.toLowerCase()))

@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { BillingPlanUnavailableError } from '#app/account-billing-data.ts'
 import { completeOrgBillingCheckout } from './org-billing.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -239,20 +241,20 @@ function signInAs(person: Person | null) {
 	)
 }
 
-async function readWebsiteBilling(input: {
+const readWebsiteBilling = Effect.fnUntraced(function* (input: {
 	env: Env
 	request: Request
 	user: AuthenticatedAppUser
 	orgSlug: string
 }) {
-	const access = await resolveOrgBillingAccess({
+	const access = yield* resolveOrgBillingAccess({
 		...input,
 		permission: 'billing:read',
 	})
 	return access.ok
 		? {
 				status: 200,
-				data: await loadOrgBillingPageData({
+				data: yield* loadOrgBillingPageData({
 					...input,
 					org: access.org,
 					errorCode: new URL(input.request.url).searchParams.get('error'),
@@ -260,7 +262,7 @@ async function readWebsiteBilling(input: {
 				}),
 			}
 		: { status: access.status, data: { ok: false, error: access.error } }
-}
+})
 async function call<T>(
 	operation: (input: {
 		env: Env
@@ -268,7 +270,7 @@ async function call<T>(
 		user: AuthenticatedAppUser
 		orgSlug: string
 		body: unknown
-	}) => Promise<T>,
+	}) => Effect.Effect<T, unknown>,
 	env: Env,
 	path: string,
 	init?: RequestInit,
@@ -276,13 +278,15 @@ async function call<T>(
 	const request = new Request(`https://example.com${path}`, init)
 	const user = await mocks.readAuthenticatedAppUser(request, env)
 	if (!user) throw new Error('Sign in required.')
-	return operation({
-		env,
-		request,
-		user,
-		orgSlug: new URL(request.url).pathname.split('/')[1]!.slice(1),
-		body: init?.body ? JSON.parse(String(init.body)) : undefined,
-	})
+	return runEdge(
+		operation({
+			env,
+			request,
+			user,
+			orgSlug: new URL(request.url).pathname.split('/')[1]!.slice(1),
+			body: init?.body ? JSON.parse(String(init.body)) : undefined,
+		}),
+	)
 }
 
 function postCheckout(env: Env, orgSlug: string, body: unknown) {
@@ -754,13 +758,15 @@ test('checkout return links the Stripe customer onto the org in the URL', async 
 	const getSuccess = async (sessionId: string | null = null) => {
 		const request = new Request('https://example.com/@acme/-/billing/success')
 		const user = await mocks.readAuthenticatedAppUser(request, env)
-		return completeOrgBillingCheckout({
-			request,
-			env,
-			user,
-			orgSlug: 'acme',
-			sessionId,
-		})
+		return runEdge(
+			completeOrgBillingCheckout({
+				request,
+				env,
+				user,
+				orgSlug: 'acme',
+				sessionId,
+			}),
+		)
 	}
 
 	signInAs('ada')
@@ -805,13 +811,15 @@ test('checkout return checks onboarding against the stamped personal organizatio
 		...user.mcpUser,
 		personalOrgId: ownerIdFromStored('personal-org-distinct'),
 	}
-	const result = await completeOrgBillingCheckout({
-		request,
-		env,
-		user,
-		orgSlug: 'acme',
-		sessionId: 'cs_test',
-	})
+	const result = await runEdge(
+		completeOrgBillingCheckout({
+			request,
+			env,
+			user,
+			orgSlug: 'acme',
+			sessionId: 'cs_test',
+		}),
+	)
 	expect(result).toEqual({ ok: true, needsOnboarding: false })
 	expect(mocks.userHasMcpOAuthGrants).toHaveBeenCalledWith(
 		env,

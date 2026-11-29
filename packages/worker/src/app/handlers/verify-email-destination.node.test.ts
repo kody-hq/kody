@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { executeVerifyEmailDestination } from '#app/handlers/verify-email-destination.ts'
 import { verifyEmailDestinationToken } from '#worker/email/destination-verification.ts'
@@ -22,11 +23,13 @@ test('verified destination CTA returns to the email inbox destinations panel', a
 		APP_DB: {} as D1Database,
 	} as Env
 
-	const response = await executeVerifyEmailDestination({
-		request: new Request('https://example.com/verify-email-destination'),
-		env,
-		token: 'ok',
-	})
+	const response = await runEdge(
+		executeVerifyEmailDestination({
+			request: new Request('https://example.com/verify-email-destination'),
+			env,
+			token: 'ok',
+		}),
+	)
 
 	expect(response).toMatchObject({
 		ok: true,
@@ -41,11 +44,13 @@ test('destination verification failures offer a resend path', async () => {
 		ok: false,
 		reason: 'invalid_token',
 	})
-	const failed = await executeVerifyEmailDestination({
-		request: new Request('https://example.com/verify-email-destination'),
-		env,
-		token: 'nope',
-	})
+	const failed = await runEdge(
+		executeVerifyEmailDestination({
+			request: new Request('https://example.com/verify-email-destination'),
+			env,
+			token: 'nope',
+		}),
+	)
 	expect(failed).toMatchObject({
 		ok: false,
 		kind: 'email_destination',

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	rotateOauthAppCredentialsSchema,
 	disconnectConnectionSchema,
@@ -116,10 +117,12 @@ export function testAccountIntegrationsApiHandler(env: Env) {
 							{ ok: false, error: 'Invalid request body.' },
 							400,
 						)
-					result = await rotateAccountOauthAppCredentials({
-						...context,
-						...parsed.data,
-					})
+					result = await runEdge(
+						rotateAccountOauthAppCredentials({
+							...context,
+							...parsed.data,
+						}),
+					)
 					break
 				}
 				case 'disconnect_connection': {
@@ -129,10 +132,12 @@ export function testAccountIntegrationsApiHandler(env: Env) {
 							{ ok: false, error: 'Invalid request body.' },
 							400,
 						)
-					result = await disconnectAccountIntegration({
-						...context,
-						name: parsed.data.name,
-					})
+					result = await runEdge(
+						disconnectAccountIntegration({
+							...context,
+							name: parsed.data.name,
+						}),
+					)
 					break
 				}
 				case 'delete_oauth_app': {
@@ -142,10 +147,12 @@ export function testAccountIntegrationsApiHandler(env: Env) {
 							{ ok: false, error: 'Invalid request body.' },
 							400,
 						)
-					result = await deleteAccountOauthApp({
-						...context,
-						appSlug: parsed.data.appSlug,
-					})
+					result = await runEdge(
+						deleteAccountOauthApp({
+							...context,
+							appSlug: parsed.data.appSlug,
+						}),
+					)
 					break
 				}
 				case 'set_usage': {
@@ -155,10 +162,12 @@ export function testAccountIntegrationsApiHandler(env: Env) {
 							{ ok: false, error: 'Invalid request body.' },
 							400,
 						)
-					result = await setAccountIntegrationUsage({
-						...context,
-						...parsed.data,
-					})
+					result = await runEdge(
+						setAccountIntegrationUsage({
+							...context,
+							...parsed.data,
+						}),
+					)
 					break
 				}
 				case 'approve_package': {
@@ -168,10 +177,12 @@ export function testAccountIntegrationsApiHandler(env: Env) {
 							{ ok: false, error: 'Invalid request body.' },
 							400,
 						)
-					result = await approveAccountIntegrationPackage({
-						...context,
-						...parsed.data,
-					})
+					result = await runEdge(
+						approveAccountIntegrationPackage({
+							...context,
+							...parsed.data,
+						}),
+					)
 					break
 				}
 				default:

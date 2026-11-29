@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	collectHealthComponents,
@@ -45,7 +46,9 @@ function fetchComponents(
 }
 
 test('collectHealthComponents reports healthy, failed, and unavailable bindings', async () => {
-	const healthy = await collectHealthComponents(createHealthyBindings())
+	const healthy = await runEdge(
+		collectHealthComponents(createHealthyBindings()),
+	)
 	expect(healthy.ok).toBe(true)
 	expect(healthy.commitSha).toBe('abc123')
 	expect(healthy.components.map((entry) => entry.id)).toEqual([
@@ -59,25 +62,29 @@ test('collectHealthComponents reports healthy, failed, and unavailable bindings'
 	}
 
 	const lastSuccessAt = '2026-09-07T17:00:00.000Z'
-	const evidenced = await collectHealthComponents(
-		createHealthyBindings({
-			BUNDLE_ARTIFACTS_KV: kv(async (key) =>
-				key === fleetExecuteLastSuccessKvKey
-					? JSON.stringify({ at: Date.parse(lastSuccessAt) })
-					: null,
-			),
-		}),
+	const evidenced = await runEdge(
+		collectHealthComponents(
+			createHealthyBindings({
+				BUNDLE_ARTIFACTS_KV: kv(async (key) =>
+					key === fleetExecuteLastSuccessKvKey
+						? JSON.stringify({ at: Date.parse(lastSuccessAt) })
+						: null,
+				),
+			}),
+		),
 	)
 	expect(evidenced.ok).toBe(true)
 	expect(evidenced.executeEvidence).toEqual({ lastSuccessAt })
 
 	consoleWarn.mockImplementation(() => {})
-	const failed = await collectHealthComponents(
-		createHealthyBindings({
-			APP_DB: d1(async () => {
-				throw new Error('database is unavailable')
+	const failed = await runEdge(
+		collectHealthComponents(
+			createHealthyBindings({
+				APP_DB: d1(async () => {
+					throw new Error('database is unavailable')
+				}),
 			}),
-		}),
+		),
 	)
 	expect(failed.ok).toBe(false)
 	expect(component(failed, 'app_db')).toMatchObject({
@@ -92,7 +99,9 @@ test('collectHealthComponents reports healthy, failed, and unavailable bindings'
 		expect.any(String),
 	)
 
-	const missing = await collectHealthComponents({ APP_COMMIT_SHA: undefined })
+	const missing = await runEdge(
+		collectHealthComponents({ APP_COMMIT_SHA: undefined }),
+	)
 	expect(missing.ok).toBe(false)
 	expect(missing.commitSha).toBeNull()
 	for (const entry of missing.components) {
@@ -146,8 +155,10 @@ test('D1 checks retry transient blips (including hangs) but fail fast on other e
 	for (const { name, binding, attempt, attempts, ok } of cases) {
 		if (!ok) consoleWarn.mockImplementation(() => {})
 		let count = 0
-		const report = await collectHealthComponents(
-			createHealthyBindings({ [binding]: d1(() => attempt(++count)) }),
+		const report = await runEdge(
+			collectHealthComponents(
+				createHealthyBindings({ [binding]: d1(() => attempt(++count)) }),
+			),
 		)
 		const entry = component(
 			report,
@@ -226,10 +237,12 @@ test('health components handler memoizes, coalesces in-flight work, and returns 
 
 test('hung execute-evidence KV read fails open as unknown and does not block components', async () => {
 	consoleWarn.mockImplementation(() => {})
-	const report = await collectHealthComponents(
-		createHealthyBindings({
-			BUNDLE_ARTIFACTS_KV: kv(async () => await new Promise(() => {})),
-		}),
+	const report = await runEdge(
+		collectHealthComponents(
+			createHealthyBindings({
+				BUNDLE_ARTIFACTS_KV: kv(async () => await new Promise(() => {})),
+			}),
+		),
 	)
 	expect(report.ok).toBe(true)
 	expect(report.executeEvidence).toEqual({ lastSuccessAt: null })

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import { resolveOrgManagementAccess } from '#app/org-management-access.ts'
@@ -31,7 +32,7 @@ export function testOrgMembersApiHandler(env: Env) {
 				)
 			}
 			return operationResult(
-				await loadOrgMembersData({ env, user, org: access.org }),
+				await runEdge(loadOrgMembersData({ env, user, org: access.org })),
 			)
 		},
 	}
@@ -44,12 +45,14 @@ export function testOrgMembersRolePostHandler(env: Env) {
 			if (!user)
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			const body = (await readJsonObject(request)) ?? {}
-			const result = await setOrganizationMemberRole({
-				request,
-				env,
-				user,
-				...body,
-			})
+			const result = await runEdge(
+				setOrganizationMemberRole({
+					request,
+					env,
+					user,
+					...body,
+				}),
+			)
 			return operationResult(result.data, result.status)
 		},
 	}
@@ -62,12 +65,14 @@ export function testOrgMembersRemovePostHandler(env: Env) {
 			if (!user)
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			const body = (await readJsonObject(request)) ?? {}
-			const result = await removeOrganizationMember({
-				request,
-				env,
-				user,
-				...body,
-			})
+			const result = await runEdge(
+				removeOrganizationMember({
+					request,
+					env,
+					user,
+					...body,
+				}),
+			)
 			return operationResult(result.data, result.status)
 		},
 	}
@@ -80,12 +85,14 @@ export function testOrgMembersInvitePostHandler(env: Env) {
 			if (!user)
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			const body = (await readJsonObject(request)) ?? {}
-			const result = await inviteOrganizationMember({
-				request,
-				env,
-				user,
-				...body,
-			})
+			const result = await runEdge(
+				inviteOrganizationMember({
+					request,
+					env,
+					user,
+					...body,
+				}),
+			)
 			return operationResult(result.data, result.status)
 		},
 	}
@@ -98,12 +105,14 @@ export function testOrgMembersInviteLinksPostHandler(env: Env) {
 			if (!user)
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			const body = (await readJsonObject(request)) ?? {}
-			const result = await createOrganizationInviteLink({
-				request,
-				env,
-				user,
-				...body,
-			})
+			const result = await runEdge(
+				createOrganizationInviteLink({
+					request,
+					env,
+					user,
+					...body,
+				}),
+			)
 			return operationResult(result.data, result.status)
 		},
 	}
@@ -116,12 +125,14 @@ export function testOrgMembersInviteLinksRevokePostHandler(env: Env) {
 			if (!user)
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			const body = (await readJsonObject(request)) ?? {}
-			const result = await revokeOrganizationInviteLink({
-				request,
-				env,
-				user,
-				...body,
-			})
+			const result = await runEdge(
+				revokeOrganizationInviteLink({
+					request,
+					env,
+					user,
+					...body,
+				}),
+			)
 			return operationResult(result.data, result.status)
 		},
 	}
@@ -140,13 +151,15 @@ export function testOrgMembersInviteRevokePostHandler(env: Env) {
 			if (!user)
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			const body = await readJsonObject(request)
-			return revokeOrganizationMemberInvite({
-				request,
-				env,
-				user,
-				orgSlug: new URL(request.url).pathname.split('/')[1]!.slice(1),
-				inviteId: String(body?.inviteId ?? ''),
-			})
+			return runEdge(
+				revokeOrganizationMemberInvite({
+					request,
+					env,
+					user,
+					orgSlug: new URL(request.url).pathname.split('/')[1]!.slice(1),
+					inviteId: String(body?.inviteId ?? ''),
+				}),
+			)
 		},
 	}
 }

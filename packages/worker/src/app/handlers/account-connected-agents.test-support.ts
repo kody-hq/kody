@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import {
@@ -15,11 +16,13 @@ export function testAccountConnectedAgentsApiHandler(env: Env) {
 
 			if (request.method === 'GET') {
 				return operationResult(
-					await loadAccountConnectedAgentsData({
-						env,
-						requestUrl: request.url,
-						user,
-					}),
+					await runEdge(
+						loadAccountConnectedAgentsData({
+							env,
+							requestUrl: request.url,
+							user,
+						}),
+					),
 				)
 			}
 
@@ -37,10 +40,12 @@ export function testAccountConnectedAgentsApiHandler(env: Env) {
 			const context = { request, env, user }
 			const result =
 				fields.intent === 'revoke' && typeof fields.clientId === 'string'
-					? await revokeAccountConnectedAgent({
-							...context,
-							clientId: fields.clientId.trim(),
-						})
+					? await runEdge(
+							revokeAccountConnectedAgent({
+								...context,
+								clientId: fields.clientId.trim(),
+							}),
+						)
 					: operationResult({ ok: false, error: 'Invalid request body.' }, 400)
 
 			return operationResult(result.data, result.status)

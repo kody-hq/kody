@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import { resolveOrgManagementAccess } from '#app/org-management-access.ts'
@@ -28,7 +29,7 @@ export function testOrgTeamsApiHandler(env: Env) {
 				)
 			}
 			return operationResult(
-				await loadOrgTeamsData({ env, user, org: access.org }),
+				await runEdge(loadOrgTeamsData({ env, user, org: access.org })),
 			)
 		},
 	}
@@ -41,12 +42,14 @@ export function testOrgTeamsCreatePostHandler(env: Env) {
 			if (!user)
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			const body = (await readJsonObject(request)) ?? {}
-			const result = await createOrganizationTeam({
-				request,
-				env,
-				user,
-				...body,
-			})
+			const result = await runEdge(
+				createOrganizationTeam({
+					request,
+					env,
+					user,
+					...body,
+				}),
+			)
 			return operationResult(result.data, result.status)
 		},
 	}
@@ -59,12 +62,14 @@ export function testOrgTeamsMemberAddPostHandler(env: Env) {
 			if (!user)
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			const body = (await readJsonObject(request)) ?? {}
-			const result = await addOrganizationTeamMember({
-				request,
-				env,
-				user,
-				...body,
-			})
+			const result = await runEdge(
+				addOrganizationTeamMember({
+					request,
+					env,
+					user,
+					...body,
+				}),
+			)
 			return operationResult(result.data, result.status)
 		},
 	}
@@ -77,12 +82,14 @@ export function testOrgTeamsMemberRemovePostHandler(env: Env) {
 			if (!user)
 				return operationResult({ ok: false, error: 'Unauthorized.' }, 401)
 			const body = (await readJsonObject(request)) ?? {}
-			const result = await removeOrganizationTeamMember({
-				request,
-				env,
-				user,
-				...body,
-			})
+			const result = await runEdge(
+				removeOrganizationTeamMember({
+					request,
+					env,
+					user,
+					...body,
+				}),
+			)
 			return operationResult(result.data, result.status)
 		},
 	}

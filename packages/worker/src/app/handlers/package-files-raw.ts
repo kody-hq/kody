@@ -1,3 +1,7 @@
+// effect-edge: framework callbacks return Promises
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { recordRawSkillRead } from '#app/package-skill-reads.ts'
 import { anonymousPersonalizedJsonCacheHeaders } from '#app/anonymous-html-cache.ts'
 import {
@@ -108,7 +112,7 @@ function readRawSelectedPath(relativePath: unknown) {
 }
 
 export function createCommunityPackageRawHandler(env: Env) {
-	return async ({
+	return ({
 		request,
 		params,
 	}: {
@@ -119,65 +123,90 @@ export function createCommunityPackageRawHandler(env: Env) {
 			ref: string
 			relativePath: string | undefined
 		}
-	}) => {
-		if (request.method !== 'GET' && request.method !== 'HEAD') {
-			return new Response('Method not allowed', { status: 405 })
-		}
-		const selectedPath = readRawSelectedPath(params.relativePath)
-		if (selectedPath == null) return rawNotFound()
-		const viewer = await resolvePackageFileRawViewer({ env, request })
-		if (viewer.kind === 'invalid') {
-			return rawInvalidCredentials(viewer.error)
-		}
-		const result = await loadAccessiblePackageFileRaw({
-			env,
-			request,
-			username: params.username,
-			kodyId: params.kodyId,
-			selectedPath,
-			ref: params.ref,
-			...(viewer.kind === 'token'
-				? { viewer: viewer.user, viewerOrgId: viewer.orgId }
-				: {}),
-		})
-		if (result.kind === 'ok')
-			await recordRawSkillRead({
-				env,
-				request,
-				resource: result.skillReadResource,
-				allowSession: viewer.kind !== 'token',
-				tokenOrgId: viewer.kind === 'token' ? viewer.orgId : undefined,
-				callerContext:
-					viewer.kind === 'token' && viewer.user
-						? viewer.callerContext
-						: undefined,
-			}).catch((error: unknown) => {
-				// Analytics only: never fail a read the caller is authorized for.
-				console.warn('skill-read-record-failed', error)
-			})
-		return respondRaw({ request, result })
-	}
+	}) =>
+		runEdge(
+			Effect.gen(function* () {
+				if (request.method !== 'GET' && request.method !== 'HEAD') {
+					return new Response('Method not allowed', { status: 405 as const })
+				}
+				const selectedPath = readRawSelectedPath(params.relativePath)
+				if (selectedPath == null) return rawNotFound()
+				const viewer = yield* legacy(
+					'package-files-raw.createCommunityPackageRawHandler.resolvePackageFileRawViewer',
+					() => resolvePackageFileRawViewer({ env, request }),
+				)
+				if (viewer.kind === 'invalid') {
+					return rawInvalidCredentials(viewer.error)
+				}
+				const result = yield* legacy(
+					'package-files-raw.createCommunityPackageRawHandler.loadAccessiblePackageFileRaw',
+					() =>
+						loadAccessiblePackageFileRaw({
+							env,
+							request,
+							username: params.username,
+							kodyId: params.kodyId,
+							selectedPath,
+							ref: params.ref,
+							...(viewer.kind === 'token'
+								? { viewer: viewer.user, viewerOrgId: viewer.orgId }
+								: {}),
+						}),
+				)
+				if (result.kind === 'ok')
+					yield* legacy(
+						'package-files-raw.createCommunityPackageRawHandler.recordRawSkillRead',
+						() =>
+							recordRawSkillRead({
+								env,
+								request,
+								resource: result.skillReadResource,
+								allowSession: viewer.kind !== 'token',
+								tokenOrgId: viewer.kind === 'token' ? viewer.orgId : undefined,
+								callerContext:
+									viewer.kind === 'token' && viewer.user
+										? viewer.callerContext
+										: undefined,
+							}),
+					).pipe(
+						Effect.catch((error: unknown) =>
+							Effect.sync(() => {
+								// Analytics only: never fail a read the caller is authorized for.
+								console.warn('skill-read-record-failed', error)
+							}),
+						),
+					)
+				return respondRaw({ request, result })
+			}),
+		)
 }
 
 export function createCommunityDetailRawHandler(env: Env) {
-	return async ({
+	return ({
 		request,
 		params,
 	}: {
 		request: Request
 		params: { listingId: string; relativePath: string | undefined }
-	}) => {
-		if (request.method !== 'GET' && request.method !== 'HEAD') {
-			return new Response('Method not allowed', { status: 405 })
-		}
-		const selectedPath = readRawSelectedPath(params.relativePath)
-		if (selectedPath == null) return rawNotFound()
-		const result = await loadCommunityPackageFileRaw({
-			env,
-			request,
-			listingId: params.listingId,
-			selectedPath,
-		})
-		return respondRaw({ request, result })
-	}
+	}) =>
+		runEdge(
+			Effect.gen(function* () {
+				if (request.method !== 'GET' && request.method !== 'HEAD') {
+					return new Response('Method not allowed', { status: 405 as const })
+				}
+				const selectedPath = readRawSelectedPath(params.relativePath)
+				if (selectedPath == null) return rawNotFound()
+				const result = yield* legacy(
+					'package-files-raw.createCommunityDetailRawHandler.loadCommunityPackageFileRaw',
+					() =>
+						loadCommunityPackageFileRaw({
+							env,
+							request,
+							listingId: params.listingId,
+							selectedPath,
+						}),
+				)
+				return respondRaw({ request, result })
+			}),
+		)
 }

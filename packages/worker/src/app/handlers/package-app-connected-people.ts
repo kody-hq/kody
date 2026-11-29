@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
@@ -21,11 +23,17 @@ type ConnectedPeopleInput = {
 }
 
 /** The package app as the signed-in person manages it in the `:username` org. */
-async function authorizedTarget(input: ConnectedPeopleInput) {
-	const binding = await loadOrgBindingForSlug(
-		input.env.APP_DB,
-		input.user.mcpUser.userId,
-		input.username,
+const authorizedTarget = Effect.fn(
+	'package-app-connected-people.authorizedTarget',
+)(function* (input: ConnectedPeopleInput) {
+	const binding = yield* legacy(
+		'package-app-connected-people.authorizedTarget.loadOrgBindingForSlug',
+		() =>
+			loadOrgBindingForSlug(
+				input.env.APP_DB,
+				input.user.mcpUser.userId,
+				input.username,
+			),
 	)
 	const callerContext = binding
 		? createMcpCallerContext({
@@ -40,11 +48,15 @@ async function authorizedTarget(input: ConnectedPeopleInput) {
 			})
 		: null
 	const loaded = callerContext?.request
-		? await loadConnectedPeopleTarget({
-				env: input.env,
-				request: callerContext.request,
-				packageIdOrKodyId: input.kodyId,
-			})
+		? yield* legacy(
+				'package-app-connected-people.authorizedTarget.loadConnectedPeopleTarget',
+				() =>
+					loadConnectedPeopleTarget({
+						env: input.env,
+						request: callerContext.request!,
+						packageIdOrKodyId: input.kodyId,
+					}),
+			)
 		: ({ kind: 'not_found' } as const)
 	switch (loaded.kind) {
 		case 'ok':
@@ -55,7 +67,7 @@ async function authorizedTarget(input: ConnectedPeopleInput) {
 					{
 						ok: false as const,
 						error:
-							'You need Manage on this package to see who signed in to its app.',
+							'You need Manage on this package to see who signed in to its app.' as const,
 					},
 					403,
 				),
@@ -64,49 +76,57 @@ async function authorizedTarget(input: ConnectedPeopleInput) {
 		case 'no_app':
 			return {
 				error: operationResult(
-					{ ok: false as const, error: 'Package app not found.' },
+					{ ok: false as const, error: 'Package app not found.' as const },
 					404,
 				),
 			}
 	}
-}
+})
 
-export async function readPackageAppConnectedPeople(
-	input: ConnectedPeopleInput & { page?: number },
-) {
-	const loaded = await authorizedTarget(input)
+export const readPackageAppConnectedPeople = Effect.fn(
+	'package-app-connected-people.readPackageAppConnectedPeople',
+)(function* (input: ConnectedPeopleInput & { page?: number }) {
+	const loaded = yield* authorizedTarget(input)
 	if (loaded.error) return loaded.error
 	return operationResult(
-		await listPackageAppConnectedPeople({
-			env: input.env,
-			target: loaded.target,
-			page: input.page,
-		}),
+		yield* legacy(
+			'package-app-connected-people.readPackageAppConnectedPeople.listPackageAppConnectedPeople',
+			() =>
+				listPackageAppConnectedPeople({
+					env: input.env,
+					target: loaded.target,
+					page: input.page,
+				}),
+		),
 	)
-}
+})
 
-export async function revokePackageAppConnectedPersonForOwner(
-	input: ConnectedPeopleInput & { grantId: string },
-) {
-	const loaded = await authorizedTarget(input)
+export const revokePackageAppConnectedPersonForOwner = Effect.fn(
+	'package-app-connected-people.revokePackageAppConnectedPersonForOwner',
+)(function* (input: ConnectedPeopleInput & { grantId: string }) {
+	const loaded = yield* authorizedTarget(input)
 	if (loaded.error) return loaded.error
-	const revoked = await revokePackageAppConnectedPerson({
-		env: input.env,
-		target: loaded.target,
-		grantId: input.grantId,
-		audit: {
-			email: input.user.email,
-			ip: getRequestIp(input.request) ?? undefined,
-			path: new URL(input.request.url).pathname,
-		},
-	})
+	const revoked = yield* legacy(
+		'package-app-connected-people.revokePackageAppConnectedPersonForOwner.revokePackageAppConnectedPerson',
+		() =>
+			revokePackageAppConnectedPerson({
+				env: input.env,
+				target: loaded.target,
+				grantId: input.grantId,
+				audit: {
+					email: input.user.email,
+					ip: getRequestIp(input.request) ?? undefined,
+					path: new URL(input.request.url).pathname,
+				},
+			}),
+	)
 	if (!revoked)
 		return operationResult(
 			{
 				ok: false as const,
-				error: 'That person is no longer signed in to this app.',
+				error: 'That person is no longer signed in to this app.' as const,
 			},
 			404,
 		)
 	return operationResult({ ok: true as const, grantId: input.grantId })
-}
+})

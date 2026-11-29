@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { connectSecretsInput } from '../../../start/connect-input.ts'
 import {
 	loadAccountSecretsSelection,
@@ -60,56 +61,70 @@ export function testAccountSecretsApiHandler(env: Env) {
 			let result
 			switch (values.action) {
 				case 'approve':
-					result = await approveAccountSecretAccess(context)
+					result = await runEdge(approveAccountSecretAccess(context))
 					break
 				case 'reject':
-					result = await rejectAccountSecretAccess(context)
+					result = await runEdge(rejectAccountSecretAccess(context))
 					break
 				case 'save':
-					result = await saveAccountSecret({
-						...context,
-						fields: values as Parameters<typeof saveAccountSecret>[0]['fields'],
-					})
+					result = await runEdge(
+						saveAccountSecret({
+							...context,
+							fields: values as Parameters<
+								typeof saveAccountSecret
+							>[0]['fields'],
+						}),
+					)
 					break
 				case 'delete':
-					result = await deleteAccountSecret({
-						...context,
-						fields: values as Parameters<
-							typeof deleteAccountSecret
-						>[0]['fields'],
-					})
+					result = await runEdge(
+						deleteAccountSecret({
+							...context,
+							fields: values as Parameters<
+								typeof deleteAccountSecret
+							>[0]['fields'],
+						}),
+					)
 					break
 				case 'disconnect':
-					result = await disconnectAccountSecret({
-						...context,
-						fields: values as Parameters<
-							typeof disconnectAccountSecret
-						>[0]['fields'],
-					})
+					result = await runEdge(
+						disconnectAccountSecret({
+							...context,
+							fields: values as Parameters<
+								typeof disconnectAccountSecret
+							>[0]['fields'],
+						}),
+					)
 					break
 				case 'save_oauth_app':
-					result = await saveAccountOAuthApp({
-						...context,
-						fields: values as Parameters<
-							typeof saveAccountOAuthApp
-						>[0]['fields'],
-					})
+					result = await runEdge(
+						saveAccountOAuthApp({
+							...context,
+							fields: values as Parameters<
+								typeof saveAccountOAuthApp
+							>[0]['fields'],
+						}),
+					)
 					break
 				case 'connect_oauth':
-					result = await connectAccountOAuth({
-						...context,
-						fields: values as Parameters<
-							typeof connectAccountOAuth
-						>[0]['fields'],
-					})
+					result = await runEdge(
+						connectAccountOAuth({
+							...context,
+							fields: values as Parameters<
+								typeof connectAccountOAuth
+							>[0]['fields'],
+						}),
+					)
 					break
 				case 'oauth_exchange':
-					result = await exchangeAccountOAuthToken({
-						...context,
-						fields: values as Parameters<
-							typeof exchangeAccountOAuthToken
-						>[0]['fields'],
-					})
+					result = await runEdge(
+						exchangeAccountOAuthToken({
+							...context,
+							fields: values as Parameters<
+								typeof exchangeAccountOAuthToken
+							>[0]['fields'],
+						}),
+					)
 					break
 				default:
 					return operationResult({ ok: false, error: 'Invalid action.' }, 400)

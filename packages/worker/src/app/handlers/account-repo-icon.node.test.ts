@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createAccountRepoIconHandler } from './account-repo-icon.ts'
@@ -30,7 +31,7 @@ vi.mock('./identity-icon-response.ts', async (importOriginal) => {
 		...actual,
 		identityIconNotFound: () => new Response('Not found', { status: 404 }),
 		serveIdentityIcon: (...args: Array<unknown>) =>
-			mocks.serveIdentityIcon(...args),
+			Effect.tryPromise(() => mocks.serveIdentityIcon(...args)),
 	}
 })
 

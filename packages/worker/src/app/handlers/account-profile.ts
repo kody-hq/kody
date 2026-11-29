@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import type { ProfileVisibility } from '#universal/loader-data.ts'
 import {
@@ -32,7 +35,9 @@ function readProfileVisibility(
 	return 'invalid'
 }
 
-export async function saveAccountProfile({
+export const saveAccountProfile = Effect.fn(
+	'account-profile.saveAccountProfile',
+)(function* ({
 	env,
 	request,
 	user,
@@ -54,11 +59,11 @@ export async function saveAccountProfile({
 		profileVisibility !== undefined
 
 	if (!hasUsername && !hasProfileFields) {
-		throw new Error('Invalid request body.')
+		return yield* Effect.fail(new Error('Invalid request body.'))
 	}
 
 	if (profileVisibility === 'invalid') {
-		throw new Error('Profile visibility is invalid.')
+		return yield* Effect.fail(new Error('Profile visibility is invalid.'))
 	}
 
 	const requestIp = getRequestIp(request) ?? undefined
@@ -68,37 +73,52 @@ export async function saveAccountProfile({
 	// from the combined form. Any other username is a rename, and usernames
 	// are permanent.
 	if (hasUsername && normalizeUsername(record.username) !== user.username) {
-		throw new Error(usernamePermanentError)
+		return yield* Effect.fail(new Error(usernamePermanentError))
 	}
 
 	if (hasProfileFields) {
-		try {
-			await updateCommunityProfile({
-				env,
-				numericUserId: user.userId,
-				...(displayName !== undefined ? { displayName } : {}),
-				...(bio !== undefined ? { bio } : {}),
-				...(profileVisibility !== undefined
-					? { visibility: profileVisibility }
-					: {}),
-			})
-		} catch (error) {
-			if (error instanceof CommunityActionError) {
-				throw error
-			}
-			throw error
-		}
+		yield* Effect.gen(function* () {
+			yield* legacy(
+				'account-profile.saveAccountProfile.updateCommunityProfile',
+				() =>
+					updateCommunityProfile({
+						env,
+						numericUserId: user.userId,
+						...(displayName !== undefined ? { displayName } : {}),
+						...(bio !== undefined ? { bio } : {}),
+						...(profileVisibility !== undefined
+							? { visibility: profileVisibility }
+							: {}),
+					}),
+			)
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+					const error = Cause.squash(cause)
+					if (error instanceof CommunityActionError) {
+						return yield* Effect.fail(error)
+					}
+					return yield* Effect.fail(error)
+				}),
+			),
+		)
 
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'account',
-			action: 'update_profile',
-			result: 'success',
-			email: user.email,
-			ip: requestIp,
-			path: new URL(request.url).pathname,
-		})
+		yield* Effect.forkDetach(
+			legacy('account-profile.saveAccountProfile.logAuditEvent', () =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'account',
+					action: 'update_profile',
+					result: 'success',
+					email: user.email,
+					ip: requestIp,
+					path: new URL(request.url).pathname,
+				}),
+			),
+			{ startImmediately: true },
+		)
 	}
 
 	return { ok: true as const }
-}
+})

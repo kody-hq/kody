@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { setAuthSessionSecret } from '#app/auth-session.ts'
@@ -78,9 +79,8 @@ function signIn(emailVerified = true) {
 }
 
 function fetchApi(env: Env) {
-	return readOnboardingPageData(
-		env,
-		new Request('https://example.com/onboarding'),
+	return runEdge(
+		readOnboardingPageData(env, new Request('https://example.com/onboarding')),
 	)
 }
 
@@ -141,9 +141,11 @@ test('signed-in /onboarding resumes at the unfinished wizard step', async () => 
 		onboardingIndexRedirectHref(
 			search,
 			(
-				await readOnboardingPageData(
-					env,
-					new Request(`https://example.com/onboarding${search}`),
+				await runEdge(
+					readOnboardingPageData(
+						env,
+						new Request(`https://example.com/onboarding${search}`),
+					),
 				)
 			).payload,
 		)
@@ -165,9 +167,11 @@ test('signed-in /onboarding resumes at the unfinished wizard step', async () => 
 	signIn(false)
 	expect(
 		(
-			await readOnboardingPageData(
-				env,
-				new Request('https://example.com/onboarding'),
+			await runEdge(
+				readOnboardingPageData(
+					env,
+					new Request('https://example.com/onboarding'),
+				),
 			)
 		).payload,
 	).toMatchObject({ loggedIn: true, emailVerified: false })
@@ -182,12 +186,13 @@ test('onboarding featured MCP servers overlay Notion and Linear connection state
 		hubReady('srv-linear', 'list_issues'),
 	)
 
-	expectDisconnectedFeaturedCatalog(await loadOnboardingFeaturedMcpServers(env))
+	expectDisconnectedFeaturedCatalog(
+		await runEdge(loadOnboardingFeaturedMcpServers(env)),
+	)
 	expect(mockModule.listMcpServerSettings).not.toHaveBeenCalled()
 
-	const signedIn = await loadOnboardingFeaturedMcpServers(
-		env,
-		ownerIdFromStored('viewer-1'),
+	const signedIn = await runEdge(
+		loadOnboardingFeaturedMcpServers(env, ownerIdFromStored('viewer-1')),
 	)
 	expect(signedIn[0]).toMatchObject({
 		id: 'notion',
@@ -207,7 +212,9 @@ test('onboarding featured MCP servers overlay Notion and Linear connection state
 
 	mockModule.listMcpServerSettings.mockRejectedValue(new Error('d1 blip'))
 	expectDisconnectedFeaturedCatalog(
-		await loadOnboardingFeaturedMcpServers(env, ownerIdFromStored('viewer-1')),
+		await runEdge(
+			loadOnboardingFeaturedMcpServers(env, ownerIdFromStored('viewer-1')),
+		),
 	)
 })
 
@@ -221,9 +228,11 @@ test('onboarding custom MCP servers exclude featured remotes', async () => {
 		hubReady('srv-acme', 'ping'),
 	)
 
-	await expect(loadOnboardingCustomMcpServers(env)).resolves.toEqual([])
+	await expect(runEdge(loadOnboardingCustomMcpServers(env))).resolves.toEqual(
+		[],
+	)
 	await expect(
-		loadOnboardingCustomMcpServers(env, ownerIdFromStored('viewer-1')),
+		runEdge(loadOnboardingCustomMcpServers(env, ownerIdFromStored('viewer-1'))),
 	).resolves.toEqual([
 		{
 			id: 'srv-acme',
@@ -246,7 +255,7 @@ test('onboarding persist chrome uses the newest saved-package name in the privat
 		{ name: '@u-b/older-package', kodyId: 'older-package' },
 	])
 	await expect(
-		loadPersistedPackageName(env, ownerIdFromStored('user-1')),
+		runEdge(loadPersistedPackageName(env, ownerIdFromStored('user-1'))),
 	).resolves.toBe(newest.name)
 	expect(mockModule.listSavedPackagesByUserId).toHaveBeenCalledWith(
 		env.APP_DB,
@@ -255,12 +264,12 @@ test('onboarding persist chrome uses the newest saved-package name in the privat
 
 	mockModule.listSavedPackagesByUserId.mockResolvedValue([])
 	await expect(
-		loadPersistedPackageName(env, ownerIdFromStored('user-1')),
+		runEdge(loadPersistedPackageName(env, ownerIdFromStored('user-1'))),
 	).resolves.toBeNull()
 
 	mockModule.listSavedPackagesByUserId.mockRejectedValue(new Error('d1 blip'))
 	await expect(
-		loadPersistedPackageName(env, ownerIdFromStored('user-1')),
+		runEdge(loadPersistedPackageName(env, ownerIdFromStored('user-1'))),
 	).resolves.toBeNull()
 
 	mockModule.listSavedPackagesByUserId.mockResolvedValue([newest])

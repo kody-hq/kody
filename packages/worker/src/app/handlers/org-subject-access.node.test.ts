@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { saveSecret } from '#mcp/secrets/service.ts'
 import { findCredentialIdsByLegacyName } from '#worker/credentials/credential-ids.ts'
@@ -151,26 +152,30 @@ async function setup() {
 			permission: 'member:read',
 		})
 		if (!access.ok) throw new Error(access.error)
-		return loadOrgSubjectAccessData({
-			env,
-			user,
-			org: access.org,
-			userId: ids[subject],
-		})
+		return runEdge(
+			loadOrgSubjectAccessData({
+				env,
+				user,
+				org: access.org,
+				userId: ids[subject],
+			}),
+		)
 	}
 	const grant = async (
 		viewer: Person,
 		subject: Person,
 		items: Parameters<typeof grantOrganizationSubjectAccess>[0]['items'],
 	) =>
-		grantOrganizationSubjectAccess({
-			request,
-			env,
-			user: await signIn(viewer),
-			orgSlug: 'work-co',
-			userId: ids[subject],
-			items,
-		})
+		runEdge(
+			grantOrganizationSubjectAccess({
+				request,
+				env,
+				user: await signIn(viewer),
+				orgSlug: 'work-co',
+				userId: ids[subject],
+				items,
+			}),
+		)
 	const loadSubject = async (viewer: Person, key: string) => {
 		const user = await signIn(viewer)
 		const access = await resolveOrgManagementAccess({
@@ -183,29 +188,35 @@ async function setup() {
 		if (!access.ok) throw new Error(access.error)
 		const subject = parseOrgAccessSubjectKey(key)
 		if (!subject) throw new Error(`bad subject ${key}`)
-		return loadOrgSubjectAccessData({ env, user, org: access.org, subject })
+		return runEdge(
+			loadOrgSubjectAccessData({ env, user, org: access.org, subject }),
+		)
 	}
 	const grantTo = async (
 		viewer: Person,
 		subject: string,
 		items: Parameters<typeof grantOrganizationSubjectAccess>[0]['items'],
 	) =>
-		grantOrganizationSubjectAccess({
-			request,
-			env,
-			user: await signIn(viewer),
-			orgSlug: 'work-co',
-			subject,
-			items,
-		})
+		runEdge(
+			grantOrganizationSubjectAccess({
+				request,
+				env,
+				user: await signIn(viewer),
+				orgSlug: 'work-co',
+				subject,
+				items,
+			}),
+		)
 	const revokeMany = async (viewer: Person, grantIds: Array<string>) =>
-		revokeOrganizationGrants({
-			request,
-			env,
-			user: await signIn(viewer),
-			orgSlug: 'work-co',
-			grantIds,
-		})
+		runEdge(
+			revokeOrganizationGrants({
+				request,
+				env,
+				user: await signIn(viewer),
+				orgSlug: 'work-co',
+				grantIds,
+			}),
+		)
 	return {
 		ids,
 		tokenId,

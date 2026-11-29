@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { CommunityActionError } from '#worker/community/errors.ts'
@@ -52,8 +53,8 @@ test('community feature POST enforces admin role, validation, and error mapping'
 	mockModule.requireUserWithRole.mockRejectedValue(
 		new Response('Forbidden', { status: 403 }),
 	)
-	const forbidden = await featureWebsiteCommunityPackage(
-		buildFeatureRequest({ featured: true }),
+	const forbidden = await runEdge(
+		featureWebsiteCommunityPackage(buildFeatureRequest({ featured: true })),
 	)
 	expect(forbidden.status).toBe(403)
 	expect(mockModule.setCommunityListingFeatured).not.toHaveBeenCalled()
@@ -63,8 +64,8 @@ test('community feature POST enforces admin role, validation, and error mapping'
 		mcpUser: { userId: ownerIdFromStored('stable-admin-id') },
 	})
 
-	const invalidBody = await featureWebsiteCommunityPackage(
-		buildFeatureRequest({ featured: 'yes' }),
+	const invalidBody = await runEdge(
+		featureWebsiteCommunityPackage(buildFeatureRequest({ featured: 'yes' })),
 	)
 	expect(invalidBody.status).toBe(400)
 	expect(mockModule.setCommunityListingFeatured).not.toHaveBeenCalled()
@@ -73,8 +74,8 @@ test('community feature POST enforces admin role, validation, and error mapping'
 		id: 'listing-1',
 		featured: true,
 	})
-	const success = await featureWebsiteCommunityPackage(
-		buildFeatureRequest({ featured: true }),
+	const success = await runEdge(
+		featureWebsiteCommunityPackage(buildFeatureRequest({ featured: true })),
 	)
 	expect(success.status).toBe(200)
 	expect(success.data).toEqual({ ok: true, featured: true })
@@ -95,8 +96,8 @@ test('community feature POST enforces admin role, validation, and error mapping'
 	mockModule.setCommunityListingFeatured.mockRejectedValue(
 		new CommunityActionError('Catalog entry "listing-1" was not found.'),
 	)
-	const userFacingError = await featureWebsiteCommunityPackage(
-		buildFeatureRequest({ featured: true }),
+	const userFacingError = await runEdge(
+		featureWebsiteCommunityPackage(buildFeatureRequest({ featured: true })),
 	)
 	expect(userFacingError.status).toBe(400)
 	expect(userFacingError.data).toEqual({
@@ -108,8 +109,8 @@ test('community feature POST enforces admin role, validation, and error mapping'
 	mockModule.setCommunityListingFeatured.mockRejectedValue(
 		new Error('db timeout'),
 	)
-	const serverError = await featureWebsiteCommunityPackage(
-		buildFeatureRequest({ featured: false }),
+	const serverError = await runEdge(
+		featureWebsiteCommunityPackage(buildFeatureRequest({ featured: false })),
 	)
 	expect(serverError.status).toBe(500)
 	expect(serverError.data).toEqual({

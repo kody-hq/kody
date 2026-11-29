@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import type * as AuthRedirect from '#app/auth-redirect.ts'
@@ -252,9 +253,11 @@ function servePackageEntrypoint(
 }
 
 function request(path: string, init?: RequestInit) {
-	return handlePackageAppRequest(
-		new Request(`https://example.com${path}`, init),
-		nonProductionEnv,
+	return runEdge(
+		handlePackageAppRequest(
+			new Request(`https://example.com${path}`, init),
+			nonProductionEnv,
+		),
 	)
 }
 

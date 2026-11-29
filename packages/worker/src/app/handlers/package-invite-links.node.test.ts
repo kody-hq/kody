@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { beforeEach, expect, test, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
 	scope: vi.fn(),
@@ -6,7 +8,8 @@ const mocks = vi.hoisted(() => ({
 	list: vi.fn(),
 }))
 vi.mock('#app/handlers/package-collaborators.ts', () => ({
-	loadCollaboratorsScope: mocks.scope,
+	loadCollaboratorsScope: (...args: Array<unknown>) =>
+		Effect.tryPromise(() => mocks.scope(...args)),
 }))
 vi.mock('#worker/orgs/org-audit.ts', () => ({
 	orgAuditWriterFromRequest: () => ({}),
@@ -44,7 +47,7 @@ beforeEach(() => {
 	mocks.list.mockRejectedValue(new Error('List read unavailable'))
 })
 test('accepted creation returns its one-time link without a postwrite list read', async () => {
-	const result = await createPackageInviteLink(input)
+	const result = await runEdge(createPackageInviteLink(input))
 	expect(result.data).toMatchObject({
 		ok: true,
 		inviteLink: {
@@ -70,7 +73,9 @@ test('accepted creation returns its one-time link without a postwrite list read'
 	)
 })
 test('revoke stays scoped to the authorized package and does not reload a page', async () => {
-	const result = await revokePackageInviteLink({ ...input, linkId: 'link' })
+	const result = await runEdge(
+		revokePackageInviteLink({ ...input, linkId: 'link' }),
+	)
 	expect(result.data).toEqual({ ok: true, linkId: 'link' })
 	expect(mocks.revoke).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -89,11 +94,12 @@ test.each(['not_found', 'forbidden'])(
 	'both writes reject %s package access',
 	async (kind) => {
 		mocks.scope.mockResolvedValue({ kind })
-		expect((await createPackageInviteLink(input)).status).toBe(
+		expect((await runEdge(createPackageInviteLink(input))).status).toBe(
 			kind === 'forbidden' ? 403 : 404,
 		)
 		expect(
-			(await revokePackageInviteLink({ ...input, linkId: 'link' })).status,
+			(await runEdge(revokePackageInviteLink({ ...input, linkId: 'link' })))
+				.status,
 		).toBe(kind === 'forbidden' ? 403 : 404)
 		expect(mocks.create).not.toHaveBeenCalled()
 		expect(mocks.revoke).not.toHaveBeenCalled()

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
 
@@ -37,7 +38,9 @@ const { MappingWriteRefused } =
 	await import('#worker/credentials/package-credential-mapping-changes.ts')
 
 const post = (body: unknown) =>
-	mutatePackageCredentialMappings({ scope: mocks.scope as never, body })
+	runEdge(
+		mutatePackageCredentialMappings({ scope: mocks.scope as never, body }),
+	)
 const change = {
 	target: { type: 'default', layer: 'mine' },
 	needKey: 'mail',

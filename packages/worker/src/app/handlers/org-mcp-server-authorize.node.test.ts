@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { createAuthCookie, setAuthSessionSecret } from '#app/auth-session.ts'
 import type { McpServerAuthorizeContinueResponse } from '#universal/loader-data.ts'
 import type { McpClientHubClient } from '#worker/mcp-client/hub-client.ts'
@@ -163,11 +164,13 @@ async function openConsent(
 			headers: input.person ? { Cookie: await cookieFor(input.person) } : {},
 		},
 	)
-	return loadMcpServerAuthorizeData({
-		env,
-		request,
-		params: { orgSlug, serverId },
-	})
+	return runEdge(
+		loadMcpServerAuthorizeData({
+			env,
+			request,
+			params: { orgSlug, serverId },
+		}),
+	)
 }
 
 async function clickContinue(

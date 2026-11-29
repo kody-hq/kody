@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type * as UnmappableCredentialsModule from '#worker/credentials/package-unmappable-credentials.ts'
 import type * as PackageRegistryRepoModule from '#worker/package-registry/repo.ts'
 import {
@@ -161,38 +162,46 @@ async function call(
 		...target,
 	}
 	let result
-	if (!change) result = await readPackageCollaborators(input)
+	if (!change) result = await runEdge(readPackageCollaborators(input))
 	else {
 		switch (change.intent) {
 			case 'grant':
-				result = await grantPackageCollaborator({
-					...input,
-					...grantPackageCollaboratorInput.parse({ ...input, ...change }),
-				})
+				result = await runEdge(
+					grantPackageCollaborator({
+						...input,
+						...grantPackageCollaboratorInput.parse({ ...input, ...change }),
+					}),
+				)
 				break
 			case 'revoke':
-				result = await revokePackageCollaborator({
-					...input,
-					...revokePackageCollaboratorInput.parse({ ...input, ...change }),
-				})
+				result = await runEdge(
+					revokePackageCollaborator({
+						...input,
+						...revokePackageCollaboratorInput.parse({ ...input, ...change }),
+					}),
+				)
 				break
 			case 'invite':
-				result = await createPackageCollaboratorInvite({
-					...input,
-					...createPackageCollaboratorInviteInput.parse({
+				result = await runEdge(
+					createPackageCollaboratorInvite({
 						...input,
-						...change,
+						...createPackageCollaboratorInviteInput.parse({
+							...input,
+							...change,
+						}),
 					}),
-				})
+				)
 				break
 			case 'revoke-invite':
-				result = await revokePackageCollaboratorInvite({
-					...input,
-					...revokePackageCollaboratorInviteInput.parse({
+				result = await runEdge(
+					revokePackageCollaboratorInvite({
 						...input,
-						...change,
+						...revokePackageCollaboratorInviteInput.parse({
+							...input,
+							...change,
+						}),
 					}),
-				})
+				)
 				break
 		}
 	}

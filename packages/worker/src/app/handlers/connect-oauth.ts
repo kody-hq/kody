@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { normalizeProviderKey } from '@kody-internal/shared/url-hosts.ts'
 import { oauthAppToSetupPrefill } from '#worker/integrations/service.ts'
 import {
@@ -39,7 +41,9 @@ export function isBareConnectOauthVisit(url: URL): boolean {
  * (`code`/`error`) restore config from sessionStorage, so their query
  * carries no provider and only the redirect URI is embedded.
  */
-export async function loadConnectOauthLoaderData(
+export const loadConnectOauthLoaderData = Effect.fn(
+	'connect-oauth.loadConnectOauthLoaderData',
+)(function* (
 	env: Env,
 	request: Request,
 	input: {
@@ -52,7 +56,7 @@ export async function loadConnectOauthLoaderData(
 		mode?: string
 	},
 	authenticatedUser?: Awaited<ReturnType<typeof readAuthenticatedAppUser>>,
-): Promise<ConnectOauthLoaderData> {
+): Effect.fn.Return<ConnectOauthLoaderData, unknown> {
 	const redirectUri = joinAppUrl({
 		env,
 		path: '/connect/oauth',
@@ -67,13 +71,22 @@ export async function loadConnectOauthLoaderData(
 	if (pinnedAppSlug && !input.code && !input.error) {
 		const user =
 			authenticatedUser ??
-			(await readAuthenticatedAppUser(request, env, {
-				prefetchFeatureFlags: true,
-			}))
+			(yield* legacy(
+				'connect-oauth.loadConnectOauthLoaderData.readAuthenticatedAppUser',
+				() =>
+					readAuthenticatedAppUser(request, env, {
+						prefetchFeatureFlags: true,
+					}),
+			))
 		if (!user) {
-			return { ok: true, provider: null, integration: null, redirectUri }
+			return {
+				ok: true as const,
+				provider: null,
+				integration: null,
+				redirectUri,
+			}
 		}
-		return loadPinnedConnectLoaderData({
+		return yield* loadPinnedConnectLoaderData({
 			env,
 			user,
 			appSlug: pinnedAppSlug,
@@ -83,61 +96,92 @@ export async function loadConnectOauthLoaderData(
 	}
 	if (!providerKey) {
 		if (input.provider || input.code || input.error) {
-			return { ok: true, provider: null, integration: null, redirectUri }
+			return {
+				ok: true as const,
+				provider: null,
+				integration: null,
+				redirectUri,
+			}
 		}
 		const user =
 			authenticatedUser ??
-			(await readAuthenticatedAppUser(request, env, {
-				prefetchFeatureFlags: true,
-			}))
+			(yield* legacy(
+				'connect-oauth.loadConnectOauthLoaderData.readAuthenticatedAppUser',
+				() =>
+					readAuthenticatedAppUser(request, env, {
+						prefetchFeatureFlags: true,
+					}),
+			))
 		return {
-			ok: true,
+			ok: true as const,
 			provider: null,
 			integration: null,
 			redirectUri,
 			chooser: user
-				? await loadConnectOauthChooser({
-						env,
-						userId: ownerIdFromCaller({
-							request: user.request,
-							user: user.mcpUser,
-						}),
-						listScope: await loadResourceListScope(
-							{ env, request: user.request },
-							'integration:read',
-							'credential',
-						),
-						orgSlug: input.orgSlug,
-						orgApps: input.orgSlug
-							? (
-									await listPinnedConnectableApps({
-										env,
+				? yield* Effect.gen(function* () {
+						const argument1 = yield* legacy(
+							'connect-oauth.loadConnectOauthLoaderData.loadResourceListScope',
+							() =>
+								loadResourceListScope(
+									{ env, request: user.request },
+									'integration:read',
+									'credential',
+								),
+						)
+						const orgApps = input.orgSlug
+							? (yield* legacy(
+									'connect-oauth.loadConnectOauthLoaderData.listPinnedConnectableApps',
+									() =>
+										listPinnedConnectableApps({
+											env,
+											request: user.request,
+											mcpUser: user.mcpUser,
+										}),
+								))?.apps
+							: undefined
+						return yield* legacy(
+							'connect-oauth.loadConnectOauthLoaderData.loadConnectOauthChooser',
+							() =>
+								loadConnectOauthChooser({
+									env,
+									userId: ownerIdFromCaller({
 										request: user.request,
-										mcpUser: user.mcpUser,
-									})
-								)?.apps
-							: undefined,
+										user: user.mcpUser,
+									}),
+									listScope: argument1,
+									orgSlug: input.orgSlug,
+									orgApps,
+								}),
+						)
 					})
 				: { options: [] },
 		}
 	}
 	const user =
 		authenticatedUser ??
-		(await readAuthenticatedAppUser(request, env, {
-			prefetchFeatureFlags: true,
-		}))
+		(yield* legacy(
+			'connect-oauth.loadConnectOauthLoaderData.readAuthenticatedAppUser',
+			() =>
+				readAuthenticatedAppUser(request, env, {
+					prefetchFeatureFlags: true,
+				}),
+		))
 	if (!user) {
-		return { ok: true, provider: null, integration: null, redirectUri }
+		return { ok: true as const, provider: null, integration: null, redirectUri }
 	}
-	const pinnedReconnect = await pinnedReconnectHref({
-		env,
-		request: user.request,
-		mcpUser: user.mcpUser,
-		name: providerKey,
-	})
+	const pinnedReconnect = yield* legacy(
+		'connect-oauth.loadConnectOauthLoaderData.pinnedReconnectHref',
+		() =>
+			pinnedReconnectHref({
+				env,
+				request: user.request,
+				mcpUser: user.mcpUser,
+				name: providerKey,
+			}),
+	)
 	if (pinnedReconnect) {
 		return {
-			ok: true,
+			ok: true as const,
 			provider: null,
 			integration: null,
 			redirectUri,
@@ -146,25 +190,33 @@ export async function loadConnectOauthLoaderData(
 	}
 	// `app=<slug>` reuses a saved bring-your-own app under `provider`.
 	// Explicit platform intent uses the same visibility rules as the integration resolver.
-	const integration = await loadAccountIntegrationByName(
-		env,
-		user,
-		providerKey,
-		{
-			appSlug: input.appSlug?.trim()
-				? (normalizeProviderKey(input.appSlug.trim()) ?? undefined)
-				: undefined,
-			platformSlug: input.platformSlug?.trim()
-				? (normalizeProviderKey(input.platformSlug.trim()) ?? undefined)
-				: undefined,
-		},
+	const integration = yield* legacy(
+		'connect-oauth.loadConnectOauthLoaderData.loadAccountIntegrationByName',
+		() =>
+			loadAccountIntegrationByName(env, user, providerKey, {
+				appSlug: input.appSlug?.trim()
+					? (normalizeProviderKey(input.appSlug.trim()) ?? undefined)
+					: undefined,
+				platformSlug: input.platformSlug?.trim()
+					? (normalizeProviderKey(input.platformSlug.trim()) ?? undefined)
+					: undefined,
+			}),
 	)
-	const [existingConnection, hasStoredClientSecret] = await Promise.all([
-		loadExistingConnectionSummary(env, user, providerKey),
-		hasStoredConnectClientSecret(env, user, providerKey, integration),
-	])
+	const [existingConnection, hasStoredClientSecret] = yield* Effect.all(
+		[
+			legacy(
+				'connect-oauth.loadConnectOauthLoaderData.loadExistingConnectionSummary',
+				() => loadExistingConnectionSummary(env, user, providerKey),
+			),
+			legacy(
+				'connect-oauth.loadConnectOauthLoaderData.hasStoredConnectClientSecret',
+				() => hasStoredConnectClientSecret(env, user, providerKey, integration),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return {
-		ok: true,
+		ok: true as const,
 		provider: providerKey,
 		integration,
 		builtInAvailable: false,
@@ -172,14 +224,16 @@ export async function loadConnectOauthLoaderData(
 		hasStoredClientSecret,
 		redirectUri,
 	}
-}
+})
 
 /**
  * `mode=personal&app=<slug>`: a member connects their own account through
  * the scoped org's app. The record carries the app's public client id and
  * endpoints only; the secret stays host-side, so the setup step is skipped.
  */
-async function loadPinnedConnectLoaderData({
+const loadPinnedConnectLoaderData = Effect.fn(
+	'connect-oauth.loadPinnedConnectLoaderData',
+)(function* ({
 	env,
 	user,
 	appSlug,
@@ -192,16 +246,20 @@ async function loadPinnedConnectLoaderData({
 	/** The `provider` the page shows; the saved name is `connectionName`. */
 	displayName: string
 	redirectUri: string
-}): Promise<ConnectOauthLoaderData> {
-	const target = await resolvePinnedConnectTarget({
-		env,
-		request: user.request,
-		mcpUser: user.mcpUser,
-		appSlug,
-	})
+}): Effect.fn.Return<ConnectOauthLoaderData, unknown> {
+	const target = yield* legacy(
+		'connect-oauth.loadPinnedConnectLoaderData.resolvePinnedConnectTarget',
+		() =>
+			resolvePinnedConnectTarget({
+				env,
+				request: user.request,
+				mcpUser: user.mcpUser,
+				appSlug,
+			}),
+	)
 	if (!target.ok) {
 		return {
-			ok: true,
+			ok: true as const,
 			provider: null,
 			integration: null,
 			redirectUri,
@@ -213,7 +271,7 @@ async function loadPinnedConnectLoaderData({
 		displayName,
 	)
 	return {
-		ok: true,
+		ok: true as const,
 		provider: record.name,
 		integration: {
 			...record,
@@ -231,4 +289,4 @@ async function loadPinnedConnectLoaderData({
 			connectionName: target.connectionName,
 		},
 	}
-}
+})

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import { cancelWorkflowRunForUser } from '#worker/package-runtime/package-workflows.ts'
@@ -7,7 +9,9 @@ type AuthenticatedUser = NonNullable<
 	Awaited<ReturnType<typeof readAuthenticatedAppUser>>
 >
 
-export async function cancelAccountWorkflowRun(input: {
+export const cancelAccountWorkflowRun = Effect.fn(
+	'account-workflows.cancelAccountWorkflowRun',
+)(function* (input: {
 	env: Env
 	user: AuthenticatedUser
 	id: string
@@ -15,27 +19,31 @@ export async function cancelAccountWorkflowRun(input: {
 }) {
 	const id = input.id.trim()
 	if (!id) {
-		throw new Error('Workflow run id is required.')
+		return yield* Effect.fail(new Error('Workflow run id is required.'))
 	}
 
-	const result = await cancelWorkflowRunForUser({
-		env: input.env,
-		userId: ownerIdFromCaller({
-			request: input.user.request,
-			user: input.user.mcpUser,
-		}),
-		workflowRunId: id,
-	})
+	const result = yield* legacy(
+		'account-workflows.cancelAccountWorkflowRun.cancelWorkflowRunForUser',
+		() =>
+			cancelWorkflowRunForUser({
+				env: input.env,
+				userId: ownerIdFromCaller({
+					request: input.user.request,
+					user: input.user.mcpUser,
+				}),
+				workflowRunId: id,
+			}),
+	)
 
 	switch (result.outcome) {
 		case 'not_found':
-			throw new Error(
-				`Workflow run "${id}" was not found for the current user.`,
+			return yield* Effect.fail(
+				new Error(`Workflow run "${id}" was not found for the current user.`),
 			)
 		case 'already_terminal':
 		case 'cancelled': {
 			return operationResult({
-				ok: true,
+				ok: true as const,
 				workflowRunId: id,
 				cancel: {
 					cancelled: result.outcome === 'cancelled',
@@ -46,9 +54,11 @@ export async function cancelAccountWorkflowRun(input: {
 		}
 		default: {
 			const exhaustive: never = result
-			throw new Error(
-				`Unhandled cancelWorkflowRunForUser outcome: ${JSON.stringify(exhaustive)}`,
+			return yield* Effect.fail(
+				new Error(
+					`Unhandled cancelWorkflowRunForUser outcome: ${JSON.stringify(exhaustive)}`,
+				),
 			)
 		}
 	}
-}
+})

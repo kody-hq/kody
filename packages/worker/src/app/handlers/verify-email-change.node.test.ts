@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { quoteSqlString } from '@kody-internal/shared/sql-literals.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { beforeAll, expect, test, vi } from 'vitest'
@@ -148,11 +149,13 @@ test('successful email change notifies the previous address with masked new emai
 		configurable: true,
 	})
 
-	const result = await executeVerifyEmailChange({
-		request,
-		env: createEnv(db),
-		token,
-	})
+	const result = await runEdge(
+		executeVerifyEmailChange({
+			request,
+			env: createEnv(db),
+			token,
+		}),
+	)
 	await flushDeferredWork()
 
 	expect(result.ok).toBe(true)
@@ -192,11 +195,13 @@ test('failed email change does not notify the previous address', async () => {
 		username: 'still-old',
 	})
 
-	const result = await executeVerifyEmailChange({
-		request: new Request('https://kody.codes/verify-email-change?token=bad'),
-		env: createEnv(db),
-		token: 'not-a-real-token',
-	})
+	const result = await runEdge(
+		executeVerifyEmailChange({
+			request: new Request('https://kody.codes/verify-email-change?token=bad'),
+			env: createEnv(db),
+			token: 'not-a-real-token',
+		}),
+	)
 	await flushDeferredWork()
 
 	expect(result.ok).toBe(false)
@@ -227,13 +232,15 @@ test('security notice send failure does not undo a committed email change', asyn
 		VALUES (1, ${quoteSqlString(newEmail)}, ${quoteSqlString(tokenHash)}, ${Date.now() + 60_000});
 	`)
 
-	const result = await executeVerifyEmailChange({
-		request: new Request(
-			`https://kody.codes/verify-email-change?token=${token}`,
-		),
-		env: createEnv(db),
-		token,
-	})
+	const result = await runEdge(
+		executeVerifyEmailChange({
+			request: new Request(
+				`https://kody.codes/verify-email-change?token=${token}`,
+			),
+			env: createEnv(db),
+			token,
+		}),
+	)
 	await flushDeferredWork()
 
 	expect(result.ok).toBe(true)
@@ -265,13 +272,15 @@ test('a stalled security notice send does not hold up the success response', asy
 		VALUES (1, ${quoteSqlString(newEmail)}, ${quoteSqlString(tokenHash)}, ${Date.now() + 60_000});
 	`)
 
-	const result = await executeVerifyEmailChange({
-		request: new Request(
-			`https://kody.codes/verify-email-change?token=${token}`,
-		),
-		env: createEnv(db),
-		token,
-	})
+	const result = await runEdge(
+		executeVerifyEmailChange({
+			request: new Request(
+				`https://kody.codes/verify-email-change?token=${token}`,
+			),
+			env: createEnv(db),
+			token,
+		}),
+	)
 
 	expect(result.ok).toBe(true)
 	expect(sqlite.prepare(`SELECT email FROM users WHERE id = 1`).get()).toEqual({
@@ -310,14 +319,16 @@ test('a session cookie revoked by a password change is not refreshed', async () 
 		.prepare(`UPDATE users SET password_changed_at = ? WHERE id = 1`)
 		.run(new Date().toISOString())
 
-	const result = await executeVerifyEmailChange({
-		request: new Request(
-			`https://kody.codes/verify-email-change?token=${token}`,
-			{ headers: { Cookie: cookie } },
-		),
-		env: createEnv(db),
-		token,
-	})
+	const result = await runEdge(
+		executeVerifyEmailChange({
+			request: new Request(
+				`https://kody.codes/verify-email-change?token=${token}`,
+				{ headers: { Cookie: cookie } },
+			),
+			env: createEnv(db),
+			token,
+		}),
+	)
 	await flushDeferredWork()
 
 	expect(result).toMatchObject({ ok: true })

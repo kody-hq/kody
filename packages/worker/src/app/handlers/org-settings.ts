@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { operationResult } from '../operation-result.ts'
 import {
 	loadOrgUsageWarningsEnabled,
@@ -46,87 +53,126 @@ import {
 	syncPackageAppCustomHostname,
 } from '#worker/package-app-custom-hostnames/service.ts'
 
-async function loadCustomDomainsView(
-	env: Env,
-	orgId: string,
-): Promise<OrgSettingsLoaderData['customDomains']> {
-	try {
-		const listed = await listPackageAppCustomHostnames({ env, orgId })
-		return {
-			canAdd: await orgPlanAllowsCustomDomains(env.APP_DB, orgId),
-			dnsTarget: packageAppCustomDomainsCnameTargetFromBaseUrl(
-				env.PACKAGE_APP_BASE_URL,
-			),
-			hostnames: listed.hostnames.map((row) => ({
-				id: row.id,
-				hostname: row.hostname,
-				bindingKind: row.binding_kind,
-				packageId: row.package_id,
-				hostnameStatus: row.hostname_status,
-				sslStatus: row.ssl_status,
-				verifiedAt: row.verified_at,
-				dnsMissingSince: row.dns_missing_since,
-				ownershipVerification: row.verification.ownership_verification,
-				sslValidationRecords: row.verification.ssl_validation_records,
-				status: row.status,
-				setupRecords: packageAppCustomDomainRecordViews(env, {
+const loadCustomDomainsView = Effect.fn('org-settings.loadCustomDomainsView')(
+	function* (
+		env: Env,
+		orgId: string,
+	): Effect.fn.Return<OrgSettingsLoaderData['customDomains'], unknown> {
+		return yield* Effect.gen(function* () {
+			const listed = yield* legacy(
+				'org-settings.loadCustomDomainsView.listPackageAppCustomHostnames',
+				() => listPackageAppCustomHostnames({ env, orgId }),
+			)
+			return {
+				canAdd: yield* legacy(
+					'org-settings.loadCustomDomainsView.orgPlanAllowsCustomDomains',
+					() => orgPlanAllowsCustomDomains(env.APP_DB, orgId),
+				),
+				dnsTarget: packageAppCustomDomainsCnameTargetFromBaseUrl(
+					env.PACKAGE_APP_BASE_URL,
+				),
+				hostnames: listed.hostnames.map((row) => ({
+					id: row.id,
 					hostname: row.hostname,
+					bindingKind: row.binding_kind,
+					packageId: row.package_id,
+					hostnameStatus: row.hostname_status,
+					sslStatus: row.ssl_status,
+					verifiedAt: row.verified_at,
+					dnsMissingSince: row.dns_missing_since,
 					ownershipVerification: row.verification.ownership_verification,
 					sslValidationRecords: row.verification.ssl_validation_records,
+					status: row.status,
+					setupRecords: packageAppCustomDomainRecordViews(env, {
+						hostname: row.hostname,
+						ownershipVerification: row.verification.ownership_verification,
+						sslValidationRecords: row.verification.ssl_validation_records,
+					}),
+					createdAt: row.created_at,
+					updatedAt: row.updated_at,
+				})),
+			}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+					const error = Cause.squash(cause)
+					if (error instanceof PackageAppCustomHostnameError) {
+						// Env not ready (e.g. no package-app zone) — hide the panel.
+						return null
+					}
+					return yield* Effect.fail(error)
 				}),
-				createdAt: row.created_at,
-				updatedAt: row.updated_at,
-			})),
-		}
-	} catch (error) {
-		if (error instanceof PackageAppCustomHostnameError) {
-			// Env not ready (e.g. no package-app zone) — hide the panel.
-			return null
-		}
-		throw error
-	}
-}
+			),
+		)
+	},
+)
 
-export async function loadOrgSettingsData(input: {
+export const loadOrgSettingsData = Effect.fn(
+	'org-settings.loadOrgSettingsData',
+)(function* (input: {
 	env: Env
 	user: Parameters<typeof orgHasPermission>[1]
 	org: ManagedOrg
-}): Promise<OrgSettingsLoaderData> {
+}): Effect.fn.Return<OrgSettingsLoaderData, unknown> {
 	// Signup orgs keep identity and deletion on Account pages even when
 	// another owner somehow holds org:write on that org.
 	const teamOrg = !input.org.personal
-	const canWrite = await orgHasPermission(input.env, input.user, 'org:write')
+	const canWrite = yield* legacy(
+		'org-settings.loadOrgSettingsData.orgHasPermission',
+		() => orgHasPermission(input.env, input.user, 'org:write'),
+	)
 	const canManage = teamOrg && canWrite
 	return {
-		ok: true,
+		ok: true as const,
 		org: input.org,
 		canManage,
 		canManageDomains: canWrite,
 		canDelete:
-			teamOrg && (await orgHasPermission(input.env, input.user, 'org:delete')),
+			teamOrg &&
+			(yield* legacy('org-settings.loadOrgSettingsData.orgHasPermission', () =>
+				orgHasPermission(input.env, input.user, 'org:delete'),
+			)),
 		profileVisibility: teamOrg
-			? await loadOrgProfileVisibility(input.env.APP_DB, input.org.id)
+			? yield* legacy(
+					'org-settings.loadOrgSettingsData.loadOrgProfileVisibility',
+					() => loadOrgProfileVisibility(input.env.APP_DB, input.org.id),
+				)
 			: null,
 		customDomains: canWrite
-			? await loadCustomDomainsView(input.env, input.org.id)
+			? yield* loadCustomDomainsView(input.env, input.org.id)
 			: null,
 		memberCreation: teamOrg
-			? await loadOrgMemberCreation(input.env.APP_DB, input.org.id)
+			? yield* legacy(
+					'org-settings.loadOrgSettingsData.loadOrgMemberCreation',
+					() => loadOrgMemberCreation(input.env.APP_DB, input.org.id),
+				)
 			: null,
-		usageWarnings: await loadOrgUsageWarningsEnabled(
-			input.env.APP_DB,
-			input.org.id,
+		usageWarnings: yield* legacy(
+			'org-settings.loadOrgSettingsData.loadOrgUsageWarningsEnabled',
+			() => loadOrgUsageWarningsEnabled(input.env.APP_DB, input.org.id),
 		),
 		sessionAnalytics: {
-			state: await loadOrgSessionAnalyticsState(input.env.APP_DB, input.org.id),
+			state: yield* legacy(
+				'org-settings.loadOrgSettingsData.loadOrgSessionAnalyticsState',
+				() => loadOrgSessionAnalyticsState(input.env.APP_DB, input.org.id),
+			),
 			canChange: canWrite,
 		},
 	}
-}
+})
 
-async function readFileBytes(file: File): Promise<Uint8Array> {
-	return new Uint8Array(await file.arrayBuffer())
-}
+const readFileBytes = Effect.fn('org-settings.readFileBytes')(function* (
+	file: File,
+): Effect.fn.Return<Uint8Array, unknown> {
+	return new Uint8Array(
+		yield* outbound(
+			'org-settings.readFileBytes.arrayBuffer',
+			() => file.arrayBuffer(),
+			{ timeout: 5_000 },
+		).pipe(Effect.mapError(outboundCause)),
+	)
+})
 
 type OrganizationWriteContext = {
 	env: Env
@@ -135,7 +181,9 @@ type OrganizationWriteContext = {
 	orgSlug?: string
 }
 
-export async function updateOrganizationProfile(
+export const updateOrganizationProfile = Effect.fn(
+	'org-settings.updateOrganizationProfile',
+)(function* (
 	input: OrganizationWriteContext & {
 		displayName?: string
 		slug?: string
@@ -143,193 +191,267 @@ export async function updateOrganizationProfile(
 	},
 ) {
 	const { env, request, user } = input
-	const access = await resolveOrgManagementAccess({
-		request,
-		env,
-		user,
-		orgSlug: input.orgSlug,
-		permission: 'org:write',
-	})
+	const access = yield* legacy(
+		'org-settings.updateOrganizationProfile.resolveOrgManagementAccess',
+		() =>
+			resolveOrgManagementAccess({
+				request,
+				env,
+				user,
+				orgSlug: input.orgSlug,
+				permission: 'org:write',
+			}),
+	)
 	if (!access.ok) {
-		return operationResult({ ok: false, error: access.error }, access.status)
+		return operationResult(
+			{ ok: false as const, error: access.error },
+			access.status,
+		)
 	}
 	if (access.org.personal) {
 		return operationResult(
 			{
-				ok: false,
-				error: 'Your name, photo, and handle live on your account profile.',
+				ok: false as const,
+				error:
+					'Your name, photo, and handle live on your account profile.' as const,
 			},
 			400,
 		)
 	}
-	const updated = await updateOrgProfile(env.APP_DB, {
-		orgId: access.org.id,
-		displayName: input.displayName,
-		slug: input.slug,
-		profileVisibility: input.profileVisibility,
-		...(input.profileVisibility === undefined
-			? {}
-			: { audit: orgAuditWriterFromRequest(env, user.request) }),
-	})
+	const updated = yield* legacy(
+		'org-settings.updateOrganizationProfile.updateOrgProfile',
+		() =>
+			updateOrgProfile(env.APP_DB, {
+				orgId: access.org.id,
+				displayName: input.displayName,
+				slug: input.slug,
+				profileVisibility: input.profileVisibility,
+				...(input.profileVisibility === undefined
+					? {}
+					: { audit: orgAuditWriterFromRequest(env, user.request) }),
+			}),
+	)
 	if (!updated.ok) {
-		return operationResult({ ok: false, error: updated.error }, 400)
+		return operationResult({ ok: false as const, error: updated.error }, 400)
 	}
 	const next = {
 		...access.org,
 		slug: updated.slug,
 		displayName: updated.displayName,
 	}
-	return operationResult({ ok: true, org: next })
-}
+	return operationResult({ ok: true as const, org: next })
+})
 
 /**
  * Owners choose what every Member may create without a grant. Explicit
  * `package:create`, `secret:create`, and `integration:create` grants still
  * apply when a setting is off.
  */
-export async function updateOrganizationMemberCreation(
+export const updateOrganizationMemberCreation = Effect.fn(
+	'org-settings.updateOrganizationMemberCreation',
+)(function* (
 	input: OrganizationWriteContext & {
 		packages?: boolean
 		credentials?: boolean
 	},
 ) {
 	const { env, request, user } = input
-	const access = await resolveOrgManagementAccess({
-		request,
-		env,
-		user,
-		orgSlug: input.orgSlug,
-		permission: 'org:write',
-	})
+	const access = yield* legacy(
+		'org-settings.updateOrganizationMemberCreation.resolveOrgManagementAccess',
+		() =>
+			resolveOrgManagementAccess({
+				request,
+				env,
+				user,
+				orgSlug: input.orgSlug,
+				permission: 'org:write',
+			}),
+	)
 	if (!access.ok) {
-		return operationResult({ ok: false, error: access.error }, access.status)
+		return operationResult(
+			{ ok: false as const, error: access.error },
+			access.status,
+		)
 	}
 	if (access.org.personal) {
 		return operationResult(
 			{
-				ok: false,
-				error: 'Member permissions apply to team organizations only.',
+				ok: false as const,
+				error: 'Member permissions apply to team organizations only.' as const,
 			},
 			400,
 		)
 	}
-	const updated = await updateOrgMemberCreation(env.APP_DB, {
-		orgId: access.org.id,
-		packages: input.packages,
-		credentials: input.credentials,
-		audit: orgAuditWriterFromRequest(env, user.request),
-	})
+	const updated = yield* legacy(
+		'org-settings.updateOrganizationMemberCreation.updateOrgMemberCreation',
+		() =>
+			updateOrgMemberCreation(env.APP_DB, {
+				orgId: access.org.id,
+				packages: input.packages,
+				credentials: input.credentials,
+				audit: orgAuditWriterFromRequest(env, user.request),
+			}),
+	)
 	if (!updated.ok) {
 		return operationResult(
-			{ ok: false, error: updated.error },
+			{ ok: false as const, error: updated.error },
 			updated.code === 'not_found' ? 404 : 409,
 		)
 	}
-	return operationResult({ ok: true, memberCreation: updated.settings })
-}
+	return operationResult({
+		ok: true as const,
+		memberCreation: updated.settings,
+	})
+})
 
 /**
  * Owners turn the org's usage warnings on or off: the 80% and 100% usage
  * emails and the monthly heads-up on hosted execute responses.
  */
-export async function updateOrganizationUsageWarnings(
-	input: OrganizationWriteContext & { enabled: boolean },
-) {
+export const updateOrganizationUsageWarnings = Effect.fn(
+	'org-settings.updateOrganizationUsageWarnings',
+)(function* (input: OrganizationWriteContext & { enabled: boolean }) {
 	const { env, request, user } = input
-	const access = await resolveOrgManagementAccess({
-		request,
-		env,
-		user,
-		orgSlug: input.orgSlug,
-		permission: 'org:write',
-	})
+	const access = yield* legacy(
+		'org-settings.updateOrganizationUsageWarnings.resolveOrgManagementAccess',
+		() =>
+			resolveOrgManagementAccess({
+				request,
+				env,
+				user,
+				orgSlug: input.orgSlug,
+				permission: 'org:write',
+			}),
+	)
 	if (!access.ok) {
-		return operationResult({ ok: false, error: access.error }, access.status)
+		return operationResult(
+			{ ok: false as const, error: access.error },
+			access.status,
+		)
 	}
-	const updated = await updateOrgUsageWarnings(env.APP_DB, {
-		orgId: access.org.id,
-		enabled: input.enabled,
-		audit: orgAuditWriterFromRequest(env, user.request),
-	})
+	const updated = yield* legacy(
+		'org-settings.updateOrganizationUsageWarnings.updateOrgUsageWarnings',
+		() =>
+			updateOrgUsageWarnings(env.APP_DB, {
+				orgId: access.org.id,
+				enabled: input.enabled,
+				audit: orgAuditWriterFromRequest(env, user.request),
+			}),
+	)
 	if (!updated.ok) {
 		return operationResult(
-			{ ok: false, error: updated.error },
+			{ ok: false as const, error: updated.error },
 			updated.code === 'not_found' ? 404 : 409,
 		)
 	}
-	return operationResult({ ok: true, usageWarnings: updated.enabled })
-}
+	return operationResult({ ok: true as const, usageWarnings: updated.enabled })
+})
 
-export async function updateOrganizationSessionAnalytics(
-	input: OrganizationWriteContext & { enabled: boolean },
-) {
+export const updateOrganizationSessionAnalytics = Effect.fn(
+	'org-settings.updateOrganizationSessionAnalytics',
+)(function* (input: OrganizationWriteContext & { enabled: boolean }) {
 	const { env, request, user } = input
-	const access = await resolveOrgManagementAccess({
-		request,
-		env,
-		user,
-		orgSlug: input.orgSlug,
-		permission: 'org:write',
-	})
+	const access = yield* legacy(
+		'org-settings.updateOrganizationSessionAnalytics.resolveOrgManagementAccess',
+		() =>
+			resolveOrgManagementAccess({
+				request,
+				env,
+				user,
+				orgSlug: input.orgSlug,
+				permission: 'org:write',
+			}),
+	)
 	if (!access.ok) {
-		return operationResult({ ok: false, error: access.error }, access.status)
+		return operationResult(
+			{ ok: false as const, error: access.error },
+			access.status,
+		)
 	}
-	const updated = await updateOrgSessionAnalytics(env.APP_DB, {
-		orgId: access.org.id,
-		enabled: input.enabled,
-		audit: orgAuditWriterFromRequest(env, user.request),
-	})
+	const updated = yield* legacy(
+		'org-settings.updateOrganizationSessionAnalytics.updateOrgSessionAnalytics',
+		() =>
+			updateOrgSessionAnalytics(env.APP_DB, {
+				orgId: access.org.id,
+				enabled: input.enabled,
+				audit: orgAuditWriterFromRequest(env, user.request),
+			}),
+	)
 	if (!updated.ok) {
 		return operationResult(
-			{ ok: false, error: updated.error },
+			{ ok: false as const, error: updated.error },
 			updated.code === 'not_found' ? 404 : 409,
 		)
 	}
 	return operationResult({
-		ok: true,
+		ok: true as const,
 		sessionAnalytics: { state: updated.state, canChange: true },
 	})
-}
+})
 
-export async function removeOrganizationPhoto(input: OrganizationWriteContext) {
+export const removeOrganizationPhoto = Effect.fn(
+	'org-settings.removeOrganizationPhoto',
+)(function* (input: OrganizationWriteContext) {
 	const { env, request, user } = input
-	const access = await resolveOrgManagementAccess({
-		request,
-		env,
-		user,
-		orgSlug: input.orgSlug,
-		permission: 'org:write',
-	})
+	const access = yield* legacy(
+		'org-settings.removeOrganizationPhoto.resolveOrgManagementAccess',
+		() =>
+			resolveOrgManagementAccess({
+				request,
+				env,
+				user,
+				orgSlug: input.orgSlug,
+				permission: 'org:write',
+			}),
+	)
 	if (!access.ok)
-		return operationResult({ ok: false, error: access.error }, access.status)
+		return operationResult(
+			{ ok: false as const, error: access.error },
+			access.status,
+		)
 	if (access.org.personal)
 		return operationResult(
-			{ ok: false, error: 'Your photo lives on your account profile.' },
+			{
+				ok: false as const,
+				error: 'Your photo lives on your account profile.' as const,
+			},
 			400,
 		)
-	await deleteOrgAvatar({ env, orgId: access.org.id })
-	return operationResult({ ok: true, org: { ...access.org, avatarUrl: null } })
-}
-
-export async function saveOrganizationPhoto(
-	input: OrganizationWriteContext & { avatar: File | null },
-) {
-	const { env, request, user } = input
-	const access = await resolveOrgManagementAccess({
-		request,
-		env,
-		user,
-		orgSlug: input.orgSlug,
-		permission: 'org:write',
+	yield* legacy('org-settings.removeOrganizationPhoto.deleteOrgAvatar', () =>
+		deleteOrgAvatar({ env, orgId: access.org.id }),
+	)
+	return operationResult({
+		ok: true as const,
+		org: { ...access.org, avatarUrl: null },
 	})
+})
+
+export const saveOrganizationPhoto = Effect.fn(
+	'org-settings.saveOrganizationPhoto',
+)(function* (input: OrganizationWriteContext & { avatar: File | null }) {
+	const { env, request, user } = input
+	const access = yield* legacy(
+		'org-settings.saveOrganizationPhoto.resolveOrgManagementAccess',
+		() =>
+			resolveOrgManagementAccess({
+				request,
+				env,
+				user,
+				orgSlug: input.orgSlug,
+				permission: 'org:write',
+			}),
+	)
 	if (!access.ok) {
-		return operationResult({ ok: false, error: access.error }, access.status)
+		return operationResult(
+			{ ok: false as const, error: access.error },
+			access.status,
+		)
 	}
 	if (access.org.personal) {
 		return operationResult(
 			{
-				ok: false,
-				error: 'Your photo lives on your account profile.',
+				ok: false as const,
+				error: 'Your photo lives on your account profile.' as const,
 			},
 			400,
 		)
@@ -338,101 +460,158 @@ export async function saveOrganizationPhoto(
 	const avatar = input.avatar
 	if (!(avatar instanceof File) || avatar.size === 0) {
 		return operationResult(
-			{ ok: false, error: 'Avatar file is required.' },
+			{ ok: false as const, error: 'Avatar file is required.' as const },
 			400,
 		)
 	}
 	let sourceBytes: Uint8Array
-	try {
-		sourceBytes = await readFileBytes(avatar)
-	} catch (error) {
-		console.error('org-avatar-read-failed', error)
-		return operationResult({ ok: false, error: 'Unable to read avatar.' }, 500)
-	}
+	const outcome2 = yield* Effect.gen(function* () {
+		sourceBytes = yield* readFileBytes(avatar)
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				console.error('org-avatar-read-failed', error)
+				return {
+					value: operationResult(
+						{ ok: false as const, error: 'Unable to read avatar.' as const },
+						500,
+					),
+				}
+			}),
+		),
+	)
+	if (outcome2) return outcome2.value
 	let processed: ReturnType<typeof processUserAvatar>
-	try {
+	const outcome3 = yield* Effect.sync(() => {
 		processed = processUserAvatar({
 			contentType: avatar.type || 'application/octet-stream',
 			sourceBytes,
 		})
-	} catch (error) {
-		const message =
-			error instanceof Error ? error.message : 'Unable to process avatar.'
-		return operationResult({ ok: false, error: message }, 400)
-	}
-	try {
-		const avatarKey = await saveOrgAvatar({
-			env,
-			orgId: access.org.id,
-			bytes: processed.bytes,
-			contentType: processed.contentType,
-		})
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				const message =
+					error instanceof Error ? error.message : 'Unable to process avatar.'
+				return {
+					value: operationResult({ ok: false as const, error: message }, 400),
+				}
+			}),
+		),
+	)
+	if (outcome3) return outcome3.value
+	return yield* Effect.gen(function* () {
+		const avatarKey = yield* legacy(
+			'org-settings.saveOrganizationPhoto.saveOrgAvatar',
+			() =>
+				saveOrgAvatar({
+					env,
+					orgId: access.org.id,
+					bytes: processed.bytes,
+					contentType: processed.contentType,
+				}),
+		)
 		return operationResult({
-			ok: true,
+			ok: true as const,
 			org: {
 				...access.org,
 				avatarUrl: buildOrgAvatarUrl({ slug: access.org.slug, avatarKey }),
 			},
 		})
-	} catch (error) {
-		console.error('org-avatar-save-failed', error)
-		return operationResult({ ok: false, error: 'Unable to save avatar.' }, 500)
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				console.error('org-avatar-save-failed', error)
+				return operationResult(
+					{ ok: false as const, error: 'Unable to save avatar.' as const },
+					500,
+				)
+			}),
+		),
+	)
+})
 
-export async function deleteOrganization(
-	input: OrganizationWriteContext & { confirmation: string },
-) {
-	const { env, request, user } = input
-	const access = await resolveOrgManagementAccess({
-		request,
-		env,
-		user,
-		orgSlug: input.orgSlug,
-		permission: 'org:delete',
-	})
-	if (!access.ok) {
-		return operationResult({ ok: false, error: access.error }, access.status)
-	}
-	if (access.org.personal) {
-		return operationResult(
-			{
-				ok: false,
-				error:
-					'Your personal organization is your account. Delete it from Account → Data & deletion.',
-			},
-			400,
+export const deleteOrganization = Effect.fn('org-settings.deleteOrganization')(
+	function* (input: OrganizationWriteContext & { confirmation: string }) {
+		const { env, request, user } = input
+		const access = yield* legacy(
+			'org-settings.deleteOrganization.resolveOrgManagementAccess',
+			() =>
+				resolveOrgManagementAccess({
+					request,
+					env,
+					user,
+					orgSlug: input.orgSlug,
+					permission: 'org:delete',
+				}),
 		)
-	}
-	const confirmation = input.confirmation.trim()
-	if (confirmation !== access.org.slug && confirmation !== 'DELETE') {
-		return operationResult(
-			{
-				ok: false,
-				error: `Type ${access.org.slug} or DELETE to confirm.`,
-			},
-			400,
-		)
-	}
-	try {
-		await softDeleteOrg({
-			env,
-			orgId: access.org.id,
-			actorUserId: user.mcpUser.userId,
-		})
-	} catch (error) {
-		if (error instanceof AccountDeletionWritersActiveError) {
-			return operationResult({ ok: false, error: error.message }, 409)
+		if (!access.ok) {
+			return operationResult(
+				{ ok: false as const, error: access.error },
+				access.status,
+			)
 		}
-		throw error
-	}
-	return operationResult({
-		ok: true,
-		redirectTo: routes.accountOrganizations.href(),
-	})
-}
+		if (access.org.personal) {
+			return operationResult(
+				{
+					ok: false as const,
+					error:
+						'Your personal organization is your account. Delete it from Account → Data & deletion.' as const,
+				},
+				400,
+			)
+		}
+		const confirmation = input.confirmation.trim()
+		if (confirmation !== access.org.slug && confirmation !== 'DELETE') {
+			return operationResult(
+				{
+					ok: false as const,
+					error: `Type ${access.org.slug} or DELETE to confirm.`,
+				},
+				400,
+			)
+		}
+		const outcome5 = yield* Effect.gen(function* () {
+			yield* legacy('org-settings.deleteOrganization.softDeleteOrg', () =>
+				softDeleteOrg({
+					env,
+					orgId: access.org.id,
+					actorUserId: user.mcpUser.userId,
+				}),
+			)
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+					const error = Cause.squash(cause)
+					if (error instanceof AccountDeletionWritersActiveError) {
+						return {
+							value: operationResult(
+								{ ok: false as const, error: error.message },
+								409,
+							),
+						}
+					}
+					return yield* Effect.fail(error)
+				}),
+			),
+		)
+		if (outcome5) return outcome5.value
+		return operationResult({
+			ok: true as const,
+			redirectTo: routes.accountOrganizations.href(),
+		})
+	},
+)
 
-async function writeOrganizationDomain(
+const writeOrganizationDomain = Effect.fn(
+	'org-settings.writeOrganizationDomain',
+)(function* (
 	input: OrganizationWriteContext,
 	write: (access: {
 		orgId: string
@@ -440,31 +619,54 @@ async function writeOrganizationDomain(
 	}) => Promise<unknown>,
 ) {
 	const { env, request, user } = input
-	const access = await resolveOrgManagementAccess({
-		request,
-		env,
-		user,
-		orgSlug: input.orgSlug,
-		permission: 'org:write',
-	})
+	const access = yield* legacy(
+		'org-settings.writeOrganizationDomain.resolveOrgManagementAccess',
+		() =>
+			resolveOrgManagementAccess({
+				request,
+				env,
+				user,
+				orgSlug: input.orgSlug,
+				permission: 'org:write',
+			}),
+	)
 	if (!access.ok) {
-		return operationResult({ ok: false, error: access.error }, access.status)
+		return operationResult(
+			{ ok: false as const, error: access.error },
+			access.status,
+		)
 	}
-	try {
-		await write({
-			orgId: access.org.id,
-			createdByUserId: user.mcpUser.userId,
-		})
-	} catch (error) {
-		if (error instanceof PackageAppCustomHostnameError) {
-			return operationResult({ ok: false, error: error.message }, 400)
-		}
-		throw error
-	}
-	return operationResult({ ok: true })
-}
+	const outcome6 = yield* Effect.gen(function* () {
+		yield* legacy('org-settings.writeOrganizationDomain.write', () =>
+			write({
+				orgId: access.org.id,
+				createdByUserId: user.mcpUser.userId,
+			}),
+		)
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				if (error instanceof PackageAppCustomHostnameError) {
+					return {
+						value: operationResult(
+							{ ok: false as const, error: error.message },
+							400,
+						),
+					}
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
+	if (outcome6) return outcome6.value
+	return operationResult({ ok: true as const })
+})
 
-export async function addOrganizationDomain(
+export const addOrganizationDomain = Effect.fn(
+	'org-settings.addOrganizationDomain',
+)(function* (
 	input: OrganizationWriteContext & {
 		hostname: string
 		bindingKind: 'app' | 'org'
@@ -472,7 +674,7 @@ export async function addOrganizationDomain(
 		sslMethod?: 'txt' | 'http'
 	},
 ) {
-	return writeOrganizationDomain(input, (access) =>
+	return yield* writeOrganizationDomain(input, (access) =>
 		addPackageAppCustomHostname({
 			env: input.env,
 			...access,
@@ -482,11 +684,13 @@ export async function addOrganizationDomain(
 			sslMethod: input.sslMethod,
 		}),
 	)
-}
-export async function syncOrganizationDomain(
+})
+export const syncOrganizationDomain = Effect.fn(
+	'org-settings.syncOrganizationDomain',
+)(function* (
 	input: OrganizationWriteContext & { hostname?: string; id?: string },
 ) {
-	return writeOrganizationDomain(input, (access) =>
+	return yield* writeOrganizationDomain(input, (access) =>
 		syncPackageAppCustomHostname({
 			env: input.env,
 			...access,
@@ -494,11 +698,13 @@ export async function syncOrganizationDomain(
 			id: input.id,
 		}),
 	)
-}
-export async function deleteOrganizationDomain(
+})
+export const deleteOrganizationDomain = Effect.fn(
+	'org-settings.deleteOrganizationDomain',
+)(function* (
 	input: OrganizationWriteContext & { hostname?: string; id?: string },
 ) {
-	return writeOrganizationDomain(input, (access) =>
+	return yield* writeOrganizationDomain(input, (access) =>
 		deletePackageAppCustomHostname({
 			env: input.env,
 			...access,
@@ -506,4 +712,4 @@ export async function deleteOrganizationDomain(
 			id: input.id,
 		}),
 	)
-}
+})

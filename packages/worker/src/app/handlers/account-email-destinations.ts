@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import { isMcpCallerError } from '#mcp/caller-error.ts'
@@ -53,210 +56,309 @@ type DestinationContext = {
 	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
 }
 type DestinationPayload = { ok: true; message: string }
-async function runDestinationOperation(
+const runDestinationOperation = Effect.fn(
+	'account-email-destinations.runDestinationOperation',
+)(function* (
 	{ request, env, user }: DestinationContext,
 	action: 'add' | 'resend' | 'setDefault' | 'remove',
-	run: () => Promise<DestinationPayload>,
+	run: () => Effect.Effect<DestinationPayload, unknown>,
 ) {
 	const requestIp = getRequestIp(request) ?? undefined
 
 	if (!user.emailVerified) {
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'account',
-			action: 'email_destination',
-			result: 'failure',
-			email: user.email,
-			ip: requestIp,
-			path: '/account/email',
-			reason: 'email_unverified',
-		})
+		yield* Effect.forkDetach(
+			legacy(
+				'account-email-destinations.runDestinationOperation.logAuditEvent',
+				() =>
+					logAuditEvent({
+						db: auditDatabaseFromEnv(env),
+						category: 'account',
+						action: 'email_destination',
+						result: 'failure',
+						email: user.email,
+						ip: requestIp,
+						path: '/account/email',
+						reason: 'email_unverified',
+					}),
+			),
+			{ startImmediately: true },
+		)
 		return operationResult(
 			{
-				ok: false,
-				error: 'Verify your account email before managing destinations.',
+				ok: false as const,
+				error:
+					'Verify your account email before managing destinations.' as const,
 			},
 			403,
 		)
 	}
 
-	try {
-		return operationResult(await run())
-	} catch (error) {
-		if (error instanceof EmailDestinationError) {
-			const status = destinationVerificationHttpStatus(error.code)
-			if (
-				error.code === 'rate_limited' ||
-				error.code === 'user_daily_cap' ||
-				error.code === 'recipient_daily_cap' ||
-				error.code === 'account_too_new'
-			) {
-				void logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'account',
-					action: 'email_destination',
-					result: error.code === 'account_too_new' ? 'failure' : 'rate_limited',
-					email: user.email,
-					ip: requestIp,
-					path: '/account/email',
-					reason:
-						error.code === 'rate_limited' ? action : `${action}:${error.code}`,
-				})
-			}
-			const headers =
-				error.retryAfterSeconds == null
-					? undefined
-					: { 'Retry-After': String(error.retryAfterSeconds) }
-			return operationResult(
-				{ ok: false, error: error.message },
-				headers ? { status, headers } : status,
-			)
-		}
-		if (
-			error instanceof Error &&
-			(isMcpCallerError(error) ||
-				error.message === 'Email destination was not found.' ||
-				error.message === 'That address is already verified.')
-		) {
-			return operationResult({ ok: false, error: error.message }, 400)
-		}
-		console.error('Failed to update email destinations:', error)
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'account',
-			action: 'email_destination',
-			result: 'failure',
-			email: user.email,
-			ip: requestIp,
-			path: '/account/email',
-			reason: 'send_failed',
-		})
-		return operationResult(
-			{
-				ok: false,
-				error: 'Unable to update email destinations. Please try again later.',
-			},
-			502,
-		)
-	}
-}
+	return yield* Effect.gen(function* () {
+		return operationResult(yield* run())
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				if (error instanceof EmailDestinationError) {
+					const status = destinationVerificationHttpStatus(error.code)
+					if (
+						error.code === 'rate_limited' ||
+						error.code === 'user_daily_cap' ||
+						error.code === 'recipient_daily_cap' ||
+						error.code === 'account_too_new'
+					) {
+						yield* Effect.forkDetach(
+							legacy(
+								'account-email-destinations.runDestinationOperation.logAuditEvent',
+								() =>
+									logAuditEvent({
+										db: auditDatabaseFromEnv(env),
+										category: 'account',
+										action: 'email_destination',
+										result:
+											error.code === 'account_too_new'
+												? 'failure'
+												: 'rate_limited',
+										email: user.email,
+										ip: requestIp,
+										path: '/account/email',
+										reason:
+											error.code === 'rate_limited'
+												? action
+												: `${action}:${error.code}`,
+									}),
+							),
+							{ startImmediately: true },
+						)
+					}
+					const headers =
+						error.retryAfterSeconds == null
+							? undefined
+							: { 'Retry-After': String(error.retryAfterSeconds) }
+					return operationResult(
+						{ ok: false as const, error: error.message },
+						headers ? { status, headers } : status,
+					)
+				}
+				if (
+					error instanceof Error &&
+					(isMcpCallerError(error) ||
+						error.message === 'Email destination was not found.' ||
+						error.message === 'That address is already verified.')
+				) {
+					return operationResult(
+						{ ok: false as const, error: error.message },
+						400,
+					)
+				}
+				console.error('Failed to update email destinations:', error)
+				yield* Effect.forkDetach(
+					legacy(
+						'account-email-destinations.runDestinationOperation.logAuditEvent',
+						() =>
+							logAuditEvent({
+								db: auditDatabaseFromEnv(env),
+								category: 'account',
+								action: 'email_destination',
+								result: 'failure',
+								email: user.email,
+								ip: requestIp,
+								path: '/account/email',
+								reason: 'send_failed',
+							}),
+					),
+					{ startImmediately: true },
+				)
+				return operationResult(
+					{
+						ok: false as const,
+						error:
+							'Unable to update email destinations. Please try again later.' as const,
+					},
+					502,
+				)
+			}),
+		),
+	)
+})
 
-export async function addAccountEmailDestination(
-	input: DestinationContext & { email: string },
-) {
+export const addAccountEmailDestination = Effect.fn(
+	'account-email-destinations.addAccountEmailDestination',
+)(function* (input: DestinationContext & { email: string }) {
 	const { request, env, user } = input
 	const email = input.email.trim()
 	const requestIp = getRequestIp(request) ?? undefined
-	return runDestinationOperation(input, 'add', async () => {
-		const result = await createEmailDestinationVerification({
-			env,
-			userId: user.userId,
-			email,
-			requestUrl: new URL(request.url),
-		})
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'account',
-			action: 'email_destination',
-			result: 'success',
-			email: user.email,
-			ip: requestIp,
-			path: '/account/email',
-			reason: `add=${result.destination.email}`,
-		})
-		return {
-			ok: true,
-			message: result.created
-				? 'Verification email sent. Open the link to start using this address.'
-				: 'Verification email sent again. Open the latest link to start using this address.',
-		}
-	})
-}
+	return yield* runDestinationOperation(
+		input,
+		'add',
+		Effect.fnUntraced(function* () {
+			const result = yield* legacy(
+				'account-email-destinations.addAccountEmailDestination.createEmailDestinationVerification',
+				() =>
+					createEmailDestinationVerification({
+						env,
+						userId: user.userId,
+						email,
+						requestUrl: new URL(request.url),
+					}),
+			)
+			yield* Effect.forkDetach(
+				legacy(
+					'account-email-destinations.addAccountEmailDestination.logAuditEvent',
+					() =>
+						logAuditEvent({
+							db: auditDatabaseFromEnv(env),
+							category: 'account',
+							action: 'email_destination',
+							result: 'success',
+							email: user.email,
+							ip: requestIp,
+							path: '/account/email',
+							reason: `add=${result.destination.email}`,
+						}),
+				),
+				{ startImmediately: true },
+			)
+			return {
+				ok: true as const,
+				message: result.created
+					? 'Verification email sent. Open the link to start using this address.'
+					: 'Verification email sent again. Open the latest link to start using this address.',
+			}
+		}),
+	)
+})
 
-export async function resendAccountEmailDestination(
-	input: DestinationContext & { destinationId: string },
-) {
+export const resendAccountEmailDestination = Effect.fn(
+	'account-email-destinations.resendAccountEmailDestination',
+)(function* (input: DestinationContext & { destinationId: string }) {
 	const { request, env, user } = input
 	const destinationId = input.destinationId.trim()
 	const requestIp = getRequestIp(request) ?? undefined
-	return runDestinationOperation(input, 'resend', async () => {
-		const destination = await resendEmailDestinationVerification({
-			env,
-			userId: user.userId,
-			destinationId,
-			requestUrl: new URL(request.url),
-		})
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'account',
-			action: 'email_destination',
-			result: 'success',
-			email: user.email,
-			ip: requestIp,
-			path: '/account/email',
-			reason: `resend=${destination.email}`,
-		})
-		return {
-			ok: true,
-			message: 'Verification email sent again.',
-		}
-	})
-}
+	return yield* runDestinationOperation(
+		input,
+		'resend',
+		Effect.fnUntraced(function* () {
+			const destination = yield* legacy(
+				'account-email-destinations.resendAccountEmailDestination.resendEmailDestinationVerification',
+				() =>
+					resendEmailDestinationVerification({
+						env,
+						userId: user.userId,
+						destinationId,
+						requestUrl: new URL(request.url),
+					}),
+			)
+			yield* Effect.forkDetach(
+				legacy(
+					'account-email-destinations.resendAccountEmailDestination.logAuditEvent',
+					() =>
+						logAuditEvent({
+							db: auditDatabaseFromEnv(env),
+							category: 'account',
+							action: 'email_destination',
+							result: 'success',
+							email: user.email,
+							ip: requestIp,
+							path: '/account/email',
+							reason: `resend=${destination.email}`,
+						}),
+				),
+				{ startImmediately: true },
+			)
+			return {
+				ok: true as const,
+				message: 'Verification email sent again.',
+			}
+		}),
+	)
+})
 
-export async function setDefaultAccountEmailDestination(
-	input: DestinationContext & { destinationId: string },
-) {
+export const setDefaultAccountEmailDestination = Effect.fn(
+	'account-email-destinations.setDefaultAccountEmailDestination',
+)(function* (input: DestinationContext & { destinationId: string }) {
 	const { request, env, user } = input
 	const destinationId = input.destinationId.trim()
 	const requestIp = getRequestIp(request) ?? undefined
-	return runDestinationOperation(input, 'setDefault', async () => {
-		await changeDefaultEmailNotificationDestination({
-			db: env.APP_DB,
-			dbUserId: user.userId,
-			destinationId,
-		})
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'account',
-			action: 'email_destination',
-			result: 'success',
-			email: user.email,
-			ip: requestIp,
-			path: '/account/email',
-			reason: `set_default=${destinationId}`,
-		})
-		return {
-			ok: true,
-			message: 'Default email destination updated.',
-		}
-	})
-}
+	return yield* runDestinationOperation(
+		input,
+		'setDefault',
+		Effect.fnUntraced(function* () {
+			yield* legacy(
+				'account-email-destinations.setDefaultAccountEmailDestination.changeDefaultEmailNotificationDestination',
+				() =>
+					changeDefaultEmailNotificationDestination({
+						db: env.APP_DB,
+						dbUserId: user.userId,
+						destinationId,
+					}),
+			)
+			yield* Effect.forkDetach(
+				legacy(
+					'account-email-destinations.setDefaultAccountEmailDestination.logAuditEvent',
+					() =>
+						logAuditEvent({
+							db: auditDatabaseFromEnv(env),
+							category: 'account',
+							action: 'email_destination',
+							result: 'success',
+							email: user.email,
+							ip: requestIp,
+							path: '/account/email',
+							reason: `set_default=${destinationId}`,
+						}),
+				),
+				{ startImmediately: true },
+			)
+			return {
+				ok: true as const,
+				message: 'Default email destination updated.',
+			}
+		}),
+	)
+})
 
-export async function removeAccountEmailDestination(
-	input: DestinationContext & { destinationId: string },
-) {
+export const removeAccountEmailDestination = Effect.fn(
+	'account-email-destinations.removeAccountEmailDestination',
+)(function* (input: DestinationContext & { destinationId: string }) {
 	const { request, env, user } = input
 	const destinationId = input.destinationId.trim()
 	const requestIp = getRequestIp(request) ?? undefined
-	return runDestinationOperation(input, 'remove', async () => {
-		await deleteEmailNotificationDestination({
-			db: env.APP_DB,
-			dbUserId: user.userId,
-			destinationId,
-		})
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'account',
-			action: 'email_destination',
-			result: 'success',
-			email: user.email,
-			ip: requestIp,
-			path: '/account/email',
-			reason: `remove=${destinationId}`,
-		})
-		return {
-			ok: true,
-			message: 'Email destination removed.',
-		}
-	})
-}
+	return yield* runDestinationOperation(
+		input,
+		'remove',
+		Effect.fnUntraced(function* () {
+			yield* legacy(
+				'account-email-destinations.removeAccountEmailDestination.deleteEmailNotificationDestination',
+				() =>
+					deleteEmailNotificationDestination({
+						db: env.APP_DB,
+						dbUserId: user.userId,
+						destinationId,
+					}),
+			)
+			yield* Effect.forkDetach(
+				legacy(
+					'account-email-destinations.removeAccountEmailDestination.logAuditEvent',
+					() =>
+						logAuditEvent({
+							db: auditDatabaseFromEnv(env),
+							category: 'account',
+							action: 'email_destination',
+							result: 'success',
+							email: user.email,
+							ip: requestIp,
+							path: '/account/email',
+							reason: `remove=${destinationId}`,
+						}),
+				),
+				{ startImmediately: true },
+			)
+			return {
+				ok: true as const,
+				message: 'Email destination removed.',
+			}
+		}),
+	)
+})

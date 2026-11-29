@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { TipsUnsubscribeResult } from '#universal/token-outcomes.ts'
 import {
 	auditDatabaseFromEnv,
@@ -22,7 +24,9 @@ function getUnsubscribeError(reason: 'missing_token' | 'invalid_token') {
 	}
 }
 
-export async function executeUnsubscribeTips({
+export const executeUnsubscribeTips = Effect.fn(
+	'unsubscribe-tips.executeUnsubscribeTips',
+)(function* ({
 	request,
 	env,
 	token,
@@ -30,56 +34,74 @@ export async function executeUnsubscribeTips({
 	request: Request
 	env: Env
 	token: string | null
-}): Promise<TipsUnsubscribeResult> {
-	const claims = await verifyTipsUnsubscribeToken({
-		env,
-		token,
-	})
+}): Effect.fn.Return<TipsUnsubscribeResult, unknown> {
+	const claims = yield* legacy(
+		'unsubscribe-tips.executeUnsubscribeTips.verifyTipsUnsubscribeToken',
+		() =>
+			verifyTipsUnsubscribeToken({
+				env,
+				token,
+			}),
+	)
 	const requestIp = getRequestIp(request) ?? undefined
 
 	if (!claims) {
 		const reason = token?.trim() ? 'invalid_token' : 'missing_token'
-		void logAuditEvent({
-			db: auditDatabaseFromEnv(env),
-			category: 'auth',
-			action: 'tips_unsubscribe',
-			result: 'failure',
-			ip: requestIp,
-			path: '/unsubscribe/tips',
-			reason,
-		})
+		yield* Effect.forkDetach(
+			legacy('unsubscribe-tips.executeUnsubscribeTips.logAuditEvent', () =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'auth',
+					action: 'tips_unsubscribe',
+					result: 'failure',
+					ip: requestIp,
+					path: '/unsubscribe/tips',
+					reason,
+				}),
+			),
+			{ startImmediately: true },
+		)
 		return {
 			title: 'Unsubscribe from tips',
-			status: 400,
-			ok: false,
+			status: 400 as const,
+			ok: false as const,
 			error: getUnsubscribeError(reason),
 		}
 	}
 
-	const result = await optOutTipsEmails({
-		db: env.APP_DB,
-		userId: claims.userId,
-	})
-	void logAuditEvent({
-		db: auditDatabaseFromEnv(env),
-		category: 'auth',
-		action: 'tips_unsubscribe',
-		result: result.optedOut ? 'success' : 'failure',
-		ip: requestIp,
-		path: '/unsubscribe/tips',
-		reason: result.alreadyOptedOut
-			? 'already_opted_out'
-			: result.optedOut
-				? 'opted_out'
-				: 'user_not_found',
-	})
+	const result = yield* legacy(
+		'unsubscribe-tips.executeUnsubscribeTips.optOutTipsEmails',
+		() =>
+			optOutTipsEmails({
+				db: env.APP_DB,
+				userId: claims.userId,
+			}),
+	)
+	yield* Effect.forkDetach(
+		legacy('unsubscribe-tips.executeUnsubscribeTips.logAuditEvent', () =>
+			logAuditEvent({
+				db: auditDatabaseFromEnv(env),
+				category: 'auth',
+				action: 'tips_unsubscribe',
+				result: result.optedOut ? 'success' : 'failure',
+				ip: requestIp,
+				path: '/unsubscribe/tips',
+				reason: result.alreadyOptedOut
+					? 'already_opted_out'
+					: result.optedOut
+						? 'opted_out'
+						: 'user_not_found',
+			}),
+		),
+		{ startImmediately: true },
+	)
 
 	if (!result.optedOut) {
 		return {
 			title: 'Unsubscribe from tips',
-			status: 400,
-			ok: false,
-			error: 'Unsubscribe link is invalid.',
+			status: 400 as const,
+			ok: false as const,
+			error: 'Unsubscribe link is invalid.' as const,
 		}
 	}
 
@@ -88,8 +110,8 @@ export async function executeUnsubscribeTips({
 		: 'You are unsubscribed from Kody tips. Transactional mail such as verification, billing, and error-rate alerts is unchanged.'
 	return {
 		title: 'Unsubscribed from tips',
-		ok: true,
+		ok: true as const,
 		alreadyOptedOut: result.alreadyOptedOut,
 		message,
 	}
-}
+})

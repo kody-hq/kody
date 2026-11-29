@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
 import {
@@ -140,43 +144,61 @@ function toInviteLinkView(
 	]
 }
 
-export async function loadOrgMembersData(input: {
-	env: Env
-	user: Parameters<typeof orgHasPermission>[1]
-	org: ManagedOrg
-}): Promise<OrgMembersLoaderData> {
-	// Signup orgs keep membership management off the web — invite flows there
-	// would let a second owner treat the account org like a team org.
-	const canManage =
-		!input.org.personal &&
-		(await orgHasPermission(input.env, input.user, 'member:write'))
-	const [members, invites, inviteLinks, teams] = await Promise.all([
-		listOrgMembers(input.env.APP_DB, input.org.id),
-		canManage
-			? listPendingOrgInvites(input.env.APP_DB, input.org.id)
-			: Promise.resolve([]),
-		canManage
-			? listActiveOrgInviteLinks(input.env.APP_DB, input.org.id)
-			: Promise.resolve([]),
-		canManage ? listTeams(input.env.APP_DB, input.org.id) : Promise.resolve([]),
-	])
-	const teamNamesById = new Map(teams.map((team) => [team.id, team.name]))
-	return {
-		ok: true,
-		org: input.org,
-		members: members.map(toMemberView),
-		invites: invites.map(toInviteView),
-		inviteLinks: inviteLinks.flatMap((link) =>
-			toInviteLinkView(link, teamNamesById),
-		),
-		teams: teams.map((team) => ({
-			id: team.id,
-			slug: team.slug,
-			name: team.name,
-		})),
-		canManage,
-	}
-}
+export const loadOrgMembersData = Effect.fn('org-members.loadOrgMembersData')(
+	function* (input: {
+		env: Env
+		user: Parameters<typeof orgHasPermission>[1]
+		org: ManagedOrg
+	}): Effect.fn.Return<OrgMembersLoaderData, unknown> {
+		// Signup orgs keep membership management off the web — invite flows there
+		// would let a second owner treat the account org like a team org.
+		const canManage =
+			!input.org.personal &&
+			(yield* legacy('org-members.loadOrgMembersData.orgHasPermission', () =>
+				orgHasPermission(input.env, input.user, 'member:write'),
+			))
+		const [members, invites, inviteLinks, teams] = yield* Effect.all(
+			[
+				legacy('org-members.loadOrgMembersData.listOrgMembers', () =>
+					listOrgMembers(input.env.APP_DB, input.org.id),
+				),
+				canManage
+					? legacy('org-members.loadOrgMembersData.listPendingOrgInvites', () =>
+							listPendingOrgInvites(input.env.APP_DB, input.org.id),
+						)
+					: Effect.succeed([]),
+				canManage
+					? legacy(
+							'org-members.loadOrgMembersData.listActiveOrgInviteLinks',
+							() => listActiveOrgInviteLinks(input.env.APP_DB, input.org.id),
+						)
+					: Effect.succeed([]),
+				canManage
+					? legacy('org-members.loadOrgMembersData.listTeams', () =>
+							listTeams(input.env.APP_DB, input.org.id),
+						)
+					: Effect.succeed([]),
+			],
+			{ concurrency: 'unbounded' },
+		)
+		const teamNamesById = new Map(teams.map((team) => [team.id, team.name]))
+		return {
+			ok: true as const,
+			org: input.org,
+			members: members.map(toMemberView),
+			invites: invites.map(toInviteView),
+			inviteLinks: inviteLinks.flatMap((link) =>
+				toInviteLinkView(link, teamNamesById),
+			),
+			teams: teams.map((team) => ({
+				id: team.id,
+				slug: team.slug,
+				name: team.name,
+			})),
+			canManage,
+		}
+	},
+)
 
 function personalOrgMembershipWriteResponse() {
 	return operationResult(
@@ -189,7 +211,9 @@ function personalOrgMembershipWriteResponse() {
 	)
 }
 
-export async function setOrganizationMemberRole({
+export const setOrganizationMemberRole = Effect.fn(
+	'org-members.setOrganizationMemberRole',
+)(function* ({
 	request,
 	env,
 	user,
@@ -203,15 +227,22 @@ export async function setOrganizationMemberRole({
 	role?: unknown
 	orgSlug?: string
 }) {
-	const access = await resolveOrgManagementAccess({
-		request,
-		orgSlug,
-		env,
-		user,
-		permission: 'member:write',
-	})
+	const access = yield* legacy(
+		'org-members.setOrganizationMemberRole.resolveOrgManagementAccess',
+		() =>
+			resolveOrgManagementAccess({
+				request,
+				orgSlug,
+				env,
+				user,
+				permission: 'member:write',
+			}),
+	)
 	if (!access.ok) {
-		return operationResult({ ok: false, error: access.error }, access.status)
+		return operationResult(
+			{ ok: false as const, error: access.error },
+			access.status,
+		)
 	}
 	if (access.org.personal) return personalOrgMembershipWriteResponse()
 
@@ -219,73 +250,106 @@ export async function setOrganizationMemberRole({
 	const role = fields.role
 	if (!userId || !isOrgRole(role)) {
 		return operationResult(
-			{ ok: false, error: 'A member and role are required.' },
+			{ ok: false as const, error: 'A member and role are required.' as const },
 			400,
 		)
 	}
-	const membership = await getLiveOrgMembership(
-		env.APP_DB,
-		access.org.id,
-		userId,
+	const membership = yield* legacy(
+		'org-members.setOrganizationMemberRole.getLiveOrgMembership',
+		() => getLiveOrgMembership(env.APP_DB, access.org.id, userId),
 	)
 	if (!membership) {
 		return operationResult(
 			{
-				ok: false,
-				error: 'That person is not a member of this organization.',
+				ok: false as const,
+				error: 'That person is not a member of this organization.' as const,
 			},
 			404,
 		)
 	}
 	const roleDenial = roleChangeDenial({
-		actor: await computeEffectivePermissions({ env, request: user.request }),
+		actor: yield* legacy(
+			'org-members.setOrganizationMemberRole.computeEffectivePermissions',
+			() => computeEffectivePermissions({ env, request: user.request }),
+		),
 		currentRole: membership.role,
 		nextRole: role,
 	})
 	if (roleDenial) {
-		return operationResult({ ok: false, error: roleDenial }, 403)
+		return operationResult({ ok: false as const, error: roleDenial }, 403)
 	}
 	const demotingOwner = membership.role === 'owner' && role !== 'owner'
 	if (demotingOwner) {
-		const owners = await countLiveOwners(env.APP_DB, access.org.id)
+		const owners = yield* legacy(
+			'org-members.setOrganizationMemberRole.countLiveOwners',
+			() => countLiveOwners(env.APP_DB, access.org.id),
+		)
 		if (owners <= 1) {
 			return operationResult(
-				{ ok: false, error: 'The last Owner cannot be demoted.' },
+				{
+					ok: false as const,
+					error: 'The last Owner cannot be demoted.' as const,
+				},
 				400,
 			)
 		}
 	}
-	try {
+	const outcome1 = yield* Effect.gen(function* () {
 		if (role === 'owner' && membership.role !== 'owner') {
-			await assertCanAcceptFreeOrgOwnership({
-				db: env.APP_DB,
-				orgId: access.org.id,
-				userId,
-			})
+			yield* legacy(
+				'org-members.setOrganizationMemberRole.assertCanAcceptFreeOrgOwnership',
+				() =>
+					assertCanAcceptFreeOrgOwnership({
+						db: env.APP_DB,
+						orgId: access.org.id,
+						userId,
+					}),
+			)
 		}
-		await updateOrgMemberRole({
-			db: env.APP_DB,
-			orgId: access.org.id,
-			userId,
-			audit: orgAuditWriterFromRequest(env, user.request),
-			role,
-			protectLastOwner: demotingOwner,
-		})
-	} catch (error) {
-		const message =
-			error instanceof Error ? error.message : 'Unable to update that member.'
-		return operationResult({ ok: false, error: message }, 400)
-	}
+		yield* legacy(
+			'org-members.setOrganizationMemberRole.updateOrgMemberRole',
+			() =>
+				updateOrgMemberRole({
+					db: env.APP_DB,
+					orgId: access.org.id,
+					userId,
+					audit: orgAuditWriterFromRequest(env, user.request),
+					role,
+					protectLastOwner: demotingOwner,
+				}),
+		)
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				const message =
+					error instanceof Error
+						? error.message
+						: 'Unable to update that member.'
+				return {
+					value: operationResult({ ok: false as const, error: message }, 400),
+				}
+			}),
+		),
+	)
+	if (outcome1) return outcome1.value
 	if (seatRole(membership.role) !== seatRole(role)) {
-		await syncSeatsAfterMembershipChange({
-			db: env.APP_DB,
-			env,
-			orgId: access.org.id,
-		})
+		yield* legacy(
+			'org-members.setOrganizationMemberRole.syncSeatsAfterMembershipChange',
+			() =>
+				syncSeatsAfterMembershipChange({
+					db: env.APP_DB,
+					env,
+					orgId: access.org.id,
+				}),
+		)
 	}
 	return operationResult({ ok: true as const })
-}
-export async function removeOrganizationMember({
+})
+export const removeOrganizationMember = Effect.fn(
+	'org-members.removeOrganizationMember',
+)(function* ({
 	request,
 	env,
 	user,
@@ -298,76 +362,118 @@ export async function removeOrganizationMember({
 	userId?: unknown
 	orgSlug?: string
 }) {
-	const access = await resolveOrgManagementAccess({
-		request,
-		orgSlug,
-		env,
-		user,
-		permission: 'member:delete',
-	})
+	const access = yield* legacy(
+		'org-members.removeOrganizationMember.resolveOrgManagementAccess',
+		() =>
+			resolveOrgManagementAccess({
+				request,
+				orgSlug,
+				env,
+				user,
+				permission: 'member:delete',
+			}),
+	)
 	if (!access.ok) {
-		return operationResult({ ok: false, error: access.error }, access.status)
+		return operationResult(
+			{ ok: false as const, error: access.error },
+			access.status,
+		)
 	}
 	if (access.org.personal) return personalOrgMembershipWriteResponse()
 
 	const userId = typeof fields.userId === 'string' ? fields.userId.trim() : ''
 	if (!userId) {
-		return operationResult({ ok: false, error: 'A member is required.' }, 400)
+		return operationResult(
+			{ ok: false as const, error: 'A member is required.' as const },
+			400,
+		)
 	}
-	const membership = await getLiveOrgMembership(
-		env.APP_DB,
-		access.org.id,
-		userId,
+	const membership = yield* legacy(
+		'org-members.removeOrganizationMember.getLiveOrgMembership',
+		() => getLiveOrgMembership(env.APP_DB, access.org.id, userId),
 	)
 	if (!membership) {
 		return operationResult(
 			{
-				ok: false,
-				error: 'That person is not a member of this organization.',
+				ok: false as const,
+				error: 'That person is not a member of this organization.' as const,
 			},
 			404,
 		)
 	}
 	const removeDenial = removalDenial({
-		actor: await computeEffectivePermissions({ env, request: user.request }),
+		actor: yield* legacy(
+			'org-members.removeOrganizationMember.computeEffectivePermissions',
+			() => computeEffectivePermissions({ env, request: user.request }),
+		),
 		targetRole: membership.role,
 	})
 	if (removeDenial) {
-		return operationResult({ ok: false, error: removeDenial }, 403)
+		return operationResult({ ok: false as const, error: removeDenial }, 403)
 	}
 	const removingOwner = membership.role === 'owner'
 	if (removingOwner) {
-		const owners = await countLiveOwners(env.APP_DB, access.org.id)
+		const owners = yield* legacy(
+			'org-members.removeOrganizationMember.countLiveOwners',
+			() => countLiveOwners(env.APP_DB, access.org.id),
+		)
 		if (owners <= 1) {
 			return operationResult(
-				{ ok: false, error: 'The last Owner cannot be removed.' },
+				{
+					ok: false as const,
+					error: 'The last Owner cannot be removed.' as const,
+				},
 				400,
 			)
 		}
 	}
-	try {
-		await onMemberSoftRemoved({
-			env,
-			orgId: access.org.id,
-			userId,
-			deletedAt: new Date().toISOString(),
-			audit: orgAuditWriterFromRequest(env, user.request),
+	const outcome2 = yield* Effect.gen(function* () {
+		yield* Effect.gen(function* () {
+			const argument1 = new Date(yield* Clock.currentTimeMillis)
+			return yield* legacy(
+				'org-members.removeOrganizationMember.onMemberSoftRemoved',
+				() =>
+					onMemberSoftRemoved({
+						env,
+						orgId: access.org.id,
+						userId,
+						deletedAt: argument1.toISOString(),
+						audit: orgAuditWriterFromRequest(env, user.request),
+					}),
+			)
 		})
-	} catch (error) {
-		const message =
-			error instanceof Error ? error.message : 'Unable to remove that member.'
-		return operationResult({ ok: false, error: message }, 400)
-	}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				const message =
+					error instanceof Error
+						? error.message
+						: 'Unable to remove that member.'
+				return {
+					value: operationResult({ ok: false as const, error: message }, 400),
+				}
+			}),
+		),
+	)
+	if (outcome2) return outcome2.value
 	if (seatRole(membership.role)) {
-		await syncSeatsAfterMembershipChange({
-			db: env.APP_DB,
-			env,
-			orgId: access.org.id,
-		})
+		yield* legacy(
+			'org-members.removeOrganizationMember.syncSeatsAfterMembershipChange',
+			() =>
+				syncSeatsAfterMembershipChange({
+					db: env.APP_DB,
+					env,
+					orgId: access.org.id,
+				}),
+		)
 	}
 	return operationResult({ ok: true as const })
-}
-export async function inviteOrganizationMember({
+})
+export const inviteOrganizationMember = Effect.fn(
+	'org-members.inviteOrganizationMember',
+)(function* ({
 	request,
 	env,
 	user,
@@ -383,15 +489,22 @@ export async function inviteOrganizationMember({
 	role?: unknown
 	orgSlug?: string
 }) {
-	const access = await resolveOrgManagementAccess({
-		request,
-		orgSlug,
-		env,
-		user,
-		permission: 'member:write',
-	})
+	const access = yield* legacy(
+		'org-members.inviteOrganizationMember.resolveOrgManagementAccess',
+		() =>
+			resolveOrgManagementAccess({
+				request,
+				orgSlug,
+				env,
+				user,
+				permission: 'member:write',
+			}),
+	)
 	if (!access.ok) {
-		return operationResult({ ok: false, error: access.error }, access.status)
+		return operationResult(
+			{ ok: false as const, error: access.error },
+			access.status,
+		)
 	}
 	if (access.org.personal) return personalOrgMembershipWriteResponse()
 
@@ -401,7 +514,10 @@ export async function inviteOrganizationMember({
 	const usernameInput =
 		typeof fields.username === 'string' ? fields.username.trim() : ''
 	if (fields.role !== undefined && !isOrgRole(fields.role)) {
-		return operationResult({ ok: false, error: 'Choose a valid role.' }, 400)
+		return operationResult(
+			{ ok: false as const, error: 'Choose a valid role.' as const },
+			400,
+		)
 	}
 	const role = isOrgRole(fields.role) ? fields.role : 'member'
 	let inviteeEmail: string | null = null
@@ -410,7 +526,7 @@ export async function inviteOrganizationMember({
 		const email = normalizeEmailAddress(emailInput || invitee)
 		if (!email) {
 			return operationResult(
-				{ ok: false, error: 'Enter a valid email address.' },
+				{ ok: false as const, error: 'Enter a valid email address.' as const },
 				400,
 			)
 		}
@@ -420,32 +536,45 @@ export async function inviteOrganizationMember({
 		const formatError = getUsernameFormatValidationError(username)
 		if (formatError) {
 			return operationResult(
-				{ ok: false, error: 'Enter an email or a valid username.' },
+				{
+					ok: false as const,
+					error: 'Enter an email or a valid username.' as const,
+				},
 				400,
 			)
 		}
 		inviteeUsername = username
 	}
 	const inviteDenial = inviteRoleDenial({
-		actor: await computeEffectivePermissions({ env, request: user.request }),
+		actor: yield* legacy(
+			'org-members.inviteOrganizationMember.computeEffectivePermissions',
+			() => computeEffectivePermissions({ env, request: user.request }),
+		),
 		role,
 	})
 	if (inviteDenial) {
-		return operationResult({ ok: false, error: inviteDenial }, 403)
+		return operationResult({ ok: false as const, error: inviteDenial }, 403)
 	}
 	const token = generateInviteToken()
-	const tokenHash = await sha256Hex(token)
-	const created = await createInvite({
-		db: env.APP_DB,
-		orgId: access.org.id,
-		kind: 'membership',
-		role,
-		inviteeEmail,
-		inviteeUsername,
-		invitedByUserId: user.mcpUser.userId,
-		tokenHash,
-		audit: orgAuditWriterFromRequest(env, user.request),
-	})
+	const tokenHash = yield* legacy(
+		'org-members.inviteOrganizationMember.sha256Hex',
+		() => sha256Hex(token),
+	)
+	const created = yield* legacy(
+		'org-members.inviteOrganizationMember.createInvite',
+		() =>
+			createInvite({
+				db: env.APP_DB,
+				orgId: access.org.id,
+				kind: 'membership',
+				role,
+				inviteeEmail,
+				inviteeUsername,
+				invitedByUserId: user.mcpUser.userId,
+				tokenHash,
+				audit: orgAuditWriterFromRequest(env, user.request),
+			}),
+	)
 	return operationResult({
 		ok: true as const,
 		invite: {
@@ -458,8 +587,10 @@ export async function inviteOrganizationMember({
 			}),
 		},
 	})
-}
-export async function createOrganizationInviteLink({
+})
+export const createOrganizationInviteLink = Effect.fn(
+	'org-members.createOrganizationInviteLink',
+)(function* ({
 	request,
 	env,
 	user,
@@ -480,15 +611,22 @@ export async function createOrganizationInviteLink({
 	expiresInDays?: unknown
 	orgSlug?: string
 }) {
-	const access = await resolveOrgManagementAccess({
-		request,
-		orgSlug,
-		env,
-		user,
-		permission: 'member:write',
-	})
+	const access = yield* legacy(
+		'org-members.createOrganizationInviteLink.resolveOrgManagementAccess',
+		() =>
+			resolveOrgManagementAccess({
+				request,
+				orgSlug,
+				env,
+				user,
+				permission: 'member:write',
+			}),
+	)
 	if (!access.ok) {
-		return operationResult({ ok: false, error: access.error }, access.status)
+		return operationResult(
+			{ ok: false as const, error: access.error },
+			access.status,
+		)
 	}
 	if (access.org.personal) return personalOrgMembershipWriteResponse()
 
@@ -496,13 +634,16 @@ export async function createOrganizationInviteLink({
 		if (fields.role === 'owner' || fields.role === 'admin') {
 			return operationResult(
 				{
-					ok: false,
-					error: 'Invite links cannot grant the Owner or Admin role.',
+					ok: false as const,
+					error: 'Invite links cannot grant the Owner or Admin role.' as const,
 				},
 				400,
 			)
 		}
-		return operationResult({ ok: false, error: 'Choose a valid role.' }, 400)
+		return operationResult(
+			{ ok: false as const, error: 'Choose a valid role.' as const },
+			400,
+		)
 	}
 	const role = isInviteLinkRole(fields.role) ? fields.role : 'member'
 	const label =
@@ -512,7 +653,10 @@ export async function createOrganizationInviteLink({
 				? null
 				: undefined
 	if (label === undefined) {
-		return operationResult({ ok: false, error: 'Label must be text.' }, 400)
+		return operationResult(
+			{ ok: false as const, error: 'Label must be text.' as const },
+			400,
+		)
 	}
 	const teamIds = Array.isArray(fields.teamIds)
 		? fields.teamIds.filter(
@@ -523,30 +667,43 @@ export async function createOrganizationInviteLink({
 			: null
 	if (teamIds == null) {
 		return operationResult(
-			{ ok: false, error: 'Default teams must be a list of team ids.' },
+			{
+				ok: false as const,
+				error: 'Default teams must be a list of team ids.' as const,
+			},
 			400,
 		)
 	}
 	const parsedOptions = readInviteLinkOptions(fields)
 	if (!parsedOptions.ok)
-		return operationResult({ ok: false, error: parsedOptions.error }, 400)
+		return operationResult(
+			{ ok: false as const, error: parsedOptions.error },
+			400,
+		)
 	const { allowedEmailDomains, maxUses, expiresAt } = parsedOptions.options
 	const token = generateInviteLinkToken()
-	const tokenHash = await hashInviteLinkToken(token)
-	try {
-		const created = await createOrgInviteLink({
-			db: env.APP_DB,
-			orgId: access.org.id,
-			target: { kind: 'membership', role },
-			createdByUserId: user.mcpUser.userId,
-			tokenHash,
-			allowedEmailDomains,
-			teamIds,
-			label,
-			maxUses,
-			expiresAt,
-			audit: orgAuditWriterFromRequest(env, user.request),
-		})
+	const tokenHash = yield* legacy(
+		'org-members.createOrganizationInviteLink.hashInviteLinkToken',
+		() => hashInviteLinkToken(token),
+	)
+	return yield* Effect.gen(function* () {
+		const created = yield* legacy(
+			'org-members.createOrganizationInviteLink.createOrgInviteLink',
+			() =>
+				createOrgInviteLink({
+					db: env.APP_DB,
+					orgId: access.org.id,
+					target: { kind: 'membership', role },
+					createdByUserId: user.mcpUser.userId,
+					tokenHash,
+					allowedEmailDomains,
+					teamIds,
+					label,
+					maxUses,
+					expiresAt,
+					audit: orgAuditWriterFromRequest(env, user.request),
+				}),
+		)
 		return operationResult({
 			ok: true as const,
 			inviteLink: {
@@ -561,15 +718,23 @@ export async function createOrganizationInviteLink({
 				token,
 			},
 		})
-	} catch (error) {
-		const message =
-			error instanceof Error
-				? error.message
-				: 'Unable to create that invite link.'
-		return operationResult({ ok: false, error: message }, 400)
-	}
-}
-export async function revokeOrganizationInviteLink({
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				const message =
+					error instanceof Error
+						? error.message
+						: 'Unable to create that invite link.'
+				return operationResult({ ok: false as const, error: message }, 400)
+			}),
+		),
+	)
+})
+export const revokeOrganizationInviteLink = Effect.fn(
+	'org-members.revokeOrganizationInviteLink',
+)(function* ({
 	request,
 	env,
 	user,
@@ -583,15 +748,22 @@ export async function revokeOrganizationInviteLink({
 	id?: unknown
 	orgSlug?: string
 }) {
-	const access = await resolveOrgManagementAccess({
-		request,
-		orgSlug,
-		env,
-		user,
-		permission: 'member:write',
-	})
+	const access = yield* legacy(
+		'org-members.revokeOrganizationInviteLink.resolveOrgManagementAccess',
+		() =>
+			resolveOrgManagementAccess({
+				request,
+				orgSlug,
+				env,
+				user,
+				permission: 'member:write',
+			}),
+	)
 	if (!access.ok) {
-		return operationResult({ ok: false, error: access.error }, access.status)
+		return operationResult(
+			{ ok: false as const, error: access.error },
+			access.status,
+		)
 	}
 	if (access.org.personal) return personalOrgMembershipWriteResponse()
 
@@ -603,28 +775,43 @@ export async function revokeOrganizationInviteLink({
 				: ''
 	if (!linkId) {
 		return operationResult(
-			{ ok: false, error: 'An invite link is required.' },
+			{ ok: false as const, error: 'An invite link is required.' as const },
 			400,
 		)
 	}
-	try {
-		await revokeOrgInviteLink({
-			db: env.APP_DB,
-			orgId: access.org.id,
-			linkId,
-			audit: orgAuditWriterFromRequest(env, user.request),
-		})
-	} catch (error) {
-		const message =
-			error instanceof Error
-				? error.message
-				: 'Unable to revoke that invite link.'
-		return operationResult({ ok: false, error: message }, 400)
-	}
+	const outcome4 = yield* Effect.gen(function* () {
+		yield* legacy(
+			'org-members.revokeOrganizationInviteLink.revokeOrgInviteLink',
+			() =>
+				revokeOrgInviteLink({
+					db: env.APP_DB,
+					orgId: access.org.id,
+					linkId,
+					audit: orgAuditWriterFromRequest(env, user.request),
+				}),
+		)
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				const message =
+					error instanceof Error
+						? error.message
+						: 'Unable to revoke that invite link.'
+				return {
+					value: operationResult({ ok: false as const, error: message }, 400),
+				}
+			}),
+		),
+	)
+	if (outcome4) return outcome4.value
 	return operationResult({ ok: true as const })
-}
+})
 
-export async function revokeOrganizationMemberInvite({
+export const revokeOrganizationMemberInvite = Effect.fn(
+	'org-members.revokeOrganizationMemberInvite',
+)(function* ({
 	request,
 	env,
 	user,
@@ -637,28 +824,39 @@ export async function revokeOrganizationMemberInvite({
 	orgSlug: string
 	inviteId: string
 }) {
-	const access = await resolveOrgManagementAccess({
-		request,
-		orgSlug,
-		env,
-		user,
-		permission: 'member:write',
-	})
+	const access = yield* legacy(
+		'org-members.revokeOrganizationMemberInvite.resolveOrgManagementAccess',
+		() =>
+			resolveOrgManagementAccess({
+				request,
+				orgSlug,
+				env,
+				user,
+				permission: 'member:write',
+			}),
+	)
 	if (!access.ok) {
-		return operationResult({ ok: false, error: access.error }, access.status)
+		return operationResult(
+			{ ok: false as const, error: access.error },
+			access.status,
+		)
 	}
 	if (access.org.personal) return personalOrgMembershipWriteResponse()
 	const inviteId = typeof inviteIdInput === 'string' ? inviteIdInput.trim() : ''
 	const invite = inviteId
-		? await getInviteById({
-				db: env.APP_DB,
-				orgId: access.org.id,
-				inviteId,
-			})
+		? yield* legacy(
+				'org-members.revokeOrganizationMemberInvite.getInviteById',
+				() =>
+					getInviteById({
+						db: env.APP_DB,
+						orgId: access.org.id,
+						inviteId,
+					}),
+			)
 		: null
 	if (!invite || invite.kind !== 'membership') {
 		return operationResult(
-			{ ok: false, error: 'That invite was not found.' },
+			{ ok: false as const, error: 'That invite was not found.' as const },
 			404,
 		)
 	}
@@ -674,7 +872,7 @@ export async function revokeOrganizationMemberInvite({
 	) {
 		return operationResult(
 			{
-				ok: false,
+				ok: false as const,
 				error:
 					invite.role === 'owner'
 						? 'Only an Owner can revoke an Owner invite.'
@@ -683,17 +881,32 @@ export async function revokeOrganizationMemberInvite({
 			403,
 		)
 	}
-	try {
-		await markInviteRevoked({
-			db: env.APP_DB,
-			orgId: access.org.id,
-			inviteId: invite.id,
-			audit: orgAuditWriterFromRequest(env, user.request),
-		})
-	} catch (error) {
-		const message =
-			error instanceof Error ? error.message : 'Unable to revoke that invite.'
-		return operationResult({ ok: false, error: message }, 400)
-	}
+	const outcome5 = yield* Effect.gen(function* () {
+		yield* legacy(
+			'org-members.revokeOrganizationMemberInvite.markInviteRevoked',
+			() =>
+				markInviteRevoked({
+					db: env.APP_DB,
+					orgId: access.org.id,
+					inviteId: invite.id,
+					audit: orgAuditWriterFromRequest(env, user.request),
+				}),
+		)
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				const message =
+					error instanceof Error
+						? error.message
+						: 'Unable to revoke that invite.'
+				return {
+					value: operationResult({ ok: false as const, error: message }, 400),
+				}
+			}),
+		),
+	)
+	if (outcome5) return outcome5.value
 	return operationResult({ ok: true as const })
-}
+})

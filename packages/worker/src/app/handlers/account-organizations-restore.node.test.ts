@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	lookup: vi.fn(),
@@ -32,7 +33,7 @@ const user = {
 test('website restore resolves a reserved handle against the signed-in Owner before restoring that org', async () => {
 	state.lookup.mockResolvedValueOnce(null)
 	await expect(
-		restoreWebsiteOrganization({ env, user, orgSlug: 'private-team' }),
+		runEdge(restoreWebsiteOrganization({ env, user, orgSlug: 'private-team' })),
 	).rejects.toThrow('not available to restore')
 	expect(state.restore).not.toHaveBeenCalled()
 	state.lookup.mockResolvedValueOnce({
@@ -40,7 +41,9 @@ test('website restore resolves a reserved handle against the signed-in Owner bef
 		slug: 'reserved-team',
 	})
 	expect(
-		await restoreWebsiteOrganization({ env, user, orgSlug: 'Reserved-Team' }),
+		await runEdge(
+			restoreWebsiteOrganization({ env, user, orgSlug: 'Reserved-Team' }),
+		),
 	).toEqual({ slug: 'reserved-team' })
 	expect(state.lookup).toHaveBeenLastCalledWith({
 		db: env.APP_DB,
@@ -61,7 +64,9 @@ test('restore races fail safely and creation offers restore only for an authoriz
 	})
 	state.restore.mockRejectedValueOnce(new Error('org_restore_race'))
 	await expect(
-		restoreWebsiteOrganization({ env, user, orgSlug: 'reserved-team' }),
+		runEdge(
+			restoreWebsiteOrganization({ env, user, orgSlug: 'reserved-team' }),
+		),
 	).rejects.toThrow('already restored')
 	state.create.mockResolvedValueOnce({
 		ok: false,
@@ -69,12 +74,14 @@ test('restore races fail safely and creation offers restore only for an authoriz
 		restorableSlug: 'reserved-team',
 	})
 	expect(
-		await createWebsiteOrganization({
-			env,
-			user,
-			slug: 'reserved-team',
-			displayName: 'Team',
-		}),
+		await runEdge(
+			createWebsiteOrganization({
+				env,
+				user,
+				slug: 'reserved-team',
+				displayName: 'Team',
+			}),
+		),
 	).toEqual({
 		ok: false,
 		error: 'Restore this organization instead.',
@@ -85,11 +92,13 @@ test('restore races fail safely and creation offers restore only for an authoriz
 		error: 'That name is taken.',
 	})
 	await expect(
-		createWebsiteOrganization({
-			env,
-			user,
-			slug: 'other-team',
-			displayName: 'Team',
-		}),
+		runEdge(
+			createWebsiteOrganization({
+				env,
+				user,
+				slug: 'other-team',
+				displayName: 'Team',
+			}),
+		),
 	).rejects.toThrow('That name is taken.')
 })

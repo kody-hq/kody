@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { loadAccountProfileData } from '#app/account-profile-data.ts'
 import { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
@@ -29,12 +30,14 @@ export function testAccountProfileApiHandler(env: Env) {
 
 			try {
 				return operationResult(
-					await saveAccountProfile({
-						env,
-						request,
-						user,
-						body: body as Record<string, unknown>,
-					}),
+					await runEdge(
+						saveAccountProfile({
+							env,
+							request,
+							user,
+							body: body as Record<string, unknown>,
+						}),
+					),
 				)
 			} catch (error) {
 				return operationResult(

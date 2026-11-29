@@ -1,3 +1,12 @@
+// effect-edge: framework callbacks return Promises
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	durableObject,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { buildOpenApiDiscoveryMarkdown } from '#app/agent-discovery.ts'
 import {
 	listPublicWebsitePages,
@@ -170,33 +179,38 @@ function collectWalkthroughSnippets(slug: string) {
 	}
 }
 
-export async function highlightWalkthrough(
-	env: Env,
-	slug: string,
-	serverTiming?: Array<ServerTimingEntry>,
-) {
-	const snippets = uniqueHighlightSnippets(collectWalkthroughSnippets(slug))
-	if (snippets.length === 0) return undefined
-	return highlightResultsByKey(
-		snippets,
-		await highlightSnippets(env, snippets, { serverTiming }),
-	)
-}
+export const highlightWalkthrough = Effect.fn('docs.highlightWalkthrough')(
+	function* (env: Env, slug: string, serverTiming?: Array<ServerTimingEntry>) {
+		const snippets = uniqueHighlightSnippets(collectWalkthroughSnippets(slug))
+		if (snippets.length === 0) return undefined
+		return highlightResultsByKey(
+			snippets,
+			yield* legacy('docs.highlightWalkthrough.highlightSnippets', () =>
+				highlightSnippets(env, snippets, { serverTiming }),
+			),
+		)
+	},
+)
 
-export async function toDocDetail(
+export const toDocDetail = Effect.fn('docs.toDocDetail')(function* (
 	env: Env,
 	guide: Guide,
 	serverTiming?: Array<ServerTimingEntry>,
-): Promise<DocDetailLoaderData> {
-	const [bodyFences, walkthroughHighlights] = await Promise.all([
-		highlightMarkdownFences(env, guide.body, {
-			serverTiming,
-			firstParty: true,
-		}),
-		highlightWalkthrough(env, guide.slug, serverTiming),
-	])
+): Effect.fn.Return<DocDetailLoaderData, unknown> {
+	const [bodyFences, walkthroughHighlights] = yield* Effect.all(
+		[
+			legacy('docs.toDocDetail.highlightMarkdownFences', () =>
+				highlightMarkdownFences(env, guide.body, {
+					serverTiming,
+					firstParty: true,
+				}),
+			),
+			highlightWalkthrough(env, guide.slug, serverTiming),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return {
-		ok: true,
+		ok: true as const,
 		slug: guide.slug,
 		id: guide.id,
 		title: guide.title,
@@ -215,7 +229,7 @@ export async function toDocDetail(
 			? { walkthroughHosts: pickWalkthroughHosts() }
 			: {}),
 	}
-}
+})
 
 function permanentRedirect(location: string): Response {
 	return new Response(null, {
@@ -241,41 +255,53 @@ export function docDetailRedirect(
 	)
 }
 
-export async function missingDocResponse(
-	kind: 'markdown' | 'json',
-): Promise<Response> {
-	if (kind === 'markdown') {
-		return markdownResponse('# Doc not found\n', 404)
-	}
-	return jsonResponse({ ok: false, error: 'Doc not found.' }, 404)
-}
+export const missingDocResponse = Effect.fn('docs.missingDocResponse')(
+	function (kind: 'markdown' | 'json'): Effect.Effect<Response, unknown> {
+		return Effect.sync(() => {
+			if (kind === 'markdown') {
+				return markdownResponse('# Doc not found\n', 404)
+			}
+			return jsonResponse(
+				{ ok: false as const, error: 'Doc not found.' as const },
+				404,
+			)
+		})
+	},
+)
 
-export async function resolveAccessibleGuide(
-	request: Request,
-	env: Env,
-	slug: string,
-): Promise<Guide | null> {
-	const guide = getGuideBySlug(slug)
-	if (!guide) return null
-	if (!guide.adminOnly) return guide
-	const isAdmin = await requestIsDocsAdmin(request, env)
-	return viewerCanAccessGuide(guide, isAdmin) ? guide : null
-}
+export const resolveAccessibleGuide = Effect.fn('docs.resolveAccessibleGuide')(
+	function* (
+		request: Request,
+		env: Env,
+		slug: string,
+	): Effect.fn.Return<Guide | null, unknown> {
+		const guide = getGuideBySlug(slug)
+		if (!guide) return null
+		if (!guide.adminOnly) return guide
+		const isAdmin = yield* legacy(
+			'docs.resolveAccessibleGuide.requestIsDocsAdmin',
+			() => requestIsDocsAdmin(request, env),
+		)
+		return viewerCanAccessGuide(guide, isAdmin) ? guide : null
+	},
+)
 
 /** Shared data boundary for native website reads and public markdown. */
-export async function loadAccessibleDocDetail(
+export const loadAccessibleDocDetail = Effect.fn(
+	'docs.loadAccessibleDocDetail',
+)(function* (
 	request: Request,
 	env: Env,
 	slug: string,
 	serverTiming?: Array<ServerTimingEntry>,
 ) {
-	const guide = await resolveAccessibleGuide(request, env, slug)
+	const guide = yield* resolveAccessibleGuide(request, env, slug)
 	if (!guide) return null
 	return {
-		doc: await toDocDetail(env, guide, serverTiming),
+		doc: yield* toDocDetail(env, guide, serverTiming),
 		adminOnly: guide.adminOnly,
 	}
-}
+})
 
 export function guideMarkdownResponse(guide: Guide): Response {
 	const response = markdownResponse(guide.body)
@@ -286,10 +312,13 @@ export function guideMarkdownResponse(guide: Guide): Response {
 }
 
 export function createDocsMarkdownHandler(env: Env) {
-	return async ({ request }: { request: Request }) => {
-		const baseUrl = getAppBaseUrl({ env, requestUrl: request.url })
-		return markdownResponse(buildDocsIndexMarkdown(baseUrl))
-	}
+	return ({ request }: { request: Request }) =>
+		runEdge(
+			Effect.sync(() => {
+				const baseUrl = getAppBaseUrl({ env, requestUrl: request.url })
+				return markdownResponse(buildDocsIndexMarkdown(baseUrl))
+			}),
+		)
 }
 
 function llmsTxtResponse(env: Env, request: Request): Response {
@@ -306,88 +335,123 @@ function llmsTxtResponse(env: Env, request: Request): Response {
 }
 
 export function createLlmsTxtHandler(env: Env) {
-	return async ({ request }: { request: Request }) => {
-		return llmsTxtResponse(env, request)
-	}
+	return ({ request }: { request: Request }) =>
+		runEdge(
+			Effect.sync(() => {
+				return llmsTxtResponse(env, request)
+			}),
+		)
 }
 
 export function createDocsLlmsTxtHandler(env: Env) {
-	return async ({ request }: { request: Request }) => {
-		return llmsTxtResponse(env, request)
-	}
+	return ({ request }: { request: Request }) =>
+		runEdge(
+			Effect.sync(() => {
+				return llmsTxtResponse(env, request)
+			}),
+		)
 }
 
 export function createDocsConnectMarkdownHandler(env: Env) {
-	return async ({ request }: { request: Request }) => {
-		const baseUrl = getAppBaseUrl({ env, requestUrl: request.url })
-		return markdownResponse(buildDocsConnectMarkdown(baseUrl))
-	}
+	return ({ request }: { request: Request }) =>
+		runEdge(
+			Effect.sync(() => {
+				const baseUrl = getAppBaseUrl({ env, requestUrl: request.url })
+				return markdownResponse(buildDocsConnectMarkdown(baseUrl))
+			}),
+		)
 }
 
 export function createDocDetailMarkdownHandler(env: Env) {
-	return async ({
+	return ({
 		request,
 		params,
 	}: {
 		request: Request
 		params: { slug: string }
-	}) => {
-		const redirect = docDetailRedirect(params.slug, request, '.md')
-		if (redirect) return redirect
-		const guide = await resolveAccessibleGuide(request, env, params.slug)
-		if (!guide) {
-			return missingDocResponse('markdown')
-		}
-		return guideMarkdownResponse(guide)
-	}
+	}) =>
+		runEdge(
+			Effect.gen(function* () {
+				const redirect = docDetailRedirect(params.slug, request, '.md')
+				if (redirect) return redirect
+				const guide = yield* resolveAccessibleGuide(request, env, params.slug)
+				if (!guide) {
+					return yield* missingDocResponse('markdown')
+				}
+				return guideMarkdownResponse(guide)
+			}),
+		)
 }
 
 export function createDocDetailOgImageHandler(env: Env) {
-	return async ({
+	return ({
 		request,
 		params,
 	}: {
 		request: Request
 		params: { slug: string }
-	}) => {
-		const redirect = docDetailRedirect(params.slug, request, '/og.png')
-		if (redirect) return redirect
-		const guide = await resolveAccessibleGuide(request, env, params.slug)
-		const ogImage = guide?.ogImage ?? guide?.image
-		if (!guide || !ogImage) {
-			return new Response('Not found', { status: 404 })
-		}
+	}) =>
+		runEdge(
+			Effect.gen(function* () {
+				const redirect = docDetailRedirect(params.slug, request, '/og.png')
+				if (redirect) return redirect
+				const guide = yield* resolveAccessibleGuide(request, env, params.slug)
+				const ogImage = guide?.ogImage ?? guide?.image
+				if (!guide || !ogImage) {
+					return new Response('Not found', { status: 404 as const })
+				}
 
-		const imageResponse = await env.ASSETS.fetch(
-			new Request(new URL(ogImage, request.url)),
+				const imageResponse = yield* durableObject(
+					'docs.createDocDetailOgImageHandler.fetch',
+					() => env.ASSETS.fetch(new Request(new URL(ogImage, request.url))),
+				).pipe(Effect.mapError(outboundCause))
+				if (!imageResponse.ok) {
+					return new Response('Doc artwork unavailable', {
+						status: 502 as const,
+					})
+				}
+				const contentType =
+					imageResponse.headers.get('content-type') ?? 'image/webp'
+				const imageDataUri = `data:${contentType};base64,${bytesToBase64(
+					new Uint8Array(
+						yield* outbound(
+							'docs.createDocDetailOgImageHandler.arrayBuffer',
+							() => imageResponse.arrayBuffer(),
+							{ timeout: 5_000 },
+						).pipe(Effect.mapError(outboundCause)),
+					),
+				)}`
+				const theme = parseOgTheme(
+					new URL(request.url).searchParams.get('theme'),
+				)
+
+				// Deployment requires this lazy boundary: eagerly importing Satori and
+				// Resvg makes the main Worker exceed Cloudflare's startup CPU limit.
+				const { renderGuideOgImage } = yield* legacy(
+					'docs.createDocDetailOgImageHandler.import.og-image',
+					() => import('#worker/guides/og-image.ts'),
+				)
+				const png = yield* legacy(
+					'docs.createDocDetailOgImageHandler.renderGuideOgImage',
+					() =>
+						renderGuideOgImage({
+							title: guide.title,
+							description: guide.summary,
+							imageDataUri,
+							theme,
+							assets: env.ASSETS,
+						}),
+				)
+
+				return new Response(png, {
+					status: 200 as const,
+					headers: {
+						'Cache-Control': guide.adminOnly
+							? 'no-store'
+							: 'public, max-age=3600',
+						'Content-Type': 'image/png',
+					},
+				})
+			}),
 		)
-		if (!imageResponse.ok) {
-			return new Response('Doc artwork unavailable', { status: 502 })
-		}
-		const contentType =
-			imageResponse.headers.get('content-type') ?? 'image/webp'
-		const imageDataUri = `data:${contentType};base64,${bytesToBase64(
-			new Uint8Array(await imageResponse.arrayBuffer()),
-		)}`
-		const theme = parseOgTheme(new URL(request.url).searchParams.get('theme'))
-
-		// Deployment requires this lazy boundary: eagerly importing Satori and
-		// Resvg makes the main Worker exceed Cloudflare's startup CPU limit.
-		const { renderGuideOgImage } = await import('#worker/guides/og-image.ts')
-		const png = await renderGuideOgImage({
-			title: guide.title,
-			description: guide.summary,
-			imageDataUri,
-			theme,
-			assets: env.ASSETS,
-		})
-
-		return new Response(png, {
-			status: 200,
-			headers: {
-				'Cache-Control': guide.adminOnly ? 'no-store' : 'public, max-age=3600',
-				'Content-Type': 'image/png',
-			},
-		})
-	}
 }

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -185,15 +186,17 @@ async function post(
 ): Promise<{ status: number; body: Record<string, unknown> }> {
 	const create =
 		action === 'accept' ? acceptWebsiteInvite : declineWebsiteInvite
-	const response = await create({
-		env: createEnv(),
-		user: await mocks.readAuthenticatedAppUser(),
-		request: new Request(
-			`https://kody.test/account/organizations/invites/${inviteId}/${action}.json`,
-			{ method: 'POST' },
-		),
-		inviteId,
-	})
+	const response = await runEdge(
+		create({
+			env: createEnv(),
+			user: await mocks.readAuthenticatedAppUser(),
+			request: new Request(
+				`https://kody.test/account/organizations/invites/${inviteId}/${action}.json`,
+				{ method: 'POST' },
+			),
+			inviteId,
+		}),
+	)
 	return {
 		status: response.status,
 		body: response.data,

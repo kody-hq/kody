@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type * as RateLimitModule from '#app/rate-limit.ts'
 import type * as TwoFactorModule from '#worker/identity/two-factor.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -59,7 +60,11 @@ for (const mutate of [
 			allowed: false,
 			retryAfterSeconds: 60,
 		})
-		expect(await mutate({ env, request, user, code: '123456' })).toMatchObject({
+		expect(
+			await runEdge<unknown, unknown>(
+				mutate({ env, request, user, code: '123456' }),
+			),
+		).toMatchObject({
 			ok: false,
 			retryAfter: '60',
 		})
@@ -76,14 +81,16 @@ test('confirm and disable share a person budget even across different IPs and RP
 		disableAccountTwoFactor,
 	]) {
 		expect(
-			await mutate({
-				env,
-				request: new Request('https://kody.test/_serverFn/another', {
-					headers: { 'CF-Connecting-IP': '192.0.2.2' },
+			await runEdge(
+				mutate({
+					env,
+					request: new Request('https://kody.test/_serverFn/another', {
+						headers: { 'CF-Connecting-IP': '192.0.2.2' },
+					}),
+					user,
+					code: '123456',
 				}),
-				user,
-				code: '123456',
-			}),
+			),
 		).toMatchObject({ ok: false, retryAfter: '900' })
 	}
 	expect(checkRateLimit).toHaveBeenCalledTimes(2)

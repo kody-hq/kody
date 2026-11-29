@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	loadRequestOrgResolution,
 	orgSectionDenial,
@@ -85,28 +86,32 @@ export function testAccountMcpServersApiHandler(env: Env) {
 			let result
 			switch (values.action) {
 				case 'add':
-					result = await addAccountMcpServer({
-						...input,
-						name: field('name'),
-						url: field('url'),
-						bearerToken: field('bearerToken') || undefined,
-					})
+					result = await runEdge(
+						addAccountMcpServer({
+							...input,
+							name: field('name'),
+							url: field('url'),
+							bearerToken: field('bearerToken') || undefined,
+						}),
+					)
 					break
 				case 'reconnect':
-					result = await reconnectAccountMcpServer(input)
+					result = await runEdge(reconnectAccountMcpServer(input))
 					break
 				case 'refresh':
-					result = await refreshAccountMcpServer(input)
+					result = await runEdge(refreshAccountMcpServer(input))
 					break
 				case 'delete':
-					result = await deleteAccountMcpServer(input)
+					result = await runEdge(deleteAccountMcpServer(input))
 					break
 				case 'set-enabled':
-					result = await setAccountMcpServerEnabled({
-						...input,
-						enabled:
-							typeof values.enabled === 'boolean' ? values.enabled : true,
-					})
+					result = await runEdge(
+						setAccountMcpServerEnabled({
+							...input,
+							enabled:
+								typeof values.enabled === 'boolean' ? values.enabled : true,
+						}),
+					)
 					break
 				case 'set-usage': {
 					const usageMode = field('usageMode')
@@ -115,26 +120,30 @@ export function testAccountMcpServersApiHandler(env: Env) {
 							{ ok: false, error: 'Usage must be any or packages.' },
 							400,
 						)
-					result = await setAccountMcpServerUsage({
-						...input,
-						usageMode,
-						allowedPackageIds: Array.isArray(values.allowedPackageIds)
-							? values.allowedPackageIds.filter(
-									(value): value is string => typeof value === 'string',
-								)
-							: [],
-					})
+					result = await runEdge(
+						setAccountMcpServerUsage({
+							...input,
+							usageMode,
+							allowedPackageIds: Array.isArray(values.allowedPackageIds)
+								? values.allowedPackageIds.filter(
+										(value): value is string => typeof value === 'string',
+									)
+								: [],
+						}),
+					)
 					break
 				}
 				case 'set-oauth-client':
-					result = await setAccountMcpServerOAuthClient({
-						...input,
-						clientId: field('clientId'),
-						clientSecret: field('clientSecret'),
-					})
+					result = await runEdge(
+						setAccountMcpServerOAuthClient({
+							...input,
+							clientId: field('clientId'),
+							clientSecret: field('clientSecret'),
+						}),
+					)
 					break
 				case 'remove-oauth-client':
-					result = await removeAccountMcpServerOAuthClient(input)
+					result = await runEdge(removeAccountMcpServerOAuthClient(input))
 					break
 				default:
 					return operationResult({ ok: false, error: 'Invalid action.' }, 400)

@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	getOAuthClientHelpers,
 	listUserMcpOauthClients,
@@ -15,24 +18,30 @@ import {
 	getRequestIp,
 	logAuditEvent,
 } from '#worker/audit-log.ts'
-export async function loadClientsPayload(
+export const loadClientsPayload = Effect.fn(
+	'account-mcp-oauth-clients.loadClientsPayload',
+)(function* (
 	db: D1Database,
 	userId: number,
-): Promise<AccountMcpOauthClientsLoaderData> {
-	const clients: Array<UserMcpOauthClientListItem> =
-		await listUserMcpOauthClients(db, userId)
+): Effect.fn.Return<AccountMcpOauthClientsLoaderData, unknown> {
+	const clients: Array<UserMcpOauthClientListItem> = yield* legacy(
+		'account-mcp-oauth-clients.loadClientsPayload.listUserMcpOauthClients',
+		() => listUserMcpOauthClients(db, userId),
+	)
 	return {
-		ok: true,
+		ok: true as const,
 		clients,
 	}
-}
+})
 
 type ClientOperationContext = {
 	request: Request
 	env: Env
 	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
 }
-export async function createAccountMcpOauthClient({
+export const createAccountMcpOauthClient = Effect.fn(
+	'account-mcp-oauth-clients.createAccountMcpOauthClient',
+)(function* ({
 	request,
 	env,
 	user,
@@ -44,8 +53,9 @@ export async function createAccountMcpOauthClient({
 	if (!user.emailVerified) {
 		return operationResult(
 			{
-				ok: false,
-				error: 'Verify your email before creating an MCP OAuth client.',
+				ok: false as const,
+				error:
+					'Verify your email before creating an MCP OAuth client.' as const,
 			},
 			403,
 		)
@@ -53,50 +63,80 @@ export async function createAccountMcpOauthClient({
 
 	const label = parseClientLabel(labelInput)
 	if (!label.ok) {
-		return operationResult({ ok: false, error: label.error }, 400)
+		return operationResult({ ok: false as const, error: label.error }, 400)
 	}
 	const redirectUris = parseRedirectUriText(redirectUriText)
 	if (!redirectUris.ok) {
-		return operationResult({ ok: false, error: redirectUris.error }, 400)
-	}
-
-	let helpers: ReturnType<typeof getOAuthClientHelpers>
-	try {
-		helpers = getOAuthClientHelpers(env)
-	} catch {
 		return operationResult(
-			{ ok: false, error: 'OAuth client registration is unavailable.' },
-			503,
+			{ ok: false as const, error: redirectUris.error },
+			400,
 		)
 	}
 
-	const minted = await mintUserMcpOauthClient({
-		db: env.APP_DB,
-		helpers,
-		userId: user.userId,
-		label: label.label,
-		redirectUris: redirectUris.uris,
-	})
+	let helpers: ReturnType<typeof getOAuthClientHelpers>
+	const outcome1 = yield* Effect.sync(() => {
+		helpers = getOAuthClientHelpers(env)
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				return {
+					value: operationResult(
+						{
+							ok: false as const,
+							error: 'OAuth client registration is unavailable.' as const,
+						},
+						503,
+					),
+				}
+			}),
+		),
+	)
+	if (outcome1) return outcome1.value
+
+	const minted = yield* legacy(
+		'account-mcp-oauth-clients.createAccountMcpOauthClient.mintUserMcpOauthClient',
+		() =>
+			mintUserMcpOauthClient({
+				db: env.APP_DB,
+				helpers,
+				userId: user.userId,
+				label: label.label,
+				redirectUris: redirectUris.uris,
+			}),
+	)
 	if (!minted.ok) {
-		return operationResult({ ok: false, error: minted.error }, minted.status)
+		return operationResult(
+			{ ok: false as const, error: minted.error },
+			minted.status,
+		)
 	}
 
-	void logAuditEvent({
-		db: auditDatabaseFromEnv(env),
-		category: 'oauth',
-		action: 'mcp_oauth_client_create',
-		result: 'success',
-		email: user.email,
-		ip: requestIp,
-		path: new URL(request.url).pathname,
-		clientId: minted.client.clientId,
-	})
+	yield* Effect.forkDetach(
+		legacy(
+			'account-mcp-oauth-clients.createAccountMcpOauthClient.logAuditEvent',
+			() =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'oauth',
+					action: 'mcp_oauth_client_create',
+					result: 'success',
+					email: user.email,
+					ip: requestIp,
+					path: new URL(request.url).pathname,
+					clientId: minted.client.clientId,
+				}),
+		),
+		{ startImmediately: true },
+	)
 	return operationResult({
-		ok: true,
+		ok: true as const,
 		createdClient: minted.client,
 	})
-}
-export async function revokeAccountMcpOauthClient({
+})
+export const revokeAccountMcpOauthClient = Effect.fn(
+	'account-mcp-oauth-clients.revokeAccountMcpOauthClient',
+)(function* ({
 	request,
 	env,
 	user,
@@ -107,39 +147,64 @@ export async function revokeAccountMcpOauthClient({
 	const id = clientId.trim()
 	if (!id) {
 		return operationResult(
-			{ ok: false, error: 'OAuth client id is required.' },
+			{ ok: false as const, error: 'OAuth client id is required.' as const },
 			400,
 		)
 	}
 
 	let helpers: ReturnType<typeof getOAuthClientHelpers>
-	try {
+	const outcome2 = yield* Effect.sync(() => {
 		helpers = getOAuthClientHelpers(env)
-	} catch {
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				return {
+					value: operationResult(
+						{
+							ok: false as const,
+							error: 'OAuth client registration is unavailable.' as const,
+						},
+						503,
+					),
+				}
+			}),
+		),
+	)
+	if (outcome2) return outcome2.value
+
+	const revoked = yield* legacy(
+		'account-mcp-oauth-clients.revokeAccountMcpOauthClient.revokeUserMcpOauthClient',
+		() =>
+			revokeUserMcpOauthClient({
+				db: env.APP_DB,
+				helpers,
+				userId: user.userId,
+				id,
+			}),
+	)
+	if (!revoked.ok) {
 		return operationResult(
-			{ ok: false, error: 'OAuth client registration is unavailable.' },
-			503,
+			{ ok: false as const, error: revoked.error },
+			revoked.status,
 		)
 	}
 
-	const revoked = await revokeUserMcpOauthClient({
-		db: env.APP_DB,
-		helpers,
-		userId: user.userId,
-		id,
-	})
-	if (!revoked.ok) {
-		return operationResult({ ok: false, error: revoked.error }, revoked.status)
-	}
-
-	void logAuditEvent({
-		db: auditDatabaseFromEnv(env),
-		category: 'oauth',
-		action: 'mcp_oauth_client_revoke',
-		result: 'success',
-		email: user.email,
-		ip: requestIp,
-		path: new URL(request.url).pathname,
-	})
-	return operationResult({ ok: true, revokedClientId: id })
-}
+	yield* Effect.forkDetach(
+		legacy(
+			'account-mcp-oauth-clients.revokeAccountMcpOauthClient.logAuditEvent',
+			() =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'oauth',
+					action: 'mcp_oauth_client_revoke',
+					result: 'success',
+					email: user.email,
+					ip: requestIp,
+					path: new URL(request.url).pathname,
+				}),
+		),
+		{ startImmediately: true },
+	)
+	return operationResult({ ok: true as const, revokedClientId: id })
+})

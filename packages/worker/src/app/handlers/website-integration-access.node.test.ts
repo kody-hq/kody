@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { loadAccountIntegrationByName } from '#app/account-integrations-data.ts'
@@ -171,89 +172,107 @@ test('team members without integration:write cannot save, rotate, or delete org 
 		await setup()
 
 	await expectDenied(
-		saveAccountOAuthApp({ env, user: teamMember, fields: githubApp }),
+		runEdge(saveAccountOAuthApp({ env, user: teamMember, fields: githubApp })),
 		'integration:write',
 	)
 	expect(await appCount(db, teamId)).toBe(0)
 
-	const saved = await saveAccountOAuthApp({
-		env,
-		user: teamOwner,
-		fields: githubApp,
-	})
+	const saved = await runEdge(
+		saveAccountOAuthApp({
+			env,
+			user: teamOwner,
+			fields: githubApp,
+		}),
+	)
 	expect(saved.status).toBe(200)
 	expect(await appCount(db, teamId)).toBe(1)
 
-	const personal = await saveAccountOAuthApp({
-		env,
-		user: memberPersonal,
-		fields: { ...githubApp, clientId: 'personal-github-client' },
-	})
+	const personal = await runEdge(
+		saveAccountOAuthApp({
+			env,
+			user: memberPersonal,
+			fields: { ...githubApp, clientId: 'personal-github-client' },
+		}),
+	)
 	expect(personal.status).toBe(200)
 
 	await expectDenied(
-		rotateAccountOauthAppCredentials({
-			env,
-			user: teamMember,
-			appSlug: 'github',
-			clientId: 'member-rotated-client',
-			confirm: true,
-		}),
+		runEdge(
+			rotateAccountOauthAppCredentials({
+				env,
+				user: teamMember,
+				appSlug: 'github',
+				clientId: 'member-rotated-client',
+				confirm: true,
+			}),
+		),
 		'integration:write',
 	)
 	await expectDenied(
-		deleteAccountOauthApp({ env, user: teamMember, appSlug: 'github' }),
+		runEdge(
+			deleteAccountOauthApp({ env, user: teamMember, appSlug: 'github' }),
+		),
 		'integration:delete',
 	)
 	await expectDenied(
-		disconnectAccountIntegration({ env, user: teamMember, name: 'github' }),
+		runEdge(
+			disconnectAccountIntegration({ env, user: teamMember, name: 'github' }),
+		),
 		'integration:delete',
 	)
 	await expectDenied(
-		startAccountDeviceConnect({
-			env,
-			user: teamMember,
-			fields: {
-				provider: 'github',
-				tokenUrl: githubApp.tokenUrl,
-				deviceAuthorizationUrl: 'https://github.com/login/device/code',
-				clientId: 'member-device-client',
-			},
-		}),
+		runEdge(
+			startAccountDeviceConnect({
+				env,
+				user: teamMember,
+				fields: {
+					provider: 'github',
+					tokenUrl: githubApp.tokenUrl,
+					deviceAuthorizationUrl: 'https://github.com/login/device/code',
+					clientId: 'member-device-client',
+				},
+			}),
+		),
 		'integration:write',
 	)
 	expect(await appCount(db, teamId)).toBe(1)
 
-	const deleted = await deleteAccountOauthApp({
-		env,
-		user: teamOwner,
-		appSlug: 'github',
-	})
+	const deleted = await runEdge(
+		deleteAccountOauthApp({
+			env,
+			user: teamOwner,
+			appSlug: 'github',
+		}),
+	)
 	expect(deleted.status).toBe(200)
 })
 
 test('team members can connect through an existing org OAuth app but not create or rewrite one', async () => {
 	const { env, db, teamId, teamOwner, teamMember } = await setup()
-	await saveAccountOAuthApp({ env, user: teamOwner, fields: githubApp })
+	await runEdge(
+		saveAccountOAuthApp({ env, user: teamOwner, fields: githubApp }),
+	)
 	const { clientSecret: _secret, ...connectFields } = githubApp
 	const connect = (
 		fields: Partial<typeof connectFields> & {
 			clientSecret?: string
 		},
 	) =>
-		connectAccountOAuth({
-			request: new Request('https://kody.local/connect/oauth'),
-			refresh: {} as never,
-			env,
-			user: teamMember,
-			fields: {
-				...connectFields,
-				...fields,
-				allowedHosts: ['api.github.com'],
-				scopes: ['repo'],
-				tokenPayload: { access_token: 'member-access-token' },
-			},
-		})
+		runEdge(
+			connectAccountOAuth({
+				request: new Request('https://kody.local/connect/oauth'),
+				refresh: {} as never,
+				env,
+				user: teamMember,
+				fields: {
+					...connectFields,
+					...fields,
+					allowedHosts: ['api.github.com'],
+					scopes: ['repo'],
+					tokenPayload: { access_token: 'member-access-token' },
+				},
+			}),
+		)
 
 	await expectDenied(
 		connect({ clientId: 'member-own-client' }),
@@ -274,7 +293,9 @@ test('team members can connect through an existing org OAuth app but not create 
 
 test('an OAuth app saved in one org is never prefilled or returned for another org', async () => {
 	const { env, teamId, teamOwner, memberPersonal } = await setup()
-	await saveAccountOAuthApp({ env, user: teamOwner, fields: githubApp })
+	await runEdge(
+		saveAccountOAuthApp({ env, user: teamOwner, fields: githubApp }),
+	)
 	const personalOrgId = memberPersonal.request!.org.id
 
 	expect(
@@ -312,7 +333,9 @@ test('an OAuth app saved in one org is never prefilled or returned for another o
 test('a device poll rechecks connect access before persisting tokens', async () => {
 	const { env: baseEnv, teamId, teamOwner, teamMember } = await setup()
 	const env = { ...baseEnv, OAUTH_KV: createMemoryKvNamespace().kv } as Env
-	await saveAccountOAuthApp({ env, user: teamOwner, fields: githubApp })
+	await runEdge(
+		saveAccountOAuthApp({ env, user: teamOwner, fields: githubApp }),
+	)
 	const sessionId = 'member-device-session'
 	// Started while allowed; the team's app or connection changed before approval.
 	await storeDevicePendingSession({
@@ -344,7 +367,13 @@ test('a device poll rechecks connect access before persisting tokens', async () 
 	})
 
 	await expectDenied(
-		pollAccountDeviceConnect({ env, user: teamMember, fields: { sessionId } }),
+		runEdge(
+			pollAccountDeviceConnect({
+				env,
+				user: teamMember,
+				fields: { sessionId },
+			}),
+		),
 		'integration:write',
 	)
 	expect(
@@ -363,7 +392,9 @@ test('a device poll rechecks connect access before persisting tokens', async () 
 test('a device poll does not write a start-time app secret over a rotated one', async () => {
 	const { env: baseEnv, teamId, teamOwner } = await setup()
 	const env = { ...baseEnv, OAUTH_KV: createMemoryKvNamespace().kv } as Env
-	await saveAccountOAuthApp({ env, user: teamOwner, fields: githubApp })
+	await runEdge(
+		saveAccountOAuthApp({ env, user: teamOwner, fields: githubApp }),
+	)
 	const sessionId = 'owner-device-session'
 	await storeDevicePendingSession({
 		env,
@@ -395,11 +426,13 @@ test('a device poll does not write a start-time app secret over a rotated one', 
 		},
 	})
 
-	await pollAccountDeviceConnect({
-		env,
-		user: teamOwner,
-		fields: { sessionId },
-	})
+	await runEdge(
+		pollAccountDeviceConnect({
+			env,
+			user: teamOwner,
+			fields: { sessionId },
+		}),
+	)
 	expect(
 		await resolveTokenEndpointClientSecret({
 			env,
@@ -413,38 +446,44 @@ test('a device poll does not write a start-time app secret over a rotated one', 
 
 test('Members add team secrets and OAuth connections unless an Owner turns member credentials off', async () => {
 	const { env, db, teamId, teamOwner, teamMember, userFor } = await setup()
-	await saveAccountOAuthApp({ env, user: teamOwner, fields: githubApp })
+	await runEdge(
+		saveAccountOAuthApp({ env, user: teamOwner, fields: githubApp }),
+	)
 	const { clientSecret: _secret, ...connectFields } = githubApp
 	const connect = (user: WebsiteUser, name: string) =>
-		connectAccountOAuth({
-			request: new Request('https://kody.local/connect/oauth'),
-			refresh: {} as never,
-			env,
-			user,
-			fields: {
-				...connectFields,
-				integrationName: name,
-				allowedHosts: ['api.github.com'],
-				scopes: ['repo'],
-				tokenPayload: { access_token: `${name}-access-token` },
-			} as never,
-		})
+		runEdge(
+			connectAccountOAuth({
+				request: new Request('https://kody.local/connect/oauth'),
+				refresh: {} as never,
+				env,
+				user,
+				fields: {
+					...connectFields,
+					integrationName: name,
+					allowedHosts: ['api.github.com'],
+					scopes: ['repo'],
+					tokenPayload: { access_token: `${name}-access-token` },
+				} as never,
+			}),
+		)
 	const saveSecret = (user: WebsiteUser, name: string, currentId?: string) =>
-		saveAccountSecret({
-			request: new Request('https://kody.local/connect/secrets'),
-			env,
-			user,
-			fields: {
-				...(currentId ? { currentId } : {}),
-				name,
-				scope: 'user',
-				value: `${name}-value`,
-				description: '',
-				allowedHosts: [],
-				allowedPackages: [],
-				placement: null,
-			} as never,
-		})
+		runEdge(
+			saveAccountSecret({
+				request: new Request('https://kody.local/connect/secrets'),
+				env,
+				user,
+				fields: {
+					...(currentId ? { currentId } : {}),
+					name,
+					scope: 'user',
+					value: `${name}-value`,
+					description: '',
+					allowedHosts: [],
+					allowedPackages: [],
+					placement: null,
+				} as never,
+			}),
+		)
 
 	const memberSecret = await saveSecret(teamMember, 'memberDefaultKey')
 	expect(memberSecret.data).toMatchObject({ ok: true })
@@ -505,7 +544,9 @@ test('Members add team secrets and OAuth connections unless an Owner turns membe
 
 test('a stored client secret only resolves for its own client id and token URL', async () => {
 	const { env, teamId, teamOwner } = await setup()
-	await saveAccountOAuthApp({ env, user: teamOwner, fields: githubApp })
+	await runEdge(
+		saveAccountOAuthApp({ env, user: teamOwner, fields: githubApp }),
+	)
 	const resolve = (fields: {
 		provider?: string
 		clientId?: string
@@ -559,37 +600,43 @@ async function setupStoredSecret() {
 		})
 	const save = async (fields: Record<string, unknown>) =>
 		(
-			await saveAccountOAuthApp({
-				env: ctx.env,
-				user: ctx.teamOwner,
-				fields: fields as never,
-			})
+			await runEdge(
+				saveAccountOAuthApp({
+					env: ctx.env,
+					user: ctx.teamOwner,
+					fields: fields as never,
+				}),
+			)
 		).data
 	const connect = async (fields: Record<string, unknown>) =>
 		(
-			await connectAccountOAuth({
-				request: new Request('https://kody.local/connect/oauth'),
-				refresh: {} as never,
-				env: ctx.env,
-				user: ctx.teamOwner,
-				fields: {
-					...githubAppWithoutSecret,
-					allowedHosts: ['api.github.com'],
-					scopes: ['repo'],
-					tokenPayload: { access_token: 'owner-access-token' },
-					...fields,
-				} as never,
-			})
+			await runEdge(
+				connectAccountOAuth({
+					request: new Request('https://kody.local/connect/oauth'),
+					refresh: {} as never,
+					env: ctx.env,
+					user: ctx.teamOwner,
+					fields: {
+						...githubAppWithoutSecret,
+						allowedHosts: ['api.github.com'],
+						scopes: ['repo'],
+						tokenPayload: { access_token: 'owner-access-token' },
+						...fields,
+					} as never,
+				}),
+			)
 		).data
 	const rotate = async (fields: { clientId: string; clientSecret?: string }) =>
 		(
-			await rotateAccountOauthAppCredentials({
-				env: ctx.env,
-				user: ctx.teamOwner,
-				appSlug: 'github',
-				confirm: true,
-				...fields,
-			})
+			await runEdge(
+				rotateAccountOauthAppCredentials({
+					env: ctx.env,
+					user: ctx.teamOwner,
+					appSlug: 'github',
+					confirm: true,
+					...fields,
+				}),
+			)
 		).data
 	expect(await save(githubApp)).toMatchObject({ ok: true })
 	return { secretFor, save, connect, rotate }
@@ -668,21 +715,25 @@ test('rotating an app client id keeps only a secret entered with it', async () =
 
 test('a saved client secret only backs the authorization_code exchange', async () => {
 	const { env, teamOwner } = await setup()
-	await saveAccountOAuthApp({ env, user: teamOwner, fields: githubApp })
+	await runEdge(
+		saveAccountOAuthApp({ env, user: teamOwner, fields: githubApp }),
+	)
 	const { exchangeAccountOAuthToken } = await import('./account-secrets.ts')
-	const result = await exchangeAccountOAuthToken({
-		env,
-		user: teamOwner,
-		fields: {
-			provider: 'github',
-			tokenUrl: githubApp.tokenUrl,
-			flow: 'confidential',
-			params: new URLSearchParams({
-				grant_type: 'client_credentials',
-				client_id: githubApp.clientId,
-			}).toString(),
-		} as never,
-	})
+	const result = await runEdge(
+		exchangeAccountOAuthToken({
+			env,
+			user: teamOwner,
+			fields: {
+				provider: 'github',
+				tokenUrl: githubApp.tokenUrl,
+				flow: 'confidential',
+				params: new URLSearchParams({
+					grant_type: 'client_credentials',
+					client_id: githubApp.clientId,
+				}).toString(),
+			} as never,
+		}),
+	)
 	expect(result.status).toBe(400)
 	expect(result.data).toMatchObject({
 		ok: false,

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
 	row: vi.fn(),
@@ -88,25 +89,27 @@ test('foreign actor, package or trigger ids are rejected before combined mapping
 			state: 'on',
 			...row,
 		})
-		const result = await mutatePackageCredentialMappings({
-			scope,
-			body: {
-				changes: [
-					{
-						target: { type: 'default', layer: 'mine' },
-						needKey: 'github',
-						credentials: [],
-					},
-				],
-				enablements: [
-					{
-						trigger: { kind: 'cron', name: 'daily' },
-						state: 'off',
-						enablementId: 'foreign',
-					},
-				],
-			},
-		})
+		const result = await runEdge(
+			mutatePackageCredentialMappings({
+				scope,
+				body: {
+					changes: [
+						{
+							target: { type: 'default', layer: 'mine' },
+							needKey: 'github',
+							credentials: [],
+						},
+					],
+					enablements: [
+						{
+							trigger: { kind: 'cron', name: 'daily' },
+							state: 'off',
+							enablementId: 'foreign',
+						},
+					],
+				},
+			}),
+		)
 		expect(result.status).toBe(400)
 		expect(state.write).not.toHaveBeenCalled()
 		expect(state.disable).not.toHaveBeenCalled()
@@ -114,18 +117,20 @@ test('foreign actor, package or trigger ids are rejected before combined mapping
 })
 
 test('the viewer can disable its scoped instance and explicitly add another without mapping writes', async () => {
-	await mutatePackageCredentialMappings({
-		scope,
-		body: {
-			enablements: [
-				{
-					trigger: { kind: 'cron', name: 'daily' },
-					state: 'off',
-					enablementId: 'mine',
-				},
-			],
-		},
-	})
+	await runEdge(
+		mutatePackageCredentialMappings({
+			scope,
+			body: {
+				enablements: [
+					{
+						trigger: { kind: 'cron', name: 'daily' },
+						state: 'off',
+						enablementId: 'mine',
+					},
+				],
+			},
+		}),
+	)
 	expect(state.disable).toHaveBeenCalledWith(
 		expect.objectContaining({ request: scope.request, enablementId: 'mine' }),
 	)
@@ -134,18 +139,20 @@ test('the viewer can disable its scoped instance and explicitly add another with
 		new: true,
 		enablementId: 'new-instance',
 	})
-	await mutatePackageCredentialMappings({
-		scope,
-		body: {
-			enablements: [
-				{
-					trigger: { kind: 'cron', name: 'daily' },
-					state: 'on',
-					createInstance: true,
-				},
-			],
-		},
-	})
+	await runEdge(
+		mutatePackageCredentialMappings({
+			scope,
+			body: {
+				enablements: [
+					{
+						trigger: { kind: 'cron', name: 'daily' },
+						state: 'on',
+						createInstance: true,
+					},
+				],
+			},
+		}),
+	)
 	expect(state.plan).toHaveBeenCalledWith(
 		expect.objectContaining({
 			savedPackage: scope.savedPackage,
@@ -173,18 +180,20 @@ test('a createInstance arm failure does not fail the committed enablement', asyn
 	state.arm.mockRejectedValueOnce(new Error('alarm sync failed'))
 	const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
 	try {
-		const result = await mutatePackageCredentialMappings({
-			scope,
-			body: {
-				enablements: [
-					{
-						trigger: { kind: 'cron', name: 'daily' },
-						state: 'on',
-						createInstance: true,
-					},
-				],
-			},
-		})
+		const result = await runEdge(
+			mutatePackageCredentialMappings({
+				scope,
+				body: {
+					enablements: [
+						{
+							trigger: { kind: 'cron', name: 'daily' },
+							state: 'on',
+							createInstance: true,
+						},
+					],
+				},
+			}),
+		)
 		// A thrown error would invite a retry that inserts a second instance.
 		expect(result.status).toBe(200)
 		expect(state.apply).toHaveBeenCalledOnce()
@@ -227,19 +236,21 @@ test('invalid turn-on actions cannot commit a valid mapping change first', async
 			enablementId: 'existing',
 		},
 	]) {
-		const result = await mutatePackageCredentialMappings({
-			scope,
-			body: {
-				changes: [
-					{
-						target: { type: 'default', layer: 'mine' },
-						needKey: 'github',
-						credentials: [],
-					},
-				],
-				enablements: [action],
-			},
-		})
+		const result = await runEdge(
+			mutatePackageCredentialMappings({
+				scope,
+				body: {
+					changes: [
+						{
+							target: { type: 'default', layer: 'mine' },
+							needKey: 'github',
+							credentials: [],
+						},
+					],
+					enablements: [action],
+				},
+			}),
+		)
 		expect([400, 409]).toContain(result.status)
 		expect(state.write).not.toHaveBeenCalled()
 		expect(state.enable).not.toHaveBeenCalled()
@@ -276,18 +287,20 @@ test('a named webhook enablement is validated against its endpoint sibling, not 
 		triggerName: 'notify',
 		state: 'on',
 	})
-	const result = await mutatePackageCredentialMappings({
-		scope: multiScope,
-		body: {
-			enablements: [
-				{
-					trigger: { kind: 'webhook', name: 'notify' },
-					state: 'on',
-					enablementId: 'enablement-b',
-				},
-			],
-		},
-	})
+	const result = await runEdge(
+		mutatePackageCredentialMappings({
+			scope: multiScope,
+			body: {
+				enablements: [
+					{
+						trigger: { kind: 'webhook', name: 'notify' },
+						state: 'on',
+						enablementId: 'enablement-b',
+					},
+				],
+			},
+		}),
+	)
 	expect(result.status).toBe(200)
 	expect(state.enable).not.toHaveBeenCalled()
 	expect(state.write).not.toHaveBeenCalled()
@@ -309,29 +322,33 @@ test('limiting a carried-over email catch-all needs the viewer’s own migrated 
 		{ trigger: emailTrigger, state: 'off', enablementId: 'rule-a', narrowTo },
 		{ trigger: emailTrigger, state: 'on', enablementId: 'rule-a', narrowTo },
 	]) {
-		const result = await mutatePackageCredentialMappings({
-			scope,
-			body: { enablements: [action] },
-		})
+		const result = await runEdge(
+			mutatePackageCredentialMappings({
+				scope,
+				body: { enablements: [action] },
+			}),
+		)
 		expect([400, 409]).toContain(result.status)
 	}
 	expect(state.narrow).not.toHaveBeenCalled()
 	expect(state.disable).not.toHaveBeenCalled()
 
 	state.row.mockResolvedValue({ ...emailRow, origin: 'migrated' })
-	const result = await mutatePackageCredentialMappings({
-		scope,
-		body: {
-			enablements: [
-				{
-					trigger: emailTrigger,
-					state: 'on',
-					enablementId: 'rule-a',
-					narrowTo,
-				},
-			],
-		},
-	})
+	const result = await runEdge(
+		mutatePackageCredentialMappings({
+			scope,
+			body: {
+				enablements: [
+					{
+						trigger: emailTrigger,
+						state: 'on',
+						enablementId: 'rule-a',
+						narrowTo,
+					},
+				],
+			},
+		}),
+	)
 	expect(result.status).toBe(200)
 	expect(state.narrow).toHaveBeenCalledWith(
 		expect.objectContaining({ enablementId: 'rule-a', sender: narrowTo }),

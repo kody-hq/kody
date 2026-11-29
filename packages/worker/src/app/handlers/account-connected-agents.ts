@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import type { readAuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { operationResult } from '#app/operation-result.ts'
@@ -54,86 +56,122 @@ function connectedAgentsScope(user: ConnectedAgentsUser) {
 	}
 }
 
-export async function loadAccountConnectedAgentsData(input: {
+export const loadAccountConnectedAgentsData = Effect.fn(
+	'account-connected-agents.loadAccountConnectedAgentsData',
+)(function* (input: {
 	env: Env
 	requestUrl: string | URL
 	user: ConnectedAgentsUser
-}): Promise<AccountConnectedAgentsLoaderData> {
+}): Effect.fn.Return<AccountConnectedAgentsLoaderData, unknown> {
 	const { personId, orgId } = connectedAgentsScope(input.user)
-	const helpers = await resolveOAuthHelpers<OAuthGrantListHelpers>(input.env)
-	const state = await loadInboundMcpConnectionState(helpers, personId, {
-		env: input.env,
-		orgId,
-	})
+	const helpers = yield* legacy(
+		'account-connected-agents.loadAccountConnectedAgentsData.resolveOAuthHelpers',
+		() => resolveOAuthHelpers<OAuthGrantListHelpers>(input.env),
+	)
+	const state = yield* legacy(
+		'account-connected-agents.loadAccountConnectedAgentsData.loadInboundMcpConnectionState',
+		() =>
+			loadInboundMcpConnectionState(helpers, personId, {
+				env: input.env,
+				orgId,
+			}),
+	)
 
 	return {
-		ok: true,
+		ok: true as const,
 		agents: state.agents,
 		mcpServerUrl: input.user.emailVerified
 			? buildMcpServerUrl({ env: input.env, requestUrl: input.requestUrl })
 			: '',
 	}
-}
+})
 
 type AgentMutationContext = {
 	request: Request
 	env: Env
 	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
 }
-export async function revokeAccountConnectedAgent({
+export const revokeAccountConnectedAgent = Effect.fn(
+	'account-connected-agents.revokeAccountConnectedAgent',
+)(function* ({
 	request,
 	env,
 	user,
 	clientId,
 }: AgentMutationContext & { clientId: string }) {
-	const helpers = await resolveOAuthHelpers<OAuthGrantHelpers>(env)
+	const helpers = yield* legacy(
+		'account-connected-agents.revokeAccountConnectedAgent.resolveOAuthHelpers',
+		() => resolveOAuthHelpers<OAuthGrantHelpers>(env),
+	)
 	if (!helpers) {
 		return operationResult(
-			{ ok: false, error: 'Connected agent listing is unavailable.' },
+			{
+				ok: false as const,
+				error: 'Connected agent listing is unavailable.' as const,
+			},
 			503,
 		)
 	}
 
 	const { personId, orgId } = connectedAgentsScope(user)
-	const revoked = await revokeConnectedMcpAgent({
-		helpers,
-		userId: personId,
-		clientId: clientId,
-		orgId,
-		env,
-	})
+	const revoked = yield* legacy(
+		'account-connected-agents.revokeAccountConnectedAgent.revokeConnectedMcpAgent',
+		() =>
+			revokeConnectedMcpAgent({
+				helpers,
+				userId: personId,
+				clientId: clientId,
+				orgId,
+				env,
+			}),
+	)
 	if ('error' in revoked) {
 		// Retry cleanup when grants are already gone but subscription
 		// rows may have survived a prior partial revoke.
 		if (!revoked.clientRemains) {
-			await deleteMcpEventSubscriptionsForOauthClient({
-				db: env.APP_DB,
-				oauthClientId: clientId,
-				userId: personId,
-			})
+			yield* legacy(
+				'account-connected-agents.revokeAccountConnectedAgent.deleteMcpEventSubscriptionsForOauthClient',
+				() =>
+					deleteMcpEventSubscriptionsForOauthClient({
+						db: env.APP_DB,
+						oauthClientId: clientId,
+						userId: personId,
+					}),
+			)
 		}
 		return operationResult(
-			{ ok: false, error: 'Connected agent not found.' },
+			{ ok: false as const, error: 'Connected agent not found.' as const },
 			404,
 		)
 	}
 	if (!revoked.clientRemains) {
-		await deleteMcpEventSubscriptionsForOauthClient({
-			db: env.APP_DB,
-			oauthClientId: clientId,
-			userId: personId,
-		})
+		yield* legacy(
+			'account-connected-agents.revokeAccountConnectedAgent.deleteMcpEventSubscriptionsForOauthClient',
+			() =>
+				deleteMcpEventSubscriptionsForOauthClient({
+					db: env.APP_DB,
+					oauthClientId: clientId,
+					userId: personId,
+				}),
+		)
 	}
 
-	void logAuditEvent({
-		db: auditDatabaseFromEnv(env),
-		category: 'oauth',
-		action: 'mcp_inbound_grant_revoke',
-		result: 'success',
-		email: user.email,
-		ip: getRequestIp(request) ?? undefined,
-		path: new URL(request.url).pathname,
-		clientId: clientId,
-	})
+	yield* Effect.forkDetach(
+		legacy(
+			'account-connected-agents.revokeAccountConnectedAgent.logAuditEvent',
+			() =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(env),
+					category: 'oauth',
+					action: 'mcp_inbound_grant_revoke',
+					result: 'success',
+					email: user.email,
+					ip: getRequestIp(request) ?? undefined,
+					path: new URL(request.url).pathname,
+					clientId: clientId,
+				}),
+		),
+		{ startImmediately: true },
+	)
 	return operationResult({ ok: true as const })
-}
+})

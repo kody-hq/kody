@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { createOrganization } from '#worker/orgs/create-organization.ts'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
@@ -56,7 +57,9 @@ async function readCollaborators(env: Env, { request }: { request: Request }) {
 	return access.ok
 		? {
 				status: 200,
-				data: await loadOrgCollaboratorsData({ env, user, org: access.org }),
+				data: await runEdge(
+					loadOrgCollaboratorsData({ env, user, org: access.org }),
+				),
 			}
 		: { status: access.status, data: { ok: false, error: access.error } }
 }
@@ -400,13 +403,15 @@ async function grantReads(
 	})
 	await signIn(person, request)
 	const user = await mocks.readAuthenticatedAppUser(request, env)
-	return await grantOrganizationReadAccess({
-		request,
-		env,
-		user,
-		orgSlug: 'zeta-co',
-		...fields,
-	})
+	return await runEdge(
+		grantOrganizationReadAccess({
+			request,
+			env,
+			user,
+			orgSlug: 'zeta-co',
+			...fields,
+		}),
+	)
 }
 
 async function bobOrgPermissions() {
@@ -588,13 +593,15 @@ async function grantCreates(
 	})
 	await signIn(person, request)
 	const user = await mocks.readAuthenticatedAppUser(request, env)
-	return await grantOrganizationCreateAccess({
-		request,
-		env,
-		user,
-		orgSlug: 'zeta-co',
-		...fields,
-	})
+	return await runEdge(
+		grantOrganizationCreateAccess({
+			request,
+			env,
+			user,
+			orgSlug: 'zeta-co',
+			...fields,
+		}),
+	)
 }
 
 test('an owner grants and revokes create access without touching read access', async () => {
@@ -671,13 +678,15 @@ async function grantManages(
 	})
 	await signIn(person, request)
 	const user = await mocks.readAuthenticatedAppUser(request, env)
-	return await grantOrganizationManageAccess({
-		request,
-		env,
-		user,
-		orgSlug: 'zeta-co',
-		...fields,
-	})
+	return await runEdge(
+		grantOrganizationManageAccess({
+			request,
+			env,
+			user,
+			orgSlug: 'zeta-co',
+			...fields,
+		}),
+	)
 }
 
 test('only an owner grants org-wide manage, which brings reads and stays when other forms save', async () => {

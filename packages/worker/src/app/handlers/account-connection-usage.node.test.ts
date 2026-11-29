@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import { loadOrgBindingForSlug } from '#worker/orgs/repo.ts'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
@@ -158,7 +159,9 @@ async function getUsage(orgSlug?: string) {
 	}
 	return {
 		status: 200,
-		data: await loadAccountConnectionUsageData({ env: createEnv(), user }),
+		data: await runEdge(
+			loadAccountConnectionUsageData({ env: createEnv(), user }),
+		),
 	}
 }
 

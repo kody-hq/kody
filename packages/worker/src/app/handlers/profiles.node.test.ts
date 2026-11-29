@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -131,7 +132,7 @@ beforeEach(() => {
 test('flag off returns the opt-in state without calling capabilities', async () => {
 	mocks.enabled.mockResolvedValue(false)
 	await expect(
-		loadProfilesPageData({ ...base, allMembers: false }),
+		runEdge(loadProfilesPageData({ ...base, allMembers: false })),
 	).resolves.toEqual({
 		enabled: false,
 		orgSlug: 'acme',
@@ -142,14 +143,16 @@ test('flag off returns the opt-in state without calling capabilities', async () 
 test('an unknown org is not found', async () => {
 	mocks.binding.mockResolvedValue(null)
 	await expect(
-		loadProfilesPageData({ ...base, allMembers: false }),
+		runEdge(loadProfilesPageData({ ...base, allMembers: false })),
 	).resolves.toEqual({
 		notFound: true,
 	})
 })
 
 test('Owners asking for every member pass all_members; members cannot', async () => {
-	const data = await loadProfilesPageData({ ...base, allMembers: true })
+	const data = await runEdge(
+		loadProfilesPageData({ ...base, allMembers: true }),
+	)
 	expect(mocks.capability).toHaveBeenCalledWith('profileList', {
 		all_members: true,
 	})
@@ -169,7 +172,9 @@ test('Owners asking for every member pass all_members; members cannot', async ()
 		org: { id: 'org_acme', slug: 'acme' },
 		role: 'member',
 	})
-	const member = await loadProfilesPageData({ ...base, allMembers: true })
+	const member = await runEdge(
+		loadProfilesPageData({ ...base, allMembers: true }),
+	)
 	expect(mocks.capability).toHaveBeenLastCalledWith('profileList', {})
 	expect(member).toMatchObject({
 		allMembers: false,
@@ -181,7 +186,9 @@ test('a refused list becomes a page message instead of a crash', async () => {
 	mocks.capability.mockRejectedValue(
 		Object.assign(new Error('You need profile:manage.'), { code: 'forbidden' }),
 	)
-	const data = await loadProfilesPageData({ ...base, allMembers: false })
+	const data = await runEdge(
+		loadProfilesPageData({ ...base, allMembers: false }),
+	)
 	expect(data).toMatchObject({
 		enabled: true,
 		profiles: [],
@@ -196,11 +203,13 @@ test('a later expiry surfaces profile_expiry_extension', async () => {
 		}),
 	)
 	await expect(
-		shortenProfileExpiryForUser({
-			...base,
-			profileId: 'root',
-			expiresAt: '2027-01-01T00:00:00.000Z',
-		}),
+		runEdge(
+			shortenProfileExpiryForUser({
+				...base,
+				profileId: 'root',
+				expiresAt: '2027-01-01T00:00:00.000Z',
+			}),
+		),
 	).resolves.toMatchObject({ ok: false, error: 'profile_expiry_extension' })
 	expect(mocks.capability).toHaveBeenCalledWith('profileUpdate', {
 		profile_id: 'root',
@@ -226,13 +235,15 @@ test('profile tokens mint through tokenCreate with profile_id and revoke only bo
 					}
 				: { id: 'tok_1', status: 'revoked' },
 	)
-	const created = await createProfileTokenForUser({
-		...base,
-		profileId: 'child',
-		name: 'ci',
-		scopes: ['org:read'],
-		lifetime: 'short',
-	})
+	const created = await runEdge(
+		createProfileTokenForUser({
+			...base,
+			profileId: 'child',
+			name: 'ci',
+			scopes: ['org:read'],
+			lifetime: 'short',
+		}),
+	)
 	expect(created).toEqual({
 		ok: true,
 		tokenId: 'tok_new',
@@ -244,14 +255,14 @@ test('profile tokens mint through tokenCreate with profile_id and revoke only bo
 	)
 
 	await expect(
-		revokeProfileTokenForUser({ ...base, tokenId: 'tok_plain' }),
+		runEdge(revokeProfileTokenForUser({ ...base, tokenId: 'tok_plain' })),
 	).resolves.toMatchObject({ ok: false })
 	expect(mocks.operation).not.toHaveBeenCalledWith(
 		'tokenRevoke',
 		expect.anything(),
 	)
 	await expect(
-		revokeProfileTokenForUser({ ...base, tokenId: 'tok_1' }),
+		runEdge(revokeProfileTokenForUser({ ...base, tokenId: 'tok_1' })),
 	).resolves.toMatchObject({ ok: true })
 	expect(mocks.operation).toHaveBeenCalledWith('tokenRevoke', {
 		token_id: 'tok_1',

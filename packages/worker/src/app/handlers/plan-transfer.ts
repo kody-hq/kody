@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import type { BillingPageOrg } from '#app/account-billing-data.ts'
 import { operationResult } from '../operation-result.ts'
@@ -40,10 +43,14 @@ type OwnedOrgRow = {
 	personal: number
 }
 
-async function listOwnedOrgs(db: D1Database, userId: string) {
-	const rows = await db
-		.prepare(
-			`SELECT o.id, o.slug, o.display_name, o.plan, o.stripe_plan,
+const listOwnedOrgs = Effect.fn('plan-transfer.listOwnedOrgs')(function* (
+	db: D1Database,
+	userId: string,
+) {
+	const rows = yield* d1('plan-transfer.listOwnedOrgs.all', () =>
+		db
+			.prepare(
+				`SELECT o.id, o.slug, o.display_name, o.plan, o.stripe_plan,
 			        EXISTS (
 			          SELECT 1 FROM users u
 			          WHERE COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id) = o.id
@@ -53,65 +60,71 @@ async function listOwnedOrgs(db: D1Database, userId: string) {
 			   ON m.org_id = o.id AND m.user_id = ? AND m.role = 'owner' AND m.deleted_at IS NULL
 			 WHERE 1 = 1${andActiveOrgSql('o')}
 			 ORDER BY o.slug ASC`,
-		)
-		.bind(userId)
-		.all<OwnedOrgRow>()
+			)
+			.bind(userId)
+			.all<OwnedOrgRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	return rows.results ?? []
-}
+})
 
-async function readOrgSlug(db: D1Database, orgId: string) {
-	const row = await db
-		.prepare(`SELECT slug FROM orgs WHERE id = ? AND deleted_at IS NULL`)
-		.bind(orgId)
-		.first<{ slug: string }>()
+const readOrgSlug = Effect.fn('plan-transfer.readOrgSlug')(function* (
+	db: D1Database,
+	orgId: string,
+) {
+	const row = yield* d1('plan-transfer.readOrgSlug.first', () =>
+		db
+			.prepare(`SELECT slug FROM orgs WHERE id = ? AND deleted_at IS NULL`)
+			.bind(orgId)
+			.first<{ slug: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row?.slug ?? null
-}
+})
 
 function isBlockReason(code: string): code is PlanTransferBlockReason {
-	try {
-		return Boolean(planTransferBlockMessage(code as PlanTransferBlockReason))
-	} catch {
-		return false
-	}
+	return Boolean(planTransferBlockMessage(code as PlanTransferBlockReason))
 }
 
-async function summarizeTransfer(
-	db: D1Database,
-	row: PlanTransferRow,
-	orgId: string,
-): Promise<PlanTransferSummary> {
-	const [sourceSlug, targetSlug] = await Promise.all([
-		readOrgSlug(db, row.source_org_id),
-		readOrgSlug(db, row.target_org_id),
-	])
-	const code = row.last_error_code
-	const errorMessage =
-		row.status === 'needs_retry' && code
-			? isBlockReason(code)
-				? planTransferBlockMessage(code)
-				: code === 'target_not_paid'
-					? 'Checkout for the other organization has not completed yet.'
-					: stepErrorMessage
-			: row.status === 'canceled' && code === 'checkout_expired'
-				? 'Checkout expired before payment, so the move was canceled and nothing changed.'
-				: null
-	return {
-		id: row.id,
-		status: row.status,
-		role: row.source_org_id === orgId ? 'source' : 'target',
-		sourceSlug,
-		targetSlug,
-		creditAmountMinor: row.credit_amount_minor,
-		currency: row.currency,
-		cancelable:
-			row.credit_amount_minor == null &&
-			(row.status === 'pending_checkout' || row.status === 'needs_retry'),
-		errorMessage,
-		completedAt: row.completed_at,
-	}
-}
+const summarizeTransfer = Effect.fn('plan-transfer.summarizeTransfer')(
+	function* (
+		db: D1Database,
+		row: PlanTransferRow,
+		orgId: string,
+	): Effect.fn.Return<PlanTransferSummary, unknown> {
+		const [sourceSlug, targetSlug] = yield* Effect.all(
+			[readOrgSlug(db, row.source_org_id), readOrgSlug(db, row.target_org_id)],
+			{ concurrency: 'unbounded' },
+		)
+		const code = row.last_error_code
+		const errorMessage =
+			row.status === 'needs_retry' && code
+				? isBlockReason(code)
+					? planTransferBlockMessage(code)
+					: code === 'target_not_paid'
+						? 'Checkout for the other organization has not completed yet.'
+						: stepErrorMessage
+				: row.status === 'canceled' && code === 'checkout_expired'
+					? 'Checkout expired before payment, so the move was canceled and nothing changed.'
+					: null
+		return {
+			id: row.id,
+			status: row.status,
+			role: row.source_org_id === orgId ? 'source' : 'target',
+			sourceSlug,
+			targetSlug,
+			creditAmountMinor: row.credit_amount_minor,
+			currency: row.currency,
+			cancelable:
+				row.credit_amount_minor == null &&
+				(row.status === 'pending_checkout' || row.status === 'needs_retry'),
+			errorMessage,
+			completedAt: row.completed_at,
+		}
+	},
+)
 
-export async function loadPlanTransferPageData(input: {
+export const loadPlanTransferPageData = Effect.fn(
+	'plan-transfer.loadPlanTransferPageData',
+)(function* (input: {
 	env: Env
 	user: AuthenticatedAppUser
 	org: BillingPageOrg
@@ -119,14 +132,20 @@ export async function loadPlanTransferPageData(input: {
 	interval: string | null
 	noticeCode: string | null
 	transferId: string | null
-}): Promise<AccountBillingMovePlanLoaderData> {
+}): Effect.fn.Return<AccountBillingMovePlanLoaderData, unknown> {
 	const { env, user, org } = input
 	const db = env.APP_DB
 	const userId = user.mcpUser.userId
-	const latest = await resumeOpenPlanTransferForOrg({ env, orgId: org.id })
+	const latest = yield* legacy(
+		'plan-transfer.loadPlanTransferPageData.resumeOpenPlanTransferForOrg',
+		() => resumeOpenPlanTransferForOrg({ env, orgId: org.id }),
+	)
 	const shown =
 		input.transferId && transferIdPattern.test(input.transferId)
-			? await readPlanTransfer(db, input.transferId)
+			? yield* legacy(
+					'plan-transfer.loadPlanTransferPageData.readPlanTransfer',
+					() => readPlanTransfer(db, input.transferId!),
+				)
 			: latest
 	const transferRow =
 		shown &&
@@ -134,7 +153,7 @@ export async function loadPlanTransferPageData(input: {
 		(shown.status !== 'canceled' || shown.id === input.transferId)
 			? shown
 			: null
-	const owned = await listOwnedOrgs(db, userId)
+	const owned = yield* listOwnedOrgs(db, userId)
 	const targets = owned
 		.filter((row) => row.id !== org.id)
 		.map((row) => ({
@@ -158,18 +177,22 @@ export async function loadPlanTransferPageData(input: {
 			message: planTransferBlockMessage('not_owner_source'),
 		}
 	} else if (selected && !transferOpen) {
-		const result = await previewPlanTransfer({
-			env,
-			actorUserId: userId,
-			sourceOrgId: org.id,
-			targetOrgId: selected.id,
-			targetInterval: interval,
-		})
+		const result = yield* legacy(
+			'plan-transfer.loadPlanTransferPageData.previewPlanTransfer',
+			() =>
+				previewPlanTransfer({
+					env,
+					actorUserId: userId,
+					sourceOrgId: org.id,
+					targetOrgId: selected.id,
+					targetInterval: interval,
+				}),
+		)
 		if (result.ok) preview = result.preview
 		else blocked = { reason: result.reason, message: result.message }
 	}
 	return {
-		ok: true,
+		ok: true as const,
 		source: {
 			slug: org.slug,
 			displayName: org.displayName,
@@ -181,26 +204,26 @@ export async function loadPlanTransferPageData(input: {
 		preview,
 		blocked,
 		transfer: transferRow
-			? await summarizeTransfer(db, transferRow, org.id)
+			? yield* summarizeTransfer(db, transferRow, org.id)
 			: null,
 		...(input.noticeCode && movePlanNotices[input.noticeCode]
 			? { notice: movePlanNotices[input.noticeCode] }
 			: {}),
 	}
-}
+})
 
-async function resolveOwnedTarget(
-	db: D1Database,
-	userId: string,
-	slug: unknown,
-) {
-	if (typeof slug !== 'string') return null
-	const owned = await listOwnedOrgs(db, userId)
-	return owned.find((row) => row.slug === slug) ?? null
-}
+const resolveOwnedTarget = Effect.fn('plan-transfer.resolveOwnedTarget')(
+	function* (db: D1Database, userId: string, slug: unknown) {
+		if (typeof slug !== 'string') return null
+		const owned = yield* listOwnedOrgs(db, userId)
+		return owned.find((row) => row.slug === slug) ?? null
+	},
+)
 
 /** Confirms a previewed move. `transferId` is generated by the page so a double submit is one move. */
-export async function startWebsitePlanTransfer(input: {
+export const startWebsitePlanTransfer = Effect.fn(
+	'plan-transfer.startWebsitePlanTransfer',
+)(function* (input: {
 	env: Env
 	request: Request
 	user: AuthenticatedAppUser
@@ -208,7 +231,7 @@ export async function startWebsitePlanTransfer(input: {
 	body: unknown
 }) {
 	const { env, request, user } = input
-	const access = await resolveOrgBillingAccess({
+	const access = yield* resolveOrgBillingAccess({
 		request,
 		env,
 		user,
@@ -216,7 +239,10 @@ export async function startWebsitePlanTransfer(input: {
 		orgSlug: input.orgSlug,
 	})
 	if (!access.ok) {
-		return operationResult({ ok: false, error: access.error }, access.status)
+		return operationResult(
+			{ ok: false as const, error: access.error },
+			access.status,
+		)
 	}
 	const body = input.body as {
 		targetSlug?: unknown
@@ -229,49 +255,61 @@ export async function startWebsitePlanTransfer(input: {
 			? body.transferId
 			: null
 	if (!transferId) {
-		return operationResult({ ok: false, error: 'Reload and try again.' }, 400)
+		return operationResult(
+			{ ok: false as const, error: 'Reload and try again.' as const },
+			400,
+		)
 	}
 	const interval = parseBillingInterval(body?.interval) ?? 'month'
-	const target = await resolveOwnedTarget(
+	const target = yield* resolveOwnedTarget(
 		env.APP_DB,
 		user.mcpUser.userId,
 		body?.targetSlug,
 	)
 	if (!target) {
 		return operationResult(
-			{ ok: false, error: planTransferBlockMessage('not_owner_target') },
+			{
+				ok: false as const,
+				error: planTransferBlockMessage('not_owner_target'),
+			},
 			403,
 		)
 	}
-	const result = await startPlanTransfer({
-		env,
-		actorUserId: user.mcpUser.userId,
-		actorEmail: user.email ?? null,
-		transferId,
-		sourceOrgId: access.org.id,
-		targetOrgId: target.id,
-		targetInterval: interval,
-		origin: new URL(request.url).origin,
-	})
+	const result = yield* legacy(
+		'plan-transfer.startWebsitePlanTransfer.startPlanTransfer',
+		() =>
+			startPlanTransfer({
+				env,
+				actorUserId: user.mcpUser.userId,
+				actorEmail: user.email ?? null,
+				transferId,
+				sourceOrgId: access.org.id,
+				targetOrgId: target.id,
+				targetInterval: interval,
+				origin: new URL(request.url).origin,
+			}),
+	)
 	if (!result.ok) {
-		return operationResult({ ok: false, error: result.message }, 409)
+		return operationResult({ ok: false as const, error: result.message }, 409)
 	}
 	return operationResult({
-		ok: true,
+		ok: true as const,
 		transferId: result.transfer.id,
 		status: result.transfer.status,
 		checkoutUrl: result.checkoutUrl ?? null,
 	})
-}
+})
 
-async function resolveTransferForActor(input: {
+const resolveTransferForActor = Effect.fn(
+	'plan-transfer.resolveTransferForActor',
+)(function* (input: {
 	env: Env
 	request: Request
 	user: AuthenticatedAppUser
 	orgSlug: string
 	body: unknown
 }) {
-	const access = await resolveOrgBillingAccess({
+	const access = yield* resolveOrgBillingAccess({
 		request: input.request,
 		env: input.env,
 		user: input.user,
@@ -283,7 +321,10 @@ async function resolveTransferForActor(input: {
 	const transferId =
 		typeof body?.transferId === 'string' ? body.transferId : null
 	const row = transferId
-		? await readPlanTransfer(input.env.APP_DB, transferId)
+		? yield* legacy(
+				'plan-transfer.resolveTransferForActor.readPlanTransfer',
+				() => readPlanTransfer(input.env.APP_DB, transferId),
+			)
 		: null
 	if (
 		!row ||
@@ -294,69 +335,87 @@ async function resolveTransferForActor(input: {
 			access: {
 				ok: false as const,
 				status: 404 as const,
-				error: 'Plan move not found.',
+				error: 'Plan move not found.' as const,
 			},
 		}
 	}
 	return { ok: true as const, row, org: access.org }
-}
+})
 
-export async function retryWebsitePlanTransfer(input: {
+export const retryWebsitePlanTransfer = Effect.fn(
+	'plan-transfer.retryWebsitePlanTransfer',
+)(function* (input: {
 	env: Env
 	request: Request
 	user: AuthenticatedAppUser
 	orgSlug: string
 	body: unknown
 }) {
-	const resolved = await resolveTransferForActor(input)
+	const resolved = yield* resolveTransferForActor(input)
 	if (!resolved.ok) {
 		return operationResult(
-			{ ok: false, error: resolved.access.error },
+			{ ok: false as const, error: resolved.access.error },
 			resolved.access.status,
 		)
 	}
-	const owned = await listOwnedOrgs(input.env.APP_DB, input.user.mcpUser.userId)
+	const owned = yield* listOwnedOrgs(
+		input.env.APP_DB,
+		input.user.mcpUser.userId,
+	)
 	if (!owned.some((row) => row.id === resolved.org.id)) {
 		return operationResult(
-			{ ok: false, error: planTransferBlockMessage('not_owner_source') },
+			{
+				ok: false as const,
+				error: planTransferBlockMessage('not_owner_source'),
+			},
 			403,
 		)
 	}
-	const row = await advancePlanTransfer({
-		env: input.env,
-		transferId: resolved.row.id,
-	})
-	return operationResult({ ok: true, status: row?.status ?? null })
-}
+	const row = yield* legacy(
+		'plan-transfer.retryWebsitePlanTransfer.advancePlanTransfer',
+		() =>
+			advancePlanTransfer({
+				env: input.env,
+				transferId: resolved.row.id,
+			}),
+	)
+	return operationResult({ ok: true as const, status: row?.status ?? null })
+})
 
-export async function cancelWebsitePlanTransfer(input: {
+export const cancelWebsitePlanTransfer = Effect.fn(
+	'plan-transfer.cancelWebsitePlanTransfer',
+)(function* (input: {
 	env: Env
 	request: Request
 	user: AuthenticatedAppUser
 	orgSlug: string
 	body: unknown
 }) {
-	const resolved = await resolveTransferForActor(input)
+	const resolved = yield* resolveTransferForActor(input)
 	if (!resolved.ok) {
 		return operationResult(
-			{ ok: false, error: resolved.access.error },
+			{ ok: false as const, error: resolved.access.error },
 			resolved.access.status,
 		)
 	}
-	const result = await cancelPlanTransfer({
-		env: input.env,
-		actorUserId: input.user.mcpUser.userId,
-		transferId: resolved.row.id,
-	})
+	const result = yield* legacy(
+		'plan-transfer.cancelWebsitePlanTransfer.cancelPlanTransfer',
+		() =>
+			cancelPlanTransfer({
+				env: input.env,
+				actorUserId: input.user.mcpUser.userId,
+				transferId: resolved.row.id,
+			}),
+	)
 	if (!result.ok) {
 		return operationResult(
 			{
-				ok: false,
+				ok: false as const,
 				error:
-					'This move already credited the unused value, so it can only be finished. Retry instead.',
+					'This move already credited the unused value, so it can only be finished. Retry instead.' as const,
 			},
 			409,
 		)
 	}
-	return operationResult({ ok: true, status: 'canceled' })
-}
+	return operationResult({ ok: true as const, status: 'canceled' as const })
+})

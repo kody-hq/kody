@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import type { BillingPageOrg } from '#app/account-billing-data.ts'
@@ -42,59 +46,88 @@ function readMessage(
  * the person cannot reach is a 404, never a silent fall back to their signup
  * organization.
  */
-async function resolveOrgUsageAccess(input: {
-	orgSlug: string
-	env: Env
-	user: AuthenticatedAppUser
-	permission: Extract<OrgPermission, 'billing:read' | 'billing:write'>
-}): Promise<OrgUsageAccess> {
-	const resolution = await loadOrgBindingForSlug(
-		input.env.APP_DB,
-		input.user.mcpUser.userId,
-		input.orgSlug,
-	)
-	if (!resolution || resolution.org.id !== input.user.request.org.id) {
-		return { ok: false, status: 404, error: 'Organization unavailable.' }
-	}
-	const slug = resolution.org.slug ?? input.user.username
-	try {
-		await authorize(
-			{ env: input.env, request: input.user.request },
-			input.permission,
+const resolveOrgUsageAccess = Effect.fn('org-usage.resolveOrgUsageAccess')(
+	function* (input: {
+		orgSlug: string
+		env: Env
+		user: AuthenticatedAppUser
+		permission: Extract<OrgPermission, 'billing:read' | 'billing:write'>
+	}): Effect.fn.Return<OrgUsageAccess, unknown> {
+		const resolution = yield* legacy(
+			'org-usage.resolveOrgUsageAccess.loadOrgBindingForSlug',
+			() =>
+				loadOrgBindingForSlug(
+					input.env.APP_DB,
+					input.user.mcpUser.userId,
+					input.orgSlug,
+				),
 		)
-	} catch (error) {
-		if (!(error instanceof AuthorizationError)) throw error
-		return {
-			ok: false,
-			status: 403,
-			error: `Only owners and billing admins can view usage for @${slug}.`,
+		if (!resolution || resolution.org.id !== input.user.request.org.id) {
+			return {
+				ok: false as const,
+				status: 404 as const,
+				error: 'Organization unavailable.' as const,
+			}
 		}
-	}
-	const record = await getOrgById(input.env.APP_DB, resolution.org.id)
-	if (!record) {
-		throw new Error(`Cannot load usage: missing org ${resolution.org.id}.`)
-	}
-	return {
-		ok: true,
-		org: {
-			id: resolution.org.id,
-			slug: record.slug,
-			displayName: record.display_name,
-			personal:
-				resolution.org.id === personalOrgIdForPerson(input.user.mcpUser),
-		},
-	}
-}
+		const slug = resolution.org.slug ?? input.user.username
+		const outcome1 = yield* Effect.gen(function* () {
+			yield* legacy('org-usage.resolveOrgUsageAccess.authorize', () =>
+				authorize(
+					{ env: input.env, request: input.user.request },
+					input.permission,
+				),
+			)
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+					const error = Cause.squash(cause)
+					if (!(error instanceof AuthorizationError))
+						return yield* Effect.fail(error)
+					return {
+						value: {
+							ok: false as const,
+							status: 403 as const,
+							error: `Only owners and billing admins can view usage for @${slug}.`,
+						},
+					}
+				}),
+			),
+		)
+		if (outcome1) return outcome1.value
+		const record = yield* legacy(
+			'org-usage.resolveOrgUsageAccess.getOrgById',
+			() => getOrgById(input.env.APP_DB, resolution.org.id),
+		)
+		if (!record) {
+			return yield* Effect.fail(
+				new Error(`Cannot load usage: missing org ${resolution.org.id}.`),
+			)
+		}
+		return {
+			ok: true as const,
+			org: {
+				id: resolution.org.id,
+				slug: record.slug,
+				displayName: record.display_name,
+				personal:
+					resolution.org.id === personalOrgIdForPerson(input.user.mcpUser),
+			},
+		}
+	},
+)
 
 /** Foreground checkout completion, separate from reusable usage reads. */
-export async function completeOrgCreditTopUp(input: {
+export const completeOrgCreditTopUp = Effect.fn(
+	'org-usage.completeOrgCreditTopUp',
+)(function* (input: {
 	env: Env
 	user: AuthenticatedAppUser
 	orgSlug: string
 	sessionId: string
 }) {
 	const { env } = input
-	const access = await resolveOrgUsageAccess({
+	const access = yield* resolveOrgUsageAccess({
 		...input,
 		permission: 'billing:read',
 	})
@@ -104,22 +137,38 @@ export async function completeOrgCreditTopUp(input: {
 			status: access.status,
 			error: access.error,
 		}
-	let query: Record<string, string>
-	try {
-		await applyCreditTopUpFromCheckoutSession({
-			env,
-			sessionId: input.sessionId.trim(),
-			expectedOrgId: access.org.id,
-			now: new Date(),
+	let query!: Record<string, string>
+	yield* Effect.gen(function* () {
+		yield* Effect.gen(function* () {
+			const argument1 = new Date(yield* Clock.currentTimeMillis)
+			return yield* legacy(
+				'org-usage.completeOrgCreditTopUp.applyCreditTopUpFromCheckoutSession',
+				() =>
+					applyCreditTopUpFromCheckoutSession({
+						env,
+						sessionId: input.sessionId.trim(),
+						expectedOrgId: access.org.id,
+						now: argument1,
+					}),
+			)
 		})
 		query = { credits: 'added' }
-	} catch (error) {
-		const code = error instanceof CreditTopUpError ? error.code : 'topup_failed'
-		console.error('credit_top_up_confirm_failed', { code })
-		query = {
-			error: readMessage(creditsErrorMessages, code) ? code : 'topup_failed',
-		}
-	}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				if (Cause.hasInterrupts(cause)) return yield* Effect.failCause(cause)
+				const error = Cause.squash(cause)
+				const code =
+					error instanceof CreditTopUpError ? error.code : 'topup_failed'
+				console.error('credit_top_up_confirm_failed', { code })
+				query = {
+					error: readMessage(creditsErrorMessages, code)
+						? code
+						: 'topup_failed',
+				}
+			}),
+		),
+	)
 	const target = new URL(
 		orgUsageCreditsPath(access.org.slug),
 		'https://kody.local',
@@ -129,9 +178,11 @@ export async function completeOrgCreditTopUp(input: {
 		kind: 'redirect' as const,
 		href: target.pathname + target.search + target.hash,
 	}
-}
+})
 
-export async function loadOrgUsagePageResult(input: {
+export const loadOrgUsagePageResult = Effect.fn(
+	'org-usage.loadOrgUsagePageResult',
+)(function* (input: {
 	env: Env
 	user: AuthenticatedAppUser
 	orgSlug: string
@@ -141,7 +192,7 @@ export async function loadOrgUsagePageResult(input: {
 	sessionId: string | null
 }) {
 	const { env, user } = input
-	const access = await resolveOrgUsageAccess({
+	const access = yield* resolveOrgUsageAccess({
 		...input,
 		permission: 'billing:read',
 	})
@@ -151,17 +202,25 @@ export async function loadOrgUsagePageResult(input: {
 			status: access.status,
 			error: access.error,
 		}
-	const payload = await loadAccountUsageData({
-		env,
-		userId: user.userId,
-		org: access.org,
-		notice: readMessage(creditsNoticeMessages, input.credits),
-		error: readMessage(creditsErrorMessages, input.error),
-	})
+	const payload = yield* legacy(
+		'org-usage.loadOrgUsagePageResult.loadAccountUsageData',
+		() =>
+			loadAccountUsageData({
+				env,
+				userId: user.userId,
+				org: access.org,
+				notice: readMessage(creditsNoticeMessages, input.credits),
+				error: readMessage(creditsErrorMessages, input.error),
+			}),
+	)
 	if (!payload)
-		return { kind: 'denied' as const, status: 404 as const, error: 'Not found' }
+		return {
+			kind: 'denied' as const,
+			status: 404 as const,
+			error: 'Not found' as const,
+		}
 	return { kind: 'data' as const, payload }
-}
+})
 
 /**
  * Personal-org usage URL for legacy `/account/usage` and `/account/credits`.
