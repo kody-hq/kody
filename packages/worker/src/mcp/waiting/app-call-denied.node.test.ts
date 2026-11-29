@@ -79,12 +79,23 @@ test('owners see a denied app call until its profile grants are set again', asyn
 		{ id: 'pkg-app', name: '@acme/app', kodyId: 'app', callName: 'secretList' },
 	])
 
-	// A removed app's denials never crowd out a live app's.
-	mocks.packages = []
-	expect(await denied()).toEqual([])
-	mocks.packages = [
-		{ id: 'pkg-app', name: '@acme/app', kodyId: 'app', hasApp: true },
-	] as Array<SavedPackageRecord>
+	// Newer denials of removed apps never crowd out a live app's.
+	for (let index = 0; index < 20; index++) {
+		await recordPackageAppAuthorityRejection({
+			db: env.APP_DB,
+			event: {
+				ownerId: String(orgId),
+				packageId: `pkg-removed-${index}`,
+				callName: 'secretList',
+				kind: 'profile_denied',
+				visitorId: null,
+			},
+			firstSeenAt: new Date(now.getTime() - 1_000).toISOString(),
+		})
+	}
+	expect(await denied()).toEqual([
+		{ id: 'pkg-app', name: '@acme/app', kodyId: 'app', callName: 'secretList' },
+	])
 
 	mocks.role = 'member'
 	expect(await denied()).toEqual([])
