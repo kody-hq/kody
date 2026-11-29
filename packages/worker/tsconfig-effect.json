@@ -1,0 +1,50 @@
+{
+	"extends": "./tsconfig-worker-typecheck.json",
+	"compilerOptions": {
+		"composite": false,
+		"incremental": false,
+		"plugins": [
+			{
+				"name": "@effect/language-service",
+				"diagnosticSeverity": {
+					"floatingEffect": "error",
+					"missingEffectContext": "error",
+					"missingEffectError": "error",
+					"missingReturnYieldStar": "error",
+					"missingStarInYieldEffectGen": "error",
+					"leakingRequirements": "error",
+					"returnEffectInGen": "error",
+					"unnecessaryEffectGen": "error",
+					"unnecessaryPipe": "error",
+					"genericEffectServices": "error",
+					"scopeInLayerEffect": "error",
+					"strictBooleanExpressions": "off"
+				}
+			}
+		]
+	},
+	"include": [
+		"./env.d.ts",
+		"./worker-configuration.d.ts",
+		"./src/**/*.ts",
+		"../shared/src/**/*.ts"
+	],
+	"exclude": [
+		"**/*.test-support.ts",
+		"**/*.test.ts",
+		"**/*.spec.ts",
+		"./src/test-support/**/*.ts",
+		"./src/mcp/test-process.ts",
+		"./src/og/og-image-assets.node.ts",
+		"./src/og/og-resvg-wasm.node.ts",
+		"./src/og/og-binary-assets.node.ts",
+		"../**/*.test.ts",
+		"../**/*.spec.ts",
+		"../../**/*.test.ts",
+		"../../**/*.spec.ts",
+		"**/*.tsx",
+		"**/generated/**",
+		"**/.generated/**",
+		"**/node_modules/**"
+	]
+}

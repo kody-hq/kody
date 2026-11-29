@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@kody-internal/shared": "file:../shared"
+    "@kody-internal/shared": "file:../shared",
+    "effect": "4.1.7"
   }
 }

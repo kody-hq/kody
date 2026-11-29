@@ -1,0 +1,43 @@
+{
+	"extends": "./tsconfig-start-server.json",
+	"compilerOptions": {
+		"incremental": false,
+		"noEmit": true,
+		"declaration": false,
+		"emitDeclarationOnly": false,
+		"plugins": [
+			{
+				"name": "@effect/language-service",
+				"diagnosticSeverity": {
+					"floatingEffect": "error",
+					"missingEffectContext": "error",
+					"missingEffectError": "error",
+					"missingReturnYieldStar": "error",
+					"missingStarInYieldEffectGen": "error",
+					"leakingRequirements": "error",
+					"returnEffectInGen": "error",
+					"unnecessaryEffectGen": "error",
+					"unnecessaryPipe": "error",
+					"genericEffectServices": "error",
+					"scopeInLayerEffect": "error",
+					"strictBooleanExpressions": "off"
+				}
+			}
+		]
+	},
+	"include": [
+		"start/server/**/*.ts",
+		"env.d.ts",
+		"worker-configuration.d.ts",
+		"src/**/*.d.ts",
+		"../shared/src/**/*.ts",
+		"start/server.ts"
+	],
+	"exclude": [
+		"**/*.test.ts",
+		"**/*.spec.ts",
+		"../shared/**/*.test.ts",
+		"../shared/**/*.spec.ts",
+		"**/*.tsx"
+	]
+}

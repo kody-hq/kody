@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@tanstack/highlight": "^1.2.0"
+    "@tanstack/highlight": "^1.2.0",
+    "effect": "4.1.7"
   }
 }

@@ -1,0 +1,117 @@
+{
+	"include": [
+		"packages/shared/src/**",
+		"packages/worker/src/**",
+		"packages/worker/start/server/**",
+		"packages/worker/start/server.ts",
+		"packages/jobs-worker/src/**",
+		"packages/push-queue-worker/src/**",
+		"packages/api-worker/src/**",
+		"packages/api-docs-worker/src/**",
+		"packages/highlight-worker/src/**",
+		"packages/status/src/**",
+		"packages/nx-cache/src/**",
+		"packages/backup-control-plane/src/**",
+		"packages/dev-runtime/src/**",
+		"packages/platform-worker/src/**",
+		"packages/runtime-worker/src/**"
+	],
+	"exclude": [
+		{
+			"glob": "**/*.test.*",
+			"reason": "Tests are verified separately and may run Effects at test boundaries."
+		},
+		{
+			"glob": "**/*.spec.*",
+			"reason": "Tests are verified separately and may run Effects at test boundaries."
+		},
+		{
+			"glob": "**/*.test-support.*",
+			"reason": "Test-support code is not deployed server implementation."
+		},
+		{
+			"glob": "**/test-support/**",
+			"reason": "Test-support code is not deployed server implementation."
+		},
+		{
+			"glob": "packages/worker/src/mcp/test-process.ts",
+			"reason": "This process is a test harness, not deployed server implementation."
+		},
+		{
+			"glob": "**/*.d.ts",
+			"reason": "Declaration files contain no executable server implementation."
+		},
+		{
+			"glob": "**/*.generated.*",
+			"reason": "Generated outputs are derived from checked source."
+		},
+		{
+			"glob": "**/.generated/**",
+			"reason": "Generated outputs are derived from checked source."
+		},
+		{
+			"glob": "**/node_modules/**",
+			"reason": "Installed and prebundled modules are not maintained Effect source."
+		},
+		{
+			"glob": "**/*.gen.*",
+			"reason": "Generated outputs are derived from checked source."
+		},
+		{
+			"glob": "**/generated/**",
+			"reason": "Generated outputs are derived from checked source."
+		},
+		{
+			"glob": "**/*.tsx",
+			"reason": "React/TSX client UI is outside the server Effect migration."
+		},
+		{
+			"glob": "packages/worker/src/client/**",
+			"reason": "Browser client code is outside the server Effect migration."
+		},
+		{
+			"glob": "packages/worker/start/client/**",
+			"reason": "TanStack Start client code is outside the server Effect migration."
+		},
+		{
+			"glob": "packages/worker/src/mcp/execute-modules/credential-client-source.ts",
+			"reason": "This source template is embedded in user Dynamic Worker execute modules."
+		},
+		{
+			"glob": "packages/worker/src/mcp/execute-modules/kody-runtime-utils.ts",
+			"reason": "This source template is embedded in user Dynamic Worker execute modules."
+		},
+		{
+			"glob": "packages/worker/src/mcp/kody-remote-proxy-source.ts",
+			"reason": "This source template is embedded in user Dynamic Worker execute modules."
+		},
+		{
+			"glob": "packages/worker/src/mcp/kody-provider-proxy-source.ts",
+			"reason": "This source template is embedded in user Dynamic Worker execute modules."
+		},
+		{
+			"glob": "packages/worker/src/package-runtime/runtime-source-modules.ts",
+			"reason": "This file generates modules executed inside package Dynamic Workers."
+		},
+		{
+			"glob": "packages/worker/src/package-runtime/local-execute-runtime-support.ts",
+			"reason": "This source is prebundled into local-execute runtime support modules."
+		},
+		{
+			"glob": "packages/worker/src/worker-bundler-modules.ts",
+			"reason": "This loader owns the prebundled Worker modules used to construct Dynamic Worker module graphs."
+		},
+		{
+			"glob": "packages/cli/**",
+			"reason": "CLI code is not deployed server code."
+		},
+		{
+			"glob": "packages/mock-servers/**",
+			"reason": "Mock servers are test infrastructure, not deployed server code."
+		},
+		{
+			"glob": "packages/desktop/**",
+			"reason": "Desktop client code is outside the server Effect migration."
+		}
+	]
+}

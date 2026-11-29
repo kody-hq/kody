@@ -26,6 +26,7 @@ export const outboundTimeoutMs = {
 	r2: 30_000,
 	durableObject: 150_000,
 	http: 30_000,
+	queueSend: 30_000,
 } as const
 
 export class DeadlineExceededError extends Error {

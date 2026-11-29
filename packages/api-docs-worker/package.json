@@ -1,5 +1,8 @@
 {
   "name": "@kody/api-docs-worker",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "effect": "4.1.7"
+  }
 }

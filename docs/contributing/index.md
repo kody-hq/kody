@@ -8,6 +8,7 @@ style, tests, MCP capabilities, and runtime architecture.
 - [Engineering principles](../principles/index.md) (including
   [error prompt for agents](../principles/error-prompt-for-agents.md))
 - [Getting started](./getting-started.md), [project intent](./project-intent.md)
+- [Effect migration](./effect.md) (server conversion conventions and checker)
 - [Decision records](./decisions/index.md) (steering veto list: product-shaped
   nos and durable constraints — not an ADR-per-PR log)
 - [Inbound contributions](./inbound-contributions.md) (CLA for patches to this

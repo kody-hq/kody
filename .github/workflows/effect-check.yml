@@ -1,0 +1,28 @@
+name: Effect migration
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  effect:
+    name: Effect checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+          cache: npm
+      - run: npm ci
+      - name: Check Effect migration and record duration
+        run: |
+          started=$(date +%s)
+          set +e
+          npm run effect:check
+          status=$?
+          elapsed=$(($(date +%s) - started))
+          echo "Effect check wall time: ${elapsed}s (exit ${status})." >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
