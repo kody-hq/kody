@@ -21,6 +21,10 @@ async function setup() {
 	const t = await setupPackageCredentialMappingFixture({
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
+	const savedPackage = Effect.isEffect(t.savedPackage)
+		? await Effect.runPromise(t.savedPackage)
+		: t.savedPackage
+	if (!savedPackage) throw new Error('Expected a saved package')
 	// The run gate only runs live enablers.
 	for (const [username, person] of Object.entries(t.people)) {
 		await t.db
@@ -53,10 +57,10 @@ async function setup() {
 			planEnablementRuns({
 				env: t.env,
 				orgId: t.acmeId,
-				packageId: t.savedPackage.id,
+				packageId: savedPackage.id,
 				trigger: {
 					kind: 'cron',
-					instanceId: buildPackageJobId(t.savedPackage.id, 'daily'),
+					instanceId: buildPackageJobId(savedPackage.id, 'daily'),
 				},
 			}),
 		)
@@ -67,14 +71,14 @@ async function setup() {
 					paused_credential_id
 				FROM enablements WHERE package_id = ?`,
 			)
-			.bind(t.savedPackage.id)
+			.bind(savedPackage.id)
 			.first<Record<string, string | null>>()
 	const setDeleted = (credentialId: string, deleted: boolean) =>
 		t.db
 			.prepare(`UPDATE secret_entries SET deleted_at = ? WHERE id = ?`)
 			.bind(deleted ? '2026-10-13T01:00:00.000Z' : null, credentialId)
 			.run()
-	return { ...t, plan, readEnablement, setDeleted }
+	return { ...t, savedPackage, plan, readEnablement, setDeleted }
 }
 
 test('the supplier flag off leaves unmapped trigger runs on the legacy path', async () => {
@@ -197,7 +201,10 @@ test('remapping the need resumes a paused enablement on the next event', async (
 	const remapped = await t.apply('bea', 'owner', [
 		{ target: daily, needKey: 'chat', credentials: [{ name: 'backup-slack' }] },
 	])
-	expect(remapped.map((change) => change.error)).toEqual([null])
+	const remappedChanges = Effect.isEffect(remapped)
+		? await Effect.runPromise(remapped)
+		: remapped
+	expect(remappedChanges.map((change) => change.error)).toEqual([null])
 	expect((await t.plan()).runs).toHaveLength(1)
 	expect((await t.readEnablement())?.state).toBe('on')
 })
@@ -226,7 +233,10 @@ test('a stored credential-access pause stays in place while a mapping breaks and
 	const applied = await t.apply('ann', 'member', [
 		{ target: daily, needKey: 'chat', credentials: [{ name: 'team-slack' }] },
 	])
-	expect(applied.map((change) => change.error)).toEqual([null])
+	const appliedChanges = Effect.isEffect(applied)
+		? await Effect.runPromise(applied)
+		: applied
+	expect(appliedChanges.map((change) => change.error)).toEqual([null])
 	// Paused at run time on a permission ann lacks (she only has Use).
 	const storedPause = {
 		state: 'paused',

@@ -1,3 +1,5 @@
+// effect-migration: needs packages/worker/src/test-support/open-api-http.ts:createOpenApiTestHarness run mintApiToken before reading the bearer token in mint
+// effect-migration: needs packages/worker/src/mcp/capabilities/builtin-domains.ts:loadBuiltinDomains run the memoized loader before building the capability registry
 import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { z } from 'zod'

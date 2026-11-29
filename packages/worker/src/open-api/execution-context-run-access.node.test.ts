@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -56,27 +57,28 @@ function readCalls() {
 beforeEach(() => {
 	runCounter += 1
 	mocks.buildMcpUserContextFromGrantProps.mockImplementation(
-		async (_env: Env, { userId }: { userId: string }) => ({
-			user: { userId, email: `${userId}@example.com` },
-			suspended: false,
-			emailVerified: true,
-		}),
+		(_env: Env, { userId }: { userId: string }) =>
+			Effect.succeed({
+				user: { userId, email: `${userId}@example.com` },
+				suspended: false,
+				emailVerified: true,
+			}),
 	)
 	mocks.loadOrgBindingForOrg.mockImplementation(
-		async (_db: unknown, userId: string, orgId: string) => ({
-			orgId,
-			userId,
-			role: 'member',
-		}),
+		(_db: unknown, userId: string, orgId: string) =>
+			Effect.succeed({
+				orgId,
+				userId,
+				role: 'member',
+			}),
 	)
-	mocks.getExecutionContext.mockImplementation(
-		async (_db: unknown, ecid: string) => ({ id: ecid, operator_user_id: 'x' }),
+	mocks.getExecutionContext.mockImplementation((_db: unknown, ecid: string) =>
+		Effect.succeed({ id: ecid, operator_user_id: 'x' }),
 	)
-	mocks.loadContextAccess.mockResolvedValue({ usable: true })
+	mocks.loadContextAccess.mockReturnValue(Effect.succeed({ usable: true }))
 	mocks.loadProfileChain.mockImplementation(
-		async (_db: unknown, { profileId }: { profileId: string }) => [
-			{ id: profileId },
-		],
+		(_db: unknown, { profileId }: { profileId: string }) =>
+			Effect.succeed([{ id: profileId }]),
 	)
 })
 
@@ -110,7 +112,7 @@ test('revoked access is honored once the reuse window passes', async () => {
 	vi.useFakeTimers()
 	const lease = makeLease()
 	expect((await loadExecutionContextRunAccess(env, lease)).ok).toBe(true)
-	mocks.loadOrgBindingForOrg.mockResolvedValue(null)
+	mocks.loadOrgBindingForOrg.mockReturnValue(Effect.succeed(null))
 	vi.advanceTimersByTime(executionContextRunAccessReuseMs - 1)
 	expect((await loadExecutionContextRunAccess(env, lease)).ok).toBe(true)
 	vi.advanceTimersByTime(1)
@@ -126,13 +128,17 @@ test.each([
 ] as const)('a %s is denied and never reused', async (_label, reason) => {
 	const lease = makeLease()
 	if (reason === 'requester') {
-		mocks.buildMcpUserContextFromGrantProps.mockResolvedValueOnce({
-			user: { userId: 'person_1' },
-			suspended: true,
-			emailVerified: true,
-		})
+		mocks.buildMcpUserContextFromGrantProps.mockReturnValueOnce(
+			Effect.succeed({
+				user: { userId: 'person_1' },
+				suspended: true,
+				emailVerified: true,
+			}),
+		)
 	} else {
-		mocks.loadContextAccess.mockResolvedValueOnce({ usable: false })
+		mocks.loadContextAccess.mockReturnValueOnce(
+			Effect.succeed({ usable: false }),
+		)
 	}
 	expect(await loadExecutionContextRunAccess(env, lease)).toEqual({
 		ok: false,

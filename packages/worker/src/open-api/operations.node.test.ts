@@ -1,3 +1,4 @@
+// effect-migration: needs packages/worker/src/mcp/capabilities/builtin-domains.ts:loadBuiltinDomains run the memoized loader before building the capability registry
 import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'

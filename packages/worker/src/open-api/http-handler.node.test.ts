@@ -1,3 +1,4 @@
+// effect-migration: needs packages/worker/src/test-support/open-api-http.ts:createOpenApiTestHarness run mintApiToken before reading the bearer token in mint
 import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { afterEach, expect, test, vi } from 'vitest'

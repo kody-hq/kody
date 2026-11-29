@@ -1,3 +1,4 @@
+// effect-migration: needs packages/worker/src/mcp/secrets/package-access.ts:implicitUserSecretReadAccessKind return the Effect from the access cache's create callback
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 /**
@@ -28,7 +29,6 @@ import { applyAllMigrations as applyRepositoryMigrations } from '#worker/test-su
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
-import { lookupSecretsThroughResolveSecret } from '#worker/test-support/secret-lookup.ts'
 import { createInMemoryUserMeterEnv } from '#worker/test-support/user-meter.ts'
 import {
 	LocalExecutePackageBindingError,
@@ -141,7 +141,14 @@ test('local CapabilityProxy package stamp does not skip secret:use / integration
 	vi.spyOn(secretService, 'resolveSecret').mockReturnValue(
 		Effect.succeed(userSecret('org-secret-value', ['example.com'])),
 	)
-	lookupSecretsThroughResolveSecret()
+	vi.spyOn(secretService, 'findSecretForUse').mockImplementation((input) =>
+		secretService.resolveSecret(input).pipe(
+			Effect.map((resolved) => {
+				const { value: _value, ...found } = resolved
+				return { found, readValue: () => Effect.succeed(resolved) }
+			}),
+		),
+	)
 	vi.spyOn(integrationPackageAccess, 'assertCanUseIntegration').mockReturnValue(
 		Effect.succeed(undefined),
 	)

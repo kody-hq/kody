@@ -7,7 +7,7 @@ const createProfile = vi.fn()
 const revokeProfile = vi.fn()
 
 vi.mock('#worker/profiles/service.ts', () => ({
-	requireProfilesCaller: async () => ({ orgId: 'org_acme' }),
+	requireProfilesCaller: () => Effect.succeed({ orgId: 'org_acme' }),
 	createProfile: (...args: Array<unknown>) => createProfile(...args),
 	revokeProfile: (...args: Array<unknown>) => revokeProfile(...args),
 }))
@@ -25,7 +25,7 @@ const ctx = {
 } as unknown as ApiInvocationContext
 
 test('profileHandoff mints a short-lived token for the new sub-profile by default', async () => {
-	createProfile.mockResolvedValueOnce(profile)
+	createProfile.mockReturnValueOnce(Effect.succeed(profile))
 	const tokenCreate = vi
 		.spyOn(tokenOperationDefinitions.tokenCreate, 'handler')
 		.mockReturnValueOnce(Effect.succeed({ id: 'tok_1' }))
@@ -56,8 +56,8 @@ test('profileHandoff mints a short-lived token for the new sub-profile by defaul
 })
 
 test('profileHandoff revokes the new sub-profile when minting fails', async () => {
-	createProfile.mockResolvedValueOnce(profile)
-	revokeProfile.mockResolvedValueOnce(undefined)
+	createProfile.mockReturnValueOnce(Effect.succeed(profile))
+	revokeProfile.mockReturnValueOnce(Effect.void)
 	const tokenCreate = vi
 		.spyOn(tokenOperationDefinitions.tokenCreate, 'handler')
 		.mockReturnValueOnce(Effect.fail(new Error('mint failed')))

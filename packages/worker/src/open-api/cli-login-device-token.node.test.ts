@@ -1,3 +1,5 @@
+// effect-migration: needs packages/worker/src/test-support/open-api-http.ts:createOpenApiTestHarness run mintApiToken before reading the bearer token in mint
+// effect-migration: needs packages/worker/src/mcp-auth-user-context.ts:buildMcpAuthContextCachedForGrant run planOrgBindingFromGrantProps before reading plan.statements
 import { expect, test } from 'vitest'
 import { createOpenApiTestHarness } from '#worker/test-support/open-api-http.ts'
 

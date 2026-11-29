@@ -1,3 +1,4 @@
+// effect-migration: needs packages/worker/src/package-runtime/package-wasm-denylist.ts:loadPackageWasmDeniedSha256s return an Effect from the cache's create callback
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'

@@ -7,9 +7,11 @@ import {
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 
-function loadMemo<T>(load: () => Promise<T> | Effect.Effect<T, unknown>) {
+function loadMemo<T>(
+	load: () => { pending: Promise<T> | Effect.Effect<T, unknown> },
+) {
 	return Effect.try(load).pipe(
-		Effect.flatMap((pending) =>
+		Effect.flatMap(({ pending }) =>
 			Effect.isEffect(pending)
 				? pending
 				: outbound('isolateMemo.load', () => pending, {
@@ -36,10 +38,25 @@ export function isolateMemo<T>(
 		new PromiseLruCache<T>({ ttlMs: Number.POSITIVE_INFINITY, limit: 1 }),
 	)
 	return () =>
-		cache.getOrCreate({ cacheKey: 'value', create: () => loadMemo(load) })
+		cache.getOrCreate({
+			cacheKey: 'value',
+			create: () => loadMemo(() => ({ pending: load() })),
+		})
 }
 
 /** {@link isolateMemo} per key, for values derived from a key or secret. */
+export function isolateMemoByKey<T>(
+	load: (key: string) => Effect.Effect<T, unknown>,
+	options?: { limit?: number },
+): ((key: string) => Effect.Effect<T, unknown>) & { clear: () => void }
+export function isolateMemoByKey<T>(
+	load: (key: string) => Promise<T>,
+	options?: { limit?: number },
+): ((key: string) => Effect.Effect<T, unknown>) & { clear: () => void }
+export function isolateMemoByKey<T>(
+	load: (key: string) => Promise<T> | Effect.Effect<T, unknown>,
+	options?: { limit?: number },
+): ((key: string) => Effect.Effect<T, unknown>) & { clear: () => void }
 export function isolateMemoByKey<T>(
 	load: (key: string) => Promise<T> | Effect.Effect<T, unknown>,
 	options?: { limit?: number },
@@ -54,7 +71,7 @@ export function isolateMemoByKey<T>(
 		(key: string) =>
 			cache.getOrCreate({
 				cacheKey: key,
-				create: () => loadMemo(() => load(key)),
+				create: () => loadMemo(() => ({ pending: load(key) })),
 			}),
 		{ clear: () => cache.clear() },
 	)

@@ -783,7 +783,9 @@ const readRequestTextUpTo = Effect.fn('origin.readRequestTextUpTo')(function* (
 			duration: deadlineMs,
 			orElse: () => cancel.pipe(Effect.as(null)),
 		}),
-		Effect.ensuring(Effect.ignore(Effect.try(() => reader.releaseLock()))),
+		Effect.onExit(() =>
+			Effect.try(() => reader.releaseLock()).pipe(Effect.ignore),
+		),
 	)
 })
 

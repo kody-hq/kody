@@ -15,7 +15,7 @@ import {
 } from './search-rate-limit.ts'
 
 vi.mock('#worker/entitlements/service.ts', () => ({
-	getCachedUserPlan: vi.fn(async () => 'free'),
+	getCachedUserPlan: vi.fn(() => Effect.succeed('free')),
 }))
 
 function createDb() {

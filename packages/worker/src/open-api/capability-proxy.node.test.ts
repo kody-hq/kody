@@ -21,7 +21,11 @@ const mockFns = vi.hoisted(() => ({
 }))
 
 vi.mock('#mcp/run-kody-registry.ts', () => ({
-	buildKodyToolContext: mockFns.buildKodyToolContext,
+	buildKodyToolContext: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => mockFns.buildKodyToolContext(...args),
+			catch: (error) => error,
+		}),
 	createWorkflowTools: () => ({ create: async () => null }),
 }))
 
@@ -33,7 +37,7 @@ const ctx = {
 	env: {},
 	callerContext: { user: { userId: ownerIdFromStored('user-1') } },
 	principal: { kind: 'mcp' },
-	getFeatureFlags: async () => ({}),
+	getFeatureFlags: () => Effect.succeed({}),
 } as unknown as ApiInvocationContext
 
 function mockToolContext(secretSet: (args: unknown) => unknown) {
@@ -69,24 +73,26 @@ function mockBootstrapToolContext(db: D1Database) {
 			mcpServers: [],
 			tools: {
 				cliCredentialBootstrap: (args: unknown) =>
-					cliCredentialBootstrapCapability.handler(
-						args as Record<string, unknown>,
-						{
-							env: { APP_DB: db } as Env,
-							callerContext: createMcpCallerContext({
-								source: { kind: 'mcp-oauth' },
-								baseUrl: 'https://kody.codes',
-								user: {
-									userId: personIdFromStored(callerContext.user.userId),
-									email: 'caller@example.com',
-									displayName: 'Caller',
-								},
-							}),
-							...(options.openApiPrincipal
-								? { openApiPrincipal: options.openApiPrincipal }
-								: {}),
-							...(options.localExecuteHop ? { localExecuteHop: true } : {}),
-						},
+					Effect.runPromise(
+						cliCredentialBootstrapCapability.handler(
+							args as Record<string, unknown>,
+							{
+								env: { APP_DB: db } as Env,
+								callerContext: createMcpCallerContext({
+									source: { kind: 'mcp-oauth' },
+									baseUrl: 'https://kody.codes',
+									user: {
+										userId: personIdFromStored(callerContext.user.userId),
+										email: 'caller@example.com',
+										displayName: 'Caller',
+									},
+								}),
+								...(options.openApiPrincipal
+									? { openApiPrincipal: options.openApiPrincipal }
+									: {}),
+								...(options.localExecuteHop ? { localExecuteHop: true } : {}),
+							},
+						),
 					),
 			},
 		}),

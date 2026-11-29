@@ -17,17 +17,20 @@ const usedBytes = 22_900_000
 
 vi.mock('#worker/entitlements/service.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof EntitlementsService>()
-	return { ...actual, readStorageBytesFromUserMeter: async () => usedBytes }
+	return {
+		...actual,
+		readStorageBytesFromUserMeter: () => Effect.succeed(usedBytes),
+	}
 })
 
 vi.mock('#worker/storage-buckets/service.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof StorageBucketsService>()
 	return {
 		...actual,
-		listUserStorageBucketEstimates: async () => [],
-		registerStorageBucket: async () => undefined,
-		recordStorageBucketEstimate: async () => undefined,
-		maybeRefreshStorageBucketEstimate: async () => undefined,
+		listUserStorageBucketEstimates: () => Effect.succeed([]),
+		registerStorageBucket: () => Effect.void,
+		recordStorageBucketEstimate: () => Effect.void,
+		maybeRefreshStorageBucketEstimate: () => Effect.void,
 	}
 })
 

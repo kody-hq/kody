@@ -56,11 +56,19 @@ function abortError() {
 
 function delay(ms: number, signal?: AbortSignal) {
 	if (!signal) return Effect.sleep(ms)
-	const aborted = Effect.callback<never, DOMException>((resume) => {
-		const onAbort = () => resume(Effect.fail(abortError()))
-		if (signal.aborted) onAbort()
-		else signal.addEventListener('abort', onAbort, { once: true })
-		return Effect.sync(() => signal.removeEventListener('abort', onAbort))
+	const aborted = Effect.suspend(() => {
+		let onAbort: (() => void) | undefined
+		return Effect.callback<never, DOMException>((resume) => {
+			onAbort = () => resume(Effect.fail(abortError()))
+			if (signal.aborted) onAbort()
+			else signal.addEventListener('abort', onAbort, { once: true })
+		}).pipe(
+			Effect.onExit(() =>
+				Effect.sync(() => {
+					if (onAbort) signal.removeEventListener('abort', onAbort)
+				}),
+			),
+		)
 	})
 	return Effect.raceFirst(Effect.sleep(ms), aborted)
 }

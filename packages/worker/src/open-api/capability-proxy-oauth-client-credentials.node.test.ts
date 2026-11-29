@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
@@ -15,16 +16,17 @@ const gatewayCalls = vi.hoisted(
 )
 
 vi.mock('#mcp/fetch-gateway.ts', () => ({
-	executeGatewayFetch: async (input: {
+	executeGatewayFetch: (input: {
 		props: Record<string, unknown>
 		request: Request
-	}) => {
-		gatewayCalls.push(input)
-		return Response.json({
-			access_token: 'sealed-by-gateway',
-			token_type: 'Bearer',
-		})
-	},
+	}) =>
+		Effect.sync(() => {
+			gatewayCalls.push(input)
+			return Response.json({
+				access_token: 'sealed-by-gateway',
+				token_type: 'Bearer',
+			})
+		}),
 }))
 
 function createContext(): ApiInvocationContext {

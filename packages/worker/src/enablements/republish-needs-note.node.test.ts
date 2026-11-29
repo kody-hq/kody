@@ -69,7 +69,11 @@ test('a republish is found by its source: a rename still notes added needs, anot
 			}),
 		)
 	expect(await renamed(null)).toBeNull()
-	expect(await renamed(t.savedPackage.sourceId)).toContain(
+	const savedPackage = Effect.isEffect(t.savedPackage)
+		? await Effect.runPromise(t.savedPackage)
+		: t.savedPackage
+	if (!savedPackage) throw new Error('Expected a saved package')
+	expect(await renamed(savedPackage.sourceId)).toContain(
 		'This publish adds credential needs calendar.',
 	)
 	expect(

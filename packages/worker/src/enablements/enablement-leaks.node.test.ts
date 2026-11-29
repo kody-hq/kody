@@ -1,3 +1,4 @@
+// effect-migration: needs packages/worker/src/orgs/soft-delete.ts:loadRestorableOrganizationBySlugForPerson run softDeletePurgeCutoffIso before binding the cutoff to D1
 import * as Effect from 'effect/Effect'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 /**
