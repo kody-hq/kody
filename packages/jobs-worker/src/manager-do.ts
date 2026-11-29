@@ -1,3 +1,16 @@
+// effect-edge: JobManager Durable Object RPC, alarm, and concurrency callbacks
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Result from 'effect/Result'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import {
+	outbound,
+	outboundCause,
+	OutboundCallError,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as Sentry from '@sentry/cloudflare'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { JobManagerDebugState } from '@kody-internal/shared/jobs/manager-debug.ts'
@@ -19,6 +32,10 @@ import {
 import { buildSentryOptions } from './sentry-options.ts'
 import { getNextRunnableJob } from './store.ts'
 
+function unwrapJobManagerError(error: unknown) {
+	return error instanceof OutboundCallError ? outboundCause(error) : error
+}
+
 const userIdStorageKey = 'user-id'
 
 /**
@@ -27,16 +44,28 @@ const userIdStorageKey = 'user-id'
  * single DO alarm; without a get-then-set under concurrency block we could
  * push a nearer schedule out to the D1 backoff.
  */
-async function rearmAlarmPreservingEarlier(
+function rearmAlarmPreservingEarlier(
 	ctx: DurableObjectState,
 	atMs: number,
 ): Promise<void> {
-	await ctx.blockConcurrencyWhile(async () => {
-		const currentAlarmAt = await ctx.storage.getAlarm()
-		if (currentAlarmAt == null || currentAlarmAt > atMs) {
-			await ctx.storage.setAlarm(atMs)
-		}
-	})
+	return ctx.blockConcurrencyWhile(() =>
+		runEdge(
+			Effect.gen(function* () {
+				const currentAlarmAt = yield* outbound(
+					'jobManager.getAlarm',
+					() => ctx.storage.getAlarm(),
+					{ timeout: Duration.infinity },
+				)
+				if (currentAlarmAt == null || currentAlarmAt > atMs) {
+					yield* outbound(
+						'jobManager.setAlarm',
+						() => ctx.storage.setAlarm(atMs),
+						{ timeout: Duration.infinity },
+					)
+				}
+			}),
+		),
+	)
 }
 
 /**
@@ -55,43 +84,99 @@ const jobBacklogRearmDelayMs = 1_000
  * the HOST service binding (`JobsHost`).
  */
 export class JobManagerBase extends DurableObject<JobsWorkerEnv> {
-	async purgeUser(input: { userId: string }) {
-		const userId = input.userId.trim()
-		if (!userId) {
-			throw new Error('Job manager requires a non-empty userId.')
-		}
-		await this.ctx.storage.deleteAlarm().catch(() => {
-			// Best effort: deleteAll below still removes persisted scheduler state.
-		})
-		await this.ctx.storage.deleteAll()
-		logJobSchedulerEvent({
-			event: 'purge_user',
-			userId,
-			reason: 'account_deletion',
-		})
-		return {
-			ok: true as const,
-			userId,
-		}
+	purgeUser(input: { userId: string }) {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const userId = input.userId.trim()
+				if (!userId) {
+					return yield* Effect.fail(
+						new Error('Job manager requires a non-empty userId.'),
+					)
+				}
+				// Best effort: deleteAll below still removes persisted scheduler state.
+				yield* outbound(
+					'jobManager.deleteAlarm',
+					() => this.ctx.storage.deleteAlarm(),
+					{ timeout: Duration.infinity },
+				).pipe(Effect.catch(() => Effect.void))
+				yield* outbound(
+					'jobManager.deleteAll',
+					() => this.ctx.storage.deleteAll(),
+					{ timeout: Duration.infinity },
+				)
+				logJobSchedulerEvent({
+					event: 'purge_user',
+					userId,
+					reason: 'account_deletion',
+				})
+				return {
+					ok: true as const,
+					userId,
+				}
+			}),
+		)
 	}
 
-	async syncAlarm(input: {
-		userId: string
-		source?: 'alarm' | 'rpc' | 'run_now'
-	}) {
-		const userId = input.userId.trim()
-		if (!userId) {
-			throw new Error('Job manager requires a non-empty userId.')
-		}
-		try {
-			await this.ctx.storage.put(userIdStorageKey, userId)
-			const currentAlarmAt = await this.ctx.storage.getAlarm()
-			const nextJob = await getNextRunnableJob({
-				env: this.env,
-				userId,
-			})
-			if (!nextJob) {
-				await this.ctx.storage.deleteAlarm()
+	syncAlarm(input: { userId: string; source?: 'alarm' | 'rpc' | 'run_now' }) {
+		return runEdge(this.#syncAlarm(input))
+	}
+
+	#syncAlarm(input: Parameters<JobManagerBase['syncAlarm']>[0]) {
+		return Effect.gen({ self: this }, function* () {
+			const userId = input.userId.trim()
+			if (!userId) {
+				return yield* Effect.fail(
+					new Error('Job manager requires a non-empty userId.'),
+				)
+			}
+			return yield* Effect.gen({ self: this }, function* () {
+				yield* outbound(
+					'jobManager.put',
+					() => this.ctx.storage.put(userIdStorageKey, userId),
+					{ timeout: Duration.infinity },
+				)
+				const currentAlarmAt = yield* outbound(
+					'jobManager.getAlarm',
+					() => this.ctx.storage.getAlarm(),
+					{ timeout: Duration.infinity },
+				)
+				const nextJob = yield* getNextRunnableJob({
+					env: this.env,
+					userId,
+				})
+				if (!nextJob) {
+					yield* outbound(
+						'jobManager.deleteAlarm',
+						() => this.ctx.storage.deleteAlarm(),
+						{ timeout: Duration.infinity },
+					)
+					logJobSchedulerEvent({
+						event: 'sync_alarm',
+						userId,
+						currentAlarmAt:
+							currentAlarmAt == null
+								? null
+								: new Date(currentAlarmAt).toISOString(),
+						nextJobId: null,
+						nextRunAt: null,
+						reason: 'no_runnable_job',
+					})
+					return {
+						ok: true as const,
+						userId,
+						nextRunAt: null,
+					}
+				}
+				const nextRunAtMs = new Date(nextJob.nextRunAt).valueOf()
+				const backlogRemains = nextRunAtMs <= (yield* Clock.currentTimeMillis)
+				const alarmAtMs = backlogRemains
+					? (yield* Clock.currentTimeMillis) + jobBacklogRearmDelayMs
+					: nextRunAtMs
+				yield* outbound(
+					'jobManager.setAlarm',
+					() => this.ctx.storage.setAlarm(alarmAtMs),
+					{ timeout: Duration.infinity },
+				)
 				logJobSchedulerEvent({
 					event: 'sync_alarm',
 					userId,
@@ -99,232 +184,264 @@ export class JobManagerBase extends DurableObject<JobsWorkerEnv> {
 						currentAlarmAt == null
 							? null
 							: new Date(currentAlarmAt).toISOString(),
-					nextJobId: null,
-					nextRunAt: null,
-					reason: 'no_runnable_job',
+					nextJobId: nextJob.id,
+					nextRunAt: nextJob.nextRunAt,
+					reason: backlogRemains
+						? 'backlog_rearmed'
+						: currentAlarmAt === nextRunAtMs
+							? 'alarm_unchanged'
+							: 'alarm_armed',
 				})
 				return {
 					ok: true as const,
 					userId,
-					nextRunAt: null,
+					nextRunAt: nextJob.nextRunAt,
 				}
-			}
-			const nextRunAtMs = new Date(nextJob.nextRunAt).valueOf()
-			const backlogRemains = nextRunAtMs <= Date.now()
-			const alarmAtMs = backlogRemains
-				? Date.now() + jobBacklogRearmDelayMs
-				: nextRunAtMs
-			await this.ctx.storage.setAlarm(alarmAtMs)
-			logJobSchedulerEvent({
-				event: 'sync_alarm',
-				userId,
-				currentAlarmAt:
-					currentAlarmAt == null
-						? null
-						: new Date(currentAlarmAt).toISOString(),
-				nextJobId: nextJob.id,
-				nextRunAt: nextJob.nextRunAt,
-				reason: backlogRemains
-					? 'backlog_rearmed'
-					: currentAlarmAt === nextRunAtMs
-						? 'alarm_unchanged'
-						: 'alarm_armed',
-			})
-			return {
-				ok: true as const,
-				userId,
-				nextRunAt: nextJob.nextRunAt,
-			}
-		} catch (error) {
-			logJobSchedulerError({
-				event: 'sync_alarm_failed',
-				userId,
-				source: input.source ?? 'rpc',
-				...schedulerErrorFields(error),
-			})
-			throw error
-		}
-	}
-
-	async getDebugState(input: {
-		userId: string
-	}): Promise<JobManagerDebugState> {
-		const userId = input.userId.trim()
-		if (!userId) {
-			throw new Error('Job manager requires a non-empty userId.')
-		}
-		const [storedUserId, alarmTimestamp, nextJob] = await Promise.all([
-			this.ctx.storage.get<string>(userIdStorageKey),
-			this.ctx.storage.getAlarm(),
-			getNextRunnableJob({
-				env: this.env,
-				userId,
-			}),
-		])
-		const nextRunnableRunAt = nextJob?.nextRunAt ?? null
-		const { alarmScheduledFor, alarmInSync, status } =
-			resolveJobManagerAlarmState({
-				alarmTimestamp,
-				nextRunnableRunAt,
-			})
-		return {
-			bindingAvailable: true,
-			status,
-			storedUserId: storedUserId ?? null,
-			alarmScheduledFor,
-			nextRunnableJobId: nextJob?.id ?? null,
-			nextRunnableRunAt,
-			alarmInSync,
-		}
-	}
-
-	async exportUser(input: { userId: string }): Promise<JobManagerDebugState> {
-		return this.getDebugState(input)
-	}
-
-	async alarm(alarmInfo?: {
-		retryCount?: number
-		isRetry?: boolean
-	}): Promise<void> {
-		const userId = await this.ctx.storage.get<string>(userIdStorageKey)
-		if (!userId) {
-			await this.ctx.storage.deleteAlarm()
-			logJobSchedulerEvent({
-				event: 'alarm_fired',
-				reason: 'missing_user_id',
-				retryCount: alarmInfo?.retryCount,
-				isRetry: alarmInfo?.isRetry,
-			})
-			return
-		}
-		logJobSchedulerEvent({
-			event: 'alarm_fired',
-			userId,
-			retryCount: alarmInfo?.retryCount,
-			isRetry: alarmInfo?.isRetry,
+			}).pipe(
+				Effect.tapCause((cause) =>
+					Effect.sync(() => {
+						const error = unwrapJobManagerError(Cause.squash(cause))
+						logJobSchedulerError({
+							event: 'sync_alarm_failed',
+							userId,
+							source: input.source ?? 'rpc',
+							...schedulerErrorFields(error),
+						})
+					}),
+				),
+			)
 		})
-		try {
-			const result = await this.env.HOST.runDueJobsForUser({ userId })
-			if (result.skippedReason === 'account_deleted') {
-				const deferUntilMs = Date.now() + jobAccountDeletionDeferralMs
-				await rearmAlarmPreservingEarlier(this.ctx, deferUntilMs)
-				logJobSchedulerEvent({
-					event: 'alarm_deferred',
-					userId,
-					reason: 'account_deleted',
-					retryCount: alarmInfo?.retryCount,
-					isRetry: alarmInfo?.isRetry,
-					nextRunAt: new Date(deferUntilMs).toISOString(),
-				})
-				return
-			}
-			logJobSchedulerEvent({
-				event: 'run_due_jobs_completed',
-				userId,
-				dueJobCount: result.dueJobCount,
-				successCount: result.successCount,
-				errorCount: result.errorCount,
-				reason:
-					result.dueJobCount === 0 ? 'no_due_jobs_found' : 'processed_due_jobs',
-				...summarizeSchedulerJobOutcomes(result.jobOutcomes),
-			})
-		} catch (error) {
-			logJobSchedulerError({
-				event: 'alarm_run_due_jobs_failed',
-				userId,
-				retryCount: alarmInfo?.retryCount,
-				isRetry: alarmInfo?.isRetry,
-				...schedulerErrorFields(error),
-			})
-			if (
-				await tryRearmAlarmForRetryableD1Failure({
-					setAlarm: (atMs) => rearmAlarmPreservingEarlier(this.ctx, atMs),
-					getAlarm: () => this.ctx.storage.getAlarm(),
-					userId,
-					error,
-					phase: 'run_due_jobs',
-					retryCount: alarmInfo?.retryCount,
-					isRetry: alarmInfo?.isRetry,
-				})
-			) {
-				return
-			}
-			if (
-				await trySettleHungRunDueJobsFailure({
-					settleHungDueJobsForUser: (args) =>
-						this.env.HOST.settleHungDueJobsForUser(args),
-					userId,
-					error,
-					retryCount: alarmInfo?.retryCount,
-					isRetry: alarmInfo?.isRetry,
-				})
-			) {
-				// Fall through to syncAlarm so the next wake is armed; do not
-				// rethrow or Cloudflare will retry the same hung alarm.
-			} else {
-				throw error
-			}
-		}
-		try {
-			await this.syncAlarm({ userId, source: 'alarm' })
-		} catch (error) {
-			logJobSchedulerError({
-				event: 'alarm_resync_failed',
-				userId,
-				retryCount: alarmInfo?.retryCount,
-				isRetry: alarmInfo?.isRetry,
-				...schedulerErrorFields(error),
-			})
-			if (
-				await tryRearmAlarmForRetryableD1Failure({
-					setAlarm: (atMs) => rearmAlarmPreservingEarlier(this.ctx, atMs),
-					getAlarm: () => this.ctx.storage.getAlarm(),
-					userId,
-					error,
-					phase: 'sync_alarm',
-					retryCount: alarmInfo?.retryCount,
-					isRetry: alarmInfo?.isRetry,
-				})
-			) {
-				return
-			}
-			throw error
-		}
 	}
 
-	async runNow(input: {
+	getDebugState(input: { userId: string }): Promise<JobManagerDebugState> {
+		return runEdge(this.#getDebugState(input))
+	}
+
+	#getDebugState(input: { userId: string }) {
+		return Effect.gen({ self: this }, function* () {
+			const userId = input.userId.trim()
+			if (!userId) {
+				return yield* Effect.fail(
+					new Error('Job manager requires a non-empty userId.'),
+				)
+			}
+			const [storedUserId, alarmTimestamp, nextJob] = yield* Effect.all(
+				[
+					outbound(
+						'jobManager.get',
+						() => this.ctx.storage.get<string>(userIdStorageKey),
+						{ timeout: Duration.infinity },
+					),
+					outbound('jobManager.getAlarm', () => this.ctx.storage.getAlarm(), {
+						timeout: Duration.infinity,
+					}),
+					getNextRunnableJob({
+						env: this.env,
+						userId,
+					}),
+				],
+				{ concurrency: 'unbounded' },
+			)
+			const nextRunnableRunAt = nextJob?.nextRunAt ?? null
+			const { alarmScheduledFor, alarmInSync, status } =
+				resolveJobManagerAlarmState({
+					alarmTimestamp,
+					nextRunnableRunAt,
+				})
+			return {
+				bindingAvailable: true,
+				status,
+				storedUserId: storedUserId ?? null,
+				alarmScheduledFor,
+				nextRunnableJobId: nextJob?.id ?? null,
+				nextRunnableRunAt,
+				alarmInSync,
+			}
+		})
+	}
+
+	exportUser(input: { userId: string }): Promise<JobManagerDebugState> {
+		return runEdge(this.#getDebugState(input))
+	}
+
+	alarm(alarmInfo?: { retryCount?: number; isRetry?: boolean }): Promise<void> {
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const userId = yield* outbound(
+					'jobManager.get',
+					() => this.ctx.storage.get<string>(userIdStorageKey),
+					{ timeout: Duration.infinity },
+				)
+				if (!userId) {
+					yield* outbound(
+						'jobManager.deleteAlarm',
+						() => this.ctx.storage.deleteAlarm(),
+						{ timeout: Duration.infinity },
+					)
+					logJobSchedulerEvent({
+						event: 'alarm_fired',
+						reason: 'missing_user_id',
+						retryCount: alarmInfo?.retryCount,
+						isRetry: alarmInfo?.isRetry,
+					})
+					return
+				}
+				logJobSchedulerEvent({
+					event: 'alarm_fired',
+					userId,
+					retryCount: alarmInfo?.retryCount,
+					isRetry: alarmInfo?.isRetry,
+				})
+				const dueJobs = yield* Effect.exit(
+					Effect.gen({ self: this }, function* () {
+						const result = yield* outbound(
+							'jobManager.runDueJobsForUser',
+							() => this.env.HOST.runDueJobsForUser({ userId }),
+							{
+								// The host owns the due-jobs execution budget.
+								timeout: Duration.infinity,
+							},
+						).pipe(Effect.mapError(outboundCause))
+						if (result.skippedReason === 'account_deleted') {
+							const deferUntilMs =
+								(yield* Clock.currentTimeMillis) + jobAccountDeletionDeferralMs
+							yield* outbound(
+								'jobManager.deferAccountDeletionAlarm',
+								() => rearmAlarmPreservingEarlier(this.ctx, deferUntilMs),
+								{ timeout: Duration.infinity },
+							).pipe(Effect.mapError(outboundCause))
+							logJobSchedulerEvent({
+								event: 'alarm_deferred',
+								userId,
+								reason: 'account_deleted',
+								retryCount: alarmInfo?.retryCount,
+								isRetry: alarmInfo?.isRetry,
+								nextRunAt: new Date(deferUntilMs).toISOString(),
+							})
+							return 'deferred' as const
+						}
+						logJobSchedulerEvent({
+							event: 'run_due_jobs_completed',
+							userId,
+							dueJobCount: result.dueJobCount,
+							successCount: result.successCount,
+							errorCount: result.errorCount,
+							reason:
+								result.dueJobCount === 0
+									? 'no_due_jobs_found'
+									: 'processed_due_jobs',
+							...summarizeSchedulerJobOutcomes(result.jobOutcomes),
+						})
+					}),
+				)
+				if (Exit.isSuccess(dueJobs) && dueJobs.value === 'deferred') return
+				if (Exit.isFailure(dueJobs)) {
+					const error = Cause.squash(dueJobs.cause)
+					logJobSchedulerError({
+						event: 'alarm_run_due_jobs_failed',
+						userId,
+						retryCount: alarmInfo?.retryCount,
+						isRetry: alarmInfo?.isRetry,
+						...schedulerErrorFields(error),
+					})
+					if (
+						yield* tryRearmAlarmForRetryableD1Failure({
+							setAlarm: (atMs) => rearmAlarmPreservingEarlier(this.ctx, atMs),
+							getAlarm: () => this.ctx.storage.getAlarm(),
+							userId,
+							error,
+							phase: 'run_due_jobs',
+							retryCount: alarmInfo?.retryCount,
+							isRetry: alarmInfo?.isRetry,
+						})
+					) {
+						return
+					}
+					const settled = yield* trySettleHungRunDueJobsFailure({
+						settleHungDueJobsForUser: (args) =>
+							this.env.HOST.settleHungDueJobsForUser(args),
+						userId,
+						error,
+						retryCount: alarmInfo?.retryCount,
+						isRetry: alarmInfo?.isRetry,
+					})
+					// After settlement, sync the next wake to avoid retrying a hung alarm.
+					if (!settled) return yield* Effect.fail(error)
+				}
+				const synced = yield* Effect.exit(
+					this.#syncAlarm({ userId, source: 'alarm' }),
+				)
+				if (Exit.isFailure(synced)) {
+					const error = unwrapJobManagerError(Cause.squash(synced.cause))
+					logJobSchedulerError({
+						event: 'alarm_resync_failed',
+						userId,
+						retryCount: alarmInfo?.retryCount,
+						isRetry: alarmInfo?.isRetry,
+						...schedulerErrorFields(error),
+					})
+					if (
+						yield* tryRearmAlarmForRetryableD1Failure({
+							setAlarm: (atMs) => rearmAlarmPreservingEarlier(this.ctx, atMs),
+							getAlarm: () => this.ctx.storage.getAlarm(),
+							userId,
+							error,
+							phase: 'sync_alarm',
+							retryCount: alarmInfo?.retryCount,
+							isRetry: alarmInfo?.isRetry,
+						})
+					) {
+						return
+					}
+					return yield* Effect.fail(error)
+				}
+			}),
+		)
+	}
+
+	runNow(input: {
 		userId: string
 		jobId: string
 		callerContext?: McpCallerContext | null
 		repoCheckPolicyOverride?: JobRepoCheckPolicy | null
 	}) {
-		let result:
-			| Awaited<ReturnType<JobsWorkerEnv['HOST']['runJobNow']>>
-			| undefined
-		let originalError: unknown
-		try {
-			result = await this.env.HOST.runJobNow({
-				userId: input.userId,
-				jobId: input.jobId,
-				callerContext: input.callerContext ?? null,
-				repoCheckPolicyOverride: input.repoCheckPolicyOverride ?? null,
-			})
-		} catch (error) {
-			originalError = error
-		}
-		try {
-			await this.syncAlarm({ userId: input.userId, source: 'run_now' })
-		} catch (syncError) {
-			console.error('[JobManager.runNow] failed to sync job alarm', {
-				userId: input.userId,
-				jobId: input.jobId,
-				syncError,
-			})
-		}
-		if (originalError) {
-			throw originalError
-		}
-		return result!
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const result = yield* Effect.result(
+					outbound(
+						'jobManager.runJobNow',
+						() =>
+							this.env.HOST.runJobNow({
+								userId: input.userId,
+								jobId: input.jobId,
+								callerContext: input.callerContext ?? null,
+								repoCheckPolicyOverride: input.repoCheckPolicyOverride ?? null,
+							}),
+						{
+							// The host owns the run-now execution budget.
+							timeout: Duration.infinity,
+						},
+					),
+				)
+				yield* this.#syncAlarm({
+					userId: input.userId,
+					source: 'run_now',
+				}).pipe(
+					Effect.catchCause((cause) =>
+						Effect.sync(() => {
+							console.error('[JobManager.runNow] failed to sync job alarm', {
+								userId: input.userId,
+								jobId: input.jobId,
+								syncError: unwrapJobManagerError(Cause.squash(cause)),
+							})
+						}),
+					),
+				)
+				if (Result.isFailure(result))
+					return yield* Effect.fail(outboundCause(result.failure))
+				return result.success
+			}),
+		)
 	}
 }
 

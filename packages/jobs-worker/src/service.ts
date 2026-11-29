@@ -1,3 +1,9 @@
+// effect-edge: JobsService WorkerEntrypoint RPC methods
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { JobManagerDebugState } from '@kody-internal/shared/jobs/manager-debug.ts'
@@ -31,91 +37,126 @@ export class JobsService
 	extends WorkerEntrypoint<JobsWorkerEnv>
 	implements JobsServiceContract
 {
-	async insertJob(input: {
+	insertJob(input: {
 		userId: string
 		job: JobRecord
 		callerContextJson: string
 	}): Promise<void> {
-		await jobsStore(this.env).insertJob(input)
+		return runEdge(
+			legacy('jobsStore.insertJob', () => jobsStore(this.env).insertJob(input)),
+		)
 	}
 
-	async updateJob(input: {
+	updateJob(input: {
 		userId: string
 		job: JobRecord
 		callerContextJson: string
 	}): Promise<boolean> {
-		return jobsStore(this.env).updateJob(input)
+		return runEdge(
+			legacy('jobsStore.updateJob', () => jobsStore(this.env).updateJob(input)),
+		)
 	}
 
-	async getJobById(input: {
-		userId: string
-		jobId: string
-	}): Promise<JobRow | null> {
-		return jobsStore(this.env).getJobById(input)
+	getJobById(input: { userId: string; jobId: string }): Promise<JobRow | null> {
+		return runEdge(
+			legacy('jobsStore.getJobById', () =>
+				jobsStore(this.env).getJobById(input),
+			),
+		)
 	}
 
-	async listJobsForUser(input: { userId: string }): Promise<Array<JobRow>> {
-		return jobsStore(this.env).listJobsForUser(input)
+	listJobsForUser(input: { userId: string }): Promise<Array<JobRow>> {
+		return runEdge(
+			legacy('jobsStore.listJobsForUser', () =>
+				jobsStore(this.env).listJobsForUser(input),
+			),
+		)
 	}
 
-	async listJobsPage(input: {
+	listJobsPage(input: {
 		afterId: string | null
 		limit: number
 	}): Promise<Array<JobRow>> {
-		return jobsStore(this.env).listJobsPage(input)
+		return runEdge(
+			legacy('jobsStore.listJobsPage', () =>
+				jobsStore(this.env).listJobsPage(input),
+			),
+		)
 	}
 
-	async listDueJobs(input: {
+	listDueJobs(input: {
 		userId: string
 		nowIso: string
 	}): Promise<Array<JobRow>> {
-		return jobsStore(this.env).listDueJobs(input)
+		return runEdge(
+			legacy('jobsStore.listDueJobs', () =>
+				jobsStore(this.env).listDueJobs(input),
+			),
+		)
 	}
 
-	async getNextRunnableJob(input: {
+	getNextRunnableJob(input: {
 		userId: string
 		nowIso: string
 	}): Promise<JobRow | null> {
-		return jobsStore(this.env).getNextRunnableJob(input)
+		return runEdge(
+			legacy('jobsStore.getNextRunnableJob', () =>
+				jobsStore(this.env).getNextRunnableJob(input),
+			),
+		)
 	}
 
-	async claimJob(input: {
+	claimJob(input: {
 		userId: string
 		jobId: string
 		nowMs: number
 		claimToken: string
 	}): Promise<JobRow | null> {
-		return jobsStore(this.env).claimJob(input)
+		return runEdge(
+			legacy('jobsStore.claimJob', () => jobsStore(this.env).claimJob(input)),
+		)
 	}
 
-	async renewClaimedJob(input: {
+	renewClaimedJob(input: {
 		userId: string
 		jobId: string
 		claimToken: string
 		nowMs: number
 	}): Promise<boolean> {
-		return jobsStore(this.env).renewClaimedJob(input)
+		return runEdge(
+			legacy('jobsStore.renewClaimedJob', () =>
+				jobsStore(this.env).renewClaimedJob(input),
+			),
+		)
 	}
 
-	async finalizeClaimedJob(input: {
+	finalizeClaimedJob(input: {
 		userId: string
 		job: JobRecord
 		claimToken: string
 		scheduledFor: string
 	}): Promise<boolean> {
-		return jobsStore(this.env).finalizeClaimedJob(input)
+		return runEdge(
+			legacy('jobsStore.finalizeClaimedJob', () =>
+				jobsStore(this.env).finalizeClaimedJob(input),
+			),
+		)
 	}
 
-	async retryClaimedJob(input: {
+	retryClaimedJob(input: {
 		userId: string
 		jobId: string
 		claimToken: string
 		nextRunAt: string
 	}): Promise<boolean> {
-		return jobsStore(this.env).retryClaimedJob(input)
+		return runEdge(
+			legacy('jobsStore.retryClaimedJob', () =>
+				jobsStore(this.env).retryClaimedJob(input),
+			),
+		)
 	}
 
-	async refreshPackageJobIdentity(input: {
+	refreshPackageJobIdentity(input: {
 		userId: string
 		jobId: string
 		sourceId: string
@@ -123,10 +164,14 @@ export class JobsService
 		callerContextJson: string
 		updatedAt: string
 	}): Promise<boolean> {
-		return jobsStore(this.env).refreshPackageJobIdentity(input)
+		return runEdge(
+			legacy('jobsStore.refreshPackageJobIdentity', () =>
+				jobsStore(this.env).refreshPackageJobIdentity(input),
+			),
+		)
 	}
 
-	async recordJobRunNowOutcome(input: {
+	recordJobRunNowOutcome(input: {
 		userId: string
 		jobId: string
 		lastRunAt: string
@@ -136,10 +181,14 @@ export class JobsService
 		scheduleJson: string
 		timezone: string
 	}): Promise<boolean> {
-		return jobsStore(this.env).recordJobRunNowOutcome(input)
+		return runEdge(
+			legacy('jobsStore.recordJobRunNowOutcome', () =>
+				jobsStore(this.env).recordJobRunNowOutcome(input),
+			),
+		)
 	}
 
-	async repairPackageJobPublishedCommit(input: {
+	repairPackageJobPublishedCommit(input: {
 		userId: string
 		jobId: string
 		sourceId: string
@@ -147,160 +196,264 @@ export class JobsService
 		publishedCommit: string
 		updatedAt: string
 	}): Promise<boolean> {
-		return jobsStore(this.env).repairPackageJobPublishedCommit(input)
+		return runEdge(
+			legacy('jobsStore.repairPackageJobPublishedCommit', () =>
+				jobsStore(this.env).repairPackageJobPublishedCommit(input),
+			),
+		)
 	}
 
-	async updateJobCallerContextJson(input: {
+	updateJobCallerContextJson(input: {
 		userId: string
 		jobId: string
 		expectedCallerContextJson: string
 		callerContextJson: string
 		updatedAt: string
 	}): Promise<boolean> {
-		return jobsStore(this.env).updateJobCallerContextJson(input)
+		return runEdge(
+			legacy('jobsStore.updateJobCallerContextJson', () =>
+				jobsStore(this.env).updateJobCallerContextJson(input),
+			),
+		)
 	}
 
-	async deleteJob(input: { userId: string; jobId: string }): Promise<boolean> {
-		return jobsStore(this.env).deleteJob(input)
+	deleteJob(input: { userId: string; jobId: string }): Promise<boolean> {
+		return runEdge(
+			legacy('jobsStore.deleteJob', () => jobsStore(this.env).deleteJob(input)),
+		)
 	}
 
-	async disableExpiredJobsForUser(input: {
+	disableExpiredJobsForUser(input: {
 		userId: string
 		nowIso: string
 	}): Promise<number> {
-		return jobsStore(this.env).disableExpiredJobsForUser(input)
+		return runEdge(
+			legacy('jobsStore.disableExpiredJobsForUser', () =>
+				jobsStore(this.env).disableExpiredJobsForUser(input),
+			),
+		)
 	}
 
-	async countJobsForUser(input: { userId: string }): Promise<number> {
-		return jobsStore(this.env).countJobsForUser(input)
+	countJobsForUser(input: { userId: string }): Promise<number> {
+		return runEdge(
+			legacy('jobsStore.countJobsForUser', () =>
+				jobsStore(this.env).countJobsForUser(input),
+			),
+		)
 	}
 
-	async countJobsBySourceId(input: {
+	countJobsBySourceId(input: {
 		userId: string
 	}): Promise<Array<JobCountBySourceId>> {
-		return jobsStore(this.env).countJobsBySourceId(input)
+		return runEdge(
+			legacy('jobsStore.countJobsBySourceId', () =>
+				jobsStore(this.env).countJobsBySourceId(input),
+			),
+		)
 	}
 
-	async sumJobsStorageBytesForUser(input: { userId: string }): Promise<number> {
-		return jobsStore(this.env).sumJobsStorageBytesForUser(input)
+	sumJobsStorageBytesForUser(input: { userId: string }): Promise<number> {
+		return runEdge(
+			legacy('jobsStore.sumJobsStorageBytesForUser', () =>
+				jobsStore(this.env).sumJobsStorageBytesForUser(input),
+			),
+		)
 	}
 
-	async listJobIdsForUser(input: { userId: string }): Promise<Array<string>> {
-		return jobsStore(this.env).listJobIdsForUser(input)
+	listJobIdsForUser(input: { userId: string }): Promise<Array<string>> {
+		return runEdge(
+			legacy('jobsStore.listJobIdsForUser', () =>
+				jobsStore(this.env).listJobIdsForUser(input),
+			),
+		)
 	}
 
-	async listJobStorageIdsForUser(input: {
-		userId: string
-	}): Promise<Array<string>> {
-		return jobsStore(this.env).listJobStorageIdsForUser(input)
+	listJobStorageIdsForUser(input: { userId: string }): Promise<Array<string>> {
+		return runEdge(
+			legacy('jobsStore.listJobStorageIdsForUser', () =>
+				jobsStore(this.env).listJobStorageIdsForUser(input),
+			),
+		)
 	}
 
-	async listAllJobStorageOwners(): Promise<
+	listAllJobStorageOwners(): Promise<
 		Array<{ userId: string; storageId: string }>
 	> {
-		return jobsStore(this.env).listAllJobStorageOwners()
+		return runEdge(
+			legacy('jobsStore.listAllJobStorageOwners', () =>
+				jobsStore(this.env).listAllJobStorageOwners(),
+			),
+		)
 	}
 
-	async getJobInsights(): Promise<{ total: number; enabled: number }> {
-		return jobsStore(this.env).getJobInsights()
+	getJobInsights(): Promise<{ total: number; enabled: number }> {
+		return runEdge(
+			legacy('jobsStore.getJobInsights', () =>
+				jobsStore(this.env).getJobInsights(),
+			),
+		)
 	}
 
-	async purgeUserJobsData(input: { userId: string }): Promise<void> {
-		await jobsStore(this.env).purgeUserJobsData(input)
+	purgeUserJobsData(input: { userId: string }): Promise<void> {
+		return runEdge(
+			legacy('jobsStore.purgeUserJobsData', () =>
+				jobsStore(this.env).purgeUserJobsData(input),
+			),
+		)
 	}
 
-	async softDeleteJobsForUser(input: {
+	softDeleteJobsForUser(input: {
 		userId: string
 		deletedAt: string
 	}): Promise<number> {
-		return jobsStore(this.env).softDeleteJobsForUser(input)
+		return runEdge(
+			legacy('jobsStore.softDeleteJobsForUser', () =>
+				jobsStore(this.env).softDeleteJobsForUser(input),
+			),
+		)
 	}
 
-	async restoreJobsForUser(input: {
+	restoreJobsForUser(input: {
 		userId: string
 		deletedAt: string
 		restoredAt: string
 	}): Promise<number> {
-		return jobsStore(this.env).restoreJobsForUser(input)
+		return runEdge(
+			legacy('jobsStore.restoreJobsForUser', () =>
+				jobsStore(this.env).restoreJobsForUser(input),
+			),
+		)
 	}
 
-	async transferJobsOwner(input: {
+	transferJobsOwner(input: {
 		fromUserId: string
 		toUserId: string
 		jobs: Array<{ jobId: string; callerContextJson: string }>
 		updatedAt: string
 	}): Promise<{ transferred: number }> {
-		return jobsStore(this.env).transferJobsOwner(input)
+		return runEdge(
+			legacy('jobsStore.transferJobsOwner', () =>
+				jobsStore(this.env).transferJobsOwner(input),
+			),
+		)
 	}
 
-	async syncAlarm(input: {
+	syncAlarm(input: {
 		userId: OwnerId
 	}): Promise<{ ok: true; userId: string; nextRunAt: string | null }> {
-		return jobManagerStub(this.env, input.userId).syncAlarm({
-			userId: input.userId,
-			source: 'rpc',
-		})
+		return runEdge(
+			outbound(
+				'jobsService.syncAlarm',
+				() =>
+					jobManagerStub(this.env, input.userId).syncAlarm({
+						userId: input.userId,
+						source: 'rpc',
+					}),
+				{ timeout: Duration.infinity },
+			),
+		)
 	}
 
-	async getDebugState(input: {
-		userId: OwnerId
-	}): Promise<JobManagerDebugState> {
-		return jobManagerStub(this.env, input.userId).getDebugState(input)
+	getDebugState(input: { userId: OwnerId }): Promise<JobManagerDebugState> {
+		return runEdge(
+			outbound(
+				'jobsService.getDebugState',
+				() => jobManagerStub(this.env, input.userId).getDebugState(input),
+				{ timeout: Duration.infinity },
+			),
+		)
 	}
 
-	async exportUser(input: { userId: OwnerId }): Promise<JobManagerDebugState> {
-		return jobManagerStub(this.env, input.userId).exportUser(input)
+	exportUser(input: { userId: OwnerId }): Promise<JobManagerDebugState> {
+		return runEdge(
+			outbound(
+				'jobsService.exportUser',
+				() => jobManagerStub(this.env, input.userId).exportUser(input),
+				{ timeout: Duration.infinity },
+			),
+		)
 	}
 
 	/**
 	 * Account-deletion hook: removes every jobs-database row for the user and
 	 * purges the JobManager Durable Object storage (including its alarm).
 	 */
-	async purgeUser(input: {
+	purgeUser(input: {
 		userId: OwnerId
 	}): Promise<{ ok: true; userId: string; purged: boolean }> {
-		const trimmed = input.userId.trim()
-		if (!trimmed) {
-			throw new Error('Jobs purge requires a non-empty userId.')
-		}
-		// Purge has always named the JobManager with the trimmed id. An
-		// OwnerId from the caller is already trimmed; keep the trimmed bytes
-		// when a stored id has surrounding spaces.
-		const userId =
-			trimmed === input.userId ? input.userId : (trimmed as OwnerId)
-		await jobsStore(this.env).purgeUserJobsData({ userId })
-		await jobManagerStub(this.env, userId).purgeUser({ userId })
-		return { ok: true as const, userId, purged: true }
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const trimmed = input.userId.trim()
+				if (!trimmed) {
+					return yield* Effect.fail(
+						new Error('Jobs purge requires a non-empty userId.'),
+					)
+				}
+				// Purge has always named the JobManager with the trimmed id. An
+				// OwnerId from the caller is already trimmed; keep the trimmed bytes
+				// when a stored id has surrounding spaces.
+				const userId =
+					trimmed === input.userId ? input.userId : (trimmed as OwnerId)
+				yield* legacy('jobsStore.purgeUserJobsData', () =>
+					jobsStore(this.env).purgeUserJobsData({ userId }),
+				)
+				yield* outbound(
+					'jobsService.purgeUser',
+					() => jobManagerStub(this.env, userId).purgeUser({ userId }),
+					{ timeout: Duration.infinity },
+				)
+				return { ok: true as const, userId, purged: true }
+			}),
+		)
 	}
 
-	async runJobNow(input: {
+	runJobNow(input: {
 		userId: OwnerId
 		jobId: string
 		callerContext?: McpCallerContext | null
 		repoCheckPolicyOverride?: JobRepoCheckPolicy | null
 	}): Promise<Awaited<ReturnType<JobsHostContract['runJobNow']>>> {
-		return jobManagerStub(this.env, input.userId).runNow({
-			userId: input.userId,
-			jobId: input.jobId,
-			callerContext: input.callerContext ?? null,
-			repoCheckPolicyOverride: input.repoCheckPolicyOverride ?? null,
-		})
+		return runEdge(
+			outbound(
+				'jobsService.runNow',
+				() =>
+					jobManagerStub(this.env, input.userId).runNow({
+						userId: input.userId,
+						jobId: input.jobId,
+						callerContext: input.callerContext ?? null,
+						repoCheckPolicyOverride: input.repoCheckPolicyOverride ?? null,
+					}),
+				{ timeout: Duration.infinity },
+			),
+		)
 	}
 
-	async replayScheduledDispatchMessage(input: {
+	replayScheduledDispatchMessage(input: {
 		body: unknown
 	}): Promise<{ ok: true; lane: string }> {
-		const message = parseScheduledLaneMessage(input.body)
-		if (!message) {
-			throw new Error('The parked body is not a scheduled lane message.')
-		}
-		const queue = this.env.SCHEDULED_DISPATCH_QUEUE
-		if (!queue) {
-			throw new Error(
-				'SCHEDULED_DISPATCH_QUEUE is not bound in this environment.',
-			)
-		}
-		await queue.send(message)
-		return { ok: true as const, lane: message.lane }
+		return runEdge(
+			Effect.gen({ self: this }, function* () {
+				const message = parseScheduledLaneMessage(input.body)
+				if (!message) {
+					return yield* Effect.fail(
+						new Error('The parked body is not a scheduled lane message.'),
+					)
+				}
+				const queue = this.env.SCHEDULED_DISPATCH_QUEUE
+				if (!queue) {
+					return yield* Effect.fail(
+						new Error(
+							'SCHEDULED_DISPATCH_QUEUE is not bound in this environment.',
+						),
+					)
+				}
+				yield* outbound(
+					'jobsService.replayScheduledDispatchMessage',
+					() => queue.send(message),
+					{ timeout: Duration.infinity },
+				)
+				return { ok: true as const, lane: message.lane }
+			}),
+		)
 	}
 }

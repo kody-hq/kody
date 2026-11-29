@@ -1,3 +1,5 @@
+import type * as Effect from 'effect/Effect'
+import { runEdge } from '../../shared/src/effect/edge.ts'
 /**
  * The local half of the packageStorage() contract: a package app on the
  * built local Kody (real workers, local Durable Objects) runs the same steps
@@ -64,7 +66,7 @@ type Runtime = {
 	origin: string
 	apiToken: string
 	sessionCookie: string
-	close: () => Promise<void>
+	close: () => Effect.Effect<void, unknown>
 }
 
 let runtime: Runtime | null = null
@@ -77,9 +79,9 @@ before(async () => {
 		startDevRuntime: (input: {
 			stateDir: string
 			username: string
-		}) => Promise<Runtime>
+		}) => Effect.Effect<Runtime, unknown>
 	}
-	runtime = await mod.startDevRuntime({ stateDir, username })
+	runtime = await runEdge(mod.startDevRuntime({ stateDir, username }))
 	const saved = await fetch(`${runtime.origin}/v1/packages`, {
 		method: 'POST',
 		headers: {
@@ -92,7 +94,7 @@ before(async () => {
 })
 
 after(async () => {
-	await runtime?.close()
+	if (runtime) await runEdge(runtime.close())
 	if (stateDir) await rm(stateDir, { recursive: true, force: true })
 })
 

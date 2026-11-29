@@ -1,3 +1,6 @@
+// effect-edge: Worker fetch, scheduled, and queue handlers
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Sentry from '@sentry/cloudflare'
 import type { JobsWorkerEnv } from './env.ts'
 import { handleJobsHealthRequest } from './health.ts'
@@ -12,20 +15,25 @@ import { JobsService } from './service.ts'
 export { JobManager, JobsService }
 
 const handler = {
-	async fetch(request: Request, env: JobsWorkerEnv) {
-		const healthResponse = await handleJobsHealthRequest(request, env)
-		if (healthResponse) return healthResponse
-		return new Response('Not found', { status: 404 })
+	fetch(request: Request, env: JobsWorkerEnv) {
+		return runEdge(
+			handleJobsHealthRequest(request, env).pipe(
+				Effect.map(
+					(healthResponse) =>
+						healthResponse ?? new Response('Not found', { status: 404 }),
+				),
+			),
+		)
 	},
-	async scheduled(
+	scheduled(
 		controller: ScheduledController,
 		env: JobsWorkerEnv,
 		ctx: ExecutionContext,
 	) {
-		ctx.waitUntil(dispatchScheduledLanes({ controller, env }))
+		ctx.waitUntil(runEdge(dispatchScheduledLanes({ controller, env })))
 	},
-	async queue(batch: MessageBatch<unknown>, env: JobsWorkerEnv) {
-		await handleScheduledDispatchQueue(batch, env)
+	queue(batch: MessageBatch<unknown>, env: JobsWorkerEnv) {
+		return runEdge(handleScheduledDispatchQueue(batch, env))
 	},
 } satisfies ExportedHandler<JobsWorkerEnv>
 

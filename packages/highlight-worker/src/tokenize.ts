@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import { createHighlighter } from '@tanstack/highlight/core'
 import { css } from '@tanstack/highlight/languages/css'
 import { diff } from '@tanstack/highlight/languages/diff'
@@ -80,14 +81,13 @@ export function tokenizeSnippet(snippet: HighlightSnippet): HighlightedCode {
 	const alias = Object.hasOwn(aliases, primary) ? aliases[primary] : undefined
 	const lang = highlighter.normalizeLanguage(alias ?? primary)
 	if (lang === 'plaintext') return plainHighlightedCode(code, snippet.lang)
-	let result: ReturnType<typeof highlighter.tokenize>
-	try {
-		result = highlighter.tokenize(code, { lang })
-	} catch {
-		return plainHighlightedCode(code, snippet.lang)
-	}
+	const result = Result.try({
+		try: () => highlighter.tokenize(code, { lang }),
+		catch: () => undefined,
+	})
+	if (Result.isFailure(result)) return plainHighlightedCode(code, snippet.lang)
 	const lines: Array<Array<HighlightedSpan>> = [[]]
-	for (const token of result.tokens) {
+	for (const token of result.success.tokens) {
 		const parts = token.value.split('\n')
 		for (const [index, content] of parts.entries()) {
 			if (index > 0) lines.push([])

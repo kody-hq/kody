@@ -1,7 +1,7 @@
+import worker from './index.ts'
 import { expect, test } from 'vitest'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import {
-	handleApiEdgeRequest,
 	maxApiRequestBodyBytes,
 	maxPackageCheckUploadBytes,
 	minimumPackageCheckCliVersion,
@@ -41,7 +41,7 @@ function createEnv(
 
 test('health answers at the edge with the deployed commit', async () => {
 	const { env, forwarded } = createEnv()
-	const response = await handleApiEdgeRequest(
+	const response = await worker.fetch(
 		new Request('https://api.kody.test/health'),
 		env,
 	)
@@ -51,7 +51,7 @@ test('health answers at the edge with the deployed commit', async () => {
 
 test('forwards API routes with only safe headers and CORS on the response', async () => {
 	const { env, forwarded, limited } = createEnv()
-	const response = await handleApiEdgeRequest(
+	const response = await worker.fetch(
 		new Request('https://api.kody.test/v1/capability-proxy/call', {
 			method: 'POST',
 			headers: {
@@ -92,7 +92,7 @@ test('forwards API routes with only safe headers and CORS on the response', asyn
 test('forwards signed execution context requests with their ECP headers', async () => {
 	const { env, forwarded } = createEnv()
 	const signature = 'ec=ec_test, ts=1, n=nonce, s=sig'
-	const response = await handleApiEdgeRequest(
+	const response = await worker.fetch(
 		new Request('https://api.kody.test/v1/execution-contexts', {
 			method: 'POST',
 			headers: {
@@ -114,7 +114,7 @@ test('forwards signed execution context requests with their ECP headers', async 
 test('opaque OAuth bearers get a hashed per-credential rate-limit key', async () => {
 	const oauth = 'cli-oauth-access-token-not-kody-at'
 	const { env, forwarded, limited } = createEnv()
-	const response = await handleApiEdgeRequest(
+	const response = await worker.fetch(
 		new Request('https://api.kody.test/v1/capability-proxy/session', {
 			headers: {
 				Authorization: `Bearer ${oauth}`,
@@ -130,7 +130,7 @@ test('opaque OAuth bearers get a hashed per-credential rate-limit key', async ()
 	expect(limited.join()).not.toContain(oauth)
 
 	const tokenLimited = createEnv({ tokenAllowed: false })
-	const blocked = await handleApiEdgeRequest(
+	const blocked = await worker.fetch(
 		new Request('https://api.kody.test/v1/capability-proxy/session', {
 			headers: { Authorization: `Bearer ${oauth}` },
 		}),
@@ -142,7 +142,7 @@ test('opaque OAuth bearers get a hashed per-credential rate-limit key', async ()
 
 test('answers CORS preflight without forwarding', async () => {
 	const { env, forwarded } = createEnv()
-	const response = await handleApiEdgeRequest(
+	const response = await worker.fetch(
 		new Request('https://api.kody.test/v1/me', { method: 'OPTIONS' }),
 		env,
 	)
@@ -155,14 +155,14 @@ test('answers CORS preflight without forwarding', async () => {
 
 test('rejects unknown paths, oversize bodies, and rate-limited callers', async () => {
 	const { env, forwarded } = createEnv()
-	const unknown = await handleApiEdgeRequest(
+	const unknown = await worker.fetch(
 		new Request('https://api.kody.test/login'),
 		env,
 	)
 	expect(unknown.status).toBe(404)
 	expect(await unknown.json()).toMatchObject({ error: { code: 'not_found' } })
 
-	const oversize = await handleApiEdgeRequest(
+	const oversize = await worker.fetch(
 		new Request('https://api.kody.test/v1/memories', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
@@ -174,7 +174,7 @@ test('rejects unknown paths, oversize bodies, and rate-limited callers', async (
 	expect(forwarded).toHaveLength(0)
 
 	const ipLimited = createEnv({ ipAllowed: false })
-	const ipResponse = await handleApiEdgeRequest(
+	const ipResponse = await worker.fetch(
 		new Request('https://api.kody.test/v1/me', {
 			headers: { 'CF-Connecting-IP': '203.0.113.9' },
 		}),
@@ -190,7 +190,7 @@ test('rejects unknown paths, oversize bodies, and rate-limited callers', async (
 	})
 
 	const tokenLimited = createEnv({ tokenAllowed: false })
-	const tokenResponse = await handleApiEdgeRequest(
+	const tokenResponse = await worker.fetch(
 		new Request('https://api.kody.test/v1/me', {
 			headers: { Authorization: `Bearer ${token}` },
 		}),
@@ -209,7 +209,7 @@ test('reports origin failures with the error envelope', async () => {
 			},
 		} as unknown as Fetcher,
 	}
-	const response = await handleApiEdgeRequest(
+	const response = await worker.fetch(
 		new Request('https://api.kody.test/openapi.json'),
 		env,
 	)
@@ -240,7 +240,7 @@ test('names an origin memory or CPU limit and echoes the ray id as the request i
 			},
 		} as unknown as Fetcher,
 	}
-	const response = await handleApiEdgeRequest(
+	const response = await worker.fetch(
 		new Request('https://api.kody.test/v1/memories', {
 			method: 'POST',
 			headers: {
@@ -325,7 +325,7 @@ test('a package check upload streams to staging and origin never receives the tr
 			max_bytes: maxPackageCheckUploadBytes,
 		}),
 	)
-	const response = await handleApiEdgeRequest(uploadRequest(tree), env)
+	const response = await worker.fetch(uploadRequest(tree), env)
 	expect(response.status).toBe(201)
 	expect(await response.json()).toEqual({ upload_id: 'pcu_1' })
 	expect(stored.get('package-runs/uploads/user-1/pcu_1.json')).toBe(tree)
@@ -341,7 +341,7 @@ test('a package check upload is refused before staging when origin refuses the c
 	const denied = uploadEnv(
 		Response.json({ error: { code: 'unauthorized' } }, { status: 401 }),
 	)
-	const unauthorized = await handleApiEdgeRequest(
+	const unauthorized = await worker.fetch(
 		uploadRequest('{"files":{}}'),
 		denied.env,
 	)
@@ -349,7 +349,7 @@ test('a package check upload is refused before staging when origin refuses the c
 	expect(denied.stored.size).toBe(0)
 
 	const sized = uploadEnv(Response.json({ upload_id: 'x', object_key: 'k' }))
-	const tooLarge = await handleApiEdgeRequest(
+	const tooLarge = await worker.fetch(
 		uploadRequest('{}', {
 			'Content-Length': String(maxPackageCheckUploadBytes + 1),
 		}),
@@ -360,7 +360,7 @@ test('a package check upload is refused before staging when origin refuses the c
 		'https://api.kody.test/v1/packages/check-uploads',
 		{ method: 'POST', headers: { Authorization: `Bearer ${token}` } },
 	)
-	expect((await handleApiEdgeRequest(noLength, sized.env)).status).toBe(411)
+	expect((await worker.fetch(noLength, sized.env)).status).toBe(411)
 	expect(sized.forwarded).toHaveLength(0)
 	expect(sized.stored.size).toBe(0)
 })
@@ -371,10 +371,7 @@ test('a package check upload that does not arrive in full is reported, not ackno
 		Response.json({ upload_id: 'pcu_1', object_key: 'k' }),
 		{ fail: true },
 	)
-	const response = await handleApiEdgeRequest(
-		uploadRequest('{"files":{}}'),
-		env,
-	)
+	const response = await worker.fetch(uploadRequest('{"files":{}}'), env)
 	expect(response.status).toBe(400)
 	expect(await response.json()).toMatchObject({
 		error: { code: 'invalid_request' },
@@ -383,7 +380,7 @@ test('a package check upload that does not arrive in full is reported, not ackno
 
 test('an older CLI sending the tree to packageCheck gets upgrade_required without reaching origin', async () => {
 	const { env, forwarded } = createEnv()
-	const response = await handleApiEdgeRequest(
+	const response = await worker.fetch(
 		new Request('https://api.kody.test/v1/packages/check', {
 			method: 'POST',
 			headers: {
@@ -409,7 +406,7 @@ test('an older CLI sending the tree to packageCheck gets upgrade_required withou
 	expect(forwarded).toHaveLength(0)
 
 	// The new call shape is small and goes through.
-	const dispatched = await handleApiEdgeRequest(
+	const dispatched = await worker.fetch(
 		new Request('https://api.kody.test/v1/packages/check', {
 			method: 'POST',
 			headers: {
@@ -438,7 +435,7 @@ test('names the execute run that had started when origin died, instead of inviti
 				},
 			} as unknown as ApiWorkerEnv['KODY_API'],
 		}
-		const response = await handleApiEdgeRequest(
+		const response = await worker.fetch(
 			new Request('https://api.kody.test/v1/execute', {
 				method: 'POST',
 				headers: {
@@ -488,7 +485,7 @@ test('names the execute run that had started when origin died, instead of inviti
 test('gateway-fetch streams the body past the JSON cap and forwards hop headers', async () => {
 	const { env, forwarded } = createEnv()
 	const body = 'x'.repeat(maxApiRequestBodyBytes + 1)
-	const response = await handleApiEdgeRequest(
+	const response = await worker.fetch(
 		new Request('https://api.kody.test/v1/capability-proxy/gateway-fetch', {
 			method: 'POST',
 			headers: {
@@ -528,7 +525,7 @@ test('gateway-fetch streams the body past the JSON cap and forwards hop headers'
 
 test('gateway-fetch rejects a declared body over the Worker upload limit', async () => {
 	const { env, forwarded } = createEnv()
-	const oversize = await handleApiEdgeRequest(
+	const oversize = await worker.fetch(
 		new Request('https://api.kody.test/v1/capability-proxy/gateway-fetch', {
 			method: 'POST',
 			headers: {
@@ -557,7 +554,7 @@ test('gateway-fetch rejects a declared body over the Worker upload limit', async
 
 test('execution context connect forwards the WebSocket upgrade to origin', async () => {
 	const { env, forwarded, limited } = createEnv()
-	const response = await handleApiEdgeRequest(
+	const response = await worker.fetch(
 		new Request(
 			'https://api.kody.test/v1/execution-contexts/connect?ticket=ec_test.abc',
 			{
@@ -587,7 +584,7 @@ test('execution context connect forwards the WebSocket upgrade to origin', async
 
 test('execution context connect is rate limited per context and IP', async () => {
 	const { env, forwarded } = createEnv({ ipAllowed: false })
-	const response = await handleApiEdgeRequest(
+	const response = await worker.fetch(
 		new Request(
 			'https://api.kody.test/v1/execution-contexts/connect?ticket=ec_test.abc',
 			{ headers: { Upgrade: 'websocket' } },

@@ -1,6 +1,13 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as Sentry from '@sentry/cloudflare'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
-import { runD1WithRetry } from '@kody-internal/shared/d1-retry.ts'
 import {
 	advanceStuckSkippedJobNextRunAt,
 	listSilentlyOverdueJobRowsPage,
@@ -13,10 +20,8 @@ import type { JobsWorkerEnv } from './env.ts'
 import { jobManagerStub } from './manager.ts'
 import { getWorkerStateValue, putWorkerStateValue } from './store.ts'
 import { reportConsumerWarning } from './consumer-errors.ts'
-import {
-	outboundTimeoutMs,
-	withDeadline,
-} from '@kody-internal/shared/with-deadline.ts'
+import { DeadlineExceededError } from '@kody-internal/shared/with-deadline.ts'
+import { withJobsD1Retry } from './d1-retry.ts'
 
 /**
  * Platform cron that detects enabled recurring jobs that should already have
@@ -71,74 +76,66 @@ const jobManagerSyncConcurrency = 5
  */
 const jobManagerSyncBudgetMs = 5 * 60 * 1_000
 
-async function syncUserAlarms(input: {
-	env: JobsWorkerEnv
-	userIds: ReadonlyArray<OwnerId>
-}): Promise<{ synced: number; failed: number; skippedBudget: number }> {
-	const startedAt = Date.now()
-	let synced = 0
-	let failed = 0
-	let next = 0
-	const lane = async () => {
-		while (
-			next < input.userIds.length &&
-			Date.now() - startedAt < jobManagerSyncBudgetMs
-		) {
-			const userId = input.userIds[next]!
-			next += 1
-			try {
-				await withDeadline(
-					{
-						label: 'job watchdog: JobManager syncAlarm',
-						timeoutMs: jobManagerSyncTimeoutMs,
-					},
-					() => jobManagerStub(input.env, userId).syncAlarm({ userId }),
+const syncUserAlarms = Effect.fn('jobsWatchdog.syncUserAlarms')(
+	function* (input: { env: JobsWorkerEnv; userIds: ReadonlyArray<OwnerId> }) {
+		const startedAt = yield* Clock.currentTimeMillis
+		let synced = 0
+		let failed = 0
+		let next = 0
+		const lane = Effect.fn('jobsWatchdog.syncLane')(function* () {
+			while (
+				next < input.userIds.length &&
+				(yield* Clock.currentTimeMillis) - startedAt < jobManagerSyncBudgetMs
+			) {
+				const userId = input.userIds[next]!
+				next += 1
+				const label = 'job watchdog: JobManager syncAlarm'
+				const result = yield* Effect.result(
+					outbound(
+						label,
+						// oxlint-disable-next-line kody-custom/require-outbound-deadline -- outbound applies jobManagerSyncTimeoutMs.
+						() => jobManagerStub(input.env, userId).syncAlarm({ userId }),
+						{ timeout: jobManagerSyncTimeoutMs },
+					),
 				)
-				synced += 1
-				logJobSchedulerEvent({
-					event: 'watchdog_sync_alarm',
-					userId,
-					reason: 'silently_overdue_or_stuck_skipped',
-				})
-			} catch (error) {
-				failed += 1
-				reportConsumerWarning('job-schedule-watchdog-sync-failed', {
-					userId,
-					error: error instanceof Error ? error.message : String(error),
-				})
+				if (Result.isSuccess(result)) {
+					synced += 1
+					logJobSchedulerEvent({
+						event: 'watchdog_sync_alarm',
+						userId,
+						reason: 'silently_overdue_or_stuck_skipped',
+					})
+				} else {
+					const error =
+						result.failure.reason === 'timeout'
+							? new DeadlineExceededError(label, jobManagerSyncTimeoutMs)
+							: outboundCause(result.failure)
+					failed += 1
+					reportConsumerWarning('job-schedule-watchdog-sync-failed', {
+						userId,
+						error: error instanceof Error ? error.message : String(error),
+					})
+				}
 			}
-		}
-	}
-	const lanes = Math.min(jobManagerSyncConcurrency, input.userIds.length)
-	await Promise.all(Array.from({ length: lanes }, lane))
-	return { synced, failed, skippedBudget: input.userIds.length - next }
-}
+		})
+		const lanes = Math.min(jobManagerSyncConcurrency, input.userIds.length)
+		yield* Effect.forEach(Array.from({ length: lanes }), () => lane(), {
+			concurrency: jobManagerSyncConcurrency,
+			discard: true,
+		})
+		return { synced, failed, skippedBudget: input.userIds.length - next }
+	},
+)
 
-const d1Deadline = (label: string) => ({
-	label: `job watchdog: ${label}`,
-	timeoutMs: outboundTimeoutMs.d1,
-})
-
-async function readAlertCooldownActive(input: {
-	env: JobsWorkerEnv
-	now: Date
-}): Promise<boolean> {
-	try {
-		const lastSentRaw = await runD1WithRetry(() =>
-			withDeadline(d1Deadline('read alert cooldown'), () =>
-				getWorkerStateValue(
-					input.env.JOBS_DB,
-					jobScheduleWatchdogAlertStateKey,
-				),
-			),
-		)
-		const lastSentMs = lastSentRaw ? Number(lastSentRaw) : NaN
-		return (
-			Number.isFinite(lastSentMs) &&
-			input.now.getTime() - lastSentMs <
-				jobScheduleWatchdogAlertCooldownMinutes * 60_000
-		)
-	} catch (error) {
+const readAlertCooldownActive = Effect.fn(
+	'jobsWatchdog.readAlertCooldownActive',
+)(function* (input: { env: JobsWorkerEnv; now: Date }) {
+	const result = yield* Effect.result(
+		// oxlint-disable-next-line kody-custom/require-outbound-deadline -- The store applies the D1 deadline and retry schedule.
+		getWorkerStateValue(input.env.JOBS_DB, jobScheduleWatchdogAlertStateKey),
+	)
+	if (Result.isFailure(result)) {
+		const error = result.failure
 		// Fail open: a missed cooldown costs a duplicate alert, a thrown one
 		// costs the alert.
 		reportConsumerWarning('job-schedule-watchdog-cooldown-read-failed', {
@@ -146,40 +143,51 @@ async function readAlertCooldownActive(input: {
 		})
 		return false
 	}
-}
+	const lastSentMs = result.success ? Number(result.success) : NaN
+	return (
+		Number.isFinite(lastSentMs) &&
+		input.now.getTime() - lastSentMs <
+			jobScheduleWatchdogAlertCooldownMinutes * 60_000
+	)
+})
 
-async function collectPagedJobRows(input: {
-	page: (afterId: string | null) => Promise<Array<JobRow>>
-}): Promise<{ rows: Array<JobRow>; truncated: boolean }> {
-	const rows: Array<JobRow> = []
-	let afterId: string | null = null
-	while (true) {
-		const page = await runD1WithRetry(() =>
-			withDeadline(d1Deadline('scan page'), () => input.page(afterId)),
-		)
-		if (page.length === 0) break
-		rows.push(...page)
-		if (page.length < jobScheduleWatchdogPageSize) {
-			return { rows, truncated: false }
-		}
-		if (rows.length >= jobScheduleWatchdogMaxRowsPerTick) {
-			return {
-				rows: rows.slice(0, jobScheduleWatchdogMaxRowsPerTick),
-				truncated: true,
+const collectPagedJobRows = Effect.fn('jobsWatchdog.collectPagedJobRows')(
+	function* (input: {
+		page: (afterId: string | null) => Effect.Effect<Array<JobRow>, unknown>
+	}) {
+		const rows: Array<JobRow> = []
+		let afterId: string | null = null
+		while (true) {
+			const page: Array<JobRow> = yield* withJobsD1Retry(
+				'job watchdog: scan page',
+				input.page(afterId),
+			)
+			if (page.length === 0) break
+			rows.push(...page)
+			if (page.length < jobScheduleWatchdogPageSize) {
+				return { rows, truncated: false }
 			}
+			if (rows.length >= jobScheduleWatchdogMaxRowsPerTick) {
+				return {
+					rows: rows.slice(0, jobScheduleWatchdogMaxRowsPerTick),
+					truncated: true,
+				}
+			}
+			afterId = page[page.length - 1]!.id
 		}
-		afterId = page[page.length - 1]!.id
-	}
-	return { rows, truncated: false }
-}
+		return { rows, truncated: false }
+	},
+)
 
-async function maybeCaptureWatchdogAlert(input: {
+const maybeCaptureWatchdogAlert = Effect.fn(
+	'jobsWatchdog.maybeCaptureWatchdogAlert',
+)(function* (input: {
 	env: JobsWorkerEnv
 	now: Date
 	result: Omit<JobScheduleWatchdogResult, 'alerted'>
 	overdueSample: Array<JobRow>
 	stuckSample: Array<JobRow>
-}): Promise<boolean> {
+}) {
 	if (
 		input.result.overdueJobCount === 0 &&
 		input.result.stuckSkippedJobCount === 0
@@ -189,19 +197,18 @@ async function maybeCaptureWatchdogAlert(input: {
 
 	// Cooldown lives in the jobs D1 (jobs_worker_state), replacing the main
 	// worker's BUNDLE_ARTIFACTS_KV cooldown key from before the extraction.
-	const alerted = !(await readAlertCooldownActive(input))
+	const alerted = !(yield* readAlertCooldownActive(input))
 	if (alerted) {
-		try {
-			await runD1WithRetry(() =>
-				withDeadline(d1Deadline('write alert cooldown'), () =>
-					putWorkerStateValue(
-						input.env.JOBS_DB,
-						jobScheduleWatchdogAlertStateKey,
-						String(input.now.getTime()),
-					),
-				),
-			)
-		} catch (error) {
+		const written = yield* Effect.result(
+			// oxlint-disable-next-line kody-custom/require-outbound-deadline -- The store applies the D1 deadline and retry schedule.
+			putWorkerStateValue(
+				input.env.JOBS_DB,
+				jobScheduleWatchdogAlertStateKey,
+				String(input.now.getTime()),
+			),
+		)
+		if (Result.isFailure(written)) {
+			const error = written.failure
 			reportConsumerWarning('job-schedule-watchdog-cooldown-write-failed', {
 				error: error instanceof Error ? error.message : String(error),
 			})
@@ -225,7 +232,7 @@ async function maybeCaptureWatchdogAlert(input: {
 		})
 	}
 	return alerted
-}
+})
 
 /**
  * Scan silently overdue and stuck-skipped jobs, repair stuck fences, and
@@ -234,32 +241,38 @@ async function maybeCaptureWatchdogAlert(input: {
  * accumulation and Sentry cooldown live in this module; cadence is
  * `shouldRunJobScheduleWatchdogCron` (every 15 minutes).
  */
-export async function runJobScheduleWatchdogTick(input: {
+export const runJobScheduleWatchdogTick = Effect.fn(
+	'jobsWatchdog.runJobScheduleWatchdogTick',
+)(function* (input: {
 	env: JobsWorkerEnv
 	now?: Date
-}): Promise<JobScheduleWatchdogResult> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<JobScheduleWatchdogResult, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const nowIso = now.toISOString()
 	const overdueBeforeIso = new Date(
 		now.getTime() - jobScheduleWatchdogGraceMs,
 	).toISOString()
 
-	const overduePage = await collectPagedJobRows({
+	const overduePage = yield* collectPagedJobRows({
 		page: (afterId) =>
-			listSilentlyOverdueJobRowsPage(input.env.JOBS_DB, {
-				overdueBeforeIso,
-				nowIso,
-				afterId,
-				limit: jobScheduleWatchdogPageSize,
-			}),
+			legacy('listSilentlyOverdueJobRowsPage', () =>
+				listSilentlyOverdueJobRowsPage(input.env.JOBS_DB, {
+					overdueBeforeIso,
+					nowIso,
+					afterId,
+					limit: jobScheduleWatchdogPageSize,
+				}),
+			),
 	})
-	const stuckPage = await collectPagedJobRows({
+	const stuckPage = yield* collectPagedJobRows({
 		page: (afterId) =>
-			listStuckSkippedJobRowsPage(input.env.JOBS_DB, {
-				nowIso,
-				afterId,
-				limit: jobScheduleWatchdogPageSize,
-			}),
+			legacy('listStuckSkippedJobRowsPage', () =>
+				listStuckSkippedJobRowsPage(input.env.JOBS_DB, {
+					nowIso,
+					afterId,
+					limit: jobScheduleWatchdogPageSize,
+				}),
+			),
 	})
 	const overdueRows = overduePage.rows
 	const stuckRows = stuckPage.rows
@@ -275,46 +288,52 @@ export async function runJobScheduleWatchdogTick(input: {
 	}
 
 	for (const row of stuckRows) {
-		try {
-			// Advance from the stuck occurrence, not wall clock, so late repair
-			// cannot skip intermediate firings (at-most-one catch-up per pass).
-			const nextRunAt = computeNextRunAt({
-				schedule: row.record.schedule,
-				timezone: row.record.timezone,
-				from: row.next_run_at,
-			})
-			// The pre-extraction watchdog wrapped this in the main worker's
-			// account write lease. Account deletion now serializes through
-			// JobsService.purgeUser (which deletes every row for the user), so a
-			// stuck-fence advance racing a purge at worst repairs a row that is
-			// deleted moments later.
-			const repaired = await runD1WithRetry(() =>
-				withDeadline(d1Deadline('advance stuck job'), () =>
-					advanceStuckSkippedJobNextRunAt({
-						db: input.env.JOBS_DB,
-						userId: row.user_id,
-						jobId: row.id,
-						nextRunAt,
-						updatedAt: nowIso,
-					}),
-				),
-			)
-			if (repaired) {
-				repairedStuckJobCount += 1
-				logJobSchedulerEvent({
-					event: 'watchdog_repaired_stuck_skipped_job',
-					userId: row.user_id,
-					jobId: row.id,
-					scheduleType: row.record.schedule.type,
-					nextRunAt,
-					reason: 'last_completed_equals_occurrence',
+		const repair = yield* Effect.result(
+			Effect.gen(function* () {
+				// Advance from the stuck occurrence, so late repair cannot skip
+				// intermediate firings (at-most-one catch-up per pass).
+				const nextRunAt = yield* Effect.try({
+					try: () =>
+						computeNextRunAt({
+							schedule: row.record.schedule,
+							timezone: row.record.timezone,
+							from: row.next_run_at,
+						}),
+					catch: (error) => error,
 				})
-			}
-		} catch (error) {
+				// JobsService.purgeUser deletes every row for the user. A stuck-fence
+				// advance racing a purge at worst repairs a row deleted moments later.
+				const repaired = yield* withJobsD1Retry(
+					'job watchdog: advance stuck job',
+					legacy('advanceStuckSkippedJobNextRunAt', () =>
+						advanceStuckSkippedJobNextRunAt({
+							db: input.env.JOBS_DB,
+							userId: row.user_id,
+							jobId: row.id,
+							nextRunAt,
+							updatedAt: nowIso,
+						}),
+					),
+				)
+				return { repaired, nextRunAt }
+			}),
+		)
+		if (Result.isFailure(repair)) {
+			const error = repair.failure
 			reportConsumerWarning('job-schedule-watchdog-repair-failed', {
 				jobId: row.id,
 				userId: row.user_id,
 				error: error instanceof Error ? error.message : String(error),
+			})
+		} else if (repair.success.repaired) {
+			repairedStuckJobCount += 1
+			logJobSchedulerEvent({
+				event: 'watchdog_repaired_stuck_skipped_job',
+				userId: row.user_id,
+				jobId: row.id,
+				scheduleType: row.record.schedule.type,
+				nextRunAt: repair.success.nextRunAt,
+				reason: 'last_completed_equals_occurrence',
 			})
 		}
 	}
@@ -327,7 +346,7 @@ export async function runJobScheduleWatchdogTick(input: {
 			a.localeCompare(b),
 	)
 	const usersToSync = userIds.slice(0, jobScheduleWatchdogMaxUsersPerTick)
-	const syncOutcome = await syncUserAlarms({
+	const syncOutcome = yield* syncUserAlarms({
 		env: input.env,
 		userIds: usersToSync,
 	})
@@ -345,7 +364,7 @@ export async function runJobScheduleWatchdogTick(input: {
 		usersSkippedCap,
 		scanTruncated,
 	}
-	const alerted = await maybeCaptureWatchdogAlert({
+	const alerted = yield* maybeCaptureWatchdogAlert({
 		env: input.env,
 		now,
 		result: baseResult,
@@ -357,4 +376,4 @@ export async function runJobScheduleWatchdogTick(input: {
 		...baseResult,
 		alerted,
 	}
-}
+})

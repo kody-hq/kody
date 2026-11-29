@@ -1,3 +1,12 @@
+// effect-edge: Worker and Durable Object fetch and storage initialization callbacks
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers'
 import {
 	isRepoPushQueueSourceId,
@@ -26,23 +35,46 @@ export function createDurableObjectPushQueueStore(
 	storage: DurableObjectStorage,
 ): RepoPushQueueStore {
 	return {
-		async putChunk(entryId, index, bytes) {
-			await storage.put(chunkKey(entryId, index), bytes)
-		},
-		async getChunk(entryId, index) {
-			return await storage.get<Uint8Array>(chunkKey(entryId, index))
-		},
-		async deleteEntry(entryId, chunkCount) {
-			const keys = Array.from({ length: chunkCount }, (_, index) =>
-				chunkKey(entryId, index),
+		putChunk(entryId, index, bytes) {
+			return outbound(
+				'repoPushQueue.putChunk',
+				() => storage.put(chunkKey(entryId, index), bytes),
+				{
+					// Landing times out separately and must await any outstanding write.
+					timeout: Duration.infinity,
+				},
 			)
-			// storage.delete accepts at most 128 keys per call.
-			for (let start = 0; start < keys.length; start += 128) {
-				await storage.delete(keys.slice(start, start + 128))
-			}
 		},
-		async sync() {
-			await storage.sync()
+		getChunk(entryId, index) {
+			return outbound(
+				'repoPushQueue.getChunk',
+				() => storage.get<Uint8Array>(chunkKey(entryId, index)),
+				{
+					timeout: Duration.infinity,
+				},
+			)
+		},
+		deleteEntry: Effect.fn('repoPushQueue.deleteEntry')(
+			function* (entryId, chunkCount) {
+				const keys = Array.from({ length: chunkCount }, (_, index) =>
+					chunkKey(entryId, index),
+				)
+				// storage.delete accepts at most 128 keys per call.
+				for (let start = 0; start < keys.length; start += 128) {
+					yield* outbound(
+						'repoPushQueue.deleteChunks',
+						() => storage.delete(keys.slice(start, start + 128)),
+						{
+							timeout: Duration.infinity,
+						},
+					)
+				}
+			},
+		),
+		sync() {
+			return outbound('repoPushQueue.syncChunks', () => storage.sync(), {
+				timeout: Duration.infinity,
+			})
 		},
 	}
 }
@@ -71,20 +103,24 @@ export class RepoPushQueueV1 extends DurableObject<PushQueueWorkerEnv> {
 		})
 		// A fresh instance has no live waiters or tokens, so anything stored
 		// belongs to a replaced instance whose callers already got a 503.
-		void ctx.blockConcurrencyWhile(async () => {
-			await ctx.storage.deleteAll()
-		})
+		void ctx.blockConcurrencyWhile(() =>
+			runEdge(
+				outbound('repoPushQueue.resetStorage', () => ctx.storage.deleteAll(), {
+					timeout: Duration.infinity,
+				}),
+			),
+		)
 	}
 
-	override async fetch(request: Request): Promise<Response> {
-		return this.#queue.handle(request)
+	override fetch(request: Request): Promise<Response> {
+		return runEdge(this.#queue.handle(request))
 	}
 }
 
-export async function routeToRepoPushQueue(
+export const routeToRepoPushQueue = Effect.fn('repoPushQueue.route')(function* (
 	request: Request,
 	namespace: DurableObjectNamespace,
-): Promise<Response> {
+) {
 	const url = new URL(request.url)
 	if (request.method !== 'POST' || url.pathname !== repoPushQueueV1Path) {
 		return new Response('Not found', { status: 404 })
@@ -96,20 +132,30 @@ export async function routeToRepoPushQueue(
 	if (!request.headers.get('Authorization')) {
 		return new Response('Missing Artifacts credentials.', { status: 401 })
 	}
-	try {
-		const stub = namespace.get(namespace.idFromName(sourceId))
-		return await stub.fetch(request)
-	} catch (error) {
-		console.error(
-			JSON.stringify({
-				message: 'repo-push-queue-stub-failed',
-				sourceId,
-				error: error instanceof Error ? error.message : String(error),
-			}),
-		)
-		return repoPushQueueRetryResponse('unavailable')
-	}
-}
+	const response = yield* Effect.result(
+		outbound(
+			'repoPushQueue.forwardToQueue',
+			() => {
+				const stub = namespace.get(namespace.idFromName(sourceId))
+				return stub.fetch(request)
+			},
+			{
+				// The per-repo queue owns the arrival and exchange deadlines.
+				timeout: Duration.infinity,
+			},
+		),
+	)
+	if (Result.isSuccess(response)) return response.success
+	const error = outboundCause(response.failure)
+	console.error(
+		JSON.stringify({
+			message: 'repo-push-queue-stub-failed',
+			sourceId,
+			error: error instanceof Error ? error.message : String(error),
+		}),
+	)
+	return repoPushQueueRetryResponse('unavailable')
+})
 
 /**
  * Service-binding-only entrypoint (origin `REPO_PUSH_QUEUE`). Named
@@ -117,8 +163,8 @@ export async function routeToRepoPushQueue(
  * export only serves `/health`.
  */
 export class RepoPushQueueGateway extends WorkerEntrypoint<PushQueueWorkerEnv> {
-	override async fetch(request: Request): Promise<Response> {
-		return routeToRepoPushQueue(request, this.env.REPO_PUSH_QUEUE_V1)
+	override fetch(request: Request): Promise<Response> {
+		return runEdge(routeToRepoPushQueue(request, this.env.REPO_PUSH_QUEUE_V1))
 	}
 }
 
@@ -138,6 +184,8 @@ export function handlePushQueueHealthRequest(
 
 export default {
 	fetch(request: Request, env: PushQueueWorkerEnv) {
-		return handlePushQueueHealthRequest(request, env)
+		return runEdge(
+			Effect.sync(() => handlePushQueueHealthRequest(request, env)),
+		)
 	},
 } satisfies ExportedHandler<PushQueueWorkerEnv>
