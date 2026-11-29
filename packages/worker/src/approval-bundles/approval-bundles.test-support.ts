@@ -84,7 +84,9 @@ export async function setupApprovalBundleFixture(input: {
 	)
 	if (!created.ok) throw new Error(created.error)
 	const acme = await db
-		.prepare(`SELECT id FROM orgs WHERE slug = 'acme-clients'`)
+		.prepare(
+			`SELECT id FROM orgs WHERE slug = 'acme-clients' AND deleted_at IS NULL`,
+		)
 		.first<{ id: string }>()
 	const acmeId = ownerIdFromStored(acme!.id)
 	await db
@@ -113,8 +115,8 @@ export async function setupApprovalBundleFixture(input: {
 		const row = await db
 			.prepare(
 				`UPDATE secret_entries SET provider = ?, allowed_hosts = '["api.example.com"]'
-				WHERE name = ? AND bucket_id IN (
-					SELECT id FROM secret_buckets WHERE user_id = ? AND scope = 'user'
+				WHERE name = ? AND deleted_at IS NULL AND bucket_id IN (
+					SELECT id FROM secret_buckets WHERE user_id = ? AND scope = 'user' AND deleted_at IS NULL
 				) RETURNING id`,
 			)
 			.bind(provider, name, acmeId)

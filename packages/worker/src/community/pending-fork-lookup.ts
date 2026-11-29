@@ -1,3 +1,9 @@
+/**
+ * soft-delete-read-filter: opt-out
+ * The pending-fork lookup intentionally matches saved_packages rows whether or
+ * not they are soft-deleted: any row means the fork was published before, so
+ * it is not pending.
+ */
 import * as Effect from 'effect/Effect'
 import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { communityForkSelectColumns, mapCommunityForkRow } from './repo.ts'
