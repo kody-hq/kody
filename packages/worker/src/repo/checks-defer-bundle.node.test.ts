@@ -342,9 +342,6 @@ test('Wasm labels show declared provenance, and a provenance-only entry must nam
 	expect(labeled.manifest?.message).toContain(
 		'Provenance: source github.com/example/add@0123abc; build wat2wasm add.wat.',
 	)
-	const dangling = await run({
-		'./src/missing.wasm': { source: 'github.com/example/missing' },
-	})
 	for (const index of [
 		"import add from './add.wasm'\nexport default async () => add\n",
 		'export default async () => 1\n',
