@@ -16,8 +16,10 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import {
 	forgetPackageAppRunsAs,
 	loadPackageAppRunsAs,
+	packageAppProfileIsCurrent,
 	packageAppRunsAsUnavailableMessages,
 	recordPackageAppPublisher,
+	recordPackageAppPublisherUnknown,
 	setPackageAppRunsAsPerson,
 } from './package-app-authority.ts'
 import {
@@ -37,6 +39,22 @@ vi.mock('#worker/profiles/flag.ts', () => ({
 		flag.enabled && !flag.off.has(personId),
 }))
 
+const savedApp = vi.hoisted(() => ({ hasApp: false }))
+
+vi.mock('#worker/package-registry/repo.ts', async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import('#worker/package-registry/repo.ts')>()
+	return {
+		...actual,
+		getSavedPackageById: async (
+			...args: Parameters<typeof actual.getSavedPackageById>
+		) =>
+			savedApp.hasApp
+				? { hasApp: true }
+				: await actual.getSavedPackageById(...args),
+	}
+})
+
 vi.mock(
 	'#worker/test-support/apply-all-migrations.ts',
 	async (importOriginal) =>
@@ -50,6 +68,7 @@ const now = '2026-11-28T08:00:00.000Z'
 async function setup() {
 	flag.enabled = true
 	flag.off.clear()
+	savedApp.hasApp = false
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const db = createD1FromSqlite(sqlite)
@@ -243,6 +262,21 @@ test("the publisher's flag decides, not the chosen person's", async () => {
 	})
 	if (runsAs.status !== 'ready') throw new Error('expected ready')
 	expect(runsAs.request.credential.profileId ?? null).toBeNull()
+})
+
+test('publishing the live commit again reconciles once an unattributed publish forgot the publisher', async () => {
+	const t = await setup()
+	savedApp.hasApp = true
+	await t.publishAs(t.owner)
+	const input = {
+		db: t.db,
+		scope: t.scope,
+		personId: t.owner,
+		commit: 'commit-1',
+	}
+	expect(await packageAppProfileIsCurrent(input)).toBe(true)
+	await recordPackageAppPublisherUnknown({ db: t.db, scope: t.scope })
+	expect(await packageAppProfileIsCurrent(input)).toBe(false)
 })
 
 test('with no known publisher the app fails closed instead of running as a chosen person', async () => {
