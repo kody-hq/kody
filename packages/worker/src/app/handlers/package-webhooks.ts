@@ -203,9 +203,10 @@ export async function removeOrphanedPackageWebhookEndpoint(input: {
 		const payload: PackageWebhooksActionPayload = { ok: true }
 		return operationResult(payload)
 	} catch (error) {
-		await audit('failure', error instanceof Error ? error.message : failure)
+		const detail = error instanceof Error ? error.message : failure
+		await audit('failure', detail)
 		if (isMcpCallerError(error)) {
-			return operationResult({ ok: false, error: error.message }, 400)
+			return operationResult({ ok: false, error: detail }, 400)
 		}
 		console.error('package webhook endpoint removal failed', {
 			packageKodyId,
