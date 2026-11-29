@@ -1,5 +1,5 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 
 export function mapWithConcurrency<T, R>(
 	items: ReadonlyArray<T>,
@@ -11,7 +11,14 @@ export function mapWithConcurrency<T, R>(
 	if (!Number.isFinite(limit)) return Effect.sync(() => results.slice())
 	return Effect.forEach(
 		items,
-		(item) => legacy('mapWithConcurrency.mapper', () => mapper(item)),
+		(item) =>
+			withDeadline(
+				{
+					label: 'mapWithConcurrency.mapper',
+					timeoutMs: Number.POSITIVE_INFINITY,
+				},
+				() => mapper(item),
+			),
 		{ concurrency: limit },
 	)
 }

@@ -1,5 +1,5 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import * as Result from 'effect/Result'
 import {
 	errorCauseChainIncludes,
@@ -99,8 +99,11 @@ export const runWithTransientDurableObjectResetRetry = Effect.fn(
 	let lastError: unknown
 	for (let attempt = 1; attempt <= maxAttempts; attempt++) {
 		if (input.signal?.aborted) return yield* Effect.fail(abortError())
-		const attemptResult = yield* legacy(
-			'durableObjectResetRetry.operation',
+		const attemptResult = yield* withDeadline(
+			{
+				label: 'durableObjectResetRetry.operation',
+				timeoutMs: Number.POSITIVE_INFINITY,
+			},
 			input.operation,
 		).pipe(
 			Effect.flatMap((result) =>

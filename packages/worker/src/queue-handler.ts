@@ -1,5 +1,5 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import { handleDeadLetterQueueBatch } from '#worker/dead-letter/consumer.ts'
 import { resolveDeadLetterQueue } from '#worker/dead-letter/queues.ts'
 import {
@@ -85,8 +85,12 @@ export const handleQueueBatch = Effect.fn('queueHandler.handleQueueBatch')(
 		const kind = resolveWorkerQueue(batch.queue)
 		switch (kind) {
 			case 'email-delivery':
-				yield* legacy('handleEmailDeliveryQueue', () =>
-					handleEmailDeliveryQueue(batch, env, ctx),
+				yield* withDeadline(
+					{
+						label: 'handleEmailDeliveryQueue',
+						timeoutMs: Number.POSITIVE_INFINITY,
+					},
+					() => handleEmailDeliveryQueue(batch, env, ctx),
 				)
 				return
 			case 'artifacts-repo-events':

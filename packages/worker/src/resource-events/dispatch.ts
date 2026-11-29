@@ -1,6 +1,6 @@
 // effect-edge: the evaluation budget scopes a Promise-returning callback
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
@@ -97,7 +97,13 @@ export const dispatchResourceChangeEvent = Effect.fn(
 	const recordDropHook = input.hooks?.recordDrop
 	const recordDrop = recordDropHook
 		? (drop: Parameters<typeof recordDroppedResourceEvent>[0]) =>
-				legacy('resource-events.recordDropHook', () => recordDropHook(drop))
+				withDeadline(
+					{
+						label: 'resource-events.recordDropHook',
+						timeoutMs: Number.POSITIVE_INFINITY,
+					},
+					() => recordDropHook(drop),
+				)
 		: recordDroppedResourceEvent
 	const dropped: Array<{
 		packageId: string
@@ -165,22 +171,22 @@ export const dispatchResourceChangeEvent = Effect.fn(
 	const invokeRecipient = Effect.fn('resource-events.invokeRecipient')(
 		function* ({ savedPackage }: LoadedPackageSubscription) {
 			const response = yield* invoke({
-						env,
-						baseUrl,
-						savedPackage,
-						topic: projection.topic,
-						params: event as unknown as Record<string, unknown>,
-						paramsForRun: ({ access }) =>
-							(access && checkPermission(access, 'audit:read').allowed
-								? { ...event, actor }
-								: event) as unknown as Record<string, unknown>,
-						idempotencyKey: `resource-event:${payload.id}:${savedPackage.id}`,
-						source: resourceEventsSource,
-						request: { kind: 'platform-event', sourceId: resourceEventsSource },
-						actorTokenId: resourceEventsActorTokenId,
-						audience,
-						resourceEventDepth: depth,
-					})
+				env,
+				baseUrl,
+				savedPackage,
+				topic: projection.topic,
+				params: event as unknown as Record<string, unknown>,
+				paramsForRun: ({ access }) =>
+					(access && checkPermission(access, 'audit:read').allowed
+						? { ...event, actor }
+						: event) as unknown as Record<string, unknown>,
+				idempotencyKey: `resource-event:${payload.id}:${savedPackage.id}`,
+				source: resourceEventsSource,
+				request: { kind: 'platform-event', sourceId: resourceEventsSource },
+				actorTokenId: resourceEventsActorTokenId,
+				audience,
+				resourceEventDepth: depth,
+			})
 			const retryableCode =
 				readPreExecutionPackageInvocationInfrastructureCode(response)
 			if (retryableCode) {
@@ -194,14 +200,14 @@ export const dispatchResourceChangeEvent = Effect.fn(
 		},
 	)
 	const settled = yield* runQueueableDynamicWorkerWork(() =>
-				runEdge(
-					Effect.forEach(
-						recipients,
-						(recipient) => Effect.result(invokeRecipient(recipient)),
-						{ concurrency: 'unbounded' },
-					),
-				),
-			)
+		runEdge(
+			Effect.forEach(
+				recipients,
+				(recipient) => Effect.result(invokeRecipient(recipient)),
+				{ concurrency: 'unbounded' },
+			),
+		),
+	)
 	let delivered = 0
 	for (const result of settled) {
 		if (Result.isSuccess(result)) {
@@ -227,16 +233,20 @@ const loadSubscriptions = Effect.fn('resource-events.loadSubscriptions')(
 		return yield* Effect.gen(function* () {
 			const loadHook = input.hooks?.loadSubscriptions
 			if (loadHook) {
-				return yield* legacy('resource-events.loadSubscriptionsHook', () =>
-					loadHook(input),
+				return yield* withDeadline(
+					{
+						label: 'resource-events.loadSubscriptionsHook',
+						timeoutMs: Number.POSITIVE_INFINITY,
+					},
+					() => loadHook(input),
 				)
 			}
 			const loaded = yield* loadMatchingPackageSubscriptions({
-						env: input.env,
-						baseUrl: getAppBaseUrl({ env: input.env }),
-						userId: input.orgId,
-						topic: input.topic,
-					})
+				env: input.env,
+				baseUrl: getAppBaseUrl({ env: input.env }),
+				userId: input.orgId,
+				topic: input.topic,
+			})
 			if (loaded.discoveryErrors.length > 0) {
 				console.warn('resource-change-event-discovery-incomplete', {
 					topic: input.topic,
@@ -269,13 +279,17 @@ const loadCausingPackage = Effect.fn('resource-events.loadCausingPackage')(
 	}) {
 		const loadHook = input.hooks?.loadPackage
 		if (loadHook)
-			return yield* legacy('resource-events.loadPackageHook', () =>
-				loadHook(input),
+			return yield* withDeadline(
+				{
+					label: 'resource-events.loadPackageHook',
+					timeoutMs: Number.POSITIVE_INFINITY,
+				},
+				() => loadHook(input),
 			)
 		const [savedPackage] = yield* listSavedPackagesByIds(input.env.APP_DB, {
-					userId: input.orgId,
-					packageIds: [input.packageId],
-				})
+			userId: input.orgId,
+			packageIds: [input.packageId],
+		})
 		return savedPackage ?? null
 	},
 )
@@ -337,15 +351,19 @@ const resolveDisplayName = Effect.fn('resource-events.resolveDisplayName')(
 			if (projection.name) return projection.name
 			if (projection.kind === 'credential' && projection.resourceId) {
 				const resourceId = projection.resourceId
-				const credential = yield* getOrgCredential(env.APP_DB, orgId, resourceId)
+				const credential = yield* getOrgCredential(
+					env.APP_DB,
+					orgId,
+					resourceId,
+				)
 				return credential?.name ?? null
 			}
 			if (projection.kind === 'package' && projection.resourceId) {
 				const resourceId = projection.resourceId
 				const [savedPackage] = yield* listSavedPackagesByIds(env.APP_DB, {
-							userId: orgId,
-							packageIds: [resourceId],
-						})
+					userId: orgId,
+					packageIds: [resourceId],
+				})
 				return savedPackage?.kodyId ?? null
 			}
 			return null
@@ -384,29 +402,29 @@ export const recordDroppedResourceEvent = Effect.fn(
 	auditId: string
 }) {
 	yield* recordRunRecord({
-			env: input.env,
-			userId: input.savedPackage.userId,
-			context: {
-				surface: 'subscription',
-				name: input.topic,
-				packageId: input.savedPackage.id,
-				kodyId: input.savedPackage.kodyId,
-				sourceId: input.savedPackage.sourceId,
-				idempotencyKey: `resource-event-dropped:${input.auditId}:${input.savedPackage.id}`,
-				metadata: {
-					dropped_event: input.topic,
-					drop_reason: input.reason,
-				},
+		env: input.env,
+		userId: input.savedPackage.userId,
+		context: {
+			surface: 'subscription',
+			name: input.topic,
+			packageId: input.savedPackage.id,
+			kodyId: input.savedPackage.kodyId,
+			sourceId: input.savedPackage.sourceId,
+			idempotencyKey: `resource-event-dropped:${input.auditId}:${input.savedPackage.id}`,
+			metadata: {
+				dropped_event: input.topic,
+				drop_reason: input.reason,
 			},
-			status: 'success',
-			logs: [
-				{
-					level: 'warn',
-					message: `Kody did not deliver ${input.topic} to this package: ${dropMessages[input.reason]}`,
-					fields: { event: input.topic, reason: input.reason },
-				},
-			],
-		}).pipe(
+		},
+		status: 'success',
+		logs: [
+			{
+				level: 'warn',
+				message: `Kody did not deliver ${input.topic} to this package: ${dropMessages[input.reason]}`,
+				fields: { event: input.topic, reason: input.reason },
+			},
+		],
+	}).pipe(
 		Effect.match({
 			onSuccess: () => {},
 			onFailure: (error) => {

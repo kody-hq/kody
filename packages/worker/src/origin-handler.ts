@@ -1,7 +1,7 @@
 // effect-edge: Cloudflare Worker and OAuth provider callbacks
 import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import {
 	outbound,
 	outboundCause,
@@ -374,8 +374,13 @@ const handleAppRoutes = Effect.fn('originHandler.handleAppRoutes')(function* (
 				runEdge(
 					loadLegacyMcpFetch().pipe(
 						Effect.flatMap((fetchLegacy) =>
-							legacy('fetchLegacyMcp', () =>
-								Promise.resolve(fetchLegacy(mcpRequest, mcpEnv, mcpContext)),
+							withDeadline(
+								{
+									label: 'fetchLegacyMcp',
+									timeoutMs: Number.POSITIVE_INFINITY,
+								},
+								() =>
+									Promise.resolve(fetchLegacy(mcpRequest, mcpEnv, mcpContext)),
 							),
 						),
 					),
@@ -532,8 +537,15 @@ const mcpApiHandler = {
 					runEdge(
 						loadLegacyMcpFetch().pipe(
 							Effect.flatMap((fetchLegacy) =>
-								legacy('fetchLegacyMcp', () =>
-									Promise.resolve(fetchLegacy(mcpRequest, mcpEnv, mcpContext)),
+								withDeadline(
+									{
+										label: 'fetchLegacyMcp',
+										timeoutMs: Number.POSITIVE_INFINITY,
+									},
+									() =>
+										Promise.resolve(
+											fetchLegacy(mcpRequest, mcpEnv, mcpContext),
+										),
 								),
 							),
 						),
@@ -1196,8 +1208,9 @@ const handleOriginAppFetch = Effect.fn('originHandler.handleOriginAppFetch')(
 			}
 			if (url.pathname === oauthPaths.discovery && request.method === 'GET') {
 				const { withDeviceGrantDiscovery } = yield* loadDeviceDiscovery()
-				const discovery = yield* legacy('oauthProvider.fetch', () =>
-					oauthProvider.fetch(request, env, ctx),
+				const discovery = yield* withDeadline(
+					{ label: 'oauthProvider.fetch', timeoutMs: Number.POSITIVE_INFINITY },
+					() => oauthProvider.fetch(request, env, ctx),
 				)
 				return yield* withDeviceGrantDiscovery(request, env, discovery)
 			}
@@ -1255,8 +1268,9 @@ const handleOriginAppFetch = Effect.fn('originHandler.handleOriginAppFetch')(
 				mcpPeek = peeked.peek
 				mcpPeekCloned = peeked.cloned
 			}
-			return yield* legacy('oauthProvider.fetch', () =>
-				oauthProvider.fetch(request, env, ctx),
+			return yield* withDeadline(
+				{ label: 'oauthProvider.fetch', timeoutMs: Number.POSITIVE_INFINITY },
+				() => oauthProvider.fetch(request, env, ctx),
 			)
 		}).pipe(
 			Effect.catchCause((cause) =>

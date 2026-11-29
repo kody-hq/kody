@@ -1,4 +1,4 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
 import {
@@ -186,11 +186,16 @@ export const reindexPagedVectorRows = Effect.fn('vectorize.reindexPagedRows')(
 				)
 			}
 
-			const rows = yield* legacy('vectorize.listReindexPage', () =>
-				input.listPage({
-					afterId,
-					limit: input.pageSize,
-				}),
+			const rows = yield* withDeadline(
+				{
+					label: 'vectorize.listReindexPage',
+					timeoutMs: Number.POSITIVE_INFINITY,
+				},
+				() =>
+					input.listPage({
+						afterId,
+						limit: input.pageSize,
+					}),
 			)
 			if (rows.length === 0) {
 				return toVectorReindexSweepResult(

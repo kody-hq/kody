@@ -2,7 +2,7 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import {
 	outbound,
 	outboundCause,
@@ -106,10 +106,15 @@ export function runWithCapturedDynamicWorkerEvaluationContext<T>(
 	context: DynamicWorkerEvaluationContext | undefined,
 	callback: () => Promise<T>,
 ) {
-	return legacy('capturedDynamicWorkerEvaluationContext.callback', () =>
-		context
-			? dynamicWorkerEvaluationGateStorage.run(context, callback)
-			: callback(),
+	return withDeadline(
+		{
+			label: 'capturedDynamicWorkerEvaluationContext.callback',
+			timeoutMs: Number.POSITIVE_INFINITY,
+		},
+		() =>
+			context
+				? dynamicWorkerEvaluationGateStorage.run(context, callback)
+				: callback(),
 	)
 }
 

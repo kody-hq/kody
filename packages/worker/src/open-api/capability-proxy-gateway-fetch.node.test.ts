@@ -1,5 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -16,14 +16,15 @@ const executeGatewayFetch = vi.hoisted(() => vi.fn())
 
 vi.mock('./capability-proxy-package-grants.ts', () => ({
 	authorizeLocalExecutePackageBinding: (...args: Array<unknown>) =>
-		legacy('test.authorizeLocalExecutePackageBinding', () =>
-			authorizeLocalExecutePackageBinding(...args),
-		),
+		authorizeLocalExecutePackageBinding(...args),
 }))
 
 vi.mock('#mcp/fetch-gateway.ts', () => ({
 	executeGatewayFetch: (...args: Array<unknown>) =>
-		executeGatewayFetch(...args),
+		Effect.tryPromise({
+			try: () => executeGatewayFetch(...args),
+			catch: (error) => error,
+		}),
 }))
 
 test('parseCapabilityProxyGatewayFetchArgs accepts valid requests and rejects mixed bodies', () => {
@@ -90,7 +91,9 @@ test('parseCapabilityProxyGatewayFetchArgs accepts valid requests and rejects mi
 })
 
 test('runCapabilityProxyGatewayFetch verifies package stamp but does not grant secret authority', async () => {
-	authorizeLocalExecutePackageBinding.mockResolvedValue('pkg-owned')
+	authorizeLocalExecutePackageBinding.mockReturnValue(
+		Effect.succeed('pkg-owned'),
+	)
 	executeGatewayFetch.mockImplementation(
 		async (input: { request: Request }) => {
 			expect(input.request.headers.get('authorization')).toBe(

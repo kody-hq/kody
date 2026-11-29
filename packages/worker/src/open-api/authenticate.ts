@@ -1,6 +1,5 @@
 // effect-edge: authentication schedules background writes through waitUntil
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
@@ -20,6 +19,7 @@ import {
 	parseApiToken,
 	readBearerApiToken,
 } from '@kody-internal/shared/api-token-format.ts'
+// effect-migration: needs packages/worker/src/mcp-auth-user-context.ts:buildMcpAuthContextCachedForGrant run planOrgBindingFromGrantProps before reading plan.statements
 import { createMcpCallerContext } from '#mcp/context.ts'
 import {
 	authenticateApiToken,
@@ -332,8 +332,11 @@ const authenticateWithMcpOauth = Effect.fn('open-api.authenticateWithMcpOauth')(
 	}): Effect.fn.Return<ApiInvocationContext, unknown> {
 		const helpers = yield* resolveOAuthHelpers<McpOauthHelpers>(input.env)
 		const tokenSummary = helpers
-			? yield* legacy<Awaited<ReturnType<typeof helpers.unwrapToken>>>(
-					'open-api.unwrapToken',
+			? yield* withDeadline<Awaited<ReturnType<typeof helpers.unwrapToken>>>(
+					{
+						label: 'open-api.unwrapToken',
+						timeoutMs: Number.POSITIVE_INFINITY,
+					},
 					() => helpers.unwrapToken(input.token),
 				)
 			: null
@@ -471,8 +474,9 @@ const authenticateWithExecutionContextLease = Effect.fn(
 	}
 	const url = new URL(input.request.url)
 	const body = new Uint8Array(
-		yield* legacy('open-api.readSignedBody', () =>
-			input.request.clone().arrayBuffer(),
+		yield* withDeadline(
+			{ label: 'open-api.readSignedBody', timeoutMs: Number.POSITIVE_INFINITY },
+			() => input.request.clone().arrayBuffer(),
 		),
 	)
 	const session = sessionStub(input.env, signature.ec)

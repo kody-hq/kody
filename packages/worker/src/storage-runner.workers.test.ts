@@ -150,7 +150,9 @@ async function entitlementRejection(promise: Promise<unknown>) {
 
 async function bucketIds(userId: string) {
 	await Effect.runPromise(settleIsolateState())
-	return listUserStorageBucketIds({ env, userId: ownerIdFromStored(userId) })
+	return Effect.runPromise(
+		listUserStorageBucketIds({ env, userId: ownerIdFromStored(userId) }),
+	)
 }
 
 test('storage runner preserves isolated state per storage id', async () => {

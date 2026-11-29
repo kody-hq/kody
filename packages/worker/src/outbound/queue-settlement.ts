@@ -1,4 +1,4 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
@@ -75,12 +75,22 @@ export const settleQueueBatch = Effect.fn('outbound.settleQueueBatch')(
 		const decideOrFallBack = Effect.fn('outbound.decideQueueDisposition')(
 			function* (message: Message): Effect.fn.Return<QueueDisposition> {
 				const decision = yield* Effect.result(
-					legacy('settleQueueBatch.decide', () => input.decide(message)),
+					withDeadline(
+						{
+							label: 'settleQueueBatch.decide',
+							timeoutMs: Number.POSITIVE_INFINITY,
+						},
+						() => input.decide(message),
+					),
 				)
 				if (Result.isSuccess(decision)) return decision.success
 				const fallback = yield* Effect.result(
-					legacy('settleQueueBatch.onDecideFailure', () =>
-						input.onDecideFailure(message, decision.failure),
+					withDeadline(
+						{
+							label: 'settleQueueBatch.onDecideFailure',
+							timeoutMs: Number.POSITIVE_INFINITY,
+						},
+						() => input.onDecideFailure(message, decision.failure),
 					),
 				)
 				if (Result.isSuccess(fallback)) return fallback.success
@@ -109,8 +119,11 @@ export const settleQueueBatch = Effect.fn('outbound.settleQueueBatch')(
 					onSuccess: () => {
 						if (disposition.kind !== 'ack' || !disposition.afterAck)
 							return Effect.void
-						return legacy(
-							'settleQueueBatch.afterAck',
+						return withDeadline(
+							{
+								label: 'settleQueueBatch.afterAck',
+								timeoutMs: Number.POSITIVE_INFINITY,
+							},
 							disposition.afterAck.bind(disposition),
 						).pipe(
 							Effect.match({

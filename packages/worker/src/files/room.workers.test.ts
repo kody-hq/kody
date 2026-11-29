@@ -1,3 +1,4 @@
+// effect-migration: needs packages/worker/src/mcp/secrets/crypto.ts:deriveEncryptionKey run derivedEncryptionKeys before passing the key to Web Crypto
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import {

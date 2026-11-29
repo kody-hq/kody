@@ -1,6 +1,6 @@
 // effect-edge: host tools and the Promise cache loader require Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -310,8 +310,9 @@ export const createCapabilityProxyPackageHostTools = Effect.fn(
 				new Error(`${name} is not available in this context.`),
 			)
 		}
-		return yield* legacy<unknown>(`open-api.${name}`, () =>
-			tool({ ...rest, packageId: authorizedPackageId }),
+		return yield* withDeadline<unknown>(
+			{ label: `open-api.${name}`, timeoutMs: Number.POSITIVE_INFINITY },
+			() => tool({ ...rest, packageId: authorizedPackageId }),
 		)
 	})
 

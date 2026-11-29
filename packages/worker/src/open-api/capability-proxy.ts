@@ -2,7 +2,7 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import { createMcpClientHubClient } from '#worker/mcp-client/hub-client.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { z } from 'zod'
@@ -442,7 +442,10 @@ const callKodyPath = Effect.fn('open-api.callKodyPath')(function* (input: {
 			)
 		}
 		return yield* invokeCapability(
-			legacy('open-api.mcpTool', () => tool(args[0])),
+			withDeadline(
+				{ label: 'open-api.mcpTool', timeoutMs: Number.POSITIVE_INFINITY },
+				() => tool(args[0]),
+			),
 		)
 	}
 	const tool = name && Object.hasOwn(tools, name) ? tools[name] : undefined
@@ -452,7 +455,10 @@ const callKodyPath = Effect.fn('open-api.callKodyPath')(function* (input: {
 		)
 	}
 	return yield* invokeCapability(
-		legacy('open-api.runtimeTool', () => tool(args[0])),
+		withDeadline(
+			{ label: 'open-api.runtimeTool', timeoutMs: Number.POSITIVE_INFINITY },
+			() => tool(args[0]),
+		),
 	)
 })
 

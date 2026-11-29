@@ -1,7 +1,7 @@
 import * as Cause from 'effect/Cause'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import * as Effect from 'effect/Effect'
 
 type MaintenanceResult = Record<string, unknown> & { ok?: never }
@@ -64,7 +64,10 @@ export const handleSecretMaintenanceRequest = Effect.fn(
 			| Effect.Effect<MaintenanceResult, unknown> = input.run()
 		return Effect.isEffect(pending)
 			? pending
-			: legacy('maintenance.run', () => pending)
+			: withDeadline(
+					{ label: 'maintenance.run', timeoutMs: Number.POSITIVE_INFINITY },
+					() => pending,
+				)
 	}).pipe(
 		Effect.matchCause({
 			onSuccess: (result) => Response.json({ ...result, ok: true }),

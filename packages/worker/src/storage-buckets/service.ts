@@ -1,6 +1,6 @@
 // effect-edge: background storage bookkeeping is handed to the Worker waitUntil callback
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { withDeadline } from '@kody-internal/shared/with-deadline.ts'
 import {
 	d1,
 	durableObject,
@@ -242,10 +242,10 @@ export const registerMissingRepoSessionStorageBuckets = Effect.fn(
 	const ownerBudget = limit
 	const afterUserId = yield* readRepoSessionStorageBucketCursor(input.db)
 	const owners = yield* listRepoSessionDueOwnersPage({
-				db: input.db,
-				afterUserId,
-				limit: ownerBudget,
-			})
+		db: input.db,
+		afterUserId,
+		limit: ownerBudget,
+	})
 	if (owners.length === 0) {
 		if (afterUserId !== '') {
 			yield* writeRepoSessionStorageBucketCursor({
@@ -485,8 +485,12 @@ export function maybeRefreshStorageBucketEstimate(input: {
 					estimateRefreshAttemptsAtMs.clear()
 				}
 				estimateRefreshAttemptsAtMs.set(key, now)
-				yield* legacy('storage-buckets.readEstimatedBytes', () =>
-					input.readEstimatedBytes(),
+				yield* withDeadline(
+					{
+						label: 'storage-buckets.readEstimatedBytes',
+						timeoutMs: Number.POSITIVE_INFINITY,
+					},
+					() => input.readEstimatedBytes(),
 				).pipe(
 					Effect.flatMap((estimatedBytes) =>
 						updateStorageBucketEstimate({

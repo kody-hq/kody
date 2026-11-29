@@ -24,63 +24,76 @@ beforeAll(async () => {
 })
 
 const mocks = vi.hoisted(() => ({
-	reconcileArtifactsPushes: vi.fn(async () => ({})),
-	sweepStaleInboundDeliveries: vi.fn(async () => ({})),
-	cleanupRepoSessionBranches: vi.fn(async () => ({})),
-	pruneSystemEmailRetention: vi.fn(async () => ({})),
-	pruneRetention: vi.fn(async () => ({})),
-	checkAuthDenialBurstAndNotify: vi.fn(async () => ({
-		status: 'below_threshold',
-		count: 0,
-	})),
-	checkWebhookAuthRegressionsAndAlert: vi.fn(async () => ({
-		ownersScanned: 0,
-		ownersFailed: 0,
-		candidates: 0,
-		regressions: [],
-		alerted: 0,
-		cooldown: 0,
-	})),
-	aggregateUsageRollups: vi.fn(async () => ({ skipped: true })),
-	runCreditDebits: vi.fn(async () => ({
-		scanned: 0,
-		debitedUsers: 0,
-		debitedMicroUsd: 0,
-		autoRefilled: 0,
-		failed: 0,
-		done: true,
-	})),
-	refreshAdminInsightsRunLogSnapshot: vi.fn(async () => ({
-		complete: true,
-		snapshotUpdatedAt: '2026-09-10T00:00:00.000Z',
-		usersWithRunLog: 0,
-		usersMissingRunLog: 0,
-		runs: 0,
-		medianRunDurationMs: null,
-		hours: [],
-	})),
-	backfillStorageBucketEstimates: vi.fn(async () => ({
-		scanned: 0,
-		updated: 0,
-		failed: 0,
-	})),
-	reconcileSecondAgentStandardGifts: vi.fn(
-		async (
-			_input: Parameters<
-				typeof SecondAgentGiftReconciliation.reconcileSecondAgentStandardGifts
-			>[0],
-		) => ({ scanned: 0, granted: 0, failed: 0 }),
+	reconcileArtifactsPushes: vi.fn<() => Effect.Effect<object, Error>>(() =>
+		Effect.succeed({}),
 	),
-	reconcileD1StorageBytes: vi.fn(
-		async (
-			_input: Parameters<
-				typeof D1StorageReconciliation.reconcileD1StorageBytes
-			>[0],
-		) => ({
+	sweepStaleInboundDeliveries: vi.fn(() => Effect.succeed({})),
+	cleanupRepoSessionBranches: vi.fn(() => Effect.succeed({})),
+	pruneSystemEmailRetention: vi.fn(() => Effect.succeed({})),
+	pruneRetention: vi.fn(() => Effect.succeed({})),
+	checkAuthDenialBurstAndNotify: vi.fn(() =>
+		Effect.succeed({
+			status: 'below_threshold',
+			count: 0,
+		}),
+	),
+	checkWebhookAuthRegressionsAndAlert: vi.fn(() =>
+		Effect.succeed({
+			ownersScanned: 0,
+			ownersFailed: 0,
+			candidates: 0,
+			regressions: [],
+			alerted: 0,
+			cooldown: 0,
+		}),
+	),
+	aggregateUsageRollups: vi.fn(() => Effect.succeed({ skipped: true })),
+	runCreditDebits: vi.fn(() =>
+		Effect.succeed({
+			scanned: 0,
+			debitedUsers: 0,
+			debitedMicroUsd: 0,
+			autoRefilled: 0,
+			failed: 0,
+			done: true,
+		}),
+	),
+	refreshAdminInsightsRunLogSnapshot: vi.fn(() =>
+		Effect.succeed({
+			complete: true,
+			snapshotUpdatedAt: '2026-09-10T00:00:00.000Z',
+			usersWithRunLog: 0,
+			usersMissingRunLog: 0,
+			runs: 0,
+			medianRunDurationMs: null,
+			hours: [],
+		}),
+	),
+	backfillStorageBucketEstimates: vi.fn(() =>
+		Effect.succeed({
 			scanned: 0,
 			updated: 0,
 			failed: 0,
 		}),
+	),
+	reconcileSecondAgentStandardGifts: vi.fn(
+		(
+			_input: Parameters<
+				typeof SecondAgentGiftReconciliation.reconcileSecondAgentStandardGifts
+			>[0],
+		) => Effect.succeed({ scanned: 0, granted: 0, failed: 0 }),
+	),
+	reconcileD1StorageBytes: vi.fn(
+		(
+			_input: Parameters<
+				typeof D1StorageReconciliation.reconcileD1StorageBytes
+			>[0],
+		) =>
+			Effect.succeed({
+				scanned: 0,
+				updated: 0,
+				failed: 0,
+			}),
 	),
 }))
 
@@ -385,8 +398,8 @@ test('lane failure isolation reports ordinary errors to Sentry and treats D1 loc
 	const captureException = vi
 		.spyOn(Sentry, 'captureException')
 		.mockImplementation(() => '')
-	mocks.reconcileArtifactsPushes.mockRejectedValueOnce(
-		new Error('reconcile exploded'),
+	mocks.reconcileArtifactsPushes.mockReturnValueOnce(
+		Effect.fail(new Error('reconcile exploded')),
 	)
 	const failedTime = Date.parse('2026-07-05T10:10:00.000Z')
 
@@ -432,8 +445,10 @@ test('lane failure isolation reports ordinary errors to Sentry and treats D1 loc
 		)
 
 		captureException.mockClear()
-		mocks.reconcileArtifactsPushes.mockRejectedValueOnce(
-			new Error('D1_ERROR: NOSENTRY database is locked: SQLITE_BUSY'),
+		mocks.reconcileArtifactsPushes.mockReturnValueOnce(
+			Effect.fail(
+				new Error('D1_ERROR: NOSENTRY database is locked: SQLITE_BUSY'),
+			),
 		)
 		const lockTime = Date.parse('2026-07-05T10:20:00.000Z')
 		await expect(
