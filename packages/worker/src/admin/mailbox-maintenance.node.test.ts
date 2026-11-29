@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 
@@ -110,10 +111,12 @@ function createUsersDb(userIds: ReadonlyArray<string>) {
 
 test('maintenance status reports authority and coordination health', async () => {
 	const db = createUsersDb(['user-1', 'user-2'])
-	const status = await loadAdminMailboxMaintenanceStatus({
-		db,
-		now: new Date('2026-08-03T00:00:00.000Z'),
-	})
+	const status = await runEdge(
+		loadAdminMailboxMaintenanceStatus({
+			db,
+			now: new Date('2026-08-03T00:00:00.000Z'),
+		}),
+	)
 
 	expect(status).toMatchObject({
 		authority: {
@@ -150,11 +153,13 @@ test('maintenance retention fans out only to owner Mailbox RPCs', async () => {
 		typeof runAdminMailboxMaintenanceRetention
 	>[0]['env']
 
-	const result = await runAdminMailboxMaintenanceRetention({
-		env,
-		limit: 2,
-		now: new Date('2026-08-03T00:00:00.000Z'),
-	})
+	const result = await runEdge(
+		runAdminMailboxMaintenanceRetention({
+			env,
+			limit: 2,
+			now: new Date('2026-08-03T00:00:00.000Z'),
+		}),
+	)
 
 	expect(runRetentionNow).toHaveBeenCalledTimes(2)
 	expect(result.metrics.mailbox).toMatchObject({
@@ -197,11 +202,13 @@ test('maintenance USER delete removes Mailbox/R2 data and only the thin provider
 		typeof runAdminMailboxMaintenanceDeleteMessage
 	>[0]['env']
 
-	const result = await runAdminMailboxMaintenanceDeleteMessage({
-		env,
-		stableUserId: ownerIdFromStored('user-1'),
-		messageId: 'message-1',
-	})
+	const result = await runEdge(
+		runAdminMailboxMaintenanceDeleteMessage({
+			env,
+			stableUserId: ownerIdFromStored('user-1'),
+			messageId: 'message-1',
+		}),
+	)
 
 	expect(deleteMessageWithBlobs).toHaveBeenCalledWith({
 		ownerId: ownerIdFromStored('user-1'),

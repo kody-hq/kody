@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect'
+import { recoverThrown } from '#worker/admin/recover-thrown.ts'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	assertBackupDay,
@@ -127,53 +131,67 @@ function requireNonNegativeInteger(value: unknown, field: string): number {
 type MailboxOwnerDump = { ownerId: string; parts: Array<OwnerIndexEntry> }
 
 type MailboxDumpReader = MailboxDumpSummary & {
-	rows<K extends MailboxDumpRowKind>(
+	forEachRow<K extends MailboxDumpRowKind>(
 		kind: K,
 		from: number,
-	): AsyncGenerator<MailboxDumpRowOf<K>>
+		visit: (row: MailboxDumpRowOf<K>) => Effect.Effect<boolean, unknown>,
+	): Effect.Effect<void, unknown>
 }
 
 /** Reads one verified part at a time; rows stream instead of loading whole. */
-async function openMailboxDump(
-	s3: DrBackupS3Client,
-	day: string,
-	owner: MailboxOwnerDump,
-	sourceOwnerId: OwnerId,
-): Promise<MailboxDumpReader> {
-	const loadPart = async (index: number) => {
-		const part = owner.parts[index]!
-		const text = await loadVerifiedMailboxDumpText({
-			s3,
-			day,
-			ownerId: owner.ownerId,
-			parts: [part],
+const openMailboxDump = Effect.fn('mailbox-importer.openMailboxDump')(
+	function* (
+		s3: DrBackupS3Client,
+		day: string,
+		owner: MailboxOwnerDump,
+		sourceOwnerId: OwnerId,
+	): Effect.fn.Return<MailboxDumpReader, unknown> {
+		const loadPart = Effect.fnUntraced(function* (index: number) {
+			const part = owner.parts[index]!
+			const text = yield* loadVerifiedMailboxDumpText({
+				s3,
+				day,
+				ownerId: owner.ownerId,
+				parts: [part],
+			})
+			return parseMailboxDumpRows(text, part.entryCount)
 		})
-		return parseMailboxDumpRows(text, part.entryCount)
-	}
-	const summary = await summarizeMailboxDump({
-		partCount: owner.parts.length,
-		loadPart,
-		onRow: (row) => assertCanonicalDumpBlobKey(row, sourceOwnerId),
-	})
-	return {
-		...summary,
-		async *rows<K extends MailboxDumpRowKind>(kind: K, from: number) {
-			let kindIndex = 0
-			for (let index = 0; index < owner.parts.length; index += 1) {
-				const inPart = summary.partCounts[index]![kind]
-				if (kindIndex + inPart <= from) {
-					kindIndex += inPart
-					continue
-				}
-				for (const row of await loadPart(index)) {
-					if (row.kind !== kind) continue
-					if (kindIndex >= from) yield row.row as MailboxDumpRowOf<K>
-					kindIndex += 1
-				}
-			}
-		},
-	}
-}
+		const summary = yield* summarizeMailboxDump({
+			partCount: owner.parts.length,
+			loadPart,
+			onRow: (row) => assertCanonicalDumpBlobKey(row, sourceOwnerId),
+		})
+		return {
+			...summary,
+			forEachRow<K extends MailboxDumpRowKind>(
+				kind: K,
+				from: number,
+				visit: (row: MailboxDumpRowOf<K>) => Effect.Effect<boolean, unknown>,
+			) {
+				return Effect.gen(function* () {
+					let kindIndex = 0
+					for (let index = 0; index < owner.parts.length; index += 1) {
+						const inPart = summary.partCounts[index]![kind]
+						if (kindIndex + inPart <= from) {
+							kindIndex += inPart
+							continue
+						}
+						for (const row of yield* loadPart(index)) {
+							if (row.kind !== kind) continue
+							if (
+								kindIndex >= from &&
+								!(yield* visit(row.row as MailboxDumpRowOf<K>))
+							) {
+								return
+							}
+							kindIndex += 1
+						}
+					}
+				})
+			},
+		}
+	},
+)
 
 function groupOwnerDumps(index: MailboxIndex): Array<MailboxOwnerDump> {
 	const owners: Array<MailboxOwnerDump> = []
@@ -271,65 +289,77 @@ function mailboxDeliveryEventInput(
 	}
 }
 
-async function restoreThread(input: {
-	mailbox: MailboxRpc
-	ownerId: OwnerId
-	thread: MailboxThreadRecord
-	progress: MailboxImportTickResult['progress']
-}): Promise<void> {
-	const result = await input.mailbox.upsertMessageGraph({
-		ownerId: input.ownerId,
-		thread: mailboxThreadInput(input.thread),
-		message: null,
-		restore: true,
-	})
-	if (!result.accepted) {
-		throw failure(
-			`Mailbox rejected restored thread ${input.thread.id}`,
-			input.progress,
+const restoreThread = Effect.fn('mailbox-importer.restoreThread')(
+	function* (input: {
+		mailbox: MailboxRpc
+		ownerId: OwnerId
+		thread: MailboxThreadRecord
+		progress: MailboxImportTickResult['progress']
+	}): Effect.fn.Return<void, unknown> {
+		const result = yield* legacy('upsertMessageGraph', () =>
+			input.mailbox.upsertMessageGraph({
+				ownerId: input.ownerId,
+				thread: mailboxThreadInput(input.thread),
+				message: null,
+				restore: true,
+			}),
 		)
-	}
-}
+		if (!result.accepted) {
+			throw failure(
+				`Mailbox rejected restored thread ${input.thread.id}`,
+				input.progress,
+			)
+		}
+	},
+)
 
-async function restoreMessage(input: {
-	mailbox: MailboxRpc
-	ownerId: OwnerId
-	message: MailboxMessageRecord
-	attachments: Array<MailboxAttachmentRecord>
-	blobOwnerId: OwnerId | null
-	progress: MailboxImportTickResult['progress']
-}): Promise<number> {
-	const message = mailboxMessageInput(input.message, input.blobOwnerId)
-	const attachments = input.attachments.map((attachment) =>
-		mailboxAttachmentInput(attachment, input.blobOwnerId),
-	)
-	const result = await input.mailbox.upsertMessageGraph({
-		ownerId: input.ownerId,
-		message,
-		attachments,
-		restore: true,
-	})
-	if (!result.accepted) {
-		throw failure(
-			`Mailbox rejected restored message ${message.id}`,
-			input.progress,
+const restoreMessage = Effect.fn('mailbox-importer.restoreMessage')(
+	function* (input: {
+		mailbox: MailboxRpc
+		ownerId: OwnerId
+		message: MailboxMessageRecord
+		attachments: Array<MailboxAttachmentRecord>
+		blobOwnerId: OwnerId | null
+		progress: MailboxImportTickResult['progress']
+	}): Effect.fn.Return<number, unknown> {
+		const message = mailboxMessageInput(input.message, input.blobOwnerId)
+		const attachments = input.attachments.map((attachment) =>
+			mailboxAttachmentInput(attachment, input.blobOwnerId),
 		)
-	}
-	return 1 + attachments.length
-}
+		const result = yield* legacy('upsertMessageGraph', () =>
+			input.mailbox.upsertMessageGraph({
+				ownerId: input.ownerId,
+				message,
+				attachments,
+				restore: true,
+			}),
+		)
+		if (!result.accepted) {
+			throw failure(
+				`Mailbox rejected restored message ${message.id}`,
+				input.progress,
+			)
+		}
+		return 1 + attachments.length
+	},
+)
 
-async function restoreDeliveryEvents(input: {
+const restoreDeliveryEvents = Effect.fn(
+	'mailbox-importer.restoreDeliveryEvents',
+)(function* (input: {
 	mailbox: MailboxRpc
 	ownerId: OwnerId
 	events: Array<MailboxDeliveryEventRecord>
 	progress: MailboxImportTickResult['progress']
-}): Promise<number> {
+}): Effect.fn.Return<number, unknown> {
 	const events = input.events.map(mailboxDeliveryEventInput)
-	const result = await input.mailbox.upsertDeliveryEvents({
-		ownerId: input.ownerId,
-		events,
-		restore: true,
-	})
+	const result = yield* legacy('upsertDeliveryEvents', () =>
+		input.mailbox.upsertDeliveryEvents({
+			ownerId: input.ownerId,
+			events,
+			restore: true,
+		}),
+	)
 	const rejected = result.results.find((item) => !item.accepted)
 	if (result.results.length !== events.length || rejected) {
 		throw failure(
@@ -338,7 +368,7 @@ async function restoreDeliveryEvents(input: {
 		)
 	}
 	return events.length
-}
+})
 
 function mailboxCountsEqual(
 	left: MailboxCountResult,
@@ -392,37 +422,43 @@ function cursorSecret(env: Env): string {
 	return secret
 }
 
-async function cursorSignature(
-	payload: string,
-	secret: string,
-): Promise<string> {
-	const key = await crypto.subtle.importKey(
-		'raw',
-		new TextEncoder().encode(secret),
-		{ name: 'HMAC', hash: 'SHA-256' },
-		false,
-		['sign'],
-	)
-	const signature = new Uint8Array(
-		await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload)),
-	)
-	return btoa(String.fromCharCode(...signature))
-}
+const cursorSignature = Effect.fn('mailbox-importer.cursorSignature')(
+	function* (
+		payload: string,
+		secret: string,
+	): Effect.fn.Return<string, unknown> {
+		const key = yield* legacy('importKey', () =>
+			crypto.subtle.importKey(
+				'raw',
+				new TextEncoder().encode(secret),
+				{ name: 'HMAC', hash: 'SHA-256' },
+				false,
+				['sign'],
+			),
+		)
+		const signature = new Uint8Array(
+			yield* legacy('sign', () =>
+				crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload)),
+			),
+		)
+		return btoa(String.fromCharCode(...signature))
+	},
+)
 
-async function encodeCursor(
+const encodeCursor = Effect.fn('mailbox-importer.encodeCursor')(function* (
 	cursor: MailboxImportCursor,
 	secret: string,
-): Promise<string> {
+): Effect.fn.Return<string, unknown> {
 	const payload = btoa(JSON.stringify(cursor))
-	return `${payload}.${await cursorSignature(payload, secret)}`
-}
+	return `${payload}.${yield* cursorSignature(payload, secret)}`
+})
 
-async function decodeCursor(
+const decodeCursor = Effect.fn('mailbox-importer.decodeCursor')(function* (
 	raw: string | undefined,
 	day: string,
 	requestFingerprint: string,
 	secret: string,
-): Promise<MailboxImportCursor> {
+): Effect.fn.Return<MailboxImportCursor, unknown> {
 	if (!raw) {
 		return {
 			version: mailboxImportCursorVersion,
@@ -436,14 +472,18 @@ async function decodeCursor(
 			ownersReplaced: 0,
 		}
 	}
-	try {
+	const tried = yield* Effect.gen(function* () {
 		const parts = raw.split('.')
 		if (parts.length !== 2 || !parts[0] || !parts[1]) {
 			throw new Error('cursor signature is missing')
 		}
 		const [payload, signature] = parts as [string, string]
-		const expectedSignature = await cursorSignature(payload, secret)
-		if (!(await timingSafeEqualString(signature, expectedSignature))) {
+		const expectedSignature = yield* cursorSignature(payload, secret)
+		if (
+			!(yield* legacy('timingSafeEqualString', () =>
+				timingSafeEqualString(signature, expectedSignature),
+			))
+		) {
 			throw new Error('cursor signature is invalid')
 		}
 		const value = JSON.parse(atob(payload)) as unknown
@@ -466,30 +506,41 @@ async function decodeCursor(
 			throw new Error('cursor does not match this import request')
 		}
 		return {
-			version: mailboxImportCursorVersion,
-			day,
-			requestFingerprint,
-			ownerIndex: requireNonNegativeInteger(value.ownerIndex, 'ownerIndex'),
-			phase: value.phase,
-			rowIndex: requireNonNegativeInteger(value.rowIndex, 'rowIndex'),
-			ownersPassed: requireNonNegativeInteger(
-				value.ownersPassed,
-				'ownersPassed',
-			),
-			ownersMismatched: requireNonNegativeInteger(
-				value.ownersMismatched,
-				'ownersMismatched',
-			),
-			ownersReplaced: requireNonNegativeInteger(
-				value.ownersReplaced,
-				'ownersReplaced',
-			),
+			done: true as const,
+			value: {
+				version: mailboxImportCursorVersion,
+				day,
+				requestFingerprint,
+				ownerIndex: requireNonNegativeInteger(value.ownerIndex, 'ownerIndex'),
+				phase: value.phase,
+				rowIndex: requireNonNegativeInteger(value.rowIndex, 'rowIndex'),
+				ownersPassed: requireNonNegativeInteger(
+					value.ownersPassed,
+					'ownersPassed',
+				),
+				ownersMismatched: requireNonNegativeInteger(
+					value.ownersMismatched,
+					'ownersMismatched',
+				),
+				ownersReplaced: requireNonNegativeInteger(
+					value.ownersReplaced,
+					'ownersReplaced',
+				),
+			} satisfies MailboxImportCursor,
 		}
-	} catch (error) {
-		if (error instanceof MaintenanceFailureError) throw error
-		throw failure(`Invalid mailbox import cursor: ${getErrorMessage(error)}`)
-	}
-}
+	}).pipe(
+		recoverThrown((error) =>
+			Effect.gen(function* () {
+				if (error instanceof MaintenanceFailureError)
+					return yield* Effect.fail(error)
+				return yield* Effect.fail(
+					failure(`Invalid mailbox import cursor: ${getErrorMessage(error)}`),
+				)
+			}),
+		),
+	)
+	return tried.value
+})
 
 function validateCursorProgress(
 	cursor: MailboxImportCursor,
@@ -558,16 +609,18 @@ function validateCursorRowIndex(
 	}
 }
 
-async function requestFingerprint(input: {
-	day: string
-	mediaIdentity: string
-	owners: MailboxImportOwnerSelection
-	conflictPolicy: MailboxImportConflictPolicy
-	replaceConfirmation: string | null
-	drill: boolean
-}): Promise<string> {
-	return await sha256Hex(JSON.stringify(input))
-}
+const requestFingerprint = Effect.fn('mailbox-importer.requestFingerprint')(
+	function* (input: {
+		day: string
+		mediaIdentity: string
+		owners: MailboxImportOwnerSelection
+		conflictPolicy: MailboxImportConflictPolicy
+		replaceConfirmation: string | null
+		drill: boolean
+	}): Effect.fn.Return<string, unknown> {
+		return yield* sha256Hex(JSON.stringify(input))
+	},
+)
 
 function progressFor(
 	cursor: MailboxImportCursor,
@@ -586,7 +639,9 @@ function progressFor(
 	}
 }
 
-export async function runMailboxImportTick(input: {
+export const runMailboxImportTick = Effect.fn(
+	'mailbox-importer.runMailboxImportTick',
+)(function* (input: {
 	env: Env
 	day: string
 	owners: MailboxImportOwnerSelection
@@ -596,7 +651,7 @@ export async function runMailboxImportTick(input: {
 	cursor?: string
 	timeBudgetMs?: number
 	s3?: DrBackupS3Client
-}): Promise<MailboxImportTickResult> {
+}): Effect.fn.Return<MailboxImportTickResult, unknown> {
 	assertBackupDay(input.day)
 	const conflictPolicy = input.conflictPolicy ?? 'refuse'
 	if (conflictPolicy !== 'refuse' && conflictPolicy !== 'replace') {
@@ -623,12 +678,12 @@ export async function runMailboxImportTick(input: {
 		throw failure('DR backup credentials are not configured')
 	}
 	const s3 = input.s3 ?? createDrBackupS3Client(config!)
-	const { index, mediaIdentity } = await loadVerifiedMailboxIndex({
+	const { index, mediaIdentity } = yield* loadVerifiedMailboxIndex({
 		s3,
 		env: input.env,
 		day: input.day,
 	})
-	const fingerprint = await requestFingerprint({
+	const fingerprint = yield* requestFingerprint({
 		day: input.day,
 		mediaIdentity,
 		owners: input.owners,
@@ -636,7 +691,7 @@ export async function runMailboxImportTick(input: {
 		replaceConfirmation,
 		drill,
 	})
-	const cursor = await decodeCursor(
+	const cursor = yield* decodeCursor(
 		input.cursor,
 		input.day,
 		fingerprint,
@@ -645,17 +700,19 @@ export async function runMailboxImportTick(input: {
 	const owners = selectOwners(index, input.owners)
 	validateCursorProgress(cursor, owners.length)
 
-	const startedAtMs = Date.now()
+	const startedAtMs = yield* Clock.currentTimeMillis
 	const timeBudgetMs = input.timeBudgetMs ?? mailboxImportRunTimeBudgetMs
 	const ownerResults: Array<MailboxImportOwnerResult> = []
 	const warnings: Array<string> = []
 	let rowsProcessed = 0
-	const budgetExhausted = () => Date.now() - startedAtMs >= timeBudgetMs
+	const wallClock = yield* Clock.Clock
+	const budgetExhausted = () =>
+		wallClock.currentTimeMillisUnsafe() - startedAtMs >= timeBudgetMs
 
 	while (cursor.ownerIndex < owners.length && cursor.phase !== 'done') {
 		const owner = owners[cursor.ownerIndex]!
 		const sourceOwnerId = owner.ownerId as OwnerId
-		const dump = await openMailboxDump(s3, input.day, owner, sourceOwnerId)
+		const dump = yield* openMailboxDump(s3, input.day, owner, sourceOwnerId)
 		validateCursorRowIndex(cursor, dump)
 		const target = targetOwnerId(sourceOwnerId, input.day, drill)
 		const preflightId = preflightOwnerId(sourceOwnerId, input.day)
@@ -666,7 +723,9 @@ export async function runMailboxImportTick(input: {
 		})
 
 		if (cursor.phase === 'prepare') {
-			const current = await mailbox.inspectRestoreState({ ownerId: target })
+			const current = yield* legacy('inspectRestoreState', () =>
+				mailbox.inspectRestoreState({ ownerId: target }),
+			)
 			const nonEmpty = !current.empty
 			if (nonEmpty && conflictPolicy === 'refuse') {
 				throw failure(
@@ -675,15 +734,21 @@ export async function runMailboxImportTick(input: {
 				)
 			}
 			if (nonEmpty) {
-				const preflightState = await preflightMailbox.inspectRestoreState({
-					ownerId: preflightId,
-				})
+				const preflightState = yield* legacy('inspectRestoreState', () =>
+					preflightMailbox.inspectRestoreState({
+						ownerId: preflightId,
+					}),
+				)
 				if (!preflightState.empty) {
-					await preflightMailbox.purge({ ownerId: preflightId })
+					yield* legacy('purge', () =>
+						preflightMailbox.purge({ ownerId: preflightId }),
+					)
 				}
 				cursor.phase = 'preflight-threads'
 			} else {
-				await mailbox.beginRestore({ ownerId: target })
+				yield* legacy('beginRestore', () =>
+					mailbox.beginRestore({ ownerId: target }),
+				)
 				cursor.phase = 'threads'
 			}
 			cursor.rowIndex = 0
@@ -693,18 +758,22 @@ export async function runMailboxImportTick(input: {
 			(cursor.phase === 'preflight-threads' || cursor.phase === 'threads') &&
 			cursor.rowIndex < dump.counts.threads
 		) {
-			for await (const thread of dump.rows('thread', cursor.rowIndex)) {
-				if (budgetExhausted()) break
-				await restoreThread({
-					mailbox:
-						cursor.phase === 'preflight-threads' ? preflightMailbox : mailbox,
-					ownerId: cursor.phase === 'preflight-threads' ? preflightId : target,
-					thread,
-					progress: progressFor(cursor, owners.length, rowsProcessed),
-				})
-				cursor.rowIndex += 1
-				rowsProcessed += 1
-			}
+			yield* dump.forEachRow('thread', cursor.rowIndex, (thread) =>
+				Effect.gen(function* () {
+					if (budgetExhausted()) return false
+					yield* restoreThread({
+						mailbox:
+							cursor.phase === 'preflight-threads' ? preflightMailbox : mailbox,
+						ownerId:
+							cursor.phase === 'preflight-threads' ? preflightId : target,
+						thread,
+						progress: progressFor(cursor, owners.length, rowsProcessed),
+					})
+					cursor.rowIndex += 1
+					rowsProcessed += 1
+					return true
+				}),
+			)
 		}
 		if (
 			cursor.phase === 'preflight-threads' &&
@@ -722,26 +791,32 @@ export async function runMailboxImportTick(input: {
 			(cursor.phase === 'preflight-messages' || cursor.phase === 'messages') &&
 			cursor.rowIndex < dump.counts.messages
 		) {
-			for await (const sourceMessage of dump.rows('message', cursor.rowIndex)) {
-				if (budgetExhausted()) break
-				const sourceAttachments =
-					dump.attachmentsByMessage.get(sourceMessage.id) ?? []
-				rowsProcessed += await restoreMessage({
-					mailbox:
-						cursor.phase === 'preflight-messages' ? preflightMailbox : mailbox,
-					ownerId: cursor.phase === 'preflight-messages' ? preflightId : target,
-					message: sourceMessage,
-					attachments: sourceAttachments,
-					blobOwnerId:
-						cursor.phase === 'preflight-messages'
-							? preflightId
-							: drill
-								? target
-								: null,
-					progress: progressFor(cursor, owners.length, rowsProcessed),
-				})
-				cursor.rowIndex += 1
-			}
+			yield* dump.forEachRow('message', cursor.rowIndex, (sourceMessage) =>
+				Effect.gen(function* () {
+					if (budgetExhausted()) return false
+					const sourceAttachments =
+						dump.attachmentsByMessage.get(sourceMessage.id) ?? []
+					rowsProcessed += yield* restoreMessage({
+						mailbox:
+							cursor.phase === 'preflight-messages'
+								? preflightMailbox
+								: mailbox,
+						ownerId:
+							cursor.phase === 'preflight-messages' ? preflightId : target,
+						message: sourceMessage,
+						attachments: sourceAttachments,
+						blobOwnerId:
+							cursor.phase === 'preflight-messages'
+								? preflightId
+								: drill
+									? target
+									: null,
+						progress: progressFor(cursor, owners.length, rowsProcessed),
+					})
+					cursor.rowIndex += 1
+					return true
+				}),
+			)
 		}
 		if (
 			cursor.phase === 'preflight-messages' &&
@@ -758,10 +833,10 @@ export async function runMailboxImportTick(input: {
 			cursor.rowIndex = 0
 		}
 
-		const restoreEventBatch = async (
+		const restoreEventBatch = Effect.fnUntraced(function* (
 			events: Array<MailboxDumpRowOf<'delivery_event'>>,
-		) => {
-			rowsProcessed += await restoreDeliveryEvents({
+		) {
+			rowsProcessed += yield* restoreDeliveryEvents({
 				mailbox:
 					cursor.phase === 'preflight-delivery-events'
 						? preflightMailbox
@@ -772,7 +847,7 @@ export async function runMailboxImportTick(input: {
 				progress: progressFor(cursor, owners.length, rowsProcessed),
 			})
 			cursor.rowIndex += events.length
-		}
+		})
 		if (
 			(cursor.phase === 'preflight-delivery-events' ||
 				cursor.phase === 'delivery-events') &&
@@ -780,14 +855,16 @@ export async function runMailboxImportTick(input: {
 			!budgetExhausted()
 		) {
 			let batch: Array<MailboxDumpRowOf<'delivery_event'>> = []
-			for await (const event of dump.rows('delivery_event', cursor.rowIndex)) {
-				batch.push(event)
-				if (batch.length < mailboxUpsertDeliveryEventsMax) continue
-				await restoreEventBatch(batch)
-				batch = []
-				if (budgetExhausted()) break
-			}
-			if (batch.length > 0) await restoreEventBatch(batch)
+			yield* dump.forEachRow('delivery_event', cursor.rowIndex, (event) =>
+				Effect.gen(function* () {
+					batch.push(event)
+					if (batch.length < mailboxUpsertDeliveryEventsMax) return true
+					yield* restoreEventBatch(batch)
+					batch = []
+					return !budgetExhausted()
+				}),
+			)
+			if (batch.length > 0) yield* restoreEventBatch(batch)
 		}
 		if (
 			cursor.phase === 'preflight-delivery-events' &&
@@ -805,20 +882,26 @@ export async function runMailboxImportTick(input: {
 		}
 
 		if (cursor.phase === 'preflight-verify' && !budgetExhausted()) {
-			const preflightCounts = await preflightMailbox.countMailbox({
-				restore: true,
-			})
+			const preflightCounts = yield* legacy('countMailbox', () =>
+				preflightMailbox.countMailbox({
+					restore: true,
+				}),
+			)
 			if (!mailboxCountsEqual(preflightCounts, dump.counts)) {
 				throw failure(
 					`Mailbox restore preflight count mismatch for ${owner.ownerId}`,
 					progressFor(cursor, owners.length, rowsProcessed),
 				)
 			}
-			const current = await mailbox.inspectRestoreState({ ownerId: target })
+			const current = yield* legacy('inspectRestoreState', () =>
+				mailbox.inspectRestoreState({ ownerId: target }),
+			)
 			if (!current.empty) {
-				await mailbox.purge({ ownerId: target })
+				yield* legacy('purge', () => mailbox.purge({ ownerId: target }))
 			}
-			await mailbox.beginRestore({ ownerId: target })
+			yield* legacy('beginRestore', () =>
+				mailbox.beginRestore({ ownerId: target }),
+			)
 			cursor.ownersReplaced += 1
 			cursor.phase = 'threads'
 			cursor.rowIndex = 0
@@ -826,10 +909,15 @@ export async function runMailboxImportTick(input: {
 
 		if (cursor.phase === 'verify' && !budgetExhausted()) {
 			const priorDrillResult = drill
-				? await mailbox.readDrillResult({ ownerId: target })
+				? yield* legacy('readDrillResult', () =>
+						mailbox.readDrillResult({ ownerId: target }),
+					)
 				: null
 			const actual =
-				priorDrillResult ?? (await mailbox.countMailbox({ restore: true }))
+				priorDrillResult ??
+				(yield* legacy('countMailbox', () =>
+					mailbox.countMailbox({ restore: true }),
+				))
 			const matches = mailboxCountsEqual(actual, dump.counts)
 			ownerResults.push({
 				sourceOwnerId: owner.ownerId,
@@ -840,21 +928,30 @@ export async function runMailboxImportTick(input: {
 				drill,
 			})
 			if (drill && priorDrillResult === null) {
-				await mailbox.completeDrill({ ownerId: target, result: actual })
+				yield* legacy('completeDrill', () =>
+					mailbox.completeDrill({ ownerId: target, result: actual }),
+				)
 			}
 			if (matches) {
 				cursor.ownersPassed += 1
-				if (!drill) await mailbox.finalizeRestore({ ownerId: target })
+				if (!drill)
+					yield* legacy('finalizeRestore', () =>
+						mailbox.finalizeRestore({ ownerId: target }),
+					)
 			} else {
 				cursor.ownersMismatched += 1
 				warnings.push(`Mailbox count mismatch for ${owner.ownerId}`)
 			}
 			if (conflictPolicy === 'replace') {
-				const preflightState = await preflightMailbox.inspectRestoreState({
-					ownerId: preflightId,
-				})
+				const preflightState = yield* legacy('inspectRestoreState', () =>
+					preflightMailbox.inspectRestoreState({
+						ownerId: preflightId,
+					}),
+				)
 				if (!preflightState.empty) {
-					await preflightMailbox.purge({ ownerId: preflightId })
+					yield* legacy('purge', () =>
+						preflightMailbox.purge({ ownerId: preflightId }),
+					)
 				}
 			}
 			cursor.ownerIndex += 1
@@ -870,9 +967,9 @@ export async function runMailboxImportTick(input: {
 	return {
 		done,
 		verified: done && cursor.ownersMismatched === 0,
-		...(done ? {} : { nextCursor: await encodeCursor(cursor, signingSecret) }),
+		...(done ? {} : { nextCursor: yield* encodeCursor(cursor, signingSecret) }),
 		progress: progressFor(cursor, owners.length, rowsProcessed),
 		ownerResults,
 		warnings,
 	}
-}
+})

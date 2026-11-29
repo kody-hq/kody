@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import {
 	getRecoveryBookmark,
@@ -24,21 +25,23 @@ test('Durable Object PITR resolves bookmarks, returns and logs the undo handle, 
 	}
 
 	await expect(
-		getRecoveryBookmark(ctx, { timestampMs: 1_786_000_000_000 }),
+		runEdge(getRecoveryBookmark(ctx, { timestampMs: 1_786_000_000_000 })),
 	).resolves.toEqual({ bookmark: 'bookmark-at-time' })
 	expect(getBookmarkForTime).toHaveBeenCalledWith(1_786_000_000_000)
 
 	await expect(
-		restoreToBookmark(
-			ctx,
-			{ bookmark: 'bookmark-at-time' },
-			{
-				objectKind: 'mailbox',
-				logger,
-				scheduleAbort: (reset) => {
-					scheduledAbort = reset
+		runEdge(
+			restoreToBookmark(
+				ctx,
+				{ bookmark: 'bookmark-at-time' },
+				{
+					objectKind: 'mailbox',
+					logger,
+					scheduleAbort: (reset) => {
+						scheduledAbort = reset
+					},
 				},
-			},
+			),
 		),
 	).resolves.toEqual({ undoBookmark: 'undo-bookmark' })
 	expect(onNextSessionRestoreBookmark).toHaveBeenCalledWith('bookmark-at-time')
@@ -64,16 +67,20 @@ test('Durable Object PITR degrades clearly when the runtime API is unavailable',
 	}
 
 	await expect(
-		getRecoveryBookmark(unavailableContext, { timestampMs: Date.now() }),
+		runEdge(
+			getRecoveryBookmark(unavailableContext, { timestampMs: Date.now() }),
+		),
 	).rejects.toMatchObject({
 		code: pitrUnavailableCode,
 		message: expect.stringContaining(pitrUnavailableCode),
 	})
 	await expect(
-		restoreToBookmark(
-			unavailableContext,
-			{ bookmark: 'bookmark' },
-			{ objectKind: 'storage-runner' },
+		runEdge(
+			restoreToBookmark(
+				unavailableContext,
+				{ bookmark: 'bookmark' },
+				{ objectKind: 'storage-runner' },
+			),
 		),
 	).rejects.toMatchObject({
 		code: pitrUnavailableCode,

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -149,11 +150,13 @@ test('launch signals aggregate paid MRR, funnels, activity, and overlays without
 		)
 		.run(...Array.from({ length: 4 }, () => now.toISOString()))
 
-	const signals = await loadAdminLaunchSignals({
-		db,
-		env: stripeEnv,
-		now,
-	})
+	const signals = await runEdge(
+		loadAdminLaunchSignals({
+			db,
+			env: stripeEnv,
+			now,
+		}),
+	)
 
 	expect(signals.paidSubscribers).toBe(2)
 	expect(signals.mrrUsdCents).toBe(1_200 + 4_000)
@@ -224,11 +227,13 @@ test('active windows count last_active_at UTC days, not a rolling ISO-hour cutof
 		created_at: '2026-09-01T00:00:00.000Z',
 	})
 
-	const signals = await loadAdminLaunchSignals({
-		db,
-		env: stripeEnv,
-		now: new Date('2026-09-11T02:00:00.000Z'),
-	})
+	const signals = await runEdge(
+		loadAdminLaunchSignals({
+			db,
+			env: stripeEnv,
+			now: new Date('2026-09-11T02:00:00.000Z'),
+		}),
+	)
 
 	expect(signals.activeUsers).toEqual({
 		hours24: 1,

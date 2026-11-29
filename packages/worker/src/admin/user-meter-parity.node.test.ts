@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
@@ -136,12 +137,14 @@ test('loadAdminUserMeterParityReport verifies daily, storage, and deletion state
 		acquiredAt: '2026-08-01T09:00:00.000Z',
 	})
 
-	const report = await loadAdminUserMeterParityReport({
-		db,
-		env: meter.env,
-		stableUserId,
-		now,
-	})
+	const report = await runEdge(
+		loadAdminUserMeterParityReport({
+			db,
+			env: meter.env,
+			stableUserId,
+			now,
+		}),
+	)
 	expect(report).toMatchObject({
 		generatedAt: now.toISOString(),
 		stableUserId,
@@ -192,12 +195,14 @@ test('loadAdminUserMeterParityReport surfaces bootstrap and tombstone mismatch w
 		updatedAt: now.toISOString(),
 	})
 
-	const report = await loadAdminUserMeterParityReport({
-		db,
-		env: meter.env,
-		stableUserId,
-		now,
-	})
+	const report = await runEdge(
+		loadAdminUserMeterParityReport({
+			db,
+			env: meter.env,
+			stableUserId,
+			now,
+		}),
+	)
 	expect(
 		report?.daily.resources.find(
 			(row) => row.resource === 'email_receives_per_day',
@@ -229,12 +234,14 @@ test('loadAdminUserMeterParityReport returns null for missing users', async () =
 	const { db } = createParityTestDb()
 	const meter = createInMemoryUserMeterEnv()
 	await expect(
-		loadAdminUserMeterParityReport({
-			db,
-			env: meter.env,
-			stableUserId: testStableUserIdFromEmail('missing@example.com'),
-			now,
-		}),
+		runEdge(
+			loadAdminUserMeterParityReport({
+				db,
+				env: meter.env,
+				stableUserId: testStableUserIdFromEmail('missing@example.com'),
+				now,
+			}),
+		),
 	).resolves.toBeNull()
 })
 
@@ -249,12 +256,14 @@ test('loadAdminUserMeterParityReport accepts a team org owner id', async () => {
 		.run(teamOrgId, 'acme', 'Acme', 'pro')
 	mockModule.calculateUserD1StorageBytes.mockResolvedValue(0)
 
-	const report = await loadAdminUserMeterParityReport({
-		db,
-		env: meter.env,
-		stableUserId: teamOrgId,
-		now,
-	})
+	const report = await runEdge(
+		loadAdminUserMeterParityReport({
+			db,
+			env: meter.env,
+			stableUserId: teamOrgId,
+			now,
+		}),
+	)
 	expect(report?.stableUserId).toBe(teamOrgId)
 	expect(report?.deletion).toMatchObject({
 		d1DeletingAt: null,

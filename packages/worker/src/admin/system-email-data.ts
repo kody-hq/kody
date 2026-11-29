@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	parseJsonStringArray,
 	parseJsonWithFallback,
@@ -140,26 +142,34 @@ export function readAdminSystemEmailView(
 	return isEmailMessageView(value) ? value : defaultEmailMessageView
 }
 
-async function listAttachments(db: D1Database, messageId: string) {
-	const attachments = await listSystemEmailAttachments({ db, messageId })
-	return attachments.map((attachment) => ({
-		id: attachment.id,
-		filename: attachment.filename,
-		content_type: attachment.contentType,
-		content_id: attachment.contentId,
-		disposition: attachment.disposition,
-		size: attachment.size,
-		storage_kind: attachment.storageKind,
-		created_at: attachment.createdAt,
-	}))
-}
+const listAttachments = Effect.fn('system-email-data.listAttachments')(
+	function* (db: D1Database, messageId: string) {
+		const attachments = yield* legacy('listSystemEmailAttachments', () =>
+			listSystemEmailAttachments({ db, messageId }),
+		)
+		return attachments.map((attachment) => ({
+			id: attachment.id,
+			filename: attachment.filename,
+			content_type: attachment.contentType,
+			content_id: attachment.contentId,
+			disposition: attachment.disposition,
+			size: attachment.size,
+			storage_kind: attachment.storageKind,
+			created_at: attachment.createdAt,
+		}))
+	},
+)
 
-export async function loadAdminSystemEmailMessageById(
+export const loadAdminSystemEmailMessageById = Effect.fn(
+	'system-email-data.loadAdminSystemEmailMessageById',
+)(function* (
 	db: D1Database,
 	messageId: string,
 	blobs: R2Bucket,
-): Promise<AdminSystemEmailDetail | null> {
-	const row = await getSystemEmailAdminMessageRow({ db, messageId })
+): Effect.fn.Return<AdminSystemEmailDetail | null, unknown> {
+	const row = yield* legacy('getSystemEmailAdminMessageRow', () =>
+		getSystemEmailAdminMessageRow({ db, messageId }),
+	)
 	if (!row) return null
 	return {
 		...toListItem(row),
@@ -183,35 +193,41 @@ export async function loadAdminSystemEmailMessageById(
 		),
 		text_body: row['text_body'] == null ? null : String(row['text_body']),
 		html_body: row['html_body'] == null ? null : String(row['html_body']),
-		raw_mime: await loadRawMime({
-			blobs,
-			message: {
-				rawMimeKey:
-					row['raw_mime_key'] == null ? null : String(row['raw_mime_key']),
-			},
-		}),
-		attachments: await listAttachments(db, messageId),
+		raw_mime: yield* legacy('loadRawMime', () =>
+			loadRawMime({
+				blobs,
+				message: {
+					rawMimeKey:
+						row['raw_mime_key'] == null ? null : String(row['raw_mime_key']),
+				},
+			}),
+		),
+		attachments: yield* listAttachments(db, messageId),
 	}
-}
+})
 
-export async function loadAdminSystemEmailData(
+export const loadAdminSystemEmailData = Effect.fn(
+	'system-email-data.loadAdminSystemEmailData',
+)(function* (
 	env: Env,
 	requestUrl: string,
-): Promise<AdminSystemEmailLoaderData> {
+): Effect.fn.Return<AdminSystemEmailLoaderData, unknown> {
 	const url = new URL(requestUrl, 'http://localhost')
 	const { page, pageSize } = readPagination(url, {
 		defaultPageSize,
 		maxPageSize,
 	})
 	const selectedMessageId = url.searchParams.get('messageId')?.trim() || null
-	return readAdminSystemEmailData(env, {
+	return yield* readAdminSystemEmailData(env, {
 		page,
 		pageSize,
 		messageId: selectedMessageId,
 		view: readAdminSystemEmailView(url.searchParams.get('view')),
 	})
-}
-export async function readAdminSystemEmailData(
+})
+export const readAdminSystemEmailData = Effect.fn(
+	'system-email-data.readAdminSystemEmailData',
+)(function* (
 	env: Env,
 	input: {
 		page: number
@@ -219,7 +235,7 @@ export async function readAdminSystemEmailData(
 		messageId: string | null
 		view?: EmailMessageView | null
 	},
-): Promise<AdminSystemEmailLoaderData> {
+): Effect.fn.Return<AdminSystemEmailLoaderData, unknown> {
 	const view = input.view ?? defaultEmailMessageView
 	const page = Math.max(1, Math.floor(input.page))
 	const pageSize = Math.min(
@@ -228,21 +244,26 @@ export async function readAdminSystemEmailData(
 	)
 	const offset = (page - 1) * pageSize
 	const selectedMessageId = input.messageId?.trim() || null
-	const [list, selectedMessage] = await Promise.all([
-		listSystemEmailAdminMessages({
-			db: env.APP_DB,
-			pageSize,
-			offset,
-			view,
-		}),
-		selectedMessageId
-			? loadAdminSystemEmailMessageById(
-					env.APP_DB,
-					selectedMessageId,
-					env.EMAIL_BLOBS,
-				)
-			: Promise.resolve(null),
-	])
+	const [list, selectedMessage] = yield* Effect.all(
+		[
+			legacy('listSystemEmailAdminMessages', () =>
+				listSystemEmailAdminMessages({
+					db: env.APP_DB,
+					pageSize,
+					offset,
+					view,
+				}),
+			),
+			selectedMessageId
+				? loadAdminSystemEmailMessageById(
+						env.APP_DB,
+						selectedMessageId,
+						env.EMAIL_BLOBS,
+					)
+				: Effect.succeed(null),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return {
 		ok: true,
 		ownerId: systemEmailOwnerId,
@@ -255,4 +276,4 @@ export async function readAdminSystemEmailData(
 		total: list.total,
 		view,
 	}
-}
+})

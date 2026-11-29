@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { recoverThrown } from '#worker/admin/recover-thrown.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
 import { canonicalIntegrationName } from '#mcp/capabilities/integrations/integration-shared.ts'
 import { requireUserWithRole } from '#app/permissions-server.ts'
@@ -17,14 +20,21 @@ import {
 	renamePlatformOauthApp,
 	upsertPlatformOauthApp,
 } from '#worker/integrations/platform-apps.ts'
-import { adminOperationResult } from './operation-result.ts'
+import {
+	adminOperationFailure,
+	adminOperationResult,
+} from './operation-result.ts'
 
-export async function saveAdminPlatformIntegration(input: {
+export const saveAdminPlatformIntegration = Effect.fn(
+	'platform-integrations-operations.saveAdminPlatformIntegration',
+)(function* (input: {
 	env: Env
 	request: Request
 	data: PlatformIntegrationSaveInput
 }) {
-	const actor = await requireUserWithRole(input.request, input.env, 'admin')
+	const actor = yield* legacy('requireUserWithRole', () =>
+		requireUserWithRole(input.request, input.env, 'admin'),
+	)
 	const record = input.data
 	const slug = record.slug.trim()
 	const clientId = record.clientId.trim()
@@ -36,10 +46,13 @@ export async function saveAdminPlatformIntegration(input: {
 			: (record.deviceAuthorizationUrl ?? null)
 	const flow = record.flow
 	if (!slug) {
-		return adminOperationResult({ ok: false, error: 'Slug is required.' }, 400)
+		return yield* adminOperationFailure(
+			{ ok: false, error: 'Slug is required.' },
+			400,
+		)
 	}
 	if (!clientId || !tokenUrl) {
-		return adminOperationResult(
+		return yield* adminOperationFailure(
 			{
 				ok: false,
 				error: 'Client id and token URL are required.',
@@ -48,19 +61,19 @@ export async function saveAdminPlatformIntegration(input: {
 		)
 	}
 	if (flow !== 'pkce' && flow !== 'confidential' && flow !== 'device') {
-		return adminOperationResult(
+		return yield* adminOperationFailure(
 			{ ok: false, error: 'Invalid OAuth flow.' },
 			400,
 		)
 	}
 	if (flow !== 'device' && !authorizeUrl) {
-		return adminOperationResult(
+		return yield* adminOperationFailure(
 			{ ok: false, error: 'Authorize URL is required.' },
 			400,
 		)
 	}
 	if (flow === 'device' && !deviceAuthorizationUrl) {
-		return adminOperationResult(
+		return yield* adminOperationFailure(
 			{
 				ok: false,
 				error: 'Device authorization URL is required for device flow.',
@@ -81,146 +94,195 @@ export async function saveAdminPlatformIntegration(input: {
 			? newSlug
 			: null
 	let renamedSlug: string | null = null
-	try {
+	const tried = yield* Effect.gen(function* () {
 		if (renameTo) {
-			const renamed = await renamePlatformOauthApp({
-				db: input.env.APP_DB,
-				env: input.env,
-				slug,
-				newSlug: renameTo,
-			})
+			const renamed = yield* legacy('renamePlatformOauthApp', () =>
+				renamePlatformOauthApp({
+					db: input.env.APP_DB,
+					env: input.env,
+					slug,
+					newSlug: renameTo,
+				}),
+			)
 			renamedSlug = renamed.slug
 		}
 		const targetSlug = renamedSlug ?? slug
-		const app = await upsertPlatformOauthApp({
-			db: input.env.APP_DB,
-			env: input.env,
-			app: {
-				slug: targetSlug,
-				provider: optionalText(record.provider),
-				label: optionalText(record.label),
-				description: optionalText(record.description),
-				clientId,
-				clientSecret: optionalText(record.clientSecret),
-				tokenUrl,
-				authorizeUrl,
-				deviceAuthorizationUrl,
-				apiBaseUrl: optionalText(record.apiBaseUrl),
-				flow,
-				usePkce: record.usePkce,
-				tokenExchangeStyle: record.tokenExchangeStyle,
-				scopeSeparator: optionalText(record.scopeSeparator),
-				extraAuthorizeParams: record.extraAuthorizeParams,
-				allowedScopes: record.allowedScopes,
-				defaultScopes: record.defaultScopes,
-				requiredHosts: record.requiredHosts,
-				enabled: record.enabled ?? undefined,
-				visibility,
-			},
-		})
+		const app = yield* legacy('upsertPlatformOauthApp', () =>
+			upsertPlatformOauthApp({
+				db: input.env.APP_DB,
+				env: input.env,
+				app: {
+					slug: targetSlug,
+					provider: optionalText(record.provider),
+					label: optionalText(record.label),
+					description: optionalText(record.description),
+					clientId,
+					clientSecret: optionalText(record.clientSecret),
+					tokenUrl,
+					authorizeUrl,
+					deviceAuthorizationUrl,
+					apiBaseUrl: optionalText(record.apiBaseUrl),
+					flow,
+					usePkce: record.usePkce,
+					tokenExchangeStyle: record.tokenExchangeStyle,
+					scopeSeparator: optionalText(record.scopeSeparator),
+					extraAuthorizeParams: record.extraAuthorizeParams,
+					allowedScopes: record.allowedScopes,
+					defaultScopes: record.defaultScopes,
+					requiredHosts: record.requiredHosts,
+					enabled: record.enabled ?? undefined,
+					visibility,
+				},
+			}),
+		)
 		const logoBase64 = record.logoBase64
 		if (logoBase64 !== undefined) {
-			await setPlatformOauthAppLogo({
-				db: input.env.APP_DB,
-				env: input.env,
-				slug: app.slug,
-				sourceBytes:
-					typeof logoBase64 === 'string' && logoBase64.trim()
-						? base64ToBytes(logoBase64.trim())
-						: null,
-			})
-		}
-	} catch (error) {
-		// The rename committed before the failing step; undo it (best effort)
-		// so a rejected edit never leaves the row under a half-applied slug.
-		if (renamedSlug) {
-			await renamePlatformOauthApp({
-				db: input.env.APP_DB,
-				env: input.env,
-				slug: renamedSlug,
-				newSlug: slug,
-			}).catch(() => {})
-		}
-		return adminOperationResult(
-			{
-				ok: false,
-				error:
-					error instanceof Error
-						? error.message
-						: 'Unable to save platform integration.',
-			},
-			400,
-		)
-	}
-
-	void logAuditEvent({
-		db: auditDatabaseFromEnv(input.env),
-		category: 'admin',
-		action: 'platform_oauth_app_admin_save',
-		result: 'success',
-		email: actor.email,
-		ip: getRequestIp(input.request) ?? undefined,
-		path: '/admin/platform-integrations',
-		reason: `platform_oauth_app=${slug}`,
-	})
-	return adminOperationResult({ ok: true as const })
-}
-
-export async function deleteAdminPlatformIntegration(input: {
-	env: Env
-	request: Request
-	slug: string
-}) {
-	const actor = await requireUserWithRole(input.request, input.env, 'admin')
-	const slug = input.slug.trim()
-	if (!slug) {
-		return adminOperationResult({ ok: false, error: 'Slug is required.' }, 400)
-	}
-	try {
-		const existing = await getPlatformOauthAppBySlug({
-			db: input.env.APP_DB,
-			slug,
-			includeDisabled: true,
-		})
-		const deleted = await deletePlatformOauthApp({
-			db: input.env.APP_DB,
-			slug,
-		})
-		if (!deleted) {
-			return adminOperationResult(
-				{ ok: false, error: 'Platform integration not found.' },
-				404,
+			yield* legacy('setPlatformOauthAppLogo', () =>
+				setPlatformOauthAppLogo({
+					db: input.env.APP_DB,
+					env: input.env,
+					slug: app.slug,
+					sourceBytes:
+						typeof logoBase64 === 'string' && logoBase64.trim()
+							? base64ToBytes(logoBase64.trim())
+							: null,
+				}),
 			)
 		}
-		await deletePlatformOauthAppLogoAsset({
-			env: input.env,
-			logoKey: existing?.logoKey ?? null,
-		})
-	} catch (error) {
-		return adminOperationResult(
-			{
-				ok: false,
-				error:
-					error instanceof Error
-						? error.message
-						: 'Unable to delete platform integration.',
-			},
+		return { done: false as const }
+	}).pipe(
+		recoverThrown((error) =>
+			Effect.gen(function* () {
+				// The rename committed before the failing step; undo it (best effort)
+				// so a rejected edit never leaves the row under a half-applied slug.
+				const committedSlug = renamedSlug
+				if (committedSlug) {
+					yield* legacy('renamePlatformOauthApp', () =>
+						renamePlatformOauthApp({
+							db: input.env.APP_DB,
+							env: input.env,
+							slug: committedSlug,
+							newSlug: slug,
+						}).catch(() => {}),
+					)
+				}
+				return {
+					done: true as const,
+					value: yield* adminOperationFailure(
+						{
+							ok: false,
+							error:
+								error instanceof Error
+									? error.message
+									: 'Unable to save platform integration.',
+						},
+						400,
+					),
+				}
+			}),
+		),
+	)
+	if (tried.done) return tried.value
+
+	yield* Effect.forkDetach(
+		legacy('logAuditEvent', () =>
+			logAuditEvent({
+				db: auditDatabaseFromEnv(input.env),
+				category: 'admin',
+				action: 'platform_oauth_app_admin_save',
+				result: 'success',
+				email: actor.email,
+				ip: getRequestIp(input.request) ?? undefined,
+				path: '/admin/platform-integrations',
+				reason: `platform_oauth_app=${slug}`,
+			}),
+		),
+		{ startImmediately: true },
+	)
+	return adminOperationResult({ ok: true as const })
+})
+
+export const deleteAdminPlatformIntegration = Effect.fn(
+	'platform-integrations-operations.deleteAdminPlatformIntegration',
+)(function* (input: { env: Env; request: Request; slug: string }) {
+	const actor = yield* legacy('requireUserWithRole', () =>
+		requireUserWithRole(input.request, input.env, 'admin'),
+	)
+	const slug = input.slug.trim()
+	if (!slug) {
+		return yield* adminOperationFailure(
+			{ ok: false, error: 'Slug is required.' },
 			400,
 		)
 	}
+	const tried2 = yield* Effect.gen(function* () {
+		const existing = yield* legacy('getPlatformOauthAppBySlug', () =>
+			getPlatformOauthAppBySlug({
+				db: input.env.APP_DB,
+				slug,
+				includeDisabled: true,
+			}),
+		)
+		const deleted = yield* legacy('deletePlatformOauthApp', () =>
+			deletePlatformOauthApp({
+				db: input.env.APP_DB,
+				slug,
+			}),
+		)
+		if (!deleted) {
+			return {
+				done: true as const,
+				value: yield* adminOperationFailure(
+					{ ok: false, error: 'Platform integration not found.' },
+					404,
+				),
+			}
+		}
+		yield* legacy('deletePlatformOauthAppLogoAsset', () =>
+			deletePlatformOauthAppLogoAsset({
+				env: input.env,
+				logoKey: existing?.logoKey ?? null,
+			}),
+		)
+		return { done: false as const }
+	}).pipe(
+		recoverThrown((error) =>
+			Effect.gen(function* () {
+				return {
+					done: true as const,
+					value: yield* adminOperationFailure(
+						{
+							ok: false,
+							error:
+								error instanceof Error
+									? error.message
+									: 'Unable to delete platform integration.',
+						},
+						400,
+					),
+				}
+			}),
+		),
+	)
+	if (tried2.done) return tried2.value
 
-	void logAuditEvent({
-		db: auditDatabaseFromEnv(input.env),
-		category: 'admin',
-		action: 'platform_oauth_app_admin_delete',
-		result: 'success',
-		email: actor.email,
-		ip: getRequestIp(input.request) ?? undefined,
-		path: '/admin/platform-integrations',
-		reason: `platform_oauth_app=${slug}`,
-	})
+	yield* Effect.forkDetach(
+		legacy('logAuditEvent', () =>
+			logAuditEvent({
+				db: auditDatabaseFromEnv(input.env),
+				category: 'admin',
+				action: 'platform_oauth_app_admin_delete',
+				result: 'success',
+				email: actor.email,
+				ip: getRequestIp(input.request) ?? undefined,
+				path: '/admin/platform-integrations',
+				reason: `platform_oauth_app=${slug}`,
+			}),
+		),
+		{ startImmediately: true },
+	)
 	return adminOperationResult({ ok: true as const })
-}
+})
 
 function optionalText(value: string | null | undefined) {
 	return value === undefined ? undefined : value?.trim() || null

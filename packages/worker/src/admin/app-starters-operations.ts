@@ -1,4 +1,9 @@
-import { adminOperationResult } from './operation-result.ts'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	adminOperationFailure,
+	adminOperationResult,
+} from './operation-result.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
@@ -19,37 +24,49 @@ import type {
 	UpdateAppStarterInput,
 } from '#universal/admin-setting-mutations.ts'
 
-async function runAppStarterOperation(input: {
+const runAppStarterOperation = Effect.fn(
+	'app-starters-operations.runAppStarterOperation',
+)(function* (input: {
 	env: Env
 	request: Request
 	action: string
 	reason: string
 	run: () => Promise<unknown>
 }) {
-	const actor = await requireUserWithRole(input.request, input.env, 'admin')
-	try {
-		await input.run()
-	} catch (error) {
-		if (error instanceof AppStarterError) {
-			return adminOperationResult(
-				{ ok: false as const, error: error.message },
-				error.status,
-			)
-		}
-		throw error
+	const actor = yield* legacy('requireUserWithRole', () =>
+		requireUserWithRole(input.request, input.env, 'admin'),
+	)
+	const failure = yield* legacy('run', () => input.run()).pipe(
+		Effect.as(null),
+		Effect.catch((error) =>
+			error instanceof AppStarterError
+				? Effect.succeed(error)
+				: Effect.fail(error),
+		),
+	)
+	if (failure) {
+		return yield* adminOperationFailure(
+			{ ok: false as const, error: failure.message },
+			failure.status,
+		)
 	}
-	void logAuditEvent({
-		db: auditDatabaseFromEnv(input.env),
-		category: 'admin',
-		action: input.action,
-		result: 'success',
-		email: actor.email,
-		ip: getRequestIp(input.request) ?? undefined,
-		path: '/admin/starter-templates',
-		reason: input.reason,
-	})
+	yield* Effect.forkDetach(
+		legacy('logAuditEvent', () =>
+			logAuditEvent({
+				db: auditDatabaseFromEnv(input.env),
+				category: 'admin',
+				action: input.action,
+				result: 'success',
+				email: actor.email,
+				ip: getRequestIp(input.request) ?? undefined,
+				path: '/admin/starter-templates',
+				reason: input.reason,
+			}),
+		),
+		{ startImmediately: true },
+	)
 	return adminOperationResult({ ok: true as const })
-}
+})
 
 export function addAdminAppStarter(input: {
 	env: Env

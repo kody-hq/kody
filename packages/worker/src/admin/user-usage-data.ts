@@ -1,3 +1,10 @@
+// effect-edge: cachified getFreshValue callback must return a Promise
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Clock from 'effect/Clock'
+import { recoverThrown } from '#worker/admin/recover-thrown.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { cachified, type Cache } from '@epic-web/cachified'
 import { utcDayKey, utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import { toAdminDynamicWorkerCost } from '#universal/dynamic-worker-cost.ts'
@@ -76,20 +83,25 @@ type AdminUsageRollupRow = {
  * small number of counters for exactly one user, so cost does not grow
  * with the size of the user base. Returns null when no user matches.
  */
-export async function loadAdminUserUsageData(
+export const loadAdminUserUsageData = Effect.fn(
+	'user-usage-data.loadAdminUserUsageData',
+)(function* (
 	env: Env,
 	stableUserId: string,
-	now: Date = new Date(),
-): Promise<AdminUserUsageLoaderData | null> {
-	const row = await env.APP_DB.prepare(
-		`SELECT u.id, u.username, u.email, o.stripe_price_id, u.stable_user_id,
+	nowInput?: Date,
+): Effect.fn.Return<AdminUserUsageLoaderData | null, unknown> {
+	const now = nowInput ?? new Date(yield* Clock.currentTimeMillis)
+	const row = yield* d1('user-usage-data.loadAdminUserUsageData', () =>
+		env.APP_DB.prepare(
+			`SELECT u.id, u.username, u.email, o.stripe_price_id, u.stable_user_id,
 		        u.personal_org_id, o.id AS org_id, ${userEntitlementColumnsSql('o')}
 		 FROM users u
 		 ${joinOrgsOnPersonalOrgIdSql}${andLiveDeletedAtSql('o')}
 		 WHERE u.stable_user_id = ?${andLiveDeletedAtSql('u')}`,
+		)
+			.bind(stableUserId)
+			.first<AdminUserUsageUserRow>(),
 	)
-		.bind(stableUserId)
-		.first<AdminUserUsageUserRow>()
 	if (!row) return null
 
 	const orgId =
@@ -100,12 +112,14 @@ export async function loadAdminUserUsageData(
 	// and the returned stableUserId stay person-scoped.
 	const usageUserId = ownerIdFromStored(orgId)
 	const personStableUserId = row.stable_user_id
-	const entitlement = await resolveUserEntitlementFromRow({
-		db: env.APP_DB,
-		stableUserId: usageUserId,
-		row,
-		now,
-	})
+	const entitlement = yield* legacy('resolveUserEntitlementFromRow', () =>
+		resolveUserEntitlementFromRow({
+			db: env.APP_DB,
+			stableUserId: usageUserId,
+			row,
+			now,
+		}),
+	)
 	const plan = entitlement.plan
 	const includedUniqueWorkerDays = resolvePlanLimits(
 		plan,
@@ -121,26 +135,29 @@ export async function loadAdminUserUsageData(
 		: null
 
 	const [monthRows, entitlementConsumption, isOperator, measuredDuration] =
-		await Promise.all([
-			loadUserMonthRollups({
-				db: env.APP_DB,
-				cache: rollupCache,
-				userId: usageUserId,
-				currentMonth,
-			}),
-			readAdminEntitlementConsumption({
-				env,
-				usageUserId,
-				entitlement,
-				now,
-			}),
-			userHasAdminRole(env.APP_DB, personStableUserId),
-			loadMeasuredDurableObjectDuration({
-				db: env.APP_DB,
-				userId: usageUserId,
-				currentMonth,
-			}),
-		])
+		yield* Effect.all(
+			[
+				loadUserMonthRollups({
+					db: env.APP_DB,
+					cache: rollupCache,
+					userId: usageUserId,
+					currentMonth,
+				}),
+				readAdminEntitlementConsumption({
+					env,
+					usageUserId,
+					entitlement,
+					now,
+				}),
+				userHasAdminRole(env.APP_DB, personStableUserId),
+				loadMeasuredDurableObjectDuration({
+					db: env.APP_DB,
+					userId: usageUserId,
+					currentMonth,
+				}),
+			],
+			{ concurrency: 'unbounded' },
+		)
 
 	const monthUsage = toMonthUsage(monthRows, currentMonth)
 	const currentMonthUsage =
@@ -187,91 +204,111 @@ export async function loadAdminUserUsageData(
 		},
 		costVsPay,
 	}
-}
+})
 
 /**
  * Month-to-date Cloudflare-measured DO active time per class for one user.
  * A missing table (pre-migration test databases) reads as no data.
  */
-async function loadMeasuredDurableObjectDuration(input: {
-	db: D1Database
-	userId: string
-	currentMonth: string
-}) {
-	try {
-		const rows = await input.db
-			.prepare(
-				`SELECT do_class, SUM(active_ms) AS active_ms, MAX(day) AS last_day
+const loadMeasuredDurableObjectDuration = Effect.fn(
+	'user-usage-data.loadMeasuredDurableObjectDuration',
+)(function* (input: { db: D1Database; userId: string; currentMonth: string }) {
+	const tried = yield* Effect.gen(function* () {
+		const rows = yield* d1(
+			'user-usage-data.loadMeasuredDurableObjectDuration',
+			() =>
+				input.db
+					.prepare(
+						`SELECT do_class, SUM(active_ms) AS active_ms, MAX(day) AS last_day
 				 FROM durable_object_duration_daily
 				 WHERE user_id = ? AND day >= ? AND day < ?
 				 GROUP BY do_class`,
-			)
-			.bind(
-				input.userId,
-				`${input.currentMonth}-01`,
-				`${input.currentMonth}-32`,
-			)
-			.all<{ do_class: string; active_ms: number; last_day: string }>()
-		return (rows.results ?? []).map((row) => ({
-			doClass: row.do_class,
-			activeMs: Number(row.active_ms) || 0,
-			lastDay: row.last_day,
-		}))
-	} catch (error) {
-		console.debug('measured-durable-object-duration-read-failed', error)
-		return []
-	}
-}
+					)
+					.bind(
+						input.userId,
+						`${input.currentMonth}-01`,
+						`${input.currentMonth}-32`,
+					)
+					.all<{ do_class: string; active_ms: number; last_day: string }>(),
+		)
+		return {
+			done: true as const,
+			value: (rows.results ?? []).map((row) => ({
+				doClass: row.do_class,
+				activeMs: Number(row.active_ms) || 0,
+				lastDay: row.last_day,
+			})),
+		}
+	}).pipe(
+		recoverThrown((error) =>
+			Effect.sync(() => {
+				console.debug('measured-durable-object-duration-read-failed', error)
+				return { done: true as const, value: [] }
+			}),
+		),
+	)
+	return tried.value
+})
 
-async function userHasAdminRole(db: D1Database, stableUserId: string) {
-	const row = await db
-		.prepare(
-			`SELECT 1 AS present
+const userHasAdminRole = Effect.fn('user-usage-data.userHasAdminRole')(
+	function* (db: D1Database, stableUserId: string) {
+		const row = yield* d1('user-usage-data.userHasAdminRole', () =>
+			db
+				.prepare(
+					`SELECT 1 AS present
 			 FROM users u
 			 INNER JOIN user_roles ur ON ur.user_id = u.id
 			 INNER JOIN roles r ON r.id = ur.role_id
 			 WHERE u.stable_user_id = ?
 				AND r.name = 'admin'
 				AND u.deleting_at IS NULL${andLiveDeletedAtSql()}`,
+				)
+				.bind(stableUserId)
+				.first<{ present: number }>(),
 		)
-		.bind(stableUserId)
-		.first<{ present: number }>()
-	return row != null
-}
+		return row != null
+	},
+)
 
-async function loadUserMonthRollups(input: {
-	db: D1Database
-	cache: Cache | null
-	userId: string
-	currentMonth: string
-}) {
-	if (!input.cache) return await queryUserMonthRollups(input)
-	return await cachified({
-		// Keyed by the current month so cached history rolls over on UTC
-		// month boundaries without waiting for the TTL.
-		key: `usage-rollups:user:${input.userId}:asof:${input.currentMonth}`,
-		cache: input.cache,
-		ttl: rollupCacheTtlMs,
-		getFreshValue: () => queryUserMonthRollups(input),
-	})
-}
+const loadUserMonthRollups = Effect.fn('user-usage-data.loadUserMonthRollups')(
+	function* (input: {
+		db: D1Database
+		cache: Cache | null
+		userId: string
+		currentMonth: string
+	}) {
+		const cache = input.cache
+		if (!cache) return yield* queryUserMonthRollups(input)
+		return yield* legacy('cachified', () =>
+			cachified<Array<AdminUsageRollupRow>>({
+				// Keyed by the current month so cached history rolls over on UTC
+				// month boundaries without waiting for the TTL.
+				key: `usage-rollups:user:${input.userId}:asof:${input.currentMonth}`,
+				cache,
+				ttl: rollupCacheTtlMs,
+				getFreshValue: () => runEdge(queryUserMonthRollups(input)),
+			}),
+		)
+	},
+)
 
-async function queryUserMonthRollups(input: {
-	db: D1Database
-	userId: string
-}) {
-	const result = await input.db
-		.prepare(
-			`SELECT user_id, metric, month, event_count, error_count, caught_count,
+const queryUserMonthRollups = Effect.fn(
+	'user-usage-data.queryUserMonthRollups',
+)(function* (input: { db: D1Database; userId: string }) {
+	const result = yield* d1('user-usage-data.queryUserMonthRollups', () =>
+		input.db
+			.prepare(
+				`SELECT user_id, metric, month, event_count, error_count, caught_count,
 				total_duration_ms, total_cpu_ms, total_bytes
 			 FROM usage_rollups
 			 WHERE user_id = ?
 			 ORDER BY month DESC, metric ASC`,
-		)
-		.bind(input.userId)
-		.all<AdminUsageRollupRow>()
+			)
+			.bind(input.userId)
+			.all<AdminUsageRollupRow>(),
+	)
 	return result.results ?? []
-}
+})
 
 function toMonthUsage(
 	rows: Array<AdminUsageRollupRow>,

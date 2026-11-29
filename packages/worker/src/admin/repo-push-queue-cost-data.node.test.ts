@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -135,10 +136,12 @@ test('local dev reports the D1 month rollup and no per-path breakdown', async ()
 			('owner-b', 'git_push', '2026-10', 1, 0, 1000),
 			('owner-b', 'execute', '2026-10', 50, 5, 1);
 	`)
-	const result = await loadRepoPushQueueCost({
-		env: { APP_DB: db, WRANGLER_IS_LOCAL_DEV: 'true' },
-		now,
-	})
+	const result = await runEdge(
+		loadRepoPushQueueCost({
+			env: { APP_DB: db, WRANGLER_IS_LOCAL_DEV: 'true' },
+			now,
+		}),
+	)
 	expect(result.available).toBe(false)
 	expect(result.reason).toMatch(/local dev/)
 	expect(result.paths.map((row) => row.pushes)).toEqual([0, 0])
@@ -164,7 +167,7 @@ test('production reads Analytics Engine and degrades on query failure', async ()
 	queryMocks.queryAnalyticsEngineSql.mockResolvedValueOnce([
 		analyticsRow('queued', '', 2, { wall_ms: 400 }),
 	])
-	const ok = await loadRepoPushQueueCost({ env, days: 3, now })
+	const ok = await runEdge(loadRepoPushQueueCost({ env, days: 3, now }))
 	expect(ok).toMatchObject({
 		available: true,
 		reason: null,
@@ -189,7 +192,7 @@ test('production reads Analytics Engine and degrades on query failure', async ()
 	queryMocks.queryAnalyticsEngineSql.mockRejectedValueOnce(
 		new Error('HTTP 422'),
 	)
-	const failed = await loadRepoPushQueueCost({ env, now })
+	const failed = await runEdge(loadRepoPushQueueCost({ env, now }))
 	expect(failed.available).toBe(false)
 	expect(failed.reason).toContain('HTTP 422')
 	expect(consoleWarn).toHaveBeenCalledWith(

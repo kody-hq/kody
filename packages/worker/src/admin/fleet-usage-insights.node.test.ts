@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 
@@ -5,11 +6,20 @@ const entitlementMocks = vi.hoisted(() => ({
 	readAdminEntitlementConsumption: vi.fn(),
 }))
 
-vi.mock('#worker/admin/entitlement-consumption.ts', () => ({
-	readAdminEntitlementConsumption:
-		entitlementMocks.readAdminEntitlementConsumption,
-	entitlementWarningThreshold: 0.8,
-}))
+vi.mock('#worker/admin/entitlement-consumption.ts', async () => {
+	const { legacy } = await import('@kody-internal/shared/effect/legacy.ts')
+	return {
+		readAdminEntitlementConsumption: (
+			input: Parameters<
+				typeof entitlementMocks.readAdminEntitlementConsumption
+			>[0],
+		) =>
+			legacy('test.readAdminEntitlementConsumption', async () =>
+				entitlementMocks.readAdminEntitlementConsumption(input),
+			),
+		entitlementWarningThreshold: 0.8,
+	}
+})
 
 const {
 	detectFleetUsagePressure,
@@ -211,11 +221,13 @@ test('loadFleetUsageInsights returns bounded consumer rankings and pressure pane
 			eventCountBinds.push(params)
 		},
 	})
-	const data = await loadFleetUsageInsights({
-		db,
-		env: { APP_DB: db } as Env,
-		now,
-	})
+	const data = await runEdge(
+		loadFleetUsageInsights({
+			db,
+			env: { APP_DB: db } as Env,
+			now,
+		}),
+	)
 	expect(data.topRuntimeDurationConsumers).toEqual([
 		{
 			stableUserId: ownerIdFromStored('user-a'),
@@ -317,11 +329,13 @@ test('detectFleetUsagePressure flags entitlement, runtime, and unique-worker cos
 			durationQueryBind = params
 		},
 	})
-	const issues = await detectFleetUsagePressure({
-		db,
-		env: { APP_DB: db } as Env,
-		now,
-	})
+	const issues = await runEdge(
+		detectFleetUsagePressure({
+			db,
+			env: { APP_DB: db } as Env,
+			now,
+		}),
+	)
 	expect(issues).toEqual([
 		{
 			kind: 'entitlement',
@@ -415,9 +429,9 @@ test('fleet entitlement pressure scores legacy Standard against the legacy outbo
 	})
 	const env = { APP_DB: db } as Env
 	const [snapshots, issues, insights] = await Promise.all([
-		loadFleetEntitlementCrossingSnapshots({ db, env, now }),
-		detectFleetUsagePressure({ db, env, now }),
-		loadFleetUsageInsights({ db, env, now }),
+		runEdge(loadFleetEntitlementCrossingSnapshots({ db, env, now })),
+		runEdge(detectFleetUsagePressure({ db, env, now })),
+		runEdge(loadFleetUsageInsights({ db, env, now })),
 	])
 	expect(consumptionCalls()).toEqual(
 		expect.arrayContaining([
@@ -531,9 +545,9 @@ test('fleet entitlement pressure scores temporary Pro gift overlays, not Free ca
 	})
 	const env = { APP_DB: db } as Env
 	const [snapshots, issues, insights] = await Promise.all([
-		loadFleetEntitlementCrossingSnapshots({ db, env, now }),
-		detectFleetUsagePressure({ db, env, now }),
-		loadFleetUsageInsights({ db, env, now }),
+		runEdge(loadFleetEntitlementCrossingSnapshots({ db, env, now })),
+		runEdge(detectFleetUsagePressure({ db, env, now })),
+		runEdge(loadFleetUsageInsights({ db, env, now })),
 	])
 
 	expect(consumptionCalls()).toEqual(
@@ -699,11 +713,13 @@ test('fleet entitlement reads key consumption duration and worker-days by person
 			durationBinds.push(params)
 		},
 	})
-	const snapshots = await loadFleetEntitlementCrossingSnapshots({
-		db,
-		env: { APP_DB: db } as Env,
-		now,
-	})
+	const snapshots = await runEdge(
+		loadFleetEntitlementCrossingSnapshots({
+			db,
+			env: { APP_DB: db } as Env,
+			now,
+		}),
+	)
 	expect(snapshots).toEqual([
 		expect.objectContaining({
 			stableUserId: personId,
@@ -746,11 +762,13 @@ test('loadFleetUsageInsights rankings expose person id for distinct personal org
 		dynamicWorkerDays: 0,
 		dynamicWorkerLeaders: [],
 	})
-	const data = await loadFleetUsageInsights({
-		db,
-		env: { APP_DB: db } as Env,
-		now,
-	})
+	const data = await runEdge(
+		loadFleetUsageInsights({
+			db,
+			env: { APP_DB: db } as Env,
+			now,
+		}),
+	)
 	expect(data.topRuntimeDurationConsumers).toEqual([
 		{
 			stableUserId: ownerIdFromStored(personId),

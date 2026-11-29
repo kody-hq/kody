@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { summarizeMailboxDump } from '#worker/dr/mailbox-import-snapshot.ts'
 import type { MailboxExportRow } from '#worker/email/mailbox-types.ts'
@@ -17,18 +19,22 @@ const parts: Array<Array<MailboxExportRow>> = [
 test('a split Mailbox dump is validated one part at a time', async () => {
 	const loaded: Array<number> = []
 	let inFlight = 0
-	const summary = await summarizeMailboxDump({
-		partCount: parts.length,
-		async loadPart(index) {
-			inFlight += 1
-			expect(inFlight).toBe(1)
-			loaded.push(index)
-			await Promise.resolve()
-			inFlight -= 1
-			return parts[index]!
-		},
-		onRow: () => {},
-	})
+	const summary = await runEdge(
+		summarizeMailboxDump({
+			partCount: parts.length,
+			loadPart(index) {
+				return legacy('test.loadPart', async () => {
+					inFlight += 1
+					expect(inFlight).toBe(1)
+					loaded.push(index)
+					await Promise.resolve()
+					inFlight -= 1
+					return parts[index]!
+				})
+			},
+			onRow: () => {},
+		}),
+	)
 	expect(loaded).toEqual([0, 1])
 	expect(summary.counts).toEqual({
 		threads: 1,
@@ -47,11 +53,13 @@ test('a split Mailbox dump is validated one part at a time', async () => {
 
 test('a split Mailbox dump rejects duplicates and dangling references across parts', async () => {
 	const summarize = (input: Array<Array<MailboxExportRow>>) =>
-		summarizeMailboxDump({
-			partCount: input.length,
-			loadPart: async (index) => input[index]!,
-			onRow: () => {},
-		})
+		runEdge(
+			summarizeMailboxDump({
+				partCount: input.length,
+				loadPart: (index) => legacy('test.fake', async () => input[index]!),
+				onRow: () => {},
+			}),
+		)
 	await expect(
 		summarize([[row('thread', { id: 't1' })], [row('thread', { id: 't1' })]]),
 	).rejects.toThrow('duplicate thread id')

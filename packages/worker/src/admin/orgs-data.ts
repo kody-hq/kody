@@ -4,6 +4,8 @@
  * Admin organization inventory intentionally includes tombstones and deleted
  * memberships so operators can inspect restore state.
  */
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
 import { d1ContainsLikePattern } from '#worker/d1-like-pattern.ts'
 import { resolveEffectiveUserBudgetMicroUsd } from '#worker/orgs/billing.ts'
 import {
@@ -229,45 +231,50 @@ function storedPlan(
 	}
 }
 
-export async function readAdminOrgsData(
-	db: AdminOrgDb,
-	input: {
-		query?: string
-		status: AdminOrgStatus
-		kind: AdminOrgKind | 'all'
-		page: number
-		pageSize: number
-	},
-): Promise<AdminOrgsData> {
-	const { page, pageSize, offset } = normalizePage(input.page, input.pageSize)
-	const conditions: Array<string> = []
-	const params: Array<string> = []
-	if (input.status === 'live') conditions.push('o.deleted_at IS NULL')
-	if (input.status === 'deleted') conditions.push('o.deleted_at IS NOT NULL')
-	if (input.kind !== 'all') {
-		conditions.push(
-			input.kind === 'personal'
-				? `EXISTS (SELECT 1 FROM users u WHERE ${personalOrgCondition})`
-				: `NOT EXISTS (SELECT 1 FROM users u WHERE ${personalOrgCondition})`,
-		)
-	}
-	const query = input.query?.trim() ?? ''
-	if (query) {
-		const pattern = d1ContainsLikePattern(query)
-		conditions.push(
-			"(o.slug LIKE ? ESCAPE '\\' COLLATE NOCASE OR o.display_name LIKE ? ESCAPE '\\' COLLATE NOCASE)",
-		)
-		params.push(pattern, pattern)
-	}
-	const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''
-	const [countRow, rows] = await Promise.all([
-		db
-			.prepare(`SELECT COUNT(*) AS total FROM orgs o ${where}`)
-			.bind(...params)
-			.first<{ total: number }>(),
-		db
-			.prepare(
-				`SELECT o.id, o.slug, o.display_name, o.plan, o.stripe_plan,
+export const readAdminOrgsData = Effect.fn('orgs-data.readAdminOrgsData')(
+	function* (
+		db: AdminOrgDb,
+		input: {
+			query?: string
+			status: AdminOrgStatus
+			kind: AdminOrgKind | 'all'
+			page: number
+			pageSize: number
+		},
+	): Effect.fn.Return<AdminOrgsData, unknown> {
+		const { page, pageSize, offset } = normalizePage(input.page, input.pageSize)
+		const conditions: Array<string> = []
+		const params: Array<string> = []
+		if (input.status === 'live') conditions.push('o.deleted_at IS NULL')
+		if (input.status === 'deleted') conditions.push('o.deleted_at IS NOT NULL')
+		if (input.kind !== 'all') {
+			conditions.push(
+				input.kind === 'personal'
+					? `EXISTS (SELECT 1 FROM users u WHERE ${personalOrgCondition})`
+					: `NOT EXISTS (SELECT 1 FROM users u WHERE ${personalOrgCondition})`,
+			)
+		}
+		const query = input.query?.trim() ?? ''
+		if (query) {
+			const pattern = d1ContainsLikePattern(query)
+			conditions.push(
+				"(o.slug LIKE ? ESCAPE '\\' COLLATE NOCASE OR o.display_name LIKE ? ESCAPE '\\' COLLATE NOCASE)",
+			)
+			params.push(pattern, pattern)
+		}
+		const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''
+		const [countRow, rows] = yield* Effect.all(
+			[
+				d1('orgs-data.anon', () =>
+					db
+						.prepare(`SELECT COUNT(*) AS total FROM orgs o ${where}`)
+						.bind(...params)
+						.first<{ total: number }>(),
+				),
+				d1('orgs-data.anon', () =>
+					db
+						.prepare(
+							`SELECT o.id, o.slug, o.display_name, o.plan, o.stripe_plan,
 				        o.second_agent_standard_gift_expires_at,
 				        o.referral_standard_credit_expires_at,
 				        o.suspended_at, o.deleted_at, o.deleting_at, o.created_at,
@@ -279,42 +286,49 @@ export async function readAdminOrgsData(
 				 ${where}
 				 ORDER BY o.slug COLLATE NOCASE ASC
 				 LIMIT ? OFFSET ?`,
-			)
-			.bind(...params, pageSize, offset)
-			.all<AdminOrgListRow>(),
-	])
-	return {
-		items: (rows.results ?? []).map((row: AdminOrgListRow) => ({
-			id: row.id,
-			slug: row.slug,
-			displayName: row.display_name,
-			kind: orgKind(row.is_personal),
-			...storedPlan(
-				row.plan,
-				row.stripe_plan,
-				row.second_agent_standard_gift_expires_at,
-				row.referral_standard_credit_expires_at,
-			),
-			seats: row.seats,
-			creditBalanceMicroUsd: row.credit_balance_micro_usd,
-			suspendedAt: row.suspended_at,
-			deletedAt: row.deleted_at,
-			deletingAt: row.deleting_at,
-			createdAt: row.created_at,
-		})),
-		total: countRow?.total ?? 0,
-		page,
-		pageSize,
-	}
-}
+						)
+						.bind(...params, pageSize, offset)
+						.all<AdminOrgListRow>(),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
+		return {
+			items: (rows.results ?? []).map((row: AdminOrgListRow) => ({
+				id: row.id,
+				slug: row.slug,
+				displayName: row.display_name,
+				kind: orgKind(row.is_personal),
+				...storedPlan(
+					row.plan,
+					row.stripe_plan,
+					row.second_agent_standard_gift_expires_at,
+					row.referral_standard_credit_expires_at,
+				),
+				seats: row.seats,
+				creditBalanceMicroUsd: row.credit_balance_micro_usd,
+				suspendedAt: row.suspended_at,
+				deletedAt: row.deleted_at,
+				deletingAt: row.deleting_at,
+				createdAt: row.created_at,
+			})),
+			total: countRow?.total ?? 0,
+			page,
+			pageSize,
+		}
+	},
+)
 
-export async function listAdminUserOrgMemberships(
+export const listAdminUserOrgMemberships = Effect.fn(
+	'orgs-data.listAdminUserOrgMemberships',
+)(function* (
 	db: AdminOrgDb,
 	stableUserId: string,
-): Promise<Array<AdminOrgMembershipItem>> {
-	const rows = await db
-		.prepare(
-			`SELECT o.id AS org_id, o.slug, o.display_name, o.plan, o.stripe_plan,
+): Effect.fn.Return<Array<AdminOrgMembershipItem>, unknown> {
+	const rows = yield* d1('orgs-data.listAdminUserOrgMemberships', () =>
+		db
+			.prepare(
+				`SELECT o.id AS org_id, o.slug, o.display_name, o.plan, o.stripe_plan,
 			        o.second_agent_standard_gift_expires_at,
 			        o.referral_standard_credit_expires_at,
 			        o.deleted_at AS org_deleted_at, m.role, m.deleted_at AS membership_deleted_at,
@@ -324,9 +338,10 @@ export async function listAdminUserOrgMemberships(
 			 INNER JOIN orgs o ON o.id = m.org_id
 			 WHERE m.user_id = ?
 			 ORDER BY is_personal DESC, (m.deleted_at IS NULL) DESC, o.slug COLLATE NOCASE ASC`,
-		)
-		.bind(stableUserId)
-		.all<AdminOrgMembershipRow>()
+			)
+			.bind(stableUserId)
+			.all<AdminOrgMembershipRow>(),
+	)
 	return (rows.results ?? []).flatMap((row: AdminOrgMembershipRow) => {
 		if (row.role !== 'owner' && row.role !== 'member' && row.role !== 'billing')
 			return []
@@ -349,7 +364,7 @@ export async function listAdminUserOrgMemberships(
 			},
 		]
 	})
-}
+})
 
 type OrgDetailRow = {
 	id: string
@@ -377,17 +392,19 @@ type OrgDetailRow = {
 	comped_seats: number | null
 }
 
-export async function loadAdminOrgDetail(
-	envOrDb: AppEnv | AdminOrgDb,
-	input: { slug?: string; orgId?: string },
-): Promise<AdminOrgDetail | null> {
-	const db = 'APP_DB' in envOrDb ? envOrDb.APP_DB : envOrDb
-	const slug = input.slug?.trim().replace(/^@/, '').toLowerCase()
-	const orgId = input.orgId ? parseOwnerId(input.orgId) : null
-	if (!slug && !orgId) return null
-	const row = await db
-		.prepare(
-			`SELECT o.id, o.slug, o.display_name, o.plan, o.stripe_plan,
+export const loadAdminOrgDetail = Effect.fn('orgs-data.loadAdminOrgDetail')(
+	function* (
+		envOrDb: AppEnv | AdminOrgDb,
+		input: { slug?: string; orgId?: string },
+	): Effect.fn.Return<AdminOrgDetail | null, unknown> {
+		const db = 'APP_DB' in envOrDb ? envOrDb.APP_DB : envOrDb
+		const slug = input.slug?.trim().replace(/^@/, '').toLowerCase()
+		const orgId = input.orgId ? parseOwnerId(input.orgId) : null
+		if (!slug && !orgId) return null
+		const row = yield* d1('orgs-data.loadAdminOrgDetail', () =>
+			db
+				.prepare(
+					`SELECT o.id, o.slug, o.display_name, o.plan, o.stripe_plan,
 			        o.entitlement_ladder, o.stripe_customer_id, o.admin_credits_eligible,
 			        o.stripe_credits_eligible, o.comped_seats, o.second_agent_standard_gift_expires_at,
 			        o.referral_standard_credit_expires_at, o.default_user_budget_micro_usd,
@@ -399,13 +416,15 @@ export async function loadAdminOrgDetail(
 			 FROM orgs o
 			 WHERE ${orgId ? 'o.id = ?' : 'lower(o.slug) = ?'}
 			 LIMIT 1`,
+				)
+				.bind(orgId ?? slug)
+				.first<OrgDetailRow>(),
 		)
-		.bind(orgId ?? slug)
-		.first<OrgDetailRow>()
-	if (!row) return null
-	const members = await db
-		.prepare(
-			`SELECT m.user_id, COALESCE(u.username, 'Deleted user') AS username,
+		if (!row) return null
+		const members = yield* d1('orgs-data.loadAdminOrgDetail', () =>
+			db
+				.prepare(
+					`SELECT m.user_id, COALESCE(u.username, 'Deleted user') AS username,
 			        m.role, m.created_at AS joined_at, m.deleted_at AS membership_deleted_at,
 			        u.deleted_at AS user_deleted_at, b.monthly_budget_micro_usd
 			 FROM org_memberships m
@@ -414,108 +433,110 @@ export async function loadAdminOrgDetail(
 			   ON b.org_id = m.org_id AND b.user_id = m.user_id AND b.deleted_at IS NULL
 			 WHERE m.org_id = ?
 			 ORDER BY (m.deleted_at IS NULL) DESC, username COLLATE NOCASE ASC`,
+				)
+				.bind(row.id)
+				.all<AdminOrgMemberRow>(),
 		)
-		.bind(row.id)
-		.all<AdminOrgMemberRow>()
-	const { manualPlan, stripePlan, effectivePlan } = storedPlan(
-		row.plan,
-		row.stripe_plan,
-		row.second_agent_standard_gift_expires_at,
-		row.referral_standard_credit_expires_at,
-	)
-	const walletRead = await loadAdminCreditWalletByOrgId(db, row.id)
-	const wallet = walletRead ?? {
-		plan: effectivePlan,
-		eligible: false,
-		adminCreditsEligible: Number(row.admin_credits_eligible) === 1,
-		unlocked: false,
-		balanceMicroUsd: 0,
-		recent: [],
-	}
-	const entitlement = resolveUserPlanFromRow(row)
-	const deletedAt = row.deleted_at
-	const softDelete =
-		deletedAt || row.deleting_at
-			? {
-					deletedAt,
-					deletingAt: row.deleting_at,
-					restoreDeadline: deletedAt
-						? softDeleteRestoreDeadlineIso(deletedAt)
-						: null,
-				}
-			: null
-	return {
-		org: {
-			id: row.id,
-			slug: row.slug,
-			displayName: row.display_name,
-			kind: orgKind(row.is_personal),
-			createdAt: row.created_at,
-			updatedAt: row.updated_at,
-			suspendedAt: row.suspended_at,
-		},
-		softDelete,
-		plan: {
-			manualPlan,
-			stripePlan,
-			effectivePlan,
-			entitlementLadder: parseEntitlementLadder(row.entitlement_ladder),
-			stripeCustomerLinked: Boolean(row.stripe_customer_id),
+		const { manualPlan, stripePlan, effectivePlan } = storedPlan(
+			row.plan,
+			row.stripe_plan,
+			row.second_agent_standard_gift_expires_at,
+			row.referral_standard_credit_expires_at,
+		)
+		const walletRead = yield* loadAdminCreditWalletByOrgId(db, row.id)
+		const wallet = walletRead ?? {
+			plan: effectivePlan,
+			eligible: false,
 			adminCreditsEligible: Number(row.admin_credits_eligible) === 1,
-			stripeCreditsEligible: Number(row.stripe_credits_eligible) === 1,
-			creditsEligible: entitlement.creditsEligible,
-		},
-		seats: {
-			live: row.live_seats,
-			billingOnly: row.billing_only,
-			comped: row.comped_seats,
-		},
-		members: (members.results ?? []).flatMap((member: AdminOrgMemberRow) => {
-			if (
-				member.role !== 'owner' &&
-				member.role !== 'member' &&
-				member.role !== 'billing'
-			)
-				return []
-			const individualBudget = member.monthly_budget_micro_usd ?? null
-			return [
-				{
-					stableUserId: member.user_id,
-					username: member.username,
-					role: member.role,
-					joinedAt: member.joined_at,
-					membershipDeletedAt: member.membership_deleted_at,
-					userDeletedAt: member.user_deleted_at,
-					individualBudgetMicroUsd: individualBudget,
-					effectiveBudgetMicroUsd: resolveEffectiveUserBudgetMicroUsd({
-						individualBudget,
-						orgDefaultBudget: row.default_user_budget_micro_usd,
-					}),
-				},
-			]
-		}),
-		budgets: {
-			defaultUserBudgetMicroUsd: row.default_user_budget_micro_usd,
-			automationBudgetMicroUsd: row.automation_budget_micro_usd,
-		},
-		wallet: {
-			plan: wallet.plan,
-			eligible: wallet.eligible,
-			adminCreditsEligible: wallet.adminCreditsEligible,
-			unlocked: wallet.unlocked,
-			balanceMicroUsd: wallet.balanceMicroUsd,
-			recent: wallet.recent.map((item) => ({
-				kind: item.kind,
-				amountMicroUsd: item.amountMicroUsd,
-				description: item.description,
-				createdAt: item.createdAt,
-				grantedByUsername: item.grantedByUsername,
-				note: item.note,
-			})),
-		},
-		teamsCount: row.teams_count,
-	}
-}
+			unlocked: false,
+			balanceMicroUsd: 0,
+			recent: [],
+		}
+		const entitlement = resolveUserPlanFromRow(row)
+		const deletedAt = row.deleted_at
+		const softDelete =
+			deletedAt || row.deleting_at
+				? {
+						deletedAt,
+						deletingAt: row.deleting_at,
+						restoreDeadline: deletedAt
+							? softDeleteRestoreDeadlineIso(deletedAt)
+							: null,
+					}
+				: null
+		return {
+			org: {
+				id: row.id,
+				slug: row.slug,
+				displayName: row.display_name,
+				kind: orgKind(row.is_personal),
+				createdAt: row.created_at,
+				updatedAt: row.updated_at,
+				suspendedAt: row.suspended_at,
+			},
+			softDelete,
+			plan: {
+				manualPlan,
+				stripePlan,
+				effectivePlan,
+				entitlementLadder: parseEntitlementLadder(row.entitlement_ladder),
+				stripeCustomerLinked: Boolean(row.stripe_customer_id),
+				adminCreditsEligible: Number(row.admin_credits_eligible) === 1,
+				stripeCreditsEligible: Number(row.stripe_credits_eligible) === 1,
+				creditsEligible: entitlement.creditsEligible,
+			},
+			seats: {
+				live: row.live_seats,
+				billingOnly: row.billing_only,
+				comped: row.comped_seats,
+			},
+			members: (members.results ?? []).flatMap((member: AdminOrgMemberRow) => {
+				if (
+					member.role !== 'owner' &&
+					member.role !== 'member' &&
+					member.role !== 'billing'
+				)
+					return []
+				const individualBudget = member.monthly_budget_micro_usd ?? null
+				return [
+					{
+						stableUserId: member.user_id,
+						username: member.username,
+						role: member.role,
+						joinedAt: member.joined_at,
+						membershipDeletedAt: member.membership_deleted_at,
+						userDeletedAt: member.user_deleted_at,
+						individualBudgetMicroUsd: individualBudget,
+						effectiveBudgetMicroUsd: resolveEffectiveUserBudgetMicroUsd({
+							individualBudget,
+							orgDefaultBudget: row.default_user_budget_micro_usd,
+						}),
+					},
+				]
+			}),
+			budgets: {
+				defaultUserBudgetMicroUsd: row.default_user_budget_micro_usd,
+				automationBudgetMicroUsd: row.automation_budget_micro_usd,
+			},
+			wallet: {
+				plan: wallet.plan,
+				eligible: wallet.eligible,
+				adminCreditsEligible: wallet.adminCreditsEligible,
+				unlocked: wallet.unlocked,
+				balanceMicroUsd: wallet.balanceMicroUsd,
+				recent: wallet.recent.map((item) => ({
+					kind: item.kind,
+					amountMicroUsd: item.amountMicroUsd,
+					description: item.description,
+					createdAt: item.createdAt,
+					grantedByUsername: item.grantedByUsername,
+					note: item.note,
+				})),
+			},
+			teamsCount: row.teams_count,
+		}
+	},
+)
 
 export function adminOrgDeletedRestoreState(deletedAt: string | null) {
 	return deletedAt

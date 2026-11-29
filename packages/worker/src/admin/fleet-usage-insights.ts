@@ -1,4 +1,6 @@
-import { mapWithConcurrency } from '#worker/concurrency.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -157,17 +159,18 @@ export type FleetEntitlementCrossingSnapshot = {
 	uniqueWorkerDays: number
 }
 
-export async function loadFleetUsageInsights(input: {
-	db: D1Database
-	env: Env
-	now: Date
-}): Promise<{
-	topRuntimeDurationConsumers: Array<AdminInsightsDurationConsumer>
-	topEventCountConsumers: Array<AdminInsightsEventCountConsumer>
-	topDurationConsumersByMetric: Array<AdminInsightsMetricDurationConsumers>
-	entitlementPressure: Array<AdminInsightsEntitlementPressureUser>
-	dynamicWorkerCost: AdminInsightsDynamicWorkerCost
-}> {
+export const loadFleetUsageInsights = Effect.fn(
+	'fleet-usage-insights.loadFleetUsageInsights',
+)(function* (input: { db: D1Database; env: Env; now: Date }): Effect.fn.Return<
+	{
+		topRuntimeDurationConsumers: Array<AdminInsightsDurationConsumer>
+		topEventCountConsumers: Array<AdminInsightsEventCountConsumer>
+		topDurationConsumersByMetric: Array<AdminInsightsMetricDurationConsumers>
+		entitlementPressure: Array<AdminInsightsEntitlementPressureUser>
+		dynamicWorkerCost: AdminInsightsDynamicWorkerCost
+	},
+	unknown
+> {
 	const currentMonth = utcMonthKey(input.now)
 	const [
 		topRuntimeDurationConsumers,
@@ -175,13 +178,16 @@ export async function loadFleetUsageInsights(input: {
 		topDurationConsumersByMetric,
 		entitlementPressure,
 		dynamicWorkerCost,
-	] = await Promise.all([
-		queryTopRuntimeDurationConsumers(input.db, currentMonth),
-		queryTopEventCountConsumers(input.db, currentMonth),
-		queryTopDurationConsumersByMetric(input.db, currentMonth),
-		buildEntitlementPressurePanel(input),
-		queryDynamicWorkerCost(input.db, input.env, currentMonth),
-	])
+	] = yield* Effect.all(
+		[
+			queryTopRuntimeDurationConsumers(input.db, currentMonth),
+			queryTopEventCountConsumers(input.db, currentMonth),
+			queryTopDurationConsumersByMetric(input.db, currentMonth),
+			buildEntitlementPressurePanel(input),
+			queryDynamicWorkerCost(input.db, input.env, currentMonth),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return {
 		topRuntimeDurationConsumers,
 		topEventCountConsumers,
@@ -189,15 +195,17 @@ export async function loadFleetUsageInsights(input: {
 		entitlementPressure,
 		dynamicWorkerCost,
 	}
-}
+})
 
-export async function loadFleetEntitlementCrossingSnapshots(input: {
+export const loadFleetEntitlementCrossingSnapshots = Effect.fn(
+	'fleet-usage-insights.loadFleetEntitlementCrossingSnapshots',
+)(function* (input: {
 	db: D1Database
 	env: Env
 	now: Date
-}): Promise<Array<FleetEntitlementCrossingSnapshot>> {
+}): Effect.fn.Return<Array<FleetEntitlementCrossingSnapshot>, unknown> {
 	const currentMonth = utcMonthKey(input.now)
-	const activeUsers = await listActiveUsersForEntitlementSweep(
+	const activeUsers = yield* listActiveUsersForEntitlementSweep(
 		input.db,
 		currentMonth,
 	)
@@ -205,30 +213,34 @@ export async function loadFleetEntitlementCrossingSnapshots(input: {
 
 	const ownerIds = activeUsers.map((user) => user.org_id)
 	const [durationByUser, uniqueWorkerDaysByUser, adminUserIds] =
-		await Promise.all([
-			queryCombinedRuntimeDurationByUserIds(
-				input.db,
-				currentMonth,
-				ownerIds,
-				adminFleetRuntimeDurationAlertMetrics,
-			),
-			queryUniqueWorkerDaysByUserIds(input.db, currentMonth, ownerIds),
-			listAdminStableUserIds(input.db),
-		])
+		yield* Effect.all(
+			[
+				queryCombinedRuntimeDurationByUserIds(
+					input.db,
+					currentMonth,
+					ownerIds,
+					adminFleetRuntimeDurationAlertMetrics,
+				),
+				queryUniqueWorkerDaysByUserIds(input.db, currentMonth, ownerIds),
+				listAdminStableUserIds(input.db),
+			],
+			{ concurrency: 'unbounded' },
+		)
 	const snapshots: Array<FleetEntitlementCrossingSnapshot> = []
 
-	await mapWithConcurrency(
+	yield* Effect.forEach(
 		activeUsers,
-		entitlementSweepConcurrency,
-		async (user) => {
-			const effective = await resolveUserEntitlementFromRow({
-				db: input.env.APP_DB,
-				stableUserId: user.org_id,
-				row: user,
-				now: input.now,
-			})
+		Effect.fnUntraced(function* (user) {
+			const effective = yield* legacy('resolveUserEntitlementFromRow', () =>
+				resolveUserEntitlementFromRow({
+					db: input.env.APP_DB,
+					stableUserId: user.org_id,
+					row: user,
+					now: input.now,
+				}),
+			)
 			const { plan, ladder } = effective
-			const consumption = await readAdminEntitlementConsumption({
+			const consumption = yield* readAdminEntitlementConsumption({
 				env: input.env,
 				usageUserId: user.org_id,
 				entitlement: effective,
@@ -252,23 +264,26 @@ export async function loadFleetEntitlementCrossingSnapshots(input: {
 				runtimeDurationMs: durationByUser.get(user.org_id) ?? 0,
 				uniqueWorkerDays: uniqueWorkerDaysByUser.get(user.org_id) ?? 0,
 			})
-		},
+		}),
+		{ concurrency: entitlementSweepConcurrency },
 	)
 
 	return snapshots.sort((left, right) =>
 		left.stableUserId.localeCompare(right.stableUserId),
 	)
-}
+})
 
-export async function detectFleetUsagePressure(input: {
+export const detectFleetUsagePressure = Effect.fn(
+	'fleet-usage-insights.detectFleetUsagePressure',
+)(function* (input: {
 	db: D1Database
 	env: Env
 	now: Date
 	runtimeDurationThresholdMs?: number
-}): Promise<Array<FleetEntitlementPressureIssue>> {
+}): Effect.fn.Return<Array<FleetEntitlementPressureIssue>, unknown> {
 	const runtimeDurationThresholdMs =
 		input.runtimeDurationThresholdMs ?? fleetRuntimeDurationAlertThresholdMs
-	const snapshots = await loadFleetEntitlementCrossingSnapshots(input)
+	const snapshots = yield* loadFleetEntitlementCrossingSnapshots(input)
 	const issues: Array<FleetEntitlementPressureIssue> = []
 	for (const snapshot of snapshots) {
 		for (const item of snapshot.entitlements) {
@@ -310,18 +325,23 @@ export async function detectFleetUsagePressure(input: {
 		}
 	}
 	return issues
-}
+})
 
-async function queryTopRuntimeDurationConsumers(
+const queryTopRuntimeDurationConsumers = Effect.fn(
+	'fleet-usage-insights.queryTopRuntimeDurationConsumers',
+)(function* (
 	db: D1Database,
 	currentMonth: string,
-): Promise<Array<AdminInsightsDurationConsumer>> {
+): Effect.fn.Return<Array<AdminInsightsDurationConsumer>, unknown> {
 	const metricPlaceholders = adminFleetRuntimeDurationMetrics
 		.map(() => '?')
 		.join(', ')
-	const rows = await db
-		.prepare(
-			`SELECT u.stable_user_id, u.username, SUM(r.total_duration_ms) AS total_duration_ms
+	const rows = yield* d1(
+		'fleet-usage-insights.queryTopRuntimeDurationConsumers',
+		() =>
+			db
+				.prepare(
+					`SELECT u.stable_user_id, u.username, SUM(r.total_duration_ms) AS total_duration_ms
 			 FROM usage_rollups r
 			 INNER JOIN users u ON ${personalOrgIdSql} = r.user_id
 			 WHERE r.month = ?
@@ -330,31 +350,37 @@ async function queryTopRuntimeDurationConsumers(
 			 GROUP BY u.stable_user_id, u.username
 			 ORDER BY total_duration_ms DESC
 			 LIMIT ?`,
-		)
-		.bind(
-			currentMonth,
-			...adminFleetRuntimeDurationMetrics,
-			adminFleetTopConsumersLimit,
-		)
-		.all<{
-			stable_user_id: string
-			username: string
-			total_duration_ms: number
-		}>()
+				)
+				.bind(
+					currentMonth,
+					...adminFleetRuntimeDurationMetrics,
+					adminFleetTopConsumersLimit,
+				)
+				.all<{
+					stable_user_id: string
+					username: string
+					total_duration_ms: number
+				}>(),
+	)
 	return (rows.results ?? []).map((row) => ({
 		stableUserId: row.stable_user_id,
 		username: row.username,
 		totalDurationMs: Number(row.total_duration_ms),
 	}))
-}
+})
 
-async function queryTopEventCountConsumers(
+const queryTopEventCountConsumers = Effect.fn(
+	'fleet-usage-insights.queryTopEventCountConsumers',
+)(function* (
 	db: D1Database,
 	currentMonth: string,
-): Promise<Array<AdminInsightsEventCountConsumer>> {
-	const rows = await db
-		.prepare(
-			`SELECT u.stable_user_id, u.username, SUM(r.event_count) AS event_count
+): Effect.fn.Return<Array<AdminInsightsEventCountConsumer>, unknown> {
+	const rows = yield* d1(
+		'fleet-usage-insights.queryTopEventCountConsumers',
+		() =>
+			db
+				.prepare(
+					`SELECT u.stable_user_id, u.username, SUM(r.event_count) AS event_count
 			 FROM usage_rollups r
 			 INNER JOIN users u ON ${personalOrgIdSql} = r.user_id
 			 WHERE r.month = ?
@@ -363,39 +389,50 @@ async function queryTopEventCountConsumers(
 			 GROUP BY u.stable_user_id, u.username
 			 ORDER BY event_count DESC
 			 LIMIT ?`,
-		)
-		.bind(
-			currentMonth,
-			...observeOnlyUsageEventTypes,
-			adminFleetTopConsumersLimit,
-		)
-		.all<{ stable_user_id: string; username: string; event_count: number }>()
+				)
+				.bind(
+					currentMonth,
+					...observeOnlyUsageEventTypes,
+					adminFleetTopConsumersLimit,
+				)
+				.all<{
+					stable_user_id: string
+					username: string
+					event_count: number
+				}>(),
+	)
 	return (rows.results ?? []).map((row) => ({
 		stableUserId: row.stable_user_id,
 		username: row.username,
 		eventCount: Number(row.event_count),
 	}))
-}
+})
 
-async function queryDynamicWorkerCost(
+const queryDynamicWorkerCost = Effect.fn(
+	'fleet-usage-insights.queryDynamicWorkerCost',
+)(function* (
 	db: D1Database,
 	env: Env,
 	currentMonth: string,
-): Promise<AdminInsightsDynamicWorkerCost> {
+): Effect.fn.Return<AdminInsightsDynamicWorkerCost, unknown> {
 	const catalog = resolveStripePriceCatalog(env)
-	const [totalRow, consumerRows, adminUserIds] = await Promise.all([
-		db
-			.prepare(
-				`SELECT COALESCE(SUM(event_count), 0) AS unique_worker_days
+	const [totalRow, consumerRows, adminUserIds] = yield* Effect.all(
+		[
+			d1('fleet-usage-insights.anon', () =>
+				db
+					.prepare(
+						`SELECT COALESCE(SUM(event_count), 0) AS unique_worker_days
 				 FROM usage_rollups
 				 WHERE month = ?
 					AND metric = 'dynamic_worker_day'`,
-			)
-			.bind(currentMonth)
-			.first<{ unique_worker_days: number }>(),
-		db
-			.prepare(
-				`SELECT u.stable_user_id, u.username, o.plan, o.stripe_plan,
+					)
+					.bind(currentMonth)
+					.first<{ unique_worker_days: number }>(),
+			),
+			d1('fleet-usage-insights.anon', () =>
+				db
+					.prepare(
+						`SELECT u.stable_user_id, u.username, o.plan, o.stripe_plan,
 					o.stripe_price_id, r.event_count
 				 FROM usage_rollups r
 				 INNER JOIN orgs o ON o.id = r.user_id${andLiveDeletedAtSql('o')}
@@ -405,18 +442,21 @@ async function queryDynamicWorkerCost(
 					AND u.deleting_at IS NULL${andLiveDeletedAtSql('u')}
 				 ORDER BY r.event_count DESC
 				 LIMIT ?`,
-			)
-			.bind(currentMonth, adminFleetCostVsPayScanLimit)
-			.all<{
-				stable_user_id: string
-				username: string
-				plan: string
-				stripe_plan: string | null
-				stripe_price_id: string | null
-				event_count: number
-			}>(),
-		listAdminStableUserIds(db),
-	])
+					)
+					.bind(currentMonth, adminFleetCostVsPayScanLimit)
+					.all<{
+						stable_user_id: string
+						username: string
+						plan: string
+						stripe_plan: string | null
+						stripe_price_id: string | null
+						event_count: number
+					}>(),
+			),
+			listAdminStableUserIds(db),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const uniqueWorkerDays = Number(totalRow?.unique_worker_days ?? 0)
 	const scanned = (consumerRows.results ?? []).map((row) =>
 		toAdminCostVsPayConsumer({
@@ -435,18 +475,23 @@ async function queryDynamicWorkerCost(
 		topConsumers: scanned.slice(0, adminFleetCostVsPayDisplayLimit),
 		riskConsumers: rankRiskCostConsumers(scanned),
 	}
-}
+})
 
-async function queryTopDurationConsumersByMetric(
+const queryTopDurationConsumersByMetric = Effect.fn(
+	'fleet-usage-insights.queryTopDurationConsumersByMetric',
+)(function* (
 	db: D1Database,
 	currentMonth: string,
-): Promise<Array<AdminInsightsMetricDurationConsumers>> {
+): Effect.fn.Return<Array<AdminInsightsMetricDurationConsumers>, unknown> {
 	const metricPlaceholders = adminFleetRuntimeDurationMetrics
 		.map(() => '?')
 		.join(', ')
-	const rows = await db
-		.prepare(
-			`SELECT ranked.stable_user_id, ranked.metric, ranked.total_duration_ms, ranked.username
+	const rows = yield* d1(
+		'fleet-usage-insights.queryTopDurationConsumersByMetric',
+		() =>
+			db
+				.prepare(
+					`SELECT ranked.stable_user_id, ranked.metric, ranked.total_duration_ms, ranked.username
 			 FROM (
 				SELECT u.stable_user_id, r.metric, r.total_duration_ms, u.username,
 					ROW_NUMBER() OVER (
@@ -462,18 +507,19 @@ async function queryTopDurationConsumersByMetric(
 			 ) AS ranked
 			 WHERE ranked.rank_in_metric <= ?
 			 ORDER BY ranked.metric ASC, ranked.total_duration_ms DESC`,
-		)
-		.bind(
-			currentMonth,
-			...adminFleetRuntimeDurationMetrics,
-			adminFleetTopConsumersLimit,
-		)
-		.all<{
-			stable_user_id: string
-			metric: string
-			total_duration_ms: number
-			username: string
-		}>()
+				)
+				.bind(
+					currentMonth,
+					...adminFleetRuntimeDurationMetrics,
+					adminFleetTopConsumersLimit,
+				)
+				.all<{
+					stable_user_id: string
+					metric: string
+					total_duration_ms: number
+					username: string
+				}>(),
+	)
 
 	const byMetric = new Map<
 		AdminUsageMetric,
@@ -496,33 +542,36 @@ async function queryTopDurationConsumersByMetric(
 		metric,
 		consumers: byMetric.get(metric) ?? [],
 	}))
-}
+})
 
-async function buildEntitlementPressurePanel(input: {
+const buildEntitlementPressurePanel = Effect.fn(
+	'fleet-usage-insights.buildEntitlementPressurePanel',
+)(function* (input: {
 	db: D1Database
 	env: Env
 	now: Date
-}): Promise<Array<AdminInsightsEntitlementPressureUser>> {
+}): Effect.fn.Return<Array<AdminInsightsEntitlementPressureUser>, unknown> {
 	const currentMonth = utcMonthKey(input.now)
-	const activeUsers = await listActiveUsersForEntitlementSweep(
+	const activeUsers = yield* listActiveUsersForEntitlementSweep(
 		input.db,
 		currentMonth,
 	)
 	if (activeUsers.length === 0) return []
 
 	const pressured: Array<AdminInsightsEntitlementPressureUser> = []
-	await mapWithConcurrency(
+	yield* Effect.forEach(
 		activeUsers,
-		entitlementSweepConcurrency,
-		async (user) => {
-			const entitlement = await resolveUserEntitlementFromRow({
-				db: input.env.APP_DB,
-				stableUserId: user.org_id,
-				row: user,
-				now: input.now,
-			})
+		Effect.fnUntraced(function* (user) {
+			const entitlement = yield* legacy('resolveUserEntitlementFromRow', () =>
+				resolveUserEntitlementFromRow({
+					db: input.env.APP_DB,
+					stableUserId: user.org_id,
+					row: user,
+					now: input.now,
+				}),
+			)
 			const plan = toAdminPlanName(entitlement.plan)
-			const consumption = await readAdminEntitlementConsumption({
+			const consumption = yield* readAdminEntitlementConsumption({
 				env: input.env,
 				usageUserId: user.org_id,
 				entitlement,
@@ -545,7 +594,8 @@ async function buildEntitlementPressurePanel(input: {
 				plan,
 				pressuredResources,
 			})
-		},
+		}),
+		{ concurrency: entitlementSweepConcurrency },
 	)
 
 	return pressured.sort(
@@ -553,16 +603,21 @@ async function buildEntitlementPressurePanel(input: {
 			right.pressuredResources.length - left.pressuredResources.length ||
 			left.username.localeCompare(right.username),
 	)
-}
+})
 
-async function listActiveUsersForEntitlementSweep(
+const listActiveUsersForEntitlementSweep = Effect.fn(
+	'fleet-usage-insights.listActiveUsersForEntitlementSweep',
+)(function* (
 	db: D1Database,
 	currentMonth: string,
-): Promise<Array<ActiveUserRow>> {
+): Effect.fn.Return<Array<ActiveUserRow>, unknown> {
 	const entitlementColumns = userEntitlementColumnsSql('o')
-	const rows = await db
-		.prepare(
-			`SELECT u.stable_user_id, o.id AS org_id, u.username, ${entitlementColumns}, SUM(r.event_count) AS event_count
+	const rows = yield* d1(
+		'fleet-usage-insights.listActiveUsersForEntitlementSweep',
+		() =>
+			db
+				.prepare(
+					`SELECT u.stable_user_id, o.id AS org_id, u.username, ${entitlementColumns}, SUM(r.event_count) AS event_count
 			 FROM usage_rollups r
 			 INNER JOIN users u ON ${personalOrgIdSql} = r.user_id
 			 ${joinOrgsOnPersonalOrgIdSql}${andLiveDeletedAtSql('o')}
@@ -572,80 +627,97 @@ async function listActiveUsersForEntitlementSweep(
 			 GROUP BY u.stable_user_id, o.id, u.username, ${entitlementColumns}
 			 ORDER BY event_count DESC
 			 LIMIT ?`,
-		)
-		.bind(
-			currentMonth,
-			...observeOnlyUsageEventTypes,
-			adminFleetEntitlementSweepUserLimit,
-		)
-		.all<ActiveUserRow>()
+				)
+				.bind(
+					currentMonth,
+					...observeOnlyUsageEventTypes,
+					adminFleetEntitlementSweepUserLimit,
+				)
+				.all<ActiveUserRow>(),
+	)
 	return rows.results ?? []
-}
+})
 
-async function listAdminStableUserIds(db: D1Database) {
-	const rows = await db
-		.prepare(
-			`SELECT u.stable_user_id
+const listAdminStableUserIds = Effect.fn(
+	'fleet-usage-insights.listAdminStableUserIds',
+)(function* (db: D1Database) {
+	const rows = yield* d1('fleet-usage-insights.listAdminStableUserIds', () =>
+		db
+			.prepare(
+				`SELECT u.stable_user_id
 			 FROM users u
 			 INNER JOIN user_roles ur ON ur.user_id = u.id
 			 INNER JOIN roles r ON r.id = ur.role_id
 			 WHERE r.name = 'admin'
 				AND u.deleting_at IS NULL${andLiveDeletedAtSql()}`,
-		)
-		.all<{ stable_user_id: string }>()
+			)
+			.all<{ stable_user_id: string }>(),
+	)
 	return new Set((rows.results ?? []).map((row) => row.stable_user_id))
-}
+})
 
-async function queryUniqueWorkerDaysByUserIds(
+const queryUniqueWorkerDaysByUserIds = Effect.fn(
+	'fleet-usage-insights.queryUniqueWorkerDaysByUserIds',
+)(function* (
 	db: D1Database,
 	currentMonth: string,
 	userIds: ReadonlyArray<string>,
-): Promise<Map<string, number>> {
+): Effect.fn.Return<Map<string, number>, unknown> {
 	if (userIds.length === 0) return new Map()
 	const userPlaceholders = userIds.map(() => '?').join(', ')
-	const rows = await db
-		.prepare(
-			`SELECT user_id, event_count
+	const rows = yield* d1(
+		'fleet-usage-insights.queryUniqueWorkerDaysByUserIds',
+		() =>
+			db
+				.prepare(
+					`SELECT user_id, event_count
 			 FROM usage_rollups
 			 WHERE month = ?
 				AND metric = 'dynamic_worker_day'
 				AND user_id IN (${userPlaceholders})`,
-		)
-		.bind(currentMonth, ...userIds)
-		.all<{ user_id: string; event_count: number }>()
+				)
+				.bind(currentMonth, ...userIds)
+				.all<{ user_id: string; event_count: number }>(),
+	)
 	const byUser = new Map<string, number>()
 	for (const row of rows.results ?? []) {
 		byUser.set(row.user_id, Number(row.event_count))
 	}
 	return byUser
-}
+})
 
-async function queryCombinedRuntimeDurationByUserIds(
+const queryCombinedRuntimeDurationByUserIds = Effect.fn(
+	'fleet-usage-insights.queryCombinedRuntimeDurationByUserIds',
+)(function* (
 	db: D1Database,
 	currentMonth: string,
 	userIds: ReadonlyArray<string>,
 	metrics: ReadonlyArray<AdminUsageMetric> = adminFleetRuntimeDurationMetrics,
-): Promise<Map<string, number>> {
+): Effect.fn.Return<Map<string, number>, unknown> {
 	if (userIds.length === 0) return new Map()
 	const metricPlaceholders = metrics.map(() => '?').join(', ')
 	const userPlaceholders = userIds.map(() => '?').join(', ')
-	const rows = await db
-		.prepare(
-			`SELECT user_id, SUM(total_duration_ms) AS total_duration_ms
+	const rows = yield* d1(
+		'fleet-usage-insights.queryCombinedRuntimeDurationByUserIds',
+		() =>
+			db
+				.prepare(
+					`SELECT user_id, SUM(total_duration_ms) AS total_duration_ms
 			 FROM usage_rollups
 			 WHERE month = ?
 				AND metric IN (${metricPlaceholders})
 				AND user_id IN (${userPlaceholders})
 			 GROUP BY user_id`,
-		)
-		.bind(currentMonth, ...metrics, ...userIds)
-		.all<RuntimeDurationRow>()
+				)
+				.bind(currentMonth, ...metrics, ...userIds)
+				.all<RuntimeDurationRow>(),
+	)
 	const byUser = new Map<string, number>()
 	for (const row of rows.results ?? []) {
 		byUser.set(row.user_id, Number(row.total_duration_ms))
 	}
 	return byUser
-}
+})
 
 function toAdminPlanName(plan: PlanName): AdminPlanName {
 	return plan

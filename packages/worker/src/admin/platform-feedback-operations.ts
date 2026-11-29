@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	auditDatabaseFromEnv,
 	getRequestIp,
@@ -23,7 +25,9 @@ function sanitizeFeedbackIdForAudit(feedbackId: string) {
 		.slice(0, maxAuditFeedbackIdLength)
 }
 
-export async function auditPlatformFeedbackRead(input: {
+export const auditPlatformFeedbackRead = Effect.fn(
+	'platform-feedback-operations.auditPlatformFeedbackRead',
+)(function* (input: {
 	env: Env
 	request: Request
 	actorEmail?: string | null
@@ -31,33 +35,35 @@ export async function auditPlatformFeedbackRead(input: {
 	feedbackId?: string | null
 	notFound?: boolean
 }) {
-	await logAuditEvent({
-		db: auditDatabaseFromEnv(input.env),
-		category: 'admin',
-		action: input.action,
-		result: 'success',
-		email: input.actorEmail ?? undefined,
-		ip: getRequestIp(input.request) ?? undefined,
-		path: new URL(input.request.url).pathname,
-		reason: input.feedbackId
-			? `feedback_id=${sanitizeFeedbackIdForAudit(input.feedbackId)}${
-					input.notFound ? ';not_found' : ''
-				}`
-			: 'platform_feedback_list',
-	})
-}
+	yield* legacy('logAuditEvent', () =>
+		logAuditEvent({
+			db: auditDatabaseFromEnv(input.env),
+			category: 'admin',
+			action: input.action,
+			result: 'success',
+			email: input.actorEmail ?? undefined,
+			ip: getRequestIp(input.request) ?? undefined,
+			path: new URL(input.request.url).pathname,
+			reason: input.feedbackId
+				? `feedback_id=${sanitizeFeedbackIdForAudit(input.feedbackId)}${
+						input.notFound ? ';not_found' : ''
+					}`
+				: 'platform_feedback_list',
+		}),
+	)
+})
 
-export async function readAdminPlatformFeedback({
-	env,
-	request,
-}: {
-	env: Env
-	request: Request
-}) {
-	const actor = await requireUserWithRole(request, env, 'admin')
-	const payload = await loadAdminPlatformFeedbackData(env, request.url)
+export const readAdminPlatformFeedback = Effect.fn(
+	'platform-feedback-operations.readAdminPlatformFeedback',
+)(function* ({ env, request }: { env: Env; request: Request }) {
+	const actor = yield* legacy('requireUserWithRole', () =>
+		requireUserWithRole(request, env, 'admin'),
+	)
+	const payload = yield* legacy('loadAdminPlatformFeedbackData', () =>
+		loadAdminPlatformFeedbackData(env, request.url),
+	)
 	const feedbackId = readRequestedFeedbackId(request)
-	await auditPlatformFeedbackRead({
+	yield* auditPlatformFeedbackRead({
 		env,
 		request,
 		actorEmail: actor.email,
@@ -68,4 +74,4 @@ export async function readAdminPlatformFeedback({
 		notFound: feedbackId !== null && payload.selectedFeedback === null,
 	})
 	return payload
-}
+})

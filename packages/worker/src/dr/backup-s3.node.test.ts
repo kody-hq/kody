@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { backupR2RetryMaxAttempts } from '@kody-internal/shared/backup-r2-retry.ts'
@@ -124,10 +125,12 @@ test('DR backup S3 client retries transient failures and fails closed otherwise'
 		baseDelayMs: 1,
 	})
 	await expect(
-		putClient.put('staging/day/exporter/progress.json', '{}', {
-			contentType: 'application/json',
-			ifMatch: '"prev"',
-		}),
+		runEdge(
+			putClient.put('staging/day/exporter/progress.json', '{}', {
+				contentType: 'application/json',
+				ifMatch: '"prev"',
+			}),
+		),
 	).resolves.toEqual({ etag: '"etag-1"' })
 	expect(progressPuts).toBe(2)
 
@@ -136,9 +139,11 @@ test('DR backup S3 client retries transient failures and fails closed otherwise'
 		baseDelayMs: 1,
 	})
 	await expect(
-		preconditionClient.put('staging/day/exporter/progress.json', '{}', {
-			ifMatch: '"prev"',
-		}),
+		runEdge(
+			preconditionClient.put('staging/day/exporter/progress.json', '{}', {
+				ifMatch: '"prev"',
+			}),
+		),
 	).rejects.toBeInstanceOf(DrBackupPreconditionFailedError)
 	expect(progressPuts).toBe(3)
 
@@ -146,7 +151,7 @@ test('DR backup S3 client retries transient failures and fails closed otherwise'
 		maxAttempts: 3,
 		baseDelayMs: 1,
 	})
-	await expect(exhaustedClient.put('key', 'body')).rejects.toThrow(
+	await expect(runEdge(exhaustedClient.put('key', 'body'))).rejects.toThrow(
 		'DR backup PUT failed for key: HTTP 500',
 	)
 	expect(keyPuts).toBe(3)
@@ -155,7 +160,7 @@ test('DR backup S3 client retries transient failures and fails closed otherwise'
 		maxAttempts: 2,
 		baseDelayMs: 1,
 	})
-	await expect(headClient.head('blob')).resolves.toEqual({
+	await expect(runEdge(headClient.head('blob'))).resolves.toEqual({
 		exists: true,
 		status: 200,
 		etag: '"h"',
@@ -166,7 +171,7 @@ test('DR backup S3 client retries transient failures and fails closed otherwise'
 		maxAttempts: 2,
 		baseDelayMs: 1,
 	})
-	await expect(getClient.getText('progress.json')).resolves.toEqual({
+	await expect(runEdge(getClient.getText('progress.json'))).resolves.toEqual({
 		text: '{"ok":true}',
 		etag: '"g"',
 	})
@@ -176,7 +181,7 @@ test('DR backup S3 client retries transient failures and fails closed otherwise'
 		maxAttempts: 2,
 		baseDelayMs: 1,
 	})
-	await expect(bytesClient.getBytes('blob.bin')).resolves.toEqual(
+	await expect(runEdge(bytesClient.getBytes('blob.bin'))).resolves.toEqual(
 		new Uint8Array([97, 98, 99]),
 	)
 	expect(blobGets).toBe(2)
@@ -202,13 +207,13 @@ test('DR backup S3 client retries a conditional PUT conflict (409) and reports a
 		baseDelayMs: 1,
 	})
 	await expect(
-		client.put('raced.tsv', 'a', { ifNoneMatch: '*' }),
+		runEdge(client.put('raced.tsv', 'a', { ifNoneMatch: '*' })),
 	).resolves.toEqual({ etag: '"r"' })
 	expect(racedPuts).toBe(2)
 	await expect(
-		client.put('stuck.tsv', 'a', { ifNoneMatch: '*' }),
+		runEdge(client.put('stuck.tsv', 'a', { ifNoneMatch: '*' })),
 	).rejects.toBeInstanceOf(DrBackupPreconditionFailedError)
-	await expect(client.put('plain.tsv', 'a')).rejects.toThrow(
+	await expect(runEdge(client.put('plain.tsv', 'a'))).rejects.toThrow(
 		'DR backup PUT failed for plain.tsv: HTTP 409',
 	)
 })
@@ -247,7 +252,7 @@ test('DR backup S3 client rides out a multi-second R2 5xx burst on HEAD and stil
 		const client = createDrBackupS3Client(config)
 
 		const startedAt = Date.now()
-		const burst = client.head('staging/day/exporter/summary.json')
+		const burst = runEdge(client.head('staging/day/exporter/summary.json'))
 		await settleWithFakeTimers(burst)
 		await expect(burst).resolves.toEqual({
 			exists: true,
@@ -258,7 +263,7 @@ test('DR backup S3 client rides out a multi-second R2 5xx burst on HEAD and stil
 		// Equal jitter floors the four waits at 125 + 250 + 500 + 1000 ms.
 		expect(Date.now() - startedAt).toBeGreaterThanOrEqual(1875)
 
-		const down = client.head('down.json')
+		const down = runEdge(client.head('down.json'))
 		await settleWithFakeTimers(down)
 		await expect(down).rejects.toThrow(
 			'DR backup HEAD failed for down.json: HTTP 500',

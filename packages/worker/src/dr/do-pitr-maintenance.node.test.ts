@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { handleDoPitrRequest } from './do-pitr-maintenance.ts'
@@ -76,7 +77,7 @@ test('DO PITR maintenance route fails closed without its shared recovery secret'
 		],
 	]
 	for (const [request, env, status] of cases) {
-		const response = await handleDoPitrRequest(request, env as Env)
+		const response = await runEdge(handleDoPitrRequest(request, env as Env))
 		expect(response.status).toBe(status)
 		if (status === 403) await expect(response.text()).resolves.toBe('Forbidden')
 	}
@@ -114,16 +115,18 @@ test('DO PITR maintenance route targets exact user-scoped object names and round
 			userId: ownerIdFromStored('stable-user-id'),
 			...('storageId' in target ? { storageId: target.storageId } : {}),
 		}
-		const bookmarkResponse = await handleDoPitrRequest(
-			createRequest(
-				{
-					operation: 'get-recovery-bookmark',
-					...common,
-					timestampMs,
-				},
-				'Bearer correct',
+		const bookmarkResponse = await runEdge(
+			handleDoPitrRequest(
+				createRequest(
+					{
+						operation: 'get-recovery-bookmark',
+						...common,
+						timestampMs,
+					},
+					'Bearer correct',
+				),
+				env,
 			),
-			env,
 		)
 		expect(bookmarkResponse.status).toBe(200)
 		await expect(bookmarkResponse.json()).resolves.toMatchObject({
@@ -139,17 +142,19 @@ test('DO PITR maintenance route targets exact user-scoped object names and round
 			timestampMs,
 		})
 
-		const restoreResponse = await handleDoPitrRequest(
-			createRequest(
-				{
-					operation: 'restore-to-bookmark',
-					...common,
-					bookmark: 'resolved-bookmark',
-				},
-				'Bearer correct',
+		const restoreResponse = await runEdge(
+			handleDoPitrRequest(
+				createRequest(
+					{
+						operation: 'restore-to-bookmark',
+						...common,
+						bookmark: 'resolved-bookmark',
+					},
+					'Bearer correct',
+				),
+				env,
+				logger,
 			),
-			env,
-			logger,
 		)
 		expect(restoreResponse.status).toBe(200)
 		await expect(restoreResponse.json()).resolves.toMatchObject({
@@ -191,9 +196,11 @@ test('DO PITR maintenance route rejects timestamps outside the provider window',
 	]
 
 	for (const timestampMs of invalidTimestamps) {
-		const response = await handleDoPitrRequest(
-			createRequest({ ...bookmarkRequest, timestampMs }, 'Bearer correct'),
-			env,
+		const response = await runEdge(
+			handleDoPitrRequest(
+				createRequest({ ...bookmarkRequest, timestampMs }, 'Bearer correct'),
+				env,
+			),
 		)
 		expect(response.status).toBe(500)
 		await expect(response.json()).resolves.toMatchObject({

@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
 
 export type PacedD1SourceBinding = 'APP_DB' | 'AUDIT_DB' | 'JOBS_DB'
@@ -14,12 +15,10 @@ export function parseD1PacedSources(
 	raw: string | undefined,
 ): Array<PacedD1SourceConfig> {
 	if (!raw?.trim()) return []
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(raw) as unknown
-	} catch {
-		throw new Error('DR_D1_PACED_SOURCES must be valid JSON')
-	}
+	const parsed = Result.getOrThrowWith(
+		Result.try((): unknown => JSON.parse(raw)),
+		() => new Error('DR_D1_PACED_SOURCES must be valid JSON'),
+	)
 	if (!Array.isArray(parsed)) {
 		throw new Error('DR_D1_PACED_SOURCES must be a JSON array')
 	}

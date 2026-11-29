@@ -1,3 +1,11 @@
+// effect-edge: handleSecretMaintenanceRequest run callback must return a Promise
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
+import * as Result from 'effect/Result'
+import * as Duration from 'effect/Duration'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	assertBackupDay,
 	backupBlobKey,
@@ -97,49 +105,54 @@ function decodeCursor(raw: string | undefined): DrRestoreCursor {
 			artifactsIndex: 0,
 		}
 	}
-	try {
-		const parsed = JSON.parse(atob(raw)) as Partial<DrRestoreCursor>
-		if (
-			!parsed ||
-			typeof parsed !== 'object' ||
-			(parsed.phase !== 'storage' &&
-				parsed.phase !== 'r2' &&
-				parsed.phase !== 'artifacts' &&
-				parsed.phase !== 'done')
-		) {
-			throw new Error('invalid cursor shape')
-		}
-		return {
-			phase: parsed.phase,
-			storageIndex: requireNonNegativeSafeInteger(
-				parsed.storageIndex ?? 0,
-				'storageIndex',
-			),
-			storageLineOffset: requireNonNegativeSafeInteger(
-				parsed.storageLineOffset ?? 0,
-				'storageLineOffset',
-			),
-			storageReplaceStarted: Boolean(parsed.storageReplaceStarted),
-			storageDumpVerified: Boolean(parsed.storageDumpVerified),
-			r2LabelIndex: requireNonNegativeSafeInteger(
-				parsed.r2LabelIndex ?? 0,
-				'r2LabelIndex',
-			),
-			r2LineOffset: requireNonNegativeSafeInteger(
-				parsed.r2LineOffset ?? 0,
-				'r2LineOffset',
-			),
-			artifactsIndex: requireNonNegativeSafeInteger(
-				parsed.artifactsIndex ?? 0,
-				'artifactsIndex',
-			),
-		}
-	} catch (error) {
-		throw new MaintenanceFailureError(
-			`Invalid restore cursor: ${getErrorMessage(error)}`,
-			{ progress: null, warnings: [] },
-		)
-	}
+	return Result.getOrThrowWith(
+		Result.try({
+			try: (): DrRestoreCursor => {
+				const parsed = JSON.parse(atob(raw)) as Partial<DrRestoreCursor>
+				if (
+					!parsed ||
+					typeof parsed !== 'object' ||
+					(parsed.phase !== 'storage' &&
+						parsed.phase !== 'r2' &&
+						parsed.phase !== 'artifacts' &&
+						parsed.phase !== 'done')
+				) {
+					throw new Error('invalid cursor shape')
+				}
+				return {
+					phase: parsed.phase,
+					storageIndex: requireNonNegativeSafeInteger(
+						parsed.storageIndex ?? 0,
+						'storageIndex',
+					),
+					storageLineOffset: requireNonNegativeSafeInteger(
+						parsed.storageLineOffset ?? 0,
+						'storageLineOffset',
+					),
+					storageReplaceStarted: Boolean(parsed.storageReplaceStarted),
+					storageDumpVerified: Boolean(parsed.storageDumpVerified),
+					r2LabelIndex: requireNonNegativeSafeInteger(
+						parsed.r2LabelIndex ?? 0,
+						'r2LabelIndex',
+					),
+					r2LineOffset: requireNonNegativeSafeInteger(
+						parsed.r2LineOffset ?? 0,
+						'r2LineOffset',
+					),
+					artifactsIndex: requireNonNegativeSafeInteger(
+						parsed.artifactsIndex ?? 0,
+						'artifactsIndex',
+					),
+				}
+			},
+			catch: (error) =>
+				new MaintenanceFailureError(
+					`Invalid restore cursor: ${getErrorMessage(error)}`,
+					{ progress: null, warnings: [] },
+				),
+		}),
+		(error) => error,
+	)
 }
 
 function parseNdjsonLines(text: string): Array<string> {
@@ -167,12 +180,12 @@ function r2BindingForLabel(
 	}
 }
 
-async function loadStorageIndex(
+const loadStorageIndex = Effect.fn('dr-restore.loadStorageIndex')(function* (
 	s3: DrBackupS3Client,
 	day: string,
-): Promise<StorageIndex> {
+): Effect.fn.Return<StorageIndex, unknown> {
 	const key = sealedObjectKey(day, stagingStorageIndexKey(day))
-	const loaded = await s3.getText(key)
+	const loaded = yield* s3.getText(key)
 	if (!loaded) {
 		throw new MaintenanceFailureError(
 			`sealed storage index missing at ${key}`,
@@ -193,365 +206,419 @@ async function loadStorageIndex(
 		)
 	}
 	return parsed
-}
+})
 
-async function loadArtifactsIndex(
-	s3: DrBackupS3Client,
-	day: string,
-): Promise<ArtifactsIndex> {
-	const key = sealedObjectKey(day, stagingArtifactsIndexKey(day))
-	const loaded = await s3.getText(key)
-	if (!loaded) {
-		throw new MaintenanceFailureError(
-			`sealed artifacts index missing at ${key}`,
-			{ progress: null, warnings: [] },
-		)
-	}
-	const parsed = JSON.parse(loaded.text) as ArtifactsIndex
-	if (!parsed || !Array.isArray(parsed.entries)) {
-		throw new MaintenanceFailureError(
-			'sealed artifacts index has invalid shape',
-			{ progress: null, warnings: [] },
-		)
-	}
-	return parsed
-}
-
-async function verifyAndFetchBlob(
-	s3: DrBackupS3Client,
-	sha256: string,
-): Promise<Uint8Array> {
-	const key = backupBlobKey(sha256)
-	const bytes = await s3.getBytes(key)
-	if (!bytes) {
-		throw new MaintenanceFailureError(`backup blob missing: ${key}`, {
-			progress: null,
-			warnings: [],
-		})
-	}
-	const actual = await sha256Hex(bytes)
-	if (actual !== sha256) {
-		throw new MaintenanceFailureError(
-			`backup blob sha256 mismatch for ${key}: expected ${sha256}, got ${actual}`,
-			{ progress: null, warnings: [] },
-		)
-	}
-	return bytes
-}
-
-async function restoreStoragePhase(input: {
-	env: Env
-	s3: DrBackupS3Client
-	day: string
-	cursor: DrRestoreCursor
-	warnings: Array<string>
-	progress: DrRestoreProgress
-	startedAtMs: number
-	timeBudgetMs: number
-}): Promise<boolean> {
-	const storageIndex = await loadStorageIndex(input.s3, input.day)
-	while (input.cursor.storageIndex < storageIndex.entries.length) {
-		if (Date.now() - input.startedAtMs >= input.timeBudgetMs) return true
-		const entry = storageIndex.entries[input.cursor.storageIndex]!
-		const part = entry.part ?? 0
-		const previous = storageIndex.entries[input.cursor.storageIndex - 1]
-		if (
-			part > 0 &&
-			(previous?.storageId !== entry.storageId ||
-				(previous.part ?? 0) !== part - 1)
-		) {
-			throw new MaintenanceFailureError(
-				`storage dump part ${String(part)} of ${entry.storageId} does not follow part ${String(part - 1)}`,
-				{
-					progress: input.progress,
-					warnings: input.warnings,
-				},
-			)
-		}
-		const dumpKey = sealedObjectKey(input.day, entry.objectKey)
-		const loaded = await input.s3.getText(dumpKey)
+const loadArtifactsIndex = Effect.fn('dr-restore.loadArtifactsIndex')(
+	function* (
+		s3: DrBackupS3Client,
+		day: string,
+	): Effect.fn.Return<ArtifactsIndex, unknown> {
+		const key = sealedObjectKey(day, stagingArtifactsIndexKey(day))
+		const loaded = yield* s3.getText(key)
 		if (!loaded) {
 			throw new MaintenanceFailureError(
-				`Missing sealed storage dump ${dumpKey}`,
-				{
-					progress: input.progress,
-					warnings: input.warnings,
-				},
+				`sealed artifacts index missing at ${key}`,
+				{ progress: null, warnings: [] },
 			)
 		}
-		// Verify the full dump against the sealed index before any destructive
-		// importStorage page. Each part is bounded by the exporter's dump buffer.
-		if (!input.cursor.storageDumpVerified) {
-			const actual = await sha256Hex(loaded.text)
-			if (actual !== entry.sha256) {
+		const parsed = JSON.parse(loaded.text) as ArtifactsIndex
+		if (!parsed || !Array.isArray(parsed.entries)) {
+			throw new MaintenanceFailureError(
+				'sealed artifacts index has invalid shape',
+				{ progress: null, warnings: [] },
+			)
+		}
+		return parsed
+	},
+)
+
+const verifyAndFetchBlob = Effect.fn('dr-restore.verifyAndFetchBlob')(
+	function* (
+		s3: DrBackupS3Client,
+		sha256: string,
+	): Effect.fn.Return<Uint8Array, unknown> {
+		const key = backupBlobKey(sha256)
+		const bytes = yield* s3.getBytes(key)
+		if (!bytes) {
+			throw new MaintenanceFailureError(`backup blob missing: ${key}`, {
+				progress: null,
+				warnings: [],
+			})
+		}
+		const actual = yield* sha256Hex(bytes)
+		if (actual !== sha256) {
+			throw new MaintenanceFailureError(
+				`backup blob sha256 mismatch for ${key}: expected ${sha256}, got ${actual}`,
+				{ progress: null, warnings: [] },
+			)
+		}
+		return bytes
+	},
+)
+
+const restoreStoragePhase = Effect.fn('dr-restore.restoreStoragePhase')(
+	function* (input: {
+		env: Env
+		s3: DrBackupS3Client
+		day: string
+		cursor: DrRestoreCursor
+		warnings: Array<string>
+		progress: DrRestoreProgress
+		startedAtMs: number
+		timeBudgetMs: number
+	}): Effect.fn.Return<boolean, unknown> {
+		const storageIndex = yield* loadStorageIndex(input.s3, input.day)
+		while (input.cursor.storageIndex < storageIndex.entries.length) {
+			if (
+				(yield* Clock.currentTimeMillis) - input.startedAtMs >=
+				input.timeBudgetMs
+			)
+				return true
+			const entry = storageIndex.entries[input.cursor.storageIndex]!
+			const part = entry.part ?? 0
+			const previous = storageIndex.entries[input.cursor.storageIndex - 1]
+			if (
+				part > 0 &&
+				(previous?.storageId !== entry.storageId ||
+					(previous.part ?? 0) !== part - 1)
+			) {
 				throw new MaintenanceFailureError(
-					`storage dump sha256 mismatch for ${dumpKey}: expected ${entry.sha256}, got ${actual}`,
+					`storage dump part ${String(part)} of ${entry.storageId} does not follow part ${String(part - 1)}`,
 					{
 						progress: input.progress,
 						warnings: input.warnings,
 					},
 				)
 			}
-			input.cursor.storageDumpVerified = true
-		}
-		const lines = parseNdjsonLines(loaded.text)
-		const { userId, storageId } = decodeStorageIdentity(entry.storageId)
-		const runner = storageRunnerRpc({
-			env: input.env,
-			userId,
-			storageId,
-		})
-		while (input.cursor.storageLineOffset < lines.length) {
-			if (Date.now() - input.startedAtMs >= input.timeBudgetMs) return true
-			const slice = lines.slice(
-				input.cursor.storageLineOffset,
-				input.cursor.storageLineOffset + storageImportPageSize,
-			)
-			const entries: Array<StorageDumpEntry> = slice.map((line) => {
-				const parsed = JSON.parse(line) as StorageDumpEntry
-				if (
-					!parsed ||
-					typeof parsed.key !== 'string' ||
-					typeof parsed.valueJson !== 'string'
-				) {
+			const dumpKey = sealedObjectKey(input.day, entry.objectKey)
+			const loaded = yield* input.s3.getText(dumpKey)
+			if (!loaded) {
+				throw new MaintenanceFailureError(
+					`Missing sealed storage dump ${dumpKey}`,
+					{
+						progress: input.progress,
+						warnings: input.warnings,
+					},
+				)
+			}
+			// Verify the full dump against the sealed index before any destructive
+			// importStorage page. Each part is bounded by the exporter's dump buffer.
+			if (!input.cursor.storageDumpVerified) {
+				const actual = yield* sha256Hex(loaded.text)
+				if (actual !== entry.sha256) {
 					throw new MaintenanceFailureError(
-						`invalid storage dump line in ${dumpKey}`,
+						`storage dump sha256 mismatch for ${dumpKey}: expected ${entry.sha256}, got ${actual}`,
 						{
 							progress: input.progress,
 							warnings: input.warnings,
 						},
 					)
 				}
-				return parsed
+				input.cursor.storageDumpVerified = true
+			}
+			const lines = parseNdjsonLines(loaded.text)
+			const { userId, storageId } = decodeStorageIdentity(entry.storageId)
+			const runner = storageRunnerRpc({
+				env: input.env,
+				userId,
+				storageId,
 			})
-			const replacePage =
-				input.cursor.storageReplaceStarted || part > 0 ? 'continue' : 'first'
-			await runner.importStorage({
-				mode: 'replace',
-				replacePage,
-				entries,
-			})
-			input.cursor.storageReplaceStarted = true
-			input.cursor.storageLineOffset += slice.length
+			while (input.cursor.storageLineOffset < lines.length) {
+				if (
+					(yield* Clock.currentTimeMillis) - input.startedAtMs >=
+					input.timeBudgetMs
+				)
+					return true
+				const slice = lines.slice(
+					input.cursor.storageLineOffset,
+					input.cursor.storageLineOffset + storageImportPageSize,
+				)
+				const entries: Array<StorageDumpEntry> = slice.map((line) => {
+					const parsed = JSON.parse(line) as StorageDumpEntry
+					if (
+						!parsed ||
+						typeof parsed.key !== 'string' ||
+						typeof parsed.valueJson !== 'string'
+					) {
+						throw new MaintenanceFailureError(
+							`invalid storage dump line in ${dumpKey}`,
+							{
+								progress: input.progress,
+								warnings: input.warnings,
+							},
+						)
+					}
+					return parsed
+				})
+				const replacePage =
+					input.cursor.storageReplaceStarted || part > 0 ? 'continue' : 'first'
+				yield* legacy('importStorage', () =>
+					runner.importStorage({
+						mode: 'replace',
+						replacePage,
+						entries,
+					}),
+				)
+				input.cursor.storageReplaceStarted = true
+				input.cursor.storageLineOffset += slice.length
+			}
+			// Empty dump: still clear via a first page with no entries.
+			if (!input.cursor.storageReplaceStarted && part === 0) {
+				yield* legacy('importStorage', () =>
+					runner.importStorage({
+						mode: 'replace',
+						replacePage: 'first',
+						entries: [],
+					}),
+				)
+			}
+			input.cursor.storageIndex += 1
+			input.cursor.storageLineOffset = 0
+			input.cursor.storageReplaceStarted = false
+			input.cursor.storageDumpVerified = false
+			input.progress.storageRestored += 1
 		}
-		// Empty dump: still clear via a first page with no entries.
-		if (!input.cursor.storageReplaceStarted && part === 0) {
-			await runner.importStorage({
-				mode: 'replace',
-				replacePage: 'first',
-				entries: [],
-			})
-		}
-		input.cursor.storageIndex += 1
-		input.cursor.storageLineOffset = 0
-		input.cursor.storageReplaceStarted = false
-		input.cursor.storageDumpVerified = false
-		input.progress.storageRestored += 1
-	}
-	input.cursor.phase = 'r2'
-	input.progress.phase = 'r2'
-	return false
-}
+		input.cursor.phase = 'r2'
+		input.progress.phase = 'r2'
+		return false
+	},
+)
 
-async function restoreR2Phase(input: {
-	env: Env
-	s3: DrBackupS3Client
-	day: string
-	cursor: DrRestoreCursor
-	warnings: Array<string>
-	progress: DrRestoreProgress
-	startedAtMs: number
-	timeBudgetMs: number
-}): Promise<boolean> {
-	while (input.cursor.r2LabelIndex < backupR2BucketLabels.length) {
-		if (Date.now() - input.startedAtMs >= input.timeBudgetMs) return true
-		const label = backupR2BucketLabels[input.cursor.r2LabelIndex]!
-		const indexKey = sealedObjectKey(
-			input.day,
-			stagingR2IndexKey(input.day, label),
-		)
-		const loaded = await input.s3.getText(indexKey)
-		if (!loaded) {
-			throw new MaintenanceFailureError(`Missing sealed R2 index ${indexKey}`, {
-				progress: input.progress,
-				warnings: input.warnings,
-			})
-		}
-		const lines = parseNdjsonLines(loaded.text)
-		const bucket = r2BindingForLabel(input.env, label)
-		while (input.cursor.r2LineOffset < lines.length) {
-			if (Date.now() - input.startedAtMs >= input.timeBudgetMs) return true
-			const line = lines[input.cursor.r2LineOffset]!
-			const entry = JSON.parse(line) as R2IndexEntry
+const restoreR2Phase = Effect.fn('dr-restore.restoreR2Phase')(
+	function* (input: {
+		env: Env
+		s3: DrBackupS3Client
+		day: string
+		cursor: DrRestoreCursor
+		warnings: Array<string>
+		progress: DrRestoreProgress
+		startedAtMs: number
+		timeBudgetMs: number
+	}): Effect.fn.Return<boolean, unknown> {
+		while (input.cursor.r2LabelIndex < backupR2BucketLabels.length) {
 			if (
-				!entry ||
-				typeof entry.key !== 'string' ||
-				typeof entry.sha256 !== 'string'
-			) {
+				(yield* Clock.currentTimeMillis) - input.startedAtMs >=
+				input.timeBudgetMs
+			)
+				return true
+			const label = backupR2BucketLabels[input.cursor.r2LabelIndex]!
+			const indexKey = sealedObjectKey(
+				input.day,
+				stagingR2IndexKey(input.day, label),
+			)
+			const loaded = yield* input.s3.getText(indexKey)
+			if (!loaded) {
 				throw new MaintenanceFailureError(
-					`invalid R2 index line in ${indexKey}`,
+					`Missing sealed R2 index ${indexKey}`,
 					{
 						progress: input.progress,
 						warnings: input.warnings,
 					},
 				)
 			}
-			const bytes = await verifyAndFetchBlob(input.s3, entry.sha256)
-			await bucket.put(entry.key, bytes)
-			input.progress.r2ObjectsRestored += 1
-			input.cursor.r2LineOffset += 1
+			const lines = parseNdjsonLines(loaded.text)
+			const bucket = r2BindingForLabel(input.env, label)
+			while (input.cursor.r2LineOffset < lines.length) {
+				if (
+					(yield* Clock.currentTimeMillis) - input.startedAtMs >=
+					input.timeBudgetMs
+				)
+					return true
+				const line = lines[input.cursor.r2LineOffset]!
+				const entry = JSON.parse(line) as R2IndexEntry
+				if (
+					!entry ||
+					typeof entry.key !== 'string' ||
+					typeof entry.sha256 !== 'string'
+				) {
+					throw new MaintenanceFailureError(
+						`invalid R2 index line in ${indexKey}`,
+						{
+							progress: input.progress,
+							warnings: input.warnings,
+						},
+					)
+				}
+				const bytes = yield* verifyAndFetchBlob(input.s3, entry.sha256)
+				yield* legacy('put', () => bucket.put(entry.key, bytes))
+				input.progress.r2ObjectsRestored += 1
+				input.cursor.r2LineOffset += 1
+			}
+			input.cursor.r2LabelIndex += 1
+			input.cursor.r2LineOffset = 0
 		}
-		input.cursor.r2LabelIndex += 1
-		input.cursor.r2LineOffset = 0
-	}
-	input.cursor.phase = 'artifacts'
-	input.progress.phase = 'artifacts'
-	return false
-}
+		input.cursor.phase = 'artifacts'
+		input.progress.phase = 'artifacts'
+		return false
+	},
+)
 
-async function restoreArtifactsPhase(input: {
-	env: Env
-	s3: DrBackupS3Client
-	day: string
-	cursor: DrRestoreCursor
-	warnings: Array<string>
-	progress: DrRestoreProgress
-	startedAtMs: number
-	timeBudgetMs: number
-}): Promise<boolean> {
-	const artifactsIndex = await loadArtifactsIndex(input.s3, input.day)
-	while (input.cursor.artifactsIndex < artifactsIndex.entries.length) {
-		if (Date.now() - input.startedAtMs >= input.timeBudgetMs) return true
-		const entry = artifactsIndex.entries[input.cursor.artifactsIndex]!
-		const bytes = await verifyAndFetchBlob(input.s3, entry.snapshotSha256)
-		const kvKey = buildPublishedSourceSnapshotKvKey({
-			sourceId: entry.sourceId,
-			publishedCommit: entry.publishedCommit,
-		})
-		await input.env.BUNDLE_ARTIFACTS_KV.put(
-			kvKey,
-			new TextDecoder().decode(bytes),
-		)
-		input.progress.artifactsRestored += 1
-		input.cursor.artifactsIndex += 1
-	}
-	input.cursor.phase = 'done'
-	input.progress.phase = 'done'
-	return false
-}
-
-export async function runDrRestoreTick(input: {
-	env: Env
-	day: string
-	cursor?: string
-	timeBudgetMs?: number
-	s3?: DrBackupS3Client
-}): Promise<DrRestoreTickResult> {
-	assertBackupDay(input.day)
-	const config = readDrBackupS3Config(input.env)
-	if (!config) {
-		throw new MaintenanceFailureError(
-			'DR backup credentials are not configured',
-			{
-				progress: null,
-				warnings: [],
-			},
-		)
-	}
-	const s3 = input.s3 ?? createDrBackupS3Client(config)
-	const cursor = decodeCursor(input.cursor)
-	const warnings: Array<string> = []
-	const progress: DrRestoreProgress = {
-		day: input.day,
-		phase: cursor.phase,
-		storageRestored: 0,
-		r2ObjectsRestored: 0,
-		artifactsRestored: 0,
-	}
-	const timeBudgetMs = input.timeBudgetMs ?? drRestoreRunTimeBudgetMs
-	const startedAtMs = Date.now()
-	let budgetExhausted = false
-
-	if (cursor.phase === 'storage') {
-		budgetExhausted = await restoreStoragePhase({
-			env: input.env,
-			s3,
-			day: input.day,
-			cursor,
-			warnings,
-			progress,
-			startedAtMs,
-			timeBudgetMs,
-		})
-	}
-	if (!budgetExhausted && cursor.phase === 'r2') {
-		budgetExhausted = await restoreR2Phase({
-			env: input.env,
-			s3,
-			day: input.day,
-			cursor,
-			warnings,
-			progress,
-			startedAtMs,
-			timeBudgetMs,
-		})
-	}
-	if (!budgetExhausted && cursor.phase === 'artifacts') {
-		budgetExhausted = await restoreArtifactsPhase({
-			env: input.env,
-			s3,
-			day: input.day,
-			cursor,
-			warnings,
-			progress,
-			startedAtMs,
-			timeBudgetMs,
-		})
-	}
-
-	const done = cursor.phase === 'done' && !budgetExhausted
-	progress.phase = cursor.phase
-	return {
-		done,
-		...(done ? {} : { nextCursor: encodeCursor(cursor) }),
-		progress,
-		warnings,
-	}
-}
-
-export async function handleDrRestoreRequest(
-	request: Request,
-	env: Env,
-): Promise<Response> {
-	return handleSecretMaintenanceRequest({
-		request,
-		secret: env.DR_RESTORE_SECRET,
-		notConfiguredMessage: 'DR restore is not configured',
-		run: async () => {
-			let body: { day?: unknown; cursor?: unknown }
-			try {
-				body = (await request.json()) as { day?: unknown; cursor?: unknown }
-			} catch {
-				throw new MaintenanceFailureError('Request body must be JSON', {
-					progress: null,
-					warnings: [],
-				})
-			}
-			if (typeof body.day !== 'string') {
-				throw new MaintenanceFailureError('Request body requires day: string', {
-					progress: null,
-					warnings: [],
-				})
-			}
-			const cursor = typeof body.cursor === 'string' ? body.cursor : undefined
-			return await runDrRestoreTick({
-				env,
-				day: body.day,
-				cursor,
+const restoreArtifactsPhase = Effect.fn('dr-restore.restoreArtifactsPhase')(
+	function* (input: {
+		env: Env
+		s3: DrBackupS3Client
+		day: string
+		cursor: DrRestoreCursor
+		warnings: Array<string>
+		progress: DrRestoreProgress
+		startedAtMs: number
+		timeBudgetMs: number
+	}): Effect.fn.Return<boolean, unknown> {
+		const artifactsIndex = yield* loadArtifactsIndex(input.s3, input.day)
+		while (input.cursor.artifactsIndex < artifactsIndex.entries.length) {
+			if (
+				(yield* Clock.currentTimeMillis) - input.startedAtMs >=
+				input.timeBudgetMs
+			)
+				return true
+			const entry = artifactsIndex.entries[input.cursor.artifactsIndex]!
+			const bytes = yield* verifyAndFetchBlob(input.s3, entry.snapshotSha256)
+			const kvKey = buildPublishedSourceSnapshotKvKey({
+				sourceId: entry.sourceId,
+				publishedCommit: entry.publishedCommit,
 			})
-		},
-	})
-}
+			yield* legacy('put', () =>
+				input.env.BUNDLE_ARTIFACTS_KV.put(
+					kvKey,
+					new TextDecoder().decode(bytes),
+				),
+			)
+			input.progress.artifactsRestored += 1
+			input.cursor.artifactsIndex += 1
+		}
+		input.cursor.phase = 'done'
+		input.progress.phase = 'done'
+		return false
+	},
+)
+
+export const runDrRestoreTick = Effect.fn('dr-restore.runDrRestoreTick')(
+	function* (input: {
+		env: Env
+		day: string
+		cursor?: string
+		timeBudgetMs?: number
+		s3?: DrBackupS3Client
+	}): Effect.fn.Return<DrRestoreTickResult, unknown> {
+		assertBackupDay(input.day)
+		const config = readDrBackupS3Config(input.env)
+		if (!config) {
+			throw new MaintenanceFailureError(
+				'DR backup credentials are not configured',
+				{
+					progress: null,
+					warnings: [],
+				},
+			)
+		}
+		const s3 = input.s3 ?? createDrBackupS3Client(config)
+		const cursor = decodeCursor(input.cursor)
+		const warnings: Array<string> = []
+		const progress: DrRestoreProgress = {
+			day: input.day,
+			phase: cursor.phase,
+			storageRestored: 0,
+			r2ObjectsRestored: 0,
+			artifactsRestored: 0,
+		}
+		const timeBudgetMs = input.timeBudgetMs ?? drRestoreRunTimeBudgetMs
+		const startedAtMs = yield* Clock.currentTimeMillis
+		let budgetExhausted = false
+
+		if (cursor.phase === 'storage') {
+			budgetExhausted = yield* restoreStoragePhase({
+				env: input.env,
+				s3,
+				day: input.day,
+				cursor,
+				warnings,
+				progress,
+				startedAtMs,
+				timeBudgetMs,
+			})
+		}
+		if (!budgetExhausted && cursor.phase === 'r2') {
+			budgetExhausted = yield* restoreR2Phase({
+				env: input.env,
+				s3,
+				day: input.day,
+				cursor,
+				warnings,
+				progress,
+				startedAtMs,
+				timeBudgetMs,
+			})
+		}
+		if (!budgetExhausted && cursor.phase === 'artifacts') {
+			budgetExhausted = yield* restoreArtifactsPhase({
+				env: input.env,
+				s3,
+				day: input.day,
+				cursor,
+				warnings,
+				progress,
+				startedAtMs,
+				timeBudgetMs,
+			})
+		}
+
+		const done = cursor.phase === 'done' && !budgetExhausted
+		progress.phase = cursor.phase
+		return {
+			done,
+			...(done ? {} : { nextCursor: encodeCursor(cursor) }),
+			progress,
+			warnings,
+		}
+	},
+)
+
+const requestBodyTimeout = Duration.infinity
+
+export const handleDrRestoreRequest = Effect.fn(
+	'dr-restore.handleDrRestoreRequest',
+)(function* (request: Request, env: Env): Effect.fn.Return<Response, unknown> {
+	return yield* legacy('handleSecretMaintenanceRequest', () =>
+		handleSecretMaintenanceRequest({
+			request,
+			secret: env.DR_RESTORE_SECRET,
+			notConfiguredMessage: 'DR restore is not configured',
+			run: () =>
+				runEdge(
+					Effect.gen(function* () {
+						const body = (yield* outbound(
+							'dr-restore.requestJson',
+							() => request.json(),
+							{ timeout: requestBodyTimeout },
+						).pipe(
+							Effect.mapError(
+								() =>
+									new MaintenanceFailureError('Request body must be JSON', {
+										progress: null,
+										warnings: [],
+									}),
+							),
+						)) as { day?: unknown; cursor?: unknown }
+						if (typeof body.day !== 'string') {
+							return yield* Effect.fail(
+								new MaintenanceFailureError(
+									'Request body requires day: string',
+									{ progress: null, warnings: [] },
+								),
+							)
+						}
+						const cursor =
+							typeof body.cursor === 'string' ? body.cursor : undefined
+						return yield* runDrRestoreTick({
+							env,
+							day: body.day,
+							cursor,
+						})
+					}),
+				),
+		}),
+	)
+})
 
 export function __testOnlyEncodeCursor(cursor: DrRestoreCursor) {
 	return encodeCursor(cursor)

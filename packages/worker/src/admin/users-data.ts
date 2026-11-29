@@ -4,6 +4,11 @@
  * The admin user inventory has an explicit live/deleted filter. Target
  * lookups used by mutation paths remain live-only.
  */
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { invalidatePackageAppOwnerCache } from '#app/package-app-owner.ts'
 import { updateOrgBillingColumns } from '#worker/orgs/org-billing-columns.ts'
 import { d1ContainsLikePattern } from '#worker/d1-like-pattern.ts'
@@ -180,13 +185,12 @@ export function readAdminUsersSelectedStableUserId(
 }
 
 function decodePathSegment(value: string) {
-	try {
-		return decodeURIComponent(value)
-	} catch {
-		// Malformed percent-encoding (e.g. a literal `%`) must not throw;
-		// the raw segment simply fails stable-id parsing below.
-		return value
-	}
+	// Malformed percent-encoding (e.g. a literal `%`) must not throw;
+	// the raw segment simply fails stable-id parsing below.
+	return Result.getOrElse(
+		Result.try(() => decodeURIComponent(value)),
+		() => value,
+	)
 }
 
 function parseSelectedStableUserId(
@@ -255,112 +259,128 @@ function buildAdminUserListWhereClause(
 	}
 }
 
-export async function loadAdminUsersData(
-	env: Env,
-	requestUrl: string,
-	pathStableUserId?: string,
-): Promise<AdminUsersLoaderData> {
-	const url = new URL(requestUrl, 'http://localhost')
-	const { page, pageSize } = readPagination(url, {
-		defaultPageSize,
-		maxPageSize,
-	})
-	return readAdminUsersData(env, {
-		...readAdminUserListFilters(url),
-		page,
-		pageSize,
-		selectedStableUserId: readAdminUsersSelectedStableUserId(
-			requestUrl,
-			pathStableUserId,
-		),
-	})
-}
+export const loadAdminUsersData = Effect.fn('users-data.loadAdminUsersData')(
+	function* (
+		env: Env,
+		requestUrl: string,
+		pathStableUserId?: string,
+	): Effect.fn.Return<AdminUsersLoaderData, unknown> {
+		const url = new URL(requestUrl, 'http://localhost')
+		const { page, pageSize } = readPagination(url, {
+			defaultPageSize,
+			maxPageSize,
+		})
+		return yield* readAdminUsersData(env, {
+			...readAdminUserListFilters(url),
+			page,
+			pageSize,
+			selectedStableUserId: readAdminUsersSelectedStableUserId(
+				requestUrl,
+				pathStableUserId,
+			),
+		})
+	},
+)
 
 /** The domain read accepts data, independent of page URLs or HTTP transport. */
-export async function readAdminUsersData(
-	env: Env,
-	input: {
-		query: string
-		role: string | null
-		verification: string | null
-		status?: 'live' | 'deleted'
-		page: number
-		pageSize: number
-		selectedStableUserId?: string | null
-	},
-): Promise<AdminUsersLoaderData> {
-	const page = Math.max(1, Math.floor(input.page))
-	const pageSize = Math.min(
-		maxPageSize,
-		Math.max(1, Math.floor(input.pageSize)),
-	)
-	const offset = (page - 1) * pageSize
-	const role = input.role?.trim() ?? ''
-	const verification = input.verification?.trim() ?? ''
-	const filters: AdminUserListFilters = {
-		query: input.query.trim(),
-		role: isRoleName(role) ? role : null,
-		verification: isAdminUserVerificationFilter(verification)
-			? verification
-			: null,
-		status: input.status === 'deleted' ? 'deleted' : 'live',
-	}
+export const readAdminUsersData = Effect.fn('users-data.readAdminUsersData')(
+	function* (
+		env: Env,
+		input: {
+			query: string
+			role: string | null
+			verification: string | null
+			status?: 'live' | 'deleted'
+			page: number
+			pageSize: number
+			selectedStableUserId?: string | null
+		},
+	): Effect.fn.Return<AdminUsersLoaderData, unknown> {
+		const page = Math.max(1, Math.floor(input.page))
+		const pageSize = Math.min(
+			maxPageSize,
+			Math.max(1, Math.floor(input.pageSize)),
+		)
+		const offset = (page - 1) * pageSize
+		const role = input.role?.trim() ?? ''
+		const verification = input.verification?.trim() ?? ''
+		const filters: AdminUserListFilters = {
+			query: input.query.trim(),
+			role: isRoleName(role) ? role : null,
+			verification: isAdminUserVerificationFilter(verification)
+				? verification
+				: null,
+			status: input.status === 'deleted' ? 'deleted' : 'live',
+		}
 
-	const { whereClause, params } = buildAdminUserListWhereClause(
-		filters,
-		new Date(),
-	)
-	const selectedStableUserId = parseSelectedStableUserId(
-		input.selectedStableUserId,
-	)
-	const selectedUserRead = selectedStableUserId
-		? filters.status === 'deleted'
-			? loadAdminUserByTargetForPage(env.APP_DB, {
-					stableUserId: selectedStableUserId,
-				}).then((user) => (user?.deleted_at ? user : null))
-			: loadAdminUserByTarget(env.APP_DB, {
-					stableUserId: selectedStableUserId,
-				})
-		: Promise.resolve(null)
+		const { whereClause, params } = buildAdminUserListWhereClause(
+			filters,
+			new Date(yield* Clock.currentTimeMillis),
+		)
+		const selectedStableUserId = parseSelectedStableUserId(
+			input.selectedStableUserId,
+		)
+		const selectedUserRead = selectedStableUserId
+			? filters.status === 'deleted'
+				? loadAdminUserByTargetForPage(env.APP_DB, {
+						stableUserId: selectedStableUserId,
+					}).pipe(Effect.map((user) => (user?.deleted_at ? user : null)))
+				: loadAdminUserByTarget(env.APP_DB, {
+						stableUserId: selectedStableUserId,
+					})
+			: Effect.succeed(null)
 
-	const [totalResult, userRows, selectedUser] = await Promise.all([
-		env.APP_DB.prepare(`SELECT COUNT(*) AS total FROM users u ${whereClause}`)
-			.bind(...params)
-			.first<{ total: number }>(),
-		env.APP_DB.prepare(
-			`SELECT ${adminUserRowSelectSql}
+		const [totalResult, userRows, selectedUser] = yield* Effect.all(
+			[
+				d1('users-data.anon', () =>
+					env.APP_DB.prepare(
+						`SELECT COUNT(*) AS total FROM users u ${whereClause}`,
+					)
+						.bind(...params)
+						.first<{ total: number }>(),
+				),
+				d1('users-data.anon', () =>
+					env.APP_DB.prepare(
+						`SELECT ${adminUserRowSelectSql}
 			 FROM ${adminUsersFromSql}
 			 ${whereClause}
 			 ORDER BY u.id ASC
 			 LIMIT ? OFFSET ?`,
+					)
+						.bind(...params, pageSize, offset)
+						.all<AdminUserRow>(),
+				),
+				selectedUserRead,
+			],
+			{ concurrency: 'unbounded' },
 		)
-			.bind(...params, pageSize, offset)
-			.all<AdminUserRow>(),
-		selectedUserRead,
-	])
-	const total = totalResult?.total ?? 0
+		const total = totalResult?.total ?? 0
 
-	const userIds = (userRows.results ?? []).map((row) => row.id)
-	const rolesByUserId = await loadRolesByUserIds(env.APP_DB, userIds)
-	const selectedUserOrgs = selectedUser
-		? await listAdminUserOrgMemberships(env.APP_DB, selectedUser.stableUserId)
-		: []
+		const userIds = (userRows.results ?? []).map((row) => row.id)
+		const rolesByUserId = yield* loadRolesByUserIds(env.APP_DB, userIds)
+		const selectedUserOrgs = selectedUser
+			? yield* listAdminUserOrgMemberships(
+					env.APP_DB,
+					selectedUser.stableUserId,
+				)
+			: []
 
-	return {
-		ok: true,
-		users: (userRows.results ?? []).map((row) =>
-			toAdminUserListItem(row, rolesByUserId.get(row.id) ?? []),
-		),
-		selectedUser,
-		selectedUserOrgs,
-		page,
-		pageSize,
-		total,
-		statusFilter: filters.status,
-		availableRoles: [...roleNames],
-		availablePlans: [...planNames],
-	}
-}
+		return {
+			ok: true,
+			users: (userRows.results ?? []).map((row) =>
+				toAdminUserListItem(row, rolesByUserId.get(row.id) ?? []),
+			),
+			selectedUser,
+			selectedUserOrgs,
+			page,
+			pageSize,
+			total,
+			statusFilter: filters.status,
+			availableRoles: [...roleNames],
+			availablePlans: [...planNames],
+		}
+	},
+)
 
 export type AdminUserTarget = {
 	stableUserId?: string
@@ -368,10 +388,12 @@ export type AdminUserTarget = {
 	username?: string
 }
 
-export async function loadAdminUserByTarget(
+export const loadAdminUserByTarget = Effect.fn(
+	'users-data.loadAdminUserByTarget',
+)(function* (
 	db: D1Database,
 	input: AdminUserTarget,
-): Promise<AdminUserListItem | null> {
+): Effect.fn.Return<AdminUserListItem | null, unknown> {
 	const stableUserId = parsePersonId(input.stableUserId)
 	const email = input.email?.trim() ?? ''
 	const username = input.username?.trim() ?? ''
@@ -379,58 +401,68 @@ export async function loadAdminUserByTarget(
 		return null
 	}
 	const userRow = stableUserId
-		? await db
-				.prepare(
-					`SELECT ${adminUserRowSelectSql}
-					 FROM ${adminUsersFromSql}
-					 WHERE u.stable_user_id = ?${andLiveDeletedAtSql('u')}`,
-				)
-				.bind(stableUserId)
-				.first<AdminUserRow>()
-		: email
-			? await db
+		? yield* d1('users-data.loadAdminUserByTarget', () =>
+				db
 					.prepare(
 						`SELECT ${adminUserRowSelectSql}
-						 FROM ${adminUsersFromSql}
-						 WHERE u.email = ? COLLATE NOCASE${andLiveDeletedAtSql('u')}`,
+					 FROM ${adminUsersFromSql}
+					 WHERE u.stable_user_id = ?${andLiveDeletedAtSql('u')}`,
 					)
-					.bind(email)
-					.first<AdminUserRow>()
-			: username
-				? await db
+					.bind(stableUserId)
+					.first<AdminUserRow>(),
+			)
+		: email
+			? yield* d1('users-data.loadAdminUserByTarget', () =>
+					db
 						.prepare(
 							`SELECT ${adminUserRowSelectSql}
+						 FROM ${adminUsersFromSql}
+						 WHERE u.email = ? COLLATE NOCASE${andLiveDeletedAtSql('u')}`,
+						)
+						.bind(email)
+						.first<AdminUserRow>(),
+				)
+			: username
+				? yield* d1('users-data.loadAdminUserByTarget', () =>
+						db
+							.prepare(
+								`SELECT ${adminUserRowSelectSql}
 							 FROM ${adminUsersFromSql}
 							 WHERE u.username = ? COLLATE NOCASE${andLiveDeletedAtSql('u')}`,
-						)
-						.bind(username)
-						.first<AdminUserRow>()
+							)
+							.bind(username)
+							.first<AdminUserRow>(),
+					)
 				: null
 	if (!userRow) return null
 
-	const rolesByUserId = await loadRolesByUserIds(db, [userRow.id])
+	const rolesByUserId = yield* loadRolesByUserIds(db, [userRow.id])
 	return toAdminUserListItem(userRow, rolesByUserId.get(userRow.id) ?? [])
-}
+})
 
 /** Page-only include-deleted read. Mutation paths continue using the live-only loader above. */
-export async function loadAdminUserByTargetForPage(
+export const loadAdminUserByTargetForPage = Effect.fn(
+	'users-data.loadAdminUserByTargetForPage',
+)(function* (
 	db: D1Database,
 	input: Pick<AdminUserTarget, 'stableUserId'>,
-): Promise<AdminUserListItem | null> {
+): Effect.fn.Return<AdminUserListItem | null, unknown> {
 	const stableUserId = parsePersonId(input.stableUserId)
 	if (!stableUserId) return null
-	const userRow = await db
-		.prepare(
-			`SELECT ${adminUserRowSelectSql}
+	const userRow = yield* d1('users-data.loadAdminUserByTargetForPage', () =>
+		db
+			.prepare(
+				`SELECT ${adminUserRowSelectSql}
 			 FROM ${adminUsersFromSql}
 			 WHERE u.stable_user_id = ?`,
-		)
-		.bind(stableUserId)
-		.first<AdminUserRow>()
+			)
+			.bind(stableUserId)
+			.first<AdminUserRow>(),
+	)
 	if (!userRow) return null
-	const rolesByUserId = await loadRolesByUserIds(db, [userRow.id])
+	const rolesByUserId = yield* loadRolesByUserIds(db, [userRow.id])
 	return toAdminUserListItem(userRow, rolesByUserId.get(userRow.id) ?? [])
-}
+})
 
 /**
  * Set the manual entitlement grant on the person's personal org (`orgs.plan`).
@@ -439,36 +471,40 @@ export async function loadAdminUserByTargetForPage(
  * an admin-eligible credit wallet forgives locked-period usage first. Returns
  * the updated account metadata record, or null when no user matches the target.
  */
-export async function updateAdminUserPlan(
-	db: D1Database,
-	input: AdminUserTarget & { plan: PlanName | null; now?: Date },
-): Promise<AdminUserListItem | null> {
-	const existing = await loadAdminUserByTarget(db, input)
-	if (!existing) return null
-	const existingRow = await loadAdminUserRowByStableUserId(
-		db,
-		existing.stableUserId,
-	)
-	if (!existingRow) return null
-
-	// Signups since #3053 phase 2 have orgs.id distinct from the person id.
-	const orgId = existingRow.org_id
-	if (!orgId) {
-		throw new Error(
-			`Cannot update billing: missing personal org ${existing.stableUserId}.`,
+export const updateAdminUserPlan = Effect.fn('users-data.updateAdminUserPlan')(
+	function* (
+		db: D1Database,
+		input: AdminUserTarget & { plan: PlanName | null; now?: Date },
+	): Effect.fn.Return<AdminUserListItem | null, unknown> {
+		const existing = yield* loadAdminUserByTarget(db, input)
+		if (!existing) return null
+		const existingRow = yield* loadAdminUserRowByStableUserId(
+			db,
+			existing.stableUserId,
 		)
-	}
-	const now = input.now ?? new Date()
-	const nextPlan = resolvePlanWrite(input.plan)
-	await writeOrgManualPlan({
-		db,
-		orgId,
-		plan: nextPlan,
-		now,
-	})
+		if (!existingRow) return null
 
-	return loadAdminUserByTarget(db, { stableUserId: existing.stableUserId })
-}
+		// Signups since #3053 phase 2 have orgs.id distinct from the person id.
+		const orgId = existingRow.org_id
+		if (!orgId) {
+			throw new Error(
+				`Cannot update billing: missing personal org ${existing.stableUserId}.`,
+			)
+		}
+		const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+		const nextPlan = resolvePlanWrite(input.plan)
+		yield* writeOrgManualPlan({
+			db,
+			orgId,
+			plan: nextPlan,
+			now,
+		})
+
+		return yield* loadAdminUserByTarget(db, {
+			stableUserId: existing.stableUserId,
+		})
+	},
+)
 
 /**
  * Set or clear the platform suspension on one user account. Suspension is
@@ -476,87 +512,97 @@ export async function updateAdminUserPlan(
  * it restores normal access on the next request. Returns the updated
  * account metadata record, or null when no user matches `id`.
  */
-export async function updateAdminUserSuspension(
+export const updateAdminUserSuspension = Effect.fn(
+	'users-data.updateAdminUserSuspension',
+)(function* (
 	db: D1Database,
 	input: { stableUserId: string; suspended: boolean },
-): Promise<AdminUserListItem | null> {
-	const existing = await loadAdminUserRowByStableUserId(db, input.stableUserId)
+): Effect.fn.Return<AdminUserListItem | null, unknown> {
+	const existing = yield* loadAdminUserRowByStableUserId(db, input.stableUserId)
 	if (!existing) return null
 
 	const now = utcSqliteTimestamp()
-	await db
-		.prepare(
-			`UPDATE users SET suspended_at = ?, updated_at = ? WHERE id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.suspended ? now : null, now, existing.id)
-		.run()
+	yield* d1('users-data.updateAdminUserSuspension', () =>
+		db
+			.prepare(
+				`UPDATE users SET suspended_at = ?, updated_at = ? WHERE id = ?${andLiveDeletedAtSql()}`,
+			)
+			.bind(input.suspended ? now : null, now, existing.id)
+			.run(),
+	)
 
 	invalidatePackageAppOwnerCache({ stableUserId: input.stableUserId })
 
-	return loadAdminUserByTarget(db, { stableUserId: input.stableUserId })
-}
+	return yield* loadAdminUserByTarget(db, { stableUserId: input.stableUserId })
+})
 
 /**
  * Clear an automatic outbound-email pause (set by the delivery-event abuse
  * monitor) after operator review. Returns the updated account metadata
  * record, or null when no user matches `id`.
  */
-export async function clearAdminUserEmailOutboundPause(
+export const clearAdminUserEmailOutboundPause = Effect.fn(
+	'users-data.clearAdminUserEmailOutboundPause',
+)(function* (
 	db: D1Database,
 	input: { stableUserId: string },
-): Promise<AdminUserListItem | null> {
-	const existing = await loadAdminUserRowByStableUserId(db, input.stableUserId)
+): Effect.fn.Return<AdminUserListItem | null, unknown> {
+	const existing = yield* loadAdminUserRowByStableUserId(db, input.stableUserId)
 	if (!existing) return null
 	if (!existing.org_id) {
 		throw new Error(
 			`Cannot clear email pause: missing personal org ${input.stableUserId}.`,
 		)
 	}
+	const orgId = existing.org_id
 
-	await updateOrgBillingColumns({
-		db,
-		orgId: existing.org_id,
-		setClause: 'email_outbound_paused_at = NULL, updated_at = ?',
-		values: [utcSqliteTimestamp()],
-	})
+	yield* legacy('updateOrgBillingColumns', () =>
+		updateOrgBillingColumns({
+			db,
+			orgId,
+			setClause: 'email_outbound_paused_at = NULL, updated_at = ?',
+			values: [utcSqliteTimestamp()],
+		}),
+	)
 
-	return loadAdminUserByTarget(db, { stableUserId: input.stableUserId })
-}
+	return yield* loadAdminUserByTarget(db, { stableUserId: input.stableUserId })
+})
 
-export async function loadRolesByUserIds(
-	db: D1Database,
-	userIds: Array<number>,
-) {
-	const rolesByUserId = new Map<number, Array<RoleName>>()
-	if (userIds.length === 0) {
-		return rolesByUserId
-	}
+export const loadRolesByUserIds = Effect.fn('users-data.loadRolesByUserIds')(
+	function* (db: D1Database, userIds: Array<number>) {
+		const rolesByUserId = new Map<number, Array<RoleName>>()
+		if (userIds.length === 0) {
+			return rolesByUserId
+		}
 
-	// A 100-user admin page hits D1's per-statement bound parameter cap, so
-	// split the IN list across statements.
-	for (const chunk of chunkArray(userIds, maxD1BoundParameters)) {
-		const placeholders = chunk.map(() => '?').join(', ')
-		const result = await db
-			.prepare(
-				`SELECT ur.user_id, r.name AS role_name
+		// A 100-user admin page hits D1's per-statement bound parameter cap, so
+		// split the IN list across statements.
+		for (const chunk of chunkArray(userIds, maxD1BoundParameters)) {
+			const placeholders = chunk.map(() => '?').join(', ')
+			const result = yield* d1('users-data.loadRolesByUserIds', () =>
+				db
+					.prepare(
+						`SELECT ur.user_id, r.name AS role_name
 				 FROM user_roles ur
 				 INNER JOIN roles r ON r.id = ur.role_id
 				 WHERE ur.user_id IN (${placeholders})
 				 ORDER BY ur.user_id ASC, r.name ASC`,
+					)
+					.bind(...chunk)
+					.all<{ user_id: number; role_name: string }>(),
 			)
-			.bind(...chunk)
-			.all<{ user_id: number; role_name: string }>()
 
-		for (const row of result.results ?? []) {
-			if (!isRoleName(row.role_name)) continue
-			const current = rolesByUserId.get(row.user_id) ?? []
-			current.push(row.role_name)
-			rolesByUserId.set(row.user_id, current)
+			for (const row of result.results ?? []) {
+				if (!isRoleName(row.role_name)) continue
+				const current = rolesByUserId.get(row.user_id) ?? []
+				current.push(row.role_name)
+				rolesByUserId.set(row.user_id, current)
+			}
 		}
-	}
 
-	return rolesByUserId
-}
+		return rolesByUserId
+	},
+)
 
 type AdminUserRow = {
 	id: number
@@ -660,20 +706,24 @@ function toAdminUserListItem(
 	}
 }
 
-export async function loadAdminUserRowByStableUserId(
+export const loadAdminUserRowByStableUserId = Effect.fn(
+	'users-data.loadAdminUserRowByStableUserId',
+)(function* (
 	db: D1Database,
 	stableUserId: string,
-): Promise<AdminUserRow | null> {
+): Effect.fn.Return<AdminUserRow | null, unknown> {
 	if (!parsePersonId(stableUserId)) return null
-	return await db
-		.prepare(
-			`SELECT ${adminUserRowSelectSql}
+	return yield* d1('users-data.loadAdminUserRowByStableUserId', () =>
+		db
+			.prepare(
+				`SELECT ${adminUserRowSelectSql}
 			 FROM ${adminUsersFromSql}
 			 WHERE u.stable_user_id = ?${andLiveDeletedAtSql('u')}`,
-		)
-		.bind(stableUserId)
-		.first<AdminUserRow>()
-}
+			)
+			.bind(stableUserId)
+			.first<AdminUserRow>(),
+	)
+})
 
 function isRoleName(value: string): value is RoleName {
 	return (roleNames as ReadonlyArray<string>).includes(value)

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import { createInMemoryRepoSessionIndexEnv } from '#worker/test-support/repo-session-index.ts'
@@ -294,7 +295,7 @@ async function setupUsageUser(input: {
 		personId,
 		env,
 		load: (now = defaultNow) =>
-			loadAdminUserUsageData(env as unknown as Env, personId, now),
+			runEdge(loadAdminUserUsageData(env as unknown as Env, personId, now)),
 	}
 }
 
@@ -307,13 +308,15 @@ function getEventCount(
 
 test('loadAdminUserUsageData returns null for unknown users and zeroed usage for empty rollups', async () => {
 	expect(
-		await loadAdminUserUsageData(
-			createUsageEnv(
-				{ APP_DB: createAdminUserUsageTestDb({ users: [] }) },
-				{},
-			) as unknown as Env,
-			'missing-stable-user',
-			defaultNow,
+		await runEdge(
+			loadAdminUserUsageData(
+				createUsageEnv(
+					{ APP_DB: createAdminUserUsageTestDb({ users: [] }) },
+					{},
+				) as unknown as Env,
+				'missing-stable-user',
+				defaultNow,
+			),
 		),
 	).toBeNull()
 

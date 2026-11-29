@@ -1,3 +1,6 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { JobsStore } from '@kody-internal/shared/jobs/store.ts'
 import { listPlatformStorageBuckets } from '#worker/storage-buckets/service.ts'
@@ -23,19 +26,23 @@ export type ArtifactInventoryEntry = {
 	hasBundle: number
 }
 
-export async function listPlatformOwnerInventory(
-	db: D1Database,
-): Promise<Array<OwnerId>> {
-	const result = await db
-		.prepare(
-			`SELECT stable_user_id AS ownerId
+export const listPlatformOwnerInventory = Effect.fn(
+	'exporter-inventory.listPlatformOwnerInventory',
+)(function* (db: D1Database): Effect.fn.Return<Array<OwnerId>, unknown> {
+	const result = yield* d1(
+		'exporter-inventory.listPlatformOwnerInventory',
+		() =>
+			db
+				.prepare(
+					`SELECT stable_user_id AS ownerId
 			FROM users
 			WHERE deleting_at IS NULL${andLiveDeletedAtSql()}
 			ORDER BY stable_user_id ASC`,
-		)
-		.all<{ ownerId: OwnerId }>()
+				)
+				.all<{ ownerId: OwnerId }>(),
+	)
 	return (result.results ?? []).map((row) => row.ownerId)
-}
+})
 
 /**
  * Platform-wide StorageRunner inventory.
@@ -44,19 +51,26 @@ export async function listPlatformOwnerInventory(
  * iterates every user's storage ids so the sealed day can rebuild the whole
  * platform. Do not copy this pattern into user-facing read/write paths.
  */
-export async function listPlatformStorageInventory(input: {
+export const listPlatformStorageInventory = Effect.fn(
+	'exporter-inventory.listPlatformStorageInventory',
+)(function* (input: {
 	db: D1Database
 	/** Jobs-data access for job/archived-artifact storage ids (ADR 0016). */
 	jobs: JobsStore
-}): Promise<Array<StorageInventoryEntry>> {
+}): Effect.fn.Return<Array<StorageInventoryEntry>, unknown> {
 	const { db, jobs } = input
 	// Ad-hoc / execute buckets come from the authoritative
 	// `user_storage_buckets` registry. Job and archived-artifact storage ids
 	// come from the jobs worker's database.
-	const [jobStorageOwners, registeredBuckets] = await Promise.all([
-		jobs.listAllJobStorageOwners(),
-		listPlatformStorageBuckets({ db }),
-	])
+	const [jobStorageOwners, registeredBuckets] = yield* Effect.all(
+		[
+			legacy('listAllJobStorageOwners', () => jobs.listAllJobStorageOwners()),
+			legacy('listPlatformStorageBuckets', () =>
+				listPlatformStorageBuckets({ db }),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 
 	const seen = new Set<string>()
 	const inventory: Array<StorageInventoryEntry> = []
@@ -70,14 +84,19 @@ export async function listPlatformStorageInventory(input: {
 	for (const row of registeredBuckets) push(row.userId, row.storageId)
 	inventory.sort((left, right) => left.identity.localeCompare(right.identity))
 	return inventory
-}
+})
 
-export async function listPlatformArtifactInventory(
+export const listPlatformArtifactInventory = Effect.fn(
+	'exporter-inventory.listPlatformArtifactInventory',
+)(function* (
 	db: D1Database,
-): Promise<Array<ArtifactInventoryEntry>> {
-	const result = await db
-		.prepare(
-			`SELECT id AS sourceId, user_id AS userId, entity_kind AS entityKind,
+): Effect.fn.Return<Array<ArtifactInventoryEntry>, unknown> {
+	const result = yield* d1(
+		'exporter-inventory.listPlatformArtifactInventory',
+		() =>
+			db
+				.prepare(
+					`SELECT id AS sourceId, user_id AS userId, entity_kind AS entityKind,
 				entity_id AS entityId, published_commit AS publishedCommit,
 				EXISTS (
 					SELECT 1 FROM published_bundle_artifacts
@@ -87,7 +106,8 @@ export async function listPlatformArtifactInventory(
 			FROM entity_sources
 			WHERE published_commit IS NOT NULL AND trim(published_commit) != ''${andLiveDeletedAtSql()}
 			ORDER BY id ASC`,
-		)
-		.all<ArtifactInventoryEntry>()
+				)
+				.all<ArtifactInventoryEntry>(),
+	)
 	return result.results ?? []
-}
+})

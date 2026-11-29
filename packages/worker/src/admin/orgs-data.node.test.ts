@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -139,61 +140,71 @@ function createOrgDataDb() {
 
 test('organization list filters by state, kind, query, and live seat definition', async () => {
 	const { db } = createOrgDataDb()
-	const liveTeams = await readAdminOrgsData(db, {
-		status: 'live',
-		kind: 'team',
-		query: 'BLUE',
-		page: 1,
-		pageSize: 20,
-	})
+	const liveTeams = await runEdge(
+		readAdminOrgsData(db, {
+			status: 'live',
+			kind: 'team',
+			query: 'BLUE',
+			page: 1,
+			pageSize: 20,
+		}),
+	)
 	expect(liveTeams.items).toMatchObject([
 		{ slug: 'blue-team', kind: 'team', effectivePlan: 'pro', seats: 2 },
 	])
 	expect(
 		(
-			await readAdminOrgsData(db, {
-				status: 'deleted',
-				kind: 'all',
-				page: 1,
-				pageSize: 20,
-			})
+			await runEdge(
+				readAdminOrgsData(db, {
+					status: 'deleted',
+					kind: 'all',
+					page: 1,
+					pageSize: 20,
+				}),
+			)
 		).items.map((org) => org.slug),
 	).toEqual(['archived-team'])
 	expect(
 		(
-			await readAdminOrgsData(db, {
-				status: 'all',
-				kind: 'personal',
-				page: 1,
-				pageSize: 20,
-			})
+			await runEdge(
+				readAdminOrgsData(db, {
+					status: 'all',
+					kind: 'personal',
+					page: 1,
+					pageSize: 20,
+				}),
+			)
 		).items.map((org) => org.slug),
 	).toEqual(['owner'])
 	expect(
 		(
-			await readAdminOrgsData(db, {
-				status: 'all',
-				kind: 'all',
-				page: 1,
-				pageSize: 20,
-			})
+			await runEdge(
+				readAdminOrgsData(db, {
+					status: 'all',
+					kind: 'all',
+					page: 1,
+					pageSize: 20,
+				}),
+			)
 		).items.find((org) => org.slug === 'old-team')?.seats,
 	).toBe(0)
 	expect(
 		(
-			await readAdminOrgsData(db, {
-				status: 'all',
-				kind: 'all',
-				page: 1,
-				pageSize: 20,
-			})
+			await runEdge(
+				readAdminOrgsData(db, {
+					status: 'all',
+					kind: 'all',
+					page: 1,
+					pageSize: 20,
+				}),
+			)
 		).total,
 	).toBe(4)
 })
 
 test('organization detail resolves slug/id, tombstone deadline, budgets, and org wallet', async () => {
 	const { db } = createOrgDataDb()
-	const detail = await loadAdminOrgDetail(db, { slug: '@blue-team' })
+	const detail = await runEdge(loadAdminOrgDetail(db, { slug: '@blue-team' }))
 	expect(detail).toMatchObject({
 		org: { id: teamId, slug: 'blue-team', kind: 'team' },
 		seats: { live: 2, billingOnly: 1, comped: null },
@@ -231,10 +242,14 @@ test('organization detail resolves slug/id, tombstone deadline, budgets, and org
 		username: 'deleted',
 		userDeletedAt: '2026-01-04T00:00:00.000Z',
 	})
-	expect(await loadAdminOrgDetail(db, { orgId: teamId })).toMatchObject({
+	expect(
+		await runEdge(loadAdminOrgDetail(db, { orgId: teamId })),
+	).toMatchObject({
 		org: { slug: 'blue-team' },
 	})
-	const deleted = await loadAdminOrgDetail(db, { slug: 'archived-team' })
+	const deleted = await runEdge(
+		loadAdminOrgDetail(db, { slug: 'archived-team' }),
+	)
 	expect(deleted?.softDelete).toEqual({
 		deletedAt: '2026-01-04T00:00:00.000Z',
 		deletingAt: '2026-01-03T00:00:00.000Z',
@@ -249,7 +264,7 @@ test('organization detail resolves slug/id, tombstone deadline, budgets, and org
 
 test('user organization memberships include tombstones and sort personal first', async () => {
 	const { db } = createOrgDataDb()
-	const memberships = await listAdminUserOrgMemberships(db, ownerId)
+	const memberships = await runEdge(listAdminUserOrgMemberships(db, ownerId))
 	expect(memberships.map((item) => item.slug)).toEqual([
 		'owner',
 		'blue-team',
@@ -275,12 +290,16 @@ test('deleted users are visible only in the deleted filter and remain unmutable'
 		page: 1,
 		pageSize: 20,
 	}
-	const live = await readAdminUsersData(env, { ...base, status: 'live' })
-	const deleted = await readAdminUsersData(env, {
-		...base,
-		status: 'deleted',
-		selectedStableUserId: deletedUserId,
-	})
+	const live = await runEdge(
+		readAdminUsersData(env, { ...base, status: 'live' }),
+	)
+	const deleted = await runEdge(
+		readAdminUsersData(env, {
+			...base,
+			status: 'deleted',
+			selectedStableUserId: deletedUserId,
+		}),
+	)
 	expect(live.users.some((user) => user.stableUserId === deletedUserId)).toBe(
 		false,
 	)
@@ -290,17 +309,21 @@ test('deleted users are visible only in the deleted filter and remain unmutable'
 	expect(deleted.selectedUser?.deleted_at).toBe('2026-01-04T00:00:00.000Z')
 	expect(
 		(
-			await readAdminUsersData(env, {
-				...base,
-				status: 'deleted',
-				selectedStableUserId: ownerId,
-			})
+			await runEdge(
+				readAdminUsersData(env, {
+					...base,
+					status: 'deleted',
+					selectedStableUserId: ownerId,
+				}),
+			)
 		).selectedUser,
 	).toBeNull()
-	expect(await loadAdminUserByTarget(db, { stableUserId: deletedUserId })).toBe(
-		null,
-	)
 	expect(
-		await updateAdminUserPlan(db, { stableUserId: deletedUserId, plan: 'pro' }),
+		await runEdge(loadAdminUserByTarget(db, { stableUserId: deletedUserId })),
+	).toBe(null)
+	expect(
+		await runEdge(
+			updateAdminUserPlan(db, { stableUserId: deletedUserId, plan: 'pro' }),
+		),
 	).toBeNull()
 })

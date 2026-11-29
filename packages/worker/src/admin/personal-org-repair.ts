@@ -6,6 +6,11 @@
  * are plain (not OR IGNORE): a slug/handle conflict fails the account's batch
  * atomically and reports `failed` instead of a false `repaired`.
  */
+import * as Effect from 'effect/Effect'
+import { recoverThrown } from '#worker/admin/recover-thrown.ts'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { unusablePasswordHash } from '#worker/identity/usable-password.ts'
 import { normalizeUsername } from '#worker/identity/username.ts'
 import { auditDatabaseFromEnv, logAuditEvent } from '#worker/audit-log.ts'
@@ -80,7 +85,9 @@ function slugFor(username: string) {
 	return normalizeUsername(username)?.toLowerCase() ?? ''
 }
 
-export async function runPersonalOrgRepair(input: {
+export const runPersonalOrgRepair = Effect.fn(
+	'personal-org-repair.runPersonalOrgRepair',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'AUDIT_DB' | 'SENTRY_ENVIRONMENT'>
 	dryRun: boolean
 	actorEmail?: string | null
@@ -88,16 +95,17 @@ export async function runPersonalOrgRepair(input: {
 	limit?: number
 	cursor?: number | null
 	now?: Date
-}): Promise<PersonalOrgRepairResult> {
+}): Effect.fn.Return<PersonalOrgRepairResult, unknown> {
 	const db = input.env.APP_DB
 	const limit = Math.min(
 		Math.max(1, input.limit ?? personalOrgRepairLimitDefault),
 		personalOrgRepairLimitMax,
 	)
 	const target = input.stableUserId?.trim() || null
-	const rows = await db
-		.prepare(
-			`SELECT u.id, u.stable_user_id, u.username, u.password_hash,
+	const rows = yield* d1('personal-org-repair.runPersonalOrgRepair', () =>
+		db
+			.prepare(
+				`SELECT u.id, u.stable_user_id, u.username, u.password_hash,
 			        u.mcp_client_name, u.created_at,
 			        COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id) AS org_id,
 			        EXISTS (SELECT 1 FROM orgs o WHERE o.id = COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id) AND o.deleted_at IS NULL) AS live_org,
@@ -110,9 +118,10 @@ export async function runPersonalOrgRepair(input: {
 			   ${target ? 'AND u.stable_user_id = ?' : ''}
 			 ORDER BY u.id ASC
 			 LIMIT ?`,
-		)
-		.bind(input.cursor ?? 0, ...(target ? [target] : []), limit)
-		.all<ScanRow>()
+			)
+			.bind(input.cursor ?? 0, ...(target ? [target] : []), limit)
+			.all<ScanRow>(),
+	)
 	const scanned = rows.results ?? []
 	const result: PersonalOrgRepairResult = {
 		dryRun: input.dryRun,
@@ -133,7 +142,9 @@ export async function runPersonalOrgRepair(input: {
 		nextCursor: scanned.length === limit ? (scanned.at(-1)?.id ?? null) : null,
 	}
 	const byPath = new Map<string, number>()
-	const now = (input.now ?? new Date()).toISOString()
+	const now = (
+		input.now ?? new Date(yield* Clock.currentTimeMillis)
+	).toISOString()
 	for (const row of scanned) {
 		if (row.org_id !== row.stable_user_id) result.counts.distinctOrgId++
 		const missingOrg = Number(row.live_org) !== 1
@@ -171,7 +182,7 @@ export async function runPersonalOrgRepair(input: {
 			})
 			continue
 		}
-		try {
+		yield* Effect.gen(function* () {
 			const statements: Array<D1PreparedStatement> = []
 			if (missingOrg) {
 				statements.push(
@@ -205,34 +216,42 @@ export async function runPersonalOrgRepair(input: {
 						.bind(slug, row.stable_user_id, row.org_id, now),
 				)
 			}
-			await db.batch(statements)
+			yield* d1('personal-org-repair.runPersonalOrgRepair', () =>
+				db.batch(statements),
+			)
 			result.counts.repaired++
 			result.outcomes.push({
 				stableUserId: row.stable_user_id,
 				outcome: 'repaired',
 			})
-			await logAuditEvent({
-				db: auditDatabaseFromEnv(input.env),
-				category: 'admin',
-				action: 'personal_org_repair',
-				result: 'success',
-				email: input.actorEmail ?? undefined,
-				path: '/mcp',
-				reason: [
-					`target_stable_user_id=${row.stable_user_id}`,
-					`org=${missingOrg ? 1 : 0}`,
-					`membership=${missingMembership ? 1 : 0}`,
-					`handle=${missingHandle ? 1 : 0}`,
-				].join(';'),
-			})
-		} catch (error) {
-			result.counts.failed++
-			result.outcomes.push({
-				stableUserId: row.stable_user_id,
-				outcome: 'failed',
-				error: error instanceof Error ? error.message : String(error),
-			})
-		}
+			yield* legacy('logAuditEvent', () =>
+				logAuditEvent({
+					db: auditDatabaseFromEnv(input.env),
+					category: 'admin',
+					action: 'personal_org_repair',
+					result: 'success',
+					email: input.actorEmail ?? undefined,
+					path: '/mcp',
+					reason: [
+						`target_stable_user_id=${row.stable_user_id}`,
+						`org=${missingOrg ? 1 : 0}`,
+						`membership=${missingMembership ? 1 : 0}`,
+						`handle=${missingHandle ? 1 : 0}`,
+					].join(';'),
+				}),
+			)
+		}).pipe(
+			recoverThrown((error) =>
+				Effect.sync(() => {
+					result.counts.failed++
+					result.outcomes.push({
+						stableUserId: row.stable_user_id,
+						outcome: 'failed',
+						error: error instanceof Error ? error.message : String(error),
+					})
+				}),
+			),
+		)
 	}
 	result.bySignupPath = [...byPath]
 		.map(([signupPath, count]) => ({ signupPath, count }))
@@ -240,4 +259,4 @@ export async function runPersonalOrgRepair(input: {
 			(a, b) => b.count - a.count || a.signupPath.localeCompare(b.signupPath),
 		)
 	return result
-}
+})

@@ -1,3 +1,10 @@
+// effect-edge: shared paced D1 walker takes Promise-returning writer, index reader, and onPage callbacks
+import * as Effect from 'effect/Effect'
+import { recoverThrown } from '#worker/admin/recover-thrown.ts'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { parsePacedD1PartsPointer } from '@kody-internal/shared/backup-d1-paced-read.ts'
 import {
 	pacedD1BackupSchemaVersion,
@@ -111,12 +118,14 @@ export const d1PacedBackupFullBaseRunTimeBudgetMs =
 export const d1PacedBackupFullBaseTickByteBudget =
 	4 * d1PacedBackupTickByteBudget
 
-async function pacedD1NightIsFullBase(s3: DrBackupS3Client, day: string) {
+const pacedD1NightIsFullBase = Effect.fn(
+	'd1-paced-backup.pacedD1NightIsFullBase',
+)(function* (s3: DrBackupS3Client, day: string) {
 	return (
 		pacedD1ForcesFullBase(day) ||
-		(await s3.head(pacedD1ForceFullBaseRequestKey(day))).exists
+		(yield* s3.head(pacedD1ForceFullBaseRequestKey(day))).exists
 	)
-}
+})
 
 const utf8Encoder = new TextEncoder()
 
@@ -253,194 +262,253 @@ function createTickTableWriter(): PacedD1TableArtifactWriter & {
 			state.index += line
 			state.indexBytes += utf8ByteLength(line)
 		},
-		async finalize() {
+		finalize() {
 			// Hash only the residual part buffer — never re-encode a multi-MB
 			// accumulation. Callers must flush oversized buffers before this.
-			return {
-				dataSha256: await sha256HexOfText(state.data),
-				indexSha256: await sha256HexOfText(state.index),
-			}
+			return runEdge(
+				Effect.gen(function* () {
+					return {
+						dataSha256: yield* legacy('sha256HexOfText', () =>
+							sha256HexOfText(state.data),
+						),
+						indexSha256: yield* legacy('sha256HexOfText', () =>
+							sha256HexOfText(state.index),
+						),
+					}
+				}),
+			)
 		},
 	}
 }
-async function readTimeTravelBookmark(db: D1Database): Promise<string | null> {
-	try {
-		if (typeof db.withSession !== 'function') return null
+const readTimeTravelBookmark = Effect.fn(
+	'd1-paced-backup.readTimeTravelBookmark',
+)(function* (db: D1Database): Effect.fn.Return<string | null, unknown> {
+	const tried = yield* Effect.gen(function* () {
+		if (typeof db.withSession !== 'function')
+			return { done: true as const, value: null }
 		const session = db.withSession()
 		// Workers return null from getBookmark() until the session has run a
 		// query; a cheap SELECT materializes the bookmark for the night meta.
-		await session.prepare('SELECT 1 AS ok').first()
+		yield* d1('d1-paced-backup.readTimeTravelBookmark', () =>
+			session.prepare('SELECT 1 AS ok').first(),
+		)
 		const bookmark = session.getBookmark()
-		return typeof bookmark === 'string' && bookmark.trim().length > 0
-			? bookmark
-			: null
-	} catch {
-		return null
-	}
-}
+		return {
+			done: true as const,
+			value:
+				typeof bookmark === 'string' && bookmark.trim().length > 0
+					? bookmark
+					: null,
+		}
+	}).pipe(
+		recoverThrown(() =>
+			Effect.sync(() => {
+				return { done: true as const, value: null }
+			}),
+		),
+	)
+	return tried.value
+})
 
-async function flushTablePart(input: {
-	s3: DrBackupS3Client
-	day: string
-	databaseName: string
-	table: string
-	partIndex: number
-	data: string
-	index: string
-}) {
-	await Promise.all([
-		input.s3.put(
-			pacedD1StagingDataPartKey(
-				input.day,
-				input.databaseName,
-				input.table,
-				input.partIndex,
-			),
-			input.data,
-			{ contentType: 'text/tab-separated-values' },
-		),
-		input.s3.put(
-			pacedD1StagingIndexPartKey(
-				input.day,
-				input.databaseName,
-				input.table,
-				input.partIndex,
-			),
-			input.index,
-			{ contentType: 'text/tab-separated-values' },
-		),
-	])
-}
+const flushTablePart = Effect.fn('d1-paced-backup.flushTablePart')(
+	function* (input: {
+		s3: DrBackupS3Client
+		day: string
+		databaseName: string
+		table: string
+		partIndex: number
+		data: string
+		index: string
+	}) {
+		yield* Effect.all(
+			[
+				input.s3.put(
+					pacedD1StagingDataPartKey(
+						input.day,
+						input.databaseName,
+						input.table,
+						input.partIndex,
+					),
+					input.data,
+					{ contentType: 'text/tab-separated-values' },
+				),
+				input.s3.put(
+					pacedD1StagingIndexPartKey(
+						input.day,
+						input.databaseName,
+						input.table,
+						input.partIndex,
+					),
+					input.index,
+					{ contentType: 'text/tab-separated-values' },
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
+	},
+)
 
 /**
  * Hash part files into a staging parts-pointer. Always keeps parts only —
  * never assembles a monolithic TSV (that doubled peak memory and OOMed
  * catch-up/seal ticks on large APP/AUDIT tables).
  */
-async function finalizeTableParts(input: {
-	s3: DrBackupS3Client
-	day: string
-	databaseName: string
-	table: string
-	partCount: number
-}): Promise<{ dataSha256: string; indexSha256: string }> {
-	if (input.partCount <= 0) {
-		await Promise.all([
-			input.s3.put(
-				pacedD1StagingDataKey(input.day, input.databaseName, input.table),
-				'',
-				{ contentType: 'text/tab-separated-values' },
-			),
-			input.s3.put(
-				pacedD1StagingIndexKey(input.day, input.databaseName, input.table),
-				'',
-				{ contentType: 'text/tab-separated-values' },
-			),
-		])
-		const empty = await sha256HexOfText('')
-		return { dataSha256: empty, indexSha256: empty }
-	}
-
-	const dataPartDigests: Array<string> = []
-	const indexPartDigests: Array<string> = []
-
-	for (let partIndex = 0; partIndex < input.partCount; partIndex += 1) {
-		// Sequential fetches: one part body in memory at a time.
-		const dataBytes = await input.s3.getBytes(
-			pacedD1StagingDataPartKey(
-				input.day,
-				input.databaseName,
-				input.table,
-				partIndex,
-			),
-		)
-		if (!dataBytes) {
-			throw new Error(
-				`paced D1 missing staging data part ${partIndex} for ${input.databaseName}.${input.table}`,
+const finalizeTableParts = Effect.fn('d1-paced-backup.finalizeTableParts')(
+	function* (input: {
+		s3: DrBackupS3Client
+		day: string
+		databaseName: string
+		table: string
+		partCount: number
+	}): Effect.fn.Return<{ dataSha256: string; indexSha256: string }, unknown> {
+		if (input.partCount <= 0) {
+			yield* Effect.all(
+				[
+					input.s3.put(
+						pacedD1StagingDataKey(input.day, input.databaseName, input.table),
+						'',
+						{ contentType: 'text/tab-separated-values' },
+					),
+					input.s3.put(
+						pacedD1StagingIndexKey(input.day, input.databaseName, input.table),
+						'',
+						{ contentType: 'text/tab-separated-values' },
+					),
+				],
+				{ concurrency: 'unbounded' },
 			)
+			const empty = yield* legacy('sha256HexOfText', () => sha256HexOfText(''))
+			return { dataSha256: empty, indexSha256: empty }
 		}
-		dataPartDigests.push(await sha256HexOfBytes(dataBytes))
 
-		const indexBytes = await input.s3.getBytes(
-			pacedD1StagingIndexPartKey(
-				input.day,
-				input.databaseName,
-				input.table,
-				partIndex,
-			),
-		)
-		if (!indexBytes) {
-			throw new Error(
-				`paced D1 missing staging index part ${partIndex} for ${input.databaseName}.${input.table}`,
+		const dataPartDigests: Array<string> = []
+		const indexPartDigests: Array<string> = []
+
+		for (let partIndex = 0; partIndex < input.partCount; partIndex += 1) {
+			// Sequential fetches: one part body in memory at a time.
+			const dataBytes = yield* input.s3.getBytes(
+				pacedD1StagingDataPartKey(
+					input.day,
+					input.databaseName,
+					input.table,
+					partIndex,
+				),
 			)
-		}
-		indexPartDigests.push(await sha256HexOfBytes(indexBytes))
-	}
-
-	const dataSha256 = await sha256HexOfText(`${dataPartDigests.join('\n')}\n`)
-	const indexSha256 = await sha256HexOfText(`${indexPartDigests.join('\n')}\n`)
-	const pointer = `${JSON.stringify({
-		schemaVersion: pacedD1BackupSchemaVersion,
-		kind: 'paced-d1-parts',
-		partCount: input.partCount,
-		dataSha256,
-		indexSha256,
-		dataPartDigests,
-		indexPartDigests,
-	})}\n`
-	await Promise.all([
-		input.s3.put(
-			pacedD1StagingDataKey(input.day, input.databaseName, input.table),
-			pointer,
-			{ contentType: 'application/json' },
-		),
-		input.s3.put(
-			pacedD1StagingIndexKey(input.day, input.databaseName, input.table),
-			pointer,
-			{ contentType: 'application/json' },
-		),
-	])
-	return { dataSha256, indexSha256 }
-}
-
-async function loadPreviousNight(input: {
-	s3: DrBackupS3Client
-	source: PacedD1SourceConfig
-	day: string
-}): Promise<PrevNight | null> {
-	const prevDay = utcDayMinus(input.day, 1)
-	const tier = pacedD1RetentionTierForDay(prevDay)
-	const sealedKey = pacedD1SealedManifestKey(tier, input.source.id, prevDay)
-	const sealed = await input.s3.getText(sealedKey)
-	if (sealed) {
-		try {
-			const manifest = parsePacedD1NightManifest(JSON.parse(sealed.text))
-			return {
-				day: prevDay,
-				manifest,
-				manifestSha256: await sha256HexOfText(sealed.text),
-				indexLocation: 'sealed',
+			if (!dataBytes) {
+				throw new Error(
+					`paced D1 missing staging data part ${partIndex} for ${input.databaseName}.${input.table}`,
+				)
 			}
-		} catch {
-			// Fall through to staging.
+			dataPartDigests.push(
+				yield* legacy('sha256HexOfBytes', () => sha256HexOfBytes(dataBytes)),
+			)
+
+			const indexBytes = yield* input.s3.getBytes(
+				pacedD1StagingIndexPartKey(
+					input.day,
+					input.databaseName,
+					input.table,
+					partIndex,
+				),
+			)
+			if (!indexBytes) {
+				throw new Error(
+					`paced D1 missing staging index part ${partIndex} for ${input.databaseName}.${input.table}`,
+				)
+			}
+			indexPartDigests.push(
+				yield* legacy('sha256HexOfBytes', () => sha256HexOfBytes(indexBytes)),
+			)
 		}
-	}
-	const staging = await input.s3.getText(
-		pacedD1StagingManifestKey(prevDay, input.source.name),
-	)
-	if (!staging) return null
-	try {
-		const manifest = parsePacedD1NightManifest(JSON.parse(staging.text))
-		return {
-			day: prevDay,
-			manifest,
-			manifestSha256: await sha256HexOfText(staging.text),
-			indexLocation: 'staging',
+
+		const dataSha256 = yield* legacy('sha256HexOfText', () =>
+			sha256HexOfText(`${dataPartDigests.join('\n')}\n`),
+		)
+		const indexSha256 = yield* legacy('sha256HexOfText', () =>
+			sha256HexOfText(`${indexPartDigests.join('\n')}\n`),
+		)
+		const pointer = `${JSON.stringify({
+			schemaVersion: pacedD1BackupSchemaVersion,
+			kind: 'paced-d1-parts',
+			partCount: input.partCount,
+			dataSha256,
+			indexSha256,
+			dataPartDigests,
+			indexPartDigests,
+		})}\n`
+		yield* Effect.all(
+			[
+				input.s3.put(
+					pacedD1StagingDataKey(input.day, input.databaseName, input.table),
+					pointer,
+					{ contentType: 'application/json' },
+				),
+				input.s3.put(
+					pacedD1StagingIndexKey(input.day, input.databaseName, input.table),
+					pointer,
+					{ contentType: 'application/json' },
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
+		return { dataSha256, indexSha256 }
+	},
+)
+
+const loadPreviousNight = Effect.fn('d1-paced-backup.loadPreviousNight')(
+	function* (input: {
+		s3: DrBackupS3Client
+		source: PacedD1SourceConfig
+		day: string
+	}): Effect.fn.Return<PrevNight | null, unknown> {
+		const prevDay = utcDayMinus(input.day, 1)
+		const tier = pacedD1RetentionTierForDay(prevDay)
+		const sealedKey = pacedD1SealedManifestKey(tier, input.source.id, prevDay)
+		const sealed = yield* input.s3.getText(sealedKey)
+		if (sealed) {
+			const tried2 = yield* Effect.gen(function* () {
+				const manifest = parsePacedD1NightManifest(JSON.parse(sealed.text))
+				return {
+					done: true as const,
+					value: {
+						day: prevDay,
+						manifest,
+						manifestSha256: yield* legacy('sha256HexOfText', () =>
+							sha256HexOfText(sealed.text),
+						),
+						indexLocation: 'sealed' as const,
+					},
+				}
+			}).pipe(recoverThrown(() => Effect.succeed({ done: false as const })))
+			if (tried2.done) return tried2.value
 		}
-	} catch {
-		return null
-	}
-}
+		const staging = yield* input.s3.getText(
+			pacedD1StagingManifestKey(prevDay, input.source.name),
+		)
+		if (!staging) return null
+		const tried3 = yield* Effect.gen(function* () {
+			const manifest = parsePacedD1NightManifest(JSON.parse(staging.text))
+			return {
+				done: true as const,
+				value: {
+					day: prevDay,
+					manifest,
+					manifestSha256: yield* legacy('sha256HexOfText', () =>
+						sha256HexOfText(staging.text),
+					),
+					indexLocation: 'staging' as const,
+				},
+			}
+		}).pipe(
+			recoverThrown(() =>
+				Effect.sync(() => {
+					return { done: true as const, value: null }
+				}),
+			),
+		)
+		return tried3.value
+	},
+)
 
 /**
  * Reads the previous night's multipart index one part at a time, starting
@@ -460,9 +528,9 @@ function createPartsIndexReader(input: {
 	let cur: PacedD1IndexEntry | null = null
 	let done = partIndex >= input.partCount
 
-	const refill = async () => {
+	const refill = Effect.fnUntraced(function* () {
 		while (lineIndex >= lines.length && partIndex < input.partCount) {
-			const bytes = await input.s3.getBytes(input.partKey(partIndex))
+			const bytes = yield* input.s3.getBytes(input.partKey(partIndex))
 			if (!bytes) {
 				throw new Error(
 					`paced D1 missing index part ${partIndex} for ${input.label}`,
@@ -477,19 +545,21 @@ function createPartsIndexReader(input: {
 		if (lineIndex >= lines.length && partIndex >= input.partCount) {
 			done = true
 		}
-	}
+	})
+
+	const peek = Effect.fnUntraced(function* () {
+		if (cur || done) return cur
+		yield* refill()
+		if (done || lineIndex >= lines.length) {
+			done = true
+			return null
+		}
+		cur = parsePacedD1IndexLine(lines[lineIndex++]!)
+		return cur
+	})
 
 	return {
-		async peek() {
-			if (cur || done) return cur
-			await refill()
-			if (done || lineIndex >= lines.length) {
-				done = true
-				return null
-			}
-			cur = parsePacedD1IndexLine(lines[lineIndex++]!)
-			return cur
-		},
+		peek: () => runEdge(peek()),
 		take() {
 			const value = cur
 			if (!value) throw new Error('paced D1 index reader take() without peek')
@@ -504,62 +574,66 @@ function createPartsIndexReader(input: {
 	}
 }
 
-async function openPrevIndex(input: {
-	s3: DrBackupS3Client
-	source: PacedD1SourceConfig
-	prev: PrevNight
-	table: string
-	startPart: number
-}): Promise<PrevIndexReader> {
-	const tier = pacedD1RetentionTierForDay(input.prev.day)
-	const key =
-		input.prev.indexLocation === 'sealed'
-			? pacedD1SealedIndexKey(
-					tier,
-					input.source.id,
-					input.prev.day,
-					input.table,
-				)
-			: pacedD1StagingIndexKey(input.prev.day, input.source.name, input.table)
-	const text = await input.s3.getText(key)
-	const body = text?.text ?? ''
-	const pointer = parsePacedD1PartsPointer(body)
-	if (pointer) {
-		const label = `${input.source.name}.${input.table}`
-		if (input.prev.indexLocation === 'sealed') {
+const openPrevIndex = Effect.fn('d1-paced-backup.openPrevIndex')(
+	function* (input: {
+		s3: DrBackupS3Client
+		source: PacedD1SourceConfig
+		prev: PrevNight
+		table: string
+		startPart: number
+	}): Effect.fn.Return<PrevIndexReader, unknown> {
+		const tier = pacedD1RetentionTierForDay(input.prev.day)
+		const key =
+			input.prev.indexLocation === 'sealed'
+				? pacedD1SealedIndexKey(
+						tier,
+						input.source.id,
+						input.prev.day,
+						input.table,
+					)
+				: pacedD1StagingIndexKey(input.prev.day, input.source.name, input.table)
+		const text = yield* input.s3.getText(key)
+		const body = text?.text ?? ''
+		const pointer = parsePacedD1PartsPointer(body)
+		if (pointer) {
+			const label = `${input.source.name}.${input.table}`
+			if (input.prev.indexLocation === 'sealed') {
+				return createPartsIndexReader({
+					s3: input.s3,
+					partCount: pointer.partCount,
+					startPart: input.startPart,
+					label,
+					partKey: (partIndex) =>
+						pacedD1SealedIndexPartKey(
+							tier,
+							input.source.id,
+							input.prev.day,
+							input.table,
+							partIndex,
+						),
+				})
+			}
 			return createPartsIndexReader({
 				s3: input.s3,
 				partCount: pointer.partCount,
 				startPart: input.startPart,
 				label,
 				partKey: (partIndex) =>
-					pacedD1SealedIndexPartKey(
-						tier,
-						input.source.id,
+					pacedD1StagingIndexPartKey(
 						input.prev.day,
+						input.source.name,
 						input.table,
 						partIndex,
 					),
 			})
 		}
-		return createPartsIndexReader({
-			s3: input.s3,
-			partCount: pointer.partCount,
-			startPart: input.startPart,
-			label,
-			partKey: (partIndex) =>
-				pacedD1StagingIndexPartKey(
-					input.prev.day,
-					input.source.name,
-					input.table,
-					partIndex,
-				),
-		})
-	}
-	return { ...createMemoryPacedD1IndexReader(body), resumePart: () => 0 }
-}
+		return { ...createMemoryPacedD1IndexReader(body), resumePart: () => 0 }
+	},
+)
 
-async function loadOrCreateNightMeta(input: {
+const loadOrCreateNightMeta = Effect.fn(
+	'd1-paced-backup.loadOrCreateNightMeta',
+)(function* (input: {
 	s3: DrBackupS3Client
 	source: PacedD1SourceConfig
 	db: D1Database
@@ -567,9 +641,9 @@ async function loadOrCreateNightMeta(input: {
 	now: Date
 	prev: PrevNight | null
 	schema: PacedD1SchemaSnapshot
-}): Promise<NightMeta> {
+}): Effect.fn.Return<NightMeta, unknown> {
 	const key = pacedD1StagingNightMetaKey(input.day, input.source.name)
-	const existing = await input.s3.getText(key)
+	const existing = yield* input.s3.getText(key)
 	if (existing) {
 		const parsed = JSON.parse(existing.text) as NightMeta
 		if (
@@ -594,7 +668,7 @@ async function loadOrCreateNightMeta(input: {
 		prevManifestSha256: input.prev?.manifestSha256 ?? null,
 		schemaHash: input.schema.schemaHash,
 		schemaStableDuringWalk: true,
-		timeTravelBookmark: await readTimeTravelBookmark(input.db),
+		timeTravelBookmark: yield* readTimeTravelBookmark(input.db),
 		extras: input.schema.extras,
 		sqliteSequence: input.schema.sqliteSequence,
 		queries: 0,
@@ -602,51 +676,61 @@ async function loadOrCreateNightMeta(input: {
 		d1RowsRead: 0,
 		bytesOut: 0,
 		queryMs: [],
-		wallStartedAtMs: Date.now(),
+		wallStartedAtMs: yield* Clock.currentTimeMillis,
 		forceFullBase:
-			(await input.s3.getText(pacedD1ForceFullBaseRequestKey(input.day))) !==
+			(yield* input.s3.getText(pacedD1ForceFullBaseRequestKey(input.day))) !==
 			null,
 	}
-	await input.s3.put(key, `${JSON.stringify(meta)}\n`, {
+	yield* input.s3.put(key, `${JSON.stringify(meta)}\n`, {
 		contentType: 'application/json',
 	})
 	return meta
-}
+})
 
-async function persistNightMeta(s3: DrBackupS3Client, meta: NightMeta) {
-	await s3.put(
-		pacedD1StagingNightMetaKey(meta.day, meta.databaseName),
-		`${JSON.stringify(meta)}\n`,
-		{ contentType: 'application/json' },
-	)
-}
+const persistNightMeta = Effect.fn('d1-paced-backup.persistNightMeta')(
+	function* (s3: DrBackupS3Client, meta: NightMeta) {
+		yield* s3.put(
+			pacedD1StagingNightMetaKey(meta.day, meta.databaseName),
+			`${JSON.stringify(meta)}\n`,
+			{ contentType: 'application/json' },
+		)
+	},
+)
 
-async function loadProgress(
+const loadProgress = Effect.fn('d1-paced-backup.loadProgress')(function* (
 	s3: DrBackupS3Client,
 	day: string,
 	databaseName: string,
-): Promise<PacedD1ProgressCursor | null> {
-	const raw = await s3.getText(pacedD1StagingProgressKey(day, databaseName))
+): Effect.fn.Return<PacedD1ProgressCursor | null, unknown> {
+	const raw = yield* s3.getText(pacedD1StagingProgressKey(day, databaseName))
 	if (!raw) return null
-	try {
-		return parsePacedD1ProgressCursor(JSON.parse(raw.text))
-	} catch {
-		return null
-	}
-}
+	const tried4 = yield* Effect.sync(() => {
+		return {
+			done: true as const,
+			value: parsePacedD1ProgressCursor(JSON.parse(raw.text)),
+		}
+	}).pipe(
+		recoverThrown(() =>
+			Effect.sync(() => {
+				return { done: true as const, value: null }
+			}),
+		),
+	)
+	return tried4.value
+})
 
-async function persistProgress(
+const persistProgress = Effect.fn('d1-paced-backup.persistProgress')(function* (
 	s3: DrBackupS3Client,
 	progress: PacedD1ProgressCursor,
 ) {
-	await s3.put(
+	yield* s3.put(
 		pacedD1StagingProgressKey(progress.day, progress.databaseName),
 		`${JSON.stringify(progress)}\n`,
 		{ contentType: 'application/json' },
 	)
-}
+})
 
-async function clearProgress(
+const clearProgress = Effect.fn('d1-paced-backup.clearProgress')(function* (
 	s3: DrBackupS3Client,
 	day: string,
 	databaseName: string,
@@ -655,118 +739,122 @@ async function clearProgress(
 	// empty object is not available on the S3 helper — leave key absent by
 	// writing a terminal marker only when replaced by manifest. Callers stop
 	// reading progress once the staging manifest exists.
-	await s3.put(
+	yield* s3.put(
 		pacedD1StagingProgressKey(day, databaseName),
 		`${JSON.stringify({ cleared: true, day, databaseName })}\n`,
 		{ contentType: 'application/json' },
 	)
-}
+})
 
-async function loadLaneProgress(
-	s3: DrBackupS3Client,
-	day: string,
-): Promise<LaneProgress> {
-	const raw = await s3.getText(pacedD1LaneProgressKey(day))
-	if (raw) {
-		try {
-			const parsed = JSON.parse(raw.text) as LaneProgress
-			if (
-				parsed.schemaVersion === pacedD1BackupSchemaVersion &&
-				parsed.day === day &&
-				Number.isSafeInteger(parsed.nextSourceIndex)
-			) {
-				return parsed
-			}
-		} catch {
-			// Recreate.
+const loadLaneProgress = Effect.fn('d1-paced-backup.loadLaneProgress')(
+	function* (
+		s3: DrBackupS3Client,
+		day: string,
+	): Effect.fn.Return<LaneProgress, unknown> {
+		const raw = yield* s3.getText(pacedD1LaneProgressKey(day))
+		if (raw) {
+			const tried5 = yield* Effect.sync(() => {
+				const parsed = JSON.parse(raw.text) as LaneProgress
+				if (
+					parsed.schemaVersion === pacedD1BackupSchemaVersion &&
+					parsed.day === day &&
+					Number.isSafeInteger(parsed.nextSourceIndex)
+				) {
+					return { done: true as const, value: parsed }
+				}
+				return { done: false as const }
+			}).pipe(recoverThrown(() => Effect.succeed({ done: false as const })))
+			if (tried5.done) return tried5.value
 		}
-	}
-	return {
-		schemaVersion: pacedD1BackupSchemaVersion,
-		day,
-		nextSourceIndex: 0,
-	}
-}
+		return {
+			schemaVersion: pacedD1BackupSchemaVersion,
+			day,
+			nextSourceIndex: 0,
+		}
+	},
+)
 
-async function persistLaneProgress(s3: DrBackupS3Client, lane: LaneProgress) {
-	await s3.put(pacedD1LaneProgressKey(lane.day), `${JSON.stringify(lane)}\n`, {
-		contentType: 'application/json',
-	})
-}
+const persistLaneProgress = Effect.fn('d1-paced-backup.persistLaneProgress')(
+	function* (s3: DrBackupS3Client, lane: LaneProgress) {
+		yield* s3.put(
+			pacedD1LaneProgressKey(lane.day),
+			`${JSON.stringify(lane)}\n`,
+			{
+				contentType: 'application/json',
+			},
+		)
+	},
+)
 
-async function sourceHasManifest(
-	s3: DrBackupS3Client,
-	day: string,
-	databaseName: string,
-) {
-	const head = await s3.head(pacedD1StagingManifestKey(day, databaseName))
-	return head.exists
-}
+const sourceHasManifest = Effect.fn('d1-paced-backup.sourceHasManifest')(
+	function* (s3: DrBackupS3Client, day: string, databaseName: string) {
+		const head = yield* s3.head(pacedD1StagingManifestKey(day, databaseName))
+		return head.exists
+	},
+)
 
 /** Crashed mid-flight: progress or night-meta without a finished manifest. */
-async function sourceHasInProgressWork(
-	s3: DrBackupS3Client,
-	day: string,
-	databaseName: string,
-) {
-	if (await sourceHasManifest(s3, day, databaseName)) return false
-	const progress = await s3.head(pacedD1StagingProgressKey(day, databaseName))
-	const meta = await s3.head(pacedD1StagingNightMetaKey(day, databaseName))
+const sourceHasInProgressWork = Effect.fn(
+	'd1-paced-backup.sourceHasInProgressWork',
+)(function* (s3: DrBackupS3Client, day: string, databaseName: string) {
+	if (yield* sourceHasManifest(s3, day, databaseName)) return false
+	const progress = yield* s3.head(pacedD1StagingProgressKey(day, databaseName))
+	const meta = yield* s3.head(pacedD1StagingNightMetaKey(day, databaseName))
 	return progress.exists || meta.exists
-}
+})
 
-async function sourceNeedsManifest(
-	s3: DrBackupS3Client,
-	day: string,
-	databaseName: string,
-) {
-	return !(await sourceHasManifest(s3, day, databaseName))
-}
+const sourceNeedsManifest = Effect.fn('d1-paced-backup.sourceNeedsManifest')(
+	function* (s3: DrBackupS3Client, day: string, databaseName: string) {
+		return !(yield* sourceHasManifest(s3, day, databaseName))
+	},
+)
 
-async function sourceNeedsSeal(
+const sourceNeedsSeal = Effect.fn('d1-paced-backup.sourceNeedsSeal')(function* (
 	s3: DrBackupS3Client,
 	source: PacedD1SourceConfig,
 	day: string,
 ) {
-	if (!(await sourceHasManifest(s3, day, source.name))) return false
-	return !(await sourceHasSealedManifest(s3, source, day))
-}
+	if (!(yield* sourceHasManifest(s3, day, source.name))) return false
+	return !(yield* sourceHasSealedManifest(s3, source, day))
+})
 
 /**
  * Oldest unfinished night first: crashed mid-walk, staging without seal, then
  * today when any bound source still lacks a staging manifest. Catch-up must
  * reseal failed seals — staging alone is not "done".
  */
-async function findStrandedPacedDay(input: {
-	s3: DrBackupS3Client
-	today: string
-	lookbackDays: number
-	sources: Array<PacedD1SourceConfig>
-	env: Env
-}): Promise<string | null> {
-	for (let offset = input.lookbackDays; offset >= 1; offset -= 1) {
-		const candidate = utcDayMinus(input.today, offset)
+const findStrandedPacedDay = Effect.fn('d1-paced-backup.findStrandedPacedDay')(
+	function* (input: {
+		s3: DrBackupS3Client
+		today: string
+		lookbackDays: number
+		sources: Array<PacedD1SourceConfig>
+		env: Env
+	}): Effect.fn.Return<string | null, unknown> {
+		for (let offset = input.lookbackDays; offset >= 1; offset -= 1) {
+			const candidate = utcDayMinus(input.today, offset)
+			for (const source of input.sources) {
+				if (!resolvePacedD1Binding(input.env, source.binding)) continue
+				if (yield* sourceHasInProgressWork(input.s3, candidate, source.name)) {
+					return candidate
+				}
+				if (yield* sourceNeedsSeal(input.s3, source, candidate)) {
+					return candidate
+				}
+			}
+		}
 		for (const source of input.sources) {
 			if (!resolvePacedD1Binding(input.env, source.binding)) continue
-			if (await sourceHasInProgressWork(input.s3, candidate, source.name)) {
-				return candidate
+			if (yield* sourceNeedsManifest(input.s3, input.today, source.name)) {
+				return input.today
 			}
-			if (await sourceNeedsSeal(input.s3, source, candidate)) {
-				return candidate
+			if (yield* sourceNeedsSeal(input.s3, source, input.today)) {
+				return input.today
 			}
 		}
-	}
-	for (const source of input.sources) {
-		if (!resolvePacedD1Binding(input.env, source.binding)) continue
-		if (await sourceNeedsManifest(input.s3, input.today, source.name)) {
-			return input.today
-		}
-		if (await sourceNeedsSeal(input.s3, source, input.today)) {
-			return input.today
-		}
-	}
-	return null
-}
+		return null
+	},
+)
 
 function createInitialProgress(input: {
 	day: string
@@ -799,342 +887,535 @@ function createInitialProgress(input: {
 	}
 }
 
-async function finalizeSourceNight(input: {
-	s3: DrBackupS3Client
-	source: PacedD1SourceConfig
-	day: string
-	schema: PacedD1SchemaSnapshot
-	meta: NightMeta
-	progress: PacedD1ProgressCursor
-	startedAtMs?: number
-	timeBudgetMs?: number
-}): Promise<{ sealed: boolean }> {
-	const tables: Record<string, PacedD1TableManifest> = {}
-	for (const tableName of input.progress.completedTables) {
-		const raw = await input.s3.getText(
-			pacedD1StagingTableManifestKey(input.day, input.source.name, tableName),
-		)
-		if (!raw) {
-			throw new Error(
-				`paced D1 missing table manifest for ${input.source.name}.${tableName}`,
+const finalizeSourceNight = Effect.fn('d1-paced-backup.finalizeSourceNight')(
+	function* (input: {
+		s3: DrBackupS3Client
+		source: PacedD1SourceConfig
+		day: string
+		schema: PacedD1SchemaSnapshot
+		meta: NightMeta
+		progress: PacedD1ProgressCursor
+		startedAtMs?: number
+		timeBudgetMs?: number
+	}): Effect.fn.Return<{ sealed: boolean }, unknown> {
+		const tables: Record<string, PacedD1TableManifest> = {}
+		for (const tableName of input.progress.completedTables) {
+			const raw = yield* input.s3.getText(
+				pacedD1StagingTableManifestKey(input.day, input.source.name, tableName),
 			)
+			if (!raw) {
+				throw new Error(
+					`paced D1 missing table manifest for ${input.source.name}.${tableName}`,
+				)
+			}
+			tables[tableName] = JSON.parse(raw.text) as PacedD1TableManifest
 		}
-		tables[tableName] = JSON.parse(raw.text) as PacedD1TableManifest
-	}
-	const wallMs = Math.max(1, Date.now() - input.meta.wallStartedAtMs)
-	const { manifest } = await buildPacedD1NightManifest({
-		databaseName: input.source.name,
-		databaseId: input.source.id,
-		day: input.day,
-		startedAt: input.meta.startedAt,
-		finishedAt: new Date().toISOString(),
-		prevDay: input.meta.prevDay,
-		prevManifestSha256: input.meta.prevManifestSha256,
-		schema: {
-			...input.schema,
-			extras: input.meta.extras,
-			sqliteSequence: input.meta.sqliteSequence,
-			schemaHash: input.meta.schemaHash,
-		},
-		schemaStableDuringWalk: input.meta.schemaStableDuringWalk,
-		timeTravelBookmark: input.meta.timeTravelBookmark,
-		tables,
-		stats: summarizePacedQueryMs(input.meta.queryMs, wallMs, {
-			queries: input.meta.queries,
-			rowsRead: input.meta.rowsRead,
-			d1RowsRead: input.meta.d1RowsRead,
-			bytesOut: input.meta.bytesOut,
-		}),
-		shadow: true,
-	})
-	await input.s3.put(
-		pacedD1StagingManifestKey(input.day, input.source.name),
-		`${JSON.stringify(manifest, null, 1)}\n`,
-		{ contentType: 'application/json' },
-	)
-	await clearProgress(input.s3, input.day, input.source.name)
-	const sealed = await sealPacedD1SourceNight({
-		s3: input.s3,
-		source: input.source,
-		day: input.day,
-		manifest,
-		startedAtMs: input.startedAtMs ?? input.meta.wallStartedAtMs,
-		timeBudgetMs: input.timeBudgetMs,
-	})
-	return { sealed: sealed.complete }
-}
+		const wallMs = Math.max(
+			1,
+			(yield* Clock.currentTimeMillis) - input.meta.wallStartedAtMs,
+		)
+		const clockMs = yield* Clock.currentTimeMillis
+		const { manifest } = yield* legacy('buildPacedD1NightManifest', () =>
+			buildPacedD1NightManifest({
+				databaseName: input.source.name,
+				databaseId: input.source.id,
+				day: input.day,
+				startedAt: input.meta.startedAt,
+				finishedAt: new Date(clockMs).toISOString(),
+				prevDay: input.meta.prevDay,
+				prevManifestSha256: input.meta.prevManifestSha256,
+				schema: {
+					...input.schema,
+					extras: input.meta.extras,
+					sqliteSequence: input.meta.sqliteSequence,
+					schemaHash: input.meta.schemaHash,
+				},
+				schemaStableDuringWalk: input.meta.schemaStableDuringWalk,
+				timeTravelBookmark: input.meta.timeTravelBookmark,
+				tables,
+				stats: summarizePacedQueryMs(input.meta.queryMs, wallMs, {
+					queries: input.meta.queries,
+					rowsRead: input.meta.rowsRead,
+					d1RowsRead: input.meta.d1RowsRead,
+					bytesOut: input.meta.bytesOut,
+				}),
+				shadow: true,
+			}),
+		)
+		yield* input.s3.put(
+			pacedD1StagingManifestKey(input.day, input.source.name),
+			`${JSON.stringify(manifest, null, 1)}\n`,
+			{ contentType: 'application/json' },
+		)
+		yield* clearProgress(input.s3, input.day, input.source.name)
+		const sealed = yield* sealPacedD1SourceNight({
+			s3: input.s3,
+			source: input.source,
+			day: input.day,
+			manifest,
+			startedAtMs: input.startedAtMs ?? input.meta.wallStartedAtMs,
+			timeBudgetMs: input.timeBudgetMs,
+		})
+		return { sealed: sealed.complete }
+	},
+)
 
-async function sourceHasSealedManifest(
-	s3: DrBackupS3Client,
-	source: PacedD1SourceConfig,
-	day: string,
-) {
+const sourceHasSealedManifest = Effect.fn(
+	'd1-paced-backup.sourceHasSealedManifest',
+)(function* (s3: DrBackupS3Client, source: PacedD1SourceConfig, day: string) {
 	const tier = pacedD1RetentionTierForDay(day)
-	const head = await s3.head(pacedD1SealedManifestKey(tier, source.id, day))
+	const head = yield* s3.head(pacedD1SealedManifestKey(tier, source.id, day))
 	return head.exists
-}
+})
 
-async function ensureSourceSealed(input: {
-	s3: DrBackupS3Client
-	source: PacedD1SourceConfig
-	day: string
-	startedAtMs?: number
-	timeBudgetMs?: number
-}): Promise<boolean> {
-	if (await sourceHasSealedManifest(input.s3, input.source, input.day)) {
-		return false
-	}
-	if (!(await sourceHasManifest(input.s3, input.day, input.source.name))) {
-		return false
-	}
-	const sealed = await sealPacedD1SourceNight({
-		s3: input.s3,
-		source: input.source,
-		day: input.day,
-		startedAtMs: input.startedAtMs,
-		timeBudgetMs: input.timeBudgetMs,
-	})
-	return sealed.complete
-}
-
-async function workSourceTick(input: {
-	env: Env
-	s3: DrBackupS3Client
-	source: PacedD1SourceConfig
-	db: D1Database
-	day: string
-	now: Date
-	startedAtMs: number
-	timeBudgetMs: number
-	walkerOpts?: Partial<PacedD1WalkerOptions>
-	partMaxBytes?: number
-	tickByteBudget: number
-}): Promise<{
-	timeBudgetExhausted: boolean
-	tablesCompleted: number
-	manifestWritten: boolean
-	nightSealed: boolean
-}> {
-	let tablesCompleted = 0
-	let manifestWritten = false
-	let nightSealed = false
-	if (await sourceHasManifest(input.s3, input.day, input.source.name)) {
-		nightSealed = await ensureSourceSealed({
+const ensureSourceSealed = Effect.fn('d1-paced-backup.ensureSourceSealed')(
+	function* (input: {
+		s3: DrBackupS3Client
+		source: PacedD1SourceConfig
+		day: string
+		startedAtMs?: number
+		timeBudgetMs?: number
+	}): Effect.fn.Return<boolean, unknown> {
+		if (yield* sourceHasSealedManifest(input.s3, input.source, input.day)) {
+			return false
+		}
+		if (!(yield* sourceHasManifest(input.s3, input.day, input.source.name))) {
+			return false
+		}
+		const sealed = yield* sealPacedD1SourceNight({
 			s3: input.s3,
 			source: input.source,
 			day: input.day,
 			startedAtMs: input.startedAtMs,
 			timeBudgetMs: input.timeBudgetMs,
 		})
-		return {
-			timeBudgetExhausted: !nightSealed,
-			tablesCompleted,
-			manifestWritten,
-			nightSealed,
-		}
-	}
+		return sealed.complete
+	},
+)
 
-	const schema = await discoverPacedD1Schema(input.db as PacedD1Database)
-	const prev = await loadPreviousNight({
-		s3: input.s3,
-		source: input.source,
-		day: input.day,
-	})
-	const meta = await loadOrCreateNightMeta({
-		s3: input.s3,
-		source: input.source,
-		db: input.db,
-		day: input.day,
-		now: input.now,
-		prev,
-		schema,
-	})
-	let progress =
-		(await loadProgress(input.s3, input.day, input.source.name)) ??
-		createInitialProgress({
-			day: input.day,
-			source: input.source,
-			schema,
-			now: input.now,
-			prev,
-		})
-
-	const remainingTables = schema.tables.filter(
-		(table) => !progress.completedTables.includes(table.name),
-	)
-
-	const pickNext = (): PacedD1DiscoveredTable | null => {
-		if (progress.currentTable) {
-			return (
-				remainingTables.find((table) => table.name === progress.currentTable) ??
-				null
-			)
-		}
-		return remainingTables[0] ?? null
-	}
-
-	while (true) {
-		const budgetLeft = input.timeBudgetMs - (Date.now() - input.startedAtMs)
-		if (budgetLeft <= 0) {
-			await persistProgress(input.s3, progress)
-			await persistNightMeta(input.s3, meta)
-			return {
-				timeBudgetExhausted: true,
-				tablesCompleted,
-				manifestWritten,
-				nightSealed,
-			}
-		}
-
-		const table = pickNext()
-		if (!table) {
-			const finalized = await finalizeSourceNight({
+const workSourceTick = Effect.fn('d1-paced-backup.workSourceTick')(
+	function* (input: {
+		env: Env
+		s3: DrBackupS3Client
+		source: PacedD1SourceConfig
+		db: D1Database
+		day: string
+		now: Date
+		startedAtMs: number
+		timeBudgetMs: number
+		walkerOpts?: Partial<PacedD1WalkerOptions>
+		partMaxBytes?: number
+		tickByteBudget: number
+	}): Effect.fn.Return<
+		{
+			timeBudgetExhausted: boolean
+			tablesCompleted: number
+			manifestWritten: boolean
+			nightSealed: boolean
+		},
+		unknown
+	> {
+		let tablesCompleted = 0
+		let manifestWritten = false
+		let nightSealed = false
+		if (yield* sourceHasManifest(input.s3, input.day, input.source.name)) {
+			nightSealed = yield* ensureSourceSealed({
 				s3: input.s3,
 				source: input.source,
 				day: input.day,
-				schema,
-				meta,
-				progress,
 				startedAtMs: input.startedAtMs,
 				timeBudgetMs: input.timeBudgetMs,
 			})
-			manifestWritten = true
-			nightSealed = finalized.sealed
 			return {
-				timeBudgetExhausted: !finalized.sealed,
+				timeBudgetExhausted: !nightSealed,
 				tablesCompleted,
 				manifestWritten,
 				nightSealed,
 			}
 		}
 
-		// Table manifest is the commit point for a finished table. If a prior
-		// tick wrote it and then died before advancing progress, adopt it.
-		const existingTableManifest = await input.s3.head(
-			pacedD1StagingTableManifestKey(input.day, input.source.name, table.name),
+		const schema = yield* legacy('discoverPacedD1Schema', () =>
+			discoverPacedD1Schema(input.db as PacedD1Database),
 		)
-		if (existingTableManifest.exists) {
-			progress = {
-				...progress,
-				completedTables: [...progress.completedTables, table.name],
-				currentTable: null,
-				lastRowid: null,
-				partialUpserts: 0,
-				partialDeletes: 0,
-				partialCount: 0,
-				partialChecksum: '0000000000000000',
-				partCount: 0,
-				prevIndexPart: 0,
-				revision: progress.revision + 1,
-			}
-			const idx = remainingTables.findIndex(
-				(entry) => entry.name === table.name,
-			)
-			if (idx >= 0) remainingTables.splice(idx, 1)
-			tablesCompleted += 1
-			await persistProgress(input.s3, progress)
-			await persistNightMeta(input.s3, meta)
-			continue
-		}
-
-		const prevTable = prev?.manifest.tables[table.name]
-		const mode = resolvePacedD1TableMode({
+		const prev = yield* loadPreviousNight({
+			s3: input.s3,
+			source: input.source,
 			day: input.day,
-			tableSchemaHash: table.schemaHash,
-			prevSchemaHash: prevTable?.schemaHash,
-			forceFullBase: meta.forceFullBase,
 		})
-
-		// Mid-table resume: lastRowid set. Walk-complete-pending-finalize:
-		// currentTable set, lastRowid null, partCount > 0 (before-finalize
-		// flushed trailing deletes; must not re-walk or those D lines duplicate).
-		const sameTable = progress.currentTable === table.name
-		const walkCompletePendingFinalize =
-			sameTable && progress.lastRowid === null && progress.partCount > 0
-		const resuming = sameTable && progress.lastRowid !== null
-		let partCount = sameTable ? progress.partCount : 0
-		const writer = createTickTableWriter()
-		const resumePrevIndexPart = resuming ? progress.prevIndexPart : 0
-		let prevIndex: PrevIndexReader | null = null
-		const prevIndexPart = () => prevIndex?.resumePart() ?? resumePrevIndexPart
-		let tickBytesFlushed = 0
-		let stopForByteBudget = false
-		const partMaxBytes = input.partMaxBytes ?? d1PacedBackupPartMaxBytes
-		const tickByteBudget = input.tickByteBudget
-
-		const flushBufferedPart = async (
-			cursor: {
-				lastRowid: number | null
-				pageSize: number
-				count: number
-				checksum: string
-				upserts: number
-				deletes: number
-			},
-			persistMode: 'resume' | 'walk-complete',
-		) => {
-			if (writer.isEmpty()) return
-			// Single oversized row: still flush alone so the buffer clears.
-			const partBytes = writer.bufferedBytes
-			await flushTablePart({
-				s3: input.s3,
+		const meta = yield* loadOrCreateNightMeta({
+			s3: input.s3,
+			source: input.source,
+			db: input.db,
+			day: input.day,
+			now: input.now,
+			prev,
+			schema,
+		})
+		let progress =
+			(yield* loadProgress(input.s3, input.day, input.source.name)) ??
+			createInitialProgress({
 				day: input.day,
-				databaseName: input.source.name,
-				table: table.name,
-				partIndex: partCount,
-				data: writer.data,
-				index: writer.index,
+				source: input.source,
+				schema,
+				now: input.now,
+				prev,
 			})
-			partCount += 1
-			tickBytesFlushed += partBytes
-			writer.clear()
-			// Persist after every part. Mid-walk keeps lastRowid for resume.
-			// before-finalize clears lastRowid so a crash cannot re-emit the
-			// trailing delete lines already in this part.
-			progress = {
-				...progress,
-				currentTable: table.name,
-				lastRowid: persistMode === 'walk-complete' ? null : cursor.lastRowid,
-				pageSize: cursor.pageSize,
-				partialCount: cursor.count,
-				partialChecksum: cursor.checksum,
-				partialUpserts: cursor.upserts,
-				partialDeletes: cursor.deletes,
-				partCount,
-				prevIndexPart: persistMode === 'walk-complete' ? 0 : prevIndexPart(),
-				revision: progress.revision + 1,
+
+		const remainingTables = schema.tables.filter(
+			(table) => !progress.completedTables.includes(table.name),
+		)
+
+		const pickNext = (): PacedD1DiscoveredTable | null => {
+			if (progress.currentTable) {
+				return (
+					remainingTables.find(
+						(table) => table.name === progress.currentTable,
+					) ?? null
+				)
 			}
-			await persistProgress(input.s3, progress)
-			await persistNightMeta(input.s3, meta)
-			if (tickBytesFlushed >= tickByteBudget) {
-				stopForByteBudget = true
-			}
+			return remainingTables[0] ?? null
 		}
 
-		if (walkCompletePendingFinalize) {
-			const hashes = await finalizeTableParts({
+		while (true) {
+			const budgetLeft =
+				input.timeBudgetMs -
+				((yield* Clock.currentTimeMillis) - input.startedAtMs)
+			if (budgetLeft <= 0) {
+				yield* persistProgress(input.s3, progress)
+				yield* persistNightMeta(input.s3, meta)
+				return {
+					timeBudgetExhausted: true,
+					tablesCompleted,
+					manifestWritten,
+					nightSealed,
+				}
+			}
+
+			const table = pickNext()
+			if (!table) {
+				const finalized = yield* finalizeSourceNight({
+					s3: input.s3,
+					source: input.source,
+					day: input.day,
+					schema,
+					meta,
+					progress,
+					startedAtMs: input.startedAtMs,
+					timeBudgetMs: input.timeBudgetMs,
+				})
+				manifestWritten = true
+				nightSealed = finalized.sealed
+				return {
+					timeBudgetExhausted: !finalized.sealed,
+					tablesCompleted,
+					manifestWritten,
+					nightSealed,
+				}
+			}
+
+			// Table manifest is the commit point for a finished table. If a prior
+			// tick wrote it and then died before advancing progress, adopt it.
+			const existingTableManifest = yield* input.s3.head(
+				pacedD1StagingTableManifestKey(
+					input.day,
+					input.source.name,
+					table.name,
+				),
+			)
+			if (existingTableManifest.exists) {
+				progress = {
+					...progress,
+					completedTables: [...progress.completedTables, table.name],
+					currentTable: null,
+					lastRowid: null,
+					partialUpserts: 0,
+					partialDeletes: 0,
+					partialCount: 0,
+					partialChecksum: '0000000000000000',
+					partCount: 0,
+					prevIndexPart: 0,
+					revision: progress.revision + 1,
+				}
+				const idx = remainingTables.findIndex(
+					(entry) => entry.name === table.name,
+				)
+				if (idx >= 0) remainingTables.splice(idx, 1)
+				tablesCompleted += 1
+				yield* persistProgress(input.s3, progress)
+				yield* persistNightMeta(input.s3, meta)
+				continue
+			}
+
+			const prevTable = prev?.manifest.tables[table.name]
+			const mode = resolvePacedD1TableMode({
+				day: input.day,
+				tableSchemaHash: table.schemaHash,
+				prevSchemaHash: prevTable?.schemaHash,
+				forceFullBase: meta.forceFullBase,
+			})
+
+			// Mid-table resume: lastRowid set. Walk-complete-pending-finalize:
+			// currentTable set, lastRowid null, partCount > 0 (before-finalize
+			// flushed trailing deletes; must not re-walk or those D lines duplicate).
+			const sameTable = progress.currentTable === table.name
+			const walkCompletePendingFinalize =
+				sameTable && progress.lastRowid === null && progress.partCount > 0
+			const resuming = sameTable && progress.lastRowid !== null
+			let partCount = sameTable ? progress.partCount : 0
+			const writer = createTickTableWriter()
+			const resumePrevIndexPart = resuming ? progress.prevIndexPart : 0
+			let prevIndex: PrevIndexReader | null = null
+			const prevIndexPart = () => prevIndex?.resumePart() ?? resumePrevIndexPart
+			let tickBytesFlushed = 0
+			let stopForByteBudget = false
+			const partMaxBytes = input.partMaxBytes ?? d1PacedBackupPartMaxBytes
+			const tickByteBudget = input.tickByteBudget
+
+			const flushBufferedPart = Effect.fnUntraced(function* (
+				cursor: {
+					lastRowid: number | null
+					pageSize: number
+					count: number
+					checksum: string
+					upserts: number
+					deletes: number
+				},
+				persistMode: 'resume' | 'walk-complete',
+			) {
+				if (writer.isEmpty()) return
+				// Single oversized row: still flush alone so the buffer clears.
+				const partBytes = writer.bufferedBytes
+				yield* flushTablePart({
+					s3: input.s3,
+					day: input.day,
+					databaseName: input.source.name,
+					table: table.name,
+					partIndex: partCount,
+					data: writer.data,
+					index: writer.index,
+				})
+				partCount += 1
+				tickBytesFlushed += partBytes
+				writer.clear()
+				// Persist after every part. Mid-walk keeps lastRowid for resume.
+				// before-finalize clears lastRowid so a crash cannot re-emit the
+				// trailing delete lines already in this part.
+				progress = {
+					...progress,
+					currentTable: table.name,
+					lastRowid: persistMode === 'walk-complete' ? null : cursor.lastRowid,
+					pageSize: cursor.pageSize,
+					partialCount: cursor.count,
+					partialChecksum: cursor.checksum,
+					partialUpserts: cursor.upserts,
+					partialDeletes: cursor.deletes,
+					partCount,
+					prevIndexPart: persistMode === 'walk-complete' ? 0 : prevIndexPart(),
+					revision: progress.revision + 1,
+				}
+				yield* persistProgress(input.s3, progress)
+				yield* persistNightMeta(input.s3, meta)
+				if (tickBytesFlushed >= tickByteBudget) {
+					stopForByteBudget = true
+				}
+			})
+
+			if (walkCompletePendingFinalize) {
+				const hashes = yield* finalizeTableParts({
+					s3: input.s3,
+					day: input.day,
+					databaseName: input.source.name,
+					table: table.name,
+					partCount,
+				})
+				const selCols = ['__rowid', ...table.cols]
+				const tableManifest: PacedD1TableManifest = {
+					mode,
+					schemaHash: table.schemaHash,
+					sql: table.sql,
+					cols: selCols,
+					pk: ['rowid'],
+					declaredPk: table.declaredPk,
+					count: progress.partialCount,
+					checksum: progress.partialChecksum,
+					upserts: progress.partialUpserts,
+					deletes: progress.partialDeletes,
+					dataSha256: hashes.dataSha256,
+					indexSha256: hashes.indexSha256,
+				}
+				yield* input.s3.put(
+					pacedD1StagingTableManifestKey(
+						input.day,
+						input.source.name,
+						table.name,
+					),
+					`${JSON.stringify(tableManifest)}\n`,
+					{ contentType: 'application/json' },
+				)
+				progress = {
+					...progress,
+					completedTables: [...progress.completedTables, table.name],
+					currentTable: null,
+					lastRowid: null,
+					partialUpserts: 0,
+					partialDeletes: 0,
+					partialCount: 0,
+					partialChecksum: '0000000000000000',
+					partCount: 0,
+					prevIndexPart: 0,
+					revision: progress.revision + 1,
+				}
+				const idx = remainingTables.findIndex(
+					(entry) => entry.name === table.name,
+				)
+				if (idx >= 0) remainingTables.splice(idx, 1)
+				tablesCompleted += 1
+				yield* persistProgress(input.s3, progress)
+				yield* persistNightMeta(input.s3, meta)
+				continue
+			}
+
+			const hostWalkerOpts = input.walkerOpts ?? {}
+			const result = yield* legacy('walkPacedD1Table', () =>
+				walkPacedD1Table({
+					db: input.db as PacedD1Database,
+					table,
+					mode,
+					prev:
+						mode === 'delta' && prevTable
+							? {
+									schemaHash: prevTable.schemaHash,
+									openIndex: () =>
+										runEdge(
+											openPrevIndex({
+												s3: input.s3,
+												source: input.source,
+												prev: prev!,
+												table: table.name,
+												startPart: resumePrevIndexPart,
+											}).pipe(
+												Effect.tap((reader) =>
+													Effect.sync(() => {
+														prevIndex = reader
+													}),
+												),
+											),
+										),
+								}
+							: null,
+					writer,
+					startAfterRowid: resuming ? progress.lastRowid : null,
+					initialPageSize: sameTable ? progress.pageSize : undefined,
+					partial: resuming
+						? {
+								count: progress.partialCount,
+								checksum: progress.partialChecksum,
+								upserts: progress.partialUpserts,
+								deletes: progress.partialDeletes,
+							}
+						: undefined,
+					opts: {
+						...hostWalkerOpts,
+						budgetMs: hostWalkerOpts.budgetMs ?? budgetLeft,
+						budgetBytes: hostWalkerOpts.budgetBytes ?? tickByteBudget,
+						shouldStop: () =>
+							stopForByteBudget || hostWalkerOpts.shouldStop?.() === true,
+						onPage: (info) =>
+							runEdge(
+								Effect.gen(function* () {
+									const hostOnPage = hostWalkerOpts.onPage?.(info)
+									if (hostOnPage) {
+										yield* legacy('walkerOpts.onPage', () => hostOnPage)
+									}
+									const overCap = writer.bufferedBytes >= partMaxBytes
+									const beforeFinalize = info.phase === 'before-finalize'
+									if (!overCap && !beforeFinalize) return
+									if (writer.isEmpty()) return
+									if (beforeFinalize) {
+										yield* flushBufferedPart(info, 'walk-complete')
+										return
+									}
+									if (info.lastRowid !== null) {
+										yield* flushBufferedPart(info, 'resume')
+										return
+									}
+									// Empty-table / no-rowid mid-cap edge: flush bytes, then
+									// mark walk-complete so resume does not reset partCount.
+									yield* flushBufferedPart(info, 'walk-complete')
+								}),
+							),
+					},
+				}),
+			)
+
+			meta.queries += result.queries
+			meta.rowsRead += result.rowsRead
+			meta.d1RowsRead += result.d1RowsRead
+			meta.bytesOut += result.bytesOut
+			meta.queryMs.push(...result.queryMs)
+
+			if (!writer.isEmpty()) {
+				yield* flushBufferedPart(
+					result.done
+						? {
+								lastRowid: null,
+								pageSize: progress.pageSize,
+								count: result.manifest.count,
+								checksum: result.manifest.checksum,
+								upserts: result.manifest.upserts,
+								deletes: result.manifest.deletes,
+							}
+						: {
+								lastRowid: result.lastRowid,
+								pageSize: result.pageSize,
+								count: result.count,
+								checksum: result.checksum,
+								upserts: result.upserts,
+								deletes: result.deletes,
+							},
+					result.done ? 'walk-complete' : 'resume',
+				)
+			}
+
+			if (!result.done) {
+				// Part files are written first (same part index is overwritten on
+				// retry). Progress is the resume commit point and must land after.
+				progress = {
+					...progress,
+					currentTable: table.name,
+					lastRowid: result.lastRowid,
+					pageSize: result.pageSize,
+					partialCount: result.count,
+					partialChecksum: result.checksum,
+					partialUpserts: result.upserts,
+					partialDeletes: result.deletes,
+					partCount,
+					prevIndexPart: prevIndexPart(),
+					revision: progress.revision + 1,
+				}
+				yield* persistProgress(input.s3, progress)
+				yield* persistNightMeta(input.s3, meta)
+				return {
+					timeBudgetExhausted: true,
+					tablesCompleted,
+					manifestWritten,
+					nightSealed,
+				}
+			}
+
+			const hashes = yield* finalizeTableParts({
 				s3: input.s3,
 				day: input.day,
 				databaseName: input.source.name,
 				table: table.name,
 				partCount,
 			})
-			const selCols = ['__rowid', ...table.cols]
 			const tableManifest: PacedD1TableManifest = {
-				mode,
-				schemaHash: table.schemaHash,
-				sql: table.sql,
-				cols: selCols,
-				pk: ['rowid'],
-				declaredPk: table.declaredPk,
-				count: progress.partialCount,
-				checksum: progress.partialChecksum,
-				upserts: progress.partialUpserts,
-				deletes: progress.partialDeletes,
+				...result.manifest,
 				dataSha256: hashes.dataSha256,
 				indexSha256: hashes.indexSha256,
 			}
-			await input.s3.put(
+			yield* input.s3.put(
 				pacedD1StagingTableManifestKey(
 					input.day,
 					input.source.name,
@@ -1156,170 +1437,21 @@ async function workSourceTick(input: {
 				prevIndexPart: 0,
 				revision: progress.revision + 1,
 			}
+			// Drop finished table from the local remaining list.
 			const idx = remainingTables.findIndex(
 				(entry) => entry.name === table.name,
 			)
 			if (idx >= 0) remainingTables.splice(idx, 1)
 			tablesCompleted += 1
-			await persistProgress(input.s3, progress)
-			await persistNightMeta(input.s3, meta)
-			continue
+			yield* persistProgress(input.s3, progress)
+			yield* persistNightMeta(input.s3, meta)
 		}
+	},
+)
 
-		const hostWalkerOpts = input.walkerOpts ?? {}
-		const result = await walkPacedD1Table({
-			db: input.db as PacedD1Database,
-			table,
-			mode,
-			prev:
-				mode === 'delta' && prevTable
-					? {
-							schemaHash: prevTable.schemaHash,
-							async openIndex() {
-								prevIndex = await openPrevIndex({
-									s3: input.s3,
-									source: input.source,
-									prev: prev!,
-									table: table.name,
-									startPart: resumePrevIndexPart,
-								})
-								return prevIndex
-							},
-						}
-					: null,
-			writer,
-			startAfterRowid: resuming ? progress.lastRowid : null,
-			initialPageSize: sameTable ? progress.pageSize : undefined,
-			partial: resuming
-				? {
-						count: progress.partialCount,
-						checksum: progress.partialChecksum,
-						upserts: progress.partialUpserts,
-						deletes: progress.partialDeletes,
-					}
-				: undefined,
-			opts: {
-				...hostWalkerOpts,
-				budgetMs: hostWalkerOpts.budgetMs ?? budgetLeft,
-				budgetBytes: hostWalkerOpts.budgetBytes ?? tickByteBudget,
-				shouldStop: () =>
-					stopForByteBudget || hostWalkerOpts.shouldStop?.() === true,
-				onPage: async (info) => {
-					await hostWalkerOpts.onPage?.(info)
-					const overCap = writer.bufferedBytes >= partMaxBytes
-					const beforeFinalize = info.phase === 'before-finalize'
-					if (!overCap && !beforeFinalize) return
-					if (writer.isEmpty()) return
-					if (beforeFinalize) {
-						await flushBufferedPart(info, 'walk-complete')
-						return
-					}
-					if (info.lastRowid !== null) {
-						await flushBufferedPart(info, 'resume')
-						return
-					}
-					// Empty-table / no-rowid mid-cap edge: flush bytes, then
-					// mark walk-complete so resume does not reset partCount.
-					await flushBufferedPart(info, 'walk-complete')
-				},
-			},
-		})
-
-		meta.queries += result.queries
-		meta.rowsRead += result.rowsRead
-		meta.d1RowsRead += result.d1RowsRead
-		meta.bytesOut += result.bytesOut
-		meta.queryMs.push(...result.queryMs)
-
-		if (!writer.isEmpty()) {
-			await flushBufferedPart(
-				result.done
-					? {
-							lastRowid: null,
-							pageSize: progress.pageSize,
-							count: result.manifest.count,
-							checksum: result.manifest.checksum,
-							upserts: result.manifest.upserts,
-							deletes: result.manifest.deletes,
-						}
-					: {
-							lastRowid: result.lastRowid,
-							pageSize: result.pageSize,
-							count: result.count,
-							checksum: result.checksum,
-							upserts: result.upserts,
-							deletes: result.deletes,
-						},
-				result.done ? 'walk-complete' : 'resume',
-			)
-		}
-
-		if (!result.done) {
-			// Part files are written first (same part index is overwritten on
-			// retry). Progress is the resume commit point and must land after.
-			progress = {
-				...progress,
-				currentTable: table.name,
-				lastRowid: result.lastRowid,
-				pageSize: result.pageSize,
-				partialCount: result.count,
-				partialChecksum: result.checksum,
-				partialUpserts: result.upserts,
-				partialDeletes: result.deletes,
-				partCount,
-				prevIndexPart: prevIndexPart(),
-				revision: progress.revision + 1,
-			}
-			await persistProgress(input.s3, progress)
-			await persistNightMeta(input.s3, meta)
-			return {
-				timeBudgetExhausted: true,
-				tablesCompleted,
-				manifestWritten,
-				nightSealed,
-			}
-		}
-
-		const hashes = await finalizeTableParts({
-			s3: input.s3,
-			day: input.day,
-			databaseName: input.source.name,
-			table: table.name,
-			partCount,
-		})
-		const tableManifest: PacedD1TableManifest = {
-			...result.manifest,
-			dataSha256: hashes.dataSha256,
-			indexSha256: hashes.indexSha256,
-		}
-		await input.s3.put(
-			pacedD1StagingTableManifestKey(input.day, input.source.name, table.name),
-			`${JSON.stringify(tableManifest)}\n`,
-			{ contentType: 'application/json' },
-		)
-		progress = {
-			...progress,
-			completedTables: [...progress.completedTables, table.name],
-			currentTable: null,
-			lastRowid: null,
-			partialUpserts: 0,
-			partialDeletes: 0,
-			partialCount: 0,
-			partialChecksum: '0000000000000000',
-			partCount: 0,
-			prevIndexPart: 0,
-			revision: progress.revision + 1,
-		}
-		// Drop finished table from the local remaining list.
-		const idx = remainingTables.findIndex((entry) => entry.name === table.name)
-		if (idx >= 0) remainingTables.splice(idx, 1)
-		tablesCompleted += 1
-		await persistProgress(input.s3, progress)
-		await persistNightMeta(input.s3, meta)
-	}
-}
-
-export async function runD1PacedBackupTick(input: {
+export const runD1PacedBackupTick = Effect.fn(
+	'd1-paced-backup.runD1PacedBackupTick',
+)(function* (input: {
 	env: Env
 	now: Date
 	s3?: DrBackupS3Client
@@ -1330,7 +1462,7 @@ export async function runD1PacedBackupTick(input: {
 	partMaxBytes?: number
 	/** Test override for soft per-tick emitted-byte budget. */
 	tickByteBudget?: number
-}): Promise<D1PacedBackupTickResult> {
+}): Effect.fn.Return<D1PacedBackupTickResult, unknown> {
 	const now = input.now
 	const today = formatUtcDay(now)
 	const mode: D1PacedBackupTickMode =
@@ -1362,176 +1494,194 @@ export async function runD1PacedBackupTick(input: {
 	const config = readDrBackupS3Config(input.env)
 	if (!config) return empty('not-configured')
 
-	let sources: Array<PacedD1SourceConfig>
-	try {
-		sources = parseD1PacedSources(input.env.DR_D1_PACED_SOURCES)
-	} catch (error) {
-		return empty(
-			error instanceof Error ? error.message : 'invalid-paced-sources',
-		)
-	}
+	const tried6 = yield* Effect.sync(() => {
+		return {
+			done: false as const,
+			value: parseD1PacedSources(input.env.DR_D1_PACED_SOURCES),
+		}
+	}).pipe(
+		recoverThrown((error) =>
+			Effect.sync(() => {
+				return {
+					done: true as const,
+					value: empty(
+						error instanceof Error ? error.message : 'invalid-paced-sources',
+					),
+				}
+			}),
+		),
+	)
+	if (tried6.done) return tried6.value
+	let sources: Array<PacedD1SourceConfig> = tried6.value
 	if (sources.length === 0) {
 		return empty('sources-unset')
 	}
 
-	const lease = await claimD1PacedBackupLease(input.env.APP_DB)
+	const lease = yield* claimD1PacedBackupLease(input.env.APP_DB)
 	if (!lease) return empty('lease-held')
 	const s3 = guardDrBackupS3Writes(
 		input.s3 ?? createDrBackupS3Client(config),
 		lease,
 	)
-	try {
-		if (mode === 'nightly' || mode === 'catch-up') {
-			const stranded = await findStrandedPacedDay({
-				s3,
-				today,
-				lookbackDays: d1PacedBackupCatchUpLookbackDays,
-				sources,
-				env: input.env,
-			})
-			if (stranded) {
-				day = stranded
-			} else if (mode === 'catch-up') {
-				return empty('no-stranded-day')
+	const tickExit = yield* Effect.exit(
+		Effect.gen(function* () {
+			if (mode === 'nightly' || mode === 'catch-up') {
+				const stranded = yield* findStrandedPacedDay({
+					s3,
+					today,
+					lookbackDays: d1PacedBackupCatchUpLookbackDays,
+					sources,
+					env: input.env,
+				})
+				if (stranded) {
+					day = stranded
+				} else if (mode === 'catch-up') {
+					return empty('no-stranded-day')
+				}
 			}
-		}
 
-		const fullBaseNight = await pacedD1NightIsFullBase(s3, day)
-		const timeBudgetMs =
-			input.timeBudgetMs ??
-			(fullBaseNight
-				? d1PacedBackupFullBaseRunTimeBudgetMs
-				: d1PacedBackupRunTimeBudgetMs)
-		const tickByteBudget =
-			input.tickByteBudget ??
-			(fullBaseNight
-				? d1PacedBackupFullBaseTickByteBudget
-				: d1PacedBackupTickByteBudget)
-		const startedAtMs = Date.now()
+			const fullBaseNight = yield* pacedD1NightIsFullBase(s3, day)
+			const timeBudgetMs =
+				input.timeBudgetMs ??
+				(fullBaseNight
+					? d1PacedBackupFullBaseRunTimeBudgetMs
+					: d1PacedBackupRunTimeBudgetMs)
+			const tickByteBudget =
+				input.tickByteBudget ??
+				(fullBaseNight
+					? d1PacedBackupFullBaseTickByteBudget
+					: d1PacedBackupTickByteBudget)
+			const startedAtMs = yield* Clock.currentTimeMillis
 
-		// Cheap exit when every bound source already finished and sealed tonight.
-		// Seal may span ticks under the time budget (large APP/AUDIT nights).
-		let allDone = true
-		let bindingsMissing = 0
-		let nightsSealed = 0
-		for (const source of sources) {
-			if (!resolvePacedD1Binding(input.env, source.binding)) {
-				bindingsMissing += 1
-				continue
-			}
-			if (!(await sourceHasManifest(s3, day, source.name))) {
+			// Cheap exit when every bound source already finished and sealed tonight.
+			// Seal may span ticks under the time budget (large APP/AUDIT nights).
+			let allDone = true
+			let bindingsMissing = 0
+			let nightsSealed = 0
+			for (const source of sources) {
+				if (!resolvePacedD1Binding(input.env, source.binding)) {
+					bindingsMissing += 1
+					continue
+				}
+				if (!(yield* sourceHasManifest(s3, day, source.name))) {
+					allDone = false
+					continue
+				}
+				if (yield* sourceHasSealedManifest(s3, source, day)) {
+					continue
+				}
 				allDone = false
-				continue
+				if (
+					yield* ensureSourceSealed({
+						s3,
+						source,
+						day,
+						startedAtMs,
+						timeBudgetMs,
+					})
+				) {
+					nightsSealed += 1
+				}
 			}
-			if (await sourceHasSealedManifest(s3, source, day)) {
-				continue
+			if (allDone) {
+				return {
+					day,
+					mode,
+					skipped: nightsSealed === 0,
+					reason: nightsSealed === 0 ? 'already-complete' : undefined,
+					timeBudgetExhausted: false,
+					sourcesWorked: 0,
+					tablesCompleted: 0,
+					manifestsWritten: 0,
+					nightsSealed,
+					bindingsMissing,
+				}
 			}
-			allDone = false
-			if (
-				await ensureSourceSealed({
+
+			const lane = yield* loadLaneProgress(s3, day)
+			let sourcesWorked = 0
+			let tablesCompleted = 0
+			let manifestsWritten = 0
+			let timeBudgetExhausted = false
+
+			for (let offset = 0; offset < sources.length; offset += 1) {
+				const index = (lane.nextSourceIndex + offset) % sources.length
+				const source = sources[index]!
+				const db = resolvePacedD1Binding(input.env, source.binding)
+				if (!db) {
+					continue
+				}
+				const alreadyManifest = yield* sourceHasManifest(s3, day, source.name)
+				const alreadySealed = alreadyManifest
+					? yield* sourceHasSealedManifest(s3, source, day)
+					: false
+				if (alreadyManifest && alreadySealed) continue
+
+				const result = yield* workSourceTick({
+					env: input.env,
 					s3,
 					source,
+					db,
 					day,
+					now,
 					startedAtMs,
 					timeBudgetMs,
+					walkerOpts: input.walkerOpts,
+					partMaxBytes: input.partMaxBytes,
+					tickByteBudget,
 				})
-			) {
-				nightsSealed += 1
+				sourcesWorked += 1
+				tablesCompleted += result.tablesCompleted
+				if (result.manifestWritten) manifestsWritten += 1
+				if (result.nightSealed) nightsSealed += 1
+				lane.nextSourceIndex = (index + 1) % sources.length
+				yield* persistLaneProgress(s3, lane)
+				if (result.timeBudgetExhausted) {
+					timeBudgetExhausted = true
+					break
+				}
+				if ((yield* Clock.currentTimeMillis) - startedAtMs >= timeBudgetMs) {
+					timeBudgetExhausted = true
+					break
+				}
 			}
-		}
-		if (allDone) {
-			return {
+
+			const tickResult: D1PacedBackupTickResult = {
 				day,
 				mode,
-				skipped: nightsSealed === 0,
-				reason: nightsSealed === 0 ? 'already-complete' : undefined,
-				timeBudgetExhausted: false,
-				sourcesWorked: 0,
-				tablesCompleted: 0,
-				manifestsWritten: 0,
+				skipped: false,
+				timeBudgetExhausted,
+				sourcesWorked,
+				tablesCompleted,
+				manifestsWritten,
 				nightsSealed,
 				bindingsMissing,
 			}
-		}
-
-		const lane = await loadLaneProgress(s3, day)
-		let sourcesWorked = 0
-		let tablesCompleted = 0
-		let manifestsWritten = 0
-		let timeBudgetExhausted = false
-
-		for (let offset = 0; offset < sources.length; offset += 1) {
-			const index = (lane.nextSourceIndex + offset) % sources.length
-			const source = sources[index]!
-			const db = resolvePacedD1Binding(input.env, source.binding)
-			if (!db) {
-				continue
-			}
-			const alreadyManifest = await sourceHasManifest(s3, day, source.name)
-			const alreadySealed = alreadyManifest
-				? await sourceHasSealedManifest(s3, source, day)
-				: false
-			if (alreadyManifest && alreadySealed) continue
-
-			const result = await workSourceTick({
-				env: input.env,
-				s3,
-				source,
-				db,
-				day,
-				now,
-				startedAtMs,
-				timeBudgetMs,
-				walkerOpts: input.walkerOpts,
-				partMaxBytes: input.partMaxBytes,
-				tickByteBudget,
-			})
-			sourcesWorked += 1
-			tablesCompleted += result.tablesCompleted
-			if (result.manifestWritten) manifestsWritten += 1
-			if (result.nightSealed) nightsSealed += 1
-			lane.nextSourceIndex = (index + 1) % sources.length
-			await persistLaneProgress(s3, lane)
-			if (result.timeBudgetExhausted) {
-				timeBudgetExhausted = true
-				break
-			}
-			if (Date.now() - startedAtMs >= timeBudgetMs) {
-				timeBudgetExhausted = true
-				break
-			}
-		}
-
-		const tickResult: D1PacedBackupTickResult = {
-			day,
-			mode,
-			skipped: false,
-			timeBudgetExhausted,
-			sourcesWorked,
-			tablesCompleted,
-			manifestsWritten,
-			nightsSealed,
-			bindingsMissing,
-		}
-		console.info(
-			'dr_d1_paced_backup_tick',
-			JSON.stringify({ ...tickResult, elapsedMs: Date.now() - startedAtMs }),
-		)
-		return tickResult
-	} finally {
-		await lease.release()
-	}
-}
+			console.info(
+				'dr_d1_paced_backup_tick',
+				JSON.stringify({
+					...tickResult,
+					elapsedMs: (yield* Clock.currentTimeMillis) - startedAtMs,
+				}),
+			)
+			return tickResult
+		}),
+	)
+	yield* lease.release()
+	return yield* tickExit
+})
 
 /**
  * After the nightly window: require staging + sealed manifests for today.
  * Also require yesterday's sealed night so a missed seal cannot rot quietly.
  */
-export async function runD1PacedBackupWatchdogTick(input: {
+export const runD1PacedBackupWatchdogTick = Effect.fn(
+	'd1-paced-backup.runD1PacedBackupWatchdogTick',
+)(function* (input: {
 	env: Env
 	now: Date
 	s3?: DrBackupS3Client
-}): Promise<D1PacedBackupWatchdogResult> {
+}): Effect.fn.Return<D1PacedBackupWatchdogResult, unknown> {
 	const day = formatUtcDay(input.now)
 	const expectedSealedDay = day
 	const yesterday = utcDayMinus(day, 1)
@@ -1567,9 +1717,9 @@ export async function runD1PacedBackupWatchdogTick(input: {
 	for (const source of sources) {
 		if (!resolvePacedD1Binding(input.env, source.binding)) continue
 		configured += 1
-		const hasStaging = await sourceHasManifest(s3, day, source.name)
-		const hasSealedToday = await sourceHasSealedManifest(s3, source, day)
-		const hasSealedYesterday = await sourceHasSealedManifest(
+		const hasStaging = yield* sourceHasManifest(s3, day, source.name)
+		const hasSealedToday = yield* sourceHasSealedManifest(s3, source, day)
+		const hasSealedYesterday = yield* sourceHasSealedManifest(
 			s3,
 			source,
 			yesterday,
@@ -1586,7 +1736,7 @@ export async function runD1PacedBackupWatchdogTick(input: {
 		// lag). The first successful paced night must not page for a missing
 		// yesterday that never ran.
 		if (!hasSealedYesterday) {
-			const yesterdayStaging = await sourceHasManifest(
+			const yesterdayStaging = yield* sourceHasManifest(
 				s3,
 				yesterday,
 				source.name,
@@ -1614,14 +1764,16 @@ export async function runD1PacedBackupWatchdogTick(input: {
 		)
 	}
 	return result
-}
+})
 
 /** Hourly check for yesterday's staged sources that are still waiting to seal. */
-export async function runD1PacedFreshnessTick(input: {
+export const runD1PacedFreshnessTick = Effect.fn(
+	'd1-paced-backup.runD1PacedFreshnessTick',
+)(function* (input: {
 	env: Env
 	now: Date
 	s3?: DrBackupS3Client
-}): Promise<D1PacedBackupWatchdogResult> {
+}): Effect.fn.Return<D1PacedBackupWatchdogResult, unknown> {
 	const today = formatUtcDay(input.now)
 	// Hourly freshness always floors on yesterday so enabling the lane mid-day
 	// (after 06:15) does not page until a paced night has had a chance to run.
@@ -1658,12 +1810,12 @@ export async function runD1PacedFreshnessTick(input: {
 	for (const source of sources) {
 		if (!resolvePacedD1Binding(input.env, source.binding)) continue
 		configured += 1
-		if (await sourceHasSealedManifest(s3, source, expectedSealedDay)) {
+		if (yield* sourceHasSealedManifest(s3, source, expectedSealedDay)) {
 			continue
 		}
 		// No staging for that day means the lane never ran it (e.g. just
 		// enabled) — do not page. Staging without seal is seal lag.
-		if (!(await sourceHasManifest(s3, expectedSealedDay, source.name))) {
+		if (!(yield* sourceHasManifest(s3, expectedSealedDay, source.name))) {
 			continue
 		}
 		missingSealed += 1
@@ -1685,4 +1837,4 @@ export async function runD1PacedFreshnessTick(input: {
 		)
 	}
 	return result
-}
+})

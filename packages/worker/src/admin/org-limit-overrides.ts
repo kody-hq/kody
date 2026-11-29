@@ -4,6 +4,10 @@
  * `org_limit_overrides`, invalidate the entitlement cache, and record the
  * same org audit event (admin, old and new values, reason).
  */
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { parseOwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	limitForOverrideKey,
@@ -49,24 +53,32 @@ export class AdminOrgLimitOverrideError extends Error {
 /** Exactly one of an org id or an org slug (handle, with or without `@`). */
 export type AdminOrgTarget = { orgId?: string; org?: string }
 
-export async function resolveAdminOrgTarget(
+export const resolveAdminOrgTarget = Effect.fn(
+	'org-limit-overrides.resolveAdminOrgTarget',
+)(function* (
 	db: D1Database,
 	target: AdminOrgTarget,
-): Promise<OrgRecord> {
+): Effect.fn.Return<OrgRecord, unknown> {
+	const orgSlug = target.org ?? ''
 	const org =
 		target.orgId !== undefined
-			? await loadOrgById(db, target.orgId)
+			? yield* loadOrgById(db, target.orgId)
 			: target.org !== undefined
-				? await getOrgBySlug(db, target.org.trim().replace(/^@/, ''))
+				? yield* legacy('getOrgBySlug', () =>
+						getOrgBySlug(db, orgSlug.trim().replace(/^@/, '')),
+					)
 				: null
 	if (!org) throw new AdminOrgLimitOverrideError(404, 'Org not found.')
 	return org
-}
+})
 
-async function loadOrgById(db: D1Database, orgId: string) {
+const loadOrgById = Effect.fn('org-limit-overrides.loadOrgById')(function* (
+	db: D1Database,
+	orgId: string,
+) {
 	const id = parseOwnerId(orgId)
-	return id ? await getOrgById(db, id) : null
-}
+	return id ? yield* legacy('getOrgById', () => getOrgById(db, id)) : null
+})
 
 function withoutKey({
 	key: _key,
@@ -75,17 +87,26 @@ function withoutKey({
 	return override
 }
 
-export async function loadAdminOrgLimits(input: {
+export const loadAdminOrgLimits = Effect.fn(
+	'org-limit-overrides.loadAdminOrgLimits',
+)(function* (input: {
 	db: D1Database
 	target: AdminOrgTarget
 	now?: Date
-}): Promise<AdminOrgLimits> {
-	const now = input.now ?? new Date()
-	const org = await resolveAdminOrgTarget(input.db, input.target)
-	const [entitlement, records] = await Promise.all([
-		getUserEntitlement(input.db, { userId: org.id, email: null }),
-		listOrgLimitOverrides(input.db, org.id, now),
-	])
+}): Effect.fn.Return<AdminOrgLimits, unknown> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
+	const org = yield* resolveAdminOrgTarget(input.db, input.target)
+	const [entitlement, records] = yield* Effect.all(
+		[
+			legacy('getUserEntitlement', () =>
+				getUserEntitlement(input.db, { userId: org.id, email: null }),
+			),
+			legacy('listOrgLimitOverrides', () =>
+				listOrgLimitOverrides(input.db, org.id, now),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const planLimits = resolvePlanLimits(
 		entitlement.plan,
 		entitlement.ladder,
@@ -110,7 +131,7 @@ export async function loadAdminOrgLimits(input: {
 			}
 		}),
 	}
-}
+})
 
 /** `null` removes the override for that key. */
 export type AdminOrgLimitOverrideChange = {
@@ -187,15 +208,20 @@ function auditSnapshot(record: OrgLimitOverrideRecord | null | undefined) {
  * are skipped. The writer isolate's entitlement cache is dropped after the
  * writes; counted checks in every isolate read overrides live.
  */
-export async function applyAdminOrgLimitOverrideChanges(input: {
+export const applyAdminOrgLimitOverrideChanges = Effect.fn(
+	'org-limit-overrides.applyAdminOrgLimitOverrideChanges',
+)(function* (input: {
 	db: D1Database
 	audit: OrgAuditWriter
 	target: AdminOrgTarget
 	changes: ReadonlyArray<AdminOrgLimitOverrideChange>
 	reason: unknown
 	now?: Date
-}): Promise<AdminOrgLimits & { changedKeys: Array<LimitOverrideKey> }> {
-	const now = input.now ?? new Date()
+}): Effect.fn.Return<
+	AdminOrgLimits & { changedKeys: Array<LimitOverrideKey> },
+	unknown
+> {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const adminUserId = input.audit.actorUserId
 	if (!adminUserId) {
 		throw new AdminOrgLimitOverrideError(400, 'An acting admin is required.')
@@ -222,41 +248,42 @@ export async function applyAdminOrgLimitOverrideChanges(input: {
 			change.value === null ? null : normalizeExpiresAt(change.expiresAt, now),
 	}))
 
-	const org = await resolveAdminOrgTarget(input.db, input.target)
+	const org = yield* resolveAdminOrgTarget(input.db, input.target)
 	const existing = new Map(
-		(await listOrgLimitOverrides(input.db, org.id, now)).map((record) => [
-			record.key,
-			record,
-		]),
+		(yield* legacy('listOrgLimitOverrides', () =>
+			listOrgLimitOverrides(input.db, org.id, now),
+		)).map((record) => [record.key, record]),
 	)
 	const changedKeys: Array<LimitOverrideKey> = []
 	for (const change of normalized) {
 		const previous = existing.get(change.key) ?? null
 		if (change.value === null) {
 			if (!previous) continue
-			await runAppDbBatchWithOrgAudit({
-				appDb: input.db,
-				audit: input.audit,
-				statements: [
-					input.db
-						.prepare(
-							`DELETE FROM org_limit_overrides WHERE org_id = ? AND limit_key = ?`,
-						)
-						.bind(org.id, change.key),
-				],
-				event: {
-					orgId: org.id,
-					action: orgLimitOverrideAuditActions.removed,
-					resourceType: 'limit_override',
-					resourceId: change.key,
-					details: {
-						limitKey: change.key,
-						previous: auditSnapshot(previous),
-						next: null,
-						reason,
+			yield* d1('org-limit-overrides.applyAdminOrgLimitOverrideChanges', () =>
+				runAppDbBatchWithOrgAudit({
+					appDb: input.db,
+					audit: input.audit,
+					statements: [
+						input.db
+							.prepare(
+								`DELETE FROM org_limit_overrides WHERE org_id = ? AND limit_key = ?`,
+							)
+							.bind(org.id, change.key),
+					],
+					event: {
+						orgId: org.id,
+						action: orgLimitOverrideAuditActions.removed,
+						resourceType: 'limit_override',
+						resourceId: change.key,
+						details: {
+							limitKey: change.key,
+							previous: auditSnapshot(previous),
+							next: null,
+							reason,
+						},
 					},
-				},
-			})
+				}),
+			)
 			changedKeys.push(change.key)
 			continue
 		}
@@ -269,13 +296,14 @@ export async function applyAdminOrgLimitOverrideChanges(input: {
 			continue
 		}
 		const nowIso = now.toISOString()
-		await runAppDbBatchWithOrgAudit({
-			appDb: input.db,
-			audit: input.audit,
-			statements: [
-				input.db
-					.prepare(
-						`INSERT INTO org_limit_overrides (
+		yield* d1('org-limit-overrides.applyAdminOrgLimitOverrideChanges', () =>
+			runAppDbBatchWithOrgAudit({
+				appDb: input.db,
+				audit: input.audit,
+				statements: [
+					input.db
+						.prepare(
+							`INSERT INTO org_limit_overrides (
 							org_id, limit_key, limit_value, reason, expires_at, set_by_user_id,
 							created_at, updated_at
 						) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -285,45 +313,46 @@ export async function applyAdminOrgLimitOverrideChanges(input: {
 							expires_at = excluded.expires_at,
 							set_by_user_id = excluded.set_by_user_id,
 							updated_at = excluded.updated_at`,
-					)
-					.bind(
-						org.id,
-						change.key,
-						change.value === 'unlimited' ? null : change.value,
+						)
+						.bind(
+							org.id,
+							change.key,
+							change.value === 'unlimited' ? null : change.value,
+							reason,
+							change.expiresAt,
+							adminUserId,
+							nowIso,
+							nowIso,
+						),
+				],
+				event: {
+					orgId: org.id,
+					action: previous
+						? orgLimitOverrideAuditActions.changed
+						: orgLimitOverrideAuditActions.set,
+					resourceType: 'limit_override',
+					resourceId: change.key,
+					details: {
+						limitKey: change.key,
+						previous: auditSnapshot(previous),
+						next: {
+							value: change.value,
+							expiresAt: change.expiresAt,
+							reason,
+							setByUserId: adminUserId,
+						},
 						reason,
-						change.expiresAt,
-						adminUserId,
-						nowIso,
-						nowIso,
-					),
-			],
-			event: {
-				orgId: org.id,
-				action: previous
-					? orgLimitOverrideAuditActions.changed
-					: orgLimitOverrideAuditActions.set,
-				resourceType: 'limit_override',
-				resourceId: change.key,
-				details: {
-					limitKey: change.key,
-					previous: auditSnapshot(previous),
-					next: {
-						value: change.value,
-						expiresAt: change.expiresAt,
-						reason,
-						setByUserId: adminUserId,
 					},
-					reason,
 				},
-			},
-		})
+			}),
+		)
 		changedKeys.push(change.key)
 	}
 	if (changedKeys.length > 0) invalidateCachedUserEntitlement(input.db, org.id)
-	const limits = await loadAdminOrgLimits({
+	const limits = yield* loadAdminOrgLimits({
 		db: input.db,
 		target: { orgId: org.id },
 		now,
 	})
 	return { ...limits, changedKeys }
-}
+})

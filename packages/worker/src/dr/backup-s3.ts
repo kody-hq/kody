@@ -1,3 +1,10 @@
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { AwsClient } from 'aws4fetch'
 import {
 	backupR2RetryBaseDelayMs,
@@ -35,20 +42,19 @@ export class DrBackupPreconditionFailedError extends Error {
 export type DrBackupS3Client = {
 	head: (
 		key: string,
-	) => Promise<{ exists: boolean; status: number; etag: string | null }>
+	) => Effect.Effect<
+		{ exists: boolean; status: number; etag: string | null },
+		unknown
+	>
 	getText: (
 		key: string,
-	) => Promise<{ text: string; etag: string | null } | null>
-	getBytes: (key: string) => Promise<Uint8Array | null>
+	) => Effect.Effect<{ text: string; etag: string | null } | null, unknown>
+	getBytes: (key: string) => Effect.Effect<Uint8Array | null, unknown>
 	put: (
 		key: string,
 		body: string | Uint8Array,
 		options?: DrBackupS3PutOptions,
-	) => Promise<{ etag: string | null }>
-}
-
-function sleep(ms: number) {
-	return new Promise<void>((resolve) => setTimeout(resolve, ms))
+	) => Effect.Effect<{ etag: string | null }, unknown>
 }
 
 /**
@@ -78,13 +84,18 @@ function readEtag(response: Response): string | null {
 	return etag && etag.length > 0 ? etag : null
 }
 
-async function drainResponseBody(response: Response) {
-	try {
-		await response.arrayBuffer()
-	} catch {
-		// Best-effort: free the connection before the next attempt.
-	}
-}
+const s3RequestTimeout = Duration.infinity
+
+/** Fail with what the Promise API rejected with, as a `catch` block saw it. */
+const s3Call = <A>(operation: string, evaluate: () => PromiseLike<A>) =>
+	outbound(operation, evaluate, { timeout: s3RequestTimeout }).pipe(
+		Effect.mapError(outboundCause),
+	)
+
+const drainResponseBody = (response: Response) =>
+	s3Call('backup-s3.drainResponseBody', () => response.arrayBuffer()).pipe(
+		Effect.ignore,
+	)
 
 export function createDrBackupS3Client(
 	config: DrBackupS3Config,
@@ -102,50 +113,62 @@ export function createDrBackupS3Client(
 	const maxAttempts = options?.maxAttempts ?? backupR2RetryMaxAttempts
 	const baseDelayMs = options?.baseDelayMs ?? backupR2RetryBaseDelayMs
 
-	async function signedFetch(key: string, init?: RequestInit) {
-		const request = await aws.sign(objectUrl(config, key), init)
-		return fetch(request)
-	}
+	const signedFetch = Effect.fnUntraced(function* (
+		key: string,
+		init?: RequestInit,
+	) {
+		const request = yield* s3Call('backup-s3.sign', () =>
+			aws.sign(objectUrl(config, key), init),
+		)
+		return yield* s3Call('backup-s3.fetch', () => fetch(request))
+	})
 
 	/**
 	 * Retry transport / platform blips. Conditional headers are preserved on
 	 * each attempt: a phantom success that still 412s on retry is handled by
 	 * callers as `DrBackupPreconditionFailedError` (safe skip / resume).
 	 */
-	async function signedFetchWithRetry(
+	const signedFetchWithRetry = Effect.fnUntraced(function* (
 		key: string,
 		init?: RequestInit,
 		options: { retryConflict?: boolean } = {},
-	) {
+	): Effect.fn.Return<Response, unknown> {
 		let lastError: unknown
 		for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-			try {
-				const response = await signedFetch(key, init)
+			const outcome = yield* Effect.result(signedFetch(key, init))
+			if (Result.isSuccess(outcome)) {
+				const response = outcome.success
 				const retryable =
 					isTransientDrBackupHttpStatus(response.status) ||
 					(options.retryConflict === true && response.status === 409)
 				if (!retryable || attempt === maxAttempts) {
 					return response
 				}
-				await drainResponseBody(response)
-			} catch (error) {
-				lastError = error
-				if (attempt === maxAttempts) throw error
+				yield* drainResponseBody(response)
+			} else {
+				lastError = outcome.failure
+				if (attempt === maxAttempts) return yield* Effect.fail(lastError)
 			}
-			await sleep(backupR2RetryDelayMs(attempt, baseDelayMs))
+			yield* Effect.sleep(
+				Duration.millis(backupR2RetryDelayMs(attempt, baseDelayMs)),
+			)
 		}
-		throw lastError ?? new Error('DR backup request failed after retries')
-	}
+		return yield* Effect.fail(
+			lastError ?? new Error('DR backup request failed after retries'),
+		)
+	})
 
 	return {
-		async head(key) {
-			const response = await signedFetchWithRetry(key, { method: 'HEAD' })
+		head: Effect.fnUntraced(function* (key) {
+			const response = yield* signedFetchWithRetry(key, { method: 'HEAD' })
 			if (response.status === 404) {
 				return { exists: false, status: response.status, etag: null }
 			}
 			if (!response.ok && response.status !== 404) {
-				throw new Error(
-					`DR backup HEAD failed for ${key}: HTTP ${response.status}`,
+				return yield* Effect.fail(
+					new Error(
+						`DR backup HEAD failed for ${key}: HTTP ${response.status}`,
+					),
 				)
 			}
 			return {
@@ -153,31 +176,33 @@ export function createDrBackupS3Client(
 				status: response.status,
 				etag: readEtag(response),
 			}
-		},
-		async getText(key) {
-			const response = await signedFetchWithRetry(key, { method: 'GET' })
+		}),
+		getText: Effect.fnUntraced(function* (key) {
+			const response = yield* signedFetchWithRetry(key, { method: 'GET' })
 			if (response.status === 404) return null
 			if (!response.ok) {
-				throw new Error(
-					`DR backup GET failed for ${key}: HTTP ${response.status}`,
+				return yield* Effect.fail(
+					new Error(`DR backup GET failed for ${key}: HTTP ${response.status}`),
 				)
 			}
 			return {
-				text: await response.text(),
+				text: yield* s3Call('backup-s3.getText', () => response.text()),
 				etag: readEtag(response),
 			}
-		},
-		async getBytes(key) {
-			const response = await signedFetchWithRetry(key, { method: 'GET' })
+		}),
+		getBytes: Effect.fnUntraced(function* (key) {
+			const response = yield* signedFetchWithRetry(key, { method: 'GET' })
 			if (response.status === 404) return null
 			if (!response.ok) {
-				throw new Error(
-					`DR backup GET failed for ${key}: HTTP ${response.status}`,
+				return yield* Effect.fail(
+					new Error(`DR backup GET failed for ${key}: HTTP ${response.status}`),
 				)
 			}
-			return new Uint8Array(await response.arrayBuffer())
-		},
-		async put(key, body, options = {}) {
+			return new Uint8Array(
+				yield* s3Call('backup-s3.getBytes', () => response.arrayBuffer()),
+			)
+		}),
+		put: Effect.fnUntraced(function* (key, body, options = {}) {
 			const headers: Record<string, string> = {
 				'Content-Type': options.contentType ?? 'application/octet-stream',
 			}
@@ -191,21 +216,23 @@ export function createDrBackupS3Client(
 			// key with 409 instead of 412. Retry it; a conflict that outlasts
 			// the retries is the same "someone else wrote it" signal as 412.
 			const conditional = Boolean(options.ifMatch || options.ifNoneMatch)
-			const response = await signedFetchWithRetry(
+			const response = yield* signedFetchWithRetry(
 				key,
 				{ method: 'PUT', headers, body: body as BodyInit },
 				{ retryConflict: conditional },
 			)
 			if (response.status === 412 || (conditional && response.status === 409)) {
-				throw new DrBackupPreconditionFailedError(key, response.status)
+				return yield* Effect.fail(
+					new DrBackupPreconditionFailedError(key, response.status),
+				)
 			}
 			if (!response.ok) {
-				throw new Error(
-					`DR backup PUT failed for ${key}: HTTP ${response.status}`,
+				return yield* Effect.fail(
+					new Error(`DR backup PUT failed for ${key}: HTTP ${response.status}`),
 				)
 			}
 			return { etag: readEtag(response) }
-		},
+		}),
 	}
 }
 

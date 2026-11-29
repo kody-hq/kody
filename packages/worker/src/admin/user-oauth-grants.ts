@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { recoverThrown } from '#worker/admin/recover-thrown.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	loadAdminUserByTarget,
@@ -36,17 +39,21 @@ export type AdminUserOauthGrantsResult = {
  * Bound org is the stamped `metadata.orgId`. Last-used is per client id from
  * UserMeter when available.
  */
-export async function loadAdminUserOauthGrants(input: {
+export const loadAdminUserOauthGrants = Effect.fn(
+	'user-oauth-grants.loadAdminUserOauthGrants',
+)(function* (input: {
 	env: Env
 	target: AdminUserTarget
-}): Promise<AdminUserOauthGrantsResult | null> {
-	const user = await loadAdminUserByTarget(input.env.APP_DB, input.target)
+}): Effect.fn.Return<AdminUserOauthGrantsResult | null, unknown> {
+	const user = yield* loadAdminUserByTarget(input.env.APP_DB, input.target)
 	if (!user) return null
 	// AdminUser.stableUserId is branded OwnerId (personal org). The person id
 	// is the same string; last-used lives on the personal-org owner key.
 	const stableUserId = personIdFromStored(user.stableUserId as string)
 	const meterOwnerId = user.stableUserId
-	const helpers = await resolveOAuthHelpers<OAuthGrantListHelpers>(input.env)
+	const helpers = yield* legacy('resolveOAuthHelpers', () =>
+		resolveOAuthHelpers<OAuthGrantListHelpers>(input.env),
+	)
 	if (!helpers) {
 		return {
 			stableUserId,
@@ -57,31 +64,49 @@ export async function loadAdminUserOauthGrants(input: {
 		}
 	}
 
-	try {
-		const [grants, lastUsedByClientId] = await Promise.all([
-			listUserOAuthGrants(helpers, stableUserId),
-			listInboundMcpConnectionLastUsed({
-				env: input.env,
-				userId: meterOwnerId,
-			}).catch(() => new Map<string, string>()),
-		])
+	const tried = yield* Effect.gen(function* () {
+		const [grants, lastUsedByClientId] = yield* Effect.all(
+			[
+				legacy('listUserOAuthGrants', () =>
+					listUserOAuthGrants(helpers, stableUserId),
+				),
+				legacy('listInboundMcpConnectionLastUsed', () =>
+					listInboundMcpConnectionLastUsed({
+						env: input.env,
+						userId: meterOwnerId,
+					}),
+				).pipe(Effect.catch(() => Effect.succeed(new Map<string, string>()))),
+			],
+			{ concurrency: 'unbounded' },
+		)
 		return {
-			stableUserId,
-			username: user.username,
-			email: user.email,
-			grants: grants.map((grant) => toAdminGrant(grant, lastUsedByClientId)),
-			listingFailed: false,
+			done: true as const,
+			value: {
+				stableUserId,
+				username: user.username,
+				email: user.email,
+				grants: grants.map((grant) => toAdminGrant(grant, lastUsedByClientId)),
+				listingFailed: false,
+			},
 		}
-	} catch {
-		return {
-			stableUserId,
-			username: user.username,
-			email: user.email,
-			grants: [],
-			listingFailed: true,
-		}
-	}
-}
+	}).pipe(
+		recoverThrown(() =>
+			Effect.sync(() => {
+				return {
+					done: true as const,
+					value: {
+						stableUserId,
+						username: user.username,
+						email: user.email,
+						grants: [],
+						listingFailed: true,
+					},
+				}
+			}),
+		),
+	)
+	return tried.value
+})
 
 function toAdminGrant(
 	grant: OAuthGrantListItem,

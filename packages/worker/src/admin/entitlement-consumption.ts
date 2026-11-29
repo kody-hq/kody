@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import {
 	entitlementResourceLabels,
 	resolveEntitlementLimit,
@@ -39,7 +41,9 @@ export const entitlementWarningThreshold = 0.8
  * must score that one resource the same way.
  * Remove when: no org has `entitlement_ladder = 'legacy'`.
  */
-export async function readAdminEntitlementConsumption(input: {
+export const readAdminEntitlementConsumption = Effect.fn(
+	'entitlement-consumption.readAdminEntitlementConsumption',
+)(function* (input: {
 	env: Env
 	usageUserId: OwnerId
 	/** Effective entitlement: plan, seat pool, and limit overrides. */
@@ -50,16 +54,19 @@ export async function readAdminEntitlementConsumption(input: {
 	 * the effective plan (gift / referral overlays).
 	 */
 	inboundReceive?: UserEntitlement
-}): Promise<Array<AdminUsageEntitlementConsumption>> {
-	return await Promise.all(
-		adminEntitlementResources.map(async (resource) => {
-			const current = await readCurrentEntitlementResourceUsage({
-				db: input.env.APP_DB,
-				env: input.env,
-				userId: input.usageUserId,
-				resource,
-				now: input.now,
-			})
+}): Effect.fn.Return<Array<AdminUsageEntitlementConsumption>, unknown> {
+	return yield* Effect.forEach(
+		adminEntitlementResources,
+		Effect.fnUntraced(function* (resource) {
+			const current = yield* legacy('readCurrentEntitlementResourceUsage', () =>
+				readCurrentEntitlementResourceUsage({
+					db: input.env.APP_DB,
+					env: input.env,
+					userId: input.usageUserId,
+					resource,
+					now: input.now,
+				}),
+			)
 			const limitEntitlement =
 				resource === 'email_receives_per_day' && input.inboundReceive
 					? input.inboundReceive
@@ -81,5 +88,6 @@ export async function readAdminEntitlementConsumption(input: {
 					percentOfLimit > entitlementWarningThreshold,
 			}
 		}),
+		{ concurrency: 'unbounded' },
 	)
-}
+})

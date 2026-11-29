@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { recoverThrown } from '#worker/admin/recover-thrown.ts'
 import { parseBackupFullManifest } from '@kody-internal/shared/backup-full-manifest.ts'
 import {
 	sealedFullManifestKey,
@@ -48,53 +51,72 @@ type ChunkMetadata = {
 	}
 }
 
-export async function putLinkedChunk(input: {
-	s3: DrBackupS3Client
-	keyPrefix: string
-	entriesBody: string
-	previousKey: string | null
-}) {
-	const metadata = {
-		__drExporterChunk: { previousKey: input.previousKey },
-	} satisfies ChunkMetadata
-	const body = `${JSON.stringify(metadata)}\n${input.entriesBody}`
-	const key = `${input.keyPrefix}${await sha256Hex(body)}.ndjson`
-	try {
-		await input.s3.put(key, body, {
-			contentType: 'application/x-ndjson',
-			ifNoneMatch: '*',
-		})
-	} catch (error) {
-		if (!(error instanceof DrBackupPreconditionFailedError)) throw error
-		const existing = await input.s3.getText(key)
-		if (existing?.text !== body) {
-			throw new Error(`DR exporter content-addressed chunk mismatch: ${key}`)
-		}
-	}
-	return key
-}
+export const putLinkedChunk = Effect.fn('exporter-staging.putLinkedChunk')(
+	function* (input: {
+		s3: DrBackupS3Client
+		keyPrefix: string
+		entriesBody: string
+		previousKey: string | null
+	}) {
+		const metadata = {
+			__drExporterChunk: { previousKey: input.previousKey },
+		} satisfies ChunkMetadata
+		const body = `${JSON.stringify(metadata)}\n${input.entriesBody}`
+		const key = `${input.keyPrefix}${yield* sha256Hex(body)}.ndjson`
+		yield* Effect.gen(function* () {
+			yield* input.s3.put(key, body, {
+				contentType: 'application/x-ndjson',
+				ifNoneMatch: '*',
+			})
+		}).pipe(
+			recoverThrown((error) =>
+				Effect.gen(function* () {
+					if (!(error instanceof DrBackupPreconditionFailedError))
+						return yield* Effect.fail(error)
+					const existing = yield* input.s3.getText(key)
+					if (existing?.text !== body) {
+						return yield* Effect.fail(
+							new Error(`DR exporter content-addressed chunk mismatch: ${key}`),
+						)
+					}
+				}),
+			),
+		)
+		return key
+	},
+)
 
-export async function putImmutableOutput(input: {
+export const putImmutableOutput = Effect.fn(
+	'exporter-staging.putImmutableOutput',
+)(function* (input: {
 	s3: DrBackupS3Client
 	key: string
 	body: string
 	contentType: string
 }) {
-	try {
-		await input.s3.put(input.key, input.body, {
+	const tried2 = yield* Effect.gen(function* () {
+		yield* input.s3.put(input.key, input.body, {
 			contentType: input.contentType,
 			ifNoneMatch: '*',
 		})
-		return input.body
-	} catch (error) {
-		if (!(error instanceof DrBackupPreconditionFailedError)) throw error
-		const existing = await input.s3.getText(input.key)
-		if (!existing) {
-			throw new Error(`DR exporter immutable output disappeared: ${input.key}`)
-		}
-		return existing.text
-	}
-}
+		return { done: true as const, value: input.body }
+	}).pipe(
+		recoverThrown((error) =>
+			Effect.gen(function* () {
+				if (!(error instanceof DrBackupPreconditionFailedError))
+					return yield* Effect.fail(error)
+				const existing = yield* input.s3.getText(input.key)
+				if (!existing) {
+					return yield* Effect.fail(
+						new Error(`DR exporter immutable output disappeared: ${input.key}`),
+					)
+				}
+				return { done: true as const, value: existing.text }
+			}),
+		),
+	)
+	return tried2.value
+})
 
 function parseNdjsonEntries<T>(body: string): Array<T> {
 	return body
@@ -128,7 +150,9 @@ function parseChunk(body: string) {
 	}
 }
 
-export async function readLinkedChunkBody(input: {
+export const readLinkedChunkBody = Effect.fn(
+	'exporter-staging.readLinkedChunkBody',
+)(function* (input: {
 	s3: DrBackupS3Client
 	headKey: string | null
 	chunkCount: number
@@ -137,7 +161,7 @@ export async function readLinkedChunkBody(input: {
 	let key = input.headKey
 	for (let index = 0; index < input.chunkCount; index += 1) {
 		if (!key) throw new Error('DR exporter chunk chain ended early')
-		const chunk = await input.s3.getText(key)
+		const chunk = yield* input.s3.getText(key)
 		if (!chunk) {
 			throw new Error(`DR exporter chunk missing: ${key}`)
 		}
@@ -147,15 +171,17 @@ export async function readLinkedChunkBody(input: {
 	}
 	if (key !== null) throw new Error('DR exporter chunk chain exceeds its count')
 	return bodies.reverse().join('')
-}
+})
 
-export async function readLinkedChunkEntries<T>(input: {
+export const readLinkedChunkEntries = Effect.fn(
+	'exporter-staging.readLinkedChunkEntries',
+)(function* <T>(input: {
 	s3: DrBackupS3Client
 	headKey: string | null
 	chunkCount: number
-}): Promise<Array<T>> {
-	return parseNdjsonEntries<T>(await readLinkedChunkBody(input))
-}
+}): Effect.fn.Return<Array<T>, unknown> {
+	return parseNdjsonEntries<T>(yield* readLinkedChunkBody(input))
+})
 
 function previousUtcDay(day: string, daysBack: number) {
 	const date = new Date(`${day}T00:00:00.000Z`)
@@ -163,26 +189,26 @@ function previousUtcDay(day: string, daysBack: number) {
 	return date.toISOString().slice(0, 10)
 }
 
-export async function resolvePreviousSealedDay(input: {
+export const resolvePreviousSealedDay = Effect.fn(
+	'exporter-staging.resolvePreviousSealedDay',
+)(function* (input: {
 	s3: DrBackupS3Client
 	day: string
 	lookbackDays: number
 }) {
 	for (let daysBack = 1; daysBack <= input.lookbackDays; daysBack += 1) {
 		const candidate = previousUtcDay(input.day, daysBack)
-		const manifest = await input.s3.getText(sealedFullManifestKey(candidate))
+		const manifest = yield* input.s3.getText(sealedFullManifestKey(candidate))
 		if (!manifest) continue
-		try {
-			const parsed = parseBackupFullManifest(
-				JSON.parse(manifest.text) as unknown,
-			)
-			if (parsed.payload.day === candidate) return candidate
-		} catch {
-			// A malformed object is not eligible as a sealed incremental base.
+		const parsed = Result.try(() =>
+			parseBackupFullManifest(JSON.parse(manifest.text) as unknown),
+		)
+		if (Result.isSuccess(parsed) && parsed.success.payload.day === candidate) {
+			return candidate
 		}
 	}
 	return null
-}
+})
 
 function parseIncrementalR2Index(body: string) {
 	const entries = new Map<string, IncrementalR2IndexEntry>()
@@ -204,30 +230,51 @@ function parseIncrementalR2Index(body: string) {
 	return entries
 }
 
-export async function loadPreviousR2Index(input: {
+export const loadPreviousR2Index = Effect.fn(
+	'exporter-staging.loadPreviousR2Index',
+)(function* (input: {
 	s3: DrBackupS3Client
 	day: string | null
 	label: BackupR2BucketLabel
 }) {
 	if (!input.day) return new Map<string, IncrementalR2IndexEntry>()
-	const manifestText = await input.s3.getText(sealedFullManifestKey(input.day))
+	const manifestText = yield* input.s3.getText(sealedFullManifestKey(input.day))
 	if (!manifestText) return new Map<string, IncrementalR2IndexEntry>()
-	try {
+	const tried4 = yield* Effect.gen(function* () {
 		const manifest = parseBackupFullManifest(
 			JSON.parse(manifestText.text) as unknown,
 		)
 		const file = manifest.payload.r2Indexes[input.label]
-		if (!file) return new Map<string, IncrementalR2IndexEntry>()
-		const index = await input.s3.getText(file.objectKey)
-		if (!index) return new Map<string, IncrementalR2IndexEntry>()
+		if (!file)
+			return {
+				done: true as const,
+				value: new Map<string, IncrementalR2IndexEntry>(),
+			}
+		const index = yield* input.s3.getText(file.objectKey)
+		if (!index)
+			return {
+				done: true as const,
+				value: new Map<string, IncrementalR2IndexEntry>(),
+			}
 		if (
 			new TextEncoder().encode(index.text).byteLength !== file.bytes ||
-			(await sha256Hex(index.text)) !== file.sha256
+			(yield* sha256Hex(index.text)) !== file.sha256
 		) {
-			return new Map<string, IncrementalR2IndexEntry>()
+			return {
+				done: true as const,
+				value: new Map<string, IncrementalR2IndexEntry>(),
+			}
 		}
-		return parseIncrementalR2Index(index.text)
-	} catch {
-		return new Map<string, IncrementalR2IndexEntry>()
-	}
-}
+		return { done: true as const, value: parseIncrementalR2Index(index.text) }
+	}).pipe(
+		recoverThrown(() =>
+			Effect.sync(() => {
+				return {
+					done: true as const,
+					value: new Map<string, IncrementalR2IndexEntry>(),
+				}
+			}),
+		),
+	)
+	return tried4.value
+})

@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -43,28 +45,36 @@ function createMemoryS3(seed: Record<string, string | Uint8Array> = {}) {
 		)
 	}
 	const client: DrBackupS3Client = {
-		async head(key) {
-			return {
-				exists: objects.has(key),
-				status: objects.has(key) ? 200 : 404,
-				etag: objects.has(key) ? '"etag"' : null,
-			}
+		head(key) {
+			return legacy('test.head', async () => {
+				return {
+					exists: objects.has(key),
+					status: objects.has(key) ? 200 : 404,
+					etag: objects.has(key) ? '"etag"' : null,
+				}
+			})
 		},
-		async getText(key) {
-			const bytes = objects.get(key)
-			return bytes
-				? { text: new TextDecoder().decode(bytes), etag: '"etag"' }
-				: null
+		getText(key) {
+			return legacy('test.getText', async () => {
+				const bytes = objects.get(key)
+				return bytes
+					? { text: new TextDecoder().decode(bytes), etag: '"etag"' }
+					: null
+			})
 		},
-		async getBytes(key) {
-			return objects.get(key) ?? null
+		getBytes(key) {
+			return legacy('test.getBytes', async () => {
+				return objects.get(key) ?? null
+			})
 		},
-		async put(key, body, _options?: DrBackupS3PutOptions) {
-			objects.set(
-				key,
-				typeof body === 'string' ? new TextEncoder().encode(body) : body,
-			)
-			return { etag: '"etag"' }
+		put(key, body, _options?: DrBackupS3PutOptions) {
+			return legacy('test.put', async () => {
+				objects.set(
+					key,
+					typeof body === 'string' ? new TextEncoder().encode(body) : body,
+				)
+				return { etag: '"etag"' }
+			})
 		},
 	}
 	return { client, objects }
@@ -150,14 +160,16 @@ test('dr-restore auth fails closed when secret is missing and rejects wrong bear
 			headers,
 			body: JSON.stringify({ day }),
 		})
-	expect((await handleDrRestoreRequest(request({}), {} as Env)).status).toBe(
-		503,
-	)
+	expect(
+		(await runEdge(handleDrRestoreRequest(request({}), {} as Env))).status,
+	).toBe(503)
 	expect(
 		(
-			await handleDrRestoreRequest(request({ Authorization: 'Bearer wrong' }), {
-				DR_RESTORE_SECRET: 'correct',
-			} as Env)
+			await runEdge(
+				handleDrRestoreRequest(request({ Authorization: 'Bearer wrong' }), {
+					DR_RESTORE_SECRET: 'correct',
+				} as Env),
+			)
 		).status,
 	).toBe(401)
 })
@@ -169,14 +181,14 @@ test('dr-restore restores storage, R2, and artifacts in chunked ticks', async ()
 		cleared: true,
 	})
 	const r2Bytes = new TextEncoder().encode('mime')
-	const r2Digest = await sha256Hex(r2Bytes)
+	const r2Digest = await runEdge(sha256Hex(r2Bytes))
 	const snapshot = JSON.stringify({ version: 1, files: { a: 'b' } })
-	const snapshotDigest = await sha256Hex(snapshot)
+	const snapshotDigest = await runEdge(sha256Hex(snapshot))
 	const s3 = createSealedS3({
 		storage: [
 			storageEntry({
 				bytes: dumpBody.length,
-				sha256: await sha256Hex(dumpBody),
+				sha256: await runEdge(sha256Hex(dumpBody)),
 			}),
 		],
 		dump: dumpBody,
@@ -195,17 +207,21 @@ test('dr-restore restores storage, R2, and artifacts in chunked ticks', async ()
 		},
 	} as unknown as Env
 
-	const first = await runDrRestoreTick({ env, day, timeBudgetMs: 0, s3 })
+	const first = await runEdge(
+		runDrRestoreTick({ env, day, timeBudgetMs: 0, s3 }),
+	)
 	expect(first.done).toBe(false)
 	expect(first.nextCursor).toBeTruthy()
 
-	const second = await runDrRestoreTick({
-		env,
-		day,
-		cursor: first.nextCursor,
-		timeBudgetMs: 60_000,
-		s3,
-	})
+	const second = await runEdge(
+		runDrRestoreTick({
+			env,
+			day,
+			cursor: first.nextCursor,
+			timeBudgetMs: 60_000,
+			s3,
+		}),
+	)
 	expect(second.done).toBe(true)
 	expect(storageMocks.importStorage).toHaveBeenCalledTimes(1)
 	expect(r2PutKeys).toEqual(['raw/1'])
@@ -218,7 +234,7 @@ test('dr-restore fails closed on a storage dump part without its predecessor', a
 			{
 				...storageEntry({
 					bytes: dumpBody.length,
-					sha256: await sha256Hex(dumpBody),
+					sha256: await runEdge(sha256Hex(dumpBody)),
 				}),
 				part: 1,
 				objectKey: stagingStorageDumpPartKey(day, identity, 'a'.repeat(64)),
@@ -226,7 +242,9 @@ test('dr-restore fails closed on a storage dump part without its predecessor', a
 		],
 	})
 	await expect(
-		runDrRestoreTick({ env: baseEnv(), day, timeBudgetMs: 60_000, s3 }),
+		runEdge(
+			runDrRestoreTick({ env: baseEnv(), day, timeBudgetMs: 60_000, s3 }),
+		),
 	).rejects.toThrow('does not follow part 0')
 	expect(storageMocks.importStorage).not.toHaveBeenCalled()
 })
@@ -267,12 +285,14 @@ test('dr-restore hard-fails closed on missing dumps, sha mismatches, and missing
 	})
 	for (const [message, sealed] of cases) {
 		await expect(
-			runDrRestoreTick({
-				env: baseEnv(),
-				day,
-				timeBudgetMs: 60_000,
-				s3: createSealedS3(sealed),
-			}),
+			runEdge(
+				runDrRestoreTick({
+					env: baseEnv(),
+					day,
+					timeBudgetMs: 60_000,
+					s3: createSealedS3(sealed),
+				}),
+			),
 		).rejects.toMatchObject({
 			name: MaintenanceFailureError.name,
 			message: expect.stringContaining(message),

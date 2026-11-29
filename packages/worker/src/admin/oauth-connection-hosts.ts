@@ -2,6 +2,9 @@
  * Which hosts each of an org's OAuth connections may be sent to, for support
  * checks. Metadata only: never a token, client id, or any other value.
  */
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { safeParseHost } from '@kody-internal/shared/url-hosts.ts'
 import { normalizeAllowedHosts } from '#mcp/secrets/allowed-hosts.ts'
 import {
@@ -27,28 +30,30 @@ type ConnectionRow = {
 }
 
 function parseHosts(json: string | null) {
-	try {
-		const parsed: unknown = JSON.parse(json ?? '[]')
-		return Array.isArray(parsed)
-			? normalizeAllowedHosts(
-					parsed.filter((value): value is string => typeof value === 'string'),
-				)
-			: []
-	} catch {
-		return []
-	}
+	const parsed = Result.try((): unknown => JSON.parse(json ?? '[]'))
+	if (Result.isFailure(parsed) || !Array.isArray(parsed.success)) return []
+	return normalizeAllowedHosts(
+		parsed.success.filter(
+			(value): value is string => typeof value === 'string',
+		),
+	)
 }
 
-export async function loadAdminOauthConnectionHosts(input: {
+export const loadAdminOauthConnectionHosts = Effect.fn(
+	'oauth-connection-hosts.loadAdminOauthConnectionHosts',
+)(function* (input: {
 	db: D1Database
 	target: AdminOrgTarget
 	provider?: string
 }) {
-	const org = await resolveAdminOrgTarget(input.db, input.target)
+	const org = yield* resolveAdminOrgTarget(input.db, input.target)
 	const provider = input.provider?.trim().toLowerCase() || null
-	const result = await input.db
-		.prepare(
-			`SELECT i.id AS id, i.name AS name,
+	const result = yield* d1(
+		'oauth-connection-hosts.loadAdminOauthConnectionHosts',
+		() =>
+			input.db
+				.prepare(
+					`SELECT i.id AS id, i.name AS name,
 				COALESCE(a.provider, p.provider, i.provider) AS provider,
 				CASE WHEN i.platform_app_slug IS NULL THEN 'user' ELSE 'platform' END AS lane,
 				COALESCE(a.token_url, p.token_url) AS token_url,
@@ -69,15 +74,16 @@ export async function loadAdminOauthConnectionHosts(input: {
 					OR lower(i.name) = ?)
 			ORDER BY i.name
 			LIMIT ?`,
-		)
-		.bind(
-			org.id,
-			provider,
-			provider,
-			provider,
-			adminOauthConnectionHostsMax + 1,
-		)
-		.all<ConnectionRow>()
+				)
+				.bind(
+					org.id,
+					provider,
+					provider,
+					provider,
+					adminOauthConnectionHostsMax + 1,
+				)
+				.all<ConnectionRow>(),
+	)
 	const rows = result.results ?? []
 	return {
 		org: { id: org.id, slug: org.slug },
@@ -97,4 +103,4 @@ export async function loadAdminOauthConnectionHosts(input: {
 		})),
 		truncated: rows.length > adminOauthConnectionHostsMax,
 	}
-}
+})

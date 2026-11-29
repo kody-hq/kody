@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -108,12 +109,14 @@ test('plan changes update plan and ladder and write both audits with the reason'
 	insertOrg(sqlite, { id: orgId, slug: 'plan-team', plan: 'free' })
 	addOwner(sqlite, orgId, ownerId)
 
-	const result = await setAdminOrgPlan({
-		...auditInput(env, audit),
-		target: { orgId },
-		plan: 'pro',
-		reason: 'Support approved a team plan.',
-	})
+	const result = await runEdge(
+		setAdminOrgPlan({
+			...auditInput(env, audit),
+			target: { orgId },
+			plan: 'pro',
+			reason: 'Support approved a team plan.',
+		}),
+	)
 
 	expect(result).toMatchObject({ previous: 'free', next: 'pro', changed: true })
 	expect(
@@ -145,12 +148,14 @@ test('plan changes update plan and ladder and write both audits with the reason'
 		reason: `org_id=${orgId};plan=pro;previous=free;reason=Support approved a team plan.`,
 	})
 	await expect(
-		setAdminOrgPlan({
-			...auditInput(env, audit),
-			target: { orgId },
-			plan: 'pro',
-			reason: 'No further plan change.',
-		}),
+		runEdge(
+			setAdminOrgPlan({
+				...auditInput(env, audit),
+				target: { orgId },
+				plan: 'pro',
+				reason: 'No further plan change.',
+			}),
+		),
 	).resolves.toMatchObject({ changed: false, previous: 'pro', next: 'pro' })
 	expect(
 		auditSqlite
@@ -178,20 +183,24 @@ test('plan changes require a reason and refuse deleted organizations', async () 
 		deletedAt: '2026-10-01T00:00:00.000Z',
 	})
 	await expect(
-		setAdminOrgPlan({
-			...auditInput(env, audit),
-			target: { orgId },
-			plan: 'max',
-			reason: '   ',
-		}),
+		runEdge(
+			setAdminOrgPlan({
+				...auditInput(env, audit),
+				target: { orgId },
+				plan: 'max',
+				reason: '   ',
+			}),
+		),
 	).rejects.toThrow('A reason is required.')
 	await expect(
-		setAdminOrgPlan({
-			...auditInput(env, audit),
-			target: { orgId },
-			plan: 'max',
-			reason: 'Support approved.',
-		}),
+		runEdge(
+			setAdminOrgPlan({
+				...auditInput(env, audit),
+				target: { orgId },
+				plan: 'max',
+				reason: 'Support approved.',
+			}),
+		),
 	).rejects.toThrow('Org not found.')
 })
 
@@ -208,12 +217,14 @@ test('paid-to-free downgrade blocks owners at the cap but allows one free org', 
 	addOwner(sqlite, paidOrg, atCapOwner)
 
 	await expect(
-		setAdminOrgPlan({
-			...auditInput(env, audit),
-			target: { orgId: paidOrg },
-			plan: 'free',
-			reason: 'Downgrade requested.',
-		}),
+		runEdge(
+			setAdminOrgPlan({
+				...auditInput(env, audit),
+				target: { orgId: paidOrg },
+				plan: 'free',
+				reason: 'Downgrade requested.',
+			}),
+		),
 	).rejects.toThrow(
 		'Downgrading this organization to free would give @cap-owner more than 2 free organizations. Make one of their organizations paid or delete one first.',
 	)
@@ -232,12 +243,14 @@ test('paid-to-free downgrade blocks owners at the cap but allows one free org', 
 	addOwner(sqlite, personalOrg, underCapOwner)
 	addOwner(sqlite, underCapPaid, underCapOwner)
 	await expect(
-		setAdminOrgPlan({
-			...auditInput(env, audit),
-			target: { orgId: underCapPaid },
-			plan: 'free',
-			reason: 'One free org already exists.',
-		}),
+		runEdge(
+			setAdminOrgPlan({
+				...auditInput(env, audit),
+				target: { orgId: underCapPaid },
+				plan: 'free',
+				reason: 'One free org already exists.',
+			}),
+		),
 	).resolves.toMatchObject({ previous: 'pro', next: 'free', changed: true })
 })
 
@@ -263,12 +276,14 @@ test('manual Pro downgrade stays allowed when Stripe keeps the org paid', async 
 	addOwner(sqlite, stripePaidOrg, ownerId)
 
 	await expect(
-		setAdminOrgPlan({
-			...auditInput(env, audit),
-			target: { orgId: stripePaidOrg },
-			plan: 'free',
-			reason: 'Stripe continues billing this team.',
-		}),
+		runEdge(
+			setAdminOrgPlan({
+				...auditInput(env, audit),
+				target: { orgId: stripePaidOrg },
+				plan: 'free',
+				reason: 'Stripe continues billing this team.',
+			}),
+		),
 	).resolves.toMatchObject({ previous: 'pro', next: 'free', changed: true })
 	expect(
 		sqlite.prepare(`SELECT plan FROM orgs WHERE id = ?`).get(stripePaidOrg),
@@ -287,27 +302,31 @@ test('atomic downgrade cap guard blocks a race without writing audits', async ()
 	addOwner(sqlite, firstPaid, ownerId)
 	addOwner(sqlite, secondPaid, ownerId)
 
-	await setAdminOrgPlan({
-		...auditInput(env, audit),
-		platformAudit: false,
-		target: { orgId: firstPaid },
-		plan: 'free',
-		reason: 'The first downgrade fits under the cap.',
-	})
+	await runEdge(
+		setAdminOrgPlan({
+			...auditInput(env, audit),
+			platformAudit: false,
+			target: { orgId: firstPaid },
+			plan: 'free',
+			reason: 'The first downgrade fits under the cap.',
+		}),
+	)
 
-	const guardedDowngrade = writeOrgManualPlan({
-		db: env.APP_DB,
-		orgId: secondPaid,
-		plan: 'free',
-		now,
-		orgWhereSuffix: freeOrgCapDowngradeGuardSql,
-		orgWhereValues: [MAX_FREE_ORGS_PER_USER],
-		audit,
-		auditEvent: {
-			action: 'admin_plan_set',
-			details: { previous: 'pro', next: 'free' },
-		},
-	})
+	const guardedDowngrade = runEdge(
+		writeOrgManualPlan({
+			db: env.APP_DB,
+			orgId: secondPaid,
+			plan: 'free',
+			now,
+			orgWhereSuffix: freeOrgCapDowngradeGuardSql,
+			orgWhereValues: [MAX_FREE_ORGS_PER_USER],
+			audit,
+			auditEvent: {
+				action: 'admin_plan_set',
+				details: { previous: 'pro', next: 'free' },
+			},
+		}),
+	)
 	await expect(guardedDowngrade).rejects.toBeInstanceOf(FreeOrgLimitError)
 	await expect(guardedDowngrade).rejects.toThrow(
 		'Downgrading this organization to free would give an Owner more than 2 free organizations. Make one of their organizations paid or delete one first.',
@@ -386,28 +405,34 @@ test('billing-only memberships and deleted owners do not block downgrades; upgra
 		)
 
 	await expect(
-		setAdminOrgPlan({
-			...auditInput(env, audit),
-			target: { orgId: billingTarget },
-			plan: 'free',
-			reason: 'Billing role does not count.',
-		}),
+		runEdge(
+			setAdminOrgPlan({
+				...auditInput(env, audit),
+				target: { orgId: billingTarget },
+				plan: 'free',
+				reason: 'Billing role does not count.',
+			}),
+		),
 	).resolves.toMatchObject({ changed: true })
 	await expect(
-		setAdminOrgPlan({
-			...auditInput(env, audit),
-			target: { orgId: deletedTarget },
-			plan: 'free',
-			reason: 'Deleted owner does not count.',
-		}),
+		runEdge(
+			setAdminOrgPlan({
+				...auditInput(env, audit),
+				target: { orgId: deletedTarget },
+				plan: 'free',
+				reason: 'Deleted owner does not count.',
+			}),
+		),
 	).resolves.toMatchObject({ changed: true })
 	await expect(
-		setAdminOrgPlan({
-			...auditInput(env, audit),
-			target: { orgId: upgradeTarget },
-			plan: 'pro',
-			reason: 'Upgrade is allowed.',
-		}),
+		runEdge(
+			setAdminOrgPlan({
+				...auditInput(env, audit),
+				target: { orgId: upgradeTarget },
+				plan: 'pro',
+				reason: 'Upgrade is allowed.',
+			}),
+		),
 	).resolves.toMatchObject({ changed: true })
 })
 
@@ -422,7 +447,7 @@ test('org credit grants are positive, reasoned, and written to both audit logs',
 		amountCents: 500,
 		reason: 'Approved one-time team credit.',
 	}
-	const result = await grantAdminCreditsToOrg(args)
+	const result = await runEdge(grantAdminCreditsToOrg(args))
 	expect(result).toMatchObject({ orgId, amountCents: 500, replayed: false })
 	expect(
 		sqlite
@@ -457,10 +482,10 @@ test('org credit grants are positive, reasoned, and written to both audit logs',
 		reason: `org_id=${orgId};amount_cents=500;entry_id=${result.entryId};reason=${args.reason}`,
 	})
 	await expect(
-		grantAdminCreditsToOrg({ ...args, amountCents: 0 }),
+		runEdge(grantAdminCreditsToOrg({ ...args, amountCents: 0 })),
 	).rejects.toThrow(/./)
 	await expect(
-		grantAdminCreditsToOrg({ ...args, reason: '  ' }),
+		runEdge(grantAdminCreditsToOrg({ ...args, reason: '  ' })),
 	).rejects.toThrow('A reason is required.')
 })
 
@@ -490,16 +515,18 @@ test('org credit grants with an idempotency key never grant twice', async () => 
 			.get(id)
 
 	const [first, concurrent] = await Promise.all([
-		grantAdminCreditsToOrg(args),
-		grantAdminCreditsToOrg(args),
+		runEdge(grantAdminCreditsToOrg(args)),
+		runEdge(grantAdminCreditsToOrg(args)),
 	])
 	expect([first.replayed, concurrent.replayed].sort()).toEqual([false, true])
 	expect(concurrent.entryId).toBe(first.entryId)
-	const retry = await grantAdminCreditsToOrg({
-		...args,
-		target: { org: 'idempotent-credit-team' },
-		reason: 'Retried after a timeout.',
-	})
+	const retry = await runEdge(
+		grantAdminCreditsToOrg({
+			...args,
+			target: { org: 'idempotent-credit-team' },
+			reason: 'Retried after a timeout.',
+		}),
+	)
 	expect(retry).toEqual({
 		orgId,
 		entryId: first.entryId,
@@ -523,23 +550,23 @@ test('org credit grants with an idempotency key never grant twice', async () => 
 	).toEqual({ count: 1 })
 
 	await expect(
-		grantAdminCreditsToOrg({ ...args, amountCents: 600 }),
+		runEdge(grantAdminCreditsToOrg({ ...args, amountCents: 600 })),
 	).rejects.toThrow(
 		'That idempotency key was already used for a different credit grant.',
 	)
 	await expect(
-		grantAdminCreditsToOrg({ ...args, target: { orgId: otherOrgId } }),
+		runEdge(grantAdminCreditsToOrg({ ...args, target: { orgId: otherOrgId } })),
 	).rejects.toThrow(
 		'That idempotency key was already used for a different credit grant.',
 	)
 	expect(ledger(otherOrgId)).toEqual([])
 	await expect(
-		grantAdminCreditsToOrg({ ...args, idempotencyKey: '  ' }),
+		runEdge(grantAdminCreditsToOrg({ ...args, idempotencyKey: '  ' })),
 	).rejects.toThrow('Idempotency key must be 1 to 200 characters.')
 
 	const unkeyed = { ...args, idempotencyKey: undefined }
-	const second = await grantAdminCreditsToOrg(unkeyed)
-	const third = await grantAdminCreditsToOrg(unkeyed)
+	const second = await runEdge(grantAdminCreditsToOrg(unkeyed))
+	const third = await runEdge(grantAdminCreditsToOrg(unkeyed))
 	expect([second.replayed, third.replayed]).toEqual([false, false])
 	expect(balance(orgId)).toEqual({ balance_micro_usd: 15_000_000 })
 })
@@ -556,13 +583,15 @@ test('org credit grant invalidates cached entitlement after funding the wallet',
 	await expect(
 		getCachedUserEntitlement(env.APP_DB, entitlementInput),
 	).resolves.toMatchObject({ creditWallet: 'empty' })
-	await grantAdminCreditsToOrg({
-		...auditInput(env, audit),
-		target: { orgId },
-		grantedBy: { stableUserId: adminId, email: 'admin@example.com' },
-		amountCents: 125,
-		reason: 'Fund the eligible team wallet.',
-	})
+	await runEdge(
+		grantAdminCreditsToOrg({
+			...auditInput(env, audit),
+			target: { orgId },
+			grantedBy: { stableUserId: adminId, email: 'admin@example.com' },
+			amountCents: 125,
+			reason: 'Fund the eligible team wallet.',
+		}),
+	)
 	await expect(
 		getCachedUserEntitlement(env.APP_DB, entitlementInput),
 	).resolves.toMatchObject({ creditWallet: 'funded' })
@@ -580,13 +609,15 @@ test('org credit grant and audit outbox roll back together when the audit batch 
 		END;
 	`)
 	await expect(
-		grantAdminCreditsToOrg({
-			...auditInput(env, audit),
-			target: { orgId },
-			grantedBy: { stableUserId: adminId, email: 'admin@example.com' },
-			amountCents: 500,
-			reason: 'Approved one-time team credit.',
-		}),
+		runEdge(
+			grantAdminCreditsToOrg({
+				...auditInput(env, audit),
+				target: { orgId },
+				grantedBy: { stableUserId: adminId, email: 'admin@example.com' },
+				amountCents: 500,
+				reason: 'Approved one-time team credit.',
+			}),
+		),
 	).rejects.toThrow('test org audit failure')
 	expect(
 		sqlite
@@ -610,12 +641,14 @@ test('org credit eligibility changes update the org and write both audits', asyn
 	const { sqlite, auditSqlite, env, audit } = createDb()
 	const orgId = testStableUserIdFromEmail('eligible-team@example.com')
 	insertOrg(sqlite, { id: orgId, slug: 'eligible-team', plan: 'pro' })
-	const result = await setAdminOrgCreditEligibility({
-		...auditInput(env, audit),
-		target: { orgId },
-		creditsEligible: true,
-		reason: 'Enable the approved team wallet.',
-	})
+	const result = await runEdge(
+		setAdminOrgCreditEligibility({
+			...auditInput(env, audit),
+			target: { orgId },
+			creditsEligible: true,
+			reason: 'Enable the approved team wallet.',
+		}),
+	)
 	expect(result).toMatchObject({
 		previous: false,
 		next: true,
@@ -644,23 +677,27 @@ test('org credit eligibility changes update the org and write both audits', asyn
 	).toEqual({
 		reason: `org_id=${orgId};credits_eligible=true;previous=false;reason=Enable the approved team wallet.`,
 	})
-	const cleared = await setAdminOrgCreditEligibility({
-		...auditInput(env, audit),
-		target: { orgId },
-		creditsEligible: false,
-		reason: 'Hold the team wallet.',
-	})
+	const cleared = await runEdge(
+		setAdminOrgCreditEligibility({
+			...auditInput(env, audit),
+			target: { orgId },
+			creditsEligible: false,
+			reason: 'Hold the team wallet.',
+		}),
+	)
 	expect(cleared).toMatchObject({
 		previous: true,
 		next: false,
 		changed: true,
 	})
-	const sameValue = await setAdminOrgCreditEligibility({
-		...auditInput(env, audit),
-		target: { orgId },
-		creditsEligible: false,
-		reason: 'Eligibility is already disabled.',
-	})
+	const sameValue = await runEdge(
+		setAdminOrgCreditEligibility({
+			...auditInput(env, audit),
+			target: { orgId },
+			creditsEligible: false,
+			reason: 'Eligibility is already disabled.',
+		}),
+	)
 	expect(sameValue).toMatchObject({
 		previous: false,
 		next: false,
@@ -699,12 +736,14 @@ test('comped seat changes write only the cap, are idempotent, and audit once', a
 	const before = sqlite.prepare(billingColumns).get(orgId)
 
 	await expect(
-		setAdminOrgCompedSeats({
-			...auditInput(env, audit),
-			target: { org: '@comp-team' },
-			compedSeats: 50,
-			reason: 'Comp 50 seats.',
-		}),
+		runEdge(
+			setAdminOrgCompedSeats({
+				...auditInput(env, audit),
+				target: { org: '@comp-team' },
+				compedSeats: 50,
+				reason: 'Comp 50 seats.',
+			}),
+		),
 	).resolves.toEqual({
 		orgId,
 		previous: null,
@@ -713,12 +752,14 @@ test('comped seat changes write only the cap, are idempotent, and audit once', a
 		liveSeats: 1,
 	})
 	await expect(
-		setAdminOrgCompedSeats({
-			...auditInput(env, audit),
-			target: { orgId },
-			compedSeats: 50,
-			reason: 'Repeat.',
-		}),
+		runEdge(
+			setAdminOrgCompedSeats({
+				...auditInput(env, audit),
+				target: { orgId },
+				compedSeats: 50,
+				reason: 'Repeat.',
+			}),
+		),
 	).resolves.toMatchObject({ previous: 50, next: 50, changed: false })
 
 	expect(
@@ -751,12 +792,14 @@ test('comped seat changes write only the cap, are idempotent, and audit once', a
 	])
 
 	await expect(
-		setAdminOrgCompedSeats({
-			...auditInput(env, audit),
-			target: { orgId },
-			compedSeats: null,
-			reason: 'Remove the cap.',
-		}),
+		runEdge(
+			setAdminOrgCompedSeats({
+				...auditInput(env, audit),
+				target: { orgId },
+				compedSeats: null,
+				reason: 'Remove the cap.',
+			}),
+		),
 	).resolves.toMatchObject({ previous: 50, next: null, changed: true })
 })
 
@@ -766,21 +809,25 @@ test('comped seat changes reject invalid counts, a missing reason, and deleted o
 	insertOrg(sqlite, { id: orgId, slug: 'comp-invalid', plan: 'pro' })
 	for (const compedSeats of [0, -1, 1.5, 100_001]) {
 		await expect(
-			setAdminOrgCompedSeats({
-				...auditInput(env, audit),
-				target: { orgId },
-				compedSeats,
-				reason: 'Bad count.',
-			}),
+			runEdge(
+				setAdminOrgCompedSeats({
+					...auditInput(env, audit),
+					target: { orgId },
+					compedSeats,
+					reason: 'Bad count.',
+				}),
+			),
 		).rejects.toThrow('Comped seats must be a whole number')
 	}
 	await expect(
-		setAdminOrgCompedSeats({
-			...auditInput(env, audit),
-			target: { orgId },
-			compedSeats: 5,
-			reason: '  ',
-		}),
+		runEdge(
+			setAdminOrgCompedSeats({
+				...auditInput(env, audit),
+				target: { orgId },
+				compedSeats: 5,
+				reason: '  ',
+			}),
+		),
 	).rejects.toThrow('reason')
 	const deletedId = testStableUserIdFromEmail('comp-deleted@example.com')
 	insertOrg(sqlite, {
@@ -790,12 +837,14 @@ test('comped seat changes reject invalid counts, a missing reason, and deleted o
 		deletedAt: '2026-02-01',
 	})
 	await expect(
-		setAdminOrgCompedSeats({
-			...auditInput(env, audit),
-			target: { orgId: deletedId },
-			compedSeats: 5,
-			reason: 'Deleted org.',
-		}),
+		runEdge(
+			setAdminOrgCompedSeats({
+				...auditInput(env, audit),
+				target: { orgId: deletedId },
+				compedSeats: 5,
+				reason: 'Deleted org.',
+			}),
+		),
 	).rejects.toThrow('not found')
 	expect(
 		sqlite.prepare(`SELECT comped_seats FROM orgs WHERE id = ?`).get(orgId),

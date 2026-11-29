@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { createD1JobsStore } from '@kody-internal/shared/jobs/store.ts'
@@ -129,40 +131,49 @@ function etagFor(bytes: Uint8Array) {
 function createMemoryS3() {
 	const objects = new Map<string, { bytes: Uint8Array; etag: string }>()
 	const client: DrBackupS3Client = {
-		async head(key) {
-			const entry = objects.get(key)
-			return entry
-				? { exists: true, status: 200, etag: entry.etag }
-				: { exists: false, status: 404, etag: null }
+		head(key) {
+			return legacy('test.head', async () => {
+				const entry = objects.get(key)
+				return entry
+					? { exists: true, status: 200, etag: entry.etag }
+					: { exists: false, status: 404, etag: null }
+			})
 		},
-		async getText(key) {
-			const entry = objects.get(key)
-			if (!entry) return null
-			return {
-				text: new TextDecoder().decode(entry.bytes),
-				etag: entry.etag,
-			}
+		getText(key) {
+			return legacy('test.getText', async () => {
+				const entry = objects.get(key)
+				if (!entry) return null
+				return {
+					text: new TextDecoder().decode(entry.bytes),
+					etag: entry.etag,
+				}
+			})
 		},
-		async getBytes(key) {
-			return objects.get(key)?.bytes ?? null
+		getBytes(key) {
+			return legacy('test.getBytes', async () => {
+				return objects.get(key)?.bytes ?? null
+			})
 		},
-		async put(key, body, options: DrBackupS3PutOptions = {}) {
-			const existing = objects.get(key)
-			if (options.ifNoneMatch === '*' && existing) {
-				throw new DrBackupPreconditionFailedError(key)
-			}
-			if (options.ifMatch) {
-				if (!existing || existing.etag !== options.ifMatch) {
+		put(key, body, options: DrBackupS3PutOptions = {}) {
+			return legacy('test.put', async () => {
+				const existing = objects.get(key)
+				if (options.ifNoneMatch === '*' && existing) {
 					throw new DrBackupPreconditionFailedError(key)
 				}
-			}
-			const bytes = typeof body === 'string' ? encode(body) : body
-			const etag = etagFor(bytes)
-			objects.set(key, { bytes, etag })
-			return { etag }
+				if (options.ifMatch) {
+					if (!existing || existing.etag !== options.ifMatch) {
+						throw new DrBackupPreconditionFailedError(key)
+					}
+				}
+				const bytes = typeof body === 'string' ? encode(body) : body
+				const etag = etagFor(bytes)
+				objects.set(key, { bytes, etag })
+				return { etag }
+			})
 		},
 	}
-	const readText = async (key: string) => (await client.getText(key))!.text
+	const readText = async (key: string) =>
+		(await runEdge(client.getText(key)))!.text
 	const readNdjson = async <Row = Record<string, unknown>>(key: string) =>
 		(await readText(key))
 			.trim()
@@ -183,11 +194,12 @@ function useBudgetClock(
 	const clock = { nowMs: 1_000_000 }
 	const dateNow = vi.spyOn(Date, 'now').mockImplementation(() => clock.nowMs)
 	const originalPut = client.put.bind(client)
-	client.put = async (key, body, options) => {
-		const result = await originalPut(key, body, options)
-		if (exhaustAfter(key, body)) clock.nowMs += 50_000
-		return result
-	}
+	client.put = (key, body, options) =>
+		legacy('test.fake', async () => {
+			const result = await runEdge(originalPut(key, body, options))
+			if (exhaustAfter(key, body)) clock.nowMs += 50_000
+			return result
+		})
 	return {
 		clock,
 		originalPut,
@@ -355,16 +367,20 @@ test('exporter progresses phases with mocked bindings and S3, writing summary la
 		),
 	).toEqual([false, true, true, false, true])
 	expect(
-		await runDrExportTick({
-			env: { DR_EXPORT_ENABLED: 'false' } as unknown as Env,
-			now: at('01:00'),
-		}),
+		await runEdge(
+			runDrExportTick({
+				env: { DR_EXPORT_ENABLED: 'false' } as unknown as Env,
+				now: at('01:00'),
+			}),
+		),
 	).toMatchObject({ skipped: true, reason: 'not-configured' })
 	expect(
-		await runDrExportTick({
-			env: { DR_EXPORT_ENABLED: 'true' } as unknown as Env,
-			now: at('00:26'),
-		}),
+		await runEdge(
+			runDrExportTick({
+				env: { DR_EXPORT_ENABLED: 'true' } as unknown as Env,
+				now: at('00:26'),
+			}),
+		),
 	).toMatchObject({ skipped: true, reason: 'outside-nightly-window' })
 
 	mockStorageEntries([{ key: 'alpha', value: { n: 1 } }])
@@ -390,8 +406,8 @@ test('exporter progresses phases with mocked bindings and S3, writing summary la
 	})
 	const { client, objects, readText, readNdjson } = createMemoryS3()
 	const blobBytes = encode('email-bytes')
-	const blobKey = backupBlobKey(await sha256Hex(blobBytes))
-	await client.put(blobKey, blobBytes)
+	const blobKey = backupBlobKey(await runEdge(sha256Hex(blobBytes)))
+	await runEdge(client.put(blobKey, blobBytes))
 	const headSpy = vi.spyOn(client, 'head')
 	const putSpy = vi.spyOn(client, 'put')
 	const kvSnapshot = JSON.stringify({ version: 1, files: { 'a.ts': 'x' } })
@@ -417,12 +433,14 @@ test('exporter progresses phases with mocked bindings and S3, writing summary la
 		}),
 	})
 
-	const first = await runDrExportTick({
-		env,
-		now: at('01:00'),
-		timeBudgetMs: 60_000,
-		s3: client,
-	})
+	const first = await runEdge(
+		runDrExportTick({
+			env,
+			now: at('01:00'),
+			timeBudgetMs: 60_000,
+			s3: client,
+		}),
+	)
 	expect(first).toMatchObject({
 		skipped: false,
 		summaryWritten: true,
@@ -432,7 +450,7 @@ test('exporter progresses phases with mocked bindings and S3, writing summary la
 	})
 	expect(first.blobsReused).toBeGreaterThanOrEqual(1)
 	const snapshotBlob = objects.get(
-		backupBlobKey(await sha256Hex(encode(kvSnapshot))),
+		backupBlobKey(await runEdge(sha256Hex(encode(kvSnapshot)))),
 	)
 	expect(snapshotBlob && new TextDecoder().decode(snapshotBlob.bytes)).toBe(
 		kvSnapshot,
@@ -450,7 +468,7 @@ test('exporter progresses phases with mocked bindings and S3, writing summary la
 			objectKey: mailboxDumpKey,
 			entryCount: 1,
 			bytes: byteLength(mailboxDump),
-			sha256: await sha256Hex(mailboxDump),
+			sha256: await runEdge(sha256Hex(mailboxDump)),
 		},
 	])
 
@@ -480,7 +498,7 @@ test('exporter progresses phases with mocked bindings and S3, writing summary la
 			objectKey: runLogDumpKey,
 			entryCount: 3,
 			bytes: byteLength(runLogDump),
-			sha256: await sha256Hex(runLogDump),
+			sha256: await runEdge(sha256Hex(runLogDump)),
 		},
 	])
 
@@ -504,12 +522,12 @@ test('exporter progresses phases with mocked bindings and S3, writing summary la
 	expect(summary.mailboxIndex).toEqual({
 		objectKey: stagingMailboxIndexKey(day),
 		bytes: byteLength(JSON.stringify(mailboxIndex)),
-		sha256: await sha256Hex(JSON.stringify(mailboxIndex)),
+		sha256: await runEdge(sha256Hex(JSON.stringify(mailboxIndex))),
 	})
 	expect(summary.runLogIndex).toEqual({
 		objectKey: stagingRunLogIndexKey(day),
 		bytes: byteLength(JSON.stringify(runLogIndex)),
-		sha256: await sha256Hex(JSON.stringify(runLogIndex)),
+		sha256: await runEdge(sha256Hex(JSON.stringify(runLogIndex))),
 	})
 	expect(summary.storageIndex.sha256).toMatch(/^[0-9a-f]{64}$/)
 	expect(summary.blobsWritten).toBeGreaterThanOrEqual(1)
@@ -524,12 +542,14 @@ test('exporter resumes from progress cursor across ticks when budget is exhauste
 	using budget = useBudgetClock(client, isStorageDump)
 	const env = createEnv({ APP_DB: twoJobsDb() })
 
-	const tick1 = await runDrExportTick({
-		env,
-		now: at('01:00'),
-		timeBudgetMs: 20_000,
-		s3: client,
-	})
+	const tick1 = await runEdge(
+		runDrExportTick({
+			env,
+			now: at('01:00'),
+			timeBudgetMs: 20_000,
+			s3: client,
+		}),
+	)
 	expect(tick1).toMatchObject({
 		timeBudgetExhausted: true,
 		summaryWritten: false,
@@ -547,12 +567,14 @@ test('exporter resumes from progress cursor across ticks when budget is exhauste
 	expect(progressAfterFirstTick.storagePendingEntries).toHaveLength(1)
 
 	budget.clock.nowMs = 1_000_000
-	const tick2 = await runDrExportTick({
-		env,
-		now: at('01:00'),
-		timeBudgetMs: 60_000,
-		s3: client,
-	})
+	const tick2 = await runEdge(
+		runDrExportTick({
+			env,
+			now: at('01:00'),
+			timeBudgetMs: 60_000,
+			s3: client,
+		}),
+	)
 	expect(tick2.summaryWritten).toBe(true)
 	// Tick 1 fetched both first pages in one wave but committed one before the
 	// budget ran out; the uncommitted page is refetched, never re-dumped.
@@ -568,24 +590,28 @@ test('nightly ticks prefer the oldest stranded day before today', async () => {
 	const { client } = createMemoryS3()
 	const env = createEnv()
 	const strandedDay = '2026-07-22'
-	await client.put(
-		`staging/${strandedDay}/exporter/progress.json`,
-		JSON.stringify(__testOnlyCreateInitialProgress(strandedDay, at('02:00'))),
+	await runEdge(
+		client.put(
+			`staging/${strandedDay}/exporter/progress.json`,
+			JSON.stringify(__testOnlyCreateInitialProgress(strandedDay, at('02:00'))),
+		),
 	)
 
-	const resumed = await runDrExportTick({
-		env,
-		now: at('02:00'),
-		timeBudgetMs: 60_000,
-		s3: client,
-	})
+	const resumed = await runEdge(
+		runDrExportTick({
+			env,
+			now: at('02:00'),
+			timeBudgetMs: 60_000,
+			s3: client,
+		}),
+	)
 	expect(resumed).toMatchObject({
 		day: strandedDay,
 		mode: 'nightly',
 		skipped: false,
 	})
 	expect(resumed.day).not.toBe(day)
-	const todayProgress = await client.getText(progressKey)
+	const todayProgress = await runEdge(client.getText(progressKey))
 	expect(todayProgress).not.toBeNull()
 	expect(
 		__testOnlyParseProgress(JSON.parse(todayProgress!.text)),
@@ -593,18 +619,20 @@ test('nightly ticks prefer the oldest stranded day before today', async () => {
 		day,
 		phase: 'mailbox',
 	})
-	expect(await client.getText(stagingSummaryKey(day))).toBeNull()
+	expect(await runEdge(client.getText(stagingSummaryKey(day)))).toBeNull()
 })
 
 test('nightly ticks target today when no stranded days exist', async () => {
 	const { client } = createMemoryS3()
 	const env = createEnv()
-	const result = await runDrExportTick({
-		env,
-		now: at('02:00'),
-		timeBudgetMs: 60_000,
-		s3: client,
-	})
+	const result = await runEdge(
+		runDrExportTick({
+			env,
+			now: at('02:00'),
+			timeBudgetMs: 60_000,
+			s3: client,
+		}),
+	)
 	expect(result).toMatchObject({
 		day,
 		mode: 'nightly',
@@ -619,26 +647,30 @@ test('daytime catch-up resumes a stranded previous day until its summary is writ
 	using budget = useBudgetClock(client, isStorageDump)
 	const env = createEnv({ APP_DB: twoJobsDb() })
 	const tick = (now: string) =>
+		runEdge(
+			runDrExportTick({
+				env,
+				now: new Date(now),
+				timeBudgetMs: 60_000,
+				s3: client,
+			}),
+		)
+
+	const nightly = await runEdge(
 		runDrExportTick({
 			env,
-			now: new Date(now),
-			timeBudgetMs: 60_000,
+			now: at('06:10'),
+			timeBudgetMs: 20_000,
 			s3: client,
-		})
-
-	const nightly = await runDrExportTick({
-		env,
-		now: at('06:10'),
-		timeBudgetMs: 20_000,
-		s3: client,
-	})
+		}),
+	)
 	expect(nightly).toMatchObject({
 		day,
 		mode: 'nightly',
 		timeBudgetExhausted: true,
 		summaryWritten: false,
 	})
-	expect(await client.getText(stagingSummaryKey(day))).toBeNull()
+	expect(await runEdge(client.getText(stagingSummaryKey(day)))).toBeNull()
 
 	// Outside the window, ticks off the catch-up cadence stay cheap skips.
 	budget.clock.nowMs = 1_000_000
@@ -671,15 +703,18 @@ test('catch-up prefers the oldest stranded day in the lookback', async () => {
 	// One day just outside the 14-day lookback, plus three days inside it.
 	const days = ['2026-07-08', '2026-07-21', '2026-07-22', '2026-07-23']
 	for (const staged of days) {
-		await client.put(
-			`staging/${staged}/exporter/progress.json`,
-			JSON.stringify(__testOnlyCreateInitialProgress(staged, now)),
+		await runEdge(
+			client.put(
+				`staging/${staged}/exporter/progress.json`,
+				JSON.stringify(__testOnlyCreateInitialProgress(staged, now)),
+			),
 		)
 	}
 	const sealedDays = async () => {
 		const sealed: Array<string> = []
 		for (const staged of days) {
-			if (await client.getText(stagingSummaryKey(staged))) sealed.push(staged)
+			if (await runEdge(client.getText(stagingSummaryKey(staged))))
+				sealed.push(staged)
 		}
 		return sealed
 	}
@@ -690,12 +725,14 @@ test('catch-up prefers the oldest stranded day in the lookback', async () => {
 		['12:10', '2026-07-23', ['2026-07-21', '2026-07-22', '2026-07-23']],
 	] as const) {
 		expect(
-			await runDrExportTick({
-				env,
-				now: at(time),
-				timeBudgetMs: 60_000,
-				s3: client,
-			}),
+			await runEdge(
+				runDrExportTick({
+					env,
+					now: at(time),
+					timeBudgetMs: 60_000,
+					s3: client,
+				}),
+			),
 		).toMatchObject({
 			day: expectedDay,
 			mode: 'catch-up',
@@ -712,27 +749,31 @@ test('catch-up honors an active progress lease and resumes after it expires', as
 	using budget = useBudgetClock(client, isStorageDump)
 	const env = createEnv({ APP_DB: twoJobsDb() })
 
-	await runDrExportTick({
-		env,
-		now: at('06:10'),
-		timeBudgetMs: 20_000,
-		s3: client,
-	})
+	await runEdge(
+		runDrExportTick({
+			env,
+			now: at('06:10'),
+			timeBudgetMs: 20_000,
+			s3: client,
+		}),
+	)
 
 	// Simulate another writer mid-tick: an unexpired lease on progress.
 	const stored = JSON.parse(await readText(progressKey))
 	stored.leaseId = 'another-writer'
 	stored.leaseExpiresAt = new Date(budget.clock.nowMs + 60_000).toISOString()
-	await budget.originalPut(progressKey, JSON.stringify(stored))
+	await runEdge(budget.originalPut(progressKey, JSON.stringify(stored)))
 
 	budget.clock.nowMs = 1_000_000
 	expect(
-		await runDrExportTick({
-			env,
-			now: new Date('2026-07-24T12:00:00.000Z'),
-			timeBudgetMs: 60_000,
-			s3: client,
-		}),
+		await runEdge(
+			runDrExportTick({
+				env,
+				now: new Date('2026-07-24T12:00:00.000Z'),
+				timeBudgetMs: 60_000,
+				s3: client,
+			}),
+		),
 	).toMatchObject({
 		day,
 		mode: 'catch-up',
@@ -743,12 +784,14 @@ test('catch-up honors an active progress lease and resumes after it expires', as
 	// Once the lease expires, catch-up takes over and finishes the day.
 	budget.clock.nowMs = 2_000_000
 	expect(
-		await runDrExportTick({
-			env,
-			now: new Date('2026-07-24T12:15:00.000Z'),
-			timeBudgetMs: 60_000,
-			s3: client,
-		}),
+		await runEdge(
+			runDrExportTick({
+				env,
+				now: new Date('2026-07-24T12:15:00.000Z'),
+				timeBudgetMs: 60_000,
+				s3: client,
+			}),
+		),
 	).toMatchObject({ day, mode: 'catch-up', summaryWritten: true })
 })
 
@@ -759,20 +802,24 @@ test('operator day override resumes one specific stranded day and rejects invali
 	const env = createEnv({ APP_DB: twoJobsDb() })
 	// Any daytime minute: the operator override ignores window and cadence.
 	const operatorTick = (target: string) =>
+		runEdge(
+			runDrExportTick({
+				env,
+				day: target,
+				now: new Date('2026-07-24T09:07:00.000Z'),
+				timeBudgetMs: 60_000,
+				s3: client,
+			}),
+		)
+
+	await runEdge(
 		runDrExportTick({
 			env,
-			day: target,
-			now: new Date('2026-07-24T09:07:00.000Z'),
-			timeBudgetMs: 60_000,
+			now: at('06:10'),
+			timeBudgetMs: 20_000,
 			s3: client,
-		})
-
-	await runDrExportTick({
-		env,
-		now: at('06:10'),
-		timeBudgetMs: 20_000,
-		s3: client,
-	})
+		}),
+	)
 	budget.clock.nowMs = 1_000_000
 
 	await expect(operatorTick('not-a-day')).rejects.toThrow(/invalid backup day/)
@@ -835,24 +882,28 @@ test('mailbox paging resumes without duplicate or missing rows', async () => {
 		RUN_LOG: {},
 	})
 
-	const tick1 = await runDrExportTick({
-		env,
-		now: at('01:00'),
-		timeBudgetMs: 20_000,
-		s3: client,
-	})
+	const tick1 = await runEdge(
+		runDrExportTick({
+			env,
+			now: at('01:00'),
+			timeBudgetMs: 20_000,
+			s3: client,
+		}),
+	)
 	expect(tick1).toMatchObject({
 		timeBudgetExhausted: true,
 		mailboxDumpsCompleted: 0,
 	})
 
 	budget.clock.nowMs = 1_000_000
-	const tick2 = await runDrExportTick({
-		env,
-		now: at('01:05'),
-		timeBudgetMs: 60_000,
-		s3: client,
-	})
+	const tick2 = await runEdge(
+		runDrExportTick({
+			env,
+			now: at('01:05'),
+			timeBudgetMs: 60_000,
+			s3: client,
+		}),
+	)
 	expect(tick2.summaryWritten).toBe(true)
 	expect(mailboxMocks.exportMailbox.mock.calls).toEqual([
 		[{ pageSize: 250, startAfter: null }],
@@ -883,10 +934,11 @@ test('empty mailbox owners share progress writes across a wave', async () => {
 	const { client, readText } = createMemoryS3()
 	let progressPuts = 0
 	const originalPut = client.put.bind(client)
-	client.put = async (key, body, options) => {
-		if (key.endsWith('/exporter/progress.json')) progressPuts += 1
-		return originalPut(key, body, options)
-	}
+	client.put = (key, body, options) =>
+		legacy('test.fake', async () => {
+			if (key.endsWith('/exporter/progress.json')) progressPuts += 1
+			return await runEdge(originalPut(key, body, options))
+		})
 	const env = createEnv({
 		APP_DB: createDb({
 			users: owners.map((ownerId) => ({ ownerId })),
@@ -895,12 +947,14 @@ test('empty mailbox owners share progress writes across a wave', async () => {
 		RUN_LOG: {},
 	})
 
-	const result = await runDrExportTick({
-		env,
-		now: at('01:00'),
-		timeBudgetMs: 60_000,
-		s3: client,
-	})
+	const result = await runEdge(
+		runDrExportTick({
+			env,
+			now: at('01:00'),
+			timeBudgetMs: 60_000,
+			s3: client,
+		}),
+	)
 	expect(result.summaryWritten).toBe(true)
 	expect(result.mailboxDumpsCompleted).toBe(owners.length)
 	expect(result.runLogDumpsCompleted).toBe(owners.length)
@@ -941,12 +995,14 @@ test('a failed owner read still keeps the successful pages from that wave', asyn
 	})
 
 	await expect(
-		runDrExportTick({
-			env,
-			now: at('01:00'),
-			timeBudgetMs: 60_000,
-			s3: client,
-		}),
+		runEdge(
+			runDrExportTick({
+				env,
+				now: at('01:00'),
+				timeBudgetMs: 60_000,
+				s3: client,
+			}),
+		),
 	).rejects.toThrow(/mailbox down/)
 	const progress = JSON.parse(await readText(progressKey)) as {
 		mailbox: { pendingEntries: Array<{ ownerId: string }> }
@@ -954,15 +1010,17 @@ test('a failed owner read still keeps the successful pages from that wave', asyn
 	expect(progress.mailbox.pendingEntries.map((entry) => entry.ownerId)).toEqual(
 		[owners[0]],
 	)
-	const leased = await client.getText(progressKey)
+	const leased = await runEdge(client.getText(progressKey))
 	const released = JSON.parse(leased!.text) as { leaseId: string | null }
 	released.leaseId = null
-	await client.put(
-		progressKey,
-		JSON.stringify({ ...released, leaseExpiresAt: null }),
-		{
-			ifMatch: leased!.etag ?? undefined,
-		},
+	await runEdge(
+		client.put(
+			progressKey,
+			JSON.stringify({ ...released, leaseExpiresAt: null }),
+			{
+				ifMatch: leased!.etag ?? undefined,
+			},
+		),
 	)
 
 	mailboxMocks.exportMailbox.mockResolvedValue({
@@ -970,12 +1028,14 @@ test('a failed owner read still keeps the successful pages from that wave', asyn
 		truncated: false,
 		nextStartAfter: null,
 	})
-	const resumed = await runDrExportTick({
-		env,
-		now: at('01:05'),
-		timeBudgetMs: 60_000,
-		s3: client,
-	})
+	const resumed = await runEdge(
+		runDrExportTick({
+			env,
+			now: at('01:05'),
+			timeBudgetMs: 60_000,
+			s3: client,
+		}),
+	)
 	expect(resumed.summaryWritten).toBe(true)
 	expect(mailboxMocks.exportMailbox).toHaveBeenCalledTimes(3)
 })
@@ -1013,12 +1073,14 @@ test('prefetched truncated mailbox pages are not read again in the same tick', a
 		RUN_LOG: {},
 	})
 
-	const result = await runDrExportTick({
-		env,
-		now: at('01:00'),
-		timeBudgetMs: 60_000,
-		s3: client,
-	})
+	const result = await runEdge(
+		runDrExportTick({
+			env,
+			now: at('01:00'),
+			timeBudgetMs: 60_000,
+			s3: client,
+		}),
+	)
 	expect(result.summaryWritten).toBe(true)
 	expect(calls).toEqual([null, null, 'message:page-1', 'message:page-1'])
 	for (const ownerId of owners) {
@@ -1066,12 +1128,14 @@ test('an in-progress mailbox dump resumes before a newly inserted earlier owner'
 		RUN_LOG: {},
 	})
 
-	const tick1 = await runDrExportTick({
-		env,
-		now: at('01:00'),
-		timeBudgetMs: 20_000,
-		s3: client,
-	})
+	const tick1 = await runEdge(
+		runDrExportTick({
+			env,
+			now: at('01:00'),
+			timeBudgetMs: 20_000,
+			s3: client,
+		}),
+	)
 	expect(tick1).toMatchObject({
 		timeBudgetExhausted: true,
 		mailboxDumpsCompleted: 0,
@@ -1079,12 +1143,14 @@ test('an in-progress mailbox dump resumes before a newly inserted earlier owner'
 
 	users.unshift({ ownerId: ownerIdFromStored('user-a') })
 	budget.clock.nowMs = 1_000_000
-	const tick2 = await runDrExportTick({
-		env,
-		now: at('01:05'),
-		timeBudgetMs: 200_000,
-		s3: client,
-	})
+	const tick2 = await runEdge(
+		runDrExportTick({
+			env,
+			now: at('01:05'),
+			timeBudgetMs: 200_000,
+			s3: client,
+		}),
+	)
 	expect(tick2.summaryWritten).toBe(true)
 	expect(calls[0]).toBeNull()
 	expect(calls[1]).toBe('message:page-1')
@@ -1107,12 +1173,14 @@ test('inventory drift between ticks neither duplicates nor skips storage dumps',
 	]
 	const env = createEnv({ APP_DB: createDb({ jobs }) })
 
-	const tick1 = await runDrExportTick({
-		env,
-		now: at('01:00'),
-		timeBudgetMs: 20_000,
-		s3: client,
-	})
+	const tick1 = await runEdge(
+		runDrExportTick({
+			env,
+			now: at('01:00'),
+			timeBudgetMs: 20_000,
+			s3: client,
+		}),
+	)
 	expect(tick1.storageDumpsCompleted).toBe(1)
 
 	// A job registers a new bucket mid-window that sorts BEFORE the
@@ -1121,12 +1189,14 @@ test('inventory drift between ticks neither duplicates nor skips storage dumps',
 	jobs.unshift({ userId: ownerIdFromStored('user-a'), storageId: 'job:1' })
 
 	budget.clock.nowMs = 1_000_000
-	const tick2 = await runDrExportTick({
-		env,
-		now: at('01:00'),
-		timeBudgetMs: 200_000,
-		s3: client,
-	})
+	const tick2 = await runEdge(
+		runDrExportTick({
+			env,
+			now: at('01:00'),
+			timeBudgetMs: 200_000,
+			s3: client,
+		}),
+	)
 	expect(tick2.summaryWritten).toBe(true)
 
 	const summary = JSON.parse(await readText(stagingSummaryKey(day)))
@@ -1150,12 +1220,14 @@ test('storage pages are byte-bounded and a single-page dump skips the chunk roun
 			jobs: [{ userId: ownerIdFromStored('user-a'), storageId: 'job:1' }],
 		}),
 	})
-	const result = await runDrExportTick({
-		env,
-		now: at('01:00'),
-		timeBudgetMs: 60_000,
-		s3: client,
-	})
+	const result = await runEdge(
+		runDrExportTick({
+			env,
+			now: at('01:00'),
+			timeBudgetMs: 60_000,
+			s3: client,
+		}),
+	)
 	expect(result.summaryWritten).toBe(true)
 	expect(storageMocks.exportStorage).toHaveBeenCalledWith(
 		expect.objectContaining({ maxBytes: drExportStoragePageMaxBytes }),
@@ -1180,7 +1252,14 @@ test('a storage identity whose serial attempts keep aborting is skipped', async 
 		}),
 	})
 	const tick = (minute: string) =>
-		runDrExportTick({ env, now: at(minute), timeBudgetMs: 60_000, s3: client })
+		runEdge(
+			runDrExportTick({
+				env,
+				now: at(minute),
+				timeBudgetMs: 60_000,
+				s3: client,
+			}),
+		)
 	await expect(tick('01:00')).rejects.toThrow('page too large')
 	const afterFirst = JSON.parse(await readText(progressKey))
 	const advancedAt = afterFirst.advancedAt
@@ -1196,14 +1275,14 @@ test('a storage identity whose serial attempts keep aborting is skipped', async 
 		// Expire the lease left by the failed tick.
 		const stored = JSON.parse(await readText(progressKey))
 		stored.leaseExpiresAt = new Date(0).toISOString()
-		await client.put(progressKey, JSON.stringify(stored))
+		await runEdge(client.put(progressKey, JSON.stringify(stored)))
 		await expect(tick('01:05')).rejects.toThrow('page too large')
 		// Lease-only persists do not count as the cursor advancing.
 		expect(JSON.parse(await readText(progressKey)).advancedAt).toBe(advancedAt)
 	}
 	const stored = JSON.parse(await readText(progressKey))
 	stored.leaseExpiresAt = new Date(0).toISOString()
-	await client.put(progressKey, JSON.stringify(stored))
+	await runEdge(client.put(progressKey, JSON.stringify(stored)))
 	const skipped = await tick('01:10')
 	expect(skipped.summaryWritten).toBe(true)
 	expect(JSON.parse(await readText(stagingSummaryKey(day))).warnings).toContain(
@@ -1273,14 +1352,18 @@ test.each(['mailbox', 'run-log'] as const)(
 			)
 		}
 		const { client, readText } = createMemoryS3()
-		const exported = await runDrExportTick({
-			env: createEnv({
-				APP_DB: createDb({ users: [{ ownerId: ownerIdFromStored('user-a') }] }),
+		const exported = await runEdge(
+			runDrExportTick({
+				env: createEnv({
+					APP_DB: createDb({
+						users: [{ ownerId: ownerIdFromStored('user-a') }],
+					}),
+				}),
+				now: at('01:00'),
+				timeBudgetMs: 60_000,
+				s3: client,
 			}),
-			now: at('01:00'),
-			timeBudgetMs: 60_000,
-			s3: client,
-		})
+		)
 		expect(exported.summaryWritten).toBe(true)
 		const index = JSON.parse(
 			await readText(
@@ -1337,12 +1420,14 @@ test('a storage dump over the buffer is exported in parts and restores whole', a
 		}),
 	})
 
-	const exported = await runDrExportTick({
-		env,
-		now: at('01:00'),
-		timeBudgetMs: 60_000,
-		s3: client,
-	})
+	const exported = await runEdge(
+		runDrExportTick({
+			env,
+			now: at('01:00'),
+			timeBudgetMs: 60_000,
+			s3: client,
+		}),
+	)
 	expect(exported.summaryWritten).toBe(true)
 	const index = JSON.parse(
 		await readText(stagingStorageIndexKey(day)),
@@ -1381,13 +1466,15 @@ test('a storage dump over the buffer is exported in parts and restores whole', a
 	)
 	let cursor: string | undefined
 	for (let tick = 0; tick < 10; tick += 1) {
-		const restored = await runDrRestoreTick({
-			env,
-			day,
-			cursor,
-			timeBudgetMs: 60_000,
-			s3: client,
-		})
+		const restored = await runEdge(
+			runDrRestoreTick({
+				env,
+				day,
+				cursor,
+				timeBudgetMs: 60_000,
+				s3: client,
+			}),
+		)
 		if (restored.done) break
 		cursor = restored.nextCursor ?? undefined
 	}
@@ -1408,18 +1495,19 @@ test('exporter aborts quietly when progress If-Match precondition fails', async 
 	const originalPut = client.put.bind(client)
 	let storageDumpWritten = false
 	let failedProgressAfterStorageDump = false
-	client.put = async (key, body, options) => {
-		if (isStorageDump(key)) storageDumpWritten = true
-		if (
-			key.includes('exporter/progress.json') &&
-			storageDumpWritten &&
-			!failedProgressAfterStorageDump
-		) {
-			failedProgressAfterStorageDump = true
-			throw new DrBackupPreconditionFailedError(key)
-		}
-		return originalPut(key, body, options)
-	}
+	client.put = (key, body, options) =>
+		legacy('test.fake', async () => {
+			if (isStorageDump(key)) storageDumpWritten = true
+			if (
+				key.includes('exporter/progress.json') &&
+				storageDumpWritten &&
+				!failedProgressAfterStorageDump
+			) {
+				failedProgressAfterStorageDump = true
+				throw new DrBackupPreconditionFailedError(key)
+			}
+			return await runEdge(originalPut(key, body, options))
+		})
 	using budget = useBudgetClock(client, () => false)
 	const env = createEnv({
 		APP_DB: createDb({
@@ -1428,12 +1516,14 @@ test('exporter aborts quietly when progress If-Match precondition fails', async 
 	})
 
 	expect(
-		await runDrExportTick({
-			env,
-			now: at('01:00'),
-			timeBudgetMs: 60_000,
-			s3: client,
-		}),
+		await runEdge(
+			runDrExportTick({
+				env,
+				now: at('01:00'),
+				timeBudgetMs: 60_000,
+				s3: client,
+			}),
+		),
 	).toMatchObject({ skipped: true, reason: 'progress-precondition-failed' })
 
 	// The failed tick wrote a complete immutable dump before losing
@@ -1442,12 +1532,14 @@ test('exporter aborts quietly when progress If-Match precondition fails', async 
 	// dump and finishes rather than conflicting forever.
 	storedValue = 2
 	budget.clock.nowMs += 3 * 60_000
-	const resumed = await runDrExportTick({
-		env,
-		now: at('01:05'),
-		timeBudgetMs: 60_000,
-		s3: client,
-	})
+	const resumed = await runEdge(
+		runDrExportTick({
+			env,
+			now: at('01:05'),
+			timeBudgetMs: 60_000,
+			s3: client,
+		}),
+	)
 	expect(resumed.summaryWritten).toBe(true)
 	const identity = encodeStorageIdentity('user-a', 'job:1')
 	expect(await readNdjson(stagingStorageDumpKey(day, identity))).toEqual([
@@ -1479,24 +1571,28 @@ test('R2 export does not duplicate index lines across budget interruptions', asy
 	})
 	const env = createEnv({ EMAIL_BLOBS: pagingR2 })
 
-	const tick1 = await runDrExportTick({
-		env,
-		now: at('01:00'),
-		timeBudgetMs: 20_000,
-		s3: client,
-	})
+	const tick1 = await runEdge(
+		runDrExportTick({
+			env,
+			now: at('01:00'),
+			timeBudgetMs: 20_000,
+			s3: client,
+		}),
+	)
 	expect(tick1).toMatchObject({
 		timeBudgetExhausted: true,
 		summaryWritten: false,
 	})
 
 	budget.clock.nowMs = 1_000_000
-	const tick2 = await runDrExportTick({
-		env,
-		now: at('01:00'),
-		timeBudgetMs: 60_000,
-		s3: client,
-	})
+	const tick2 = await runEdge(
+		runDrExportTick({
+			env,
+			now: at('01:00'),
+			timeBudgetMs: 60_000,
+			s3: client,
+		}),
+	)
 	expect(tick2.summaryWritten).toBe(true)
 	expect(listSpy.mock.calls.length).toBeGreaterThanOrEqual(2)
 	const index = await readNdjson<{ key: string }>(
@@ -1508,7 +1604,7 @@ test('R2 export does not duplicate index lines across budget interruptions', asy
 test('R2 export reuses unchanged objects from the latest sealed index', async () => {
 	const unchangedBytes = encode('unchanged')
 	const changedBytes = encode('changed-now')
-	const unchangedDigest = await sha256Hex(unchangedBytes)
+	const unchangedDigest = await runEdge(sha256Hex(unchangedBytes))
 	const uploaded = r2Uploaded.toISOString()
 	const previousIndexBody = [
 		{
@@ -1521,7 +1617,7 @@ test('R2 export reuses unchanged objects from the latest sealed index', async ()
 		{
 			key: 'changed',
 			size: changedBytes.byteLength,
-			sha256: await sha256Hex('changed-before'),
+			sha256: await runEdge(sha256Hex('changed-before')),
 			etag: 'etag-before',
 			uploaded,
 		},
@@ -1537,44 +1633,46 @@ test('R2 export reuses unchanged objects from the latest sealed index', async ()
 		sha256: sha.repeat(64),
 	})
 	const { client, readNdjson } = createMemoryS3()
-	await client.put(previousIndexKey, previousIndexBody)
-	await client.put(backupBlobKey(unchangedDigest), unchangedBytes)
-	await client.put(
-		sealedFullManifestKey(previousDay),
-		JSON.stringify({
-			schemaVersion: 3,
-			payload: {
+	await runEdge(client.put(previousIndexKey, previousIndexBody))
+	await runEdge(client.put(backupBlobKey(unchangedDigest), unchangedBytes))
+	await runEdge(
+		client.put(
+			sealedFullManifestKey(previousDay),
+			JSON.stringify({
 				schemaVersion: 3,
-				day: previousDay,
-				d1Paced: [
-					{
-						databaseId: '22222222-2222-4222-8222-222222222222',
-						databaseName: 'kody',
-						manifestKey: `daily/d1-paced/22222222-2222-4222-8222-222222222222/${previousDay}/manifest.json`,
-						manifestSha256: 'a'.repeat(64),
+				payload: {
+					schemaVersion: 3,
+					day: previousDay,
+					d1Paced: [
+						{
+							databaseId: '22222222-2222-4222-8222-222222222222',
+							databaseName: 'kody',
+							manifestKey: `daily/d1-paced/22222222-2222-4222-8222-222222222222/${previousDay}/manifest.json`,
+							manifestSha256: 'a'.repeat(64),
+						},
+					],
+					mailboxIndex: file(`${previousPrefix}mailbox-index.json`, 'd'),
+					runLogIndex: file(`${previousPrefix}run-log-index.json`, 'e'),
+					storageIndex: file(`${previousPrefix}storage-index.json`, 'b'),
+					r2Indexes: {
+						'email-blobs': {
+							objectKey: previousIndexKey,
+							bytes: byteLength(previousIndexBody),
+							sha256: await runEdge(sha256Hex(previousIndexBody)),
+						},
 					},
-				],
-				mailboxIndex: file(`${previousPrefix}mailbox-index.json`, 'd'),
-				runLogIndex: file(`${previousPrefix}run-log-index.json`, 'e'),
-				storageIndex: file(`${previousPrefix}storage-index.json`, 'b'),
-				r2Indexes: {
-					'email-blobs': {
-						objectKey: previousIndexKey,
-						bytes: byteLength(previousIndexBody),
-						sha256: await sha256Hex(previousIndexBody),
-					},
+					artifactsIndex: file(`${previousPrefix}artifacts-index.json`, 'c'),
+					sealedAt: '2026-07-22T06:30:00.000Z',
+					buildCommit: 'abcdef1',
+					signing: { algorithm: 'Ed25519', keyId: 'test-key' },
 				},
-				artifactsIndex: file(`${previousPrefix}artifacts-index.json`, 'c'),
-				sealedAt: '2026-07-22T06:30:00.000Z',
-				buildCommit: 'abcdef1',
-				signing: { algorithm: 'Ed25519', keyId: 'test-key' },
-			},
-			signature: {
-				algorithm: 'Ed25519',
-				keyId: 'test-key',
-				value: 'test-signature',
-			},
-		}),
+				signature: {
+					algorithm: 'Ed25519',
+					keyId: 'test-key',
+					value: 'test-signature',
+				},
+			}),
+		),
 	)
 	const emailBucket = createR2({
 		unchanged: unchangedBytes,
@@ -1583,12 +1681,14 @@ test('R2 export reuses unchanged objects from the latest sealed index', async ()
 	const get = vi.spyOn(emailBucket, 'get')
 	const env = createEnv({ EMAIL_BLOBS: emailBucket })
 
-	const result = await runDrExportTick({
-		env,
-		now: at('01:00'),
-		timeBudgetMs: 60_000,
-		s3: client,
-	})
+	const result = await runEdge(
+		runDrExportTick({
+			env,
+			now: at('01:00'),
+			timeBudgetMs: 60_000,
+			s3: client,
+		}),
+	)
 	expect(result.summaryWritten).toBe(true)
 	expect(get).toHaveBeenCalledTimes(1)
 	expect(get).toHaveBeenCalledWith('changed')
@@ -1596,7 +1696,7 @@ test('R2 export reuses unchanged objects from the latest sealed index', async ()
 		expect.objectContaining({ key: 'unchanged', sha256: unchangedDigest }),
 		expect.objectContaining({
 			key: 'changed',
-			sha256: await sha256Hex(changedBytes),
+			sha256: await runEdge(sha256Hex(changedBytes)),
 		}),
 	])
 })
@@ -1619,34 +1719,38 @@ test('artifact snapshots are settled in waves and only a new blob is buffered', 
 		// Every blob but one is already stored from an earlier night.
 		if (index === newIndex) continue
 		const bytes = encode(snapshotFor(index))
-		await client.put(backupBlobKey(await sha256Hex(bytes)), bytes)
+		await runEdge(
+			client.put(backupBlobKey(await runEdge(sha256Hex(bytes))), bytes),
+		)
 	}
 	const kv = createSnapshotKv(snapshots)
 	let headsInFlight = 0
 	let mostHeadsInFlight = 0
 	const originalHead = client.head.bind(client)
-	client.head = async (key) => {
-		headsInFlight += 1
-		mostHeadsInFlight = Math.max(mostHeadsInFlight, headsInFlight)
-		await new Promise((resolve) => setTimeout(resolve, 1))
-		try {
-			return await originalHead(key)
-		} finally {
-			headsInFlight -= 1
-		}
-	}
+	client.head = (key) =>
+		legacy('test.fake', async () => {
+			headsInFlight += 1
+			mostHeadsInFlight = Math.max(mostHeadsInFlight, headsInFlight)
+			await new Promise((resolve) => setTimeout(resolve, 1))
+			try {
+				return await runEdge(originalHead(key))
+			} finally {
+				headsInFlight -= 1
+			}
+		})
 	let artifactProgressPuts = 0
 	const originalPut = client.put.bind(client)
-	client.put = async (key, body, options) => {
-		if (
-			key === progressKey &&
-			typeof body === 'string' &&
-			(JSON.parse(body) as { phase: string }).phase === 'artifacts'
-		) {
-			artifactProgressPuts += 1
-		}
-		return originalPut(key, body, options)
-	}
+	client.put = (key, body, options) =>
+		legacy('test.fake', async () => {
+			if (
+				key === progressKey &&
+				typeof body === 'string' &&
+				(JSON.parse(body) as { phase: string }).phase === 'artifacts'
+			) {
+				artifactProgressPuts += 1
+			}
+			return await runEdge(originalPut(key, body, options))
+		})
 	const env = createEnv({
 		APP_DB: createDb({
 			artifacts: Array.from({ length: count }, (_, index) => ({
@@ -1662,12 +1766,14 @@ test('artifact snapshots are settled in waves and only a new blob is buffered', 
 		BUNDLE_ARTIFACTS_KV: kv,
 	})
 
-	const result = await runDrExportTick({
-		env,
-		now: at('01:00'),
-		timeBudgetMs: 60_000,
-		s3: client,
-	})
+	const result = await runEdge(
+		runDrExportTick({
+			env,
+			now: at('01:00'),
+			timeBudgetMs: 60_000,
+			s3: client,
+		}),
+	)
 
 	expect(result).toMatchObject({
 		summaryWritten: true,
@@ -1685,8 +1791,10 @@ test('artifact snapshots are settled in waves and only a new blob is buffered', 
 	expect(kv.reads.filter((read) => read.type === 'arrayBuffer')).toEqual([
 		{ key: kvKeyFor(newIndex), type: 'arrayBuffer' },
 	])
-	const newBlob = await client.getBytes(
-		backupBlobKey(await sha256Hex(encode(snapshotFor(newIndex)))),
+	const newBlob = await runEdge(
+		client.getBytes(
+			backupBlobKey(await runEdge(sha256Hex(encode(snapshotFor(newIndex))))),
+		),
 	)
 	expect(newBlob && new TextDecoder().decode(newBlob)).toBe(
 		snapshotFor(newIndex),
@@ -1699,7 +1807,7 @@ test('artifact snapshots are settled in waves and only a new blob is buffered', 
 		if (position === missingIndex || position === neverBundledIndex) continue
 		expectedEntries.push({
 			sourceId: `src-${pad(position)}`,
-			snapshotSha256: await sha256Hex(encode(snapshotFor(position))),
+			snapshotSha256: await runEdge(sha256Hex(encode(snapshotFor(position)))),
 		})
 	}
 	expect(
@@ -1754,12 +1862,14 @@ test('artifact export resumes at the next wave after the tick budget runs out', 
 				typeof body === 'string' &&
 				(JSON.parse(body) as { artifactsIndex: number }).artifactsIndex === 8,
 		)
-		const first = await runDrExportTick({
-			env,
-			now: at('01:00'),
-			timeBudgetMs: 45_000,
-			s3: client,
-		})
+		const first = await runEdge(
+			runDrExportTick({
+				env,
+				now: at('01:00'),
+				timeBudgetMs: 45_000,
+				s3: client,
+			}),
+		)
 		expect(first).toMatchObject({
 			phase: 'artifacts',
 			timeBudgetExhausted: true,
@@ -1767,12 +1877,14 @@ test('artifact export resumes at the next wave after the tick budget runs out', 
 			summaryWritten: false,
 		})
 	}
-	const second = await runDrExportTick({
-		env,
-		now: at('01:05'),
-		timeBudgetMs: 60_000,
-		s3: client,
-	})
+	const second = await runEdge(
+		runDrExportTick({
+			env,
+			now: at('01:05'),
+			timeBudgetMs: 60_000,
+			s3: client,
+		}),
+	)
 	expect(second).toMatchObject({ summaryWritten: true, artifactsProcessed: 12 })
 	const index = JSON.parse(await readText(stagingArtifactsIndexKey(day))) as {
 		entries: Array<{ sourceId: string }>
@@ -1788,10 +1900,12 @@ test('DR inventory includes registry storage and excludes deleting owners', asyn
 		{ userId: ownerIdFromStored('user-a'), storageId: 'exec:adhoc-only' },
 	])
 	const inventoryDb = createDb({})
-	const inventory = await listPlatformStorageInventory({
-		db: inventoryDb,
-		jobs: createD1JobsStore(inventoryDb),
-	})
+	const inventory = await runEdge(
+		listPlatformStorageInventory({
+			db: inventoryDb,
+			jobs: createD1JobsStore(inventoryDb),
+		}),
+	)
 	expect(
 		inventory.map(({ userId, storageId }) => ({ userId, storageId })),
 	).toEqual([
@@ -1804,9 +1918,11 @@ test('DR inventory includes registry storage and excludes deleting owners', asyn
 		}),
 		sql,
 	}))
-	const owners = await listPlatformOwnerInventory({
-		prepare,
-	} as unknown as D1Database)
+	const owners = await runEdge(
+		listPlatformOwnerInventory({
+			prepare,
+		} as unknown as D1Database),
+	)
 	expect(owners).toEqual(['active-owner'])
 	expect(prepare).toHaveBeenCalledWith(
 		expect.stringMatching(/FROM users\s+WHERE deleting_at IS NULL/),
@@ -1836,31 +1952,35 @@ test('a schema-v1 completion marker is conditionally upgraded after owner lanes 
 		bytes: 0,
 		sha256: sha.repeat(64),
 	})
-	await client.put(
-		stagingSummaryKey(day),
-		JSON.stringify({
-			schemaVersion: backupStagingLegacySchemaVersion,
-			day,
-			startedAt: `${day}T00:30:00.000Z`,
-			completedAt: `${day}T00:35:00.000Z`,
-			buildCommit: 'legacy-build',
-			storageIndex: file(stagingStorageIndexKey(day), 'a'),
-			r2Indexes: {},
-			artifactsIndex: file(stagingArtifactsIndexKey(day), 'b'),
-			blobsWritten: 0,
-			blobsReused: 0,
-			warnings: [],
-		}),
+	await runEdge(
+		client.put(
+			stagingSummaryKey(day),
+			JSON.stringify({
+				schemaVersion: backupStagingLegacySchemaVersion,
+				day,
+				startedAt: `${day}T00:30:00.000Z`,
+				completedAt: `${day}T00:35:00.000Z`,
+				buildCommit: 'legacy-build',
+				storageIndex: file(stagingStorageIndexKey(day), 'a'),
+				r2Indexes: {},
+				artifactsIndex: file(stagingArtifactsIndexKey(day), 'b'),
+				blobsWritten: 0,
+				blobsReused: 0,
+				warnings: [],
+			}),
+		),
 	)
-	const legacy = await client.getText(stagingSummaryKey(day))
+	const legacy = await runEdge(client.getText(stagingSummaryKey(day)))
 	const putSpy = vi.spyOn(client, 'put')
 
-	const result = await runDrExportTick({
-		env: createEnv(),
-		now: at('01:00'),
-		timeBudgetMs: 60_000,
-		s3: client,
-	})
+	const result = await runEdge(
+		runDrExportTick({
+			env: createEnv(),
+			now: at('01:00'),
+			timeBudgetMs: 60_000,
+			s3: client,
+		}),
+	)
 	expect(result.summaryWritten).toBe(true)
 	const upgraded = JSON.parse(await readText(stagingSummaryKey(day)))
 	expect(upgraded.schemaVersion).toBe(backupStagingSchemaVersion)
@@ -1877,31 +1997,35 @@ test('watchdog passes on a written summary and fails loudly on incomplete or str
 	const env = s3Env as unknown as Env
 	const now = at('06:15')
 	const watchdog = (client: DrBackupS3Client) =>
-		runDrExportWatchdogTick({ env, now, s3: client })
+		runEdge(runDrExportWatchdogTick({ env, now, s3: client }))
 
 	expect(
-		await runDrExportWatchdogTick({
-			env: { DR_EXPORT_ENABLED: 'false' } as unknown as Env,
-			now,
-		}),
+		await runEdge(
+			runDrExportWatchdogTick({
+				env: { DR_EXPORT_ENABLED: 'false' } as unknown as Env,
+				now,
+			}),
+		),
 	).toMatchObject({ skipped: true, reason: 'not-configured' })
 
 	// A previous day with neither progress nor summary (for example before DR
 	// enablement) is not stranded.
 	const complete = createMemoryS3()
-	await complete.client.put(stagingSummaryKey(day), '{}')
+	await runEdge(complete.client.put(stagingSummaryKey(day), '{}'))
 	expect(await watchdog(complete.client)).toMatchObject({
 		day,
 		summaryPresent: true,
 	})
 
 	const incomplete = createMemoryS3()
-	await incomplete.client.put(
-		progressKey,
-		JSON.stringify({
-			...__testOnlyCreateInitialProgress(day, at('00:30')),
-			phase: 'artifacts',
-		}),
+	await runEdge(
+		incomplete.client.put(
+			progressKey,
+			JSON.stringify({
+				...__testOnlyCreateInitialProgress(day, at('00:30')),
+				phase: 'artifacts',
+			}),
+		),
 	)
 	await expect(watchdog(incomplete.client)).rejects.toThrow(
 		/summary missing for 2026-07-23.*phase=artifacts/,
@@ -1916,9 +2040,11 @@ test('watchdog passes on a written summary and fails loudly on incomplete or str
 		advancedAt: new Date(now.getTime() - 5 * 60_000).toISOString(),
 		revision: 12,
 	}
-	await deferred.client.put(
-		'staging/2026-07-22/exporter/progress.json',
-		JSON.stringify(activeOlder),
+	await runEdge(
+		deferred.client.put(
+			'staging/2026-07-22/exporter/progress.json',
+			JSON.stringify(activeOlder),
+		),
 	)
 	expect(await watchdog(deferred.client)).toMatchObject({
 		day,
@@ -1930,14 +2056,16 @@ test('watchdog passes on a written summary and fails loudly on incomplete or str
 	// Still advancing, but the oldest stranded day is two UTC days behind.
 	// That pace loses to the calendar and must page even though a tick is moving.
 	const lagging = createMemoryS3()
-	await lagging.client.put(
-		'staging/2026-07-21/exporter/progress.json',
-		JSON.stringify({
-			...__testOnlyCreateInitialProgress('2026-07-21', at('00:30')),
-			leaseExpiresAt: null,
-			advancedAt: new Date(now.getTime() - 5 * 60_000).toISOString(),
-			revision: 20,
-		}),
+	await runEdge(
+		lagging.client.put(
+			'staging/2026-07-21/exporter/progress.json',
+			JSON.stringify({
+				...__testOnlyCreateInitialProgress('2026-07-21', at('00:30')),
+				leaseExpiresAt: null,
+				advancedAt: new Date(now.getTime() - 5 * 60_000).toISOString(),
+				revision: 20,
+			}),
+		),
 	)
 	await expect(watchdog(lagging.client)).rejects.toThrow(
 		/DR staging lag: oldest stranded day 2026-07-21 is 2 UTC days behind 2026-07-23/,
@@ -1951,9 +2079,11 @@ test('watchdog passes on a written summary and fails loudly on incomplete or str
 		advancedAt: new Date(now.getTime() - 3 * 60 * 60_000).toISOString(),
 		revision: 3,
 	}
-	await staleOlder.client.put(
-		'staging/2026-07-22/exporter/progress.json',
-		JSON.stringify(staleProgress),
+	await runEdge(
+		staleOlder.client.put(
+			'staging/2026-07-22/exporter/progress.json',
+			JSON.stringify(staleProgress),
+		),
 	)
 	await expect(watchdog(staleOlder.client)).rejects.toThrow(
 		/catch-up is stuck.*2026-07-22/,
@@ -1962,17 +2092,21 @@ test('watchdog passes on a written summary and fails loudly on incomplete or str
 	// Tonight finished, but earlier days are still progress-without-summary.
 	// The page lists oldest first — the same order catch-up resumes.
 	const stranded = createMemoryS3()
-	await stranded.client.put(stagingSummaryKey(day), '{}')
-	await stranded.client.put(
-		'staging/2026-07-22/exporter/progress.json',
-		JSON.stringify(staleProgress),
+	await runEdge(stranded.client.put(stagingSummaryKey(day), '{}'))
+	await runEdge(
+		stranded.client.put(
+			'staging/2026-07-22/exporter/progress.json',
+			JSON.stringify(staleProgress),
+		),
 	)
-	await stranded.client.put(
-		'staging/2026-07-21/exporter/progress.json',
-		JSON.stringify({
-			...staleProgress,
-			day: '2026-07-21',
-		}),
+	await runEdge(
+		stranded.client.put(
+			'staging/2026-07-21/exporter/progress.json',
+			JSON.stringify({
+				...staleProgress,
+				day: '2026-07-21',
+			}),
+		),
 	)
 	await expect(watchdog(stranded.client)).rejects.toThrow(
 		/catch-up is stuck.*2026-07-21, 2026-07-22/,

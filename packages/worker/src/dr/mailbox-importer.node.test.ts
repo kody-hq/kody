@@ -1,5 +1,9 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { generateKeyPairSync, sign as signBytes } from 'node:crypto'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import {
 	backupFullManifestSchemaVersion,
@@ -74,25 +78,33 @@ function createMemoryS3(seed: Record<string, string>) {
 		)
 	for (const [key, value] of Object.entries(seed)) put(key, value)
 	const client: DrBackupS3Client = {
-		async head(key) {
-			return {
-				exists: objects.has(key),
-				status: objects.has(key) ? 200 : 404,
-				etag: objects.has(key) ? '"etag"' : null,
-			}
+		head(key) {
+			return legacy('test.head', async () => {
+				return {
+					exists: objects.has(key),
+					status: objects.has(key) ? 200 : 404,
+					etag: objects.has(key) ? '"etag"' : null,
+				}
+			})
 		},
-		async getText(key) {
-			const bytes = objects.get(key)
-			return bytes
-				? { text: new TextDecoder().decode(bytes), etag: '"etag"' }
-				: null
+		getText(key) {
+			return legacy('test.getText', async () => {
+				const bytes = objects.get(key)
+				return bytes
+					? { text: new TextDecoder().decode(bytes), etag: '"etag"' }
+					: null
+			})
 		},
-		async getBytes(key) {
-			return objects.get(key) ?? null
+		getBytes(key) {
+			return legacy('test.getBytes', async () => {
+				return objects.get(key) ?? null
+			})
 		},
-		async put(key, body, _options?: DrBackupS3PutOptions) {
-			put(key, body)
-			return { etag: '"etag"' }
+		put(key, body, _options?: DrBackupS3PutOptions) {
+			return legacy('test.put', async () => {
+				put(key, body)
+				return { etag: '"etag"' }
+			})
 		},
 	}
 	return { client, objects }
@@ -128,7 +140,7 @@ async function createBackup(
 	const dump = lines.join('')
 	const parts = await Promise.all(
 		lines.map(async (line, part) => {
-			const sha256 = await sha256Hex(line)
+			const sha256 = await runEdge(sha256Hex(line))
 			return {
 				line,
 				entry: {
@@ -156,7 +168,7 @@ async function createBackup(
 						),
 						entryCount: 2,
 						bytes: new TextEncoder().encode(dump).byteLength,
-						sha256: await sha256Hex(dump),
+						sha256: await runEdge(sha256Hex(dump)),
 					},
 				],
 	}
@@ -170,7 +182,7 @@ async function createBackup(
 	const mailboxIndex = {
 		objectKey: `${prefix}mailbox-index.json`,
 		bytes: new TextEncoder().encode(indexBody).byteLength,
-		sha256: await sha256Hex(indexBody),
+		sha256: await runEdge(sha256Hex(indexBody)),
 	}
 	const keys = generateKeyPairSync('ed25519')
 	const keyId = 'node-test-key'
@@ -238,13 +250,15 @@ async function createBackup(
 		s3,
 		env,
 		tick(input: Partial<Parameters<typeof runMailboxImportTick>[0]> = {}) {
-			return runMailboxImportTick({
-				env,
-				day,
-				owners: [ownerId],
-				s3: s3.client,
-				...input,
-			})
+			return runEdge(
+				runMailboxImportTick({
+					env,
+					day,
+					owners: [ownerId],
+					s3: s3.client,
+					...input,
+				}),
+			)
 		},
 	}
 }
@@ -266,7 +280,11 @@ function resetMailboxMocks() {
 
 /** Lets the first `freeTicks` Date.now reads see t=0, then jumps past a 1ms budget. */
 function exhaustBudgetAfter(freeTicks: number) {
-	const now = vi.spyOn(Date, 'now')
+	const clock = Effect.runSync(Clock.clockWith(Effect.succeed))
+	const now = vi.spyOn(
+		Object.getPrototypeOf(clock) as Clock.Clock,
+		'currentTimeMillisUnsafe',
+	)
 	for (let index = 0; index < freeTicks; index += 1) now.mockReturnValueOnce(0)
 	now.mockReturnValue(2)
 	return { [Symbol.dispose]: () => now.mockRestore() }
@@ -282,23 +300,28 @@ test('mailbox import endpoint is secret-gated and replace needs exact confirmati
 	const configured = { DR_RESTORE_SECRET: 'correct' } as Env
 
 	expect(
-		(await handleMailboxImportRequest(request({}, {}), {} as Env)).status,
+		(await runEdge(handleMailboxImportRequest(request({}, {}), {} as Env)))
+			.status,
 	).toBe(503)
 	expect(
 		(
-			await handleMailboxImportRequest(
-				request({ Authorization: 'Bearer wrong' }, {}),
-				configured,
+			await runEdge(
+				handleMailboxImportRequest(
+					request({ Authorization: 'Bearer wrong' }, {}),
+					configured,
+				),
 			)
 		).status,
 	).toBe(401)
 
-	const unconfirmed = await handleMailboxImportRequest(
-		request(
-			{ Authorization: 'Bearer correct', 'Content-Type': 'application/json' },
-			{ conflictPolicy: 'replace', replaceConfirmation: 'almost' },
+	const unconfirmed = await runEdge(
+		handleMailboxImportRequest(
+			request(
+				{ Authorization: 'Bearer correct', 'Content-Type': 'application/json' },
+				{ conflictPolicy: 'replace', replaceConfirmation: 'almost' },
+			),
+			configured,
 		),
-		configured,
 	)
 	expect(unconfirmed.status).toBe(500)
 	expect(await unconfirmed.json()).toMatchObject({

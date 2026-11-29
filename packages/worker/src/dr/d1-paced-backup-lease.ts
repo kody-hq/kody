@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Clock from 'effect/Clock'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	acquireScheduledLaneLease,
 	releaseScheduledLaneLease,
@@ -25,8 +28,8 @@ export class D1PacedBackupLeaseLostError extends Error {
 
 export type D1PacedBackupLease = {
 	/** Extends the lease, or throws once another tick owns the lane. */
-	assertHeld: () => Promise<void>
-	release: () => Promise<void>
+	assertHeld: () => Effect.Effect<void, unknown>
+	release: () => Effect.Effect<void, unknown>
 }
 
 /**
@@ -35,30 +38,41 @@ export type D1PacedBackupLease = {
  * repeated rowids, which the next delta night turns into delete lines for
  * live rows. Returns null while another tick holds the lane.
  */
-export async function claimD1PacedBackupLease(
+export const claimD1PacedBackupLease = Effect.fn(
+	'd1-paced-backup-lease.claimD1PacedBackupLease',
+)(function* (
 	db: D1Database,
-): Promise<D1PacedBackupLease | null> {
+): Effect.fn.Return<D1PacedBackupLease | null, unknown> {
 	const holder = crypto.randomUUID()
-	const acquired = await acquireScheduledLaneLease(db, {
-		lane,
-		holder,
-		leaseMs: d1PacedBackupLeaseMs,
-		now: new Date(),
-	})
+	const clockMs = yield* Clock.currentTimeMillis
+	const acquired = yield* legacy('acquireScheduledLaneLease', () =>
+		acquireScheduledLaneLease(db, {
+			lane,
+			holder,
+			leaseMs: d1PacedBackupLeaseMs,
+			now: new Date(clockMs),
+		}),
+	)
 	if (!acquired) return null
 	return {
-		async assertHeld() {
-			const renewed = await renewScheduledLaneLease(db, {
-				lane,
-				holder,
-				leaseMs: d1PacedBackupLeaseMs,
-				now: new Date(),
-			})
-			if (!renewed) throw new D1PacedBackupLeaseLostError()
-		},
-		release: () => releaseScheduledLaneLease(db, { lane, holder }),
+		assertHeld: Effect.fnUntraced(function* () {
+			const nowMs = yield* Clock.currentTimeMillis
+			const renewed = yield* legacy('renewScheduledLaneLease', () =>
+				renewScheduledLaneLease(db, {
+					lane,
+					holder,
+					leaseMs: d1PacedBackupLeaseMs,
+					now: new Date(nowMs),
+				}),
+			)
+			if (!renewed) return yield* Effect.fail(new D1PacedBackupLeaseLostError())
+		}),
+		release: () =>
+			legacy('releaseScheduledLaneLease', () =>
+				releaseScheduledLaneLease(db, { lane, holder }),
+			),
 	}
-}
+})
 
 /** Every put checks the lease first, so a stale tick cannot write. */
 export function guardDrBackupS3Writes(
@@ -69,9 +83,7 @@ export function guardDrBackupS3Writes(
 		head: (key) => s3.head(key),
 		getText: (key) => s3.getText(key),
 		getBytes: (key) => s3.getBytes(key),
-		async put(key, body, options) {
-			await lease.assertHeld()
-			return s3.put(key, body, options)
-		},
+		put: (key, body, options) =>
+			Effect.andThen(lease.assertHeld(), s3.put(key, body, options)),
 	}
 }
