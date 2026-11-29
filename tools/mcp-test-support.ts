@@ -1,4 +1,5 @@
 import { createPasswordHash } from '@kody-internal/shared/password-hash.ts'
+import * as Effect from 'effect/Effect'
 import { randomUUID } from 'node:crypto'
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import type { CallToolRequest } from '@modelcontextprotocol/sdk/types.js'
@@ -293,7 +294,9 @@ WHERE u.email = ? AND r.name = ?`,
 }
 
 async function seedMcpTestUser(db: D1Database, user: TestUser) {
-	const passwordHash = await createPasswordHash(user.password)
+	const passwordHash = await Effect.runPromise(
+		createPasswordHash(user.password),
+	)
 	await db
 		.prepare(
 			`INSERT INTO users (

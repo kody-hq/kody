@@ -1,4 +1,6 @@
+// effect-edge: auxiliary jobs service Workers RPC
 import { WorkerEntrypoint } from 'cloudflare:workers'
+import { runEdge } from '../packages/shared/src/effect/edge.ts'
 import {
 	createD1JobsStore,
 	type JobsStore,
@@ -102,7 +104,7 @@ class JobsService extends WorkerEntrypoint<StubEnv> {
 
 	async purgeUser(input: { userId: string }) {
 		await ensureSchema(this.env.JOBS_DB)
-		await createD1JobsStore(this.env.JOBS_DB).purgeUserJobsData(input)
+		await runEdge(createD1JobsStore(this.env.JOBS_DB).purgeUserJobsData(input))
 		return { ok: true as const, userId: input.userId, purged: true }
 	}
 }
@@ -113,7 +115,7 @@ for (const name of storeMethodNames) {
 			const env = (this as unknown as { env: StubEnv }).env
 			await ensureSchema(env.JOBS_DB)
 			const store = createD1JobsStore(env.JOBS_DB)
-			return await (store[name] as (input: never) => Promise<unknown>)(input)
+			return await runEdge(store[name](input))
 		},
 		writable: true,
 		configurable: true,

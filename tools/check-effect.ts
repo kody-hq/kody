@@ -160,7 +160,7 @@ for (const file of files) {
 			}
 			if (
 				ts.isPropertyAccessExpression(expression) &&
-				/^runPromise/u.test(expression.name.text) &&
+				expression.name.text.startsWith('runPromise') &&
 				!(
 					ts.isIdentifier(expression.expression) &&
 					expression.expression.text === 'Effect'
@@ -213,21 +213,28 @@ for (const file of files) {
 	visit(sourceFile)
 }
 
-const safetyFiles = [
-	...new Set(
-		[
-			'packages/**/*.ts',
-			'packages/**/*.tsx',
-			'packages/**/*.mts',
-			'packages/**/*.cts',
-			'packages/**/*.js',
-			'packages/**/*.jsx',
-			'packages/**/*.mjs',
-			'packages/**/*.cjs',
-		].flatMap(matches),
-	),
-]
-	.filter((file) => !file.includes('/node_modules/'))
+const safetyFiles = (
+	requestedFiles
+		? [...requestedFiles]
+		: [
+				...new Set(
+					[
+						'packages/**/*.ts',
+						'packages/**/*.tsx',
+						'packages/**/*.mts',
+						'packages/**/*.cts',
+						'packages/**/*.js',
+						'packages/**/*.jsx',
+						'packages/**/*.mjs',
+						'packages/**/*.cjs',
+					].flatMap(matches),
+				),
+			]
+)
+	.filter((file) => /\.(?:[cm]?[jt]sx?)$/u.test(file))
+	.filter(
+		(file) => !file.includes('/node_modules/') && !file.includes('/dist/'),
+	)
 	.sort()
 const safetyFindings: Array<{
 	file: string
@@ -263,6 +270,9 @@ const safetyOptionsForPackage = (
 	packageName: string,
 ): ts.CompilerOptions | null => {
 	const candidates = [
+		...(packageName === 'tools'
+			? [path.join(root, 'tsconfig-tools-typecheck.json')]
+			: []),
 		path.join(root, 'packages', packageName, 'tsconfig-effect.json'),
 		path.join(root, 'packages', packageName, 'tsconfig.json'),
 		workerEffectConfig,
@@ -274,14 +284,18 @@ const safetyOptionsForPackage = (
 		return null
 	}
 	if (!safetyOptionsByConfig.has(config)) {
-		const parsed = ts.getParsedCommandLineOfConfigFile(config, {}, {
-			...ts.sys,
-			onUnRecoverableConfigFileDiagnostic(diagnostic) {
-				console.error(
-					`Safety scan config: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')}`,
-				)
+		const parsed = ts.getParsedCommandLineOfConfigFile(
+			config,
+			{},
+			{
+				...ts.sys,
+				onUnRecoverableConfigFileDiagnostic(diagnostic) {
+					console.error(
+						`Safety scan config: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')}`,
+					)
+				},
 			},
-		})
+		)
 		safetyOptionsByConfig.set(config, parsed?.options ?? null)
 		if (!parsed) safetyScanFailed = true
 	}
@@ -301,7 +315,8 @@ const safetyOptionsForPackage = (
 const safetyFilesByPackage = new Map<string, Array<string>>()
 for (const file of safetyFiles) {
 	if (/\.d\.[cm]?ts$/u.test(file)) continue
-	const packageName = file.split(path.sep)[1]
+	const [directory, name] = file.split(path.sep)
+	const packageName = directory === 'packages' ? name : 'tools'
 	if (!packageName) continue
 	const packageFiles = safetyFilesByPackage.get(packageName) ?? []
 	packageFiles.push(file)
@@ -317,10 +332,7 @@ const scanSafetyGroup = (
 		options,
 	})
 	const safetyChecker = safetyProgram.getTypeChecker()
-	const isEffectType = (
-		type: ts.Type,
-		seen = new Set<ts.Type>(),
-	): boolean => {
+	const isEffectType = (type: ts.Type, seen = new Set<ts.Type>()): boolean => {
 		if (seen.has(type)) return false
 		seen.add(type)
 		if (type.isUnionOrIntersection()) {
@@ -351,18 +363,13 @@ const scanSafetyGroup = (
 		}
 		return safetyChecker.getPropertyOfType(type, 'then') !== undefined
 	}
-	const isVoidType = (
-		type: ts.Type,
-		seen = new Set<ts.Type>(),
-	): boolean => {
+	const isVoidType = (type: ts.Type, seen = new Set<ts.Type>()): boolean => {
 		if (seen.has(type)) return false
 		seen.add(type)
 		if (type.isUnionOrIntersection()) {
 			return type.types.some((member) => isVoidType(member, seen))
 		}
-		return Boolean(
-			type.flags & (ts.TypeFlags.Void | ts.TypeFlags.Undefined),
-		)
+		return Boolean(type.flags & (ts.TypeFlags.Void | ts.TypeFlags.Undefined))
 	}
 	const callbackReturnTypes = (type: ts.Type) =>
 		safetyChecker
@@ -370,7 +377,9 @@ const scanSafetyGroup = (
 			.map((signature) => signature.getReturnType())
 	const callbackExpectsPromiseOrVoid = (type: ts.Type) =>
 		callbackReturnTypes(type).some(
-			(returnType) => isPromiseLikeType(returnType) || isVoidType(returnType),
+			(returnType) =>
+				!isEffectType(returnType) &&
+				(isPromiseLikeType(returnType) || isVoidType(returnType)),
 		)
 	const checkCallbackBody = (
 		file: string,
@@ -421,9 +430,7 @@ const scanSafetyGroup = (
 		ts.isPropertyAccessExpression(node.expression) &&
 		ts.isIdentifier(node.expression.expression) &&
 		node.expression.expression.text === 'Promise' &&
-		['all', 'allSettled', 'race', 'any'].includes(
-			node.expression.name.text,
-		)
+		['all', 'allSettled', 'race', 'any'].includes(node.expression.name.text)
 
 	for (const file of filesInGroup) {
 		const sourceFile = safetyProgram.getSourceFile(path.join(root, file))
@@ -452,10 +459,7 @@ const scanSafetyGroup = (
 			) {
 				reportSafety(file, sourceFile, node.expression, 'voided Effect')
 			}
-			if (
-				ts.isArrowFunction(node) ||
-				ts.isFunctionExpression(node)
-			) {
+			if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
 				const contextualType = safetyChecker.getContextualType(node)
 				if (contextualType) {
 					checkCallbackBody(file, sourceFile, node, contextualType)
@@ -468,16 +472,18 @@ const scanSafetyGroup = (
 						? argument.expression
 						: argument
 					const argumentType = safetyChecker.getTypeAtLocation(expression)
-					const parameter = signature?.getParameters()[
-						Math.min(index, (signature?.getParameters().length ?? 1) - 1)
-					]
+					const parameter =
+						signature?.getParameters()[
+							Math.min(index, (signature?.getParameters().length ?? 1) - 1)
+						]
 					const expectedType = parameter
 						? safetyChecker.getTypeOfSymbolAtLocation(parameter, node)
 						: undefined
 					if (
 						isEffectType(argumentType) &&
 						(expectedType
-							? isPromiseLikeType(expectedType) || isVoidType(expectedType)
+							? !isEffectType(expectedType) &&
+								(isPromiseLikeType(expectedType) || isVoidType(expectedType))
 							: false)
 					) {
 						reportSafety(
@@ -489,9 +495,7 @@ const scanSafetyGroup = (
 					}
 					if (
 						isPromiseCombinator(node) &&
-						isEffectType(
-							iterableElementType(argumentType) ?? argumentType,
-						)
+						isEffectType(iterableElementType(argumentType) ?? argumentType)
 					) {
 						reportSafety(
 							file,
@@ -505,21 +509,14 @@ const scanSafetyGroup = (
 						(ts.isArrowFunction(expression) ||
 							ts.isFunctionExpression(expression))
 					) {
-						checkCallbackBody(
-							file,
-							sourceFile,
-							expression,
-							expectedType,
-						)
+						checkCallbackBody(file, sourceFile, expression, expectedType)
 					}
 					if (expectedType && callbackExpectsPromiseOrVoid(expectedType)) {
 						const actualType = safetyChecker.getTypeAtLocation(expression)
 						if (
 							!ts.isArrowFunction(expression) &&
 							!ts.isFunctionExpression(expression) &&
-							callbackReturnTypes(actualType).some((type) =>
-								isEffectType(type),
-							)
+							callbackReturnTypes(actualType).some((type) => isEffectType(type))
 						) {
 							reportSafety(
 								file,

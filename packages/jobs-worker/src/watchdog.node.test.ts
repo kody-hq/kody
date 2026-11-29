@@ -27,9 +27,15 @@ vi.mock('@kody-internal/shared/jobs/repo.ts', async (importOriginal) => {
 	return {
 		...actual,
 		listSilentlyOverdueJobRowsPage: (...args: Array<unknown>) =>
-			mocks.listOverdue(...args),
+			Effect.tryPromise({
+				try: () => mocks.listOverdue(...args),
+				catch: (error) => error,
+			}),
 		listStuckSkippedJobRowsPage: (...args: Array<unknown>) =>
-			mocks.listStuck(...args),
+			Effect.tryPromise({
+				try: () => mocks.listStuck(...args),
+				catch: (error) => error,
+			}),
 	}
 })
 

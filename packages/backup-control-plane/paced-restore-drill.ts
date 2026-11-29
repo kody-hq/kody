@@ -5,6 +5,7 @@
  * never writes to a production database.
  */
 import { loadSealedPacedD1Manifest } from '@kody-internal/shared/backup-d1-paced-read.ts'
+import * as Effect from 'effect/Effect'
 
 import {
 	BackupError,
@@ -79,45 +80,46 @@ function pacedDrillProgressKey(day: string, runId: string): string {
 	return `staging/${day}/d1-paced/isolated-restore-drill/${runId}.json`
 }
 
-async function isPacedDaySealed(
-	env: BackupEnvironment,
-	day: string,
-): Promise<boolean> {
-	const reader = bucketReader(env.BACKUP_BUCKET)
-	const sealed = await Promise.all(
-		pacedSourceDatabases(env).map((source) =>
-			loadSealedPacedD1Manifest({ reader, source, day }),
-		),
-	)
-	return sealed.every((night) => night !== null)
-}
+const isPacedDaySealed = Effect.fn('pacedRestoreDrill.isPacedDaySealed')(
+	function* (env: BackupEnvironment, day: string) {
+		const reader = bucketReader(env.BACKUP_BUCKET)
+		const sealed = yield* Effect.forEach(
+			pacedSourceDatabases(env),
+			(source) => loadSealedPacedD1Manifest({ reader, source, day }),
+			{ concurrency: 'unbounded' },
+		)
+		return sealed.every((night) => night !== null)
+	},
+)
 
 /** Most recent day, up to a week back, sealed by every paced source. */
-export async function latestPacedSealedDay(
-	env: BackupEnvironment,
-	now: Date,
-): Promise<string> {
+export const latestPacedSealedDay = Effect.fn(
+	'pacedRestoreDrill.latestPacedSealedDay',
+)(function* (env: BackupEnvironment, now: Date) {
 	for (let back = 0; back <= 7; back += 1) {
 		const day = utcDay(new Date(now.getTime() - back * 86_400_000))
-		if (await isPacedDaySealed(env, day)) return day
+		if (yield* isPacedDaySealed(env, day)) return day
 	}
-	throw new BackupError(
-		'paced-drill-seal-missing',
-		'no day in the last week has sealed paced manifests for every source',
+	return yield* Effect.fail(
+		new BackupError(
+			'paced-drill-seal-missing',
+			'no day in the last week has sealed paced manifests for every source',
+		),
 	)
-}
+})
 
 /** An operator-chosen drill day, refused unless every paced source sealed it. */
-export async function requirePacedSealedDay(
-	env: BackupEnvironment,
-	day: string,
-): Promise<string> {
-	if (await isPacedDaySealed(env, day)) return day
-	throw new BackupError(
-		'paced-drill-seal-missing',
-		`${day} has no sealed paced manifest for every source`,
+export const requirePacedSealedDay = Effect.fn(
+	'pacedRestoreDrill.requirePacedSealedDay',
+)(function* (env: BackupEnvironment, day: string) {
+	if (yield* isPacedDaySealed(env, day)) return day
+	return yield* Effect.fail(
+		new BackupError(
+			'paced-drill-seal-missing',
+			`${day} has no sealed paced manifest for every source`,
+		),
 	)
-}
+})
 
 export async function readPacedDrillProgress(
 	env: BackupEnvironment,

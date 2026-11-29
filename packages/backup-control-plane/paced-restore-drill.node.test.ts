@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
+import * as Effect from 'effect/Effect'
 
 import { expect, test, vi } from 'vitest'
 
@@ -74,7 +75,7 @@ function fakeDrillD1() {
 }
 
 async function drillEnv(tamper?: (objects: Map<string, string>) => void) {
-	const { objects } = await buildSealedPacedChain()
+	const { objects } = await Effect.runPromise(buildSealedPacedChain())
 	tamper?.(objects)
 	const bucket = new MemoryBucket()
 	for (const [key, text] of objects) await bucket.put(key, text)

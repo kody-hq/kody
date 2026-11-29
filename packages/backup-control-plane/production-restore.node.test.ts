@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
+import * as Effect from 'effect/Effect'
 
 import { serializeBackupFullManifest } from '@kody-internal/shared/backup-full-manifest.ts'
 import {
@@ -144,7 +145,7 @@ async function seedPacedOnlyDay(
 		refs?: (ref: PacedRef) => Array<PacedRef>
 	} = {},
 ) {
-	const { objects } = await buildSealedPacedChain()
+	const { objects } = await Effect.runPromise(buildSealedPacedChain())
 	const manifestKey = pacedD1SealedManifestKey(
 		pacedD1RetentionTierForDay(pacedTestTipDay),
 		pacedTestSource.id,

@@ -4,6 +4,7 @@
  */
 import { escapeHtml } from '@kody-internal/shared/escape-html.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
+import * as Effect from 'effect/Effect'
 import { parseSafe } from 'remix/data-schema'
 import {
 	outboundEmailSchema,
@@ -258,7 +259,9 @@ function isAuthorized(request: Request, env: MockCloudflareEnv, url: URL) {
 
 function getTokenPartition(env: MockCloudflareEnv) {
 	const expected = env.MOCK_API_TOKEN?.trim() ?? ''
-	return expected ? sha256Hex(expected) : Promise.resolve('public')
+	return expected
+		? Effect.runPromise(sha256Hex(expected))
+		: Promise.resolve('public')
 }
 
 function getMockEmailState(env: MockCloudflareEnv, tokenHash: string) {

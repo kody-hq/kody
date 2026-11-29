@@ -24,7 +24,7 @@ import type {
 type JobsStoreRpc = {
 	[K in keyof JobsStore]: JobsStore[K] extends (
 		...args: infer Args
-	) => Effect.Effect<infer Value, any, any>
+	) => Effect.Effect<infer Value, infer _Error, infer _Requirements>
 		? (...args: Args) => Promise<Value>
 		: never
 }

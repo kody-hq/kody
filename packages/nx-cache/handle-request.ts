@@ -1,4 +1,7 @@
+// effect-edge: Nx cache request handler for Workers and the local server
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
+import * as Effect from 'effect/Effect'
 import type { NxCacheEnv, NxCacheStore } from './nx-cache-types.ts'
 
 // Nx task hashes are decimal u64 strings, so short ones (15 digits or
@@ -31,34 +34,39 @@ type CacheAuthorization =
 	| { ok: true; canWrite: boolean }
 	| { ok: false; response: Response }
 
-async function authorizeCacheRequest(
-	request: Request,
-	tokens: { write?: string; read?: string },
-): Promise<CacheAuthorization> {
-	const write = tokens.write?.trim() ?? ''
-	if (!write) {
-		return {
-			ok: false,
-			response: plainText(503, 'Nx cache is not configured'),
+const authorizeCacheRequest = Effect.fn('nxCache.authorizeCacheRequest')(
+	function* (
+		request: Request,
+		tokens: { write?: string; read?: string },
+	): Effect.fn.Return<
+		CacheAuthorization,
+		Effect.Error<ReturnType<typeof timingSafeEqualString>>
+	> {
+		const write = tokens.write?.trim() ?? ''
+		if (!write) {
+			return {
+				ok: false,
+				response: plainText(503, 'Nx cache is not configured'),
+			}
 		}
-	}
-	const read = tokens.read?.trim() ?? ''
-	if (read && (await timingSafeEqualString(write, read))) {
-		return {
-			ok: false,
-			response: plainText(503, 'Nx cache tokens are misconfigured'),
+		const read = tokens.read?.trim() ?? ''
+		if (read && (yield* timingSafeEqualString(write, read))) {
+			return {
+				ok: false,
+				response: plainText(503, 'Nx cache tokens are misconfigured'),
+			}
 		}
-	}
-	const bearer = readBearerToken(request)
-	if (bearer === null) {
+		const bearer = readBearerToken(request)
+		if (bearer === null) {
+			return { ok: false, response: plainText(401, 'Unauthorized') }
+		}
+		const writeMatch = yield* timingSafeEqualString(bearer, write)
+		const readMatch = read ? yield* timingSafeEqualString(bearer, read) : false
+		if (writeMatch) return { ok: true, canWrite: true }
+		if (readMatch) return { ok: true, canWrite: false }
 		return { ok: false, response: plainText(401, 'Unauthorized') }
-	}
-	const writeMatch = await timingSafeEqualString(bearer, write)
-	const readMatch = read ? await timingSafeEqualString(bearer, read) : false
-	if (writeMatch) return { ok: true, canWrite: true }
-	if (readMatch) return { ok: true, canWrite: false }
-	return { ok: false, response: plainText(401, 'Unauthorized') }
-}
+	},
+)
 
 export async function handleNxCacheRequest(
 	request: Request,
@@ -84,10 +92,12 @@ export async function handleNxCacheRequest(
 		return plainText(404, 'Not found')
 	}
 
-	const authorization = await authorizeCacheRequest(request, {
-		write: env.CACHE_ACCESS_TOKEN,
-		read: env.CACHE_READ_TOKEN,
-	})
+	const authorization = await runEdge(
+		authorizeCacheRequest(request, {
+			write: env.CACHE_ACCESS_TOKEN,
+			read: env.CACHE_READ_TOKEN,
+		}),
+	)
 	if (!authorization.ok) return authorization.response
 
 	if (request.method === 'GET') {

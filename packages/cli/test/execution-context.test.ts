@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import * as Effect from 'effect/Effect'
 import {
 	existsSync,
 	mkdirSync,
@@ -111,7 +112,7 @@ test('registering with a pre-PR 2 login prints the exact kody login command', as
 			name: 'my-machine',
 			publicKeyJwk,
 			privateKey: await importContextKey(privateKeyJwk),
-			thumbprint: await ed25519JwkThumbprint(publicKeyJwk),
+			thumbprint: await Effect.runPromise(ed25519JwkThumbprint(publicKeyJwk)),
 			capabilities: {},
 			client: { name: 'kody-cli', version: '0.0.0' },
 			fetchFn,
@@ -139,7 +140,7 @@ test('registerContext names a connect-phase fetch failure', async () => {
 			name: 'my-machine',
 			publicKeyJwk,
 			privateKey: await importContextKey(privateKeyJwk),
-			thumbprint: await ed25519JwkThumbprint(publicKeyJwk),
+			thumbprint: await Effect.runPromise(ed25519JwkThumbprint(publicKeyJwk)),
 			capabilities: {},
 			client: { name: 'kody-cli', version: '0.0.0' },
 			fetchFn,
@@ -173,7 +174,7 @@ test('registering with a scoped credential keeps the server message', async () =
 			name: 'my-machine',
 			publicKeyJwk,
 			privateKey: await importContextKey(privateKeyJwk),
-			thumbprint: await ed25519JwkThumbprint(publicKeyJwk),
+			thumbprint: await Effect.runPromise(ed25519JwkThumbprint(publicKeyJwk)),
 			capabilities: {},
 			client: { name: 'kody-cli', version: '0.0.0' },
 			fetchFn,
@@ -320,13 +321,17 @@ test('run-scoped fetch signs Kody API calls and never sends the bearer token', a
 	)
 	assert.ok(signature)
 	assert.equal(
-		await verifyEcpHttpSignature({
-			signature: signature!,
-			method: 'POST',
-			pathAndQuery: '/v1/capability-proxy/call?x=1',
-			body: '{"a":1}',
-			publicKey: await importEd25519PublicKey(publicKeyJwk),
-		}),
+		await Effect.runPromise(
+			verifyEcpHttpSignature({
+				signature: signature!,
+				method: 'POST',
+				pathAndQuery: '/v1/capability-proxy/call?x=1',
+				body: '{"a":1}',
+				publicKey: await Effect.runPromise(
+					importEd25519PublicKey(publicKeyJwk),
+				),
+			}),
+		),
 		'ok',
 	)
 	assert.equal(other!.headers.get('authorization'), 'Bearer other')
@@ -362,13 +367,17 @@ test('the login check signs with the context key and sends the box login token',
 	)
 	assert.equal(signature?.ec, 'ec_test')
 	assert.equal(
-		await verifyEcpHttpSignature({
-			signature: signature!,
-			method: 'POST',
-			pathAndQuery: '/v1/execution-contexts/login',
-			body: '{}',
-			publicKey: await importEd25519PublicKey(publicKeyJwk),
-		}),
+		await Effect.runPromise(
+			verifyEcpHttpSignature({
+				signature: signature!,
+				method: 'POST',
+				pathAndQuery: '/v1/execution-contexts/login',
+				body: '{}',
+				publicKey: await Effect.runPromise(
+					importEd25519PublicKey(publicKeyJwk),
+				),
+			}),
+		),
 		'ok',
 	)
 })

@@ -403,7 +403,7 @@ export class RepoPushQueue {
 				Effect.onError(() =>
 					Effect.gen({ self: this }, function* () {
 						this.#reservedBytes -= Math.min(reserved, this.#reservedBytes)
-						if (inFlight) yield* Fiber.await(inFlight)
+						if (inFlight) yield* Fiber.await(inFlight).pipe(Effect.asVoid)
 						if (reader) {
 							yield* outbound(
 								'repoPushQueue.cancelUpload',
@@ -594,30 +594,29 @@ export class RepoPushQueue {
 		return Effect.gen({ self: this }, function* () {
 			const clock = yield* Clock.Clock
 			const now = this.#now ?? (() => clock.currentTimeMillisUnsafe())
-			const sleep =
-				this.#sleep ?? ((ms) => Effect.sleep(Duration.millis(ms)))
+			const sleep = this.#sleep ?? ((ms) => Effect.sleep(Duration.millis(ms)))
 			const waited = yield* waitOutReceivePackBusy({
-					deadlineMs: entry.deadlineMs,
-					backoffMs: this.#limits.busyBackoffMs,
-					sleep,
-					now,
-					random: this.#random,
-					send: (_attempt, attemptSignal) => {
-						stats.attempts += 1
-						stats.firstSendAt ??= now()
-						return this.#send(
-							entry,
-							loaded,
-							AbortSignal.any([signal, attemptSignal]),
-						)
-					},
-					isBusy: (response, bodyText) =>
-						isArtifactsGitReceivePackBusyResponse({
-							status: response.status,
-							bodyText,
-						}),
-					readBusyBody: readCappedResponseText,
-				})
+				deadlineMs: entry.deadlineMs,
+				backoffMs: this.#limits.busyBackoffMs,
+				sleep,
+				now,
+				random: this.#random,
+				send: (_attempt, attemptSignal) => {
+					stats.attempts += 1
+					stats.firstSendAt ??= now()
+					return this.#send(
+						entry,
+						loaded,
+						AbortSignal.any([signal, attemptSignal]),
+					)
+				},
+				isBusy: (response, bodyText) =>
+					isArtifactsGitReceivePackBusyResponse({
+						status: response.status,
+						bodyText,
+					}),
+				readBusyBody: readCappedResponseText,
+			})
 			const waitMs = (stats.firstSendAt ?? now()) - entry.landedAt
 			const attempts = stats.attempts
 			if (waited.kind === 'timeout') {

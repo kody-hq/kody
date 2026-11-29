@@ -1,4 +1,6 @@
+// effect-edge: test data seeding CLI
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { fail, runWrangler } from './ci/resource-utils.ts'
@@ -433,7 +435,7 @@ function executeSeedSql(
 
 async function main() {
 	const options = parseArgs(process.argv.slice(2))
-	const passwordHash = await createPasswordHash(options.password)
+	const passwordHash = await runEdge(createPasswordHash(options.password))
 	const accounts: Array<SeedAccount> = [
 		{
 			email: options.email,
@@ -455,7 +457,7 @@ async function main() {
 		accounts.push({
 			email: regularTestEmail,
 			username: regularTestUsername,
-			passwordHash: await createPasswordHash(defaultTestPassword),
+			passwordHash: await runEdge(createPasswordHash(defaultTestPassword)),
 			admin: false,
 		})
 	}

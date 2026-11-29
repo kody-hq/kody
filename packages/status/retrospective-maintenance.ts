@@ -1,10 +1,13 @@
+// effect-edge: status maintenance HTTP request handlers
 /**
  * Secret-gated operator writes on resolved incidents: attach a retrospective,
  * or delete a health-check-only incident that had no user impact.
  * Lives on the status worker so origin / APP_DB being down cannot block it.
  */
 
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
+import * as Effect from 'effect/Effect'
 import {
 	parseIncidentRetrospectiveInput,
 	stampIncidentRetrospective,
@@ -57,11 +60,13 @@ export function parseIncidentPath(pathname: string): number | null {
 	return parseIncidentId(pathname.slice(incidentPathPrefix.length))
 }
 
-async function rejectUnauthorizedMaintenance(input: {
+const rejectUnauthorizedMaintenance = Effect.fn(
+	'status.rejectUnauthorizedMaintenance',
+)(function* (input: {
 	request: Request
 	method: 'POST' | 'DELETE'
 	secret: string | null | undefined
-}): Promise<Response | null> {
+}) {
 	if (input.request.method !== input.method) {
 		return new Response('Method Not Allowed', {
 			status: 405,
@@ -77,11 +82,11 @@ async function rejectUnauthorizedMaintenance(input: {
 	}
 
 	const bearer = readBearerToken(input.request)
-	if (bearer === null || !(await timingSafeEqualString(bearer, secret))) {
+	if (bearer === null || !(yield* timingSafeEqualString(bearer, secret))) {
 		return new Response('Unauthorized', { status: 401 })
 	}
 	return null
-}
+})
 
 function resolvedIncidentWriteResponse(
 	result: ResolvedIncidentWriteResult,
@@ -112,11 +117,13 @@ export async function handleIncidentRetrospectiveRequest(input: {
 		retrospective: IncidentRetrospective,
 	) => Promise<ResolvedIncidentWriteResult>
 }): Promise<Response> {
-	const rejected = await rejectUnauthorizedMaintenance({
-		request: input.request,
-		method: 'POST',
-		secret: input.secret,
-	})
+	const rejected = await runEdge(
+		rejectUnauthorizedMaintenance({
+			request: input.request,
+			method: 'POST',
+			secret: input.secret,
+		}),
+	)
 	if (rejected) return rejected
 
 	const body = await input.request.json().catch(() => null)
@@ -144,11 +151,13 @@ export async function handleIncidentDeleteRequest(input: {
 	secret: string | null | undefined
 	deleteIncident: (id: number) => Promise<ResolvedIncidentWriteResult>
 }): Promise<Response> {
-	const rejected = await rejectUnauthorizedMaintenance({
-		request: input.request,
-		method: 'DELETE',
-		secret: input.secret,
-	})
+	const rejected = await runEdge(
+		rejectUnauthorizedMaintenance({
+			request: input.request,
+			method: 'DELETE',
+			secret: input.secret,
+		}),
+	)
 	if (rejected) return rejected
 
 	return resolvedIncidentWriteResponse(

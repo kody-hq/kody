@@ -3,38 +3,49 @@ import {
 	bytesToBase64Url,
 } from '@kody-internal/shared/base64.ts'
 import { timingSafeEqualString } from '@kody-internal/shared/timing-safe.ts'
+import { webCrypto } from '@kody-internal/shared/web-crypto.ts'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
 
 import { BackupError } from './backup-policy.ts'
 import type { BackupEnvironment } from './backup-types.ts'
 
 const RESTORE_CONFIRM_TTL_MS = 10 * 60 * 1000
 
-function requireSecret(env: BackupEnvironment): string {
+const requireSecret = Effect.fn('restoreConfirmToken.requireSecret')(function* (
+	env: BackupEnvironment,
+) {
 	const secret = env.RESTORE_CONFIRM_SECRET?.trim()
 	if (!secret) {
-		throw new BackupError(
-			'restore-confirm-secret-missing',
-			'RESTORE_CONFIRM_SECRET is required',
+		return yield* Effect.fail(
+			new BackupError(
+				'restore-confirm-secret-missing',
+				'RESTORE_CONFIRM_SECRET is required',
+			),
 		)
 	}
 	return secret
-}
+})
 
-async function hmacSha256(
+const hmacSha256 = Effect.fn('restoreConfirmToken.hmacSha256')(function* (
 	secret: string,
 	message: string,
-): Promise<Uint8Array> {
-	const key = await crypto.subtle.importKey(
-		'raw',
-		new TextEncoder().encode(secret),
-		{ name: 'HMAC', hash: 'SHA-256' },
-		false,
-		['sign'],
+) {
+	const key = yield* webCrypto('restoreConfirmToken.importKey', () =>
+		crypto.subtle.importKey(
+			'raw',
+			new TextEncoder().encode(secret),
+			{ name: 'HMAC', hash: 'SHA-256' },
+			false,
+			['sign'],
+		),
 	)
 	return new Uint8Array(
-		await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message)),
+		yield* webCrypto('restoreConfirmToken.sign', () =>
+			crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message)),
+		),
 	)
-}
+})
 
 export type RestoreConfirmToken = {
 	day: string
@@ -42,57 +53,63 @@ export type RestoreConfirmToken = {
 	token: string
 }
 
-export async function issueRestoreConfirmToken(
-	env: BackupEnvironment,
-	day: string,
-	now: Date = new Date(),
-): Promise<RestoreConfirmToken> {
-	const secret = requireSecret(env)
-	const expiresAt = new Date(
-		now.valueOf() + RESTORE_CONFIRM_TTL_MS,
-	).toISOString()
-	const mac = await hmacSha256(secret, `restore:${day}:${expiresAt}`)
-	return {
-		day,
-		expiresAt,
-		token: bytesToBase64Url(mac),
-	}
-}
+export const issueRestoreConfirmToken = Effect.fn('restoreConfirmToken.issue')(
+	function* (env: BackupEnvironment, day: string, now?: Date) {
+		const nowMs = now?.valueOf() ?? (yield* Clock.currentTimeMillis)
+		const secret = yield* requireSecret(env)
+		const expiresAt = new Date(nowMs + RESTORE_CONFIRM_TTL_MS).toISOString()
+		const mac = yield* hmacSha256(secret, `restore:${day}:${expiresAt}`)
+		return {
+			day,
+			expiresAt,
+			token: bytesToBase64Url(mac),
+		} satisfies RestoreConfirmToken
+	},
+)
 
-export async function verifyRestoreConfirmToken(
+export const verifyRestoreConfirmToken = Effect.fn(
+	'restoreConfirmToken.verify',
+)(function* (
 	env: BackupEnvironment,
 	input: { day: string; expiresAt: string; token: string },
-	now: Date = new Date(),
-): Promise<void> {
-	const secret = requireSecret(env)
+	now?: Date,
+) {
+	const nowMs = now?.valueOf() ?? (yield* Clock.currentTimeMillis)
+	const secret = yield* requireSecret(env)
 	if (!Number.isFinite(Date.parse(input.expiresAt))) {
-		throw new BackupError(
-			'restore-confirm-expired',
-			'restore confirmation token expiry is invalid',
+		return yield* Effect.fail(
+			new BackupError(
+				'restore-confirm-expired',
+				'restore confirmation token expiry is invalid',
+			),
 		)
 	}
-	if (Date.parse(input.expiresAt) <= now.valueOf()) {
-		throw new BackupError(
-			'restore-confirm-expired',
-			'restore confirmation token has expired',
+	if (Date.parse(input.expiresAt) <= nowMs) {
+		return yield* Effect.fail(
+			new BackupError(
+				'restore-confirm-expired',
+				'restore confirmation token has expired',
+			),
 		)
 	}
 	const expected = bytesToBase64Url(
-		await hmacSha256(secret, `restore:${input.day}:${input.expiresAt}`),
+		yield* hmacSha256(secret, `restore:${input.day}:${input.expiresAt}`),
 	)
-	if (!(await timingSafeEqualString(expected, input.token))) {
-		throw new BackupError(
-			'restore-confirm-invalid',
-			'restore confirmation token is invalid',
+	if (!(yield* timingSafeEqualString(expected, input.token))) {
+		return yield* Effect.fail(
+			new BackupError(
+				'restore-confirm-invalid',
+				'restore confirmation token is invalid',
+			),
 		)
 	}
 	// Reject obviously malformed base64url tokens even if compare somehow passed.
-	try {
-		base64UrlToBytes(input.token)
-	} catch {
-		throw new BackupError(
-			'restore-confirm-invalid',
-			'restore confirmation token is invalid',
-		)
-	}
-}
+	yield* Effect.try({
+		try: () => base64UrlToBytes(input.token),
+		catch: () =>
+			new BackupError(
+				'restore-confirm-invalid',
+				'restore confirmation token is invalid',
+			),
+	})
+})
