@@ -14,9 +14,9 @@ import { credentialMappingProposeCapability } from '#mcp/capabilities/secrets/cr
 import { enqueuePackageApprovalRequest } from '#worker/package-capabilities/approval-requests-repo.ts'
 import {
 	mappingFixtureBaseUrl,
-	setupPackageCredentialMappingFixture,
 	type MappingFixturePerson,
 } from '#worker/test-support/package-credential-mapping-fixture.ts'
+import { setupApprovalBundleFixture } from './approval-bundles.fixture.ts'
 import { listPendingCredentialProposals } from '#worker/credentials/agent-credential-proposals.ts'
 import {
 	approvalItemsAwaitingDecision,
@@ -48,8 +48,7 @@ vi.mock('#worker/package-registry/source.ts', () =>
 )
 
 async function setup() {
-	// effect-migration: needs packages/worker/src/test-support/package-credential-mapping-fixture.ts:setupPackageCredentialMappingFixture to run its setup Effects before returning the fixture
-	const t = await setupPackageCredentialMappingFixture({
+	const t = await setupApprovalBundleFixture({
 		loadPackageManifestBySourceId: mocks.loadPackageManifestBySourceId,
 	})
 	await t.storeKey('team-slack', 'slack')
