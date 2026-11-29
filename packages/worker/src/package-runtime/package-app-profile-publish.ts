@@ -5,6 +5,11 @@
  * the scanner and the capability-set builder.
  */
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
+import * as Sentry from '@sentry/cloudflare'
+import {
+	computeCredentialNeedsClosure,
+	packageSourceFiles,
+} from '#worker/credentials/credential-needs-closure.ts'
 import {
 	listScannableModulePaths,
 	parseModule,
@@ -21,6 +26,7 @@ import {
 	scanPackageAppImportClosure,
 } from '#worker/package-codemods/package-app-capability-closure.ts'
 import { computePackageCapabilitySet } from '#worker/package-capabilities/compute-package-capability-set.ts'
+import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
 import { declaredCapabilitiesOf } from './package-app-effective-capabilities.ts'
@@ -33,6 +39,13 @@ import {
 	replacePackageAppProfileGrants,
 	resolvePackageAppProfileNeeds,
 } from './package-app-profile.ts'
+
+/** Runtime host functions an app calls without declaring (not capabilities). */
+const packageAppHostFunctions = new Set([
+	'appPublisherGet',
+	'appRateLimit',
+	'appSpendGet',
+])
 
 export type PackageAppProfileScan =
 	| {
@@ -100,12 +113,21 @@ export async function scanPackageAppForProfile(input: {
 				)
 			}
 		}
-	} catch {
+	} catch (error) {
+		Sentry.captureException(error, {
+			tags: { scope: 'package-app-profile.scan-imports' },
+			extra: { packageId: input.appPackageId },
+		})
 		reasons.push('Imported packages could not be scanned.')
 	} finally {
 		clearTimeout(timer)
 	}
-	const capabilities = [...called].filter(needsCapabilityDeclaration).sort()
+	const capabilities = [...called]
+		.filter(
+			(name) =>
+				needsCapabilityDeclaration(name) && !packageAppHostFunctions.has(name),
+		)
+		.sort()
 	const undeclared = capabilities.filter((name) => !declared.has(name))
 	if (undeclared.length > 0) {
 		reasons.push(
@@ -136,6 +158,7 @@ export async function reconcilePackageAppProfile(input: {
 		user_id: string
 		entity_id: string
 		manifest_path: string
+		source_root: string
 	}
 	publishedCommit: string
 	publisherId: string
@@ -193,6 +216,24 @@ export async function reconcilePackageAppProfile(input: {
 						],
 		}
 	}
+	// Stored credential needs still describe the serving version until this
+	// one serves, so read this version's needs from its files.
+	const own = packageSourceFiles({ source, files: input.files })
+	const rootCredentialNeeds =
+		typeof own.manifestContent === 'string'
+			? (
+					await computeCredentialNeedsClosure({
+						env,
+						userId: orgId,
+						manifest: parseAuthoredPackageJson({
+							content: own.manifestContent,
+							mode: 'published',
+						}),
+						files: own.files,
+						visiting: new Set([source.id]),
+					})
+				).needs
+			: []
 	const computed = await computePackageCapabilitySet({
 		env,
 		ownerUserId: orgId as OwnerId,
@@ -201,6 +242,7 @@ export async function reconcilePackageAppProfile(input: {
 		sourceId: source.id,
 		requestUrl: input.baseUrl,
 		publishedCommit: input.publishedCommit,
+		rootCredentialNeeds,
 	})
 	const registry = await getStaticRegistry()
 	const needs = packageAppProfileNeeds({
