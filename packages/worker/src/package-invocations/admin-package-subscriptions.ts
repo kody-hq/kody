@@ -1,5 +1,10 @@
+// effect-edge: Worker Loader queue callback runs within an async-local budget
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import { runQueueableDynamicWorkerWork } from '#worker/dynamic-worker-evaluation-budget.ts'
 import { listLiveSubscriptionTargetsForEnablers } from '#worker/enablements/repo.ts'
@@ -116,10 +121,13 @@ export const loadMatchingPackageSubscriptions = Effect.fn(
 		if (packageIds.length === 0) {
 			return { subscriptions: [], discoveryErrors: [] }
 		}
-		const savedPackagesAttempt = yield* listSavedPackagesByIds(input.env.APP_DB, {
-					userId: input.userId,
-					packageIds,
-				}).pipe(
+		const savedPackagesAttempt = yield* listSavedPackagesByIds(
+			input.env.APP_DB,
+			{
+				userId: input.userId,
+				packageIds,
+			},
+		).pipe(
 			Effect.map((value) => ({ ok: true as const, value })),
 			Effect.catch((error) => {
 				if (isMissingSavedPackagesTableError(error)) {
@@ -139,9 +147,12 @@ export const loadMatchingPackageSubscriptions = Effect.fn(
 
 	// Miss or no usable KV: scan every package once. When KV is available,
 	// fill the map from that same scan so a second wake does not rescan.
-	const savedPackagesAttempt = yield* listSavedPackagesByUserId(input.env.APP_DB, {
-				userId: input.userId,
-			}).pipe(
+	const savedPackagesAttempt = yield* listSavedPackagesByUserId(
+		input.env.APP_DB,
+		{
+			userId: input.userId,
+		},
+	).pipe(
 		Effect.map((value) => ({ ok: true as const, value })),
 		Effect.catch((error) => {
 			if (isMissingSavedPackagesTableError(error)) {
@@ -278,10 +289,10 @@ const loadAdminEnabledPackageSubscriptions = Effect.fn(
 		return { subscriptions, discoveryErrors }
 	}
 	const targets = yield* listLiveSubscriptionTargetsForEnablers({
-				db: input.env.APP_DB,
-				topic: input.topic,
-				enablerUserIds: input.adminUserIds,
-			})
+		db: input.env.APP_DB,
+		topic: input.topic,
+		enablerUserIds: input.adminUserIds,
+	})
 	const packageIdsByOrg = new Map<string, Array<string>>()
 	for (const target of targets) {
 		if (input.skipOrgIds.has(target.orgId)) continue
@@ -292,10 +303,13 @@ const loadAdminEnabledPackageSubscriptions = Effect.fn(
 	const orgIds = [...packageIdsByOrg.keys()]
 	const loaded = yield* mapSettledInChunks(orgIds, (orgId) =>
 		Effect.gen(function* () {
-			const savedPackagesAttempt = yield* listSavedPackagesByIds(input.env.APP_DB, {
-						userId: orgId,
-						packageIds: packageIdsByOrg.get(orgId) ?? [],
-					}).pipe(
+			const savedPackagesAttempt = yield* listSavedPackagesByIds(
+				input.env.APP_DB,
+				{
+					userId: orgId,
+					packageIds: packageIdsByOrg.get(orgId) ?? [],
+				},
+			).pipe(
 				Effect.map((value) => ({ ok: true as const, value })),
 				Effect.catch((error) => {
 					if (isMissingSavedPackagesTableError(error)) {
@@ -346,7 +360,10 @@ export const dispatchAdminPackageSubscriptionEvent = Effect.fn(
 	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV'>
 	baseUrl: string
 	topic: string
-	getParams: () => Record<string, unknown> | Promise<Record<string, unknown>>
+	getParams: () =>
+		| Record<string, unknown>
+		| Promise<Record<string, unknown>>
+		| Effect.Effect<Record<string, unknown>, unknown>
 	source: string
 	buildIdempotencyKey: (savedPackage: SavedPackageRecord) => string
 	actorTokenId?: string
@@ -419,50 +436,53 @@ export const dispatchAdminPackageSubscriptionEvent = Effect.fn(
 		}
 		return []
 	}
-	const params = yield* legacy('admin-package-subscriptions.getParams', () =>
-		Promise.resolve(input.getParams()),
-	)
+	const params = yield* Effect.suspend(() => {
+		const params = input.getParams()
+		return Effect.isEffect(params)
+			? params
+			: outbound('admin-package-subscriptions.getParams', () => params, {
+					timeout: Duration.infinity,
+				}).pipe(Effect.mapError(outboundCause))
+	})
 	const invoked = yield* runQueueableDynamicWorkerWork(() =>
-				runEdge(
-					mapSettledInChunks(subscriptions, ({ savedPackage, enablerIds }) =>
-						Effect.gen(function* () {
-							const response = yield* invokePackageSubscription({
-								env: input.env as Env,
-								baseUrl: input.baseUrl,
-								savedPackage,
-								topic: input.topic,
-								params,
-								idempotencyKey: input.buildIdempotencyKey(savedPackage),
-								source: input.source,
-								actorTokenId: input.actorTokenId,
-								request: { kind: 'platform-event', sourceId: input.source },
-								...(enablerIds ? { enablerIds } : {}),
-								waitUntil: input.waitUntil,
-							})
-							if (response.status < 200 || response.status >= 400) {
-								console.warn('admin-package-subscription-handler-failed', {
-									topic: input.topic,
-									packageId: savedPackage.id,
-									status: response.status,
-								})
-							}
-							return {
-								response,
-								retryableInfrastructureCode:
-									input.retryInvocationInfrastructureFailures
-										? input.retryOnlyPreExecutionInfrastructureFailures
-											? readPreExecutionPackageInvocationInfrastructureCode(
-													response,
-												)
-											: readRetryablePackageInvocationInfrastructureCode(
-													response,
-												)
-										: null,
-							}
-						}),
-					),
-				),
-			)
+		runEdge(
+			mapSettledInChunks(subscriptions, ({ savedPackage, enablerIds }) =>
+				Effect.gen(function* () {
+					const response = yield* invokePackageSubscription({
+						env: input.env as Env,
+						baseUrl: input.baseUrl,
+						savedPackage,
+						topic: input.topic,
+						params,
+						idempotencyKey: input.buildIdempotencyKey(savedPackage),
+						source: input.source,
+						actorTokenId: input.actorTokenId,
+						request: { kind: 'platform-event', sourceId: input.source },
+						...(enablerIds ? { enablerIds } : {}),
+						waitUntil: input.waitUntil,
+					})
+					if (response.status < 200 || response.status >= 400) {
+						console.warn('admin-package-subscription-handler-failed', {
+							topic: input.topic,
+							packageId: savedPackage.id,
+							status: response.status,
+						})
+					}
+					return {
+						response,
+						retryableInfrastructureCode:
+							input.retryInvocationInfrastructureFailures
+								? input.retryOnlyPreExecutionInfrastructureFailures
+									? readPreExecutionPackageInvocationInfrastructureCode(
+											response,
+										)
+									: readRetryablePackageInvocationInfrastructureCode(response)
+								: null,
+					}
+				}),
+			),
+		),
+	)
 	const invocationInfrastructureErrors: Array<unknown> = []
 	const responses = invoked.map((result, index) => {
 		if (result.status === 'fulfilled') {

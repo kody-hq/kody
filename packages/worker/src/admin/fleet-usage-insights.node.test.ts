@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 
@@ -6,15 +7,14 @@ const entitlementMocks = vi.hoisted(() => ({
 	readAdminEntitlementConsumption: vi.fn(),
 }))
 
-vi.mock('#worker/admin/entitlement-consumption.ts', async () => {
-	const { legacy } = await import('@kody-internal/shared/effect/legacy.ts')
+vi.mock('#worker/admin/entitlement-consumption.ts', () => {
 	return {
 		readAdminEntitlementConsumption: (
 			input: Parameters<
 				typeof entitlementMocks.readAdminEntitlementConsumption
 			>[0],
 		) =>
-			legacy('test.readAdminEntitlementConsumption', async () =>
+			Effect.tryPromise(() =>
 				entitlementMocks.readAdminEntitlementConsumption(input),
 			),
 		entitlementWarningThreshold: 0.8,

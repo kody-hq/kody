@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
@@ -22,24 +23,29 @@ test('an owner at the package event cap waits for a release or an expiry, and ot
 	for (let i = 0; i < packageEventsOwnerInFlightLimit; i++) {
 		// The last slot is already expired, as if its consumer was killed.
 		const ttlMs = i === packageEventsOwnerInFlightLimit - 1 ? -1 : 60_000
-		expect((await claim(owner, `event-${i}`, ttlMs)).claimed).toBe(true)
+		expect((await runEdge(claim(owner, `event-${i}`, ttlMs))).claimed).toBe(
+			true,
+		)
 	}
 	// A redelivery of a message that holds a slot keeps it.
-	expect((await claim(owner, 'event-0')).claimed).toBe(true)
+	expect((await runEdge(claim(owner, 'event-0'))).claimed).toBe(true)
 	// The expired slot is free, and taking it fills the cap again.
-	expect((await claim(owner, 'after-expiry')).claimed).toBe(true)
-	expect(await claim(owner, 'waiting')).toEqual({
+	expect((await runEdge(claim(owner, 'after-expiry'))).claimed).toBe(true)
+	expect(await runEdge(claim(owner, 'waiting'))).toEqual({
 		claimed: false,
 		inFlight: packageEventsOwnerInFlightLimit,
 	})
 	expect(
-		(await claim(`event-cap-other-${crypto.randomUUID()}`, 'event-0')).claimed,
+		(await runEdge(claim(`event-cap-other-${crypto.randomUUID()}`, 'event-0')))
+			.claimed,
 	).toBe(true)
 
-	await releasePackageEventSlot({
-		env,
-		userId: ownerIdFromStored(owner),
-		id: 'event-0',
-	})
-	expect((await claim(owner, 'waiting')).claimed).toBe(true)
+	await runEdge(
+		releasePackageEventSlot({
+			env,
+			userId: ownerIdFromStored(owner),
+			id: 'event-0',
+		}),
+	)
+	expect((await runEdge(claim(owner, 'waiting'))).claimed).toBe(true)
 })

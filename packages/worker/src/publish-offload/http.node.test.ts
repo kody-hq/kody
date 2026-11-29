@@ -7,6 +7,7 @@ import { sha256Hex as sha256HexEffect } from './module-hashes.ts'
 const sha256Hex = (...args: Parameters<typeof sha256HexEffect>) =>
 	runEdge(sha256HexEffect(...args))
 import { publishOffloadLimits } from './policy.ts'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 
 const row = {
 	id: 'pb_0123456789abcdef01234567',
@@ -355,40 +356,38 @@ test('a seal that loses the race to another request is a 409, not a success', as
 })
 
 test('a hung R2 call fails with a 503 at its deadline', async () => {
-	let expire = () => {}
-	let timerSet = () => {}
-	const timerStarted = new Promise<void>((resolve) => {
-		timerSet = resolve
-	})
-	const hungBucket = {
-		...bucket,
-		head: () => new Promise(() => {}),
-	}
-	const url = new URL(
-		`https://kody.test/v1/publish-builds/pb_0123456789abcdef01234567/blobs/${'0'.repeat(64)}`,
-	)
-	const pending = handlePublishBuildRoute({
-		request: new Request(url, {
-			method: 'PUT',
-			body: chunk,
-			headers: { Authorization: 'Bearer kpb_good' },
-		}),
-		env: { REPO_SESSION_BLOBS: hungBucket, APP_DB: db } as never,
-		url,
-		clock: {
-			setTimer: (_ms, onExpire) => {
-				expire = onExpire
-				timerSet()
-				return () => {}
+	vi.useFakeTimers()
+	try {
+		const entered = Promise.withResolvers<void>()
+		const hungBucket = {
+			...bucket,
+			head: () => {
+				entered.resolve()
+				return new Promise(() => {})
 			},
-		},
-	})
-	await timerStarted
-	expire()
-	await expect(pending).rejects.toMatchObject({
-		status: 503,
-		code: 'internal_error',
-	})
+		}
+		const url = new URL(
+			`https://kody.test/v1/publish-builds/pb_0123456789abcdef01234567/blobs/${'0'.repeat(64)}`,
+		)
+		const pending = handlePublishBuildRoute({
+			request: new Request(url, {
+				method: 'PUT',
+				body: chunk,
+				headers: { Authorization: 'Bearer kpb_good' },
+			}),
+			env: { REPO_SESSION_BLOBS: hungBucket, APP_DB: db } as never,
+			url,
+		})
+		const rejected = expect(pending).rejects.toMatchObject({
+			status: 503,
+			code: 'internal_error',
+		})
+		await entered.promise
+		await vi.advanceTimersByTimeAsync(outboundTimeoutMs.r2)
+		await rejected
+	} finally {
+		vi.useRealTimers()
+	}
 })
 
 function blobPath(sha: string) {

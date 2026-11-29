@@ -1,4 +1,4 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
@@ -176,9 +176,9 @@ async function createProceduralS3() {
 		const dataDigests: Array<string> = []
 		const indexDigests: Array<string> = []
 		for (const [index, part] of input.parts.entries()) {
-			dataDigests.push(await sha256HexOfBytes(encoder.encode(part())))
+			dataDigests.push(await runEdge(sha256HexOfBytes(encoder.encode(part()))))
 			const indexBytes = encoder.encode(`index-${input.day}-${index}\n`)
-			indexDigests.push(await sha256HexOfBytes(indexBytes))
+			indexDigests.push(await runEdge(sha256HexOfBytes(indexBytes)))
 			objects.set(
 				pacedD1SealedDataPartKey(tier, sourceId, input.day, table, index),
 				() => {
@@ -192,8 +192,8 @@ async function createProceduralS3() {
 				() => indexBytes,
 			)
 		}
-		const dataSha256 = await sha256Hex(`${dataDigests.join('\n')}\n`)
-		const indexSha256 = await sha256Hex(`${indexDigests.join('\n')}\n`)
+		const dataSha256 = await runEdge(sha256Hex(`${dataDigests.join('\n')}\n`))
+		const indexSha256 = await runEdge(sha256Hex(`${indexDigests.join('\n')}\n`))
 		const pointer = (kind: 'data' | 'index') =>
 			JSON.stringify({
 				schemaVersion: pacedD1BackupSchemaVersion,
@@ -249,7 +249,7 @@ async function createProceduralS3() {
 			tipDay,
 		),
 		JSON.stringify(
-			manifestFor(tipDay, baseDay, await sha256Hex(baseManifest), {
+			manifestFor(tipDay, baseDay, await runEdge(sha256Hex(baseManifest)), {
 				[table]: tableManifest('delta', {
 					count: expected.count,
 					checksum: expected.checksum,
@@ -263,14 +263,14 @@ async function createProceduralS3() {
 
 	const client: DrBackupS3Client = {
 		head(key) {
-			return legacy('test.head', async () => {
+			return Effect.sync(() => {
 				return objects.has(key)
 					? { exists: true, status: 200, etag: '"x"' }
 					: { exists: false, status: 404, etag: null }
 			})
 		},
 		getText(key) {
-			return legacy('test.getText', async () => {
+			return Effect.sync(() => {
 				const object = objects.get(key)
 				return object
 					? { text: new TextDecoder().decode(object()), etag: '"x"' }
@@ -278,12 +278,12 @@ async function createProceduralS3() {
 			})
 		},
 		getBytes(key) {
-			return legacy('test.getBytes', async () => {
+			return Effect.sync(() => {
 				return objects.get(key)?.() ?? null
 			})
 		},
 		put(key, body) {
-			return legacy('test.put', async () => {
+			return Effect.sync(() => {
 				const bytes = typeof body === 'string' ? encoder.encode(body) : body
 				objects.set(key, () => bytes)
 				return { etag: '"x"' }

@@ -6,8 +6,11 @@
 import * as Effect from 'effect/Effect'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
-import { d1 } from '@kody-internal/shared/effect/outbound.ts'
+import {
+	d1,
+	outboundCause,
+	kv as kvOutbound,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RunLogAdminInsightsSnapshot } from '#worker/run-records/admin-insights-snapshot.ts'
 import { getAdminInsightsSnapshot } from '#worker/run-records/service.ts'
@@ -77,12 +80,12 @@ export const readAdminInsightsRunLogSnapshot = Effect.fn(
 ): Effect.fn.Return<AggregatedRunLogInsights, unknown> {
 	if (!kv) return missingRunLogInsights()
 	const tried = yield* Effect.gen(function* () {
-		const snapshot = yield* legacy('get', () =>
+		const snapshot = yield* kvOutbound('insights-runlog-snapshot.get', () =>
 			kv.get<AdminInsightsRunLogSnapshot>(
 				adminInsightsRunLogSnapshotKvKey,
 				'json',
 			),
-		)
+		).pipe(Effect.mapError(outboundCause))
 		if (!snapshot || snapshot.version !== 1)
 			return { done: true as const, value: missingRunLogInsights() }
 		return {
@@ -136,12 +139,12 @@ export const refreshAdminInsightsRunLogSnapshot = Effect.fn(
 	if (!input.env.BUNDLE_ARTIFACTS_KV) {
 		throw new Error('BUNDLE_ARTIFACTS_KV is required for RunLog snapshots.')
 	}
-	yield* legacy('put', () =>
+	yield* kvOutbound('insights-runlog-snapshot.put', () =>
 		input.env.BUNDLE_ARTIFACTS_KV.put(
 			adminInsightsRunLogSnapshotKvKey,
 			JSON.stringify(snapshot),
 		),
-	)
+	).pipe(Effect.mapError(outboundCause))
 	return {
 		...aggregated,
 		complete: snapshot.complete,
@@ -198,9 +201,9 @@ const aggregateRunLogInsights = Effect.fn(
 		Effect.fnUntraced(function* (user) {
 			const tried = yield* Effect.gen(function* () {
 				const snapshot = yield* getAdminInsightsSnapshot({
-						env: input.env,
-						userId: user.stable_user_id,
-					})
+					env: input.env,
+					userId: user.stable_user_id,
+				})
 				return { done: true as const, value: { user, snapshot } }
 			}).pipe(
 				recoverThrown((error) =>

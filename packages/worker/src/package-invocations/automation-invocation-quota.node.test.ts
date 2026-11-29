@@ -46,7 +46,7 @@ vi.mock('#worker/entitlements/service.ts', async (importOriginal) => {
 					creditsStatus: 'add_credits',
 				})
 			}
-			return await actual.consumeDailyEntitlement(...args)
+			return await runEdge(actual.consumeDailyEntitlement(...args))
 		},
 	}
 })
@@ -159,7 +159,7 @@ function invokeWebhook(
 function readMeter(env: Env, userId: string, resource: string) {
 	return userMeterRpc({ env, userId: ownerIdFromStored(userId) }).read({
 		resource,
-		day: utcDayKey(),
+		day: utcDayKey(new Date()),
 	})
 }
 
@@ -196,7 +196,7 @@ test('automation_invocations_per_day under quota succeeds without touching execu
 
 test('automation_invocations_per_day at quota fails before sandbox, leaves execute free, and releases the keyed claim so a later retry can succeed', async () => {
 	const { db, env, meter, token } = prepareSuccessfulExport()
-	const day = utcDayKey()
+	const day = utcDayKey(new Date())
 	const limit = planLimits.free.maxAutomationInvocationsPerDay
 	const idempotencyKey = 'automation-quota-retry'
 	await meter.seed({
@@ -226,7 +226,7 @@ test('automation_invocations_per_day at quota fails before sandbox, leaves execu
 		db.runLog.ledgerRows.find((row) => row.idempotencyKey === idempotencyKey),
 	).toBeUndefined()
 
-	await consumeExecuteCall(env, token.userId)
+	await runEdge(consumeExecuteCall(env, token.userId))
 	expect(
 		await readMeter(env, token.userId, 'execute_unique_workers_per_day'),
 	).toMatchObject({ outcome: 'ready', count: 1 })
@@ -255,7 +255,7 @@ test('execute_unique_workers_per_day flood does not burn automation_invocations_
 	const { env } = createEnvWithUserMeter(createDatabase())
 	const userId = ownerIdFromStored('user-123')
 
-	for (let i = 0; i < 3; i++) await consumeExecuteCall(env, userId)
+	for (let i = 0; i < 3; i++) await runEdge(consumeExecuteCall(env, userId))
 
 	expect(
 		await readMeter(env, userId, 'execute_unique_workers_per_day'),

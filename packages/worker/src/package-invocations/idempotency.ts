@@ -1,5 +1,9 @@
+import * as Duration from 'effect/Duration'
+import {
+	outboundCause,
+	outbound,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { canonicalJsonStringify } from '@kody-internal/shared/canonical-json.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { toHex } from '@kody-internal/shared/hex.ts'
 import * as Effect from 'effect/Effect'
 import { buildJsonErrorResponse } from './responses.ts'
@@ -45,9 +49,11 @@ export const createRequestHash = Effect.fn(
 	topic: string | null
 }) {
 	const canonical = canonicalJsonStringify(input)
-	const digest = yield* legacy('crypto.subtle.digest', () =>
-		crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical)),
-	)
+	const digest = yield* outbound(
+		'crypto.subtle.digest',
+		() => crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical)),
+		{ timeout: Duration.infinity },
+	).pipe(Effect.mapError(outboundCause))
 	return toHex(new Uint8Array(digest))
 })
 

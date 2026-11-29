@@ -1,10 +1,14 @@
 // effect-edge: cachified getFreshValue callback must return a Promise
+import * as Duration from 'effect/Duration'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Clock from 'effect/Clock'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
-import { d1 } from '@kody-internal/shared/effect/outbound.ts'
+import {
+	d1,
+	outboundCause,
+	outbound,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { cachified, type Cache } from '@epic-web/cachified'
 import { utcDayKey, utcMonthKey } from '@kody-internal/shared/date-keys.ts'
 import { toAdminDynamicWorkerCost } from '#universal/dynamic-worker-cost.ts'
@@ -113,11 +117,11 @@ export const loadAdminUserUsageData = Effect.fn(
 	const usageUserId = ownerIdFromStored(orgId)
 	const personStableUserId = row.stable_user_id
 	const entitlement = yield* resolveUserEntitlementFromRow({
-			db: env.APP_DB,
-			stableUserId: usageUserId,
-			row,
-			now,
-		})
+		db: env.APP_DB,
+		stableUserId: usageUserId,
+		row,
+		now,
+	})
 	const plan = entitlement.plan
 	const includedUniqueWorkerDays = resolvePlanLimits(
 		plan,
@@ -277,16 +281,19 @@ const loadUserMonthRollups = Effect.fn('user-usage-data.loadUserMonthRollups')(
 	}) {
 		const cache = input.cache
 		if (!cache) return yield* queryUserMonthRollups(input)
-		return yield* legacy('cachified', () =>
-			cachified<Array<AdminUsageRollupRow>>({
-				// Keyed by the current month so cached history rolls over on UTC
-				// month boundaries without waiting for the TTL.
-				key: `usage-rollups:user:${input.userId}:asof:${input.currentMonth}`,
-				cache,
-				ttl: rollupCacheTtlMs,
-				getFreshValue: () => runEdge(queryUserMonthRollups(input)),
-			}),
-		)
+		return yield* outbound(
+			'user-usage-data.cachified',
+			() =>
+				cachified<Array<AdminUsageRollupRow>>({
+					// Keyed by the current month so cached history rolls over on UTC
+					// month boundaries without waiting for the TTL.
+					key: `usage-rollups:user:${input.userId}:asof:${input.currentMonth}`,
+					cache,
+					ttl: rollupCacheTtlMs,
+					getFreshValue: () => runEdge(queryUserMonthRollups(input)),
+				}),
+			{ timeout: Duration.infinity },
+		).pipe(Effect.mapError(outboundCause))
 	},
 )
 

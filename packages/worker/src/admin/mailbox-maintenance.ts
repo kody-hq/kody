@@ -1,8 +1,12 @@
 import * as Effect from 'effect/Effect'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
-import { d1 } from '@kody-internal/shared/effect/outbound.ts'
+import {
+	d1,
+	outboundCause,
+	durableObject,
+	r2,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { systemEmailOwnerId } from '#worker/email/email-owner.ts'
 import { mailboxRpc, type MailboxEnv } from '#worker/email/mailbox-client.ts'
@@ -60,9 +64,13 @@ export type AdminMailboxMaintenanceStatus = {
 	 * ids, message ids, or email content are exposed.
 	 */
 	outboundProviderIndex: OutboundProviderIndexHealthReport
-	providerIndexRepair: Awaited<ReturnType<typeof loadProviderIndexRepairHealth>>
+	providerIndexRepair: Effect.Success<
+		ReturnType<typeof loadProviderIndexRepairHealth>
+	>
 	inboundDueOwners: InboundDueOwnersHealth
-	deliveryAlerts: Awaited<ReturnType<typeof loadDeliveryAlertEventsHealth>>
+	deliveryAlerts: Effect.Success<
+		ReturnType<typeof loadDeliveryAlertEventsHealth>
+	>
 	/** Dedicated system-email authority, counts, and reference health. */
 	systemEmail: SystemEmailHealth
 }
@@ -323,15 +331,17 @@ export const runAdminMailboxMaintenanceRetention = Effect.fn(
 			runOwner: Effect.fnUntraced(function* (userId) {
 				const tried = yield* Effect.gen(function* () {
 					yield* assertUserEmailGraphAuthority({
-							db: input.env.APP_DB,
-							ownerId: userId,
-						})
-					const result = yield* legacy('runRetentionNow', () =>
-						mailboxRpc({
-							env: input.env,
-							userId,
-						}).runRetentionNow({ ownerId: userId }),
-					)
+						db: input.env.APP_DB,
+						ownerId: userId,
+					})
+					const result = yield* durableObject(
+						'mailbox-maintenance.runRetentionNow',
+						() =>
+							mailboxRpc({
+								env: input.env,
+								userId,
+							}).runRetentionNow({ ownerId: userId }),
+					).pipe(Effect.mapError(outboundCause))
 					return {
 						done: true as const,
 						value: {
@@ -449,9 +459,9 @@ export const runAdminMailboxMaintenanceDeleteMessage = Effect.fn(
 	let authoritativeMessageAbsent = true
 	if (input.stableUserId === systemEmailOwnerId) {
 		const message = yield* getSystemEmailMessageById({
-				db,
-				messageId: input.messageId,
-			})
+			db,
+			messageId: input.messageId,
+		})
 		if (!message) {
 			throw new AdminMailboxMessageNotFoundError({
 				stableUserId: input.stableUserId,
@@ -459,10 +469,10 @@ export const runAdminMailboxMaintenanceDeleteMessage = Effect.fn(
 			})
 		}
 		const deletion = yield* deleteSystemEmailMessageById({
-				db,
-				blobs: blobs as R2Bucket,
-				messageId: input.messageId,
-			})
+			db,
+			blobs: blobs as R2Bucket,
+			messageId: input.messageId,
+		})
 		attachmentsSeen = deletion.attachmentsSeen
 		externalAttachmentsSeen = deletion.externalAttachmentsSeen
 		blobReferences = deletion.blobDeletions.map((entry) => ({
@@ -473,19 +483,21 @@ export const runAdminMailboxMaintenanceDeleteMessage = Effect.fn(
 		}))
 	} else {
 		yield* assertUserEmailGraphAuthority({
-				db,
-				ownerId: input.stableUserId,
-			})
+			db,
+			ownerId: input.stableUserId,
+		})
 		const mailbox = mailboxRpc({
 			env: input.env,
 			userId: input.stableUserId,
 		})
-		const mailboxDeletion = yield* legacy('deleteMessageWithBlobs', () =>
-			mailbox.deleteMessageWithBlobs({
-				ownerId: input.stableUserId,
-				messageId: input.messageId,
-			}),
-		)
+		const mailboxDeletion = yield* durableObject(
+			'mailbox-maintenance.deleteMessageWithBlobs',
+			() =>
+				mailbox.deleteMessageWithBlobs({
+					ownerId: input.stableUserId,
+					messageId: input.messageId,
+				}),
+		).pipe(Effect.mapError(outboundCause))
 		if (mailboxDeletion.status === 'missing') {
 			attachmentsSeen = 0
 			externalAttachmentsSeen = 0
@@ -502,16 +514,16 @@ export const runAdminMailboxMaintenanceDeleteMessage = Effect.fn(
 			blobReferences = mailboxDeletion.blobReferences
 		}
 		yield* deleteOutboundProviderIndexByMessageId({
-				db,
-				messageId: input.messageId,
-			})
+			db,
+			messageId: input.messageId,
+		})
 	}
 
 	if (input.stableUserId === systemEmailOwnerId) {
 		const remaining = yield* getSystemEmailMessageById({
-				db,
-				messageId: input.messageId,
-			})
+			db,
+			messageId: input.messageId,
+		})
 		authoritativeMessageAbsent = remaining == null
 	}
 
@@ -523,13 +535,21 @@ export const runAdminMailboxMaintenanceDeleteMessage = Effect.fn(
 	)
 	let rawMimeBlobAbsent = true
 	for (const reference of rawMimeReferences) {
-		if ((yield* legacy('head', () => blobs.head(reference.key))) != null) {
+		if (
+			(yield* r2('mailbox-maintenance.head', () =>
+				blobs.head(reference.key),
+			).pipe(Effect.mapError(outboundCause))) != null
+		) {
 			rawMimeBlobAbsent = false
 		}
 	}
 	let externalAttachmentBlobsAbsent = 0
 	for (const reference of attachmentReferences) {
-		if ((yield* legacy('head', () => blobs.head(reference.key))) == null) {
+		if (
+			(yield* r2('mailbox-maintenance.head', () =>
+				blobs.head(reference.key),
+			).pipe(Effect.mapError(outboundCause))) == null
+		) {
 			externalAttachmentBlobsAbsent += 1
 		}
 	}

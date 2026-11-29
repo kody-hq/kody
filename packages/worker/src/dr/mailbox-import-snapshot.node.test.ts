@@ -1,4 +1,4 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { summarizeMailboxDump } from '#worker/dr/mailbox-import-snapshot.ts'
@@ -23,7 +23,7 @@ test('a split Mailbox dump is validated one part at a time', async () => {
 		summarizeMailboxDump({
 			partCount: parts.length,
 			loadPart(index) {
-				return legacy('test.loadPart', async () => {
+				return Effect.promise(async () => {
 					inFlight += 1
 					expect(inFlight).toBe(1)
 					loaded.push(index)
@@ -56,7 +56,7 @@ test('a split Mailbox dump rejects duplicates and dangling references across par
 		runEdge(
 			summarizeMailboxDump({
 				partCount: input.length,
-				loadPart: (index) => legacy('test.fake', async () => input[index]!),
+				loadPart: (index) => Effect.succeed(input[index]!),
 				onRow: () => {},
 			}),
 		)

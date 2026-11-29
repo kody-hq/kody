@@ -60,6 +60,7 @@ type AstNode = {
 const collectStringTextRanges = Effect.fn(
 	'package-capabilities.package-storage-use.collectStringTextRanges',
 )(function* (source: string) {
+	// effect-migration: needs packages/worker/src/module-source.ts:parseModuleSource execute the Promise-based parser loader before yielding the parse
 	const parsed = yield* parseModuleSource(source).pipe(
 		Effect.map((ast) => ast as unknown as AstNode),
 		Effect.catch(() => Effect.succeed(null as AstNode | null)),
@@ -264,10 +265,10 @@ export const findPublishedPackageStorageMatches = Effect.fn(
 		[
 			getEntitySourceById(input.env.APP_DB, input.sourceId),
 			readPublishedSourceSnapshot({
-					env: input.env,
-					sourceId: input.sourceId,
-					publishedCommit: input.publishedCommit,
-				}),
+				env: input.env,
+				sourceId: input.sourceId,
+				publishedCommit: input.publishedCommit,
+			}),
 		],
 		{ concurrency: 'unbounded' },
 	)

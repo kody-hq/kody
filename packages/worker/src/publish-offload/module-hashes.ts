@@ -1,4 +1,8 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Duration from 'effect/Duration'
+import {
+	outboundCause,
+	outbound,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
 import type {
 	WorkerLoaderModule,
@@ -16,9 +20,11 @@ const encoder = new TextEncoder()
 export const sha256Hex = Effect.fn('publish-offload.module-hashes.sha256Hex')(
 	function* (bytes: Uint8Array | ArrayBuffer | string) {
 		const data = typeof bytes === 'string' ? encoder.encode(bytes) : bytes
-		const digest = yield* legacy('crypto.subtle.digest', () =>
-			crypto.subtle.digest('SHA-256', data as BufferSource),
-		)
+		const digest = yield* outbound(
+			'crypto.subtle.digest',
+			() => crypto.subtle.digest('SHA-256', data as BufferSource),
+			{ timeout: Duration.infinity },
+		).pipe(Effect.mapError(outboundCause))
 		return Array.from(new Uint8Array(digest), (byte) =>
 			byte.toString(16).padStart(2, '0'),
 		).join('')

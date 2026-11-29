@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import type * as OwnerEmails from '#worker/orgs/owner-emails.ts'
 import type * as SendPolicy from '#worker/email/transactional-send-policy.ts'
@@ -6,17 +7,17 @@ import type { PackageAppCustomHostnameRow } from './types.ts'
 
 const loadOrgOwnerRecipientEmails = vi.fn<
 	typeof OwnerEmails.loadOrgOwnerRecipientEmails
->(async () => [{ userId: 'person-1', email: 'owner@example.com' }])
+>(() => Effect.succeed([{ userId: 'person-1', email: 'owner@example.com' }]))
 const sendGatedTransactionalEmail = vi.fn<
 	typeof SendPolicy.sendGatedTransactionalEmail
->(async () => ({ ok: true }))
+>(() => Effect.succeed({ ok: true }))
 
 vi.mock('#worker/orgs/owner-emails.ts', () => ({
 	loadOrgOwnerRecipientEmails: (
 		...args: Parameters<typeof OwnerEmails.loadOrgOwnerRecipientEmails>
 	) => loadOrgOwnerRecipientEmails(...args),
-	loadOrgSlug: async () => 'acme',
-	loadOrgUsernameFallback: async () => null,
+	loadOrgSlug: () => Effect.succeed('acme'),
+	loadOrgUsernameFallback: () => Effect.succeed(null),
 }))
 
 vi.mock('#worker/email/transactional-send-policy.ts', () => ({
@@ -113,7 +114,9 @@ test('a stalled hostname email gives the reason and links to the package setting
 test('a failed notice never throws', async () => {
 	const { consoleWarn } = await import('#worker/test-support/console-spies.ts')
 	consoleWarn.mockImplementation(() => {})
-	sendGatedTransactionalEmail.mockRejectedValueOnce(new Error('send down'))
+	sendGatedTransactionalEmail.mockReturnValueOnce(
+		Effect.fail(new Error('send down')),
+	)
 	await expect(
 		runEdge(notifyOwnersOfCustomHostnameStatus({ env, row, event: 'active' })),
 	).resolves.toEqual({ recipients: 1, delivered: 0 })

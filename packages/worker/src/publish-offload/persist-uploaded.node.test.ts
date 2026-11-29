@@ -74,7 +74,7 @@ vi.mock('./link-dependencies.ts', () => ({
 }))
 
 vi.mock('#worker/package-runtime/package-wasm-flag.ts', () => ({
-	isPackageWasmModulesEnabledForOwner: vi.fn(async () => false),
+	isPackageWasmModulesEnabledForOwner: vi.fn(() => Effect.succeed(false)),
 }))
 
 const { persistUploadedPublishBuild: persistUploadedPublishBuildEffect } =

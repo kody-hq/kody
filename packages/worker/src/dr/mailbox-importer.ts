@@ -1,7 +1,12 @@
+import * as Duration from 'effect/Duration'
+import {
+	outboundCause,
+	durableObject,
+	outbound,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	assertBackupDay,
@@ -296,14 +301,16 @@ const restoreThread = Effect.fn('mailbox-importer.restoreThread')(
 		thread: MailboxThreadRecord
 		progress: MailboxImportTickResult['progress']
 	}): Effect.fn.Return<void, unknown> {
-		const result = yield* legacy('upsertMessageGraph', () =>
-			input.mailbox.upsertMessageGraph({
-				ownerId: input.ownerId,
-				thread: mailboxThreadInput(input.thread),
-				message: null,
-				restore: true,
-			}),
-		)
+		const result = yield* durableObject(
+			'mailbox-importer.upsertMessageGraph',
+			() =>
+				input.mailbox.upsertMessageGraph({
+					ownerId: input.ownerId,
+					thread: mailboxThreadInput(input.thread),
+					message: null,
+					restore: true,
+				}),
+		).pipe(Effect.mapError(outboundCause))
 		if (!result.accepted) {
 			throw failure(
 				`Mailbox rejected restored thread ${input.thread.id}`,
@@ -326,14 +333,16 @@ const restoreMessage = Effect.fn('mailbox-importer.restoreMessage')(
 		const attachments = input.attachments.map((attachment) =>
 			mailboxAttachmentInput(attachment, input.blobOwnerId),
 		)
-		const result = yield* legacy('upsertMessageGraph', () =>
-			input.mailbox.upsertMessageGraph({
-				ownerId: input.ownerId,
-				message,
-				attachments,
-				restore: true,
-			}),
-		)
+		const result = yield* durableObject(
+			'mailbox-importer.upsertMessageGraph',
+			() =>
+				input.mailbox.upsertMessageGraph({
+					ownerId: input.ownerId,
+					message,
+					attachments,
+					restore: true,
+				}),
+		).pipe(Effect.mapError(outboundCause))
 		if (!result.accepted) {
 			throw failure(
 				`Mailbox rejected restored message ${message.id}`,
@@ -353,13 +362,15 @@ const restoreDeliveryEvents = Effect.fn(
 	progress: MailboxImportTickResult['progress']
 }): Effect.fn.Return<number, unknown> {
 	const events = input.events.map(mailboxDeliveryEventInput)
-	const result = yield* legacy('upsertDeliveryEvents', () =>
-		input.mailbox.upsertDeliveryEvents({
-			ownerId: input.ownerId,
-			events,
-			restore: true,
-		}),
-	)
+	const result = yield* durableObject(
+		'mailbox-importer.upsertDeliveryEvents',
+		() =>
+			input.mailbox.upsertDeliveryEvents({
+				ownerId: input.ownerId,
+				events,
+				restore: true,
+			}),
+	).pipe(Effect.mapError(outboundCause))
 	const rejected = result.results.find((item) => !item.accepted)
 	if (result.results.length !== events.length || rejected) {
 		throw failure(
@@ -427,19 +438,25 @@ const cursorSignature = Effect.fn('mailbox-importer.cursorSignature')(
 		payload: string,
 		secret: string,
 	): Effect.fn.Return<string, unknown> {
-		const key = yield* legacy('importKey', () =>
-			crypto.subtle.importKey(
-				'raw',
-				new TextEncoder().encode(secret),
-				{ name: 'HMAC', hash: 'SHA-256' },
-				false,
-				['sign'],
-			),
-		)
+		const key = yield* outbound(
+			'mailbox-importer.importKey',
+			() =>
+				crypto.subtle.importKey(
+					'raw',
+					new TextEncoder().encode(secret),
+					{ name: 'HMAC', hash: 'SHA-256' },
+					false,
+					['sign'],
+				),
+			{ timeout: Duration.infinity },
+		).pipe(Effect.mapError(outboundCause))
 		const signature = new Uint8Array(
-			yield* legacy('sign', () =>
-				crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload)),
-			),
+			yield* outbound(
+				'mailbox-importer.sign',
+				() =>
+					crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payload)),
+				{ timeout: Duration.infinity },
+			).pipe(Effect.mapError(outboundCause)),
 		)
 		return btoa(String.fromCharCode(...signature))
 	},
@@ -479,9 +496,7 @@ const decodeCursor = Effect.fn('mailbox-importer.decodeCursor')(function* (
 		}
 		const [payload, signature] = parts as [string, string]
 		const expectedSignature = yield* cursorSignature(payload, secret)
-		if (
-			!(yield* timingSafeEqualString(signature, expectedSignature))
-		) {
+		if (!(yield* timingSafeEqualString(signature, expectedSignature))) {
 			throw new Error('cursor signature is invalid')
 		}
 		const value = JSON.parse(atob(payload)) as unknown
@@ -721,9 +736,10 @@ export const runMailboxImportTick = Effect.fn(
 		})
 
 		if (cursor.phase === 'prepare') {
-			const current = yield* legacy('inspectRestoreState', () =>
-				mailbox.inspectRestoreState({ ownerId: target }),
-			)
+			const current = yield* durableObject(
+				'mailbox-importer.inspectRestoreState',
+				() => mailbox.inspectRestoreState({ ownerId: target }),
+			).pipe(Effect.mapError(outboundCause))
 			const nonEmpty = !current.empty
 			if (nonEmpty && conflictPolicy === 'refuse') {
 				throw failure(
@@ -732,21 +748,23 @@ export const runMailboxImportTick = Effect.fn(
 				)
 			}
 			if (nonEmpty) {
-				const preflightState = yield* legacy('inspectRestoreState', () =>
-					preflightMailbox.inspectRestoreState({
-						ownerId: preflightId,
-					}),
-				)
+				const preflightState = yield* durableObject(
+					'mailbox-importer.inspectRestoreState',
+					() =>
+						preflightMailbox.inspectRestoreState({
+							ownerId: preflightId,
+						}),
+				).pipe(Effect.mapError(outboundCause))
 				if (!preflightState.empty) {
-					yield* legacy('purge', () =>
+					yield* durableObject('mailbox-importer.purge', () =>
 						preflightMailbox.purge({ ownerId: preflightId }),
-					)
+					).pipe(Effect.mapError(outboundCause))
 				}
 				cursor.phase = 'preflight-threads'
 			} else {
-				yield* legacy('beginRestore', () =>
+				yield* durableObject('mailbox-importer.beginRestore', () =>
 					mailbox.beginRestore({ ownerId: target }),
-				)
+				).pipe(Effect.mapError(outboundCause))
 				cursor.phase = 'threads'
 			}
 			cursor.rowIndex = 0
@@ -880,26 +898,31 @@ export const runMailboxImportTick = Effect.fn(
 		}
 
 		if (cursor.phase === 'preflight-verify' && !budgetExhausted()) {
-			const preflightCounts = yield* legacy('countMailbox', () =>
-				preflightMailbox.countMailbox({
-					restore: true,
-				}),
-			)
+			const preflightCounts = yield* durableObject(
+				'mailbox-importer.countMailbox',
+				() =>
+					preflightMailbox.countMailbox({
+						restore: true,
+					}),
+			).pipe(Effect.mapError(outboundCause))
 			if (!mailboxCountsEqual(preflightCounts, dump.counts)) {
 				throw failure(
 					`Mailbox restore preflight count mismatch for ${owner.ownerId}`,
 					progressFor(cursor, owners.length, rowsProcessed),
 				)
 			}
-			const current = yield* legacy('inspectRestoreState', () =>
-				mailbox.inspectRestoreState({ ownerId: target }),
-			)
+			const current = yield* durableObject(
+				'mailbox-importer.inspectRestoreState',
+				() => mailbox.inspectRestoreState({ ownerId: target }),
+			).pipe(Effect.mapError(outboundCause))
 			if (!current.empty) {
-				yield* legacy('purge', () => mailbox.purge({ ownerId: target }))
+				yield* durableObject('mailbox-importer.purge', () =>
+					mailbox.purge({ ownerId: target }),
+				).pipe(Effect.mapError(outboundCause))
 			}
-			yield* legacy('beginRestore', () =>
+			yield* durableObject('mailbox-importer.beginRestore', () =>
 				mailbox.beginRestore({ ownerId: target }),
-			)
+			).pipe(Effect.mapError(outboundCause))
 			cursor.ownersReplaced += 1
 			cursor.phase = 'threads'
 			cursor.rowIndex = 0
@@ -907,15 +930,15 @@ export const runMailboxImportTick = Effect.fn(
 
 		if (cursor.phase === 'verify' && !budgetExhausted()) {
 			const priorDrillResult = drill
-				? yield* legacy('readDrillResult', () =>
+				? yield* durableObject('mailbox-importer.readDrillResult', () =>
 						mailbox.readDrillResult({ ownerId: target }),
-					)
+					).pipe(Effect.mapError(outboundCause))
 				: null
 			const actual =
 				priorDrillResult ??
-				(yield* legacy('countMailbox', () =>
+				(yield* durableObject('mailbox-importer.countMailbox', () =>
 					mailbox.countMailbox({ restore: true }),
-				))
+				).pipe(Effect.mapError(outboundCause)))
 			const matches = mailboxCountsEqual(actual, dump.counts)
 			ownerResults.push({
 				sourceOwnerId: owner.ownerId,
@@ -926,30 +949,32 @@ export const runMailboxImportTick = Effect.fn(
 				drill,
 			})
 			if (drill && priorDrillResult === null) {
-				yield* legacy('completeDrill', () =>
+				yield* durableObject('mailbox-importer.completeDrill', () =>
 					mailbox.completeDrill({ ownerId: target, result: actual }),
-				)
+				).pipe(Effect.mapError(outboundCause))
 			}
 			if (matches) {
 				cursor.ownersPassed += 1
 				if (!drill)
-					yield* legacy('finalizeRestore', () =>
+					yield* durableObject('mailbox-importer.finalizeRestore', () =>
 						mailbox.finalizeRestore({ ownerId: target }),
-					)
+					).pipe(Effect.mapError(outboundCause))
 			} else {
 				cursor.ownersMismatched += 1
 				warnings.push(`Mailbox count mismatch for ${owner.ownerId}`)
 			}
 			if (conflictPolicy === 'replace') {
-				const preflightState = yield* legacy('inspectRestoreState', () =>
-					preflightMailbox.inspectRestoreState({
-						ownerId: preflightId,
-					}),
-				)
+				const preflightState = yield* durableObject(
+					'mailbox-importer.inspectRestoreState',
+					() =>
+						preflightMailbox.inspectRestoreState({
+							ownerId: preflightId,
+						}),
+				).pipe(Effect.mapError(outboundCause))
 				if (!preflightState.empty) {
-					yield* legacy('purge', () =>
+					yield* durableObject('mailbox-importer.purge', () =>
 						preflightMailbox.purge({ ownerId: preflightId }),
-					)
+					).pipe(Effect.mapError(outboundCause))
 				}
 			}
 			cursor.ownerIndex += 1

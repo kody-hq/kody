@@ -1,4 +1,8 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Duration from 'effect/Duration'
+import {
+	outboundCause,
+	outbound,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { approvedCommitCache } from './approved-commit-cache.ts'
@@ -63,7 +67,10 @@ export const loadCapabilityApprovalSummary = Effect.fn(
 	savedPackage: SavedPackageRecord
 	requestUrl: string
 }) {
-	const source = yield* getEntitySourceById(input.env.APP_DB, input.savedPackage.sourceId)
+	const source = yield* getEntitySourceById(
+		input.env.APP_DB,
+		input.savedPackage.sourceId,
+	)
 	const publishedCommit =
 		source?.user_id === input.ownerUserId
 			? (source.published_commit ?? null)
@@ -178,17 +185,18 @@ export const approvePackageCapabilitySet = Effect.fn(
 
 	// Keyed on recorded grant needs for the published commit, not on the
 	// serving release, so a held release that adds an app is covered too.
-	const { applyApprovedPackageAppProfileGrants } = yield* legacy(
+	const { applyApprovedPackageAppProfileGrants } = yield* outbound(
 		'import.package-app-profile-publish',
 		() => import('#worker/package-runtime/package-app-profile-publish.ts'),
-	)
+		{ timeout: Duration.infinity },
+	).pipe(Effect.mapError(outboundCause))
 	const applied = yield* applyApprovedPackageAppProfileGrants({
-				env: input.env,
-				orgId: input.ownerUserId,
-				packageId: input.savedPackage.id,
-				commit: summary.publishedCommit!,
-				approvedByUserId: input.actorUserId,
-			})
+		env: input.env,
+		orgId: input.ownerUserId,
+		packageId: input.savedPackage.id,
+		commit: summary.publishedCommit!,
+		approvedByUserId: input.actorUserId,
+	})
 	if (applied.status === 'missing') {
 		return yield* Effect.fail(
 			new CapabilityApprovalError(
@@ -333,23 +341,23 @@ export const clearInternetVisible = Effect.fn(
 	}
 	approvedCommitCache.delete(input.packageId)
 	const live = yield* getSavedPackageById(input.env.APP_DB, {
-			userId: input.ownerUserId,
-			packageId: input.packageId,
-		})
+		userId: input.ownerUserId,
+		packageId: input.packageId,
+	})
 	if (!live) {
 		return pending != null
 	}
 	// Always advance updated_at past the live stamp so a concurrent approve
 	// that claimed the row then CAS-enables on the old stamp fails closed.
 	const changed = yield* updateSavedPackage(input.env.APP_DB, {
-			userId: input.ownerUserId,
-			packageId: input.packageId,
-			isInternetVisible: false,
-			updatedAt: nextSavedPackageUpdatedAt(live.updatedAt),
-			audit: optionalOrgAuditWriter(input.env, {
-				userId: input.actorUserId ?? null,
-			}),
-		})
+		userId: input.ownerUserId,
+		packageId: input.packageId,
+		isInternetVisible: false,
+		updatedAt: yield* nextSavedPackageUpdatedAt(live.updatedAt),
+		audit: optionalOrgAuditWriter(input.env, {
+			userId: input.actorUserId ?? null,
+		}),
+	})
 	// Only internet-visible apps hold a republish for approval.
 	if (changed) {
 		yield* releaseHeldServingCommit({

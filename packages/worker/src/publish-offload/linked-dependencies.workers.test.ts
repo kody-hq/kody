@@ -83,8 +83,8 @@ async function runSql(sql: string, ...values: Array<unknown>) {
 }
 
 async function ensureSchema() {
-	await ensureEntitlementTestSchema(env.APP_DB)
-	await ensureOrgsTestSchema(env.APP_DB)
+	await runEdge(ensureEntitlementTestSchema(env.APP_DB))
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
 	await runSql(entitySourcesTableSql)
 	await runSql(`CREATE TABLE IF NOT EXISTS saved_packages (
 		id TEXT PRIMARY KEY NOT NULL,
@@ -131,9 +131,9 @@ async function ensureSchema() {
 		created_at TEXT NOT NULL,
 		updated_at TEXT NOT NULL
 	)`)
-	await ensureSecretBucketsTestSchema(env.APP_DB)
+	await runEdge(ensureSecretBucketsTestSchema(env.APP_DB))
 	await runSql(communityForksTableSql)
-	await ensureSoftDeleteTestColumns(env.APP_DB)
+	await runEdge(ensureSoftDeleteTestColumns(env.APP_DB))
 }
 
 async function insertPackage(input: {
@@ -217,36 +217,42 @@ export default async function noteList() {
 		name: '@kentcdodds/notes',
 		kodyId: 'notes',
 	})
-	await persistPublishedSourceSnapshot({
-		env,
-		userId,
-		source: notes.source,
-		snapshot: { files: sourceFiles },
-	})
-	const bundle = await buildKodyImportableModuleBundle({
-		env,
-		baseUrl,
-		userId,
-		sourceFiles,
-		entryPoint: 'src/note-list.ts',
-		rootPackageId: notes.packageId,
-	})
-	await persistPublishedBundleArtifact({
-		env,
-		userId,
-		source: notes.source,
-		kind: 'importable-module',
-		artifactName: './note-list',
-		entryPoint: 'src/note-list.ts',
-		mainModule: bundle.mainModule,
-		modules: bundle.modules,
-		dependencies: bundle.dependencies,
-		packageContext: {
-			packageId: notes.packageId,
-			kodyId: 'notes',
-			sourceId: notes.sourceId,
-		},
-	})
+	await runEdge(
+		persistPublishedSourceSnapshot({
+			env,
+			userId,
+			source: notes.source,
+			snapshot: { files: sourceFiles },
+		}),
+	)
+	const bundle = await runEdge(
+		buildKodyImportableModuleBundle({
+			env,
+			baseUrl,
+			userId,
+			sourceFiles,
+			entryPoint: 'src/note-list.ts',
+			rootPackageId: notes.packageId,
+		}),
+	)
+	await runEdge(
+		persistPublishedBundleArtifact({
+			env,
+			userId,
+			source: notes.source,
+			kind: 'importable-module',
+			artifactName: './note-list',
+			entryPoint: 'src/note-list.ts',
+			mainModule: bundle.mainModule,
+			modules: bundle.modules,
+			dependencies: bundle.dependencies,
+			packageContext: {
+				packageId: notes.packageId,
+				kodyId: 'notes',
+				sourceId: notes.sourceId,
+			},
+		}),
+	)
 	const runner = storageRunnerRpc({
 		env,
 		userId: ownerIdFromStored(userId),
@@ -258,21 +264,25 @@ export default async function noteList() {
 	]) {
 		await runner.sqlQuery({ query, writable: true })
 	}
-	await saveSecret({
-		env,
-		userId: ownerIdFromStored(userId),
-		scope: 'user',
-		name: 'notesToken',
-		value: 'notes-secret-value',
-		audit: null,
-	})
-	await lockSecretToPackage({
-		env,
-		userId: ownerIdFromStored(userId),
-		name: 'notesToken',
-		packageId: notes.packageId,
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env,
+			userId: ownerIdFromStored(userId),
+			scope: 'user',
+			name: 'notesToken',
+			value: 'notes-secret-value',
+			audit: null,
+		}),
+	)
+	await runEdge(
+		lockSecretToPackage({
+			env,
+			userId: ownerIdFromStored(userId),
+			name: 'notesToken',
+			packageId: notes.packageId,
+			audit: null,
+		}),
+	)
 	return notes
 }
 
@@ -363,13 +373,15 @@ async function commitUploadedTarget(input: {
 		linkedImports,
 		referenced: referencedLinkedImports,
 	})
-	const dependencies = await resolveKodyDependenciesForEntryPoint({
-		env,
-		baseUrl,
-		userId: input.userId,
-		sourceFiles: importerFiles,
-		entryPoint: input.uploaded.entryPoint,
-	})
+	const dependencies = await runEdge(
+		resolveKodyDependenciesForEntryPoint({
+			env,
+			baseUrl,
+			userId: input.userId,
+			sourceFiles: importerFiles,
+			entryPoint: input.uploaded.entryPoint,
+		}),
+	)
 	return {
 		mainModule: input.uploaded.mainModule,
 		modules: linked.modules,
@@ -384,22 +396,26 @@ async function setup() {
 	silenceIncidentalRuntimeWarnings()
 	await ensureSchema()
 	const userId = `user-${crypto.randomUUID()}`
-	await ensurePersonalOrg(env.APP_DB, {
-		stableUserId: userId,
-		username: `lk-${userId.slice(-12)}`,
-	})
+	await runEdge(
+		ensurePersonalOrg(env.APP_DB, {
+			stableUserId: userId,
+			username: `lk-${userId.slice(-12)}`,
+		}),
+	)
 	const notes = await publishNotesDependency(userId)
 	const reader = await insertPackage({
 		userId,
 		name: '@kentcdodds/reader',
 		kodyId: 'reader',
 	})
-	await persistPublishedSourceSnapshot({
-		env,
-		userId,
-		source: reader.source,
-		snapshot: { files: importerFiles },
-	})
+	await runEdge(
+		persistPublishedSourceSnapshot({
+			env,
+			userId,
+			source: reader.source,
+			snapshot: { files: importerFiles },
+		}),
+	)
 	return { userId, notes, reader }
 }
 
@@ -437,15 +453,17 @@ for (const origin of ['local', 'context'] as const) {
 			expect(uploadedSources).not.toContain('select name from notes')
 			// The off-worker builder is deterministic: the same tree builds to the
 			// same bytes on Kody.
-			const rebuilt = await buildKodyImportableModuleBundle({
-				env,
-				baseUrl,
-				userId,
-				sourceFiles: importerFiles,
-				entryPoint: built.target.entryPoint,
-				rootPackageId: reader.packageId,
-				linkKodyPackageImports: true,
-			})
+			const rebuilt = await runEdge(
+				buildKodyImportableModuleBundle({
+					env,
+					baseUrl,
+					userId,
+					sourceFiles: importerFiles,
+					entryPoint: built.target.entryPoint,
+					rootPackageId: reader.packageId,
+					linkKodyPackageImports: true,
+				}),
+			)
 			expect(await hashWorkerLoaderModules(rebuilt.modules)).toEqual(
 				built.moduleHashes,
 			)
@@ -459,27 +477,29 @@ for (const origin of ['local', 'context'] as const) {
 			expect(committed.dependencies).toMatchObject([
 				{ packageId: notes.packageId },
 			])
-			const run = await runBundledModuleWithRegistry(
-				env,
-				createMcpCallerContext({
-					source: { kind: 'mcp-oauth' },
-					baseUrl,
-					user: {
-						userId: personIdFromStored(userId),
-						email: 'worker@example.com',
-						displayName: 'Worker Test',
+			const run = await runEdge(
+				runBundledModuleWithRegistry(
+					env,
+					createMcpCallerContext({
+						source: { kind: 'mcp-oauth' },
+						baseUrl,
+						user: {
+							userId: personIdFromStored(userId),
+							email: 'worker@example.com',
+							displayName: 'Worker Test',
+						},
+					}),
+					committed,
+					undefined,
+					{
+						skipCapabilityRegistry: true,
+						packageContext: {
+							packageId: reader.packageId,
+							kodyId: reader.kodyId,
+							sourceId: reader.sourceId,
+						},
 					},
-				}),
-				committed,
-				undefined,
-				{
-					skipCapabilityRegistry: true,
-					packageContext: {
-						packageId: reader.packageId,
-						kodyId: reader.kodyId,
-						sourceId: reader.sourceId,
-					},
-				},
+				),
 			)
 			expect(run.error).toBeUndefined()
 			expect(run.result).toEqual({
@@ -557,14 +577,16 @@ test(
 		const built = await buildOffWorker(userId, reader.packageId)
 
 		// A build with registry access inlines the dependency (the cloud shape).
-		const inlined = await buildKodyImportableModuleBundle({
-			env,
-			baseUrl,
-			userId,
-			sourceFiles: importerFiles,
-			entryPoint: built.target.entryPoint,
-			rootPackageId: reader.packageId,
-		})
+		const inlined = await runEdge(
+			buildKodyImportableModuleBundle({
+				env,
+				baseUrl,
+				userId,
+				sourceFiles: importerFiles,
+				entryPoint: built.target.entryPoint,
+				rootPackageId: reader.packageId,
+			}),
+		)
 		const inlinedRefusal = commitUploadedTarget({
 			userId,
 			ownPackageId: reader.packageId,
@@ -606,10 +628,12 @@ test(
 		silenceIncidentalRuntimeWarnings()
 		await ensureSchema()
 		const userId = `user-${crypto.randomUUID()}`
-		await ensurePersonalOrg(env.APP_DB, {
-			stableUserId: userId,
-			username: `os-${userId.slice(-12)}`,
-		})
+		await runEdge(
+			ensurePersonalOrg(env.APP_DB, {
+				stableUserId: userId,
+				username: `os-${userId.slice(-12)}`,
+			}),
+		)
 		const files = {
 			'package.json': JSON.stringify({
 				name: '@kentcdodds/os',
@@ -640,12 +664,14 @@ export default {
 			name: '@kentcdodds/os',
 			kodyId: 'os',
 		})
-		await persistPublishedSourceSnapshot({
-			env,
-			userId,
-			source: os.source,
-			snapshot: { files },
-		})
+		await runEdge(
+			persistPublishedSourceSnapshot({
+				env,
+				userId,
+				source: os.source,
+				snapshot: { files },
+			}),
+		)
 		const built = await buildPublishTargets({
 			files: builderFiles(files),
 			rootPackageId: os.packageId,
@@ -679,45 +705,54 @@ export default {
 		)
 		const builders = createUploadedTargetBuilders(prepared)
 		for (const entry of built.targets) {
-			const bundle = await buildPublishedPackageArtifactTargetBundle({
-				...builders,
-				target: entry.target,
-			})
+			const bundle = await runEdge(
+				buildPublishedPackageArtifactTargetBundle({
+					...builders,
+					target: entry.target,
+				}),
+			)
 			expect(bundle, entry.target.bundleKind).toBe(prepared.get(entry.target))
 		}
-		const appBundle = await buildPublishedPackageArtifactTargetBundle({
-			...builders,
-			target: app.target,
-		})
+		const appBundle = await runEdge(
+			buildPublishedPackageArtifactTargetBundle({
+				...builders,
+				target: app.target,
+			}),
+		)
 		expect(JSON.stringify(appBundle.modules)).toContain('getTheme')
 
-		const importableBundle = await buildPublishedPackageArtifactTargetBundle({
-			...builders,
-			target: importable.target,
-		})
-		await persistPublishedBundleArtifact({
-			env,
-			userId,
-			source: os.source,
-			kind: 'importable-module',
-			artifactName: '.',
-			entryPoint: importable.target.entryPoint,
-			mainModule: importableBundle.mainModule,
-			modules: importableBundle.modules,
-			dependencies: importableBundle.dependencies,
-			packageContext: {
-				packageId: os.packageId,
-				kodyId: 'os',
-				sourceId: os.sourceId,
-			},
-		})
-		const consumer = await buildKodyModuleBundle({
-			env,
-			baseUrl,
-			userId,
-			bundleContext: 'ad-hoc-execute',
-			sourceFiles: {
-				'entry.ts': `import { install_from_catalog } from 'kody:@kentcdodds/os'
+		const importableBundle = await runEdge(
+			buildPublishedPackageArtifactTargetBundle({
+				...builders,
+				target: importable.target,
+			}),
+		)
+		await runEdge(
+			persistPublishedBundleArtifact({
+				env,
+				userId,
+				source: os.source,
+				kind: 'importable-module',
+				artifactName: '.',
+				entryPoint: importable.target.entryPoint,
+				mainModule: importableBundle.mainModule,
+				modules: importableBundle.modules,
+				dependencies: importableBundle.dependencies,
+				packageContext: {
+					packageId: os.packageId,
+					kodyId: 'os',
+					sourceId: os.sourceId,
+				},
+			}),
+		)
+		const consumer = await runEdge(
+			buildKodyModuleBundle({
+				env,
+				baseUrl,
+				userId,
+				bundleContext: 'ad-hoc-execute',
+				sourceFiles: {
+					'entry.ts': `import { install_from_catalog } from 'kody:@kentcdodds/os'
 import * as os from 'kody:@kentcdodds/os'
 export default async function run() {
 	return {
@@ -726,23 +761,26 @@ export default async function run() {
 		names: Object.keys(os).filter((name) => name !== 'default').sort(),
 	}
 }`,
-			},
-			entryPoint: 'entry.ts',
-		})
-		const run = await runBundledModuleWithRegistry(
-			env,
-			createMcpCallerContext({
-				source: { kind: 'mcp-oauth' },
-				baseUrl,
-				user: {
-					userId: personIdFromStored(userId),
-					email: 'worker@example.com',
-					displayName: 'Worker Test',
 				},
+				entryPoint: 'entry.ts',
 			}),
-			consumer,
-			undefined,
-			{ skipCapabilityRegistry: true },
+		)
+		const run = await runEdge(
+			runBundledModuleWithRegistry(
+				env,
+				createMcpCallerContext({
+					source: { kind: 'mcp-oauth' },
+					baseUrl,
+					user: {
+						userId: personIdFromStored(userId),
+						email: 'worker@example.com',
+						displayName: 'Worker Test',
+					},
+				}),
+				consumer,
+				undefined,
+				{ skipCapabilityRegistry: true },
+			),
 		)
 		expect(run.error).toBeUndefined()
 		expect(run.result).toEqual({
@@ -795,19 +833,25 @@ export default {
 			rootPackageId: packageId,
 		}
 		const cloud = {
-			app: await buildKodyAppBundle({
-				...cloudInput,
-				entryPoint: 'src/app.ts',
-				cacheKey: null,
-			}),
-			module: await buildKodyModuleBundle({
-				...cloudInput,
-				entryPoint: 'src/index.ts',
-			}),
-			'importable-module': await buildKodyImportableModuleBundle({
-				...cloudInput,
-				entryPoint: 'src/index.ts',
-			}),
+			app: await runEdge(
+				buildKodyAppBundle({
+					...cloudInput,
+					entryPoint: 'src/app.ts',
+					cacheKey: null,
+				}),
+			),
+			module: await runEdge(
+				buildKodyModuleBundle({
+					...cloudInput,
+					entryPoint: 'src/index.ts',
+				}),
+			),
+			'importable-module': await runEdge(
+				buildKodyImportableModuleBundle({
+					...cloudInput,
+					entryPoint: 'src/index.ts',
+				}),
+			),
 		}
 		for (const [bundleKind, cloudBundle] of Object.entries(cloud)) {
 			const offload = built.targets.find(

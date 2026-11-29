@@ -33,21 +33,8 @@ vi.mock(
 )
 
 vi.mock('#worker/profiles/flag.ts', () => ({
-	isProfilesEnabledFor: async () => true,
+	isProfilesEnabledFor: () => Effect.succeed(true),
 }))
-
-vi.mock('#worker/app-visit/authorize.ts', async (importOriginal) => {
-	const actual =
-		await importOriginal<typeof import('#worker/app-visit/authorize.ts')>()
-	return {
-		...actual,
-		// Bridge for out-of-slice Promise callers (profiles/service.ts, app/package-viewer-access.ts)
-		// until the integration pass migrates them to Effect.
-		checkAppVisitAccess: (
-			...args: Parameters<typeof actual.checkAppVisitAccess>
-		) => runEdge(actual.checkAppVisitAccess(...args)),
-	}
-})
 
 const ownerId = personIdFromStored('person-owner')
 const memberId = personIdFromStored('person-member')
@@ -112,19 +99,21 @@ async function setup() {
 		['pkg-board', '@acme/board'],
 		['pkg-notes', '@acme/notes'],
 	] as const) {
-		await insertSavedPackage(db, {
-			id,
-			user_id: teamId,
-			name,
-			description: name,
-			tags_json: '[]',
-			search_text: null,
-			source_id: `source-${id}`,
-			has_app: 1,
-			has_skills: 0,
-			hidden: 0,
-			is_private: 1,
-		})
+		await runEdge(
+			insertSavedPackage(db, {
+				id,
+				user_id: teamId,
+				name,
+				description: name,
+				tags_json: '[]',
+				search_text: null,
+				source_id: `source-${id}`,
+				has_app: 1,
+				has_skills: 0,
+				hidden: 0,
+				is_private: 1,
+			}),
+		)
 	}
 	// The member runs every app in acme; the outsider was shared one app.
 	insertGrant.run(
@@ -261,12 +250,14 @@ test('a browser session and an agent request get the same answer from the one ch
 		const agent = await t.visit(t.requestFor(personId), slug)
 		expect(agent.kind).toBe(browser.kind)
 		expect(
-			await viewerCanExecutePackageApp({
-				env: t.env,
-				viewer,
-				ownerId: teamId,
-				appId,
-			}),
+			await runEdge(
+				viewerCanExecutePackageApp({
+					env: t.env,
+					viewer,
+					ownerId: teamId,
+					appId,
+				}),
+			),
 		).toBe(browser.kind === 'ok')
 	}
 })
@@ -274,11 +265,13 @@ test('a browser session and an agent request get the same answer from the one ch
 test('a profile visits a shared app only with its own grant, and the app sees the person plus the profile', async () => {
 	const t = await setup()
 	const me = t.profilesCaller(outsiderId)
-	const agent = await createProfile(me, {
-		name: 'agent',
-		grants: [useApp('pkg-board')],
-	})
-	const bare = await createProfile(me, { name: 'bare' })
+	const agent = await runEdge(
+		createProfile(me, {
+			name: 'agent',
+			grants: [useApp('pkg-board')],
+		}),
+	)
+	const bare = await runEdge(createProfile(me, { name: 'bare' }))
 
 	const ok = await t.visit(t.requestFor(outsiderId, agent))
 	expect(ok).toMatchObject({
@@ -321,11 +314,13 @@ test('a profile visits a shared app only with its own grant, and the app sees th
 test('an open-link visit session is checked as the profile and scopes that minted it', async () => {
 	const t = await setup()
 	const me = t.profilesCaller(outsiderId)
-	const agent = await createProfile(me, {
-		name: 'agent',
-		grants: [useApp('pkg-board')],
-	})
-	const bare = await createProfile(me, { name: 'bare' })
+	const agent = await runEdge(
+		createProfile(me, {
+			name: 'agent',
+			grants: [useApp('pkg-board')],
+		}),
+	)
+	const bare = await runEdge(createProfile(me, { name: 'bare' }))
 	const viewer = { userId: outsiderId, username: String(outsiderId) }
 	// What the visit cookie stores: the credential of the request that asked
 	// for the link, here a profile from another org than the app's.
@@ -379,13 +374,15 @@ test('an open-link visit session is checked as the profile and scopes that minte
 		[stored(null, ['package:read']), false],
 	] as const) {
 		expect(
-			await viewerCanExecutePackageApp({
-				env: t.env,
-				viewer,
-				ownerId: teamId,
-				appId: 'pkg-board',
-				credential,
-			}),
+			await runEdge(
+				viewerCanExecutePackageApp({
+					env: t.env,
+					viewer,
+					ownerId: teamId,
+					appId: 'pkg-board',
+					credential,
+				}),
+			),
 		).toBe(allowed)
 	}
 
@@ -406,10 +403,12 @@ test('a member profile in the same org needs the app grant', async () => {
 		orgId: teamId,
 		holds: () => true,
 	} as ProfilesCaller
-	const agent = await createProfile(me, {
-		name: 'agent',
-		grants: [useApp('pkg-board')],
-	})
+	const agent = await runEdge(
+		createProfile(me, {
+			name: 'agent',
+			grants: [useApp('pkg-board')],
+		}),
+	)
 	const request = (profileId: string) =>
 		deriveRequestContext({
 			user: { userId: memberId, username: 'member' },
@@ -436,36 +435,46 @@ test('a profile grant on a shared app needs the person to hold it, and a sub-pro
 	const t = await setup()
 	// The stranger cannot run the app, so their profile cannot be given it.
 	await expect(
-		createProfile(t.profilesCaller(strangerId), {
-			name: 'agent',
-			grants: [useApp('pkg-board')],
-		}),
+		runEdge(
+			createProfile(t.profilesCaller(strangerId), {
+				name: 'agent',
+				grants: [useApp('pkg-board')],
+			}),
+		),
 	).rejects.toMatchObject({ code: 'profile_grant_exceeds_caller' })
 	// The outsider was shared board, not notes.
 	const me = t.profilesCaller(outsiderId)
 	await expect(
-		createProfile(me, { name: 'agent', grants: [useApp('pkg-notes')] }),
+		runEdge(
+			createProfile(me, { name: 'agent', grants: [useApp('pkg-notes')] }),
+		),
 	).rejects.toMatchObject({ code: 'profile_grant_exceeds_caller' })
 
-	const parent = await createProfile(me, { name: 'parent' })
+	const parent = await runEdge(createProfile(me, { name: 'parent' }))
 	await expect(
+		runEdge(
+			createProfile(me, {
+				name: 'child',
+				parentProfileId: parent.id,
+				grants: [useApp('pkg-board')],
+			}),
+		),
+	).rejects.toMatchObject({ code: 'profile_grant_exceeds_parent' })
+	await runEdge(
+		grantToProfile(me, {
+			profileId: parent.id,
+			grant: useApp('pkg-board'),
+			preset: 'use',
+			label: '@acme/board',
+		}),
+	)
+	const child = await runEdge(
 		createProfile(me, {
 			name: 'child',
 			parentProfileId: parent.id,
 			grants: [useApp('pkg-board')],
 		}),
-	).rejects.toMatchObject({ code: 'profile_grant_exceeds_parent' })
-	await grantToProfile(me, {
-		profileId: parent.id,
-		grant: useApp('pkg-board'),
-		preset: 'use',
-		label: '@acme/board',
-	})
-	const child = await createProfile(me, {
-		name: 'child',
-		parentProfileId: parent.id,
-		grants: [useApp('pkg-board')],
-	})
+	)
 	expect(
 		await t.visit(
 			deriveRequestContext({
@@ -487,20 +496,22 @@ test('a profile grant on a shared app needs the person to hold it, and a sub-pro
 
 test('appList lists apps in member orgs and apps shared from other orgs, narrowed by a profile', async () => {
 	const t = await setup()
-	await insertSavedPackage(t.env.APP_DB, {
-		id: 'pkg-mine',
-		user_id: ownerIdFromStored(`${outsiderId}`),
-		name: '@outsider/mine',
-		description: 'mine',
-		tags_json: '[]',
-		search_text: null,
-		source_id: 'source-mine',
-		has_app: 1,
-		has_skills: 0,
-		hidden: 0,
-		is_private: 1,
-	})
-	const all = await t.listApps(outsiderId)
+	await runEdge(
+		insertSavedPackage(t.env.APP_DB, {
+			id: 'pkg-mine',
+			user_id: ownerIdFromStored(`${outsiderId}`),
+			name: '@outsider/mine',
+			description: 'mine',
+			tags_json: '[]',
+			search_text: null,
+			source_id: 'source-mine',
+			has_app: 1,
+			has_skills: 0,
+			hidden: 0,
+			is_private: 1,
+		}),
+	)
+	const all = await runEdge(t.listApps(outsiderId))
 	expect(all.next_cursor).toBeNull()
 	expect(all.apps).toMatchObject([
 		{
@@ -514,31 +525,34 @@ test('appList lists apps in member orgs and apps shared from other orgs, narrowe
 	])
 	expect(all.apps[0]?.hosted_url).toMatch(/^https:\/\//)
 	// A member sees every app in the org; nobody sees an org they have no part in.
-	expect((await t.listApps(memberId)).apps.map((app) => app.app)).toEqual([
-		'@acme/board',
-		'@acme/notes',
-	])
-	expect((await t.listApps(strangerId)).apps).toEqual([])
 	expect(
-		(await t.listApps(outsiderId, { owner: '@acme' })).apps.map(
+		(await runEdge(t.listApps(memberId))).apps.map((app) => app.app),
+	).toEqual(['@acme/board', '@acme/notes'])
+	expect((await runEdge(t.listApps(strangerId))).apps).toEqual([])
+	expect(
+		(await runEdge(t.listApps(outsiderId, { owner: '@acme' }))).apps.map(
 			(app) => app.app,
 		),
 	).toEqual(['@acme/board'])
-	const firstPage = await t.listApps(outsiderId, { limit: 1 })
+	const firstPage = await runEdge(t.listApps(outsiderId, { limit: 1 }))
 	expect(firstPage).toMatchObject({
 		apps: [{ app: '@acme/board' }],
 		next_cursor: '1',
 	})
 	expect(
-		(await t.listApps(outsiderId, { limit: 1, cursor: '1' })).apps,
+		(await runEdge(t.listApps(outsiderId, { limit: 1, cursor: '1' }))).apps,
 	).toMatchObject([{ app: '@outsider/mine' }])
 
 	// A profile lists only the apps it was given.
-	const agent = await createProfile(t.profilesCaller(outsiderId), {
-		name: 'agent',
-		grants: [useApp('pkg-board')],
-	})
+	const agent = await runEdge(
+		createProfile(t.profilesCaller(outsiderId), {
+			name: 'agent',
+			grants: [useApp('pkg-board')],
+		}),
+	)
 	expect(
-		(await t.listApps(outsiderId, {}, agent.id)).apps.map((app) => app.app),
+		(await runEdge(t.listApps(outsiderId, {}, agent.id))).apps.map(
+			(app) => app.app,
+		),
 	).toEqual(['@acme/board'])
 })

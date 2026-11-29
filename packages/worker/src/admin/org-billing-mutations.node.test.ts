@@ -581,7 +581,7 @@ test('org credit grant invalidates cached entitlement after funding the wallet',
 	const entitlementInput = { userId: orgId, email: null }
 
 	await expect(
-		getCachedUserEntitlement(env.APP_DB, entitlementInput),
+		runEdge(getCachedUserEntitlement(env.APP_DB, entitlementInput)),
 	).resolves.toMatchObject({ creditWallet: 'empty' })
 	await runEdge(
 		grantAdminCreditsToOrg({
@@ -593,7 +593,7 @@ test('org credit grant invalidates cached entitlement after funding the wallet',
 		}),
 	)
 	await expect(
-		getCachedUserEntitlement(env.APP_DB, entitlementInput),
+		runEdge(getCachedUserEntitlement(env.APP_DB, entitlementInput)),
 	).resolves.toMatchObject({ creditWallet: 'funded' })
 })
 

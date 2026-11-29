@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -20,7 +21,10 @@ vi.mock('#worker/usage/aggregate-rollups.ts', async (importOriginal) => {
 	return {
 		...actual,
 		queryAnalyticsEngineSql: (...args: Array<unknown>) =>
-			queryMocks.queryAnalyticsEngineSql(...args),
+			Effect.tryPromise({
+				try: () => queryMocks.queryAnalyticsEngineSql(...args),
+				catch: (error) => error,
+			}),
 	}
 })
 

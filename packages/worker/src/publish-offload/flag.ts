@@ -4,6 +4,7 @@ import { isFeatureEnabled } from '#worker/feature-flags/service.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import {
 	outboundTimeoutMs,
+	DeadlineExceededError,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
 
@@ -19,32 +20,37 @@ export const isPublishOffloadEnabledFor = Effect.fn(
 ): Effect.fn.Return<boolean, never> {
 	return yield* Effect.gen(function* () {
 		const row = yield* withDeadline(
-				{
-					label: 'users.publish_offload_flag',
-					timeoutMs: outboundTimeoutMs.d1,
-				},
-				() =>
-					db
-						.prepare(
-							`SELECT id FROM users WHERE stable_user_id = ? AND deleted_at IS NULL`,
-						)
-						.bind(personId)
-						.first<{ id: number }>(),
-			)
+			{
+				label: 'users.publish_offload_flag',
+				timeoutMs: outboundTimeoutMs.d1,
+			},
+			() =>
+				db
+					.prepare(
+						`SELECT id FROM users WHERE stable_user_id = ? AND deleted_at IS NULL`,
+					)
+					.bind(personId)
+					.first<{ id: number }>(),
+		)
 		if (!row) return false
-		return yield* withDeadline(
-				{
-					label: 'feature_flags.publish_offload',
-					timeoutMs: outboundTimeoutMs.d1,
-				},
-				() =>
-					isFeatureEnabled(
-						db,
-						publishOffloadFlagKey,
-						row.id,
-						orgId ? { orgId } : null,
+		// oxlint-disable-next-line kody-custom/require-outbound-deadline -- The Effect is bounded by the typed timeout below.
+		return yield* isFeatureEnabled(
+			db,
+			publishOffloadFlagKey,
+			row.id,
+			orgId ? { orgId } : null,
+		).pipe(
+			Effect.timeoutOrElse({
+				duration: outboundTimeoutMs.d1,
+				orElse: () =>
+					Effect.fail(
+						new DeadlineExceededError(
+							'feature_flags.publish_offload',
+							outboundTimeoutMs.d1,
+						),
 					),
-			)
+			}),
+		)
 	}).pipe(
 		Effect.catch((error) => {
 			reportHandledError('publish_offload_flag', error)

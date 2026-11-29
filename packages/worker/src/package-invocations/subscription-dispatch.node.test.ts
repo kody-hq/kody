@@ -27,7 +27,7 @@ const enablement = {
 }
 
 vi.mock('#worker/enablements/run-gate.ts', () => ({
-	planEnablementRuns: async () => ({ runs: [enablement], skipped: [] }),
+	planEnablementRuns: () => Effect.succeed({ runs: [enablement], skipped: [] }),
 }))
 
 const { invokePackageSubscription: invokePackageSubscriptionEffect } =

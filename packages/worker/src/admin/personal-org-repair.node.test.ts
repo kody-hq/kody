@@ -49,12 +49,14 @@ async function insertUser(
 			createdAt,
 		)
 	if (input.provision !== false) {
-		await provisionPersonalOrg(db, {
-			stableUserId,
-			orgId,
-			username: input.username,
-			createdAt,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId,
+				orgId,
+				username: input.username,
+				createdAt,
+			}),
+		)
 	}
 	return { stableUserId, orgId }
 }

@@ -1,5 +1,5 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { stagingSummaryKey } from '@kody-internal/shared/backup-staging.ts'
@@ -34,10 +34,10 @@ vi.mock('#worker/run-records/service.ts', () => ({
 }))
 
 vi.mock('#worker/storage-buckets/service.ts', () => ({
-	listPlatformStorageBuckets: vi.fn(
-		async () => [] as Array<{ userId: string; storageId: string }>,
+	listPlatformStorageBuckets: vi.fn(() =>
+		Effect.succeed([] as Array<{ userId: string; storageId: string }>),
 	),
-	listUserStorageBucketIds: vi.fn(async () => []),
+	listUserStorageBucketIds: vi.fn(() => Effect.succeed([])),
 	registerStorageBucket: vi.fn(),
 }))
 
@@ -51,7 +51,7 @@ function createMemoryS3() {
 	const objects = new Map<string, { bytes: Uint8Array; etag: string }>()
 	const client: DrBackupS3Client = {
 		head(key) {
-			return legacy('test.head', async () => {
+			return Effect.sync(() => {
 				const entry = objects.get(key)
 				return entry
 					? { exists: true, status: 200, etag: entry.etag }
@@ -59,7 +59,7 @@ function createMemoryS3() {
 			})
 		},
 		getText(key) {
-			return legacy('test.getText', async () => {
+			return Effect.sync(() => {
 				const entry = objects.get(key)
 				if (!entry) return null
 				return {
@@ -69,19 +69,19 @@ function createMemoryS3() {
 			})
 		},
 		getBytes(key) {
-			return legacy('test.getBytes', async () => {
+			return Effect.sync(() => {
 				return objects.get(key)?.bytes ?? null
 			})
 		},
 		put(key, body, options: DrBackupS3PutOptions = {}) {
-			return legacy('test.put', async () => {
+			return Effect.gen(function* () {
 				const existing = objects.get(key)
 				if (options.ifNoneMatch === '*' && existing) {
-					throw new DrBackupPreconditionFailedError(key)
+					return yield* Effect.fail(new DrBackupPreconditionFailedError(key))
 				}
 				if (options.ifMatch) {
 					if (!existing || existing.etag !== options.ifMatch) {
-						throw new DrBackupPreconditionFailedError(key)
+						return yield* Effect.fail(new DrBackupPreconditionFailedError(key))
 					}
 				}
 				const bytes =
@@ -167,8 +167,8 @@ test('dr-export maintenance finishes a stranded day, then reports it complete', 
 	using _dateNow = vi.spyOn(Date, 'now').mockImplementation(() => nowMs)
 	const originalPut = client.put.bind(client)
 	client.put = (key, body, options) =>
-		legacy('test.fake', async () => {
-			const result = await runEdge(originalPut(key, body, options))
+		Effect.gen(function* () {
+			const result = yield* originalPut(key, body, options)
 			// Strand the night: exhaust the budget after the first storage dump.
 			if (key.includes('/storage/') && key.endsWith('.ndjson')) {
 				nowMs += 50_000

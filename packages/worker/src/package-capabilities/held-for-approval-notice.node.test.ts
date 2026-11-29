@@ -8,23 +8,24 @@ import type { HeldForApproval } from './held-for-approval.ts'
 
 const loadOrgOwnerRecipientEmails = vi.fn<
 	typeof OwnerEmails.loadOrgOwnerRecipientEmails
->(async () => [{ userId: 'person-1', email: 'owner@example.com' }])
+>(() => Effect.succeed([{ userId: 'person-1', email: 'owner@example.com' }]))
 const sendGatedTransactionalEmail = vi.fn<
 	typeof SendPolicy.sendGatedTransactionalEmail
->(async () => ({ ok: true }))
+>(() => Effect.succeed({ ok: true }))
 const loadHeldForApproval = vi.fn(
-	async (_input: unknown): Promise<HeldForApproval | null> => ({
-		servingCommit: 'aaaaaaa1111111111111',
-		heldCommit: 'bbbbbbb2222222222222',
-	}),
+	(_input: unknown): Effect.Effect<HeldForApproval | null, unknown> =>
+		Effect.succeed({
+			servingCommit: 'aaaaaaa1111111111111',
+			heldCommit: 'bbbbbbb2222222222222',
+		}),
 )
 
 vi.mock('#worker/orgs/owner-emails.ts', () => ({
 	loadOrgOwnerRecipientEmails: (
 		...args: Parameters<typeof OwnerEmails.loadOrgOwnerRecipientEmails>
 	) => loadOrgOwnerRecipientEmails(...args),
-	loadOrgSlug: async () => 'acme',
-	loadOrgUsernameFallback: async () => null,
+	loadOrgSlug: () => Effect.succeed('acme'),
+	loadOrgUsernameFallback: () => Effect.succeed(null),
 }))
 
 vi.mock('#worker/email/transactional-send-policy.ts', () => ({
@@ -34,16 +35,16 @@ vi.mock('#worker/email/transactional-send-policy.ts', () => ({
 }))
 
 vi.mock('./held-for-approval.ts', () => ({
-	loadHeldForApproval: (input: unknown) =>
-		Effect.tryPromise(() => loadHeldForApproval(input)),
+	loadHeldForApproval: (input: unknown) => loadHeldForApproval(input),
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
-	getSavedPackageById: async () => ({
-		id: 'pkg-site',
-		name: '@acme/site',
-		kodyId: 'site',
-	}),
+	getSavedPackageById: () =>
+		Effect.succeed({
+			id: 'pkg-site',
+			name: '@acme/site',
+			kodyId: 'site',
+		}),
 }))
 
 const { notifyOwnersOfHeldPublish: notifyOwnersOfHeldPublishEffect } =
@@ -85,7 +86,7 @@ test('a held publish emails each owner the serving commit, the held commit, and 
 
 test('a publish that is no longer held sends nothing', async () => {
 	sendGatedTransactionalEmail.mockClear()
-	loadHeldForApproval.mockResolvedValueOnce(null)
+	loadHeldForApproval.mockReturnValueOnce(Effect.succeed(null))
 	await expect(notifyOwnersOfHeldPublish(notice)).resolves.toEqual({
 		recipients: 0,
 		delivered: 0,
@@ -95,12 +96,14 @@ test('a publish that is no longer held sends nothing', async () => {
 
 test('a failed held-publish notice never throws into the serving update', async () => {
 	consoleWarn.mockImplementation(() => {})
-	sendGatedTransactionalEmail.mockRejectedValueOnce(new Error('send down'))
+	sendGatedTransactionalEmail.mockReturnValueOnce(
+		Effect.fail(new Error('send down')),
+	)
 	await expect(notifyOwnersOfHeldPublish(notice)).resolves.toEqual({
 		recipients: 1,
 		delivered: 0,
 	})
-	loadHeldForApproval.mockRejectedValueOnce(new Error('D1 down'))
+	loadHeldForApproval.mockReturnValueOnce(Effect.fail(new Error('D1 down')))
 	await expect(notifyOwnersOfHeldPublish(notice)).resolves.toEqual({
 		recipients: 0,
 		delivered: 0,

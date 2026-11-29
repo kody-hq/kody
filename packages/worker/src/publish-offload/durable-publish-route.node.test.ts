@@ -21,7 +21,7 @@ vi.mock('./publish-routing.ts', () => ({
 
 vi.mock('#worker/repo/entity-sources.ts', () => ({
 	getEntitySourceByIdForUser: (...args: Array<unknown>) =>
-		mockModule.getEntitySourceByIdForUser(...args),
+		Effect.tryPromise(() => mockModule.getEntitySourceByIdForUser(...args)),
 }))
 
 const { routeDurablePublishBuild: routeDurablePublishBuildEffect } =

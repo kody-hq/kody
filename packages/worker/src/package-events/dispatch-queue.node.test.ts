@@ -27,25 +27,33 @@ const mocks = vi.hoisted(() => ({
 	),
 }))
 
+function runMock<A>(mock: () => Promise<A>) {
+	return Effect.tryPromise({ try: mock, catch: (error) => error })
+}
+
 vi.mock('#worker/run-records/service.ts', () => ({
-	claimPackageEventSlot: mocks.claimPackageEventSlot,
-	releasePackageEventSlot: mocks.releasePackageEventSlot,
+	claimPackageEventSlot: (input: { id: string }) =>
+		runMock(() => mocks.claimPackageEventSlot(input)),
+	releasePackageEventSlot: (input: { id: string }) =>
+		runMock(() => mocks.releasePackageEventSlot(input)),
 }))
 
 vi.mock('#worker/email/inbound-effects.ts', () => ({
-	processInboundDeliveryEffects: mocks.processInboundDeliveryEffects,
+	processInboundDeliveryEffects: (input: Record<string, unknown>) =>
+		runMock(() => mocks.processInboundDeliveryEffects(input)),
 }))
 
 vi.mock('#worker/package-invocations/service.ts', () => ({
 	deliverPackageEvent: (input: Record<string, unknown>) =>
-		Effect.tryPromise(() => Promise.resolve(mocks.deliverPackageEvent(input))),
+		runMock(() => mocks.deliverPackageEvent(input)),
 }))
 
 vi.mock(
 	'#worker/session-analytics/category-merged-delivery.ts',
 	async (importOriginal) => ({
 		...(await importOriginal<typeof categoryMergedDelivery>()),
-		deliverSessionCategoryMerged: mocks.deliverSessionCategoryMerged,
+		deliverSessionCategoryMerged: (input: Record<string, unknown>) =>
+			runMock(() => mocks.deliverSessionCategoryMerged(input)),
 	}),
 )
 

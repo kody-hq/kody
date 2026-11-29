@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import type { RunLogAdminInsightsSnapshot } from '#worker/run-records/admin-insights-snapshot.ts'
 import {
@@ -22,7 +23,7 @@ const runLogMocks = vi.hoisted(() => ({
 
 vi.mock('#worker/run-records/service.ts', () => ({
 	getAdminInsightsSnapshot: (input: { env: Env; userId: string }) =>
-		runLogMocks.getAdminInsightsSnapshot(input),
+		Effect.tryPromise(() => runLogMocks.getAdminInsightsSnapshot(input)),
 }))
 
 function emptySnapshot(): RunLogAdminInsightsSnapshot {

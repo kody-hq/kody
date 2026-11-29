@@ -1,5 +1,5 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import * as Sentry from '@sentry/cloudflare'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { createD1JobsStore } from '@kody-internal/shared/jobs/store.ts'
@@ -94,8 +94,9 @@ vi.mock('#worker/run-records/service.ts', () => ({
 }))
 
 vi.mock('#worker/storage-buckets/service.ts', () => ({
-	listPlatformStorageBuckets: storageBucketMocks.listPlatformStorageBuckets,
-	listUserStorageBucketIds: vi.fn(async () => []),
+	listPlatformStorageBuckets: () =>
+		Effect.tryPromise(() => storageBucketMocks.listPlatformStorageBuckets()),
+	listUserStorageBucketIds: vi.fn(() => Effect.succeed([])),
 	registerStorageBucket: vi.fn(),
 }))
 
@@ -132,7 +133,7 @@ function createMemoryS3() {
 	const objects = new Map<string, { bytes: Uint8Array; etag: string }>()
 	const client: DrBackupS3Client = {
 		head(key) {
-			return legacy('test.head', async () => {
+			return Effect.sync(() => {
 				const entry = objects.get(key)
 				return entry
 					? { exists: true, status: 200, etag: entry.etag }
@@ -140,7 +141,7 @@ function createMemoryS3() {
 			})
 		},
 		getText(key) {
-			return legacy('test.getText', async () => {
+			return Effect.sync(() => {
 				const entry = objects.get(key)
 				if (!entry) return null
 				return {
@@ -150,19 +151,19 @@ function createMemoryS3() {
 			})
 		},
 		getBytes(key) {
-			return legacy('test.getBytes', async () => {
+			return Effect.sync(() => {
 				return objects.get(key)?.bytes ?? null
 			})
 		},
 		put(key, body, options: DrBackupS3PutOptions = {}) {
-			return legacy('test.put', async () => {
+			return Effect.gen(function* () {
 				const existing = objects.get(key)
 				if (options.ifNoneMatch === '*' && existing) {
-					throw new DrBackupPreconditionFailedError(key)
+					return yield* Effect.fail(new DrBackupPreconditionFailedError(key))
 				}
 				if (options.ifMatch) {
 					if (!existing || existing.etag !== options.ifMatch) {
-						throw new DrBackupPreconditionFailedError(key)
+						return yield* Effect.fail(new DrBackupPreconditionFailedError(key))
 					}
 				}
 				const bytes = typeof body === 'string' ? encode(body) : body
@@ -195,8 +196,8 @@ function useBudgetClock(
 	const dateNow = vi.spyOn(Date, 'now').mockImplementation(() => clock.nowMs)
 	const originalPut = client.put.bind(client)
 	client.put = (key, body, options) =>
-		legacy('test.fake', async () => {
-			const result = await runEdge(originalPut(key, body, options))
+		Effect.gen(function* () {
+			const result = yield* originalPut(key, body, options)
 			if (exhaustAfter(key, body)) clock.nowMs += 50_000
 			return result
 		})
@@ -935,9 +936,9 @@ test('empty mailbox owners share progress writes across a wave', async () => {
 	let progressPuts = 0
 	const originalPut = client.put.bind(client)
 	client.put = (key, body, options) =>
-		legacy('test.fake', async () => {
+		Effect.gen(function* () {
 			if (key.endsWith('/exporter/progress.json')) progressPuts += 1
-			return await runEdge(originalPut(key, body, options))
+			return yield* originalPut(key, body, options)
 		})
 	const env = createEnv({
 		APP_DB: createDb({
@@ -1496,7 +1497,7 @@ test('exporter aborts quietly when progress If-Match precondition fails', async 
 	let storageDumpWritten = false
 	let failedProgressAfterStorageDump = false
 	client.put = (key, body, options) =>
-		legacy('test.fake', async () => {
+		Effect.gen(function* () {
 			if (isStorageDump(key)) storageDumpWritten = true
 			if (
 				key.includes('exporter/progress.json') &&
@@ -1504,9 +1505,9 @@ test('exporter aborts quietly when progress If-Match precondition fails', async 
 				!failedProgressAfterStorageDump
 			) {
 				failedProgressAfterStorageDump = true
-				throw new DrBackupPreconditionFailedError(key)
+				return yield* Effect.fail(new DrBackupPreconditionFailedError(key))
 			}
-			return await runEdge(originalPut(key, body, options))
+			return yield* originalPut(key, body, options)
 		})
 	using budget = useBudgetClock(client, () => false)
 	const env = createEnv({
@@ -1728,12 +1729,12 @@ test('artifact snapshots are settled in waves and only a new blob is buffered', 
 	let mostHeadsInFlight = 0
 	const originalHead = client.head.bind(client)
 	client.head = (key) =>
-		legacy('test.fake', async () => {
+		Effect.gen(function* () {
 			headsInFlight += 1
 			mostHeadsInFlight = Math.max(mostHeadsInFlight, headsInFlight)
-			await new Promise((resolve) => setTimeout(resolve, 1))
+			yield* Effect.sleep(1)
 			try {
-				return await runEdge(originalHead(key))
+				return yield* originalHead(key)
 			} finally {
 				headsInFlight -= 1
 			}
@@ -1741,7 +1742,7 @@ test('artifact snapshots are settled in waves and only a new blob is buffered', 
 	let artifactProgressPuts = 0
 	const originalPut = client.put.bind(client)
 	client.put = (key, body, options) =>
-		legacy('test.fake', async () => {
+		Effect.gen(function* () {
 			if (
 				key === progressKey &&
 				typeof body === 'string' &&
@@ -1749,7 +1750,7 @@ test('artifact snapshots are settled in waves and only a new blob is buffered', 
 			) {
 				artifactProgressPuts += 1
 			}
-			return await runEdge(originalPut(key, body, options))
+			return yield* originalPut(key, body, options)
 		})
 	const env = createEnv({
 		APP_DB: createDb({

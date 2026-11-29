@@ -1,6 +1,11 @@
+// effect-edge: Worker Loader rebuild isolates require a Promise callback
+import * as Duration from 'effect/Duration'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
-import { durableObject } from '@kody-internal/shared/effect/outbound.ts'
+import {
+	durableObject,
+	outboundCause,
+	outbound,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
 import {
 	toPinnedSourceView,
@@ -86,9 +91,9 @@ export const resolveSavedPackage = Effect.fn(
 		packageIdOrKodyId: input.packageIdOrKodyId,
 		load: () =>
 			resolveSavedPackageRef(input.db, {
-					userId: input.userId,
-					ref: input.packageIdOrKodyId,
-				}),
+				userId: input.userId,
+				ref: input.packageIdOrKodyId,
+			}),
 	})
 })
 
@@ -110,11 +115,11 @@ export const resolveSavedPackageForPackageAppSlug = Effect.fn(
 		load: () =>
 			Effect.gen(function* () {
 				const savedPackage = yield* resolveSavedPackageRef(input.db, {
-							userId: input.userId,
-							ref: input.slug,
-							match: 'slug',
-							followRedirects: true,
-						})
+					userId: input.userId,
+					ref: input.slug,
+					match: 'slug',
+					followRedirects: true,
+				})
 				if (!savedPackage) return null
 				return {
 					savedPackage,
@@ -139,10 +144,10 @@ export const resolveSavedPackageBySpecifier = Effect.fn(
 		load: () =>
 			Effect.map(
 				resolveSavedPackageImport({
-						db: input.db,
-						userId: input.userId,
-						specifier: parsed,
-					}),
+					db: input.db,
+					userId: input.userId,
+					specifier: parsed,
+				}),
 				(resolved) => resolved?.row ?? null,
 			),
 	})
@@ -171,18 +176,18 @@ export const loadInvokeManifestBySourceId = Effect.fn(
 		sourceId: input.sourceId,
 		load: () =>
 			loadPackageSourceRowForUser({
-					env: input.env,
-					userId: input.userId,
-					sourceId: input.sourceId,
-				}),
+				env: input.env,
+				userId: input.userId,
+				sourceId: input.sourceId,
+			}),
 	})
 	return yield* loadPackageManifestForSource({
-			env: input.env,
-			userId: input.userId,
-			source: input.commit
-				? toPinnedSourceView(source, input.commit)
-				: toServingSourceView(source),
-		})
+		env: input.env,
+		userId: input.userId,
+		source: input.commit
+			? toPinnedSourceView(source, input.commit)
+			: toServingSourceView(source),
+	})
 })
 
 export const ensureModuleArtifact = Effect.fn(
@@ -246,14 +251,14 @@ const ensureModuleArtifactUncached = Effect.fn(
 }): Effect.fn.Return<CachedInvokeModuleArtifact, unknown> {
 	const { packageManifest, resolution } = input
 	const loaded = yield* loadPublishedBundleArtifactByIdentity({
-				env: input.env,
-				userId: input.userId,
-				sourceId: input.savedPackage.sourceId,
-				kind: 'module',
-				artifactName: resolution.artifactName,
-				entryPoint: resolution.entryPoint,
-				commit: packageManifest.source.published_commit,
-			})
+		env: input.env,
+		userId: input.userId,
+		sourceId: input.savedPackage.sourceId,
+		kind: 'module',
+		artifactName: resolution.artifactName,
+		entryPoint: resolution.entryPoint,
+		commit: packageManifest.source.published_commit,
+	})
 	const currentPublishedCommit = packageManifest.source.published_commit
 	const currentArtifact =
 		loaded?.artifact &&
@@ -451,8 +456,8 @@ export const runIsolatedModuleArtifactRebuild = Effect.fn(
 	request: IsolatedModuleArtifactRebuildRequest,
 ): Effect.fn.Return<IsolatedModuleArtifactRebuildOutcome, never> {
 	return yield* runWithBoundPermissions(request.permissions, () =>
-			runEdge(rebuildModuleArtifact({ env, ...request })),
-		).pipe(
+		runEdge(rebuildModuleArtifact({ env, ...request })),
+	).pipe(
 		Effect.map((result): IsolatedModuleArtifactRebuildOutcome => ({
 			ok: true,
 			result,
@@ -476,14 +481,14 @@ const rebuildModuleArtifact = Effect.fn(
 ): Effect.fn.Return<ModuleArtifactRebuildResult, unknown> {
 	const loaded = input.hasCurrentArtifact
 		? yield* loadPublishedBundleArtifactByIdentity({
-						env: input.env,
-						userId: input.userId,
-						sourceId: input.savedPackage.sourceId,
-						kind: 'module',
-						artifactName: input.artifactName,
-						entryPoint: input.entryPoint,
-						commit: input.publishedCommit,
-					})
+				env: input.env,
+				userId: input.userId,
+				sourceId: input.savedPackage.sourceId,
+				kind: 'module',
+				artifactName: input.artifactName,
+				entryPoint: input.entryPoint,
+				commit: input.publishedCommit,
+			})
 		: null
 	const currentArtifact =
 		loaded?.artifact &&
@@ -492,17 +497,17 @@ const rebuildModuleArtifact = Effect.fn(
 			? loaded.artifact
 			: null
 	const packageSource = yield* loadServingPackageSourceBySourceId({
-				env: input.env,
-				baseUrl: input.baseUrl,
-				userId: input.userId,
-				sourceId: input.savedPackage.sourceId,
-			})
+		env: input.env,
+		baseUrl: input.baseUrl,
+		userId: input.userId,
+		sourceId: input.savedPackage.sourceId,
+	})
 	if (
 		currentArtifact &&
 		!(yield* publishedArtifactNeedsPackageBindingRebuild({
-					artifact: currentArtifact,
-					sourceFiles: packageSource.files,
-				}))
+			artifact: currentArtifact,
+			sourceFiles: packageSource.files,
+		}))
 	) {
 		return { serve: 'current', artifact: currentArtifact }
 	}
@@ -546,50 +551,51 @@ const rebuildModuleArtifact = Effect.fn(
 	// Invocation trusts what publish accepted: no typecheck here, only the
 	// structural preconditions execution needs anyway.
 	const entrypointCheck = yield* checkPublishedEntrypointsForRebuild({
-				sourceFiles: packageSource.files,
-				entryPoints: [{ path: freshResolution.entryPoint }],
-			})
+		sourceFiles: packageSource.files,
+		entryPoints: [{ path: freshResolution.entryPoint }],
+	})
 	if (!entrypointCheck.ok) {
 		return yield* Effect.fail(new Error(entrypointCheck.message))
 	}
-	const { buildKodyModuleBundle } = yield* legacy(
+	const { buildKodyModuleBundle } = yield* outbound(
 		'import.module-graph',
 		() => import('#worker/package-runtime/module-graph.ts'),
-	)
+		{ timeout: Duration.infinity },
+	).pipe(Effect.mapError(outboundCause))
 	const bundle = yield* buildKodyModuleBundle({
-			env: input.env,
-			baseUrl: input.baseUrl,
-			userId: input.userId,
-			sourceFiles: packageSource.files,
-			entryPoint: freshResolution.entryPoint,
-			rootPackageId: input.savedPackage.id,
-		})
+		env: input.env,
+		baseUrl: input.baseUrl,
+		userId: input.userId,
+		sourceFiles: packageSource.files,
+		entryPoint: freshResolution.entryPoint,
+		rootPackageId: input.savedPackage.id,
+	})
 	yield* persistPublishedBundleArtifact({
-				env: input.env,
-				userId: input.userId,
-				source: packageSource.source,
-				kind: 'module',
-				artifactName: freshResolution.artifactName,
-				entryPoint: freshResolution.entryPoint,
-				mainModule: bundle.mainModule,
-				modules: bundle.modules,
-				dependencies: bundle.dependencies,
-				dynamicDependencies: bundle.dynamicDependencies,
-				packageContext: {
-					packageId: input.savedPackage.id,
-					kodyId: input.savedPackage.kodyId,
-					sourceId: input.savedPackage.sourceId,
-				},
-			})
+		env: input.env,
+		userId: input.userId,
+		source: packageSource.source,
+		kind: 'module',
+		artifactName: freshResolution.artifactName,
+		entryPoint: freshResolution.entryPoint,
+		mainModule: bundle.mainModule,
+		modules: bundle.modules,
+		dependencies: bundle.dependencies,
+		dynamicDependencies: bundle.dynamicDependencies,
+		packageContext: {
+			packageId: input.savedPackage.id,
+			kodyId: input.savedPackage.kodyId,
+			sourceId: input.savedPackage.sourceId,
+		},
+	})
 	const rebuilt = yield* loadPublishedBundleArtifactByIdentity({
-				env: input.env,
-				userId: input.userId,
-				sourceId: input.savedPackage.sourceId,
-				kind: 'module',
-				artifactName: freshResolution.artifactName,
-				entryPoint: freshResolution.entryPoint,
-				commit: packageSource.source.published_commit,
-			})
+		env: input.env,
+		userId: input.userId,
+		sourceId: input.savedPackage.sourceId,
+		kind: 'module',
+		artifactName: freshResolution.artifactName,
+		entryPoint: freshResolution.entryPoint,
+		commit: packageSource.source.published_commit,
+	})
 	if (!rebuilt?.artifact) {
 		const moduleLabel =
 			input.selector.kind === 'export'
@@ -610,7 +616,9 @@ const rebuildModuleArtifact = Effect.fn(
 })
 
 export function resolvePackageModuleResolution(input: {
-	manifest: Awaited<ReturnType<typeof loadPackageSourceBySourceId>>['manifest']
+	manifest: Effect.Success<
+		ReturnType<typeof loadPackageSourceBySourceId>
+	>['manifest']
 	selector: PackageModuleSelector
 }): PackageModuleResolution {
 	switch (input.selector.kind) {

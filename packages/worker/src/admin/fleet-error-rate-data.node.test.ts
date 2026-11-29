@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
@@ -20,7 +21,7 @@ vi.mock('#worker/usage/aggregate-rollups.ts', async (importOriginal) => {
 	return {
 		...actual,
 		queryAnalyticsEngineSql: (...args: Array<unknown>) =>
-			queryMocks.queryAnalyticsEngineSql(...args),
+			Effect.tryPromise(() => queryMocks.queryAnalyticsEngineSql(...args)),
 	}
 })
 

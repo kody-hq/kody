@@ -1,7 +1,10 @@
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
-import { d1 } from '@kody-internal/shared/effect/outbound.ts'
+import {
+	d1,
+	outboundCause,
+	durableObject,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import {
 	userMeterRpc,
@@ -104,13 +107,13 @@ const readDailyMeterCounts = Effect.fn(
 	const meter = userMeterRpc({ env: input.env, userId: input.stableUserId })
 	const resources: Array<DailyResourceRead> = []
 	for (const resource of dailyEntitlementResources) {
-		const meterRead = yield* legacy('read', () =>
+		const meterRead = yield* durableObject('user-meter-parity.read', () =>
 			meter.read({
 				resource,
 				day: input.day,
 				now: input.generatedAt,
 			}),
-		)
+		).pipe(Effect.mapError(outboundCause))
 		const needsBootstrap = meterRead.outcome === 'needs_bootstrap'
 		resources.push({
 			resource,
@@ -134,15 +137,16 @@ const readStorageParity = Effect.fn('user-meter-parity.readStorageParity')(
 		const d1Bytes = Math.max(
 			0,
 			yield* calculateUserD1StorageBytes({
-					db: input.db,
-					jobs: input.jobs,
-					userId: input.stableUserId,
-				}),
+				db: input.db,
+				jobs: input.jobs,
+				userId: input.stableUserId,
+			}),
 		)
 		const meter = userMeterRpc({ env: input.env, userId: input.stableUserId })
-		const meterRead = yield* legacy('readStorageBytes', () =>
-			meter.readStorageBytes(),
-		)
+		const meterRead = yield* durableObject(
+			'user-meter-parity.readStorageBytes',
+			() => meter.readStorageBytes(),
+		).pipe(Effect.mapError(outboundCause))
 		const needsBootstrap = meterRead.outcome === 'needs_bootstrap'
 		const meterBytes = needsBootstrap ? null : meterRead.bytes
 		const { delta, parity } = countDeltaParity({
@@ -191,13 +195,15 @@ const readDeletionParity = Effect.fn('user-meter-parity.readDeletionParity')(
 			d1DeletingAt = orgDeletingRow?.deleting_at ?? null
 		}
 		const meter = userMeterRpc({ env: input.env, userId: input.stableUserId })
-		const meterDeletion = yield* legacy('readDeletionState', () =>
-			meter.readDeletionState(),
-		)
+		const meterDeletion = yield* durableObject(
+			'user-meter-parity.readDeletionState',
+			() => meter.readDeletionState(),
+		).pipe(Effect.mapError(outboundCause))
 		const deletingAtParity = d1DeletingAt === meterDeletion.deletingAt
-		const leaseCount = yield* legacy('countActiveWriteLeases', () =>
-			meter.countActiveWriteLeases(),
-		)
+		const leaseCount = yield* durableObject(
+			'user-meter-parity.countActiveWriteLeases',
+			() => meter.countActiveWriteLeases(),
+		).pipe(Effect.mapError(outboundCause))
 		return {
 			d1DeletingAt,
 			meterDeletingAt: meterDeletion.deletingAt,

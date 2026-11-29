@@ -1,8 +1,15 @@
+import * as Duration from 'effect/Duration'
+import {
+	outboundCause,
+	durableObject,
+	r2,
+	outbound,
+	kv as kvOutbound,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
 import * as Clock from 'effect/Clock'
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Sentry from '@sentry/cloudflare'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
@@ -1004,7 +1011,7 @@ const exportMailboxPhase = Effect.fn('exporter.exportMailboxPhase')(
 			dumpKey: stagingMailboxDumpKey,
 			dumpPartKey: stagingMailboxDumpPartKey,
 			fetchPage: Effect.fnUntraced(function* (ownerId, startAfter) {
-				const page = yield* legacy('exportMailbox', () =>
+				const page = yield* durableObject('exporter.exportMailbox', () =>
 					mailboxRpc({
 						env: input.env,
 						userId: ownerId,
@@ -1012,7 +1019,7 @@ const exportMailboxPhase = Effect.fn('exporter.exportMailboxPhase')(
 						pageSize: ownerExportPageSize,
 						startAfter,
 					}),
-				)
+				).pipe(Effect.mapError(outboundCause))
 				return { ...page, entries: page.rows }
 			}),
 			onDumpCompleted: () => {
@@ -1046,7 +1053,7 @@ const exportRunLogPhase = Effect.fn('exporter.exportRunLogPhase')(
 			dumpKey: stagingRunLogDumpKey,
 			dumpPartKey: stagingRunLogDumpPartKey,
 			fetchPage: Effect.fnUntraced(function* (ownerId, startAfter) {
-				const page = yield* legacy('exportRuns', () =>
+				const page = yield* durableObject('exporter.exportRuns', () =>
 					runLogRpc({
 						env: input.env,
 						userId: ownerId,
@@ -1054,7 +1061,7 @@ const exportRunLogPhase = Effect.fn('exporter.exportRunLogPhase')(
 						pageSize: ownerExportPageSize,
 						startAfter,
 					}),
-				)
+				).pipe(Effect.mapError(outboundCause))
 				return {
 					entries: runLogDumpEntries(page),
 					nextStartAfter: page.nextStartAfter,
@@ -1116,7 +1123,7 @@ const exportStoragePhase = Effect.fn('exporter.exportStoragePhase')(
 			item: StorageInventoryEntry,
 			startAfter: string | null,
 		): Effect.Effect<StoragePage, unknown> =>
-			legacy('storageRunnerRpc.exportStorage', () =>
+			durableObject('storageRunnerRpc.exportStorage', () =>
 				storageRunnerRpc({
 					env,
 					userId: item.userId,
@@ -1126,7 +1133,7 @@ const exportStoragePhase = Effect.fn('exporter.exportStoragePhase')(
 					startAfter,
 					maxBytes: drExportStoragePageMaxBytes,
 				}),
-			)
+			).pipe(Effect.mapError(outboundCause))
 
 		const nextIdentity = () => {
 			const partial = progress.storagePartialIdentity
@@ -1468,12 +1475,12 @@ const exportR2Phase = Effect.fn('exporter.exportR2Phase')(function* (input: {
 					input.timeBudgetMs
 				)
 					return true
-				const listed = yield* legacy('list', () =>
+				const listed = yield* r2('exporter.list', () =>
 					bucket.list({
 						cursor: progress.r2ListCursor ?? undefined,
 						limit: 100,
 					}),
-				)
+				).pipe(Effect.mapError(outboundCause))
 				// Finish the whole list page before checking the tick budget.
 				// Persisting mid-page without advancing r2ListCursor would replay
 				// its index lines. List pages are bounded (≤100).
@@ -1506,7 +1513,9 @@ const exportR2Phase = Effect.fn('exporter.exportR2Phase')(function* (input: {
 						input.counts.r2ObjectsProcessed += 1
 						continue
 					}
-					const body = yield* legacy('get', () => bucket.get(object.key))
+					const body = yield* r2('exporter.get', () =>
+						bucket.get(object.key),
+					).pipe(Effect.mapError(outboundCause))
 					if (!body) {
 						progress.warnings.push(
 							`Missing ${label} object during export: ${object.key}`,
@@ -1515,7 +1524,9 @@ const exportR2Phase = Effect.fn('exporter.exportR2Phase')(function* (input: {
 						continue
 					}
 					const bytes = new Uint8Array(
-						yield* legacy('arrayBuffer', () => body.arrayBuffer()),
+						yield* outbound('exporter.arrayBuffer', () => body.arrayBuffer(), {
+							timeout: Duration.infinity,
+						}).pipe(Effect.mapError(outboundCause)),
 					)
 					const digest = yield* sha256Hex(bytes)
 					yield* putBlobIfAbsent({ s3, sha256: digest, bytes, progress })
@@ -1580,9 +1591,9 @@ const exportR2Phase = Effect.fn('exporter.exportR2Phase')(function* (input: {
  */
 const probeArtifactSnapshot = Effect.fn('exporter.probeArtifactSnapshot')(
 	function* (input: { env: Env; s3: DrBackupS3Client; kvKey: string }) {
-		const stream = yield* legacy('get', () =>
+		const stream = yield* kvOutbound('exporter.get', () =>
 			input.env.BUNDLE_ARTIFACTS_KV.get(input.kvKey, 'stream'),
-		)
+		).pipe(Effect.mapError(outboundCause))
 		if (stream === null) return null
 		const sha256 = yield* sha256HexOfStream(stream)
 		const head = yield* input.s3.head(backupBlobKey(sha256))
@@ -1637,9 +1648,9 @@ const exportArtifactsPhase = Effect.fn('exporter.exportArtifactsPhase')(
 					// Raw bytes, one snapshot at a time: a text read plus re-encode
 					// held the snapshot twice and pushed the shared JobsHost isolate
 					// past its memory limit on large snapshots.
-					const snapshot = yield* legacy('get', () =>
+					const snapshot = yield* kvOutbound('exporter.get', () =>
 						env.BUNDLE_ARTIFACTS_KV.get(kvKey, 'arrayBuffer'),
-					)
+					).pipe(Effect.mapError(outboundCause))
 					if (snapshot === null) {
 						snapshotSha256 = null
 					} else {

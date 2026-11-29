@@ -1,4 +1,8 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Duration from 'effect/Duration'
+import {
+	outboundCause,
+	outbound,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as Sentry from '@sentry/cloudflare'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
@@ -67,9 +71,12 @@ type ServingAdvanceInput = {
 
 export const advanceServingCommit = Effect.fn(
 	'package-capabilities.serving-commit-advance.advanceServingCommit',
-)(function* (input: ServingAdvanceInput) {
+)(function* (input: ServingAdvanceInput): Effect.fn.Return<boolean, unknown> {
 	const { env, ...update } = input
-	const result = yield* updatePackageServing(env, { kind: 'advance', ...update })
+	const result = yield* updatePackageServing(env, {
+		kind: 'advance',
+		...update,
+	})
 	if (result.advanced && result.packageId) {
 		approvedCommitCache.delete(result.packageId)
 	}
@@ -100,18 +107,19 @@ const decideAndAdvance = Effect.fn(
 	let decision = yield* decideServingAdvance(input)
 	if (decision?.hold) {
 		const held = yield* holdEntitySourceCommit(input.env.APP_DB, {
-				id: input.sourceId,
-				userId: input.userId,
-				commit: input.commit,
-			})
+			id: input.sourceId,
+			userId: input.userId,
+			commit: input.commit,
+		})
 		if (held) {
 			// One notice per held commit: a republish of the same commit holds
 			// it again without telling the owners twice.
 			if (!decision.alreadyHeld) {
-				const { notifyOwnersOfHeldPublish } = yield* legacy(
+				const { notifyOwnersOfHeldPublish } = yield* outbound(
 					'import.held-for-approval-notice',
 					() => import('./held-for-approval-notice.ts'),
-				)
+					{ timeout: Duration.infinity },
+				).pipe(Effect.mapError(outboundCause))
 				yield* notifyOwnersOfHeldPublish({
 					env: input.env,
 					ownerUserId: input.userId,
@@ -152,17 +160,18 @@ const applyCarriedForwardProfileGrants = Effect.fn(
 	carried: { packageId: string; approvedByUserId: string },
 ) {
 	yield* Effect.gen(function* () {
-		const { applyApprovedPackageAppProfileGrants } = yield* legacy(
+		const { applyApprovedPackageAppProfileGrants } = yield* outbound(
 			'import.package-app-profile-publish',
 			() => import('#worker/package-runtime/package-app-profile-publish.ts'),
-		)
+			{ timeout: Duration.infinity },
+		).pipe(Effect.mapError(outboundCause))
 		const applied = yield* applyApprovedPackageAppProfileGrants({
-					env: input.env,
-					orgId: input.userId,
-					packageId: carried.packageId,
-					commit: input.commit,
-					approvedByUserId: carried.approvedByUserId,
-				})
+			env: input.env,
+			orgId: input.userId,
+			packageId: carried.packageId,
+			commit: input.commit,
+			approvedByUserId: carried.approvedByUserId,
+		})
 		if (applied.status === 'missing' || applied.status === 'unavailable') {
 			console.warn('carried-forward-profile-grants-not-applied', {
 				packageId: carried.packageId,
@@ -193,19 +202,19 @@ const advanceToServing = Effect.fn(
 	// is serving, with each job's enabled state as it was.
 	if (!(yield* checkJobsOfCommit(input))) return false
 	const advanced = yield* advanceEntitySourceServingCommit(
-				input.env.APP_DB,
-				{ id: input.sourceId, userId: input.userId, commit: input.commit },
-				decision?.carryForward ? [decision.carryForward] : [],
-				decision
-					? [
-							prepareMarkServedPackageCapabilityApprovals(input.env.APP_DB, {
-								sourceId: input.sourceId,
-								userId: input.userId,
-								commit: input.commit,
-							}),
-						]
-					: [],
-			)
+		input.env.APP_DB,
+		{ id: input.sourceId, userId: input.userId, commit: input.commit },
+		decision?.carryForward ? [decision.carryForward] : [],
+		decision
+			? [
+					prepareMarkServedPackageCapabilityApprovals(input.env.APP_DB, {
+						sourceId: input.sourceId,
+						userId: input.userId,
+						commit: input.commit,
+					}),
+				]
+			: [],
+	)
 	if (advanced && decision) {
 		approvedCommitCache.delete(decision.packageId)
 	}
@@ -322,21 +331,22 @@ const syncJobs = Effect.fn(
 	input: ServingAdvanceInput,
 	target: { packageId: string; commit: string; checkOnly: boolean },
 ) {
-	const { syncPublishedPackageJobs } = yield* legacy(
+	const { syncPublishedPackageJobs } = yield* outbound(
 		'import.jobs-service',
 		() => import('#worker/jobs/service.ts'),
-	)
+		{ timeout: Duration.infinity },
+	).pipe(Effect.mapError(outboundCause))
 	yield* syncPublishedPackageJobs({
-			env: input.env,
-			userId: input.userId,
-			baseUrl: getAppBaseUrl({ env: input.env }),
-			packageId: target.packageId,
-			sourceId: input.sourceId,
-			commit: target.commit,
-			checkOnly: target.checkOnly,
-			actorUserId: input.actor?.userId,
-			actorCredential: input.actor?.credential ?? null,
-		}).pipe(
+		env: input.env,
+		userId: input.userId,
+		baseUrl: getAppBaseUrl({ env: input.env }),
+		packageId: target.packageId,
+		sourceId: input.sourceId,
+		commit: target.commit,
+		checkOnly: target.checkOnly,
+		actorUserId: input.actor?.userId,
+		actorCredential: input.actor?.credential ?? null,
+	}).pipe(
 		Effect.catch((error: unknown) =>
 			Effect.fail(
 				new Error(
@@ -360,21 +370,22 @@ const settleProjection = Effect.fn(
 )(function* (
 	input: { env: Env; sourceId: string; userId: OwnerId },
 	packageId: string,
-) {
+): Effect.fn.Return<void, unknown> {
 	// The same settle a failed publish rebuild runs (settleFailedPublishRebuild).
-	const { refreshSavedPackageProjection } = yield* legacy(
+	const { refreshSavedPackageProjection } = yield* outbound(
 		'import.package-registry-service',
 		() => import('#worker/package-registry/service.ts'),
-	)
+		{ timeout: Duration.infinity },
+	).pipe(Effect.mapError(outboundCause))
 	yield* refreshSavedPackageProjection({
-			env: input.env,
-			baseUrl: getAppBaseUrl({ env: input.env }),
-			userId: input.userId,
-			packageId,
-			sourceId: input.sourceId,
-			rebuildArtifacts: false,
-			audit: null,
-		}).pipe(
+		env: input.env,
+		baseUrl: getAppBaseUrl({ env: input.env }),
+		userId: input.userId,
+		packageId,
+		sourceId: input.sourceId,
+		rebuildArtifacts: false,
+		audit: null,
+	}).pipe(
 		Effect.catch((error) =>
 			Effect.sync(() => {
 				console.error('held-commit-projection-settle-failed', {
@@ -431,9 +442,9 @@ const decideServingAdvance = Effect.fn(
 		}
 		alreadyHeld = source.held_commit === input.commit
 		const savedPackage = yield* getSavedPackageById(db, {
-					userId: input.userId,
-					packageId: source.entity_id,
-				})
+			userId: input.userId,
+			packageId: source.entity_id,
+		})
 		if (!savedPackage?.hasApp) return null as ServingAdvanceDecision | null
 		appPackageId = savedPackage.id
 		const advance = {

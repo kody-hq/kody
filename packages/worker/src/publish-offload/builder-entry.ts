@@ -1,4 +1,9 @@
 // effect-edge: workerd publish builder Worker fetch entrypoint
+import * as Duration from 'effect/Duration'
+import {
+	outboundCause,
+	outbound,
+} from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Publish offload builder: the worker's own artifact builders (the same
  * `@cloudflare/worker-bundler` and its esbuild.wasm, the same the cloud rebuild uses),
@@ -10,9 +15,7 @@
  * the registry when it commits the upload.
  */
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
-import { buildPublishedPackageArtifactTargetBundle } from '#worker/package-runtime/published-bundle-artifact-persist.ts'
 import { collectPublishedPackageArtifactTargets } from '#worker/package-runtime/package-artifact-targets.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import { runPackageTypecheckForSourceTree } from '#worker/repo/checks.ts'
@@ -82,11 +85,11 @@ export const buildPublishTargets = Effect.fn(
 	const sourceFiles = tree.sourceFiles
 	const manifest = parseAuthoredPackageJson({ content: manifestSource })
 	const typecheck = yield* runPackageTypecheckForSourceTree({
-			sourceFiles,
-			manifest: manifest as Parameters<
-				typeof runPackageTypecheckForSourceTree
-			>[0]['manifest'],
-		})
+		sourceFiles,
+		manifest: manifest as Parameters<
+			typeof runPackageTypecheckForSourceTree
+		>[0]['manifest'],
+	})
 	if (!typecheck.ok) {
 		return yield* Effect.fail(
 			new Error(`Typecheck failed:\n${typecheck.message}`),
@@ -100,10 +103,11 @@ export const buildPublishTargets = Effect.fn(
 		buildKodyAppClientBundle,
 		buildKodyModuleBundle,
 		buildKodyImportableModuleBundle,
-	} = yield* legacy(
+	} = yield* outbound(
 		'package-runtime.module-graph',
 		() => import('#worker/package-runtime/module-graph.ts'),
-	)
+		{ timeout: Duration.infinity },
+	).pipe(Effect.mapError(outboundCause))
 	const shared = {
 		env: offWorkerEnv(),
 		baseUrl: input.baseUrl,
@@ -114,25 +118,24 @@ export const buildPublishTargets = Effect.fn(
 		linkKodyPackageImports: true,
 	}
 	const builders = {
-		buildAppBundle: ({ entryPoint }: { entryPoint: string }) =>
+		app: ({ entryPoint }: { entryPoint: string }) =>
 			buildKodyAppBundle({ ...shared, entryPoint, cacheKey: null }),
-		buildAppClientBundle: ({ entryPoint }: { entryPoint: string }) =>
+		'app-client': ({ entryPoint }: { entryPoint: string }) =>
 			buildKodyAppClientBundle({
 				env: shared.env,
 				sourceFiles,
 				entryPoint,
 			}),
-		buildModuleBundle: ({ entryPoint }: { entryPoint: string }) =>
+		module: ({ entryPoint }: { entryPoint: string }) =>
 			buildKodyModuleBundle({ ...shared, entryPoint }),
-		buildImportableModuleBundle: ({ entryPoint }: { entryPoint: string }) =>
+		'importable-module': ({ entryPoint }: { entryPoint: string }) =>
 			buildKodyImportableModuleBundle({ ...shared, entryPoint }),
 	}
 	const built = []
 	for (const target of targets) {
-		const bundle = yield* buildPublishedPackageArtifactTargetBundle({
-					...builders,
-					target,
-				})
+		const bundle = yield* builders[target.bundleKind]({
+			entryPoint: target.entryPoint,
+		})
 		built.push({
 			target,
 			mainModule: bundle.mainModule,
@@ -160,9 +163,11 @@ export default {
 	fetch(request: Request) {
 		return runEdge(
 			Effect.gen(function* () {
-				const input = (yield* legacy('request.json', () =>
-					request.json(),
-				)) as Parameters<typeof buildPublishTargets>[0]
+				const input = (yield* outbound('request.json', () => request.json(), {
+					timeout: Duration.infinity,
+				}).pipe(Effect.mapError(outboundCause))) as Parameters<
+					typeof buildPublishTargets
+				>[0]
 				const built = yield* buildPublishTargets(input)
 				return Response.json({
 					ok: true,

@@ -1,5 +1,5 @@
+// effect-edge: Dynamic Worker host capability callbacks return Promises
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Effect from 'effect/Effect'
 import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
@@ -186,19 +186,19 @@ const requiredExecutorCredentialError = Effect.fn(
 		enablementIdOf(request) ||
 		request.credential.kind === 'package-app' ||
 		!(yield* isPackageCredentialSuppliersEnabled({
-				db: input.env.APP_DB,
-				orgId: request.org.id,
-				request,
-			}))
+			db: input.env.APP_DB,
+			orgId: request.org.id,
+			request,
+		}))
 	) {
 		return null
 	}
 	const runNeeds = yield* loadRunCredentialNeeds({
-			env: input.env,
-			orgId: request.org.id,
-			packageIds: [input.packageId],
-			request,
-		})
+		env: input.env,
+		orgId: request.org.id,
+		packageIds: [input.packageId],
+		request,
+	})
 	const requiredNeeds = [...runNeeds.values()].filter(
 		(need) => need.supplier === 'executor' && need.required !== false,
 	)
@@ -212,7 +212,9 @@ const requiredExecutorCredentialError = Effect.fn(
 		runNeeds: () => Promise.resolve(runNeeds),
 	}
 	for (const need of requiredNeeds) {
-		const openResult = yield* openCredentialClient(credentialContext, { key: need.key }).pipe(
+		const openResult = yield* openCredentialClient(credentialContext, {
+			key: need.key,
+		}).pipe(
 			Effect.as<PackageInvocationResponse | null>(null),
 			Effect.catch((error) => {
 				if (!(error instanceof CredentialClientError)) {
@@ -240,7 +242,10 @@ export const runSavedPackageModuleOnce = Effect.fn(
 ): Effect.fn.Return<SavedPackageModuleRunOutcome, never> {
 	let executionStarted = false
 	return yield* Effect.gen(function* () {
-		const user = yield* resolveBackgroundMcpUser(input.env.APP_DB, input.actor.orgId)
+		const user = yield* resolveBackgroundMcpUser(
+			input.env.APP_DB,
+			input.actor.orgId,
+		)
 		const { artifact, source: sourceRow } =
 			input.preloadedModuleArtifact ??
 			(yield* ensureModuleArtifact({
@@ -256,9 +261,9 @@ export const runSavedPackageModuleOnce = Effect.fn(
 			artifactSourceId == null || artifactSourceId === sourceRow.id
 				? sourceRow
 				: yield* getEntitySourceByIdForUser(input.env.APP_DB, {
-							id: artifactSourceId,
-							userId: input.actor.orgId,
-						})
+						id: artifactSourceId,
+						userId: input.actor.orgId,
+					})
 		const resolvedPublishedCommit =
 			artifact.publishedCommit ??
 			(repoSource ? servingCommitForSource(repoSource) : null)
@@ -298,25 +303,25 @@ export const runSavedPackageModuleOnce = Effect.fn(
 								: 'event'
 				const billedActor = backgroundRunBilledActor(input.actor.request)
 				yield* consumeDailyEntitlement({
-						db: input.env.APP_DB,
-						env: input.env,
-						userId: input.actor.orgId,
-						email: entitlementEmailForOwner({ user }, input.actor.orgId),
-						resource: automationInvocationsPerDayResource,
-						orgBudget: billedActor
-							? {
-									orgId: input.actor.orgId,
-									orgSlug,
-									actorUserId: billedActor.userId,
-									actorUsername: billedActor.username,
-								}
-							: {
-									orgId: input.actor.orgId,
-									orgSlug,
-									automationSource,
-									actorUserId: null,
-								},
-					})
+					db: input.env.APP_DB,
+					env: input.env,
+					userId: input.actor.orgId,
+					email: entitlementEmailForOwner({ user }, input.actor.orgId),
+					resource: automationInvocationsPerDayResource,
+					orgBudget: billedActor
+						? {
+								orgId: input.actor.orgId,
+								orgSlug,
+								actorUserId: billedActor.userId,
+								actorUsername: billedActor.username,
+							}
+						: {
+								orgId: input.actor.orgId,
+								orgSlug,
+								automationSource,
+								actorUserId: null,
+							},
+				})
 				return null as SavedPackageModuleRunOutcome | null
 			}).pipe(
 				Effect.catch((error) => {
@@ -425,186 +430,178 @@ export const runSavedPackageModuleOnce = Effect.fn(
 					)
 		executionStarted = true
 		const executionResult = yield* runBundledModuleWithRegistry(
-					input.env,
-					callerContext,
-					{
-						mainModule: artifact.mainModule,
-						modules: artifact.modules,
-						dependencies: artifact.dependencies,
-						...(artifact.packageBindingRewrite === undefined
-							? {}
-							: { packageBindingRewrite: artifact.packageBindingRewrite }),
-					},
-					input.params,
-					{
-						executorTimeoutMs: input.executorTimeoutMs,
-						signal: input.signal,
-						...(input.executionRouting || executionTarget
-							? {
-									resolveExecutionRouting: () =>
-										runEdge(
-											Effect.gen(function* () {
-												const routing =
-													input.executionRouting ??
-													(executionTarget
-														? yield* resolvePackageAutomationRouting({
-																env: input.env,
-																orgId: input.actor.orgId,
-																packageId: input.savedPackage.id,
-																sourceId: input.savedPackage.sourceId,
-																target: executionTarget,
-															})
-														: null)
-												const parentHandle =
-													externalHandle ?? input.parentRunHandle ?? null
-												return routing
-													? {
-															...routing,
-															parentRunRecord: parentHandle?.context ?? null,
-															parentRunId: parentHandle?.id ?? null,
-														}
-													: null
-											}),
-										),
+			input.env,
+			callerContext,
+			{
+				mainModule: artifact.mainModule,
+				modules: artifact.modules,
+				dependencies: artifact.dependencies,
+				...(artifact.packageBindingRewrite === undefined
+					? {}
+					: { packageBindingRewrite: artifact.packageBindingRewrite }),
+			},
+			input.params,
+			{
+				executorTimeoutMs: input.executorTimeoutMs,
+				signal: input.signal,
+				...(input.executionRouting || executionTarget
+					? {
+							resolveExecutionRouting: () =>
+								runEdge(
+									Effect.gen(function* () {
+										const routing =
+											input.executionRouting ??
+											(executionTarget
+												? yield* resolvePackageAutomationRouting({
+														env: input.env,
+														orgId: input.actor.orgId,
+														packageId: input.savedPackage.id,
+														sourceId: input.savedPackage.sourceId,
+														target: executionTarget,
+													})
+												: null)
+										const parentHandle =
+											externalHandle ?? input.parentRunHandle ?? null
+										return routing
+											? {
+													...routing,
+													parentRunRecord: parentHandle?.context ?? null,
+													parentRunId: parentHandle?.id ?? null,
+												}
+											: null
+									}),
+								),
+						}
+					: {}),
+				// No ambient `storage` binding: package code reaches its bucket via
+				// `packageStorage()` (granted through packageContext below). Legacy
+				// ambient use gets the structured runtime_helper_unbound hint.
+				// Keyed callers own their run record (claimed with the ledger row);
+				// the registry must not begin/finish a second one for this run.
+				// Still pass the observed surface so UWD is not inferred as
+				// package_export for subscription / webhook keyed runs.
+				// Permanent: stored data or clients from before this change still exist.
+				runRecord: externalHandle ? null : runRecord,
+				runSurface:
+					runRecord?.surface ??
+					resolveInvocationMeteringSurface({
+						selector: input.moduleSelector,
+						source: input.source,
+					}),
+				emailTools: {
+					getMessage: (messageId) =>
+						runEdge(
+							Effect.gen(function* () {
+								yield* requireRunEmailRead()
+								const loaded = yield* getEmailMessageWithAttachmentsById({
+									env: input.env,
+									db: input.env.APP_DB,
+									userId: input.actor.orgId,
+									messageId,
+								})
+								if (!loaded) {
+									return yield* Effect.fail(
+										new Error(`Email message not found: ${messageId}`),
+									)
 								}
-							: {}),
-						// No ambient `storage` binding: package code reaches its bucket via
-						// `packageStorage()` (granted through packageContext below). Legacy
-						// ambient use gets the structured runtime_helper_unbound hint.
-						// Keyed callers own their run record (claimed with the ledger row);
-						// the registry must not begin/finish a second one for this run.
-						// Still pass the observed surface so UWD is not inferred as
-						// package_export for subscription / webhook keyed runs.
-						// Permanent: stored data or clients from before this change still exist.
-						runRecord: externalHandle ? null : runRecord,
-						runSurface:
-							runRecord?.surface ??
-							resolveInvocationMeteringSurface({
-								selector: input.moduleSelector,
-								source: input.source,
+								return {
+									id: loaded.message.id,
+									direction: loaded.message.direction,
+									inbox_id: loaded.message.inboxId,
+									thread_id: loaded.message.threadId,
+									from_address: loaded.message.fromAddress,
+									envelope_from: loaded.message.envelopeFrom,
+									to_addresses: loaded.message.toAddresses,
+									cc_addresses: loaded.message.ccAddresses,
+									bcc_addresses: loaded.message.bccAddresses,
+									reply_to_addresses: loaded.message.replyToAddresses,
+									subject: loaded.message.subject,
+									message_id_header: loaded.message.messageIdHeader,
+									in_reply_to_header: loaded.message.inReplyToHeader,
+									references: loaded.message.references,
+									headers: loaded.message.headers,
+									auth_results: loaded.message.authResults,
+									text_body: loaded.message.textBody,
+									html_body: loaded.message.htmlBody,
+									raw_size: loaded.message.rawSize,
+									processing_status: loaded.message.processingStatus,
+									provider_message_id: loaded.message.providerMessageId,
+									delivery_status: loaded.message.deliveryStatus,
+									delivery_status_at: loaded.message.deliveryStatusAt,
+									error: loaded.message.error,
+									received_at: loaded.message.receivedAt,
+									sent_at: loaded.message.sentAt,
+									created_at: loaded.message.createdAt,
+									updated_at: loaded.message.updatedAt,
+									attachments: loaded.attachments.map((attachment) => ({
+										id: attachment.id,
+										filename: attachment.filename,
+										content_type: attachment.contentType,
+										content_id: attachment.contentId,
+										disposition: attachment.disposition,
+										size: attachment.size,
+										storage_kind: attachment.storageKind,
+										storage_key: attachment.storageKey,
+										created_at: attachment.createdAt,
+									})),
+								}
 							}),
-						emailTools: {
-							getMessage: (messageId) =>
-								runEdge(
-									Effect.gen(function* () {
-										yield* legacy(
-											'authorization.authorize',
-											requireRunEmailRead,
-										)
-										const loaded = yield* getEmailMessageWithAttachmentsById({
-													env: input.env,
-													db: input.env.APP_DB,
-													userId: input.actor.orgId,
-													messageId,
-												})
-										if (!loaded) {
-											return yield* Effect.fail(
-												new Error(`Email message not found: ${messageId}`),
-											)
-										}
-										return {
-											id: loaded.message.id,
-											direction: loaded.message.direction,
-											inbox_id: loaded.message.inboxId,
-											thread_id: loaded.message.threadId,
-											from_address: loaded.message.fromAddress,
-											envelope_from: loaded.message.envelopeFrom,
-											to_addresses: loaded.message.toAddresses,
-											cc_addresses: loaded.message.ccAddresses,
-											bcc_addresses: loaded.message.bccAddresses,
-											reply_to_addresses: loaded.message.replyToAddresses,
-											subject: loaded.message.subject,
-											message_id_header: loaded.message.messageIdHeader,
-											in_reply_to_header: loaded.message.inReplyToHeader,
-											references: loaded.message.references,
-											headers: loaded.message.headers,
-											auth_results: loaded.message.authResults,
-											text_body: loaded.message.textBody,
-											html_body: loaded.message.htmlBody,
-											raw_size: loaded.message.rawSize,
-											processing_status: loaded.message.processingStatus,
-											provider_message_id: loaded.message.providerMessageId,
-											delivery_status: loaded.message.deliveryStatus,
-											delivery_status_at: loaded.message.deliveryStatusAt,
-											error: loaded.message.error,
-											received_at: loaded.message.receivedAt,
-											sent_at: loaded.message.sentAt,
-											created_at: loaded.message.createdAt,
-											updated_at: loaded.message.updatedAt,
-											attachments: loaded.attachments.map((attachment) => ({
-												id: attachment.id,
-												filename: attachment.filename,
-												content_type: attachment.contentType,
-												content_id: attachment.contentId,
-												disposition: attachment.disposition,
-												size: attachment.size,
-												storage_kind: attachment.storageKind,
-												storage_key: attachment.storageKey,
-												created_at: attachment.createdAt,
-											})),
-										}
-									}),
-								),
-							getAttachment: (attachmentId) =>
-								runEdge(
-									Effect.gen(function* () {
-										yield* legacy(
-											'authorization.authorize',
-											requireRunEmailRead,
-										)
-										const attachment = yield* getEmailAttachmentById({
-													env: input.env,
-													db: input.env.APP_DB,
-													blobs: input.env.EMAIL_BLOBS,
-													userId: input.actor.orgId,
-													attachmentId,
-												})
-										if (!attachment) {
-											return yield* Effect.fail(
-												new Error(
-													`Email attachment not found: ${attachmentId}`,
-												),
-											)
-										}
-										const message = yield* getInternalEmailMessageById({
-													env: input.env,
-													ownerId: input.actor.orgId,
-													messageId: attachment.messageId,
-												})
-										if (!message) {
-											return yield* Effect.fail(
-												new Error(
-													`Email message not found for attachment: ${attachment.messageId}`,
-												),
-											)
-										}
-										return {
-											id: attachment.id,
-											message_id: attachment.messageId,
-											filename: attachment.filename,
-											content_type: attachment.contentType,
-											content_id: attachment.contentId,
-											disposition: attachment.disposition,
-											size: attachment.size,
-											storage_kind: attachment.storageKind,
-											storage_key: attachment.storageKey,
-											created_at: attachment.createdAt,
-											message: {
-												id: message.id,
-												message_id_header: message.messageIdHeader,
-												subject: message.subject,
-											},
-											content: attachment.content,
-											content_base64: attachment.contentBase64,
-										}
-									}),
-								),
-						},
-						packageContext,
-						packageInvokeDepth: input.runtimeInvokeDepth ?? 0,
-						waitUntil: input.waitUntil,
-					},
-				)
+						),
+					getAttachment: (attachmentId) =>
+						runEdge(
+							Effect.gen(function* () {
+								yield* requireRunEmailRead()
+								const attachment = yield* getEmailAttachmentById({
+									env: input.env,
+									db: input.env.APP_DB,
+									blobs: input.env.EMAIL_BLOBS,
+									userId: input.actor.orgId,
+									attachmentId,
+								})
+								if (!attachment) {
+									return yield* Effect.fail(
+										new Error(`Email attachment not found: ${attachmentId}`),
+									)
+								}
+								const message = yield* getInternalEmailMessageById({
+									env: input.env,
+									ownerId: input.actor.orgId,
+									messageId: attachment.messageId,
+								})
+								if (!message) {
+									return yield* Effect.fail(
+										new Error(
+											`Email message not found for attachment: ${attachment.messageId}`,
+										),
+									)
+								}
+								return {
+									id: attachment.id,
+									message_id: attachment.messageId,
+									filename: attachment.filename,
+									content_type: attachment.contentType,
+									content_id: attachment.contentId,
+									disposition: attachment.disposition,
+									size: attachment.size,
+									storage_kind: attachment.storageKind,
+									storage_key: attachment.storageKey,
+									created_at: attachment.createdAt,
+									message: {
+										id: message.id,
+										message_id_header: message.messageIdHeader,
+										subject: message.subject,
+									},
+									content: attachment.content,
+									content_base64: attachment.contentBase64,
+								}
+							}),
+						),
+				},
+				packageContext,
+				packageInvokeDepth: input.runtimeInvokeDepth ?? 0,
+				waitUntil: input.waitUntil,
+			},
+		)
 		if (executionResult.error) {
 			return {
 				kind: 'failed' as const,

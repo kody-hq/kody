@@ -62,7 +62,11 @@ export const assignAdminUserRole = Effect.fn(
 	stableUserId?: unknown
 	role?: unknown
 }) {
-	const actor = yield* requireUserWithPermission(input.request, input.env, 'update:user:any')
+	const actor = yield* requireUserWithPermission(
+		input.request,
+		input.env,
+		'update:user:any',
+	)
 	const targetStableUserId = readStableUserIdField(input)
 	const roleName = readRoleName(input, 'role')
 	if (!targetStableUserId) {
@@ -90,25 +94,22 @@ export const assignAdminUserRole = Effect.fn(
 	}
 
 	yield* assignUserRole({
-			db: input.env.APP_DB,
-			userId: targetUser.id,
-			roleName,
-		})
+		db: input.env.APP_DB,
+		userId: targetUser.id,
+		roleName,
+	})
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(input.env),
-				category: 'admin',
-				action: 'assign_role',
-				result: 'success',
-				email: actor.email,
-				ip: requestIp,
-				path: '/admin/users',
-				reason: `target_stable_user_id=${targetStableUserId};role=${roleName}`,
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(input.env),
+		category: 'admin',
+		action: 'assign_role',
+		result: 'success',
+		email: actor.email,
+		ip: requestIp,
+		path: '/admin/users',
+		reason: `target_stable_user_id=${targetStableUserId};role=${roleName}`,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 
 	return yield* buildMutationResponse(input.env, targetStableUserId)
 })
@@ -135,7 +136,11 @@ export const removeAdminUserRole = Effect.fn(
 	stableUserId?: unknown
 	role?: unknown
 }) {
-	const actor = yield* requireUserWithPermission(input.request, input.env, 'update:user:any')
+	const actor = yield* requireUserWithPermission(
+		input.request,
+		input.env,
+		'update:user:any',
+	)
 	const targetStableUserId = readStableUserIdField(input)
 	const roleName = readRoleName(input, 'role')
 	if (!targetStableUserId) {
@@ -167,9 +172,9 @@ export const removeAdminUserRole = Effect.fn(
 		// concurrent removals cannot both pass a stale count and leave the
 		// deployment with zero admins.
 		const { removed } = yield* removeAdminRolePreservingLastAdmin({
-					db: input.env.APP_DB,
-					userId: targetUser.id,
-				})
+			db: input.env.APP_DB,
+			userId: targetUser.id,
+		})
 		if (!removed) {
 			const targetRoles = yield* loadRolesByUserIds(input.env.APP_DB, [
 				targetUser.id,
@@ -179,19 +184,16 @@ export const removeAdminUserRole = Effect.fn(
 			)
 			if (targetStillAdmin) {
 				const requestIp = getRequestIp(input.request) ?? undefined
-				yield* Effect.forkDetach(
-					logAuditEvent({
-							db: auditDatabaseFromEnv(input.env),
-							category: 'admin',
-							action: 'remove_role',
-							result: 'failure',
-							email: actor.email,
-							ip: requestIp,
-							path: '/admin/users',
-							reason: 'last_admin',
-						}),
-					{ startImmediately: true },
-				)
+				yield* logAuditEvent({
+					db: auditDatabaseFromEnv(input.env),
+					category: 'admin',
+					action: 'remove_role',
+					result: 'failure',
+					email: actor.email,
+					ip: requestIp,
+					path: '/admin/users',
+					reason: 'last_admin',
+				}).pipe(Effect.forkDetach({ startImmediately: true }))
 				return yield* adminOperationFailure(
 					{
 						ok: false,
@@ -206,26 +208,23 @@ export const removeAdminUserRole = Effect.fn(
 		}
 	} else {
 		yield* removeUserRole({
-				db: input.env.APP_DB,
-				userId: targetUser.id,
-				roleName,
-			})
+			db: input.env.APP_DB,
+			userId: targetUser.id,
+			roleName,
+		})
 	}
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(input.env),
-				category: 'admin',
-				action: 'remove_role',
-				result: 'success',
-				email: actor.email,
-				ip: requestIp,
-				path: '/admin/users',
-				reason: `target_stable_user_id=${targetStableUserId};role=${roleName}`,
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(input.env),
+		category: 'admin',
+		action: 'remove_role',
+		result: 'success',
+		email: actor.email,
+		ip: requestIp,
+		path: '/admin/users',
+		reason: `target_stable_user_id=${targetStableUserId};role=${roleName}`,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 
 	return yield* buildMutationResponse(input.env, targetStableUserId)
 })
@@ -237,7 +236,11 @@ export const setAdminUserPlan = Effect.fn('users-operations.setAdminUserPlan')(
 		stableUserId?: unknown
 		plan?: unknown
 	}) {
-		const actor = yield* requireUserWithPermission(input.request, input.env, 'update:user:any')
+		const actor = yield* requireUserWithPermission(
+			input.request,
+			input.env,
+			'update:user:any',
+		)
 		const targetStableUserId = readStableUserIdField(input)
 		if (!targetStableUserId) {
 			return yield* adminOperationFailure(
@@ -268,19 +271,16 @@ export const setAdminUserPlan = Effect.fn('users-operations.setAdminUserPlan')(
 		}
 
 		const requestIp = getRequestIp(input.request) ?? undefined
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(input.env),
-					category: 'admin',
-					action: 'update_plan',
-					result: 'success',
-					email: actor.email,
-					ip: requestIp,
-					path: '/admin/users',
-					reason: `target_stable_user_id=${targetStableUserId};plan=${planUpdate.plan}`,
-				}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(input.env),
+			category: 'admin',
+			action: 'update_plan',
+			result: 'success',
+			email: actor.email,
+			ip: requestIp,
+			path: '/admin/users',
+			reason: `target_stable_user_id=${targetStableUserId};plan=${planUpdate.plan}`,
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 
 		return yield* buildMutationResponse(input.env, targetStableUserId)
 	},
@@ -299,7 +299,11 @@ export const setAdminUserSuspension = Effect.fn(
 	stableUserId?: unknown
 	suspended: boolean
 }) {
-	const actor = yield* requireUserWithPermission(input.request, input.env, 'update:user:any')
+	const actor = yield* requireUserWithPermission(
+		input.request,
+		input.env,
+		'update:user:any',
+	)
 	const targetStableUserId = readStableUserIdField(input)
 	if (!targetStableUserId) {
 		return yield* adminOperationFailure(
@@ -326,19 +330,16 @@ export const setAdminUserSuspension = Effect.fn(
 	}
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(input.env),
-				category: 'admin',
-				action: input.suspended ? 'suspend_user' : 'unsuspend_user',
-				result: 'success',
-				email: actor.email,
-				ip: requestIp,
-				path: '/admin/users',
-				reason: `target_stable_user_id=${targetStableUserId}`,
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(input.env),
+		category: 'admin',
+		action: input.suspended ? 'suspend_user' : 'unsuspend_user',
+		result: 'success',
+		email: actor.email,
+		ip: requestIp,
+		path: '/admin/users',
+		reason: `target_stable_user_id=${targetStableUserId}`,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 
 	return yield* buildMutationResponse(input.env, targetStableUserId)
 })
@@ -350,7 +351,11 @@ export const setAdminUserSuspension = Effect.fn(
 export const resumeAdminUserEmail = Effect.fn(
 	'users-operations.resumeAdminUserEmail',
 )(function* (input: { env: Env; request: Request; stableUserId?: unknown }) {
-	const actor = yield* requireUserWithPermission(input.request, input.env, 'update:user:any')
+	const actor = yield* requireUserWithPermission(
+		input.request,
+		input.env,
+		'update:user:any',
+	)
 	const targetStableUserId = readStableUserIdField(input)
 	if (!targetStableUserId) {
 		return yield* adminOperationFailure(
@@ -373,19 +378,16 @@ export const resumeAdminUserEmail = Effect.fn(
 	}
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(input.env),
-				category: 'admin',
-				action: 'resume_email_outbound',
-				result: 'success',
-				email: actor.email,
-				ip: requestIp,
-				path: '/admin/users',
-				reason: `target_stable_user_id=${targetStableUserId}`,
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(input.env),
+		category: 'admin',
+		action: 'resume_email_outbound',
+		result: 'success',
+		email: actor.email,
+		ip: requestIp,
+		path: '/admin/users',
+		reason: `target_stable_user_id=${targetStableUserId}`,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 
 	return yield* buildMutationResponse(input.env, targetStableUserId)
 })
@@ -393,7 +395,11 @@ export const resumeAdminUserEmail = Effect.fn(
 export const verifyAdminUserEmail = Effect.fn(
 	'users-operations.verifyAdminUserEmail',
 )(function* (input: { env: Env; request: Request; stableUserId?: unknown }) {
-	const actor = yield* requireUserWithPermission(input.request, input.env, 'update:user:any')
+	const actor = yield* requireUserWithPermission(
+		input.request,
+		input.env,
+		'update:user:any',
+	)
 	const targetStableUserId = readStableUserIdField(input)
 	if (!targetStableUserId) {
 		return yield* adminOperationFailure(
@@ -404,16 +410,16 @@ export const verifyAdminUserEmail = Effect.fn(
 
 	const tried = yield* Effect.gen(function* () {
 		yield* markAdminUserEmailVerified(input.env.APP_DB, {
-				stableUserId: targetStableUserId,
-			})
+			stableUserId: targetStableUserId,
+		})
 		yield* recordMarketingVerifiedAccount({
-				env: input.env,
-				stableUserId: targetStableUserId,
-			})
+			env: input.env,
+			stableUserId: targetStableUserId,
+		})
 		yield* onEmailVerified({
-				env: input.env,
-				stableUserId: targetStableUserId,
-			})
+			env: input.env,
+			stableUserId: targetStableUserId,
+		})
 		return { done: false as const }
 	}).pipe(
 		recoverThrown((error) =>
@@ -437,19 +443,16 @@ export const verifyAdminUserEmail = Effect.fn(
 	if (tried.done) return tried.value
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(input.env),
-				category: 'admin',
-				action: 'mark_email_verified',
-				result: 'success',
-				email: actor.email,
-				ip: requestIp,
-				path: '/admin/users',
-				reason: `target_stable_user_id=${targetStableUserId}`,
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(input.env),
+		category: 'admin',
+		action: 'mark_email_verified',
+		result: 'success',
+		email: actor.email,
+		ip: requestIp,
+		path: '/admin/users',
+		reason: `target_stable_user_id=${targetStableUserId}`,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 
 	return yield* buildMutationResponse(input.env, targetStableUserId)
 })
@@ -457,7 +460,11 @@ export const verifyAdminUserEmail = Effect.fn(
 export const mintAdminUserVerificationUrl = Effect.fn(
 	'users-operations.mintAdminUserVerificationUrl',
 )(function* (input: { env: Env; request: Request; stableUserId?: unknown }) {
-	const actor = yield* requireUserWithPermission(input.request, input.env, 'update:user:any')
+	const actor = yield* requireUserWithPermission(
+		input.request,
+		input.env,
+		'update:user:any',
+	)
 	const targetStableUserId = readStableUserIdField(input)
 	if (!targetStableUserId) {
 		return yield* adminOperationFailure(
@@ -470,10 +477,10 @@ export const mintAdminUserVerificationUrl = Effect.fn(
 		return {
 			done: false as const,
 			value: yield* mintAdminEmailVerificationUrl({
-					db: input.env.APP_DB,
-					appBaseUrl: new URL(input.request.url).origin,
-					target: { stableUserId: targetStableUserId },
-				}),
+				db: input.env.APP_DB,
+				appBaseUrl: new URL(input.request.url).origin,
+				target: { stableUserId: targetStableUserId },
+			}),
 		}
 	}).pipe(
 		recoverThrown((error) =>
@@ -492,23 +499,21 @@ export const mintAdminUserVerificationUrl = Effect.fn(
 		),
 	)
 	if (tried2.done) return tried2.value
-	const minted: Awaited<ReturnType<typeof mintAdminEmailVerificationUrl>> =
-		tried2.value
+	const minted: Effect.Success<
+		ReturnType<typeof mintAdminEmailVerificationUrl>
+	> = tried2.value
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(input.env),
-				category: 'admin',
-				action: 'mint_verify_url',
-				result: 'success',
-				email: actor.email,
-				ip: requestIp,
-				path: '/admin/users',
-				reason: `target_stable_user_id=${targetStableUserId}`,
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(input.env),
+		category: 'admin',
+		action: 'mint_verify_url',
+		result: 'success',
+		email: actor.email,
+		ip: requestIp,
+		path: '/admin/users',
+		reason: `target_stable_user_id=${targetStableUserId}`,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 
 	return yield* buildMutationResponse(input.env, targetStableUserId, {
 		verifyUrl: minted.verifyUrl,
@@ -524,7 +529,11 @@ export const verifyAdminUserEmailDestination = Effect.fn(
 	stableUserId?: unknown
 	destinationEmail?: unknown
 }) {
-	const actor = yield* requireUserWithPermission(input.request, input.env, 'update:user:any')
+	const actor = yield* requireUserWithPermission(
+		input.request,
+		input.env,
+		'update:user:any',
+	)
 	const targetStableUserId = readStableUserIdField(input)
 	if (!targetStableUserId) {
 		return yield* adminOperationFailure(
@@ -545,10 +554,10 @@ export const verifyAdminUserEmailDestination = Effect.fn(
 		return {
 			done: false as const,
 			value: yield* markAdminEmailDestinationVerified({
-					db: input.env.APP_DB,
-					target: { stableUserId: targetStableUserId },
-					destinationEmail,
-				}),
+				db: input.env.APP_DB,
+				target: { stableUserId: targetStableUserId },
+				destinationEmail,
+			}),
 		}
 	}).pipe(
 		recoverThrown((error) =>
@@ -567,23 +576,21 @@ export const verifyAdminUserEmailDestination = Effect.fn(
 		),
 	)
 	if (tried3.done) return tried3.value
-	const marked: Awaited<ReturnType<typeof markAdminEmailDestinationVerified>> =
-		tried3.value
+	const marked: Effect.Success<
+		ReturnType<typeof markAdminEmailDestinationVerified>
+	> = tried3.value
 
 	const requestIp = getRequestIp(input.request) ?? undefined
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(input.env),
-				category: 'admin',
-				action: 'mark_email_destination_verified',
-				result: 'success',
-				email: actor.email,
-				ip: requestIp,
-				path: '/admin/users',
-				reason: `target_stable_user_id=${targetStableUserId};destination=${marked.destination.email}`,
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(input.env),
+		category: 'admin',
+		action: 'mark_email_destination_verified',
+		result: 'success',
+		email: actor.email,
+		ip: requestIp,
+		path: '/admin/users',
+		reason: `target_stable_user_id=${targetStableUserId};destination=${marked.destination.email}`,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 
 	return yield* buildMutationResponse(input.env, targetStableUserId)
 })
@@ -595,19 +602,23 @@ export const createAdminUser = Effect.fn('users-operations.createAdminUser')(
 		email?: unknown
 		username?: unknown
 	}) {
-		const actor = yield* requireUserWithPermission(input.request, input.env, 'update:user:any')
+		const actor = yield* requireUserWithPermission(
+			input.request,
+			input.env,
+			'update:user:any',
+		)
 		const email = readNonEmptyTrimmedStringOrNumber(input, 'email') ?? ''
 		const username = readNonEmptyTrimmedStringOrNumber(input, 'username')
 
 		const tried4 = yield* Effect.gen(function* () {
 			const createdUser = yield* adminCreateUserWithPasswordSetup({
-						db: input.env.APP_DB,
-						env: input.env,
-						email,
-						username,
-						setupLinkOrigin: new URL(input.request.url),
-					})
-			scheduleUserCreatedEvent({
+				db: input.env.APP_DB,
+				env: input.env,
+				email,
+				username,
+				setupLinkOrigin: new URL(input.request.url),
+			})
+			yield* scheduleUserCreatedEvent({
 				env: input.env,
 				user: {
 					id: createdUser.stableUserId,
@@ -617,23 +628,20 @@ export const createAdminUser = Effect.fn('users-operations.createAdminUser')(
 				source: 'admin',
 			})
 			const requestIp = getRequestIp(input.request) ?? undefined
-			yield* Effect.forkDetach(
-				logAuditEvent({
-						db: auditDatabaseFromEnv(input.env),
-						category: 'admin',
-						action: 'create_user',
-						result: 'success',
-						email: actor.email,
-						ip: requestIp,
-						path: '/admin/users',
-						reason: [
-							`actor_stable_user_id=${actor.mcpUser.userId}`,
-							`target_stable_user_id=${createdUser.stableUserId}`,
-							`target_email=${redactEmailRecipient(createdUser.email)}`,
-						].join(';'),
-					}),
-				{ startImmediately: true },
-			)
+			yield* logAuditEvent({
+				db: auditDatabaseFromEnv(input.env),
+				category: 'admin',
+				action: 'create_user',
+				result: 'success',
+				email: actor.email,
+				ip: requestIp,
+				path: '/admin/users',
+				reason: [
+					`actor_stable_user_id=${actor.mcpUser.userId}`,
+					`target_stable_user_id=${createdUser.stableUserId}`,
+					`target_email=${redactEmailRecipient(createdUser.email)}`,
+				].join(';'),
+			}).pipe(Effect.forkDetach({ startImmediately: true }))
 
 			const { userId: _userId, ...boundaryUser } = createdUser
 			return {
@@ -649,22 +657,19 @@ export const createAdminUser = Effect.fn('users-operations.createAdminUser')(
 					const message =
 						error instanceof Error ? error.message : 'Unable to create user.'
 					const requestIp = getRequestIp(input.request) ?? undefined
-					yield* Effect.forkDetach(
-						logAuditEvent({
-								db: auditDatabaseFromEnv(input.env),
-								category: 'admin',
-								action: 'create_user',
-								result: 'failure',
-								email: actor.email,
-								ip: requestIp,
-								path: '/admin/users',
-								reason:
-									error instanceof AdminCreateUserError
-										? error.code
-										: 'create_failed',
-							}),
-						{ startImmediately: true },
-					)
+					yield* logAuditEvent({
+						db: auditDatabaseFromEnv(input.env),
+						category: 'admin',
+						action: 'create_user',
+						result: 'failure',
+						email: actor.email,
+						ip: requestIp,
+						path: '/admin/users',
+						reason:
+							error instanceof AdminCreateUserError
+								? error.code
+								: 'create_failed',
+					}).pipe(Effect.forkDetach({ startImmediately: true }))
 					return {
 						done: true as const,
 						value: yield* adminOperationFailure(

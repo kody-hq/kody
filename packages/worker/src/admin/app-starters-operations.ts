@@ -1,5 +1,4 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	adminOperationFailure,
 	adminOperationResult,
@@ -31,10 +30,10 @@ const runAppStarterOperation = Effect.fn(
 	request: Request
 	action: string
 	reason: string
-	run: () => Promise<unknown>
+	run: () => Effect.Effect<unknown, unknown>
 }) {
 	const actor = yield* requireUserWithRole(input.request, input.env, 'admin')
-	const failure = yield* legacy('run', () => input.run()).pipe(
+	const failure = yield* input.run().pipe(
 		Effect.as(null),
 		Effect.catch((error) =>
 			error instanceof AppStarterError
@@ -48,19 +47,16 @@ const runAppStarterOperation = Effect.fn(
 			failure.status,
 		)
 	}
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(input.env),
-				category: 'admin',
-				action: input.action,
-				result: 'success',
-				email: actor.email,
-				ip: getRequestIp(input.request) ?? undefined,
-				path: '/admin/starter-templates',
-				reason: input.reason,
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(input.env),
+		category: 'admin',
+		action: input.action,
+		result: 'success',
+		email: actor.email,
+		ip: getRequestIp(input.request) ?? undefined,
+		path: '/admin/starter-templates',
+		reason: input.reason,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	return adminOperationResult({ ok: true as const })
 })
 

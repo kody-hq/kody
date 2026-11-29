@@ -20,47 +20,46 @@ const mockModule = vi.hoisted(() => ({
 	authorizePackageWrite: vi.fn(),
 }))
 
+function runMock<A>(mock: () => PromiseLike<A> | A) {
+	return Effect.tryPromise({
+		try: () => Promise.resolve(mock()),
+		catch: (error) => error,
+	})
+}
+
 vi.mock('#worker/repo/entity-sources.ts', () => ({
 	getEntitySourceById: (...args: Array<unknown>) =>
-		mockModule.getEntitySourceById(...args),
+		runMock(() => mockModule.getEntitySourceById(...args)),
 }))
 vi.mock('#worker/repo/published-source.ts', () => ({
 	loadPublishedEntityManifest: (...args: Array<unknown>) =>
-		mockModule.loadPublishedEntityManifest(...args),
+		runMock(() => mockModule.loadPublishedEntityManifest(...args)),
 }))
 vi.mock('#worker/credentials/credential-suppliers-flag.ts', () => ({
-	isPackageCredentialSuppliersEnabled: async () => true,
+	isPackageCredentialSuppliersEnabled: () => Effect.succeed(true),
 }))
 vi.mock('#worker/credentials/credential-needs-closure.ts', () => ({
 	loadPublishedCredentialNeeds: (...args: Array<unknown>) =>
-		mockModule.loadPublishedCredentialNeeds(...args),
+		runMock(() => mockModule.loadPublishedCredentialNeeds(...args)),
 }))
 vi.mock('./capability-approval-service.ts', () => ({
 	approvePackageCapabilitySet: (...args: Array<unknown>) =>
-		Effect.tryPromise(() =>
-			Promise.resolve(mockModule.approvePackageCapabilitySet(...args)),
-		),
+		runMock(() => mockModule.approvePackageCapabilitySet(...args)),
 }))
 vi.mock('./went-public-approval.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof WentPublicApproval>()),
 	enqueueWentPublicApproval: (...args: Array<unknown>) =>
-		Effect.tryPromise(() =>
-			Promise.resolve(mockModule.enqueueWentPublicApproval(...args)),
-		),
+		runMock(() => mockModule.enqueueWentPublicApproval(...args)),
 	setSelfPublishMark: (...args: Array<unknown>) =>
-		Effect.tryPromise(() =>
-			Promise.resolve(mockModule.setSelfPublishMark(...args)),
-		),
+		runMock(() => mockModule.setSelfPublishMark(...args)),
 }))
 vi.mock('#app/account-package-approval-requests.ts', () => ({
 	approveWentPublicRequest: (...args: Array<unknown>) =>
-		mockModule.approveWentPublicRequest(...args),
+		runMock(() => mockModule.approveWentPublicRequest(...args)),
 }))
 vi.mock('./security-audit-state.ts', () => ({
 	loadCurrentPackageSecurityAudit: (...args: Array<unknown>) =>
-		Effect.tryPromise(() =>
-			Promise.resolve(mockModule.loadCurrentPackageSecurityAudit(...args)),
-		),
+		runMock(() => mockModule.loadCurrentPackageSecurityAudit(...args)),
 }))
 vi.mock('./package-storage-use.ts', () => ({
 	findPublishedPackageStorageMatches: vi.fn(() => Effect.succeed([])),
@@ -72,11 +71,11 @@ vi.mock('./package-storage-use.ts', () => ({
 vi.mock('#worker/authorization/authorize.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof Authorize>()),
 	authorizePackageWrite: (...args: Array<unknown>) =>
-		mockModule.authorizePackageWrite(...args),
+		runMock(() => mockModule.authorizePackageWrite(...args)),
 }))
 vi.mock('#worker/orgs/org-audit.ts', () => ({
 	logOrgAuditEvent: (...args: Array<unknown>) =>
-		mockModule.logOrgAuditEvent(...args),
+		runMock(() => mockModule.logOrgAuditEvent(...args)),
 }))
 
 const {

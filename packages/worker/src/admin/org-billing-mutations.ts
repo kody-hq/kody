@@ -1,8 +1,7 @@
 import * as Effect from 'effect/Effect'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
-import { d1 } from '@kody-internal/shared/effect/outbound.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { utcSqliteTimestamp } from '@kody-internal/shared/date-keys.ts'
 import {
 	creditAdminGrantIdempotencyKeyMaxLength,
@@ -128,12 +127,12 @@ export const writeOrgManualPlan = Effect.fn(
 		nextStripePlan: parseStripePlanName(row.stripe_plan),
 	})
 	yield* forgiveCreditUsageBeforeUnlock({
-			db: input.db,
-			userId: input.orgId,
-			current: row,
-			next: { ...row, plan: input.plan, entitlement_ladder: nextLadder },
-			now: input.now,
-		})
+		db: input.db,
+		userId: input.orgId,
+		current: row,
+		next: { ...row, plan: input.plan, entitlement_ladder: nextLadder },
+		now: input.now,
+	})
 	const updatedAt = utcSqliteTimestamp(input.now)
 	const setClause = 'plan = ?, entitlement_ladder = ?, updated_at = ?'
 	const values = [input.plan, nextLadder, updatedAt]
@@ -141,27 +140,27 @@ export const writeOrgManualPlan = Effect.fn(
 	const { audit, auditEvent } = input
 	if (audit && auditEvent) {
 		const result = yield* runAppDbBatchWithOrgAudit({
-				appDb: input.db,
-				audit,
-				statements: [
-					prepareOrgBillingUpdate(
-						input.db,
-						input.orgId,
-						setClause,
-						values,
-						input.orgWhereSuffix,
-						orgWhereValues,
-					),
-				],
-				onlyIfChanged: true,
-				event: {
-					orgId: input.orgId,
-					action: auditEvent.action,
-					resourceType: 'org_billing',
-					resourceId: input.orgId,
-					details: auditEvent.details,
-				},
-			})
+			appDb: input.db,
+			audit,
+			statements: [
+				prepareOrgBillingUpdate(
+					input.db,
+					input.orgId,
+					setClause,
+					values,
+					input.orgWhereSuffix,
+					orgWhereValues,
+				),
+			],
+			onlyIfChanged: true,
+			event: {
+				orgId: input.orgId,
+				action: auditEvent.action,
+				resourceType: 'org_billing',
+				resourceId: input.orgId,
+				details: auditEvent.details,
+			},
+		})
 		if (!result.changed) {
 			yield* throwManualPlanWriteError({
 				db: input.db,
@@ -172,13 +171,13 @@ export const writeOrgManualPlan = Effect.fn(
 		return
 	}
 	const result = yield* updateOrgBillingColumns({
-			db: input.db,
-			orgId: input.orgId,
-			setClause,
-			values,
-			orgWhereSuffix: input.orgWhereSuffix,
-			orgWhereValues,
-		})
+		db: input.db,
+		orgId: input.orgId,
+		setClause,
+		values,
+		orgWhereSuffix: input.orgWhereSuffix,
+		orgWhereValues,
+	})
 	if ((result.meta.changes ?? 0) === 0) {
 		yield* throwManualPlanWriteError({
 			db: input.db,
@@ -236,12 +235,12 @@ export const writeOrgCreditEligibility = Effect.fn(
 	const previous = Number(row.admin_credits_eligible) === 1
 	const next = input.creditsEligible ? 1 : 0
 	yield* forgiveCreditUsageBeforeUnlock({
-			db: input.db,
-			userId: input.orgId,
-			current: row,
-			next: { ...row, admin_credits_eligible: next },
-			now: input.now,
-		})
+		db: input.db,
+		userId: input.orgId,
+		current: row,
+		next: { ...row, admin_credits_eligible: next },
+		now: input.now,
+	})
 	const statement = prepareOrgBillingUpdate(
 		input.db,
 		input.orgId,
@@ -251,22 +250,24 @@ export const writeOrgCreditEligibility = Effect.fn(
 	const { audit, auditEvent } = input
 	if (audit && auditEvent) {
 		const result = yield* runAppDbBatchWithOrgAudit({
-				appDb: input.db,
-				audit,
-				statements: [statement],
-				onlyIfChanged: true,
-				event: {
-					orgId: input.orgId,
-					action: auditEvent.action,
-					resourceType: 'org_billing',
-					resourceId: input.orgId,
-					details: auditEvent.details,
-				},
-			})
+			appDb: input.db,
+			audit,
+			statements: [statement],
+			onlyIfChanged: true,
+			event: {
+				orgId: input.orgId,
+				action: auditEvent.action,
+				resourceType: 'org_billing',
+				resourceId: input.orgId,
+				details: auditEvent.details,
+			},
+		})
 		if (!result.changed)
 			throw new AdminOrgBillingMutationError(404, 'Org not found.')
 	} else {
-		yield* legacy('run', () => statement.run())
+		yield* d1('org-billing-mutations.run', () => statement.run()).pipe(
+			Effect.mapError(outboundCause),
+		)
 	}
 	return previous
 })
@@ -282,15 +283,15 @@ const writePlatformAudit = Effect.fn(
 	const audit = input.audit
 	if (!audit) return
 	yield* logAuditEvent({
-			db: auditDatabaseFromEnv(input.env),
-			category: 'admin',
-			action: input.action,
-			result: 'success',
-			email: audit.email,
-			ip: audit.ip,
-			path: audit.path,
-			reason: input.reason,
-		})
+		db: auditDatabaseFromEnv(input.env),
+		category: 'admin',
+		action: input.action,
+		result: 'success',
+		email: audit.email,
+		ip: audit.ip,
+		path: audit.path,
+		reason: input.reason,
+	})
 })
 
 const liveOwners = Effect.fn('org-billing-mutations.liveOwners')(function* (
@@ -355,7 +356,8 @@ export const setAdminOrgPlan = Effect.fn(
 	if (capRelevantDowngrade) {
 		for (const owner of yield* liveOwners(db, org.id)) {
 			if (
-				(yield* countLiveFreeOwnedOrgs(db, owner.user_id)) >= MAX_FREE_ORGS_PER_USER
+				(yield* countLiveFreeOwnedOrgs(db, owner.user_id)) >=
+				MAX_FREE_ORGS_PER_USER
 			) {
 				const who = owner.handle ? `@${owner.handle}` : 'an Owner'
 				throw new FreeOrgLimitError(
@@ -483,36 +485,36 @@ export const grantAdminCreditsToOrg = Effect.fn(
 	}
 	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	const entitlement = yield* getUserEntitlement(db, {
-			userId: org.id,
-			email: null,
-		})
+		userId: org.id,
+		email: null,
+	})
 	yield* ensureCreditWallet({ db, userId: org.id, entitlement, now })
 	const grant = yield* buildAdminCreditGrantStatements({
-			db,
-			recipientUserId: org.id,
-			grantedByUserId: input.grantedBy.stableUserId,
-			amountCents: normalized.cents,
-			note: reason,
-			idempotencyKey,
-			now,
-		})
+		db,
+		recipientUserId: org.id,
+		grantedByUserId: input.grantedBy.stableUserId,
+		amountCents: normalized.cents,
+		note: reason,
+		idempotencyKey,
+		now,
+	})
 	const tried = yield* Effect.gen(function* () {
 		yield* runAppDbBatchWithOrgAudit({
-				appDb: db,
-				audit: input.audit,
-				statements: grant.statements,
-				event: {
-					orgId: org.id,
-					action: orgBillingAuditActions.creditsGranted,
-					resourceType: 'credit_wallet',
-					resourceId: grant.entryId,
-					details: {
-						amountCents: normalized.cents,
-						entryId: grant.entryId,
-						reason,
-					},
+			appDb: db,
+			audit: input.audit,
+			statements: grant.statements,
+			event: {
+				orgId: org.id,
+				action: orgBillingAuditActions.creditsGranted,
+				resourceType: 'credit_wallet',
+				resourceId: grant.entryId,
+				details: {
+					amountCents: normalized.cents,
+					entryId: grant.entryId,
+					reason,
 				},
-			})
+			},
+		})
 		return { done: false as const }
 	}).pipe(
 		recoverThrown((error) =>
@@ -654,33 +656,31 @@ export const setAdminOrgCompedSeats = Effect.fn(
 		return { orgId: org.id, previous, next, changed: false, liveSeats }
 	}
 	const clockMs = yield* Clock.currentTimeMillis
-	const result = yield* d1('org-billing-mutations.setAdminOrgCompedSeats', () =>
-		runAppDbBatchWithOrgAudit({
-			appDb: db,
-			audit: input.audit,
-			onlyIfChanged: true,
-			statements: [
-				db
-					.prepare(
-						`UPDATE orgs SET comped_seats = ?, updated_at = ?
+	const result = yield* runAppDbBatchWithOrgAudit({
+		appDb: db,
+		audit: input.audit,
+		onlyIfChanged: true,
+		statements: [
+			db
+				.prepare(
+					`UPDATE orgs SET comped_seats = ?, updated_at = ?
 					 WHERE id = ? AND deleted_at IS NULL AND comped_seats IS ?`,
-					)
-					.bind(
-						next,
-						utcSqliteTimestamp(input.now ?? new Date(clockMs)),
-						org.id,
-						previous,
-					),
-			],
-			event: {
-				orgId: org.id,
-				action: orgBillingAuditActions.compedSeatsSet,
-				resourceType: 'org_billing',
-				resourceId: org.id,
-				details: { previous, next, liveSeats, reason },
-			},
-		}),
-	)
+				)
+				.bind(
+					next,
+					utcSqliteTimestamp(input.now ?? new Date(clockMs)),
+					org.id,
+					previous,
+				),
+		],
+		event: {
+			orgId: org.id,
+			action: orgBillingAuditActions.compedSeatsSet,
+			resourceType: 'org_billing',
+			resourceId: org.id,
+			details: { previous, next, liveSeats, reason },
+		},
+	})
 	if (!result.changed) {
 		throw new AdminOrgBillingMutationError(
 			409,

@@ -1,6 +1,11 @@
+import * as Duration from 'effect/Duration'
+import {
+	outboundCause,
+	outbound,
+	kv as kvOutbound,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { JobRecord } from '@kody-internal/shared/jobs/types.ts'
 import {
 	formatWasmExport,
@@ -214,9 +219,11 @@ type TargetPlan = {
 const sha256Hex = Effect.fn('package-artifact-evidence.sha256Hex')(function* (
 	text: string,
 ) {
-	const digest = yield* legacy('digest', () =>
-		crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)),
-	)
+	const digest = yield* outbound(
+		'package-artifact-evidence.digest',
+		() => crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)),
+		{ timeout: Duration.infinity },
+	).pipe(Effect.mapError(outboundCause))
 	return Array.from(new Uint8Array(digest), (byte) =>
 		byte.toString(16).padStart(2, '0'),
 	).join('')
@@ -379,7 +386,9 @@ const inspectPayload = Effect.fn('package-artifact-evidence.inspectPayload')(
 		const tried = yield* Effect.gen(function* () {
 			return {
 				done: false as const,
-				value: yield* legacy('get', () => kv.get(input.kvKey, 'text')),
+				value: yield* kvOutbound('package-artifact-evidence.get', () =>
+					kv.get(input.kvKey, 'text'),
+				).pipe(Effect.mapError(outboundCause)),
 			}
 		}).pipe(
 			recoverThrown(() =>
@@ -589,7 +598,9 @@ const inspectClientPointer = Effect.fn(
 	const tried5 = yield* Effect.gen(function* () {
 		return {
 			done: false as const,
-			value: yield* legacy('get', () => kv.get(input.kvKey, 'text')),
+			value: yield* kvOutbound('package-artifact-evidence.get', () =>
+				kv.get(input.kvKey, 'text'),
+			).pipe(Effect.mapError(outboundCause)),
 		}
 	}).pipe(
 		recoverThrown(() =>
@@ -654,16 +665,14 @@ const inspectAppTemplate = Effect.fn(
 	if (input.kv && hasPublishedRuntimeArtifacts(input.env)) {
 		yield* Effect.gen(function* () {
 			const parts = yield* readPackageAppWorkerTemplate({
-					env: input.env,
-					sourceId: input.sourceId,
-					publishedCommit: servingCommit,
-					appEntry,
-					clientEntry: input.clientEntry,
-				})
+				env: input.env,
+				sourceId: input.sourceId,
+				publishedCommit: servingCommit,
+				appEntry,
+				clientEntry: input.clientEntry,
+			})
 			const app = parts.app
-			servesApp =
-				app != null &&
-				!(yield* isUnrepairablePreBindingArtifact(app))
+			servesApp = app != null && !(yield* isUnrepairablePreBindingArtifact(app))
 			runtimeClient = parts.client
 		}).pipe(
 			recoverThrown(() =>
@@ -757,10 +766,10 @@ const planTargets = Effect.fn('package-artifact-evidence.planTargets')(
 		if (servingCommit) {
 			yield* Effect.gen(function* () {
 				const snapshot = yield* readPublishedSourceManifestSnapshot({
-							env: input.env,
-							sourceId: input.sourceId,
-							publishedCommit: servingCommit,
-						})
+					env: input.env,
+					sourceId: input.sourceId,
+					publishedCommit: servingCommit,
+				})
 				const declared = snapshot
 					? collectPublishedPackageArtifactTargets(
 							parseAuthoredPackageJson({

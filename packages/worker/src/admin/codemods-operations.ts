@@ -1,7 +1,6 @@
 import * as Effect from 'effect/Effect'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { credentialNeedEnforcementScope } from '#worker/credentials/credential-need-enforcement-scope.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -68,13 +67,11 @@ export const loadAdminCodemodsData = Effect.fn(
 	// `abandoned` right before listing.
 	const clockMs = yield* Clock.currentTimeMillis
 	yield* markAbandonedPackageCodemodRuns(env.APP_DB, {
-			updatedBefore: new Date(
-				clockMs - staleRunningRunThresholdMs,
-			).toISOString(),
-		})
+		updatedBefore: new Date(clockMs - staleRunningRunThresholdMs).toISOString(),
+	})
 	const [codemods, runs] = yield* Effect.all(
 		[
-			legacy('resolve', () => Promise.resolve(listPackageCodemods())),
+			Effect.sync(listPackageCodemods),
 			listPackageCodemodRuns(env.APP_DB, { limit: recentRunsLimit }),
 		],
 		{ concurrency: 'unbounded' },
@@ -348,42 +345,37 @@ export const adminCodemodsRun = Effect.fn(
 
 	const tried = yield* Effect.gen(function* () {
 		const result = yield* runPackageCodemodStep({
-				env,
-				baseUrl: url.origin,
-				initiatedByUserId: actor.mcpUser.userId,
-				codemodId: parsed.codemodId,
-				mode: parsed.mode,
-				scope: parsed.scope,
-				...(parsed.filters ? { filters: parsed.filters } : {}),
-				...(parsed.runId ? { runId: parsed.runId } : {}),
-				...(parsed.cursor !== undefined ? { cursor: parsed.cursor } : {}),
-				...(parsed.limit !== undefined ? { limit: parsed.limit } : {}),
-				...(parsed.revertOfRunId
-					? { revertOfRunId: parsed.revertOfRunId }
-					: {}),
-			})
+			env,
+			baseUrl: url.origin,
+			initiatedByUserId: actor.mcpUser.userId,
+			codemodId: parsed.codemodId,
+			mode: parsed.mode,
+			scope: parsed.scope,
+			...(parsed.filters ? { filters: parsed.filters } : {}),
+			...(parsed.runId ? { runId: parsed.runId } : {}),
+			...(parsed.cursor !== undefined ? { cursor: parsed.cursor } : {}),
+			...(parsed.limit !== undefined ? { limit: parsed.limit } : {}),
+			...(parsed.revertOfRunId ? { revertOfRunId: parsed.revertOfRunId } : {}),
+		})
 
 		const requestIp = getRequestIp(request) ?? undefined
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'admin',
-					action: 'package_codemod_run_step',
-					result: 'success',
-					email: actor.email,
-					ip: requestIp,
-					path: url.pathname,
-					reason: [
-						`codemod_id=${parsed.codemodId}`,
-						`mode=${parsed.mode}`,
-						`scope=${formatScopeForAudit(parsed.scope)}`,
-						`run_id=${result.runId}`,
-						`next_cursor=${result.nextCursor ?? 'null'}`,
-						`item_count=${result.items.length}`,
-					].join(';'),
-				}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'admin',
+			action: 'package_codemod_run_step',
+			result: 'success',
+			email: actor.email,
+			ip: requestIp,
+			path: url.pathname,
+			reason: [
+				`codemod_id=${parsed.codemodId}`,
+				`mode=${parsed.mode}`,
+				`scope=${formatScopeForAudit(parsed.scope)}`,
+				`run_id=${result.runId}`,
+				`next_cursor=${result.nextCursor ?? 'null'}`,
+				`item_count=${result.items.length}`,
+			].join(';'),
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 
 		return {
 			done: true as const,
@@ -448,10 +440,10 @@ export const adminCodemodsRunStop = Effect.fn(
 	// Conditional on the row still being `running` so a concurrent
 	// engine step that just completed the run is not overwritten.
 	const changed = yield* updatePackageCodemodRunStatus(env.APP_DB, {
-			id: runId,
-			status: 'abandoned',
-			expectedStatus: 'running',
-		})
+		id: runId,
+		status: 'abandoned',
+		expectedStatus: 'running',
+	})
 	if (changed === 0) {
 		const current = yield* getPackageCodemodRunById(env.APP_DB, runId)
 		return adminOperationResult({
@@ -461,19 +453,16 @@ export const adminCodemodsRunStop = Effect.fn(
 		})
 	}
 	const requestIp = getRequestIp(request) ?? undefined
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'admin',
-				action: 'package_codemod_run_stop',
-				result: 'success',
-				email: actor.email,
-				ip: requestIp,
-				path: url.pathname,
-				reason: `run_id=${runId};codemod_id=${run.codemodId};mode=${run.mode}`,
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'admin',
+		action: 'package_codemod_run_stop',
+		result: 'success',
+		email: actor.email,
+		ip: requestIp,
+		path: url.pathname,
+		reason: `run_id=${runId};codemod_id=${run.codemodId};mode=${run.mode}`,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	return adminOperationResult({ ok: true, runId, status: 'abandoned' })
 })
 
@@ -492,10 +481,10 @@ export const readAdminCodemodRunItems = Effect.fn(
 		[
 			getPackageCodemodRunById(env.APP_DB, input.runId),
 			listPackageCodemodRunItems(env.APP_DB, {
-					runId: input.runId,
-					afterId: input.afterId ?? null,
-					limit,
-				}),
+				runId: input.runId,
+				afterId: input.afterId ?? null,
+				limit,
+			}),
 		],
 		{ concurrency: 'unbounded' },
 	)

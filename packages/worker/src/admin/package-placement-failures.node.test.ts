@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -30,7 +31,7 @@ vi.mock('#worker/run-records/service.ts', () => ({
 		env: Env
 		userId: string
 		window: RunLogPackageFailureSummaryInput
-	}) => runLogMocks.summarizePackageFailures(input),
+	}) => Effect.tryPromise(() => runLogMocks.summarizePackageFailures(input)),
 }))
 
 const ownerA = ownerIdFromStored('owner-a')

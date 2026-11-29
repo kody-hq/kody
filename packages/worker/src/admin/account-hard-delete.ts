@@ -19,7 +19,7 @@
 import * as Effect from 'effect/Effect'
 import { recoverThrown } from '#worker/admin/recover-thrown.ts'
 import * as Clock from 'effect/Clock'
-import { d1 } from '@kody-internal/shared/effect/outbound.ts'
+import { d1, durableObject } from '@kody-internal/shared/effect/outbound.ts'
 import { accountDeletionApprovalState } from '#universal/account-deletion-approval-state.ts'
 import { nextState } from '@kody-internal/shared/state-machine.ts'
 import {
@@ -149,10 +149,17 @@ const countJobsForOwner = Effect.fn('account-hard-delete.countJobsForOwner')(
 		const service = jobsService(env)
 		const countJobsForUser = service?.countJobsForUser
 		if (countJobsForUser) {
-			return yield* countJobsForUser({ userId: ownerId })
+			return yield* durableObject('account-hard-delete.countJobsForUser', () =>
+				countJobsForUser.call(service, { userId: ownerId }),
+			)
 		}
-		if (service?.listJobIdsForUser) {
-			return (yield* service.listJobIdsForUser({ userId: ownerId })).length
+		const listJobIdsForUser = service?.listJobIdsForUser
+		if (listJobIdsForUser) {
+			const ids = yield* durableObject(
+				'account-hard-delete.listJobIdsForUser',
+				() => listJobIdsForUser.call(service, { userId: ownerId }),
+			)
+			return ids.length
 		}
 		return yield* jobsData(env).countJobsForUser({ userId: ownerId })
 	},
@@ -448,19 +455,19 @@ const auditDeletion = Effect.fn('account-hard-delete.auditDeletion')(
 		reason: string
 	}) {
 		yield* logAuditEvent({
-				db: auditDatabaseFromEnv(input.env),
-				category: 'admin',
-				action: 'admin_user_account_delete',
-				result: input.result,
-				email: input.actor.email,
-				path: input.path,
-				reason: [
-					`target_stable_user_id=${input.target.stableUserId}`,
-					`target_email=${redactEmailRecipient(input.target.email)}`,
-					`actor_stable_user_id=${input.actor.stableUserId}`,
-					input.reason,
-				].join(';'),
-			})
+			db: auditDatabaseFromEnv(input.env),
+			category: 'admin',
+			action: 'admin_user_account_delete',
+			result: input.result,
+			email: input.actor.email,
+			path: input.path,
+			reason: [
+				`target_stable_user_id=${input.target.stableUserId}`,
+				`target_email=${redactEmailRecipient(input.target.email)}`,
+				`actor_stable_user_id=${input.actor.stableUserId}`,
+				input.reason,
+			].join(';'),
+		})
 	},
 )
 
@@ -513,9 +520,9 @@ const releaseAdminRoleIfNotLast = Effect.fn(
 	dbUserId: number,
 ): Effect.fn.Return<'demoted' | 'not_admin' | 'last_admin', unknown> {
 	const { removed } = yield* removeAdminRolePreservingLastAdmin({
-			db,
-			userId: dbUserId,
-		})
+		db,
+		userId: dbUserId,
+	})
 	if (removed) return 'demoted'
 	const stillAdmin = yield* d1(
 		'account-hard-delete.releaseAdminRoleIfNotLast',
@@ -596,24 +603,24 @@ export const executeAdminAccountHardDelete = Effect.fn(
 			for (const org of target.soleOwnedNonPersonalOrgs) {
 				if (org.otherMemberCount === 0) continue
 				yield* softDeleteOrg({
-						env: input.env,
-						orgId: org.orgId,
-						actorUserId: input.actor.stableUserId,
-						actorUsername: input.actor.username,
-					})
+					env: input.env,
+					orgId: org.orgId,
+					actorUserId: input.actor.stableUserId,
+					actorUsername: input.actor.username,
+				})
 			}
 		}
 		const softDeleted = yield* softDeleteUserAccount({
-				env: input.env,
-				userId: target.stableUserId,
-				actorUserId: input.actor.stableUserId,
-				actorUsername: input.actor.username,
-			})
+			env: input.env,
+			userId: target.stableUserId,
+			actorUserId: input.actor.stableUserId,
+			actorUsername: input.actor.username,
+		})
 		const tombstonedSoleOwned = yield* listTombstonedSoleOwnedOrgIds(
-					input.env.APP_DB,
-					target.stableUserId,
-					target.personalOrgId,
-				)
+			input.env.APP_DB,
+			target.stableUserId,
+			target.personalOrgId,
+		)
 		// The personal org purges with the person, after account deletion has
 		// read its billing identity.
 		const orgIds = new Set<string>(
@@ -625,10 +632,10 @@ export const executeAdminAccountHardDelete = Effect.fn(
 			yield* hardPurgeOrgIfPresent(input.env, ownerIdFromStored(orgId))
 		}
 		yield* hardPurgeSoftDeletedUser({
-				env: input.env,
-				dbUserId: target.dbUserId,
-				stableUserId: target.stableUserId,
-			})
+			env: input.env,
+			dbUserId: target.dbUserId,
+			stableUserId: target.stableUserId,
+		})
 	}).pipe(
 		recoverThrown((error) =>
 			Effect.gen(function* () {
@@ -642,10 +649,10 @@ export const executeAdminAccountHardDelete = Effect.fn(
 					)
 					if (stillThere) {
 						yield* assignUserRole({
-								db: input.env.APP_DB,
-								userId: target.dbUserId,
-								roleName: 'admin',
-							})
+							db: input.env.APP_DB,
+							userId: target.dbUserId,
+							roleName: 'admin',
+						})
 					}
 				}
 				const message =
@@ -695,7 +702,7 @@ export const executeAdminAccountHardDelete = Effect.fn(
 		result: 'success',
 		reason: `handle=${target.handle};acknowledged=${input.acknowledge}`,
 	})
-	scheduleUserDeletedEvent({
+	yield* scheduleUserDeletedEvent({
 		env: input.env,
 		user: {
 			id: target.stableUserId,

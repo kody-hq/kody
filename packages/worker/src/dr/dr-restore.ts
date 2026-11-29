@@ -1,11 +1,16 @@
 // effect-edge: handleSecretMaintenanceRequest run callback must return a Promise
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { outbound } from '@kody-internal/shared/effect/outbound.ts'
+import {
+	outbound,
+	outboundCause,
+	durableObject,
+	r2,
+	kv as kvOutbound,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as Result from 'effect/Result'
 import * as Duration from 'effect/Duration'
 import * as Clock from 'effect/Clock'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	assertBackupDay,
 	backupBlobKey,
@@ -352,25 +357,25 @@ const restoreStoragePhase = Effect.fn('dr-restore.restoreStoragePhase')(
 				})
 				const replacePage =
 					input.cursor.storageReplaceStarted || part > 0 ? 'continue' : 'first'
-				yield* legacy('importStorage', () =>
+				yield* durableObject('dr-restore.importStorage', () =>
 					runner.importStorage({
 						mode: 'replace',
 						replacePage,
 						entries,
 					}),
-				)
+				).pipe(Effect.mapError(outboundCause))
 				input.cursor.storageReplaceStarted = true
 				input.cursor.storageLineOffset += slice.length
 			}
 			// Empty dump: still clear via a first page with no entries.
 			if (!input.cursor.storageReplaceStarted && part === 0) {
-				yield* legacy('importStorage', () =>
+				yield* durableObject('dr-restore.importStorage', () =>
 					runner.importStorage({
 						mode: 'replace',
 						replacePage: 'first',
 						entries: [],
 					}),
-				)
+				).pipe(Effect.mapError(outboundCause))
 			}
 			input.cursor.storageIndex += 1
 			input.cursor.storageLineOffset = 0
@@ -440,7 +445,9 @@ const restoreR2Phase = Effect.fn('dr-restore.restoreR2Phase')(
 					)
 				}
 				const bytes = yield* verifyAndFetchBlob(input.s3, entry.sha256)
-				yield* legacy('put', () => bucket.put(entry.key, bytes))
+				yield* r2('dr-restore.put', () => bucket.put(entry.key, bytes)).pipe(
+					Effect.mapError(outboundCause),
+				)
 				input.progress.r2ObjectsRestored += 1
 				input.cursor.r2LineOffset += 1
 			}
@@ -477,12 +484,12 @@ const restoreArtifactsPhase = Effect.fn('dr-restore.restoreArtifactsPhase')(
 				sourceId: entry.sourceId,
 				publishedCommit: entry.publishedCommit,
 			})
-			yield* legacy('put', () =>
+			yield* kvOutbound('dr-restore.put', () =>
 				input.env.BUNDLE_ARTIFACTS_KV.put(
 					kvKey,
 					new TextDecoder().decode(bytes),
 				),
-			)
+			).pipe(Effect.mapError(outboundCause))
 			input.progress.artifactsRestored += 1
 			input.cursor.artifactsIndex += 1
 		}
@@ -579,43 +586,43 @@ export const handleDrRestoreRequest = Effect.fn(
 	'dr-restore.handleDrRestoreRequest',
 )(function* (request: Request, env: Env): Effect.fn.Return<Response, unknown> {
 	return yield* handleSecretMaintenanceRequest({
-			request,
-			secret: env.DR_RESTORE_SECRET,
-			notConfiguredMessage: 'DR restore is not configured',
-			run: () =>
-				runEdge(
-					Effect.gen(function* () {
-						const body = (yield* outbound(
-							'dr-restore.requestJson',
-							() => request.json(),
-							{ timeout: requestBodyTimeout },
-						).pipe(
-							Effect.mapError(
-								() =>
-									new MaintenanceFailureError('Request body must be JSON', {
-										progress: null,
-										warnings: [],
-									}),
-							),
-						)) as { day?: unknown; cursor?: unknown }
-						if (typeof body.day !== 'string') {
-							return yield* Effect.fail(
-								new MaintenanceFailureError(
-									'Request body requires day: string',
-									{ progress: null, warnings: [] },
-								),
-							)
-						}
-						const cursor =
-							typeof body.cursor === 'string' ? body.cursor : undefined
-						return yield* runDrRestoreTick({
-							env,
-							day: body.day,
-							cursor,
-						})
-					}),
-				),
-		})
+		request,
+		secret: env.DR_RESTORE_SECRET,
+		notConfiguredMessage: 'DR restore is not configured',
+		run: () =>
+			runEdge(
+				Effect.gen(function* () {
+					const body = (yield* outbound(
+						'dr-restore.requestJson',
+						() => request.json(),
+						{ timeout: requestBodyTimeout },
+					).pipe(
+						Effect.mapError(
+							() =>
+								new MaintenanceFailureError('Request body must be JSON', {
+									progress: null,
+									warnings: [],
+								}),
+						),
+					)) as { day?: unknown; cursor?: unknown }
+					if (typeof body.day !== 'string') {
+						return yield* Effect.fail(
+							new MaintenanceFailureError('Request body requires day: string', {
+								progress: null,
+								warnings: [],
+							}),
+						)
+					}
+					const cursor =
+						typeof body.cursor === 'string' ? body.cursor : undefined
+					return yield* runDrRestoreTick({
+						env,
+						day: body.day,
+						cursor,
+					})
+				}),
+			),
+	})
 })
 
 export function __testOnlyEncodeCursor(cursor: DrRestoreCursor) {

@@ -6,7 +6,6 @@
  */
 import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
-import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 import { parseOwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	limitForOverrideKey,
@@ -243,38 +242,39 @@ export const applyAdminOrgLimitOverrideChanges = Effect.fn(
 
 	const org = yield* resolveAdminOrgTarget(input.db, input.target)
 	const existing = new Map(
-		(yield* listOrgLimitOverrides(input.db, org.id, now)).map((record) => [record.key, record]),
+		(yield* listOrgLimitOverrides(input.db, org.id, now)).map((record) => [
+			record.key,
+			record,
+		]),
 	)
 	const changedKeys: Array<LimitOverrideKey> = []
 	for (const change of normalized) {
 		const previous = existing.get(change.key) ?? null
 		if (change.value === null) {
 			if (!previous) continue
-			yield* d1('org-limit-overrides.applyAdminOrgLimitOverrideChanges', () =>
-				runAppDbBatchWithOrgAudit({
-					appDb: input.db,
-					audit: input.audit,
-					statements: [
-						input.db
-							.prepare(
-								`DELETE FROM org_limit_overrides WHERE org_id = ? AND limit_key = ?`,
-							)
-							.bind(org.id, change.key),
-					],
-					event: {
-						orgId: org.id,
-						action: orgLimitOverrideAuditActions.removed,
-						resourceType: 'limit_override',
-						resourceId: change.key,
-						details: {
-							limitKey: change.key,
-							previous: auditSnapshot(previous),
-							next: null,
-							reason,
-						},
+			yield* runAppDbBatchWithOrgAudit({
+				appDb: input.db,
+				audit: input.audit,
+				statements: [
+					input.db
+						.prepare(
+							`DELETE FROM org_limit_overrides WHERE org_id = ? AND limit_key = ?`,
+						)
+						.bind(org.id, change.key),
+				],
+				event: {
+					orgId: org.id,
+					action: orgLimitOverrideAuditActions.removed,
+					resourceType: 'limit_override',
+					resourceId: change.key,
+					details: {
+						limitKey: change.key,
+						previous: auditSnapshot(previous),
+						next: null,
+						reason,
 					},
-				}),
-			)
+				},
+			})
 			changedKeys.push(change.key)
 			continue
 		}
@@ -287,14 +287,13 @@ export const applyAdminOrgLimitOverrideChanges = Effect.fn(
 			continue
 		}
 		const nowIso = now.toISOString()
-		yield* d1('org-limit-overrides.applyAdminOrgLimitOverrideChanges', () =>
-			runAppDbBatchWithOrgAudit({
-				appDb: input.db,
-				audit: input.audit,
-				statements: [
-					input.db
-						.prepare(
-							`INSERT INTO org_limit_overrides (
+		yield* runAppDbBatchWithOrgAudit({
+			appDb: input.db,
+			audit: input.audit,
+			statements: [
+				input.db
+					.prepare(
+						`INSERT INTO org_limit_overrides (
 							org_id, limit_key, limit_value, reason, expires_at, set_by_user_id,
 							created_at, updated_at
 						) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -304,39 +303,38 @@ export const applyAdminOrgLimitOverrideChanges = Effect.fn(
 							expires_at = excluded.expires_at,
 							set_by_user_id = excluded.set_by_user_id,
 							updated_at = excluded.updated_at`,
-						)
-						.bind(
-							org.id,
-							change.key,
-							change.value === 'unlimited' ? null : change.value,
-							reason,
-							change.expiresAt,
-							adminUserId,
-							nowIso,
-							nowIso,
-						),
-				],
-				event: {
-					orgId: org.id,
-					action: previous
-						? orgLimitOverrideAuditActions.changed
-						: orgLimitOverrideAuditActions.set,
-					resourceType: 'limit_override',
-					resourceId: change.key,
-					details: {
-						limitKey: change.key,
-						previous: auditSnapshot(previous),
-						next: {
-							value: change.value,
-							expiresAt: change.expiresAt,
-							reason,
-							setByUserId: adminUserId,
-						},
+					)
+					.bind(
+						org.id,
+						change.key,
+						change.value === 'unlimited' ? null : change.value,
 						reason,
+						change.expiresAt,
+						adminUserId,
+						nowIso,
+						nowIso,
+					),
+			],
+			event: {
+				orgId: org.id,
+				action: previous
+					? orgLimitOverrideAuditActions.changed
+					: orgLimitOverrideAuditActions.set,
+				resourceType: 'limit_override',
+				resourceId: change.key,
+				details: {
+					limitKey: change.key,
+					previous: auditSnapshot(previous),
+					next: {
+						value: change.value,
+						expiresAt: change.expiresAt,
+						reason,
+						setByUserId: adminUserId,
 					},
+					reason,
 				},
-			}),
-		)
+			},
+		})
 		changedKeys.push(change.key)
 	}
 	if (changedKeys.length > 0) invalidateCachedUserEntitlement(input.db, org.id)

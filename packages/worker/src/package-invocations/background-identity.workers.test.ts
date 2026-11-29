@@ -36,10 +36,12 @@ test('subscription execution exposes the owner account identity to metaGetCurren
 	const userId = ownerIdFromStored('a').repeat(64)
 	const email = 'subscription-owner@example.com'
 	const displayName = 'Subscription Owner'
-	await ensureUsersTestSchema({
-		db: env.APP_DB,
-		columns: ['email_verified_at'],
-	})
+	await runEdge(
+		ensureUsersTestSchema({
+			db: env.APP_DB,
+			columns: ['email_verified_at'],
+		}),
+	)
 	await env.APP_DB.prepare(
 		`INSERT INTO users (
 			username,
@@ -94,13 +96,11 @@ test('subscription execution exposes the owner account identity to metaGetCurren
 		},
 	})
 	mocks.runBundledModuleWithRegistry.mockImplementation(
-		async (_env: Env, callerContext: McpCallerContext) => ({
-			result: await metaGetCurrentUserCapability.handler(
-				{},
-				{ env, callerContext },
+		(_env: Env, callerContext: McpCallerContext) =>
+			Effect.map(
+				metaGetCurrentUserCapability.handler({}, { env, callerContext }),
+				(result) => ({ result, logs: [] }),
 			),
-			logs: [],
-		}),
 	)
 
 	const outcome = await runSavedPackageModuleOnce({
