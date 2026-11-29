@@ -1,4 +1,7 @@
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
 import * as Exit from 'effect/Exit'
@@ -303,7 +306,7 @@ export const approveCredentialNeedsRequest = Effect.fn(
 		{
 			const attempt2 = yield* Effect.exit(
 				Effect.gen(function* () {
-					return yield* legacy(
+					return yield* outbound(
 						'account-package-approval-requests.publishSession',
 						() =>
 							repoSessionRpc(input.env, pausedSession.sessionId).publishSession(
@@ -329,7 +332,8 @@ export const approveCredentialNeedsRequest = Effect.fn(
 									rebuildPackageArtifacts: true,
 								},
 							),
-					)
+						{ timeout: Infinity },
+					).pipe(Effect.mapError(outboundCause))
 				}),
 			)
 			if (Exit.isFailure(attempt2)) {
@@ -372,7 +376,7 @@ export const approveCredentialNeedsRequest = Effect.fn(
 	{
 		const attempt3 = yield* Effect.exit(
 			Effect.gen(function* () {
-				return yield* legacy(
+				return yield* outbound(
 					'account-package-approval-requests.publishFromExternalRef',
 					() =>
 						repoSessionRpc(input.env, sessionId).publishFromExternalRef({
@@ -393,7 +397,8 @@ export const approveCredentialNeedsRequest = Effect.fn(
 							...(uploadedBuildId ? { uploadedBuildId } : {}),
 							deferBundleCheckToRebuild: true,
 						}),
-				)
+					{ timeout: Infinity },
+				).pipe(Effect.mapError(outboundCause))
 			}),
 		)
 		if (Exit.isFailure(attempt3)) {
@@ -418,10 +423,11 @@ export const approveCredentialNeedsRequest = Effect.fn(
 		case 'already_published': {
 			if (uploadedBuildId) {
 				const { rebuildPublishedPackageArtifactsViaRepoSession } =
-					yield* legacy(
-						'account-package-approval-requests.import',
+					yield* outbound(
+						'account-package-approval-requests.importPackageArtifactRebuild',
 						() => import('#mcp/capabilities/repo/package-artifact-rebuild.ts'),
-					)
+						{ timeout: Infinity },
+					).pipe(Effect.mapError(outboundCause))
 				const userId = ownerIdFromStored(input.ownerUserId)
 				const attempt4 = yield* Effect.gen(function* () {
 					yield* rebuildPublishedPackageArtifactsViaRepoSession({
@@ -446,11 +452,12 @@ export const approveCredentialNeedsRequest = Effect.fn(
 								!isUserCodeError(error)
 							)
 								return yield* Effect.fail(error)
-							const { settleFailedPublishRebuild } = yield* legacy(
-								'account-package-approval-requests.import',
+							const { settleFailedPublishRebuild } = yield* outbound(
+								'account-package-approval-requests.importSettleFailedPublishRebuild',
 								() =>
 									import('#mcp/capabilities/repo/settle-failed-publish-rebuild.ts'),
-							)
+								{ timeout: Infinity },
+							).pipe(Effect.mapError(outboundCause))
 							yield* settleFailedPublishRebuild({
 								env: input.env,
 								baseUrl,

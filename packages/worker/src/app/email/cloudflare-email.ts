@@ -6,7 +6,6 @@ import {
 	outbound,
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { parseSafe } from 'remix/data-schema'
 import { toCloudflareSendBody } from '@kody-internal/shared/cloudflare-send-body.ts'
 import {
@@ -172,16 +171,22 @@ const sendViaCloudflareApi = Effect.fn('cloudflare-email.sendViaCloudflareApi')(
 		let bodyError: string | undefined
 		const payload = (
 			response.ok
-				? yield* legacy('cloudflare-email.json', () => response.json())
-				: yield* legacy('cloudflare-email.json', () => response.json()).pipe(
-						Effect.catch((error: unknown) =>
-							Effect.sync(() => {
-								bodyError =
-									error instanceof Error ? error.message : String(error)
-								return null
-							}),
-						),
-					)
+				? yield* outbound('cloudflare-email.json', () => response.json(), {
+						timeout: Infinity,
+					}).pipe(Effect.mapError(outboundCause))
+				: yield* outbound('cloudflare-email.json', () => response.json(), {
+						timeout: Infinity,
+					})
+						.pipe(Effect.mapError(outboundCause))
+						.pipe(
+							Effect.catch((error: unknown) =>
+								Effect.sync(() => {
+									bodyError =
+										error instanceof Error ? error.message : String(error)
+									return null
+								}),
+							),
+						)
 		) as CloudflareApiEnvelope | null
 		if (!response.ok || payload?.success !== true) {
 			console.warn(

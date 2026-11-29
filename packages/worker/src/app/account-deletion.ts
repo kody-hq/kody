@@ -5,9 +5,9 @@ import {
 	outboundCause,
 	kv as callKv,
 	r2,
+	outbound,
 } from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
@@ -1110,9 +1110,11 @@ const clearStorageRunners = Effect.fn('account-deletion.clearStorageRunners')(
 					userId: input.userId,
 					storageId,
 				})
-				yield* legacy('account-deletion.clearStorage', () =>
-					stub.clearStorage(),
-				)
+				yield* outbound(
+					'account-deletion.clearStorage',
+					() => stub.clearStorage(),
+					{ timeout: Infinity },
+				).pipe(Effect.mapError(outboundCause))
 				cleared += 1
 			}).pipe(
 				Effect.catchCause((caughtCause) =>
@@ -1200,9 +1202,11 @@ const purgeUserMeter = Effect.fn('account-deletion.purgeUserMeter')(
 				)
 				return 0
 			}
-			yield* legacy('account-deletion.purge', () =>
-				userMeterRpc({ env: input.env, userId: input.userId }).purge(),
-			)
+			yield* outbound(
+				'account-deletion.purge',
+				() => userMeterRpc({ env: input.env, userId: input.userId }).purge(),
+				{ timeout: Infinity },
+			).pipe(Effect.mapError(outboundCause))
 			return 1
 		}).pipe(
 			Effect.catchCause((caughtCause) =>
@@ -1256,11 +1260,14 @@ const purgeMailbox = Effect.fn('account-deletion.purgeMailbox')(
 		warnings: Array<string>
 	}): Effect.fn.Return<number, unknown> {
 		return yield* Effect.gen(function* () {
-			yield* legacy('account-deletion.purge', () =>
-				mailboxRpc({ env: input.env, userId: input.userId }).purge({
-					ownerId: input.userId,
-				}),
-			)
+			yield* outbound(
+				'account-deletion.purge',
+				() =>
+					mailboxRpc({ env: input.env, userId: input.userId }).purge({
+						ownerId: input.userId,
+					}),
+				{ timeout: Infinity },
+			).pipe(Effect.mapError(outboundCause))
 			return 1
 		}).pipe(
 			Effect.catchCause((caughtCause) =>
@@ -1317,12 +1324,15 @@ const purgeRepoSessions = Effect.fn('account-deletion.purgeRepoSessions')(
 		let purged = 0
 		for (const session of input.sessions) {
 			yield* Effect.gen(function* () {
-				yield* legacy('account-deletion.purgeSession', () =>
-					repoSessionRpc(input.env, session.id).purgeSession({
-						sessionId: session.id,
-						userId: input.userId,
-					}),
-				)
+				yield* outbound(
+					'account-deletion.purgeSession',
+					() =>
+						repoSessionRpc(input.env, session.id).purgeSession({
+							sessionId: session.id,
+							userId: input.userId,
+						}),
+					{ timeout: Infinity },
+				).pipe(Effect.mapError(outboundCause))
 				purged += 1
 			}).pipe(
 				Effect.catchCause((caughtCause) =>
@@ -1349,12 +1359,15 @@ const purgeRepoSessionIndex = Effect.fn(
 	warnings: Array<string>
 }): Effect.fn.Return<number, unknown> {
 	return yield* Effect.gen(function* () {
-		yield* legacy('account-deletion.purge', () =>
-			repoSessionIndexRpc({
-				env: input.env,
-				userId: input.userId,
-			}).purge({ ownerId: input.userId }),
-		)
+		yield* outbound(
+			'account-deletion.purge',
+			() =>
+				repoSessionIndexRpc({
+					env: input.env,
+					userId: input.userId,
+				}).purge({ ownerId: input.userId }),
+			{ timeout: Infinity },
+		).pipe(Effect.mapError(outboundCause))
 		return 1
 	}).pipe(
 		Effect.catchCause((caughtCause) =>
@@ -1391,9 +1404,11 @@ const purgeMcpClientHub = Effect.fn('account-deletion.purgeMcpClientHub')(
 			) as unknown as {
 				purgeForAccountDeletion: () => Promise<void>
 			}
-			yield* legacy('account-deletion.purgeForAccountDeletion', () =>
-				stub.purgeForAccountDeletion(),
-			)
+			yield* outbound(
+				'account-deletion.purgeForAccountDeletion',
+				() => stub.purgeForAccountDeletion(),
+				{ timeout: Infinity },
+			).pipe(Effect.mapError(outboundCause))
 			return 1
 		}).pipe(
 			Effect.catchCause((caughtCause) =>
@@ -1434,9 +1449,11 @@ const purgeMcpAgentSessions = Effect.fn(
 			) as unknown as {
 				purgeForAccountDeletion: (payload: { userId: OwnerId }) => Promise<void>
 			}
-			yield* legacy('account-deletion.purgeForAccountDeletion', () =>
-				stub.purgeForAccountDeletion({ userId: input.userId }),
-			)
+			yield* outbound(
+				'account-deletion.purgeForAccountDeletion',
+				() => stub.purgeForAccountDeletion({ userId: input.userId }),
+				{ timeout: Infinity },
+			).pipe(Effect.mapError(outboundCause))
 			purged += 1
 		}).pipe(
 			Effect.catchCause((caughtCause) =>
@@ -1508,9 +1525,11 @@ const deleteVectorsByIds = Effect.fn('account-deletion.deleteVectorsByIds')(
 		for (let offset = 0; offset < input.ids.length; offset += batchSize) {
 			const batch = input.ids.slice(offset, offset + batchSize)
 			yield* Effect.gen(function* () {
-				yield* legacy('account-deletion.deleteByIds', () =>
-					index.deleteByIds(batch),
-				)
+				yield* outbound(
+					'account-deletion.deleteByIds',
+					() => index.deleteByIds(batch),
+					{ timeout: Infinity },
+				).pipe(Effect.mapError(outboundCause))
 				deleted += batch.length
 			}).pipe(
 				Effect.catchCause((caughtCause) =>
@@ -1880,9 +1899,11 @@ export const purgeOwnerOutOfBandSurfaces = Effect.fn(
 
 	if (input.env.FILE_STORE) {
 		yield* Effect.gen(function* () {
-			yield* legacy('account-deletion.purge', () =>
-				fileStoreRpc(input.env, input.ownerId).purge(input.ownerId),
-			)
+			yield* outbound(
+				'account-deletion.purge',
+				() => fileStoreRpc(input.env, input.ownerId).purge(input.ownerId),
+				{ timeout: Infinity },
+			).pipe(Effect.mapError(outboundCause))
 			result.clearedDurableObjects.fileStores = 1
 		}).pipe(
 			Effect.catchCause((caughtCause) =>
@@ -2281,9 +2302,11 @@ export const deleteUserAccount = Effect.fn(
 
 	if (input.env.FILE_STORE) {
 		yield* Effect.gen(function* () {
-			yield* legacy('account-deletion.purge', () =>
-				fileStoreRpc(input.env, input.mcpUserId).purge(input.mcpUserId),
-			)
+			yield* outbound(
+				'account-deletion.purge',
+				() => fileStoreRpc(input.env, input.mcpUserId).purge(input.mcpUserId),
+				{ timeout: Infinity },
+			).pipe(Effect.mapError(outboundCause))
 			result.clearedDurableObjects.fileStores = 1
 		}).pipe(
 			Effect.catchCause((caughtCause) =>
@@ -2496,9 +2519,11 @@ export const deleteUserAccount = Effect.fn(
 					deleteClient(clientId: string) {
 						return runEdge(
 							Effect.gen(function* () {
-								yield* legacy('account-deletion.deleteClient', () =>
-									deleteClient(clientId),
-								)
+								yield* outbound(
+									'account-deletion.deleteClient',
+									() => deleteClient(clientId),
+									{ timeout: Infinity },
+								).pipe(Effect.mapError(outboundCause))
 							}),
 						)
 					},

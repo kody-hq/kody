@@ -1,6 +1,5 @@
 // effect-edge: Cloudflare execution-context background Promise
 import * as Result from 'effect/Result'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import {
 	outbound,
@@ -169,9 +168,11 @@ const storeCompleteAnonymousHtml = Effect.fn(
 	'anonymous-html-edge-cache.storeCompleteAnonymousHtml',
 )(function* (cache: Cache, cacheKey: Request, response: Response) {
 	// Buffer first: an errored or truncated body must never reach `put`.
-	const body = yield* legacy('anonymous-html-edge-cache.text', () =>
-		response.text(),
-	)
+	const body = yield* outbound(
+		'anonymous-html-edge-cache.text',
+		() => response.text(),
+		{ timeout: Infinity },
+	).pipe(Effect.mapError(outboundCause))
 	const contentType = response.headers.get('Content-Type') ?? ''
 	if (!isStoreableAnonymousCacheBody(contentType, body)) {
 		if (contentType.toLowerCase().includes('text/html')) {
@@ -237,7 +238,9 @@ export const serveAnonymousHtmlFromCache = Effect.fn(
 	const eligible = isAnonymousHtmlCacheRequest(request, env, options.policy)
 	if (!eligible) {
 		return prepareNonceHtmlForDelivery(
-			yield* legacy('anonymous-html-edge-cache.next', () => next()),
+			yield* outbound('anonymous-html-edge-cache.next', () => next(), {
+				timeout: Infinity,
+			}).pipe(Effect.mapError(outboundCause)),
 			{ cached: false },
 		)
 	}
@@ -260,7 +263,11 @@ export const serveAnonymousHtmlFromCache = Effect.fn(
 		}
 	}
 
-	const response = yield* legacy('anonymous-html-edge-cache.next', () => next())
+	const response = yield* outbound(
+		'anonymous-html-edge-cache.next',
+		() => next(),
+		{ timeout: Infinity },
+	).pipe(Effect.mapError(outboundCause))
 	if (
 		request.method === 'GET' &&
 		cache &&

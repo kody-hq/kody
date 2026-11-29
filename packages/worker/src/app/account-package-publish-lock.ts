@@ -1,5 +1,8 @@
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as DateTime from 'effect/DateTime'
 import * as Exit from 'effect/Exit'
 import * as Cause from 'effect/Cause'
@@ -332,7 +335,7 @@ const changePackagePublishState = Effect.fn(
 	{
 		const attempt2 = yield* Effect.exit(
 			Effect.gen(function* () {
-				return yield* legacy(
+				return yield* outbound(
 					'account-package-publish-lock.publishFromExternalRef',
 					() =>
 						repoSessionRpc(input.env, sessionId).publishFromExternalRef({
@@ -354,7 +357,8 @@ const changePackagePublishState = Effect.fn(
 							}),
 							rebuildPackageArtifacts: true,
 						}),
-				)
+					{ timeout: Infinity },
+				).pipe(Effect.mapError(outboundCause))
 			}),
 		)
 		if (Exit.isFailure(attempt2)) {
@@ -504,7 +508,7 @@ export const checkAccountPackagePublishCommit = Effect.fn(
 	}
 	const sessionId = `approve-publish-check-${savedPackage.id}`
 	return yield* Effect.gen(function* () {
-		const result = yield* legacy(
+		const result = yield* outbound(
 			'account-package-publish-lock.checkExternalRef',
 			() =>
 				repoSessionRpc(input.env, sessionId).checkExternalRef({
@@ -516,7 +520,8 @@ export const checkAccountPackagePublishCommit = Effect.fn(
 						requestUrl: input.request.url,
 					}),
 				}),
-		)
+			{ timeout: Infinity },
+		).pipe(Effect.mapError(outboundCause))
 		return {
 			data: {
 				ok: true as const,

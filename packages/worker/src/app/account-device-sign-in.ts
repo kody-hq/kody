@@ -1,6 +1,5 @@
 import * as Result from 'effect/Result'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import {
 	outbound,
@@ -319,9 +318,13 @@ export const startAccountDeviceSignIn = Effect.fn(
 	const contentType = mediaType(request.headers.get('Content-Type'))
 	const form =
 		contentType === 'application/x-www-form-urlencoded'
-			? yield* legacy('account-device-sign-in.formData', () =>
-					request.formData(),
-				).pipe(Effect.catch(() => Effect.sync(() => null)))
+			? yield* outbound(
+					'account-device-sign-in.formData',
+					() => request.formData(),
+					{ timeout: Infinity },
+				)
+					.pipe(Effect.mapError(outboundCause))
+					.pipe(Effect.catch(() => Effect.sync(() => null)))
 			: null
 	if (!form) return seeOther(devicePagePath('invalid_request'))
 	if (form.get('intent') === 'remember') {

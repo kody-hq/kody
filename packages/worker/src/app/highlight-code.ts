@@ -5,7 +5,6 @@ import {
 	outboundCause,
 } from '@kody-internal/shared/effect/outbound.ts'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Cause from 'effect/Cause'
 import * as Clock from 'effect/Clock'
 import { parseKodyMarkdown } from '#universal/markdown.ts'
@@ -61,7 +60,11 @@ const originHighlightCache = Effect.fn('highlight-code.originHighlightCache')(
 )
 
 function originCacheRequest(snippets: Array<HighlightSnippet>) {
-	return highlightBatchCacheRequest(originCacheOrigin, snippets)
+	return outbound(
+		'highlight-code.originCacheRequest',
+		() => highlightBatchCacheRequest(originCacheOrigin, snippets),
+		{ timeout: Infinity },
+	).pipe(Effect.mapError(outboundCause))
 }
 
 function isHighlightedCode(value: unknown): value is HighlightedCode {
@@ -82,10 +85,7 @@ const readOriginCache = Effect.fn('highlight-code.readOriginCache')(function* (
 		const cache = yield* originHighlightCache()
 		if (!cache) return null
 		const cached = yield* Effect.gen(function* () {
-			const resolvedArgument = yield* legacy(
-				'highlight-code.originCacheRequest',
-				() => originCacheRequest(snippets),
-			)
+			const resolvedArgument = yield* originCacheRequest(snippets)
 			return yield* outbound(
 				'highlight-code.match',
 				() => cache.match(resolvedArgument),
@@ -93,9 +93,9 @@ const readOriginCache = Effect.fn('highlight-code.readOriginCache')(function* (
 			).pipe(Effect.mapError(outboundCause))
 		})
 		if (!cached?.ok) return null
-		const body = (yield* legacy('highlight-code.json', () =>
-			cached.json(),
-		)) as { results?: unknown }
+		const body = (yield* outbound('highlight-code.json', () => cached.json(), {
+			timeout: Infinity,
+		}).pipe(Effect.mapError(outboundCause))) as { results?: unknown }
 		if (!Array.isArray(body.results)) return null
 		if (body.results.length !== snippets.length) return null
 		if (!body.results.every(isHighlightedCode)) return null
@@ -112,10 +112,7 @@ const writeOriginCache = Effect.fn('highlight-code.writeOriginCache')(
 			const cache = yield* originHighlightCache()
 			if (!cache) return
 			yield* Effect.gen(function* () {
-				const resolvedArgument2 = yield* legacy(
-					'highlight-code.originCacheRequest',
-					() => originCacheRequest(snippets),
-				)
+				const resolvedArgument2 = yield* originCacheRequest(snippets)
 				return yield* outbound(
 					'highlight-code.put',
 					() =>
@@ -167,21 +164,26 @@ export const highlightSnippets = Effect.fn('highlight-code.highlightSnippets')(
 		}
 
 		return yield* Effect.gen(function* () {
-			const response = yield* legacy('highlight-code.fetch', () =>
-				highlight.fetch(`${highlightServiceOrigin}/highlight`, {
-					method: 'POST',
-					headers: { 'content-type': 'application/json' },
-					body: JSON.stringify({ snippets }),
-				}),
-			)
+			const response = yield* outbound(
+				'highlight-code.fetch',
+				() =>
+					highlight.fetch(`${highlightServiceOrigin}/highlight`, {
+						method: 'POST',
+						headers: { 'content-type': 'application/json' },
+						body: JSON.stringify({ snippets }),
+					}),
+				{ timeout: Infinity },
+			).pipe(Effect.mapError(outboundCause))
 			if (!response.ok) {
 				return yield* Effect.fail(
 					new Error(`highlight worker ${response.status}`),
 				)
 			}
-			const body = (yield* legacy('highlight-code.json', () =>
-				response.json(),
-			)) as { results?: unknown }
+			const body = (yield* outbound(
+				'highlight-code.json',
+				() => response.json(),
+				{ timeout: Infinity },
+			).pipe(Effect.mapError(outboundCause))) as { results?: unknown }
 			if (
 				!Array.isArray(body.results) ||
 				body.results.length !== snippets.length

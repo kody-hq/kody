@@ -1,7 +1,6 @@
 // effect-edge: Promise callback for a framework or external API
 import * as Effect from 'effect/Effect'
 import * as Cause from 'effect/Cause'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
 import {
@@ -76,16 +75,7 @@ export const loadLandingHeroVideos = Effect.fn(
 							}),
 						),
 					waitUntil(promise) {
-						void deferWork('landing-hero-videos-refresh', () => {
-							return runEdge(
-								Effect.gen(function* () {
-									return yield* legacy(
-										'landing-hero-videos.await',
-										() => promise,
-									)
-								}),
-							)
-						})
+						void deferWork('landing-hero-videos-refresh', () => promise)
 					},
 				}),
 			{ timeout: outboundTimeoutMs.http },
@@ -132,22 +122,27 @@ const fetchPlaylistItemsApi = Effect.fn(
 	return yield* Effect.gen(function* () {
 		for (let page = 0; page < youtubePlaylistBrowseMaxPages; page += 1) {
 			// workerd's `fetch` is not a bound function; call the global.
-			const response = yield* legacy('landing-hero-videos.fetch', () =>
-				fetch(
-					youtubePlaylistItemsApiUrl({
-						playlistId: input.playlistId,
-						apiKey: input.apiKey,
-						pageToken,
-					}),
-					{
-						headers: { 'User-Agent': youtubePlaylistUserAgent },
-						signal: AbortSignal.timeout(youtubeFetchTimeoutMs),
-					},
-				),
-			)
+			const response = yield* outbound(
+				'landing-hero-videos.fetch',
+				() =>
+					fetch(
+						youtubePlaylistItemsApiUrl({
+							playlistId: input.playlistId,
+							apiKey: input.apiKey,
+							pageToken,
+						}),
+						{
+							headers: { 'User-Agent': youtubePlaylistUserAgent },
+							signal: AbortSignal.timeout(youtubeFetchTimeoutMs),
+						},
+					),
+				{ timeout: Infinity },
+			).pipe(Effect.mapError(outboundCause))
 			if (!response.ok) return uniqueLandingHeroVideos(videos)
 			const parsed = parseYoutubePlaylistItemsApi(
-				yield* legacy('landing-hero-videos.json', () => response.json()),
+				yield* outbound('landing-hero-videos.json', () => response.json(), {
+					timeout: Infinity,
+				}).pipe(Effect.mapError(outboundCause)),
 			)
 			videos.push(...parsed.videos)
 			if (!parsed.nextPageToken) break
@@ -173,22 +168,25 @@ const fetchPlaylistBrowse = Effect.fn(
 	return yield* Effect.gen(function* () {
 		for (let page = 0; page < youtubePlaylistBrowseMaxPages; page += 1) {
 			// workerd's `fetch` is not a bound function; call the global.
-			const response = yield* legacy('landing-hero-videos.fetch', () =>
-				fetch(youtubePlaylistBrowseUrl, {
-					method: 'POST',
-					headers: {
-						'Content-Type': 'application/json',
-						'User-Agent': youtubePlaylistUserAgent,
-					},
-					body: JSON.stringify(
-						youtubePlaylistBrowseBody({
-							playlistId: input.playlistId,
-							continuation,
-						}),
-					),
-					signal: AbortSignal.timeout(youtubeFetchTimeoutMs),
-				}),
-			)
+			const response = yield* outbound(
+				'landing-hero-videos.fetch',
+				() =>
+					fetch(youtubePlaylistBrowseUrl, {
+						method: 'POST',
+						headers: {
+							'Content-Type': 'application/json',
+							'User-Agent': youtubePlaylistUserAgent,
+						},
+						body: JSON.stringify(
+							youtubePlaylistBrowseBody({
+								playlistId: input.playlistId,
+								continuation,
+							}),
+						),
+						signal: AbortSignal.timeout(youtubeFetchTimeoutMs),
+					}),
+				{ timeout: Infinity },
+			).pipe(Effect.mapError(outboundCause))
 			if (!response.ok) {
 				if (videos.length > 0) return uniqueLandingHeroVideos(videos)
 				return yield* Effect.fail(
@@ -196,7 +194,9 @@ const fetchPlaylistBrowse = Effect.fn(
 				)
 			}
 			const parsed = parseYoutubePlaylistBrowseJson(
-				yield* legacy('landing-hero-videos.json', () => response.json()),
+				yield* outbound('landing-hero-videos.json', () => response.json(), {
+					timeout: Infinity,
+				}).pipe(Effect.mapError(outboundCause)),
 			)
 			const before = videos.length
 			videos.push(...parsed.videos)

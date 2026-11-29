@@ -2,7 +2,10 @@
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { grantPresets } from '@kody-internal/shared/grant-presets.ts'
 import type { AuthenticatedAppUser } from '#app/authenticated-user.ts'
 import type {
@@ -153,21 +156,24 @@ export const loadAccountOrganizationSnapshot = Effect.fn(
 		yield* Effect.all(
 			[
 				// effect-migration: needs packages/worker/src/request-context.ts:memoizeReadPerRequest accept an Effect loader
-				legacy('account-organizations-data.memoizeReadPerRequest', () =>
-					memoizeReadPerRequest({
-						key: `account-organizations:${userId}`,
-						load: () =>
-							runEdge(
-								Effect.all(
-									[
-										listOrganizationsForPerson(env.APP_DB, userId),
-										listPendingInvitesForViewer(env, user),
-									],
-									{ concurrency: 'unbounded' },
+				outbound(
+					'account-organizations-data.memoizeReadPerRequest',
+					() =>
+						memoizeReadPerRequest({
+							key: `account-organizations:${userId}`,
+							load: () =>
+								runEdge(
+									Effect.all(
+										[
+											listOrganizationsForPerson(env.APP_DB, userId),
+											listPendingInvitesForViewer(env, user),
+										],
+										{ concurrency: 'unbounded' },
+									),
 								),
-							),
-					}),
-				),
+						}),
+					{ timeout: Infinity },
+				).pipe(Effect.mapError(outboundCause)),
 				options?.includeRestorable === true
 					? listRestorableOrganizationsForPerson({
 							db: env.APP_DB,
