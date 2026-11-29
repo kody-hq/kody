@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -32,8 +33,8 @@ test('vector embed fingerprints skip unchanged text and force rebuilds Vectorize
 	const upsert = vi.fn(async () => {})
 	const embedSpy = vi
 		.spyOn(embedding, 'embedTextsForVectorize')
-		.mockImplementation(async (_env, texts) =>
-			texts.map((text) => [text.length]),
+		.mockImplementation((_env, texts) =>
+			Effect.succeed(texts.map((text) => [text.length])),
 		)
 	const builtin: VectorReindexCandidate = {
 		id: 'search_memories',
@@ -50,26 +51,30 @@ test('vector embed fingerprints skip unchanged text and force rebuilds Vectorize
 	const reindex = (candidates: VectorReindexCandidate[], force?: boolean) => {
 		embedSpy.mockClear()
 		upsert.mockClear()
-		return reindexVectorCandidates({
-			env,
-			index: { upsert } as unknown as VectorizeIndex,
-			kind: 'test',
-			candidates,
-			force,
-		})
+		return Effect.runPromise(
+			reindexVectorCandidates({
+				env,
+				index: { upsert } as unknown as VectorizeIndex,
+				kind: 'test',
+				candidates,
+				force,
+			}),
+		)
 	}
 	const skip = (
 		text: string,
 		metadata?: Record<string, VectorizeVectorMetadata>,
 		skipEnv = env,
 	) =>
-		shouldSkipVectorEmbed({
-			env: skipEnv,
-			userId: ownerIdFromStored('user-me'),
-			vectorId: 'memory-1',
-			text,
-			metadata,
-		})
+		Effect.runPromise(
+			shouldSkipVectorEmbed({
+				env: skipEnv,
+				userId: ownerIdFromStored('user-me'),
+				vectorId: 'memory-1',
+				text,
+				metadata,
+			}),
+		)
 
 	try {
 		await expect(
@@ -83,19 +88,25 @@ test('vector embed fingerprints skip unchanged text and force rebuilds Vectorize
 				].join('\0'),
 			),
 		).resolves.toBe(
-			await vectorEmbedContentHash({
-				text: builtin.text,
-				metadata: builtin.metadata,
-			}),
+			await Effect.runPromise(
+				vectorEmbedContentHash({
+					text: builtin.text,
+					metadata: builtin.metadata,
+				}),
+			),
 		)
 
 		const longPrefix = 'x'.repeat(
 			embedding.CAPABILITY_EMBEDDING_MAX_INPUT_CHARS,
 		)
 		await expect(
-			vectorEmbedContentHash({ text: `${longPrefix}tail-a` }),
+			Effect.runPromise(
+				vectorEmbedContentHash({ text: `${longPrefix}tail-a` }),
+			),
 		).resolves.toBe(
-			await vectorEmbedContentHash({ text: `${longPrefix}tail-b` }),
+			await Effect.runPromise(
+				vectorEmbedContentHash({ text: `${longPrefix}tail-b` }),
+			),
 		)
 
 		for (const [force, expected] of [
@@ -141,39 +152,51 @@ test('vector embed fingerprints skip unchanged text and force rebuilds Vectorize
 			expect.objectContaining({ id: 'memory-1', metadata: deletedMetadata }),
 		])
 
-		await recordVectorEmbedFingerprint({
-			env,
-			userId: ownerIdFromStored('user-me'),
-			vectorId: 'memory-1',
-			text: changedText.text,
-		})
+		await Effect.runPromise(
+			recordVectorEmbedFingerprint({
+				env,
+				userId: ownerIdFromStored('user-me'),
+				vectorId: 'memory-1',
+				text: changedText.text,
+			}),
+		)
 		await expect(skip(changedText.text)).resolves.toBe(true)
-		await tryDeleteVectorEmbedFingerprint({ env, vectorId: 'memory-1' })
+		await Effect.runPromise(
+			tryDeleteVectorEmbedFingerprint({ env, vectorId: 'memory-1' }),
+		)
 		await expect(skip(changedText.text)).resolves.toBe(false)
 
 		const unmigratedEnv = {
 			APP_DB: createD1FromSqlite(new DatabaseSync(':memory:')),
 		} as Env
 		await expect(
-			tryReadVectorEmbedFingerprints({
-				env: unmigratedEnv,
-				keys: [{ userId: ownerIdFromStored('user-me'), vectorId: 'memory-1' }],
-			}),
+			Effect.runPromise(
+				tryReadVectorEmbedFingerprints({
+					env: unmigratedEnv,
+					keys: [
+						{ userId: ownerIdFromStored('user-me'), vectorId: 'memory-1' },
+					],
+				}),
+			),
 		).resolves.toBeNull()
-		await tryWriteVectorEmbedFingerprints({
-			env: unmigratedEnv,
-			rows: [
-				{
-					userId: ownerIdFromStored('user-me'),
-					vectorId: 'memory-1',
-					contentHash: 'abc',
-				},
-			],
-		})
-		await tryDeleteVectorEmbedFingerprint({
-			env: unmigratedEnv,
-			vectorId: 'memory-1',
-		})
+		await Effect.runPromise(
+			tryWriteVectorEmbedFingerprints({
+				env: unmigratedEnv,
+				rows: [
+					{
+						userId: ownerIdFromStored('user-me'),
+						vectorId: 'memory-1',
+						contentHash: 'abc',
+					},
+				],
+			}),
+		)
+		await Effect.runPromise(
+			tryDeleteVectorEmbedFingerprint({
+				env: unmigratedEnv,
+				vectorId: 'memory-1',
+			}),
+		)
 	} finally {
 		embedSpy.mockRestore()
 	}

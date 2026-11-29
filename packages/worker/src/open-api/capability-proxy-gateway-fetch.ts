@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { base64ToBytes } from '@kody-internal/shared/base64.ts'
 import { executeGatewayFetch } from '#mcp/fetch-gateway.ts'
 import { secretAuthorityHeaderName } from '#mcp/secrets/secret-authority.ts'
@@ -117,14 +120,15 @@ export function parseCapabilityProxyGatewayFetchArgs(
 		body = request.body as string
 		byteLength = new TextEncoder().encode(body).byteLength
 	} else if (hasBodyBase64) {
-		bodyBase64 = request.bodyBase64 as string
-		try {
-			byteLength = base64ToBytes(bodyBase64).byteLength
-		} catch {
+		const encoded = request.bodyBase64 as string
+		const decoded = Result.try(() => base64ToBytes(encoded))
+		if (Result.isFailure(decoded)) {
 			throw invalidRequest(
 				'gatewayFetch request.bodyBase64 is not valid base64.',
 			)
 		}
+		bodyBase64 = encoded
+		byteLength = decoded.success.byteLength
 	}
 	if (byteLength > capabilityProxyAuthenticatedFetchMaxBodyBytes) {
 		throw invalidRequest(
@@ -143,15 +147,17 @@ export function parseCapabilityProxyGatewayFetchArgs(
 	}
 }
 
-export async function runCapabilityProxyGatewayFetch(input: {
+export const runCapabilityProxyGatewayFetch = Effect.fn(
+	'open-api.runCapabilityProxyGatewayFetch',
+)(function* (input: {
 	ctx: ApiInvocationContext
 	args: ReadonlyArray<unknown>
 	callMap?: CredentialCallMap | null
-}): Promise<CapabilityProxyAuthenticatedFetchResult> {
+}): Effect.fn.Return<CapabilityProxyAuthenticatedFetchResult, unknown> {
 	const call = parseCapabilityProxyGatewayFetchArgs(input.args)
 	const orgUserId = ownerIdFromCaller(input.ctx.callerContext)
 	const stampedPackageId = call.packageId
-		? await authorizeLocalExecutePackageBinding({
+		? yield* authorizeLocalExecutePackageBinding({
 				db: input.ctx.env.APP_DB,
 				env: input.ctx.env,
 				request: input.ctx.callerContext.request,
@@ -172,28 +178,30 @@ export async function runCapabilityProxyGatewayFetch(input: {
 			: call.request.body
 	const headers = new Headers(call.request.headers)
 	headers.delete(secretAuthorityHeaderName)
-	const response = await executeGatewayFetch({
-		env: input.ctx.env,
-		props: {
-			baseUrl: input.ctx.callerContext.baseUrl,
-			userId: orgUserId,
-			email: entitlementEmailForOwner(input.ctx.callerContext, orgUserId),
-			request: input.ctx.callerContext.request,
-			storageContext,
-			claimedPackageId: stampedPackageId,
-			legacyCredentialPicks: credentialCallMapToJson(input.callMap ?? null),
-			credentialClientBinding: input.ctx.callerContext.request
-				? capabilityProxyCredentialClientBinding(
-						input.ctx.callerContext.request,
-					)
-				: null,
-		},
-		request: new Request(call.request.url, {
-			method: call.request.method,
-			headers,
-			body: requestBody,
+	const response = yield* legacy('open-api.executeGatewayFetch', () =>
+		executeGatewayFetch({
+			env: input.ctx.env,
+			props: {
+				baseUrl: input.ctx.callerContext.baseUrl,
+				userId: orgUserId,
+				email: entitlementEmailForOwner(input.ctx.callerContext, orgUserId),
+				request: input.ctx.callerContext.request,
+				storageContext,
+				claimedPackageId: stampedPackageId,
+				legacyCredentialPicks: credentialCallMapToJson(input.callMap ?? null),
+				credentialClientBinding: input.ctx.callerContext.request
+					? capabilityProxyCredentialClientBinding(
+							input.ctx.callerContext.request,
+						)
+					: null,
+			},
+			request: new Request(call.request.url, {
+				method: call.request.method,
+				headers,
+				body: requestBody,
+			}),
+			...(input.ctx.waitUntil ? { waitUntil: input.ctx.waitUntil } : {}),
 		}),
-		...(input.ctx.waitUntil ? { waitUntil: input.ctx.waitUntil } : {}),
-	})
-	return serializeAuthenticatedFetchResponse(response)
-}
+	)
+	return yield* serializeAuthenticatedFetchResponse(response)
+})

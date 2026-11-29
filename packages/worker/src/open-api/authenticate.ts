@@ -1,7 +1,12 @@
+// effect-edge: authentication schedules background writes through waitUntil
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outboundTimeoutMs,
 	withDeadline,
 } from '@kody-internal/shared/with-deadline.ts'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { loadProfileChain } from '#worker/profiles/store.ts'
 import { profileStatus } from '#worker/profiles/rules.ts'
@@ -134,260 +139,331 @@ function mcpOauthAudienceMatches(
  * Resolve `?org=` for a user-owned token. Accepts a public slug or an org id.
  * Blank/missing defaults to the person's personal org.
  */
-export async function resolveOrgBindingForUserOwnedToken(input: {
+export const resolveOrgBindingForUserOwnedToken = Effect.fn(
+	'open-api.resolveOrgBindingForUserOwnedToken',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	orgHint: string | null | undefined
-}): Promise<OrgBinding | null> {
+}): Effect.fn.Return<OrgBinding | null, unknown> {
 	const hint = input.orgHint?.trim() ?? ''
 	if (!hint) {
-		return loadOrgBindingForOrg(input.db, input.userId, input.userId)
+		return yield* legacy('open-api.loadOrgBindingForOrg', () =>
+			loadOrgBindingForOrg(input.db, input.userId, input.userId),
+		)
 	}
-	const bySlug = await getOrgBySlug(input.db, hint)
+	const bySlug = yield* legacy('open-api.getOrgBySlug', () =>
+		getOrgBySlug(input.db, hint),
+	)
 	if (bySlug) {
-		return loadOrgBindingForOrg(input.db, input.userId, bySlug.id)
+		return yield* legacy('open-api.loadOrgBindingForOrg', () =>
+			loadOrgBindingForOrg(input.db, input.userId, bySlug.id),
+		)
 	}
-	const byId = await getOrgById(input.db, hint)
+	const byId = yield* legacy('open-api.getOrgById', () =>
+		getOrgById(input.db, hint),
+	)
 	if (byId) {
-		return loadOrgBindingForOrg(input.db, input.userId, byId.id)
+		return yield* legacy('open-api.loadOrgBindingForOrg', () =>
+			loadOrgBindingForOrg(input.db, input.userId, byId.id),
+		)
 	}
-	const claimedGuestOrgId = await readClaimedGuestOrgForSlug(input.db, {
-		slug: hint,
-		personId: input.userId,
-	})
+	const claimedGuestOrgId = yield* legacy(
+		'open-api.readClaimedGuestOrgForSlug',
+		() =>
+			readClaimedGuestOrgForSlug(input.db, {
+				slug: hint,
+				personId: input.userId,
+			}),
+	)
 	if (claimedGuestOrgId) {
-		return loadOrgBindingForOrg(input.db, input.userId, claimedGuestOrgId)
+		return yield* legacy('open-api.loadOrgBindingForOrg', () =>
+			loadOrgBindingForOrg(input.db, input.userId, claimedGuestOrgId),
+		)
 	}
 	return null
-}
+})
 
-async function resolveOrgBindingForApiTokenRecord(input: {
+const resolveOrgBindingForApiTokenRecord = Effect.fn(
+	'open-api.resolveOrgBindingForApiTokenRecord',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	record: ApiTokenRecord
 	orgHint: string | null | undefined
-}): Promise<OrgBinding | null> {
+}): Effect.fn.Return<OrgBinding | null, unknown> {
 	if (input.record.org_binding === 'user') {
-		return resolveOrgBindingForUserOwnedToken({
+		return yield* resolveOrgBindingForUserOwnedToken({
 			db: input.db,
 			userId: input.userId,
 			orgHint: input.orgHint,
 		})
 	}
 	const orgId = input.record.org_id.trim() || input.record.user_id
-	return loadOrgBindingForOrg(input.db, input.userId, orgId)
-}
+	return yield* legacy('open-api.loadOrgBindingForOrg', () =>
+		loadOrgBindingForOrg(input.db, input.userId, orgId),
+	)
+})
 
-async function authenticateWithApiToken(input: {
-	token: string
-	env: Env
-	appOrigin: string
-	waitUntil: (promise: Promise<unknown>) => void
-	orgHint?: string | null
-}): Promise<ApiInvocationContext> {
-	const now = new Date()
-	const authentication = await authenticateApiToken({
-		db: input.env.APP_DB,
-		token: input.token,
-		now,
-	})
-	if (!authentication.ok) {
-		throw unauthorized(
-			describeFailure(authentication.reason),
-			true,
-			authentication.record?.user_id
-				? ownerIdFromStored(authentication.record.user_id)
-				: undefined,
-		)
-	}
-	const { record } = authentication
-	const authContext = await buildMcpUserContextFromGrantProps(input.env, {
-		userId: record.user_id,
-	})
-	if (!authContext)
-		throw unauthorized(
-			'Invalid API token.',
-			true,
-			ownerIdFromStored(record.user_id),
-		)
-	if (!authContext.emailVerified) {
-		throw new ApiError({
-			status: 403,
-			code: 'email_verification_required',
-			message: `Your account email address is not verified, so API access is disabled. Verify it from ${input.appOrigin}/account.`,
-			meteringUserId: personalOrgIdForPerson(authContext.user),
-		})
-	}
-	if (authContext.suspended) {
-		throw new ApiError({
-			status: 403,
-			code: 'account_suspended',
-			message:
-				'This account is suspended, so API access is disabled. Contact the operator of this Kody deployment to appeal.',
-			meteringUserId: personalOrgIdForPerson(authContext.user),
-		})
-	}
-	if (
-		isCredentialInvalidatedByStoredPasswordChange({
-			issuedAtMs: getApiTokenIssuedAtMs(record),
-			storedPasswordChangedAt: authContext.passwordChangedAt,
-		})
-	) {
-		throw unauthorized(
-			'API token predates a password change. Mint a new one.',
-			true,
-			personalOrgIdForPerson(authContext.user),
-		)
-	}
-	const slid = slideApiTokenExpiry(record, now)
-	if (slid) {
-		input.waitUntil(
-			touchApiToken({ db: input.env.APP_DB, record: slid }).catch(
-				(error: unknown) => {
-					// The request still succeeds; the token keeps its previous idle expiry.
-					reportHandledError('api_token.touch', error)
-				},
-			),
-		)
-	}
-	const orgBinding = await resolveOrgBindingForApiTokenRecord({
-		db: input.env.APP_DB,
-		userId: authContext.user.userId,
-		record,
-		orgHint: input.orgHint,
-	})
-	if (!orgBinding) {
-		throw unauthorized(
-			record.org_binding === 'user'
-				? 'API token cannot access that org. Pass ?org=<slug> for an org you belong to (or have a grant in), or omit it for your personal org.'
-				: 'API token is not bound to an org you can access.',
-			true,
-			personalOrgIdForPerson(authContext.user),
-		)
-	}
-	return createApiInvocationContext({
-		env: input.env,
-		callerContext: {
-			...createMcpCallerContext({
-				baseUrl: input.appOrigin,
-				source: { kind: 'api-token', tokenId: record.id },
-				executionOrigin: 'interactive',
-				user: authContext.user,
-				profileId: record.profile_id ?? null,
-				profileChain: record.profile_id
-					? (
-							await loadProfileChain(input.env.APP_DB, {
-								orgId: orgBinding.org.id,
-								profileId: record.profile_id,
-							})
-						).map((row) => row.id)
-					: null,
-				orgBinding,
-				scopes: record.scopes,
+const authenticateWithApiToken = Effect.fn('open-api.authenticateWithApiToken')(
+	function* (input: {
+		token: string
+		env: Env
+		appOrigin: string
+		waitUntil: (promise: Promise<unknown>) => void
+		orgHint?: string | null
+	}): Effect.fn.Return<ApiInvocationContext, unknown> {
+		const now = new Date(yield* Clock.currentTimeMillis)
+		const authentication = yield* legacy('open-api.authenticateApiToken', () =>
+			authenticateApiToken({
+				db: input.env.APP_DB,
+				token: input.token,
+				now,
 			}),
-			user: authContext.user,
-		},
-		principal: { kind: 'token', token: slid ?? record },
-		waitUntil: input.waitUntil,
-	})
-}
+		)
+		if (!authentication.ok) {
+			return yield* Effect.fail(
+				unauthorized(
+					describeFailure(authentication.reason),
+					true,
+					authentication.record?.user_id
+						? ownerIdFromStored(authentication.record.user_id)
+						: undefined,
+				),
+			)
+		}
+		const { record } = authentication
+		const authContext = yield* legacy(
+			'open-api.buildMcpUserContextFromGrantProps',
+			() =>
+				buildMcpUserContextFromGrantProps(input.env, {
+					userId: record.user_id,
+				}),
+		)
+		if (!authContext)
+			return yield* Effect.fail(
+				unauthorized(
+					'Invalid API token.',
+					true,
+					ownerIdFromStored(record.user_id),
+				),
+			)
+		if (!authContext.emailVerified) {
+			return yield* Effect.fail(
+				new ApiError({
+					status: 403,
+					code: 'email_verification_required',
+					message: `Your account email address is not verified, so API access is disabled. Verify it from ${input.appOrigin}/account.`,
+					meteringUserId: personalOrgIdForPerson(authContext.user),
+				}),
+			)
+		}
+		if (authContext.suspended) {
+			return yield* Effect.fail(
+				new ApiError({
+					status: 403,
+					code: 'account_suspended',
+					message:
+						'This account is suspended, so API access is disabled. Contact the operator of this Kody deployment to appeal.',
+					meteringUserId: personalOrgIdForPerson(authContext.user),
+				}),
+			)
+		}
+		if (
+			isCredentialInvalidatedByStoredPasswordChange({
+				issuedAtMs: getApiTokenIssuedAtMs(record),
+				storedPasswordChangedAt: authContext.passwordChangedAt,
+			})
+		) {
+			return yield* Effect.fail(
+				unauthorized(
+					'API token predates a password change. Mint a new one.',
+					true,
+					personalOrgIdForPerson(authContext.user),
+				),
+			)
+		}
+		const slid = slideApiTokenExpiry(record, now)
+		if (slid) {
+			input.waitUntil(
+				runEdge(
+					legacy('open-api.touchApiToken', () =>
+						touchApiToken({ db: input.env.APP_DB, record: slid }),
+					).pipe(
+						Effect.tapError((error) =>
+							Effect.sync(() => {
+								// The request still succeeds; the token keeps its previous idle expiry.
+								reportHandledError('api_token.touch', error)
+							}),
+						),
+						Effect.ignore,
+					),
+				),
+			)
+		}
+		const orgBinding = yield* resolveOrgBindingForApiTokenRecord({
+			db: input.env.APP_DB,
+			userId: authContext.user.userId,
+			record,
+			orgHint: input.orgHint,
+		})
+		if (!orgBinding) {
+			return yield* Effect.fail(
+				unauthorized(
+					record.org_binding === 'user'
+						? 'API token cannot access that org. Pass ?org=<slug> for an org you belong to (or have a grant in), or omit it for your personal org.'
+						: 'API token is not bound to an org you can access.',
+					true,
+					personalOrgIdForPerson(authContext.user),
+				),
+			)
+		}
+		const profileId = record.profile_id
+		return createApiInvocationContext({
+			env: input.env,
+			callerContext: {
+				...createMcpCallerContext({
+					baseUrl: input.appOrigin,
+					source: { kind: 'api-token', tokenId: record.id },
+					executionOrigin: 'interactive',
+					user: authContext.user,
+					profileId: profileId ?? null,
+					profileChain: profileId
+						? (yield* legacy('open-api.loadProfileChain', () =>
+								loadProfileChain(input.env.APP_DB, {
+									orgId: orgBinding.org.id,
+									profileId,
+								}),
+							)).map((row) => row.id)
+						: null,
+					orgBinding,
+					scopes: record.scopes,
+				}),
+				user: authContext.user,
+			},
+			principal: { kind: 'token', token: slid ?? record },
+			waitUntil: input.waitUntil,
+		})
+	},
+)
 
-async function authenticateWithMcpOauth(input: {
-	token: string
-	env: Env
-	appOrigin: string
-	waitUntil: (promise: Promise<unknown>) => void
-}): Promise<ApiInvocationContext> {
-	const helpers = await resolveOAuthHelpers<McpOauthHelpers>(input.env)
-	const tokenSummary = helpers ? await helpers.unwrapToken(input.token) : null
-	const expectedCliClientId = `${new URL(input.appOrigin).origin}${cliClientIdMetadataPath}`
-	if (
-		!tokenSummary ||
-		!mcpOauthAudienceMatches(tokenSummary.audience, input.appOrigin) ||
-		tokenSummary.grant.clientId !== expectedCliClientId
-	) {
-		throw unauthorized('Invalid API token.', true)
-	}
-	// Same one-batch read and per-isolate cache as `/mcp`: the user row and
-	// org epochs are read fresh every call, roles and binding come from the
-	// cache while those epochs match. Sequential reads cost one D1 round trip
-	// each on every CLI and package-graph call.
-	const authed = await buildMcpAuthContextCached(input.env, {
-		grantProps: tokenSummary.grant.props as Record<string, unknown>,
-		accessToken: input.token,
-	})
-	if (!authed) {
-		evictMcpAuthCache(input.token)
-		throw unauthorized('Invalid API token.', true)
-	}
-	const { context: authContext, orgBinding } = authed
-	if (!authContext.emailVerified) {
-		throw new ApiError({
-			status: 403,
-			code: 'email_verification_required',
-			message: `Your account email address is not verified, so API access is disabled. Verify it from ${input.appOrigin}/account.`,
-			meteringUserId: personalOrgIdForPerson(authContext.user),
-		})
-	}
-	if (authContext.suspended) {
-		throw new ApiError({
-			status: 403,
-			code: 'account_suspended',
-			message:
-				'This account is suspended, so API access is disabled. Contact the operator of this Kody deployment to appeal.',
-			meteringUserId: personalOrgIdForPerson(authContext.user),
-		})
-	}
-	if (
-		isCredentialInvalidatedByStoredPasswordChange({
-			issuedAtMs: tokenSummary.createdAt * 1000,
-			storedPasswordChangedAt: authContext.passwordChangedAt,
-		})
-	) {
-		throw unauthorized(
-			'Access token predates a password change. Run kody login again.',
-			true,
-			personalOrgIdForPerson(authContext.user),
+const authenticateWithMcpOauth = Effect.fn('open-api.authenticateWithMcpOauth')(
+	function* (input: {
+		token: string
+		env: Env
+		appOrigin: string
+		waitUntil: (promise: Promise<unknown>) => void
+	}): Effect.fn.Return<ApiInvocationContext, unknown> {
+		const helpers = yield* legacy('open-api.resolveOAuthHelpers', () =>
+			resolveOAuthHelpers<McpOauthHelpers>(input.env),
 		)
-	}
-	const grantScopes =
-		tokenSummary.scope ??
-		(Array.isArray(tokenSummary.grant.scope) ? tokenSummary.grant.scope : [])
-	if (grantHasRetiredConnectionProfile(tokenSummary.grant.props)) {
-		throw unauthorized(
-			'Access token was bound to a connection profile, which no longer exists. Run kody login again.',
-			true,
-			personalOrgIdForPerson(authContext.user),
-		)
-	}
-	if (!orgBinding) {
-		throw unauthorized(
-			'Access token is not bound to an org you can access.',
-			true,
-			personalOrgIdForPerson(authContext.user),
-		)
-	}
-	return createApiInvocationContext({
-		env: input.env,
-		callerContext: {
-			...createMcpCallerContext({
-				baseUrl: input.appOrigin,
-				source: { kind: 'cli' },
-				executionOrigin: 'interactive',
-				user: authContext.user,
-				oauthClientId: tokenSummary.grant.clientId,
-				orgBinding,
+		const tokenSummary = helpers
+			? yield* legacy<Awaited<ReturnType<typeof helpers.unwrapToken>>>(
+					'open-api.unwrapToken',
+					() => helpers.unwrapToken(input.token),
+				)
+			: null
+		const expectedCliClientId = `${new URL(input.appOrigin).origin}${cliClientIdMetadataPath}`
+		if (
+			!tokenSummary ||
+			!mcpOauthAudienceMatches(tokenSummary.audience, input.appOrigin) ||
+			tokenSummary.grant.clientId !== expectedCliClientId
+		) {
+			return yield* Effect.fail(unauthorized('Invalid API token.', true))
+		}
+		// Same one-batch read and per-isolate cache as `/mcp`: the user row and
+		// org epochs are read fresh every call, roles and binding come from the
+		// cache while those epochs match. Sequential reads cost one D1 round trip
+		// each on every CLI and package-graph call.
+		const authed = yield* legacy('open-api.buildMcpAuthContextCached', () =>
+			buildMcpAuthContextCached(input.env, {
+				grantProps: tokenSummary.grant.props as Record<string, unknown>,
+				accessToken: input.token,
 			}),
-			user: authContext.user,
-		},
-		principal: {
-			kind: 'mcp-oauth',
-			expiresAtUnix: tokenSummary.expiresAt,
-			grantScopes,
-		},
-		waitUntil: input.waitUntil,
-	})
-}
+		)
+		if (!authed) {
+			evictMcpAuthCache(input.token)
+			return yield* Effect.fail(unauthorized('Invalid API token.', true))
+		}
+		const { context: authContext, orgBinding } = authed
+		if (!authContext.emailVerified) {
+			return yield* Effect.fail(
+				new ApiError({
+					status: 403,
+					code: 'email_verification_required',
+					message: `Your account email address is not verified, so API access is disabled. Verify it from ${input.appOrigin}/account.`,
+					meteringUserId: personalOrgIdForPerson(authContext.user),
+				}),
+			)
+		}
+		if (authContext.suspended) {
+			return yield* Effect.fail(
+				new ApiError({
+					status: 403,
+					code: 'account_suspended',
+					message:
+						'This account is suspended, so API access is disabled. Contact the operator of this Kody deployment to appeal.',
+					meteringUserId: personalOrgIdForPerson(authContext.user),
+				}),
+			)
+		}
+		if (
+			isCredentialInvalidatedByStoredPasswordChange({
+				issuedAtMs: tokenSummary.createdAt * 1000,
+				storedPasswordChangedAt: authContext.passwordChangedAt,
+			})
+		) {
+			return yield* Effect.fail(
+				unauthorized(
+					'Access token predates a password change. Run kody login again.',
+					true,
+					personalOrgIdForPerson(authContext.user),
+				),
+			)
+		}
+		const grantScopes =
+			tokenSummary.scope ??
+			(Array.isArray(tokenSummary.grant.scope) ? tokenSummary.grant.scope : [])
+		if (grantHasRetiredConnectionProfile(tokenSummary.grant.props)) {
+			return yield* Effect.fail(
+				unauthorized(
+					'Access token was bound to a connection profile, which no longer exists. Run kody login again.',
+					true,
+					personalOrgIdForPerson(authContext.user),
+				),
+			)
+		}
+		if (!orgBinding) {
+			return yield* Effect.fail(
+				unauthorized(
+					'Access token is not bound to an org you can access.',
+					true,
+					personalOrgIdForPerson(authContext.user),
+				),
+			)
+		}
+		return createApiInvocationContext({
+			env: input.env,
+			callerContext: {
+				...createMcpCallerContext({
+					baseUrl: input.appOrigin,
+					source: { kind: 'cli' },
+					executionOrigin: 'interactive',
+					user: authContext.user,
+					oauthClientId: tokenSummary.grant.clientId,
+					orgBinding,
+				}),
+				user: authContext.user,
+			},
+			principal: {
+				kind: 'mcp-oauth',
+				expiresAtUnix: tokenSummary.expiresAt,
+				grantScopes,
+			},
+			waitUntil: input.waitUntil,
+		})
+	},
+)
 
 function leaseDenied(message: string) {
 	return new ApiError({
@@ -404,60 +480,83 @@ function leaseDenied(message: string) {
  * account, org binding, and access to the context are then re-read fresh, so
  * a lease never outlives the access it was granted under.
  */
-async function authenticateWithExecutionContextLease(input: {
+const authenticateWithExecutionContextLease = Effect.fn(
+	'open-api.authenticateWithExecutionContextLease',
+)(function* (input: {
 	request: Request
 	env: Env
 	appOrigin: string
 	waitUntil: (promise: Promise<unknown>) => void
 	runId: string
-}): Promise<ApiInvocationContext> {
+}): Effect.fn.Return<ApiInvocationContext, unknown> {
 	const signature = parseEcpSignatureHeader(
 		input.request.headers.get(ecpSignatureHeader),
 	)
 	if (!signature) {
-		throw leaseDenied(`Send ${ecpSignatureHeader} with ${ecpRunHeader}.`)
+		return yield* Effect.fail(
+			leaseDenied(`Send ${ecpSignatureHeader} with ${ecpRunHeader}.`),
+		)
 	}
 	const url = new URL(input.request.url)
-	const body = new Uint8Array(await input.request.clone().arrayBuffer())
+	const body = new Uint8Array(
+		yield* legacy('open-api.readSignedBody', () =>
+			input.request.clone().arrayBuffer(),
+		),
+	)
 	const session = sessionStub(input.env, signature.ec)
-	const bodySha256 = await sha256Base64Url(body)
-	const verdict = await withDeadline(
-		{
-			label: 'execution_context.authorize_run_call',
-			timeoutMs: outboundTimeoutMs.durableObject,
-		},
-		async () =>
-			await session.authorizeRunCall({
-				runId: input.runId,
-				signature,
-				method: input.request.method,
-				pathAndQuery: `${url.pathname}${url.search}`,
-				bodySha256,
-			}),
+	const bodySha256 = yield* legacy('open-api.sha256Base64Url', () =>
+		sha256Base64Url(body),
+	)
+	const verdict = yield* legacy('execution_context.authorize_run_call', () =>
+		withDeadline<Awaited<ReturnType<typeof session.authorizeRunCall>>>(
+			{
+				label: 'execution_context.authorize_run_call',
+				timeoutMs: outboundTimeoutMs.durableObject,
+			},
+			() =>
+				session.authorizeRunCall({
+					runId: input.runId,
+					signature,
+					method: input.request.method,
+					pathAndQuery: `${url.pathname}${url.search}`,
+					bodySha256,
+				}),
+		),
 	)
 	if (!verdict.ok) {
-		throw leaseDenied(
-			verdict.code === 'lease_ended'
-				? 'This run has ended, so it can no longer call Kody.'
-				: `Execution context request rejected (${verdict.code}).`,
+		return yield* Effect.fail(
+			leaseDenied(
+				verdict.code === 'lease_ended'
+					? 'This run has ended, so it can no longer call Kody.'
+					: `Execution context request rejected (${verdict.code}).`,
+			),
 		)
 	}
 	const { lease } = verdict
-	const accessLost = async (message: string) => {
+	const accessLost = (message: string) => {
 		input.waitUntil(
-			withDeadline(
-				{
-					label: 'execution_context.end_leases',
-					timeoutMs: outboundTimeoutMs.durableObject,
-				},
-				() =>
-					session.endLeases({
-						userIds: [lease.requester.userId],
-						reason: 'access_lost',
-					}),
-			).catch((error: unknown) => {
-				reportHandledError('execution_context.end_leases', error)
-			}),
+			runEdge(
+				legacy('execution_context.end_leases', () =>
+					withDeadline(
+						{
+							label: 'execution_context.end_leases',
+							timeoutMs: outboundTimeoutMs.durableObject,
+						},
+						() =>
+							session.endLeases({
+								userIds: [lease.requester.userId],
+								reason: 'access_lost',
+							}),
+					),
+				).pipe(
+					Effect.tapError((error) =>
+						Effect.sync(() =>
+							reportHandledError('execution_context.end_leases', error),
+						),
+					),
+					Effect.ignore,
+				),
+			),
 		)
 		return new ApiError({
 			status: 403,
@@ -465,28 +564,35 @@ async function authenticateWithExecutionContextLease(input: {
 			message,
 		})
 	}
-	const access = await loadExecutionContextRunAccess(input.env, lease)
+	const access = yield* loadExecutionContextRunAccess(input.env, lease)
 	if (!access.ok) {
-		throw await accessLost(
-			access.reason === 'requester'
-				? 'The requester of this run can no longer use Kody.'
-				: access.reason === 'org'
-					? 'The requester of this run no longer has access to its org.'
-					: 'The requester of this run no longer has access to this execution context.',
+		return yield* Effect.fail(
+			accessLost(
+				access.reason === 'requester'
+					? 'The requester of this run can no longer use Kody.'
+					: access.reason === 'org'
+						? 'The requester of this run no longer has access to its org.'
+						: 'The requester of this run no longer has access to this execution context.',
+			),
 		)
 	}
 	const { authContext, orgBinding, context, profileChain } = access
 	if (
 		lease.profileId &&
 		(profileChain?.at(-1)?.id !== lease.profileId ||
-			profileStatus(profileChain, new Date().toISOString()) !== 'active')
+			profileStatus(
+				profileChain,
+				new Date(yield* Clock.currentTimeMillis).toISOString(),
+			) !== 'active')
 	) {
-		throw new ApiError({
-			status: 403,
-			code: 'execution_context_access_lost',
-			message:
-				'The profile this run acts as, or a parent profile, is revoked or expired.',
-		})
+		return yield* Effect.fail(
+			new ApiError({
+				status: 403,
+				code: 'execution_context_access_lost',
+				message:
+					'The profile this run acts as, or a parent profile, is revoked or expired.',
+			}),
+		)
 	}
 	const scopes = lease.callerScopes as ReadonlyArray<OrgPermission> | null
 	const identity = {
@@ -527,7 +633,7 @@ async function authenticateWithExecutionContextLease(input: {
 		},
 		waitUntil: input.waitUntil,
 	})
-}
+})
 
 /**
  * Authenticate an Open API request and build the invocation context.
@@ -539,7 +645,9 @@ async function authenticateWithExecutionContextLease(input: {
  * email, not suspended, not deleting, and the credential must postdate the
  * last password change. Throws `ApiError` (401/403).
  */
-export async function authenticateApiRequest(input: {
+export const authenticateApiRequest = Effect.fn(
+	'open-api.authenticateApiRequest',
+)(function* (input: {
 	request: Request
 	env: Env
 	appOrigin: string
@@ -556,26 +664,30 @@ export async function authenticateApiRequest(input: {
 	 * graph only.
 	 */
 	allowExecutionContextLease?: boolean
-}): Promise<ApiInvocationContext> {
+}): Effect.fn.Return<ApiInvocationContext, unknown> {
 	const runId = input.request.headers.get(ecpRunHeader)
 	if (runId) {
 		if (!input.allowExecutionContextLease) {
-			throw leaseDenied(
-				'Execution context runs can only call CapabilityProxy and package graph routes.',
+			return yield* Effect.fail(
+				leaseDenied(
+					'Execution context runs can only call CapabilityProxy and package graph routes.',
+				),
 			)
 		}
-		return authenticateWithExecutionContextLease({ ...input, runId })
+		return yield* authenticateWithExecutionContextLease({ ...input, runId })
 	}
 	const token = readBearerApiToken(input.request.headers.get('Authorization'))
 	if (!token) {
-		throw unauthorized(
-			'Authentication required. Send Authorization: Bearer <Kody API token>.',
-			false,
+		return yield* Effect.fail(
+			unauthorized(
+				'Authentication required. Send Authorization: Bearer <Kody API token>.',
+				false,
+			),
 		)
 	}
 	if (parseApiToken(token)) {
 		const orgHint = new URL(input.request.url).searchParams.get('org')
-		return authenticateWithApiToken({
+		return yield* authenticateWithApiToken({
 			token,
 			env: input.env,
 			appOrigin: input.appOrigin,
@@ -584,12 +696,12 @@ export async function authenticateApiRequest(input: {
 		})
 	}
 	if (input.allowMcpOauth) {
-		return authenticateWithMcpOauth({
+		return yield* authenticateWithMcpOauth({
 			token,
 			env: input.env,
 			appOrigin: input.appOrigin,
 			waitUntil: input.waitUntil,
 		})
 	}
-	throw unauthorized('Invalid API token.', true)
-}
+	return yield* Effect.fail(unauthorized('Invalid API token.', true))
+})

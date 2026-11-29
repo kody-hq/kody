@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { z } from 'zod'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -20,7 +21,7 @@ test('a native handler that drifts from its outputSchema fails under the test ha
 	vi.spyOn(
 		nativeApiOperationDefinitions.tokenGetCurrent,
 		'handler',
-	).mockResolvedValueOnce({ id: 'tok_drifted' })
+	).mockReturnValueOnce(Effect.succeed({ id: 'tok_drifted' }))
 	const drifted = await api.call('GET', '/v1/tokens/current', { token })
 	expect(drifted.status).toBe(500)
 	expect(consoleError).toHaveBeenCalledWith(

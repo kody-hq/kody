@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	parseCapabilityProxyAuthenticatedFetchArgs,
@@ -77,12 +78,14 @@ test('parseCapabilityProxyAuthenticatedFetchArgs accepts valid requests and reje
 test('serializeAuthenticatedFetchResponse base64-encodes bodies and rejects oversized responses', async () => {
 	const body = new TextEncoder().encode('hello')
 	expect(
-		await serializeAuthenticatedFetchResponse(
-			new Response(body, {
-				status: 201,
-				statusText: 'Created',
-				headers: { 'x-test': '1' },
-			}),
+		await runEdge(
+			serializeAuthenticatedFetchResponse(
+				new Response(body, {
+					status: 201,
+					statusText: 'Created',
+					headers: { 'x-test': '1' },
+				}),
+			),
 		),
 	).toEqual({
 		status: 201,
@@ -91,9 +94,11 @@ test('serializeAuthenticatedFetchResponse base64-encodes bodies and rejects over
 		bodyBase64: bytesToBase64(body),
 	})
 	await expect(
-		serializeAuthenticatedFetchResponse(
-			new Response(
-				new Uint8Array(capabilityProxyAuthenticatedFetchMaxBodyBytes + 1),
+		runEdge(
+			serializeAuthenticatedFetchResponse(
+				new Response(
+					new Uint8Array(capabilityProxyAuthenticatedFetchMaxBodyBytes + 1),
+				),
 			),
 		),
 	).rejects.toBeInstanceOf(ApiError)
@@ -105,14 +110,16 @@ test('serializeAuthenticatedFetchResponse base64-encodes bodies and rejects over
 		},
 	})
 	await expect(
-		serializeAuthenticatedFetchResponse(
-			new Response(stream, {
-				headers: {
-					'Content-Length': String(
-						capabilityProxyAuthenticatedFetchMaxBodyBytes + 1,
-					),
-				},
-			}),
+		runEdge(
+			serializeAuthenticatedFetchResponse(
+				new Response(stream, {
+					headers: {
+						'Content-Length': String(
+							capabilityProxyAuthenticatedFetchMaxBodyBytes + 1,
+						),
+					},
+				}),
+			),
 		),
 	).rejects.toBeInstanceOf(ApiError)
 })

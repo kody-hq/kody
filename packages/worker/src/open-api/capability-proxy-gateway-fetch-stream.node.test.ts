@@ -1,3 +1,5 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -20,7 +22,9 @@ const executeGatewayFetch = vi.hoisted(() => vi.fn())
 
 vi.mock('./capability-proxy-package-grants.ts', () => ({
 	authorizeLocalExecutePackageBinding: (...args: Array<unknown>) =>
-		authorizeLocalExecutePackageBinding(...args),
+		legacy('test.authorizeLocalExecutePackageBinding', () =>
+			authorizeLocalExecutePackageBinding(...args),
+		),
 }))
 
 vi.mock('#mcp/fetch-gateway.ts', () => ({
@@ -123,9 +127,11 @@ test('assertGatewayFetchContentLength names the Worker upload limit', () => {
 
 test('JSON invoke of capabilityProxyGatewayFetch is refused', async () => {
 	await expect(
-		nativeApiOperationDefinitions.capabilityProxyGatewayFetch.handler(
-			{},
-			{} as never,
+		runEdge(
+			nativeApiOperationDefinitions.capabilityProxyGatewayFetch.handler(
+				{},
+				{} as never,
+			),
 		),
 	).rejects.toMatchObject({
 		code: 'invalid_request',
@@ -161,21 +167,23 @@ test('runCapabilityProxyGatewayFetchStream forwards the body stream and returns 
 			body: 'raw-bytes',
 		},
 	)
-	const response = await runCapabilityProxyGatewayFetchStream({
-		ctx: {
-			env: { APP_DB: {} },
-			principal: { kind: 'token', token: {} },
-			callerContext: {
-				baseUrl: 'https://heykody.dev',
-				user: {
-					userId: ownerIdFromStored('user-1'),
-					email: 'user@example.com',
+	const response = await runEdge(
+		runCapabilityProxyGatewayFetchStream({
+			ctx: {
+				env: { APP_DB: {} },
+				principal: { kind: 'token', token: {} },
+				callerContext: {
+					baseUrl: 'https://heykody.dev',
+					user: {
+						userId: ownerIdFromStored('user-1'),
+						email: 'user@example.com',
+					},
+					storageContext: null,
 				},
-				storageContext: null,
-			},
-		} as never,
-		request,
-	})
+			} as never,
+			request,
+		}),
+	)
 	expect(response.status).toBe(201)
 	expect(await response.text()).toBe('upstream-body')
 	expect(authorizeLocalExecutePackageBinding).toHaveBeenCalledWith(
@@ -220,10 +228,57 @@ test('runCapabilityProxyGatewayFetchStream propagates missing-secret caller erro
 		new McpCallerError('Secret "demoToken" was not found.'),
 	)
 	await expect(
+		runEdge(
+			runCapabilityProxyGatewayFetchStream({
+				ctx: {
+					env: { APP_DB: {} },
+					principal: { kind: 'token', token: {} },
+					callerContext: {
+						baseUrl: 'https://heykody.dev',
+						user: {
+							userId: ownerIdFromStored('user-1'),
+							email: 'user@example.com',
+						},
+						storageContext: null,
+					},
+				} as never,
+				request: new Request(
+					'https://api.kody.test/v1/capability-proxy/gateway-fetch',
+					{
+						method: 'POST',
+						headers: {
+							[gatewayFetchUrlHeaderName]: 'https://example.com/upload',
+						},
+					},
+				),
+			}),
+		),
+	).rejects.toMatchObject({
+		message: 'Secret "demoToken" was not found.',
+	})
+})
+
+function contextRunStream(
+	byOperator: boolean,
+	runtime: { mode: 'all' } | { mode: 'list'; paths: Array<string> } = {
+		mode: 'all',
+	},
+	credentials?: string,
+) {
+	return runEdge(
 		runCapabilityProxyGatewayFetchStream({
 			ctx: {
 				env: { APP_DB: {} },
-				principal: { kind: 'token', token: {} },
+				principal: {
+					kind: 'execution-context-run',
+					ecid: 'ec-1',
+					runId: 'run-1',
+					deadline: Date.now() + 60_000,
+					scopes: null,
+					runtime,
+					byOperator,
+					callMap: new Map([['demoToken', [{ id: 'lease-id' }]]]),
+				},
 				callerContext: {
 					baseUrl: 'https://heykody.dev',
 					user: {
@@ -239,61 +294,18 @@ test('runCapabilityProxyGatewayFetchStream propagates missing-secret caller erro
 					method: 'POST',
 					headers: {
 						[gatewayFetchUrlHeaderName]: 'https://example.com/upload',
+						...(credentials
+							? { [gatewayFetchCredentialsHeaderName]: credentials }
+							: {}),
+						[gatewayFetchHeadersHeaderName]: JSON.stringify({
+							authorization: 'Bearer {{secret:demoToken}}',
+						}),
 					},
+					body: 'raw-bytes',
 				},
 			),
 		}),
-	).rejects.toMatchObject({
-		message: 'Secret "demoToken" was not found.',
-	})
-})
-
-function contextRunStream(
-	byOperator: boolean,
-	runtime: { mode: 'all' } | { mode: 'list'; paths: Array<string> } = {
-		mode: 'all',
-	},
-	credentials?: string,
-) {
-	return runCapabilityProxyGatewayFetchStream({
-		ctx: {
-			env: { APP_DB: {} },
-			principal: {
-				kind: 'execution-context-run',
-				ecid: 'ec-1',
-				runId: 'run-1',
-				deadline: Date.now() + 60_000,
-				scopes: null,
-				runtime,
-				byOperator,
-				callMap: new Map([['demoToken', [{ id: 'lease-id' }]]]),
-			},
-			callerContext: {
-				baseUrl: 'https://heykody.dev',
-				user: {
-					userId: ownerIdFromStored('user-1'),
-					email: 'user@example.com',
-				},
-				storageContext: null,
-			},
-		} as never,
-		request: new Request(
-			'https://api.kody.test/v1/capability-proxy/gateway-fetch',
-			{
-				method: 'POST',
-				headers: {
-					[gatewayFetchUrlHeaderName]: 'https://example.com/upload',
-					...(credentials
-						? { [gatewayFetchCredentialsHeaderName]: credentials }
-						: {}),
-					[gatewayFetchHeadersHeaderName]: JSON.stringify({
-						authorization: 'Bearer {{secret:demoToken}}',
-					}),
-				},
-				body: 'raw-bytes',
-			},
-		),
-	})
+	)
 }
 
 test('runCapabilityProxyGatewayFetchStream lets every context run use its own credentials, as in Kody cloud', async () => {

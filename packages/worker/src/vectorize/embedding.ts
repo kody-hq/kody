@@ -1,5 +1,10 @@
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { fnv1a32 } from '@kody-internal/shared/fnv1a.ts'
+import * as Effect from 'effect/Effect'
 
 /**
  * Workers AI embedding and Vectorize index access for every corpus that shares
@@ -73,113 +78,128 @@ export function isCapabilitySearchOffline(env: Env): boolean {
 	return false
 }
 
-export async function embedTextForVectorize(
-	env: Env,
-	text: string,
-): Promise<Array<number>> {
-	const rows = await embedTextsForVectorize(env, [text])
-	return rows[0]!
-}
+export const embedTextForVectorize = Effect.fn('vectorize.embedText')(
+	function* (env: Env, text: string) {
+		const rows = yield* embedTextsForVectorize(env, [text])
+		return rows[0]!
+	},
+)
 
-export type EmbedTextFn = (text: string) => Promise<Array<number>>
+export type EmbedTextFn = (
+	text: string,
+) => Effect.Effect<Array<number>, unknown>
 
 export function createTextEmbeddingCache(env: Env): {
 	embedText: EmbedTextFn
 } {
-	const pending = new Map<string, Promise<Array<number>>>()
+	const pending = new Map<string, ReturnType<EmbedTextFn>>()
 	return {
-		embedText(text) {
+		embedText: Effect.fn('vectorize.cachedEmbedding')(function* (text: string) {
 			const cached = pending.get(text)
-			if (cached) return cached
-			const promise = embedTextForVectorize(env, text)
-			pending.set(text, promise)
-			return promise
-		},
+			if (cached) return yield* cached
+			const shared = yield* Effect.cached(embedTextForVectorize(env, text))
+			pending.set(text, shared)
+			return yield* shared
+		}),
 	}
 }
 
-export async function embedTextsForVectorize(
-	env: Env,
-	texts: ReadonlyArray<string>,
-): Promise<Array<Array<number>>> {
-	if (texts.length === 0) return []
-	const truncatedTexts = texts.map((text) => truncateEmbeddingInput(text))
+export const embedTextsForVectorize = Effect.fn('vectorize.embedTexts')(
+	function* (env: Env, texts: ReadonlyArray<string>) {
+		if (texts.length === 0) return []
+		const truncatedTexts = texts.map((text) => truncateEmbeddingInput(text))
 
-	const runtime = env as unknown as VectorizeRuntimeEnv
-	if (!runtime.AI) {
-		if (runtime.SENTRY_ENVIRONMENT !== 'production') {
-			return truncatedTexts.map((text) => deterministicEmbedding(text))
+		const runtime = env as unknown as VectorizeRuntimeEnv
+		if (!runtime.AI) {
+			if (runtime.SENTRY_ENVIRONMENT !== 'production') {
+				return truncatedTexts.map((text) => deterministicEmbedding(text))
+			}
+			return yield* Effect.fail(
+				new Error(
+					'AI binding is required for capability embeddings in production.',
+				),
+			)
 		}
-		throw new Error(
-			'AI binding is required for capability embeddings in production.',
-		)
-	}
-	const aiRuntime = runtime as VectorizeRuntimeEnv & { AI: Ai }
+		const aiRuntime = runtime as VectorizeRuntimeEnv & { AI: Ai }
 
-	const rows: Array<Array<number>> = []
-	for (
-		let offset = 0;
-		offset < truncatedTexts.length;
-		offset += CAPABILITY_EMBEDDING_BATCH_SIZE
-	) {
-		const batch = truncatedTexts.slice(
-			offset,
-			offset + CAPABILITY_EMBEDDING_BATCH_SIZE,
-		)
-		rows.push(...(await embedTextBatchForVectorize(aiRuntime, batch)))
-	}
-	return rows
-}
+		const rows: Array<Array<number>> = []
+		for (
+			let offset = 0;
+			offset < truncatedTexts.length;
+			offset += CAPABILITY_EMBEDDING_BATCH_SIZE
+		) {
+			const batch = truncatedTexts.slice(
+				offset,
+				offset + CAPABILITY_EMBEDDING_BATCH_SIZE,
+			)
+			rows.push(...(yield* embedTextBatchForVectorize(aiRuntime, batch)))
+		}
+		return rows
+	},
+)
 
-async function runWorkersAiEmbeddingRequest(
+const workersAiEmbeddingTimeoutMs = 30_000
+
+const runWorkersAiEmbeddingRequest = Effect.fn(
+	'vectorize.runWorkersAiEmbeddingRequest',
+)(function* (
 	runtime: VectorizeRuntimeEnv & { AI: Ai },
 	texts: ReadonlyArray<string>,
 	options?: { gateway: { id: string } },
 ) {
-	return (await runtime.AI.run(
-		CAPABILITY_EMBEDDING_MODEL,
-		{
-			text: [...texts],
-			pooling: 'cls',
-		},
-		options,
-	)) as WorkersAiEmbeddingResponse
-}
+	const response = (yield* outbound(
+		'vectorize.workersAiEmbedding',
+		() =>
+			runtime.AI.run(
+				CAPABILITY_EMBEDDING_MODEL,
+				{
+					text: [...texts],
+					pooling: 'cls',
+				},
+				options,
+			),
+		{ timeout: workersAiEmbeddingTimeoutMs },
+	).pipe(Effect.mapError(outboundCause))) as WorkersAiEmbeddingResponse
+	return yield* Effect.try({
+		try: () => parseWorkersAiEmbeddingResponse(response, texts.length),
+		catch: (error) => error,
+	})
+})
 
-async function embedTextBatchForVectorize(
-	runtime: VectorizeRuntimeEnv & { AI: Ai },
-	texts: ReadonlyArray<string>,
-) {
-	const gatewayId = runtime.AI_GATEWAY_ID?.trim()
-	if (gatewayId) {
-		try {
-			const response = await runWorkersAiEmbeddingRequest(runtime, texts, {
+const embedTextBatchForVectorize = Effect.fn('vectorize.embedTextBatch')(
+	function* (
+		runtime: VectorizeRuntimeEnv & { AI: Ai },
+		texts: ReadonlyArray<string>,
+	) {
+		const gatewayId = runtime.AI_GATEWAY_ID?.trim()
+		if (gatewayId) {
+			return yield* runWorkersAiEmbeddingRequest(runtime, texts, {
 				gateway: { id: gatewayId },
-			})
-			return parseWorkersAiEmbeddingResponse(response, texts.length)
-		} catch (error) {
-			console.warn(
-				JSON.stringify({
-					message:
-						'Workers AI Gateway embedding request failed; retrying direct Workers AI',
-					gatewayId,
-					error: getErrorMessage(error),
+			}).pipe(
+				Effect.catch((error) => {
+					console.warn(
+						JSON.stringify({
+							message:
+								'Workers AI Gateway embedding request failed; retrying direct Workers AI',
+							gatewayId,
+							error: getErrorMessage(error),
+						}),
+					)
+					return runWorkersAiEmbeddingRequest(runtime, texts).pipe(
+						Effect.mapError(
+							(directError) =>
+								new Error(
+									`Workers AI embedding request failed after AI Gateway fallback. Gateway error: ${getErrorMessage(error)}. Direct error: ${getErrorMessage(directError)}`,
+								),
+						),
+					)
 				}),
 			)
-			try {
-				const response = await runWorkersAiEmbeddingRequest(runtime, texts)
-				return parseWorkersAiEmbeddingResponse(response, texts.length)
-			} catch (directError) {
-				throw new Error(
-					`Workers AI embedding request failed after AI Gateway fallback. Gateway error: ${getErrorMessage(error)}. Direct error: ${getErrorMessage(directError)}`,
-				)
-			}
 		}
-	}
 
-	const response = await runWorkersAiEmbeddingRequest(runtime, texts)
-	return parseWorkersAiEmbeddingResponse(response, texts.length)
-}
+		return yield* runWorkersAiEmbeddingRequest(runtime, texts)
+	},
+)
 
 function parseWorkersAiEmbeddingResponse(
 	response: WorkersAiEmbeddingResponse,

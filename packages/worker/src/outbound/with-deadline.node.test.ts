@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import { catchDeadline, deadlineFailure } from './typed-failure.ts'
 import {
@@ -52,17 +53,23 @@ test('an expired deadline aborts the signal and rejects with a typed failure', a
 
 test('catchDeadline returns the deadline failure and rethrows anything else', async () => {
 	const { clock, expireAll } = manualClock()
-	const pending = catchDeadline(() =>
-		withDeadline(
-			{ label: 'test.step', timeoutMs: 5, clock },
-			() => new Promise<never>(() => {}),
+	const started = Promise.withResolvers<void>()
+	const pending = Effect.runPromise(
+		catchDeadline(() =>
+			withDeadline({ label: 'test.step', timeoutMs: 5, clock }, () => {
+				started.resolve()
+				return new Promise<never>(() => {})
+			}),
 		),
 	)
+	await started.promise
 	expireAll()
 	await expect(pending).resolves.toMatchObject({ kind: 'deadline_exceeded' })
 	await expect(
-		catchDeadline(async () => {
-			throw new Error('boom')
-		}),
+		Effect.runPromise(
+			catchDeadline(async () => {
+				throw new Error('boom')
+			}),
+		),
 	).rejects.toThrow('boom')
 })

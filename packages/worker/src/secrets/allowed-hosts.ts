@@ -8,13 +8,11 @@ export function normalizeHost(host: string) {
 	if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
 		return trimmed
 	}
-	try {
-		return new URL(trimmed).hostname
-	} catch {
-		const withoutScheme = trimmed.replace(/^https?:\/\//, '')
-		const slash = withoutScheme.indexOf('/')
-		return slash === -1 ? withoutScheme : withoutScheme.slice(0, slash)
-	}
+	const url = URL.parse(trimmed)
+	if (url) return url.hostname
+	const withoutScheme = trimmed.replace(/^https?:\/\//, '')
+	const slash = withoutScheme.indexOf('/')
+	return slash === -1 ? withoutScheme : withoutScheme.slice(0, slash)
 }
 
 export function normalizeAllowedHosts(hosts: Array<string>) {

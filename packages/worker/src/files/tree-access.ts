@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import type { FileMetadata } from '#universal/files.ts'
 import {
 	type AuthorizationError,
@@ -77,20 +78,22 @@ export function fileTreePermission(
 }
 
 /** Load only the active ancestry, never the entire org for a cursor update. */
-export async function loadFileAncestors(
-	read: (id: string) => Promise<FileMetadata | null>,
-	id: string,
-) {
-	const files = new Map<string, FileMetadata>()
-	let cursor: string | undefined = id
-	while (cursor && !files.has(cursor)) {
-		const file = await read(cursor)
-		if (!file) break
-		files.set(file.id, file)
-		cursor = file.parentId
-	}
-	return files
-}
+export const loadFileAncestors = Effect.fn('files.loadFileAncestors')(
+	function* (
+		read: (id: string) => Effect.Effect<FileMetadata | null, unknown>,
+		id: string,
+	) {
+		const files = new Map<string, FileMetadata>()
+		let cursor: string | undefined = id
+		while (cursor && !files.has(cursor)) {
+			const file: FileMetadata | null = yield* read(cursor)
+			if (!file) break
+			files.set(file.id, file)
+			cursor = file.parentId
+		}
+		return files
+	},
+)
 
 /** A child link never publishes through a private ancestor. The link root is an explicit publication. */
 export function filePublicParentAllows(

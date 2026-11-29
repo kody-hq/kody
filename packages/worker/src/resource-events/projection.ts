@@ -1,3 +1,4 @@
+import { parseJsonText } from '#worker/outbound/typed-failure.ts'
 /**
  * Resource change events: one generic `<resource>.created`, `.updated`, and
  * `.deleted` topic per resource kind, plus a few specific verbs
@@ -145,14 +146,12 @@ type Details = Record<string, unknown>
 
 function parseDetails(json: string | null): Details {
 	if (!json) return {}
-	try {
-		const parsed = JSON.parse(json) as unknown
-		return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-			? (parsed as Details)
-			: {}
-	} catch {
-		return {}
-	}
+	const result = parseJsonText(json)
+	if (result.kind === 'invalid_json') return {}
+	const parsed = result.value
+	return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+		? (parsed as Details)
+		: {}
 }
 
 function isValueChange(value: unknown): value is ResourceEventValueChange {

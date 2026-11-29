@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import { CommentLedger } from './comment-ledger.ts'
 import type {
@@ -66,14 +68,16 @@ function fixture() {
 		commentId = crypto.randomUUID()
 	const access = { read: true, write: false, comment: true, manage: false }
 	const run = (command: CommentCommand, who = actor, permissions = access) =>
-		ledger.command({
-			command,
-			actor: who,
-			access: permissions,
-			fileId,
-			revisionId,
-			sequence: 0,
-		})
+		runEdge(
+			ledger.command({
+				command,
+				actor: who,
+				access: permissions,
+				fileId,
+				revisionId,
+				sequence: 0,
+			}),
+		)
 	const create: CommentCommand = {
 		kind: 'create',
 		operationId: crypto.randomUUID(),
@@ -88,7 +92,7 @@ test('comment retries are idempotent and cannot reuse an operation id with anoth
 	const f = fixture()
 	await f.run(f.create)
 	expect(await f.run(f.create)).toMatchObject({ replayed: true })
-	expect((await f.ledger.list()).comments).toHaveLength(1)
+	expect((await runEdge(f.ledger.list())).comments).toHaveLength(1)
 	await expect(f.run({ ...f.create, body: 'Different' })).rejects.toThrow(
 		'already used',
 	)
@@ -110,7 +114,9 @@ test('comment-only access supports replies and resolution, while read-only acces
 		expectedVersion: 0,
 		resolved: true,
 	})
-	expect((await f.ledger.list()).threads[0]?.resolvedBy?.id).toBe('alice')
+	expect((await runEdge(f.ledger.list())).threads[0]?.resolvedBy?.id).toBe(
+		'alice',
+	)
 	await expect(
 		f.run({ ...f.create, operationId: crypto.randomUUID() }, f.actor, {
 			...f.access,
@@ -149,17 +155,19 @@ test('agent identity is distinct from its operator and stale moderation cannot o
 			expectedVersion: 0,
 		}),
 	).rejects.toThrow('changed')
-	expect((await f.ledger.list()).comments[0]?.body).toBe('Changed')
+	expect((await runEdge(f.ledger.list())).comments[0]?.body).toBe('Changed')
 })
 
 test('mention notifications are durable and read receipts do not enqueue notifications', async () => {
 	const f = fixture()
 	await f.run({ ...f.create, kind: 'create', body: '@bob please review' })
-	await f.ledger.deliverNotifications(async (name) =>
-		name === 'bob' ? 'bob' : null,
+	await runEdge(
+		f.ledger.deliverNotifications((name) =>
+			Effect.succeed(name === 'bob' ? 'bob' : null),
+		),
 	)
-	expect(await f.ledger.notifications('alice')).toEqual([])
-	const notifications = await f.ledger.notifications('bob')
+	expect(await runEdge(f.ledger.notifications('alice'))).toEqual([])
+	const notifications = await runEdge(f.ledger.notifications('bob'))
 	expect(notifications).toHaveLength(1)
 	expect(notifications[0]?.read).toBe(false)
 	await f.run(
@@ -171,9 +179,9 @@ test('mention notifications are durable and read receipts do not enqueue notific
 		},
 		{ ...f.actor, id: 'bob', personId: 'bob' },
 	)
-	expect((await f.ledger.notifications('bob'))[0]?.read).toBe(true)
-	await f.ledger.deliverNotifications(async () => 'bob')
-	expect(await f.ledger.notifications('bob')).toHaveLength(1)
+	expect((await runEdge(f.ledger.notifications('bob')))[0]?.read).toBe(true)
+	await runEdge(f.ledger.deliverNotifications(() => Effect.succeed('bob')))
+	expect(await runEdge(f.ledger.notifications('bob'))).toHaveLength(1)
 })
 
 test('deep discussions page every reply and send exact edits outside the first page', async () => {
@@ -187,12 +195,12 @@ test('deep discussions page every reply and send exact edits outside the first p
 			commentId: crypto.randomUUID(),
 			body: `Reply ${i}`,
 		})
-	const initial = await f.ledger.list()
+	const initial = await runEdge(f.ledger.list())
 	expect(initial.comments).toHaveLength(50)
 	let cursor = initial.commentCursors[f.threadId]
 	const comments = [...initial.comments]
 	while (cursor) {
-		const page = await f.ledger.listComments(f.threadId, cursor)
+		const page = await runEdge(f.ledger.listComments(f.threadId, cursor))
 		comments.push(...page.comments)
 		cursor = page.nextCursor
 	}
@@ -209,7 +217,7 @@ test('deep discussions page every reply and send exact edits outside the first p
 	expect((await f.run(command)).comment?.body).toBe('Revised deep reply')
 	expect((await f.run(command)).comment?.body).toBe('Revised deep reply')
 	await expect(
-		f.ledger.listComments(f.threadId, 'comment-order:another-thread:'),
+		runEdge(f.ledger.listComments(f.threadId, 'comment-order:another-thread:')),
 	).rejects.toThrow('cursor')
 })
 
@@ -222,7 +230,7 @@ test('legacy discussions rebuild the chronological index across storage pages', 
 	const reopened = new CommentLedger(
 		f.storage as unknown as ConstructorParameters<typeof CommentLedger>[0],
 	)
-	expect((await reopened.listComments(f.threadId)).comments[0]?.id).toBe(
-		f.commentId,
-	)
+	expect(
+		(await runEdge(reopened.listComments(f.threadId))).comments[0]?.id,
+	).toBe(f.commentId)
 })

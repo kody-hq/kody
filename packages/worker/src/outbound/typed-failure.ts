@@ -1,4 +1,7 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { isDeadlineExceededError } from '@kody-internal/shared/with-deadline.ts'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 
 /**
  * Typed failures for request paths. A step returns (or its edge catches) a
@@ -32,17 +35,16 @@ export function deadlineFailure(error: unknown): DeadlineFailure | null {
  * Runs a step and returns an expired deadline as its typed failure; any
  * other error still throws.
  */
-export async function catchDeadline<T>(
-	step: () => Promise<T>,
-): Promise<T | DeadlineFailure> {
-	try {
-		return await step()
-	} catch (error) {
-		const expired = deadlineFailure(error)
-		if (!expired) throw error
-		return expired
-	}
-}
+export const catchDeadline = Effect.fn('typed-failure.catchDeadline')(
+	function* <T>(step: () => Promise<T>) {
+		return yield* legacy('catchDeadline.step', step).pipe(
+			Effect.catch((error) => {
+				const expired = deadlineFailure(error)
+				return expired ? Effect.succeed(expired) : Effect.fail(error)
+			}),
+		)
+	},
+)
 
 /**
  * The one way to keep going after an error a path deliberately tolerates
@@ -65,12 +67,17 @@ export function reportHandledError(label: string, error: unknown) {
 export function parseJsonText(
 	text: string,
 ): { kind: 'ok'; value: unknown } | { kind: 'invalid_json'; message: string } {
-	try {
-		return { kind: 'ok', value: JSON.parse(text) as unknown }
-	} catch (error) {
-		return {
-			kind: 'invalid_json',
-			message: error instanceof Error ? error.message : String(error),
-		}
-	}
+	return Result.try({
+		try: () => JSON.parse(text) as unknown,
+		catch: (error) => (error instanceof Error ? error.message : String(error)),
+	}).pipe(
+		Result.match({
+			onSuccess: (value) => ({ kind: 'ok', value }) as const,
+			onFailure: (message) =>
+				({
+					kind: 'invalid_json',
+					message,
+				}) as const,
+		}),
+	)
 }

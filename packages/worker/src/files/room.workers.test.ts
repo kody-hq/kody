@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import type * as Effect from 'effect/Effect'
 import {
 	env,
 	applyD1Migrations,
@@ -400,8 +402,11 @@ test('public directory tokens exclude restricted subtrees and revocation invalid
 		await sha256Hex(new TextEncoder().encode(childToken)),
 	)
 	expect(
-		(await publicFileScope(env, f.request.org.slug!, hidden, childToken)).file
-			.content,
+		(
+			await runEdge(
+				publicFileScope(env, f.request.org.slug!, hidden, childToken),
+			)
+		).file.content,
 	).toBe('Private body')
 	await f.store.manage({
 		ownerId: f.ownerId,
@@ -415,7 +420,7 @@ test('public directory tokens exclude restricted subtrees and revocation invalid
 		canCreate: true,
 	})
 	await expect(
-		publicFileScope(env, f.request.org.slug!, hidden, childToken),
+		runEdge(publicFileScope(env, f.request.org.slug!, hidden, childToken)),
 	).rejects.toThrow('unavailable')
 	const token = 'a'.repeat(64)
 	const sealed = await sealFileShareValue(
@@ -433,29 +438,27 @@ test('public directory tokens exclude restricted subtrees and revocation invalid
 	expect(await f.store.publicLinkSecret(f.ownerId, root)).toBe(sealed)
 	const { readManagedPublicLink } = await import('./public-links.ts')
 	expect(
-		await readManagedPublicLink(env, f.ownerId, f.request.org.slug!, root),
+		await runEdge(
+			readManagedPublicLink(env, f.ownerId, f.request.org.slug!, root),
+		),
 	).toContain(token)
-	const result = await publicFileScope(
-		env,
-		f.request.org.slug!,
-		root,
-		token,
-		visible,
+	const result = await runEdge(
+		publicFileScope(env, f.request.org.slug!, root, token, visible),
 	)
 	expect(result.file.content).toBe('Visible body')
 	expect(result.files.map((file) => file.id).sort()).toEqual(
 		[root, visible].sort(),
 	)
 	await expect(
-		publicFileScope(env, f.request.org.slug!, root, token, hidden),
+		runEdge(publicFileScope(env, f.request.org.slug!, root, token, hidden)),
 	).rejects.toThrow('unavailable')
 	await expect(
-		publicFileScope(env, f.request.org.slug!, root, token, f.fileId),
+		runEdge(publicFileScope(env, f.request.org.slug!, root, token, f.fileId)),
 	).rejects.toThrow('unavailable')
 	await f.store.setPublicLink(f.ownerId, root, null)
 	expect(await f.store.publicLinkSecret(f.ownerId, root)).toBeNull()
 	await expect(
-		publicFileScope(env, f.request.org.slug!, root, token, visible),
+		runEdge(publicFileScope(env, f.request.org.slug!, root, token, visible)),
 	).rejects.toThrow('unavailable')
 })
 
@@ -595,9 +598,11 @@ test('external revisions retain their provider through default changes, range re
 		expect(provider?.id).toBe(config.id)
 		// The reader outside the DO uses the same owning credential and locator.
 		const fixtureEnv = { ...env, SECRET_STORE_KEY: keySecret } as Env
-		const chunk = await fileObjectReader(fixtureEnv, f.ownerId).get(blobKey, {
-			range: { offset: 1, length: 4 },
-		})
+		const chunk = await runEdge(
+			fileObjectReader(fixtureEnv, f.ownerId).get(blobKey, {
+				range: { offset: 1, length: 4 },
+			}),
+		)
 		expect(new TextDecoder().decode(await chunk!.arrayBuffer())).toBe('xter')
 		expect(chunk?.size).toBe(14)
 		corruptProbe = true
@@ -768,8 +773,8 @@ test('agent presence appears in the live room and clears on request', async () =
 })
 
 type RoomInternals = {
-	resolveAccess: (...args: unknown[]) => Promise<unknown>
-	broadcastPresence: () => Promise<void>
+	resolveAccess: (...args: unknown[]) => Effect.Effect<unknown, unknown>
+	broadcastPresence: () => Effect.Effect<void, unknown>
 }
 async function openSockets(
 	f: Awaited<ReturnType<typeof fixture>>,
@@ -801,9 +806,9 @@ test('a broadcast resolves access once per session and still closes revoked sock
 			const room = instance as unknown as RoomInternals
 			const resolveAccess = vi.spyOn(room, 'resolveAccess')
 			try {
-				await room.broadcastPresence()
+				await runEdge(room.broadcastPresence())
 				expect(resolveAccess).toHaveBeenCalledTimes(1)
-				await room.broadcastPresence()
+				await runEdge(room.broadcastPresence())
 				expect(resolveAccess).toHaveBeenCalledTimes(2)
 			} finally {
 				resolveAccess.mockRestore()
@@ -815,7 +820,7 @@ test('a broadcast resolves access once per session and still closes revoked sock
 			.bind(f.personId)
 			.run()
 		await runInDurableObject(f.stub, async (instance: FileRoom) => {
-			await (instance as unknown as RoomInternals).broadcastPresence()
+			await runEdge((instance as unknown as RoomInternals).broadcastPresence())
 		})
 		expect(await Promise.all(sockets.map((s) => s.closed))).toEqual([
 			4003, 4003, 4003,
@@ -848,7 +853,7 @@ test('a broadcast looks up each person once instead of once per session', async 
 			try {
 				// Exercise the D1-backed flag lookup rather than the local override.
 				bindings.WRANGLER_IS_LOCAL_DEV = 'false'
-				await room.broadcastPresence()
+				await runEdge(room.broadcastPresence())
 				const sql = prepare.mock.calls.map(([query]) => String(query))
 				expect(
 					sql.filter((query) =>

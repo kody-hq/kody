@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { afterEach, expect, test, vi } from 'vitest'
 import { ApiError } from './errors.ts'
@@ -75,22 +77,24 @@ test('capability proxy authenticatedFetch expands via createAuthenticatedFetch +
 	)
 	mockFns.buildKodyFns.mockResolvedValue({})
 
-	const result = await runCapabilityProxyCall({
-		ctx,
-		call: {
-			path: ['kody', 'authenticatedFetch'],
-			args: [
-				{
-					providerName: 'google',
-					request: {
-						url: 'https://gmail.googleapis.com/gmail/v1/users/me/profile',
-						method: 'GET',
-						headers: { accept: 'application/json' },
+	const result = await runEdge(
+		runCapabilityProxyCall({
+			ctx,
+			call: {
+				path: ['kody', 'authenticatedFetch'],
+				args: [
+					{
+						providerName: 'google',
+						request: {
+							url: 'https://gmail.googleapis.com/gmail/v1/users/me/profile',
+							method: 'GET',
+							headers: { accept: 'application/json' },
+						},
 					},
-				},
-			],
-		},
-	})
+				],
+			},
+		}),
+	)
 
 	expect(result).toEqual({
 		result: {
@@ -103,21 +107,25 @@ test('capability proxy authenticatedFetch expands via createAuthenticatedFetch +
 	expect(mockFns.createAuthenticatedFetch).toHaveBeenCalledTimes(1)
 	expect(mockFns.buildKodyToolContext).not.toHaveBeenCalled()
 
-	const rejected = await runCapabilityProxyCall({
-		ctx,
-		call: { path: ['kody', 'authenticatedFetch'], args: ['google'] },
-	}).catch((value: unknown) => value)
+	const rejected = await runEdge(
+		runCapabilityProxyCall({
+			ctx,
+			call: { path: ['kody', 'authenticatedFetch'], args: ['google'] },
+		}),
+	).catch((value: unknown) => value)
 	expect(rejected).toBeInstanceOf(ApiError)
 	expect(rejected).toMatchObject({ status: 400, code: 'invalid_request' })
 })
 
 test('capability proxy packageStorageGet uses local-execute package host tools', async () => {
-	mockFns.createCapabilityProxyPackageHostTools.mockResolvedValue({
-		packageStorageGet: async (args: { packageId: string; key: string }) => {
-			expect(args).toEqual({ packageId: 'pkg-1', key: 'cursor' })
-			return { value: 42 }
-		},
-	})
+	mockFns.createCapabilityProxyPackageHostTools.mockReturnValue(
+		Effect.succeed({
+			packageStorageGet: async (args: { packageId: string; key: string }) => {
+				expect(args).toEqual({ packageId: 'pkg-1', key: 'cursor' })
+				return { value: 42 }
+			},
+		}),
+	)
 	mockFns.buildKodyToolContext.mockImplementation(
 		async (
 			_env: unknown,
@@ -131,13 +139,15 @@ test('capability proxy packageStorageGet uses local-execute package host tools',
 		}),
 	)
 
-	const result = await runCapabilityProxyCall({
-		ctx,
-		call: {
-			path: ['kody', 'packageStorageGet'],
-			args: [{ packageId: 'pkg-1', key: 'cursor' }],
-		},
-	})
+	const result = await runEdge(
+		runCapabilityProxyCall({
+			ctx,
+			call: {
+				path: ['kody', 'packageStorageGet'],
+				args: [{ packageId: 'pkg-1', key: 'cursor' }],
+			},
+		}),
+	)
 	expect(result).toEqual({ result: { value: 42 } })
 	expect(mockFns.createCapabilityProxyPackageHostTools).toHaveBeenCalledTimes(1)
 })

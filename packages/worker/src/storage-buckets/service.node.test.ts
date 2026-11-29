@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import {
 	resetIsolateState,
 	settleIsolateState,
@@ -142,19 +143,23 @@ test('storage bucket registration soft-fails, dedupes, and lists by user', async
 
 	expect(counting.insertCount).toBe(3)
 	await expect(
-		listUserStorageBucketIds({
-			env: counting.env,
-			userId: ownerIdFromStored('user-a'),
-		}),
+		Effect.runPromise(
+			listUserStorageBucketIds({
+				env: counting.env,
+				userId: ownerIdFromStored('user-a'),
+			}),
+		),
 	).resolves.toEqual(['bucket-a', 'exec:same'])
 	await expect(
-		listUserStorageBucketIds({
-			env: counting.env,
-			userId: ownerIdFromStored('user-b'),
-		}),
+		Effect.runPromise(
+			listUserStorageBucketIds({
+				env: counting.env,
+				userId: ownerIdFromStored('user-b'),
+			}),
+		),
 	).resolves.toEqual(['bucket-b'])
 	await expect(
-		listPlatformStorageBuckets({ db: counting.db }),
+		Effect.runPromise(listPlatformStorageBuckets({ db: counting.db })),
 	).resolves.toEqual([
 		{ userId: ownerIdFromStored('user-a'), storageId: 'bucket-a' },
 		{ userId: ownerIdFromStored('user-a'), storageId: 'exec:same' },
@@ -224,22 +229,26 @@ test('index-backed storage-bucket reconcile pages owners with a persisted cursor
 	})
 
 	const reconcile = async () => ({
-		inserted: await registerMissingRepoSessionStorageBuckets({
-			db,
-			env: indexEnv,
-			limit: 2,
-			now,
-		}),
-		cursor: await readRepoSessionStorageBucketCursor(db),
+		inserted: await Effect.runPromise(
+			registerMissingRepoSessionStorageBuckets({
+				db,
+				env: indexEnv,
+				limit: 2,
+				now,
+			}),
+		),
+		cursor: await Effect.runPromise(readRepoSessionStorageBucketCursor(db)),
 	})
 	const registered = async () =>
 		Promise.all(
 			users.map(async (userId) =>
 				(
-					await listUserStorageBucketEstimates({
-						env: { APP_DB: db } as Env,
-						userId: ownerIdFromStored(userId),
-					})
+					await Effect.runPromise(
+						listUserStorageBucketEstimates({
+							env: { APP_DB: db } as Env,
+							userId: ownerIdFromStored(userId),
+						}),
+					)
 				).map((row) => ({ userId, ...row })),
 			),
 		).then((rows) => rows.flat())

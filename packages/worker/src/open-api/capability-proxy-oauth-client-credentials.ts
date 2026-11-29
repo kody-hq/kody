@@ -1,3 +1,7 @@
+// effect-edge: the integration client accepts a fetch callback that returns a Promise
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { executeGatewayFetch } from '#mcp/fetch-gateway.ts'
 import { capabilityProxyCredentialClientBinding } from '#worker/credentials/credential-client-handle.ts'
 import {
@@ -108,33 +112,34 @@ export function parseCapabilityProxyOauthClientCredentialsArgs(
 	}
 }
 
-async function authorizeOauthClientCredentialsPackageId(input: {
-	ctx: ApiInvocationContext
-	packageId: string
-}) {
-	return await authorizeLocalExecutePackageBinding({
+const authorizeOauthClientCredentialsPackageId = Effect.fn(
+	'open-api.authorizeOauthClientCredentialsPackageId',
+)(function* (input: { ctx: ApiInvocationContext; packageId: string }) {
+	return yield* authorizeLocalExecutePackageBinding({
 		db: input.ctx.env.APP_DB,
 		env: input.ctx.env,
 		request: input.ctx.callerContext.request,
 		orgUserId: ownerIdFromCaller(input.ctx.callerContext),
 		packageBinding: input.packageId,
 	})
-}
+})
 
-export async function runCapabilityProxyOauthClientCredentials(input: {
+export const runCapabilityProxyOauthClientCredentials = Effect.fn(
+	'open-api.runCapabilityProxyOauthClientCredentials',
+)(function* (input: {
 	ctx: ApiInvocationContext
 	args: ReadonlyArray<unknown>
 }) {
 	const call = parseCapabilityProxyOauthClientCredentialsArgs(input.args)
 	const user = input.ctx.callerContext.user
 	if (!user) {
-		throw invalidRequest(
-			'oauthClientCredentials requires an authenticated user.',
+		return yield* Effect.fail(
+			invalidRequest('oauthClientCredentials requires an authenticated user.'),
 		)
 	}
 	const orgUserId = ownerIdFromCaller(input.ctx.callerContext)
 	const stampedPackageId = call.packageId
-		? await authorizeOauthClientCredentialsPackageId({
+		? yield* authorizeOauthClientCredentialsPackageId({
 				ctx: input.ctx,
 				packageId: call.packageId,
 			})
@@ -147,31 +152,41 @@ export async function runCapabilityProxyOauthClientCredentials(input: {
 		storageId: existingStorage?.storageId ?? null,
 	}
 	const { packageId: _ignoredPackageId, ...oauthInput } = call
-	const gatewayFetch: typeof fetch = async (requestInput, init) => {
-		const request = new Request(requestInput, init)
-		const headers = new Headers(request.headers)
-		headers.delete(secretAuthorityHeaderName)
-		return executeGatewayFetch({
-			env: input.ctx.env,
-			props: {
-				baseUrl: input.ctx.callerContext.baseUrl,
-				userId: orgUserId,
-				email: entitlementEmailForOwner(input.ctx.callerContext, orgUserId),
-				request: input.ctx.callerContext.request,
-				storageContext,
-				claimedPackageId: stampedPackageId,
-				// Same binding as local gatewayFetch, so the sealed token fills there.
-				credentialClientBinding: input.ctx.callerContext.request
-					? capabilityProxyCredentialClientBinding(
-							input.ctx.callerContext.request,
-						)
-					: null,
-			},
-			request: new Request(request, { headers }),
-			...(input.ctx.waitUntil ? { waitUntil: input.ctx.waitUntil } : {}),
-		})
-	}
+	const gatewayFetch: typeof fetch = (requestInput, init) =>
+		runEdge(
+			Effect.gen(function* () {
+				const request = new Request(requestInput, init)
+				const headers = new Headers(request.headers)
+				headers.delete(secretAuthorityHeaderName)
+				return yield* legacy('open-api.executeGatewayFetch', () =>
+					executeGatewayFetch({
+						env: input.ctx.env,
+						props: {
+							baseUrl: input.ctx.callerContext.baseUrl,
+							userId: orgUserId,
+							email: entitlementEmailForOwner(
+								input.ctx.callerContext,
+								orgUserId,
+							),
+							request: input.ctx.callerContext.request,
+							storageContext,
+							claimedPackageId: stampedPackageId,
+							// Same binding as local gatewayFetch, so the sealed token fills there.
+							credentialClientBinding: input.ctx.callerContext.request
+								? capabilityProxyCredentialClientBinding(
+										input.ctx.callerContext.request,
+									)
+								: null,
+						},
+						request: new Request(request, { headers }),
+						...(input.ctx.waitUntil ? { waitUntil: input.ctx.waitUntil } : {}),
+					}),
+				)
+			}),
+		)
 
 	// The gateway seals the token fields, so the result holds no token.
-	return await oauthClientCredentials(oauthInput, { fetch: gatewayFetch })
-}
+	return yield* legacy('open-api.oauthClientCredentials', () =>
+		oauthClientCredentials(oauthInput, { fetch: gatewayFetch }),
+	)
+})

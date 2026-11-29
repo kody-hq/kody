@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -127,10 +128,12 @@ async function setFromLocalRun(teamPlan: 'free' | 'pro') {
 			actor: callerContext.request?.actor?.userId ?? null,
 		},
 	})
-	const tools = await createCapabilityProxyPackageHostTools({
-		env,
-		callerContext,
-	})
+	const tools = await runEdge(
+		createCapabilityProxyPackageHostTools({
+			env,
+			callerContext,
+		}),
+	)
 	const result = tools.packageStorageSet?.({
 		packageId: binding,
 		key: 'cursor',

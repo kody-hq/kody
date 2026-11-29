@@ -1,3 +1,10 @@
+// effect-edge: API call metering is scheduled through waitUntil
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import { isRecord } from '@kody-internal/shared/is-record.ts'
 import { callerCanAccessCapability } from '#mcp/capabilities/access-control.ts'
 import { getStaticRegistry } from '#mcp/capabilities/registry.ts'
@@ -76,39 +83,47 @@ export function capabilityProxyObservationEntityId(input: {
 	return `${input.baseEntityId.slice(0, maxBaseLength)}${suffix}`
 }
 
-async function resolveCapability(operation: CapabilityApiOperation) {
-	const registry = await getStaticRegistry()
+const resolveCapability = Effect.fn('open-api.resolveCapability')(function* (
+	operation: CapabilityApiOperation,
+) {
+	const registry = yield* legacy(
+		'open-api.getStaticRegistry',
+		getStaticRegistry,
+	)
 	const capabilityName = capabilityNameForOperation(operation)
 	const capability = registry.capabilityMap[capabilityName]
 	if (!capability) {
-		throw new ApiError({
-			status: 500,
-			code: 'internal_error',
-			message: `Operation "${operation.operationId}" has no capability "${capabilityName}".`,
-		})
+		return yield* Effect.fail(
+			new ApiError({
+				status: 500,
+				code: 'internal_error',
+				message: `Operation "${operation.operationId}" has no capability "${capabilityName}".`,
+			}),
+		)
 	}
 	return capability
-}
+})
 
-async function assertCapabilityAvailable(
-	ctx: ApiInvocationContext,
-	capability: Capability,
-) {
+const assertCapabilityAvailable = Effect.fn(
+	'open-api.assertCapabilityAvailable',
+)(function* (ctx: ApiInvocationContext, capability: Capability) {
 	const featureFlags = capability.featureFlag
-		? await ctx.getFeatureFlags()
+		? yield* legacy('open-api.getFeatureFlags', () => ctx.getFeatureFlags())
 		: null
 	if (callerCanAccessCapability(ctx.callerContext, capability, featureFlags)) {
 		return
 	}
-	throw new ApiError({
-		status: 404,
-		code: 'feature_unavailable',
-		message: `Operation "${capability.name}" is not available for this account.`,
-		...(capability.featureFlag
-			? { details: { feature_flag: capability.featureFlag } }
-			: {}),
-	})
-}
+	return yield* Effect.fail(
+		new ApiError({
+			status: 404,
+			code: 'feature_unavailable',
+			message: `Operation "${capability.name}" is not available for this account.`,
+			...(capability.featureFlag
+				? { details: { feature_flag: capability.featureFlag } }
+				: {}),
+		}),
+	)
+})
 
 export function getApiOperation(operationId: string): ApiOperation {
 	const operation = apiOperationsById.get(operationId)
@@ -120,7 +135,7 @@ export function getApiOperation(operationId: string): ApiOperation {
 	return operation
 }
 
-async function dispatch(input: {
+const dispatch = Effect.fn('open-api.dispatch')(function* (input: {
 	operation: ApiOperation
 	params: Record<string, unknown>
 	ctx: ApiInvocationContext
@@ -128,12 +143,14 @@ async function dispatch(input: {
 	const { operation, params, ctx } = input
 	switch (operation.kind) {
 		case 'native': {
-			await authorizeSurface(
-				{ env: ctx.env, request: ctx.callerContext.request },
-				operation.permission,
+			yield* legacy('open-api.authorizeSurface', () =>
+				authorizeSurface(
+					{ env: ctx.env, request: ctx.callerContext.request },
+					operation.permission,
+				),
 			)
 			const definition = nativeApiOperationDefinitions[operation.operationId]
-			const result = await definition.handler(params, ctx)
+			const result = yield* definition.handler(params, ctx)
 			if (shouldCheckNativeOutput(ctx.env)) {
 				assertNativeOutputMatchesSchema({
 					operationId: operation.operationId,
@@ -144,17 +161,19 @@ async function dispatch(input: {
 			return result
 		}
 		case 'capability': {
-			const capability = await resolveCapability(operation)
-			await assertCapabilityAvailable(ctx, capability)
+			const capability = yield* resolveCapability(operation)
+			yield* assertCapabilityAvailable(ctx, capability)
 			const capabilityParams = operation.deprecatedForward
 				? { ...params, ...operation.deprecatedForward.fixedInputs }
 				: params
-			const result = await capability.handler(capabilityParams, {
-				env: ctx.env,
-				callerContext: ctx.callerContext,
-				openApiPrincipal: toCapabilityOpenApiPrincipal(ctx.principal),
-				...(ctx.waitUntil ? { waitUntil: ctx.waitUntil } : {}),
-			})
+			const result = yield* legacy('open-api.capability.handler', () =>
+				capability.handler(capabilityParams, {
+					env: ctx.env,
+					callerContext: ctx.callerContext,
+					openApiPrincipal: toCapabilityOpenApiPrincipal(ctx.principal),
+					...(ctx.waitUntil ? { waitUntil: ctx.waitUntil } : {}),
+				}),
+			)
 			if (!operation.deprecatedForward || !isRecord(result)) return result
 			const fixedInputNames = new Set(
 				Object.keys(operation.deprecatedForward.fixedInputs),
@@ -165,10 +184,12 @@ async function dispatch(input: {
 		}
 		default: {
 			const exhaustive: never = operation
-			throw new Error(`Unhandled API operation: ${String(exhaustive)}`)
+			return yield* Effect.fail(
+				new Error(`Unhandled API operation: ${String(exhaustive)}`),
+			)
 		}
 	}
-}
+})
 
 function resolveUsageEntityId(
 	operation: ApiOperation,
@@ -182,54 +203,58 @@ function resolveUsageEntityId(
 /**
  * Run one Open API operation for an authenticated account. Shared by the
  * HTTP API (`api.kody.codes`) and the MCP `api` tool so both enforce the same
- * org permissions, feature flags, and metering. Throws `ApiError` on failure.
+ * org permissions, feature flags, and metering.
  */
-export async function invokeApiOperation(input: {
-	operationId: string
-	params: unknown
-	ctx: ApiInvocationContext
-}): Promise<unknown> {
-	const operation = getApiOperation(input.operationId)
-	const params = input.params ?? {}
-	if (!isRecord(params)) {
-		throw invalidRequest('params must be a JSON object.')
-	}
-	const startedAt = Date.now()
-	let outcome: 'success' | 'error' = 'error'
-	let failureCode: string | null = null
-	try {
-		const result = await dispatch({ operation, params, ctx: input.ctx })
-		outcome = 'success'
-		return result
-	} catch (error) {
-		const apiError = toApiError(error, { operation: operation.operationId })
-		failureCode = apiError.code
-		if (apiError.status >= 500 && !(error instanceof ApiError)) {
-			console.error('open-api-operation-failed', operation.operationId, error)
+export const invokeApiOperation = Effect.fn('open-api.invokeApiOperation')(
+	function* (input: {
+		operationId: string
+		params: unknown
+		ctx: ApiInvocationContext
+	}) {
+		const operation = getApiOperation(input.operationId)
+		const params = input.params ?? {}
+		if (!isRecord(params)) {
+			return yield* Effect.fail(invalidRequest('params must be a JSON object.'))
 		}
-		throw apiError
-	} finally {
+		const startedAt = yield* Clock.currentTimeMillis
+		const result = yield* Effect.exit(
+			dispatch({ operation, params, ctx: input.ctx }),
+		)
+		const outcome = Exit.isSuccess(result) ? 'success' : 'error'
+		let apiError: ApiError | null = null
+		if (Exit.isFailure(result)) {
+			const error = Cause.squash(result.cause)
+			apiError = toApiError(error, { operation: operation.operationId })
+			if (apiError.status >= 500 && !(error instanceof ApiError)) {
+				console.error('open-api-operation-failed', operation.operationId, error)
+			}
+		}
 		const baseEntityId = resolveUsageEntityId(operation, params)
 		const entityId = isCapabilityProxyOperation(operation)
 			? capabilityProxyObservationEntityId({
 					baseEntityId,
 					outcome,
-					failureCode,
+					failureCode: apiError?.code,
 				})
 			: baseEntityId
-		const usage = recordUsage(
-			input.ctx.env,
-			{
-				userId: input.ctx.callerContext.user.userId,
-				eventType: 'api_call',
-				entityId,
-				durationMs: Date.now() - startedAt,
-				outcome,
-				...usageAttributionFieldsFromRequest(input.ctx.callerContext.request),
-			},
-			input.ctx.waitUntil ? { waitUntil: input.ctx.waitUntil } : undefined,
+		const durationMs = (yield* Clock.currentTimeMillis) - startedAt
+		const usage = legacy('open-api.recordUsage', () =>
+			recordUsage(
+				input.ctx.env,
+				{
+					userId: input.ctx.callerContext.user.userId,
+					eventType: 'api_call',
+					entityId,
+					durationMs,
+					outcome,
+					...usageAttributionFieldsFromRequest(input.ctx.callerContext.request),
+				},
+				input.ctx.waitUntil ? { waitUntil: input.ctx.waitUntil } : undefined,
+			),
 		)
-		if (input.ctx.waitUntil) input.ctx.waitUntil(usage)
-		else await usage
-	}
-}
+		if (input.ctx.waitUntil) input.ctx.waitUntil(runEdge(usage))
+		else yield* usage
+		if (apiError) return yield* Effect.fail(apiError)
+		return yield* result
+	},
+)

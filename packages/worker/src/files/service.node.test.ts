@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { setFeatureFlagOrgOverride } from '#worker/feature-flags/service.ts'
 import { resolvePublicFileScope } from './public-links.ts'
 import { filesDomain } from '#mcp/capabilities/files/domain.ts'
@@ -8,6 +9,7 @@ import { createProfile, revokeProfile } from '#worker/profiles/service.ts'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { expect, test, vi } from 'vitest'
+import * as Effect from 'effect/Effect'
 import {
 	personIdFromStored,
 	ownerIdFromStored,
@@ -232,49 +234,55 @@ test('grant management cannot bypass a restricted ancestor through a direct chil
 
 test('file reads are filtered, and a read grant never permits writing or deleting', async () => {
 	const f = await fixture()
-	expect(await listFiles(f.context())).toMatchObject({
+	expect(await runEdge(listFiles(f.context()))).toMatchObject({
 		files: [],
 		storage: { usedBytes: null },
 	})
-	await expect(getFile(f.context(), f.file.id)).rejects.toThrow()
+	await expect(runEdge(getFile(f.context(), f.file.id))).rejects.toThrow()
 	expect(f.store.read).not.toHaveBeenCalled()
 	await f.grant('file', f.file.id, ['file:read'])
-	expect((await listFiles(f.context())).storage.usedBytes).toBeNull()
-	expect((await listFiles(f.context())).files.map((file) => file.id)).toEqual([
-		f.file.id,
-	])
-	expect(await getFile(f.context(), f.file.id)).toMatchObject({
+	expect((await runEdge(listFiles(f.context()))).storage.usedBytes).toBeNull()
+	expect(
+		(await runEdge(listFiles(f.context()))).files.map((file) => file.id),
+	).toEqual([f.file.id])
+	expect(await runEdge(getFile(f.context(), f.file.id))).toMatchObject({
 		file: { content: 'private text' },
 		access: { write: false, delete: false },
 	})
 	await expect(
-		writeFile(f.context(), {
-			file_id: f.file.id,
-			write_id: crypto.randomUUID(),
-			base_revision_id: f.file.revisionId,
-			content: 'unauthorized',
-		}),
+		runEdge(
+			writeFile(f.context(), {
+				file_id: f.file.id,
+				write_id: crypto.randomUUID(),
+				base_revision_id: f.file.revisionId,
+				content: 'unauthorized',
+			}),
+		),
 	).rejects.toThrow()
-	await expect(deleteFile(f.context(), f.file.id)).rejects.toThrow()
+	await expect(runEdge(deleteFile(f.context(), f.file.id))).rejects.toThrow()
 	for (const action of ['rename', 'move', 'trash', 'restore'] as const) {
 		await expect(
-			manageFile(f.context(), {
-				file_id: f.file.id,
-				operation_id: crypto.randomUUID(),
-				expected_version: 0,
-				action,
-				name: 'No access',
-				parent_id: null,
-			}),
+			runEdge(
+				manageFile(f.context(), {
+					file_id: f.file.id,
+					operation_id: crypto.randomUUID(),
+					expected_version: 0,
+					action,
+					name: 'No access',
+					parent_id: null,
+				}),
+			),
 		).rejects.toThrow()
 	}
 	await expect(
-		patchPage(f.context(), {
-			file_id: f.file.id,
-			write_id: crypto.randomUUID(),
-			base_revision_id: f.file.revisionId,
-			operations: [{ kind: 'remove', block_id: crypto.randomUUID() }],
-		}),
+		runEdge(
+			patchPage(f.context(), {
+				file_id: f.file.id,
+				write_id: crypto.randomUUID(),
+				base_revision_id: f.file.revisionId,
+				operations: [{ kind: 'remove', block_id: crypto.randomUUID() }],
+			}),
+		),
 	).rejects.toThrow()
 	expect(f.store.write).not.toHaveBeenCalled()
 	expect(f.store.remove).not.toHaveBeenCalled()
@@ -285,13 +293,15 @@ test('a member with explicit create permission receives access only to their new
 	const f = await fixture()
 	await f.grant('org', f.owner, ['file:create'])
 	const id = crypto.randomUUID()
-	await writeFile(f.context(), {
-		file_id: id,
-		write_id: crypto.randomUUID(),
-		name: 'Mine.md',
-		media_type: 'text/markdown',
-		content: 'hello',
-	})
+	await runEdge(
+		writeFile(f.context(), {
+			file_id: id,
+			write_id: crypto.randomUUID(),
+			name: 'Mine.md',
+			media_type: 'text/markdown',
+			content: 'hello',
+		}),
+	)
 	const grants = f.sqlite
 		.prepare(
 			"SELECT resource_id FROM grants WHERE subject_id = ? AND resource_type = 'file' AND deleted_at IS NULL",
@@ -306,7 +316,7 @@ test('a member with explicit create permission receives access only to their new
 			maxBytes: 1048576,
 		}),
 	)
-	await expect(getFile(f.context(), f.hidden.id)).rejects.toThrow()
+	await expect(runEdge(getFile(f.context(), f.hidden.id))).rejects.toThrow()
 	f.sqlite.close()
 })
 
@@ -343,20 +353,22 @@ test('a scoped profile intersects its owner permissions and stops working after 
 			profileId: profile.id,
 		}),
 	})
-	expect((await listFiles(scoped())).files.map((file) => file.id)).toEqual([
-		f.file.id,
-	])
+	expect(
+		(await runEdge(listFiles(scoped()))).files.map((file) => file.id),
+	).toEqual([f.file.id])
 	await expect(
-		writeFile(scoped(), {
-			file_id: f.file.id,
-			write_id: crypto.randomUUID(),
-			base_revision_id: f.file.revisionId,
-			content: 'no access',
-		}),
+		runEdge(
+			writeFile(scoped(), {
+				file_id: f.file.id,
+				write_id: crypto.randomUUID(),
+				base_revision_id: f.file.revisionId,
+				content: 'no access',
+			}),
+		),
 	).rejects.toThrow()
 	expect(f.store.write).not.toHaveBeenCalled()
 	await revokeProfile(caller, { profileId: profile.id })
-	await expect(getFile(scoped(), f.file.id)).rejects.toThrow()
+	await expect(runEdge(getFile(scoped(), f.file.id))).rejects.toThrow()
 	f.sqlite.close()
 })
 
@@ -400,7 +412,7 @@ test('retrying a profile create does not restore a revoked file grant', async ()
 		media_type: 'text/markdown' as const,
 		content: 'hello',
 	}
-	await writeFile(scoped(), input)
+	await runEdge(writeFile(scoped(), input))
 	const grant = f.sqlite
 		.prepare(
 			'SELECT id FROM grants WHERE subject_id = ? AND resource_id = ? AND deleted_at IS NULL',
@@ -417,7 +429,7 @@ test('retrying a profile create does not restore a revoked file grant', async ()
 			actorUserId: f.owner,
 		}),
 	})
-	await writeFile(scoped(), input)
+	await runEdge(writeFile(scoped(), input))
 	expect(
 		f.sqlite
 			.prepare(
@@ -425,7 +437,7 @@ test('retrying a profile create does not restore a revoked file grant', async ()
 			)
 			.get(profile.id, input.file_id),
 	).toEqual({ n: 0 })
-	await expect(getFile(scoped(), input.file_id)).rejects.toThrow()
+	await expect(runEdge(getFile(scoped(), input.file_id))).rejects.toThrow()
 	f.sqlite.close()
 })
 
@@ -443,16 +455,24 @@ test('a file invitation is visible only to its recipient and accepts into file a
 	)
 	f.store.metadata.mockClear()
 	expect(
-		(await fileInvitationOffer(f.context(f.owner, 'owner'), created.token)).ok,
+		(
+			await Effect.runPromise(
+				fileInvitationOffer(f.context(f.owner, 'owner'), created.token),
+			)
+		).ok,
 	).toBe(false)
 	expect(f.store.metadata).not.toHaveBeenCalled()
-	const offer = await fileInvitationOffer(f.context(), created.token)
+	const offer = await Effect.runPromise(
+		fileInvitationOffer(f.context(), created.token),
+	)
 	expect(offer).toMatchObject({ ok: true, name: f.file.name, accepted: false })
-	await acceptFileInvitation(f.context(), created.token)
-	expect(await getFile(f.context(), f.file.id)).toMatchObject({
+	await Effect.runPromise(acceptFileInvitation(f.context(), created.token))
+	expect(await runEdge(getFile(f.context(), f.file.id))).toMatchObject({
 		access: { write: false, delete: false },
 	})
-	expect(await fileInvitationOffer(f.context(), created.token)).toMatchObject({
+	expect(
+		await Effect.runPromise(fileInvitationOffer(f.context(), created.token)),
+	).toMatchObject({
 		ok: true,
 		accepted: true,
 	})
@@ -467,7 +487,7 @@ test('binary previews enforce grants without loading file contents', async () =>
 		encoding: 'base64',
 	})
 	const preview = (revisionId?: string) =>
-		getFile(f.context(), f.file.id, revisionId, { streamBinary: true })
+		runEdge(getFile(f.context(), f.file.id, revisionId, { streamBinary: true }))
 	await expect(preview()).rejects.toThrow()
 	expect(f.store.metadata).not.toHaveBeenCalled()
 	await f.grant('file', f.file.id, ['file:read'])
@@ -493,16 +513,13 @@ test('private range reads authorize once, use the owning namespace, and do not d
 	const read = vi.fn(async () => ({ body: new Response('0123456789').body }))
 	Object.assign(f.env, { FILE_BLOBS: { get: read } })
 	await expect(
-		getFileAsset(f.context(), f.file.id, undefined, 'bytes=10-19'),
+		runEdge(getFileAsset(f.context(), f.file.id, undefined, 'bytes=10-19')),
 	).rejects.toThrow()
 	expect(read).not.toHaveBeenCalled()
 	await f.grant('file', f.file.id, ['file:read'])
 	f.store.metadata.mockClear()
-	const asset = await getFileAsset(
-		f.context(),
-		f.file.id,
-		undefined,
-		'bytes=10-19',
+	const asset = await runEdge(
+		getFileAsset(f.context(), f.file.id, undefined, 'bytes=10-19'),
 	)
 	expect(asset.range).toEqual({ offset: 10, length: 10 })
 	expect(read).toHaveBeenCalledWith(
@@ -512,14 +529,13 @@ test('private range reads authorize once, use the owning namespace, and do not d
 	expect(f.store.metadata).toHaveBeenCalledTimes(1)
 	expect(f.store.read).not.toHaveBeenCalled()
 	read.mockClear()
-	const head = await getFileAsset(f.context(), f.file.id, undefined, null, true)
+	const head = await runEdge(
+		getFileAsset(f.context(), f.file.id, undefined, null, true),
+	)
 	expect(head.object).toBeNull()
 	expect(read).not.toHaveBeenCalled()
-	const invalid = await getFileAsset(
-		f.context(),
-		f.file.id,
-		undefined,
-		'bytes=100-',
+	const invalid = await runEdge(
+		getFileAsset(f.context(), f.file.id, undefined, 'bytes=100-'),
 	)
 	expect(invalid.range).toBe(false)
 	expect(read).not.toHaveBeenCalled()
@@ -529,7 +545,9 @@ test('an org opt-out suspends public links without replacing their tokens', asyn
 	const f = await fixture()
 	Object.assign(f.store, { publicLinkMatches: vi.fn(async () => true) })
 	const openLink = () =>
-		resolvePublicFileScope(f.env, 'file-owner', f.file.id, 'a'.repeat(64))
+		runEdge(
+			resolvePublicFileScope(f.env, 'file-owner', f.file.id, 'a'.repeat(64)),
+		)
 	const setRollout = (enabled: boolean) =>
 		setFeatureFlagOrgOverride(f.db, {
 			key: 'files-workspace',
@@ -626,15 +644,15 @@ test('a missing file or ancestor reads as not found, not as a permission denial'
 			id === orphan.id ? orphan : (null as unknown as FileMetadata),
 		)
 		await f.grant('file', f.hidden.id, ['file:read'])
-		const missing = getFile(f.context(), crypto.randomUUID())
+		const missing = runEdge(getFile(f.context(), crypto.randomUUID()))
 		await expect(missing).rejects.toThrow('File not found.')
 		await expect(missing).rejects.not.toThrow(genericDenial)
-		await expect(getFile(f.context(), orphan.id)).rejects.toThrow(
+		await expect(runEdge(getFile(f.context(), orphan.id))).rejects.toThrow(
 			'Parent page or directory not found.',
 		)
-		await expect(listFileDirectory(f.context(), orphan.id)).rejects.toThrow(
-			'Parent page or directory not found.',
-		)
+		await expect(
+			runEdge(listFileDirectory(f.context(), orphan.id)),
+		).rejects.toThrow('Parent page or directory not found.')
 		expect(f.store.read).not.toHaveBeenCalled()
 	} finally {
 		f.sqlite.close()
@@ -644,7 +662,9 @@ test('a missing file or ancestor reads as not found, not as a permission denial'
 test('file denials surface the authorizer message instead of a generic sentence', async () => {
 	const f = await fixture()
 	try {
-		await expect(getFile(f.context(), f.file.id)).rejects.toMatchObject({
+		await expect(
+			runEdge(getFile(f.context(), f.file.id)),
+		).rejects.toMatchObject({
 			name: 'AuthorizationError',
 			code: 'missing_permission',
 			message: expect.stringMatching(/^Missing file:read\. An org Owner /),
@@ -652,22 +672,26 @@ test('file denials surface the authorizer message instead of a generic sentence'
 		const directory = { ...f.file, accessMode: 'restricted' as const }
 		f.store.metadata.mockResolvedValue(directory)
 		await f.grant('org', f.owner, ['file:read'])
-		await expect(listFileDirectory(f.context(), directory.id)).rejects.toThrow(
+		await expect(
+			runEdge(listFileDirectory(f.context(), directory.id)),
+		).rejects.toThrow(
 			`Missing file:read on file "${directory.id}". An org Owner can grant it.`,
 		)
 		f.store.metadata.mockResolvedValue(f.file)
 		await f.grant('file', f.file.id, ['file:read'])
-		const write = writeFile(f.context(), {
-			file_id: f.file.id,
-			write_id: crypto.randomUUID(),
-			base_revision_id: f.file.revisionId,
-			content: 'unauthorized',
-		})
+		const write = runEdge(
+			writeFile(f.context(), {
+				file_id: f.file.id,
+				write_id: crypto.randomUUID(),
+				base_revision_id: f.file.revisionId,
+				content: 'unauthorized',
+			}),
+		)
 		await expect(write).rejects.toThrow(
 			`Missing file:write on file "${f.file.id}". An org Owner can grant it.`,
 		)
 		await expect(write).rejects.not.toThrow(genericDenial)
-		await expect(deleteFile(f.context(), f.file.id)).rejects.toThrow(
+		await expect(runEdge(deleteFile(f.context(), f.file.id))).rejects.toThrow(
 			`Missing file:delete on file "${f.file.id}". An org Owner can grant it.`,
 		)
 		expect(f.store.write).not.toHaveBeenCalled()
@@ -713,12 +737,14 @@ test('a profile denial names the profile grant the file operation lacks', async 
 			}),
 		}
 		await expect(
-			writeFile(scoped, {
-				file_id: f.file.id,
-				write_id: crypto.randomUUID(),
-				base_revision_id: f.file.revisionId,
-				content: 'no access',
-			}),
+			runEdge(
+				writeFile(scoped, {
+					file_id: f.file.id,
+					write_id: crypto.randomUUID(),
+					base_revision_id: f.file.revisionId,
+					content: 'no access',
+				}),
+			),
 		).rejects.toMatchObject({
 			code: 'profile_grant',
 			message: `Profile "file-reviewer" was not granted file:write on file "${f.file.id}". The person it acts for can grant it with accessGrant (resource_type "file", subject_type "profile", subject_id the profile id).`,

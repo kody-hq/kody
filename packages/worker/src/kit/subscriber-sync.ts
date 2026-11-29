@@ -1,10 +1,18 @@
+// effect-edge: scheduled subscriber synchronization is handed to Cloudflare waitUntil
 /**
  * Exist-only Kit subscriber sync. Never creates Kit subscribers from account
  * events. Account
  * lifecycle only adds/removes tags when the email already exists in Kit.
  */
 
-import { mapWithConcurrency } from '#worker/concurrency.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import {
+	d1,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 import { waitUntil } from 'cloudflare:workers'
 import { parseStripePlanName } from '#universal/plans.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
@@ -95,37 +103,31 @@ function isAbortError(error: unknown) {
 	)
 }
 
-async function kitFetch(
-	url: string,
-	init: RequestInit,
-	timeoutMs: number,
-): Promise<Response> {
-	try {
-		return await fetch(url, {
-			...init,
-			signal: AbortSignal.timeout(timeoutMs),
-		})
-	} catch (error) {
-		if (isAbortError(error)) {
-			throw new KitSyncError('Kit request timed out.', {
-				status: null,
-				kind: 'network',
-			})
-		}
-		throw new KitSyncError('Kit request failed.', {
-			status: null,
-			kind: 'network',
-		})
-	}
-}
+const kitFetch = (url: string, init: RequestInit, timeoutMs: number) =>
+	outbound(
+		'kit.fetch',
+		(signal) =>
+			fetch(url, {
+				...init,
+				signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
+			}),
+		{ timeout: timeoutMs },
+	).pipe(
+		Effect.mapError(
+			(error) =>
+				new KitSyncError(
+					error.reason === 'timeout' || isAbortError(error.cause)
+						? 'Kit request timed out.'
+						: 'Kit request failed.',
+					{ status: null, kind: 'network' },
+				),
+		),
+	)
 
-async function readKitJson(response: Response): Promise<KitJson | null> {
-	try {
-		return (await response.json()) as KitJson
-	} catch {
-		return null
-	}
-}
+const readKitJson = (response: Response) =>
+	outbound('kit.readJson', () => response.json() as Promise<KitJson>, {
+		timeout: KIT_SYNC_REQUEST_TIMEOUT_MS,
+	}).pipe(Effect.orElseSucceed(() => null))
 
 function kitErrorMessage(payload: KitJson | null, fallback: string) {
 	const first = payload?.errors?.[0]
@@ -136,18 +138,20 @@ function classifyHttpKind(status: number): 'client' | 'server' {
 	return status >= 500 ? 'server' : 'client'
 }
 
-function throwIfKitFailed(
+function checkKitResponse(
 	response: Response,
 	payload: KitJson | null,
 	fallback: string,
 ) {
-	if (response.ok) return
-	throw new KitSyncError(
-		kitErrorMessage(payload, `${fallback} (${response.status}).`),
-		{
-			status: response.status,
-			kind: classifyHttpKind(response.status),
-		},
+	if (response.ok) return Effect.void
+	return Effect.fail(
+		new KitSyncError(
+			kitErrorMessage(payload, `${fallback} (${response.status}).`),
+			{
+				status: response.status,
+				kind: classifyHttpKind(response.status),
+			},
+		),
 	)
 }
 
@@ -182,41 +186,39 @@ export function desiredKitTagKeys(
 	return keys
 }
 
-async function lookupKitSubscriberId(input: {
-	apiKey: string
-	email: string
-	timeoutMs: number
-}): Promise<number | null> {
-	const response = await kitFetch(
-		`${KIT_API_BASE_URL}/subscribers?email_address=${encodeURIComponent(input.email)}`,
-		{ method: 'GET', headers: kitHeaders(input.apiKey) },
-		input.timeoutMs,
-	)
-	const payload = await readKitJson(response)
-	throwIfKitFailed(response, payload, 'Kit subscriber lookup failed')
-	const existing = payload?.subscribers?.find(
-		(subscriber) => typeof subscriber.id === 'number',
-	)
-	return typeof existing?.id === 'number' ? existing.id : null
-}
+const lookupKitSubscriberId = Effect.fn('kit.lookupKitSubscriberId')(
+	function* (input: { apiKey: string; email: string; timeoutMs: number }) {
+		const response = yield* kitFetch(
+			`${KIT_API_BASE_URL}/subscribers?email_address=${encodeURIComponent(input.email)}`,
+			{ method: 'GET', headers: kitHeaders(input.apiKey) },
+			input.timeoutMs,
+		)
+		const payload = yield* readKitJson(response)
+		yield* checkKitResponse(response, payload, 'Kit subscriber lookup failed')
+		const existing = payload?.subscribers?.find(
+			(subscriber) => typeof subscriber.id === 'number',
+		)
+		return typeof existing?.id === 'number' ? existing.id : null
+	},
+)
 
-async function listKitTagsByName(input: {
+const listKitTagsByName = Effect.fn('kit.listKitTagsByName')(function* (input: {
 	apiKey: string
 	timeoutMs: number
-}): Promise<Map<string, number>> {
+}) {
 	const byName = new Map<string, number>()
 	let after: string | null = null
 	for (let page = 0; page < 10; page += 1) {
 		const url = new URL(`${KIT_API_BASE_URL}/tags`)
 		url.searchParams.set('per_page', '50')
 		if (after) url.searchParams.set('after', after)
-		const response = await kitFetch(
+		const response = yield* kitFetch(
 			url.toString(),
 			{ method: 'GET', headers: kitHeaders(input.apiKey) },
 			input.timeoutMs,
 		)
-		const payload = await readKitJson(response)
-		throwIfKitFailed(response, payload, 'Kit tag list failed')
+		const payload = yield* readKitJson(response)
+		yield* checkKitResponse(response, payload, 'Kit tag list failed')
 		const tags = payload?.tags ?? []
 		for (const tag of tags) {
 			if (typeof tag.id === 'number' && typeof tag.name === 'string') {
@@ -229,15 +231,15 @@ async function listKitTagsByName(input: {
 		if (!after) break
 	}
 	return byName
-}
+})
 
-async function addKitTag(input: {
+const addKitTag = Effect.fn('kit.addKitTag')(function* (input: {
 	apiKey: string
 	email: string
 	tagId: number
 	timeoutMs: number
 }) {
-	const response = await kitFetch(
+	const response = yield* kitFetch(
 		`${KIT_API_BASE_URL}/tags/${input.tagId}/subscribers`,
 		{
 			method: 'POST',
@@ -246,39 +248,42 @@ async function addKitTag(input: {
 		},
 		input.timeoutMs,
 	)
-	const payload = await readKitJson(response)
-	throwIfKitFailed(response, payload, 'Kit tag add failed')
-}
+	const payload = yield* readKitJson(response)
+	yield* checkKitResponse(response, payload, 'Kit tag add failed')
+})
 
-async function removeKitTag(input: {
+const removeKitTag = Effect.fn('kit.removeKitTag')(function* (input: {
 	apiKey: string
 	subscriberId: number
 	tagId: number
 	timeoutMs: number
 }) {
-	const response = await kitFetch(
+	const response = yield* kitFetch(
 		`${KIT_API_BASE_URL}/subscribers/${input.subscriberId}/tags/${input.tagId}`,
 		{ method: 'DELETE', headers: kitHeaders(input.apiKey) },
 		input.timeoutMs,
 	)
 	if (response.status === 404) return
-	const payload = await readKitJson(response)
-	throwIfKitFailed(response, payload, 'Kit tag remove failed')
-}
+	const payload = yield* readKitJson(response)
+	yield* checkKitResponse(response, payload, 'Kit tag remove failed')
+})
 
-export async function syncExistingKitSubscriber(input: {
+export const syncExistingKitSubscriber = Effect.fn(
+	'kit.syncExistingKitSubscriber',
+)(function* (input: {
 	apiKey: string
 	email: string
 	facts: KitSubscriberFacts
 	signedUpTagId?: number
 	timeoutMs?: number
 	tagNames?: Map<string, number>
-}): Promise<
+}): Effect.fn.Return<
 	| { synced: true; subscriberId: number }
-	| { synced: false; reason: 'not_found' }
+	| { synced: false; reason: 'not_found' },
+	KitSyncError
 > {
 	const timeoutMs = input.timeoutMs ?? KIT_SYNC_REQUEST_TIMEOUT_MS
-	const subscriberId = await lookupKitSubscriberId({
+	const subscriberId = yield* lookupKitSubscriberId({
 		apiKey: input.apiKey,
 		email: input.email,
 		timeoutMs,
@@ -289,7 +294,7 @@ export async function syncExistingKitSubscriber(input: {
 
 	const tagNames =
 		input.tagNames ??
-		(await listKitTagsByName({
+		(yield* listKitTagsByName({
 			apiKey: input.apiKey,
 			timeoutMs,
 		}))
@@ -313,7 +318,7 @@ export async function syncExistingKitSubscriber(input: {
 			continue
 		}
 		if (desired.has(key)) {
-			await addKitTag({
+			yield* addKitTag({
 				apiKey: input.apiKey,
 				email: input.email,
 				tagId,
@@ -322,7 +327,7 @@ export async function syncExistingKitSubscriber(input: {
 			continue
 		}
 		if (paidKeys.includes(key)) {
-			await removeKitTag({
+			yield* removeKitTag({
 				apiKey: input.apiKey,
 				subscriberId,
 				tagId,
@@ -332,40 +337,44 @@ export async function syncExistingKitSubscriber(input: {
 	}
 
 	return { synced: true, subscriberId }
-}
+})
 
 export function resolveKitApiKey(env: Pick<Env, 'KIT_API_KEY'>): string | null {
 	const apiKey = env.KIT_API_KEY?.trim()
 	return apiKey || null
 }
 
-export async function maybeSyncKitSubscriber(input: {
-	env: Pick<Env, 'KIT_API_KEY' | 'KIT_SIGNED_UP_TAG_ID'>
-	email: string
-	facts: KitSubscriberFacts
-	tagNames?: Map<string, number>
-}): Promise<void> {
-	const apiKey = resolveKitApiKey(input.env)
-	if (!apiKey) return
-	const tagId = resolveKitSignedUpTagId(input.env.KIT_SIGNED_UP_TAG_ID)
-	if (tagId === null) {
-		console.warn(
-			'Skipping Kit subscriber sync: KIT_SIGNED_UP_TAG_ID is invalid.',
-		)
-		return
-	}
-	try {
-		await syncExistingKitSubscriber({
+export const maybeSyncKitSubscriber = Effect.fn('kit.maybeSyncKitSubscriber')(
+	function* (input: {
+		env: Pick<Env, 'KIT_API_KEY' | 'KIT_SIGNED_UP_TAG_ID'>
+		email: string
+		facts: KitSubscriberFacts
+		tagNames?: Map<string, number>
+	}) {
+		const apiKey = resolveKitApiKey(input.env)
+		if (!apiKey) return
+		const tagId = resolveKitSignedUpTagId(input.env.KIT_SIGNED_UP_TAG_ID)
+		if (tagId === null) {
+			console.warn(
+				'Skipping Kit subscriber sync: KIT_SIGNED_UP_TAG_ID is invalid.',
+			)
+			return
+		}
+		yield* syncExistingKitSubscriber({
 			apiKey,
 			email: input.email,
 			facts: input.facts,
 			signedUpTagId: tagId,
 			tagNames: input.tagNames,
-		})
-	} catch (error) {
-		console.warn('Failed to sync Kit subscriber:', error)
-	}
-}
+		}).pipe(
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					console.warn('Failed to sync Kit subscriber:', error)
+				}),
+			),
+		)
+	},
+)
 
 type KitUserRow = {
 	email: string
@@ -375,44 +384,50 @@ type KitUserRow = {
 	stripe_plan: string | null
 }
 
-export async function maybeSyncKitSubscriberForUser(input: {
+export const maybeSyncKitSubscriberForUser = Effect.fn(
+	'kit.maybeSyncKitSubscriberForUser',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'KIT_API_KEY' | 'KIT_SIGNED_UP_TAG_ID'>
 	email?: string | null
 	stableUserId?: string | null
 	tagNames?: Map<string, number>
-}): Promise<void> {
+}) {
 	const email = input.email?.trim()
 	const stableUserId = input.stableUserId?.trim()
 	if (!email && !stableUserId) return
 	const row = email
-		? await input.env.APP_DB.prepare(
-				`SELECT u.email, u.email_verified_at, u.first_mcp_connected_at,
+		? yield* d1('kit.loadUserByEmail', () =>
+				input.env.APP_DB.prepare(
+					`SELECT u.email, u.email_verified_at, u.first_mcp_connected_at,
 				        u.first_saved_package_at, o.stripe_plan
 				 FROM users u
 				 LEFT JOIN orgs o ON o.id = COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id)${andLiveDeletedAtSql('o')}
 				 WHERE u.email = ? AND u.deleting_at IS NULL
 				 ${andLiveDeletedAtSql('u')} LIMIT 1`,
-			)
-				.bind(email)
-				.first<KitUserRow>()
-		: await input.env.APP_DB.prepare(
-				`SELECT u.email, u.email_verified_at, u.first_mcp_connected_at,
+				)
+					.bind(email)
+					.first<KitUserRow>(),
+			).pipe(Effect.mapError(outboundCause))
+		: yield* d1('kit.loadUserByStableId', () =>
+				input.env.APP_DB.prepare(
+					`SELECT u.email, u.email_verified_at, u.first_mcp_connected_at,
 				        u.first_saved_package_at, o.stripe_plan
 				 FROM users u
 				 LEFT JOIN orgs o ON o.id = COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id)${andLiveDeletedAtSql('o')}
 				 WHERE u.stable_user_id = ? AND u.deleting_at IS NULL
 				 ${andLiveDeletedAtSql('u')} LIMIT 1`,
-			)
-				.bind(stableUserId)
-				.first<KitUserRow>()
+				)
+					.bind(stableUserId)
+					.first<KitUserRow>(),
+			).pipe(Effect.mapError(outboundCause))
 	if (!row?.email) return
-	await maybeSyncKitSubscriber({
+	yield* maybeSyncKitSubscriber({
 		env: input.env,
 		email: row.email,
 		facts: kitFactsFromUserRow(row),
 		tagNames: input.tagNames,
 	})
-}
+})
 
 export function scheduleKitSubscriberSync(input: {
 	env: Pick<Env, 'APP_DB' | 'KIT_API_KEY' | 'KIT_SIGNED_UP_TAG_ID'>
@@ -421,9 +436,15 @@ export function scheduleKitSubscriberSync(input: {
 }) {
 	if (!resolveKitApiKey(input.env)) return
 	waitUntil(
-		maybeSyncKitSubscriberForUser(input).catch((error) => {
-			console.warn('Failed to sync Kit subscriber:', error)
-		}),
+		runEdge(
+			maybeSyncKitSubscriberForUser(input).pipe(
+				Effect.catch((error) =>
+					Effect.sync(() => {
+						console.warn('Failed to sync Kit subscriber:', error)
+					}),
+				),
+			),
+		),
 	)
 }
 
@@ -431,22 +452,24 @@ export type KitSubscriberReconcileResult =
 	| { status: 'skipped'; reason: 'no_api_key' }
 	| { status: 'synced'; considered: number; tagged: number }
 
-export async function reconcileKitSubscribers(input: {
-	env: Env
-	now?: Date
-}): Promise<KitSubscriberReconcileResult> {
-	const apiKey = resolveKitApiKey(input.env)
-	if (!apiKey) return { status: 'skipped', reason: 'no_api_key' }
-	const tagId = resolveKitSignedUpTagId(input.env.KIT_SIGNED_UP_TAG_ID)
-	if (tagId === null) {
-		console.warn(
-			'Skipping Kit subscriber reconcile: KIT_SIGNED_UP_TAG_ID is invalid.',
-		)
-		return { status: 'skipped', reason: 'no_api_key' }
-	}
+export const reconcileKitSubscribers = Effect.fn('kit.reconcileKitSubscribers')(
+	function* (input: {
+		env: Env
+		now?: Date
+	}): Effect.fn.Return<KitSubscriberReconcileResult, unknown> {
+		const apiKey = resolveKitApiKey(input.env)
+		if (!apiKey) return { status: 'skipped', reason: 'no_api_key' }
+		const tagId = resolveKitSignedUpTagId(input.env.KIT_SIGNED_UP_TAG_ID)
+		if (tagId === null) {
+			console.warn(
+				'Skipping Kit subscriber reconcile: KIT_SIGNED_UP_TAG_ID is invalid.',
+			)
+			return { status: 'skipped', reason: 'no_api_key' }
+		}
 
-	const users = await input.env.APP_DB.prepare(
-		`SELECT u.email, u.email_verified_at, u.first_mcp_connected_at,
+		const users = yield* d1('kit.listReconcileUsers', () =>
+			input.env.APP_DB.prepare(
+				`SELECT u.email, u.email_verified_at, u.first_mcp_connected_at,
 		        u.first_saved_package_at, o.stripe_plan
 		 FROM users u
 		 LEFT JOIN orgs o ON o.id = COALESCE(NULLIF(TRIM(u.personal_org_id), ''), u.stable_user_id)${andLiveDeletedAtSql('o')}
@@ -454,40 +477,48 @@ export async function reconcileKitSubscribers(input: {
 		   AND u.email IS NOT NULL${andLiveDeletedAtSql('u')}
 		 ORDER BY u.updated_at DESC
 		 LIMIT ?`,
-	)
-		.bind(kitSubscriberSyncSweepLimit)
-		.all<KitUserRow>()
+			)
+				.bind(kitSubscriberSyncSweepLimit)
+				.all<KitUserRow>(),
+		).pipe(Effect.mapError(outboundCause))
 
-	const rows = users.results ?? []
-	if (rows.length === 0) {
-		return { status: 'synced', considered: 0, tagged: 0 }
-	}
+		const rows = users.results ?? []
+		if (rows.length === 0) {
+			return { status: 'synced', considered: 0, tagged: 0 }
+		}
 
-	let tagNames: Map<string, number>
-	try {
-		tagNames = await listKitTagsByName({
-			apiKey,
-			timeoutMs: KIT_SYNC_REQUEST_TIMEOUT_MS,
-		})
-	} catch (error) {
-		console.warn('Failed to list Kit tags for reconcile:', error)
-		return { status: 'synced', considered: 0, tagged: 0 }
-	}
+		const tags = yield* Effect.result(
+			listKitTagsByName({
+				apiKey,
+				timeoutMs: KIT_SYNC_REQUEST_TIMEOUT_MS,
+			}),
+		)
+		if (Result.isFailure(tags)) {
+			console.warn('Failed to list Kit tags for reconcile:', tags.failure)
+			return { status: 'synced', considered: 0, tagged: 0 }
+		}
 
-	let tagged = 0
-	await mapWithConcurrency(rows, kitSyncConcurrency, async (row) => {
-		try {
-			const result = await syncExistingKitSubscriber({
+		let tagged = 0
+		const reconcile = (row: KitUserRow) =>
+			syncExistingKitSubscriber({
 				apiKey,
 				email: row.email,
 				facts: kitFactsFromUserRow(row),
 				signedUpTagId: tagId,
-				tagNames,
-			})
-			if (result.synced) tagged += 1
-		} catch (error) {
-			console.warn('Failed to reconcile Kit subscriber:', error)
-		}
-	})
-	return { status: 'synced', considered: rows.length, tagged }
-}
+				tagNames: tags.success,
+			}).pipe(
+				Effect.match({
+					onSuccess: (result) => {
+						if (result.synced) tagged += 1
+					},
+					onFailure: (error) =>
+						console.warn('Failed to reconcile Kit subscriber:', error),
+				}),
+			)
+		yield* Effect.forEach(rows, reconcile, {
+			concurrency: kitSyncConcurrency,
+			discard: true,
+		})
+		return { status: 'synced', considered: rows.length, tagged }
+	},
+)

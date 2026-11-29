@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { env } from 'cloudflare:workers'
 import { expect, test } from 'vitest'
@@ -45,7 +46,7 @@ function catalogSessionRow(
 }
 
 async function setup() {
-	await ensureUserStorageBucketsTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureUserStorageBucketsTestSchema(env.APP_DB))
 	resetIsolateState()
 	const pending: Array<Promise<unknown>> = []
 	const waitUntil = (promise: Promise<unknown>) => {
@@ -60,10 +61,12 @@ async function setup() {
 			kind: Parameters<typeof registerStorageBucket>[0]['kind'],
 		) => registerStorageBucket({ env, userId, storageId, kind, waitUntil }),
 		estimates: (userId: string) =>
-			listUserStorageBucketEstimates({
-				env,
-				userId: ownerIdFromStored(userId),
-			}),
+			Effect.runPromise(
+				listUserStorageBucketEstimates({
+					env,
+					userId: ownerIdFromStored(userId),
+				}),
+			),
 	}
 }
 
@@ -80,7 +83,7 @@ test('registerStorageBucket upserts and list helpers scope correctly on real D1'
 	await flush()
 
 	await expect(
-		listUserStorageBucketIds({ env, userId: userA }),
+		Effect.runPromise(listUserStorageBucketIds({ env, userId: userA })),
 	).resolves.toEqual([bucketA])
 	await expect(estimates(userA)).resolves.toEqual(
 		[
@@ -89,10 +92,12 @@ test('registerStorageBucket upserts and list helpers scope correctly on real D1'
 		].sort((left, right) => left.storageId.localeCompare(right.storageId)),
 	)
 	await expect(
-		listUserStorageBucketIds({ env, userId: userB }),
+		Effect.runPromise(listUserStorageBucketIds({ env, userId: userB })),
 	).resolves.toEqual([bucketB])
 
-	const platform = await listPlatformStorageBuckets({ db: env.APP_DB })
+	const platform = await Effect.runPromise(
+		listPlatformStorageBuckets({ db: env.APP_DB }),
+	)
 	expect(platform).toEqual(
 		expect.arrayContaining([
 			{ userId: userA, storageId: bucketA },
@@ -106,7 +111,7 @@ test('registerStorageBucket upserts and list helpers scope correctly on real D1'
 })
 
 test('missing repo-session inventory reconciliation registers only active sessions', async () => {
-	await ensureUserStorageBucketsTestSchema(env.APP_DB)
+	await Effect.runPromise(ensureUserStorageBucketsTestSchema(env.APP_DB))
 	const userId = ownerIdFromStored(`usb-reconcile-${crypto.randomUUID()}`)
 	const activeSession = `rs-active-${crypto.randomUUID()}`
 	const discardedSession = `rs-discarded-${crypto.randomUUID()}`
@@ -137,13 +142,17 @@ test('missing repo-session inventory reconciliation registers only active sessio
 		.bind(userId, `repo-session:${registeredSession}`)
 		.run()
 
-	const inserted = await registerMissingRepoSessionStorageBuckets({
-		db: env.APP_DB,
-		env,
-	})
+	const inserted = await Effect.runPromise(
+		registerMissingRepoSessionStorageBuckets({
+			db: env.APP_DB,
+			env,
+		}),
+	)
 	expect(inserted).toBeGreaterThanOrEqual(1)
 
-	const estimates = await listUserStorageBucketEstimates({ env, userId })
+	const estimates = await Effect.runPromise(
+		listUserStorageBucketEstimates({ env, userId }),
+	)
 	const bytesById = new Map(
 		estimates.map((row) => [row.storageId, row.estimatedBytes]),
 	)
@@ -151,8 +160,12 @@ test('missing repo-session inventory reconciliation registers only active sessio
 	expect(bytesById.has(`repo-session:${discardedSession}`)).toBe(false)
 	expect(bytesById.get(`repo-session:${registeredSession}`)).toBe(42)
 
-	await registerMissingRepoSessionStorageBuckets({ db: env.APP_DB, env })
-	const after = await listUserStorageBucketEstimates({ env, userId })
+	await Effect.runPromise(
+		registerMissingRepoSessionStorageBuckets({ db: env.APP_DB, env }),
+	)
+	const after = await Effect.runPromise(
+		listUserStorageBucketEstimates({ env, userId }),
+	)
 	expect(after.length).toBe(estimates.length)
 
 	for (const sessionId of [

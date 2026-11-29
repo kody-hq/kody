@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 /**
  * Enablement leak tests (credentials plan v4, PR 7b). Real boundaries: a
@@ -434,44 +435,50 @@ async function setup() {
 		// Email subscriptions are not turned on by enablementEnable. These tests
 		// insert the member sender rule the enabler would approve.
 		if (kind === 'subscription' && name === emailTopic) {
-			return insertEnablement({
+			return Effect.runPromise(
+				insertEnablement({
+					db,
+					enablement: {
+						orgId,
+						packageId: 'pkg-shared',
+						triggerKind: 'subscription',
+						triggerName: name,
+						instanceId: 'pkg-shared',
+						enablerUserId: people[person].userId,
+						origin: 'enabled',
+						senderKind: 'member',
+						senderValue: people[person].userId,
+					},
+				}),
+			)
+		}
+		return Effect.runPromise(
+			enableTriggerForCaller({
+				env,
+				baseUrl: 'https://kody.example',
+				request: await sessionFor(person, scopes),
+				packageIdOrKodyId: 'pkg-shared',
+				kind,
+				name,
+			}),
+		)
+	}
+
+	const enableWebhook = async (person: Person, endpointId: string) =>
+		await Effect.runPromise(
+			insertEnablement({
 				db,
 				enablement: {
 					orgId,
 					packageId: 'pkg-shared',
-					triggerKind: 'subscription',
-					triggerName: name,
-					instanceId: 'pkg-shared',
+					triggerKind: 'webhook',
+					triggerName: 'incoming',
+					instanceId: endpointId,
 					enablerUserId: people[person].userId,
 					origin: 'enabled',
-					senderKind: 'member',
-					senderValue: people[person].userId,
 				},
-			})
-		}
-		return enableTriggerForCaller({
-			env,
-			baseUrl: 'https://kody.example',
-			request: await sessionFor(person, scopes),
-			packageIdOrKodyId: 'pkg-shared',
-			kind,
-			name,
-		})
-	}
-
-	const enableWebhook = async (person: Person, endpointId: string) =>
-		await insertEnablement({
-			db,
-			enablement: {
-				orgId,
-				packageId: 'pkg-shared',
-				triggerKind: 'webhook',
-				triggerName: 'incoming',
-				instanceId: endpointId,
-				enablerUserId: people[person].userId,
-				origin: 'enabled',
-			},
-		})
+			}),
+		)
 
 	const sendEmail = (from: string, authResults = dmarcPass) =>
 		dispatchInboundEmailSubscriptionEvents({
@@ -537,7 +544,7 @@ async function setup() {
 	}
 
 	const enablement = async (id: string) => {
-		const record = await getEnablementById({ db, orgId, id })
+		const record = await Effect.runPromise(getEnablementById({ db, orgId, id }))
 		if (!record) throw new Error(`Missing enablement ${id}.`)
 		return record
 	}
@@ -1029,12 +1036,14 @@ test("a member's cron job runs as its enabler and cannot use an org credential t
 	expect(beas.instanceId).toBe(jobId)
 
 	const runTick = async () => {
-		const plan = await planEnablementRuns({
-			env: t.env,
-			orgId: t.orgId,
-			packageId: 'pkg-shared',
-			trigger: { kind: 'cron', instanceId: jobId },
-		})
+		const plan = await Effect.runPromise(
+			planEnablementRuns({
+				env: t.env,
+				orgId: t.orgId,
+				packageId: 'pkg-shared',
+				trigger: { kind: 'cron', instanceId: jobId },
+			}),
+		)
 		const outcomes = []
 		for (const run of plan.runs) {
 			const request = deriveRequestContext({
@@ -1083,12 +1092,14 @@ test('a cron job turned on through a scoped credential never exceeds those scope
 	const cys = await t.enable('cy', 'cron', jobName, ['package:execute'])
 	expect(cys.enablerScopes).toEqual(['package:execute'])
 	const jobId = buildPackageJobId('pkg-shared', jobName)
-	const plan = await planEnablementRuns({
-		env: t.env,
-		orgId: t.orgId,
-		packageId: 'pkg-shared',
-		trigger: { kind: 'cron', instanceId: jobId },
-	})
+	const plan = await Effect.runPromise(
+		planEnablementRuns({
+			env: t.env,
+			orgId: t.orgId,
+			packageId: 'pkg-shared',
+			trigger: { kind: 'cron', instanceId: jobId },
+		}),
+	)
 	expect(plan.runs.map((run) => run.scopes)).toEqual([['package:execute']])
 	const [run] = plan.runs
 	const request = deriveRequestContext({
@@ -1116,25 +1127,29 @@ test('a credential without package:execute cannot turn a trigger on, and a store
 		permission: 'package:execute',
 	})
 	const jobId = buildPackageJobId('pkg-shared', jobName)
-	const stored = await insertEnablement({
-		db: t.db,
-		enablement: {
+	const stored = await Effect.runPromise(
+		insertEnablement({
+			db: t.db,
+			enablement: {
+				orgId: t.orgId,
+				packageId: 'pkg-shared',
+				triggerKind: 'cron',
+				triggerName: jobName,
+				instanceId: jobId,
+				enablerUserId: t.people.cy.userId,
+				enablerScopes: ['secret:use'],
+				origin: 'enabled',
+			},
+		}),
+	)
+	const plan = await Effect.runPromise(
+		planEnablementRuns({
+			env: t.env,
 			orgId: t.orgId,
 			packageId: 'pkg-shared',
-			triggerKind: 'cron',
-			triggerName: jobName,
-			instanceId: jobId,
-			enablerUserId: t.people.cy.userId,
-			enablerScopes: ['secret:use'],
-			origin: 'enabled',
-		},
-	})
-	const plan = await planEnablementRuns({
-		env: t.env,
-		orgId: t.orgId,
-		packageId: 'pkg-shared',
-		trigger: { kind: 'cron', instanceId: jobId },
-	})
+			trigger: { kind: 'cron', instanceId: jobId },
+		}),
+	)
 	expect(plan.runs).toEqual([])
 	await expect(t.enablement(stored.id)).resolves.toMatchObject({
 		state: 'paused',
@@ -1351,34 +1366,38 @@ test('team member mail runs packages they can execute, including any_authenticat
 	await insertPackage('pkg-locked')
 	await t.grant(t.people.bea.userId, 'package', 'pkg-open')
 	await t.enable('bea', 'subscription', emailTopic)
-	await insertEnablement({
-		db: t.db,
-		enablement: {
-			orgId: t.orgId,
-			packageId: 'pkg-open',
-			triggerKind: 'subscription',
-			triggerName: emailTopic,
-			instanceId: 'pkg-open',
-			enablerUserId: t.people.bea.userId,
-			origin: 'enabled',
-			senderKind: 'any_authenticated',
-			senderValue: null,
-		},
-	})
-	await insertEnablement({
-		db: t.db,
-		enablement: {
-			orgId: t.orgId,
-			packageId: 'pkg-locked',
-			triggerKind: 'subscription',
-			triggerName: emailTopic,
-			instanceId: 'pkg-locked',
-			enablerUserId: t.people.bea.userId,
-			origin: 'enabled',
-			senderKind: 'member',
-			senderValue: t.people.bea.userId,
-		},
-	})
+	await Effect.runPromise(
+		insertEnablement({
+			db: t.db,
+			enablement: {
+				orgId: t.orgId,
+				packageId: 'pkg-open',
+				triggerKind: 'subscription',
+				triggerName: emailTopic,
+				instanceId: 'pkg-open',
+				enablerUserId: t.people.bea.userId,
+				origin: 'enabled',
+				senderKind: 'any_authenticated',
+				senderValue: null,
+			},
+		}),
+	)
+	await Effect.runPromise(
+		insertEnablement({
+			db: t.db,
+			enablement: {
+				orgId: t.orgId,
+				packageId: 'pkg-locked',
+				triggerKind: 'subscription',
+				triggerName: emailTopic,
+				instanceId: 'pkg-locked',
+				enablerUserId: t.people.bea.userId,
+				origin: 'enabled',
+				senderKind: 'member',
+				senderValue: t.people.bea.userId,
+			},
+		}),
+	)
 	t.setPackageCode(async () => null)
 
 	await t.sendEmail('bea@acme.example')
@@ -1408,15 +1427,17 @@ test('turning a trigger on again keeps one enablement per person', async () => {
 	expect((await t.enable('cy', 'cron', jobName)).id).not.toBe(beasCron.id)
 
 	consoleInfo.mockImplementation(() => {})
-	const plan = await planEnablementRuns({
-		env: t.env,
-		orgId: t.orgId,
-		packageId: 'pkg-shared',
-		trigger: {
-			kind: 'cron',
-			instanceId: buildPackageJobId('pkg-shared', jobName),
-		},
-	})
+	const plan = await Effect.runPromise(
+		planEnablementRuns({
+			env: t.env,
+			orgId: t.orgId,
+			packageId: 'pkg-shared',
+			trigger: {
+				kind: 'cron',
+				instanceId: buildPackageJobId('pkg-shared', jobName),
+			},
+		}),
+	)
 	expect(plan.runs.map((run) => String(run.enabler.userId)).sort()).toEqual(
 		[t.people.bea.userId, t.people.cy.userId].map(String).sort(),
 	)
@@ -1519,14 +1540,16 @@ test('enablementEnable refuses inbound email and points at Approve', async () =>
 		},
 	})
 	const refuse = (name: string) =>
-		enableTriggerForCaller({
-			env: t.env,
-			baseUrl: 'https://kody.example',
-			request,
-			packageIdOrKodyId: 'pkg-shared',
-			kind: 'subscription',
-			name,
-		}).then(
+		Effect.runPromise(
+			enableTriggerForCaller({
+				env: t.env,
+				baseUrl: 'https://kody.example',
+				request,
+				packageIdOrKodyId: 'pkg-shared',
+				kind: 'subscription',
+				name,
+			}),
+		).then(
 			() => null,
 			(error: unknown) => error,
 		)
@@ -1582,20 +1605,24 @@ test('a webhook enablement that loses the one-live race is webhook_other_enabler
 			instanceId: 'endpoint-race',
 			enablementId: id,
 			statement,
-			prepareStatements: async () => [],
+			prepareStatements: () => Effect.succeed([]),
 		}
 	}
 	await expect(
-		runNewEnablementPlans({
-			db: t.db,
-			plans: [planFor(buildInsertWebhookEnablementStatement)],
-		}),
+		Effect.runPromise(
+			runNewEnablementPlans({
+				db: t.db,
+				plans: [planFor(buildInsertWebhookEnablementStatement)],
+			}),
+		),
 	).rejects.toMatchObject({ code: 'webhook_other_enabler' })
 	await expect(
-		runNewEnablementPlans({
-			db: t.db,
-			plans: [planFor(buildInsertEnablementStatement)],
-		}),
+		Effect.runPromise(
+			runNewEnablementPlans({
+				db: t.db,
+				plans: [planFor(buildInsertEnablementStatement)],
+			}),
+		),
 	).rejects.toMatchObject({ code: 'webhook_other_enabler' })
 	const live = await t.db
 		.prepare(
@@ -1646,20 +1673,22 @@ test('mail from a non-member does not fall back to the next live Owner', async (
 		)
 		.bind(t.orgId, deeId, '2026-10-12T00:00:00.000Z')
 		.run()
-	await insertEnablement({
-		db: t.db,
-		enablement: {
-			orgId: t.orgId,
-			packageId: 'pkg-shared',
-			triggerKind: 'subscription',
-			triggerName: emailTopic,
-			instanceId: 'pkg-shared',
-			enablerUserId: deeId,
-			origin: 'enabled',
-			senderKind: 'member',
-			senderValue: deeId,
-		},
-	})
+	await Effect.runPromise(
+		insertEnablement({
+			db: t.db,
+			enablement: {
+				orgId: t.orgId,
+				packageId: 'pkg-shared',
+				triggerKind: 'subscription',
+				triggerName: emailTopic,
+				instanceId: 'pkg-shared',
+				enablerUserId: deeId,
+				origin: 'enabled',
+				senderKind: 'member',
+				senderValue: deeId,
+			},
+		}),
+	)
 	await t.db
 		.prepare(`UPDATE users SET suspended_at = ? WHERE stable_user_id = ?`)
 		.bind(now, t.people.owner.userId)
@@ -1730,12 +1759,14 @@ test('a member cannot make themselves Owner through a job or webhook in a packag
 	const jobId = buildPackageJobId('pkg-shared', jobName)
 	const orgBinding = { org: { id: t.orgId, slug: 'quillworks' } }
 	const tick = async () => {
-		const plan = await planEnablementRuns({
-			env: t.env,
-			orgId: t.orgId,
-			packageId: 'pkg-shared',
-			trigger: { kind: 'cron', instanceId: jobId },
-		})
+		const plan = await Effect.runPromise(
+			planEnablementRuns({
+				env: t.env,
+				orgId: t.orgId,
+				packageId: 'pkg-shared',
+				trigger: { kind: 'cron', instanceId: jobId },
+			}),
+		)
 		return await Promise.all(
 			plan.runs.map((run) => {
 				const callerContext = createMcpCallerContext({
@@ -1888,12 +1919,14 @@ test("an Owner's job, webhook, and email handler cannot change roles, and reach 
 	await t.sendEmail('owner@acme.example')
 	await t.deliverWebhook('endpoint-owner')
 	const jobId = buildPackageJobId('pkg-shared', jobName)
-	const plan = await planEnablementRuns({
-		env: t.env,
-		orgId: t.orgId,
-		packageId: 'pkg-shared',
-		trigger: { kind: 'cron', instanceId: jobId },
-	})
+	const plan = await Effect.runPromise(
+		planEnablementRuns({
+			env: t.env,
+			orgId: t.orgId,
+			packageId: 'pkg-shared',
+			trigger: { kind: 'cron', instanceId: jobId },
+		}),
+	)
 	expect(plan.runs).toHaveLength(1)
 	await tryAll(
 		createMcpCallerContext({

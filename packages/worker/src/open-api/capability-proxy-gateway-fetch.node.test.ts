@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -14,7 +16,9 @@ const executeGatewayFetch = vi.hoisted(() => vi.fn())
 
 vi.mock('./capability-proxy-package-grants.ts', () => ({
 	authorizeLocalExecutePackageBinding: (...args: Array<unknown>) =>
-		authorizeLocalExecutePackageBinding(...args),
+		legacy('test.authorizeLocalExecutePackageBinding', () =>
+			authorizeLocalExecutePackageBinding(...args),
+		),
 }))
 
 vi.mock('#mcp/fetch-gateway.ts', () => ({
@@ -99,30 +103,32 @@ test('runCapabilityProxyGatewayFetch verifies package stamp but does not grant s
 		},
 	)
 
-	const result = await runCapabilityProxyGatewayFetch({
-		ctx: {
-			env: { APP_DB: {} },
-			callerContext: {
-				baseUrl: 'https://heykody.dev',
-				user: {
-					userId: ownerIdFromStored('user-1'),
-					email: 'user@example.com',
+	const result = await runEdge(
+		runCapabilityProxyGatewayFetch({
+			ctx: {
+				env: { APP_DB: {} },
+				callerContext: {
+					baseUrl: 'https://heykody.dev',
+					user: {
+						userId: ownerIdFromStored('user-1'),
+						email: 'user@example.com',
+					},
+					storageContext: null,
 				},
-				storageContext: null,
-			},
-		} as never,
-		args: [
-			{
-				packageId: 'pkg-owned',
-				request: {
-					url: 'https://api.usefathom.com/v1/sites',
-					headers: {
-						authorization: 'Bearer {{secret:demoToken|scope=user}}',
+			} as never,
+			args: [
+				{
+					packageId: 'pkg-owned',
+					request: {
+						url: 'https://api.usefathom.com/v1/sites',
+						headers: {
+							authorization: 'Bearer {{secret:demoToken|scope=user}}',
+						},
 					},
 				},
-			},
-		],
-	})
+			],
+		}),
+	)
 
 	expect(authorizeLocalExecutePackageBinding).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -153,6 +159,46 @@ test('runCapabilityProxyGatewayFetch propagates missing-secret caller errors fro
 	)
 
 	await expect(
+		runEdge(
+			runCapabilityProxyGatewayFetch({
+				ctx: {
+					env: { APP_DB: {} },
+					callerContext: {
+						baseUrl: 'https://heykody.dev',
+						user: {
+							userId: ownerIdFromStored('user-1'),
+							email: 'user@example.com',
+						},
+						storageContext: null,
+					},
+				} as never,
+				args: [
+					{
+						request: {
+							url: 'https://api.usefathom.com/v1/sites',
+							headers: {
+								authorization: 'Bearer {{secret:demoToken|scope=user}}',
+							},
+						},
+					},
+				],
+			}),
+		),
+	).rejects.toMatchObject({
+		message: 'Secret "demoToken" was not found.',
+	})
+	expect(executeGatewayFetch).toHaveBeenCalledTimes(1)
+})
+
+test('runCapabilityProxyGatewayFetch without packageId does not grant secret authority', async () => {
+	executeGatewayFetch.mockResolvedValue(
+		new Response(JSON.stringify({ ok: true }), {
+			status: 200,
+			headers: { 'content-type': 'application/json' },
+		}),
+	)
+
+	await runEdge(
 		runCapabilityProxyGatewayFetch({
 			ctx: {
 				env: { APP_DB: {} },
@@ -176,43 +222,7 @@ test('runCapabilityProxyGatewayFetch propagates missing-secret caller errors fro
 				},
 			],
 		}),
-	).rejects.toMatchObject({
-		message: 'Secret "demoToken" was not found.',
-	})
-	expect(executeGatewayFetch).toHaveBeenCalledTimes(1)
-})
-
-test('runCapabilityProxyGatewayFetch without packageId does not grant secret authority', async () => {
-	executeGatewayFetch.mockResolvedValue(
-		new Response(JSON.stringify({ ok: true }), {
-			status: 200,
-			headers: { 'content-type': 'application/json' },
-		}),
 	)
-
-	await runCapabilityProxyGatewayFetch({
-		ctx: {
-			env: { APP_DB: {} },
-			callerContext: {
-				baseUrl: 'https://heykody.dev',
-				user: {
-					userId: ownerIdFromStored('user-1'),
-					email: 'user@example.com',
-				},
-				storageContext: null,
-			},
-		} as never,
-		args: [
-			{
-				request: {
-					url: 'https://api.usefathom.com/v1/sites',
-					headers: {
-						authorization: 'Bearer {{secret:demoToken|scope=user}}',
-					},
-				},
-			},
-		],
-	})
 
 	expect(authorizeLocalExecutePackageBinding).not.toHaveBeenCalled()
 	const gatewayArg = executeGatewayFetch.mock.calls[0]?.[0] as {

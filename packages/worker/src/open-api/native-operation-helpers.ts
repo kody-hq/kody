@@ -1,4 +1,5 @@
 import type { z } from 'zod'
+import type * as Effect from 'effect/Effect'
 import {
 	normalizeCredentialCallMap,
 	type CredentialCallMap,
@@ -29,7 +30,10 @@ export type NativeApiOperationDefinition = {
 	inputSchema: z.ZodType
 	outputSchema: z.ZodType
 	readOnly: boolean
-	handler: (params: unknown, ctx: ApiInvocationContext) => Promise<unknown>
+	handler: (
+		params: unknown,
+		ctx: ApiInvocationContext,
+	) => Effect.Effect<unknown, unknown>
 	/** `api_call` entity id; defaults to the operationId. */
 	usageEntityId?: (params: unknown) => string
 }

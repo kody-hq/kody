@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 /**
  * Real-boundary: CapabilityProxy (CLI execute --local) must not treat a
  * client-claimed package id as secret authority. Package identity arrives as
@@ -186,40 +187,44 @@ test('local CapabilityProxy package stamp does not skip secret:use / integration
 			waitUntil: undefined,
 		}) as never
 
-	const secretDenied = await runCapabilityProxyGatewayFetch({
-		ctx: buildCtx(memberRequest),
-		args: [
-			{
-				packageId: packageBinding,
-				request: {
-					url: 'https://example.com/',
-					headers: {
-						authorization: 'Bearer {{secret:orgEcho|scope=user}}',
+	const secretDenied = await runEdge(
+		runCapabilityProxyGatewayFetch({
+			ctx: buildCtx(memberRequest),
+			args: [
+				{
+					packageId: packageBinding,
+					request: {
+						url: 'https://example.com/',
+						headers: {
+							authorization: 'Bearer {{secret:orgEcho|scope=user}}',
+						},
 					},
 				},
-			},
-		],
-	}).then(
+			],
+		}),
+	).then(
 		() => null,
 		(error: unknown) => error,
 	)
 	expect(secretDenied).toBeInstanceOf(AuthorizationError)
 	expect(String(secretDenied)).toMatch(/Missing secret:use/)
 
-	const integrationDenied = await runCapabilityProxyGatewayFetch({
-		ctx: buildCtx(memberRequest),
-		args: [
-			{
-				packageId: packageBinding,
-				request: {
-					url: 'https://example.com/',
-					headers: {
-						authorization: 'Bearer {{integration-token:orgGoogle}}',
+	const integrationDenied = await runEdge(
+		runCapabilityProxyGatewayFetch({
+			ctx: buildCtx(memberRequest),
+			args: [
+				{
+					packageId: packageBinding,
+					request: {
+						url: 'https://example.com/',
+						headers: {
+							authorization: 'Bearer {{integration-token:orgGoogle}}',
+						},
 					},
 				},
-			},
-		],
-	}).then(
+			],
+		}),
+	).then(
 		() => null,
 		(error: unknown) => error,
 	)
@@ -250,50 +255,7 @@ test('local CapabilityProxy package stamp does not skip secret:use / integration
 		{ stamp: false },
 	)
 	const otherBinding = await bindingFor(otherPackageId)
-	const executeDenied = await runCapabilityProxyGatewayFetch({
-		ctx: buildCtx(memberRequest),
-		args: [
-			{
-				packageId: otherBinding,
-				request: {
-					url: 'https://example.com/',
-					headers: {
-						authorization: 'Bearer {{secret:orgEcho|scope=user}}',
-					},
-				},
-			},
-		],
-	}).then(
-		() => null,
-		(error: unknown) => error,
-	)
-	expect(executeDenied).toBeInstanceOf(AuthorizationError)
-	expect(String(executeDenied)).toMatch(/package:execute/)
-
-	// A bare package id is not package identity, even for a package the
-	// member can execute.
-	for (const claimed of [packageId, otherPackageId]) {
-		const rawDenied = await runCapabilityProxyGatewayFetch({
-			ctx: buildCtx(memberRequest),
-			args: [
-				{
-					packageId: claimed,
-					request: {
-						url: 'https://example.com/',
-						headers: {
-							authorization: 'Bearer {{secret:orgEcho|scope=user}}',
-						},
-					},
-				},
-			],
-		}).then(
-			() => null,
-			(error: unknown) => error,
-		)
-		expect(rawDenied).toBeInstanceOf(LocalExecutePackageBindingError)
-	}
-
-	await expect(
+	const executeDenied = await runEdge(
 		runCapabilityProxyGatewayFetch({
 			ctx: buildCtx(memberRequest),
 			args: [
@@ -308,6 +270,55 @@ test('local CapabilityProxy package stamp does not skip secret:use / integration
 				},
 			],
 		}),
+	).then(
+		() => null,
+		(error: unknown) => error,
+	)
+	expect(executeDenied).toBeInstanceOf(AuthorizationError)
+	expect(String(executeDenied)).toMatch(/package:execute/)
+
+	// A bare package id is not package identity, even for a package the
+	// member can execute.
+	for (const claimed of [packageId, otherPackageId]) {
+		const rawDenied = await runEdge(
+			runCapabilityProxyGatewayFetch({
+				ctx: buildCtx(memberRequest),
+				args: [
+					{
+						packageId: claimed,
+						request: {
+							url: 'https://example.com/',
+							headers: {
+								authorization: 'Bearer {{secret:orgEcho|scope=user}}',
+							},
+						},
+					},
+				],
+			}),
+		).then(
+			() => null,
+			(error: unknown) => error,
+		)
+		expect(rawDenied).toBeInstanceOf(LocalExecutePackageBindingError)
+	}
+
+	await expect(
+		runEdge(
+			runCapabilityProxyGatewayFetch({
+				ctx: buildCtx(memberRequest),
+				args: [
+					{
+						packageId: otherBinding,
+						request: {
+							url: 'https://example.com/',
+							headers: {
+								authorization: 'Bearer {{secret:orgEcho|scope=user}}',
+							},
+						},
+					},
+				],
+			}),
+		),
 	).rejects.toThrow(/package/i)
 
 	// After a Use grant on the secret's credential id, stamped local hop expands (ad-hoc Use, not package
@@ -344,20 +355,22 @@ test('local CapabilityProxy package stamp does not skip secret:use / integration
 			return new Response('ok', { status: 200 })
 		})
 	try {
-		const granted = await runCapabilityProxyGatewayFetch({
-			ctx: buildCtx(memberAfterGrant),
-			args: [
-				{
-					packageId: packageBinding,
-					request: {
-						url: 'https://example.com/',
-						headers: {
-							authorization: 'Bearer {{secret:orgEcho|scope=user}}',
+		const granted = await runEdge(
+			runCapabilityProxyGatewayFetch({
+				ctx: buildCtx(memberAfterGrant),
+				args: [
+					{
+						packageId: packageBinding,
+						request: {
+							url: 'https://example.com/',
+							headers: {
+								authorization: 'Bearer {{secret:orgEcho|scope=user}}',
+							},
 						},
 					},
-				},
-			],
-		})
+				],
+			}),
+		)
 		expect(granted.status).toBe(200)
 		expect(outbound.at(-1)?.headers.get('authorization')).toBe(
 			'Bearer org-secret-value',

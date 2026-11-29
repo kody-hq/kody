@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { reportHandledError } from '#worker/outbound/typed-failure.ts'
 import { z } from 'zod'
 import {
@@ -229,79 +231,101 @@ function userIdOf(ctx: ApiInvocationContext) {
  * another token it could have minted: every target scope held, and no later
  * absolute expiry.
  */
-async function assertCallerMayRotate(
-	ctx: ApiInvocationContext,
-	tokenId: string,
-) {
-	if (ctx.principal.kind !== 'token') return
-	const caller = ctx.principal.token
-	if (caller.id === tokenId) return
-	const target = await getApiTokenRecord({
-		db: ctx.env.APP_DB,
-		userId: userIdOf(ctx),
-		tokenId,
-	})
-	if (!target) return
-	const missing = target.scopes.filter(
-		(scope) => !apiTokenScopeIncludes(caller.scopes, scope),
-	)
-	const outlives =
-		Date.parse(target.max_expires_at) > Date.parse(caller.max_expires_at)
-	const profileEscalation =
-		caller.profile_id != null &&
-		!(await profileTokenWithin(ctx, {
-			callerProfileId: caller.profile_id,
-			targetProfileId: target.profile_id ?? null,
-		}))
-	if (missing.length === 0 && !outlives && !profileEscalation) return
-	throw new ApiError({
-		status: 403,
-		code: 'insufficient_scope',
-		message: profileEscalation
-			? 'This profile-bound API token can only rotate tokens for its own profile or its sub-profiles.'
-			: missing.length > 0
-				? `This API token cannot rotate a token with scopes it does not hold: ${missing.join(', ')}.`
-				: 'This API token cannot rotate a token that outlives it.',
-		details: { missing_scopes: missing },
-	})
-}
+const assertCallerMayRotate = Effect.fn('open-api.assertCallerMayRotate')(
+	function* (ctx: ApiInvocationContext, tokenId: string) {
+		if (ctx.principal.kind !== 'token') return
+		const caller = ctx.principal.token
+		if (caller.id === tokenId) return
+		const target = yield* legacy('open-api.getApiTokenRecord', () =>
+			getApiTokenRecord({
+				db: ctx.env.APP_DB,
+				userId: userIdOf(ctx),
+				tokenId,
+			}),
+		)
+		if (!target) return
+		const missing = target.scopes.filter(
+			(scope) => !apiTokenScopeIncludes(caller.scopes, scope),
+		)
+		const outlives =
+			Date.parse(target.max_expires_at) > Date.parse(caller.max_expires_at)
+		const profileEscalation =
+			caller.profile_id != null &&
+			!(yield* profileTokenWithin(ctx, {
+				callerProfileId: caller.profile_id,
+				targetProfileId: target.profile_id ?? null,
+			}))
+		if (missing.length === 0 && !outlives && !profileEscalation) return
+		return yield* Effect.fail(
+			new ApiError({
+				status: 403,
+				code: 'insufficient_scope',
+				message: profileEscalation
+					? 'This profile-bound API token can only rotate tokens for its own profile or its sub-profiles.'
+					: missing.length > 0
+						? `This API token cannot rotate a token with scopes it does not hold: ${missing.join(', ')}.`
+						: 'This API token cannot rotate a token that outlives it.',
+				details: { missing_scopes: missing },
+			}),
+		)
+	},
+)
 
 /** Whether `targetProfileId` is the caller's profile or a sub-profile of it. */
-async function profileTokenWithin(
+const profileTokenWithin = Effect.fn('open-api.profileTokenWithin')(function* (
 	ctx: ApiInvocationContext,
 	input: { callerProfileId: string; targetProfileId: string | null },
 ) {
-	if (!input.targetProfileId) return false
-	if (input.targetProfileId === input.callerProfileId) return true
+	const { targetProfileId } = input
+	if (!targetProfileId) return false
+	if (targetProfileId === input.callerProfileId) return true
 	const orgId = ctx.callerContext.request?.org.id
 	if (!orgId) return false
-	const chain = await loadProfileChain(ctx.env.APP_DB, {
-		orgId,
-		profileId: input.targetProfileId,
-	})
+	const chain = yield* legacy('open-api.loadProfileChain', () =>
+		loadProfileChain(ctx.env.APP_DB, {
+			orgId,
+			profileId: targetProfileId,
+		}),
+	)
 	return chain.some((row) => row.id === input.callerProfileId)
-}
+})
 
-async function rotateOrThrow(ctx: ApiInvocationContext, tokenId: string) {
-	await assertCallerMayRotate(ctx, tokenId)
-	const rotated = await rotateApiToken({
-		db: ctx.env.APP_DB,
-		userId: userIdOf(ctx),
-		tokenId,
-	})
-	if (!rotated) throw notFound(`Active API token "${tokenId}" not found.`)
+const rotateOrThrow = Effect.fn('open-api.rotateOrThrow')(function* (
+	ctx: ApiInvocationContext,
+	tokenId: string,
+) {
+	yield* assertCallerMayRotate(ctx, tokenId)
+	const rotated = yield* legacy('open-api.rotateApiToken', () =>
+		rotateApiToken({
+			db: ctx.env.APP_DB,
+			userId: userIdOf(ctx),
+			tokenId,
+		}),
+	)
+	if (!rotated)
+		return yield* Effect.fail(
+			notFound(`Active API token "${tokenId}" not found.`),
+		)
 	return rotated
-}
+})
 
-async function revokeOrThrow(ctx: ApiInvocationContext, tokenId: string) {
-	const revoked = await revokeApiToken({
-		db: ctx.env.APP_DB,
-		userId: userIdOf(ctx),
-		tokenId,
-	})
-	if (!revoked) throw notFound(`Active API token "${tokenId}" not found.`)
+const revokeOrThrow = Effect.fn('open-api.revokeOrThrow')(function* (
+	ctx: ApiInvocationContext,
+	tokenId: string,
+) {
+	const revoked = yield* legacy('open-api.revokeApiToken', () =>
+		revokeApiToken({
+			db: ctx.env.APP_DB,
+			userId: userIdOf(ctx),
+			tokenId,
+		}),
+	)
+	if (!revoked)
+		return yield* Effect.fail(
+			notFound(`Active API token "${tokenId}" not found.`),
+		)
 	return { id: tokenId, revoked: true as const }
-}
+})
 
 const ttlDescription = apiTokenIdleTtlDescription()
 
@@ -368,16 +392,21 @@ export const tokenOperationDefinitions: Record<
 		inputSchema: tokenListInputSchema,
 		outputSchema: z.object({ tokens: z.array(tokenViewSchema) }),
 		readOnly: true,
-		async handler(params, ctx) {
+		handler: Effect.fn('open-api.tokenList')(function* (
+			params: unknown,
+			ctx: ApiInvocationContext,
+		) {
 			const input = parseNativeInput(tokenListInputSchema, params)
 			return {
-				tokens: await listApiTokens({
-					db: ctx.env.APP_DB,
-					userId: userIdOf(ctx),
-					includeInactive: input.include_inactive ?? false,
-				}),
+				tokens: yield* legacy('open-api.listApiTokens', () =>
+					listApiTokens({
+						db: ctx.env.APP_DB,
+						userId: userIdOf(ctx),
+						includeInactive: input.include_inactive ?? false,
+					}),
+				),
 			}
-		},
+		}),
 	},
 	tokenCreate: {
 		summary: 'Mint a scoped API token',
@@ -385,7 +414,10 @@ export const tokenOperationDefinitions: Record<
 		inputSchema: tokenCreateInputSchema,
 		outputSchema: tokenSecretViewSchema,
 		readOnly: false,
-		async handler(params, ctx) {
+		handler: Effect.fn('open-api.tokenCreate')(function* (
+			params: unknown,
+			ctx: ApiInvocationContext,
+		) {
 			const input = parseNativeInput(tokenCreateInputSchema, params)
 			const lifetime = resolveApiTokenLifetime({
 				lifetime: input.lifetime,
@@ -403,40 +435,51 @@ export const tokenOperationDefinitions: Record<
 			const request = ctx.callerContext.request
 			const callerProfileId = request?.credential.profileId ?? null
 			if (input.profile !== undefined) {
-				throw invalidRequest(
-					'Connection profiles were removed. Bind the token to a profile with profile_id (see profileList), or call profileHandoff.',
+				return yield* Effect.fail(
+					invalidRequest(
+						'Connection profiles were removed. Bind the token to a profile with profile_id (see profileList), or call profileHandoff.',
+					),
 				)
 			}
 			const targetProfileId = input.profile_id ?? callerProfileId
 			let profileTarget: { maxExpiresAt: string | null } | null = null
 			if (targetProfileId) {
-				if (!request) throw invalidRequest('Profile tokens need a request.')
+				if (!request)
+					return yield* Effect.fail(
+						invalidRequest('Profile tokens need a request.'),
+					)
 				if (input.org_binding === 'user') {
-					throw invalidRequest(
-						'A profile token is bound to the profile\'s org; omit org_binding or pass "org".',
+					return yield* Effect.fail(
+						invalidRequest(
+							'A profile token is bound to the profile\'s org; omit org_binding or pass "org".',
+						),
 					)
 				}
-				try {
-					profileTarget = await resolveProfileTokenTarget({
-						db: ctx.env.APP_DB,
-						request,
-						profileId: targetProfileId,
-					})
-				} catch (error) {
-					if (error instanceof ProfileTokenError) {
-						throw new ApiError({
-							status: error.status,
-							code:
-								error.status === 404
-									? 'not_found'
-									: error.status === 409
-										? 'invalid_request'
-										: 'insufficient_scope',
-							message: error.message,
-						})
-					}
-					throw error
-				}
+				profileTarget = yield* legacy(
+					'open-api.resolveProfileTokenTarget',
+					() =>
+						resolveProfileTokenTarget({
+							db: ctx.env.APP_DB,
+							request,
+							profileId: targetProfileId,
+						}),
+				).pipe(
+					Effect.mapError((error) => {
+						if (error instanceof ProfileTokenError) {
+							return new ApiError({
+								status: error.status,
+								code:
+									error.status === 404
+										? 'not_found'
+										: error.status === 409
+											? 'invalid_request'
+											: 'insufficient_scope',
+								message: error.message,
+							})
+						}
+						return error
+					}),
+				)
 			}
 			const orgBinding: ApiTokenOrgBinding =
 				input.org_binding === 'user' ? 'user' : 'org'
@@ -445,31 +488,35 @@ export const tokenOperationDefinitions: Record<
 				ctx.principal.kind === 'token' &&
 				ctx.principal.token.org_binding === 'org'
 			) {
-				throw new ApiError({
-					status: 403,
-					code: 'insufficient_scope',
-					message:
-						'An org-bound API token cannot mint a user-owned token. Use an MCP session (cliCredentialBootstrap) or a user-owned parent token.',
-				})
+				return yield* Effect.fail(
+					new ApiError({
+						status: 403,
+						code: 'insufficient_scope',
+						message:
+							'An org-bound API token cannot mint a user-owned token. Use an MCP session (cliCredentialBootstrap) or a user-owned parent token.',
+					}),
+				)
 			}
-			return mintApiToken({
-				db: ctx.env.APP_DB,
-				userId: userIdOf(ctx),
-				orgId: ctx.callerContext.request?.org.id ?? userIdOf(ctx),
-				orgBinding,
-				name: input.name,
-				scopes: input.scopes,
-				idleTtlSeconds: lifetime.idleTtlSeconds,
-				maxLifetimeSeconds: lifetime.maxLifetimeSeconds,
-				createdVia: ctx.principal.kind === 'token' ? 'api' : 'mcp-api',
-				...(parent ? { parent } : {}),
-				...(ctx.principal.kind === 'token'
-					? { excludeTokenId: ctx.principal.token.id }
-					: {}),
-				profileId: targetProfileId,
-				profileMaxExpiresAt: profileTarget?.maxExpiresAt ?? null,
-			})
-		},
+			return yield* legacy('open-api.mintApiToken', () =>
+				mintApiToken({
+					db: ctx.env.APP_DB,
+					userId: userIdOf(ctx),
+					orgId: ctx.callerContext.request?.org.id ?? userIdOf(ctx),
+					orgBinding,
+					name: input.name,
+					scopes: input.scopes,
+					idleTtlSeconds: lifetime.idleTtlSeconds,
+					maxLifetimeSeconds: lifetime.maxLifetimeSeconds,
+					createdVia: ctx.principal.kind === 'token' ? 'api' : 'mcp-api',
+					...(parent ? { parent } : {}),
+					...(ctx.principal.kind === 'token'
+						? { excludeTokenId: ctx.principal.token.id }
+						: {}),
+					profileId: targetProfileId,
+					profileMaxExpiresAt: profileTarget?.maxExpiresAt ?? null,
+				}),
+			)
+		}),
 	},
 	tokenGetCurrent: {
 		summary: 'Describe the calling token',
@@ -478,10 +525,13 @@ export const tokenOperationDefinitions: Record<
 		inputSchema: emptyInputSchema,
 		outputSchema: tokenViewSchema,
 		readOnly: true,
-		async handler(params, ctx) {
+		handler: Effect.fn('open-api.tokenGetCurrent')(function* (
+			params: unknown,
+			ctx: ApiInvocationContext,
+		) {
 			parseNativeInput(emptyInputSchema, params)
 			return toApiTokenView(requireTokenPrincipal(ctx))
-		},
+		}),
 	},
 	tokenRotateCurrent: {
 		summary: 'Rotate the calling token',
@@ -490,10 +540,13 @@ export const tokenOperationDefinitions: Record<
 		inputSchema: emptyInputSchema,
 		outputSchema: tokenSecretViewSchema,
 		readOnly: false,
-		async handler(params, ctx) {
+		handler: Effect.fn('open-api.tokenRotateCurrent')(function* (
+			params: unknown,
+			ctx: ApiInvocationContext,
+		) {
 			parseNativeInput(emptyInputSchema, params)
-			return rotateOrThrow(ctx, requireTokenPrincipal(ctx).id)
-		},
+			return yield* rotateOrThrow(ctx, requireTokenPrincipal(ctx).id)
+		}),
 	},
 	tokenRevokeCurrent: {
 		summary: 'Revoke the calling token',
@@ -502,10 +555,13 @@ export const tokenOperationDefinitions: Record<
 		inputSchema: emptyInputSchema,
 		outputSchema: tokenRevokeOutputSchema,
 		readOnly: false,
-		async handler(params, ctx) {
+		handler: Effect.fn('open-api.tokenRevokeCurrent')(function* (
+			params: unknown,
+			ctx: ApiInvocationContext,
+		) {
 			parseNativeInput(emptyInputSchema, params)
-			return revokeOrThrow(ctx, requireTokenPrincipal(ctx).id)
-		},
+			return yield* revokeOrThrow(ctx, requireTokenPrincipal(ctx).id)
+		}),
 	},
 	tokenGet: {
 		summary: 'Get an API token',
@@ -513,17 +569,23 @@ export const tokenOperationDefinitions: Record<
 		inputSchema: tokenIdInputSchema,
 		outputSchema: tokenViewSchema,
 		readOnly: true,
-		async handler(params, ctx) {
+		handler: Effect.fn('open-api.tokenGet')(function* (
+			params: unknown,
+			ctx: ApiInvocationContext,
+		) {
 			const input = parseNativeInput(tokenIdInputSchema, params)
 			const tokenId = resolveTokenIdInput(input)
-			const record = await getApiTokenRecord({
-				db: ctx.env.APP_DB,
-				userId: userIdOf(ctx),
-				tokenId,
-			})
-			if (!record) throw notFound(`API token "${tokenId}" not found.`)
+			const record = yield* legacy('open-api.getApiTokenRecord', () =>
+				getApiTokenRecord({
+					db: ctx.env.APP_DB,
+					userId: userIdOf(ctx),
+					tokenId,
+				}),
+			)
+			if (!record)
+				return yield* Effect.fail(notFound(`API token "${tokenId}" not found.`))
 			return toApiTokenView(record)
-		},
+		}),
 	},
 	tokenRotate: {
 		summary: 'Rotate an API token',
@@ -532,10 +594,13 @@ export const tokenOperationDefinitions: Record<
 		inputSchema: tokenIdInputSchema,
 		outputSchema: tokenSecretViewSchema,
 		readOnly: false,
-		async handler(params, ctx) {
+		handler: Effect.fn('open-api.tokenRotate')(function* (
+			params: unknown,
+			ctx: ApiInvocationContext,
+		) {
 			const input = parseNativeInput(tokenIdInputSchema, params)
-			return rotateOrThrow(ctx, resolveTokenIdInput(input))
-		},
+			return yield* rotateOrThrow(ctx, resolveTokenIdInput(input))
+		}),
 	},
 	tokenRevoke: {
 		summary: 'Revoke an API token',
@@ -544,10 +609,13 @@ export const tokenOperationDefinitions: Record<
 		inputSchema: tokenIdInputSchema,
 		outputSchema: tokenRevokeOutputSchema,
 		readOnly: false,
-		async handler(params, ctx) {
+		handler: Effect.fn('open-api.tokenRevoke')(function* (
+			params: unknown,
+			ctx: ApiInvocationContext,
+		) {
 			const input = parseNativeInput(tokenIdInputSchema, params)
-			return revokeOrThrow(ctx, resolveTokenIdInput(input))
-		},
+			return yield* revokeOrThrow(ctx, resolveTokenIdInput(input))
+		}),
 	},
 	profileHandoff: {
 		summary: 'Hand a sub-agent its own sub-profile and token',
@@ -564,28 +632,35 @@ export const tokenOperationDefinitions: Record<
 			token: tokenSecretViewSchema,
 		}),
 		readOnly: false,
-		async handler(params, ctx) {
+		handler: Effect.fn('open-api.profileHandoff')(function* (
+			params: unknown,
+			ctx: ApiInvocationContext,
+		) {
 			const input = parseNativeInput(profileHandoffInputSchema, params)
-			const caller = await requireProfilesCaller({
-				env: ctx.env,
-				callerContext: ctx.callerContext,
-			})
-			const profile = await createProfile(caller, {
-				name: input.name,
-				parentProfileId:
-					input.parent_profile_id ??
-					ctx.callerContext.request?.credential.profileId ??
-					null,
-				expiresAt: input.expires_at ?? null,
-				grants: (input.grants ?? []).map((grant) => ({
-					resourceType:
-						grant.resource_type as RequestedProfileGrant['resourceType'],
-					resourceId: grant.resource_id,
-					permissions: grant.permissions as Array<OrgPermission>,
-				})),
-			})
-			try {
-				const token = await tokenOperationDefinitions.tokenCreate.handler(
+			const caller = yield* legacy('open-api.requireProfilesCaller', () =>
+				requireProfilesCaller({
+					env: ctx.env,
+					callerContext: ctx.callerContext,
+				}),
+			)
+			const profile = yield* legacy('open-api.createProfile', () =>
+				createProfile(caller, {
+					name: input.name,
+					parentProfileId:
+						input.parent_profile_id ??
+						ctx.callerContext.request?.credential.profileId ??
+						null,
+					expiresAt: input.expires_at ?? null,
+					grants: (input.grants ?? []).map((grant) => ({
+						resourceType:
+							grant.resource_type as RequestedProfileGrant['resourceType'],
+						resourceId: grant.resource_id,
+						permissions: grant.permissions as Array<OrgPermission>,
+					})),
+				}),
+			)
+			const token = yield* tokenOperationDefinitions.tokenCreate
+				.handler(
 					{
 						name: input.token_name ?? `handoff ${profile.name}`,
 						scopes: input.scopes,
@@ -594,28 +669,33 @@ export const tokenOperationDefinitions: Record<
 					},
 					ctx,
 				)
-				return {
-					profile: {
-						id: profile.id,
-						name: profile.name,
-						parent_profile_id: profile.parentProfileId,
-						effective_expires_at: profile.effectiveExpiresAt,
-					},
-					token,
-				}
-			} catch (error) {
-				await revokeProfile(caller, { profileId: profile.id }).catch(
-					(rollbackError: unknown) => {
-						// The token create still fails; the new profile stays active until revoked.
-						reportHandledError(
-							'api_token.revoke_profile_rollback',
-							rollbackError,
-						)
-					},
+				.pipe(
+					Effect.tapCause(() =>
+						legacy('open-api.revokeProfileRollback', () =>
+							revokeProfile(caller, { profileId: profile.id }),
+						).pipe(
+							Effect.tapError((rollbackError) =>
+								Effect.sync(() =>
+									reportHandledError(
+										'api_token.revoke_profile_rollback',
+										rollbackError,
+									),
+								),
+							),
+							Effect.ignore,
+						),
+					),
 				)
-				throw error
+			return {
+				profile: {
+					id: profile.id,
+					name: profile.name,
+					parent_profile_id: profile.parentProfileId,
+					effective_expires_at: profile.effectiveExpiresAt,
+				},
+				token,
 			}
-		},
+		}),
 	},
 }
 
@@ -671,21 +751,29 @@ export const cliCredentialBootstrapRedeemDefinition: NativeApiOperationDefinitio
 				),
 		}),
 		readOnly: false,
-		async handler(params, ctx) {
-			if (ctx.principal.kind === 'mcp') {
-				throw invalidRequest(
-					'cliCredentialBootstrapRedeem is HTTP/CLI only. Call cliCredentialBootstrap for a one-shot code, then run `npx @kodycodes/cli auth bootstrap --code … --lifetime short` — do not redeem through MCP `api` (that would return a kody_at_ into chat).',
+		handler: Effect.fn('open-api.cliCredentialBootstrapRedeemDefinition')(
+			function* (params: unknown, ctx: ApiInvocationContext) {
+				if (ctx.principal.kind === 'mcp') {
+					return yield* Effect.fail(
+						invalidRequest(
+							'cliCredentialBootstrapRedeem is HTTP/CLI only. Call cliCredentialBootstrap for a one-shot code, then run `npx @kodycodes/cli auth bootstrap --code … --lifetime short` — do not redeem through MCP `api` (that would return a kody_at_ into chat).',
+						),
+					)
+				}
+				const input = parseNativeInput(bootstrapRedeemInputSchema, params)
+				const redeemed = yield* legacy(
+					'open-api.redeemCliCredentialBootstrap',
+					() =>
+						redeemCliCredentialBootstrap({
+							db: ctx.env.APP_DB,
+							code: input.code,
+							env: ctx.env,
+							lifetime: input.lifetime,
+							idleTtlSeconds: input.idle_ttl_seconds,
+							maxLifetimeSeconds: input.max_lifetime_seconds,
+						}),
 				)
-			}
-			const input = parseNativeInput(bootstrapRedeemInputSchema, params)
-			const redeemed = await redeemCliCredentialBootstrap({
-				db: ctx.env.APP_DB,
-				code: input.code,
-				env: ctx.env,
-				lifetime: input.lifetime,
-				idleTtlSeconds: input.idle_ttl_seconds,
-				maxLifetimeSeconds: input.max_lifetime_seconds,
-			})
-			return { ...redeemed.token, login_org: redeemed.loginOrg }
-		},
+				return { ...redeemed.token, login_org: redeemed.loginOrg }
+			},
+		),
 	}

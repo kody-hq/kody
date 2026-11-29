@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 import type { AuthorizationError } from '#worker/authorization/authorize.ts'
 import { pauseEnablement, type EnablementPauseInput } from './repo.ts'
 
@@ -45,15 +47,17 @@ export function enablementPauseForDenial(
  * Pause the enablement whose run was just denied. The run fails with the
  * denial; the next event checks access again and resumes it once restored.
  */
-export async function pauseEnablementOnDenial(input: {
+export const pauseEnablementOnDenial = Effect.fn(
+	'enablements.pauseEnablementOnDenial',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	enablementId: string
 	error: AuthorizationError
 	credentialResourceType?: string
 }) {
-	try {
-		await pauseEnablement({
+	const result = yield* Effect.result(
+		pauseEnablement({
 			db: input.db,
 			orgId: input.orgId,
 			id: input.enablementId,
@@ -61,12 +65,14 @@ export async function pauseEnablementOnDenial(input: {
 				input.error,
 				input.credentialResourceType,
 			),
-		})
-	} catch (error) {
+		}),
+	)
+	if (Result.isFailure(result)) {
+		const error = result.failure
 		console.error('enablement-pause-on-denial-failed', {
 			orgId: input.orgId,
 			enablementId: input.enablementId,
 			error,
 		})
 	}
-}
+})

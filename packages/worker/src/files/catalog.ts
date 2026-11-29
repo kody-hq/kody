@@ -1,43 +1,76 @@
+// effect-edge: Durable Object storage transaction callbacks return Promises
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import {
+	durableObject,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Deferred from 'effect/Deferred'
+import * as Effect from 'effect/Effect'
 import type { FileMetadata, FileRevision } from '#universal/files.ts'
 import { allStorageRows } from './storage-pages.ts'
 
 /** The catalog and history share the FileStore's SQLite transaction boundary. */
 export class FileCatalog<T extends FileMetadata> {
 	private ready = false
-	private initializing?: Promise<void>
+	private initializing?: Deferred.Deferred<void, unknown>
 	private storage: DurableObjectStorage
 	constructor(storage: DurableObjectStorage) {
 		this.storage = storage
 	}
-	async initialize() {
-		if (this.ready) return
-		return (this.initializing ??= this.migrate().catch((error) => {
-			this.initializing = undefined
-			throw error
-		}))
+	initialize() {
+		return Effect.suspend(() => {
+			if (this.ready) return Effect.void
+			if (this.initializing) return Deferred.await(this.initializing)
+			const initializing = Deferred.makeUnsafe<void, unknown>()
+			this.initializing = initializing
+			return this.migrate().pipe(
+				Effect.onExit((exit) => {
+					if (exit._tag === 'Failure') this.initializing = undefined
+					return Deferred.done(initializing, exit)
+				}),
+			)
+		})
 	}
-	private async migrate() {
-		this.storage.sql.exec(
-			`CREATE TABLE IF NOT EXISTS file_catalog (id TEXT PRIMARY KEY, parent_id TEXT, name TEXT NOT NULL, trashed INTEGER NOT NULL, data TEXT NOT NULL)`,
-		)
-		this.storage.sql.exec(
-			`CREATE INDEX IF NOT EXISTS file_catalog_parent_name ON file_catalog(parent_id,trashed,name COLLATE NOCASE,id)`,
-		)
-		this.storage.sql.exec(
-			`CREATE TABLE IF NOT EXISTS file_history (file_id TEXT NOT NULL, id TEXT NOT NULL, created_at TEXT NOT NULL, bytes INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(file_id,id))`,
-		)
-		this.storage.sql.exec(
-			`CREATE INDEX IF NOT EXISTS file_history_order ON file_history(file_id,created_at,id)`,
-		)
-		if (!(await this.storage.get('catalog-sql-v1'))) {
-			const legacy = await allStorageRows<T>(this.storage, 'file:')
-			await this.storage.transaction(async (tx) => {
-				for (const file of legacy.values()) this.put(file)
-				await tx.put('catalog-sql-v1', true)
-				for (const key of legacy.keys()) await tx.delete(key)
-			})
-		}
-		this.ready = true
+	private migrate() {
+		const storage = this.storage
+		return Effect.gen({ self: this }, function* () {
+			this.storage.sql.exec(
+				`CREATE TABLE IF NOT EXISTS file_catalog (id TEXT PRIMARY KEY, parent_id TEXT, name TEXT NOT NULL, trashed INTEGER NOT NULL, data TEXT NOT NULL)`,
+			)
+			this.storage.sql.exec(
+				`CREATE INDEX IF NOT EXISTS file_catalog_parent_name ON file_catalog(parent_id,trashed,name COLLATE NOCASE,id)`,
+			)
+			this.storage.sql.exec(
+				`CREATE TABLE IF NOT EXISTS file_history (file_id TEXT NOT NULL, id TEXT NOT NULL, created_at TEXT NOT NULL, bytes INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(file_id,id))`,
+			)
+			this.storage.sql.exec(
+				`CREATE INDEX IF NOT EXISTS file_history_order ON file_history(file_id,created_at,id)`,
+			)
+			const migrated = yield* durableObject(
+				'files.readCatalogMigrationMarker',
+				() => storage.get('catalog-sql-v1'),
+			).pipe(Effect.mapError(outboundCause))
+			if (!migrated) {
+				const rows = yield* allStorageRows<T>(storage, 'file:')
+				yield* durableObject('files.migrateCatalogTransaction', () =>
+					storage.transaction((tx) =>
+						runEdge(
+							Effect.gen({ self: this }, function* () {
+								for (const file of rows.values()) this.put(file)
+								yield* durableObject('files.markCatalogMigrated', () =>
+									tx.put('catalog-sql-v1', true),
+								)
+								for (const key of rows.keys())
+									yield* durableObject('files.removeLegacyCatalogRow', () =>
+										tx.delete(key),
+									)
+							}),
+						),
+					),
+				).pipe(Effect.mapError(outboundCause))
+			}
+			this.ready = true
+		}).pipe(Effect.withSpan('files.migrateCatalog'))
 	}
 	put(file: T) {
 		const {

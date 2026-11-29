@@ -1,3 +1,7 @@
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
 import { isState, sqlSourcesOf } from '@kody-internal/shared/state-machine.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import { enablementState } from './enablement-state.ts'
@@ -60,23 +64,27 @@ const enablementColumns = `id, org_id, package_id, trigger_kind, trigger_name,
 	origin, sender_kind, sender_value, enabled_at, disabled_at, updated_at`
 
 /** 'live': an on or paused row; 'off': only off rows (turned off); 'never': no row (never approved). */
-export async function getWebhookEnablementPresence(input: {
+export const getWebhookEnablementPresence = Effect.fn(
+	'enablements.getWebhookEnablementPresence',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	endpointId: string
-}): Promise<'live' | 'off' | 'never'> {
-	const row = await input.db
-		.prepare(
-			`SELECT COUNT(*) AS total,
+}): Effect.fn.Return<'live' | 'off' | 'never', unknown> {
+	const row = yield* d1('enablements.getWebhookEnablementPresenceDb', () =>
+		input.db
+			.prepare(
+				`SELECT COUNT(*) AS total,
 				SUM(CASE WHEN state <> 'off' THEN 1 ELSE 0 END) AS live
 			 FROM enablements
 			 WHERE org_id = ? AND trigger_kind = 'webhook' AND instance_id = ?`,
-		)
-		.bind(input.orgId, input.endpointId)
-		.first<{ total: number; live: number | null }>()
+			)
+			.bind(input.orgId, input.endpointId)
+			.first<{ total: number; live: number | null }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if ((row?.live ?? 0) > 0) return 'live'
 	return (row?.total ?? 0) > 0 ? 'off' : 'never'
-}
+})
 
 function isTriggerKind(value: string): value is EnablementTriggerKind {
 	return (enablementTriggerKinds as ReadonlyArray<string>).includes(value)
@@ -121,11 +129,10 @@ function parseEnablerScopes(
 	value: string | null,
 ): ReadonlyArray<OrgPermission> | null {
 	if (value == null) return null
-	try {
-		const parsed: unknown = JSON.parse(value)
-		if (Array.isArray(parsed)) return parsed.filter(isOrgPermission)
-	} catch {}
-	return []
+	const result = Result.try(() => JSON.parse(value) as unknown)
+	return Result.isSuccess(result) && Array.isArray(result.success)
+		? result.success.filter(isOrgPermission)
+		: []
 }
 
 function toRecord(row: EnablementRow): EnablementRecord {
@@ -330,38 +337,42 @@ export class EmailSenderEnablementConflict extends Error {
 }
 
 /** The live inbound-email enablement for one sender, if one exists. */
-export async function findLiveEmailSenderEnablement(input: {
+export const findLiveEmailSenderEnablement = Effect.fn(
+	'enablements.findLiveEmailSenderEnablement',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	instanceId: string
 	triggerName: string
 	senderKind: EnablementSenderKind
 	senderValue: string | null
-}): Promise<EnablementRecord | null> {
+}): Effect.fn.Return<EnablementRecord | null, unknown> {
 	const sender = canonicalizeEnablementSender({
 		senderKind: input.senderKind,
 		senderValue: input.senderValue,
 	})
 	if (!sender.senderKind) return null
-	const row = await input.db
-		.prepare(
-			`SELECT ${enablementColumns} FROM enablements
+	const row = yield* d1('enablements.findLiveEmailSenderEnablementDb', () =>
+		input.db
+			.prepare(
+				`SELECT ${enablementColumns} FROM enablements
 			 WHERE org_id = ? AND instance_id = ? AND trigger_kind = 'subscription'
 			   AND trigger_name = ? AND sender_kind = ?
 			   AND IFNULL(sender_value, '') = IFNULL(?, '')
 			   AND state <> 'off'
 			 LIMIT 1`,
-		)
-		.bind(
-			input.orgId,
-			input.instanceId,
-			input.triggerName,
-			sender.senderKind,
-			sender.senderValue,
-		)
-		.first<EnablementRow>()
+			)
+			.bind(
+				input.orgId,
+				input.instanceId,
+				input.triggerName,
+				sender.senderKind,
+				sender.senderValue,
+			)
+			.first<EnablementRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row ? toRecord(row) : null
-}
+})
 
 function sameEnablerAndSender(
 	existing: EnablementRecord,
@@ -378,90 +389,114 @@ function sameEnablerAndSender(
 	)
 }
 
-export async function insertEnablement(input: {
-	db: D1Database
-	enablement: NewEnablement
-	now?: string
-}): Promise<EnablementRecord> {
-	const now = input.now ?? new Date().toISOString()
-	const { id, statement } = buildInsertEnablementStatement({
-		db: input.db,
-		enablement: input.enablement,
-		now,
-	})
-	try {
-		await statement.run()
-	} catch (error) {
-		if (!isEmailSenderOneLiveConflict(error) || !input.enablement.senderKind) {
-			throw error
+export const insertEnablement = Effect.fn('enablements.insertEnablement')(
+	function* (input: {
+		db: D1Database
+		enablement: NewEnablement
+		now?: string
+	}): Effect.fn.Return<EnablementRecord, unknown> {
+		const now =
+			input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+		const { id, statement } = yield* Effect.try({
+			try: () =>
+				buildInsertEnablementStatement({
+					db: input.db,
+					enablement: input.enablement,
+					now,
+				}),
+			catch: (error) => error,
+		})
+		const inserted = yield* Effect.result(
+			d1('enablements.insertEnablementDb', () => statement.run()).pipe(
+				Effect.mapError(outboundCause),
+			),
+		)
+		if (Result.isFailure(inserted)) {
+			const error = inserted.failure
+			if (
+				!isEmailSenderOneLiveConflict(error) ||
+				!input.enablement.senderKind
+			) {
+				return yield* Effect.fail(error)
+			}
+			const existing = yield* findLiveEmailSenderEnablement({
+				db: input.db,
+				orgId: input.enablement.orgId,
+				instanceId: input.enablement.instanceId,
+				triggerName: input.enablement.triggerName,
+				senderKind: input.enablement.senderKind,
+				senderValue: input.enablement.senderValue ?? null,
+			})
+			if (existing && sameEnablerAndSender(existing, input.enablement)) {
+				return existing
+			}
+			if (existing)
+				return yield* Effect.fail(new EmailSenderEnablementConflict())
+			// Unique failed but the winner is not readable yet — surface the DB error.
+			return yield* Effect.fail(error)
 		}
-		const existing = await findLiveEmailSenderEnablement({
+		const record = yield* getEnablementById({
 			db: input.db,
 			orgId: input.enablement.orgId,
-			instanceId: input.enablement.instanceId,
-			triggerName: input.enablement.triggerName,
-			senderKind: input.enablement.senderKind,
-			senderValue: input.enablement.senderValue ?? null,
+			id,
 		})
-		if (existing && sameEnablerAndSender(existing, input.enablement)) {
-			return existing
-		}
-		if (existing) throw new EmailSenderEnablementConflict()
-		// Unique failed but the winner is not readable yet — surface the DB error.
-		throw error
-	}
-	const record = await getEnablementById({
-		db: input.db,
-		orgId: input.enablement.orgId,
-		id,
-	})
-	if (!record) throw new Error('Unable to read the new enablement.')
-	return record
-}
+		if (!record)
+			return yield* Effect.fail(new Error('Unable to read the new enablement.'))
+		return record
+	},
+)
 
-export async function getEnablementById(input: {
-	db: D1Database
-	orgId: string
-	id: string
-}): Promise<EnablementRecord | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT ${enablementColumns} FROM enablements
+export const getEnablementById = Effect.fn('enablements.getEnablementById')(
+	function* (input: {
+		db: D1Database
+		orgId: string
+		id: string
+	}): Effect.fn.Return<EnablementRecord | null, unknown> {
+		const row = yield* d1('enablements.getEnablementByIdDb', () =>
+			input.db
+				.prepare(
+					`SELECT ${enablementColumns} FROM enablements
 			 WHERE id = ? AND org_id = ?`,
-		)
-		.bind(input.id, input.orgId)
-		.first<EnablementRow>()
-	return row ? toRecord(row) : null
-}
+				)
+				.bind(input.id, input.orgId)
+				.first<EnablementRow>(),
+		).pipe(Effect.mapError(outboundCause))
+		return row ? toRecord(row) : null
+	},
+)
 
 /**
  * Enablements of one trigger instance that are not off. Subscriptions pass
  * the topic as `triggerName`, since one package may subscribe to several.
  */
-export async function listEnablementsForInstance(input: {
+export const listEnablementsForInstance = Effect.fn(
+	'enablements.listEnablementsForInstance',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	triggerKind: EnablementTriggerKind
 	instanceId: string
 	triggerName?: string
-}): Promise<Array<EnablementRecord>> {
+}): Effect.fn.Return<Array<EnablementRecord>, unknown> {
 	const byName = input.triggerName !== undefined
-	const result = await input.db
-		.prepare(
-			`SELECT ${enablementColumns} FROM enablements
+	const result = yield* d1('enablements.listEnablementsForInstanceDb', () =>
+		input.db
+			.prepare(
+				`SELECT ${enablementColumns} FROM enablements
 			 WHERE org_id = ? AND trigger_kind = ? AND instance_id = ?
 			   AND state <> 'off'${byName ? ' AND trigger_name = ?' : ''}
 			 ORDER BY enabled_at, id`,
-		)
-		.bind(
-			input.orgId,
-			input.triggerKind,
-			input.instanceId,
-			...(byName ? [input.triggerName] : []),
-		)
-		.all<EnablementRow>()
+			)
+			.bind(
+				input.orgId,
+				input.triggerKind,
+				input.instanceId,
+				...(byName ? [input.triggerName] : []),
+			)
+			.all<EnablementRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.results ?? []).map(toRecord)
-}
+})
 
 /**
  * Orgs and packages, in any org, with a live subscription enablement of
@@ -469,23 +504,29 @@ export async function listEnablementsForInstance(input: {
  * targets this way: by who turned the subscription on, not by which org owns
  * the package. The run gate still checks each enabler's access per event.
  */
-export async function listLiveSubscriptionTargetsForEnablers(input: {
+export const listLiveSubscriptionTargetsForEnablers = Effect.fn(
+	'enablements.listLiveSubscriptionTargetsForEnablers',
+)(function* (input: {
 	db: D1Database
 	topic: string
 	enablerUserIds: ReadonlyArray<string>
-}): Promise<Array<{ orgId: OwnerId; packageId: string }>> {
+}): Effect.fn.Return<Array<{ orgId: OwnerId; packageId: string }>, unknown> {
 	const enablerUserIds = [...new Set(input.enablerUserIds)]
 	const targets = new Map<string, { orgId: OwnerId; packageId: string }>()
 	for (const idChunk of chunkArray(enablerUserIds, 90)) {
 		const placeholders = idChunk.map(() => '?').join(', ')
-		const result = await input.db
-			.prepare(
-				`SELECT DISTINCT org_id, package_id FROM enablements
+		const result = yield* d1(
+			'enablements.listLiveSubscriptionTargetsForEnablersDb',
+			() =>
+				input.db
+					.prepare(
+						`SELECT DISTINCT org_id, package_id FROM enablements
 				 WHERE trigger_kind = 'subscription' AND trigger_name = ?
 				   AND state <> 'off' AND enabler_user_id IN (${placeholders})`,
-			)
-			.bind(input.topic, ...idChunk)
-			.all<{ org_id: string; package_id: string }>()
+					)
+					.bind(input.topic, ...idChunk)
+					.all<{ org_id: string; package_id: string }>(),
+		).pipe(Effect.mapError(outboundCause))
 		for (const row of result.results ?? []) {
 			targets.set(`${row.org_id}\u0000${row.package_id}`, {
 				orgId: ownerIdFromStored(row.org_id),
@@ -494,15 +535,17 @@ export async function listLiveSubscriptionTargetsForEnablers(input: {
 		}
 	}
 	return [...targets.values()]
-}
+})
 
 /** Every enablement in an org, including off ones, for listing and backfill. */
-export async function listEnablementsForOrg(input: {
+export const listEnablementsForOrg = Effect.fn(
+	'enablements.listEnablementsForOrg',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	enablerUserId?: string
 	includeOff?: boolean
-}): Promise<Array<EnablementRecord>> {
+}): Effect.fn.Return<Array<EnablementRecord>, unknown> {
 	const clauses = ['org_id = ?']
 	const binds: Array<string> = [input.orgId]
 	if (input.enablerUserId) {
@@ -510,16 +553,18 @@ export async function listEnablementsForOrg(input: {
 		binds.push(input.enablerUserId)
 	}
 	if (!input.includeOff) clauses.push(`state <> 'off'`)
-	const result = await input.db
-		.prepare(
-			`SELECT ${enablementColumns} FROM enablements
+	const result = yield* d1('enablements.listEnablementsForOrgDb', () =>
+		input.db
+			.prepare(
+				`SELECT ${enablementColumns} FROM enablements
 			 WHERE ${clauses.join(' AND ')}
 			 ORDER BY trigger_kind, trigger_name, enabled_at, id`,
-		)
-		.bind(...binds)
-		.all<EnablementRow>()
+			)
+			.bind(...binds)
+			.all<EnablementRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.results ?? []).map(toRecord)
-}
+})
 
 const resumeEnablementGuard = sqlSourcesOf(enablementState, 'RESUME', [
 	'paused',
@@ -542,43 +587,50 @@ export type EnablementPauseInput = {
  * Pause an `on` enablement, or with `replace` also rewrite a paused one's
  * cause. Returns false when nothing was written.
  */
-export async function pauseEnablement(input: {
-	db: D1Database
-	orgId: string
-	id: string
-	pause: EnablementPauseInput
-	replace?: boolean
-	now?: string
-}): Promise<boolean> {
-	const now = input.now ?? new Date().toISOString()
-	const result = await input.db
-		.prepare(
-			`UPDATE enablements
+export const pauseEnablement = Effect.fn('enablements.pauseEnablement')(
+	function* (input: {
+		db: D1Database
+		orgId: string
+		id: string
+		pause: EnablementPauseInput
+		replace?: boolean
+		now?: string
+	}): Effect.fn.Return<boolean, unknown> {
+		const now =
+			input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+		const result = yield* d1('enablements.pauseEnablementDb', () =>
+			input.db
+				.prepare(
+					`UPDATE enablements
 			 SET state = 'paused', paused_reason = ?, paused_permission = ?,
 			     paused_resource_type = ?, paused_resource_id = ?,
 			     paused_credential_id = ?, paused_at = ?, updated_at = ?
 			 WHERE id = ? AND org_id = ? AND state IN ${input.replace ? rewritePauseGuard : pauseEnablementGuard}`,
-		)
-		.bind(
-			input.pause.reason,
-			input.pause.permission ?? null,
-			input.pause.resourceType ?? null,
-			input.pause.resourceId ?? null,
-			input.pause.credentialId ?? null,
-			now,
-			now,
-			input.id,
-			input.orgId,
-		)
-		.run()
-	return (result.meta.changes ?? 0) > 0
-}
+				)
+				.bind(
+					input.pause.reason,
+					input.pause.permission ?? null,
+					input.pause.resourceType ?? null,
+					input.pause.resourceId ?? null,
+					input.pause.credentialId ?? null,
+					now,
+					now,
+					input.id,
+					input.orgId,
+				)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+		return (result.meta.changes ?? 0) > 0
+	},
+)
 
 /**
  * Re-record what the enabler's credential can do on their own cron rows for a
  * job, when they turn that job on again.
  */
-export async function updateCronEnablerNarrowing(input: {
+export const updateCronEnablerNarrowing = Effect.fn(
+	'enablements.updateCronEnablerNarrowing',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	jobId: string
@@ -587,44 +639,52 @@ export async function updateCronEnablerNarrowing(input: {
 	enablerScopes: ReadonlyArray<OrgPermission> | null
 	enablerProfileId: string | null
 	now?: string
-}): Promise<void> {
-	await input.db
-		.prepare(
-			`UPDATE enablements
+}): Effect.fn.Return<void, unknown> {
+	const now =
+		input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+	yield* d1('enablements.updateCronEnablerNarrowingDb', () =>
+		input.db
+			.prepare(
+				`UPDATE enablements
 			 SET enabler_scopes_json = ?,
 			   enabler_profile_id = ?, updated_at = ?
 			 WHERE org_id = ? AND trigger_kind = 'cron' AND instance_id = ?
 			   AND trigger_name = ? AND enabler_user_id = ?`,
-		)
-		.bind(
-			enablerScopesJson(input),
-			input.enablerProfileId?.trim() || null,
-			input.now ?? new Date().toISOString(),
-			input.orgId,
-			input.jobId,
-			input.jobName,
-			input.enablerUserId,
-		)
-		.run()
-}
+			)
+			.bind(
+				enablerScopesJson(input),
+				input.enablerProfileId?.trim() || null,
+				now,
+				input.orgId,
+				input.jobId,
+				input.jobName,
+				input.enablerUserId,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 /**
  * Turn a profile-paused enablement on again for a fresh credential: its runs
  * now act as that credential's scopes and profile. Returns false when the
  * row was not paused for an inactive profile.
  */
-export async function rebindProfilePausedEnablement(input: {
+export const rebindProfilePausedEnablement = Effect.fn(
+	'enablements.rebindProfilePausedEnablement',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	id: string
 	enablerScopes: ReadonlyArray<OrgPermission> | null
 	enablerProfileId: string | null
 	now?: string
-}): Promise<boolean> {
-	const now = input.now ?? new Date().toISOString()
-	const result = await input.db
-		.prepare(
-			`UPDATE enablements
+}): Effect.fn.Return<boolean, unknown> {
+	const now =
+		input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+	const result = yield* d1('enablements.rebindProfilePausedEnablementDb', () =>
+		input.db
+			.prepare(
+				`UPDATE enablements
 			 SET state = 'on', enabler_scopes_json = ?,
 			     enabler_profile_id = ?, paused_reason = NULL,
 			     paused_permission = NULL, paused_resource_type = NULL,
@@ -632,38 +692,44 @@ export async function rebindProfilePausedEnablement(input: {
 			     paused_at = NULL, updated_at = ?
 			 WHERE id = ? AND org_id = ? AND state IN ${resumeEnablementGuard}
 			   AND paused_reason = 'profile_inactive'`,
-		)
-		.bind(
-			enablerScopesJson(input),
-			input.enablerProfileId?.trim() || null,
-			now,
-			input.id,
-			input.orgId,
-		)
-		.run()
+			)
+			.bind(
+				enablerScopesJson(input),
+				input.enablerProfileId?.trim() || null,
+				now,
+				input.id,
+				input.orgId,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
 /** Resume a paused enablement. Returns false when it was not paused. */
-export async function resumeEnablement(input: {
-	db: D1Database
-	orgId: string
-	id: string
-	now?: string
-}): Promise<boolean> {
-	const now = input.now ?? new Date().toISOString()
-	const result = await input.db
-		.prepare(
-			`UPDATE enablements
+export const resumeEnablement = Effect.fn('enablements.resumeEnablement')(
+	function* (input: {
+		db: D1Database
+		orgId: string
+		id: string
+		now?: string
+	}): Effect.fn.Return<boolean, unknown> {
+		const now =
+			input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+		const result = yield* d1('enablements.resumeEnablementDb', () =>
+			input.db
+				.prepare(
+					`UPDATE enablements
 			 SET state = 'on', paused_reason = NULL, paused_permission = NULL,
 			     paused_resource_type = NULL, paused_resource_id = NULL,
 			     paused_credential_id = NULL, paused_at = NULL, updated_at = ?
 			 WHERE id = ? AND org_id = ? AND state IN ${resumeEnablementGuard}`,
-		)
-		.bind(now, input.id, input.orgId)
-		.run()
-	return (result.meta.changes ?? 0) > 0
-}
+				)
+				.bind(now, input.id, input.orgId)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+		return (result.meta.changes ?? 0) > 0
+	},
+)
 
 /** Turn an enablement off for good. Returns false when it was already off. */
 /** The turn-off statement; changes no row when the enablement is already off. */
@@ -671,9 +737,9 @@ export function buildDisableEnablementStatement(input: {
 	db: D1Database
 	orgId: string
 	id: string
-	now?: string
+	now: string
 }) {
-	const now = input.now ?? new Date().toISOString()
+	const now = input.now
 	return input.db
 		.prepare(
 			`UPDATE enablements
@@ -689,45 +755,59 @@ export function buildDisableEnablementStatement(input: {
  * `enabled`. Returns false when the row is no longer that live catch-all.
  * Throws the one-live unique error when the sender already has a rule.
  */
-export async function narrowMigratedEmailCatchAll(input: {
+export const narrowMigratedEmailCatchAll = Effect.fn(
+	'enablements.narrowMigratedEmailCatchAll',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	id: string
 	senderKind: Exclude<EnablementSenderKind, 'any_authenticated'>
 	senderValue: string
 	now?: string
-}): Promise<boolean> {
-	const now = input.now ?? new Date().toISOString()
-	const result = await input.db
-		.prepare(
-			`UPDATE enablements
+}): Effect.fn.Return<boolean, unknown> {
+	const now =
+		input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+	const result = yield* d1('enablements.narrowMigratedEmailCatchAllDb', () =>
+		input.db
+			.prepare(
+				`UPDATE enablements
 			 SET sender_kind = ?, sender_value = ?, origin = 'enabled', updated_at = ?
 			 WHERE id = ? AND org_id = ? AND state <> 'off'
 			   AND origin = 'migrated' AND sender_kind = 'any_authenticated'`,
-		)
-		.bind(input.senderKind, input.senderValue, now, input.id, input.orgId)
-		.run()
+			)
+			.bind(input.senderKind, input.senderValue, now, input.id, input.orgId)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
-export async function disableEnablement(input: {
-	db: D1Database
-	orgId: string
-	id: string
-	now?: string
-}): Promise<boolean> {
-	const result = await buildDisableEnablementStatement(input).run()
-	return (result.meta.changes ?? 0) > 0
-}
+export const disableEnablement = Effect.fn('enablements.disableEnablement')(
+	function* (input: {
+		db: D1Database
+		orgId: string
+		id: string
+		now?: string
+	}): Effect.fn.Return<boolean, unknown> {
+		const now =
+			input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+		const result = yield* d1('enablements.disableEnablementDb', () =>
+			buildDisableEnablementStatement({ ...input, now }).run(),
+		).pipe(Effect.mapError(outboundCause))
+		return (result.meta.changes ?? 0) > 0
+	},
+)
 
 /**
  * The org's earliest current Owner with a live account: the enabler when an
  * item has no live creator. There is no system owner.
  */
-export async function loadEarliestLiveOwnerId(db: D1Database, orgId: string) {
-	const row = await db
-		.prepare(
-			`SELECT m.user_id AS user_id
+export const loadEarliestLiveOwnerId = Effect.fn(
+	'enablements.loadEarliestLiveOwnerId',
+)(function* (db: D1Database, orgId: string) {
+	const row = yield* d1('enablements.loadEarliestLiveOwnerIdDb', () =>
+		db
+			.prepare(
+				`SELECT m.user_id AS user_id
 			 FROM org_memberships m
 			 INNER JOIN users u ON u.stable_user_id = m.user_id
 			 WHERE m.org_id = ? AND m.role = 'owner' AND m.deleted_at IS NULL
@@ -735,25 +815,32 @@ export async function loadEarliestLiveOwnerId(db: D1Database, orgId: string) {
 			   AND u.suspended_at IS NULL
 			 ORDER BY m.created_at, m.user_id
 			 LIMIT 1`,
-		)
-		.bind(orgId)
-		.first<{ user_id: string }>()
+			)
+			.bind(orgId)
+			.first<{ user_id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row?.user_id ?? null
-}
+})
 
 /**
  * The carried-over `any_authenticated` email rules one person still has live
  * on a topic, with the package each belongs to.
  */
-export async function listNarrowableEmailCatchAlls(input: {
+export const listNarrowableEmailCatchAlls = Effect.fn(
+	'enablements.listNarrowableEmailCatchAlls',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	enablerUserId: string
 	topic: string
-}): Promise<Array<{ kody_id: string; enablement_id: string }>> {
-	const rows = await input.db
-		.prepare(
-			`SELECT e.id AS enablement_id, p.kody_id AS kody_id
+}): Effect.fn.Return<
+	Array<{ kody_id: string; enablement_id: string }>,
+	unknown
+> {
+	const rows = yield* d1('enablements.listNarrowableEmailCatchAllsDb', () =>
+		input.db
+			.prepare(
+				`SELECT e.id AS enablement_id, p.kody_id AS kody_id
 			 FROM enablements e
 			 JOIN saved_packages p ON p.id = e.package_id AND p.user_id = e.org_id
 			 WHERE e.org_id = ? AND e.enabler_user_id = ?
@@ -761,11 +848,12 @@ export async function listNarrowableEmailCatchAlls(input: {
 			   AND e.origin = 'migrated' AND e.sender_kind = 'any_authenticated'
 			   AND e.state <> 'off'${andLiveDeletedAtSql('p')}
 			 ORDER BY p.kody_id, e.id`,
-		)
-		.bind(input.orgId, input.enablerUserId, input.topic)
-		.all<{ enablement_id: string; kody_id: string }>()
+			)
+			.bind(input.orgId, input.enablerUserId, input.topic)
+			.all<{ enablement_id: string; kody_id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (rows.results ?? []).map((row) => ({
 		kody_id: row.kody_id,
 		enablement_id: row.enablement_id,
 	}))
-}
+})

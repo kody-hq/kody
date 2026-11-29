@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { afterEach, expect, test, vi } from 'vitest'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 
@@ -58,13 +59,15 @@ function makeRequest(
 }
 
 function authorizeBinding(request: RequestContext, packageBinding = 'pkg_1') {
-	return authorizeLocalExecutePackageBinding({
-		db: {} as D1Database,
-		env: {} as Env,
-		request,
-		orgUserId: 'org_1',
-		packageBinding,
-	})
+	return runEdge(
+		authorizeLocalExecutePackageBinding({
+			db: {} as D1Database,
+			env: {} as Env,
+			request,
+			orgUserId: 'org_1',
+			packageBinding,
+		}),
+	)
 }
 
 afterEach(() => {

@@ -1,3 +1,9 @@
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	durableObject,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
+import * as Effect from 'effect/Effect'
 import {
 	fileCollaborationEnabled,
 	fileEffectivePermissions,
@@ -16,57 +22,76 @@ import type {
  * Create a fresh cache for each pass.
  */
 export type FileAccessLookups = {
-	bindings: Map<string, ReturnType<typeof loadLiveOrgBindingForOrg>>
-	enabled: Map<string, Promise<boolean>>
+	bindings: Map<
+		string,
+		Effect.Effect<Awaited<ReturnType<typeof loadLiveOrgBindingForOrg>>, unknown>
+	>
+	enabled: Map<string, Effect.Effect<boolean, unknown>>
 }
 
 function memo<T>(
-	lookups: Map<string, Promise<T>> | undefined,
+	lookups: Map<string, Effect.Effect<T, unknown>> | undefined,
 	key: string,
-	load: () => Promise<T>,
-): Promise<T> {
-	if (!lookups) return load()
-	let value = lookups.get(key)
-	if (!value) {
-		value = load()
-		lookups.set(key, value)
-	}
-	return value
+	load: Effect.Effect<T, unknown>,
+) {
+	return Effect.gen(function* () {
+		if (!lookups) return yield* load
+		let value = lookups.get(key)
+		if (!value) {
+			value = yield* Effect.cached(load)
+			lookups.set(key, value)
+		}
+		return yield* value
+	})
 }
 
 /** Room callers supply server-derived contexts. Never accept one from client JSON. */
-export async function fileCollaborationAccess(
+export const fileCollaborationAccess = Effect.fn(
+	'files.fileCollaborationAccess',
+)(function* (
 	env: Env,
 	request: RequestContext,
 	fileId: string,
 	lookups?: FileAccessLookups,
-): Promise<{
-	request: RequestContext
-	access: CollaborationAccess
-	actor: CollaborationActor
-}> {
+): Effect.fn.Return<
+	{
+		request: RequestContext
+		access: CollaborationAccess
+		actor: CollaborationActor
+	},
+	unknown
+> {
 	const { actor } = request
-	if (!actor) throw new Error('Sign in to open this file.')
+	if (!actor) return yield* Effect.fail(new Error('Sign in to open this file.'))
 	const personOrg = JSON.stringify([actor.userId, request.org.id])
-	const binding = await memo(lookups?.bindings, personOrg, () =>
-		loadLiveOrgBindingForOrg(env.APP_DB, actor.userId, request.org.id),
+	const binding = yield* memo(
+		lookups?.bindings,
+		personOrg,
+		legacy('files.loadLiveOrgBindingForOrg', () =>
+			loadLiveOrgBindingForOrg(env.APP_DB, actor.userId, request.org.id),
+		),
 	)
-	if (!binding) throw new Error('File access was revoked.')
+	if (!binding) return yield* Effect.fail(new Error('File access was revoked.'))
 	const fresh = {
 		...request,
 		membership: binding.role ? { role: binding.role } : null,
 	}
 	// Evaluated once per person/org and reused for both effective permissions
 	// and the collaboration gates below.
-	let enabledOnce: Promise<boolean> | undefined
-	const enabledLookup = () =>
-		(enabledOnce ??= memo(lookups?.enabled, personOrg, () =>
-			fileCollaborationEnabled(env, fresh),
-		))
-	const effective = await fileEffectivePermissions(env, fresh, enabledLookup)
+	const enabledOnce = yield* Effect.cached(
+		memo(lookups?.enabled, personOrg, fileCollaborationEnabled(env, fresh)),
+	)
+	const effective = yield* fileEffectivePermissions(
+		env,
+		fresh,
+		() => enabledOnce,
+	)
 	const store = fileStoreRpc(env, request.org.id)
-	const files = await loadFileAncestors(
-		(id) => store.metadata(request.org.id, id),
+	const files = yield* loadFileAncestors(
+		(id) =>
+			durableObject('files.collaboration.metadata', () =>
+				store.metadata(request.org.id, id),
+			).pipe(Effect.mapError(outboundCause)),
 		fileId,
 	)
 	const holds = (
@@ -78,7 +103,7 @@ export async function fileCollaborationAccess(
 	) => fileTreePermission(effective, files, permission, fileId)
 	const read =
 			holds('file:read') && ![...files.values()].some((file) => file.trashedAt),
-		enabled = await enabledLookup(),
+		enabled = yield* enabledOnce,
 		write = read && enabled && holds('file:write')
 	const profileId = request.credential.profileId ?? null
 	const agent = request.credential.kind !== 'session'
@@ -106,4 +131,4 @@ export async function fileCollaborationAccess(
 					: null,
 		},
 	}
-}
+})

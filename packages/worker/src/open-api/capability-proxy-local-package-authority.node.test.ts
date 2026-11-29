@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -228,18 +229,22 @@ async function bindingFor(
 }
 
 async function packageStorageGet(db: D1Database, packageId: string) {
-	const tools = await createCapabilityProxyPackageHostTools({
-		env: testEnv(db),
-		callerContext: createContext(db).callerContext,
-	})
+	const tools = await runEdge(
+		createCapabilityProxyPackageHostTools({
+			env: testEnv(db),
+			callerContext: createContext(db).callerContext,
+		}),
+	)
 	return tools.packageStorageGet?.({ packageId, key: 'cursor' })
 }
 
 async function packageSecretGet(db: D1Database, packageId: string) {
-	const tools = await createCapabilityProxyPackageHostTools({
-		env: testEnv(db),
-		callerContext: createContext(db).callerContext,
-	})
+	const tools = await runEdge(
+		createCapabilityProxyPackageHostTools({
+			env: testEnv(db),
+			callerContext: createContext(db).callerContext,
+		}),
+	)
 	return tools.packageSecretGet?.({ alias: 'client-token', packageId })
 }
 
@@ -257,16 +262,18 @@ const packageOperations = [
 	{
 		name: 'authenticatedFetch',
 		run: async (db: D1Database, packageId: string) =>
-			runCapabilityProxyAuthenticatedFetch({
-				ctx: createContext(db),
-				args: [
-					{
-						providerName: 'test',
-						packageId,
-						request: { url: 'https://api.example.test/resource' },
-					},
-				],
-			}),
+			runEdge(
+				runCapabilityProxyAuthenticatedFetch({
+					ctx: createContext(db),
+					args: [
+						{
+							providerName: 'test',
+							packageId,
+							request: { url: 'https://api.example.test/resource' },
+						},
+					],
+				}),
+			),
 		expected: {
 			status: 200,
 			statusText: '',
@@ -277,17 +284,19 @@ const packageOperations = [
 	{
 		name: 'oauthClientCredentials',
 		run: async (db: D1Database, packageId: string) =>
-			runCapabilityProxyOauthClientCredentials({
-				ctx: createContext(db),
-				args: [
-					{
-						tokenUrl: 'https://oauth.example.test/token',
-						clientIdSecret: 'client-id',
-						clientSecretSecret: 'client-secret',
-						packageId,
-					},
-				],
-			}),
+			runEdge(
+				runCapabilityProxyOauthClientCredentials({
+					ctx: createContext(db),
+					args: [
+						{
+							tokenUrl: 'https://oauth.example.test/token',
+							clientIdSecret: 'client-id',
+							clientSecretSecret: 'client-secret',
+							packageId,
+						},
+					],
+				}),
+			),
 		expected: { access_token: 'ok' },
 	},
 ]
@@ -359,16 +368,18 @@ test('packageStorage acts as the verified package, not the wire value', async ()
 test('authenticatedFetch config read and refresh act as the verified package, claimed (#4889)', async () => {
 	const { db } = createDb()
 	authorityStamps.length = 0
-	await runCapabilityProxyAuthenticatedFetch({
-		ctx: createContext(db),
-		args: [
-			{
-				providerName: 'slack',
-				packageId: await bindingFor(db, ownedPackageId),
-				request: { url: 'https://slack.example.test/api' },
-			},
-		],
-	})
+	await runEdge(
+		runCapabilityProxyAuthenticatedFetch({
+			ctx: createContext(db),
+			args: [
+				{
+					providerName: 'slack',
+					packageId: await bindingFor(db, ownedPackageId),
+					request: { url: 'https://slack.example.test/api' },
+				},
+			],
+		}),
+	)
 	expect(authorityStamps).toEqual([
 		{ kind: 'claimed', packageId: ownedPackageId },
 	])
@@ -377,23 +388,27 @@ test('authenticatedFetch config read and refresh act as the verified package, cl
 test('authenticatedFetch without a package binding acts as no package', async () => {
 	const { db } = createDb()
 	authorityStamps.length = 0
-	await runCapabilityProxyAuthenticatedFetch({
-		ctx: createContext(db),
-		args: [
-			{
-				providerName: 'slack',
-				request: { url: 'https://slack.example.test/api' },
-			},
-		],
-	})
+	await runEdge(
+		runCapabilityProxyAuthenticatedFetch({
+			ctx: createContext(db),
+			args: [
+				{
+					providerName: 'slack',
+					request: { url: 'https://slack.example.test/api' },
+				},
+			],
+		}),
+	)
 	expect(authorityStamps).toEqual([null])
 })
 
 async function localMcpCall(db: D1Database, args: Array<unknown>) {
-	return await runCapabilityProxyCall({
-		ctx: createContext(db),
-		call: { path: ['kody', 'mcp', 'home', 'lights_on'], args },
-	})
+	return await runEdge(
+		runCapabilityProxyCall({
+			ctx: createContext(db),
+			call: { path: ['kody', 'mcp', 'home', 'lights_on'], args },
+		}),
+	)
 }
 
 test('local kody.mcp calls act as the verified package binding, claimed', async () => {
@@ -462,10 +477,12 @@ test('a tool the server added after a restart works without a manual refresh', a
 	const { db } = createDb()
 	resetHomeServer()
 	await expect(
-		runCapabilityProxyCall({
-			ctx: createContext(db),
-			call: { path: ['kody', 'mcp', 'home', 'play_video'], args: [{}] },
-		}),
+		runEdge(
+			runCapabilityProxyCall({
+				ctx: createContext(db),
+				call: { path: ['kody', 'mcp', 'home', 'play_video'], args: [{}] },
+			}),
+		),
 	).resolves.toEqual({ result: { playing: true } })
 	expect(homeServer.refreshes).toEqual(['home-server'])
 })
@@ -474,10 +491,12 @@ test('a connected server with no saved tools is asked for its first tool', async
 	const { db } = createDb()
 	resetHomeServer()
 	await expect(
-		runCapabilityProxyCall({
-			ctx: createContext(db),
-			call: { path: ['kody', 'mcp', 'fresh', 'first_tool'], args: [{}] },
-		}),
+		runEdge(
+			runCapabilityProxyCall({
+				ctx: createContext(db),
+				call: { path: ['kody', 'mcp', 'fresh', 'first_tool'], args: [{}] },
+			}),
+		),
 	).resolves.toEqual({ result: { first: true } })
 	expect(homeServer.refreshes).toEqual(['fresh-server'])
 })
@@ -488,10 +507,12 @@ test('a known tool never refreshes, and a truly unknown tool refreshes once then
 	await localMcpCall(db, [{ room: 'office' }])
 	expect(homeServer.refreshes).toEqual([])
 	await expect(
-		runCapabilityProxyCall({
-			ctx: createContext(db),
-			call: { path: ['kody', 'mcp', 'home', 'no_such_tool'], args: [{}] },
-		}),
+		runEdge(
+			runCapabilityProxyCall({
+				ctx: createContext(db),
+				call: { path: ['kody', 'mcp', 'home', 'no_such_tool'], args: [{}] },
+			}),
+		),
 	).rejects.toThrow(
 		'Unknown tool "no_such_tool" for MCP server "home". Available tools: lights_on, play_video.',
 	)
@@ -502,10 +523,12 @@ test('an unknown tool keeps the saved list when the server cannot be asked', asy
 	const { db } = createDb()
 	resetHomeServer('failed')
 	await expect(
-		runCapabilityProxyCall({
-			ctx: createContext(db),
-			call: { path: ['kody', 'mcp', 'home', 'play_video'], args: [{}] },
-		}),
+		runEdge(
+			runCapabilityProxyCall({
+				ctx: createContext(db),
+				call: { path: ['kody', 'mcp', 'home', 'play_video'], args: [{}] },
+			}),
+		),
 	).rejects.toThrow(
 		'Unknown tool "play_video" for MCP server "home". Available tools: lights_on.',
 	)

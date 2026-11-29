@@ -1,3 +1,5 @@
+import * as Result from 'effect/Result'
+
 type StringListCompare = (left: string, right: string) => number
 
 type NormalizeStringListInput = {
@@ -22,13 +24,11 @@ export function parseAllowedStringList(
 	normalizeList: (values: Array<string>) => Array<string>,
 ) {
 	if (!value) return []
-	try {
-		const parsed = JSON.parse(value) as unknown
+	return Result.try(() => {
+		const parsed: unknown = JSON.parse(value)
 		if (!Array.isArray(parsed)) return []
 		return normalizeList(
 			parsed.filter((entry): entry is string => typeof entry === 'string'),
 		)
-	} catch {
-		return []
-	}
+	}).pipe(Result.getOrElse(() => []))
 }
