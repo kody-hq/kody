@@ -3,7 +3,7 @@ import { runEdge as runCapabilityEffect } from '@kody-internal/shared/effect/edg
 import { OutboundCallError } from '@kody-internal/shared/effect/outbound.ts'
 import { filesDomain } from './files/domain.ts'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi } from 'vitest'
 import { createMcpCallerContext } from '#mcp/context.ts'
 import {
 	featureFlagKeys,
@@ -31,6 +31,13 @@ import {
 import type { BuiltCapabilityRegistry } from './build-capability-registry.ts'
 import type { Capability } from './types.ts'
 import { everyFeatureFlag } from '#worker/test-support/feature-flag-map.ts'
+import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
+
+beforeEach(() => {
+	logAuditEventSpy.mockReturnValue(
+		Effect.succeed({ persisted: false, failedSinks: [] }),
+	)
+})
 
 const flagMocks = vi.hoisted(() => ({
 	getFeatureFlagEvaluationsForUser:

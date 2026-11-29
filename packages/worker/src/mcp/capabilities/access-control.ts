@@ -148,6 +148,8 @@ const callerFeatureFlagReadRetry = {
 	jitter: true,
 } as const
 
+const exhaustedFeatureFlagReads = new WeakSet<object>()
+
 const loadFreshCallerFeatureFlagResolution = Effect.fn(
 	'accessControl.loadFreshCallerFeatureFlagResolution',
 )(function* (env: Env, stableUserId: string, orgId: string | null) {
@@ -177,6 +179,17 @@ const loadFreshCallerFeatureFlagResolution = Effect.fn(
 			while: isRetryableD1StorageUnavailabilityError,
 		}),
 		Effect.mapError(outboundCause),
+		Effect.tapError((cause) =>
+			Effect.sync(() => {
+				if (
+					typeof cause === 'object' &&
+					cause !== null &&
+					isRetryableD1StorageUnavailabilityError(cause)
+				) {
+					exhaustedFeatureFlagReads.add(cause)
+				}
+			}),
+		),
 	)
 	yield* recordFeatureFlagExposures(env, {
 		stableUserId,
@@ -270,7 +283,12 @@ export function callerFeatureFlagEvaluationError(cause: unknown): Error {
 	captureInfraHiccup({
 		kind: 'd1_transient',
 		operation: 'mcp_execute_feature_flags',
-		attempts: readD1RetryAttempts(cause),
+		attempts:
+			typeof cause === 'object' &&
+			cause !== null &&
+			exhaustedFeatureFlagReads.has(cause)
+				? callerFeatureFlagReadRetry.maxAttempts
+				: readD1RetryAttempts(cause),
 		errorClass: classifyRetryableD1Error(cause) ?? 'unknown',
 	})
 	return new Error(transientDatabaseUnavailableMessage, { cause })
