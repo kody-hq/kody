@@ -2,6 +2,11 @@ import { personalOrgIdFromUserRow } from '#worker/orgs/personal-org-id.ts'
 import { findSoftDeletedAccountsHoldingEmail } from '#worker/identity/deleted-account-identity-release.ts'
 import { createDeletedAccountReleaseVerification } from '#app/email-claim-release.ts'
 import { authOperationResult } from './auth-operation-result.ts'
+import { isUsablePasswordHash } from '#worker/identity/usable-password.ts'
+import {
+	findRestorableDeletedAccountByEmail,
+	startAccountRecovery,
+} from './account-recovery-operations.ts'
 import { enum_, object, parseSafe, string } from 'remix/data-schema'
 import {
 	createAuthCookie,
@@ -802,14 +807,41 @@ export async function authenticateWebsite({
 		where: { email: normalizedEmail },
 	})
 	const liveUserRecord = userRecord?.deleted_at ? null : userRecord
-	let passwordValid = false
-	if (liveUserRecord) {
-		passwordValid = await verifyPassword(
+	// One derivation for every address, so timing does not tell a deleted
+	// account from an unknown one.
+	const storedHash =
+		userRecord && isUsablePasswordHash(userRecord.password_hash)
+			? userRecord.password_hash
+			: null
+	const passwordMatches =
+		(await verifyPassword(
 			normalizedPassword,
-			liveUserRecord.password_hash,
+			storedHash ?? dummyPasswordHash,
+		)) && storedHash !== null
+	const passwordValid = Boolean(liveUserRecord) && passwordMatches
+	if (userRecord?.deleted_at && passwordMatches) {
+		// A correct password for a deleted account opens the restore page,
+		// never a session. A wrong one reads as any other failed sign-in.
+		const restorable = await findRestorableDeletedAccountByEmail(
+			env.APP_DB,
+			normalizedEmail,
 		)
-	} else {
-		await verifyPassword(normalizedPassword, dummyPasswordHash)
+		if (restorable && restorable.id === userRecord.id) {
+			const headers = new Headers()
+			for (const cookie of await startAccountRecovery({
+				env,
+				request,
+				account: restorable,
+				proof: 'password',
+				rememberMe,
+			})) {
+				headers.append('Set-Cookie', cookie)
+			}
+			return authOperationResult(
+				{ ok: true, mode: normalizedMode, accountRestoreRequired: true },
+				{ headers },
+			)
+		}
 	}
 	if (!liveUserRecord || !passwordValid) {
 		void logAuditEvent({

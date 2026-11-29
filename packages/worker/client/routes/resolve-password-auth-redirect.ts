@@ -1,3 +1,4 @@
+import { routes } from '#universal/routes.ts'
 import {
 	normalizeRedirectTo,
 	resolvePostAuthLandingPath,
@@ -15,9 +16,12 @@ import { buildPendingVerificationPath } from '#client/routes/pending-verificatio
 export function resolvePasswordAuthRedirect(input: {
 	mode: 'login' | 'signup'
 	requiresTwoFactor?: boolean
+	/** The sign-in was for a deleted account that can still be restored. */
+	accountRestoreRequired?: boolean
 	emailVerificationRequired?: boolean
 	redirectTo?: string | null
 }) {
+	if (input.accountRestoreRequired) return routes.restoreAccount.href()
 	const redirectTo = normalizeRedirectTo(input.redirectTo)
 	if (input.requiresTwoFactor) {
 		return redirectTo

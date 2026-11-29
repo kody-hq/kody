@@ -483,6 +483,17 @@ after the restore window is `hardPurgeSoftDeletedUser`
   `{ ok, softDeleted: true, restoreWindowDays: 30, userId, deletedAt, deletedOrgIds }`
   plus a `Set-Cookie` that destroys the session. It does not hard-delete rows or
   refund unused time. Prorated refunds run with the later hard purge.
+- Signing in to a soft-deleted account inside the restore window never issues a
+  session. Password login (`authenticateWebsite`), the provider callback, and
+  passkey verification each call `startAccountRecovery`
+  (`packages/worker/src/identity/account-recovery-operations.ts`), which sets
+  the 15-minute signed `kody_account_recovery` cookie
+  (`packages/worker/src/app/account-recovery-session.ts`) and clears any session
+  cookie. `/restore-account` shows the deletion date with "Restore my account"
+  and "Sign out". Restore calls `restoreUserAccount`, then issues the session,
+  or the `/verify` step when two-factor is on and the proof was not a passkey. A
+  provider proof can also release the deleted account to start a new one. A
+  wrong password still returns the generic 401.
 - After the 30-day restore window, the purge lane hard-deletes across the
   surfaces below. Production sets `SOFT_DELETE_PURGE_ENABLED` to `true`. Where
   it is not `true` (preview and test), that lane only lists soft-deleted

@@ -267,10 +267,62 @@ test('authentication issues challenge options and rejects unknown passkeys', asy
 	expect(await Promise.resolve(response.data)).toMatchObject({ ok: false })
 })
 
-test('a cryptographically verified passkey cannot mint a session for a tombstoned person', async () => {
+test.each([
+	{ name: 'past the restore window', deletedAt: '2020-01-01T00:00:00.000Z' },
+	{ name: 'being purged', deletedAt: null },
+])(
+	'a cryptographically verified passkey cannot mint a session for a tombstoned person $name',
+	async ({ deletedAt }) => {
+		const { env, sqlite, seedUser, seedPasskey } = setup()
+		await seedUser(1, 'deleted-passkey-user')
+		seedPasskey({ id: 'deleted-passkey', userId: 1 })
+		const url = new URL('http://example.com/webauthn/authentication')
+		const options = await webauthnAuthenticationOptions({
+			env,
+			request: new Request(url),
+			url,
+			body: {},
+		})
+		const cookie = options.headers.get('Set-Cookie')!.split(';')[0]!
+		sqlite
+			.prepare(`UPDATE users SET deleted_at = ?, deleting_at = ? WHERE id = 1`)
+			.run(
+				deletedAt ?? new Date().toISOString(),
+				deletedAt ? null : new Date().toISOString(),
+			)
+		vi.mocked(verifyAuthenticationResponse).mockResolvedValueOnce({
+			verified: true,
+			authenticationInfo: { newCounter: 1 },
+		} as never)
+		const result = await webauthnAuthenticationVerify({
+			env,
+			request: new Request(url, { headers: { Cookie: cookie } }),
+			url,
+			body: {
+				response: { id: 'deleted-passkey', rawId: 'deleted-passkey' } as never,
+			},
+		})
+		expect(verifyAuthenticationResponse).toHaveBeenCalledOnce()
+		expect(result.status).toBe(401)
+		expect(result.data).toEqual({ ok: false, error: 'Passkey sign-in failed.' })
+		expect(
+			result.headers
+				.getSetCookie()
+				.some(
+					(cookie) =>
+						cookie.startsWith('kody_session=') && !cookie.includes('Max-Age=0'),
+				),
+		).toBe(false)
+		expect(result.headers.get('Set-Cookie')).toContain(
+			'kody_webauthn_challenge=',
+		)
+	},
+)
+
+test('a verified passkey for an account deleted inside the restore window opens the restore page without a session', async () => {
 	const { env, sqlite, seedUser, seedPasskey } = setup()
-	await seedUser(1, 'deleted-passkey-user')
-	seedPasskey({ id: 'deleted-passkey', userId: 1 })
+	await seedUser(1, 'restorable-passkey-user')
+	seedPasskey({ id: 'restorable-passkey', userId: 1 })
 	const url = new URL('http://example.com/webauthn/authentication')
 	const options = await webauthnAuthenticationOptions({
 		env,
@@ -279,7 +331,9 @@ test('a cryptographically verified passkey cannot mint a session for a tombstone
 		body: {},
 	})
 	const cookie = options.headers.get('Set-Cookie')!.split(';')[0]!
-	sqlite.exec(`UPDATE users SET deleted_at = CURRENT_TIMESTAMP WHERE id = 1`)
+	sqlite
+		.prepare(`UPDATE users SET deleted_at = ? WHERE id = 1`)
+		.run(new Date().toISOString())
 	vi.mocked(verifyAuthenticationResponse).mockResolvedValueOnce({
 		verified: true,
 		authenticationInfo: { newCounter: 1 },
@@ -289,19 +343,26 @@ test('a cryptographically verified passkey cannot mint a session for a tombstone
 		request: new Request(url, { headers: { Cookie: cookie } }),
 		url,
 		body: {
-			response: { id: 'deleted-passkey', rawId: 'deleted-passkey' } as never,
+			response: {
+				id: 'restorable-passkey',
+				rawId: 'restorable-passkey',
+			} as never,
 		},
 	})
-	expect(verifyAuthenticationResponse).toHaveBeenCalledOnce()
-	expect(result.status).toBe(401)
-	expect(result.data).toEqual({ ok: false, error: 'Passkey sign-in failed.' })
+	expect(result.status).toBe(200)
+	expect(result.data).toEqual({ ok: true, accountRestoreRequired: true })
+	const cookies = result.headers.getSetCookie()
 	expect(
-		result.headers
-			.getSetCookie()
-			.some(
-				(cookie) =>
-					cookie.startsWith('kody_session=') && !cookie.includes('Max-Age=0'),
-			),
+		cookies.some(
+			(value) =>
+				value.startsWith('kody_account_recovery=') &&
+				!value.startsWith('kody_account_recovery=;'),
+		),
+	).toBe(true)
+	expect(
+		cookies.some(
+			(value) =>
+				value.startsWith('kody_session=') && !value.includes('Max-Age=0'),
+		),
 	).toBe(false)
-	expect(result.headers.get('Set-Cookie')).toContain('kody_webauthn_challenge=')
 })
