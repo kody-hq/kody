@@ -77250,7 +77250,7 @@ export const capabilityManifest = {
 				{
 					"name": "webhookList",
 					"domain": "webhooks",
-					"description": "List package.json#kody.webhooks declarations across the signed-in user's saved packages, joined with minted handles and approval state. Declaring a webhook does not open ingress until webhookUrlMint is called; open approval_url and click Approve to turn it on, or use enablementDisable to turn it off. URL secrets and credential URLs are never returned.",
+					"description": "List package.json#kody.webhooks declarations across the signed-in user's saved packages, joined with minted handles and approval state. Declaring a webhook does not open ingress until webhookUrlMint is called; open approval_url and click Approve to turn it on, or use enablementDisable to turn it off. orphaned_endpoints lists minted URLs whose webhook name the package no longer declares; remove one with webhookEndpointDelete. URL secrets and credential URLs are never returned.",
 					"keywords": [
 						"webhook",
 						"list",
@@ -77811,15 +77811,70 @@ export const capabilityManifest = {
 									],
 									"additionalProperties": false
 								}
+							},
+							"orphaned_endpoints": {
+								"type": "array",
+								"items": {
+									"type": "object",
+									"properties": {
+										"package_id": {
+											"type": "string"
+										},
+										"package_kody_id": {
+											"type": "string"
+										},
+										"package_name": {
+											"type": "string"
+										},
+										"name": {
+											"type": "string",
+											"description": "Webhook name the URL was minted for. No longer declared."
+										},
+										"endpoint_id": {
+											"type": "string",
+											"description": "Pass to webhookEndpointDelete."
+										},
+										"instance_label": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"handle": {
+											"type": "string"
+										},
+										"approved": {
+											"type": "boolean",
+											"description": "True when an enablement is still live for this endpoint."
+										},
+										"created_at": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"package_id",
+										"package_kody_id",
+										"package_name",
+										"name",
+										"endpoint_id",
+										"instance_label",
+										"handle",
+										"approved",
+										"created_at"
+									],
+									"additionalProperties": false
+								},
+								"description": "Minted URLs whose webhook name the package no longer declares. They cannot run. Remove one with webhookEndpointDelete."
 							}
 						},
 						"required": [
-							"webhooks"
+							"webhooks",
+							"orphaned_endpoints"
 						],
 						"additionalProperties": false
 					},
 					"inputTypeDefinition": "type WebhookListInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackageId?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkodyId?: string\n}",
-					"outputTypeDefinition": "type WebhookListOutput = {\n\twebhooks: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\tname: string\n\texport_name: string\n\tdescription: string | null\n\tresponse_mode: \"ack\" | \"sync\"\n\tinput_mode: \"request\" | \"params\"\n\trate_limit_per_minute: number\n\tverification: {\n\ttype: \"hmac-sha256\" | \"hmac-sha1\"\n\theader: string\n\tsecretName?: string\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\tsignedPayload?: \"body\" | \"timestamp.body\"\n\tprofile?: \"standard-webhooks\"\n} | {\n\ttype: \"url-secret\"\n} | null\n\treplay: {\n\ttimestampHeader?: string\n\ttimestampFormat?: \"unix-seconds\" | \"unix-millis\" | \"iso-8601\" | \"stripe-signature\"\n\ttoleranceSeconds?: number\n\tdeliveryIdHeader?: string\n} | null\n\t/** Platform-answered subscription challenge from package.json#kody.webhooks[].challenge (secretName is a secret-store name, never a value). Null when not declared. */\n\tchallenge: {\n\ttype: \"subscription-challenge\"\n\tmethod: \"GET\" | \"POST\"\n\tchallenge: {\n\tin: \"query\" | \"json\"\n\tkey: string\n}\n\twhen?: {\n\tquery?: Record<string, string | Array<string>>\n\tjson?: Record<string, string>\n}\n\tprove?: {\n\tkind: \"none\"\n} | {\n\tkind: \"verify-token\"\n\tin: \"query\"\n\tkey: string\n\tsecretName: string\n\trequired?: boolean\n} | {\n\tkind: \"hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n} | {\n\tkind: \"request-hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\ttimestampHeader: string\n\tsignatureHeader: string\n\tsignedPayload: \"v0.timestamp.body\"\n}\n\trespond: {\n\tas: \"text\"\n} | {\n\tas: \"json\"\n\tkey: string\n} | {\n\tas: \"json-hmac\"\n\tkey: string\n}\n} | null\n\t/** True when a URL secret has been minted for this webhook. */\n\tminted: boolean\n\t/** True when this webhook has a live enablement. */\n\tapproved: boolean\n\t/** Open this and click Approve to turn the webhook on. Null when approved or not minted. */\n\tapproval_url: string | null\n\t/** Webhook endpoint id when minted. Pass to rotate when several URLs share the name. Turn it off with enablementDisable. Null when not minted. */\n\tendpoint_id: string | null\n\t/** Short label when several URLs share the declared webhook name. Null when unlabeled or not minted. */\n\tinstance_label: string | null\n\t/** Opaque handle for webhookUrlApply. Null when not minted. Never a credential. */\n\thandle: string | null\n\t/** Public hostname of the ingress origin. Null when not minted. */\n\turl_host: string | null\n\tcreated_at: string | null\n\trotated_at: string | null\n\t/** ISO timestamp while the previous URL still accepts deliveries after rotate. Null when there is no live overlap. */\n\tprevious_url_active_until: string | null\n}>\n}"
+					"outputTypeDefinition": "type WebhookListOutput = {\n\twebhooks: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\tname: string\n\texport_name: string\n\tdescription: string | null\n\tresponse_mode: \"ack\" | \"sync\"\n\tinput_mode: \"request\" | \"params\"\n\trate_limit_per_minute: number\n\tverification: {\n\ttype: \"hmac-sha256\" | \"hmac-sha1\"\n\theader: string\n\tsecretName?: string\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\tsignedPayload?: \"body\" | \"timestamp.body\"\n\tprofile?: \"standard-webhooks\"\n} | {\n\ttype: \"url-secret\"\n} | null\n\treplay: {\n\ttimestampHeader?: string\n\ttimestampFormat?: \"unix-seconds\" | \"unix-millis\" | \"iso-8601\" | \"stripe-signature\"\n\ttoleranceSeconds?: number\n\tdeliveryIdHeader?: string\n} | null\n\t/** Platform-answered subscription challenge from package.json#kody.webhooks[].challenge (secretName is a secret-store name, never a value). Null when not declared. */\n\tchallenge: {\n\ttype: \"subscription-challenge\"\n\tmethod: \"GET\" | \"POST\"\n\tchallenge: {\n\tin: \"query\" | \"json\"\n\tkey: string\n}\n\twhen?: {\n\tquery?: Record<string, string | Array<string>>\n\tjson?: Record<string, string>\n}\n\tprove?: {\n\tkind: \"none\"\n} | {\n\tkind: \"verify-token\"\n\tin: \"query\"\n\tkey: string\n\tsecretName: string\n\trequired?: boolean\n} | {\n\tkind: \"hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n} | {\n\tkind: \"request-hmac\"\n\tsecretName: string\n\talgorithm: \"hmac-sha256\"\n\tencoding: \"hex\" | \"base64\"\n\tprefix?: string\n\ttimestampHeader: string\n\tsignatureHeader: string\n\tsignedPayload: \"v0.timestamp.body\"\n}\n\trespond: {\n\tas: \"text\"\n} | {\n\tas: \"json\"\n\tkey: string\n} | {\n\tas: \"json-hmac\"\n\tkey: string\n}\n} | null\n\t/** True when a URL secret has been minted for this webhook. */\n\tminted: boolean\n\t/** True when this webhook has a live enablement. */\n\tapproved: boolean\n\t/** Open this and click Approve to turn the webhook on. Null when approved or not minted. */\n\tapproval_url: string | null\n\t/** Webhook endpoint id when minted. Pass to rotate when several URLs share the name. Turn it off with enablementDisable. Null when not minted. */\n\tendpoint_id: string | null\n\t/** Short label when several URLs share the declared webhook name. Null when unlabeled or not minted. */\n\tinstance_label: string | null\n\t/** Opaque handle for webhookUrlApply. Null when not minted. Never a credential. */\n\thandle: string | null\n\t/** Public hostname of the ingress origin. Null when not minted. */\n\turl_host: string | null\n\tcreated_at: string | null\n\trotated_at: string | null\n\t/** ISO timestamp while the previous URL still accepts deliveries after rotate. Null when there is no live overlap. */\n\tprevious_url_active_until: string | null\n}>\n\t/** Minted URLs whose webhook name the package no longer declares. They cannot run. Remove one with webhookEndpointDelete. */\n\torphaned_endpoints: Array<{\n\tpackage_id: string\n\tpackage_kody_id: string\n\tpackage_name: string\n\t/** Webhook name the URL was minted for. No longer declared. */\n\tname: string\n\t/** Pass to webhookEndpointDelete. */\n\tendpoint_id: string\n\tinstance_label: string | null\n\thandle: string\n\t/** True when an enablement is still live for this endpoint. */\n\tapproved: boolean\n\tcreated_at: string\n}>\n}"
 				},
 				{
 					"name": "webhookUrlMint",
@@ -78361,6 +78416,80 @@ export const capabilityManifest = {
 					},
 					"inputTypeDefinition": "type WebhookDeliveryListInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackageId?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkodyId?: string\n\twebhookName: string\n\tlimit?: number\n}",
 					"outputTypeDefinition": "type WebhookDeliveryListOutput = {\n\tdeliveries: Array<{\n\tid: string\n\tpackage_id: string\n\twebhook_name: string\n\treceived_at: string\n\t/** Terminal result; `pending` while an ack delivery is accepted, queued, or started. */\n\toutcome: \"delivered\" | \"rejected\" | \"failed\" | \"pending\"\n\t/** Delivery lifecycle: accepted (row written before the 202), queued, started (a consumer attempt is running), then succeeded, failed, or rejected. */\n\tstate: \"accepted\" | \"queued\" | \"started\" | \"succeeded\" | \"failed\" | \"rejected\"\n\t/** Queue delivery attempts so far (ack mode); null for sync. */\n\tattempts: number | null\n\thttp_status: number\n\terror: string | null\n\tpayload_bytes: number\n}>\n}"
+				},
+				{
+					"name": "webhookEndpointDelete",
+					"domain": "webhooks",
+					"description": "Remove a minted webhook URL whose webhook name the package no longer declares (an orphaned endpoint from webhookList orphaned_endpoints). The URL stops resolving and any enablement for it is turned off. A URL for a webhook the package still declares is refused: turn that off with enablementDisable, or rotate it.",
+					"keywords": [
+						"webhook",
+						"delete",
+						"remove",
+						"orphaned",
+						"endpoint",
+						"cleanup"
+					],
+					"readOnly": false,
+					"idempotent": false,
+					"destructive": true,
+					"orgPermission": "package:write",
+					"contextRuns": "deny",
+					"requiresLivePerson": "never",
+					"source": "builtin",
+					"inputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"packageId": {
+								"description": "Saved-package UUID. Use when the scoped name is not known, or for a stable ref.",
+								"type": "string",
+								"minLength": 1
+							},
+							"kodyId": {
+								"deprecated": true,
+								"description": "Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`.",
+								"type": "string",
+								"minLength": 1
+							},
+							"endpointId": {
+								"type": "string",
+								"minLength": 1,
+								"description": "endpoint_id from webhookList orphaned_endpoints."
+							}
+						},
+						"required": [
+							"endpointId"
+						],
+						"additionalProperties": false
+					},
+					"outputSchema": {
+						"$schema": "https://json-schema.org/draft/2020-12/schema",
+						"type": "object",
+						"properties": {
+							"deleted": {
+								"type": "boolean",
+								"const": true
+							},
+							"package_kody_id": {
+								"type": "string"
+							},
+							"name": {
+								"type": "string"
+							},
+							"endpoint_id": {
+								"type": "string"
+							}
+						},
+						"required": [
+							"deleted",
+							"package_kody_id",
+							"name",
+							"endpoint_id"
+						],
+						"additionalProperties": false
+					},
+					"inputTypeDefinition": "type WebhookEndpointDeleteInput = {\n\t/** Saved-package UUID. Use when the scoped name is not known, or for a stable ref. */\n\tpackageId?: string\n\t/** Deprecated leftover alias for the package name (`@owner/leaf` or the name leaf). Prefer `name` or `package_id`. */\n\tkodyId?: string\n\t/** endpoint_id from webhookList orphaned_endpoints. */\n\tendpointId: string\n}",
+					"outputTypeDefinition": "type WebhookEndpointDeleteOutput = {\n\tdeleted: true\n\tpackage_kody_id: string\n\tname: string\n\tendpoint_id: string\n}"
 				},
 				{
 					"name": "webhookSyntheticDispatch",
