@@ -107,8 +107,9 @@ references.
   sandboxed runs copy to the log.
 - [Run output redaction](../../packages/worker/src/mcp/secrets/execution-secret-redactor.node.test.ts)
   applies to values tracked by the run. It matches standalone weak values in
-  results and logs, including inside strings in JSON text, and writes a warning
-  when it does. In errors it masks tracked values even inside longer text.
+  results and logs, including inside strings in JSON text. It warns when
+  standalone matching leaves an occurrence intact. In errors it masks tracked
+  values even inside longer text.
 - If filling a non-empty streamed request body would leave no bytes, the
   [gateway fails the fetch](../../packages/worker/src/mcp/secrets/placeholder-stream-fill.node.test.ts)
   with an error naming the body size instead of forwarding an empty body.
