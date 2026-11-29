@@ -36,12 +36,12 @@ vi.mock('./mutation-context.ts', () => ({
 	),
 }))
 vi.mock('../../src/app/handlers/account-invites.ts', () => ({
-	acceptWebsiteInvite: mocks.acceptInvite,
-	declineWebsiteInvite: mocks.declineInvite,
+	acceptWebsiteInvite: mockEffect(mocks.acceptInvite),
+	declineWebsiteInvite: mockEffect(mocks.declineInvite),
 }))
 vi.mock('../../src/app/handlers/org-invite-join.ts', () => ({
-	acceptWebsiteInviteLink: mocks.acceptLink,
-	declineWebsiteInviteLink: mocks.declineLink,
+	acceptWebsiteInviteLink: mockEffect(mocks.acceptLink),
+	declineWebsiteInviteLink: mockEffect(mocks.declineLink),
 }))
 import {
 	acceptPendingInvite,

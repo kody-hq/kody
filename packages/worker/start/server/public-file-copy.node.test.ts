@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { mockEffect } from './effect-mocks.test-support.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
@@ -24,28 +25,28 @@ vi.mock('./mutation-context.ts', () => ({
 	),
 }))
 vi.mock('../../src/orgs/repo.ts', () => ({
-	loadOrgBindingForPerson: async () => ({
+	loadOrgBindingForPerson: mockEffect(async () => ({
 		org: { id: 'org_personal', slug: 'viewer' },
-	}),
+	})),
 }))
 vi.mock('../../src/request-context/request-context.ts', () => ({
 	deriveRequestContext: ({ orgBinding }: { orgBinding: unknown }) => orgBinding,
 }))
 vi.mock('../../src/files/public-links.ts', () => ({
-	resolvePublicFileScope: state.scope,
-	readScopedPublishedFile: async (
-		_env: unknown,
-		_owner: unknown,
-		file: unknown,
-	) => file,
+	resolvePublicFileScope: mockEffect(state.scope),
+	readScopedPublishedFile: mockEffect(
+		async (_env: unknown, _owner: unknown, file: unknown) => file,
+	),
 }))
 vi.mock('../../src/files/feature.ts', () => ({
-	fileCollaborationEnabled: async () => true,
+	fileCollaborationEnabled: mockEffect(async () => true),
 }))
 vi.mock('../../src/files/client.ts', () => ({
 	fileStoreRpc: () => ({ read: state.read }),
 }))
-vi.mock('../../src/files/service.ts', () => ({ writeFile: state.write }))
+vi.mock('../../src/files/service.ts', () => ({
+	writeFile: mockEffect(state.write),
+}))
 vi.mock('../../src/app/website-capability.ts', () => ({
 	websiteCapabilityContext: (value: {
 		env: unknown
@@ -110,11 +111,8 @@ beforeEach(() => {
 test('copy plans include descendants and shared page assets, bind to the personal workspace, and pin immutable revisions', async () => {
 	const plan = await preparePublicFileCopy({ data: source })
 	expect(plan.count).toBe(3)
-	const sealed = await openPublicCopyPlan(
-		cryptoEnv,
-		'org_personal',
-		'person_viewer',
-		plan.ticket,
+	const sealed = await Effect.runPromise(
+		openPublicCopyPlan(cryptoEnv, 'org_personal', 'person_viewer', plan.ticket),
 	)
 	expect(sealed.entries[0]).toMatchObject({
 		sourceId: root,
@@ -152,16 +150,15 @@ test('revoked links, edited tickets, another viewer and expired plans fail befor
 		copyPublicFileStep({ data: { ticket: plan.ticket, index: 0 } }),
 	).rejects.toThrow(expect.objectContaining({ name: 'OperationError' }))
 	state.user = 'person_viewer'
-	const payload = await openPublicCopyPlan(
-		cryptoEnv,
-		'org_personal',
-		'person_viewer',
-		plan.ticket,
+	const payload = await Effect.runPromise(
+		openPublicCopyPlan(cryptoEnv, 'org_personal', 'person_viewer', plan.ticket),
 	)
-	const ticket = await sealPublicCopyPlan(cryptoEnv, 'org_personal', {
-		...payload,
-		expires: 0,
-	})
+	const ticket = await Effect.runPromise(
+		sealPublicCopyPlan(cryptoEnv, 'org_personal', {
+			...payload,
+			expires: 0,
+		}),
+	)
 	await expect(
 		copyPublicFileStep({ data: { ticket, index: 0 } }),
 	).rejects.toThrow('expired')

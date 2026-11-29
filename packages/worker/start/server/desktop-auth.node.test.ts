@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { mockEffect } from './effect-mocks.test-support.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -14,12 +15,12 @@ vi.mock('./auth-mutation-context.ts', () => ({
 	publicAuthContext: mockEffect(vi.fn()),
 }))
 vi.mock('#app/authenticated-user.ts', () => ({
-	readAuthenticatedAppUser: vi.fn(),
+	readAuthenticatedAppUser: mockEffect(vi.fn()),
 }))
 vi.mock('#worker/audit-log.ts', () => ({
 	auditDatabaseFromEnv: vi.fn(),
 	getRequestIp: () => undefined,
-	logAuditEvent: state.audit,
+	logAuditEvent: mockEffect(state.audit),
 }))
 import { desktopSessionHttp } from './desktop-auth.ts'
 let db: DatabaseSync
@@ -48,8 +49,8 @@ beforeEach(async () => {
 	db.prepare(
 		'INSERT INTO desktop_login_grants VALUES (?, ?, ?, ?, ?, ?, ?)',
 	).run(
-		await desktopAuthHash(code),
-		await desktopAuthHash(verifier),
+		await Effect.runPromise(desktopAuthHash(code)),
+		await Effect.runPromise(desktopAuthHash(verifier)),
 		'a'.repeat(64),
 		now - 10_000,
 		now + 60_000,

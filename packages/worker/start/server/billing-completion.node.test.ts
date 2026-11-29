@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
@@ -45,22 +46,22 @@ vi.mock('../../src/app/auth-session.ts', () => ({
 	setAuthSessionSecret: vi.fn(),
 }))
 vi.mock('../../src/app/page-auth.ts', () => ({
-	requireAuthenticatedPageUser: state.auth,
+	requireAuthenticatedPageUser: mockEffect(state.auth),
 }))
 vi.mock('../../src/orgs/repo.ts', () => ({
-	loadOrgBindingForSlug: state.binding,
+	loadOrgBindingForSlug: mockEffect(state.binding),
 }))
 vi.mock('../../src/request-context/request-context.ts', () => ({
 	deriveRequestContext: ({ orgBinding }: { orgBinding: unknown }) => orgBinding,
 }))
 vi.mock('../../src/app/handlers/org-billing.ts', () => ({
-	completeOrgBillingCheckout: state.operation,
+	completeOrgBillingCheckout: mockEffect(state.operation),
 }))
 vi.mock('../../src/app/request-auth-cache.ts', () => ({
-	loadResolvedRequestAuth: state.resolvedAuth,
+	loadResolvedRequestAuth: mockEffect(state.resolvedAuth),
 }))
 vi.mock('#worker/account/deletion-state.ts', () => ({
-	withAccountWriteLease: state.lease,
+	withAccountWriteLease: mockEffect(state.lease),
 	AccountDeletionInProgressError: class AccountDeletionInProgressError extends Error {},
 	AccountWriteLeaseLostError: class AccountWriteLeaseLostError extends Error {},
 }))

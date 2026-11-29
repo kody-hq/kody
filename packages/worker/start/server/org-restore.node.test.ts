@@ -30,7 +30,7 @@ vi.mock('./mutation-context.ts', () => ({
 	),
 }))
 vi.mock('../../src/app/handlers/account-organizations.ts', () => ({
-	restoreWebsiteOrganization: state.write,
+	restoreWebsiteOrganization: mockEffect(state.write),
 }))
 import { restoreOrganization } from './org-organizations.ts'
 test('native restore accepts only a slug and forwards authenticated context through the website write lease', async () => {

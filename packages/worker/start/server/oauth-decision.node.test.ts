@@ -35,13 +35,13 @@ vi.mock('./auth-mutation-context.ts', () => ({
 	})),
 }))
 vi.mock('../../src/oauth-handlers.ts', () => ({
-	decideOAuthAuthorization: state.operation,
+	decideOAuthAuthorization: mockEffect(state.operation),
 }))
 vi.mock('../../src/app/public-form-protection.ts', () => ({
-	checkPublicFormProtection: state.protection,
+	checkPublicFormProtection: mockEffect(state.protection),
 }))
 vi.mock('../../src/app/account-write-lease-middleware.ts', () => ({
-	withAccountRequestWriteLease: state.lease,
+	withAccountRequestWriteLease: mockEffect(state.lease),
 }))
 vi.mock('@tanstack/react-start/server', () => ({
 	setResponseHeader: state.header,

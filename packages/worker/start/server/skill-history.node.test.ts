@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { mockEffect } from './effect-mocks.test-support.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { digestSnapshotContent } from '#worker/package-registry/package-skills.ts'
@@ -39,35 +40,35 @@ vi.mock('./mutation-context.ts', () => ({
 }))
 vi.mock('#mcp/skills/skills-catalog.ts', async (original) => ({
 	...(await original<Record<string, unknown>>()),
-	loadCallerSkillsCatalog: state.catalog,
+	loadCallerSkillsCatalog: mockEffect(state.catalog),
 }))
 vi.mock('#worker/package-registry/skills-index-cache.ts', () => ({
-	listPackageSkillsIndexes: state.indexes,
+	listPackageSkillsIndexes: mockEffect(state.indexes),
 }))
 vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', () => ({
-	readPublishedSourceSnapshot: state.snapshot,
-	readPublishedSourceManifestSnapshot: state.manifest,
+	readPublishedSourceSnapshot: mockEffect(state.snapshot),
+	readPublishedSourceManifestSnapshot: mockEffect(state.manifest),
 }))
 vi.mock('#worker/authorization/authorize.ts', async (original) => ({
 	...(await original<Record<string, unknown>>()),
-	computeEffectivePermissions: state.permissions,
+	computeEffectivePermissions: mockEffect(state.permissions),
 	checkPermission: () => ({ allowed: true }),
-	authorize: state.authorize,
+	authorize: mockEffect(state.authorize),
 }))
 vi.mock('#mcp/capabilities/repo/repo-open-session.ts', () => ({
-	repoOpenSessionCapability: { handler: state.open },
+	repoOpenSessionCapability: { handler: mockEffect(state.open) },
 }))
 vi.mock('#mcp/capabilities/repo/repo-commit.ts', () => ({
-	repoCommitCapability: { handler: state.commit },
+	repoCommitCapability: { handler: mockEffect(state.commit) },
 }))
 vi.mock('#mcp/capabilities/repo/repo-run-checks.ts', () => ({
-	repoRunChecksCapability: { handler: state.checks },
+	repoRunChecksCapability: { handler: mockEffect(state.checks) },
 }))
 vi.mock('#mcp/capabilities/repo/repo-publish-session.ts', () => ({
-	repoPublishSessionCapability: { handler: state.publish },
+	repoPublishSessionCapability: { handler: mockEffect(state.publish) },
 }))
 vi.mock('#mcp/capabilities/repo/repo-discard-session.ts', () => ({
-	repoDiscardSessionCapability: { handler: state.discard },
+	repoDiscardSessionCapability: { handler: mockEffect(state.discard) },
 }))
 vi.mock('#worker/repo/repo-session-rpc.ts', () => ({
 	repoSessionRpc: () => ({ restorePublishedSkill: state.restore }),
@@ -88,7 +89,9 @@ beforeEach(async () => {
 			relativePath: 'SKILL.md',
 			packagePath: 'skills/writing/SKILL.md',
 			mimeType: 'text/markdown',
-			...(await digestSnapshotContent(text, 'skills/writing/SKILL.md')),
+			...(await Effect.runPromise(
+				digestSnapshotContent(text, 'skills/writing/SKILL.md'),
+			)),
 		},
 	]
 	const latest = {

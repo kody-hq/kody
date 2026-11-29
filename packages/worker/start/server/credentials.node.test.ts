@@ -32,18 +32,18 @@ vi.mock('./collection-context.ts', () => ({
 	loadScopedCollection: mockEffect(state.collection),
 }))
 vi.mock('../../src/app/account-credentials-data', () => ({
-	loadAccountCredentialsData: vi.fn(),
+	loadAccountCredentialsData: mockEffect(vi.fn()),
 }))
 vi.mock('./document-head', () => ({ loadDocumentHead: () => ({}) }))
 vi.mock('../../src/app/package-page', () => ({
-	loadPackagePage: async () => state.page,
+	loadPackagePage: mockEffect(async () => state.page),
 	packagePageIsPrivate: () => true,
 }))
 vi.mock('../../src/app/package-credentials-access.ts', () => ({
-	loadPackageMappingScopeForViewer: state.scope,
+	loadPackageMappingScopeForViewer: mockEffect(state.scope),
 }))
 vi.mock('../../src/credentials/credential-approval', () => ({
-	resolveCredentialApproval: state.approval,
+	resolveCredentialApproval: mockEffect(state.approval),
 }))
 import { loadCredentialApprovalPage, loadCredentialsPage } from './credentials'
 const href = '/@acme/digest/approve-credentials?default%5Bgithub%5D=org%3Abot'

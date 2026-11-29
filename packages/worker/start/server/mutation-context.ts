@@ -1,6 +1,4 @@
-// effect-edge: account write lease callback
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { getRequest, setResponseHeader } from '@tanstack/react-start/server'
 import { getStartRequestEnv } from './request-env.ts'
 import { personalOrgIdForPerson } from '#worker/orgs/personal-org-id.ts'
@@ -13,10 +11,11 @@ import { withAccountWriteLease } from '#worker/account/deletion-state.ts'
 import { guestHoldWriteError } from '#worker/guest/guest-policy.ts'
 
 type WebsiteScope = { scope?: { orgSlug: string; requireMembership?: boolean } }
+// effect-migration: needs packages/worker/src/app/website-capability.ts:WebsiteCapabilityCaller and src/app/handlers/*.ts contexts type user as Awaited<ReturnType<typeof readAuthenticatedAppUser>> (an Effect); use Effect.Success
 type WebsiteContext = {
 	request: Request
 	env: Env
-	user: NonNullable<Awaited<ReturnType<typeof readAuthenticatedAppUser>>>
+	user: NonNullable<Effect.Success<ReturnType<typeof readAuthenticatedAppUser>>>
 }
 
 export class WebsiteAuthenticationError extends Error {
@@ -46,7 +45,11 @@ const websiteContext = Effect.fn('mutation-context.websiteContext')(function* (
 			resolved.sessionUserId &&
 			!sessionUser.accountSuspended &&
 			!sessionUser.accountDeleting &&
-			(yield* loadRequestOrgResolution(request, env, sessionUser.mcpUser.userId)) === 'denied'
+			(yield* loadRequestOrgResolution(
+				request,
+				env,
+				sessionUser.mcpUser.userId,
+			)) === 'denied'
 		)
 			return yield* Effect.fail(new Error('Organization not found.'))
 		return yield* Effect.fail(new WebsiteAuthenticationError())
@@ -57,7 +60,11 @@ const websiteContext = Effect.fn('mutation-context.websiteContext')(function* (
 		const { orgSlug, requireMembership = true } = options.scope
 		if (!/^[a-zA-Z0-9_-]+$/.test(orgSlug))
 			return yield* Effect.fail(new Error('Organization not found.'))
-		const binding = yield* loadOrgBindingForSlug(env.APP_DB, user.mcpUser.userId, orgSlug)
+		const binding = yield* loadOrgBindingForSlug(
+			env.APP_DB,
+			user.mcpUser.userId,
+			orgSlug,
+		)
 		if (!binding || (requireMembership && binding.role == null))
 			return yield* Effect.fail(new Error('Organization not found.'))
 		user.request = deriveRequestContext({
@@ -88,17 +95,17 @@ export const withWebsiteMutation = Effect.fn(
 	if (auth.user?.accountDeleting)
 		return yield* Effect.fail(new Error('Account deletion is in progress.'))
 	const held = yield* guestHoldWriteError({
-			env,
-			baseUrl: new URL(request.url).origin,
-			email: user.email,
-			personId: user.mcpUser.userId,
-		})
+		env,
+		baseUrl: new URL(request.url).origin,
+		email: user.email,
+		personId: user.mcpUser.userId,
+	})
 	if (held) return yield* Effect.fail(held)
 	return yield* withAccountWriteLease({
-			db: env.APP_DB,
-			stableUserId: personalOrgIdForPerson(user.mcpUser),
-			holder: 'website:server-function',
-			env,
-			write: () => runEdge(Effect.suspend(() => write(context))),
-		})
+		db: env.APP_DB,
+		stableUserId: personalOrgIdForPerson(user.mcpUser),
+		holder: 'website:server-function',
+		env,
+		write: () => write(context),
+	})
 })

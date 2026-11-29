@@ -60,13 +60,13 @@ vi.mock('./mutation-context.ts', () => {
 	}
 })
 vi.mock('../../src/app/approval-bundle-decisions.ts', () => ({
-	loadApprovalViewerForSlug: state.viewer,
-	decideApprovalBundleItem: state.decide,
-	approveApprovalBundleItems: state.approveAll,
+	loadApprovalViewerForSlug: mockEffect(state.viewer),
+	decideApprovalBundleItem: mockEffect(state.decide),
+	approveApprovalBundleItems: mockEffect(state.approveAll),
 }))
 vi.mock('cloudflare:workers', () => ({ waitUntil: state.waitUntil }))
 vi.mock('../../src/approval-bundles/service.ts', () => ({
-	loadApprovalBundleView: state.load,
+	loadApprovalBundleView: mockEffect(state.load),
 }))
 import {
 	approveAllApprovalBundle,

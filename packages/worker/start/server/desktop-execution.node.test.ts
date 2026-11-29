@@ -42,9 +42,9 @@ vi.mock('./mutation-context.ts', () => ({
 	),
 }))
 vi.mock('../../src/app/handlers/execution-contexts.ts', () => ({
-	loadExecutionContextsPageData: state.page,
-	setExecutionChainForUser: state.set,
-	attachExecutionContextForUser: state.attach,
+	loadExecutionContextsPageData: mockEffect(state.page),
+	setExecutionChainForUser: mockEffect(state.set),
+	attachExecutionContextForUser: mockEffect(state.attach),
 }))
 import { putDesktopExecutionFirst } from './execution-contexts.ts'
 const data = { orgSlug: 'jane', username: 'jane', contextId: 'ec_laptop' }

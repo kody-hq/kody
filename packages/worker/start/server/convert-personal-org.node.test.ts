@@ -37,7 +37,7 @@ vi.mock('./mutation-context.ts', () => ({
 	),
 }))
 vi.mock('../../src/orgs/convert-personal-org.ts', () => ({
-	convertPersonalOrg: state.convert,
+	convertPersonalOrg: mockEffect(state.convert),
 	ConvertPersonalOrgError: class extends Error {
 		code = 'handle_taken'
 	},

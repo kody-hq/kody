@@ -40,25 +40,25 @@ vi.mock('@tanstack/react-start/server', () => ({
 	setResponseStatus: state.status,
 }))
 vi.mock('../../src/app/account-package-publish-lock.ts', () => ({
-	lockAccountPackage: state.operation,
-	unlockAccountPackage: state.operation,
-	approveAccountPackagePublish: state.operation,
+	lockAccountPackage: mockEffect(state.operation),
+	unlockAccountPackage: mockEffect(state.operation),
+	approveAccountPackagePublish: mockEffect(state.operation),
 }))
 vi.mock('../../src/app/account-package-visibility.ts', () => ({
-	setAccountPackageVisibility: state.operation,
+	setAccountPackageVisibility: mockEffect(state.operation),
 }))
 vi.mock('../../src/app/account-package-capability-approval.ts', () => ({
-	setAccountPackageInternetVisible: state.operation,
-	approveAccountPackageCapabilities: state.operation,
-	approveAccountPackageCapabilitiesAndGoPublic: state.operation,
-	approveAccountPackageCredentialNeeds: state.operation,
-	approveAccountPackageWentPublic: state.operation,
+	setAccountPackageInternetVisible: mockEffect(state.operation),
+	approveAccountPackageCapabilities: mockEffect(state.operation),
+	approveAccountPackageCapabilitiesAndGoPublic: mockEffect(state.operation),
+	approveAccountPackageCredentialNeeds: mockEffect(state.operation),
+	approveAccountPackageWentPublic: mockEffect(state.operation),
 }))
 vi.mock('../../src/app/account-package-delete.ts', () => ({
-	deleteAccountPackage: state.operation,
+	deleteAccountPackage: mockEffect(state.operation),
 }))
 vi.mock('../../src/app/account-package-adopt.ts', () => ({
-	adoptAccountPackageFork: state.operation,
+	adoptAccountPackageFork: mockEffect(state.operation),
 }))
 import * as operations from './package-mutations.ts'
 test('named package operations keep the original request and domain error status', async () => {

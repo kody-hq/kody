@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { mockEffect } from './effect-mocks.test-support.ts'
 import type * as SkillsCatalog from '#mcp/skills/skills-catalog.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -29,29 +30,29 @@ vi.mock('./collection-context.ts', () => ({
 }))
 vi.mock('#mcp/skills/skills-catalog.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof SkillsCatalog>()),
-	loadCallerSkillsCatalog: state.catalog,
-	readCatalogSkillResource: state.read,
+	loadCallerSkillsCatalog: mockEffect(state.catalog),
+	readCatalogSkillResource: mockEffect(state.read),
 }))
 vi.mock('#worker/package-registry/skill-read-events.ts', async (original) => ({
 	...(await original<Record<string, unknown>>()),
-	recordSkillRead: state.record,
+	recordSkillRead: mockEffect(state.record),
 }))
 vi.mock('#worker/package-registry/repo.ts', async (original) => ({
 	...(await original<Record<string, unknown>>()),
-	getSavedPackageById: state.saved,
+	getSavedPackageById: mockEffect(state.saved),
 }))
 vi.mock('#worker/authorization/authorize.ts', async (original) => ({
 	...(await original<Record<string, unknown>>()),
-	authorize: state.authorize,
+	authorize: mockEffect(state.authorize),
 }))
 vi.mock('#app/highlight-code.ts', () => ({
-	highlightSnippets: async () => [],
-	highlightMarkdownFences: async () => [],
+	highlightSnippets: mockEffect(async () => []),
+	highlightMarkdownFences: mockEffect(async () => []),
 }))
 vi.mock('#app/skill-metrics.ts', () => ({
-	loadSkillMetrics: vi
-		.fn()
-		.mockResolvedValue({ skillCount: 1, instructionReads: 0 }),
+	loadSkillMetrics: mockEffect(
+		vi.fn().mockResolvedValue({ skillCount: 1, instructionReads: 0 }),
+	),
 }))
 import { loadSkillsPage, recordSkillPageRead } from './skills.ts'
 import { issueSkillReadReceipt } from '#worker/package-registry/skill-read-events.ts'
@@ -159,12 +160,14 @@ test('view acknowledgement verifies actor and org, rechecks access, and keeps th
 		digest: 'sha256:a',
 		kind: 'instructions' as const,
 	}
-	const receipt = await issueSkillReadReceipt('test-secret', {
-		resource,
-		actorId: 'person-1',
-		orgId: 'team-id',
-		channel: 'skills-page',
-	})
+	const receipt = await Effect.runPromise(
+		issueSkillReadReceipt('test-secret', {
+			resource,
+			actorId: 'person-1',
+			orgId: 'team-id',
+			channel: 'skills-page',
+		}),
+	)
 	const context = {
 		bindings: { COOKIE_SECRET: 'test-secret' },
 		request: new Request('https://kody.test/_serverFn/skills'),

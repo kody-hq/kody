@@ -48,16 +48,16 @@ vi.mock('./mutation-context.ts', () => ({
 	),
 }))
 vi.mock('../../src/app/package-app-oauth-authorize.ts', () => ({
-	handlePackageAppOauthAuthorizeRequest: state.resolve,
+	handlePackageAppOauthAuthorizeRequest: mockEffect(state.resolve),
 }))
 vi.mock('../../src/app/package-app-oauth-host-auth.ts', () => ({
-	handlePackageAppOauthHostAuth: state.host,
+	handlePackageAppOauthHostAuth: mockEffect(state.host),
 }))
 vi.mock('../../src/app-base-url.ts', () => ({
 	getPackageAppBaseUrl: () => state.dedicatedHost,
 }))
 vi.mock('../../src/app/rate-limit.ts', () => ({
-	checkAuthRateLimit: state.limit,
+	checkAuthRateLimit: mockEffect(state.limit),
 }))
 vi.mock('../../src/audit-log.ts', () => ({
 	getRequestIp: () => '198.51.100.2',

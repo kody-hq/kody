@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
@@ -34,10 +35,10 @@ vi.mock('../../src/app/auth-session.ts', () => ({
 	setAuthSessionSecret: vi.fn(),
 }))
 vi.mock('../../src/app/authenticated-user.ts', () => ({
-	readAuthenticatedAppUser: state.read,
+	readAuthenticatedAppUser: mockEffect(state.read),
 }))
 vi.mock('../../src/app/request-auth-cache.ts', () => ({
-	loadResolvedRequestAuth: state.resolved,
+	loadResolvedRequestAuth: mockEffect(state.resolved),
 }))
 import { loadAdminIndex } from './admin-index.ts'
 import { readAdminPageContext } from './admin-page-context.ts'

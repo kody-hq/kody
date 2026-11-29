@@ -83,10 +83,10 @@ export const verifySession = createServerFn({ method: 'GET' })
 							{ concurrency: 'unbounded' },
 						)
 					const binding = yield* loadOrgBindingForSlug(
-							env.APP_DB,
-							user.mcpUser.userId,
-							data.orgSlug,
-						)
+						env.APP_DB,
+						user.mcpUser.userId,
+						data.orgSlug,
+					)
 					if (
 						!binding ||
 						(data.section && orgSectionDenial(binding, data.section))
@@ -130,7 +130,8 @@ export const loadShell = createServerFn({ method: 'GET' })
 					{ getCanonicalAppBaseUrl },
 					{ loadYoutubeWatchLoaderData },
 					{ parseYoutubeWatchSearch },
-					{ recordServerTiming },
+					{ getRequestContext },
+					{ pushServerTiming },
 					{ loadBlackFridayBanner },
 				] = yield* Effect.all(
 					[
@@ -175,6 +176,10 @@ export const loadShell = createServerFn({ method: 'GET' })
 							() => import('../../src/request-context.ts'),
 						),
 						loadServerModule(
+							'../../src/server-timing.ts',
+							() => import('../../src/server-timing.ts'),
+						),
+						loadServerModule(
 							'../campaigns/black-friday-2026/server.ts',
 							() => import('../campaigns/black-friday-2026/server.ts'),
 						),
@@ -186,20 +191,20 @@ export const loadShell = createServerFn({ method: 'GET' })
 				const request = getRequest()
 				const [{ session, setCookie }, resolvedAuth] = yield* Effect.all(
 					[
-						recordServerTiming(
-								'session',
-								() => loadSessionInfo(request, env, data.pathname),
-								request,
-							),
+						pushServerTiming(
+							getRequestContext(request)?.serverTiming,
+							'session',
+							() => loadSessionInfo(request, env, data.pathname),
+						),
 						loadResolvedRequestAuth(request, env),
 					],
 					{ concurrency: 'unbounded' },
 				)
 				if (setCookie) setResponseHeader('Set-Cookie', setCookie)
 				const youtubeWatch = yield* loadYoutubeWatchLoaderData({
-						env,
-						loadPlaylists: parseYoutubeWatchSearch(data.search) !== null,
-					})
+					env,
+					loadPlaylists: parseYoutubeWatchSearch(data.search) !== null,
+				})
 				return {
 					actorKey:
 						session && resolvedAuth.user

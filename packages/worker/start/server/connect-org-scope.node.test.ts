@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { connectOauthInput } from '../connect-input.ts'
 const state = vi.hoisted(() => ({
@@ -25,31 +26,33 @@ vi.mock('../../src/app/auth-session.ts', () => ({
 	setAuthSessionSecret: vi.fn(),
 }))
 vi.mock('../../src/app/request-auth-cache.ts', () => ({
-	loadResolvedRequestAuth: state.auth,
+	loadResolvedRequestAuth: mockEffect(state.auth),
 }))
 // Read scope never acquires a write lease or loads its Durable Object graph.
 vi.mock('#worker/account/deletion-state.ts', () => ({
-	withAccountWriteLease: vi.fn(() => {
-		throw new Error('Unexpected write lease during read')
-	}),
+	withAccountWriteLease: mockEffect(
+		vi.fn(() => {
+			throw new Error('Unexpected write lease during read')
+		}),
+	),
 }))
 vi.mock('./request-env.ts', () => ({ getStartRequestEnv: () => state.env }))
 vi.mock('#app/authenticated-user.ts', () => ({
-	readAuthenticatedAppUser: state.authenticated,
+	readAuthenticatedAppUser: mockEffect(state.authenticated),
 }))
 vi.mock('#worker/orgs/repo.ts', () => ({
-	loadOrgBindingForSlug: state.binding,
+	loadOrgBindingForSlug: mockEffect(state.binding),
 }))
 vi.mock('#app/org-request-binding.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#app/org-request-binding.ts')>()),
-	loadRequestOrgResolution: state.resolution,
+	loadRequestOrgResolution: mockEffect(state.resolution),
 }))
 vi.mock('#worker/request-context/request-context.ts', () => ({
 	deriveRequestContext: (value: unknown) => value,
 }))
 vi.mock('./document-head.ts', () => ({ loadDocumentHead: () => ({}) }))
 vi.mock('../../src/app/handlers/connect-oauth.ts', () => ({
-	loadConnectOauthLoaderData: state.operation,
+	loadConnectOauthLoaderData: mockEffect(state.operation),
 }))
 import { loadConnectOauth } from './connect.ts'
 import { verifySession } from './shell.ts'

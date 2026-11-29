@@ -20,7 +20,7 @@ vi.mock('./admin-page-context.ts', () => ({
 	readAdminPageContext: mockEffect(state.authorize),
 }))
 vi.mock('../../src/admin/users-data.ts', () => ({
-	readAdminUsersData: state.read,
+	readAdminUsersData: mockEffect(state.read),
 }))
 vi.mock('./document-head.ts', () => ({
 	loadDocumentHead: (key: string) => ({ title: key }),

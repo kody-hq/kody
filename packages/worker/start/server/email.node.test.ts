@@ -31,8 +31,8 @@ vi.mock('./collection-context.ts', () => ({
 	}),
 }))
 vi.mock('../../src/app/account-email-data.ts', () => ({
-	readAccountEmailData: state.readList,
-	loadAccountEmailDetail: state.readDetail,
+	readAccountEmailData: mockEffect(state.readList),
+	loadAccountEmailDetail: mockEffect(state.readDetail),
 }))
 const { AuthorizationError } =
 	await import('#worker/authorization/authorize.ts')

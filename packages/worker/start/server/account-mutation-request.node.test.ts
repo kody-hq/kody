@@ -30,44 +30,44 @@ vi.mock('./mutation-context.ts', () => ({
 	),
 }))
 vi.mock('../../src/app/handlers/account-jobs.ts', () => ({
-	setAccountJobKillSwitch: state.mutate,
-	runAccountJobNow: state.mutate,
+	setAccountJobKillSwitch: mockEffect(state.mutate),
+	runAccountJobNow: mockEffect(state.mutate),
 }))
 vi.mock('../../src/app/handlers/account-workflows.ts', () => ({
-	cancelAccountWorkflowRun: state.mutate,
+	cancelAccountWorkflowRun: mockEffect(state.mutate),
 }))
 vi.mock('../../src/app/handlers/account-secret-providers.ts', () => ({
-	bindAccountSecretProvider: state.mutate,
-	unbindAccountSecretProvider: state.mutate,
-	grantAccountSecretProvider: state.mutate,
-	revokeAccountSecretProvider: state.mutate,
+	bindAccountSecretProvider: mockEffect(state.mutate),
+	unbindAccountSecretProvider: mockEffect(state.mutate),
+	grantAccountSecretProvider: mockEffect(state.mutate),
+	revokeAccountSecretProvider: mockEffect(state.mutate),
 }))
 vi.mock('../../src/app/handlers/account-integrations.ts', () => ({
-	rotateAccountOauthAppCredentials: state.mutate,
-	disconnectAccountIntegration: state.mutate,
-	deleteAccountOauthApp: state.mutate,
-	setAccountIntegrationUsage: state.mutate,
-	approveAccountIntegrationPackage: state.mutate,
+	rotateAccountOauthAppCredentials: mockEffect(state.mutate),
+	disconnectAccountIntegration: mockEffect(state.mutate),
+	deleteAccountOauthApp: mockEffect(state.mutate),
+	setAccountIntegrationUsage: mockEffect(state.mutate),
+	approveAccountIntegrationPackage: mockEffect(state.mutate),
 }))
 vi.mock('../../src/app/handlers/account-connections.ts', () => ({
-	disconnectAccountProvider: state.mutate,
-	syncAccountDiscordRole: state.mutate,
+	disconnectAccountProvider: mockEffect(state.mutate),
+	syncAccountDiscordRole: mockEffect(state.mutate),
 }))
 vi.mock('../../src/app/handlers/account-mcp-servers.ts', () => ({
-	addAccountMcpServer: state.mutate,
-	reconnectAccountMcpServer: state.mutate,
-	refreshAccountMcpServer: state.mutate,
-	setAccountMcpServerEnabled: state.mutate,
-	setAccountMcpServerUsage: state.mutate,
-	deleteAccountMcpServer: state.mutate,
-	setAccountMcpServerOAuthClient: state.mutate,
-	removeAccountMcpServerOAuthClient: state.mutate,
+	addAccountMcpServer: mockEffect(state.mutate),
+	reconnectAccountMcpServer: mockEffect(state.mutate),
+	refreshAccountMcpServer: mockEffect(state.mutate),
+	setAccountMcpServerEnabled: mockEffect(state.mutate),
+	setAccountMcpServerUsage: mockEffect(state.mutate),
+	deleteAccountMcpServer: mockEffect(state.mutate),
+	setAccountMcpServerOAuthClient: mockEffect(state.mutate),
+	removeAccountMcpServerOAuthClient: mockEffect(state.mutate),
 }))
 vi.mock('../../src/app/handlers/account-email-destinations.ts', () => ({
-	addAccountEmailDestination: state.mutate,
-	resendAccountEmailDestination: state.mutate,
-	setDefaultAccountEmailDestination: state.mutate,
-	removeAccountEmailDestination: state.mutate,
+	addAccountEmailDestination: mockEffect(state.mutate),
+	resendAccountEmailDestination: mockEffect(state.mutate),
+	setDefaultAccountEmailDestination: mockEffect(state.mutate),
+	removeAccountEmailDestination: mockEffect(state.mutate),
 }))
 vi.mock('@tanstack/react-start/server', () => ({ setResponseHeader: vi.fn() }))
 vi.mock('../../src/app/operation-result.ts', () => ({
@@ -96,7 +96,7 @@ vi.mock('../../src/app/operation-result.ts', () => ({
 	}),
 }))
 vi.mock('../../src/app/handlers/account-experiments.ts', () => ({
-	saveExperimentsPreference: state.mutate,
+	saveExperimentsPreference: mockEffect(state.mutate),
 }))
 import {
 	addMcpServer,

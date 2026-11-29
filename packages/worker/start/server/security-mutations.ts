@@ -68,7 +68,10 @@ export const startTwoFactorSetup = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						const result = yield* startAccountTwoFactorSetup({ ...context, ...data })
+						const result = yield* startAccountTwoFactorSetup({
+							...context,
+							...data,
+						})
 						if ('retryAfter' in result) {
 							const { setResponseHeader } = yield* loadServerModule(
 								'@tanstack/react-start/server',
@@ -97,7 +100,10 @@ export const confirmTwoFactorSetup = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						const result = yield* confirmAccountTwoFactorSetup({ ...context, ...data })
+						const result = yield* confirmAccountTwoFactorSetup({
+							...context,
+							...data,
+						})
 						if ('retryAfter' in result) {
 							const { setResponseHeader } = yield* loadServerModule(
 								'@tanstack/react-start/server',
@@ -126,7 +132,10 @@ export const cancelTwoFactorSetup = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						const result = yield* cancelAccountTwoFactorSetup({ ...context, ...data })
+						const result = yield* cancelAccountTwoFactorSetup({
+							...context,
+							...data,
+						})
 						if ('retryAfter' in result) {
 							const { setResponseHeader } = yield* loadServerModule(
 								'@tanstack/react-start/server',
@@ -155,7 +164,10 @@ export const disableTwoFactor = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						const result = yield* disableAccountTwoFactor({ ...context, ...data })
+						const result = yield* disableAccountTwoFactor({
+							...context,
+							...data,
+						})
 						if ('retryAfter' in result) {
 							const { setResponseHeader } = yield* loadServerModule(
 								'@tanstack/react-start/server',
@@ -193,7 +205,10 @@ export const changePassword = createServerFn({ method: 'POST' })
 				)
 				return yield* withWebsiteMutation({}, (context) =>
 					Effect.gen(function* () {
-						const result = yield* changeAccountPassword({ ...context, body: data })
+						const result = yield* changeAccountPassword({
+							...context,
+							body: data,
+						})
 						if (result.sessionCookie)
 							setResponseHeader('Set-Cookie', result.sessionCookie)
 						if (result.retryAfter)
@@ -234,15 +249,19 @@ export const deleteOwnAccount = createServerFn({ method: 'POST' })
 				)
 				const request = getRequest()
 				const bindings = getEnv(env)
-				const user = yield* readAuthenticatedAppUserForDeletion(request, bindings)
+				const user = yield* readAuthenticatedAppUserForDeletion(
+					request,
+					bindings,
+				)
 				if (!user) return yield* Effect.fail(new Error('Please sign in again.'))
 				// Deletion acquires its exclusive lifecycle lock itself, never a normal write lease.
+				// effect-migration: needs packages/worker/src/app/handlers/account-delete.ts:deleteAccount payload types Awaited<ReturnType<Effect.fn>> as an Effect
 				const result = yield* deleteAccount({
-						env: bindings,
-						request,
-						user,
-						body: data,
-					})
+					env: bindings,
+					request,
+					user,
+					body: data,
+				})
 				if ('sessionCookie' in result && result.sessionCookie)
 					setResponseHeader('Set-Cookie', result.sessionCookie)
 				return result.payload

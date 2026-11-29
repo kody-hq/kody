@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
@@ -17,7 +18,9 @@ vi.mock('@tanstack/react-start/server', () => ({
 }))
 vi.mock('#app/env.ts', () => ({ getEnv: (env: unknown) => env }))
 vi.mock('#app/auth-session.ts', () => ({ setAuthSessionSecret: state.secret }))
-vi.mock('#app/rate-limit.ts', () => ({ checkAuthRateLimit: state.limit }))
+vi.mock('#app/rate-limit.ts', () => ({
+	checkAuthRateLimit: mockEffect(state.limit),
+}))
 vi.mock('#worker/audit-log.ts', () => ({ getRequestIp: () => '127.0.0.1' }))
 import { publicAuthContext } from './auth-mutation-context.ts'
 

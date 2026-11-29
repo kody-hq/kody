@@ -40,7 +40,7 @@ vi.mock('./mutation-context.ts', () => ({
 	withWebsiteMutation: mockEffect(mocks.write),
 }))
 vi.mock('../../src/app/handlers/org-usage.ts', () => ({
-	completeOrgCreditTopUp: mocks.complete,
+	completeOrgCreditTopUp: mockEffect(mocks.complete),
 }))
 import { completeCreditTopUp } from './credit-top-up-completion.ts'
 beforeEach(() => {

@@ -33,12 +33,12 @@ export const approvePackageCredentials = createServerFn({ method: 'POST' })
 								() => import('../../src/app/package-credentials-access.ts'),
 							)
 						const scope = yield* loadPackageMappingScopeForViewer({
-									env,
-									request,
-									user,
-									username: data.username,
-									kodyId: data.kodyId,
-								})
+							env,
+							request,
+							user,
+							username: data.username,
+							kodyId: data.kodyId,
+						})
 						if (!scope)
 							return yield* Effect.fail(new Error('Package not found.'))
 						const { approveCredentialProposal } = yield* loadServerModule(
@@ -46,11 +46,11 @@ export const approvePackageCredentials = createServerFn({ method: 'POST' })
 							() => import('../../src/credentials/credential-approval.ts'),
 						)
 						const outcome = yield* approveCredentialProposal({
-								scope,
-								proposal: data.proposal,
-								fingerprint: data.fingerprint,
-								proposalId: data.proposalId,
-							})
+							scope,
+							proposal: data.proposal,
+							fingerprint: data.fingerprint,
+							proposalId: data.proposalId,
+						})
 						if (outcome.status === 'approved')
 							return { ok: true as const, view: outcome.view }
 						return {
@@ -90,22 +90,23 @@ export const savePackageCredentialMappings = createServerFn({ method: 'POST' })
 								() => import('../../src/app/package-credentials-access.ts'),
 							)
 						const scope = yield* loadPackageMappingScopeForViewer({
-									env,
-									request,
-									user,
-									username: data.username,
-									kodyId: data.kodyId,
-								})
+							env,
+							request,
+							user,
+							username: data.username,
+							kodyId: data.kodyId,
+						})
 						if (!scope)
 							return yield* Effect.fail(new Error('Package not found.'))
 						const { mutatePackageCredentialMappings } = yield* loadServerModule(
 							'../../src/app/handlers/package-credentials.ts',
 							() => import('../../src/app/handlers/package-credentials.ts'),
 						)
+						// effect-migration: needs packages/worker/src/app/handlers/package-credentials.ts:mutatePackageCredentialMappings scope typed Awaited<ReturnType<Effect.fn>>
 						return (yield* mutatePackageCredentialMappings({
-								scope,
-								body: { changes: data.changes, enablements: data.enablements },
-							})).data
+							scope,
+							body: { changes: data.changes, enablements: data.enablements },
+						})).data
 					}),
 				)
 			}),

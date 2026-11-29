@@ -1,3 +1,4 @@
+import { mockEffect } from './effect-mocks.test-support.ts'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -22,19 +23,19 @@ vi.mock('@tanstack/react-start', () => ({
 }))
 vi.mock('#app/env.ts', () => ({ getEnv: (value: unknown) => value }))
 vi.mock('#app/authenticated-user.ts', () => ({
-	readAuthenticatedAppUser: state.authenticated,
+	readAuthenticatedAppUser: mockEffect(state.authenticated),
 }))
 vi.mock('#app/request-auth-cache.ts', () => ({
-	loadResolvedRequestAuth: state.auth,
+	loadResolvedRequestAuth: mockEffect(state.auth),
 }))
 vi.mock('#worker/orgs/repo.ts', () => ({
-	loadOrgBindingForSlug: state.binding,
+	loadOrgBindingForSlug: mockEffect(state.binding),
 }))
 vi.mock('#worker/request-context/request-context.ts', () => ({
 	deriveRequestContext: (value: unknown) => value,
 }))
 vi.mock('#worker/account/deletion-state.ts', () => ({
-	withAccountWriteLease: state.lease,
+	withAccountWriteLease: mockEffect(state.lease),
 }))
 import {
 	withWebsiteRead,

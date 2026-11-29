@@ -37,20 +37,20 @@ vi.mock('./mutation-context.ts', () => ({
 	),
 }))
 vi.mock('../../src/app/handlers/org-members.ts', () => ({
-	setOrganizationMemberRole: state.write,
-	removeOrganizationMember: state.write,
-	inviteOrganizationMember: state.write,
-	createOrganizationInviteLink: state.write,
-	revokeOrganizationInviteLink: state.write,
+	setOrganizationMemberRole: mockEffect(state.write),
+	removeOrganizationMember: mockEffect(state.write),
+	inviteOrganizationMember: mockEffect(state.write),
+	createOrganizationInviteLink: mockEffect(state.write),
+	revokeOrganizationInviteLink: mockEffect(state.write),
 }))
 vi.mock('../../src/app/handlers/org-settings.ts', () => ({
-	updateOrganizationProfile: state.write,
-	deleteOrganization: state.write,
-	removeOrganizationPhoto: state.write,
-	saveOrganizationPhoto: state.write,
-	addOrganizationDomain: state.write,
-	syncOrganizationDomain: state.write,
-	deleteOrganizationDomain: state.write,
+	updateOrganizationProfile: mockEffect(state.write),
+	deleteOrganization: mockEffect(state.write),
+	removeOrganizationPhoto: mockEffect(state.write),
+	saveOrganizationPhoto: mockEffect(state.write),
+	addOrganizationDomain: mockEffect(state.write),
+	syncOrganizationDomain: mockEffect(state.write),
+	deleteOrganizationDomain: mockEffect(state.write),
 }))
 import { setOrganizationMemberRole } from './org-mutations.ts'
 import { saveOrganizationAvatar } from './org-settings-mutations.ts'

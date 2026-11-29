@@ -173,12 +173,10 @@ export const loadGuestClaimPage = createServerFn({ method: 'GET' })
 				return {
 					kind: 'claim',
 					code: data.code,
-					phase: guestPhase(guest.expiresAt),
+					phase: yield* guestPhase(guest.expiresAt),
 					fullAccessUntil: guest.expiresAt,
 					deleteAt: guest.deleteAt,
-					comesWith: nonZero(
-						yield* guestComesWithCounts(env, guest),
-					),
+					comesWith: nonZero(yield* guestComesWithCounts(env, guest)),
 					signedInAccount:
 						user && !user.email.endsWith(`@${guestEmailDomain}`)
 							? { username: user.username }

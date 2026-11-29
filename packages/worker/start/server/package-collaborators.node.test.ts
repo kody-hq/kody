@@ -65,13 +65,13 @@ vi.mock('./mutation-context.ts', () => {
 	}
 })
 vi.mock('../../src/app/package-page.ts', () => ({
-	loadPackagePage: async () => state.page,
+	loadPackagePage: mockEffect(async () => state.page),
 	packagePageIsPrivate: () => true,
 }))
 vi.mock('../../src/app/handlers/package-collaborators.ts', () => ({
-	readPackageCollaborators: state.read,
-	createPackageCollaboratorInvite: state.createInvite,
-	revokePackageCollaboratorInvite: state.revokeInvite,
+	readPackageCollaborators: mockEffect(state.read),
+	createPackageCollaboratorInvite: mockEffect(state.createInvite),
+	revokePackageCollaboratorInvite: mockEffect(state.revokeInvite),
 }))
 vi.mock('./document-head.ts', () => ({ loadDocumentHead: () => ({}) }))
 import {
