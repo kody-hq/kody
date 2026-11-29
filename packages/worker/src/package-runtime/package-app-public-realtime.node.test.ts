@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { packageAppDefinitionSchema } from '#worker/package-registry/types.ts'
 import {
@@ -55,29 +56,37 @@ test('the client IP is hashed per app and never stored raw', async () => {
 		new Request('https://example.com/ws', {
 			headers: { 'CF-Connecting-IP': ip },
 		})
-	const first = await hashRealtimeClientIp({
-		packageId: 'pkg-1',
-		request: request('203.0.113.7'),
-	})
+	const first = await runEdge(
+		hashRealtimeClientIp({
+			packageId: 'pkg-1',
+			request: request('203.0.113.7'),
+		}),
+	)
 	expect(first).toMatch(/^[0-9a-f]{32}$/)
 	expect(first).not.toContain('203')
 	await expect(
-		hashRealtimeClientIp({
-			packageId: 'pkg-1',
-			request: request('203.0.113.7'),
-		}),
+		runEdge(
+			hashRealtimeClientIp({
+				packageId: 'pkg-1',
+				request: request('203.0.113.7'),
+			}),
+		),
 	).resolves.toBe(first)
 	await expect(
-		hashRealtimeClientIp({
-			packageId: 'pkg-2',
-			request: request('203.0.113.7'),
-		}),
+		runEdge(
+			hashRealtimeClientIp({
+				packageId: 'pkg-2',
+				request: request('203.0.113.7'),
+			}),
+		),
 	).resolves.not.toBe(first)
 	await expect(
-		hashRealtimeClientIp({
-			packageId: 'pkg-1',
-			request: request('203.0.113.8'),
-		}),
+		runEdge(
+			hashRealtimeClientIp({
+				packageId: 'pkg-1',
+				request: request('203.0.113.8'),
+			}),
+		),
 	).resolves.not.toBe(first)
 })
 

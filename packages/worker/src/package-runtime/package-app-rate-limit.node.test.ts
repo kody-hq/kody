@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -25,26 +26,32 @@ test('package app rate limit enforces a fixed window and resets at its boundary'
 		nowMilliseconds: 120_001,
 	}
 
-	await expect(checkPackageAppRateLimit(options)).resolves.toMatchObject({
+	await expect(
+		runEdge(checkPackageAppRateLimit(options)),
+	).resolves.toMatchObject({
 		allowed: true,
 		remaining: 1,
 		resetAt: '1970-01-01T00:03:00.000Z',
 	})
-	await expect(checkPackageAppRateLimit(options)).resolves.toMatchObject({
+	await expect(
+		runEdge(checkPackageAppRateLimit(options)),
+	).resolves.toMatchObject({
 		allowed: true,
 		remaining: 0,
 	})
-	await expect(checkPackageAppRateLimit(options)).resolves.toEqual({
+	await expect(runEdge(checkPackageAppRateLimit(options))).resolves.toEqual({
 		allowed: false,
 		remaining: 0,
 		resetAt: '1970-01-01T00:03:00.000Z',
 		retryAfterSeconds: 60,
 	})
 	await expect(
-		checkPackageAppRateLimit({
-			...options,
-			nowMilliseconds: 180_000,
-		}),
+		runEdge(
+			checkPackageAppRateLimit({
+				...options,
+				nowMilliseconds: 180_000,
+			}),
+		),
 	).resolves.toEqual({
 		allowed: true,
 		remaining: 1,
@@ -74,13 +81,17 @@ test('package app rate limits isolate package ids and store only a hash of the k
 		nowMilliseconds: 120_001,
 	}
 
-	await expect(checkPackageAppRateLimit(options)).resolves.toMatchObject({
+	await expect(
+		runEdge(checkPackageAppRateLimit(options)),
+	).resolves.toMatchObject({
 		allowed: true,
 	})
 	await expect(
-		checkPackageAppRateLimit({ ...options, packageId: 'package-b' }),
+		runEdge(checkPackageAppRateLimit({ ...options, packageId: 'package-b' })),
 	).resolves.toMatchObject({ allowed: true })
-	await expect(checkPackageAppRateLimit(options)).resolves.toMatchObject({
+	await expect(
+		runEdge(checkPackageAppRateLimit(options)),
+	).resolves.toMatchObject({
 		allowed: false,
 	})
 	const storedKeys = sqlite
@@ -91,7 +102,9 @@ test('package app rate limits isolate package ids and store only a hash of the k
 		true,
 	)
 	expect(storedKeys).toContain(
-		await packageAppRateLimitStorageKey('package-a', 'private-user-key', 60),
+		await runEdge(
+			packageAppRateLimitStorageKey('package-a', 'private-user-key', 60),
+		),
 	)
 
 	sqlite.close()
@@ -123,7 +136,7 @@ test('package app rate limits validate the documented bounds', async () => {
 		{ key: 'x'.repeat(257) },
 	]) {
 		await expect(
-			checkPackageAppRateLimit({ ...base, ...invalid }),
+			runEdge(checkPackageAppRateLimit({ ...base, ...invalid })),
 		).rejects.toThrow('appRateLimit received invalid arguments.')
 	}
 })

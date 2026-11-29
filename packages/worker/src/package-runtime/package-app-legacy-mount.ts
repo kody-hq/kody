@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { acceptQuality } from '@kody-internal/shared/accept-header.ts'
 import { buildPackageAppSubdomainPath } from '@kody-internal/shared/public-urls.ts'
 import {
@@ -54,31 +55,40 @@ export function buildLegacyPackageAppSubdomainMountLocation(input: {
  * a point is written.
  * Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
  */
-export function recordPackageAppLegacyMountHit(input: {
+export const recordPackageAppLegacyMountHit = Effect.fn(
+	'package-app-legacy-mount.recordPackageAppLegacyMountHit',
+)(function* (input: {
 	env: PackageAppLegacyMountEnv
 	username: string
 	kodyId: string
 	method: string
 	disposition: PackageAppLegacyMountDisposition
 }) {
-	try {
-		if (!input.env.PACKAGE_APP_LEGACY_EVENTS) return
-		if (input.env.WRANGLER_IS_LOCAL_DEV === 'true') return
-		input.env.PACKAGE_APP_LEGACY_EVENTS.writeDataPoint({
-			indexes: [input.username],
-			blobs: [
-				packageAppLegacyMountEventKind,
-				input.username,
-				input.kodyId,
-				input.method,
-				input.disposition,
-			],
-			doubles: [1],
-		})
-	} catch (error) {
-		console.warn('package-app-legacy-mount-event-failed', error)
-	}
-}
+	const events = input.env.PACKAGE_APP_LEGACY_EVENTS
+	if (!events) return
+	if (input.env.WRANGLER_IS_LOCAL_DEV === 'true') return
+	yield* Effect.try({
+		try: () =>
+			events.writeDataPoint({
+				indexes: [input.username],
+				blobs: [
+					packageAppLegacyMountEventKind,
+					input.username,
+					input.kodyId,
+					input.method,
+					input.disposition,
+				],
+				doubles: [1],
+			}),
+		catch: (error) => error,
+	}).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				console.warn('package-app-legacy-mount-event-failed', error)
+			}),
+		),
+	)
+})
 
 /**
  * When the request path is a legacy subdomain mount, instrument the hit and
@@ -86,12 +96,14 @@ export function recordPackageAppLegacyMountHit(input: {
  * so the caller continues with a quiet rewrite.
  * Remove when: production `PACKAGE_APP_LEGACY_HOSTS` is empty and legacy `/packages` mount and `/_kody/auth` hits stay at zero.
  */
-export function maybeHandleLegacyPackageAppSubdomainMount(input: {
+export const maybeHandleLegacyPackageAppSubdomainMount = Effect.fn(
+	'package-app-legacy-mount.maybeHandleLegacyPackageAppSubdomainMount',
+)(function* (input: {
 	request: Request
 	env: PackageAppLegacyMountEnv
 	url: URL
 	packagePath: PackageAppPath
-}): Response | null {
+}): Effect.fn.Return<Response | null> {
 	if (!isPackageAppLegacySubdomainMountPath(input.url.pathname)) return null
 
 	// Reserved / non-leaf names only route on the legacy mount (the short path
@@ -107,7 +119,7 @@ export function maybeHandleLegacyPackageAppSubdomainMount(input: {
 	const disposition: PackageAppLegacyMountDisposition = redirect
 		? 'redirect'
 		: 'rewrite'
-	recordPackageAppLegacyMountHit({
+	yield* recordPackageAppLegacyMountHit({
 		env: input.env,
 		username: input.packagePath.username,
 		kodyId: input.packagePath.kodyId,
@@ -131,4 +143,4 @@ export function maybeHandleLegacyPackageAppSubdomainMount(input: {
 			Vary: 'Accept',
 		},
 	})
-}
+})

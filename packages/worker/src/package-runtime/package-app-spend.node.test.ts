@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
@@ -79,12 +80,14 @@ test('package app spend reads only this package and the current UTC month', asyn
 		null,
 	)
 
-	const result = await packageAppSpendGet({
-		db,
-		orgId: 'org-a',
-		packageId: 'package-a',
-		now: new Date('2026-05-15T10:00:00.000Z'),
-	})
+	const result = await runEdge(
+		packageAppSpendGet({
+			db,
+			orgId: 'org-a',
+			packageId: 'package-a',
+			now: new Date('2026-05-15T10:00:00.000Z'),
+		}),
+	)
 
 	expect(result).toEqual({
 		month: '2026-05',

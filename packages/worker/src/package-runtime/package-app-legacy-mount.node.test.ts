@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import {
 	maybeHandleLegacyPackageAppSubdomainMount,
@@ -55,14 +56,16 @@ test('maybeHandleLegacyPackageAppSubdomainMount redirects HTML and rewrites othe
 		mount: 'user-subdomain' as const,
 	}
 
-	const redirected = maybeHandleLegacyPackageAppSubdomainMount({
-		request: new Request('https://alice.kody.run/packages/demo/report?x=1', {
-			headers: { Accept: 'text/html' },
+	const redirected = Effect.runSync(
+		maybeHandleLegacyPackageAppSubdomainMount({
+			request: new Request('https://alice.kody.run/packages/demo/report?x=1', {
+				headers: { Accept: 'text/html' },
+			}),
+			env,
+			url: new URL('https://alice.kody.run/packages/demo/report?x=1'),
+			packagePath,
 		}),
-		env,
-		url: new URL('https://alice.kody.run/packages/demo/report?x=1'),
-		packagePath,
-	})
+	)
 	expect(redirected?.status).toBe(308)
 	expect(redirected?.headers.get('Vary')).toBe('Accept')
 	expect(redirected?.headers.get('Cache-Control')).toBe('public, max-age=300')
@@ -74,15 +77,17 @@ test('maybeHandleLegacyPackageAppSubdomainMount redirects HTML and rewrites othe
 	})
 
 	writeDataPoint.mockClear()
-	const handoffRedirect = maybeHandleLegacyPackageAppSubdomainMount({
-		request: new Request(
-			'https://alice.kody.run/packages/demo?__kody_handoff=token',
-			{ headers: { Accept: 'text/html' } },
-		),
-		env,
-		url: new URL('https://alice.kody.run/packages/demo?__kody_handoff=token'),
-		packagePath: { ...packagePath, restPath: '/' },
-	})
+	const handoffRedirect = Effect.runSync(
+		maybeHandleLegacyPackageAppSubdomainMount({
+			request: new Request(
+				'https://alice.kody.run/packages/demo?__kody_handoff=token',
+				{ headers: { Accept: 'text/html' } },
+			),
+			env,
+			url: new URL('https://alice.kody.run/packages/demo?__kody_handoff=token'),
+			packagePath: { ...packagePath, restPath: '/' },
+		}),
+	)
 	expect(handoffRedirect?.headers.get('Cache-Control')).toBe(
 		'private, no-store',
 	)
@@ -91,14 +96,16 @@ test('maybeHandleLegacyPackageAppSubdomainMount redirects HTML and rewrites othe
 	)
 
 	writeDataPoint.mockClear()
-	const rewritten = maybeHandleLegacyPackageAppSubdomainMount({
-		request: new Request('https://alice.kody.run/packages/demo/report', {
-			headers: { Accept: 'application/json' },
+	const rewritten = Effect.runSync(
+		maybeHandleLegacyPackageAppSubdomainMount({
+			request: new Request('https://alice.kody.run/packages/demo/report', {
+				headers: { Accept: 'application/json' },
+			}),
+			env,
+			url: new URL('https://alice.kody.run/packages/demo/report'),
+			packagePath,
 		}),
-		env,
-		url: new URL('https://alice.kody.run/packages/demo/report'),
-		packagePath,
-	})
+	)
 	expect(rewritten).toBeNull()
 	expect(writeDataPoint).toHaveBeenCalledWith({
 		indexes: ['alice'],
@@ -107,14 +114,16 @@ test('maybeHandleLegacyPackageAppSubdomainMount redirects HTML and rewrites othe
 	})
 
 	expect(
-		maybeHandleLegacyPackageAppSubdomainMount({
-			request: new Request('https://alice.kody.run/demo', {
-				headers: { Accept: 'text/html' },
+		Effect.runSync(
+			maybeHandleLegacyPackageAppSubdomainMount({
+				request: new Request('https://alice.kody.run/demo', {
+					headers: { Accept: 'text/html' },
+				}),
+				env,
+				url: new URL('https://alice.kody.run/demo'),
+				packagePath: { ...packagePath, restPath: '/' },
 			}),
-			env,
-			url: new URL('https://alice.kody.run/demo'),
-			packagePath: { ...packagePath, restPath: '/' },
-		}),
+		),
 	).toBeNull()
 	expect(writeDataPoint).toHaveBeenCalledTimes(1)
 })
@@ -122,19 +131,21 @@ test('maybeHandleLegacyPackageAppSubdomainMount redirects HTML and rewrites othe
 test('maybeHandleLegacyPackageAppSubdomainMount keeps quiet rewrite for reserved leaves', () => {
 	const writeDataPoint = vi.fn()
 	const env = { PACKAGE_APP_LEGACY_EVENTS: { writeDataPoint } }
-	const reserved = maybeHandleLegacyPackageAppSubdomainMount({
-		request: new Request('https://alice.kody.run/packages/packages', {
-			headers: { Accept: 'text/html' },
+	const reserved = Effect.runSync(
+		maybeHandleLegacyPackageAppSubdomainMount({
+			request: new Request('https://alice.kody.run/packages/packages', {
+				headers: { Accept: 'text/html' },
+			}),
+			env,
+			url: new URL('https://alice.kody.run/packages/packages'),
+			packagePath: {
+				username: 'alice',
+				kodyId: 'packages',
+				restPath: '/',
+				mount: 'user-subdomain',
+			},
 		}),
-		env,
-		url: new URL('https://alice.kody.run/packages/packages'),
-		packagePath: {
-			username: 'alice',
-			kodyId: 'packages',
-			restPath: '/',
-			mount: 'user-subdomain',
-		},
-	})
+	)
 	expect(reserved).toBeNull()
 	expect(writeDataPoint).toHaveBeenCalledWith({
 		indexes: ['alice'],

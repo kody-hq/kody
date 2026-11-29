@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getSavedPackageByName } from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
 import {
@@ -72,19 +74,27 @@ export function parseKodyPackageSpecifier(
 	}
 }
 
-export async function resolveSavedPackageImport(input: {
+export const resolveSavedPackageImport = Effect.fn(
+	'package-import-resolution.resolveSavedPackageImport',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	specifier: string | KodyPackageSpecifier
-}): Promise<ResolvedPackageImport | null> {
+}): Effect.fn.Return<ResolvedPackageImport | null, unknown> {
+	const specifier = input.specifier
 	const parsed =
-		typeof input.specifier === 'string'
-			? parseKodyPackageSpecifier(input.specifier)
-			: input.specifier
-	const own = await getSavedPackageByName(input.db, {
-		userId: input.userId,
-		name: parsed.packageName,
-	})
+		typeof specifier === 'string'
+			? yield* Effect.try({
+					try: () => parseKodyPackageSpecifier(specifier),
+					catch: (error) => error,
+				})
+			: specifier
+	const own = yield* legacy('getSavedPackageByName', () =>
+		getSavedPackageByName(input.db, {
+			userId: input.userId,
+			name: parsed.packageName,
+		}),
+	)
 	if (!own) return null
 	const access = getRequestPermissions()
 	// Outside a request binding (jobs, apps, nested runtimes) → allow.
@@ -98,5 +108,5 @@ export async function resolveSavedPackageImport(input: {
 	// A package under another org's storage stays "not found". A credential
 	// scope denial must name the missing scope (CLI package-graph needs it).
 	if (decision.error.code === 'wrong_org') return null
-	throw decision.error
-}
+	return yield* Effect.fail(decision.error)
+})

@@ -1,3 +1,7 @@
+import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 import { utcDayKey } from '@kody-internal/shared/date-keys.ts'
 import { isolateMemoByKey } from '#worker/isolate-memo.ts'
 
@@ -23,27 +27,30 @@ const bindingTokenInfo = new TextEncoder().encode(
 )
 
 const derivationKey: (secretStoreKey: string) => Promise<CryptoKey> =
-	isolateMemoByKey(async (secretStoreKey) => {
-		const base = await crypto.subtle.importKey(
-			'raw',
-			new TextEncoder().encode(secretStoreKey),
-			'HKDF',
-			false,
-			['deriveKey'],
-		)
-		return await crypto.subtle.deriveKey(
-			{
-				name: 'HKDF',
-				hash: 'SHA-256',
-				salt: new Uint8Array(),
-				info: bindingTokenInfo,
-			},
-			base,
-			{ name: 'HMAC', hash: 'SHA-256', length: 256 },
-			false,
-			['sign'],
-		)
-	})
+	isolateMemoByKey((secretStoreKey) =>
+		crypto.subtle
+			.importKey(
+				'raw',
+				new TextEncoder().encode(secretStoreKey),
+				'HKDF',
+				false,
+				['deriveKey'],
+			)
+			.then((base) =>
+				crypto.subtle.deriveKey(
+					{
+						name: 'HKDF',
+						hash: 'SHA-256',
+						salt: new Uint8Array(),
+						info: bindingTokenInfo,
+					},
+					base,
+					{ name: 'HMAC', hash: 'SHA-256', length: 256 },
+					false,
+					['sign'],
+				),
+			),
+	)
 
 function toHex(bytes: Uint8Array) {
 	return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(
@@ -64,7 +71,9 @@ export function createRandomPackageBindingToken() {
  * chars. Falls back to a random capability when no usable server key is
  * bound (local and unit tests), which is safe but not stable.
  */
-export async function packageAppBindingTokenFor(input: {
+export const packageAppBindingTokenFor = Effect.fn(
+	'package-app-binding-token.packageAppBindingTokenFor',
+)(function* (input: {
 	secretStoreKey: string | undefined
 	cacheKey: string
 	now?: Date
@@ -73,13 +82,23 @@ export async function packageAppBindingTokenFor(input: {
 	if (secretStoreKey.length < 32) {
 		return createRandomPackageBindingToken()
 	}
-	const day = utcDayKey(input.now ?? new Date(Date.now()))
-	const signature = await crypto.subtle.sign(
-		'HMAC',
-		await derivationKey(secretStoreKey),
-		new TextEncoder().encode(
-			JSON.stringify(['package-app-binding@v1', day, input.cacheKey]),
-		),
+	const day = utcDayKey(input.now ?? new Date(yield* Clock.currentTimeMillis))
+	const key = yield* outbound(
+		'crypto.package_app_binding_token_derive_key',
+		() => derivationKey(secretStoreKey),
+		{ timeout: Duration.seconds(30) },
+	)
+	const signature = yield* outbound(
+		'crypto.package_app_binding_token_sign',
+		() =>
+			crypto.subtle.sign(
+				'HMAC',
+				key,
+				new TextEncoder().encode(
+					JSON.stringify(['package-app-binding@v1', day, input.cacheKey]),
+				),
+			),
+		{ timeout: Duration.seconds(30) },
 	)
 	return toHex(new Uint8Array(signature))
-}
+})
