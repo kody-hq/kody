@@ -19,7 +19,11 @@ import {
 	writePublishedPublishChecksVersion,
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { repoRelativeSourceFiles } from './published-source-files.ts'
-import { getEntitySourceById, updateEntitySource } from './entity-sources.ts'
+import {
+	getEntitySourceById,
+	revertEntitySourcePublishedCommitTo,
+	updateEntitySource,
+} from './entity-sources.ts'
 import { runAuthoringPublishChecks } from './authoring-publish-checks.ts'
 import type { PublishPhaseTimings } from './publish-phase-timing.ts'
 import type { EntitySourceRow, RepoExternalPublishResult } from './types.ts'
@@ -230,31 +234,16 @@ export async function finalizePublishedEntitySource(
 		})
 	} catch (projectionError) {
 		try {
-			await updateEntitySource(input.env.APP_DB, {
+			await revertEntitySourcePublishedCommitTo(input.env.APP_DB, {
 				id: input.source.id,
 				userId: input.source.user_id,
-				publishedCommit: previousPublishedCommit,
+				failedCommit: input.publishedCommit,
+				previousCommit: previousPublishedCommit,
 				manifestPath: input.source.manifest_path,
 				sourceRoot: input.source.source_root,
 				externalCheckUntil: input.source.external_check_until,
 			})
-			// Same-commit finalize (no-op publish, promote, published-only
-			// sync with a clean tree) overwrites the live snapshot key. If
-			// projection then fails, deleting that key would leave
-			// published_commit pointing at a commit with no KV snapshot —
-			// permanent in production where the artifact-API fallback is
-			// off (#3497 / KODY-97). Keep the rewritten snapshot when the
-			// commit did not move; D1 still pins that commit.
-			if (
-				wrotePublishedSnapshot &&
-				previousPublishedCommit !== input.publishedCommit
-			) {
-				await deletePublishedSourceSnapshot({
-					env: input.env,
-					sourceId: input.source.id,
-					publishedCommit: input.publishedCommit,
-				})
-			}
+			// A commit-keyed orphan is harmless; another finalize may advertise it.
 		} catch (revertError) {
 			Sentry.captureException(revertError, {
 				tags: {
