@@ -1,5 +1,6 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
+import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -33,12 +34,20 @@ const artifactMocks = vi.hoisted(() => ({
 
 vi.mock('#worker/repo/artifacts.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#worker/repo/artifacts.ts')>()),
-	resolveArtifactSourceHead: artifactMocks.resolveArtifactSourceHead,
+	resolveArtifactSourceHead: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => artifactMocks.resolveArtifactSourceHead(...args),
+			catch: (error) => error,
+		}),
 }))
 
 vi.mock('#worker/repo/artifact-file.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#worker/repo/artifact-file.ts')>()),
-	readArtifactTreeAtCommit: artifactMocks.readArtifactTreeAtCommit,
+	readArtifactTreeAtCommit: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => artifactMocks.readArtifactTreeAtCommit(...args),
+			catch: (error) => error,
+		}),
 }))
 
 const migrationsDirectory = new URL('../../migrations/', import.meta.url)
