@@ -1,8 +1,9 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { createPrivateKey, generateKeyPairSync } from 'node:crypto'
 import { expect, test } from 'vitest'
 import { isMcpCallerError } from '#mcp/caller-error.ts'
 import { assertOptInCredentialValue } from './opt-in-credential-value.ts'
-import { privateKeyPemToPkcs8 } from './private-key-pem.ts'
+import { importPrivateKeyPem, privateKeyPemToPkcs8 } from './private-key-pem.ts'
 
 // Generated for this test run only; never real keys.
 const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 })
@@ -114,4 +115,16 @@ test('a signing credential holding a PEM is checked when saved', () => {
 	)
 	expect(isMcpCallerError(error)).toBe(true)
 	expect(error.message).toContain('BEGIN PUBLIC KEY')
+})
+
+test('imports a PKCS#1 PEM as a private signing key', async () => {
+	const key = await runEdge(
+		importPrivateKeyPem({
+			value: String(rsa.privateKey.export({ type: 'pkcs1', format: 'pem' })),
+			algorithm: { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+			fits: 'RSA-SHA256',
+		}),
+	)
+	expect(key.type).toBe('private')
+	expect(key.usages).toEqual(['sign'])
 })

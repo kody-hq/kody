@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { readDeclaredPackageSecretFillPlacement } from './package-manifest-fill-placement.ts'
 
@@ -37,13 +38,15 @@ test('readDeclaredPackageSecretFillPlacement returns declared body placement', a
 	} as unknown as Awaited<ReturnType<typeof loadPackageManifestBySourceId>>)
 
 	await expect(
-		readDeclaredPackageSecretFillPlacement({
-			env: { APP_DB: {} } as Env,
-			userId: 'user-1' as never,
-			baseUrl: 'https://kody.example',
-			packageId: 'pkg-1',
-			secretName: 'refresh-token',
-		}),
+		runEdge(
+			readDeclaredPackageSecretFillPlacement({
+				env: { APP_DB: {} } as Env,
+				userId: 'user-1' as never,
+				baseUrl: 'https://kody.example',
+				packageId: 'pkg-1',
+				secretName: 'refresh-token',
+			}),
+		),
 	).resolves.toEqual({ status: 'applied', placement: { body: true } })
 })
 
@@ -66,26 +69,30 @@ test('readDeclaredPackageSecretFillPlacement returns undeclared when no placemen
 	} as unknown as Awaited<ReturnType<typeof loadPackageManifestBySourceId>>)
 
 	await expect(
-		readDeclaredPackageSecretFillPlacement({
-			env: { APP_DB: {} } as Env,
-			userId: 'user-1' as never,
-			baseUrl: 'https://kody.example',
-			packageId: 'pkg-1',
-			secretName: 'refresh-token',
-		}),
+		runEdge(
+			readDeclaredPackageSecretFillPlacement({
+				env: { APP_DB: {} } as Env,
+				userId: 'user-1' as never,
+				baseUrl: 'https://kody.example',
+				packageId: 'pkg-1',
+				secretName: 'refresh-token',
+			}),
+		),
 	).resolves.toEqual({ status: 'undeclared' })
 })
 
 test('readDeclaredPackageSecretFillPlacement returns unread on load failure', async () => {
 	getSavedPackageByIdMock.mockRejectedValueOnce(new Error('db down'))
 	await expect(
-		readDeclaredPackageSecretFillPlacement({
-			env: { APP_DB: {} } as Env,
-			userId: 'user-1' as never,
-			baseUrl: 'https://kody.example',
-			packageId: 'pkg-1',
-			secretName: 'refresh-token',
-		}),
+		runEdge(
+			readDeclaredPackageSecretFillPlacement({
+				env: { APP_DB: {} } as Env,
+				userId: 'user-1' as never,
+				baseUrl: 'https://kody.example',
+				packageId: 'pkg-1',
+				secretName: 'refresh-token',
+			}),
+		),
 	).resolves.toEqual({ status: 'unread', reason: 'manifest_load_failed' })
 })
 
@@ -95,12 +102,14 @@ test('readDeclaredPackageSecretFillPlacement returns unread when source is missi
 		sourceId: null,
 	} as unknown as Awaited<ReturnType<typeof getSavedPackageById>>)
 	await expect(
-		readDeclaredPackageSecretFillPlacement({
-			env: { APP_DB: {} } as Env,
-			userId: 'user-1' as never,
-			baseUrl: 'https://kody.example',
-			packageId: 'pkg-1',
-			secretName: 'refresh-token',
-		}),
+		runEdge(
+			readDeclaredPackageSecretFillPlacement({
+				env: { APP_DB: {} } as Env,
+				userId: 'user-1' as never,
+				baseUrl: 'https://kody.example',
+				packageId: 'pkg-1',
+				secretName: 'refresh-token',
+			}),
+		),
 	).resolves.toEqual({ status: 'unread', reason: 'package_source_missing' })
 })

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { McpCallerError } from '#mcp/caller-error.ts'
 import { decryptSecretValue, encryptSecretValue } from '#mcp/secrets/crypto.ts'
@@ -32,7 +34,9 @@ import {
 } from './credential-resolver.ts'
 import { CredentialRequestRefusedError } from './credential-request.ts'
 
-export async function createVaultItemCredential(input: {
+export const createVaultItemCredential = Effect.fn(
+	'vault-item-credential.createVaultItemCredential',
+)(function* (input: {
 	env: Env
 	ownerId: OwnerId
 	bindingId: string
@@ -43,77 +47,89 @@ export async function createVaultItemCredential(input: {
 	provider?: string
 	audit: OrgAuditWriter
 }) {
-	const binding = (
-		await listSecretProviderBindings(input.env.APP_DB, {
+	const binding = (yield* legacy('listSecretProviderBindings', () =>
+		listSecretProviderBindings(input.env.APP_DB, {
 			userId: input.ownerId,
-		})
-	).find(({ credentialId }) => credentialId === input.bindingId)
+		}),
+	)).find(({ credentialId }) => credentialId === input.bindingId)
 	if (!binding)
-		throw new McpCallerError('Select an available provider binding.')
+		return yield* Effect.fail(
+			new McpCallerError('Select an available provider binding.'),
+		)
 	const name = input.name.trim()
 	assertPlaceholderSecretName(name)
 	const ref = tryCanonicalizeProviderRef(
 		`i/${input.itemId.trim()}/${input.field.trim()}`,
 	)
 	if (!ref || ref.length > 512 || input.itemId.includes('/')) {
-		throw new McpCallerError('Use a canonical vault item ID and field.')
+		return yield* Effect.fail(
+			new McpCallerError('Use a canonical vault item ID and field.'),
+		)
 	}
 	const hosts = credentialHostsSchema.safeParse(input.hosts)
 	const provider = credentialProviderSchema.optional().safeParse(input.provider)
 	if (!hosts.success || hosts.data.length === 0 || !provider.success) {
-		throw new McpCallerError(
-			'Provide approved hosts and an optional provider slug.',
+		return yield* Effect.fail(
+			new McpCallerError(
+				'Provide approved hosts and an optional provider slug.',
+			),
 		)
 	}
 	const config = {
 		kind: 'vault-item',
 		bindingId: binding.credentialId,
 		providerId: binding.providerId,
-		encryptedRef: await encryptSecretValue(
-			input.env,
-			ref,
-			vaultItemRefContext(input.ownerId, binding.credentialId),
+		encryptedRef: yield* legacy('encryptSecretValue', () =>
+			encryptSecretValue(
+				input.env,
+				ref,
+				vaultItemRefContext(input.ownerId, binding.credentialId),
+			),
 		),
 	}
-	await saveSecret({
-		env: input.env,
-		userId: input.ownerId,
-		scope: 'user',
-		name,
-		// A distinct encrypted marker keeps the ordinary Key lifecycle and
-		// never contains the provider reference or any provider material.
-		value: crypto.randomUUID(),
-		createOnly: true,
-		audit: null,
-		credential: {
-			kind: 'secret',
-			allowedHosts: hosts.data,
-			configJson: JSON.stringify(config),
-			provider: provider.data ?? null,
-			injectJson: JSON.stringify(defaultCredentialInject),
-			placementJson: serializeCredentialFillPlacement(
-				defaultNewCredentialFillPlacement,
-			),
-			audit: {
-				writer: input.audit,
-				event: (id) => ({
-					orgId: input.ownerId,
-					action: 'credential.vault_item_created',
-					resourceType: 'credential',
-					resourceId: id,
-				}),
+	yield* legacy('saveSecret', () =>
+		saveSecret({
+			env: input.env,
+			userId: input.ownerId,
+			scope: 'user',
+			name,
+			// A distinct encrypted marker keeps the ordinary Key lifecycle and
+			// never contains the provider reference or any provider material.
+			value: crypto.randomUUID(),
+			createOnly: true,
+			audit: null,
+			credential: {
+				kind: 'secret',
+				allowedHosts: hosts.data,
+				configJson: JSON.stringify(config),
+				provider: provider.data ?? null,
+				injectJson: JSON.stringify(defaultCredentialInject),
+				placementJson: serializeCredentialFillPlacement(
+					defaultNewCredentialFillPlacement,
+				),
+				audit: {
+					writer: input.audit,
+					event: (id) => ({
+						orgId: input.ownerId,
+						action: 'credential.vault_item_created',
+						resourceType: 'credential',
+						resourceId: id,
+					}),
+				},
 			},
-		},
-	})
-}
+		}),
+	)
+})
 
-export async function prepareVaultItemRead(
+export const prepareVaultItemRead = Effect.fn(
+	'vault-item-credential.prepareVaultItemRead',
+)(function* (
 	call: ResolverCall<CredentialTargetFor<'client-key'>>,
 	found: StoredCredential,
 	readStoredValue: () => Promise<string>,
-): Promise<() => Promise<string>> {
+): Effect.fn.Return<() => Effect.Effect<string, unknown>, unknown> {
 	const config = readVaultItemConfig(found.configJson)
-	if (!config) return readStoredValue
+	if (!config) return () => legacy('readStoredValue', readStoredValue)
 	const { input, credential } = call
 	const request = input.actor
 	const packageId = credential.attestedPackageId
@@ -122,47 +138,57 @@ export async function prepareVaultItemRead(
 			'invalid_request',
 			'This vault-backed Key requires an approved package, provider item grant, and matching website.',
 		)
-	if (!request || !packageId || found.ownerId !== input.orgId) throw refused()
-	const binding = await getSecretProviderBinding(input.env.APP_DB, {
-		userId: found.ownerId,
-		providerId: config.providerId,
-	})
-	if (!binding || binding.credentialId !== config.bindingId) throw refused()
-	await authorizeActorUse(
-		{ ...call, subject: { ...call.subject } },
-		binding.credentialId,
-		config.providerId,
+	if (!request || !packageId || found.ownerId !== input.orgId)
+		return yield* Effect.fail(refused())
+	const binding = yield* legacy('getSecretProviderBinding', () =>
+		getSecretProviderBinding(input.env.APP_DB, {
+			userId: found.ownerId,
+			providerId: config.providerId,
+		}),
 	)
-	return async () => {
-		try {
-			const ref = await decryptSecretValue(
-				input.env,
-				config.encryptedRef,
-				vaultItemRefContext(found.ownerId, config.bindingId),
+	if (!binding || binding.credentialId !== config.bindingId)
+		return yield* Effect.fail(refused())
+	yield* legacy('authorizeActorUse', () =>
+		authorizeActorUse(
+			{ ...call, subject: { ...call.subject } },
+			binding.credentialId,
+			config.providerId,
+		),
+	)
+	return Effect.fn('vault-item-credential.readVaultItem')(function* () {
+		return yield* Effect.gen(function* () {
+			const ref = yield* legacy('decryptSecretValue', () =>
+				decryptSecretValue(
+					input.env,
+					config.encryptedRef,
+					vaultItemRefContext(found.ownerId, config.bindingId),
+				),
 			)
-			const resolved = await resolveProviderSecret({
-				env: input.env,
-				baseUrl: input.baseUrl,
-				userId: found.ownerId,
-				request,
-				provider: config.providerId,
-				binding,
-				ref,
-				storageContext: null,
-				authorityPackageId: packageId,
-				invokeProvider: invokeSealedSecretProvider,
-			})
+			const resolved = yield* legacy('resolveProviderSecret', () =>
+				resolveProviderSecret({
+					env: input.env,
+					baseUrl: input.baseUrl,
+					userId: found.ownerId,
+					request,
+					provider: config.providerId,
+					binding,
+					ref,
+					storageContext: null,
+					authorityPackageId: packageId,
+					invokeProvider: invokeSealedSecretProvider,
+				}),
+			)
 			if (
 				!providerHostsAllowRequestHost(
 					resolved.hosts,
 					credential.requestUrl.hostname,
 				)
 			)
-				throw refused()
+				return yield* Effect.fail(refused())
 			return resolved.value
-		} catch {
+		}).pipe(
 			// Provider diagnostics can include the private item/field reference.
-			throw refused()
-		}
-	}
-}
+			Effect.catchCause(() => Effect.fail(refused())),
+		)
+	})
+})

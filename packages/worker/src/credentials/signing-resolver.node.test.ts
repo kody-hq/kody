@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -174,18 +175,20 @@ async function setup() {
 		requestHost?: string
 		operation?: SigningOperation
 	}) =>
-		resolveCredential({
-			env,
-			orgId: acmeId,
-			actor: input.actor,
-			baseUrl: 'https://example.com',
-			credential: {
-				use: 'signing',
-				credentialId: input.credentialId,
-				requestHost: input.requestHost ?? 'api.example.com',
-				operation: input.operation ?? hmac,
-			},
-		})
+		runEdge(
+			resolveCredential({
+				env,
+				orgId: acmeId,
+				actor: input.actor,
+				baseUrl: 'https://example.com',
+				credential: {
+					use: 'signing',
+					credentialId: input.credentialId,
+					requestHost: input.requestHost ?? 'api.example.com',
+					operation: input.operation ?? hmac,
+				},
+			}),
+		)
 	const grantUse = (credentialId: string) =>
 		upsertGrant({
 			db,
@@ -542,7 +545,9 @@ test('raw RSA signing is refused by default and the refusal is listed without th
 		}),
 	).rejects.toMatchObject({ code: 'raw_signing_off' })
 	expect(valueReads.count).toBe(0)
-	const events = await listRawSigningEvents({ db: t.db, credentialId: t.id })
+	const events = await runEdge(
+		listRawSigningEvents({ db: t.db, credentialId: t.id }),
+	)
 	expect(events).toEqual([
 		expect.objectContaining({
 			actorUsername: 'bea',
@@ -591,7 +596,7 @@ test('only the owner on a website session turns raw signing on; then each signat
 		}),
 	]
 	expect(attempts.map((attempt) => attempt.status)).toEqual([403, 403])
-	expect(await readRawSigningSetting(t.db, t.id)).toBeNull()
+	expect(await runEdge(readRawSigningSetting(t.db, t.id))).toBeNull()
 	const memberView = await loadCredentialRawSigningView({
 		env: t.env,
 		request: t.session('ann', 'member').request,
@@ -654,7 +659,9 @@ test('only the owner on a website session turns raw signing on; then each signat
 			}),
 		]),
 	)
-	const events = await listRawSigningEvents({ db: t.db, credentialId: t.id })
+	const events = await runEdge(
+		listRawSigningEvents({ db: t.db, credentialId: t.id }),
+	)
 	const stored = JSON.stringify(events)
 	expect(stored).not.toContain(rawMessage)
 	expect(stored).not.toContain(signed.signature)

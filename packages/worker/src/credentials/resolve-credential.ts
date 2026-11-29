@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 /**
  * The one door for using an org credential: `resolveCredential`.
  *
@@ -61,6 +64,8 @@ import {
 	type CredentialUse,
 	type ResolveCredentialInput,
 	type ResolvedCredential,
+	type ResolvedCredentialByUse,
+	type ResolverCall,
 } from './credential-resolver.ts'
 import {
 	readFetchFillPlacement,
@@ -90,8 +95,37 @@ import {
 import { signingCredentialResolver } from './signing-resolver.ts'
 import { urlCredentialResolver } from './url-resolver.ts'
 
+type EffectCredentialHandle<A> = {
+	authorize(): Effect.Effect<void, unknown>
+	apply(): Effect.Effect<A, unknown>
+}
+
+export type EffectCredentialResolver<U extends CredentialUse> = Omit<
+	CredentialResolver<U>,
+	'resolve'
+> & {
+	resolve(
+		call: ResolverCall<CredentialTargetFor<U>>,
+	): Effect.Effect<EffectCredentialHandle<ResolvedCredentialByUse[U]>, unknown>
+}
+
+function bridgeResolver<U extends CredentialUse>(
+	resolver: CredentialResolver<U>,
+): EffectCredentialResolver<U> {
+	return {
+		...resolver,
+		resolve: (call) =>
+			legacy('resolver.resolve', () => resolver.resolve(call)).pipe(
+				Effect.map((handle) => ({
+					authorize: () => legacy('handle.authorize', () => handle.authorize()),
+					apply: () => legacy('handle.apply', () => handle.apply()),
+				})),
+			),
+	}
+}
+
 const credentialResolvers: {
-	[U in CredentialUse]: CredentialResolver<U>
+	[U in CredentialUse]: EffectCredentialResolver<U>
 } = {
 	secret: secretResolver,
 	'package-secret-mount': packageSecretMountResolver,
@@ -99,23 +133,27 @@ const credentialResolvers: {
 	'provider-secret': vaultSecretResolver,
 	'integration-token': integrationTokenResolver,
 	'integration-refresh': integrationRefreshResolver,
-	'mcp-connection': mcpConnectionResolver,
+	'mcp-connection': bridgeResolver(mcpConnectionResolver),
 	url: urlCredentialResolver,
-	login: loginCredentialResolver,
+	login: bridgeResolver(loginCredentialResolver),
 	signing: signingCredentialResolver,
-	'client-key': clientKeyResolver,
-	'client-oauth': clientOauthResolver,
-	'client-oauth-refresh': clientOauthRefreshResolver,
+	'client-key': bridgeResolver(clientKeyResolver),
+	'client-oauth': bridgeResolver(clientOauthResolver),
+	'client-oauth-refresh': bridgeResolver(clientOauthRefreshResolver),
 }
 
-export async function resolveCredential<T extends CredentialTarget>(
+export const resolveCredential = Effect.fn(
+	'resolve-credential.resolveCredential',
+)(function* <T extends CredentialTarget>(
 	input: ResolveCredentialInput<T>,
-): Promise<ResolvedCredential<T>> {
-	return await resolveWith(
-		credentialResolvers[input.credential.use] as CredentialResolver<T['use']>,
+): Effect.fn.Return<ResolvedCredential<T>, unknown> {
+	return yield* resolveWith(
+		credentialResolvers[input.credential.use] as EffectCredentialResolver<
+			T['use']
+		>,
 		input,
 	)
-}
+})
 
 /**
  * Name-based uses a credential stamp seals. These stay off this door:
@@ -157,8 +195,10 @@ function credentialUseNeedReference(
 	}
 }
 
-async function resolveWith<U extends CredentialUse>(
-	resolver: CredentialResolver<U>,
+const resolveWith = Effect.fn('resolve-credential.resolveWith')(function* <
+	U extends CredentialUse,
+>(
+	resolver: EffectCredentialResolver<U>,
 	input: ResolveCredentialInput<CredentialTarget>,
 ) {
 	const credential = input.credential as CredentialTargetFor<U>
@@ -197,10 +237,9 @@ async function resolveWith<U extends CredentialUse>(
 			})
 		}
 	}
-	let result
-	try {
-		await assertActorHasOrgAccess(input)
-		await assertSelfPublishedPackageResolvesNothing({
+	const result = yield* Effect.gen(function* () {
+		yield* assertActorHasOrgAccess(input)
+		yield* assertSelfPublishedPackageResolvesNothing({
 			env: input.env,
 			request: input.actor,
 			packageId: input.packageStamp?.packageId ?? input.runPackageId,
@@ -209,38 +248,47 @@ async function resolveWith<U extends CredentialUse>(
 		const packageId = input.packageStamp?.packageId ?? null
 		const reference = credentialUseNeedReference(credential)
 		if (packageId && reference) {
-			await assertCredentialUsesDeclared({
-				env: input.env,
-				request: input.actor,
-				orgId: input.orgId,
-				packageId,
-				references: [reference],
-			})
+			yield* legacy('assertCredentialUsesDeclared', () =>
+				assertCredentialUsesDeclared({
+					env: input.env,
+					request: input.actor,
+					orgId: input.orgId,
+					packageId,
+					references: [reference],
+				}),
+			)
 		}
-		const handle = await resolver.resolve({ input, credential, subject })
-		await handle.authorize()
-		result = await handle.apply()
-	} catch (error) {
-		audit(credentialResolutionOutcomeForError(error))
-		const enablementId = enablementIdOf(input.actor)
-		if (enablementId && error instanceof AuthorizationError) {
-			await pauseEnablementOnDenial({
-				db: input.env.APP_DB,
-				orgId: input.orgId,
-				enablementId,
-				error,
-				credentialResourceType: subject.resourceType,
-			})
-		}
-		throw error
-	}
+		const handle = yield* resolver.resolve({ input, credential, subject })
+		yield* handle.authorize()
+		return yield* handle.apply()
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const error = Cause.squash(cause)
+				audit(credentialResolutionOutcomeForError(error))
+				const enablementId = enablementIdOf(input.actor)
+				if (enablementId && error instanceof AuthorizationError) {
+					yield* legacy('pauseEnablementOnDenial', () =>
+						pauseEnablementOnDenial({
+							db: input.env.APP_DB,
+							orgId: input.orgId,
+							enablementId,
+							error,
+							credentialResourceType: subject.resourceType,
+						}),
+					)
+				}
+				return yield* Effect.fail(error)
+			}),
+		),
+	)
 	audit(
 		resolver.isFound(result)
 			? { result: 'success' }
 			: { result: 'failure', reason: 'not_found' },
 	)
 	return result
-}
+})
 
 type ResolvedFetchAudit = {
 	subject: CredentialAuditSubject
@@ -504,56 +552,65 @@ export function auditResolvedFetchPlacements(
 	return true
 }
 
-const orgAccessByRequest = new WeakMap<RequestContext, Promise<void>>()
+const orgAccessByRequest = new WeakMap<
+	RequestContext,
+	Effect.Effect<void, unknown>
+>()
 
 /**
  * Resolve-time org access: re-reads membership, team membership, and grants
  * instead of trusting the role the request was built with. Checked once per
  * request context, like compiled permissions.
  */
-async function assertActorHasOrgAccess(
-	input: ResolveCredentialInput<CredentialTarget>,
-) {
+const assertActorHasOrgAccess = Effect.fn(
+	'resolve-credential.assertActorHasOrgAccess',
+)(function* (input: ResolveCredentialInput<CredentialTarget>) {
 	const request = input.actor
 	if (!request) return
 	const permission = permissionForUse(input.credential.use)
 	if (request.org.id !== input.orgId) {
-		throw new AuthorizationError({
-			code: 'wrong_org',
-			permission,
-			orgId: request.org.id,
-			resource: null,
-			message: 'This credential belongs to another org.',
-		})
+		return yield* Effect.fail(
+			new AuthorizationError({
+				code: 'wrong_org',
+				permission,
+				orgId: request.org.id,
+				resource: null,
+				message: 'This credential belongs to another org.',
+			}),
+		)
 	}
 	const person = request.actor
 	if (!person) return
 	let check = orgAccessByRequest.get(request)
 	if (!check) {
-		check = (async () => {
-			const hasAccess =
-				(await loadOrgBindingForOrg(
-					input.env.APP_DB,
-					person.userId,
-					input.orgId,
-				)) !== null
-			if (hasAccess) return
-			throw new AuthorizationError({
-				code: 'wrong_org',
-				permission,
-				orgId: input.orgId,
-				resource: null,
-				message:
-					'You no longer have access to this org, so its credentials cannot be used.',
-			})
-		})()
+		check = yield* Effect.cached(
+			Effect.gen(function* () {
+				const hasAccess =
+					(yield* legacy('loadOrgBindingForOrg', () =>
+						loadOrgBindingForOrg(input.env.APP_DB, person.userId, input.orgId),
+					)) !== null
+				if (hasAccess) return
+				return yield* Effect.fail(
+					new AuthorizationError({
+						code: 'wrong_org',
+						permission,
+						orgId: input.orgId,
+						resource: null,
+						message:
+							'You no longer have access to this org, so its credentials cannot be used.',
+					}),
+				)
+			}).pipe(
+				Effect.tapError((error) =>
+					Effect.sync(() => {
+						// Only a definite "no access" is cached; a failed lookup is retried.
+						if (!(error instanceof AuthorizationError))
+							orgAccessByRequest.delete(request)
+					}),
+				),
+			),
+		)
 		orgAccessByRequest.set(request, check)
-		// Only a definite "no access" is cached; a failed lookup is retried.
-		check.catch((error: unknown) => {
-			if (!(error instanceof AuthorizationError)) {
-				orgAccessByRequest.delete(request)
-			}
-		})
 	}
-	await check
-}
+	yield* check
+})

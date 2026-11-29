@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -96,14 +97,18 @@ async function setup() {
 		return id
 	}
 	const partition = async (source: string) =>
-		await partitionSecretPlaceholderRequestPlacementHits({
-			db,
-			ownerId,
-			baseUrl,
-			hits: await findSecretPlaceholderRequestPlacements({
-				'src/index.ts': source,
+		await runEdge(
+			partitionSecretPlaceholderRequestPlacementHits({
+				db,
+				ownerId,
+				baseUrl,
+				hits: await runEdge(
+					findSecretPlaceholderRequestPlacements({
+						'src/index.ts': source,
+					}),
+				),
 			}),
-		})
+		)
 	return { key, partition }
 }
 

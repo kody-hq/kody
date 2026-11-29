@@ -1,3 +1,7 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Unmappable package credentials: credentials a package resolves for whoever
  * runs or visits it that nobody can swap for their own, so they always act as
@@ -14,7 +18,10 @@ import { getLatestPackageCapabilityApproval } from '#worker/package-capabilities
 import { visitorCredentialIdsByNeedKey } from '#worker/package-capabilities/capability-set.ts'
 // Type-only and erased: repo/types.ts pulls in Workers-only modules at runtime.
 import type { EntitySourceRow } from '#worker/repo/types.ts'
-import { memoizePerRequest } from '#worker/request-context.ts'
+import {
+	getRequestContext,
+	type RequestContext,
+} from '#worker/request-context.ts'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 import {
 	chunkArray,
@@ -58,58 +65,72 @@ type PackageRow = { id: string; source_id: string | null }
 
 type EntitySource = EntitySourceRow
 
-async function loadPackageRows(
-	db: D1Database,
-	orgId: string,
-	packageIds: ReadonlyArray<string>,
-) {
+const loadPackageRows = Effect.fn(
+	'package-unmappable-credentials.loadPackageRows',
+)(function* (db: D1Database, orgId: string, packageIds: ReadonlyArray<string>) {
 	const rows: Array<PackageRow> = []
 	for (const chunk of chunkArray([...packageIds], maxD1BoundParameters - 1)) {
-		const result = await db
-			.prepare(
-				`SELECT id, source_id FROM saved_packages
+		const result = yield* d1(
+			'package-unmappable-credentials.loadPackageRows',
+			() =>
+				db
+					.prepare(
+						`SELECT id, source_id FROM saved_packages
 				 WHERE user_id = ? AND id IN (${chunk.map(() => '?').join(', ')})${andLiveDeletedAtSql()}`,
-			)
-			.bind(orgId, ...chunk)
-			.all<PackageRow>()
+					)
+					.bind(orgId, ...chunk)
+					.all<PackageRow>(),
+		).pipe(Effect.mapError(outboundCause))
 		rows.push(...(result.results ?? []))
 	}
 	return rows
-}
+})
 
 /** Every live package id in the org, for an org-wide write or publish grant. */
-export async function listLiveOrgPackageIds(db: D1Database, orgId: string) {
-	const result = await db
-		.prepare(
-			`SELECT id FROM saved_packages WHERE user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(orgId)
-		.all<{ id: string }>()
+export const listLiveOrgPackageIds = Effect.fn(
+	'package-unmappable-credentials.listLiveOrgPackageIds',
+)(function* (db: D1Database, orgId: string) {
+	const result = yield* d1(
+		'package-unmappable-credentials.listLiveOrgPackageIds',
+		() =>
+			db
+				.prepare(
+					`SELECT id FROM saved_packages WHERE user_id = ?${andLiveDeletedAtSql()}`,
+				)
+				.bind(orgId)
+				.all<{ id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.results ?? []).map((row) => row.id)
-}
+})
 
-async function describePackage(input: {
+const describePackage = Effect.fn(
+	'package-unmappable-credentials.describePackage',
+)(function* (input: {
 	env: Env
 	orgId: string
 	packageId: string
 	source: EntitySource | null
 	suppliersEnabled: boolean
 	request?: object | null
-}): Promise<Array<UnmappableCredential>> {
+}): Effect.fn.Return<Array<UnmappableCredential>, unknown> {
 	const { env, orgId, packageId, source } = input
 	if (!source?.published_commit) return []
 	// Loaded lazily: these pull in Workers-only modules, and this module is
 	// reachable from Node tooling (the OpenAPI generator) through capabilities.
-	const { loadPublishedCredentialNeeds } =
-		await import('#worker/credentials/credential-needs-closure.ts')
-	const needs = await loadPublishedCredentialNeeds({
-		env,
-		userId: orgId,
-		sourceId: source.id,
-		source,
-		supplierSemanticsEnabled: input.suppliersEnabled,
-		request: input.request,
-	})
+	const { loadPublishedCredentialNeeds } = yield* legacy(
+		'import.credential-needs-closure',
+		() => import('#worker/credentials/credential-needs-closure.ts'),
+	)
+	const needs = yield* legacy('loadPublishedCredentialNeeds', () =>
+		loadPublishedCredentialNeeds({
+			env,
+			userId: orgId,
+			sourceId: source.id,
+			source,
+			supplierSemanticsEnabled: input.suppliersEnabled,
+			request: input.request,
+		}),
+	)
 	const unmappable = needs.filter((need) =>
 		isUnmappableNeed(need, input.suppliersEnabled),
 	)
@@ -121,22 +142,28 @@ async function describePackage(input: {
 		for (const id of ids) set.add(id)
 		idsByNeed.set(needKey, set)
 	}
-	const { loadAllCredentialMappingsForPackage } =
-		await import('#worker/credentials/credential-mappings.ts')
-	const mappings = await loadAllCredentialMappingsForPackage({
-		db: env.APP_DB,
-		orgId,
-		packageId,
-	})
+	const { loadAllCredentialMappingsForPackage } = yield* legacy(
+		'import.credential-mappings',
+		() => import('#worker/credentials/credential-mappings.ts'),
+	)
+	const mappings = yield* legacy('loadAllCredentialMappingsForPackage', () =>
+		loadAllCredentialMappingsForPackage({
+			db: env.APP_DB,
+			orgId,
+			packageId,
+		}),
+	)
 	for (const row of mappings) {
 		if (row.target.target !== 'org' || !keys.has(row.needKey)) continue
 		add(row.needKey, row.credentialIds)
 	}
 	if (unmappable.some((need) => need.ownerCredentialForVisitors)) {
-		const approval = await getLatestPackageCapabilityApproval(env.APP_DB, {
-			packageId,
-			ownerUserId: orgId,
-		})
+		const approval = yield* legacy('getLatestPackageCapabilityApproval', () =>
+			getLatestPackageCapabilityApproval(env.APP_DB, {
+				packageId,
+				ownerUserId: orgId,
+			}),
+		)
 		if (approval && approval.publishedCommit === source.published_commit) {
 			for (const [needKey, ids] of visitorCredentialIdsByNeedKey(
 				approval.capabilitySetJson,
@@ -145,12 +172,16 @@ async function describePackage(input: {
 			}
 		}
 	}
-	const { listOrgCredentialsByIds } =
-		await import('#worker/credentials/credential-ids.ts')
-	const credentials = await listOrgCredentialsByIds(
-		env.APP_DB,
-		orgId,
-		[...idsByNeed.values()].flatMap((ids) => [...ids]),
+	const { listOrgCredentialsByIds } = yield* legacy(
+		'import.credential-ids',
+		() => import('#worker/credentials/credential-ids.ts'),
+	)
+	const credentials = yield* legacy('listOrgCredentialsByIds', () =>
+		listOrgCredentialsByIds(
+			env.APP_DB,
+			orgId,
+			[...idsByNeed.values()].flatMap((ids) => [...ids]),
+		),
 	)
 	const result: Array<UnmappableCredential> = []
 	for (const need of unmappable) {
@@ -172,99 +203,136 @@ async function describePackage(input: {
 		}
 	}
 	return result
-}
+})
+
+type PackageLocks = Map<string, Array<UnmappableCredential>>
+const packageLocksByRequest = new WeakMap<
+	RequestContext,
+	Map<string, Effect.Effect<PackageLocks>>
+>()
 
 /**
  * Unmappable credentials per package id (packages with none are left out).
  * A package whose credentials cannot be read counts as locked, so a failed
  * read never hands out change rights.
  */
-export async function loadPackageUnmappableCredentials(input: {
+export const loadPackageUnmappableCredentials = Effect.fn(
+	'package-unmappable-credentials.loadPackageUnmappableCredentials',
+)(function* (input: {
 	env: Env
 	orgId: string
 	packageIds: ReadonlyArray<string>
 	request?: object | null
-}): Promise<Map<string, Array<UnmappableCredential>>> {
+}): Effect.fn.Return<Map<string, Array<UnmappableCredential>>, unknown> {
 	const packageIds = [...new Set(input.packageIds.filter(Boolean))].sort()
 	const locks = new Map<string, Array<UnmappableCredential>>()
 	if (packageIds.length === 0) return locks
-	return await memoizePerRequest({
-		key: `package-unmappable-credentials:${input.orgId}:${packageIds.join(',')}`,
-		load: async () => {
-			let rows: Array<PackageRow>
-			let sources: Map<string, EntitySource>
-			let suppliersEnabled: boolean
-			try {
-				rows = await loadPackageRows(input.env.APP_DB, input.orgId, packageIds)
-				if (rows.length === 0) return locks
-				const sourceIds = rows.flatMap((row) =>
-					row.source_id ? [row.source_id] : [],
-				)
-				sources = new Map(
-					(
-						await (
-							await import('#worker/repo/entity-sources.ts')
-						).listEntitySourcesByIds(input.env.APP_DB, sourceIds)
-					).map((source) => [source.id, source]),
-				)
-				suppliersEnabled = await isPackageCredentialSuppliersEnabled({
-					db: input.env.APP_DB,
-					orgId: input.orgId,
-					request: input.request,
-				})
-			} catch (error) {
-				Sentry.captureException(error, {
-					tags: { scope: 'packages.unmappable-credentials' },
-				})
-				for (const packageId of packageIds) {
-					locks.set(packageId, [
-						{ needKey: '', credentialName: null, reason: 'unchecked' },
-					])
-				}
-				return locks
-			}
-			await Promise.all(
-				rows.map(async (row) => {
-					try {
-						const credentials = await describePackage({
-							env: input.env,
-							orgId: input.orgId,
-							packageId: row.id,
-							source: row.source_id
-								? (sources.get(row.source_id) ?? null)
-								: null,
-							suppliersEnabled,
-							request: input.request,
-						})
-						if (credentials.length > 0) locks.set(row.id, credentials)
-					} catch (error) {
-						Sentry.captureException(error, {
-							tags: { scope: 'packages.unmappable-credentials' },
-							extra: { packageId: row.id },
-						})
-						locks.set(row.id, [
+	const load = Effect.gen(function* () {
+		const metadata = yield* Effect.gen(function* () {
+			const rows = yield* loadPackageRows(
+				input.env.APP_DB,
+				input.orgId,
+				packageIds,
+			)
+			if (rows.length === 0) return null
+			const sourceIds = rows.flatMap((row) =>
+				row.source_id ? [row.source_id] : [],
+			)
+			const { listEntitySourcesByIds } = yield* legacy(
+				'import.entity-sources',
+				() => import('#worker/repo/entity-sources.ts'),
+			)
+			const sourceRows = yield* legacy('listEntitySourcesByIds', () =>
+				listEntitySourcesByIds(input.env.APP_DB, sourceIds),
+			)
+			const sources = new Map(sourceRows.map((source) => [source.id, source]))
+			const suppliersEnabled = yield* legacy(
+				'isPackageCredentialSuppliersEnabled',
+				() =>
+					isPackageCredentialSuppliersEnabled({
+						db: input.env.APP_DB,
+						orgId: input.orgId,
+						request: input.request,
+					}),
+			)
+			return { rows, sources, suppliersEnabled }
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(() => {
+					Sentry.captureException(Cause.squash(cause), {
+						tags: { scope: 'packages.unmappable-credentials' },
+					})
+					for (const packageId of packageIds) {
+						locks.set(packageId, [
 							{ needKey: '', credentialName: null, reason: 'unchecked' },
 						])
 					}
+					return null
 				}),
-			)
-			return locks
-		},
+			),
+		)
+		if (!metadata) return locks
+		const { rows, sources, suppliersEnabled } = metadata
+		yield* Effect.forEach(
+			rows,
+			(row) =>
+				Effect.gen(function* () {
+					const credentials = yield* describePackage({
+						env: input.env,
+						orgId: input.orgId,
+						packageId: row.id,
+						source: row.source_id ? (sources.get(row.source_id) ?? null) : null,
+						suppliersEnabled,
+						request: input.request,
+					})
+					if (credentials.length > 0) locks.set(row.id, credentials)
+				}).pipe(
+					Effect.catchCause((cause) =>
+						Effect.sync(() => {
+							Sentry.captureException(Cause.squash(cause), {
+								tags: { scope: 'packages.unmappable-credentials' },
+								extra: { packageId: row.id },
+							})
+							locks.set(row.id, [
+								{ needKey: '', credentialName: null, reason: 'unchecked' },
+							])
+						}),
+					),
+				),
+			{ concurrency: 'unbounded', discard: true },
+		)
+		return locks
 	})
-}
+	const request = getRequestContext()
+	if (!request) return yield* load
+	let byKey = packageLocksByRequest.get(request)
+	if (!byKey) {
+		byKey = new Map()
+		packageLocksByRequest.set(request, byKey)
+	}
+	const key = `${input.orgId}:${packageIds.join(',')}`
+	let cached = byKey.get(key)
+	if (!cached) {
+		cached = yield* Effect.cached(load)
+		byKey.set(key, cached)
+	}
+	return yield* cached
+})
 
-export async function loadOnePackageUnmappableCredentials(input: {
+export const loadOnePackageUnmappableCredentials = Effect.fn(
+	'package-unmappable-credentials.loadOnePackageUnmappableCredentials',
+)(function* (input: {
 	env: Env
 	orgId: string
 	packageId: string
 	request?: object | null
 }) {
-	const locks = await loadPackageUnmappableCredentials({
+	const locks = yield* loadPackageUnmappableCredentials({
 		...input,
 		packageIds: [input.packageId],
 	})
 	return locks.get(input.packageId) ?? []
-}
+})
 
 /** `"Prod DB" (need "rooms-db")`, joined; never ids or values. */
 /** Owner notices skip `unchecked` markers: those only fail collaborator changes closed. */

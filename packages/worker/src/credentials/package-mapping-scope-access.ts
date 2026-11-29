@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import {
 	checkPermission,
@@ -15,20 +17,26 @@ import {
  * is not in that org or the caller lacks `package:execute` on it, so callers
  * can answer "not found" without leaking which.
  */
-export async function loadPackageMappingScopeForRequest(input: {
+export const loadPackageMappingScopeForRequest = Effect.fn(
+	'package-mapping-scope-access.loadPackageMappingScopeForRequest',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	request: RequestContext
 	packageIdOrKodyId: string
-}): Promise<PackageMappingScope | null> {
+}): Effect.fn.Return<PackageMappingScope | null, unknown> {
 	const { env, request } = input
-	const savedPackage = await resolveSavedPackage({
-		db: env.APP_DB,
-		userId: request.org.id,
-		packageIdOrKodyId: input.packageIdOrKodyId.trim(),
-	})
+	const savedPackage = yield* legacy('resolveSavedPackage', () =>
+		resolveSavedPackage({
+			db: env.APP_DB,
+			userId: request.org.id,
+			packageIdOrKodyId: input.packageIdOrKodyId.trim(),
+		}),
+	)
 	if (!savedPackage) return null
-	const access = await computeEffectivePermissions({ env, request })
+	const access = yield* legacy('computeEffectivePermissions', () =>
+		computeEffectivePermissions({ env, request }),
+	)
 	const resource = packageResource({
 		id: savedPackage.id,
 		userId: savedPackage.userId,
@@ -37,11 +45,11 @@ export async function loadPackageMappingScopeForRequest(input: {
 	if (!checkPermission(access, 'package:execute', resource).allowed) {
 		return null
 	}
-	return await loadPackageMappingScope({
+	return yield* loadPackageMappingScope({
 		env,
 		baseUrl: input.baseUrl,
 		request,
 		savedPackage,
 		canManage: checkPermission(access, 'package:write', resource).allowed,
 	})
-}
+})

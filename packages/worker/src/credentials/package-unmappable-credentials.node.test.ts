@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -9,10 +10,6 @@ const mocks = vi.hoisted(() => ({
 	sources: vi.fn(),
 }))
 
-vi.mock('#worker/request-context.ts', () => ({
-	memoizePerRequest: <Value>(input: { load: () => Promise<Value> }) =>
-		input.load(),
-}))
 vi.mock('#worker/credentials/credential-needs-closure.ts', () => ({
 	loadPublishedCredentialNeeds: (...args: Array<unknown>) =>
 		mocks.needs(...args),
@@ -70,11 +67,13 @@ beforeEach(() => {
 })
 
 const load = () =>
-	loadOnePackageUnmappableCredentials({
-		env,
-		orgId: 'org-1',
-		packageId: 'pkg-1',
-	})
+	runEdge(
+		loadOnePackageUnmappableCredentials({
+			env,
+			orgId: 'org-1',
+			packageId: 'pkg-1',
+		}),
+	)
 
 test('a publisher-supplied need is unmappable only while suppliers are on; visitor sharing always is', () => {
 	expect(isUnmappableNeed({ supplier: 'publisher' }, true)).toBe(true)

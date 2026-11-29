@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import * as packageRepo from '#worker/package-registry/repo.ts'
 import type { SavedPackageRecord } from '#worker/package-registry/types.ts'
@@ -48,17 +49,19 @@ test('resolveSecretProviderSlots reads each provider package id and fails closed
 			>
 		},
 	)
-	const resolved = await resolveSecretProviderSlots({
-		env: { APP_DB: {} } as Env,
-		userId: 'org-acme',
-		files: files({
-			op: slot('@acme/op'),
-			missing: slot('@acme/missing'),
-			plain: slot('@acme/plain'),
-			broken: slot('@acme/broken'),
-			github: { description: 'Not a provider slot.' },
+	const resolved = await runEdge(
+		resolveSecretProviderSlots({
+			env: { APP_DB: {} } as Env,
+			userId: 'org-acme',
+			files: files({
+				op: slot('@acme/op'),
+				missing: slot('@acme/missing'),
+				plain: slot('@acme/plain'),
+				broken: slot('@acme/broken'),
+				github: { description: 'Not a provider slot.' },
+			}),
 		}),
-	})
+	)
 	expect(resolved.ids).toEqual({ op: '1password' })
 	expect(resolved.failures.map((failure) => failure.message)).toEqual([
 		expect.stringContaining(

@@ -1,3 +1,8 @@
+import * as Schedule from 'effect/Schedule'
+import * as Result from 'effect/Result'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 /**
  * The one validator and writer for credential mapping edits: the package
  * Credentials tabs (POST credentials.json) and the approval page's Approve
@@ -301,16 +306,14 @@ function resolveTarget(
  * it replaces, the credentials it would store, and whether it turns a trigger
  * on. A change that cannot apply carries an `error` instead.
  */
-export async function resolveMappingChanges(
+export const resolveMappingChanges = Effect.fn(
+	'package-credential-mapping-changes.resolveMappingChanges',
+)(function* (
 	scope: PackageMappingScope,
 	changes: ReadonlyArray<CredentialMappingChange>,
-	/**
-	 * Inbound-email sender the changes apply to. Without it, an enabler with
-	 * several sender rules would edit the oldest one.
-	 */
 	sender?: CredentialProposalSender | null,
-): Promise<Array<ResolvedMappingChange>> {
-	const createUrls = await needCreateUrls(scope)
+): Effect.fn.Return<Array<ResolvedMappingChange>, unknown> {
+	const createUrls = yield* needCreateUrls(scope)
 	return changes.map((change): ResolvedMappingChange => {
 		const need = scope.needs.find(
 			(candidate) => candidate.key === change.needKey,
@@ -330,7 +333,7 @@ export async function resolveMappingChanges(
 		let before: Array<CredentialRef> | null = null
 		let beforeUnusableIds: Array<string> = []
 		let beforeCredentialIds: Array<string> | null = null
-		try {
+		const outcome = Result.try(() => {
 			if (!need) {
 				refuse(
 					'need_unknown',
@@ -413,7 +416,10 @@ export async function resolveMappingChanges(
 				rowTarget: target.rowTarget,
 				trigger: target.trigger,
 			}
-		} catch (error) {
+		})
+		if (Result.isFailure(outcome)) {
+			const error = outcome.failure
+
 			if (!(error instanceof ChangeRefused)) throw error
 			return {
 				...base,
@@ -428,8 +434,9 @@ export async function resolveMappingChanges(
 				trigger: null,
 			}
 		}
+		return outcome.success
 	})
-}
+})
 
 export type ResolvedTriggerEnable = CredentialApprovalEnableView & {
 	declared: DeclaredTrigger | null
@@ -450,7 +457,7 @@ export function resolveTriggerEnables(
 			name: ref.name,
 			...(ref.endpointId ? { endpointId: ref.endpointId } : {}),
 		}
-		try {
+		const outcome = Result.try(() => {
 			const { trigger: declared, enablement } = resolveViewerTrigger(
 				scope,
 				ref,
@@ -462,7 +469,10 @@ export function resolveTriggerEnables(
 				error: null,
 				declared,
 			}
-		} catch (error) {
+		})
+		if (Result.isFailure(outcome)) {
+			const error = outcome.failure
+
 			if (!(error instanceof ChangeRefused)) throw error
 			return {
 				trigger,
@@ -471,6 +481,7 @@ export function resolveTriggerEnables(
 				declared: null,
 			}
 		}
+		return outcome.success
 	})
 }
 
@@ -574,7 +585,9 @@ function changeTargetKey(change: ResolvedMappingChange) {
  * was resolved, or nothing is written and it throws
  * `MappingChangedSinceResolve`. `also` statements join the same batch.
  */
-export async function writeMappingChanges(
+export const writeMappingChanges = Effect.fn(
+	'package-credential-mapping-changes.writeMappingChanges',
+)(function* (
 	scope: PackageMappingScope,
 	resolved: ReadonlyArray<ResolvedMappingChange>,
 	options: {
@@ -589,13 +602,16 @@ export async function writeMappingChanges(
 		requireUnchanged?: boolean
 	} = {},
 ) {
-	const now = options.now ?? new Date().toISOString()
+	const now =
+		options.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()
 	const enable = options.enable ?? []
 	if (
 		resolved.some((change) => change.error) ||
 		enable.some((entry) => entry.error)
 	) {
-		throw new Error('Refusing to write mapping changes that have errors.')
+		return yield* Effect.fail(
+			new Error('Refusing to write mapping changes that have errors.'),
+		)
 	}
 	const finalChanges = [
 		...new Map(
@@ -613,33 +629,41 @@ export async function writeMappingChanges(
 			!orgLevel &&
 			change.credentialIds !== null
 		) {
-			throw new MappingWriteRefused(
-				change,
-				'not_allowed',
-				`Credential need "${need.key}" is supplied by the publisher. Only the org-level mapping can set it.`,
+			return yield* Effect.fail(
+				new MappingWriteRefused(
+					change,
+					'not_allowed',
+					`Credential need "${need.key}" is supplied by the publisher. Only the org-level mapping can set it.`,
+				),
 			)
 		}
 		if (need?.supplier === 'executor' && orgLevel) {
-			throw new MappingWriteRefused(
-				change,
-				'not_allowed',
-				`Credential need "${need.key}" is supplied by the executor. Org-level mappings cannot set it.`,
+			return yield* Effect.fail(
+				new MappingWriteRefused(
+					change,
+					'not_allowed',
+					`Credential need "${need.key}" is supplied by the executor. Org-level mappings cannot set it.`,
+				),
 			)
 		}
 	}
 	const db = scope.env.APP_DB
 	const audit = orgAuditWriterFromRequest(scope.env, scope.request)
-	const commitMappingWrite = async () => {
+	const commitMappingWrite = Effect.fn(
+		'package-credential-mapping-changes.commitMappingWrite',
+	)(function* () {
 		const newEnablements: Array<NewTriggerEnablementPlan> = []
 		const enabledIds = new Map<DeclaredTrigger, string>()
 		const guards: Array<D1PreparedStatement> = []
 		const statements: Array<D1PreparedStatement> = []
 		const auditPlans: Array<OrgAuditOutboxPlan> = []
 		const newInstanceIds = new Map<DeclaredTrigger, string>()
-		const enableTrigger = async (
+		const enableTrigger = Effect.fn(
+			'package-credential-mapping-changes.enableTrigger',
+		)(function* (
 			trigger: DeclaredTrigger,
 			change: ResolvedMappingChange | null,
-		) => {
+		) {
 			const createInstance =
 				change?.target.type === 'trigger' &&
 				Boolean(change.target.createInstance)
@@ -653,25 +677,28 @@ export async function writeMappingChanges(
 			const email =
 				trigger.kind === 'subscription' &&
 				isInboundEmailApprovalTopic(trigger.name)
-			const plan = await planTriggerEnablementForCaller({
-				env: scope.env,
-				baseUrl: scope.baseUrl,
-				request: scope.request,
-				savedPackage: scope.savedPackage,
-				kind: trigger.kind,
-				name: trigger.name,
-				now,
-				createInstance,
-				...(trigger.kind === 'webhook' && trigger.instanceId
-					? { endpointId: trigger.instanceId }
-					: {}),
-				...(email ? { sender: options.sender ?? null } : {}),
-			}).catch((error: unknown) => {
-				if (isMappingWriteRefusal(error)) {
-					throw new MappingWriteRefused(change, error.code, error.message)
-				}
-				throw error
-			})
+			const plan = yield* legacy('planTriggerEnablementForCaller', () =>
+				planTriggerEnablementForCaller({
+					env: scope.env,
+					baseUrl: scope.baseUrl,
+					request: scope.request,
+					savedPackage: scope.savedPackage,
+					kind: trigger.kind,
+					name: trigger.name,
+					now,
+					createInstance,
+					...(trigger.kind === 'webhook' && trigger.instanceId
+						? { endpointId: trigger.instanceId }
+						: {}),
+					...(email ? { sender: options.sender ?? null } : {}),
+				}),
+			).pipe(
+				Effect.mapError((error) =>
+					isMappingWriteRefusal(error)
+						? new MappingWriteRefused(change, error.code, error.message)
+						: error,
+				),
+			)
 			let enablementId: string
 			if (plan.enablement) {
 				enablementId = plan.enablement.id
@@ -682,16 +709,16 @@ export async function writeMappingChanges(
 			if (createInstance) newInstanceIds.set(trigger, enablementId)
 			else enabledIds.set(trigger, enablementId)
 			return enablementId
-		}
+		})
 		for (const entry of enable) {
 			if (entry.willEnable && entry.declared) {
-				await enableTrigger(entry.declared, null)
+				yield* enableTrigger(entry.declared, null)
 			}
 		}
 		for (const change of finalChanges) {
 			let rowTarget = change.rowTarget
 			if (!rowTarget && change.willEnable && change.trigger) {
-				const enablementId = await enableTrigger(change.trigger, change)
+				const enablementId = yield* enableTrigger(change.trigger, change)
 				rowTarget = {
 					target: 'enablement',
 					enablementId,
@@ -748,8 +775,8 @@ export async function writeMappingChanges(
 				),
 			)
 		}
-		try {
-			await runNewEnablementPlans({
+		yield* legacy('runNewEnablementPlans', () =>
+			runNewEnablementPlans({
 				db,
 				plans: newEnablements,
 				before: guards,
@@ -758,54 +785,61 @@ export async function writeMappingChanges(
 					...auditPlans.map((plan) => orgAuditOutboxInsertStatement(db, plan)),
 					...(options.also ?? []),
 				],
-			})
-		} catch (error) {
-			if (isMappingWriteRefusal(error)) {
-				throw new MappingWriteRefused(null, error.code, error.message)
-			}
-			if (guards.length > 0 && isMalformedJsonError(error)) {
-				throw new MappingChangedSinceResolve()
-			}
-			throw error
-		}
+			}),
+		).pipe(
+			Effect.mapError((error) => {
+				if (isMappingWriteRefusal(error)) {
+					return new MappingWriteRefused(null, error.code, error.message)
+				}
+				if (guards.length > 0 && isMalformedJsonError(error)) {
+					return new MappingChangedSinceResolve()
+				}
+				return error
+			}),
+		)
 		if (statements.length > 0) noteCredentialMappingWritesCommitted(db)
 		for (const plan of auditPlans) {
-			await commitOrgAuditOutbox({ ...audit, appDb: db }, plan)
+			yield* legacy('commitOrgAuditOutbox', () =>
+				commitOrgAuditOutbox({ ...audit, appDb: db }, plan),
+			)
 		}
 		return [...enabledIds, ...newInstanceIds]
 			.filter(([trigger]) => trigger.kind === 'cron')
 			.map(([, enablementId]) => enablementId)
-	}
+	})
 	// A concurrent approval of the same sender inserts first. The batch rolls
 	// back; planning again attaches mappings to that row instead of a second run.
-	for (let attempt = 0; attempt < 2; attempt++) {
-		try {
-			const cronEnablementIds = await commitMappingWrite()
-			// The write is committed. Arming is best-effort: a thrown error would
-			// invite a retry, and a retried createInstance inserts a second
-			// enablement. Turning the trigger on again or jobUpdate arms it later.
-			try {
-				await armCronJobsForCallerEnablementIds({
-					env: scope.env,
-					request: scope.request,
-					orgId: scope.savedPackage.userId,
-					enablementIds: cronEnablementIds,
-				})
-			} catch (error) {
+	const cronEnablementIds = yield* commitMappingWrite().pipe(
+		Effect.retry({
+			schedule: Schedule.recurs(1),
+			while: (error) => error instanceof EmailSenderInsertAdopted,
+		}),
+		Effect.mapError((error) =>
+			error instanceof EmailSenderInsertAdopted
+				? new MappingWriteRefused(
+						null,
+						'email_sender_conflict',
+						'This sender already has a live email enablement. Approve again to use it.',
+					)
+				: error,
+		),
+	)
+	// Arming is best-effort; retrying the committed write could create a second enablement.
+	yield* legacy('armCronJobsForCallerEnablementIds', () =>
+		armCronJobsForCallerEnablementIds({
+			env: scope.env,
+			request: scope.request,
+			orgId: scope.savedPackage.userId,
+			enablementIds: cronEnablementIds,
+		}),
+	).pipe(
+		Effect.catch((error) =>
+			Effect.sync(() => {
 				console.error('credential mapping: arming cron jobs failed', {
 					enablementIds: cronEnablementIds,
 					error: error instanceof Error ? error.message : String(error),
 				})
-			}
-			return
-		} catch (error) {
-			if (!(error instanceof EmailSenderInsertAdopted)) throw error
-			if (attempt === 0) continue
-			throw new MappingWriteRefused(
-				null,
-				'email_sender_conflict',
-				'This sender already has a live email enablement. Approve again to use it.',
-			)
-		}
-	}
-}
+			}),
+		),
+	)
+})

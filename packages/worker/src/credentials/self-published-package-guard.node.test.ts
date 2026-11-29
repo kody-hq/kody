@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import type * as CloudflareWorkers from 'cloudflare:workers'
 import {
@@ -138,19 +139,21 @@ async function setup() {
 		orgBinding: { org: { id: orgId, slug: 'bea' }, role: 'owner' },
 	})
 	const resolveUnstamped = () =>
-		resolveCredential({
-			env,
-			orgId,
-			actor: request,
-			packageStamp: null,
-			runPackageId: packageId,
-			baseUrl: 'https://example.com',
-			credential: {
-				use: 'secret',
-				name: 'RESEND',
-				storageContext: { sessionId: null, appId: null, packageId: null },
-			},
-		})
+		runEdge(
+			resolveCredential({
+				env,
+				orgId,
+				actor: request,
+				packageStamp: null,
+				runPackageId: packageId,
+				baseUrl: 'https://example.com',
+				credential: {
+					use: 'secret',
+					name: 'RESEND',
+					storageContext: { sessionId: null, appId: null, packageId: null },
+				},
+			}),
+		)
 	const fill = () =>
 		expandSecretPlaceholders({
 			request: new Request('https://api.resend.com/emails', {

@@ -1,3 +1,13 @@
+// effect-edge: ReadableStream pull and cancel callbacks return Promises
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Result from 'effect/Result'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { outboundTimeoutMs } from '@kody-internal/shared/with-deadline.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Sealed tokens (ADR 0068, 2026-10-27 amendment): a token Kody derived for
  * code (an OAuth access or refresh token, an id token, a signed JWT) comes
@@ -44,9 +54,11 @@ export const jwtSignSendToHostRequiredAt = Date.parse(
 	`${jwtSignSendToHostRequiredDate}T00:00:00-07:00`,
 )
 
-export function jwtSignMayFillAnyHost(now = Date.now()) {
-	return now < jwtSignSendToHostRequiredAt
-}
+export const jwtSignMayFillAnyHost = Effect.fn(
+	'sealed-token.jwtSignMayFillAnyHost',
+)(function* (now?: number) {
+	return (now ?? (yield* Clock.currentTimeMillis)) < jwtSignSendToHostRequiredAt
+})
 export const sealedTokenFields = [
 	'access_token',
 	'refresh_token',
@@ -140,34 +152,55 @@ export type SealedTokenBinding = {
 	mintedWith?: ReadonlyArray<SealedTokenMinter>
 }
 
-async function sealingKey(env: SealedTokenEnv) {
+const sealingKey = Effect.fn('sealed-token.sealingKey')(function* (
+	env: SealedTokenEnv,
+) {
 	if (!env.SECRET_STORE_KEY) {
-		throw new Error('SECRET_STORE_KEY is required to seal tokens.')
+		return yield* Effect.fail(
+			new Error('SECRET_STORE_KEY is required to seal tokens.'),
+		)
 	}
-	const base = await crypto.subtle.importKey(
-		'raw',
-		new TextEncoder().encode(env.SECRET_STORE_KEY),
-		'HKDF',
-		false,
-		['deriveKey'],
-	)
-	return await crypto.subtle.deriveKey(
-		{ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(), info: keyInfo },
-		base,
-		{ name: 'AES-GCM', length: 256 },
-		false,
-		['encrypt', 'decrypt'],
-	)
-}
+	const base = yield* outbound(
+		'sealed-token.sealingKey.crypto.subtle.importKey',
+		() =>
+			crypto.subtle.importKey(
+				'raw',
+				new TextEncoder().encode(env.SECRET_STORE_KEY),
+				'HKDF',
+				false,
+				['deriveKey'],
+			),
+		{ timeout: '30 seconds' },
+	).pipe(Effect.mapError(outboundCause))
+	return yield* outbound(
+		'sealed-token.sealingKey.crypto.subtle.deriveKey',
+		() =>
+			crypto.subtle.deriveKey(
+				{
+					name: 'HKDF',
+					hash: 'SHA-256',
+					salt: new Uint8Array(),
+					info: keyInfo,
+				},
+				base,
+				{ name: 'AES-GCM', length: 256 },
+				false,
+				['encrypt', 'decrypt'],
+			),
+		{ timeout: '30 seconds' },
+	).pipe(Effect.mapError(outboundCause))
+})
 
 /** The registrable domain a sealed token minted at `url` may be sent to. */
 export function sealedTokenDomainForUrl(url: string | URL) {
-	try {
+	const outcome = Result.try(() => {
 		const host = new URL(url).hostname.toLowerCase()
 		return getDomain(host, { allowPrivateDomains: true }) ?? host
-	} catch {
+	})
+	if (Result.isFailure(outcome)) {
 		return null
 	}
+	return outcome.success
 }
 
 export function isSealedTokenName(name: string) {
@@ -175,7 +208,7 @@ export function isSealedTokenName(name: string) {
 }
 
 /** Seals `value`; returns the placeholder code receives in its place. */
-export async function sealToken(input: {
+export const sealToken = Effect.fn('sealed-token.sealToken')(function* (input: {
 	env: SealedTokenEnv
 	value: string
 	to: SealedTokenBinding
@@ -185,7 +218,7 @@ export async function sealToken(input: {
 	audienceHosts?: ReadonlyArray<string>
 	now?: number
 }) {
-	const now = input.now ?? Date.now()
+	const now = input.now ?? (yield* Clock.currentTimeMillis)
 	const lifetimeMs =
 		typeof input.expiresInSeconds === 'number' &&
 		Number.isFinite(input.expiresInSeconds)
@@ -216,20 +249,26 @@ export async function sealToken(input: {
 			: { pkg: input.to.anyHostPackageId }),
 	}
 	const iv = crypto.getRandomValues(new Uint8Array(12))
-	const sealed = await crypto.subtle.encrypt(
-		{ name: 'AES-GCM', iv },
-		await sealingKey(input.env),
-		new TextEncoder().encode(JSON.stringify(payload)),
-	)
+	const key = yield* sealingKey(input.env)
+	const sealed = yield* outbound(
+		'sealed-token.sealToken.crypto.subtle.encrypt',
+		() =>
+			crypto.subtle.encrypt(
+				{ name: 'AES-GCM', iv },
+				key,
+				new TextEncoder().encode(JSON.stringify(payload)),
+			),
+		{ timeout: '30 seconds' },
+	).pipe(Effect.mapError(outboundCause))
 	return buildIntegrationTokenPlaceholder(
 		`${sealedTokenNamePrefix}${bytesToBase64Url(iv)}.${bytesToBase64Url(new Uint8Array(sealed))}`,
 	)
-}
+})
 
 const sealedTokenSlot = 'sealed token'
 
-function refuse(message: string): never {
-	throw new SecretPlacementError(message, sealedTokenSlot)
+function refusal(message: string) {
+	return new SecretPlacementError(message, sealedTokenSlot)
 }
 
 type OpenSealedTokenInput = {
@@ -241,41 +280,57 @@ type OpenSealedTokenInput = {
 }
 
 /** Decrypts a sealed token and refuses another org, another run, or expiry. */
-async function openSealedPayload(
-	input: OpenSealedTokenInput,
-	fail: (message: string) => never,
-) {
-	const encoded = input.name.slice(sealedTokenNamePrefix.length)
-	const [ivText, sealedText, extra] = encoded.split('.')
-	if (!ivText || !sealedText || extra !== undefined) {
-		fail('This sealed token is malformed.')
-	}
-	let payload: z.infer<typeof sealedPayloadSchema>
-	try {
-		const opened = await crypto.subtle.decrypt(
-			{ name: 'AES-GCM', iv: base64UrlToBytes(ivText) },
-			await sealingKey(input.env),
-			base64UrlToBytes(sealedText),
+const openSealedPayload = Effect.fn('sealed-token.openSealedPayload')(
+	function* (input: OpenSealedTokenInput, refusal: (message: string) => Error) {
+		const encoded = input.name.slice(sealedTokenNamePrefix.length)
+		const [ivText, sealedText, extra] = encoded.split('.')
+		if (!ivText || !sealedText || extra !== undefined) {
+			return yield* Effect.fail(refusal('This sealed token is malformed.'))
+		}
+		const payload = yield* Effect.gen(function* () {
+			const key = yield* sealingKey(input.env)
+			const opened = yield* outbound(
+				'sealed-token.openSealedPayload.crypto.subtle.decrypt',
+				() =>
+					crypto.subtle.decrypt(
+						{ name: 'AES-GCM', iv: base64UrlToBytes(ivText) },
+						key,
+						base64UrlToBytes(sealedText),
+					),
+				{ timeout: '30 seconds' },
+			)
+			return yield* Effect.try({
+				try: () =>
+					sealedPayloadSchema.parse(
+						JSON.parse(new TextDecoder().decode(opened)),
+					),
+				catch: (error) => error,
+			})
+		}).pipe(
+			Effect.mapError(() =>
+				refusal('This sealed token was not issued by this Kody.'),
+			),
 		)
-		payload = sealedPayloadSchema.parse(
-			JSON.parse(new TextDecoder().decode(opened)),
-		)
-	} catch {
-		fail('This sealed token was not issued by this Kody.')
-	}
-	if (payload.org !== input.org) {
-		fail('This sealed token belongs to another account.')
-	}
-	if (payload.binding && payload.binding !== input.binding) {
-		fail(
-			'This sealed token belongs to another run. Mint a new one in this run.',
-		)
-	}
-	if ((input.now ?? Date.now()) >= payload.exp) {
-		fail('This sealed token expired. Mint a new one.')
-	}
-	return payload
-}
+		if (payload.org !== input.org) {
+			return yield* Effect.fail(
+				refusal('This sealed token belongs to another account.'),
+			)
+		}
+		if (payload.binding && payload.binding !== input.binding) {
+			return yield* Effect.fail(
+				refusal(
+					'This sealed token belongs to another run. Mint a new one in this run.',
+				),
+			)
+		}
+		if ((input.now ?? (yield* Clock.currentTimeMillis)) >= payload.exp) {
+			return yield* Effect.fail(
+				refusal('This sealed token expired. Mint a new one.'),
+			)
+		}
+		return payload
+	},
+)
 
 /**
  * Opens a sealed token for a gateway fill. Refuses another org, another
@@ -283,54 +338,63 @@ async function openSealedPayload(
  * the value and the stored secrets it was minted with, so a token the
  * request returns is sealed to their approved hosts too.
  */
-export async function openSealedToken(
-	input: OpenSealedTokenInput & {
-		requestHost: string
-		parts: ReadonlyArray<string>
-		/** Called when an any-host JWT fills, with the caller that minted it. */
-		onAnyHostFill?: (caller: { ownerId: string; packageId: string }) => void
-		/** Link that approves the request host on a minting secret, if one can. */
-		hostApprovalUrl?: (minter: SealedTokenMinter) => string | undefined
+export const openSealedToken = Effect.fn('sealed-token.openSealedToken')(
+	function* (
+		input: OpenSealedTokenInput & {
+			requestHost: string
+			parts: ReadonlyArray<string>
+			/** Called when an any-host JWT fills, with the caller that minted it. */
+			onAnyHostFill?: (caller: { ownerId: string; packageId: string }) => void
+			/** Link that approves the request host on a minting secret, if one can. */
+			hostApprovalUrl?: (minter: SealedTokenMinter) => string | undefined
+		},
+	): Effect.fn.Return<
+		{ value: string; mintedWith: Array<SealedTokenMinter> },
+		unknown
+	> {
+		const payload = yield* openSealedPayload(input, refusal)
+		const host = input.requestHost.toLowerCase()
+		const anyHost = yield* jwtSignMayFillAnyHost(input.now)
+		if (
+			!payload.domains.some(
+				(domain) =>
+					(domain === anySealedTokenDomain && anyHost) ||
+					host === domain ||
+					host.endsWith(`.${domain}`),
+			) &&
+			!payload.aud?.includes(host) &&
+			!payload.via?.some((minter) => credentialHostsAllow(minter.hosts, host))
+		) {
+			const allowed = new Set([
+				...payload.domains,
+				...(payload.aud ?? []),
+				...(payload.via ?? []).flatMap((minter) => minter.hosts),
+			])
+			return yield* Effect.fail(
+				refusal(
+					`A sealed token may only be sent to ${[...allowed].join(', ')}, not ${host}. ${refusedHostHint(payload, host, input.hostApprovalUrl)}`,
+				),
+			)
+		}
+		const urlPart = input.parts.find(
+			(part) => part === 'query' || part === 'path',
+		)
+		if (urlPart) {
+			return yield* Effect.fail(
+				refusal(
+					`A sealed token fills a header or the body, not the ${urlPart}, because hosts log URLs.`,
+				),
+			)
+		}
+		if (
+			payload.pkg !== undefined &&
+			payload.domains.includes(anySealedTokenDomain)
+		) {
+			input.onAnyHostFill?.({ ownerId: payload.org, packageId: payload.pkg })
+		}
+		return { value: payload.v, mintedWith: payload.via ?? [] }
 	},
-): Promise<{ value: string; mintedWith: Array<SealedTokenMinter> }> {
-	const payload = await openSealedPayload(input, refuse)
-	const host = input.requestHost.toLowerCase()
-	const anyHost = jwtSignMayFillAnyHost(input.now)
-	if (
-		!payload.domains.some(
-			(domain) =>
-				(domain === anySealedTokenDomain && anyHost) ||
-				host === domain ||
-				host.endsWith(`.${domain}`),
-		) &&
-		!payload.aud?.includes(host) &&
-		!payload.via?.some((minter) => credentialHostsAllow(minter.hosts, host))
-	) {
-		const allowed = new Set([
-			...payload.domains,
-			...(payload.aud ?? []),
-			...(payload.via ?? []).flatMap((minter) => minter.hosts),
-		])
-		refuse(
-			`A sealed token may only be sent to ${[...allowed].join(', ')}, not ${host}. ${refusedHostHint(payload, host, input.hostApprovalUrl)}`,
-		)
-	}
-	const urlPart = input.parts.find(
-		(part) => part === 'query' || part === 'path',
-	)
-	if (urlPart) {
-		refuse(
-			`A sealed token fills a header or the body, not the ${urlPart}, because hosts log URLs.`,
-		)
-	}
-	if (
-		payload.pkg !== undefined &&
-		payload.domains.includes(anySealedTokenDomain)
-	) {
-		input.onAnyHostFill?.({ ownerId: payload.org, packageId: payload.pkg })
-	}
-	return { value: payload.v, mintedWith: payload.via ?? [] }
-}
+)
 
 function refusedHostHint(
 	payload: z.infer<typeof sealedPayloadSchema>,
@@ -413,12 +477,14 @@ const entraResourceHostAliases: Record<string, ReadonlyArray<string>> = {
 function readJwtAudiences(token: string) {
 	const parts = token.split('.')
 	if (parts.length !== 3 || !parts[1]) return []
-	let claims: unknown
-	try {
-		claims = JSON.parse(new TextDecoder().decode(base64UrlToBytes(parts[1])))
-	} catch {
+	const encoded = parts[1]
+	const claimsResult = Result.try(() =>
+		JSON.parse(new TextDecoder().decode(base64UrlToBytes(encoded))),
+	)
+	if (Result.isFailure(claimsResult)) {
 		return []
 	}
+	const claims: unknown = claimsResult.success
 	if (!claims || typeof claims !== 'object' || Array.isArray(claims)) return []
 	const aud = (claims as Record<string, unknown>).aud
 	const audiences = Array.isArray(aud) ? aud : [aud]
@@ -427,12 +493,13 @@ function readJwtAudiences(token: string) {
 
 function audienceHost(aud: string) {
 	if (!/^https:\/\//i.test(aud)) return null
-	let host: string
-	try {
-		host = new URL(aud).hostname.toLowerCase().replace(/\.$/, '')
-	} catch {
+	const hostResult = Result.try(() =>
+		new URL(aud).hostname.toLowerCase().replace(/\.$/, ''),
+	)
+	if (Result.isFailure(hostResult)) {
 		return null
 	}
+	const host: string = hostResult.success
 	// A public suffix, an IP, or a single label names no one API.
 	return getDomain(host, { allowPrivateDomains: true }) ? host : null
 }
@@ -442,56 +509,58 @@ function audienceHost(aud: string) {
  * null when there is nothing to seal. An `access_token` JWT may also fill on
  * the hosts its https `aud` names (see `sealedTokenAudienceHosts`).
  */
-export async function sealTokenFields(input: {
-	env: SealedTokenEnv
-	payload: unknown
-	to: SealedTokenBinding
-	/** Credential values filled into the request; see `audienceHostsFor`. */
-	filledValues?: ReadonlyArray<string>
-}) {
-	const { payload } = input
-	if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-		return null
-	}
-	const record = payload as Record<string, unknown>
-	if (!sealedTokenFields.some((field) => typeof record[field] === 'string')) {
-		return null
-	}
-	const expiresIn =
-		typeof record.expires_in === 'number'
-			? record.expires_in
-			: typeof record.expires_in === 'string'
-				? Number(record.expires_in)
-				: null
-	const next: Record<string, unknown> = { ...record }
-	for (const field of sealedTokenFields) {
-		const value = record[field]
-		if (typeof value !== 'string' || !value) continue
-		const echoes = repeatsFilledValue(value, input.filledValues)
-		next[field] = await sealToken({
-			env: input.env,
-			value,
-			to: {
-				source: 'token-response',
-				...input.to,
-				...(input.to.saveHosts
-					? { saveHosts: echoes ? [] : input.to.saveHosts }
+export const sealTokenFields = Effect.fn('sealed-token.sealTokenFields')(
+	function* (input: {
+		env: SealedTokenEnv
+		payload: unknown
+		to: SealedTokenBinding
+		/** Credential values filled into the request; see `audienceHostsFor`. */
+		filledValues?: ReadonlyArray<string>
+	}) {
+		const { payload } = input
+		if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+			return null
+		}
+		const record = payload as Record<string, unknown>
+		if (!sealedTokenFields.some((field) => typeof record[field] === 'string')) {
+			return null
+		}
+		const expiresIn =
+			typeof record.expires_in === 'number'
+				? record.expires_in
+				: typeof record.expires_in === 'string'
+					? Number(record.expires_in)
+					: null
+		const next: Record<string, unknown> = { ...record }
+		for (const field of sealedTokenFields) {
+			const value = record[field]
+			if (typeof value !== 'string' || !value) continue
+			const echoes = repeatsFilledValue(value, input.filledValues)
+			next[field] = yield* sealToken({
+				env: input.env,
+				value,
+				to: {
+					source: 'token-response',
+					...input.to,
+					...(input.to.saveHosts
+						? { saveHosts: echoes ? [] : input.to.saveHosts }
+						: {}),
+				},
+				...(field === 'access_token'
+					? { audienceHosts: audienceHostsFor(value, input) }
 					: {}),
-			},
-			...(field === 'access_token'
-				? { audienceHosts: audienceHostsFor(value, input) }
-				: {}),
-			// A refresh token outlives the access token; keep it for the max.
-			expiresInSeconds:
-				field === 'refresh_token'
-					? null
-					: Number.isFinite(expiresIn)
-						? expiresIn
-						: null,
-		})
-	}
-	return next
-}
+				// A refresh token outlives the access token; keep it for the max.
+				expiresInSeconds:
+					field === 'refresh_token'
+						? null
+						: Number.isFinite(expiresIn)
+							? expiresIn
+							: null,
+			})
+		}
+		return next
+	},
+)
 
 /**
  * An endpoint that echoes the request could hand back a filled secret dressed
@@ -524,12 +593,11 @@ function repeatsFilledValue(
 function basicAuthPassword(value: string) {
 	const encoded = value.replace(/^basic\s+/i, '')
 	if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return []
-	let decoded: string
-	try {
-		decoded = atob(encoded)
-	} catch {
+	const decodedResult = Result.try(() => atob(encoded))
+	if (Result.isFailure(decodedResult)) {
 		return []
 	}
+	const decoded: string = decodedResult.success
 	const colon = decoded.indexOf(':')
 	return colon < 0 ? [] : [decoded.slice(colon + 1)]
 }
@@ -540,67 +608,68 @@ const maxSealedResponseBytes = 1024 * 1024
  * Seals the token fields of a JSON response to a credential-bearing
  * request (a token endpoint). Other responses pass through unchanged.
  */
-export async function sealTokenResponse(input: {
-	env: SealedTokenEnv
-	response: Response
-	requestUrl: string
-	/** Stored secrets the request was filled with; the token may go to their hosts. */
-	mintedWith?: ReadonlyArray<SealedTokenMinter>
-	/** Credential values filled into the request. */
-	filledValues?: ReadonlyArray<string>
-	org: string
-	binding: string | null
-}) {
-	const { response } = input
-	const contentType = response.headers.get('content-type') ?? ''
-	if (!/\bjson\b/i.test(contentType) || !response.body) return response
-	const domain = sealedTokenDomainForUrl(input.requestUrl)
-	if (!domain) return response
-	const rebuilt = (body: BodyInit) => {
-		const headers = new Headers(response.headers)
-		headers.delete('content-length')
-		headers.delete('content-encoding')
-		return withLanding(
-			new Response(body, {
-				status: response.status,
-				statusText: response.statusText,
-				headers,
-			}),
-			{ url: response.url, redirected: response.redirected },
-		)
-	}
-	const length = Number(response.headers.get('content-length'))
-	if (Number.isFinite(length) && length > maxSealedResponseBytes) {
-		return rebuilt(refuseTokenFields(response.body))
-	}
-	const head = await readUpTo(response.body, maxSealedResponseBytes)
-	if (head.rest) return rebuilt(refuseTokenFields(head.rest))
-	const text = new TextDecoder().decode(head.bytes)
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(text)
-	} catch {
-		return rebuilt(text)
-	}
-	const mintedWith = input.mintedWith ?? []
-	const approvedHosts = mintedWith.flatMap((minter) => minter.hosts)
-	const sealed = await sealTokenFields({
-		env: input.env,
-		payload: parsed,
-		to: {
-			org: input.org,
-			binding: input.binding,
-			domains: [domain],
-			saveHosts: [
-				new URL(input.requestUrl).hostname.toLowerCase(),
-				...approvedHosts.filter((host) => !host.startsWith('*.')),
-			],
-			...(mintedWith.length > 0 ? { mintedWith } : {}),
-		},
-		filledValues: input.filledValues,
-	})
-	return rebuilt(sealed ? JSON.stringify(sealed) : text)
-}
+export const sealTokenResponse = Effect.fn('sealed-token.sealTokenResponse')(
+	function* (input: {
+		env: SealedTokenEnv
+		response: Response
+		requestUrl: string
+		/** Stored secrets the request was filled with; the token may go to their hosts. */
+		mintedWith?: ReadonlyArray<SealedTokenMinter>
+		/** Credential values filled into the request. */
+		filledValues?: ReadonlyArray<string>
+		org: string
+		binding: string | null
+	}) {
+		const { response } = input
+		const contentType = response.headers.get('content-type') ?? ''
+		if (!/\bjson\b/i.test(contentType) || !response.body) return response
+		const domain = sealedTokenDomainForUrl(input.requestUrl)
+		if (!domain) return response
+		const rebuilt = (body: BodyInit) => {
+			const headers = new Headers(response.headers)
+			headers.delete('content-length')
+			headers.delete('content-encoding')
+			return withLanding(
+				new Response(body, {
+					status: response.status,
+					statusText: response.statusText,
+					headers,
+				}),
+				{ url: response.url, redirected: response.redirected },
+			)
+		}
+		const length = Number(response.headers.get('content-length'))
+		if (Number.isFinite(length) && length > maxSealedResponseBytes) {
+			return rebuilt(refuseTokenFields(response.body))
+		}
+		const head = yield* readUpTo(response.body, maxSealedResponseBytes)
+		if (head.rest) return rebuilt(refuseTokenFields(head.rest))
+		const text = new TextDecoder().decode(head.bytes)
+		const parsedResult = Result.try(() => JSON.parse(text))
+		if (Result.isFailure(parsedResult)) {
+			return rebuilt(text)
+		}
+		const parsed: unknown = parsedResult.success
+		const mintedWith = input.mintedWith ?? []
+		const approvedHosts = mintedWith.flatMap((minter) => minter.hosts)
+		const sealed = yield* sealTokenFields({
+			env: input.env,
+			payload: parsed,
+			to: {
+				org: input.org,
+				binding: input.binding,
+				domains: [domain],
+				saveHosts: [
+					new URL(input.requestUrl).hostname.toLowerCase(),
+					...approvedHosts.filter((host) => !host.startsWith('*.')),
+				],
+				...(mintedWith.length > 0 ? { mintedWith } : {}),
+			},
+			filledValues: input.filledValues,
+		})
+		return rebuilt(sealed ? JSON.stringify(sealed) : text)
+	},
+)
 
 const tokenFieldKey = new RegExp(`"(?:${sealedTokenFields.join('|')})"`)
 
@@ -632,12 +701,19 @@ function refuseTokenFields(body: ReadableStream<Uint8Array>) {
 	)
 }
 
-async function readUpTo(body: ReadableStream<Uint8Array>, limit: number) {
+const readUpTo = Effect.fn('sealed-token.readUpTo')(function* (
+	body: ReadableStream<Uint8Array>,
+	limit: number,
+) {
 	const reader = body.getReader()
 	const chunks: Array<Uint8Array> = []
 	let size = 0
 	for (;;) {
-		const { done, value } = await reader.read()
+		const { done, value } = yield* outbound(
+			'sealed-token.readUpTo.reader.read',
+			() => reader.read(),
+			{ timeout: outboundTimeoutMs.http },
+		).pipe(Effect.mapError(outboundCause))
 		if (done) break
 		chunks.push(value)
 		size += value.byteLength
@@ -647,13 +723,27 @@ async function readUpTo(body: ReadableStream<Uint8Array>, limit: number) {
 				start(controller) {
 					for (const chunk of chunks) controller.enqueue(chunk)
 				},
-				async pull(controller) {
-					const next = await reader.read()
-					if (next.done) controller.close()
-					else controller.enqueue(next.value)
+				pull(controller) {
+					return runEdge(
+						Effect.gen(function* () {
+							const next = yield* outbound(
+								'sealed-token.pull.reader.read',
+								() => reader.read(),
+								{ timeout: outboundTimeoutMs.http },
+							).pipe(Effect.mapError(outboundCause))
+							if (next.done) controller.close()
+							else controller.enqueue(next.value)
+						}),
+					)
 				},
 				cancel(reason) {
-					return reader.cancel(reason)
+					return runEdge(
+						outbound(
+							'sealed-token.cancel.reader.cancel',
+							() => reader.cancel(reason),
+							{ timeout: outboundTimeoutMs.http },
+						),
+					)
 				},
 			})
 			return { bytes: null, rest }
@@ -666,7 +756,7 @@ async function readUpTo(body: ReadableStream<Uint8Array>, limit: number) {
 		offset += chunk.byteLength
 	}
 	return { bytes, rest: null }
-}
+})
 
 /**
  * The sealed-token name in `secretSet`'s `sealed_token` input: the
@@ -692,8 +782,8 @@ export const sealedTokenValueRefusal =
 export const packageSealedTokenRefusal =
 	'Package code cannot keep a sealed token (kody-sealed.…) across runs. To reuse an access token minted from a refresh token, the owner stores the refresh token as a login credential (kind "login" with login_exchange) and the package uses it through credential(key), declared in kody.credentials: Kody runs the token request and caches the access token. Otherwise, use the sealed token only in this run. See https://kody.codes/docs/credentials#login'
 
-function refuseSave(message: string): never {
-	throw new McpCallerError(message)
+function saveRefusal(message: string) {
+	return new McpCallerError(message)
 }
 
 /**
@@ -703,25 +793,33 @@ function refuseSave(message: string): never {
  * Returns the exact hosts the saved Key may be sent to: the token endpoint's
  * host, the filled credentials' exact approved hosts, and its audience hosts.
  */
-export async function openSealedTokenForSave(input: OpenSealedTokenInput) {
-	const payload = await openSealedPayload(input, refuseSave)
+export const openSealedTokenForSave = Effect.fn(
+	'sealed-token.openSealedTokenForSave',
+)(function* (input: OpenSealedTokenInput) {
+	const payload = yield* openSealedPayload(input, saveRefusal)
 	if (payload.src === 'jwt-sign') {
-		refuseSave(
-			'A signed JWT cannot be saved as a secret. Sign a new one with secretJwtSign when you need it.',
+		return yield* Effect.fail(
+			saveRefusal(
+				'A signed JWT cannot be saved as a secret. Sign a new one with secretJwtSign when you need it.',
+			),
 		)
 	}
 	if (!payload.save) {
-		refuseSave(
-			'This sealed token cannot be saved; it was not minted by a token endpoint call in a run that can save it. Mint a new one in this run.',
+		return yield* Effect.fail(
+			saveRefusal(
+				'This sealed token cannot be saved; it was not minted by a token endpoint call in a run that can save it. Mint a new one in this run.',
+			),
 		)
 	}
 	if (payload.save.length === 0) {
-		refuseSave(
-			'This sealed token repeats a credential sent with the request that minted it, so Kody will not save it as a new secret.',
+		return yield* Effect.fail(
+			saveRefusal(
+				'This sealed token repeats a credential sent with the request that minted it, so Kody will not save it as a new secret.',
+			),
 		)
 	}
 	return {
 		value: payload.v,
 		hosts: [...new Set([...payload.save, ...(payload.aud ?? [])])],
 	}
-}
+})

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 /**
  * Real-boundary coverage for the credential door: migrated APP_DB and
  * AUDIT_DB, real secrets, real org memberships and grants.
@@ -233,22 +234,24 @@ async function setup() {
 		packageStamp: PackageStamp | null = null,
 		name = 'orgToken',
 	) =>
-		resolveCredential({
-			env,
-			orgId,
-			actor,
-			packageStamp,
-			baseUrl: 'https://example.com',
-			credential: {
-				use: 'secret',
-				name,
-				storageContext: {
-					sessionId: null,
-					appId: null,
-					packageId: packageStamp?.packageId ?? null,
+		runEdge(
+			resolveCredential({
+				env,
+				orgId,
+				actor,
+				packageStamp,
+				baseUrl: 'https://example.com',
+				credential: {
+					use: 'secret',
+					name,
+					storageContext: {
+						sessionId: null,
+						appId: null,
+						packageId: packageStamp?.packageId ?? null,
+					},
 				},
-			},
-		})
+			}),
+		)
 	const secretIdOf = async (name: string) => {
 		const row = await db
 			.prepare(`SELECT id FROM secret_entries WHERE name = ?`)
@@ -457,28 +460,32 @@ test('a trigger with no enablement holds nothing; webhook verification still res
 		orgBinding: { org: { id: t.orgId, slug: 'owner' }, role: 'owner' },
 	})
 	const noPerson = await denial(
-		resolveCredential({
-			env: t.env,
-			orgId: t.orgId,
-			actor: schedule,
-			baseUrl: 'https://example.com',
-			credential: {
-				use: 'secret',
-				name: 'orgToken',
-				storageContext: { sessionId: null, appId: null, packageId: null },
-			},
-		}),
+		runEdge(
+			resolveCredential({
+				env: t.env,
+				orgId: t.orgId,
+				actor: schedule,
+				baseUrl: 'https://example.com',
+				credential: {
+					use: 'secret',
+					name: 'orgToken',
+					storageContext: { sessionId: null, appId: null, packageId: null },
+				},
+			}),
+		),
 	)
 	expect(noPerson).toMatchObject({ code: 'missing_permission' })
 	await expect(
-		resolveCredential({
-			env: t.env,
-			orgId: t.orgId,
-			actor: null,
-			packageStamp: attestedPackageStamp(t.packageId),
-			baseUrl: 'https://example.com',
-			credential: { use: 'webhook-secret', name: 'orgToken' },
-		}),
+		runEdge(
+			resolveCredential({
+				env: t.env,
+				orgId: t.orgId,
+				actor: null,
+				packageStamp: attestedPackageStamp(t.packageId),
+				baseUrl: 'https://example.com',
+				credential: { use: 'webhook-secret', name: 'orgToken' },
+			}),
+		),
 	).resolves.toMatchObject({ found: true })
 
 	const rows = await t.auditRows()
@@ -555,16 +562,18 @@ test('a webhook reads only a secret its own package may read (#3245)', async () 
 		actor: ReturnType<typeof t.personRequest> | null
 		packageId: string | null
 	}) =>
-		resolveCredential({
-			env: t.env,
-			orgId: t.orgId,
-			actor: input.actor,
-			packageStamp: input.packageId
-				? attestedPackageStamp(input.packageId)
-				: null,
-			baseUrl: 'https://example.com',
-			credential: { use: 'webhook-secret', name: 'orgToken' },
-		})
+		runEdge(
+			resolveCredential({
+				env: t.env,
+				orgId: t.orgId,
+				actor: input.actor,
+				packageStamp: input.packageId
+					? attestedPackageStamp(input.packageId)
+					: null,
+				baseUrl: 'https://example.com',
+				credential: { use: 'webhook-secret', name: 'orgToken' },
+			}),
+		)
 	const owner = () => t.personRequest(t.ownerStableId, 'owner', 'owner')
 
 	// Signature verification at ingress has no person, so the package check is
@@ -640,22 +649,24 @@ test('a package app in a team org resolves as a person member, never as the org 
 		orgBinding: { org: { id: teamOrgId, slug: 'zeta-co' }, role: 'owner' },
 	})
 	const resolve = (actor = visitorRequest()) =>
-		resolveCredential({
-			env: t.env,
-			orgId: teamOrgId,
-			actor,
-			packageStamp: attestedPackageStamp(teamPackageId),
-			baseUrl: 'https://example.com',
-			credential: {
-				use: 'secret',
-				name: 'teamToken',
-				storageContext: {
-					sessionId: null,
-					appId: null,
-					packageId: teamPackageId,
+		runEdge(
+			resolveCredential({
+				env: t.env,
+				orgId: teamOrgId,
+				actor,
+				packageStamp: attestedPackageStamp(teamPackageId),
+				baseUrl: 'https://example.com',
+				credential: {
+					use: 'secret',
+					name: 'teamToken',
+					storageContext: {
+						sessionId: null,
+						appId: null,
+						packageId: teamPackageId,
+					},
 				},
-			},
-		})
+			}),
+		)
 
 	await expect(resolve()).resolves.toMatchObject({ value: secretValue })
 	// The org's own id is no person and has no membership in it.
@@ -695,18 +706,20 @@ test('a host the secret is not approved for is an audited denial, not a success'
 	const t = await setup()
 	const owner = t.personRequest(t.ownerStableId, 'owner', 'owner')
 	const resolveForHost = (requestHost: string) =>
-		resolveCredential({
-			env: t.env,
-			orgId: t.orgId,
-			actor: owner,
-			baseUrl: 'https://example.com',
-			credential: {
-				use: 'secret',
-				name: 'orgToken',
-				storageContext: { sessionId: null, appId: null, packageId: null },
-				requestHost,
-			},
-		})
+		runEdge(
+			resolveCredential({
+				env: t.env,
+				orgId: t.orgId,
+				actor: owner,
+				baseUrl: 'https://example.com',
+				credential: {
+					use: 'secret',
+					name: 'orgToken',
+					storageContext: { sessionId: null, appId: null, packageId: null },
+					requestHost,
+				},
+			}),
+		)
 
 	const error = await denial(resolveForHost('evil.example'))
 	expect(error).toBeInstanceOf(SecretHostNotApprovedError)
@@ -776,20 +789,22 @@ test('fetch placements are one audit row each, and a later place does not read t
 	).toBe(false)
 	expect(await t.auditRows()).toHaveLength(0)
 
-	await resolveCredential({
-		env: t.env,
-		orgId: t.orgId,
-		actor: owner,
-		baseUrl: 'https://example.com',
-		credential: {
-			...credential,
-			placements: [
-				{ kind: 'header', name: 'Authorization' },
-				{ kind: 'url' },
-				{ kind: 'header', name: 'authorization' },
-			],
-		},
-	})
+	await runEdge(
+		resolveCredential({
+			env: t.env,
+			orgId: t.orgId,
+			actor: owner,
+			baseUrl: 'https://example.com',
+			credential: {
+				...credential,
+				placements: [
+					{ kind: 'header', name: 'Authorization' },
+					{ kind: 'url' },
+					{ kind: 'header', name: 'authorization' },
+				],
+			},
+		}),
+	)
 	expect(valueReads.length - readsBefore).toBe(1)
 	expect(
 		auditResolvedFetchPlacements({
@@ -864,19 +879,21 @@ test('a header named body stays distinct from a body placement', async () => {
 		audit: null,
 	})
 	const readsBefore = valueReads.length
-	await resolveCredential({
-		env: t.env,
-		orgId: t.orgId,
-		actor: owner,
-		baseUrl: 'https://example.com',
-		credential: {
-			use: 'secret',
-			name: 'orgToken',
-			storageContext: { sessionId: null, appId: null, packageId: null },
-			requestHost: 'api.example.com',
-			placements: [{ kind: 'header', name: 'Body' }, { kind: 'body' }],
-		},
-	})
+	await runEdge(
+		resolveCredential({
+			env: t.env,
+			orgId: t.orgId,
+			actor: owner,
+			baseUrl: 'https://example.com',
+			credential: {
+				use: 'secret',
+				name: 'orgToken',
+				storageContext: { sessionId: null, appId: null, packageId: null },
+				requestHost: 'api.example.com',
+				placements: [{ kind: 'header', name: 'Body' }, { kind: 'body' }],
+			},
+		}),
+	)
 	expect(valueReads.length - readsBefore).toBe(1)
 	const rows = await t.auditRows()
 	expect(rows.map((row) => details(row).placement)).toEqual([
@@ -891,19 +908,21 @@ test('a refused fetch placement is audited for every place the placeholder appea
 	const owner = t.personRequest(t.ownerStableId, 'owner', 'owner')
 	const readsBefore = valueReads.length
 	const error = await denial(
-		resolveCredential({
-			env: t.env,
-			orgId: t.orgId,
-			actor: owner,
-			baseUrl: 'https://example.com',
-			credential: {
-				use: 'secret',
-				name: 'orgToken',
-				storageContext: { sessionId: null, appId: null, packageId: null },
-				requestHost: 'evil.example',
-				placements: [{ kind: 'header', name: 'x-api-key' }, { kind: 'body' }],
-			},
-		}),
+		runEdge(
+			resolveCredential({
+				env: t.env,
+				orgId: t.orgId,
+				actor: owner,
+				baseUrl: 'https://example.com',
+				credential: {
+					use: 'secret',
+					name: 'orgToken',
+					storageContext: { sessionId: null, appId: null, packageId: null },
+					requestHost: 'evil.example',
+					placements: [{ kind: 'header', name: 'x-api-key' }, { kind: 'body' }],
+				},
+			}),
+		),
 	)
 	expect(error).toBeInstanceOf(SecretHostNotApprovedError)
 	expect(valueReads.length - readsBefore).toBe(0)
@@ -952,23 +971,25 @@ test('a claimed package stamp is held to vault grants, and an invalid provider i
 		.run()
 	const owner = t.personRequest(t.ownerStableId, 'owner', 'owner')
 	const resolveVault = (provider: string) =>
-		resolveCredential({
-			env: t.env,
-			orgId: t.orgId,
-			actor: owner,
-			packageStamp: claimedPackageStamp(t.packageId),
-			baseUrl: 'https://example.com',
-			credential: {
-				use: 'provider-secret',
-				provider,
-				ref: 'i/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/password',
-				storageContext: {
-					sessionId: null,
-					appId: null,
-					packageId: t.packageId,
+		runEdge(
+			resolveCredential({
+				env: t.env,
+				orgId: t.orgId,
+				actor: owner,
+				packageStamp: claimedPackageStamp(t.packageId),
+				baseUrl: 'https://example.com',
+				credential: {
+					use: 'provider-secret',
+					provider,
+					ref: 'i/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/password',
+					storageContext: {
+						sessionId: null,
+						appId: null,
+						packageId: t.packageId,
+					},
 				},
-			},
-		})
+			}),
+		)
 
 	// The owner has Use on the door key; the claimed package has no grant.
 	await expect(resolveVault('1password')).rejects.toBeInstanceOf(
@@ -1010,17 +1031,19 @@ test('a failed org access lookup is retried on the next resolution, not cached',
 	const env = { ...t.env, APP_DB: flakyDb } as Env
 	const owner = t.personRequest(t.ownerStableId, 'owner', 'owner')
 	const resolve = () =>
-		resolveCredential({
-			env,
-			orgId: t.orgId,
-			actor: owner,
-			baseUrl: 'https://example.com',
-			credential: {
-				use: 'secret',
-				name: 'orgToken',
-				storageContext: { sessionId: null, appId: null, packageId: null },
-			},
-		})
+		runEdge(
+			resolveCredential({
+				env,
+				orgId: t.orgId,
+				actor: owner,
+				baseUrl: 'https://example.com',
+				credential: {
+					use: 'secret',
+					name: 'orgToken',
+					storageContext: { sessionId: null, appId: null, packageId: null },
+				},
+			}),
+		)
 
 	await expect(resolve()).rejects.toThrow('D1 unavailable')
 	await expect(resolve()).resolves.toMatchObject({ value: secretValue })
@@ -1047,17 +1070,19 @@ test('an audit write failure is logged without the value and never fails the res
 	consoleError.mockImplementation(() => {})
 	const captureException = vi.spyOn(Sentry, 'captureException')
 	await expect(
-		resolveCredential({
-			env,
-			orgId: t.orgId,
-			actor: t.personRequest(t.ownerStableId, 'owner', 'owner'),
-			baseUrl: 'https://example.com',
-			credential: {
-				use: 'secret',
-				name: 'orgToken',
-				storageContext: { sessionId: null, appId: null, packageId: null },
-			},
-		}),
+		runEdge(
+			resolveCredential({
+				env,
+				orgId: t.orgId,
+				actor: t.personRequest(t.ownerStableId, 'owner', 'owner'),
+				baseUrl: 'https://example.com',
+				credential: {
+					use: 'secret',
+					name: 'orgToken',
+					storageContext: { sessionId: null, appId: null, packageId: null },
+				},
+			}),
+		),
 	).resolves.toMatchObject({ value: secretValue })
 	await Promise.all(scheduledAudits.splice(0))
 	expect(consoleError).toHaveBeenCalledTimes(1)
@@ -1173,23 +1198,25 @@ test('a vault Use grant is keyed by the binding: it survives a door key rename, 
 	// The claimed package has no vault grant, so passing Use surfaces as the
 	// package-grant denial and failing it as an AuthorizationError.
 	const resolveVault = () =>
-		resolveCredential({
-			env: t.env,
-			orgId: t.orgId,
-			actor: t.personRequest(t.collaboratorId, 'collab', null),
-			packageStamp: claimedPackageStamp(t.packageId),
-			baseUrl: 'https://example.com',
-			credential: {
-				use: 'provider-secret',
-				provider: '1password',
-				ref: 'i/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/password',
-				storageContext: {
-					sessionId: null,
-					appId: null,
-					packageId: t.packageId,
+		runEdge(
+			resolveCredential({
+				env: t.env,
+				orgId: t.orgId,
+				actor: t.personRequest(t.collaboratorId, 'collab', null),
+				packageStamp: claimedPackageStamp(t.packageId),
+				baseUrl: 'https://example.com',
+				credential: {
+					use: 'provider-secret',
+					provider: '1password',
+					ref: 'i/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/password',
+					storageContext: {
+						sessionId: null,
+						appId: null,
+						packageId: t.packageId,
+					},
 				},
-			},
-		})
+			}),
+		)
 
 	await expect(resolveVault()).rejects.toBeInstanceOf(AuthorizationError)
 	// The denial names the vault, not its door key.
@@ -1243,13 +1270,15 @@ test('an integration Use grant does not carry over to a deleted and recreated co
 				.first<{ id: string }>()
 		)?.id ?? ''
 	const resolveToken = () =>
-		resolveCredential({
-			env: t.env,
-			orgId: t.orgId,
-			actor: t.personRequest(t.collaboratorId, 'collab', null),
-			baseUrl: 'https://example.com',
-			credential: { use: 'integration-token', name: 'orgGoogle' },
-		})
+		runEdge(
+			resolveCredential({
+				env: t.env,
+				orgId: t.orgId,
+				actor: t.personRequest(t.collaboratorId, 'collab', null),
+				baseUrl: 'https://example.com',
+				credential: { use: 'integration-token', name: 'orgGoogle' },
+			}),
+		)
 	await t.db
 		.prepare(
 			`INSERT INTO user_oauth_apps (user_id, slug, provider, client_id, token_url, flow)
@@ -1306,18 +1335,20 @@ test('authorize runs before apply: a denied actor or a refused host never decryp
 		actor: ReturnType<typeof t.personRequest>,
 		requestHost: string,
 	) =>
-		resolveCredential({
-			env: t.env,
-			orgId: t.orgId,
-			actor,
-			baseUrl: 'https://example.com',
-			credential: {
-				use: 'secret',
-				name: 'orgToken',
-				storageContext: { sessionId: null, appId: null, packageId: null },
-				requestHost,
-			},
-		})
+		runEdge(
+			resolveCredential({
+				env: t.env,
+				orgId: t.orgId,
+				actor,
+				baseUrl: 'https://example.com',
+				credential: {
+					use: 'secret',
+					name: 'orgToken',
+					storageContext: { sessionId: null, appId: null, packageId: null },
+					requestHost,
+				},
+			}),
+		)
 	valueReads.splice(0)
 
 	await expect(
@@ -1367,13 +1398,19 @@ test('a host the integration does not allow never reads or refreshes its token',
 		)
 		.run()
 	const resolveToken = (requestHost: string) =>
-		resolveCredential({
-			env: t.env,
-			orgId: t.orgId,
-			actor: t.personRequest(t.ownerStableId, 'owner', 'owner'),
-			baseUrl: 'https://example.com',
-			credential: { use: 'integration-token', name: 'org-google', requestHost },
-		})
+		runEdge(
+			resolveCredential({
+				env: t.env,
+				orgId: t.orgId,
+				actor: t.personRequest(t.ownerStableId, 'owner', 'owner'),
+				baseUrl: 'https://example.com',
+				credential: {
+					use: 'integration-token',
+					name: 'org-google',
+					requestHost,
+				},
+			}),
+		)
 	valueReads.splice(0)
 
 	await expect(resolveToken('evil.example')).rejects.toBeInstanceOf(
@@ -1433,13 +1470,15 @@ test('a connection replaced after the Use check never hands its token to the old
 		await insertConnection()
 	}
 	await expect(
-		resolveCredential({
-			env: t.env,
-			orgId: t.orgId,
-			actor: t.personRequest(t.collaboratorId, 'collab', null),
-			baseUrl: 'https://example.com',
-			credential: { use: 'integration-token', name: 'orgGoogle' },
-		}),
+		runEdge(
+			resolveCredential({
+				env: t.env,
+				orgId: t.orgId,
+				actor: t.personRequest(t.collaboratorId, 'collab', null),
+				baseUrl: 'https://example.com',
+				credential: { use: 'integration-token', name: 'orgGoogle' },
+			}),
+		),
 	).rejects.toThrow(/orgGoogle/)
 
 	integrationHooks.duringRefresh = async () => {
@@ -1467,13 +1506,15 @@ test('a connection replaced after the Use check never hands its token to the old
 		audit: createTestOrgAuditWriter(),
 	})
 	await expect(
-		resolveCredential({
-			env: t.env,
-			orgId: t.orgId,
-			actor: t.personRequest(t.collaboratorId, 'collab', null),
-			baseUrl: 'https://example.com',
-			credential: { use: 'integration-refresh', name: 'orgGoogle' },
-		}),
+		runEdge(
+			resolveCredential({
+				env: t.env,
+				orgId: t.orgId,
+				actor: t.personRequest(t.collaboratorId, 'collab', null),
+				baseUrl: 'https://example.com',
+				credential: { use: 'integration-refresh', name: 'orgGoogle' },
+			}),
+		),
 	).rejects.toThrow(/orgGoogle/)
 	expect(integrationHooks.duringRefresh).toBeNull()
 })
@@ -1481,18 +1522,20 @@ test('a connection replaced after the Use check never hands its token to the old
 test('a vault reference with no binding is checked for Use like any credential that was not found', async () => {
 	const t = await setup()
 	const resolveVaultAs = (actor: ReturnType<typeof t.personRequest>) =>
-		resolveCredential({
-			env: t.env,
-			orgId: t.orgId,
-			actor,
-			baseUrl: 'https://example.com',
-			credential: {
-				use: 'provider-secret',
-				provider: '1password',
-				ref: 'i/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/password',
-				storageContext: { sessionId: null, appId: null, packageId: null },
-			},
-		})
+		runEdge(
+			resolveCredential({
+				env: t.env,
+				orgId: t.orgId,
+				actor,
+				baseUrl: 'https://example.com',
+				credential: {
+					use: 'provider-secret',
+					provider: '1password',
+					ref: 'i/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/password',
+					storageContext: { sessionId: null, appId: null, packageId: null },
+				},
+			}),
+		)
 	const missingBinding = /No secret provider is bound for "1password"/
 
 	const denied = await resolveVaultAs(
@@ -1559,19 +1602,21 @@ test('org-only storage resolution never decrypts a matching personal credential'
 		scopes: ['secret:use'],
 	})
 	valueReads.length = 0
-	const result = await resolveCredential({
-		env: t.env,
-		orgId,
-		actor,
-		baseUrl: 'https://example.com',
-		credential: {
-			use: 'secret',
-			orgOnly: true,
-			name: 'orgToken',
-			scope: 'user',
-			storageContext: { sessionId: null, appId: null },
-		},
-	})
+	const result = await runEdge(
+		resolveCredential({
+			env: t.env,
+			orgId,
+			actor,
+			baseUrl: 'https://example.com',
+			credential: {
+				use: 'secret',
+				orgOnly: true,
+				name: 'orgToken',
+				scope: 'user',
+				storageContext: { sessionId: null, appId: null },
+			},
+		}),
+	)
 	expect(result.found).toBe(false)
 	expect(valueReads).toEqual([])
 	const rows = await t.auditRows()

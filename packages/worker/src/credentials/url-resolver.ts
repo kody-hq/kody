@@ -1,3 +1,7 @@
+import type { EffectCredentialResolver } from './resolve-credential.ts'
+import * as Result from 'effect/Result'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 /**
  * The `url` credential kind (ADR 0068): the value is a whole HTTPS URL, such
  * as a chat webhook or a `https://api.telegram.org/bot<token>` base. Code
@@ -9,7 +13,10 @@ import {
 	credentialHostsAllow,
 	CredentialRequestRefusedError,
 } from './credential-request.ts'
-import type { CredentialResolver } from './credential-resolver.ts'
+import type {
+	CredentialTargetFor,
+	ResolverCall,
+} from './credential-resolver.ts'
 import {
 	authorizeStoredCredential,
 	findStoredCredential,
@@ -78,15 +85,14 @@ export function joinCredentialUrl(base: URL, path: string) {
 }
 
 function readCredentialUrl(value: string, hosts: ReadonlyArray<string>) {
-	let base: URL
-	try {
-		base = new URL(value.trim())
-	} catch {
+	const baseResult = Result.try(() => new URL(value.trim()))
+	if (Result.isFailure(baseResult)) {
 		throw new CredentialRequestRefusedError(
 			'invalid_request',
 			'This url credential does not hold a valid URL. Its owner can replace the value.',
 		)
 	}
+	const base: URL = baseResult.success
 	assertHttpsUrl(base)
 	if (base.username || base.password) {
 		throw new CredentialRequestRefusedError(
@@ -120,38 +126,45 @@ function echoedForms(value: string, base: URL, url: URL) {
 	return [...new Set(forms.filter((form) => form.length >= 8))]
 }
 
-export const urlCredentialResolver: CredentialResolver<'url'> = {
+export const urlCredentialResolver: EffectCredentialResolver<'url'> = {
 	auditSubject: (credential) => ({
 		use: credential.use,
 		resourceType: 'secret',
 		name: credential.credentialId,
 		credentialId: null,
 	}),
-	async resolve(call) {
+	resolve: Effect.fn('url-resolver.resolve')(function* (
+		call: ResolverCall<CredentialTargetFor<'url'>>,
+	) {
 		const { credential } = call
 		// Validate the code's half before anything is looked up or read.
 		readRelativePath(credential.path)
-		const lookup = await findStoredCredential(call, credential.credentialId)
+		const lookup = yield* findStoredCredential(call, credential.credentialId)
 		let hosts: ReadonlyArray<string> = []
 		return {
-			async authorize() {
-				const found = await authorizeStoredCredential(
+			authorize: Effect.fn('url-resolver.authorize')(function* () {
+				const found = yield* authorizeStoredCredential(
 					call,
 					credential.credentialId,
 					lookup,
 					'url',
 				)
 				hosts = found.allowedHosts
-			},
-			async apply(): Promise<ResolvedCredentialUrl> {
+			}),
+			apply: Effect.fn('url-resolver.apply')(function* (): Effect.fn.Return<
+				ResolvedCredentialUrl,
+				unknown
+			> {
 				// `authorize` returned, so the lookup found a usable credential.
-				const value = await lookup!.readValue()
+				const value = yield* legacy('lookup.readValue', () =>
+					lookup!.readValue(),
+				)
 				const base = readCredentialUrl(value, hosts)
 				const url = joinCredentialUrl(base, credential.path)
 				call.subject.details = { host: url.hostname }
 				return { url, substitutedValues: echoedForms(value, base, url) }
-			},
+			}),
 		}
-	},
+	}),
 	isFound: () => true,
 }

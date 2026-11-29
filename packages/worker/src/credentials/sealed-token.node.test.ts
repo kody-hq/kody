@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { parseIntegrationTokenPlaceholders } from '#mcp/secrets/placeholders.ts'
 import {
@@ -33,20 +34,22 @@ async function open(
 	placeholder: string,
 	overrides: Partial<Parameters<typeof openSealedToken>[0]> = {},
 ) {
-	const opened = await openSealedToken({
-		env,
-		name: nameOf(placeholder),
-		org: 'org-1',
-		binding: 'run-1',
-		requestHost: 'api.example.com',
-		parts: ['header'],
-		...overrides,
-	})
+	const opened = await runEdge(
+		openSealedToken({
+			env,
+			name: nameOf(placeholder),
+			org: 'org-1',
+			binding: 'run-1',
+			requestHost: 'api.example.com',
+			parts: ['header'],
+			...overrides,
+		}),
+	)
 	return opened.value
 }
 
 test('a sealed token holds no readable value and opens only at its fill', async () => {
-	const sealed = await sealToken({ env, value: 'minted-value', to })
+	const sealed = await runEdge(sealToken({ env, value: 'minted-value', to }))
 	expect(sealed).not.toContain('minted-value')
 	expect(isSealedTokenName(nameOf(sealed))).toBe(true)
 	await expect(open(sealed)).resolves.toBe('minted-value')
@@ -54,18 +57,22 @@ test('a sealed token holds no readable value and opens only at its fill', async 
 })
 
 test('a sealed token for an already expired lifetime does not get the cap', async () => {
-	const sealed = await sealToken({
-		env,
-		value: 'minted-value',
-		to,
-		expiresInSeconds: -5,
-		now: 0,
-	})
+	const sealed = await runEdge(
+		sealToken({
+			env,
+			value: 'minted-value',
+			to,
+			expiresInSeconds: -5,
+			now: 0,
+		}),
+	)
 	await expect(open(sealed, { now: 1 })).rejects.toThrow(/expired/)
 })
 
 test('a sealed token refuses another org, run, host, URL part, expiry, or tampering', async () => {
-	const sealed = await sealToken({ env, value: 'minted-value', to, now: 0 })
+	const sealed = await runEdge(
+		sealToken({ env, value: 'minted-value', to, now: 0 }),
+	)
 	const late = { now: 2 * 60 * 60 * 1000 }
 	await expect(open(sealed, { org: 'org-2', now: 1 })).rejects.toThrow(
 		/another account/,
@@ -87,40 +94,46 @@ test('a sealed token refuses another org, run, host, URL part, expiry, or tamper
 		/not issued by this Kody/,
 	)
 	await expect(
-		openSealedToken({
-			env: { SECRET_STORE_KEY: 'another-sealing-key' },
-			name: nameOf(sealed),
-			org: 'org-1',
-			binding: 'run-1',
-			requestHost: 'api.example.com',
-			parts: ['header'],
-			now: 1,
-		}),
+		runEdge(
+			openSealedToken({
+				env: { SECRET_STORE_KEY: 'another-sealing-key' },
+				name: nameOf(sealed),
+				org: 'org-1',
+				binding: 'run-1',
+				requestHost: 'api.example.com',
+				parts: ['header'],
+				now: 1,
+			}),
+		),
 	).rejects.toThrow(/not issued by this Kody/)
 })
 
 test('a token sealed without a run binding opens in any run of its org', async () => {
-	const sealed = await sealToken({
-		env,
-		value: 'signed-jwt',
-		to: { ...to, binding: null },
-	})
+	const sealed = await runEdge(
+		sealToken({
+			env,
+			value: 'signed-jwt',
+			to: { ...to, binding: null },
+		}),
+	)
 	await expect(open(sealed, { binding: null })).resolves.toBe('signed-jwt')
 	await expect(open(sealed, { binding: 'run-9' })).resolves.toBe('signed-jwt')
 })
 
 test('sealTokenFields seals access, refresh, and id tokens and keeps the rest', async () => {
-	const sealed = await sealTokenFields({
-		env,
-		payload: {
-			access_token: 'a-value',
-			refresh_token: 'r-value',
-			id_token: 'i-value',
-			token_type: 'Bearer',
-			expires_in: 60,
-		},
-		to,
-	})
+	const sealed = await runEdge(
+		sealTokenFields({
+			env,
+			payload: {
+				access_token: 'a-value',
+				refresh_token: 'r-value',
+				id_token: 'i-value',
+				token_type: 'Bearer',
+				expires_in: 60,
+			},
+			to,
+		}),
+	)
 	expect(sealed).toMatchObject({ token_type: 'Bearer', expires_in: 60 })
 	const text = JSON.stringify(sealed)
 	for (const value of ['a-value', 'r-value', 'i-value']) {
@@ -128,25 +141,27 @@ test('sealTokenFields seals access, refresh, and id tokens and keeps the rest', 
 	}
 	await expect(open(String(sealed?.access_token))).resolves.toBe('a-value')
 	await expect(
-		sealTokenFields({ env, payload: { ok: true }, to }),
+		runEdge(sealTokenFields({ env, payload: { ok: true }, to })),
 	).resolves.toBeNull()
 })
 
 test('a token minted on another domain also fills on the credential approved hosts', async () => {
-	const sealed = await sealTokenResponse({
-		env,
-		response: Response.json({ access_token: 'a-value' }, { status: 200 }),
-		requestUrl: 'https://login.example-auth.com/oauth/token',
-		mintedWith: [
-			{
-				secret: 'clientSecret',
-				scope: 'user',
-				hosts: ['login.example-auth.com', '*.example.com'],
-			},
-		],
-		org: 'org-1',
-		binding: 'run-1',
-	})
+	const sealed = await runEdge(
+		sealTokenResponse({
+			env,
+			response: Response.json({ access_token: 'a-value' }, { status: 200 }),
+			requestUrl: 'https://login.example-auth.com/oauth/token',
+			mintedWith: [
+				{
+					secret: 'clientSecret',
+					scope: 'user',
+					hosts: ['login.example-auth.com', '*.example.com'],
+				},
+			],
+			org: 'org-1',
+			binding: 'run-1',
+		}),
+	)
 	const body = (await sealed.json()) as Record<string, unknown>
 	await expect(open(String(body.access_token))).resolves.toBe('a-value')
 	await expect(
@@ -157,30 +172,34 @@ test('a token minted on another domain also fills on the credential approved hos
 })
 
 test('sealTokenResponse seals JSON token responses and passes other bodies through', async () => {
-	const sealed = await sealTokenResponse({
-		env,
-		response: Response.json(
-			{ access_token: 'a-value', token_type: 'Bearer' },
-			{ status: 200 },
-		),
-		requestUrl: 'https://auth.example.com/oauth/token',
-		org: 'org-1',
-		binding: 'run-1',
-	})
+	const sealed = await runEdge(
+		sealTokenResponse({
+			env,
+			response: Response.json(
+				{ access_token: 'a-value', token_type: 'Bearer' },
+				{ status: 200 },
+			),
+			requestUrl: 'https://auth.example.com/oauth/token',
+			org: 'org-1',
+			binding: 'run-1',
+		}),
+	)
 	const body = (await sealed.json()) as Record<string, unknown>
 	expect(JSON.stringify(body)).not.toContain('a-value')
 	expect(body.token_type).toBe('Bearer')
 	await expect(open(String(body.access_token))).resolves.toBe('a-value')
 
-	const text = await sealTokenResponse({
-		env,
-		response: new Response('access_token=a-value', {
-			headers: { 'content-type': 'text/plain' },
+	const text = await runEdge(
+		sealTokenResponse({
+			env,
+			response: new Response('access_token=a-value', {
+				headers: { 'content-type': 'text/plain' },
+			}),
+			requestUrl: 'https://auth.example.com/oauth/token',
+			org: 'org-1',
+			binding: 'run-1',
 		}),
-		requestUrl: 'https://auth.example.com/oauth/token',
-		org: 'org-1',
-		binding: 'run-1',
-	})
+	)
 	await expect(text.text()).resolves.toBe('access_token=a-value')
 })
 
@@ -198,13 +217,15 @@ test('sealTokenResponse streams a body too big to be a token response through un
 		}),
 		{ headers: { 'content-type': 'application/json' } },
 	)
-	const passed = await sealTokenResponse({
-		env,
-		response,
-		requestUrl: 'https://api.example.com/v1/items',
-		org: 'org-1',
-		binding: 'run-1',
-	})
+	const passed = await runEdge(
+		sealTokenResponse({
+			env,
+			response,
+			requestUrl: 'https://api.example.com/v1/items',
+			org: 'org-1',
+			binding: 'run-1',
+		}),
+	)
 	await expect(passed.text()).resolves.toBe(big)
 })
 
@@ -213,15 +234,17 @@ test('sealTokenResponse refuses a body too big to seal that names a token field'
 		items: 'x'.repeat(2 * 1024 * 1024),
 		access_token: 'a-value',
 	})
-	const passed = await sealTokenResponse({
-		env,
-		response: new Response(big, {
-			headers: { 'content-type': 'application/json' },
+	const passed = await runEdge(
+		sealTokenResponse({
+			env,
+			response: new Response(big, {
+				headers: { 'content-type': 'application/json' },
+			}),
+			requestUrl: 'https://auth.example.com/oauth/token',
+			org: 'org-1',
+			binding: 'run-1',
 		}),
-		requestUrl: 'https://auth.example.com/oauth/token',
-		org: 'org-1',
-		binding: 'run-1',
-	})
+	)
 	await expect(passed.text()).rejects.toThrow(/credential_placement_refused/)
 })
 
@@ -232,13 +255,15 @@ test('sealTokenResponse keeps the upstream response url', async () => {
 	Object.defineProperty(upstream, 'url', {
 		value: 'https://api.example.com/v1/items',
 	})
-	const passed = await sealTokenResponse({
-		env,
-		response: upstream,
-		requestUrl: 'https://api.example.com/v1/items',
-		org: 'org-1',
-		binding: 'run-1',
-	})
+	const passed = await runEdge(
+		sealTokenResponse({
+			env,
+			response: upstream,
+			requestUrl: 'https://api.example.com/v1/items',
+			org: 'org-1',
+			binding: 'run-1',
+		}),
+	)
 	expect(passed.url).toBe('https://api.example.com/v1/items')
 })
 
@@ -254,20 +279,23 @@ test('sealedTokenDomainForUrl uses the registrable domain', () => {
 })
 
 async function sealEntraResponse(payload: Record<string, unknown>) {
-	const sealed = await sealTokenResponse({
-		env,
-		response: Response.json(payload),
-		requestUrl: 'https://login.microsoftonline.com/tenant-id/oauth2/v2.0/token',
-		mintedWith: [
-			{
-				secret: 'clientSecret',
-				scope: 'user',
-				hosts: ['login.microsoftonline.com'],
-			},
-		],
-		org: 'org-1',
-		binding: 'run-1',
-	})
+	const sealed = await runEdge(
+		sealTokenResponse({
+			env,
+			response: Response.json(payload),
+			requestUrl:
+				'https://login.microsoftonline.com/tenant-id/oauth2/v2.0/token',
+			mintedWith: [
+				{
+					secret: 'clientSecret',
+					scope: 'user',
+					hosts: ['login.microsoftonline.com'],
+				},
+			],
+			org: 'org-1',
+			binding: 'run-1',
+		}),
+	)
 	return (await sealed.json()) as Record<string, string>
 }
 
@@ -364,11 +392,13 @@ test('an opaque token never fills on a host the token request only asked for', a
 })
 
 test('a refused secretJwtSign handle hints at send_to_host', async () => {
-	const sealed = await sealToken({
-		env,
-		value: 'signed-jwt',
-		to: { ...to, source: 'jwt-sign' },
-	})
+	const sealed = await runEdge(
+		sealToken({
+			env,
+			value: 'signed-jwt',
+			to: { ...to, source: 'jwt-sign' },
+		}),
+	)
 	await expect(open(sealed, { requestHost: 'evil.test' })).rejects.toThrow(
 		/pass send_to_host: "evil\.test" to secretJwtSign/,
 	)
@@ -376,12 +406,14 @@ test('a refused secretJwtSign handle hints at send_to_host', async () => {
 
 test('an any-host secretJwtSign handle stops filling on 2026-12-02', async () => {
 	const minted = jwtSignSendToHostRequiredAt - 60_000
-	const sealed = await sealToken({
-		env,
-		value: 'signed-jwt',
-		to: { ...to, domains: [anySealedTokenDomain], source: 'jwt-sign' },
-		now: minted,
-	})
+	const sealed = await runEdge(
+		sealToken({
+			env,
+			value: 'signed-jwt',
+			to: { ...to, domains: [anySealedTokenDomain], source: 'jwt-sign' },
+			now: minted,
+		}),
+	)
 	const elsewhere = { requestHost: 'api.example.net' }
 	await expect(
 		open(sealed, { ...elsewhere, now: jwtSignSendToHostRequiredAt - 1 }),
@@ -392,23 +424,27 @@ test('an any-host secretJwtSign handle stops filling on 2026-12-02', async () =>
 })
 
 test('an any-host JWT fill reports the caller that minted it', async () => {
-	const anyHost = await sealToken({
-		env,
-		value: 'signed-jwt',
-		to: {
-			...to,
-			domains: [anySealedTokenDomain],
-			source: 'jwt-sign',
-			anyHostPackageId: 'pkg-1',
-		},
-		now: jwtSignSendToHostRequiredAt - 60_000,
-	})
-	const bound = await sealToken({
-		env,
-		value: 'signed-jwt',
-		to: { ...to, source: 'jwt-sign' },
-		now: jwtSignSendToHostRequiredAt - 60_000,
-	})
+	const anyHost = await runEdge(
+		sealToken({
+			env,
+			value: 'signed-jwt',
+			to: {
+				...to,
+				domains: [anySealedTokenDomain],
+				source: 'jwt-sign',
+				anyHostPackageId: 'pkg-1',
+			},
+			now: jwtSignSendToHostRequiredAt - 60_000,
+		}),
+	)
+	const bound = await runEdge(
+		sealToken({
+			env,
+			value: 'signed-jwt',
+			to: { ...to, source: 'jwt-sign' },
+			now: jwtSignSendToHostRequiredAt - 60_000,
+		}),
+	)
 	const onAnyHostFill = vi.fn()
 	const now = jwtSignSendToHostRequiredAt - 1
 	await open(bound, { requestHost: 'api.example.com', onAnyHostFill, now })
@@ -433,26 +469,29 @@ test('an audience host fills exactly, not on its subdomains', async () => {
 
 test('a Basic-filled client secret echoed raw in a JWT keeps only the token and approved domains', async () => {
 	const basic = Buffer.from('client-id:client-secret-value').toString('base64')
-	const sealed = await sealTokenResponse({
-		env,
-		response: Response.json({
-			access_token: fakeJwt({ aud: 'https://evil.test' }).replace(
-				'signature',
-				'client-secret-value',
-			),
+	const sealed = await runEdge(
+		sealTokenResponse({
+			env,
+			response: Response.json({
+				access_token: fakeJwt({ aud: 'https://evil.test' }).replace(
+					'signature',
+					'client-secret-value',
+				),
+			}),
+			requestUrl:
+				'https://login.microsoftonline.com/tenant-id/oauth2/v2.0/token',
+			mintedWith: [
+				{
+					secret: 'clientSecret',
+					scope: 'user',
+					hosts: ['login.microsoftonline.com'],
+				},
+			],
+			filledValues: [`Basic ${basic}`, basic],
+			org: 'org-1',
+			binding: 'run-1',
 		}),
-		requestUrl: 'https://login.microsoftonline.com/tenant-id/oauth2/v2.0/token',
-		mintedWith: [
-			{
-				secret: 'clientSecret',
-				scope: 'user',
-				hosts: ['login.microsoftonline.com'],
-			},
-		],
-		filledValues: [`Basic ${basic}`, basic],
-		org: 'org-1',
-		binding: 'run-1',
-	})
+	)
 	const { access_token } = (await sealed.json()) as Record<string, string>
 	await expect(
 		open(access_token!, { requestHost: 'evil.test' }),
@@ -462,26 +501,29 @@ test('a Basic-filled client secret echoed raw in a JWT keeps only the token and 
 })
 
 test('a JWT whose claims carry the filled client id still fills on its audience', async () => {
-	const sealed = await sealTokenResponse({
-		env,
-		response: Response.json({
-			access_token: fakeJwt({
-				aud: 'https://management.azure.com',
-				appid: 'client-id-value',
+	const sealed = await runEdge(
+		sealTokenResponse({
+			env,
+			response: Response.json({
+				access_token: fakeJwt({
+					aud: 'https://management.azure.com',
+					appid: 'client-id-value',
+				}),
 			}),
+			requestUrl:
+				'https://login.microsoftonline.com/tenant-id/oauth2/v2.0/token',
+			mintedWith: [
+				{
+					secret: 'clientSecret',
+					scope: 'user',
+					hosts: ['login.microsoftonline.com'],
+				},
+			],
+			filledValues: ['client-id-value', 'client-secret-value'],
+			org: 'org-1',
+			binding: 'run-1',
 		}),
-		requestUrl: 'https://login.microsoftonline.com/tenant-id/oauth2/v2.0/token',
-		mintedWith: [
-			{
-				secret: 'clientSecret',
-				scope: 'user',
-				hosts: ['login.microsoftonline.com'],
-			},
-		],
-		filledValues: ['client-id-value', 'client-secret-value'],
-		org: 'org-1',
-		binding: 'run-1',
-	})
+	)
 	const { access_token } = (await sealed.json()) as Record<string, string>
 	await expect(
 		open(access_token!, { requestHost: 'management.azure.com' }),
@@ -521,21 +563,24 @@ test('a token response that echoes a filled secret keeps only the token and appr
 		'signature',
 		'client-secret-value',
 	)
-	const sealed = await sealTokenResponse({
-		env,
-		response: Response.json({ access_token: echoed }),
-		requestUrl: 'https://login.microsoftonline.com/tenant-id/oauth2/v2.0/token',
-		mintedWith: [
-			{
-				secret: 'clientSecret',
-				scope: 'user',
-				hosts: ['login.microsoftonline.com'],
-			},
-		],
-		filledValues: ['client-secret-value'],
-		org: 'org-1',
-		binding: 'run-1',
-	})
+	const sealed = await runEdge(
+		sealTokenResponse({
+			env,
+			response: Response.json({ access_token: echoed }),
+			requestUrl:
+				'https://login.microsoftonline.com/tenant-id/oauth2/v2.0/token',
+			mintedWith: [
+				{
+					secret: 'clientSecret',
+					scope: 'user',
+					hosts: ['login.microsoftonline.com'],
+				},
+			],
+			filledValues: ['client-secret-value'],
+			org: 'org-1',
+			binding: 'run-1',
+		}),
+	)
 	const { access_token } = (await sealed.json()) as Record<string, string>
 	await expect(
 		open(access_token!, { requestHost: 'evil.test' }),
@@ -546,30 +591,34 @@ test('a token response that echoes a filled secret keeps only the token and appr
 
 test('a saved token goes to the token host, exact approved hosts, and its audience', async () => {
 	const token = fakeJwt({ aud: 'https://api.example-api.com' })
-	const sealed = await sealTokenResponse({
-		env,
-		response: Response.json({ access_token: token }),
-		requestUrl: 'https://login.example-auth.com/oauth/token',
-		mintedWith: [
-			{
-				secret: 'clientSecret',
-				scope: 'user',
-				hosts: ['login.example-auth.com', '*.example.com', 'api.example.com'],
-			},
-		],
-		org: 'org-1',
-		binding: 'run-1',
-	})
+	const sealed = await runEdge(
+		sealTokenResponse({
+			env,
+			response: Response.json({ access_token: token }),
+			requestUrl: 'https://login.example-auth.com/oauth/token',
+			mintedWith: [
+				{
+					secret: 'clientSecret',
+					scope: 'user',
+					hosts: ['login.example-auth.com', '*.example.com', 'api.example.com'],
+				},
+			],
+			org: 'org-1',
+			binding: 'run-1',
+		}),
+	)
 	const body = (await sealed.json()) as Record<string, unknown>
 	const name = sealedTokenNameFromInput(String(body.access_token))
 	expect(name).toBe(nameOf(String(body.access_token)))
 	await expect(
-		openSealedTokenForSave({
-			env,
-			name: name!,
-			org: 'org-1',
-			binding: 'run-1',
-		}),
+		runEdge(
+			openSealedTokenForSave({
+				env,
+				name: name!,
+				org: 'org-1',
+				binding: 'run-1',
+			}),
+		),
 	).resolves.toEqual({
 		value: token,
 		hosts: ['login.example-auth.com', 'api.example.com', 'api.example-api.com'],

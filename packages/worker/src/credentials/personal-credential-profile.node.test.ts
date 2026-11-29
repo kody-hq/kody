@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import {
@@ -134,12 +135,14 @@ async function setup() {
 			name: 'notes-key',
 		})
 	)[0]!
-	await grantPersonalCredentialToOrg({
-		db,
-		ownerPersonId: people.ann.personId,
-		credentialId,
-		orgId: acmeId,
-	})
+	await runEdge(
+		grantPersonalCredentialToOrg({
+			db,
+			ownerPersonId: people.ann.personId,
+			credentialId,
+			orgId: acmeId,
+		}),
+	)
 	return { env, people, acmeId, credentialId }
 }
 

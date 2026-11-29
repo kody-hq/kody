@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import { z } from 'zod'
 import { CredentialRequestRefusedError } from './credential-request.ts'
 
@@ -8,12 +9,14 @@ const origin = z
 	.string()
 	.max(500)
 	.refine((value) => {
-		try {
+		const outcome = Result.try(() => {
 			const parsed = new URL(value)
 			return parsed.protocol === 'https:' && parsed.origin === value
-		} catch {
+		})
+		if (Result.isFailure(outcome)) {
 			return false
 		}
+		return outcome.success
 	}, 'Use a canonical HTTPS origin.')
 
 export const pathPlacementSchema = z.strictObject({

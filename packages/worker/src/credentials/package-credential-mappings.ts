@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * The package credentials view (contract: docs/contributing/contracts/
  * credential-mappings-api.md, "Package credentials API"): a package's needs
@@ -113,52 +116,69 @@ export function viewerEnablement(
 	return { enablement: null, otherEnabler: false }
 }
 
-async function loadUsernames(db: D1Database, ids: ReadonlyArray<string>) {
-	const unique = [...new Set(ids.filter(Boolean))]
-	if (unique.length === 0) return new Map<string, string>()
-	const result = await db
-		.prepare(
-			`SELECT stable_user_id, username FROM users
+const loadUsernames = Effect.fn('package-credential-mappings.loadUsernames')(
+	function* (db: D1Database, ids: ReadonlyArray<string>) {
+		const unique = [...new Set(ids.filter(Boolean))]
+		if (unique.length === 0) return new Map<string, string>()
+		const result = yield* d1('package-credential-mappings.loadUsernames', () =>
+			db
+				.prepare(
+					`SELECT stable_user_id, username FROM users
 			WHERE stable_user_id IN (${unique.map(() => '?').join(', ')})
 				AND deleted_at IS NULL`,
+				)
+				.bind(...unique)
+				.all<{ stable_user_id: string; username: string }>(),
+		).pipe(Effect.mapError(outboundCause))
+		return new Map(
+			(result.results ?? []).map((row) => [row.stable_user_id, row.username]),
 		)
-		.bind(...unique)
-		.all<{ stable_user_id: string; username: string }>()
-	return new Map(
-		(result.results ?? []).map((row) => [row.stable_user_id, row.username]),
-	)
-}
+	},
+)
 
-export async function loadPackageMappingScope(input: {
+export const loadPackageMappingScope = Effect.fn(
+	'package-credential-mappings.loadPackageMappingScope',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	request: RequestContext
 	savedPackage: SavedPackageRecord
 	canManage: boolean
-}): Promise<PackageMappingScope> {
+}): Effect.fn.Return<PackageMappingScope, unknown> {
 	const actorId = input.request.actor?.userId
 	if (!actorId) {
-		throw new Error('Package credentials are only available to a person.')
+		return yield* Effect.fail(
+			new Error('Package credentials are only available to a person.'),
+		)
 	}
 	const { savedPackage } = input
-	const [needs, usable, triggers] = await Promise.all([
-		loadPublishedCredentialNeeds({
-			env: input.env,
-			userId: savedPackage.userId,
-			sourceId: savedPackage.sourceId,
-			request: input.request,
-		}).then(savedCredentialNeeds),
-		listUsableCredentials({
-			env: input.env,
-			request: input.request,
-			packageId: savedPackage.id,
-		}),
-		listDeclaredTriggers({
-			env: input.env,
-			baseUrl: input.baseUrl,
-			savedPackage,
-		}),
-	])
+	const [needs, usable, triggers] = yield* Effect.all(
+		[
+			legacy('loadPublishedCredentialNeeds', () =>
+				loadPublishedCredentialNeeds({
+					env: input.env,
+					userId: savedPackage.userId,
+					sourceId: savedPackage.sourceId,
+					request: input.request,
+				}),
+			).pipe(Effect.map(savedCredentialNeeds)),
+			legacy('listUsableCredentials', () =>
+				listUsableCredentials({
+					env: input.env,
+					request: input.request,
+					packageId: savedPackage.id,
+				}),
+			),
+			legacy('listDeclaredTriggers', () =>
+				listDeclaredTriggers({
+					env: input.env,
+					baseUrl: input.baseUrl,
+					savedPackage,
+				}),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const ownEnablementIds = triggers.flatMap((trigger) =>
 		// One person may hold several enablements of the same trigger (cron,
 		// subscription, or inbound-email senders). Load every one of theirs so
@@ -167,14 +187,16 @@ export async function loadPackageMappingScope(input: {
 			.filter((enablement) => String(enablement.enablerUserId) === actorId)
 			.map((enablement) => enablement.id),
 	)
-	const rows = await loadCredentialMappings({
-		db: input.env.APP_DB,
-		orgId: savedPackage.userId,
-		packageId: savedPackage.id,
-		personId: actorId,
-		enablementIds: ownEnablementIds,
-	})
-	const usernames = await loadUsernames(
+	const rows = yield* legacy('loadCredentialMappings', () =>
+		loadCredentialMappings({
+			db: input.env.APP_DB,
+			orgId: savedPackage.userId,
+			packageId: savedPackage.id,
+			personId: actorId,
+			enablementIds: ownEnablementIds,
+		}),
+	)
+	const usernames = yield* loadUsernames(
 		input.env.APP_DB,
 		rows.map((row) => row.updatedByUserId ?? ''),
 	)
@@ -191,7 +213,7 @@ export async function loadPackageMappingScope(input: {
 		rows,
 		usernames,
 	}
-}
+})
 
 export function toCredentialRef(credential: UsableCredential): CredentialRef {
 	return {
@@ -393,13 +415,16 @@ function isIncomplete(
 	return status === 'unbound' || status === 'ambiguous' || status === 'unusable'
 }
 
-export async function needCreateUrls(scope: PackageMappingScope) {
-	const urls = await Promise.all(
-		scope.needs.map(
-			async (need) =>
-				[
+export const needCreateUrls = Effect.fn(
+	'package-credential-mappings.needCreateUrls',
+)(function* (scope: PackageMappingScope) {
+	const urls = yield* Effect.forEach(
+		scope.needs,
+		Effect.fn('package-credential-mappings.buildCreateUrlEntry')(
+			function* (need) {
+				return [
 					need.key,
-					await buildNeedCreateUrl({
+					yield* buildNeedCreateUrl({
 						db: scope.env.APP_DB,
 						baseUrl: scope.baseUrl,
 						orgSlug: scope.request.org.slug,
@@ -408,11 +433,13 @@ export async function needCreateUrls(scope: PackageMappingScope) {
 						need,
 						packageKodyId: scope.savedPackage.kodyId,
 					}),
-				] as const,
+				] as const
+			},
 		),
+		{ concurrency: 'unbounded' },
 	)
 	return new Map(urls)
-}
+})
 
 function lockedToPackage(
 	items: ReadonlyArray<CredentialListItem>,
@@ -425,10 +452,12 @@ function lockedToPackage(
 	)
 }
 
-export async function buildPackageCredentialsView(
+export const buildPackageCredentialsView = Effect.fn(
+	'package-credential-mappings.buildPackageCredentialsView',
+)(function* (
 	scope: PackageMappingScope,
-): Promise<PackageCredentialsView> {
-	const createUrls = await needCreateUrls(scope)
+): Effect.fn.Return<PackageCredentialsView, unknown> {
+	const createUrls = yield* needCreateUrls(scope)
 	const createUrlFor = (key: string) => createUrls.get(key)!
 	const incomplete: Array<PackageCredentialsIncomplete> = []
 	const needs = scope.needs.map((need): PackageCredentialNeedView => {
@@ -619,10 +648,12 @@ export async function buildPackageCredentialsView(
 			}
 		},
 	)
-	const listed = await listCredentialsForViewer({
-		env: scope.env,
-		request: scope.request,
-	})
+	const listed = yield* legacy('listCredentialsForViewer', () =>
+		listCredentialsForViewer({
+			env: scope.env,
+			request: scope.request,
+		}),
+	)
 	return {
 		ok: true,
 		package: {
@@ -635,4 +666,4 @@ export async function buildPackageCredentialsView(
 		locked: lockedToPackage(listed, scope.savedPackage.id),
 		incomplete,
 	}
-}
+})

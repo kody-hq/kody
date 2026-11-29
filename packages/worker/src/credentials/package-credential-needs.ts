@@ -1,3 +1,6 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 /**
  * A package's credential needs as an agent reads them in `packageGet`
  * (ADR 0068): the published closure, each need with how it resolves for the
@@ -89,7 +92,9 @@ function resolveNeedForCaller(
 	}
 }
 
-export async function describePackageCredentialNeeds(input: {
+export const describePackageCredentialNeeds = Effect.fn(
+	'package-credential-needs.describePackageCredentialNeeds',
+)(function* (input: {
 	env: Env
 	request: RequestContext
 	ownerUserId: string
@@ -105,32 +110,41 @@ export async function describePackageCredentialNeeds(input: {
 	 */
 	source?: EntitySourceRow
 }) {
-	try {
+	return yield* Effect.gen(function* () {
 		const needs = savedCredentialNeeds(
-			await loadPublishedCredentialNeeds({
-				env: input.env,
-				userId: input.ownerUserId,
-				sourceId: input.sourceId,
-				...(input.source ? { source: input.source } : {}),
-				request: input.request,
-				supplierSemanticsEnabled: input.supplierSemanticsEnabled,
-			}),
+			yield* legacy('loadPublishedCredentialNeeds', () =>
+				loadPublishedCredentialNeeds({
+					env: input.env,
+					userId: input.ownerUserId,
+					sourceId: input.sourceId,
+					...(input.source ? { source: input.source } : {}),
+					request: input.request,
+					supplierSemanticsEnabled: input.supplierSemanticsEnabled,
+				}),
+			),
 		)
 		if (needs.length === 0) return []
-		const [usable, rows] = await Promise.all([
-			listUsableCredentials({
-				env: input.env,
-				request: input.request,
-				packageId: input.packageId,
-			}),
-			loadCredentialMappings({
-				db: input.env.APP_DB,
-				// Same scope a run reads (credential-client resolveMappedNeed).
-				orgId: input.request.org.id,
-				packageId: input.packageId,
-				personId: input.request.actor?.userId ?? null,
-			}),
-		])
+		const [usable, rows] = yield* Effect.all(
+			[
+				legacy('listUsableCredentials', () =>
+					listUsableCredentials({
+						env: input.env,
+						request: input.request,
+						packageId: input.packageId,
+					}),
+				),
+				legacy('loadCredentialMappings', () =>
+					loadCredentialMappings({
+						db: input.env.APP_DB,
+						// Same scope a run reads (credential-client resolveMappedNeed).
+						orgId: input.request.org.id,
+						packageId: input.packageId,
+						personId: input.request.actor?.userId ?? null,
+					}),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
 		return needs.map((need) => {
 			const resolution = resolveNeedCandidates(need, usable)
 			return {
@@ -156,12 +170,17 @@ export async function describePackageCredentialNeeds(input: {
 					})),
 			}
 		})
-	} catch (error) {
-		// packageGet keeps working when needs cannot be read.
-		Sentry.captureException(error, {
-			tags: { scope: 'packages.get.credential-needs' },
-			extra: { sourceId: input.sourceId },
-		})
-		return []
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(cause)
+				// packageGet keeps working when needs cannot be read.
+				Sentry.captureException(error, {
+					tags: { scope: 'packages.get.credential-needs' },
+					extra: { sourceId: input.sourceId },
+				})
+				return []
+			}),
+		),
+	)
+})
