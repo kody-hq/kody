@@ -1,6 +1,9 @@
 import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import {
+	ownerIdFromStored,
+	type OwnerId,
+} from '@kody-internal/shared/owner-person-ids.ts'
 import { afterEach, expect, test, vi } from 'vitest'
 import * as registry from '#mcp/run-kody-registry.ts'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
@@ -31,13 +34,16 @@ import { buildPackageJobId } from './package-job-id.ts'
 import { executeJobOnce } from './service.ts'
 import type { JobRecord } from './types.ts'
 
-import type { advanceServingCommit } from '#worker/package-capabilities/serving-commit-advance.ts'
-
 vi.mock('#worker/package-capabilities/serving-commit-advance.ts', async () => {
 	const { advanceEntitySourceServingCommit } =
 		await import('#worker/repo/entity-sources.ts')
 	return {
-		advanceServingCommit: (input: Parameters<typeof advanceServingCommit>[0]) =>
+		advanceServingCommit: (input: {
+			env: Pick<Env, 'APP_DB'>
+			sourceId: string
+			userId: OwnerId
+			commit: string
+		}) =>
 			advanceEntitySourceServingCommit(input.env.APP_DB, {
 				id: input.sourceId,
 				userId: input.userId,
