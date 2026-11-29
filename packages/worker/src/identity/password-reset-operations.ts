@@ -3,7 +3,6 @@ import * as Effect from 'effect/Effect'
 import * as Clock from 'effect/Clock'
 import * as Cause from 'effect/Cause'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	outbound,
 	outboundCause,
@@ -19,10 +18,7 @@ import {
 } from '#worker/audit-log.ts'
 import { deferWork } from '#worker/deferred-work.ts'
 import { createDeletedAccountReleaseVerification } from '#app/email-claim-release.ts'
-import {
-	sendGatedTransactionalEmail,
-	type GatedTransactionalSendResult,
-} from '#worker/email/transactional-send-policy.ts'
+import { sendGatedTransactionalEmail } from '#worker/email/transactional-send-policy.ts'
 import {
 	registerTransactionalEmailDelivery,
 	transactionalPasswordResetConfirmedKind,
@@ -58,10 +54,14 @@ const resetConfirmSchema = object({
 	password: string(),
 })
 
+type PasswordResetSendResult = Effect.Success<
+	ReturnType<typeof sendGatedTransactionalEmail>
+>
+
 function logHardBounceSuppression(input: {
 	to: string
 	kind: string
-	result: GatedTransactionalSendResult
+	result: PasswordResetSendResult
 }) {
 	if (input.result.ok || !('code' in input.result)) return
 	if (input.result.code !== 'recipient_hard_bounce') return
@@ -83,17 +83,17 @@ const rememberPasswordResetDelivery = Effect.fn(
 	kind:
 		| typeof transactionalPasswordResetKind
 		| typeof transactionalPasswordResetConfirmedKind
-	result: GatedTransactionalSendResult
+	result: PasswordResetSendResult
 }) {
 	if (!input.result.ok || !input.result.messageId) return
 	const providerMessageId = input.result.messageId
 	yield* registerTransactionalEmailDelivery({
-				db: input.db,
-				providerMessageId,
-				userId: input.userId,
-				recipient: input.recipient,
-				kind: input.kind,
-			}).pipe(
+		db: input.db,
+		providerMessageId,
+		userId: input.userId,
+		recipient: input.recipient,
+		kind: input.kind,
+	}).pipe(
 		Effect.catch((value) =>
 			Effect.sync(() =>
 				((error) => {
@@ -141,13 +141,13 @@ export const requestWebsitePasswordReset = Effect.fn(
 }) {
 	const db = createDb(env.APP_DB)
 	const protection = yield* checkPublicFormProtection({
-				env,
-				request,
-				body:
-					typeof body === 'object' && body !== null
-						? (body as Record<string, unknown>)
-						: {},
-			})
+		env,
+		request,
+		body:
+			typeof body === 'object' && body !== null
+				? (body as Record<string, unknown>)
+				: {},
+	})
 	if (!protection.ok)
 		return authOperationResult({ error: protection.error }, 400)
 	const parsed = parseSafe(resetRequestSchema, body)
@@ -157,19 +157,16 @@ export const requestWebsitePasswordReset = Effect.fn(
 		: ''
 
 	if (!parsed.success || !normalizedEmail) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'auth',
-						action: 'password_reset_request',
-						result: 'failure',
-						email: normalizedEmail || undefined,
-						ip: requestIp,
-						path: url.pathname,
-						reason: 'invalid_payload',
-					}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'password_reset_request',
+			result: 'failure',
+			email: normalizedEmail || undefined,
+			ip: requestIp,
+			path: url.pathname,
+			reason: 'invalid_payload',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return authOperationResult({ error: 'Email is required.' }, { status: 400 })
 	}
 
@@ -190,145 +187,122 @@ export const requestWebsitePasswordReset = Effect.fn(
 		// the reply latency does not depend on whether the address is
 		// registered; the uniform message body alone would still leak
 		// account existence through a timing side channel.
-		void runEdge(
-			legacy(
-				'password-reset-operations.requestWebsitePasswordReset.deferWork',
-				() =>
-					deferWork('password-reset-request-error', () =>
-						runEdge(
-							Effect.gen(function* () {
-								const emailConfig = getPasswordResetEmailConfig(env, url)
-								const resetToken = yield* createPasswordResetToken({
-									db: env.APP_DB,
-									userId,
-									expiresAt:
-										(yield* Clock.currentTimeMillis) +
-										passwordResetTokenExpiryMs,
-								})
-								const appBaseUrl = new URL(emailConfig?.appBaseUrl ?? url)
-									.origin
-								const resetUrl = new URL('/reset-password', appBaseUrl)
-								resetUrl.searchParams.set('token', resetToken.token)
-								const email = buildPasswordResetEmail({
-									appBaseUrl,
-									resetUrl: resetUrl.toString(),
-								})
+		void deferWork('password-reset-request-error', () =>
+			runEdge(
+				Effect.gen(function* () {
+					const emailConfig = getPasswordResetEmailConfig(env, url)
+					const resetToken = yield* createPasswordResetToken({
+						db: env.APP_DB,
+						userId,
+						expiresAt:
+							(yield* Clock.currentTimeMillis) + passwordResetTokenExpiryMs,
+					})
+					const appBaseUrl = new URL(emailConfig?.appBaseUrl ?? url).origin
+					const resetUrl = new URL('/reset-password', appBaseUrl)
+					resetUrl.searchParams.set('token', resetToken.token)
+					const email = buildPasswordResetEmail({
+						appBaseUrl,
+						resetUrl: resetUrl.toString(),
+					})
 
-								if (!emailConfig) {
-									logMissingEmailConfig({
-										to: normalizedEmail,
-										subject: email.subject,
-									})
-									return
-								}
+					if (!emailConfig) {
+						logMissingEmailConfig({
+							to: normalizedEmail,
+							subject: email.subject,
+						})
+						return
+					}
 
-								yield* Effect.gen(function* () {
-									const sendResult = yield* sendGatedTransactionalEmail({
-												db: env.APP_DB,
-												config: {
-													accountId: env.CLOUDFLARE_ACCOUNT_ID,
-													apiBaseUrl: env.CLOUDFLARE_API_BASE_URL,
-													apiToken: env.CLOUDFLARE_API_TOKEN,
-												},
-												category: 'essential',
-												kind: transactionalPasswordResetKind,
-												message: {
-													to: normalizedEmail,
-													from: emailConfig.fromEmail,
-													subject: email.subject,
-													html: email.html,
-													text: email.text,
-												},
-											})
-									logHardBounceSuppression({
-										to: normalizedEmail,
-										kind: transactionalPasswordResetKind,
-										result: sendResult,
-									})
-									yield* rememberPasswordResetDelivery({
-										db: env.APP_DB,
-										userId,
-										recipient: normalizedEmail,
-										kind: transactionalPasswordResetKind,
-										result: sendResult,
-									})
-								}).pipe(
-									Effect.catchCause((cause2) =>
-										Cause.hasInterrupts(cause2)
-											? Effect.failCause(cause2)
-											: Effect.sync(() => {
-													const error = Cause.squash(cause2)
-													console.warn('cloudflare-email-error', error)
-												}),
-									),
-								)
-							}),
+					yield* Effect.gen(function* () {
+						const sendResult = yield* sendGatedTransactionalEmail({
+							db: env.APP_DB,
+							config: {
+								accountId: env.CLOUDFLARE_ACCOUNT_ID,
+								apiBaseUrl: env.CLOUDFLARE_API_BASE_URL,
+								apiToken: env.CLOUDFLARE_API_TOKEN,
+							},
+							category: 'essential',
+							kind: transactionalPasswordResetKind,
+							message: {
+								to: normalizedEmail,
+								from: emailConfig.fromEmail,
+								subject: email.subject,
+								html: email.html,
+								text: email.text,
+							},
+						})
+						logHardBounceSuppression({
+							to: normalizedEmail,
+							kind: transactionalPasswordResetKind,
+							result: sendResult,
+						})
+						yield* rememberPasswordResetDelivery({
+							db: env.APP_DB,
+							userId,
+							recipient: normalizedEmail,
+							kind: transactionalPasswordResetKind,
+							result: sendResult,
+						})
+					}).pipe(
+						Effect.catchCause((cause2) =>
+							Cause.hasInterrupts(cause2)
+								? Effect.failCause(cause2)
+								: Effect.sync(() => {
+										const error = Cause.squash(cause2)
+										console.warn('cloudflare-email-error', error)
+									}),
 						),
-					),
+					)
+				}),
 			),
 		)
 
-		yield* Effect.forkDetach(
-			logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'auth',
-						action: 'password_reset_request',
-						result: 'success',
-						email: normalizedEmail,
-						ip: requestIp,
-						path: url.pathname,
-					}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'password_reset_request',
+			result: 'success',
+			email: normalizedEmail,
+			ip: requestIp,
+			path: url.pathname,
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 	} else if (userRecord?.deleted_at) {
 		// Mail the release link instead: opening it frees the address and
 		// handle so the person can sign up again.
 		const deletedUserId = userRecord.id
-		void runEdge(
-			legacy(
-				'password-reset-operations.requestWebsitePasswordReset.deferWork',
-				() =>
-					deferWork('password-reset-deleted-account-error', () =>
-						runEdge(
-							Effect.gen(function* () {
-								return yield* createDeletedAccountReleaseVerification({
-											env,
-											deletedUserId,
-											email: normalizedEmail,
-											requestUrl: url,
-										})
-							}),
-						),
-					),
+		void deferWork('password-reset-deleted-account-error', () =>
+			runEdge(
+				Effect.gen(function* () {
+					return yield* createDeletedAccountReleaseVerification({
+						env,
+						deletedUserId,
+						email: normalizedEmail,
+						requestUrl: url,
+					})
+				}),
 			),
 		)
-		yield* Effect.forkDetach(
-			logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'auth',
-						action: 'password_reset_request',
-						result: 'failure',
-						email: normalizedEmail,
-						ip: requestIp,
-						path: url.pathname,
-						reason: 'account_deleted',
-					}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'password_reset_request',
+			result: 'failure',
+			email: normalizedEmail,
+			ip: requestIp,
+			path: url.pathname,
+			reason: 'account_deleted',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 	} else {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'auth',
-						action: 'password_reset_request',
-						result: 'failure',
-						email: normalizedEmail,
-						ip: requestIp,
-						path: url.pathname,
-						reason: 'email_not_found',
-					}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'password_reset_request',
+			result: 'failure',
+			email: normalizedEmail,
+			ip: requestIp,
+			path: url.pathname,
+			reason: 'email_not_found',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 	}
 
 	return authOperationResult({
@@ -352,13 +326,13 @@ export const confirmWebsitePasswordReset = Effect.fn(
 }) {
 	const db = createDb(env.APP_DB)
 	const protection = yield* checkPublicFormProtection({
-				env,
-				request,
-				body:
-					typeof body === 'object' && body !== null
-						? (body as Record<string, unknown>)
-						: {},
-			})
+		env,
+		request,
+		body:
+			typeof body === 'object' && body !== null
+				? (body as Record<string, unknown>)
+				: {},
+	})
 	if (!protection.ok)
 		return authOperationResult({ error: protection.error }, 400)
 	const parsed = parseSafe(resetConfirmSchema, body)
@@ -367,18 +341,15 @@ export const confirmWebsitePasswordReset = Effect.fn(
 	const password = parsed.success ? parsed.value.password : ''
 
 	if (!parsed.success || !token || !password) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'auth',
-						action: 'password_reset_confirm',
-						result: 'failure',
-						ip: requestIp,
-						path: url.pathname,
-						reason: 'invalid_payload',
-					}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'password_reset_confirm',
+			result: 'failure',
+			ip: requestIp,
+			path: url.pathname,
+			reason: 'invalid_payload',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return authOperationResult(
 			{ error: 'Token and password are required.' },
 			{ status: 400 },
@@ -387,18 +358,15 @@ export const confirmWebsitePasswordReset = Effect.fn(
 
 	const passwordError = getPasswordPolicyError(password)
 	if (passwordError) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'auth',
-						action: 'password_reset_confirm',
-						result: 'failure',
-						ip: requestIp,
-						path: url.pathname,
-						reason: 'weak_password',
-					}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'password_reset_confirm',
+			result: 'failure',
+			ip: requestIp,
+			path: url.pathname,
+			reason: 'weak_password',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return authOperationResult({ error: passwordError }, { status: 400 })
 	}
 
@@ -421,18 +389,15 @@ export const confirmWebsitePasswordReset = Effect.fn(
 				{ timeout: 5000 },
 			).pipe(Effect.mapError(outboundCause))
 		}
-		yield* Effect.forkDetach(
-			logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'auth',
-						action: 'password_reset_confirm',
-						result: 'failure',
-						ip: requestIp,
-						path: url.pathname,
-						reason: resetRecord ? 'expired_token' : 'invalid_token',
-					}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'password_reset_confirm',
+			result: 'failure',
+			ip: requestIp,
+			path: url.pathname,
+			reason: resetRecord ? 'expired_token' : 'invalid_token',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return authOperationResult(
 			{ error: 'Reset link is invalid or expired.' },
 			{ status: 400 },
@@ -448,18 +413,15 @@ export const confirmWebsitePasswordReset = Effect.fn(
 		{ timeout: 5000 },
 	).pipe(Effect.mapError(outboundCause))
 	if (!userRecord || userRecord.deleted_at) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'auth',
-						action: 'password_reset_confirm',
-						result: 'failure',
-						ip: requestIp,
-						path: url.pathname,
-						reason: 'user_not_found',
-					}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'password_reset_confirm',
+			result: 'failure',
+			ip: requestIp,
+			path: url.pathname,
+			reason: 'user_not_found',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return authOperationResult(
 			{ error: 'Reset link is invalid or expired.' },
 			{ status: 400 },
@@ -469,52 +431,44 @@ export const confirmWebsitePasswordReset = Effect.fn(
 	const helpers = (env as Env & { OAUTH_PROVIDER?: OAuthGrantHelpers })
 		.OAUTH_PROVIDER
 	const result = yield* applyPasswordChange({
-				db,
-				d1: env.APP_DB,
-				helpers,
-				userId: resetRecord.user_id,
-				stableUserId: personalOrgId(
-					personIdFromStored(userRecord.stable_user_id),
-				),
-				password,
-				clearSecondFactorsAndConnections: true,
-			})
+		db,
+		d1: env.APP_DB,
+		helpers,
+		userId: resetRecord.user_id,
+		stableUserId: personalOrgId(personIdFromStored(userRecord.stable_user_id)),
+		password,
+		clearSecondFactorsAndConnections: true,
+	})
 	if (!result.ok) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'auth',
-						action: 'password_reset_confirm',
-						result: 'failure',
-						ip: requestIp,
-						path: url.pathname,
-						reason:
-							result.reason === 'oauth_grant_revoke_failed'
-								? result.detail
-								: result.reason,
-					}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'password_reset_confirm',
+			result: 'failure',
+			ip: requestIp,
+			path: url.pathname,
+			reason:
+				result.reason === 'oauth_grant_revoke_failed'
+					? result.detail
+					: result.reason,
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return authOperationResult(
 			{ error: 'Unable to finish password reset right now.' },
 			{ status: 500 },
 		)
 	}
 
-	yield* Effect.forkDetach(
-		logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'auth',
-					action: 'password_reset_confirm',
-					result: 'success',
-					ip: requestIp,
-					path: url.pathname,
-					reason: result.cleared
-						? clearedFactorsAuditReason(result.cleared)
-						: undefined,
-				}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'auth',
+		action: 'password_reset_confirm',
+		result: 'success',
+		ip: requestIp,
+		path: url.pathname,
+		reason: result.cleared
+			? clearedFactorsAuditReason(result.cleared)
+			: undefined,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 
 	const emailConfig = getPasswordResetEmailConfig(env, url)
 	const accountUrl = new URL(
@@ -533,22 +487,22 @@ export const confirmWebsitePasswordReset = Effect.fn(
 	} else {
 		yield* Effect.gen(function* () {
 			const sendResult = yield* sendGatedTransactionalEmail({
-						db: env.APP_DB,
-						config: {
-							accountId: env.CLOUDFLARE_ACCOUNT_ID,
-							apiBaseUrl: env.CLOUDFLARE_API_BASE_URL,
-							apiToken: env.CLOUDFLARE_API_TOKEN,
-						},
-						category: 'essential',
-						kind: transactionalPasswordResetConfirmedKind,
-						message: {
-							to: userRecord.email,
-							from: emailConfig.fromEmail,
-							subject: email.subject,
-							html: email.html,
-							text: email.text,
-						},
-					})
+				db: env.APP_DB,
+				config: {
+					accountId: env.CLOUDFLARE_ACCOUNT_ID,
+					apiBaseUrl: env.CLOUDFLARE_API_BASE_URL,
+					apiToken: env.CLOUDFLARE_API_TOKEN,
+				},
+				category: 'essential',
+				kind: transactionalPasswordResetConfirmedKind,
+				message: {
+					to: userRecord.email,
+					from: emailConfig.fromEmail,
+					subject: email.subject,
+					html: email.html,
+					text: email.text,
+				},
+			})
 			logHardBounceSuppression({
 				to: userRecord.email,
 				kind: transactionalPasswordResetConfirmedKind,

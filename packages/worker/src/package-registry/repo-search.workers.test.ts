@@ -49,7 +49,7 @@ async function ensureSchema(db: D1Database) {
 		.prepare(`DELETE FROM saved_packages WHERE user_id IN (?, ?)`)
 		.bind(userId, otherUserId)
 		.run()
-	await ensureSoftDeleteTestColumns(db)
+	await runEdge(ensureSoftDeleteTestColumns(db))
 }
 
 function buildRow(input: {

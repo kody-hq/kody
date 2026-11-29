@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { setAuthSessionSecret } from '#app/auth-session.ts'
 import { setOauthPendingSignupSecret } from '#app/oauth-pending-signup.ts'
 import * as JobManager from '#worker/jobs/manager-client.ts'
@@ -23,14 +24,14 @@ import type { DatabaseSync } from 'node:sqlite'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 vi.mock('#worker/identity/schedule-user-lifecycle-event.ts', () => ({
-	scheduleUserCreatedEvent: vi.fn(),
-	scheduleUserDeletedEvent: vi.fn(),
+	scheduleUserCreatedEvent: vi.fn(() => Effect.void),
+	scheduleUserDeletedEvent: vi.fn(() => Effect.void),
 }))
 
 vi.mock('#worker/jobs/jobs-data.ts', () => ({
 	jobsData: () => ({
-		softDeleteJobsForUser: vi.fn(async () => 0),
-		restoreJobsForUser: vi.fn(async () => 0),
+		softDeleteJobsForUser: vi.fn(() => Effect.succeed(0)),
+		restoreJobsForUser: vi.fn(() => Effect.succeed(0)),
 	}),
 	jobsService: () => null,
 }))
@@ -43,11 +44,13 @@ vi.mock('../../start/server/request-env.ts', () => ({
 	},
 }))
 
-vi.spyOn(JobManager, 'syncJobManagerAlarm').mockResolvedValue({
-	ok: true,
-	userId: ownerIdFromStored('mock'),
-	nextRunAt: null,
-})
+vi.spyOn(JobManager, 'syncJobManagerAlarm').mockReturnValue(
+	Effect.succeed({
+		ok: true,
+		userId: ownerIdFromStored('mock'),
+		nextRunAt: null,
+	}),
+)
 
 const { createAuthHandler } = await import('#app/handlers/auth.ts')
 const { createAuthProviderCallbackHandler } =
@@ -100,11 +103,13 @@ async function seedDeletedAccount(daysAgo = 2) {
 		VALUES ('google', '${googleSub}', 7);
 	`)
 	const deletedAt = new Date(Date.now() - daysAgo * dayMs)
-	await softDeleteUserAccount({
-		env,
-		userId: ownerIdFromStored(stableUserId),
-		now: deletedAt,
-	})
+	await runEdge(
+		softDeleteUserAccount({
+			env,
+			userId: ownerIdFromStored(stableUserId),
+			now: deletedAt,
+		}),
+	)
 	return { sqlite, db, env, stableUserId, deletedAt }
 }
 
@@ -217,7 +222,9 @@ test('password sign-in to a deleted account opens the restore page without a ses
 	// The recovery cookie is not a session: the account stays deleted and
 	// nothing signed-in resolves from it.
 	expect(deletedAtOf(sqlite)).toBe(deletedAt.toISOString())
-	const session = await readLiveAuthSession(recoveryRequest(cookie), env)
+	const session = await runEdge(
+		readLiveAuthSession(recoveryRequest(cookie), env),
+	)
 	expect(session.parsed).toBeNull()
 })
 
@@ -261,11 +268,13 @@ test('restore brings the account back and signs the person in', async () => {
 		pairs.find(
 			(pair) => pair.startsWith('kody_session=') && pair !== 'kody_session=',
 		) ?? ''
-	const session = await readLiveAuthSession(
-		new Request('http://example.com/account', {
-			headers: { Cookie: sessionCookie },
-		}),
-		env,
+	const session = await runEdge(
+		readLiveAuthSession(
+			new Request('http://example.com/account', {
+				headers: { Cookie: sessionCookie },
+			}),
+			env,
+		),
 	)
 	expect(session.parsed?.session.stableUserId).toBe(stableUserId)
 
@@ -412,17 +421,19 @@ test('the plain form post gives up the deleted account and clears the recovery c
 	if (!page.ok) throw new Error('expected the restore page')
 	startRequest.env = env
 
-	const response = await restoreAccountDocumentPost({
-		request: new Request('https://kody.test/restore-account', {
-			method: 'POST',
-			headers: {
-				Cookie: cookie,
-				Origin: 'https://kody.test',
-				'Content-Type': 'application/x-www-form-urlencoded',
-			},
-			body: new URLSearchParams({ csrf: page.csrf, intent: 'new-account' }),
+	const response = await runEdge(
+		restoreAccountDocumentPost({
+			request: new Request('https://kody.test/restore-account', {
+				method: 'POST',
+				headers: {
+					Cookie: cookie,
+					Origin: 'https://kody.test',
+					'Content-Type': 'application/x-www-form-urlencoded',
+				},
+				body: new URLSearchParams({ csrf: page.csrf, intent: 'new-account' }),
+			}),
 		}),
-	})
+	)
 
 	expect(response.status).toBe(303)
 	expect(response.headers.get('Location')).toBe('/signup')

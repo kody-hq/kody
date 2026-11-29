@@ -59,6 +59,14 @@ const publishedOnlyFixtureCodemod = vi.hoisted((): PackageCodemod => ({
 	},
 }))
 
+const mockEffect =
+	(mock: (...args: Array<unknown>) => unknown) =>
+	(...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => Promise.resolve(mock(...args)),
+			catch: (cause) => cause,
+		})
+
 vi.mock('#worker/package-registry/user-scope.ts', () => ({
 	getPackageScopeByUserId: (db: D1Database, userId: string) =>
 		Effect.tryPromise({
@@ -87,8 +95,10 @@ vi.mock('#worker/package-registry/source.ts', () => ({
 		}),
 }))
 vi.mock('#worker/repo/source-sync.ts', () => ({
-	syncArtifactSourceSnapshot: mocks.syncArtifactSourceSnapshot,
-	syncPublishedSourceSnapshotOnly: mocks.syncPublishedSourceSnapshotOnly,
+	syncArtifactSourceSnapshot: mockEffect(mocks.syncArtifactSourceSnapshot),
+	syncPublishedSourceSnapshotOnly: mockEffect(
+		mocks.syncPublishedSourceSnapshotOnly,
+	),
 }))
 vi.mock('#worker/package-registry/service.ts', () => ({
 	refreshSavedPackageProjection: (...args: Array<unknown>) =>
@@ -98,11 +108,11 @@ vi.mock('#worker/package-registry/service.ts', () => ({
 		}),
 }))
 vi.mock('#worker/repo/artifacts.ts', () => ({
-	resolveArtifactSourceHead: mocks.resolveArtifactSourceHead,
+	resolveArtifactSourceHead: mockEffect(mocks.resolveArtifactSourceHead),
 }))
 vi.mock('#worker/repo/checks.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof RepoChecks>()),
-	runRepoChecks: mocks.runRepoChecks,
+	runRepoChecks: mockEffect(mocks.runRepoChecks),
 }))
 vi.mock('./registry.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof Registry>()

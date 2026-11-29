@@ -40,10 +40,12 @@ async function createHarness() {
 		)
 		.run(username, email, userId)
 	const db = createD1FromSqlite(sqlite)
-	await provisionPersonalOrg(db, {
-		stableUserId: userId,
-		username,
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: userId,
+			username,
+		}),
+	)
 	const env = { APP_DB: db } as Env
 	return { db, env, userId }
 }
@@ -51,20 +53,22 @@ async function createHarness() {
 async function seedOwnedPackage(db: D1Database, userId: string) {
 	const id = crypto.randomUUID()
 	const name = `@${username}/demo`
-	await insertSavedPackage(db, {
-		id,
-		user_id: ownerIdFromStored(userId),
-		name,
-		kody_id: 'demo',
-		description: 'Bootstrap local-execute demo package',
-		tags_json: '[]',
-		search_text: null,
-		source_id: `source-${id}`,
-		has_app: 0,
-		has_skills: 0,
-		hidden: 0,
-		is_private: 0,
-	})
+	await runEdge(
+		insertSavedPackage(db, {
+			id,
+			user_id: ownerIdFromStored(userId),
+			name,
+			kody_id: 'demo',
+			description: 'Bootstrap local-execute demo package',
+			tags_json: '[]',
+			search_text: null,
+			source_id: `source-${id}`,
+			has_app: 0,
+			has_skills: 0,
+			hidden: 0,
+			is_private: 0,
+		}),
+	)
 	return { id, name, specifier: `kody:${name}` as const }
 }
 
@@ -107,12 +111,16 @@ test('default CLI bootstrap scopes resolve an owned package for local execute', 
 		source: { kind: 'api-token', tokenId: redeemed.token.id },
 		scopes: redeemed.token.scopes,
 	})
-	const resolved = await runWithRequestPermissions({ env, request }, () =>
-		resolveSavedPackageImport({
-			db,
-			userId,
-			specifier: packageInfo.specifier,
-		}),
+	const resolved = await runEdge(
+		runWithRequestPermissions({ env, request }, () =>
+			runEdge(
+				resolveSavedPackageImport({
+					db,
+					userId,
+					specifier: packageInfo.specifier,
+				}),
+			),
+		),
 	)
 	expect(resolved?.row.id).toBe(packageInfo.id)
 })
@@ -148,13 +156,13 @@ test('default CLI bootstrap scopes authorize integration:read for local package 
 	// createAuthenticatedFetch → integrationGet checks integration:read on
 	// the CapabilityProxy hop; that is the #3104 / #3109 failure mode.
 	await expect(
-		authorize({ env, request }, 'integration:read'),
+		runEdge(authorize({ env, request }, 'integration:read')),
 	).resolves.toBeUndefined()
 	await expect(
-		authorize({ env, request }, 'integration:use'),
+		runEdge(authorize({ env, request }, 'integration:use')),
 	).resolves.toBeUndefined()
 	await expect(
-		authorize({ env, request }, 'secret:use'),
+		runEdge(authorize({ env, request }, 'secret:use')),
 	).resolves.toBeUndefined()
 
 	const narrow = await runEdge(
@@ -176,9 +184,8 @@ test('default CLI bootstrap scopes authorize integration:read for local package 
 		source: { kind: 'api-token', tokenId: narrow.id },
 		scopes: narrow.scopes,
 	})
-	const denied = await authorize(
-		{ env, request: narrowRequest },
-		'integration:read',
+	const denied = await runEdge(
+		authorize({ env, request: narrowRequest }, 'integration:read'),
 	).catch((caught: unknown) => caught)
 	expect(denied).toBeInstanceOf(AuthorizationError)
 	expect(denied).toMatchObject({
@@ -210,12 +217,16 @@ test('missing package:execute names the scope instead of package-not-found', asy
 		source: { kind: 'api-token', tokenId: narrow.id },
 		scopes: narrow.scopes,
 	})
-	const error = await runWithRequestPermissions({ env, request }, () =>
-		resolveSavedPackageImport({
-			db,
-			userId,
-			specifier: packageInfo.specifier,
-		}),
+	const error = await runEdge(
+		runWithRequestPermissions({ env, request }, () =>
+			runEdge(
+				resolveSavedPackageImport({
+					db,
+					userId,
+					specifier: packageInfo.specifier,
+				}),
+			),
+		),
 	).catch((caught: unknown) => caught)
 	expect(error).toBeInstanceOf(AuthorizationError)
 	expect(error).toMatchObject({

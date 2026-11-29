@@ -17,7 +17,9 @@ import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.t
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
 
 test('resolveBackgroundMcpUser loads admin roles only for assigned accounts', async () => {
-	await ensureUsersTestSchema({ db: env.APP_DB })
+	await runEdge(
+		ensureUsersTestSchema({ db: env.APP_DB, columns: ['email_verified_at'] }),
+	)
 	await ensureRbacTestSchema(env.APP_DB)
 
 	const adminEmail = `bg-admin-${crypto.randomUUID()}@example.com`
@@ -58,7 +60,9 @@ test('resolveBackgroundMcpUser loads admin roles only for assigned accounts', as
 })
 
 test('resolveBackgroundMcpUser fails closed for suspended accounts and recovers after unsuspend', async () => {
-	await ensureUsersTestSchema({ db: env.APP_DB })
+	await runEdge(
+		ensureUsersTestSchema({ db: env.APP_DB, columns: ['email_verified_at'] }),
+	)
 	await ensureRbacTestSchema(env.APP_DB)
 
 	const email = `bg-suspended-${crypto.randomUUID()}@example.com`
@@ -95,8 +99,10 @@ test('resolveBackgroundMcpUser fails closed for suspended accounts and recovers 
 })
 
 test('resolveBackgroundMcpUser treats a live team org as the background owner', async () => {
-	await ensureUsersTestSchema({ db: env.APP_DB })
-	await ensureOrgsTestSchema(env.APP_DB)
+	await runEdge(
+		ensureUsersTestSchema({ db: env.APP_DB, columns: ['email_verified_at'] }),
+	)
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
 	const orgId = testStableUserIdFromEmail(
 		`bg-org-${crypto.randomUUID()}@example.com`,
 	)
@@ -129,8 +135,10 @@ test('resolveBackgroundMcpUser treats a live team org as the background owner', 
 })
 
 test('resolveBackgroundMcpUser fails closed for a missing owner and a deleted, deleting, or suspended org', async () => {
-	await ensureUsersTestSchema({ db: env.APP_DB })
-	await ensureOrgsTestSchema(env.APP_DB)
+	await runEdge(
+		ensureUsersTestSchema({ db: env.APP_DB, columns: ['email_verified_at'] }),
+	)
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
 	const missingId = testStableUserIdFromEmail(
 		`bg-missing-${crypto.randomUUID()}@example.com`,
 	)
@@ -189,8 +197,10 @@ test('resolveBackgroundMcpUser fails closed for a missing owner and a deleted, d
 })
 
 test('resolveBackgroundMcpUser does not fall through a deleting or deleted person to a leftover personal org', async () => {
-	await ensureUsersTestSchema({ db: env.APP_DB })
-	await ensureOrgsTestSchema(env.APP_DB)
+	await runEdge(
+		ensureUsersTestSchema({ db: env.APP_DB, columns: ['email_verified_at'] }),
+	)
+	await runEdge(ensureOrgsTestSchema(env.APP_DB))
 	const deletingEmail = `bg-deleting-${crypto.randomUUID()}@example.com`
 	const deletingId = testStableUserIdFromEmail(deletingEmail)
 	await seedAccount({

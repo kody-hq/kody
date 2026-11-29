@@ -222,13 +222,13 @@ export const insertSavedPackage = Effect.fn('repo.insertSavedPackage')(
 		).pipe(Effect.mapError(outboundCause))
 		if (options?.stamp === false) return false
 		return yield* stampFirstSavedPackage(
-				db,
-				{
-					stableUserId: options?.actorUserId ?? row.user_id,
-					at: row.created_at ?? now,
-				},
-				telemetry,
-			)
+			db,
+			{
+				stableUserId: options?.actorUserId ?? row.user_id,
+				at: row.created_at ?? now,
+			},
+			telemetry,
+		)
 	},
 )
 
@@ -347,14 +347,14 @@ export const updateSavedPackage = Effect.fn('repo.updateSavedPackage')(
 			input.audit && changesVisibility
 				? yield* readPackageSettingsForAudit(db, input)
 				: null
-		const [result] = changesVisibility
+		const epochUpdate = changesVisibility
+			? yield* bumpAccessEpochStatement(db, input.userId, {
+					onlyIfPreviousChanged: true,
+				})
+			: null
+		const [result] = epochUpdate
 			? yield* d1('repo.updateSavedPackage.batch', () =>
-					db.batch([
-						update,
-						bumpAccessEpochStatement(db, input.userId, {
-							onlyIfPreviousChanged: true,
-						}),
-					]),
+					db.batch([update, epochUpdate]),
 				).pipe(Effect.mapError(outboundCause))
 			: [
 					yield* d1('repo.updateSavedPackage.run', () => update.run()).pipe(
@@ -445,6 +445,9 @@ export const deleteSavedPackage = Effect.fn('repo.deleteSavedPackage')(
 			packageId: string
 		},
 	) {
+		const epochUpdate = yield* bumpAccessEpochStatement(db, input.userId, {
+			onlyIfPreviousChanged: true,
+		})
 		const [result] = yield* d1('repo.deleteSavedPackage.batch', () =>
 			db.batch([
 				db
@@ -452,9 +455,7 @@ export const deleteSavedPackage = Effect.fn('repo.deleteSavedPackage')(
 						`DELETE FROM saved_packages WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
 					)
 					.bind(input.packageId, input.userId),
-				bumpAccessEpochStatement(db, input.userId, {
-					onlyIfPreviousChanged: true,
-				}),
+				epochUpdate,
 			]),
 		).pipe(Effect.mapError(outboundCause))
 		return (result?.meta.changes ?? 0) > 0

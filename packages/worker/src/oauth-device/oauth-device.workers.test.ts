@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import {
 	applyD1Migrations,
 	createExecutionContext,
@@ -19,7 +20,8 @@ import {
 } from './verification.ts'
 
 vi.mock('../../start/server.ts', () => ({
-	renderNativeDocument: async () => new Response('not used', { status: 500 }),
+	renderNativeDocument: () =>
+		Effect.succeed(new Response('not used', { status: 500 })),
 }))
 
 const origin = 'https://heykody.dev'
@@ -56,10 +58,15 @@ function serveCliMetadata() {
 }
 
 async function workerFetch(request: Request) {
-	const handleFetch = originWorkerHandler.fetch
+	const handleFetch =
+		'fetch' in originWorkerHandler ? originWorkerHandler.fetch : undefined
 	if (!handleFetch) throw new Error('Expected the origin fetch handler.')
 	const ctx = createExecutionContext()
-	const response = await handleFetch(request, env, ctx)
+	const response = await handleFetch(
+		request as Parameters<typeof handleFetch>[0],
+		env,
+		ctx,
+	)
 	await waitOnExecutionContext(ctx)
 	return response
 }

@@ -9,8 +9,7 @@ const mockModule = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/identity/permissions-db.ts', () => ({
-	getUserRolesAndPermissions: (...args: Array<unknown>) =>
-		mockModule.getUserRolesAndPermissions(...args),
+	getUserRolesAndPermissions: mockModule.getUserRolesAndPermissions,
 }))
 
 const {

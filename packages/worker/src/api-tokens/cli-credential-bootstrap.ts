@@ -1,6 +1,4 @@
-// effect-edge: account write lease accepts a Promise callback
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Clock from 'effect/Clock'
 import * as Cause from 'effect/Cause'
 import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
@@ -552,10 +550,7 @@ export const redeemCliCredentialBootstrap = Effect.fn(
 				}>(),
 	).pipe(Effect.mapError(outboundCause))
 
-	if (
-		!row ||
-		!(yield* timingSafeEqualString(row.code_hash, codeHash))
-	) {
+	if (!row || !(yield* timingSafeEqualString(row.code_hash, codeHash))) {
 		return yield* Effect.fail(new McpCallerError('Invalid CLI bootstrap code.'))
 	}
 	if (row.consumed_at) {
@@ -687,8 +682,12 @@ export const redeemCliCredentialBootstrap = Effect.fn(
 		// Personal orgs may have no `orgs` row; their slug is the username.
 		// Without a slug the CLI parks the token as pending behind the older login.
 		const loginOrgSlug =
-			(yield* loadOrgSlug(input.db, orgId).pipe(Effect.catch(() => Effect.sync(() => (() => null)())))) ??
-			(yield* loadOrgUsernameFallback(input.db, orgId).pipe(Effect.catch(() => Effect.sync(() => (() => null)()))))
+			(yield* loadOrgSlug(input.db, orgId).pipe(
+				Effect.catch(() => Effect.sync(() => (() => null)())),
+			)) ??
+			(yield* loadOrgUsernameFallback(input.db, orgId).pipe(
+				Effect.catch(() => Effect.sync(() => (() => null)())),
+			))
 		return {
 			token,
 			userId: row.user_id,
@@ -699,12 +698,12 @@ export const redeemCliCredentialBootstrap = Effect.fn(
 	const env = input.env
 	if (env) {
 		return yield* withAccountWriteLease({
-					db: input.db,
-					stableUserId: row.user_id,
-					holder: 'api:cliCredentialBootstrapRedeem',
-					env,
-					write: () => runEdge(burnAndMint()),
-				})
+			db: input.db,
+			stableUserId: row.user_id,
+			holder: 'api:cliCredentialBootstrapRedeem',
+			env,
+			write: burnAndMint,
+		})
 	}
 	return yield* burnAndMint()
 })

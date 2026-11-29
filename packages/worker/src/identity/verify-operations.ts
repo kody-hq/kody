@@ -91,20 +91,21 @@ export const verifyWebsiteTwoFactor = Effect.fn(
 	// stateless 10-minute credential that can be re-minted by logging in
 	// again, so the attempt counter has to live outside it.
 	const rateLimitKey = `auth:2fa-verify:${pendingSession.stableUserId}`
-	const rateLimit = yield* checkRateLimit(env.APP_DB, rateLimitKey, twoFactorVerifyRateLimitConfig)
+	const rateLimit = yield* checkRateLimit(
+		env.APP_DB,
+		rateLimitKey,
+		twoFactorVerifyRateLimitConfig,
+	)
 	if (!rateLimit.allowed) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'auth',
-					action: 'login_2fa_verify',
-					result: 'rate_limited',
-					email: pendingSession.email,
-					ip: requestIp,
-					path: url.pathname,
-				}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'login_2fa_verify',
+			result: 'rate_limited',
+			email: pendingSession.email,
+			ip: requestIp,
+			path: url.pathname,
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return authOperationResult(
 			{
 				ok: false,
@@ -119,7 +120,9 @@ export const verifyWebsiteTwoFactor = Effect.fn(
 						rateLimit.retryAfterSeconds ??
 							twoFactorVerifyRateLimitConfig.windowSeconds,
 					),
-					'Set-Cookie': yield* destroyVerifySessionCookie(isSecureRequest(request)),
+					'Set-Cookie': yield* destroyVerifySessionCookie(
+						isSecureRequest(request),
+					),
 				},
 			},
 		)
@@ -144,25 +147,24 @@ export const verifyWebsiteTwoFactor = Effect.fn(
 			type: twoFactorVerificationType,
 		}))
 	if (!liveUserRecord || !codeValid) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'auth',
-					action: 'login_2fa_verify',
-					result: 'failure',
-					email: pendingSession.email,
-					ip: requestIp,
-					path: url.pathname,
-					reason: 'invalid_code',
-				}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'login_2fa_verify',
+			result: 'failure',
+			email: pendingSession.email,
+			ip: requestIp,
+			path: url.pathname,
+			reason: 'invalid_code',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return authOperationResult({ ok: false, error: 'Invalid code.' }, 400)
 	}
 
 	// A completed sign-in should not leave the account's remaining
 	// attempt budget spent.
-	yield* releaseRateLimit(env.APP_DB, rateLimitKey).pipe(Effect.catch(() => Effect.sync(() => (() => undefined)())))
+	yield* releaseRateLimit(env.APP_DB, rateLimitKey).pipe(
+		Effect.catch(() => Effect.sync(() => (() => undefined)())),
+	)
 
 	const secure = isSecureRequest(request)
 	const headers = new Headers({
@@ -172,38 +174,32 @@ export const verifyWebsiteTwoFactor = Effect.fn(
 	headers.append(
 		'Set-Cookie',
 		yield* createAuthCookie(
-					{
-						stableUserId: pendingSession.stableUserId,
-						email: pendingSession.email,
-						rememberMe: pendingSession.rememberMe,
-					},
-					secure,
-				),
+			{
+				stableUserId: pendingSession.stableUserId,
+				email: pendingSession.email,
+				rememberMe: pendingSession.rememberMe,
+			},
+			secure,
+		),
 	)
-	headers.append(
-		'Set-Cookie',
-		yield* destroyVerifySessionCookie(secure),
-	)
+	headers.append('Set-Cookie', yield* destroyVerifySessionCookie(secure))
 
 	yield* touchLastActiveAt(env.APP_DB, {
 		stableUserId: pendingSession.stableUserId,
 	})
 	yield* reconcileSignupWelcomeCreditsIfPending({
-				db: env.APP_DB,
-				userId: personalOrgIdFromUserRow(liveUserRecord),
-			})
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'auth',
-				action: 'login_2fa_verify',
-				result: 'success',
-				email: pendingSession.email,
-				ip: requestIp,
-				path: url.pathname,
-			}),
-		{ startImmediately: true },
-	)
+		db: env.APP_DB,
+		userId: personalOrgIdFromUserRow(liveUserRecord),
+	})
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'auth',
+		action: 'login_2fa_verify',
+		result: 'success',
+		email: pendingSession.email,
+		ip: requestIp,
+		path: url.pathname,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	return authOperationResult(
 		{ ok: true },
 		{

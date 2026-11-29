@@ -43,7 +43,10 @@ vi.mock('./ledger.ts', () => ({
 
 vi.mock('#app/email/cloudflare-email.ts', () => ({
 	sendCloudflareEmail: (...args: Array<unknown>) =>
-		mocks.sendCloudflareEmail(...args),
+		Effect.tryPromise({
+			try: () => mocks.sendCloudflareEmail(...args),
+			catch: (cause) => cause,
+		}),
 }))
 
 const { runPackageAppHostMigrationNotice } =
@@ -71,7 +74,7 @@ function item(
 
 async function createEnv() {
 	const db = createD1FromSqlite(new DatabaseSync(':memory:'))
-	await ensureOrgsTestSchema(db)
+	await runEdge(ensureOrgsTestSchema(db))
 	await db
 		.prepare(
 			`CREATE TABLE users (

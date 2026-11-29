@@ -1,9 +1,7 @@
-// effect-edge: Cloudflare waitUntil and account write lease callback
+// effect-edge: Cloudflare waitUntil and published artifact builder callbacks
 import * as Cause from 'effect/Cause'
-import type { RuntimeBundle } from '#worker/package-runtime/runtime-bundle-types.ts'
 import * as Clock from 'effect/Clock'
 import * as Effect from 'effect/Effect'
-import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	d1,
 	durableObject,
@@ -174,9 +172,9 @@ const listPackageOwnedStorageIdsFromInventory = Effect.fn(
 	packageId: string
 }): Effect.fn.Return<Array<string>, unknown> {
 	const storageIds = yield* listUserStorageBucketIds({
-			env: input.env,
-			userId: input.userId,
-		})
+		env: input.env,
+		userId: input.userId,
+	})
 	return filterPackageOwnedStorageIdsFromInventory({
 		packageId: input.packageId,
 		storageIds,
@@ -320,7 +318,14 @@ export const refreshSavedPackageProjection = Effect.fn(
 	creatorUserId?: string | null
 	/** The profile the creator acted as; it also gets a creator grant. */
 	creatorProfileId?: string | null
-}) {
+}): Effect.fn.Return<
+	{
+		record: SavedPackageRecord
+		manifest: AuthoredPackageJson
+		files?: Record<string, string>
+	},
+	unknown
+> {
 	// Filled inside the write lease, audited after it commits.
 	const pending: {
 		published: { name: string; first: boolean; fields: Array<string> } | null
@@ -333,461 +338,444 @@ export const refreshSavedPackageProjection = Effect.fn(
 	// committed, and a retry would then not see this publish as new.
 	return yield* Effect.gen(function* () {
 		return yield* withAccountWriteLease({
-				db: input.env.APP_DB,
-				stableUserId: input.userId,
-				env: input.env,
-				write() {
-					return runEdge(
-						Effect.gen(function* () {
-							const shouldRebuildArtifacts = input.rebuildArtifacts ?? true
-							const loaded = input.sourceFiles
-								? yield* loadPackageSourceFromFiles({
-										env: input.env,
-										userId: input.userId,
-										sourceId: input.sourceId,
-										files: input.sourceFiles,
-									})
-								: shouldRebuildArtifacts
-									? yield* loadPackageSourceBySourceId({
-											env: input.env,
-											baseUrl: input.baseUrl,
-											userId: input.userId,
-											sourceId: input.sourceId,
-										})
-									: yield* loadPackageManifestBySourceId({
-											env: input.env,
-											baseUrl: input.baseUrl,
-											userId: input.userId,
-											sourceId: input.sourceId,
-										})
-							const existing = yield* getSavedPackageById(input.env.APP_DB, {
-								userId: input.userId,
-								packageId: input.packageId,
-							})
-							const loadedFilesForSkills: Record<string, string> | null =
-								input.sourceFiles ??
-								('files' in loaded
-									? (loaded.files as Record<string, string>)
-									: null)
-							const collectedSkills = loadedFilesForSkills
-								? yield* collectPackageSkills({
-										files: loadedFilesForSkills,
-										// Scoped package.json name (`@owner/slug`), not the leaf kody.id.
-										kodyId: loaded.manifest.name,
-									})
-								: null
-							const hasSkills =
-								collectedSkills !== null
-									? collectedSkills.length > 0
-									: (existing?.hasSkills ?? false)
-							const row = toSavedPackageInsertRow({
-								packageId: input.packageId,
+			db: input.env.APP_DB,
+			stableUserId: input.userId,
+			env: input.env,
+			write: Effect.fnUntraced(function* () {
+				const shouldRebuildArtifacts = input.rebuildArtifacts ?? true
+				const loaded = input.sourceFiles
+					? yield* loadPackageSourceFromFiles({
+							env: input.env,
+							userId: input.userId,
+							sourceId: input.sourceId,
+							files: input.sourceFiles,
+						})
+					: shouldRebuildArtifacts
+						? yield* loadPackageSourceBySourceId({
+								env: input.env,
+								baseUrl: input.baseUrl,
 								userId: input.userId,
 								sourceId: input.sourceId,
-								manifest: loaded.manifest,
-								hasSkills,
 							})
-							yield* assertWithinStorageBytesEntitlement({
-									db: input.env.APP_DB,
-									env: input.env,
-									userId: input.userId,
-									email: input.userEmail,
-									requested: estimateEntitlementStorageEntryByteDelta({
-										next: {
-											key: row.id,
-											value: {
-												name: row.name,
-												kodyId: row.kody_id,
-												description: row.description,
-												tagsJson: row.tags_json,
-												searchText: row.search_text,
-												sourceId: row.source_id,
-											},
-										},
-										existing: existing
-											? {
-													key: existing.id,
-													value: {
-														name: existing.name,
-														kodyId: existing.kodyId,
-														description: existing.description,
-														tagsJson: JSON.stringify(existing.tags),
-														searchText: existing.searchText,
-														sourceId: existing.sourceId,
-													},
-												}
-											: null,
-									}),
-								})
-							// Team packages are owned by the org (`userId`); the acting person
-							// gets the first-package stamp and Kit "activated" tag. Actor-free
-							// projection refreshes (publish, codemod) must not stamp anyone.
-							const activationUserId = input.actorUserId ?? input.userId
-							if (existing) {
-								yield* updateSavedPackage(input.env.APP_DB, {
-									userId: input.userId,
-									packageId: input.packageId,
-									name: row.name,
-									description: row.description,
-									tagsJson: row.tags_json,
-									searchText: row.search_text,
-									sourceId: row.source_id,
-									hasApp: row.has_app === 1,
-									hasSkills: row.has_skills === 1,
-									audit: null,
-								})
-								// The name leaf is the second half of the package's canonical URL,
-								// so renaming the package moves that URL. Retire the old slug here
-								// rather than in the community layer: the slug belongs to the
-								// package whether or not it is published.
-								yield* retirePackageSlug({
-										db: input.env.APP_DB,
-										userId: input.userId,
-										packageId: input.packageId,
-										oldSlug: getPackageNameLeaf(existing.name),
-										newSlug: getPackageNameLeaf(row.name),
-									})
-								// A member's first save can be an update to an existing team
-								// package. Personal saves already stamped on insert; this only
-								// claims when an actor is present and still unstamped.
-								const actorUserId = input.actorUserId
-								if (actorUserId) {
-									const stamped = yield* stampFirstSavedPackage(
-											input.env.APP_DB,
-											{ stableUserId: actorUserId },
-											input.env,
-										)
-									if (stamped) {
-										scheduleKitSubscriberSync({
-											env: input.env,
-											stableUserId: input.actorUserId,
-										})
-									}
-								}
-							} else {
-								yield* assertWithinEntitlement({
-										db: input.env.APP_DB,
-										userId: input.userId,
-										email: input.userEmail,
-										resource: 'saved_packages',
-									})
-								const stamped = yield* insertSavedPackage(
-									input.env.APP_DB,
-									row,
-									input.env,
-									{ actorUserId: input.actorUserId },
-								)
-								if (stamped) {
-									scheduleKitSubscriberSync({
-										env: input.env,
-										stableUserId: activationUserId,
-										...(activationUserId === input.userId
-											? { email: input.userEmail }
-											: {}),
-									})
-								}
-								// A brand new package claims its slug outright, so an earlier
-								// package's retirement row must not keep forwarding it elsewhere.
-								yield* releasePackageSlugRedirect({
-										db: input.env.APP_DB,
-										userId: input.userId,
-										slug: getPackageNameLeaf(row.name),
-									})
-							}
-							const refreshedAt = new Date(
-								yield* Clock.currentTimeMillis,
-							).toISOString()
-							pending.loaded = {
-								source: loaded.source,
-								files: loadedFilesForSkills,
-							}
-							pending.published = {
-								name: row.name,
-								first: input.firstPublish ?? existing == null,
-								fields: existing
-									? [
-											...(existing.name === row.name ? [] : ['name']),
-											...(existing.description === row.description
-												? []
-												: ['description']),
-										]
-									: [],
-							}
-							const savedPackage = {
-								id: input.packageId,
+						: yield* loadPackageManifestBySourceId({
+								env: input.env,
+								baseUrl: input.baseUrl,
 								userId: input.userId,
+								sourceId: input.sourceId,
+							})
+				const existing = yield* getSavedPackageById(input.env.APP_DB, {
+					userId: input.userId,
+					packageId: input.packageId,
+				})
+				const loadedFilesForSkills: Record<string, string> | null =
+					input.sourceFiles ??
+					('files' in loaded ? (loaded.files as Record<string, string>) : null)
+				const collectedSkills = loadedFilesForSkills
+					? yield* collectPackageSkills({
+							files: loadedFilesForSkills,
+							// Scoped package.json name (`@owner/slug`), not the leaf kody.id.
+							kodyId: loaded.manifest.name,
+						})
+					: null
+				const hasSkills =
+					collectedSkills !== null
+						? collectedSkills.length > 0
+						: (existing?.hasSkills ?? false)
+				const row = toSavedPackageInsertRow({
+					packageId: input.packageId,
+					userId: input.userId,
+					sourceId: input.sourceId,
+					manifest: loaded.manifest,
+					hasSkills,
+				})
+				yield* assertWithinStorageBytesEntitlement({
+					db: input.env.APP_DB,
+					env: input.env,
+					userId: input.userId,
+					email: input.userEmail,
+					requested: estimateEntitlementStorageEntryByteDelta({
+						next: {
+							key: row.id,
+							value: {
 								name: row.name,
 								kodyId: row.kody_id,
 								description: row.description,
-								tags: parseTagsJson(row.tags_json),
-								searchText: row.search_text ?? null,
+								tagsJson: row.tags_json,
+								searchText: row.search_text,
 								sourceId: row.source_id,
-								hasApp: row.has_app === 1,
-								hasSkills: row.has_skills === 1,
-								// Preserve visibility across projection refresh / re-save.
-								hidden: existing?.hidden ?? false,
-								// Visibility is a repo setting, not a manifest field.
-								isPrivate: existing?.isPrivate ?? true,
-								isInternetVisible: existing?.isInternetVisible ?? false,
-								// Website lock is not a projection field; keep the stored timestamp.
-								lockedAt: existing?.lockedAt ?? null,
-								createdAt: existing?.createdAt ?? refreshedAt,
-								updatedAt: refreshedAt,
-							} satisfies SavedPackageRecord
-							const loadedFiles: Record<string, string> | null =
-								shouldRebuildArtifacts
-									? (input.sourceFiles ??
-										('files' in loaded
-											? (loaded.files as Record<string, string>)
-											: null))
-									: null
-							if (loadedFiles) {
-								// Artifacts stay on the hot path: invoke needs them immediately
-								// and there is no safe cold-build substitute for a fresh publish.
-								const prepareCache: PreparedKodyGraphCache = new Map()
-								yield* rebuildPublishedPackageArtifacts({
-										env: input.env,
-										userId: input.userId,
-										source: loaded.source,
-										savedPackage,
-										manifest: loaded.manifest,
-										actor: {
-											userId: input.actorUserId,
-											credential: input.actorCredential ?? null,
-										},
-										buildAppBundle: ({ entryPoint }) =>
-											runEdge(
-												Effect.gen(function* () {
-													const { buildKodyAppBundle } = yield* outbound(
-														'service.buildAppBundle.import.module-graph',
-														() =>
-															import('#worker/package-runtime/module-graph.ts'),
-														{ timeout: '30 seconds' },
-													).pipe(Effect.mapError(outboundCause))
-													// cacheKey is null, which selects the builder's direct path.
-													return yield* legacy(
-														'buildKodyAppBundle',
-														() =>
-															buildKodyAppBundle({
-																env: input.env,
-																baseUrl: input.baseUrl,
-																userId: input.userId,
-																sourceFiles: loadedFiles,
-																entryPoint,
-																rootPackageId: savedPackage.id,
-																cacheKey: null,
-																prepareCache,
-															}) as Promise<RuntimeBundle>,
-													)
-												}),
-											),
-										buildAppClientBundle: ({ entryPoint }) =>
-											runEdge(
-												Effect.gen(function* () {
-													const { buildKodyAppClientBundle } = yield* outbound(
-														'service.buildAppClientBundle.import.module-graph',
-														() =>
-															import('#worker/package-runtime/module-graph.ts'),
-														{ timeout: '30 seconds' },
-													).pipe(Effect.mapError(outboundCause))
-													return yield* buildKodyAppClientBundle({
-															env: input.env,
-															sourceFiles: loadedFiles,
-															entryPoint,
-														})
-												}),
-											),
-										buildModuleBundle: ({ entryPoint }) =>
-											runEdge(
-												Effect.gen(function* () {
-													const { buildKodyModuleBundle } = yield* outbound(
-														'service.buildModuleBundle.import.module-graph',
-														() =>
-															import('#worker/package-runtime/module-graph.ts'),
-														{ timeout: '30 seconds' },
-													).pipe(Effect.mapError(outboundCause))
-													return yield* buildKodyModuleBundle({
-															env: input.env,
-															baseUrl: input.baseUrl,
-															userId: input.userId,
-															sourceFiles: loadedFiles,
-															entryPoint,
-															rootPackageId: savedPackage.id,
-															prepareCache,
-														})
-												}),
-											),
-										buildImportableModuleBundle: ({ entryPoint }) =>
-											runEdge(
-												Effect.gen(function* () {
-													const { buildKodyImportableModuleBundle } =
-														yield* outbound(
-															'service.buildImportableModuleBundle.import.module-graph',
-															() =>
-																import('#worker/package-runtime/module-graph.ts'),
-															{ timeout: '30 seconds' },
-														).pipe(Effect.mapError(outboundCause))
-													return yield* buildKodyImportableModuleBundle({
-																env: input.env,
-																baseUrl: input.baseUrl,
-																userId: input.userId,
-																sourceFiles: loadedFiles,
-																entryPoint,
-																rootPackageId: savedPackage.id,
-																prepareCache,
-															})
-												}),
-											),
-									})
-								// A complete build that asks for wider capabilities is held, and
-								// holding it already settled the projection to the commit
-								// everyone still runs (`advanceServingCommit`).
-								const built = yield* getEntitySourceByIdForUser(input.env.APP_DB, {
-										id: input.sourceId,
-										userId: input.userId,
-									})
-								const builtCommit = loaded.source?.published_commit
-								if (builtCommit && built?.held_commit === builtCommit) {
-									return {
-										record: savedPackage,
-										manifest: loaded.manifest,
-										files: loadedFiles,
-									}
-								}
-							}
-							// Vector upsert is searchable but not needed for the publish
-							// response. Defer via waitUntil with durable debt + Sentry so a
-							// failure cannot leave search silently stale.
-							yield* scheduleSavedPackageSearchIndexUpsert({
-								env: input.env,
-								packageId: input.packageId,
-								userId: input.userId,
-								embedText: buildSavedPackageEmbedText(loaded.manifest),
-								waitUntil: input.waitUntil,
-							})
-							const skillsIndexTask = (() =>
-								Effect.gen(function* () {
-									if (collectedSkills === null) return
-									const publishedCommit = loaded.source?.published_commit
-									if (!publishedCommit) return
-									yield* writePackageSkillsIndex({
-										env: input.env,
-										userId: input.userId,
-										index: {
-											...buildPackageSkillsIndex({
-												packageId: input.packageId,
-												// Scoped package.json name (`@owner/slug`) for skill:// URIs.
-												kodyId: savedPackage.name,
-												publishedCommit,
-												skills: collectedSkills,
-											}),
-											...(input.audit?.actorUsername
-												? { publishedBy: input.audit.actorUsername }
-												: {}),
-											publishedAt: refreshedAt,
-										},
-									})
-								}))().pipe(
-								Effect.catchCause((cause) =>
-									((error: unknown) =>
-										Effect.sync(() => {
-											logPackageSkillsProjectionError({
-												action: 'refresh',
-												packageId: input.packageId,
-												error,
-											})
-										}))(Cause.squash(cause)),
-								),
-							)
-							if (input.waitUntil) {
-								input.waitUntil(runEdge(skillsIndexTask))
-							} else {
-								yield* skillsIndexTask
-							}
-							// Jobs follow the serving commit: a publish switches them when its
-							// build starts serving (`advanceServingCommit`), never before.
-							const { updatePackageServing } = yield* outbound(
-								'service.write.import.package-serving-update',
-								() => import('#worker/repo/package-serving-update.ts'),
-								{ timeout: '30 seconds' },
-							).pipe(Effect.mapError(outboundCause))
-							yield* updatePackageServing(input.env, {
-									kind: 'refresh-jobs',
-									userId: input.userId,
-									baseUrl: input.baseUrl,
-									packageId: input.packageId,
-									sourceId: input.sourceId,
-									actor: {
-										userId: input.actorUserId,
-										credential: input.actorCredential ?? null,
+							},
+						},
+						existing: existing
+							? {
+									key: existing.id,
+									value: {
+										name: existing.name,
+										kodyId: existing.kodyId,
+										description: existing.description,
+										tagsJson: JSON.stringify(existing.tags),
+										searchText: existing.searchText,
+										sourceId: existing.sourceId,
 									},
-								})
-							// Same-isolate invoke paths must observe this refresh immediately;
-							// other isolates converge within the freshness-cache TTL.
-							const retiredPackageAppSlugs = yield* listPackageSlugRedirects({
-										db: input.env.APP_DB,
-										userId: input.userId,
-										packageId: input.packageId,
-									})
-							invalidateInvokeContractFreshness({
-								userId: input.userId,
-								packageIdOrKodyIds: [
-									input.packageId,
-									row.kody_id,
-									`kody:${savedPackage.name}`,
-									...(existing && existing.kodyId !== row.kody_id
-										? [existing.kodyId]
-										: []),
-									...(existing && existing.name !== savedPackage.name
-										? [`kody:${existing.name}`]
-										: []),
-								],
-								// Package-app slug cache is keyed by name leaf, not package id /
-								// kody:@ refs. Include every retired redirect leaf (multi-hop
-								// renames) so a warm isolate cannot keep serving an older path
-								// after an intermediate slug is reclaimed.
-								packageAppSlugs: [
-									getPackageNameLeaf(savedPackage.name),
-									...(existing ? [getPackageNameLeaf(existing.name)] : []),
-									...retiredPackageAppSlugs,
-								],
-								sourceId: input.sourceId,
+								}
+							: null,
+					}),
+				})
+				// Team packages are owned by the org (`userId`); the acting person
+				// gets the first-package stamp and Kit "activated" tag. Actor-free
+				// projection refreshes (publish, codemod) must not stamp anyone.
+				const activationUserId = input.actorUserId ?? input.userId
+				if (existing) {
+					yield* updateSavedPackage(input.env.APP_DB, {
+						userId: input.userId,
+						packageId: input.packageId,
+						name: row.name,
+						description: row.description,
+						tagsJson: row.tags_json,
+						searchText: row.search_text,
+						sourceId: row.source_id,
+						hasApp: row.has_app === 1,
+						hasSkills: row.has_skills === 1,
+						audit: null,
+					})
+					// The name leaf is the second half of the package's canonical URL,
+					// so renaming the package moves that URL. Retire the old slug here
+					// rather than in the community layer: the slug belongs to the
+					// package whether or not it is published.
+					yield* retirePackageSlug({
+						db: input.env.APP_DB,
+						userId: input.userId,
+						packageId: input.packageId,
+						oldSlug: getPackageNameLeaf(existing.name),
+						newSlug: getPackageNameLeaf(row.name),
+					})
+					// A member's first save can be an update to an existing team
+					// package. Personal saves already stamped on insert; this only
+					// claims when an actor is present and still unstamped.
+					const actorUserId = input.actorUserId
+					if (actorUserId) {
+						const stamped = yield* stampFirstSavedPackage(
+							input.env.APP_DB,
+							{ stableUserId: actorUserId },
+							input.env,
+						)
+						if (stamped) {
+							scheduleKitSubscriberSync({
+								env: input.env,
+								stableUserId: input.actorUserId,
 							})
-							// Prefer a normalized source of truth (manifests) plus this KV cache of
-							// computed topic→package ids. Delete-then-recompute so a failed rewrite
-							// cannot leave wakes matching a pre-publish map (no TTL).
-							yield* Effect.gen(function* () {
-								yield* refreshPackageSubscriptionTopicMap({
+						}
+					}
+				} else {
+					yield* assertWithinEntitlement({
+						db: input.env.APP_DB,
+						userId: input.userId,
+						email: input.userEmail,
+						resource: 'saved_packages',
+					})
+					const stamped = yield* insertSavedPackage(
+						input.env.APP_DB,
+						row,
+						input.env,
+						{ actorUserId: input.actorUserId },
+					)
+					if (stamped) {
+						scheduleKitSubscriberSync({
+							env: input.env,
+							stableUserId: activationUserId,
+							...(activationUserId === input.userId
+								? { email: input.userEmail }
+								: {}),
+						})
+					}
+					// A brand new package claims its slug outright, so an earlier
+					// package's retirement row must not keep forwarding it elsewhere.
+					yield* releasePackageSlugRedirect({
+						db: input.env.APP_DB,
+						userId: input.userId,
+						slug: getPackageNameLeaf(row.name),
+					})
+				}
+				const refreshedAt = new Date(
+					yield* Clock.currentTimeMillis,
+				).toISOString()
+				pending.loaded = {
+					source: loaded.source,
+					files: loadedFilesForSkills,
+				}
+				pending.published = {
+					name: row.name,
+					first: input.firstPublish ?? existing == null,
+					fields: existing
+						? [
+								...(existing.name === row.name ? [] : ['name']),
+								...(existing.description === row.description
+									? []
+									: ['description']),
+							]
+						: [],
+				}
+				const savedPackage = {
+					id: input.packageId,
+					userId: input.userId,
+					name: row.name,
+					kodyId: row.kody_id,
+					description: row.description,
+					tags: parseTagsJson(row.tags_json),
+					searchText: row.search_text ?? null,
+					sourceId: row.source_id,
+					hasApp: row.has_app === 1,
+					hasSkills: row.has_skills === 1,
+					// Preserve visibility across projection refresh / re-save.
+					hidden: existing?.hidden ?? false,
+					// Visibility is a repo setting, not a manifest field.
+					isPrivate: existing?.isPrivate ?? true,
+					isInternetVisible: existing?.isInternetVisible ?? false,
+					// Website lock is not a projection field; keep the stored timestamp.
+					lockedAt: existing?.lockedAt ?? null,
+					createdAt: existing?.createdAt ?? refreshedAt,
+					updatedAt: refreshedAt,
+				} satisfies SavedPackageRecord
+				const loadedFiles: Record<string, string> | null =
+					shouldRebuildArtifacts
+						? (input.sourceFiles ??
+							('files' in loaded
+								? (loaded.files as Record<string, string>)
+								: null))
+						: null
+				if (loadedFiles) {
+					// Artifacts stay on the hot path: invoke needs them immediately
+					// and there is no safe cold-build substitute for a fresh publish.
+					const prepareCache: PreparedKodyGraphCache = new Map()
+					yield* rebuildPublishedPackageArtifacts({
+						env: input.env,
+						userId: input.userId,
+						source: loaded.source,
+						savedPackage,
+						manifest: loaded.manifest,
+						actor: {
+							userId: input.actorUserId,
+							credential: input.actorCredential ?? null,
+						},
+						// effect-migration: needs packages/worker/src/package-runtime/published-bundle-artifact-persist.ts:PublishedPackageArtifactBuilders callbacks still return Promises
+						buildAppBundle: ({ entryPoint }) =>
+							runEdge(
+								Effect.gen(function* () {
+									const { buildKodyAppBundle } = yield* outbound(
+										'service.buildAppBundle.import.module-graph',
+										() => import('#worker/package-runtime/module-graph.ts'),
+										{ timeout: '30 seconds' },
+									).pipe(Effect.mapError(outboundCause))
+									// cacheKey is null, which selects the builder's direct path.
+									return yield* buildKodyAppBundle({
 										env: input.env,
 										baseUrl: input.baseUrl,
 										userId: input.userId,
+										sourceFiles: loadedFiles,
+										entryPoint,
+										rootPackageId: savedPackage.id,
+										cacheKey: null,
+										prepareCache,
 									})
-							}).pipe(
-								Effect.catchCause((cause) =>
-									Effect.sync(() => {
-										const error = Cause.squash(cause)
+								}),
+							),
+						buildAppClientBundle: ({ entryPoint }) =>
+							runEdge(
+								Effect.gen(function* () {
+									const { buildKodyAppClientBundle } = yield* outbound(
+										'service.buildAppClientBundle.import.module-graph',
+										() => import('#worker/package-runtime/module-graph.ts'),
+										{ timeout: '30 seconds' },
+									).pipe(Effect.mapError(outboundCause))
+									return yield* buildKodyAppClientBundle({
+										env: input.env,
+										sourceFiles: loadedFiles,
+										entryPoint,
+									})
+								}),
+							),
+						buildModuleBundle: ({ entryPoint }) =>
+							runEdge(
+								Effect.gen(function* () {
+									const { buildKodyModuleBundle } = yield* outbound(
+										'service.buildModuleBundle.import.module-graph',
+										() => import('#worker/package-runtime/module-graph.ts'),
+										{ timeout: '30 seconds' },
+									).pipe(Effect.mapError(outboundCause))
+									return yield* buildKodyModuleBundle({
+										env: input.env,
+										baseUrl: input.baseUrl,
+										userId: input.userId,
+										sourceFiles: loadedFiles,
+										entryPoint,
+										rootPackageId: savedPackage.id,
+										prepareCache,
+									})
+								}),
+							),
+						buildImportableModuleBundle: ({ entryPoint }) =>
+							runEdge(
+								Effect.gen(function* () {
+									const { buildKodyImportableModuleBundle } = yield* outbound(
+										'service.buildImportableModuleBundle.import.module-graph',
+										() => import('#worker/package-runtime/module-graph.ts'),
+										{ timeout: '30 seconds' },
+									).pipe(Effect.mapError(outboundCause))
+									return yield* buildKodyImportableModuleBundle({
+										env: input.env,
+										baseUrl: input.baseUrl,
+										userId: input.userId,
+										sourceFiles: loadedFiles,
+										entryPoint,
+										rootPackageId: savedPackage.id,
+										prepareCache,
+									})
+								}),
+							),
+					})
+					// A complete build that asks for wider capabilities is held, and
+					// holding it already settled the projection to the commit
+					// everyone still runs (`advanceServingCommit`).
+					const built = yield* getEntitySourceByIdForUser(input.env.APP_DB, {
+						id: input.sourceId,
+						userId: input.userId,
+					})
+					const builtCommit = loaded.source?.published_commit
+					if (builtCommit && built?.held_commit === builtCommit) {
+						return {
+							record: savedPackage,
+							manifest: loaded.manifest,
+							files: loadedFiles,
+						}
+					}
+				}
+				// Vector upsert is searchable but not needed for the publish
+				// response. Defer via waitUntil with durable debt + Sentry so a
+				// failure cannot leave search silently stale.
+				yield* scheduleSavedPackageSearchIndexUpsert({
+					env: input.env,
+					packageId: input.packageId,
+					userId: input.userId,
+					embedText: buildSavedPackageEmbedText(loaded.manifest),
+					waitUntil: input.waitUntil,
+				})
+				const skillsIndexTask = (() =>
+					Effect.gen(function* () {
+						if (collectedSkills === null) return
+						const publishedCommit = loaded.source?.published_commit
+						if (!publishedCommit) return
+						yield* writePackageSkillsIndex({
+							env: input.env,
+							userId: input.userId,
+							index: {
+								...buildPackageSkillsIndex({
+									packageId: input.packageId,
+									// Scoped package.json name (`@owner/slug`) for skill:// URIs.
+									kodyId: savedPackage.name,
+									publishedCommit,
+									skills: collectedSkills,
+								}),
+								...(input.audit?.actorUsername
+									? { publishedBy: input.audit.actorUsername }
+									: {}),
+								publishedAt: refreshedAt,
+							},
+						})
+					}))().pipe(
+					Effect.catchCause((cause) =>
+						((error: unknown) =>
+							Effect.sync(() => {
+								logPackageSkillsProjectionError({
+									action: 'refresh',
+									packageId: input.packageId,
+									error,
+								})
+							}))(Cause.squash(cause)),
+					),
+				)
+				if (input.waitUntil) {
+					input.waitUntil(runEdge(skillsIndexTask))
+				} else {
+					yield* skillsIndexTask
+				}
+				// Jobs follow the serving commit: a publish switches them when its
+				// build starts serving (`advanceServingCommit`), never before.
+				const { updatePackageServing } = yield* outbound(
+					'service.write.import.package-serving-update',
+					() => import('#worker/repo/package-serving-update.ts'),
+					{ timeout: '30 seconds' },
+				).pipe(Effect.mapError(outboundCause))
+				yield* updatePackageServing(input.env, {
+					kind: 'refresh-jobs',
+					userId: input.userId,
+					baseUrl: input.baseUrl,
+					packageId: input.packageId,
+					sourceId: input.sourceId,
+					actor: {
+						userId: input.actorUserId,
+						credential: input.actorCredential ?? null,
+					},
+				})
+				// Same-isolate invoke paths must observe this refresh immediately;
+				// other isolates converge within the freshness-cache TTL.
+				const retiredPackageAppSlugs = yield* listPackageSlugRedirects({
+					db: input.env.APP_DB,
+					userId: input.userId,
+					packageId: input.packageId,
+				})
+				invalidateInvokeContractFreshness({
+					userId: input.userId,
+					packageIdOrKodyIds: [
+						input.packageId,
+						row.kody_id,
+						`kody:${savedPackage.name}`,
+						...(existing && existing.kodyId !== row.kody_id
+							? [existing.kodyId]
+							: []),
+						...(existing && existing.name !== savedPackage.name
+							? [`kody:${existing.name}`]
+							: []),
+					],
+					// Package-app slug cache is keyed by name leaf, not package id /
+					// kody:@ refs. Include every retired redirect leaf (multi-hop
+					// renames) so a warm isolate cannot keep serving an older path
+					// after an intermediate slug is reclaimed.
+					packageAppSlugs: [
+						getPackageNameLeaf(savedPackage.name),
+						...(existing ? [getPackageNameLeaf(existing.name)] : []),
+						...retiredPackageAppSlugs,
+					],
+					sourceId: input.sourceId,
+				})
+				// Prefer a normalized source of truth (manifests) plus this KV cache of
+				// computed topic→package ids. Delete-then-recompute so a failed rewrite
+				// cannot leave wakes matching a pre-publish map (no TTL).
+				yield* Effect.gen(function* () {
+					yield* refreshPackageSubscriptionTopicMap({
+						env: input.env,
+						baseUrl: input.baseUrl,
+						userId: input.userId,
+					})
+				}).pipe(
+					Effect.catchCause((cause) =>
+						Effect.sync(() => {
+							const error = Cause.squash(cause)
 
-										console.warn(
-											'package-subscription-topic-map-refresh-failed',
-											{
-												userId: input.userId,
-												packageId: input.packageId,
-												action: 'publish',
-												error,
-											},
-										)
-									}),
-								),
-							)
-							return {
-								record: savedPackage,
-								manifest: loaded.manifest,
-								...(loadedFiles ? { files: loadedFiles } : {}),
-							}
+							console.warn('package-subscription-topic-map-refresh-failed', {
+								userId: input.userId,
+								packageId: input.packageId,
+								action: 'publish',
+								error,
+							})
 						}),
-					)
-				},
-			})
+					),
+				)
+				return {
+					record: savedPackage,
+					manifest: loaded.manifest,
+					...(loadedFiles ? { files: loadedFiles } : {}),
+				}
+			}),
+		})
 	}).pipe(
 		Effect.onExit(() =>
 			Effect.gen(function* () {
@@ -807,13 +795,13 @@ export const refreshSavedPackageProjection = Effect.fn(
 						// The publish is stored; a missed grant is repaired by
 						// adminCreatorAccessBackfill, so it must not fail the publish.
 						yield* grantCreatorAccess({
-								env: input.env,
-								orgId: input.userId,
-								creatorUserId: input.creatorUserId,
-								creatorProfileId: input.creatorProfileId ?? null,
-								audit: input.audit,
-								resources: createdPackageResources(input.packageId),
-							}).pipe(
+							env: input.env,
+							orgId: input.userId,
+							creatorUserId: input.creatorUserId,
+							creatorProfileId: input.creatorProfileId ?? null,
+							audit: input.audit,
+							resources: createdPackageResources(input.packageId),
+						}).pipe(
 							Effect.catchCause((cause) =>
 								((error: unknown) =>
 									Effect.sync(() => {
@@ -842,12 +830,12 @@ export const refreshSavedPackageProjection = Effect.fn(
 									sourceId: input.sourceId,
 								})).files
 							yield* reconcileFirstPublishedPackageAppProfile({
-									env: input.env,
-									baseUrl: input.baseUrl,
-									source: loaded.source,
-									files,
-									creatorUserId,
-								})
+								env: input.env,
+								baseUrl: input.baseUrl,
+								source: loaded.source,
+								files,
+								creatorUserId,
+							})
 						}
 					}
 				}
@@ -875,284 +863,277 @@ export const deleteSavedPackageProjection = Effect.fn(
 	// retry would then find no package to audit.
 	return yield* Effect.gen(function* () {
 		return yield* withAccountWriteLease({
-				db: input.env.APP_DB,
-				stableUserId: input.userId,
-				env: input.env,
-				write() {
-					return runEdge(
+			db: input.env.APP_DB,
+			stableUserId: input.userId,
+			env: input.env,
+			write: Effect.fnUntraced(function* () {
+				const savedPackage = yield* getSavedPackageById(input.env.APP_DB, {
+					userId: input.userId,
+					packageId: input.packageId,
+				})
+				const packageOwnedStorageIds = new Set<string>([
+					buildPackageStorageId(input.packageId),
+					input.packageId,
+				])
+				let packageJobRows: Array<{
+					id: string
+					name: string
+					storage_id?: string | null
+				}> = []
+				if (savedPackage) {
+					const jobs = jobsData(input.env)
+					const existingRows = yield* jobs.listJobsForUser({
+						userId: input.userId,
+					})
+					packageJobRows = existingRows.filter(
+						(row) => row.source_id === savedPackage.sourceId,
+					)
+					for (const row of packageJobRows) {
+						if (row.storage_id) {
+							packageOwnedStorageIds.add(row.storage_id)
+						}
+					}
+				}
+				yield* Effect.gen(function* () {
+					const inventoryIds = yield* listPackageOwnedStorageIdsFromInventory({
+						env: input.env,
+						userId: input.userId,
+						packageId: input.packageId,
+					})
+					for (const storageId of inventoryIds) {
+						packageOwnedStorageIds.add(storageId)
+					}
+				}).pipe(
+					Effect.catchCause((cause) =>
 						Effect.gen(function* () {
-							const savedPackage = yield* getSavedPackageById(
-								input.env.APP_DB,
-								{
-									userId: input.userId,
-									packageId: input.packageId,
-								},
-							)
-							const packageOwnedStorageIds = new Set<string>([
-								buildPackageStorageId(input.packageId),
-								input.packageId,
-							])
-							let packageJobRows: Array<{
-								id: string
-								name: string
-								storage_id?: string | null
-							}> = []
-							if (savedPackage) {
-								const jobs = jobsData(input.env)
-								const existingRows = yield* jobs.listJobsForUser({
-										userId: input.userId,
-									})
-								packageJobRows = existingRows.filter(
-									(row) => row.source_id === savedPackage.sourceId,
-								)
-								for (const row of packageJobRows) {
-									if (row.storage_id) {
-										packageOwnedStorageIds.add(row.storage_id)
-									}
-								}
-							}
-							yield* Effect.gen(function* () {
-								const inventoryIds =
-									yield* listPackageOwnedStorageIdsFromInventory({
-										env: input.env,
-										userId: input.userId,
-										packageId: input.packageId,
-									})
-								for (const storageId of inventoryIds) {
-									packageOwnedStorageIds.add(storageId)
-								}
-							}).pipe(
-								Effect.catchCause((cause) =>
-									Effect.gen(function* () {
-										const error = Cause.squash(cause)
+							const error = Cause.squash(cause)
 
-										console.warn(
-											JSON.stringify({
-												message: 'package storage inventory lookup failed',
-												userId: input.userId,
-												packageId: input.packageId,
-												error: getErrorMessage(error),
-											}),
-										)
-										// Fail closed: an incomplete inventory must not let delete proceed
-										// while inventory-only buckets stay uncleared.
-										return yield* Effect.fail(
-											new PackageStorageCleanupError([
-												`storage-inventory:${input.packageId}`,
-											]),
-										)
-									}),
-								),
+							console.warn(
+								JSON.stringify({
+									message: 'package storage inventory lookup failed',
+									userId: input.userId,
+									packageId: input.packageId,
+									error: getErrorMessage(error),
+								}),
 							)
-							// Clear owned buckets before irreversible source/job/listing work so a
-							// failed clear leaves a still-usable package (and package:<id> ACL).
-							const failedStorageIds: Array<string> = []
-							for (const storageId of packageOwnedStorageIds) {
-								const cleared = yield* clearPackageOwnedStorageBucket({
-									env: input.env,
-									userId: input.userId,
-									packageId: input.packageId,
-									storageId,
-								})
-								if (!cleared) failedStorageIds.push(storageId)
-							}
-							if (failedStorageIds.length > 0) {
-								return yield* Effect.fail(
-									new PackageStorageCleanupError(failedStorageIds),
-								)
-							}
-							if (savedPackage) {
-								const listing = yield* getCommunityListingByOwnerAndPackage(input.env.APP_DB, {
-											ownerUserId: input.userId,
-											packageId: input.packageId,
-										})
-								if (listing?.status === 'active') {
-									yield* unpublishCommunityListing({
-											env: input.env,
+							// Fail closed: an incomplete inventory must not let delete proceed
+							// while inventory-only buckets stay uncleared.
+							return yield* Effect.fail(
+								new PackageStorageCleanupError([
+									`storage-inventory:${input.packageId}`,
+								]),
+							)
+						}),
+					),
+				)
+				// Clear owned buckets before irreversible source/job/listing work so a
+				// failed clear leaves a still-usable package (and package:<id> ACL).
+				const failedStorageIds: Array<string> = []
+				for (const storageId of packageOwnedStorageIds) {
+					const cleared = yield* clearPackageOwnedStorageBucket({
+						env: input.env,
+						userId: input.userId,
+						packageId: input.packageId,
+						storageId,
+					})
+					if (!cleared) failedStorageIds.push(storageId)
+				}
+				if (failedStorageIds.length > 0) {
+					return yield* Effect.fail(
+						new PackageStorageCleanupError(failedStorageIds),
+					)
+				}
+				if (savedPackage) {
+					const listing = yield* getCommunityListingByOwnerAndPackage(
+						input.env.APP_DB,
+						{
+							ownerUserId: input.userId,
+							packageId: input.packageId,
+						},
+					)
+					if (listing?.status === 'active') {
+						yield* unpublishCommunityListing({
+							env: input.env,
+							userId: input.userId,
+							actorUserId: input.actorUserId ?? input.userId,
+							listingId: listing.id,
+						})
+					}
+				}
+				// Drop fork metadata before later cleanup so a later failure cannot
+				// leave "Fork outdated" on community listings after the package is
+				// gone. D1 triggers on saved_packages / entity_sources are the
+				// cascade backstop if a future path skips this call.
+				const deletedForks = yield* deleteCommunityForksForPackage(
+					input.env.APP_DB,
+					{
+						userId: input.userId,
+						packageId: input.packageId,
+						sourceId: savedPackage?.sourceId,
+					},
+				)
+				if (deletedForks > 0) {
+					invalidateCommunityPublicCache()
+				}
+				if (savedPackage) {
+					yield* cleanupArtifactReposForPackage({
+						env: input.env,
+						userId: input.userId,
+						sourceId: savedPackage.sourceId,
+					}).pipe(
+						Effect.catchCause((cause) =>
+							((error) =>
+								Effect.sync(() => {
+									console.warn(
+										JSON.stringify({
+											message: 'package artifact repo cleanup failed',
 											userId: input.userId,
-											actorUserId: input.actorUserId ?? input.userId,
-											listingId: listing.id,
-										})
-								}
-							}
-							// Drop fork metadata before later cleanup so a later failure cannot
-							// leave "Fork outdated" on community listings after the package is
-							// gone. D1 triggers on saved_packages / entity_sources are the
-							// cascade backstop if a future path skips this call.
-							const deletedForks = yield* deleteCommunityForksForPackage(input.env.APP_DB, {
-										userId: input.userId,
-										packageId: input.packageId,
-										sourceId: savedPackage?.sourceId,
-									})
-							if (deletedForks > 0) {
-								invalidateCommunityPublicCache()
-							}
-							if (savedPackage) {
-								yield* cleanupArtifactReposForPackage({
-										env: input.env,
-										userId: input.userId,
-										sourceId: savedPackage.sourceId,
-									}).pipe(
-									Effect.catchCause((cause) =>
-										((error) =>
-											Effect.sync(() => {
-												console.warn(
-													JSON.stringify({
-														message: 'package artifact repo cleanup failed',
-														userId: input.userId,
-														packageId: input.packageId,
-														sourceId: savedPackage.sourceId,
-														error: getErrorMessage(error),
-													}),
-												)
-											}))(Cause.squash(cause)),
-									),
-								)
-								yield* deleteEntitySource(input.env, {
-										id: savedPackage.sourceId,
-										userId: input.userId,
-									}).pipe(
-									Effect.catchCause((cause) =>
-										((error) =>
-											Effect.sync(() => {
-												console.warn(
-													JSON.stringify({
-														message: 'package entity source cleanup failed',
-														userId: input.userId,
-														packageId: input.packageId,
-														sourceId: savedPackage.sourceId,
-														error: getErrorMessage(error),
-													}),
-												)
-											}))(Cause.squash(cause)),
-									),
-								)
-								const jobs = jobsData(input.env)
-								for (const row of packageJobRows) {
-									yield* jobs.deleteJob({ userId: input.userId, jobId: row.id })
-									// Captured per job: a later failure must not lose these.
-									removed.jobs.push({ id: row.id, name: row.name })
-								}
-							}
-							const packageJobsRemoved = packageJobRows.length > 0
-							yield* deleteAllPackageScopedSecrets({
-									env: input.env,
-									userId: input.userId,
-									packageId: input.packageId,
-								})
-							yield* removeAllSecretApprovalsForPackage({
-									env: input.env,
-									userId: input.userId,
-									packageId: input.packageId,
-								})
-							const deleted = yield* deleteSavedPackage(input.env.APP_DB, {
+											packageId: input.packageId,
+											sourceId: savedPackage.sourceId,
+											error: getErrorMessage(error),
+										}),
+									)
+								}))(Cause.squash(cause)),
+						),
+					)
+					yield* deleteEntitySource(input.env, {
+						id: savedPackage.sourceId,
+						userId: input.userId,
+					}).pipe(
+						Effect.catchCause((cause) =>
+							((error) =>
+								Effect.sync(() => {
+									console.warn(
+										JSON.stringify({
+											message: 'package entity source cleanup failed',
+											userId: input.userId,
+											packageId: input.packageId,
+											sourceId: savedPackage.sourceId,
+											error: getErrorMessage(error),
+										}),
+									)
+								}))(Cause.squash(cause)),
+						),
+					)
+					const jobs = jobsData(input.env)
+					for (const row of packageJobRows) {
+						yield* jobs.deleteJob({ userId: input.userId, jobId: row.id })
+						// Captured per job: a later failure must not lose these.
+						removed.jobs.push({ id: row.id, name: row.name })
+					}
+				}
+				const packageJobsRemoved = packageJobRows.length > 0
+				yield* deleteAllPackageScopedSecrets({
+					env: input.env,
+					userId: input.userId,
+					packageId: input.packageId,
+				})
+				yield* removeAllSecretApprovalsForPackage({
+					env: input.env,
+					userId: input.userId,
+					packageId: input.packageId,
+				})
+				const deleted = yield* deleteSavedPackage(input.env.APP_DB, {
+					userId: input.userId,
+					packageId: input.packageId,
+				})
+				if (deleted && savedPackage) {
+					const prefix = `${input.packageId}:`
+					yield* d1('service.write.run', () =>
+						input.env.APP_DB.prepare(
+							`DELETE FROM package_app_rate_limits
+						 WHERE bucket_key >= ? AND bucket_key < ?`,
+						)
+							.bind(prefix, `${input.packageId};`)
+							.run(),
+					).pipe(Effect.mapError(outboundCause))
+					removed.package = { name: savedPackage.name }
+				}
+				yield* deleteCredentialMappingsForPackage({
+					db: input.env.APP_DB,
+					orgId: input.userId,
+					packageId: input.packageId,
+				})
+				// Capture retired leaves before deleting redirect rows so the
+				// package-app slug cache can be cleared for every path that still
+				// pointed here (not only the current name leaf).
+				const retiredPackageAppSlugs = savedPackage
+					? yield* listPackageSlugRedirects({
+							db: input.env.APP_DB,
+							userId: input.userId,
+							packageId: input.packageId,
+						})
+					: []
+				// Retired slugs only mean something while the package they point at
+				// exists; leaving them behind would hand a later package another
+				// package's redirect history.
+				yield* deletePackageSlugRedirects({
+					db: input.env.APP_DB,
+					userId: input.userId,
+					packageId: input.packageId,
+				})
+				yield* Effect.gen(function* () {
+					yield* removePackageSkillsIndexEntries({
+						env: input.env,
+						userId: input.userId,
+						packageId: input.packageId,
+					})
+				}).pipe(
+					Effect.catchCause((cause) =>
+						Effect.sync(() => {
+							const error = Cause.squash(cause)
+
+							logPackageSkillsProjectionError({
+								action: 'delete',
+								packageId: input.packageId,
+								error,
+							})
+						}),
+					),
+				)
+				yield* deleteSavedPackageVector(input.env, input.packageId)
+				invalidateInvokeContractFreshness({
+					userId: input.userId,
+					packageIdOrKodyIds: [
+						input.packageId,
+						...(savedPackage
+							? [savedPackage.kodyId, `kody:${savedPackage.name}`]
+							: []),
+					],
+					packageAppSlugs: [
+						...(savedPackage ? [getPackageNameLeaf(savedPackage.name)] : []),
+						...retiredPackageAppSlugs,
+					],
+					sourceId: savedPackage?.sourceId ?? null,
+				})
+				yield* Effect.gen(function* () {
+					yield* refreshPackageSubscriptionTopicMap({
+						env: input.env,
+						baseUrl: getAppBaseUrl({ env: input.env }),
+						userId: input.userId,
+					})
+				}).pipe(
+					Effect.catchCause((cause) =>
+						Effect.sync(() => {
+							const error = Cause.squash(cause)
+
+							console.warn('package-subscription-topic-map-refresh-failed', {
 								userId: input.userId,
 								packageId: input.packageId,
+								action: 'unpublish',
+								error,
 							})
-							if (deleted && savedPackage) {
-								const prefix = `${input.packageId}:`
-								yield* d1('service.write.run', () =>
-									input.env.APP_DB.prepare(
-										`DELETE FROM package_app_rate_limits
-						 WHERE bucket_key >= ? AND bucket_key < ?`,
-									)
-										.bind(prefix, `${input.packageId};`)
-										.run(),
-								).pipe(Effect.mapError(outboundCause))
-								removed.package = { name: savedPackage.name }
-							}
-							yield* deleteCredentialMappingsForPackage({
-									db: input.env.APP_DB,
-									orgId: input.userId,
-									packageId: input.packageId,
-								})
-							// Capture retired leaves before deleting redirect rows so the
-							// package-app slug cache can be cleared for every path that still
-							// pointed here (not only the current name leaf).
-							const retiredPackageAppSlugs = savedPackage
-								? yield* listPackageSlugRedirects({
-											db: input.env.APP_DB,
-											userId: input.userId,
-											packageId: input.packageId,
-										})
-								: []
-							// Retired slugs only mean something while the package they point at
-							// exists; leaving them behind would hand a later package another
-							// package's redirect history.
-							yield* deletePackageSlugRedirects({
-									db: input.env.APP_DB,
-									userId: input.userId,
-									packageId: input.packageId,
-								})
-							yield* Effect.gen(function* () {
-								yield* removePackageSkillsIndexEntries({
-									env: input.env,
-									userId: input.userId,
-									packageId: input.packageId,
-								})
-							}).pipe(
-								Effect.catchCause((cause) =>
-									Effect.sync(() => {
-										const error = Cause.squash(cause)
-
-										logPackageSkillsProjectionError({
-											action: 'delete',
-											packageId: input.packageId,
-											error,
-										})
-									}),
-								),
-							)
-							yield* deleteSavedPackageVector(input.env, input.packageId)
-							invalidateInvokeContractFreshness({
-								userId: input.userId,
-								packageIdOrKodyIds: [
-									input.packageId,
-									...(savedPackage
-										? [savedPackage.kodyId, `kody:${savedPackage.name}`]
-										: []),
-								],
-								packageAppSlugs: [
-									...(savedPackage
-										? [getPackageNameLeaf(savedPackage.name)]
-										: []),
-									...retiredPackageAppSlugs,
-								],
-								sourceId: savedPackage?.sourceId ?? null,
-							})
-							yield* Effect.gen(function* () {
-								yield* refreshPackageSubscriptionTopicMap({
-										env: input.env,
-										baseUrl: getAppBaseUrl({ env: input.env }),
-										userId: input.userId,
-									})
-							}).pipe(
-								Effect.catchCause((cause) =>
-									Effect.sync(() => {
-										const error = Cause.squash(cause)
-
-										console.warn(
-											'package-subscription-topic-map-refresh-failed',
-											{
-												userId: input.userId,
-												packageId: input.packageId,
-												action: 'unpublish',
-												error,
-											},
-										)
-									}),
-								),
-							)
-							if (packageJobsRemoved) {
-								yield* syncJobManagerAlarm({
-										env: input.env,
-										userId: input.userId,
-									})
-							}
 						}),
-					)
-				},
-			})
+					),
+				)
+				if (packageJobsRemoved) {
+					yield* syncJobManagerAlarm({
+						env: input.env,
+						userId: input.userId,
+					})
+				}
+			}),
+		})
 	}).pipe(
 		Effect.onExit(() =>
 			Effect.gen(function* () {
@@ -1166,11 +1147,11 @@ export const deleteSavedPackageProjection = Effect.fn(
 				}
 				for (const job of removed.jobs) {
 					yield* recordJobAudit(input.audit, {
-							orgId: input.userId,
-							jobId: job.id,
-							name: job.name,
-							action: jobAuditActions.deleted,
-						})
+						orgId: input.userId,
+						jobId: job.id,
+						name: job.name,
+						action: jobAuditActions.deleted,
+					})
 				}
 			}),
 		),

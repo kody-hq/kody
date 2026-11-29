@@ -69,18 +69,15 @@ export const handleDeviceCodeTokenRequest = Effect.fn(
 		}
 	}
 	if (row.status === 'consumed') {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'oauth',
-					action: 'device_token',
-					result: 'failure',
-					ip,
-					clientId,
-					reason: 'device_code_reused',
-				}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'oauth',
+			action: 'device_token',
+			result: 'failure',
+			ip,
+			clientId,
+			reason: 'device_code_reused',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return {
 			response: oauthErrorResponse(
 				'invalid_grant',

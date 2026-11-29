@@ -42,11 +42,7 @@ vi.mock('#worker/package-config-cleanup.ts', () => ({
 }))
 
 vi.mock('./vectorize.ts', () => ({
-	deleteSavedPackageVector: (...args: Array<unknown>) =>
-		Effect.tryPromise({
-			try: () => mockModule.deleteSavedPackageVector(...args),
-			catch: (cause) => cause,
-		}),
+	deleteSavedPackageVector: mockModule.deleteSavedPackageVector,
 	upsertSavedPackageVector: vi.fn(),
 }))
 
@@ -77,7 +73,7 @@ vi.mock('#worker/community/repo.ts', async (importOriginal) => {
 	const actual = (await importOriginal()) as Record<string, unknown>
 	return {
 		...actual,
-		getCommunityListingByOwnerAndPackage: vi.fn(async () => null),
+		getCommunityListingByOwnerAndPackage: vi.fn(() => Effect.succeed(null)),
 	}
 })
 
@@ -256,7 +252,7 @@ test('package delete removes community_forks so Fork outdated does not linger', 
 			'plaid',
 		),
 	]) {
-		await insertCommunityFork(db, fork)
+		await runEdge(insertCommunityFork(db, fork))
 	}
 
 	expect(
@@ -277,15 +273,15 @@ test('package delete removes community_forks so Fork outdated does not linger', 
 		packageId: 'package-live',
 	})
 
-	mockModule.cleanupArtifactReposForPackage.mockResolvedValue(0)
-	mockModule.deleteEntitySource.mockResolvedValue(true)
-	mockModule.listJobRowsByUserId.mockResolvedValue([])
+	mockModule.cleanupArtifactReposForPackage.mockReturnValue(Effect.succeed(0))
+	mockModule.deleteEntitySource.mockReturnValue(Effect.succeed(true))
+	mockModule.listJobRowsByUserId.mockReturnValue(Effect.succeed([]))
 	for (const cleanup of [
 		mockModule.deleteSavedPackageVector,
 		mockModule.deleteAllPackageScopedSecrets,
 		mockModule.removeAllSecretApprovalsForPackage,
 	]) {
-		cleanup.mockResolvedValue(undefined)
+		cleanup.mockReturnValue(Effect.void)
 	}
 
 	await runEdge(
@@ -334,14 +330,16 @@ test('package delete removes community_forks so Fork outdated does not linger', 
 		`INSERT INTO saved_packages (id, user_id, name, kody_id, description, source_id)
 		VALUES ('package-trigger', 'user-kent', '@kentcdodds/plaid-trigger', 'plaid-trigger', 'Trigger copy', 'source-trigger')`,
 	)
-	await insertCommunityFork(
-		db,
-		forkInput(
-			'fork-trigger-package',
-			'user-kent',
-			'package-trigger',
-			'source-trigger',
-			'plaid-trigger',
+	await runEdge(
+		insertCommunityFork(
+			db,
+			forkInput(
+				'fork-trigger-package',
+				'user-kent',
+				'package-trigger',
+				'source-trigger',
+				'plaid-trigger',
+			),
 		),
 	)
 	await run(`DELETE FROM saved_packages WHERE id = 'package-trigger'`)
@@ -351,14 +349,16 @@ test('package delete removes community_forks so Fork outdated does not linger', 
 		`INSERT INTO entity_sources (id, user_id, entity_kind, entity_id)
 		VALUES ('source-trigger-2', 'user-kent', 'package', 'package-gone')`,
 	)
-	await insertCommunityFork(
-		db,
-		forkInput(
-			'fork-trigger-source',
-			'user-kent',
-			'package-gone',
-			'source-trigger-2',
-			'plaid-source',
+	await runEdge(
+		insertCommunityFork(
+			db,
+			forkInput(
+				'fork-trigger-source',
+				'user-kent',
+				'package-gone',
+				'source-trigger-2',
+				'plaid-source',
+			),
 		),
 	)
 	await run(`DELETE FROM entity_sources WHERE id = 'source-trigger-2'`)

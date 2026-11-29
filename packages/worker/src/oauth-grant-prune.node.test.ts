@@ -1,11 +1,18 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
-import { expect, test, vi } from 'vitest'
+import * as Effect from 'effect/Effect'
+import { beforeEach, expect, test, vi } from 'vitest'
 import {
 	mcpOAuthMaxGrantsPerUserClient,
 	pruneUserClientOAuthGrants,
 	selectOAuthGrantsToPrune,
 } from '#worker/oauth-grant-prune.ts'
 import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
+
+beforeEach(() => {
+	logAuditEventSpy.mockReturnValue(
+		Effect.succeed({ persisted: false, failedSinks: [] }),
+	)
+})
 
 function grant(
 	id: string,

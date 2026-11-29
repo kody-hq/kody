@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import {
 	buildUserCreatedEvent,
@@ -13,8 +14,11 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/package-invocations/admin-package-subscriptions.ts', () => ({
-	dispatchAdminPackageSubscriptionEvent:
-		mocks.dispatchAdminPackageSubscriptionEvent,
+	dispatchAdminPackageSubscriptionEvent: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => mocks.dispatchAdminPackageSubscriptionEvent(...args),
+			catch: (cause) => cause,
+		}),
 }))
 
 const { dispatchUserLifecycleSubscriptionEvent } =

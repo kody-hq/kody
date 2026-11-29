@@ -43,12 +43,15 @@ vi.mock('./ledger.ts', () => ({
 
 vi.mock('#app/email/cloudflare-email.ts', () => ({
 	sendCloudflareEmail: (...args: Array<unknown>) =>
-		mocks.sendCloudflareEmail(...args),
+		Effect.tryPromise({
+			try: () => mocks.sendCloudflareEmail(...args),
+			catch: (cause) => cause,
+		}),
 }))
 
 vi.mock('#worker/audit-log.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof AuditLog>()
-	return { ...actual, logAuditEvent: vi.fn() }
+	return { ...actual, logAuditEvent: vi.fn(() => Effect.void) }
 })
 
 const {
@@ -97,7 +100,7 @@ function item(
 
 async function createEnv() {
 	const db = createD1FromSqlite(new DatabaseSync(':memory:'))
-	await ensureOrgsTestSchema(db)
+	await runEdge(ensureOrgsTestSchema(db))
 	await db
 		.prepare(
 			`CREATE TABLE users (
@@ -509,16 +512,18 @@ test('the admin capability defaults to a dry run and reports bad input as a call
 			},
 		}),
 	}
-	const preview = await adminPackageCodemodOwnerNoticeCapability.handler(
-		args,
-		ctx as never,
+	const preview = await runEdge(
+		adminPackageCodemodOwnerNoticeCapability.handler(args, ctx as never),
 	)
 	expect(preview.dryRun).toBe(true)
 	expect(mocks.sendCloudflareEmail).not.toHaveBeenCalled()
 
-	const error = await adminPackageCodemodOwnerNoticeCapability
-		.handler({ ...args, runId: 'missing-run' }, ctx as never)
-		.catch((caught: unknown) => caught)
+	const error = await runEdge(
+		adminPackageCodemodOwnerNoticeCapability.handler(
+			{ ...args, runId: 'missing-run' },
+			ctx as never,
+		),
+	).catch((caught: unknown) => caught)
 	expect(isMcpCallerError(error)).toBe(true)
 })
 

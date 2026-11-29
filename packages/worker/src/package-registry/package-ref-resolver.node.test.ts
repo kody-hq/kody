@@ -133,13 +133,15 @@ test('resolveSavedPackageRef follows slug redirects only when asked and never pa
 	const { db, sqlite, insertPackage, renamePackage } = createDb()
 	insertPackage({ id: notesId, userId: ownerId, name: '@owner/notes' })
 	renamePackage(notesId, '@owner/journal')
-	await retirePackageSlug({
-		db,
-		userId: ownerId,
-		packageId: notesId,
-		oldSlug: 'notes',
-		newSlug: 'journal',
-	})
+	await runEdge(
+		retirePackageSlug({
+			db,
+			userId: ownerId,
+			packageId: notesId,
+			oldSlug: 'notes',
+			newSlug: 'journal',
+		}),
+	)
 
 	await expect(idOf(db, { userId: ownerId, ref: 'notes' })).resolves.toBeNull()
 	for (const ref of ['notes', '@owner/notes']) {

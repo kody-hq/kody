@@ -1,4 +1,6 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
+import { logAuditEventSpy } from '#worker/test-support/audit-log-spy.ts'
 import type { DatabaseSync } from 'node:sqlite'
 import {
 	createOauthPendingSignupCookie,
@@ -12,7 +14,7 @@ import {
 	getCookiePair,
 	testCookieSecret,
 } from '#worker/test-support/auth-provider-harness.ts'
-import { beforeAll, expect, test } from 'vitest'
+import { beforeAll, beforeEach, expect, test } from 'vitest'
 import {
 	checkWebsiteUsernameAvailability,
 	usernameAvailabilityRateLimitConfig,
@@ -24,6 +26,12 @@ beforeAll(() => {
 	setOauthPendingSignupSecret(testCookieSecret)
 })
 
+beforeEach(() => {
+	logAuditEventSpy.mockReturnValue(
+		Effect.succeed({ persisted: false, failedSinks: [] }),
+	)
+})
+
 async function pendingCookie(input: {
 	csrf?: string
 	email?: string
@@ -32,48 +40,54 @@ async function pendingCookie(input: {
 	issuedAt?: number
 	providerUserId?: string
 }) {
-	return createOauthPendingSignupCookie(
-		{
-			provider: 'github',
-			providerUserId: input.providerUserId ?? 'pending-1',
-			email: input.email ?? 'pending@example.com',
-			providerUsername: 'pending-gh',
-			displayName: 'Pending User',
-			suggestedUsername: input.suggestedUsername ?? 'pending-gh',
-			redirectTo: input.redirectTo ?? null,
-			csrf: input.csrf ?? 'csrf-token-value',
-			accessToken: null,
-			issuedAt: input.issuedAt ?? Date.now(),
-		},
-		false,
+	return runEdge(
+		createOauthPendingSignupCookie(
+			{
+				provider: 'github',
+				providerUserId: input.providerUserId ?? 'pending-1',
+				email: input.email ?? 'pending@example.com',
+				providerUsername: 'pending-gh',
+				displayName: 'Pending User',
+				suggestedUsername: input.suggestedUsername ?? 'pending-gh',
+				redirectTo: input.redirectTo ?? null,
+				csrf: input.csrf ?? 'csrf-token-value',
+				accessToken: null,
+				issuedAt: input.issuedAt ?? Date.now(),
+			},
+			false,
+		),
 	)
 }
 
 test('pending signup cookie encrypts provider access tokens at rest', async () => {
 	const plaintextToken = 'discord-access-token-plaintext'
-	const cookie = await createOauthPendingSignupCookie(
-		{
-			provider: 'discord',
-			providerUserId: 'discord-user-1',
-			email: 'discord@example.com',
-			providerUsername: 'discord-user',
-			displayName: 'Discord User',
-			suggestedUsername: 'discord-user',
-			redirectTo: null,
-			csrf: 'csrf-discord',
-			accessToken: plaintextToken,
-			issuedAt: Date.now(),
-		},
-		false,
+	const cookie = await runEdge(
+		createOauthPendingSignupCookie(
+			{
+				provider: 'discord',
+				providerUserId: 'discord-user-1',
+				email: 'discord@example.com',
+				providerUsername: 'discord-user',
+				displayName: 'Discord User',
+				suggestedUsername: 'discord-user',
+				redirectTo: null,
+				csrf: 'csrf-discord',
+				accessToken: plaintextToken,
+				issuedAt: Date.now(),
+			},
+			false,
+		),
 	)
 	const pair = getCookiePair(cookie)
 	expect(pair).not.toContain(plaintextToken)
 	expect(decodeURIComponent(pair)).not.toContain(plaintextToken)
 
-	const pending = await readOauthPendingSignup(
-		new Request('http://example.com/signup/choose-username', {
-			headers: { Cookie: pair },
-		}),
+	const pending = await runEdge(
+		readOauthPendingSignup(
+			new Request('http://example.com/signup/choose-username', {
+				headers: { Cookie: pair },
+			}),
+		),
 	)
 	expect(pending).toMatchObject({
 		provider: 'discord',
@@ -88,7 +102,7 @@ test('readOauthPendingSignup rejects tampered and expired cookies', async () => 
 	const request = new Request('http://example.com/signup/choose-username', {
 		headers: { Cookie: pair },
 	})
-	expect(await readOauthPendingSignup(request)).toMatchObject({
+	expect(await runEdge(readOauthPendingSignup(request))).toMatchObject({
 		email: 'pending@example.com',
 		csrf: 'csrf-token-value',
 	})
@@ -97,10 +111,12 @@ test('readOauthPendingSignup rejects tampered and expired cookies', async () => 
 		issuedAt: Date.now() - 11 * 60 * 1000,
 	})
 	expect(
-		await readOauthPendingSignup(
-			new Request('http://example.com/x', {
-				headers: { Cookie: getCookiePair(expired) },
-			}),
+		await runEdge(
+			readOauthPendingSignup(
+				new Request('http://example.com/x', {
+					headers: { Cookie: getCookiePair(expired) },
+				}),
+			),
 		),
 	).toBeNull()
 
@@ -109,10 +125,12 @@ test('readOauthPendingSignup rejects tampered and expired cookies', async () => 
 	expect(value && value.length > 8).toBe(true)
 	const tampered = `${name}=${value!.slice(0, -8)}`
 	expect(
-		await readOauthPendingSignup(
-			new Request('http://example.com/x', {
-				headers: { Cookie: tampered },
-			}),
+		await runEdge(
+			readOauthPendingSignup(
+				new Request('http://example.com/x', {
+					headers: { Cookie: tampered },
+				}),
+			),
 		),
 	).toBeNull()
 })

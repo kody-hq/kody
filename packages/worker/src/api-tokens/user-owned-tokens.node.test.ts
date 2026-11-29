@@ -66,16 +66,20 @@ test('user-owned token org resolution: member, ex-member denied, grant-only', as
 	const { db } = createDb()
 	const ada = testStableUserIdFromEmail('ada@example.com')
 	const gus = testStableUserIdFromEmail('gus@example.com')
-	await provisionPersonalOrg(db, {
-		stableUserId: ada,
-		username: 'ada',
-		createdAt: start.toISOString(),
-	})
-	await provisionPersonalOrg(db, {
-		stableUserId: gus,
-		username: 'gus',
-		createdAt: start.toISOString(),
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: ada,
+			username: 'ada',
+			createdAt: start.toISOString(),
+		}),
+	)
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: gus,
+			username: 'gus',
+			createdAt: start.toISOString(),
+		}),
+	)
 
 	// Ada is a member of Gus's personal org (treated as a "team" for the test).
 	await db
@@ -86,19 +90,23 @@ test('user-owned token org resolution: member, ex-member denied, grant-only', as
 		.bind(gus, ada, start.toISOString())
 		.run()
 
-	const asMember = await resolveOrgBindingForUserOwnedToken({
-		db,
-		userId: ada,
-		orgHint: 'gus',
-	})
+	const asMember = await runEdge(
+		resolveOrgBindingForUserOwnedToken({
+			db,
+			userId: ada,
+			orgHint: 'gus',
+		}),
+	)
 	expect(asMember?.org.id).toBe(gus)
 	expect(asMember?.role).toBe('member')
 
-	const personal = await resolveOrgBindingForUserOwnedToken({
-		db,
-		userId: ada,
-		orgHint: null,
-	})
+	const personal = await runEdge(
+		resolveOrgBindingForUserOwnedToken({
+			db,
+			userId: ada,
+			orgHint: null,
+		}),
+	)
 	expect(personal?.org.id).toBe(ada)
 	expect(personal?.role).toBe('owner')
 
@@ -110,11 +118,13 @@ test('user-owned token org resolution: member, ex-member denied, grant-only', as
 		.bind(start.toISOString(), gus, ada)
 		.run()
 	expect(
-		await resolveOrgBindingForUserOwnedToken({
-			db,
-			userId: ada,
-			orgHint: 'gus',
-		}),
+		await runEdge(
+			resolveOrgBindingForUserOwnedToken({
+				db,
+				userId: ada,
+				orgHint: 'gus',
+			}),
+		),
 	).toBeNull()
 
 	// Grant-only: Ada gets a live package grant in Gus's org without membership.
@@ -128,11 +138,13 @@ test('user-owned token org resolution: member, ex-member denied, grant-only', as
 		.bind('grant-1', gus, ada, gus, start.toISOString(), start.toISOString())
 		.run()
 
-	const grantOnly = await resolveOrgBindingForUserOwnedToken({
-		db,
-		userId: ada,
-		orgHint: 'gus',
-	})
+	const grantOnly = await runEdge(
+		resolveOrgBindingForUserOwnedToken({
+			db,
+			userId: ada,
+			orgHint: 'gus',
+		}),
+	)
 	expect(grantOnly?.org.id).toBe(gus)
 	expect(grantOnly?.role).toBeNull()
 })
@@ -149,11 +161,13 @@ test('new CLI bootstrap redeem mints user-owned tokens; org-bound codes stay org
 		)
 		.bind(userId)
 		.run()
-	await provisionPersonalOrg(db, {
-		stableUserId: userId,
-		username: 'boot',
-		createdAt: start.toISOString(),
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId: userId,
+			username: 'boot',
+			createdAt: start.toISOString(),
+		}),
+	)
 	const minted = await runEdge(
 		mintCliCredentialBootstrap({
 			db,

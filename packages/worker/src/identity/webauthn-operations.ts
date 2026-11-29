@@ -99,13 +99,13 @@ export const webauthnRegistrationOptions = Effect.fn(
 		{
 			headers: {
 				'Set-Cookie': yield* createWebAuthnChallengeCookie(
-							{
-								challenge: options.challenge,
-								webauthnUserId: options.user.id,
-								stableUserId: user.mcpUser.userId,
-							},
-							secure,
-						),
+					{
+						challenge: options.challenge,
+						webauthnUserId: options.user.id,
+						stableUserId: user.mcpUser.userId,
+					},
+					secure,
+				),
 			},
 		},
 	)
@@ -181,19 +181,16 @@ export const webauthnRegistrationVerify = Effect.fn(
 				? Effect.failCause(cause2)
 				: Effect.gen(function* () {
 						const error = Cause.squash(cause2)
-						yield* Effect.forkDetach(
-							logAuditEvent({
-										db: auditDatabaseFromEnv(env),
-										category: 'account',
-										action: 'passkey_register',
-										result: 'failure',
-										email: user.email,
-										ip: requestIp,
-										path: url.pathname,
-										reason: 'verification_error',
-									}),
-							{ startImmediately: true },
-						)
+						yield* logAuditEvent({
+							db: auditDatabaseFromEnv(env),
+							category: 'account',
+							action: 'passkey_register',
+							result: 'failure',
+							email: user.email,
+							ip: requestIp,
+							path: url.pathname,
+							reason: 'verification_error',
+						}).pipe(Effect.forkDetach({ startImmediately: true }))
 						console.warn('Passkey registration verification failed:', error)
 						return {
 							value: authOperationResult(
@@ -228,34 +225,31 @@ export const webauthnRegistrationVerify = Effect.fn(
 	}
 
 	yield* createPasskey(env.APP_DB, {
-				id: credential.id,
-				aaguid,
-				publicKey: isoBase64URL.fromBuffer(credential.publicKey),
-				userId: user.userId,
-				webauthnUserId,
-				counter: credential.counter,
-				deviceType: credentialDeviceType,
-				backedUp: credentialBackedUp,
-				transports: credential.transports?.join(',') ?? null,
-				name: buildDefaultPasskeyName({
-					aaguid,
-					deviceType: credentialDeviceType,
-					userAgent: request.headers.get('user-agent'),
-				}),
-			})
+		id: credential.id,
+		aaguid,
+		publicKey: isoBase64URL.fromBuffer(credential.publicKey),
+		userId: user.userId,
+		webauthnUserId,
+		counter: credential.counter,
+		deviceType: credentialDeviceType,
+		backedUp: credentialBackedUp,
+		transports: credential.transports?.join(',') ?? null,
+		name: buildDefaultPasskeyName({
+			aaguid,
+			deviceType: credentialDeviceType,
+			userAgent: request.headers.get('user-agent'),
+		}),
+	})
 
-	yield* Effect.forkDetach(
-		logAuditEvent({
-				db: auditDatabaseFromEnv(env),
-				category: 'account',
-				action: 'passkey_register',
-				result: 'success',
-				email: user.email,
-				ip: requestIp,
-				path: url.pathname,
-			}),
-		{ startImmediately: true },
-	)
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'account',
+		action: 'passkey_register',
+		result: 'success',
+		email: user.email,
+		ip: requestIp,
+		path: url.pathname,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	return authOperationResult(
 		{ ok: true },
 		{ headers: { 'Set-Cookie': clearChallengeCookie } },
@@ -293,9 +287,9 @@ export const webauthnAuthenticationOptions = Effect.fn(
 		{
 			headers: {
 				'Set-Cookie': yield* createWebAuthnChallengeCookie(
-							{ challenge: options.challenge },
-							secure,
-						),
+					{ challenge: options.challenge },
+					secure,
+				),
 			},
 		},
 	)
@@ -342,18 +336,15 @@ export const webauthnAuthenticationVerify = Effect.fn(
 
 	const passkey = yield* findPasskeyById(env.APP_DB, response.id)
 	if (!passkey) {
-		yield* Effect.forkDetach(
-			logAuditEvent({
-						db: auditDatabaseFromEnv(env),
-						category: 'auth',
-						action: 'passkey_login',
-						result: 'failure',
-						ip: requestIp,
-						path: url.pathname,
-						reason: 'unknown_passkey',
-					}),
-			{ startImmediately: true },
-		)
+		yield* logAuditEvent({
+			db: auditDatabaseFromEnv(env),
+			category: 'auth',
+			action: 'passkey_login',
+			result: 'failure',
+			ip: requestIp,
+			path: url.pathname,
+			reason: 'unknown_passkey',
+		}).pipe(Effect.forkDetach({ startImmediately: true }))
 		return authOperationResult(
 			{ ok: false, error: 'Passkey not recognized.' },
 			{ status: 401, headers: { 'Set-Cookie': clearChallengeCookie } },
@@ -385,18 +376,15 @@ export const webauthnAuthenticationVerify = Effect.fn(
 				? Effect.failCause(cause4)
 				: Effect.gen(function* () {
 						const error = Cause.squash(cause4)
-						yield* Effect.forkDetach(
-							logAuditEvent({
-										db: auditDatabaseFromEnv(env),
-										category: 'auth',
-										action: 'passkey_login',
-										result: 'failure',
-										ip: requestIp,
-										path: url.pathname,
-										reason: 'verification_error',
-									}),
-							{ startImmediately: true },
-						)
+						yield* logAuditEvent({
+							db: auditDatabaseFromEnv(env),
+							category: 'auth',
+							action: 'passkey_login',
+							result: 'failure',
+							ip: requestIp,
+							path: url.pathname,
+							reason: 'verification_error',
+						}).pipe(Effect.forkDetach({ startImmediately: true }))
 						console.warn('Passkey authentication verification failed:', error)
 						return {
 							value: authOperationResult(
@@ -420,10 +408,10 @@ export const webauthnAuthenticationVerify = Effect.fn(
 	}
 
 	yield* updatePasskeyCounter(
-				env.APP_DB,
-				passkey.id,
-				verification.authenticationInfo.newCounter,
-			)
+		env.APP_DB,
+		passkey.id,
+		verification.authenticationInfo.newCounter,
+	)
 
 	const userRecord = yield* outbound(
 		'webauthn-operations.webauthnAuthenticationVerify.findOne',
@@ -475,33 +463,30 @@ export const webauthnAuthenticationVerify = Effect.fn(
 	headers.append(
 		'Set-Cookie',
 		yield* createAuthCookie(
-					{
-						stableUserId,
-						email: userRecord.email,
-						rememberMe,
-					},
-					secure,
-				),
+			{
+				stableUserId,
+				email: userRecord.email,
+				rememberMe,
+			},
+			secure,
+		),
 	)
 	yield* touchLastActiveAt(env.APP_DB, {
 		stableUserId,
 	})
 	yield* reconcileSignupWelcomeCreditsIfPending({
-				db: env.APP_DB,
-				userId: personalOrgIdFromUserRow(userRecord),
-			})
-	yield* Effect.forkDetach(
-		logAuditEvent({
-					db: auditDatabaseFromEnv(env),
-					category: 'auth',
-					action: 'passkey_login',
-					result: 'success',
-					email: userRecord.email,
-					ip: requestIp,
-					path: url.pathname,
-				}),
-		{ startImmediately: true },
-	)
+		db: env.APP_DB,
+		userId: personalOrgIdFromUserRow(userRecord),
+	})
+	yield* logAuditEvent({
+		db: auditDatabaseFromEnv(env),
+		category: 'auth',
+		action: 'passkey_login',
+		result: 'success',
+		email: userRecord.email,
+		ip: requestIp,
+		path: url.pathname,
+	}).pipe(Effect.forkDetach({ startImmediately: true }))
 	return authOperationResult(
 		{ ok: true },
 		{

@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import * as Sentry from '@sentry/cloudflare'
 import {
@@ -49,16 +50,21 @@ vi.mock('../start/server.ts', async () => {
 	const { handleOAuthAuthorizePost } =
 		await import('../start/server/oauth-protocol.ts')
 	return {
-		renderNativeDocument: async (request: Request, bindings: Env) => {
+		renderNativeDocument: Effect.fnUntraced(function* (
+			request: Request,
+			bindings: Env,
+		) {
 			if (
 				new URL(request.url).pathname !== '/oauth/authorize' ||
 				request.method !== 'POST'
 			)
-				throw new Error(
-					`Unexpected native request: ${request.method} ${request.url}`,
+				return yield* Effect.fail(
+					new Error(
+						`Unexpected native request: ${request.method} ${request.url}`,
+					),
 				)
-			return handleOAuthAuthorizePost(request, bindings)
-		},
+			return yield* handleOAuthAuthorizePost(request, bindings)
+		}),
 	}
 })
 vi.mock('@tanstack/react-start/server', () => ({ setResponseStatus: vi.fn() }))
@@ -205,7 +211,7 @@ async function createDatabase(
 		writes?: Array<{ query: string; bound: Array<unknown> }>
 	} = {},
 ) {
-	const passwordHash = await createPasswordHash(password)
+	const passwordHash = await runEdge(createPasswordHash(password))
 	const email = 'user@example.com'
 	const stableUserId = testStableUserIdFromEmail(email)
 	const emailVerifiedAt =
@@ -360,10 +366,15 @@ async function workerFetch(
 	request: Request,
 	workerEnv: Env = env,
 ): Promise<Response> {
-	const handleFetch = originWorkerHandler.fetch
+	const handleFetch =
+		'fetch' in originWorkerHandler ? originWorkerHandler.fetch : undefined
 	if (!handleFetch) throw new Error('Expected the origin fetch handler.')
 	const ctx = createExecutionContext()
-	const response = await handleFetch(request, workerEnv, ctx)
+	const response = await handleFetch(
+		request as Parameters<typeof handleFetch>[0],
+		workerEnv,
+		ctx,
+	)
 	await waitOnExecutionContext(ctx)
 	return response
 }
@@ -390,10 +401,12 @@ async function createSha256Hex(value: string) {
 }
 
 async function seedWorkerUser(email: string) {
-	await ensureUsersTestSchema({
-		db: env.APP_DB,
-		columns: ['email_verified_at'],
-	})
+	await runEdge(
+		ensureUsersTestSchema({
+			db: env.APP_DB,
+			columns: ['email_verified_at'],
+		}),
+	)
 	// Session approval resolves the cookie through resolveRequestAuth, which
 	// loads roles alongside the users row.
 	await ensureRbacTestSchema(env.APP_DB)
@@ -418,7 +431,7 @@ async function seedWorkerUser(email: string) {
 		db: env.APP_DB,
 		email,
 		username: `user-${crypto.randomUUID().slice(0, 8)}`,
-		passwordHash: await createPasswordHash('password123'),
+		passwordHash: await runEdge(createPasswordHash('password123')),
 	})
 }
 
@@ -450,13 +463,15 @@ async function sessionCookie(
 	stableUserEmail = email,
 ) {
 	setAuthSessionSecret(cookieSecret)
-	return createAuthCookie(
-		{
-			stableUserId: testStableUserIdFromEmail(stableUserEmail),
-			email,
-			rememberMe: false,
-		},
-		false,
+	return runEdge(
+		createAuthCookie(
+			{
+				stableUserId: testStableUserIdFromEmail(stableUserEmail),
+				email,
+				rememberMe: false,
+			},
+			false,
+		),
 	)
 }
 
@@ -886,10 +901,12 @@ test('session approval uses stable user id when cookie email is stale', async ()
 	})
 	expect(refreshedCookie).toContain('kody_session=')
 	await expect(
-		readAuthSessionResult(
-			new Request('https://example.com', {
-				headers: { Cookie: getCookiePair(refreshedCookie ?? '') },
-			}),
+		runEdge(
+			readAuthSessionResult(
+				new Request('https://example.com', {
+					headers: { Cookie: getCookiePair(refreshedCookie ?? '') },
+				}),
+			),
 		),
 	).resolves.toMatchObject({
 		session: {
@@ -982,14 +999,16 @@ test.for([
 		)
 		const helpers = createHelpers({ completeAuthorization })
 		setAuthSessionSecret(cookieSecret)
-		const cookie = await createAuthCookie(
-			{
-				stableUserId: testStableUserIdFromEmail('user@example.com'),
-				email: 'user@example.com',
-				rememberMe: false,
-			},
-			false,
-			Date.now() - issuedAgoMs,
+		const cookie = await runEdge(
+			createAuthCookie(
+				{
+					stableUserId: testStableUserIdFromEmail('user@example.com'),
+					email: 'user@example.com',
+					rememberMe: false,
+				},
+				false,
+				Date.now() - issuedAgoMs,
+			),
 		)
 		const passwordChangedAt = passwordChanged ? new Date().toISOString() : null
 		const caseEnv = async () =>

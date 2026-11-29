@@ -1,5 +1,6 @@
 import * as Effect from 'effect/Effect'
 import * as Result from 'effect/Result'
+// effect-migration: needs packages/worker/src/module-source.ts:loadModuleSourceParser lift the lazy parser import into Effect before passing it to the Effect-backed isolate cache
 import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
 import {
 	packageSpecifierPrefix,

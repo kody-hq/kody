@@ -48,11 +48,13 @@ test('generated usernames suffix taken claimable bases and redraw reserved bases
 test('isUsernameClaimedInIdentity allows reclaiming own retired handle and org slug', async () => {
 	const { db } = createMigratedDb()
 	const stableUserId = testStableUserIdFromEmail('reclaim@example.com')
-	await provisionPersonalOrg(db, {
-		stableUserId,
-		username: 'oldname',
-		createdAt: '2026-01-01T00:00:00.000Z',
-	})
+	await runEdge(
+		provisionPersonalOrg(db, {
+			stableUserId,
+			username: 'oldname',
+			createdAt: '2026-01-01T00:00:00.000Z',
+		}),
+	)
 	await db
 		.prepare(
 			`INSERT INTO users (username, email, stable_user_id, password_hash, created_at, updated_at)
