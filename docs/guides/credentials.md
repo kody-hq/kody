@@ -20,12 +20,13 @@ OAuth connection, an MCP server, a webhook URL, a username and password, or a
 signing key. Credentials belong to an org (or to you, as personal credentials)
 and show up together on your org's **Credentials** page.
 
-One rule holds for every kind: **a credential's value never enters package code
-or your code.** Code names a credential. Kody puts the value into the outgoing
-request at the network boundary, only for the hosts that credential allows, and
-only over HTTPS. Agents, packages, logs, and tool output never see it. The one
-thing code can get back is a signature from a signing credential: a token
-derived from the key, never the key. Treat it like any other bearer token.
+Code names a credential and requests an operation rather than reading the stored
+value. For a fetch, the gateway fills the outgoing request; see
+[Requests with credentials](#requests-with-credentials) for host checks and the
+limits of echo redaction. A
+[signing credential](../../packages/worker/src/credentials/credential-client.ts)
+returns a signature, not the key. Treat a signed bearer token like any other
+bearer token.
 
 > [!WATCH] https://www.youtube.com/watch?v=YlbJd-amFoQ Watch: Kody packages and
 > credentials: declare, map, and lock
@@ -95,24 +96,23 @@ references.
   wildcards, ports, or paths. An OAuth connection always keeps its API base and
   token hosts; a connection to a built-in app keeps the hosts Kody sets for it.
   Each change is recorded in the org audit log. Agents cannot edit hosts.
-- If the remote service echoes the value back, the gateway replaces it with
-  `[REDACTED SECRET]` before your code reads the response. A value of 12 or more
-  characters with at least 5 distinct characters is redacted wherever it
-  appears. A shorter or repetitive value (a PIN, say) is redacted only where it
-  stands alone: a whole header, query, or form value, a word, or a header or URL
-  path segment. In a JSON body it is redacted only inside strings. It is left
-  alone inside longer text such as ids, timestamps, numbers, and body paths, so
-  redaction cannot corrupt JSON. The response then carries an
-  `x-kody-secret-redaction-warning` header, and sandboxed runs write that
-  warning to the run log.
-- Run output (returned results and logs) follows the same rule for a secret
-  value the run holds in the clear: a short or repetitive value is redacted only
-  where it stands alone, and only inside strings when the output is JSON text,
-  so ids, numbers, and timestamps stay intact. The run log then ends with a
-  warning that says so. Error messages are redacted wherever the value appears.
-- Request bodies of any size are filled as they stream; a body is never sent
-  empty. If the gateway would forward a non-empty body with no bytes, the fetch
-  fails with an error naming the body size instead.
+- The gateway
+  [redacts echoed credential values](../../packages/worker/src/mcp/secrets/echo-redaction.node.test.ts)
+  in the response. A value with at least 12 characters and 5 distinct characters
+  is eligible for substring redaction. For a shorter or repetitive value, the
+  gateway matches standalone occurrences and leaves embedded occurrences (such
+  as digits within an ID) intact. For a full JSON body it matches these weak
+  values inside strings, not JSON numbers. A response to a request filled with a
+  weak value carries an `x-kody-secret-redaction-warning` header, which
+  sandboxed runs copy to the log.
+- [Run output redaction](../../packages/worker/src/mcp/secrets/execution-secret-redactor.node.test.ts)
+  applies to values tracked by the run. It matches standalone weak values in
+  results and logs, including inside strings in JSON text. It warns when
+  standalone matching leaves an occurrence intact. In errors it masks tracked
+  values even inside longer text.
+- If filling a non-empty streamed request body would leave no bytes, the
+  [gateway fails the fetch](../../packages/worker/src/mcp/secrets/placeholder-stream-fill.node.test.ts)
+  with an error naming the body size instead of forwarding an empty body.
 - `{{integration-token:name}}` works the same way for an OAuth connection, on
   the integration's own hosts.
 
@@ -330,11 +330,12 @@ Declare `kind` only when the package needs a specific shape:
 - Write these slots by hand for a package that builds names at run time from
   `account` or `secretName` parameters, such as
   `` `{{secret:${name}|scope=user}}` ``. Publish checks that each slot has a
-  description and a valid `prefix`, and that every name the source can build
-  (its literal default and its `<name>-<account>` convention) matches a slot key
-  or a prefix slot. A name a caller passes in is checked when it is used: an
-  undeclared name is refused. Callers keep passing `account` or `secretName`;
-  nothing has to move to `credential('key')`.
+  description and a valid `prefix`, and that the static scanner's
+  [recognized names and conventions](../../packages/worker/src/credentials/credential-stamp.node.test.ts)
+  match an exact or prefix slot. At run time a package subject to credential
+  declaration enforcement
+  [cannot use a name outside its slots](../../packages/worker/src/credentials/credential-need-enforcement.node.test.ts).
+  Callers can keep passing `account` or `secretName`.
 - Needs have no hosts or inject fields (those belong to the credential). An
   optional `placement` on a need is the reviewable default for package-scope
   secrets that need inserts as that name (Connect / `secretSet` when no row
@@ -423,8 +424,10 @@ credential id and a new `name`:
 The credential keeps its id, so grants, package credential mappings, trigger
 overrides, `--credential key=id:<credential id>` picks, read history, and audit
 history stay attached. OAuth tokens and MCP OAuth state carry over; nothing
-needs reconnecting. A rename needs Write on the credential and is recorded as
-`credential.renamed` in the audit log.
+needs reconnecting. The
+[`credentialUpdate` handler](../../packages/worker/src/mcp/capabilities/secrets/credential-update.ts)
+requires Write on the credential and records the rename as `credential.renamed`
+in the audit log.
 
 Rules for the new name:
 
@@ -433,8 +436,9 @@ Rules for the new name:
   to 100, not starting or ending with a hyphen. The `kody-sealed.` prefix is
   reserved.
 - MCP servers: lowercase letters, numbers, and dashes, up to 64.
-- OAuth connections and MCP servers share one namespace in the org, so a name
-  either already uses is refused.
+- OAuth connections and MCP servers
+  [share one namespace in the org](../../packages/worker/src/credentials/credential-rename.node.test.ts),
+  so a name either already uses is refused.
 
 References by name do not follow, and there is no alias for the old name:
 `{{secret:<old name>}}` and `{{integration-token:<old name>}}` placeholders,
@@ -443,9 +447,11 @@ credential fail until you update them. Pick by id
 (`--credential key=id:<credential id>`) in scripts so a rename, or a new
 credential that later takes the old name, never changes what they resolve to.
 
-Vault bindings cannot be renamed: their name is the provider id that the
-provider package declares (`kody.secretProvider.id`), which is also the
-`{{secret/<provider>:ref}}` prefix.
+Vault bindings
+[cannot be renamed](../../packages/worker/src/credentials/credential-rename.node.test.ts):
+their name is the provider id that the provider package declares
+(`kody.secretProvider.id`), which is also the `{{secret/<provider>:ref}}`
+prefix.
 
 ## Each kind through `credential()`
 

@@ -331,11 +331,14 @@ published by someone else) can come from a pinned https URL instead:
 ```
 
 Code imports it like a repo file: `import engine from './vendor/engine.wasm'`.
-Publish fetches the URL once (no credentials, public hosts only, 15 second
-timeout, 16 MiB cap), checks the bytes against `sha256`, and stores them; later
-publishes with the same `sha256` reuse the stored copy. The path must not also
-exist in the repo. `target` is `"server"` (the default), `"client"` (import it
-from the browser client with `?url`), or `"both"`.
+The
+[publish fetcher](../../packages/worker/src/package-runtime/package-wasm-externals.ts)
+fetches without credentials, validates the HTTPS URL and every redirect for
+disallowed hosts, and checks the bytes against `sha256` before storing them
+(15-second timeout, 16 MiB cap). Publishes with the same pin reuse the stored
+copy. The path must not also exist in the repo. `target` is `"server"` (the
+default), `"client"` (import it from the browser client with `?url`), or
+`"both"`.
 
 Declare provenance on any entry with `source` (a repo and commit, or a URL) and
 `build` (a one-line recipe). For a `.wasm` file committed to the repo, an entry
@@ -383,16 +386,18 @@ The steps below apply to existing packages that still use legacy placeholders or
    / `search({ entity: "guide:secret_backed_integration" })`). New secrets
    default to headers-only fill placement
    ([Credentials](./credentials.md#keys-and-placeholders)).
-2. Self-authored packages and community forks the owner adopted on the website
-   after a real source review get automatic read/use access to user secrets
-   (host approval still applies; `secretSet` / `secretDisconnect` /
-   `secretDelete` still need an `allowed_packages` grant). After save/publish,
-   read `pending_secret_package_approvals` from the tool result — it is non-null
-   only for unadopted community forks.
-3. When pending approvals are present, either review the fork source and send
-   the user the `approval_url` from `communityForkAdopt` (only the owner can
-   adopt, on the website), or send the user `bulk_approval_url` / each
-   `approval_url`.
+2. Check `pending_secret_package_approvals` after save or publish for user
+   secrets that need a grant. Besides unadopted forks, it can flag a
+   self-authored or adopted package if a non-empty `allowed_packages` list
+   excludes it and the safety window is inactive
+   ([tests](../../packages/worker/src/mcp/secrets/package-access.node.test.ts)).
+   Package calls to `secretSet`, `secretDisconnect`, and `secretDelete` need
+   explicit grants.
+3. Send `bulk_approval_url` or each `approval_url`. For an unadopted fork, you
+   can also review its source and send the `communityForkAdopt` approval URL
+   (the
+   [website requires an Owner or Admin of the package's org](../../packages/worker/src/app/package-viewer-access.ts)),
+   then check whether any explicit grants are still needed.
 4. Wait for approval or adoption (when required), then smoke-test from `execute`
    with a static `kody:@scope/package/export` import. Use a read-only export or
    a package-supported dry-run input that actually reads the approved secret

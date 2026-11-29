@@ -165,7 +165,7 @@ visit before the app receives the request. Kody remembers approval per app and
 account. Visitors can remove an approval in **Account > Connected apps** to be
 asked again on their next visit.
 
-### Auth with Kody (OAuth)
+## Auth with Kody (OAuth)
 
 Watch:
 [Kody package access: from just you to the whole internet](https://www.youtube.com/watch?v=1P5AcX_BJSw).
@@ -233,7 +233,7 @@ Platform routes on every package-app host (host root, not under `/{leaf}`):
 
 `/_kody/auth/*` paths are also accepted on the same hosts.
 
-#### Visitors on limited browsers
+### Visitors on limited browsers
 
 Sign-in works on browsers that cannot run Kody's page JavaScript (for example an
 e-reader on Chromium 80, or JavaScript turned off). Nothing changes for the app;
@@ -261,7 +261,7 @@ keep sending visitors to `/-/auth/login`.
 Either way the visitor ends up with the same per-app session cookie as a normal
 sign-in, and consent works the same (Connected people, revoke).
 
-#### Who is visiting, from server code
+### Who is visiting, from server code
 
 The platform checks the visitor's session before your app code runs, then
 removes Kody's session and ticket cookies from the request it forwards. `Cookie`
@@ -345,22 +345,39 @@ email grant. A lapsed or unbound custom domain stops being an allowed redirect
 target. Outstanding access tickets (90s) still gate edge authorization after
 sign-in.
 
-#### Who the app runs as
+### Who the app runs as
 
-A package app runs as one person in the owning org: the person who last
-published it, unless an Owner picks someone else with `packageAppRunsAsSet`
-(`username: null` goes back to the publisher). In a personal org with no
-recorded publisher, that is the org owner. The owning org pays for the app
-(except metered work caused by visitors from other orgs to internal apps, see
-[Who pays for visits](#who-pays-for-visits)), and that person supplies publisher
-credentials through `credential(key)`. Executor needs use the visitor's
-connected credentials when the app declares them. Visitors bring their verified
-identity. `packageAppRunsAsGet` says who it is, or why the app cannot run as
-anyone.
+The app's authority depends on the `profiles` flag:
+
+- **Profiles enabled:** Ordinary capability calls use a hidden publisher profile
+  and need a declaration or
+  [published-version allowance](#capability-allowances-for-published-versions),
+  a profile grant, and the publisher's live access. Visitor identity and
+  consented visitor needs bypass publisher authority
+  ([dispatch](../../packages/worker/src/package-runtime/package-app.ts)). A
+  missing or revoked profile does not fall back to a person. For an
+  internet-visible app or an uncertain scan, new profile grants are part of the
+  capability approval for that publish. See the
+  [profile contract tests](../../packages/worker/src/package-runtime/package-app-profile.node.test.ts)
+  and
+  [ADR 0104](../contributing/decisions/0104-package-apps-act-as-a-publisher-profile.md).
+- **Profiles disabled:** The app acts as the publisher unless an Owner or Admin
+  picks someone else with
+  [`packageAppRunsAsSet`](../../packages/worker/src/mcp/capabilities/packages/package-app-runs-as.ts)
+  (`username: null` goes back to the publisher). With neither a pick nor a
+  recorded publisher, a personal-org app acts as the org owner; a team-org app
+  has nobody to act as. A publish does not overwrite the pick. See the
+  [runs-as contract tests](../../packages/worker/src/package-runtime/package-app-authority.node.test.ts).
+
+The owning org pays for the app, with the exceptions in
+[Who pays for visits](#who-pays-for-visits). The acting person's authority backs
+publisher credential calls. Executor needs use the visitor's connected
+credentials when the app declares them. `packageAppRunsAsGet` identifies the
+acting person or explains why app authority is unavailable.
 
 From app server code, `kody.appPublisherGet({})` returns that person:
 `{ user_id, username, email, display_name, org: { slug }, source }`, where
-`source` is `"explicit"` (an Owner chose them), `"publisher"`, or
+`source` is `"explicit"` (an Owner or Admin chose them), `"publisher"`, or
 `"personal-org"`. Fields are snake_case, like `metaGetCurrentUser`. It needs no
 `kody.app.capabilities` entry, and it throws the same runs-as error as other
 calls when the app has no one to run as. Use it when the app wants the publisher
@@ -376,35 +393,26 @@ const isPublisher = me.user_id === publisher.user_id
 ```
 
 The `X-Kody-Visitor` header's `userId` and the OAuth helper's user id are the
-same value as `me.user_id`. Don't use `role === 'owner'` as the owner check: it
-means an Owner of the owning org, which is the publisher only in a personal org.
-`packageAppRunsAsGet` (an MCP capability, not an app function) returns only
-`runs_as: { username, source }`, with no user id.
+same value as `me.user_id`. The visitor's org role does not identify the person
+the app runs as. `packageAppRunsAsGet` (an MCP capability, not an app function)
+returns only `runs_as: { username, source }`, with no user id.
 
-- The person is checked live on every call. Someone who left the org, or whose
-  account is suspended or deleted, stops the app from acting as them, with an
-  error that says so, until an Owner picks someone else or someone publishes
-  again.
-- A git push (proxy or `packageGetGitRemote` token) records the pusher; the
-  five-minute reconcile publishes as them. A collaborator's push runs as no one.
-- A publish with no known person clears the publisher: a personal org then runs
-  as its owner, a team org as no one until an Owner acts. `packageGet`
-  (`app_runs_as_warning`) and Waiting flag an app with no one to run as.
-- Publishing never changes the person an Owner picked. That choice stays until
-  an Owner changes it, whoever publishes.
-- Authority is capped twice: only the capabilities the app may call (see the
-  next bullet) run as that person, and only within what that person may do in
-  the org right now.
-- The cap covers every Kody capability call made while the app runs, including
-  calls made by packages the app imports. At run time an app may call what it
-  listed in `kody.app.capabilities` plus what those imported packages declared
-  when the app was bundled. Bundles published before dependencies recorded
-  declarations still use only the app's list, so list those imported names in
-  `kody.app.capabilities` until you republish. Publish and `kody dev check`
-  already walk the static import closure and warn on gaps; they still ask apps
-  to list imported needs in `kody.app.capabilities`. They do not fail the check
-  until the rollout switch flips
-  ([ADR 0089](../contributing/decisions/0089-packages-declare-capabilities.md)).
+- The
+  [runs-as resolver](../../packages/worker/src/package-runtime/package-app-authority.ts)
+  checks for a live account and an org role, with a five-second cache.
+  `packageGet` (`app_runs_as_warning`) and Waiting flag unavailable authority.
+- A reconciled Git publish uses the recorded pusher or the runs-as resolver's
+  write-token attribution. A publish with no known person clears the recorded
+  publisher.
+- The declared-capability check covers calls from the app and the packages it
+  imports. At run time an app may call what it listed in `kody.app.capabilities`
+  plus what those imported packages declared when the app was bundled. Bundles
+  published before dependencies recorded declarations still use only the app's
+  list, so list those imported names in `kody.app.capabilities` until you
+  republish. Publish and `kody dev check` warn about declaration gaps without
+  blocking on them. The check asks apps to list imported needs in
+  `kody.app.capabilities` when it scans the static import closure
+  ([declaration check](../../packages/worker/src/repo/capability-declaration-check.ts)).
 
 ```json
 {
@@ -462,7 +470,7 @@ would hand each new tool the runs-as person's authority without a new publish.
 through an internal host helper. That helper is not a capability, so it needs no
 `kody.app.capabilities` entry.
 
-#### Capability allowances for published versions
+### Capability allowances for published versions
 
 Some published app versions call capabilities their `kody.app.capabilities` does
 not list. So those apps keep working unchanged, Kody records an allowance for
@@ -2244,11 +2252,9 @@ does.
 
 The CLI runs the same imports in local workerd: `kody dev`, `kody dev check`,
 and `execute --local` (including `--target mock` and execution contexts) bundle
-a checkout's `.wasm` files with the same checks as publish. Published
-dependencies send their Wasm in the package graph; a binary stored in R2 comes
-from an authorized download that the graph grants for 24 hours, and the CLI
-caches it by SHA-256 under its cache directory. CLI publish builds keep a linked
-dependency's Wasm. A CLI too old for Wasm gets
+a checkout's `.wasm` files with the same checks as publish. See
+[Local CLI execute](./local-execute.md) for published dependencies. CLI publish
+builds keep a linked dependency's Wasm. A CLI too old for Wasm gets
 `Update @kodycodes/cli and try again.` from the package graph.
 
 Publish checks print one line per binary: size, SHA-256, repo file or
@@ -2257,11 +2263,13 @@ and declared provenance. The publish review shows a changed binary as
 `Binary changed (<old hash> to <new hash>)`, and a hash change is a code change
 for approval.
 
-Kody admins can block a binary by SHA-256. A blocked hash fails publish and
-`kody dev check`. Within about a minute, including warm isolates, exports and
-jobs that load it fail with `Package Wasm module <sha256> is blocked.`, and
-package apps answer with an error page instead of running. Publishing a version
-without the blocked binary works as usual.
+Kody admins can
+[block a binary by SHA-256](../../packages/worker/src/mcp/capabilities/admin/admin-package-wasm-denylist.node.test.ts).
+A blocked hash fails publish and `kody dev check`. Within about a minute,
+including warm isolates, exports and jobs that load it fail with
+`Package Wasm module <sha256> is blocked.`, and package apps answer with an
+error page instead of running. Publishing a version without the blocked binary
+works as usual.
 
 Without the org flag, publish and `kody dev check` fail with
 `Cannot import "./x.wasm": A server .wasm import needs WebAssembly support, which is in early access ...`,

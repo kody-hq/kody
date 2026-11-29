@@ -429,8 +429,10 @@ in `kody.machine`. Each key is the name the machine gives the entry.
   `ports` it expects, and `fs` gives the `mode` (`ro` or `rw`). These tell the
   person approving what to expect; a run gets what the machine defines.
 - A package that uses a named command or local network destination it did not
-  declare fails with `machine_need_undeclared`. For host folders it is only
-  recorded for now.
+  declare fails with `machine_need_undeclared`. For host folders the
+  [access check](../../packages/worker/src/execution-contexts/commands.ts)
+  records missing declarations in the `fs_used` audit event without denying
+  access on that basis.
 - A machine can give a command, a destination and a folder the same name. To
   declare more than one, use a list with one entry per kind:
   `"nas": [{ "kind": "lan", ... }, { "kind": "fs", ... }]`.
@@ -1045,14 +1047,10 @@ first), the run picks where it builds (an execution context or Kody cloud) after
 that. `packagePublishExternalPush` returns the workflow id; the CLI follows the
 run to its result.
 
-A reconcile publish runs as the person who pushed that HEAD over git (through
-the Kody git remote, or the one holder of a `packageGetGitRemote` write token),
-so a package app keeps someone to run as (see
-[Who the app runs as](../guides/package-apps.md#who-the-app-runs-as)). A
-collaborator's push is recorded as theirs, so it runs as no one. A HEAD nobody
-is recorded as pushing publishes with no known person: a personal-org app then
-runs as the org owner, and a team-org app has no one to run as until an Owner
-publishes again or picks someone; `packageGet` and Waiting flag it.
+Reconcile attributes the publish to the recorded Git pusher or uses the
+`packageGetGitRemote` write-token holders to resolve attribution. See
+[Who the app runs as](../guides/package-apps.md#who-the-app-runs-as) for how
+that affects app authority.
 
 Once a package is listed, publishing or promoting advances the public community
 listing with the runtime — see
