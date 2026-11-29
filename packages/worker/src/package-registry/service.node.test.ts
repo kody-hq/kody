@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import {
@@ -16,7 +18,7 @@ import {
 } from '#worker/test-support/live-seat-count-query.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
 
-const { mockModule, pickMocks } = vi.hoisted(() => {
+const { mockModule, pickMocks, pickEffects } = vi.hoisted(() => {
 	const mockModule = {
 		buildPackageSearchProjection: vi.fn(),
 		buildSavedPackageEmbedText: vi.fn(),
@@ -60,7 +62,19 @@ const { mockModule, pickMocks } = vi.hoisted(() => {
 	}
 	const pickMocks = (...names: Array<keyof typeof mockModule>) =>
 		Object.fromEntries(names.map((name) => [name, mockModule[name]]))
-	return { mockModule, pickMocks }
+	const pickEffects = (...names: Array<keyof typeof mockModule>) =>
+		Object.fromEntries(
+			names.map((name) => [
+				name,
+				(...args: Array<unknown>) =>
+					Effect.tryPromise({
+						try: () =>
+							Promise.resolve(Reflect.apply(mockModule[name], undefined, args)),
+						catch: (cause) => cause,
+					}),
+			]),
+		)
+	return { mockModule, pickMocks, pickEffects }
 })
 
 vi.mock('./manifest.ts', () => pickMocks('buildPackageSearchProjection'))
@@ -89,16 +103,17 @@ vi.mock('#worker/package-config-cleanup.ts', () =>
 	),
 )
 vi.mock('#worker/package-registry/skills-index-cache.ts', () =>
-	pickMocks('writePackageSkillsIndex', 'removePackageSkillsIndexEntries'),
+	pickEffects('writePackageSkillsIndex', 'removePackageSkillsIndexEntries'),
 )
-vi.mock('#worker/package-registry/package-skills.ts', () =>
-	pickMocks('collectPackageSkills', 'buildPackageSkillsIndex'),
-)
+vi.mock('#worker/package-registry/package-skills.ts', () => ({
+	...pickEffects('collectPackageSkills'),
+	...pickMocks('buildPackageSkillsIndex'),
+}))
 vi.mock('#worker/package-invocations/subscription-topic-cache.ts', () =>
 	pickMocks('refreshPackageSubscriptionTopicMap'),
 )
 vi.mock('./repo.ts', () =>
-	pickMocks(
+	pickEffects(
 		'deleteSavedPackage',
 		'getSavedPackageById',
 		'insertSavedPackage',
@@ -106,17 +121,17 @@ vi.mock('./repo.ts', () =>
 	),
 )
 vi.mock('./source.ts', () =>
-	pickMocks(
+	pickEffects(
 		'loadPackageManifestBySourceId',
 		'loadPackageSourceBySourceId',
 		'loadPackageSourceFromFiles',
 	),
 )
 vi.mock('./vectorize.ts', () =>
-	pickMocks('deleteSavedPackageVector', 'upsertSavedPackageVector'),
+	pickEffects('deleteSavedPackageVector', 'upsertSavedPackageVector'),
 )
 vi.mock('./search-index-debt.ts', () =>
-	pickMocks('scheduleSavedPackageSearchIndexUpsert'),
+	pickEffects('scheduleSavedPackageSearchIndexUpsert'),
 )
 vi.mock('#worker/jobs/jobs-data.ts', () => ({
 	jobsData: () => ({
@@ -278,15 +293,17 @@ function setupDefaultMocks() {
 }
 
 function refresh(env: Env, overrides: Record<string, unknown> = {}) {
-	return refreshSavedPackageProjection({
-		env,
-		baseUrl: 'https://heykody.dev',
-		userId: ownerIdFromStored('user-1'),
-		packageId: 'package-1',
-		sourceId: 'source-1',
-		...overrides,
-		audit: null,
-	})
+	return runEdge(
+		refreshSavedPackageProjection({
+			env,
+			baseUrl: 'https://heykody.dev',
+			userId: ownerIdFromStored('user-1'),
+			packageId: 'package-1',
+			sourceId: 'source-1',
+			...overrides,
+			audit: null,
+		}),
+	)
 }
 
 function mockPackageRow(id = 'package-1', sourceId = 'source-1') {
@@ -303,13 +320,15 @@ function deletePackage(
 	packageId = 'package-1',
 	actorUserId?: string,
 ) {
-	return deleteSavedPackageProjection({
-		env,
-		userId: ownerIdFromStored('user-1'),
-		packageId,
-		...(actorUserId ? { actorUserId } : {}),
-		audit: null,
-	})
+	return runEdge(
+		deleteSavedPackageProjection({
+			env,
+			userId: ownerIdFromStored('user-1'),
+			packageId,
+			...(actorUserId ? { actorUserId } : {}),
+			audit: null,
+		}),
+	)
 }
 
 function clearedStorageIds() {

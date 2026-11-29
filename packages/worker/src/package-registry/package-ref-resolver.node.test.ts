@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -49,7 +50,7 @@ async function idOf(
 	db: D1Database,
 	input: Parameters<typeof resolveSavedPackageRef>[1],
 ) {
-	return (await resolveSavedPackageRef(db, input))?.id ?? null
+	return (await runEdge(resolveSavedPackageRef(db, input)))?.id ?? null
 }
 
 test('resolveSavedPackageRef accepts a leaf, @scope/leaf, or package UUID for one owner', async () => {
@@ -95,16 +96,20 @@ test('resolveSavedPackageRef accepts a leaf, @scope/leaf, or package UUID for on
 	}
 
 	await expect(
-		resolveSavedPackageRefWithCommunityProvenance(db, {
-			userId: ownerId,
-			ref: '@owner/notes',
-		}),
+		runEdge(
+			resolveSavedPackageRefWithCommunityProvenance(db, {
+				userId: ownerId,
+				ref: '@owner/notes',
+			}),
+		),
 	).resolves.toMatchObject({ id: notesId, sourceListingId: null })
 	await expect(
-		listSavedPackagesBySlugs(db, {
-			userId: ownerId,
-			slugs: ['notes', 'missing'],
-		}),
+		runEdge(
+			listSavedPackagesBySlugs(db, {
+				userId: ownerId,
+				slugs: ['notes', 'missing'],
+			}),
+		),
 	).resolves.toEqual([expect.objectContaining({ id: notesId })])
 })
 

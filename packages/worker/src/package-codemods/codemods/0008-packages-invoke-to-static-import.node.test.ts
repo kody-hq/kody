@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { packagesInvokeToStaticImportCodemod as codemod } from './0008-packages-invoke-to-static-import.ts'
 
@@ -43,11 +44,11 @@ test('0008 rewrites literal invoke to a static import and records kody.dependenc
 		].join('\n'),
 	}
 
-	expect(await codemod.detect(files)).toEqual([
+	expect(await runEdge(codemod.detect(files))).toEqual([
 		{ path: 'index.ts', message: expect.stringContaining('static') },
 	])
 
-	const result = await codemod.transform(files)
+	const result = await runEdge(codemod.transform(files))
 	expect(result).toMatchObject({
 		changed: true,
 		changedPaths: ['index.ts', 'package.json'],
@@ -68,7 +69,7 @@ test('0008 rewrites literal invoke to a static import and records kody.dependenc
 		'@kentcdodds/inbox': '*',
 	})
 
-	expect(await codemod.transform(result.files)).toMatchObject({
+	expect(await runEdge(codemod.transform(result.files))).toMatchObject({
 		changed: false,
 		changedPaths: [],
 		needsManual: [],
@@ -99,7 +100,7 @@ test('0008 rewrites computed specifiers to import(specifier) and leaves keyed in
 		].join('\n'),
 	}
 
-	const result = await codemod.transform(files)
+	const result = await runEdge(codemod.transform(files))
 	expect(result.changed).toBe(true)
 	expect(result.changedPaths).toEqual(['dynamic.ts'])
 	expect(result.files['dynamic.ts']).toContain(
@@ -129,7 +130,7 @@ test('0008 rewrites Markdown fences without recording kody.dependencies from doc
 		].join('\n'),
 	}
 
-	const docsResult = await codemod.transform(docsOnly)
+	const docsResult = await runEdge(codemod.transform(docsOnly))
 	expect(docsResult).toMatchObject({
 		changed: true,
 		changedPaths: ['README.md'],
@@ -166,7 +167,7 @@ test('0008 rewrites Markdown fences without recording kody.dependencies from doc
 		].join('\n'),
 	}
 
-	const mixedResult = await codemod.transform(mixed)
+	const mixedResult = await runEdge(codemod.transform(mixed))
 	expect(mixedResult.changed).toBe(true)
 	expect(mixedResult.changedPaths).toEqual([
 		'index.ts',
@@ -193,7 +194,7 @@ test('0008 reuses an existing static import', async () => {
 		].join('\n'),
 	}
 
-	const result = await codemod.transform(files)
+	const result = await runEdge(codemod.transform(files))
 	expect(result.changed).toBe(true)
 	expect(result.changedPaths).toEqual(['index.ts'])
 	expect(result.files['index.ts']).toContain('await helper({ ok: true })')
@@ -216,7 +217,7 @@ test('0008 rewrites static template specifiers and keeps other packages uses', a
 		].join('\n'),
 	}
 
-	const result = await codemod.transform(files)
+	const result = await runEdge(codemod.transform(files))
 	expect(result.changed).toBe(true)
 	expect(
 		missingSnippets(result.files['index.ts'], [
@@ -250,7 +251,7 @@ test('0008 leaves topic invokes manual and removes only unused packages specifie
 		].join('\n'),
 	}
 
-	const result = await codemod.transform(files)
+	const result = await runEdge(codemod.transform(files))
 	expect(result.changed).toBe(true)
 	expect(result.changedPaths).toEqual(['multi.ts', 'package.json'])
 	expect(result.files['topic.ts']).toBe(files['topic.ts'])

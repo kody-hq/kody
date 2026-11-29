@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { personIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -16,23 +18,27 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('./ledger.ts', () => ({
-	getPackageCodemodRunById: async (_db: D1Database, runId: string) =>
-		runId === 'run-1' || runId === 'run-apply' || runId === 'run-running'
-			? {
-					id: runId,
-					codemodId: '0010-detect-legacy-credential-patterns',
-					mode: runId === 'run-apply' ? 'apply' : 'scan',
-					status: runId === 'run-running' ? 'running' : 'completed',
-				}
-			: null,
-	listPackageCodemodRunItems: async (
+	getPackageCodemodRunById: (_db: D1Database, runId: string) =>
+		Effect.succeed(
+			runId === 'run-1' || runId === 'run-apply' || runId === 'run-running'
+				? {
+						id: runId,
+						codemodId: '0010-detect-legacy-credential-patterns',
+						mode: runId === 'run-apply' ? 'apply' : 'scan',
+						status: runId === 'run-running' ? 'running' : 'completed',
+					}
+				: null,
+		),
+	listPackageCodemodRunItems: (
 		_db: D1Database,
 		input: { runId: string; afterId?: string | null; limit?: number },
 	) =>
-		mocks.items
-			.filter((item) => item.runId === input.runId)
-			.filter((item) => item.id > (input.afterId ?? ''))
-			.slice(0, input.limit ?? 50),
+		Effect.sync(() =>
+			mocks.items
+				.filter((item) => item.runId === input.runId)
+				.filter((item) => item.id > (input.afterId ?? ''))
+				.slice(0, input.limit ?? 50),
+		),
 }))
 
 vi.mock('#app/email/cloudflare-email.ts', () => ({
@@ -158,14 +164,16 @@ beforeEach(() => {
 test('dry run lists flagged owners and previews the email without sending or claiming', async () => {
 	const { env, kv } = await createEnv()
 
-	const result = await runPackageOwnerNotice({
-		env,
-		runId: 'run-1',
-		noticeId: '2026-10-body-placeholders',
-		content,
-		findingMessages: [bodyFinding],
-		dryRun: true,
-	})
+	const result = await runEdge(
+		runPackageOwnerNotice({
+			env,
+			runId: 'run-1',
+			noticeId: '2026-10-body-placeholders',
+			content,
+			findingMessages: [bodyFinding],
+			dryRun: true,
+		}),
+	)
 
 	expect(result.owners).toEqual([
 		{
@@ -231,7 +239,7 @@ test('send emails every verified org owner once per notice and claims the owner'
 		dryRun: false,
 	}
 
-	const first = await runPackageOwnerNotice(input)
+	const first = await runEdge(runPackageOwnerNotice(input))
 
 	expect(first.summary).toEqual({ sent: 2, no_recipients: 1 })
 	expect(first.preview).toBeNull()
@@ -259,7 +267,7 @@ test('send emails every verified org owner once per notice and claims the owner'
 	).not.toBeNull()
 
 	mocks.sendCloudflareEmail.mockClear()
-	const second = await runPackageOwnerNotice(input)
+	const second = await runEdge(runPackageOwnerNotice(input))
 	expect(second.summary).toEqual({ already_sent: 2, no_recipients: 1 })
 	expect(mocks.sendCloudflareEmail).not.toHaveBeenCalled()
 })
@@ -270,13 +278,15 @@ test('a failed send leaves the owner unclaimed so a retry can deliver', async ()
 	mocks.sendCloudflareEmail.mockRejectedValueOnce(new Error('provider down'))
 	consoleWarn.mockImplementation(() => {})
 
-	const result = await runPackageOwnerNotice({
-		env,
-		runId: 'run-1',
-		noticeId: '2026-10-body-placeholders',
-		content,
-		dryRun: false,
-	})
+	const result = await runEdge(
+		runPackageOwnerNotice({
+			env,
+			runId: 'run-1',
+			noticeId: '2026-10-body-placeholders',
+			content,
+			dryRun: false,
+		}),
+	)
 
 	expect(result.owners[0]?.status).toBe('send_failed')
 	expect(consoleWarn).toHaveBeenCalledWith(
@@ -312,7 +322,7 @@ test('a partial delivery retries only the recipients that failed', async () => {
 		dryRun: false,
 	}
 
-	const first = await runPackageOwnerNotice(input)
+	const first = await runEdge(runPackageOwnerNotice(input))
 	expect(first.owners[0]).toMatchObject({
 		status: 'send_failed',
 		recipientCount: 1,
@@ -320,7 +330,7 @@ test('a partial delivery retries only the recipients that failed', async () => {
 
 	mocks.sendCloudflareEmail.mockReset()
 	mocks.sendCloudflareEmail.mockResolvedValue({ ok: true })
-	const second = await runPackageOwnerNotice(input)
+	const second = await runEdge(runPackageOwnerNotice(input))
 	expect(second.owners[0]).toMatchObject({ status: 'sent', recipientCount: 1 })
 	expect(
 		mocks.sendCloudflareEmail.mock.calls.map(
@@ -328,7 +338,7 @@ test('a partial delivery retries only the recipients that failed', async () => {
 		),
 	).toEqual(['bob@example.com'])
 
-	const third = await runPackageOwnerNotice(input)
+	const third = await runEdge(runPackageOwnerNotice(input))
 	expect(third.owners[0]?.status).toBe('already_sent')
 })
 
@@ -347,10 +357,10 @@ test('a scan still running can be previewed but not sent', async () => {
 		content,
 	}
 	await expect(
-		runPackageOwnerNotice({ ...base, dryRun: true }),
+		runEdge(runPackageOwnerNotice({ ...base, dryRun: true })),
 	).resolves.toMatchObject({ summary: { would_send: 1 } })
 	await expect(
-		runPackageOwnerNotice({ ...base, dryRun: false }),
+		runEdge(runPackageOwnerNotice({ ...base, dryRun: false })),
 	).rejects.toThrow(/is running\. Send a notice only from a completed scan/)
 	expect(mocks.sendCloudflareEmail).not.toHaveBeenCalled()
 })
@@ -361,13 +371,15 @@ test('a delivered email whose claim write fails reports claim_failed', async () 
 	vi.spyOn(kv, 'put').mockRejectedValueOnce(new Error('kv down'))
 	consoleWarn.mockImplementation(() => {})
 
-	const result = await runPackageOwnerNotice({
-		env,
-		runId: 'run-1',
-		noticeId: '2026-10-body-placeholders',
-		content,
-		dryRun: false,
-	})
+	const result = await runEdge(
+		runPackageOwnerNotice({
+			env,
+			runId: 'run-1',
+			noticeId: '2026-10-body-placeholders',
+			content,
+			dryRun: false,
+		}),
+	)
 
 	expect(result.owners[0]).toMatchObject({
 		status: 'claim_failed',
@@ -395,11 +407,11 @@ test('a scan of exactly the read cap is noticed, and one more item is refused', 
 		content,
 		dryRun: true,
 	}
-	await expect(runPackageOwnerNotice(base)).resolves.toMatchObject({
+	await expect(runEdge(runPackageOwnerNotice(base))).resolves.toMatchObject({
 		summary: { would_send: 1 },
 	})
 	mocks.items = fill(10_001)
-	await expect(runPackageOwnerNotice(base)).rejects.toThrow(
+	await expect(runEdge(runPackageOwnerNotice(base))).rejects.toThrow(
 		/more than 10000 items/,
 	)
 })
@@ -414,16 +426,18 @@ test('an empty finding filter selects nothing, and only scan runs can send a not
 		dryRun: true,
 	}
 	await expect(
-		runPackageOwnerNotice({ ...base, findingMessages: [] }),
+		runEdge(runPackageOwnerNotice({ ...base, findingMessages: [] })),
 	).resolves.toMatchObject({ owners: [], nextCursor: null })
 	await expect(
-		runPackageOwnerNotice({ ...base, runId: 'run-apply' }),
+		runEdge(runPackageOwnerNotice({ ...base, runId: 'run-apply' })),
 	).rejects.toThrow(/has mode "apply"\. Send a notice from a scan run/)
 	await expect(
-		runPackageOwnerNotice({
-			...base,
-			content: { ...content, effectiveAt: ' ' },
-		}),
+		runEdge(
+			runPackageOwnerNotice({
+				...base,
+				content: { ...content, effectiveAt: ' ' },
+			}),
+		),
 	).rejects.toThrow(/effectiveAt is required/)
 })
 
@@ -438,14 +452,16 @@ test('owners page by cursor in id order', async () => {
 		limit: 2,
 	}
 
-	const first = await runPackageOwnerNotice(base)
+	const first = await runEdge(runPackageOwnerNotice(base))
 	expect(first.owners.map((owner) => owner.ownerId)).toEqual(['alice', 'dave'])
 	expect(first.nextCursor).toBe('dave')
 
-	const second = await runPackageOwnerNotice({
-		...base,
-		cursor: first.nextCursor,
-	})
+	const second = await runEdge(
+		runPackageOwnerNotice({
+			...base,
+			cursor: first.nextCursor,
+		}),
+	)
 	expect(second.owners.map((owner) => owner.ownerId)).toEqual([
 		'erin',
 		'org-acme',
@@ -518,13 +534,15 @@ test('a failed claim write is reported even when another recipient of the owner 
 	vi.spyOn(kv, 'put').mockRejectedValue(new Error('kv down'))
 	consoleWarn.mockImplementation(() => {})
 
-	const result = await runPackageOwnerNotice({
-		env,
-		runId: 'run-1',
-		noticeId: '2026-10-body-placeholders',
-		content,
-		dryRun: false,
-	})
+	const result = await runEdge(
+		runPackageOwnerNotice({
+			env,
+			runId: 'run-1',
+			noticeId: '2026-10-body-placeholders',
+			content,
+			dryRun: false,
+		}),
+	)
 
 	// A re-run would email the delivered recipient again, so that wins.
 	expect(result.owners[0]).toMatchObject({

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { deriveRequestContext } from '#worker/request-context/request-context.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
@@ -51,7 +52,7 @@ test('logs authenticated organization, actor and content digest without the inst
 		content: 'private instructions',
 		hasManifest: true,
 	}
-	await recordSkillFileRead(input)
+	await runEdge(recordSkillFileRead(input))
 	expect(mocks.rpc).toHaveBeenCalledWith({ env: {}, userId: 'team-1' })
 	expect(mocks.record).toHaveBeenCalledWith(
 		expect.objectContaining({
@@ -66,10 +67,12 @@ test('logs authenticated organization, actor and content digest without the inst
 	expect(JSON.stringify(mocks.record.mock.calls)).not.toContain(
 		'private instructions',
 	)
-	await recordSkillFileRead({
-		...input,
-		path: 'skills/writing/references/a.md',
-	})
+	await runEdge(
+		recordSkillFileRead({
+			...input,
+			path: 'skills/writing/references/a.md',
+		}),
+	)
 	expect(mocks.record).toHaveBeenLastCalledWith(
 		expect.objectContaining({ kind: 'supporting-file' }),
 	)
@@ -87,17 +90,21 @@ test('does not log unrelated files, missing manifests or anonymous reads', async
 		content: 'text',
 		hasManifest: true,
 	}
-	await recordSkillFileRead(input)
-	await recordSkillFileRead({
-		...input,
-		path: 'skills/a/SKILL.md',
-		hasManifest: false,
-	})
-	await recordSkillFileRead({
-		...input,
-		path: 'skills/a/SKILL.md',
-		callerContext: { ...callerContext, request: null },
-	})
+	await runEdge(recordSkillFileRead(input))
+	await runEdge(
+		recordSkillFileRead({
+			...input,
+			path: 'skills/a/SKILL.md',
+			hasManifest: false,
+		}),
+	)
+	await runEdge(
+		recordSkillFileRead({
+			...input,
+			path: 'skills/a/SKILL.md',
+			callerContext: { ...callerContext, request: null },
+		}),
+	)
 	expect(mocks.record).not.toHaveBeenCalled()
 })
 test('view receipts bind the snapshot and reader and reject tampering', async () => {
@@ -112,25 +119,27 @@ test('view receipts bind the snapshot and reader and reject tampering', async ()
 		digest: 'sha256:a',
 		kind: 'instructions' as const,
 	}
-	const token = await issueSkillReadReceipt('secret', {
-		resource,
-		actorId: 'person-1',
-		orgId: 'team-1',
-		channel: 'skills-page',
-	})
-	expect(await verifySkillReadReceipt('secret', token)).toMatchObject({
+	const token = await runEdge(
+		issueSkillReadReceipt('secret', {
+			resource,
+			actorId: 'person-1',
+			orgId: 'team-1',
+			channel: 'skills-page',
+		}),
+	)
+	expect(await runEdge(verifySkillReadReceipt('secret', token))).toMatchObject({
 		resource,
 		actorId: 'person-1',
 		orgId: 'team-1',
 	})
 	await expect(
-		verifySkillReadReceipt('different-secret', token),
+		runEdge(verifySkillReadReceipt('different-secret', token)),
 	).rejects.toThrow('Invalid')
 	vi.useFakeTimers()
 	vi.setSystemTime(Date.now() + 25 * 3600000)
-	await expect(verifySkillReadReceipt('secret', token)).rejects.toThrow(
-		'expired',
-	)
+	await expect(
+		runEdge(verifySkillReadReceipt('secret', token)),
+	).rejects.toThrow('expired')
 	vi.useRealTimers()
 })
 
@@ -138,18 +147,20 @@ test('a failed read-event write does not fail the read', async () => {
 	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 	mocks.record.mockRejectedValueOnce(new Error('run log unavailable'))
 	await expect(
-		recordSkillFileRead({
-			env: {} as Env,
-			callerContext,
-			channel: 'search',
-			packageId: 'pkg',
-			packageName: '@team/docs',
-			packageOwnerId: 'team-1',
-			publishedCommit: null,
-			path: 'skills/writing/SKILL.md',
-			content: 'text',
-			hasManifest: true,
-		}),
+		runEdge(
+			recordSkillFileRead({
+				env: {} as Env,
+				callerContext,
+				channel: 'search',
+				packageId: 'pkg',
+				packageName: '@team/docs',
+				packageOwnerId: 'team-1',
+				publishedCommit: null,
+				path: 'skills/writing/SKILL.md',
+				content: 'text',
+				hasManifest: true,
+			}),
+		),
 	).resolves.toBeUndefined()
 	expect(warn).toHaveBeenCalledWith(
 		'skill-read-record-failed',

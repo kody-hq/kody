@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import type {
 	PackageCodemod,
 	PackageCodemodContext,
@@ -63,9 +64,13 @@ function detectForkUpstreamUpdatedSubscription(
 	const manifestKey = locateManifestKey(files, context)
 	const source = files[manifestKey]
 	let parsed: unknown = null
-	try {
-		parsed = typeof source === 'string' ? JSON.parse(source) : null
-	} catch {
+	const result1 = Result.try({
+		try: () => {
+			parsed = typeof source === 'string' ? JSON.parse(source) : null
+		},
+		catch: (cause) => cause,
+	})
+	if (Result.isFailure(result1)) {
 		parsed = null
 	}
 	if (!isPlainObject(parsed)) {

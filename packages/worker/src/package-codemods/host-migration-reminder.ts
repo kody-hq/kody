@@ -1,3 +1,6 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { kv, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { shouldRunPackageAppHostMigrationReminderCron } from '@kody-internal/shared/jobs/scheduled-lanes.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { detectPackageAppHostMigrationCodemodId } from './codemods/0019-detect-package-app-host-migration.ts'
@@ -39,28 +42,36 @@ type ReminderEnv = Env & {
 	PACKAGE_APP_HOST_MIGRATION_REMINDER_ENABLED?: string
 }
 
-export async function runPackageAppHostMigrationReminder(input: {
+export const runPackageAppHostMigrationReminder = Effect.fn(
+	'host-migration-reminder.runPackageAppHostMigrationReminder',
+)(function* (input: {
 	env: ReminderEnv
 	now: Date
 	scanStep?: typeof runPackageCodemodStep
 	sendNotice?: typeof runPackageAppHostMigrationNotice
 	clock?: () => number
-}): Promise<PackageAppHostMigrationReminderState | null> {
+}): Effect.fn.Return<PackageAppHostMigrationReminderState | null, unknown> {
 	const { env } = input
 	if (env.PACKAGE_APP_HOST_MIGRATION_REMINDER_ENABLED !== 'true') return null
 	if (!shouldRunPackageAppHostMigrationReminderCron(input.now)) return null
-	const kv = env.BUNDLE_ARTIFACTS_KV
-	if (!kv) return null
+	const binding = env.BUNDLE_ARTIFACTS_KV
+	if (!binding) return null
 	const scanStep = input.scanStep ?? runPackageCodemodStep
 	const sendNotice = input.sendNotice ?? runPackageAppHostMigrationNotice
-	const clock = input.clock ?? Date.now
-	const startedAt = clock()
-	const hasBudget = () => clock() - startedAt < tickBudgetMs
+	const clock = input.clock ? Effect.sync(input.clock) : Clock.currentTimeMillis
+	const startedAt = yield* clock
+	const hasBudget = clock.pipe(
+		Effect.map((now) => now - startedAt < tickBudgetMs),
+	)
 
-	const state: PackageAppHostMigrationReminderState = (await kv.get(
-		packageAppHostMigrationReminderKvKey,
-		'json',
-	)) ?? {
+	const state: PackageAppHostMigrationReminderState = (yield* kv(
+		'host-migration-reminder.runPackageAppHostMigrationReminder.get',
+		() =>
+			binding.get<PackageAppHostMigrationReminderState>(
+				packageAppHostMigrationReminderKvKey,
+				'json',
+			),
+	).pipe(Effect.mapError(outboundCause))) ?? {
 		scanRunId: null,
 		scanCursor: null,
 		scanDone: false,
@@ -71,15 +82,22 @@ export async function runPackageAppHostMigrationReminder(input: {
 		updatedAt: input.now.toISOString(),
 	}
 	if (state.done) return state
-	const save = async () => {
-		state.updatedAt = new Date(clock()).toISOString()
-		await kv.put(packageAppHostMigrationReminderKvKey, JSON.stringify(state), {
-			expirationTtl: stateTtlSeconds,
+	const save = () =>
+		Effect.gen(function* () {
+			state.updatedAt = new Date(yield* clock).toISOString()
+			yield* kv('host-migration-reminder.save.put', () =>
+				binding.put(
+					packageAppHostMigrationReminderKvKey,
+					JSON.stringify(state),
+					{
+						expirationTtl: stateTtlSeconds,
+					},
+				),
+			).pipe(Effect.mapError(outboundCause))
 		})
-	}
 
-	while (!state.scanDone && hasBudget()) {
-		const step = await scanStep({
+	while (!state.scanDone && (yield* hasBudget)) {
+		const step = yield* scanStep({
 			env,
 			baseUrl: getAppBaseUrl({ env }),
 			initiatedByUserId: initiatedBy,
@@ -93,7 +111,7 @@ export async function runPackageAppHostMigrationReminder(input: {
 		state.scanRunId = step.runId
 		state.scanCursor = step.nextCursor
 		state.scanDone = step.nextCursor === null
-		await save()
+		yield* save()
 	}
 	if (
 		!state.scanDone ||
@@ -103,8 +121,8 @@ export async function runPackageAppHostMigrationReminder(input: {
 		return state
 	}
 
-	while (!state.done && hasBudget()) {
-		const page = await sendNotice({
+	while (!state.done && (yield* hasBudget)) {
+		const page = yield* sendNotice({
 			env,
 			runId: state.scanRunId,
 			noticeId: packageAppHostMigrationReminder.noticeId,
@@ -129,12 +147,12 @@ export async function runPackageAppHostMigrationReminder(input: {
 			if (retry) {
 				state.passes += 1
 				state.sent = {}
-				await save()
+				yield* save()
 				break
 			}
 			state.done = true
 		}
-		await save()
+		yield* save()
 	}
 	console.log('package-app-host-migration-reminder', {
 		scanRunId: state.scanRunId,
@@ -143,4 +161,4 @@ export async function runPackageAppHostMigrationReminder(input: {
 		passes: state.passes,
 	})
 	return state
-}
+})

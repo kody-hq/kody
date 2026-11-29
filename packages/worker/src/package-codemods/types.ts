@@ -1,3 +1,4 @@
+import type * as Effect from 'effect/Effect'
 export type PackageCodemodFinding = {
 	path: string | null
 	message: string
@@ -86,9 +87,13 @@ export type PackageCodemod = {
 	detect(
 		files: Record<string, string>,
 		context: PackageCodemodContext,
-	): Array<PackageCodemodFinding> | Promise<Array<PackageCodemodFinding>>
+	):
+		| Array<PackageCodemodFinding>
+		| Effect.Effect<Array<PackageCodemodFinding>, unknown>
 	transform(
 		files: Record<string, string>,
 		context: PackageCodemodContext,
-	): PackageCodemodTransformResult | Promise<PackageCodemodTransformResult>
+	):
+		| PackageCodemodTransformResult
+		| Effect.Effect<PackageCodemodTransformResult, unknown>
 }

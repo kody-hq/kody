@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { createSubscriptionDiscoverySourceMocks } from '#worker/test-support/package-subscription-source-mocks.ts'
@@ -9,11 +11,16 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
 	listSavedPackagesByUserId: (...args: Array<unknown>) =>
-		mocks.listSavedPackagesByUserId(...args),
+		Effect.promise(() => mocks.listSavedPackagesByUserId(...args)),
 }))
 
 vi.mock('#worker/package-registry/source.ts', () =>
-	createSubscriptionDiscoverySourceMocks(mocks.loadPackageManifestBySourceId),
+	createSubscriptionDiscoverySourceMocks((...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => mocks.loadPackageManifestBySourceId(...args),
+			catch: (cause) => cause,
+		}),
+	),
 )
 
 import {
@@ -107,13 +114,15 @@ test('loadReachableStaticKodyDependencyEdges walks published sibling manifests a
 		},
 	)
 
-	const graph = await loadReachableStaticKodyDependencyEdges({
-		env: { APP_DB: {} } as Env,
-		baseUrl: 'https://example.test',
-		userId: ownerIdFromStored('user-1'),
-		rootPackageName: '@scope/a',
-		rootDependencies: ['@scope/b', ' @scope/b '],
-	})
+	const graph = await runEdge(
+		loadReachableStaticKodyDependencyEdges({
+			env: { APP_DB: {} } as Env,
+			baseUrl: 'https://example.test',
+			userId: ownerIdFromStored('user-1'),
+			rootPackageName: '@scope/a',
+			rootDependencies: ['@scope/b', ' @scope/b '],
+		}),
+	)
 
 	expect(graph).toMatchObject({ ok: true })
 	if (!graph.ok) throw new Error('expected loaded edges')
@@ -149,13 +158,15 @@ test('loadReachableStaticKodyDependencyEdges fails closed when a saved package m
 	)
 
 	await expect(
-		loadReachableStaticKodyDependencyEdges({
-			env: { APP_DB: {} } as Env,
-			baseUrl: 'https://example.test',
-			userId: ownerIdFromStored('user-1'),
-			rootPackageName: '@scope/a',
-			rootDependencies: ['@scope/b'],
-		}),
+		runEdge(
+			loadReachableStaticKodyDependencyEdges({
+				env: { APP_DB: {} } as Env,
+				baseUrl: 'https://example.test',
+				userId: ownerIdFromStored('user-1'),
+				rootPackageName: '@scope/a',
+				rootDependencies: ['@scope/b'],
+			}),
+		),
 	).resolves.toEqual({
 		ok: false,
 		failureOrigin: 'platform',

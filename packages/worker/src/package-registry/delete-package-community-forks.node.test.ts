@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -40,7 +42,11 @@ vi.mock('#worker/package-config-cleanup.ts', () => ({
 }))
 
 vi.mock('./vectorize.ts', () => ({
-	deleteSavedPackageVector: mockModule.deleteSavedPackageVector,
+	deleteSavedPackageVector: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => mockModule.deleteSavedPackageVector(...args),
+			catch: (cause) => cause,
+		}),
 	upsertSavedPackageVector: vi.fn(),
 }))
 
@@ -282,12 +288,14 @@ test('package delete removes community_forks so Fork outdated does not linger', 
 		cleanup.mockResolvedValue(undefined)
 	}
 
-	await deleteSavedPackageProjection({
-		env,
-		userId: ownerIdFromStored('user-kent'),
-		packageId: 'package-live',
-		audit: null,
-	})
+	await runEdge(
+		deleteSavedPackageProjection({
+			env,
+			userId: ownerIdFromStored('user-kent'),
+			packageId: 'package-live',
+			audit: null,
+		}),
+	)
 
 	const remaining = await db
 		.prepare(

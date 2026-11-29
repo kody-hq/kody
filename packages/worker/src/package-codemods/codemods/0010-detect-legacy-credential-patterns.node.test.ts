@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	detectLegacyCredentialPatternsCodemod,
@@ -17,9 +19,16 @@ function manifest(kody: Record<string, unknown> = {}) {
 
 async function patternsByPath(files: Record<string, string>) {
 	const result: Record<string, Array<LegacyCredentialPattern | null>> = {}
-	for (const finding of await detectLegacyCredentialPatternsCodemod.detect(
-		files,
-		packageContext,
+	for (const finding of await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = detectLegacyCredentialPatternsCodemod.detect(
+				files,
+				packageContext,
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)) {
 		const path = finding.path ?? ''
 		result[path] ??= []
@@ -465,9 +474,16 @@ test('0010 transform writes nothing and returns the findings as needsManual', as
 		'package.json': manifest({ secretMounts: {} }),
 		'index.ts': "export default () => '{{secret:TOKEN}}'",
 	}
-	const result = await detectLegacyCredentialPatternsCodemod.transform(
-		files,
-		packageContext,
+	const result = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = detectLegacyCredentialPatternsCodemod.transform(
+				files,
+				packageContext,
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(result.changed).toBe(false)
 	expect(result.changedPaths).toEqual([])

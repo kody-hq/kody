@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -35,33 +36,41 @@ test('updateSavedPackage audits a real visibility change once, and metadata edit
 	const audit = createTestOrgAuditWriter({ appDb: db, actorUserId: 'person-1' })
 	const userId = ownerIdFromStored('acme-org')
 	const packageId = crypto.randomUUID()
-	await insertSavedPackage(
-		db,
-		{
-			id: packageId,
-			user_id: userId,
-			name: '@acme/tool',
-			description: 'Team tool',
-			tags_json: '[]',
-			search_text: null,
-			source_id: crypto.randomUUID(),
-			has_app: 0,
-			has_skills: 0,
-			hidden: 0,
-			is_private: 1,
-		},
-		null,
-		{ stamp: false },
+	await runEdge(
+		insertSavedPackage(
+			db,
+			{
+				id: packageId,
+				user_id: userId,
+				name: '@acme/tool',
+				description: 'Team tool',
+				tags_json: '[]',
+				search_text: null,
+				source_id: crypto.randomUUID(),
+				has_app: 0,
+				has_skills: 0,
+				hidden: 0,
+				is_private: 1,
+			},
+			null,
+			{ stamp: false },
+		),
 	)
-	await updateSavedPackage(db, {
-		userId,
-		packageId,
-		description: 'New words',
-		audit,
-	})
-	await updateSavedPackage(db, { userId, packageId, isPrivate: false, audit })
+	await runEdge(
+		updateSavedPackage(db, {
+			userId,
+			packageId,
+			description: 'New words',
+			audit,
+		}),
+	)
+	await runEdge(
+		updateSavedPackage(db, { userId, packageId, isPrivate: false, audit }),
+	)
 	// Already public: no change, no row.
-	await updateSavedPackage(db, { userId, packageId, isPrivate: false, audit })
+	await runEdge(
+		updateSavedPackage(db, { userId, packageId, isPrivate: false, audit }),
+	)
 	const { results } = await audit.db
 		.prepare(
 			`SELECT action, resource_type, resource_id, details_json FROM org_audit_events`,

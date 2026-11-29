@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import { rewriteScopedReferences } from '#worker/community/fork-scan.ts'
 import type {
 	PackageCodemod,
@@ -19,13 +20,17 @@ function readScope(name: unknown) {
 function readManifestScope(files: Record<string, string>) {
 	const manifest = files['package.json']
 	if (typeof manifest !== 'string') return null
-	try {
-		const parsed: unknown = JSON.parse(manifest)
-		if (!parsed || typeof parsed !== 'object') return null
-		return readScope((parsed as { name?: unknown }).name)
-	} catch {
-		return null
-	}
+	const result1 = Result.try({
+		try: () => {
+			const parsed: unknown = JSON.parse(manifest)
+			if (!parsed || typeof parsed !== 'object') return null
+			return readScope((parsed as { name?: unknown }).name)
+		},
+		catch: (cause) => cause,
+	})
+	if (Result.isSuccess(result1)) return result1.success
+
+	return null
 }
 
 /**

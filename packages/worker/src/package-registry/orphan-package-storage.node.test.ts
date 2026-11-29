@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -88,7 +89,9 @@ function bucketIds(sqlite: DatabaseSync) {
 test('lists only live canonical package buckets with no package row or fork', async () => {
 	const sqlite = seed()
 	expect(
-		await listOrphanedPackageStorageBuckets(createD1FromSqlite(sqlite)),
+		await runEdge(
+			listOrphanedPackageStorageBuckets(createD1FromSqlite(sqlite)),
+		),
 	).toEqual([
 		{
 			userId: 'user-2',
@@ -105,19 +108,23 @@ test('preview clears nothing; apply clears only the orphan bucket', async () => 
 	const env = { APP_DB: createD1FromSqlite(sqlite) } as unknown as Env
 	const before = bucketIds(sqlite)
 
-	const preview = await cleanupOrphanedPackageStorageBuckets({
-		env,
-		apply: false,
-	})
+	const preview = await runEdge(
+		cleanupOrphanedPackageStorageBuckets({
+			env,
+			apply: false,
+		}),
+	)
 	expect(preview).toMatchObject({ applied: false, clearedCount: 0 })
 	expect(preview.orphans).toHaveLength(1)
 	expect(mocks.storageRunnerRpc).not.toHaveBeenCalled()
 	expect(bucketIds(sqlite)).toEqual(before)
 
-	const applied = await cleanupOrphanedPackageStorageBuckets({
-		env,
-		apply: true,
-	})
+	const applied = await runEdge(
+		cleanupOrphanedPackageStorageBuckets({
+			env,
+			apply: true,
+		}),
+	)
 	expect(applied).toMatchObject({
 		applied: true,
 		clearedCount: 1,
@@ -139,9 +146,11 @@ test('preview clears nothing; apply clears only the orphan bucket', async () => 
 test('a small limit still finds the canonical orphan past noncanonical rows', async () => {
 	const sqlite = seed()
 	expect(
-		await listOrphanedPackageStorageBuckets(createD1FromSqlite(sqlite), {
-			limit: 1,
-		}),
+		await runEdge(
+			listOrphanedPackageStorageBuckets(createD1FromSqlite(sqlite), {
+				limit: 1,
+			}),
+		),
 	).toEqual([expect.objectContaining({ storageId: `package:${orphanId}` })])
 })
 
@@ -167,10 +176,12 @@ test('apply keeps the row of a bucket whose clear keeps failing and continues', 
 	const env = { APP_DB: createD1FromSqlite(sqlite) } as unknown as Env
 	const before = bucketIds(sqlite)
 
-	const applied = await cleanupOrphanedPackageStorageBuckets({
-		env,
-		apply: true,
-	})
+	const applied = await runEdge(
+		cleanupOrphanedPackageStorageBuckets({
+			env,
+			apply: true,
+		}),
+	)
 	expect(applied).toMatchObject({ clearedCount: 1, failedCount: 1 })
 	expect(failingClear).toHaveBeenCalledTimes(3)
 	expect(bucketIds(sqlite)).toEqual(
@@ -209,10 +220,12 @@ test('apply skips an id that a package claimed after the listing', async () => {
 	const env = { APP_DB: claimingDb } as unknown as Env
 	const before = bucketIds(sqlite)
 
-	const applied = await cleanupOrphanedPackageStorageBuckets({
-		env,
-		apply: true,
-	})
+	const applied = await runEdge(
+		cleanupOrphanedPackageStorageBuckets({
+			env,
+			apply: true,
+		}),
+	)
 	expect(applied).toMatchObject({
 		clearedCount: 0,
 		failedCount: 0,

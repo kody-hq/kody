@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { ambientStorageToPackageStorageCodemod as codemod } from './0001-ambient-storage-to-package-storage.ts'
 
@@ -24,13 +25,13 @@ test('0001 rewrites member call sites, gates apps, verifies AST, and handles par
 		'package.json': manifest('demo'),
 		'index.ts': `${importStorage}\nexport async function run() {\n\treturn storage.get('k')\n}\n`,
 	}
-	expect(await codemod.detect(plain)).toEqual([
+	expect(await runEdge(codemod.detect(plain))).toEqual([
 		{
 			path: 'index.ts',
 			message: expect.stringContaining('ambient `storage`'),
 		},
 	])
-	const plainTransform = await codemod.transform(plain)
+	const plainTransform = await runEdge(codemod.transform(plain))
 	expect(plainTransform).toMatchObject({
 		changed: true,
 		changedPaths: ['index.ts'],
@@ -41,7 +42,7 @@ test('0001 rewrites member call sites, gates apps, verifies AST, and handles par
 	expect(plainOutput).toContain("packageStorage().get('k')")
 	expect(plainOutput).not.toContain('const storage = packageStorage()')
 	expect(plainOutput).not.toMatch(/(?<!package)storage\.get/)
-	const secondPass = await codemod.transform(plainTransform.files)
+	const secondPass = await runEdge(codemod.transform(plainTransform.files))
 	expect(secondPass.changed).toBe(false)
 	expect(secondPass.files['index.ts']).toBe(plainOutput)
 
@@ -76,10 +77,12 @@ test('0001 rewrites member call sites, gates apps, verifies AST, and handles par
 		},
 	]
 	for (const { kodyId, source, contains, excludes } of rewrites) {
-		const result = await codemod.transform({
-			'package.json': manifest(kodyId),
-			'lib.ts': source,
-		})
+		const result = await runEdge(
+			codemod.transform({
+				'package.json': manifest(kodyId),
+				'lib.ts': source,
+			}),
+		)
 		const output = result.files['lib.ts'] ?? ''
 		expect({
 			kodyId,
@@ -120,7 +123,7 @@ test('0001 rewrites member call sites, gates apps, verifies AST, and handles par
 	]
 	for (const { kodyId, source, message, app } of manual) {
 		const files = { 'package.json': manifest(kodyId, app), 'lib.ts': source }
-		const result = await codemod.transform(files)
+		const result = await runEdge(codemod.transform(files))
 		expect({ kodyId, ...result }).toMatchObject({
 			kodyId,
 			changed: false,
@@ -131,10 +134,12 @@ test('0001 rewrites member call sites, gates apps, verifies AST, and handles par
 		})
 	}
 	expect(
-		await codemod.detect({
-			'package.json': manifest('bad'),
-			'bad.ts': `${importStorage}export function broken( {\n`,
-		}),
+		await runEdge(
+			codemod.detect({
+				'package.json': manifest('bad'),
+				'bad.ts': `${importStorage}export function broken( {\n`,
+			}),
+		),
 	).toEqual([
 		{ path: 'bad.ts', message: expect.stringContaining('could not be parsed') },
 	])
@@ -144,6 +149,6 @@ test('0001 rewrites member call sites, gates apps, verifies AST, and handles par
 		'clean.ts':
 			"import { packageStorage } from 'kody:runtime'\nexport const run = () => packageStorage().get('k')\n",
 	}
-	expect(await codemod.detect(clean)).toEqual([])
-	expect((await codemod.transform(clean)).changed).toBe(false)
+	expect(await runEdge(codemod.detect(clean))).toEqual([])
+	expect((await runEdge(codemod.transform(clean))).changed).toBe(false)
 })

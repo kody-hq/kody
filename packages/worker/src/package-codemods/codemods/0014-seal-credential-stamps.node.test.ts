@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	sealCredentialStampsCodemod,
@@ -19,9 +21,16 @@ function manifest(kody: Record<string, unknown> = {}, indent = '\t') {
 }
 
 async function transform(source: string, kody: Record<string, unknown> = {}) {
-	return await sealCredentialStampsCodemod.transform(
-		{ 'package.json': manifest(kody), 'index.ts': source },
-		packageContext,
+	return await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = sealCredentialStampsCodemod.transform(
+				{ 'package.json': manifest(kody), 'index.ts': source },
+				packageContext,
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 }
 
@@ -126,14 +135,31 @@ test('0014 seals a nested package against its own manifest path and source root'
 		manifestPath: 'packages/nested/package.json',
 		sourceRoot: 'packages/nested',
 	}
-	const findings = await sealCredentialStampsCodemod.detect(files, context)
+	const findings = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = sealCredentialStampsCodemod.detect(files, context)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
+	)
 	expect(findings).toEqual([
 		{
 			path: 'package.json',
 			message: sealCredentialStampsMessages.declare,
 		},
 	])
-	const result = await sealCredentialStampsCodemod.transform(files, context)
+	const result = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = sealCredentialStampsCodemod.transform(
+				files,
+				context,
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
+	)
 	expect(result.changed).toBe(true)
 	expect(result.changedPaths).toContain('packages/nested/package.json')
 	const nestedSlots = JSON.parse(result.files['packages/nested/package.json']!)
@@ -168,7 +194,17 @@ test('0014 seals when the snapshot is already keyed from the nested source root'
 		manifestPath: 'packages/nested/package.json',
 		sourceRoot: 'packages/nested',
 	}
-	const result = await sealCredentialStampsCodemod.transform(files, context)
+	const result = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = sealCredentialStampsCodemod.transform(
+				files,
+				context,
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
+	)
 	expect(result.changed).toBe(true)
 	expect(result.changedPaths).toEqual(['package.json'])
 	expect(result.files['packages/nested/package.json']).toBeUndefined()

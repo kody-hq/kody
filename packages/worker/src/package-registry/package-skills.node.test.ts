@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	buildPackageSkillsIndex,
@@ -35,13 +36,15 @@ test('collects a valid skill with URIs, digests, and sorted resources', async ()
 		name: 'pdf-tools',
 		description: 'Work with PDFs.',
 	})
-	const skills = await collectPackageSkills({
-		kodyId,
-		files: {
-			'package.json': '{}',
-			'skills/pdf-tools/SKILL.md': skillBody,
-		},
-	})
+	const skills = await runEdge(
+		collectPackageSkills({
+			kodyId,
+			files: {
+				'package.json': '{}',
+				'skills/pdf-tools/SKILL.md': skillBody,
+			},
+		}),
+	)
 	expect(skills).toHaveLength(1)
 	const [skill] = skills
 	expect(skill).toMatchObject({
@@ -64,22 +67,24 @@ test('collects a valid skill with URIs, digests, and sorted resources', async ()
 })
 
 test('collects multi-file skills with SKILL.md first and supporting files sorted', async () => {
-	const skills = await collectPackageSkills({
-		kodyId,
-		files: {
-			'skills/b-skill/SKILL.md': skillMd({
-				name: 'b-skill',
-				description: 'B.',
-			}),
-			'skills/a-skill/scripts/run.py': 'print(1)',
-			'skills/a-skill/references/x.md': '# x',
-			'skills/a-skill/SKILL.md': skillMd({
-				name: 'a-skill',
-				description: 'A.',
-			}),
-			'skills/a-skill/assets/logo.png': 'not-really-png',
-		},
-	})
+	const skills = await runEdge(
+		collectPackageSkills({
+			kodyId,
+			files: {
+				'skills/b-skill/SKILL.md': skillMd({
+					name: 'b-skill',
+					description: 'B.',
+				}),
+				'skills/a-skill/scripts/run.py': 'print(1)',
+				'skills/a-skill/references/x.md': '# x',
+				'skills/a-skill/SKILL.md': skillMd({
+					name: 'a-skill',
+					description: 'A.',
+				}),
+				'skills/a-skill/assets/logo.png': 'not-really-png',
+			},
+		}),
+	)
 	expect(skills.map((skill) => skill.name)).toEqual(['a-skill', 'b-skill'])
 	expect(skills[0]!.resources.map((resource) => resource.relativePath)).toEqual(
 		['SKILL.md', 'assets/logo.png', 'references/x.md', 'scripts/run.py'],
@@ -97,10 +102,12 @@ test('collects multi-file skills with SKILL.md first and supporting files sorted
 
 test('returns no skills for packages without a skills directory', async () => {
 	expect(
-		await collectPackageSkills({ kodyId, files: { 'package.json': '{}' } }),
+		await runEdge(
+			collectPackageSkills({ kodyId, files: { 'package.json': '{}' } }),
+		),
 	).toEqual([])
 	await expect(
-		validatePackageSkills({ kodyId: 'not-scoped', files: {} }),
+		runEdge(validatePackageSkills({ kodyId: 'not-scoped', files: {} })),
 	).resolves.toEqual({
 		ok: true,
 		skills: [],
@@ -109,18 +116,20 @@ test('returns no skills for packages without a skills directory', async () => {
 })
 
 test('ignores skills trees without a direct SKILL.md', async () => {
-	const skills = await collectPackageSkills({
-		kodyId,
-		files: {
-			'skills/README.md': '# readme',
-			'skills/foo': 'a file named foo',
-			'skills/bar/notes.txt': 'no SKILL.md here',
-			'skills/nested/deeper/SKILL.md': skillMd({
-				name: 'deeper',
-				description: 'Not direct.',
-			}),
-		},
-	})
+	const skills = await runEdge(
+		collectPackageSkills({
+			kodyId,
+			files: {
+				'skills/README.md': '# readme',
+				'skills/foo': 'a file named foo',
+				'skills/bar/notes.txt': 'no SKILL.md here',
+				'skills/nested/deeper/SKILL.md': skillMd({
+					name: 'deeper',
+					description: 'Not direct.',
+				}),
+			},
+		}),
+	)
 	expect(skills).toEqual([])
 })
 
@@ -129,93 +138,111 @@ test.each([
 	['too long', 'a'.repeat(65)],
 ])('rejects invalid skill name (%s)', async (_label, name) => {
 	await expect(
+		runEdge(
+			collectPackageSkills({
+				kodyId,
+				files: {
+					[`skills/${name}/SKILL.md`]: skillMd({ name, description: 'Desc.' }),
+				},
+			}),
+		),
+	).rejects.toThrow(`skills/${name}`)
+})
+
+test('accepts a 64 character name', async () => {
+	const name = 'a'.repeat(64)
+	const skills = await runEdge(
 		collectPackageSkills({
 			kodyId,
 			files: {
 				[`skills/${name}/SKILL.md`]: skillMd({ name, description: 'Desc.' }),
 			},
 		}),
-	).rejects.toThrow(`skills/${name}`)
-})
-
-test('accepts a 64 character name', async () => {
-	const name = 'a'.repeat(64)
-	const skills = await collectPackageSkills({
-		kodyId,
-		files: {
-			[`skills/${name}/SKILL.md`]: skillMd({ name, description: 'Desc.' }),
-		},
-	})
+	)
 	expect(skills[0]!.name).toBe(name)
 })
 
 test('rejects frontmatter name that does not match the directory', async () => {
 	await expect(
-		collectPackageSkills({
-			kodyId,
-			files: {
-				'skills/foo/SKILL.md': skillMd({ name: 'bar', description: 'Desc.' }),
-			},
-		}),
+		runEdge(
+			collectPackageSkills({
+				kodyId,
+				files: {
+					'skills/foo/SKILL.md': skillMd({ name: 'bar', description: 'Desc.' }),
+				},
+			}),
+		),
 	).rejects.toThrow(/skills\/foo\/SKILL\.md.*"bar".*"foo"/)
 })
 
 test('rejects missing name, missing description, and oversize description', async () => {
 	await expect(
-		collectPackageSkills({
-			kodyId,
-			files: { 'skills/foo/SKILL.md': skillMd({ description: 'Desc.' }) },
-		}),
+		runEdge(
+			collectPackageSkills({
+				kodyId,
+				files: { 'skills/foo/SKILL.md': skillMd({ description: 'Desc.' }) },
+			}),
+		),
 	).rejects.toThrow(/skills\/foo\/SKILL\.md.*"name"/)
 	await expect(
-		collectPackageSkills({
-			kodyId,
-			files: { 'skills/foo/SKILL.md': skillMd({ name: 'foo' }) },
-		}),
+		runEdge(
+			collectPackageSkills({
+				kodyId,
+				files: { 'skills/foo/SKILL.md': skillMd({ name: 'foo' }) },
+			}),
+		),
 	).rejects.toThrow(/skills\/foo\/SKILL\.md.*"description"/)
 	await expect(
-		collectPackageSkills({
-			kodyId,
-			files: {
-				'skills/foo/SKILL.md': skillMd({ name: 'foo', description: '""' }),
-			},
-		}),
+		runEdge(
+			collectPackageSkills({
+				kodyId,
+				files: {
+					'skills/foo/SKILL.md': skillMd({ name: 'foo', description: '""' }),
+				},
+			}),
+		),
 	).rejects.toThrow(/"description"/)
 	await expect(
-		collectPackageSkills({
-			kodyId,
-			files: {
-				'skills/foo/SKILL.md': skillMd({
-					name: 'foo',
-					description: 'd'.repeat(1025),
-				}),
-			},
-		}),
+		runEdge(
+			collectPackageSkills({
+				kodyId,
+				files: {
+					'skills/foo/SKILL.md': skillMd({
+						name: 'foo',
+						description: 'd'.repeat(1025),
+					}),
+				},
+			}),
+		),
 	).rejects.toThrow(/1-1024/)
 })
 
 test('rejects missing frontmatter fences', async () => {
 	await expect(
-		collectPackageSkills({
-			kodyId,
-			files: { 'skills/foo/SKILL.md': '# no frontmatter' },
-		}),
+		runEdge(
+			collectPackageSkills({
+				kodyId,
+				files: { 'skills/foo/SKILL.md': '# no frontmatter' },
+			}),
+		),
 	).rejects.toThrow(/opening/)
 	await expect(
-		collectPackageSkills({
-			kodyId,
-			files: { 'skills/foo/SKILL.md': '---\nname: foo\ndescription: x\n' },
-		}),
+		runEdge(
+			collectPackageSkills({
+				kodyId,
+				files: { 'skills/foo/SKILL.md': '---\nname: foo\ndescription: x\n' },
+			}),
+		),
 	).rejects.toThrow(/closing/)
 })
 
 test('digest is byte-length based and lowercase hex', async () => {
-	const first = await digestSnapshotContent('héllo', 'SKILL.md')
+	const first = await runEdge(digestSnapshotContent('héllo', 'SKILL.md'))
 	expect(first.size).toBe(6)
 	expect(first.digest).toMatch(/^sha256:[0-9a-f]{64}$/)
-	expect((await digestSnapshotContent('héllo!', 'SKILL.md')).digest).not.toBe(
-		first.digest,
-	)
+	expect(
+		(await runEdge(digestSnapshotContent('héllo!', 'SKILL.md'))).digest,
+	).not.toBe(first.digest)
 })
 
 test('binary skill assets digest latin-1 snapshot bytes, not UTF-8', async () => {
@@ -230,8 +257,8 @@ test('binary skill assets digest latin-1 snapshot bytes, not UTF-8', async () =>
 		0x0a,
 	)
 	const path = 'skills/a-skill/assets/logo.png'
-	const snap = await digestSnapshotContent(pngMagic, path)
-	const asUtf8 = await digestSnapshotContent(pngMagic, 'SKILL.md')
+	const snap = await runEdge(digestSnapshotContent(pngMagic, path))
+	const asUtf8 = await runEdge(digestSnapshotContent(pngMagic, 'SKILL.md'))
 	expect(snap.size).toBe(8)
 	expect(asUtf8.size).toBeGreaterThan(8)
 	expect(snap.digest).not.toBe(asUtf8.digest)
@@ -261,12 +288,14 @@ test('builds URIs from kody ids', () => {
 
 test('rejects skills for packages whose kody id is not scoped', async () => {
 	await expect(
-		collectPackageSkills({
-			kodyId: 'unscoped',
-			files: {
-				'skills/foo/SKILL.md': skillMd({ name: 'foo', description: 'Desc.' }),
-			},
-		}),
+		runEdge(
+			collectPackageSkills({
+				kodyId: 'unscoped',
+				files: {
+					'skills/foo/SKILL.md': skillMd({ name: 'foo', description: 'Desc.' }),
+				},
+			}),
+		),
 	).rejects.toThrow(/unscoped/)
 })
 
@@ -291,17 +320,19 @@ test('enforces file count and byte size limits', async () => {
 		'skills/foo/b.txt': 'bbbb',
 	}
 	await expect(
-		collectPackageSkills({ kodyId, files, limits: { maxFiles: 2 } }),
+		runEdge(collectPackageSkills({ kodyId, files, limits: { maxFiles: 2 } })),
 	).rejects.toThrow(/3 files.*limit is 2/)
 	await expect(
-		collectPackageSkills({ kodyId, files, limits: { maxBytes: 10 } }),
+		runEdge(collectPackageSkills({ kodyId, files, limits: { maxBytes: 10 } })),
 	).rejects.toThrow(/total size limit/)
 	await expect(
-		collectPackageSkills({
-			kodyId,
-			files,
-			limits: { maxFiles: 3, maxBytes: 1024 },
-		}),
+		runEdge(
+			collectPackageSkills({
+				kodyId,
+				files,
+				limits: { maxFiles: 3, maxBytes: 1024 },
+			}),
+		),
 	).resolves.toHaveLength(1)
 
 	const many: Record<string, string> = {
@@ -310,9 +341,9 @@ test('enforces file count and byte size limits', async () => {
 	for (let index = 0; index < packageSkillMaxFiles; index += 1) {
 		many[`skills/foo/f${index}.txt`] = 'x'
 	}
-	await expect(collectPackageSkills({ kodyId, files: many })).rejects.toThrow(
-		/513 files/,
-	)
+	await expect(
+		runEdge(collectPackageSkills({ kodyId, files: many })),
+	).rejects.toThrow(/513 files/)
 })
 
 test('parses quoted descriptions, optional fields, and metadata maps', () => {
@@ -396,30 +427,36 @@ test('rejects malformed frontmatter lines and duplicate keys', () => {
 })
 
 test('validatePackageSkills reports failures instead of throwing', async () => {
-	const bad = await validatePackageSkills({
-		kodyId,
-		files: { 'skills/foo/SKILL.md': skillMd({ name: 'foo' }) },
-	})
+	const bad = await runEdge(
+		validatePackageSkills({
+			kodyId,
+			files: { 'skills/foo/SKILL.md': skillMd({ name: 'foo' }) },
+		}),
+	)
 	expect(bad.ok).toBe(false)
 	expect(bad.message).toMatch(/skills\/foo\/SKILL\.md/)
-	const good = await validatePackageSkills({
-		kodyId,
-		files: {
-			'skills/foo/SKILL.md': skillMd({ name: 'foo', description: 'Desc.' }),
-		},
-	})
+	const good = await runEdge(
+		validatePackageSkills({
+			kodyId,
+			files: {
+				'skills/foo/SKILL.md': skillMd({ name: 'foo', description: 'Desc.' }),
+			},
+		}),
+	)
 	expect(good).toMatchObject({ ok: true })
 	expect(good.message).toBe('Validated 1 package skill: foo.')
 })
 
 test('buildPackageSkillsIndex strips file contents', async () => {
-	const skills = await collectPackageSkills({
-		kodyId,
-		files: {
-			'skills/foo/SKILL.md': skillMd({ name: 'foo', description: 'Desc.' }),
-			'skills/foo/references/x.md': '# secret-content',
-		},
-	})
+	const skills = await runEdge(
+		collectPackageSkills({
+			kodyId,
+			files: {
+				'skills/foo/SKILL.md': skillMd({ name: 'foo', description: 'Desc.' }),
+				'skills/foo/references/x.md': '# secret-content',
+			},
+		}),
+	)
 	const index = buildPackageSkillsIndex({
 		packageId: 'pkg-1',
 		kodyId,

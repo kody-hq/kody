@@ -1,3 +1,9 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import {
 	embedTextForVectorize,
@@ -12,7 +18,9 @@ import {
 import { userVectorNamespace } from '#worker/vectorize/vector-namespaces.ts'
 import { savedPackageVectorId } from './repo.ts'
 
-export async function upsertSavedPackageVector(
+export const upsertSavedPackageVector = Effect.fn(
+	'vectorize.upsertSavedPackageVector',
+)(function* (
 	env: Env,
 	input: {
 		packageId: string
@@ -29,38 +37,57 @@ export async function upsertSavedPackageVector(
 		userId: input.userId,
 	}
 	if (
-		await shouldSkipVectorEmbed({
+		yield* legacy('shouldSkipVectorEmbed', () =>
+			shouldSkipVectorEmbed({
+				env,
+				userId: namespace,
+				vectorId,
+				text: input.embedText,
+				metadata,
+			}),
+		)
+	) {
+		return
+	}
+	const values = yield* legacy('embedTextForVectorize', () =>
+		embedTextForVectorize(env, input.embedText),
+	)
+	yield* outbound(
+		'vectorize.upsertSavedPackageVector.upsert',
+		() =>
+			index.upsert([
+				{
+					id: vectorId,
+					values,
+					namespace,
+					metadata,
+				},
+			]),
+		{ timeout: '30 seconds' },
+	).pipe(Effect.mapError(outboundCause))
+	yield* legacy('recordVectorEmbedFingerprint', () =>
+		recordVectorEmbedFingerprint({
 			env,
 			userId: namespace,
 			vectorId,
 			text: input.embedText,
 			metadata,
-		})
-	) {
-		return
-	}
-	const values = await embedTextForVectorize(env, input.embedText)
-	await index.upsert([
-		{
-			id: vectorId,
-			values,
-			namespace,
-			metadata,
-		},
-	])
-	await recordVectorEmbedFingerprint({
-		env,
-		userId: namespace,
-		vectorId,
-		text: input.embedText,
-		metadata,
-	})
-}
+		}),
+	)
+})
 
-export async function deleteSavedPackageVector(env: Env, packageId: string) {
+export const deleteSavedPackageVector = Effect.fn(
+	'vectorize.deleteSavedPackageVector',
+)(function* (env: Env, packageId: string) {
 	const vectorId = savedPackageVectorId(packageId)
-	await tryDeleteVectorEmbedFingerprint({ env, vectorId })
+	yield* legacy('tryDeleteVectorEmbedFingerprint', () =>
+		tryDeleteVectorEmbedFingerprint({ env, vectorId }),
+	)
 	const index = getCapabilityVectorIndex(env)
 	if (!index || isCapabilitySearchOffline(env)) return
-	await index.deleteByIds([vectorId])
-}
+	yield* outbound(
+		'vectorize.deleteSavedPackageVector.deleteByIds',
+		() => index.deleteByIds([vectorId]),
+		{ timeout: '30 seconds' },
+	).pipe(Effect.mapError(outboundCause))
+})

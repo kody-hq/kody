@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
 import { collectAmbientStorageImportFiles } from '#worker/repo/checks.ts'
 import type {
@@ -91,13 +94,21 @@ function isTypeDeclarationFilePath(path: string) {
 	)
 }
 
-async function parseProgram(source: string): Promise<AstNode | null> {
-	try {
-		return (await parseModuleSource(source)) as unknown as AstNode
-	} catch {
-		return null
-	}
-}
+const parseProgram = Effect.fn(
+	'0001-ambient-storage-to-package-storage.parseProgram',
+)(function* (source: string): Effect.fn.Return<AstNode | null, unknown> {
+	return yield* Effect.gen(function* () {
+		return (yield* legacy('parseModuleSource', () =>
+			parseModuleSource(source),
+		)) as unknown as AstNode
+	}).pipe(
+		Effect.catchCause(() =>
+			Effect.sync(() => {
+				return null
+			}),
+		),
+	)
+})
 
 function getProgramBody(parsed: AstNode): Array<AstNode> {
 	const program = parsed.program
@@ -396,16 +407,18 @@ function packageDeclaresNonExportExecutionSurface(
 				'package.json is missing; cannot confirm the package is export-only before migrating ambient storage.',
 		}
 	}
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(raw)
-	} catch {
+	const parse = Result.try({
+		try: () => JSON.parse(raw) as unknown,
+		catch: (cause) => cause,
+	})
+	if (Result.isFailure(parse)) {
 		return {
 			blocked: true as const,
 			message:
 				'package.json could not be parsed; cannot confirm the package is export-only before migrating ambient storage.',
 		}
 	}
+	const parsed = parse.success
 	if (!parsed || typeof parsed !== 'object') {
 		return {
 			blocked: true as const,
@@ -434,26 +447,33 @@ function packageDeclaresNonExportExecutionSurface(
 	return { blocked: false as const }
 }
 
-async function listParseFailureCandidates(files: Record<string, string>) {
+const listParseFailureCandidates = Effect.fn(
+	'0001-ambient-storage-to-package-storage.listParseFailureCandidates',
+)(function* (files: Record<string, string>) {
 	const paths: Array<string> = []
 	for (const [path, source] of Object.entries(files)) {
 		if (!scannableModuleFilePattern.test(path)) continue
 		if (isTypeDeclarationFilePath(path)) continue
 		if (!source.includes('kody:runtime') || !source.includes('storage'))
 			continue
-		if ((await parseProgram(source)) == null) {
+		if ((yield* parseProgram(source)) == null) {
 			paths.push(path)
 		}
 	}
 	return paths.sort((left, right) => left.localeCompare(right))
-}
+})
 
-async function transformSourceFile(source: string): Promise<{
-	content: string
-	changed: boolean
-	needsManual: string | null
-}> {
-	const parsed = await parseProgram(source)
+const transformSourceFile = Effect.fn(
+	'0001-ambient-storage-to-package-storage.transformSourceFile',
+)(function* (source: string): Effect.fn.Return<
+	{
+		content: string
+		changed: boolean
+		needsManual: string | null
+	},
+	unknown
+> {
+	const parsed = yield* parseProgram(source)
 	if (!parsed) {
 		return {
 			content: source,
@@ -538,7 +558,7 @@ async function transformSourceFile(source: string): Promise<{
 		})),
 	)
 
-	const reparsedAfterUses = await parseProgram(nextSource)
+	const reparsedAfterUses = yield* parseProgram(nextSource)
 	if (!reparsedAfterUses) {
 		return {
 			content: source,
@@ -579,7 +599,7 @@ async function transformSourceFile(source: string): Promise<{
 	}
 	nextSource = withImport
 
-	const verified = await parseProgram(nextSource)
+	const verified = yield* parseProgram(nextSource)
 	if (!verified) {
 		return {
 			content: source,
@@ -605,18 +625,21 @@ async function transformSourceFile(source: string): Promise<{
 		return { content: source, changed: false, needsManual: null }
 	}
 	return { content: nextSource, changed: true, needsManual: null }
-}
+})
 
-async function detectAmbientStorage(
+const detectAmbientStorage = Effect.fn(
+	'0001-ambient-storage-to-package-storage.detectAmbientStorage',
+)(function* (
 	files: Record<string, string>,
-): Promise<Array<PackageCodemodFinding>> {
-	const findings: Array<PackageCodemodFinding> = (
-		await collectAmbientStorageImportFiles(files)
-	).map((path) => ({
+): Effect.fn.Return<Array<PackageCodemodFinding>, unknown> {
+	const findings: Array<PackageCodemodFinding> = (yield* legacy(
+		'collectAmbientStorageImportFiles',
+		() => collectAmbientStorageImportFiles(files),
+	)).map((path) => ({
 		path,
 		message: ambientStorageDetectMessage,
 	}))
-	for (const path of await listParseFailureCandidates(files)) {
+	for (const path of yield* listParseFailureCandidates(files)) {
 		if (findings.some((finding) => finding.path === path)) continue
 		findings.push({ path, message: manualParseFailureMessage })
 	}
@@ -624,13 +647,17 @@ async function detectAmbientStorage(
 		(left.path ?? '').localeCompare(right.path ?? ''),
 	)
 	return findings
-}
+})
 
-async function transformAmbientStorage(
+const transformAmbientStorage = Effect.fn(
+	'0001-ambient-storage-to-package-storage.transformAmbientStorage',
+)(function* (
 	files: Record<string, string>,
-): Promise<PackageCodemodTransformResult> {
-	const ambientPaths = await collectAmbientStorageImportFiles(files)
-	const parseFailurePaths = await listParseFailureCandidates(files)
+): Effect.fn.Return<PackageCodemodTransformResult, unknown> {
+	const ambientPaths = yield* legacy('collectAmbientStorageImportFiles', () =>
+		collectAmbientStorageImportFiles(files),
+	)
+	const parseFailurePaths = yield* listParseFailureCandidates(files)
 	const candidatePaths = [
 		...new Set([...ambientPaths, ...parseFailurePaths]),
 	].sort((left, right) => left.localeCompare(right))
@@ -663,7 +690,7 @@ async function transformAmbientStorage(
 	for (const path of candidatePaths) {
 		const source = files[path]
 		if (typeof source !== 'string') continue
-		const result = await transformSourceFile(source)
+		const result = yield* transformSourceFile(source)
 		if (result.needsManual) {
 			needsManual.push({ path, message: result.needsManual })
 			continue
@@ -678,7 +705,7 @@ async function transformAmbientStorage(
 		changedPaths,
 		needsManual,
 	}
-}
+})
 
 /**
  * Permanent repair path for the publish-time ambient-storage guard. It remains

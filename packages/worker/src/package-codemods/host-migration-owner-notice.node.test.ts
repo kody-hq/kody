@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { ensureOrgsTestSchema } from '#worker/orgs/orgs-test-schema.ts'
@@ -13,26 +15,30 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('./ledger.ts', () => ({
-	getPackageCodemodRunById: async (_db: D1Database, runId: string) =>
-		runId === 'run-1' || runId === 'run-other'
-			? {
-					id: runId,
-					codemodId:
-						runId === 'run-1'
-							? '0019-detect-package-app-host-migration'
-							: '0010-detect-legacy-credential-patterns',
-					mode: 'scan',
-					status: 'completed',
-				}
-			: null,
-	listPackageCodemodRunItems: async (
+	getPackageCodemodRunById: (_db: D1Database, runId: string) =>
+		Effect.succeed(
+			runId === 'run-1' || runId === 'run-other'
+				? {
+						id: runId,
+						codemodId:
+							runId === 'run-1'
+								? '0019-detect-package-app-host-migration'
+								: '0010-detect-legacy-credential-patterns',
+						mode: 'scan',
+						status: 'completed',
+					}
+				: null,
+		),
+	listPackageCodemodRunItems: (
 		_db: D1Database,
 		input: { runId: string; afterId?: string | null; limit?: number },
 	) =>
-		mocks.items
-			.filter((item) => item.runId === input.runId)
-			.filter((item) => item.id > (input.afterId ?? ''))
-			.slice(0, input.limit ?? 50),
+		Effect.sync(() =>
+			mocks.items
+				.filter((item) => item.runId === input.runId)
+				.filter((item) => item.id > (input.afterId ?? ''))
+				.slice(0, input.limit ?? 50),
+		),
 }))
 
 vi.mock('#app/email/cloudflare-email.ts', () => ({
@@ -156,11 +162,13 @@ beforeEach(() => {
 test('dry run counts owners and apps by category and previews the first email without sending', async () => {
 	const { env, kv } = await createEnv()
 
-	const result = await runPackageAppHostMigrationNotice({
-		env,
-		...base,
-		dryRun: true,
-	})
+	const result = await runEdge(
+		runPackageAppHostMigrationNotice({
+			env,
+			...base,
+			dryRun: true,
+		}),
+	)
 
 	expect(result.totals).toEqual({
 		recipients: { owners: 2, apps: 3 },
@@ -221,12 +229,14 @@ test('an owner with several apps gets the outside-requests paragraph and one fil
 	mocks.items.push(item('08', 'bob', '@bob/board', [messages['cookie path']]))
 	const { env } = await createEnv()
 
-	const result = await runPackageAppHostMigrationNotice({
-		env,
-		...base,
-		dryRun: true,
-		cursor: 'alice',
-	})
+	const result = await runEdge(
+		runPackageAppHostMigrationNotice({
+			env,
+			...base,
+			dryRun: true,
+			cursor: 'alice',
+		}),
+	)
 
 	const text = result.preview!.text
 	expect(text).toContain('Hi bob,')
@@ -261,13 +271,15 @@ test('an owner with several apps gets the outside-requests paragraph and one fil
 test('the reminder repeats the visit line and the cutover date', async () => {
 	const { env } = await createEnv()
 
-	const result = await runPackageAppHostMigrationNotice({
-		env,
-		...base,
-		noticeId: '2027-01-app-hosts-reminder',
-		kind: 'reminder',
-		dryRun: true,
-	})
+	const result = await runEdge(
+		runPackageAppHostMigrationNotice({
+			env,
+			...base,
+			noticeId: '2027-01-app-hosts-reminder',
+			kind: 'reminder',
+			dryRun: true,
+		}),
+	)
 
 	expect(result.preview!.subject).toBe(
 		'Two weeks left: your Kody apps move on January 15, 2027',
@@ -280,16 +292,20 @@ test('the reminder repeats the visit line and the cutover date', async () => {
 test('sending emails each recipient once per notice id', async () => {
 	const { env } = await createEnv()
 
-	const first = await runPackageAppHostMigrationNotice({
-		env,
-		...base,
-		dryRun: false,
-	})
-	const second = await runPackageAppHostMigrationNotice({
-		env,
-		...base,
-		dryRun: false,
-	})
+	const first = await runEdge(
+		runPackageAppHostMigrationNotice({
+			env,
+			...base,
+			dryRun: false,
+		}),
+	)
+	const second = await runEdge(
+		runPackageAppHostMigrationNotice({
+			env,
+			...base,
+			dryRun: false,
+		}),
+	)
 
 	expect(first.summary).toEqual({ sent: 2 })
 	expect(second.summary).toEqual({ already_sent: 2 })
@@ -300,12 +316,14 @@ test('a scan of another codemod is refused', async () => {
 	const { env } = await createEnv()
 
 	await expect(
-		runPackageAppHostMigrationNotice({
-			env,
-			...base,
-			runId: 'run-other',
-			dryRun: true,
-		}),
+		runEdge(
+			runPackageAppHostMigrationNotice({
+				env,
+				...base,
+				runId: 'run-other',
+				dryRun: true,
+			}),
+		),
 	).rejects.toThrow(
 		'This notice needs a scan run of 0019-detect-package-app-host-migration.',
 	)
@@ -315,11 +333,13 @@ test('an app transferred after the scan goes to its current owner at its current
 	mocks.items = [item('01', 'alice', '@alice/notes', [messages.localStorage])]
 	mocks.currentOwners.set('pkg-@alice/notes', 'carol')
 	const { env } = await createEnv()
-	const result = await runPackageAppHostMigrationNotice({
-		...base,
-		env,
-		dryRun: true,
-	})
+	const result = await runEdge(
+		runPackageAppHostMigrationNotice({
+			...base,
+			env,
+			dryRun: true,
+		}),
+	)
 	expect(result.owners.map((owner) => owner.ownerId)).toEqual(['carol'])
 	expect(result.owners[0]?.apps[0]).toMatchObject({
 		name: '@carol/notes',
@@ -337,11 +357,13 @@ test('an app whose stored findings were cut short still reaches its owner', asyn
 		]),
 	]
 	const { env } = await createEnv()
-	const result = await runPackageAppHostMigrationNotice({
-		...base,
-		env,
-		dryRun: true,
-	})
+	const result = await runEdge(
+		runPackageAppHostMigrationNotice({
+			...base,
+			env,
+			dryRun: true,
+		}),
+	)
 	expect(result.owners).toEqual([
 		expect.objectContaining({
 			ownerId: 'alice',
@@ -361,7 +383,9 @@ test('an app whose stored findings were cut short still reaches its owner', asyn
 
 test('a reminder on a fresh scan skips owners whose apps are clean and is separate from the announcement', async () => {
 	const { env } = await createEnv()
-	await runPackageAppHostMigrationNotice({ env, ...base, dryRun: false })
+	await runEdge(
+		runPackageAppHostMigrationNotice({ env, ...base, dryRun: false }),
+	)
 	expect(mocks.sendCloudflareEmail).toHaveBeenCalledTimes(2)
 	mocks.sendCloudflareEmail.mockClear()
 
@@ -375,12 +399,16 @@ test('a reminder on a fresh scan skips owners whose apps are clean and is separa
 		kind: 'reminder' as const,
 		dryRun: false,
 	}
-	const result = await runPackageAppHostMigrationNotice({ env, ...reminder })
+	const result = await runEdge(
+		runPackageAppHostMigrationNotice({ env, ...reminder }),
+	)
 	expect(result.owners.map((owner) => owner.ownerId)).toEqual(['bob'])
 	expect(result.summary).toEqual({ sent: 1 })
 	expect(mocks.sendCloudflareEmail).toHaveBeenCalledTimes(1)
 
-	const again = await runPackageAppHostMigrationNotice({ env, ...reminder })
+	const again = await runEdge(
+		runPackageAppHostMigrationNotice({ env, ...reminder }),
+	)
 	expect(again.summary).toEqual({ already_sent: 1 })
 	expect(mocks.sendCloudflareEmail).toHaveBeenCalledTimes(1)
 })

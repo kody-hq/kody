@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { normalizeUsername } from '#worker/identity/username.ts'
 import { parseModuleSource, type ModuleAstNode } from '#worker/module-source.ts'
 import type {
@@ -82,29 +85,41 @@ function isTypeDeclarationFilePath(path: string) {
 	)
 }
 
-async function parseProgram(source: string): Promise<AstNode | null> {
-	try {
-		return (await parseModuleSource(source)) as unknown as AstNode
-	} catch {
-		return null
-	}
-}
+const parseProgram = Effect.fn('0006-invoke-object-to-specifier.parseProgram')(
+	function* (source: string): Effect.fn.Return<AstNode | null, unknown> {
+		return yield* Effect.gen(function* () {
+			return (yield* legacy('parseModuleSource', () =>
+				parseModuleSource(source),
+			)) as unknown as AstNode
+		}).pipe(
+			Effect.catchCause(() =>
+				Effect.sync(() => {
+					return null
+				}),
+			),
+		)
+	},
+)
 
 function readPackageName(files: Record<string, string>): string | null {
 	const source = files[packageManifestPath]
 	if (typeof source !== 'string') return null
-	try {
-		const parsed: unknown = JSON.parse(source)
-		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-			return null
-		}
-		const name = (parsed as Record<string, unknown>)['name']
-		if (typeof name !== 'string') return null
-		const trimmedName = name.trim()
-		return /^@[^/\s]+\/[^/\s]+$/.test(trimmedName) ? trimmedName : null
-	} catch {
-		return null
-	}
+	const result1 = Result.try({
+		try: () => {
+			const parsed: unknown = JSON.parse(source)
+			if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+				return null
+			}
+			const name = (parsed as Record<string, unknown>)['name']
+			if (typeof name !== 'string') return null
+			const trimmedName = name.trim()
+			return /^@[^/\s]+\/[^/\s]+$/.test(trimmedName) ? trimmedName : null
+		},
+		catch: (cause) => cause,
+	})
+	if (Result.isSuccess(result1)) return result1.success
+
+	return null
 }
 
 function readPackageScope(files: Record<string, string>): string | null {
@@ -277,16 +292,18 @@ function rewritesOverlap(rewrites: Array<SourceRewrite>) {
 	)
 }
 
-async function classifyModuleSource(input: {
+const classifyModuleSource = Effect.fn(
+	'0006-invoke-object-to-specifier.classifyModuleSource',
+)(function* (input: {
 	path: string
 	source: string
 	scope: string
 	offset?: number
-}): Promise<FileClassification | null> {
+}): Effect.fn.Return<FileClassification | null, unknown> {
 	if (!input.source.includes('packages') || !input.source.includes('invoke')) {
 		return null
 	}
-	const program = await parseProgram(input.source)
+	const program = yield* parseProgram(input.source)
 	if (!program) {
 		return /packages\s*\??\.\s*invoke\b/.test(input.source)
 			? {
@@ -349,7 +366,7 @@ async function classifyModuleSource(input: {
 		manualMessage:
 			manual || rewritesOverlap(rewrites) ? manualRewriteMessage : null,
 	}
-}
+})
 
 function listMarkdownCodeFences(source: string): Array<MarkdownCodeFence> {
 	const fences: Array<MarkdownCodeFence> = []
@@ -409,11 +426,13 @@ function sourceOutsideRangesHasDeprecatedObjectCall(
 	return /packages\s*\??\.\s*invoke\s*\(\s*\{/.test(source.slice(cursor))
 }
 
-async function classifyMarkdownFile(input: {
+const classifyMarkdownFile = Effect.fn(
+	'0006-invoke-object-to-specifier.classifyMarkdownFile',
+)(function* (input: {
 	path: string
 	source: string
 	scope: string
-}): Promise<FileClassification | null> {
+}): Effect.fn.Return<FileClassification | null, unknown> {
 	if (!input.source.includes('packages') || !input.source.includes('invoke')) {
 		return null
 	}
@@ -431,7 +450,7 @@ async function classifyMarkdownFile(input: {
 			}
 			continue
 		}
-		const classification = await classifyModuleSource({
+		const classification = yield* classifyModuleSource({
 			path: input.path,
 			source: content,
 			scope: input.scope,
@@ -452,7 +471,7 @@ async function classifyMarkdownFile(input: {
 		if (rangeOverlaps(fullRange, coveredRanges)) continue
 		coveredRanges.push(fullRange)
 		const content = inlineCode[1] ?? ''
-		const classification = await classifyModuleSource({
+		const classification = yield* classifyModuleSource({
 			path: input.path,
 			source: content,
 			scope: input.scope,
@@ -474,40 +493,47 @@ async function classifyMarkdownFile(input: {
 			manualMessage ??
 			(rewritesOverlap(rewrites) ? manualRewriteMessage : null),
 	}
-}
+})
 
-async function classifyFile(input: {
-	path: string
-	source: string
-	scope: string
-}): Promise<FileClassification | null> {
-	if (markdownFilePattern.test(input.path)) {
-		return await classifyMarkdownFile(input)
-	}
-	if (!scannableModuleFilePattern.test(input.path)) return null
-	if (isTypeDeclarationFilePath(input.path)) return null
-	return await classifyModuleSource(input)
-}
+const classifyFile = Effect.fn('0006-invoke-object-to-specifier.classifyFile')(
+	function* (input: {
+		path: string
+		source: string
+		scope: string
+	}): Effect.fn.Return<FileClassification | null, unknown> {
+		if (markdownFilePattern.test(input.path)) {
+			return yield* classifyMarkdownFile(input)
+		}
+		if (!scannableModuleFilePattern.test(input.path)) return null
+		if (isTypeDeclarationFilePath(input.path)) return null
+		return yield* classifyModuleSource(input)
+	},
+)
 
-async function classifyFiles(
+const classifyFiles = Effect.fn(
+	'0006-invoke-object-to-specifier.classifyFiles',
+)(function* (
 	files: Record<string, string>,
-): Promise<Array<FileClassification>> {
+): Effect.fn.Return<Array<FileClassification>, unknown> {
 	const scope = readPackageScope(files) ?? '@invalid'
-	const classifications = await Promise.all(
-		Object.entries(files).map(([path, source]) =>
-			classifyFile({ path, source, scope }),
-		),
+	const classifications = yield* Effect.forEach(
+		Object.entries(files),
+		([path, source]) =>
+			Effect.gen(function* () {
+				return yield* classifyFile({ path, source, scope })
+			}),
+		{ concurrency: 'unbounded' },
 	)
 	return classifications
 		.filter((classification) => classification != null)
 		.sort((left, right) => left.path.localeCompare(right.path))
-}
+})
 
-async function detect(
+const detect = Effect.fn('0006-invoke-object-to-specifier.detect')(function* (
 	files: Record<string, string>,
 	context: PackageCodemodContext,
-): Promise<Array<PackageCodemodFinding>> {
-	const classifications = await classifyFiles(files)
+): Effect.fn.Return<Array<PackageCodemodFinding>, unknown> {
+	const classifications = yield* classifyFiles(files)
 	if (classifications.length === 0) return []
 	const scope = readPackageScope(files)
 	if (!scope) {
@@ -523,7 +549,7 @@ async function detect(
 		path: classification.path,
 		message: classification.manualMessage ?? rewriteDetectMessage,
 	}))
-}
+})
 
 function applyRewrites(source: string, rewrites: Array<SourceRewrite>) {
 	let nextSource = source
@@ -538,67 +564,69 @@ function applyRewrites(source: string, rewrites: Array<SourceRewrite>) {
 	return nextSource
 }
 
-async function transform(
-	files: Record<string, string>,
-	context: PackageCodemodContext,
-): Promise<PackageCodemodTransformResult> {
-	const classifications = await classifyFiles(files)
-	if (classifications.length === 0) {
+const transform = Effect.fn('0006-invoke-object-to-specifier.transform')(
+	function* (
+		files: Record<string, string>,
+		context: PackageCodemodContext,
+	): Effect.fn.Return<PackageCodemodTransformResult, unknown> {
+		const classifications = yield* classifyFiles(files)
+		if (classifications.length === 0) {
+			return {
+				files: { ...files },
+				changed: false,
+				changedPaths: [],
+				needsManual: [],
+			}
+		}
+		const scope = readPackageScope(files)
+		if (!scope) {
+			return {
+				files: { ...files },
+				changed: false,
+				changedPaths: [],
+				needsManual: [
+					{ path: packageManifestPath, message: manifestScopeMessage },
+				],
+			}
+		}
+		if (!scopeIsPackageOrg(scope, context)) {
+			return {
+				files: { ...files },
+				changed: false,
+				changedPaths: [],
+				needsManual: classifications.map((classification) => ({
+					path: classification.path,
+					message: orgScopeMismatchMessage,
+				})),
+			}
+		}
+		const nextFiles = { ...files }
+		const changedPaths: Array<string> = []
+		const needsManual: Array<PackageCodemodFinding> = []
+		for (const classification of classifications) {
+			if (classification.manualMessage) {
+				needsManual.push({
+					path: classification.path,
+					message: classification.manualMessage,
+				})
+				continue
+			}
+			const source = files[classification.path]
+			if (typeof source !== 'string') continue
+			const nextSource = applyRewrites(source, classification.rewrites)
+			if (nextSource !== source) {
+				nextFiles[classification.path] = nextSource
+				changedPaths.push(classification.path)
+			}
+		}
 		return {
-			files: { ...files },
-			changed: false,
-			changedPaths: [],
-			needsManual: [],
+			files: nextFiles,
+			changed: changedPaths.length > 0,
+			changedPaths,
+			needsManual,
 		}
-	}
-	const scope = readPackageScope(files)
-	if (!scope) {
-		return {
-			files: { ...files },
-			changed: false,
-			changedPaths: [],
-			needsManual: [
-				{ path: packageManifestPath, message: manifestScopeMessage },
-			],
-		}
-	}
-	if (!scopeIsPackageOrg(scope, context)) {
-		return {
-			files: { ...files },
-			changed: false,
-			changedPaths: [],
-			needsManual: classifications.map((classification) => ({
-				path: classification.path,
-				message: orgScopeMismatchMessage,
-			})),
-		}
-	}
-	const nextFiles = { ...files }
-	const changedPaths: Array<string> = []
-	const needsManual: Array<PackageCodemodFinding> = []
-	for (const classification of classifications) {
-		if (classification.manualMessage) {
-			needsManual.push({
-				path: classification.path,
-				message: classification.manualMessage,
-			})
-			continue
-		}
-		const source = files[classification.path]
-		if (typeof source !== 'string') continue
-		const nextSource = applyRewrites(source, classification.rewrites)
-		if (nextSource !== source) {
-			nextFiles[classification.path] = nextSource
-			changedPaths.push(classification.path)
-		}
-	}
-	return {
-		files: nextFiles,
-		changed: changedPaths.length > 0,
-		changedPaths,
-		needsManual,
-	}
-}
+	},
+)
 
 /**
  * Repair the removed object-only package invocation API to the required

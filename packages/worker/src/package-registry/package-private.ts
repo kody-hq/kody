@@ -1,12 +1,17 @@
+import * as Result from 'effect/Result'
 import { CommunityActionError } from '#worker/community/errors.ts'
 
 export type PackagePrivateFieldValue = true | false | undefined
 
 function parsePackageJsonRecord(content: string): Record<string, unknown> {
 	let parsed: unknown
-	try {
-		parsed = JSON.parse(content)
-	} catch {
+	const result1 = Result.try({
+		try: () => {
+			parsed = JSON.parse(content)
+		},
+		catch: (cause) => cause,
+	})
+	if (Result.isFailure(result1)) {
 		throw new Error('Saved package package.json must be valid JSON.')
 	}
 	if (typeof parsed !== 'object' || parsed == null || Array.isArray(parsed)) {

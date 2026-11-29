@@ -1,3 +1,7 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type {
 	OwnerId,
 	PersonId,
@@ -166,326 +170,369 @@ const emptyCommunityProvenance: SavedPackageCommunityProvenance = {
  * `kody_id` is always the leaf of `name` (#1909 phase 2). Callers must not
  * invent a second id; an optional leftover `kody_id` field is ignored.
  */
-export async function insertSavedPackage(
-	db: D1Database,
-	row: Omit<
-		SavedPackageRow,
-		| 'created_at'
-		| 'updated_at'
-		| 'locked_at'
-		| 'is_internet_visible'
-		| 'kody_id'
-	> & {
-		created_at?: string
-		updated_at?: string
-		/** Defaults to 0 (private app serving). */
-		is_internet_visible?: 0 | 1
-		/** @deprecated Ignored; derived from `name` leaf (#1909 phase 2). */
-		kody_id?: string
-	},
-	telemetry?: OnboardingFunnelEnv | null,
-	options?: { stamp?: boolean; actorUserId?: PersonId },
-): Promise<boolean> {
-	const now = new Date().toISOString()
-	const kodyId = getPackageNameLeaf(row.name)
-	await db
-		.prepare(
-			`INSERT INTO saved_packages (
+export const insertSavedPackage = Effect.fn('repo.insertSavedPackage')(
+	function* (
+		db: D1Database,
+		row: Omit<
+			SavedPackageRow,
+			| 'created_at'
+			| 'updated_at'
+			| 'locked_at'
+			| 'is_internet_visible'
+			| 'kody_id'
+		> & {
+			created_at?: string
+			updated_at?: string
+			/** Defaults to 0 (private app serving). */
+			is_internet_visible?: 0 | 1
+			/** @deprecated Ignored; derived from `name` leaf (#1909 phase 2). */
+			kody_id?: string
+		},
+		telemetry?: OnboardingFunnelEnv | null,
+		options?: { stamp?: boolean; actorUserId?: PersonId },
+	): Effect.fn.Return<boolean, unknown> {
+		const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+		const kodyId = getPackageNameLeaf(row.name)
+		yield* d1('repo.insertSavedPackage.run', () =>
+			db
+				.prepare(
+					`INSERT INTO saved_packages (
 				id, user_id, name, kody_id, description, tags_json, search_text,
 				source_id, has_app, has_skills, hidden, is_private,
 				is_internet_visible, created_at, updated_at
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				)
+				.bind(
+					row.id,
+					row.user_id,
+					row.name,
+					kodyId,
+					row.description,
+					row.tags_json,
+					row.search_text ?? null,
+					row.source_id,
+					row.has_app,
+					row.has_skills,
+					row.hidden ?? 0,
+					row.is_private ?? 1,
+					row.is_internet_visible ?? 0,
+					row.created_at ?? now,
+					row.updated_at ?? now,
+				)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+		if (options?.stamp === false) return false
+		return yield* legacy('stampFirstSavedPackage', () =>
+			stampFirstSavedPackage(
+				db,
+				{
+					stableUserId: options?.actorUserId ?? row.user_id,
+					at: row.created_at ?? now,
+				},
+				telemetry,
+			),
 		)
-		.bind(
-			row.id,
-			row.user_id,
-			row.name,
-			kodyId,
-			row.description,
-			row.tags_json,
-			row.search_text ?? null,
-			row.source_id,
-			row.has_app,
-			row.has_skills,
-			row.hidden ?? 0,
-			row.is_private ?? 1,
-			row.is_internet_visible ?? 0,
-			row.created_at ?? now,
-			row.updated_at ?? now,
-		)
-		.run()
-	if (options?.stamp === false) return false
-	return await stampFirstSavedPackage(
-		db,
-		{
-			stableUserId: options?.actorUserId ?? row.user_id,
-			at: row.created_at ?? now,
-		},
-		telemetry,
-	)
-}
+	},
+)
 
 /**
  * Next `updated_at` that is strictly after `previous` (ISO). Same-ms clears
  * still advance so a concurrent CAS writer cannot reuse a stale stamp.
  */
-export function nextSavedPackageUpdatedAt(
-	previous: string | null | undefined,
-): string {
-	const now = new Date().toISOString()
+export const nextSavedPackageUpdatedAt = Effect.fn(
+	'repo.nextSavedPackageUpdatedAt',
+)(function* (previous: string | null | undefined) {
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
 	if (!previous || now > previous) return now
 	const bumpedMs = Date.parse(previous) + 1
 	if (Number.isNaN(bumpedMs)) return now
 	return new Date(bumpedMs).toISOString()
-}
+})
 
-export async function updateSavedPackage(
-	db: D1Database,
-	input: {
-		userId: string
-		packageId: string
-		name?: string
-		description?: string
-		tagsJson?: string
-		searchText?: string | null
-		sourceId?: string
-		hasApp?: boolean
-		hasSkills?: boolean
-		hidden?: boolean
-		isPrivate?: boolean
-		isInternetVisible?: boolean
-		/** Override the stamp written to `updated_at` (defaults to now). */
-		updatedAt?: string
-		/**
-		 * When set, the update only applies if `updated_at` still matches.
-		 * Used so a concurrent clearer cannot be overwritten by a stale writer.
-		 */
-		expectedUpdatedAt?: string
-		/**
-		 * Audits visibility, internet visible, and listing changes. Required so
-		 * a new settings write path cannot skip the audit; metadata refreshes
-		 * pass null.
-		 */
-		audit: OrgAuditWriter | null
-	},
-) {
-	const assignments: Array<string> = []
-	const values: Array<unknown> = []
+export const updateSavedPackage = Effect.fn('repo.updateSavedPackage')(
+	function* (
+		db: D1Database,
+		input: {
+			userId: string
+			packageId: string
+			name?: string
+			description?: string
+			tagsJson?: string
+			searchText?: string | null
+			sourceId?: string
+			hasApp?: boolean
+			hasSkills?: boolean
+			hidden?: boolean
+			isPrivate?: boolean
+			isInternetVisible?: boolean
+			/** Override the stamp written to `updated_at` (defaults to now). */
+			updatedAt?: string
+			/**
+			 * When set, the update only applies if `updated_at` still matches.
+			 * Used so a concurrent clearer cannot be overwritten by a stale writer.
+			 */
+			expectedUpdatedAt?: string
+			/**
+			 * Audits visibility, internet visible, and listing changes. Required so
+			 * a new settings write path cannot skip the audit; metadata refreshes
+			 * pass null.
+			 */
+			audit: OrgAuditWriter | null
+		},
+	) {
+		const assignments: Array<string> = []
+		const values: Array<unknown> = []
 
-	function addAssignment(column: string, value: unknown) {
-		assignments.push(`${column} = ?`)
-		values.push(value)
-	}
+		function addAssignment(column: string, value: unknown) {
+			assignments.push(`${column} = ?`)
+			values.push(value)
+		}
 
-	if (input.name !== undefined) {
-		addAssignment('name', input.name)
-		// Keep the leftover column in lockstep with the name leaf until phase 4.
-		addAssignment('kody_id', getPackageNameLeaf(input.name))
-	}
-	if (input.description !== undefined) {
-		addAssignment('description', input.description)
-	}
-	if (input.tagsJson !== undefined) {
-		addAssignment('tags_json', input.tagsJson)
-	}
-	if (input.searchText !== undefined) {
-		addAssignment('search_text', input.searchText ?? null)
-	}
-	if (input.sourceId !== undefined) {
-		addAssignment('source_id', input.sourceId)
-	}
-	if (input.hasApp !== undefined) {
-		addAssignment('has_app', input.hasApp ? 1 : 0)
-	}
-	if (input.hasSkills !== undefined) {
-		addAssignment('has_skills', input.hasSkills ? 1 : 0)
-	}
-	if (input.hidden !== undefined) {
-		addAssignment('hidden', input.hidden ? 1 : 0)
-	}
-	if (input.isPrivate !== undefined) {
-		addAssignment('is_private', input.isPrivate ? 1 : 0)
-	}
-	if (input.isInternetVisible !== undefined) {
-		addAssignment('is_internet_visible', input.isInternetVisible ? 1 : 0)
-	}
+		if (input.name !== undefined) {
+			addAssignment('name', input.name)
+			// Keep the leftover column in lockstep with the name leaf until phase 4.
+			addAssignment('kody_id', getPackageNameLeaf(input.name))
+		}
+		if (input.description !== undefined) {
+			addAssignment('description', input.description)
+		}
+		if (input.tagsJson !== undefined) {
+			addAssignment('tags_json', input.tagsJson)
+		}
+		if (input.searchText !== undefined) {
+			addAssignment('search_text', input.searchText ?? null)
+		}
+		if (input.sourceId !== undefined) {
+			addAssignment('source_id', input.sourceId)
+		}
+		if (input.hasApp !== undefined) {
+			addAssignment('has_app', input.hasApp ? 1 : 0)
+		}
+		if (input.hasSkills !== undefined) {
+			addAssignment('has_skills', input.hasSkills ? 1 : 0)
+		}
+		if (input.hidden !== undefined) {
+			addAssignment('hidden', input.hidden ? 1 : 0)
+		}
+		if (input.isPrivate !== undefined) {
+			addAssignment('is_private', input.isPrivate ? 1 : 0)
+		}
+		if (input.isInternetVisible !== undefined) {
+			addAssignment('is_internet_visible', input.isInternetVisible ? 1 : 0)
+		}
 
-	addAssignment('updated_at', input.updatedAt ?? new Date().toISOString())
+		addAssignment(
+			'updated_at',
+			input.updatedAt ?? new Date(yield* Clock.currentTimeMillis).toISOString(),
+		)
 
-	const expectedUpdatedAtClause =
-		input.expectedUpdatedAt === undefined ? '' : ' AND updated_at = ?'
-	const bindValues =
-		input.expectedUpdatedAt === undefined
-			? [...values, input.packageId, input.userId]
-			: [...values, input.packageId, input.userId, input.expectedUpdatedAt]
+		const expectedUpdatedAtClause =
+			input.expectedUpdatedAt === undefined ? '' : ' AND updated_at = ?'
+		const bindValues =
+			input.expectedUpdatedAt === undefined
+				? [...values, input.packageId, input.userId]
+				: [...values, input.packageId, input.userId, input.expectedUpdatedAt]
 
-	const update = db
-		.prepare(
-			`UPDATE saved_packages
+		const update = db
+			.prepare(
+				`UPDATE saved_packages
 			SET ${assignments.join(', ')}
 			WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}${expectedUpdatedAtClause}`,
-		)
-		.bind(...bindValues)
-	// Visibility decides who may open the app, so it moves the org access
-	// epoch with it and outstanding package-app access decisions go stale.
-	const changesVisibility =
-		input.hidden !== undefined ||
-		input.isPrivate !== undefined ||
-		input.isInternetVisible !== undefined
-	const settingsBefore =
-		input.audit && changesVisibility
-			? await readPackageSettingsForAudit(db, input)
-			: null
-	const [result] = changesVisibility
-		? await db.batch([
-				update,
-				bumpAccessEpochStatement(db, input.userId, {
-					onlyIfPreviousChanged: true,
-				}),
-			])
-		: [await update.run()]
+			)
+			.bind(...bindValues)
+		// Visibility decides who may open the app, so it moves the org access
+		// epoch with it and outstanding package-app access decisions go stale.
+		const changesVisibility =
+			input.hidden !== undefined ||
+			input.isPrivate !== undefined ||
+			input.isInternetVisible !== undefined
+		const settingsBefore =
+			input.audit && changesVisibility
+				? yield* readPackageSettingsForAudit(db, input)
+				: null
+		const [result] = changesVisibility
+			? yield* d1('repo.updateSavedPackage.batch', () =>
+					db.batch([
+						update,
+						bumpAccessEpochStatement(db, input.userId, {
+							onlyIfPreviousChanged: true,
+						}),
+					]),
+				).pipe(Effect.mapError(outboundCause))
+			: [
+					yield* d1('repo.updateSavedPackage.run', () => update.run()).pipe(
+						Effect.mapError(outboundCause),
+					),
+				]
 
-	const changed = (result?.meta.changes ?? 0) > 0
-	// App-level custom hostname cache embeds the package name leaf (kodyId).
-	// A rename must drop cached Host mappings in this isolate or handoff
-	// rejects the new slug for up to the cache TTL.
-	if (changed && input.name !== undefined) {
-		clearCachedPackageAppCustomHostnames(db)
-	}
-	const settingsDetails =
-		changed && settingsBefore
-			? packageSettingsAuditDetails(settingsBefore, input)
-			: null
-	if (settingsDetails) {
-		await recordPackageAudit(input.audit, {
-			orgId: input.userId,
-			packageId: input.packageId,
-			name: input.name ?? settingsBefore!.name,
-			action: packageAuditActions.updated,
-			details: settingsDetails,
-		})
-	}
-	return changed
-}
+		const changed = (result?.meta.changes ?? 0) > 0
+		// App-level custom hostname cache embeds the package name leaf (kodyId).
+		// A rename must drop cached Host mappings in this isolate or handoff
+		// rejects the new slug for up to the cache TTL.
+		if (changed && input.name !== undefined) {
+			clearCachedPackageAppCustomHostnames(db)
+		}
+		const settingsDetails =
+			changed && settingsBefore
+				? packageSettingsAuditDetails(settingsBefore, input)
+				: null
+		if (settingsDetails) {
+			yield* recordPackageAudit(input.audit, {
+				orgId: input.userId,
+				packageId: input.packageId,
+				name: input.name ?? settingsBefore!.name,
+				action: packageAuditActions.updated,
+				details: settingsDetails,
+			})
+		}
+		return changed
+	},
+)
 
-export async function getSavedPackageLockedAt(
+export const getSavedPackageLockedAt = Effect.fn(
+	'repo.getSavedPackageLockedAt',
+)(function* (
 	db: D1Database,
 	input: {
 		userId: string
 		packageId: string
 	},
-): Promise<string | null> {
-	const row = await db
-		.prepare(
-			`SELECT locked_at
+): Effect.fn.Return<string | null, unknown> {
+	const row = yield* d1('repo.getSavedPackageLockedAt.first', () =>
+		db
+			.prepare(
+				`SELECT locked_at
 			FROM saved_packages
 			WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.packageId, input.userId)
-		.first<{ locked_at: string | null }>()
+			)
+			.bind(input.packageId, input.userId)
+			.first<{ locked_at: string | null }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!row || row.locked_at == null || String(row.locked_at).trim() === '') {
 		return null
 	}
 	return String(row.locked_at)
-}
+})
 
-export async function setSavedPackageLockedAt(
+export const setSavedPackageLockedAt = Effect.fn(
+	'repo.setSavedPackageLockedAt',
+)(function* (
 	db: D1Database,
 	input: {
 		userId: string
 		packageId: string
 		lockedAt: string | null
 	},
-): Promise<boolean> {
-	const result = await db
-		.prepare(
-			`UPDATE saved_packages
+): Effect.fn.Return<boolean, unknown> {
+	const result = yield* Effect.gen(function* () {
+		const now = new Date(yield* Clock.currentTimeMillis)
+		return yield* d1('repo.setSavedPackageLockedAt.run', () =>
+			db
+				.prepare(
+					`UPDATE saved_packages
 			SET locked_at = ?, updated_at = ?
 			WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(
-			input.lockedAt,
-			new Date().toISOString(),
-			input.packageId,
-			input.userId,
-		)
-		.run()
+				)
+				.bind(input.lockedAt, now.toISOString(), input.packageId, input.userId)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+	})
 	return (result.meta.changes ?? 0) > 0
-}
+})
 
-export async function deleteSavedPackage(
-	db: D1Database,
-	input: {
-		userId: string
-		packageId: string
+export const deleteSavedPackage = Effect.fn('repo.deleteSavedPackage')(
+	function* (
+		db: D1Database,
+		input: {
+			userId: string
+			packageId: string
+		},
+	) {
+		const [result] = yield* d1('repo.deleteSavedPackage.batch', () =>
+			db.batch([
+				db
+					.prepare(
+						`DELETE FROM saved_packages WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
+					)
+					.bind(input.packageId, input.userId),
+				bumpAccessEpochStatement(db, input.userId, {
+					onlyIfPreviousChanged: true,
+				}),
+			]),
+		).pipe(Effect.mapError(outboundCause))
+		return (result?.meta.changes ?? 0) > 0
 	},
-) {
-	const [result] = await db.batch([
-		db
-			.prepare(
-				`DELETE FROM saved_packages WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
-			)
-			.bind(input.packageId, input.userId),
-		bumpAccessEpochStatement(db, input.userId, { onlyIfPreviousChanged: true }),
-	])
-	return (result?.meta.changes ?? 0) > 0
-}
+)
 
-export async function getSavedPackageById(
-	db: D1Database,
-	input: {
-		userId: string
-		packageId: string
-	},
-): Promise<SavedPackageRecord | null> {
-	const row = await db
-		.prepare(
-			`SELECT ${savedPackageSelectColumns}
+export const getSavedPackageById = Effect.fn('repo.getSavedPackageById')(
+	function* (
+		db: D1Database,
+		input: {
+			userId: string
+			packageId: string
+		},
+	): Effect.fn.Return<SavedPackageRecord | null, unknown> {
+		const row = yield* d1('repo.getSavedPackageById.first', () =>
+			db
+				.prepare(
+					`SELECT ${savedPackageSelectColumns}
 			FROM saved_packages
 			WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.packageId, input.userId)
-		.first<Record<string, unknown>>()
-	return row ? mapSavedPackageRow(row) : null
-}
+				)
+				.bind(input.packageId, input.userId)
+				.first<Record<string, unknown>>(),
+		).pipe(Effect.mapError(outboundCause))
+		return row ? mapSavedPackageRow(row) : null
+	},
+)
 
 /**
  * A live saved package by id in whichever org owns it. Only for facts that
  * belong to the package itself (its manifest), never for access decisions.
  */
-export async function getSavedPackageByIdInAnyOrg(
+export const getSavedPackageByIdInAnyOrg = Effect.fn(
+	'repo.getSavedPackageByIdInAnyOrg',
+)(function* (
 	db: D1Database,
 	packageId: string,
-): Promise<SavedPackageRecord | null> {
-	const row = await db
-		.prepare(
-			`SELECT ${savedPackageSelectColumns}
+): Effect.fn.Return<SavedPackageRecord | null, unknown> {
+	const row = yield* d1('repo.getSavedPackageByIdInAnyOrg.first', () =>
+		db
+			.prepare(
+				`SELECT ${savedPackageSelectColumns}
 			FROM saved_packages
 			WHERE id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(packageId)
-		.first<Record<string, unknown>>()
+			)
+			.bind(packageId)
+			.first<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row ? mapSavedPackageRow(row) : null
-}
+})
 
-export async function getSavedPackageWithCommunityProvenanceById(
+export const getSavedPackageWithCommunityProvenanceById = Effect.fn(
+	'repo.getSavedPackageWithCommunityProvenanceById',
+)(function* (
 	db: D1Database,
 	input: {
 		userId: string
 		packageId: string
 	},
-): Promise<SavedPackageWithCommunityProvenanceRecord | null> {
-	const row = await db
-		.prepare(
-			`SELECT ${savedPackageCommunityProvenanceSelectColumns}
+): Effect.fn.Return<SavedPackageWithCommunityProvenanceRecord | null, unknown> {
+	const row = yield* d1(
+		'repo.getSavedPackageWithCommunityProvenanceById.first',
+		() =>
+			db
+				.prepare(
+					`SELECT ${savedPackageCommunityProvenanceSelectColumns}
 			FROM saved_packages
 			${savedPackageCommunityProvenanceJoins}
 			WHERE saved_packages.id = ? AND saved_packages.user_id = ?${andLiveDeletedAtSql('saved_packages')}`,
-		)
-		.bind(input.packageId, input.userId)
-		.first<Record<string, unknown>>()
+				)
+				.bind(input.packageId, input.userId)
+				.first<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row ? mapSavedPackageWithCommunityProvenanceRow(row) : null
-}
+})
 
 export type SavedPackageRefLookup = {
 	userId: string
@@ -541,18 +588,21 @@ function buildSavedPackageRefQuery(input: {
 	}
 }
 
-async function findSavedPackageIdBySlugRedirect(
+const findSavedPackageIdBySlugRedirect = Effect.fn(
+	'repo.findSavedPackageIdBySlugRedirect',
+)(function* (
 	db: D1Database,
 	input: { userId: string; ref: string },
-): Promise<string | null> {
+): Effect.fn.Return<string | null, unknown> {
 	const ref = input.ref.trim()
 	const slug = (
 		ref.startsWith('@') ? getPackageNameLeaf(ref) : ref
 	).toLowerCase()
 	if (!kodyPackageIdPattern.test(slug)) return null
-	const row = await db
-		.prepare(
-			`SELECT package_id FROM (
+	const row = yield* d1('repo.findSavedPackageIdBySlugRedirect.first', () =>
+		db
+			.prepare(
+				`SELECT package_id FROM (
 				SELECT package_id, 0 AS priority FROM package_slug_redirects
 				WHERE user_id = ? AND old_slug = ?
 				UNION ALL
@@ -561,242 +611,285 @@ async function findSavedPackageIdBySlugRedirect(
 			)
 			ORDER BY priority
 			LIMIT 1`,
-		)
-		.bind(input.userId, slug, input.userId, slug)
-		.first<{ package_id: string }>()
+			)
+			.bind(input.userId, slug, input.userId, slug)
+			.first<{ package_id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row?.package_id ?? null
-}
+})
 
-async function resolveSavedPackageRefRow(
-	db: D1Database,
-	input: SavedPackageRefLookup & { columns: string; joins: string },
-): Promise<Record<string, unknown> | null> {
-	const query = buildSavedPackageRefQuery(input)
-	if (!query) return null
-	const select = (where: string, orderBy: string) =>
-		`SELECT ${input.columns}
+const resolveSavedPackageRefRow = Effect.fn('repo.resolveSavedPackageRefRow')(
+	function* (
+		db: D1Database,
+		input: SavedPackageRefLookup & { columns: string; joins: string },
+	): Effect.fn.Return<Record<string, unknown> | null, unknown> {
+		const query = buildSavedPackageRefQuery(input)
+		if (!query) return null
+		const select = (where: string, orderBy: string) =>
+			`SELECT ${input.columns}
 			FROM saved_packages
 			${input.joins}
 			WHERE ${where}${andLiveDeletedAtSql('saved_packages')}
 			ORDER BY ${orderBy}
 			LIMIT 1`
-	const live = await db
-		.prepare(select(query.where, query.orderBy))
-		.bind(...query.values)
-		.first<Record<string, unknown>>()
-	if (live || !input.followRedirects) return live ?? null
-	const packageId = await findSavedPackageIdBySlugRedirect(db, input)
-	if (!packageId) return null
-	const redirected = await db
-		.prepare(
-			select(
-				'saved_packages.user_id = ? AND saved_packages.id = ?',
-				'saved_packages.id',
-			),
-		)
-		.bind(input.userId, packageId)
-		.first<Record<string, unknown>>()
-	if (!redirected) return null
-	// A scoped ref only follows a redirect inside the package's current scope.
-	if (
-		input.ref.trim().startsWith('@') &&
-		getPackageNameScope(input.ref)?.toLowerCase() !==
-			getPackageNameScope(String(redirected['name']))
-	) {
-		return null
-	}
-	return redirected
-}
+		const live = yield* d1('repo.resolveSavedPackageRefRow.first', () =>
+			db
+				.prepare(select(query.where, query.orderBy))
+				.bind(...query.values)
+				.first<Record<string, unknown>>(),
+		).pipe(Effect.mapError(outboundCause))
+		if (live || !input.followRedirects) return live ?? null
+		const packageId = yield* findSavedPackageIdBySlugRedirect(db, input)
+		if (!packageId) return null
+		const redirected = yield* d1('repo.resolveSavedPackageRefRow.first', () =>
+			db
+				.prepare(
+					select(
+						'saved_packages.user_id = ? AND saved_packages.id = ?',
+						'saved_packages.id',
+					),
+				)
+				.bind(input.userId, packageId)
+				.first<Record<string, unknown>>(),
+		).pipe(Effect.mapError(outboundCause))
+		if (!redirected) return null
+		// A scoped ref only follows a redirect inside the package's current scope.
+		if (
+			input.ref.trim().startsWith('@') &&
+			getPackageNameScope(input.ref)?.toLowerCase() !==
+				getPackageNameScope(String(redirected['name']))
+		) {
+			return null
+		}
+		return redirected
+	},
+)
 
 /**
  * The one saved-package lookup by caller-supplied identity. The slug is the
  * leaf of `saved_packages.name`; a UUID match wins over a slug match.
  */
-export async function resolveSavedPackageRef(
-	db: D1Database,
-	input: SavedPackageRefLookup,
-): Promise<SavedPackageRecord | null> {
-	const row = await resolveSavedPackageRefRow(db, {
-		...input,
-		columns: savedPackageSelectColumns,
-		joins: '',
-	})
-	return row ? mapSavedPackageRow(row) : null
-}
+export const resolveSavedPackageRef = Effect.fn('repo.resolveSavedPackageRef')(
+	function* (
+		db: D1Database,
+		input: SavedPackageRefLookup,
+	): Effect.fn.Return<SavedPackageRecord | null, unknown> {
+		const row = yield* resolveSavedPackageRefRow(db, {
+			...input,
+			columns: savedPackageSelectColumns,
+			joins: '',
+		})
+		return row ? mapSavedPackageRow(row) : null
+	},
+)
 
-export async function resolveSavedPackageRefWithCommunityProvenance(
+export const resolveSavedPackageRefWithCommunityProvenance = Effect.fn(
+	'repo.resolveSavedPackageRefWithCommunityProvenance',
+)(function* (
 	db: D1Database,
 	input: SavedPackageRefLookup,
-): Promise<SavedPackageWithCommunityProvenanceRecord | null> {
-	const row = await resolveSavedPackageRefRow(db, {
+): Effect.fn.Return<SavedPackageWithCommunityProvenanceRecord | null, unknown> {
+	const row = yield* resolveSavedPackageRefRow(db, {
 		...input,
 		columns: savedPackageCommunityProvenanceSelectColumns,
 		joins: savedPackageCommunityProvenanceJoins,
 	})
 	return row ? mapSavedPackageWithCommunityProvenanceRow(row) : null
-}
+})
 
-export async function getSavedPackageByName(
-	db: D1Database,
-	input: {
-		userId: string
-		name: string
-	},
-): Promise<SavedPackageRecord | null> {
-	const row = await db
-		.prepare(
-			`SELECT ${savedPackageSelectColumns}
+export const getSavedPackageByName = Effect.fn('repo.getSavedPackageByName')(
+	function* (
+		db: D1Database,
+		input: {
+			userId: string
+			name: string
+		},
+	): Effect.fn.Return<SavedPackageRecord | null, unknown> {
+		const row = yield* d1('repo.getSavedPackageByName.first', () =>
+			db
+				.prepare(
+					`SELECT ${savedPackageSelectColumns}
 			FROM saved_packages
 			WHERE name = ? AND user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.name, input.userId)
-		.first<Record<string, unknown>>()
-	return row ? mapSavedPackageRow(row) : null
-}
+				)
+				.bind(input.name, input.userId)
+				.first<Record<string, unknown>>(),
+		).pipe(Effect.mapError(outboundCause))
+		return row ? mapSavedPackageRow(row) : null
+	},
+)
 
 /** The live saved package published from entity source `sourceId`. */
-export async function getSavedPackageBySourceId(
+export const getSavedPackageBySourceId = Effect.fn(
+	'repo.getSavedPackageBySourceId',
+)(function* (
 	db: D1Database,
 	input: {
 		userId: string
 		sourceId: string
 	},
-): Promise<SavedPackageRecord | null> {
-	const row = await db
-		.prepare(
-			`SELECT ${savedPackageSelectColumns}
+): Effect.fn.Return<SavedPackageRecord | null, unknown> {
+	const row = yield* d1('repo.getSavedPackageBySourceId.first', () =>
+		db
+			.prepare(
+				`SELECT ${savedPackageSelectColumns}
 			FROM saved_packages
 			WHERE source_id = ? AND user_id = ?${andLiveDeletedAtSql()}`,
-		)
-		.bind(input.sourceId, input.userId)
-		.first<Record<string, unknown>>()
+			)
+			.bind(input.sourceId, input.userId)
+			.first<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row ? mapSavedPackageRow(row) : null
-}
+})
 
-export async function listSavedPackagesByUserId(
+export const listSavedPackagesByUserId = Effect.fn(
+	'repo.listSavedPackagesByUserId',
+)(function* (
 	db: D1Database,
 	input: {
 		userId: string
 	},
-): Promise<Array<SavedPackageRecord>> {
-	const rows = await db
-		.prepare(
-			`SELECT ${savedPackageSelectColumns}
+): Effect.fn.Return<Array<SavedPackageRecord>, unknown> {
+	const rows = yield* d1('repo.listSavedPackagesByUserId.all', () =>
+		db
+			.prepare(
+				`SELECT ${savedPackageSelectColumns}
 			FROM saved_packages
 			WHERE user_id = ?${andLiveDeletedAtSql()}
 			ORDER BY updated_at DESC`,
-		)
-		.bind(input.userId)
-		.all<Record<string, unknown>>()
+			)
+			.bind(input.userId)
+			.all<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (rows.results ?? []).map(mapSavedPackageRow)
-}
+})
 
-export async function listSavedPackagesWithCommunityProvenanceByUserId(
+export const listSavedPackagesWithCommunityProvenanceByUserId = Effect.fn(
+	'repo.listSavedPackagesWithCommunityProvenanceByUserId',
+)(function* (
 	db: D1Database,
 	input: {
 		userId: string
 	},
-): Promise<Array<SavedPackageWithCommunityProvenanceRecord>> {
-	const rows = await db
-		.prepare(
-			`SELECT ${savedPackageCommunityProvenanceSelectColumns}
+): Effect.fn.Return<Array<SavedPackageWithCommunityProvenanceRecord>, unknown> {
+	const rows = yield* d1(
+		'repo.listSavedPackagesWithCommunityProvenanceByUserId.all',
+		() =>
+			db
+				.prepare(
+					`SELECT ${savedPackageCommunityProvenanceSelectColumns}
 			FROM saved_packages
 			${savedPackageCommunityProvenanceJoins}
 			WHERE saved_packages.user_id = ?${andLiveDeletedAtSql('saved_packages')}
 			ORDER BY saved_packages.updated_at DESC`,
-		)
-		.bind(input.userId)
-		.all<Record<string, unknown>>()
+				)
+				.bind(input.userId)
+				.all<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (rows.results ?? []).map(mapSavedPackageWithCommunityProvenanceRow)
-}
+})
 
-export async function listSavedPackagesBySlugs(
+export const listSavedPackagesBySlugs = Effect.fn(
+	'repo.listSavedPackagesBySlugs',
+)(function* (
 	db: D1Database,
 	input: {
 		userId: string
 		slugs: Array<string>
 	},
-): Promise<Array<SavedPackageRecord>> {
+): Effect.fn.Return<Array<SavedPackageRecord>, unknown> {
 	if (input.slugs.length === 0) return []
 	const uniqueSlugs = [...new Set(input.slugs)]
 	const packages: Array<SavedPackageRecord> = []
 	for (const slugChunk of chunkArray(uniqueSlugs, maxSqlBindingsPerChunk - 1)) {
 		const placeholders = slugChunk.map(() => '?').join(', ')
-		const rows = await db
-			.prepare(
-				`SELECT ${savedPackageSelectColumns}
+		const rows = yield* d1('repo.listSavedPackagesBySlugs.all', () =>
+			db
+				.prepare(
+					`SELECT ${savedPackageSelectColumns}
 				FROM saved_packages
 				WHERE user_id = ? AND ${savedPackageSlugSql} IN (${placeholders})${andLiveDeletedAtSql()}`,
-			)
-			.bind(input.userId, ...slugChunk)
-			.all<Record<string, unknown>>()
+				)
+				.bind(input.userId, ...slugChunk)
+				.all<Record<string, unknown>>(),
+		).pipe(Effect.mapError(outboundCause))
 		for (const row of rows.results ?? []) {
 			packages.push(mapSavedPackageRow(row))
 		}
 	}
 	return packages
-}
+})
 
-export async function listSavedPackagesByIds(
-	db: D1Database,
-	input: {
-		userId: string
-		packageIds: Array<string>
+export const listSavedPackagesByIds = Effect.fn('repo.listSavedPackagesByIds')(
+	function* (
+		db: D1Database,
+		input: {
+			userId: string
+			packageIds: Array<string>
+		},
+	): Effect.fn.Return<Array<SavedPackageRecord>, unknown> {
+		return yield* listLiveSavedPackagesByIds(db, {
+			ownerId: input.userId,
+			packageIds: input.packageIds,
+		})
 	},
-): Promise<Array<SavedPackageRecord>> {
-	return await listLiveSavedPackagesByIds(db, {
-		ownerId: input.userId,
-		packageIds: input.packageIds,
-	})
-}
+)
 
 /**
  * Live saved packages by id in whichever orgs own them, one query per chunk.
  * Same rule as {@link getSavedPackageByIdInAnyOrg}: only for facts that belong
  * to the package itself, never for access decisions.
  */
-export async function listSavedPackagesByIdsInAnyOrg(
+export const listSavedPackagesByIdsInAnyOrg = Effect.fn(
+	'repo.listSavedPackagesByIdsInAnyOrg',
+)(function* (
 	db: D1Database,
 	packageIds: Iterable<string>,
-): Promise<Array<SavedPackageRecord>> {
-	return await listLiveSavedPackagesByIds(db, { ownerId: null, packageIds })
-}
+): Effect.fn.Return<Array<SavedPackageRecord>, unknown> {
+	return yield* listLiveSavedPackagesByIds(db, { ownerId: null, packageIds })
+})
 
-async function listLiveSavedPackagesByIds(
-	db: D1Database,
-	input: { ownerId: string | null; packageIds: Iterable<string> },
-): Promise<Array<SavedPackageRecord>> {
-	const uniquePackageIds = [...new Set(input.packageIds)]
-	if (uniquePackageIds.length === 0) return []
-	const ownerBindings = input.ownerId === null ? [] : [input.ownerId]
-	const packages: Array<SavedPackageRecord> = []
-	for (const idChunk of chunkArray(
-		uniquePackageIds,
-		maxSqlBindingsPerChunk - ownerBindings.length,
-	)) {
-		const placeholders = idChunk.map(() => '?').join(', ')
-		const rows = await db
-			.prepare(
-				`SELECT ${savedPackageSelectColumns}
+const listLiveSavedPackagesByIds = Effect.fn('repo.listLiveSavedPackagesByIds')(
+	function* (
+		db: D1Database,
+		input: { ownerId: string | null; packageIds: Iterable<string> },
+	): Effect.fn.Return<Array<SavedPackageRecord>, unknown> {
+		const uniquePackageIds = [...new Set(input.packageIds)]
+		if (uniquePackageIds.length === 0) return []
+		const ownerBindings = input.ownerId === null ? [] : [input.ownerId]
+		const packages: Array<SavedPackageRecord> = []
+		for (const idChunk of chunkArray(
+			uniquePackageIds,
+			maxSqlBindingsPerChunk - ownerBindings.length,
+		)) {
+			const placeholders = idChunk.map(() => '?').join(', ')
+			const rows = yield* d1('repo.listLiveSavedPackagesByIds.all', () =>
+				db
+					.prepare(
+						`SELECT ${savedPackageSelectColumns}
 				FROM saved_packages
 				WHERE ${ownerBindings.length > 0 ? 'user_id = ? AND ' : ''}id IN (${placeholders})${andLiveDeletedAtSql()}`,
-			)
-			.bind(...ownerBindings, ...idChunk)
-			.all<Record<string, unknown>>()
-		for (const row of rows.results ?? []) {
-			packages.push(mapSavedPackageRow(row))
+					)
+					.bind(...ownerBindings, ...idChunk)
+					.all<Record<string, unknown>>(),
+			).pipe(Effect.mapError(outboundCause))
+			for (const row of rows.results ?? []) {
+				packages.push(mapSavedPackageRow(row))
+			}
 		}
-	}
-	return packages
-}
+		return packages
+	},
+)
 
-export async function listSavedPackageCommunityProvenanceByIds(
+export const listSavedPackageCommunityProvenanceByIds = Effect.fn(
+	'repo.listSavedPackageCommunityProvenanceByIds',
+)(function* (
 	db: D1Database,
 	input: {
 		userId: string
 		packageIds: Array<string>
 	},
-): Promise<Array<SavedPackageWithCommunityProvenanceRecord>> {
+): Effect.fn.Return<Array<SavedPackageWithCommunityProvenanceRecord>, unknown> {
 	if (input.packageIds.length === 0) return []
 	const uniquePackageIds = [...new Set(input.packageIds)]
 	const packages: Array<SavedPackageWithCommunityProvenanceRecord> = []
@@ -805,21 +898,25 @@ export async function listSavedPackageCommunityProvenanceByIds(
 		maxSqlBindingsPerChunk - 1,
 	)) {
 		const placeholders = idChunk.map(() => '?').join(', ')
-		const rows = await db
-			.prepare(
-				`SELECT ${savedPackageCommunityProvenanceSelectColumns}
+		const rows = yield* d1(
+			'repo.listSavedPackageCommunityProvenanceByIds.all',
+			() =>
+				db
+					.prepare(
+						`SELECT ${savedPackageCommunityProvenanceSelectColumns}
 				FROM saved_packages
 				${savedPackageCommunityProvenanceJoins}
 				WHERE saved_packages.user_id = ? AND saved_packages.id IN (${placeholders})${andLiveDeletedAtSql('saved_packages')}`,
-			)
-			.bind(input.userId, ...idChunk)
-			.all<Record<string, unknown>>()
+					)
+					.bind(input.userId, ...idChunk)
+					.all<Record<string, unknown>>(),
+		).pipe(Effect.mapError(outboundCause))
 		for (const row of rows.results ?? []) {
 			packages.push(mapSavedPackageWithCommunityProvenanceRow(row))
 		}
 	}
 	return packages
-}
+})
 
 export type SavedPackageSearchSort = 'updated' | 'created' | 'name'
 
@@ -842,7 +939,9 @@ function savedPackageSearchOrderBy(sort: SavedPackageSearchSort) {
  * query and count share the same WHERE clause so the reported total always
  * matches the filtered result set.
  */
-export async function searchSavedPackagesByUserId(
+export const searchSavedPackagesByUserId = Effect.fn(
+	'repo.searchSavedPackagesByUserId',
+)(function* (
 	db: D1Database,
 	input: {
 		userId: string
@@ -852,7 +951,10 @@ export async function searchSavedPackagesByUserId(
 		limit: number
 		offset: number
 	},
-): Promise<{ items: Array<SavedPackageRecord>; total: number }> {
+): Effect.fn.Return<
+	{ items: Array<SavedPackageRecord>; total: number },
+	unknown
+> {
 	const conditions = ['user_id = ?']
 	const params: Array<unknown> = [input.userId]
 	const query = input.query?.trim() ?? ''
@@ -874,49 +976,60 @@ export async function searchSavedPackagesByUserId(
 	const whereClause = `WHERE ${conditions.join(' AND ')}`
 	const orderBy = savedPackageSearchOrderBy(input.sort ?? 'updated')
 
-	const [totalRow, rows] = await Promise.all([
-		db
-			.prepare(
-				`SELECT COUNT(*) AS total FROM saved_packages ${whereClause}${andLiveDeletedAtSql()}`,
-			)
-			.bind(...params)
-			.first<{ total: number }>(),
-		db
-			.prepare(
-				`SELECT ${savedPackageSelectColumns}
+	const [totalRow, rows] = yield* Effect.all(
+		[
+			d1('repo.searchSavedPackagesByUserId.first', () =>
+				db
+					.prepare(
+						`SELECT COUNT(*) AS total FROM saved_packages ${whereClause}${andLiveDeletedAtSql()}`,
+					)
+					.bind(...params)
+					.first<{ total: number }>(),
+			).pipe(Effect.mapError(outboundCause)),
+			d1('repo.searchSavedPackagesByUserId.all', () =>
+				db
+					.prepare(
+						`SELECT ${savedPackageSelectColumns}
 				FROM saved_packages
 				${whereClause}${andLiveDeletedAtSql()}
 				ORDER BY ${orderBy}
 				LIMIT ? OFFSET ?`,
-			)
-			.bind(...params, input.limit, input.offset)
-			.all<Record<string, unknown>>(),
-	])
+					)
+					.bind(...params, input.limit, input.offset)
+					.all<Record<string, unknown>>(),
+			).pipe(Effect.mapError(outboundCause)),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	return {
 		items: (rows.results ?? []).map(mapSavedPackageRow),
 		total: totalRow?.total ?? 0,
 	}
-}
+})
 
 // Keyset-paged listing across all users, used by maintenance reindex so a
 // single query never loads the whole table. Pass the last row id of the
 // previous page (or null for the first page).
-export async function listSavedPackagesPage(
-	db: D1Database,
-	input: {
-		afterId: string | null
-		limit: number
-	},
-): Promise<Array<SavedPackageRecord>> {
-	const rows = await db
-		.prepare(
-			`SELECT ${savedPackageSelectColumns}
+export const listSavedPackagesPage = Effect.fn('repo.listSavedPackagesPage')(
+	function* (
+		db: D1Database,
+		input: {
+			afterId: string | null
+			limit: number
+		},
+	): Effect.fn.Return<Array<SavedPackageRecord>, unknown> {
+		const rows = yield* d1('repo.listSavedPackagesPage.all', () =>
+			db
+				.prepare(
+					`SELECT ${savedPackageSelectColumns}
 			FROM saved_packages
 			WHERE id > ?${andLiveDeletedAtSql()}
 			ORDER BY id
 			LIMIT ?`,
-		)
-		.bind(input.afterId ?? '', input.limit)
-		.all<Record<string, unknown>>()
-	return (rows.results ?? []).map(mapSavedPackageRow)
-}
+				)
+				.bind(input.afterId ?? '', input.limit)
+				.all<Record<string, unknown>>(),
+		).pipe(Effect.mapError(outboundCause))
+		return (rows.results ?? []).map(mapSavedPackageRow)
+	},
+)

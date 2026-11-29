@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { invokeObjectToSpecifierCodemod as codemod } from './0006-invoke-object-to-specifier.ts'
 
@@ -40,17 +41,17 @@ async function expectUnchangedWithManual(
 	files: Record<string, string>,
 	manual: Array<[path: string, snippet: string]>,
 ) {
-	expect(await codemod.detect(files, contextOf(files))).toEqual(
+	expect(await runEdge(codemod.detect(files, contextOf(files)))).toEqual(
 		findings(manual),
 	)
-	const result = await codemod.transform(files, contextOf(files))
+	const result = await runEdge(codemod.transform(files, contextOf(files)))
 	expect(result.changed).toBe(false)
 	expect(result.files).toEqual(files)
 	expect(result.needsManual).toEqual(findings(manual))
 }
 
 async function expectIdempotent(files: Record<string, string>) {
-	const rerun = await codemod.transform(files, contextOf(files))
+	const rerun = await runEdge(codemod.transform(files, contextOf(files)))
 	expect(rerun.changed).toBe(false)
 	expect(rerun.changedPaths).toEqual([])
 	expect(rerun.needsManual).toEqual([])
@@ -78,10 +79,10 @@ test('0006 rewrites safe object-only invokes to owner-scoped string-first calls'
 		].join('\n'),
 	}
 
-	expect(await codemod.detect(files, contextOf(files))).toEqual(
+	expect(await runEdge(codemod.detect(files, contextOf(files)))).toEqual(
 		findings([['index.ts', 'removed object-only']]),
 	)
-	const result = await codemod.transform(files, contextOf(files))
+	const result = await runEdge(codemod.transform(files, contextOf(files)))
 	expect(result).toMatchObject({
 		changed: true,
 		changedPaths: ['index.ts'],
@@ -123,7 +124,7 @@ test('0006 partially migrates safe files and reports ambiguous calls for review'
 		...unsafe,
 	}
 
-	const result = await codemod.transform(files, contextOf(files))
+	const result = await runEdge(codemod.transform(files, contextOf(files)))
 	expect(result.changed).toBe(true)
 	expect(result.changedPaths).toEqual(['safe.ts'])
 	expect(result.files['safe.ts']).toContain(
@@ -157,10 +158,10 @@ test('0006 migrates JavaScript and TypeScript examples in Markdown', async () =>
 		].join('\n'),
 	}
 
-	expect(await codemod.detect(files, contextOf(files))).toEqual(
+	expect(await runEdge(codemod.detect(files, contextOf(files)))).toEqual(
 		findings([['README.md', 'removed object-only']]),
 	)
-	const result = await codemod.transform(files, contextOf(files))
+	const result = await runEdge(codemod.transform(files, contextOf(files)))
 	expect(result).toMatchObject({
 		changed: true,
 		changedPaths: ['README.md'],
@@ -186,9 +187,8 @@ test('0006 migrates JavaScript and TypeScript examples in Markdown', async () =>
 			'',
 		].join('\n'),
 	}
-	const ambiguousResult = await codemod.transform(
-		ambiguous,
-		contextOf(ambiguous),
+	const ambiguousResult = await runEdge(
+		codemod.transform(ambiguous, contextOf(ambiguous)),
 	)
 	expect(ambiguousResult.changed).toBe(false)
 	expect(ambiguousResult.files).toEqual(ambiguous)
@@ -221,17 +221,17 @@ test('0006 requires a scoped manifest whose org owns the invoked packages', asyn
 		'README.md': docsInvoke('github', './request'),
 	}
 	const otherOrg = { packageName: '@renamed/demo' }
-	expect(await codemod.detect(files, otherOrg)).toEqual(
+	expect(await runEdge(codemod.detect(files, otherOrg))).toEqual(
 		findings([
 			['index.ts', "not the package's org"],
 			['README.md', "not the package's org"],
 		]),
 	)
-	const mismatchResult = await codemod.transform(files, otherOrg)
+	const mismatchResult = await runEdge(codemod.transform(files, otherOrg))
 	expect(mismatchResult.changed).toBe(false)
 	expect(mismatchResult.files).toEqual(files)
 
-	const sameOrg = await codemod.transform(files, contextOf(files))
+	const sameOrg = await runEdge(codemod.transform(files, contextOf(files)))
 	expect(sameOrg).toMatchObject({
 		changed: true,
 		changedPaths: ['index.ts', 'README.md'],
@@ -253,8 +253,10 @@ test('0006 requires a scoped manifest whose org owns the invoked packages', asyn
 			'',
 		].join('\n'),
 	}
-	expect(await codemod.detect(unrelated, contextOf(unrelated))).toEqual([])
 	expect(
-		(await codemod.transform(unrelated, contextOf(unrelated))).changed,
+		await runEdge(codemod.detect(unrelated, contextOf(unrelated))),
+	).toEqual([])
+	expect(
+		(await runEdge(codemod.transform(unrelated, contextOf(unrelated)))).changed,
 	).toBe(false)
 })

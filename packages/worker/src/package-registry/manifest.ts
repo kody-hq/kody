@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import { listJsonSchemaSubsetProblems } from '@kody-internal/shared/json-schema-subset.ts'
 import {
@@ -125,9 +126,15 @@ export function parseAuthoredPackageJson(input: {
 	mode?: PackageManifestParseMode
 }): AuthoredPackageJson {
 	let parsed: unknown
-	try {
-		parsed = JSON.parse(input.content)
-	} catch (cause) {
+	const result1 = Result.try({
+		try: () => {
+			parsed = JSON.parse(input.content)
+		},
+		catch: (cause) => cause,
+	})
+	if (Result.isFailure(result1)) {
+		const cause = result1.failure
+
 		throw new Error(
 			`Failed to parse ${input.manifestPath ?? packageManifestPath}: ${getErrorMessage(
 				cause,
@@ -383,12 +390,18 @@ function assertPackageWebhooks(input: {
 	manifestPath?: string
 }) {
 	for (const webhook of input.manifest.kody.webhooks ?? []) {
-		try {
-			resolvePackageExportPath({
-				manifest: input.manifest,
-				exportName: webhook.export,
-			})
-		} catch (error) {
+		const result2 = Result.try({
+			try: () => {
+				resolvePackageExportPath({
+					manifest: input.manifest,
+					exportName: webhook.export,
+				})
+			},
+			catch: (cause) => cause,
+		})
+		if (Result.isFailure(result2)) {
+			const error = result2.failure
+
 			throw new Error(
 				`Invalid ${input.manifestPath ?? packageManifestPath}:\nkody.webhooks "${webhook.name}" export "${webhook.export}" is invalid: ${getErrorMessage(error)}`,
 			)
@@ -1481,16 +1494,20 @@ function createLocalValueResolver(input: {
 		const source = input.files?.[path]
 		let scope: ModuleValueScope | null = null
 		if (source != null) {
-			try {
-				const body = getProgramBody(input.parser.parseModuleSource(source))
-				scope = {
-					values: collectLocalValueDeclarations(source, body, path),
-					imports: [
-						...collectImportedTypeSpecifiers(body),
-						...collectReExportSpecifiers(body),
-					],
-				}
-			} catch {
+			const result3 = Result.try({
+				try: () => {
+					const body = getProgramBody(input.parser.parseModuleSource(source))
+					scope = {
+						values: collectLocalValueDeclarations(source, body, path),
+						imports: [
+							...collectImportedTypeSpecifiers(body),
+							...collectReExportSpecifiers(body),
+						],
+					}
+				},
+				catch: (cause) => cause,
+			})
+			if (Result.isFailure(result3)) {
 				scope = null
 			}
 		}
@@ -1550,14 +1567,13 @@ function createImportedTypeMerger(input: {
 				if (!resolvedPath) continue
 				const importedSource = input.files[resolvedPath]
 				if (importedSource == null) continue
-				let importedBody: Array<ModuleAstNode>
-				try {
-					importedBody = getProgramBody(
-						input.parser.parseModuleSource(importedSource),
-					)
-				} catch {
-					continue
-				}
+				const imported = Result.try({
+					try: () =>
+						getProgramBody(input.parser.parseModuleSource(importedSource)),
+					catch: (cause) => cause,
+				})
+				if (Result.isFailure(imported)) continue
+				const importedBody = imported.success
 				resolvedModules.add(specifier.moduleSpecifier)
 				for (const [name, declaration] of collectLocalTypeDeclarations(
 					importedSource,
@@ -1638,12 +1654,12 @@ function collectExportedFunctionsFromSource(input: {
 	sourcePath: string | null
 }) {
 	const { source } = input
-	let body: Array<ModuleAstNode>
-	try {
-		body = getProgramBody(input.parser.parseModuleSource(source))
-	} catch {
-		return []
-	}
+	const parsed = Result.try({
+		try: () => getProgramBody(input.parser.parseModuleSource(source)),
+		catch: (cause) => cause,
+	})
+	if (Result.isFailure(parsed)) return []
+	const body = parsed.success
 	const localTypes = collectLocalTypeDeclarations(source, body)
 	const localValues = collectLocalValueDeclarations(
 		source,

@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import type {
 	PackageCodemod,
 	PackageCodemodFinding,
@@ -23,12 +24,16 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 function parseManifest(source: string): Record<string, unknown> | null {
-	try {
-		const parsed: unknown = JSON.parse(source)
-		return isPlainObject(parsed) ? parsed : null
-	} catch {
-		return null
-	}
+	const result1 = Result.try({
+		try: () => {
+			const parsed: unknown = JSON.parse(source)
+			return isPlainObject(parsed) ? parsed : null
+		},
+		catch: (cause) => cause,
+	})
+	if (Result.isSuccess(result1)) return result1.success
+
+	return null
 }
 
 function detectExplicitWebhookUrlSecretVerification(

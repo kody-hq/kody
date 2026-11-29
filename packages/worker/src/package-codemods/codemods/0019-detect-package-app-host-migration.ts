@@ -1,3 +1,4 @@
+import * as Result from 'effect/Result'
 import type {
 	PackageCodemod,
 	PackageCodemodContext,
@@ -241,14 +242,18 @@ function buildMatchers({ owner, leaf }: Identity): Matchers {
 
 function declaresKodyWebhooks(manifestSource: string | undefined) {
 	if (typeof manifestSource !== 'string') return false
-	try {
-		const webhooks = (
-			JSON.parse(manifestSource) as { kody?: { webhooks?: unknown } } | null
-		)?.kody?.webhooks
-		return Array.isArray(webhooks) && webhooks.length > 0
-	} catch {
-		return false
-	}
+	const result1 = Result.try({
+		try: () => {
+			const webhooks = (
+				JSON.parse(manifestSource) as { kody?: { webhooks?: unknown } } | null
+			)?.kody?.webhooks
+			return Array.isArray(webhooks) && webhooks.length > 0
+		},
+		catch: (cause) => cause,
+	})
+	if (Result.isSuccess(result1)) return result1.success
+
+	return false
 }
 
 function detectPackageAppHostMigration(

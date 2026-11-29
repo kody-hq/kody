@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { ownerScopeFollowsRegistryCodemod } from './0011-owner-scope-follows-registry.ts'
 
@@ -22,9 +24,16 @@ const movedFiles = {
 }
 
 test('0011 rewrites every @oldScope/ reference to the registry scope', async () => {
-	const result = await ownerScopeFollowsRegistryCodemod.transform(
-		movedFiles,
-		context,
+	const result = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = ownerScopeFollowsRegistryCodemod.transform(
+				movedFiles,
+				context,
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(result.changed).toBe(true)
 	expect(result.changedPaths).toEqual([
@@ -50,9 +59,16 @@ test('0011 rewrites every @oldScope/ reference to the registry scope', async () 
 	expect(result.files['notes.txt']).toBe(movedFiles['notes.txt'])
 	expect(result.needsManual).toEqual([])
 
-	const again = await ownerScopeFollowsRegistryCodemod.transform(
-		result.files,
-		context,
+	const again = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = ownerScopeFollowsRegistryCodemod.transform(
+				result.files,
+				context,
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(again.changed).toBe(false)
 	expect(again.changedPaths).toEqual([])
@@ -60,7 +76,17 @@ test('0011 rewrites every @oldScope/ reference to the registry scope', async () 
 
 test('0011 detect reports each file holding the old scope', async () => {
 	expect(
-		await ownerScopeFollowsRegistryCodemod.detect(movedFiles, context),
+		await runEdge(
+			Effect.suspend(() => {
+				const codemodOutput = ownerScopeFollowsRegistryCodemod.detect(
+					movedFiles,
+					context,
+				)
+				return Effect.isEffect(codemodOutput)
+					? codemodOutput
+					: Effect.succeed(codemodOutput)
+			}),
+		),
 	).toEqual(
 		['package.json', 'README.md', 'src/index.ts'].map((path) => ({
 			path,
@@ -81,11 +107,28 @@ test('0011 leaves packages alone when the scope already matches or is unknown', 
 	]
 	for (const files of cases) {
 		expect(
-			await ownerScopeFollowsRegistryCodemod.detect(files, context),
+			await runEdge(
+				Effect.suspend(() => {
+					const codemodOutput = ownerScopeFollowsRegistryCodemod.detect(
+						files,
+						context,
+					)
+					return Effect.isEffect(codemodOutput)
+						? codemodOutput
+						: Effect.succeed(codemodOutput)
+				}),
+			),
 		).toEqual([])
-		const result = await ownerScopeFollowsRegistryCodemod.transform(
-			files,
-			context,
+		const result = await runEdge(
+			Effect.suspend(() => {
+				const codemodOutput = ownerScopeFollowsRegistryCodemod.transform(
+					files,
+					context,
+				)
+				return Effect.isEffect(codemodOutput)
+					? codemodOutput
+					: Effect.succeed(codemodOutput)
+			}),
 		)
 		expect(result.changed).toBe(false)
 		expect(result.files).toEqual(files)

@@ -1,3 +1,9 @@
+// effect-edge: dynamic worker admission callback and Cloudflare waitUntil
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { getAppBaseUrl } from '#worker/app-base-url.ts'
 import { runQueueableDynamicWorkerWork } from '#worker/dynamic-worker-evaluation-budget.ts'
 import {
@@ -75,48 +81,59 @@ function buildSubscriptionIdempotencyKey(input: {
 	return `package-codemod:${input.itemId}:${input.topic}:${input.packageId}`
 }
 
-export async function loadMatchingCodemodSubscriptions(input: {
+export const loadMatchingCodemodSubscriptions = Effect.fn(
+	'subscription-events.loadMatchingCodemodSubscriptions',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV'>
 	baseUrl: string
 	userId: string
 	topic: PackageCodemodSubscriptionTopic
-}): Promise<{
-	subscriptions: Array<LoadedCodemodSubscription>
-	discoveryErrors: Array<unknown>
-}> {
-	try {
-		return await loadMatchingPackageSubscriptions(input)
-	} catch (error) {
-		return { subscriptions: [], discoveryErrors: [error] }
-	}
-}
+}): Effect.fn.Return<
+	{
+		subscriptions: Array<LoadedCodemodSubscription>
+		discoveryErrors: Array<unknown>
+	},
+	unknown
+> {
+	return yield* Effect.gen(function* () {
+		return yield* legacy('loadMatchingPackageSubscriptions', () =>
+			loadMatchingPackageSubscriptions(input),
+		)
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				const error = Cause.squash(cause)
+
+				return { subscriptions: [], discoveryErrors: [error] }
+			}),
+		),
+	)
+})
 
 export function createPackageCodemodSubscriptionCache() {
 	const cache = new Map<
 		string,
-		Promise<{
-			subscriptions: Array<LoadedCodemodSubscription>
-			discoveryErrors: Array<unknown>
-		}>
+		ReturnType<typeof loadMatchingCodemodSubscriptions>
 	>()
 	return {
-		load(input: {
-			env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV'>
-			baseUrl: string
-			userId: string
-			topic: PackageCodemodSubscriptionTopic
-		}) {
-			const key = `${input.userId}:${input.topic}`
-			const existing = cache.get(key)
-			if (existing) return existing
-			const pending = loadMatchingCodemodSubscriptions(input)
-			cache.set(key, pending)
-			return pending
+		load(input: Parameters<typeof loadMatchingCodemodSubscriptions>[0]) {
+			return Effect.gen(function* () {
+				const key = `${input.userId}:${input.topic}`
+				const existing = cache.get(key)
+				if (existing) return yield* existing
+				const pending = yield* Effect.cached(
+					loadMatchingCodemodSubscriptions(input),
+				)
+				cache.set(key, pending)
+				return yield* pending
+			})
 		},
 	}
 }
 
-async function invokeCodemodSubscriptions(input: {
+const invokeCodemodSubscriptions = Effect.fn(
+	'subscription-events.invokeCodemodSubscriptions',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'>
 	baseUrl: string
 	topic: PackageCodemodSubscriptionTopic
@@ -126,35 +143,62 @@ async function invokeCodemodSubscriptions(input: {
 	discoveryErrors: Array<unknown>
 	waitUntil?: (promise: Promise<unknown>) => void
 }) {
-	const settled = await runQueueableDynamicWorkerWork(
-		async () =>
-			await Promise.allSettled(
-				input.subscriptions.map(async ({ savedPackage }) => {
-					const response = await invokePackageSubscription({
-						env: input.env as Env,
-						baseUrl: input.baseUrl,
-						savedPackage,
-						topic: input.topic,
-						params: input.eventPayload as Record<string, unknown>,
-						idempotencyKey: buildSubscriptionIdempotencyKey({
-							itemId: input.itemId,
-							topic: input.topic,
-							packageId: savedPackage.id,
-						}),
-						source: 'package-codemods',
-						request: { kind: 'platform-event', sourceId: 'package-codemods' },
-						waitUntil: input.waitUntil,
-					})
-					const retryableCode =
-						readPreExecutionPackageInvocationInfrastructureCode(response)
-					if (retryableCode) {
-						throw new Error(
-							`Retryable package invocation infrastructure response: ${retryableCode}.`,
-						)
-					}
-					return response
+	const settled = yield* legacy('runQueueableDynamicWorkerWork', () =>
+		runQueueableDynamicWorkerWork(() =>
+			runEdge(
+				Effect.gen(function* () {
+					return yield* Effect.forEach(
+						input.subscriptions,
+						({ savedPackage }) =>
+							Effect.gen(function* () {
+								const response = yield* legacy(
+									'invokePackageSubscription',
+									() =>
+										invokePackageSubscription({
+											env: input.env as Env,
+											baseUrl: input.baseUrl,
+											savedPackage,
+											topic: input.topic,
+											params: input.eventPayload as Record<string, unknown>,
+											idempotencyKey: buildSubscriptionIdempotencyKey({
+												itemId: input.itemId,
+												topic: input.topic,
+												packageId: savedPackage.id,
+											}),
+											source: 'package-codemods',
+											request: {
+												kind: 'platform-event',
+												sourceId: 'package-codemods',
+											},
+											waitUntil: input.waitUntil,
+										}),
+								)
+								const retryableCode =
+									readPreExecutionPackageInvocationInfrastructureCode(response)
+								if (retryableCode) {
+									return yield* Effect.fail(
+										new Error(
+											`Retryable package invocation infrastructure response: ${retryableCode}.`,
+										),
+									)
+								}
+								return response
+							}).pipe(
+								Effect.exit,
+								Effect.map((exit) =>
+									Exit.isSuccess(exit)
+										? { status: 'fulfilled' as const, value: exit.value }
+										: {
+												status: 'rejected' as const,
+												reason: Cause.squash(exit.cause),
+											},
+								),
+							),
+						{ concurrency: 'unbounded' },
+					)
 				}),
 			),
+		),
 	)
 	for (const result of settled) {
 		if (result.status === 'rejected') {
@@ -176,7 +220,7 @@ async function invokeCodemodSubscriptions(input: {
 	return settled.map((result) =>
 		result.status === 'fulfilled' ? result.value : null,
 	)
-}
+})
 
 /**
  * Fan a package codemod apply/revert event out to the owning user's packages
@@ -184,7 +228,9 @@ async function invokeCodemodSubscriptions(input: {
  * When `waitUntil` is provided, the fan-out is scheduled there and this
  * returns immediately.
  */
-export async function dispatchPackageCodemodSubscriptionEvent(input: {
+export const dispatchPackageCodemodSubscriptionEvent = Effect.fn(
+	'subscription-events.dispatchPackageCodemodSubscriptionEvent',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'>
 	userId: string
 	topic: PackageCodemodSubscriptionTopic
@@ -200,53 +246,60 @@ export async function dispatchPackageCodemodSubscriptionEvent(input: {
 	waitUntil?: (promise: Promise<unknown>) => void
 	subscriptionCache?: ReturnType<typeof createPackageCodemodSubscriptionCache>
 }) {
-	const run = async () => {
-		try {
-			const baseUrl = getAppBaseUrl({ env: input.env })
-			const loader =
-				input.subscriptionCache?.load.bind(input.subscriptionCache) ??
-				loadMatchingCodemodSubscriptions
-			const { subscriptions, discoveryErrors } = await loader({
-				env: input.env,
-				baseUrl,
-				userId: input.userId,
-				topic: input.topic,
-			})
-			const eventPayload = buildPackageCodemodEventPayload({
-				topic: input.topic,
-				codemodId: input.codemodId,
-				codemodDescription: input.codemodDescription,
-				packageId: input.packageId,
-				kodyId: input.kodyId,
-				runId: input.runId,
-				itemId: input.itemId,
-				changedPaths: input.changedPaths,
-				beforeCommit: input.beforeCommit,
-				afterCommit: input.afterCommit,
-			})
-			return await invokeCodemodSubscriptions({
-				env: input.env,
-				baseUrl,
-				topic: input.topic,
-				itemId: input.itemId,
-				eventPayload,
-				subscriptions,
-				discoveryErrors,
-				waitUntil: input.waitUntil,
-			})
-		} catch (error) {
-			console.warn('package codemod subscription dispatch failed', {
-				topic: input.topic,
-				itemId: input.itemId,
-				error,
-			})
-			return []
-		}
-	}
+	const run = () =>
+		Effect.gen(function* () {
+			return yield* Effect.gen(function* () {
+				const baseUrl = getAppBaseUrl({ env: input.env })
+				const loader =
+					input.subscriptionCache?.load.bind(input.subscriptionCache) ??
+					loadMatchingCodemodSubscriptions
+				const { subscriptions, discoveryErrors } = yield* loader({
+					env: input.env,
+					baseUrl,
+					userId: input.userId,
+					topic: input.topic,
+				})
+				const eventPayload = buildPackageCodemodEventPayload({
+					topic: input.topic,
+					codemodId: input.codemodId,
+					codemodDescription: input.codemodDescription,
+					packageId: input.packageId,
+					kodyId: input.kodyId,
+					runId: input.runId,
+					itemId: input.itemId,
+					changedPaths: input.changedPaths,
+					beforeCommit: input.beforeCommit,
+					afterCommit: input.afterCommit,
+				})
+				return yield* invokeCodemodSubscriptions({
+					env: input.env,
+					baseUrl,
+					topic: input.topic,
+					itemId: input.itemId,
+					eventPayload,
+					subscriptions,
+					discoveryErrors,
+					waitUntil: input.waitUntil,
+				})
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.sync(() => {
+						const error = Cause.squash(cause)
+
+						console.warn('package codemod subscription dispatch failed', {
+							topic: input.topic,
+							itemId: input.itemId,
+							error,
+						})
+						return []
+					}),
+				),
+			)
+		})
 
 	if (input.waitUntil) {
-		input.waitUntil(run())
+		input.waitUntil(runEdge(run()))
 		return []
 	}
-	return await run()
-}
+	return yield* run()
+})

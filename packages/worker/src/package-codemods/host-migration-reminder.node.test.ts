@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
 import { getScheduledLaneCadence } from '@kody-internal/shared/jobs/scheduled-lanes.ts'
 import { createMemoryKvNamespace } from '#worker/test-support/memory-kv.ts'
@@ -28,13 +30,15 @@ function setup(input: { enabled?: string } = {}) {
 			nextCursor: null,
 		})
 	const run = (now: string, clock?: () => number) =>
-		runPackageAppHostMigrationReminder({
-			env,
-			now: new Date(now),
-			scanStep,
-			sendNotice,
-			...(clock ? { clock } : {}),
-		})
+		runEdge(
+			runPackageAppHostMigrationReminder({
+				env,
+				now: new Date(now),
+				scanStep: (input) => Effect.promise(() => scanStep(input)),
+				sendNotice: (input) => Effect.promise(() => sendNotice(input)),
+				...(clock ? { clock } : {}),
+			}),
+		)
 	return { kv, scanStep, sendNotice, run }
 }
 

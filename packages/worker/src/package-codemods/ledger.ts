@@ -1,3 +1,7 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	IllegalStateTransitionError,
 	sqlSourcesOf,
@@ -69,12 +73,16 @@ const truncationNotice = '\n…[truncated]'
 
 function parseJsonArray<T>(value: string | null | undefined): Array<T> {
 	if (value == null || value === '') return []
-	try {
-		const parsed: unknown = JSON.parse(value)
-		return Array.isArray(parsed) ? (parsed as Array<T>) : []
-	} catch {
-		return []
-	}
+	const result1 = Result.try({
+		try: () => {
+			const parsed: unknown = JSON.parse(value)
+			return Array.isArray(parsed) ? (parsed as Array<T>) : []
+		},
+		catch: (cause) => cause,
+	})
+	if (Result.isSuccess(result1)) return result1.success
+
+	return []
 }
 
 function boundTextColumn(value: string | null | undefined): string | null {
@@ -187,7 +195,9 @@ function mapItemRow(row: Record<string, unknown>): PackageCodemodRunItemRecord {
 	}
 }
 
-export async function createPackageCodemodRun(
+export const createPackageCodemodRun = Effect.fn(
+	'ledger.createPackageCodemodRun',
+)(function* (
 	db: D1Database,
 	input: {
 		id: string
@@ -201,31 +211,33 @@ export async function createPackageCodemodRun(
 		createdAt?: string
 		updatedAt?: string
 	},
-): Promise<PackageCodemodRunRecord> {
-	const now = new Date().toISOString()
+): Effect.fn.Return<PackageCodemodRunRecord, unknown> {
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
 	const createdAt = input.createdAt ?? now
 	const updatedAt = input.updatedAt ?? now
 	const status = input.status ?? 'running'
-	await db
-		.prepare(
-			`INSERT INTO package_codemod_runs (
+	yield* d1('ledger.createPackageCodemodRun.run', () =>
+		db
+			.prepare(
+				`INSERT INTO package_codemod_runs (
 				id, codemod_id, mode, scope_user_id, initiated_by_user_id,
 				filters_json, status, revert_of_run_id, created_at, updated_at
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		)
-		.bind(
-			input.id,
-			input.codemodId,
-			input.mode,
-			input.scopeUserId,
-			input.initiatedByUserId,
-			input.filtersJson ?? '{}',
-			status,
-			input.revertOfRunId ?? null,
-			createdAt,
-			updatedAt,
-		)
-		.run()
+			)
+			.bind(
+				input.id,
+				input.codemodId,
+				input.mode,
+				input.scopeUserId,
+				input.initiatedByUserId,
+				input.filtersJson ?? '{}',
+				status,
+				input.revertOfRunId ?? null,
+				createdAt,
+				updatedAt,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return {
 		id: input.id,
 		codemodId: input.codemodId,
@@ -238,7 +250,7 @@ export async function createPackageCodemodRun(
 		createdAt,
 		updatedAt,
 	}
-}
+})
 
 /**
  * Set a run's status. When `expectedStatus` is given the write only applies
@@ -246,7 +258,9 @@ export async function createPackageCodemodRun(
  * admin stop endpoint) cannot overwrite a concurrent transition. Returns the
  * number of rows changed.
  */
-export async function updatePackageCodemodRunStatus(
+export const updatePackageCodemodRunStatus = Effect.fn(
+	'ledger.updatePackageCodemodRunStatus',
+)(function* (
 	db: D1Database,
 	input: {
 		id: string
@@ -254,8 +268,9 @@ export async function updatePackageCodemodRunStatus(
 		expectedStatus?: PackageCodemodRunStatus
 		updatedAt?: string
 	},
-): Promise<number> {
-	const updatedAt = input.updatedAt ?? new Date().toISOString()
+): Effect.fn.Return<number, unknown> {
+	const updatedAt =
+		input.updatedAt ?? new Date(yield* Clock.currentTimeMillis).toISOString()
 	const statusCondition =
 		input.expectedStatus != null
 			? ` AND status IN ${sqlSourceOf(
@@ -284,23 +299,27 @@ export async function updatePackageCodemodRunStatus(
 				)}`
 			: ''
 	const params: Array<unknown> = [input.status, updatedAt, input.id]
-	const result = await db
-		.prepare(
-			`UPDATE package_codemod_runs
+	const result = yield* d1('ledger.updatePackageCodemodRunStatus.run', () =>
+		db
+			.prepare(
+				`UPDATE package_codemod_runs
 			SET status = ?, updated_at = ?
 			WHERE id = ?${statusCondition}`,
-		)
-		.bind(...params)
-		.run()
+			)
+			.bind(...params)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return result.meta.changes ?? 0
-}
+})
 
 /**
  * Compare-and-swap on `filters_json`: writes only when the stored value still
  * equals `expectedFiltersJson`. Returns the number of rows changed (0 on a
  * concurrent change).
  */
-export async function updatePackageCodemodRunFilters(
+export const updatePackageCodemodRunFilters = Effect.fn(
+	'ledger.updatePackageCodemodRunFilters',
+)(function* (
 	db: D1Database,
 	input: {
 		id: string
@@ -309,20 +328,25 @@ export async function updatePackageCodemodRunFilters(
 		updatedAt?: string
 	},
 ) {
-	const result = await db
-		.prepare(
-			`UPDATE package_codemod_runs SET filters_json = ?, updated_at = ?
+	const result = yield* Effect.gen(function* () {
+		const now = new Date(yield* Clock.currentTimeMillis)
+		return yield* d1('ledger.updatePackageCodemodRunFilters.run', () =>
+			db
+				.prepare(
+					`UPDATE package_codemod_runs SET filters_json = ?, updated_at = ?
 			WHERE id = ? AND filters_json = ?`,
-		)
-		.bind(
-			input.filtersJson,
-			input.updatedAt ?? new Date().toISOString(),
-			input.id,
-			input.expectedFiltersJson,
-		)
-		.run()
+				)
+				.bind(
+					input.filtersJson,
+					input.updatedAt ?? now.toISOString(),
+					input.id,
+					input.expectedFiltersJson,
+				)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+	})
 	return result.meta.changes ?? 0
-}
+})
 
 /**
  * Mark `running` runs whose heartbeat (`updated_at`) predates the cutoff as
@@ -330,60 +354,73 @@ export async function updatePackageCodemodRunFilters(
  * runs whose caller stopped paging (closed tab, stopped agent) otherwise sit
  * in `running` forever. Returns the number of runs marked.
  */
-export async function markAbandonedPackageCodemodRuns(
+export const markAbandonedPackageCodemodRuns = Effect.fn(
+	'ledger.markAbandonedPackageCodemodRuns',
+)(function* (
 	db: D1Database,
 	input: {
 		updatedBefore: string
 		updatedAt?: string
 	},
-): Promise<number> {
-	const updatedAt = input.updatedAt ?? new Date().toISOString()
-	const result = await db
-		.prepare(
-			`UPDATE package_codemod_runs
+): Effect.fn.Return<number, unknown> {
+	const updatedAt =
+		input.updatedAt ?? new Date(yield* Clock.currentTimeMillis).toISOString()
+	const result = yield* d1('ledger.markAbandonedPackageCodemodRuns.run', () =>
+		db
+			.prepare(
+				`UPDATE package_codemod_runs
 			SET status = 'abandoned', updated_at = ?
 			WHERE status IN ${abandonGuard} AND updated_at < ?`,
-		)
-		.bind(updatedAt, input.updatedBefore)
-		.run()
+			)
+			.bind(updatedAt, input.updatedBefore)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return result.meta.changes ?? 0
-}
+})
 
-export async function getPackageCodemodRunById(
+export const getPackageCodemodRunById = Effect.fn(
+	'ledger.getPackageCodemodRunById',
+)(function* (
 	db: D1Database,
 	runId: string,
 	options?: { userId?: string },
-): Promise<PackageCodemodRunRecord | null> {
+): Effect.fn.Return<PackageCodemodRunRecord | null, unknown> {
 	if (options?.userId != null) {
-		const row = await db
-			.prepare(
-				`SELECT ${runSelectColumns}
+		const row = yield* d1('ledger.getPackageCodemodRunById.first', () =>
+			db
+				.prepare(
+					`SELECT ${runSelectColumns}
 				FROM package_codemod_runs
 				WHERE id = ? AND scope_user_id = ?`,
-			)
-			.bind(runId, options.userId)
-			.first<Record<string, unknown>>()
+				)
+				.bind(runId, options.userId)
+				.first<Record<string, unknown>>(),
+		).pipe(Effect.mapError(outboundCause))
 		return row ? mapRunRow(row) : null
 	}
-	const row = await db
-		.prepare(
-			`SELECT ${runSelectColumns}
+	const row = yield* d1('ledger.getPackageCodemodRunById.first', () =>
+		db
+			.prepare(
+				`SELECT ${runSelectColumns}
 			FROM package_codemod_runs
 			WHERE id = ?`,
-		)
-		.bind(runId)
-		.first<Record<string, unknown>>()
+			)
+			.bind(runId)
+			.first<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row ? mapRunRow(row) : null
-}
+})
 
-export async function listPackageCodemodRuns(
+export const listPackageCodemodRuns = Effect.fn(
+	'ledger.listPackageCodemodRuns',
+)(function* (
 	db: D1Database,
 	input: {
 		codemodId?: string
 		scopeUserId?: string | null
 		limit?: number
 	} = {},
-): Promise<Array<PackageCodemodRunRecord>> {
+): Effect.fn.Return<Array<PackageCodemodRunRecord>, unknown> {
 	const limit = Math.min(Math.max(input.limit ?? 50, 1), 200)
 	const conditions: Array<string> = []
 	const params: Array<unknown> = []
@@ -401,20 +438,24 @@ export async function listPackageCodemodRuns(
 	}
 	const whereClause =
 		conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
-	const rows = await db
-		.prepare(
-			`SELECT ${runSelectColumns}
+	const rows = yield* d1('ledger.listPackageCodemodRuns.all', () =>
+		db
+			.prepare(
+				`SELECT ${runSelectColumns}
 			FROM package_codemod_runs
 			${whereClause}
 			ORDER BY created_at DESC, id DESC
 			LIMIT ?`,
-		)
-		.bind(...params, limit)
-		.all<Record<string, unknown>>()
+			)
+			.bind(...params, limit)
+			.all<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (rows.results ?? []).map(mapRunRow)
-}
+})
 
-export async function insertPackageCodemodRunItem(
+export const insertPackageCodemodRunItem = Effect.fn(
+	'ledger.insertPackageCodemodRunItem',
+)(function* (
 	db: D1Database,
 	input: {
 		id: string
@@ -434,8 +475,8 @@ export async function insertPackageCodemodRunItem(
 		createdAt?: string
 		updatedAt?: string
 	},
-): Promise<PackageCodemodRunItemRecord> {
-	const now = new Date().toISOString()
+): Effect.fn.Return<PackageCodemodRunItemRecord, unknown> {
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
 	const createdAt = input.createdAt ?? now
 	const updatedAt = input.updatedAt ?? now
 	const changedPaths = input.changedPaths ?? []
@@ -446,34 +487,36 @@ export async function insertPackageCodemodRunItem(
 	const error = boundTextColumn(input.error ?? null)
 	const revertSnapshotKey = input.revertSnapshotKey ?? null
 	const ownerDetailJson = boundTextColumn(input.ownerDetailJson ?? null)
-	await db
-		.prepare(
-			`INSERT INTO package_codemod_run_items (
+	yield* d1('ledger.insertPackageCodemodRunItem.run', () =>
+		db
+			.prepare(
+				`INSERT INTO package_codemod_run_items (
 				id, run_id, user_id, package_id, kody_id, status,
 				before_commit, after_commit, changed_paths_json, findings_json,
 				check_summary_json, error, revert_snapshot_key, owner_detail_json,
 				created_at, updated_at
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		)
-		.bind(
-			input.id,
-			input.runId,
-			input.userId,
-			input.packageId,
-			input.kodyId,
-			input.status,
-			input.beforeCommit ?? null,
-			input.afterCommit ?? null,
-			changedPathsJson,
-			findingsJson,
-			checkSummaryJson,
-			error,
-			revertSnapshotKey,
-			ownerDetailJson,
-			createdAt,
-			updatedAt,
-		)
-		.run()
+			)
+			.bind(
+				input.id,
+				input.runId,
+				input.userId,
+				input.packageId,
+				input.kodyId,
+				input.status,
+				input.beforeCommit ?? null,
+				input.afterCommit ?? null,
+				changedPathsJson,
+				findingsJson,
+				checkSummaryJson,
+				error,
+				revertSnapshotKey,
+				ownerDetailJson,
+				createdAt,
+				updatedAt,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
 	return {
 		id: input.id,
 		runId: input.runId,
@@ -492,9 +535,11 @@ export async function insertPackageCodemodRunItem(
 		createdAt,
 		updatedAt,
 	}
-}
+})
 
-export async function updatePackageCodemodRunItem(
+export const updatePackageCodemodRunItem = Effect.fn(
+	'ledger.updatePackageCodemodRunItem',
+)(function* (
 	db: D1Database,
 	input: {
 		id: string
@@ -543,22 +588,27 @@ export async function updatePackageCodemodRunItem(
 		updates.push('revert_snapshot_key = ?')
 		params.push(input.revertSnapshotKey)
 	}
-	const updatedAt = input.updatedAt ?? new Date().toISOString()
+	const updatedAt =
+		input.updatedAt ?? new Date(yield* Clock.currentTimeMillis).toISOString()
 	updates.push('updated_at = ?')
 	params.push(updatedAt)
 	if (updates.length === 1) return
 	params.push(input.id)
-	await db
-		.prepare(
-			`UPDATE package_codemod_run_items
+	yield* d1('ledger.updatePackageCodemodRunItem.run', () =>
+		db
+			.prepare(
+				`UPDATE package_codemod_run_items
 			SET ${updates.join(', ')}
 			WHERE id = ?`,
-		)
-		.bind(...params)
-		.run()
-}
+			)
+			.bind(...params)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
-export async function listPackageCodemodRunItems(
+export const listPackageCodemodRunItems = Effect.fn(
+	'ledger.listPackageCodemodRunItems',
+)(function* (
 	db: D1Database,
 	input: {
 		runId: string
@@ -567,7 +617,7 @@ export async function listPackageCodemodRunItems(
 		status?: string
 		userId?: string
 	},
-): Promise<Array<PackageCodemodRunItemRecord>> {
+): Effect.fn.Return<Array<PackageCodemodRunItemRecord>, unknown> {
 	const limit = Math.min(Math.max(input.limit ?? 50, 1), 200)
 	const conditions = ['run_id = ?', 'id > ?']
 	const params: Array<unknown> = [input.runId, input.afterId ?? '']
@@ -579,60 +629,72 @@ export async function listPackageCodemodRunItems(
 		conditions.push('user_id = ?')
 		params.push(input.userId)
 	}
-	const rows = await db
-		.prepare(
-			`SELECT ${itemSelectColumns}
+	const rows = yield* d1('ledger.listPackageCodemodRunItems.all', () =>
+		db
+			.prepare(
+				`SELECT ${itemSelectColumns}
 			FROM package_codemod_run_items
 			WHERE ${conditions.join(' AND ')}
 			ORDER BY id ASC
 			LIMIT ?`,
-		)
-		.bind(...params, limit)
-		.all<Record<string, unknown>>()
+			)
+			.bind(...params, limit)
+			.all<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (rows.results ?? []).map(mapItemRow)
-}
+})
 
-export async function hasPackageCodemodRunItemForPackage(
+export const hasPackageCodemodRunItemForPackage = Effect.fn(
+	'ledger.hasPackageCodemodRunItemForPackage',
+)(function* (
 	db: D1Database,
 	input: { runId: string; packageId: string },
-): Promise<boolean> {
-	const row = await db
-		.prepare(
-			`SELECT 1 AS found FROM package_codemod_run_items
+): Effect.fn.Return<boolean, unknown> {
+	const row = yield* d1('ledger.hasPackageCodemodRunItemForPackage.first', () =>
+		db
+			.prepare(
+				`SELECT 1 AS found FROM package_codemod_run_items
 			WHERE run_id = ? AND package_id = ?
 			LIMIT 1`,
-		)
-		.bind(input.runId, input.packageId)
-		.first<{ found: number }>()
+			)
+			.bind(input.runId, input.packageId)
+			.first<{ found: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row != null
-}
+})
 
-export async function getPackageCodemodRunItemById(
+export const getPackageCodemodRunItemById = Effect.fn(
+	'ledger.getPackageCodemodRunItemById',
+)(function* (
 	db: D1Database,
 	itemId: string,
 	options?: { userId?: string },
-): Promise<PackageCodemodRunItemRecord | null> {
+): Effect.fn.Return<PackageCodemodRunItemRecord | null, unknown> {
 	if (options?.userId != null) {
-		const row = await db
-			.prepare(
-				`SELECT ${itemSelectColumns}
+		const row = yield* d1('ledger.getPackageCodemodRunItemById.first', () =>
+			db
+				.prepare(
+					`SELECT ${itemSelectColumns}
 				FROM package_codemod_run_items
 				WHERE id = ? AND user_id = ?`,
-			)
-			.bind(itemId, options.userId)
-			.first<Record<string, unknown>>()
+				)
+				.bind(itemId, options.userId)
+				.first<Record<string, unknown>>(),
+		).pipe(Effect.mapError(outboundCause))
 		return row ? mapItemRow(row) : null
 	}
-	const row = await db
-		.prepare(
-			`SELECT ${itemSelectColumns}
+	const row = yield* d1('ledger.getPackageCodemodRunItemById.first', () =>
+		db
+			.prepare(
+				`SELECT ${itemSelectColumns}
 			FROM package_codemod_run_items
 			WHERE id = ?`,
-		)
-		.bind(itemId)
-		.first<Record<string, unknown>>()
+			)
+			.bind(itemId)
+			.first<Record<string, unknown>>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row ? mapItemRow(row) : null
-}
+})
 
 /** Exported for unit tests that assert truncation helpers stay under the D1 bound. */
 export const packageCodemodLedgerTextBounds = {

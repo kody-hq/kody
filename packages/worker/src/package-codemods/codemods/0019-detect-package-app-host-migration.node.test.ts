@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	detectPackageAppHostMigrationCodemod,
@@ -20,9 +22,16 @@ async function scan(
 	context = packageContext,
 	manifestSource = manifest(),
 ) {
-	const findings = await detectPackageAppHostMigrationCodemod.detect(
-		{ 'package.json': manifestSource, ...files },
-		context,
+	const findings = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = detectPackageAppHostMigrationCodemod.detect(
+				{ 'package.json': manifestSource, ...files },
+				context,
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	return findings.map((finding) => {
 		const pattern =
@@ -143,18 +152,25 @@ test('0019 skips tests, node_modules, and lockfiles', async () => {
 })
 
 test('0019 scans only the files of a nested package', async () => {
-	const findings = await detectPackageAppHostMigrationCodemod.detect(
-		{
-			'apps/notes/package.json': manifest(),
-			'apps/notes/app.ts': 'localStorage.getItem("a")',
-			'apps/other/app.ts': 'indexedDB.open("other")',
-			'package.json': '{"name":"root"}',
-		},
-		{
-			...packageContext,
-			manifestPath: 'apps/notes/package.json',
-			sourceRoot: 'apps/notes',
-		},
+	const findings = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = detectPackageAppHostMigrationCodemod.detect(
+				{
+					'apps/notes/package.json': manifest(),
+					'apps/notes/app.ts': 'localStorage.getItem("a")',
+					'apps/other/app.ts': 'indexedDB.open("other")',
+					'package.json': '{"name":"root"}',
+				},
+				{
+					...packageContext,
+					manifestPath: 'apps/notes/package.json',
+					sourceRoot: 'apps/notes',
+				},
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(findings).toHaveLength(1)
 	expect(findings[0]?.path).toBe('apps/notes/app.ts')
@@ -167,9 +183,16 @@ test('0019 never rewrites and never leaks source into findings', async () => {
 		'package.json': manifest(),
 		'app.ts': 'const secret = "https://acme.kody.run/notes?token=hunter2"',
 	}
-	const result = await detectPackageAppHostMigrationCodemod.transform(
-		files,
-		packageContext,
+	const result = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = detectPackageAppHostMigrationCodemod.transform(
+				files,
+				packageContext,
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(result.files).toBe(files)
 	expect(result.changed).toBe(false)

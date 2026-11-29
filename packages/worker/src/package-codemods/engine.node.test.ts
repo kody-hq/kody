@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readFileSync } from 'node:fs'
 import { bytesToSnapshotString } from '#universal/package-file-media.ts'
 import { isolatedCheckRunnerLimitMessage } from '#worker/repo/isolated-runner-limit-message.ts'
@@ -58,22 +60,42 @@ const publishedOnlyFixtureCodemod = vi.hoisted((): PackageCodemod => ({
 }))
 
 vi.mock('#worker/package-registry/user-scope.ts', () => ({
-	getPackageScopeByUserId: mocks.getPackageScopeByUserId,
+	getPackageScopeByUserId: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => mocks.getPackageScopeByUserId(...args),
+			catch: (cause) => cause,
+		}),
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
-	listSavedPackagesByUserId: mocks.listSavedPackagesByUserId,
-	listSavedPackagesPage: mocks.listSavedPackagesPage,
+	listSavedPackagesByUserId: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => mocks.listSavedPackagesByUserId(...args),
+			catch: (cause) => cause,
+		}),
+	listSavedPackagesPage: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => mocks.listSavedPackagesPage(...args),
+			catch: (cause) => cause,
+		}),
 }))
 vi.mock('#worker/package-registry/source.ts', () => ({
-	loadPackageSourceBySourceId: mocks.loadPackageSourceBySourceId,
+	loadPackageSourceBySourceId: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => mocks.loadPackageSourceBySourceId(...args),
+			catch: (cause) => cause,
+		}),
 }))
 vi.mock('#worker/repo/source-sync.ts', () => ({
 	syncArtifactSourceSnapshot: mocks.syncArtifactSourceSnapshot,
 	syncPublishedSourceSnapshotOnly: mocks.syncPublishedSourceSnapshotOnly,
 }))
 vi.mock('#worker/package-registry/service.ts', () => ({
-	refreshSavedPackageProjection: mocks.refreshSavedPackageProjection,
+	refreshSavedPackageProjection: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => mocks.refreshSavedPackageProjection(...args),
+			catch: (cause) => cause,
+		}),
 }))
 vi.mock('#worker/repo/artifacts.ts', () => ({
 	resolveArtifactSourceHead: mocks.resolveArtifactSourceHead,
@@ -96,10 +118,13 @@ vi.mock('./subscription-events.ts', () => ({
 	packageCodemodAppliedTopic: 'package.codemod.applied',
 	packageCodemodRevertedTopic: 'package.codemod.reverted',
 	createPackageCodemodSubscriptionCache: () => ({
-		load: async () => ({ subscriptions: [], discoveryErrors: [] }),
+		load: () => Effect.succeed({ subscriptions: [], discoveryErrors: [] }),
 	}),
-	dispatchPackageCodemodSubscriptionEvent:
-		mocks.dispatchPackageCodemodSubscriptionEvent,
+	dispatchPackageCodemodSubscriptionEvent: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: () => mocks.dispatchPackageCodemodSubscriptionEvent(...args),
+			catch: (cause) => cause,
+		}),
 }))
 
 const { buildPackageCodemodRevertSnapshotKvKey, runPackageCodemodStep } =
@@ -164,16 +189,18 @@ function createEnv() {
 type StepInput = Parameters<typeof runPackageCodemodStep>[0]
 
 function step(env: Env, input: Partial<StepInput> = {}) {
-	return runPackageCodemodStep({
-		env,
-		baseUrl: 'https://example.com',
-		initiatedByUserId: 'user-1',
-		codemodId,
-		mode: 'scan',
-		scope: userScope,
-		limit: 10,
-		...input,
-	} as StepInput)
+	return runEdge(
+		runPackageCodemodStep({
+			env,
+			baseUrl: 'https://example.com',
+			initiatedByUserId: 'user-1',
+			codemodId,
+			mode: 'scan',
+			scope: userScope,
+			limit: 10,
+			...input,
+		} as StepInput),
+	)
 }
 
 function savedPackage(
@@ -329,28 +356,32 @@ async function insertAppliedItems(
 	items: Array<{ id: string; userId: string }>,
 ) {
 	for (const item of items) {
-		await insertPackageCodemodRunItem(db, {
-			id: item.id,
-			runId,
-			userId: ownerIdFromStored(item.userId),
-			packageId: `pkg-${item.id}`,
-			kodyId: item.id,
-			status: 'applied',
-			beforeCommit: 'before',
-			afterCommit: 'after',
-		})
+		await runEdge(
+			insertPackageCodemodRunItem(db, {
+				id: item.id,
+				runId,
+				userId: ownerIdFromStored(item.userId),
+				packageId: `pkg-${item.id}`,
+				kodyId: item.id,
+				status: 'applied',
+				beforeCommit: 'before',
+				afterCommit: 'after',
+			}),
+		)
 	}
 }
 
 function createPriorFleetApply(db: D1Database, id: string) {
-	return createPackageCodemodRun(db, {
-		id,
-		codemodId,
-		mode: 'apply',
-		scopeUserId: null,
-		initiatedByUserId: 'admin-1',
-		status: 'completed',
-	})
+	return runEdge(
+		createPackageCodemodRun(db, {
+			id,
+			codemodId,
+			mode: 'apply',
+			scopeUserId: null,
+			initiatedByUserId: 'admin-1',
+			status: 'completed',
+		}),
+	)
 }
 
 test('package codemod engine covers lifecycle, drift, isolation, snapshot keys, and gates', async () => {
@@ -543,7 +574,7 @@ test('package codemod engine covers lifecycle, drift, isolation, snapshot keys, 
 	expect(revertKey).toBe(`package-codemod-revert:user-1:${applyItemId}`)
 	expect(kv.store.get(revertKey)?.expirationTtl).toBe(90 * 24 * 60 * 60)
 	expect(
-		(await getPackageCodemodRunItemById(env.APP_DB, applyItemId))
+		(await runEdge(getPackageCodemodRunItemById(env.APP_DB, applyItemId)))
 			?.revertSnapshotKey,
 	).toBe(revertKey)
 	expect(mocks.dispatchPackageCodemodSubscriptionEvent).toHaveBeenCalledWith(
@@ -558,7 +589,8 @@ test('package codemod engine covers lifecycle, drift, isolation, snapshot keys, 
 	const revert = await step(env, revertInput)
 	expect(revert.items[0]?.status).toBe('reverted')
 	expect(
-		(await getPackageCodemodRunItemById(env.APP_DB, applyItemId))?.status,
+		(await runEdge(getPackageCodemodRunItemById(env.APP_DB, applyItemId)))
+			?.status,
 	).toBe('reverted')
 	expect((await step(env, revertInput)).items).toEqual([])
 
@@ -633,9 +665,8 @@ test('package codemod engine enforces resume scope, binary paging, fleet progres
 	expect(failedPublish.items).toHaveLength(1)
 	expect(failedPublish.items[0]?.status).toBe('failed')
 	expect(failedPublish.items[0]?.error).toMatch(/repo HEAD may be ahead/i)
-	const failedItem = await getPackageCodemodRunItemById(
-		env.APP_DB,
-		failedPublish.items[0]!.itemId,
+	const failedItem = await runEdge(
+		getPackageCodemodRunItemById(env.APP_DB, failedPublish.items[0]!.itemId),
 	)
 	expect(failedItem?.revertSnapshotKey).toBe(
 		buildPackageCodemodRevertSnapshotKvKey({
@@ -899,19 +930,23 @@ test('a continuation step may widen excludePackageIds to step past a package', a
 			],
 		}),
 	])
-	const run = await getPackageCodemodRunById(env.APP_DB, first.runId)
+	const run = await runEdge(getPackageCodemodRunById(env.APP_DB, first.runId))
 	expect(JSON.parse(run!.filtersJson)).toEqual({
 		excludePackageIds: ['pkg-b', 'pkg-c'],
 	})
 
 	// A continuation that read the run before the widening must not win.
-	const staleWrite = await updatePackageCodemodRunFilters(env.APP_DB, {
-		id: first.runId,
-		expectedFiltersJson: JSON.stringify({ excludePackageIds: ['pkg-c'] }),
-		filtersJson: JSON.stringify({ excludePackageIds: ['pkg-a', 'pkg-c'] }),
-	})
+	const staleWrite = await runEdge(
+		updatePackageCodemodRunFilters(env.APP_DB, {
+			id: first.runId,
+			expectedFiltersJson: JSON.stringify({ excludePackageIds: ['pkg-c'] }),
+			filtersJson: JSON.stringify({ excludePackageIds: ['pkg-a', 'pkg-c'] }),
+		}),
+	)
 	expect(staleWrite).toBe(0)
-	const unchanged = await getPackageCodemodRunById(env.APP_DB, first.runId)
+	const unchanged = await runEdge(
+		getPackageCodemodRunById(env.APP_DB, first.runId),
+	)
 	expect(unchanged!.filtersJson).toBe(run!.filtersJson)
 })
 
@@ -983,7 +1018,7 @@ test('credential-need enforcement scope keeps a fleet run off unshared personal 
 		'pkg-b-public',
 		'pkg-c-team',
 	])
-	const run = await getPackageCodemodRunById(env.APP_DB, result.runId)
+	const run = await runEdge(getPackageCodemodRunById(env.APP_DB, result.runId))
 	expect(JSON.parse(run!.filtersJson)).toEqual({
 		scope: 'credential-need-enforcement',
 	})
@@ -1010,7 +1045,7 @@ test('package codemod revert page ceiling and user-scoped SQL filter for sparse 
 	expect(sparse.items.every((item) => item.userId === 'user-1')).toBe(true)
 	expect(sparse.nextCursor).toBeNull()
 	expect(
-		await getPackageCodemodRunById(env.APP_DB, sparse.runId),
+		await runEdge(getPackageCodemodRunById(env.APP_DB, sparse.runId)),
 	).toMatchObject({ status: 'completed' })
 
 	// More applied rows than one heavy step can finish (step limit caps at 10)
@@ -1028,9 +1063,9 @@ test('package codemod revert page ceiling and user-scoped SQL filter for sparse 
 	const paged = await revertOf('prior-dense')
 	expect(paged.items).toHaveLength(10)
 	expect(paged.nextCursor).toBe('dense-0009')
-	expect(await getPackageCodemodRunById(env.APP_DB, paged.runId)).toMatchObject(
-		{ status: 'running' },
-	)
+	expect(
+		await runEdge(getPackageCodemodRunById(env.APP_DB, paged.runId)),
+	).toMatchObject({ status: 'running' })
 })
 
 test('package codemod fleet revert applies packageIds filters and leaves others applied', async () => {
@@ -1064,18 +1099,20 @@ test('package codemod fleet revert applies packageIds filters and leaves others 
 			userId: prior.userId,
 			itemId: prior.id,
 		})
-		await insertPackageCodemodRunItem(env.APP_DB, {
-			id: prior.id,
-			runId: 'prior-canary-apply',
-			userId: prior.userId,
-			packageId: prior.packageId,
-			kodyId: prior.kodyId,
-			status: 'applied',
-			beforeCommit: `commit-${prior.sourceId}-before`,
-			afterCommit: `commit-${prior.sourceId}`,
-			changedPaths: ['index.ts'],
-			revertSnapshotKey,
-		})
+		await runEdge(
+			insertPackageCodemodRunItem(env.APP_DB, {
+				id: prior.id,
+				runId: 'prior-canary-apply',
+				userId: prior.userId,
+				packageId: prior.packageId,
+				kodyId: prior.kodyId,
+				status: 'applied',
+				beforeCommit: `commit-${prior.sourceId}-before`,
+				afterCommit: `commit-${prior.sourceId}`,
+				changedPaths: ['index.ts'],
+				revertSnapshotKey,
+			}),
+		)
 		await kv.namespace.put(
 			revertSnapshotKey,
 			JSON.stringify({
@@ -1113,7 +1150,8 @@ test('package codemod fleet revert applies packageIds filters and leaves others 
 	const statuses = await Promise.all(
 		priorItems.map(async (prior) => [
 			prior.id,
-			(await getPackageCodemodRunItemById(env.APP_DB, prior.id))?.status,
+			(await runEdge(getPackageCodemodRunItemById(env.APP_DB, prior.id)))
+				?.status,
 		]),
 	)
 	expect(statuses).toEqual([
@@ -1133,7 +1171,7 @@ test('package codemod step-level throw marks the run failed instead of leaving i
 	).rejects.toThrow('paging boom')
 
 	// The step threw before returning a runId, so look the run up directly.
-	const runs = await listPackageCodemodRuns(env.APP_DB, { limit: 10 })
+	const runs = await runEdge(listPackageCodemodRuns(env.APP_DB, { limit: 10 }))
 	expect(runs).toHaveLength(1)
 	expect(runs[0]).toMatchObject({ status: 'failed' })
 })
@@ -1148,16 +1186,18 @@ test.each(['running', 'failed', 'abandoned'] as const)(
 			savedPackage('hb-b'),
 		])
 		mockSourcesByIdWith(cleanFiles)
-		await createPackageCodemodRun(env.APP_DB, {
-			id: 'run-heartbeat',
-			codemodId,
-			mode: 'scan',
-			scopeUserId: 'user-1',
-			initiatedByUserId: 'admin-1',
-			status,
-			createdAt: '2026-07-30T10:00:00.000Z',
-			updatedAt: '2026-07-30T10:00:00.000Z',
-		})
+		await runEdge(
+			createPackageCodemodRun(env.APP_DB, {
+				id: 'run-heartbeat',
+				codemodId,
+				mode: 'scan',
+				scopeUserId: 'user-1',
+				initiatedByUserId: 'admin-1',
+				status,
+				createdAt: '2026-07-30T10:00:00.000Z',
+				updatedAt: '2026-07-30T10:00:00.000Z',
+			}),
+		)
 
 		const heartbeat = await step(env, {
 			initiatedByUserId: 'admin-1',
@@ -1165,7 +1205,9 @@ test.each(['running', 'failed', 'abandoned'] as const)(
 			limit: 1,
 		})
 		expect(heartbeat.nextCursor).not.toBeNull()
-		const reopened = await getPackageCodemodRunById(env.APP_DB, 'run-heartbeat')
+		const reopened = await runEdge(
+			getPackageCodemodRunById(env.APP_DB, 'run-heartbeat'),
+		)
 		expect(reopened).toMatchObject({ status: 'running' })
 		expect(reopened!.updatedAt > '2026-07-30T10:00:00.000Z').toBe(true)
 	},
@@ -1178,22 +1220,22 @@ test('a completed continuation can complete again or fail without reopening', as
 	const { env } = createEnv()
 	mocks.listSavedPackagesByUserId.mockResolvedValue([])
 	const first = await step(env, { initiatedByUserId: 'admin-1' })
-	expect(await getPackageCodemodRunById(env.APP_DB, first.runId)).toMatchObject(
-		{ status: 'completed' },
-	)
+	expect(
+		await runEdge(getPackageCodemodRunById(env.APP_DB, first.runId)),
+	).toMatchObject({ status: 'completed' })
 	await step(env, { initiatedByUserId: 'admin-1', runId: first.runId })
-	expect(await getPackageCodemodRunById(env.APP_DB, first.runId)).toMatchObject(
-		{ status: 'completed' },
-	)
+	expect(
+		await runEdge(getPackageCodemodRunById(env.APP_DB, first.runId)),
+	).toMatchObject({ status: 'completed' })
 	mocks.listSavedPackagesByUserId.mockRejectedValue(
 		new Error('completed continuation failed'),
 	)
 	await expect(
 		step(env, { initiatedByUserId: 'admin-1', runId: first.runId }),
 	).rejects.toThrow('completed continuation failed')
-	expect(await getPackageCodemodRunById(env.APP_DB, first.runId)).toMatchObject(
-		{ status: 'failed' },
-	)
+	expect(
+		await runEdge(getPackageCodemodRunById(env.APP_DB, first.runId)),
+	).toMatchObject({ status: 'failed' })
 })
 
 function undeclaredWebhookFiles() {
@@ -1627,18 +1669,20 @@ test('fleet codemod revert skips applied items whose owner is mid-deletion', asy
 			userId: prior.userId,
 			itemId: prior.id,
 		})
-		await insertPackageCodemodRunItem(env.APP_DB, {
-			id: prior.id,
-			runId: 'prior-apply-deleting-owner',
-			userId: prior.userId,
-			packageId: prior.packageId,
-			kodyId: prior.kodyId,
-			status: 'applied',
-			beforeCommit: `commit-${prior.sourceId}-before`,
-			afterCommit: `commit-${prior.sourceId}`,
-			changedPaths: ['index.ts'],
-			revertSnapshotKey,
-		})
+		await runEdge(
+			insertPackageCodemodRunItem(env.APP_DB, {
+				id: prior.id,
+				runId: 'prior-apply-deleting-owner',
+				userId: prior.userId,
+				packageId: prior.packageId,
+				kodyId: prior.kodyId,
+				status: 'applied',
+				beforeCommit: `commit-${prior.sourceId}-before`,
+				afterCommit: `commit-${prior.sourceId}`,
+				changedPaths: ['index.ts'],
+				revertSnapshotKey,
+			}),
+		)
 		await kv.namespace.put(
 			revertSnapshotKey,
 			JSON.stringify({
@@ -1670,7 +1714,8 @@ test('fleet codemod revert skips applied items whose owner is mid-deletion', asy
 	])
 	expect(mocks.syncArtifactSourceSnapshot).toHaveBeenCalledTimes(1)
 	expect(
-		(await getPackageCodemodRunItemById(env.APP_DB, 'item-legacy'))?.status,
+		(await runEdge(getPackageCodemodRunItemById(env.APP_DB, 'item-legacy')))
+			?.status,
 	).toBe('applied')
 })
 

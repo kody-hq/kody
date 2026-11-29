@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -30,25 +31,27 @@ test('insertSavedPackage stamps the actor when package owner is a team org', asy
 	const sourceId = crypto.randomUUID()
 	const at = '2026-10-11T12:00:00.000Z'
 
-	const stamped = await insertSavedPackage(
-		db,
-		{
-			id: packageId,
-			user_id: teamOrgOwnerId,
-			name: '@acme/tool',
-			description: 'Team tool',
-			tags_json: '[]',
-			search_text: null,
-			source_id: sourceId,
-			has_app: 0,
-			has_skills: 0,
-			hidden: 0,
-			is_private: 1,
-			created_at: at,
-			updated_at: at,
-		},
-		null,
-		{ actorUserId },
+	const stamped = await runEdge(
+		insertSavedPackage(
+			db,
+			{
+				id: packageId,
+				user_id: teamOrgOwnerId,
+				name: '@acme/tool',
+				description: 'Team tool',
+				tags_json: '[]',
+				search_text: null,
+				source_id: sourceId,
+				has_app: 0,
+				has_skills: 0,
+				hidden: 0,
+				is_private: 1,
+				created_at: at,
+				updated_at: at,
+			},
+			null,
+			{ actorUserId },
+		),
 	)
 
 	expect(stamped).toBe(true)
@@ -78,21 +81,23 @@ test('insertSavedPackage falls back to row user_id when no actor is provided', a
 	const sourceId = crypto.randomUUID()
 	const at = '2026-10-11T13:00:00.000Z'
 
-	const stamped = await insertSavedPackage(db, {
-		id: packageId,
-		user_id: ownerUserId,
-		name: '@solo/pkg',
-		description: 'Personal package',
-		tags_json: '[]',
-		search_text: null,
-		source_id: sourceId,
-		has_app: 0,
-		has_skills: 0,
-		hidden: 0,
-		is_private: 1,
-		created_at: at,
-		updated_at: at,
-	})
+	const stamped = await runEdge(
+		insertSavedPackage(db, {
+			id: packageId,
+			user_id: ownerUserId,
+			name: '@solo/pkg',
+			description: 'Personal package',
+			tags_json: '[]',
+			search_text: null,
+			source_id: sourceId,
+			has_app: 0,
+			has_skills: 0,
+			hidden: 0,
+			is_private: 1,
+			created_at: at,
+			updated_at: at,
+		}),
+	)
 
 	expect(stamped).toBe(true)
 	expect(
@@ -118,20 +123,22 @@ test('insertSavedPackage derives kody_id from the name leaf and ignores a mismat
 		.run(ownerUserId)
 
 	const packageId = crypto.randomUUID()
-	await insertSavedPackage(db, {
-		id: packageId,
-		user_id: ownerUserId,
-		name: '@leaf/real-slug',
-		kody_id: 'invented-second-id',
-		description: 'Leaf wins',
-		tags_json: '[]',
-		search_text: null,
-		source_id: crypto.randomUUID(),
-		has_app: 0,
-		has_skills: 0,
-		hidden: 0,
-		is_private: 1,
-	})
+	await runEdge(
+		insertSavedPackage(db, {
+			id: packageId,
+			user_id: ownerUserId,
+			name: '@leaf/real-slug',
+			kody_id: 'invented-second-id',
+			description: 'Leaf wins',
+			tags_json: '[]',
+			search_text: null,
+			source_id: crypto.randomUUID(),
+			has_app: 0,
+			has_skills: 0,
+			hidden: 0,
+			is_private: 1,
+		}),
+	)
 
 	expect(
 		sqlite
@@ -154,27 +161,31 @@ test('updateSavedPackage keeps kody_id in lockstep with a renamed name leaf', as
 		.run(ownerUserId)
 
 	const packageId = crypto.randomUUID()
-	await insertSavedPackage(db, {
-		id: packageId,
-		user_id: ownerUserId,
-		name: '@rename/before',
-		description: 'Before',
-		tags_json: '[]',
-		search_text: null,
-		source_id: crypto.randomUUID(),
-		has_app: 0,
-		has_skills: 0,
-		hidden: 0,
-		is_private: 1,
-	})
+	await runEdge(
+		insertSavedPackage(db, {
+			id: packageId,
+			user_id: ownerUserId,
+			name: '@rename/before',
+			description: 'Before',
+			tags_json: '[]',
+			search_text: null,
+			source_id: crypto.randomUUID(),
+			has_app: 0,
+			has_skills: 0,
+			hidden: 0,
+			is_private: 1,
+		}),
+	)
 
-	await updateSavedPackage(db, {
-		userId: ownerUserId,
-		packageId,
-		name: '@rename/after',
-		description: 'After',
-		audit: null,
-	})
+	await runEdge(
+		updateSavedPackage(db, {
+			userId: ownerUserId,
+			packageId,
+			name: '@rename/after',
+			description: 'After',
+			audit: null,
+		}),
+	)
 
 	expect(
 		sqlite
@@ -204,29 +215,33 @@ test('updateSavedPackage expectedUpdatedAt refuses a stale visibility write', as
 
 	const packageId = crypto.randomUUID()
 	const stampedAt = '2026-10-13T17:00:00.000Z'
-	await insertSavedPackage(db, {
-		id: packageId,
-		user_id: ownerUserId,
-		name: '@cas/visibility',
-		description: 'CAS',
-		tags_json: '[]',
-		search_text: null,
-		source_id: crypto.randomUUID(),
-		has_app: 0,
-		has_skills: 0,
-		hidden: 0,
-		is_private: 1,
-		created_at: stampedAt,
-		updated_at: stampedAt,
-	})
+	await runEdge(
+		insertSavedPackage(db, {
+			id: packageId,
+			user_id: ownerUserId,
+			name: '@cas/visibility',
+			description: 'CAS',
+			tags_json: '[]',
+			search_text: null,
+			source_id: crypto.randomUUID(),
+			has_app: 0,
+			has_skills: 0,
+			hidden: 0,
+			is_private: 1,
+			created_at: stampedAt,
+			updated_at: stampedAt,
+		}),
+	)
 
-	const cleared = await updateSavedPackage(db, {
-		userId: ownerUserId,
-		packageId,
-		isInternetVisible: false,
-		updatedAt: nextSavedPackageUpdatedAt(stampedAt),
-		audit: null,
-	})
+	const cleared = await runEdge(
+		updateSavedPackage(db, {
+			userId: ownerUserId,
+			packageId,
+			isInternetVisible: false,
+			updatedAt: await runEdge(nextSavedPackageUpdatedAt(stampedAt)),
+			audit: null,
+		}),
+	)
 	expect(cleared).toBe(true)
 	expect(
 		sqlite
@@ -234,13 +249,15 @@ test('updateSavedPackage expectedUpdatedAt refuses a stale visibility write', as
 			.get(packageId),
 	).not.toEqual({ updated_at: stampedAt })
 
-	const staleEnable = await updateSavedPackage(db, {
-		userId: ownerUserId,
-		packageId,
-		isInternetVisible: true,
-		expectedUpdatedAt: stampedAt,
-		audit: null,
-	})
+	const staleEnable = await runEdge(
+		updateSavedPackage(db, {
+			userId: ownerUserId,
+			packageId,
+			isInternetVisible: true,
+			expectedUpdatedAt: stampedAt,
+			audit: null,
+		}),
+	)
 	expect(staleEnable).toBe(false)
 
 	expect(
@@ -250,7 +267,7 @@ test('updateSavedPackage expectedUpdatedAt refuses a stale visibility write', as
 	).toEqual({ is_internet_visible: 0 })
 })
 
-test('nextSavedPackageUpdatedAt advances past a same-ms stamp', () => {
+test('nextSavedPackageUpdatedAt advances past a same-ms stamp', async () => {
 	const stamp = '2026-10-13T17:00:00.000Z'
-	expect(nextSavedPackageUpdatedAt(stamp) > stamp).toBe(true)
+	expect((await runEdge(nextSavedPackageUpdatedAt(stamp))) > stamp).toBe(true)
 })

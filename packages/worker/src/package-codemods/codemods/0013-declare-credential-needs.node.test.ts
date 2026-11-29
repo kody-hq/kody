@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { declareCredentialNeedsCodemod } from './0013-declare-credential-needs.ts'
 
@@ -16,9 +18,16 @@ function manifest(kody: Record<string, unknown> = {}, indent = '\t') {
 }
 
 async function transform(source: string, kody: Record<string, unknown> = {}) {
-	return await declareCredentialNeedsCodemod.transform(
-		{ 'package.json': manifest(kody), 'index.ts': source },
-		packageContext,
+	return await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = declareCredentialNeedsCodemod.transform(
+				{ 'package.json': manifest(kody), 'index.ts': source },
+				packageContext,
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 }
 
@@ -158,9 +167,16 @@ test('0013 keeps declared slots and helpers that bypass the gateway, and declare
 		REAL_NAME: slot,
 	})
 	expect(
-		await declareCredentialNeedsCodemod.detect(
-			{ 'package.json': manifest(), 'index.ts': 'export default 1' },
-			packageContext,
+		await runEdge(
+			Effect.suspend(() => {
+				const codemodOutput = declareCredentialNeedsCodemod.detect(
+					{ 'package.json': manifest(), 'index.ts': 'export default 1' },
+					packageContext,
+				)
+				return Effect.isEffect(codemodOutput)
+					? codemodOutput
+					: Effect.succeed(codemodOutput)
+			}),
 		),
 	).toEqual([])
 })
@@ -216,9 +232,16 @@ test('0013 reads a nested package from its source root', async () => {
 		manifestPath: 'packages/demo/package.json',
 		sourceRoot: '/packages/demo/',
 	}
-	const result = await declareCredentialNeedsCodemod.transform(
-		files,
-		nestedContext,
+	const result = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = declareCredentialNeedsCodemod.transform(
+				files,
+				nestedContext,
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(result).toMatchObject({
 		changed: true,
@@ -229,21 +252,35 @@ test('0013 reads a nested package from its source root', async () => {
 	expect(
 		JSON.parse(result.files['packages/demo/package.json']!).kody.credentials,
 	).toEqual({ K: slot })
-	const rootKeyed = await declareCredentialNeedsCodemod.transform(
-		{
-			'package.json': manifest(),
-			'index.ts': files['packages/demo/index.ts'],
-		},
-		nestedContext,
+	const rootKeyed = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = declareCredentialNeedsCodemod.transform(
+				{
+					'package.json': manifest(),
+					'index.ts': files['packages/demo/index.ts'],
+				},
+				nestedContext,
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(rootKeyed.changedPaths).toEqual(['package.json'])
 	expect(declaredSlots(rootKeyed)).toEqual({ K: slot })
-	const sourceRelativeManifest = await declareCredentialNeedsCodemod.transform(
-		{
-			'package.json': manifest(),
-			'index.ts': files['packages/demo/index.ts'],
-		},
-		{ ...nestedContext, manifestPath: 'package.json' },
+	const sourceRelativeManifest = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = declareCredentialNeedsCodemod.transform(
+				{
+					'package.json': manifest(),
+					'index.ts': files['packages/demo/index.ts'],
+				},
+				{ ...nestedContext, manifestPath: 'package.json' },
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(sourceRelativeManifest.changedPaths).toEqual(['package.json'])
 	expect(declaredSlots(sourceRelativeManifest)).toEqual({ K: slot })
@@ -275,9 +312,16 @@ test('0013 keeps manifest indentation, other kody fields, and is idempotent', as
 		),
 		'index.ts': "export default () => fetch('https://x.test?k={{secret:K}}')",
 	}
-	const once = await declareCredentialNeedsCodemod.transform(
-		files,
-		packageContext,
+	const once = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = declareCredentialNeedsCodemod.transform(
+				files,
+				packageContext,
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(once.files['package.json']).toContain('\n  "name"')
 	expect(JSON.parse(once.files['package.json']!).kody).toMatchObject({
@@ -285,25 +329,59 @@ test('0013 keeps manifest indentation, other kody fields, and is idempotent', as
 		credentials: { K: slot },
 	})
 	expect(
-		await declareCredentialNeedsCodemod.detect(files, packageContext),
+		await runEdge(
+			Effect.suspend(() => {
+				const codemodOutput = declareCredentialNeedsCodemod.detect(
+					files,
+					packageContext,
+				)
+				return Effect.isEffect(codemodOutput)
+					? codemodOutput
+					: Effect.succeed(codemodOutput)
+			}),
+		),
 	).toEqual([{ path: 'package.json', message: messages.declare }])
-	const twice = await declareCredentialNeedsCodemod.transform(
-		once.files,
-		packageContext,
+	const twice = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = declareCredentialNeedsCodemod.transform(
+				once.files,
+				packageContext,
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(twice).toMatchObject({ changed: false, needsManual: [] })
 	expect(
-		await declareCredentialNeedsCodemod.detect(once.files, packageContext),
+		await runEdge(
+			Effect.suspend(() => {
+				const codemodOutput = declareCredentialNeedsCodemod.detect(
+					once.files,
+					packageContext,
+				)
+				return Effect.isEffect(codemodOutput)
+					? codemodOutput
+					: Effect.succeed(codemodOutput)
+			}),
+		),
 	).toEqual([])
 })
 
 test('0013 reports an invalid manifest without writing', async () => {
-	const result = await declareCredentialNeedsCodemod.transform(
-		{
-			'package.json': '{ not json',
-			'index.ts': "export default () => '{{secret:K}}'",
-		},
-		packageContext,
+	const result = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = declareCredentialNeedsCodemod.transform(
+				{
+					'package.json': '{ not json',
+					'index.ts': "export default () => '{{secret:K}}'",
+				},
+				packageContext,
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(result).toMatchObject({
 		changed: false,
@@ -317,13 +395,20 @@ test('0013 reports an invalid manifest without writing', async () => {
 })
 
 test('0013 findings never carry credential names', async () => {
-	const findings = await declareCredentialNeedsCodemod.detect(
-		{
-			'package.json': manifest(),
-			'index.ts':
-				"export default (n: string) => ['{{secret:SECRET_NAME_123}}', `{{secret:${n}}}`]",
-		},
-		packageContext,
+	const findings = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = declareCredentialNeedsCodemod.detect(
+				{
+					'package.json': manifest(),
+					'index.ts':
+						"export default (n: string) => ['{{secret:SECRET_NAME_123}}', `{{secret:${n}}}`]",
+				},
+				packageContext,
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(findings.length).toBeGreaterThan(0)
 	for (const finding of findings) {
@@ -341,9 +426,16 @@ async function transformFiles(
 	sources: Record<string, string>,
 	kody: Record<string, unknown> = {},
 ) {
-	return await declareCredentialNeedsCodemod.transform(
-		{ 'package.json': manifest(kody), ...sources },
-		packageContext,
+	return await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = declareCredentialNeedsCodemod.transform(
+				{ 'package.json': manifest(kody), ...sources },
+				packageContext,
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 }
 
@@ -414,9 +506,16 @@ test('0013 declares a prefix slot for a provider-purpose convention and reports 
 		{ path: 'index.ts', message: messages.computed },
 	])
 
-	const again = await declareCredentialNeedsCodemod.transform(
-		result.files,
-		packageContext,
+	const again = await runEdge(
+		Effect.suspend(() => {
+			const codemodOutput = declareCredentialNeedsCodemod.transform(
+				result.files,
+				packageContext,
+			)
+			return Effect.isEffect(codemodOutput)
+				? codemodOutput
+				: Effect.succeed(codemodOutput)
+		}),
 	)
 	expect(again.changed).toBe(false)
 	expect(again.needsManual).toEqual(result.needsManual)

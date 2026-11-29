@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { routes } from '#universal/routes.ts'
 import { getSavedPackageById } from './repo.ts'
 import type { SavedPackageRecord } from './types.ts'
@@ -128,12 +129,14 @@ export function createPackagePublishLockedError(input: {
 	})
 }
 
-export async function loadLockedSavedPackage(input: {
+export const loadLockedSavedPackage = Effect.fn(
+	'package-publish-lock.loadLockedSavedPackage',
+)(function* (input: {
 	db: D1Database
 	userId: string
 	packageId: string
-}): Promise<SavedPackageRecord | null> {
-	const savedPackage = await getSavedPackageById(input.db, {
+}): Effect.fn.Return<SavedPackageRecord | null, unknown> {
+	const savedPackage = yield* getSavedPackageById(input.db, {
 		userId: input.userId,
 		packageId: input.packageId,
 	})
@@ -141,4 +144,4 @@ export async function loadLockedSavedPackage(input: {
 		return null
 	}
 	return savedPackage
-}
+})
