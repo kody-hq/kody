@@ -8,6 +8,7 @@ import { createProfile, revokeProfile } from '#worker/profiles/service.ts'
 import { createTestOrgAuditWriter } from '#worker/test-support/create-audit-db.ts'
 import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.ts'
 import { expect, test, vi } from 'vitest'
+import * as Effect from 'effect/Effect'
 import {
 	personIdFromStored,
 	ownerIdFromStored,
@@ -443,16 +444,24 @@ test('a file invitation is visible only to its recipient and accepts into file a
 	)
 	f.store.metadata.mockClear()
 	expect(
-		(await fileInvitationOffer(f.context(f.owner, 'owner'), created.token)).ok,
+		(
+			await Effect.runPromise(
+				fileInvitationOffer(f.context(f.owner, 'owner'), created.token),
+			)
+		).ok,
 	).toBe(false)
 	expect(f.store.metadata).not.toHaveBeenCalled()
-	const offer = await fileInvitationOffer(f.context(), created.token)
+	const offer = await Effect.runPromise(
+		fileInvitationOffer(f.context(), created.token),
+	)
 	expect(offer).toMatchObject({ ok: true, name: f.file.name, accepted: false })
-	await acceptFileInvitation(f.context(), created.token)
+	await Effect.runPromise(acceptFileInvitation(f.context(), created.token))
 	expect(await getFile(f.context(), f.file.id)).toMatchObject({
 		access: { write: false, delete: false },
 	})
-	expect(await fileInvitationOffer(f.context(), created.token)).toMatchObject({
+	expect(
+		await Effect.runPromise(fileInvitationOffer(f.context(), created.token)),
+	).toMatchObject({
 		ok: true,
 		accepted: true,
 	})

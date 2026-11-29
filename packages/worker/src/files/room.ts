@@ -1,3 +1,5 @@
+// effect-edge: Durable Object RPC and lifecycle callbacks return Promises
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { allStorageRows } from './storage-pages.ts'
 import { isCredentialInvalidatedByStoredPasswordChange } from '#worker/password-change-lockout.ts'
 import { DurableObject } from 'cloudflare:workers'
@@ -166,10 +168,12 @@ export class FileRoom extends DurableObject<Env> {
 				updatedAt: file.updatedAt,
 				sequence: state.sequence + 1,
 			}
-			await this.ledger.refreshAnchors((anchor) =>
-				anchor.kind === 'audio' || anchor.kind === 'image'
-					? anchor.revisionId === file.revisionId
-					: undefined,
+			await runEdge(
+				this.ledger.refreshAnchors((anchor) =>
+					anchor.kind === 'audio' || anchor.kind === 'image'
+						? anchor.revisionId === file.revisionId
+						: undefined,
+				),
 			)
 			await this.ctx.storage.put({ room: state, sequence: state.sequence })
 		}
@@ -304,10 +308,10 @@ export class FileRoom extends DurableObject<Env> {
 	async snapshot(request: RequestContext, fileId: string, cursor?: string) {
 		return this.serial(async () => {
 			const { state, actor, access } = await this.bound(request, fileId)
-			const comments = await this.ledger.list(cursor)
+			const comments = await runEdge(this.ledger.list(cursor))
 			return {
 				...comments,
-				notifications: await this.ledger.notifications(actor.id),
+				notifications: await runEdge(this.ledger.notifications(actor.id)),
 				state: encodeCollaborationBytes(state.state),
 				revisionId: state.revisionId,
 				sequence: state.sequence,
@@ -326,7 +330,7 @@ export class FileRoom extends DurableObject<Env> {
 	) {
 		return this.serial(async () => {
 			await this.bound(request, fileId)
-			return this.ledger.listComments(threadId, cursor)
+			return runEdge(this.ledger.listComments(threadId, cursor))
 		})
 	}
 
@@ -405,10 +409,10 @@ export class FileRoom extends DurableObject<Env> {
 				},
 			} satisfies Attachment)
 			await this.touch(actor, 'viewed')
-			const comments = await this.ledger.list()
+			const comments = await runEdge(this.ledger.list())
 			const snapshot: RoomSnapshot = {
 				...comments,
-				notifications: await this.ledger.notifications(actor.id),
+				notifications: await runEdge(this.ledger.notifications(actor.id)),
 				state: encodeCollaborationBytes(state.state),
 				revisionId: state.revisionId,
 				sequence: state.sequence,
@@ -590,7 +594,9 @@ export class FileRoom extends DurableObject<Env> {
 							ws,
 							JSON.stringify({
 								type: 'notifications',
-								notifications: await this.ledger.notifications(actor.id),
+								notifications: await runEdge(
+									this.ledger.notifications(actor.id),
+								),
 							} satisfies RoomServerMessage),
 						)
 					} catch {
@@ -659,11 +665,18 @@ export class FileRoom extends DurableObject<Env> {
 				...(requireCheckpoint ? { 'must-checkpoint': next.revisionId } : {}),
 			})
 		})
-		const anchorsChanged = await this.ledger.refreshAnchors((anchor) =>
-			commentAnchorExists(candidate, state.mediaType, anchor, next.revisionId),
+		const anchorsChanged = await runEdge(
+			this.ledger.refreshAnchors((anchor) =>
+				commentAnchorExists(
+					candidate,
+					state.mediaType,
+					anchor,
+					next.revisionId,
+				),
+			),
 		)
 		if (anchorsChanged) {
-			const comments = await this.ledger.list()
+			const comments = await runEdge(this.ledger.list())
 			await this.broadcast({
 				type: 'comments',
 				threads: comments.threads,
@@ -835,15 +848,17 @@ export class FileRoom extends DurableObject<Env> {
 				await this.checkpoint()
 				state = (await this.ctx.storage.get<RoomState>('room'))!
 			}
-			const result = await this.ledger.command({
-				command,
-				actor,
-				access,
-				fileId,
-				revisionId: state.revisionId,
-				sequence: state.sequence,
-				validateAnchor,
-			})
+			const result = await runEdge(
+				this.ledger.command({
+					command,
+					actor,
+					access,
+					fileId,
+					revisionId: state.revisionId,
+					sequence: state.sequence,
+					validateAnchor,
+				}),
+			)
 			if (!result.replayed) {
 				await this.ctx.storage.put('room', {
 					...state,
@@ -853,7 +868,7 @@ export class FileRoom extends DurableObject<Env> {
 				await this.schedule()
 			}
 
-			const page = await this.ledger.list()
+			const page = await runEdge(this.ledger.list())
 			const comments = {
 				...page,
 				threads: [
@@ -911,7 +926,7 @@ export class FileRoom extends DurableObject<Env> {
 			if (!state) return null
 			if (state.ownerId !== ownerId || state.fileId !== fileId)
 				throw new Error('File room scope mismatch.')
-			const rows = await allStorageRows(this.ctx.storage, '')
+			const rows = await runEdge(allStorageRows(this.ctx.storage, ''))
 			return {
 				fileId,
 				room: { ...state, state: encodeCollaborationBytes(state.state) },
@@ -1051,7 +1066,7 @@ export class FileRoom extends DurableObject<Env> {
 					} satisfies RoomServerMessage),
 				)
 				doc.destroy()
-				const comments = await this.ledger.list()
+				const comments = await runEdge(this.ledger.list())
 				ws.send(
 					JSON.stringify({
 						type: 'comments',
@@ -1107,14 +1122,16 @@ export class FileRoom extends DurableObject<Env> {
 	}
 	async alarm() {
 		await this.serial(async () => {
-			await this.ledger.deliverNotifications(async (name) => {
-				const user = await this.env.APP_DB.prepare(
-					'SELECT stable_user_id FROM users WHERE username = ? AND deleted_at IS NULL',
-				)
-					.bind(name)
-					.first<{ stable_user_id: string }>()
-				return user?.stable_user_id ?? null
-			})
+			await runEdge(
+				this.ledger.deliverNotifications(async (name) => {
+					const user = await this.env.APP_DB.prepare(
+						'SELECT stable_user_id FROM users WHERE username = ? AND deleted_at IS NULL',
+					)
+						.bind(name)
+						.first<{ stable_user_id: string }>()
+					return user?.stable_user_id ?? null
+				}),
+			)
 			const pass = createAccessPass()
 			await this.broadcastNotifications(pass)
 			const tickets = await this.ctx.storage.list<{ expiresAt: number }>({
