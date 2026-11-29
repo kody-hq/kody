@@ -180,6 +180,9 @@ export function AccountPackageApproveCapabilitiesRoute({
 	const realtimeEntries = payload.entries.filter(
 		(entry) => entry.kind === 'realtime',
 	)
+	const profileGrantEntries = payload.entries.filter(
+		(entry) => entry.kind === 'profile-grant',
+	)
 	const { unboundNeeds, declaredFields } = payload
 	/** Fresh page data after a timed-out approve; null when it cannot load. */
 	async function rereadAfterTimeout() {
@@ -466,6 +469,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 					  unboundNeeds.length === 0 &&
 					  storageEntries.length === 0 &&
 					  realtimeEntries.length === 0 &&
+					  profileGrantEntries.length === 0 &&
 					  declaredFields.length === 0 ? (
 						<section
 							data-testid="package-approve-capabilities-empty"
@@ -594,6 +598,7 @@ export function AccountPackageApproveCapabilitiesRoute({
 								</h2>
 								{storageEntries.length === 0 &&
 								realtimeEntries.length === 0 &&
+								profileGrantEntries.length === 0 &&
 								declaredFields.length === 0 ? (
 									<p css={{ margin: 0, color: colors.textMuted }}>
 										No other capabilities.
@@ -623,6 +628,18 @@ export function AccountPackageApproveCapabilitiesRoute({
 													{entry.anonymousRealtime === 'two-way'
 														? 'Visitors who are not signed in can open live connections and send messages to the app realtime code (kody.app.realtime.anonymous: "two-way").'
 														: 'Visitors who are not signed in can open live connections that receive broadcasts. App code never runs for their messages (kody.app.realtime.anonymous: "receive").'}
+												</span>
+											</li>
+										))}
+										{profileGrantEntries.map((entry) => (
+											<li
+												key={`profile-grant:${entry.profileGrant?.resourceType ?? ''}:${entry.profileGrant?.resourceId ?? ''}`}
+												data-testid="package-approve-capabilities-profile-grant"
+												css={capabilityRowCss}
+											>
+												<strong css={cardTitleCss}>App access</strong>
+												<span css={{ color: colors.textMuted }}>
+													{`The app may use ${(entry.profileGrant?.permissions ?? []).join(', ')} on ${entry.profileGrant?.resourceType ?? 'resource'} ${entry.profileGrant?.resourceId ?? ''}, while its publisher still has that access.`}
 												</span>
 											</li>
 										))}
