@@ -79,6 +79,13 @@ test('owners see a denied app call until its profile grants are set again', asyn
 		{ id: 'pkg-app', name: '@acme/app', kodyId: 'app', callName: 'secretList' },
 	])
 
+	// A removed app's denials never crowd out a live app's.
+	mocks.packages = []
+	expect(await denied()).toEqual([])
+	mocks.packages = [
+		{ id: 'pkg-app', name: '@acme/app', kodyId: 'app', hasApp: true },
+	] as Array<SavedPackageRecord>
+
 	mocks.role = 'member'
 	expect(await denied()).toEqual([])
 	mocks.role = 'owner'

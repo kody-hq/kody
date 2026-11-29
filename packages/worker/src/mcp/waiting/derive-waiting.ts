@@ -570,12 +570,13 @@ async function appCallsDenied(
 			ON a.package_id = r.package_id AND a.owner_id = r.owner_id
 		 WHERE r.owner_id = ? AND r.difference_kind = 'profile_denied'
 			AND r.day >= ?
+			AND r.package_id IN (SELECT value FROM json_each(?))
 		 GROUP BY r.package_id, r.call_name
 		 HAVING max(r.last_seen_at) > coalesce(max(a.profile_grants_applied_at), '')
 		 ORDER BY max(r.last_seen_at) DESC
 		 LIMIT 20`,
 	)
-		.bind(orgId, since)
+		.bind(orgId, since, JSON.stringify([...apps.keys()]))
 		.all<{ package_id: string; call_name: string }>()
 	return results.flatMap((row) => {
 		const pkg = apps.get(row.package_id)
