@@ -6,8 +6,6 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 import { createProfile, revokeProfile, type ProfilesCaller } from './service.ts'
 import { resolveProfileTokenTarget } from './tokens.ts'
 
-vi.mock('./flag.ts', () => ({ isProfilesEnabledFor: async () => true }))
-
 function setup() {
 	const sqlite = new DatabaseSync(':memory:', {
 		enableForeignKeyConstraints: false,

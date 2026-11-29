@@ -11,14 +11,10 @@ import {
 } from './package-grants.ts'
 import { createProfile, type ProfilesCaller, revokeProfile } from './service.ts'
 
-const flag = vi.hoisted(() => ({ on: true }))
-vi.mock('./flag.ts', () => ({ isProfilesEnabledFor: async () => flag.on }))
-
 const pkg = 'pkg_tools'
 const orgId = 'org_acme'
 
 function setup() {
-	flag.on = true
 	const sqlite = new DatabaseSync(':memory:', {
 		enableForeignKeyConstraints: false,
 	})
@@ -86,7 +82,7 @@ test('a package grants a profile access like a collaborator, capped by its paren
 	).toEqual(['agent'])
 })
 
-test('revoked profiles and the experiment being off are refused', async () => {
+test('revoked profiles are refused', async () => {
 	const { caller, grant, db } = setup()
 	const profile = await createProfile(caller(), { name: 'agent', grants: [] })
 	expect(
@@ -94,9 +90,6 @@ test('revoked profiles and the experiment being off are refused', async () => {
 			(entry) => entry.name,
 		),
 	).toEqual(['agent'])
-	flag.on = false
-	await expect(grant(profile.id, 'use')).rejects.toThrow()
-	flag.on = true
 	await revokeProfile(caller(), { profileId: profile.id })
 	await expect(grant(profile.id, 'use')).rejects.toThrow('no longer active')
 	expect(

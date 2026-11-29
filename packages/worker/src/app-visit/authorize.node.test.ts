@@ -30,10 +30,6 @@ vi.mock(
 		).withCachedMigrations(await importOriginal()),
 )
 
-vi.mock('#worker/profiles/flag.ts', () => ({
-	isProfilesEnabledFor: async () => true,
-}))
-
 const ownerId = personIdFromStored('person-owner')
 const memberId = personIdFromStored('person-member')
 const outsiderId = personIdFromStored('person-outsider')

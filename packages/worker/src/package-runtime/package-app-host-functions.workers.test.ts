@@ -40,7 +40,7 @@ test(
 			email: `${t.username}@example.com`,
 			display_name: expect.any(String),
 			org: { slug: t.username },
-			source: 'personal-org',
+			source: 'publisher',
 		})
 		expect(first.spendError).toBeUndefined()
 		expect(first.spend).toMatchObject({

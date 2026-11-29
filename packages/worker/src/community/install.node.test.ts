@@ -8,7 +8,6 @@ const mockModule = vi.hoisted(() => ({
 	runRepoChecks: vi.fn(),
 	refreshSavedPackageProjection: vi.fn(),
 	recordPackageAppPublish: vi.fn(async (_input: unknown) => {}),
-	isProfilesEnabledFor: vi.fn(async (..._args: Array<unknown>) => true),
 	getSavedPackageById: vi.fn(),
 	existingFork: null as null | Record<string, unknown>,
 }))
@@ -61,10 +60,6 @@ vi.mock('#worker/package-registry/service.ts', () => ({
 
 vi.mock('#worker/package-runtime/package-app-authority.ts', () => ({
 	recordPackageAppPublish: mockModule.recordPackageAppPublish,
-}))
-
-vi.mock('#worker/profiles/flag.ts', () => ({
-	isProfilesEnabledFor: mockModule.isProfilesEnabledFor,
 }))
 
 import {
@@ -223,11 +218,6 @@ test('install publishes clean forks, keeps failed checks inert, and propagates e
 		scope: { orgId: ownerIdFromStored('user-b'), packageId: 'package-1' },
 		personId: 'person-b',
 	})
-	// Outside the profiles rollout a fork keeps no publisher.
-	mockModule.recordPackageAppPublish.mockClear()
-	mockModule.isProfilesEnabledFor.mockResolvedValueOnce(false)
-	await install({ creatorUserId: 'person-b' })
-	expect(mockModule.recordPackageAppPublish).not.toHaveBeenCalled()
 
 	// A clean install still carries the leftover-origin warning.
 	const leftoverOriginReferences = [
