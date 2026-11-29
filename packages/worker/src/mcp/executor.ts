@@ -9,6 +9,7 @@ import {
 	type ResolvedProvider,
 } from '@cloudflare/codemode'
 import {
+	errorCauseChainIncludes,
 	getErrorCauseChain,
 	getErrorMessage,
 } from '@kody-internal/shared/error-message.ts'
@@ -578,6 +579,25 @@ async function settleWithin<T>(
 	}
 }
 
+/**
+ * The evaluate RPC rejects with this platform string when the dynamic worker
+ * running the caller's code, not the host, runs past its CPU limit. A host
+ * worker over its own limit is terminated instead of rejecting a promise, so
+ * a rejected evaluate is always the sandbox. Anchored so wrapped rethrows
+ * from other layers keep reaching Sentry.
+ */
+const sandboxCpuLimitPlatformMessagePattern =
+	/^(?:Error: )?Worker exceeded CPU time limit\.?$/
+
+export const sandboxCpuLimitExecutionMessage =
+	'Execution exceeded the per-run CPU time limit and was stopped. Do less CPU work in one run: split the work across workflow steps or separate runs, stream large data instead of buffering it, and avoid heavy hashing, encoding, or parsing loops.'
+
+function isSandboxCpuLimitError(error: unknown) {
+	return errorCauseChainIncludes(error, (message) =>
+		sandboxCpuLimitPlatformMessagePattern.test(message),
+	)
+}
+
 export function createNamedExecutionError(error: unknown) {
 	const message = getErrorMessage(error)
 	if (isCallerDisconnectedSandboxMessage(message)) {
@@ -985,6 +1005,17 @@ function createStableDynamicWorkerExecutor(input: DynamicWorkerExecutorInput) {
 							{
 								result: undefined,
 								error: workersHungExecutionMessage,
+								logs: [],
+							},
+							sideEffects,
+						)
+					}
+					if (isSandboxCpuLimitError(error)) {
+						outcome = 'error'
+						return attachHostSideEffects(
+							{
+								result: undefined,
+								error: sandboxCpuLimitExecutionMessage,
 								logs: [],
 							},
 							sideEffects,

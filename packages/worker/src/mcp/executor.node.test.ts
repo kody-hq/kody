@@ -37,6 +37,7 @@ import {
 	runWithDynamicWorkerEvaluationBudget,
 	type ClaimWorkerDayAttribution,
 	createSandboxRecordFetchAttemptSource,
+	sandboxCpuLimitExecutionMessage,
 } from './executor.ts'
 import {
 	durableObjectCodeUpdatedResetMessage,
@@ -1096,6 +1097,43 @@ test('a Kody harness change reloads the isolate but bills unchanged user code on
 		timeoutMs: 1_000,
 	})
 	expect(new Set(claimed).size).toBe(3)
+})
+
+test('a dynamic worker over its CPU limit is the owner outcome; other evaluate rejections still throw', async () => {
+	const cpuLimit = await runExecutor({
+		env: createExecutorTestEnv(
+			createEvaluateLoader(async () => {
+				throw new Error('Worker exceeded CPU time limit.')
+			}),
+		),
+	})
+	expect(cpuLimit).toEqual({
+		result: undefined,
+		error: sandboxCpuLimitExecutionMessage,
+		logs: [],
+		hostMediatedSideEffects: { dispatcherAttempts: 0, fetchAttempts: 0 },
+	})
+
+	await expect(
+		runExecutor({
+			env: createExecutorTestEnv(
+				createEvaluateLoader(async () => {
+					throw new Error(
+						'Package call failed: Worker exceeded CPU time limit.',
+					)
+				}),
+			),
+		}),
+	).rejects.toThrow('Package call failed: Worker exceeded CPU time limit.')
+	await expect(
+		runExecutor({
+			env: createExecutorTestEnv(
+				createEvaluateLoader(async () => {
+					throw new Error('Network connection lost.')
+				}),
+			),
+		}),
+	).rejects.toThrow('Network connection lost.')
 })
 
 test('createExecuteExecutor rejects reserved provider names, keeps side-effect counts on DO reset, and disables dispatchers after completion', async () => {
