@@ -1730,8 +1730,8 @@ const callback = appUrl('oauth/callback')
 `hostedUrl` is the public mount URL. `appBasePath` is the origin-relative mount:
 empty on the app's own `{package-name}--{username}.kody.run` host and on a
 custom hostname (the app owns `/`), and `/<package-name>` only on the old shared
-`{username}.kody.run` address. Check `hostedUrl` to tell whether code runs as an
-app; an empty `appBasePath` is a valid mount, not a missing one. Use the
+`{username}.kody.run` address. Check `hostedUrl` to tell whether the package has
+an app; an empty `appBasePath` is a valid mount, not a missing one. Use the
 runtime-provided values as-is. On a subdomain they follow the current serving
 username and package name leaf, including after a rename or fork. When you pass
 a relative path to `new URL(path, origin)`, give `origin` a trailing slash so
