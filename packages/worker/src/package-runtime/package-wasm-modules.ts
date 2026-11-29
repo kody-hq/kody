@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { kv, r2 } from '@kody-internal/shared/effect/outbound.ts'
 import { base64ToBytes, bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import { loadPackageWasmDeniedSha256s } from './package-wasm-denylist.ts'
 import { bundledWasmModuleDirectory } from '@kody-internal/shared/wasm-bundle-plugin.ts'
@@ -32,7 +35,9 @@ const bundledWasmModuleShaPattern = new RegExp(
  * request, after any build cache, so a denied binary stops serving within the
  * denylist cache TTL instead of when the build cache ages out.
  */
-export async function assertWorkerModulesWasmAllowed(
+export const assertWorkerModulesWasmAllowed = Effect.fn(
+	'package-wasm-modules.assertWorkerModulesWasmAllowed',
+)(function* (
 	env: Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
 	modules: Record<string, unknown> | undefined,
 ) {
@@ -40,9 +45,14 @@ export async function assertWorkerModulesWasmAllowed(
 		(modulePath) => bundledWasmModuleShaPattern.exec(modulePath)?.[1] ?? [],
 	)
 	if (shas.length === 0) return
-	const denied = await loadPackageWasmDeniedSha256s(env)
-	for (const sha256 of shas) assertPackageWasmSha256Allowed(sha256, denied)
-}
+	const denied = yield* loadPackageWasmDeniedSha256s(env)
+	yield* Effect.try({
+		try: () => {
+			for (const sha256 of shas) assertPackageWasmSha256Allowed(sha256, denied)
+		},
+		catch: (error) => error,
+	})
+})
 
 /**
  * Where a Wasm module's bytes live. `artifact` appears only in package-app
@@ -82,28 +92,37 @@ export function getPackageWasmBucket(env: Env) {
 }
 
 /** Read one Wasm object's bytes from `PACKAGE_WASM` and check its hash. */
-export async function readPackageWasmObject(input: {
-	env: Env
-	key: string
-	sha256: string
-}) {
-	const object = await getPackageWasmBucket(input.env).get(input.key)
+export const readPackageWasmObject = Effect.fn(
+	'package-wasm-modules.readPackageWasmObject',
+)(function* (input: { env: Env; key: string; sha256: string }) {
+	const object = yield* r2('package_wasm.get', () =>
+		getPackageWasmBucket(input.env).get(input.key),
+	)
 	if (!object) {
-		throw new Error(`Package Wasm object "${input.key}" is missing.`)
-	}
-	const bytes = await object.arrayBuffer()
-	await assertWasmSha256(bytes, input.sha256)
-	return bytes
-}
-
-async function assertWasmSha256(bytes: ArrayBuffer, sha256: string) {
-	const actual = await sha256Hex(bytes)
-	if (actual !== sha256) {
-		throw new Error(
-			`Package Wasm module ${sha256} failed its integrity check (got ${actual}).`,
+		return yield* Effect.fail(
+			new Error(`Package Wasm object "${input.key}" is missing.`),
 		)
 	}
-}
+	const bytes = yield* r2('package_wasm.array_buffer', () =>
+		object.arrayBuffer(),
+	)
+	yield* assertWasmSha256(bytes, input.sha256)
+	return bytes
+})
+
+const assertWasmSha256 = Effect.fnUntraced(function* (
+	bytes: ArrayBuffer,
+	sha256: string,
+) {
+	const actual = yield* legacy('sha256Hex', () => sha256Hex(bytes))
+	if (actual !== sha256) {
+		return yield* Effect.fail(
+			new Error(
+				`Package Wasm module ${sha256} failed its integrity check (got ${actual}).`,
+			),
+		)
+	}
+})
 
 /**
  * Store one in-memory Wasm module: small modules inline as base64, larger
@@ -111,17 +130,20 @@ async function assertWasmSha256(bytes: ArrayBuffer, sha256: string) {
  * before the pointer is returned, so a stored artifact never names bytes that
  * do not exist.
  */
-export async function writeWasmModuleRecord(input: {
+export const writeWasmModuleRecord = Effect.fn(
+	'package-wasm-modules.writeWasmModuleRecord',
+)(function* (input: {
 	env: Env
 	bytes: ArrayBuffer
 	records: WasmModuleRecords
-}): Promise<SerializedWasmModuleRef> {
-	const sha256 = await sha256Hex(input.bytes)
+}): Effect.fn.Return<SerializedWasmModuleRef, unknown> {
+	const sha256 = yield* legacy('sha256Hex', () => sha256Hex(input.bytes))
 	if (input.records[sha256]) return { sha256 }
-	assertPackageWasmSha256Allowed(
-		sha256,
-		await loadPackageWasmDeniedSha256s(input.env),
-	)
+	const denied = yield* loadPackageWasmDeniedSha256s(input.env)
+	yield* Effect.try({
+		try: () => assertPackageWasmSha256Allowed(sha256, denied),
+		catch: (error) => error,
+	})
 	const { imports, exports } = readWasmBinaryInfo(new Uint8Array(input.bytes))
 	const byteSize = input.bytes.byteLength
 	const inlineBytes = Object.values(input.records).reduce(
@@ -146,11 +168,16 @@ export async function writeWasmModuleRecord(input: {
 		return { sha256 }
 	}
 	const key = buildPackageWasmR2Key(sha256)
-	const bucket = getPackageWasmBucket(input.env)
+	const bucket = yield* Effect.try({
+		try: () => getPackageWasmBucket(input.env),
+		catch: (error) => error,
+	})
 	// Keys are immutable and content-addressed; keep the first write's
 	// metadata (a `kody.wasm` source URL).
-	if (!(await bucket.head(key))) {
-		await bucket.put(key, input.bytes, { sha256 })
+	if (!(yield* r2('package_wasm.head', () => bucket.head(key)))) {
+		yield* r2('package_wasm.put', () =>
+			bucket.put(key, input.bytes, { sha256 }),
+		)
 	}
 	input.records[sha256] = {
 		sha256,
@@ -160,7 +187,7 @@ export async function writeWasmModuleRecord(input: {
 		storage: { kind: 'r2', key },
 	}
 	return { sha256 }
-}
+})
 
 /**
  * Template copies keep R2 pointers as-is and replace inline bytes with a
@@ -190,32 +217,37 @@ export function wasmModuleRecordsForTemplate(input: {
  * so a replacement publish and admin evidence can still read a blocked
  * version's artifact.
  */
-export async function hydrateWasmModuleRecords(input: {
+export const hydrateWasmModuleRecords = Effect.fn(
+	'package-wasm-modules.hydrateWasmModuleRecords',
+)(function* (input: {
 	env: Env
 	records: WasmModuleRecords | undefined
 	shas: Iterable<string>
 	readArtifactRecords: (kvKey: string) => Promise<WasmModuleRecords | null>
 }) {
 	const wanted = [...new Set(input.shas)]
-	const entries = await Promise.all(
-		wanted.map(async (sha256) => {
+	const entries = yield* Effect.forEach(
+		wanted,
+		Effect.fnUntraced(function* (sha256) {
 			const record = input.records?.[sha256]
 			if (!record) {
-				throw new Error(
-					`Package Wasm module ${sha256} has no wasmModules record.`,
+				return yield* Effect.fail(
+					new Error(`Package Wasm module ${sha256} has no wasmModules record.`),
 				)
 			}
-			return [sha256, await readWasmRecordBytes({ ...input, record })] as const
+			const bytes = yield* readWasmRecordBytes({ ...input, record })
+			return [sha256, bytes] as const
 		}),
+		{ concurrency: 'unbounded' },
 	)
 	return new Map(entries)
-}
+})
 
-async function readWasmRecordBytes(input: {
+const readWasmRecordBytes = Effect.fnUntraced(function* (input: {
 	env: Env
 	record: WasmModuleRecord
 	readArtifactRecords: (kvKey: string) => Promise<WasmModuleRecords | null>
-}): Promise<ArrayBuffer> {
+}): Effect.fn.Return<ArrayBuffer, unknown> {
 	const { record } = input
 	switch (record.storage.kind) {
 		case 'inline': {
@@ -224,25 +256,28 @@ async function readWasmRecordBytes(input: {
 				bytes.byteOffset,
 				bytes.byteOffset + bytes.byteLength,
 			) as ArrayBuffer
-			await assertWasmSha256(buffer, record.sha256)
+			yield* assertWasmSha256(buffer, record.sha256)
 			return buffer
 		}
 		case 'r2':
-			return await readPackageWasmObject({
+			return yield* readPackageWasmObject({
 				env: input.env,
 				key: record.storage.key,
 				sha256: record.sha256,
 			})
 		case 'artifact': {
-			const artifactRecord = (
-				await input.readArtifactRecords(record.storage.kvKey)
-			)?.[record.sha256]
+			const artifactKvKey = record.storage.kvKey
+			const artifactRecord = (yield* kv('bundle_artifacts.wasm_records', () =>
+				input.readArtifactRecords(artifactKvKey),
+			))?.[record.sha256]
 			if (!artifactRecord || artifactRecord.storage.kind === 'artifact') {
-				throw new Error(
-					`Package Wasm module ${record.sha256} is missing from its artifact.`,
+				return yield* Effect.fail(
+					new Error(
+						`Package Wasm module ${record.sha256} is missing from its artifact.`,
+					),
 				)
 			}
-			return await readWasmRecordBytes({ ...input, record: artifactRecord })
+			return yield* readWasmRecordBytes({ ...input, record: artifactRecord })
 		}
 	}
-}
+})

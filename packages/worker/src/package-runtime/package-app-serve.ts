@@ -1,3 +1,17 @@
+// effect-edge: pushServerTiming callbacks and the cookie-findings waitUntil take Promises
+import * as Cause from 'effect/Cause'
+import * as DateTime from 'effect/DateTime'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Fiber from 'effect/Fiber'
+import * as Option from 'effect/Option'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	OutboundCallError,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { packageAppVisitorNeedKeyPattern } from '#worker/package-registry/types.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type {
@@ -143,6 +157,26 @@ import {
 	packageAppRuntimeForwardUnavailableMessage,
 } from '#worker/runtime-worker-service.ts'
 
+const squashCause = (cause: Cause.Cause<unknown>) => {
+	const error = Cause.squash(cause)
+	return error instanceof OutboundCallError ? outboundCause(error) : error
+}
+
+const timed = <A>(
+	serverTiming: Array<ServerTimingEntry>,
+	name: string,
+	run: () => Promise<A>,
+) =>
+	legacy(`pushServerTiming.${name}`, () =>
+		pushServerTiming(serverTiming, name, run),
+	)
+
+const timedEffect = <A, E>(
+	serverTiming: Array<ServerTimingEntry>,
+	name: string,
+	run: () => Effect.Effect<A, E>,
+) => timed(serverTiming, name, () => runEdge(run()))
+
 export type PackageAppServeOwner = {
 	userId: OwnerId
 	username: string
@@ -181,14 +215,12 @@ export function parsePackageAppPath(pathname: string): PackageAppPath | null {
 	if (!rawUsername || parts[1] !== 'packages') return null
 	const rawKodyId = parts[2]?.trim()
 	if (!rawKodyId) return null
-	let username: string
-	let kodyId: string
-	try {
-		username = decodeURIComponent(rawUsername)
-		kodyId = decodeURIComponent(rawKodyId)
-	} catch {
-		return null
-	}
+	const decoded = Option.liftThrowable(() => ({
+		username: decodeURIComponent(rawUsername),
+		kodyId: decodeURIComponent(rawKodyId),
+	}))()
+	if (Option.isNone(decoded)) return null
+	const { username, kodyId } = decoded.value
 	if (getUsernameFormatValidationError(username)) return null
 	const afterLeaf = parts.slice(3)
 	const openHandoff = afterLeaf[0] === packageAppOpenPathSegment
@@ -222,12 +254,9 @@ export function parsePackageAppSubdomainPath(input: {
 	const leafIndex = legacyMount ? 1 : 0
 	const rawKodyId = parts[leafIndex]?.trim()
 	if (!rawKodyId) return null
-	let kodyId: string
-	try {
-		kodyId = decodeURIComponent(rawKodyId)
-	} catch {
-		return null
-	}
+	const decodedKodyId = Option.liftThrowable(decodeURIComponent)(rawKodyId)
+	if (Option.isNone(decodedKodyId)) return null
+	const kodyId = decodedKodyId.value
 	if (!legacyMount && isPackageAppHostNonLeafFirstSegment(kodyId)) return null
 	return {
 		username: input.username,
@@ -393,16 +422,11 @@ function parsePackageRealtimePath(restPath: string) {
 			facet: null,
 		}
 	}
-	try {
-		return {
-			facet: decodeURIComponent(rawFacet),
-		}
-	} catch {
-		return null
-	}
+	const facet = Option.liftThrowable(decodeURIComponent)(rawFacet)
+	return Option.isSome(facet) ? { facet: facet.value } : null
 }
 
-function reportPackageAppFailure(input: {
+const reportPackageAppFailure = (input: {
 	error: unknown
 	phase: 'host-setup' | 'realtime-connect'
 	requestUrl: URL
@@ -412,8 +436,8 @@ function reportPackageAppFailure(input: {
 	sourceId: string
 	forwardedPath: string
 	realtimePath: string
-}) {
-	try {
+}) =>
+	Effect.sync(() => {
 		if (!Sentry.isInitialized()) return
 		const client = Sentry.getClient()
 		if (!client?.getOptions().dsn) return
@@ -436,10 +460,16 @@ function reportPackageAppFailure(input: {
 			})
 			Sentry.captureException(input.error)
 		})
-	} catch (sentryError) {
-		console.warn('Failed to report package app failure to Sentry.', sentryError)
-	}
-}
+	}).pipe(
+		Effect.catchDefect((sentryError) =>
+			Effect.sync(() => {
+				console.warn(
+					'Failed to report package app failure to Sentry.',
+					sentryError,
+				)
+			}),
+		),
+	)
 
 /**
  * Expected host-setup outcomes that must not open platform Sentry issues.
@@ -529,7 +559,7 @@ function packageAppFailureStatus(kind: PackageAppFailureKind) {
  * newer pushed commits are waiting. Only owners and admins loading an HTML page
  * see it; API callers and other visitors keep the app's own response.
  */
-async function resolveUnpublishedChanges(input: {
+const resolveUnpublishedChanges = Effect.fnUntraced(function* (input: {
 	env: Env
 	request: Request
 	visitor: RuntimePackageAppVisitor | null
@@ -538,7 +568,7 @@ async function resolveUnpublishedChanges(input: {
 	publishedCommit: string | null
 	username: string
 	kodyId: string
-}): Promise<UnpublishedChanges | null> {
+}): Effect.fn.Return<UnpublishedChanges | null, unknown> {
 	const role = input.visitor?.role
 	if (role !== 'owner' && role !== 'admin') return null
 	if (input.synthetic || !input.repoId || !input.publishedCommit) return null
@@ -547,15 +577,17 @@ async function resolveUnpublishedChanges(input: {
 	}
 	const accept = input.request.headers.get('accept') ?? ''
 	if (!accept.includes('text/html') || wantsJson(input.request)) return null
-	try {
-		const head = await resolveCachedArtifactSourceHead(
-			input.env,
-			input.repoId,
-			{ request: input.request },
+	const repoId = input.repoId
+	const publishedCommit = input.publishedCommit
+	return yield* Effect.gen(function* () {
+		const head = yield* legacy('resolveCachedArtifactSourceHead', () =>
+			resolveCachedArtifactSourceHead(input.env, repoId, {
+				request: input.request,
+			}),
 		)
-		if (!head.commit || head.commit === input.publishedCommit) return null
+		if (!head.commit || head.commit === publishedCommit) return null
 		return {
-			publishedCommit: input.publishedCommit,
+			publishedCommit,
 			headCommit: head.commit,
 			publishUrl: buildPackagePublishApprovalUrl({
 				baseUrl: getCanonicalAppBaseUrl({ env: input.env }),
@@ -564,11 +596,18 @@ async function resolveUnpublishedChanges(input: {
 				commit: head.commit,
 			}),
 		}
-	} catch (error) {
-		console.warn('Package app unpublished-changes lookup failed:', error)
-		return null
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				console.warn(
+					'Package app unpublished-changes lookup failed:',
+					squashCause(cause),
+				)
+				return null
+			}),
+		),
+	)
+})
 
 /**
  * The Cloudflare ray of the visitor request, shown on the crash page so an
@@ -820,17 +859,16 @@ function createPackageAppErrorResponse(input: {
  * `Server-Timing` throws; rebuilding without `webSocket` rejects status 101;
  * browsers do not expose upgrade response headers to page JS the way fetch does.
  */
-function attachPackageAppServerTiming(
+const attachPackageAppServerTiming = (
 	response: Response,
 	serverTiming: Array<ServerTimingEntry>,
 	visitNonce?: string | null,
-) {
+) =>
 	// WebSocket upgrades skip timing inside the rewrite (see function doc).
-	return deferPackageAppResponseRewrite(response, {
+	deferPackageAppResponseRewrite(response, {
 		serverTiming,
 		...(visitNonce ? { visitNonce } : {}),
 	})
-}
 
 /**
  * OPTIONS is not a package mutation. When the app handler throws instead of
@@ -865,7 +903,9 @@ export const packageAppEntrypointFailureMessage =
  * could not be stored. The host exception text stays out of the run: it
  * is platform-internal, not something the package owner can act on.
  */
-export async function recordPackageAppEntrypointFailure(input: {
+export const recordPackageAppEntrypointFailure = Effect.fn(
+	'package-app-serve.recordPackageAppEntrypointFailure',
+)(function* (input: {
 	env: Env
 	ownerId: OwnerId
 	savedPackage: { id: string; kodyId: string; sourceId: string }
@@ -874,9 +914,9 @@ export async function recordPackageAppEntrypointFailure(input: {
 	method: string
 	error: unknown
 	waitUntil?: (promise: Promise<unknown>) => void
-}): Promise<string | null> {
+}): Effect.fn.Return<string | null, unknown> {
 	const sink = input.waitUntil ?? scheduleWorkerWaitUntil
-	try {
+	return yield* Effect.gen(function* () {
 		const handle = beginRunRecord({
 			env: input.env,
 			userId: input.ownerId,
@@ -902,19 +942,28 @@ export async function recordPackageAppEntrypointFailure(input: {
 				? input.error.name
 				: 'Error'
 		// Only show a run id on the crash page once the run is really stored.
-		const persisted = await finishRunRecord({
-			env: input.env,
-			handle,
-			status: 'error',
-			error: failure,
-			waitUntil: sink,
-		})
+		const persisted = yield* legacy('finishRunRecord', () =>
+			finishRunRecord({
+				env: input.env,
+				handle,
+				status: 'error',
+				error: failure,
+				waitUntil: sink,
+			}),
+		)
 		return persisted ? handle.id : null
-	} catch (recordError) {
-		console.warn('package-app-entrypoint-run-record-failed', recordError)
-		return null
-	}
-}
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				console.warn(
+					'package-app-entrypoint-run-record-failed',
+					squashCause(cause),
+				)
+				return null
+			}),
+		),
+	)
+})
 
 type ServePackageAppRequestInput = Parameters<
 	typeof servePackageAppRequestWithId
@@ -924,24 +973,24 @@ type ServePackageAppRequestInput = Parameters<
  * Every served response carries `x-kody-request-id` (alongside
  * Server-Timing); a sampled request stores CPU and wall time under the same id.
  */
-export async function servePackageAppRequest(
-	input: ServePackageAppRequestInput,
-) {
+export const servePackageAppRequest = Effect.fn(
+	'package-app-serve.servePackageAppRequest',
+)(function* (input: ServePackageAppRequestInput) {
 	// The slim origin forwards to RUNTIME_WORKER, which tags the response itself.
 	if (!hasLocalPackageAppRuntimeBridge()) {
-		return servePackageAppRequestWithId(input)
+		return yield* servePackageAppRequestWithId(input)
 	}
 	const tagged = withPackageAppRequestId(input.request)
-	const response = await servePackageAppRequestWithId({
+	const response = yield* servePackageAppRequestWithId({
 		...input,
 		request: tagged.request,
 	})
-	return deferPackageAppResponseRewrite(response, {
+	return yield* deferPackageAppResponseRewrite(response, {
 		requestId: tagged.requestId,
 	})
-}
+})
 
-async function servePackageAppRequestWithId(input: {
+const servePackageAppRequestWithId = Effect.fnUntraced(function* (input: {
 	request: Request
 	env: Env
 	owner: PackageAppServeOwner
@@ -981,17 +1030,19 @@ async function servePackageAppRequestWithId(input: {
 				cause: packageAppRuntimeForwardUnavailableMessage,
 			})
 		}
-		return runtime.servePackageApp({
-			request: input.request,
-			owner: input.owner,
-			visitor: input.visitor,
-			identity: input.identity ?? null,
-			consentPrincipal: input.consentPrincipal ?? null,
-			approvedPublishedCommit: input.approvedPublishedCommit,
-			visitSession: input.visitSession,
-			packagePath: input.packagePath,
-			dispatch: input.dispatch,
-		})
+		return yield* legacy('runtime.servePackageApp', () =>
+			runtime.servePackageApp({
+				request: input.request,
+				owner: input.owner,
+				visitor: input.visitor,
+				identity: input.identity ?? null,
+				consentPrincipal: input.consentPrincipal ?? null,
+				approvedPublishedCommit: input.approvedPublishedCommit,
+				visitSession: input.visitSession,
+				packagePath: input.packagePath,
+				dispatch: input.dispatch,
+			}),
+		)
 	}
 
 	const { request, env, owner, visitor, packagePath, dispatch } = input
@@ -1014,13 +1065,13 @@ async function servePackageAppRequestWithId(input: {
 		isPackageAppHostProbePath(packagePath.restPath) ||
 		isPackageAppHostProbeFirstSegment(packagePath.kodyId)
 	) {
-		return attachPackageAppServerTiming(
+		return yield* attachPackageAppServerTiming(
 			new Response(buildPackageAppNotFoundMessage(), { status: 404 }),
 			serverTiming,
 		)
 	}
 	if (owner.username !== packagePath.username) {
-		return attachPackageAppServerTiming(
+		return yield* attachPackageAppServerTiming(
 			new Response(buildPackageAppNotFoundMessage(), { status: 404 }),
 			serverTiming,
 		)
@@ -1031,21 +1082,18 @@ async function servePackageAppRequestWithId(input: {
 	// cookies, caches, and storage stay on one canonical path (webhooks and
 	// invocations still follow internally). Custom hostnames bind by package
 	// id and have no slug in the URL, so a same-path redirect is skipped.
-	const slugLookup = await pushServerTiming(
-		serverTiming,
-		'resolveSavedPackage',
-		() =>
-			resolveSavedPackageForPackageAppSlug({
-				db: env.APP_DB,
-				userId: owner.userId,
-				slug: kodyId,
-			}),
+	const slugLookup = yield* timed(serverTiming, 'resolveSavedPackage', () =>
+		resolveSavedPackageForPackageAppSlug({
+			db: env.APP_DB,
+			userId: owner.userId,
+			slug: kodyId,
+		}),
 	)
 	// `hasApp` projects the published commit, and publish moves it before the
 	// serving commit advances, so it only rules packages out. The manifest at
 	// the commit actually served decides below whether an app answers.
 	if (!slugLookup || !slugLookup.savedPackage.hasApp) {
-		return attachPackageAppServerTiming(
+		return yield* attachPackageAppServerTiming(
 			new Response(buildPackageAppNotFoundMessage(), { status: 404 }),
 			serverTiming,
 		)
@@ -1072,7 +1120,7 @@ async function servePackageAppRequestWithId(input: {
 		// Custom hostnames bind by package id, so a retired slug does not appear
 		// in the URL. A 308 to the same path would loop; keep serving.
 		if (next !== current) {
-			return attachPackageAppServerTiming(
+			return yield* attachPackageAppServerTiming(
 				new Response(null, {
 					status: 308,
 					headers: {
@@ -1086,14 +1134,14 @@ async function servePackageAppRequestWithId(input: {
 			)
 		}
 	}
-	const overRateLimit = await refusePackageAppWriteOverRateLimit({
+	const overRateLimit = yield* refusePackageAppWriteOverRateLimit({
 		request,
 		env,
 		packageId: savedPackage.id,
 		synthetic: dispatch?.synthetic === true,
 	})
 	if (overRateLimit) {
-		return attachPackageAppServerTiming(overRateLimit, serverTiming)
+		return yield* attachPackageAppServerTiming(overRateLimit, serverTiming)
 	}
 	// Custom hostnames are not the app origin. `getAppBaseUrl(requestUrl)`
 	// would otherwise treat the customer Host as first-party and point
@@ -1105,13 +1153,15 @@ async function servePackageAppRequestWithId(input: {
 			? getCanonicalAppBaseUrl({ env })
 			: getAppBaseUrl({ env, requestUrl: request.url })
 	if (
-		await needsPackageAppRunConsent({
-			db: env.APP_DB,
-			packageId: savedPackage.id,
-			visitor,
-		})
+		yield* legacy('needsPackageAppRunConsent', () =>
+			needsPackageAppRunConsent({
+				db: env.APP_DB,
+				packageId: savedPackage.id,
+				visitor,
+			}),
+		)
 	) {
-		return attachPackageAppServerTiming(
+		return yield* attachPackageAppServerTiming(
 			packageAppRunConsentResponse({
 				request,
 				baseUrl,
@@ -1126,9 +1176,9 @@ async function servePackageAppRequestWithId(input: {
 		)
 	}
 	const packageRealtimePath = parsePackageRealtimePath(packageRealtimeRestPath)
-	const cookiePrefix = await packageAppCookiePrefix(savedPackage.id)
+	const cookiePrefix = yield* packageAppCookiePrefix(savedPackage.id)
 	if (packageRealtimePath && isWebSocketUpgradeRequest(request)) {
-		try {
+		return yield* Effect.gen(function* () {
 			// Org members connect as before. Anyone else (anonymous, or signed in
 			// outside the org) needs the app's `kody.app.realtime.anonymous`
 			// opt-in at the commit its owner approved (ADR 0069).
@@ -1137,7 +1187,7 @@ async function servePackageAppRequestWithId(input: {
 				// A member socket is authorized again while it stays open, so it
 				// needs the session it was opened from (realtime-session.ts).
 				if (!input.visitSession) {
-					return attachPackageAppServerTiming(
+					return yield* attachPackageAppServerTiming(
 						new Response('Realtime needs a signed-in visit session.', {
 							status: 403,
 							headers: { 'Cache-Control': 'no-store' },
@@ -1157,7 +1207,7 @@ async function servePackageAppRequestWithId(input: {
 				}
 			} else {
 				const packageManifest = savedPackage.isInternetVisible
-					? await pushServerTiming(serverTiming, 'manifest', () =>
+					? yield* timed(serverTiming, 'manifest', () =>
 							loadInvokeManifestBySourceId({
 								env,
 								userId: owner.userId,
@@ -1174,7 +1224,7 @@ async function servePackageAppRequestWithId(input: {
 					publishedCommit: packageManifest?.source.published_commit,
 				})
 				if (!access.ok) {
-					return attachPackageAppServerTiming(
+					return yield* attachPackageAppServerTiming(
 						anonymousRefusalResponse(access.message),
 						serverTiming,
 					)
@@ -1189,13 +1239,13 @@ async function servePackageAppRequestWithId(input: {
 							}
 						: null,
 					approvedCommit: access.approvedCommit,
-					ipHash: await hashRealtimeClientIp({
+					ipHash: yield* hashRealtimeClientIp({
 						packageId: savedPackage.id,
 						request,
 					}),
 				}
 			}
-			const connected = await packageRealtimeSessionRpc({
+			const connected = yield* packageRealtimeSessionRpc({
 				env,
 				userId: owner.userId,
 				packageId: savedPackage.id,
@@ -1222,33 +1272,41 @@ async function servePackageAppRequestWithId(input: {
 					packageAppRuntimeRunIdHeader,
 				),
 			})
-			return attachPackageAppServerTiming(filtered.response, serverTiming)
-		} catch (error) {
-			console.error('Package realtime handler failed:', error)
-			reportPackageAppFailure({
-				error,
-				phase: 'realtime-connect',
-				requestUrl,
-				kodyId: savedPackage.kodyId,
-				packageId: savedPackage.id,
-				packageName: savedPackage.name,
-				sourceId: savedPackage.sourceId,
-				forwardedPath: forwardedPackageRestPath,
-				realtimePath: packageRealtimeRestPath,
-			})
-			return attachPackageAppServerTiming(
-				createPackageAppErrorResponse({
-					request,
-					kind: 'realtime-connect',
-					kodyId: savedPackage.kodyId,
-					packageName: savedPackage.name,
-					synthetic: dispatch?.synthetic === true,
-					cause: getErrorMessage(error),
-					runtimeRunId: runtimeRunIdFromError(error),
-				}),
+			return yield* attachPackageAppServerTiming(
+				filtered.response,
 				serverTiming,
 			)
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					const error = squashCause(cause)
+					console.error('Package realtime handler failed:', error)
+					yield* reportPackageAppFailure({
+						error,
+						phase: 'realtime-connect',
+						requestUrl,
+						kodyId: savedPackage.kodyId,
+						packageId: savedPackage.id,
+						packageName: savedPackage.name,
+						sourceId: savedPackage.sourceId,
+						forwardedPath: forwardedPackageRestPath,
+						realtimePath: packageRealtimeRestPath,
+					})
+					return yield* attachPackageAppServerTiming(
+						createPackageAppErrorResponse({
+							request,
+							kind: 'realtime-connect',
+							kodyId: savedPackage.kodyId,
+							packageName: savedPackage.name,
+							synthetic: dispatch?.synthetic === true,
+							cause: getErrorMessage(error),
+							runtimeRunId: runtimeRunIdFromError(error),
+						}),
+						serverTiming,
+					)
+				}),
+			),
+		)
 	}
 
 	// Anonymous visitors run the commit its owner approved for them (ADR
@@ -1258,16 +1316,14 @@ async function servePackageAppRequestWithId(input: {
 	const anonymousCommit = visitor
 		? null
 		: (input.approvedPublishedCommit ?? null)
-	const loadSourceFiles = async () => {
-		const packageSource = await loadServingPackageSourceBySourceId({
+	const loadSourceFiles = () =>
+		loadServingPackageSourceBySourceId({
 			env,
 			baseUrl,
 			userId: owner.userId,
 			sourceId: savedPackage.sourceId,
 			commit: anonymousCommit,
-		})
-		return packageSource.files
-	}
+		}).then((packageSource) => packageSource.files)
 
 	// Platform-served static surface (`/_assets/*`): the fingerprinted client
 	// module and the declared assets directory never reach author code.
@@ -1285,31 +1341,29 @@ async function servePackageAppRequestWithId(input: {
 			username: packagePath.username,
 			kodyId: urlSlug,
 		})
-		try {
+		return yield* Effect.gen(function* () {
 			const refusal = refuseUnapprovedAnonymousServe({
 				visitor,
 				approvedPublishedCommit: anonymousCommit,
 			})
-			if (refusal) return attachPackageAppServerTiming(refusal, serverTiming)
-			const packageManifest = await pushServerTiming(
-				serverTiming,
-				'manifest',
-				() =>
-					loadInvokeManifestBySourceId({
-						env,
-						userId: owner.userId,
-						sourceId: savedPackage.sourceId,
-						commit: anonymousCommit,
-					}),
+			if (refusal)
+				return yield* attachPackageAppServerTiming(refusal, serverTiming)
+			const packageManifest = yield* timed(serverTiming, 'manifest', () =>
+				loadInvokeManifestBySourceId({
+					env,
+					userId: owner.userId,
+					sourceId: savedPackage.sourceId,
+					commit: anonymousCommit,
+				}),
 			)
 			if (!getPackageAppEntryPath(packageManifest.manifest)) {
-				return attachPackageAppServerTiming(
+				return yield* attachPackageAppServerTiming(
 					new Response(buildPackageAppNotFoundMessage(), { status: 404 }),
 					serverTiming,
 				)
 			}
-			return attachPackageAppServerTiming(
-				await pushServerTiming(serverTiming, 'assets', () =>
+			return yield* attachPackageAppServerTiming(
+				yield* timedEffect(serverTiming, 'assets', () =>
 					servePackageAppAssetRequest({
 						request,
 						env,
@@ -1331,99 +1385,107 @@ async function servePackageAppRequestWithId(input: {
 				),
 				serverTiming,
 			)
-		} catch (error) {
-			const expected = resolveExpectedPackageAppHostSetupFailure({
-				request,
-				error,
-				kodyId: savedPackage.kodyId,
-				packageName: savedPackage.name,
-				synthetic: dispatch?.synthetic === true,
-			})
-			if (expected) {
-				return attachPackageAppServerTiming(expected, serverTiming)
-			}
-			console.error('Package app asset handler failed:', error)
-			reportPackageAppFailure({
-				error,
-				phase: 'host-setup',
-				requestUrl,
-				kodyId: savedPackage.kodyId,
-				packageId: savedPackage.id,
-				packageName: savedPackage.name,
-				sourceId: savedPackage.sourceId,
-				forwardedPath: forwardedPackageRestPath,
-				realtimePath: packageRealtimeRestPath,
-			})
-			return attachPackageAppServerTiming(
-				createPackageAppErrorResponse({
-					request,
-					kind: 'host-setup',
-					kodyId: savedPackage.kodyId,
-					packageName: savedPackage.name,
-					synthetic: dispatch?.synthetic === true,
-					cause: getErrorMessage(error),
-					runtimeRunId: runtimeRunIdFromError(error),
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					const error = squashCause(cause)
+					const expected = resolveExpectedPackageAppHostSetupFailure({
+						request,
+						error,
+						kodyId: savedPackage.kodyId,
+						packageName: savedPackage.name,
+						synthetic: dispatch?.synthetic === true,
+					})
+					if (expected) {
+						return yield* attachPackageAppServerTiming(expected, serverTiming)
+					}
+					console.error('Package app asset handler failed:', error)
+					yield* reportPackageAppFailure({
+						error,
+						phase: 'host-setup',
+						requestUrl,
+						kodyId: savedPackage.kodyId,
+						packageId: savedPackage.id,
+						packageName: savedPackage.name,
+						sourceId: savedPackage.sourceId,
+						forwardedPath: forwardedPackageRestPath,
+						realtimePath: packageRealtimeRestPath,
+					})
+					return yield* attachPackageAppServerTiming(
+						createPackageAppErrorResponse({
+							request,
+							kind: 'host-setup',
+							kodyId: savedPackage.kodyId,
+							packageName: savedPackage.name,
+							synthetic: dispatch?.synthetic === true,
+							cause: getErrorMessage(error),
+							runtimeRunId: runtimeRunIdFromError(error),
+						}),
+						serverTiming,
+					)
 				}),
-				serverTiming,
-			)
-		}
+			),
+		)
 	}
 
-	let forwardedRequest: Request
-	let entrypoint: { fetch(request: Request): Promise<Response> }
+	let forwardedRequest!: Request
+	let entrypoint!: { fetch(request: Request): Promise<Response> }
 	let servedPublishedCommit: string | null = null
 	let servedRepoId: string | null = null
 	let clientReadableCookieNames: ReadonlyArray<string> = []
 	let appDescription: string | null = null
 	let visitNonce: string | null = null
-	try {
+	const setupResponse = yield* Effect.gen(function* () {
 		// The supplier flag depends only on the owning org, so it runs beside
 		// the manifest and billing reads instead of after them.
-		const suppliersEnabledPending = pushServerTiming(
-			serverTiming,
-			'credentialSuppliers',
-			() =>
+		const suppliersEnabledPending = yield* Effect.forkChild(
+			timed(serverTiming, 'credentialSuppliers', () =>
 				isPackageCredentialSuppliersEnabled({
 					db: env.APP_DB,
 					orgId: owner.userId,
 					request,
 				}),
+			),
 		)
-		// Settled below or abandoned on refusal; never an unhandled rejection.
-		suppliersEnabledPending.catch(() => {})
 		const refusal = refuseUnapprovedAnonymousServe({
 			visitor,
 			approvedPublishedCommit: anonymousCommit,
 		})
-		if (refusal) return attachPackageAppServerTiming(refusal, serverTiming)
-		const [packageManifest, callerContext] = await Promise.all([
-			pushServerTiming(serverTiming, 'manifest', () =>
-				loadInvokeManifestBySourceId({
-					env,
-					userId: owner.userId,
-					sourceId: savedPackage.sourceId,
-					commit: anonymousCommit,
-				}),
-			),
-			pushServerTiming(serverTiming, 'billing', () =>
-				resolvePackageAppBilling({
-					db: env.APP_DB,
-					ownerId: owner.userId,
-					visitor,
-					internetVisible: savedPackage.isInternetVisible,
-				}),
-			).then((billing) =>
-				createPackageAppCallerContext({
-					baseUrl,
-					owner,
-					visitor,
-					packageId: savedPackage.id,
-					billing,
-				}),
-			),
-		])
+		if (refusal)
+			return yield* attachPackageAppServerTiming(refusal, serverTiming)
+		const [packageManifest, callerContext] = yield* Effect.all(
+			[
+				timed(serverTiming, 'manifest', () =>
+					loadInvokeManifestBySourceId({
+						env,
+						userId: owner.userId,
+						sourceId: savedPackage.sourceId,
+						commit: anonymousCommit,
+					}),
+				),
+				timedEffect(serverTiming, 'billing', () =>
+					resolvePackageAppBilling({
+						db: env.APP_DB,
+						ownerId: owner.userId,
+						visitor,
+						internetVisible: savedPackage.isInternetVisible,
+					}),
+				).pipe(
+					Effect.flatMap((billing) =>
+						createPackageAppCallerContext({
+							baseUrl,
+							owner,
+							visitor,
+							packageId: savedPackage.id,
+							billing,
+						}),
+					),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
 		if (!getPackageAppEntryPath(packageManifest.manifest)) {
-			return attachPackageAppServerTiming(
+			return yield* attachPackageAppServerTiming(
 				new Response(buildPackageAppNotFoundMessage(), { status: 404 }),
 				serverTiming,
 			)
@@ -1432,10 +1494,10 @@ async function servePackageAppRequestWithId(input: {
 			packageManifest.manifest,
 		)
 		appDescription = packageManifest.manifest.kody.description
-		const suppliersEnabled = await suppliersEnabledPending
+		const suppliersEnabled = yield* Fiber.join(suppliersEnabledPending)
 		const visitorNeeds = suppliersEnabled
 			? savedCredentialNeeds(
-					await pushServerTiming(serverTiming, 'credentialNeeds', () =>
+					yield* timed(serverTiming, 'credentialNeeds', () =>
 						loadPublishedCredentialNeeds({
 							env,
 							userId: owner.userId,
@@ -1458,7 +1520,7 @@ async function servePackageAppRequestWithId(input: {
 		// executor-only visit: nothing else treats them as a visitor.
 		const executorGrant =
 			!visitor && identity && executorNeeds.length > 0
-				? await pushServerTiming(serverTiming, 'executorGrant', () =>
+				? yield* timed(serverTiming, 'executorGrant', () =>
 						findLivePackageAppOauthGrant({
 							db: env.APP_DB,
 							personId: identity.userId,
@@ -1468,10 +1530,12 @@ async function servePackageAppRequestWithId(input: {
 					)
 				: null
 		if (executorGrant) {
-			await notePackageAppOauthGrantUse({
-				db: env.APP_DB,
-				grant: executorGrant,
-			})
+			yield* legacy('notePackageAppOauthGrantUse', () =>
+				notePackageAppOauthGrantUse({
+					db: env.APP_DB,
+					grant: executorGrant,
+				}),
+			)
 		}
 		const executorVisit =
 			identity && executorGrant
@@ -1556,73 +1620,85 @@ async function servePackageAppRequestWithId(input: {
 				),
 				serverTiming,
 			)
-		const openRequiredNeed = async (
+		const openRequiredNeed = Effect.fnUntraced(function* (
 			need: (typeof requiredExecutorNeeds)[number],
 			visitor: typeof needVisitor,
-		) => {
-			await openCredentialClient(
-				{
-					env,
-					callerContext,
-					// Only checks the need can open; the handle is discarded.
-					binding: newRunCredentialClientBinding(),
-					packageId: savedPackage.id,
-					runNeeds: async () =>
-						new Map(visitorNeeds.map((item) => [item.key, item])),
-					packageAppAuthority: createPackageAppCredentialAuthority({
+		) {
+			const visitorRequest = yield* createPackageAppVisitorPersonalRequest({
+				db: env.APP_DB,
+				visitor,
+			})
+			yield* legacy('openCredentialClient', () =>
+				openCredentialClient(
+					{
 						env,
-						scope: {
-							orgId: owner.userId,
-							packageId: savedPackage.id,
-						},
-						grantScope: {
-							orgSlug: packagePath.username,
-							kodyId: savedPackage.kodyId,
-						},
-						visitorRequest: await createPackageAppVisitorPersonalRequest({
-							db: env.APP_DB,
-							visitor,
-						}),
-						issue: { visitorNeed: need.key },
-						waitUntil: scheduleWorkerWaitUntil,
-					}),
-				},
-				{ key: need.key },
-			)
-		}
-		for (const need of requiredExecutorNeeds) {
-			try {
-				await openRequiredNeed(need, needVisitor)
-			} catch (error) {
-				if (!(error instanceof CredentialClientError)) throw error
-				if (dispatch?.agent) {
-					// When the need opens for the person alone, asking them again
-					// cannot help: the acting profile is what lacks the credential.
-					const profileActs =
-						needVisitor &&
-						'credential' in needVisitor &&
-						needVisitor.credential?.profileId
-					const consented =
-						profileActs &&
-						(await openRequiredNeed(need, {
-							...needVisitor,
-							credential: null,
-						}).then(
-							() => true,
-							(personError: unknown) => {
-								if (personError instanceof CredentialClientError) return false
-								throw personError
+						callerContext,
+						// Only checks the need can open; the handle is discarded.
+						binding: newRunCredentialClientBinding(),
+						packageId: savedPackage.id,
+						runNeeds: () =>
+							Promise.resolve(
+								new Map(visitorNeeds.map((item) => [item.key, item])),
+							),
+						packageAppAuthority: createPackageAppCredentialAuthority({
+							env,
+							scope: {
+								orgId: owner.userId,
+								packageId: savedPackage.id,
 							},
-						))
-					return consented
-						? profileCredentialRequired(need.key)
-						: visitorConsentRequired(need.key)
-				}
-				if (request.method !== 'GET' && request.method !== 'HEAD') {
-					throw error
-				}
-				return consentRedirect()
-			}
+							grantScope: {
+								orgSlug: packagePath.username,
+								kodyId: savedPackage.kodyId,
+							},
+							visitorRequest,
+							issue: { visitorNeed: need.key },
+							waitUntil: scheduleWorkerWaitUntil,
+						}),
+					},
+					{ key: need.key },
+				),
+			)
+		})
+		for (const need of requiredExecutorNeeds) {
+			const refused = yield* openRequiredNeed(need, needVisitor).pipe(
+				Effect.as(null),
+				Effect.catch((error) =>
+					Effect.gen(function* () {
+						if (!(error instanceof CredentialClientError)) {
+							return yield* Effect.fail(error)
+						}
+						if (dispatch?.agent) {
+							// When the need opens for the person alone, asking them again
+							// cannot help: the acting profile is what lacks the credential.
+							const profileActs =
+								needVisitor &&
+								'credential' in needVisitor &&
+								needVisitor.credential?.profileId
+							const consented =
+								profileActs &&
+								(yield* openRequiredNeed(need, {
+									...needVisitor,
+									credential: null,
+								}).pipe(
+									Effect.as(true),
+									Effect.catch((personError) =>
+										personError instanceof CredentialClientError
+											? Effect.succeed(false)
+											: Effect.fail(personError),
+									),
+								))
+							return consented
+								? yield* profileCredentialRequired(need.key)
+								: yield* visitorConsentRequired(need.key)
+						}
+						if (request.method !== 'GET' && request.method !== 'HEAD') {
+							return yield* Effect.fail(error)
+						}
+						return yield* consentRedirect()
+					}),
+				),
+			)
+			if (refused) return refused
 		}
 		// Optional needs never block serving, so offer them once: a visitor with
 		// no grant for this app yet goes to consent, and any grant (even one
@@ -1634,17 +1710,19 @@ async function servePackageAppRequestWithId(input: {
 			(request.method === 'GET' || request.method === 'HEAD') &&
 			executorNeeds.some((need) => need.required === false) &&
 			!executorGrant &&
-			!(await findLivePackageAppOauthGrant({
-				db: env.APP_DB,
-				personId: consentPerson.userId,
-				orgUsername: packagePath.username.toLowerCase(),
-				kodyId: savedPackage.kodyId,
-			}))
+			!(yield* legacy('findLivePackageAppOauthGrant', () =>
+				findLivePackageAppOauthGrant({
+					db: env.APP_DB,
+					personId: consentPerson.userId,
+					orgUsername: packagePath.username.toLowerCase(),
+					kodyId: savedPackage.kodyId,
+				}),
+			))
 		) {
-			return consentRedirect()
+			return yield* consentRedirect()
 		}
 		if (dispatch?.preflight) {
-			return attachPackageAppServerTiming(
+			return yield* attachPackageAppServerTiming(
 				new Response(null, {
 					status: 204,
 					headers: { 'Cache-Control': 'private, no-store' },
@@ -1654,7 +1732,7 @@ async function servePackageAppRequestWithId(input: {
 		}
 		servedPublishedCommit = packageManifest.source.published_commit
 		servedRepoId = packageManifest.source.repo_id
-		const appWorker = await buildPackageAppWorker({
+		const appWorker = yield* buildPackageAppWorker({
 			env,
 			baseUrl,
 			userId: owner.userId,
@@ -1703,43 +1781,50 @@ async function servePackageAppRequestWithId(input: {
 			forwardedRequest,
 			packageAppRequestIdFromRequest(request),
 		)
-	} catch (error) {
-		endPackageAppVisit(visitNonce)
-		const expected = resolveExpectedPackageAppHostSetupFailure({
-			request,
-			error,
-			kodyId: savedPackage.kodyId,
-			packageName: savedPackage.name,
-			synthetic: dispatch?.synthetic === true,
-		})
-		if (expected) {
-			return attachPackageAppServerTiming(expected, serverTiming)
-		}
-		console.error('Package app handler failed:', error)
-		reportPackageAppFailure({
-			error,
-			phase: 'host-setup',
-			requestUrl,
-			kodyId: savedPackage.kodyId,
-			packageId: savedPackage.id,
-			packageName: savedPackage.name,
-			sourceId: savedPackage.sourceId,
-			forwardedPath: forwardedPackageRestPath,
-			realtimePath: packageRealtimeRestPath,
-		})
-		return attachPackageAppServerTiming(
-			createPackageAppErrorResponse({
-				request,
-				kind: 'host-setup',
-				kodyId: savedPackage.kodyId,
-				packageName: savedPackage.name,
-				synthetic: dispatch?.synthetic === true,
-				cause: getErrorMessage(error),
-				runtimeRunId: runtimeRunIdFromError(error),
+		return null
+	}).pipe(
+		Effect.catchCause((cause) =>
+			Effect.gen(function* () {
+				const error = squashCause(cause)
+				yield* endPackageAppVisit(visitNonce)
+				const expected = resolveExpectedPackageAppHostSetupFailure({
+					request,
+					error,
+					kodyId: savedPackage.kodyId,
+					packageName: savedPackage.name,
+					synthetic: dispatch?.synthetic === true,
+				})
+				if (expected) {
+					return yield* attachPackageAppServerTiming(expected, serverTiming)
+				}
+				console.error('Package app handler failed:', error)
+				yield* reportPackageAppFailure({
+					error,
+					phase: 'host-setup',
+					requestUrl,
+					kodyId: savedPackage.kodyId,
+					packageId: savedPackage.id,
+					packageName: savedPackage.name,
+					sourceId: savedPackage.sourceId,
+					forwardedPath: forwardedPackageRestPath,
+					realtimePath: packageRealtimeRestPath,
+				})
+				return yield* attachPackageAppServerTiming(
+					createPackageAppErrorResponse({
+						request,
+						kind: 'host-setup',
+						kodyId: savedPackage.kodyId,
+						packageName: savedPackage.name,
+						synthetic: dispatch?.synthetic === true,
+						cause: getErrorMessage(error),
+						runtimeRunId: runtimeRunIdFromError(error),
+					}),
+					serverTiming,
+				)
 			}),
-			serverTiming,
-		)
-	}
+		),
+	)
+	if (setupResponse) return setupResponse
 
 	const findUnpublishedChanges = () =>
 		resolveUnpublishedChanges({
@@ -1752,15 +1837,17 @@ async function servePackageAppRequestWithId(input: {
 			username: packagePath.username,
 			kodyId: savedPackage.kodyId,
 		})
-	try {
-		let fetched: Response
-		try {
-			fetched = await pushServerTiming(serverTiming, 'entrypoint', () =>
-				entrypoint.fetch(forwardedRequest),
-			)
-		} catch (error) {
+	return yield* Effect.gen(function* () {
+		const attempt = yield* timed(serverTiming, 'entrypoint', () =>
+			entrypoint.fetch(forwardedRequest),
+		).pipe(
+			Effect.map((fetched) => ({ ok: true as const, fetched })),
+			Effect.catch((error) => Effect.succeed({ ok: false as const, error })),
+		)
+		if (!attempt.ok) {
+			const error = attempt.error
 			if (request.method === 'OPTIONS') {
-				return attachPackageAppServerTiming(
+				return yield* attachPackageAppServerTiming(
 					unhandledPackageAppOptionsResponse(),
 					serverTiming,
 					visitNonce,
@@ -1772,7 +1859,7 @@ async function servePackageAppRequestWithId(input: {
 			// and the crash page shows its run id.
 			const runtimeRunId =
 				runtimeRunIdFromError(error) ??
-				(await recordPackageAppEntrypointFailure({
+				(yield* recordPackageAppEntrypointFailure({
 					env,
 					ownerId: owner.userId,
 					savedPackage,
@@ -1781,8 +1868,8 @@ async function servePackageAppRequestWithId(input: {
 					method: request.method,
 					error,
 				}))
-			const unpublishedChanges = await findUnpublishedChanges()
-			return attachPackageAppServerTiming(
+			const unpublishedChanges = yield* findUnpublishedChanges()
+			return yield* attachPackageAppServerTiming(
 				createPackageAppErrorResponse({
 					request,
 					kind: unpublishedChanges ? 'publish-pending' : 'package-entrypoint',
@@ -1795,16 +1882,17 @@ async function servePackageAppRequestWithId(input: {
 				visitNonce,
 			)
 		}
+		const fetched = attempt.fetched
 		if (isPackageAppRuntimeThrownResponse(fetched)) {
 			if (request.method === 'OPTIONS') {
-				return attachPackageAppServerTiming(
+				return yield* attachPackageAppServerTiming(
 					unhandledPackageAppOptionsResponse(),
 					serverTiming,
 					visitNonce,
 				)
 			}
-			const unpublishedChanges = await findUnpublishedChanges()
-			return attachPackageAppServerTiming(
+			const unpublishedChanges = yield* findUnpublishedChanges()
+			return yield* attachPackageAppServerTiming(
 				createPackageAppErrorResponse({
 					request,
 					kind: unpublishedChanges ? 'publish-pending' : 'package-entrypoint',
@@ -1818,10 +1906,14 @@ async function servePackageAppRequestWithId(input: {
 			)
 		}
 		if (fetched.status >= 500) {
-			const unpublishedChanges = await findUnpublishedChanges()
+			const unpublishedChanges = yield* findUnpublishedChanges()
 			if (unpublishedChanges) {
-				await fetched.body?.cancel()
-				return attachPackageAppServerTiming(
+				yield* outbound(
+					'package_app.serve_cancel_body',
+					() => fetched.body?.cancel(),
+					{ timeout: Duration.seconds(30) },
+				)
+				return yield* attachPackageAppServerTiming(
 					createPackageAppErrorResponse({
 						request,
 						kind: 'publish-pending',
@@ -1846,7 +1938,7 @@ async function servePackageAppRequestWithId(input: {
 		})
 		const requestUrl = new URL(request.url)
 		const appName = getPackageNameLeaf(savedPackage.name)
-		const served = await applyPackageAppDefaults({
+		const served = yield* applyPackageAppDefaults({
 			request,
 			response: fetched,
 			appName,
@@ -1860,7 +1952,7 @@ async function servePackageAppRequestWithId(input: {
 		// One pass for cookie scrub/filter/HttpOnly, timing, and the visit
 		// watch; inside the origin boundary it merges with cache headers and
 		// the run-id strip.
-		return deferPackageAppResponseRewrite(served, {
+		return yield* deferPackageAppResponseRewrite(served, {
 			domainScrub: {
 				responseHostname: requestUrl.hostname,
 				packageAppApexHostnames: listPackageAppOrigins({ env }).map(
@@ -1882,11 +1974,8 @@ async function servePackageAppRequestWithId(input: {
 				},
 			],
 		})
-	} catch (error) {
-		endPackageAppVisit(visitNonce)
-		throw error
-	}
-}
+	}).pipe(Effect.onError(() => endPackageAppVisit(visitNonce)))
+})
 
 function recordPackageAppServeCookieReport(input: {
 	env: Env
@@ -1896,24 +1985,26 @@ function recordPackageAppServeCookieReport(input: {
 }) {
 	const { env, packageId, requestUrl, report } = input
 	if (report.findings.length > 0) {
-		const warningWrite = recordPackageAppCookieFindings({
-			db: env.APP_DB,
-			packageId,
-			findings: report.findings,
-			hostname: requestUrl.hostname,
-			pathname: requestUrl.pathname,
-			now: Date.now(),
-		}).catch((error) => {
-			console.warn('package-app-cookie-warning-record-failed', {
+		const warningWrite = runEdge(
+			recordPackageAppCookieFindings({
+				db: env.APP_DB,
 				packageId,
-				error: getErrorMessage(error),
-			})
-		})
-		try {
-			scheduleWorkerWaitUntil(warningWrite)
-		} catch {
-			void warningWrite
-		}
+				findings: report.findings,
+				hostname: requestUrl.hostname,
+				pathname: requestUrl.pathname,
+				now: DateTime.nowUnsafe().epochMilliseconds,
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.sync(() => {
+						console.warn('package-app-cookie-warning-record-failed', {
+							packageId,
+							error: getErrorMessage(squashCause(cause)),
+						})
+					}),
+				),
+			),
+		)
+		Option.liftThrowable(scheduleWorkerWaitUntil)(warningWrite)
 	}
 	logPackageAppSetCookieNamesDropped({
 		hostname: requestUrl.hostname,

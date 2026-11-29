@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	buildPublishedPublishChecksKvKey,
@@ -18,11 +19,13 @@ test('publish checks version KV key is stable per source and commit', () => {
 
 test('publishedPublishChecksAreCurrent is true without KV (local/test envs)', async () => {
 	await expect(
-		publishedPublishChecksAreCurrent({
-			env: {} as Env,
-			sourceId: 'source-1',
-			publishedCommit: 'abc',
-		}),
+		runEdge(
+			publishedPublishChecksAreCurrent({
+				env: {} as Env,
+				sourceId: 'source-1',
+				publishedCommit: 'abc',
+			}),
+		),
 	).resolves.toBe(true)
 })
 
@@ -42,37 +45,47 @@ test('read/write publish checks version round-trips through KV', async () => {
 	} as unknown as Env
 
 	await expect(
-		readPublishedPublishChecksVersion({
-			env,
-			sourceId: 'source-1',
-			publishedCommit: 'abc',
-		}),
+		runEdge(
+			readPublishedPublishChecksVersion({
+				env,
+				sourceId: 'source-1',
+				publishedCommit: 'abc',
+			}),
+		),
 	).resolves.toBeNull()
 	await expect(
-		publishedPublishChecksAreCurrent({
-			env,
-			sourceId: 'source-1',
-			publishedCommit: 'abc',
-		}),
+		runEdge(
+			publishedPublishChecksAreCurrent({
+				env,
+				sourceId: 'source-1',
+				publishedCommit: 'abc',
+			}),
+		),
 	).resolves.toBe(false)
 
-	await writePublishedPublishChecksVersion({
-		env,
-		sourceId: 'source-1',
-		publishedCommit: 'abc',
-	})
-	await expect(
-		readPublishedPublishChecksVersion({
+	await runEdge(
+		writePublishedPublishChecksVersion({
 			env,
 			sourceId: 'source-1',
 			publishedCommit: 'abc',
 		}),
+	)
+	await expect(
+		runEdge(
+			readPublishedPublishChecksVersion({
+				env,
+				sourceId: 'source-1',
+				publishedCommit: 'abc',
+			}),
+		),
 	).resolves.toBe(publishChecksVersion)
 	await expect(
-		publishedPublishChecksAreCurrent({
-			env,
-			sourceId: 'source-1',
-			publishedCommit: 'abc',
-		}),
+		runEdge(
+			publishedPublishChecksAreCurrent({
+				env,
+				sourceId: 'source-1',
+				publishedCommit: 'abc',
+			}),
+		),
 	).resolves.toBe(true)
 })

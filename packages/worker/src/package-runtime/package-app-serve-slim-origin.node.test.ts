@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -40,9 +42,16 @@ vi.mock('#worker/package-invocations/module-artifacts.ts', () => ({
 
 vi.mock('#worker/package-runtime/package-app.ts', () => ({
 	buildPackageAppWorker: (...args: Array<unknown>) =>
-		runtimeForwardMock.buildPackageAppWorker(...args),
+		Effect.tryPromise({
+			try: async () => runtimeForwardMock.buildPackageAppWorker(...args),
+			catch: (error) => error,
+		}),
 	createPackageAppCallerContext: (...args: Array<unknown>) =>
-		runtimeForwardMock.createPackageAppCallerContext(...args),
+		Effect.tryPromise({
+			try: async () =>
+				runtimeForwardMock.createPackageAppCallerContext(...args),
+			catch: (error) => error,
+		}),
 }))
 
 const { servePackageAppRequest } = await import('./package-app-serve.ts')
@@ -86,7 +95,7 @@ test('servePackageAppRequest forwards to RUNTIME_WORKER when PackageAppRuntimeBr
 	})
 
 	const input = createServeInput({ RUNTIME_WORKER: {} } as Env)
-	const response = await servePackageAppRequest(input)
+	const response = await runEdge(servePackageAppRequest(input))
 
 	expect(response).toBe(forwarded)
 	expect(runtimeForwardMock.servePackageApp).toHaveBeenCalledWith({
@@ -114,8 +123,8 @@ test('servePackageAppRequest stays local when PackageAppRuntimeBridge is availab
 		null,
 	)
 
-	const response = await servePackageAppRequest(
-		createServeInput({ RUNTIME_WORKER: {} } as Env),
+	const response = await runEdge(
+		servePackageAppRequest(createServeInput({ RUNTIME_WORKER: {} } as Env)),
 	)
 
 	expect(response.status).toBe(404)
@@ -130,7 +139,9 @@ test('servePackageAppRequest fails closed when PackageAppRuntimeBridge and RUNTI
 	runtimeForwardMock.hasLocalPackageAppRuntimeBridge.mockReturnValue(false)
 	runtimeForwardMock.getRuntimeWorkerService.mockReturnValue(null)
 
-	const response = await servePackageAppRequest(createServeInput({} as Env))
+	const response = await runEdge(
+		servePackageAppRequest(createServeInput({} as Env)),
+	)
 
 	expect(response.status).toBe(500)
 	const body = (await response.json()) as { cause?: string }

@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import type { EntitySourceRow } from '#worker/repo/types.ts'
@@ -54,10 +55,12 @@ test('readPublishedBundleArtifact keeps clean v1 payloads and rejects remix-inje
 		mainModule: 'client.js',
 		source: 'export default {}',
 	})
-	const loaded = await readPublishedBundleArtifact({
-		env: envWithStoredArtifact(clean),
-		kvKey: 'bundle-artifact:key',
-	})
+	const loaded = await runEdge(
+		readPublishedBundleArtifact({
+			env: envWithStoredArtifact(clean),
+			kvKey: 'bundle-artifact:key',
+		}),
+	)
 	expect(loaded).toMatchObject({
 		version: 1,
 		kind: 'app-client',
@@ -81,10 +84,12 @@ test('readPublishedBundleArtifact keeps clean v1 payloads and rejects remix-inje
 		{ ...clean, modules: null },
 	]) {
 		await expect(
-			readPublishedBundleArtifact({
-				env: envWithStoredArtifact(stored),
-				kvKey: 'bundle-artifact:key',
-			}),
+			runEdge(
+				readPublishedBundleArtifact({
+					env: envWithStoredArtifact(stored),
+					kvKey: 'bundle-artifact:key',
+				}),
+			),
 		).resolves.toBeNull()
 	}
 })
@@ -97,16 +102,18 @@ test('readPublishedBundleArtifact returns an app-client bundle with a free fetch
 		'}',
 		'load().then((items) => console.log(items));',
 	].join('\n')
-	const artifact = await readPublishedBundleArtifact({
-		env: envWithStoredArtifact(
-			storedPreBindingArtifact({
-				kind: 'app-client',
-				mainModule: 'client.abcdefghijklmnop.js',
-				source: clientSource,
-			}),
-		),
-		kvKey: 'bundle-artifact:key',
-	})
+	const artifact = await runEdge(
+		readPublishedBundleArtifact({
+			env: envWithStoredArtifact(
+				storedPreBindingArtifact({
+					kind: 'app-client',
+					mainModule: 'client.abcdefghijklmnop.js',
+					source: clientSource,
+				}),
+			),
+			kvKey: 'bundle-artifact:key',
+		}),
+	)
 	const served = artifact?.modules['client.abcdefghijklmnop.js']
 	expect(served).toBe(clientSource)
 })
@@ -115,16 +122,18 @@ test('readPublishedBundleArtifact still binds a pre-fix server bundle fetch to i
 	const serverSource =
 		'export default async function run() {\n  return await fetch("https://example.com");\n}'
 	for (const kind of ['app', 'job', 'module', 'importable-module'] as const) {
-		const artifact = await readPublishedBundleArtifact({
-			env: envWithStoredArtifact(
-				storedPreBindingArtifact({
-					kind,
-					mainModule: 'bundle.js',
-					source: serverSource,
-				}),
-			),
-			kvKey: 'bundle-artifact:key',
-		})
+		const artifact = await runEdge(
+			readPublishedBundleArtifact({
+				env: envWithStoredArtifact(
+					storedPreBindingArtifact({
+						kind,
+						mainModule: 'bundle.js',
+						source: serverSource,
+					}),
+				),
+				kvKey: 'bundle-artifact:key',
+			}),
+		)
 		const served = artifact?.modules['bundle.js']
 		expect(served).toContain(
 			'import { __kodyCreatePackageBoundFetch as __kodyPreBindingBoundFetch } from "./.__kody_virtual__/runtime.js";',
@@ -191,21 +200,27 @@ function publishedArtifact(
 
 test('publish writes the package-app worker template next to the app and client bundles', async () => {
 	const { env } = fakeKvEnv()
-	await writePublishedBundleArtifact({
-		env,
-		artifact: publishedArtifact('app'),
-	})
-	await writePublishedBundleArtifact({
-		env,
-		artifact: publishedArtifact('app-client'),
-	})
-	const parts = await readPackageAppWorkerTemplate({
-		env,
-		sourceId: 'source-app',
-		publishedCommit: 'commit-2',
-		appEntry: './src/app.ts',
-		clientEntry: 'src/client.ts',
-	})
+	await runEdge(
+		writePublishedBundleArtifact({
+			env,
+			artifact: publishedArtifact('app'),
+		}),
+	)
+	await runEdge(
+		writePublishedBundleArtifact({
+			env,
+			artifact: publishedArtifact('app-client'),
+		}),
+	)
+	const parts = await runEdge(
+		readPackageAppWorkerTemplate({
+			env,
+			sourceId: 'source-app',
+			publishedCommit: 'commit-2',
+			appEntry: './src/app.ts',
+			clientEntry: 'src/client.ts',
+		}),
+	)
 	expect(parts.app?.mainModule).toBe('app.js')
 	expect(parts.app?.modules).toEqual({ 'app.js': 'export {}' })
 	expect(parts.client).toEqual({ mainModule: 'client-abc123.js' })
@@ -214,48 +229,58 @@ test('publish writes the package-app worker template next to the app and client 
 test('a package published before templates reads no template, so serve falls back', async () => {
 	const { env } = fakeKvEnv()
 	await expect(
-		readPackageAppWorkerTemplate({
-			env,
-			sourceId: 'source-app',
-			publishedCommit: 'commit-2',
-			appEntry: 'src/app.ts',
-			clientEntry: 'src/client.ts',
-		}),
+		runEdge(
+			readPackageAppWorkerTemplate({
+				env,
+				sourceId: 'source-app',
+				publishedCommit: 'commit-2',
+				appEntry: 'src/app.ts',
+				clientEntry: 'src/client.ts',
+			}),
+		),
 	).resolves.toEqual({ app: null, client: undefined })
 })
 
 test('a template for another commit or entry is ignored; no client entry means no client', async () => {
 	const { env } = fakeKvEnv()
-	await writePublishedBundleArtifact({
-		env,
-		artifact: publishedArtifact('app'),
-	})
-	await expect(
-		readPackageAppWorkerTemplate({
+	await runEdge(
+		writePublishedBundleArtifact({
 			env,
-			sourceId: 'source-app',
-			publishedCommit: 'commit-2',
-			appEntry: 'src/other.ts',
-			clientEntry: null,
+			artifact: publishedArtifact('app'),
 		}),
+	)
+	await expect(
+		runEdge(
+			readPackageAppWorkerTemplate({
+				env,
+				sourceId: 'source-app',
+				publishedCommit: 'commit-2',
+				appEntry: 'src/other.ts',
+				clientEntry: null,
+			}),
+		),
 	).resolves.toEqual({ app: null, client: null })
 	await expect(
-		readPackageAppWorkerTemplate({
-			env,
-			sourceId: 'source-app',
-			publishedCommit: 'commit-3',
-			appEntry: 'src/app.ts',
-			clientEntry: null,
-		}),
+		runEdge(
+			readPackageAppWorkerTemplate({
+				env,
+				sourceId: 'source-app',
+				publishedCommit: 'commit-3',
+				appEntry: 'src/app.ts',
+				clientEntry: null,
+			}),
+		),
 	).resolves.toMatchObject({ app: null })
 })
 
 test('module and job bundles never write a package-app template', async () => {
 	const { env, store } = fakeKvEnv()
-	await writePublishedBundleArtifact({
-		env,
-		artifact: publishedArtifact('module', { artifactName: 'run' }),
-	})
+	await runEdge(
+		writePublishedBundleArtifact({
+			env,
+			artifact: publishedArtifact('module', { artifactName: 'run' }),
+		}),
+	)
 	expect([...store.keys()].some((key) => key.startsWith('package-app'))).toBe(
 		false,
 	)
@@ -263,36 +288,44 @@ test('module and job bundles never write a package-app template', async () => {
 
 test('a same-commit snapshot repair drops the template so cold builds fall back', async () => {
 	const { env } = fakeKvEnv()
-	await writePublishedBundleArtifact({
-		env,
-		artifact: publishedArtifact('app'),
-	})
-	await writePublishedBundleArtifact({
-		env,
-		artifact: publishedArtifact('app-client'),
-	})
-	await writePublishedSourceSnapshot({
-		env,
-		source: {
-			id: 'source-app',
-			published_commit: 'commit-2',
-			manifest_path: 'package.json',
-			source_root: '/',
-			repo_id: 'repo-1',
-			entity_kind: 'package',
-			entity_id: 'pkg-app',
-		} as unknown as EntitySourceRow,
-		files: { 'package.json': '{}' },
-		invalidateExistingArtifacts: true,
-	})
-	await expect(
-		readPackageAppWorkerTemplate({
+	await runEdge(
+		writePublishedBundleArtifact({
 			env,
-			sourceId: 'source-app',
-			publishedCommit: 'commit-2',
-			appEntry: 'src/app.ts',
-			clientEntry: 'src/client.ts',
+			artifact: publishedArtifact('app'),
 		}),
+	)
+	await runEdge(
+		writePublishedBundleArtifact({
+			env,
+			artifact: publishedArtifact('app-client'),
+		}),
+	)
+	await runEdge(
+		writePublishedSourceSnapshot({
+			env,
+			source: {
+				id: 'source-app',
+				published_commit: 'commit-2',
+				manifest_path: 'package.json',
+				source_root: '/',
+				repo_id: 'repo-1',
+				entity_kind: 'package',
+				entity_id: 'pkg-app',
+			} as unknown as EntitySourceRow,
+			files: { 'package.json': '{}' },
+			invalidateExistingArtifacts: true,
+		}),
+	)
+	await expect(
+		runEdge(
+			readPackageAppWorkerTemplate({
+				env,
+				sourceId: 'source-app',
+				publishedCommit: 'commit-2',
+				appEntry: 'src/app.ts',
+				clientEntry: 'src/client.ts',
+			}),
+		),
 	).resolves.toEqual({ app: null, client: undefined })
 })
 
@@ -323,11 +356,15 @@ test('targets of one commit that link the same dependency store its modules once
 		mainModule: 'b.js',
 		modules: { ...first.modules, 'b.js': 'export {}' },
 	})
-	const firstKey = await writePublishedBundleArtifact({ env, artifact: first })
-	const secondKey = await writePublishedBundleArtifact({
-		env,
-		artifact: second,
-	})
+	const firstKey = await runEdge(
+		writePublishedBundleArtifact({ env, artifact: first }),
+	)
+	const secondKey = await runEdge(
+		writePublishedBundleArtifact({
+			env,
+			artifact: second,
+		}),
+	)
 
 	const linkedKeys = [...store.keys()].filter((key) =>
 		key.startsWith('linked-artifact:v1:source-app:commit-2:'),
@@ -349,22 +386,26 @@ test('targets of one commit that link the same dependency store its modules once
 		[firstKey, first],
 		[secondKey, second],
 	] as const) {
-		const loaded = await readPublishedBundleArtifact({ env, kvKey })
+		const loaded = await runEdge(readPublishedBundleArtifact({ env, kvKey }))
 		expect(loaded?.modules).toEqual(artifact.modules)
 	}
 })
 
 test('an artifact whose linked dependency modules are gone reads as missing', async () => {
 	const { env, store } = fakeKvEnv()
-	const kvKey = await writePublishedBundleArtifact({
-		env,
-		artifact: linkedBuildArtifact({ publishedCommit: 'commit-gone' }),
-	})
+	const kvKey = await runEdge(
+		writePublishedBundleArtifact({
+			env,
+			artifact: linkedBuildArtifact({ publishedCommit: 'commit-gone' }),
+		}),
+	)
 	for (const key of store.keys()) {
 		if (key.startsWith('linked-artifact:')) store.delete(key)
 	}
 	consoleWarn.mockImplementation(() => {})
-	await expect(readPublishedBundleArtifact({ env, kvKey })).resolves.toBeNull()
+	await expect(
+		runEdge(readPublishedBundleArtifact({ env, kvKey })),
+	).resolves.toBeNull()
 	expect(consoleWarn).toHaveBeenCalledWith(
 		'published-bundle-linked-artifact-missing',
 		expect.objectContaining({ prefix: linkedDependencyPrefix }),
@@ -375,7 +416,9 @@ test('an artifact stored with its linked dependency modules inline still reads',
 	const { env, store } = fakeKvEnv()
 	const artifact = linkedBuildArtifact()
 	store.set('legacy', JSON.stringify(artifact))
-	const loaded = await readPublishedBundleArtifact({ env, kvKey: 'legacy' })
+	const loaded = await runEdge(
+		readPublishedBundleArtifact({ env, kvKey: 'legacy' }),
+	)
 	expect(loaded?.modules).toEqual(artifact.modules)
 })
 
@@ -433,10 +476,12 @@ function wasmAppArtifact(wasm: ArrayBuffer) {
 test('inline Wasm modules round-trip and the template copy stores a pointer, not bytes', async () => {
 	const { env, store } = fakeWasmEnv()
 	const artifact = wasmAppArtifact(wasmBytes(2))
-	const kvKey = await writePublishedBundleArtifact({
-		env,
-		artifact,
-	})
+	const kvKey = await runEdge(
+		writePublishedBundleArtifact({
+			env,
+			artifact,
+		}),
+	)
 	const stored = JSON.parse(store.get(kvKey)!)
 	const sha256 = stored.modules['add.wasm'].wasm.sha256
 	expect(stored.wasmModules[sha256]).toMatchObject({
@@ -458,25 +503,29 @@ test('inline Wasm modules round-trip and the template copy stores a pointer, not
 		stored.wasmModules[sha256].storage.base64,
 	)
 
-	const loaded = await readPublishedBundleArtifact({ env, kvKey })
+	const loaded = await runEdge(readPublishedBundleArtifact({ env, kvKey }))
 	expect(loaded?.modules).toEqual(artifact.modules)
-	const parts = await readPackageAppWorkerTemplate({
-		env,
-		sourceId: artifact.sourceId,
-		publishedCommit: artifact.publishedCommit,
-		appEntry: artifact.entryPoint,
-		clientEntry: null,
-	})
+	const parts = await runEdge(
+		readPackageAppWorkerTemplate({
+			env,
+			sourceId: artifact.sourceId,
+			publishedCommit: artifact.publishedCommit,
+			appEntry: artifact.entryPoint,
+			clientEntry: null,
+		}),
+	)
 	expect(parts.app?.modules).toEqual(artifact.modules)
 })
 
 test('Wasm modules over the inline limit are read from PACKAGE_WASM by content address', async () => {
 	const { env, store, objects } = fakeWasmEnv()
 	const artifact = wasmAppArtifact(wasmBytes(3, 4 * 1024 * 1024 + 1))
-	const kvKey = await writePublishedBundleArtifact({
-		env,
-		artifact,
-	})
+	const kvKey = await runEdge(
+		writePublishedBundleArtifact({
+			env,
+			artifact,
+		}),
+	)
 	const stored = JSON.parse(store.get(kvKey)!)
 	const sha256 = stored.modules['add.wasm'].wasm.sha256
 	expect(stored.wasmModules[sha256].storage).toEqual({
@@ -486,31 +535,33 @@ test('Wasm modules over the inline limit are read from PACKAGE_WASM by content a
 	expect(objects.has(stored.wasmModules[sha256].storage.key)).toBe(true)
 	expect(store.get(kvKey)!.length).toBeLessThan(10_000)
 
-	const loaded = await readPublishedBundleArtifact({ env, kvKey })
+	const loaded = await runEdge(readPublishedBundleArtifact({ env, kvKey }))
 	expect(loaded?.modules).toEqual(artifact.modules)
 
 	objects.set(stored.wasmModules[sha256].storage.key, wasmBytes(9))
-	await expect(readPublishedBundleArtifact({ env, kvKey })).rejects.toThrow(
-		'failed its integrity check',
-	)
+	await expect(
+		runEdge(readPublishedBundleArtifact({ env, kvKey })),
+	).rejects.toThrow('failed its integrity check')
 	objects.clear()
-	await expect(readPublishedBundleArtifact({ env, kvKey })).rejects.toThrow(
-		'is missing',
-	)
+	await expect(
+		runEdge(readPublishedBundleArtifact({ env, kvKey })),
+	).rejects.toThrow('is missing')
 })
 
 test('reading an R2-backed Wasm artifact without PACKAGE_WASM fails loudly', async () => {
 	const { env, store } = fakeWasmEnv()
-	const kvKey = await writePublishedBundleArtifact({
-		env,
-		artifact: wasmAppArtifact(wasmBytes(4, 4 * 1024 * 1024 + 1)),
-	})
+	const kvKey = await runEdge(
+		writePublishedBundleArtifact({
+			env,
+			artifact: wasmAppArtifact(wasmBytes(4, 4 * 1024 * 1024 + 1)),
+		}),
+	)
 	const { env: kvOnly } = fakeKvEnv()
 	const kv = (kvOnly as unknown as { BUNDLE_ARTIFACTS_KV: KVNamespace })
 		.BUNDLE_ARTIFACTS_KV
 	await kv.put(kvKey, store.get(kvKey)!)
 	await expect(
-		readPublishedBundleArtifact({ env: kvOnly, kvKey }),
+		runEdge(readPublishedBundleArtifact({ env: kvOnly, kvKey })),
 	).rejects.toThrow('Missing PACKAGE_WASM binding')
 })
 
@@ -525,10 +576,12 @@ test('a linked dependency that uses Wasm carries its typed module through linked
 			[`${linkedDependencyPrefix}/add.wasm`]: { wasm: wasmBytes(5) },
 		},
 	})
-	const kvKey = await writePublishedBundleArtifact({
-		env,
-		artifact,
-	})
+	const kvKey = await runEdge(
+		writePublishedBundleArtifact({
+			env,
+			artifact,
+		}),
+	)
 	const stored = JSON.parse(store.get(kvKey)!)
 	expect(stored.linkedArtifacts).toHaveLength(1)
 	expect(Object.keys(stored.wasmModules)).toHaveLength(1)
@@ -538,6 +591,6 @@ test('a linked dependency that uses Wasm carries its typed module through linked
 	expect(JSON.parse(store.get(linkedKey)!)).toMatchObject({
 		'add.wasm': { wasm: { sha256: Object.keys(stored.wasmModules)[0] } },
 	})
-	const loaded = await readPublishedBundleArtifact({ env, kvKey })
+	const loaded = await runEdge(readPublishedBundleArtifact({ env, kvKey }))
 	expect(loaded?.modules).toEqual(artifact.modules)
 })

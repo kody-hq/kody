@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 /**
  * Fleet rebuild for published bundles built before package `fetch` and `kody`
  * became lexically bound (GHSA-5fv3). Load sites repair single-package bundles
@@ -9,6 +10,12 @@
  * targets at the current published commit: no source, version, visibility,
  * enablement, job, or hostname change.
  */
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	OutboundCallError,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { rebuildPublishedPackageArtifactsViaRepoSession } from '#mcp/capabilities/repo/package-artifact-rebuild.ts'
@@ -83,7 +90,9 @@ export type PreBindingArtifactRebuildResult = {
 }
 
 /** True when the stored bundle still runs pre-binding package code. */
-export async function isStalePreBindingArtifact(artifact: {
+export const isStalePreBindingArtifact = Effect.fn(
+	'pre-binding-artifact-rebuild.isStalePreBindingArtifact',
+)(function* (artifact: {
 	kind?: string
 	modules: Parameters<typeof isPreBindingPublishedArtifact>[0]['modules']
 	dependencies: Array<{ packageId?: string }>
@@ -93,11 +102,11 @@ export async function isStalePreBindingArtifact(artifact: {
 	if (!isRepairableArtifactKind(artifact.kind)) return false
 	return (
 		isPreBindingPublishedArtifact(artifact) ||
-		(await isUnrepairablePreBindingArtifact(artifact))
+		(yield* isUnrepairablePreBindingArtifact(artifact))
 	)
-}
+})
 
-async function findStaleTargets(input: {
+const findStaleTargets = Effect.fnUntraced(function* (input: {
 	env: Env
 	userId: OwnerId
 	sourceId: string
@@ -116,12 +125,14 @@ async function findStaleTargets(input: {
 	if (candidates.length === 0) {
 		return { stale, notCurrent, multiPackage, stored, otherCommit }
 	}
-	const loadedByIdentity = await loadPublishedBundleArtifactsForPackageTargets({
-		env: input.env,
-		userId: input.userId,
-		sourceId: input.sourceId,
-		targets: candidates,
-	})
+	const loadedByIdentity = yield* loadPublishedBundleArtifactsForPackageTargets(
+		{
+			env: input.env,
+			userId: input.userId,
+			sourceId: input.sourceId,
+			targets: candidates,
+		},
+	)
 	for (const target of candidates) {
 		const loaded = publishedBundleArtifactForPackageTarget({
 			sourceId: input.sourceId,
@@ -139,14 +150,16 @@ async function findStaleTargets(input: {
 			otherCommit += 1
 			continue
 		}
-		if (!(await isStalePreBindingArtifact(artifact))) continue
+		if (!(yield* isStalePreBindingArtifact(artifact))) continue
 		stale.push(target)
 		if (publishedArtifactInlinesOtherPackages(artifact)) multiPackage += 1
 	}
 	return { stale, notCurrent, multiPackage, stored, otherCommit }
-}
+})
 
-export async function runPreBindingArtifactRebuild(input: {
+export const runPreBindingArtifactRebuild = Effect.fn(
+	'pre-binding-artifact-rebuild.runPreBindingArtifactRebuild',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	dryRun?: boolean
@@ -156,7 +169,7 @@ export async function runPreBindingArtifactRebuild(input: {
 	ownerUserIds?: ReadonlyArray<string>
 	/** Rebuild at most this many stale targets per package in this call. */
 	maxTargets?: number
-}): Promise<PreBindingArtifactRebuildResult> {
+}): Effect.fn.Return<PreBindingArtifactRebuildResult, unknown> {
 	const dryRun = input.dryRun !== false
 	const limit = Math.max(
 		1,
@@ -174,7 +187,7 @@ export async function runPreBindingArtifactRebuild(input: {
 		values?.length
 			? new Set(values.map((value) => value.trim()).filter(Boolean))
 			: undefined
-	const { packages, nextCursor } = await listCandidatePackages({
+	const { packages, nextCursor } = yield* listCandidatePackages({
 		env: input.env,
 		afterId: input.afterId ?? null,
 		limit,
@@ -200,7 +213,9 @@ export async function runPreBindingArtifactRebuild(input: {
 		outcomes: [],
 	}
 	if (!hasPublishedRuntimeArtifacts(input.env)) {
-		throw new Error('Published runtime artifacts are not configured.')
+		return yield* Effect.fail(
+			new Error('Published runtime artifacts are not configured.'),
+		)
 	}
 	for (const savedPackage of packages) {
 		const base = {
@@ -211,12 +226,14 @@ export async function runPreBindingArtifactRebuild(input: {
 		let publishedCommit: string | null = null
 		let staleCount = 0
 		let multiCount = 0
-		try {
-			const source = await loadPackageSourceRowForUser({
-				env: input.env,
-				userId: savedPackage.userId,
-				sourceId: savedPackage.sourceId,
-			})
+		yield* Effect.gen(function* () {
+			const source = yield* legacy('loadPackageSourceRowForUser', () =>
+				loadPackageSourceRowForUser({
+					env: input.env,
+					userId: savedPackage.userId,
+					sourceId: savedPackage.sourceId,
+				}),
+			)
 			publishedCommit = source.published_commit?.trim() || null
 			if (!publishedCommit) {
 				result.skippedUnpublished += 1
@@ -227,16 +244,18 @@ export async function runPreBindingArtifactRebuild(input: {
 					staleMultiPackageTargets: 0,
 					outcome: 'skipped_unpublished',
 				})
-				continue
+				return
 			}
 			result.publishedPackages += 1
-			const { manifest } = await loadPackageManifestForSource({
-				env: input.env,
-				userId: savedPackage.userId,
-				source,
-			})
+			const { manifest } = yield* legacy('loadPackageManifestForSource', () =>
+				loadPackageManifestForSource({
+					env: input.env,
+					userId: savedPackage.userId,
+					source,
+				}),
+			)
 			const targets = collectPublishedPackageArtifactTargets(manifest)
-			const scan = await findStaleTargets({
+			const scan = yield* findStaleTargets({
 				env: input.env,
 				userId: savedPackage.userId,
 				sourceId: savedPackage.sourceId,
@@ -254,7 +273,7 @@ export async function runPreBindingArtifactRebuild(input: {
 					staleMultiPackageTargets: 0,
 					outcome: 'skipped_no_artifacts',
 				})
-				continue
+				return
 			}
 			if (staleCount === 0 && scan.otherCommit > 0) {
 				// Not pre-binding, but not current for the published commit either:
@@ -268,7 +287,7 @@ export async function runPreBindingArtifactRebuild(input: {
 					otherCommitTargets: scan.otherCommit,
 					outcome: 'other_commit_artifacts',
 				})
-				continue
+				return
 			}
 			if (staleCount === 0) {
 				result.currentPackages += 1
@@ -279,7 +298,7 @@ export async function runPreBindingArtifactRebuild(input: {
 					staleMultiPackageTargets: 0,
 					outcome: 'current',
 				})
-				continue
+				return
 			}
 			result.packagesNeedingRebuild += 1
 			result.staleTargets += staleCount
@@ -292,45 +311,56 @@ export async function runPreBindingArtifactRebuild(input: {
 					staleMultiPackageTargets: multiCount,
 					outcome: 'would_rebuild',
 				})
-				continue
+				return
 			}
 			const batch =
 				input.maxTargets === undefined
 					? scan.stale
 					: scan.stale.slice(0, Math.max(1, input.maxTargets))
 			const remainingTargets = scan.stale.length - batch.length
-			const fresh = await loadPackageSourceRowForUser({
-				env: input.env,
-				userId: savedPackage.userId,
-				sourceId: savedPackage.sourceId,
-			})
+			const fresh = yield* legacy('loadPackageSourceRowForUser', () =>
+				loadPackageSourceRowForUser({
+					env: input.env,
+					userId: savedPackage.userId,
+					sourceId: savedPackage.sourceId,
+				}),
+			)
 			const freshCommit = fresh.published_commit?.trim() || null
 			if (freshCommit !== publishedCommit) {
-				throw new Error(
-					'Published commit changed during the pre-binding rebuild; retry this package.',
+				return yield* Effect.fail(
+					new Error(
+						'Published commit changed during the pre-binding rebuild; retry this package.',
+					),
 				)
 			}
-			await rebuildPublishedPackageArtifactsViaRepoSession({
-				env: input.env,
-				rpcSessionId: `pre-binding-rebuild-${savedPackage.sourceId}`,
-				sourceId: savedPackage.sourceId,
-				userId: savedPackage.userId,
-				publishedCommit,
-				baseUrl: input.baseUrl,
-				targets: batch,
-				force: true,
-			})
-			const afterRebuild = await loadPackageSourceRowForUser({
-				env: input.env,
-				userId: savedPackage.userId,
-				sourceId: savedPackage.sourceId,
-			})
+			const rebuildCommit = publishedCommit
+			yield* legacy('rebuildPublishedPackageArtifactsViaRepoSession', () =>
+				rebuildPublishedPackageArtifactsViaRepoSession({
+					env: input.env,
+					rpcSessionId: `pre-binding-rebuild-${savedPackage.sourceId}`,
+					sourceId: savedPackage.sourceId,
+					userId: savedPackage.userId,
+					publishedCommit: rebuildCommit,
+					baseUrl: input.baseUrl,
+					targets: batch,
+					force: true,
+				}),
+			)
+			const afterRebuild = yield* legacy('loadPackageSourceRowForUser', () =>
+				loadPackageSourceRowForUser({
+					env: input.env,
+					userId: savedPackage.userId,
+					sourceId: savedPackage.sourceId,
+				}),
+			)
 			if ((afterRebuild.published_commit?.trim() || null) !== publishedCommit) {
-				throw new Error(
-					'Published commit changed during the pre-binding rebuild; retry this package.',
+				return yield* Effect.fail(
+					new Error(
+						'Published commit changed during the pre-binding rebuild; retry this package.',
+					),
 				)
 			}
-			const after = await findStaleTargets({
+			const after = yield* findStaleTargets({
 				env: input.env,
 				userId: savedPackage.userId,
 				sourceId: savedPackage.sourceId,
@@ -352,7 +382,7 @@ export async function runPreBindingArtifactRebuild(input: {
 					outcome: 'rebuilt_unverified',
 					error: `${notRebuilt} target(s) did not read as current right after the rebuild (${after.stale.length} still pre-binding, ${after.notCurrent.length} missing or at another commit). Re-check with a dryRun for this package in a minute.`,
 				})
-				continue
+				return
 			}
 			if (remainingTargets > 0) {
 				result.partiallyRebuiltPackages += 1
@@ -364,7 +394,7 @@ export async function runPreBindingArtifactRebuild(input: {
 					remainingTargets,
 					outcome: 'partially_rebuilt',
 				})
-				continue
+				return
 			}
 			result.rebuiltPackages += 1
 			result.outcomes.push({
@@ -374,17 +404,26 @@ export async function runPreBindingArtifactRebuild(input: {
 				staleMultiPackageTargets: multiCount,
 				outcome: 'rebuilt',
 			})
-		} catch (error) {
-			result.failedPackages += 1
-			result.outcomes.push({
-				...base,
-				publishedCommit,
-				staleTargets: staleCount,
-				staleMultiPackageTargets: multiCount,
-				outcome: 'failed',
-				error: getErrorMessage(error),
-			})
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(() => {
+					const failure = Cause.squash(cause)
+					const error =
+						failure instanceof OutboundCallError
+							? outboundCause(failure)
+							: failure
+					result.failedPackages += 1
+					result.outcomes.push({
+						...base,
+						publishedCommit,
+						staleTargets: staleCount,
+						staleMultiPackageTargets: multiCount,
+						outcome: 'failed',
+						error: getErrorMessage(error),
+					})
+				}),
+			),
+		)
 	}
 	return result
-}
+})

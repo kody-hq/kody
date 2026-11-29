@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { PackageAppRuntimeBridge } from './package-app.ts'
@@ -9,7 +10,11 @@ const mcpTool = vi.hoisted(() => ({ calls: [] as Array<unknown> }))
 
 vi.mock('./package-app-authority.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof PackageAppAuthority>()),
-	loadPackageAppRunsAs: async () => ({ status: 'ready' }),
+	loadPackageAppRunsAs: () =>
+		Effect.tryPromise({
+			try: async () => ({ status: 'ready' }),
+			catch: (error) => error,
+		}),
 }))
 
 vi.mock('./package-app-authority-rejections.ts', async (importOriginal) => ({

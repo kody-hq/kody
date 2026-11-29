@@ -1,3 +1,4 @@
+import * as Option from 'effect/Option'
 import * as Sentry from '@sentry/cloudflare'
 
 type WorkflowSentryPayload =
@@ -38,7 +39,7 @@ export function applyDynamicWorkflowSentryScope(input: {
 	instanceId: string
 }) {
 	const { payload, instanceId } = input
-	try {
+	Option.liftThrowable(() => {
 		if (!Sentry.isInitialized()) return
 		if (payload.userId) Sentry.setUser({ id: payload.userId })
 		Sentry.setTag('workflow.source_type', payload.sourceType)
@@ -65,7 +66,5 @@ export function applyDynamicWorkflowSentryScope(input: {
 						codeBytes: payload.code.length,
 					}),
 		})
-	} catch {
-		// Observability must never break workflow execution.
-	}
+	})()
 }

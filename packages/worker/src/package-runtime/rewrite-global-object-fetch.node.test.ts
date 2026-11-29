@@ -1,10 +1,12 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	rewriteGlobalObjectFetchReads,
 	sourceReadsFetchThroughGlobalObject,
 } from './rewrite-local-execute-secret-fetch.ts'
 
-const rewrite = (source: string) => rewriteGlobalObjectFetchReads(source, 'F')
+const rewrite = (source: string) =>
+	runEdge(rewriteGlobalObjectFetchReads(source, 'F'))
 
 test('reads of fetch through the global object use the replacement', async () => {
 	expect(await rewrite(`await globalThis.fetch(url)`)).toBe(`await F(url)`)
@@ -25,9 +27,9 @@ test('optional reads of fetch through the global object use the replacement', as
 	expect(await rewrite(`globalThis?.fetch(a); globalThis.fetch(b)`)).toBe(
 		`F(a); F(b)`,
 	)
-	expect(await sourceReadsFetchThroughGlobalObject(`self?.fetch(url)`)).toBe(
-		true,
-	)
+	expect(
+		await runEdge(sourceReadsFetchThroughGlobalObject(`self?.fetch(url)`)),
+	).toBe(true)
 })
 
 test('writes, aliases and local bindings are left alone', async () => {
@@ -92,11 +94,15 @@ test('a read is still found where the module also uses the global object as a va
 	expect(await rewrite(source)).toBe(
 		`const shared = globalThis\nshared.fetch(a)\nF(b)`,
 	)
-	expect(await sourceReadsFetchThroughGlobalObject(source)).toBe(true)
+	expect(await runEdge(sourceReadsFetchThroughGlobalObject(source))).toBe(true)
 	expect(
-		await sourceReadsFetchThroughGlobalObject(`const shared = globalThis`),
+		await runEdge(
+			sourceReadsFetchThroughGlobalObject(`const shared = globalThis`),
+		),
 	).toBe(false)
 	expect(
-		await sourceReadsFetchThroughGlobalObject(`globalThis.fetch = polyfill`),
+		await runEdge(
+			sourceReadsFetchThroughGlobalObject(`globalThis.fetch = polyfill`),
+		),
 	).toBe(false)
 })

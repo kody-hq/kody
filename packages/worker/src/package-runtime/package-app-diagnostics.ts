@@ -1,3 +1,9 @@
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { fetchPreservingWebSocketUpgrade } from '#worker/package-runtime/websocket-upgrade.ts'
 
 /** Correlation id for one inline package-app attempt. Never a cookie or token. */
@@ -151,31 +157,36 @@ export function isPackageAppRuntimeThrownResponse(response: Response): boolean {
  * Forward a runtime-owned request and log HTTP 500s with the request id.
  * The runtime run id is included when the runtime worker attached it.
  */
-export async function forwardRuntimeWorkerFetch(
+export const forwardRuntimeWorkerFetch = Effect.fn(
+	'package-app-diagnostics.forwardRuntimeWorkerFetch',
+)(function* (
 	fetcher: { fetch: typeof fetch },
 	request: Request,
-): Promise<Response> {
+): Effect.fn.Return<Response, unknown> {
 	const tagged = withPackageAppRequestId(request)
 	const pathname = new URL(tagged.request.url).pathname
-	try {
-		const fetched = await fetchPreservingWebSocketUpgrade(
-			fetcher,
-			tagged.request,
-		)
-		const stripped = stripPackageAppRuntimeRunId(fetched)
-		logPackageAppHttpError({
-			request: tagged.request,
-			status: stripped.response.status,
-			phase: 'runtime-worker-forward',
-			runtimeRunId: stripped.runtimeRunId,
-		})
-		return stripped.response
-	} catch (error) {
-		console.error('runtime-worker-forward-failed', {
-			requestId: tagged.requestId,
-			pathname,
-			errorName: error instanceof Error ? error.name : 'Error',
-		})
-		throw error
-	}
-}
+	const fetched = yield* outbound(
+		'package_app.runtime_worker_forward',
+		() => fetchPreservingWebSocketUpgrade(fetcher, tagged.request),
+		{ timeout: Duration.infinity },
+	).pipe(
+		Effect.tapError((error) =>
+			Effect.sync(() => {
+				const cause = outboundCause(error)
+				console.error('runtime-worker-forward-failed', {
+					requestId: tagged.requestId,
+					pathname,
+					errorName: cause instanceof Error ? cause.name : 'Error',
+				})
+			}),
+		),
+	)
+	const stripped = stripPackageAppRuntimeRunId(fetched)
+	logPackageAppHttpError({
+		request: tagged.request,
+		status: stripped.response.status,
+		phase: 'runtime-worker-forward',
+		runtimeRunId: stripped.runtimeRunId,
+	})
+	return stripped.response
+})

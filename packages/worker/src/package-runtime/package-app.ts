@@ -1,3 +1,17 @@
+// effect-edge: PackageAppRuntimeBridge is a WorkerEntrypoint whose RPC methods and Promise callbacks must return Promises
+import * as Cause from 'effect/Cause'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Fiber from 'effect/Fiber'
+import * as Option from 'effect/Option'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	OutboundCallError,
+	d1,
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { assertWorkerModulesWasmAllowed } from './package-wasm-modules.ts'
 import type { WorkerLoaderModule } from '#worker/worker-loader-types.ts'
@@ -1781,6 +1795,11 @@ export function buildKodyDevMockSecret(alias: string) {
 	return `kody-dev-mock-secret:${alias.trim()}`
 }
 
+const squashCause = (cause: Cause.Cause<unknown>) => {
+	const error = Cause.squash(cause)
+	return error instanceof OutboundCallError ? outboundCause(error) : error
+}
+
 export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 	Env,
 	PackageAppRuntimeBridgeProps
@@ -1798,25 +1817,30 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 	 * workerd uncaught exceptions (#4534). Same authority as calling the
 	 * method directly.
 	 */
-	async settle(
+	settle(
 		method: string,
 		args: Array<unknown>,
 	): Promise<{ ok: true; value: unknown } | { ok: false; error: unknown }> {
-		if (!isPackageAppSandboxBridgeMethod(method)) {
-			return {
-				ok: false,
-				error: new Error(`Unknown package app bridge method "${method}".`),
-			}
-		}
-		try {
-			const call = this[method] as (...input: Array<unknown>) => unknown
-			return {
-				ok: true,
-				value: await call.apply(this, Array.isArray(args) ? args : []),
-			}
-		} catch (error) {
-			return { ok: false, error }
-		}
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				if (!isPackageAppSandboxBridgeMethod(method)) {
+					return {
+						ok: false,
+						error: new Error(`Unknown package app bridge method "${method}".`),
+					}
+				}
+				const call = self[method] as (...input: Array<unknown>) => unknown
+				return yield* legacy('settle.call', () =>
+					Promise.resolve(call.apply(self, Array.isArray(args) ? args : [])),
+				).pipe(
+					Effect.map((value) => ({ ok: true as const, value })),
+					Effect.catch((error) =>
+						Effect.succeed({ ok: false as const, error }),
+					),
+				)
+			}),
+		)
 	}
 
 	private authorityScope(): PackageAppAuthorityScope {
@@ -1860,55 +1884,68 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 	}
 
 	/** Never throws: an unreadable visit ticket counts as anonymous. */
-	private async noteHardRejection(
+	private noteHardRejection(
 		callName: string,
 		visitTicket: string | null | undefined,
 		kind: PackageAppAuthorityRejectionKind = 'capability_not_declared',
 	) {
-		let visitor: RuntimePackageAppVisitor | null = null
-		try {
-			visitor = await this.visitorFor(visitTicket)
-		} catch {}
-		schedulePackageAppAuthorityRejection({
-			env: this.env,
-			event: {
-				ownerId: this.ctx.props.userId,
-				packageId: this.ctx.props.packageId,
-				callName,
-				kind,
-				visitorId: visitor?.userId ?? null,
-			},
-			waitUntil: (promise) => this.ctx.waitUntil(promise),
+		const self = this
+		return Effect.gen(function* () {
+			const visitor: RuntimePackageAppVisitor | null = yield* self
+				.visitorFor(visitTicket)
+				.pipe(Effect.catchCause(() => Effect.succeed(null)))
+			schedulePackageAppAuthorityRejection({
+				env: self.env,
+				event: {
+					ownerId: self.ctx.props.userId,
+					packageId: self.ctx.props.packageId,
+					callName,
+					kind,
+					visitorId: visitor?.userId ?? null,
+				},
+				waitUntil: (promise) => self.ctx.waitUntil(promise),
+			})
 		})
 	}
 
 	/** A lookup failure fails the call. Never runs as the visitor. */
-	private async loadRunsAs(): Promise<PackageAppRunsAs> {
-		try {
-			return await loadPackageAppRunsAs({
-				env: this.env,
-				scope: this.authorityScope(),
-			})
-		} catch (error) {
-			console.error(
-				JSON.stringify({
-					event: 'package_app_runs_as_lookup_failed',
-					packageId: this.ctx.props.packageId,
-					error: error instanceof Error ? error.name : 'unknown',
+	private loadRunsAs(): Effect.Effect<PackageAppRunsAs, unknown> {
+		const self = this
+		return loadPackageAppRunsAs({
+			env: self.env,
+			scope: self.authorityScope(),
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.gen(function* () {
+					const error = squashCause(cause)
+					console.error(
+						JSON.stringify({
+							event: 'package_app_runs_as_lookup_failed',
+							packageId: self.ctx.props.packageId,
+							error: error instanceof Error ? error.name : 'unknown',
+						}),
+					)
+					return yield* Effect.fail(
+						new PackageAppRunsAsUnavailableError('lookup-failed', {
+							cause: error,
+						}),
+					)
 				}),
-			)
-			throw new PackageAppRunsAsUnavailableError('lookup-failed', {
-				cause: error,
-			})
-		}
+			),
+		)
 	}
 
-	private async requireRunsAs() {
-		const runsAs = await this.loadRunsAs()
-		if (runsAs.status !== 'ready') {
-			throw new PackageAppRunsAsUnavailableError(runsAs.reason)
-		}
-		return runsAs
+	private requireRunsAs() {
+		const self = this
+		return Effect.gen(function* () {
+			const runsAs = yield* self.loadRunsAs()
+			if (runsAs.status !== 'ready') {
+				return yield* Effect.fail(
+					new PackageAppRunsAsUnavailableError(runsAs.reason),
+				)
+			}
+			return runsAs
+		})
 	}
 
 	/**
@@ -1917,45 +1954,58 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 	 * also leaves a hard-rejection row. Visitor identity and consented
 	 * visitor-data calls stay on their own paths.
 	 */
-	private async runWithAuthority<T>(input: {
+	private runWithAuthority<T>(input: {
 		callName: string
 		storageId: string | null
 		/** This request's visit ticket, as the wrapper passed it. */
 		visitTicket: string | null | undefined
-		run: (callerContext: McpCallerContext) => Promise<T>
-	}): Promise<T> {
-		const runsAs = await this.requireRunsAs()
-		const billing = (await this.requireActingVisit(input.visitTicket))?.billing
-		try {
-			return await input.run(
-				this.createRunsAsCallerContext(runsAs, input.storageId, billing),
-			)
-		} catch (error) {
-			if (error instanceof PackageAppCapabilityNotDeclaredError) {
-				await this.noteHardRejection(input.callName, input.visitTicket)
-			} else if (
-				isProfileDenial(error, runsAs.request.credential.profileId != null)
-			) {
-				await this.noteHardRejection(
-					input.callName,
-					input.visitTicket,
-					'profile_denied',
+		run: (callerContext: McpCallerContext) => Effect.Effect<T, unknown>
+	}): Effect.Effect<T, unknown> {
+		const self = this
+		return Effect.gen(function* () {
+			const runsAs = yield* self.requireRunsAs()
+			const billing = (yield* self.requireActingVisit(input.visitTicket))
+				?.billing
+			return yield* input
+				.run(self.createRunsAsCallerContext(runsAs, input.storageId, billing))
+				.pipe(
+					Effect.catchCause((cause) =>
+						Effect.gen(function* () {
+							const error = squashCause(cause)
+							if (error instanceof PackageAppCapabilityNotDeclaredError) {
+								yield* self.noteHardRejection(input.callName, input.visitTicket)
+							} else if (
+								isProfileDenial(
+									error,
+									runsAs.request.credential.profileId != null,
+								)
+							) {
+								yield* self.noteHardRejection(
+									input.callName,
+									input.visitTicket,
+									'profile_denied',
+								)
+							}
+							return yield* Effect.failCause(cause)
+						}),
+					),
 				)
-			}
-			throw error
-		}
+		})
 	}
 
-	private async requireVisit(ticket: string | null | undefined) {
-		if (typeof ticket !== 'string' || ticket === '') return null
-		const audience = this.ctx.props.visitAudience
-		if (!audience) {
-			throw new Error('Package app visit ticket is not valid.')
-		}
-		return await verifyPackageAppVisitTicket({
-			env: this.env,
-			ticket,
-			audience,
+	private requireVisit(ticket: string | null | undefined) {
+		const self = this
+		return Effect.gen(function* () {
+			if (typeof ticket !== 'string' || ticket === '') return null
+			const audience = self.ctx.props.visitAudience
+			if (!audience) {
+				throw new Error('Package app visit ticket is not valid.')
+			}
+			return yield* verifyPackageAppVisitTicket({
+				env: self.env,
+				ticket,
+				audience,
+			})
 		})
 	}
 
@@ -1965,64 +2015,73 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 	 * counts as no visit, so storage, capabilities and identity stay
 	 * anonymous (plus identity).
 	 */
-	private async requireActingVisit(ticket: string | null | undefined) {
-		const visit = await this.requireVisit(ticket)
-		return visit?.visitor && !visit.executorOnly ? visit : null
+	private requireActingVisit(ticket: string | null | undefined) {
+		const self = this
+		return Effect.gen(function* () {
+			const visit = yield* self.requireVisit(ticket)
+			return visit?.visitor && !visit.executorOnly ? visit : null
+		})
 	}
 
 	/** Who is visiting this request, from the ticket. Identity, not authority. */
-	private async visitorFor(
+	private visitorFor(
 		ticket: string | null | undefined,
-	): Promise<RuntimePackageAppVisitor | null> {
-		const visit = await this.requireActingVisit(ticket)
-		return visit?.visitor ?? null
+	): Effect.Effect<RuntimePackageAppVisitor | null, unknown> {
+		const self = this
+		return Effect.gen(function* () {
+			const visit = yield* self.requireActingVisit(ticket)
+			return visit?.visitor ?? null
+		})
 	}
 
-	private async createCallerContext(
+	private createCallerContext(
 		storageId: string | null,
 		ticket?: string | null,
 	) {
-		const visit = await this.requireActingVisit(ticket)
-		const visitor = visit?.visitor ?? null
-		const email = visit?.owner.email ?? this.ctx.props.email
-		const displayName = visit?.owner.displayName ?? this.ctx.props.displayName
-		const orgSlug = visit?.owner.orgSlug ?? this.ctx.props.orgSlug
-		const callerContext = createMcpCallerContext({
-			baseUrl: this.ctx.props.baseUrl,
-			executionOrigin: 'background',
-			user: visitor
-				? {
-						userId: visitor.userId,
-						email,
-						username: visitor.username,
-						displayName,
-					}
-				: null,
-			orgBinding: visitor
-				? {
-						org: { id: this.ctx.props.userId, slug: orgSlug },
-						role: visitor.role,
-					}
-				: undefined,
-			...(visit && 'credentialProfileId' in visit && visit.credentialProfileId
-				? {
-						profileId: visit.credentialProfileId,
-						profileChain: visit.credentialProfileChain ?? null,
-						profileOrgId: visit.credentialProfileOrgId ?? null,
-					}
-				: {}),
-			...(visit && 'credentialScopes' in visit && visit.credentialScopes
-				? { scopes: visit.credentialScopes }
-				: {}),
-			storageContext: {
-				sessionId: null,
-				appId: this.ctx.props.packageId,
-				packageId: this.ctx.props.packageId,
-				storageId,
-			},
-			source: { kind: 'package-app' },
+		const self = this
+		return Effect.gen(function* () {
+			const visit = yield* self.requireActingVisit(ticket)
+			const visitor = visit?.visitor ?? null
+			const email = visit?.owner.email ?? self.ctx.props.email
+			const displayName = visit?.owner.displayName ?? self.ctx.props.displayName
+			const orgSlug = visit?.owner.orgSlug ?? self.ctx.props.orgSlug
+			const callerContext = createMcpCallerContext({
+				baseUrl: self.ctx.props.baseUrl,
+				executionOrigin: 'background',
+				user: visitor
+					? {
+							userId: visitor.userId,
+							email,
+							username: visitor.username,
+							displayName,
+						}
+					: null,
+				orgBinding: visitor
+					? {
+							org: { id: self.ctx.props.userId, slug: orgSlug },
+							role: visitor.role,
+						}
+					: undefined,
+				...(visit && 'credentialProfileId' in visit && visit.credentialProfileId
+					? {
+							profileId: visit.credentialProfileId,
+							profileChain: visit.credentialProfileChain ?? null,
+							profileOrgId: visit.credentialProfileOrgId ?? null,
+						}
+					: {}),
+				...(visit && 'credentialScopes' in visit && visit.credentialScopes
+					? { scopes: visit.credentialScopes }
+					: {}),
+				storageContext: {
+					sessionId: null,
+					appId: self.ctx.props.packageId,
+					packageId: self.ctx.props.packageId,
+					storageId,
+				},
+				source: { kind: 'package-app' },
+			})
+			return withRequestBilling(callerContext, visit?.billing)
 		})
-		return withRequestBilling(callerContext, visit?.billing)
 	}
 
 	/**
@@ -2056,18 +2115,23 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 	private readonly storageBytesEntitlementCache =
 		createStorageBytesEntitlementRunCache()
 
-	private async writeStorageAllowed<T>(
+	private writeStorageAllowed<T>(
 		input: { storageId: string } & Pick<
 			Parameters<typeof writeStorageWithinEntitlement<T>>[0],
 			'method' | 'write' | 'legacyRequested' | 'legacyWrite'
 		>,
 	) {
-		return await writeStorageWithinEntitlement<T>({
-			env: this.env,
-			userId: this.ctx.props.userId,
-			email: this.ctx.props.email,
-			cache: this.storageBytesEntitlementCache,
-			...input,
+		const self = this
+		return Effect.gen(function* () {
+			return yield* legacy('writeStorageWithinEntitlement', () =>
+				writeStorageWithinEntitlement<T>({
+					env: self.env,
+					userId: self.ctx.props.userId,
+					email: self.ctx.props.email,
+					cache: self.storageBytesEntitlementCache,
+					...input,
+				}),
+			)
 		})
 	}
 
@@ -2165,91 +2229,111 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		})
 	}
 
-	async packageRuntimeRunStart(input: {
+	packageRuntimeRunStart(input: {
 		surface: 'app_fetch' | 'app_realtime'
 		name?: string | null
 		sessionId?: string | null
 		metadata?: Record<string, unknown> | null
 		visitTicket?: string | null
 	}): Promise<RunRecordHandle | null> {
-		const callerContext = await this.createCallerContext(
-			null,
-			input.visitTicket,
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				const callerContext = yield* self.createCallerContext(
+					null,
+					input.visitTicket,
+				)
+				return beginRunRecord({
+					env: self.env,
+					userId: self.ctx.props.userId,
+					request: callerContext.request,
+					context: {
+						packageId: self.ctx.props.packageId,
+						kodyId: self.ctx.props.kodyId,
+						sourceId: self.ctx.props.sourceId,
+						publishedCommit: self.ctx.props.publishedCommit,
+						surface: input.surface,
+						name: input.name,
+						sessionId: input.sessionId,
+						metadata: input.metadata,
+					},
+					waitUntil: (promise) => {
+						self.ctx.waitUntil(promise)
+					},
+				})
+			}),
 		)
-		return beginRunRecord({
-			env: this.env,
-			userId: this.ctx.props.userId,
-			request: callerContext.request,
-			context: {
-				packageId: this.ctx.props.packageId,
-				kodyId: this.ctx.props.kodyId,
-				sourceId: this.ctx.props.sourceId,
-				publishedCommit: this.ctx.props.publishedCommit,
-				surface: input.surface,
-				name: input.name,
-				sessionId: input.sessionId,
-				metadata: input.metadata,
-			},
-			waitUntil: (promise) => {
-				this.ctx.waitUntil(promise)
-			},
-		})
 	}
 
-	async packageRuntimeRunFinish(input: {
+	packageRuntimeRunFinish(input: {
 		run: RunRecordHandle | null
 		status: RunTerminalStatus
 		error?: unknown
 		logs?: Array<RunRecordLogInput>
 		metadata?: Record<string, unknown>
 	}) {
-		const logs = redactRunRecordLogs(input.logs, this.secretRedactor)
-		const error = redactRunRecordError(input.error, this.secretRedactor)
-		const handle =
-			input.run && input.metadata
-				? {
-						...input.run,
-						context: {
-							...input.run.context,
-							metadata: {
-								...input.run.context.metadata,
-								...input.metadata,
-							},
-						},
-					}
-				: input.run
-		const finishPromise = finishRunRecord({
-			env: this.env,
-			handle,
-			status: input.status,
-			error,
-			logs,
-		}).catch((finishError: unknown) => {
-			console.warn('package-app-run-record-finish-failed', finishError)
-		})
-		this.ctx.waitUntil(finishPromise)
-		return { ok: true }
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				const logs = redactRunRecordLogs(input.logs, self.secretRedactor)
+				const error = redactRunRecordError(input.error, self.secretRedactor)
+				const handle =
+					input.run && input.metadata
+						? {
+								...input.run,
+								context: {
+									...input.run.context,
+									metadata: {
+										...input.run.context.metadata,
+										...input.metadata,
+									},
+								},
+							}
+						: input.run
+				const finishPromise = finishRunRecord({
+					env: self.env,
+					handle,
+					status: input.status,
+					error,
+					logs,
+				}).catch((finishError: unknown) => {
+					console.warn('package-app-run-record-finish-failed', finishError)
+				})
+				self.ctx.waitUntil(finishPromise)
+				return { ok: true }
+			}),
+		)
 	}
 
-	async listMcpServerNames(): Promise<Array<string>> {
-		try {
-			const refs = await listVisibleEnabledMcpServerRefsCached({
-				env: this.env,
-				userId: this.ctx.props.userId,
-				packageId: this.ctx.props.packageId,
-			})
-			return refs.map((ref) => ref.name)
-		} catch {
-			return []
-		}
+	listMcpServerNames(): Promise<Array<string>> {
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				return yield* legacy('listVisibleEnabledMcpServerRefsCached', () =>
+					listVisibleEnabledMcpServerRefsCached({
+						env: self.env,
+						userId: self.ctx.props.userId,
+						packageId: self.ctx.props.packageId,
+					}),
+				).pipe(
+					Effect.map((refs) => refs.map((ref) => ref.name)),
+					Effect.catchCause(() => Effect.succeed([] as Array<string>)),
+				)
+			}),
+		)
 	}
 
-	async callCapability(input: {
+	callCapability(input: {
 		name: string
 		args?: unknown
 		visitTicket?: string | null
 	}) {
-		return await this.callCapabilityAs(null, input, input.visitTicket)
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				return yield* self.callCapabilityAs(null, input, input.visitTicket)
+			}),
+		)
 	}
 
 	/**
@@ -2258,7 +2342,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 	 * must be in the run grant set. Package code reaching `env.KODY_RUNTIME`
 	 * cannot present the capability, so it can only act as the run package.
 	 */
-	async packageBoundCall(input: {
+	packageBoundCall(input: {
 		token: string
 		packageId: string
 		op:
@@ -2273,113 +2357,126 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		alias?: string
 		visitTicket?: string | null
 	}) {
-		const packageId = await this.assertPackageBindingCapability(
-			input?.token,
-			input?.packageId,
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				const packageId = yield* self.assertPackageBindingCapability(
+					input?.token,
+					input?.packageId,
+				)
+				const visitTicket = input.visitTicket
+				switch (input.op) {
+					case 'capability':
+						return yield* self.callCapabilityAs(
+							packageId,
+							{
+								name: String(input.name ?? ''),
+								args: input.args,
+							},
+							visitTicket,
+						)
+					case 'packageSecretGet':
+						return yield* self.packageSecretGetAs(
+							packageId,
+							String(input.alias ?? ''),
+							visitTicket,
+						)
+					case 'packageSecretHas':
+						return yield* self.packageSecretHasAs(
+							packageId,
+							String(input.alias ?? ''),
+							visitTicket,
+						)
+					case 'packageStorage':
+						return yield* self.packageStorageCallAs(
+							packageId,
+							String(input.name ?? ''),
+							input.args,
+							visitTicket,
+						)
+					case 'packageEvent':
+						return yield* self.packageEventDispatchAs(
+							packageId,
+							input.args,
+							visitTicket,
+						)
+					case 'credentialClient':
+						return yield* self.credentialClientCallAs(
+							packageId,
+							{
+								name: String(input.name ?? ''),
+								args: input.args,
+							},
+							visitTicket,
+						)
+					default:
+						throw new Error('Unknown package binding operation.')
+				}
+			}),
 		)
-		const visitTicket = input.visitTicket
-		switch (input.op) {
-			case 'capability':
-				return await this.callCapabilityAs(
-					packageId,
-					{
-						name: String(input.name ?? ''),
-						args: input.args,
-					},
-					visitTicket,
-				)
-			case 'packageSecretGet':
-				return await this.packageSecretGetAs(
-					packageId,
-					String(input.alias ?? ''),
-					visitTicket,
-				)
-			case 'packageSecretHas':
-				return await this.packageSecretHasAs(
-					packageId,
-					String(input.alias ?? ''),
-					visitTicket,
-				)
-			case 'packageStorage':
-				return await this.packageStorageCallAs(
-					packageId,
-					String(input.name ?? ''),
-					input.args,
-					visitTicket,
-				)
-			case 'packageEvent':
-				return await this.packageEventDispatchAs(
-					packageId,
-					input.args,
-					visitTicket,
-				)
-			case 'credentialClient':
-				return await this.credentialClientCallAs(
-					packageId,
-					{
-						name: String(input.name ?? ''),
-						args: input.args,
-					},
-					visitTicket,
-				)
-			default:
-				throw new Error('Unknown package binding operation.')
-		}
 	}
 
-	async packageBoundFetch(
+	packageBoundFetch(
 		token: string,
 		packageId: string,
 		request: Request,
 		visitTicket?: string | null,
 		changedIntrinsics?: unknown,
 	) {
-		const boundPackageId = await this.assertPackageBindingCapability(
-			token,
-			packageId,
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				const boundPackageId = yield* self.assertPackageBindingCapability(
+					token,
+					packageId,
+				)
+				const gatewayProps = self.ctx.props.gatewayProps
+				if (!gatewayProps || !workerExports?.KodyFetchGateway) {
+					return yield* legacy('fetch', () => fetch(request))
+				}
+				const visit = yield* self.requireVisit(visitTicket)
+				const forwarded =
+					typeof visitTicket === 'string'
+						? withPackageAppVisitTicket(request, visitTicket)
+						: request
+				return workerExports
+					.KodyFetchGateway({
+						props: {
+							...gatewayProps,
+							boundPackageId,
+							request: visit
+								? ((yield* self.createCallerContext(null, visitTicket))
+										.request ?? null)
+								: null,
+							credentialClientBinding: self.credentialBindingFor(visit),
+							changedIntrinsics:
+								normalizeChangedIntrinsicNames(changedIntrinsics),
+						},
+					})
+					.fetch(forwarded)
+			}),
 		)
-		const gatewayProps = this.ctx.props.gatewayProps
-		if (!gatewayProps || !workerExports?.KodyFetchGateway) {
-			return await fetch(request)
-		}
-		const visit = await this.requireVisit(visitTicket)
-		const forwarded =
-			typeof visitTicket === 'string'
-				? withPackageAppVisitTicket(request, visitTicket)
-				: request
-		return await workerExports
-			.KodyFetchGateway({
-				props: {
-					...gatewayProps,
-					boundPackageId,
-					request: visit
-						? ((await this.createCallerContext(null, visitTicket)).request ??
-							null)
-						: null,
-					credentialClientBinding: this.credentialBindingFor(visit),
-					changedIntrinsics: normalizeChangedIntrinsicNames(changedIntrinsics),
-				},
-			})
-			.fetch(forwarded)
 	}
 
-	private async assertPackageBindingCapability(
-		token: unknown,
-		packageId: unknown,
-	) {
-		const expected = this.ctx.props.packageBindingToken
-		if (
-			typeof token !== 'string' ||
-			!expected ||
-			!(await timingSafeEqualString(token, expected))
-		) {
-			throw new Error('Package binding capability is invalid.')
-		}
-		const normalized = typeof packageId === 'string' ? packageId.trim() : ''
-		if (!normalized) {
-			throw new Error('Package binding requires a package id.')
-		}
-		return this.assertPackageStorageGranted(normalized)
+	private assertPackageBindingCapability(token: unknown, packageId: unknown) {
+		const self = this
+		return Effect.gen(function* () {
+			const expected = self.ctx.props.packageBindingToken
+			if (
+				typeof token !== 'string' ||
+				!expected ||
+				!(yield* legacy('timingSafeEqualString', () =>
+					timingSafeEqualString(token, expected),
+				))
+			) {
+				throw new Error('Package binding capability is invalid.')
+			}
+			const normalized = typeof packageId === 'string' ? packageId.trim() : ''
+			if (!normalized) {
+				throw new Error('Package binding requires a package id.')
+			}
+			return self.assertPackageStorageGranted(normalized)
+		})
 	}
 
 	/**
@@ -2399,56 +2496,65 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		})
 	}
 
-	private async callCapabilityAs(
+	private callCapabilityAs(
 		boundPackageId: string | null,
 		input: { name: string; args?: unknown },
 		visitTicket?: string | null,
 	) {
-		const name = input.name.trim()
-		// Discard any caller-supplied authority field (GHSA-5fv3).
-		const { args } = takeSecretAuthorityFromCapabilityArgs([input.args ?? {}])
-		const capabilityArgs = (args[0] ?? {}) as Record<string, unknown>
-		if (name === packageAppIdentityCapabilityName) {
-			return await this.visitorIdentityAnswer(
-				boundPackageId,
-				capabilityArgs,
+		const self = this
+		return Effect.gen(function* () {
+			const name = input.name.trim()
+			// Discard any caller-supplied authority field (GHSA-5fv3).
+			const { args } = takeSecretAuthorityFromCapabilityArgs([input.args ?? {}])
+			const capabilityArgs = (args[0] ?? {}) as Record<string, unknown>
+			if (name === packageAppIdentityCapabilityName) {
+				return yield* self.visitorIdentityAnswer(
+					boundPackageId,
+					capabilityArgs,
+					visitTicket,
+				)
+			}
+			if (name === packageAppVisitorNeedCallName) {
+				return yield* self.callVisitorNeed(
+					boundPackageId,
+					capabilityArgs,
+					visitTicket,
+				)
+			}
+			if (name === INTEGRATION_RUNTIME_CONFIG_TOOL_NAME) {
+				return yield* self.integrationRuntimeConfig(capabilityArgs, visitTicket)
+			}
+			// Host functions, not capabilities: no declaration needed, and they
+			// stay scoped to the app package even when an import calls them.
+			if (name === 'appRateLimit')
+				return yield* legacy('appRateLimit', () =>
+					self.appRateLimit(capabilityArgs),
+				)
+			if (name === 'appSpendGet')
+				return yield* legacy('appSpendGet', () => self.appSpendGet())
+			if (name === 'appPublisherGet')
+				return yield* legacy('appPublisherGet', () => self.appPublisherGet())
+			const declared = new Set([
+				...(self.ctx.props.declaredCapabilities ?? []),
+				...(self.ctx.props.capabilityAllowance ?? []),
+			])
+			return yield* self.runWithAuthority({
+				callName: name,
+				storageId: null,
 				visitTicket,
-			)
-		}
-		if (name === packageAppVisitorNeedCallName) {
-			return await this.callVisitorNeed(
-				boundPackageId,
-				capabilityArgs,
-				visitTicket,
-			)
-		}
-		if (name === INTEGRATION_RUNTIME_CONFIG_TOOL_NAME) {
-			return await this.integrationRuntimeConfig(capabilityArgs, visitTicket)
-		}
-		// Host functions, not capabilities: no declaration needed, and they
-		// stay scoped to the app package even when an import calls them.
-		if (name === 'appRateLimit') return await this.appRateLimit(capabilityArgs)
-		if (name === 'appSpendGet') return await this.appSpendGet()
-		if (name === 'appPublisherGet') return await this.appPublisherGet()
-		const declared = new Set([
-			...(this.ctx.props.declaredCapabilities ?? []),
-			...(this.ctx.props.capabilityAllowance ?? []),
-		])
-		return await this.runWithAuthority({
-			callName: name,
-			storageId: null,
-			visitTicket,
-			run: async (callerContext) => {
-				if (!declared.has(name)) {
-					throw this.capabilityNotDeclared(name, boundPackageId)
-				}
-				return await this.invokeCapability(boundPackageId, callerContext, {
-					name,
-					args: capabilityArgs,
-					unavailable: (missing) =>
-						new PackageAppCapabilityUnavailableError(missing),
-				})
-			},
+				run: (callerContext) =>
+					Effect.gen(function* () {
+						if (!declared.has(name)) {
+							throw self.capabilityNotDeclared(name, boundPackageId)
+						}
+						return yield* self.invokeCapability(boundPackageId, callerContext, {
+							name,
+							args: capabilityArgs,
+							unavailable: (missing) =>
+								new PackageAppCapabilityUnavailableError(missing),
+						})
+					}),
+			})
 		})
 	}
 
@@ -2457,37 +2563,49 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 	 * through this host-side helper. It is internal, not a capability, so it
 	 * needs no `kody.app.capabilities` entry.
 	 */
-	private async integrationRuntimeConfig(
+	private integrationRuntimeConfig(
 		args: Record<string, unknown>,
 		visitTicket: string | null | undefined,
 	) {
-		return await this.runWithAuthority({
-			callName: INTEGRATION_RUNTIME_CONFIG_TOOL_NAME,
-			storageId: null,
-			visitTicket,
-			run: async (callerContext) => {
-				const { capabilityMap } = await getCapabilityRegistryForContext({
-					env: this.env,
-					callerContext,
-				})
-				const integrationGet = capabilityMap.integrationGet
-				if (!integrationGet) {
-					throw new Error('Integration config is not available to this app.')
-				}
-				return await readIntegrationRuntimeConfig({
-					env: this.env,
-					callerContext,
-					integrationGet,
-					packageStamp: attestedPackageStampFromCaller({
-						storageContext: callerContext.storageContext,
-					}).packageStamp,
-					args,
-				})
-			},
+		const self = this
+		return Effect.gen(function* () {
+			return yield* self.runWithAuthority({
+				callName: INTEGRATION_RUNTIME_CONFIG_TOOL_NAME,
+				storageId: null,
+				visitTicket,
+				run: (callerContext) =>
+					Effect.gen(function* () {
+						const { capabilityMap } = yield* legacy(
+							'getCapabilityRegistryForContext',
+							() =>
+								getCapabilityRegistryForContext({
+									env: self.env,
+									callerContext,
+								}),
+						)
+						const integrationGet = capabilityMap.integrationGet
+						if (!integrationGet) {
+							throw new Error(
+								'Integration config is not available to this app.',
+							)
+						}
+						return yield* legacy('readIntegrationRuntimeConfig', () =>
+							readIntegrationRuntimeConfig({
+								env: self.env,
+								callerContext,
+								integrationGet,
+								packageStamp: attestedPackageStampFromCaller({
+									storageContext: callerContext.storageContext,
+								}).packageStamp,
+								args,
+							}),
+						)
+					}),
+			})
 		})
 	}
 
-	private async invokeCapability(
+	private invokeCapability(
 		boundPackageId: string | null,
 		callerContext: McpCallerContext,
 		input: {
@@ -2496,33 +2614,42 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			unavailable?: (name: string) => Error
 		},
 	) {
-		const { capabilityMap } = await getCapabilityRegistryForContext({
-			env: this.env,
-			callerContext,
-		})
-		const capability = capabilityMap[input.name]
-		if (!capability) {
-			throw (
-				input.unavailable?.(input.name) ??
-				new Error(`Package app capability "${input.name}" is not available.`)
+		const self = this
+		return Effect.gen(function* () {
+			const { capabilityMap } = yield* legacy(
+				'getCapabilityRegistryForContext',
+				() =>
+					getCapabilityRegistryForContext({
+						env: self.env,
+						callerContext,
+					}),
 			)
-		}
-		const invoke = () =>
-			capability.handler(input.args, { env: this.env, callerContext })
-		const grantedPackageIds = new Set(this.ctx.props.packageStorageGrantIds)
-		return await runAsSandboxCall(
-			boundPackageId?.trim()
-				? null
-				: {
-						surface: 'app',
-						pattern: 'shared_capability',
-						loadedPackageIds: [...grantedPackageIds],
-					},
-			() =>
-				runWithSecretAuthorityScope(grantedPackageIds, () =>
-					runWithCurrentSecretAuthority(boundPackageId, invoke),
+			const capability = capabilityMap[input.name]
+			if (!capability) {
+				throw (
+					input.unavailable?.(input.name) ??
+					new Error(`Package app capability "${input.name}" is not available.`)
+				)
+			}
+			const invoke = () =>
+				capability.handler(input.args, { env: self.env, callerContext })
+			const grantedPackageIds = new Set(self.ctx.props.packageStorageGrantIds)
+			return yield* legacy('runAsSandboxCall', () =>
+				runAsSandboxCall(
+					boundPackageId?.trim()
+						? null
+						: {
+								surface: 'app',
+								pattern: 'shared_capability',
+								loadedPackageIds: [...grantedPackageIds],
+							},
+					() =>
+						runWithSecretAuthorityScope(grantedPackageIds, () =>
+							runWithCurrentSecretAuthority(boundPackageId, invoke),
+						),
 				),
-		)
+			)
+		})
 	}
 
 	/**
@@ -2533,58 +2660,67 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 	 * consent scope) or the app belongs to their own personal org. Otherwise
 	 * it is empty. The publisher's identity is `kody.appPublisherGet()`.
 	 */
-	private async visitorIdentityAnswer(
+	private visitorIdentityAnswer(
 		boundPackageId: string | null,
 		args: Record<string, unknown>,
 		visitTicket: string | null | undefined,
 	) {
-		const visit = await this.requireVisit(visitTicket)
-		if (visit?.executorOnly) {
-			// An outside-org visitor gets the identity-only answer, never more.
-			return {
-				user_id: visit.visitor.userId,
-				username: visit.visitor.username,
-				email: '',
-				display_name: visit.visitor.username,
-				org: { slug: this.ctx.props.orgSlug ?? '' },
-				profile: visit.visitor.profile
-					? { id: visit.visitor.profile.id, name: visit.visitor.profile.name }
-					: null,
-				scopes: [...visit.scopes],
+		const self = this
+		return Effect.gen(function* () {
+			const visit = yield* self.requireVisit(visitTicket)
+			if (visit?.executorOnly) {
+				// An outside-org visitor gets the identity-only answer, never more.
+				return {
+					user_id: visit.visitor.userId,
+					username: visit.visitor.username,
+					email: '',
+					display_name: visit.visitor.username,
+					org: { slug: self.ctx.props.orgSlug ?? '' },
+					profile: visit.visitor.profile
+						? { id: visit.visitor.profile.id, name: visit.visitor.profile.name }
+						: null,
+					scopes: [...visit.scopes],
+				}
 			}
-		}
-		const visitor = visit?.visitor ?? null
-		const base = (await this.invokeCapability(
-			boundPackageId,
-			await this.createCallerContext(null, visitTicket),
-			{ name: packageAppIdentityCapabilityName, args },
-		)) as Record<string, unknown>
-		if (!visitor) return base
-		const person = await loadPackageAppVisitorPerson(this.env.APP_DB, visitor)
-		const ownApp = person?.personalOrgId === this.ctx.props.userId
-		const shared =
-			ownApp ||
-			Boolean(
-				person?.email &&
-				(await this.findVisitorGrant(visitor)
-					.then((grant) => grant && scopesIncludeEmail(grant.scopes))
-					.catch(() => false)),
+			const visitor = visit?.visitor ?? null
+			const base = (yield* self.invokeCapability(
+				boundPackageId,
+				yield* self.createCallerContext(null, visitTicket),
+				{ name: packageAppIdentityCapabilityName, args },
+			)) as Record<string, unknown>
+			if (!visitor) return base
+			const person = yield* loadPackageAppVisitorPerson(
+				self.env.APP_DB,
+				visitor,
 			)
-		return {
-			...base,
-			user_id: visitor.userId,
-			username: visitor.username,
-			email: shared ? (person?.email ?? '') : '',
-			display_name: person?.displayName ?? visitor.username,
-			role: visitor.role,
-			profile: visitor.profile
-				? { id: visitor.profile.id, name: visitor.profile.name }
-				: null,
-		}
+			const ownApp = person?.personalOrgId === self.ctx.props.userId
+			const shared =
+				ownApp ||
+				Boolean(
+					person?.email &&
+					(yield* self.findVisitorGrant(visitor).pipe(
+						Effect.map((grant) =>
+							Boolean(grant && scopesIncludeEmail(grant.scopes)),
+						),
+						Effect.catchCause(() => Effect.succeed(false)),
+					)),
+				)
+			return {
+				...base,
+				user_id: visitor.userId,
+				username: visitor.username,
+				email: shared ? (person?.email ?? '') : '',
+				display_name: person?.displayName ?? visitor.username,
+				role: visitor.role,
+				profile: visitor.profile
+					? { id: visitor.profile.id, name: visitor.profile.name }
+					: null,
+			}
+		})
 	}
 
 	/** The app's runs-as person (the publisher unless an Owner chose someone). */
-	async appPublisherGet(): Promise<{
+	appPublisherGet(): Promise<{
 		user_id: string
 		username: string
 		email: string
@@ -2592,28 +2728,38 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		org: { slug: string }
 		source: PackageAppRunsAsSource
 	}> {
-		const runsAs = await this.loadRunsAs()
-		if (runsAs.status !== 'ready') {
-			throw new PackageAppRunsAsUnavailableError(runsAs.reason)
-		}
-		return {
-			user_id: runsAs.personId,
-			username: runsAs.username,
-			email: runsAs.email,
-			display_name: runsAs.displayName,
-			org: { slug: this.ctx.props.orgSlug ?? '' },
-			source: runsAs.source,
-		}
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				const runsAs = yield* self.loadRunsAs()
+				if (runsAs.status !== 'ready') {
+					throw new PackageAppRunsAsUnavailableError(runsAs.reason)
+				}
+				return {
+					user_id: runsAs.personId,
+					username: runsAs.username,
+					email: runsAs.email,
+					display_name: runsAs.displayName,
+					org: { slug: self.ctx.props.orgSlug ?? '' },
+					source: runsAs.source,
+				}
+			}),
+		)
 	}
 
-	private async findVisitorGrant(visitor: RuntimePackageAppVisitor) {
-		const { orgSlug, kodyId } = this.ctx.props
-		if (!orgSlug) return null
-		return await findLivePackageAppOauthGrant({
-			db: this.env.APP_DB,
-			personId: visitor.userId,
-			orgUsername: orgSlug.toLowerCase(),
-			kodyId,
+	private findVisitorGrant(visitor: RuntimePackageAppVisitor) {
+		const self = this
+		return Effect.gen(function* () {
+			const { orgSlug, kodyId } = self.ctx.props
+			if (!orgSlug) return null
+			return yield* legacy('findLivePackageAppOauthGrant', () =>
+				findLivePackageAppOauthGrant({
+					db: self.env.APP_DB,
+					personId: visitor.userId,
+					orgUsername: orgSlug.toLowerCase(),
+					kodyId,
+				}),
+			)
 		})
 	}
 
@@ -2623,44 +2769,47 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 	 * grant that covers the need's scope, checked on every call. Any failure
 	 * is an error; it never falls back to the runs-as person.
 	 */
-	private async callVisitorNeed(
+	private callVisitorNeed(
 		boundPackageId: string | null,
 		args: Record<string, unknown>,
 		visitTicket: string | null | undefined,
 	) {
-		const key = typeof args.need === 'string' ? args.need.trim() : ''
-		const need = Object.hasOwn(this.ctx.props.visitorNeeds, key)
-			? this.ctx.props.visitorNeeds[key]
-			: undefined
-		if (!need) {
-			throw new PackageAppVisitorConsentError(
-				`"${key}" is not a visitor need this app declares in kody.app.visitorNeeds.`,
-			)
-		}
-		if (need.credential) {
-			await this.assertVisitorCredentialIsExecutorSupplied(
-				need.credential,
+		const self = this
+		return Effect.gen(function* () {
+			const key = typeof args.need === 'string' ? args.need.trim() : ''
+			const need = Object.hasOwn(self.ctx.props.visitorNeeds, key)
+				? self.ctx.props.visitorNeeds[key]
+				: undefined
+			if (!need) {
+				throw new PackageAppVisitorConsentError(
+					`"${key}" is not a visitor need this app declares in kody.app.visitorNeeds.`,
+				)
+			}
+			if (need.credential) {
+				yield* self.assertVisitorCredentialIsExecutorSupplied(
+					need.credential,
+					visitTicket,
+				)
+			}
+			if (!need.capability) {
+				throw new PackageAppVisitorConsentError(
+					`Visitor need "${key}" is a credential need. Open it with credential.visitor("${key}").`,
+				)
+			}
+			const visitorContext = yield* self.visitorConsentCallerContext(
+				key,
 				visitTicket,
 			)
-		}
-		if (!need.capability) {
-			throw new PackageAppVisitorConsentError(
-				`Visitor need "${key}" is a credential need. Open it with credential.visitor("${key}").`,
-			)
-		}
-		const visitorContext = await this.visitorConsentCallerContext(
-			key,
-			visitTicket,
-		)
-		const needArgs =
-			args.args !== null &&
-			typeof args.args === 'object' &&
-			!Array.isArray(args.args)
-				? (args.args as Record<string, unknown>)
-				: {}
-		return await this.invokeCapability(boundPackageId, visitorContext, {
-			name: need.capability,
-			args: needArgs,
+			const needArgs =
+				args.args !== null &&
+				typeof args.args === 'object' &&
+				!Array.isArray(args.args)
+					? (args.args as Record<string, unknown>)
+					: {}
+			return yield* self.invokeCapability(boundPackageId, visitorContext, {
+				name: need.capability,
+				args: needArgs,
+			})
 		})
 	}
 
@@ -2668,70 +2817,84 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 	 * The visitor, acting on their own data for one consented need. The grant
 	 * is read live on every call so a revoke takes effect on the next one.
 	 */
-	private async visitorConsentCallerContext(
+	private visitorConsentCallerContext(
 		needKey: string,
 		visitTicket: string | null | undefined,
 		options: { executorNeed?: boolean } = {},
 	) {
-		const visitor = options.executorNeed
-			? ((await this.requireVisit(visitTicket))?.visitor ?? null)
-			: await this.visitorFor(visitTicket)
-		if (!visitor) {
-			throw new PackageAppVisitorConsentError(
-				'This needs a visitor signed in with Kody. Anonymous visitors cannot share their own data.',
-			)
-		}
-		const consents = await packageAppVisitorConsents({
-			db: this.env.APP_DB,
-			visitorPersonId: visitor.userId,
-			grantScope: this.grantScope(),
-			needKey,
-			waitUntil: (promise) => this.ctx.waitUntil(promise),
+		const self = this
+		return Effect.gen(function* () {
+			const visitor = options.executorNeed
+				? ((yield* self.requireVisit(visitTicket))?.visitor ?? null)
+				: yield* self.visitorFor(visitTicket)
+			if (!visitor) {
+				throw new PackageAppVisitorConsentError(
+					'This needs a visitor signed in with Kody. Anonymous visitors cannot share their own data.',
+				)
+			}
+			const consents = yield* packageAppVisitorConsents({
+				db: self.env.APP_DB,
+				visitorPersonId: visitor.userId,
+				grantScope: self.grantScope(),
+				needKey,
+				waitUntil: (promise) => self.ctx.waitUntil(promise),
+			})
+			if (!consents) {
+				throw new PackageAppVisitorConsentError(
+					`The visitor has not allowed this app to use "${needKey}". Ask them to sign in with Kody and allow it.`,
+				)
+			}
+			return yield* self.createCallerContext(null, visitTicket)
 		})
-		if (!consents) {
-			throw new PackageAppVisitorConsentError(
-				`The visitor has not allowed this app to use "${needKey}". Ask them to sign in with Kody and allow it.`,
-			)
-		}
-		return await this.createCallerContext(null, visitTicket)
 	}
 
 	/** Facet storage meters to the visit's billed org (ADR 0095). */
-	private async facetBilledOrgId(visitTicket?: string | null) {
-		return (await this.requireActingVisit(visitTicket))?.billing?.orgId
-	}
-
-	async storageGet(input: AppStorageInput & { key: string }) {
-		const storageId = this.assertAppOwnedStorageId(input.storageId)
-		return await this.getStorageRunner(
-			storageId,
-			undefined,
-			await this.facetBilledOrgId(input.visitTicket),
-		).getValue({
-			key: input.key,
+	private facetBilledOrgId(visitTicket?: string | null) {
+		const self = this
+		return Effect.gen(function* () {
+			return (yield* self.requireActingVisit(visitTicket))?.billing?.orgId
 		})
 	}
 
-	async storageList(
+	storageGet(input: AppStorageInput & { key: string }) {
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				const storageId = self.assertAppOwnedStorageId(input.storageId)
+				const billedOrgId = yield* self.facetBilledOrgId(input.visitTicket)
+				return yield* legacy('getStorageRunner', () =>
+					self.getStorageRunner(storageId, undefined, billedOrgId).getValue({
+						key: input.key,
+					}),
+				)
+			}),
+		)
+	}
+
+	storageList(
 		input: AppStorageInput & {
 			prefix?: string | null
 			pageSize?: number
 			startAfter?: string | null
 		},
 	) {
-		const storageId = this.assertAppOwnedStorageId(input.storageId)
-		return await this.getStorageRunner(
-			storageId,
-			undefined,
-			await this.facetBilledOrgId(input.visitTicket),
-		).listValues({
-			prefix: input.prefix,
-			pageSize: input.pageSize,
-			startAfter: input.startAfter,
-		})
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				const storageId = self.assertAppOwnedStorageId(input.storageId)
+				const billedOrgId = yield* self.facetBilledOrgId(input.visitTicket)
+				return yield* legacy('getStorageRunner', () =>
+					self.getStorageRunner(storageId, undefined, billedOrgId).listValues({
+						prefix: input.prefix,
+						pageSize: input.pageSize,
+						startAfter: input.startAfter,
+					}),
+				)
+			}),
+		)
 	}
 
-	private async sqlQueryWithEntitlement(input: {
+	private sqlQueryWithEntitlement(input: {
 		storageId: string
 		query: string
 		params?: Array<unknown>
@@ -2740,45 +2903,50 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		packageAppVisitorProfileId?: string
 		billedOrgId?: OwnerId
 	}) {
-		// package app bridges always mark packageStorage SQL writable, so skip
-		// the all-bucket fan-out for pure reads and idempotent DDL.
-		const runner = this.getStorageRunner(
-			input.storageId,
-			input.packageAppVisitorUserId,
-			input.billedOrgId,
-			input.packageAppVisitorProfileId,
-		)
-		if (input.writable && storageSqlNeedsWriteEntitlement(input.query)) {
-			return await this.writeStorageAllowed({
-				storageId: input.storageId,
-				method: 'sqlQueryWithinLimit',
-				write: (maxDatabaseBytes) =>
-					runner.sqlQueryWithinLimit({
-						query: input.query,
-						params: input.params,
-						maxDatabaseBytes,
-					}),
-				legacyRequested: () =>
-					estimateEntitlementStorageSqlWriteBytes({
-						query: input.query,
-						params: input.params,
-					}),
-				legacyWrite: () =>
-					runner.sqlQuery({
-						query: input.query,
-						params: input.params,
-						writable: input.writable,
-					}),
-			})
-		}
-		return await runner.sqlQuery({
-			query: input.query,
-			params: input.params,
-			writable: input.writable,
+		const self = this
+		return Effect.gen(function* () {
+			// package app bridges always mark packageStorage SQL writable, so skip
+			// the all-bucket fan-out for pure reads and idempotent DDL.
+			const runner = self.getStorageRunner(
+				input.storageId,
+				input.packageAppVisitorUserId,
+				input.billedOrgId,
+				input.packageAppVisitorProfileId,
+			)
+			if (input.writable && storageSqlNeedsWriteEntitlement(input.query)) {
+				return yield* self.writeStorageAllowed({
+					storageId: input.storageId,
+					method: 'sqlQueryWithinLimit',
+					write: (maxDatabaseBytes) =>
+						runner.sqlQueryWithinLimit({
+							query: input.query,
+							params: input.params,
+							maxDatabaseBytes,
+						}),
+					legacyRequested: () =>
+						estimateEntitlementStorageSqlWriteBytes({
+							query: input.query,
+							params: input.params,
+						}),
+					legacyWrite: () =>
+						runner.sqlQuery({
+							query: input.query,
+							params: input.params,
+							writable: input.writable,
+						}),
+				})
+			}
+			return yield* legacy('runner.sqlQuery', () =>
+				runner.sqlQuery({
+					query: input.query,
+					params: input.params,
+					writable: input.writable,
+				}),
+			)
 		})
 	}
 
-	private async setValueWithEntitlement(input: {
+	private setValueWithEntitlement(input: {
 		storageId: string
 		key: string
 		value: unknown
@@ -2786,141 +2954,205 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 		packageAppVisitorProfileId?: string
 		billedOrgId?: OwnerId
 	}) {
-		const runner = this.getStorageRunner(
-			input.storageId,
-			input.packageAppVisitorUserId,
-			input.billedOrgId,
-			input.packageAppVisitorProfileId,
-		)
-		return await this.writeStorageAllowed({
-			storageId: input.storageId,
-			method: 'setValueWithinLimit',
-			write: (maxDatabaseBytes) =>
-				runner.setValueWithinLimit({
-					key: input.key,
-					value: input.value,
-					maxDatabaseBytes,
-				}),
-			legacyRequested: async () => {
-				const existing = await runner.getValue({ key: input.key })
-				return estimateEntitlementStorageEntryByteDelta({
-					next: { key: input.key, value: input.value },
-					existing:
-						existing.value === null
-							? null
-							: { key: input.key, value: existing.value },
-				})
-			},
-			legacyWrite: () =>
-				runner.setValue({ key: input.key, value: input.value }),
+		const self = this
+		return Effect.gen(function* () {
+			const runner = self.getStorageRunner(
+				input.storageId,
+				input.packageAppVisitorUserId,
+				input.billedOrgId,
+				input.packageAppVisitorProfileId,
+			)
+			return yield* self.writeStorageAllowed({
+				storageId: input.storageId,
+				method: 'setValueWithinLimit',
+				write: (maxDatabaseBytes) =>
+					runner.setValueWithinLimit({
+						key: input.key,
+						value: input.value,
+						maxDatabaseBytes,
+					}),
+				legacyRequested: () =>
+					runEdge(
+						Effect.gen(function* () {
+							const existing = yield* legacy('runner.getValue', () =>
+								runner.getValue({ key: input.key }),
+							)
+							return estimateEntitlementStorageEntryByteDelta({
+								next: { key: input.key, value: input.value },
+								existing:
+									existing.value === null
+										? null
+										: { key: input.key, value: existing.value },
+							})
+						}),
+					),
+				legacyWrite: () =>
+					runner.setValue({ key: input.key, value: input.value }),
+			})
 		})
 	}
 
-	async storageSql(
+	storageSql(
 		input: AppStorageInput & {
 			query: string
 			params?: Array<unknown>
 			writable?: boolean
 		},
 	) {
-		const storageId = this.assertAppOwnedStorageId(input.storageId)
-		return await this.sqlQueryWithEntitlement({
-			storageId,
-			query: input.query,
-			params: input.params,
-			writable: input.writable ?? false,
-			billedOrgId: await this.facetBilledOrgId(input.visitTicket),
-		})
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				const storageId = self.assertAppOwnedStorageId(input.storageId)
+				return yield* self.sqlQueryWithEntitlement({
+					storageId,
+					query: input.query,
+					params: input.params,
+					writable: input.writable ?? false,
+					billedOrgId: yield* self.facetBilledOrgId(input.visitTicket),
+				})
+			}),
+		)
 	}
 
-	async storageSet(input: AppStorageInput & { key: string; value: unknown }) {
-		const storageId = this.assertAppOwnedStorageId(input.storageId)
-		return await this.setValueWithEntitlement({
-			storageId,
-			key: input.key,
-			value: input.value,
-			billedOrgId: await this.facetBilledOrgId(input.visitTicket),
-		})
+	storageSet(input: AppStorageInput & { key: string; value: unknown }) {
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				const storageId = self.assertAppOwnedStorageId(input.storageId)
+				return yield* self.setValueWithEntitlement({
+					storageId,
+					key: input.key,
+					value: input.value,
+					billedOrgId: yield* self.facetBilledOrgId(input.visitTicket),
+				})
+			}),
+		)
 	}
 
-	async storageDelete(input: AppStorageInput & { key: string }) {
-		const storageId = this.assertAppOwnedStorageId(input.storageId)
-		return await this.getStorageRunner(
-			storageId,
-			undefined,
-			await this.facetBilledOrgId(input.visitTicket),
-		).deleteValue({
-			key: input.key,
-		})
+	storageDelete(input: AppStorageInput & { key: string }) {
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				const storageId = self.assertAppOwnedStorageId(input.storageId)
+				const billedOrgId = yield* self.facetBilledOrgId(input.visitTicket)
+				return yield* legacy('getStorageRunner', () =>
+					self.getStorageRunner(storageId, undefined, billedOrgId).deleteValue({
+						key: input.key,
+					}),
+				)
+			}),
+		)
 	}
 
-	async storageClear(input: AppStorageInput) {
-		const storageId = this.assertAppOwnedStorageId(input.storageId)
-		return await this.getStorageRunner(
-			storageId,
-			undefined,
-			await this.facetBilledOrgId(input.visitTicket),
-		).clearStorage()
+	storageClear(input: AppStorageInput) {
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				const storageId = self.assertAppOwnedStorageId(input.storageId)
+				const billedOrgId = yield* self.facetBilledOrgId(input.visitTicket)
+				return yield* legacy('getStorageRunner', () =>
+					self
+						.getStorageRunner(storageId, undefined, billedOrgId)
+						.clearStorage(),
+				)
+			}),
+		)
 	}
 
-	async appRateLimit(input: {
+	appRateLimit(input: {
 		key?: unknown
 		limit?: unknown
 		windowSeconds?: unknown
 	}) {
-		return await checkPackageAppRateLimit({
-			db: this.env.APP_DB,
-			packageId: this.ctx.props.packageId,
-			key: input?.key,
-			limit: input?.limit,
-			windowSeconds: input?.windowSeconds,
-		})
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				return yield* checkPackageAppRateLimit({
+					db: self.env.APP_DB,
+					packageId: self.ctx.props.packageId,
+					key: input?.key,
+					limit: input?.limit,
+					windowSeconds: input?.windowSeconds,
+				})
+			}),
+		)
 	}
 
-	async appSpendGet() {
-		return await packageAppSpendGet({
-			db: this.env.APP_DB,
-			orgId: this.ctx.props.userId,
-			packageId: this.ctx.props.packageId,
-		})
+	appSpendGet() {
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				return yield* packageAppSpendGet({
+					db: self.env.APP_DB,
+					orgId: self.ctx.props.userId,
+					packageId: self.ctx.props.packageId,
+				})
+			}),
+		)
 	}
 
-	async packageStorageGet(input: { packageId: string; key: string }) {
-		return await this.packageStorageGetAs(null, input)
+	packageStorageGet(input: { packageId: string; key: string }) {
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				return yield* self.packageStorageGetAs(null, input)
+			}),
+		)
 	}
 
-	async packageStorageList(input: {
+	packageStorageList(input: {
 		packageId: string
 		prefix?: string | null
 		pageSize?: number
 		startAfter?: string | null
 	}) {
-		return await this.packageStorageListAs(null, input)
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				return yield* self.packageStorageListAs(null, input)
+			}),
+		)
 	}
 
-	async packageStorageSql(input: {
+	packageStorageSql(input: {
 		packageId: string
 		query: string
 		params?: Array<unknown>
 		writable?: boolean
 	}) {
-		return await this.packageStorageSqlAs(null, input)
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				return yield* self.packageStorageSqlAs(null, input)
+			}),
+		)
 	}
 
-	async packageStorageSet(input: {
-		packageId: string
-		key: string
-		value: unknown
-	}) {
-		return await this.packageStorageSetAs(null, input)
+	packageStorageSet(input: { packageId: string; key: string; value: unknown }) {
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				return yield* self.packageStorageSetAs(null, input)
+			}),
+		)
 	}
 
-	async packageStorageDelete(input: { packageId: string; key: string }) {
-		return await this.packageStorageDeleteAs(null, input)
+	packageStorageDelete(input: { packageId: string; key: string }) {
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				return yield* self.packageStorageDeleteAs(null, input)
+			}),
+		)
 	}
 
-	async packageStorageClear(input: { packageId: string }) {
-		return await this.packageStorageClearAs(null, input)
+	packageStorageClear(input: { packageId: string }) {
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				return yield* self.packageStorageClearAs(null, input)
+			}),
+		)
 	}
 
 	/**
@@ -2928,113 +3160,130 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 	 * binding (GHSA-5fv3). The bucket is the bound package's own; any
 	 * `packageId` in `args` must match it.
 	 */
-	private async packageStorageCallAs(
+	private packageStorageCallAs(
 		boundPackageId: string,
 		method: string,
 		args: unknown,
 		visitTicket?: string | null,
 	) {
-		const visit = await this.requireActingVisit(visitTicket)
-		const packageAppVisitorUserId = visit?.visitor.userId ?? ''
-		const payload = (
-			args !== null && typeof args === 'object' && !Array.isArray(args)
-				? args
-				: {}
-		) as Record<string, unknown>
-		const packageId =
-			typeof payload['packageId'] === 'string'
-				? payload['packageId']
-				: boundPackageId
-		const input = { ...payload, packageId } as {
+		const self = this
+		return Effect.gen(function* () {
+			const visit = yield* self.requireActingVisit(visitTicket)
+			const packageAppVisitorUserId = visit?.visitor.userId ?? ''
+			const payload = (
+				args !== null && typeof args === 'object' && !Array.isArray(args)
+					? args
+					: {}
+			) as Record<string, unknown>
+			const packageId =
+				typeof payload['packageId'] === 'string'
+					? payload['packageId']
+					: boundPackageId
+			const input = { ...payload, packageId } as {
+				packageId: string
+				key: string
+				value: unknown
+				query: string
+				params?: Array<unknown>
+				writable?: boolean
+				prefix?: string | null
+				pageSize?: number
+				startAfter?: string | null
+				packageAppVisitorUserId?: string
+				packageAppVisitorProfileId?: string
+				billedOrgId?: OwnerId
+			}
+			input.packageAppVisitorUserId = packageAppVisitorUserId
+			input.packageAppVisitorProfileId = visit?.credentialProfileId ?? undefined
+			input.billedOrgId = visit?.billing?.orgId
+			switch (method) {
+				case 'packageStorageGet':
+					return yield* self.packageStorageGetAs(boundPackageId, input)
+				case 'packageStorageList':
+					return yield* self.packageStorageListAs(boundPackageId, input)
+				case 'packageStorageSql':
+					return yield* self.packageStorageSqlAs(boundPackageId, input)
+				case 'packageStorageSet':
+					return yield* self.packageStorageSetAs(boundPackageId, input)
+				case 'packageStorageDelete':
+					return yield* self.packageStorageDeleteAs(boundPackageId, input)
+				case 'packageStorageClear':
+					return yield* self.packageStorageClearAs(boundPackageId, input)
+				default:
+					throw new Error('Unknown package storage operation.')
+			}
+		})
+	}
+
+	private packageStorageGetAs(
+		boundPackageId: string | null,
+		input: {
 			packageId: string
 			key: string
-			value: unknown
-			query: string
-			params?: Array<unknown>
-			writable?: boolean
+			packageAppVisitorUserId?: string
+			packageAppVisitorProfileId?: string
+			billedOrgId?: OwnerId
+		},
+	) {
+		const self = this
+		return Effect.gen(function* () {
+			const packageId = self.resolvePackageStorageOwner(
+				input.packageId,
+				boundPackageId,
+			)
+			// Provenance-granted package: buckets intentionally bypass the app
+			// namespace lock on raw storage* (assertAppOwnedStorageId).
+			return yield* legacy('getStorageRunner', () =>
+				self
+					.getStorageRunner(
+						buildPackageStorageId(packageId),
+						input.packageAppVisitorUserId,
+						input.billedOrgId,
+						input.packageAppVisitorProfileId,
+					)
+					.getValue({
+						key: input.key,
+					}),
+			)
+		})
+	}
+
+	private packageStorageListAs(
+		boundPackageId: string | null,
+		input: {
+			packageId: string
 			prefix?: string | null
 			pageSize?: number
 			startAfter?: string | null
 			packageAppVisitorUserId?: string
 			packageAppVisitorProfileId?: string
 			billedOrgId?: OwnerId
-		}
-		input.packageAppVisitorUserId = packageAppVisitorUserId
-		input.packageAppVisitorProfileId = visit?.credentialProfileId ?? undefined
-		input.billedOrgId = visit?.billing?.orgId
-		switch (method) {
-			case 'packageStorageGet':
-				return await this.packageStorageGetAs(boundPackageId, input)
-			case 'packageStorageList':
-				return await this.packageStorageListAs(boundPackageId, input)
-			case 'packageStorageSql':
-				return await this.packageStorageSqlAs(boundPackageId, input)
-			case 'packageStorageSet':
-				return await this.packageStorageSetAs(boundPackageId, input)
-			case 'packageStorageDelete':
-				return await this.packageStorageDeleteAs(boundPackageId, input)
-			case 'packageStorageClear':
-				return await this.packageStorageClearAs(boundPackageId, input)
-			default:
-				throw new Error('Unknown package storage operation.')
-		}
-	}
-
-	private async packageStorageGetAs(
-		boundPackageId: string | null,
-		input: {
-			packageId: string
-			key: string
-			packageAppVisitorUserId?: string
-			packageAppVisitorProfileId?: string
-			billedOrgId?: OwnerId
 		},
 	) {
-		const packageId = this.resolvePackageStorageOwner(
-			input.packageId,
-			boundPackageId,
-		)
-		// Provenance-granted package: buckets intentionally bypass the app
-		// namespace lock on raw storage* (assertAppOwnedStorageId).
-		return await this.getStorageRunner(
-			buildPackageStorageId(packageId),
-			input.packageAppVisitorUserId,
-			input.billedOrgId,
-			input.packageAppVisitorProfileId,
-		).getValue({
-			key: input.key,
+		const self = this
+		return Effect.gen(function* () {
+			const packageId = self.resolvePackageStorageOwner(
+				input.packageId,
+				boundPackageId,
+			)
+			return yield* legacy('getStorageRunner', () =>
+				self
+					.getStorageRunner(
+						buildPackageStorageId(packageId),
+						input.packageAppVisitorUserId,
+						input.billedOrgId,
+						input.packageAppVisitorProfileId,
+					)
+					.listValues({
+						prefix: input.prefix,
+						pageSize: input.pageSize,
+						startAfter: input.startAfter,
+					}),
+			)
 		})
 	}
 
-	private async packageStorageListAs(
-		boundPackageId: string | null,
-		input: {
-			packageId: string
-			prefix?: string | null
-			pageSize?: number
-			startAfter?: string | null
-			packageAppVisitorUserId?: string
-			packageAppVisitorProfileId?: string
-			billedOrgId?: OwnerId
-		},
-	) {
-		const packageId = this.resolvePackageStorageOwner(
-			input.packageId,
-			boundPackageId,
-		)
-		return await this.getStorageRunner(
-			buildPackageStorageId(packageId),
-			input.packageAppVisitorUserId,
-			input.billedOrgId,
-			input.packageAppVisitorProfileId,
-		).listValues({
-			prefix: input.prefix,
-			pageSize: input.pageSize,
-			startAfter: input.startAfter,
-		})
-	}
-
-	private async packageStorageSqlAs(
+	private packageStorageSqlAs(
 		boundPackageId: string | null,
 		input: {
 			packageId: string
@@ -3046,22 +3295,25 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			billedOrgId?: OwnerId
 		},
 	) {
-		const packageId = this.resolvePackageStorageOwner(
-			input.packageId,
-			boundPackageId,
-		)
-		return await this.sqlQueryWithEntitlement({
-			storageId: buildPackageStorageId(packageId),
-			query: input.query,
-			params: input.params,
-			writable: input.writable ?? false,
-			packageAppVisitorUserId: input.packageAppVisitorUserId,
-			packageAppVisitorProfileId: input.packageAppVisitorProfileId,
-			billedOrgId: input.billedOrgId,
+		const self = this
+		return Effect.gen(function* () {
+			const packageId = self.resolvePackageStorageOwner(
+				input.packageId,
+				boundPackageId,
+			)
+			return yield* self.sqlQueryWithEntitlement({
+				storageId: buildPackageStorageId(packageId),
+				query: input.query,
+				params: input.params,
+				writable: input.writable ?? false,
+				packageAppVisitorUserId: input.packageAppVisitorUserId,
+				packageAppVisitorProfileId: input.packageAppVisitorProfileId,
+				billedOrgId: input.billedOrgId,
+			})
 		})
 	}
 
-	private async packageStorageSetAs(
+	private packageStorageSetAs(
 		boundPackageId: string | null,
 		input: {
 			packageId: string
@@ -3072,49 +3324,58 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			billedOrgId?: OwnerId
 		},
 	) {
-		const packageId = this.resolvePackageStorageOwner(
-			input.packageId,
-			boundPackageId,
-		)
-		return await this.setValueWithEntitlement({
-			storageId: buildPackageStorageId(packageId),
-			key: input.key,
-			value: input.value,
-			packageAppVisitorUserId: input.packageAppVisitorUserId,
-			packageAppVisitorProfileId: input.packageAppVisitorProfileId,
-			billedOrgId: input.billedOrgId,
+		const self = this
+		return Effect.gen(function* () {
+			const packageId = self.resolvePackageStorageOwner(
+				input.packageId,
+				boundPackageId,
+			)
+			return yield* self.setValueWithEntitlement({
+				storageId: buildPackageStorageId(packageId),
+				key: input.key,
+				value: input.value,
+				packageAppVisitorUserId: input.packageAppVisitorUserId,
+				packageAppVisitorProfileId: input.packageAppVisitorProfileId,
+				billedOrgId: input.billedOrgId,
+			})
 		})
 	}
 
-	private async packageStorageDeleteAs(
+	private packageStorageDeleteAs(
 		boundPackageId: string | null,
 		input: { packageId: string; key: string },
 	) {
-		const packageId = this.resolvePackageStorageOwner(
-			input.packageId,
-			boundPackageId,
-		)
-		return await this.getStorageRunner(
-			buildPackageStorageId(packageId),
-		).deleteValue({
-			key: input.key,
+		const self = this
+		return Effect.gen(function* () {
+			const packageId = self.resolvePackageStorageOwner(
+				input.packageId,
+				boundPackageId,
+			)
+			return yield* legacy('getStorageRunner', () =>
+				self.getStorageRunner(buildPackageStorageId(packageId)).deleteValue({
+					key: input.key,
+				}),
+			)
 		})
 	}
 
-	private async packageStorageClearAs(
+	private packageStorageClearAs(
 		boundPackageId: string | null,
 		input: { packageId: string },
 	) {
-		const packageId = this.resolvePackageStorageOwner(
-			input.packageId,
-			boundPackageId,
-		)
-		return await this.getStorageRunner(
-			buildPackageStorageId(packageId),
-		).clearStorage()
+		const self = this
+		return Effect.gen(function* () {
+			const packageId = self.resolvePackageStorageOwner(
+				input.packageId,
+				boundPackageId,
+			)
+			return yield* legacy('getStorageRunner', () =>
+				self.getStorageRunner(buildPackageStorageId(packageId)).clearStorage(),
+			)
+		})
 	}
 
-	async authenticatedFetch(input: {
+	authenticatedFetch(input: {
 		providerName: string
 		visitTicket?: string | null
 		request: {
@@ -3124,210 +3385,269 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			body?: string
 		}
 	}) {
-		return await this.runWithAuthority({
-			callName: 'authenticatedFetch',
-			storageId: this.ctx.props.packageId,
-			visitTicket: input.visitTicket,
-			run: async (callerContext) => {
-				const authenticatedFetch = await createAuthenticatedFetch(
-					createHostIntegrationAuthority({
-						env: this.env,
-						callerContext,
-						packageStamp: attestedPackageStampFromCaller({
-							storageContext: callerContext.storageContext,
-						}).packageStamp,
-					}),
-					input.providerName,
-				)
-				return await authenticatedFetch(input.request.url, {
-					method: input.request.method,
-					headers: input.request.headers,
-					body: input.request.body,
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				return yield* self.runWithAuthority({
+					callName: 'authenticatedFetch',
+					storageId: self.ctx.props.packageId,
+					visitTicket: input.visitTicket,
+					run: (callerContext) =>
+						Effect.gen(function* () {
+							const authenticatedFetch = yield* legacy(
+								'createAuthenticatedFetch',
+								() =>
+									createAuthenticatedFetch(
+										createHostIntegrationAuthority({
+											env: self.env,
+											callerContext,
+											packageStamp: attestedPackageStampFromCaller({
+												storageContext: callerContext.storageContext,
+											}).packageStamp,
+										}),
+										input.providerName,
+									),
+							)
+							return yield* legacy('authenticatedFetch', () =>
+								authenticatedFetch(input.request.url, {
+									method: input.request.method,
+									headers: input.request.headers,
+									body: input.request.body,
+								}),
+							)
+						}),
 				})
-			},
-		})
+			}),
+		)
 	}
 
-	private async resolvePackageSecretMount(input: {
+	private resolvePackageSecretMount(input: {
 		alias: string
 		boundPackageId: string | null
 		visitTicket: string | null | undefined
 		access?: 'presence' | 'value'
 	}) {
-		const packageId = this.resolvePackageSecretAuthorityPackageId(
-			input.boundPackageId,
-		)
-		return await this.runWithAuthority({
-			callName: 'packageSecret',
-			storageId: this.ctx.props.packageId,
-			visitTicket: input.visitTicket,
-			run: async (callerContext) =>
-				await resolveCredential({
-					env: this.env,
-					orgId: ownerIdFromCaller(callerContext),
-					actor: callerContext.request,
-					packageStamp: attestedPackageStamp(packageId),
-					baseUrl: callerContext.baseUrl,
-					runContextPackageId: this.ctx.props.packageId,
-					credential: {
-						use: 'package-secret-mount',
-						alias: input.alias,
-						callerContext,
-						...(input.access ? { access: input.access } : {}),
-					},
-				}),
+		const self = this
+		return Effect.gen(function* () {
+			const packageId = self.resolvePackageSecretAuthorityPackageId(
+				input.boundPackageId,
+			)
+			return yield* self.runWithAuthority({
+				callName: 'packageSecret',
+				storageId: self.ctx.props.packageId,
+				visitTicket: input.visitTicket,
+				run: (callerContext) =>
+					legacy('resolveCredential', () =>
+						resolveCredential({
+							env: self.env,
+							orgId: ownerIdFromCaller(callerContext),
+							actor: callerContext.request,
+							packageStamp: attestedPackageStamp(packageId),
+							baseUrl: callerContext.baseUrl,
+							runContextPackageId: self.ctx.props.packageId,
+							credential: {
+								use: 'package-secret-mount',
+								alias: input.alias,
+								callerContext,
+								...(input.access ? { access: input.access } : {}),
+							},
+						}),
+					),
+			})
 		})
 	}
 
 	/** Run-package secrets only; caller-supplied ids are ignored (GHSA-5fv3). */
-	async packageSecretGet(input: {
-		alias: string
-		visitTicket?: string | null
-	}) {
-		return await this.packageSecretGetAs(
-			null,
-			String(input?.alias ?? ''),
-			input?.visitTicket,
+	packageSecretGet(input: { alias: string; visitTicket?: string | null }) {
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				return yield* self.packageSecretGetAs(
+					null,
+					String(input?.alias ?? ''),
+					input?.visitTicket,
+				)
+			}),
 		)
 	}
 
-	private async packageSecretGetAs(
+	private packageSecretGetAs(
 		boundPackageId: string | null,
 		alias: string,
 		visitTicket: string | null | undefined,
 	) {
-		const input = { alias }
-		if (isKodyDevMockSecrets(this.env)) {
-			return { value: buildKodyDevMockSecret(alias) }
-		}
-		const resolved = await this.resolvePackageSecretMount({
-			alias,
-			boundPackageId,
-			visitTicket,
-		})
-		// Opaque placeholder string only — never track or return plaintext.
-		let value = resolved.ref
-		if (
-			resolved.scope === 'package' &&
-			resolved.packageId &&
-			this.ctx.props.packageSecretRefKey
-		) {
-			const issued = await issuePackageSecretRef({
-				refKey: this.ctx.props.packageSecretRefKey,
-				packageId: resolved.packageId,
-				alias: resolved.alias ?? input.alias,
-			})
-			value = buildSecretPlaceholder({
-				name: resolved.name,
-				scope: 'package',
-				ref: issued,
-			})
-		}
-		return { value }
-	}
-
-	/** Run-package secrets only; caller-supplied ids are ignored (GHSA-5fv3). */
-	async packageSecretHas(input: {
-		alias: string
-		visitTicket?: string | null
-	}) {
-		return await this.packageSecretHasAs(
-			null,
-			String(input?.alias ?? ''),
-			input?.visitTicket,
-		)
-	}
-
-	private async packageSecretHasAs(
-		boundPackageId: string | null,
-		alias: string,
-		visitTicket: string | null | undefined,
-	) {
-		if (isKodyDevMockSecrets(this.env)) return { has: true }
-		try {
-			await this.resolvePackageSecretMount({
+		const self = this
+		return Effect.gen(function* () {
+			const input = { alias }
+			if (isKodyDevMockSecrets(self.env)) {
+				return { value: buildKodyDevMockSecret(alias) }
+			}
+			const resolved = yield* self.resolvePackageSecretMount({
 				alias,
 				boundPackageId,
 				visitTicket,
-				access: 'presence',
 			})
-			return {
-				has: true,
+			// Opaque placeholder string only — never track or return plaintext.
+			let value = resolved.ref
+			if (
+				resolved.scope === 'package' &&
+				resolved.packageId &&
+				self.ctx.props.packageSecretRefKey
+			) {
+				const issued = yield* legacy('issuePackageSecretRef', () =>
+					issuePackageSecretRef({
+						refKey: self.ctx.props.packageSecretRefKey,
+						packageId: resolved.packageId,
+						alias: resolved.alias ?? input.alias,
+					}),
+				)
+				value = buildSecretPlaceholder({
+					name: resolved.name,
+					scope: 'package',
+					ref: issued,
+				})
 			}
-		} catch (error) {
-			if (isPackageSecretAccessUnavailableError(error)) {
-				return {
-					has: false,
-				}
-			}
-			throw error
-		}
+			return { value }
+		})
 	}
 
-	async realtimeEmit(input: { sessionId: string; data: unknown }) {
-		return await this.getRealtimeSessionRpc().emit(input.sessionId, input.data)
+	/** Run-package secrets only; caller-supplied ids are ignored (GHSA-5fv3). */
+	packageSecretHas(input: { alias: string; visitTicket?: string | null }) {
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				return yield* self.packageSecretHasAs(
+					null,
+					String(input?.alias ?? ''),
+					input?.visitTicket,
+				)
+			}),
+		)
 	}
 
-	async realtimeBroadcast(input: {
+	private packageSecretHasAs(
+		boundPackageId: string | null,
+		alias: string,
+		visitTicket: string | null | undefined,
+	) {
+		const self = this
+		return Effect.gen(function* () {
+			if (isKodyDevMockSecrets(self.env)) return { has: true }
+			return yield* self
+				.resolvePackageSecretMount({
+					alias,
+					boundPackageId,
+					visitTicket,
+					access: 'presence',
+				})
+				.pipe(
+					Effect.as({ has: true }),
+					Effect.catchCause((cause) =>
+						isPackageSecretAccessUnavailableError(squashCause(cause))
+							? Effect.succeed({ has: false })
+							: Effect.failCause(cause),
+					),
+				)
+		})
+	}
+
+	realtimeEmit(input: { sessionId: string; data: unknown }) {
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				return yield* self
+					.getRealtimeSessionRpc()
+					.emit(input.sessionId, input.data)
+			}),
+		)
+	}
+
+	realtimeBroadcast(input: {
 		data: unknown
 		topic?: string | null
 		facet?: string | null
 	}) {
-		return await this.getRealtimeSessionRpc().broadcast(input)
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				return yield* self.getRealtimeSessionRpc().broadcast(input)
+			}),
+		)
 	}
 
-	async realtimeListSessions(input?: {
+	realtimeListSessions(input?: {
 		topic?: string | null
 		facet?: string | null
 	}) {
-		return await this.getRealtimeSessionRpc().listSessions(input)
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				return yield* self.getRealtimeSessionRpc().listSessions(input)
+			}),
+		)
 	}
 
-	async realtimeDisconnect(input: {
+	realtimeDisconnect(input: {
 		sessionId: string
 		code?: number | null
 		reason?: string | null
 	}) {
-		return await this.getRealtimeSessionRpc().disconnect(input.sessionId, {
-			code: input.code ?? undefined,
-			reason: input.reason ?? undefined,
-		})
-	}
-
-	async workflowCreate(input: unknown, visitTicket?: string | null) {
-		return await this.runWithAuthority({
-			callName: 'workflowCreate',
-			storageId: null,
-			visitTicket,
-			run: async (callerContext) => {
-				const { request } = callerContext
-				if (!request) {
-					throw new Error('workflows.create requires a package app user.')
-				}
-				return await createDynamicCallableWorkflow({
-					env: this.env,
-					userId: this.ctx.props.userId,
-					userEmail: entitlementEmailForOwner(
-						callerContext,
-						this.ctx.props.userId,
-					),
-					packageContext: {
-						packageId: this.ctx.props.packageId,
-						kodyId: this.ctx.props.kodyId,
-						sourceId: this.ctx.props.sourceId,
-					},
-					body: input as PackageWorkflowCreateInput,
-					lineage: requestLineage(request),
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				return yield* self.getRealtimeSessionRpc().disconnect(input.sessionId, {
+					code: input.code ?? undefined,
+					reason: input.reason ?? undefined,
 				})
-			},
-		})
+			}),
+		)
 	}
 
-	async packageEventDispatch(
+	workflowCreate(input: unknown, visitTicket?: string | null) {
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				return yield* self.runWithAuthority({
+					callName: 'workflowCreate',
+					storageId: null,
+					visitTicket,
+					run: (callerContext) =>
+						Effect.gen(function* () {
+							const { request } = callerContext
+							if (!request) {
+								throw new Error('workflows.create requires a package app user.')
+							}
+							return yield* createDynamicCallableWorkflow({
+								env: self.env,
+								userId: self.ctx.props.userId,
+								userEmail: entitlementEmailForOwner(
+									callerContext,
+									self.ctx.props.userId,
+								),
+								packageContext: {
+									packageId: self.ctx.props.packageId,
+									kodyId: self.ctx.props.kodyId,
+									sourceId: self.ctx.props.sourceId,
+								},
+								body: input as PackageWorkflowCreateInput,
+								lineage: requestLineage(request),
+							})
+						}),
+				})
+			}),
+		)
+	}
+
+	packageEventDispatch(
 		input: Record<string, unknown>,
 		visitTicket?: string | null,
 	) {
-		return await this.packageEventDispatchAs(null, input, visitTicket)
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				return yield* self.packageEventDispatchAs(null, input, visitTicket)
+			}),
+		)
 	}
 
 	/**
@@ -3335,35 +3655,48 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 	 * module calls through its binding (GHSA-5fv3), else as the app package.
 	 * Same dispatch path as every other surface (`createRunPackageEventTools`).
 	 */
-	private async packageEventDispatchAs(
+	private packageEventDispatchAs(
 		boundPackageId: string | null,
 		input: unknown,
 		visitTicket?: string | null,
 	) {
-		return await this.runWithAuthority({
-			callName: 'packageEventDispatch',
-			storageId: this.ctx.props.packageId,
-			visitTicket,
-			run: async (callerContext) => {
-				// Avoid a top-level package-app -> package-invocations cycle during
-				// worker startup. Do not cache: a warm isolate would reuse the
-				// first visitor's caller.
-				const { createRunPackageEventTools } =
-					await import('#worker/package-invocations/service.ts')
-				return await createRunPackageEventTools({
-					env: this.env,
-					baseUrl: this.ctx.props.baseUrl,
-					callerContext,
-					runPackageContext: {
-						packageId: this.ctx.props.packageId,
-						kodyId: this.ctx.props.kodyId,
-						sourceId: this.ctx.props.sourceId,
-					},
-					loadedPackageIds: new Set(this.ctx.props.packageStorageGrantIds),
-					parentRunRecord: null,
-					packageInvokeDepth: 0,
-				}).dispatch((input ?? {}) as Record<string, unknown>, boundPackageId)
-			},
+		const self = this
+		return Effect.gen(function* () {
+			return yield* self.runWithAuthority({
+				callName: 'packageEventDispatch',
+				storageId: self.ctx.props.packageId,
+				visitTicket,
+				run: (callerContext) =>
+					Effect.gen(function* () {
+						// Avoid a top-level package-app -> package-invocations cycle during
+						// worker startup. Do not cache: a warm isolate would reuse the
+						// first visitor's caller.
+						const { createRunPackageEventTools } = yield* legacy(
+							'import',
+							() => import('#worker/package-invocations/service.ts'),
+						)
+						return yield* legacy('createRunPackageEventTools', () =>
+							createRunPackageEventTools({
+								env: self.env,
+								baseUrl: self.ctx.props.baseUrl,
+								callerContext,
+								runPackageContext: {
+									packageId: self.ctx.props.packageId,
+									kodyId: self.ctx.props.kodyId,
+									sourceId: self.ctx.props.sourceId,
+								},
+								loadedPackageIds: new Set(
+									self.ctx.props.packageStorageGrantIds,
+								),
+								parentRunRecord: null,
+								packageInvokeDepth: 0,
+							}).dispatch(
+								(input ?? {}) as Record<string, unknown>,
+								boundPackageId,
+							),
+						)
+					}),
+			})
 		})
 	}
 
@@ -3379,7 +3712,7 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 	 * package's needs or bound Keys. `opener` says who new handles act as;
 	 * handles already open carry their own authority.
 	 */
-	private async getCredentialClientTools(
+	private getCredentialClientTools(
 		boundPackageId: string | null,
 		opener:
 			| { mode: 'handle' }
@@ -3391,177 +3724,212 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 			  },
 		visitTicket: string | null | undefined,
 	) {
-		// The full ticket: its binding scopes handles to this request, and only
-		// an executor need below reads an outside-org visitor from it.
-		const visit = await this.requireVisit(visitTicket)
-		const owner = boundPackageId ?? this.ctx.props.packageId
-		const binding = this.credentialBindingFor(visit)
-		const cacheKey = JSON.stringify([
-			owner,
-			binding,
-			opener.mode,
-			opener.mode === 'visitor-need'
-				? [opener.needKey, opener.executorNeed]
-				: opener.mode === 'runs-as'
-					? (opener.callerContext.user?.userId ?? null)
-					: null,
-		])
-		const cached = this.credentialClientTools.get(cacheKey)
-		if (cached) return await cached
-		const tools = (async () => {
-			const visitorContext = await this.createCallerContext(null, visitTicket)
-			const callerContext =
-				opener.mode === 'runs-as' ? opener.callerContext : visitorContext
-			// An outside-org visitor's handles resolve only through their own
-			// grant, so every opener names them for executor-need handles.
-			const visitorCredentialRequest =
-				(opener.mode === 'visitor-need' && opener.executorNeed) ||
-				visit?.executorOnly
-					? await createPackageAppVisitorCredentialRequest({
-							db: this.env.APP_DB,
-							orgId: this.ctx.props.userId,
-							callerRequest: callerContext.request,
-							visitor: visit?.visitor ?? null,
-						})
-					: visitorContext.request
-			let runNeedEntries: ReturnType<
-				typeof loadRunCredentialNeedEntries
-			> | null = null
-			const loadRunNeedEntries = () =>
-				(runNeedEntries ??= loadRunCredentialNeedEntries({
-					env: this.env,
-					orgId: this.ctx.props.userId,
-					packageIds: [this.ctx.props.packageId],
-					request: callerContext.request,
-				}))
-			return createCredentialClientKodyTools({
-				env: this.env,
-				callerContext,
-				options: {
-					binding,
-					resolvePackageId: async (requested) =>
-						resolveCallerCredentialPackageId({
-							requested,
-							callerPackageId: owner,
-						}),
-					// Needs load for anonymous visitors too: an opted-in need is the
-					// only way they reach a credential.
-					runNeeds: async () => (await loadRunNeedEntries()).needs,
-					// The app package is the entry: a bound dependency's need reads
-					// the app's mappings.
-					runEntries: async () => (await loadRunNeedEntries()).entries,
-					packageAppAuthority: createPackageAppCredentialAuthority({
-						env: this.env,
-						scope: this.authorityScope(),
-						grantScope: this.grantScope(),
-						visitorRequest: visitorCredentialRequest ?? null,
-						issue:
-							opener.mode === 'runs-as'
-								? { runsAs: true }
-								: opener.mode === 'visitor-need'
-									? { visitorNeed: opener.needKey }
-									: null,
-						waitUntil: (promise) => this.ctx.waitUntil(promise),
-					}),
-					waitUntil: (promise) => {
-						this.ctx.waitUntil(promise)
-					},
-				},
-			})
-		})()
-		this.credentialClientTools.set(cacheKey, tools)
-		return await tools
+		const self = this
+		return Effect.gen(function* () {
+			// The full ticket: its binding scopes handles to this request, and only
+			// an executor need below reads an outside-org visitor from it.
+			const visit = yield* self.requireVisit(visitTicket)
+			const owner = boundPackageId ?? self.ctx.props.packageId
+			const binding = self.credentialBindingFor(visit)
+			const cacheKey = JSON.stringify([
+				owner,
+				binding,
+				opener.mode,
+				opener.mode === 'visitor-need'
+					? [opener.needKey, opener.executorNeed]
+					: opener.mode === 'runs-as'
+						? (opener.callerContext.user?.userId ?? null)
+						: null,
+			])
+			const cached = self.credentialClientTools.get(cacheKey)
+			if (cached) return yield* legacy('cached', () => cached)
+			const tools = runEdge(
+				Effect.gen(function* () {
+					const visitorContext = yield* self.createCallerContext(
+						null,
+						visitTicket,
+					)
+					const callerContext =
+						opener.mode === 'runs-as' ? opener.callerContext : visitorContext
+					// An outside-org visitor's handles resolve only through their own
+					// grant, so every opener names them for executor-need handles.
+					const visitorCredentialRequest =
+						(opener.mode === 'visitor-need' && opener.executorNeed) ||
+						visit?.executorOnly
+							? yield* createPackageAppVisitorCredentialRequest({
+									db: self.env.APP_DB,
+									orgId: self.ctx.props.userId,
+									callerRequest: callerContext.request,
+									visitor: visit?.visitor ?? null,
+								})
+							: visitorContext.request
+					let runNeedEntries: ReturnType<
+						typeof loadRunCredentialNeedEntries
+					> | null = null
+					const loadRunNeedEntries = () =>
+						(runNeedEntries ??= loadRunCredentialNeedEntries({
+							env: self.env,
+							orgId: self.ctx.props.userId,
+							packageIds: [self.ctx.props.packageId],
+							request: callerContext.request,
+						}))
+					return createCredentialClientKodyTools({
+						env: self.env,
+						callerContext,
+						options: {
+							binding,
+							resolvePackageId: (requested) =>
+								Promise.resolve(
+									resolveCallerCredentialPackageId({
+										requested,
+										callerPackageId: owner,
+									}),
+								),
+							// Needs load for anonymous visitors too: an opted-in need is the
+							// only way they reach a credential.
+							runNeeds: () =>
+								loadRunNeedEntries().then((loaded) => loaded.needs),
+							// The app package is the entry: a bound dependency's need reads
+							// the app's mappings.
+							runEntries: () =>
+								loadRunNeedEntries().then((loaded) => loaded.entries),
+							packageAppAuthority: createPackageAppCredentialAuthority({
+								env: self.env,
+								scope: self.authorityScope(),
+								grantScope: self.grantScope(),
+								visitorRequest: visitorCredentialRequest ?? null,
+								issue:
+									opener.mode === 'runs-as'
+										? { runsAs: true }
+										: opener.mode === 'visitor-need'
+											? { visitorNeed: opener.needKey }
+											: null,
+								waitUntil: (promise) => self.ctx.waitUntil(promise),
+							}),
+							waitUntil: (promise) => {
+								self.ctx.waitUntil(promise)
+							},
+						},
+					})
+				}),
+			)
+			self.credentialClientTools.set(cacheKey, tools)
+			return yield* legacy('tools', () => tools)
+		})
 	}
 
-	async credentialClientCall(input: {
+	credentialClientCall(input: {
 		name: string
 		args?: unknown
 		visitTicket?: string | null
 	}) {
-		return await this.credentialClientCallAs(null, input, input.visitTicket)
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				return yield* self.credentialClientCallAs(
+					null,
+					input,
+					input.visitTicket,
+				)
+			}),
+		)
 	}
 
-	private async credentialClientCallAs(
+	private credentialClientCallAs(
 		boundPackageId: string | null,
 		input: { name: string; args?: unknown },
 		visitTicket?: string | null,
 	) {
-		const name = String(input.name ?? '').trim()
-		const allowed = new Set<string>(Object.values(credentialClientToolNames))
-		if (!allowed.has(name)) {
-			throw new Error(`Unknown credential client tool "${name}".`)
-		}
-		const args =
-			input.args !== null &&
-			typeof input.args === 'object' &&
-			!Array.isArray(input.args)
-				? (input.args as Record<string, unknown>)
-				: {}
-		const callTool = async (tools: AdditionalKodyTools, toolArgs: unknown) => {
-			const tool = tools[name]
-			if (typeof tool !== 'function') {
-				throw new Error(`Credential client tool "${name}" is not available.`)
+		const self = this
+		return Effect.gen(function* () {
+			const name = String(input.name ?? '').trim()
+			const allowed = new Set<string>(Object.values(credentialClientToolNames))
+			if (!allowed.has(name)) {
+				throw new Error(`Unknown credential client tool "${name}".`)
 			}
-			return await tool(toolArgs)
-		}
-		if (name === credentialClientToolNames.open && 'visitorNeed' in args) {
-			return await this.openVisitorCredential(
-				boundPackageId,
-				args,
-				callTool,
-				visitTicket,
-			)
-		}
-		const opens =
-			name === credentialClientToolNames.open ||
-			name === credentialClientToolNames.openAll ||
-			name === credentialClientToolNames.check
-		// Executor needs never resolve from the runs-as path. Refuse before
-		// runWithAuthority, which would otherwise hand back the publisher's
-		// credential.
-		if (
-			opens &&
-			typeof args.key === 'string' &&
-			(await this.publishedCredentialSupplier(args.key.trim(), visitTicket)) ===
-				'executor'
-		) {
-			const key = args.key.trim()
-			throw new CredentialClientError({
-				code: 'credential_denied',
-				message: `Credential need "${key}" is supplied by each app visitor; use credential.visitor("${key}")`,
-				retryWith: [],
-			})
-		}
-		if (!opens) {
-			// Sign, call, and refresh use an open handle, which carries who it
-			// acts as.
-			return await callTool(
-				await this.getCredentialClientTools(
-					boundPackageId,
-					{ mode: 'handle' },
-					visitTicket,
-				),
-				args,
-			)
-		}
-		return await this.runWithAuthority({
-			callName: `credential:${name}`,
-			storageId: null,
-			visitTicket,
-			run: async (callerContext) => {
-				if (args.name !== undefined && args.name !== null) {
-					// The runs-as person's credentials are capped to declared needs.
-					throw this.capabilityNotDeclared('credential.named', boundPackageId)
+			const args =
+				input.args !== null &&
+				typeof input.args === 'object' &&
+				!Array.isArray(input.args)
+					? (input.args as Record<string, unknown>)
+					: {}
+			const callTool = Effect.fnUntraced(function* (
+				tools: AdditionalKodyTools,
+				toolArgs: unknown,
+			) {
+				const tool = tools[name]
+				if (typeof tool !== 'function') {
+					return yield* Effect.fail(
+						new Error(`Credential client tool "${name}" is not available.`),
+					)
 				}
-				return await callTool(
-					await this.getCredentialClientTools(
+				return yield* legacy('tool', () => tool(toolArgs))
+			})
+			if (name === credentialClientToolNames.open && 'visitorNeed' in args) {
+				return yield* self.openVisitorCredential(
+					boundPackageId,
+					args,
+					callTool,
+					visitTicket,
+				)
+			}
+			const opens =
+				name === credentialClientToolNames.open ||
+				name === credentialClientToolNames.openAll ||
+				name === credentialClientToolNames.check
+			// Executor needs never resolve from the runs-as path. Refuse before
+			// runWithAuthority, which would otherwise hand back the publisher's
+			// credential.
+			if (
+				opens &&
+				typeof args.key === 'string' &&
+				(yield* self.publishedCredentialSupplier(
+					args.key.trim(),
+					visitTicket,
+				)) === 'executor'
+			) {
+				const key = args.key.trim()
+				throw new CredentialClientError({
+					code: 'credential_denied',
+					message: `Credential need "${key}" is supplied by each app visitor; use credential.visitor("${key}")`,
+					retryWith: [],
+				})
+			}
+			if (!opens) {
+				// Sign, call, and refresh use an open handle, which carries who it
+				// acts as.
+				return yield* callTool(
+					yield* self.getCredentialClientTools(
 						boundPackageId,
-						{ mode: 'runs-as', callerContext },
+						{ mode: 'handle' },
 						visitTicket,
 					),
 					args,
 				)
-			},
+			}
+			return yield* self.runWithAuthority({
+				callName: `credential:${name}`,
+				storageId: null,
+				visitTicket,
+				run: (callerContext) =>
+					Effect.gen(function* () {
+						if (args.name !== undefined && args.name !== null) {
+							// The runs-as person's credentials are capped to declared needs.
+							throw self.capabilityNotDeclared(
+								'credential.named',
+								boundPackageId,
+							)
+						}
+						return yield* callTool(
+							yield* self.getCredentialClientTools(
+								boundPackageId,
+								{ mode: 'runs-as', callerContext },
+								visitTicket,
+							),
+							args,
+						)
+					}),
+			})
 		})
 	}
 
@@ -3570,100 +3938,108 @@ export class PackageAppRuntimeBridge extends WorkerEntrypoint<
 	 * `kody.app.visitorNeeds` credential need, while their consent covers it.
 	 * Never falls back to the runs-as person.
 	 */
-	private async openVisitorCredential(
+	private openVisitorCredential(
 		boundPackageId: string | null,
 		args: Record<string, unknown>,
 		callTool: (
 			tools: AdditionalKodyTools,
 			toolArgs: unknown,
-		) => Promise<unknown>,
+		) => Effect.Effect<unknown, unknown>,
 		visitTicket: string | null | undefined,
 	) {
-		const key =
-			typeof args.visitorNeed === 'string' ? args.visitorNeed.trim() : ''
-		const directSupplier = await this.assertVisitorCredentialIsExecutorSupplied(
-			key,
-			visitTicket,
-		)
-		if (directSupplier === 'executor') {
-			await this.visitorConsentCallerContext(key, visitTicket, {
-				executorNeed: true,
+		const self = this
+		return Effect.gen(function* () {
+			const key =
+				typeof args.visitorNeed === 'string' ? args.visitorNeed.trim() : ''
+			const directSupplier =
+				yield* self.assertVisitorCredentialIsExecutorSupplied(key, visitTicket)
+			if (directSupplier === 'executor') {
+				yield* self.visitorConsentCallerContext(key, visitTicket, {
+					executorNeed: true,
+				})
+				return yield* callTool(
+					yield* self.getCredentialClientTools(
+						boundPackageId,
+						{
+							mode: 'visitor-need',
+							needKey: key,
+							executorNeed: true,
+						},
+						visitTicket,
+					),
+					{ key },
+				)
+			}
+			const need = Object.hasOwn(self.ctx.props.visitorNeeds, key)
+				? self.ctx.props.visitorNeeds[key]
+				: undefined
+			if (!need?.credential) {
+				throw new PackageAppVisitorConsentError(
+					`"${key}" is not a credential need this app declares in kody.app.visitorNeeds.`,
+				)
+			}
+			const supplier = yield* self.assertVisitorCredentialIsExecutorSupplied(
+				need.credential,
+				visitTicket,
+			)
+			const scopeNeed = supplier === 'executor' ? need.credential : key
+			yield* self.visitorConsentCallerContext(scopeNeed, visitTicket, {
+				executorNeed: supplier === 'executor',
 			})
-			return await callTool(
-				await this.getCredentialClientTools(
+			return yield* callTool(
+				yield* self.getCredentialClientTools(
 					boundPackageId,
 					{
 						mode: 'visitor-need',
-						needKey: key,
-						executorNeed: true,
+						needKey: scopeNeed,
+						executorNeed: supplier === 'executor',
 					},
 					visitTicket,
 				),
-				{ key },
+				{ key: need.credential },
 			)
-		}
-		const need = Object.hasOwn(this.ctx.props.visitorNeeds, key)
-			? this.ctx.props.visitorNeeds[key]
-			: undefined
-		if (!need?.credential) {
-			throw new PackageAppVisitorConsentError(
-				`"${key}" is not a credential need this app declares in kody.app.visitorNeeds.`,
-			)
-		}
-		const supplier = await this.assertVisitorCredentialIsExecutorSupplied(
-			need.credential,
-			visitTicket,
-		)
-		const scopeNeed = supplier === 'executor' ? need.credential : key
-		await this.visitorConsentCallerContext(scopeNeed, visitTicket, {
-			executorNeed: supplier === 'executor',
 		})
-		return await callTool(
-			await this.getCredentialClientTools(
-				boundPackageId,
-				{
-					mode: 'visitor-need',
-					needKey: scopeNeed,
-					executorNeed: supplier === 'executor',
-				},
+	}
+
+	private publishedCredentialSupplier(
+		credentialKey: string,
+		visitTicket: string | null | undefined,
+	): Effect.Effect<'publisher' | 'executor' | null, unknown> {
+		const self = this
+		return Effect.gen(function* () {
+			const callerContext = yield* self.createCallerContext(null, visitTicket)
+			const source = yield* legacy('getEntitySourceById', () =>
+				getEntitySourceById(self.env.APP_DB, self.ctx.props.sourceId),
+			)
+			const needs = yield* legacy('loadPublishedCredentialNeeds', () =>
+				loadPublishedCredentialNeeds({
+					env: self.env,
+					userId: self.ctx.props.userId,
+					sourceId: self.ctx.props.sourceId,
+					// The needs of the commit the app runs, not one held for approval.
+					source: source ? toUnheldSourceView(source) : null,
+					request: callerContext.request,
+				}),
+			)
+			return needs.find((need) => need.key === credentialKey)?.supplier ?? null
+		})
+	}
+
+	private assertVisitorCredentialIsExecutorSupplied(
+		credentialKey: string,
+		visitTicket: string | null | undefined,
+	): Effect.Effect<'publisher' | 'executor' | null, unknown> {
+		const self = this
+		return Effect.gen(function* () {
+			const supplier = yield* self.publishedCredentialSupplier(
+				credentialKey,
 				visitTicket,
-			),
-			{ key: need.credential },
-		)
-	}
-
-	private async publishedCredentialSupplier(
-		credentialKey: string,
-		visitTicket: string | null | undefined,
-	): Promise<'publisher' | 'executor' | null> {
-		const callerContext = await this.createCallerContext(null, visitTicket)
-		const source = await getEntitySourceById(
-			this.env.APP_DB,
-			this.ctx.props.sourceId,
-		)
-		const needs = await loadPublishedCredentialNeeds({
-			env: this.env,
-			userId: this.ctx.props.userId,
-			sourceId: this.ctx.props.sourceId,
-			// The needs of the commit the app runs, not one held for approval.
-			source: source ? toUnheldSourceView(source) : null,
-			request: callerContext.request,
+			)
+			if (supplier !== 'publisher') return supplier
+			throw new PackageAppVisitorConsentError(
+				`Credential need "${credentialKey}" is supplied by the publisher; use credential("${credentialKey}")`,
+			)
 		})
-		return needs.find((need) => need.key === credentialKey)?.supplier ?? null
-	}
-
-	private async assertVisitorCredentialIsExecutorSupplied(
-		credentialKey: string,
-		visitTicket: string | null | undefined,
-	): Promise<'publisher' | 'executor' | null> {
-		const supplier = await this.publishedCredentialSupplier(
-			credentialKey,
-			visitTicket,
-		)
-		if (supplier !== 'publisher') return supplier
-		throw new PackageAppVisitorConsentError(
-			`Credential need "${credentialKey}" is supplied by the publisher; use credential("${credentialKey}")`,
-		)
 	}
 }
 
@@ -3770,7 +4146,9 @@ function loadPackageAppWithoutWorkerId(input: {
 	return input.env.APP_LOADER.load(input.workerOptions)
 }
 
-export async function createPackageAppWorkerId(input: {
+export const createPackageAppWorkerId = Effect.fn(
+	'package-app.createPackageAppWorkerId',
+)(function* (input: {
 	cacheKey: string
 	workerOptions: Pick<
 		PackageAppWorkerOptions,
@@ -3780,41 +4158,47 @@ export async function createPackageAppWorkerId(input: {
 	// Typed modules (`data`, `wasm`, ...) hash by their tagged bytes so every
 	// package app keeps a stable loader id. Returning null here would push the
 	// app onto `APP_LOADER.load()`, one billed Dynamic Worker per request.
-	const moduleEntries = await Promise.all(
-		Object.entries(input.workerOptions.modules ?? {}).map(
-			async ([modulePath, moduleValue]) =>
-				[
-					modulePath,
-					typeof moduleValue === 'string'
-						? moduleValue
-						: `sha256:${await sha256Hex(
-								workerLoaderModuleBytes(moduleValue as WorkerLoaderModule),
-							)}`,
-				] as const,
-		),
+	const moduleEntries = yield* Effect.forEach(
+		Object.entries(input.workerOptions.modules ?? {}),
+		([modulePath, moduleValue]) =>
+			typeof moduleValue === 'string'
+				? Effect.succeed([modulePath, moduleValue] as const)
+				: legacy('sha256Hex', () =>
+						sha256Hex(
+							workerLoaderModuleBytes(moduleValue as WorkerLoaderModule),
+						),
+					).pipe(
+						Effect.map((digest) => [modulePath, `sha256:${digest}`] as const),
+					),
+		{ concurrency: 'unbounded' },
 	)
 	const sortedModuleEntries = [...moduleEntries].sort(([left], [right]) =>
 		left.localeCompare(right),
 	)
-	const digest = await crypto.subtle.digest(
-		'SHA-256',
-		new TextEncoder().encode(
-			JSON.stringify([
-				'package-app-worker@v1',
-				input.cacheKey,
-				input.workerOptions.compatibilityDate ?? null,
-				input.workerOptions.compatibilityFlags ?? [],
-				input.workerOptions.mainModule,
-				sortedModuleEntries,
-			]),
-		),
+	const digest = yield* outbound(
+		'package_app.worker_id_digest',
+		() =>
+			crypto.subtle.digest(
+				'SHA-256',
+				new TextEncoder().encode(
+					JSON.stringify([
+						'package-app-worker@v1',
+						input.cacheKey,
+						input.workerOptions.compatibilityDate ?? null,
+						input.workerOptions.compatibilityFlags ?? [],
+						input.workerOptions.mainModule,
+						sortedModuleEntries,
+					]),
+				),
+			),
+		{ timeout: Duration.seconds(30) },
 	)
 	const hash = btoa(String.fromCharCode(...new Uint8Array(digest)))
 		.replaceAll('+', '-')
 		.replaceAll('/', '_')
 		.replaceAll('=', '')
 	return `package-app-${hash.slice(0, 43)}`
-}
+})
 
 /**
  * Keys the cached build: owner, package, commit, and mount. Visitor identity
@@ -3854,25 +4238,27 @@ export function createPackageAppWorkerCacheKey(input: {
  * context) is null; `servingUsername` then names the owning org's slug.
  */
 /** The visitor's own account row, for their identity in a visit. */
-async function loadPackageAppVisitorPerson(
+const loadPackageAppVisitorPerson = Effect.fnUntraced(function* (
 	db: D1Database,
 	visitor: RuntimePackageAppVisitor,
 ) {
-	const row = await db
-		.prepare(
-			`SELECT email, username, display_name, personal_org_id FROM users
+	const row = yield* d1('package_app.load_visitor_person', () =>
+		db
+			.prepare(
+				`SELECT email, username, display_name, personal_org_id FROM users
 			 WHERE stable_user_id = ?
 			   AND suspended_at IS NULL
 			   AND deleting_at IS NULL${andLiveDeletedAtSql()}
 			 LIMIT 1`,
-		)
-		.bind(visitor.userId)
-		.first<{
-			email: string | null
-			username: string
-			display_name: string | null
-			personal_org_id: string | null
-		}>()
+			)
+			.bind(visitor.userId)
+			.first<{
+				email: string | null
+				username: string
+				display_name: string | null
+				personal_org_id: string | null
+			}>(),
+	)
 	if (!row) return null
 	return {
 		email: row.email?.trim() || null,
@@ -3881,7 +4267,7 @@ async function loadPackageAppVisitorPerson(
 			resolveDisplayName({ email: row.email ?? '', username: row.username }),
 		personalOrgId: row.personal_org_id?.trim() || null,
 	}
-}
+})
 
 function packageAppVisitorOf(
 	callerContext: McpCallerContext,
@@ -3947,7 +4333,7 @@ function packageAppPublicBasePath(input: {
 	}
 }
 
-async function buildPackageAppPublicContext(input: {
+const buildPackageAppPublicContext = Effect.fnUntraced(function* (input: {
 	env: Env
 	baseUrl: string
 	savedPackage: { id: string; kodyId: string; name: string }
@@ -3960,7 +4346,7 @@ async function buildPackageAppPublicContext(input: {
 	const username =
 		input.runtime.servingUsername ??
 		getUsernameFromPackageName(input.savedPackage.name)
-	const cookiePrefix = await packageAppCookiePrefix(input.savedPackage.id)
+	const cookiePrefix = yield* packageAppCookiePrefix(input.savedPackage.id)
 	// Public URLs use the name leaf (Kent: slug = leaf). Keep kodyId on the
 	// package context as identity; only the path segment switches to the leaf.
 	const urlSlug = getPackageNameLeaf(input.savedPackage.name)
@@ -3982,13 +4368,15 @@ async function buildPackageAppPublicContext(input: {
 	}
 	// Background/synthetic callers get the canonical hosted URL, the same one
 	// non-app runs read in packageContext.
-	const canonical = await resolveCanonicalPackageAppLocation({
-		env: input.env,
-		baseUrl: input.baseUrl,
-		packageName: input.savedPackage.name,
-	})
+	const canonical = yield* legacy('resolveCanonicalPackageAppLocation', () =>
+		resolveCanonicalPackageAppLocation({
+			env: input.env,
+			baseUrl: input.baseUrl,
+			packageName: input.savedPackage.name,
+		}),
+	)
 	return { ...canonical, cookiePrefix }
-}
+})
 
 function resolvePackageAppManifest(input: {
 	manifest?: AuthoredPackageJson
@@ -4013,7 +4401,7 @@ function resolvePackageAppManifest(input: {
 	})
 }
 
-async function resolvePersistablePackageSource(input: {
+const resolvePersistablePackageSource = Effect.fnUntraced(function* (input: {
 	env: Env
 	userId: OwnerId
 	source?: EntitySourceRow
@@ -4022,14 +4410,16 @@ async function resolvePersistablePackageSource(input: {
 	if (input.source?.user_id === input.userId && input.source.repo_id) {
 		return input.source
 	}
-	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
+	const source = yield* legacy('getEntitySourceById', () =>
+		getEntitySourceById(input.env.APP_DB, input.sourceId),
+	)
 	if (!source || source.user_id !== input.userId) {
 		throw new Error(`Saved package source "${input.sourceId}" was not found.`)
 	}
 	return toServingSourceView(source)
-}
+})
 
-async function resolvePackageAppBundledArtifact(input: {
+const resolvePackageAppBundledArtifact = Effect.fnUntraced(function* (input: {
 	env: Env
 	userId: OwnerId
 	source?: EntitySourceRow
@@ -4066,22 +4456,24 @@ async function resolvePackageAppBundledArtifact(input: {
 		entryPoint: appEntry,
 	})
 	if (!input.savedPackage.publishedCommit) {
-		const sourceFiles = await resolvePackageAppSourceFiles(input)
+		const sourceFiles = yield* resolvePackageAppSourceFiles(input)
 		assertPublishedSourceCanRebuildWithoutInstallingDeps({
 			sourceFiles,
 			bundleLabel: `Saved package app "${input.savedPackage.kodyId}"`,
 		})
-		return await buildKodyAppBundle({
-			env: input.env,
-			baseUrl: input.baseUrl,
-			userId: input.userId,
-			sourceFiles,
-			entryPoint: appEntry,
-			rootPackageId: input.savedPackage.id,
-			cacheKey: inMemoryCacheKey,
-		})
+		return yield* legacy('buildKodyAppBundle', () =>
+			buildKodyAppBundle({
+				env: input.env,
+				baseUrl: input.baseUrl,
+				userId: input.userId,
+				sourceFiles,
+				entryPoint: appEntry,
+				rootPackageId: input.savedPackage.id,
+				cacheKey: inMemoryCacheKey,
+			}),
+		)
 	}
-	const loadedArtifact = await loadPublishedBundleArtifactByIdentity({
+	const loadedArtifact = yield* loadPublishedBundleArtifactByIdentity({
 		env: input.env,
 		userId: input.userId,
 		sourceId: input.savedPackage.sourceId,
@@ -4109,7 +4501,7 @@ async function resolvePackageAppBundledArtifact(input: {
 	// each package's fetch acts as that package (GHSA-5fv3-qv7j-rqf5).
 	if (
 		currentArtifact &&
-		!(await isUnrepairablePreBindingArtifact(currentArtifact))
+		!(yield* isUnrepairablePreBindingArtifact(currentArtifact))
 	) {
 		return servePublishedArtifact(currentArtifact)
 	}
@@ -4126,10 +4518,10 @@ async function resolvePackageAppBundledArtifact(input: {
 		)
 		return servePublishedArtifact(currentArtifact)
 	}
-	const sourceFiles = await resolvePackageAppSourceFiles(input)
+	const sourceFiles = yield* resolvePackageAppSourceFiles(input)
 	if (
 		currentArtifact &&
-		!(await publishedArtifactNeedsPackageBindingRebuild({
+		!(yield* publishedArtifactNeedsPackageBindingRebuild({
 			artifact: currentArtifact,
 			sourceFiles,
 		}))
@@ -4149,16 +4541,18 @@ async function resolvePackageAppBundledArtifact(input: {
 		sourceFiles,
 		savedPackage: input.savedPackage,
 	})
-	const compiled = await buildKodyAppBundle({
-		env: input.env,
-		baseUrl: input.baseUrl,
-		userId: input.userId,
-		sourceFiles,
-		entryPoint: rebuildAppEntry,
-		rootPackageId: input.savedPackage.id,
-		cacheKey: inMemoryCacheKey,
-	})
-	const persistableSource = await resolvePersistablePackageSource({
+	const compiled = yield* legacy('buildKodyAppBundle', () =>
+		buildKodyAppBundle({
+			env: input.env,
+			baseUrl: input.baseUrl,
+			userId: input.userId,
+			sourceFiles,
+			entryPoint: rebuildAppEntry,
+			rootPackageId: input.savedPackage.id,
+			cacheKey: inMemoryCacheKey,
+		}),
+	)
+	const persistableSource = yield* resolvePersistablePackageSource({
 		env: input.env,
 		userId: input.userId,
 		sourceId: input.savedPackage.sourceId,
@@ -4171,7 +4565,7 @@ async function resolvePackageAppBundledArtifact(input: {
 	) {
 		return compiled
 	}
-	await persistPublishedBundleArtifact({
+	yield* persistPublishedBundleArtifact({
 		env: input.env,
 		userId: input.userId,
 		source: persistableSource,
@@ -4189,7 +4583,7 @@ async function resolvePackageAppBundledArtifact(input: {
 		},
 	})
 	return compiled
-}
+})
 
 function resolvePackageAppEntryFromSourceFiles(input: {
 	sourceFiles: Record<string, string>
@@ -4209,7 +4603,7 @@ function resolvePackageAppEntryFromSourceFiles(input: {
 	return appEntry
 }
 
-async function resolvePackageAppSourceFiles(input: {
+const resolvePackageAppSourceFiles = Effect.fnUntraced(function* (input: {
 	sourceFiles?: Record<string, string>
 	loadSourceFiles?: () => Promise<Record<string, string>>
 }) {
@@ -4221,10 +4615,11 @@ async function resolvePackageAppSourceFiles(input: {
 			'Saved package source files are required to rebuild the app.',
 		)
 	}
-	return await input.loadSourceFiles()
-}
+	const loadSourceFiles = input.loadSourceFiles
+	return yield* legacy('input.loadSourceFiles', () => loadSourceFiles())
+})
 
-async function buildPackageAppWorkerOptionsUncached(
+const buildPackageAppWorkerOptionsUncached = Effect.fnUntraced(function* (
 	input: {
 		env: Env
 		baseUrl: string
@@ -4256,8 +4651,8 @@ async function buildPackageAppWorkerOptionsUncached(
 	 * null for a one-off load.
 	 */
 	bindingCacheKey: string | null,
-): Promise<PackageAppWorkerTemplate> {
-	const publicContext = await buildPackageAppPublicContext(input)
+): Effect.fn.Return<PackageAppWorkerTemplate, unknown> {
+	const publicContext = yield* buildPackageAppPublicContext(input)
 	const manifest = resolvePackageAppManifest({
 		manifest: input.manifest,
 		source: input.source,
@@ -4265,54 +4660,65 @@ async function buildPackageAppWorkerOptionsUncached(
 		savedPackage: input.savedPackage,
 	})
 	// Starts before the template read so the D1 allowance row overlaps it.
-	const capabilityAllowancePending = (
-		typeof input.env.APP_DB?.prepare === 'function'
+	const capabilityAllowanceFiber = yield* Effect.forkChild(
+		(typeof input.env.APP_DB?.prepare === 'function'
 			? loadPackageAppCapabilityAllowance(input.env.APP_DB, {
 					packageId: input.savedPackage.id,
 					publishedCommit: input.savedPackage.publishedCommit,
 				})
-			: Promise.resolve([] as Array<string>)
-	).catch((error: unknown) => {
-		if (!/no such table/i.test(String(error))) {
-			console.warn('package-app-capability-allowance-load-failed', error)
-		}
-		return [] as Array<string>
-	})
-	const published = await pushServerTiming(
-		input.serverTiming,
-		'appTemplate',
-		() =>
-			readPublishedPackageAppWorkerTemplate({
-				env: input.env,
-				manifest,
-				savedPackage: input.savedPackage,
-			}),
+			: Effect.succeed([] as Array<string>)
+		).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(() => {
+					const error = squashCause(cause)
+					if (!/no such table/i.test(String(error))) {
+						console.warn('package-app-capability-allowance-load-failed', error)
+					}
+					return [] as Array<string>
+				}),
+			),
+		),
 	)
-	const [bundled, clientArtifact, capabilityAllowance] = await Promise.all([
-		published?.bundled ??
-			resolvePackageAppBundledArtifact({
-				env: input.env,
-				baseUrl: input.baseUrl,
-				userId: input.userId,
-				source: input.source,
-				manifest,
-				savedPackage: input.savedPackage,
-				loadSourceFiles: input.loadSourceFiles,
-				sourceFiles: input.sourceFiles,
-				pinnedCommit: input.pinnedCommit,
-			}),
-		published && published.client !== undefined
-			? published.client
-			: resolvePackageAppClientArtifact({
+	const published = yield* legacy('pushServerTiming', () =>
+		pushServerTiming(input.serverTiming, 'appTemplate', () =>
+			runEdge(
+				readPublishedPackageAppWorkerTemplate({
 					env: input.env,
-					userId: input.userId,
 					manifest,
 					savedPackage: input.savedPackage,
-					loadSourceFiles: input.loadSourceFiles,
-					sourceFiles: input.sourceFiles,
 				}),
-		capabilityAllowancePending,
-	])
+			),
+		),
+	)
+	const [bundled, clientArtifact, capabilityAllowance] = yield* Effect.all(
+		[
+			published?.bundled != null
+				? Effect.succeed(published.bundled)
+				: resolvePackageAppBundledArtifact({
+						env: input.env,
+						baseUrl: input.baseUrl,
+						userId: input.userId,
+						source: input.source,
+						manifest,
+						savedPackage: input.savedPackage,
+						loadSourceFiles: input.loadSourceFiles,
+						sourceFiles: input.sourceFiles,
+						pinnedCommit: input.pinnedCommit,
+					}),
+			published && published.client !== undefined
+				? Effect.succeed(published.client)
+				: resolvePackageAppClientArtifact({
+						env: input.env,
+						userId: input.userId,
+						manifest,
+						savedPackage: input.savedPackage,
+						loadSourceFiles: input.loadSourceFiles,
+						sourceFiles: input.sourceFiles,
+					}),
+			Fiber.join(capabilityAllowanceFiber),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	// Platform-served static surface. The client module URL carries the
 	// content hash, so pages read it from packageContext instead of
 	// hardcoding a file name that changes on every publish.
@@ -4330,12 +4736,14 @@ async function buildPackageAppWorkerOptionsUncached(
 		modules: hydratedModules,
 		dynamicDependencyPackageIds,
 		dynamicDependencyPackageNames,
-	} = await hydrateKodyRuntimeModules({
-		env: input.env,
-		baseUrl: input.baseUrl,
-		userId: input.userId,
-		modules: bundled.modules,
-	})
+	} = yield* legacy('hydrateKodyRuntimeModules', () =>
+		hydrateKodyRuntimeModules({
+			env: input.env,
+			baseUrl: input.baseUrl,
+			userId: input.userId,
+			modules: bundled.modules,
+		}),
+	)
 	const packageStorageGrantIds = [
 		...collectPackageStorageGrantIds({
 			packageContext: {
@@ -4347,18 +4755,20 @@ async function buildPackageAppWorkerOptionsUncached(
 			dynamicDependencyPackageIds,
 		}),
 	]
-	const packageApps = await resolvePackageAppRunLocations({
-		env: input.env,
-		baseUrl: input.baseUrl,
-		packageIds: packageStorageGrantIds,
-	})
+	const packageApps = yield* legacy('resolvePackageAppRunLocations', () =>
+		resolvePackageAppRunLocations({
+			env: input.env,
+			baseUrl: input.baseUrl,
+			packageIds: packageStorageGrantIds,
+		}),
+	)
 	// Per-build capability for the trusted per-package bindings (GHSA-5fv3).
 	// Embedded only in the wrapper's module scope and the bridge props. A
 	// cached build derives it from its cache key so a rebuild after cache
 	// expiry produces the same module text and worker id; a one-off build
 	// gets a random one.
 	const packageBindingToken = bindingCacheKey
-		? await packageAppBindingTokenFor({
+		? yield* packageAppBindingTokenFor({
 				secretStoreKey: input.env.SECRET_STORE_KEY,
 				cacheKey: bindingCacheKey,
 			})
@@ -4370,7 +4780,7 @@ async function buildPackageAppWorkerOptionsUncached(
 			packageBindingIds: packageStorageGrantIds,
 			packageBindingToken,
 			rewriteNullPackagesInvoke:
-				await modulesContainUnboundPackagesInvokeAccess(hydratedModules),
+				yield* modulesContainUnboundPackagesInvokeAccess(hydratedModules),
 			preloadMcpServerNames: modulesReferenceKodyMcp(bundled.modules),
 			identityOnlyOrgSlug: identityOnlyOrgSlugOf(input.runtime),
 			packageAppApexHostnames: listPackageAppOrigins({
@@ -4472,7 +4882,7 @@ async function buildPackageAppWorkerOptionsUncached(
 		},
 		gatewayProps,
 	}
-}
+})
 
 /**
  * The publish-time template (see `readPackageAppWorkerTemplate`) for the
@@ -4480,39 +4890,47 @@ async function buildPackageAppWorkerOptionsUncached(
  * templates), a read fails, or the stored bundle predates lexical package
  * `fetch`; the caller then resolves bundle and client the old way.
  */
-async function readPublishedPackageAppWorkerTemplate(input: {
-	env: Env
-	manifest: AuthoredPackageJson
-	savedPackage: { sourceId: string; publishedCommit: string | null }
-}): Promise<{
-	bundled: ReturnType<typeof servePublishedAppArtifact> | null
-	client: { mainModule: string } | null | undefined
-} | null> {
-	const publishedCommit = input.savedPackage.publishedCommit
-	const appEntry = getPackageAppEntryPath(input.manifest)
-	if (!publishedCommit || !appEntry) return null
-	if (!hasPublishedRuntimeArtifacts(input.env)) return null
-	try {
-		const parts = await readPackageAppWorkerTemplate({
-			env: input.env,
-			sourceId: input.savedPackage.sourceId,
-			publishedCommit,
-			appEntry,
-			clientEntry: getPackageAppClientEntryPath(input.manifest),
-		})
-		const app =
-			parts.app && !(await isUnrepairablePreBindingArtifact(parts.app))
-				? servePublishedAppArtifact(parts.app)
-				: null
-		return { bundled: app, client: parts.client }
-	} catch (error) {
-		console.warn('package-app-template-read-failed', {
-			sourceId: input.savedPackage.sourceId,
-			error: error instanceof Error ? error.message : String(error),
-		})
-		return null
-	}
-}
+const readPublishedPackageAppWorkerTemplate = Effect.fnUntraced(
+	function* (input: {
+		env: Env
+		manifest: AuthoredPackageJson
+		savedPackage: { sourceId: string; publishedCommit: string | null }
+	}): Effect.fn.Return<
+		{
+			bundled: ReturnType<typeof servePublishedAppArtifact> | null
+			client: { mainModule: string } | null | undefined
+		} | null,
+		unknown
+	> {
+		const publishedCommit = input.savedPackage.publishedCommit
+		const appEntry = getPackageAppEntryPath(input.manifest)
+		if (!publishedCommit || !appEntry) return null
+		if (!hasPublishedRuntimeArtifacts(input.env)) return null
+		return yield* Effect.gen(function* () {
+			const parts = yield* readPackageAppWorkerTemplate({
+				env: input.env,
+				sourceId: input.savedPackage.sourceId,
+				publishedCommit,
+				appEntry,
+				clientEntry: getPackageAppClientEntryPath(input.manifest),
+			})
+			const app =
+				parts.app && !(yield* isUnrepairablePreBindingArtifact(parts.app))
+					? servePublishedAppArtifact(parts.app)
+					: null
+			return { bundled: app, client: parts.client }
+		}).pipe(
+			Effect.catchCause((cause) => {
+				const error = squashCause(cause)
+				console.warn('package-app-template-read-failed', {
+					sourceId: input.savedPackage.sourceId,
+					error: error instanceof Error ? error.message : String(error),
+				})
+				return Effect.succeed(null)
+			}),
+		)
+	},
+)
 
 function servePublishedAppArtifact(artifact: PublishedBundleArtifact) {
 	return {
@@ -4544,19 +4962,18 @@ function collectDependencyPackageNames(input: {
 	return names
 }
 
+const urlOrigin = Option.liftThrowable((url: string) => new URL(url).origin)
+
 function visitHostOf(hostedUrl: string, baseUrl: string) {
-	try {
-		return new URL(hostedUrl).origin
-	} catch {
-		try {
-			return new URL(baseUrl).origin
-		} catch {
-			return baseUrl
-		}
-	}
+	return Option.getOrElse(
+		Option.orElse(urlOrigin(hostedUrl), () => urlOrigin(baseUrl)),
+		() => baseUrl,
+	)
 }
 
-export async function buildPackageAppWorker(input: {
+export const buildPackageAppWorker = Effect.fn(
+	'package-app.buildPackageAppWorker',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	userId: OwnerId
@@ -4611,197 +5028,231 @@ export async function buildPackageAppWorker(input: {
 	// org's usage, since that org pays for its metered work (ADR 0095).
 	const billing = request?.billing ?? null
 	const billedOrgId = billedOrgIdOf(request, input.userId)
-	await pushServerTiming(input.serverTiming, 'usageGate', async () => {
-		await gatePackageAppUsage({
-			env: input.env,
-			ownerId: billedOrgId,
-			actorId: request?.actor?.userId ?? null,
-			waitUntil: input.waitUntil ?? scheduleWorkerWaitUntil,
-			check: () =>
-				assertWithinComputeInclude({
-					db: input.env.APP_DB,
-					env: input.env,
-					userId: billedOrgId,
-					orgBudget: request
-						? {
-								orgId: billing ? billedOrgId : request.org.id,
-								orgSlug: billing ? null : request.org.slug,
-								actorUserId: request.actor?.userId ?? null,
-								actorUsername: request.actor?.username ?? null,
-							}
-						: undefined,
-				}),
-		})
-	})
-	return await pushServerTiming(input.serverTiming, 'appLoader', async () => {
-		const publicContext = await buildPackageAppPublicContext(input)
-		const { orgSlug, visitor } = packageAppVisitorOf(
-			input.runtime.callerContext,
-			input.runtime.servingUsername,
-		)
-		const visitorGrant =
-			visitor && orgSlug
-				? await pushServerTiming(input.serverTiming, 'visitorGrant', () =>
-						findLivePackageAppOauthGrant({
-							db: input.env.APP_DB,
-							personId: visitor.userId,
-							orgUsername: orgSlug.toLowerCase(),
-							kodyId: input.savedPackage.kodyId,
-						}).catch((error: unknown) => {
-							console.warn('package-app-visitor-grant-lookup-failed', error)
-							return null
-						}),
-					)
-				: null
-		if (visitorGrant) {
-			await notePackageAppOauthGrantUse({
-				db: input.env.APP_DB,
-				grant: visitorGrant,
-			})
-		}
-		const requestVisit = await createPackageAppRequestVisit({
-			env: input.env,
-			visitor,
-			owner: {
-				userId: input.userId,
-				orgSlug,
-				email: input.runtime.callerContext.user?.email ?? '',
-				displayName:
-					input.runtime.callerContext.user?.displayName ??
-					`package:${input.savedPackage.id}`,
-			},
-			audience: {
-				host: visitHostOf(publicContext.hostedUrl, input.baseUrl),
-				packageId: input.savedPackage.id,
-				kodyId: input.savedPackage.kodyId,
-				sourceId: input.savedPackage.sourceId,
-				publishedCommit: input.savedPackage.publishedCommit,
-			},
-			request: input.runtime.callerContext.request ?? null,
-			grantId: visitorGrant?.id ?? input.runtime.executorVisit?.grantId ?? null,
-			scopes: visitorGrant?.scopes ??
-				input.runtime.executorVisit?.scopes ?? ['profile'],
-			executorVisitor: input.runtime.executorVisit?.visitor ?? null,
-		})
-		const cacheKey = createPackageAppWorkerCacheKey({
-			userId: input.userId,
-			orgSlug: input.runtime.servingUsername ?? null,
-			packageId: input.savedPackage.id,
-			kodyId: input.savedPackage.kodyId,
-			sourceId: input.savedPackage.sourceId,
-			publishedCommit: input.savedPackage.publishedCommit,
-			baseUrl: input.baseUrl,
-			...publicContext,
-		})
-		const surface = input.surface ?? 'app_fetch'
-		if (!cacheKey) {
-			return {
-				stub: input.env.APP_LOADER.load(
-					materializePackageAppWorkerOptions(
-						await buildPackageAppWorkerOptionsUncached(input, null),
-						requestVisit,
-					),
-				),
-				entrypointName: packageAppEntrypointName,
-				visit: requestVisit,
-			}
-		}
-		let builtHere = false
-		const build = await packageAppWorkerOptionsCache.getOrCreate({
-			cacheKey,
-			create: async () => {
-				builtHere = true
-				const template = await buildPackageAppWorkerOptionsUncached(
-					input,
-					cacheKey,
-				)
-				return {
-					workerId: await createPackageAppWorkerId({
-						cacheKey,
-						workerOptions: template.options,
-					}),
-					template,
-				}
-			},
-		})
-		await assertWorkerModulesWasmAllowed(
-			input.env,
-			build.template.options.modules,
-		)
-		// Acquire the request-bound stub before claiming the day. A failed
-		// `APP_LOADER.get()` must not persist a (day, workerId) that a retry
-		// would then skip without a `dynamic_worker_day` event. The loopback
-		// bindings are minted in this request: the loader may (re)load the
-		// isolate from any request that reuses the cached build.
-		// Cold-start markers: whether this request built the worker options, and
-		// whether the loader ran the factory (a new isolate for this worker id).
-		input.serverTiming?.push({
-			name: 'appBuild',
-			durationMs: 0,
-			desc: builtHere ? 'built' : 'cached',
-		})
-		// Sampled CPU for Activity rides a tail on the isolate. Gated like the
-		// execute tail: local workerd reports zero CPU. The tail changes the
-		// WorkerCode, so it gets its own loader id; billing keeps build.workerId.
-		const usageTailProps = packageAppUsageTailProps({
-			userId: input.userId,
-			workerId: build.workerId,
-			savedPackage: input.savedPackage,
-		})
-		const warmLoaderId =
-			build.workerId && usageTailProps
-				? `${build.workerId}${packageAppUsageTailLoaderIdSuffix}`
-				: build.workerId
-		// `kody dev --cold`: a new loader id per request forces a fresh isolate.
-		const loaderId =
-			warmLoaderId && kodyDevColdIsolates(input.env)
-				? `${warmLoaderId}-cold-${crypto.randomUUID()}`
-				: warmLoaderId
-		const stub = loaderId
-			? input.env.APP_LOADER.get(loaderId, () => {
-					input.serverTiming?.push({
-						name: 'appIsolate',
-						durationMs: 0,
-						desc: 'new',
+	yield* legacy('pushServerTiming', () =>
+		pushServerTiming(input.serverTiming, 'usageGate', () =>
+			runEdge(
+				Effect.gen(function* () {
+					yield* gatePackageAppUsage({
+						env: input.env,
+						ownerId: billedOrgId,
+						actorId: request?.actor?.userId ?? null,
+						waitUntil: input.waitUntil ?? scheduleWorkerWaitUntil,
+						check: () =>
+							assertWithinComputeInclude({
+								db: input.env.APP_DB,
+								env: input.env,
+								userId: billedOrgId,
+								orgBudget: request
+									? {
+											orgId: billing ? billedOrgId : request.org.id,
+											orgSlug: billing ? null : request.org.slug,
+											actorUserId: request.actor?.userId ?? null,
+											actorUsername: request.actor?.username ?? null,
+										}
+									: undefined,
+							}),
 					})
-					return materializePackageAppWorkerOptions(
-						build.template,
-						requestVisit,
-						usageTailProps ? [createPackageAppUsageTail(usageTailProps)] : null,
+				}),
+			),
+		),
+	)
+	return yield* legacy('pushServerTiming', () =>
+		pushServerTiming(input.serverTiming, 'appLoader', () =>
+			runEdge(
+				Effect.gen(function* () {
+					const publicContext = yield* buildPackageAppPublicContext(input)
+					const { orgSlug, visitor } = packageAppVisitorOf(
+						input.runtime.callerContext,
+						input.runtime.servingUsername,
 					)
-				})
-			: loadPackageAppWithoutWorkerId({
-					env: input.env,
-					packageId: input.savedPackage.id,
-					workerOptions: materializePackageAppWorkerOptions(
-						build.template,
-						requestVisit,
-					),
-				})
-		if (build.workerId) {
-			schedulePackageAppUniqueWorkerDay({
-				env: input.env,
-				userId: input.userId,
-				workerId: build.workerId,
-				surface,
-				packageId: input.savedPackage.id,
-				packageAppVisitorUserId:
-					visitor?.userId ?? input.runtime.callerContext.user?.userId ?? '',
-				packageAppVisitorProfileId: visitor?.profile?.id,
-				connectionKey: usageConnectionKey(input.runtime.callerContext.request),
-				waitUntil: input.waitUntil,
-			})
-		}
-		return {
-			// Stubs are request-bound, so acquire a fresh one per request. The
-			// stable worker id (owner + package + commit + mount) lets the
-			// loader reuse a warm isolate. Visitor authority rides the ticket.
-			stub,
-			entrypointName: packageAppEntrypointName,
-			visit: requestVisit,
-		}
-	})
-}
+					const visitorGrant =
+						visitor && orgSlug
+							? yield* legacy('pushServerTiming', () =>
+									pushServerTiming(input.serverTiming, 'visitorGrant', () =>
+										findLivePackageAppOauthGrant({
+											db: input.env.APP_DB,
+											personId: visitor.userId,
+											orgUsername: orgSlug.toLowerCase(),
+											kodyId: input.savedPackage.kodyId,
+										}).catch((error: unknown) => {
+											console.warn(
+												'package-app-visitor-grant-lookup-failed',
+												error,
+											)
+											return null
+										}),
+									),
+								)
+							: null
+					if (visitorGrant) {
+						yield* legacy('notePackageAppOauthGrantUse', () =>
+							notePackageAppOauthGrantUse({
+								db: input.env.APP_DB,
+								grant: visitorGrant,
+							}),
+						)
+					}
+					const requestVisit = yield* createPackageAppRequestVisit({
+						env: input.env,
+						visitor,
+						owner: {
+							userId: input.userId,
+							orgSlug,
+							email: input.runtime.callerContext.user?.email ?? '',
+							displayName:
+								input.runtime.callerContext.user?.displayName ??
+								`package:${input.savedPackage.id}`,
+						},
+						audience: {
+							host: visitHostOf(publicContext.hostedUrl, input.baseUrl),
+							packageId: input.savedPackage.id,
+							kodyId: input.savedPackage.kodyId,
+							sourceId: input.savedPackage.sourceId,
+							publishedCommit: input.savedPackage.publishedCommit,
+						},
+						request: input.runtime.callerContext.request ?? null,
+						grantId:
+							visitorGrant?.id ?? input.runtime.executorVisit?.grantId ?? null,
+						scopes: visitorGrant?.scopes ??
+							input.runtime.executorVisit?.scopes ?? ['profile'],
+						executorVisitor: input.runtime.executorVisit?.visitor ?? null,
+					})
+					const cacheKey = createPackageAppWorkerCacheKey({
+						userId: input.userId,
+						orgSlug: input.runtime.servingUsername ?? null,
+						packageId: input.savedPackage.id,
+						kodyId: input.savedPackage.kodyId,
+						sourceId: input.savedPackage.sourceId,
+						publishedCommit: input.savedPackage.publishedCommit,
+						baseUrl: input.baseUrl,
+						...publicContext,
+					})
+					const surface = input.surface ?? 'app_fetch'
+					if (!cacheKey) {
+						return {
+							stub: input.env.APP_LOADER.load(
+								materializePackageAppWorkerOptions(
+									yield* buildPackageAppWorkerOptionsUncached(input, null),
+									requestVisit,
+								),
+							),
+							entrypointName: packageAppEntrypointName,
+							visit: requestVisit,
+						}
+					}
+					let builtHere = false
+					const build = yield* legacy(
+						'packageAppWorkerOptionsCache.getOrCreate',
+						() =>
+							packageAppWorkerOptionsCache.getOrCreate({
+								cacheKey,
+								create: () =>
+									runEdge(
+										Effect.gen(function* () {
+											builtHere = true
+											const template =
+												yield* buildPackageAppWorkerOptionsUncached(
+													input,
+													cacheKey,
+												)
+											return {
+												workerId: yield* createPackageAppWorkerId({
+													cacheKey,
+													workerOptions: template.options,
+												}),
+												template,
+											}
+										}),
+									),
+							}),
+					)
+					yield* assertWorkerModulesWasmAllowed(
+						input.env,
+						build.template.options.modules,
+					)
+					// Acquire the request-bound stub before claiming the day. A failed
+					// `APP_LOADER.get()` must not persist a (day, workerId) that a retry
+					// would then skip without a `dynamic_worker_day` event. The loopback
+					// bindings are minted in this request: the loader may (re)load the
+					// isolate from any request that reuses the cached build.
+					// Cold-start markers: whether this request built the worker options, and
+					// whether the loader ran the factory (a new isolate for this worker id).
+					input.serverTiming?.push({
+						name: 'appBuild',
+						durationMs: 0,
+						desc: builtHere ? 'built' : 'cached',
+					})
+					// Sampled CPU for Activity rides a tail on the isolate. Gated like the
+					// execute tail: local workerd reports zero CPU. The tail changes the
+					// WorkerCode, so it gets its own loader id; billing keeps build.workerId.
+					const usageTailProps = packageAppUsageTailProps({
+						userId: input.userId,
+						workerId: build.workerId,
+						savedPackage: input.savedPackage,
+					})
+					const warmLoaderId =
+						build.workerId && usageTailProps
+							? `${build.workerId}${packageAppUsageTailLoaderIdSuffix}`
+							: build.workerId
+					// `kody dev --cold`: a new loader id per request forces a fresh isolate.
+					const loaderId =
+						warmLoaderId && kodyDevColdIsolates(input.env)
+							? `${warmLoaderId}-cold-${crypto.randomUUID()}`
+							: warmLoaderId
+					const stub = loaderId
+						? input.env.APP_LOADER.get(loaderId, () => {
+								input.serverTiming?.push({
+									name: 'appIsolate',
+									durationMs: 0,
+									desc: 'new',
+								})
+								return materializePackageAppWorkerOptions(
+									build.template,
+									requestVisit,
+									usageTailProps
+										? [createPackageAppUsageTail(usageTailProps)]
+										: null,
+								)
+							})
+						: loadPackageAppWithoutWorkerId({
+								env: input.env,
+								packageId: input.savedPackage.id,
+								workerOptions: materializePackageAppWorkerOptions(
+									build.template,
+									requestVisit,
+								),
+							})
+					if (build.workerId) {
+						schedulePackageAppUniqueWorkerDay({
+							env: input.env,
+							userId: input.userId,
+							workerId: build.workerId,
+							surface,
+							packageId: input.savedPackage.id,
+							packageAppVisitorUserId:
+								visitor?.userId ??
+								input.runtime.callerContext.user?.userId ??
+								'',
+							packageAppVisitorProfileId: visitor?.profile?.id,
+							connectionKey: usageConnectionKey(
+								input.runtime.callerContext.request,
+							),
+							waitUntil: input.waitUntil,
+						})
+					}
+					return {
+						// Stubs are request-bound, so acquire a fresh one per request. The
+						// stable worker id (owner + package + commit + mount) lets the
+						// loader reuse a warm isolate. Visitor authority rides the ticket.
+						stub,
+						entrypointName: packageAppEntrypointName,
+						visit: requestVisit,
+					}
+				}),
+			),
+		),
+	)
+})
 
 function packageAppUsageTailProps(input: {
 	userId: OwnerId
@@ -4866,7 +5317,9 @@ function schedulePackageAppUniqueWorkerDay(input: {
  * has no user, so the context carries no request and every bridge call that
  * needs an actor fails closed.
  */
-export async function createPackageAppCallerContext(input: {
+export const createPackageAppCallerContext = Effect.fn(
+	'package-app.createPackageAppCallerContext',
+)(function* (input: {
 	baseUrl: string
 	owner: {
 		userId: OwnerId
@@ -4919,4 +5372,4 @@ export async function createPackageAppCallerContext(input: {
 		source: { kind: 'package-app' },
 	})
 	return withRequestBilling(callerContext, input.billing)
-}
+})

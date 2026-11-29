@@ -1,4 +1,6 @@
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { beforeEach, expect, test, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -11,7 +13,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('./published-importable-artifact-backfill.ts', () => ({
 	listCandidatePackages: (...args: Array<unknown>) =>
-		mocks.listCandidatePackages(...args),
+		Effect.tryPromise({
+			try: async () => mocks.listCandidatePackages(...args),
+			catch: (error) => error,
+		}),
 }))
 vi.mock('#worker/package-registry/source.ts', () => ({
 	loadPackageSourceRowForUser: (...args: Array<unknown>) =>
@@ -21,7 +26,11 @@ vi.mock('#worker/package-registry/source.ts', () => ({
 }))
 vi.mock('./published-bundle-artifacts.ts', () => ({
 	loadPublishedBundleArtifactsForPackageTargets: (...args: Array<unknown>) =>
-		mocks.loadPublishedBundleArtifactsForPackageTargets(...args),
+		Effect.tryPromise({
+			try: async () =>
+				mocks.loadPublishedBundleArtifactsForPackageTargets(...args),
+			catch: (error) => error,
+		}),
 	publishedBundleArtifactForPackageTarget: ({
 		target,
 		loadedByIdentity,
@@ -121,10 +130,12 @@ beforeEach(() => {
 })
 
 test('dry run counts stale isolate targets, including mixed bundles', async () => {
-	const result = await runPreBindingArtifactRebuild({
-		env,
-		baseUrl: 'https://x',
-	})
+	const result = await runEdge(
+		runPreBindingArtifactRebuild({
+			env,
+			baseUrl: 'https://x',
+		}),
+	)
 	expect(result).toMatchObject({
 		dryRun: true,
 		packagesNeedingRebuild: 1,
@@ -144,11 +155,13 @@ test('apply force-rebuilds only stale targets at the published commit', async ()
 			]),
 		)
 	})
-	const result = await runPreBindingArtifactRebuild({
-		env,
-		baseUrl: 'https://x',
-		dryRun: false,
-	})
+	const result = await runEdge(
+		runPreBindingArtifactRebuild({
+			env,
+			baseUrl: 'https://x',
+			dryRun: false,
+		}),
+	)
 	expect(result).toMatchObject({ rebuiltPackages: 1, failedPackages: 0 })
 	const call = mocks.rebuild.mock.calls[0]?.[0]
 	expect(call).toMatchObject({ force: true, publishedCommit: 'c1' })
@@ -159,11 +172,13 @@ test('apply force-rebuilds only stale targets at the published commit', async ()
 
 test('apply reports a rebuilt target that still reads pre-binding as unverified, not failed', async () => {
 	mocks.rebuild.mockResolvedValue(undefined)
-	const result = await runPreBindingArtifactRebuild({
-		env,
-		baseUrl: 'https://x',
-		dryRun: false,
-	})
+	const result = await runEdge(
+		runPreBindingArtifactRebuild({
+			env,
+			baseUrl: 'https://x',
+			dryRun: false,
+		}),
+	)
 	expect(result).toMatchObject({
 		rebuiltPackages: 0,
 		failedPackages: 0,
@@ -184,12 +199,14 @@ test('apply with maxTargets rebuilds part of a package and reports what is left'
 			]),
 		)
 	})
-	const result = await runPreBindingArtifactRebuild({
-		env,
-		baseUrl: 'https://x',
-		dryRun: false,
-		maxTargets: 1,
-	})
+	const result = await runEdge(
+		runPreBindingArtifactRebuild({
+			env,
+			baseUrl: 'https://x',
+			dryRun: false,
+			maxTargets: 1,
+		}),
+	)
 	expect(mocks.rebuild.mock.calls[0]?.[0].targets).toHaveLength(1)
 	expect(result).toMatchObject({
 		rebuiltPackages: 0,
@@ -208,11 +225,13 @@ test('apply reports a failure when a rebuilt target is missing afterwards', asyn
 			new Map([['module', current]]),
 		)
 	})
-	const result = await runPreBindingArtifactRebuild({
-		env,
-		baseUrl: 'https://x',
-		dryRun: false,
-	})
+	const result = await runEdge(
+		runPreBindingArtifactRebuild({
+			env,
+			baseUrl: 'https://x',
+			dryRun: false,
+		}),
+	)
 	expect(result).toMatchObject({
 		rebuiltPackages: 0,
 		failedPackages: 0,
@@ -225,11 +244,13 @@ test('apply skips the rebuild when the published commit moves', async () => {
 	mocks.loadPackageSourceRowForUser
 		.mockResolvedValueOnce({ published_commit: 'c1' })
 		.mockResolvedValueOnce({ published_commit: 'c2' })
-	const result = await runPreBindingArtifactRebuild({
-		env,
-		baseUrl: 'https://x',
-		dryRun: false,
-	})
+	const result = await runEdge(
+		runPreBindingArtifactRebuild({
+			env,
+			baseUrl: 'https://x',
+			dryRun: false,
+		}),
+	)
 	expect(mocks.rebuild).not.toHaveBeenCalled()
 	expect(result).toMatchObject({ rebuiltPackages: 0, failedPackages: 1 })
 	expect(result.outcomes[0]).toMatchObject({ outcome: 'failed' })
@@ -247,10 +268,12 @@ test('a package with only other-commit artifacts is reported, not current', asyn
 			],
 		]),
 	)
-	const result = await runPreBindingArtifactRebuild({
-		env,
-		baseUrl: 'https://x',
-	})
+	const result = await runEdge(
+		runPreBindingArtifactRebuild({
+			env,
+			baseUrl: 'https://x',
+		}),
+	)
 	expect(result).toMatchObject({
 		currentPackages: 0,
 		otherCommitPackages: 1,
@@ -275,11 +298,13 @@ test('apply fails when the published commit moves during the rebuild', async () 
 			]),
 		)
 	})
-	const result = await runPreBindingArtifactRebuild({
-		env,
-		baseUrl: 'https://x',
-		dryRun: false,
-	})
+	const result = await runEdge(
+		runPreBindingArtifactRebuild({
+			env,
+			baseUrl: 'https://x',
+			dryRun: false,
+		}),
+	)
 	expect(mocks.rebuild).toHaveBeenCalledTimes(1)
 	expect(result).toMatchObject({ rebuiltPackages: 0, failedPackages: 1 })
 })

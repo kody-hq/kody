@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { AuthorizationError } from '#worker/authorization/authorize.ts'
@@ -12,10 +14,14 @@ const scheduled = vi.hoisted(() => ({
 
 vi.mock('./package-app-authority.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof PackageAppAuthority>()),
-	loadPackageAppRunsAs: async () => ({
-		status: 'ready',
-		request: { credential: { profileId: scheduled.profileId } },
-	}),
+	loadPackageAppRunsAs: () =>
+		Effect.tryPromise({
+			try: async () => ({
+				status: 'ready',
+				request: { credential: { profileId: scheduled.profileId } },
+			}),
+			catch: (error) => error,
+		}),
 }))
 
 vi.mock('./package-app-authority-rejections.ts', async (importOriginal) => ({
@@ -65,12 +71,12 @@ function createBridge(profileId: string | null = null) {
 	const internals = bridge as unknown as {
 		runWithAuthority: RunWithAuthority
 		createRunsAsCallerContext: () => unknown
-		createCallerContext: () => Promise<unknown>
+		createCallerContext: () => Effect.Effect<unknown, unknown>
 	}
 	vi.spyOn(internals, 'createRunsAsCallerContext').mockReturnValue({})
-	vi.spyOn(internals, 'createCallerContext').mockResolvedValue({})
+	vi.spyOn(internals, 'createCallerContext').mockReturnValue(Effect.succeed({}))
 	return (input: Parameters<RunWithAuthority>[0]) =>
-		internals.runWithAuthority.call(bridge, input)
+		runEdge(internals.runWithAuthority.call(bridge, input))
 }
 
 test('an undeclared capability fails and records one hard rejection', async () => {
@@ -80,9 +86,13 @@ test('an undeclared capability fails and records one hard rejection', async () =
 			callName: 'secretList',
 			storageId: null,
 			visitTicket: null,
-			run: async () => {
-				throw new PackageAppCapabilityNotDeclaredError('secretList')
-			},
+			run: () =>
+				Effect.tryPromise({
+					try: async () => {
+						throw new PackageAppCapabilityNotDeclaredError('secretList')
+					},
+					catch: (error) => error,
+				}),
 		}),
 	).rejects.toBeInstanceOf(PackageAppCapabilityNotDeclaredError)
 	expect(scheduled.rejections).toEqual([
@@ -103,9 +113,13 @@ test('credential.named refused as runs-as records a hard rejection', async () =>
 			callName: 'credential:credentialClientOpen',
 			storageId: null,
 			visitTicket: null,
-			run: async () => {
-				throw new PackageAppCapabilityNotDeclaredError('credential.named')
-			},
+			run: () =>
+				Effect.tryPromise({
+					try: async () => {
+						throw new PackageAppCapabilityNotDeclaredError('credential.named')
+					},
+					catch: (error) => error,
+				}),
 		}),
 	).rejects.toThrow(/credential\.named/)
 	expect(scheduled.rejections).toEqual([
@@ -125,9 +139,7 @@ test('a refusal that is not about declaration fails without a hard rejection, an
 		resource: null,
 		message: 'no',
 	})
-	const run = vi.fn(async () => {
-		throw denied
-	})
+	const run = vi.fn(() => Effect.fail(denied))
 	await expect(
 		runWithAuthority({
 			callName: 'secretList',
@@ -166,9 +178,13 @@ test('a profile denial records a profile_denied rejection for the owner waiting 
 				callName: 'secretList',
 				storageId: null,
 				visitTicket: null,
-				run: async () => {
-					throw denied
-				},
+				run: () =>
+					Effect.tryPromise({
+						try: async () => {
+							throw denied
+						},
+						catch: (error) => error,
+					}),
 			}),
 		).rejects.toBe(denied)
 		expect(scheduled.rejections).toEqual([
@@ -195,9 +211,13 @@ test('through a profile, a permission the publisher lost waits on the owner', as
 			callName: 'secretList',
 			storageId: null,
 			visitTicket: null,
-			run: async () => {
-				throw denied
-			},
+			run: () =>
+				Effect.tryPromise({
+					try: async () => {
+						throw denied
+					},
+					catch: (error) => error,
+				}),
 		}),
 	).rejects.toBe(denied)
 	expect(scheduled.rejections).toEqual([

@@ -1,3 +1,10 @@
+import * as Effect from 'effect/Effect'
+import * as Cause from 'effect/Cause'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	OutboundCallError,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { rebuildPublishedPackageArtifactsViaRepoSession } from '#mcp/capabilities/repo/package-artifact-rebuild.ts'
@@ -95,13 +102,13 @@ function importableTargets(
 	return targets.filter((target) => target.kind === 'importable-module')
 }
 
-async function findMissingImportableTargets(input: {
+const findMissingImportableTargets = Effect.fnUntraced(function* (input: {
 	env: Env
 	userId: OwnerId
 	sourceId: string
 	publishedCommit: string
 	targets: ReadonlyArray<PublishedPackageArtifactBuildTarget>
-}): Promise<Array<PublishedPackageArtifactBuildTarget>> {
+}): Effect.fn.Return<Array<PublishedPackageArtifactBuildTarget>, unknown> {
 	const candidates = importableTargets(input.targets)
 	const missing: Array<PublishedPackageArtifactBuildTarget> = []
 	if (candidates.length === 0) return missing
@@ -109,7 +116,7 @@ async function findMissingImportableTargets(input: {
 	// throws. Match the built-for-commit guard: treat every candidate as missing
 	// so the scan completes without marking the package failed.
 	const loadedByIdentity = hasPublishedRuntimeArtifacts(input.env)
-		? await loadPublishedBundleArtifactsForPackageTargets({
+		? yield* loadPublishedBundleArtifactsForPackageTargets({
 				env: input.env,
 				userId: input.userId,
 				sourceId: input.sourceId,
@@ -117,7 +124,7 @@ async function findMissingImportableTargets(input: {
 			})
 		: new Map<string, LoadedPublishedBundleArtifact | null>()
 	for (const target of candidates) {
-		const built = await isPublishedPackageArtifactBuiltForCommit({
+		const built = yield* isPublishedPackageArtifactBuiltForCommit({
 			env: input.env,
 			userId: input.userId,
 			sourceId: input.sourceId,
@@ -132,7 +139,7 @@ async function findMissingImportableTargets(input: {
 		if (!built) missing.push(target)
 	}
 	return missing
-}
+})
 
 function matchesOptionalFilters(
 	savedPackage: SavedPackageRecord,
@@ -150,26 +157,34 @@ function matchesOptionalFilters(
 	return true
 }
 
-export async function listCandidatePackages(input: {
+export const listCandidatePackages = Effect.fn(
+	'published-importable-artifact-backfill.listCandidatePackages',
+)(function* (input: {
 	env: Env
 	afterId: string | null
 	limit: number
 	packageIds?: ReadonlySet<string>
 	ownerUserIds?: ReadonlySet<string>
-}): Promise<{
-	packages: Array<SavedPackageRecord>
-	nextCursor: string | null
-}> {
+}): Effect.fn.Return<
+	{
+		packages: Array<SavedPackageRecord>
+		nextCursor: string | null
+	},
+	unknown
+> {
 	const packages: Array<SavedPackageRecord> = []
 	let cursor = input.afterId
 	let pagesScanned = 0
 	const maxPages = 20
 	for (;;) {
 		pagesScanned += 1
-		const page = await listSavedPackagesPage(input.env.APP_DB, {
-			afterId: cursor,
-			limit: publishedImportableArtifactBackfillScanPageSize,
-		})
+		const afterId = cursor
+		const page = yield* legacy('listSavedPackagesPage', () =>
+			listSavedPackagesPage(input.env.APP_DB, {
+				afterId,
+				limit: publishedImportableArtifactBackfillScanPageSize,
+			}),
+		)
 		if (page.length === 0) {
 			return { packages, nextCursor: null }
 		}
@@ -188,7 +203,7 @@ export async function listCandidatePackages(input: {
 			return { packages, nextCursor: cursor }
 		}
 	}
-}
+})
 
 /**
  * Fleet scan/apply for published packages whose importable-module artifacts
@@ -196,7 +211,9 @@ export async function listCandidatePackages(input: {
  * reports gaps only; apply rebuilds at that commit with no content change.
  * Idempotent: already-built targets are skipped inside the rebuild helper.
  */
-export async function runPublishedImportableArtifactBackfill(input: {
+export const runPublishedImportableArtifactBackfill = Effect.fn(
+	'published-importable-artifact-backfill.runPublishedImportableArtifactBackfill',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	dryRun?: boolean
@@ -204,7 +221,7 @@ export async function runPublishedImportableArtifactBackfill(input: {
 	limit?: number
 	packageIds?: ReadonlyArray<string>
 	ownerUserIds?: ReadonlyArray<string>
-}): Promise<PublishedImportableArtifactBackfillResult> {
+}): Effect.fn.Return<PublishedImportableArtifactBackfillResult, unknown> {
 	const dryRun = input.dryRun !== false
 	const limit = Math.max(
 		1,
@@ -225,7 +242,7 @@ export async function runPublishedImportableArtifactBackfill(input: {
 		? new Set(input.ownerUserIds.map((id) => id.trim()).filter(Boolean))
 		: undefined
 
-	const { packages, nextCursor } = await listCandidatePackages({
+	const { packages, nextCursor } = yield* listCandidatePackages({
 		env: input.env,
 		afterId: input.afterId ?? null,
 		limit,
@@ -246,14 +263,16 @@ export async function runPublishedImportableArtifactBackfill(input: {
 	for (const savedPackage of packages) {
 		let publishedCommit: string | null = null
 		let missingCount = 0
-		try {
+		yield* Effect.gen(function* () {
 			// Read the source row first: loadPackageManifestBySourceId throws on
 			// unpublished packages before a null published_commit check can run.
-			const source = await loadPackageSourceRowForUser({
-				env: input.env,
-				userId: savedPackage.userId,
-				sourceId: savedPackage.sourceId,
-			})
+			const source = yield* legacy('loadPackageSourceRowForUser', () =>
+				loadPackageSourceRowForUser({
+					env: input.env,
+					userId: savedPackage.userId,
+					sourceId: savedPackage.sourceId,
+				}),
+			)
 			publishedCommit = source.published_commit?.trim() || null
 			if (!publishedCommit) {
 				skippedUnpublished += 1
@@ -267,16 +286,18 @@ export async function runPublishedImportableArtifactBackfill(input: {
 					missingImportableCount: 0,
 					outcome: 'skipped_unpublished',
 				})
-				continue
+				return
 			}
-			const loaded = await loadPackageManifestForSource({
-				env: input.env,
-				userId: savedPackage.userId,
-				source,
-			})
+			const loaded = yield* legacy('loadPackageManifestForSource', () =>
+				loadPackageManifestForSource({
+					env: input.env,
+					userId: savedPackage.userId,
+					source,
+				}),
+			)
 			publishedPackages += 1
 			const targets = collectPublishedPackageArtifactTargets(loaded.manifest)
-			const missing = await findMissingImportableTargets({
+			const missing = yield* findMissingImportableTargets({
 				env: input.env,
 				userId: savedPackage.userId,
 				sourceId: savedPackage.sourceId,
@@ -296,7 +317,7 @@ export async function runPublishedImportableArtifactBackfill(input: {
 					missingImportableCount: 0,
 					outcome: 'already_built',
 				})
-				continue
+				return
 			}
 			packagesNeedingRebuild += 1
 			missingImportableArtifacts += missing.length
@@ -314,30 +335,37 @@ export async function runPublishedImportableArtifactBackfill(input: {
 					missingImportableCount: missing.length,
 					outcome: 'would_rebuild',
 				})
-				continue
+				return
 			}
 			// Re-check before rebuild so a concurrent publish cannot label new
 			// source under the scanned commit.
-			const freshSource = await loadPackageSourceRowForUser({
-				env: input.env,
-				userId: savedPackage.userId,
-				sourceId: savedPackage.sourceId,
-			})
+			const freshSource = yield* legacy('loadPackageSourceRowForUser', () =>
+				loadPackageSourceRowForUser({
+					env: input.env,
+					userId: savedPackage.userId,
+					sourceId: savedPackage.sourceId,
+				}),
+			)
 			const freshCommit = freshSource.published_commit?.trim() || null
 			if (freshCommit !== publishedCommit) {
-				throw new Error(
-					`Published commit changed from "${publishedCommit}" to "${freshCommit ?? 'unpublished'}" during importable artifact backfill; retry this package.`,
+				return yield* Effect.fail(
+					new Error(
+						`Published commit changed from "${publishedCommit}" to "${freshCommit ?? 'unpublished'}" during importable artifact backfill; retry this package.`,
+					),
 				)
 			}
-			await rebuildPublishedPackageArtifactsViaRepoSession({
-				env: input.env,
-				rpcSessionId: `artifact-backfill-${savedPackage.sourceId}`,
-				sourceId: savedPackage.sourceId,
-				userId: savedPackage.userId,
-				publishedCommit,
-				baseUrl: input.baseUrl,
-				targets: missing,
-			})
+			const rebuildCommit = publishedCommit
+			yield* legacy('rebuildPublishedPackageArtifactsViaRepoSession', () =>
+				rebuildPublishedPackageArtifactsViaRepoSession({
+					env: input.env,
+					rpcSessionId: `artifact-backfill-${savedPackage.sourceId}`,
+					sourceId: savedPackage.sourceId,
+					userId: savedPackage.userId,
+					publishedCommit: rebuildCommit,
+					baseUrl: input.baseUrl,
+					targets: missing,
+				}),
+			)
 			rebuiltPackages += 1
 			outcomes.push({
 				packageId: savedPackage.id,
@@ -349,20 +377,29 @@ export async function runPublishedImportableArtifactBackfill(input: {
 				missingImportableCount: missing.length,
 				outcome: 'rebuilt',
 			})
-		} catch (error) {
-			failedPackages += 1
-			outcomes.push({
-				packageId: savedPackage.id,
-				ownerUserId: savedPackage.userId,
-				packageName: savedPackage.name,
-				kodyId: savedPackage.kodyId,
-				sourceId: savedPackage.sourceId,
-				publishedCommit,
-				missingImportableCount: missingCount,
-				outcome: 'failed',
-				error: getErrorMessage(error),
-			})
-		}
+		}).pipe(
+			Effect.catchCause((cause) =>
+				Effect.sync(() => {
+					const failure = Cause.squash(cause)
+					const error =
+						failure instanceof OutboundCallError
+							? outboundCause(failure)
+							: failure
+					failedPackages += 1
+					outcomes.push({
+						packageId: savedPackage.id,
+						ownerUserId: savedPackage.userId,
+						packageName: savedPackage.name,
+						kodyId: savedPackage.kodyId,
+						sourceId: savedPackage.sourceId,
+						publishedCommit,
+						missingImportableCount: missingCount,
+						outcome: 'failed',
+						error: getErrorMessage(error),
+					})
+				}),
+			),
+		)
 	}
 
 	return {
@@ -379,4 +416,4 @@ export async function runPublishedImportableArtifactBackfill(input: {
 		nextCursor,
 		outcomes,
 	}
-}
+})

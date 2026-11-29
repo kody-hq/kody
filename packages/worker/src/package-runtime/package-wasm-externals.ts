@@ -1,3 +1,8 @@
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { outbound, r2 } from '@kody-internal/shared/effect/outbound.ts'
 import { bytesToSnapshotString } from '#universal/package-file-media.ts'
 import { loadPackageWasmDeniedSha256s } from './package-wasm-denylist.ts'
 import { getErrorMessage } from '@kody-internal/shared/error-message.ts'
@@ -100,15 +105,14 @@ export function findPackageWasmProvenanceProblems(input: {
 export function readPackageWasmBinaryLabelInfo(
 	bytes: Uint8Array,
 ): PackageWasmBinaryLabelInfo {
-	try {
-		const info = readWasmBinaryInfo(bytes)
-		return {
-			byteSize: bytes.byteLength,
-			imports: info.imports.map(formatWasmImport),
-			exports: info.exports.map(formatWasmExport),
-		}
-	} catch {
+	const info = Option.liftThrowable(readWasmBinaryInfo)(bytes)
+	if (Option.isNone(info)) {
 		return { byteSize: bytes.byteLength, imports: [], exports: [] }
+	}
+	return {
+		byteSize: bytes.byteLength,
+		imports: info.value.imports.map(formatWasmImport),
+		exports: info.value.exports.map(formatWasmExport),
 	}
 }
 
@@ -162,170 +166,221 @@ export function findPackageWasmExternalProblems(input: {
  * fetch; otherwise the bytes are fetched, verified against the pin in memory,
  * and written once (R2 checks the hash again on put).
  */
-export async function storePackageWasmExternals(input: {
-	env: Env
-	externals: ReadonlyArray<PackageWasmExternal>
-}): Promise<Map<string, PackageWasmBinaryLabelInfo>> {
-	const bucket = getPackageWasmBucket(input.env)
-	const binaries = new Map<string, PackageWasmBinaryLabelInfo>()
-	const denied =
-		input.externals.length > 0
-			? await loadPackageWasmDeniedSha256s(input.env)
-			: new Set<string>()
-	for (const external of input.externals) {
-		try {
-			assertPackageWasmSha256Allowed(external.sha256, denied)
-		} catch (error) {
-			throw new PackageWasmExternalError(
-				`kody.wasm "${external.path}": ${getErrorMessage(error)}`,
-			)
-		}
-		const key = buildPackageWasmR2Key(external.sha256)
-		if (binaries.has(external.sha256)) continue
-		const existing = await bucket.get(key)
-		if (existing) {
-			binaries.set(
-				external.sha256,
-				readPackageWasmBinaryLabelInfo(
-					new Uint8Array(await existing.arrayBuffer()),
-				),
-			)
-			continue
-		}
-		const bytes = await fetchPackageWasmExternal(external)
-		await bucket.put(key, bytes, {
-			sha256: external.sha256,
-			customMetadata: { sourceUrl: external.url },
+export const storePackageWasmExternals = Effect.fn('storePackageWasmExternals')(
+	function* (input: {
+		env: Env
+		externals: ReadonlyArray<PackageWasmExternal>
+	}): Effect.fn.Return<Map<string, PackageWasmBinaryLabelInfo>, unknown> {
+		const bucket = yield* Effect.try({
+			try: () => getPackageWasmBucket(input.env),
+			catch: (error) => error,
 		})
-		binaries.set(external.sha256, readPackageWasmBinaryLabelInfo(bytes))
-	}
-	return binaries
-}
+		const binaries = new Map<string, PackageWasmBinaryLabelInfo>()
+		const denied =
+			input.externals.length > 0
+				? yield* loadPackageWasmDeniedSha256s(input.env)
+				: new Set<string>()
+		for (const external of input.externals) {
+			yield* Effect.try({
+				try: () => assertPackageWasmSha256Allowed(external.sha256, denied),
+				catch: (error) =>
+					new PackageWasmExternalError(
+						`kody.wasm "${external.path}": ${getErrorMessage(error)}`,
+					),
+			})
+			const key = buildPackageWasmR2Key(external.sha256)
+			if (binaries.has(external.sha256)) continue
+			const existing = yield* r2('package_wasm.get', () => bucket.get(key))
+			if (existing) {
+				const existingBytes = yield* r2('package_wasm.array_buffer', () =>
+					existing.arrayBuffer(),
+				)
+				binaries.set(
+					external.sha256,
+					readPackageWasmBinaryLabelInfo(new Uint8Array(existingBytes)),
+				)
+				continue
+			}
+			const bytes = yield* fetchPackageWasmExternal(external)
+			yield* r2('package_wasm.put', () =>
+				bucket.put(key, bytes, {
+					sha256: external.sha256,
+					customMetadata: { sourceUrl: external.url },
+				}),
+			)
+			binaries.set(external.sha256, readPackageWasmBinaryLabelInfo(bytes))
+		}
+		return binaries
+	},
+)
 
-const loadedExternalFiles = new WeakMap<object, Map<string, Promise<string>>>()
+const loadedExternalFiles = new WeakMap<
+	object,
+	Map<string, Effect.Effect<string, unknown>>
+>()
 
-/**
- * Reads stored externals as snapshot strings, the form bundler files use.
- * Reads sharing a request-scoped `scope` (the request's prepare cache) share
- * one string per binary, released with the request.
- */
-export async function loadPackageWasmExternalFiles(input: {
+export const loadPackageWasmExternalFiles = Effect.fn(
+	'loadPackageWasmExternalFiles',
+)(function* (input: {
 	env: Env
 	externals: ReadonlyArray<PackageWasmExternal>
 	scope: object
-	/** Which bundle reads them; an external only joins the sides its `target` names. */
 	side?: 'server' | 'client'
-}): Promise<Record<string, string>> {
+}): Effect.fn.Return<Record<string, string>, unknown> {
 	const skippedTarget = input.side === 'client' ? 'server' : 'client'
 	let loaded = loadedExternalFiles.get(input.scope)
 	if (!loaded) {
 		loaded = new Map()
 		loadedExternalFiles.set(input.scope, loaded)
 	}
+	const scopeLoaded = loaded
 	const files: Record<string, string> = {}
 	for (const external of input.externals) {
 		if (external.target === skippedTarget) continue
-		let content = loaded.get(external.sha256)
+		let content = scopeLoaded.get(external.sha256)
 		if (!content) {
-			content = readPackageWasmObject({
-				env: input.env,
-				key: buildPackageWasmR2Key(external.sha256),
-				sha256: external.sha256,
-			}).then((bytes) =>
-				bytesToSnapshotString(new Uint8Array(bytes), external.path),
+			content = yield* Effect.cached(
+				readPackageWasmObject({
+					env: input.env,
+					key: buildPackageWasmR2Key(external.sha256),
+					sha256: external.sha256,
+				}).pipe(
+					Effect.map((bytes) =>
+						bytesToSnapshotString(new Uint8Array(bytes), external.path),
+					),
+					Effect.tapCause(() =>
+						Effect.sync(() => scopeLoaded.delete(external.sha256)),
+					),
+				),
 			)
-			loaded.set(external.sha256, content)
-			content.catch(() => loaded.delete(external.sha256))
+			scopeLoaded.set(external.sha256, content)
 		}
-		files[external.path] = await content
+		files[external.path] = yield* content
 	}
 	return files
-}
+})
 
-/**
- * Fetches one external over https with no credentials, revalidating every
- * redirect hop, bounded by a timeout and the per-module size cap, and
- * checks the bytes against the pinned SHA-256.
- */
-export async function fetchPackageWasmExternal(input: {
-	path: string
-	url: string
-	sha256: string
-}): Promise<Uint8Array> {
-	const fail = (message: string): never => {
-		throw new PackageWasmExternalError(`kody.wasm "${input.path}": ${message}`)
-	}
-	const validate = (value: string) =>
-		assertPublicHttpsUrl(
-			value,
-			'url',
-			(message) =>
-				new PackageWasmExternalError(`kody.wasm "${input.path}" ${message}`),
-		)
-	const signal = AbortSignal.timeout(packageWasmFetchTimeoutMs)
-	try {
-		let url = validate(input.url)
-		let response: Response
-		for (let hop = 0; ; hop++) {
-			response = await fetch(url, {
-				redirect: 'manual',
-				signal,
-				headers: { accept: 'application/wasm' },
+const cancelResponseBody = (response: Response) =>
+	outbound(
+		'package_wasm.fetch_external_cancel',
+		() => response.body?.cancel(),
+		{ timeout: Duration.millis(packageWasmFetchTimeoutMs) },
+	)
+
+export const fetchPackageWasmExternal = Effect.fn('fetchPackageWasmExternal')(
+	function* (input: {
+		path: string
+		url: string
+		sha256: string
+	}): Effect.fn.Return<Uint8Array, unknown> {
+		const fail = (message: string) =>
+			Effect.fail(
+				new PackageWasmExternalError(`kody.wasm "${input.path}": ${message}`),
+			)
+		const validate = (value: () => string) =>
+			Effect.try({
+				try: () =>
+					assertPublicHttpsUrl(
+						value(),
+						'url',
+						(message) =>
+							new PackageWasmExternalError(
+								`kody.wasm "${input.path}" ${message}`,
+							),
+					),
+				catch: (error) => error,
 			})
-			if (response.status < 300 || response.status >= 400) break
-			const location = response.headers.get('location')
-			await response.body?.cancel()
-			if (!location) fail(`${url.href} redirected without a Location.`)
-			if (hop >= packageWasmFetchMaxRedirects) {
-				fail(
-					`${input.url} redirected more than ${packageWasmFetchMaxRedirects} times.`,
+		return yield* Effect.gen(function* () {
+			let url = yield* validate(() => input.url)
+			let response: Response
+			for (let hop = 0; ; hop++) {
+				const hopUrl = url
+				response = yield* outbound(
+					'package_wasm.fetch_external',
+					(signal) =>
+						fetch(hopUrl, {
+							redirect: 'manual',
+							signal,
+							headers: { accept: 'application/wasm' },
+						}),
+					{ timeout: Duration.millis(packageWasmFetchTimeoutMs) },
+				)
+				if (response.status < 300 || response.status >= 400) break
+				const location = response.headers.get('location')
+				yield* cancelResponseBody(response)
+				if (!location) {
+					return yield* fail(`${url.href} redirected without a Location.`)
+				}
+				if (hop >= packageWasmFetchMaxRedirects) {
+					return yield* fail(
+						`${input.url} redirected more than ${packageWasmFetchMaxRedirects} times.`,
+					)
+				}
+				url = yield* validate(() => new URL(location, hopUrl).href)
+			}
+			if (!response.ok) {
+				yield* cancelResponseBody(response)
+				return yield* fail(
+					`fetching ${url.href} returned HTTP ${response.status}.`,
 				)
 			}
-			url = validate(new URL(location!, url).href)
-		}
-		if (!response.ok) {
-			await response.body?.cancel()
-			fail(`fetching ${url.href} returned HTTP ${response.status}.`)
-		}
-		const bytes = await readCappedBody(response, () =>
-			fail(
-				`${url.href} is over the ${packageWasmModuleMaxBytes} byte limit per WebAssembly module.`,
-			),
-		)
-		const actual = await sha256Hex(bytes)
-		if (actual !== input.sha256) {
-			fail(`${url.href} has sha256 ${actual}, not the pinned ${input.sha256}.`)
-		}
-		if (!hasWasmBinaryHeader(bytes)) {
-			fail(`${url.href} is not a WebAssembly binary.`)
-		}
-		return bytes
-	} catch (error) {
-		if (signal.aborted && !(error instanceof PackageWasmExternalError)) {
-			fail(
-				`fetching ${input.url} timed out after ${packageWasmFetchTimeoutMs / 1000} seconds.`,
+			const finalUrl = url
+			const bytes = yield* readCappedBody(
+				response,
+				() =>
+					new PackageWasmExternalError(
+						`kody.wasm "${input.path}": ${finalUrl.href} is over the ${packageWasmModuleMaxBytes} byte limit per WebAssembly module.`,
+					),
 			)
-		}
-		throw error
-	}
-}
+			const actual = yield* legacy('sha256Hex', () => sha256Hex(bytes))
+			if (actual !== input.sha256) {
+				return yield* fail(
+					`${url.href} has sha256 ${actual}, not the pinned ${input.sha256}.`,
+				)
+			}
+			if (!hasWasmBinaryHeader(bytes)) {
+				return yield* fail(`${url.href} is not a WebAssembly binary.`)
+			}
+			return bytes
+		}).pipe(
+			Effect.timeoutOrElse({
+				duration: Duration.millis(packageWasmFetchTimeoutMs),
+				orElse: () =>
+					fail(
+						`fetching ${input.url} timed out after ${packageWasmFetchTimeoutMs / 1000} seconds.`,
+					),
+			}),
+		)
+	},
+)
 
-async function readCappedBody(response: Response, onOverCap: () => never) {
+const readCappedBody = Effect.fnUntraced(function* (
+	response: Response,
+	overCapError: () => PackageWasmExternalError,
+): Effect.fn.Return<Uint8Array, unknown> {
 	const declared = Number(response.headers.get('content-length') ?? '0')
 	if (declared > packageWasmModuleMaxBytes) {
-		await response.body?.cancel()
-		onOverCap()
+		yield* cancelResponseBody(response)
+		return yield* Effect.fail(overCapError())
 	}
 	const chunks: Array<Uint8Array> = []
 	let total = 0
 	const reader = response.body?.getReader()
 	while (reader) {
-		const { done, value } = await reader.read()
+		const { done, value } = yield* outbound(
+			'package_wasm.fetch_external_read',
+			() => reader.read(),
+			{ timeout: Duration.millis(packageWasmFetchTimeoutMs) },
+		)
 		if (done) break
 		total += value.byteLength
 		if (total > packageWasmModuleMaxBytes) {
-			await reader.cancel()
-			onOverCap()
+			yield* outbound(
+				'package_wasm.fetch_external_cancel',
+				() => reader.cancel(),
+				{ timeout: Duration.millis(packageWasmFetchTimeoutMs) },
+			)
+			return yield* Effect.fail(overCapError())
 		}
 		chunks.push(value)
 	}
@@ -336,4 +391,4 @@ async function readCappedBody(response: Response, onOverCap: () => never) {
 		offset += chunk.byteLength
 	}
 	return bytes
-}
+})

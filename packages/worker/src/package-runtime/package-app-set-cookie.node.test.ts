@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import { consoleWarn } from '#worker/test-support/console-spies.ts'
 import {
@@ -208,12 +209,16 @@ test('createPackageAppSetCookieScrubHostSource embeds apexes and the scrub helpe
 })
 
 test('package app cookie prefixes follow the saved package id', async () => {
-	const original = await packageAppCookiePrefix('package-one')
-	expect(await packageAppCookiePrefix('package-one')).toBe(original)
-	expect(await packageAppCookiePrefix('package-two')).not.toBe(original)
+	const original = await runEdge(packageAppCookiePrefix('package-one'))
+	expect(await runEdge(packageAppCookiePrefix('package-one'))).toBe(original)
+	expect(await runEdge(packageAppCookiePrefix('package-two'))).not.toBe(
+		original,
+	)
 	// A rename keeps the package id; name reuse is a different saved id.
-	expect(await packageAppCookiePrefix('package-one')).toBe(original)
-	expect(await packageAppCookiePrefix('package-two')).not.toBe(original)
+	expect(await runEdge(packageAppCookiePrefix('package-one'))).toBe(original)
+	expect(await runEdge(packageAppCookiePrefix('package-two'))).not.toBe(
+		original,
+	)
 })
 
 test('filterPackageAppSetCookies keeps only package-prefixed cookies', () => {

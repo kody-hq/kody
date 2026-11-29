@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	describePreBindingIdentityError,
@@ -35,10 +36,12 @@ function bundle(
 
 test('an identity error from an unrebuildable pre-binding bundle gets the republish hint', async () => {
 	expect(
-		await describePreBindingIdentityError({
-			message: ownerOnlyMessage,
-			artifact: bundle(),
-		}),
+		await runEdge(
+			describePreBindingIdentityError({
+				message: ownerOnlyMessage,
+				artifact: bundle(),
+			}),
+		),
 	).toBe(`${ownerOnlyMessage} ${preBindingRepublishHint}`)
 	for (const message of [
 		'fetch for package "pkg-dependency" has no package binding in this run, so it cannot act as that package.',
@@ -46,7 +49,9 @@ test('an identity error from an unrebuildable pre-binding bundle gets the republ
 		'Secret "token" exists in package scope and is not visible from this runtime.',
 	]) {
 		expect(
-			await describePreBindingIdentityError({ message, artifact: bundle() }),
+			await runEdge(
+				describePreBindingIdentityError({ message, artifact: bundle() }),
+			),
 		).toBe(`${message} ${preBindingRepublishHint}`)
 	}
 })
@@ -54,45 +59,59 @@ test('an identity error from an unrebuildable pre-binding bundle gets the republ
 test('current, single-package, and unrelated failures keep their message', async () => {
 	// Built with the lexical binding.
 	expect(
-		await describePreBindingIdentityError({
-			message: ownerOnlyMessage,
-			artifact: bundle({
-				source:
-					'var __kodyBoundFetch = __kodyCreatePackageBoundFetch("pkg-workflow");\nexport default async () => {}',
+		await runEdge(
+			describePreBindingIdentityError({
+				message: ownerOnlyMessage,
+				artifact: bundle({
+					source:
+						'var __kodyBoundFetch = __kodyCreatePackageBoundFetch("pkg-workflow");\nexport default async () => {}',
+				}),
 			}),
-		}),
+		),
 	).toBeNull()
 	expect(
-		await describePreBindingIdentityError({
-			message: ownerOnlyMessage,
-			artifact: bundle({ packageBindingRewrite: packageBindingRewriteVersion }),
-		}),
+		await runEdge(
+			describePreBindingIdentityError({
+				message: ownerOnlyMessage,
+				artifact: bundle({
+					packageBindingRewrite: packageBindingRewriteVersion,
+				}),
+			}),
+		),
 	).toBeNull()
 	// Repairable in place: only the bundle's own package.
 	expect(
-		await describePreBindingIdentityError({
-			message: ownerOnlyMessage,
-			artifact: bundle({ dependencies: [{ packageId: 'pkg-workflow' }] }),
-		}),
+		await runEdge(
+			describePreBindingIdentityError({
+				message: ownerOnlyMessage,
+				artifact: bundle({ dependencies: [{ packageId: 'pkg-workflow' }] }),
+			}),
+		),
 	).toBeNull()
 	// Ad hoc code with no package context.
 	expect(
-		await describePreBindingIdentityError({
-			message: ownerOnlyMessage,
-			artifact: bundle({ packageContext: null }),
-		}),
+		await runEdge(
+			describePreBindingIdentityError({
+				message: ownerOnlyMessage,
+				artifact: bundle({ packageContext: null }),
+			}),
+		),
 	).toBeNull()
 	expect(
-		await describePreBindingIdentityError({
-			message: 'Upstream returned 500',
-			artifact: bundle(),
-		}),
+		await runEdge(
+			describePreBindingIdentityError({
+				message: 'Upstream returned 500',
+				artifact: bundle(),
+			}),
+		),
 	).toBeNull()
 	// Already hinted (nested runs) is not hinted twice.
 	expect(
-		await describePreBindingIdentityError({
-			message: `${ownerOnlyMessage} ${preBindingRepublishHint}`,
-			artifact: bundle(),
-		}),
+		await runEdge(
+			describePreBindingIdentityError({
+				message: `${ownerOnlyMessage} ${preBindingRepublishHint}`,
+				artifact: bundle(),
+			}),
+		),
 	).toBeNull()
 })

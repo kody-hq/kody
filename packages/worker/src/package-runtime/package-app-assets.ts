@@ -1,3 +1,8 @@
+// effect-edge: published package promise cache create callbacks must return Promises
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { toServingSourceView } from '#worker/repo/serving-commit.ts'
 import { snapshotStringToBytes } from '#universal/package-file-media.ts'
 import {
@@ -89,11 +94,7 @@ export function parsePackageAppAssetRequestPath(restPath: string) {
 	if (!restPath.startsWith(packageAppAssetsPathPrefix)) return null
 	const encoded = restPath.slice(packageAppAssetsPathPrefix.length)
 	if (!encoded) return null
-	try {
-		return decodeURIComponent(encoded)
-	} catch {
-		return null
-	}
+	return Option.getOrNull(Option.liftThrowable(decodeURIComponent)(encoded))
 }
 
 export function buildPackageAppAssetBasePath(appBasePath: string) {
@@ -112,17 +113,21 @@ export function buildPackageAppClientModuleUrl(input: {
  * freshness-cached invoke contract and trail a republish, and a rebuilt
  * artifact must be persisted under the commit actually being built.
  */
-async function loadFreshPersistablePackageSource(input: {
+const loadFreshPersistablePackageSource = Effect.fnUntraced(function* (input: {
 	env: Env
 	userId: string
 	sourceId: string
 }) {
-	const source = await getEntitySourceById(input.env.APP_DB, input.sourceId)
+	const source = yield* legacy('getEntitySourceById', () =>
+		getEntitySourceById(input.env.APP_DB, input.sourceId),
+	)
 	if (!source || source.user_id !== input.userId) {
-		throw new Error(`Saved package source "${input.sourceId}" was not found.`)
+		return yield* Effect.fail(
+			new Error(`Saved package source "${input.sourceId}" was not found.`),
+		)
 	}
 	return toServingSourceView(source)
-}
+})
 
 /**
  * The client entry as declared by the source files being built, not by a
@@ -147,110 +152,127 @@ function resolveClientEntryFromSourceFiles(input: {
 	)
 }
 
-async function loadSourceFilesOrThrow(input: {
+const loadSourceFilesOrThrow = Effect.fnUntraced(function* (input: {
 	sourceFiles?: Record<string, string>
 	loadSourceFiles?: () => Promise<Record<string, string>>
 }) {
 	if (input.sourceFiles) return input.sourceFiles
 	if (!input.loadSourceFiles) {
-		throw new Error(
-			'Saved package source files are required to build the app client bundle.',
+		return yield* Effect.fail(
+			new Error(
+				'Saved package source files are required to build the app client bundle.',
+			),
 		)
 	}
-	return await input.loadSourceFiles()
-}
+	const loadSourceFiles = input.loadSourceFiles
+	return yield* legacy('loadSourceFiles', () => loadSourceFiles())
+})
 
-async function resolvePackageAppClientArtifactUncached(input: {
-	env: Env
-	userId: string
-	clientEntry: string
-	savedPackage: PackageAppAssetSavedPackage
-	loadSourceFiles?: () => Promise<Record<string, string>>
-	sourceFiles?: Record<string, string>
-}): Promise<PackageAppClientArtifact | null> {
-	if (input.savedPackage.publishedCommit) {
-		const loaded = await loadPublishedBundleArtifactByIdentity({
-			env: input.env,
-			userId: input.userId,
-			sourceId: input.savedPackage.sourceId,
-			kind: 'app-client',
-			artifactName: null,
-			entryPoint: input.clientEntry,
-			commit: input.savedPackage.publishedCommit,
-		})
-		if (
-			loaded?.artifact &&
-			isPublishedBundleArtifactCurrentForCommit({
-				artifact: loaded.artifact,
-				rowPublishedCommit: loaded.row?.publishedCommit,
-				currentPublishedCommit: input.savedPackage.publishedCommit,
+const resolvePackageAppClientArtifactUncached = Effect.fnUntraced(
+	function* (input: {
+		env: Env
+		userId: string
+		clientEntry: string
+		savedPackage: PackageAppAssetSavedPackage
+		loadSourceFiles?: () => Promise<Record<string, string>>
+		sourceFiles?: Record<string, string>
+	}): Effect.fn.Return<PackageAppClientArtifact | null, unknown> {
+		if (input.savedPackage.publishedCommit) {
+			const loaded = yield* loadPublishedBundleArtifactByIdentity({
+				env: input.env,
+				userId: input.userId,
+				sourceId: input.savedPackage.sourceId,
+				kind: 'app-client',
+				artifactName: null,
+				entryPoint: input.clientEntry,
+				commit: input.savedPackage.publishedCommit,
 			})
-		) {
-			return {
-				mainModule: loaded.artifact.mainModule,
-				modules: loaded.artifact.modules,
+			if (
+				loaded?.artifact &&
+				isPublishedBundleArtifactCurrentForCommit({
+					artifact: loaded.artifact,
+					rowPublishedCommit: loaded.row?.publishedCommit,
+					currentPublishedCommit: input.savedPackage.publishedCommit,
+				})
+			) {
+				return {
+					mainModule: loaded.artifact.mainModule,
+					modules: loaded.artifact.modules,
+				}
 			}
 		}
-	}
-	// Publish normally persists this artifact; a miss means a rebuild was
-	// interrupted (or the manifest is fresher than the artifact row), so
-	// repair it the way the Worker bundle does: from the current source
-	// files, with the entry re-derived from those files.
-	const sourceFiles = await loadSourceFilesOrThrow(input)
-	const rebuildEntry = resolveClientEntryFromSourceFiles({
-		sourceFiles,
-		manifestPath: input.savedPackage.manifestPath,
-	})
-	if (!rebuildEntry) return null
-	assertPublishedSourceCanRebuildWithoutInstallingDeps({
-		sourceFiles,
-		bundleLabel: `Saved package app client "${input.savedPackage.kodyId}"`,
-	})
-	const compiled = await buildKodyAppClientBundle({
-		env: input.env,
-		sourceFiles,
-		entryPoint: rebuildEntry,
-	})
-	if (input.savedPackage.publishedCommit) {
-		const persistableSource = await loadFreshPersistablePackageSource({
-			env: input.env,
-			userId: input.userId,
-			sourceId: input.savedPackage.sourceId,
+		// Publish normally persists this artifact; a miss means a rebuild was
+		// interrupted (or the manifest is fresher than the artifact row), so
+		// repair it the way the Worker bundle does: from the current source
+		// files, with the entry re-derived from those files.
+		const sourceFiles = yield* loadSourceFilesOrThrow(input)
+		const rebuildEntry = yield* Effect.try({
+			try: () =>
+				resolveClientEntryFromSourceFiles({
+					sourceFiles,
+					manifestPath: input.savedPackage.manifestPath,
+				}),
+			catch: (error) => error,
 		})
-		await persistPublishedBundleArtifact({
-			env: input.env,
-			userId: input.userId,
-			source: persistableSource,
-			kind: 'app-client',
-			artifactName: null,
-			entryPoint: rebuildEntry,
-			mainModule: compiled.mainModule,
-			modules: compiled.modules,
-			dependencies: compiled.dependencies,
-			dynamicDependencies: compiled.dynamicDependencies,
-			packageContext: {
-				packageId: input.savedPackage.id,
-				kodyId: input.savedPackage.kodyId,
+		if (!rebuildEntry) return null
+		yield* Effect.try({
+			try: () =>
+				assertPublishedSourceCanRebuildWithoutInstallingDeps({
+					sourceFiles,
+					bundleLabel: `Saved package app client "${input.savedPackage.kodyId}"`,
+				}),
+			catch: (error) => error,
+		})
+		const compiled = yield* legacy('buildKodyAppClientBundle', () =>
+			buildKodyAppClientBundle({
+				env: input.env,
+				sourceFiles,
+				entryPoint: rebuildEntry,
+			}),
+		)
+		if (input.savedPackage.publishedCommit) {
+			const persistableSource = yield* loadFreshPersistablePackageSource({
+				env: input.env,
+				userId: input.userId,
 				sourceId: input.savedPackage.sourceId,
-			},
-		})
-	}
-	return { mainModule: compiled.mainModule, modules: compiled.modules }
-}
+			})
+			yield* persistPublishedBundleArtifact({
+				env: input.env,
+				userId: input.userId,
+				source: persistableSource,
+				kind: 'app-client',
+				artifactName: null,
+				entryPoint: rebuildEntry,
+				mainModule: compiled.mainModule,
+				modules: compiled.modules,
+				dependencies: compiled.dependencies,
+				dynamicDependencies: compiled.dynamicDependencies,
+				packageContext: {
+					packageId: input.savedPackage.id,
+					kodyId: input.savedPackage.kodyId,
+					sourceId: input.savedPackage.sourceId,
+				},
+			})
+		}
+		return { mainModule: compiled.mainModule, modules: compiled.modules }
+	},
+)
 
 /**
  * The published browser bundle for `kody.app.client`, or `null` when the
  * manifest declares no client. Cached per (user, source, commit) so warm
  * serves and worker-option builds share one KV read.
  */
-export async function resolvePackageAppClientArtifact(input: {
+export const resolvePackageAppClientArtifact = Effect.fn(
+	'package-app-assets.resolvePackageAppClientArtifact',
+)(function* (input: {
 	env: Env
 	userId: string
 	manifest: AuthoredPackageJson
 	savedPackage: PackageAppAssetSavedPackage
 	loadSourceFiles?: () => Promise<Record<string, string>>
 	sourceFiles?: Record<string, string>
-}): Promise<PackageAppClientArtifact | null> {
+}): Effect.fn.Return<PackageAppClientArtifact | null, unknown> {
 	const clientEntry = getPackageAppClientEntryPath(input.manifest)
 	if (!clientEntry) return null
 	const cacheKey = createPublishedPackageCacheKey({
@@ -263,11 +285,18 @@ export async function resolvePackageAppClientArtifact(input: {
 		},
 		entryPoint: `app-client:${clientEntry}`,
 	})
-	const create = () =>
-		resolvePackageAppClientArtifactUncached({ ...input, clientEntry })
-	if (!cacheKey) return await create()
-	return await packageAppClientArtifactCache.getOrCreate({ cacheKey, create })
-}
+	const uncached = resolvePackageAppClientArtifactUncached({
+		...input,
+		clientEntry,
+	})
+	if (!cacheKey) return yield* uncached
+	return yield* legacy('packageAppClientArtifactCache.getOrCreate', () =>
+		packageAppClientArtifactCache.getOrCreate({
+			cacheKey,
+			create: () => runEdge(uncached),
+		}),
+	)
+})
 
 function methodNotAllowed() {
 	return new Response('Method not allowed', {
@@ -332,7 +361,9 @@ function readModuleSource(module: WorkerLoaderModules[string] | undefined) {
  * package; this only decides between the client bundle, a static asset, and
  * 404.
  */
-export async function servePackageAppAssetRequest(input: {
+export const servePackageAppAssetRequest = Effect.fn(
+	'package-app-assets.servePackageAppAssetRequest',
+)(function* (input: {
 	request: Request
 	env: Env
 	userId: string
@@ -354,7 +385,7 @@ export async function servePackageAppAssetRequest(input: {
 		return methodNotAllowed()
 	}
 	if (input.relativePath === packageAppVersionAssetName) {
-		const artifact = await resolvePackageAppClientArtifact(input)
+		const artifact = yield* resolvePackageAppClientArtifact(input)
 		const clientModuleUrl = artifact
 			? buildPackageAppClientModuleUrl({
 					hostedUrl: input.hostedUrl,
@@ -378,10 +409,10 @@ export async function servePackageAppAssetRequest(input: {
 	}
 	const clientWasmSha256 = clientWasmAssetPattern.exec(input.relativePath)?.[1]
 	if (getPackageAppClientEntryPath(input.manifest) && clientWasmSha256) {
-		const artifact = await resolvePackageAppClientArtifact(input)
+		const artifact = yield* resolvePackageAppClientArtifact(input)
 		const module = artifact?.modules[bundledWasmModulePath(clientWasmSha256)]
 		if (typeof module === 'object' && module.wasm !== undefined) {
-			const denied = await loadPackageWasmDeniedSha256s(input.env)
+			const denied = yield* loadPackageWasmDeniedSha256s(input.env)
 			if (denied.has(clientWasmSha256)) return assetNotFound()
 			return createAssetResponse({
 				request: input.request,
@@ -397,7 +428,7 @@ export async function servePackageAppAssetRequest(input: {
 		getPackageAppClientEntryPath(input.manifest) &&
 		packageAppClientModuleNamePattern.test(input.relativePath)
 	) {
-		const artifact = await resolvePackageAppClientArtifact(input)
+		const artifact = yield* resolvePackageAppClientArtifact(input)
 		const source = artifact
 			? readModuleSource(artifact.modules[artifact.mainModule])
 			: null
@@ -425,7 +456,9 @@ export async function servePackageAppAssetRequest(input: {
 		relativePath: input.relativePath,
 	})
 	if (!sourcePath) return assetNotFound()
-	const sourceFiles = await input.loadSourceFiles()
+	const sourceFiles = yield* legacy('loadSourceFiles', () =>
+		input.loadSourceFiles(),
+	)
 	const content = sourceFiles[sourcePath]
 	if (content == null) return assetNotFound()
 	const publishedCommit = input.savedPackage.publishedCommit
@@ -449,4 +482,4 @@ export async function servePackageAppAssetRequest(input: {
 			? `"${publishedCommit}:${sourcePath.replaceAll('"', '_')}"`
 			: null,
 	})
-}
+})

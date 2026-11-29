@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	servingArtifactCommitForSource,
 	toServingSourceView,
@@ -95,19 +96,21 @@ async function setUp() {
 		module: () => Promise<unknown>
 		importable: () => Promise<unknown>
 	}) =>
-		await rebuildPublishedPackageArtifacts({
-			env,
-			userId,
-			source: await source(),
-			savedPackage: { id: packageId, kodyId, sourceId } as SavedPackageRecord,
-			manifest: parseAuthoredPackageJson({
-				content: JSON.stringify(manifestJson),
+		await runEdge(
+			rebuildPublishedPackageArtifacts({
+				env,
+				userId,
+				source: await source(),
+				savedPackage: { id: packageId, kodyId, sourceId } as SavedPackageRecord,
+				manifest: parseAuthoredPackageJson({
+					content: JSON.stringify(manifestJson),
+				}),
+				buildAppBundle: bundleFor('unused'),
+				buildAppClientBundle: bundleFor('unused'),
+				buildModuleBundle: input.module as never,
+				buildImportableModuleBundle: input.importable as never,
 			}),
-			buildAppBundle: bundleFor('unused'),
-			buildAppClientBundle: bundleFor('unused'),
-			buildModuleBundle: input.module as never,
-			buildImportableModuleBundle: input.importable as never,
-		})
+		)
 	/** Finalize moves `published_commit` before publish builds the targets. */
 	const publish = async (commit: string) => {
 		await updateEntitySource(db, {
@@ -115,11 +118,13 @@ async function setUp() {
 			userId,
 			publishedCommit: commit,
 		})
-		await writePublishedSourceSnapshot({
-			env,
-			source: await source(),
-			files: packageFiles(commit),
-		})
+		await runEdge(
+			writePublishedSourceSnapshot({
+				env,
+				source: await source(),
+				files: packageFiles(commit),
+			}),
+		)
 	}
 	/** What a runtime reader (import, invoke, job) loads for each target. */
 	const served = async () => {
@@ -129,15 +134,17 @@ async function setUp() {
 			artifactName: string,
 			entryPoint: string,
 		) => {
-			const loaded = await loadPublishedBundleArtifactByIdentity({
-				env,
-				userId,
-				sourceId,
-				kind,
-				artifactName,
-				entryPoint,
-				commit: view.published_commit,
-			})
+			const loaded = await runEdge(
+				loadPublishedBundleArtifactByIdentity({
+					env,
+					userId,
+					sourceId,
+					kind,
+					artifactName,
+					entryPoint,
+					commit: view.published_commit,
+				}),
+			)
 			return Object.values(loaded?.artifact?.modules ?? {}).join('')
 		}
 		return {
@@ -240,15 +247,17 @@ test('a source without a serving pointer keeps importing its newest saved build'
 	// `published_commit`, so no complete build exists at commit-2.
 	const row = { ...(await source()), serving_commit: null }
 	const importable = async (commit: string | null) => {
-		const loaded = await loadPublishedBundleArtifactByIdentity({
-			env,
-			userId,
-			sourceId,
-			kind: 'importable-module',
-			artifactName: '.',
-			entryPoint: 'src/index.ts',
-			commit,
-		})
+		const loaded = await runEdge(
+			loadPublishedBundleArtifactByIdentity({
+				env,
+				userId,
+				sourceId,
+				kind: 'importable-module',
+				artifactName: '.',
+				entryPoint: 'src/index.ts',
+				commit,
+			}),
+		)
 		return loaded?.artifact
 			? Object.values(loaded.artifact.modules).join('')
 			: null

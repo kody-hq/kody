@@ -1,3 +1,4 @@
+// effect-edge: schedulePackageAppAuthorityRejection hands the background flush to waitUntil as a Promise
 /**
  * Hard-rejection log for package apps (ADR 0068 amendment 2026-10-24).
  *
@@ -8,7 +9,18 @@
  * Hot path cost: the scheduler never awaits D1. Repeats inside one isolate
  * coalesce into one upsert through `waitUntil`.
  */
+import * as Result from 'effect/Result'
 import { waitUntil } from 'cloudflare:workers'
+import * as DateTime from 'effect/DateTime'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	d1,
+	OutboundCallError,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { sha256Hex } from '@kody-internal/shared/sha256.ts'
 
 /**
@@ -104,11 +116,15 @@ export type PackageAppAuthorityRejectionEvent = {
 const maxCallNameLength = 100
 
 /** One-way and salted per purpose; never reversible to a handle or name. */
-export async function hashPackageAppVisitorId(visitorId: string | null) {
+export const hashPackageAppVisitorId = Effect.fn(
+	'package-app-authority-rejections.hashPackageAppVisitorId',
+)(function* (visitorId: string | null) {
 	if (!visitorId) return 'anonymous'
-	const digest = await sha256Hex(`package-app-authority-fallback:${visitorId}`)
+	const digest = yield* legacy('sha256Hex', () =>
+		sha256Hex(`package-app-authority-fallback:${visitorId}`),
+	)
 	return digest.slice(0, 24)
-}
+})
 
 function utcDay(iso: string) {
 	return iso.slice(0, 10)
@@ -119,7 +135,9 @@ function normalizeCallName(callName: string) {
 	return trimmed || 'unknown'
 }
 
-export async function recordPackageAppAuthorityRejection(input: {
+export const recordPackageAppAuthorityRejection = Effect.fn(
+	'package-app-authority-rejections.recordPackageAppAuthorityRejection',
+)(function* (input: {
 	db: D1Database
 	event: PackageAppAuthorityRejectionEvent
 	firstSeenAt: string
@@ -130,9 +148,11 @@ export async function recordPackageAppAuthorityRejection(input: {
 	const packageId = input.event.packageId.trim()
 	if (!ownerId || !packageId) return
 	const table = rejectionsTable
-	await input.db
-		.prepare(
-			`INSERT INTO ${table} (
+	const visitorHash = yield* hashPackageAppVisitorId(input.event.visitorId)
+	yield* d1('package_app_authority_rejections.upsert', () =>
+		input.db
+			.prepare(
+				`INSERT INTO ${table} (
 				day, owner_id, package_id, call_name, difference_kind, visitor_hash,
 				first_seen_at, last_seen_at, observations
 			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -140,20 +160,21 @@ export async function recordPackageAppAuthorityRejection(input: {
 				first_seen_at = min(${table}.first_seen_at, excluded.first_seen_at),
 				last_seen_at = max(${table}.last_seen_at, excluded.last_seen_at),
 				observations = ${table}.observations + excluded.observations`,
-		)
-		.bind(
-			utcDay(input.firstSeenAt),
-			ownerId,
-			packageId,
-			normalizeCallName(input.event.callName),
-			input.event.kind,
-			await hashPackageAppVisitorId(input.event.visitorId),
-			input.firstSeenAt,
-			input.lastSeenAt ?? input.firstSeenAt,
-			Math.max(1, Math.trunc(input.observations ?? 1)),
-		)
-		.run()
-}
+			)
+			.bind(
+				utcDay(input.firstSeenAt),
+				ownerId,
+				packageId,
+				normalizeCallName(input.event.callName),
+				input.event.kind,
+				visitorHash,
+				input.firstSeenAt,
+				input.lastSeenAt ?? input.firstSeenAt,
+				Math.max(1, Math.trunc(input.observations ?? 1)),
+			)
+			.run(),
+	)
+})
 
 type PendingEvent = PackageAppAuthorityRejectionEvent & {
 	firstSeenAt: string
@@ -165,27 +186,37 @@ const pendingByDb = new WeakMap<D1Database, Map<string, PendingEvent>>()
 
 export const packageAppAuthorityRejectionFlushDelayMs = 1_000
 
-async function flushPending(db: D1Database, key: string, delayMs: number) {
-	await new Promise((resolve) => setTimeout(resolve, Math.max(0, delayMs)))
+const flushPending = Effect.fnUntraced(function* (
+	db: D1Database,
+	key: string,
+	delayMs: number,
+) {
+	yield* Effect.sleep(Duration.millis(Math.max(0, delayMs)))
 	const pending = pendingByDb.get(db)
 	const event = pending?.get(key)
 	if (!pending || !event) return
 	pending.delete(key)
-	try {
-		await recordPackageAppAuthorityRejection({
-			db,
-			event,
-			firstSeenAt: event.firstSeenAt,
-			lastSeenAt: event.lastSeenAt,
-			observations: event.observations,
-		})
-	} catch (error) {
-		console.error('package-app-authority-rejection-record-failed', {
-			packageId: event.packageId,
-			error: error instanceof Error ? error.message : String(error),
-		})
-	}
-}
+	yield* recordPackageAppAuthorityRejection({
+		db,
+		event,
+		firstSeenAt: event.firstSeenAt,
+		lastSeenAt: event.lastSeenAt,
+		observations: event.observations,
+	}).pipe(
+		Effect.catch((failure) =>
+			Effect.sync(() => {
+				const error =
+					failure instanceof OutboundCallError
+						? outboundCause(failure)
+						: failure
+				console.error('package-app-authority-rejection-record-failed', {
+					packageId: event.packageId,
+					error: error instanceof Error ? error.message : String(error),
+				})
+			}),
+		),
+	)
+})
 
 type ScheduleAuthorityEventInput = {
 	env: Pick<Env, 'APP_DB'>
@@ -202,11 +233,23 @@ type ScheduleAuthorityEventInput = {
 export function schedulePackageAppAuthorityRejection(
 	input: ScheduleAuthorityEventInput,
 ): void {
-	try {
+	const scheduled = Result.try(() => scheduleRejection(input))
+	if (Result.isFailure(scheduled)) {
+		const error = scheduled.failure
+		console.error('package-app-authority-rejection-schedule-failed', {
+			error: error instanceof Error ? error.message : String(error),
+		})
+	}
+}
+
+function scheduleRejection(input: ScheduleAuthorityEventInput) {
+	{
 		const db = input.env.APP_DB
 		const { event } = input
 		if (!db || !event.ownerId.trim() || !event.packageId.trim()) return
-		const now = input.now ?? new Date().toISOString()
+		const now =
+			input.now ??
+			new Date(DateTime.nowUnsafe().epochMilliseconds).toISOString()
 		const callName = normalizeCallName(event.callName)
 		console.warn(
 			JSON.stringify({
@@ -244,15 +287,13 @@ export function schedulePackageAppAuthorityRejection(
 		})
 		const sink = input.waitUntil ?? waitUntil
 		sink(
-			flushPending(
-				db,
-				key,
-				input.flushDelayMs ?? packageAppAuthorityRejectionFlushDelayMs,
+			runEdge(
+				flushPending(
+					db,
+					key,
+					input.flushDelayMs ?? packageAppAuthorityRejectionFlushDelayMs,
+				),
 			),
 		)
-	} catch (error) {
-		console.error('package-app-authority-rejection-schedule-failed', {
-			error: error instanceof Error ? error.message : String(error),
-		})
 	}
 }

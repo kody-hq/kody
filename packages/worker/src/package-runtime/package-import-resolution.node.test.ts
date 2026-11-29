@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -49,7 +50,7 @@ async function seedPackage(
 }
 
 function resolve(db: D1Database, userId: string, specifier: string) {
-	return resolveSavedPackageImport({ db, userId, specifier })
+	return runEdge(resolveSavedPackageImport({ db, userId, specifier }))
 }
 
 test("resolveSavedPackageImport resolves only the caller's own org packages", async () => {

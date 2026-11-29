@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -138,21 +140,25 @@ vi.mock('./package-app-authority.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof PackageAppAuthority>()
 	return {
 		...actual,
-		loadPackageAppRunsAs: async () => ({
-			status: 'ready',
-			personId: personIdFromStored('user-1'),
-			source: 'publisher',
-			role: 'owner',
-			email: 'user@example.com',
-			username: 'user',
-			displayName: 'User',
-			request: {
-				org: { id: ownerIdFromStored('user-1'), slug: 'user' },
-				actor: { userId: personIdFromStored('user-1'), username: 'user' },
-				membership: { role: 'owner' },
-				credential: { profileId: null },
-			},
-		}),
+		loadPackageAppRunsAs: () =>
+			Effect.tryPromise({
+				try: async () => ({
+					status: 'ready',
+					personId: personIdFromStored('user-1'),
+					source: 'publisher',
+					role: 'owner',
+					email: 'user@example.com',
+					username: 'user',
+					displayName: 'User',
+					request: {
+						org: { id: ownerIdFromStored('user-1'), slug: 'user' },
+						actor: { userId: personIdFromStored('user-1'), username: 'user' },
+						membership: { role: 'owner' },
+						credential: { profileId: null },
+					},
+				}),
+				catch: (error) => error,
+			}),
 	}
 })
 
@@ -186,9 +192,17 @@ vi.mock('./published-bundle-artifacts.ts', async () => {
 	return {
 		...actual,
 		loadPublishedBundleArtifactByIdentity: (...args: Array<unknown>) =>
-			packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity(...args),
+			Effect.tryPromise({
+				try: async () =>
+					packageAppRuntimeMock.loadPublishedBundleArtifactByIdentity(...args),
+				catch: (error) => error,
+			}),
 		persistPublishedBundleArtifact: (...args: Array<unknown>) =>
-			packageAppRuntimeMock.persistPublishedBundleArtifact(...args),
+			Effect.tryPromise({
+				try: async () =>
+					packageAppRuntimeMock.persistPublishedBundleArtifact(...args),
+				catch: (error) => error,
+			}),
 	}
 })
 
@@ -466,8 +480,8 @@ test('buildPackageAppWorker serves an artifactName-null artifact hit and reuses 
 		},
 	})
 
-	await buildPackageAppWorker(buildInput)
-	await buildPackageAppWorker(buildInput)
+	await runEdge(buildPackageAppWorker(buildInput))
+	await runEdge(buildPackageAppWorker(buildInput))
 
 	// The expensive build (artifact lookup + hydration) runs once; each request
 	// still re-acquires a request-bound stub with the same stable worker id.
@@ -651,30 +665,33 @@ test('package app runtime bridge credentialClientCall dispatches known tools and
 	const openArgs: Array<unknown> = []
 	vi.spyOn(
 		bridge as unknown as {
-			getCredentialClientTools: () => Promise<
-				Record<string, (args: unknown) => Promise<unknown>>
+			getCredentialClientTools: () => Effect.Effect<
+				Record<string, (args: unknown) => Promise<unknown>>,
+				unknown
 			>
 		},
 		'getCredentialClientTools',
-	).mockResolvedValue({
-		[credentialClientToolNames.open]: async (args) => {
-			openArgs.push(args)
-			return {
+	).mockReturnValue(
+		Effect.succeed({
+			[credentialClientToolNames.open]: async (args) => {
+				openArgs.push(args)
+				return {
+					ok: true,
+					value: {
+						handle: 'h1',
+						name: 'powersync-jwt',
+						scope: 'org',
+						kind: 'signing',
+						hosts: ['powersync.example'],
+					},
+				}
+			},
+			[credentialClientToolNames.sign]: async () => ({
 				ok: true,
-				value: {
-					handle: 'h1',
-					name: 'powersync-jwt',
-					scope: 'org',
-					kind: 'signing',
-					hosts: ['powersync.example'],
-				},
-			}
-		},
-		[credentialClientToolNames.sign]: async () => ({
-			ok: true,
-			value: { signature: 'sig' },
+				value: { signature: 'sig' },
+			}),
 		}),
-	})
+	)
 
 	await expect(
 		bridge.credentialClientCall({
@@ -716,17 +733,21 @@ test('buildPackageAppWorker claims the unique Dynamic Worker day with its surfac
 
 	try {
 		await expect(
-			buildPackageAppWorker(
-				makeBuildInput(failing.env, 'uwd-fail', { surface: 'app_fetch' }),
+			runEdge(
+				buildPackageAppWorker(
+					makeBuildInput(failing.env, 'uwd-fail', { surface: 'app_fetch' }),
+				),
 			),
 		).rejects.toThrow('loader-get-failed')
 		expect(recordSpy).not.toHaveBeenCalled()
 
-		const built = await buildPackageAppWorker(
-			makeBuildInput(env, 'uwd-surface', {
-				surface: 'app_realtime',
-				waitUntil: (promise) => void waitUntilTasks.push(promise),
-			}),
+		const built = await runEdge(
+			buildPackageAppWorker(
+				makeBuildInput(env, 'uwd-surface', {
+					surface: 'app_realtime',
+					waitUntil: (promise) => void waitUntilTasks.push(promise),
+				}),
+			),
 		)
 
 		expect(built.stub).toBeTruthy()
@@ -762,7 +783,7 @@ test('package app worker gets the app location of each package it can act as', a
 		.spyOn(packageAppPublicUrl, 'resolvePackageAppRunLocations')
 		.mockResolvedValue(packageApps)
 	try {
-		await buildPackageAppWorker(makeBuildInput(env, 'run-apps'))
+		await runEdge(buildPackageAppWorker(makeBuildInput(env, 'run-apps')))
 		expect(resolveSpy).toHaveBeenCalledWith(
 			expect.objectContaining({ packageIds: ['package-run-apps'] }),
 		)
@@ -782,22 +803,24 @@ test('package app worker exposes its public mount and records fetch query and re
 		),
 	)
 
-	await buildPackageAppWorker(
-		makeBuildInput(env, 'public-context', {
-			baseUrl: 'https://app.kody.test',
-			savedPackage: {
-				kodyId: 'renamed-app',
-				name: '@current-owner/renamed-app',
-			},
-			runtime: {
-				callerContext: {
-					user: { email: 'owner@example.com', displayName: 'Owner' },
-					request: appVisitorRequest('owner'),
-				} as never,
-				servingUsername: 'serving-owner',
-				hostedOrigin: 'https://packages.kody.test',
-			},
-		}),
+	await runEdge(
+		buildPackageAppWorker(
+			makeBuildInput(env, 'public-context', {
+				baseUrl: 'https://app.kody.test',
+				savedPackage: {
+					kodyId: 'renamed-app',
+					name: '@current-owner/renamed-app',
+				},
+				runtime: {
+					callerContext: {
+						user: { email: 'owner@example.com', displayName: 'Owner' },
+						request: appVisitorRequest('owner'),
+					} as never,
+					servingUsername: 'serving-owner',
+					hostedOrigin: 'https://packages.kody.test',
+				},
+			}),
+		),
 	)
 
 	expect(loaderWorkerOptions(loader)?.env['__kodyPackageContext']).toEqual({
@@ -827,22 +850,24 @@ test('package app public mount uses the name leaf when kodyId diverges', async (
 		makeArtifact('export default { fetch() { return new Response("ok") } }'),
 	)
 
-	await buildPackageAppWorker(
-		makeBuildInput(env, 'public-context-leaf', {
-			baseUrl: 'https://app.kody.test',
-			savedPackage: {
-				kodyId: 'legacy-kody-id',
-				name: '@current-owner/canonical-leaf',
-			},
-			runtime: {
-				callerContext: {
-					user: { email: 'owner@example.com', displayName: 'Owner' },
-					request: appVisitorRequest('owner'),
-				} as never,
-				servingUsername: 'serving-owner',
-				hostedOrigin: 'https://packages.kody.test',
-			},
-		}),
+	await runEdge(
+		buildPackageAppWorker(
+			makeBuildInput(env, 'public-context-leaf', {
+				baseUrl: 'https://app.kody.test',
+				savedPackage: {
+					kodyId: 'legacy-kody-id',
+					name: '@current-owner/canonical-leaf',
+				},
+				runtime: {
+					callerContext: {
+						user: { email: 'owner@example.com', displayName: 'Owner' },
+						request: appVisitorRequest('owner'),
+					} as never,
+					servingUsername: 'serving-owner',
+					hostedOrigin: 'https://packages.kody.test',
+				},
+			}),
+		),
 	)
 
 	expect(
@@ -880,27 +905,32 @@ test('package app worker exposes the fingerprinted client module URL when kody.a
 	)
 	const baseManifest = createPackageAppTestManifest()
 
-	await buildPackageAppWorker(
-		makeBuildInput(env, 'client-context', {
-			baseUrl: 'https://app.kody.test',
-			savedPackage: { kodyId: 'client-app', name: '@current-owner/client-app' },
-			manifest: {
-				...baseManifest,
-				kody: {
-					...baseManifest.kody,
-					app: { entry: 'app.js', client: './client.ts' },
+	await runEdge(
+		buildPackageAppWorker(
+			makeBuildInput(env, 'client-context', {
+				baseUrl: 'https://app.kody.test',
+				savedPackage: {
+					kodyId: 'client-app',
+					name: '@current-owner/client-app',
 				},
-			},
-			runtime: {
-				callerContext: {
-					user: { email: 'owner@example.com', displayName: 'Owner' },
-					request: appVisitorRequest('owner'),
-				} as never,
-				servingUsername: 'serving-owner',
-				hostedOrigin: 'https://serving-owner.kody.run',
-				mount: 'user-subdomain',
-			},
-		}),
+				manifest: {
+					...baseManifest,
+					kody: {
+						...baseManifest.kody,
+						app: { entry: 'app.js', client: './client.ts' },
+					},
+				},
+				runtime: {
+					callerContext: {
+						user: { email: 'owner@example.com', displayName: 'Owner' },
+						request: appVisitorRequest('owner'),
+					} as never,
+					servingUsername: 'serving-owner',
+					hostedOrigin: 'https://serving-owner.kody.run',
+					mount: 'user-subdomain',
+				},
+			}),
+		),
 	)
 
 	expect(
@@ -943,10 +973,12 @@ test('createPackageAppWorkerId changes when compatibility settings change', asyn
 		},
 	}
 	const idFor = (overrides: Record<string, unknown> = {}) =>
-		createPackageAppWorkerId({
-			cacheKey,
-			workerOptions: { ...baseWorkerOptions, ...overrides },
-		})
+		runEdge(
+			createPackageAppWorkerId({
+				cacheKey,
+				workerOptions: { ...baseWorkerOptions, ...overrides },
+			}),
+		)
 
 	const baselineId = await idFor()
 	const dateChangedId = await idFor({ compatibilityDate: '2025-06-01' })
@@ -962,17 +994,19 @@ test('createPackageAppWorkerId changes when compatibility settings change', asyn
 test('createPackageAppWorkerId hashes typed byte modules instead of falling back to one-off loads', async () => {
 	const bytes = (values: Array<number>) => new Uint8Array(values).buffer
 	const idFor = (modules: Record<string, unknown>) =>
-		createPackageAppWorkerId({
-			cacheKey: 'typed-module-cache-key',
-			workerOptions: {
-				...createDynamicWorkerCompatibilityOptions(),
-				mainModule: 'package-app-entry.js',
-				modules: {
-					'package-app-entry.js': { js: 'export default {}' },
-					...modules,
-				} as never,
-			},
-		})
+		runEdge(
+			createPackageAppWorkerId({
+				cacheKey: 'typed-module-cache-key',
+				workerOptions: {
+					...createDynamicWorkerCompatibilityOptions(),
+					mainModule: 'package-app-entry.js',
+					modules: {
+						'package-app-entry.js': { js: 'export default {}' },
+						...modules,
+					} as never,
+				},
+			}),
+		)
 
 	const wasmId = await idFor({
 		'add.wasm': { wasm: bytes([0, 97, 115, 109, 1, 0, 0, 0]) },
@@ -1007,13 +1041,15 @@ test('buildPackageAppWorker treats a prior-commit identity artifact as a miss wh
 	)
 	packageAppRuntimeMock.getEntitySourceById.mockResolvedValue(freshSource)
 
-	await buildPackageAppWorker(
-		makeBuildInput(env, 'stale-commit-artifact', {
-			userId: ownerIdFromStored('user-1'),
-			savedPackage: { publishedCommit: 'commit-2' },
-			source: freshSource,
-			loadSourceFiles: sourceFilesFor(),
-		}),
+	await runEdge(
+		buildPackageAppWorker(
+			makeBuildInput(env, 'stale-commit-artifact', {
+				userId: ownerIdFromStored('user-1'),
+				savedPackage: { publishedCommit: 'commit-2' },
+				source: freshSource,
+				loadSourceFiles: sourceFilesFor(),
+			}),
+		),
 	)
 
 	expect(packageAppRuntimeMock.buildKodyAppBundle).toHaveBeenCalledTimes(1)
@@ -1043,12 +1079,14 @@ test('an app artifact rebuild persists artifactName null using the fresh source 
 	)
 	packageAppRuntimeMock.getEntitySourceById.mockResolvedValue(freshSource)
 
-	await buildPackageAppWorker(
-		makeBuildInput(env, 'rebuild-entry', {
-			userId: ownerIdFromStored('user-1'),
-			manifest: createPackageAppTestManifest('stale.js'),
-			loadSourceFiles: sourceFilesFor(freshManifest),
-		}),
+	await runEdge(
+		buildPackageAppWorker(
+			makeBuildInput(env, 'rebuild-entry', {
+				userId: ownerIdFromStored('user-1'),
+				manifest: createPackageAppTestManifest('stale.js'),
+				loadSourceFiles: sourceFilesFor(freshManifest),
+			}),
+		),
 	)
 
 	expect(packageAppRuntimeMock.getEntitySourceById).toHaveBeenCalledTimes(1)
@@ -1082,13 +1120,15 @@ test('a visitor pinned to an older approved commit rebuilds without saving over 
 	packageAppRuntimeMock.buildKodyAppBundle.mockResolvedValue(freshBundle)
 	packageAppRuntimeMock.getEntitySourceById.mockResolvedValue(servingSource)
 
-	await buildPackageAppWorker(
-		makeBuildInput(env, 'pinned-visitor', {
-			userId: ownerIdFromStored('user-1'),
-			savedPackage: { publishedCommit: 'commit-1' },
-			pinnedCommit: 'commit-1',
-			loadSourceFiles: sourceFilesFor(),
-		}),
+	await runEdge(
+		buildPackageAppWorker(
+			makeBuildInput(env, 'pinned-visitor', {
+				userId: ownerIdFromStored('user-1'),
+				savedPackage: { publishedCommit: 'commit-1' },
+				pinnedCommit: 'commit-1',
+				loadSourceFiles: sourceFilesFor(),
+			}),
+		),
 	)
 
 	expect(packageAppRuntimeMock.buildKodyAppBundle).toHaveBeenCalledTimes(1)
@@ -1108,8 +1148,10 @@ test('buildPackageAppWorker rejects persisting artifacts for a source owned by a
 	packageAppRuntimeMock.getEntitySourceById.mockResolvedValue(null)
 
 	await expect(
-		buildPackageAppWorker(
-			makeBuildInput(env, 'other', { loadSourceFiles: sourceFilesFor() }),
+		runEdge(
+			buildPackageAppWorker(
+				makeBuildInput(env, 'other', { loadSourceFiles: sourceFilesFor() }),
+			),
 		),
 	).rejects.toThrow('Saved package source "source-1" was not found.')
 
@@ -1130,12 +1172,14 @@ test('buildPackageAppWorker skips published artifact lookup when publishedCommit
 		dependencies: [],
 	})
 
-	await buildPackageAppWorker(
-		makeBuildInput(env, 'unpublished', {
-			savedPackage: { publishedCommit: null },
-			source: { ...createPackageAppTestSource(), published_commit: null },
-			loadSourceFiles: sourceFilesFor(),
-		}),
+	await runEdge(
+		buildPackageAppWorker(
+			makeBuildInput(env, 'unpublished', {
+				savedPackage: { publishedCommit: null },
+				source: { ...createPackageAppTestSource(), published_commit: null },
+				loadSourceFiles: sourceFilesFor(),
+			}),
+		),
 	)
 
 	expect(
@@ -1333,7 +1377,12 @@ test('package app runtime bridge enforces packageStorage grants and raw storage 
 			writeStorageAllowed: (input: { legacyWrite: () => unknown }) => unknown
 		},
 		'writeStorageAllowed',
-	).mockImplementation(async (input) => await input.legacyWrite())
+	).mockImplementation((input) =>
+		Effect.tryPromise({
+			try: async () => await input.legacyWrite(),
+			catch: (error) => error,
+		}),
+	)
 
 	await expect(
 		bridge.packageStorageGet({ packageId: 'package-1', key: 'count' }),
@@ -1450,8 +1499,8 @@ test('buildPackageAppWorker mints request-bound loopback bindings on every loade
 	packageAppRuntimeMock.packageAppRuntimeBridge.mockClear()
 	const buildInput = makeBuildInput(env, 'per-request-bindings')
 
-	await buildPackageAppWorker(buildInput)
-	await buildPackageAppWorker(buildInput)
+	await runEdge(buildPackageAppWorker(buildInput))
+	await runEdge(buildPackageAppWorker(buildInput))
 
 	// Building (and reusing) the cached options mints nothing by itself.
 	expect(packageAppRuntimeMock.packageAppRuntimeBridge).not.toHaveBeenCalled()
@@ -1550,7 +1599,7 @@ test("buildPackageAppWorker never reuses one visitor's request context or creden
 	}
 	const loads: Array<{ id: string; bridge: MaterializedBridge }> = []
 	const serve = async (input: BuildInput) => {
-		await buildPackageAppWorker(input)
+		await runEdge(buildPackageAppWorker(input))
 		const [id, factory] = loader.get.mock.calls.at(-1) as unknown as [
 			string,
 			() => { env: { KODY_RUNTIME: MaterializedBridge } },
@@ -1615,7 +1664,7 @@ test('buildPackageAppWorker keeps one worker id per app commit per mount across 
 		modules: Record<string, string>
 	}
 	const loadOnce = async (input: BuildInput) => {
-		await buildPackageAppWorker(input)
+		await runEdge(buildPackageAppWorker(input))
 		const [id, factory] = loader.get.mock.calls.at(-1) as unknown as [
 			string,
 			() => LoadedWorker,
@@ -1716,8 +1765,10 @@ test('buildPackageAppWorker passes packageStorage grant ids from root, static, a
 		}),
 	)
 
-	await buildPackageAppWorker(
-		makeBuildInput(env, 'grants', { savedPackage: { id: 'root-package' } }),
+	await runEdge(
+		buildPackageAppWorker(
+			makeBuildInput(env, 'grants', { savedPackage: { id: 'root-package' } }),
+		),
 	)
 	// The bridge is minted when the loader asks for the worker options.
 	loaderWorkerOptions(loader)
@@ -1747,10 +1798,10 @@ test('package app events.dispatch emits as the app, or as the bound package for 
 		bridge as unknown as {
 			runWithAuthority: (input: {
 				run: (callerContext: unknown) => Promise<unknown>
-			}) => Promise<unknown>
+			}) => Effect.Effect<unknown, unknown>
 		},
 		'runWithAuthority',
-	).mockImplementation(async (input) => await input.run({}))
+	).mockImplementation((input) => input.run({}))
 	packageAppRuntimeMock.packageEventDispatches.length = 0
 	const event = { topic: '@user/demo.ready', idempotencyKey: 'k-1' }
 

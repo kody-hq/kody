@@ -1,3 +1,7 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * The hidden profile a package app acts as (ADR 0104). Every app acts as one
  * profile in its owning org, derived from its publisher: the profile's acting
@@ -258,16 +262,16 @@ export class PackageAppProfileGrantsMissingError extends McpCallerError {
 }
 
 /** The publisher's request in the owning org, or null when they cannot act there. */
-export async function loadPublisherRequest(input: {
+export const loadPublisherRequest = Effect.fn(
+	'package-app-profile.loadPublisherRequest',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	publisherId: string
 	username?: string
 }) {
-	const binding = await loadOrgBindingForOrg(
-		input.db,
-		input.publisherId,
-		input.orgId,
+	const binding = yield* legacy('loadOrgBindingForOrg', () =>
+		loadOrgBindingForOrg(input.db, input.publisherId, input.orgId),
 	)
 	if (!binding?.role) return null
 	return deriveRequestContext({
@@ -278,29 +282,29 @@ export async function loadPublisherRequest(input: {
 		source: { kind: 'package-app' },
 		orgBinding: binding,
 	})
-}
+})
 
-export async function loadPublisherAccess(input: {
-	env: Env
-	orgId: string
-	publisherId: string
-}) {
-	const request = await loadPublisherRequest({
+export const loadPublisherAccess = Effect.fn(
+	'package-app-profile.loadPublisherAccess',
+)(function* (input: { env: Env; orgId: string; publisherId: string }) {
+	const request = yield* loadPublisherRequest({
 		db: input.env.APP_DB,
 		orgId: input.orgId,
 		publisherId: input.publisherId,
 	})
 	if (!request) return null
-	return await computeEffectivePermissions({ env: input.env, request })
-}
+	return yield* legacy('computeEffectivePermissions', () =>
+		computeEffectivePermissions({ env: input.env, request }),
+	)
+})
 
-export async function isPackageAppProfileEnabled(input: {
-	db: D1Database
-	orgId: string
-	publisherId: string
-}) {
-	return await isProfilesEnabledFor(input.db, input.publisherId, input.orgId)
-}
+export const isPackageAppProfileEnabled = Effect.fn(
+	'package-app-profile.isPackageAppProfileEnabled',
+)(function* (input: { db: D1Database; orgId: string; publisherId: string }) {
+	return yield* legacy('isProfilesEnabledFor', () =>
+		isProfilesEnabledFor(input.db, input.publisherId, input.orgId),
+	)
+})
 
 const profileInsertColumns = `id, org_id, owner_kind, acting_user_id, parent_profile_id, name,
 	depth, expires_at, revoked_at, revoked_by_user_id, created_by_user_id,
@@ -311,27 +315,31 @@ const profileInsertColumns = `id, org_id, owner_kind, acting_user_id, parent_pro
  * of an earlier publisher is revoked, so a new publisher never inherits
  * grants someone else's access backed.
  */
-export async function ensurePackageAppProfile(input: {
+export const ensurePackageAppProfile = Effect.fn(
+	'package-app-profile.ensurePackageAppProfile',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	packageId: string
 	publisherId: string
 	now: string
-}): Promise<{ profileId: string; created: boolean }> {
+}): Effect.fn.Return<{ profileId: string; created: boolean }, unknown> {
 	const { db } = input
-	const live = await db
-		.prepare(
-			`SELECT id, acting_user_id, org_id FROM profiles
+	const live = yield* d1('package_app_profile.load_live', () =>
+		db
+			.prepare(
+				`SELECT id, acting_user_id, org_id FROM profiles
 			 WHERE package_app_id = ? AND revoked_at IS NULL`,
-		)
-		.bind(input.packageId)
-		.first<{ id: string; acting_user_id: string; org_id: string }>()
+			)
+			.bind(input.packageId)
+			.first<{ id: string; acting_user_id: string; org_id: string }>(),
+	)
 	if (
 		live &&
 		live.acting_user_id === input.publisherId &&
 		live.org_id === input.orgId
 	) {
-		await setAuthorityProfile(db, input, live.id)
+		yield* setAuthorityProfile(db, input, live.id)
 		return { profileId: live.id, created: false }
 	}
 	const profileId = `prf_${crypto.randomUUID().replaceAll('-', '')}`
@@ -363,28 +371,30 @@ export async function ensurePackageAppProfile(input: {
 				input.packageId,
 			),
 	)
-	await db.batch(statements)
-	await setAuthorityProfile(db, input, profileId)
+	yield* d1('package_app_profile.ensure_batch', () => db.batch(statements))
+	yield* setAuthorityProfile(db, input, profileId)
 	return { profileId, created: true }
-}
+})
 
-async function setAuthorityProfile(
+const setAuthorityProfile = Effect.fnUntraced(function* (
 	db: D1Database,
 	input: { orgId: string; packageId: string; now: string },
 	profileId: string,
 ) {
-	await db
-		.prepare(
-			`INSERT INTO package_app_authority (package_id, owner_id, profile_id, updated_at)
+	yield* d1('package_app_profile.set_authority_profile', () =>
+		db
+			.prepare(
+				`INSERT INTO package_app_authority (package_id, owner_id, profile_id, updated_at)
 			 VALUES (?, ?, ?, ?)
 			 ON CONFLICT(package_id) DO UPDATE SET
 				owner_id = excluded.owner_id,
 				profile_id = excluded.profile_id,
 				updated_at = excluded.updated_at`,
-		)
-		.bind(input.packageId, input.orgId, profileId, input.now)
-		.run()
-}
+			)
+			.bind(input.packageId, input.orgId, profileId, input.now)
+			.run(),
+	)
+})
 
 /**
  * Replace the profile's grants with `grants`. Returns what was added (a
@@ -394,7 +404,9 @@ async function setAuthorityProfile(
  * The grants the app's profile needs for `commit`, kept for its capability
  * fingerprint and for an owner approval to apply.
  */
-export async function recordPackageAppProfileGrantNeeds(input: {
+export const recordPackageAppProfileGrantNeeds = Effect.fn(
+	'package-app-profile.recordPackageAppProfileGrantNeeds',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	packageId: string
@@ -402,129 +414,153 @@ export async function recordPackageAppProfileGrantNeeds(input: {
 	grants: ReadonlyArray<RequestedProfileGrant>
 	siteRole: RoleName | null
 }) {
-	await input.db
-		.prepare(
-			`UPDATE package_app_authority
+	yield* d1('package_app_profile.record_grant_needs', () =>
+		input.db
+			.prepare(
+				`UPDATE package_app_authority
 			 SET profile_grants_commit = ?, profile_grants_json = ?, profile_site_role = ?
 			 WHERE package_id = ? AND owner_id = ?`,
-		)
-		.bind(
-			input.commit,
-			JSON.stringify(input.grants),
-			input.siteRole,
-			input.packageId,
-			input.orgId,
-		)
-		.run()
-}
+			)
+			.bind(
+				input.commit,
+				JSON.stringify(input.grants),
+				input.siteRole,
+				input.packageId,
+				input.orgId,
+			)
+			.run(),
+	)
+})
 
 /** The grants recorded for `commit`, or null when none were recorded for it. */
 /** The site role recorded for `commit` beside its grant needs, if any. */
-export async function loadPackageAppProfileSiteRoleNeed(input: {
+export const loadPackageAppProfileSiteRoleNeed = Effect.fn(
+	'package-app-profile.loadPackageAppProfileSiteRoleNeed',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	packageId: string
 	commit: string
-}): Promise<RoleName | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT profile_grants_commit, profile_site_role
+}): Effect.fn.Return<RoleName | null, unknown> {
+	const row = yield* d1('package_app_profile.load_site_role_need', () =>
+		input.db
+			.prepare(
+				`SELECT profile_grants_commit, profile_site_role
 			 FROM package_app_authority WHERE package_id = ? AND owner_id = ?`,
-		)
-		.bind(input.packageId, input.orgId)
-		.first<{
-			profile_grants_commit: string | null
-			profile_site_role: string | null
-		}>()
+			)
+			.bind(input.packageId, input.orgId)
+			.first<{
+				profile_grants_commit: string | null
+				profile_site_role: string | null
+			}>(),
+	)
 	if (row?.profile_grants_commit !== input.commit) return null
 	const role = row.profile_site_role
 	return role && roleNames.includes(role as RoleName)
 		? (role as RoleName)
 		: null
-}
+})
 
 /** Whether `personId` holds the site `role` in D1 right now. */
-export async function holdsSiteRoleLive(
-	db: D1Database,
-	personId: string,
-	role: RoleName,
-) {
-	const access = await getActiveStableUserRolesAndPermissions(db, personId)
+export const holdsSiteRoleLive = Effect.fn(
+	'package-app-profile.holdsSiteRoleLive',
+)(function* (db: D1Database, personId: string, role: RoleName) {
+	const access = yield* legacy('getActiveStableUserRolesAndPermissions', () =>
+		getActiveStableUserRolesAndPermissions(db, personId),
+	)
 	return Boolean(access && userHasRole(access, role))
-}
+})
 
 /** Set the app profile's site-role grant; null clears it. */
-export async function setPackageAppProfileSiteRole(input: {
+export const setPackageAppProfileSiteRole = Effect.fn(
+	'package-app-profile.setPackageAppProfileSiteRole',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	profileId: string
 	siteRole: RoleName | null
 	now: string
 }) {
-	await input.db
-		.prepare(
-			`UPDATE profiles SET site_role = ?, updated_at = ?
+	yield* d1('package_app_profile.set_site_role', () =>
+		input.db
+			.prepare(
+				`UPDATE profiles SET site_role = ?, updated_at = ?
 			 WHERE id = ? AND org_id = ? AND package_app_id IS NOT NULL`,
-		)
-		.bind(input.siteRole, input.now, input.profileId, input.orgId)
-		.run()
-}
+			)
+			.bind(input.siteRole, input.now, input.profileId, input.orgId)
+			.run(),
+	)
+})
 
 /** Record that the app profile's grants were just set, settling earlier denials. */
-export async function markPackageAppProfileGrantsApplied(input: {
+export const markPackageAppProfileGrantsApplied = Effect.fn(
+	'package-app-profile.markPackageAppProfileGrantsApplied',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	packageId: string
 	now: string
 }) {
-	await input.db
-		.prepare(
-			`UPDATE package_app_authority SET profile_grants_applied_at = ?
+	yield* d1('package_app_profile.mark_grants_applied', () =>
+		input.db
+			.prepare(
+				`UPDATE package_app_authority SET profile_grants_applied_at = ?
 			 WHERE package_id = ? AND owner_id = ?`,
-		)
-		.bind(input.now, input.packageId, input.orgId)
-		.run()
-}
+			)
+			.bind(input.now, input.packageId, input.orgId)
+			.run(),
+	)
+})
 
-export async function loadPackageAppProfileGrantNeeds(input: {
+export const loadPackageAppProfileGrantNeeds = Effect.fn(
+	'package-app-profile.loadPackageAppProfileGrantNeeds',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	packageId: string
 	commit: string
-}): Promise<Array<RequestedProfileGrant> | null> {
-	const row = await input.db
-		.prepare(
-			`SELECT profile_grants_commit, profile_grants_json
+}): Effect.fn.Return<Array<RequestedProfileGrant> | null, unknown> {
+	const row = yield* d1('package_app_profile.load_grant_needs', () =>
+		input.db
+			.prepare(
+				`SELECT profile_grants_commit, profile_grants_json
 			 FROM package_app_authority WHERE package_id = ? AND owner_id = ?`,
-		)
-		.bind(input.packageId, input.orgId)
-		.first<{
-			profile_grants_commit: string | null
-			profile_grants_json: string | null
-		}>()
+			)
+			.bind(input.packageId, input.orgId)
+			.first<{
+				profile_grants_commit: string | null
+				profile_grants_json: string | null
+			}>(),
+	)
 	if (row?.profile_grants_commit !== input.commit || !row.profile_grants_json) {
 		return null
 	}
-	const parsed: unknown = JSON.parse(row.profile_grants_json)
+	const grantsJson = row.profile_grants_json
+	const parsed = yield* Effect.try({
+		try: (): unknown => JSON.parse(grantsJson),
+		catch: (error) => error,
+	})
 	return Array.isArray(parsed) ? (parsed as Array<RequestedProfileGrant>) : null
-}
+})
 
-export async function replacePackageAppProfileGrants(input: {
+export const replacePackageAppProfileGrants = Effect.fn(
+	'package-app-profile.replacePackageAppProfileGrants',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	profileId: string
 	publisherId: string
 	grants: ReadonlyArray<RequestedProfileGrant>
 	now: string
-}): Promise<Array<RequestedProfileGrant>> {
+}): Effect.fn.Return<Array<RequestedProfileGrant>, unknown> {
 	const { db } = input
 	const current =
-		(
-			await loadProfileGrants(db, {
+		(yield* legacy('loadProfileGrants', () =>
+			loadProfileGrants(db, {
 				orgId: input.orgId,
 				profileIds: [input.profileId],
-			})
-		).get(input.profileId) ?? []
+			}),
+		)).get(input.profileId) ?? []
 	const held = new Map<string, Set<string>>()
 	for (const grant of current) {
 		const key = `${grant.resourceType}:${grant.resourceId}`
@@ -578,9 +614,11 @@ export async function replacePackageAppProfileGrants(input: {
 			),
 		)
 	}
-	await db.batch(statements)
+	yield* d1('package_app_profile.replace_grants_batch', () =>
+		db.batch(statements),
+	)
 	return added
-}
+})
 
 export type PackageAppProfileState =
 	| { status: 'ready'; profileId: string; chain: Array<string> }
@@ -591,28 +629,35 @@ export type PackageAppProfileState =
  * marked for this package, in the owning org, acting for the publisher, and
  * neither revoked nor expired. Anything else is unavailable, never a person.
  */
-export async function loadPackageAppProfile(input: {
+export const loadPackageAppProfile = Effect.fn(
+	'package-app-profile.loadPackageAppProfile',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	packageId: string
 	publisherId: string
 	now?: string
-}): Promise<PackageAppProfileState> {
-	const row = await input.db
-		.prepare(
-			`SELECT profile_id FROM package_app_authority
+}): Effect.fn.Return<PackageAppProfileState, unknown> {
+	const row = yield* d1('package_app_profile.load_authority_profile', () =>
+		input.db
+			.prepare(
+				`SELECT profile_id FROM package_app_authority
 			 WHERE package_id = ? AND owner_id = ?`,
-		)
-		.bind(input.packageId, input.orgId)
-		.first<{ profile_id: string | null }>()
+			)
+			.bind(input.packageId, input.orgId)
+			.first<{ profile_id: string | null }>(),
+	)
 	const profileId = row?.profile_id?.trim()
 	if (!profileId) return { status: 'unavailable' }
-	const chain: Array<ProfileRow> = await loadProfileChain(input.db, {
-		orgId: input.orgId,
-		profileId,
-	})
+	const chain: Array<ProfileRow> = yield* legacy('loadProfileChain', () =>
+		loadProfileChain(input.db, {
+			orgId: input.orgId,
+			profileId,
+		}),
+	)
 	const self = chain.at(-1)
-	const now = input.now ?? new Date().toISOString()
+	const now =
+		input.now ?? new Date(yield* Clock.currentTimeMillis).toISOString()
 	if (
 		chain.length !== 1 ||
 		!self ||
@@ -625,4 +670,4 @@ export async function loadPackageAppProfile(input: {
 		return { status: 'unavailable' }
 	}
 	return { status: 'ready', profileId, chain: [profileId] }
-}
+})

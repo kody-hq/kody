@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -187,7 +189,10 @@ vi.mock(
 		return {
 			...actual,
 			recordPackageAppCookieFindings: (...args: Array<unknown>) =>
-				cookieWarningMock.record(...args),
+				Effect.tryPromise({
+					try: async () => cookieWarningMock.record(...args),
+					catch: (error) => error,
+				}),
 		}
 	},
 )
@@ -216,7 +221,10 @@ vi.mock('#worker/package-registry/source.ts', async () => {
 vi.mock('#worker/package-runtime/realtime-session.ts', () => ({
 	packageRealtimeSessionRpc: () => ({
 		connect: (...args: Array<unknown>) =>
-			mockModule.packageRealtimeConnect(...args),
+			Effect.tryPromise({
+				try: async () => await mockModule.packageRealtimeConnect(...args),
+				catch: (error) => error,
+			}),
 	}),
 }))
 
@@ -266,7 +274,12 @@ vi.mock(
 				...args: Parameters<
 					typeof actual.createPackageAppVisitorPersonalRequest
 				>
-			) => mockModule.createPackageAppVisitorPersonalRequest(...args),
+			) =>
+				Effect.tryPromise({
+					try: async () =>
+						mockModule.createPackageAppVisitorPersonalRequest(...args),
+					catch: (error) => error,
+				}),
 		}
 	},
 )
@@ -278,9 +291,16 @@ vi.mock('#worker/package-runtime/published-bundle-artifacts.ts', async () => {
 	return {
 		...actual,
 		loadPublishedBundleArtifactByIdentity: (...args: Array<unknown>) =>
-			mockModule.loadPublishedBundleArtifactByIdentity(...args),
+			Effect.tryPromise({
+				try: async () =>
+					mockModule.loadPublishedBundleArtifactByIdentity(...args),
+				catch: (error) => error,
+			}),
 		persistPublishedBundleArtifact: (...args: Array<unknown>) =>
-			mockModule.persistPublishedBundleArtifact(...args),
+			Effect.tryPromise({
+				try: async () => mockModule.persistPublishedBundleArtifact(...args),
+				catch: (error) => error,
+			}),
 	}
 })
 
@@ -309,13 +329,20 @@ vi.mock('#worker/repo/published-source.ts', () => ({
 }))
 
 vi.mock('#worker/package-runtime/package-app.ts', () => ({
-	createPackageAppCallerContext: async (input: {
+	createPackageAppCallerContext: (input: {
 		user: { userId: string; email: string; displayName: string }
-	}) => ({
-		user: input.user,
-	}),
+	}) =>
+		Effect.tryPromise({
+			try: async () => ({
+				user: input.user,
+			}),
+			catch: (error) => error,
+		}),
 	buildPackageAppWorker: (...args: Array<unknown>) =>
-		mockModule.buildPackageAppWorker(...args),
+		Effect.tryPromise({
+			try: async () => mockModule.buildPackageAppWorker(...args),
+			catch: (error) => error,
+		}),
 }))
 
 type FixtureOptions = {
@@ -445,65 +472,67 @@ async function serveHelloWorld(input?: {
 		mount === 'user-subdomain'
 			? 'https://demo-user.kody.run'
 			: 'https://example.com'
-	return await servePackageAppRequest({
-		request: new Request(`${requestOrigin}${requestPath}`, input?.init),
-		env: {
-			APP_DB: input?.externalVisitor?.db ?? {},
-			BUNDLE_ARTIFACTS_KV: {},
-		} as Env,
-		owner: {
-			userId: ownerIdFromStored('user-1'),
-			username: 'demo-user',
-			email: 'demo-user@example.com',
-			displayName: 'Demo User',
-		},
-		visitSession: input?.outsider
-			? null
-			: {
-					stableUserId: 'user-1',
-					issuedAt: Date.now(),
-					expiresAt: Date.now() + 60_000,
-					handle: 'demo-user',
-					kodyId,
-				},
-		visitor: input?.outsider
-			? null
-			: input?.externalVisitor
-				? {
-						userId: personIdFromStored('outside-visitor'),
-						username: 'visitor',
-						role: null,
-					}
+	return await runEdge(
+		servePackageAppRequest({
+			request: new Request(`${requestOrigin}${requestPath}`, input?.init),
+			env: {
+				APP_DB: input?.externalVisitor?.db ?? {},
+				BUNDLE_ARTIFACTS_KV: {},
+			} as Env,
+			owner: {
+				userId: ownerIdFromStored('user-1'),
+				username: 'demo-user',
+				email: 'demo-user@example.com',
+				displayName: 'Demo User',
+			},
+			visitSession: input?.outsider
+				? null
 				: {
-						userId: personIdFromStored('user-1'),
-						username: 'demo-user',
-						role: 'owner',
-						...(input?.profileId
-							? {
-									credential: {
-										scopes: null,
-										profileId: input.profileId,
-										profileChain: [input.profileId],
-										profileOrgId: ownerIdFromStored('user-1'),
-									},
-								}
-							: {}),
+						stableUserId: 'user-1',
+						issuedAt: Date.now(),
+						expiresAt: Date.now() + 60_000,
+						handle: 'demo-user',
+						kodyId,
 					},
-		...(input?.outsider
-			? {
-					identity: input.outsider.identity ?? null,
-					consentPrincipal: input.outsider.consentPrincipal ?? null,
-					approvedPublishedCommit: 'commit-1',
-				}
-			: {}),
-		packagePath: {
-			username: 'demo-user',
-			kodyId,
-			restPath,
-			mount,
-		},
-		dispatch: input?.dispatch,
-	})
+			visitor: input?.outsider
+				? null
+				: input?.externalVisitor
+					? {
+							userId: personIdFromStored('outside-visitor'),
+							username: 'visitor',
+							role: null,
+						}
+					: {
+							userId: personIdFromStored('user-1'),
+							username: 'demo-user',
+							role: 'owner',
+							...(input?.profileId
+								? {
+										credential: {
+											scopes: null,
+											profileId: input.profileId,
+											profileChain: [input.profileId],
+											profileOrgId: ownerIdFromStored('user-1'),
+										},
+									}
+								: {}),
+						},
+			...(input?.outsider
+				? {
+						identity: input.outsider.identity ?? null,
+						consentPrincipal: input.outsider.consentPrincipal ?? null,
+						approvedPublishedCommit: 'commit-1',
+					}
+				: {}),
+			packagePath: {
+				username: 'demo-user',
+				kodyId,
+				restPath,
+				mount,
+			},
+			dispatch: input?.dispatch,
+		}),
+	)
 }
 
 test('an unconfirmed outside visitor cannot start an app request or realtime session', async () => {
@@ -956,7 +985,7 @@ test('package app request cookies allow own, Host, and Secure cookie prefixes on
 
 test('package-app serve filters response cookies and inbound cookies by package id', async () => {
 	const fixture = seedFixture()
-	const prefix = await packageAppCookiePrefix(fixture.savedPackage.id)
+	const prefix = await runEdge(packageAppCookiePrefix(fixture.savedPackage.id))
 	let appCookie: string | null = null
 	mockModule.buildPackageAppWorker.mockResolvedValue({
 		entrypointName: 'PackageAppWorker',
@@ -995,7 +1024,7 @@ test('package-app serve filters response cookies and inbound cookies by package 
 
 test('package-app serve adds HttpOnly to author auth cookies and records a finding', async () => {
 	const fixture = seedFixture()
-	const prefix = await packageAppCookiePrefix(fixture.savedPackage.id)
+	const prefix = await runEdge(packageAppCookiePrefix(fixture.savedPackage.id))
 	cookieWarningMock.record.mockClear()
 	mockModule.buildPackageAppWorker.mockResolvedValue({
 		entrypointName: 'PackageAppWorker',
@@ -1047,7 +1076,7 @@ test('package-app serve honors client-readable cookies and protects other auth c
 			cookies: { clientReadable: ['theme-session'] },
 		},
 	})
-	const prefix = await packageAppCookiePrefix(fixture.savedPackage.id)
+	const prefix = await runEdge(packageAppCookiePrefix(fixture.savedPackage.id))
 	cookieWarningMock.record.mockClear()
 	mockModule.buildPackageAppWorker.mockResolvedValue({
 		entrypointName: 'PackageAppWorker',
@@ -1827,26 +1856,28 @@ test('custom hostnames mount the bound app at the host root', () => {
 test('VCS probe paths 404 before building the package-app worker', async () => {
 	seedFixture({ kodyId: 'probe-app' })
 	mockModule.buildPackageAppWorker.mockClear()
-	const response = await servePackageAppRequest({
-		request: new Request('https://app.example/.git/config'),
-		env: {
-			APP_DB: {},
-			BUNDLE_ARTIFACTS_KV: {},
-		} as Env,
-		owner: {
-			userId: ownerIdFromStored('user-1'),
-			username: 'demo-user',
-			email: 'demo-user@example.com',
-			displayName: 'Demo User',
-		},
-		visitor: null,
-		packagePath: {
-			username: 'demo-user',
-			kodyId: 'probe-app',
-			restPath: '/.git/config',
-			mount: 'custom-hostname',
-		},
-	})
+	const response = await runEdge(
+		servePackageAppRequest({
+			request: new Request('https://app.example/.git/config'),
+			env: {
+				APP_DB: {},
+				BUNDLE_ARTIFACTS_KV: {},
+			} as Env,
+			owner: {
+				userId: ownerIdFromStored('user-1'),
+				username: 'demo-user',
+				email: 'demo-user@example.com',
+				displayName: 'Demo User',
+			},
+			visitor: null,
+			packagePath: {
+				username: 'demo-user',
+				kodyId: 'probe-app',
+				restPath: '/.git/config',
+				mount: 'custom-hostname',
+			},
+		}),
+	)
 	expect(response.status).toBe(404)
 	expect(mockModule.buildPackageAppWorker).not.toHaveBeenCalled()
 })

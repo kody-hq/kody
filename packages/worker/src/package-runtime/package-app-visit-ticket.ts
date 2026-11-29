@@ -1,3 +1,12 @@
+// effect-edge: visit body ReadableStream pull/cancel callbacks and the isolate signing-key memo must return Promises
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { outbound } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Short-lived signed visit ticket for one package-app request.
  *
@@ -187,27 +196,27 @@ type StoredAnonymousVisitTicket = {
 
 const liveNonces = isolateCollection(new Map<string, number>())
 const burnedNonces = isolateCollection(new Map<string, number>())
-const signingKeys = isolateMemoByKey(async (secret) => {
-	const base = await crypto.subtle.importKey(
-		'raw',
-		new TextEncoder().encode(secret),
-		'HKDF',
-		false,
-		['deriveKey'],
-	)
-	return await crypto.subtle.deriveKey(
-		{
-			name: 'HKDF',
-			hash: 'SHA-256',
-			salt: new Uint8Array(),
-			info: signingInfo,
-		},
-		base,
-		{ name: 'HMAC', hash: 'SHA-256', length: 256 },
-		false,
-		['sign', 'verify'],
-	)
-})
+const signingKeys = isolateMemoByKey((secret) =>
+	crypto.subtle
+		.importKey('raw', new TextEncoder().encode(secret), 'HKDF', false, [
+			'deriveKey',
+		])
+		.then((base) =>
+			crypto.subtle.deriveKey(
+				{
+					name: 'HKDF',
+					hash: 'SHA-256',
+					salt: new Uint8Array(),
+					info: signingInfo,
+				},
+				base,
+				{ name: 'HMAC', hash: 'SHA-256', length: 256 },
+				false,
+				['sign', 'verify'],
+			),
+		),
+)
+const cryptoTimeout = { timeout: Duration.seconds(30) }
 const localSigningSecret = isolateState((): string | null => null)
 
 export class PackageAppVisitTicketError extends Error {
@@ -235,7 +244,11 @@ function signingSecret(secretStoreKey: string | undefined) {
 }
 
 function derivationKey(secretStoreKey: string | undefined) {
-	return signingKeys(signingSecret(secretStoreKey))
+	return outbound(
+		'crypto.package_app_visit_ticket_derive_key',
+		() => signingKeys(signingSecret(secretStoreKey)),
+		cryptoTimeout,
+	)
 }
 
 function pruneNonceMaps(now: number) {
@@ -386,26 +399,34 @@ function anonymousClaimsFromStored(
 	}
 }
 
-async function signTicket(input: {
+const signTicket = Effect.fnUntraced(function* (input: {
 	env: Pick<Env, 'SECRET_STORE_KEY'>
 	purpose: string
 	prefix: string
 	stored: StoredVisitTicket | StoredAnonymousVisitTicket
 }) {
 	const payload = utf8ToBase64Url(JSON.stringify(input.stored))
-	const signature = await crypto.subtle.sign(
-		'HMAC',
-		await derivationKey(input.env.SECRET_STORE_KEY),
-		new TextEncoder().encode(`${input.purpose}.${payload}`),
+	const key = yield* derivationKey(input.env.SECRET_STORE_KEY)
+	const signature = yield* outbound(
+		'crypto.package_app_visit_ticket_sign',
+		() =>
+			crypto.subtle.sign(
+				'HMAC',
+				key,
+				new TextEncoder().encode(`${input.purpose}.${payload}`),
+			),
+		cryptoTimeout,
 	)
 	return `${input.prefix}${payload}.${bytesToBase64Url(new Uint8Array(signature))}`
-}
+})
 
-function assertTicketBinding(binding: string) {
+const assertTicketBinding = Effect.fnUntraced(function* (binding: string) {
 	if (!binding.trim()) {
-		throw new Error('A package app visit needs a credential client binding.')
+		return yield* Effect.fail(
+			new Error('A package app visit needs a credential client binding.'),
+		)
 	}
-}
+})
 
 function audienceMatches(
 	expected: PackageAppVisitAudience,
@@ -421,87 +442,115 @@ function audienceMatches(
 }
 
 /** Mark a visit nonce live for this request. Mint already does this. */
-export function beginPackageAppVisit(nonce: string, now = Date.now()) {
-	pruneNonceMaps(now)
-	liveNonces.set(nonce, now + packageAppVisitLiveHoldMs)
-}
+export const beginPackageAppVisit = Effect.fnUntraced(function* (
+	nonce: string,
+	now?: number,
+) {
+	const at = now ?? (yield* Clock.currentTimeMillis)
+	pruneNonceMaps(at)
+	liveNonces.set(nonce, at + packageAppVisitLiveHoldMs)
+})
 
 /**
  * End-of-request revocation on this host isolate. Later verify of the same
  * nonce is a replay and is refused.
  */
-export function endPackageAppVisit(nonce: string | null | undefined) {
+export const endPackageAppVisit = Effect.fnUntraced(function* (
+	nonce: string | null | undefined,
+) {
 	if (!nonce) return
 	liveNonces.delete(nonce)
-	burnedNonces.set(nonce, Date.now() + packageAppVisitTicketTtlMs)
-}
+	burnedNonces.set(
+		nonce,
+		(yield* Clock.currentTimeMillis) + packageAppVisitTicketTtlMs,
+	)
+})
 
 /**
  * Burn the nonce when the returned body completes, cancels, or cannot be
  * watched. Header resolve is not the end of the visit: streamed bodies and
  * waitUntil work still need the ticket.
  */
-export function endPackageAppVisitWithResponse(
+export const endPackageAppVisitWithResponse = Effect.fnUntraced(function* (
 	response: Response,
 	nonce: string | null | undefined,
 ) {
 	if (!nonce) return response
 	const webSocket = 'webSocket' in response ? response.webSocket : null
 	if (webSocket || response.status === 101 || !response.body) {
-		endPackageAppVisit(nonce)
+		yield* endPackageAppVisit(nonce)
 		return response
 	}
-	return new Response(watchPackageAppVisitBody(response.body, nonce), response)
-}
+	return new Response(
+		yield* watchPackageAppVisitBody(response.body, nonce),
+		response,
+	)
+})
 
 /**
  * The body stream that burns `nonce` when it completes, cancels, or cannot
  * be watched. A null body ends the visit now.
  */
-export function watchPackageAppVisitBody(
+export const watchPackageAppVisitBody = Effect.fnUntraced(function* (
 	body: ReadableStream<Uint8Array> | null,
 	nonce: string | null | undefined,
-): ReadableStream<Uint8Array> | null {
+): Effect.fn.Return<ReadableStream<Uint8Array> | null> {
 	if (!nonce) return body
 	if (!body) {
-		endPackageAppVisit(nonce)
+		yield* endPackageAppVisit(nonce)
 		return null
 	}
-	try {
+	let settled = false
+	const settle = Effect.suspend(() => {
+		if (settled) return Effect.void
+		settled = true
+		return endPackageAppVisit(nonce)
+	})
+	const watched = Option.liftThrowable(() => {
 		const reader = body.getReader()
-		let settled = false
-		const settle = () => {
-			if (settled) return
-			settled = true
-			endPackageAppVisit(nonce)
-		}
 		return new ReadableStream<Uint8Array>({
-			async pull(controller) {
-				try {
-					const { done, value } = await reader.read()
-					if (done) {
-						settle()
-						controller.close()
-						return
-					}
-					controller.enqueue(value)
-				} catch (error) {
-					settle()
-					controller.error(error)
-				}
-			},
-			async cancel(reason) {
-				settle()
-				await reader.cancel(reason)
-			},
+			pull: (controller) =>
+				runEdge(
+					Effect.gen(function* () {
+						const { done, value } = yield* legacy('visitBody.read', () =>
+							reader.read(),
+						)
+						if (done) {
+							yield* settle
+							controller.close()
+							return
+						}
+						controller.enqueue(value)
+					}).pipe(
+						Effect.catchCause((cause) =>
+							settle.pipe(
+								Effect.andThen(
+									Effect.sync(() => controller.error(Cause.squash(cause))),
+								),
+							),
+						),
+					),
+				),
+			cancel: (reason) =>
+				runEdge(
+					settle.pipe(
+						Effect.andThen(
+							legacy('visitBody.cancel', () => reader.cancel(reason)),
+						),
+					),
+				),
 		})
-	} catch {
-		endPackageAppVisit(nonce)
+	})()
+	if (Option.isNone(watched)) {
+		yield* endPackageAppVisit(nonce)
 		return body
 	}
-}
+	return watched.value
+})
 
-export async function mintPackageAppVisitTicket(input: {
+export const mintPackageAppVisitTicket = Effect.fn(
+	'package-app-visit-ticket.mintPackageAppVisitTicket',
+)(function* (input: {
 	env: Pick<Env, 'SECRET_STORE_KEY'>
 	visitor: RuntimePackageAppVisitor
 	owner: PackageAppVisitClaims['owner']
@@ -517,12 +566,12 @@ export async function mintPackageAppVisitTicket(input: {
 	billing?: RequestBilling | null
 	nonce?: string
 	now?: number
-}): Promise<{ ticket: string; nonce: string; exp: number }> {
-	assertTicketBinding(input.credentialClientBinding)
-	const now = input.now ?? Date.now()
+}): Effect.fn.Return<{ ticket: string; nonce: string; exp: number }, unknown> {
+	yield* assertTicketBinding(input.credentialClientBinding)
+	const now = input.now ?? (yield* Clock.currentTimeMillis)
 	const nonce = input.nonce ?? crypto.randomUUID()
 	const exp = now + packageAppVisitTicketTtlMs
-	const ticket = await signTicket({
+	const ticket = yield* signTicket({
 		env: input.env,
 		purpose: ticketPurpose,
 		prefix: packageAppVisitTicketPrefix,
@@ -565,26 +614,28 @@ export async function mintPackageAppVisitTicket(input: {
 			...(input.billing ? { bo: input.billing.orgId } : {}),
 		},
 	})
-	beginPackageAppVisit(nonce, now)
+	yield* beginPackageAppVisit(nonce, now)
 	return { ticket, nonce, exp }
-}
+})
 
 /**
  * Mint the ticket for a request with no acting visitor. It names nobody and
  * carries only the request's credential-client binding.
  */
-export async function mintPackageAppAnonymousVisitTicket(input: {
+export const mintPackageAppAnonymousVisitTicket = Effect.fn(
+	'package-app-visit-ticket.mintPackageAppAnonymousVisitTicket',
+)(function* (input: {
 	env: Pick<Env, 'SECRET_STORE_KEY'>
 	audience: PackageAppVisitAudience
 	credentialClientBinding: string
 	nonce?: string
 	now?: number
-}): Promise<{ ticket: string; nonce: string; exp: number }> {
-	assertTicketBinding(input.credentialClientBinding)
-	const now = input.now ?? Date.now()
+}): Effect.fn.Return<{ ticket: string; nonce: string; exp: number }, unknown> {
+	yield* assertTicketBinding(input.credentialClientBinding)
+	const now = input.now ?? (yield* Clock.currentTimeMillis)
 	const nonce = input.nonce ?? crypto.randomUUID()
 	const exp = now + packageAppVisitTicketTtlMs
-	const ticket = await signTicket({
+	const ticket = yield* signTicket({
 		env: input.env,
 		purpose: anonymousTicketPurpose,
 		prefix: packageAppAnonymousVisitTicketPrefix,
@@ -601,55 +652,63 @@ export async function mintPackageAppAnonymousVisitTicket(input: {
 			binding: input.credentialClientBinding,
 		},
 	})
-	beginPackageAppVisit(nonce, now)
+	yield* beginPackageAppVisit(nonce, now)
 	return { ticket, nonce, exp }
-}
+})
 
-export async function verifyPackageAppVisitTicket(input: {
+export const verifyPackageAppVisitTicket = Effect.fn(
+	'package-app-visit-ticket.verifyPackageAppVisitTicket',
+)(function* (input: {
 	env: Pick<Env, 'SECRET_STORE_KEY'>
 	ticket: string
 	audience: PackageAppVisitAudience
 	now?: number
-}): Promise<PackageAppVerifiedVisit> {
+}): Effect.fn.Return<PackageAppVerifiedVisit, unknown> {
 	const fail = () => new PackageAppVisitTicketError()
 	const ticket = input.ticket.trim()
 	const anonymous = ticket.startsWith(packageAppAnonymousVisitTicketPrefix)
 	if (!anonymous && !ticket.startsWith(packageAppVisitTicketPrefix)) {
-		throw fail()
+		return yield* Effect.fail(fail())
 	}
 	const prefix = anonymous
 		? packageAppAnonymousVisitTicketPrefix
 		: packageAppVisitTicketPrefix
 	const purpose = anonymous ? anonymousTicketPurpose : ticketPurpose
 	const [payload, signature, extra] = ticket.slice(prefix.length).split('.')
-	if (!payload || !signature || extra !== undefined) throw fail()
-	let valid = false
-	try {
-		valid = await crypto.subtle.verify(
-			'HMAC',
-			await derivationKey(input.env.SECRET_STORE_KEY),
-			base64UrlToBytes(signature),
-			new TextEncoder().encode(`${purpose}.${payload}`),
-		)
-	} catch {
-		throw fail()
+	if (!payload || !signature || extra !== undefined) {
+		return yield* Effect.fail(fail())
 	}
-	if (!valid) throw fail()
-	let parsed: unknown
-	try {
-		parsed = JSON.parse(new TextDecoder().decode(base64UrlToBytes(payload)))
-	} catch {
-		throw fail()
-	}
+	const valid = yield* derivationKey(input.env.SECRET_STORE_KEY).pipe(
+		Effect.flatMap((key) =>
+			outbound(
+				'crypto.package_app_visit_ticket_verify',
+				() =>
+					crypto.subtle.verify(
+						'HMAC',
+						key,
+						base64UrlToBytes(signature),
+						new TextEncoder().encode(`${purpose}.${payload}`),
+					),
+				cryptoTimeout,
+			),
+		),
+		Effect.catchCause(() => Effect.fail(fail())),
+	)
+	if (!valid) return yield* Effect.fail(fail())
+	const parsedOption = Option.liftThrowable((encoded: string): unknown =>
+		JSON.parse(new TextDecoder().decode(base64UrlToBytes(encoded))),
+	)(payload)
+	if (Option.isNone(parsedOption)) return yield* Effect.fail(fail())
+	const parsed = parsedOption.value
 	if (
 		anonymous
 			? !isStoredAnonymousVisitTicket(parsed)
 			: !isStoredVisitTicket(parsed)
 	) {
-		throw fail()
+		return yield* Effect.fail(fail())
 	}
 	const stored = parsed as StoredVisitTicket | StoredAnonymousVisitTicket
-	const now = input.now ?? Date.now()
+	const now = input.now ?? (yield* Clock.currentTimeMillis)
 	pruneNonceMaps(now)
 	const liveUntil = liveNonces.get(stored.nonce) ?? 0
 	if (
@@ -664,29 +723,31 @@ export async function verifyPackageAppVisitTicket(input: {
 			publishedCommit: stored.commit,
 		})
 	) {
-		throw fail()
+		return yield* Effect.fail(fail())
 	}
 	return 'anon' in stored
 		? anonymousClaimsFromStored(stored)
 		: claimsFromStored(stored)
-}
+})
 
 /** Read and verify the platform-set visit ticket on a package-code request. */
-export async function verifyPackageAppVisitTicketFromRequest(input: {
+export const verifyPackageAppVisitTicketFromRequest = Effect.fn(
+	'package-app-visit-ticket.verifyPackageAppVisitTicketFromRequest',
+)(function* (input: {
 	env: Pick<Env, 'SECRET_STORE_KEY'>
 	request: Request
 	audience: PackageAppVisitAudience
 	now?: number
-}): Promise<PackageAppVerifiedVisit | null> {
+}): Effect.fn.Return<PackageAppVerifiedVisit | null, unknown> {
 	const ticket = input.request.headers.get(packageAppVisitTicketHeaderName)
 	if (!ticket) return null
-	return await verifyPackageAppVisitTicket({
+	return yield* verifyPackageAppVisitTicket({
 		env: input.env,
 		ticket,
 		audience: input.audience,
 		now: input.now,
 	})
-}
+})
 
 /** Set (or clear) the visit ticket on a request bound for package code. */
 export function withPackageAppVisitTicket(
@@ -735,7 +796,9 @@ export function requestContextFromVisitClaims(
 	}
 }
 
-export async function createPackageAppRequestVisit(input: {
+export const createPackageAppRequestVisit = Effect.fn(
+	'package-app-visit-ticket.createPackageAppRequestVisit',
+)(function* (input: {
 	env: Pick<Env, 'SECRET_STORE_KEY'>
 	visitor: RuntimePackageAppVisitor | null
 	owner: PackageAppVisitClaims['owner']
@@ -750,11 +813,11 @@ export async function createPackageAppRequestVisit(input: {
 	 */
 	executorVisitor?: RuntimePackageAppVisitor | null
 	now?: number
-}): Promise<PackageAppRequestVisit> {
+}): Effect.fn.Return<PackageAppRequestVisit, unknown> {
 	const credentialClientBinding = newRunCredentialClientBinding()
 	if (!input.visitor && input.executorVisitor) {
 		const executorVisitor = { ...input.executorVisitor, role: null }
-		const minted = await mintPackageAppVisitTicket({
+		const minted = yield* mintPackageAppVisitTicket({
 			env: input.env,
 			visitor: executorVisitor,
 			owner: input.owner,
@@ -787,7 +850,7 @@ export async function createPackageAppRequestVisit(input: {
 		}
 	}
 	if (!input.visitor || !input.request?.actor) {
-		const minted = await mintPackageAppAnonymousVisitTicket({
+		const minted = yield* mintPackageAppAnonymousVisitTicket({
 			env: input.env,
 			audience: input.audience,
 			credentialClientBinding,
@@ -805,7 +868,7 @@ export async function createPackageAppRequestVisit(input: {
 		}
 	}
 	const billing = input.request.billing ?? null
-	const minted = await mintPackageAppVisitTicket({
+	const minted = yield* mintPackageAppVisitTicket({
 		env: input.env,
 		visitor: input.visitor,
 		owner: input.owner,
@@ -844,4 +907,4 @@ export async function createPackageAppRequestVisit(input: {
 		displayName: input.owner.displayName,
 		claims,
 	}
-}
+})

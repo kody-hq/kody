@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { consoleError } from '#worker/test-support/console-spies.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -132,17 +133,19 @@ async function setup() {
 	const scope = { orgId, packageId: `pkg-${crypto.randomUUID()}` }
 	async function runsAs() {
 		forgetPackageAppRunsAs(scope)
-		return await loadPackageAppRunsAs({ env, scope })
+		return await runEdge(loadPackageAppRunsAs({ env, scope }))
 	}
 	async function publishAs(personId: string) {
-		await recordPackageAppPublisher({ db, scope, personId })
-		return await ensurePackageAppProfile({
-			db,
-			orgId,
-			packageId: scope.packageId,
-			publisherId: personId,
-			now: new Date().toISOString(),
-		})
+		await runEdge(recordPackageAppPublisher({ db, scope, personId }))
+		return await runEdge(
+			ensurePackageAppProfile({
+				db,
+				orgId,
+				packageId: scope.packageId,
+				publisherId: personId,
+				now: new Date().toISOString(),
+			}),
+		)
 	}
 	return { sqlite, db, env, owner, member, orgId, scope, runsAs, publishAs }
 }
@@ -161,52 +164,60 @@ const noPackages = async () => null
 
 test('a clean scan names the declared capabilities the app calls', async () => {
 	expect(
-		await scanPackageAppForProfile({
-			manifest: appManifest(['secretList', 'packageList']),
-			sourceFiles: {
-				'src/index.ts':
-					"import { kody } from 'kody:runtime'\nexport default async () => { await kody.secretList({}); await kody.metaGetCurrentUser({}) }\n",
-			},
-			appPackageId: 'pkg-1',
-			loadPackage: noPackages,
-		}),
+		await runEdge(
+			scanPackageAppForProfile({
+				manifest: appManifest(['secretList', 'packageList']),
+				sourceFiles: {
+					'src/index.ts':
+						"import { kody } from 'kody:runtime'\nexport default async () => { await kody.secretList({}); await kody.metaGetCurrentUser({}) }\n",
+				},
+				appPackageId: 'pkg-1',
+				loadPackage: noPackages,
+			}),
+		),
 	).toEqual({ status: 'clean', capabilities: ['secretList'] })
 })
 
 test('runtime host functions need no declaration and keep the scan clean', async () => {
 	expect(
-		await scanPackageAppForProfile({
-			manifest: appManifest(['secretList']),
-			sourceFiles: {
-				'src/index.ts':
-					"import { kody } from 'kody:runtime'\nexport default async () => { await kody.appPublisherGet(); await kody.appSpendGet(); await kody.appRateLimit({ key: 'k' }); await kody.secretList({}) }\n",
-			},
-			appPackageId: 'pkg-1',
-			loadPackage: noPackages,
-		}),
+		await runEdge(
+			scanPackageAppForProfile({
+				manifest: appManifest(['secretList']),
+				sourceFiles: {
+					'src/index.ts':
+						"import { kody } from 'kody:runtime'\nexport default async () => { await kody.appPublisherGet(); await kody.appSpendGet(); await kody.appRateLimit({ key: 'k' }); await kody.secretList({}) }\n",
+				},
+				appPackageId: 'pkg-1',
+				loadPackage: noPackages,
+			}),
+		),
 	).toEqual({ status: 'clean', capabilities: ['secretList'] })
 })
 
 test('a name picked at run time or an undeclared call makes the scan uncertain', async () => {
-	const computed = await scanPackageAppForProfile({
-		manifest: appManifest(['secretList']),
-		sourceFiles: {
-			'src/index.ts':
-				"import { kody } from 'kody:runtime'\nexport default async (name) => kody[name]({})\n",
-		},
-		appPackageId: 'pkg-1',
-		loadPackage: noPackages,
-	})
+	const computed = await runEdge(
+		scanPackageAppForProfile({
+			manifest: appManifest(['secretList']),
+			sourceFiles: {
+				'src/index.ts':
+					"import { kody } from 'kody:runtime'\nexport default async (name) => kody[name]({})\n",
+			},
+			appPackageId: 'pkg-1',
+			loadPackage: noPackages,
+		}),
+	)
 	expect(computed.status).toBe('uncertain')
-	const undeclared = await scanPackageAppForProfile({
-		manifest: appManifest([]),
-		sourceFiles: {
-			'src/index.ts':
-				"import { kody } from 'kody:runtime'\nexport default async () => kody.secretList({})\n",
-		},
-		appPackageId: 'pkg-1',
-		loadPackage: noPackages,
-	})
+	const undeclared = await runEdge(
+		scanPackageAppForProfile({
+			manifest: appManifest([]),
+			sourceFiles: {
+				'src/index.ts':
+					"import { kody } from 'kody:runtime'\nexport default async () => kody.secretList({})\n",
+			},
+			appPackageId: 'pkg-1',
+			loadPackage: noPackages,
+		}),
+	)
 	expect(undeclared).toMatchObject({ status: 'uncertain' })
 	if (undeclared.status !== 'uncertain') throw new Error('expected uncertain')
 	expect(undeclared.reasons.join('\n')).toContain('`secretList`')
@@ -237,11 +248,13 @@ test('with the flag off the app keeps running as a person', async () => {
 
 test('no profile, or a revoked one, fails closed instead of running as the publisher', async () => {
 	const t = await setup()
-	await recordPackageAppPublisher({
-		db: t.db,
-		scope: t.scope,
-		personId: t.member,
-	})
+	await runEdge(
+		recordPackageAppPublisher({
+			db: t.db,
+			scope: t.scope,
+			personId: t.member,
+		}),
+	)
 	const unavailable = {
 		status: 'unavailable',
 		reason: 'profile-unavailable',
@@ -262,11 +275,13 @@ test('no profile, or a revoked one, fails closed instead of running as the publi
 
 test("the publisher's flag decides, not the org owner's", async () => {
 	const t = await setup()
-	await recordPackageAppPublisher({
-		db: t.db,
-		scope: t.scope,
-		personId: t.member,
-	})
+	await runEdge(
+		recordPackageAppPublisher({
+			db: t.db,
+			scope: t.scope,
+			personId: t.member,
+		}),
+	)
 	flag.off.add(t.member)
 	const runsAs = await t.runsAs()
 	expect(runsAs).toMatchObject({
@@ -289,18 +304,20 @@ test('publishing the live commit again reconciles once an unattributed publish f
 		commit: 'commit-1',
 	}
 	// Grants never recorded for this commit, such as before a site role existed.
-	expect(await packageAppProfileIsCurrent(input)).toBe(false)
-	await recordPackageAppProfileGrantNeeds({
-		db: t.db,
-		orgId: t.orgId,
-		packageId: t.scope.packageId,
-		commit: 'commit-1',
-		grants: [],
-		siteRole: null,
-	})
-	expect(await packageAppProfileIsCurrent(input)).toBe(true)
-	await recordPackageAppPublisherUnknown({ db: t.db, scope: t.scope })
-	expect(await packageAppProfileIsCurrent(input)).toBe(false)
+	expect(await runEdge(packageAppProfileIsCurrent(input))).toBe(false)
+	await runEdge(
+		recordPackageAppProfileGrantNeeds({
+			db: t.db,
+			orgId: t.orgId,
+			packageId: t.scope.packageId,
+			commit: 'commit-1',
+			grants: [],
+			siteRole: null,
+		}),
+	)
+	expect(await runEdge(packageAppProfileIsCurrent(input))).toBe(true)
+	await runEdge(recordPackageAppPublisherUnknown({ db: t.db, scope: t.scope }))
+	expect(await runEdge(packageAppProfileIsCurrent(input))).toBe(false)
 })
 
 test('with profiles off, publishing the live commit as someone else moves the app to them', async () => {
@@ -311,10 +328,10 @@ test('with profiles off, publishing the live commit as someone else moves the ap
 	await t.publishAs(t.member)
 	const input = { db: t.db, scope: t.scope, commit: 'commit-1' }
 	expect(
-		await packageAppProfileIsCurrent({ ...input, personId: t.member }),
+		await runEdge(packageAppProfileIsCurrent({ ...input, personId: t.member })),
 	).toBe(true)
 	expect(
-		await packageAppProfileIsCurrent({ ...input, personId: t.owner }),
+		await runEdge(packageAppProfileIsCurrent({ ...input, personId: t.owner })),
 	).toBe(false)
 })
 
@@ -379,20 +396,22 @@ test('the app profile is hidden from profile surfaces', async () => {
 			preset: 'read',
 		}),
 	).rejects.toThrow('No profile with that id in this organization.')
-	await replacePackageAppProfileGrants({
-		db: t.db,
-		orgId: t.orgId,
-		profileId,
-		publisherId: t.owner,
-		grants: [
-			{
-				resourceType: 'package',
-				resourceId: t.scope.packageId,
-				permissions: ['package:read'],
-			},
-		],
-		now: new Date().toISOString(),
-	})
+	await runEdge(
+		replacePackageAppProfileGrants({
+			db: t.db,
+			orgId: t.orgId,
+			profileId,
+			publisherId: t.owner,
+			grants: [
+				{
+					resourceType: 'package',
+					resourceId: t.scope.packageId,
+					permissions: ['package:read'],
+				},
+			],
+			now: new Date().toISOString(),
+		}),
+	)
 	expect(
 		await listPackageProfileGrants({
 			db: t.db,
@@ -404,11 +423,13 @@ test('the app profile is hidden from profile surfaces', async () => {
 
 test('grants come only from what the publisher holds live, and a gap names what is missing', async () => {
 	const t = await setup()
-	const memberAccess = await loadPublisherAccess({
-		env: t.env,
-		orgId: t.orgId,
-		publisherId: t.member,
-	})
+	const memberAccess = await runEdge(
+		loadPublisherAccess({
+			env: t.env,
+			orgId: t.orgId,
+			publisherId: t.member,
+		}),
+	)
 	if (!memberAccess) throw new Error('expected access')
 	const surfaces: Record<string, SurfacePermission> = {
 		readThing: 'org:read',
@@ -444,11 +465,13 @@ test('grants come only from what the publisher holds live, and a gap names what 
 
 test('a concrete grant covers a capability surface check, so no org grant is added', async () => {
 	const t = await setup()
-	const ownerAccess = await loadPublisherAccess({
-		env: t.env,
-		orgId: t.orgId,
-		publisherId: t.owner,
-	})
+	const ownerAccess = await runEdge(
+		loadPublisherAccess({
+			env: t.env,
+			orgId: t.orgId,
+			publisherId: t.owner,
+		}),
+	)
 	if (!ownerAccess) throw new Error('expected access')
 	const resolved = resolvePackageAppProfileNeeds({
 		publisherAccess: ownerAccess,
@@ -486,14 +509,16 @@ test('republishing replaces the grant set and reports only what it added', async
 	const t = await setup()
 	const { profileId } = await t.publishAs(t.owner)
 	const write = async (permissions: Array<'org:read' | 'search:read'>) =>
-		await replacePackageAppProfileGrants({
-			db: t.db,
-			orgId: t.orgId,
-			profileId,
-			publisherId: t.owner,
-			grants: [{ resourceType: 'org', resourceId: t.orgId, permissions }],
-			now: new Date().toISOString(),
-		})
+		await runEdge(
+			replacePackageAppProfileGrants({
+				db: t.db,
+				orgId: t.orgId,
+				profileId,
+				publisherId: t.owner,
+				grants: [{ resourceType: 'org', resourceId: t.orgId, permissions }],
+				now: new Date().toISOString(),
+			}),
+		)
 	expect(await write(['org:read'])).toHaveLength(1)
 	expect(await write(['org:read', 'search:read'])).toEqual([
 		{
@@ -524,21 +549,25 @@ test('grant needs are kept per commit for the approved fingerprint', async () =>
 			permissions: ['org:read' as const],
 		},
 	]
-	await recordPackageAppProfileGrantNeeds({
-		db: t.db,
-		orgId: t.orgId,
-		packageId: t.scope.packageId,
-		commit: 'commit-1',
-		grants,
-		siteRole: null,
-	})
-	const load = (commit: string) =>
-		loadPackageAppProfileGrantNeeds({
+	await runEdge(
+		recordPackageAppProfileGrantNeeds({
 			db: t.db,
 			orgId: t.orgId,
 			packageId: t.scope.packageId,
-			commit,
-		})
+			commit: 'commit-1',
+			grants,
+			siteRole: null,
+		}),
+	)
+	const load = (commit: string) =>
+		runEdge(
+			loadPackageAppProfileGrantNeeds({
+				db: t.db,
+				orgId: t.orgId,
+				packageId: t.scope.packageId,
+				commit,
+			}),
+		)
 	expect(await load('commit-1')).toEqual(grants)
 	// A newer commit has no needs until its publish records them.
 	expect(await load('commit-2')).toBeNull()
@@ -553,21 +582,25 @@ test('an approval applies only grants the publisher still holds live', async () 
 		permissions: Array<'org:read' | 'audit:read'>,
 		approvedByUserId = t.owner,
 	) => {
-		await recordPackageAppProfileGrantNeeds({
-			db: t.db,
-			orgId: t.orgId,
-			packageId: t.scope.packageId,
-			commit: 'commit-1',
-			grants: [{ resourceType: 'org', resourceId: t.orgId, permissions }],
-			siteRole: null,
-		})
-		return await applyApprovedPackageAppProfileGrants({
-			env: t.env,
-			orgId: t.orgId,
-			packageId: t.scope.packageId,
-			commit: 'commit-1',
-			approvedByUserId,
-		})
+		await runEdge(
+			recordPackageAppProfileGrantNeeds({
+				db: t.db,
+				orgId: t.orgId,
+				packageId: t.scope.packageId,
+				commit: 'commit-1',
+				grants: [{ resourceType: 'org', resourceId: t.orgId, permissions }],
+				siteRole: null,
+			}),
+		)
+		return await runEdge(
+			applyApprovedPackageAppProfileGrants({
+				env: t.env,
+				orgId: t.orgId,
+				packageId: t.scope.packageId,
+				commit: 'commit-1',
+				approvedByUserId,
+			}),
+		)
 	}
 	expect(await approve(['org:read'])).toEqual({ status: 'granted', added: 1 })
 	expect(consoleError).toHaveBeenCalledWith(
@@ -605,21 +638,25 @@ test('a site role needs the publisher and approver to hold it live', async () =>
 	const t = await setup()
 	const { profileId } = await t.publishAs(t.owner)
 	const approve = async (approvedByUserId = t.owner) => {
-		await recordPackageAppProfileGrantNeeds({
-			db: t.db,
-			orgId: t.orgId,
-			packageId: t.scope.packageId,
-			commit: 'commit-1',
-			grants: [],
-			siteRole: 'admin',
-		})
-		return await applyApprovedPackageAppProfileGrants({
-			env: t.env,
-			orgId: t.orgId,
-			packageId: t.scope.packageId,
-			commit: 'commit-1',
-			approvedByUserId,
-		})
+		await runEdge(
+			recordPackageAppProfileGrantNeeds({
+				db: t.db,
+				orgId: t.orgId,
+				packageId: t.scope.packageId,
+				commit: 'commit-1',
+				grants: [],
+				siteRole: 'admin',
+			}),
+		)
+		return await runEdge(
+			applyApprovedPackageAppProfileGrants({
+				env: t.env,
+				orgId: t.orgId,
+				packageId: t.scope.packageId,
+				commit: 'commit-1',
+				approvedByUserId,
+			}),
+		)
 	}
 	const siteRoleOf = () =>
 		t.sqlite
@@ -640,12 +677,14 @@ test('a site role needs the publisher and approver to hold it live', async () =>
 	expect(await approve()).toMatchObject({ status: 'granted' })
 	expect(siteRoleOf().site_role).toBe('admin')
 	expect(
-		await loadPackageAppProfileSiteRoleNeed({
-			db: t.db,
-			orgId: t.orgId,
-			packageId: t.scope.packageId,
-			commit: 'commit-2',
-		}),
+		await runEdge(
+			loadPackageAppProfileSiteRoleNeed({
+				db: t.db,
+				orgId: t.orgId,
+				packageId: t.scope.packageId,
+				commit: 'commit-2',
+			}),
+		),
 	).toBeNull()
 })
 
@@ -716,23 +755,25 @@ test('a new publisher of an approved public commit keeps only what was approved'
 		await import('#worker/package-capabilities/capability-approvals-repo.ts')
 	// The member publishes; the publish records them only after this runs.
 	const republish = async (commit: string) =>
-		await reconcilePackageAppProfile({
-			env: t.env,
-			source: {
-				id: 'source-1',
-				user_id: t.orgId,
-				entity_id: t.scope.packageId,
-				manifest_path: 'package.json',
-				source_root: '',
-			},
-			publishedCommit: commit,
-			publisherId: t.member,
-			files: {
-				'package.json': JSON.stringify(appManifest(['communitySetFeatured'])),
-				'src/index.ts': 'export default {}',
-			},
-			baseUrl: 'https://example.com',
-		})
+		await runEdge(
+			reconcilePackageAppProfile({
+				env: t.env,
+				source: {
+					id: 'source-1',
+					user_id: t.orgId,
+					entity_id: t.scope.packageId,
+					manifest_path: 'package.json',
+					source_root: '',
+				},
+				publishedCommit: commit,
+				publisherId: t.member,
+				files: {
+					'package.json': JSON.stringify(appManifest(['communitySetFeatured'])),
+					'src/index.ts': 'export default {}',
+				},
+				baseUrl: 'https://example.com',
+			}),
+		)
 	// The saved package is mocked, so skip its foreign key.
 	t.sqlite.exec('PRAGMA foreign_keys = OFF')
 	const approve = async (id: string, approvedAt: string, entries: unknown) =>

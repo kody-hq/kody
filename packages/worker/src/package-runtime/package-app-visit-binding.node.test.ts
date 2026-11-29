@@ -1,3 +1,5 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import {
 	ownerIdFromStored,
@@ -33,21 +35,25 @@ vi.mock('./package-app-authority.ts', async (importOriginal) => {
 	const actual = await importOriginal<typeof PackageAppAuthority>()
 	return {
 		...actual,
-		loadPackageAppRunsAs: async () => ({
-			status: 'ready',
-			personId: personIdFromStored('user-1'),
-			source: 'publisher',
-			role: 'owner',
-			email: 'user@example.com',
-			username: 'user',
-			displayName: 'User',
-			request: {
-				org: { id: ownerIdFromStored('user-1'), slug: 'user' },
-				actor: { userId: personIdFromStored('user-1'), username: 'user' },
-				membership: { role: 'owner' },
-				credential: { profileId: null },
-			},
-		}),
+		loadPackageAppRunsAs: () =>
+			Effect.tryPromise({
+				try: async () => ({
+					status: 'ready',
+					personId: personIdFromStored('user-1'),
+					source: 'publisher',
+					role: 'owner',
+					email: 'user@example.com',
+					username: 'user',
+					displayName: 'User',
+					request: {
+						org: { id: ownerIdFromStored('user-1'), slug: 'user' },
+						actor: { userId: personIdFromStored('user-1'), username: 'user' },
+						membership: { role: 'owner' },
+						credential: { profileId: null },
+					},
+				}),
+				catch: (error) => error,
+			}),
 	}
 })
 
@@ -62,22 +68,24 @@ test('credential client binding comes from the visit ticket so open and sign sha
 		sourceId: 'source-1',
 		publishedCommit: 'commit-1',
 	}
-	const minted = await mintPackageAppVisitTicket({
-		env: {} as Pick<Env, 'SECRET_STORE_KEY'>,
-		visitor: {
-			userId: personIdFromStored('user-1'),
-			username: 'user',
-			role: 'owner',
-		},
-		owner: {
-			userId: ownerIdFromStored('user-1'),
-			orgSlug: 'user',
-			email: 'user@example.com',
-			displayName: 'User',
-		},
-		audience: visitAudience,
-		credentialClientBinding: sharedBinding,
-	})
+	const minted = await runEdge(
+		mintPackageAppVisitTicket({
+			env: {} as Pick<Env, 'SECRET_STORE_KEY'>,
+			visitor: {
+				userId: personIdFromStored('user-1'),
+				username: 'user',
+				role: 'owner',
+			},
+			owner: {
+				userId: ownerIdFromStored('user-1'),
+				orgSlug: 'user',
+				email: 'user@example.com',
+				displayName: 'User',
+			},
+			audience: visitAudience,
+			credentialClientBinding: sharedBinding,
+		}),
+	)
 	const props = {
 		baseUrl: 'https://example.com',
 		userId: ownerIdFromStored('user-1'),
@@ -112,10 +120,10 @@ test('credential client binding comes from the visit ticket so open and sign sha
 	for (const bridge of [opener, signer]) {
 		vi.spyOn(
 			bridge as unknown as {
-				publishedCredentialSupplier: () => Promise<null>
+				publishedCredentialSupplier: () => Effect.Effect<null, unknown>
 			},
 			'publishedCredentialSupplier',
-		).mockResolvedValue(null)
+		).mockReturnValue(Effect.succeed(null))
 	}
 	await opener.credentialClientCall({
 		name: credentialClientToolNames.open,
@@ -155,10 +163,17 @@ test('plain credential(key) on an executor need is refused before any credential
 	)
 	vi.spyOn(
 		bridge as unknown as {
-			publishedCredentialSupplier: (key: string) => Promise<string | null>
+			publishedCredentialSupplier: (
+				key: string,
+			) => Effect.Effect<string | null, unknown>
 		},
 		'publishedCredentialSupplier',
-	).mockImplementation(async (key) => (key === 'github' ? 'executor' : null))
+	).mockImplementation((key) =>
+		Effect.tryPromise({
+			try: async () => (key === 'github' ? 'executor' : null),
+			catch: (error) => error,
+		}),
+	)
 
 	await expect(
 		bridge.credentialClientCall({
@@ -183,25 +198,27 @@ test('an executor-only ticket answers identity only and acts as no visitor elsew
 		sourceId: 'source-1',
 		publishedCommit: 'commit-1',
 	}
-	const minted = await mintPackageAppVisitTicket({
-		env: {} as Pick<Env, 'SECRET_STORE_KEY'>,
-		visitor: {
-			userId: personIdFromStored('outsider-1'),
-			username: 'outsider',
-			role: null,
-		},
-		owner: {
-			userId: ownerIdFromStored('org-1'),
-			orgSlug: 'org',
-			email: '',
-			displayName: 'Org',
-		},
-		audience: visitAudience,
-		credentialClientBinding: 'run:outsider',
-		grantId: 'grant-1',
-		scopes: ['profile', 'need:github'],
-		executorOnly: true,
-	})
+	const minted = await runEdge(
+		mintPackageAppVisitTicket({
+			env: {} as Pick<Env, 'SECRET_STORE_KEY'>,
+			visitor: {
+				userId: personIdFromStored('outsider-1'),
+				username: 'outsider',
+				role: null,
+			},
+			owner: {
+				userId: ownerIdFromStored('org-1'),
+				orgSlug: 'org',
+				email: '',
+				displayName: 'Org',
+			},
+			audience: visitAudience,
+			credentialClientBinding: 'run:outsider',
+			grantId: 'grant-1',
+			scopes: ['profile', 'need:github'],
+			executorOnly: true,
+		}),
+	)
 	const bridge = new PackageAppRuntimeBridge(
 		{
 			props: {
@@ -225,23 +242,25 @@ test('an executor-only ticket answers identity only and acts as no visitor elsew
 		{} as Env,
 	)
 	const internals = bridge as unknown as {
-		visitorFor: (ticket: string) => Promise<unknown>
+		visitorFor: (ticket: string) => Effect.Effect<unknown, unknown>
 		createCallerContext: (
 			storageId: string | null,
 			ticket: string,
-		) => Promise<{ request: unknown; user: unknown }>
+		) => Effect.Effect<{ request: unknown; user: unknown }, unknown>
 		visitorIdentityAnswer: (
 			boundPackageId: string | null,
 			args: Record<string, unknown>,
 			ticket: string,
-		) => Promise<unknown>
+		) => Effect.Effect<unknown, unknown>
 	}
-	expect(await internals.visitorFor(minted.ticket)).toBeNull()
-	const context = await internals.createCallerContext(null, minted.ticket)
+	expect(await runEdge(internals.visitorFor(minted.ticket))).toBeNull()
+	const context = await runEdge(
+		internals.createCallerContext(null, minted.ticket),
+	)
 	expect(context.user).toBeNull()
 	expect(context.request).toBeNull()
 	expect(
-		await internals.visitorIdentityAnswer(null, {}, minted.ticket),
+		await runEdge(internals.visitorIdentityAnswer(null, {}, minted.ticket)),
 	).toEqual({
 		user_id: 'outsider-1',
 		username: 'outsider',
@@ -270,13 +289,15 @@ test('an anonymous request carries its own binding across RPC instances and stay
 		displayName: 'Example',
 	}
 	const visit = () =>
-		createPackageAppRequestVisit({
-			env: {} as Pick<Env, 'SECRET_STORE_KEY'>,
-			visitor: null,
-			owner,
-			audience: visitAudience,
-			request: null,
-		})
+		runEdge(
+			createPackageAppRequestVisit({
+				env: {} as Pick<Env, 'SECRET_STORE_KEY'>,
+				visitor: null,
+				owner,
+				audience: visitAudience,
+				request: null,
+			}),
+		)
 	const first = await visit()
 	const second = await visit()
 	expect(first.credentialClientBinding).not.toBe(second.credentialClientBinding)
@@ -306,10 +327,10 @@ test('an anonymous request carries its own binding across RPC instances and stay
 		)
 		vi.spyOn(
 			instance as unknown as {
-				publishedCredentialSupplier: () => Promise<null>
+				publishedCredentialSupplier: () => Effect.Effect<null, unknown>
 			},
 			'publishedCredentialSupplier',
-		).mockResolvedValue(null)
+		).mockReturnValue(Effect.succeed(null))
 		return instance
 	}
 	const opener = bridge()
@@ -337,16 +358,15 @@ test('an anonymous request carries its own binding across RPC instances and stay
 
 	// The ticket names nobody: no visitor, no acting person, no storage owner.
 	const internals = opener as unknown as {
-		visitorFor: (ticket: string) => Promise<unknown>
+		visitorFor: (ticket: string) => Effect.Effect<unknown, unknown>
 		createCallerContext: (
 			storageId: string | null,
 			ticket: string,
-		) => Promise<{ request: unknown; user: unknown }>
+		) => Effect.Effect<{ request: unknown; user: unknown }, unknown>
 	}
-	expect(await internals.visitorFor(first.ticket!)).toBeNull()
-	const context = await internals.createCallerContext(
-		'package-1',
-		first.ticket!,
+	expect(await runEdge(internals.visitorFor(first.ticket!))).toBeNull()
+	const context = await runEdge(
+		internals.createCallerContext('package-1', first.ticket!),
 	)
 	expect(context.user).toBeNull()
 	expect(context.request).toBeNull()
@@ -383,9 +403,11 @@ test('a ticketless call still fails closed with no binding instead of reusing pr
 		{} as Env,
 	)
 	vi.spyOn(
-		bridge as unknown as { publishedCredentialSupplier: () => Promise<null> },
+		bridge as unknown as {
+			publishedCredentialSupplier: () => Effect.Effect<null, unknown>
+		},
 		'publishedCredentialSupplier',
-	).mockResolvedValue(null)
+	).mockReturnValue(Effect.succeed(null))
 	await bridge.credentialClientCall({
 		name: credentialClientToolNames.open,
 		args: { key: 'webhook' },

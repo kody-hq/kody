@@ -1,3 +1,12 @@
+// effect-edge: PackageRealtimeSession is a Durable Object whose fetch, RPC, WebSocket and alarm handlers must return Promises
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as DateTime from 'effect/DateTime'
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { durableObject } from '@kody-internal/shared/effect/outbound.ts'
 import { servingCommitForSource } from '#worker/repo/serving-commit.ts'
 import { DurableObject } from 'cloudflare:workers'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -317,7 +326,7 @@ function isPublicAccess(access: PackageRealtimeAccess | undefined) {
 
 function visitSessionExpired(
 	session: PersistedPackageRealtimeSession,
-	now = Date.now(),
+	now = DateTime.nowUnsafe().epochMilliseconds,
 ) {
 	if (isPublicAccess(session.access)) return false
 	return !session.visitSession || session.visitSession.expiresAt <= now
@@ -348,14 +357,14 @@ class RateBucket {
 	private readonly ratePerSecond: number
 	private readonly burst: number
 	private tokens: number
-	private updatedAt = Date.now()
+	private updatedAt = DateTime.nowUnsafe().epochMilliseconds
 	constructor(ratePerSecond: number, burst: number) {
 		this.ratePerSecond = ratePerSecond
 		this.burst = burst
 		this.tokens = burst
 	}
 	take() {
-		const now = Date.now()
+		const now = DateTime.nowUnsafe().epochMilliseconds
 		this.tokens = Math.min(
 			this.burst,
 			this.tokens + ((now - this.updatedAt) / 1000) * this.ratePerSecond,
@@ -390,11 +399,7 @@ function toPlainHeaders(headers: Headers) {
 const packageRealtimeConnectHeaderName = 'X-Kody-Realtime-Connect'
 
 function closeSocket(socket: WebSocket, code: number, reason: string) {
-	try {
-		socket.close(code, reason)
-	} catch {
-		// Ignore sockets that are already closing.
-	}
+	Option.liftThrowable(() => socket.close(code, reason))()
 }
 
 function outboundByteLength(message: string | undefined) {
@@ -411,28 +416,17 @@ function serializeOutboundMessage(value: unknown) {
 function decodeInboundMessage(
 	message: string | ArrayBuffer,
 ): PackageRealtimeIncomingMessage {
+	const parseJson = Option.liftThrowable(JSON.parse)
 	if (typeof message === 'string') {
-		try {
-			return {
-				kind: 'text',
-				text: message,
-				json: JSON.parse(message),
-			}
-		} catch {
-			return {
-				kind: 'text',
-				text: message,
-				json: null,
-			}
+		return {
+			kind: 'text',
+			text: message,
+			json: Option.getOrNull(parseJson(message)),
 		}
 	}
-	const text = (() => {
-		try {
-			return new TextDecoder().decode(message)
-		} catch {
-			return null
-		}
-	})()
+	const text = Option.getOrNull(
+		Option.liftThrowable(() => new TextDecoder().decode(message))(),
+	)
 	if (text == null) {
 		return {
 			kind: 'binary',
@@ -440,18 +434,10 @@ function decodeInboundMessage(
 			json: null,
 		}
 	}
-	try {
-		return {
-			kind: 'binary',
-			text,
-			json: JSON.parse(text),
-		}
-	} catch {
-		return {
-			kind: 'binary',
-			text,
-			json: null,
-		}
+	return {
+		kind: 'binary',
+		text,
+		json: Option.getOrNull(parseJson(text)),
 	}
 }
 
@@ -513,15 +499,14 @@ function createPackageAppWorkerBindingIdentity(
 	])
 }
 
-export async function resolvePackageAppWorkerBuildInput(input: {
-	env: Env
-	binding: PackageRealtimeBindingState
-}) {
+export const resolvePackageAppWorkerBuildInput = Effect.fn(
+	'realtime-session.resolvePackageAppWorkerBuildInput',
+)(function* (input: { env: Env; binding: PackageRealtimeBindingState }) {
 	// What a hook asks Kody to do runs as the app's runs-as person in the org
 	// that owns it, the same person its HTTP calls run as: the app worker
 	// resolves that person live on each call. With nobody to run as the hook
 	// is refused here.
-	const runsAs = await loadPackageAppRunsAs({
+	const runsAs = yield* loadPackageAppRunsAs({
 		env: input.env,
 		scope: {
 			orgId: input.binding.userId,
@@ -529,24 +514,31 @@ export async function resolvePackageAppWorkerBuildInput(input: {
 		},
 	})
 	if (runsAs.status !== 'ready') {
-		throw new PackageAppRunsAsUnavailableError(runsAs.reason)
+		return yield* Effect.fail(
+			new PackageAppRunsAsUnavailableError(runsAs.reason),
+		)
 	}
-	const savedPackage = await getSavedPackageById(input.env.APP_DB, {
-		userId: input.binding.userId,
-		packageId: input.binding.packageId,
-	})
+	const savedPackage = yield* legacy('getSavedPackageById', () =>
+		getSavedPackageById(input.env.APP_DB, {
+			userId: input.binding.userId,
+			packageId: input.binding.packageId,
+		}),
+	)
 	if (!savedPackage || !savedPackage.hasApp) {
-		throw new Error('Saved package app was not found.')
+		return yield* Effect.fail(new Error('Saved package app was not found.'))
 	}
-	const packageSource = await loadServingPackageSourceBySourceId({
-		env: input.env,
-		baseUrl: input.binding.baseUrl,
-		userId: input.binding.userId,
-		sourceId: input.binding.sourceId,
-	})
-	const personalOrg = await isPersonalOrg(
-		input.env.APP_DB,
-		input.binding.userId,
+	const packageSource = yield* legacy(
+		'loadServingPackageSourceBySourceId',
+		() =>
+			loadServingPackageSourceBySourceId({
+				env: input.env,
+				baseUrl: input.binding.baseUrl,
+				userId: input.binding.userId,
+				sourceId: input.binding.sourceId,
+			}),
+	)
+	const personalOrg = yield* legacy('isPersonalOrg', () =>
+		isPersonalOrg(input.env.APP_DB, input.binding.userId),
 	)
 	const callerContext = createMcpCallerContext({
 		baseUrl: input.binding.baseUrl,
@@ -600,28 +592,36 @@ export async function resolvePackageAppWorkerBuildInput(input: {
 				: { servingUsername: runsAs.request.org.slug }),
 		},
 	}
-}
+})
 
 /**
  * The approved internet-visible commit when it is also the serving commit,
  * else null. Same rule as `refuseUnapprovedAnonymousServe`.
  */
-export async function resolvePublicRealtimeCommit(input: {
-	env: Env
-	binding: PackageRealtimeBindingState
-}) {
-	const savedPackage = await getSavedPackageById(input.env.APP_DB, {
-		userId: input.binding.userId,
-		packageId: input.binding.packageId,
-	})
-	if (!savedPackage) return null
-	const [approvedCommit, source] = await Promise.all([
-		resolveInternetVisibleApprovedCommit({
-			env: input.env,
-			lookup: { savedPackage, retired: false },
+export const resolvePublicRealtimeCommit = Effect.fn(
+	'realtime-session.resolvePublicRealtimeCommit',
+)(function* (input: { env: Env; binding: PackageRealtimeBindingState }) {
+	const savedPackage = yield* legacy('getSavedPackageById', () =>
+		getSavedPackageById(input.env.APP_DB, {
+			userId: input.binding.userId,
+			packageId: input.binding.packageId,
 		}),
-		getEntitySourceById(input.env.APP_DB, savedPackage.sourceId),
-	])
+	)
+	if (!savedPackage) return null
+	const [approvedCommit, source] = yield* Effect.all(
+		[
+			legacy('resolveInternetVisibleApprovedCommit', () =>
+				resolveInternetVisibleApprovedCommit({
+					env: input.env,
+					lookup: { savedPackage, retired: false },
+				}),
+			),
+			legacy('getEntitySourceById', () =>
+				getEntitySourceById(input.env.APP_DB, savedPackage.sourceId),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	if (
 		!approvedCommit ||
 		!source ||
@@ -630,9 +630,11 @@ export async function resolvePublicRealtimeCommit(input: {
 		return null
 	}
 	return approvedCommit
-}
+})
 
-export async function resolvePackageAppWorkerCacheKey(input: {
+export const resolvePackageAppWorkerCacheKey = Effect.fn(
+	'realtime-session.resolvePackageAppWorkerCacheKey',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	binding: PackageRealtimeBindingState
 }) {
@@ -640,22 +642,31 @@ export async function resolvePackageAppWorkerCacheKey(input: {
 	// org is personal (a personal-org hook carries its owner as the visitor),
 	// so a change to any of them rebuilds it. With nobody to run as, the hook is refused the
 	// way the app's HTTP calls are.
-	const [source, personalOrg, runsAs] = await Promise.all([
-		getEntitySourceById(input.env.APP_DB, input.binding.sourceId),
-		isPersonalOrg(input.env.APP_DB, input.binding.userId),
-		loadPackageAppRunsAs({
-			env: input.env,
-			scope: {
-				orgId: input.binding.userId,
-				packageId: input.binding.packageId,
-			},
-		}),
-	])
+	const [source, personalOrg, runsAs] = yield* Effect.all(
+		[
+			legacy('getEntitySourceById', () =>
+				getEntitySourceById(input.env.APP_DB, input.binding.sourceId),
+			),
+			legacy('isPersonalOrg', () =>
+				isPersonalOrg(input.env.APP_DB, input.binding.userId),
+			),
+			loadPackageAppRunsAs({
+				env: input.env,
+				scope: {
+					orgId: input.binding.userId,
+					packageId: input.binding.packageId,
+				},
+			}),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	if (!source || source.user_id !== input.binding.userId) {
-		throw new Error('Saved package source was not found.')
+		return yield* Effect.fail(new Error('Saved package source was not found.'))
 	}
 	if (runsAs.status !== 'ready') {
-		throw new PackageAppRunsAsUnavailableError(runsAs.reason)
+		return yield* Effect.fail(
+			new PackageAppRunsAsUnavailableError(runsAs.reason),
+		)
 	}
 	return JSON.stringify([
 		personalOrg,
@@ -667,7 +678,7 @@ export async function resolvePackageAppWorkerCacheKey(input: {
 		input.binding.baseUrl,
 		servingCommitForSource(source),
 	])
-}
+})
 
 type LegacyPersistedPackageRealtimeSession = {
 	id: string
@@ -727,7 +738,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 	// event via buildPackageAppWorker, which reuses cached worker options and
 	// warm loader isolates internally.
 	private cachedAppWorkerBuildInputPromise: Promise<
-		Awaited<ReturnType<typeof resolvePackageAppWorkerBuildInput>>
+		Effect.Success<ReturnType<typeof resolvePackageAppWorkerBuildInput>>
 	> | null = null
 
 	constructor(ctx: DurableObjectState, env: Env) {
@@ -740,209 +751,256 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 				packageRealtimePongMessage,
 			),
 		)
-		this.ctx.blockConcurrencyWhile(async () => {
-			await this.restoreState()
-		})
+		this.ctx.blockConcurrencyWhile(() => runEdge(this.restoreState()))
 	}
 
-	private async restoreState() {
-		const [binding, legacy, stored] = await Promise.all([
-			this.ctx.storage.get<PackageRealtimeBindingState>(bindingStorageKey),
-			this.ctx.storage.get<LegacyPackageRealtimeState>(
-				legacySessionStateStorageKey,
-			),
-			this.ctx.storage.list<StoredPackageRealtimeSessionState>({
-				prefix: sessionStoragePrefix,
-			}),
-		])
-		this.stateSnapshot = {
-			binding: binding ?? legacy?.binding ?? null,
-			sessions: {},
-		}
-		const legacySessions = legacy?.sessions ?? {}
-		for (const ws of this.ctx.getWebSockets()) {
-			let raw: unknown = null
-			try {
-				raw = ws.deserializeAttachment()
-			} catch {
-				// Ignore missing attachment support.
+	private restoreState() {
+		const self = this
+		return Effect.gen(function* () {
+			const [binding, legacy, stored] = yield* Effect.all(
+				[
+					durableObject('package_realtime.storage_get_binding', () =>
+						self.ctx.storage.get<PackageRealtimeBindingState>(
+							bindingStorageKey,
+						),
+					),
+					durableObject('package_realtime.storage_get_legacy', () =>
+						self.ctx.storage.get<LegacyPackageRealtimeState>(
+							legacySessionStateStorageKey,
+						),
+					),
+					durableObject('package_realtime.storage_list_sessions', () =>
+						self.ctx.storage.list<StoredPackageRealtimeSessionState>({
+							prefix: sessionStoragePrefix,
+						}),
+					),
+				],
+				{ concurrency: 'unbounded' },
+			)
+			self.stateSnapshot = {
+				binding: binding ?? legacy?.binding ?? null,
+				sessions: {},
 			}
-			let attachment = readSocketAttachment(raw)
-			if (!attachment && typeof raw === 'string') {
-				const legacySession = legacySessions[raw.trim()]
-				if (legacySession) {
-					attachment = {
-						v: 2,
-						id: legacySession.id,
-						facet: legacySession.facet,
-						connectedAt: legacySession.connectedAt,
-						access: 'member',
-						visitor: null,
-						approvedCommit: null,
+			const legacySessions = legacy?.sessions ?? {}
+			for (const ws of self.ctx.getWebSockets()) {
+				const raw: unknown = Option.getOrNull(
+					Option.liftThrowable(() => ws.deserializeAttachment())(),
+				)
+				let attachment = readSocketAttachment(raw)
+				if (!attachment && typeof raw === 'string') {
+					const legacySession = legacySessions[raw.trim()]
+					if (legacySession) {
+						attachment = {
+							v: 2,
+							id: legacySession.id,
+							facet: legacySession.facet,
+							connectedAt: legacySession.connectedAt,
+							access: 'member',
+							visitor: null,
+							approvedCommit: null,
+						}
 					}
 				}
+				if (!attachment) continue
+				const persisted =
+					stored.get(sessionStorageKey(attachment.id)) ??
+					legacySessions[attachment.id]
+				self.stateSnapshot.sessions[attachment.id] = {
+					...attachment,
+					topics: [...(persisted?.topics ?? [])],
+					lastSeenAt: persisted?.lastSeenAt ?? attachment.connectedAt,
+				}
+				self.sessionIds.set(ws, attachment.id)
 			}
-			if (!attachment) continue
-			const persisted =
-				stored.get(sessionStorageKey(attachment.id)) ??
-				legacySessions[attachment.id]
-			this.stateSnapshot.sessions[attachment.id] = {
-				...attachment,
-				topics: [...(persisted?.topics ?? [])],
-				lastSeenAt: persisted?.lastSeenAt ?? attachment.connectedAt,
-			}
-			this.sessionIds.set(ws, attachment.id)
-		}
-		const staleKeys: Array<string> = []
-		for (const key of stored.keys()) {
-			const sessionId = key.slice(sessionStoragePrefix.length)
-			if (this.stateSnapshot.sessions[sessionId]) {
-				this.persistedSessionIds.add(sessionId)
-			} else {
-				staleKeys.push(key)
-			}
-		}
-		if (legacy) {
-			if (!binding && this.stateSnapshot.binding) {
-				await this.ctx.storage.put(
-					bindingStorageKey,
-					this.stateSnapshot.binding,
-				)
-			}
-			for (const session of Object.values(this.stateSnapshot.sessions)) {
-				if (
-					!this.persistedSessionIds.has(session.id) &&
-					session.topics.length
-				) {
-					await this.persistSession(session)
+			const staleKeys: Array<string> = []
+			for (const key of stored.keys()) {
+				const sessionId = key.slice(sessionStoragePrefix.length)
+				if (self.stateSnapshot.sessions[sessionId]) {
+					self.persistedSessionIds.add(sessionId)
+				} else {
+					staleKeys.push(key)
 				}
 			}
-			staleKeys.push(legacySessionStateStorageKey)
-		}
-		for (let i = 0; i < staleKeys.length; i += storageDeleteBatchSize) {
-			await this.ctx.storage.delete(
-				staleKeys.slice(i, i + storageDeleteBatchSize),
-			)
-		}
+			if (legacy) {
+				if (!binding && self.stateSnapshot.binding) {
+					yield* durableObject('package_realtime.storage_put', () =>
+						self.ctx.storage.put(bindingStorageKey, self.stateSnapshot.binding),
+					)
+				}
+				for (const session of Object.values(self.stateSnapshot.sessions)) {
+					if (
+						!self.persistedSessionIds.has(session.id) &&
+						session.topics.length
+					) {
+						yield* self.persistSession(session)
+					}
+				}
+				staleKeys.push(legacySessionStateStorageKey)
+			}
+			for (let i = 0; i < staleKeys.length; i += storageDeleteBatchSize) {
+				yield* durableObject('package_realtime.storage_delete', () =>
+					self.ctx.storage.delete(
+						staleKeys.slice(i, i + storageDeleteBatchSize),
+					),
+				)
+			}
+		})
 	}
 
 	/** One small record per socket, written only when its topics change. */
-	private async persistSession(session: PersistedPackageRealtimeSession) {
-		await this.ctx.storage.put<StoredPackageRealtimeSessionState>(
-			sessionStorageKey(session.id),
-			{ topics: [...session.topics], lastSeenAt: session.lastSeenAt },
-		)
-		this.persistedSessionIds.add(session.id)
+	private persistSession(session: PersistedPackageRealtimeSession) {
+		const self = this
+		return Effect.gen(function* () {
+			yield* durableObject('package_realtime.storage_put', () =>
+				self.ctx.storage.put<StoredPackageRealtimeSessionState>(
+					sessionStorageKey(session.id),
+					{ topics: [...session.topics], lastSeenAt: session.lastSeenAt },
+				),
+			)
+			self.persistedSessionIds.add(session.id)
+		})
 	}
 
-	private async forgetSession(sessionId: string) {
-		delete this.stateSnapshot.sessions[sessionId]
-		if (!this.persistedSessionIds.delete(sessionId)) return
-		await this.ctx.storage.delete(sessionStorageKey(sessionId))
+	private forgetSession(sessionId: string) {
+		const self = this
+		return Effect.gen(function* () {
+			delete self.stateSnapshot.sessions[sessionId]
+			if (!self.persistedSessionIds.delete(sessionId)) return
+			yield* durableObject('package_realtime.storage_delete', () =>
+				self.ctx.storage.delete(sessionStorageKey(sessionId)),
+			)
+		})
 	}
 
-	private async purgeSessionState() {
-		this.closeAllSockets(1000, 'account-deleted')
-		this.stateSnapshot = createInitialState()
-		this.persistedSessionIds.clear()
-		this.cachedAppWorkerKey = null
-		this.cachedAppWorkerKeyLookup = null
-		this.cachedAppWorkerBuildInputPromise = null
-		this.publicAccessLookup = null
-		await this.ctx.storage.deleteAll()
+	private purgeSessionState() {
+		const self = this
+		return Effect.gen(function* () {
+			self.closeAllSockets(1000, 'account-deleted')
+			self.stateSnapshot = createInitialState()
+			self.persistedSessionIds.clear()
+			self.cachedAppWorkerKey = null
+			self.cachedAppWorkerKeyLookup = null
+			self.cachedAppWorkerBuildInputPromise = null
+			self.publicAccessLookup = null
+			yield* durableObject('package_realtime.storage_deleteAll', () =>
+				self.ctx.storage.deleteAll(),
+			)
+		})
 	}
 
-	private async initializeBinding(binding: PackageRealtimeBindingState) {
-		if (!this.stateSnapshot.binding) {
-			this.stateSnapshot.binding = binding
-			await this.ctx.storage.put(bindingStorageKey, binding)
-			return
-		}
-		const existing = this.stateSnapshot.binding
-		if (
-			existing.userId !== binding.userId ||
-			existing.packageId !== binding.packageId ||
-			existing.sourceId !== binding.sourceId
-		) {
-			throw new Error('Realtime session binding mismatch.')
-		}
-		if (
-			existing.baseUrl !== binding.baseUrl ||
-			existing.kodyId !== binding.kodyId
-		) {
-			this.stateSnapshot.binding = {
-				...existing,
-				baseUrl: binding.baseUrl,
-				kodyId: binding.kodyId,
+	private initializeBinding(binding: PackageRealtimeBindingState) {
+		const self = this
+		return Effect.gen(function* () {
+			if (!self.stateSnapshot.binding) {
+				self.stateSnapshot.binding = binding
+				yield* durableObject('package_realtime.storage_put', () =>
+					self.ctx.storage.put(bindingStorageKey, binding),
+				)
+				return
 			}
-			await this.ctx.storage.put(bindingStorageKey, this.stateSnapshot.binding)
-		}
+			const existing = self.stateSnapshot.binding
+			if (
+				existing.userId !== binding.userId ||
+				existing.packageId !== binding.packageId ||
+				existing.sourceId !== binding.sourceId
+			) {
+				return yield* Effect.fail(
+					new Error('Realtime session binding mismatch.'),
+				)
+			}
+			if (
+				existing.baseUrl !== binding.baseUrl ||
+				existing.kodyId !== binding.kodyId
+			) {
+				self.stateSnapshot.binding = {
+					...existing,
+					baseUrl: binding.baseUrl,
+					kodyId: binding.kodyId,
+				}
+				yield* durableObject('package_realtime.storage_put', () =>
+					self.ctx.storage.put(bindingStorageKey, self.stateSnapshot.binding),
+				)
+			}
+		})
 	}
 
-	private async getPackageAppWorker(
+	private getPackageAppWorker(
 		binding: PackageRealtimeBindingState,
 		requiredCommit: string | null,
 	) {
-		const cacheKey = await this.getResolvedPackageAppWorkerCacheKey(binding)
-		if (
-			this.cachedAppWorkerKey !== cacheKey ||
-			!this.cachedAppWorkerBuildInputPromise
-		) {
-			this.cachedAppWorkerKey = cacheKey
-			this.cachedAppWorkerBuildInputPromise = resolvePackageAppWorkerBuildInput(
-				{
-					env: this.env,
-					binding,
+		const self = this
+		return Effect.gen(function* () {
+			const cacheKey = yield* self.getResolvedPackageAppWorkerCacheKey(binding)
+			if (
+				self.cachedAppWorkerKey !== cacheKey ||
+				!self.cachedAppWorkerBuildInputPromise
+			) {
+				self.cachedAppWorkerKey = cacheKey
+				self.cachedAppWorkerBuildInputPromise = runEdge(
+					resolvePackageAppWorkerBuildInput({
+						env: self.env,
+						binding,
+					}).pipe(
+						Effect.tapError(() =>
+							Effect.sync(() => {
+								if (self.cachedAppWorkerKey === cacheKey) {
+									self.cachedAppWorkerKey = null
+									self.cachedAppWorkerBuildInputPromise = null
+								}
+							}),
+						),
+					),
+				)
+			}
+			const buildInputPromise = self.cachedAppWorkerBuildInputPromise
+			const buildInput = yield* legacy(
+				'cachedAppWorkerBuildInput',
+				() => buildInputPromise,
+			)
+			// Public sockets run only the commit the owner approved (ADR 0069).
+			if (
+				requiredCommit !== null &&
+				buildInput.savedPackage.publishedCommit !== requiredCommit
+			) {
+				return yield* Effect.fail(new PackageRealtimePinMismatchError())
+			}
+			return yield* buildPackageAppWorker({
+				env: self.env,
+				...buildInput,
+				surface: 'app_realtime',
+				waitUntil: (promise) => {
+					self.ctx.waitUntil(promise)
 				},
-			).catch((error) => {
-				if (this.cachedAppWorkerKey === cacheKey) {
-					this.cachedAppWorkerKey = null
-					this.cachedAppWorkerBuildInputPromise = null
-				}
-				throw error
 			})
-		}
-		const buildInput = await this.cachedAppWorkerBuildInputPromise
-		// Public sockets run only the commit the owner approved (ADR 0069).
-		if (
-			requiredCommit !== null &&
-			buildInput.savedPackage.publishedCommit !== requiredCommit
-		) {
-			throw new PackageRealtimePinMismatchError()
-		}
-		return await buildPackageAppWorker({
-			env: this.env,
-			...buildInput,
-			surface: 'app_realtime',
-			waitUntil: (promise) => {
-				this.ctx.waitUntil(promise)
-			},
 		})
 	}
 
-	private async getResolvedPackageAppWorkerCacheKey(
+	private getResolvedPackageAppWorkerCacheKey(
 		binding: PackageRealtimeBindingState,
 	) {
-		const bindingIdentity = createPackageAppWorkerBindingIdentity(binding)
-		const cachedLookup = this.cachedAppWorkerKeyLookup
-		const now = Date.now()
-		if (
-			cachedLookup &&
-			cachedLookup.bindingIdentity === bindingIdentity &&
-			cachedLookup.expiresAt > now
-		) {
-			return cachedLookup.cacheKey
-		}
-		const cacheKey = await resolvePackageAppWorkerCacheKey({
-			env: this.env,
-			binding,
+		const self = this
+		return Effect.gen(function* () {
+			const bindingIdentity = createPackageAppWorkerBindingIdentity(binding)
+			const cachedLookup = self.cachedAppWorkerKeyLookup
+			const now = yield* Clock.currentTimeMillis
+			if (
+				cachedLookup &&
+				cachedLookup.bindingIdentity === bindingIdentity &&
+				cachedLookup.expiresAt > now
+			) {
+				return cachedLookup.cacheKey
+			}
+			const cacheKey = yield* resolvePackageAppWorkerCacheKey({
+				env: self.env,
+				binding,
+			})
+			self.cachedAppWorkerKeyLookup = {
+				bindingIdentity,
+				cacheKey,
+				expiresAt: now + packageAppWorkerCacheKeyRefreshMs,
+			}
+			return cacheKey
 		})
-		this.cachedAppWorkerKeyLookup = {
-			bindingIdentity,
-			cacheKey,
-			expiresAt: now + packageAppWorkerCacheKeyRefreshMs,
-		}
-		return cacheKey
 	}
 
 	/**
@@ -951,10 +1009,12 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 	 * same rule anonymous HTTP applies. Null when public access is off.
 	 */
 	private resolvePublicAccessCommit(binding: PackageRealtimeBindingState) {
-		const now = Date.now()
+		const now = DateTime.nowUnsafe().epochMilliseconds
 		const cached = this.publicAccessLookup
 		if (cached && cached.expiresAt > now) return cached.commit
-		const commit = resolvePublicRealtimeCommit({ env: this.env, binding })
+		const commit = runEdge(
+			resolvePublicRealtimeCommit({ env: this.env, binding }),
+		)
 		this.publicAccessLookup = {
 			commit,
 			expiresAt: now + packageAppWorkerCacheKeyRefreshMs,
@@ -967,12 +1027,17 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		return commit
 	}
 
-	private async publicAccessAllowed(
+	private publicAccessAllowed(
 		binding: PackageRealtimeBindingState,
 		session: PersistedPackageRealtimeSession,
 	) {
-		const commit = await this.resolvePublicAccessCommit(binding)
-		return commit !== null && commit === session.approvedCommit
+		const self = this
+		return Effect.gen(function* () {
+			const commit = yield* legacy('resolvePublicAccessCommit', () =>
+				self.resolvePublicAccessCommit(binding),
+			)
+			return commit !== null && commit === session.approvedCommit
+		})
 	}
 
 	private stashSession(
@@ -980,31 +1045,28 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		attachment: PackageRealtimeSocketAttachment,
 	) {
 		this.sessionIds.set(ws, attachment.id)
-		try {
-			ws.serializeAttachment(attachment)
-		} catch {
-			// Best effort; keep in-memory map for local runtimes without attachments.
-		}
+		// Best effort; keep in-memory map for local runtimes without attachments.
+		Option.liftThrowable(() => ws.serializeAttachment(attachment))()
 	}
 
 	private loadSessionId(ws: WebSocket) {
 		if (this.sessionIds.has(ws)) {
 			return this.sessionIds.get(ws) ?? null
 		}
+		const attachment = Option.liftThrowable((): unknown =>
+			ws.deserializeAttachment(),
+		)()
 		let sessionId: string | null = null
-		try {
-			const attachment: unknown = ws.deserializeAttachment()
-			const parsed = readSocketAttachment(attachment)
+		if (Option.isSome(attachment)) {
+			const parsed = readSocketAttachment(attachment.value)
 			if (parsed) {
 				sessionId = parsed.id
 			} else if (
-				typeof attachment === 'string' &&
-				attachment.trim().length > 0
+				typeof attachment.value === 'string' &&
+				attachment.value.trim().length > 0
 			) {
-				sessionId = attachment.trim()
+				sessionId = attachment.value.trim()
 			}
-		} catch {
-			// Ignore missing attachment support.
 		}
 		this.sessionIds.set(ws, sessionId)
 		return sessionId
@@ -1029,180 +1091,198 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			.map(createSessionOutput)
 	}
 
-	private async sendToSession(sessionId: string, message: string) {
-		const socket = this.getSocketBySessionId(sessionId)
-		if (!socket) {
-			await this.forgetSession(sessionId)
-			return { delivered: false, reason: 'session_not_connected' as const }
-		}
-		const session = this.stateSnapshot.sessions[sessionId]
-		if (session && visitSessionExpired(session)) {
-			closeSocket(socket, 1008, sessionExpiredCloseReason)
-			return { delivered: false, reason: 'session_not_connected' as const }
-		}
-		try {
-			socket.send(message)
-		} catch {
-			await this.forgetSession(sessionId)
-			return { delivered: false, reason: 'session_not_connected' as const }
-		}
-		return { delivered: true as const }
+	private sendToSession(sessionId: string, message: string) {
+		const self = this
+		return Effect.gen(function* () {
+			const socket = self.getSocketBySessionId(sessionId)
+			if (!socket) {
+				yield* self.forgetSession(sessionId)
+				return { delivered: false, reason: 'session_not_connected' as const }
+			}
+			const session = self.stateSnapshot.sessions[sessionId]
+			if (session && visitSessionExpired(session)) {
+				closeSocket(socket, 1008, sessionExpiredCloseReason)
+				return { delivered: false, reason: 'session_not_connected' as const }
+			}
+			if (Option.isNone(Option.liftThrowable(() => socket.send(message))())) {
+				yield* self.forgetSession(sessionId)
+				return { delivered: false, reason: 'session_not_connected' as const }
+			}
+			return { delivered: true as const }
+		})
 	}
 
-	private async emitToSession(
+	private emitToSession(
 		sessionId: string,
 		data: unknown,
-	): Promise<PackageRealtimeEmitResult> {
-		const message = serializeOutboundMessage(data)
-		const session = this.stateSnapshot.sessions[sessionId]
-		if (
-			session &&
-			isPublicAccess(session.access) &&
-			outboundByteLength(message) > anonymousRealtimeLimits.maxPayloadBytes
-		) {
-			return { delivered: false, reason: 'payload_too_large' }
-		}
-		return await this.sendToSession(sessionId, message)
+	): Effect.Effect<PackageRealtimeEmitResult, unknown> {
+		const self = this
+		return Effect.gen(function* () {
+			const message = serializeOutboundMessage(data)
+			const session = self.stateSnapshot.sessions[sessionId]
+			if (
+				session &&
+				isPublicAccess(session.access) &&
+				outboundByteLength(message) > anonymousRealtimeLimits.maxPayloadBytes
+			) {
+				return { delivered: false, reason: 'payload_too_large' }
+			}
+			return yield* self.sendToSession(sessionId, message)
+		})
 	}
 
-	private async broadcast(input: {
+	private broadcast(input: {
 		facet?: string | null
 		topic?: string | null
 		data: unknown
-	}): Promise<PackageRealtimeBroadcastResult> {
-		const sessions = this.listSessions({
-			facet: input.facet,
-			topic: input.topic,
-		})
-		const message = serializeOutboundMessage(input.data)
-		// Decided once per broadcast: every public socket gets it or none do.
-		let publicAllowed: boolean | null = null
-		let deliveredCount = 0
-		let limitedCount = 0
-		const sessionIds: Array<string> = []
-		for (const output of sessions) {
-			const session = this.stateSnapshot.sessions[output.session_id]
-			if (session && isPublicAccess(session.access)) {
-				publicAllowed ??=
-					outboundByteLength(message) <=
-						anonymousRealtimeLimits.maxPayloadBytes &&
-					this.broadcastBucket.take()
-				if (!publicAllowed) {
-					limitedCount += 1
-					continue
+	}): Effect.Effect<PackageRealtimeBroadcastResult, unknown> {
+		const self = this
+		return Effect.gen(function* () {
+			const sessions = self.listSessions({
+				facet: input.facet,
+				topic: input.topic,
+			})
+			const message = serializeOutboundMessage(input.data)
+			// Decided once per broadcast: every public socket gets it or none do.
+			let publicAllowed: boolean | null = null
+			let deliveredCount = 0
+			let limitedCount = 0
+			const sessionIds: Array<string> = []
+			for (const output of sessions) {
+				const session = self.stateSnapshot.sessions[output.session_id]
+				if (session && isPublicAccess(session.access)) {
+					publicAllowed ??=
+						outboundByteLength(message) <=
+							anonymousRealtimeLimits.maxPayloadBytes &&
+						self.broadcastBucket.take()
+					if (!publicAllowed) {
+						limitedCount += 1
+						continue
+					}
+				}
+				const delivered = yield* self.sendToSession(output.session_id, message)
+				if (delivered.delivered) {
+					deliveredCount += 1
+					sessionIds.push(output.session_id)
 				}
 			}
-			const delivered = await this.sendToSession(output.session_id, message)
-			if (delivered.delivered) {
-				deliveredCount += 1
-				sessionIds.push(output.session_id)
+			return {
+				deliveredCount,
+				sessionIds,
+				...(limitedCount > 0 ? { limitedCount } : {}),
 			}
-		}
-		return {
-			deliveredCount,
-			sessionIds,
-			...(limitedCount > 0 ? { limitedCount } : {}),
-		}
+		})
 	}
 
-	private async resolveRealtimeHookResult(input: {
+	private resolveRealtimeHookResult(input: {
 		binding: PackageRealtimeBindingState
 		payload: PackageRealtimeHookInput
 		/** Approved commit a public socket's hooks must run at. */
 		requiredCommit: string | null
 	}) {
-		// The build input (including its caller identity) outlives a single
-		// event, so re-check suspension per hook; the resolver's short cache
-		// keeps this off the D1 hot path.
-		await resolveBackgroundMcpUser(this.env.APP_DB, input.binding.userId)
-		let visitNonce: string | null = null
-		try {
-			const appWorker = await this.getPackageAppWorker(
-				input.binding,
-				input.requiredCommit,
+		const self = this
+		return Effect.gen(function* () {
+			// The build input (including its caller identity) outlives a single
+			// event, so re-check suspension per hook; the resolver's short cache
+			// keeps this off the D1 hot path.
+			yield* legacy('resolveBackgroundMcpUser', () =>
+				resolveBackgroundMcpUser(self.env.APP_DB, input.binding.userId),
 			)
-			visitNonce = appWorker.visit.nonce
-			const entrypoint = appWorker.stub.getEntrypoint(
-				appWorker.entrypointName,
-			) as {
-				handleRealtimeEvent?: (
-					payload: PackageRealtimeHookInput & PackageRealtimeHookContext,
-				) => Promise<PackageRealtimeHookResult>
-			}
-			if (typeof entrypoint.handleRealtimeEvent !== 'function') {
-				return []
-			}
-			const result = await entrypoint.handleRealtimeEvent({
-				...input.payload,
-				userId: input.binding.userId,
-				packageId: input.binding.packageId,
-				kodyId: input.binding.kodyId,
-				baseUrl: input.binding.baseUrl,
-				__kodyVisitTicket: appWorker.visit.ticket,
-			})
-			return normalizeHookActions(result)
-		} finally {
-			endPackageAppVisit(visitNonce)
-		}
+			let visitNonce: string | null = null
+			return yield* Effect.gen(function* () {
+				const appWorker = yield* self.getPackageAppWorker(
+					input.binding,
+					input.requiredCommit,
+				)
+				visitNonce = appWorker.visit.nonce
+				const entrypoint = appWorker.stub.getEntrypoint(
+					appWorker.entrypointName,
+				) as {
+					handleRealtimeEvent?: (
+						payload: PackageRealtimeHookInput & PackageRealtimeHookContext,
+					) => Promise<PackageRealtimeHookResult>
+				}
+				if (typeof entrypoint.handleRealtimeEvent !== 'function') {
+					return []
+				}
+				const handleRealtimeEvent = entrypoint.handleRealtimeEvent
+				const result = yield* legacy('entrypoint.handleRealtimeEvent', () =>
+					handleRealtimeEvent({
+						...input.payload,
+						userId: input.binding.userId,
+						packageId: input.binding.packageId,
+						kodyId: input.binding.kodyId,
+						baseUrl: input.binding.baseUrl,
+						__kodyVisitTicket: appWorker.visit.ticket,
+					}),
+				)
+				return normalizeHookActions(result)
+			}).pipe(
+				Effect.ensuring(Effect.suspend(() => endPackageAppVisit(visitNonce))),
+			)
+		})
 	}
 
-	private async applyHookActions(
+	private applyHookActions(
 		sessionId: string,
 		actions: Array<PackageRealtimeAction>,
 		sessionOverride?: PersistedPackageRealtimeSession | null,
 	) {
-		const session = sessionOverride ?? this.stateSnapshot.sessions[sessionId]
-		if (!session) return
-		let shouldPersist = false
-		for (const action of actions) {
-			if (!action || typeof action !== 'object' || !('type' in action)) continue
-			switch (action.type) {
-				case 'send':
-					await this.emitToSession(sessionId, action.data)
-					break
-				case 'subscribe': {
-					const topic = pickString(action.topic)
-					if (!topic || session.topics.includes(topic)) break
-					session.topics.push(topic)
-					shouldPersist = true
-					break
-				}
-				case 'unsubscribe': {
-					const topic = pickString(action.topic)
-					if (!topic) break
-					const nextTopics = session.topics.filter((value) => value !== topic)
-					if (nextTopics.length === session.topics.length) break
-					session.topics = nextTopics
-					shouldPersist = true
-					break
-				}
-				case 'emit':
-					await this.emitToSession(action.sessionId, action.data)
-					break
-				case 'broadcast':
-					await this.broadcast({
-						facet: action.facet,
-						topic: action.topic,
-						data: action.data,
-					})
-					break
-				case 'close': {
-					const socket = this.getSocketBySessionId(sessionId)
-					if (socket) {
-						try {
-							socket.close(action.code ?? 1000, action.reason ?? 'closed')
-						} catch {
-							// Ignore duplicate close attempts on sockets that are already closing.
-						}
+		const self = this
+		return Effect.gen(function* () {
+			const session = sessionOverride ?? self.stateSnapshot.sessions[sessionId]
+			if (!session) return
+			let shouldPersist = false
+			for (const action of actions) {
+				if (!action || typeof action !== 'object' || !('type' in action))
+					continue
+				switch (action.type) {
+					case 'send':
+						yield* self.emitToSession(sessionId, action.data)
+						break
+					case 'subscribe': {
+						const topic = pickString(action.topic)
+						if (!topic || session.topics.includes(topic)) break
+						session.topics.push(topic)
+						shouldPersist = true
+						break
 					}
-					break
+					case 'unsubscribe': {
+						const topic = pickString(action.topic)
+						if (!topic) break
+						const nextTopics = session.topics.filter((value) => value !== topic)
+						if (nextTopics.length === session.topics.length) break
+						session.topics = nextTopics
+						shouldPersist = true
+						break
+					}
+					case 'emit':
+						yield* self.emitToSession(action.sessionId, action.data)
+						break
+					case 'broadcast':
+						yield* self.broadcast({
+							facet: action.facet,
+							topic: action.topic,
+							data: action.data,
+						})
+						break
+					case 'close': {
+						const socket = self.getSocketBySessionId(sessionId)
+						if (socket) {
+							// Ignore duplicate close attempts on sockets that are already closing.
+							Option.liftThrowable(() =>
+								socket.close(action.code ?? 1000, action.reason ?? 'closed'),
+							)()
+						}
+						break
+					}
 				}
 			}
-		}
-		if (shouldPersist && this.stateSnapshot.sessions[sessionId]) {
-			this.stateSnapshot.sessions[sessionId] = session
-			await this.persistSession(session)
-		}
+			if (shouldPersist && self.stateSnapshot.sessions[sessionId]) {
+				self.stateSnapshot.sessions[sessionId] = session
+				yield* self.persistSession(session)
+			}
+		})
 	}
 
 	private socketCount(tag: string) {
@@ -1226,7 +1306,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 				'Too many realtime connections to this app from your network.',
 			)
 		}
-		const now = Date.now()
+		const now = DateTime.nowUnsafe().epochMilliseconds
 		const recent = (this.connectsByIp.get(ipHash) ?? []).filter(
 			(at) => now - at < connectWindowMs,
 		)
@@ -1258,56 +1338,66 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 	 * public visitors. A member socket closes once its visit session expires
 	 * or would be refused by the next HTTP request from the same session.
 	 */
-	async alarm() {
-		const binding = this.stateSnapshot.binding
-		if (!binding) return
-		const sockets = this.ctx.getWebSockets()
-		if (sockets.length === 0) return
-		const now = Date.now()
-		const visitChecks = new Map<
-			string,
-			Promise<PackageAppVisitSessionStatus | null>
-		>()
-		let publicCommit: Promise<
-			{ ok: true; value: string | null } | { ok: false }
-		> | null = null
-		for (const ws of sockets) {
-			const session = this.sessionForSocket(ws)
-			if (!session) continue
-			if (!isPublicAccess(session.access)) {
-				const closure = await this.memberAccessClosure(
-					binding,
-					session,
-					now,
-					visitChecks,
-				)
-				if (closure) closeSocket(ws, 1008, closure)
-				continue
-			}
-			if (
-				now - Date.parse(session.connectedAt) >=
-				anonymousRealtimeLimits.maxSessionMs
-			) {
-				closeSocket(ws, 1001, 'max-session-duration')
-				continue
-			}
-			publicCommit ??= this.recheckPublicAccessCommit(binding)
-			const commit = await publicCommit
-			if (commit.ok && commit.value !== session.approvedCommit) {
-				closeSocket(ws, 1012, 'app-updated')
-			}
-		}
-		await this.scheduleAccessAlarm()
+	alarm() {
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				const binding = self.stateSnapshot.binding
+				if (!binding) return
+				const sockets = self.ctx.getWebSockets()
+				if (sockets.length === 0) return
+				const now = yield* Clock.currentTimeMillis
+				const visitChecks = new Map<
+					string,
+					PackageAppVisitSessionStatus | null
+				>()
+				let publicCommit:
+					| { ok: true; value: string | null }
+					| { ok: false }
+					| null = null
+				for (const ws of sockets) {
+					const session = self.sessionForSocket(ws)
+					if (!session) continue
+					if (!isPublicAccess(session.access)) {
+						const closure = yield* self.memberAccessClosure(
+							binding,
+							session,
+							now,
+							visitChecks,
+						)
+						if (closure) closeSocket(ws, 1008, closure)
+						continue
+					}
+					if (
+						now - Date.parse(session.connectedAt) >=
+						anonymousRealtimeLimits.maxSessionMs
+					) {
+						closeSocket(ws, 1001, 'max-session-duration')
+						continue
+					}
+					publicCommit ??= yield* self.recheckPublicAccessCommit(binding)
+					const commit = publicCommit
+					if (commit.ok && commit.value !== session.approvedCommit) {
+						closeSocket(ws, 1012, 'app-updated')
+					}
+				}
+				yield* self.scheduleAccessAlarm()
+			}),
+		)
 	}
 
 	private recheckPublicAccessCommit(binding: PackageRealtimeBindingState) {
 		this.publicAccessLookup = null
-		return this.resolvePublicAccessCommit(binding).then(
-			(value) => ({ ok: true as const, value }),
-			(error: unknown) => {
-				console.warn('package-realtime-access-recheck-failed', error)
-				return { ok: false as const }
-			},
+		return legacy('resolvePublicAccessCommit', () =>
+			this.resolvePublicAccessCommit(binding),
+		).pipe(
+			Effect.map((value) => ({ ok: true as const, value })),
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					console.warn('package-realtime-access-recheck-failed', error)
+					return { ok: false as const }
+				}),
+			),
 		)
 	}
 
@@ -1316,63 +1406,81 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 	 * Sockets sharing a session share one check per alarm. A failed check
 	 * keeps the socket open until the next alarm.
 	 */
-	private async memberAccessClosure(
+	private memberAccessClosure(
 		binding: PackageRealtimeBindingState,
 		session: PersistedPackageRealtimeSession,
 		now: number,
-		checks: Map<string, Promise<PackageAppVisitSessionStatus | null>>,
+		checks: Map<string, PackageAppVisitSessionStatus | null>,
 	) {
-		const visit = session.visitSession
-		if (!visit || visitSessionExpired(session, now)) {
-			return sessionExpiredCloseReason
-		}
-		const key = JSON.stringify(visit)
-		let check = checks.get(key)
-		if (!check) {
-			check = this.checkVisitSession(binding, visit).catch((error: unknown) => {
-				console.warn('package-realtime-visit-recheck-failed', error)
-				return null
-			})
-			checks.set(key, check)
-		}
-		const status = await check
-		if (status === 'expired') return sessionExpiredCloseReason
-		if (status === 'revoked') return accessRevokedCloseReason
-		return null
+		const self = this
+		return Effect.gen(function* () {
+			const visit = session.visitSession
+			if (!visit || visitSessionExpired(session, now)) {
+				return sessionExpiredCloseReason
+			}
+			const key = JSON.stringify(visit)
+			if (!checks.has(key)) {
+				checks.set(
+					key,
+					yield* self.checkVisitSession(binding, visit).pipe(
+						Effect.catch((error) =>
+							Effect.sync(() => {
+								console.warn('package-realtime-visit-recheck-failed', error)
+								return null
+							}),
+						),
+					),
+				)
+			}
+			const status = checks.get(key) ?? null
+			if (status === 'expired') return sessionExpiredCloseReason
+			if (status === 'revoked') return accessRevokedCloseReason
+			return null
+		})
 	}
 
 	private checkVisitSession(
 		binding: PackageRealtimeBindingState,
 		session: RuntimePackageAppVisitSession,
 	) {
-		return checkPackageAppVisitSession({
-			env: this.env,
-			session,
-			appId: binding.packageId,
-		})
+		return legacy('checkPackageAppVisitSession', () =>
+			checkPackageAppVisitSession({
+				env: this.env,
+				session,
+				appId: binding.packageId,
+			}),
+		)
 	}
 
-	private async scheduleAccessAlarm() {
-		const sockets = this.ctx.getWebSockets()
-		if (sockets.length === 0) return
-		const now = Date.now()
-		let next = now + realtimeAccessRecheckMs
-		for (const ws of sockets) {
-			const session = this.sessionForSocket(ws)
-			if (!session) continue
-			next = Math.min(
-				next,
-				isPublicAccess(session.access)
-					? Date.parse(session.connectedAt) +
-							anonymousRealtimeLimits.maxSessionMs
-					: (session.visitSession?.expiresAt ?? now),
+	private scheduleAccessAlarm() {
+		const self = this
+		return Effect.gen(function* () {
+			const sockets = self.ctx.getWebSockets()
+			if (sockets.length === 0) return
+			const now = yield* Clock.currentTimeMillis
+			let next = now + realtimeAccessRecheckMs
+			for (const ws of sockets) {
+				const session = self.sessionForSocket(ws)
+				if (!session) continue
+				next = Math.min(
+					next,
+					isPublicAccess(session.access)
+						? Date.parse(session.connectedAt) +
+								anonymousRealtimeLimits.maxSessionMs
+						: (session.visitSession?.expiresAt ?? now),
+				)
+			}
+			next = Math.max(next, now + 1_000)
+			const current = yield* durableObject(
+				'package_realtime.storage_getAlarm',
+				() => self.ctx.storage.getAlarm(),
 			)
-		}
-		next = Math.max(next, now + 1_000)
-		const current = await this.ctx.storage.getAlarm()
-		if (current === null || current > next) {
-			await this.ctx.storage.setAlarm(next)
-		}
+			if (current === null || current > next) {
+				yield* durableObject('package_realtime.storage_setAlarm', () =>
+					self.ctx.storage.setAlarm(next),
+				)
+			}
+		})
 	}
 
 	/** Sign-out: close the sockets opened from one visit session. */
@@ -1392,219 +1500,255 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		return closed
 	}
 
-	private async handleConnectRequest(payload: PackageRealtimeConnectPayload) {
-		await this.initializeBinding(payload.binding)
-		const access = payload.access ?? 'member'
-		const isPublic = isPublicAccess(access)
-		const visitSession = isPublic ? null : (payload.visitSession ?? null)
-		if (!isPublic && !visitSession) {
-			return new Response(
-				'Member realtime needs the visit session it was opened from.',
-				{ status: 403 },
-			)
-		}
-		const approvedCommit = isPublic ? (payload.approvedCommit ?? null) : null
-		const facet = buildFacetName(payload.facet)
-		const ipHash = pickString(payload.ipHash) ?? 'unknown'
-		if (isPublic) {
-			if (!approvedCommit) {
-				return new Response('Public realtime needs an approved commit.', {
-					status: 403,
-				})
-			}
-			if (facet.length > maxPublicFacetLength) {
-				return new Response('Realtime facet name is too long.', {
-					status: 400,
-				})
-			}
-			const refusal = this.admitPublicSocket(ipHash)
-			if (refusal) return refusal
-		}
-		const pair = new WebSocketPair()
-		const sockets = Object.values(pair)
-		const client = sockets[0]
-		const server = sockets[1]
-		if (!client || !server) {
-			throw new Error('Failed to create WebSocket pair.')
-		}
-		const sessionId = crypto.randomUUID()
-		const now = new Date().toISOString()
-		const attachment: PackageRealtimeSocketAttachment = {
-			v: 2,
-			id: sessionId,
-			facet,
-			connectedAt: now,
-			access,
-			visitor: payload.visitor ?? null,
-			approvedCommit,
-			visitSession,
-		}
-		const tags = [sessionTag(sessionId), facetTag(facet)]
-		if (isPublic) tags.push(publicSocketTag, ipTag(ipHash))
-		this.ctx.acceptWebSocket(server, tags)
-		this.stashSession(server, attachment)
-		const session: PersistedPackageRealtimeSession = {
-			...attachment,
-			topics: [],
-			lastSeenAt: now,
-		}
-		this.stateSnapshot.sessions[sessionId] = session
-		await this.scheduleAccessAlarm()
-		// Receive-only sockets never run app code: no connect hook either.
-		if (access === 'receive') {
-			return new Response(null, { status: 101, webSocket: client })
-		}
-		try {
-			const actions = await this.resolveRealtimeHookResult({
-				binding: payload.binding,
-				requiredCommit: approvedCommit,
-				payload: {
-					event: 'connect',
-					facet,
-					visitor: session.visitor,
-					session: createSessionRecord(session),
-					request: payload.request,
-				},
-			})
-			await this.applyHookActions(sessionId, actions)
-		} catch (error) {
-			await this.forgetSession(sessionId)
-			if (isAccountSuspendedError(error)) {
-				this.closeAllSockets(1008, 'account-suspended')
-				return Response.json(
-					{ ok: false, error: { code: error.code, message: error.message } },
+	private handleConnectRequest(payload: PackageRealtimeConnectPayload) {
+		const self = this
+		return Effect.gen(function* () {
+			yield* self.initializeBinding(payload.binding)
+			const access = payload.access ?? 'member'
+			const isPublic = isPublicAccess(access)
+			const visitSession = isPublic ? null : (payload.visitSession ?? null)
+			if (!isPublic && !visitSession) {
+				return new Response(
+					'Member realtime needs the visit session it was opened from.',
 					{ status: 403 },
 				)
 			}
-			if (isComputeOverageLimitError(error)) {
-				this.closeAllSockets(1008, includeUsedUpCloseReason)
-				return Response.json(
-					{
-						ok: false,
-						error: {
-							code: computeOverageLimitErrorCode,
-							message: error.message,
-							details: error.details,
-						},
+			const approvedCommit = isPublic ? (payload.approvedCommit ?? null) : null
+			const facet = buildFacetName(payload.facet)
+			const ipHash = pickString(payload.ipHash) ?? 'unknown'
+			if (isPublic) {
+				if (!approvedCommit) {
+					return new Response('Public realtime needs an approved commit.', {
+						status: 403,
+					})
+				}
+				if (facet.length > maxPublicFacetLength) {
+					return new Response('Realtime facet name is too long.', {
+						status: 400,
+					})
+				}
+				const refusal = self.admitPublicSocket(ipHash)
+				if (refusal) return refusal
+			}
+			const pair = new WebSocketPair()
+			const sockets = Object.values(pair)
+			const client = sockets[0]
+			const server = sockets[1]
+			if (!client || !server) {
+				return yield* Effect.fail(new Error('Failed to create WebSocket pair.'))
+			}
+			const sessionId = crypto.randomUUID()
+			const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+			const attachment: PackageRealtimeSocketAttachment = {
+				v: 2,
+				id: sessionId,
+				facet,
+				connectedAt: now,
+				access,
+				visitor: payload.visitor ?? null,
+				approvedCommit,
+				visitSession,
+			}
+			const tags = [sessionTag(sessionId), facetTag(facet)]
+			if (isPublic) tags.push(publicSocketTag, ipTag(ipHash))
+			self.ctx.acceptWebSocket(server, tags)
+			self.stashSession(server, attachment)
+			const session: PersistedPackageRealtimeSession = {
+				...attachment,
+				topics: [],
+				lastSeenAt: now,
+			}
+			self.stateSnapshot.sessions[sessionId] = session
+			yield* self.scheduleAccessAlarm()
+			// Receive-only sockets never run app code: no connect hook either.
+			if (access === 'receive') {
+				return new Response(null, { status: 101, webSocket: client })
+			}
+			const refused = yield* Effect.gen(function* () {
+				const actions = yield* self.resolveRealtimeHookResult({
+					binding: payload.binding,
+					requiredCommit: approvedCommit,
+					payload: {
+						event: 'connect',
+						facet,
+						visitor: session.visitor,
+						session: createSessionRecord(session),
+						request: payload.request,
 					},
-					{ status: 429 },
-				)
-			}
-			if (error instanceof PackageRealtimePinMismatchError) {
-				closeSocket(server, 1012, 'app-updated')
-				return new Response(error.message, { status: 403 })
-			}
-			try {
-				server.close(1011, 'connect hook failed')
-			} catch {
-				// Best effort cleanup for failed upgrade setup.
-			}
-			throw error
-		}
-		return new Response(null, {
-			status: 101,
-			webSocket: client,
+				})
+				yield* self.applyHookActions(sessionId, actions)
+				return null
+			}).pipe(
+				Effect.catchCause((cause) =>
+					Effect.gen(function* () {
+						const error = Cause.squash(cause)
+						yield* self.forgetSession(sessionId)
+						if (isAccountSuspendedError(error)) {
+							self.closeAllSockets(1008, 'account-suspended')
+							return Response.json(
+								{
+									ok: false,
+									error: { code: error.code, message: error.message },
+								},
+								{ status: 403 },
+							)
+						}
+						if (isComputeOverageLimitError(error)) {
+							self.closeAllSockets(1008, includeUsedUpCloseReason)
+							return Response.json(
+								{
+									ok: false,
+									error: {
+										code: computeOverageLimitErrorCode,
+										message: error.message,
+										details: error.details,
+									},
+								},
+								{ status: 429 },
+							)
+						}
+						if (error instanceof PackageRealtimePinMismatchError) {
+							closeSocket(server, 1012, 'app-updated')
+							return new Response(error.message, { status: 403 })
+						}
+						// Best effort cleanup for failed upgrade setup.
+						Option.liftThrowable(() =>
+							server.close(1011, 'connect hook failed'),
+						)()
+						return yield* Effect.failCause(cause)
+					}),
+				),
+			)
+			if (refused) return refused
+			return new Response(null, {
+				status: 101,
+				webSocket: client,
+			})
 		})
 	}
 
-	async fetch(request: Request): Promise<Response> {
-		const url = new URL(request.url)
-		if (isWebSocketUpgradeRequest(request)) {
-			const payload = request.headers.get(packageRealtimeConnectHeaderName)
-			if (!payload) {
-				return new Response('Missing realtime connect payload.', {
-					status: 400,
-				})
-			}
-			return await this.handleConnectRequest(
-				JSON.parse(
-					decodeURIComponent(payload),
-				) as PackageRealtimeConnectPayload,
-			)
-		}
-
-		if (request.method === 'POST' && url.pathname.endsWith('/sessions')) {
-			const body = (await request.json()) as PackageRealtimeListPayload
-			await this.initializeBinding(body.binding)
-			return Response.json({
-				sessions: this.listSessions({
-					facet: body.facet,
-					topic: body.topic,
-				}),
-			})
-		}
-
-		if (request.method === 'POST' && url.pathname.endsWith('/emit')) {
-			const body = (await request.json()) as PackageRealtimeEmitPayload
-			await this.initializeBinding(body.binding)
-			if (await this.closeSocketsIfOwnerSuspended(body.binding)) {
-				return Response.json({
-					delivered: false,
-					reason: accountSuspendedErrorCode,
-				} satisfies PackageRealtimeEmitResult)
-			}
-			return Response.json(await this.emitToSession(body.sessionId, body.data))
-		}
-
-		if (request.method === 'POST' && url.pathname.endsWith('/broadcast')) {
-			const body = (await request.json()) as PackageRealtimeBroadcastPayload
-			await this.initializeBinding(body.binding)
-			if (await this.closeSocketsIfOwnerSuspended(body.binding)) {
-				return Response.json({
-					deliveredCount: 0,
-					sessionIds: [],
-				} satisfies PackageRealtimeBroadcastResult)
-			}
-			return Response.json(
-				await this.broadcast({
-					facet: body.facet,
-					topic: body.topic,
-					data: body.data,
-				}),
-			)
-		}
-
-		if (request.method === 'POST' && url.pathname.endsWith('/disconnect')) {
-			const body = (await request.json()) as {
-				binding: PackageRealtimeBindingState
-				sessionId: string
-				code?: number | null
-				reason?: string | null
-			}
-			await this.initializeBinding(body.binding)
-			const socket = this.getSocketBySessionId(body.sessionId)
-			if (socket) {
-				try {
-					socket.close(body.code ?? 1000, body.reason ?? 'closed')
-				} catch {
-					// Ignore duplicate close attempts on sockets that are already closing.
+	fetch(request: Request): Promise<Response> {
+		const self = this
+		return runEdge(
+			Effect.gen(function* () {
+				const url = new URL(request.url)
+				if (isWebSocketUpgradeRequest(request)) {
+					const payload = request.headers.get(packageRealtimeConnectHeaderName)
+					if (!payload) {
+						return new Response('Missing realtime connect payload.', {
+							status: 400,
+						})
+					}
+					return yield* self.handleConnectRequest(
+						JSON.parse(
+							decodeURIComponent(payload),
+						) as PackageRealtimeConnectPayload,
+					)
 				}
-			}
-			return Response.json({ ok: true })
-		}
 
-		if (request.method === 'POST' && url.pathname.endsWith('/end-visit')) {
-			const body = (await request.json()) as PackageRealtimeEndVisitPayload
-			return Response.json({ closed: this.endVisitSession(body) })
-		}
+				if (request.method === 'POST' && url.pathname.endsWith('/sessions')) {
+					const body = (yield* durableObject(
+						'package_realtime.read_request_body',
+						() => request.json(),
+					)) as PackageRealtimeListPayload
+					yield* self.initializeBinding(body.binding)
+					return Response.json({
+						sessions: self.listSessions({
+							facet: body.facet,
+							topic: body.topic,
+						}),
+					})
+				}
 
-		if (request.method === 'POST' && url.pathname.endsWith('/purge')) {
-			const body = (await request.json()) as {
-				binding: PackageRealtimeBindingState
-			}
-			await this.initializeBinding(body.binding)
-			await this.purgeSessionState()
-			return Response.json({ ok: true })
-		}
+				if (request.method === 'POST' && url.pathname.endsWith('/emit')) {
+					const body = (yield* durableObject(
+						'package_realtime.read_request_body',
+						() => request.json(),
+					)) as PackageRealtimeEmitPayload
+					yield* self.initializeBinding(body.binding)
+					if (yield* self.closeSocketsIfOwnerSuspended(body.binding)) {
+						return Response.json({
+							delivered: false,
+							reason: accountSuspendedErrorCode,
+						} satisfies PackageRealtimeEmitResult)
+					}
+					return Response.json(
+						yield* self.emitToSession(body.sessionId, body.data),
+					)
+				}
 
-		return new Response('Not found', { status: 404 })
+				if (request.method === 'POST' && url.pathname.endsWith('/broadcast')) {
+					const body = (yield* durableObject(
+						'package_realtime.read_request_body',
+						() => request.json(),
+					)) as PackageRealtimeBroadcastPayload
+					yield* self.initializeBinding(body.binding)
+					if (yield* self.closeSocketsIfOwnerSuspended(body.binding)) {
+						return Response.json({
+							deliveredCount: 0,
+							sessionIds: [],
+						} satisfies PackageRealtimeBroadcastResult)
+					}
+					return Response.json(
+						yield* self.broadcast({
+							facet: body.facet,
+							topic: body.topic,
+							data: body.data,
+						}),
+					)
+				}
+
+				if (request.method === 'POST' && url.pathname.endsWith('/disconnect')) {
+					const body = (yield* durableObject(
+						'package_realtime.read_request_body',
+						() => request.json(),
+					)) as {
+						binding: PackageRealtimeBindingState
+						sessionId: string
+						code?: number | null
+						reason?: string | null
+					}
+					yield* self.initializeBinding(body.binding)
+					const socket = self.getSocketBySessionId(body.sessionId)
+					if (socket) {
+						// Ignore duplicate close attempts on sockets that are already closing.
+						Option.liftThrowable(() =>
+							socket.close(body.code ?? 1000, body.reason ?? 'closed'),
+						)()
+					}
+					return Response.json({ ok: true })
+				}
+
+				if (request.method === 'POST' && url.pathname.endsWith('/end-visit')) {
+					const body = (yield* durableObject(
+						'package_realtime.read_request_body',
+						() => request.json(),
+					)) as PackageRealtimeEndVisitPayload
+					return Response.json({ closed: self.endVisitSession(body) })
+				}
+
+				if (request.method === 'POST' && url.pathname.endsWith('/purge')) {
+					const body = (yield* durableObject(
+						'package_realtime.read_request_body',
+						() => request.json(),
+					)) as {
+						binding: PackageRealtimeBindingState
+					}
+					yield* self.initializeBinding(body.binding)
+					yield* self.purgeSessionState()
+					return Response.json({ ok: true })
+				}
+
+				return new Response('Not found', { status: 404 })
+			}),
+		)
 	}
 
 	webSocketMessage(
 		ws: WebSocket,
 		message: string | ArrayBuffer,
 	): void | Promise<void> {
-		return this.handleWebSocketMessage(ws, message)
+		return runEdge(this.handleWebSocketMessage(ws, message))
 	}
 
 	webSocketClose(
@@ -1613,122 +1757,140 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		reason: string,
 		wasClean: boolean,
 	): void | Promise<void> {
-		return this.handleDisconnect(ws, {
-			code: _code,
-			reason,
-			wasClean,
-		})
+		return runEdge(
+			this.handleDisconnect(ws, {
+				code: _code,
+				reason,
+				wasClean,
+			}),
+		)
 	}
 
 	webSocketError(ws: WebSocket, error: unknown): void | Promise<void> {
-		return this.handleDisconnect(ws, {
-			code: 1011,
-			reason: error instanceof Error ? error.message : String(error ?? 'error'),
-			wasClean: false,
+		return runEdge(
+			this.handleDisconnect(ws, {
+				code: 1011,
+				reason:
+					error instanceof Error ? error.message : String(error ?? 'error'),
+				wasClean: false,
+			}),
+		)
+	}
+
+	private handleWebSocketMessage(ws: WebSocket, message: string | ArrayBuffer) {
+		const self = this
+		return Effect.gen(function* () {
+			const sessionId = self.loadSessionId(ws)
+			if (!sessionId) return
+			const session = self.stateSnapshot.sessions[sessionId]
+			const binding = self.stateSnapshot.binding
+			if (!session || !binding) return
+			if (visitSessionExpired(session)) {
+				closeSocket(ws, 1008, sessionExpiredCloseReason)
+				return
+			}
+			if (isPublicAccess(session.access)) {
+				const refusal = yield* self.checkPublicInbound(
+					ws,
+					binding,
+					session,
+					message,
+				)
+				if (refusal) {
+					closeSocket(ws, refusal.code, refusal.reason)
+					return
+				}
+			}
+			session.lastSeenAt = new Date(
+				yield* Clock.currentTimeMillis,
+			).toISOString()
+			const actions = yield* self
+				.resolveRealtimeHookResult({
+					binding,
+					requiredCommit: session.approvedCommit,
+					payload: {
+						event: 'message',
+						facet: session.facet,
+						visitor: session.visitor,
+						session: createSessionRecord(session),
+						message: decodeInboundMessage(message),
+					},
+				})
+				.pipe(
+					Effect.catchCause((cause) =>
+						Effect.gen(function* () {
+							const error = Cause.squash(cause)
+							if (error instanceof PackageRealtimePinMismatchError) {
+								closeSocket(ws, 1012, 'app-updated')
+								return null
+							}
+							if (isComputeOverageLimitError(error)) {
+								self.closeAllSockets(1008, includeUsedUpCloseReason)
+								return null
+							}
+							if (!isAccountSuspendedError(error))
+								return yield* Effect.failCause(cause)
+							self.closeAllSockets(1008, 'account-suspended')
+							return null
+						}),
+					),
+				)
+			if (!actions) return
+			yield* self.applyHookActions(sessionId, actions)
 		})
 	}
 
-	private async handleWebSocketMessage(
-		ws: WebSocket,
-		message: string | ArrayBuffer,
-	) {
-		const sessionId = this.loadSessionId(ws)
-		if (!sessionId) return
-		const session = this.stateSnapshot.sessions[sessionId]
-		const binding = this.stateSnapshot.binding
-		if (!session || !binding) return
-		if (visitSessionExpired(session)) {
-			closeSocket(ws, 1008, sessionExpiredCloseReason)
-			return
-		}
-		if (isPublicAccess(session.access)) {
-			const refusal = await this.checkPublicInbound(
-				ws,
-				binding,
-				session,
-				message,
-			)
-			if (refusal) {
-				closeSocket(ws, refusal.code, refusal.reason)
-				return
-			}
-		}
-		session.lastSeenAt = new Date().toISOString()
-		let actions: Array<PackageRealtimeAction>
-		try {
-			actions = await this.resolveRealtimeHookResult({
-				binding,
-				requiredCommit: session.approvedCommit,
-				payload: {
-					event: 'message',
-					facet: session.facet,
-					visitor: session.visitor,
-					session: createSessionRecord(session),
-					message: decodeInboundMessage(message),
-				},
-			})
-		} catch (error) {
-			if (error instanceof PackageRealtimePinMismatchError) {
-				closeSocket(ws, 1012, 'app-updated')
-				return
-			}
-			if (isComputeOverageLimitError(error)) {
-				this.closeAllSockets(1008, includeUsedUpCloseReason)
-				return
-			}
-			if (!isAccountSuspendedError(error)) throw error
-			this.closeAllSockets(1008, 'account-suspended')
-			return
-		}
-		await this.applyHookActions(sessionId, actions)
-	}
-
 	/** Why a public socket's inbound frame closes it, or null to deliver it. */
-	private async checkPublicInbound(
+	private checkPublicInbound(
 		ws: WebSocket,
 		binding: PackageRealtimeBindingState,
 		session: PersistedPackageRealtimeSession,
 		message: string | ArrayBuffer,
 	) {
-		if (session.access === 'receive') {
-			return { code: 1008, reason: 'receive-only' }
-		}
-		if (
-			Date.now() - Date.parse(session.connectedAt) >=
-			anonymousRealtimeLimits.maxSessionMs
-		) {
-			return { code: 1001, reason: 'max-session-duration' }
-		}
-		if (payloadByteLength(message) > anonymousRealtimeLimits.maxPayloadBytes) {
-			return { code: 1009, reason: 'message-too-big' }
-		}
-		let bucket = this.inboundBuckets.get(ws)
-		if (!bucket) {
-			bucket = new RateBucket(
-				anonymousRealtimeLimits.inboundMessagesPerSecond,
-				anonymousRealtimeLimits.inboundMessageBurst,
-			)
-			this.inboundBuckets.set(ws, bucket)
-		}
-		if (!bucket.take()) return { code: 1008, reason: 'rate-limited' }
-		if (!(await this.publicAccessAllowed(binding, session))) {
-			return { code: 1012, reason: 'app-updated' }
-		}
-		return null
+		const self = this
+		return Effect.gen(function* () {
+			if (session.access === 'receive') {
+				return { code: 1008, reason: 'receive-only' }
+			}
+			if (
+				(yield* Clock.currentTimeMillis) - Date.parse(session.connectedAt) >=
+				anonymousRealtimeLimits.maxSessionMs
+			) {
+				return { code: 1001, reason: 'max-session-duration' }
+			}
+			if (
+				payloadByteLength(message) > anonymousRealtimeLimits.maxPayloadBytes
+			) {
+				return { code: 1009, reason: 'message-too-big' }
+			}
+			let bucket = self.inboundBuckets.get(ws)
+			if (!bucket) {
+				bucket = new RateBucket(
+					anonymousRealtimeLimits.inboundMessagesPerSecond,
+					anonymousRealtimeLimits.inboundMessageBurst,
+				)
+				self.inboundBuckets.set(ws, bucket)
+			}
+			if (!bucket.take()) return { code: 1008, reason: 'rate-limited' }
+			if (!(yield* self.publicAccessAllowed(binding, session))) {
+				return { code: 1012, reason: 'app-updated' }
+			}
+			return null
+		})
 	}
 
-	private async closeSocketsIfOwnerSuspended(
-		binding: PackageRealtimeBindingState,
-	) {
-		const suspended = await resolveBackgroundMcpUser(
-			this.env.APP_DB,
-			binding.userId,
-		).then(
-			() => false,
-			(error: unknown) => isAccountSuspendedError(error),
-		)
-		if (suspended) this.closeAllSockets(1008, 'account-suspended')
-		return suspended
+	private closeSocketsIfOwnerSuspended(binding: PackageRealtimeBindingState) {
+		const self = this
+		return Effect.gen(function* () {
+			const suspended = yield* legacy('resolveBackgroundMcpUser', () =>
+				resolveBackgroundMcpUser(self.env.APP_DB, binding.userId),
+			).pipe(
+				Effect.as(false),
+				Effect.catch((error) => Effect.succeed(isAccountSuspendedError(error))),
+			)
+			if (suspended) self.closeAllSockets(1008, 'account-suspended')
+			return suspended
+		})
 	}
 
 	private closeAllSockets(code: number, reason: string) {
@@ -1748,7 +1910,11 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 				userId: binding.userId,
 				eventType: 'realtime_session',
 				entityId: session.id,
-				durationMs: Math.max(0, Date.now() - Date.parse(session.connectedAt)),
+				durationMs: Math.max(
+					0,
+					DateTime.nowUnsafe().epochMilliseconds -
+						Date.parse(session.connectedAt),
+				),
 				outcome: 'success',
 				packageId: binding.packageId,
 				packageAppVisitorUserId: visitorUserId,
@@ -1758,7 +1924,7 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 		)
 	}
 
-	private async handleDisconnect(
+	private handleDisconnect(
 		ws: WebSocket,
 		close: {
 			code: number
@@ -1766,44 +1932,54 @@ export class PackageRealtimeSession extends DurableObject<Env> {
 			wasClean: boolean
 		},
 	) {
-		const sessionId = this.loadSessionId(ws)
-		if (!sessionId) return
-		const session = this.stateSnapshot.sessions[sessionId]
-		const binding = this.stateSnapshot.binding
-		await this.forgetSession(sessionId)
-		if (!session || !binding) return
-		this.recordSessionUsage(binding, session)
-		if (session.access === 'receive') return
-		if (
-			isPublicAccess(session.access) &&
-			!(await this.publicAccessAllowed(binding, session).catch(() => false))
-		) {
-			return
-		}
-		let actions: Array<PackageRealtimeAction>
-		try {
-			actions = await this.resolveRealtimeHookResult({
-				binding,
-				requiredCommit: session.approvedCommit,
-				payload: {
-					event: 'disconnect',
-					facet: session.facet,
-					visitor: session.visitor,
-					session: createSessionRecord(session),
-					close,
-				},
-			})
-		} catch (error) {
+		const self = this
+		return Effect.gen(function* () {
+			const sessionId = self.loadSessionId(ws)
+			if (!sessionId) return
+			const session = self.stateSnapshot.sessions[sessionId]
+			const binding = self.stateSnapshot.binding
+			yield* self.forgetSession(sessionId)
+			if (!session || !binding) return
+			self.recordSessionUsage(binding, session)
+			if (session.access === 'receive') return
 			if (
-				isAccountSuspendedError(error) ||
-				isComputeOverageLimitError(error) ||
-				error instanceof PackageRealtimePinMismatchError
+				isPublicAccess(session.access) &&
+				!(yield* self
+					.publicAccessAllowed(binding, session)
+					.pipe(Effect.catch(() => Effect.succeed(false))))
 			) {
 				return
 			}
-			throw error
-		}
-		await this.applyHookActions(sessionId, actions, session)
+			const actions = yield* self
+				.resolveRealtimeHookResult({
+					binding,
+					requiredCommit: session.approvedCommit,
+					payload: {
+						event: 'disconnect',
+						facet: session.facet,
+						visitor: session.visitor,
+						session: createSessionRecord(session),
+						close,
+					},
+				})
+				.pipe(
+					Effect.catchCause((cause) =>
+						Effect.gen(function* () {
+							const error = Cause.squash(cause)
+							if (
+								isAccountSuspendedError(error) ||
+								isComputeOverageLimitError(error) ||
+								error instanceof PackageRealtimePinMismatchError
+							) {
+								return null
+							}
+							return yield* Effect.failCause(cause)
+						}),
+					),
+				)
+			if (!actions) return
+			yield* self.applyHookActions(sessionId, actions, session)
+		})
 	}
 }
 
@@ -1838,25 +2014,31 @@ function getPackageRealtimeStub(input: {
  * when that session signs out. Other access changes reach open sockets
  * through the access alarm.
  */
-export async function endPackageRealtimeVisitSession(input: {
-	env: Env
-	userId: OwnerId
-	packageId: string
-	session: PackageRealtimeEndVisitPayload
-}) {
-	const response = await getPackageRealtimeStub(input).fetch(
-		new Request('https://package-realtime.invalid/session/end-visit', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({
-				stableUserId: input.session.stableUserId,
-				issuedAt: input.session.issuedAt,
-				expiresAt: input.session.expiresAt,
-			} satisfies PackageRealtimeEndVisitPayload),
-		}),
-	)
-	return (await response.json()) as { closed: number }
-}
+export const endPackageRealtimeVisitSession = Effect.fnUntraced(
+	function* (input: {
+		env: Env
+		userId: OwnerId
+		packageId: string
+		session: PackageRealtimeEndVisitPayload
+	}) {
+		const response = yield* durableObject('package_realtime.end_visit', () =>
+			getPackageRealtimeStub(input).fetch(
+				new Request('https://package-realtime.invalid/session/end-visit', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({
+						stableUserId: input.session.stableUserId,
+						issuedAt: input.session.issuedAt,
+						expiresAt: input.session.expiresAt,
+					} satisfies PackageRealtimeEndVisitPayload),
+				}),
+			),
+		)
+		return (yield* durableObject('package_realtime.end_visit_json', () =>
+			response.json(),
+		)) as { closed: number }
+	},
+)
 
 export function packageRealtimeSessionRpc(input: {
 	env: Env
@@ -1875,7 +2057,7 @@ export function packageRealtimeSessionRpc(input: {
 	}
 	const stub = getPackageRealtimeStub(input)
 	return {
-		async connect(
+		connect: Effect.fnUntraced(function* (
 			request: Request,
 			facet?: string | null,
 			options?: PackageRealtimeConnectOptions,
@@ -1891,107 +2073,129 @@ export function packageRealtimeSessionRpc(input: {
 				},
 			}
 			// Plain-object headers survive Sentry's Fetcher instrumentation merge.
-			return await stub.fetch(request.url, {
-				headers: {
-					Upgrade: 'websocket',
-					[packageRealtimeConnectHeaderName]: encodeURIComponent(
-						JSON.stringify(payload),
-					),
-				},
-			})
-		},
-		async emit(
-			sessionId: string,
-			data: unknown,
-		): Promise<PackageRealtimeEmitResult> {
-			const response = await stub.fetch(
-				new Request('https://package-realtime.invalid/session/emit', {
-					method: 'POST',
+			return yield* durableObject('package_realtime.rpc_fetch', () =>
+				stub.fetch(request.url, {
 					headers: {
-						'Content-Type': 'application/json',
+						Upgrade: 'websocket',
+						[packageRealtimeConnectHeaderName]: encodeURIComponent(
+							JSON.stringify(payload),
+						),
 					},
-					body: JSON.stringify({
-						binding,
-						sessionId,
-						data,
-					} satisfies PackageRealtimeEmitPayload),
 				}),
 			)
-			return (await response.json()) as PackageRealtimeEmitResult
-		},
-		async broadcast(input2: {
+		}),
+		emit: Effect.fnUntraced(function* (
+			sessionId: string,
+			data: unknown,
+		): Effect.fn.Return<PackageRealtimeEmitResult, unknown> {
+			const response = yield* durableObject('package_realtime.rpc_fetch', () =>
+				stub.fetch(
+					new Request('https://package-realtime.invalid/session/emit', {
+						method: 'POST',
+						headers: {
+							'Content-Type': 'application/json',
+						},
+						body: JSON.stringify({
+							binding,
+							sessionId,
+							data,
+						} satisfies PackageRealtimeEmitPayload),
+					}),
+				),
+			)
+			return (yield* durableObject('package_realtime.rpc_json', () =>
+				response.json(),
+			)) as PackageRealtimeEmitResult
+		}),
+		broadcast: Effect.fnUntraced(function* (input2: {
 			data: unknown
 			topic?: string | null
 			facet?: string | null
-		}): Promise<PackageRealtimeBroadcastResult> {
-			const response = await stub.fetch(
-				new Request('https://package-realtime.invalid/session/broadcast', {
-					method: 'POST',
-					headers: {
-						'Content-Type': 'application/json',
-					},
-					body: JSON.stringify({
-						binding,
-						data: input2.data,
-						topic: input2.topic,
-						facet: input2.facet,
-					} satisfies PackageRealtimeBroadcastPayload),
-				}),
+		}): Effect.fn.Return<PackageRealtimeBroadcastResult, unknown> {
+			const response = yield* durableObject('package_realtime.rpc_fetch', () =>
+				stub.fetch(
+					new Request('https://package-realtime.invalid/session/broadcast', {
+						method: 'POST',
+						headers: {
+							'Content-Type': 'application/json',
+						},
+						body: JSON.stringify({
+							binding,
+							data: input2.data,
+							topic: input2.topic,
+							facet: input2.facet,
+						} satisfies PackageRealtimeBroadcastPayload),
+					}),
+				),
 			)
-			return (await response.json()) as PackageRealtimeBroadcastResult
-		},
-		async listSessions(input2?: {
+			return (yield* durableObject('package_realtime.rpc_json', () =>
+				response.json(),
+			)) as PackageRealtimeBroadcastResult
+		}),
+		listSessions: Effect.fnUntraced(function* (input2?: {
 			topic?: string | null
 			facet?: string | null
-		}): Promise<PackageRealtimeListResult> {
-			const response = await stub.fetch(
-				new Request('https://package-realtime.invalid/session/sessions', {
-					method: 'POST',
-					headers: {
-						'Content-Type': 'application/json',
-					},
-					body: JSON.stringify({
-						binding,
-						topic: input2?.topic,
-						facet: input2?.facet,
-					} satisfies PackageRealtimeListPayload),
-				}),
+		}): Effect.fn.Return<PackageRealtimeListResult, unknown> {
+			const response = yield* durableObject('package_realtime.rpc_fetch', () =>
+				stub.fetch(
+					new Request('https://package-realtime.invalid/session/sessions', {
+						method: 'POST',
+						headers: {
+							'Content-Type': 'application/json',
+						},
+						body: JSON.stringify({
+							binding,
+							topic: input2?.topic,
+							facet: input2?.facet,
+						} satisfies PackageRealtimeListPayload),
+					}),
+				),
 			)
-			return (await response.json()) as PackageRealtimeListResult
-		},
-		async disconnect(
+			return (yield* durableObject('package_realtime.rpc_json', () =>
+				response.json(),
+			)) as PackageRealtimeListResult
+		}),
+		disconnect: Effect.fnUntraced(function* (
 			sessionId: string,
 			input2?: { code?: number; reason?: string },
 		) {
-			const response = await stub.fetch(
-				new Request('https://package-realtime.invalid/session/disconnect', {
-					method: 'POST',
-					headers: {
-						'Content-Type': 'application/json',
-					},
-					body: JSON.stringify({
-						binding,
-						sessionId,
-						code: input2?.code,
-						reason: input2?.reason,
+			const response = yield* durableObject('package_realtime.rpc_fetch', () =>
+				stub.fetch(
+					new Request('https://package-realtime.invalid/session/disconnect', {
+						method: 'POST',
+						headers: {
+							'Content-Type': 'application/json',
+						},
+						body: JSON.stringify({
+							binding,
+							sessionId,
+							code: input2?.code,
+							reason: input2?.reason,
+						}),
 					}),
-				}),
+				),
 			)
-			return await response.json()
-		},
-		async purge() {
-			const response = await stub.fetch(
-				new Request('https://package-realtime.invalid/session/purge', {
-					method: 'POST',
-					headers: {
-						'Content-Type': 'application/json',
-					},
-					body: JSON.stringify({
-						binding,
+			return yield* durableObject('package_realtime.rpc_json', () =>
+				response.json(),
+			)
+		}),
+		purge: Effect.fnUntraced(function* () {
+			const response = yield* durableObject('package_realtime.rpc_fetch', () =>
+				stub.fetch(
+					new Request('https://package-realtime.invalid/session/purge', {
+						method: 'POST',
+						headers: {
+							'Content-Type': 'application/json',
+						},
+						body: JSON.stringify({
+							binding,
+						}),
 					}),
-				}),
+				),
 			)
-			return (await response.json()) as { ok: true }
-		},
+			return (yield* durableObject('package_realtime.rpc_json', () =>
+				response.json(),
+			)) as { ok: true }
+		}),
 	}
 }

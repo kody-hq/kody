@@ -1,3 +1,8 @@
+import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import { d1, outbound } from '@kody-internal/shared/effect/outbound.ts'
+
 export const packageAppRateLimitBounds = {
 	limitMin: 1,
 	limitMax: 1_000_000,
@@ -6,25 +11,26 @@ export const packageAppRateLimitBounds = {
 	keyMaxLength: 256,
 } as const
 
-async function hashKey(key: string) {
-	const digest = await crypto.subtle.digest(
-		'SHA-256',
-		new TextEncoder().encode(key),
+const hashKey = Effect.fnUntraced(function* (key: string) {
+	const digest = yield* outbound(
+		'crypto.package_app_rate_limit_key_digest',
+		() => crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)),
+		{ timeout: Duration.seconds(30) },
 	)
 	return [...new Uint8Array(digest)]
 		.map((byte) => byte.toString(16).padStart(2, '0'))
 		.join('')
-}
+})
 
-export async function packageAppRateLimitStorageKey(
-	packageId: string,
-	key: string,
-	windowSeconds: number,
-) {
-	return `${packageId}:${windowSeconds}:${await hashKey(key)}`
-}
+export const packageAppRateLimitStorageKey = Effect.fn(
+	'package-app-rate-limit.packageAppRateLimitStorageKey',
+)(function* (packageId: string, key: string, windowSeconds: number) {
+	return `${packageId}:${windowSeconds}:${yield* hashKey(key)}`
+})
 
-export async function checkPackageAppRateLimit(input: {
+export const checkPackageAppRateLimit = Effect.fn(
+	'package-app-rate-limit.checkPackageAppRateLimit',
+)(function* (input: {
 	db: D1Database
 	packageId: string
 	key: unknown
@@ -43,20 +49,25 @@ export async function checkPackageAppRateLimit(input: {
 			packageAppRateLimitBounds.windowSecondsMin ||
 		(input.windowSeconds as number) > packageAppRateLimitBounds.windowSecondsMax
 	) {
-		throw new Error('appRateLimit received invalid arguments.')
+		return yield* Effect.fail(
+			new Error('appRateLimit received invalid arguments.'),
+		)
 	}
-	const storageKey = await packageAppRateLimitStorageKey(
+	const storageKey = yield* packageAppRateLimitStorageKey(
 		input.packageId,
 		input.key,
 		input.windowSeconds as number,
 	)
 	const windowSeconds = input.windowSeconds as number
-	const now = Math.floor((input.nowMilliseconds ?? Date.now()) / 1000)
+	const now = Math.floor(
+		(input.nowMilliseconds ?? (yield* Clock.currentTimeMillis)) / 1000,
+	)
 	const windowStart = Math.floor(now / windowSeconds) * windowSeconds
 	const resetAt = new Date((windowStart + windowSeconds) * 1000).toISOString()
-	const row = await input.db
-		.prepare(
-			`INSERT INTO package_app_rate_limits (bucket_key, window_start, count)
+	const row = yield* d1('package_app_rate_limit.increment', () =>
+		input.db
+			.prepare(
+				`INSERT INTO package_app_rate_limits (bucket_key, window_start, count)
 			 VALUES (?, ?, 1)
 			 ON CONFLICT (bucket_key) DO UPDATE SET
 			   count = CASE
@@ -66,9 +77,10 @@ export async function checkPackageAppRateLimit(input: {
 			   window_start = excluded.window_start
 			 WHERE window_start <> excluded.window_start OR count < ?
 			 RETURNING count`,
-		)
-		.bind(storageKey, windowStart, input.limit)
-		.first<{ count: number }>()
+			)
+			.bind(storageKey, windowStart, input.limit)
+			.first<{ count: number }>(),
+	)
 	const allowed = row !== null
 	const count = row?.count ?? (input.limit as number)
 	return {
@@ -79,4 +91,4 @@ export async function checkPackageAppRateLimit(input: {
 			? null
 			: Math.max(1, windowStart + windowSeconds - now),
 	}
-}
+})

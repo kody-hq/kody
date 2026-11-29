@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { WorkflowEvent, WorkflowStep } from 'cloudflare:workers'
 import { expect, test, vi } from 'vitest'
@@ -168,12 +169,14 @@ function createInline(
 	body: Record<string, unknown>,
 	userId = 'user-1',
 ) {
-	return createDynamicCallableWorkflow({
-		env,
-		userId: ownerIdFromStored(userId),
-		lineage: sessionRequestLineage(userId),
-		body: { code: inlineCode, ...body } as never,
-	})
+	return runEdge(
+		createDynamicCallableWorkflow({
+			env,
+			userId: ownerIdFromStored(userId),
+			lineage: sessionRequestLineage(userId),
+			body: { code: inlineCode, ...body } as never,
+		}),
+	)
 }
 
 const findRun = (id: string) =>
@@ -214,19 +217,21 @@ test('createDynamicCallableWorkflow verifies package ownership before queueing p
 	const env = createWorkflowEnv(binding)
 	const runAt = '2026-05-03T12:34:56.000Z'
 
-	const created = await createDynamicCallableWorkflow({
-		env,
-		userId: ownerIdFromStored('user-1'),
-		lineage: sessionRequestLineage('user-1'),
-		packageContext: null,
-		body: {
-			...packageBody,
-			exportName: './run-event',
-			runAt,
-			idempotencyKey: 'event-key',
-			params: { eventId: 'event-1' },
-		},
-	})
+	const created = await runEdge(
+		createDynamicCallableWorkflow({
+			env,
+			userId: ownerIdFromStored('user-1'),
+			lineage: sessionRequestLineage('user-1'),
+			packageContext: null,
+			body: {
+				...packageBody,
+				exportName: './run-event',
+				runAt,
+				idempotencyKey: 'event-key',
+				params: { eventId: 'event-1' },
+			},
+		}),
+	)
 	expect(created).toMatchObject({
 		source_type: 'package',
 		package_id: 'pkg-1',
@@ -245,22 +250,24 @@ test('createDynamicCallableWorkflow verifies package ownership before queueing p
 	})
 
 	await expect(
-		createDynamicCallableWorkflow({
-			env: createWorkflowEnv(
-				binding,
-				createWorkflowRunsDatabase({ savedPackage: null }),
-			),
-			userId: ownerIdFromStored('user-1'),
-			lineage: sessionRequestLineage('user-1'),
-			body: {
-				packageId: 'not-owned',
-				exportName: './run-event',
-				runAt,
-				// Distinct key: same-key replay is satisfied from the user-scoped
-				// RunLog projection before package ownership is resolved.
-				idempotencyKey: 'not-owned-key',
-			},
-		}),
+		runEdge(
+			createDynamicCallableWorkflow({
+				env: createWorkflowEnv(
+					binding,
+					createWorkflowRunsDatabase({ savedPackage: null }),
+				),
+				userId: ownerIdFromStored('user-1'),
+				lineage: sessionRequestLineage('user-1'),
+				body: {
+					packageId: 'not-owned',
+					exportName: './run-event',
+					runAt,
+					// Distinct key: same-key replay is satisfied from the user-scoped
+					// RunLog projection before package ownership is resolved.
+					idempotencyKey: 'not-owned-key',
+				},
+			}),
+		),
 	).rejects.toThrow(
 		'Package "not-owned" was not found or is not owned by the current user.',
 	)
@@ -284,18 +291,20 @@ test('createDynamicCallableWorkflow dedupes queued runs by user and idempotency 
 		idempotencyKey = 'idempotency-repro',
 		rerunOf?: string,
 	) =>
-		createDynamicCallableWorkflow({
-			env,
-			userId: ownerIdFromStored('user-1'),
-			lineage: sessionRequestLineage('user-1'),
-			rerunOf,
-			body: {
-				...packageBody,
-				runAt,
-				idempotencyKey,
-				params: { date: '2026-05-08', key: 'noop' },
-			},
-		})
+		runEdge(
+			createDynamicCallableWorkflow({
+				env,
+				userId: ownerIdFromStored('user-1'),
+				lineage: sessionRequestLineage('user-1'),
+				rerunOf,
+				body: {
+					...packageBody,
+					runAt,
+					idempotencyKey,
+					params: { date: '2026-05-08', key: 'noop' },
+				},
+			}),
+		)
 
 	const first = await packageRun('2026-05-08T19:30:00.000Z')
 	const replay = await packageRun('2026-05-08T19:31:00.000Z')
@@ -375,33 +384,35 @@ test('createDynamicCallableWorkflow dedupes queued runs by user and idempotency 
 	const perUserBinding = createStatefulWorkflowBinding()
 	const [userOne, userTwo] = await Promise.all(
 		['user-1', 'user-2'].map((userId) =>
-			createDynamicCallableWorkflow({
-				env: createWorkflowEnv(
-					perUserBinding,
-					createWorkflowRunsDatabase({
-						savedPackage: {
-							id: 'pkg-1',
-							user_id: userId,
-							name: 'Shade automation',
-							kody_id: 'shade-automation',
-							description: 'Shade automation package',
-							tags_json: '[]',
-							search_text: null,
-							source_id: 'source-1',
-							has_app: 0,
-							created_at: '2026-05-03T00:00:00.000Z',
-							updated_at: '2026-05-03T00:00:00.000Z',
-						},
-					}),
-				),
-				userId: ownerIdFromStored(userId),
-				lineage: sessionRequestLineage(userId),
-				body: {
-					...packageBody,
-					runAt: '2026-05-08T19:30:00.000Z',
-					idempotencyKey: 'shared-key',
-				},
-			}),
+			runEdge(
+				createDynamicCallableWorkflow({
+					env: createWorkflowEnv(
+						perUserBinding,
+						createWorkflowRunsDatabase({
+							savedPackage: {
+								id: 'pkg-1',
+								user_id: userId,
+								name: 'Shade automation',
+								kody_id: 'shade-automation',
+								description: 'Shade automation package',
+								tags_json: '[]',
+								search_text: null,
+								source_id: 'source-1',
+								has_app: 0,
+								created_at: '2026-05-03T00:00:00.000Z',
+								updated_at: '2026-05-03T00:00:00.000Z',
+							},
+						}),
+					),
+					userId: ownerIdFromStored(userId),
+					lineage: sessionRequestLineage(userId),
+					body: {
+						...packageBody,
+						runAt: '2026-05-08T19:30:00.000Z',
+						idempotencyKey: 'shared-key',
+					},
+				}),
+			),
 		),
 	)
 	expect(userOne!.id).not.toBe(userTwo!.id)
@@ -525,28 +536,34 @@ test('RunLog-only list, cancel, idempotency, and concurrency stay D1-free', asyn
 	await seed('dynwf-done', 'done-key', 'complete')
 	await seed('dynwf-idem', 'idem-key', 'complete')
 
-	const listed = await listWorkflowRunsForUser({
-		env,
-		userId: ownerIdFromStored('user-1'),
-		limit: 25,
-	})
+	const listed = await runEdge(
+		listWorkflowRunsForUser({
+			env,
+			userId: ownerIdFromStored('user-1'),
+			limit: 25,
+		}),
+	)
 	expect(listed.map((row) => row.id).sort()).toEqual(
 		[...activeIds, 'dynwf-done', 'dynwf-idem'].sort(),
 	)
 
-	const byId = await listWorkflowRunsForUser({
-		env,
-		userId: ownerIdFromStored('user-1'),
-		filter: { workflowId: 'dynwf-done' },
-	})
+	const byId = await runEdge(
+		listWorkflowRunsForUser({
+			env,
+			userId: ownerIdFromStored('user-1'),
+			filter: { workflowId: 'dynwf-done' },
+		}),
+	)
 	expect(byId.map((row) => row.id)).toEqual(['dynwf-done'])
 
-	const byStatus = await listWorkflowRunsForUser({
-		env,
-		userId: ownerIdFromStored('user-1'),
-		limit: 100,
-		filter: { status: 'complete' },
-	})
+	const byStatus = await runEdge(
+		listWorkflowRunsForUser({
+			env,
+			userId: ownerIdFromStored('user-1'),
+			limit: 100,
+			filter: { status: 'complete' },
+		}),
+	)
 	expect(byStatus.map((row) => row.id).sort()).toEqual(
 		['dynwf-done', 'dynwf-idem'].sort(),
 	)
@@ -562,11 +579,13 @@ test('RunLog-only list, cancel, idempotency, and concurrency stay D1-free', asyn
 	).rejects.toSatisfy((error: unknown) => isEntitlementLimitError(error))
 	expect(binding.create).not.toHaveBeenCalled()
 
-	const cancelled = await cancelWorkflowRunForUser({
-		env,
-		userId: ownerIdFromStored('user-1'),
-		workflowRunId: activeIds[0]!,
-	})
+	const cancelled = await runEdge(
+		cancelWorkflowRunForUser({
+			env,
+			userId: ownerIdFromStored('user-1'),
+			workflowRunId: activeIds[0]!,
+		}),
+	)
 	expect(cancelled).toMatchObject({
 		outcome: 'cancelled',
 		run: { id: activeIds[0], status: 'cancelled' },
@@ -596,19 +615,23 @@ test('listWorkflowRunsForUser refreshes before applying status filter', async ()
 		},
 	})
 
-	const complete = await listWorkflowRunsForUser({
-		env,
-		userId: ownerIdFromStored('user-1'),
-		filter: { status: 'complete' },
-	})
+	const complete = await runEdge(
+		listWorkflowRunsForUser({
+			env,
+			userId: ownerIdFromStored('user-1'),
+			filter: { status: 'complete' },
+		}),
+	)
 	expect(complete.map((row) => row.id)).toEqual(['dynwf-stale'])
 	expect(complete[0]?.status).toBe('complete')
 
-	const stillRunning = await listWorkflowRunsForUser({
-		env,
-		userId: ownerIdFromStored('user-1'),
-		filter: { status: 'running' },
-	})
+	const stillRunning = await runEdge(
+		listWorkflowRunsForUser({
+			env,
+			userId: ownerIdFromStored('user-1'),
+			filter: { status: 'running' },
+		}),
+	)
 	expect(stillRunning).toEqual([])
 })
 
@@ -642,16 +665,16 @@ test('getPackageRunForUser follows check and publish runs only, refreshed from t
 	await seed('dynwf-other', 'nightly-sync', 'errored')
 
 	await expect(
-		getPackageRunForUser({ env, userId, id: 'dynwf-stopped' }),
+		runEdge(getPackageRunForUser({ env, userId, id: 'dynwf-stopped' })),
 	).resolves.toMatchObject({ status: 'errored' })
 	await expect(
-		getPackageRunForUser({ env, userId, id: 'dynwf-creating' }),
+		runEdge(getPackageRunForUser({ env, userId, id: 'dynwf-creating' })),
 	).resolves.toMatchObject({ status: 'queued' })
 	await expect(
-		getPackageRunForUser({ env, userId, id: 'dynwf-other' }),
+		runEdge(getPackageRunForUser({ env, userId, id: 'dynwf-other' })),
 	).resolves.toBeNull()
 	await expect(
-		getPackageRunForUser({ env, userId, id: 'dynwf-missing' }),
+		runEdge(getPackageRunForUser({ env, userId, id: 'dynwf-missing' })),
 	).resolves.toBeNull()
 })
 
@@ -692,12 +715,14 @@ test('listWorkflowRunsForUser status filter keeps older exact matches beyond the
 		},
 	})
 
-	const complete = await listWorkflowRunsForUser({
-		env,
-		userId: ownerIdFromStored('user-1'),
-		limit: 3,
-		filter: { status: 'complete' },
-	})
+	const complete = await runEdge(
+		listWorkflowRunsForUser({
+			env,
+			userId: ownerIdFromStored('user-1'),
+			limit: 3,
+			filter: { status: 'complete' },
+		}),
+	)
 	expect(complete.map((row) => row.id)).toEqual(['dynwf-old-complete'])
 })
 
@@ -713,11 +738,13 @@ test('RunLog terminal stickiness blocks later active regression after cancel', a
 			}),
 		)
 		await withClock('2026-05-08T19:31:00.000Z', () =>
-			cancelWorkflowRunForUser({
-				env,
-				userId: ownerIdFromStored('user-1'),
-				workflowRunId: created.id,
-			}),
+			runEdge(
+				cancelWorkflowRunForUser({
+					env,
+					userId: ownerIdFromStored('user-1'),
+					workflowRunId: created.id,
+				}),
+			),
 		)
 		const cancelled = findRun(created.id)
 		const cancelledShape = {
@@ -845,13 +872,15 @@ test('createDynamicCallableWorkflow enforces concurrent workflow entitlements ac
 			}),
 		)
 	const planRun = (plan: string, idempotencyKey: string) =>
-		createDynamicCallableWorkflow({
-			env: planEnv(plan),
-			userId: ownerIdFromStored(userId),
-			lineage: sessionRequestLineage(userId),
-			userEmail: email,
-			body: { code: inlineCode, runAt, idempotencyKey },
-		})
+		runEdge(
+			createDynamicCallableWorkflow({
+				env: planEnv(plan),
+				userId: ownerIdFromStored(userId),
+				lineage: sessionRequestLineage(userId),
+				userEmail: email,
+				body: { code: inlineCode, runAt, idempotencyKey },
+			}),
+		)
 
 	runRecordMocks.resetProjections()
 	await seedActiveWorkflowProjections({ userId, count: proLimit })
@@ -900,18 +929,20 @@ test('DynamicCallableWorkflowBase records workflow_run usage on terminal transit
 			const binding = createStatefulWorkflowBinding()
 			const env = createWorkflowEnv(binding)
 			vi.setSystemTime(new Date('2026-05-03T12:34:00.000Z'))
-			const created = await createDynamicCallableWorkflow({
-				env,
-				userId: ownerIdFromStored('user-1'),
-				lineage: sessionRequestLineage('user-1'),
-				packageContext: null,
-				body: {
-					code,
-					runAt: '2026-05-03T12:34:56.000Z',
-					idempotencyKey: key,
-					params: { greeting: 'hello' },
-				},
-			})
+			const created = await runEdge(
+				createDynamicCallableWorkflow({
+					env,
+					userId: ownerIdFromStored('user-1'),
+					lineage: sessionRequestLineage('user-1'),
+					packageContext: null,
+					body: {
+						code,
+						runAt: '2026-05-03T12:34:56.000Z',
+						idempotencyKey: key,
+						params: { greeting: 'hello' },
+					},
+				}),
+			)
 			if (outcome === 'success') {
 				invocationMocks.runModuleWithRegistry.mockResolvedValueOnce({
 					result: { ok: true, p: { greeting: 'hello' } },
@@ -983,17 +1014,19 @@ test('workflow_run usage is recorded once across replays and never on failed ter
 	const binding = createStatefulWorkflowBinding()
 	const env = createWorkflowEnv(binding)
 	const queueInline = async (idempotencyKey: string) => {
-		const created = await createDynamicCallableWorkflow({
-			env,
-			userId: ownerIdFromStored('user-1'),
-			lineage: sessionRequestLineage('user-1'),
-			packageContext: null,
-			body: {
-				code: 'export default async function main(){ return { ok: true }; }',
-				runAt: '2026-05-03T12:34:56.000Z',
-				idempotencyKey,
-			},
-		})
+		const created = await runEdge(
+			createDynamicCallableWorkflow({
+				env,
+				userId: ownerIdFromStored('user-1'),
+				lineage: sessionRequestLineage('user-1'),
+				packageContext: null,
+				body: {
+					code: 'export default async function main(){ return { ok: true }; }',
+					runAt: '2026-05-03T12:34:56.000Z',
+					idempotencyKey,
+				},
+			}),
+		)
 		return { created, event: queuedPayload(binding, created.id) }
 	}
 	invocationMocks.runModuleWithRegistry.mockResolvedValue({
@@ -1054,18 +1087,20 @@ const syntheticPublishContext = {
 const syntheticPublishCommit = 'a'.repeat(40)
 
 function createPublishRun(env: Env, idempotencyKey: string, code = inlineCode) {
-	return createDynamicCallableWorkflow({
-		env,
-		userId: ownerIdFromStored('user-1'),
-		lineage: sessionRequestLineage('user-1'),
-		packageContext: syntheticPublishContext,
-		enqueuedCommit: syntheticPublishCommit,
-		body: {
-			workflowName: 'packagePublishExternalPush',
-			idempotencyKey,
-			code,
-		},
-	})
+	return runEdge(
+		createDynamicCallableWorkflow({
+			env,
+			userId: ownerIdFromStored('user-1'),
+			lineage: sessionRequestLineage('user-1'),
+			packageContext: syntheticPublishContext,
+			enqueuedCommit: syntheticPublishCommit,
+			body: {
+				workflowName: 'packagePublishExternalPush',
+				idempotencyKey,
+				code,
+			},
+		}),
+	)
 }
 
 test('package-launched inline runs record package and commit provenance at enqueue', async () => {
@@ -1082,11 +1117,13 @@ test('package-launched inline runs record package and commit provenance at enque
 		sourceRevision: null,
 	})
 
-	const byPackage = await listWorkflowRunsForUser({
-		env,
-		userId: ownerIdFromStored('user-1'),
-		filter: { packageId: syntheticPublishContext.packageId },
-	})
+	const byPackage = await runEdge(
+		listWorkflowRunsForUser({
+			env,
+			userId: ownerIdFromStored('user-1'),
+			filter: { packageId: syntheticPublishContext.packageId },
+		}),
+	)
 	expect(byPackage.map((row) => row.id)).toEqual([created.id])
 	expect(byPackage[0]).toMatchObject({
 		packageId: syntheticPublishContext.packageId,
@@ -1139,13 +1176,15 @@ test('listWorkflowRunPageForUser pages past one page with next_cursor', async ()
 		let pages = 0
 		do {
 			const page: Awaited<ReturnType<typeof listWorkflowRunPageForUser>> =
-				await listWorkflowRunPageForUser({
-					env,
-					userId: ownerIdFromStored('user-1'),
-					limit: 2,
-					cursor,
-					filter,
-				})
+				await runEdge(
+					listWorkflowRunPageForUser({
+						env,
+						userId: ownerIdFromStored('user-1'),
+						limit: 2,
+						cursor,
+						filter,
+					}),
+				)
 			seen.push(...page.workflows.map((row) => row.id))
 			cursor = page.nextCursor
 			pages += 1

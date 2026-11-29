@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { env } from 'cloudflare:test'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -89,13 +90,15 @@ test('the usage check leaves the critical path: 0 blocking D1 statements while c
 	resetIsolateState()
 	counting.reset()
 	const deferred: Array<Promise<unknown>> = []
-	await gatePackageAppUsage({
-		env,
-		ownerId: within.ownerId,
-		actorId: within.ownerId,
-		check,
-		waitUntil: (promise) => deferred.push(promise),
-	})
+	await runEdge(
+		gatePackageAppUsage({
+			env,
+			ownerId: within.ownerId,
+			actorId: within.ownerId,
+			check,
+			waitUntil: (promise) => deferred.push(promise),
+		}),
+	)
 	const closedBlockingStatements = counting.statements.length
 	await Promise.all(deferred)
 	expect(closedBlockingStatements).toBe(0)
@@ -121,14 +124,16 @@ test('past the include: the first request is served, then the breaker refuses fr
 	const check = usageCheck({ db: counting.db, ...past })
 	const deferred: Array<Promise<unknown>> = []
 	const gate = (at: number) =>
-		gatePackageAppUsage({
-			env,
-			ownerId: past.ownerId,
-			actorId: past.ownerId,
-			check,
-			waitUntil: (promise) => deferred.push(promise),
-			now: at,
-		})
+		runEdge(
+			gatePackageAppUsage({
+				env,
+				ownerId: past.ownerId,
+				actorId: past.ownerId,
+				check,
+				waitUntil: (promise) => deferred.push(promise),
+				now: at,
+			}),
+		)
 	const start = Date.now()
 
 	await expect(gate(start)).resolves.toBeUndefined()

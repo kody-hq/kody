@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test } from 'vitest'
 import {
 	moduleSourceHasInlinedKodyRuntime,
@@ -64,11 +65,13 @@ export async function searchMessages() { return typeof createAuthenticatedFetch 
 test('rewriteInlinedLocalExecuteBundleSource replaces inlined ALS runtime with shim factories', async () => {
 	const modulePath =
 		'.__kody_packages__/@kentcdodds/dropbox/.__published_bundle__/2e2f736d6f6b652d74657374/bundle.js'
-	const result = await rewriteInlinedLocalExecuteBundleSource({
-		modulePath,
-		source: inlinedDropboxStyleBundle(),
-		primaryRuntimePath: runtimeModulePath,
-	})
+	const result = await runEdge(
+		rewriteInlinedLocalExecuteBundleSource({
+			modulePath,
+			source: inlinedDropboxStyleBundle(),
+			primaryRuntimePath: runtimeModulePath,
+		}),
+	)
 	expect(result.rewritten).toBe(true)
 	expect(result.packageId).toBe(packageId)
 	expect(result.source).toContain('__kodyCreatePackageBoundAuthenticatedFetch')
@@ -126,11 +129,13 @@ export async function main() {
   return parse(typeof fetchFn);
 }
 `
-	const result = await rewriteInlinedLocalExecuteBundleSource({
-		modulePath: 'bundle.js',
-		source,
-		primaryRuntimePath: runtimeModulePath,
-	})
+	const result = await runEdge(
+		rewriteInlinedLocalExecuteBundleSource({
+			modulePath: 'bundle.js',
+			source,
+			primaryRuntimePath: runtimeModulePath,
+		}),
+	)
 	expect(result.rewritten).toBe(true)
 	expect(result.source).toContain('// virtual:.__kody_root__/src/helper.ts')
 	expect(result.source).toContain('function parse(value)')
@@ -164,9 +169,10 @@ test('rewrite skips canonical aliases that collide with author bindings', async 
 		},
 	]
 	for (const { author, kept } of collisions) {
-		const result = await rewriteInlinedLocalExecuteBundleSource({
-			modulePath: 'bundle.js',
-			source: `// virtual:.__kody_virtual__/runtime.js
+		const result = await runEdge(
+			rewriteInlinedLocalExecuteBundleSource({
+				modulePath: 'bundle.js',
+				source: `// virtual:.__kody_virtual__/runtime.js
 var createAuthenticatedFetch = __kodyOptionalRuntimeFunctionExport("createAuthenticatedFetch");
 
 // virtual:.__kody_virtual__/package-runtime/abc.js
@@ -179,8 +185,9 @@ export async function main() {
   return [typeof createAuthenticatedFetch, typeof packageStorage2, packageStorage];
 }
 `,
-			primaryRuntimePath: runtimeModulePath,
-		})
+				primaryRuntimePath: runtimeModulePath,
+			}),
+		)
 		expect(result.rewritten).toBe(true)
 		expect(result.source).not.toContain('var packageStorage = packageStorage2;')
 		expect(result.source).toContain(kept)
@@ -207,11 +214,13 @@ export async function main() {
   return [typeof packageStorage2, typeof packageStorage3, typeof packageSecrets2, typeof packageSecrets3];
 }
 `
-	const result = await rewriteInlinedLocalExecuteBundleSource({
-		modulePath: 'bundle.js',
-		source,
-		primaryRuntimePath: runtimeModulePath,
-	})
+	const result = await runEdge(
+		rewriteInlinedLocalExecuteBundleSource({
+			modulePath: 'bundle.js',
+			source,
+			primaryRuntimePath: runtimeModulePath,
+		}),
+	)
 	expect(result.rewritten).toBe(true)
 	expect(result.packageId).toBe(packageId)
 	expect(result.source).toContain(
@@ -251,11 +260,13 @@ var createAuthenticatedFetch2 = __kodyOptionalRuntimeFunctionExport("createAuthe
 // virtual:.__kody_root__/src/entry.ts
 export default async function main() { return 1 }
 `
-	const result = await rewriteInlinedLocalExecuteBundleSource({
-		modulePath: 'bundle.js',
-		source,
-		primaryRuntimePath: runtimeModulePath,
-	})
+	const result = await runEdge(
+		rewriteInlinedLocalExecuteBundleSource({
+			modulePath: 'bundle.js',
+			source,
+			primaryRuntimePath: runtimeModulePath,
+		}),
+	)
 	expect(result.rewritten).toBe(true)
 	expect(result.source).toContain('// virtual:.__kody_root__/src/entry.ts')
 	expect(result.source).not.toContain('__kodyOptionalRuntimeFunctionExport')
@@ -269,12 +280,14 @@ export default async function main() { return 1 }
 test('rewriteInlinedLocalExecuteBundleSource leaves external-import bundles alone', async () => {
 	const source = `import { createAuthenticatedFetch } from "./.__kody_virtual__/runtime.js"
 export async function searchMessages() { return typeof createAuthenticatedFetch }`
-	const result = await rewriteInlinedLocalExecuteBundleSource({
-		modulePath:
-			'.__kody_packages__/@kentcdodds/google/.__published_bundle__/2e2f63616c656e646172/bundle.js',
-		source,
-		primaryRuntimePath: runtimeModulePath,
-	})
+	const result = await runEdge(
+		rewriteInlinedLocalExecuteBundleSource({
+			modulePath:
+				'.__kody_packages__/@kentcdodds/google/.__published_bundle__/2e2f63616c656e646172/bundle.js',
+			source,
+			primaryRuntimePath: runtimeModulePath,
+		}),
+	)
 	expect(result).toEqual({ source, rewritten: false, packageId: null })
 })
 
@@ -301,12 +314,14 @@ export async function main() {
   return [typeof kody, typeof createAuthenticatedFetch, typeof email];
 }
 `
-	const result = await rewriteInlinedLocalExecuteBundleSource({
-		modulePath:
-			'.__kody_packages__/@kentcdodds/kodykoala-activity/.__published_bundle__/2e2f7265636f6e63696c652d61637469766974792d6d6973736573/bundle.js',
-		source,
-		primaryRuntimePath: runtimeModulePath,
-	})
+	const result = await runEdge(
+		rewriteInlinedLocalExecuteBundleSource({
+			modulePath:
+				'.__kody_packages__/@kentcdodds/kodykoala-activity/.__published_bundle__/2e2f7265636f6e63696c652d61637469766974792d6d6973736573/bundle.js',
+			source,
+			primaryRuntimePath: runtimeModulePath,
+		}),
+	)
 	expect(result.rewritten).toBe(true)
 	expect(result.source).toContain(
 		`import { kody, createAuthenticatedFetch, secretHeaders, oauthClientCredentials, packageContext, email, workflows, packages, events } from ${JSON.stringify(nestedRuntime)}`,
@@ -357,11 +372,13 @@ export async function main() {
   return typeof kody.metaGetCurrentUser;
 }
 `
-	const result = await rewriteInlinedLocalExecuteBundleSource({
-		modulePath: 'bundle.js',
-		source,
-		primaryRuntimePath: runtimeModulePath,
-	})
+	const result = await runEdge(
+		rewriteInlinedLocalExecuteBundleSource({
+			modulePath: 'bundle.js',
+			source,
+			primaryRuntimePath: runtimeModulePath,
+		}),
+	)
 	expect(result.rewritten).toBe(true)
 	expect(result.packageId).toBe(packageId)
 	expect(result.source).toContain(
@@ -427,12 +444,14 @@ export async function main() {
   return [typeof kody, typeof packageStorage5, await readPaused(), readHostedUrl()];
 }
 `
-	const result = await rewriteInlinedLocalExecuteBundleSource({
-		modulePath:
-			'.__kody_packages__/@kentcdodds/kodykoala-activity/.__published_bundle__/2e2f7265636f6e63696c652d61637469766974792d6d6973736573/bundle.js',
-		source,
-		primaryRuntimePath: runtimeModulePath,
-	})
+	const result = await runEdge(
+		rewriteInlinedLocalExecuteBundleSource({
+			modulePath:
+				'.__kody_packages__/@kentcdodds/kodykoala-activity/.__published_bundle__/2e2f7265636f6e63696c652d61637469766974792d6d6973736573/bundle.js',
+			source,
+			primaryRuntimePath: runtimeModulePath,
+		}),
+	)
 	expect(result.rewritten).toBe(true)
 	expect(result.packageId).toBe(packageId)
 	expect(result.source).toContain(
@@ -493,12 +512,14 @@ export function main() {
   return typeof packageContext6?.hostedUrl === "string" ? packageContext6.hostedUrl : null;
 }
 `
-	const result = await rewriteInlinedLocalExecuteBundleSource({
-		modulePath:
-			'.__kody_packages__/@kentcdodds/demo/.__published_bundle__/2e2f737461747573/bundle.js',
-		source,
-		primaryRuntimePath: runtimeModulePath,
-	})
+	const result = await runEdge(
+		rewriteInlinedLocalExecuteBundleSource({
+			modulePath:
+				'.__kody_packages__/@kentcdodds/demo/.__published_bundle__/2e2f737461747573/bundle.js',
+			source,
+			primaryRuntimePath: runtimeModulePath,
+		}),
+	)
 	expect(result.rewritten).toBe(true)
 	expect(result.source).toContain(
 		'var packageContext6 = __kodyShimPackageContext;',
@@ -536,12 +557,14 @@ export function main() {
   return typeof packageContext6?.hostedUrl === "string" ? packageContext6.hostedUrl : null;
 }
 `
-	const result = await rewriteInlinedLocalExecuteBundleSource({
-		modulePath:
-			'.__kody_packages__/@kentcdodds/kodykoala-activity/.__published_bundle__/2e2f61637469766974792d736d6f6b652d74657374/bundle.js',
-		source,
-		primaryRuntimePath: runtimeModulePath,
-	})
+	const result = await runEdge(
+		rewriteInlinedLocalExecuteBundleSource({
+			modulePath:
+				'.__kody_packages__/@kentcdodds/kodykoala-activity/.__published_bundle__/2e2f61637469766974792d736d6f6b652d74657374/bundle.js',
+			source,
+			primaryRuntimePath: runtimeModulePath,
+		}),
+	)
 	expect(result.rewritten).toBe(true)
 	expect(result.source).toContain(
 		'var packageContext6 = __kodyShimPackageContext;',
@@ -595,12 +618,14 @@ ${inlinedPreamble}
 // virtual:.__kody_root__/src/probe.ts
 ${author}
 `
-		const result = await rewriteInlinedLocalExecuteBundleSource({
-			modulePath:
-				'.__kody_packages__/@kentcdodds/demo/.__published_bundle__/2e2f70726f6265/bundle.js',
-			source,
-			primaryRuntimePath: runtimeModulePath,
-		})
+		const result = await runEdge(
+			rewriteInlinedLocalExecuteBundleSource({
+				modulePath:
+					'.__kody_packages__/@kentcdodds/demo/.__published_bundle__/2e2f70726f6265/bundle.js',
+				source,
+				primaryRuntimePath: runtimeModulePath,
+			}),
+		)
 		expect(result.rewritten).toBe(true)
 		expectProbe(result.source)
 		expect(
@@ -631,11 +656,13 @@ export default async function planDay() {
   await packageStorage3().set("config", await getForecast());
 }
 `
-	const result = await rewriteInlinedLocalExecuteBundleSource({
-		modulePath,
-		source,
-		primaryRuntimePath: runtimeModulePath,
-	})
+	const result = await runEdge(
+		rewriteInlinedLocalExecuteBundleSource({
+			modulePath,
+			source,
+			primaryRuntimePath: runtimeModulePath,
+		}),
+	)
 	expect(result.rewritten).toBe(true)
 	expect(result.packageId).toBe(packageId)
 	expect(result.source).toMatch(

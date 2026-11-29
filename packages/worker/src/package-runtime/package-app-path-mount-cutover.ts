@@ -1,3 +1,4 @@
+import * as DateTime from 'effect/DateTime'
 import { buildPackageAppRootOrigin } from '@kody-internal/shared/public-urls.ts'
 import type { PackageAppPath } from '#worker/package-runtime/package-app-serve.ts'
 
@@ -26,7 +27,7 @@ export function isPackageAppPathMountCutOver(input: {
 	if (!configured || !isoUtcTimestampPattern.test(configured)) return false
 	const cutoverAt = Date.parse(configured)
 	if (!Number.isFinite(cutoverAt)) return false
-	return (input.now ?? Date.now()) >= cutoverAt
+	return (input.now ?? DateTime.nowUnsafe().epochMilliseconds) >= cutoverAt
 }
 
 /**

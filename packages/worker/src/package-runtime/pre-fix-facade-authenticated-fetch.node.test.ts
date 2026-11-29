@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -203,7 +204,9 @@ async function readBack(input: {
 	const env = {
 		BUNDLE_ARTIFACTS_KV: { get: async () => stored },
 	} as unknown as Env
-	const artifact = await readPublishedBundleArtifact({ env, kvKey: 'k' })
+	const artifact = await runEdge(
+		readPublishedBundleArtifact({ env, kvKey: 'k' }),
+	)
 	if (!artifact) throw new Error('stored artifact was not usable')
 	return artifact
 }
@@ -343,12 +346,14 @@ test('a pre-fix mixed bundle that needs npm install is served bound', async () =
 	// Rebuilding would need an npm install, so load sites serve this bundle.
 	consoleWarn.mockImplementation(() => {})
 	expect(
-		await publishedArtifactNeedsPackageBindingRebuild({
-			artifact,
-			sourceFiles: {
-				'package.json': JSON.stringify({ dependencies: { 'date-fns': '4' } }),
-			},
-		}),
+		await runEdge(
+			publishedArtifactNeedsPackageBindingRebuild({
+				artifact,
+				sourceFiles: {
+					'package.json': JSON.stringify({ dependencies: { 'date-fns': '4' } }),
+				},
+			}),
+		),
 	).toBe(false)
 	expect(consoleWarn).toHaveBeenCalledWith(
 		expect.stringContaining('pre_binding_bundle_needs_republish'),

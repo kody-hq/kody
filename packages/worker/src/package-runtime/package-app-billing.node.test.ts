@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
 	personIdFromStored,
@@ -89,35 +90,41 @@ test('resolvePackageAppBilling looks up the personal org only for an outside vis
 	}
 	const member = personalOrgDb(visitorOrgId)
 	expect(
-		await resolvePackageAppBilling({
-			db: member.db,
-			ownerId,
-			visitor: { ...visitor, role: 'member' },
-			internetVisible: false,
-		}),
+		await runEdge(
+			resolvePackageAppBilling({
+				db: member.db,
+				ownerId,
+				visitor: { ...visitor, role: 'member' },
+				internetVisible: false,
+			}),
+		),
 	).toBeNull()
 	expect(member.queries).toHaveLength(0)
 
 	const outsider = personalOrgDb(visitorOrgId)
 	expect(
-		await resolvePackageAppBilling({
-			db: outsider.db,
-			ownerId,
-			visitor: { ...visitor, role: null },
-			internetVisible: false,
-		}),
+		await runEdge(
+			resolvePackageAppBilling({
+				db: outsider.db,
+				ownerId,
+				visitor: { ...visitor, role: null },
+				internetVisible: false,
+			}),
+		),
 	).toEqual({ orgId: visitorOrgId })
 	expect(outsider.queries).toHaveLength(1)
 
 	consoleWarn.mockImplementation(() => {})
 	const failing = personalOrgDb(new Error('d1 unavailable'))
 	expect(
-		await resolvePackageAppBilling({
-			db: failing.db,
-			ownerId,
-			visitor: { ...visitor, role: null },
-			internetVisible: false,
-		}),
+		await runEdge(
+			resolvePackageAppBilling({
+				db: failing.db,
+				ownerId,
+				visitor: { ...visitor, role: null },
+				internetVisible: false,
+			}),
+		),
 	).toBeNull()
 	expect(consoleWarn).toHaveBeenCalledWith(
 		'package-app-billing-personal-org-lookup-failed',

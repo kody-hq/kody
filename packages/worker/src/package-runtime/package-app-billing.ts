@@ -19,6 +19,8 @@ import type {
 } from '@kody-internal/shared/request-context.ts'
 import type { RuntimePackageAppVisitor } from '@kody-internal/shared/runtime-worker.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { loadOrgBindingForPerson } from '#worker/orgs/repo.ts'
 
 /** Pure decision: who is billed, given the visit's facts. */
@@ -41,29 +43,35 @@ export function decidePackageAppBilling(input: {
  * in the owning org on an internal app pays the personal-org lookup. When it
  * fails, the publisher pays (today's behavior) and the request still serves.
  */
-export async function resolvePackageAppBilling(input: {
+export const resolvePackageAppBilling = Effect.fn(
+	'package-app-billing.resolvePackageAppBilling',
+)(function* (input: {
 	db: D1Database
 	ownerId: OwnerId
 	visitor: RuntimePackageAppVisitor | null
 	internetVisible: boolean
-}): Promise<RequestBilling | null> {
+}): Effect.fn.Return<RequestBilling | null> {
 	const { visitor } = input
 	if (!visitor || visitor.role !== null || input.internetVisible) return null
-	let visitorPersonalOrgId: OwnerId | null = null
-	try {
-		visitorPersonalOrgId = (
-			await loadOrgBindingForPerson(input.db, visitor.userId)
-		).org.id
-	} catch (error) {
-		console.warn('package-app-billing-personal-org-lookup-failed', error)
-	}
+	const visitorPersonalOrgId: OwnerId | null = yield* legacy(
+		'loadOrgBindingForPerson',
+		() => loadOrgBindingForPerson(input.db, visitor.userId),
+	).pipe(
+		Effect.map((binding): OwnerId | null => binding.org.id),
+		Effect.catch((error) =>
+			Effect.sync(() => {
+				console.warn('package-app-billing-personal-org-lookup-failed', error)
+				return null
+			}),
+		),
+	)
 	return decidePackageAppBilling({
 		ownerId: input.ownerId,
 		visitor,
 		internetVisible: input.internetVisible,
 		visitorPersonalOrgId,
 	})
-}
+})
 
 /** Stamp the billed org on a caller context's request, when there is one. */
 export function withRequestBilling<T extends Pick<McpCallerContext, 'request'>>(

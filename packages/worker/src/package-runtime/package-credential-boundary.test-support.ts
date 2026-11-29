@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	personIdFromStored,
 	ownerIdFromStored,
@@ -167,12 +168,14 @@ export async function publishForkedPackage(input: {
 		sourceId,
 		publishedCommit: `commit-${unique}`,
 	})
-	await persistPublishedSourceSnapshot({
-		env,
-		userId: input.userId,
-		source,
-		snapshot: { files: input.sourceFiles },
-	})
+	await runEdge(
+		persistPublishedSourceSnapshot({
+			env,
+			userId: input.userId,
+			source,
+			snapshot: { files: input.sourceFiles },
+		}),
+	)
 	for (const target of input.exports) {
 		const artifactBundle = await buildKodyImportableModuleBundle({
 			env,
@@ -182,18 +185,20 @@ export async function publishForkedPackage(input: {
 			entryPoint: target.entryPoint,
 			rootPackageId: packageId,
 		})
-		await persistPublishedBundleArtifact({
-			env,
-			userId: input.userId,
-			source,
-			kind: 'importable-module',
-			artifactName: target.artifactName,
-			entryPoint: target.entryPoint,
-			mainModule: artifactBundle.mainModule,
-			modules: artifactBundle.modules,
-			dependencies: artifactBundle.dependencies,
-			packageContext: { packageId, kodyId: input.kodyId, sourceId },
-		})
+		await runEdge(
+			persistPublishedBundleArtifact({
+				env,
+				userId: input.userId,
+				source,
+				kind: 'importable-module',
+				artifactName: target.artifactName,
+				entryPoint: target.entryPoint,
+				mainModule: artifactBundle.mainModule,
+				modules: artifactBundle.modules,
+				dependencies: artifactBundle.dependencies,
+				packageContext: { packageId, kodyId: input.kodyId, sourceId },
+			}),
+		)
 	}
 	await runSql(
 		`INSERT INTO community_forks (

@@ -1,3 +1,6 @@
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { parseModuleSource } from '#worker/module-source.ts'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import {
@@ -99,19 +102,17 @@ const packagesUnboundHelperNames = new Set(['packages'])
  * uses via `findUnboundRuntimeHelperAccess` — do not rewrite from the bare
  * TypeError text alone (unrelated `null.invoke` must stay unhinted).
  */
-export async function modulesContainUnboundPackagesInvokeAccess(
-	modules: WorkerLoaderModules,
-) {
+export const modulesContainUnboundPackagesInvokeAccess = Effect.fn(
+	'unbound-runtime-helpers.modulesContainUnboundPackagesInvokeAccess',
+)(function* (modules: WorkerLoaderModules) {
 	return (
-		(
-			await findUnboundRuntimeHelperAccess({
-				errorMessage: "Cannot read properties of null (reading 'invoke')",
-				modules,
-				unboundHelperNames: packagesUnboundHelperNames,
-			})
-		)?.helperName === 'packages'
+		(yield* findUnboundRuntimeHelperAccess({
+			errorMessage: "Cannot read properties of null (reading 'invoke')",
+			modules,
+			unboundHelperNames: packagesUnboundHelperNames,
+		}))?.helperName === 'packages'
 	)
-}
+})
 
 /**
  * Package-app workers always bind `packages: null` so leftover
@@ -121,14 +122,16 @@ export async function modulesContainUnboundPackagesInvokeAccess(
  * without making `packages` truthy. Requires module-graph evidence that the
  * access is the unbound `packages` helper (not any null `.invoke`).
  */
-export async function rewriteNullPackagesInvokeErrorMessage(input: {
+export const rewriteNullPackagesInvokeErrorMessage = Effect.fn(
+	'unbound-runtime-helpers.rewriteNullPackagesInvokeErrorMessage',
+)(function* (input: {
 	originalMessage: string
 	modules: WorkerLoaderModules
-}): Promise<string | null> {
+}): Effect.fn.Return<string | null, unknown> {
 	if (!nullPackagesInvokePropertyPattern.test(input.originalMessage)) {
 		return null
 	}
-	if (!(await modulesContainUnboundPackagesInvokeAccess(input.modules)))
+	if (!(yield* modulesContainUnboundPackagesInvokeAccess(input.modules)))
 		return null
 	const packagesNextStep = buildUnboundRuntimeHelperNextStep('packages')
 	if (input.originalMessage.includes(packagesNextStep)) return null
@@ -142,7 +145,7 @@ export async function rewriteNullPackagesInvokeErrorMessage(input: {
 				})
 	const separator = /[.!?]\s*$/.test(unboundHelper) ? ' ' : '. '
 	return `${unboundHelper}${separator}${packagesNextStep}`
-}
+})
 
 /**
  * Self-contained package-app host helpers that mirror
@@ -209,11 +212,13 @@ function enrichUnboundPackagesInvokeError(error) {
  * produced the error, or `null` when the error does not look like an
  * unbound-helper access (an ordinary user-code bug keeps its bare message).
  */
-export async function findUnboundRuntimeHelperAccess(input: {
+export const findUnboundRuntimeHelperAccess = Effect.fn(
+	'unbound-runtime-helpers.findUnboundRuntimeHelperAccess',
+)(function* (input: {
 	errorMessage: string
 	modules: WorkerLoaderModules
 	unboundHelperNames: ReadonlySet<string>
-}): Promise<UnboundRuntimeHelperAccess | null> {
+}): Effect.fn.Return<UnboundRuntimeHelperAccess | null, unknown> {
 	if (input.unboundHelperNames.size === 0) return null
 	const lateBoundExport = lateBoundUnavailableExportPattern.exec(
 		input.errorMessage,
@@ -231,7 +236,7 @@ export async function findUnboundRuntimeHelperAccess(input: {
 		: (notAFunctionErrorPattern.exec(input.errorMessage)?.[1] ?? null)
 	if (propertyName == null && calledExpression == null) return null
 	for (const source of iterateModuleSourceTexts(input.modules)) {
-		const bindings = await collectRuntimeImportBindings(source)
+		const bindings = yield* collectRuntimeImportBindings(source)
 		if (bindings.length === 0) continue
 		const match = propertyName
 			? findPropertyReadAccess({
@@ -248,7 +253,7 @@ export async function findUnboundRuntimeHelperAccess(input: {
 		if (match) return match
 	}
 	return null
-}
+})
 
 function findPropertyReadAccess(input: {
 	source: string
@@ -329,9 +334,9 @@ function escapeRegExp(value: string) {
 	return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-async function collectRuntimeImportBindings(
+const collectRuntimeImportBindings = Effect.fnUntraced(function* (
 	source: string,
-): Promise<Array<RuntimeImportBinding>> {
+): Effect.fn.Return<Array<RuntimeImportBinding>, unknown> {
 	if (
 		!source.includes('kody:runtime') &&
 		!source.includes('runtime.js') &&
@@ -339,12 +344,11 @@ async function collectRuntimeImportBindings(
 	) {
 		return []
 	}
-	let program: unknown
-	try {
-		program = await parseModuleSource(source)
-	} catch {
-		return []
-	}
+	const parsed = yield* legacy('parseModuleSource', () =>
+		parseModuleSource(source),
+	).pipe(Effect.option)
+	if (Option.isNone(parsed)) return []
+	const program: unknown = parsed.value
 	const bindings: Array<RuntimeImportBinding> = []
 	for (const node of readProgramBody(program)) {
 		collectInlinedRuntimeBindings(node, bindings)
@@ -382,7 +386,7 @@ async function collectRuntimeImportBindings(
 		}
 	}
 	return bindings
-}
+})
 
 const inlinedRuntimeExportFactoryNames = new Set([
 	'__kodyOptionalRuntimeObjectExport',

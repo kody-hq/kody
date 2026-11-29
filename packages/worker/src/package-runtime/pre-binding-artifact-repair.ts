@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import type { WorkerLoaderModules } from '#worker/worker-loader-types.ts'
 import { runtimeModulePath } from './module-graph-path-basics.ts'
 import { listMissingPublishedSourceInstalledDependencies } from './published-source-dependencies.ts'
@@ -227,79 +228,82 @@ export function publishedArtifactInlinesOtherPackages(
  * current, have no package context, inline other packages, or are browser
  * bundles (`app-client`) come back unchanged.
  */
-export async function repairPreBindingPublishedArtifact<
+export function repairPreBindingPublishedArtifact<
 	Artifact extends RepairableArtifact,
->(artifact: Artifact): Promise<Artifact> {
-	if (!isRepairableArtifactKind(artifact.kind)) return artifact
-	const ownPackageId = artifact.packageContext?.packageId?.trim()
-	if (!ownPackageId) return artifact
-	if (!isPreBindingPublishedArtifact(artifact)) return artifact
-	if (publishedArtifactInlinesOtherPackages(artifact)) return artifact
-	let modules: WorkerLoaderModules | null = null
-	for (const [modulePath, module] of Object.entries(artifact.modules)) {
-		if (isPlatformRuntimeModulePath(modulePath)) continue
-		const original = moduleSource(module)
-		if (original == null) continue
-		const collisions = await collectTopLevelFetchCollisionNames(original)
-		if (!collisions) {
-			// The module does not parse, so its top-level names are unknown and
-			// inserting bindings could shadow or break it.
-			warnUnrepairedModule({ artifact, modulePath, reason: 'parse-failed' })
-			continue
-		}
-		if (
-			collisions.has(repairFetchCreatorName) ||
-			collisions.has(repairKodyCreatorName)
-		) {
-			// The module already declares a name the repair would insert.
-			warnUnrepairedModule({
-				artifact,
-				modulePath,
-				reason: 'creator-name-collision',
-			})
-			continue
-		}
-		const { source, kodyLocalNames } = stripSharedKodyImports(original)
-		const bindFetch = freeFetchPattern.test(source) && !collisions.has('fetch')
-		if (!bindFetch && kodyLocalNames.length === 0) continue
-		const packageIdLiteral = JSON.stringify(ownPackageId)
-		const imported = [
-			bindFetch
-				? `__kodyCreatePackageBoundFetch as ${repairFetchCreatorName}`
-				: null,
-			kodyLocalNames.length > 0
-				? `__kodyCreatePackageBoundKody as ${repairKodyCreatorName}`
-				: null,
-		].filter(Boolean)
-		const lines = [
-			`import { ${imported.join(', ')} } from ${JSON.stringify(
-				runtimeSpecifierFrom(modulePath),
-			)};`,
-		]
-		if (bindFetch) {
-			lines.push(
-				`const fetch = ${repairFetchCreatorName}(${packageIdLiteral});`,
+>(artifact: Artifact): Effect.Effect<Artifact, unknown> {
+	return Effect.gen(function* () {
+		if (!isRepairableArtifactKind(artifact.kind)) return artifact
+		const ownPackageId = artifact.packageContext?.packageId?.trim()
+		if (!ownPackageId) return artifact
+		if (!isPreBindingPublishedArtifact(artifact)) return artifact
+		if (publishedArtifactInlinesOtherPackages(artifact)) return artifact
+		let modules: WorkerLoaderModules | null = null
+		for (const [modulePath, module] of Object.entries(artifact.modules)) {
+			if (isPlatformRuntimeModulePath(modulePath)) continue
+			const original = moduleSource(module)
+			if (original == null) continue
+			const collisions = yield* collectTopLevelFetchCollisionNames(original)
+			if (!collisions) {
+				// The module does not parse, so its top-level names are unknown and
+				// inserting bindings could shadow or break it.
+				warnUnrepairedModule({ artifact, modulePath, reason: 'parse-failed' })
+				continue
+			}
+			if (
+				collisions.has(repairFetchCreatorName) ||
+				collisions.has(repairKodyCreatorName)
+			) {
+				// The module already declares a name the repair would insert.
+				warnUnrepairedModule({
+					artifact,
+					modulePath,
+					reason: 'creator-name-collision',
+				})
+				continue
+			}
+			const { source, kodyLocalNames } = stripSharedKodyImports(original)
+			const bindFetch =
+				freeFetchPattern.test(source) && !collisions.has('fetch')
+			if (!bindFetch && kodyLocalNames.length === 0) continue
+			const packageIdLiteral = JSON.stringify(ownPackageId)
+			const imported = [
+				bindFetch
+					? `__kodyCreatePackageBoundFetch as ${repairFetchCreatorName}`
+					: null,
+				kodyLocalNames.length > 0
+					? `__kodyCreatePackageBoundKody as ${repairKodyCreatorName}`
+					: null,
+			].filter(Boolean)
+			const lines = [
+				`import { ${imported.join(', ')} } from ${JSON.stringify(
+					runtimeSpecifierFrom(modulePath),
+				)};`,
+			]
+			if (bindFetch) {
+				lines.push(
+					`const fetch = ${repairFetchCreatorName}(${packageIdLiteral});`,
+				)
+			}
+			for (const localName of kodyLocalNames) {
+				lines.push(
+					`const ${localName} = ${repairKodyCreatorName}(${packageIdLiteral});`,
+				)
+			}
+			modules ??= { ...artifact.modules }
+			modules[modulePath] = withModuleSource(
+				module,
+				`${lines.join('\n')}\n${source}`,
 			)
 		}
-		for (const localName of kodyLocalNames) {
-			lines.push(
-				`const ${localName} = ${repairKodyCreatorName}(${packageIdLiteral});`,
-			)
-		}
-		modules ??= { ...artifact.modules }
-		modules[modulePath] = withModuleSource(
-			module,
-			`${lines.join('\n')}\n${source}`,
-		)
-	}
-	if (!modules) return artifact
-	return { ...artifact, modules }
+		if (!modules) return artifact
+		return { ...artifact, modules }
+	})
 }
 
 const repairGlobalReadFetchName = '__kodyPreBindingGlobalReadFetch'
 const repairGlobalReadCreatorName = '__kodyPreBindingGlobalReadCreator'
 
-async function artifactReadsFetchThroughGlobalObject(
+const artifactReadsFetchThroughGlobalObject = Effect.fnUntraced(function* (
 	artifact: RepairableArtifact,
 ) {
 	for (const [modulePath, module] of Object.entries(artifact.modules)) {
@@ -308,10 +312,10 @@ async function artifactReadsFetchThroughGlobalObject(
 		if (source == null || !sourceMayReadFetchThroughGlobalObject(source)) {
 			continue
 		}
-		if (await sourceReadsFetchThroughGlobalObject(source)) return true
+		if (yield* sourceReadsFetchThroughGlobalObject(source)) return true
 	}
 	return false
-}
+})
 
 /**
  * Bind reads of `fetch` through the global object in a single-package bundle
@@ -322,55 +326,60 @@ async function artifactReadsFetchThroughGlobalObject(
  * packages are rebuilt from source instead
  * ({@link isUnrepairablePreBindingArtifact}).
  */
-export async function repairGlobalObjectFetchReadsInArtifact<
+export function repairGlobalObjectFetchReadsInArtifact<
 	Artifact extends RepairableArtifact,
->(artifact: Artifact): Promise<Artifact> {
-	if (!isRepairableArtifactKind(artifact.kind)) return artifact
-	if (artifact.packageBindingRewrite === packageBindingRewriteVersion) {
-		return artifact
-	}
-	const ownPackageId = artifact.packageContext?.packageId?.trim()
-	if (!ownPackageId) return artifact
-	if (publishedArtifactInlinesOtherPackages(artifact)) return artifact
-	let modules: WorkerLoaderModules | null = null
-	for (const [modulePath, module] of Object.entries(artifact.modules)) {
-		if (isPlatformRuntimeModulePath(modulePath)) continue
-		const original = moduleSource(module)
-		if (original == null || !sourceMayReadFetchThroughGlobalObject(original)) {
-			continue
+>(artifact: Artifact): Effect.Effect<Artifact, unknown> {
+	return Effect.gen(function* () {
+		if (!isRepairableArtifactKind(artifact.kind)) return artifact
+		if (artifact.packageBindingRewrite === packageBindingRewriteVersion) {
+			return artifact
 		}
-		const rewritten = await rewriteGlobalObjectFetchReads(
-			original,
-			repairGlobalReadFetchName,
-		)
-		if (rewritten === original) continue
-		const collisions = await collectTopLevelFetchCollisionNames(original)
-		if (
-			!collisions ||
-			collisions.has(repairGlobalReadFetchName) ||
-			collisions.has(repairGlobalReadCreatorName)
-		) {
-			warnUnrepairedModule({
-				artifact,
-				modulePath,
-				reason: collisions ? 'creator-name-collision' : 'parse-failed',
-			})
-			continue
+		const ownPackageId = artifact.packageContext?.packageId?.trim()
+		if (!ownPackageId) return artifact
+		if (publishedArtifactInlinesOtherPackages(artifact)) return artifact
+		let modules: WorkerLoaderModules | null = null
+		for (const [modulePath, module] of Object.entries(artifact.modules)) {
+			if (isPlatformRuntimeModulePath(modulePath)) continue
+			const original = moduleSource(module)
+			if (
+				original == null ||
+				!sourceMayReadFetchThroughGlobalObject(original)
+			) {
+				continue
+			}
+			const rewritten = yield* rewriteGlobalObjectFetchReads(
+				original,
+				repairGlobalReadFetchName,
+			)
+			if (rewritten === original) continue
+			const collisions = yield* collectTopLevelFetchCollisionNames(original)
+			if (
+				!collisions ||
+				collisions.has(repairGlobalReadFetchName) ||
+				collisions.has(repairGlobalReadCreatorName)
+			) {
+				warnUnrepairedModule({
+					artifact,
+					modulePath,
+					reason: collisions ? 'creator-name-collision' : 'parse-failed',
+				})
+				continue
+			}
+			modules ??= { ...artifact.modules }
+			modules[modulePath] = withModuleSource(
+				module,
+				[
+					`import { __kodyCreatePackageBoundFetch as ${repairGlobalReadCreatorName} } from ${JSON.stringify(
+						runtimeSpecifierFrom(modulePath),
+					)};`,
+					`const ${repairGlobalReadFetchName} = ${repairGlobalReadCreatorName}(${JSON.stringify(ownPackageId)});`,
+					rewritten,
+				].join('\n'),
+			)
 		}
-		modules ??= { ...artifact.modules }
-		modules[modulePath] = withModuleSource(
-			module,
-			[
-				`import { __kodyCreatePackageBoundFetch as ${repairGlobalReadCreatorName} } from ${JSON.stringify(
-					runtimeSpecifierFrom(modulePath),
-				)};`,
-				`const ${repairGlobalReadFetchName} = ${repairGlobalReadCreatorName}(${JSON.stringify(ownPackageId)});`,
-				rewritten,
-			].join('\n'),
-		)
-	}
-	if (!modules) return artifact
-	return { ...artifact, modules }
+		if (!modules) return artifact
+		return { ...artifact, modules }
+	})
 }
 
 /**
@@ -404,9 +413,9 @@ function artifactMentionsLexicalPackageBinding(artifact: RepairableArtifact) {
  *   free-fetch heuristic alone missed those, so same-commit publish and
  *   workflow export steps kept reusing the stale multi-package bundle.
  */
-export async function isUnrepairablePreBindingArtifact(
-	artifact: RepairableArtifact,
-) {
+export const isUnrepairablePreBindingArtifact = Effect.fn(
+	'pre-binding-artifact-repair.isUnrepairablePreBindingArtifact',
+)(function* (artifact: RepairableArtifact) {
 	if (!artifact.packageContext?.packageId) return false
 	if (!isRepairableArtifactKind(artifact.kind)) return false
 	if (!publishedArtifactInlinesOtherPackages(artifact)) return false
@@ -416,7 +425,7 @@ export async function isUnrepairablePreBindingArtifact(
 	// Built before global-object fetch reads were bound, and one of its
 	// modules still reaches fetch that way. The modules mix packages, so the
 	// read cannot be bound to one of them in place.
-	if (await artifactReadsFetchThroughGlobalObject(artifact)) return true
+	if (yield* artifactReadsFetchThroughGlobalObject(artifact)) return true
 	if (hasLexicalBindingMarker(artifact)) return false
 	// Post-fix, pre-marker builds already inlined lexical creators.
 	if (
@@ -426,7 +435,7 @@ export async function isUnrepairablePreBindingArtifact(
 		return false
 	}
 	return true
-}
+})
 
 /**
  * True when a load site holding the package's published source should
@@ -435,11 +444,13 @@ export async function isUnrepairablePreBindingArtifact(
  * the source can rebuild without installing npm dependencies. Bundles that
  * cannot rebuild keep serving and log `pre_binding_bundle_needs_republish`.
  */
-export async function publishedArtifactNeedsPackageBindingRebuild(input: {
+export const publishedArtifactNeedsPackageBindingRebuild = Effect.fn(
+	'pre-binding-artifact-repair.publishedArtifactNeedsPackageBindingRebuild',
+)(function* (input: {
 	artifact: RepairableArtifact
 	sourceFiles: Record<string, string>
 }) {
-	if (!(await isUnrepairablePreBindingArtifact(input.artifact))) return false
+	if (!(yield* isUnrepairablePreBindingArtifact(input.artifact))) return false
 	const missing = listMissingPublishedSourceInstalledDependencies(
 		input.sourceFiles,
 	)
@@ -454,7 +465,7 @@ export async function publishedArtifactNeedsPackageBindingRebuild(input: {
 		}),
 	)
 	return false
-}
+})
 
 /**
  * True when load sites holding `sourceFiles` refuse to serve this stored
@@ -464,17 +475,19 @@ export async function publishedArtifactNeedsPackageBindingRebuild(input: {
  * artifact. Publish repair uses this to treat such a bundle as not built.
  * Without source files it falls back to the shape check alone. Does not log.
  */
-export async function isPublishedArtifactRefusedByLoadSites(input: {
+export const isPublishedArtifactRefusedByLoadSites = Effect.fn(
+	'pre-binding-artifact-repair.isPublishedArtifactRefusedByLoadSites',
+)(function* (input: {
 	artifact: RepairableArtifact
 	sourceFiles?: Record<string, string> | null
 }) {
-	if (!(await isUnrepairablePreBindingArtifact(input.artifact))) return false
+	if (!(yield* isUnrepairablePreBindingArtifact(input.artifact))) return false
 	if (!input.sourceFiles) return true
 	return (
 		listMissingPublishedSourceInstalledDependencies(input.sourceFiles)
 			.length === 0
 	)
-}
+})
 
 /**
  * Errors a still-unbound pre-fix bundle produces when an inlined package's
@@ -500,10 +513,9 @@ export const preBindingRepublishHint =
  * bundle is current, is repairable in place, or the error is unrelated, so
  * ordinary failures keep their message unchanged.
  */
-export async function describePreBindingIdentityError(input: {
-	message: string
-	artifact: RepairableArtifact
-}) {
+export const describePreBindingIdentityError = Effect.fn(
+	'pre-binding-artifact-repair.describePreBindingIdentityError',
+)(function* (input: { message: string; artifact: RepairableArtifact }) {
 	if (input.message.includes(preBindingRepublishHint)) return null
 	if (
 		!unboundPackageIdentityErrorPatterns.some((pattern) =>
@@ -512,6 +524,6 @@ export async function describePreBindingIdentityError(input: {
 	) {
 		return null
 	}
-	if (!(await isUnrepairablePreBindingArtifact(input.artifact))) return null
+	if (!(yield* isUnrepairablePreBindingArtifact(input.artifact))) return null
 	return `${input.message} ${preBindingRepublishHint}`
-}
+})

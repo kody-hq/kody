@@ -1,3 +1,10 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Duration from 'effect/Duration'
+import * as Effect from 'effect/Effect'
+import * as Option from 'effect/Option'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1 } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Publish-time half of the package app profile (ADR 0104): the static scan
  * that may grant access, and the reconcile finalize runs before a version
@@ -71,22 +78,25 @@ export type PackageAppProfileScan =
  * at run time, an import that does not resolve, or a walk that runs out of
  * time makes it uncertain.
  */
-export async function scanPackageAppForProfile(input: {
+export const scanPackageAppForProfile = Effect.fn(
+	'package-app-profile-publish.scanPackageAppForProfile',
+)(function* (input: {
 	manifest: Pick<AuthoredPackageJson, 'kody' | 'name'>
 	sourceFiles: Record<string, string>
 	appPackageId: string
 	loadPackage: ClosurePackageLoader
 	budgetMs?: number
-}): Promise<PackageAppProfileScan> {
+}): Effect.fn.Return<PackageAppProfileScan, unknown> {
 	const declared = new Set(declaredCapabilitiesOf(input.manifest))
 	const reasons: Array<string> = []
 	const called = new Set<string>()
-	for (const path of (
-		await listScannableModulePaths(input.sourceFiles)
-	).sort()) {
+	const modulePaths = yield* legacy('listScannableModulePaths', () =>
+		listScannableModulePaths(input.sourceFiles),
+	)
+	for (const path of modulePaths.sort()) {
 		const source = input.sourceFiles[path]
 		if (typeof source !== 'string') continue
-		const parsed = await parseModule(source)
+		const parsed = yield* legacy('parseModule', () => parseModule(source))
 		if (!parsed) {
 			reasons.push(`\`${path}\` could not be parsed.`)
 			continue
@@ -97,41 +107,42 @@ export async function scanPackageAppForProfile(input: {
 			reasons.push(`\`${path}\` picks capability names at run time.`)
 		}
 	}
-	let timer: ReturnType<typeof setTimeout> | undefined
-	const timedOut = new Promise<'timeout'>((resolve) => {
-		timer = setTimeout(() => resolve('timeout'), input.budgetMs ?? 5_000)
-	})
-	try {
-		const closure = await Promise.race([
-			scanPackageAppImportClosure({
-				appPackageId: input.appPackageId,
-				appFiles: input.sourceFiles,
-				loadPackage: input.loadPackage,
+	yield* legacy('scanPackageAppImportClosure', () =>
+		scanPackageAppImportClosure({
+			appPackageId: input.appPackageId,
+			appFiles: input.sourceFiles,
+			loadPackage: input.loadPackage,
+		}),
+	).pipe(
+		Effect.timeoutOption(Duration.millis(input.budgetMs ?? 5_000)),
+		Effect.flatMap((result) =>
+			Effect.sync(() => {
+				if (Option.isNone(result)) {
+					reasons.push('Walking the imported packages took too long.')
+					return
+				}
+				const closure = result.value
+				for (const name of closure.names) called.add(name)
+				if (closure.computedCalls + closure.mcpCalls > 0) {
+					reasons.push('Imported packages pick capability names at run time.')
+				}
+				if (closure.unresolvedImports > 0) {
+					reasons.push(
+						`${closure.unresolvedImports} import(s) could not be resolved statically.`,
+					)
+				}
 			}),
-			timedOut,
-		])
-		if (closure === 'timeout') {
-			reasons.push('Walking the imported packages took too long.')
-		} else {
-			for (const name of closure.names) called.add(name)
-			if (closure.computedCalls + closure.mcpCalls > 0) {
-				reasons.push('Imported packages pick capability names at run time.')
-			}
-			if (closure.unresolvedImports > 0) {
-				reasons.push(
-					`${closure.unresolvedImports} import(s) could not be resolved statically.`,
-				)
-			}
-		}
-	} catch (error) {
-		Sentry.captureException(error, {
-			tags: { scope: 'package-app-profile.scan-imports' },
-			extra: { packageId: input.appPackageId },
-		})
-		reasons.push('Imported packages could not be scanned.')
-	} finally {
-		clearTimeout(timer)
-	}
+		),
+		Effect.catchCause((cause) =>
+			Effect.sync(() => {
+				Sentry.captureException(Cause.squash(cause), {
+					tags: { scope: 'package-app-profile.scan-imports' },
+					extra: { packageId: input.appPackageId },
+				})
+				reasons.push('Imported packages could not be scanned.')
+			}),
+		),
+	)
 	const capabilities = [...called].filter(needsCapabilityDeclaration).sort()
 	const undeclared = capabilities.filter((name) => !declared.has(name))
 	if (undeclared.length > 0) {
@@ -141,7 +152,7 @@ export async function scanPackageAppForProfile(input: {
 	}
 	if (reasons.length > 0) return { status: 'uncertain', reasons }
 	return { status: 'clean', capabilities }
-}
+})
 
 export type PackageAppProfileReconcileResult =
 	| { status: 'skipped' }
@@ -156,7 +167,9 @@ export type PackageAppProfileReconcileResult =
  * publish when the publisher lacks any of it. An uncertain scan or an
  * internet-visible app grants nothing new; an owner approves instead.
  */
-export async function reconcilePackageAppProfile(input: {
+export const reconcilePackageAppProfile = Effect.fn(
+	'package-app-profile-publish.reconcilePackageAppProfile',
+)(function* (input: {
 	env: Env
 	source: {
 		id: string
@@ -169,17 +182,20 @@ export async function reconcilePackageAppProfile(input: {
 	publisherId: string
 	files: Record<string, string>
 	baseUrl: string
-}): Promise<PackageAppProfileReconcileResult> {
+}): Effect.fn.Return<PackageAppProfileReconcileResult, unknown> {
 	const { env, source } = input
 	const db = env.APP_DB
 	const orgId = source.user_id
 	const packageId = source.entity_id
 	const manifestText = input.files[source.manifest_path]
 	if (typeof manifestText !== 'string') return { status: 'skipped' }
-	const manifest = JSON.parse(manifestText) as AuthoredPackageJson
+	const manifest = yield* Effect.try({
+		try: () => JSON.parse(manifestText) as AuthoredPackageJson,
+		catch: (error) => error,
+	})
 	if (!manifest.kody?.app) return { status: 'skipped' }
 	if (
-		!(await isPackageAppProfileEnabled({
+		!(yield* isPackageAppProfileEnabled({
 			db,
 			orgId,
 			publisherId: input.publisherId,
@@ -187,11 +203,13 @@ export async function reconcilePackageAppProfile(input: {
 	) {
 		return { status: 'skipped' }
 	}
-	const savedPackage = await getSavedPackageById(db, {
-		userId: orgId,
-		packageId,
-	})
-	const scan = await scanPackageAppForProfile({
+	const savedPackage = yield* legacy('getSavedPackageById', () =>
+		getSavedPackageById(db, {
+			userId: orgId,
+			packageId,
+		}),
+	)
+	const scan = yield* scanPackageAppForProfile({
 		manifest,
 		sourceFiles: input.files,
 		appPackageId: packageId,
@@ -201,7 +219,7 @@ export async function reconcilePackageAppProfile(input: {
 			userId: orgId,
 		}),
 	})
-	const now = new Date().toISOString()
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
 	// An uncertain scan falls back to the declared names (the outer cap), and
 	// the owner approves what they reach.
 	const approvalReasons =
@@ -215,32 +233,44 @@ export async function reconcilePackageAppProfile(input: {
 	// Stored credential needs still describe the serving version until this
 	// one serves, so read this version's needs from its files.
 	const own = packageSourceFiles({ source, files: input.files })
+	const computeRootCredentialNeeds = (manifestContent: string) =>
+		Effect.gen(function* () {
+			const manifest = yield* Effect.try({
+				try: () =>
+					parseAuthoredPackageJson({
+						content: manifestContent,
+						mode: 'published',
+					}),
+				catch: (error) => error,
+			})
+			const closure = yield* legacy('computeCredentialNeedsClosure', () =>
+				computeCredentialNeedsClosure({
+					env,
+					userId: orgId,
+					manifest,
+					files: own.files,
+					visiting: new Set([source.id]),
+				}),
+			)
+			return closure.needs
+		})
 	const rootCredentialNeeds =
 		typeof own.manifestContent === 'string'
-			? (
-					await computeCredentialNeedsClosure({
-						env,
-						userId: orgId,
-						manifest: parseAuthoredPackageJson({
-							content: own.manifestContent,
-							mode: 'published',
-						}),
-						files: own.files,
-						visiting: new Set([source.id]),
-					})
-				).needs
+			? yield* computeRootCredentialNeeds(own.manifestContent)
 			: []
-	const computed = await computePackageCapabilitySet({
-		env,
-		ownerUserId: orgId as OwnerId,
-		packageId,
-		packageKodyId: savedPackage?.kodyId ?? manifest.name,
-		sourceId: source.id,
-		requestUrl: input.baseUrl,
-		publishedCommit: input.publishedCommit,
-		rootCredentialNeeds,
-	})
-	const registry = await getStaticRegistry()
+	const computed = yield* legacy('computePackageCapabilitySet', () =>
+		computePackageCapabilitySet({
+			env,
+			ownerUserId: orgId as OwnerId,
+			packageId,
+			packageKodyId: savedPackage?.kodyId ?? manifest.name,
+			sourceId: source.id,
+			requestUrl: input.baseUrl,
+			publishedCommit: input.publishedCommit,
+			rootCredentialNeeds,
+		}),
+	)
+	const registry = yield* legacy('getStaticRegistry', () => getStaticRegistry())
 	const needs = packageAppProfileNeeds({
 		orgId,
 		packageId,
@@ -263,7 +293,7 @@ export async function reconcilePackageAppProfile(input: {
 					: [],
 		),
 	})
-	const publisherAccess = await loadPublisherAccess({
+	const publisherAccess = yield* loadPublisherAccess({
 		env,
 		orgId,
 		publisherId: input.publisherId,
@@ -281,7 +311,10 @@ export async function reconcilePackageAppProfile(input: {
 		(name) => registry.capabilityMap[name]?.requiredRole === 'admin',
 	)
 	const siteRole = siteRoleCapabilities.length > 0 ? ('admin' as const) : null
-	if (siteRole && !(await holdsSiteRoleLive(db, input.publisherId, siteRole))) {
+	if (
+		siteRole &&
+		!(yield* holdsSiteRoleLive(db, input.publisherId, siteRole))
+	) {
 		resolved.missing.push(
 			...siteRoleCapabilities.map((name) => ({
 				label: `\`${name}\``,
@@ -292,14 +325,14 @@ export async function reconcilePackageAppProfile(input: {
 	if (resolved.missing.length > 0) {
 		return { status: 'missing', missing: resolved.missing }
 	}
-	const { profileId } = await ensurePackageAppProfile({
+	const { profileId } = yield* ensurePackageAppProfile({
 		db,
 		orgId,
 		packageId,
 		publisherId: input.publisherId,
 		now,
 	})
-	await recordPackageAppProfileGrantNeeds({
+	yield* recordPackageAppProfileGrantNeeds({
 		db,
 		orgId,
 		packageId,
@@ -310,15 +343,21 @@ export async function reconcilePackageAppProfile(input: {
 	if (approvalReasons) {
 		// Publishing an approved commit again, perhaps by a new publisher, keeps
 		// its approval: the new profile gets the approved grants if live.
-		const approval = await getLatestPackageCapabilityApproval(db, {
-			packageId,
-			ownerUserId: orgId,
-		})
+		const approval = yield* legacy('getLatestPackageCapabilityApproval', () =>
+			getLatestPackageCapabilityApproval(db, {
+				packageId,
+				ownerUserId: orgId,
+			}),
+		)
 		if (
 			approval?.publishedCommit === input.publishedCommit &&
-			approvalCoversProfileNeeds(approval, resolved.grants, siteRole)
+			(yield* Effect.try({
+				try: () =>
+					approvalCoversProfileNeeds(approval, resolved.grants, siteRole),
+				catch: (error) => error,
+			}))
 		) {
-			const applied = await applyApprovedPackageAppProfileGrants({
+			const applied = yield* applyApprovedPackageAppProfileGrants({
 				env,
 				orgId,
 				packageId,
@@ -332,7 +371,7 @@ export async function reconcilePackageAppProfile(input: {
 		}
 		return { status: 'needs-approval', profileId, reasons: approvalReasons }
 	}
-	const added = await replacePackageAppProfileGrants({
+	const added = yield* replacePackageAppProfileGrants({
 		db,
 		orgId,
 		profileId,
@@ -340,9 +379,9 @@ export async function reconcilePackageAppProfile(input: {
 		grants: resolved.grants,
 		now,
 	})
-	await setPackageAppProfileSiteRole({ db, orgId, profileId, siteRole, now })
-	await markPackageAppProfileGrantsApplied({ db, orgId, packageId, now })
-	await auditAddedProfileGrants({
+	yield* setPackageAppProfileSiteRole({ db, orgId, profileId, siteRole, now })
+	yield* markPackageAppProfileGrantsApplied({ db, orgId, packageId, now })
+	yield* auditAddedProfileGrants({
 		env,
 		orgId,
 		packageId,
@@ -352,7 +391,7 @@ export async function reconcilePackageAppProfile(input: {
 		added,
 	})
 	return { status: 'granted', profileId, added: added.length }
-}
+})
 
 /** Whether an owner's approval named every grant and site role needed now. */
 function approvalCoversProfileNeeds(
@@ -388,7 +427,7 @@ function approvalCoversProfileNeeds(
 	)
 }
 
-async function auditAddedProfileGrants(input: {
+const auditAddedProfileGrants = Effect.fnUntraced(function* (input: {
 	env: Env
 	orgId: string
 	packageId: string
@@ -398,8 +437,8 @@ async function auditAddedProfileGrants(input: {
 	added: ReadonlyArray<RequestedProfileGrant>
 }) {
 	for (const grant of input.added) {
-		try {
-			await logOrgAuditEvent({
+		yield* legacy('logOrgAuditEvent', () =>
+			logOrgAuditEvent({
 				env: input.env,
 				orgId: input.orgId,
 				action: packageAppProfileGrantAddedAuditAction,
@@ -414,12 +453,16 @@ async function auditAddedProfileGrants(input: {
 					grantResourceId: grant.resourceId,
 					permissions: grant.permissions,
 				},
-			})
-		} catch (error) {
-			console.error('package-app-profile-audit-failed', error)
-		}
+			}),
+		).pipe(
+			Effect.catch((error) =>
+				Effect.sync(() => {
+					console.error('package-app-profile-audit-failed', error)
+				}),
+			),
+		)
 	}
-}
+})
 
 /**
  * Give the app's profile the grants recorded for `commit` once an owner
@@ -427,7 +470,9 @@ async function auditAddedProfileGrants(input: {
  * hold every one live; a missing one fails the approval, naming it. Visitors
  * never reach this: only people who may approve the package do.
  */
-export async function applyApprovedPackageAppProfileGrants(input: {
+export const applyApprovedPackageAppProfileGrants = Effect.fn(
+	'package-app-profile-publish.applyApprovedPackageAppProfileGrants',
+)(function* (input: {
 	env: Env
 	orgId: string
 	packageId: string
@@ -435,14 +480,15 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 	approvedByUserId: string
 	/** The publisher of this publish, before it is recorded. */
 	publisherId?: string
-}): Promise<
+}): Effect.fn.Return<
 	| { status: 'skipped' }
 	| { status: 'unavailable' }
 	| { status: 'granted'; added: number }
-	| { status: 'missing'; missing: Array<PackageAppProfileMissing> }
+	| { status: 'missing'; missing: Array<PackageAppProfileMissing> },
+	unknown
 > {
 	const db = input.env.APP_DB
-	const grants = await loadPackageAppProfileGrantNeeds({
+	const grants = yield* loadPackageAppProfileGrantNeeds({
 		db,
 		orgId: input.orgId,
 		packageId: input.packageId,
@@ -451,17 +497,17 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 	if (!grants) return { status: 'skipped' }
 	const publisherId =
 		input.publisherId ??
-		(
-			await db
+		(yield* d1('package_app_profile_publish.load_publisher', () =>
+			db
 				.prepare(
 					`SELECT published_by_person_id FROM package_app_authority
 					 WHERE package_id = ? AND owner_id = ?`,
 				)
 				.bind(input.packageId, input.orgId)
-				.first<{ published_by_person_id: string | null }>()
-		)?.published_by_person_id?.trim()
+				.first<{ published_by_person_id: string | null }>(),
+		))?.published_by_person_id?.trim()
 	if (!publisherId) return { status: 'unavailable' }
-	const profile = await loadPackageAppProfile({
+	const profile = yield* loadPackageAppProfile({
 		db,
 		orgId: input.orgId,
 		packageId: input.packageId,
@@ -479,7 +525,7 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 					[input.approvedByUserId, 'approver: '],
 				] as const)
 	for (const [personId, labelPrefix] of holders) {
-		const access = await loadPublisherAccess({
+		const access = yield* loadPublisherAccess({
 			env: input.env,
 			orgId: input.orgId,
 			publisherId: personId,
@@ -497,7 +543,7 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 			}),
 		)
 	}
-	const siteRole = await loadPackageAppProfileSiteRoleNeed({
+	const siteRole = yield* loadPackageAppProfileSiteRoleNeed({
 		db,
 		orgId: input.orgId,
 		packageId: input.packageId,
@@ -508,7 +554,7 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 			[publisherId, ''],
 			[input.approvedByUserId, 'approver: '],
 		] as const) {
-			if (!(await holdsSiteRoleLive(db, personId, siteRole))) {
+			if (!(yield* holdsSiteRoleLive(db, personId, siteRole))) {
 				missing.push({
 					label: `${labelPrefix}this site`,
 					permission: `${siteRole} site role`,
@@ -517,28 +563,28 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 		}
 	}
 	if (missing.length > 0) return { status: 'missing', missing }
-	const added = await replacePackageAppProfileGrants({
+	const added = yield* replacePackageAppProfileGrants({
 		db,
 		orgId: input.orgId,
 		profileId: profile.profileId,
 		publisherId,
 		grants,
-		now: new Date().toISOString(),
+		now: new Date(yield* Clock.currentTimeMillis).toISOString(),
 	})
-	await setPackageAppProfileSiteRole({
+	yield* setPackageAppProfileSiteRole({
 		db,
 		orgId: input.orgId,
 		profileId: profile.profileId,
 		siteRole,
-		now: new Date().toISOString(),
+		now: new Date(yield* Clock.currentTimeMillis).toISOString(),
 	})
-	await markPackageAppProfileGrantsApplied({
+	yield* markPackageAppProfileGrantsApplied({
 		db,
 		orgId: input.orgId,
 		packageId: input.packageId,
-		now: new Date().toISOString(),
+		now: new Date(yield* Clock.currentTimeMillis).toISOString(),
 	})
-	await auditAddedProfileGrants({
+	yield* auditAddedProfileGrants({
 		env: input.env,
 		orgId: input.orgId,
 		packageId: input.packageId,
@@ -548,14 +594,16 @@ export async function applyApprovedPackageAppProfileGrants(input: {
 		added,
 	})
 	return { status: 'granted', added: added.length }
-}
+})
 
 /**
  * A first publish reconciles once the package exists and its creator holds
  * their creator grant, so it can rely on that access. A missing grant fails
  * the save, which rolls the new package back.
  */
-export async function reconcileFirstPublishedPackageAppProfile(input: {
+export const reconcileFirstPublishedPackageAppProfile = Effect.fn(
+	'package-app-profile-publish.reconcileFirstPublishedPackageAppProfile',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	source: EntitySourceRow
@@ -566,14 +614,14 @@ export async function reconcileFirstPublishedPackageAppProfile(input: {
 	const commit = source.published_commit
 	if (source.entity_kind !== 'package' || !commit) return
 	const scope = { orgId: source.user_id, packageId: source.entity_id }
-	const publisherId = await resolvePackageAppPublishingPerson({
+	const publisherId = yield* resolvePackageAppPublishingPerson({
 		db: env.APP_DB,
 		scope,
 		personId: input.creatorUserId,
 	})
 	if (
 		!publisherId ||
-		(await packageAppProfileIsCurrent({
+		(yield* packageAppProfileIsCurrent({
 			db: env.APP_DB,
 			scope,
 			personId: publisherId,
@@ -582,7 +630,7 @@ export async function reconcileFirstPublishedPackageAppProfile(input: {
 	) {
 		return
 	}
-	const profile = await reconcilePackageAppProfile({
+	const profile = yield* reconcilePackageAppProfile({
 		env,
 		source,
 		publishedCommit: commit,
@@ -591,9 +639,11 @@ export async function reconcileFirstPublishedPackageAppProfile(input: {
 		baseUrl: input.baseUrl,
 	})
 	if (profile.status === 'missing') {
-		throw new PackageAppProfileGrantsMissingError({ missing: profile.missing })
+		return yield* Effect.fail(
+			new PackageAppProfileGrantsMissingError({ missing: profile.missing }),
+		)
 	}
-}
+})
 
 export const packageAppProfileGrantAddedAuditAction =
 	'package_app.profile_grant.added'
