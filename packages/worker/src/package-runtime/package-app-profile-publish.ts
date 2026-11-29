@@ -272,11 +272,11 @@ export async function reconcilePackageAppProfile(input: {
 		}
 	}
 	const resolved = resolvePackageAppProfileNeeds({ needs, publisherAccess })
-	const siteRoleCapabilities = (
-		scan.status === 'clean'
-			? scan.capabilities
-			: declaredCapabilitiesOf(manifest)
-	).filter((name) => registry.capabilityMap[name]?.requiredRole === 'admin')
+	// Declared, not scanned: a scan can miss an aliased call, and the role is
+	// one coarse grant the declared names already cap.
+	const siteRoleCapabilities = declaredCapabilitiesOf(manifest).filter(
+		(name) => registry.capabilityMap[name]?.requiredRole === 'admin',
+	)
 	const siteRole = siteRoleCapabilities.length > 0 ? ('admin' as const) : null
 	if (siteRole && !(await holdsSiteRoleLive(db, input.publisherId, siteRole))) {
 		resolved.missing.push(
