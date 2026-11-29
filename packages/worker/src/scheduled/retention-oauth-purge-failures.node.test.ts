@@ -12,8 +12,8 @@ import {
 
 const busySources = new Set<string>()
 const hasActiveRepoSessionForSource = vi.fn(
-	async (_env: unknown, input: { userId: string; sourceId: string }) =>
-		busySources.has(input.sourceId),
+	(_env: unknown, input: { userId: string; sourceId: string }) =>
+		Effect.sync(() => busySources.has(input.sourceId)),
 )
 vi.mock('#worker/repo/repo-sessions.ts', async (importOriginal) => ({
 	...(await importOriginal<object>()),
