@@ -11,6 +11,7 @@ import { runCapabilityProxyAuthenticatedFetch } from './capability-proxy-authent
 import { runCapabilityProxyOauthClientCredentials } from './capability-proxy-oauth-client-credentials.ts'
 import { createCapabilityProxyPackageHostTools } from './capability-proxy-package-grants.ts'
 import { runCapabilityProxyCall } from './capability-proxy.ts'
+import { everyFeatureFlag } from '#worker/test-support/feature-flag-map.ts'
 
 const storageToolCalls = vi.hoisted(
 	() =>
@@ -156,21 +157,7 @@ function createContext(db: D1Database): ApiInvocationContext {
 		env: testEnv(db),
 		callerContext: { ...callerContext, user: callerContext.user },
 		principal: { kind: 'mcp' },
-		getFeatureFlags: async () => ({
-			'files-workspace': false,
-			'd1-replica-reads': false,
-			'demo-indicator': false,
-			'package-wasm-modules': false,
-			profiles: false,
-			'mcp-events-extension': false,
-			'package-credential-suppliers': false,
-			'repo-push-queue': false,
-			'execution-contexts': false,
-			'publish-offload': false,
-			'credential-need-enforcement': false,
-			'credential-allowed-packages-safety-window': false,
-			'desktop-install-package-apps': false,
-		}),
+		getFeatureFlags: async () => everyFeatureFlag(false),
 	}
 }
 

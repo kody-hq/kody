@@ -13,6 +13,7 @@ import {
 	mockPersonalOrgBindingRow,
 } from '#worker/test-support/org-binding-query.ts'
 import { testStableUserIdFromEmail } from '#worker/test-support/stable-user-id.ts'
+import { featureFlagMap } from '#worker/test-support/feature-flag-map.ts'
 
 const testCookieSecret = 'test-cookie-secret-0123456789abcdef0123456789'
 
@@ -268,21 +269,9 @@ test('native account and session reads batch user/role, flag, and organization r
 	expect(body.session?.username).toBe('account-user')
 	expect(body.session?.roles).toEqual(['user'])
 	expect(body.session?.permissions).toEqual(['read:user:own'])
-	expect(body.session?.featureFlags).toEqual({
-		'files-workspace': false,
-		'd1-replica-reads': false,
-		'demo-indicator': true,
-		'package-wasm-modules': false,
-		profiles: true,
-		'mcp-events-extension': false,
-		'package-credential-suppliers': false,
-		'repo-push-queue': true,
-		'execution-contexts': false,
-		'publish-offload': false,
-		'credential-need-enforcement': false,
-		'credential-allowed-packages-safety-window': true,
-		'desktop-install-package-apps': false,
-	})
+	expect(body.session?.featureFlags).toEqual(
+		featureFlagMap({ 'demo-indicator': true, profiles: true }),
+	)
 	expect(Object.keys(response.payloads).sort()).toEqual([
 		'accountConnections',
 		'accountProfile',

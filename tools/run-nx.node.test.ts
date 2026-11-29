@@ -202,3 +202,111 @@ test('runNxWithRemoteCacheFallback does not retry a Playwright failure with a ca
 	expect(attempts).toEqual([1])
 	expect(logs.join('\n')).not.toMatch(/treating the run as successful/)
 })
+
+const esc = String.fromCharCode(0x1b)
+const failedTypecheckOutput = [
+	'✔  nx run worker:typecheck-client-test',
+	'',
+	'> nx run worker:typecheck-worker-test',
+	'',
+	'> tsc -p packages/worker/tsconfig-worker-test.json',
+	'',
+	`${esc}[96msrc/example.node.test.ts${esc}[0m:${esc}[93m12${esc}[0m:${esc}[93m7${esc}[0m - ${esc}[91merror${esc}[0m${esc}[90m TS2322: ${esc}[0mType 'string' is not assignable to type 'number'.`,
+	'',
+	'Warning: command "tsc -p packages/worker/tsconfig-worker-test.json" exited with non-zero status code',
+	'✔  nx run tools:typecheck',
+	'',
+	' NX   Running target typecheck for 12 projects and 7 tasks they depend on failed',
+	'',
+	'Failed tasks:',
+	'',
+	'- worker:typecheck-worker-test',
+	'',
+].join('\n')
+
+test('a failed run ends with the failed task diagnostics in plain text', async () => {
+	const logs: Array<string> = []
+	const result = await runNxWithRemoteCacheFallback({
+		args: ['run-many', '-t', 'typecheck'],
+		env: {},
+		run: async () => ({
+			status: 130,
+			output: failedTypecheckOutput,
+			errorMessage: '',
+		}),
+		log: (line) => logs.push(line),
+	})
+
+	expect(result.status).toBe(130)
+	const report = logs.join('\n')
+	expect(report).toContain(
+		'Output of failed task worker:typecheck-worker-test:',
+	)
+	expect(report).toContain(
+		"src/example.node.test.ts:12:7 - error TS2322: Type 'string' is not assignable to type 'number'.",
+	)
+	expect(report).not.toContain('tools:typecheck')
+})
+
+test('a failed task that printed nothing is reported as such', async () => {
+	const logs: Array<string> = []
+	await runNxWithRemoteCacheFallback({
+		args: ['run-many', '-t', 'typecheck'],
+		env: {},
+		run: async () => ({
+			status: 1,
+			output: 'Failed tasks:\n\n- worker:typecheck-worker-test\n',
+			errorMessage: '',
+		}),
+		log: (line) => logs.push(line),
+	})
+
+	expect(logs).toContain(
+		'Output of failed task worker:typecheck-worker-test: none captured.',
+	)
+})
+
+test('a passing run prints no failed task report', async () => {
+	const logs: Array<string> = []
+	await runNxWithRemoteCacheFallback({
+		args: ['run-many', '-t', 'typecheck'],
+		env: {},
+		run: async () => ({
+			status: 0,
+			output: '✔  nx run tools:typecheck\n',
+			errorMessage: '',
+		}),
+		log: (line) => logs.push(line),
+	})
+
+	expect(logs.join('\n')).not.toContain('Output of failed task')
+})
+
+test('a long failed task output is cut to its last lines', async () => {
+	const logs: Array<string> = []
+	const taskLines = Array.from(
+		{ length: 450 },
+		(_, index) => `line ${index + 1}`,
+	)
+	await runNxWithRemoteCacheFallback({
+		args: ['run', 'worker:test-e2e'],
+		env: {},
+		run: async () => ({
+			status: 1,
+			output: [
+				'> nx run worker:test-e2e',
+				...taskLines,
+				'Failed tasks:',
+				'',
+				'- worker:test-e2e',
+			].join('\n'),
+			errorMessage: '',
+		}),
+		log: (line) => logs.push(line),
+	})
+
+	expect(logs[0]).toBe(
+		'Output of failed task worker:test-e2e (last 200 of 450 lines):',
+	)
+	expect(logs[1]?.split('\n')).toEqual(taskLines.slice(-200))
+})

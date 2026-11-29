@@ -13,6 +13,7 @@ import {
 	setFeatureFlagUserOverride,
 	setFeatureFlagUserOverrides,
 } from './service.ts'
+import { everyFeatureFlag } from '#worker/test-support/feature-flag-map.ts'
 
 type GlobalRow = {
 	key: string
@@ -312,29 +313,6 @@ function createFeatureFlagsTestDb(
 	} as unknown as TestDb
 }
 
-const registryKeys = [
-	'files-workspace',
-	'd1-replica-reads',
-	'demo-indicator',
-	'package-wasm-modules',
-	'mcp-events-extension',
-	'package-credential-suppliers',
-	'repo-push-queue',
-	'execution-contexts',
-	'publish-offload',
-	'credential-need-enforcement',
-	'credential-allowed-packages-safety-window',
-	'desktop-install-package-apps',
-	'profiles',
-] as const
-
-function everyFlag<T>(value: T, overrides: Partial<Record<FlagKey, T>> = {}) {
-	return {
-		...Object.fromEntries(registryKeys.map((key) => [key, value])),
-		...overrides,
-	}
-}
-
 function setGlobal(
 	db: TestDb,
 	enabled: boolean,
@@ -380,7 +358,7 @@ test('isFeatureEnabled falls back to registry default when no DB state exists', 
 	const db = createFeatureFlagsTestDb()
 	expect(await enabledFor(db, [1, null])).toEqual([false, false])
 	await expect(getFeatureFlagsForUser(db, 1)).resolves.toEqual(
-		everyFlag(false, {
+		everyFeatureFlag(false, {
 			'credential-allowed-packages-safety-window': true,
 			'repo-push-queue': true,
 		}),
@@ -454,7 +432,7 @@ test('user override wins over global off and global on; clear restores evaluatio
 	await setOverride(db, 7, true)
 	expect(await enabledFor(db, [7, 8])).toEqual([true, false])
 	await expect(getFeatureFlagsForUser(db, 7)).resolves.toEqual(
-		everyFlag(false, {
+		everyFeatureFlag(false, {
 			'demo-indicator': true,
 			'credential-allowed-packages-safety-window': true,
 			'repo-push-queue': true,
@@ -541,7 +519,7 @@ test('getFeatureFlagEvaluationsForUser reports assignment sources', async () => 
 		(await getFeatureFlagEvaluationsForUser(db, userId))['demo-indicator']
 
 	await expect(getFeatureFlagEvaluationsForUser(db, 7)).resolves.toEqual(
-		everyFlag(
+		everyFeatureFlag(
 			{ enabled: false, source: 'default' },
 			{
 				'credential-allowed-packages-safety-window': {
