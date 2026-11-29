@@ -13,28 +13,32 @@ import { createD1FromSqlite } from '#worker/test-support/create-d1-from-sqlite.t
 const kv = new Map<string, unknown>()
 
 vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', () => ({
-	readPublishedCredentialNeeds: async (input: {
+	readPublishedCredentialNeeds: (input: {
 		sourceId: string
 		publishedCommit: string
-	}) => kv.get(`${input.sourceId}:${input.publishedCommit}`) ?? null,
-	writePublishedCredentialNeeds: async () => undefined,
-	readPublishedSourceSnapshot: async () => null,
+	}) =>
+		Effect.sync(
+			() => kv.get(`${input.sourceId}:${input.publishedCommit}`) ?? null,
+		),
+	writePublishedCredentialNeeds: () => Effect.sync(() => undefined),
+	readPublishedSourceSnapshot: () => Effect.sync(() => null),
 }))
 
 vi.mock('#worker/repo/published-source.ts', () => ({
-	loadPublishedEntityManifest: async (input: { sourceId: string }) => ({
-		manifest: {
-			name: `@org/${input.sourceId}`,
-			exports: { '.': './index.js' },
-			kody: {
-				id: input.sourceId,
-				description: 'Batched needs fixture',
-				credentials: {},
+	loadPublishedEntityManifest: (input: { sourceId: string }) =>
+		Effect.sync(() => ({
+			manifest: {
+				name: `@org/${input.sourceId}`,
+				exports: { '.': './index.js' },
+				kody: {
+					id: input.sourceId,
+					description: 'Batched needs fixture',
+					credentials: {},
+				},
 			},
-		},
-		content: '{}',
-		source: null,
-	}),
+			content: '{}',
+			source: null,
+		})),
 }))
 
 vi.mock('#worker/credentials/credential-suppliers-flag.ts', () => ({

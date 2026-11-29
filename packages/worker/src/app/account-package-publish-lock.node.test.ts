@@ -31,12 +31,16 @@ const mockModule = vi.hoisted(() => ({
 	publishFromExternalRef: vi.fn(),
 	checkExternalRef: vi.fn(),
 	getCommunityListingByOwnerAndPackage: vi.fn(),
-	loadPublicTreeFiles: vi.fn(async (_input: { commit: string | null }) => ({
-		files: {} as Record<string, string>,
-		fromListingSnapshot: false,
-	})),
+	loadPublicTreeFiles: vi.fn((_input: { commit: string | null }) =>
+		Effect.sync(() => ({
+			files: {} as Record<string, string>,
+			fromListingSnapshot: false,
+		})),
+	),
 	readArtifactTreeAtCommit: vi.fn(
-		async (_input: { commit: string }): Promise<Record<string, string>> => ({}),
+		(_input: {
+			commit: string
+		}): Effect.Effect<Record<string, string>, unknown> => Effect.succeed({}),
 	),
 }))
 
@@ -76,10 +80,12 @@ vi.mock('#app/account-packages-data.ts', () => ({
 		mockModule.reloadAccountPackagesAfterWrite(...args),
 }))
 vi.mock('#worker/orgs/repo.ts', () => ({
-	loadOrgBindingForOrg: vi.fn(async () => ({
-		org: { id: ownerIdFromStored('user-1'), slug: 'user' },
-		role: 'owner' as const,
-	})),
+	loadOrgBindingForOrg: vi.fn(() =>
+		Effect.sync(() => ({
+			org: { id: ownerIdFromStored('user-1'), slug: 'user' },
+			role: 'owner' as const,
+		})),
+	),
 }))
 vi.mock('#worker/repo/entity-sources.ts', () => ({
 	getEntitySourceById: mockModule.getEntitySourceById,
@@ -202,18 +208,23 @@ function loadApprove(commit?: string) {
 }
 
 async function loadApproveOk(commit?: string) {
-	mockModule.getCommunityListingByOwnerAndPackage.mockResolvedValue(null)
+	mockModule.getCommunityListingByOwnerAndPackage.mockReturnValue(
+		Effect.succeed(null),
+	)
 	const loaded = await loadApprove(commit)
 	if (!loaded.ok) throw new Error('expected loader success')
 	return loaded
 }
 
 test('website lock and unlock write locked_at and approve-publish promotes a named commit without unlocking', async () => {
-	mockModule.reloadAccountPackagesAfterWrite.mockRejectedValue(
-		new Error('Unrelated package list unavailable'),
+	mockModule.getCommunityListingByOwnerAndPackage.mockReturnValue(
+		Effect.succeed(null),
+	)
+	mockModule.reloadAccountPackagesAfterWrite.mockReturnValue(
+		Effect.fail(new Error('Unrelated package list unavailable')),
 	)
 	mockModule.writablePackage = unlockedPackage
-	mockModule.setSavedPackageLockedAt.mockResolvedValue(true)
+	mockModule.setSavedPackageLockedAt.mockReturnValue(Effect.succeed(true))
 
 	expect(mockModule.setSavedPackageLockedAt).not.toHaveBeenCalled()
 
@@ -238,7 +249,9 @@ test('website lock and unlock write locked_at and approve-publish promotes a nam
 		{ userId: ownerIdFromStored('user-1'), packageId: 'pkg-1', lockedAt: null },
 	)
 
-	mockModule.getEntitySourceById.mockResolvedValue(sourceRow('commit-old'))
+	mockModule.getEntitySourceById.mockReturnValue(
+		Effect.succeed(sourceRow('commit-old')),
+	)
 	mockModule.publishFromExternalRef.mockResolvedValue({
 		status: 'published',
 		previous_commit: 'commit-old',
@@ -275,11 +288,15 @@ test('website lock and unlock write locked_at and approve-publish promotes a nam
 	expect(mockModule.reloadAccountPackagesAfterWrite).not.toHaveBeenCalled()
 
 	mockModule.writablePackage = lockedPackage
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({
-		branch: 'main',
-		commit: 'deadbeef',
-	})
-	mockModule.getCommunityListingByOwnerAndPackage.mockResolvedValue(null)
+	mockModule.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({
+			branch: 'main',
+			commit: 'deadbeef',
+		}),
+	)
+	mockModule.getCommunityListingByOwnerAndPackage.mockReturnValue(
+		Effect.succeed(null),
+	)
 	expect(await loadApprove(fullCommit)).toMatchObject({
 		ok: true,
 		publishedCommit: 'commit-old',
@@ -297,22 +314,27 @@ test('approve-publish resolves HEAD, missing published, and missing HEAD diffs',
 	const publishedCommit = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 	const pendingCommit = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
 	const emptyDiff = { files: [], omittedCount: 0 }
-	const publishedReadmeTree = async (input: {
-		commit: string | null
-	}): Promise<{
-		files: Record<string, string>
-		fromListingSnapshot: boolean
-	}> => ({
-		files:
-			input.commit === publishedCommit ? { 'README.md': '# published\n' } : {},
-		fromListingSnapshot: false,
-	})
+	const publishedReadmeTree = (input: { commit: string | null }) =>
+		Effect.sync<{
+			files: Record<string, string>
+			fromListingSnapshot: boolean
+		}>(() => {
+			const files: Record<string, string> = {}
+			if (input.commit === publishedCommit) files['README.md'] = '# published\n'
+			return { files, fromListingSnapshot: false }
+		})
 	mockModule.writablePackage = unlockedPackage
-	mockModule.getEntitySourceById.mockResolvedValue(sourceRow(publishedCommit))
+	mockModule.getEntitySourceById.mockReturnValue(
+		Effect.succeed(sourceRow(publishedCommit)),
+	)
 	mockModule.loadPublicTreeFiles.mockImplementation(publishedReadmeTree)
 	mockModule.readArtifactTreeAtCommit.mockImplementation(
-		async (input: { commit: string }): Promise<Record<string, string>> =>
-			input.commit === pendingCommit ? { 'README.md': '# head\n' } : {},
+		(input: { commit: string }) =>
+			Effect.sync(() => {
+				const files: Record<string, string> = {}
+				if (input.commit === pendingCommit) files['README.md'] = '# head\n'
+				return files
+			}),
 	)
 
 	const fromArtifacts = await loadApproveOk(pendingCommit)
@@ -328,26 +350,34 @@ test('approve-publish resolves HEAD, missing published, and missing HEAD diffs',
 		expect.objectContaining({ repoId: 'repo-1', commit: pendingCommit }),
 	)
 
-	mockModule.readArtifactTreeAtCommit.mockRejectedValue(
-		new Error('fetch failed'),
+	mockModule.readArtifactTreeAtCommit.mockReturnValue(
+		Effect.fail(new Error('fetch failed')),
 	)
 	expect((await loadApproveOk(pendingCommit)).diff).toEqual(emptyDiff)
 
 	mockModule.readArtifactTreeAtCommit.mockImplementation(
-		async (input: { commit: string }) => {
-			if (input.commit === publishedCommit) {
-				throw new Error('published fetch failed')
-			}
-			return { 'README.md': '# head\n' }
-		},
+		(input: { commit: string }) =>
+			Effect.try({
+				try: () => {
+					if (input.commit === publishedCommit) {
+						throw new Error('published fetch failed')
+					}
+					return { 'README.md': '# head\n' }
+				},
+				catch: (error) => error,
+			}),
 	)
-	mockModule.loadPublicTreeFiles.mockResolvedValue({
-		files: {},
-		fromListingSnapshot: false,
-	})
+	mockModule.loadPublicTreeFiles.mockReturnValue(
+		Effect.succeed({
+			files: {},
+			fromListingSnapshot: false,
+		}),
+	)
 	expect((await loadApproveOk(pendingCommit)).diff).toEqual(emptyDiff)
 
-	mockModule.resolveArtifactSourceHead.mockResolvedValue({ commit: null })
+	mockModule.resolveArtifactSourceHead.mockReturnValue(
+		Effect.succeed({ commit: null }),
+	)
 	mockModule.loadPublicTreeFiles.mockImplementation(publishedReadmeTree)
 	const missingHead = await loadApproveOk()
 	expect(missingHead.pendingCommit).toBeNull()
@@ -356,7 +386,9 @@ test('approve-publish resolves HEAD, missing published, and missing HEAD diffs',
 
 test('approve-publish mutation rejects a short commit SHA', async () => {
 	mockModule.writablePackage = lockedPackage
-	mockModule.getEntitySourceById.mockResolvedValue(sourceRow(fullCommit))
+	mockModule.getEntitySourceById.mockReturnValue(
+		Effect.succeed(sourceRow(fullCommit)),
+	)
 	mockModule.publishFromExternalRef.mockClear()
 	const response = await act({
 		action: 'approve-publish',
@@ -371,7 +403,9 @@ test('approve-publish mutation rejects a short commit SHA', async () => {
 
 test('approve-publish mutation returns a distinct error for an unknown full SHA', async () => {
 	mockModule.writablePackage = lockedPackage
-	mockModule.getEntitySourceById.mockResolvedValue(sourceRow(fullCommit))
+	mockModule.getEntitySourceById.mockReturnValue(
+		Effect.succeed(sourceRow(fullCommit)),
+	)
 	mockModule.publishFromExternalRef.mockRejectedValueOnce(
 		new Error(buildUnknownRequestedCommitMessage(unknownCommit), {
 			cause: Object.assign(
@@ -418,7 +452,9 @@ function checkCommit(commit: string) {
 
 test('approve-publish check shows the publish failures for a commit that cannot publish', async () => {
 	mockModule.writablePackage = lockedPackage
-	mockModule.getEntitySourceById.mockResolvedValue(sourceRow(unknownCommit))
+	mockModule.getEntitySourceById.mockReturnValue(
+		Effect.succeed(sourceRow(unknownCommit)),
+	)
 	mockModule.checkExternalRef.mockReset()
 	mockModule.publishFromExternalRef.mockClear()
 	mockModule.checkExternalRef.mockResolvedValueOnce({

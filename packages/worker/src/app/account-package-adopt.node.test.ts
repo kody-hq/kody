@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -29,11 +30,15 @@ vi.mock('#app/account-packages-data.ts', () => ({
 }))
 
 vi.mock('#app/package-viewer-access.ts', () => ({
-	viewerIsSavedPackageOrgOwner: vi.fn(async () => mockModule.viewerIsOrgOwner),
+	viewerIsSavedPackageOrgOwner: vi.fn(() =>
+		Effect.sync(() => mockModule.viewerIsOrgOwner),
+	),
 }))
 
 vi.mock('#worker/package-registry/repo.ts', () => ({
-	getSavedPackageByIdInAnyOrg: vi.fn(async () => mockModule.savedPackage),
+	getSavedPackageByIdInAnyOrg: vi.fn(() =>
+		Effect.sync(() => mockModule.savedPackage),
+	),
 }))
 
 const { adoptAccountPackageFork } = await import('./account-package-adopt.ts')
@@ -67,9 +72,11 @@ test('the signed-in owner adopts a community fork from the account API', async (
 	const request = new Request('https://example.com/account/packages.json', {
 		method: 'POST',
 	})
-	mockModule.adoptCommunityFork.mockResolvedValue({ alreadyAdopted: false })
-	mockModule.reloadAccountPackagesAfterWrite.mockRejectedValue(
-		new Error('Page read unavailable'),
+	mockModule.adoptCommunityFork.mockReturnValue(
+		Effect.succeed({ alreadyAdopted: false }),
+	)
+	mockModule.reloadAccountPackagesAfterWrite.mockReturnValue(
+		Effect.fail(new Error('Page read unavailable')),
 	)
 
 	const response = await runEdge(

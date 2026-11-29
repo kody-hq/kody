@@ -1,4 +1,5 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 import { runWithRequestContext } from '#worker/request-context.ts'
@@ -29,24 +30,28 @@ vi.mock('#worker/orgs/soft-delete.ts', () => ({
 }))
 
 test('the shell and the Organizations page share one organization and invite read', async () => {
-	mocks.listOrganizationsForPerson.mockResolvedValue([
-		{
-			slug: 'kent',
-			displayName: 'Kent',
-			role: 'owner',
-			personal: true,
-			avatarKey: null,
-		},
-	])
-	mocks.listPendingInvitesForPerson.mockResolvedValue([])
-	mocks.listPendingInviteLinksForPerson.mockResolvedValue([])
-	mocks.listRestorableOrganizationsForPerson.mockResolvedValue([
-		{
-			slug: 'acme',
-			displayName: 'Acme',
-			deletedAt: '2026-11-01T00:00:00.000Z',
-		},
-	])
+	mocks.listOrganizationsForPerson.mockReturnValue(
+		Effect.succeed([
+			{
+				slug: 'kent',
+				displayName: 'Kent',
+				role: 'owner',
+				personal: true,
+				avatarKey: null,
+			},
+		]),
+	)
+	mocks.listPendingInvitesForPerson.mockReturnValue(Effect.succeed([]))
+	mocks.listPendingInviteLinksForPerson.mockReturnValue(Effect.succeed([]))
+	mocks.listRestorableOrganizationsForPerson.mockReturnValue(
+		Effect.succeed([
+			{
+				slug: 'acme',
+				displayName: 'Acme',
+				deletedAt: '2026-11-01T00:00:00.000Z',
+			},
+		]),
+	)
 	const env = { APP_DB: {} } as unknown as Env
 	const user = {
 		email: 'kent@example.com',

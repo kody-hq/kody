@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
@@ -84,14 +85,18 @@ const user = {
 async function setup(input: { isPrivate?: boolean } = {}) {
 	const db = createD1FromSqlite(new DatabaseSync(':memory:'))
 	await runEdge(ensureFollowTables(db))
-	mocks.getOrgBySlug.mockResolvedValue({ id: ownerId, slug: 'ada' })
-	mocks.getSavedPackageByName.mockResolvedValue({
-		userId: ownerId,
-		id: 'pkg-notes',
-		name: '@ada/notes',
-		isPrivate: input.isPrivate ?? false,
-	})
-	mocks.getUserRepoByName.mockResolvedValue(null)
+	mocks.getOrgBySlug.mockReturnValue(
+		Effect.succeed({ id: ownerId, slug: 'ada' }),
+	)
+	mocks.getSavedPackageByName.mockReturnValue(
+		Effect.succeed({
+			userId: ownerId,
+			id: 'pkg-notes',
+			name: '@ada/notes',
+			isPrivate: input.isPrivate ?? false,
+		}),
+	)
+	mocks.getUserRepoByName.mockReturnValue(Effect.succeed(null))
 	return { db, env: { APP_DB: db } as Env }
 }
 
@@ -101,10 +106,10 @@ beforeEach(() => {
 
 test('loadPackageFollowState hides private targets the viewer can only run', async () => {
 	const { env } = await setup({ isPrivate: true })
-	mocks.loadFollowTargetPermissions.mockResolvedValue(
-		access(['package:execute']),
+	mocks.loadFollowTargetPermissions.mockReturnValue(
+		Effect.succeed(access(['package:execute'])),
 	)
-	mocks.listOrgsForPerson.mockResolvedValue([])
+	mocks.listOrgsForPerson.mockReturnValue(Effect.succeed([]))
 	expect(
 		await runEdge(
 			loadPackageFollowState({
@@ -120,8 +125,8 @@ test('loadPackageFollowState hides private targets the viewer can only run', asy
 
 test('named follow operations follows with chosen events, explains push gating, and unfollows', async () => {
 	const { db, env } = await setup()
-	mocks.loadFollowTargetPermissions.mockResolvedValue(
-		access(['package:execute']),
+	mocks.loadFollowTargetPermissions.mockReturnValue(
+		Effect.succeed(access(['package:execute'])),
 	)
 	const org = { id: 'org-team' }
 
@@ -195,7 +200,9 @@ test('named follow operations follows with chosen events, explains push gating, 
 
 test('named follow operations reports the hourly new-follow limit', async () => {
 	const { env, db } = await setup()
-	mocks.loadFollowTargetPermissions.mockResolvedValue(access(['package:read']))
+	mocks.loadFollowTargetPermissions.mockReturnValue(
+		Effect.succeed(access(['package:read'])),
+	)
 	for (let index = 0; index < followCreateMaxPerHour; index += 1) {
 		await runEdge(consumeFollowCreateSlot(db, 'org-busy'))
 	}

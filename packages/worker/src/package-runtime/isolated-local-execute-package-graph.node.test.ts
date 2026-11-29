@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -180,39 +181,42 @@ beforeEach(() => {
 	vi.spyOn(console, 'info').mockImplementation(() => {})
 	packages = new Map()
 	mocks.resolveSavedPackageImport.mockImplementation(
-		async (input: { specifier: string }) => {
-			const name = input.specifier
-				.replace(/^kody:/, '')
-				.split('/')
-				.slice(0, 2)
-				.join('/')
-			const pkg = packages.get(name)
-			return pkg
-				? { row: { id: pkg.id, sourceId: pkg.sourceId, userId, name } }
-				: null
-		},
+		(input: { specifier: string }) =>
+			Effect.sync(() => {
+				const name = input.specifier
+					.replace(/^kody:/, '')
+					.split('/')
+					.slice(0, 2)
+					.join('/')
+				const pkg = packages.get(name)
+				return pkg
+					? { row: { id: pkg.id, sourceId: pkg.sourceId, userId, name } }
+					: null
+			}),
 	)
 	mocks.loadPackageSourceRowForUser.mockImplementation(
-		async (input: { sourceId: string }) => {
-			const pkg = [...packages.values()].find(
-				(entry) => entry.sourceId === input.sourceId,
-			)!
-			return { published_commit: pkg.commit, serving_commit: pkg.commit }
-		},
+		(input: { sourceId: string }) =>
+			Effect.sync(() => {
+				const pkg = [...packages.values()].find(
+					(entry) => entry.sourceId === input.sourceId,
+				)!
+				return { published_commit: pkg.commit, serving_commit: pkg.commit }
+			}),
 	)
 	mocks.listArtifacts.mockImplementation(
-		async (_db: unknown, _userId: string, sourceId: string) => {
-			const pkg = [...packages.values()].find(
-				(entry) => entry.sourceId === sourceId,
-			)!
-			return [
-				{
-					id: `artifact-${pkg.id}`,
-					kvKey: `kv-${pkg.id}-${pkg.commit}`,
-					updatedAt: pkg.artifactUpdatedAt,
-				},
-			]
-		},
+		(_db: unknown, _userId: string, sourceId: string) =>
+			Effect.sync(() => {
+				const pkg = [...packages.values()].find(
+					(entry) => entry.sourceId === sourceId,
+				)!
+				return [
+					{
+						id: `artifact-${pkg.id}`,
+						kvKey: `kv-${pkg.id}-${pkg.commit}`,
+						updatedAt: pkg.artifactUpdatedAt,
+					},
+				]
+			}),
 	)
 	mocks.buildUnsigned.mockImplementation(async (input: { code: string }) =>
 		unsignedGraphFor(importsIn(input.code)),
@@ -386,18 +390,19 @@ test('a graph that resolved packages beyond its keyed imports is not cached', as
 	addPackage('@acme/hub')
 	const nested = addPackage('@acme/nested')
 	mocks.listArtifacts.mockImplementation(
-		async (_db: unknown, _userId: string, sourceId: string) => {
-			const pkg = [...packages.values()].find(
-				(entry) => entry.sourceId === sourceId,
-			)!
-			return [
-				{
-					id: `artifact-${pkg.id}`,
-					kvKey: `kv-${pkg.id}-${pkg.commit}`,
-					updatedAt: pkg.artifactUpdatedAt,
-				},
-			]
-		},
+		(_db: unknown, _userId: string, sourceId: string) =>
+			Effect.sync(() => {
+				const pkg = [...packages.values()].find(
+					(entry) => entry.sourceId === sourceId,
+				)!
+				return [
+					{
+						id: `artifact-${pkg.id}`,
+						kvKey: `kv-${pkg.id}-${pkg.commit}`,
+						updatedAt: pkg.artifactUpdatedAt,
+					},
+				]
+			}),
 	)
 	mocks.buildUnsigned.mockImplementation(async (input: { code: string }) =>
 		unsignedGraphFor(importsIn(input.code), [nested.id]),

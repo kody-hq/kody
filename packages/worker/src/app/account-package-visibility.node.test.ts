@@ -11,8 +11,8 @@ import { sessionRequestContext } from '#worker/test-support/request-context.ts'
 const mockModule = vi.hoisted(() => ({
 	writablePackage: null as ReturnType<typeof createSavedPackage> | null,
 	updateSavedPackage: vi.fn(),
-	publishCommunityListing: vi.fn(),
-	unpublishCommunityListing: vi.fn(),
+	publishCommunityListing: vi.fn((..._args: Array<unknown>) => Effect.void),
+	unpublishCommunityListing: vi.fn((..._args: Array<unknown>) => Effect.void),
 	getCommunityListingByOwnerAndPackage: vi.fn(),
 	reloadAccountPackagesAfterWrite: vi.fn(),
 }))
@@ -117,7 +117,9 @@ test('making a package public or private requires typing the slug', async () => 
 	const request = new Request('https://example.com/account/packages.json', {
 		method: 'POST',
 	})
-	mockModule.reloadAccountPackagesAfterWrite.mockResolvedValue({ ok: true })
+	mockModule.reloadAccountPackagesAfterWrite.mockReturnValue(
+		Effect.succeed({ ok: true }),
+	)
 
 	mockModule.writablePackage = createSavedPackage(true)
 	const missingPublicConfirm = await runEdge(

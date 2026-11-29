@@ -42,7 +42,7 @@ vi.mock('#worker/package-capabilities/went-public-approval.ts', () => ({
 vi.mock('#worker/package-capabilities/self-publish.ts', () => ({
 	attemptSelfPublish: (...args: Array<unknown>) =>
 		mockModule.attemptSelfPublish(...args),
-	explainSelfPublishBlocker: vi.fn(async () => null),
+	explainSelfPublishBlocker: vi.fn(() => Effect.succeed(null)),
 	applyMatchingPinInternetVisible: (...args: Array<unknown>) =>
 		mockModule.applyMatchingPinInternetVisible(...args),
 }))
@@ -145,25 +145,31 @@ beforeEach(() => {
 	mockModule.enqueueWentPublicApproval.mockReset()
 	mockModule.getPendingWentPublicApproval.mockReset()
 	mockModule.getPackageApprovalRequest.mockReset()
-	mockModule.getPackageApprovalRequest.mockResolvedValue(null)
-	mockModule.getPendingWentPublicApproval.mockResolvedValue({
-		id: 'request-went-public',
-	})
+	mockModule.getPackageApprovalRequest.mockReturnValue(Effect.succeed(null))
+	mockModule.getPendingWentPublicApproval.mockReturnValue(
+		Effect.succeed({
+			id: 'request-went-public',
+		}),
+	)
 	mockModule.logOrgAuditEvent.mockReset()
-	mockModule.logOrgAuditEvent.mockResolvedValue(undefined)
+	mockModule.logOrgAuditEvent.mockReturnValue(Effect.succeed(undefined))
 	mockModule.loadCurrentPackageSecurityAudit.mockReset()
-	mockModule.loadCurrentPackageSecurityAudit.mockResolvedValue(null)
+	mockModule.loadCurrentPackageSecurityAudit.mockReturnValue(
+		Effect.succeed(null),
+	)
 	mockModule.attemptSelfPublish.mockReset()
-	mockModule.attemptSelfPublish.mockResolvedValue({
-		status: 'blocked',
-		blocker: 'not_audited',
-		reasons: [{ kind: 'not_audited' }],
-		detail: {
+	mockModule.attemptSelfPublish.mockReturnValue(
+		Effect.succeed({
+			status: 'blocked',
 			blocker: 'not_audited',
 			reasons: [{ kind: 'not_audited' }],
-			message: 'No passing security audit is recorded for this version.',
-		},
-	})
+			detail: {
+				blocker: 'not_audited',
+				reasons: [{ kind: 'not_audited' }],
+				message: 'No passing security audit is recorded for this version.',
+			},
+		}),
+	)
 	mockModule.applyMatchingPinInternetVisible.mockReset()
 })
 
@@ -217,30 +223,36 @@ test('turning on internet-visible with matching approval turns serving on withou
 		method: 'POST',
 	})
 	mockModule.writablePackage = createSavedPackage(false)
-	mockModule.loadOrgBindingForOrg.mockResolvedValue(null)
-	mockModule.loadCapabilityApprovalSummary.mockResolvedValue({
-		capabilitySet: { entries: [], fingerprint: 'abc' },
-		dependencySnapshot: {
-			version: 1,
-			root: {
-				packageId: 'pkg-1',
-				kodyId: 'notes',
-				sourceId: 'source-1',
-				publishedCommit: 'deadbeef',
+	mockModule.loadOrgBindingForOrg.mockReturnValue(Effect.succeed(null))
+	mockModule.loadCapabilityApprovalSummary.mockReturnValue(
+		Effect.succeed({
+			capabilitySet: { entries: [], fingerprint: 'abc' },
+			dependencySnapshot: {
+				version: 1,
+				root: {
+					packageId: 'pkg-1',
+					kodyId: 'notes',
+					sourceId: 'source-1',
+					publishedCommit: 'deadbeef',
+				},
+				dependencies: [],
 			},
-			dependencies: [],
-		},
-		publishedCommit: 'deadbeef',
-		latestApproval: { fingerprint: 'other' },
-		matchingApproval: {
-			fingerprint: 'abc',
-			approvedAt: '2026-01-02T00:00:00.000Z',
-		},
-		fingerprintMatchesApproval: true,
-		isInternetVisible: false,
-	})
-	mockModule.applyMatchingPinInternetVisible.mockResolvedValue({ ok: true })
-	mockModule.reloadAccountPackagesAfterWrite.mockResolvedValue({ ok: true })
+			publishedCommit: 'deadbeef',
+			latestApproval: { fingerprint: 'other' },
+			matchingApproval: {
+				fingerprint: 'abc',
+				approvedAt: '2026-01-02T00:00:00.000Z',
+			},
+			fingerprintMatchesApproval: true,
+			isInternetVisible: false,
+		}),
+	)
+	mockModule.applyMatchingPinInternetVisible.mockReturnValue(
+		Effect.succeed({ ok: true }),
+	)
+	mockModule.reloadAccountPackagesAfterWrite.mockReturnValue(
+		Effect.succeed({ ok: true }),
+	)
 
 	const response = await runEdge(
 		setAccountPackageInternetVisible({
@@ -267,20 +279,26 @@ test('turning on internet-visible self-publishes when the capability set is empt
 	const env = { APP_DB: {} } as Env
 	const user = createUser()
 	mockModule.writablePackage = createSavedPackage(false)
-	mockModule.loadOrgBindingForOrg.mockResolvedValue(null)
-	mockModule.loadCapabilityApprovalSummary.mockResolvedValue({
-		capabilitySet: { entries: [], fingerprint: 'abc' },
-		dependencySnapshot: null,
-		publishedCommit: 'deadbeef',
-		latestApproval: null,
-		matchingApproval: null,
-		fingerprintMatchesApproval: false,
-		isInternetVisible: false,
-	})
-	mockModule.attemptSelfPublish.mockResolvedValue({
-		status: 'self_published',
-	})
-	mockModule.reloadAccountPackagesAfterWrite.mockResolvedValue({ ok: true })
+	mockModule.loadOrgBindingForOrg.mockReturnValue(Effect.succeed(null))
+	mockModule.loadCapabilityApprovalSummary.mockReturnValue(
+		Effect.succeed({
+			capabilitySet: { entries: [], fingerprint: 'abc' },
+			dependencySnapshot: null,
+			publishedCommit: 'deadbeef',
+			latestApproval: null,
+			matchingApproval: null,
+			fingerprintMatchesApproval: false,
+			isInternetVisible: false,
+		}),
+	)
+	mockModule.attemptSelfPublish.mockReturnValue(
+		Effect.succeed({
+			status: 'self_published',
+		}),
+	)
+	mockModule.reloadAccountPackagesAfterWrite.mockReturnValue(
+		Effect.succeed({ ok: true }),
+	)
 
 	const response = await runEdge(
 		setAccountPackageInternetVisible({
@@ -310,22 +328,28 @@ test('turning on internet-visible does not recreate a canceled went_public ask a
 	const env = { APP_DB: {} } as Env
 	const user = createUser()
 	mockModule.writablePackage = createSavedPackage(false)
-	mockModule.loadOrgBindingForOrg.mockResolvedValue(null)
-	mockModule.loadCapabilityApprovalSummary.mockResolvedValue({
-		capabilitySet: { entries: [], fingerprint: 'abc' },
-		dependencySnapshot: null,
-		publishedCommit: 'deadbeef',
-		latestApproval: null,
-		matchingApproval: { fingerprint: 'abc' },
-		fingerprintMatchesApproval: true,
-		isInternetVisible: false,
-	})
-	mockModule.attemptSelfPublish.mockResolvedValue({
-		status: 'failed',
-		error:
-			'The request to make this package internet-visible was resolved meanwhile, so nothing was approved.',
-	})
-	mockModule.getPendingWentPublicApproval.mockResolvedValueOnce(null)
+	mockModule.loadOrgBindingForOrg.mockReturnValue(Effect.succeed(null))
+	mockModule.loadCapabilityApprovalSummary.mockReturnValue(
+		Effect.succeed({
+			capabilitySet: { entries: [], fingerprint: 'abc' },
+			dependencySnapshot: null,
+			publishedCommit: 'deadbeef',
+			latestApproval: null,
+			matchingApproval: { fingerprint: 'abc' },
+			fingerprintMatchesApproval: true,
+			isInternetVisible: false,
+		}),
+	)
+	mockModule.attemptSelfPublish.mockReturnValue(
+		Effect.succeed({
+			status: 'failed',
+			error:
+				'The request to make this package internet-visible was resolved meanwhile, so nothing was approved.',
+		}),
+	)
+	mockModule.getPendingWentPublicApproval.mockReturnValueOnce(
+		Effect.succeed(null),
+	)
 
 	const canceled = await runEdge(
 		setAccountPackageInternetVisible({
@@ -343,9 +367,11 @@ test('turning on internet-visible does not recreate a canceled went_public ask a
 	expect(mockModule.enqueueWentPublicApproval).not.toHaveBeenCalled()
 	expect(mockModule.applyMatchingPinInternetVisible).not.toHaveBeenCalled()
 
-	mockModule.getPendingWentPublicApproval.mockResolvedValueOnce({
-		id: 'request-still-pending',
-	})
+	mockModule.getPendingWentPublicApproval.mockReturnValueOnce(
+		Effect.succeed({
+			id: 'request-still-pending',
+		}),
+	)
 	const pending = await runEdge(
 		setAccountPackageInternetVisible({
 			env,
@@ -370,9 +396,11 @@ test('turning off internet-visible requires the slug and clears the flag', async
 		method: 'POST',
 	})
 	mockModule.writablePackage = createSavedPackage(true)
-	mockModule.loadOrgBindingForOrg.mockResolvedValue(null)
-	mockModule.clearInternetVisible.mockResolvedValue(true)
-	mockModule.reloadAccountPackagesAfterWrite.mockResolvedValue({ ok: true })
+	mockModule.loadOrgBindingForOrg.mockReturnValue(Effect.succeed(null))
+	mockModule.clearInternetVisible.mockReturnValue(Effect.succeed(true))
+	mockModule.reloadAccountPackagesAfterWrite.mockReturnValue(
+		Effect.succeed({ ok: true }),
+	)
 
 	const missing = await runEdge(
 		setAccountPackageInternetVisible({
@@ -408,12 +436,14 @@ test('approve-capabilities-and-go-public pins without enqueuing, so a request tu
 		method: 'POST',
 	})
 	mockModule.writablePackage = createSavedPackage(false)
-	mockModule.loadOrgBindingForOrg.mockResolvedValue(null)
-	mockModule.approvePackageCapabilitySet.mockResolvedValue({
-		approval: { id: 'approval-1', publishedCommit: 'deadbeef' },
-		capabilitySet: { entries: [], fingerprint: 'reviewed-fp' },
-		wentPublicRequest: null,
-	})
+	mockModule.loadOrgBindingForOrg.mockReturnValue(Effect.succeed(null))
+	mockModule.approvePackageCapabilitySet.mockReturnValue(
+		Effect.succeed({
+			approval: { id: 'approval-1', publishedCommit: 'deadbeef' },
+			capabilitySet: { entries: [], fingerprint: 'reviewed-fp' },
+			wentPublicRequest: null,
+		}),
+	)
 	mockModule.approveWentPublicRequest.mockReturnValue(
 		Effect.succeed({
 			ok: false,
@@ -457,13 +487,15 @@ test('approve-capabilities-and-go-public repeated after it landed succeeds witho
 		method: 'POST',
 	})
 	mockModule.writablePackage = createSavedPackage(true)
-	mockModule.loadOrgBindingForOrg.mockResolvedValue(null)
-	mockModule.getPendingWentPublicApproval.mockResolvedValue(null)
-	mockModule.getPackageApprovalRequest.mockResolvedValue({
-		id: 'request-went-public',
-		reason: 'went_public',
-		status: 'approved',
-	})
+	mockModule.loadOrgBindingForOrg.mockReturnValue(Effect.succeed(null))
+	mockModule.getPendingWentPublicApproval.mockReturnValue(Effect.succeed(null))
+	mockModule.getPackageApprovalRequest.mockReturnValue(
+		Effect.succeed({
+			id: 'request-went-public',
+			reason: 'went_public',
+			status: 'approved',
+		}),
+	)
 
 	const response = await runEdge(
 		approveAccountPackageCapabilitiesAndGoPublic({
@@ -489,9 +521,9 @@ test('approve-capabilities-and-go-public does not go public when the capability 
 		method: 'POST',
 	})
 	mockModule.writablePackage = createSavedPackage(false)
-	mockModule.loadOrgBindingForOrg.mockResolvedValue(null)
-	mockModule.approvePackageCapabilitySet.mockRejectedValue(
-		new CapabilityApprovalError('The capability set changed.'),
+	mockModule.loadOrgBindingForOrg.mockReturnValue(Effect.succeed(null))
+	mockModule.approvePackageCapabilitySet.mockReturnValue(
+		Effect.fail(new CapabilityApprovalError('The capability set changed.')),
 	)
 
 	const missingRequest = await runEdge(
@@ -544,12 +576,16 @@ test('a failing audit write does not block the approval', async () => {
 		method: 'POST',
 	})
 	mockModule.writablePackage = createSavedPackage(false)
-	mockModule.loadOrgBindingForOrg.mockResolvedValue(null)
-	mockModule.logOrgAuditEvent.mockRejectedValue(new Error('audit down'))
+	mockModule.loadOrgBindingForOrg.mockReturnValue(Effect.succeed(null))
+	mockModule.logOrgAuditEvent.mockReturnValue(
+		Effect.fail(new Error('audit down')),
+	)
 	mockModule.approveWentPublicRequest.mockReturnValue(
 		Effect.succeed({ ok: true }),
 	)
-	mockModule.reloadAccountPackagesAfterWrite.mockResolvedValue({ ok: true })
+	mockModule.reloadAccountPackagesAfterWrite.mockReturnValue(
+		Effect.succeed({ ok: true }),
+	)
 	const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
 
 	const response = await runEdge(

@@ -1,13 +1,14 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type { PackageFilesResource } from './community-package-route.ts'
 import { expect, test, vi } from 'vitest'
 
 const mockModule = vi.hoisted(() => ({
-	resolveCommunityPackageUrl: vi.fn<() => Promise<unknown>>(),
-	getCommunityListingById: vi.fn<() => Promise<unknown>>(),
-	getEntitySourceById: vi.fn<() => Promise<unknown>>(),
-	resolveArtifactSourceHead: vi.fn<() => Promise<unknown>>(),
-	loadPackagePage: vi.fn<() => Promise<unknown>>(),
+	resolveCommunityPackageUrl: vi.fn<() => Effect.Effect<unknown>>(),
+	getCommunityListingById: vi.fn<() => Effect.Effect<unknown>>(),
+	getEntitySourceById: vi.fn<() => Effect.Effect<unknown>>(),
+	resolveArtifactSourceHead: vi.fn<() => Effect.Effect<unknown>>(),
+	loadPackagePage: vi.fn<() => Effect.Effect<unknown>>(),
 }))
 
 vi.mock('#worker/community/package-url.ts', () => ({
@@ -71,8 +72,8 @@ function ownerPackagePage(overrides: Record<string, unknown> = {}) {
 }
 
 test('unlisted owner tree uses the package page; strangers are unauthorized', async () => {
-	mockModule.resolveCommunityPackageUrl.mockResolvedValue(null)
-	mockModule.loadPackagePage.mockResolvedValue(ownerPackagePage())
+	mockModule.resolveCommunityPackageUrl.mockReturnValue(Effect.succeed(null))
+	mockModule.loadPackagePage.mockReturnValue(Effect.succeed(ownerPackagePage()))
 	expect(
 		await resolveRoute(
 			{
@@ -92,7 +93,9 @@ test('unlisted owner tree uses the package page; strangers are unauthorized', as
 		ref: 'main',
 	})
 
-	mockModule.loadPackagePage.mockResolvedValue({ kind: 'unauthorized' })
+	mockModule.loadPackagePage.mockReturnValue(
+		Effect.succeed({ kind: 'unauthorized' }),
+	)
 	expect(
 		await resolveRoute(
 			{
@@ -108,9 +111,10 @@ test('unlisted owner tree uses the package page; strangers are unauthorized', as
 })
 
 test('unlisted leftover /files and rename hops stay owner-private', async () => {
-	mockModule.resolveCommunityPackageUrl.mockResolvedValue(null)
-	mockModule.getEntitySourceById.mockResolvedValue(null)
-	mockModule.loadPackagePage.mockResolvedValue(ownerPackagePage())
+	mockModule.resolveCommunityPackageUrl.mockReturnValue(Effect.succeed(null))
+	mockModule.getCommunityListingById.mockReturnValue(Effect.succeed(null))
+	mockModule.getEntitySourceById.mockReturnValue(Effect.succeed(null))
+	mockModule.loadPackagePage.mockReturnValue(Effect.succeed(ownerPackagePage()))
 	expect(
 		await resolveRoute(
 			{
@@ -123,8 +127,8 @@ test('unlisted leftover /files and rename hops stay owner-private', async () => 
 		),
 	).toEqual(redirect('/@kentcdodds/friction-log/tree/main', false))
 
-	mockModule.loadPackagePage.mockResolvedValue(
-		redirect('/@kentcdodds/friction-log', false),
+	mockModule.loadPackagePage.mockReturnValue(
+		Effect.succeed(redirect('/@kentcdodds/friction-log', false)),
 	)
 	expect(
 		await resolveRoute(
@@ -139,12 +143,14 @@ test('unlisted leftover /files and rename hops stay owner-private', async () => 
 		),
 	).toEqual(redirect('/@kentcdodds/friction-log/tree/main', false))
 
-	mockModule.loadPackagePage.mockResolvedValue(
-		ownerPackagePage({
-			kodyId: 'friction-log-two',
-			listing: { listing: { id: 'listing-1', kodyId: 'friction-log' } },
-			ownerPackage: { sourceId: 'src-1', isPrivate: false },
-		}),
+	mockModule.loadPackagePage.mockReturnValue(
+		Effect.succeed(
+			ownerPackagePage({
+				kodyId: 'friction-log-two',
+				listing: { listing: { id: 'listing-1', kodyId: 'friction-log' } },
+				ownerPackage: { sourceId: 'src-1', isPrivate: false },
+			}),
+		),
 	)
 	expect(
 		await resolveRoute(
@@ -160,7 +166,7 @@ test('unlisted leftover /files and rename hops stay owner-private', async () => 
 })
 
 test('signed-in denial retains request-access data for the native files page', async () => {
-	mockModule.resolveCommunityPackageUrl.mockResolvedValue(null)
+	mockModule.resolveCommunityPackageUrl.mockReturnValue(Effect.succeed(null))
 	const denial = {
 		kind: 'no_access',
 		username: 'owner',
@@ -168,7 +174,7 @@ test('signed-in denial retains request-access data for the native files page', a
 		packageName: '@owner/private',
 		viewerUsername: 'visitor',
 	}
-	mockModule.loadPackagePage.mockResolvedValue(denial)
+	mockModule.loadPackagePage.mockReturnValue(Effect.succeed(denial))
 	expect(
 		await resolveRoute(
 			{

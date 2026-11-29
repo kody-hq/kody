@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	ownerIdFromStored,
@@ -104,7 +105,7 @@ test('loadAccountWorkflowsData lists runs, resolves selection, and falls back to
 			completedAt: '2026-07-28T12:05:00.000Z',
 		}),
 	]
-	mockModule.listWorkflowRunsForUser.mockResolvedValueOnce(listed)
+	mockModule.listWorkflowRunsForUser.mockReturnValueOnce(Effect.succeed(listed))
 
 	const payload = await runEdge(
 		loadAccountWorkflowsData({
@@ -141,7 +142,7 @@ test('loadAccountWorkflowsData lists runs, resolves selection, and falls back to
 		],
 	})
 
-	mockModule.listWorkflowRunsForUser.mockResolvedValueOnce([])
+	mockModule.listWorkflowRunsForUser.mockReturnValueOnce(Effect.succeed([]))
 	const { userId: _userId, ...projection } = makeWorkflow({
 		id: 'dynwf-old',
 		workflowName: 'Stale run',
@@ -154,7 +155,9 @@ test('loadAccountWorkflowsData lists runs, resolves selection, and falls back to
 		completedAt: '2026-07-20T12:01:00.000Z',
 		lastError: 'boom',
 	})
-	mockModule.getWorkflowProjection.mockResolvedValueOnce(projection)
+	mockModule.getWorkflowProjection.mockReturnValueOnce(
+		Effect.succeed(projection),
+	)
 
 	const projectionPayload = await runEdge(
 		loadAccountWorkflowsData({

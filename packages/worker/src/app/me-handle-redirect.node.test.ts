@@ -1,6 +1,10 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { expect, test, vi } from 'vitest'
-import type { ResolvedRequestAuth } from '#app/request-auth-cache.ts'
+import type {
+	loadResolvedRequestAuth,
+	ResolvedRequestAuth,
+} from '#app/request-auth-cache.ts'
 import {
 	handleMeHandleRedirect,
 	isMeHandlePath,
@@ -8,7 +12,7 @@ import {
 } from '#app/me-handle-redirect.ts'
 
 const mocks = vi.hoisted(() => ({
-	loadResolvedRequestAuth: vi.fn<() => Promise<ResolvedRequestAuth>>(),
+	loadResolvedRequestAuth: vi.fn<typeof loadResolvedRequestAuth>(),
 }))
 
 vi.mock('#app/request-auth-cache.ts', () => ({
@@ -26,24 +30,28 @@ function signedInAs(
 	overrides: Partial<NonNullable<ResolvedRequestAuth['user']>> = {},
 	setCookie?: string,
 ) {
-	mocks.loadResolvedRequestAuth.mockResolvedValue({
-		sessionUserId: 'person-1',
-		setCookie,
-		user: {
-			username,
-			accountDeleting: false,
-			accountSuspended: false,
-			...overrides,
-		} as NonNullable<ResolvedRequestAuth['user']>,
-	})
+	mocks.loadResolvedRequestAuth.mockReturnValue(
+		Effect.succeed({
+			sessionUserId: 'person-1',
+			setCookie,
+			user: {
+				username,
+				accountDeleting: false,
+				accountSuspended: false,
+				...overrides,
+			} as NonNullable<ResolvedRequestAuth['user']>,
+		}),
+	)
 }
 
 function signedOut(setCookie?: string) {
-	mocks.loadResolvedRequestAuth.mockResolvedValue({
-		sessionUserId: null,
-		setCookie,
-		user: null,
-	})
+	mocks.loadResolvedRequestAuth.mockReturnValue(
+		Effect.succeed({
+			sessionUserId: null,
+			setCookie,
+			user: null,
+		}),
+	)
 }
 
 function redirectFor(path: string, init?: RequestInit) {

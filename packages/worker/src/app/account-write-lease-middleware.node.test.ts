@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -16,13 +17,15 @@ const { withProtocolAccountWriteLease } =
 	await import('./account-write-lease-middleware.ts')
 
 test('authenticated delayed mutation holds web lease through handler completion', async () => {
-	authMock.loadResolvedRequestAuth.mockResolvedValue({
-		sessionUserId: '1',
-		user: {
-			accountDeleting: false,
-			mcpUser: { userId: ownerIdFromStored('user-a') },
-		},
-	})
+	authMock.loadResolvedRequestAuth.mockReturnValue(
+		Effect.succeed({
+			sessionUserId: '1',
+			user: {
+				accountDeleting: false,
+				mcpUser: { userId: ownerIdFromStored('user-a') },
+			},
+		}),
+	)
 	const meter = createInMemoryUserMeterEnv()
 	const meterA = userMeterRpc({
 		env: meter.env,
@@ -94,12 +97,14 @@ test.each([
 ])(
 	'deleting accounts cannot enter mutating protocol %s %s',
 	async (method, path) => {
-		authMock.loadResolvedRequestAuth.mockResolvedValue({
-			user: {
-				accountDeleting: true,
-				mcpUser: { userId: ownerIdFromStored('user-a') },
-			},
-		})
+		authMock.loadResolvedRequestAuth.mockReturnValue(
+			Effect.succeed({
+				user: {
+					accountDeleting: true,
+					mcpUser: { userId: ownerIdFromStored('user-a') },
+				},
+			}),
+		)
 		const next = vi.fn(async () => ({ response: new Response('unsafe') }))
 		const result = await runEdge(
 			withProtocolAccountWriteLease(

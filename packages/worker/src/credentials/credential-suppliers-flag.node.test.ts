@@ -8,10 +8,14 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('#worker/feature-flags/service.ts', () => ({
-	evaluateFeatureFlag: async (...args: Array<unknown>) => ({
-		enabled: await mocks.isFeatureEnabled(...args),
-		source: 'global',
-	}),
+	evaluateFeatureFlag: (...args: Array<unknown>) =>
+		Effect.tryPromise({
+			try: async () => ({
+				enabled: await mocks.isFeatureEnabled(...args),
+				source: 'global',
+			}),
+			catch: (cause) => cause,
+		}),
 	isMissingFeatureFlagsTable: mocks.isMissingFeatureFlagsTable,
 }))
 

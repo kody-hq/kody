@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 const state = vi.hoisted(() => ({
@@ -45,17 +46,21 @@ import { withWebsiteMutation } from '../../start/server/mutation-context.ts'
 
 beforeEach(() => {
 	vi.clearAllMocks()
-	state.auth.mockResolvedValue({
-		sessionUserId: 'person_test',
-		user: {
-			userId: 7,
-			mcpUser: { userId: 'person_test' },
-			accountDeleting: false,
-			accountSuspended: false,
-		},
-	})
-	state.resolution.mockResolvedValue('denied')
-	state.personal.mockResolvedValue({ org: { id: 'personal' }, role: 'owner' })
+	state.auth.mockReturnValue(
+		Effect.succeed({
+			sessionUserId: 'person_test',
+			user: {
+				userId: 7,
+				mcpUser: { userId: 'person_test' },
+				accountDeleting: false,
+				accountSuspended: false,
+			},
+		}),
+	)
+	state.resolution.mockReturnValue(Effect.succeed('denied'))
+	state.personal.mockReturnValue(
+		Effect.succeed({ org: { id: 'personal' }, role: 'owner' }),
+	)
 	state.derive.mockImplementation((input) => input)
 })
 
@@ -89,13 +94,13 @@ test('denied resource cannot inherit personal binding or execute a website write
 
 test('normal personal and granted organization bindings remain distinct', async () => {
 	const env = state.env as unknown as Env
-	state.resolution.mockResolvedValue('personal')
+	state.resolution.mockReturnValue(Effect.succeed('personal'))
 	expect(
 		await runEdge(readAuthenticatedAppUser(state.request, env)),
 	).not.toBeNull()
 	expect(state.personal).toHaveBeenCalledOnce()
 	const organization = { org: { id: 'team' }, role: 'member' }
-	state.resolution.mockResolvedValue(organization)
+	state.resolution.mockReturnValue(Effect.succeed(organization))
 	expect(
 		await runEdge(readAuthenticatedAppUser(state.request, env)),
 	).not.toBeNull()
@@ -106,14 +111,16 @@ test('normal personal and granted organization bindings remain distinct', async 
 })
 
 test('deletion retries do not bypass denied organization access', async () => {
-	state.auth.mockResolvedValue({
-		sessionUserId: 'person_test',
-		user: {
-			userId: 7,
-			mcpUser: { userId: 'person_test' },
-			accountDeleting: true,
-		},
-	})
+	state.auth.mockReturnValue(
+		Effect.succeed({
+			sessionUserId: 'person_test',
+			user: {
+				userId: 7,
+				mcpUser: { userId: 'person_test' },
+				accountDeleting: true,
+			},
+		}),
+	)
 	expect(
 		await runEdge(
 			readAuthenticatedAppUserForDeletion(
@@ -129,10 +136,12 @@ test('deletion retries do not bypass denied organization access', async () => {
 test.each(['accountSuspended', 'accountDeleting'])(
 	'%s still stops normal authentication before organization access',
 	async (flag) => {
-		state.auth.mockResolvedValue({
-			sessionUserId: 'person_test',
-			user: { mcpUser: { userId: 'person_test' }, [flag]: true },
-		})
+		state.auth.mockReturnValue(
+			Effect.succeed({
+				sessionUserId: 'person_test',
+				user: { mcpUser: { userId: 'person_test' }, [flag]: true },
+			}),
+		)
 		expect(
 			await runEdge(
 				readAuthenticatedAppUser(state.request, state.env as unknown as Env),

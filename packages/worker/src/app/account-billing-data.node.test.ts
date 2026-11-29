@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -8,26 +9,41 @@ import {
 } from '#app/account-billing-data.ts'
 
 const refreshStripePlanForUser = vi.hoisted(() =>
-	vi.fn(async () => ({
-		stripePlan: 'pro' as const,
-		stripeInterval: 'month' as 'month' | 'year' | null,
-		stripePriceId: 'price_pro' as string | null,
-		cancelAt: null as string | null,
-		subscriptionStatus: 'active' as string | null,
-	})),
+	vi.fn<
+		() => Effect.Effect<
+			{
+				stripePlan: 'pro'
+				stripeInterval: 'month' | 'year' | null
+				stripePriceId: string | null
+				cancelAt: string | null
+				subscriptionStatus: string | null
+			},
+			Error
+		>
+	>(() =>
+		Effect.succeed({
+			stripePlan: 'pro' as const,
+			stripeInterval: 'month' as 'month' | 'year' | null,
+			stripePriceId: 'price_pro' as string | null,
+			cancelAt: null as string | null,
+			subscriptionStatus: 'active' as string | null,
+		}),
+	),
 )
 const refreshStripePlanForOrg = vi.hoisted(() =>
-	vi.fn(async () => ({
-		stripePlan: 'pro' as const,
-		creditsEligible: true,
-		stripeInterval: 'month' as 'month' | 'year' | null,
-		stripePriceId: 'price_pro' as string | null,
-		cancelAt: null as string | null,
-		subscriptionStatus: 'active' as string | null,
-	})),
+	vi.fn(() =>
+		Effect.succeed({
+			stripePlan: 'pro' as const,
+			creditsEligible: true,
+			stripeInterval: 'month' as 'month' | 'year' | null,
+			stripePriceId: 'price_pro' as string | null,
+			cancelAt: null as string | null,
+			subscriptionStatus: 'active' as string | null,
+		}),
+	),
 )
 const scheduleStripePlanRefreshBackstop = vi.hoisted(() =>
-	vi.fn(async () => true),
+	vi.fn(() => Effect.succeed(true)),
 )
 
 vi.mock('#worker/billing/subscription-sync.ts', () => ({
@@ -101,13 +117,15 @@ function createBillingEnv(input: {
 }
 
 test('loadAccountBillingData refreshes Stripe status and degrades when refresh is unavailable', async () => {
-	refreshStripePlanForUser.mockResolvedValueOnce({
-		stripePlan: 'pro',
-		stripeInterval: 'year',
-		stripePriceId: 'price_pro_yearly',
-		cancelAt: '2026-08-01T00:00:00.000Z',
-		subscriptionStatus: 'past_due',
-	})
+	refreshStripePlanForUser.mockReturnValueOnce(
+		Effect.succeed({
+			stripePlan: 'pro',
+			stripeInterval: 'year',
+			stripePriceId: 'price_pro_yearly',
+			cancelAt: '2026-08-01T00:00:00.000Z',
+			subscriptionStatus: 'past_due',
+		}),
+	)
 	const env = createBillingEnv({
 		stripePlan: 'pro',
 		stripeCustomerId: 'cus_test',
@@ -157,7 +175,9 @@ test('loadAccountBillingData refreshes Stripe status and degrades when refresh i
 	})
 
 	consoleError.mockImplementation(() => {})
-	refreshStripePlanForUser.mockRejectedValueOnce(new Error('stripe down'))
+	refreshStripePlanForUser.mockReturnValueOnce(
+		Effect.fail(new Error('stripe down')),
+	)
 	const failed = await runEdge(
 		loadAccountBillingData({
 			env,

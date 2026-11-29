@@ -1,6 +1,7 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
-import { expect, test, vi } from 'vitest'
+import { beforeEach, expect, test, vi } from 'vitest'
 import {
 	consoleWarn,
 	silenceExpectedConsoleWarns,
@@ -47,6 +48,12 @@ vi.mock('./published-bundle-artifacts.ts', async () => {
 
 const { buildKodyImportableModuleBundle, buildKodyModuleBundle } =
 	await import('./module-graph.ts')
+
+beforeEach(() => {
+	mockModule.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(null),
+	)
+})
 
 const graphInput = {
 	env: { APP_DB: {}, REPO_SESSION: {} } as Env,
@@ -128,7 +135,8 @@ function mockSavedPackagesByName(
 	records: Record<string, ReturnType<typeof createSavedPackageRecord>>,
 ) {
 	mockModule.getSavedPackageByName.mockImplementation(
-		async (_db: unknown, { name }: { name: string }) => records[name] ?? null,
+		(_db: unknown, { name }: { name: string }) =>
+			Effect.sync(() => records[name] ?? null),
 	)
 }
 
@@ -188,12 +196,12 @@ function expectedDependency(
 
 test('buildKodyModuleBundle resolves scoped package imports by full package name first', async () => {
 	mockModule.createWorker.mockResolvedValue(createBundleResult('scoped-import'))
-	mockModule.getSavedPackageByName.mockResolvedValue(
-		createSavedPackageRecord(examplePackage),
+	mockModule.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(createSavedPackageRecord(examplePackage)),
 	)
-	mockModule.resolveSavedPackageRef.mockResolvedValue(null)
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		createLoadedPackageSource(),
+	mockModule.resolveSavedPackageRef.mockReturnValue(Effect.succeed(null))
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed(createLoadedPackageSource()),
 	)
 
 	await buildLocal({
@@ -218,17 +226,21 @@ test('buildKodyModuleBundle resolves scoped package imports by full package name
 
 test('buildKodyModuleBundle proxies package module default and named exports', async () => {
 	mockModule.createWorker.mockResolvedValue(createBundleResult('named-import'))
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue({
-		...makeLoadedSource(
-			{ ...examplePackage, exports: { './math': './math.js' } },
-			{},
-		),
-		files: {
-			'math.js':
-				'export default function multiply(left, right) { return left * right }\nexport function add(left, right) { return left + right }',
-		},
-	})
+	mockModule.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(createSavedPackageRecord()),
+	)
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed({
+			...makeLoadedSource(
+				{ ...examplePackage, exports: { './math': './math.js' } },
+				{},
+			),
+			files: {
+				'math.js':
+					'export default function multiply(left, right) { return left * right }\nexport function add(left, right) { return left + right }',
+			},
+		}),
+	)
 
 	await buildLocal({
 		'index.js': `import multiply, { add } from "kody:@kentcdodds/example-package/math"
@@ -296,18 +308,22 @@ test('saved package exports with npm dependencies require, then prefer, a publis
 	mockModule.createWorker.mockResolvedValue(
 		createBundleResult('published-artifact'),
 	)
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		makeLoadedSource(
-			{
-				...examplePackage,
-				exports: { './html': './src/html.ts' },
-				dependencies: { marked: '18.0.2' },
-			},
-			{
-				'src/html.ts':
-					'import { marked } from "marked"\nexport default async function render() { return marked.parse("**ok**") }',
-			},
+	mockModule.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(createSavedPackageRecord()),
+	)
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed(
+			makeLoadedSource(
+				{
+					...examplePackage,
+					exports: { './html': './src/html.ts' },
+					dependencies: { marked: '18.0.2' },
+				},
+				{
+					'src/html.ts':
+						'import { marked } from "marked"\nexport default async function render() { return marked.parse("**ok**") }',
+				},
+			),
 		),
 	)
 	const importHtml = () =>
@@ -316,32 +332,36 @@ test('saved package exports with npm dependencies require, then prefer, a publis
 				'import render from "kody:@kentcdodds/example-package/html"\nexport default render\n',
 		})
 
-	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(null)
+	mockModule.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(null),
+	)
 	await expect(importHtml()).rejects.toThrow(
 		'no published runtime bundle artifact is available yet. Republish the package so Kody can install dependencies and persist a fresh runtime bundle artifact.',
 	)
 
 	mockModule.loadPublishedBundleArtifactByIdentity.mockImplementation(
-		async (input: { kind: string }) =>
-			input.kind === 'importable-module'
-				? makeArtifactHit({
-						artifactName: './html',
-						entryPoint: 'src/html.ts',
-						mainModule: 'dist/html.js',
-						modules: {
-							'dist/html.js':
-								'export const helper = "ok"; export default async function render(input) { return input }',
-						},
-						dependencies: [
-							{
-								sourceId: 'source-1',
-								publishedCommit: 'commit-1',
-								kodyId: 'example-package',
-								packageName: '@kentcdodds/example-package',
+		(input: { kind: string }) =>
+			Effect.sync(() =>
+				input.kind === 'importable-module'
+					? makeArtifactHit({
+							artifactName: './html',
+							entryPoint: 'src/html.ts',
+							mainModule: 'dist/html.js',
+							modules: {
+								'dist/html.js':
+									'export const helper = "ok"; export default async function render(input) { return input }',
 							},
-						],
-					})
-				: null,
+							dependencies: [
+								{
+									sourceId: 'source-1',
+									publishedCommit: 'commit-1',
+									kodyId: 'example-package',
+									packageName: '@kentcdodds/example-package',
+								},
+							],
+						})
+					: null,
+			),
 	)
 	const result = await importHtml()
 
@@ -386,9 +406,11 @@ export default function callable(input = {}) {
 	return { ok: true, value: input.value }
 }`,
 	}
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		makeLoadedSource(callableManifest, callableFiles),
+	mockModule.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(createSavedPackageRecord()),
+	)
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed(makeLoadedSource(callableManifest, callableFiles)),
 	)
 	const importableBundle = await runEdge(
 		buildKodyImportableModuleBundle({
@@ -398,15 +420,17 @@ export default function callable(input = {}) {
 		}),
 	)
 	mockModule.loadPublishedBundleArtifactByIdentity.mockImplementation(
-		async (input: { kind: string }) =>
-			input.kind === 'importable-module'
-				? makeArtifactHit({
-						artifactName: './callable',
-						entryPoint: 'src/callable.js',
-						mainModule: importableBundle.mainModule,
-						modules: importableBundle.modules,
-					})
-				: null,
+		(input: { kind: string }) =>
+			Effect.sync(() =>
+				input.kind === 'importable-module'
+					? makeArtifactHit({
+							artifactName: './callable',
+							entryPoint: 'src/callable.js',
+							mainModule: importableBundle.mainModule,
+							modules: importableBundle.modules,
+						})
+					: null,
+			),
 	)
 
 	await buildLocal({
@@ -434,23 +458,27 @@ test('buildKodyModuleBundle keeps distinct proxy and artifact paths for exports 
 	mockModule.createWorker.mockResolvedValue(
 		createBundleResult('published-artifact-collision-safe'),
 	)
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
+	mockModule.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(createSavedPackageRecord()),
+	)
 	const markedExport = (name: string) =>
 		`import { marked } from "marked"\nexport default async function ${name}() { return marked.parse("**${name}**") }`
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		makeLoadedSource(
-			{
-				...examplePackage,
-				exports: {
-					'./foo.bar': './src/foo-dot.ts',
-					'./foo-bar': './src/foo-dash.ts',
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed(
+			makeLoadedSource(
+				{
+					...examplePackage,
+					exports: {
+						'./foo.bar': './src/foo-dot.ts',
+						'./foo-bar': './src/foo-dash.ts',
+					},
+					dependencies: { marked: '18.0.2' },
 				},
-				dependencies: { marked: '18.0.2' },
-			},
-			{
-				'src/foo-dot.ts': markedExport('fooDot'),
-				'src/foo-dash.ts': markedExport('fooDash'),
-			},
+				{
+					'src/foo-dot.ts': markedExport('fooDot'),
+					'src/foo-dash.ts': markedExport('fooDash'),
+				},
+			),
 		),
 	)
 	const artifactsByName: Record<string, string> = {
@@ -458,20 +486,21 @@ test('buildKodyModuleBundle keeps distinct proxy and artifact paths for exports 
 		'./foo-bar': 'dash',
 	}
 	mockModule.loadPublishedBundleArtifactByIdentity.mockImplementation(
-		async (input: { artifactName?: string | null }) => {
-			const suffix = artifactsByName[input.artifactName ?? '']
-			return suffix
-				? makeArtifactHit({
-						kind: 'module',
-						artifactName: input.artifactName ?? '',
-						entryPoint: `src/foo-${suffix}.ts`,
-						mainModule: `dist/foo-${suffix}.js`,
-						modules: {
-							[`dist/foo-${suffix}.js`]: `export default "${suffix}"`,
-						},
-					})
-				: null
-		},
+		(input: { artifactName?: string | null }) =>
+			Effect.sync(() => {
+				const suffix = artifactsByName[input.artifactName ?? '']
+				return suffix
+					? makeArtifactHit({
+							kind: 'module',
+							artifactName: input.artifactName ?? '',
+							entryPoint: `src/foo-${suffix}.ts`,
+							mainModule: `dist/foo-${suffix}.js`,
+							modules: {
+								[`dist/foo-${suffix}.js`]: `export default "${suffix}"`,
+							},
+						})
+					: null
+			}),
 	)
 
 	await buildLocal({
@@ -503,44 +532,49 @@ test('buildKodyModuleBundle skips package source materialization when published 
 	mockModule.createWorker.mockResolvedValue(
 		createBundleResult('artifact-skips-source-vfs'),
 	)
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		makeLoadedSource(
-			{
-				...examplePackage,
-				exports: {
-					'./list': './src/list.ts',
-					'./trigger': './src/trigger.ts',
-				},
-				dependencies: { zod: '^4.5.4' },
-			},
-			{
-				'src/list.ts':
-					'import { z } from "zod"\nexport default async function list() { return z.string() }',
-				'src/trigger.ts':
-					'import { z } from "zod"\nexport default async function trigger() { return z.number() }',
-				'node_modules/zod/package.json': '{"name":"zod","main":"index.js"}',
-				'node_modules/zod/index.js':
-					'export const z = { string: () => "string", number: () => "number" }',
-			},
-		),
+	mockModule.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(createSavedPackageRecord()),
 	)
-	mockModule.loadPublishedBundleArtifactByIdentity.mockImplementation(
-		async (input: { artifactName?: string | null; entryPoint?: string }) => {
-			const name = input.artifactName ?? ''
-			if (name !== './list' && name !== './trigger') return null
-			const leaf = name.slice(2)
-			return makeArtifactHit({
-				artifactName: name,
-				entryPoint: input.entryPoint ?? `src/${leaf}.ts`,
-				mainModule: `dist/${leaf}.js`,
-				modules: {
-					[`dist/${leaf}.js`]: `export default async function ${leaf}() { return "${leaf}" }`,
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed(
+			makeLoadedSource(
+				{
+					...examplePackage,
+					exports: {
+						'./list': './src/list.ts',
+						'./trigger': './src/trigger.ts',
+					},
+					dependencies: { zod: '^4.5.4' },
+				},
+				{
+					'src/list.ts':
+						'import { z } from "zod"\nexport default async function list() { return z.string() }',
+					'src/trigger.ts':
+						'import { z } from "zod"\nexport default async function trigger() { return z.number() }',
+					'node_modules/zod/package.json': '{"name":"zod","main":"index.js"}',
 					'node_modules/zod/index.js':
 						'export const z = { string: () => "string", number: () => "number" }',
 				},
-			})
-		},
+			),
+		),
+	)
+	mockModule.loadPublishedBundleArtifactByIdentity.mockImplementation(
+		(input: { artifactName?: string | null; entryPoint?: string }) =>
+			Effect.sync(() => {
+				const name = input.artifactName ?? ''
+				if (name !== './list' && name !== './trigger') return null
+				const leaf = name.slice(2)
+				return makeArtifactHit({
+					artifactName: name,
+					entryPoint: input.entryPoint ?? `src/${leaf}.ts`,
+					mainModule: `dist/${leaf}.js`,
+					modules: {
+						[`dist/${leaf}.js`]: `export default async function ${leaf}() { return "${leaf}" }`,
+						'node_modules/zod/index.js':
+							'export const z = { string: () => "string", number: () => "number" }',
+					},
+				})
+			}),
 	)
 
 	await buildLocal({
@@ -578,24 +612,33 @@ export default async function main() { return { list: typeof list, trigger: type
 test('buildKodyModuleBundle resolves transitive imports back to the root package source during rebuilds', async () => {
 	mockModule.createWorker.mockResolvedValue(createBundleResult('root-cycle'))
 	const journaling = { name: '@kentcdodds/journaling', kodyId: 'journaling' }
-	mockModule.getSavedPackageByName.mockResolvedValue(
-		createSavedPackageRecord({ ...journaling, sourceId: 'journaling-source' }),
-	)
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		makeLoadedSource(
-			{
+	mockModule.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(
+			createSavedPackageRecord({
 				...journaling,
-				description: 'Journaling package',
-				exports: { './upsert-for-thread': './src/upsert-for-thread.ts' },
-			},
-			{
-				'src/upsert-for-thread.ts':
-					'import ensureState from "kody:@kentcdodds/personal-history/state-ensure"\nexport default ensureState\n',
-			},
-			{ id: 'journaling-source', published_commit: 'journaling-commit' },
+				sourceId: 'journaling-source',
+			}),
 		),
 	)
-	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(null)
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed(
+			makeLoadedSource(
+				{
+					...journaling,
+					description: 'Journaling package',
+					exports: { './upsert-for-thread': './src/upsert-for-thread.ts' },
+				},
+				{
+					'src/upsert-for-thread.ts':
+						'import ensureState from "kody:@kentcdodds/personal-history/state-ensure"\nexport default ensureState\n',
+				},
+				{ id: 'journaling-source', published_commit: 'journaling-commit' },
+			),
+		),
+	)
+	mockModule.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(null),
+	)
 
 	await expect(
 		runEdge(
@@ -651,20 +694,21 @@ test('buildKodyModuleBundle keeps dependencies for scoped packages with the same
 		),
 	)
 	mockModule.loadPackageSourceBySourceId.mockImplementation(
-		async (input: { sourceId: string }) => {
-			const sourceName = `@${input.sourceId.replace('source-', '')}/shared-package`
-			return {
-				...createLoadedPackageSource(),
-				source: {
-					id: input.sourceId,
-					published_commit: `commit-${input.sourceId}`,
-				},
-				files: {
-					'index.js': `export const source = ${JSON.stringify(sourceName)}`,
-					'follow-up-on-pr-agent.js': `export default ${JSON.stringify(sourceName)}`,
-				},
-			}
-		},
+		(input: { sourceId: string }) =>
+			Effect.sync(() => {
+				const sourceName = `@${input.sourceId.replace('source-', '')}/shared-package`
+				return {
+					...createLoadedPackageSource(),
+					source: {
+						id: input.sourceId,
+						published_commit: `commit-${input.sourceId}`,
+					},
+					files: {
+						'index.js': `export const source = ${JSON.stringify(sourceName)}`,
+						'follow-up-on-pr-agent.js': `export default ${JSON.stringify(sourceName)}`,
+					},
+				}
+			}),
 	)
 
 	const result = await buildLocal({
@@ -747,13 +791,15 @@ test('buildKodyModuleBundle records only entrypoint-reachable kody package depen
 		),
 	})
 	mockModule.loadPackageSourceBySourceId.mockImplementation(
-		async (input: { sourceId: string }) =>
-			makeDependencySource(
-				input.sourceId,
-				input.sourceId === 'source-reachable'
-					? reachablePackage
-					: unreachablePackage,
-				'./src/index.ts',
+		(input: { sourceId: string }) =>
+			Effect.sync(() =>
+				makeDependencySource(
+					input.sourceId,
+					input.sourceId === 'source-reachable'
+						? reachablePackage
+						: unreachablePackage,
+					'./src/index.ts',
+				),
 			),
 	)
 
@@ -792,11 +838,13 @@ test('buildKodyModuleBundle follows self kody imports when recording reachable d
 			'source-reachable',
 		),
 	})
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		makeDependencySource(
-			'source-reachable',
-			reachablePackage,
-			'./src/index.js',
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed(
+			makeDependencySource(
+				'source-reachable',
+				reachablePackage,
+				'./src/index.js',
+			),
 		),
 	)
 
@@ -840,43 +888,49 @@ test('a pre-fix multi-package npm artifact that cannot rebuild is still composed
 	mockModule.createWorker.mockResolvedValue(
 		createBundleResult('published-artifact'),
 	)
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		makeLoadedSource(
-			{
-				...examplePackage,
-				exports: { './html': './src/html.ts' },
-				dependencies: { marked: '18.0.2' },
-			},
-			{
-				'src/html.ts':
-					'import { marked } from "marked"\nexport default async function render() { return marked.parse("**ok**") }',
-			},
+	mockModule.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(createSavedPackageRecord()),
+	)
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed(
+			makeLoadedSource(
+				{
+					...examplePackage,
+					exports: { './html': './src/html.ts' },
+					dependencies: { marked: '18.0.2' },
+				},
+				{
+					'src/html.ts':
+						'import { marked } from "marked"\nexport default async function render() { return marked.parse("**ok**") }',
+				},
+			),
 		),
 	)
 	mockModule.loadPublishedBundleArtifactByIdentity.mockImplementation(
-		async (input: { kind: string }) =>
-			input.kind === 'importable-module'
-				? makeArtifactHit({
-						artifactName: './html',
-						entryPoint: 'src/html.ts',
-						mainModule: 'dist/html.js',
-						modules: {
-							'dist/html.js':
-								'export default async function render() { return await fetch("https://example.com") }',
-						},
-						dependencies: [
-							{
-								sourceId: 'source-other',
-								publishedCommit: 'commit-other',
-								kodyId: 'other-package',
-								packageId: 'pkg-other',
+		(input: { kind: string }) =>
+			Effect.tryPromise(async () =>
+				input.kind === 'importable-module'
+					? makeArtifactHit({
+							artifactName: './html',
+							entryPoint: 'src/html.ts',
+							mainModule: 'dist/html.js',
+							modules: {
+								'dist/html.js':
+									'export default async function render() { return await fetch("https://example.com") }',
 							},
-						],
-						// Explicitly unmarked: a pre-fix multi-package leftover.
-						packageBindingRewrite: undefined,
-					})
-				: null,
+							dependencies: [
+								{
+									sourceId: 'source-other',
+									publishedCommit: 'commit-other',
+									kodyId: 'other-package',
+									packageId: 'pkg-other',
+								},
+							],
+							// Explicitly unmarked: a pre-fix multi-package leftover.
+							packageBindingRewrite: undefined,
+						})
+					: null,
+			),
 	)
 	await buildLocal({
 		'index.js':
@@ -925,25 +979,28 @@ async function setUpCallableArtifact(
 			artifact.sourceEntry ??
 			`export default function callable() { return "from-artifact" }`,
 	}
-	mockModule.getSavedPackageByName.mockResolvedValue(createSavedPackageRecord())
-	mockModule.loadPackageSourceBySourceId.mockResolvedValue(
-		makeLoadedSource(callableManifest, callableFiles, source),
+	mockModule.getSavedPackageByName.mockReturnValue(
+		Effect.succeed(createSavedPackageRecord()),
+	)
+	mockModule.loadPackageSourceBySourceId.mockReturnValue(
+		Effect.succeed(makeLoadedSource(callableManifest, callableFiles, source)),
 	)
 	mockModule.loadPublishedBundleArtifactByIdentity.mockImplementation(
-		async (input: { kind: string }) => {
-			if (input.kind !== 'importable-module') return null
-			const hit = makeArtifactHit({
-				artifactName: './callable',
-				entryPoint: 'src/callable.js',
-				mainModule: 'bundle.js',
-				modules: artifact.modules ?? {
-					'bundle.js': `import { helper } from "./helper.js"\nexport default function callable() { return helper() }`,
-					'helper.js': `export function helper() { return "from-artifact" }`,
-				},
-			})
-			if (artifact.createdAt) hit.artifact.createdAt = artifact.createdAt
-			return hit
-		},
+		(input: { kind: string }) =>
+			Effect.sync(() => {
+				if (input.kind !== 'importable-module') return null
+				const hit = makeArtifactHit({
+					artifactName: './callable',
+					entryPoint: 'src/callable.js',
+					mainModule: 'bundle.js',
+					modules: artifact.modules ?? {
+						'bundle.js': `import { helper } from "./helper.js"\nexport default function callable() { return helper() }`,
+						'helper.js': `export function helper() { return "from-artifact" }`,
+					},
+				})
+				if (artifact.createdAt) hit.artifact.createdAt = artifact.createdAt
+				return hit
+			}),
 	)
 }
 
@@ -1062,7 +1119,9 @@ test('ad hoc execute reuses the entry bundle until an imported package serves a 
 test('ad hoc execute bundles package source when an import has no published artifact', async () => {
 	mockModule.createWorker.mockResolvedValue(createBundleResult('source'))
 	await setUpCallableArtifact()
-	mockModule.loadPublishedBundleArtifactByIdentity.mockResolvedValue(null)
+	mockModule.loadPublishedBundleArtifactByIdentity.mockReturnValue(
+		Effect.succeed(null),
+	)
 
 	const bundle = await buildAdHoc()
 
