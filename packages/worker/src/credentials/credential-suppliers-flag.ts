@@ -1,3 +1,6 @@
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { isolateState } from '@kody-internal/shared/isolate-state.ts'
 import { memoizeForFeatureFlagExecution } from '#worker/feature-flags/execution-scope.ts'
 import {
@@ -5,45 +8,61 @@ import {
 	isMissingFeatureFlagsTable,
 } from '#worker/feature-flags/service.ts'
 import { packageCredentialSuppliersFlagKey } from '#universal/feature-flags/registry.ts'
-import { PromiseLruCache } from '#worker/package-registry/published-package-cache.ts'
+import {
+	createCredentialEffectLru,
+	memoizeCredentialEffect,
+} from './credential-effect-cache.ts'
 
-const enabledByRequest = new WeakMap<object, Map<string, Promise<boolean>>>()
+const enabledByRequest = new WeakMap<
+	object,
+	Map<string, Effect.Effect<boolean, unknown>>
+>()
 
-async function evaluateForOrg(input: {
-	db: D1Database
-	orgId: string
-}): Promise<boolean> {
-	const owner = await memoizeForFeatureFlagExecution(
-		`org-owner:${input.orgId}`,
-		() =>
-			input.db
-				.prepare(
-					`SELECT u.id
+const evaluateForOrg = Effect.fn('credential-suppliers-flag.evaluateForOrg')(
+	function* (input: {
+		db: D1Database
+		orgId: string
+	}): Effect.fn.Return<boolean, unknown> {
+		const owner = yield* legacy('memoizeForFeatureFlagExecution', () =>
+			memoizeForFeatureFlagExecution(`org-owner:${input.orgId}`, () =>
+				input.db
+					.prepare(
+						`SELECT u.id
 					 FROM org_memberships m
 					 INNER JOIN users u ON u.stable_user_id = m.user_id
 					 WHERE m.org_id = ? AND m.role = 'owner'
 					   AND m.deleted_at IS NULL AND u.deleted_at IS NULL
 					 ORDER BY u.id
 					 LIMIT 1`,
-				)
-				.bind(input.orgId)
-				.first<{ id: number }>(),
-	)
-	// Two round trips on a cache miss: the owner, then one batch for the flag.
-	try {
-		return (
-			await evaluateFeatureFlag(
-				input.db,
-				packageCredentialSuppliersFlagKey,
-				owner?.id ?? null,
-				{ orgId: input.orgId },
-			)
-		).enabled
-	} catch (error) {
-		if (isMissingFeatureFlagsTable(error)) return false
-		throw error
-	}
-}
+					)
+					.bind(input.orgId)
+					.first<{ id: number }>(),
+			),
+		)
+		// Two round trips on a cache miss: the owner, then one batch for the flag.
+		return yield* Effect.gen(function* () {
+			return (yield* legacy('evaluateFeatureFlag', () =>
+				evaluateFeatureFlag(
+					input.db,
+					packageCredentialSuppliersFlagKey,
+					owner?.id ?? null,
+					{ orgId: input.orgId },
+				),
+			)).enabled
+		}).pipe(
+			Effect.catchCauseIf(
+				(cause) => !Cause.hasInterruptsOnly(cause),
+				(cause) =>
+					Effect.gen(function* () {
+						const error = Cause.squash(cause)
+
+						if (isMissingFeatureFlagsTable(error)) return false
+						return yield* Effect.fail(error)
+					}),
+			),
+		)
+	},
+)
 
 /**
  * How long one org's supplier-flag answer is reused across requests. Same
@@ -58,7 +77,7 @@ export const packageCredentialSuppliersFlagTtlMs = 15_000
  * another. Failures are not cached.
  */
 function createEnabledByOrgCache() {
-	return new PromiseLruCache<boolean>({
+	return createCredentialEffectLru<boolean>({
 		ttlMs: packageCredentialSuppliersFlagTtlMs,
 		limit: 1000,
 	})
@@ -73,31 +92,22 @@ const enabledByOrg = isolateState(createEnabledByOrgCache)
  * that load many packages for one org can still pass a precomputed
  * `supplierSemanticsEnabled` (see credential-detail listUsage / KODY-BV).
  */
-export async function isPackageCredentialSuppliersEnabled(input: {
+export const isPackageCredentialSuppliersEnabled = Effect.fn(
+	'credential-suppliers-flag.isPackageCredentialSuppliersEnabled',
+)(function* (input: {
 	db: D1Database
 	orgId: string
 	request?: object | null
-}): Promise<boolean> {
-	const evaluate = () =>
-		enabledByOrg.current.getOrCreate({
-			cacheKey: input.orgId,
-			create: () => evaluateForOrg(input),
-		})
-	if (!input.request) return await evaluate()
+}): Effect.fn.Return<boolean, unknown> {
+	const evaluate = enabledByOrg.current.getOrCreate(
+		input.orgId,
+		evaluateForOrg(input),
+	)
+	if (!input.request) return yield* evaluate
 	let flags = enabledByRequest.get(input.request)
 	if (!flags) {
 		flags = new Map()
 		enabledByRequest.set(input.request, flags)
 	}
-	let result = flags.get(input.orgId)
-	if (!result) {
-		result = evaluate()
-		flags.set(input.orgId, result)
-	}
-	try {
-		return await result
-	} catch (error) {
-		flags.delete(input.orgId)
-		throw error
-	}
-}
+	return yield* memoizeCredentialEffect(flags, input.orgId, evaluate)
+})

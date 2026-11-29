@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
 
@@ -16,7 +17,7 @@ vi.mock('#worker/package-runtime/published-runtime-artifacts.ts', () => ({
 
 vi.mock('./credential-stamp-store.ts', () => ({
 	storePublishedCredentialStamp: vi.fn(),
-	resolvePublishedCredentialDepStamps: vi.fn(async () => []),
+	resolvePublishedCredentialDepStamps: vi.fn(() => Effect.succeed([])),
 }))
 
 import { listSavedPackagesPage } from '#worker/package-registry/repo.ts'
@@ -71,7 +72,9 @@ function envWithScanIsolates(
 						return structuredClone(
 							isolate
 								? await isolate(cloned)
-								: await runIsolatedCredentialStampFleetPackage(env, cloned),
+								: await Effect.runPromise(
+										runIsolatedCredentialStampFleetPackage(env, cloned),
+									),
 						)
 					},
 				}
@@ -208,12 +211,14 @@ test('credential stamp fleet dry-run classifies stamped, needs_manifest, and unc
 		stampHash: 'abc',
 	})
 
-	const result = await runCredentialStampFleet({
-		env: envWithScanIsolates().env,
-		baseUrl: 'https://heykody.dev',
-		dryRun: true,
-		limit: 10,
-	})
+	const result = await Effect.runPromise(
+		runCredentialStampFleet({
+			env: envWithScanIsolates().env,
+			baseUrl: 'https://heykody.dev',
+			dryRun: true,
+			limit: 10,
+		}),
+	)
 
 	expect(result.dryRun).toBe(true)
 	expect(result.scannedPackages).toBe(4)
@@ -281,12 +286,14 @@ test('credential stamp fleet scopes nested package files before seal planning', 
 	} as never)
 	readStamp.mockResolvedValueOnce(null)
 
-	const result = await runCredentialStampFleet({
-		env: envWithScanIsolates().env,
-		baseUrl: 'https://heykody.dev',
-		dryRun: true,
-		limit: 5,
-	})
+	const result = await Effect.runPromise(
+		runCredentialStampFleet({
+			env: envWithScanIsolates().env,
+			baseUrl: 'https://heykody.dev',
+			dryRun: true,
+			limit: 5,
+		}),
+	)
 
 	expect(result.outcomes[0]?.outcome).toBe('would_restamp')
 	expect(result.outcomes[0]?.stampKeyCount).toBe(1)
@@ -332,12 +339,14 @@ test('credential stamp fleet restamps when existing stamp keys are stale', async
 		stampHash: 'old',
 	})
 
-	const result = await runCredentialStampFleet({
-		env: envWithScanIsolates().env,
-		baseUrl: 'https://heykody.dev',
-		dryRun: true,
-		limit: 5,
-	})
+	const result = await Effect.runPromise(
+		runCredentialStampFleet({
+			env: envWithScanIsolates().env,
+			baseUrl: 'https://heykody.dev',
+			dryRun: true,
+			limit: 5,
+		}),
+	)
 
 	expect(result.stampedPackages).toBe(0)
 	expect(result.missingStampPackages).toBe(1)
@@ -364,17 +373,21 @@ test('credential stamp fleet apply restamps seal-ready packages missing a stamp'
 		) as never,
 	)
 	readStamp.mockResolvedValueOnce(null)
-	storeStamp.mockResolvedValueOnce({
-		stamp: { version: 1, keys: [], depStamps: [], stampHash: 'empty' },
-		files: {},
-	})
+	storeStamp.mockReturnValueOnce(
+		Effect.succeed({
+			stamp: { version: 1, keys: [], depStamps: [], stampHash: 'empty' },
+			files: {},
+		}),
+	)
 
-	const result = await runCredentialStampFleet({
-		env: envWithScanIsolates().env,
-		baseUrl: 'https://heykody.dev',
-		dryRun: false,
-		limit: 5,
-	})
+	const result = await Effect.runPromise(
+		runCredentialStampFleet({
+			env: envWithScanIsolates().env,
+			baseUrl: 'https://heykody.dev',
+			dryRun: false,
+			limit: 5,
+		}),
+	)
 
 	expect(result.restampedPackages).toBe(1)
 	expect(result.outcomes[0]?.outcome).toBe('restamped')
@@ -412,12 +425,14 @@ test('credential stamp fleet classifies DO CPU resets as deferred_scan_budget, n
 		new Error('Durable Object reset because of CPU time limit') as never,
 	)
 
-	const result = await runCredentialStampFleet({
-		env: envWithScanIsolates().env,
-		baseUrl: 'https://heykody.dev',
-		dryRun: true,
-		limit: 5,
-	})
+	const result = await Effect.runPromise(
+		runCredentialStampFleet({
+			env: envWithScanIsolates().env,
+			baseUrl: 'https://heykody.dev',
+			dryRun: true,
+			limit: 5,
+		}),
+	)
 
 	expect(result.deferredScanBudgetPackages).toBe(1)
 	expect(result.unconvertiblePackages).toBe(0)
@@ -454,12 +469,14 @@ test('credential stamp fleet scans each published package in its own throwaway i
 		}
 	})
 
-	const result = await runCredentialStampFleet({
-		env,
-		baseUrl: 'https://heykody.dev',
-		dryRun: true,
-		limit: 10,
-	})
+	const result = await Effect.runPromise(
+		runCredentialStampFleet({
+			env,
+			baseUrl: 'https://heykody.dev',
+			dryRun: true,
+			limit: 10,
+		}),
+	)
 
 	// The calling isolate never loads a package source; only the isolates do.
 	expect(loadSource).not.toHaveBeenCalled()
@@ -503,15 +520,19 @@ test('credential stamp fleet defers a package whose scan isolate exceeds its mem
 				"Durable Object's isolate exceeded its memory limit and was reset.",
 			)
 		}
-		return await runIsolatedCredentialStampFleetPackage(env, request)
+		return await Effect.runPromise(
+			runIsolatedCredentialStampFleetPackage(env, request),
+		)
 	})
 
-	const result = await runCredentialStampFleet({
-		env,
-		baseUrl: 'https://heykody.dev',
-		dryRun: true,
-		limit: 10,
-	})
+	const result = await Effect.runPromise(
+		runCredentialStampFleet({
+			env,
+			baseUrl: 'https://heykody.dev',
+			dryRun: true,
+			limit: 10,
+		}),
+	)
 
 	expect(result.outcomes.map((outcome) => outcome.outcome)).toEqual([
 		'deferred_scan_budget',

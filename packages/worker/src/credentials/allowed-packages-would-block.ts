@@ -1,3 +1,4 @@
+// effect-edge: Cloudflare waitUntil schedules the coalesced D1 write
 /**
  * Observe-mode markers for issue #4129: a self-authored or adopted package used
  * a user credential whose `allowed_packages` list is non-empty and does not
@@ -9,6 +10,12 @@
  * one deduped upsert, and every pending marker flushes in one `db.batch()`
  * through `waitUntil`. Never stores values.
  */
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { waitUntil } from 'cloudflare:workers'
 import { andLiveDeletedAtSql } from '#worker/soft-delete/live-sql.ts'
 
@@ -38,25 +45,31 @@ function utcDay(iso: string) {
 	return iso.slice(0, 10)
 }
 
-export async function recordAllowedPackagesWouldBlock(input: {
+export const recordAllowedPackagesWouldBlock = Effect.fn(
+	'allowed-packages-would-block.recordAllowedPackagesWouldBlock',
+)(function* (input: {
 	db: D1Database
 	marker: AllowedPackagesWouldBlockMarker
 	firstSeenAt: string
 	lastSeenAt?: string
 	observations?: number
-}): Promise<void> {
+}): Effect.fn.Return<void, unknown> {
 	const ownerId = input.marker.ownerId.trim()
 	const credentialId = input.marker.credentialId.trim()
 	const packageId = input.marker.packageId.trim()
 	if (!ownerId || !credentialId || !packageId) return
-	await buildWouldBlockUpsert({
-		db: input.db,
-		marker: { ...input.marker, ownerId, credentialId, packageId },
-		firstSeenAt: input.firstSeenAt,
-		lastSeenAt: input.lastSeenAt,
-		observations: input.observations,
-	}).run()
-}
+	yield* d1(
+		'allowed-packages-would-block.recordAllowedPackagesWouldBlock.run',
+		() =>
+			buildWouldBlockUpsert({
+				db: input.db,
+				marker: { ...input.marker, ownerId, credentialId, packageId },
+				firstSeenAt: input.firstSeenAt,
+				lastSeenAt: input.lastSeenAt,
+				observations: input.observations,
+			}).run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 function buildWouldBlockUpsert(input: {
 	db: D1Database
@@ -91,35 +104,52 @@ function buildWouldBlockUpsert(input: {
 		)
 }
 
-async function flushPendingMarkers(db: D1Database, delayMs: number) {
+const flushPendingMarkers = Effect.fn(
+	'allowed-packages-would-block.flushPendingMarkers',
+)(function* (db: D1Database, delayMs: number) {
 	// Always yield at least one macrotask so same-tick repeats coalesce.
-	await new Promise((resolve) => setTimeout(resolve, Math.max(0, delayMs)))
+	yield* Effect.sleep(Math.max(0, delayMs))
 	flushScheduled.delete(db)
 	const pending = pendingByDb.get(db)
 	if (!pending || pending.size === 0) return
 	const markers = [...pending.values()]
 	pending.clear()
-	try {
-		await db.batch(
-			markers.map((marker) =>
-				buildWouldBlockUpsert({
-					db,
-					marker,
-					firstSeenAt: marker.firstSeenAt,
-					lastSeenAt: marker.lastSeenAt,
-					observations: marker.observations,
-				}),
+	{
+		yield* Effect.gen(function* () {
+			yield* d1('allowed-packages-would-block.flushPendingMarkers.batch', () =>
+				db.batch(
+					markers.map((marker) =>
+						buildWouldBlockUpsert({
+							db,
+							marker,
+							firstSeenAt: marker.firstSeenAt,
+							lastSeenAt: marker.lastSeenAt,
+							observations: marker.observations,
+						}),
+					),
+				),
+			).pipe(Effect.mapError(outboundCause))
+		}).pipe(
+			Effect.catchCauseIf(
+				(cause) => !Cause.hasInterruptsOnly(cause),
+				(cause) =>
+					Effect.sync(() => {
+						const error = Cause.squash(cause)
+
+						console.error(
+							'credential-allowed-packages-would-block-record-failed',
+							{
+								markers: markers.length,
+								credentialId: markers[0]?.credentialId,
+								packageId: markers[0]?.packageId,
+								error: error instanceof Error ? error.message : String(error),
+							},
+						)
+					}),
 			),
 		)
-	} catch (error) {
-		console.error('credential-allowed-packages-would-block-record-failed', {
-			markers: markers.length,
-			credentialId: markers[0]?.credentialId,
-			packageId: markers[0]?.packageId,
-			error: error instanceof Error ? error.message : String(error),
-		})
 	}
-}
+})
 
 /**
  * Record a would-block marker after the response path. Synchronous, never
@@ -131,49 +161,62 @@ export function scheduleAllowedPackagesWouldBlock(input: {
 	now?: string
 	flushDelayMs?: number
 }): void {
-	try {
-		const db = input.env.APP_DB
-		const ownerId = input.marker.ownerId.trim()
-		const credentialId = input.marker.credentialId.trim()
-		const packageId = input.marker.packageId.trim()
-		if (!db || !ownerId || !credentialId || !packageId) return
-		const now = input.now ?? new Date().toISOString()
-		const day = utcDay(now)
-		const key = `${day}\0${ownerId}\0${credentialId}\0${packageId}`
-		let pending = pendingByDb.get(db)
-		if (!pending) {
-			pending = new Map()
-			pendingByDb.set(db, pending)
-		}
-		const existing = pending.get(key)
-		if (existing) {
-			existing.observations += 1
-			if (now > existing.lastSeenAt) existing.lastSeenAt = now
-			existing.accessKind = input.marker.accessKind
-			return
-		}
-		pending.set(key, {
-			ownerId,
-			credentialId,
-			packageId,
-			accessKind: input.marker.accessKind,
-			day,
-			firstSeenAt: now,
-			lastSeenAt: now,
-			observations: 1,
+	{
+		const attempt2 = Result.try({
+			try: () => {
+				const db = input.env.APP_DB
+				const ownerId = input.marker.ownerId.trim()
+				const credentialId = input.marker.credentialId.trim()
+				const packageId = input.marker.packageId.trim()
+				if (!db || !ownerId || !credentialId || !packageId) return
+				const now =
+					input.now ??
+					new Date(
+						Clock.Clock.defaultValue().currentTimeMillisUnsafe(),
+					).toISOString()
+				const day = utcDay(now)
+				const key = `${day}\0${ownerId}\0${credentialId}\0${packageId}`
+				let pending = pendingByDb.get(db)
+				if (!pending) {
+					pending = new Map()
+					pendingByDb.set(db, pending)
+				}
+				const existing = pending.get(key)
+				if (existing) {
+					existing.observations += 1
+					if (now > existing.lastSeenAt) existing.lastSeenAt = now
+					existing.accessKind = input.marker.accessKind
+					return
+				}
+				pending.set(key, {
+					ownerId,
+					credentialId,
+					packageId,
+					accessKind: input.marker.accessKind,
+					day,
+					firstSeenAt: now,
+					lastSeenAt: now,
+					observations: 1,
+				})
+				if (flushScheduled.has(db)) return
+				flushScheduled.add(db)
+				waitUntil(
+					runEdge(
+						flushPendingMarkers(
+							db,
+							input.flushDelayMs ?? allowedPackagesWouldBlockFlushDelayMs,
+						),
+					),
+				)
+			},
+			catch: (error) => error,
 		})
-		if (flushScheduled.has(db)) return
-		flushScheduled.add(db)
-		waitUntil(
-			flushPendingMarkers(
-				db,
-				input.flushDelayMs ?? allowedPackagesWouldBlockFlushDelayMs,
-			),
-		)
-	} catch (error) {
-		console.error('credential-allowed-packages-would-block-schedule-failed', {
-			error: error instanceof Error ? error.message : String(error),
-		})
+		if (Result.isFailure(attempt2)) {
+			const error = attempt2.failure
+			console.error('credential-allowed-packages-would-block-schedule-failed', {
+				error: error instanceof Error ? error.message : String(error),
+			})
+		}
 	}
 }
 
@@ -232,18 +275,23 @@ type PairRow = {
  * Aggregate would-block markers for internal admin use. `since`/`until` are
  * UTC days (YYYY-MM-DD), inclusive / exclusive.
  */
-export async function buildAllowedPackagesWouldBlockReport(input: {
+export const buildAllowedPackagesWouldBlockReport = Effect.fn(
+	'allowed-packages-would-block.buildAllowedPackagesWouldBlockReport',
+)(function* (input: {
 	db: D1Database
 	since: string
 	until?: string | null
 	ownerLimit?: number
-}): Promise<AllowedPackagesWouldBlockReport> {
+}): Effect.fn.Return<AllowedPackagesWouldBlockReport, unknown> {
 	const until = input.until ?? null
 	const where = until ? 'w.day >= ? AND w.day < ?' : 'w.day >= ?'
 	const binds = until ? [input.since, until] : [input.since]
-	const totalsRow = await input.db
-		.prepare(
-			`SELECT
+	const totalsRow = yield* d1(
+		'allowed-packages-would-block.buildAllowedPackagesWouldBlockReport.first',
+		() =>
+			input.db
+				.prepare(
+					`SELECT
 				COUNT(DISTINCT w.owner_id) AS owners,
 				COUNT(DISTINCT w.credential_id) AS credentials,
 				COUNT(DISTINCT w.package_id) AS packages,
@@ -253,41 +301,49 @@ export async function buildAllowedPackagesWouldBlockReport(input: {
 				COALESCE(SUM(w.observations), 0) AS observations
 			 FROM credential_allowed_packages_would_block w
 			 WHERE ${where}`,
-		)
-		.bind(...binds)
-		.first<{
-			owners: number
-			credentials: number
-			packages: number
-			pairs: number
-			self_authored: number
-			adopted: number
-			observations: number
-		}>()
+				)
+				.bind(...binds)
+				.first<{
+					owners: number
+					credentials: number
+					packages: number
+					pairs: number
+					self_authored: number
+					adopted: number
+					observations: number
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	const ownerLimit = Math.min(
 		Math.max(1, Math.trunc(input.ownerLimit ?? 100)),
 		allowedPackagesWouldBlockReportOwnerLimitMax,
 	)
-	const ownerIdsResult = await input.db
-		.prepare(
-			`SELECT w.owner_id AS owner_id, SUM(w.observations) AS observations
+	const ownerIdsResult = yield* d1(
+		'allowed-packages-would-block.buildAllowedPackagesWouldBlockReport.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT w.owner_id AS owner_id, SUM(w.observations) AS observations
 			 FROM credential_allowed_packages_would_block w
 			 WHERE ${where}
 			 GROUP BY w.owner_id
 			 ORDER BY observations DESC, w.owner_id ASC
 			 LIMIT ?`,
-		)
-		.bind(...binds, ownerLimit + 1)
-		.all<{ owner_id: string; observations: number }>()
+				)
+				.bind(...binds, ownerLimit + 1)
+				.all<{ owner_id: string; observations: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	const ownerIdRows = ownerIdsResult.results ?? []
 	const ownersTruncated = ownerIdRows.length > ownerLimit
 	const ownerIds = ownerIdRows.slice(0, ownerLimit).map((row) => row.owner_id)
 
 	const owners: AllowedPackagesWouldBlockReport['owners'] = []
 	for (const ownerId of ownerIds) {
-		const pairsResult = await input.db
-			.prepare(
-				`SELECT
+		const pairsResult = yield* d1(
+			'allowed-packages-would-block.buildAllowedPackagesWouldBlockReport.all',
+			() =>
+				input.db
+					.prepare(
+						`SELECT
 					w.owner_id AS owner_id,
 					o.slug AS owner_slug,
 					w.credential_id AS credential_id,
@@ -306,9 +362,10 @@ export async function buildAllowedPackagesWouldBlockReport(input: {
 				 WHERE w.owner_id = ? AND ${where}
 				 GROUP BY w.owner_id, w.credential_id, w.package_id
 				 ORDER BY observations DESC, w.credential_id ASC, w.package_id ASC`,
-			)
-			.bind(ownerId, ...binds)
-			.all<PairRow>()
+					)
+					.bind(ownerId, ...binds)
+					.all<PairRow>(),
+		).pipe(Effect.mapError(outboundCause))
 		const rows = pairsResult.results ?? []
 		const [first] = rows
 		if (!first) continue
@@ -360,4 +417,4 @@ export async function buildAllowedPackagesWouldBlockReport(input: {
 		ownersTruncated,
 		owners,
 	}
-}
+})

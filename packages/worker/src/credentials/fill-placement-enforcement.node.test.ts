@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { readFileSync, readdirSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test, vi } from 'vitest'
@@ -60,39 +61,51 @@ test('query, path, and body need both the stored part and an opt-in', () => {
 test('headers-only placement skips the opt-in read', async () => {
 	const db = { prepare: vi.fn() } as unknown as D1Database
 	await expect(
-		resolveEffectiveFillPlacement({
-			db,
-			credentialId: 'cred-1',
-			stored: { headers: true },
-		}),
+		Effect.runPromise(
+			resolveEffectiveFillPlacement({
+				db,
+				credentialId: 'cred-1',
+				stored: { headers: true },
+			}),
+		),
 	).resolves.toEqual({ headers: true })
 	expect(db.prepare).not.toHaveBeenCalled()
 })
 
 test('an owner opt-in records exactly the saved parts', async () => {
 	const db = migratedDb()
-	await recordOwnerFillPlacementOptIn({
-		db,
-		credentialId: 'cred-1',
-		placement: { headers: true, query: true, body: true },
-	})
-	expect(await readFillPlacementOptIn(db, 'cred-1')).toEqual({
-		query: true,
-		path: false,
-		body: true,
-	})
-	await recordOwnerFillPlacementOptIn({
-		db,
-		credentialId: 'cred-1',
-		placement: { headers: true },
-	})
-	expect(await readFillPlacementOptIn(db, 'cred-1')).toEqual(none)
-	await expect(
-		resolveEffectiveFillPlacement({
+	await Effect.runPromise(
+		recordOwnerFillPlacementOptIn({
 			db,
 			credentialId: 'cred-1',
-			stored: { headers: true, query: true },
+			placement: { headers: true, query: true, body: true },
 		}),
+	)
+	expect(await Effect.runPromise(readFillPlacementOptIn(db, 'cred-1'))).toEqual(
+		{
+			query: true,
+			path: false,
+			body: true,
+		},
+	)
+	await Effect.runPromise(
+		recordOwnerFillPlacementOptIn({
+			db,
+			credentialId: 'cred-1',
+			placement: { headers: true },
+		}),
+	)
+	expect(await Effect.runPromise(readFillPlacementOptIn(db, 'cred-1'))).toEqual(
+		none,
+	)
+	await expect(
+		Effect.runPromise(
+			resolveEffectiveFillPlacement({
+				db,
+				credentialId: 'cred-1',
+				stored: { headers: true, query: true },
+			}),
+		),
 	).resolves.toEqual({ headers: true })
 })
 

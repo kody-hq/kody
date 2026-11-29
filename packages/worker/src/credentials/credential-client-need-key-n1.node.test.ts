@@ -5,6 +5,7 @@
  * or sequentially as queue package code typically does (Sentry KODY-BF /
  * issue 7810721971).
  */
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import {
 	ownerIdFromStored,
@@ -150,18 +151,20 @@ async function setup(needKeys: ReadonlyArray<string>) {
 			)
 			.bind(key, JSON.stringify(['api.example.com']), `${key}-prod`, acmeId)
 			.first<{ id: string }>()
-		await runCredentialMappingWrite(
-			db,
-			buildWriteCredentialMappingStatement({
+		await Effect.runPromise(
+			runCredentialMappingWrite(
 				db,
-				orgId: acmeId,
-				packageId,
-				needKey: key,
-				target: { target: 'org' },
-				credentialIds: [row!.id],
-				updatedByUserId: stableUserId,
-				now,
-			}),
+				buildWriteCredentialMappingStatement({
+					db,
+					orgId: acmeId,
+					packageId,
+					needKey: key,
+					target: { target: 'org' },
+					credentialIds: [row!.id],
+					updatedByUserId: stableUserId,
+					now,
+				}),
+			),
 		)
 	}
 	await db
@@ -210,14 +213,16 @@ async function setup(needKeys: ReadonlyArray<string>) {
 		)
 		.bind(stableUserId, personalOrgId)
 		.run()
-	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockResolvedValue(
-		needKeys.map((key) => ({
-			key,
-			kind: 'secret' as const,
-			provider: key,
-			description: '',
-			multiple: false,
-		})),
+	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockReturnValue(
+		Effect.succeed(
+			needKeys.map((key) => ({
+				key,
+				kind: 'secret' as const,
+				provider: key,
+				description: '',
+				multiple: false,
+			})),
+		),
 	)
 	const request = deriveRequestContext({
 		user: { userId: personId, username: 'bea' },
@@ -246,7 +251,9 @@ test('concurrent openCredentialClient for N need keys does not scale mapping/use
 	t.queries.length = 0
 
 	const opened = await Promise.all(
-		needKeys.map((key) => openCredentialClient(t.context, { key })),
+		needKeys.map((key) =>
+			Effect.runPromise(openCredentialClient(t.context, { key })),
+		),
 	)
 
 	expect(opened.map((client) => client.key)).toEqual([...needKeys])
@@ -273,7 +280,9 @@ test('openCredentialClient query counts stay flat when need key count grows (KOD
 	const small = await setup(['a', 'b'])
 	small.queries.length = 0
 	await Promise.all(
-		small.needKeys.map((key) => openCredentialClient(small.context, { key })),
+		small.needKeys.map((key) =>
+			Effect.runPromise(openCredentialClient(small.context, { key })),
+		),
 	)
 	const smallCounts = {
 		mapping: small.queries.filter(isCredentialMappingLookup).length,
@@ -284,7 +293,9 @@ test('openCredentialClient query counts stay flat when need key count grows (KOD
 	const large = await setup(['a', 'b', 'c', 'd', 'e', 'f'])
 	large.queries.length = 0
 	await Promise.all(
-		large.needKeys.map((key) => openCredentialClient(large.context, { key })),
+		large.needKeys.map((key) =>
+			Effect.runPromise(openCredentialClient(large.context, { key })),
+		),
 	)
 	const largeCounts = {
 		mapping: large.queries.filter(isCredentialMappingLookup).length,
@@ -305,9 +316,12 @@ test('sequential openCredentialClient for N need keys does not scale mapping/use
 	const t = await setup(needKeys)
 	t.queries.length = 0
 
-	const opened: Array<Awaited<ReturnType<typeof openCredentialClient>>> = []
+	const opened: Array<Effect.Success<ReturnType<typeof openCredentialClient>>> =
+		[]
 	for (const key of needKeys) {
-		opened.push(await openCredentialClient(t.context, { key }))
+		opened.push(
+			await Effect.runPromise(openCredentialClient(t.context, { key })),
+		)
 	}
 
 	expect(opened.map((client) => client.key)).toEqual([...needKeys])
@@ -340,7 +354,7 @@ test('sequential openCredentialClient query counts stay flat when need key count
 	const small = await setup(['a', 'b'])
 	small.queries.length = 0
 	for (const key of small.needKeys) {
-		await openCredentialClient(small.context, { key })
+		await Effect.runPromise(openCredentialClient(small.context, { key }))
 	}
 	const smallCounts = {
 		mapping: small.queries.filter(isCredentialMappingLookup).length,
@@ -351,7 +365,7 @@ test('sequential openCredentialClient query counts stay flat when need key count
 	const large = await setup(['a', 'b', 'c', 'd', 'e', 'f'])
 	large.queries.length = 0
 	for (const key of large.needKeys) {
-		await openCredentialClient(large.context, { key })
+		await Effect.runPromise(openCredentialClient(large.context, { key }))
 	}
 	const largeCounts = {
 		mapping: large.queries.filter(isCredentialMappingLookup).length,

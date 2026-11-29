@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { expect, test, vi } from 'vitest'
@@ -11,7 +12,7 @@ import {
 } from './credential-request.ts'
 import {
 	loginFailureMaxMs,
-	obtainLoginSession,
+	obtainLoginSession as obtainLoginSessionEffect,
 	readStoredLoginSession,
 	recordRetriedLoginSession,
 	StaleLoginCredentialError,
@@ -27,6 +28,25 @@ vi.mock(
 
 const ownerId = ownerIdFromStored('org-token-demo')
 const key = { ownerId, credentialId: 'cred-token-demo', revision: 'rev-1' }
+
+type SessionInput = Parameters<typeof obtainLoginSessionEffect>[0]
+function obtainLoginSession({
+	exchange,
+	isCurrent,
+	...input
+}: Omit<SessionInput, 'exchange' | 'isCurrent'> & {
+	exchange: () => Promise<Effect.Success<ReturnType<SessionInput['exchange']>>>
+	isCurrent?: () => Promise<boolean>
+}) {
+	return obtainLoginSessionEffect({
+		...input,
+		exchange: () =>
+			Effect.tryPromise({ try: exchange, catch: (error) => error }),
+		isCurrent:
+			isCurrent &&
+			(() => Effect.tryPromise({ try: isCurrent, catch: (error) => error })),
+	})
+}
 
 function setup() {
 	const sqlite = new DatabaseSync(':memory:')
@@ -77,9 +97,13 @@ test('concurrent callers in different isolates run one exchange and share its se
 		await gate.promise
 		return { token: `dummy-session-${exchanges}`, expiresAt: hourFromNow() }
 	}
-	const first = obtainLoginSession({ ...key, env, exchange, pollMs: 5 })
+	const first = Effect.runPromise(
+		obtainLoginSession({ ...key, env, exchange, pollMs: 5 }),
+	)
 	await vi.waitFor(() => expect(exchanges).toBe(1))
-	const second = obtainLoginSession({ ...key, env, exchange, pollMs: 5 })
+	const second = Effect.runPromise(
+		obtainLoginSession({ ...key, env, exchange, pollMs: 5 }),
+	)
 	await new Promise((resolve) => setTimeout(resolve, 30))
 	gate.resolve()
 
@@ -118,7 +142,9 @@ test('a caller that claims the lease right after the holder publishes reuses tha
 							first: async () => {
 								const row = await bound.first()
 								raced = true
-								await obtainLoginSession({ ...key, env, exchange })
+								await Effect.runPromise(
+									obtainLoginSession({ ...key, env, exchange }),
+								)
 								return row
 							},
 						}
@@ -127,11 +153,13 @@ test('a caller that claims the lease right after the holder publishes reuses tha
 			}
 		},
 	})
-	const result = await obtainLoginSession({
-		...key,
-		env: { ...env, APP_DB: racingDb } as unknown as Env,
-		exchange,
-	})
+	const result = await Effect.runPromise(
+		obtainLoginSession({
+			...key,
+			env: { ...env, APP_DB: racingDb } as unknown as Env,
+			exchange,
+		}),
+	)
 	expect(exchanges).toBe(1)
 	expect(result).toMatchObject({
 		source: 'stored',
@@ -149,19 +177,23 @@ test("a crashed holder's lease lapses and the next caller runs the exchange", as
 		.bind(key.credentialId, ownerId, Date.now() + 40, new Date().toISOString())
 		.run()
 	let exchanges = 0
-	const result = await obtainLoginSession({
-		...key,
-		env,
-		leaseMs: 200,
-		pollMs: 5,
-		exchange: async () => {
-			exchanges += 1
-			return { token: 'dummy-session', expiresAt: hourFromNow() }
-		},
-	})
+	const result = await Effect.runPromise(
+		obtainLoginSession({
+			...key,
+			env,
+			leaseMs: 200,
+			pollMs: 5,
+			exchange: async () => {
+				exchanges += 1
+				return { token: 'dummy-session', expiresAt: hourFromNow() }
+			},
+		}),
+	)
 	expect(exchanges).toBe(1)
 	expect(result.source).toBe('new')
-	expect(await readStoredLoginSession({ ...key, env })).toMatchObject({
+	expect(
+		await Effect.runPromise(readStoredLoginSession({ ...key, env })),
+	).toMatchObject({
 		token: 'dummy-session',
 	})
 })
@@ -182,7 +214,9 @@ test('a waiter gives up after twice the lease when the holder never finishes', a
 		.run()
 	const exchange = vi.fn()
 	await expect(
-		obtainLoginSession({ ...key, env, exchange, leaseMs: 20, pollMs: 5 }),
+		Effect.runPromise(
+			obtainLoginSession({ ...key, env, exchange, leaseMs: 20, pollMs: 5 }),
+		),
 	).rejects.toBeInstanceOf(CredentialLoginFailedError)
 	expect(exchange).not.toHaveBeenCalled()
 })
@@ -190,13 +224,15 @@ test('a waiter gives up after twice the lease when the holder never finishes', a
 test('a failed exchange releases the lease and stores nothing', async () => {
 	const { env } = setup()
 	await expect(
-		obtainLoginSession({
-			...key,
-			env,
-			exchange: async () => {
-				throw new CredentialLoginFailedError(401)
-			},
-		}),
+		Effect.runPromise(
+			obtainLoginSession({
+				...key,
+				env,
+				exchange: async () => {
+					throw new CredentialLoginFailedError(401)
+				},
+			}),
+		),
 	).rejects.toBeInstanceOf(CredentialLoginFailedError)
 	const row = await env.APP_DB.prepare(
 		`SELECT lease_id, session_encrypted FROM login_credential_sessions`,
@@ -207,7 +243,7 @@ test('a failed exchange releases the lease and stores nothing', async () => {
 		expiresAt: hourFromNow(),
 	}))
 	await expect(
-		obtainLoginSession({ ...key, env, exchange: retry }),
+		Effect.runPromise(obtainLoginSession({ ...key, env, exchange: retry })),
 		'the next caller waits out the cooldown',
 	).rejects.toBeInstanceOf(CredentialLoginRetryLaterError)
 	expect(retry).not.toHaveBeenCalled()
@@ -215,91 +251,113 @@ test('a failed exchange releases the lease and stores nothing', async () => {
 
 test('a stored session is bound to its revision and owner, and is never stored in plaintext', async () => {
 	const { env } = setup()
-	await obtainLoginSession({
-		...key,
-		env,
-		exchange: async () => ({
-			token: 'dummy-session-secret',
-			expiresAt: hourFromNow(),
+	await Effect.runPromise(
+		obtainLoginSession({
+			...key,
+			env,
+			exchange: async () => ({
+				token: 'dummy-session-secret',
+				expiresAt: hourFromNow(),
+			}),
 		}),
-	})
+	)
 	const raw = await env.APP_DB.prepare(
 		`SELECT * FROM login_credential_sessions`,
 	).first()
 	expect(JSON.stringify(raw)).not.toContain('dummy-session-secret')
-	expect(await readStoredLoginSession({ ...key, env })).toMatchObject({
+	expect(
+		await Effect.runPromise(readStoredLoginSession({ ...key, env })),
+	).toMatchObject({
 		token: 'dummy-session-secret',
 	})
 	expect(
-		await readStoredLoginSession({ ...key, revision: 'rev-2', env }),
+		await Effect.runPromise(
+			readStoredLoginSession({ ...key, revision: 'rev-2', env }),
+		),
 	).toBeNull()
 	expect(
-		await readStoredLoginSession({
-			...key,
-			ownerId: ownerIdFromStored('org-other'),
-			env,
-		}),
+		await Effect.runPromise(
+			readStoredLoginSession({
+				...key,
+				ownerId: ownerIdFromStored('org-other'),
+				env,
+			}),
+		),
 	).toBeNull()
 	// Ciphertext moved to another revision's row does not decrypt.
 	await env.APP_DB.prepare(
 		`UPDATE login_credential_sessions SET revision = 'rev-2'`,
 	).run()
 	expect(
-		await readStoredLoginSession({ ...key, revision: 'rev-2', env }),
+		await Effect.runPromise(
+			readStoredLoginSession({ ...key, revision: 'rev-2', env }),
+		),
 	).toBeNull()
 })
 
 test('after an org transfer the new owner claims the row and mints its own session', async () => {
 	const { env, moveTo } = setup()
-	await obtainLoginSession({
-		...key,
-		env,
-		exchange: async () => ({
-			token: 'dummy-old-owner',
-			expiresAt: hourFromNow(),
+	await Effect.runPromise(
+		obtainLoginSession({
+			...key,
+			env,
+			exchange: async () => ({
+				token: 'dummy-old-owner',
+				expiresAt: hourFromNow(),
+			}),
 		}),
-	})
+	)
 	const newOwner = ownerIdFromStored('org-token-demo-target')
 	moveTo(newOwner)
 	const exchange = vi.fn(async () => ({
 		token: 'dummy-new-owner',
 		expiresAt: hourFromNow(),
 	}))
-	const result = await obtainLoginSession({
-		...key,
-		ownerId: newOwner,
-		revision: 'rev-resealed',
-		env,
-		exchange,
-	})
+	const result = await Effect.runPromise(
+		obtainLoginSession({
+			...key,
+			ownerId: newOwner,
+			revision: 'rev-resealed',
+			env,
+			exchange,
+		}),
+	)
 	expect(result).toMatchObject({
 		source: 'new',
 		session: { token: 'dummy-new-owner' },
 	})
 	expect(exchange).toHaveBeenCalledTimes(1)
 	expect(
-		await readStoredLoginSession({
-			...key,
-			ownerId: newOwner,
-			revision: 'rev-resealed',
-			env,
-		}),
+		await Effect.runPromise(
+			readStoredLoginSession({
+				...key,
+				ownerId: newOwner,
+				revision: 'rev-resealed',
+				env,
+			}),
+		),
 	).toMatchObject({ token: 'dummy-new-owner' })
-	expect(await readStoredLoginSession({ ...key, env })).toBeNull()
+	expect(
+		await Effect.runPromise(readStoredLoginSession({ ...key, env })),
+	).toBeNull()
 })
 
 test('an expired session is not reused', async () => {
 	const { env } = setup()
-	await obtainLoginSession({
-		...key,
-		env,
-		exchange: async () => ({
-			token: 'dummy-session',
-			expiresAt: Date.now() + 20,
+	await Effect.runPromise(
+		obtainLoginSession({
+			...key,
+			env,
+			exchange: async () => ({
+				token: 'dummy-session',
+				expiresAt: Date.now() + 20,
+			}),
 		}),
-	})
+	)
 	await new Promise((resolve) => setTimeout(resolve, 30))
-	expect(await readStoredLoginSession({ ...key, env })).toBeNull()
+	expect(
+		await Effect.runPromise(readStoredLoginSession({ ...key, env })),
+	).toBeNull()
 })
 
 test('a deleted credential gets no lease and no session, without waiting', async () => {
@@ -311,7 +369,9 @@ test('a deleted credential gets no lease and no session, without waiting', async
 	}))
 	const started = Date.now()
 	await expect(
-		obtainLoginSession({ ...key, env, exchange, leaseMs: 60_000 }),
+		Effect.runPromise(
+			obtainLoginSession({ ...key, env, exchange, leaseMs: 60_000 }),
+		),
 	).rejects.toBeInstanceOf(CredentialLoginFailedError)
 	expect(Date.now() - started).toBeLessThan(5_000)
 	expect(exchange).not.toHaveBeenCalled()
@@ -335,14 +395,16 @@ test('a failed session write releases the lease', async () => {
 		},
 	})
 	await expect(
-		obtainLoginSession({
-			...key,
-			env: { ...env, APP_DB: failingDb } as unknown as Env,
-			exchange: async () => ({
-				token: 'dummy-session',
-				expiresAt: hourFromNow(),
+		Effect.runPromise(
+			obtainLoginSession({
+				...key,
+				env: { ...env, APP_DB: failingDb } as unknown as Env,
+				exchange: async () => ({
+					token: 'dummy-session',
+					expiresAt: hourFromNow(),
+				}),
 			}),
-		}),
+		),
 	).rejects.toThrow('dummy write failure')
 	const row = await db
 		.prepare(
@@ -360,12 +422,14 @@ test('a stale caller releases the lease without exchanging', async () => {
 		expiresAt: hourFromNow(),
 	}))
 	await expect(
-		obtainLoginSession({
-			...key,
-			env,
-			exchange,
-			isCurrent: async () => false,
-		}),
+		Effect.runPromise(
+			obtainLoginSession({
+				...key,
+				env,
+				exchange,
+				isCurrent: async () => false,
+			}),
+		),
 	).rejects.toBeInstanceOf(StaleLoginCredentialError)
 	expect(exchange).not.toHaveBeenCalled()
 	const row = await env.APP_DB.prepare(
@@ -397,15 +461,15 @@ async function failureRow(env: Env) {
 test('a failed exchange cools down: later callers fail fast with a retry-after and never exchange', async () => {
 	const { env } = setup()
 	const exchange = failing(new CredentialLoginFailedError(503))
-	const first = await obtainLoginSession({ ...key, env, exchange }).catch(
-		(error: unknown) => error,
-	)
+	const first = await Effect.runPromise(
+		obtainLoginSession({ ...key, env, exchange }),
+	).catch((error: unknown) => error)
 	expect(first).toBeInstanceOf(CredentialLoginFailedError)
 	expect((first as CredentialLoginFailedError).retryAfterSeconds).toBe(30)
 	for (let i = 0; i < 3; i++) {
-		const later = await obtainLoginSession({ ...key, env, exchange }).catch(
-			(error: unknown) => error,
-		)
+		const later = await Effect.runPromise(
+			obtainLoginSession({ ...key, env, exchange }),
+		).catch((error: unknown) => error)
 		expect(later).toBeInstanceOf(CredentialLoginRetryLaterError)
 		const seconds = (later as CredentialLoginRetryLaterError).retryAfterSeconds
 		expect(seconds).toBeGreaterThan(0)
@@ -426,14 +490,14 @@ test('concurrent callers share one failed exchange instead of each running it', 
 		await gate.promise
 		throw new CredentialLoginFailedError(null)
 	})
-	const holder = obtainLoginSession({ ...key, env, exchange, pollMs: 5 }).catch(
-		(error: unknown) => error,
-	)
+	const holder = Effect.runPromise(
+		obtainLoginSession({ ...key, env, exchange, pollMs: 5 }),
+	).catch((error: unknown) => error)
 	await vi.waitFor(() => expect(exchange).toHaveBeenCalledTimes(1))
 	const waiters = Array.from({ length: 3 }, () =>
-		obtainLoginSession({ ...key, env, exchange, pollMs: 5 }).catch(
-			(error: unknown) => error,
-		),
+		Effect.runPromise(
+			obtainLoginSession({ ...key, env, exchange, pollMs: 5 }),
+		).catch((error: unknown) => error),
 	)
 	gate.resolve()
 	expect(await holder).toBeInstanceOf(CredentialLoginFailedError)
@@ -455,21 +519,23 @@ test('network, 5xx, and 429 failures back off, honor Retry-After, and recover af
 		)
 		const waits: Array<number | null> = []
 		for (let i = 0; i < 3; i++) {
-			const error = (await obtainLoginSession({ ...key, env, exchange }).catch(
-				(caught: unknown) => caught,
-			)) as CredentialLoginFailedError
+			const error = (await Effect.runPromise(
+				obtainLoginSession({ ...key, env, exchange }),
+			).catch((caught: unknown) => caught)) as CredentialLoginFailedError
 			expect(error).toBeInstanceOf(CredentialLoginFailedError)
 			waits.push(error.retryAfterSeconds)
 			vi.setSystemTime(Date.now() + (error.retryAfterSeconds! - 1) * 1000)
 			await expect(
-				obtainLoginSession({ ...key, env, exchange }),
+				Effect.runPromise(obtainLoginSession({ ...key, env, exchange })),
 				'still cooling down',
 			).rejects.toBeInstanceOf(CredentialLoginRetryLaterError)
 			vi.setSystemTime(Date.now() + 1000)
 		}
 		// 30s, then doubled, then the provider's longer Retry-After.
 		expect(waits).toEqual([30, 60, 300])
-		const recovered = await obtainLoginSession({ ...key, env, exchange })
+		const recovered = await Effect.runPromise(
+			obtainLoginSession({ ...key, env, exchange }),
+		)
 		expect(recovered.source).toBe('new')
 		expect(exchange).toHaveBeenCalledTimes(4)
 		expect(await failureRow(env)).toMatchObject({
@@ -492,9 +558,9 @@ test('backoff stops growing at the cap', async () => {
 		})
 		let last = 0
 		for (let i = 0; i < 8; i++) {
-			const error = (await obtainLoginSession({ ...key, env, exchange }).catch(
-				(caught: unknown) => caught,
-			)) as CredentialLoginFailedError
+			const error = (await Effect.runPromise(
+				obtainLoginSession({ ...key, env, exchange }),
+			).catch((caught: unknown) => caught)) as CredentialLoginFailedError
 			last = error.retryAfterSeconds!
 			vi.setSystemTime(Date.now() + last * 1000)
 		}
@@ -514,12 +580,12 @@ test('invalid_grant needs reconnecting: no more exchanges until a new revision',
 			new CredentialLoginFailedError(400, { invalidGrant: true }),
 		)
 		await expect(
-			obtainLoginSession({ ...key, env, exchange }),
+			Effect.runPromise(obtainLoginSession({ ...key, env, exchange })),
 			'the provider rejected the refresh token',
 		).rejects.toBeInstanceOf(CredentialLoginNeedsReconnectError)
 		vi.setSystemTime(Date.now() + 24 * 60 * 60_000)
 		await expect(
-			obtainLoginSession({ ...key, env, exchange }),
+			Effect.runPromise(obtainLoginSession({ ...key, env, exchange })),
 			'time alone never clears it',
 		).rejects.toBeInstanceOf(CredentialLoginNeedsReconnectError)
 		expect(exchange).toHaveBeenCalledTimes(1)
@@ -528,12 +594,14 @@ test('invalid_grant needs reconnecting: no more exchanges until a new revision',
 			retry_after: null,
 		})
 		// A saved value is a new revision.
-		const replaced = await obtainLoginSession({
-			...key,
-			revision: 'rev-2',
-			env,
-			exchange,
-		})
+		const replaced = await Effect.runPromise(
+			obtainLoginSession({
+				...key,
+				revision: 'rev-2',
+				env,
+				exchange,
+			}),
+		)
 		expect(replaced.source).toBe('new')
 		expect(exchange).toHaveBeenCalledTimes(2)
 	} finally {
@@ -545,15 +613,17 @@ test('a new revision never inherits an earlier revision cooldown', async () => {
 	const { env } = setup()
 	const exchange = failing(new CredentialLoginFailedError(503))
 	await expect(
-		obtainLoginSession({ ...key, env, exchange }),
+		Effect.runPromise(obtainLoginSession({ ...key, env, exchange })),
 		'rev-1 fails',
 	).rejects.toBeInstanceOf(CredentialLoginFailedError)
-	const next = await obtainLoginSession({
-		...key,
-		revision: 'rev-2',
-		env,
-		exchange,
-	})
+	const next = await Effect.runPromise(
+		obtainLoginSession({
+			...key,
+			revision: 'rev-2',
+			env,
+			exchange,
+		}),
+	)
 	expect(next.source).toBe('new')
 	expect(exchange).toHaveBeenCalledTimes(2)
 	expect(await failureRow(env)).toMatchObject({ failure_kind: null })
@@ -565,52 +635,67 @@ test('a 401 retry respects the cooldown: a refused fresh session holds back the 
 		vi.setSystemTime(new Date('2026-10-30T00:00:00Z'))
 		const { env } = setup()
 		const exchange = failing()
-		const first = await obtainLoginSession({ ...key, env, exchange })
-		await recordRetriedLoginSession(env, {
-			sessionId: first.sessionId!,
-			rejected: true,
-		})
+		const first = await Effect.runPromise(
+			obtainLoginSession({ ...key, env, exchange }),
+		)
+		await Effect.runPromise(
+			recordRetriedLoginSession(env, {
+				sessionId: first.sessionId!,
+				rejected: true,
+			}),
+		)
 		await expect(
+			Effect.runPromise(
+				obtainLoginSession({
+					...key,
+					env,
+					exchange,
+					rejectedSessionId: first.sessionId,
+				}),
+			),
+			'the 401 retry waits out the backoff',
+		).rejects.toBeInstanceOf(CredentialLoginRetryLaterError)
+		expect(exchange).toHaveBeenCalledTimes(1)
+		// Ordinary callers keep the stored session meanwhile.
+		expect(
+			(await Effect.runPromise(obtainLoginSession({ ...key, env, exchange })))
+				.sessionId,
+		).toBe(first.sessionId)
+		vi.setSystemTime(Date.now() + 31_000)
+		const second = await Effect.runPromise(
 			obtainLoginSession({
 				...key,
 				env,
 				exchange,
 				rejectedSessionId: first.sessionId,
 			}),
-			'the 401 retry waits out the backoff',
-		).rejects.toBeInstanceOf(CredentialLoginRetryLaterError)
-		expect(exchange).toHaveBeenCalledTimes(1)
-		// Ordinary callers keep the stored session meanwhile.
-		expect(
-			(await obtainLoginSession({ ...key, env, exchange })).sessionId,
-		).toBe(first.sessionId)
-		vi.setSystemTime(Date.now() + 31_000)
-		const second = await obtainLoginSession({
-			...key,
-			env,
-			exchange,
-			rejectedSessionId: first.sessionId,
-		})
+		)
 		expect(second.source).toBe('new')
-		await recordRetriedLoginSession(env, {
-			sessionId: second.sessionId!,
-			rejected: true,
-		})
+		await Effect.runPromise(
+			recordRetriedLoginSession(env, {
+				sessionId: second.sessionId!,
+				rejected: true,
+			}),
+		)
 		// A second refusal in a row doubles the wait.
 		vi.setSystemTime(Date.now() + 31_000)
 		await expect(
-			obtainLoginSession({
-				...key,
-				env,
-				exchange,
-				rejectedSessionId: second.sessionId,
-			}),
+			Effect.runPromise(
+				obtainLoginSession({
+					...key,
+					env,
+					exchange,
+					rejectedSessionId: second.sessionId,
+				}),
+			),
 			'60 seconds after the second refusal',
 		).rejects.toBeInstanceOf(CredentialLoginRetryLaterError)
-		await recordRetriedLoginSession(env, {
-			sessionId: second.sessionId!,
-			rejected: false,
-		})
+		await Effect.runPromise(
+			recordRetriedLoginSession(env, {
+				sessionId: second.sessionId!,
+				rejected: false,
+			}),
+		)
 		expect(await failureRow(env)).toMatchObject({ failure_kind: null })
 	} finally {
 		vi.useRealTimers()
@@ -621,16 +706,18 @@ test('a 401 retry respects an exchange cooldown too', async () => {
 	const { env } = setup()
 	const exchange = failing(new CredentialLoginFailedError(503))
 	await expect(
-		obtainLoginSession({ ...key, env, exchange }),
+		Effect.runPromise(obtainLoginSession({ ...key, env, exchange })),
 		'the exchange fails',
 	).rejects.toBeInstanceOf(CredentialLoginFailedError)
 	await expect(
-		obtainLoginSession({
-			...key,
-			env,
-			exchange,
-			rejectedSessionId: 'session-gone',
-		}),
+		Effect.runPromise(
+			obtainLoginSession({
+				...key,
+				env,
+				exchange,
+				rejectedSessionId: 'session-gone',
+			}),
+		),
 		'the retry is refused',
 	).rejects.toBeInstanceOf(CredentialLoginRetryLaterError)
 	expect(exchange).toHaveBeenCalledTimes(1)

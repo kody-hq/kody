@@ -9,6 +9,10 @@
  * (#4637). It never emails or notifies the owner. From cutover the rule is
  * strict whatever the flag says.
  */
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import {
 	isFeatureGloballyEnabled,
 	isMissingFeatureFlagsTable,
@@ -27,28 +31,36 @@ export const allowedPackagesEnforcementCutoverAt = '2026-11-30T00:00:00.000Z'
  * True while the window is open and the flag is on. A missing flags table
  * reads as off.
  */
-export async function isAllowedPackagesSafetyWindowActive(input: {
-	db: D1Database
-	now?: Date
-	cutoverAt?: string
-}) {
-	const now = input.now ?? new Date()
+export const isAllowedPackagesSafetyWindowActive = Effect.fn(
+	'allowed-packages-safety-window.isAllowedPackagesSafetyWindowActive',
+)(function* (input: { db: D1Database; now?: Date; cutoverAt?: string }) {
+	const now = input.now ?? new Date(yield* Clock.currentTimeMillis)
 	if (
 		now.toISOString() >=
 		(input.cutoverAt ?? allowedPackagesEnforcementCutoverAt)
 	) {
 		return false
 	}
-	try {
-		return await isFeatureGloballyEnabled(
-			input.db,
-			credentialAllowedPackagesSafetyWindowFlagKey,
+	return yield* Effect.gen(function* () {
+		return yield* legacy('isFeatureGloballyEnabled', () =>
+			isFeatureGloballyEnabled(
+				input.db,
+				credentialAllowedPackagesSafetyWindowFlagKey,
+			),
 		)
-	} catch (error) {
-		if (isMissingFeatureFlagsTable(error)) return false
-		throw error
-	}
-}
+	}).pipe(
+		Effect.catchCauseIf(
+			(cause) => !Cause.hasInterruptsOnly(cause),
+			(cause) =>
+				Effect.gen(function* () {
+					const error = Cause.squash(cause)
+
+					if (isMissingFeatureFlagsTable(error)) return false
+					return yield* Effect.fail(error)
+				}),
+		),
+	)
+})
 
 /**
  * Decide a refused pair while the window is open. Returns true when access
@@ -56,7 +68,9 @@ export async function isAllowedPackagesSafetyWindowActive(input: {
  * the allowed list is left as the owner set it. Never notifies the owner.
  * False once the window closes or with the flag off.
  */
-export async function allowDuringAllowedPackagesSafetyWindow(input: {
+export const allowDuringAllowedPackagesSafetyWindow = Effect.fn(
+	'allowed-packages-safety-window.allowDuringAllowedPackagesSafetyWindow',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	ownerId: string
 	credentialId: string
@@ -64,9 +78,9 @@ export async function allowDuringAllowedPackagesSafetyWindow(input: {
 	accessKind: AllowedPackagesWouldBlockAccessKind
 	now?: Date
 	cutoverAt?: string
-}): Promise<boolean> {
+}): Effect.fn.Return<boolean, unknown> {
 	if (
-		!(await isAllowedPackagesSafetyWindowActive({
+		!(yield* isAllowedPackagesSafetyWindowActive({
 			db: input.env.APP_DB,
 			now: input.now,
 			cutoverAt: input.cutoverAt,
@@ -84,4 +98,4 @@ export async function allowDuringAllowedPackagesSafetyWindow(input: {
 		}),
 	)
 	return true
-}
+})

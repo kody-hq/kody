@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -56,7 +57,9 @@ test('reports counts by kind and by package for the days asked for, without name
 	add('2026-11-16', 'two', 'run_package_unbound', 'package-a', 2)
 	add('2026-11-15', 'one', 'ad_hoc', '', 4)
 	add('2026-11-10', 'one', 'ad_hoc', '', 9)
-	const report = await readAttributionLogReport({ db, days: 2, now })
+	const report = await Effect.runPromise(
+		readAttributionLogReport({ db, days: 2, now }),
+	)
 	expect(report.sinceDay).toBe('2026-11-15')
 	expect(report.totals).toEqual([
 		{
@@ -98,12 +101,14 @@ test('a package filter keeps only rows that name one of the packages', async () 
 	const { db, add } = makeDb()
 	add('2026-11-16', 'one', 'run_package_unbound', 'package-a', 3)
 	add('2026-11-16', 'one', 'run_package_unbound', 'package-b', 7)
-	const report = await readAttributionLogReport({
-		db,
-		days: 1,
-		now,
-		packageIds: ['package-b', 'package-c'],
-	})
+	const report = await Effect.runPromise(
+		readAttributionLogReport({
+			db,
+			days: 1,
+			now,
+			packageIds: ['package-b', 'package-c'],
+		}),
+	)
 	expect(report.packages.map((row) => row.runPackageId)).toEqual(['package-b'])
 	expect(report.totals[0]?.observations).toBe(7)
 })

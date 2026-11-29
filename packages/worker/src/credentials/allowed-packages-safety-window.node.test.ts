@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -36,16 +37,18 @@ function allow(
 		Parameters<typeof allowDuringAllowedPackagesSafetyWindow>[0]
 	> = {},
 ) {
-	return allowDuringAllowedPackagesSafetyWindow({
-		env,
-		ownerId: owner,
-		credentialId: 'cred-old',
-		packageId: 'pkg-1',
-		accessKind: 'self_authored',
-		now: inWindow,
-		cutoverAt,
-		...overrides,
-	})
+	return Effect.runPromise(
+		allowDuringAllowedPackagesSafetyWindow({
+			env,
+			ownerId: owner,
+			credentialId: 'cred-old',
+			packageId: 'pkg-1',
+			accessKind: 'self_authored',
+			now: inWindow,
+			cutoverAt,
+			...overrides,
+		}),
+	)
 }
 
 function allowedPackages(sqlite: DatabaseSync) {
@@ -82,7 +85,9 @@ test('flag on in the window: allowed and logged, the list is never written', asy
 	const { env, db, sqlite } = setup()
 	const info = vi.spyOn(console, 'info').mockImplementation(() => {})
 	await expect(
-		isAllowedPackagesSafetyWindowActive({ db, now: inWindow, cutoverAt }),
+		Effect.runPromise(
+			isAllowedPackagesSafetyWindowActive({ db, now: inWindow, cutoverAt }),
+		),
 	).resolves.toBe(true)
 	await expect(allow(env)).resolves.toBe(true)
 	await expect(allow(env, { accessKind: 'adopted' })).resolves.toBe(true)
@@ -118,11 +123,13 @@ test('an owner removal during the window sticks across later uses (#4637)', asyn
 test('at cutover the rule is strict even with the flag on', async () => {
 	const { env, db } = setup()
 	await expect(
-		isAllowedPackagesSafetyWindowActive({
-			db,
-			now: new Date(cutoverAt),
-			cutoverAt,
-		}),
+		Effect.runPromise(
+			isAllowedPackagesSafetyWindowActive({
+				db,
+				now: new Date(cutoverAt),
+				cutoverAt,
+			}),
+		),
 	).resolves.toBe(false)
 	await expect(allow(env, { now: new Date(cutoverAt) })).resolves.toBe(false)
 })

@@ -13,6 +13,7 @@
  * not followed either. Placeholder counts are source occurrences: following a
  * binding adds references, not occurrences.
  */
+import * as Effect from 'effect/Effect'
 import type {
 	PackageCredentialSlot,
 	PackageCredentialSlotKind,
@@ -347,12 +348,14 @@ export function emptyPlaceholderCounts(): Record<PlaceholderMatchKind, number> {
 	}
 }
 
-export async function scanPackageCredentials(input: {
+export const scanPackageCredentials = Effect.fn(
+	'credential-inventory-scan.scanPackageCredentials',
+)(function* (input: {
 	files: Record<string, string>
 	slots: Record<string, PackageCredentialSlot> | undefined
 	/** Record each reference's module path and line (publish warnings). */
 	sites?: boolean
-}): Promise<PackageCredentialScan> {
+}): Effect.fn.Return<PackageCredentialScan, unknown> {
 	const scan: PackageCredentialScan = {
 		placeholders: emptyPlaceholderCounts(),
 		references: [],
@@ -367,7 +370,7 @@ export async function scanPackageCredentials(input: {
 		})),
 		unparsedModules: 0,
 	}
-	await forEachScannableModule(
+	yield* forEachScannableModule(
 		input.files,
 		(path, parsed, constants) => {
 			if (parsed) {
@@ -391,7 +394,7 @@ export async function scanPackageCredentials(input: {
 		{ sorted: true },
 	)
 	return scan
-}
+})
 
 /**
  * Join the scans of disjoint module sets of one package, given in sorted

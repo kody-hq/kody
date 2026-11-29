@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { createVerify, generateKeyPairSync } from 'node:crypto'
 import { expect, test } from 'vitest'
 import { McpCallerError } from '#mcp/caller-error.ts'
@@ -53,7 +54,7 @@ const oracleGet: HttpSignatureOperation = {
 }
 
 test('Oracle GET: the documented signing string and Authorization header', async () => {
-	const prepared = await prepareHttpSignature(oracleGet)
+	const prepared = await Effect.runPromise(prepareHttpSignature(oracleGet))
 	// Oracle's "Request Signatures" GET example, headers in Oracle's order.
 	expect(prepared.signingString).toBe(
 		[
@@ -62,7 +63,9 @@ test('Oracle GET: the documented signing string and Authorization header', async
 			'host: iaas.us-phoenix-1.oraclecloud.com',
 		].join('\n'),
 	)
-	const headers = await signHttpRequest(pkcs8Pem, oracleGet, prepared)
+	const headers = await Effect.runPromise(
+		signHttpRequest(pkcs8Pem, oracleGet, prepared),
+	)
 	expect(Object.keys(headers)).toEqual(['authorization'])
 	const params = parseAuthorization(headers.authorization!)
 	expect(params).toMatchObject({
@@ -88,7 +91,7 @@ test('Oracle POST: x-content-sha256, content-length, and content-type are comput
 		headers: { date, 'Content-Type': 'application/json' },
 		body,
 	}
-	const prepared = await prepareHttpSignature(operation)
+	const prepared = await Effect.runPromise(prepareHttpSignature(operation))
 	const digest = Buffer.from(
 		await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body)),
 	).toString('base64')
@@ -102,7 +105,9 @@ test('Oracle POST: x-content-sha256, content-length, and content-type are comput
 			`x-content-sha256: ${digest}`,
 		].join('\n'),
 	)
-	const headers = await signHttpRequest(pkcs1Pem, operation, prepared)
+	const headers = await Effect.runPromise(
+		signHttpRequest(pkcs1Pem, operation, prepared),
+	)
 	expect(headers['x-content-sha256']).toBe(digest)
 	expect(headers['content-length']).toBe(String(Buffer.byteLength(body)))
 	const params = parseAuthorization(headers.authorization!)
@@ -113,11 +118,13 @@ test('Oracle POST: x-content-sha256, content-length, and content-type are comput
 })
 
 test('Oracle PUT with no body signs the empty-body digest', async () => {
-	const prepared = await prepareHttpSignature({
-		...oracleGet,
-		method: 'PUT',
-		url: 'https://objectstorage.us-ashburn-1.oraclecloud.com/n/ns/b/bucket',
-	})
+	const prepared = await Effect.runPromise(
+		prepareHttpSignature({
+			...oracleGet,
+			method: 'PUT',
+			url: 'https://objectstorage.us-ashburn-1.oraclecloud.com/n/ns/b/bucket',
+		}),
+	)
 	expect(prepared.addedHeaders).toEqual({
 		'x-content-sha256': '47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=',
 		'content-length': '0',
@@ -137,7 +144,9 @@ test('generic draft-cavage: Signature header with a Digest and Kody-set date', a
 		body: 'hello',
 		signedHeaders: ['(request-target)', 'host', 'date', 'digest', 'x-extra'],
 	}
-	const prepared = await prepareHttpSignature(operation, { now })
+	const prepared = await Effect.runPromise(
+		prepareHttpSignature(operation, { now }),
+	)
 	expect(prepared.signingString).toBe(
 		[
 			'(request-target): post /a%20b/c?x=1&y=two',
@@ -148,7 +157,9 @@ test('generic draft-cavage: Signature header with a Digest and Kody-set date', a
 		].join('\n'),
 	)
 	expect(prepared.host).toBe('api.example.com')
-	const headers = await signHttpRequest(pkcs8Pem, operation, prepared)
+	const headers = await Effect.runPromise(
+		signHttpRequest(pkcs8Pem, operation, prepared),
+	)
 	expect(headers.date).toBe('Sat, 07 Nov 2026 17:00:00 GMT')
 	expect(headers.digest).toBe(
 		'SHA-256=LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ=',
@@ -172,46 +183,60 @@ test('a caller-supplied digest or length that does not match the body is refused
 	expect(
 		(
 			await refusal(
-				prepareHttpSignature({
-					...base,
-					headers: { 'x-content-sha256': 'not-the-digest' },
-				}),
+				Effect.runPromise(
+					prepareHttpSignature({
+						...base,
+						headers: { 'x-content-sha256': 'not-the-digest' },
+					}),
+				),
 			)
 		).message,
 	).toContain('does not match the body')
 	await refusal(
-		prepareHttpSignature({ ...base, headers: { 'content-length': '999' } }),
+		Effect.runPromise(
+			prepareHttpSignature({ ...base, headers: { 'content-length': '999' } }),
+		),
 	)
-	await refusal(prepareHttpSignature({ ...oracleGet, body: 'sneaky' }))
+	await refusal(
+		Effect.runPromise(prepareHttpSignature({ ...oracleGet, body: 'sneaky' })),
+	)
 })
 
 test('the signature always binds the destination host and request target', async () => {
 	await refusal(
-		prepareHttpSignature({ ...oracleGet, signedHeaders: ['date', 'host'] }),
+		Effect.runPromise(
+			prepareHttpSignature({ ...oracleGet, signedHeaders: ['date', 'host'] }),
+		),
 	)
 	await refusal(
-		prepareHttpSignature({
-			...oracleGet,
-			signedHeaders: ['date', '(request-target)'],
-		}),
+		Effect.runPromise(
+			prepareHttpSignature({
+				...oracleGet,
+				signedHeaders: ['date', '(request-target)'],
+			}),
+		),
 	)
 	expect(
 		(
 			await refusal(
-				prepareHttpSignature({
-					...oracleGet,
-					headers: { date, host: 'evil.example.com' },
-				}),
+				Effect.runPromise(
+					prepareHttpSignature({
+						...oracleGet,
+						headers: { date, host: 'evil.example.com' },
+					}),
+				),
 			)
 		).message,
 	).toBe('The host header must match the URL host.')
 	await refusal(
-		prepareHttpSignature({
-			...oracleGet,
-			method: 'POST',
-			signedHeaders: ['date', '(request-target)', 'host'],
-			body: '{}',
-		}),
+		Effect.runPromise(
+			prepareHttpSignature({
+				...oracleGet,
+				method: 'POST',
+				signedHeaders: ['date', '(request-target)', 'host'],
+				body: '{}',
+			}),
+		),
 	)
 })
 
@@ -231,7 +256,7 @@ test('requests that cannot be signed safely are refused before any key is read',
 	]
 	for (const change of cases) {
 		const error = await refusal(
-			prepareHttpSignature({ ...oracleGet, ...change }),
+			Effect.runPromise(prepareHttpSignature({ ...oracleGet, ...change })),
 		)
 		expect(['invalid_request', 'insecure_transport']).toContain(error.code)
 	}
@@ -239,27 +264,36 @@ test('requests that cannot be signed safely are refused before any key is read',
 
 test('raw RSA-SHA256 signs the bytes given, in each encoding', async () => {
 	const message = 'any string at all'
-	const base64 = await signRawRsaSha256(pkcs8Pem, {
-		type: 'rsa-sha256',
-		message,
-	})
+	const base64 = await Effect.runPromise(
+		signRawRsaSha256(pkcs8Pem, {
+			type: 'rsa-sha256',
+			message,
+		}),
+	)
 	expect(verify(message, base64)).toBe(true)
-	const hex = await signRawRsaSha256(pkcs1Pem, {
-		type: 'rsa-sha256',
-		message: Buffer.from(message).toString('base64'),
-		messageEncoding: 'base64',
-		encoding: 'hex',
-	})
+	const hex = await Effect.runPromise(
+		signRawRsaSha256(pkcs1Pem, {
+			type: 'rsa-sha256',
+			message: Buffer.from(message).toString('base64'),
+			messageEncoding: 'base64',
+			encoding: 'hex',
+		}),
+	)
 	expect(Buffer.from(hex, 'hex').toString('base64')).toBe(base64)
-	const url = await signRawRsaSha256(pkcs8Pem, {
-		type: 'rsa-sha256',
-		message,
-		encoding: 'base64url',
-	})
+	const url = await Effect.runPromise(
+		signRawRsaSha256(pkcs8Pem, {
+			type: 'rsa-sha256',
+			message,
+			encoding: 'base64url',
+		}),
+	)
 	expect(Buffer.from(url, 'base64url').toString('base64')).toBe(base64)
-	const fromJson = await signRawRsaSha256(
-		JSON.stringify({ private_key: pkcs8Pem }),
-		{ type: 'rsa-sha256', message, jsonField: 'private_key' },
+	const fromJson = await Effect.runPromise(
+		signRawRsaSha256(JSON.stringify({ private_key: pkcs8Pem }), {
+			type: 'rsa-sha256',
+			message,
+			jsonField: 'private_key',
+		}),
 	)
 	expect(fromJson).toBe(base64)
 })
@@ -274,7 +308,7 @@ test('a bad or encrypted key fails without the key in the error', async () => {
 	const pemLines = pkcs8Pem.trim().split('\n')
 	const broken = [...pemLines.slice(0, 4), pemLines.at(-1)].join('\n')
 	for (const pem of [encrypted, broken, 'not a key']) {
-		const error = await importRsaSigningKey(pem).then(
+		const error = await Effect.runPromise(importRsaSigningKey(pem)).then(
 			() => null,
 			(caught: unknown) => caught as Error,
 		)

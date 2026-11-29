@@ -17,6 +17,12 @@
  * runtime fill must use `liveUsableCredentials` so expired values are never
  * injected. Nothing here reads a value.
  */
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { memoizeCredentialEffect } from './credential-effect-cache.ts'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	chunkArray,
 	maxD1BoundParameters,
@@ -181,14 +187,23 @@ const needKinds = new Set<string>([
 
 function parseHostList(json: string | null): Array<string> {
 	if (!json) return []
-	try {
-		const parsed: unknown = JSON.parse(json)
-		return Array.isArray(parsed)
-			? parsed.filter((host): host is string => typeof host === 'string')
-			: []
-	} catch {
-		return []
-	}
+	return Result.match(
+		Result.try({
+			try: () => {
+				const parsed: unknown = JSON.parse(json)
+				return Array.isArray(parsed)
+					? parsed.filter((host): host is string => typeof host === 'string')
+					: []
+			},
+			catch: (error) => error,
+		}),
+		{
+			onSuccess: (value) => value,
+			onFailure: () => {
+				return []
+			},
+		},
+	)
 }
 
 /**
@@ -196,12 +211,22 @@ function parseHostList(json: string | null): Array<string> {
  * current hosts and API base URL host to its stored hosts.
  */
 function parseHosts(row: Row): Array<string> {
-	if (row.url) {
-		try {
-			return [new URL(row.url).hostname]
-		} catch {
-			return []
-		}
+	const url = row.url
+	if (url) {
+		return Result.match(
+			Result.try({
+				try: () => {
+					return [new URL(url).hostname]
+				},
+				catch: (error) => error,
+			}),
+			{
+				onSuccess: (value) => value,
+				onFailure: () => {
+					return []
+				},
+			},
+		)
 	}
 	if (row.kind === 'oauth') {
 		return getIntegrationAllowedHosts({
@@ -215,7 +240,7 @@ function parseHosts(row: Row): Array<string> {
 	return parseHostList(row.hosts_json)
 }
 
-async function loadRows(input: {
+const loadRows = Effect.fn('credential-candidates.loadRows')(function* (input: {
 	db: D1Database
 	ownerId: string
 	ids: ReadonlyArray<string> | null
@@ -240,27 +265,29 @@ async function loadRows(input: {
 	const rows: Array<Row & { family: 'secret' | 'integration' }> = []
 	const uniqueIds = input.ids === null ? null : [...new Set(input.ids)]
 
-	const pushQuery = async (
+	const pushQuery = Effect.fn('credential-candidates.pushQuery')(function* (
 		query: (typeof usableRowQueries)[number],
 		scope: SecretScopeFilter,
 		idChunk: ReadonlyArray<string> | null,
-	) => {
+	) {
 		if (idChunk?.length === 0) return
 		const filter = (column: string) =>
 			idChunk ? ` AND ${column} IN (${idChunk.map(() => '?').join(', ')})` : ''
-		const result = await input.db
-			.prepare(query.sql(filter, scope))
-			.bind(
-				input.ownerId,
-				...query.binds(input.now, scope, input.runOrgId ?? input.ownerId),
-				...(idChunk ?? []),
-			)
-			.all<Row>()
+		const result = yield* d1('credential-candidates.pushQuery.all', () =>
+			input.db
+				.prepare(query.sql(filter, scope))
+				.bind(
+					input.ownerId,
+					...query.binds(input.now, scope, input.runOrgId ?? input.ownerId),
+					...(idChunk ?? []),
+				)
+				.all<Row>(),
+		).pipe(Effect.mapError(outboundCause))
 		for (const row of result.results ?? []) {
 			if (!needKinds.has(row.kind)) continue
 			rows.push({ ...row, family: query.family })
 		}
-	}
+	})
 
 	// Integrations never bind package ids — keep their id-chunk budget at
 	// ownerId + runOrgId + ids only.
@@ -272,7 +299,7 @@ async function loadRows(input: {
 		for (const idChunk of idChunks) {
 			for (const query of usableRowQueries) {
 				if (query.family !== 'integration') continue
-				await pushQuery(query, secretScope, idChunk)
+				yield* pushQuery(query, secretScope, idChunk)
 			}
 		}
 	}
@@ -285,7 +312,9 @@ async function loadRows(input: {
 	if (!secretQuery) return rows
 
 	const packageIds = [...new Set(secretScope.packageIds)]
-	const runSecret = async (scope: SecretScopeFilter) => {
+	const runSecret = Effect.fn('credential-candidates.runSecret')(function* (
+		scope: SecretScopeFilter,
+	) {
 		if (!scope.includeUserScope && scope.packageIds.length === 0) return
 		// ownerId + package binding keys; leave room for an id IN-list when
 		// filtering by credential id (findCredentialById).
@@ -299,7 +328,7 @@ async function loadRows(input: {
 				maxD1BoundParameters - 2,
 			)) {
 				for (const idChunk of chunkArray(uniqueIds, 1)) {
-					await pushQuery(
+					yield* pushQuery(
 						secretQuery,
 						{ includeUserScope: scope.includeUserScope, packageIds: pkgChunk },
 						idChunk,
@@ -311,9 +340,9 @@ async function loadRows(input: {
 		const idChunks =
 			uniqueIds === null ? [null] : chunkArray(uniqueIds, Math.max(1, idLimit))
 		for (const idChunk of idChunks) {
-			await pushQuery(secretQuery, scope, idChunk)
+			yield* pushQuery(secretQuery, scope, idChunk)
 		}
-	}
+	})
 
 	// One OR query when user-scope plus package ids fit under the bind cap
 	// (the common single-package listUsableCredentials path). Otherwise split
@@ -326,13 +355,13 @@ async function loadRows(input: {
 		1 + combinedPackageBindCount + combinedIdReserve <= maxD1BoundParameters
 
 	if (combinedFits) {
-		await runSecret({
+		yield* runSecret({
 			includeUserScope: true,
 			packageIds,
 		})
 	} else {
 		if (secretScope.includeUserScope) {
-			await runSecret({ includeUserScope: true, packageIds: [] })
+			yield* runSecret({ includeUserScope: true, packageIds: [] })
 		}
 		if (packageIds.length > 0) {
 			const packageChunkSize =
@@ -340,7 +369,7 @@ async function loadRows(input: {
 					? maxD1BoundParameters - 1
 					: Math.max(1, maxD1BoundParameters - 2)
 			for (const pkgChunk of chunkArray(packageIds, packageChunkSize)) {
-				await runSecret({
+				yield* runSecret({
 					includeUserScope: false,
 					packageIds: pkgChunk,
 				})
@@ -348,7 +377,7 @@ async function loadRows(input: {
 		}
 	}
 	return rows
-}
+})
 
 function toUsable(
 	row: Row,
@@ -377,7 +406,9 @@ function toUsable(
  * One live credential of `ownerId` by id, with its kind, provider, and hosts.
  * Says nothing about whether anyone may use it, and reads no value.
  */
-export async function findCredentialById(input: {
+export const findCredentialById = Effect.fn(
+	'credential-candidates.findCredentialById',
+)(function* (input: {
 	db: D1Database
 	ownerId: string
 	id: string
@@ -387,9 +418,11 @@ export async function findCredentialById(input: {
 	packageId?: string | null
 	/** Org of the run, when it is not `ownerId` (a personal credential). */
 	runOrgId?: string
-}): Promise<UsableCredential | null> {
-	const now = (input.now ?? new Date()).toISOString()
-	const [row] = await loadRows({
+}): Effect.fn.Return<UsableCredential | null, unknown> {
+	const now = (
+		input.now ?? new Date(yield* Clock.currentTimeMillis)
+	).toISOString()
+	const [row] = yield* loadRows({
 		db: input.db,
 		runOrgId: input.runOrgId,
 		ownerId: input.ownerId,
@@ -401,14 +434,16 @@ export async function findCredentialById(input: {
 		},
 	})
 	return row ? toUsable(row, input.scope, now) : null
-}
+})
 
 /**
  * Every live credential a run of the org could resolve for some member: the
  * org's own credentials plus each member's personal credentials granted to
  * the org. Says nothing about who may use which, and reads no value.
  */
-export async function listOrgReachableCredentials(input: {
+export const listOrgReachableCredentials = Effect.fn(
+	'credential-candidates.listOrgReachableCredentials',
+)(function* (input: {
 	db: D1Database
 	orgId: OwnerId
 	now?: Date
@@ -417,9 +452,11 @@ export async function listOrgReachableCredentials(input: {
 	 * Keys).
 	 */
 	packageId?: string | null
-}): Promise<Array<UsableCredential>> {
-	const now = (input.now ?? new Date()).toISOString()
-	const orgRows = await loadRows({
+}): Effect.fn.Return<Array<UsableCredential>, unknown> {
+	const now = (
+		input.now ?? new Date(yield* Clock.currentTimeMillis)
+	).toISOString()
+	const orgRows = yield* loadRows({
 		db: input.db,
 		ownerId: input.orgId,
 		ids: null,
@@ -430,24 +467,32 @@ export async function listOrgReachableCredentials(input: {
 		},
 	})
 	const credentials = orgRows.map((row) => toUsable(row, 'org', now))
-	const grantors = await input.db
-		.prepare(
-			`SELECT DISTINCT user_id FROM credential_org_grants
+	const grantors = yield* d1(
+		'credential-candidates.listOrgReachableCredentials.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT DISTINCT user_id FROM credential_org_grants
 			WHERE org_id = ? ORDER BY user_id`,
-		)
-		.bind(input.orgId)
-		.all<{ user_id: string }>()
+				)
+				.bind(input.orgId)
+				.all<{ user_id: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	for (const { user_id } of grantors.results ?? []) {
 		const person = personIdFromStored(user_id)
-		const personal = await listPersonalCredentialCandidates({
-			db: input.db,
-			actorPersonId: person,
-			orgId: input.orgId,
-		})
+		const personal = yield* legacy('listPersonalCredentialCandidates', () =>
+			listPersonalCredentialCandidates({
+				db: input.db,
+				actorPersonId: person,
+				orgId: input.orgId,
+			}),
+		)
 		if (personal.length === 0) continue
-		const personalRows = await loadRows({
+		const personalRows = yield* loadRows({
 			db: input.db,
-			ownerId: await loadPersonalOrgIdForPerson(input.db, person),
+			ownerId: yield* legacy('loadPersonalOrgIdForPerson', () =>
+				loadPersonalOrgIdForPerson(input.db, person),
+			),
 			ids: personal.map((credential) => credential.id),
 			now,
 			runOrgId: input.orgId,
@@ -457,7 +502,7 @@ export async function listOrgReachableCredentials(input: {
 		)
 	}
 	return credentials
-}
+})
 
 /**
  * Usable-credential lists for one `RequestContext` share one D1 load of org
@@ -472,7 +517,7 @@ export async function listOrgReachableCredentials(input: {
  */
 const usableCredentialsByRequest = new WeakMap<
 	RequestContext,
-	Map<string, Promise<Array<UsableCredential>>>
+	Map<string, Effect.Effect<Array<UsableCredential>, unknown>>
 >()
 
 function usableCredentialsCacheKey(input: {
@@ -498,7 +543,9 @@ function usableCredentialsCacheKey(input: {
  * credentials are org credentials. When `packageId` is set, Keys bound to
  * that package are included too.
  */
-export async function listUsableCredentials(input: {
+export const listUsableCredentials = Effect.fn(
+	'credential-candidates.listUsableCredentials',
+)(function* (input: {
 	env: Env
 	request: RequestContext
 	now?: Date
@@ -507,10 +554,11 @@ export async function listUsableCredentials(input: {
 	 * Keys). Pass the package whose needs are being resolved.
 	 */
 	packageId?: string | null
-}): Promise<Array<UsableCredential>> {
+}): Effect.fn.Return<Array<UsableCredential>, unknown> {
 	const orgId = input.request.org.id
 	const explicitNow = input.now ? input.now.toISOString() : null
-	const now = explicitNow ?? new Date().toISOString()
+	const now =
+		explicitNow ?? new Date(yield* Clock.currentTimeMillis).toISOString()
 	const cacheKey = usableCredentialsCacheKey({
 		orgId,
 		actorUserId: input.request.actor?.userId,
@@ -526,15 +574,12 @@ export async function listUsableCredentials(input: {
 		byKey = new Map()
 		usableCredentialsByRequest.set(input.request, byKey)
 	}
-	const existing = byKey.get(cacheKey)
-	if (existing) return existing
-	const pending = loadUsableCredentials({ ...input, now })
-	byKey.set(cacheKey, pending)
-	pending.catch(() => {
-		if (byKey.get(cacheKey) === pending) byKey.delete(cacheKey)
-	})
-	return pending
-}
+	return yield* memoizeCredentialEffect(
+		byKey,
+		cacheKey,
+		loadUsableCredentials({ ...input, now }),
+	)
+})
 
 function compareUsableCredentials(
 	left: UsableCredential,
@@ -545,12 +590,14 @@ function compareUsableCredentials(
 	)
 }
 
-async function loadUsableCredentials(input: {
+const loadUsableCredentials = Effect.fn(
+	'credential-candidates.loadUsableCredentials',
+)(function* (input: {
 	env: Env
 	request: RequestContext
 	now: string
 	packageId?: string | null
-}): Promise<Array<UsableCredential>> {
+}): Effect.fn.Return<Array<UsableCredential>, unknown> {
 	const orgId = input.request.org.id
 	const { now } = input
 	const actor = input.request.actor?.userId ?? null
@@ -560,32 +607,42 @@ async function loadUsableCredentials(input: {
 	}
 	// Start the personal-org read in the same turn as listPersonalCredentialCandidates
 	// so both share one users SELECT (in-flight + request-scoped).
-	const personalOrgPromise = actor
-		? loadPersonalOrgIdForPerson(input.env.APP_DB, actor, input.request)
-		: Promise.resolve(null)
 	const [
+		personalOwnerId,
 		secretScopeAuth,
 		integrationScope,
 		orgRows,
 		personal,
-		personalOwnerId,
-	] = await Promise.all([
-		loadResourceListScope(input, 'secret:use', 'credential'),
-		loadResourceListScope(input, 'integration:use', 'credential'),
-		loadRows({
-			db: input.env.APP_DB,
-			ownerId: orgId,
-			ids: null,
-			now,
-			secretScope,
-		}),
-		listPersonalCredentialCandidates({
-			db: input.env.APP_DB,
-			actorPersonId: actor,
-			orgId: orgId as OwnerId,
-		}),
-		personalOrgPromise,
-	])
+	] = yield* Effect.all(
+		[
+			actor
+				? legacy('loadPersonalOrgIdForPerson', () =>
+						loadPersonalOrgIdForPerson(input.env.APP_DB, actor, input.request),
+					)
+				: Effect.succeed(null),
+			legacy('loadResourceListScope', () =>
+				loadResourceListScope(input, 'secret:use', 'credential'),
+			),
+			legacy('loadResourceListScope', () =>
+				loadResourceListScope(input, 'integration:use', 'credential'),
+			),
+			loadRows({
+				db: input.env.APP_DB,
+				ownerId: orgId,
+				ids: null,
+				now,
+				secretScope,
+			}),
+			legacy('listPersonalCredentialCandidates', () =>
+				listPersonalCredentialCandidates({
+					db: input.env.APP_DB,
+					actorPersonId: actor,
+					orgId: orgId as OwnerId,
+				}),
+			),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	const usable = orgRows
 		.filter((row) =>
 			listScopeIncludes(
@@ -599,7 +656,7 @@ async function loadUsableCredentials(input: {
 	const tokenAllows = (family: 'secret' | 'integration') =>
 		tokenScopes === null || tokenScopes.includes(`${family}:use`)
 	if (personalOwnerId && personal.length > 0) {
-		const personalRows = await loadRows({
+		const personalRows = yield* loadRows({
 			db: input.env.APP_DB,
 			ownerId: personalOwnerId,
 			ids: personal.map((credential) => credential.id),
@@ -609,10 +666,12 @@ async function loadUsableCredentials(input: {
 		// A profile (ADR 0092) reaches a personal credential only when every
 		// layer of its chain was granted Use on it.
 		const profileAccess = input.request.credential.profileId
-			? await computeEffectivePermissions({
-					env: input.env,
-					request: input.request,
-				})
+			? yield* legacy('computeEffectivePermissions', () =>
+					computeEffectivePermissions({
+						env: input.env,
+						request: input.request,
+					}),
+				)
 			: null
 		const profileAllows = (row: (typeof personalRows)[number]) =>
 			!profileAccess ||
@@ -628,7 +687,7 @@ async function loadUsableCredentials(input: {
 		)
 	}
 	return usable.sort(compareUsableCredentials)
-}
+})
 
 /**
  * Usable credentials for several packages in one shared org/personal/MCP load
@@ -637,14 +696,16 @@ async function loadUsableCredentials(input: {
  * over N `listUsableCredentials({ packageId })` calls when a request resolves
  * needs across a package list (credentials detail usage, etc.).
  */
-export async function listUsableCredentialsByPackage(input: {
+export const listUsableCredentialsByPackage = Effect.fn(
+	'credential-candidates.listUsableCredentialsByPackage',
+)(function* (input: {
 	env: Env
 	request: RequestContext
 	now?: Date
 	packageIds: ReadonlyArray<string>
-}): Promise<Map<string, Array<UsableCredential>>> {
+}): Effect.fn.Return<Map<string, Array<UsableCredential>>, unknown> {
 	const packageIds = [...new Set(input.packageIds.filter(Boolean))]
-	const shared = await listUsableCredentials({
+	const shared = yield* listUsableCredentials({
 		env: input.env,
 		request: input.request,
 		now: input.now,
@@ -655,21 +716,28 @@ export async function listUsableCredentialsByPackage(input: {
 	}
 	if (packageIds.length === 0) return byPackage
 
-	const now = (input.now ?? new Date()).toISOString()
-	const [secretScopeAuth, packageRows] = await Promise.all([
-		loadResourceListScope(input, 'secret:use', 'credential'),
-		loadRows({
-			db: input.env.APP_DB,
-			ownerId: input.request.org.id,
-			ids: null,
-			now,
-			secretScope: {
-				includeUserScope: false,
-				packageIds,
-			},
-			families: ['secret'],
-		}),
-	])
+	const now = (
+		input.now ?? new Date(yield* Clock.currentTimeMillis)
+	).toISOString()
+	const [secretScopeAuth, packageRows] = yield* Effect.all(
+		[
+			legacy('loadResourceListScope', () =>
+				loadResourceListScope(input, 'secret:use', 'credential'),
+			),
+			loadRows({
+				db: input.env.APP_DB,
+				ownerId: input.request.org.id,
+				ids: null,
+				now,
+				secretScope: {
+					includeUserScope: false,
+					packageIds,
+				},
+				families: ['secret'],
+			}),
+		],
+		{ concurrency: 'unbounded' },
+	)
 	for (const row of packageRows) {
 		if (!listScopeIncludes(secretScopeAuth, row.id)) continue
 		const credential = toUsable(row, 'org', now)
@@ -682,7 +750,7 @@ export async function listUsableCredentialsByPackage(input: {
 		list.sort(compareUsableCredentials)
 	}
 	return byPackage
-}
+})
 
 export type NeedResolution = {
 	status: 'ready' | 'ambiguous' | 'unbound' | 'expired'

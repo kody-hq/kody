@@ -8,6 +8,14 @@
  *
  * Nothing here returns, logs, or puts the key into an error message.
  */
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import { base64ToBytes, bytesToBase64 } from '@kody-internal/shared/base64.ts'
 import { normalizeHost } from '#worker/secrets/allowed-hosts.ts'
 import { extractSecretMaterial } from '#mcp/capabilities/secrets/jwt-signing.ts'
@@ -98,25 +106,27 @@ function readHeaders(headers: unknown) {
 
 function readUrl(raw: unknown) {
 	if (typeof raw !== 'string' || raw === '') invalid('url must be a URL.')
-	let url: URL
-	try {
-		url = new URL(raw)
-	} catch {
-		invalid('url must be a full https:// URL.')
-	}
+	const url = URL.parse(raw)
+	if (!url) invalid('url must be a full https:// URL.')
 	assertHttpsUrl(url)
 	if (url.username || url.password) invalid('url must not carry a user name.')
 	if (url.hash) invalid('url must not have a #fragment.')
 	return url
 }
 
-async function sha256Base64(bytes: Uint8Array) {
+const sha256Base64 = Effect.fn('http-signature.sha256Base64')(function* (
+	bytes: Uint8Array,
+) {
 	return bytesToBase64(
 		new Uint8Array(
-			await crypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>),
+			yield* outbound(
+				'http-signature.crypto.subtle.digest',
+				() => crypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>),
+				{ timeout: '30 seconds' },
+			).pipe(Effect.mapError(outboundCause)),
 		),
 	)
-}
+})
 
 function defaultSignedHeaders(
 	profile: HttpSignatureProfile,
@@ -144,10 +154,12 @@ function defaultSignedHeaders(
  * Validates a request and builds its draft-cavage signing string. Reads no
  * key, so the resolver runs it before authorizing the value read.
  */
-export async function prepareHttpSignature(
+export const prepareHttpSignature = Effect.fn(
+	'http-signature.prepareHttpSignature',
+)(function* (
 	operation: HttpSignatureOperation,
 	options: { now?: Date } = {},
-): Promise<PreparedHttpSignature> {
+): Effect.fn.Return<PreparedHttpSignature, unknown> {
 	const scheme = operation.scheme ?? 'draft-cavage'
 	if (!httpSignatureSchemes.includes(scheme)) {
 		invalid('scheme must be "draft-cavage".')
@@ -215,18 +227,21 @@ export async function prepareHttpSignature(
 	}
 	const dateHeader = headers.has('x-date') ? 'x-date' : 'date'
 	if (!headers.has(dateHeader)) {
-		setComputed('date', (options.now ?? new Date()).toUTCString())
+		setComputed(
+			'date',
+			(options.now ?? new Date(yield* Clock.currentTimeMillis)).toUTCString(),
+		)
 	}
 	const bytes = bodyBytes ?? new Uint8Array()
 	if (withBody) {
 		if (profile === 'oracle') {
-			setComputed('x-content-sha256', await sha256Base64(bytes))
+			setComputed('x-content-sha256', yield* sha256Base64(bytes))
 			setComputed('content-length', String(bytes.byteLength))
 			if (!headers.has('content-type')) {
 				setComputed('content-type', 'application/json')
 			}
 		} else {
-			setComputed('digest', `SHA-256=${await sha256Base64(bytes)}`)
+			setComputed('digest', `SHA-256=${yield* sha256Base64(bytes)}`)
 		}
 	} else if (bodyBytes && bodyBytes.byteLength > 0) {
 		invalid(
@@ -276,7 +291,7 @@ export async function prepareHttpSignature(
 		placement,
 		addedHeaders: added,
 	}
-}
+})
 
 /** The headers to add to the request: the signature and any Kody computed. */
 export function httpSignatureHeaders(
@@ -302,44 +317,55 @@ const rsaKeyFits =
 	'RSA SHA-256 signing, which needs an RSA key (BEGIN PRIVATE KEY or BEGIN RSA PRIVATE KEY)'
 
 /** Imports a PKCS#8 or PKCS#1 PEM RSA key for RSASSA-PKCS1-v1_5 SHA-256. */
-export async function importRsaSigningKey(pem: string) {
-	return await importPrivateKeyPem({
-		value: pem,
-		algorithm: { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
-		fits: rsaKeyFits,
-	})
-}
+export const importRsaSigningKey = Effect.fn(
+	'http-signature.importRsaSigningKey',
+)(function* (pem: string) {
+	return yield* legacy('importPrivateKeyPem', () =>
+		importPrivateKeyPem({
+			value: pem,
+			algorithm: { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+			fits: rsaKeyFits,
+		}),
+	)
+})
 
-async function rsaSha256(
+const rsaSha256 = Effect.fn('http-signature.rsaSha256')(function* (
 	secretValue: string,
 	jsonField: string | undefined,
 	data: Uint8Array,
 ) {
-	const key = await importRsaSigningKey(
+	const key = yield* importRsaSigningKey(
 		extractSecretMaterial({ secretValue, jsonField }),
 	)
 	return new Uint8Array(
-		await crypto.subtle.sign(
-			'RSASSA-PKCS1-v1_5',
-			key,
-			data as Uint8Array<ArrayBuffer>,
-		),
+		yield* outbound(
+			'http-signature.crypto.subtle.sign',
+			() =>
+				crypto.subtle.sign(
+					'RSASSA-PKCS1-v1_5',
+					key,
+					data as Uint8Array<ArrayBuffer>,
+				),
+			{ timeout: '30 seconds' },
+		).pipe(Effect.mapError(outboundCause)),
 	)
-}
+})
 
 /** Signs a prepared request; returns only the headers to add. */
-export async function signHttpRequest(
-	secretValue: string,
-	operation: HttpSignatureOperation,
-	prepared: PreparedHttpSignature,
-) {
-	const signature = await rsaSha256(
-		secretValue,
-		operation.jsonField,
-		new TextEncoder().encode(prepared.signingString),
-	)
-	return httpSignatureHeaders(prepared, bytesToBase64(signature))
-}
+export const signHttpRequest = Effect.fn('http-signature.signHttpRequest')(
+	function* (
+		secretValue: string,
+		operation: HttpSignatureOperation,
+		prepared: PreparedHttpSignature,
+	) {
+		const signature = yield* rsaSha256(
+			secretValue,
+			operation.jsonField,
+			new TextEncoder().encode(prepared.signingString),
+		)
+		return httpSignatureHeaders(prepared, bytesToBase64(signature))
+	},
+)
 
 /** Validates a raw-sign request without reading the key. */
 export function readRawRsaMessage(operation: RawRsaSignOperation) {
@@ -351,11 +377,12 @@ export function readRawRsaMessage(operation: RawRsaSignOperation) {
 	if (messageEncoding === 'utf8') {
 		bytes = new TextEncoder().encode(operation.message)
 	} else if (messageEncoding === 'base64') {
-		try {
-			bytes = base64ToBytes(operation.message)
-		} catch {
-			invalid('message is not valid base64.')
-		}
+		const decoded = Result.try({
+			try: () => base64ToBytes(operation.message),
+			catch: (error) => error,
+		})
+		if (Result.isFailure(decoded)) invalid('message is not valid base64.')
+		bytes = decoded.success
 	} else {
 		invalid('messageEncoding must be "utf8" or "base64".')
 	}
@@ -369,23 +396,22 @@ export function readRawRsaMessage(operation: RawRsaSignOperation) {
 }
 
 /** Raw RSA-SHA256 (RSASSA-PKCS1-v1_5) over the caller's bytes. */
-export async function signRawRsaSha256(
-	secretValue: string,
-	operation: RawRsaSignOperation,
-) {
-	const { bytes, encoding } = readRawRsaMessage(operation)
-	const signature = await rsaSha256(secretValue, operation.jsonField, bytes)
-	switch (encoding) {
-		case 'hex':
-			return [...signature]
-				.map((byte) => byte.toString(16).padStart(2, '0'))
-				.join('')
-		case 'base64url':
-			return bytesToBase64(signature)
-				.replace(/\+/g, '-')
-				.replace(/\//g, '_')
-				.replace(/=+$/, '')
-		default:
-			return bytesToBase64(signature)
-	}
-}
+export const signRawRsaSha256 = Effect.fn('http-signature.signRawRsaSha256')(
+	function* (secretValue: string, operation: RawRsaSignOperation) {
+		const { bytes, encoding } = readRawRsaMessage(operation)
+		const signature = yield* rsaSha256(secretValue, operation.jsonField, bytes)
+		switch (encoding) {
+			case 'hex':
+				return [...signature]
+					.map((byte) => byte.toString(16).padStart(2, '0'))
+					.join('')
+			case 'base64url':
+				return bytesToBase64(signature)
+					.replace(/\+/g, '-')
+					.replace(/\//g, '_')
+					.replace(/=+$/, '')
+			default:
+				return bytesToBase64(signature)
+		}
+	},
+)

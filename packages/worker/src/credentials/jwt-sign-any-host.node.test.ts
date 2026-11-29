@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -54,27 +55,33 @@ test('before the cutoff any pair is grandfathered and stays so after it', async 
 	const env = createEnv()
 	const fetch = stubAnalytics(0)
 	await expect(
-		isJwtSignAnyHostCallerGrandfathered({
-			env,
-			caller,
-			now: afterCutoff - 1,
-		}),
+		Effect.runPromise(
+			isJwtSignAnyHostCallerGrandfathered({
+				env,
+				caller,
+				now: afterCutoff - 1,
+			}),
+		),
 	).resolves.toBe(true)
 	await expect(
-		isJwtSignAnyHostCallerGrandfathered({
-			env,
-			caller,
-			now: afterCutoff + 1e9,
-		}),
+		Effect.runPromise(
+			isJwtSignAnyHostCallerGrandfathered({
+				env,
+				caller,
+				now: afterCutoff + 1e9,
+			}),
+		),
 	).resolves.toBe(true)
 	expect(fetch).not.toHaveBeenCalled()
 
 	await expect(
-		isJwtSignAnyHostCallerGrandfathered({
-			env,
-			caller: { ...caller, packageId: 'pkg-new' },
-			now: afterCutoff,
-		}),
+		Effect.runPromise(
+			isJwtSignAnyHostCallerGrandfathered({
+				env,
+				caller: { ...caller, packageId: 'pkg-new' },
+				now: afterCutoff,
+			}),
+		),
 	).resolves.toBe(false)
 	expect(fetch).toHaveBeenCalledTimes(1)
 })
@@ -89,11 +96,13 @@ test('a failed store before the cutoff still grandfathers the call', async () =>
 			: prepare(sql),
 	)
 	await expect(
-		isJwtSignAnyHostCallerGrandfathered({
-			env,
-			caller,
-			now: afterCutoff - 1,
-		}),
+		Effect.runPromise(
+			isJwtSignAnyHostCallerGrandfathered({
+				env,
+				caller,
+				now: afterCutoff - 1,
+			}),
+		),
 	).resolves.toBe(true)
 	expect(warn).toHaveBeenCalledWith(
 		'jwt-sign-any-host-caller-store-failed',
@@ -106,7 +115,9 @@ test('a pair Analytics Engine saw making any-host calls is grandfathered and sto
 	const env = createEnv()
 	const fetch = stubAnalytics(3)
 	await expect(
-		isJwtSignAnyHostCallerGrandfathered({ env, caller, now: afterCutoff }),
+		Effect.runPromise(
+			isJwtSignAnyHostCallerGrandfathered({ env, caller, now: afterCutoff }),
+		),
 	).resolves.toBe(true)
 	const query = String(fetch.mock.calls[0]?.[1].body)
 	expect(query).toContain('FROM kody_jwt_sign_any_host_events')
@@ -116,11 +127,13 @@ test('a pair Analytics Engine saw making any-host calls is grandfathered and sto
 
 	fetch.mockClear()
 	await expect(
-		isJwtSignAnyHostCallerGrandfathered({
-			env,
-			caller,
-			now: afterCutoff + 1e9,
-		}),
+		Effect.runPromise(
+			isJwtSignAnyHostCallerGrandfathered({
+				env,
+				caller,
+				now: afterCutoff + 1e9,
+			}),
+		),
 	).resolves.toBe(true)
 	expect(fetch).not.toHaveBeenCalled()
 })
@@ -129,31 +142,39 @@ test('after the cutoff an unseen pair is refused, and re-checked only after an h
 	const env = createEnv()
 	const fetch = stubAnalytics(0)
 	await expect(
-		isJwtSignAnyHostCallerGrandfathered({ env, caller, now: afterCutoff }),
+		Effect.runPromise(
+			isJwtSignAnyHostCallerGrandfathered({ env, caller, now: afterCutoff }),
+		),
 	).resolves.toBe(false)
 	await expect(
-		isJwtSignAnyHostCallerGrandfathered({
-			env,
-			caller,
-			now: afterCutoff + 60_000,
-		}),
+		Effect.runPromise(
+			isJwtSignAnyHostCallerGrandfathered({
+				env,
+				caller,
+				now: afterCutoff + 60_000,
+			}),
+		),
 	).resolves.toBe(false)
 	expect(fetch).toHaveBeenCalledTimes(1)
 
 	stubAnalytics(1)
 	await expect(
-		isJwtSignAnyHostCallerGrandfathered({
-			env,
-			caller,
-			now: afterCutoff + 3_600_000,
-		}),
+		Effect.runPromise(
+			isJwtSignAnyHostCallerGrandfathered({
+				env,
+				caller,
+				now: afterCutoff + 3_600_000,
+			}),
+		),
 	).resolves.toBe(true)
 	await expect(
-		isJwtSignAnyHostCallerGrandfathered({
-			env,
-			caller: { ...caller, packageId: 'pkg-2' },
-			now: afterCutoff + 3_600_000,
-		}),
+		Effect.runPromise(
+			isJwtSignAnyHostCallerGrandfathered({
+				env,
+				caller: { ...caller, packageId: 'pkg-2' },
+				now: afterCutoff + 3_600_000,
+			}),
+		),
 	).resolves.toBe(true)
 })
 
@@ -161,7 +182,9 @@ test('without Analytics Engine credentials nothing is grandfathered or stored', 
 	const env = createEnv({ CLOUDFLARE_API_TOKEN: '' })
 	const fetch = stubAnalytics(5)
 	await expect(
-		isJwtSignAnyHostCallerGrandfathered({ env, caller, now: afterCutoff }),
+		Effect.runPromise(
+			isJwtSignAnyHostCallerGrandfathered({ env, caller, now: afterCutoff }),
+		),
 	).resolves.toBe(false)
 	expect(fetch).not.toHaveBeenCalled()
 	const row = await env.APP_DB.prepare(
@@ -177,7 +200,9 @@ test('a failed Analytics Engine lookup throws instead of refusing', async () => 
 		vi.fn(async () => new Response('bad query', { status: 400 })),
 	)
 	await expect(
-		isJwtSignAnyHostCallerGrandfathered({ env, caller, now: afterCutoff }),
+		Effect.runPromise(
+			isJwtSignAnyHostCallerGrandfathered({ env, caller, now: afterCutoff }),
+		),
 	).rejects.toThrow(/Analytics Engine SQL query failed \(400\)/)
 })
 
@@ -185,37 +210,47 @@ test('an id outside the expected shape is never put in the query', async () => {
 	const env = createEnv()
 	const fetch = stubAnalytics(1)
 	await expect(
-		isJwtSignAnyHostCallerGrandfathered({
-			env,
-			caller: { ownerId: "org' OR '1'='1", packageId: '' },
-			now: afterCutoff,
-		}),
+		Effect.runPromise(
+			isJwtSignAnyHostCallerGrandfathered({
+				env,
+				caller: { ownerId: "org' OR '1'='1", packageId: '' },
+				now: afterCutoff,
+			}),
+		),
 	).resolves.toBe(false)
 	expect(fetch).not.toHaveBeenCalled()
 })
 
 test('send_to_host is inferred only when every fill went to one registrable domain', async () => {
 	const env = createEnv()
-	await expect(inferJwtSignSendToHost({ env, caller })).resolves.toBeNull()
+	await expect(
+		Effect.runPromise(inferJwtSignSendToHost({ env, caller })),
+	).resolves.toBeNull()
 
-	await recordJwtSignAnyHostDestination({
-		env,
-		caller,
-		host: 'API.example.com',
-	})
-	await recordJwtSignAnyHostDestination({
-		env,
-		caller,
-		host: 'api.example.com',
-	})
-	await recordJwtSignAnyHostDestination({
-		env,
-		caller,
-		host: 'auth.example.com',
-	})
-	await expect(inferJwtSignSendToHost({ env, caller })).resolves.toBe(
-		'api.example.com',
+	await Effect.runPromise(
+		recordJwtSignAnyHostDestination({
+			env,
+			caller,
+			host: 'API.example.com',
+		}),
 	)
+	await Effect.runPromise(
+		recordJwtSignAnyHostDestination({
+			env,
+			caller,
+			host: 'api.example.com',
+		}),
+	)
+	await Effect.runPromise(
+		recordJwtSignAnyHostDestination({
+			env,
+			caller,
+			host: 'auth.example.com',
+		}),
+	)
+	await expect(
+		Effect.runPromise(inferJwtSignSendToHost({ env, caller })),
+	).resolves.toBe('api.example.com')
 	const counts = await env.APP_DB.prepare(
 		'SELECT host, fill_count FROM jwt_sign_any_host_destinations ORDER BY host',
 	).all<{ host: string; fill_count: number }>()
@@ -224,16 +259,22 @@ test('send_to_host is inferred only when every fill went to one registrable doma
 		{ host: 'auth.example.com', fill_count: 1 },
 	])
 
-	await recordJwtSignAnyHostDestination({
-		env,
-		caller,
-		host: 'api.example.org',
-	})
-	await expect(inferJwtSignSendToHost({ env, caller })).resolves.toBeNull()
-	await expect(
-		inferJwtSignSendToHost({
+	await Effect.runPromise(
+		recordJwtSignAnyHostDestination({
 			env,
-			caller: { ...caller, packageId: '' },
+			caller,
+			host: 'api.example.org',
 		}),
+	)
+	await expect(
+		Effect.runPromise(inferJwtSignSendToHost({ env, caller })),
+	).resolves.toBeNull()
+	await expect(
+		Effect.runPromise(
+			inferJwtSignSendToHost({
+				env,
+				caller: { ...caller, packageId: '' },
+			}),
+		),
 	).resolves.toBeNull()
 })

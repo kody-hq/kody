@@ -3,6 +3,8 @@
  * needs. Shared by `credential()` and the run gate's mapping pause; kept out
  * of `credential-client.ts` so the run gate does not load secret resolvers.
  */
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { getSavedPackageById } from '#worker/package-registry/repo.ts'
 import {
 	isFetchCapableCredentialKind,
@@ -31,27 +33,31 @@ export type NeedTarget = {
  * The credential needs `packageId`'s published source declares that a saved
  * credential fills (secret-provider needs are left out).
  */
-export async function loadPackageNeeds(input: {
+export const loadPackageNeeds = Effect.fn(
+	'credential-need-fit.loadPackageNeeds',
+)(function* (input: {
 	env: Env
 	/** The org that owns the package. */
 	orgId: string
 	packageId: string
 	request?: object | null
 }) {
-	const saved = await getSavedPackageById(input.env.APP_DB, {
-		userId: input.orgId,
-		packageId: input.packageId,
-	})
+	const saved = yield* legacy('getSavedPackageById', () =>
+		getSavedPackageById(input.env.APP_DB, {
+			userId: input.orgId,
+			packageId: input.packageId,
+		}),
+	)
 	if (!saved) return []
 	return savedCredentialNeeds(
-		await loadPublishedCredentialNeeds({
+		yield* loadPublishedCredentialNeeds({
 			env: input.env,
 			userId: saved.userId,
 			sourceId: saved.sourceId,
 			request: input.request,
 		}),
 	)
-}
+})
 
 export function needTarget(
 	key: string,

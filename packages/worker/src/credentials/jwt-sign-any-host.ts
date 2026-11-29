@@ -13,6 +13,12 @@
  * Rows live in APP_DB (`jwt_sign_any_host_callers`,
  * `jwt_sign_any_host_destinations`); nothing here holds a JWT.
  */
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { queryAnalyticsEngineSql } from '#worker/usage/aggregate-rollups.ts'
 import { sealedTokenDomainForUrl } from './sealed-token.ts'
 
@@ -68,16 +74,30 @@ export function recordJwtSignAnyHostEvent(input: {
 	kind: JwtSignAnyHostEventKind
 	caller: JwtSignAnyHostCaller
 }) {
-	try {
-		if (!input.env.JWT_SIGN_ANY_HOST_EVENTS) return
-		if (input.env.WRANGLER_IS_LOCAL_DEV === 'true') return
-		input.env.JWT_SIGN_ANY_HOST_EVENTS.writeDataPoint({
-			indexes: [input.caller.ownerId],
-			blobs: [input.kind, input.caller.ownerId, input.caller.packageId],
-			doubles: [1],
+	{
+		const attempt1 = Result.try({
+			try: () => {
+				if (!input.env.JWT_SIGN_ANY_HOST_EVENTS)
+					return { kind: 'return' as const, value: undefined }
+				if (input.env.WRANGLER_IS_LOCAL_DEV === 'true')
+					return { kind: 'return' as const, value: undefined }
+				input.env.JWT_SIGN_ANY_HOST_EVENTS.writeDataPoint({
+					indexes: [input.caller.ownerId],
+					blobs: [input.kind, input.caller.ownerId, input.caller.packageId],
+					doubles: [1],
+				})
+
+				return { kind: 'fallthrough' as const }
+			},
+			catch: (error) => error,
 		})
-	} catch (error) {
-		console.warn('jwt-sign-any-host-event-failed', error)
+		if (Result.isFailure(attempt1)) {
+			const error = attempt1.failure
+
+			console.warn('jwt-sign-any-host-event-failed', error)
+		} else {
+			if (attempt1.success.kind === 'return') return attempt1.success.value
+		}
 	}
 }
 
@@ -89,59 +109,70 @@ export function recordJwtSignAnyHostEvent(input: {
  * lookup fails, so an outage never refuses a grandfathered caller with the
  * permanent error.
  */
-export async function isJwtSignAnyHostCallerGrandfathered(input: {
+export const isJwtSignAnyHostCallerGrandfathered = Effect.fn(
+	'jwt-sign-any-host.isJwtSignAnyHostCallerGrandfathered',
+)(function* (input: {
 	env: CallerEnv
 	caller: JwtSignAnyHostCaller
 	now?: number
 }) {
-	const now = input.now ?? Date.now()
+	const now = input.now ?? (yield* Clock.currentTimeMillis)
 	const { ownerId, packageId } = input.caller
-	const row = await input.env.APP_DB.prepare(
-		`SELECT grandfathered, checked_at FROM jwt_sign_any_host_callers
+	const row = yield* d1(
+		'jwt-sign-any-host.isJwtSignAnyHostCallerGrandfathered.first',
+		() =>
+			input.env.APP_DB.prepare(
+				`SELECT grandfathered, checked_at FROM jwt_sign_any_host_callers
 		WHERE user_id = ? AND package_id = ?`,
-	)
-		.bind(ownerId, packageId)
-		.first<{ grandfathered: number; checked_at: number }>()
+			)
+				.bind(ownerId, packageId)
+				.first<{ grandfathered: number; checked_at: number }>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (row?.grandfathered === 1) return true
 	if (now < jwtSignNewAnyHostCallerCutoffAt) {
 		// The caller's `sealed` Analytics Engine point still records the pair.
-		await storeCallerDecision(input.env, input.caller, true, now).catch(
-			(error: unknown) => {
-				console.warn('jwt-sign-any-host-caller-store-failed', error)
-			},
+		yield* storeCallerDecision(input.env, input.caller, true, now).pipe(
+			Effect.catch((error: unknown) =>
+				Effect.sync(() => {
+					console.warn('jwt-sign-any-host-caller-store-failed', error)
+				}),
+			),
 		)
 		return true
 	}
 	if (row && now - row.checked_at < refusedRecheckMs) return false
-	const seen = await analyticsSawAnyHostCalls(input.env, input.caller)
+	const seen = yield* analyticsSawAnyHostCalls(input.env, input.caller)
 	if (seen === null) return false
-	await storeCallerDecision(input.env, input.caller, seen, now)
+	yield* storeCallerDecision(input.env, input.caller, seen, now)
 	return seen
-}
+})
 
-async function storeCallerDecision(
-	env: Pick<Env, 'APP_DB'>,
-	caller: JwtSignAnyHostCaller,
-	grandfathered: boolean,
-	now: number,
-) {
-	await env.APP_DB.prepare(
-		`INSERT INTO jwt_sign_any_host_callers
+const storeCallerDecision = Effect.fn('jwt-sign-any-host.storeCallerDecision')(
+	function* (
+		env: Pick<Env, 'APP_DB'>,
+		caller: JwtSignAnyHostCaller,
+		grandfathered: boolean,
+		now: number,
+	) {
+		yield* d1('jwt-sign-any-host.storeCallerDecision.run', () =>
+			env.APP_DB.prepare(
+				`INSERT INTO jwt_sign_any_host_callers
 			(user_id, package_id, grandfathered, checked_at)
 		VALUES (?, ?, ?, ?)
 		ON CONFLICT (user_id, package_id) DO UPDATE SET
 			grandfathered = MAX(jwt_sign_any_host_callers.grandfathered, excluded.grandfathered),
 			checked_at = excluded.checked_at`,
-	)
-		.bind(caller.ownerId, caller.packageId, grandfathered ? 1 : 0, now)
-		.run()
-}
+			)
+				.bind(caller.ownerId, caller.packageId, grandfathered ? 1 : 0, now)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+	},
+)
 
 /** Null when Analytics Engine is not configured (local dev and tests). */
-async function analyticsSawAnyHostCalls(
-	env: AnalyticsEnv,
-	caller: JwtSignAnyHostCaller,
-) {
+const analyticsSawAnyHostCalls = Effect.fn(
+	'jwt-sign-any-host.analyticsSawAnyHostCalls',
+)(function* (env: AnalyticsEnv, caller: JwtSignAnyHostCaller) {
 	if (env.WRANGLER_IS_LOCAL_DEV === 'true') return null
 	const accountId = env.CLOUDFLARE_ACCOUNT_ID?.trim()
 	const apiToken = env.CLOUDFLARE_API_TOKEN?.trim()
@@ -152,69 +183,91 @@ async function analyticsSawAnyHostCalls(
 	) {
 		return false
 	}
-	const rows = await queryAnalyticsEngineSql<{ calls?: number | string }>({
-		accountId,
-		apiToken,
-		baseUrl:
-			env.CLOUDFLARE_API_BASE_URL?.trim() || 'https://api.cloudflare.com',
-		query: `SELECT SUM(_sample_interval) AS calls
+	const rows = yield* legacy('queryAnalyticsEngineSql', () =>
+		queryAnalyticsEngineSql<{ calls?: number | string }>({
+			accountId,
+			apiToken,
+			baseUrl:
+				env.CLOUDFLARE_API_BASE_URL?.trim() || 'https://api.cloudflare.com',
+			query: `SELECT SUM(_sample_interval) AS calls
 FROM ${resolveJwtSignAnyHostDataset(env)}
 WHERE blob1 = '${jwtSignAnyHostEventKinds.sealed}'
 	AND blob2 = '${caller.ownerId}'
 	AND blob3 = '${caller.packageId}'
 	AND timestamp > NOW() - INTERVAL '${grandfatherLookbackDays}' DAY`,
-	})
+		}),
+	)
 	return Number(rows[0]?.calls ?? 0) > 0
-}
+})
 
 /** Counts one fill of an any-host JWT on `host`. Never throws. */
-export async function recordJwtSignAnyHostDestination(input: {
+export const recordJwtSignAnyHostDestination = Effect.fn(
+	'jwt-sign-any-host.recordJwtSignAnyHostDestination',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	caller: JwtSignAnyHostCaller
 	host: string
 	now?: number
 }) {
-	const now = input.now ?? Date.now()
-	try {
-		await input.env.APP_DB.prepare(
-			`INSERT INTO jwt_sign_any_host_destinations
+	const now = input.now ?? (yield* Clock.currentTimeMillis)
+	{
+		yield* Effect.gen(function* () {
+			yield* d1('jwt-sign-any-host.recordJwtSignAnyHostDestination.run', () =>
+				input.env.APP_DB.prepare(
+					`INSERT INTO jwt_sign_any_host_destinations
 				(user_id, package_id, host, fill_count, first_filled_at, last_filled_at)
 			VALUES (?, ?, ?, 1, ?, ?)
 			ON CONFLICT (user_id, package_id, host) DO UPDATE SET
 				fill_count = jwt_sign_any_host_destinations.fill_count + 1,
 				last_filled_at = excluded.last_filled_at`,
+				)
+					.bind(
+						input.caller.ownerId,
+						input.caller.packageId,
+						input.host.toLowerCase(),
+						now,
+						now,
+					)
+					.run(),
+			).pipe(Effect.mapError(outboundCause))
+		}).pipe(
+			Effect.catchCauseIf(
+				(cause) => !Cause.hasInterruptsOnly(cause),
+				(cause) =>
+					Effect.sync(() => {
+						const error = Cause.squash(cause)
+
+						console.warn('jwt-sign-any-host-destination-failed', error)
+					}),
+			),
 		)
-			.bind(
-				input.caller.ownerId,
-				input.caller.packageId,
-				input.host.toLowerCase(),
-				now,
-				now,
-			)
-			.run()
-	} catch (error) {
-		console.warn('jwt-sign-any-host-destination-failed', error)
 	}
-}
+})
 
 /**
  * The host to fill in as `send_to_host` when every any-host JWT the pair
  * sent went to one registrable domain; null when none or several did.
  */
-export async function inferJwtSignSendToHost(input: {
+export const inferJwtSignSendToHost = Effect.fn(
+	'jwt-sign-any-host.inferJwtSignSendToHost',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB'>
 	caller: JwtSignAnyHostCaller
 }) {
-	const { results } = await input.env.APP_DB.prepare(
-		`SELECT host FROM jwt_sign_any_host_destinations
+	const { results } = yield* d1(
+		'jwt-sign-any-host.inferJwtSignSendToHost.all',
+		() =>
+			input.env.APP_DB.prepare(
+				`SELECT host FROM jwt_sign_any_host_destinations
 		WHERE user_id = ? AND package_id = ?
 		ORDER BY fill_count DESC, host`,
-	)
-		.bind(input.caller.ownerId, input.caller.packageId)
-		.all<{ host: string }>()
+			)
+				.bind(input.caller.ownerId, input.caller.packageId)
+				.all<{ host: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	const domains = new Set(
 		results.map((row) => sealedTokenDomainForUrl(`https://${row.host}`)),
 	)
 	if (domains.size !== 1 || domains.has(null)) return null
 	return results[0]!.host
-}
+})

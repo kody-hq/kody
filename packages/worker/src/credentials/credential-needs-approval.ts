@@ -10,6 +10,9 @@
  * Dropping a need or editing its description never pauses, and neither does a
  * first publish.
  */
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Sentry from '@sentry/cloudflare'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import { isCredentialKind } from '#universal/credential-contracts.ts'
@@ -223,32 +226,37 @@ export function createCredentialNeedsApprovalMessage(input: {
 	return `Package "${input.packageName}" changed its credential needs. ${describeCredentialNeedChanges(input.changes)}. This publish waits for approval, and the previously published version keeps running until then. ${where}`
 }
 
-async function computeNeeds(input: {
-	env: Env
-	source: EntitySourceRow
-	files: Record<string, string>
-}) {
-	const { files, manifestContent } = packageSourceFiles(input)
-	if (typeof manifestContent !== 'string') return null
-	const manifest = parseAuthoredPackageJson({
-		content: manifestContent,
-		mode: 'published',
-	})
-	const [before, after] = await Promise.all([
-		loadPublishedCredentialNeeds({
-			env: input.env,
-			userId: input.source.user_id,
-			sourceId: input.source.id,
-		}),
-		computeCredentialNeedsClosure({
-			env: input.env,
-			userId: input.source.user_id,
-			manifest,
-			files,
-		}).then(({ needs }) => needs),
-	])
-	return { before, after }
-}
+const computeNeeds = Effect.fn('credential-needs-approval.computeNeeds')(
+	function* (input: {
+		env: Env
+		source: EntitySourceRow
+		files: Record<string, string>
+	}) {
+		const { files, manifestContent } = packageSourceFiles(input)
+		if (typeof manifestContent !== 'string') return null
+		const manifest = parseAuthoredPackageJson({
+			content: manifestContent,
+			mode: 'published',
+		})
+		const [before, after] = yield* Effect.all(
+			[
+				loadPublishedCredentialNeeds({
+					env: input.env,
+					userId: input.source.user_id,
+					sourceId: input.source.id,
+				}),
+				computeCredentialNeedsClosure({
+					env: input.env,
+					userId: input.source.user_id,
+					manifest,
+					files,
+				}).pipe(Effect.map(({ needs }) => needs)),
+			],
+			{ concurrency: 'unbounded' },
+		)
+		return { before, after }
+	},
+)
 
 /**
  * Queues an approval and returns it when publishing `pendingCommit` would
@@ -257,7 +265,9 @@ async function computeNeeds(input: {
  * unchanged/removed needs). Fails open: a closure that cannot be computed is
  * reported and never blocks a publish.
  */
-export async function requireCredentialNeedsApproval(input: {
+export const requireCredentialNeedsApproval = Effect.fn(
+	'credential-needs-approval.requireCredentialNeedsApproval',
+)(function* (input: {
 	env: Env
 	source: EntitySourceRow
 	pendingCommit: string
@@ -265,50 +275,55 @@ export async function requireCredentialNeedsApproval(input: {
 	requestedByUserId?: string | null
 	pausedSession?: PausedSessionPublish
 	pausedExternalPublish?: PausedExternalPublish
-}): Promise<CredentialNeedsApprovalRequired | null> {
+}): Effect.fn.Return<CredentialNeedsApprovalRequired | null, unknown> {
 	if (input.source.entity_kind !== 'package') return null
 	if (!input.source.published_commit) return null
 	if (input.source.published_commit === input.pendingCommit) return null
-	const savedPackage = await getSavedPackageById(input.env.APP_DB, {
-		userId: input.source.user_id as OwnerId,
-		packageId: input.source.entity_id,
-	})
+	const savedPackage = yield* legacy('getSavedPackageById', () =>
+		getSavedPackageById(input.env.APP_DB, {
+			userId: input.source.user_id as OwnerId,
+			packageId: input.source.entity_id,
+		}),
+	)
 	if (!savedPackage) return null
 	// Private packages: owner publish proceeds without this pause. Credential
 	// needs still surface when the package becomes internet-visible
 	// (`went_public` / capability approval). Runtime credential checks and
 	// host/secret approval are unchanged.
 	if (!savedPackage.isInternetVisible) return null
-	let needs: Awaited<ReturnType<typeof computeNeeds>>
-	try {
-		needs = await computeNeeds(input)
-	} catch (error) {
+
+	const completion1 = yield* Effect.result(computeNeeds(input))
+	if (Result.isFailure(completion1)) {
+		const error = completion1.failure
 		Sentry.captureException(error, {
 			tags: { scope: 'credentials.needs-approval.compute' },
 			extra: { sourceId: input.source.id, pendingCommit: input.pendingCommit },
 		})
 		return null
 	}
+	const needs = Result.getOrThrow(completion1)
 	if (!needs) return null
 	const changes = diffCredentialNeeds(needs.before, needs.after)
 	if (changes.length === 0) return null
-	const request = await enqueuePackageApprovalRequest(input.env.APP_DB, {
-		packageId: savedPackage.id,
-		ownerUserId: input.source.user_id,
-		reason: 'credential_needs_changed',
-		pendingCommit: input.pendingCommit,
-		baseCommit: input.source.published_commit,
-		details: {
-			changes,
-			...(input.pausedSession ? { session: input.pausedSession } : {}),
-			...(input.pausedExternalPublish
-				? { externalPublish: input.pausedExternalPublish }
-				: {}),
-		},
-		requestedByUserId: input.requestedByUserId ?? null,
-		replaceSameCommitDetails:
-			input.pausedExternalPublish?.uploadedBuildId != null,
-	})
+	const request = yield* legacy('enqueuePackageApprovalRequest', () =>
+		enqueuePackageApprovalRequest(input.env.APP_DB, {
+			packageId: savedPackage.id,
+			ownerUserId: input.source.user_id,
+			reason: 'credential_needs_changed',
+			pendingCommit: input.pendingCommit,
+			baseCommit: input.source.published_commit,
+			details: {
+				changes,
+				...(input.pausedSession ? { session: input.pausedSession } : {}),
+				...(input.pausedExternalPublish
+					? { externalPublish: input.pausedExternalPublish }
+					: {}),
+			},
+			requestedByUserId: input.requestedByUserId ?? null,
+			replaceSameCommitDetails:
+				input.pausedExternalPublish?.uploadedBuildId != null,
+		}),
+	)
 	return {
 		requestId: request.id,
 		packageId: savedPackage.id,
@@ -322,7 +337,7 @@ export async function requireCredentialNeedsApproval(input: {
 			approvalUrl: null,
 		}),
 	}
-}
+})
 
 /** Thrown by publish lanes that report failures as errors (`packageSave`). */
 export class PackageCredentialNeedsApprovalError extends Error {

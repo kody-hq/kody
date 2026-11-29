@@ -5,6 +5,11 @@
  * are filtered by the viewer's list scope; personal rows are only the
  * viewer's own credentials granted to the org. Nothing here reads a value.
  */
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	chunkArray,
 	maxD1BoundParameters,
@@ -53,22 +58,40 @@ type ListedRow = Omit<CredentialListItem, 'scope'> & { family: Family }
 
 function parseStringArray(json: string | null): Array<string> {
 	if (!json) return []
-	try {
-		const parsed: unknown = JSON.parse(json)
-		return Array.isArray(parsed)
-			? parsed.filter((entry): entry is string => typeof entry === 'string')
-			: []
-	} catch {
-		return []
-	}
+	return Result.match(
+		Result.try({
+			try: () => {
+				const parsed: unknown = JSON.parse(json)
+				return Array.isArray(parsed)
+					? parsed.filter((entry): entry is string => typeof entry === 'string')
+					: []
+			},
+			catch: (error) => error,
+		}),
+		{
+			onSuccess: (value) => value,
+			onFailure: () => {
+				return []
+			},
+		},
+	)
 }
 
 function hostOf(url: string): Array<string> {
-	try {
-		return [new URL(url).hostname]
-	} catch {
-		return []
-	}
+	return Result.match(
+		Result.try({
+			try: () => {
+				return [new URL(url).hostname]
+			},
+			catch: (error) => error,
+		}),
+		{
+			onSuccess: (value) => value,
+			onFailure: () => {
+				return []
+			},
+		},
+	)
 }
 
 const bearerInject: CredentialInjectView = {
@@ -84,24 +107,24 @@ type IdFilter = { sql: string; binds: Array<string> }
  * statement stays under D1's bound-parameter cap. `fixedBinds` counts the
  * query's other bound parameters.
  */
-async function queryByIds<Row>(
+const queryByIds = Effect.fn('credential-list.queryByIds')(function* <Row>(
 	column: string,
 	ids: ReadonlyArray<string> | null,
 	fixedBinds: number,
-	query: (filter: IdFilter) => Promise<Array<Row>>,
-): Promise<Array<Row>> {
-	if (ids === null) return query({ sql: '', binds: [] })
-	const groups = await Promise.all(
-		chunkArray([...new Set(ids)], maxD1BoundParameters - fixedBinds).map(
-			(chunk) =>
-				query({
-					sql: ` AND ${column} IN (${chunk.map(() => '?').join(', ')})`,
-					binds: chunk,
-				}),
-		),
+	query: (filter: IdFilter) => Effect.Effect<Array<Row>, unknown>,
+): Effect.fn.Return<Array<Row>, unknown> {
+	if (ids === null) return yield* query({ sql: '', binds: [] })
+	const groups = yield* Effect.forEach(
+		chunkArray([...new Set(ids)], maxD1BoundParameters - fixedBinds),
+		(chunk) =>
+			query({
+				sql: ` AND ${column} IN (${chunk.map(() => '?').join(', ')})`,
+				binds: chunk,
+			}),
+		{ concurrency: 'unbounded' },
 	)
 	return groups.flat()
-}
+})
 
 type SecretRow = {
 	id: string
@@ -126,36 +149,50 @@ type SecretRow = {
 }
 
 /** Login rows whose current revision the provider refused (`invalid_grant`). */
-async function loginsNeedingReconnect(rows: ReadonlyArray<SecretRow>) {
-	const ids = await Promise.all(
-		rows.map(async (row) =>
-			row.kind === 'login' &&
-			row.login_reconnect_revision &&
-			row.encrypted_value &&
-			row.inject_json &&
-			(await storedCredentialRevision({
-				encryptedValue: row.encrypted_value,
-				configJson: row.config_json,
-				allowedHostsJson: row.allowed_hosts,
-				injectJson: row.inject_json,
-			})) === row.login_reconnect_revision
-				? row.id
-				: null,
-		),
+const loginsNeedingReconnect = Effect.fn(
+	'credential-list.loginsNeedingReconnect',
+)(function* (rows: ReadonlyArray<SecretRow>) {
+	const ids = yield* Effect.forEach(
+		rows,
+		(row) =>
+			Effect.gen(function* () {
+				const { encrypted_value: encryptedValue, inject_json: injectJson } = row
+				return row.kind === 'login' &&
+					row.login_reconnect_revision &&
+					encryptedValue &&
+					injectJson &&
+					(yield* legacy('storedCredentialRevision', () =>
+						storedCredentialRevision({
+							encryptedValue,
+							configJson: row.config_json,
+							allowedHostsJson: row.allowed_hosts,
+							injectJson,
+						}),
+					)) === row.login_reconnect_revision
+					? row.id
+					: null
+			}),
+		{ concurrency: 'unbounded' },
 	)
 	return new Set(ids.filter((id) => id !== null))
-}
+})
 
-async function loadSecretRows(input: {
-	db: D1Database
-	ownerId: string
-	ids: ReadonlyArray<string> | null
-	now: string
-}): Promise<Array<ListedRow>> {
-	const rows = await queryByIds('e.id', input.ids, 1, async (filter) => {
-		const result = await input.db
-			.prepare(
-				`SELECT e.id, e.name, e.kind, e.provider, e.description, e.allowed_hosts,
+const loadSecretRows = Effect.fn('credential-list.loadSecretRows')(
+	function* (input: {
+		db: D1Database
+		ownerId: string
+		ids: ReadonlyArray<string> | null
+		now: string
+	}): Effect.fn.Return<Array<ListedRow>, unknown> {
+		const rows = yield* queryByIds(
+			'e.id',
+			input.ids,
+			1,
+			Effect.fn('credential-list.loadSecretRows')(function* (filter: IdFilter) {
+				const result = yield* d1('credential-list.loadSecretRows.all', () =>
+					input.db
+						.prepare(
+							`SELECT e.id, e.name, e.kind, e.provider, e.description, e.allowed_hosts,
 					e.allowed_packages, e.inject_json, e.placement_json, e.placement_origin,
 					b.scope AS bucket_scope,
 					b.binding_key, e.created_at, e.updated_at, e.expires_at,
@@ -167,72 +204,75 @@ async function loadSecretRows(input: {
 				WHERE b.user_id = ? AND b.scope IN ('user', 'package')
 					AND e.deleted_at IS NULL AND b.deleted_at IS NULL
 					AND e.id IS NOT NULL${filter.sql}`,
-			)
-			.bind(input.ownerId, ...filter.binds)
-			.all<SecretRow>()
-		return result.results ?? []
-	})
-	const needsReconnect = await loginsNeedingReconnect(rows)
-	return rows.flatMap((row): Array<ListedRow> => {
-		if (isReservedSecretName(row.name) || !isCredentialKind(row.kind)) {
-			return []
-		}
-		const kind: CredentialKind = row.kind
-		const expiresAt = earliestSecretExpiresAt(
-			row.expires_at,
-			row.bucket_expires_at,
+						)
+						.bind(input.ownerId, ...filter.binds)
+						.all<SecretRow>(),
+				).pipe(Effect.mapError(outboundCause))
+				return result.results ?? []
+			}),
 		)
-		const expired = expiresAt !== null && expiresAt <= input.now
-		const disconnected =
-			row.encrypted_value == null || row.encrypted_value.length === 0
-		const reconnect = needsReconnect.has(row.id)
-		const status = disconnected
-			? ('disconnected' as const)
-			: expired
-				? ('expired' as const)
-				: reconnect
-					? ('needs_attention' as const)
-					: ('ok' as const)
-		const statusMessage = disconnected
-			? 'Disconnected. Connect again to restore the value.'
-			: expired
-				? 'This credential has expired.'
-				: reconnect
-					? 'The login provider rejected the saved refresh token (invalid_grant). This is a provider auth failure, not a Kody plan limit. Save a new value on this credential in its current workspace to reconnect (creating one under another workspace leaves this id broken; credentials cannot be moved between orgs).'
+		const needsReconnect = yield* loginsNeedingReconnect(rows)
+		return rows.flatMap((row): Array<ListedRow> => {
+			if (isReservedSecretName(row.name) || !isCredentialKind(row.kind)) {
+				return []
+			}
+			const kind: CredentialKind = row.kind
+			const expiresAt = earliestSecretExpiresAt(
+				row.expires_at,
+				row.bucket_expires_at,
+			)
+			const expired = expiresAt !== null && expiresAt <= input.now
+			const disconnected =
+				row.encrypted_value == null || row.encrypted_value.length === 0
+			const reconnect = needsReconnect.has(row.id)
+			const status = disconnected
+				? ('disconnected' as const)
+				: expired
+					? ('expired' as const)
+					: reconnect
+						? ('needs_attention' as const)
+						: ('ok' as const)
+			const statusMessage = disconnected
+				? 'Disconnected. Connect again to restore the value.'
+				: expired
+					? 'This credential has expired.'
+					: reconnect
+						? 'The login provider rejected the saved refresh token (invalid_grant). This is a provider auth failure, not a Kody plan limit. Save a new value on this credential in its current workspace to reconnect (creating one under another workspace leaves this id broken; credentials cannot be moved between orgs).'
+						: null
+			const inject =
+				kind === 'secret' || kind === 'login'
+					? readCredentialInject(row.inject_json)
 					: null
-		const inject =
-			kind === 'secret' || kind === 'login'
-				? readCredentialInject(row.inject_json)
-				: null
-		return [
-			{
-				family: 'secret',
-				id: row.id,
-				kind,
-				name: row.name,
-				provider: row.provider,
-				description: row.description,
-				hosts: parseStringArray(row.allowed_hosts),
-				inject:
-					inject?.kind === 'body'
-						? { kind: 'body' }
-						: inject?.kind === 'path'
-							? { kind: 'path' }
-							: inject,
-				placement: readCredentialFillPlacement(row.placement_json),
-				placementOrigin: readPlacementOriginView(row.placement_origin),
-				packageId: row.bucket_scope === 'package' ? row.binding_key : null,
-				lockedToPackageIds: parseStringArray(row.allowed_packages),
-				expiresAt,
-				createdAt: row.created_at,
-				updatedAt: row.updated_at,
-				status,
-				statusMessage,
-				mcp: null,
-			},
-		]
-	})
-}
+			return [
+				{
+					family: 'secret',
+					id: row.id,
+					kind,
+					name: row.name,
+					provider: row.provider,
+					description: row.description,
+					hosts: parseStringArray(row.allowed_hosts),
+					inject:
+						inject?.kind === 'body'
+							? { kind: 'body' }
+							: inject?.kind === 'path'
+								? { kind: 'path' }
+								: inject,
+					placement: readCredentialFillPlacement(row.placement_json),
+					placementOrigin: readPlacementOriginView(row.placement_origin),
+					packageId: row.bucket_scope === 'package' ? row.binding_key : null,
+					lockedToPackageIds: parseStringArray(row.allowed_packages),
+					expiresAt,
+					createdAt: row.created_at,
+					updatedAt: row.updated_at,
+					status,
+					statusMessage,
+					mcp: null,
+				},
+			]
+		})
+	},
+)
 
 type IntegrationRow = {
 	id: string
@@ -252,16 +292,26 @@ type IntegrationRow = {
 	updated_at: string
 }
 
-async function loadIntegrationRows(input: {
-	db: D1Database
-	ownerId: string
-	ids: ReadonlyArray<string> | null
-	runOrgId?: string
-}): Promise<Array<ListedRow>> {
-	const rows = await queryByIds('i.id', input.ids, 2, async (filter) => {
-		const result = await input.db
-			.prepare(
-				`SELECT i.id, i.name, COALESCE(i.provider, p.provider, a.provider) AS provider,
+const loadIntegrationRows = Effect.fn('credential-list.loadIntegrationRows')(
+	function* (input: {
+		db: D1Database
+		ownerId: string
+		ids: ReadonlyArray<string> | null
+		runOrgId?: string
+	}): Effect.fn.Return<Array<ListedRow>, unknown> {
+		const rows = yield* queryByIds(
+			'i.id',
+			input.ids,
+			2,
+			Effect.fn('credential-list.loadIntegrationRows')(function* (
+				filter: IdFilter,
+			) {
+				const result = yield* d1(
+					'credential-list.loadIntegrationRows.all',
+					() =>
+						input.db
+							.prepare(
+								`SELECT i.id, i.name, COALESCE(i.provider, p.provider, a.provider) AS provider,
 				i.description, i.required_hosts_json,
 				p.required_hosts_json AS app_hosts_json,
 				CASE WHEN i.platform_app_slug IS NOT NULL THEN p.api_base_url
@@ -274,48 +324,55 @@ async function loadIntegrationRows(input: {
 			LEFT JOIN platform_oauth_apps p ON p.slug = i.platform_app_slug
 			WHERE i.user_id = ? AND ${integrationUsableInOrgSql('?', 'i')}
 				AND i.deleted_at IS NULL AND i.id IS NOT NULL${filter.sql}`,
-			)
-			.bind(input.ownerId, input.runOrgId ?? input.ownerId, ...filter.binds)
-			.all<IntegrationRow>()
-		return result.results ?? []
-	})
-	return rows.map((row): ListedRow => {
-		const { status, statusMessage } = oauthCredentialListStatus({
-			connectedAt: row.connected_at,
-			authFailedAt: row.auth_failed_at,
-			authFailedReason: row.auth_failed_reason,
-		})
-		return {
-			family: 'integration',
-			id: row.id,
-			kind: 'oauth',
-			name: row.name,
-			provider: row.provider,
-			description: row.description,
-			hosts: getIntegrationAllowedHosts({
-				requiredHosts: [
-					...parseStringArray(row.required_hosts_json),
-					...parseStringArray(row.app_hosts_json),
-				],
-				apiBaseUrl: row.api_base_url,
+							)
+							.bind(
+								input.ownerId,
+								input.runOrgId ?? input.ownerId,
+								...filter.binds,
+							)
+							.all<IntegrationRow>(),
+				).pipe(Effect.mapError(outboundCause))
+				return result.results ?? []
 			}),
-			inject: bearerInject,
-			placement: readCredentialFillPlacement(row.placement_json),
-			placementOrigin: null,
-			packageId: null,
-			lockedToPackageIds:
-				row.usage_mode === 'packages'
-					? parseStringArray(row.allowed_packages_json)
-					: [],
-			expiresAt: null,
-			createdAt: row.created_at,
-			updatedAt: row.updated_at,
-			status,
-			statusMessage,
-			mcp: null,
-		}
-	})
-}
+		)
+		return rows.map((row): ListedRow => {
+			const { status, statusMessage } = oauthCredentialListStatus({
+				connectedAt: row.connected_at,
+				authFailedAt: row.auth_failed_at,
+				authFailedReason: row.auth_failed_reason,
+			})
+			return {
+				family: 'integration',
+				id: row.id,
+				kind: 'oauth',
+				name: row.name,
+				provider: row.provider,
+				description: row.description,
+				hosts: getIntegrationAllowedHosts({
+					requiredHosts: [
+						...parseStringArray(row.required_hosts_json),
+						...parseStringArray(row.app_hosts_json),
+					],
+					apiBaseUrl: row.api_base_url,
+				}),
+				inject: bearerInject,
+				placement: readCredentialFillPlacement(row.placement_json),
+				placementOrigin: null,
+				packageId: null,
+				lockedToPackageIds:
+					row.usage_mode === 'packages'
+						? parseStringArray(row.allowed_packages_json)
+						: [],
+				expiresAt: null,
+				createdAt: row.created_at,
+				updatedAt: row.updated_at,
+				status,
+				statusMessage,
+				mcp: null,
+			}
+		})
+	},
+)
 
 type McpRow = {
 	id: string
@@ -330,23 +387,30 @@ type McpRow = {
 	updated_at: string
 }
 
-async function loadMcpRows(input: {
+const loadMcpRows = Effect.fn('credential-list.loadMcpRows')(function* (input: {
 	db: D1Database
 	ownerId: string
 	ids: ReadonlyArray<string> | null
-}): Promise<Array<ListedRow>> {
-	const rows = await queryByIds('id', input.ids, 1, async (filter) => {
-		const result = await input.db
-			.prepare(
-				`SELECT id, name, url, provider, enabled, usage_mode,
+}): Effect.fn.Return<Array<ListedRow>, unknown> {
+	const rows = yield* queryByIds(
+		'id',
+		input.ids,
+		1,
+		Effect.fn('credential-list.loadMcpRows')(function* (filter: IdFilter) {
+			const result = yield* d1('credential-list.loadMcpRows.all', () =>
+				input.db
+					.prepare(
+						`SELECT id, name, url, provider, enabled, usage_mode,
 					allowed_packages_json, last_error, created_at, updated_at
 				FROM mcp_server_settings
 				WHERE user_id = ? AND deleted_at IS NULL${filter.sql}`,
-			)
-			.bind(input.ownerId, ...filter.binds)
-			.all<McpRow>()
-		return result.results ?? []
-	})
+					)
+					.bind(input.ownerId, ...filter.binds)
+					.all<McpRow>(),
+			).pipe(Effect.mapError(outboundCause))
+			return result.results ?? []
+		}),
+	)
 	return rows.map((row): ListedRow => {
 		const enabled = row.enabled === 1
 		return {
@@ -377,51 +441,67 @@ async function loadMcpRows(input: {
 			mcp: { url: row.url, enabled },
 		}
 	})
-}
+})
 
-async function loadOwnerRows(input: {
-	db: D1Database
-	ownerId: string
-	ids: ReadonlyArray<string> | null
-	now: string
-	/** Org of the list, when it is not `ownerId` (personal rows). */
-	runOrgId?: string
-}) {
-	if (input.ids?.length === 0) return []
-	const groups = await Promise.all([
-		loadSecretRows(input),
-		loadIntegrationRows(input),
-		loadMcpRows(input),
-	])
-	return groups.flat()
-}
+const loadOwnerRows = Effect.fn('credential-list.loadOwnerRows')(
+	function* (input: {
+		db: D1Database
+		ownerId: string
+		ids: ReadonlyArray<string> | null
+		now: string
+		/** Org of the list, when it is not `ownerId` (personal rows). */
+		runOrgId?: string
+	}) {
+		if (input.ids?.length === 0) return []
+		const groups = yield* Effect.all(
+			[loadSecretRows(input), loadIntegrationRows(input), loadMcpRows(input)],
+			{ concurrency: 'unbounded' },
+		)
+		return groups.flat()
+	},
+)
 
 /**
  * The viewer's credentials list for the request's org, sorted by name then
  * scope. Personal rows follow a scoped token's Use scopes like the resolver.
  */
-export async function listCredentialsForViewer(input: {
+export const listCredentialsForViewer = Effect.fn(
+	'credential-list.listCredentialsForViewer',
+)(function* (input: {
 	env: Env
 	request: RequestContext
 	filters?: CredentialListFilters
 	now?: Date
-}): Promise<Array<CredentialListItem>> {
+}): Effect.fn.Return<Array<CredentialListItem>, unknown> {
 	const db = input.env.APP_DB
 	const orgId = input.request.org.id
-	const now = (input.now ?? new Date()).toISOString()
+	const now = (
+		input.now ?? new Date(yield* Clock.currentTimeMillis)
+	).toISOString()
 	const actor = input.request.actor?.userId ?? null
 	const [secretScope, integrationScope, packageScope, orgRows, personal] =
-		await Promise.all([
-			loadResourceListScope(input, 'secret:use', 'credential'),
-			loadResourceListScope(input, 'integration:read', 'credential'),
-			loadResourceListScope(input, 'package:read', 'package'),
-			loadOwnerRows({ db, ownerId: orgId, ids: null, now }),
-			listPersonalCredentialCandidates({
-				db,
-				actorPersonId: actor,
-				orgId: orgId as OwnerId,
-			}),
-		])
+		yield* Effect.all(
+			[
+				legacy('loadResourceListScope', () =>
+					loadResourceListScope(input, 'secret:use', 'credential'),
+				),
+				legacy('loadResourceListScope', () =>
+					loadResourceListScope(input, 'integration:read', 'credential'),
+				),
+				legacy('loadResourceListScope', () =>
+					loadResourceListScope(input, 'package:read', 'package'),
+				),
+				loadOwnerRows({ db, ownerId: orgId, ids: null, now }),
+				legacy('listPersonalCredentialCandidates', () =>
+					listPersonalCredentialCandidates({
+						db,
+						actorPersonId: actor,
+						orgId: orgId as OwnerId,
+					}),
+				),
+			],
+			{ concurrency: 'unbounded' },
+		)
 	const withScope = (
 		row: ListedRow,
 		scope: CredentialScope,
@@ -450,9 +530,11 @@ export async function listCredentialsForViewer(input: {
 			tokenScopes.includes(
 				family === 'secret' ? 'secret:use' : 'integration:use',
 			)
-		const personalRows = await loadOwnerRows({
+		const personalRows = yield* loadOwnerRows({
 			db,
-			ownerId: await loadPersonalOrgIdForPerson(db, actor),
+			ownerId: yield* legacy('loadPersonalOrgIdForPerson', () =>
+				loadPersonalOrgIdForPerson(db, actor),
+			),
 			ids: personal.map((credential) => credential.id),
 			now,
 			runOrgId: orgId,
@@ -476,4 +558,4 @@ export async function listCredentialsForViewer(input: {
 			left.kind.localeCompare(right.kind),
 	)
 	return input.filters ? filterCredentialList(items, input.filters) : items
-}
+})

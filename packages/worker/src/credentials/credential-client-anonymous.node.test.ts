@@ -1,3 +1,6 @@
+import type * as PlacementOptInsModule from '#worker/credentials/fill-placement-opt-ins.ts'
+import type * as CloudflareWorkersModule from 'cloudflare:workers'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 import { signCredentialClientHandle } from './credential-client-handle.ts'
 import { openCredentialClient } from './credential-client.ts'
@@ -12,21 +15,16 @@ import {
 vi.mock(
 	'#worker/credentials/fill-placement-opt-ins.ts',
 	async (importOriginal) => ({
-		...(await importOriginal<
-			typeof import('#worker/credentials/fill-placement-opt-ins.ts')
-		>()),
-		readFillPlacementOptIn: async () => ({
-			query: true,
-			path: true,
-			body: true,
-		}),
+		...(await importOriginal<typeof PlacementOptInsModule>()),
+		readFillPlacementOptIn: () =>
+			Effect.succeed({ query: true, path: true, body: true }),
 	}),
 )
 
 const scheduledAudits = vi.hoisted(() => [] as Array<Promise<unknown>>)
 
 vi.mock('cloudflare:workers', async (importOriginal) => ({
-	...(await importOriginal<typeof import('cloudflare:workers')>()),
+	...(await importOriginal<typeof CloudflareWorkersModule>()),
 	waitUntil: (promise: Promise<unknown>) => {
 		scheduledAudits.push(promise)
 	},
@@ -49,9 +47,11 @@ test('a client never opens without a run binding, so it cannot fail later at fir
 	for (const binding of ['', '   ']) {
 		await expect(
 			rejection(
-				openCredentialClient(
-					{ ...t.contextFor({ request }), binding },
-					{ key: 'resend' },
+				Effect.runPromise(
+					openCredentialClient(
+						{ ...t.contextFor({ request }), binding },
+						{ key: 'resend' },
+					),
 				),
 			),
 		).resolves.toMatchObject({
@@ -62,17 +62,19 @@ test('a client never opens without a run binding, so it cannot fail later at fir
 		})
 	}
 	await expect(
-		signCredentialClientHandle({
-			env: t.env,
-			handle: {
-				id: 'credential-1',
-				kind: 'secret',
-				name: 'rooms-db',
-				scope: 'org',
-				org: t.acmeId,
-				actor: t.people.bea.personId,
-				binding: '',
-			},
-		}),
+		Effect.runPromise(
+			signCredentialClientHandle({
+				env: t.env,
+				handle: {
+					id: 'credential-1',
+					kind: 'secret',
+					name: 'rooms-db',
+					scope: 'org',
+					org: t.acmeId,
+					actor: t.people.bea.personId,
+					binding: '',
+				},
+			}),
+		),
 	).rejects.toThrow('run binding')
 })

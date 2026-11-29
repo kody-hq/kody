@@ -1,3 +1,6 @@
+import type * as PlacementOptInsModule from '#worker/credentials/fill-placement-opt-ins.ts'
+import type * as CloudflareWorkersModule from 'cloudflare:workers'
+import * as Effect from 'effect/Effect'
 import { personalOrgId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import { expect, test, vi } from 'vitest'
@@ -44,32 +47,40 @@ import type { CredentialNeed, SavedCredentialNeed } from './credential-needs.ts'
 
 import {
 	createCredentialClientFixtures,
-	mockNeeds,
 	now,
 	rejection,
 	resendKey,
 } from '#worker/test-support/credential-client-fixtures.ts'
+
+function mockNeeds(needs: Array<Partial<CredentialNeed> & { key: string }>) {
+	return vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockReturnValue(
+		Effect.succeed(
+			needs.map((need) => ({
+				kind: 'secret',
+				provider: need.key,
+				description: '',
+				multiple: false,
+				...need,
+			})),
+		),
+	)
+}
 
 // These cases cover fills the owner has opted in to; enforcement of the
 // opt-in itself is covered in fill-placement-enforcement.node.test.ts.
 vi.mock(
 	'#worker/credentials/fill-placement-opt-ins.ts',
 	async (importOriginal) => ({
-		...(await importOriginal<
-			typeof import('#worker/credentials/fill-placement-opt-ins.ts')
-		>()),
-		readFillPlacementOptIn: async () => ({
-			query: true,
-			path: true,
-			body: true,
-		}),
+		...(await importOriginal<typeof PlacementOptInsModule>()),
+		readFillPlacementOptIn: () =>
+			Effect.succeed({ query: true, path: true, body: true }),
 	}),
 )
 
 const scheduledAudits = vi.hoisted(() => [] as Array<Promise<unknown>>)
 
 vi.mock('cloudflare:workers', async (importOriginal) => ({
-	...(await importOriginal<typeof import('cloudflare:workers')>()),
+	...(await importOriginal<typeof CloudflareWorkersModule>()),
 	waitUntil: (promise: Promise<unknown>) => {
 		scheduledAudits.push(promise)
 	},
@@ -92,9 +103,11 @@ test('a client opens by key with no value, and the gateway places the key by its
 		inject: { kind: 'header', name: 'X-Api-Key', format: '{value}' },
 	})
 	const request = t.requestAs('bea', 'owner')
-	const opened = await openCredentialClient(t.contextFor({ request }), {
-		key: 'resend',
-	})
+	const opened = await Effect.runPromise(
+		openCredentialClient(t.contextFor({ request }), {
+			key: 'resend',
+		}),
+	)
 	expect(opened).toMatchObject({
 		key: 'resend',
 		name: 'resend-prod',
@@ -106,15 +119,17 @@ test('a client opens by key with no value, and the gateway places the key by its
 	expect(JSON.stringify(opened)).not.toContain(resendKey)
 
 	const apply = (url: string, binding = 'run:test') =>
-		applyCredentialClient({
-			env: t.env,
-			request,
-			baseUrl: 'https://example.com',
-			packageId: null,
-			binding,
-			token: opened.handle,
-			requestUrl: new URL(url),
-		})
+		Effect.runPromise(
+			applyCredentialClient({
+				env: t.env,
+				request,
+				baseUrl: 'https://example.com',
+				packageId: null,
+				binding,
+				token: opened.handle,
+				requestUrl: new URL(url),
+			}),
+		)
 	const applied = await apply('https://api.resend.com/emails')
 	expect(applied.placement).toEqual({
 		kind: 'header',
@@ -157,15 +172,18 @@ test('basic and query injects place the value without exposing it', async () => 
 	const request = t.requestAs('bea', 'owner')
 	const ctx = t.contextFor({ request })
 	const applyFor = async (key: string, url: string) =>
-		applyCredentialClient({
-			env: t.env,
-			request,
-			baseUrl: 'https://example.com',
-			packageId: null,
-			binding: 'run:test',
-			token: (await openCredentialClient(ctx, { key })).handle,
-			requestUrl: new URL(url),
-		})
+		Effect.runPromise(
+			applyCredentialClient({
+				env: t.env,
+				request,
+				baseUrl: 'https://example.com',
+				packageId: null,
+				binding: 'run:test',
+				token: (await Effect.runPromise(openCredentialClient(ctx, { key })))
+					.handle,
+				requestUrl: new URL(url),
+			}),
+		)
 	const basic = await applyFor('basicco', 'https://api.basic.example/v1')
 	expect(basic.placement).toEqual({
 		kind: 'header',
@@ -184,7 +202,7 @@ test('open reports unbound and ambiguous picks with ready-to-retry options, list
 	const t = await setup()
 	const bea = t.contextFor({ request: t.requestAs('bea', 'owner') })
 	await expect(
-		rejection(openCredentialClient(bea, { key: 'resend' })),
+		rejection(Effect.runPromise(openCredentialClient(bea, { key: 'resend' }))),
 	).resolves.toMatchObject({
 		body: { code: 'credential_unbound', retryWith: [] },
 	})
@@ -192,7 +210,7 @@ test('open reports unbound and ambiguous picks with ready-to-retry options, list
 	const firstId = await t.storeKey({ name: 'resend-a' })
 	const secondId = await t.storeKey({ name: 'resend-b' })
 	const ambiguous = await rejection(
-		openCredentialClient(bea, { key: 'resend' }),
+		Effect.runPromise(openCredentialClient(bea, { key: 'resend' })),
 	)
 	expect(ambiguous.body).toMatchObject({
 		code: 'credential_ambiguous',
@@ -215,13 +233,15 @@ test('open reports unbound and ambiguous picks with ready-to-retry options, list
 	// Ann has no Use, so neither credential is a candidate for her.
 	const ann = t.contextFor({ request: t.requestAs('ann', 'member') })
 	await expect(
-		rejection(openCredentialClient(ann, { key: 'resend' })),
+		rejection(Effect.runPromise(openCredentialClient(ann, { key: 'resend' }))),
 	).resolves.toMatchObject({ body: { code: 'credential_unbound' } })
 	await t.grantUse(firstId, 'ann')
 	await expect(
-		openCredentialClient(
-			t.contextFor({ request: t.requestAs('ann', 'member') }),
-			{ key: 'resend' },
+		Effect.runPromise(
+			openCredentialClient(
+				t.contextFor({ request: t.requestAs('ann', 'member') }),
+				{ key: 'resend' },
+			),
 		),
 	).resolves.toMatchObject({ name: 'resend-a' })
 })
@@ -231,16 +251,20 @@ test('credential.named works in ad hoc code and unshared personal packages only'
 	await t.storeKey({ name: 'resend-prod' })
 	const bea = t.requestAs('bea', 'owner')
 	await expect(
-		openCredentialClient(t.contextFor({ request: bea }), {
-			name: 'resend-prod',
-			scope: 'org',
-		}),
+		Effect.runPromise(
+			openCredentialClient(t.contextFor({ request: bea }), {
+				name: 'resend-prod',
+				scope: 'org',
+			}),
+		),
 	).resolves.toMatchObject({ key: null, name: 'resend-prod' })
 	await expect(
 		rejection(
-			openCredentialClient(t.contextFor({ request: bea }), {
-				name: 'missing',
-			}),
+			Effect.runPromise(
+				openCredentialClient(t.contextFor({ request: bea }), {
+					name: 'missing',
+				}),
+			),
 		),
 	).resolves.toMatchObject({ body: { code: 'credential_not_found' } })
 
@@ -250,9 +274,11 @@ test('credential.named works in ad hoc code and unshared personal packages only'
 	})
 	await expect(
 		rejection(
-			openCredentialClient(
-				t.contextFor({ request: bea, packageId: orgPackageId }),
-				{ name: 'resend-prod' },
+			Effect.runPromise(
+				openCredentialClient(
+					t.contextFor({ request: bea, packageId: orgPackageId }),
+					{ name: 'resend-prod' },
+				),
 			),
 		),
 	).resolves.toMatchObject({ body: { code: 'credential_denied' } })
@@ -268,7 +294,7 @@ test('credential.named works in ad hoc code and unshared personal packages only'
 		packageId: personalPackageId,
 	})
 	await expect(
-		openCredentialClient(inPersonal, { name: 'my-key' }),
+		Effect.runPromise(openCredentialClient(inPersonal, { name: 'my-key' })),
 	).resolves.toMatchObject({ name: 'my-key' })
 	await t.db
 		.prepare(
@@ -284,7 +310,9 @@ test('credential.named works in ad hoc code and unshared personal packages only'
 		)
 		.run()
 	await expect(
-		rejection(openCredentialClient(inPersonal, { name: 'my-key' })),
+		rejection(
+			Effect.runPromise(openCredentialClient(inPersonal, { name: 'my-key' })),
+		),
 	).resolves.toMatchObject({ body: { code: 'credential_denied' } })
 })
 
@@ -294,19 +322,23 @@ test('a handle is refused when forged, expired, or used by another actor', async
 	await t.grantUse(id, 'ann')
 	const bea = t.requestAs('bea', 'owner')
 	const ann = t.requestAs('ann', 'member')
-	const opened = await openCredentialClient(t.contextFor({ request: bea }), {
-		key: 'resend',
-	})
+	const opened = await Effect.runPromise(
+		openCredentialClient(t.contextFor({ request: bea }), {
+			key: 'resend',
+		}),
+	)
 	const applyAs = (request: typeof bea, token: string) =>
-		applyCredentialClient({
-			env: t.env,
-			request,
-			baseUrl: 'https://example.com',
-			packageId: null,
-			binding: 'run:test',
-			token,
-			requestUrl: new URL('https://api.resend.com/emails'),
-		})
+		Effect.runPromise(
+			applyCredentialClient({
+				env: t.env,
+				request,
+				baseUrl: 'https://example.com',
+				packageId: null,
+				binding: 'run:test',
+				token,
+				requestUrl: new URL('https://api.resend.com/emails'),
+			}),
+		)
 	await expect(applyAs(ann, opened.handle)).rejects.toMatchObject({
 		body: { code: 'invalid_request' },
 	})
@@ -314,19 +346,21 @@ test('a handle is refused when forged, expired, or used by another actor', async
 	await expect(
 		applyAs(bea, `${prefix}.${body}.${'A'.repeat(43)}`),
 	).rejects.toMatchObject({ body: { code: 'invalid_request' } })
-	const expired = await signCredentialClientHandle({
-		env: t.env,
-		handle: {
-			id,
-			kind: 'secret',
-			name: 'resend-prod',
-			scope: 'org',
-			org: t.acmeId,
-			actor: t.people.bea.personId,
-			binding: 'run:test',
-		},
-		now: Date.now() - 13 * 60 * 60 * 1000,
-	})
+	const expired = await Effect.runPromise(
+		signCredentialClientHandle({
+			env: t.env,
+			handle: {
+				id,
+				kind: 'secret',
+				name: 'resend-prod',
+				scope: 'org',
+				org: t.acmeId,
+				actor: t.people.bea.personId,
+				binding: 'run:test',
+			},
+			now: Date.now() - 13 * 60 * 60 * 1000,
+		}),
+	)
 	await expect(applyAs(bea, expired)).rejects.toMatchObject({
 		body: { code: 'invalid_request' },
 	})
@@ -337,9 +371,11 @@ test('the gateway strips the handle, places the key, holds redirects, redacts ec
 	await t.storeKey({ name: 'resend-prod' })
 	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
 	const request = t.requestAs('bea', 'owner')
-	const opened = await openCredentialClient(t.contextFor({ request }), {
-		key: 'resend',
-	})
+	const opened = await Effect.runPromise(
+		openCredentialClient(t.contextFor({ request }), {
+			key: 'resend',
+		}),
+	)
 	const seen: Array<Request> = []
 	const globalFetch = vi.fn(async (outbound: Request) => {
 		seen.push(outbound)
@@ -442,9 +478,11 @@ test('the gateway sends only the exact composition every credential approved by 
 			.run()
 	await setProfile(entryId, profile)
 	const request = t.requestAs('bea', 'owner')
-	const opened = await openCredentialClient(t.contextFor({ request }), {
-		key: 'resend',
-	})
+	const opened = await Effect.runPromise(
+		openCredentialClient(t.contextFor({ request }), {
+			key: 'resend',
+		}),
+	)
 	const forward = vi.fn(async (wire: Request) => {
 		expect(wire.headers.get('authorization')).toBe(`Bearer ${resendKey}`)
 		expect(wire.headers.has(credentialClientHeaderName)).toBe(false)
@@ -536,9 +574,11 @@ test('the placed header drops the code value before placeholders expand, so a pl
 	await t.storeKey({ name: 'resend-prod' })
 	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
 	const request = t.requestAs('bea', 'owner')
-	const opened = await openCredentialClient(t.contextFor({ request }), {
-		key: 'resend',
-	})
+	const opened = await Effect.runPromise(
+		openCredentialClient(t.contextFor({ request }), {
+			key: 'resend',
+		}),
+	)
 	const seen: Array<Request> = []
 	const response = await executeGatewayFetch({
 		env: t.env,
@@ -586,9 +626,11 @@ test('a need a republish added fails only that call in a trigger run, with an or
 		orgBinding: { org: { id: t.acmeId, slug: 'acme-clients' }, role: 'owner' },
 	})
 	const open = (key: string) =>
-		openCredentialClient(t.contextFor({ request: beaTrigger, packageId }), {
-			key,
-		})
+		Effect.runPromise(
+			openCredentialClient(t.contextFor({ request: beaTrigger, packageId }), {
+				key,
+			}),
+		)
 	mockNeeds([{ key: 'mail', provider: 'resend' }])
 	await expect(open('mail')).resolves.toMatchObject({ name: 'resend-prod' })
 
@@ -636,23 +678,27 @@ test('a stored mapping stops applying when the need changes or is removed, and a
 		name: '@acme-clients/digest',
 	})
 	const mapOrg = (credentialIds: Array<string>) =>
-		runCredentialMappingWrite(
-			t.db,
-			buildWriteCredentialMappingStatement({
-				db: t.db,
-				orgId: t.acmeId,
-				packageId,
-				needKey: 'resend',
-				target: { target: 'org' },
-				credentialIds,
-				updatedByUserId: t.people.bea.personId,
-				now,
-			}),
+		Effect.runPromise(
+			runCredentialMappingWrite(
+				t.db,
+				buildWriteCredentialMappingStatement({
+					db: t.db,
+					orgId: t.acmeId,
+					packageId,
+					needKey: 'resend',
+					target: { target: 'org' },
+					credentialIds,
+					updatedByUserId: t.people.bea.personId,
+					now,
+				}),
+			),
 		)
 	const open = () =>
-		openCredentialClient(
-			t.contextFor({ request: t.requestAs('bea', 'owner'), packageId }),
-			{ key: 'resend' },
+		Effect.runPromise(
+			openCredentialClient(
+				t.contextFor({ request: t.requestAs('bea', 'owner'), packageId }),
+				{ key: 'resend' },
+			),
 		)
 
 	mockNeeds([{ key: 'resend' }])
@@ -691,11 +737,13 @@ test('a stored mapping stops applying when the need changes or is removed, and a
 	})
 
 	expect(
-		await deleteCredentialMappingsForPackage({
-			db: t.db,
-			orgId: t.acmeId,
-			packageId,
-		}),
+		await Effect.runPromise(
+			deleteCredentialMappingsForPackage({
+				db: t.db,
+				orgId: t.acmeId,
+				packageId,
+			}),
+		),
 	).toBe(1)
 })
 
@@ -708,36 +756,45 @@ test('a call map pick wins over a stored mapping, and credentials() opens every 
 		name: '@acme-clients/digest',
 	})
 	mockNeeds([{ key: 'resend' }])
-	await runCredentialMappingWrite(
-		t.db,
-		buildWriteCredentialMappingStatement({
-			db: t.db,
-			orgId: t.acmeId,
-			packageId,
-			needKey: 'resend',
-			target: { target: 'org' },
-			credentialIds: [keyA, keyB],
-			updatedByUserId: t.people.bea.personId,
-			now,
-		}),
+	await Effect.runPromise(
+		runCredentialMappingWrite(
+			t.db,
+			buildWriteCredentialMappingStatement({
+				db: t.db,
+				orgId: t.acmeId,
+				packageId,
+				needKey: 'resend',
+				target: { target: 'org' },
+				credentialIds: [keyA, keyB],
+				updatedByUserId: t.people.bea.personId,
+				now,
+			}),
+		),
 	)
 	const request = t.requestAs('bea', 'owner')
 	await expect(
-		openCredentialClient(t.contextFor({ request, packageId }), {
-			key: 'resend',
-		}),
+		Effect.runPromise(
+			openCredentialClient(t.contextFor({ request, packageId }), {
+				key: 'resend',
+			}),
+		),
 	).resolves.toMatchObject({ name: 'resend-a' })
 	await expect(
-		openCredentialClient(
-			t.contextFor({ request, packageId, credentials: { resend: 'resend-b' } }),
-			{ key: 'resend' },
+		Effect.runPromise(
+			openCredentialClient(
+				t.contextFor({
+					request,
+					packageId,
+					credentials: { resend: 'resend-b' },
+				}),
+				{ key: 'resend' },
+			),
 		),
 	).resolves.toMatchObject({ name: 'resend-b' })
-	const all = await openCredentialClients(
-		t.contextFor({ request, packageId }),
-		{
+	const all = await Effect.runPromise(
+		openCredentialClients(t.contextFor({ request, packageId }), {
 			key: 'resend',
-		},
+		}),
 	)
 	expect(all.map((client) => client.name)).toEqual(['resend-a', 'resend-b'])
 })
@@ -749,13 +806,17 @@ test('a call map picks by name among several matches, and credentials() opens ev
 	const request = t.requestAs('bea', 'owner')
 	await expect(
 		rejection(
-			openCredentialClient(t.contextFor({ request }), { key: 'resend' }),
+			Effect.runPromise(
+				openCredentialClient(t.contextFor({ request }), { key: 'resend' }),
+			),
 		),
 	).resolves.toMatchObject({ body: { code: 'credential_ambiguous' } })
 
-	const picked = await openCredentialClient(
-		t.contextFor({ request, credentials: { resend: 'resend-b' } }),
-		{ key: 'resend' },
+	const picked = await Effect.runPromise(
+		openCredentialClient(
+			t.contextFor({ request, credentials: { resend: 'resend-b' } }),
+			{ key: 'resend' },
+		),
 	)
 	expect(picked).toMatchObject({
 		name: 'resend-b',
@@ -768,10 +829,12 @@ test('a call map picks by name among several matches, and credentials() opens ev
 		request,
 		credentials: { resend: ['resend-a', { name: 'resend-b', scope: 'org' }] },
 	})
-	const many = await openCredentialClients(both, { key: 'resend' })
+	const many = await Effect.runPromise(
+		openCredentialClients(both, { key: 'resend' }),
+	)
 	expect(many.map((client) => client.name)).toEqual(['resend-a', 'resend-b'])
 	await expect(
-		rejection(openCredentialClient(both, { key: 'resend' })),
+		rejection(Effect.runPromise(openCredentialClient(both, { key: 'resend' }))),
 	).resolves.toMatchObject({
 		body: {
 			code: 'invalid_request',
@@ -793,16 +856,20 @@ test('a call map picks by name among several matches, and credentials() opens ev
 	})
 
 	const none = t.contextFor({ request, credentials: { resend: [] } })
-	expect(await openCredentialClients(none, { key: 'resend' })).toEqual([])
+	expect(
+		await Effect.runPromise(openCredentialClients(none, { key: 'resend' })),
+	).toEqual([])
 	await expect(
-		rejection(openCredentialClient(none, { key: 'resend' })),
+		rejection(Effect.runPromise(openCredentialClient(none, { key: 'resend' }))),
 	).resolves.toMatchObject({ body: { code: 'credential_unbound' } })
 
 	// No map entry: a multiple need still gets only the one match.
 	await t.storeKey({ name: 'solo', provider: 'solo' })
-	const solo = await openCredentialClients(t.contextFor({ request }), {
-		key: 'solo',
-	})
+	const solo = await Effect.runPromise(
+		openCredentialClients(t.contextFor({ request }), {
+			key: 'solo',
+		}),
+	)
 	expect(solo.map((client) => client.name)).toEqual(['solo'])
 })
 
@@ -817,14 +884,16 @@ test('a call map is validated before code runs: unknown keys fail an invoke and 
 		strict: boolean,
 		packageIds: Array<string> = [packageId],
 	) =>
-		validateCredentialCallMap({
-			env: t.env,
-			request,
-			map: normalizeCredentialCallMap(credentials)!,
-			packageIds,
-			strict,
-			baseUrl: 'https://example.com',
-		})
+		Effect.runPromise(
+			validateCredentialCallMap({
+				env: t.env,
+				request,
+				map: normalizeCredentialCallMap(credentials)!,
+				packageIds,
+				strict,
+				baseUrl: 'https://example.com',
+			}),
+		)
 	await expect(validate({ MAIL: 'resend-prod' }, true)).resolves.toEqual({
 		warnings: [],
 		map: new Map([['MAIL', [{ id }]]]),
@@ -854,9 +923,11 @@ test('a call map is validated before code runs: unknown keys fail an invoke and 
 		name: 'missing',
 	})
 	const emptyPick = await rejection(
-		openCredentialClient(
-			t.contextFor({ request, packageId, credentials: { MAIL: [] } }),
-			{ key: 'MAIL' },
+		Effect.runPromise(
+			openCredentialClient(
+				t.contextFor({ request, packageId, credentials: { MAIL: [] } }),
+				{ key: 'MAIL' },
+			),
 		),
 	)
 	expect(emptyPick.body).toMatchObject({
@@ -865,14 +936,16 @@ test('a call map is validated before code runs: unknown keys fail an invoke and 
 	})
 	await expect(
 		rejection(
-			validateCredentialCallMap({
-				env: t.env,
-				request: null,
-				map: normalizeCredentialCallMap({ MAIL: 'resend-prod' })!,
-				packageIds: [],
-				strict: false,
-				baseUrl: 'https://example.com',
-			}),
+			Effect.runPromise(
+				validateCredentialCallMap({
+					env: t.env,
+					request: null,
+					map: normalizeCredentialCallMap({ MAIL: 'resend-prod' })!,
+					packageIds: [],
+					strict: false,
+					baseUrl: 'https://example.com',
+				}),
+			),
 		),
 	).resolves.toMatchObject({ body: { code: 'credential_denied' } })
 })
@@ -901,25 +974,27 @@ async function setupEntryAndDependency() {
 		[`source-${depId}`, [mail]],
 	])
 	vi.spyOn(needsClosure, 'loadPublishedCredentialNeeds').mockImplementation(
-		async ({ sourceId }) => needsBySource.get(sourceId) ?? [],
+		({ sourceId }) => Effect.succeed(needsBySource.get(sourceId) ?? []),
 	)
 	const map = (
 		packageId: string,
 		target: CredentialMappingRowTarget,
 		credentialIds: Array<string> | null,
 	) =>
-		runCredentialMappingWrite(
-			t.db,
-			buildWriteCredentialMappingStatement({
-				db: t.db,
-				orgId: t.acmeId,
-				packageId,
-				needKey: 'MAIL',
-				target,
-				credentialIds,
-				updatedByUserId: t.people.bea.personId,
-				now,
-			}),
+		Effect.runPromise(
+			runCredentialMappingWrite(
+				t.db,
+				buildWriteCredentialMappingStatement({
+					db: t.db,
+					orgId: t.acmeId,
+					packageId,
+					needKey: 'MAIL',
+					target,
+					credentialIds,
+					updatedByUserId: t.people.bea.personId,
+					now,
+				}),
+			),
 		)
 	const callerContextFor = (request: ReturnType<typeof t.requestAs>) =>
 		({
@@ -958,11 +1033,13 @@ async function setupEntryAndDependency() {
 test('a dependency credential() reads stored mappings and the creation link from the run entry package', async () => {
 	const t = await setupEntryAndDependency()
 	const bea = t.requestAs('bea', 'owner')
-	const { needs, entries } = await loadRunCredentialNeedEntries({
-		env: t.env,
-		orgId: t.acmeId,
-		packageIds: [t.entryId],
-	})
+	const { needs, entries } = await Effect.runPromise(
+		loadRunCredentialNeedEntries({
+			env: t.env,
+			orgId: t.acmeId,
+			packageIds: [t.entryId],
+		}),
+	)
 	expect(entries.entryByKey.get('MAIL')).toBe(t.entryId)
 	const dependency = (request: ReturnType<typeof t.requestAs>) => ({
 		...t.contextFor({ request, packageId: t.depId }),
@@ -970,7 +1047,9 @@ test('a dependency credential() reads stored mappings and the creation link from
 		runEntries: async () => entries,
 	})
 	const open = (request = bea) =>
-		openCredentialClient(dependency(request), { key: 'MAIL' })
+		Effect.runPromise(
+			openCredentialClient(dependency(request), { key: 'MAIL' }),
+		)
 
 	await expect(open()).rejects.toMatchObject({
 		body: { code: 'credential_ambiguous' },
@@ -980,9 +1059,11 @@ test('a dependency credential() reads stored mappings and the creation link from
 	// The dependency's own scope has no mapping, so without the run's entries
 	// the same call stays ambiguous.
 	await expect(
-		openCredentialClient(
-			{ ...dependency(bea), runEntries: undefined },
-			{ key: 'MAIL' },
+		Effect.runPromise(
+			openCredentialClient(
+				{ ...dependency(bea), runEntries: undefined },
+				{ key: 'MAIL' },
+			),
 		),
 	).rejects.toMatchObject({ body: { code: 'credential_ambiguous' } })
 	// A mapping stored on the dependency itself never applies to its entry's run.
@@ -1146,7 +1227,7 @@ test('ownerCredentialForVisitors on a need grants no owner authority; the caller
 		runNeeds: () => runNeeds,
 	}
 	await expect(
-		openCredentialClient(asOwner, { key: 'database' }),
+		Effect.runPromise(openCredentialClient(asOwner, { key: 'database' })),
 	).resolves.toMatchObject({ key: 'database', name: 'rooms-db' })
 	const anonymous = {
 		...t.contextFor({ request, packageId }),
@@ -1158,7 +1239,9 @@ test('ownerCredentialForVisitors on a need grants no owner authority; the caller
 		runNeeds: () => runNeeds,
 	}
 	await expect(
-		rejection(openCredentialClient(anonymous, { key: 'database' })),
+		rejection(
+			Effect.runPromise(openCredentialClient(anonymous, { key: 'database' })),
+		),
 	).resolves.toMatchObject({
 		body: { code: 'credential_denied' },
 		message: expect.stringContaining('no acting person'),

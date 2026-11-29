@@ -1,3 +1,6 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Local reads storage (ADR 0096): the per-credential switch
  * (`credential_local_read_settings`) and the Local reads list
@@ -63,44 +66,56 @@ function toSetting(row: SettingRow): LocalReadSetting {
 	}
 }
 
-export async function readLocalReadSetting(
+export const readLocalReadSetting = Effect.fn(
+	'local-read-store.readLocalReadSetting',
+)(function* (
 	db: D1Database,
 	credentialId: string,
-): Promise<LocalReadSetting | null> {
-	const row = await db
-		.prepare(
-			`SELECT credential_id, enabled, updated_at, updated_by_user_id, last_read_at
+): Effect.fn.Return<LocalReadSetting | null, unknown> {
+	const row = yield* d1('local-read-store.readLocalReadSetting.first', () =>
+		db
+			.prepare(
+				`SELECT credential_id, enabled, updated_at, updated_by_user_id, last_read_at
 			 FROM credential_local_read_settings WHERE credential_id = ?`,
-		)
-		.bind(credentialId)
-		.first<SettingRow>()
+			)
+			.bind(credentialId)
+			.first<SettingRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	return row ? toSetting(row) : null
-}
+})
 
 /** Settings for many credentials; a credential with no row is absent. */
-export async function listLocalReadSettings(
+export const listLocalReadSettings = Effect.fn(
+	'local-read-store.listLocalReadSettings',
+)(function* (
 	db: D1Database,
 	credentialIds: ReadonlyArray<string>,
-): Promise<Map<string, LocalReadSetting>> {
+): Effect.fn.Return<Map<string, LocalReadSetting>, unknown> {
 	const settings = new Map<string, LocalReadSetting>()
 	const unique = [...new Set(credentialIds)]
 	for (let start = 0; start < unique.length; start += 90) {
 		const chunk = unique.slice(start, start + 90)
-		const { results } = await db
-			.prepare(
-				`SELECT credential_id, enabled, updated_at, updated_by_user_id, last_read_at
+		const { results } = yield* d1(
+			'local-read-store.listLocalReadSettings.all',
+			() =>
+				db
+					.prepare(
+						`SELECT credential_id, enabled, updated_at, updated_by_user_id, last_read_at
 				 FROM credential_local_read_settings
 				 WHERE credential_id IN (${chunk.map(() => '?').join(', ')})`,
-			)
-			.bind(...chunk)
-			.all<SettingRow>()
+					)
+					.bind(...chunk)
+					.all<SettingRow>(),
+		).pipe(Effect.mapError(outboundCause))
 		for (const row of results ?? [])
 			settings.set(row.credential_id, toSetting(row))
 	}
 	return settings
-}
+})
 
-export async function setLocalReadEnabled(input: {
+export const setLocalReadEnabled = Effect.fn(
+	'local-read-store.setLocalReadEnabled',
+)(function* (input: {
 	db: D1Database
 	credentialId: string
 	orgId: string
@@ -108,10 +123,13 @@ export async function setLocalReadEnabled(input: {
 	userId: string
 	now?: Date
 }) {
-	const now = (input.now ?? new Date()).toISOString()
-	await input.db
-		.prepare(
-			`INSERT INTO credential_local_read_settings (
+	const now = (
+		input.now ?? new Date(yield* Clock.currentTimeMillis)
+	).toISOString()
+	yield* d1('local-read-store.setLocalReadEnabled.run', () =>
+		input.db
+			.prepare(
+				`INSERT INTO credential_local_read_settings (
 				credential_id, org_id, enabled, updated_by_user_id, updated_at
 			) VALUES (?, ?, ?, ?, ?)
 			ON CONFLICT (credential_id) DO UPDATE SET
@@ -119,27 +137,32 @@ export async function setLocalReadEnabled(input: {
 				enabled = excluded.enabled,
 				updated_by_user_id = excluded.updated_by_user_id,
 				updated_at = excluded.updated_at`,
-		)
-		.bind(
-			input.credentialId,
-			input.orgId,
-			input.enabled ? 1 : 0,
-			input.userId,
-			now,
-		)
-		.run()
-}
+			)
+			.bind(
+				input.credentialId,
+				input.orgId,
+				input.enabled ? 1 : 0,
+				input.userId,
+				now,
+			)
+			.run(),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 export type NewLocalReadEvent = Omit<LocalReadEvent, 'id' | 'createdAt'> & {
 	orgId: string
 }
 
 /** Records reads and moves each allowed credential's last local read time. */
-export async function recordLocalReadEvents(
+export const recordLocalReadEvents = Effect.fn(
+	'local-read-store.recordLocalReadEvents',
+)(function* (
 	db: D1Database,
 	events: ReadonlyArray<NewLocalReadEvent>,
-	now: Date = new Date(),
+	now?: Date,
 ) {
+	now ??= new Date(yield* Clock.currentTimeMillis)
+
 	if (events.length === 0) return
 	const createdAt = now.toISOString()
 	const statements = events.map((event) =>
@@ -185,8 +208,10 @@ export async function recordLocalReadEvents(
 				.bind(createdAt, credentialId),
 		)
 	}
-	await db.batch(statements)
-}
+	yield* d1('local-read-store.recordLocalReadEvents.batch', () =>
+		db.batch(statements),
+	).pipe(Effect.mapError(outboundCause))
+})
 
 type EventRow = {
 	id: string
@@ -211,15 +236,20 @@ function retentionCutoff(now: Date) {
 }
 
 /** The newest reads of one credential inside the retention window. */
-export async function listLocalReadEvents(input: {
+export const listLocalReadEvents = Effect.fn(
+	'local-read-store.listLocalReadEvents',
+)(function* (input: {
 	db: D1Database
 	credentialId: string
 	limit?: number
 	now?: Date
-}): Promise<Array<LocalReadEvent>> {
-	const { results } = await input.db
-		.prepare(
-			`SELECT id, credential_id, actor_user_id, actor_username, token_id,
+}): Effect.fn.Return<Array<LocalReadEvent>, unknown> {
+	const { results } = yield* Effect.gen(function* () {
+		const now1 = yield* Clock.currentTimeMillis
+		return yield* d1('local-read-store.listLocalReadEvents.all', () =>
+			input.db
+				.prepare(
+					`SELECT id, credential_id, actor_user_id, actor_username, token_id,
 				token_name,
 				profile_id, profile_name, command, ip, outcome, refusal_reason,
 				created_at
@@ -227,13 +257,15 @@ export async function listLocalReadEvents(input: {
 			 WHERE credential_id = ? AND created_at >= ?
 			 ORDER BY created_at DESC, id DESC
 			 LIMIT ?`,
-		)
-		.bind(
-			input.credentialId,
-			retentionCutoff(input.now ?? new Date()),
-			input.limit ?? localReadListLimit,
-		)
-		.all<EventRow>()
+				)
+				.bind(
+					input.credentialId,
+					retentionCutoff(input.now ?? new Date(now1)),
+					input.limit ?? localReadListLimit,
+				)
+				.all<EventRow>(),
+		).pipe(Effect.mapError(outboundCause))
+	})
 	return (results ?? []).map((row) => ({
 		id: row.id,
 		credentialId: row.credential_id,
@@ -249,24 +281,31 @@ export async function listLocalReadEvents(input: {
 		refusalReason: row.refusal_reason,
 		createdAt: row.created_at,
 	}))
-}
+})
 
 /** Deletes one batch of reads older than the retention window. */
-export async function pruneLocalReadEvents(input: {
+export const pruneLocalReadEvents = Effect.fn(
+	'local-read-store.pruneLocalReadEvents',
+)(function* (input: {
 	db: D1Database
 	now?: Date
 	batchSize: number
-}): Promise<number> {
-	const result = await input.db
-		.prepare(
-			`DELETE FROM credential_local_read_events WHERE id IN (
+}): Effect.fn.Return<number, unknown> {
+	const result = yield* Effect.gen(function* () {
+		const now2 = yield* Clock.currentTimeMillis
+		return yield* d1('local-read-store.pruneLocalReadEvents.run', () =>
+			input.db
+				.prepare(
+					`DELETE FROM credential_local_read_events WHERE id IN (
 				SELECT id FROM credential_local_read_events
 				WHERE created_at < ?
 				ORDER BY created_at
 				LIMIT ?
 			)`,
-		)
-		.bind(retentionCutoff(input.now ?? new Date()), input.batchSize)
-		.run()
+				)
+				.bind(retentionCutoff(input.now ?? new Date(now2)), input.batchSize)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
+	})
 	return result.meta.changes ?? 0
-}
+})

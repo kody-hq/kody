@@ -6,6 +6,8 @@
  * `credential` resource type, so renaming a credential keeps its grants and
  * a deleted then recreated name starts with none.
  */
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	chunkArray,
 	maxD1BoundParameters,
@@ -120,28 +122,39 @@ const credentialQueries: ReadonlyArray<{
  * Credentials of `orgId` by id, live or soft-deleted. Ids that name no
  * credential in the org are absent. Throws when one id names two rows.
  */
-export async function listOrgCredentialsByIds(
+export const listOrgCredentialsByIds = Effect.fn(
+	'credential-ids.listOrgCredentialsByIds',
+)(function* (
 	db: D1Database,
 	orgId: string,
 	ids: ReadonlyArray<string>,
-): Promise<Map<string, OrgCredential>> {
+): Effect.fn.Return<Map<string, OrgCredential>, unknown> {
 	const credentials = new Map<string, OrgCredential>()
 	const unique = [...new Set(ids.filter(Boolean))]
 	for (const chunk of chunkArray(unique, maxD1BoundParameters - 1)) {
 		const placeholders = chunk.map(() => '?').join(', ')
-		const results = await Promise.all(
-			credentialQueries.map(async (query) => {
-				const result = await db
-					.prepare(query.sql(placeholders))
-					.bind(orgId, ...chunk)
-					.all<CredentialRow>()
-				return { kind: query.kind, rows: result.results ?? [] }
-			}),
+		const results = yield* Effect.forEach(
+			credentialQueries,
+			(query) =>
+				Effect.gen(function* () {
+					const result = yield* d1(
+						'credential-ids.listOrgCredentialsByIds.all',
+						() =>
+							db
+								.prepare(query.sql(placeholders))
+								.bind(orgId, ...chunk)
+								.all<CredentialRow>(),
+					).pipe(Effect.mapError(outboundCause))
+					return { kind: query.kind, rows: result.results ?? [] }
+				}),
+			{ concurrency: 'unbounded' },
 		)
 		for (const { kind, rows } of results) {
 			for (const row of rows) {
 				if (credentials.has(row.id)) {
-					throw new Error(`Credential id ${row.id} names more than one row.`)
+					return yield* Effect.fail(
+						new Error(`Credential id ${row.id} names more than one row.`),
+					)
 				}
 				credentials.set(row.id, {
 					id: row.id,
@@ -153,7 +166,7 @@ export async function listOrgCredentialsByIds(
 		}
 	}
 	return credentials
-}
+})
 
 /**
  * By-name targets: `secret` and `integration` name a credential by its name,
@@ -184,49 +197,63 @@ export function isLegacyNamedCredentialTarget(
  * OAuth connection and an MCP server may share a name, so an integration
  * name can name two credentials. Empty when nothing live has that name.
  */
-export async function findCredentialIdsByLegacyName(
+export const findCredentialIdsByLegacyName = Effect.fn(
+	'credential-ids.findCredentialIdsByLegacyName',
+)(function* (
 	db: D1Database,
 	orgId: string,
 	target: { type: LegacyNamedCredentialTarget; name: string },
-): Promise<Array<string>> {
+): Effect.fn.Return<Array<string>, unknown> {
 	switch (target.type) {
 		case 'secret': {
-			const row = await db
-				.prepare(
-					`SELECT e.id AS id FROM secret_entries e
+			const row = yield* d1(
+				'credential-ids.findCredentialIdsByLegacyName.first',
+				() =>
+					db
+						.prepare(
+							`SELECT e.id AS id FROM secret_entries e
 					JOIN secret_buckets b ON b.id = e.bucket_id
 					WHERE b.user_id = ? AND b.scope = 'user' AND b.binding_key = ''
 						AND e.name = ? AND e.deleted_at IS NULL AND b.deleted_at IS NULL`,
-				)
-				.bind(orgId, target.name)
-				.first<{ id: string }>()
+						)
+						.bind(orgId, target.name)
+						.first<{ id: string }>(),
+			).pipe(Effect.mapError(outboundCause))
 			return row ? [row.id] : []
 		}
 		case 'integration': {
-			const result = await db
-				.prepare(
-					`SELECT id FROM user_integrations
+			const result = yield* d1(
+				'credential-ids.findCredentialIdsByLegacyName.all',
+				() =>
+					db
+						.prepare(
+							`SELECT id FROM user_integrations
 					WHERE user_id = ? AND name = ? AND deleted_at IS NULL
 					UNION ALL
 					SELECT id FROM mcp_server_settings
 					WHERE user_id = ? AND name = ? AND deleted_at IS NULL`,
-				)
-				.bind(orgId, target.name, orgId, target.name)
-				.all<{ id: string }>()
+						)
+						.bind(orgId, target.name, orgId, target.name)
+						.all<{ id: string }>(),
+			).pipe(Effect.mapError(outboundCause))
 			return (result.results ?? []).map((row) => row.id)
 		}
 		default: {
 			const exhaustive: never = target.type
-			throw new Error(`Unhandled legacy grant target: ${String(exhaustive)}`)
+			return yield* Effect.fail(
+				new Error(`Unhandled legacy grant target: ${String(exhaustive)}`),
+			)
 		}
 	}
-}
+})
 
-export async function getOrgCredential(
-	db: D1Database,
-	orgId: string,
-	id: string,
-): Promise<OrgCredential | null> {
-	const credentials = await listOrgCredentialsByIds(db, orgId, [id])
-	return credentials.get(id) ?? null
-}
+export const getOrgCredential = Effect.fn('credential-ids.getOrgCredential')(
+	function* (
+		db: D1Database,
+		orgId: string,
+		id: string,
+	): Effect.fn.Return<OrgCredential | null, unknown> {
+		const credentials = yield* listOrgCredentialsByIds(db, orgId, [id])
+		return credentials.get(id) ?? null
+	},
+)

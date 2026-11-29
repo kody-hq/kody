@@ -12,6 +12,10 @@
  * No error carries a value, and option lists hold only credentials the actor
  * can Use.
  */
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
 import { isPersonalOrg } from '#worker/orgs/is-personal-org.ts'
@@ -350,89 +354,114 @@ export type RunCredentialEntries = {
  * else the first entry whose pinned closure has the key. Declared-use checks
  * and bound Keys still use the calling package.
  */
-async function mappingPackageIdFor(ctx: CredentialClientContext, key: string) {
-	if (!ctx.packageId) return null
-	const entries = ctx.runEntries ? await ctx.runEntries() : null
-	if (!entries || entries.packageIds.includes(ctx.packageId)) {
-		return ctx.packageId
-	}
-	return entries.entryByKey.get(key) ?? ctx.packageId
-}
+const mappingPackageIdFor = Effect.fn('credential-client.mappingPackageIdFor')(
+	function* (ctx: CredentialClientContext, key: string) {
+		if (!ctx.packageId) return null
+		const runEntries = ctx.runEntries
+		const entries = runEntries
+			? yield* legacy('ctx.runEntries', () => runEntries())
+			: null
+		if (!entries || entries.packageIds.includes(ctx.packageId)) {
+			return ctx.packageId
+		}
+		return entries.entryByKey.get(key) ?? ctx.packageId
+	},
+)
 
-async function loadNeed(ctx: CredentialClientContext, key: string) {
-	if (ctx.runNeeds) return (await ctx.runNeeds()).get(key) ?? null
+const loadNeed = Effect.fn('credential-client.loadNeed')(function* (
+	ctx: CredentialClientContext,
+	key: string,
+) {
+	const runNeeds = ctx.runNeeds
+	if (runNeeds)
+		return (yield* legacy('ctx.runNeeds', () => runNeeds())).get(key) ?? null
 	if (!ctx.packageId) return null
-	const needs = await loadPackageNeeds({
+	const needs = yield* loadPackageNeeds({
 		env: ctx.env,
 		orgId: requireActorRequest(ctx).org.id,
 		packageId: ctx.packageId,
 		request: requireActorRequest(ctx),
 	})
 	return needs.find((need) => need.key === key) ?? null
-}
+})
 
 /** The creation link for an unbound need, naming its package when known. */
-async function createUrlForNeed(
-	ctx: CredentialClientContext,
-	input: { key: string; provider: string; need: SavedCredentialNeed | null },
-) {
-	const packageId = await mappingPackageIdFor(ctx, input.key)
-	const saved = packageId
-		? await getSavedPackageById(ctx.env.APP_DB, {
-				userId: requireActorRequest(ctx).org.id,
-				packageId,
-			}).catch(() => null)
-		: null
-	return buildNeedCreateUrl({
-		db: ctx.env.APP_DB,
-		baseUrl: ctx.callerContext.baseUrl,
-		orgSlug: requireActorRequest(ctx).org.slug,
-		key: input.key,
-		provider: input.provider,
-		need: input.need,
-		packageKodyId: saved?.kodyId ?? null,
-	})
-}
+const createUrlForNeed = Effect.fn('credential-client.createUrlForNeed')(
+	function* (
+		ctx: CredentialClientContext,
+		input: { key: string; provider: string; need: SavedCredentialNeed | null },
+	) {
+		const packageId = yield* mappingPackageIdFor(ctx, input.key)
+		const saved = packageId
+			? yield* legacy('getSavedPackageById', () =>
+					getSavedPackageById(ctx.env.APP_DB, {
+						userId: requireActorRequest(ctx).org.id,
+						packageId,
+					}),
+				).pipe(Effect.catch(() => Effect.sync(() => null)))
+			: null
+		return yield* legacy('buildNeedCreateUrl', () =>
+			buildNeedCreateUrl({
+				db: ctx.env.APP_DB,
+				baseUrl: ctx.callerContext.baseUrl,
+				orgSlug: requireActorRequest(ctx).org.slug,
+				key: input.key,
+				provider: input.provider,
+				need: input.need,
+				packageKodyId: saved?.kodyId ?? null,
+			}),
+		)
+	},
+)
 
 /**
  * `credential.named` works only in ad hoc code and in a package of the
  * actor's personal org that is not listed in Community.
  */
-async function assertNamedAllowed(ctx: CredentialClientContext) {
-	if (!ctx.packageId) return
-	const request = requireActorRequest(ctx)
-	// Equal-id fixtures and stamped distinct signup orgs both count as personal.
-	const personal =
-		request.org.id ===
-			personalOrgIdForPerson({
-				userId: request.actor!.userId,
-				personalOrgId: ctx.callerContext.user?.personalOrgId,
-			}) || (await isPersonalOrg(ctx.env.APP_DB, request.org.id))
-	const listed = personal
-		? await ctx.env.APP_DB.prepare(
-				`SELECT 1 AS listed FROM community_listings
+const assertNamedAllowed = Effect.fn('credential-client.assertNamedAllowed')(
+	function* (ctx: CredentialClientContext) {
+		if (!ctx.packageId) return
+		const request = requireActorRequest(ctx)
+		// Equal-id fixtures and stamped distinct signup orgs both count as personal.
+		const personal =
+			request.org.id ===
+				personalOrgIdForPerson({
+					userId: request.actor!.userId,
+					personalOrgId: ctx.callerContext.user?.personalOrgId,
+				}) ||
+			(yield* legacy('isPersonalOrg', () =>
+				isPersonalOrg(ctx.env.APP_DB, request.org.id),
+			))
+		const listed = personal
+			? yield* d1('credential-client.assertNamedAllowed.first', () =>
+					ctx.env.APP_DB.prepare(
+						`SELECT 1 AS listed FROM community_listings
 				WHERE package_id = ? AND status = 'active' AND deleted_at IS NULL
 				LIMIT 1`,
+					)
+						.bind(ctx.packageId)
+						.first<{ listed: number }>(),
+				).pipe(Effect.mapError(outboundCause))
+			: null
+		const limited =
+			personal && !listed
+				? yield* isPackageCredentialUseLimited({
+						env: ctx.env,
+						request,
+						orgId: request.org.id,
+						packageId: ctx.packageId,
+					})
+				: true
+		if (limited) {
+			return yield* Effect.fail(
+				refusal(
+					'credential_denied',
+					'credential.named works only in ad hoc execute and in unshared packages of your personal org. Declare the credential in kody.credentials and call credential(key) instead.',
+				),
 			)
-				.bind(ctx.packageId)
-				.first<{ listed: number }>()
-		: null
-	const limited =
-		personal && !listed
-			? await isPackageCredentialUseLimited({
-					env: ctx.env,
-					request,
-					orgId: request.org.id,
-					packageId: ctx.packageId,
-				})
-			: true
-	if (limited) {
-		throw refusal(
-			'credential_denied',
-			'credential.named works only in ad hoc execute and in unshared packages of your personal org. Declare the credential in kody.credentials and call credential(key) instead.',
-		)
-	}
-}
+		}
+	},
+)
 
 function pickOne(input: {
 	key: string | null
@@ -483,66 +512,78 @@ function pickOne(input: {
  * (KODY-AZ). Sequential opens on the same request reuse a request-scoped
  * unfiltered scope load (KODY-BF / queue consumers).
  */
-async function resolveMappedNeed(
-	ctx: CredentialClientContext,
-	input: {
-		request: RequestContext
-		key: string
-		target: NeedTarget
-		usable: ReadonlyArray<UsableCredential>
-		createUrl: () => Promise<string>
-		supplier?: SavedCredentialNeed['supplier']
-	},
-): Promise<Array<UsableCredential> | null> {
-	const packageId = await mappingPackageIdFor(ctx, input.key)
-	if (!packageId) return null
-	const enablementId = enablementIdOf(input.request)
-	const rows = await loadCredentialMappings({
-		db: ctx.env.APP_DB,
-		orgId: input.request.org.id,
-		packageId,
-		personId: input.request.actor!.userId,
-		enablementIds: enablementId ? [enablementId] : [],
-		needKey: input.key,
-		request: input.request,
-	})
-	const layer = (target: CredentialMappingRowTarget['target']) =>
-		rows.find((row) => row.target.target === target)?.credentialIds ?? null
-	const resolved = resolveStoredMapping({
-		trigger: layer('enablement'),
-		mine: layer('mine'),
-		org: input.supplier === 'executor' ? null : layer('org'),
-		usable: input.usable,
-		accepts: (credential) => mappedCredentialFits(credential, input.target),
-	})
-	if (!resolved) return null
-	const where =
-		resolved.source === 'trigger'
-			? 'this trigger'
-			: resolved.source === 'mine'
-				? 'your default'
-				: 'the org default'
-	switch (resolved.status) {
-		case 'ready':
-			return resolved.credentials
-		case 'none':
-			throw refusal(
-				'credential_unbound',
-				`Need "${input.key}" is mapped to no credential on purpose (${where}). Change that mapping in the package's credential settings, or create a credential and map it.`,
-				{ createUrl: await input.createUrl() },
-			)
-		case 'unusable':
-			throw refusal(
-				'credential_not_found',
-				`The credential mapped to need "${input.key}" for ${where} is gone or you can no longer use it. Map another credential to it in the package's trigger settings.`,
-				{ createUrl: await input.createUrl() },
-			)
-		default: {
-			const exhaustive: never = resolved
-			throw new Error(`Unhandled mapping status: ${JSON.stringify(exhaustive)}`)
+const resolveMappedNeed = Effect.fn('credential-client.resolveMappedNeed')(
+	function* (
+		ctx: CredentialClientContext,
+		input: {
+			request: RequestContext
+			key: string
+			target: NeedTarget
+			usable: ReadonlyArray<UsableCredential>
+			createUrl: () => Effect.Effect<string, unknown>
+			supplier?: SavedCredentialNeed['supplier']
+		},
+	): Effect.fn.Return<Array<UsableCredential> | null, unknown> {
+		const packageId = yield* mappingPackageIdFor(ctx, input.key)
+		if (!packageId) return null
+		const enablementId = enablementIdOf(input.request)
+		const rows = yield* loadCredentialMappings({
+			db: ctx.env.APP_DB,
+			orgId: input.request.org.id,
+			packageId,
+			personId: input.request.actor!.userId,
+			enablementIds: enablementId ? [enablementId] : [],
+			needKey: input.key,
+			request: input.request,
+		})
+		const layer = (target: CredentialMappingRowTarget['target']) =>
+			rows.find((row) => row.target.target === target)?.credentialIds ?? null
+		const resolved = resolveStoredMapping({
+			trigger: layer('enablement'),
+			mine: layer('mine'),
+			org: input.supplier === 'executor' ? null : layer('org'),
+			usable: input.usable,
+			accepts: (credential) => mappedCredentialFits(credential, input.target),
+		})
+		if (!resolved) return null
+		const where =
+			resolved.source === 'trigger'
+				? 'this trigger'
+				: resolved.source === 'mine'
+					? 'your default'
+					: 'the org default'
+		switch (resolved.status) {
+			case 'ready':
+				return resolved.credentials
+			case 'none':
+				return yield* Effect.fail(
+					refusal(
+						'credential_unbound',
+						`Need "${input.key}" is mapped to no credential on purpose (${where}). Change that mapping in the package's credential settings, or create a credential and map it.`,
+						{
+							createUrl: yield* input.createUrl(),
+						},
+					),
+				)
+			case 'unusable':
+				return yield* Effect.fail(
+					refusal(
+						'credential_not_found',
+						`The credential mapped to need "${input.key}" for ${where} is gone or you can no longer use it. Map another credential to it in the package's trigger settings.`,
+						{
+							createUrl: yield* input.createUrl(),
+						},
+					),
+				)
+			default: {
+				const exhaustive: never = resolved
+				return yield* Effect.fail(
+					new Error(`Unhandled mapping status: ${JSON.stringify(exhaustive)}`),
+				)
+			}
 		}
-	}
-}
+	},
+)
 
 /** With a `link`, a name with no match carries a creation link. */
 function findByName(
@@ -643,16 +684,20 @@ function pickExplicit(input: {
 }
 
 /** The visitor's mapped credentials for an executor need, under their live grant. */
-async function resolveExecutorNeedPicks(
+const resolveExecutorNeedPicks = Effect.fn(
+	'credential-client.resolveExecutorNeedPicks',
+)(function* (
 	ctx: CredentialClientContext,
 	key: string,
-	need: NonNullable<Awaited<ReturnType<typeof loadNeed>>>,
+	need: NonNullable<Effect.Success<ReturnType<typeof loadNeed>>>,
 	mode: 'one' | 'many',
-): Promise<Array<Picked>> {
-	const grant = await ctx.packageAppAuthority?.visitorNeedGrant(key)
+): Effect.fn.Return<Array<Picked>, unknown> {
+	const grant = yield* legacy('ctx.packageAppAuthority?.visitorNeedGrant', () =>
+		Promise.resolve(ctx.packageAppAuthority?.visitorNeedGrant(key)),
+	)
 	const visitorUsable = grant
 		? liveUsableCredentials(
-				await listUsableCredentials({
+				yield* listUsableCredentials({
 					env: ctx.env,
 					request: grant.request,
 					packageId: ctx.packageId,
@@ -660,11 +705,13 @@ async function resolveExecutorNeedPicks(
 			)
 		: []
 	const credentialIds = grant
-		? await findPackageAppGrantCredentialMapping({
-				db: ctx.env.APP_DB,
-				grantId: grant.grantId,
-				needKey: key,
-			})
+		? yield* legacy('findPackageAppGrantCredentialMapping', () =>
+				findPackageAppGrantCredentialMapping({
+					db: ctx.env.APP_DB,
+					grantId: grant.grantId,
+					needKey: key,
+				}),
+			)
 		: []
 	const mapped = credentialIds
 		.map((id) => visitorUsable.find((credential) => credential.id === id))
@@ -674,9 +721,11 @@ async function resolveExecutorNeedPicks(
 				mappedCredentialFits(credential, needTarget(key, need)),
 		)
 	if (mapped.length === 0) {
-		throw refusal(
-			'credential_unbound',
-			`Credential need "${key}" is not connected. Sign in with Kody and allow need:${key} to choose credentials.`,
+		return yield* Effect.fail(
+			refusal(
+				'credential_unbound',
+				`Credential need "${key}" is not connected. Sign in with Kody and allow need:${key} to choose credentials.`,
+			),
 		)
 	}
 	return (mode === 'one' ? mapped.slice(0, 1) : mapped).map((credential) => ({
@@ -684,27 +733,31 @@ async function resolveExecutorNeedPicks(
 		hint: null,
 		packageAppRequest: grant!.request,
 	}))
-}
+})
 
-async function resolveKey(
+const resolveKey = Effect.fn('credential-client.resolveKey')(function* (
 	ctx: CredentialClientContext,
 	key: string,
 	usable: ReadonlyArray<UsableCredential>,
 	mode: 'one' | 'many',
-): Promise<Array<Picked>> {
-	const runNeed = await loadNeed(ctx, key)
+): Effect.fn.Return<Array<Picked>, unknown> {
+	const runNeed = yield* loadNeed(ctx, key)
 	// The run's needs can come from a sibling entry, so the calling package's
 	// own closure decides; a key only it declares resolves as it declares it.
 	const declared = ctx.packageId
-		? await assertCredentialUsesDeclared({
+		? yield* assertCredentialUsesDeclared({
 				env: ctx.env,
 				request: requireActorRequest(ctx),
 				orgId: requireActorRequest(ctx).org.id,
 				packageId: ctx.packageId,
 				references: [{ use: 'key', key }],
-			}).catch((error: unknown) => {
-				throw toCredentialClientError(error) ?? error
-			})
+			}).pipe(
+				Effect.catch((error: unknown) =>
+					Effect.sync(() => {
+						throw toCredentialClientError(error) ?? error
+					}),
+				),
+			)
 		: null
 	const declaredNeed = declared?.get(key)
 	const need =
@@ -730,9 +783,11 @@ async function resolveKey(
 		'runsAs' in ctx.packageAppAuthority.issue &&
 		need?.supplier === 'executor'
 	) {
-		throw refusal(
-			'credential_denied',
-			`Credential need "${key}" is supplied by each app visitor; use credential.visitor("${key}")`,
+		return yield* Effect.fail(
+			refusal(
+				'credential_denied',
+				`Credential need "${key}" is supplied by each app visitor; use credential.visitor("${key}")`,
+			),
 		)
 	}
 	if (
@@ -740,14 +795,16 @@ async function resolveKey(
 		'visitorNeed' in ctx.packageAppAuthority.issue &&
 		need?.supplier === 'publisher'
 	) {
-		throw refusal(
-			'credential_denied',
-			`Credential need "${key}" is supplied by the publisher; use credential("${key}")`,
+		return yield* Effect.fail(
+			refusal(
+				'credential_denied',
+				`Credential need "${key}" is supplied by the publisher; use credential("${key}")`,
+			),
 		)
 	}
 	if (isVisitorNeedAuthority && need?.supplier === 'executor') {
 		return withPackageAppIssue(
-			await resolveExecutorNeedPicks(ctx, key, need, mode),
+			yield* resolveExecutorNeedPicks(ctx, key, need, mode),
 		)
 	}
 	const target = needTarget(key, need)
@@ -755,7 +812,7 @@ async function resolveKey(
 	if (!picks) {
 		// Mappings belong to declared needs; a row left by a removed need is ignored.
 		const mapped = need
-			? await resolveMappedNeed(ctx, {
+			? yield* resolveMappedNeed(ctx, {
 					request: requireActorRequest(ctx),
 					key,
 					target,
@@ -792,7 +849,7 @@ async function resolveKey(
 				{ credential: resolution.autoPick, hint: null },
 			])
 		}
-		const createUrl = await createUrlForNeed(ctx, {
+		const createUrl = yield* createUrlForNeed(ctx, {
 			key,
 			provider: target.provider,
 			need,
@@ -807,16 +864,18 @@ async function resolveKey(
 		return withPackageAppIssue([{ credential, hint: null }])
 	}
 	if (mode === 'one' && picks.length === 0) {
-		throw refusal(
-			'credential_unbound',
-			`The credentials map picks no credential for "${key}".`,
-			{
-				createUrl: await createUrlForNeed(ctx, {
-					key,
-					provider: target.provider,
-					need,
-				}),
-			},
+		return yield* Effect.fail(
+			refusal(
+				'credential_unbound',
+				`The credentials map picks no credential for "${key}".`,
+				{
+					createUrl: yield* createUrlForNeed(ctx, {
+						key,
+						provider: target.provider,
+						need,
+					}),
+				},
+			),
 		)
 	}
 	const picked = new Map<string, Picked>()
@@ -833,40 +892,46 @@ async function resolveKey(
 	}
 	const all = [...picked.values()].map((one) => one.credential)
 	if (mode === 'one' && all.length > 1) {
-		throw refusal(
-			'invalid_request',
-			`The credentials map picks ${all.length} credentials for "${key}": ${describeOptions(all)}. Pick one of them for credential("${key}"), or call credentials("${key}") to get all of them.`,
-			{
-				retryWith: all.map((credential) => retryFor(key, credential)),
-				options: all.map(toOption),
-			},
+		return yield* Effect.fail(
+			refusal(
+				'invalid_request',
+				`The credentials map picks ${all.length} credentials for "${key}": ${describeOptions(all)}. Pick one of them for credential("${key}"), or call credentials("${key}") to get all of them.`,
+				{
+					retryWith: all.map((credential) => retryFor(key, credential)),
+					options: all.map(toOption),
+				},
+			),
 		)
 	}
 	return withPackageAppIssue([...picked.values()])
-}
+})
 
-async function issueClient(
+const issueClient = Effect.fn('credential-client.issueClient')(function* (
 	ctx: CredentialClientContext,
 	key: string | null,
 	{ credential: picked, hint, packageAppRequest }: Picked,
 	options: {
 		packageAppIssue?: PackageAppCredentialHandleIssue | null
 	} = {},
-): Promise<OpenedCredentialClient> {
+): Effect.fn.Return<OpenedCredentialClient, unknown> {
 	if (!ctx.binding.trim()) {
-		throw refusal(
-			'invalid_request',
-			'credential() cannot open a client here: this call has no request-scoped credential client binding, so the client could never be used. Call credential() while handling a request or run.',
+		return yield* Effect.fail(
+			refusal(
+				'invalid_request',
+				'credential() cannot open a client here: this call has no request-scoped credential client binding, so the client could never be used. Call credential() while handling a request or run.',
+			),
 		)
 	}
 	const request = packageAppRequest ?? requireActorRequest(ctx)
 	if (picked.kind === 'mcp' && picked.scope === 'personal') {
-		throw refusal(
-			'credential_denied',
-			'A personal MCP server cannot be used through credential() yet. Connect it in the org instead.',
+		return yield* Effect.fail(
+			refusal(
+				'credential_denied',
+				'A personal MCP server cannot be used through credential() yet. Connect it in the org instead.',
+			),
 		)
 	}
-	const handle = await signCredentialClientHandle({
+	const handle = yield* signCredentialClientHandle({
 		env: ctx.env,
 		handle: {
 			id: picked.id,
@@ -890,27 +955,29 @@ async function issueClient(
 		hosts: picked.hosts,
 		...(hint ? { hint } : {}),
 	}
-}
+})
 
-export async function openCredentialClient(
+export const openCredentialClient = Effect.fn(
+	'credential-client.openCredentialClient',
+)(function* (
 	ctx: CredentialClientContext,
 	input: { key?: unknown; name?: unknown; scope?: unknown },
-): Promise<OpenedCredentialClient> {
+): Effect.fn.Return<OpenedCredentialClient, unknown> {
 	if (input.name != null) {
 		const request = requireActorRequest(ctx)
 		const usable = liveUsableCredentials(
-			await listUsableCredentials({
+			yield* listUsableCredentials({
 				env: ctx.env,
 				request,
 				packageId: ctx.packageId,
 			}),
 		)
-		await assertNamedAllowed(ctx)
+		yield* assertNamedAllowed(ctx)
 		const pick = {
 			name: readText(input.name, 'A credential name'),
 			scope: readScope(input.scope),
 		}
-		return await issueClient(ctx, null, {
+		return yield* issueClient(ctx, null, {
 			credential: findByName(usable, pick, null, {
 				baseUrl: ctx.callerContext.baseUrl,
 				orgSlug: request.org.slug,
@@ -926,36 +993,40 @@ export async function openCredentialClient(
 		ctx.packageAppAuthority?.issue &&
 		'visitorNeed' in ctx.packageAppAuthority.issue
 	) {
-		const need = await loadNeed(ctx, key)
+		const need = yield* loadNeed(ctx, key)
 		if (need?.supplier === 'executor') {
 			const orgId = ctx.packageAppAuthority.orgId
 			if (!orgId) requireActorRequest(ctx)
 			// The run's needs are the entry app's; the opening package itself
 			// must declare the key too.
-			await assertCredentialUsesDeclared({
+			yield* assertCredentialUsesDeclared({
 				env: ctx.env,
 				request: null,
 				orgId: orgId!,
 				packageId: ctx.packageId,
 				references: [{ use: 'key', key }],
-			}).catch((error: unknown) => {
-				throw toCredentialClientError(error) ?? error
-			})
-			const [picked] = await resolveExecutorNeedPicks(ctx, key, need, 'one')
-			return await issueClient(ctx, key, picked!, {
+			}).pipe(
+				Effect.catch((error: unknown) =>
+					Effect.sync(() => {
+						throw toCredentialClientError(error) ?? error
+					}),
+				),
+			)
+			const [picked] = yield* resolveExecutorNeedPicks(ctx, key, need, 'one')
+			return yield* issueClient(ctx, key, picked!, {
 				packageAppIssue: { executorNeed: key },
 			})
 		}
 	}
 	const usable = liveUsableCredentials(
-		await listUsableCredentials({
+		yield* listUsableCredentials({
 			env: ctx.env,
 			request: requireActorRequest(ctx),
 			packageId: ctx.packageId,
 		}),
 	)
-	const picked = await resolveKey(ctx, key, usable, 'one')
-	return await issueClient(
+	const picked = yield* resolveKey(ctx, key, usable, 'one')
+	return yield* issueClient(
 		ctx,
 		key,
 		picked[0]!,
@@ -963,27 +1034,30 @@ export async function openCredentialClient(
 			? { packageAppIssue: picked[0]!.packageAppIssue }
 			: {},
 	)
-}
+})
 
 /**
  * `credentials(key)`: every pick the call map gives for the key, or the one
  * candidate when it gives none (a `multiple` need never gets "all of them").
  */
-export async function openCredentialClients(
+export const openCredentialClients = Effect.fn(
+	'credential-client.openCredentialClients',
+)(function* (
 	ctx: CredentialClientContext,
 	input: { key?: unknown },
-): Promise<Array<OpenedCredentialClient>> {
+): Effect.fn.Return<Array<OpenedCredentialClient>, unknown> {
 	const key = readText(input.key, 'A credential key')
 	const usable = liveUsableCredentials(
-		await listUsableCredentials({
+		yield* listUsableCredentials({
 			env: ctx.env,
 			request: requireActorRequest(ctx),
 			packageId: ctx.packageId,
 		}),
 	)
-	const picked = await resolveKey(ctx, key, usable, 'many')
-	return await Promise.all(
-		picked.map((one) =>
+	const picked = yield* resolveKey(ctx, key, usable, 'many')
+	return yield* Effect.forEach(
+		picked,
+		(one) =>
 			issueClient(
 				ctx,
 				key,
@@ -992,9 +1066,9 @@ export async function openCredentialClients(
 					? { packageAppIssue: one.packageAppIssue }
 					: {},
 			),
-		),
+		{ concurrency: 'unbounded' },
 	)
-}
+})
 
 /**
  * Every need the run's entry packages declare, by key, first entry wins.
@@ -1002,39 +1076,47 @@ export async function openCredentialClients(
  * closure pins its static dependencies' needs, so a dependency's later
  * publish never adds or replaces them.
  */
-export async function loadRunCredentialNeeds(input: {
+export const loadRunCredentialNeeds = Effect.fn(
+	'credential-client.loadRunCredentialNeeds',
+)(function* (input: {
 	env: Env
 	/** The run's org; needs load without an acting person. */
 	orgId: string
 	packageIds: ReadonlyArray<string>
 	request?: RequestContext | null
-}): Promise<ReadonlyMap<string, SavedCredentialNeed>> {
-	const { needs } = await loadRunCredentialNeedEntries(input)
+}): Effect.fn.Return<ReadonlyMap<string, SavedCredentialNeed>, unknown> {
+	const { needs } = yield* loadRunCredentialNeedEntries(input)
 	return needs
-}
+})
 
 /**
  * `loadRunCredentialNeeds` plus, per key, the entry that pinned it (the same
  * first-entry-wins rule), for mapping selection.
  */
-export async function loadRunCredentialNeedEntries(input: {
+export const loadRunCredentialNeedEntries = Effect.fn(
+	'credential-client.loadRunCredentialNeedEntries',
+)(function* (input: {
 	env: Env
 	orgId: string
 	packageIds: ReadonlyArray<string>
 	request?: RequestContext | null
-}): Promise<{
-	needs: ReadonlyMap<string, SavedCredentialNeed>
-	entries: RunCredentialEntries
-}> {
-	const needLists = await Promise.all(
-		input.packageIds.map((packageId) =>
+}): Effect.fn.Return<
+	{
+		needs: ReadonlyMap<string, SavedCredentialNeed>
+		entries: RunCredentialEntries
+	},
+	unknown
+> {
+	const needLists = yield* Effect.forEach(
+		input.packageIds,
+		(packageId) =>
 			loadPackageNeeds({
 				env: input.env,
 				orgId: input.orgId,
 				packageId,
 				request: input.request,
 			}),
-		),
+		{ concurrency: 'unbounded' },
 	)
 	const needs = new Map<string, SavedCredentialNeed>()
 	const entryByKey = new Map<string, string>()
@@ -1046,14 +1128,16 @@ export async function loadRunCredentialNeedEntries(input: {
 		}
 	})
 	return { needs, entries: { packageIds: [...input.packageIds], entryByKey } }
-}
+})
 
 /**
  * Validates a call map before code runs (resolution rule 4). Every pick must
  * resolve. A key no package in the run declares is an error when `strict`
  * (an invoke) and a warning otherwise (ad hoc code reads it as a provider).
  */
-export async function validateCredentialCallMap(input: {
+export const validateCredentialCallMap = Effect.fn(
+	'credential-client.validateCredentialCallMap',
+)(function* (input: {
 	env: Env
 	request: RequestContext | null
 	map: CredentialCallMap
@@ -1061,130 +1145,167 @@ export async function validateCredentialCallMap(input: {
 	strict: boolean
 	/** Origin for creation links on a pick with no match. */
 	baseUrl: string
-}): Promise<{
-	warnings: Array<string>
-	map: ReadonlyMap<string, ReadonlyArray<{ id: string }>>
-}> {
-	return await withClientErrors(input, async () => {
-		const request = input.request
-		if (!request?.actor) {
-			throw refusal(
-				'credential_denied',
-				'A credentials map needs a person. This run has no acting person.',
-			)
-		}
-		const entryPackageIds = input.packageIds
-		const [baseUsable, needLists, boundLists] = await Promise.all([
-			listUsableCredentials({
-				env: input.env,
-				request,
-				packageId: null,
-			}).then(liveUsableCredentials),
-			Promise.all(
-				entryPackageIds.map(async (packageId) => ({
-					packageId,
-					needs: await loadPackageNeeds({
+}): Effect.fn.Return<
+	{
+		warnings: Array<string>
+		map: ReadonlyMap<string, ReadonlyArray<{ id: string }>>
+	},
+	unknown
+> {
+	return yield* withClientErrors(
+		input,
+		Effect.fn('credential-client.validateCredentialCallMap')(function* () {
+			const request = input.request
+			if (!request?.actor) {
+				return yield* Effect.fail(
+					refusal(
+						'credential_denied',
+						'A credentials map needs a person. This run has no acting person.',
+					),
+				)
+			}
+			const entryPackageIds = input.packageIds
+			const [baseUsable, needLists, boundLists] = yield* Effect.all(
+				[
+					listUsableCredentials({
 						env: input.env,
-						orgId: request.org.id,
-						packageId,
 						request,
-					}),
-				})),
-			),
-			Promise.all(
-				entryPackageIds.map(async (packageId) => ({
-					packageId,
-					bound: liveUsableCredentials(
-						await listUsableCredentials({
-							env: input.env,
-							request,
-							packageId,
-						}),
-					).filter((credential) => credential.packageId === packageId),
-				})),
-			),
-		])
-		const needs = new Map<string, SavedCredentialNeed>()
-		const needDeclaredBy = new Map<string, Array<string>>()
-		for (const { packageId, needs: list } of needLists) {
-			for (const need of list) {
-				if (!needs.has(need.key)) needs.set(need.key, need)
-				const owners = needDeclaredBy.get(need.key) ?? []
-				owners.push(packageId)
-				needDeclaredBy.set(need.key, owners)
-			}
-		}
-		const boundByPackage = new Map(
-			boundLists.map(({ packageId, bound }) => [packageId, bound]),
-		)
-		const warnings: Array<string> = []
-		const map = new Map<string, Array<{ id: string }>>()
-		for (const [key, picks] of input.map) {
-			const need = needs.get(key) ?? null
-			if (need?.supplier === 'publisher') {
-				throw refusal(
-					'invalid_request',
-					`Credential need "${need.key}" is supplied by the publisher. Only the org-level mapping can set it.`,
-				)
-			}
-			if (!need) {
-				const declared = [...needs.keys()]
-				const message = `credentials.${key} is not a need ${
-					entryPackageIds.length > 0
-						? 'any package in this run declares'
-						: 'of this code'
-				}${declared.length > 0 ? ` (declared: ${declared.join(', ')})` : ''}.`
-				if (input.strict) {
-					throw refusal('credential_need_unknown', message)
+						packageId: null,
+					}).pipe(Effect.map(liveUsableCredentials)),
+					Effect.forEach(
+						entryPackageIds,
+						(packageId) =>
+							Effect.gen(function* () {
+								return {
+									packageId,
+									needs: yield* loadPackageNeeds({
+										env: input.env,
+										orgId: request.org.id,
+										packageId,
+										request,
+									}),
+								}
+							}),
+						{ concurrency: 'unbounded' },
+					),
+					Effect.forEach(
+						entryPackageIds,
+						(packageId) =>
+							Effect.gen(function* () {
+								return {
+									packageId,
+									bound: liveUsableCredentials(
+										yield* listUsableCredentials({
+											env: input.env,
+											request,
+											packageId,
+										}),
+									).filter((credential) => credential.packageId === packageId),
+								}
+							}),
+						{ concurrency: 'unbounded' },
+					),
+				],
+				{ concurrency: 'unbounded' },
+			)
+			const needs = new Map<string, SavedCredentialNeed>()
+			const needDeclaredBy = new Map<string, Array<string>>()
+			for (const { packageId, needs: list } of needLists) {
+				for (const need of list) {
+					if (!needs.has(need.key)) needs.set(need.key, need)
+					const owners = needDeclaredBy.get(need.key) ?? []
+					owners.push(packageId)
+					needDeclaredBy.set(need.key, owners)
 				}
-				warnings.push(
-					`${message} It applies only to credential("${key}") calls, which read "${key}" as a provider.`,
-				)
 			}
-			const target = needTarget(key, need)
-			// Keep package-bound Keys inside the declaring package's pool so a
-			// multi-entry run cannot pick package A's Key for package B's need.
-			const owners = needDeclaredBy.get(key) ?? []
-			const pools =
-				owners.length > 0
-					? owners.map((packageId) => [
-							...baseUsable,
-							...(boundByPackage.get(packageId) ?? []),
-						])
-					: [baseUsable]
-			const resolved: Array<{ id: string }> = []
-			for (const pick of picks) {
-				let lastError: unknown
-				const candidateIds = new Set<string>()
-				for (const usable of pools) {
-					try {
-						const { credential } = pickExplicit({
-							key,
-							pick,
-							usable,
-							target,
-							baseUrl: input.baseUrl,
-							orgSlug: request.org.slug,
-						})
-						candidateIds.add(credential.id)
-					} catch (error) {
-						lastError = error
-					}
-				}
-				if (candidateIds.size === 0) throw lastError
-				if (candidateIds.size !== 1) {
-					throw refusal(
-						'credential_ambiguous',
-						`More than one credential matches credentials.${key} across this run's packages. Select a credential id.`,
+			const boundByPackage = new Map(
+				boundLists.map(({ packageId, bound }) => [packageId, bound]),
+			)
+			const warnings: Array<string> = []
+			const map = new Map<string, Array<{ id: string }>>()
+			for (const [key, picks] of input.map) {
+				const need = needs.get(key) ?? null
+				if (need?.supplier === 'publisher') {
+					return yield* Effect.fail(
+						refusal(
+							'invalid_request',
+							`Credential need "${need.key}" is supplied by the publisher. Only the org-level mapping can set it.`,
+						),
 					)
 				}
-				resolved.push({ id: [...candidateIds][0]! })
+				if (!need) {
+					const declared = [...needs.keys()]
+					const message = `credentials.${key} is not a need ${
+						entryPackageIds.length > 0
+							? 'any package in this run declares'
+							: 'of this code'
+					}${declared.length > 0 ? ` (declared: ${declared.join(', ')})` : ''}.`
+					if (input.strict) {
+						return yield* Effect.fail(
+							refusal('credential_need_unknown', message),
+						)
+					}
+					warnings.push(
+						`${message} It applies only to credential("${key}") calls, which read "${key}" as a provider.`,
+					)
+				}
+				const target = needTarget(key, need)
+				// Keep package-bound Keys inside the declaring package's pool so a
+				// multi-entry run cannot pick package A's Key for package B's need.
+				const owners = needDeclaredBy.get(key) ?? []
+				const pools =
+					owners.length > 0
+						? owners.map((packageId) => [
+								...baseUsable,
+								...(boundByPackage.get(packageId) ?? []),
+							])
+						: [baseUsable]
+				const resolved: Array<{ id: string }> = []
+				for (const pick of picks) {
+					let lastError: unknown
+					const candidateIds = new Set<string>()
+					for (const usable of pools) {
+						{
+							yield* Effect.sync(() => {
+								const { credential } = pickExplicit({
+									key,
+									pick,
+									usable,
+									target,
+									baseUrl: input.baseUrl,
+									orgSlug: request.org.slug,
+								})
+								candidateIds.add(credential.id)
+							}).pipe(
+								Effect.catchCauseIf(
+									(cause) => !Cause.hasInterruptsOnly(cause),
+									(cause) =>
+										Effect.sync(() => {
+											const error = Cause.squash(cause)
+
+											lastError = error
+										}),
+								),
+							)
+						}
+					}
+					if (candidateIds.size === 0) return yield* Effect.fail(lastError)
+					if (candidateIds.size !== 1) {
+						return yield* Effect.fail(
+							refusal(
+								'credential_ambiguous',
+								`More than one credential matches credentials.${key} across this run's packages. Select a credential id.`,
+							),
+						)
+					}
+					resolved.push({ id: [...candidateIds][0]! })
+				}
+				map.set(key, resolved)
 			}
-			map.set(key, resolved)
-		}
-		return { warnings, map }
-	})
-}
+			return { warnings, map }
+		}),
+	)
+})
 
 type HandleContext = Pick<
 	CredentialClientContext,
@@ -1205,57 +1326,80 @@ type HandleUse = {
  * re-check the credential mapping on that grant. `ownerCredentialForVisitors`
  * on a handle is ignored.
  */
-async function readHandle(
+const readHandle = Effect.fn('credential-client.readHandle')(function* (
 	ctx: HandleContext,
 	token: unknown,
 	kinds: ReadonlyArray<PackageCredentialKind>,
 	operation: string,
-): Promise<HandleUse> {
+): Effect.fn.Return<HandleUse, unknown> {
 	let appRequest: RequestContext | null = null
-	const handle = await verifyCredentialClientHandle({
+	const handle = yield* verifyCredentialClientHandle({
 		env: ctx.env,
 		token: typeof token === 'string' ? token : '',
 		request: ctx.callerContext.request,
 		binding: ctx.binding,
-		runsAsRequest: async () => {
-			const request = (await ctx.packageAppAuthority?.runsAsRequest()) ?? null
-			appRequest = request
-			return request
-		},
-		visitorNeedRequest: async (needKey) => {
+		runsAsRequest: Effect.fn('credential-client.runsAsRequest')(function* () {
 			const request =
-				(await ctx.packageAppAuthority?.visitorNeedRequest(needKey)) ?? null
+				(yield* legacy('ctx.packageAppAuthority?.runsAsRequest', () =>
+					Promise.resolve(ctx.packageAppAuthority?.runsAsRequest()),
+				)) ?? null
 			appRequest = request
 			return request
-		},
-		visitorNeedGrant: async (needKey) => {
-			const grant =
-				(await ctx.packageAppAuthority?.visitorNeedGrant(needKey)) ?? null
-			appRequest = grant?.request ?? null
-			return grant
-		},
+		}),
+		visitorNeedRequest: Effect.fn('credential-client.visitorNeedRequest')(
+			function* (needKey: string) {
+				const request =
+					(yield* legacy('ctx.packageAppAuthority?.visitorNeedRequest', () =>
+						Promise.resolve(
+							ctx.packageAppAuthority?.visitorNeedRequest(needKey),
+						),
+					)) ?? null
+				appRequest = request
+				return request
+			},
+		),
+		visitorNeedGrant: Effect.fn('credential-client.visitorNeedGrant')(
+			function* (needKey: string) {
+				const grant =
+					(yield* legacy('ctx.packageAppAuthority?.visitorNeedGrant', () =>
+						Promise.resolve(ctx.packageAppAuthority?.visitorNeedGrant(needKey)),
+					)) ?? null
+				appRequest = grant?.request ?? null
+				return grant
+			},
+		),
 	})
 	if (!kinds.includes(handle.kind)) {
-		throw refusal(
-			'invalid_request',
-			`A ${handle.kind} credential has no ${operation}.`,
+		return yield* Effect.fail(
+			refusal(
+				'invalid_request',
+				`A ${handle.kind} credential has no ${operation}.`,
+			),
 		)
 	}
-	if (handle.executorNeed) {
+	const executorNeed = handle.executorNeed
+	if (executorNeed) {
 		const grant =
-			(await ctx.packageAppAuthority?.visitorNeedGrant(handle.executorNeed)) ??
-			null
+			(yield* legacy('ctx.packageAppAuthority?.visitorNeedGrant', () =>
+				Promise.resolve(
+					ctx.packageAppAuthority?.visitorNeedGrant(executorNeed),
+				),
+			)) ?? null
 		const credentialIds = grant
-			? await findPackageAppGrantCredentialMapping({
-					db: ctx.env.APP_DB,
-					grantId: grant.grantId,
-					needKey: handle.executorNeed,
-				})
+			? yield* legacy('findPackageAppGrantCredentialMapping', () =>
+					findPackageAppGrantCredentialMapping({
+						db: ctx.env.APP_DB,
+						grantId: grant.grantId,
+						needKey: executorNeed,
+					}),
+				)
 			: []
 		if (!credentialIds.includes(handle.id)) {
-			throw refusal(
-				'credential_unbound',
-				`Credential need "${handle.executorNeed}" is not connected. Sign in with Kody and allow need:${handle.executorNeed} to choose credentials.`,
+			return yield* Effect.fail(
+				refusal(
+					'credential_unbound',
+					`Credential need "${handle.executorNeed}" is not connected. Sign in with Kody and allow need:${handle.executorNeed} to choose credentials.`,
+				),
 			)
 		}
 	}
@@ -1266,7 +1410,7 @@ async function readHandle(
 		return { handle, request: appRequest }
 	}
 	return { handle, request: ctx.callerContext.request! }
-}
+})
 
 function doorInput<T extends CredentialTarget>(
 	ctx: Pick<CredentialClientContext, 'env' | 'callerContext' | 'packageId'>,
@@ -1285,106 +1429,136 @@ function doorInput<T extends CredentialTarget>(
 	}
 }
 
-async function withClientErrors<T>(
-	link: {
-		baseUrl: string | undefined
-		request: RequestContext | null | undefined
-	},
-	run: () => Promise<T>,
-) {
-	try {
-		return await run()
-	} catch (error) {
-		throw (
-			toCredentialClientError(error, {
-				baseUrl: link.baseUrl,
-				orgSlug: link.request?.org.slug,
-			}) ?? error
-		)
-	}
-}
+const withClientErrors = Effect.fn('credential-client.withClientErrors')(
+	function* <T>(
+		link: {
+			baseUrl: string | undefined
+			request: RequestContext | null | undefined
+		},
+		run: () => Effect.Effect<T, unknown>,
+	) {
+		return yield* Effect.suspend(run).pipe(
+			Effect.catchCauseIf(
+				(cause) => !Cause.hasInterruptsOnly(cause),
+				(cause) =>
+					Effect.gen(function* () {
+						const error = Cause.squash(cause)
 
-export async function signWithCredentialClient(
+						return yield* Effect.fail(
+							toCredentialClientError(error, {
+								baseUrl: link.baseUrl,
+								orgSlug: link.request?.org.slug,
+							}) ?? error,
+						)
+					}),
+			),
+		)
+	},
+)
+
+export const signWithCredentialClient = Effect.fn(
+	'credential-client.signWithCredentialClient',
+)(function* (
 	ctx: CredentialClientContext,
 	input: { handle?: unknown; host?: unknown; operation?: unknown },
 ) {
-	return await withClientErrors(ctx.callerContext, async () => {
-		const host = readText(input.host, 'sign() host')
-		const operation = input.operation as SigningOperation | undefined
-		if (
-			!operation ||
-			typeof operation !== 'object' ||
-			!signingOperationTypes.includes(operation.type)
-		) {
-			throw refusal(
-				'invalid_request',
-				'sign() takes { type: "jwt" | "hmac" | "http-signature" | "rsa-sha256", ... }.',
+	return yield* withClientErrors(
+		ctx.callerContext,
+		Effect.fn('credential-client.signWithCredentialClient')(function* () {
+			const host = readText(input.host, 'sign() host')
+			const operation = input.operation as SigningOperation | undefined
+			if (
+				!operation ||
+				typeof operation !== 'object' ||
+				!signingOperationTypes.includes(operation.type)
+			) {
+				return yield* Effect.fail(
+					refusal(
+						'invalid_request',
+						'sign() takes { type: "jwt" | "hmac" | "http-signature" | "rsa-sha256", ... }.',
+					),
+				)
+			}
+			// HMAC may use a Key (`secret`) or a signing credential. JWT signing
+			// still requires kind "signing" (key material that never leaves).
+			const allowedKinds =
+				operation.type === 'hmac'
+					? (['signing', 'secret'] as const)
+					: (['signing'] as const)
+			const use = yield* readHandle(ctx, input.handle, allowedKinds, 'sign()')
+			return yield* legacy('resolveCredential', () =>
+				resolveCredential(
+					doorInput(ctx, use, {
+						use: 'signing',
+						credentialId: use.handle.id,
+						requestHost: host,
+						operation,
+					}),
+				),
 			)
-		}
-		// HMAC may use a Key (`secret`) or a signing credential. JWT signing
-		// still requires kind "signing" (key material that never leaves).
-		const allowedKinds =
-			operation.type === 'hmac'
-				? (['signing', 'secret'] as const)
-				: (['signing'] as const)
-		const use = await readHandle(ctx, input.handle, allowedKinds, 'sign()')
-		return await resolveCredential(
-			doorInput(ctx, use, {
-				use: 'signing',
-				credentialId: use.handle.id,
-				requestHost: host,
-				operation,
-			}),
-		)
-	})
-}
+		}),
+	)
+})
 
-export async function callToolWithCredentialClient(
+export const callToolWithCredentialClient = Effect.fn(
+	'credential-client.callToolWithCredentialClient',
+)(function* (
 	ctx: CredentialClientContext,
 	input: { handle?: unknown; tool?: unknown; args?: unknown },
-): Promise<CallToolResult> {
-	return await withClientErrors(ctx.callerContext, async () => {
-		const use = await readHandle(ctx, input.handle, ['mcp'], 'callTool()')
-		const { handle } = use
-		const toolName = readText(input.tool, 'callTool() tool name')
-		const args =
-			input.args && typeof input.args === 'object' && !Array.isArray(input.args)
-				? (input.args as Record<string, unknown>)
-				: {}
-		const server = await findCredentialById({
-			db: ctx.env.APP_DB,
-			ownerId: use.request.org.id,
-			id: handle.id,
-			scope: 'org',
-		})
-		const connection = await resolveCredential(
-			doorInput(ctx, use, {
-				use: 'mcp-connection',
-				serverId: handle.id,
-				serverName: server?.name ?? handle.name,
-				waitUntil: ctx.waitUntil,
-			}),
-		)
-		return await connection.callTool({ toolName, args })
-	})
-}
+): Effect.fn.Return<CallToolResult, unknown> {
+	return yield* withClientErrors(
+		ctx.callerContext,
+		Effect.fn('credential-client.callToolWithCredentialClient')(function* () {
+			const use = yield* readHandle(ctx, input.handle, ['mcp'], 'callTool()')
+			const { handle } = use
+			const toolName = readText(input.tool, 'callTool() tool name')
+			const args =
+				input.args &&
+				typeof input.args === 'object' &&
+				!Array.isArray(input.args)
+					? (input.args as Record<string, unknown>)
+					: {}
+			const server = yield* findCredentialById({
+				db: ctx.env.APP_DB,
+				ownerId: use.request.org.id,
+				id: handle.id,
+				scope: 'org',
+			})
+			const connection = yield* legacy('resolveCredential', () =>
+				resolveCredential(
+					doorInput(ctx, use, {
+						use: 'mcp-connection',
+						serverId: handle.id,
+						serverName: server?.name ?? handle.name,
+						waitUntil: ctx.waitUntil,
+					}),
+				),
+			)
+			return yield* connection.callTool({ toolName, args })
+		}),
+	)
+})
 
-export async function refreshCredentialClient(
-	ctx: CredentialClientContext,
-	input: { handle?: unknown },
-) {
-	return await withClientErrors(ctx.callerContext, async () => {
-		const use = await readHandle(ctx, input.handle, ['oauth'], 'refresh')
-		return await resolveCredential(
-			doorInput(ctx, use, {
-				use: 'client-oauth-refresh',
-				credentialId: use.handle.id,
-				userEmail: ctx.callerContext.user?.email,
-				waitUntil: ctx.waitUntil,
-			}),
-		)
-	})
-}
+export const refreshCredentialClient = Effect.fn(
+	'credential-client.refreshCredentialClient',
+)(function* (ctx: CredentialClientContext, input: { handle?: unknown }) {
+	return yield* withClientErrors(
+		ctx.callerContext,
+		Effect.fn('credential-client.refreshCredentialClient')(function* () {
+			const use = yield* readHandle(ctx, input.handle, ['oauth'], 'refresh')
+			return yield* legacy('resolveCredential', () =>
+				resolveCredential(
+					doorInput(ctx, use, {
+						use: 'client-oauth-refresh',
+						credentialId: use.handle.id,
+						userEmail: ctx.callerContext.user?.email,
+						waitUntil: ctx.waitUntil,
+					}),
+				),
+			)
+		}),
+	)
+})
 
 /** Where a client fetch's credential goes: a header, a query param, or a whole URL. */
 export type CredentialClientPlacement =
@@ -1435,7 +1609,9 @@ function fromResolved(
  * placement replaces one of that name the code set; a `url` credential
  * replaces the request's origin and base path with its own URL.
  */
-export async function applyCredentialClient(input: {
+export const applyCredentialClient = Effect.fn(
+	'credential-client.applyCredentialClient',
+)(function* (input: {
 	env: Env
 	request: RequestContext | null
 	baseUrl: string
@@ -1451,114 +1627,131 @@ export async function applyCredentialClient(input: {
 	/** A login session a host answered 401 to; the door drops it and re-mints. */
 	rejectedLoginSessionId?: string | null
 	registerLogout?: (logout: () => Promise<void>) => void
-}): Promise<AppliedCredentialClient> {
-	return await withClientErrors(input, async () => {
-		const ctx = {
-			env: input.env,
-			packageId: input.packageId,
-			binding: input.binding ?? '',
-			packageAppAuthority: input.packageAppAuthority ?? null,
-			callerContext: {
-				baseUrl: input.baseUrl,
-				request: input.request,
-			} as McpCallerContext,
-		}
-		const use = await readHandle(
-			ctx,
-			input.token,
-			packageCredentialKindValues,
-			'fetch',
-		)
-		const { handle } = use
-		const { requestUrl } = input
-		const providerLabel = providerLabelFromHandleName(handle.name)
-		switch (handle.kind) {
-			case 'secret':
-				return fromResolved(
-					await resolveCredential(
-						doorInput(ctx, use, {
-							use: 'client-key',
-							credentialId: handle.id,
-							requestUrl,
-							...(input.outboundRequest
-								? { outboundRequest: input.outboundRequest }
-								: {}),
-							...(input.attestedPackageId
-								? { attestedPackageId: input.attestedPackageId }
-								: {}),
-						}),
-					),
-					providerLabel,
-				)
-			case 'oauth':
-				return fromResolved(
-					await resolveCredential(
-						doorInput(ctx, use, {
-							use: 'client-oauth',
-							credentialId: handle.id,
-							requestUrl,
-						}),
-					),
-					providerLabel,
-				)
-			case 'url': {
-				const resolved = await resolveCredential(
-					doorInput(ctx, use, {
-						use: 'url',
-						credentialId: handle.id,
-						path: `${requestUrl.pathname}${requestUrl.search}`,
-					}),
-				)
-				return {
-					placement: { kind: 'url', url: resolved.url },
-					substitutedValues: resolved.substitutedValues,
-					shape: 'url',
-					providerLabel,
+}): Effect.fn.Return<AppliedCredentialClient, unknown> {
+	return yield* withClientErrors(
+		input,
+		Effect.fn('credential-client.applyCredentialClient')(
+			function* (): Effect.fn.Return<AppliedCredentialClient, unknown> {
+				const ctx = {
+					env: input.env,
+					packageId: input.packageId,
+					binding: input.binding ?? '',
+					packageAppAuthority: input.packageAppAuthority ?? null,
+					callerContext: {
+						baseUrl: input.baseUrl,
+						request: input.request,
+					} as McpCallerContext,
 				}
-			}
-			case 'login': {
-				const session = await resolveCredential(
-					doorInput(ctx, use, {
-						use: 'login',
-						credentialId: handle.id,
-						requestUrl,
-						rejectedSessionId: input.rejectedLoginSessionId ?? null,
-						registerLogout: input.registerLogout,
-					}),
+				const use = yield* readHandle(
+					ctx,
+					input.token,
+					packageCredentialKindValues,
+					'fetch',
 				)
-				const { placement } = session
-				if (session.singleRequestHeaders) {
-					return {
-						placement: {
-							kind: 'single-request-login',
-							headers: session.singleRequestHeaders,
-						},
-						substitutedValues: session.substitutedValues,
-						shape: 'single-request login session',
-						providerLabel,
+				const { handle } = use
+				const { requestUrl } = input
+				const providerLabel = providerLabelFromHandleName(handle.name)
+				switch (handle.kind) {
+					case 'secret':
+						return fromResolved(
+							yield* legacy('resolveCredential', () =>
+								resolveCredential(
+									doorInput(ctx, use, {
+										use: 'client-key',
+										credentialId: handle.id,
+										requestUrl,
+										...(input.outboundRequest
+											? { outboundRequest: input.outboundRequest }
+											: {}),
+										...(input.attestedPackageId
+											? { attestedPackageId: input.attestedPackageId }
+											: {}),
+									}),
+								),
+							),
+							providerLabel,
+						)
+					case 'oauth':
+						return fromResolved(
+							yield* legacy('resolveCredential', () =>
+								resolveCredential(
+									doorInput(ctx, use, {
+										use: 'client-oauth',
+										credentialId: handle.id,
+										requestUrl,
+									}),
+								),
+							),
+							providerLabel,
+						)
+					case 'url': {
+						const resolved = yield* legacy('resolveCredential', () =>
+							resolveCredential(
+								doorInput(ctx, use, {
+									use: 'url',
+									credentialId: handle.id,
+									path: `${requestUrl.pathname}${requestUrl.search}`,
+								}),
+							),
+						)
+						return {
+							placement: { kind: 'url', url: resolved.url },
+							substitutedValues: resolved.substitutedValues,
+							shape: 'url',
+							providerLabel,
+						}
+					}
+					case 'login': {
+						const session = yield* legacy('resolveCredential', () =>
+							resolveCredential(
+								doorInput(ctx, use, {
+									use: 'login',
+									credentialId: handle.id,
+									requestUrl,
+									rejectedSessionId: input.rejectedLoginSessionId ?? null,
+									registerLogout: input.registerLogout,
+								}),
+							),
+						)
+						const { placement } = session
+						if (session.singleRequestHeaders) {
+							return {
+								placement: {
+									kind: 'single-request-login',
+									headers: session.singleRequestHeaders,
+								},
+								substitutedValues: session.substitutedValues,
+								shape: 'single-request login session',
+								providerLabel,
+							}
+						}
+						return {
+							placement,
+							substitutedValues: session.substitutedValues,
+							login: { sessionId: session.sessionId },
+							shape:
+								placement.kind === 'header'
+									? `login session in header ${placement.name}`
+									: `login session in query ${placement.param}`,
+							providerLabel,
+						}
+					}
+					case 'mcp':
+					case 'signing':
+						return yield* Effect.fail(
+							refusal(
+								'invalid_request',
+								`A ${handle.kind} credential has no fetch; use ${handle.kind === 'mcp' ? 'callTool()' : 'sign()'}.`,
+							),
+						)
+					default: {
+						const exhaustive: never = handle.kind
+						return yield* Effect.fail(
+							new Error(`Unhandled credential kind: ${String(exhaustive)}`),
+						)
 					}
 				}
-				return {
-					placement,
-					substitutedValues: session.substitutedValues,
-					login: { sessionId: session.sessionId },
-					shape:
-						placement.kind === 'header'
-							? `login session in header ${placement.name}`
-							: `login session in query ${placement.param}`,
-					providerLabel,
-				}
-			}
-			case 'mcp':
-			case 'signing':
-				throw refusal(
-					'invalid_request',
-					`A ${handle.kind} credential has no fetch; use ${handle.kind === 'mcp' ? 'callTool()' : 'sign()'}.`,
-				)
-			default: {
-				const exhaustive: never = handle.kind
-				throw new Error(`Unhandled credential kind: ${String(exhaustive)}`)
-			}
-		}
-	})
-}
+			},
+		),
+	)
+})

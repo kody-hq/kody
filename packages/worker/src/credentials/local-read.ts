@@ -4,6 +4,9 @@
  * with a `kody_at_` token, so a value never lands in an agent chat. Every
  * read, allowed or refused, is recorded without the value.
  */
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
@@ -87,7 +90,7 @@ type Candidate = {
 	/** The org that owns the credential: the run org, or the person's own. */
 	ownerOrgId: OwnerId | null
 	ownerSlug: string | null
-	readValue: (() => Promise<string>) | null
+	readValue: (() => Effect.Effect<string, unknown>) | null
 	refusal: LocalReadRefusalReason | null
 }
 
@@ -134,35 +137,59 @@ export function tokenAllowsLocalReads(token: ApiTokenRecord) {
 	)
 }
 
-async function findCandidate(input: {
+const findCandidate = Effect.fn('local-read.findCandidate')(function* (input: {
 	env: Env
 	baseUrl: string
 	request: RequestContext
 	parsed: ParsedName
-}): Promise<Candidate> {
+}): Effect.fn.Return<Candidate, unknown> {
 	const { env, request, parsed } = input
 	const orgId = request.org.id
 	if (parsed.kind === 'provider') {
 		const binding = parsed.provider
-			? await getSecretProviderBinding(env.APP_DB, {
-					userId: orgId,
-					providerId: parsed.provider,
-				})
+			? yield* legacy('getSecretProviderBinding', () =>
+					getSecretProviderBinding(env.APP_DB, {
+						userId: orgId,
+						providerId: parsed.provider,
+					}),
+				)
 			: null
-		try {
-			await authorize(
-				{ env, request },
-				'secret:use',
-				binding
-					? credentialResource(orgId, {
-							id: binding.credentialId,
-							name: binding.providerId,
-						})
-					: missingCredentialResource(orgId, parsed.name),
+		{
+			const completion1 = yield* Effect.gen(function* () {
+				yield* legacy('authorize', () =>
+					authorize(
+						{ env, request },
+						'secret:use',
+						binding
+							? credentialResource(orgId, {
+									id: binding.credentialId,
+									name: binding.providerId,
+								})
+							: missingCredentialResource(orgId, parsed.name),
+					),
+				)
+
+				return { kind: 'fallthrough' as const }
+			}).pipe(
+				Effect.catchCauseIf(
+					(cause) => !Cause.hasInterruptsOnly(cause),
+					(cause) =>
+						Effect.gen(function* () {
+							const error = Cause.squash(cause)
+
+							if (!(error instanceof AuthorizationError))
+								return yield* Effect.fail(error)
+							return {
+								kind: 'return' as const,
+								value: refusedCandidate(
+									parsed,
+									binding ? 'no_access' : 'not_found',
+								),
+							}
+						}),
+				),
 			)
-		} catch (error) {
-			if (!(error instanceof AuthorizationError)) throw error
-			return refusedCandidate(parsed, binding ? 'no_access' : 'not_found')
+			if (completion1.kind === 'return') return completion1.value
 		}
 		if (!binding || !parsed.ref) return refusedCandidate(parsed, 'not_found')
 		return {
@@ -171,40 +198,63 @@ async function findCandidate(input: {
 			ownerOrgId: orgId,
 			ownerSlug: request.org.slug,
 			refusal: null,
-			readValue: async () => {
-				const resolved = await resolveProviderSecret({
-					env,
-					baseUrl: input.baseUrl,
-					userId: orgId,
-					request,
-					provider: parsed.provider,
-					binding,
-					ref: parsed.ref,
-					invokeProvider: invokeSealedSecretProvider,
-				})
+			readValue: Effect.fn('local-read.readValue')(function* () {
+				const resolved = yield* legacy('resolveProviderSecret', () =>
+					resolveProviderSecret({
+						env,
+						baseUrl: input.baseUrl,
+						userId: orgId,
+						request,
+						provider: parsed.provider,
+						binding,
+						ref: parsed.ref,
+						invokeProvider: invokeSealedSecretProvider,
+					}),
+				)
 				return resolved.value
-			},
+			}),
 		}
 	}
-	const orgLookup = await findSecretForUse({
-		env,
-		userId: orgId,
-		name: parsed.name,
-	})
+	const orgLookup = yield* legacy('findSecretForUse', () =>
+		findSecretForUse({
+			env,
+			userId: orgId,
+			name: parsed.name,
+		}),
+	)
 	if (orgLookup.found.found && orgLookup.found.credentialId) {
 		const credentialId = orgLookup.found.credentialId
 		if (orgLookup.found.scope !== 'user') {
 			return refusedCandidate(parsed, 'unsupported_secret', credentialId)
 		}
-		try {
-			await authorize(
-				{ env, request },
-				'secret:use',
-				credentialResource(orgId, { id: credentialId, name: parsed.name }),
+		{
+			const completion2 = yield* Effect.gen(function* () {
+				yield* legacy('authorize', () =>
+					authorize(
+						{ env, request },
+						'secret:use',
+						credentialResource(orgId, { id: credentialId, name: parsed.name }),
+					),
+				)
+
+				return { kind: 'fallthrough' as const }
+			}).pipe(
+				Effect.catchCauseIf(
+					(cause) => !Cause.hasInterruptsOnly(cause),
+					(cause) =>
+						Effect.gen(function* () {
+							const error = Cause.squash(cause)
+
+							if (!(error instanceof AuthorizationError))
+								return yield* Effect.fail(error)
+							return {
+								kind: 'return' as const,
+								value: refusedCandidate(parsed, 'no_access', credentialId),
+							}
+						}),
+				),
 			)
-		} catch (error) {
-			if (!(error instanceof AuthorizationError)) throw error
-			return refusedCandidate(parsed, 'no_access', credentialId)
+			if (completion2.kind === 'return') return completion2.value
 		}
 		return {
 			parsed,
@@ -212,50 +262,84 @@ async function findCandidate(input: {
 			ownerOrgId: orgId,
 			ownerSlug: request.org.slug,
 			refusal: null,
-			readValue: async () => (await orgLookup.readValue()).value ?? '',
+			readValue: Effect.fn('local-read.readValue')(function* () {
+				return (
+					(yield* legacy('orgLookup.readValue', () => orgLookup.readValue()))
+						.value ?? ''
+				)
+			}),
 		}
 	}
 	const person = request.actor?.userId
 	if (person) {
-		const personalOrgId = await loadPersonalOrgIdForPerson(env.APP_DB, person)
+		const personalOrgId = yield* legacy('loadPersonalOrgIdForPerson', () =>
+			loadPersonalOrgIdForPerson(env.APP_DB, person),
+		)
 		if (personalOrgId !== orgId) {
-			const personal = await findSecretForUse({
-				env,
-				userId: personalOrgId,
-				name: parsed.name,
-			})
+			const personal = yield* legacy('findSecretForUse', () =>
+				findSecretForUse({
+					env,
+					userId: personalOrgId,
+					name: parsed.name,
+				}),
+			)
 			if (personal.found.found && personal.found.credentialId) {
 				const credentialId = personal.found.credentialId
 				if (personal.found.scope !== 'user') {
 					return refusedCandidate(parsed, 'unsupported_secret', credentialId)
 				}
-				try {
-					authorizeCredentialScope(request, 'secret:use')
-					await authorizePersonalCredentialUse({
-						db: env.APP_DB,
-						actorPersonId: person,
-						orgId,
-						credentialId,
-					})
-				} catch (error) {
-					if (!(error instanceof AuthorizationError)) throw error
-					return refusedCandidate(parsed, 'no_access', credentialId)
+				{
+					const completion3 = yield* Effect.gen(function* () {
+						authorizeCredentialScope(request, 'secret:use')
+						yield* legacy('authorizePersonalCredentialUse', () =>
+							authorizePersonalCredentialUse({
+								db: env.APP_DB,
+								actorPersonId: person,
+								orgId,
+								credentialId,
+							}),
+						)
+
+						return { kind: 'fallthrough' as const }
+					}).pipe(
+						Effect.catchCauseIf(
+							(cause) => !Cause.hasInterruptsOnly(cause),
+							(cause) =>
+								Effect.gen(function* () {
+									const error = Cause.squash(cause)
+
+									if (!(error instanceof AuthorizationError))
+										return yield* Effect.fail(error)
+									return {
+										kind: 'return' as const,
+										value: refusedCandidate(parsed, 'no_access', credentialId),
+									}
+								}),
+						),
+					)
+					if (completion3.kind === 'return') return completion3.value
 				}
 				return {
 					parsed,
 					credentialId,
 					ownerOrgId: personalOrgId,
 					ownerSlug:
-						(await loadOrgBindingForOrg(env.APP_DB, person, personalOrgId))?.org
-							.slug ?? null,
+						(yield* legacy('loadOrgBindingForOrg', () =>
+							loadOrgBindingForOrg(env.APP_DB, person, personalOrgId),
+						))?.org.slug ?? null,
 					refusal: null,
-					readValue: async () => (await personal.readValue()).value ?? '',
+					readValue: Effect.fn('local-read.readValue')(function* () {
+						return (
+							(yield* legacy('personal.readValue', () => personal.readValue()))
+								.value ?? ''
+						)
+					}),
 				}
 			}
 		}
 	}
 	return refusedCandidate(parsed, 'not_found')
-}
+})
 
 function refusedCandidate(
 	parsed: ParsedName,
@@ -278,138 +362,157 @@ function refusedCandidate(
  * switch, the token's local read scope, and the profile's "read locally"
  * grant before any value is decrypted or fetched.
  */
-export async function readSecretsLocally(input: {
-	env: Env
-	baseUrl: string
-	request: RequestContext
-	token: ApiTokenRecord
-	names: ReadonlyArray<string>
-	command: LocalReadCommand
-	ip: string | null
-}): Promise<LocalReadResult> {
-	const { env, request, token } = input
-	const orgId = request.org.id
-	const personId = request.actor?.userId ?? null
-	const access = await computeEffectivePermissions({ env, request })
-	const profileLayer =
-		access.profileChain?.layers.find((layer) => layer.self) ?? null
-	const parsed = input.names.map(parseLocalReadName)
-	const candidates: Array<Candidate> = []
-	for (const name of parsed) {
-		candidates.push(
-			await findCandidate({
-				env,
-				baseUrl: input.baseUrl,
-				request,
-				parsed: name,
-			}),
+export const readSecretsLocally = Effect.fn('local-read.readSecretsLocally')(
+	function* (input: {
+		env: Env
+		baseUrl: string
+		request: RequestContext
+		token: ApiTokenRecord
+		names: ReadonlyArray<string>
+		command: LocalReadCommand
+		ip: string | null
+	}): Effect.fn.Return<LocalReadResult, unknown> {
+		const { env, request, token } = input
+		const orgId = request.org.id
+		const personId = request.actor?.userId ?? null
+		const access = yield* legacy('computeEffectivePermissions', () =>
+			computeEffectivePermissions({ env, request }),
 		)
-	}
-	const settings = await listLocalReadSettings(
-		env.APP_DB,
-		candidates.flatMap((c) => (c.credentialId ? [c.credentialId] : [])),
-	)
-	const tokenAllows = tokenAllowsLocalReads(token)
-	for (const candidate of candidates) {
-		if (candidate.refusal || !candidate.credentialId) continue
-		if (!settings.get(candidate.credentialId)?.enabled) {
-			candidate.refusal = 'local_reads_off'
-		} else if (!tokenAllows) {
-			candidate.refusal = 'token_scope'
-		} else if (
-			!profileChainAllows(
-				access,
-				localReadPermission,
-				credentialResource(orgId, {
-					id: candidate.credentialId,
-					name: candidate.parsed.name,
+		const profileLayer =
+			access.profileChain?.layers.find((layer) => layer.self) ?? null
+		const parsed = input.names.map(parseLocalReadName)
+		const candidates: Array<Candidate> = []
+		for (const name of parsed) {
+			candidates.push(
+				yield* findCandidate({
+					env,
+					baseUrl: input.baseUrl,
+					request,
+					parsed: name,
 				}),
 			)
-		) {
-			candidate.refusal = 'profile_grant'
 		}
-	}
-	const rateKey = `local-read:${orgId}:${personId ?? token.id}`
-	const anyRefused = candidates.some((c) => c.refusal)
-	if (anyRefused) {
-		const limit = await checkRateLimit(env.APP_DB, `${rateKey}:refused`, {
-			maxRequests: localReadRateLimits.refusedPerMinute,
-			windowSeconds: 60,
-		})
-		if (!limit.allowed) {
-			for (const c of candidates) c.refusal = 'rate_limited'
+		const settings = yield* listLocalReadSettings(
+			env.APP_DB,
+			candidates.flatMap((c) => (c.credentialId ? [c.credentialId] : [])),
+		)
+		const tokenAllows = tokenAllowsLocalReads(token)
+		for (const candidate of candidates) {
+			if (candidate.refusal || !candidate.credentialId) continue
+			if (!settings.get(candidate.credentialId)?.enabled) {
+				candidate.refusal = 'local_reads_off'
+			} else if (!tokenAllows) {
+				candidate.refusal = 'token_scope'
+			} else if (
+				!profileChainAllows(
+					access,
+					localReadPermission,
+					credentialResource(orgId, {
+						id: candidate.credentialId,
+						name: candidate.parsed.name,
+					}),
+				)
+			) {
+				candidate.refusal = 'profile_grant'
+			}
 		}
-	} else {
-		for (let index = 0; index < candidates.length; index += 1) {
-			const limit = await checkRateLimit(env.APP_DB, `${rateKey}:allowed`, {
-				maxRequests: localReadRateLimits.allowedPerMinute,
-				windowSeconds: 60,
-			})
+		const rateKey = `local-read:${orgId}:${personId ?? token.id}`
+		const anyRefused = candidates.some((c) => c.refusal)
+		if (anyRefused) {
+			const limit = yield* legacy('checkRateLimit', () =>
+				checkRateLimit(env.APP_DB, `${rateKey}:refused`, {
+					maxRequests: localReadRateLimits.refusedPerMinute,
+					windowSeconds: 60,
+				}),
+			)
 			if (!limit.allowed) {
 				for (const c of candidates) c.refusal = 'rate_limited'
-				break
+			}
+		} else {
+			for (let index = 0; index < candidates.length; index += 1) {
+				const limit = yield* legacy('checkRateLimit', () =>
+					checkRateLimit(env.APP_DB, `${rateKey}:allowed`, {
+						maxRequests: localReadRateLimits.allowedPerMinute,
+						windowSeconds: 60,
+					}),
+				)
+				if (!limit.allowed) {
+					for (const c of candidates) c.refusal = 'rate_limited'
+					break
+				}
 			}
 		}
-	}
-	const values: Array<{ name: string; value: string }> = []
-	if (!candidates.some((c) => c.refusal)) {
-		for (const candidate of candidates) {
-			try {
-				values.push({
-					name: candidate.parsed.name,
-					value: await (candidate.readValue as () => Promise<string>)(),
-				})
-			} catch {
-				candidate.refusal = 'provider_failed'
-				values.length = 0
-				break
+		const values: Array<{ name: string; value: string }> = []
+		if (!candidates.some((c) => c.refusal)) {
+			for (const candidate of candidates) {
+				{
+					const completion4 = yield* Effect.gen(function* () {
+						values.push({
+							name: candidate.parsed.name,
+							value: yield* candidate.readValue!(),
+						})
+
+						return { kind: 'fallthrough' as const }
+					}).pipe(
+						Effect.catchCauseIf(
+							(cause) => !Cause.hasInterruptsOnly(cause),
+							() =>
+								Effect.sync(() => {
+									candidate.refusal = 'provider_failed'
+									values.length = 0
+									return { kind: 'break' } as const
+								}),
+						),
+					)
+					if (completion4.kind === 'break') break
+				}
 			}
 		}
-	}
-	const refused = candidates.some((c) => c.refusal)
-	if (refused) {
-		values.length = 0
-		for (const c of candidates) c.refusal ??= 'other_secret_refused'
-	}
-	const events: Array<NewLocalReadEvent> = candidates.flatMap((c) =>
-		c.credentialId
-			? [
-					{
-						orgId: c.ownerOrgId ?? orgId,
-						credentialId: c.credentialId,
-						actorUserId: personId,
-						actorUsername: request.actor?.username ?? null,
-						tokenId: token.id,
-						tokenName: token.name,
-						profileId: profileLayer?.id ?? null,
-						profileName: profileLayer?.name ?? null,
-						command: input.command,
-						ip: input.ip,
-						outcome: c.refusal ? ('refused' as const) : ('allowed' as const),
-						refusalReason: c.refusal,
-					},
-				]
-			: [],
-	)
-	await recordLocalReadEvents(env.APP_DB, events)
-	if (!refused) return { ok: true, values }
-	return {
-		ok: false,
-		refusals: candidates.map((c) => {
-			const reason = c.refusal ?? 'other_secret_refused'
-			return {
-				name: c.parsed.name,
-				reason,
-				message: refusalMessages[reason](c.parsed.name),
-				approveUrl:
-					reason === 'local_reads_off'
-						? approvalUrl({
-								baseUrl: input.baseUrl,
-								slug: c.ownerSlug,
-								credentialId: c.credentialId,
-							})
-						: null,
-			}
-		}),
-	}
-}
+		const refused = candidates.some((c) => c.refusal)
+		if (refused) {
+			values.length = 0
+			for (const c of candidates) c.refusal ??= 'other_secret_refused'
+		}
+		const events: Array<NewLocalReadEvent> = candidates.flatMap((c) =>
+			c.credentialId
+				? [
+						{
+							orgId: c.ownerOrgId ?? orgId,
+							credentialId: c.credentialId,
+							actorUserId: personId,
+							actorUsername: request.actor?.username ?? null,
+							tokenId: token.id,
+							tokenName: token.name,
+							profileId: profileLayer?.id ?? null,
+							profileName: profileLayer?.name ?? null,
+							command: input.command,
+							ip: input.ip,
+							outcome: c.refusal ? ('refused' as const) : ('allowed' as const),
+							refusalReason: c.refusal,
+						},
+					]
+				: [],
+		)
+		yield* recordLocalReadEvents(env.APP_DB, events)
+		if (!refused) return { ok: true, values }
+		return {
+			ok: false,
+			refusals: candidates.map((c) => {
+				const reason = c.refusal ?? 'other_secret_refused'
+				return {
+					name: c.parsed.name,
+					reason,
+					message: refusalMessages[reason](c.parsed.name),
+					approveUrl:
+						reason === 'local_reads_off'
+							? approvalUrl({
+									baseUrl: input.baseUrl,
+									slug: c.ownerSlug,
+									credentialId: c.credentialId,
+								})
+							: null,
+				}
+			}),
+		}
+	},
+)

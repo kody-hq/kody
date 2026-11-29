@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
 
@@ -45,18 +46,22 @@ test('evaluates the supplier flag for the publisher owner numeric user id once p
 	const db = dbForOwner(42)
 
 	await expect(
-		isPackageCredentialSuppliersEnabled({
-			db,
-			orgId: 'org-fixture',
-			request,
-		}),
+		Effect.runPromise(
+			isPackageCredentialSuppliersEnabled({
+				db,
+				orgId: 'org-fixture',
+				request,
+			}),
+		),
 	).resolves.toBe(true)
 	await expect(
-		isPackageCredentialSuppliersEnabled({
-			db,
-			orgId: 'org-fixture',
-			request,
-		}),
+		Effect.runPromise(
+			isPackageCredentialSuppliersEnabled({
+				db,
+				orgId: 'org-fixture',
+				request,
+			}),
+		),
 	).resolves.toBe(true)
 
 	expect(mocks.isFeatureEnabled).toHaveBeenCalledTimes(1)
@@ -80,24 +85,31 @@ test('concurrent evaluations for the same org share one in-flight lookup', async
 	)
 
 	const pending = Promise.all([
-		isPackageCredentialSuppliersEnabled({
-			db,
-			orgId: 'org-fixture',
-			request,
-		}),
-		isPackageCredentialSuppliersEnabled({
-			db,
-			orgId: 'org-fixture',
-			request,
-		}),
-		isPackageCredentialSuppliersEnabled({
-			db,
-			orgId: 'org-fixture',
-			request,
-		}),
+		Effect.runPromise(
+			isPackageCredentialSuppliersEnabled({
+				db,
+				orgId: 'org-fixture',
+				request,
+			}),
+		),
+		Effect.runPromise(
+			isPackageCredentialSuppliersEnabled({
+				db,
+				orgId: 'org-fixture',
+				request,
+			}),
+		),
+		Effect.runPromise(
+			isPackageCredentialSuppliersEnabled({
+				db,
+				orgId: 'org-fixture',
+				request,
+			}),
+		),
 	])
-	await Promise.resolve()
-	expect(mocks.isFeatureEnabled).toHaveBeenCalledTimes(1)
+	await vi.waitFor(() =>
+		expect(mocks.isFeatureEnabled).toHaveBeenCalledTimes(1),
+	)
 	resolveFlag(true)
 	await expect(pending).resolves.toEqual([true, true, true])
 	expect(mocks.isFeatureEnabled).toHaveBeenCalledTimes(1)
@@ -111,10 +123,12 @@ test('a missing feature flags table keeps supplier behavior disabled', async () 
 	mocks.isMissingFeatureFlagsTable.mockReturnValue(true)
 
 	await expect(
-		isPackageCredentialSuppliersEnabled({
-			db,
-			orgId: 'org-fixture',
-		}),
+		Effect.runPromise(
+			isPackageCredentialSuppliersEnabled({
+				db,
+				orgId: 'org-fixture',
+			}),
+		),
 	).resolves.toBe(false)
 })
 
@@ -122,11 +136,13 @@ test('reuses one org answer across requests until the TTL expires', async () => 
 	vi.useFakeTimers({ now: new Date('2026-10-31T00:00:00Z') })
 	const db = dbForOwner(42)
 	const evaluate = () =>
-		isPackageCredentialSuppliersEnabled({
-			db,
-			orgId: 'org-fixture',
-			request: new Request('https://app.example.test/'),
-		})
+		Effect.runPromise(
+			isPackageCredentialSuppliersEnabled({
+				db,
+				orgId: 'org-fixture',
+				request: new Request('https://app.example.test/'),
+			}),
+		)
 
 	await expect(evaluate()).resolves.toBe(true)
 	mocks.isFeatureEnabled.mockResolvedValue(false)
@@ -143,10 +159,14 @@ test('does not cache a failed evaluation across requests', async () => {
 	const db = dbForOwner(42)
 	mocks.isFeatureEnabled.mockRejectedValueOnce(new Error('d1 down'))
 	await expect(
-		isPackageCredentialSuppliersEnabled({ db, orgId: 'org-fixture' }),
+		Effect.runPromise(
+			isPackageCredentialSuppliersEnabled({ db, orgId: 'org-fixture' }),
+		),
 	).rejects.toThrow('d1 down')
 	await expect(
-		isPackageCredentialSuppliersEnabled({ db, orgId: 'org-fixture' }),
+		Effect.runPromise(
+			isPackageCredentialSuppliersEnabled({ db, orgId: 'org-fixture' }),
+		),
 	).resolves.toBe(true)
 	expect(mocks.isFeatureEnabled).toHaveBeenCalledTimes(2)
 })

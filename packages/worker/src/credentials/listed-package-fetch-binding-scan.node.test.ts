@@ -1,8 +1,11 @@
+import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import { scanModulesForGlobalObjectFetch } from './listed-package-fetch-binding-scan.ts'
 
 async function scan(source: string) {
-	return await scanModulesForGlobalObjectFetch({ 'bundle.js': source })
+	return await Effect.runPromise(
+		scanModulesForGlobalObjectFetch({ 'bundle.js': source }),
+	)
 }
 
 const clean = {

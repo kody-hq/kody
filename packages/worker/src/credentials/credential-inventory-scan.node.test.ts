@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import {
 	isVaultCredentialUsePlacement,
@@ -25,7 +26,9 @@ async function scan(
 	source: string,
 	slots?: Parameters<typeof scanPackageCredentials>[0]['slots'],
 ) {
-	return await scanPackageCredentials({ files: { 'index.ts': source }, slots })
+	return await Effect.runPromise(
+		scanPackageCredentials({ files: { 'index.ts': source }, slots }),
+	)
 }
 
 test('angle-bracket example vault references are not counted as placeholders', async () => {
@@ -383,15 +386,17 @@ test('classifies header, query, path, body, and basic placements', async () => {
 })
 
 test('keeps literal scopes, skips test files, and reads unparseable modules as text', async () => {
-	const result = await scanPackageCredentials({
-		files: {
-			'src/index.ts': `const a = '{{secret:PKG_KEY|scope=package}}'`,
-			'src/index.test.ts': `const b = '{{secret:FIXTURE}}'`,
-			'src/broken.ts': `const c = '{{secret:BROKEN_KEY}}' +++ {`,
-			'README.md': '{{secret:DOCS_ONLY}}',
-		},
-		slots: undefined,
-	})
+	const result = await Effect.runPromise(
+		scanPackageCredentials({
+			files: {
+				'src/index.ts': `const a = '{{secret:PKG_KEY|scope=package}}'`,
+				'src/index.test.ts': `const b = '{{secret:FIXTURE}}'`,
+				'src/broken.ts': `const c = '{{secret:BROKEN_KEY}}' +++ {`,
+				'README.md': '{{secret:DOCS_ONLY}}',
+			},
+			slots: undefined,
+		}),
+	)
 	expect(result.references).toEqual([
 		{
 			nameKind: 'secret',

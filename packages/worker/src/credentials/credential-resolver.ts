@@ -6,6 +6,8 @@
  * `apply`, which is the one step that reads credential material. The door
  * writes the audit row for every outcome from the resolver's audit subject.
  */
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import type { McpCallerContext } from '@kody-internal/shared/chat.ts'
 import type { OrgPermission } from '@kody-internal/shared/org-permissions.ts'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
@@ -275,7 +277,7 @@ export type McpServerConnection = {
 		 * Callers use it to reject a payload they will not return.
 		 */
 		accept?: (result: CallToolResult) => void
-	}): Promise<CallToolResult>
+	}): Effect.Effect<CallToolResult, unknown>
 }
 
 export type ResolvedCredentialByUse = {
@@ -343,9 +345,9 @@ export type ResolverCall<C extends CredentialTarget = CredentialTarget> = {
 /** Metadata for one resolution. It never holds a credential value. */
 export type CredentialHandle<Result> = {
 	/** The actor's Use on the credential id, then package and host rules. */
-	authorize(): Promise<void>
+	authorize(): Effect.Effect<void, unknown>
 	/** The only step that reads credential material. */
-	apply(): Promise<Result>
+	apply(): Effect.Effect<Result, unknown>
 }
 
 export type CredentialResolver<U extends CredentialUse> = {
@@ -353,7 +355,7 @@ export type CredentialResolver<U extends CredentialUse> = {
 	/** Finds the credential by metadata; never reads a value. */
 	resolve(
 		call: ResolverCall<CredentialTargetFor<U>>,
-	): Promise<CredentialHandle<ResolvedCredentialByUse[U]>>
+	): Effect.Effect<CredentialHandle<ResolvedCredentialByUse[U]>, unknown>
 	/** Whether a result audits as success rather than not found. */
 	isFound(result: ResolvedCredentialByUse[U]): boolean
 }
@@ -390,7 +392,9 @@ export function permissionForUse(use: CredentialUse): OrgPermission {
  * checked against a target no grant names, so a non-holder sees a denial
  * rather than learning whether the name exists.
  */
-export async function authorizeActorUse(
+export const authorizeActorUse = Effect.fn(
+	'credential-resolver.authorizeActorUse',
+)(function* (
 	call: ResolverCall,
 	credentialId: string | null,
 	label: string = call.subject.name,
@@ -400,14 +404,16 @@ export async function authorizeActorUse(
 	// Webhook ingress verifies a signature before any run exists; the secret
 	// never reaches package code.
 	if (!input.actor && call.credential.use === 'webhook-secret') return
-	await authorize(
-		{ env: input.env, request: input.actor },
-		permissionForUse(call.credential.use),
-		credentialId
-			? credentialResource(input.orgId, { id: credentialId, name: label })
-			: missingCredentialResource(input.orgId, label),
+	yield* legacy('authorize', () =>
+		authorize(
+			{ env: input.env, request: input.actor },
+			permissionForUse(call.credential.use),
+			credentialId
+				? credentialResource(input.orgId, { id: credentialId, name: label })
+				: missingCredentialResource(input.orgId, label),
+		),
 	)
-}
+})
 
 /**
  * Personal-credential Use does not go through `authorize`, so scoped tokens
@@ -434,7 +440,9 @@ export function assertCredentialScopeAllows(
  * run org, then every layer of the profile chain when the token acts as a
  * profile (ADR 0092).
  */
-export async function authorizeActorPersonalUse(input: {
+export const authorizeActorPersonalUse = Effect.fn(
+	'credential-resolver.authorizeActorPersonalUse',
+)(function* (input: {
 	env: Env
 	actor: RequestContext | null | undefined
 	orgId: OwnerId
@@ -443,23 +451,28 @@ export async function authorizeActorPersonalUse(input: {
 	permission: OrgPermission
 }) {
 	assertActorScopeAllowsCredential(input, input.permission)
-	await authorizePersonalCredentialUse({
-		db: input.env.APP_DB,
-		actorPersonId: input.actor?.actor?.userId ?? null,
-		orgId: input.orgId,
-		credentialId: input.credentialId ?? '',
-	})
-	if (!input.actor?.credential.profileId || !input.credentialId) return
+	yield* legacy('authorizePersonalCredentialUse', () =>
+		authorizePersonalCredentialUse({
+			db: input.env.APP_DB,
+			actorPersonId: input.actor?.actor?.userId ?? null,
+			orgId: input.orgId,
+			credentialId: input.credentialId ?? '',
+		}),
+	)
+	const actor = input.actor
+	if (!actor?.credential.profileId || !input.credentialId) return
 	const decision = checkProfileChain(
-		await computeEffectivePermissions({ env: input.env, request: input.actor }),
+		yield* legacy('computeEffectivePermissions', () =>
+			computeEffectivePermissions({ env: input.env, request: actor }),
+		),
 		input.permission,
 		credentialResource(input.orgId, {
 			id: input.credentialId,
 			name: input.name,
 		}),
 	)
-	if (!decision.allowed) throw decision.error
-}
+	if (!decision.allowed) return yield* Effect.fail(decision.error)
+})
 
 /** `assertCredentialScopeAllows` for callers outside a resolver call. */
 export function assertActorScopeAllowsCredential(

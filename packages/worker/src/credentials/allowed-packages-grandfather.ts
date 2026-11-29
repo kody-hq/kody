@@ -15,6 +15,10 @@
  * Granting writes one `credential.allowed_packages_updated` audit row with the
  * reason and source. It never notifies the owner.
  */
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import { scanPackageCredentials } from '#worker/credentials/credential-inventory-scan.ts'
 import {
 	collectLiteralUserSecretNames,
@@ -34,6 +38,7 @@ import {
 	grantGrandfatheredPackageAccess,
 	type AllowedPackagesGrandfatherSource,
 } from './allowed-packages-grant.ts'
+import { memoizeCredentialEffect } from './credential-effect-cache.ts'
 
 export {
 	allowedPackagesGrandfatherReason,
@@ -99,22 +104,28 @@ type ExcludingCredential = {
 	allowedPackages: Array<string>
 }
 
-async function listExcludingUserCredentials(
+const listExcludingUserCredentials = Effect.fn(
+	'allowed-packages-grandfather.listExcludingUserCredentials',
+)(function* (
 	db: D1Database,
 	ownerId: string,
-): Promise<Array<ExcludingCredential>> {
-	const result = await db
-		.prepare(
-			`SELECT e.id AS id, e.name AS name, e.allowed_packages AS allowed_packages
+): Effect.fn.Return<Array<ExcludingCredential>, unknown> {
+	const result = yield* d1(
+		'allowed-packages-grandfather.listExcludingUserCredentials.all',
+		() =>
+			db
+				.prepare(
+					`SELECT e.id AS id, e.name AS name, e.allowed_packages AS allowed_packages
 			 FROM secret_entries e
 			 JOIN secret_buckets b ON b.id = e.bucket_id
 			 WHERE b.user_id = ? AND b.scope = 'user' AND b.binding_key = ''
 			   AND e.id IS NOT NULL
 			   AND COALESCE(e.kind, 'secret') = 'secret'
 			   AND e.allowed_packages != '[]'${andLiveDeletedAtSql('e')}${andLiveDeletedAtSql('b')}`,
-		)
-		.bind(ownerId)
-		.all<{ id: string; name: string; allowed_packages: string }>()
+				)
+				.bind(ownerId)
+				.all<{ id: string; name: string; allowed_packages: string }>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.results ?? [])
 		.map((row) => ({
 			id: row.id,
@@ -122,7 +133,7 @@ async function listExcludingUserCredentials(
 			allowedPackages: parseAllowedPackages(row.allowed_packages),
 		}))
 		.filter((row) => row.allowedPackages.length > 0)
-}
+})
 
 type StaticPackageScan =
 	| {
@@ -141,38 +152,53 @@ type StaticPackageScan =
 	  }
 
 /** Literal user credential names the package's own published source reads. */
-export async function scanPackageUserCredentialNames(input: {
+export const scanPackageUserCredentialNames = Effect.fn(
+	'allowed-packages-grandfather.scanPackageUserCredentialNames',
+)(function* (input: {
 	env: Env
 	savedPackage: SavedPackageRecord
-}): Promise<StaticPackageScan> {
-	let accessKind: AllowedPackagesWouldBlockAccessKind | null
-	let source: Awaited<ReturnType<typeof loadPackageSourceRowForUser>>
-	try {
-		accessKind = await savedPackageImplicitUserSecretReadAccessKind({
-			db: input.env.APP_DB,
-			userId: input.savedPackage.userId,
-			savedPackage: input.savedPackage,
-		})
-		if (!accessKind) return { status: 'unadopted_fork' }
-		source = await loadPackageSourceRowForUser({
-			env: input.env,
-			userId: input.savedPackage.userId,
-			sourceId: input.savedPackage.sourceId,
-		})
-	} catch {
-		// Current publication or adoption is unknown: never grant from a marker.
-		return { status: 'eligibility_unknown' }
-	}
+}): Effect.fn.Return<StaticPackageScan, unknown> {
+	const eligibility = yield* Effect.gen(function* () {
+		const accessKind = yield* legacy(
+			'savedPackageImplicitUserSecretReadAccessKind',
+			() =>
+				savedPackageImplicitUserSecretReadAccessKind({
+					db: input.env.APP_DB,
+					userId: input.savedPackage.userId,
+					savedPackage: input.savedPackage,
+				}),
+		)
+		if (!accessKind) return { status: 'unadopted_fork' as const }
+		const source = yield* legacy('loadPackageSourceRowForUser', () =>
+			loadPackageSourceRowForUser({
+				env: input.env,
+				userId: input.savedPackage.userId,
+				sourceId: input.savedPackage.sourceId,
+			}),
+		)
+
+		return { status: 'eligible' as const, accessKind, source }
+	}).pipe(
+		Effect.catchCauseIf(
+			(cause) => !Cause.hasInterruptsOnly(cause),
+			// Current publication or adoption is unknown: never grant from a marker.
+			() => Effect.succeed({ status: 'eligibility_unknown' as const }),
+		),
+	)
+	if (eligibility.status !== 'eligible') return eligibility
+	const { source, accessKind } = eligibility
 	const publishedCommit = source.published_commit?.trim() || null
 	if (!publishedCommit) return { status: 'unpublished' }
-	const snapshot = await readPublishedSourceSnapshot({
-		env: input.env,
-		sourceId: source.id,
-		publishedCommit,
-	})
+	const snapshot = yield* legacy('readPublishedSourceSnapshot', () =>
+		readPublishedSourceSnapshot({
+			env: input.env,
+			sourceId: source.id,
+			publishedCommit,
+		}),
+	)
 	if (!snapshot) return { status: 'no_snapshot' }
 	const files = packageSourceFiles({ source, files: snapshot.files }).files
-	const scan = await scanPackageCredentials({
+	const scan = yield* scanPackageCredentials({
 		files,
 		slots: readDeclaredCredentialSlots(files['package.json']),
 	})
@@ -183,7 +209,7 @@ export async function scanPackageUserCredentialNames(input: {
 		unparsed: scan.unparsedModules > 0,
 		unresolved: scan.placeholders.computed > 0 || scan.unparsedModules > 0,
 	}
-}
+})
 
 type LogPairRow = {
 	owner_id: string
@@ -196,12 +222,14 @@ type LogPairRow = {
 
 const logPairPackageChunkSize = 90
 
-async function listLogPairsForPackages(input: {
+const listLogPairsForPackages = Effect.fn(
+	'allowed-packages-grandfather.listLogPairsForPackages',
+)(function* (input: {
 	db: D1Database
 	packageIds: ReadonlyArray<string>
 	since: string
 	lastSeenAfter: string | null
-}): Promise<Array<LogPairRow>> {
+}): Effect.fn.Return<Array<LogPairRow>, unknown> {
 	if (input.packageIds.length === 0) return []
 	// D1 allows 100 bound parameters per query; `since` takes one.
 	const rows: Array<LogPairRow> = []
@@ -212,29 +240,35 @@ async function listLogPairsForPackages(input: {
 	) {
 		const chunk = input.packageIds.slice(index, index + logPairPackageChunkSize)
 		const placeholders = chunk.map(() => '?').join(', ')
-		const result = await input.db
-			.prepare(
-				`SELECT w.owner_id AS owner_id, w.credential_id AS credential_id,
+		const result = yield* d1(
+			'allowed-packages-grandfather.listLogPairsForPackages.all',
+			() =>
+				input.db
+					.prepare(
+						`SELECT w.owner_id AS owner_id, w.credential_id AS credential_id,
 					w.package_id AS package_id, MAX(w.access_kind) AS access_kind,
 					MAX(w.last_seen_at) AS last_seen_at, SUM(w.observations) AS observations
 				 FROM credential_allowed_packages_would_block w
 				 WHERE w.day >= ? AND w.package_id IN (${placeholders})
 				 GROUP BY w.owner_id, w.credential_id, w.package_id`,
-			)
-			.bind(input.since, ...chunk)
-			.all<LogPairRow>()
+					)
+					.bind(input.since, ...chunk)
+					.all<LogPairRow>(),
+		).pipe(Effect.mapError(outboundCause))
 		rows.push(...(result.results ?? []))
 	}
 	return rows.filter(
 		(row) => !input.lastSeenAfter || row.last_seen_at > input.lastSeenAfter,
 	)
-}
+})
 
 /**
  * One page of the static join plus log cross-check, and (apply only) the
  * grants. dryRun (default) changes nothing.
  */
-export async function runAllowedPackagesGrandfather(input: {
+export const runAllowedPackagesGrandfather = Effect.fn(
+	'allowed-packages-grandfather.runAllowedPackagesGrandfather',
+)(function* (input: {
 	env: Env
 	audit: OrgAuditWriter | null
 	dryRun?: boolean
@@ -245,7 +279,7 @@ export async function runAllowedPackagesGrandfather(input: {
 	includeLogOnly?: boolean
 	packageIds?: ReadonlyArray<string>
 	ownerUserIds?: ReadonlyArray<string>
-}): Promise<AllowedPackagesGrandfatherResult> {
+}): Effect.fn.Return<AllowedPackagesGrandfatherResult, unknown> {
 	const dryRun = input.dryRun !== false
 	const includeLogOnly = input.includeLogOnly !== false
 	const limit = Math.max(
@@ -259,13 +293,15 @@ export async function runAllowedPackagesGrandfather(input: {
 		values?.length
 			? new Set(values.map((value) => value.trim()).filter(Boolean))
 			: undefined
-	const { packages, nextCursor } = await listCandidatePackages({
-		env: input.env,
-		afterId: input.afterId ?? null,
-		limit,
-		packageIds: toSet(input.packageIds),
-		ownerUserIds: toSet(input.ownerUserIds),
-	})
+	const { packages, nextCursor } = yield* legacy('listCandidatePackages', () =>
+		listCandidatePackages({
+			env: input.env,
+			afterId: input.afterId ?? null,
+			limit,
+			packageIds: toSet(input.packageIds),
+			ownerUserIds: toSet(input.ownerUserIds),
+		}),
+	)
 	const result: AllowedPackagesGrandfatherResult = {
 		dryRun,
 		scannedPackages: packages.length,
@@ -298,16 +334,14 @@ export async function runAllowedPackagesGrandfather(input: {
 
 	const excludingByOwner = new Map<
 		string,
-		Promise<Array<ExcludingCredential>>
+		Effect.Effect<Array<ExcludingCredential>, unknown>
 	>()
-	const excludingFor = (ownerId: string) => {
-		let pending = excludingByOwner.get(ownerId)
-		if (!pending) {
-			pending = listExcludingUserCredentials(input.env.APP_DB, ownerId)
-			excludingByOwner.set(ownerId, pending)
-		}
-		return pending
-	}
+	const excludingFor = (ownerId: string) =>
+		memoizeCredentialEffect(
+			excludingByOwner,
+			ownerId,
+			listExcludingUserCredentials(input.env.APP_DB, ownerId),
+		)
 
 	const byKey = new Map<string, AllowedPackagesGrandfatherPair>()
 	const unresolvedPackages = new Set<string>()
@@ -315,15 +349,15 @@ export async function runAllowedPackagesGrandfather(input: {
 	// so a log marker for one never earns a grant.
 	const ineligiblePackages = new Set<string>()
 	for (const savedPackage of packages) {
-		let scan: StaticPackageScan
-		try {
-			scan = await scanPackageUserCredentialNames({
-				env: input.env,
-				savedPackage,
-			})
-		} catch {
-			scan = { status: 'no_snapshot' }
-		}
+		const scan = yield* scanPackageUserCredentialNames({
+			env: input.env,
+			savedPackage,
+		}).pipe(
+			Effect.catchCauseIf(
+				(cause) => !Cause.hasInterruptsOnly(cause),
+				() => Effect.succeed({ status: 'no_snapshot' as const }),
+			),
+		)
 		if (scan.status !== 'scanned') {
 			if (scan.status === 'unpublished') result.skippedUnpublished += 1
 			if (scan.status === 'unadopted_fork') result.skippedUnadoptedFork += 1
@@ -349,7 +383,7 @@ export async function runAllowedPackagesGrandfather(input: {
 		if (scan.unresolved) unresolvedPackages.add(savedPackage.id)
 		if (scan.names.length === 0) continue
 		const names = new Set(scan.names)
-		for (const credential of await excludingFor(savedPackage.userId)) {
+		for (const credential of yield* excludingFor(savedPackage.userId)) {
 			if (!names.has(credential.name)) continue
 			if (credential.allowedPackages.includes(savedPackage.id)) continue
 			byKey.set(`${credential.id}\0${savedPackage.id}`, {
@@ -367,7 +401,7 @@ export async function runAllowedPackagesGrandfather(input: {
 	}
 	result.unresolvedPackages = unresolvedPackages.size
 
-	const logRows = await listLogPairsForPackages({
+	const logRows = yield* listLogPairsForPackages({
 		db: input.env.APP_DB,
 		packageIds: packages.map((savedPackage) => savedPackage.id),
 		since: input.logSince,
@@ -403,14 +437,14 @@ export async function runAllowedPackagesGrandfather(input: {
 	for (const pair of byKey.values()) {
 		if (pair.source === 'log') {
 			// The marker may predate an allow-list edit; only count live gaps.
-			const excluding = await excludingFor(pair.ownerId)
+			const excluding = yield* excludingFor(pair.ownerId)
 			const credential = excluding.find((row) => row.id === pair.credentialId)
 			if (!credential || credential.allowedPackages.includes(pair.packageId)) {
 				pair.outcome = credential ? 'already_allowed' : 'missing'
 			}
 		}
 		if (!dryRun && pair.outcome === 'would_grant') {
-			pair.outcome = await grantGrandfatheredPackageAccess({
+			pair.outcome = yield* grantGrandfatheredPackageAccess({
 				db: input.env.APP_DB,
 				audit: input.audit,
 				ownerId: pair.ownerId,
@@ -455,4 +489,4 @@ export async function runAllowedPackagesGrandfather(input: {
 	result.packages = packageIds.size
 	result.details = [...byKey.values()]
 	return result
-}
+})

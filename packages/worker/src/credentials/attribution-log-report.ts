@@ -1,3 +1,6 @@
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 /**
  * Read-only counts from the credential attribution log. Ids, kinds and
  * counts only: never credential names or values. Writes nothing.
@@ -33,15 +36,18 @@ export type AttributionLogReport = {
 	packagesTruncated: boolean
 }
 
-export async function readAttributionLogReport(input: {
+export const readAttributionLogReport = Effect.fn(
+	'attribution-log-report.readAttributionLogReport',
+)(function* (input: {
 	db: D1Database
 	days: number
 	packageIds?: ReadonlyArray<string>
 	now?: Date
-}): Promise<AttributionLogReport> {
+}): Effect.fn.Return<AttributionLogReport, unknown> {
 	const days = Math.max(1, Math.min(input.days, attributionLogReportDaysMax))
 	const sinceDay = new Date(
-		(input.now ?? new Date()).getTime() - (days - 1) * 86_400_000,
+		(input.now ?? new Date(yield* Clock.currentTimeMillis)).getTime() -
+			(days - 1) * 86_400_000,
 	)
 		.toISOString()
 		.slice(0, 10)
@@ -51,9 +57,12 @@ export async function readAttributionLogReport(input: {
 		? ` AND (run_package_id IN (${marks}) OR bound_package_id IN (${marks}))`
 		: ''
 	const binds = [sinceDay, ...ids, ...ids]
-	const totals = await input.db
-		.prepare(
-			`SELECT kind, surface, pattern, COUNT(*) AS row_count,
+	const totals = yield* d1(
+		'attribution-log-report.readAttributionLogReport.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT kind, surface, pattern, COUNT(*) AS row_count,
 				SUM(observations) AS observations,
 				COUNT(DISTINCT owner_id) AS owners,
 				COUNT(DISTINCT credential_id) AS credentials
@@ -61,12 +70,16 @@ export async function readAttributionLogReport(input: {
 			 WHERE day >= ?${filter}
 			 GROUP BY kind, surface, pattern
 			 ORDER BY kind, surface, pattern`,
-		)
-		.bind(...binds)
-		.all<Record<string, string | number>>()
-	const packages = await input.db
-		.prepare(
-			`SELECT kind, surface, pattern, run_package_id, bound_package_id,
+				)
+				.bind(...binds)
+				.all<Record<string, string | number>>(),
+	).pipe(Effect.mapError(outboundCause))
+	const packages = yield* d1(
+		'attribution-log-report.readAttributionLogReport.all',
+		() =>
+			input.db
+				.prepare(
+					`SELECT kind, surface, pattern, run_package_id, bound_package_id,
 				changed_intrinsics, SUM(observations) AS observations,
 				COUNT(DISTINCT owner_id) AS owners,
 				COUNT(DISTINCT credential_id) AS credentials,
@@ -77,9 +90,10 @@ export async function readAttributionLogReport(input: {
 			 GROUP BY kind, surface, pattern, run_package_id, bound_package_id, changed_intrinsics
 			 ORDER BY observations DESC, kind, run_package_id, bound_package_id
 			 LIMIT ?`,
-		)
-		.bind(...binds, attributionLogReportRowsMax + 1)
-		.all<Record<string, string | number>>()
+				)
+				.bind(...binds, attributionLogReportRowsMax + 1)
+				.all<Record<string, string | number>>(),
+	).pipe(Effect.mapError(outboundCause))
 	const packageRows = packages.results ?? []
 	return {
 		sinceDay,
@@ -107,4 +121,4 @@ export async function readAttributionLogReport(input: {
 		})),
 		packagesTruncated: packageRows.length > attributionLogReportRowsMax,
 	}
-}
+})

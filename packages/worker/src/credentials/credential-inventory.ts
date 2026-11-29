@@ -1,3 +1,8 @@
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	IllegalStateTransitionError,
 	nextState,
@@ -157,16 +162,24 @@ function placeholders(count: number) {
 	return Array.from({ length: count }, () => '?').join(', ')
 }
 
-async function getRun(db: D1Database, runId: string) {
-	const run = await db
-		.prepare(
-			`SELECT id, status, cursor FROM credential_inventory_runs WHERE id = ?`,
+const getRun = Effect.fn('credential-inventory.getRun')(function* (
+	db: D1Database,
+	runId: string,
+) {
+	const run = yield* d1('credential-inventory.getRun.first', () =>
+		db
+			.prepare(
+				`SELECT id, status, cursor FROM credential_inventory_runs WHERE id = ?`,
+			)
+			.bind(runId)
+			.first<InventoryRunRow>(),
+	).pipe(Effect.mapError(outboundCause))
+	if (!run)
+		return yield* Effect.fail(
+			new Error(`Credential inventory run ${runId} not found.`),
 		)
-		.bind(runId)
-		.first<InventoryRunRow>()
-	if (!run) throw new Error(`Credential inventory run ${runId} not found.`)
 	return run
-}
+})
 
 type SecretRow = {
 	id: string
@@ -179,16 +192,21 @@ type SecretRow = {
  * Live secrets a package's placeholders can fill: the package-scope rows saved for
  * this package (in any org that ran it) and the owner org's org-level row.
  */
-async function loadSecretCandidates(
+const loadSecretCandidates = Effect.fn(
+	'credential-inventory.loadSecretCandidates',
+)(function* (
 	db: D1Database,
 	savedPackage: SavedPackageRecord,
 	names: ReadonlyArray<string>,
 ) {
 	const rows: Array<SecretRow> = []
 	for (const batch of chunk(names)) {
-		const result = await db
-			.prepare(
-				`SELECT e.id AS id, e.name AS name, b.scope AS scope, b.user_id AS user_id
+		const result = yield* d1(
+			'credential-inventory.loadSecretCandidates.all',
+			() =>
+				db
+					.prepare(
+						`SELECT e.id AS id, e.name AS name, b.scope AS scope, b.user_id AS user_id
 				FROM secret_entries e
 				JOIN secret_buckets b ON b.id = e.bucket_id
 				WHERE e.id IS NOT NULL AND e.deleted_at IS NULL AND b.deleted_at IS NULL
@@ -197,32 +215,35 @@ async function loadSecretCandidates(
 						(b.scope = 'user' AND b.binding_key = '' AND b.user_id = ?)
 						OR (b.scope = 'package' AND b.binding_key = ?)
 					)`,
-			)
-			.bind(...batch, savedPackage.userId, savedPackage.id)
-			.all<SecretRow>()
+					)
+					.bind(...batch, savedPackage.userId, savedPackage.id)
+					.all<SecretRow>(),
+		).pipe(Effect.mapError(outboundCause))
 		rows.push(...(result.results ?? []))
 	}
 	return rows
-}
+})
 
-async function loadIntegrationIds(
-	db: D1Database,
-	ownerId: string,
-	names: ReadonlyArray<string>,
-) {
-	const ids = new Map<string, string>()
-	for (const batch of chunk(names)) {
-		const result = await db
-			.prepare(
-				`SELECT id, name FROM user_integrations
+const loadIntegrationIds = Effect.fn('credential-inventory.loadIntegrationIds')(
+	function* (db: D1Database, ownerId: string, names: ReadonlyArray<string>) {
+		const ids = new Map<string, string>()
+		for (const batch of chunk(names)) {
+			const result = yield* d1(
+				'credential-inventory.loadIntegrationIds.all',
+				() =>
+					db
+						.prepare(
+							`SELECT id, name FROM user_integrations
 				WHERE id IS NOT NULL AND deleted_at IS NULL AND user_id = ? AND name IN (${placeholders(batch.length)})`,
-			)
-			.bind(ownerId, ...batch)
-			.all<{ id: string; name: string }>()
-		for (const row of result.results ?? []) ids.set(row.name, row.id)
-	}
-	return ids
-}
+						)
+						.bind(ownerId, ...batch)
+						.all<{ id: string; name: string }>(),
+			).pipe(Effect.mapError(outboundCause))
+			for (const row of result.results ?? []) ids.set(row.name, row.id)
+		}
+		return ids
+	},
+)
 
 /**
  * The rows a secret placeholder resolves to. Lookup order is package scope,
@@ -259,13 +280,15 @@ function secretIdsFor(
 	}
 }
 
-export async function attributePackageCredentials(input: {
+export const attributePackageCredentials = Effect.fn(
+	'credential-inventory.attributePackageCredentials',
+)(function* (input: {
 	db: D1Database
 	savedPackage: SavedPackageRecord
 	files: Record<string, string>
 	slots: Parameters<typeof scanPackageCredentials>[0]['slots']
-}): Promise<InventoryItemResult> {
-	const scan = await scanPackageCredentials({
+}): Effect.fn.Return<InventoryItemResult, unknown> {
+	const scan = yield* scanPackageCredentials({
 		files: input.files,
 		slots: input.slots,
 	})
@@ -280,10 +303,10 @@ export async function attributePackageCredentials(input: {
 		if (slot.kind === 'secret') secretNames.add(slot.name)
 		if (slot.kind === 'oauth') integrationNames.add(slot.name)
 	}
-	const secretRows = await loadSecretCandidates(input.db, input.savedPackage, [
+	const secretRows = yield* loadSecretCandidates(input.db, input.savedPackage, [
 		...secretNames,
 	])
-	const integrationIds = await loadIntegrationIds(input.db, ownerId, [
+	const integrationIds = yield* loadIntegrationIds(input.db, ownerId, [
 		...integrationNames,
 	])
 	const integrationIdsFor = (name: string) => {
@@ -338,53 +361,70 @@ export async function attributePackageCredentials(input: {
 			}
 		}),
 	}
-}
+})
 
-async function scanOnePackage(input: {
-	env: Env
-	baseUrl: string
-	savedPackage: SavedPackageRecord
-}): Promise<{
-	status: InventoryItemStatus
-	result: InventoryItemResult | null
-	error?: string
-}> {
-	try {
-		const loaded = await loadPackageSourceBySourceId({
-			env: input.env,
-			baseUrl: input.baseUrl,
-			userId: input.savedPackage.userId,
-			sourceId: input.savedPackage.sourceId,
-		})
-		if (loaded.source.published_commit == null) {
-			return { status: 'unpublished', result: null }
-		}
-		return {
-			status: 'scanned',
-			result: await attributePackageCredentials({
-				db: input.env.APP_DB,
-				savedPackage: input.savedPackage,
-				files: loaded.files,
-				slots: loaded.manifest.kody?.credentials,
-			}),
-		}
-	} catch (error) {
-		return {
-			status: 'failed',
-			result: null,
-			error: (error instanceof Error ? error.message : String(error)).slice(
-				0,
-				300,
+const scanOnePackage = Effect.fn('credential-inventory.scanOnePackage')(
+	function* (input: {
+		env: Env
+		baseUrl: string
+		savedPackage: SavedPackageRecord
+	}): Effect.fn.Return<
+		{
+			status: InventoryItemStatus
+			result: InventoryItemResult | null
+			error?: string
+		},
+		unknown
+	> {
+		return yield* Effect.gen(function* () {
+			const loaded = yield* legacy('loadPackageSourceBySourceId', () =>
+				loadPackageSourceBySourceId({
+					env: input.env,
+					baseUrl: input.baseUrl,
+					userId: input.savedPackage.userId,
+					sourceId: input.savedPackage.sourceId,
+				}),
+			)
+			if (loaded.source.published_commit == null) {
+				return { status: 'unpublished' as const, result: null }
+			}
+			return {
+				status: 'scanned' as const,
+				result: yield* attributePackageCredentials({
+					db: input.env.APP_DB,
+					savedPackage: input.savedPackage,
+					files: loaded.files,
+					slots: loaded.manifest.kody?.credentials,
+				}),
+			}
+		}).pipe(
+			Effect.catchCauseIf(
+				(cause) => !Cause.hasInterruptsOnly(cause),
+				(cause) =>
+					Effect.sync(() => {
+						const error = Cause.squash(cause)
+
+						return {
+							status: 'failed' as const,
+							result: null,
+							error: (error instanceof Error
+								? error.message
+								: String(error)
+							).slice(0, 300),
+						}
+					}),
 			),
-		}
-	}
-}
+		)
+	},
+)
 
 /**
  * Scans one page of saved packages into a run. Without `runId` it starts a
  * new run; with it, it continues from where the run's last page stopped.
  */
-export async function runCredentialInventoryScanStep(input: {
+export const runCredentialInventoryScanStep = Effect.fn(
+	'credential-inventory.runCredentialInventoryScanStep',
+)(function* (input: {
 	env: Env
 	baseUrl: string
 	initiatedByUserId: string
@@ -396,20 +436,22 @@ export async function runCredentialInventoryScanStep(input: {
 		Math.max(1, input.limit ?? credentialInventoryScanLimitDefault),
 		credentialInventoryScanLimitMax,
 	)
-	const now = new Date().toISOString()
+	const now = new Date(yield* Clock.currentTimeMillis).toISOString()
 	let run: InventoryRunRow
 	if (input.runId) {
-		run = await getRun(db, input.runId)
+		run = yield* getRun(db, input.runId)
 	} else {
 		run = { id: crypto.randomUUID(), status: 'scanning', cursor: null }
-		await db
-			.prepare(
-				`INSERT INTO credential_inventory_runs
+		yield* d1('credential-inventory.runCredentialInventoryScanStep.run', () =>
+			db
+				.prepare(
+					`INSERT INTO credential_inventory_runs
 					(id, initiated_by_user_id, status, cursor, created_at, updated_at)
 				VALUES (?, ?, 'scanning', NULL, ?, ?)`,
-			)
-			.bind(run.id, input.initiatedByUserId, now, now)
-			.run()
+				)
+				.bind(run.id, input.initiatedByUserId, now, now)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
 	}
 	const statuses: Record<InventoryItemStatus, number> = {
 		scanned: 0,
@@ -419,13 +461,15 @@ export async function runCredentialInventoryScanStep(input: {
 	if (run.status === 'complete') {
 		return { runId: run.id, complete: true, page: statuses }
 	}
-	const packages = await listSavedPackagesPage(db, {
-		afterId: run.cursor,
-		limit,
-	})
+	const packages = yield* legacy('listSavedPackagesPage', () =>
+		listSavedPackagesPage(db, {
+			afterId: run.cursor,
+			limit,
+		}),
+	)
 	const statements: Array<D1PreparedStatement> = []
 	for (const savedPackage of packages) {
-		const item = await scanOnePackage({
+		const item = yield* scanOnePackage({
 			env: input.env,
 			baseUrl: input.baseUrl,
 			savedPackage,
@@ -483,9 +527,11 @@ export async function runCredentialInventoryScanStep(input: {
 				run.id,
 			),
 	)
-	await db.batch(statements)
+	yield* d1('credential-inventory.runCredentialInventoryScanStep.batch', () =>
+		db.batch(statements),
+	).pipe(Effect.mapError(outboundCause))
 	return { runId: run.id, complete, page: statuses }
-}
+})
 
 type StoredItem = {
 	packageId: string
@@ -495,18 +541,23 @@ type StoredItem = {
 	error?: string
 }
 
-async function loadRunItems(db: D1Database, runId: string) {
-	const rows = await db
-		.prepare(
-			`SELECT package_id, status, result_json FROM credential_inventory_items
+const loadRunItems = Effect.fn('credential-inventory.loadRunItems')(function* (
+	db: D1Database,
+	runId: string,
+) {
+	const rows = yield* d1('credential-inventory.loadRunItems.all', () =>
+		db
+			.prepare(
+				`SELECT package_id, status, result_json FROM credential_inventory_items
 			WHERE run_id = ? ORDER BY package_id`,
-		)
-		.bind(runId)
-		.all<{
-			package_id: string
-			status: InventoryItemStatus
-			result_json: string
-		}>()
+			)
+			.bind(runId)
+			.all<{
+				package_id: string
+				status: InventoryItemStatus
+				result_json: string
+			}>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (rows.results ?? []).map((row): StoredItem => {
 		const stored = JSON.parse(row.result_json) as unknown
 		return {
@@ -518,7 +569,7 @@ async function loadRunItems(db: D1Database, runId: string) {
 				: {}),
 		}
 	})
-}
+})
 
 function emptyPlacementCounts() {
 	return Object.fromEntries(
@@ -678,17 +729,16 @@ export function summarizeCredentialInventory(
 	return report
 }
 
-export async function getCredentialInventoryReport(
-	db: D1Database,
-	runId: string,
-) {
-	const run = await getRun(db, runId)
+export const getCredentialInventoryReport = Effect.fn(
+	'credential-inventory.getCredentialInventoryReport',
+)(function* (db: D1Database, runId: string) {
+	const run = yield* getRun(db, runId)
 	return {
 		runId: run.id,
 		complete: run.status === 'complete',
-		report: summarizeCredentialInventory(await loadRunItems(db, runId)),
+		report: summarizeCredentialInventory(yield* loadRunItems(db, runId)),
 	}
-}
+})
 
 type CredentialUsage = {
 	table: InventoryCredentialTable
@@ -805,34 +855,38 @@ const credentialTables: Record<InventoryCredentialTable, string> = {
 
 type CredentialRowState = { provider: string | null; injectIsDefault: boolean }
 
-async function loadRowStates(
-	db: D1Database,
-	table: InventoryCredentialTable,
-	ids: ReadonlyArray<string>,
-) {
-	const states = new Map<string, CredentialRowState>()
-	for (const batch of chunk(ids)) {
-		const result = await db
-			.prepare(
-				`SELECT id, provider, json(inject_json) = json(?) AS inject_is_default
+const loadRowStates = Effect.fn('credential-inventory.loadRowStates')(
+	function* (
+		db: D1Database,
+		table: InventoryCredentialTable,
+		ids: ReadonlyArray<string>,
+	) {
+		const states = new Map<string, CredentialRowState>()
+		for (const batch of chunk(ids)) {
+			const result = yield* d1('credential-inventory.loadRowStates.all', () =>
+				db
+					.prepare(
+						`SELECT id, provider, json(inject_json) = json(?) AS inject_is_default
 				FROM ${credentialTables[table]}
 				WHERE deleted_at IS NULL AND id IN (${placeholders(batch.length)})`,
-			)
-			.bind(JSON.stringify(defaultCredentialInject), ...batch)
-			.all<{
-				id: string
-				provider: string | null
-				inject_is_default: number
-			}>()
-		for (const row of result.results ?? []) {
-			states.set(row.id, {
-				provider: row.provider,
-				injectIsDefault: row.inject_is_default === 1,
-			})
+					)
+					.bind(JSON.stringify(defaultCredentialInject), ...batch)
+					.all<{
+						id: string
+						provider: string | null
+						inject_is_default: number
+					}>(),
+			).pipe(Effect.mapError(outboundCause))
+			for (const row of result.results ?? []) {
+				states.set(row.id, {
+					provider: row.provider,
+					injectIsDefault: row.inject_is_default === 1,
+				})
+			}
 		}
-	}
-	return states
-}
+		return states
+	},
+)
 
 export type CredentialBackfillCounts = {
 	/** Packages the run could not scan; an apply refuses while any remain. */
@@ -866,20 +920,24 @@ export type CredentialBackfillCounts = {
  * packages. Each write re-checks that the column is still unset, so a value
  * set by anyone since the scan is never overwritten.
  */
-export async function runCredentialBackfill(input: {
+export const runCredentialBackfill = Effect.fn(
+	'credential-inventory.runCredentialBackfill',
+)(function* (input: {
 	env: Env
 	runId: string
 	dryRun: boolean
 	acknowledgedFailedPackageIds?: ReadonlyArray<string>
 }) {
 	const db = input.env.APP_DB
-	const run = await getRun(db, input.runId)
+	const run = yield* getRun(db, input.runId)
 	if (run.status !== 'complete') {
-		throw new Error(
-			`Credential inventory run ${run.id} is still scanning; finish the scan before the backfill.`,
+		return yield* Effect.fail(
+			new Error(
+				`Credential inventory run ${run.id} is still scanning; finish the scan before the backfill.`,
+			),
 		)
 	}
-	const items = await loadRunItems(db, run.id)
+	const items = yield* loadRunItems(db, run.id)
 	const failedIds = new Set(
 		items
 			.filter((item) => item.status === 'failed')
@@ -891,8 +949,10 @@ export async function runCredentialBackfill(input: {
 		acknowledged.size === failedIds.size &&
 		[...failedIds].every((id) => acknowledged.has(id))
 	if (!input.dryRun && failedPackages > 0 && !acknowledgesExactly) {
-		throw new Error(
-			`Credential inventory run ${run.id} failed to scan ${failedPackages} package(s); fix them and scan again, or pass their ids in acknowledgedFailedPackageIds, before applying the backfill.`,
+		return yield* Effect.fail(
+			new Error(
+				`Credential inventory run ${run.id} failed to scan ${failedPackages} package(s); fix them and scan again, or pass their ids in acknowledgedFailedPackageIds, before applying the backfill.`,
+			),
 		)
 	}
 	const usage = collectUsage(items)
@@ -917,7 +977,7 @@ export async function runCredentialBackfill(input: {
 		const ids = [...usage]
 			.filter(([, entry]) => entry.table === table)
 			.map(([id]) => id)
-		const states = await loadRowStates(db, table, ids)
+		const states = yield* loadRowStates(db, table, ids)
 		for (const id of ids) {
 			const state = states.get(id)
 			if (!state) {
@@ -971,17 +1031,22 @@ export async function runCredentialBackfill(input: {
 	let writtenRows = 0
 	if (!input.dryRun) {
 		for (const batch of chunk(statements)) {
-			const results = await db.batch(batch)
+			const results = yield* d1(
+				'credential-inventory.runCredentialBackfill.batch',
+				() => db.batch(batch),
+			).pipe(Effect.mapError(outboundCause))
 			for (const result of results) writtenRows += result.meta?.changes ?? 0
 		}
-		const now = new Date().toISOString()
-		await db
-			.prepare(
-				`UPDATE credential_inventory_runs SET backfilled_at = ?, updated_at = ?
+		const now = new Date(yield* Clock.currentTimeMillis).toISOString()
+		yield* d1('credential-inventory.runCredentialBackfill.run', () =>
+			db
+				.prepare(
+					`UPDATE credential_inventory_runs SET backfilled_at = ?, updated_at = ?
 				WHERE id = ?`,
-			)
-			.bind(now, now, run.id)
-			.run()
+				)
+				.bind(now, now, run.id)
+				.run(),
+		).pipe(Effect.mapError(outboundCause))
 	}
 	return { runId: run.id, dryRun: input.dryRun, counts, writtenRows }
-}
+})

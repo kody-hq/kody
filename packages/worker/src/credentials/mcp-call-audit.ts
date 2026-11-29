@@ -1,3 +1,4 @@
+// effect-edge: Cloudflare waitUntil schedules the audit write
 /**
  * One `org_audit_events` row per MCP tool invocation, action `mcp.call`.
  *
@@ -7,6 +8,10 @@
  * values, or error messages: those are caller data and would make every
  * tool call a place to leak credentials into the audit log.
  */
+import * as Effect from 'effect/Effect'
+import * as Result from 'effect/Result'
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import { waitUntil } from 'cloudflare:workers'
 import type { OwnerId } from '@kody-internal/shared/owner-person-ids.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
@@ -135,32 +140,51 @@ export function scheduleMcpCallAudit(input: {
 			? {}
 			: { errorClass: storedErrorClass(outcome.errorClass) }),
 	}
-	try {
-		waitUntil(
-			(async () => {
-				if (!db) throw new Error('AUDIT_DB binding is not configured.')
-				await logOrgAuditEvent({
-					db,
-					...event,
-					actorUserId: request?.actor?.userId ?? null,
-					actorUsername: request?.actor?.username ?? null,
-					credentialKind: request?.credential.kind ?? null,
-					credentialId: request?.credential.id ?? null,
-					details,
-				})
-			})().catch((error: unknown) => {
-				reportOrgAuditWriteFailure(
-					'Failed to record MCP tool call audit event:',
-					event,
-					error,
+	{
+		const attempt1 = Result.try({
+			try: () => {
+				waitUntil(
+					runEdge(
+						Effect.fn('mcp-call-audit.scheduleMcpCallAudit')(function* () {
+							if (!db)
+								return yield* Effect.fail(
+									new Error('AUDIT_DB binding is not configured.'),
+								)
+							yield* legacy('logOrgAuditEvent', () =>
+								logOrgAuditEvent({
+									db,
+									...event,
+									actorUserId: request?.actor?.userId ?? null,
+									actorUsername: request?.actor?.username ?? null,
+									credentialKind: request?.credential.kind ?? null,
+									credentialId: request?.credential.id ?? null,
+									details,
+								}),
+							)
+						})().pipe(
+							Effect.catch((error) =>
+								Effect.sync(() => {
+									reportOrgAuditWriteFailure(
+										'Failed to record MCP tool call audit event:',
+										event,
+										error,
+									)
+								}),
+							),
+						),
+					),
 				)
-			}),
-		)
-	} catch (error) {
-		reportOrgAuditWriteFailure(
-			'Failed to record MCP tool call audit event:',
-			event,
-			error,
-		)
+			},
+			catch: (error) => error,
+		})
+		if (Result.isFailure(attempt1)) {
+			const error = attempt1.failure
+
+			reportOrgAuditWriteFailure(
+				'Failed to record MCP tool call audit event:',
+				event,
+				error,
+			)
+		}
 	}
 }

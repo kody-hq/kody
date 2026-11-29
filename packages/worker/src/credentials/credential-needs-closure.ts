@@ -4,6 +4,9 @@
  * closures of the packages it statically imports, then stores it keyed by
  * source and published commit.
  */
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
 import * as Sentry from '@sentry/cloudflare'
 import { parseAuthoredPackageJson } from '#worker/package-registry/manifest.ts'
 import type { AuthoredPackageJson } from '#worker/package-registry/types.ts'
@@ -79,7 +82,9 @@ export function packageSourceFiles(input: {
  * needs and its imports' current closures, which picks up needs a dependency
  * declared after this package last published.
  */
-export async function loadPublishedCredentialNeeds(input: {
+export const loadPublishedCredentialNeeds = Effect.fn(
+	'credential-needs-closure.loadPublishedCredentialNeeds',
+)(function* (input: {
 	env: Env
 	userId: string
 	sourceId: string
@@ -94,13 +99,15 @@ export async function loadPublishedCredentialNeeds(input: {
 	fresh?: boolean
 	supplierSemanticsEnabled?: boolean
 	request?: object | null
-}): Promise<Array<CredentialNeed>> {
+}): Effect.fn.Return<Array<CredentialNeed>, unknown> {
 	const visiting = input.visiting ?? new Set<string>()
 	if (visiting.has(input.sourceId)) return []
 	const source =
 		input.source !== undefined
 			? input.source
-			: await getEntitySourceById(input.env.APP_DB, input.sourceId)
+			: yield* legacy('getEntitySourceById', () =>
+					getEntitySourceById(input.env.APP_DB, input.sourceId),
+				)
 	if (
 		!source ||
 		source.id !== input.sourceId ||
@@ -111,39 +118,46 @@ export async function loadPublishedCredentialNeeds(input: {
 	}
 	const supplierSemanticsEnabled =
 		input.supplierSemanticsEnabled ??
-		(await isPackageCredentialSuppliersEnabled({
+		(yield* isPackageCredentialSuppliersEnabled({
 			db: input.env.APP_DB,
 			orgId: input.userId,
 			request: input.request,
 		}))
+	const publishedCommit = source.published_commit
 	const stored = input.fresh
 		? null
 		: readStoredCredentialNeeds(
-				await readPublishedCredentialNeeds({
-					env: input.env,
-					sourceId: source.id,
-					publishedCommit: source.published_commit,
-				}),
+				yield* legacy('readPublishedCredentialNeeds', () =>
+					readPublishedCredentialNeeds({
+						env: input.env,
+						sourceId: source.id,
+						publishedCommit,
+					}),
+				),
 				{ supplierSemanticsEnabled },
 			)
 	if (stored) return stored
-	const { manifest } = await loadPublishedEntityManifest({
-		env: input.env,
-		userId: input.userId,
-		sourceId: source.id,
-		source,
-	})
-	const snapshot = await readPublishedSourceSnapshot({
-		env: input.env,
-		sourceId: source.id,
-		publishedCommit: source.published_commit,
-	})
+	const { manifest } = yield* legacy('loadPublishedEntityManifest', () =>
+		loadPublishedEntityManifest({
+			env: input.env,
+			userId: input.userId,
+			sourceId: source.id,
+			source,
+		}),
+	)
+	const snapshot = yield* legacy('readPublishedSourceSnapshot', () =>
+		readPublishedSourceSnapshot({
+			env: input.env,
+			sourceId: source.id,
+			publishedCommit: source.published_commit,
+		}),
+	)
 	if (!snapshot) {
 		return ownCredentialNeeds(manifest.kody.credentials, {
 			supplierSemanticsEnabled,
 		})
 	}
-	const { needs } = await computeCredentialNeedsClosure({
+	const { needs } = yield* computeCredentialNeedsClosure({
 		env: input.env,
 		userId: input.userId,
 		manifest,
@@ -153,7 +167,7 @@ export async function loadPublishedCredentialNeeds(input: {
 		request: input.request,
 	})
 	return needs
-}
+})
 
 /**
  * Each statically imported package's current closure, which is what the
@@ -166,7 +180,9 @@ export async function loadPublishedCredentialNeeds(input: {
  * `getEntitySourceById` used to defeat the microtask batcher and leave an N+1
  * on KodyFetchGateway credential-need checks.
  */
-async function loadDependencyCredentialNeeds(input: {
+const loadDependencyCredentialNeeds = Effect.fn(
+	'credential-needs-closure.loadDependencyCredentialNeeds',
+)(function* (input: {
 	env: Env
 	userId: string
 	manifest: AuthoredPackageJson
@@ -174,24 +190,31 @@ async function loadDependencyCredentialNeeds(input: {
 	visiting: ReadonlySet<string>
 	supplierSemanticsEnabled: boolean
 	request?: object | null
-}): Promise<Array<DependencyCredentialNeeds>> {
+}): Effect.fn.Return<Array<DependencyCredentialNeeds>, unknown> {
 	const names = [
 		...new Set(
-			(await collectStaticKodyPackageImportsFromFiles(input.files))
+			(yield* legacy('collectStaticKodyPackageImportsFromFiles', () =>
+				collectStaticKodyPackageImportsFromFiles(input.files),
+			))
 				.map((imported) => imported.packageName)
 				.filter((name) => name !== input.manifest.name),
 		),
 	].sort()
-	const resolutions = await Promise.all(
-		names.map(async (packageName) => {
-			const resolution = await resolveSavedPackageImport({
-				db: input.env.APP_DB,
-				userId: input.userId,
-				specifier: { packageName, exportName: '.' },
-			})
-			if (!resolution) return null
-			return { packageName, resolution }
-		}),
+	const resolutions = yield* Effect.forEach(
+		names,
+		(packageName) =>
+			Effect.gen(function* () {
+				const resolution = yield* legacy('resolveSavedPackageImport', () =>
+					resolveSavedPackageImport({
+						db: input.env.APP_DB,
+						userId: input.userId,
+						specifier: { packageName, exportName: '.' },
+					}),
+				)
+				if (!resolution) return null
+				return { packageName, resolution }
+			}),
+		{ concurrency: 'unbounded' },
 	)
 	const found = resolutions.filter(
 		(entry): entry is NonNullable<typeof entry> => entry !== null,
@@ -201,30 +224,37 @@ async function loadDependencyCredentialNeeds(input: {
 	const [singleId] = sourceIds
 	const sourceRows =
 		sourceIds.length === 1 && singleId
-			? await getEntitySourceById(input.env.APP_DB, singleId).then((row) =>
-					row ? [row] : [],
+			? yield* legacy('getEntitySourceById', () =>
+					getEntitySourceById(input.env.APP_DB, singleId),
+				).pipe(Effect.map((row) => (row ? [row] : [])))
+			: yield* legacy('listEntitySourcesByIds', () =>
+					listEntitySourcesByIds(input.env.APP_DB, sourceIds),
 				)
-			: await listEntitySourcesByIds(input.env.APP_DB, sourceIds)
 	const sourcesById = new Map(sourceRows.map((row) => [row.id, row]))
-	const dependencies = await Promise.all(
-		found.map(async ({ packageName, resolution }) => {
-			const needs = await loadPublishedCredentialNeeds({
-				env: input.env,
-				userId: resolution.row.userId,
-				sourceId: resolution.row.sourceId,
-				source: sourcesById.get(resolution.row.sourceId) ?? null,
-				visiting: input.visiting,
-				supplierSemanticsEnabled: input.supplierSemanticsEnabled,
-				request: input.request,
-			})
-			return { packageName, needs }
-		}),
+	const dependencies = yield* Effect.forEach(
+		found,
+		({ packageName, resolution }) =>
+			Effect.gen(function* () {
+				const needs = yield* loadPublishedCredentialNeeds({
+					env: input.env,
+					userId: resolution.row.userId,
+					sourceId: resolution.row.sourceId,
+					source: sourcesById.get(resolution.row.sourceId) ?? null,
+					visiting: input.visiting,
+					supplierSemanticsEnabled: input.supplierSemanticsEnabled,
+					request: input.request,
+				})
+				return { packageName, needs }
+			}),
+		{ concurrency: 'unbounded' },
 	)
 	return dependencies
-}
+})
 
 /** `files` are relative to the package's source root. */
-export async function computeCredentialNeedsClosure(input: {
+export const computeCredentialNeedsClosure = Effect.fn(
+	'credential-needs-closure.computeCredentialNeedsClosure',
+)(function* (input: {
 	env: Env
 	userId: string
 	manifest: AuthoredPackageJson
@@ -235,7 +265,7 @@ export async function computeCredentialNeedsClosure(input: {
 }) {
 	const supplierSemanticsEnabled =
 		input.supplierSemanticsEnabled ??
-		(await isPackageCredentialSuppliersEnabled({
+		(yield* isPackageCredentialSuppliersEnabled({
 			db: input.env.APP_DB,
 			orgId: input.userId,
 			request: input.request,
@@ -244,7 +274,7 @@ export async function computeCredentialNeedsClosure(input: {
 		own: ownCredentialNeeds(input.manifest.kody.credentials, {
 			supplierSemanticsEnabled,
 		}),
-		dependencies: await loadDependencyCredentialNeeds({
+		dependencies: yield* loadDependencyCredentialNeeds({
 			...input,
 			visiting: input.visiting ?? new Set(),
 			supplierSemanticsEnabled,
@@ -271,46 +301,66 @@ export async function computeCredentialNeedsClosure(input: {
 		...merged,
 		conflicts: [...merged.conflicts, ...visitorNeedConflicts],
 	}
-}
+})
 
 /**
  * Stores the closure for one package publish. Best effort: a publish whose
  * closure was not stored is computed from its source when read, so a failure
  * here never fails the publish. Conflicts were refused by checks.
  */
-export async function storePublishedCredentialNeeds(input: {
+export const storePublishedCredentialNeeds = Effect.fn(
+	'credential-needs-closure.storePublishedCredentialNeeds',
+)(function* (input: {
 	env: Env
 	source: EntitySourceRow
 	publishedCommit: string
 	files: Record<string, string>
 }) {
 	if (input.source.entity_kind !== 'package') return
-	try {
-		const { files, manifestContent } = packageSourceFiles(input)
-		if (typeof manifestContent !== 'string') return
-		const { needs } = await computeCredentialNeedsClosure({
-			env: input.env,
-			userId: input.source.user_id,
-			manifest: parseAuthoredPackageJson({
-				content: manifestContent,
-				mode: 'published',
-			}),
-			files,
-			visiting: new Set([input.source.id]),
-		})
-		await writePublishedCredentialNeeds({
-			env: input.env,
-			sourceId: input.source.id,
-			publishedCommit: input.publishedCommit,
-			needs,
-		})
-	} catch (error) {
-		Sentry.captureException(error, {
-			tags: { scope: 'repo.publish.store-credential-needs' },
-			extra: {
-				sourceId: input.source.id,
-				publishedCommit: input.publishedCommit,
-			},
-		})
+	{
+		const completion1 = yield* Effect.gen(function* () {
+			const { files, manifestContent } = packageSourceFiles(input)
+			if (typeof manifestContent !== 'string')
+				return { kind: 'return' as const, value: undefined }
+			const { needs } = yield* computeCredentialNeedsClosure({
+				env: input.env,
+				userId: input.source.user_id,
+				manifest: parseAuthoredPackageJson({
+					content: manifestContent,
+					mode: 'published',
+				}),
+				files,
+				visiting: new Set([input.source.id]),
+			})
+			yield* legacy('writePublishedCredentialNeeds', () =>
+				writePublishedCredentialNeeds({
+					env: input.env,
+					sourceId: input.source.id,
+					publishedCommit: input.publishedCommit,
+					needs,
+				}),
+			)
+
+			return { kind: 'fallthrough' as const }
+		}).pipe(
+			Effect.catchCauseIf(
+				(cause) => !Cause.hasInterruptsOnly(cause),
+				(cause) =>
+					Effect.sync(() => {
+						const error = Cause.squash(cause)
+
+						Sentry.captureException(error, {
+							tags: { scope: 'repo.publish.store-credential-needs' },
+							extra: {
+								sourceId: input.source.id,
+								publishedCommit: input.publishedCommit,
+							},
+						})
+
+						return { kind: 'fallthrough' as const }
+					}),
+			),
+		)
+		if (completion1.kind === 'return') return completion1.value
 	}
-}
+})

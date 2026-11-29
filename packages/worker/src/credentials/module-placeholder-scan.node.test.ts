@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { expect, test } from 'vitest'
 import {
 	forEachScannableModule,
@@ -8,17 +9,20 @@ import {
 
 test('forEachScannableModule finishes each async visit before the next module and before resolving', async () => {
 	const events: Array<string> = []
-	await forEachScannableModule(
-		{
-			'src/a.ts': 'export const a = 1\n',
-			'src/b.ts': 'export const b = 2\n',
-		},
-		async (path) => {
-			events.push(`start ${path}`)
-			await new Promise((resolve) => setTimeout(resolve, 1))
-			events.push(`end ${path}`)
-		},
-		{ sorted: true },
+	await Effect.runPromise(
+		forEachScannableModule(
+			{
+				'src/a.ts': 'export const a = 1\n',
+				'src/b.ts': 'export const b = 2\n',
+			},
+			(path) =>
+				Effect.gen(function* () {
+					events.push(`start ${path}`)
+					yield* Effect.sleep('1 millis')
+					events.push(`end ${path}`)
+				}),
+			{ sorted: true },
+		),
 	)
 	expect(events).toEqual([
 		'start src/a.ts',
@@ -39,17 +43,20 @@ function threeModules() {
 test('shareModulePasses gives every scan the same parse of each module', async () => {
 	const files = threeModules()
 	const seen: Array<{ scan: string; path: string; parsed: unknown }> = []
-	const scan = (name: string) => async () => {
-		await forEachScannableModule(files, (path, parsed) => {
-			seen.push({ scan: name, path, parsed })
+	const scan = (name: string) => () =>
+		Effect.gen(function* () {
+			yield* forEachScannableModule(files, (path, parsed) => {
+				seen.push({ scan: name, path, parsed })
+			})
+			return name
 		})
-		return name
-	}
-	const results = await shareModulePasses(files, [
-		scan('first'),
-		// A scan that itself runs scans joins the same walk.
-		async () => await shareModulePasses(files, [scan('second'), scan('third')]),
-	])
+	const results = await Effect.runPromise(
+		shareModulePasses(files, [
+			scan('first'),
+			// A scan that itself runs scans joins the same walk.
+			() => shareModulePasses(files, [scan('second'), scan('third')]),
+		]),
+	)
 
 	expect(results).toEqual(['first', ['second', 'third']])
 	expect(seen.map(({ scan, path }) => `${path} ${scan}`)).toEqual([
@@ -73,26 +80,30 @@ test('shareModulePasses gives every scan the same parse of each module', async (
 test('shareModulePasses lets a scan walk again after the shared walk', async () => {
 	const files = threeModules()
 	const walks: Array<string> = []
-	const [twice, once] = await shareModulePasses(files, [
-		async () => {
-			let visits = 0
-			await forEachScannableModule(files, () => {
-				visits += 1
-			})
-			walks.push('first walk done')
-			await forEachScannableModule(files, () => {
-				visits += 1
-			})
-			return visits
-		},
-		async () => {
-			let visits = 0
-			await forEachScannableModule(files, () => {
-				visits += 1
-			})
-			return visits
-		},
-	])
+	const [twice, once] = await Effect.runPromise(
+		shareModulePasses(files, [
+			() =>
+				Effect.gen(function* () {
+					let visits = 0
+					yield* forEachScannableModule(files, () => {
+						visits += 1
+					})
+					walks.push('first walk done')
+					yield* forEachScannableModule(files, () => {
+						visits += 1
+					})
+					return visits
+				}),
+			() =>
+				Effect.gen(function* () {
+					let visits = 0
+					yield* forEachScannableModule(files, () => {
+						visits += 1
+					})
+					return visits
+				}),
+		]),
+	)
 
 	expect(twice).toBe(6)
 	expect(once).toBe(3)
@@ -103,32 +114,36 @@ test('shareModulePasses fails only the scan whose visitor throws, and ends the p
 	const files = threeModules()
 	const visited: Array<string> = []
 	await expect(
-		shareModulePasses(files, [
-			async () => {
-				await forEachScannableModule(files, (path) => {
-					if (path === 'src/b.ts') throw new Error('visitor failed')
-				})
-			},
-			async () => {
-				await forEachScannableModule(files, (path) => {
-					visited.push(path)
-				})
-			},
-		]),
+		Effect.runPromise(
+			shareModulePasses(files, [
+				() =>
+					forEachScannableModule(files, (path) => {
+						if (path === 'src/b.ts') throw new Error('visitor failed')
+					}),
+				() =>
+					forEachScannableModule(files, (path) => {
+						visited.push(path)
+					}),
+			]),
+		),
 	).rejects.toThrow('visitor failed')
 	expect(visited).toEqual(['src/a.ts', 'src/b.ts', 'src/c.ts'])
 
 	// The pass is gone: a later walk of the same map runs on its own.
 	const later: Array<string> = []
-	await forEachScannableModule(files, (path) => {
-		later.push(path)
-	})
+	await Effect.runPromise(
+		forEachScannableModule(files, (path) => {
+			later.push(path)
+		}),
+	)
 	expect(later).toEqual(['src/c.ts', 'src/a.ts', 'src/b.ts'])
 })
 
 test('scannableModuleIndex stops at the syntax node limit and names what it read', async () => {
 	const files = threeModules()
-	const index = await scannableModuleIndex(files, { maxAstNodes: 10_000 })
+	const index = await Effect.runPromise(
+		scannableModuleIndex(files, { maxAstNodes: 10_000 }),
+	)
 	expect(index.moduleAstNodes.map((module) => module.path).sort()).toEqual([
 		'src/a.ts',
 		'src/b.ts',
@@ -136,9 +151,9 @@ test('scannableModuleIndex stops at the syntax node limit and names what it read
 	])
 	expect(index.moduleAstNodes.every((module) => module.astNodes > 0)).toBe(true)
 
-	const error = await scannableModuleIndex(files, { maxAstNodes: 1 }).catch(
-		(caught: unknown) => caught,
-	)
+	const error = await Effect.runPromise(
+		scannableModuleIndex(files, { maxAstNodes: 1 }),
+	).catch((caught: unknown) => caught)
 	expect(error).toBeInstanceOf(ScannableModuleAstLimitError)
 	const limit = error as ScannableModuleAstLimitError
 	expect(limit.maxAstNodes).toBe(1)

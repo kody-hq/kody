@@ -4,6 +4,11 @@
  * value contains `/`, `?`, or `#`. Never returns secret values. Does not email
  * or notify owners.
  */
+import * as Cause from 'effect/Cause'
+import * as Clock from 'effect/Clock'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import {
 	ownerIdFromStored,
 	type OwnerId,
@@ -63,30 +68,35 @@ type InventoryItemRow = {
 	result: InventoryItemResult | null
 }
 
-async function loadScannedItemsWithOwners(db: D1Database, runId: string) {
-	const rows = await db
-		.prepare(
-			`SELECT package_id, user_id, status, result_json FROM credential_inventory_items
+const loadScannedItemsWithOwners = Effect.fn(
+	'credential-path-segment-impact.loadScannedItemsWithOwners',
+)(function* (db: D1Database, runId: string) {
+	const rows = yield* d1(
+		'credential-path-segment-impact.loadScannedItemsWithOwners.all',
+		() =>
+			db
+				.prepare(
+					`SELECT package_id, user_id, status, result_json FROM credential_inventory_items
 			WHERE run_id = ? AND status = 'scanned' ORDER BY package_id`,
-		)
-		.bind(runId)
-		.all<{
-			package_id: string
-			user_id: string
-			status: string
-			result_json: string
-		}>()
+				)
+				.bind(runId)
+				.all<{
+					package_id: string
+					user_id: string
+					status: string
+					result_json: string
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (rows.results ?? []).map((row): InventoryItemRow => ({
 		packageId: row.package_id,
 		ownerId: row.user_id as OwnerId,
 		result: JSON.parse(row.result_json) as InventoryItemResult,
 	}))
-}
+})
 
-async function loadPackageIdentity(
-	db: D1Database,
-	packageIds: ReadonlyArray<string>,
-) {
+const loadPackageIdentity = Effect.fn(
+	'credential-path-segment-impact.loadPackageIdentity',
+)(function* (db: D1Database, packageIds: ReadonlyArray<string>) {
 	const byId = new Map<
 		string,
 		{ name: string | null; kodyId: string | null; ownerId: OwnerId }
@@ -96,18 +106,22 @@ async function loadPackageIdentity(
 	for (let offset = 0; offset < packageIds.length; offset += chunkSize) {
 		const chunk = packageIds.slice(offset, offset + chunkSize)
 		const placeholders = chunk.map(() => '?').join(', ')
-		const rows = await db
-			.prepare(
-				`SELECT id, user_id, name, kody_id FROM saved_packages
+		const rows = yield* d1(
+			'credential-path-segment-impact.loadPackageIdentity.all',
+			() =>
+				db
+					.prepare(
+						`SELECT id, user_id, name, kody_id FROM saved_packages
 				WHERE id IN (${placeholders})${andLiveDeletedAtSql()}`,
-			)
-			.bind(...chunk)
-			.all<{
-				id: string
-				user_id: string
-				name: string | null
-				kody_id: string | null
-			}>()
+					)
+					.bind(...chunk)
+					.all<{
+						id: string
+						user_id: string
+						name: string | null
+						kody_id: string | null
+					}>(),
+		).pipe(Effect.mapError(outboundCause))
 		for (const row of rows.results ?? []) {
 			byId.set(row.id, {
 				name: row.name,
@@ -117,45 +131,55 @@ async function loadPackageIdentity(
 		}
 	}
 	return byId
-}
+})
 
-async function loadOwnerHandles(
-	db: D1Database,
-	ownerIds: ReadonlyArray<OwnerId>,
-) {
+const loadOwnerHandles = Effect.fn(
+	'credential-path-segment-impact.loadOwnerHandles',
+)(function* (db: D1Database, ownerIds: ReadonlyArray<OwnerId>) {
 	const byId = new Map<OwnerId, string | null>()
 	if (ownerIds.length === 0) return byId
 	const chunkSize = 50
 	for (let offset = 0; offset < ownerIds.length; offset += chunkSize) {
 		const chunk = ownerIds.slice(offset, offset + chunkSize)
 		const placeholders = chunk.map(() => '?').join(', ')
-		const rows = await db
-			.prepare(
-				`SELECT u.stable_user_id AS stable_user_id, u.username AS username
+		const rows = yield* d1(
+			'credential-path-segment-impact.loadOwnerHandles.all',
+			() =>
+				db
+					.prepare(
+						`SELECT u.stable_user_id AS stable_user_id, u.username AS username
 				FROM users u
 				WHERE u.stable_user_id IN (${placeholders})${andLiveDeletedAtSql('u')}`,
-			)
-			.bind(...chunk)
-			.all<{ stable_user_id: string; username: string | null }>()
+					)
+					.bind(...chunk)
+					.all<{ stable_user_id: string; username: string | null }>(),
+		).pipe(Effect.mapError(outboundCause))
 		for (const row of rows.results ?? []) {
 			byId.set(row.stable_user_id as OwnerId, row.username)
 		}
 	}
 	return byId
-}
+})
 
 /**
  * Resolve a Key by id from any live bucket (publisher user-scope or any org's
  * package-scope binding). Inventory path refs can name non-publisher Keys.
  */
-async function loadCredentialByIdForImpact(
+const loadCredentialByIdForImpact = Effect.fn(
+	'credential-path-segment-impact.loadCredentialByIdForImpact',
+)(function* (
 	db: D1Database,
 	credentialId: string,
-	now = new Date().toISOString(),
-): Promise<ImpactCredentialRow | null> {
-	const row = await db
-		.prepare(
-			`SELECT e.id AS id, e.name AS name, e.encrypted_value AS encrypted_value,
+	now?: string,
+): Effect.fn.Return<ImpactCredentialRow | null, unknown> {
+	now ??= new Date(yield* Clock.currentTimeMillis).toISOString()
+
+	const row = yield* d1(
+		'credential-path-segment-impact.loadCredentialByIdForImpact.first',
+		() =>
+			db
+				.prepare(
+					`SELECT e.id AS id, e.name AS name, e.encrypted_value AS encrypted_value,
 				b.user_id AS user_id
 			FROM secret_entries e
 			JOIN secret_buckets b ON b.id = e.bucket_id
@@ -168,14 +192,15 @@ async function loadCredentialByIdForImpact(
 				AND (e.expires_at IS NULL OR e.expires_at > ?)
 				AND (b.expires_at IS NULL OR b.expires_at > ?)
 			LIMIT 1`,
-		)
-		.bind(credentialId, now, now)
-		.first<{
-			id: string
-			name: string
-			encrypted_value: string
-			user_id: string
-		}>()
+				)
+				.bind(credentialId, now, now)
+				.first<{
+					id: string
+					name: string
+					encrypted_value: string
+					user_id: string
+				}>(),
+	).pipe(Effect.mapError(outboundCause))
 	if (!row) return null
 	return {
 		id: row.id,
@@ -183,26 +208,30 @@ async function loadCredentialByIdForImpact(
 		encrypted_value: row.encrypted_value,
 		ownerId: ownerIdFromStored(row.user_id),
 	}
-}
+})
 
 /**
  * From a complete credential inventory run, count packages whose path fill
  * would encode `/`, `?`, or `#` from a stored Key value.
  */
-export async function analyzeCredentialPathSegmentImpact(input: {
+export const analyzeCredentialPathSegmentImpact = Effect.fn(
+	'credential-path-segment-impact.analyzeCredentialPathSegmentImpact',
+)(function* (input: {
 	env: Pick<Env, 'APP_DB' | 'SECRET_STORE_KEY'>
 	runId: string
-}): Promise<PathSegmentImpactReport> {
-	const { report, complete } = await getCredentialInventoryReport(
+}): Effect.fn.Return<PathSegmentImpactReport, unknown> {
+	const { report, complete } = yield* getCredentialInventoryReport(
 		input.env.APP_DB,
 		input.runId,
 	)
 	if (!complete) {
-		throw new Error(
-			'Credential inventory run is not complete. Finish adminCredentialInventoryScan first.',
+		return yield* Effect.fail(
+			new Error(
+				'Credential inventory run is not complete. Finish adminCredentialInventoryScan first.',
+			),
 		)
 	}
-	const items = await loadScannedItemsWithOwners(input.env.APP_DB, input.runId)
+	const items = yield* loadScannedItemsWithOwners(input.env.APP_DB, input.runId)
 	const pathReferences = report.references.byPlacement.path
 	const packagesWithPath = new Set<string>()
 	/** packageId → Map<credentialId, name> for secrets that encode routing chars. */
@@ -220,7 +249,7 @@ export async function analyzeCredentialPathSegmentImpact(input: {
 			for (const credentialId of reference.credentialIds) {
 				let credentialName = routingNameByCredential.get(credentialId)
 				if (credentialName === undefined) {
-					const entry = await loadCredentialByIdForImpact(
+					const entry = yield* loadCredentialByIdForImpact(
 						input.env.APP_DB,
 						credentialId,
 					)
@@ -230,21 +259,31 @@ export async function analyzeCredentialPathSegmentImpact(input: {
 					) {
 						credentialName = null
 					} else {
-						try {
-							const value = await decryptSecretValue(
-								input.env,
-								entry.encrypted_value,
-								userSecretContext(entry.ownerId),
+						{
+							yield* Effect.gen(function* () {
+								const value = yield* legacy('decryptSecretValue', () =>
+									decryptSecretValue(
+										input.env,
+										entry.encrypted_value,
+										userSecretContext(entry.ownerId),
+									),
+								)
+								credentialName = credentialValueHasPathRoutingCharacters(value)
+									? entry.name
+									: null
+							}).pipe(
+								Effect.catchCauseIf(
+									(cause) => !Cause.hasInterruptsOnly(cause),
+									() =>
+										Effect.sync(() => {
+											undecryptableCredentialIds.add(credentialId)
+											credentialName = null
+										}),
+								),
 							)
-							credentialName = credentialValueHasPathRoutingCharacters(value)
-								? entry.name
-								: null
-						} catch {
-							undecryptableCredentialIds.add(credentialId)
-							credentialName = null
 						}
 					}
-					routingNameByCredential.set(credentialId, credentialName)
+					routingNameByCredential.set(credentialId, credentialName ?? null)
 				}
 				if (credentialName) {
 					const names =
@@ -257,7 +296,7 @@ export async function analyzeCredentialPathSegmentImpact(input: {
 	}
 
 	const packageIds = [...affectedByPackage.keys()]
-	const identity = await loadPackageIdentity(input.env.APP_DB, packageIds)
+	const identity = yield* loadPackageIdentity(input.env.APP_DB, packageIds)
 	const ownerIds = [
 		...new Set(
 			packageIds.map(
@@ -267,7 +306,7 @@ export async function analyzeCredentialPathSegmentImpact(input: {
 			),
 		),
 	].filter(Boolean) as Array<OwnerId>
-	const handles = await loadOwnerHandles(input.env.APP_DB, ownerIds)
+	const handles = yield* loadOwnerHandles(input.env.APP_DB, ownerIds)
 
 	const packages: Array<PathSegmentImpactPackage> = packageIds
 		.map((packageId) => {
@@ -307,4 +346,4 @@ export async function analyzeCredentialPathSegmentImpact(input: {
 		undecryptableCredentials: undecryptableCredentialIds.size,
 		packages,
 	}
-}
+})

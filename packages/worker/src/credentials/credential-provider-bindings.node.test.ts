@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { applyAllMigrations } from '#worker/test-support/apply-all-migrations.ts'
@@ -22,7 +23,9 @@ test('provider bindings list live bindings for the owner, sorted by provider', a
 		)
 		.run()
 
-	const bindings = await listCredentialProviderBindings(db, 'org-a')
+	const bindings = await Effect.runPromise(
+		listCredentialProviderBindings(db, 'org-a'),
+	)
 
 	expect(
 		bindings.map(

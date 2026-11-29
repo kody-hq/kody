@@ -3,6 +3,8 @@
  * credentials list contract leaves them out of `credentialKinds`, so the page
  * lists them in their own section. Nothing here selects a value.
  */
+import * as Effect from 'effect/Effect'
+import { d1, outboundCause } from '@kody-internal/shared/effect/outbound.ts'
 import type { CredentialProviderBindingItem } from '#universal/credentials-list.ts'
 import { readCredentialFillPlacement } from './fill-placement.ts'
 
@@ -16,21 +18,27 @@ type ProviderBindingRow = {
 	updated_at: string
 }
 
-export async function listCredentialProviderBindings(
+export const listCredentialProviderBindings = Effect.fn(
+	'credential-provider-bindings.listCredentialProviderBindings',
+)(function* (
 	db: D1Database,
 	ownerId: string,
-): Promise<Array<CredentialProviderBindingItem>> {
-	const result = await db
-		.prepare(
-			`SELECT id, provider_id, provider, package_id,
+): Effect.fn.Return<Array<CredentialProviderBindingItem>, unknown> {
+	const result = yield* d1(
+		'credential-provider-bindings.listCredentialProviderBindings.all',
+		() =>
+			db
+				.prepare(
+					`SELECT id, provider_id, provider, package_id,
 				coalesce((SELECT name FROM secret_entries WHERE id = door_credential_id AND deleted_at IS NULL),
 					door_secret_name) AS door_secret_name,
 				placement_json, updated_at
 			FROM secret_provider_bindings
 			WHERE user_id = ? AND id IS NOT NULL AND deleted_at IS NULL`,
-		)
-		.bind(ownerId)
-		.all<ProviderBindingRow>()
+				)
+				.bind(ownerId)
+				.all<ProviderBindingRow>(),
+	).pipe(Effect.mapError(outboundCause))
 	return (result.results ?? [])
 		.map((row) => ({
 			id: row.id,
@@ -42,4 +50,4 @@ export async function listCredentialProviderBindings(
 			updatedAt: row.updated_at,
 		}))
 		.sort((left, right) => left.providerId.localeCompare(right.providerId))
-}
+})

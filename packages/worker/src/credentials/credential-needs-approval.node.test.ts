@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -31,11 +32,12 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('./credential-needs-closure.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof NeedsClosure>()),
-	loadPublishedCredentialNeeds: async () => mocks.before,
-	computeCredentialNeedsClosure: async () => {
-		if (mocks.computeError) throw mocks.computeError
-		return { needs: mocks.after, conflicts: [] }
-	},
+	loadPublishedCredentialNeeds: () => Effect.sync(() => mocks.before),
+	computeCredentialNeedsClosure: () =>
+		Effect.suspend(() => {
+			if (mocks.computeError) return Effect.fail(mocks.computeError)
+			return Effect.succeed({ needs: mocks.after, conflicts: [] })
+		}),
 }))
 
 vi.mock('#worker/repo/entity-sources.ts', () => ({
@@ -141,13 +143,15 @@ async function setup(options?: { internetVisible?: boolean }) {
 	} as EntitySourceRow
 	mocks.source = source
 	const gate = (pendingCommit = 'commit-new') =>
-		requireCredentialNeedsApproval({
-			env,
-			source,
-			pendingCommit,
-			files: { 'package.json': manifestContent },
-			requestedByUserId: 'person-bea',
-		})
+		Effect.runPromise(
+			requireCredentialNeedsApproval({
+				env,
+				source,
+				pendingCommit,
+				files: { 'package.json': manifestContent },
+				requestedByUserId: 'person-bea',
+			}),
+		)
 	return { db, env, packageId, source, gate }
 }
 
@@ -344,12 +348,14 @@ test('a needs change queues one pending approval per package; unchanged, removed
 	mocks.computeError = null
 
 	await expect(
-		requireCredentialNeedsApproval({
-			env: t.env,
-			source: { ...t.source, published_commit: null },
-			pendingCommit: 'commit-first',
-			files: { 'package.json': manifestContent },
-		}),
+		Effect.runPromise(
+			requireCredentialNeedsApproval({
+				env: t.env,
+				source: { ...t.source, published_commit: null },
+				pendingCommit: 'commit-first',
+				files: { 'package.json': manifestContent },
+			}),
+		),
 	).resolves.toBeNull()
 
 	const first = await t.gate()
@@ -677,15 +683,19 @@ test('approval resumes the sealed upload for a paused commit instead of rebuildi
 		files: { 'package.json': manifestContent },
 		requestedByUserId: 'person-publisher',
 	}
-	const cloudPause = await requireCredentialNeedsApproval(pauseInput)
-	const offloadPause = await requireCredentialNeedsApproval({
-		...pauseInput,
-		pausedExternalPublish: {
-			allowForce: false,
-			destructiveOverwriteConfirmed: false,
-			uploadedBuildId: 'pb_local',
-		},
-	})
+	const cloudPause = await Effect.runPromise(
+		requireCredentialNeedsApproval(pauseInput),
+	)
+	const offloadPause = await Effect.runPromise(
+		requireCredentialNeedsApproval({
+			...pauseInput,
+			pausedExternalPublish: {
+				allowForce: false,
+				destructiveOverwriteConfirmed: false,
+				uploadedBuildId: 'pb_local',
+			},
+		}),
+	)
 	expect(offloadPause?.requestId).toBe(cloudPause?.requestId)
 	mocks.publishFromExternalRef
 		.mockResolvedValueOnce({
@@ -747,18 +757,20 @@ test('approving a paused session publish re-runs that session at the paused comm
 		isInternetVisible: true,
 	} as SavedPackageRecord
 	mocks.after = [need('NEW')]
-	const paused = await requireCredentialNeedsApproval({
-		env: t.env,
-		source: t.source,
-		pendingCommit: 'commit-paused',
-		files: { 'package.json': manifestContent },
-		pausedSession: {
-			sessionId: 'source-sync-1',
-			force: true,
-			destructiveOverwriteConfirmed: true,
-			privateVisibilityChangeConfirmed: false,
-		},
-	})
+	const paused = await Effect.runPromise(
+		requireCredentialNeedsApproval({
+			env: t.env,
+			source: t.source,
+			pendingCommit: 'commit-paused',
+			files: { 'package.json': manifestContent },
+			pausedSession: {
+				sessionId: 'source-sync-1',
+				force: true,
+				destructiveOverwriteConfirmed: true,
+				privateVisibilityChangeConfirmed: false,
+			},
+		}),
+	)
 	const approve = (requestId: string) =>
 		approveCredentialNeedsRequest({
 			env: t.env,
@@ -777,18 +789,20 @@ test('approving a paused session publish re-runs that session at the paused comm
 			})
 		)?.status
 	const pause = async (pendingCommit: string, sessionId: string) =>
-		(await requireCredentialNeedsApproval({
-			env: t.env,
-			source: t.source,
-			pendingCommit,
-			files: { 'package.json': manifestContent },
-			pausedSession: {
-				sessionId,
-				force: false,
-				destructiveOverwriteConfirmed: false,
-				privateVisibilityChangeConfirmed: false,
-			},
-		}))!.requestId
+		(await Effect.runPromise(
+			requireCredentialNeedsApproval({
+				env: t.env,
+				source: t.source,
+				pendingCommit,
+				files: { 'package.json': manifestContent },
+				pausedSession: {
+					sessionId,
+					force: false,
+					destructiveOverwriteConfirmed: false,
+					privateVisibilityChangeConfirmed: false,
+				},
+			}),
+		))!.requestId
 	mocks.liveSessionIds.add('source-sync-1')
 	mocks.publishSession.mockResolvedValueOnce({
 		status: 'ok',

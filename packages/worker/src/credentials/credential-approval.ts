@@ -8,6 +8,13 @@
  * for this viewer, so a rename, a replaced credential, or a mapping edited
  * since review fails Approve.
  */
+import * as Cause from 'effect/Cause'
+import * as Effect from 'effect/Effect'
+import { legacy } from '@kody-internal/shared/effect/legacy.ts'
+import {
+	outbound,
+	outboundCause,
+} from '@kody-internal/shared/effect/outbound.ts'
 import {
 	isInboundEmailApprovalTopic,
 	type CredentialApprovalView,
@@ -28,15 +35,18 @@ import {
 	type PackageMappingScope,
 } from './package-credential-mappings.ts'
 
-async function sha256Hex(text: string) {
-	const digest = await crypto.subtle.digest(
-		'SHA-256',
-		new TextEncoder().encode(text),
-	)
+const sha256Hex = Effect.fn('credential-approval.sha256Hex')(function* (
+	text: string,
+) {
+	const digest = yield* outbound(
+		'credential-approval.crypto.subtle.digest',
+		() => crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)),
+		{ timeout: '30 seconds' },
+	).pipe(Effect.mapError(outboundCause))
 	return [...new Uint8Array(digest)]
 		.map((byte) => byte.toString(16).padStart(2, '0'))
 		.join('')
-}
+})
 
 function fingerprintOf(
 	scope: PackageMappingScope,
@@ -79,14 +89,14 @@ export type ResolvedCredentialApproval = {
 }
 
 /** Resolves a proposal for the scope's viewer. Never writes. */
-export async function resolveCredentialApproval(
+export const resolveCredentialApproval = Effect.fn(
+	'credential-approval.resolveCredentialApproval',
+)(function* (
 	scope: PackageMappingScope,
 	proposal: ParsedCredentialProposal,
-): Promise<ResolvedCredentialApproval> {
-	const resolved = await resolveMappingChanges(
-		scope,
-		proposal.changes,
-		proposal.sender,
+): Effect.fn.Return<ResolvedCredentialApproval, unknown> {
+	const resolved = yield* legacy('resolveMappingChanges', () =>
+		resolveMappingChanges(scope, proposal.changes, proposal.sender),
 	)
 	const enable = resolveTriggerEnables(scope, proposal.enable, proposal.sender)
 	const errors = [...proposal.errors]
@@ -112,7 +122,7 @@ export async function resolveCredentialApproval(
 				resolved.length + enable.length > 0 &&
 				resolved.every((change) => change.error === null) &&
 				enable.every((entry) => entry.error === null),
-			fingerprint: await fingerprintOf(scope, proposal, resolved, enable),
+			fingerprint: yield* fingerprintOf(scope, proposal, resolved, enable),
 			changes: resolved.map((change) => ({
 				target: change.target,
 				needKey: change.needKey,
@@ -132,7 +142,7 @@ export async function resolveCredentialApproval(
 			errors,
 		},
 	}
-}
+})
 
 function emailTopicsTurningOn(
 	resolved: ReadonlyArray<ResolvedMappingChange>,
@@ -166,19 +176,21 @@ export type CredentialApprovalOutcome =
 	| { status: 'stale'; view: CredentialApprovalView }
 	| { status: 'conflict'; message: string; view: CredentialApprovalView }
 
-async function resolveFresh(
+const resolveFresh = Effect.fn('credential-approval.resolveFresh')(function* (
 	scope: PackageMappingScope,
 	proposal: ParsedCredentialProposal,
 ) {
-	const fresh = await loadPackageMappingScope({
-		env: scope.env,
-		baseUrl: scope.baseUrl,
-		request: scope.request,
-		savedPackage: scope.savedPackage,
-		canManage: scope.canManage,
-	})
-	return (await resolveCredentialApproval(fresh, proposal)).view
-}
+	const fresh = yield* legacy('loadPackageMappingScope', () =>
+		loadPackageMappingScope({
+			env: scope.env,
+			baseUrl: scope.baseUrl,
+			request: scope.request,
+			savedPackage: scope.savedPackage,
+			canManage: scope.canManage,
+		}),
+	)
+	return (yield* resolveCredentialApproval(fresh, proposal)).view
+})
 
 /**
  * Re-resolves the proposal and, when it still matches `fingerprint` and has
@@ -187,14 +199,16 @@ async function resolveFresh(
  * proposal applied, which that agent may set again later. The returned view is
  * resolved again after the write.
  */
-export async function approveCredentialProposal(input: {
+export const approveCredentialProposal = Effect.fn(
+	'credential-approval.approveCredentialProposal',
+)(function* (input: {
 	scope: PackageMappingScope
 	proposal: ParsedCredentialProposal
 	fingerprint: string
 	proposalId?: string | null
-}): Promise<CredentialApprovalOutcome> {
+}): Effect.fn.Return<CredentialApprovalOutcome, unknown> {
 	const { scope, proposal } = input
-	const current = await resolveCredentialApproval(scope, proposal)
+	const current = yield* resolveCredentialApproval(scope, proposal)
 	if (!current.view.canApprove) {
 		return { status: 'invalid', view: current.view }
 	}
@@ -202,40 +216,64 @@ export async function approveCredentialProposal(input: {
 		return { status: 'stale', view: current.view }
 	}
 	const approval = input.proposalId
-		? await planCredentialProposalApproval({
+		? yield* planCredentialProposalApproval({
 				scope,
 				proposalId: input.proposalId,
 				proposal,
 				resolved: current.resolved,
 			})
 		: null
-	try {
-		await writeMappingChanges(scope, current.resolved, {
-			enable: current.enable,
-			sender: proposal.sender,
-			requireUnchanged: true,
-			also: approval ? [approval] : [],
-		})
-	} catch (error) {
-		// Something changed between this resolve and the write.
-		if (
-			error instanceof MappingWriteRefused &&
-			(error.code === 'webhook_other_enabler' ||
-				error.code === 'email_sender_conflict')
-		) {
-			return {
-				status: 'conflict',
-				message: error.message,
-				view: await resolveFresh(scope, proposal),
-			}
-		}
-		if (
-			error instanceof MappingWriteRefused ||
-			error instanceof MappingChangedSinceResolve
-		) {
-			return { status: 'stale', view: await resolveFresh(scope, proposal) }
-		}
-		throw error
+	{
+		const completion1 = yield* Effect.gen(function* () {
+			yield* legacy('writeMappingChanges', () =>
+				writeMappingChanges(scope, current.resolved, {
+					enable: current.enable,
+					sender: proposal.sender,
+					requireUnchanged: true,
+					also: approval ? [approval] : [],
+				}),
+			)
+
+			return { kind: 'fallthrough' as const }
+		}).pipe(
+			Effect.catchCauseIf(
+				(cause) => !Cause.hasInterruptsOnly(cause),
+				(cause) =>
+					Effect.gen(function* () {
+						const error = Cause.squash(cause)
+
+						// Something changed between this resolve and the write.
+						if (
+							error instanceof MappingWriteRefused &&
+							(error.code === 'webhook_other_enabler' ||
+								error.code === 'email_sender_conflict')
+						) {
+							return {
+								kind: 'return' as const,
+								value: {
+									status: 'conflict' as const,
+									message: error.message,
+									view: yield* resolveFresh(scope, proposal),
+								},
+							}
+						}
+						if (
+							error instanceof MappingWriteRefused ||
+							error instanceof MappingChangedSinceResolve
+						) {
+							return {
+								kind: 'return' as const,
+								value: {
+									status: 'stale' as const,
+									view: yield* resolveFresh(scope, proposal),
+								},
+							}
+						}
+						return yield* Effect.fail(error)
+					}),
+			),
+		)
+		if (completion1.kind === 'return') return completion1.value
 	}
-	return { status: 'approved', view: await resolveFresh(scope, proposal) }
-}
+	return { status: 'approved', view: yield* resolveFresh(scope, proposal) }
+})
