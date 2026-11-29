@@ -71,6 +71,10 @@ export type AccountEmailDetailProps = {
 	onBlockSender: () => void
 	onDismissBlockOffer: () => void
 	onNavigate: (href: string) => void
+	narrowState: { pendingId: string | null; error: string | null }
+	narrowArmedId: string | null
+	onNarrowArm: (enablementId: string | null) => void
+	onNarrowCatchAll: (input: { kodyId: string; enablementId: string }) => void
 	onDelete: () => void
 }
 
@@ -318,7 +322,86 @@ export function renderAccountEmailDetail(props: AccountEmailDetailProps) {
 						Browse packages
 					</SiteLink>
 				</form>
-			) : selectedMessage.direction === 'inbound' &&
+			) : null}
+			{selectedMessage.narrow_catch_alls.length > 0 ? (
+				<div
+					data-testid="email-narrow-catch-alls"
+					css={{ display: 'grid', gap: spacing.sm }}
+				>
+					{selectedMessage.narrow_catch_alls.map((rule) => (
+						<div
+							key={rule.enablement_id}
+							css={{
+								display: 'flex',
+								flexWrap: 'wrap',
+								gap: spacing.sm,
+								alignItems: 'center',
+							}}
+						>
+							<p css={{ margin: 0, fontSize: typography.fontSize.sm }}>
+								{rule.kody_id} runs for mail from any authenticated sender.
+							</p>
+							{props.narrowArmedId === rule.enablement_id ? (
+								<>
+									<p css={{ margin: 0, fontSize: typography.fontSize.sm }}>
+										This rule will stop running for mail from anyone else.
+									</p>
+									<Button
+										type="button"
+										size="sm"
+										disabled={props.narrowState.pendingId !== null}
+										aria-busy={
+											props.narrowState.pendingId === rule.enablement_id
+										}
+										onClick={() =>
+											props.onNarrowCatchAll({
+												kodyId: rule.kody_id,
+												enablementId: rule.enablement_id,
+											})
+										}
+									>
+										Limit to this sender
+									</Button>
+									<Button
+										type="button"
+										variant="secondary"
+										size="sm"
+										autoFocus
+										disabled={props.narrowState.pendingId !== null}
+										onClick={() => props.onNarrowArm(null)}
+									>
+										Cancel
+									</Button>
+								</>
+							) : (
+								<Button
+									type="button"
+									variant="secondary"
+									size="sm"
+									disabled={props.narrowState.pendingId !== null}
+									onClick={() => props.onNarrowArm(rule.enablement_id)}
+								>
+									Only run it for this sender
+								</Button>
+							)}
+						</div>
+					))}
+					{props.narrowState.error ? (
+						<p
+							role="alert"
+							css={{
+								margin: 0,
+								color: colors.danger,
+								fontSize: typography.fontSize.sm,
+							}}
+						>
+							{props.narrowState.error}
+						</p>
+					) : null}
+				</div>
+			) : null}
+			{selectedMessage.enable_sender ? null : selectedMessage.direction ===
+					'inbound' &&
 			  selectedMessage.sender_classification === 'unverified' ? (
 				<p
 					css={{

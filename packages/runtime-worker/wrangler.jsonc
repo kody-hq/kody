@@ -28,6 +28,10 @@
 	"main": "../worker/src/runtime-worker.ts",
 	"minify": true,
 	"upload_source_maps": true,
+	// xstate's `import` condition is a wrapper over its CommonJS build, which
+	// esbuild cannot tree-shake. The ESM build drops the unused actor and
+	// inspection code from the startup entry (about 70 KB).
+	"alias": { "xstate": "../../node_modules/xstate/dist/xstate.esm.js" },
 	// Mirrors packages/worker/wrangler.jsonc: the module-graph builders
 	// dynamically import the pre-bundled worker-bundler modules from
 	// `packages/worker/src/node_modules/.kody-generated/` (base_dir

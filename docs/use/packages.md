@@ -47,7 +47,10 @@ live at `/@username/:name/settings` and split three independent controls:
 **Visibility** (who can use the hosted app — internet-visible vs signed-in),
 **Source sharing** (who can read and fork the source — public vs private), and
 **Public release** (which published commit is live). Changing one never changes
-the others. Public listings also expose a read-only
+the others. Turning on internet-visible for a package that is also listed on
+Community asks you to confirm first: listing only shares the source, while
+internet-visible lets anyone on the internet use the app as the person it runs
+as, usually the owner. Public listings also expose a read-only
 [`.git` clone URL](./community-packages.md#clone-a-public-package-read-only-git).
 Inbound HTTP uses [webhooks](./webhooks.md). To let someone use a package
 without getting a copy, [grant them access](../guides/package-sharing.md). To

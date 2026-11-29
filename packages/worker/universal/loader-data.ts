@@ -3279,6 +3279,7 @@ export type AccountEmailMessageDetail = AccountEmailMessageListItem & {
 	attachments: Array<AccountEmailAttachment>
 	delivery_events: Array<AccountEmailDeliveryEvent>
 	enable_sender: AccountEmailEnableSender | null
+	narrow_catch_alls: Array<{ kody_id: string; enablement_id: string }>
 }
 
 export type AccountEmailLoaderData = {

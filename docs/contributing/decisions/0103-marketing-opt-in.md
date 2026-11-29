@@ -23,6 +23,6 @@ other non-email surfaces are unaffected.
 
 Migration `0305-marketing-email-opt-in.sql` copies every stored What's New
 choice, pending outbox row, and send ledger entry. Its triggers mirror the
-writes the previous Worker makes before the new one is live. A follow-up
-migration drops the triggers, old columns, old table, and old send keys. No code
-reads or writes the old names.
+writes the previous Worker makes before the new one is live.
+`0307-drop-whats-new-consent.sql` then drops the triggers, old columns, old
+table, and old send keys. No code reads or writes the old names.
