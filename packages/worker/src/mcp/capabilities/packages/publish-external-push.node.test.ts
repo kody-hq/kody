@@ -742,6 +742,37 @@ test('publishExternalPush handles already_published branches, stale dependents, 
 	expect(mockModule.refreshSavedPackageProjection).not.toHaveBeenCalled()
 })
 
+test('a check Kody itself failed keeps its platform origin in the publish answer', async () => {
+	setupDefaultMocks({
+		publish: {
+			status: 'checks_failed',
+			failed_checks: [
+				{
+					kind: 'dependencies',
+					ok: false,
+					message: 'saved dependency manifest would not load',
+					failureOrigin: 'platform',
+				},
+			],
+			manifest: null,
+			run_id: 'check-attempt-1',
+		},
+	})
+	// The durable publish workflow reads failureOrigin to keep this on Sentry.
+	expect(await publish()).toEqual({
+		status: 'checks_failed',
+		failed_checks: [
+			{
+				kind: 'dependencies',
+				ok: false,
+				message: 'saved dependency manifest would not load',
+				failureOrigin: 'platform',
+			},
+		],
+		manifest: null,
+	})
+})
+
 test('force publish passes destructive confirmation through and refuses without allow_force', async () => {
 	setupDefaultMocks({
 		head: 'commit-rewrite',
