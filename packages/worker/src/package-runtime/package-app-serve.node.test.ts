@@ -157,10 +157,13 @@ const mockModule = vi.hoisted(() => ({
 	createPackageAppVisitorPersonalRequest: vi.fn(
 		(_input: { visitor: unknown }) => Effect.succeed(null),
 	),
-	openCredentialClient: vi.fn((..._args: Array<unknown>) =>
-		Effect.succeed({
-			token: 'credential-handle',
-		}),
+	openCredentialClient: vi.fn(
+		(
+			..._args: Array<unknown>
+		): Effect.Effect<{ token: string }, CredentialClientError> =>
+			Effect.succeed({
+				token: 'credential-handle',
+			}),
 	),
 	resolveCachedArtifactSourceHead: vi.fn(
 		async (
