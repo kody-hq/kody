@@ -38,10 +38,12 @@ type SeedUser = {
 /** Users table with `accepted` verification sends unless overridden. */
 async function createUsersDb(users: Array<SeedUser>) {
 	const db = createD1FromSqlite(new DatabaseSync(':memory:'))
-	await ensureUsersTestSchema({
-		db,
-		columns: ['email_verified_at'],
-	})
+	await runEdge(
+		ensureUsersTestSchema({
+			db,
+			columns: ['email_verified_at'],
+		}),
+	)
 	for (const user of users) {
 		await db
 			.prepare(

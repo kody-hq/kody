@@ -259,26 +259,24 @@ const collectBundlerReachableSourceFilePaths = Effect.fn(
 				// Dynamic import()/require() of kody:@ can be malformed or name a
 				// missing self-export. Do not abort the dependencies gate — other
 				// check phases surface those caller errors.
-				yield* Effect.ignore(
-					Effect.try(() => {
-						const parsed = parseKodyPackageSpecifier(specifier)
-						if (
-							input.rootPackage &&
-							parsed.packageName === input.rootPackage.manifest.name
-						) {
-							const exportPath = resolvePackageExportPath({
-								manifest: input.rootPackage.manifest,
-								exportName: parsed.exportName,
-							})
-							stack.push(
-								resolveWorkspaceSourceFilePath({
-									files: input.files,
-									path: exportPath,
-								}) ?? exportPath,
-							)
-						}
-					}),
-				)
+				yield* Effect.try(() => {
+					const parsed = parseKodyPackageSpecifier(specifier)
+					if (
+						input.rootPackage &&
+						parsed.packageName === input.rootPackage.manifest.name
+					) {
+						const exportPath = resolvePackageExportPath({
+							manifest: input.rootPackage.manifest,
+							exportName: parsed.exportName,
+						})
+						stack.push(
+							resolveWorkspaceSourceFilePath({
+								files: input.files,
+								path: exportPath,
+							}) ?? exportPath,
+						)
+					}
+				}).pipe(Effect.ignore())
 				continue
 			}
 			const localPath = resolveBundlerLocalImportPath({

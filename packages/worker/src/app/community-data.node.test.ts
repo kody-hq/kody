@@ -299,7 +299,9 @@ test('community detail overlays viewerInstall for forked listings and omits it w
 	mockModule.listCommunityForksByListingIdsAndUser.mockResolvedValue([
 		viewerFork({ originCommit: 'abc1234567890' }),
 	])
-	mockModule.resolveListingPinAncestry.mockResolvedValueOnce(false)
+	mockModule.resolveListingPinAncestry.mockReturnValueOnce(
+		Effect.succeed(false),
+	)
 	const outdated = await loadDetail('/community/listing-github-ahead')
 	expect(outdated?.viewerInstall).toEqual(
 		expect.objectContaining({
@@ -318,7 +320,7 @@ test('community detail overlays viewerInstall for forked listings and omits it w
 	mockModule.listCommunityForksByListingIdsAndUser.mockResolvedValue([
 		viewerFork({ originCommit: 'commit-tip' }),
 	])
-	mockModule.resolveListingPinAncestry.mockResolvedValueOnce(true)
+	mockModule.resolveListingPinAncestry.mockReturnValueOnce(Effect.succeed(true))
 	const forkAhead = await loadDetail('/community/listing-github-fork-ahead')
 	expect(forkAhead?.viewerInstall).toEqual(
 		expect.objectContaining({
@@ -549,7 +551,7 @@ test('detail outdated badge is relative to the picked org', async () => {
 				? [{ ...viewerGithubPackage, name: '@example-team/github' }]
 				: [],
 	)
-	mockModule.resolveListingPinAncestry.mockResolvedValue(false)
+	mockModule.resolveListingPinAncestry.mockReturnValue(Effect.succeed(false))
 	mockModule.resolveCommunityInstallOwner.mockReturnValue(
 		Effect.succeed({
 			ok: true,

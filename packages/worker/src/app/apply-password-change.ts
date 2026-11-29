@@ -85,13 +85,13 @@ export const applyPasswordChange = Effect.fn(
 		function* (): Effect.fn.Return<string | null, unknown> {
 			return yield* Effect.gen(function* () {
 				yield* revokeAllOAuthGrantsForUser({
-						helpers,
-						userId: input.stableUserId,
-					})
+					helpers,
+					userId: input.stableUserId,
+				})
 				yield* deleteMcpEventSubscriptionsForUser({
-							db: input.d1,
-							userId: input.stableUserId,
-						})
+					db: input.d1,
+					userId: input.stableUserId,
+				})
 				return null
 			}).pipe(
 				Effect.catchCause((caughtCause) =>
@@ -134,7 +134,7 @@ export const applyPasswordChange = Effect.fn(
 
 	const changedAtMs = yield* Clock.currentTimeMillis
 	const changedAt = new Date(changedAtMs).toISOString()
-	const updatedAt = utcSqliteTimestamp()
+	const updatedAt = utcSqliteTimestamp(new Date(changedAtMs))
 	if (input.requireWritableAccount) {
 		const stamped = yield* callD1('apply-password-change.run', () =>
 			input.d1

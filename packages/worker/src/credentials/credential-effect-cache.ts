@@ -11,20 +11,19 @@ export const memoizeCredentialEffect = Effect.fn(
 	key: K,
 	load: Effect.Effect<A, E>,
 ) {
-	let pending = cache.get(key)
-	if (!pending) {
-		pending = yield* Effect.cached(
-			load.pipe(
-				Effect.onExit((exit) =>
-					Effect.sync(() => {
-						if (Exit.isFailure(exit) && cache.get(key) === pending)
-							cache.delete(key)
-					}),
-				),
+	const existing = cache.get(key)
+	if (existing) return yield* existing
+	const pending = yield* Effect.cached(
+		load.pipe(
+			Effect.onExit((exit) =>
+				Effect.sync(() => {
+					if (Exit.isFailure(exit) && cache.get(key) === pending)
+						cache.delete(key)
+				}),
 			),
-		)
-		cache.set(key, pending)
-	}
+		),
+	)
+	cache.set(key, pending)
 	return yield* pending
 })
 

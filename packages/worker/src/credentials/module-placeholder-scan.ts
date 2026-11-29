@@ -10,6 +10,7 @@ import * as Exit from 'effect/Exit'
 import * as Result from 'effect/Result'
 import { isInertExamplePlaceholder } from '#mcp/secrets/placeholders.ts'
 import {
+	// effect-migration: needs packages/worker/src/module-source.ts:loadModuleSourceParser pass an Effect loader to the migrated isolate cache
 	parseModuleSourceAllowingTypeAssertions,
 	type ModuleAstNode,
 } from '#worker/module-source.ts'
@@ -1080,13 +1081,6 @@ type ModuleVisit = (
 	constants: ReadonlyMap<string, string>,
 ) => void | Effect.Effect<void, unknown>
 
-const visitModule = (
-	visit: ModuleVisit,
-	path: string,
-	parsed: AstNode | null,
-	constants: ReadonlyMap<string, string>,
-) => Effect.suspend(() => visit(path, parsed, constants) ?? Effect.void)
-
 type SharedModulePassWaiter = {
 	visit: ModuleVisit
 	/** Set when this visitor threw; it sees no more modules. */
@@ -1119,7 +1113,7 @@ const visitModulesOnce = Effect.fn('module-placeholder-scan.visitModulesOnce')(
 				if (waiter.failure) continue
 				{
 					yield* Effect.gen(function* () {
-						yield* visitModule(waiter.visit, path, parsed, constants)
+						yield* waiter.visit(path, parsed, constants) ?? Effect.void
 					}).pipe(
 						Effect.catchCauseIf(
 							(cause) => !Cause.hasInterruptsOnly(cause),
@@ -1258,7 +1252,7 @@ export const forEachScannableModule = Effect.fn(
 	const paths = options.sorted ? [...visited].sort() : visited
 	for (const path of paths) {
 		const parsed = yield* parseModule(files[path]!)
-		yield* visitModule(visit, path, parsed, index.readConstants(path))
+		yield* visit(path, parsed, index.readConstants(path)) ?? Effect.void
 	}
 })
 
@@ -1340,7 +1334,9 @@ export function getCalleeObjectName(callee: AstNode | undefined) {
 export const parseModule = Effect.fn('module-placeholder-scan.parseModule')(
 	function* (source: string) {
 		return yield* Effect.gen(function* () {
-			return (yield* parseModuleSourceAllowingTypeAssertions(source)) as unknown as AstNode
+			return (yield* parseModuleSourceAllowingTypeAssertions(
+				source,
+			)) as unknown as AstNode
 		}).pipe(
 			Effect.catchCauseIf(
 				(cause) => !Cause.hasInterruptsOnly(cause),

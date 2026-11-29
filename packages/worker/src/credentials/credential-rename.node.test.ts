@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
 import { DatabaseSync } from 'node:sqlite'
@@ -59,8 +60,8 @@ async function insertConnection(
 		.bind(
 			orgId,
 			name,
-			await encryptUserOauthAccessToken(env, tokens.access, context),
-			await encryptUserOauthRefreshToken(env, tokens.refresh, context),
+			await runEdge(encryptUserOauthAccessToken(env, tokens.access, context)),
+			await runEdge(encryptUserOauthRefreshToken(env, tokens.refresh, context)),
 		)
 		.run()
 	const row = await env.APP_DB.prepare(
@@ -148,24 +149,30 @@ test('renaming an OAuth connection keeps its id, id-keyed mappings, and usable t
 		}>()
 	const newContext = userIntegrationCredentialContext(orgId, 'new-google')
 	await expect(
-		decryptUserOauthAccessToken(
-			env,
-			sealed!.access_token_encrypted,
-			newContext,
+		runEdge(
+			decryptUserOauthAccessToken(
+				env,
+				sealed!.access_token_encrypted,
+				newContext,
+			),
 		),
 	).resolves.toBe('access-token')
 	await expect(
-		decryptUserOauthRefreshToken(
-			env,
-			sealed!.refresh_token_encrypted,
-			newContext,
+		runEdge(
+			decryptUserOauthRefreshToken(
+				env,
+				sealed!.refresh_token_encrypted,
+				newContext,
+			),
 		),
 	).resolves.toBe('refresh-token')
 	await expect(
-		decryptUserOauthAccessToken(
-			env,
-			sealed!.access_token_encrypted,
-			userIntegrationCredentialContext(orgId, 'old-google'),
+		runEdge(
+			decryptUserOauthAccessToken(
+				env,
+				sealed!.access_token_encrypted,
+				userIntegrationCredentialContext(orgId, 'old-google'),
+			),
 		),
 	).rejects.toThrow('Unable to decrypt integration access token.')
 })

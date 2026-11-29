@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import {
@@ -65,21 +66,21 @@ async function setup() {
 		{ stableUserId: string; personId: ReturnType<typeof personIdFromStored> }
 	>
 	for (const [username, person] of Object.entries(people)) {
-		await provisionPersonalOrg(db, {
-			stableUserId: person.stableUserId,
-			username,
-			createdAt: now,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId: person.stableUserId,
+				username,
+				createdAt: now,
+			}),
+		)
 	}
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await runEdge(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: people.bea.personId,
 			audit: createTestOrgAuditWriter(),
 			slug: 'acme-needs',
 			displayName: 'Acme',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const acme = await db
@@ -103,25 +104,27 @@ async function setup() {
 		packageId?: string
 	}) => {
 		const scope = input.packageId ? 'package' : 'user'
-		await saveSecret({
-			env,
-			userId: input.ownerId,
-			scope,
-			name: input.name,
-			value: 'value-never-read',
-			...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
-			...(input.packageId
-				? {
-						storageContext: {
-							sessionId: null,
-							appId: input.packageId,
-							packageId: input.packageId,
-							storageId: input.packageId,
-						},
-					}
-				: {}),
-			audit: null,
-		})
+		await runEdge(
+			saveSecret({
+				env,
+				userId: input.ownerId,
+				scope,
+				name: input.name,
+				value: 'value-never-read',
+				...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
+				...(input.packageId
+					? {
+							storageContext: {
+								sessionId: null,
+								appId: input.packageId,
+								packageId: input.packageId,
+								storageId: input.packageId,
+							},
+						}
+					: {}),
+				audit: null,
+			}),
+		)
 		const row = await db
 			.prepare(
 				`UPDATE secret_entries SET kind = ?, provider = ?, allowed_hosts = ?
@@ -314,38 +317,42 @@ test('needs resolve by kind and provider; a credential with no provider is only 
 
 test('credential() candidates resolve OAuth after token persist stamps connected_at', async () => {
 	const t = await setup()
-	await upsertIntegration({
-		env: t.env,
-		userId: t.acmeId,
-		config: {
-			name: 'linkedin',
-			tokenUrl: 'https://www.linkedin.com/oauth/v2/accessToken',
-			apiBaseUrl: 'https://api.linkedin.com',
-			flow: 'confidential',
-			clientId: 'linkedin-client',
-			requiredHosts: ['api.linkedin.com'],
-			authorization: {
-				authorizeUrl: 'https://www.linkedin.com/oauth/v2/authorization',
-				scopes: ['openid'],
+	await runEdge(
+		upsertIntegration({
+			env: t.env,
+			userId: t.acmeId,
+			config: {
+				name: 'linkedin',
+				tokenUrl: 'https://www.linkedin.com/oauth/v2/accessToken',
+				apiBaseUrl: 'https://api.linkedin.com',
+				flow: 'confidential',
+				clientId: 'linkedin-client',
+				requiredHosts: ['api.linkedin.com'],
+				authorization: {
+					authorizeUrl: 'https://www.linkedin.com/oauth/v2/authorization',
+					scopes: ['openid'],
+				},
 			},
-		},
-		audit: null,
-	})
+			audit: null,
+		}),
+	)
 	expect(
 		resolveNeedCandidates(
 			{ kind: 'oauth', provider: 'linkedin' },
 			await t.usableAs('bea', 'owner'),
 		).status,
 	).toBe('unbound')
-	await persistIntegrationTokens({
-		env: t.env,
-		userId: t.acmeId,
-		name: 'linkedin',
-		accessToken: 'linkedin-access',
-		refreshToken: 'linkedin-refresh',
-		refreshPolicy: 'required',
-		audit: null,
-	})
+	await runEdge(
+		persistIntegrationTokens({
+			env: t.env,
+			userId: t.acmeId,
+			name: 'linkedin',
+			accessToken: 'linkedin-access',
+			refreshToken: 'linkedin-refresh',
+			refreshPolicy: 'required',
+			audit: null,
+		}),
+	)
 	const resolved = resolveNeedCandidates(
 		{ kind: 'oauth', provider: 'linkedin' },
 		await t.usableAs('bea', 'owner'),
@@ -358,31 +365,35 @@ test('credential() candidates resolve OAuth after token persist stamps connected
 
 test('kody-exchange OAuth keeps provider kody-exchange so package needs resolve', async () => {
 	const t = await setup()
-	await upsertIntegration({
-		env: t.env,
-		userId: t.acmeId,
-		config: {
-			name: 'kody-exchange',
-			tokenUrl: 'https://kody.exchange/oauth/token',
-			apiBaseUrl: 'https://kody.exchange',
-			flow: 'pkce',
-			clientId: 'kx-client',
-			requiredHosts: ['kody.exchange'],
-			authorization: {
-				authorizeUrl: 'https://kody.exchange/oauth/authorize',
-				scopes: ['profile', 'threads'],
+	await runEdge(
+		upsertIntegration({
+			env: t.env,
+			userId: t.acmeId,
+			config: {
+				name: 'kody-exchange',
+				tokenUrl: 'https://kody.exchange/oauth/token',
+				apiBaseUrl: 'https://kody.exchange',
+				flow: 'pkce',
+				clientId: 'kx-client',
+				requiredHosts: ['kody.exchange'],
+				authorization: {
+					authorizeUrl: 'https://kody.exchange/oauth/authorize',
+					scopes: ['profile', 'threads'],
+				},
 			},
-		},
-		audit: null,
-	})
-	await persistIntegrationTokens({
-		env: t.env,
-		userId: t.acmeId,
-		name: 'kody-exchange',
-		accessToken: 'kx-access',
-		refreshPolicy: 'required',
-		audit: null,
-	})
+			audit: null,
+		}),
+	)
+	await runEdge(
+		persistIntegrationTokens({
+			env: t.env,
+			userId: t.acmeId,
+			name: 'kody-exchange',
+			accessToken: 'kx-access',
+			refreshPolicy: 'required',
+			audit: null,
+		}),
+	)
 	const row = await t.db
 		.prepare(
 			`SELECT i.provider AS connection_provider, a.provider AS app_provider
@@ -499,7 +510,7 @@ test('a member sees only org credentials they can Use, plus their own granted pe
 		provider: 'github',
 	})
 	expect(await t.usableAs('ann', 'member')).toEqual([])
-	await t.grantUse(orgKey, 'ann')
+	await runEdge(t.grantUse(orgKey, 'ann'))
 	expect(
 		(await t.usableAs('ann', 'member')).map((credential) => credential.name),
 	).toEqual(['gh-pat'])
@@ -510,12 +521,14 @@ test('a member sees only org credentials they can Use, plus their own granted pe
 		provider: 'github',
 		hosts: ['api.github.com'],
 	})
-	await grantPersonalCredentialToOrg({
-		db: t.db,
-		ownerPersonId: t.people.ann.personId,
-		credentialId: personal,
-		orgId: t.acmeId,
-	})
+	await runEdge(
+		grantPersonalCredentialToOrg({
+			db: t.db,
+			ownerPersonId: t.people.ann.personId,
+			credentialId: personal,
+			orgId: t.acmeId,
+		}),
+	)
 	const asAnn = await t.usableAs('ann', 'member')
 	expect(asAnn.map(({ name, scope }) => ({ name, scope }))).toEqual([
 		{ name: 'ann-gh', scope: 'personal' },
@@ -656,12 +669,14 @@ test('org-reachable credentials include each member personal credential granted 
 		).map(({ name, scope }) => ({ name, scope })),
 	).toEqual([{ name: 'gh-pat', scope: 'org' }])
 
-	await grantPersonalCredentialToOrg({
-		db: t.db,
-		ownerPersonId: t.people.ann.personId,
-		credentialId: personal,
-		orgId: t.acmeId,
-	})
+	await runEdge(
+		grantPersonalCredentialToOrg({
+			db: t.db,
+			ownerPersonId: t.people.ann.personId,
+			credentialId: personal,
+			orgId: t.acmeId,
+		}),
+	)
 
 	expect(
 		(

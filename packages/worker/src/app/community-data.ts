@@ -1,6 +1,4 @@
-// effect-edge: Promise callback for a framework or external API
 import * as Effect from 'effect/Effect'
-import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Cause from 'effect/Cause'
 import type { McpUserContext } from '@kody-internal/shared/chat.ts'
 import type { RequestContext } from '@kody-internal/shared/request-context.ts'
@@ -38,7 +36,8 @@ import {
 } from '#worker/community/repo.ts'
 import { getEntitySourceById } from '#worker/repo/entity-sources.ts'
 import { resolveCachedArtifactSourceHead } from '#worker/repo/artifact-head-cache.ts'
-import { recordServerTiming } from '#worker/request-context.ts'
+import { getRequestContext } from '#worker/request-context.ts'
+import { pushServerTiming } from '#worker/server-timing.ts'
 import {
 	getCommunityCategoryCounts,
 	getCommunityListingWithAggregates,
@@ -88,7 +87,7 @@ const loadWithCommunityCache = Effect.fn(
 
 	const { value, lookup } = yield* getOrSetDataCache({
 		key,
-		load: () => runEdge(load()),
+		load,
 	})
 	setRequestDataCacheLookup(request, lookup)
 	return value
@@ -118,10 +117,11 @@ export const loadCommunityIndexData = Effect.fn(
 	const key = JSON.stringify(resource)
 	let pending = reads.get(key)
 	if (!pending) {
-		pending = yield* Effect.cached(
+		const cached = yield* Effect.cached(
 			loadCommunityIndexDataUncached(env, request, resource),
 		)
-		reads.set(key, pending)
+		reads.set(key, cached)
+		return yield* cached
 	}
 	return yield* pending
 })
@@ -195,99 +195,81 @@ const loadCommunityIndexDataUncached = Effect.fn(
 			}),
 		),
 	)
-	const cached = yield* recordServerTiming(
-			'community-listings',
-			() => {
-				return runEdge(
-					Effect.gen(function* () {
-						return yield* loadWithCommunityCache(
-							env,
-							request,
-							cacheKey,
-							Effect.fnUntraced(function* () {
-								if (overview) {
-									const overviewResult = yield* listCommunityIndexOverview({
-												env,
-												sort,
-											})
-									return {
-										listings: overviewResult.listings.map(
-											toPublicCommunityListing,
-										),
-										groups: overviewResult.groups.map((group) => ({
-											category: group.category,
-											listings: group.listings.map(toPublicCommunityListing),
-											total: group.total,
-										})),
-										categoryCounts: overviewResult.categoryCounts,
-									}
-								}
-								const [rows, categoryCounts] = yield* Effect.all(
-									[
-										query
-											? searchCommunityListings({
-														env,
-														query,
-														limit,
-														sort,
-														category,
-													})
-											: listCommunityListingsWithAggregates({
-															env,
-															includeDelisted: false,
-															limit,
-															offset: 0,
-															sort,
-															category,
-														}),
-										getCommunityCategoryCounts({ env }),
-									],
-									{ concurrency: 'unbounded' },
-								)
-								return {
-									listings: rows.map(toPublicCommunityListing),
-									groups: null,
-									categoryCounts,
-								}
-							}),
-						)
-					}),
-				)
-			},
-			request,
-		)
-
-	const { user, installOwner } = yield* recordServerTiming(
-				'viewer-auth',
-				() => {
-					return runEdge(
-						Effect.gen(function* () {
-							return yield* viewerPromise
-						}),
-					)
-				},
+	const cached = yield* pushServerTiming(
+		getRequestContext(request)?.serverTiming,
+		'community-listings',
+		() =>
+			loadWithCommunityCache(
+				env,
 				request,
-			)
+				cacheKey,
+				Effect.fnUntraced(function* () {
+					if (overview) {
+						const overviewResult = yield* listCommunityIndexOverview({
+							env,
+							sort,
+						})
+						return {
+							listings: overviewResult.listings.map(toPublicCommunityListing),
+							groups: overviewResult.groups.map((group) => ({
+								category: group.category,
+								listings: group.listings.map(toPublicCommunityListing),
+								total: group.total,
+							})),
+							categoryCounts: overviewResult.categoryCounts,
+						}
+					}
+					const [rows, categoryCounts] = yield* Effect.all(
+						[
+							query
+								? searchCommunityListings({
+										env,
+										query,
+										limit,
+										sort,
+										category,
+									})
+								: listCommunityListingsWithAggregates({
+										env,
+										includeDelisted: false,
+										limit,
+										offset: 0,
+										sort,
+										category,
+									}),
+							getCommunityCategoryCounts({ env }),
+						],
+						{ concurrency: 'unbounded' },
+					)
+					return {
+						listings: rows.map(toPublicCommunityListing),
+						groups: null,
+						categoryCounts,
+					}
+				}),
+			),
+	)
+
+	const { user, installOwner } = yield* pushServerTiming(
+		getRequestContext(request)?.serverTiming,
+		'viewer-auth',
+		() => viewerPromise,
+	)
 	const visibleListings = overview
 		? (cached.groups ?? []).flatMap((group) => group.listings)
 		: cached.listings
-	const listings = yield* recordServerTiming(
-			'viewer-installs',
-			() => {
-				return runEdge(
-					Effect.gen(function* () {
-						return yield* overlayViewerInstallsOnListings({
-							env,
-							user,
-							ownerId: installOwner?.ownerId,
-							listings: visibleListings,
-							request,
-						})
-					}),
-				)
-			},
-			request,
-		)
+	const listings = yield* pushServerTiming(
+		getRequestContext(request)?.serverTiming,
+		'viewer-installs',
+		() =>
+			overlayViewerInstallsOnListings({
+				env,
+				user,
+				ownerId: installOwner?.ownerId,
+				listings: visibleListings,
+				request,
+			}),
+	)
 	const listingById = new Map(listings.map((listing) => [listing.id, listing]))
 	return {
 		ok: true,
@@ -330,9 +312,9 @@ export const loadOnboardingFeaturedListings = Effect.fn(
 			cacheKey,
 			Effect.fnUntraced(function* () {
 				const rows = yield* listFeaturedCommunityListingsWithAggregates({
-							env,
-							limit: onboardingFeaturedListingLimit,
-						})
+					env,
+					limit: onboardingFeaturedListingLimit,
+				})
 				return rows.map(toOnboardingFeaturedListing)
 			}),
 		)
@@ -375,8 +357,8 @@ export const loadOnboardingMcpChooserListings = Effect.fn(
 			buildCommunityOnboardingMcpPackagesCacheKey(),
 			Effect.fnUntraced(function* () {
 				const rows = yield* getCommunityListingsByIds(env.APP_DB, listingIds, {
-							includeDelisted: false,
-						})
+					includeDelisted: false,
+				})
 				return rows.map(toOnboardingFeaturedListing)
 			}),
 		)
@@ -436,8 +418,8 @@ export const loadCommunityDetailData = Effect.fn(
 				}),
 			),
 		)
-		pending = evictOnFailure
-		byListingId.set(key, pending)
+		byListingId.set(key, evictOnFailure)
+		return yield* evictOnFailure
 	}
 	return yield* pending
 })
@@ -465,28 +447,25 @@ function loadCommunityDetailPublicData(
 		request,
 		buildCommunityDetailListingCacheKey(listingId),
 		() =>
-			recordServerTiming(
-					'listing',
-					() => {
-						return runEdge(
-							Effect.gen(function* () {
-								const row = yield* getCommunityListingWithAggregates({
-											env,
-											listingId,
-											includeDelisted: false,
-										})
-								if (!row) return null
-								const source = yield* getEntitySourceById(env.APP_DB, row.sourceId)
-								return {
-									listing: toPublicCommunityListing(row),
-									sourceRepoId: source?.repo_id ?? null,
-									publishedCommit: source?.published_commit ?? null,
-								}
-							}),
-						)
-					},
-					request,
-				),
+			pushServerTiming(
+				getRequestContext(request)?.serverTiming,
+				'listing',
+				() =>
+					Effect.gen(function* () {
+						const row = yield* getCommunityListingWithAggregates({
+							env,
+							listingId,
+							includeDelisted: false,
+						})
+						if (!row) return null
+						const source = yield* getEntitySourceById(env.APP_DB, row.sourceId)
+						return {
+							listing: toPublicCommunityListing(row),
+							sourceRepoId: source?.repo_id ?? null,
+							publishedCommit: source?.published_commit ?? null,
+						}
+					}),
+			),
 	)
 }
 
@@ -509,9 +488,10 @@ const withSourceHead = Effect.fn('community-data.withSourceHead')(function* (
 ): Effect.fn.Return<PublicCommunityListing, unknown> {
 	if (!sourceRepoId) return listing
 	return yield* Effect.gen(function* () {
+		// effect-migration: needs packages/worker/src/repo/artifact-head-cache.ts:resolveCachedArtifactSourceHead preserve ArtifactSourceHead through request memoization
 		const head = yield* resolveCachedArtifactSourceHead(env, sourceRepoId, {
-					request,
-				})
+			request,
+		})
 		const defaultBranch = head.branch?.trim() || fallbackDefaultBranchName
 		const headCommit = head.commit
 		const publishedPin = publishedCommit?.trim() || listing.pinnedCommit
@@ -616,7 +596,9 @@ const loadCommunityDetailDataUncached = Effect.fn(
 	let viewerListing = sourceAheadListing
 	if (viewerPrivateForks.length > 0) {
 		yield* Effect.gen(function* () {
-			const publicCounts = yield* countCommunityForksByListingIds(env.APP_DB, [listing.id])
+			const publicCounts = yield* countCommunityForksByListingIds(env.APP_DB, [
+				listing.id,
+			])
 			viewerListing = {
 				...sourceAheadListing,
 				forkCount: (publicCounts[listing.id] ?? 0) + viewerPrivateForks.length,
@@ -793,13 +775,13 @@ const loadViewerListingInstalls = Effect.fn(
 					? getPackageScopeByUserId(input.env.APP_DB, explicitOwnerId)
 					: getMcpUserPackageScope(input.env.APP_DB, user),
 				listCommunityForksByListingIdsAndUser(input.env.APP_DB, {
-						listingIds,
-						userId: ownerId,
-					}),
+					listingIds,
+					userId: ownerId,
+				}),
 				listSavedPackagesBySlugs(input.env.APP_DB, {
-						userId: ownerId,
-						slugs,
-					}),
+					userId: ownerId,
+					slugs,
+				}),
 			],
 			{ concurrency: 'unbounded' },
 		)
@@ -819,26 +801,21 @@ const loadViewerListingInstalls = Effect.fn(
 			missingPackageIds.length === 0
 				? []
 				: yield* listSavedPackagesByIds(input.env.APP_DB, {
-							userId: ownerId,
-							packageIds: missingPackageIds,
-						})
-		const listingPinIsAncestorByListingId = yield* recordServerTiming(
-					'fork-ancestry',
-					() => {
-						return runEdge(
-							Effect.gen(function* () {
-								return yield* resolveViewerListingAncestry({
-									env: input.env,
-									listings: input.listings,
-									packageScope,
-									savedPackages: [...savedByKody, ...savedByForkId],
-									forks,
-								})
-							}),
-						)
-					},
-					input.request,
-				)
+						userId: ownerId,
+						packageIds: missingPackageIds,
+					})
+		const listingPinIsAncestorByListingId = yield* pushServerTiming(
+			getRequestContext(input.request)?.serverTiming,
+			'fork-ancestry',
+			() =>
+				resolveViewerListingAncestry({
+					env: input.env,
+					listings: input.listings,
+					packageScope,
+					savedPackages: [...savedByKody, ...savedByForkId],
+					forks,
+				}),
+		)
 		const resolved = resolveViewerListingInstalls({
 			listings: input.listings,
 			packageScope,
@@ -917,11 +894,11 @@ const resolveViewerListingAncestry = Effect.fn(
 			listingPinIsAncestorByListingId.set(
 				listingId,
 				yield* resolveListingPinAncestry({
-						env: input.env,
-						listingId,
-						listingPinnedCommit,
-						originCommit,
-					}),
+					env: input.env,
+					listingId,
+					listingPinnedCommit,
+					originCommit,
+				}),
 			)
 		}),
 		{ concurrency: 'unbounded' },

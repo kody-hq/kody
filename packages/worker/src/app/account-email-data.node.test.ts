@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect'
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
@@ -354,7 +355,7 @@ test('readAccountEmailData refuses a member without email:read', async () => {
 	mocks.listOwnerEmailMessagesPage.mockClear()
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
+	await runEdge(ensureOrgsTestSchema(db))
 	const orgId = ownerIdFromStored('d'.repeat(64))
 	const now = new Date(0).toISOString()
 	await db
@@ -419,8 +420,8 @@ test('readAccountEmailData refuses a member without email:read', async () => {
 async function usersAndOrgsDb() {
 	const sqlite = new DatabaseSync(':memory:')
 	const db = createD1FromSqlite(sqlite)
-	await ensureOrgsTestSchema(db)
-	await ensureOrgLimitOverridesTestTable(db)
+	await runEdge(ensureOrgsTestSchema(db))
+	await runEdge(ensureOrgLimitOverridesTestTable(db))
 	await db
 		.prepare(
 			`CREATE TABLE users (
@@ -436,7 +437,7 @@ async function usersAndOrgsDb() {
 }
 
 test('readAccountEmailData shows a team inbox to an unverified owner with email:read', async () => {
-	vi.mocked(isAccountEmailVerified).mockResolvedValueOnce(false)
+	vi.mocked(isAccountEmailVerified).mockReturnValueOnce(Effect.succeed(false))
 	mocks.classifyInboundEmailSender.mockResolvedValue({
 		kind: 'unverified',
 		reason: 'From address was not authenticated.',
@@ -586,7 +587,7 @@ test('readAccountEmailData shows a paid team plan instead of the viewer email fr
 test('detail requires verified email before reading a personal inbox message', async () => {
 	vi.clearAllMocks()
 	const { isAccountEmailVerified } = await import('#app/email-verification.ts')
-	vi.mocked(isAccountEmailVerified).mockResolvedValueOnce(false)
+	vi.mocked(isAccountEmailVerified).mockReturnValueOnce(Effect.succeed(false))
 	const db = await usersAndOrgsDb()
 	const orgId = personalOrgId(personIdFromStored('stable-user-1'))
 	await db
@@ -611,7 +612,7 @@ test('detail requires verified email before reading a personal inbox message', a
 test('detail shows a team inbox message to an unverified owner with email:read', async () => {
 	vi.clearAllMocks()
 	const { isAccountEmailVerified } = await import('#app/email-verification.ts')
-	vi.mocked(isAccountEmailVerified).mockResolvedValueOnce(false)
+	vi.mocked(isAccountEmailVerified).mockReturnValueOnce(Effect.succeed(false))
 	mocks.classifyInboundEmailSender.mockResolvedValue({
 		kind: 'unverified',
 		reason: 'From address was not authenticated.',
@@ -670,7 +671,7 @@ test('detail shows a team inbox message to an unverified owner with email:read',
 })
 
 test('readAccountEmailData hides a personal inbox until the account email is verified', async () => {
-	vi.mocked(isAccountEmailVerified).mockResolvedValueOnce(false)
+	vi.mocked(isAccountEmailVerified).mockReturnValueOnce(Effect.succeed(false))
 	mocks.listOwnerEmailMessagesPage.mockClear()
 	const db = await usersAndOrgsDb()
 	const orgId = personalOrgId(personIdFromStored('stable-user-1'))

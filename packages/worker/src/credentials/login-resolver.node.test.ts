@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import type * as SecretsCryptoModule from '#mcp/secrets/crypto.ts'
 import { resetIsolateState } from '@kody-internal/shared/isolate-state-test-support.ts'
@@ -55,7 +56,7 @@ vi.mock('#mcp/secrets/crypto.ts', async (importOriginal) => {
 			...args: Parameters<typeof actual.decryptSecretValue>
 		) => {
 			valueReads.count += 1
-			return await actual.decryptSecretValue(...args)
+			return await runEdge(actual.decryptSecretValue(...args))
 		},
 	}
 })
@@ -117,22 +118,22 @@ async function setup() {
 		{ stableUserId: string; personId: ReturnType<typeof personIdFromStored> }
 	>
 	for (const [username, person] of Object.entries(people)) {
-		await provisionPersonalOrg(db, {
-			stableUserId: person.stableUserId,
-			username,
-			createdAt: now,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId: person.stableUserId,
+				username,
+				createdAt: now,
+			}),
+		)
 	}
 	// Bea owns Acme; Ann is a member.
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await runEdge(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: people.bea.personId,
 			audit: createTestOrgAuditWriter(),
 			slug: 'acme-login',
 			displayName: 'Acme',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const acme = await db
@@ -154,14 +155,16 @@ async function setup() {
 		exchange?: unknown
 		inject?: unknown
 	}) => {
-		await saveSecret({
-			env,
-			userId: acmeId,
-			scope: 'user',
-			name: input.name,
-			value: input.value ?? fields,
-			audit: null,
-		})
+		await runEdge(
+			saveSecret({
+				env,
+				userId: acmeId,
+				scope: 'user',
+				name: input.name,
+				value: input.value ?? fields,
+				audit: null,
+			}),
+		)
 		const row = await db
 			.prepare(
 				`UPDATE secret_entries
@@ -251,7 +254,7 @@ test('a login credential runs its exchange and places the session, reusing it un
 	const id = await t.storeCredential({ name: 'portal-login' })
 	const actor = t.requestAs('bea', 'owner')
 
-	const first = await t.signIn({ actor, credentialId: id })
+	const first = await runEdge(t.signIn({ actor, credentialId: id }))
 	expect(first.placement).toEqual({
 		kind: 'header',
 		name: 'Authorization',
@@ -270,7 +273,7 @@ test('a login credential runs its exchange and places the session, reusing it un
 		client: 'kody',
 	})
 
-	const second = await t.signIn({ actor, credentialId: id })
+	const second = await runEdge(t.signIn({ actor, credentialId: id }))
 	expect(second.placement.value).toBe('Bearer session-1')
 	expect(exchanges).toHaveLength(1)
 	expect(valueReads.count).toBe(1)
@@ -312,12 +315,14 @@ test('a Bluesky login signs in with createSession and sends only the access toke
 		},
 	})
 
-	const resolved = await t.signIn({
-		actor: t.requestAs('bea', 'owner'),
-		credentialId: id,
-		requestUrl:
-			'https://bsky.social/xrpc/app.bsky.feed.searchPosts?q=kody&limit=25',
-	})
+	const resolved = await runEdge(
+		t.signIn({
+			actor: t.requestAs('bea', 'owner'),
+			credentialId: id,
+			requestUrl:
+				'https://bsky.social/xrpc/app.bsky.feed.searchPosts?q=kody&limit=25',
+		}),
+	)
 	expect(resolved.placement).toEqual({
 		kind: 'header',
 		name: 'Authorization',
@@ -340,14 +345,20 @@ test('Use is checked on every resolution, cached session or not', async () => {
 	const t = await setup()
 	const exchanges = stubLoginEndpoint()
 	const id = await t.storeCredential({ name: 'portal-login' })
-	await t.signIn({ actor: t.requestAs('bea', 'owner'), credentialId: id })
+	await runEdge(
+		t.signIn({ actor: t.requestAs('bea', 'owner'), credentialId: id }),
+	)
 
 	await expect(
-		t.signIn({ actor: t.requestAs('ann', 'member'), credentialId: id }),
+		runEdge(
+			t.signIn({ actor: t.requestAs('ann', 'member'), credentialId: id }),
+		),
 	).rejects.toBeInstanceOf(AuthorizationError)
-	await t.grantUse(id)
+	await runEdge(t.grantUse(id))
 	await expect(
-		t.signIn({ actor: t.requestAs('ann', 'member'), credentialId: id }),
+		runEdge(
+			t.signIn({ actor: t.requestAs('ann', 'member'), credentialId: id }),
+		),
 	).resolves.toMatchObject({ placement: { value: 'Bearer session-1' } })
 	expect(exchanges).toHaveLength(1)
 	expect((await t.audits()).map((row) => row.result)).toEqual([
@@ -363,46 +374,52 @@ test('an off-host or plain HTTP request, or a bad exchange URL, never runs the e
 	const actor = t.requestAs('bea', 'owner')
 	const id = await t.storeCredential({ name: 'portal-login' })
 	await expect(
-		t.signIn({
-			actor,
-			credentialId: id,
-			requestUrl: 'https://evil.example.net/v1/reports',
-		}),
+		runEdge(
+			t.signIn({
+				actor,
+				credentialId: id,
+				requestUrl: 'https://evil.example.net/v1/reports',
+			}),
+		),
 	).rejects.toMatchObject({ code: 'host_not_allowed' })
 	await expect(
-		t.signIn({
-			actor,
-			credentialId: id,
-			requestUrl: 'http://api.example.com/v1/reports',
-		}),
+		runEdge(
+			t.signIn({
+				actor,
+				credentialId: id,
+				requestUrl: 'http://api.example.com/v1/reports',
+			}),
+		),
 	).rejects.toMatchObject({ code: 'insecure_transport' })
 	const offHost = await t.storeCredential({
 		name: 'off-host-exchange',
 		exchange: { ...jsonExchange, url: 'https://evil.example.net/login' },
 	})
 	await expect(
-		t.signIn({ actor, credentialId: offHost }),
+		runEdge(t.signIn({ actor, credentialId: offHost })),
 	).rejects.toMatchObject({ code: 'host_not_allowed' })
 	const plain = await t.storeCredential({
 		name: 'http-exchange',
 		exchange: { ...jsonExchange, url: 'http://api.example.com/login' },
 	})
-	await expect(t.signIn({ actor, credentialId: plain })).rejects.toMatchObject({
+	await expect(
+		runEdge(t.signIn({ actor, credentialId: plain })),
+	).rejects.toMatchObject({
 		code: 'insecure_transport',
 	})
 	const broken = await t.storeCredential({
 		name: 'broken-exchange',
 		exchange: { url: 'https://api.example.com/login' },
 	})
-	await expect(t.signIn({ actor, credentialId: broken })).rejects.toMatchObject(
-		{
-			code: 'invalid_request',
-		},
-	)
+	await expect(
+		runEdge(t.signIn({ actor, credentialId: broken })),
+	).rejects.toMatchObject({
+		code: 'invalid_request',
+	})
 	const key = await t.storeCredential({ name: 'plain-key', kind: 'secret' })
-	await expect(t.signIn({ actor, credentialId: key })).rejects.toBeInstanceOf(
-		CredentialNotFoundError,
-	)
+	await expect(
+		runEdge(t.signIn({ actor, credentialId: key })),
+	).rejects.toBeInstanceOf(CredentialNotFoundError)
 	expect(exchanges).toHaveLength(0)
 	expect(valueReads.count).toBe(0)
 })
@@ -420,15 +437,17 @@ test('a failed exchange reports only its status and keeps no session', async () 
 	expect(failure).toBeInstanceOf(CredentialLoginFailedError)
 	expect(failure).toMatchObject({ status: 401 })
 	expect(String(failure.message)).not.toContain(password)
-	await expect(t.signIn({ actor, credentialId: id })).rejects.toBeInstanceOf(
-		CredentialLoginRetryLaterError,
-	)
+	await expect(
+		runEdge(t.signIn({ actor, credentialId: id })),
+	).rejects.toBeInstanceOf(CredentialLoginRetryLaterError)
 	expect(exchanges).toHaveLength(1)
 	// Once the cooldown passes, the exchange runs again.
 	await t.db
 		.prepare(`UPDATE login_credential_sessions SET retry_after = 0`)
 		.run()
-	await expect(t.signIn({ actor, credentialId: id })).resolves.toMatchObject({
+	await expect(
+		runEdge(t.signIn({ actor, credentialId: id })),
+	).resolves.toMatchObject({
 		placement: { value: 'Bearer session-2' },
 	})
 	const rows = await t.audits()
@@ -447,10 +466,14 @@ test('a token the endpoint reports as expired, or an oversized response, is neve
 	const expired = stubLoginEndpoint((call) =>
 		Response.json({ data: { token: `session-${call}`, expires_in: 0 } }),
 	)
-	await expect(t.signIn({ actor, credentialId: id })).resolves.toMatchObject({
+	await expect(
+		runEdge(t.signIn({ actor, credentialId: id })),
+	).resolves.toMatchObject({
 		placement: { value: 'Bearer session-1' },
 	})
-	await expect(t.signIn({ actor, credentialId: id })).resolves.toMatchObject({
+	await expect(
+		runEdge(t.signIn({ actor, credentialId: id })),
+	).resolves.toMatchObject({
 		placement: { value: 'Bearer session-2' },
 	})
 	expect(expired).toHaveLength(2)
@@ -458,19 +481,19 @@ test('a token the endpoint reports as expired, or an oversized response, is neve
 	const expiredText = stubLoginEndpoint((call) =>
 		Response.json({ data: { token: `text-${call}`, expires_in: '0' } }),
 	)
-	await t.signIn({ actor, credentialId: id })
-	await t.signIn({ actor, credentialId: id })
+	await runEdge(t.signIn({ actor, credentialId: id }))
+	await runEdge(t.signIn({ actor, credentialId: id }))
 	expect(expiredText).toHaveLength(2)
 
 	const oversized = stubLoginEndpoint(() =>
 		Response.json({ data: { token: 'big', padding: 'x'.repeat(70_000) } }),
 	)
-	await expect(t.signIn({ actor, credentialId: id })).rejects.toBeInstanceOf(
-		CredentialLoginFailedError,
-	)
-	await expect(t.signIn({ actor, credentialId: id })).rejects.toBeInstanceOf(
-		CredentialLoginRetryLaterError,
-	)
+	await expect(
+		runEdge(t.signIn({ actor, credentialId: id })),
+	).rejects.toBeInstanceOf(CredentialLoginFailedError)
+	await expect(
+		runEdge(t.signIn({ actor, credentialId: id })),
+	).rejects.toBeInstanceOf(CredentialLoginRetryLaterError)
 	expect(oversized).toHaveLength(1)
 })
 
@@ -481,7 +504,7 @@ test('a header format keeps a token with $ patterns as is', async () => {
 	)
 	const id = await t.storeCredential({ name: 'portal-login' })
 	await expect(
-		t.signIn({ actor: t.requestAs('bea', 'owner'), credentialId: id }),
+		runEdge(t.signIn({ actor: t.requestAs('bea', 'owner'), credentialId: id })),
 	).resolves.toMatchObject({
 		placement: { value: "Bearer a$&b$'c$$d" },
 	})
@@ -507,7 +530,7 @@ test('a form exchange can place its session in a query parameter, and a changed 
 		inject: { kind: 'query', param: 'access_token' },
 	})
 	stubLoginEndpoint(() => Response.json({ access_token: 'form-session' }))
-	const placed = await t.signIn({ actor, credentialId: id })
+	const placed = await runEdge(t.signIn({ actor, credentialId: id }))
 	expect(placed.placement).toEqual({
 		kind: 'query',
 		param: 'access_token',
@@ -542,7 +565,9 @@ test('a form exchange can place its session in a query parameter, and a changed 
 		.prepare(`UPDATE secret_entries SET updated_at = ? WHERE id = ?`)
 		.bind(updated_at, id)
 		.run()
-	await expect(t.signIn({ actor, credentialId: id })).resolves.toMatchObject({
+	await expect(
+		runEdge(t.signIn({ actor, credentialId: id })),
+	).resolves.toMatchObject({
 		placement: { value: 'form-session-2' },
 	})
 	expect(String(formExchanges[0]!.init.body)).toBe(
@@ -560,7 +585,7 @@ test('a session persists encrypted across isolates and is reused until the crede
 	const id = await t.storeCredential({ name: 'portal-login' })
 	const actor = t.requestAs('bea', 'owner')
 
-	await t.signIn({ actor, credentialId: id })
+	await runEdge(t.signIn({ actor, credentialId: id }))
 	const stored = await t.db
 		.prepare(`SELECT * FROM login_credential_sessions WHERE credential_id = ?`)
 		.bind(id)
@@ -571,7 +596,7 @@ test('a session persists encrypted across isolates and is reused until the crede
 
 	// A fresh isolate has an empty front cache and reuses the stored session.
 	resetIsolateState()
-	const again = await t.signIn({ actor, credentialId: id })
+	const again = await runEdge(t.signIn({ actor, credentialId: id }))
 	expect(again.placement.value).toBe('Bearer session-1')
 	expect(exchanges).toHaveLength(1)
 	expect(valueReads.count).toBe(1)
@@ -588,15 +613,17 @@ test('a session persists encrypted across isolates and is reused until the crede
 			.run()
 	await setColumn('allowed_hosts', ['api.example.com', 'auth.example.com'])
 	resetIsolateState()
-	expect((await t.signIn({ actor, credentialId: id })).placement.value).toBe(
-		'Bearer session-2',
-	)
+	expect(
+		(await runEdge(t.signIn({ actor, credentialId: id }))).placement.value,
+	).toBe('Bearer session-2')
 	await setColumn('inject_json', {
 		kind: 'header',
 		name: 'X-Session',
 		format: '{value}',
 	})
-	expect((await t.signIn({ actor, credentialId: id })).placement).toEqual({
+	expect(
+		(await runEdge(t.signIn({ actor, credentialId: id }))).placement,
+	).toEqual({
 		kind: 'header',
 		name: 'X-Session',
 		value: 'session-3',
@@ -607,9 +634,9 @@ test('a session persists encrypted across isolates and is reused until the crede
 		hosts: ['api.example.com', 'auth.example.com'],
 		inject: { kind: 'header', name: 'X-Session', format: '{value}' },
 	})
-	expect((await t.signIn({ actor, credentialId: id })).placement.value).toBe(
-		'session-4',
-	)
+	expect(
+		(await runEdge(t.signIn({ actor, credentialId: id }))).placement.value,
+	).toBe('session-4')
 	expect(exchanges).toHaveLength(4)
 
 	const rows = await t.audits()
@@ -627,7 +654,9 @@ test('deleting a login credential deletes its stored session', async () => {
 	const t = await setup()
 	stubLoginEndpoint()
 	const id = await t.storeCredential({ name: 'portal-login' })
-	await t.signIn({ actor: t.requestAs('bea', 'owner'), credentialId: id })
+	await runEdge(
+		t.signIn({ actor: t.requestAs('bea', 'owner'), credentialId: id }),
+	)
 	const count = () =>
 		t.db
 			.prepare(
@@ -637,16 +666,18 @@ test('deleting a login credential deletes its stored session', async () => {
 			.first<{ n: number }>()
 	expect(await count()).toEqual({ n: 1 })
 
-	await deleteSecret({
-		env: t.env,
-		userId: t.acmeId,
-		scope: 'user',
-		name: 'portal-login',
-		audit: null,
-	})
+	await runEdge(
+		deleteSecret({
+			env: t.env,
+			userId: t.acmeId,
+			scope: 'user',
+			name: 'portal-login',
+			audit: null,
+		}),
+	)
 	expect(await count()).toEqual({ n: 0 })
 	resetIsolateState()
 	await expect(
-		t.signIn({ actor: t.requestAs('bea', 'owner'), credentialId: id }),
+		runEdge(t.signIn({ actor: t.requestAs('bea', 'owner'), credentialId: id })),
 	).rejects.toBeInstanceOf(CredentialNotFoundError)
 })

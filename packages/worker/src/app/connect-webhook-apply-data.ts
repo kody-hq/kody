@@ -34,7 +34,9 @@ const loadAuthorizedApprovalView = Effect.fn(
 	| {
 			ok: true
 			view: NonNullable<
-				Awaited<ReturnType<typeof loadWebhookApplyDestinationApprovalView>>
+				Effect.Success<
+					ReturnType<typeof loadWebhookApplyDestinationApprovalView>
+				>
 			>
 	  }
 	| { ok: false; error: string },
@@ -42,11 +44,11 @@ const loadAuthorizedApprovalView = Effect.fn(
 > {
 	const ownerId = callerOwnerId(input.user)
 	const view = yield* loadWebhookApplyDestinationApprovalView({
-				db: input.env.APP_DB,
-				userId: ownerId,
-				handle: input.handle,
-				fingerprint: input.fingerprint,
-			})
+		db: input.env.APP_DB,
+		userId: ownerId,
+		handle: input.handle,
+		fingerprint: input.fingerprint,
+	})
 	if (!view) {
 		return {
 			ok: false,
@@ -56,9 +58,9 @@ const loadAuthorizedApprovalView = Effect.fn(
 	}
 	const attempt = yield* Effect.gen(function* () {
 		yield* authorizePackageWrite(
-				{ env: input.env, request: input.user.request },
-				{ id: view.packageId, userId: ownerId, label: view.packageName },
-			)
+			{ env: input.env, request: input.user.request },
+			{ id: view.packageId, userId: ownerId, label: view.packageName },
+		)
 
 		return { kind: 'continue' } as const
 	}).pipe(
@@ -154,11 +156,11 @@ export const approveConnectWebhookApply = Effect.fn(
 		}
 	}
 	yield* approveWebhookApplyDestination({
-				db: input.env.APP_DB,
-				userId: callerOwnerId(input.user),
-				endpointId,
-				fingerprint: input.fingerprint,
-			})
+		db: input.env.APP_DB,
+		userId: callerOwnerId(input.user),
+		endpointId,
+		fingerprint: input.fingerprint,
+	})
 	return yield* loadConnectWebhookApplyData({
 		env: input.env,
 		user: input.user,
@@ -194,11 +196,11 @@ export const rejectConnectWebhookApply = Effect.fn(
 		}
 	}
 	yield* rejectWebhookApplyDestination({
-				db: input.env.APP_DB,
-				userId: callerOwnerId(input.user),
-				endpointId,
-				fingerprint: input.fingerprint,
-			})
+		db: input.env.APP_DB,
+		userId: callerOwnerId(input.user),
+		endpointId,
+		fingerprint: input.fingerprint,
+	})
 	return {
 		ok: false,
 		error: 'Approval rejected. The agent must request a new approval link.',

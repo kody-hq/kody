@@ -38,17 +38,19 @@ async function seedUser(input: {
 			stableUserId,
 		)
 		.run()
-	await provisionPersonalOrg(env.APP_DB, {
-		stableUserId,
-		username,
-		plan: 'free',
-		stripeCustomerId: input.creditsEligible
-			? `cus_${crypto.randomUUID()}`
-			: null,
-		stripePlan: input.stripePlan ?? null,
-		stripeCreditsEligible: input.creditsEligible ? 1 : 0,
-		createdAt: now.toISOString(),
-	})
+	await runEdge(
+		provisionPersonalOrg(env.APP_DB, {
+			stableUserId,
+			username,
+			plan: 'free',
+			stripeCustomerId: input.creditsEligible
+				? `cus_${crypto.randomUUID()}`
+				: null,
+			stripePlan: input.stripePlan ?? null,
+			stripeCreditsEligible: input.creditsEligible ? 1 : 0,
+			createdAt: now.toISOString(),
+		}),
+	)
 	return { id: Number(result.meta.last_row_id), stableUserId }
 }
 
@@ -83,14 +85,16 @@ async function loadStoryAndCredits(userId: number) {
 		}),
 	)
 	if (!user) throw new Error('seeded user missing')
-	const computeOverage = await readAccountComputeOverage({
-		db: env.APP_DB,
-		stableUserId: user.orgId,
-		plan: user.entitlement.plan,
-		ladder: user.entitlement.ladder,
-		creditWallet: user.entitlement.creditWallet,
-		now,
-	})
+	const computeOverage = await runEdge(
+		readAccountComputeOverage({
+			db: env.APP_DB,
+			stableUserId: user.orgId,
+			plan: user.entitlement.plan,
+			ladder: user.entitlement.ladder,
+			creditWallet: user.entitlement.creditWallet,
+			now,
+		}),
+	)
 	const { credits, wallet } = await runEdge(
 		loadAccountUsageCredits({
 			env,
@@ -120,7 +124,7 @@ async function loadStoryAndCredits(userId: number) {
 }
 
 test('usage story and Credits section on real D1: Free calm, funded Pro on credits, empty Pro stopped', async () => {
-	await ensureCreditWalletTestSchema(env.APP_DB)
+	await runEdge(ensureCreditWalletTestSchema(env.APP_DB))
 	const free = await seedUser({ label: 'story-free' })
 	const funded = await seedUser({
 		label: 'story-funded',
@@ -148,15 +152,17 @@ test('usage story and Credits section on real D1: Free calm, funded Pro on credi
 		execute: 900,
 		dynamic_worker_day: 400,
 	})
-	await applyCreditPayment({
-		db: env.APP_DB,
-		userId: funded.stableUserId,
-		kind: 'top_up',
-		amountCents: 50_000,
-		stripeReference: `cs_${crypto.randomUUID()}`,
-		paymentMethodId: 'pm_saved',
-		now,
-	})
+	await runEdge(
+		applyCreditPayment({
+			db: env.APP_DB,
+			userId: funded.stableUserId,
+			kind: 'top_up',
+			amountCents: 50_000,
+			stripeReference: `cs_${crypto.randomUUID()}`,
+			paymentMethodId: 'pm_saved',
+			now,
+		}),
+	)
 
 	const freeData = await loadStoryAndCredits(free.id)
 	expect(freeData?.credits?.eligible).toBe(false)

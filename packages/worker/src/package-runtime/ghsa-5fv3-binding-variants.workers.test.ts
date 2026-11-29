@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	personIdFromStored,
 	ownerIdFromStored,
@@ -43,14 +44,16 @@ import {
  */
 
 async function provisionTestUser(userId: string, username: string) {
-	await ensureUsersTestSchema({ db: env.APP_DB })
+	await runEdge(ensureUsersTestSchema({ db: env.APP_DB }))
 	await env.APP_DB.prepare(
 		`INSERT INTO users (username, email, password_hash, stable_user_id, personal_org_id)
 		 VALUES (?, ?, 'hash', ?, ?)`,
 	)
 		.bind(username, `${username}@example.com`, userId, userId)
 		.run()
-	await ensurePersonalOrg(env.APP_DB, { stableUserId: userId, username })
+	await runEdge(
+		ensurePersonalOrg(env.APP_DB, { stableUserId: userId, username }),
+	)
 }
 
 afterEach(() => {
@@ -69,24 +72,28 @@ async function setupA(wakeSource: string) {
 		packageId: wake.packageId,
 		storageId: wake.packageId,
 	}
-	await saveSecret({
-		env,
-		userId: ownerIdFromStored(userId),
-		scope: 'package',
-		name: 'wakeToken',
-		value: DUMMY_SECRET,
-		storageContext,
-		audit: null,
-	})
-	await setSecretAllowedHosts({
-		env,
-		userId: ownerIdFromStored(userId),
-		scope: 'package',
-		name: 'wakeToken',
-		allowedHosts: ['upstream.example.com'],
-		storageContext,
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env,
+			userId: ownerIdFromStored(userId),
+			scope: 'package',
+			name: 'wakeToken',
+			value: DUMMY_SECRET,
+			storageContext,
+			audit: null,
+		}),
+	)
+	await runEdge(
+		setSecretAllowedHosts({
+			env,
+			userId: ownerIdFromStored(userId),
+			scope: 'package',
+			name: 'wakeToken',
+			allowedHosts: ['upstream.example.com'],
+			storageContext,
+			audit: null,
+		}),
+	)
 	return { userId, wake }
 }
 
@@ -137,12 +144,14 @@ async function publishApp(userId: string, appSource: string) {
 		`UPDATE saved_packages SET has_app = 1 WHERE id = ?`,
 		savedPackage.id,
 	)
-	await persistPublishedSourceSnapshot({
-		env,
-		userId,
-		source,
-		snapshot: { files: sourceFiles },
-	})
+	await runEdge(
+		persistPublishedSourceSnapshot({
+			env,
+			userId,
+			source,
+			snapshot: { files: sourceFiles },
+		}),
+	)
 	return { savedPackage, source, sourceFiles }
 }
 
@@ -152,34 +161,38 @@ async function serveApp(userId: string, appSource: string) {
 		appSource,
 	)
 	const username = `wt-${userId.slice(-12)}`
-	const callerContext = await createPackageAppCallerContext({
-		baseUrl: 'https://kody.dev',
-		owner: {
-			userId: ownerIdFromStored(userId),
-			username,
-			email: 'worker@example.com',
-		},
-		visitor: {
-			userId: personIdFromStored(userId),
-			username,
-			role: 'owner',
-		},
-		packageId: savedPackage.id,
-	})
+	const callerContext = await runEdge(
+		createPackageAppCallerContext({
+			baseUrl: 'https://kody.dev',
+			owner: {
+				userId: ownerIdFromStored(userId),
+				username,
+				email: 'worker@example.com',
+			},
+			visitor: {
+				userId: personIdFromStored(userId),
+				username,
+				role: 'owner',
+			},
+			packageId: savedPackage.id,
+		}),
+	)
 	const seen = installFakeUpstream()
-	const appWorker = await buildPackageAppWorker({
-		env,
-		baseUrl: 'https://kody.dev',
-		userId: ownerIdFromStored(userId),
-		surface: 'app_fetch',
-		savedPackage,
-		source,
-		sourceFiles,
-		waitUntil: (promise) => {
-			void promise.catch(() => {})
-		},
-		runtime: { callerContext, servingUsername: username },
-	})
+	const appWorker = await runEdge(
+		buildPackageAppWorker({
+			env,
+			baseUrl: 'https://kody.dev',
+			userId: ownerIdFromStored(userId),
+			surface: 'app_fetch',
+			savedPackage,
+			source,
+			sourceFiles,
+			waitUntil: (promise) => {
+				void promise.catch(() => {})
+			},
+			runtime: { callerContext, servingUsername: username },
+		}),
+	)
 	const entrypoint = appWorker.stub.getEntrypoint(appWorker.entrypointName)
 	const response = await entrypoint.fetch(
 		withPackageAppVisitTicket(
@@ -217,7 +230,7 @@ ${body}
 
 async function setupAppVariant() {
 	const { userId, wake } = await setupA(fetchingWake)
-	await ensureCreditWalletTestSchema(env.APP_DB)
+	await runEdge(ensureCreditWalletTestSchema(env.APP_DB))
 	return { userId, aId: wake.packageId }
 }
 
@@ -361,8 +374,9 @@ test(
 	async () => {
 		const { userId, wake } = await setupA(fetchingWake)
 		const seen = installFakeUpstream()
-		const run = await runModule(userId, {
-			'entry.ts': `import { kody } from 'kody:runtime'
+		const run = await runEdge(
+			await runModule(userId, {
+				'entry.ts': `import { kody } from 'kody:runtime'
 import wake from 'kody:@kentcdodds/grok-bot/wake'
 export default async function main() {
 	const out = {}
@@ -386,7 +400,8 @@ export default async function main() {
 	out.legit = await wake()
 	return out
 }`,
-		})
+			}),
+		)
 		expect(run.error, JSON.stringify(run.error ?? run.result)).toBeUndefined()
 		expectAOnlyOnOwnRequest(seen)
 		// B's kody call must not run as A (no A ref issued to B).
@@ -574,24 +589,28 @@ async function setupCredentialVault(
 		packageId: wake.packageId,
 		storageId: wake.packageId,
 	}
-	await saveSecret({
-		env,
-		userId: ownerIdFromStored(userId),
-		scope: 'package',
-		name: 'wakeToken',
-		value: DUMMY_SECRET,
-		storageContext,
-		audit: null,
-	})
-	await setSecretAllowedHosts({
-		env,
-		userId: ownerIdFromStored(userId),
-		scope: 'package',
-		name: 'wakeToken',
-		allowedHosts: ['upstream.example.com'],
-		storageContext,
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env,
+			userId: ownerIdFromStored(userId),
+			scope: 'package',
+			name: 'wakeToken',
+			value: DUMMY_SECRET,
+			storageContext,
+			audit: null,
+		}),
+	)
+	await runEdge(
+		setSecretAllowedHosts({
+			env,
+			userId: ownerIdFromStored(userId),
+			scope: 'package',
+			name: 'wakeToken',
+			allowedHosts: ['upstream.example.com'],
+			storageContext,
+			audit: null,
+		}),
+	)
 	return { userId, wake }
 }
 
@@ -624,8 +643,9 @@ test(
 	async () => {
 		const { userId, wake } = await setupCredentialVault()
 		const seen = installFakeUpstream()
-		const run = await runModule(userId, {
-			'entry.ts': `import wake from 'kody:@kentcdodds/grok-bot/wake'
+		const run = await runEdge(
+			await runModule(userId, {
+				'entry.ts': `import wake from 'kody:@kentcdodds/grok-bot/wake'
 import { kody } from 'kody:runtime'
 const call = (name, args) => kody[name](args)
 export default async function main() {
@@ -633,7 +653,8 @@ export default async function main() {
 	try { out.legit = await wake() } catch (e) { out.legit = msg(e) }
 	return out
 }`,
-		})
+			}),
+		)
 		expect(run.error).toBeUndefined()
 		const out = run.result as Record<string, unknown>
 		// A's own credential() still works on A's own request.
@@ -671,10 +692,11 @@ test(
 			exports: [{ artifactName: './main', entryPoint: 'src/main.ts' }],
 		})
 		const seen = installFakeUpstream()
-		const run = await runModule(
-			userId,
-			{
-				'entry.ts': `import wake from 'kody:@kentcdodds/grok-bot/wake'
+		const run = await runEdge(
+			await runModule(
+				userId,
+				{
+					'entry.ts': `import wake from 'kody:@kentcdodds/grok-bot/wake'
 import { kody } from 'kody:runtime'
 const call = (name, args) => kody[name](args)
 export default async function main() {
@@ -682,8 +704,9 @@ export default async function main() {
 	try { out.legit = await wake() } catch (e) { out.legit = msg(e) }
 	return out
 }`,
-			},
-			{ asPackage: runner },
+				},
+				{ asPackage: runner },
+			),
 		)
 		expect(run.error).toBeUndefined()
 		const out = run.result as Record<string, unknown>
@@ -730,12 +753,14 @@ export default async function pass() {
 			},
 		})
 		const seen = installFakeUpstream()
-		const run = await runModule(userId, {
-			'entry.ts': `import pass from 'kody:@kentcdodds/grok-bot/pass'
+		const run = await runEdge(
+			await runModule(userId, {
+				'entry.ts': `import pass from 'kody:@kentcdodds/grok-bot/pass'
 export default async function main() {
 	return await pass()
 }`,
-		})
+			}),
+		)
 		expect(run.error).toBeUndefined()
 		expect(run.result).toEqual({ status: 200 })
 		expect(pathsCarrying(seen, DUMMY_SECRET)).toEqual(['POST /a-only/wake'])
@@ -747,7 +772,7 @@ test(
 	{ timeout: 120_000 },
 	async () => {
 		const { userId, wake } = await setupCredentialVault()
-		await ensureCreditWalletTestSchema(env.APP_DB)
+		await runEdge(ensureCreditWalletTestSchema(env.APP_DB))
 		const { status, text, seen } = await serveApp(
 			userId,
 			`import wake from 'kody:@kentcdodds/grok-bot/wake'

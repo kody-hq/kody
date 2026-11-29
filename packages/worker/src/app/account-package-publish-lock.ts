@@ -61,7 +61,10 @@ export const loadAccountPackageApprovePublishData = Effect.fn(
 		return { ok: false, error: 'Package not found.' }
 	}
 	const { savedPackage, ownerUserId } = resolved.package
-	const source = yield* getEntitySourceById(input.env.APP_DB, savedPackage.sourceId)
+	const source = yield* getEntitySourceById(
+		input.env.APP_DB,
+		savedPackage.sourceId,
+	)
 	if (!source || source.user_id !== ownerUserId) {
 		return { ok: false, error: 'Package source not found.' }
 	}
@@ -111,10 +114,10 @@ export const loadAccountPackageApprovePublishData = Effect.fn(
 	const unpublishedCompare = publishedCommit != null && !publishedFiles.resolved
 	const pendingMissing = !pendingFiles.resolved
 	const ownerBinding = yield* loadOrgBindingForOrg(
-				input.env.APP_DB,
-				input.user.mcpUser.userId,
-				ownerUserId,
-			)
+		input.env.APP_DB,
+		input.user.mcpUser.userId,
+		ownerUserId,
+	)
 	const ownerUsername = ownerBinding?.org.slug ?? input.user.username
 	// Listing auto-follows promote. A behind hint here means sync or backfill
 	// has not caught up yet — rare, and not a manual republish step.
@@ -122,13 +125,13 @@ export const loadAccountPackageApprovePublishData = Effect.fn(
 		publishedCommit == null
 			? null
 			: yield* resolveListingBehindPublishHint({
-							db: input.env.APP_DB,
-							ownerUserId,
-							packageId: savedPackage.id,
-							ownerUsername,
-							kodyId: savedPackage.kodyId,
-							promotedCommit: publishedCommit,
-						})
+					db: input.env.APP_DB,
+					ownerUserId,
+					packageId: savedPackage.id,
+					ownerUsername,
+					kodyId: savedPackage.kodyId,
+					promotedCommit: publishedCommit,
+				})
 	return {
 		ok: true,
 		email: input.user.email,
@@ -156,33 +159,36 @@ export const loadAccountPackageApprovePublishData = Effect.fn(
 			pendingCommit == null
 				? null
 				: yield* loadSecretMountCompatNotice({
-								env: input.env,
-								userId: ownerUserId,
-								sourceId: source.id,
-								nextCommit: pendingCommit,
-								nextFiles: pendingFiles.files,
-								previousCommit: publishedCommit,
-								previousFiles: publishedFiles.files,
-								sourceRoot: source.source_root,
-							}),
+						env: input.env,
+						userId: ownerUserId,
+						sourceId: source.id,
+						nextCommit: pendingCommit,
+						nextFiles: pendingFiles.files,
+						previousCommit: publishedCommit,
+						previousFiles: publishedFiles.files,
+						sourceRoot: source.source_root,
+					}),
 		allowedPackagesPublishNotice:
 			pendingCommit == null
 				? null
 				: yield* buildCredentialAllowedPackagesPublishWarningNotice({
-								env: input.env,
-								baseUrl: getAppBaseUrl({ env: input.env }),
-								userId: ownerUserId,
-								orgSlug: ownerUsername,
-								packageId: savedPackage.id,
-								packageDisplayName: savedPackage.name,
-								kodyId: savedPackage.kodyId,
-								files: pendingFiles.files,
-								sourceRoot: source.source_root,
-							}).pipe(Effect.catch(() => Effect.sync(() => null))),
+						env: input.env,
+						baseUrl: getAppBaseUrl({ env: input.env }),
+						userId: ownerUserId,
+						orgSlug: ownerUsername,
+						packageId: savedPackage.id,
+						packageDisplayName: savedPackage.name,
+						kodyId: savedPackage.kodyId,
+						files: pendingFiles.files,
+						sourceRoot: source.source_root,
+					}).pipe(Effect.catch(() => Effect.sync(() => null))),
 		diff:
 			unpublishedCompare || pendingMissing
 				? { files: [], omittedCount: 0 }
-				: yield* buildPublishCommitDiff(publishedFiles.files, pendingFiles.files),
+				: yield* buildPublishCommitDiff(
+						publishedFiles.files,
+						pendingFiles.files,
+					),
 	}
 })
 
@@ -200,24 +206,25 @@ const loadPublishCompareTree = Effect.fn(
 > {
 	const { commit, sourceRepoId } = input
 	if (!commit) return { files: {}, resolved: false }
+	// effect-migration: needs packages/worker/src/app/package-files-data.ts:loadPublicTreeFiles use Effect-native server timing to preserve the return type
 	const publicTree = yield* loadPublicTreeFiles({
-				env: input.env,
-				request: input.request,
-				sourceId: input.sourceId,
-				sourceRepoId: input.sourceRepoId,
-				commit,
-				pinnedCommit: commit,
-			})
+		env: input.env,
+		request: input.request,
+		sourceId: input.sourceId,
+		sourceRepoId: input.sourceRepoId,
+		commit,
+		pinnedCommit: commit,
+	})
 	if (Object.keys(publicTree.files).length > 0) {
 		return { files: publicTree.files, resolved: true }
 	}
 	if (!sourceRepoId) return { files: {}, resolved: false }
 	return yield* Effect.gen(function* () {
 		const files = yield* readArtifactTreeAtCommit({
-					env: input.env,
-					repoId: sourceRepoId,
-					commit,
-				})
+			env: input.env,
+			repoId: sourceRepoId,
+			commit,
+		})
 		if (files == null) return { files: {}, resolved: false }
 		return { files, resolved: true }
 	}).pipe(
@@ -281,13 +288,13 @@ const changePackagePublishState = Effect.fn(
 			return packageMutationResult({ ok: true, packageId })
 		}
 		const changed = yield* setSavedPackageLockedAt(input.env.APP_DB, {
-					userId: ownerUserId,
-					packageId,
-					lockedAt:
-						action === 'lock'
-							? DateTime.toDate(DateTime.nowUnsafe()).toISOString()
-							: null,
-				})
+			userId: ownerUserId,
+			packageId,
+			lockedAt:
+				action === 'lock'
+					? DateTime.toDate(DateTime.nowUnsafe()).toISOString()
+					: null,
+		})
 		if (!changed) {
 			return packageMutationResult(
 				{ ok: false, error: 'Package not found.' },
@@ -308,7 +315,10 @@ const changePackagePublishState = Effect.fn(
 		)
 	}
 	const locked = isSavedPackageLocked(savedPackage.lockedAt)
-	const source = yield* getEntitySourceById(input.env.APP_DB, savedPackage.sourceId)
+	const source = yield* getEntitySourceById(
+		input.env.APP_DB,
+		savedPackage.sourceId,
+	)
 	if (!source || source.user_id !== ownerUserId) {
 		return packageMutationResult(
 			{ ok: false, error: 'Package source not found.' },
@@ -365,26 +375,26 @@ const changePackagePublishState = Effect.fn(
 		case 'published':
 		case 'already_published': {
 			const ownerBinding = yield* loadOrgBindingForOrg(
-						input.env.APP_DB,
-						input.user.mcpUser.userId,
-						ownerUserId,
-					)
+				input.env.APP_DB,
+				input.user.mcpUser.userId,
+				ownerUserId,
+			)
 			const ownerUsername = ownerBinding?.org.slug ?? input.user.username
 			const listing = yield* resolveListingBehindPublishHint({
-						db: input.env.APP_DB,
-						ownerUserId,
-						packageId,
-						ownerUsername,
-						kodyId: savedPackage.kodyId,
-						promotedCommit: commit,
-					})
+				db: input.env.APP_DB,
+				ownerUserId,
+				packageId,
+				ownerUsername,
+				kodyId: savedPackage.kodyId,
+				promotedCommit: commit,
+			})
 			const secretMountCompat = yield* loadSecretMountCompatNotice({
-						env: input.env,
-						userId: ownerUserId,
-						sourceId: source.id,
-						nextCommit: commit,
-						previousCommit: source.published_commit,
-					})
+				env: input.env,
+				userId: ownerUserId,
+				sourceId: source.id,
+				nextCommit: commit,
+				previousCommit: source.published_commit,
+			})
 			return packageMutationResult({
 				ok: true,
 				packageId,
@@ -482,7 +492,10 @@ export const checkAccountPackagePublishCommit = Effect.fn(
 		}
 	}
 	const { savedPackage, ownerUserId } = resolved.package
-	const source = yield* getEntitySourceById(input.env.APP_DB, savedPackage.sourceId)
+	const source = yield* getEntitySourceById(
+		input.env.APP_DB,
+		savedPackage.sourceId,
+	)
 	if (!source || source.user_id !== ownerUserId) {
 		return {
 			data: { ok: false, error: 'Package source not found.' },

@@ -102,7 +102,7 @@ const readAuthenticatedAppUserInternal = Effect.fn(
 		}),
 	} satisfies AuthenticatedAppUser
 	if (prefetchFeatureFlags) {
-		prefetchRequestFeatureFlagsForHtmlPage(resourceRequest, env, {
+		yield* prefetchRequestFeatureFlagsForHtmlPage(resourceRequest, env, {
 			userId: user.userId,
 			stableUserId: user.mcpUser.userId,
 		})

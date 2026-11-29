@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import * as Effect from 'effect/Effect'
 import { DatabaseSync } from 'node:sqlite'
 import { ownerIdFromStored } from '@kody-internal/shared/owner-person-ids.ts'
@@ -109,27 +110,29 @@ async function setup(options?: { internetVisible?: boolean }) {
 	const packageId = 'package-mailer'
 	const now = '2026-10-13T00:00:00.000Z'
 	const internetVisible = options?.internetVisible !== false
-	await insertSavedPackage(
-		db,
-		{
-			id: packageId,
-			user_id: ownerId,
-			name: '@acme/mailer',
-			kody_id: 'mailer',
-			description: 'Sends mail',
-			tags_json: '[]',
-			search_text: null,
-			source_id: 'source-mailer',
-			has_app: 0,
-			has_skills: 0,
-			hidden: 0,
-			is_private: 1,
-			is_internet_visible: internetVisible ? 1 : 0,
-			created_at: now,
-			updated_at: now,
-		},
-		null,
-		{ stamp: false },
+	await runEdge(
+		insertSavedPackage(
+			db,
+			{
+				id: packageId,
+				user_id: ownerId,
+				name: '@acme/mailer',
+				kody_id: 'mailer',
+				description: 'Sends mail',
+				tags_json: '[]',
+				search_text: null,
+				source_id: 'source-mailer',
+				has_app: 0,
+				has_skills: 0,
+				hidden: 0,
+				is_private: 1,
+				is_internet_visible: internetVisible ? 1 : 0,
+				created_at: now,
+				updated_at: now,
+			},
+			null,
+			{ stamp: false },
+		),
 	)
 	const source = {
 		id: 'source-mailer',
@@ -305,12 +308,14 @@ test('a private package publishes credential-need changes without approval; inte
 	const privatePkg = await setup({ internetVisible: false })
 	await expect(privatePkg.gate()).resolves.toBeNull()
 	await expect(
-		loadPendingPackageApprovals({
-			env: privatePkg.env,
-			ownerUserId: ownerId,
-			packageId: privatePkg.packageId,
-			publishedCommit: 'commit-old',
-		}),
+		runEdge(
+			loadPendingPackageApprovals({
+				env: privatePkg.env,
+				ownerUserId: ownerId,
+				packageId: privatePkg.packageId,
+				publishedCommit: 'commit-old',
+			}),
+		),
 	).resolves.toEqual([])
 
 	const visible = await setup({ internetVisible: true })
@@ -321,12 +326,14 @@ test('a private package publishes credential-need changes without approval; inte
 		changes: [{ key: 'NEW', change: 'added' }],
 	})
 	await expect(
-		loadPendingPackageApprovals({
-			env: visible.env,
-			ownerUserId: ownerId,
-			packageId: visible.packageId,
-			publishedCommit: 'commit-old',
-		}),
+		runEdge(
+			loadPendingPackageApprovals({
+				env: visible.env,
+				ownerUserId: ownerId,
+				packageId: visible.packageId,
+				publishedCommit: 'commit-old',
+			}),
+		),
 	).resolves.toEqual([
 		expect.objectContaining({
 			id: paused?.requestId,
@@ -372,18 +379,22 @@ test('a needs change queues one pending approval per package; unchanged, removed
 	const newer = await t.gate('commit-newer')
 	expect(newer?.requestId).not.toBe(first?.requestId)
 	await expect(
-		getPackageApprovalRequest(t.db, {
-			id: first!.requestId,
-			packageId: t.packageId,
-			ownerUserId: ownerId,
-		}),
+		runEdge(
+			getPackageApprovalRequest(t.db, {
+				id: first!.requestId,
+				packageId: t.packageId,
+				ownerUserId: ownerId,
+			}),
+		),
 	).resolves.toMatchObject({ status: 'superseded' })
-	const pending = await loadPendingPackageApprovals({
-		env: t.env,
-		ownerUserId: ownerId,
-		packageId: t.packageId,
-		publishedCommit: 'commit-old',
-	})
+	const pending = await runEdge(
+		loadPendingPackageApprovals({
+			env: t.env,
+			ownerUserId: ownerId,
+			packageId: t.packageId,
+			publishedCommit: 'commit-old',
+		}),
+	)
 	expect(pending).toEqual([
 		expect.objectContaining({
 			id: newer?.requestId,
@@ -393,12 +404,14 @@ test('a needs change queues one pending approval per package; unchanged, removed
 		}),
 	])
 	await expect(
-		loadPendingPackageApprovals({
-			env: t.env,
-			ownerUserId: ownerId,
-			packageId: t.packageId,
-			publishedCommit: 'commit-later',
-		}),
+		runEdge(
+			loadPendingPackageApprovals({
+				env: t.env,
+				ownerUserId: ownerId,
+				packageId: t.packageId,
+				publishedCommit: 'commit-later',
+			}),
+		),
 	).resolves.toEqual([])
 })
 
@@ -410,29 +423,33 @@ test('approving needs on a private package does not pin internet-visible capabil
 		sourceId: 'source-mailer',
 		isInternetVisible: false,
 	} as SavedPackageRecord
-	const request = await enqueuePackageApprovalRequest(t.db, {
-		packageId: t.packageId,
-		ownerUserId: ownerId,
-		reason: 'credential_needs_changed',
-		pendingCommit: 'commit-new',
-		baseCommit: 'commit-old',
-		details: { changes: [] },
-		requestedByUserId: null,
-	})
+	const request = await runEdge(
+		enqueuePackageApprovalRequest(t.db, {
+			packageId: t.packageId,
+			ownerUserId: ownerId,
+			reason: 'credential_needs_changed',
+			pendingCommit: 'commit-new',
+			baseCommit: 'commit-old',
+			details: { changes: [] },
+			requestedByUserId: null,
+		}),
+	)
 	mocks.publishFromExternalRef.mockResolvedValueOnce({
 		status: 'published',
 		previous_commit: 'commit-old',
 		published_commit: 'commit-new',
 	})
 	await expect(
-		approveCredentialNeedsRequest({
-			env: t.env,
-			request: new Request('https://kody.test/approve'),
-			savedPackage,
-			ownerUserId: ownerId,
-			actorUserId: 'person-bea',
-			requestId: request.id,
-		}),
+		runEdge(
+			approveCredentialNeedsRequest({
+				env: t.env,
+				request: new Request('https://kody.test/approve'),
+				savedPackage,
+				ownerUserId: ownerId,
+				actorUserId: 'person-bea',
+				requestId: request.id,
+			}),
+		),
 	).resolves.toEqual({ ok: true })
 	expect(mocks.approvePackageCapabilitySet).not.toHaveBeenCalled()
 })
@@ -445,28 +462,30 @@ test('a failed capability pin after needs publish leaves the request pending for
 		sourceId: 'source-mailer',
 		isInternetVisible: true,
 	} as SavedPackageRecord
-	const request = await enqueuePackageApprovalRequest(t.db, {
-		packageId: t.packageId,
-		ownerUserId: ownerId,
-		reason: 'credential_needs_changed',
-		pendingCommit: 'commit-new',
-		baseCommit: 'commit-old',
-		details: {
-			changes: [
-				{
-					key: 'database',
-					change: 'changed',
-					before: { provider: 'database', multiple: false },
-					after: {
-						provider: 'database',
-						multiple: false,
-						ownerCredentialForVisitors: true,
+	const request = await runEdge(
+		enqueuePackageApprovalRequest(t.db, {
+			packageId: t.packageId,
+			ownerUserId: ownerId,
+			reason: 'credential_needs_changed',
+			pendingCommit: 'commit-new',
+			baseCommit: 'commit-old',
+			details: {
+				changes: [
+					{
+						key: 'database',
+						change: 'changed',
+						before: { provider: 'database', multiple: false },
+						after: {
+							provider: 'database',
+							multiple: false,
+							ownerCredentialForVisitors: true,
+						},
 					},
-				},
-			],
-		},
-		requestedByUserId: null,
-	})
+				],
+			},
+			requestedByUserId: null,
+		}),
+	)
 	mocks.publishFromExternalRef.mockResolvedValueOnce({
 		status: 'published',
 		previous_commit: 'commit-old',
@@ -486,25 +505,32 @@ test('a failed capability pin after needs publish leaves the request pending for
 			actorUserId: 'person-bea',
 			requestId: request.id,
 		})
-	await expect(approve()).resolves.toMatchObject({ ok: false, status: 409 })
+	await expect(runEdge(approve())).resolves.toMatchObject({
+		ok: false,
+		status: 409,
+	})
 	await expect(
-		getPackageApprovalRequest(t.db, {
-			id: request.id,
-			packageId: t.packageId,
-			ownerUserId: ownerId,
-		}),
+		runEdge(
+			getPackageApprovalRequest(t.db, {
+				id: request.id,
+				packageId: t.packageId,
+				ownerUserId: ownerId,
+			}),
+		),
 	).resolves.toMatchObject({ status: 'pending' })
 
 	// Publish already moved the source off the pause base; the page still
 	// shows the request, and a second Approve pins without republishing.
 	mocks.source = { ...t.source, published_commit: 'commit-new' }
 	await expect(
-		loadPendingPackageApprovals({
-			env: t.env,
-			ownerUserId: ownerId,
-			packageId: t.packageId,
-			publishedCommit: 'commit-new',
-		}),
+		runEdge(
+			loadPendingPackageApprovals({
+				env: t.env,
+				ownerUserId: ownerId,
+				packageId: t.packageId,
+				publishedCommit: 'commit-new',
+			}),
+		),
 	).resolves.toEqual([
 		expect.objectContaining({
 			id: request.id,
@@ -519,15 +545,17 @@ test('a failed capability pin after needs publish leaves the request pending for
 		capabilitySet: { fingerprint: 'fp-after-needs', entries: [] },
 		wentPublicRequest: null,
 	})
-	await expect(approve()).resolves.toEqual({ ok: true })
+	await expect(runEdge(approve())).resolves.toEqual({ ok: true })
 	expect(mocks.publishFromExternalRef).not.toHaveBeenCalled()
 	expect(mocks.approvePackageCapabilitySet).toHaveBeenCalledTimes(1)
 	await expect(
-		getPackageApprovalRequest(t.db, {
-			id: request.id,
-			packageId: t.packageId,
-			ownerUserId: ownerId,
-		}),
+		runEdge(
+			getPackageApprovalRequest(t.db, {
+				id: request.id,
+				packageId: t.packageId,
+				ownerUserId: ownerId,
+			}),
+		),
 	).resolves.toMatchObject({ status: 'approved' })
 })
 
@@ -558,14 +586,14 @@ test('approving publishes the paused commit past the pause; a moved base superse
 			actorUserId: 'person-bea',
 			requestId,
 		})
-	const request = await enqueue('commit-new')
+	const request = await runEdge(enqueue('commit-new'))
 	mocks.publishFromExternalRef.mockResolvedValueOnce({
 		status: 'checks_failed',
 		failed_checks: [],
 		manifest: null,
 		run_id: 'run-1',
 	})
-	await expect(approve(request.id)).resolves.toMatchObject({
+	await expect(runEdge(approve(request.id))).resolves.toMatchObject({
 		ok: false,
 		status: 400,
 	})
@@ -574,7 +602,7 @@ test('approving publishes the paused commit past the pause; a moved base superse
 		previous_commit: 'commit-old',
 		published_commit: 'commit-new',
 	})
-	await expect(approve(request.id)).resolves.toEqual({ ok: true })
+	await expect(runEdge(approve(request.id))).resolves.toEqual({ ok: true })
 	expect(mocks.publishFromExternalRef).toHaveBeenLastCalledWith(
 		expect.objectContaining({
 			newCommit: 'commit-new',
@@ -597,73 +625,81 @@ test('approving publishes the paused commit past the pause; a moved base superse
 	)
 	expect(
 		(
-			await getPackageApprovalRequest(t.db, {
-				id: request.id,
-				packageId: t.packageId,
-				ownerUserId: ownerId,
-			})
+			await runEdge(
+				getPackageApprovalRequest(t.db, {
+					id: request.id,
+					packageId: t.packageId,
+					ownerUserId: ownerId,
+				}),
+			)
 		)?.status,
 	).toBe('approved')
 	// A repeat click after the page timed out succeeds without republishing
 	// or pinning again.
 	const publishCalls = mocks.publishFromExternalRef.mock.calls.length
 	const pinCalls = mocks.approvePackageCapabilitySet.mock.calls.length
-	await expect(approve(request.id)).resolves.toEqual({ ok: true })
+	await expect(runEdge(approve(request.id))).resolves.toEqual({ ok: true })
 	expect(mocks.publishFromExternalRef).toHaveBeenCalledTimes(publishCalls)
 	expect(mocks.approvePackageCapabilitySet).toHaveBeenCalledTimes(pinCalls)
 
-	const stale = await enqueue('commit-two')
+	const stale = await runEdge(enqueue('commit-two'))
 	mocks.source = { ...t.source, published_commit: 'commit-codemod' }
 	mocks.publishFromExternalRef.mockClear()
-	await expect(approve(stale.id)).resolves.toMatchObject({
+	await expect(runEdge(approve(stale.id))).resolves.toMatchObject({
 		ok: false,
 		status: 409,
 		error: expect.stringContaining('Publish again'),
 	})
 	expect(mocks.publishFromExternalRef).not.toHaveBeenCalled()
-	await expect(approve('missing')).resolves.toMatchObject({ status: 404 })
+	await expect(runEdge(approve('missing'))).resolves.toMatchObject({
+		status: 404,
+	})
 
 	mocks.source = t.source
-	const overtaken = await enqueue('commit-three')
+	const overtaken = await runEdge(enqueue('commit-three'))
 	mocks.publishFromExternalRef.mockRejectedValueOnce(
 		new Error(
 			'The package\'s Artifacts HEAD moved from "commit-three" to "commit-four" while publishing. Retry the publish (or re-run so the newest pushed commit publishes).',
 		),
 	)
-	await expect(approve(overtaken.id)).resolves.toMatchObject({
+	await expect(runEdge(approve(overtaken.id))).resolves.toMatchObject({
 		ok: false,
 		status: 409,
 		error: expect.stringContaining('Publish again'),
 	})
 	await expect(
-		getPackageApprovalRequest(t.db, {
-			id: overtaken.id,
-			packageId: t.packageId,
-			ownerUserId: ownerId,
-		}),
+		runEdge(
+			getPackageApprovalRequest(t.db, {
+				id: overtaken.id,
+				packageId: t.packageId,
+				ownerUserId: ownerId,
+			}),
+		),
 	).resolves.toMatchObject({ status: 'superseded' })
 
-	const forced = await enqueuePackageApprovalRequest(t.db, {
-		packageId: t.packageId,
-		ownerUserId: ownerId,
-		reason: 'credential_needs_changed',
-		pendingCommit: 'commit-orphan',
-		baseCommit: 'commit-old',
-		details: {
-			changes: [],
-			externalPublish: {
-				allowForce: true,
-				destructiveOverwriteConfirmed: true,
+	const forced = await runEdge(
+		enqueuePackageApprovalRequest(t.db, {
+			packageId: t.packageId,
+			ownerUserId: ownerId,
+			reason: 'credential_needs_changed',
+			pendingCommit: 'commit-orphan',
+			baseCommit: 'commit-old',
+			details: {
+				changes: [],
+				externalPublish: {
+					allowForce: true,
+					destructiveOverwriteConfirmed: true,
+				},
 			},
-		},
-		requestedByUserId: null,
-	})
+			requestedByUserId: null,
+		}),
+	)
 	mocks.publishFromExternalRef.mockResolvedValueOnce({
 		status: 'published',
 		previous_commit: 'commit-old',
 		published_commit: 'commit-orphan',
 	})
-	await expect(approve(forced.id)).resolves.toEqual({ ok: true })
+	await expect(runEdge(approve(forced.id))).resolves.toEqual({ ok: true })
 	expect(mocks.publishFromExternalRef).toHaveBeenLastCalledWith(
 		expect.objectContaining({
 			newCommit: 'commit-orphan',
@@ -722,12 +758,14 @@ test('approval resumes the sealed upload for a paused commit instead of rebuildi
 			actorUserId: 'person-approver',
 			requestId: offloadPause!.requestId,
 		})
-	await expect(approve()).rejects.toThrow('artifact storage unavailable')
+	await expect(runEdge(approve())).rejects.toThrow(
+		'artifact storage unavailable',
+	)
 	expect(mocks.approvePackageCapabilitySet).not.toHaveBeenCalled()
 	expect(mocks.advanceServingCommit).not.toHaveBeenCalled()
 	mocks.source = { ...t.source, published_commit: 'commit-paused' }
 
-	await expect(approve()).resolves.toEqual({ ok: true })
+	await expect(runEdge(approve())).resolves.toEqual({ ok: true })
 	expect(mocks.publishFromExternalRef).toHaveBeenLastCalledWith(
 		expect.objectContaining({
 			rebuildPackageArtifacts: false,
@@ -782,11 +820,13 @@ test('approving a paused session publish re-runs that session at the paused comm
 		})
 	const status = async (requestId: string) =>
 		(
-			await getPackageApprovalRequest(t.db, {
-				id: requestId,
-				packageId: t.packageId,
-				ownerUserId: ownerId,
-			})
+			await runEdge(
+				getPackageApprovalRequest(t.db, {
+					id: requestId,
+					packageId: t.packageId,
+					ownerUserId: ownerId,
+				}),
+			)
 		)?.status
 	const pause = async (pendingCommit: string, sessionId: string) =>
 		(await Effect.runPromise(
@@ -810,7 +850,9 @@ test('approving a paused session publish re-runs that session at the paused comm
 		publishedCommit: 'commit-paused',
 		message: 'Published.',
 	})
-	await expect(approve(paused!.requestId)).resolves.toEqual({ ok: true })
+	await expect(runEdge(approve(paused!.requestId))).resolves.toEqual({
+		ok: true,
+	})
 	expect(mocks.publishSession).toHaveBeenCalledWith(
 		expect.objectContaining({
 			sessionId: 'source-sync-1',
@@ -825,7 +867,7 @@ test('approving a paused session publish re-runs that session at the paused comm
 
 	const gone = await pause('commit-paused-2', 'source-sync-2')
 	mocks.publishSession.mockClear()
-	await expect(approve(gone)).resolves.toMatchObject({
+	await expect(runEdge(approve(gone))).resolves.toMatchObject({
 		ok: false,
 		status: 409,
 		error: expect.stringContaining('Publish again'),
@@ -838,13 +880,13 @@ test('approving a paused session publish re-runs that session at the paused comm
 	mocks.publishSession.mockRejectedValueOnce(
 		new Error(pausedSessionMovedMessage('source-sync-3', 'commit-paused-3')),
 	)
-	await expect(approve(moved)).resolves.toMatchObject({ status: 409 })
+	await expect(runEdge(approve(moved))).resolves.toMatchObject({ status: 409 })
 	expect(await status(moved)).toBe('superseded')
 
 	const blip = await pause('commit-paused-4', 'source-sync-4')
 	mocks.liveSessionIds.add('source-sync-4')
 	mocks.publishSession.mockRejectedValueOnce(new Error('Network blip'))
-	await expect(approve(blip)).rejects.toThrow('Network blip')
+	await expect(runEdge(approve(blip))).rejects.toThrow('Network blip')
 	expect(await status(blip)).toBe('pending')
 })
 

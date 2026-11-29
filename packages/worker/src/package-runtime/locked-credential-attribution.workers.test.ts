@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	personIdFromStored,
 	ownerIdFromStored,
@@ -47,14 +48,16 @@ import {
  */
 
 async function provisionTestUser(userId: string, username: string) {
-	await ensureUsersTestSchema({ db: env.APP_DB })
+	await runEdge(ensureUsersTestSchema({ db: env.APP_DB }))
 	await env.APP_DB.prepare(
 		`INSERT INTO users (username, email, password_hash, stable_user_id, personal_org_id)
 		 VALUES (?, ?, 'hash', ?, ?)`,
 	)
 		.bind(username, `${username}@example.com`, userId, userId)
 		.run()
-	await ensurePersonalOrg(env.APP_DB, { stableUserId: userId, username })
+	await runEdge(
+		ensurePersonalOrg(env.APP_DB, { stableUserId: userId, username }),
+	)
 }
 
 afterEach(() => {
@@ -73,24 +76,28 @@ async function setupA(wakeSource: string) {
 		packageId: wake.packageId,
 		storageId: wake.packageId,
 	}
-	await saveSecret({
-		env,
-		userId: ownerIdFromStored(userId),
-		scope: 'package',
-		name: 'wakeToken',
-		value: DUMMY_SECRET,
-		storageContext,
-		audit: null,
-	})
-	await setSecretAllowedHosts({
-		env,
-		userId: ownerIdFromStored(userId),
-		scope: 'package',
-		name: 'wakeToken',
-		allowedHosts: ['upstream.example.com'],
-		storageContext,
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env,
+			userId: ownerIdFromStored(userId),
+			scope: 'package',
+			name: 'wakeToken',
+			value: DUMMY_SECRET,
+			storageContext,
+			audit: null,
+		}),
+	)
+	await runEdge(
+		setSecretAllowedHosts({
+			env,
+			userId: ownerIdFromStored(userId),
+			scope: 'package',
+			name: 'wakeToken',
+			allowedHosts: ['upstream.example.com'],
+			storageContext,
+			audit: null,
+		}),
+	)
 	return { userId, wake }
 }
 
@@ -133,12 +140,14 @@ async function publishApp(userId: string, appSource: string) {
 		`UPDATE saved_packages SET has_app = 1 WHERE id = ?`,
 		savedPackage.id,
 	)
-	await persistPublishedSourceSnapshot({
-		env,
-		userId,
-		source,
-		snapshot: { files: sourceFiles },
-	})
+	await runEdge(
+		persistPublishedSourceSnapshot({
+			env,
+			userId,
+			source,
+			snapshot: { files: sourceFiles },
+		}),
+	)
 	return { savedPackage, source, sourceFiles }
 }
 
@@ -151,34 +160,38 @@ async function fetchApp(
 ) {
 	const { savedPackage, source, sourceFiles } = published
 	const username = `${servingPrefix}-${userId.slice(-12)}`
-	const callerContext = await createPackageAppCallerContext({
-		baseUrl: 'https://kody.dev',
-		owner: {
-			userId: ownerIdFromStored(userId),
-			username,
-			email: 'worker@example.com',
-		},
-		visitor: {
-			userId: personIdFromStored(userId),
-			username,
-			role: 'owner',
-		},
-		packageId: savedPackage.id,
-	})
+	const callerContext = await runEdge(
+		createPackageAppCallerContext({
+			baseUrl: 'https://kody.dev',
+			owner: {
+				userId: ownerIdFromStored(userId),
+				username,
+				email: 'worker@example.com',
+			},
+			visitor: {
+				userId: personIdFromStored(userId),
+				username,
+				role: 'owner',
+			},
+			packageId: savedPackage.id,
+		}),
+	)
 	const seen = installFakeUpstream()
-	const appWorker = await buildPackageAppWorker({
-		env,
-		baseUrl: 'https://kody.dev',
-		userId: ownerIdFromStored(userId),
-		surface: 'app_fetch',
-		savedPackage,
-		source,
-		sourceFiles,
-		waitUntil: (promise) => {
-			void promise.catch(() => {})
-		},
-		runtime: { callerContext, servingUsername: username },
-	})
+	const appWorker = await runEdge(
+		buildPackageAppWorker({
+			env,
+			baseUrl: 'https://kody.dev',
+			userId: ownerIdFromStored(userId),
+			surface: 'app_fetch',
+			savedPackage,
+			source,
+			sourceFiles,
+			waitUntil: (promise) => {
+				void promise.catch(() => {})
+			},
+			runtime: { callerContext, servingUsername: username },
+		}),
+	)
 	const entrypoint = appWorker.stub.getEntrypoint(appWorker.entrypointName)
 	const response = await entrypoint.fetch(
 		withPackageAppVisitTicket(
@@ -222,33 +235,39 @@ async function publishImported(userId: string, source: string) {
 async function setupLocked() {
 	const { userId, wake } = await setupA(fetchingWake)
 	const owner = ownerIdFromStored(userId)
-	await saveSecret({
-		env,
-		userId: owner,
-		scope: 'user',
-		name: 'locked',
-		value: LOCKED,
-		storageContext: null,
-		audit: null,
-	})
-	await setSecretAllowedHosts({
-		env,
-		userId: owner,
-		scope: 'user',
-		name: 'locked',
-		allowedHosts: ['upstream.example.com'],
-		storageContext: null,
-		audit: null,
-	})
-	await setSecretAllowedPackages({
-		env,
-		userId: owner,
-		scope: 'user',
-		name: 'locked',
-		allowedPackages: [wake.packageId],
-		storageContext: null,
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env,
+			userId: owner,
+			scope: 'user',
+			name: 'locked',
+			value: LOCKED,
+			storageContext: null,
+			audit: null,
+		}),
+	)
+	await runEdge(
+		setSecretAllowedHosts({
+			env,
+			userId: owner,
+			scope: 'user',
+			name: 'locked',
+			allowedHosts: ['upstream.example.com'],
+			storageContext: null,
+			audit: null,
+		}),
+	)
+	await runEdge(
+		setSecretAllowedPackages({
+			env,
+			userId: owner,
+			scope: 'user',
+			name: 'locked',
+			allowedPackages: [wake.packageId],
+			storageContext: null,
+			audit: null,
+		}),
+	)
 	return { userId, wake }
 }
 
@@ -285,15 +304,17 @@ async function publishLockedPackage(userId: string) {
 		},
 		exports: [{ artifactName: './call', entryPoint: 'src/call.ts' }],
 	})
-	await setSecretAllowedPackages({
-		env,
-		userId: ownerIdFromStored(userId),
-		scope: 'user',
-		name: 'locked',
-		allowedPackages: [locked.packageId],
-		storageContext: null,
-		audit: null,
-	})
+	await runEdge(
+		setSecretAllowedPackages({
+			env,
+			userId: ownerIdFromStored(userId),
+			scope: 'user',
+			name: 'locked',
+			allowedPackages: [locked.packageId],
+			storageContext: null,
+			audit: null,
+		}),
+	)
 	return locked
 }
 
@@ -338,14 +359,16 @@ test(
 		const { userId } = await setupLocked()
 		await publishLockedPackage(userId)
 		const seen = installFakeUpstream()
-		const run = await runModule(userId, {
-			'entry.ts': `export default async function main() {
+		const run = await runEdge(
+			await runModule(userId, {
+				'entry.ts': `export default async function main() {
 	return {
 		free: await ${attempt('fetch', '/via/adhoc-free')},
 		global: await ${attempt('globalThis.fetch', '/via/adhoc-global')},
 	}
 }`,
-		})
+			}),
+		)
 		expect(run.error).toBeUndefined()
 		expect(run.result).toEqual({ free: refused, global: refused })
 		expect(pathsCarrying(seen, LOCKED)).toEqual([])
@@ -376,13 +399,15 @@ export default async function run() {
 }`,
 		)
 		const seen = installFakeUpstream()
-		const run = await runModule(userId, {
-			'entry.ts': `import call from 'kody:@kentcdodds/locked-a/call'
+		const run = await runEdge(
+			await runModule(userId, {
+				'entry.ts': `import call from 'kody:@kentcdodds/locked-a/call'
 import run from 'kody:@kentcdodds/imported-b/run'
 export default async function main() {
 	return { direct: await call(), viaB: await run() }
 }`,
-		})
+			}),
+		)
 		expect(run.error).toBeUndefined()
 		expect(run.result).toEqual({ direct: [200, 200], viaB: [200, 200] })
 		expect(pathsCarrying(seen, LOCKED).sort()).toEqual([
@@ -423,10 +448,12 @@ test(
 }`,
 		)
 		const seen = installFakeUpstream()
-		const run = await runModule(userId, {
-			'entry.ts': `import run from 'kody:@kentcdodds/imported-b/run'
+		const run = await runEdge(
+			await runModule(userId, {
+				'entry.ts': `import run from 'kody:@kentcdodds/imported-b/run'
 export default async function main() { return await run() }`,
-		})
+			}),
+		)
 		expect(run.error).toBeUndefined()
 		const notOnList = expect.stringContaining('does not include this package')
 		const noStringEvaluation = expect.stringContaining(
@@ -453,7 +480,7 @@ test(
 	{ timeout: 120_000 },
 	async () => {
 		const { userId } = await setupLocked()
-		await ensureCreditWalletTestSchema(env.APP_DB)
+		await runEdge(ensureCreditWalletTestSchema(env.APP_DB))
 		await publishImported(
 			userId,
 			`export default async function run() {
@@ -472,15 +499,17 @@ export default { async fetch() {
 	})
 } }`,
 			async (appPackageId) => {
-				await setSecretAllowedPackages({
-					env,
-					userId: ownerIdFromStored(userId),
-					scope: 'user',
-					name: 'locked',
-					allowedPackages: [appPackageId],
-					storageContext: null,
-					audit: null,
-				})
+				await runEdge(
+					setSecretAllowedPackages({
+						env,
+						userId: ownerIdFromStored(userId),
+						scope: 'user',
+						name: 'locked',
+						allowedPackages: [appPackageId],
+						storageContext: null,
+						audit: null,
+					}),
+				)
 			},
 		)
 		expect(out.status).toBe(200)
@@ -546,10 +575,12 @@ export default async function run() {
 }`,
 		)
 		const seen = installFakeUpstream()
-		const run = await runModule(userId, {
-			'entry.ts': `import run from 'kody:@kentcdodds/imported-b/run'
+		const run = await runEdge(
+			await runModule(userId, {
+				'entry.ts': `import run from 'kody:@kentcdodds/imported-b/run'
 export default async function main() { return await run() }`,
-		})
+			}),
+		)
 		expect(run.error).toBeUndefined()
 		// The locked package's requests go where it addressed them, and a
 		// function seen in passing cannot be replayed with the credential.
@@ -606,7 +637,7 @@ test(
 	{ timeout: 120_000 },
 	async () => {
 		const { userId } = await setupLocked()
-		await ensureCreditWalletTestSchema(env.APP_DB)
+		await runEdge(ensureCreditWalletTestSchema(env.APP_DB))
 		await publishImported(
 			userId,
 			`export default function run() {
@@ -629,15 +660,17 @@ export default { async fetch() {
 } }`,
 			async (appPackageId) => {
 				appId = appPackageId
-				await setSecretAllowedPackages({
-					env,
-					userId: ownerIdFromStored(userId),
-					scope: 'user',
-					name: 'locked',
-					allowedPackages: [appPackageId],
-					storageContext: null,
-					audit: null,
-				})
+				await runEdge(
+					setSecretAllowedPackages({
+						env,
+						userId: ownerIdFromStored(userId),
+						scope: 'user',
+						name: 'locked',
+						allowedPackages: [appPackageId],
+						storageContext: null,
+						audit: null,
+					}),
+				)
 			},
 		)
 		expect(out.status).toBe(200)
@@ -786,15 +819,17 @@ async function publishListedPackage(input: {
 		},
 		exports: [{ artifactName: './call', entryPoint: 'src/call.ts' }],
 	})
-	await setSecretAllowedPackages({
-		env,
-		userId: ownerIdFromStored(input.userId),
-		scope: 'user',
-		name: 'locked',
-		allowedPackages: [published.packageId],
-		storageContext: null,
-		audit: null,
-	})
+	await runEdge(
+		setSecretAllowedPackages({
+			env,
+			userId: ownerIdFromStored(input.userId),
+			scope: 'user',
+			name: 'locked',
+			allowedPackages: [published.packageId],
+			storageContext: null,
+			audit: null,
+		}),
+	)
 	return published
 }
 
@@ -828,13 +863,15 @@ test(
 }`,
 		)
 		const seen = installFakeUpstream()
-		const run = await runModule(userId, {
-			'entry.ts': `import call from 'kody:@kentcdodds/older-a/call'
+		const run = await runEdge(
+			await runModule(userId, {
+				'entry.ts': `import call from 'kody:@kentcdodds/older-a/call'
 import run from 'kody:@kentcdodds/imported-b/run'
 export default async function main() {
 	return { listed: await call(), sibling: await run() }
 }`,
-		})
+			}),
+		)
 		expect(run.error).toBeUndefined()
 		expect(run.result).toEqual({ listed: [200, 200, 200], sibling: refused })
 		expect(pathsCarrying(seen, LOCKED).sort()).toEqual([
@@ -892,10 +929,12 @@ export default async function call() {
 			}),
 		).toBe(2)
 		const seen = installFakeUpstream()
-		const run = await runModule(userId, {
-			'entry.ts': `import call from 'kody:@kentcdodds/older-c/call'
+		const run = await runEdge(
+			await runModule(userId, {
+				'entry.ts': `import call from 'kody:@kentcdodds/older-c/call'
 export default async function main() { return await call() }`,
-		})
+			}),
+		)
 		expect(run.error).toBeUndefined()
 		// The inlined package's read is its own, not the listed package's.
 		expect(run.result).toEqual([
@@ -911,17 +950,19 @@ test(
 	{ timeout: 180_000 },
 	async () => {
 		const { userId } = await setupLocked()
-		await ensureCreditWalletTestSchema(env.APP_DB)
+		await runEdge(ensureCreditWalletTestSchema(env.APP_DB))
 		const lockTo = async (appPackageId: string) => {
-			await setSecretAllowedPackages({
-				env,
-				userId: ownerIdFromStored(userId),
-				scope: 'user',
-				name: 'locked',
-				allowedPackages: [appPackageId],
-				storageContext: null,
-				audit: null,
-			})
+			await runEdge(
+				setSecretAllowedPackages({
+					env,
+					userId: ownerIdFromStored(userId),
+					scope: 'user',
+					name: 'locked',
+					allowedPackages: [appPackageId],
+					storageContext: null,
+					audit: null,
+				}),
+			)
 		}
 
 		// An app with no imports: its older bundle is bound when it is read.
@@ -1010,40 +1051,46 @@ async function publishJobPackage(input: {
 		sourceId,
 		publishedCommit,
 	})
-	await persistPublishedSourceSnapshot({
-		env,
-		userId: input.userId,
-		source,
-		snapshot: {
-			files: {
-				'package.json': manifest(
-					name,
-					{
-						id: input.kodyId,
-						description: 'Runs a job with the locked credential',
-						...(input.dependencies ? { dependencies: input.dependencies } : {}),
-						jobs: {
-							sweep: {
-								entry: './src/job.ts',
-								schedule: { type: 'interval', every: '1h' },
+	await runEdge(
+		persistPublishedSourceSnapshot({
+			env,
+			userId: input.userId,
+			source,
+			snapshot: {
+				files: {
+					'package.json': manifest(
+						name,
+						{
+							id: input.kodyId,
+							description: 'Runs a job with the locked credential',
+							...(input.dependencies
+								? { dependencies: input.dependencies }
+								: {}),
+							jobs: {
+								sweep: {
+									entry: './src/job.ts',
+									schedule: { type: 'interval', every: '1h' },
+								},
 							},
 						},
-					},
-					{ exports: { '.': './src/job.ts' } },
-				),
-				'src/job.ts': input.jobSource,
+						{ exports: { '.': './src/job.ts' } },
+					),
+					'src/job.ts': input.jobSource,
+				},
 			},
-		},
-	})
-	await setSecretAllowedPackages({
-		env,
-		userId: ownerIdFromStored(input.userId),
-		scope: 'user',
-		name: 'locked',
-		allowedPackages: [packageId],
-		storageContext: null,
-		audit: null,
-	})
+		}),
+	)
+	await runEdge(
+		setSecretAllowedPackages({
+			env,
+			userId: ownerIdFromStored(input.userId),
+			scope: 'user',
+			name: 'locked',
+			allowedPackages: [packageId],
+			storageContext: null,
+			audit: null,
+		}),
+	)
 	const now = new Date().toISOString()
 	const job: JobRecord = {
 		version: 1,
@@ -1071,23 +1118,25 @@ async function publishJobPackage(input: {
 async function runJob(userId: string, job: JobRecord) {
 	const seen = installFakeUpstream()
 	const callerContext = createCallerContext(userId)
-	const outcome = await executeJobOnce({
-		env,
-		job,
-		callerContext: callerContext as Parameters<
-			typeof executeJobOnce
-		>[0]['callerContext'],
-		// A scheduled tick runs under the owner's enablement.
-		source: {
-			kind: 'schedule',
-			jobId: job.id,
-			enablement: {
-				id: `enablement-${job.id}`,
-				enabler: { userId: personIdFromStored(userId) },
-				role: 'owner',
+	const outcome = await runEdge(
+		executeJobOnce({
+			env,
+			job,
+			callerContext: callerContext as Parameters<
+				typeof executeJobOnce
+			>[0]['callerContext'],
+			// A scheduled tick runs under the owner's enablement.
+			source: {
+				kind: 'schedule',
+				jobId: job.id,
+				enablement: {
+					id: `enablement-${job.id}`,
+					enabler: { userId: personIdFromStored(userId) },
+					role: 'owner',
+				},
 			},
-		},
-	})
+		}),
+	)
 	return { seen, execution: outcome.execution }
 }
 

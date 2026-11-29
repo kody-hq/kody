@@ -89,21 +89,25 @@ test('isAccountEmailVerified binds email+stable id together and keeps single-key
 	])
 
 	expect(
-		await isAccountEmailVerified({
-			db: combined,
-			email: ownerEmail,
-			stableUserId: ownerStableId,
-		}),
+		await runEdge(
+			isAccountEmailVerified({
+				db: combined,
+				email: ownerEmail,
+				stableUserId: ownerStableId,
+			}),
+		),
 	).toBe(true)
 
 	// Stale grant email now owned by another verified account must not pass
 	// for the original stable id.
 	expect(
-		await isAccountEmailVerified({
-			db: combined,
-			email: reusedEmail,
-			stableUserId: ownerStableId,
-		}),
+		await runEdge(
+			isAccountEmailVerified({
+				db: combined,
+				email: reusedEmail,
+				stableUserId: ownerStableId,
+			}),
+		),
 	).toBe(false)
 
 	const email = 'browser@example.com'
@@ -116,21 +120,27 @@ test('isAccountEmailVerified binds email+stable id together and keeps single-key
 		},
 	])
 
-	expect(await isAccountEmailVerified({ db: singleKey, email })).toBe(true)
-	expect(await isAccountEmailVerified({ db: singleKey, stableUserId })).toBe(
+	expect(await runEdge(isAccountEmailVerified({ db: singleKey, email }))).toBe(
 		true,
 	)
 	expect(
-		await isAccountEmailVerified({
-			db: singleKey,
-			email: 'missing@example.com',
-		}),
+		await runEdge(isAccountEmailVerified({ db: singleKey, stableUserId })),
+	).toBe(true)
+	expect(
+		await runEdge(
+			isAccountEmailVerified({
+				db: singleKey,
+				email: 'missing@example.com',
+			}),
+		),
 	).toBe(false)
 	expect(
-		await isAccountEmailVerified({
-			db: singleKey,
-			stableUserId: ownerIdFromStored('missing-stable-id'),
-		}),
+		await runEdge(
+			isAccountEmailVerified({
+				db: singleKey,
+				stableUserId: ownerIdFromStored('missing-stable-id'),
+			}),
+		),
 	).toBe(false)
 })
 
@@ -158,7 +168,7 @@ async function seedPendingVerification(
 			`INSERT INTO email_verifications (user_id, token_hash, expires_at)
 			 VALUES (1, ?, ?)`,
 		)
-		.bind(await hashVerificationToken(token), Date.now() + 60_000)
+		.bind(await runEdge(hashVerificationToken(token)), Date.now() + 60_000)
 		.run()
 	return token
 }

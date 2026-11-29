@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import type * as SecretsCryptoModule from '#mcp/secrets/crypto.ts'
 import * as Effect from 'effect/Effect'
@@ -55,7 +56,7 @@ vi.mock('#mcp/secrets/crypto.ts', async (importOriginal) => {
 			...args: Parameters<typeof actual.decryptSecretValue>
 		) => {
 			valueReads.count += 1
-			return await actual.decryptSecretValue(...args)
+			return await runEdge(actual.decryptSecretValue(...args))
 		},
 	}
 })
@@ -117,22 +118,22 @@ async function setup() {
 		{ stableUserId: string; personId: ReturnType<typeof personIdFromStored> }
 	>
 	for (const [username, person] of Object.entries(people)) {
-		await provisionPersonalOrg(db, {
-			stableUserId: person.stableUserId,
-			username,
-			createdAt: now,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId: person.stableUserId,
+				username,
+				createdAt: now,
+			}),
+		)
 	}
 	// Bea owns Acme; Ann is a member.
-	const created = await createOrganization(
-		db,
-		{} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>,
-		{
+	const created = await runEdge(
+		createOrganization(db, {} as Pick<Env, 'BUNDLE_ARTIFACTS_KV'>, {
 			personId: people.bea.personId,
 			audit: createTestOrgAuditWriter(),
 			slug: 'acme-login',
 			displayName: 'Acme',
-		},
+		}),
 	)
 	if (!created.ok) throw new Error(created.error)
 	const acme = await db
@@ -154,14 +155,16 @@ async function setup() {
 		exchange?: unknown
 		inject?: unknown
 	}) => {
-		await saveSecret({
-			env,
-			userId: acmeId,
-			scope: 'user',
-			name: input.name,
-			value: input.value ?? fields,
-			audit: null,
-		})
+		await runEdge(
+			saveSecret({
+				env,
+				userId: acmeId,
+				scope: 'user',
+				name: input.name,
+				value: input.value ?? fields,
+				audit: null,
+			}),
+		)
 		const row = await db
 			.prepare(
 				`UPDATE secret_entries
@@ -372,34 +375,34 @@ test.each([
 				waitUntil: (task) => pending.push(task),
 			})
 		await expect(
-			run('https://api.example.com:8443/v1/reports'),
+			runEdge(run('https://api.example.com:8443/v1/reports')),
 		).rejects.toMatchObject({
 			body: { code: 'host_not_allowed' },
 		})
 		expect(calls).toEqual([])
 		if (outcome === 'failed login') {
-			await expect(run()).rejects.toMatchObject({
+			await expect(runEdge(run())).rejects.toMatchObject({
 				body: { code: 'login_failed' },
 			})
 			expect(calls).toEqual(['login'])
 		} else if (outcome === 'rate-limited login') {
-			await expect(run()).rejects.toMatchObject({
+			await expect(runEdge(run())).rejects.toMatchObject({
 				body: { code: 'login_failed', retryAfterSeconds: 120 },
 			})
-			await expect(run()).rejects.toMatchObject({
+			await expect(runEdge(run())).rejects.toMatchObject({
 				body: { code: 'login_retry_later' },
 			})
 			expect(calls).toEqual(['login'])
 		} else if (outcome === 'network error') {
-			await expect(run()).rejects.toThrow('Network error')
+			await expect(runEdge(run())).rejects.toThrow('Network error')
 			expect(calls).toEqual(['login', 'request', 'logout'])
 		} else if (outcome === 'redirect') {
-			await expect(run()).rejects.toMatchObject({
+			await expect(runEdge(run())).rejects.toMatchObject({
 				body: { code: 'invalid_request' },
 			})
 			expect(calls).toEqual(['login', 'request', 'logout'])
 		} else if (outcome === 'stream' || outcome === 'cancel stream') {
-			const response = await run()
+			const response = await runEdge(run())
 			expect(calls).toEqual(['login', 'request'])
 			if (outcome === 'stream') {
 				closeResponse!()
@@ -410,7 +413,7 @@ test.each([
 			await Promise.all(pending.splice(0))
 			expect(calls).toEqual(['login', 'request', 'logout'])
 		} else {
-			const response = await run()
+			const response = await runEdge(run())
 			expect(response.status).toBe(outcome === '401' ? 401 : 200)
 			const body = await response.text()
 			await Promise.all(pending.splice(0))
@@ -418,7 +421,7 @@ test.each([
 			expect(body).not.toContain(clientKey)
 			expect(calls).toEqual(['login', 'request', 'logout'])
 			if (outcome === 'success') {
-				await (await run()).text()
+				await (await runEdge(run())).text()
 				await Promise.all(pending.splice(0))
 				expect(calls).toEqual([
 					'login',
@@ -524,7 +527,7 @@ test('a rotated refresh token replaces the login value with its session, audited
 		.prepare(`SELECT encrypted_value FROM secret_entries WHERE id = ?`)
 		.bind(id)
 		.first<{ encrypted_value: string }>()
-	const first = await t.signIn({ actor, credentialId: id })
+	const first = await runEdge(t.signIn({ actor, credentialId: id }))
 	expect(first.placement).toMatchObject({ value: 'Bearer dummy-access-1' })
 	expect(sent).toEqual(['dummy-refresh-1'])
 	const after = await t.db
@@ -536,16 +539,18 @@ test('a rotated refresh token replaces the login value with its session, audited
 
 	// Another isolate reuses the session stored under the new revision.
 	resetIsolateState()
-	const second = await t.signIn({ actor, credentialId: id })
+	const second = await runEdge(t.signIn({ actor, credentialId: id }))
 	expect(second.placement).toMatchObject({ value: 'Bearer dummy-access-1' })
 	expect(sent).toHaveLength(1)
 
 	// A rejected session re-exchanges with the rotated token, never the old one.
-	const third = await t.signIn({
-		actor,
-		credentialId: id,
-		rejectedSessionId: second.sessionId,
-	})
+	const third = await runEdge(
+		t.signIn({
+			actor,
+			credentialId: id,
+			rejectedSessionId: second.sessionId,
+		}),
+	)
 	expect(third.placement).toMatchObject({ value: 'Bearer dummy-access-2' })
 	expect(sent).toEqual(['dummy-refresh-1', 'dummy-refresh-2'])
 
@@ -590,7 +595,7 @@ test('an edit during the exchange wins: the rotated value and its session are no
 			})
 		}),
 	)
-	const placed = await t.signIn({ actor, credentialId: id })
+	const placed = await runEdge(t.signIn({ actor, credentialId: id }))
 	expect(placed.placement).toMatchObject({ value: 'Bearer dummy-access-1' })
 	expect(placed.sessionId).toBeNull()
 	const row = await t.db
@@ -613,20 +618,24 @@ test('a rejected session is dropped once: a second caller with the same rejectio
 	const exchanges = stubLoginEndpoint()
 	const actor = t.requestAs('bea', 'owner')
 	const id = await t.storeCredential({ name: 'portal-login' })
-	const first = await t.signIn({ actor, credentialId: id })
+	const first = await runEdge(t.signIn({ actor, credentialId: id }))
 	expect(first.sessionId).toEqual(expect.any(String))
-	const retried = await t.signIn({
-		actor,
-		credentialId: id,
-		rejectedSessionId: first.sessionId,
-	})
+	const retried = await runEdge(
+		t.signIn({
+			actor,
+			credentialId: id,
+			rejectedSessionId: first.sessionId,
+		}),
+	)
 	expect(retried.placement).toMatchObject({ value: 'Bearer session-2' })
 	resetIsolateState()
-	const again = await t.signIn({
-		actor,
-		credentialId: id,
-		rejectedSessionId: first.sessionId,
-	})
+	const again = await runEdge(
+		t.signIn({
+			actor,
+			credentialId: id,
+			rejectedSessionId: first.sessionId,
+		}),
+	)
 	expect(again.placement).toMatchObject({ value: 'Bearer session-2' })
 	expect(exchanges).toHaveLength(2)
 	expect(
@@ -661,8 +670,8 @@ test('concurrent callers sharing one rotating exchange write one value audit row
 		exchange: rotatingExchange,
 	})
 	const [a, b] = await Promise.all([
-		t.signIn({ actor, credentialId: id }),
-		t.signIn({ actor, credentialId: id }),
+		runEdge(t.signIn({ actor, credentialId: id })),
+		runEdge(t.signIn({ actor, credentialId: id })),
 	])
 	expect(a.placement).toMatchObject({ value: 'Bearer dummy-access-1' })
 	expect(b.placement).toMatchObject({ value: 'Bearer dummy-access-1' })
@@ -704,11 +713,11 @@ test('a caller that read the value before another isolate rotated it reuses the 
 		hosts: ['auth.example.com', 'api.example.com'],
 		exchange: rotatingExchange,
 	})
-	const first = t.signIn({ actor, credentialId: id })
+	const first = runEdge(t.signIn({ actor, credentialId: id }))
 	await exchangeStarted
 	// A second isolate reads the pre-rotation value while the first holds the lease.
 	resetIsolateState()
-	const second = t.signIn({ actor, credentialId: id })
+	const second = runEdge(t.signIn({ actor, credentialId: id }))
 	await new Promise((resolve) => setTimeout(resolve, 50))
 	release()
 	expect((await first).placement).toMatchObject({

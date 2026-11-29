@@ -205,11 +205,11 @@ const maybeEnsurePublishedArtifactTarget = Effect.fn(
 	const artifact = input.state.prefetchedPublishedArtifacts.has(prefetchKey)
 		? input.state.prefetchedPublishedArtifacts.get(prefetchKey)
 		: yield* loadPublishedBundleArtifactByIdentity({
-					env: input.state.env,
-					userId: input.state.userId,
-					...identity,
-					commit: servingArtifactCommitForSource(input.loaded.source),
-				})
+				env: input.state.env,
+				userId: input.state.userId,
+				...identity,
+				commit: servingArtifactCommitForSource(input.loaded.source),
+			})
 	const published = artifact?.artifact
 	if (!artifact || !published) {
 		return null
@@ -222,9 +222,9 @@ const maybeEnsurePublishedArtifactTarget = Effect.fn(
 	// `pre_binding_bundle_needs_republish` so the unbound bundle is visible.
 	if (
 		yield* publishedArtifactNeedsPackageBindingRebuild({
-				artifact: published,
-				sourceFiles: input.loaded.files,
-			})
+			artifact: published,
+			sourceFiles: input.loaded.files,
+		})
 	) {
 		return null
 	}
@@ -315,46 +315,44 @@ const prefetchPublishedArtifactTargets = Effect.fn(
 	}> = []
 	for (const specifier of new Set(specifiers)) {
 		if (state.proxies.has(specifier)) continue
-		yield* Effect.ignore(
-			Effect.gen(function* () {
-				const parsed = yield* Effect.try(() =>
-					parseKodyPackageSpecifier(specifier),
+		yield* Effect.gen(function* () {
+			const parsed = yield* Effect.try(() =>
+				parseKodyPackageSpecifier(specifier),
+			)
+			if (parsed.packageName === state.rootPackage?.manifest.name) return
+			yield* Effect.try(() =>
+				assertNotSealedSecretProviderExport(parsed.exportName),
+			)
+			const loaded = yield* ensurePackageResolved(state, specifier)
+			if (!loaded.source.published_commit) return
+			const exportName = normalizePackageExportKey(parsed.exportName)
+			const identity = {
+				sourceId: loaded.row.sourceId,
+				kind: 'importable-module' as const,
+				artifactName: exportName,
+				entryPoint: yield* Effect.try(() =>
+					resolvePackageExportPath({
+						manifest: loaded.manifest,
+						exportName,
+					}),
+				),
+				commit: servingArtifactCommitForSource(loaded.source),
+			}
+			if (
+				!state.prefetchedPublishedArtifacts.has(
+					publishedBundleLoadIdentityKey(identity),
 				)
-				if (parsed.packageName === state.rootPackage?.manifest.name) return
-				yield* Effect.try(() =>
-					assertNotSealedSecretProviderExport(parsed.exportName),
-				)
-				const loaded = yield* ensurePackageResolved(state, specifier)
-				if (!loaded.source.published_commit) return
-				const exportName = normalizePackageExportKey(parsed.exportName)
-				const identity = {
-					sourceId: loaded.row.sourceId,
-					kind: 'importable-module' as const,
-					artifactName: exportName,
-					entryPoint: yield* Effect.try(() =>
-						resolvePackageExportPath({
-							manifest: loaded.manifest,
-							exportName,
-						}),
-					),
-					commit: servingArtifactCommitForSource(loaded.source),
-				}
-				if (
-					!state.prefetchedPublishedArtifacts.has(
-						publishedBundleLoadIdentityKey(identity),
-					)
-				) {
-					identities.push(identity)
-				}
-			}),
-		)
+			) {
+				identities.push(identity)
+			}
+		}).pipe(Effect.ignore())
 	}
 	if (identities.length < 2) return
 	const loaded = yield* loadPublishedBundleArtifactsByIdentities({
-			env: state.env,
-			userId: state.userId,
-			identities,
-		}).pipe(Effect.orElseSucceed(() => null))
+		env: state.env,
+		userId: state.userId,
+		identities,
+	}).pipe(Effect.orElseSucceed(() => null))
 	if (!loaded) return
 	for (const [key, artifact] of loaded) {
 		state.prefetchedPublishedArtifacts.set(key, artifact)
@@ -372,20 +370,20 @@ const ensurePackageResolved = Effect.fn(
 	const existing = state.packages.get(packageKey)
 	if (existing) return existing
 	const resolution = yield* resolveSavedPackageImport({
-			db: state.env.APP_DB,
-			userId: state.userId,
-			specifier: parsed,
-		})
+		db: state.env.APP_DB,
+		userId: state.userId,
+		specifier: parsed,
+	})
 	if (!resolution) {
 		return yield* Effect.fail(new SavedPackageNotFoundError(parsed.packageName))
 	}
 	const { row } = resolution
 	const loaded = yield* loadServingPackageSourceBySourceId({
-			env: state.env,
-			baseUrl: state.baseUrl,
-			userId: state.userId,
-			sourceId: row.sourceId,
-		})
+		env: state.env,
+		baseUrl: state.baseUrl,
+		userId: state.userId,
+		sourceId: row.sourceId,
+	})
 	const entry: LoadedKodyGraphPackage = {
 		...loaded,
 		row,
@@ -700,7 +698,10 @@ const rewriteKodyImports = Effect.fn(
 	// Reads of fetch through the global object get the same package-bound
 	// fetch, under a name that cannot clash with the module's own `fetch`.
 	if (input.sourcePackageId && !input.source.includes(packageOwnFetchName)) {
-		const rewritten = yield* rewriteGlobalObjectFetchReads(input.source, packageOwnFetchName)
+		const rewritten = yield* rewriteGlobalObjectFetchReads(
+			input.source,
+			packageOwnFetchName,
+		)
 		if (rewritten !== input.source) {
 			const facadePath = ensurePackageRuntimeModule(
 				input.state,
@@ -925,10 +926,10 @@ export const prepareKodyGraphFiles = Effect.fn(
 			: {
 					...input.sourceFiles,
 					...(yield* loadPackageWasmExternalFiles({
-							env: input.env,
-							externals: reachableWasmExternals,
-							scope: input.wasmExternalScope ?? {},
-						})),
+						env: input.env,
+						externals: reachableWasmExternals,
+						scope: input.wasmExternalScope ?? {},
+					})),
 				}
 	const state: RewriteState = {
 		env: input.env,

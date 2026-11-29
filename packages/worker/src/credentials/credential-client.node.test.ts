@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import type * as PlacementOptInsModule from '#worker/credentials/fill-placement-opt-ins.ts'
 import type * as CloudflareWorkersModule from 'cloudflare:workers'
 import * as Effect from 'effect/Effect'
@@ -235,7 +236,7 @@ test('open reports unbound and ambiguous picks with ready-to-retry options, list
 	await expect(
 		rejection(Effect.runPromise(openCredentialClient(ann, { key: 'resend' }))),
 	).resolves.toMatchObject({ body: { code: 'credential_unbound' } })
-	await t.grantUse(firstId, 'ann')
+	await runEdge(t.grantUse(firstId, 'ann'))
 	await expect(
 		Effect.runPromise(
 			openCredentialClient(
@@ -319,7 +320,7 @@ test('credential.named works in ad hoc code and unshared personal packages only'
 test('a handle is refused when forged, expired, or used by another actor', async () => {
 	const t = await setup()
 	const id = await t.storeKey({ name: 'resend-prod' })
-	await t.grantUse(id, 'ann')
+	await runEdge(t.grantUse(id, 'ann'))
 	const bea = t.requestAs('bea', 'owner')
 	const ann = t.requestAs('ann', 'member')
 	const opened = await Effect.runPromise(
@@ -369,7 +370,9 @@ test('a handle is refused when forged, expired, or used by another actor', async
 test('the gateway strips the handle, places the key, holds redirects, redacts echoes, and hints the shape on a 401', async () => {
 	const t = await setup()
 	await t.storeKey({ name: 'resend-prod' })
-	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
+	vi.spyOn(usageModule, 'recordUsage').mockReturnValue(
+		Effect.succeed(undefined),
+	)
 	const request = t.requestAs('bea', 'owner')
 	const opened = await Effect.runPromise(
 		openCredentialClient(t.contextFor({ request }), {
@@ -383,24 +386,26 @@ test('the gateway strips the handle, places the key, holds redirects, redacts ec
 			status: 401,
 		})
 	})
-	const response = await executeGatewayFetch({
-		env: t.env,
-		props: {
-			baseUrl: 'https://example.com',
-			userId: t.acmeId,
-			email: 'bea@example.com',
-			request,
-			storageContext: null,
-			credentialClientBinding: 'run:test',
-		},
-		request: new Request('https://api.resend.com/emails', {
-			headers: {
-				[credentialClientHeaderName]: opened.handle,
-				Authorization: 'Bearer code-set-value',
+	const response = await runEdge(
+		executeGatewayFetch({
+			env: t.env,
+			props: {
+				baseUrl: 'https://example.com',
+				userId: t.acmeId,
+				email: 'bea@example.com',
+				request,
+				storageContext: null,
+				credentialClientBinding: 'run:test',
 			},
+			request: new Request('https://api.resend.com/emails', {
+				headers: {
+					[credentialClientHeaderName]: opened.handle,
+					Authorization: 'Bearer code-set-value',
+				},
+			}),
+			globalFetch: globalFetch as unknown as typeof fetch,
 		}),
-		globalFetch: globalFetch as unknown as typeof fetch,
-	})
+	)
 	const [outbound] = seen
 	expect(outbound?.headers.get('authorization')).toBe(`Bearer ${resendKey}`)
 	expect(outbound?.headers.has(credentialClientHeaderName)).toBe(false)
@@ -415,20 +420,22 @@ test('the gateway strips the handle, places the key, holds redirects, redacts ec
 	// Without a binding (no run), a client fetch is refused before any send.
 	seen.length = 0
 	await expect(
-		executeGatewayFetch({
-			env: t.env,
-			props: {
-				baseUrl: 'https://example.com',
-				userId: t.acmeId,
-				email: 'bea@example.com',
-				request,
-				storageContext: null,
-			},
-			request: new Request('https://api.resend.com/emails', {
-				headers: { [credentialClientHeaderName]: opened.handle },
+		runEdge(
+			executeGatewayFetch({
+				env: t.env,
+				props: {
+					baseUrl: 'https://example.com',
+					userId: t.acmeId,
+					email: 'bea@example.com',
+					request,
+					storageContext: null,
+				},
+				request: new Request('https://api.resend.com/emails', {
+					headers: { [credentialClientHeaderName]: opened.handle },
+				}),
+				globalFetch: globalFetch as unknown as typeof fetch,
 			}),
-			globalFetch: globalFetch as unknown as typeof fetch,
-		}),
+		),
 	).rejects.toMatchObject({ body: { code: 'invalid_request' } })
 	expect(seen).toHaveLength(0)
 })
@@ -532,26 +539,26 @@ test('the gateway sends only the exact composition every credential approved by 
 				: forward) as unknown as typeof fetch,
 		})
 	const refusal = { body: { code: 'invalid_request' } }
-	await expect(send()).rejects.toMatchObject(refusal)
+	await expect(runEdge(send())).rejects.toMatchObject(refusal)
 	await setProfile(companionId, profile)
-	await expect(send({ boundId: 'other-package' })).rejects.toMatchObject(
-		refusal,
-	)
-	await expect(send({ boundId: '' })).rejects.toMatchObject(refusal)
 	await expect(
-		send({ headers: { Authorization: 'caller auth' } }),
+		runEdge(send({ boundId: 'other-package' })),
 	).rejects.toMatchObject(refusal)
-	await expect(send({ body: { resource: 'other' } })).rejects.toMatchObject(
-		refusal,
-	)
+	await expect(runEdge(send({ boundId: '' }))).rejects.toMatchObject(refusal)
 	await expect(
-		send({ body: { resource: 'approved', value: 'override' } }),
+		runEdge(send({ headers: { Authorization: 'caller auth' } })),
+	).rejects.toMatchObject(refusal)
+	await expect(
+		runEdge(send({ body: { resource: 'other' } })),
+	).rejects.toMatchObject(refusal)
+	await expect(
+		runEdge(send({ body: { resource: 'approved', value: 'override' } })),
 	).rejects.toMatchObject(refusal)
 	expect(forward).not.toHaveBeenCalled()
-	const result = await send()
+	const result = await runEdge(send())
 	expect(await result.text()).not.toContain('companion-value')
 	expect(forward).toHaveBeenCalledTimes(1)
-	await expect(send({ redirect: true })).rejects.toMatchObject(refusal)
+	await expect(runEdge(send({ redirect: true }))).rejects.toMatchObject(refusal)
 
 	const otherBucket = 'other-package-bucket'
 	await t.db
@@ -565,14 +572,16 @@ test('the gateway sends only the exact composition every credential approved by 
 		.prepare('UPDATE secret_entries SET bucket_id = ? WHERE id = ?')
 		.bind(otherBucket, companionId)
 		.run()
-	await expect(send()).rejects.toMatchObject(refusal)
+	await expect(runEdge(send())).rejects.toMatchObject(refusal)
 	expect(forward).toHaveBeenCalledTimes(1)
 })
 
 test('the placed header drops the code value before placeholders expand, so a placeholder there never resolves', async () => {
 	const t = await setup()
 	await t.storeKey({ name: 'resend-prod' })
-	vi.spyOn(usageModule, 'recordUsage').mockResolvedValue(undefined)
+	vi.spyOn(usageModule, 'recordUsage').mockReturnValue(
+		Effect.succeed(undefined),
+	)
 	const request = t.requestAs('bea', 'owner')
 	const opened = await Effect.runPromise(
 		openCredentialClient(t.contextFor({ request }), {
@@ -580,27 +589,29 @@ test('the placed header drops the code value before placeholders expand, so a pl
 		}),
 	)
 	const seen: Array<Request> = []
-	const response = await executeGatewayFetch({
-		env: t.env,
-		props: {
-			baseUrl: 'https://example.com',
-			userId: t.acmeId,
-			email: 'bea@example.com',
-			request,
-			storageContext: null,
-			credentialClientBinding: 'run:test',
-		},
-		request: new Request('https://api.resend.com/emails', {
-			headers: {
-				[credentialClientHeaderName]: opened.handle,
-				Authorization: 'Bearer {{secret:no-such-secret}}',
+	const response = await runEdge(
+		executeGatewayFetch({
+			env: t.env,
+			props: {
+				baseUrl: 'https://example.com',
+				userId: t.acmeId,
+				email: 'bea@example.com',
+				request,
+				storageContext: null,
+				credentialClientBinding: 'run:test',
 			},
+			request: new Request('https://api.resend.com/emails', {
+				headers: {
+					[credentialClientHeaderName]: opened.handle,
+					Authorization: 'Bearer {{secret:no-such-secret}}',
+				},
+			}),
+			globalFetch: (async (outbound: Request) => {
+				seen.push(outbound)
+				return new Response('ok')
+			}) as unknown as typeof fetch,
 		}),
-		globalFetch: (async (outbound: Request) => {
-			seen.push(outbound)
-			return new Response('ok')
-		}) as unknown as typeof fetch,
-	})
+	)
 	expect(response.status).toBe(200)
 	expect(seen[0]?.headers.get('authorization')).toBe(`Bearer ${resendKey}`)
 })
@@ -1007,11 +1018,13 @@ async function setupEntryAndDependency() {
 		request: ReturnType<typeof t.requestAs>,
 		args: Record<string, unknown> = {},
 	) =>
-		(await createCredentialClientKodyTools({
-			env: t.env,
-			callerContext: callerContextFor(request),
-			options,
-		})[credentialClientToolNames.open]!({ key: 'MAIL', ...args })) as {
+		(await runEdge(
+			createCredentialClientKodyTools({
+				env: t.env,
+				callerContext: callerContextFor(request),
+				options,
+			})[credentialClientToolNames.open]!({ key: 'MAIL', ...args }),
+		)) as {
 			ok: boolean
 			value?: { name: string }
 			error?: { code: string; message: string; createUrl?: string }
@@ -1085,8 +1098,8 @@ test('a dependency credential() reads stored mappings and the creation link from
 	expect(createUrl.searchParams.get('need')).toBe('MAIL')
 
 	// A trigger run reads the entry package's enablement mapping too.
-	await t.grantUse(t.keyA, 'ann')
-	await t.grantUse(t.keyB, 'ann')
+	await runEdge(t.grantUse(t.keyA, 'ann'))
+	await runEdge(t.grantUse(t.keyB, 'ann'))
 	const enablementId = 'enablement-ann-nightly'
 	const annTrigger = deriveRequestContext({
 		user: { userId: t.people.ann.personId },
@@ -1165,21 +1178,25 @@ test('local CapabilityProxy reads the entry mapping from the signed binding, nev
 		} as unknown as ApiInvocationContext,
 		null,
 	)!
-	const depBinding = await signLocalExecutePackageBinding({
-		env: t.env,
-		packageId: t.depId,
-		subject,
-		entryPackageIds: [t.entryId],
-	})
+	const depBinding = await runEdge(
+		signLocalExecutePackageBinding({
+			env: t.env,
+			packageId: t.depId,
+			subject,
+			entryPackageIds: [t.entryId],
+		}),
+	)
 	await expect(
 		t.open(options, bea, { packageId: depBinding }),
 	).resolves.toMatchObject({ ok: true, value: { name: 'resend-b' } })
 	// A binding minted without entries keeps the dependency's own scope.
-	const legacyBinding = await signLocalExecutePackageBinding({
-		env: t.env,
-		packageId: t.depId,
-		subject,
-	})
+	const legacyBinding = await runEdge(
+		signLocalExecutePackageBinding({
+			env: t.env,
+			packageId: t.depId,
+			subject,
+		}),
+	)
 	await expect(
 		t.open(options, bea, { packageId: legacyBinding }),
 	).resolves.toMatchObject({

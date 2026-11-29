@@ -19,11 +19,11 @@ export const setWebsiteExperiment = Effect.fn(
 }) {
 	const { env, request, user, experiment, enabled } = input
 	const definition = yield* setSelfServeExperimentForUser(env.APP_DB, {
-				userId: user.userId,
-				id: experiment,
-				enabled,
-			})
-	void logAuditEvent({
+		userId: user.userId,
+		id: experiment,
+		enabled,
+	})
+	yield* logAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'account',
 		action: enabled ? 'feature_flag_self_opt_in' : 'feature_flag_self_opt_out',
@@ -32,6 +32,6 @@ export const setWebsiteExperiment = Effect.fn(
 		ip: getRequestIp(request) ?? undefined,
 		path: '/account/experiments',
 		reason: `key=${definition.flagKey}`,
-	})
+	}).pipe(Effect.forkDetach())
 	return { ok: true as const, enabled }
 })

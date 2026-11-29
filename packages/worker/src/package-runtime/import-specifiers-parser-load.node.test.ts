@@ -1,11 +1,11 @@
 import { runEdge } from '@kody-internal/shared/effect/edge.ts'
+import * as Effect from 'effect/Effect'
 import { expect, test, vi } from 'vitest'
 
 vi.mock('#worker/module-source.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#worker/module-source.ts')>()),
-	loadModuleSourceParser: async () => {
-		throw new Error('No such module "module-source-parser.mjs".')
-	},
+	loadModuleSourceParser: () =>
+		Effect.fail(new Error('No such module "module-source-parser.mjs".')),
 }))
 
 const { collectBundlerResolvedSpecifiers, collectModuleImportNodes } =

@@ -14,7 +14,7 @@ async function seedUserWithFactors() {
 	const sqlite = new DatabaseSync(':memory:')
 	applyAllMigrations(sqlite, new URL('../../migrations/', import.meta.url))
 	const email = 'factors@example.com'
-	const passwordHash = await createPasswordHash('old-password-ok')
+	const passwordHash = await runEdge(createPasswordHash('old-password-ok'))
 	const stableUserId = testStableUserIdFromEmail(email)
 	sqlite.exec(`
 		INSERT INTO users (

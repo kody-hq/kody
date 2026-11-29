@@ -88,7 +88,9 @@ test('loadAccountIntegrationByName covers setup prefill, reconnect, and exact-sl
 
 	expect(await lookup('linear')).toBeNull()
 
-	await upsertIntegration({ env, userId, config: googleConfig, audit: null })
+	await runEdge(
+		upsertIntegration({ env, userId, config: googleConfig, audit: null }),
+	)
 	const calendarSetup = await lookup('google-calendar')
 	expect(calendarSetup).toMatchObject({
 		name: 'google-calendar',
@@ -105,12 +107,14 @@ test('loadAccountIntegrationByName covers setup prefill, reconnect, and exact-sl
 	})
 	expect(JSON.stringify(calendarSetup)).not.toMatch(secretLeakPattern)
 
-	await upsertIntegration({
-		env,
-		userId,
-		config: googleCalendarConfig,
-		audit: null,
-	})
+	await runEdge(
+		upsertIntegration({
+			env,
+			userId,
+			config: googleCalendarConfig,
+			audit: null,
+		}),
+	)
 	expect(await lookup('google-calendar')).toMatchObject({
 		name: 'google-calendar',
 		appSlug: 'google',
@@ -118,11 +122,13 @@ test('loadAccountIntegrationByName covers setup prefill, reconnect, and exact-sl
 		authorization: { scopes: ['calendar.readonly'] },
 	})
 
-	await upsertOauthAppWithoutConnection({
-		env,
-		userId: ownerIdFromStored('user-abandoned'),
-		config: notionAppConfig,
-	})
+	await runEdge(
+		upsertOauthAppWithoutConnection({
+			env,
+			userId: ownerIdFromStored('user-abandoned'),
+			config: notionAppConfig,
+		}),
+	)
 	expect(
 		await runEdge(
 			loadAccountIntegrationByName(env, fakeUser('user-abandoned'), 'notion'),
@@ -149,26 +155,30 @@ test('platform= never converts an existing connection and wins over a same-slug 
 		allowedScopes: ['read:user'],
 		visibility: 'published' as const,
 	}
-	await upsertPlatformOauthApp({
-		db: env.APP_DB,
-		env: platformEnv,
-		app: githubApp,
-	})
+	await runEdge(
+		upsertPlatformOauthApp({
+			db: env.APP_DB,
+			env: platformEnv,
+			app: githubApp,
+		}),
+	)
 	const personalGithub = {
 		tokenUrl: githubTokenUrl,
 		flow: 'confidential' as const,
 		authorization: { authorizeUrl: githubAuthorizeUrl, scopes: [] },
 	}
-	await upsertIntegration({
-		env,
-		userId,
-		config: {
-			...personalGithub,
-			name: 'github-mine',
-			clientId: 'user-github-client',
-		},
-		audit: null,
-	})
+	await runEdge(
+		upsertIntegration({
+			env,
+			userId,
+			config: {
+				...personalGithub,
+				name: 'github-mine',
+				clientId: 'user-github-client',
+			},
+			audit: null,
+		}),
+	)
 	const existingByo = await lookup('github-mine', {
 		platformSlug: 'github-platform',
 	})
@@ -178,15 +188,17 @@ test('platform= never converts an existing connection and wins over a same-slug 
 	})
 	expect(existingByo?.platform).toBeFalsy()
 
-	await upsertOauthAppWithoutConnection({
-		env,
-		userId,
-		config: {
-			...personalGithub,
-			name: 'github-platform',
-			clientId: 'personal-same-slug-client',
-		},
-	})
+	await runEdge(
+		upsertOauthAppWithoutConnection({
+			env,
+			userId,
+			config: {
+				...personalGithub,
+				name: 'github-platform',
+				clientId: 'personal-same-slug-client',
+			},
+		}),
+	)
 	const personalOnly = await lookup('github-platform-2', {
 		appSlug: 'github-platform',
 	})
@@ -199,11 +211,13 @@ test('platform= never converts an existing connection and wins over a same-slug 
 		}),
 	).toMatchObject({ platform: true, clientId: 'platform-github-client' })
 
-	await upsertPlatformOauthApp({
-		db: env.APP_DB,
-		env: platformEnv,
-		app: { ...githubApp, clientSecret: undefined, visibility: 'draft' },
-	})
+	await runEdge(
+		upsertPlatformOauthApp({
+			db: env.APP_DB,
+			env: platformEnv,
+			app: { ...githubApp, clientSecret: undefined, visibility: 'draft' },
+		}),
+	)
 	const draftBuiltIn = await lookup('github-platform-2', {
 		appSlug: 'github-platform',
 		platformSlug: 'github-platform',
@@ -216,18 +230,24 @@ test('loadAccountIntegrationsData includes OAuth apps with their connections', a
 	const userId = ownerIdFromStored('user-integrations-apps-loader')
 	const { env, user } = createEnv(userId)
 
-	await upsertIntegration({ env, userId, config: googleConfig, audit: null })
-	await upsertIntegration({
-		env,
-		userId,
-		config: googleCalendarConfig,
-		audit: null,
-	})
-	await upsertOauthAppWithoutConnection({
-		env,
-		userId,
-		config: notionAppConfig,
-	})
+	await runEdge(
+		upsertIntegration({ env, userId, config: googleConfig, audit: null }),
+	)
+	await runEdge(
+		upsertIntegration({
+			env,
+			userId,
+			config: googleCalendarConfig,
+			audit: null,
+		}),
+	)
+	await runEdge(
+		upsertOauthAppWithoutConnection({
+			env,
+			userId,
+			config: notionAppConfig,
+		}),
+	)
 
 	const payload = await runEdge(loadAccountIntegrationsData(env, user))
 	expect(payload.ok).toBe(true)

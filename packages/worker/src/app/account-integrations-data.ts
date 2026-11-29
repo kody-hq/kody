@@ -231,8 +231,8 @@ function connectionRef(entry: JoinedIntegration) {
 }
 
 function buildUserOauthAppRecords(
-	apps: Awaited<ReturnType<typeof listOauthApps>>,
-	joined: Awaited<ReturnType<typeof listJoinedIntegrations>>,
+	apps: Effect.Success<ReturnType<typeof listOauthApps>>,
+	joined: Effect.Success<ReturnType<typeof listJoinedIntegrations>>,
 ): Array<AccountOauthAppRecord> {
 	const connectionsByAppSlug = new Map<
 		string,
@@ -250,7 +250,7 @@ function buildUserOauthAppRecords(
 }
 
 function buildPlatformOauthAppRecords(
-	joined: Awaited<ReturnType<typeof listJoinedIntegrations>>,
+	joined: Effect.Success<ReturnType<typeof listJoinedIntegrations>>,
 ): Array<AccountOauthAppRecord> {
 	const bySlug = new Map<
 		string,
@@ -296,8 +296,8 @@ function buildPlatformOauthAppRecords(
 }
 
 function buildOauthAppRecords(
-	apps: Awaited<ReturnType<typeof listOauthApps>>,
-	joined: Awaited<ReturnType<typeof listJoinedIntegrations>>,
+	apps: Effect.Success<ReturnType<typeof listOauthApps>>,
+	joined: Effect.Success<ReturnType<typeof listJoinedIntegrations>>,
 ): Array<AccountOauthAppRecord> {
 	return [
 		...buildUserOauthAppRecords(apps, joined),
@@ -364,12 +364,12 @@ export const loadAccountIntegrationsData = Effect.fn(
 		})
 
 	yield* backfillMissingUserOauthAppFavicons({
-				db: env.APP_DB,
-				env,
-				userId,
-				apps,
-				waitUntil: options?.waitUntil,
-			})
+		db: env.APP_DB,
+		env,
+		userId,
+		apps,
+		waitUntil: options?.waitUntil,
+	})
 
 	const packageRecords = savedPackages.map((entry) => ({
 		id: entry.id,
@@ -492,13 +492,13 @@ const resolveAccountIntegrationByName = Effect.fn(
 	// This runs before `platform=` so a built-in link never silently converts
 	// a bring-your-own connection that already holds the name.
 	const joined = yield* getJoinedIntegration({
-				env,
-				userId: ownerIdFromCaller({
-					request: user.request,
-					user: user.mcpUser,
-				}),
-				name,
-			})
+		env,
+		userId: ownerIdFromCaller({
+			request: user.request,
+			user: user.mcpUser,
+		}),
+		name,
+	})
 	if (joined) {
 		const record = toAccountIntegrationRecord(joined)
 		if (
@@ -513,31 +513,31 @@ const resolveAccountIntegrationByName = Effect.fn(
 	const { platformSlug, appSlug } = options ?? {}
 	if (platformSlug) {
 		const platformApp = yield* getAvailablePlatformApp({
-					env,
-					slug: platformSlug,
-				})
+			env,
+			slug: platformSlug,
+		})
 		if (platformApp) return toPlatformAppPrefillRecord(platformApp, name)
 	}
 
 	if (appSlug) {
 		const app = yield* getOauthApp({
-				env,
-				userId: ownerIdFromCaller({
-					request: user.request,
-					user: user.mcpUser,
-				}),
-				slug: appSlug,
-			})
+			env,
+			userId: ownerIdFromCaller({
+				request: user.request,
+				user: user.mcpUser,
+			}),
+			slug: appSlug,
+		})
 		if (app) {
 			return toAppOnlyIntegrationRecord(oauthAppToSetupPrefill(app), name)
 		}
 		const siblings = yield* listJoinedIntegrations({
-					env,
-					userId: ownerIdFromCaller({
-						request: user.request,
-						user: user.mcpUser,
-					}),
-				})
+			env,
+			userId: ownerIdFromCaller({
+				request: user.request,
+				user: user.mcpUser,
+			}),
+		})
 		const platformSibling = siblings.find(
 			(entry): entry is Extract<JoinedIntegration, { lane: 'platform' }> =>
 				entry.lane === 'platform' && entry.app.slug === appSlug,
@@ -552,13 +552,13 @@ const resolveAccountIntegrationByName = Effect.fn(
 	// 2–3. Exact app slug, else field-wise provider-family prefill (shared
 	// client id across github/github-kent, shared google app, etc.).
 	const prefill = yield* findOauthAppForProviderSetup({
-				env,
-				userId: ownerIdFromCaller({
-					request: user.request,
-					user: user.mcpUser,
-				}),
-				name,
-			})
+		env,
+		userId: ownerIdFromCaller({
+			request: user.request,
+			user: user.mcpUser,
+		}),
+		name,
+	})
 	if (prefill) {
 		return toAppOnlyIntegrationRecord(prefill, name)
 	}
@@ -596,13 +596,13 @@ export const loadExistingConnectionSummary = Effect.fn(
 	name: string,
 ): Effect.fn.Return<ConnectOauthExistingConnection | null, unknown> {
 	const joined = yield* getJoinedIntegration({
-				env,
-				userId: ownerIdFromCaller({
-					request: user.request,
-					user: user.mcpUser,
-				}),
-				name,
-			})
+		env,
+		userId: ownerIdFromCaller({
+			request: user.request,
+			user: user.mcpUser,
+		}),
+		name,
+	})
 	if (!joined) return null
 	const connected = Boolean(joined.connection.connectedAt)
 	if (joined.lane === 'platform') {
@@ -645,12 +645,12 @@ export const hasStoredConnectClientSecret = Effect.fn(
 	if (record?.hasClientSecret) return true
 	if (!record?.appSlug || record.platform) return false
 	const storedCiphertext = yield* getOauthAppClientSecretCiphertext({
-				db: env.APP_DB,
-				userId: ownerIdFromCaller({
-					request: user.request,
-					user: user.mcpUser,
-				}),
-				slug: record.appSlug,
-			})
+		db: env.APP_DB,
+		userId: ownerIdFromCaller({
+			request: user.request,
+			user: user.mcpUser,
+		}),
+		slug: record.appSlug,
+	})
 	return Boolean(storedCiphertext)
 })

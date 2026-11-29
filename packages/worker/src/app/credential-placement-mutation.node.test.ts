@@ -60,11 +60,13 @@ async function setup() {
 				stableUserId,
 			)
 			.run()
-		await provisionPersonalOrg(db, {
-			stableUserId: stableUserId!,
-			username: username!,
-			createdAt: now,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId: stableUserId!,
+				username: username!,
+				createdAt: now,
+			}),
+		)
 	}
 	await db
 		.prepare(
@@ -158,19 +160,23 @@ async function setup() {
 
 test('the MCP api tool and the website keep full placement and inject edits', async () => {
 	const t = await setup()
-	await t.set({ name: 'apiKey', value: 'sk_value' })
-	const listed = await secretListCapability.handler({ scope: 'user' }, t.owner)
+	await runEdge(t.set({ name: 'apiKey', value: 'sk_value' }))
+	const listed = await runEdge(
+		secretListCapability.handler({ scope: 'user' }, t.owner),
+	)
 	const credentialId = listed.secrets.find(
 		(secret) => secret.name === 'apiKey',
 	)!.credential_id
 	await expect(
-		credentialUpdateCapability.handler(
-			{
-				credential_id: credentialId,
-				inject: { kind: 'query', param: 'api_key' },
-				placement: { headers: true, query: true },
-			},
-			t.owner,
+		runEdge(
+			credentialUpdateCapability.handler(
+				{
+					credential_id: credentialId,
+					inject: { kind: 'query', param: 'api_key' },
+					placement: { headers: true, query: true },
+				},
+				t.owner,
+			),
 		),
 	).resolves.toMatchObject({
 		inject: { kind: 'query', param: 'api_key' },
@@ -178,7 +184,7 @@ test('the MCP api tool and the website keep full placement and inject edits', as
 	})
 	// Code-set placement is not an owner opt-in.
 	await expect(
-		readFillPlacementOptIn(t.owner.env.APP_DB, credentialId),
+		runEdge(readFillPlacementOptIn(t.owner.env.APP_DB, credentialId)),
 	).resolves.toEqual({ query: false, path: false, body: false })
 	const unchanged = await runEdge(
 		setCredentialPlacement({
@@ -193,7 +199,7 @@ test('the MCP api tool and the website keep full placement and inject edits', as
 	expect(unchanged).toMatchObject({ data: { ok: true, changed: false } })
 	// Saving the same placement on the website is the opt-in.
 	await expect(
-		readFillPlacementOptIn(t.owner.env.APP_DB, credentialId),
+		runEdge(readFillPlacementOptIn(t.owner.env.APP_DB, credentialId)),
 	).resolves.toEqual({ query: true, path: false, body: false })
 	const website = await runEdge(
 		setCredentialPlacement({
@@ -217,24 +223,26 @@ test('the MCP api tool and the website keep full placement and inject edits', as
 		body: true,
 	})
 	await expect(
-		readFillPlacementOptIn(t.owner.env.APP_DB, credentialId),
+		runEdge(readFillPlacementOptIn(t.owner.env.APP_DB, credentialId)),
 	).resolves.toEqual({ query: true, path: false, body: true })
 })
 
 test('an owner approval link widens a headers-only Key to the body in one click', async () => {
 	const t = await setup()
-	await t.set({ name: 'plaidSecret', value: 'plaid_value' })
+	await runEdge(t.set({ name: 'plaidSecret', value: 'plaid_value' }))
 	const owner = {
 		request: t.owner.callerContext.request,
 		mcpUser: t.owner.callerContext.user,
 	} as never
-	const link = await credentialPlacementApprovalLinkCapability.handler(
-		{
-			name: 'plaidSecret',
-			parts: ['body'],
-			hosts: ['production.plaid.com'],
-		},
-		t.owner,
+	const link = await runEdge(
+		credentialPlacementApprovalLinkCapability.handler(
+			{
+				name: 'plaidSecret',
+				parts: ['body'],
+				hosts: ['production.plaid.com'],
+			},
+			t.owner,
+		),
 	)
 	expect(link).toMatchObject({
 		status: 'approval_required',
@@ -284,7 +292,7 @@ test('an owner approval link widens a headers-only Key to the body in one click'
 	const row = (await t.entry('plaidSecret'))!
 	expect(JSON.parse(row.placement_json!)).toEqual({ headers: true, body: true })
 	await expect(
-		readFillPlacementOptIn(t.owner.env.APP_DB, row.id),
+		runEdge(readFillPlacementOptIn(t.owner.env.APP_DB, row.id)),
 	).resolves.toEqual({ query: false, path: false, body: true })
 	const audits = await t.audits('credential.fields_updated')
 	expect(audits.at(-1)).toMatchObject({
@@ -297,9 +305,11 @@ test('an owner approval link widens a headers-only Key to the body in one click'
 		},
 	})
 	await expect(
-		credentialPlacementApprovalLinkCapability.handler(
-			{ name: 'plaidSecret', parts: ['body'] },
-			t.owner,
+		runEdge(
+			credentialPlacementApprovalLinkCapability.handler(
+				{ name: 'plaidSecret', parts: ['body'] },
+				t.owner,
+			),
 		),
 	).resolves.toMatchObject({ status: 'already_allowed', pending_parts: [] })
 	await expect(
@@ -318,7 +328,7 @@ test('an owner approval link widens a headers-only Key to the body in one click'
 
 test('approving the body on a legacy Key that already fills it from an observed opt-in records the approval', async () => {
 	const t = await setup()
-	await t.set({ name: 'throttlePassword', value: 'pw_value' })
+	await runEdge(t.set({ name: 'throttlePassword', value: 'pw_value' }))
 	const id = (await t.entry('throttlePassword'))!.id
 	// The 0195 migration state: no stored placement, body opted in because
 	// Kody once observed it there.
@@ -338,9 +348,11 @@ test('approving the body on a legacy Key that already fills it from an observed 
 		mcpUser: t.owner.callerContext.user,
 	} as never
 	await expect(
-		credentialPlacementApprovalLinkCapability.handler(
-			{ name: 'throttlePassword', parts: ['body'] },
-			t.owner,
+		runEdge(
+			credentialPlacementApprovalLinkCapability.handler(
+				{ name: 'throttlePassword', parts: ['body'] },
+				t.owner,
+			),
 		),
 	).resolves.toMatchObject({
 		status: 'approval_required',
@@ -390,28 +402,39 @@ test('approving the body on a legacy Key that already fills it from an observed 
 			.bind(id)
 			.first(),
 	).resolves.toEqual({ body: 1, source: 'owner' })
-	const listed = await secretListCapability.handler({ scope: 'user' }, t.owner)
+	const listed = await runEdge(
+		secretListCapability.handler({ scope: 'user' }, t.owner),
+	)
 	expect(
 		listed.secrets.find((secret) => secret.name === 'throttlePassword'),
 	).toMatchObject({ placement: { headers: true, body: true } })
 	await expect(
-		credentialPlacementApprovalLinkCapability.handler(
-			{ name: 'throttlePassword', parts: ['body'] },
-			t.owner,
+		runEdge(
+			credentialPlacementApprovalLinkCapability.handler(
+				{ name: 'throttlePassword', parts: ['body'] },
+				t.owner,
+			),
 		),
 	).resolves.toMatchObject({ status: 'already_allowed', pending_parts: [] })
 })
 
 test('approving the body never opts in a code-set query the owner did not see', async () => {
 	const t = await setup()
-	await t.set({ name: 'apiKey', value: 'sk_value' })
-	const listed = await secretListCapability.handler({ scope: 'user' }, t.owner)
+	await runEdge(t.set({ name: 'apiKey', value: 'sk_value' }))
+	const listed = await runEdge(
+		secretListCapability.handler({ scope: 'user' }, t.owner),
+	)
 	const credentialId = listed.secrets.find(
 		(secret) => secret.name === 'apiKey',
 	)!.credential_id
-	await credentialUpdateCapability.handler(
-		{ credential_id: credentialId, placement: { headers: true, query: true } },
-		t.owner,
+	await runEdge(
+		credentialUpdateCapability.handler(
+			{
+				credential_id: credentialId,
+				placement: { headers: true, query: true },
+			},
+			t.owner,
+		),
 	)
 	await runEdge(
 		approveCredentialPlacement({
@@ -430,13 +453,13 @@ test('approving the body never opts in a code-set query the owner did not see', 
 		body: true,
 	})
 	await expect(
-		readFillPlacementOptIn(t.owner.env.APP_DB, credentialId),
+		runEdge(readFillPlacementOptIn(t.owner.env.APP_DB, credentialId)),
 	).resolves.toEqual({ query: false, path: false, body: true })
 })
 
 test('a member without Write cannot approve a placement request', async () => {
 	const t = await setup()
-	await t.set({ name: 'plaidSecret', value: 'plaid_value' })
+	await runEdge(t.set({ name: 'plaidSecret', value: 'plaid_value' }))
 	const result = await runEdge(
 		approveCredentialPlacement({
 			env: t.member.env,
@@ -457,9 +480,11 @@ test('a member without Write cannot approve a placement request', async () => {
 test('the link capability refuses an unknown Key', async () => {
 	const t = await setup()
 	await expect(
-		credentialPlacementApprovalLinkCapability.handler(
-			{ name: 'nope', parts: ['body'] },
-			t.owner,
+		runEdge(
+			credentialPlacementApprovalLinkCapability.handler(
+				{ name: 'nope', parts: ['body'] },
+				t.owner,
+			),
 		),
 	).rejects.toThrow(/No saved user Key named "nope"/)
 })
@@ -520,7 +545,7 @@ function refusalMessage(input: Parameters<typeof enforceFillPlacement>[0]) {
 test('a vault refusal links to exactly the refused vault credential, never a look-alike Key', async () => {
 	const t = await setup()
 	// A door Key that looks related to the vault must never be the link target.
-	await t.set({ name: 'doorKey', value: 'door_value' })
+	await runEdge(t.set({ name: 'doorKey', value: 'door_value' }))
 	const doorKeyId = (await t.entry('doorKey'))!.id
 	const bindingId = await insertVaultBinding(t)
 	const message = refusalMessage({
@@ -539,13 +564,13 @@ test('a vault refusal links to exactly the refused vault credential, never a loo
 	])
 	expect(message).toContain('host may store the value')
 	expect(message).not.toContain(doorKeyId)
-	const target = await getOrgCredential(t.db, t.ownerId!, bindingId)
+	const target = await runEdge(getOrgCredential(t.db, t.ownerId!, bindingId))
 	expect(target).toMatchObject({ id: bindingId, kind: 'vault', live: true })
 })
 
 test('a regular Key refusal pins the approval link to exactly that credential', async () => {
 	const t = await setup()
-	await t.set({ name: 'loginPassword', value: 'pw_value' })
+	await runEdge(t.set({ name: 'loginPassword', value: 'pw_value' }))
 	const credentialId = (await t.entry('loginPassword'))!.id
 	const message = refusalMessage({
 		env: t.owner.env,
@@ -570,7 +595,7 @@ test('a regular Key refusal pins the approval link to exactly that credential', 
 
 test('a pinned approval link refuses a different credential with the same name', async () => {
 	const t = await setup()
-	await t.set({ name: 'loginPassword', value: 'pw_value' })
+	await runEdge(t.set({ name: 'loginPassword', value: 'pw_value' }))
 	const realId = (await t.entry('loginPassword'))!.id
 	await expect(
 		runEdge(
@@ -613,7 +638,7 @@ test('a pinned approval link refuses a different credential with the same name',
 
 test('a pinned link cannot approve hosts for a different same-named credential', async () => {
 	const t = await setup()
-	await t.set({ name: 'loginPassword', value: 'pw_value' })
+	await runEdge(t.set({ name: 'loginPassword', value: 'pw_value' }))
 	const realId = (await t.entry('loginPassword'))!.id
 	const check = (credentialId: string | null, names = ['loginPassword']) =>
 		runEdge(
@@ -677,7 +702,7 @@ test('the owner widens a vault credential to the body on the website; a member c
 		headers: true,
 	})
 	await expect(
-		readFillPlacementOptIn(t.owner.env.APP_DB, bindingId),
+		runEdge(readFillPlacementOptIn(t.owner.env.APP_DB, bindingId)),
 	).resolves.toEqual({ query: false, path: false, body: false })
 
 	const saved = await runEdge(
@@ -698,7 +723,7 @@ test('the owner widens a vault credential to the body on the website; a member c
 		body: true,
 	})
 	await expect(
-		readFillPlacementOptIn(t.owner.env.APP_DB, bindingId),
+		runEdge(readFillPlacementOptIn(t.owner.env.APP_DB, bindingId)),
 	).resolves.toEqual({ query: false, path: false, body: true })
 })
 
@@ -709,12 +734,14 @@ test('execute code cannot widen a vault credential and is sent to its exact page
 	const localExecute = { ...t.owner, localExecuteHop: true as const }
 	for (const caller of [hostedExecute, localExecute]) {
 		await expect(
-			credentialUpdateCapability.handler(
-				{
-					credential_id: bindingId,
-					placement: { headers: true, body: true },
-				},
-				caller as never,
+			runEdge(
+				credentialUpdateCapability.handler(
+					{
+						credential_id: bindingId,
+						placement: { headers: true, body: true },
+					},
+					caller as never,
+				),
 			),
 		).rejects.toThrow(
 			`cannot widen its placement for credential "1password". Make this change on the credential's page on the website: https://heykody.dev/@owneruser/-/credentials/${bindingId}#fill-placement`,
@@ -724,6 +751,6 @@ test('execute code cannot widen a vault credential and is sent to its exact page
 		headers: true,
 	})
 	await expect(
-		readFillPlacementOptIn(t.owner.env.APP_DB, bindingId),
+		runEdge(readFillPlacementOptIn(t.owner.env.APP_DB, bindingId)),
 	).resolves.toEqual({ query: false, path: false, body: false })
 })

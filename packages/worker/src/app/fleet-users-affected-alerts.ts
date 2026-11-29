@@ -22,7 +22,7 @@ import {
 import { dispatchFleetUsersAffectedSubscriptionEvent } from '#worker/usage/fleet-users-affected-subscriptions.ts'
 
 export type FleetUsersAffectedAlertResult =
-	| Awaited<ReturnType<typeof refreshFleetUsersAffected>>
+	| Effect.Success<ReturnType<typeof refreshFleetUsersAffected>>
 	| {
 			status: 'refreshed'
 			action: 'elevate' | 'resolve'
@@ -43,9 +43,9 @@ export const refreshFleetUsersAffectedAndMaybeAlert = Effect.fn(
 }): Effect.fn.Return<FleetUsersAffectedAlertResult, unknown> {
 	const now = input.now ?? (yield* DateTime.nowAsDate)
 	const refreshed = yield* refreshFleetUsersAffected({
-				env: input.env,
-				now,
-			})
+		env: input.env,
+		now,
+	})
 	if (refreshed.status !== 'refreshed') return refreshed
 	if (refreshed.action === 'none') return refreshed
 
@@ -61,25 +61,25 @@ export const refreshFleetUsersAffectedAndMaybeAlert = Effect.fn(
 	return yield* Effect.gen(function* () {
 		if (refreshed.action === 'elevate') {
 			yield* dispatchFleetUsersAffectedSubscriptionEvent({
-						env: input.env as Pick<
-							Env,
-							'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'
-						>,
-						event: buildFleetUsersAffectedElevatedEvent({
-							eventId: `elevate:${refreshed.state.incidentStartedAt ?? refreshed.metrics.windowEnd}`,
-							statusUrl: fleetUsersAffectedPublicStatusUrl,
-							insightsUrl,
-							environment,
-							observedAt: now.toISOString(),
-							incidentStartedAt:
-								refreshed.state.incidentStartedAt ?? now.toISOString(),
-							metrics: refreshed.metrics,
-							baselineAffectedMedian: refreshed.state.baselineAffectedMedian,
-							baselineFractionMedian: refreshed.state.baselineFractionMedian,
-							deploySha,
-							deployTimestamp,
-						}),
-					})
+				env: input.env as Pick<
+					Env,
+					'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'
+				>,
+				event: buildFleetUsersAffectedElevatedEvent({
+					eventId: `elevate:${refreshed.state.incidentStartedAt ?? refreshed.metrics.windowEnd}`,
+					statusUrl: fleetUsersAffectedPublicStatusUrl,
+					insightsUrl,
+					environment,
+					observedAt: now.toISOString(),
+					incidentStartedAt:
+						refreshed.state.incidentStartedAt ?? now.toISOString(),
+					metrics: refreshed.metrics,
+					baselineAffectedMedian: refreshed.state.baselineAffectedMedian,
+					baselineFractionMedian: refreshed.state.baselineFractionMedian,
+					deploySha,
+					deployTimestamp,
+				}),
+			})
 			console.warn('fleet-users-affected-elevated', {
 				affectedUsers: refreshed.metrics.affectedUsers,
 				activeUsers: refreshed.metrics.activeUsers,
@@ -92,22 +92,22 @@ export const refreshFleetUsersAffectedAndMaybeAlert = Effect.fn(
 				refreshed.state.incidentStartedAt ??
 				refreshed.metrics.windowEnd
 			yield* dispatchFleetUsersAffectedSubscriptionEvent({
-						env: input.env as Pick<
-							Env,
-							'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'
-						>,
-						event: buildFleetUsersAffectedResolvedEvent({
-							eventId: `resolve:${resolveIncidentId}`,
-							statusUrl: fleetUsersAffectedPublicStatusUrl,
-							insightsUrl,
-							environment,
-							observedAt: now.toISOString(),
-							incidentStartedAt: refreshed.resolvedIncidentStartedAt,
-							metrics: refreshed.metrics,
-							baselineAffectedMedian: refreshed.state.baselineAffectedMedian,
-							baselineFractionMedian: refreshed.state.baselineFractionMedian,
-						}),
-					})
+				env: input.env as Pick<
+					Env,
+					'APP_DB' | 'BUNDLE_ARTIFACTS_KV' | 'APP_BASE_URL'
+				>,
+				event: buildFleetUsersAffectedResolvedEvent({
+					eventId: `resolve:${resolveIncidentId}`,
+					statusUrl: fleetUsersAffectedPublicStatusUrl,
+					insightsUrl,
+					environment,
+					observedAt: now.toISOString(),
+					incidentStartedAt: refreshed.resolvedIncidentStartedAt,
+					metrics: refreshed.metrics,
+					baselineAffectedMedian: refreshed.state.baselineAffectedMedian,
+					baselineFractionMedian: refreshed.state.baselineFractionMedian,
+				}),
+			})
 			console.warn('fleet-users-affected-resolved', {
 				affectedUsers: refreshed.metrics.affectedUsers,
 				activeUsers: refreshed.metrics.activeUsers,

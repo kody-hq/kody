@@ -58,31 +58,34 @@ export const loadAccountPackageApproveCapabilitiesData = Effect.fn(
 	AccountPackageApproveCapabilitiesLoaderData | { ok: false; error: string },
 	unknown
 > {
-	const savedPackage = yield* getSavedPackageByIdInAnyOrg(input.env.APP_DB, input.packageId)
+	const savedPackage = yield* getSavedPackageByIdInAnyOrg(
+		input.env.APP_DB,
+		input.packageId,
+	)
 	if (
 		!savedPackage ||
 		!(yield* viewerCanManageSavedPackage({
-					env: input.env,
-					viewer: input.user.mcpUser,
-					ownerId: savedPackage.userId,
-					packageId: savedPackage.id,
-				}))
+			env: input.env,
+			viewer: input.user.mcpUser,
+			ownerId: savedPackage.userId,
+			packageId: savedPackage.id,
+		}))
 	) {
 		return { ok: false, error: 'Package not found.' }
 	}
 
 	const binding = yield* loadOrgBindingForOrg(
-				input.env.APP_DB,
-				input.user.mcpUser.userId,
-				savedPackage.userId,
-			)
+		input.env.APP_DB,
+		input.user.mcpUser.userId,
+		savedPackage.userId,
+	)
 	const username = binding?.org.slug ?? input.user.username
 	const summary = yield* loadCapabilityApprovalSummary({
-				env: input.env,
-				ownerUserId: savedPackage.userId,
-				savedPackage,
-				requestUrl: input.request.url,
-			})
+		env: input.env,
+		ownerUserId: savedPackage.userId,
+		savedPackage,
+		requestUrl: input.request.url,
+	})
 
 	const packageHref = routes.communityPackage.href({
 		username,
@@ -112,14 +115,14 @@ export const loadAccountPackageApproveCapabilitiesData = Effect.fn(
 				publishedCommit: summary.publishedCommit,
 			}),
 			loadPackageSecurityAuditState({
-						db: input.env.APP_DB,
-						ownerUserId: savedPackage.userId,
-						packageId: savedPackage.id,
-						packageName: savedPackage.name,
-						publishedCommit: summary.publishedCommit,
-						fingerprint: summary.capabilitySet.fingerprint,
-						approvalUrl,
-					}),
+				db: input.env.APP_DB,
+				ownerUserId: savedPackage.userId,
+				packageId: savedPackage.id,
+				packageName: savedPackage.name,
+				publishedCommit: summary.publishedCommit,
+				fingerprint: summary.capabilitySet.fingerprint,
+				approvalUrl,
+			}),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -142,7 +145,7 @@ export const loadAccountPackageApproveCapabilitiesData = Effect.fn(
 
 	// Informational only: never let detail evaluation take down Approve.
 	// Omit approvalUrl so the page does not say "Owner approves at" itself.
-	let selfPublishBlockerDetail: Awaited<
+	let selfPublishBlockerDetail: Effect.Success<
 		ReturnType<typeof explainSelfPublishBlocker>
 	> = null
 	if (showSelfPublishBlocker) {
@@ -150,10 +153,10 @@ export const loadAccountPackageApproveCapabilitiesData = Effect.fn(
 			const attempt2 = yield* Effect.exit(
 				Effect.gen(function* () {
 					return yield* explainSelfPublishBlocker({
-								env: input.env,
-								savedPackage,
-								summary,
-							})
+						env: input.env,
+						savedPackage,
+						summary,
+					})
 				}),
 			)
 			if (Exit.isFailure(attempt2)) {
@@ -218,21 +221,21 @@ const auditPackageDecision = Effect.fn(
 	details: Record<string, unknown>
 }) {
 	yield* logOrgAuditEvent({
-			env: input.env,
-			orgId: input.ownerUserId,
-			action: input.action,
-			result: input.result,
-			actorUserId: input.actorUserId,
-			actorUsername: input.user.username,
-			credentialKind: 'session',
-			resourceType: 'package',
-			resourceId: input.savedPackage.id,
-			details: {
-				packageId: input.savedPackage.id,
-				kodyId: input.savedPackage.kodyId,
-				...input.details,
-			},
-		}).pipe(
+		env: input.env,
+		orgId: input.ownerUserId,
+		action: input.action,
+		result: input.result,
+		actorUserId: input.actorUserId,
+		actorUsername: input.user.username,
+		credentialKind: 'session',
+		resourceType: 'package',
+		resourceId: input.savedPackage.id,
+		details: {
+			packageId: input.savedPackage.id,
+			kodyId: input.savedPackage.kodyId,
+			...input.details,
+		},
+	}).pipe(
 		Effect.catch((error: unknown) =>
 			Effect.sync(() => {
 				console.error('Failed to audit package approval decision:', {
@@ -338,10 +341,10 @@ const changePackageCapabilityApproval = Effect.fn(
 	const { savedPackage, ownerUserId, actorUserId } = resolved.package
 
 	const binding = yield* loadOrgBindingForOrg(
-				input.env.APP_DB,
-				input.user.mcpUser.userId,
-				ownerUserId,
-			)
+		input.env.APP_DB,
+		input.user.mcpUser.userId,
+		ownerUserId,
+	)
 	const username = binding?.org.slug ?? input.user.username
 	const approvalUrl = buildPackageCapabilityApprovalUrl({
 		baseUrl: new URL(input.request.url).origin,
@@ -373,15 +376,15 @@ const changePackageCapabilityApproval = Effect.fn(
 	) {
 		return yield* Effect.gen(function* () {
 			const approved = yield* approvePackageCapabilitySet({
-						env: input.env,
-						ownerUserId,
-						actorUserId,
-						savedPackage,
-						requestUrl: input.request.url,
-						expectedFingerprint,
-						recordPin: true,
-						...options,
-					})
+				env: input.env,
+				ownerUserId,
+				actorUserId,
+				savedPackage,
+				requestUrl: input.request.url,
+				expectedFingerprint,
+				recordPin: true,
+				...options,
+			})
 			yield* audit('package.capabilities.approve', 'success', {
 				fingerprint: approved.capabilitySet.fingerprint,
 				publishedCommit: approved.approval.publishedCommit,
@@ -448,17 +451,17 @@ const changePackageCapabilityApproval = Effect.fn(
 		if (action === 'approve-capabilities-and-go-public') {
 			// A request turned off in another tab gets no pin either.
 			const pending = yield* getPendingWentPublicApproval({
-						env: input.env,
-						ownerUserId,
-						packageId: savedPackage.id,
-					})
+				env: input.env,
+				ownerUserId,
+				packageId: savedPackage.id,
+			})
 			if (pending?.id !== requestId) {
 				// A repeat of a combined approval that already landed succeeds.
 				const earlier = yield* getPackageApprovalRequest(input.env.APP_DB, {
-							id: requestId,
-							packageId: savedPackage.id,
-							ownerUserId,
-						})
+					id: requestId,
+					packageId: savedPackage.id,
+					ownerUserId,
+				})
 				if (
 					earlier?.reason === 'went_public' &&
 					earlier.status === 'approved' &&
@@ -528,12 +531,13 @@ const changePackageCapabilityApproval = Effect.fn(
 				400,
 			)
 		}
+		// effect-migration: needs packages/worker/src/package-capabilities/capability-approval-service.ts:clearInternetVisible infer a service-free Effect
 		const changed = yield* clearInternetVisible({
-					env: input.env,
-					ownerUserId,
-					packageId,
-					actorUserId,
-				})
+			env: input.env,
+			ownerUserId,
+			packageId,
+			actorUserId,
+		})
 		if (!changed) {
 			return packageMutationResult(
 				{ ok: false, error: 'Package not found.' },
@@ -555,11 +559,11 @@ const changePackageCapabilityApproval = Effect.fn(
 	}
 	return yield* Effect.gen(function* () {
 		const summary = yield* loadCapabilityApprovalSummary({
-					env: input.env,
-					ownerUserId,
-					savedPackage,
-					requestUrl: input.request.url,
-				})
+			env: input.env,
+			ownerUserId,
+			savedPackage,
+			requestUrl: input.request.url,
+		})
 		const { publishedCommit } = summary
 		if (!publishedCommit) {
 			return packageMutationResult(
@@ -580,15 +584,15 @@ const changePackageCapabilityApproval = Effect.fn(
 				})
 			: input.user.request
 		const attempt = yield* attemptSelfPublish({
-					env: input.env,
-					request: selfPublishRequest,
-					requestUrl: input.request.url,
-					ownerUserId,
-					actorUserId,
-					savedPackage,
-					summary,
-					approvalUrl,
-				})
+			env: input.env,
+			request: selfPublishRequest,
+			requestUrl: input.request.url,
+			ownerUserId,
+			actorUserId,
+			savedPackage,
+			summary,
+			approvalUrl,
+		})
 		if (attempt.status === 'self_published') {
 			return accepted()
 		}
@@ -596,10 +600,10 @@ const changePackageCapabilityApproval = Effect.fn(
 			// Same as packageUpdate: do not recreate a went_public ask or apply
 			// a matching pin after a concurrent clear superseded the request.
 			const pending = yield* getPendingWentPublicApproval({
-						env: input.env,
-						ownerUserId,
-						packageId: savedPackage.id,
-					})
+				env: input.env,
+				ownerUserId,
+				packageId: savedPackage.id,
+			})
 			if (!pending) {
 				return packageMutationResult(
 					{
@@ -623,13 +627,13 @@ const changePackageCapabilityApproval = Effect.fn(
 			// Capability set already approved, turn internet-visible on now
 			// (same as packageUpdate when the pin matches).
 			const applied = yield* applyMatchingPinInternetVisible({
-						env: input.env,
-						requestUrl: input.request.url,
-						ownerUserId,
-						actorUserId,
-						savedPackage,
-						fingerprint: summary.capabilitySet.fingerprint,
-					})
+				env: input.env,
+				requestUrl: input.request.url,
+				ownerUserId,
+				actorUserId,
+				savedPackage,
+				fingerprint: summary.capabilitySet.fingerprint,
+			})
 			if (!applied.ok) {
 				yield* audit('package.went_public.approve', 'failure', {
 					error: applied.error,
@@ -645,22 +649,22 @@ const changePackageCapabilityApproval = Effect.fn(
 		// Record the ask so the approval page offers one Approve for the
 		// capability set and going public together.
 		yield* enqueueWentPublicApproval({
-					env: input.env,
-					ownerUserId,
-					savedPackage,
-					publishedCommit,
-					fingerprint: summary.capabilitySet.fingerprint,
-					requestedByUserId: actorUserId,
-				})
+			env: input.env,
+			ownerUserId,
+			savedPackage,
+			publishedCommit,
+			fingerprint: summary.capabilitySet.fingerprint,
+			requestedByUserId: actorUserId,
+		})
 		const securityAudit = yield* loadPackageSecurityAuditNextStep({
-					db: input.env.APP_DB,
-					ownerUserId,
-					packageId: savedPackage.id,
-					packageName: savedPackage.name,
-					publishedCommit,
-					fingerprint: summary.capabilitySet.fingerprint,
-					approvalUrl,
-				})
+			db: input.env.APP_DB,
+			ownerUserId,
+			packageId: savedPackage.id,
+			packageName: savedPackage.name,
+			publishedCommit,
+			fingerprint: summary.capabilitySet.fingerprint,
+			approvalUrl,
+		})
 		const blockerStep =
 			attempt.status === 'blocked'
 				? attempt.detail.message

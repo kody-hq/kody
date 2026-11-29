@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import { readFileSync, readdirSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
@@ -134,27 +135,33 @@ test('connecting or reconnecting an integration records its OAuth app provider',
 			.prepare(`SELECT provider FROM user_integrations WHERE name = 'work'`)
 			.get()
 
-	await upsertIntegrationConnection({ db, row })
+	await runEdge(upsertIntegrationConnection({ db, row }))
 	expect(providerOf()).toEqual({ provider: 'github' })
 	expect(
-		await getIntegrationFillPlacement({
-			db,
-			userId: row.user_id,
-			name: row.name,
-		}),
+		await runEdge(
+			getIntegrationFillPlacement({
+				db,
+				userId: row.user_id,
+				name: row.name,
+			}),
+		),
 	).toEqual({ headers: true })
 
-	await upsertIntegrationConnection({
-		db,
-		row: { ...row, app_slug: null, platform_app_slug: 'kody-google' },
-	})
+	await runEdge(
+		upsertIntegrationConnection({
+			db,
+			row: { ...row, app_slug: null, platform_app_slug: 'kody-google' },
+		}),
+	)
 	expect(providerOf()).toEqual({ provider: 'google' })
 	expect(
-		await getIntegrationFillPlacement({
-			db,
-			userId: row.user_id,
-			name: row.name,
-		}),
+		await runEdge(
+			getIntegrationFillPlacement({
+				db,
+				userId: row.user_id,
+				name: row.name,
+			}),
+		),
 	).toEqual({ headers: true })
 })
 
@@ -196,8 +203,10 @@ test('a vault binding created or rebound after 0111 records its vault as its sou
 		doorCredentialId: 'test-door-id',
 		configJson: '{}',
 	}
-	await upsertSecretProviderBinding(db, binding)
-	await upsertSecretProviderBinding(db, { ...binding, packageId: 'pkg-bw-2' })
+	await runEdge(upsertSecretProviderBinding(db, binding))
+	await runEdge(
+		upsertSecretProviderBinding(db, { ...binding, packageId: 'pkg-bw-2' }),
+	)
 	expect(fieldsOf(sqlite, 'secret_provider_bindings')).toEqual([
 		{ provider: null, inject: bearerInject, source: { vault: '1password' } },
 		{ provider: null, inject: bearerInject, source: { vault: 'bitwarden' } },

@@ -59,11 +59,13 @@ async function setup() {
 				stableUserId,
 			)
 			.run()
-		await provisionPersonalOrg(db, {
-			stableUserId: stableUserId!,
-			username: username!,
-			createdAt: now,
-		})
+		await runEdge(
+			provisionPersonalOrg(db, {
+				stableUserId: stableUserId!,
+				username: username!,
+				createdAt: now,
+			}),
+		)
 	}
 	await db
 		.prepare(
@@ -103,7 +105,7 @@ async function setup() {
 			webhookName: 'incoming',
 			now,
 		})
-	await requestPending()
+	await runEdge(requestPending())
 	const env = { APP_DB: db, AUDIT_DB: createAuditTestDb() } as unknown as Env
 	// A fresh session per call: permissions are memoized per request context.
 	const userAs = (userId: string, username: string, role: OrgRole) => {
@@ -167,7 +169,7 @@ test('a member without package Write cannot view, approve, or reject a webhook a
 			approveConnectWebhookApply({ env: t.env, user: t.member(), ...t.link }),
 		),
 	).resolves.toMatchObject({ ok: false })
-	await expect(t.granted()).resolves.toBe(false)
+	await expect(runEdge(t.granted())).resolves.toBe(false)
 
 	await expect(
 		runEdge(
@@ -190,7 +192,7 @@ test('an owner can view, approve, and reject a webhook apply destination', async
 			approveConnectWebhookApply({ env: t.env, user: t.owner(), ...t.link }),
 		),
 	).resolves.toMatchObject({ ok: true, alreadyGranted: true })
-	await expect(t.granted()).resolves.toBe(true)
+	await expect(runEdge(t.granted())).resolves.toBe(true)
 
 	const other = await setup()
 	await expect(

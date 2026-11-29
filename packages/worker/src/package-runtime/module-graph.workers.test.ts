@@ -77,7 +77,7 @@ async function ensureSavedPackageArtifactSchema() {
 		created_at TEXT NOT NULL,
 		updated_at TEXT NOT NULL
 	)`)
-	await ensureSoftDeleteTestColumns(env.APP_DB)
+	await runEdge(ensureSoftDeleteTestColumns(env.APP_DB))
 }
 
 function makePackageFiles(
@@ -152,7 +152,7 @@ async function publishImportablePackage(input: {
 	stampRoot: boolean
 }) {
 	await ensureSavedPackageArtifactSchema()
-	await ensureUsersTestSchema({ db: env.APP_DB })
+	await runEdge(ensureUsersTestSchema({ db: env.APP_DB }))
 	const unique = crypto.randomUUID()
 	const userId = `user-${unique}`
 	const packageId = `pkg-${unique}`
@@ -216,12 +216,14 @@ async function publishImportablePackage(input: {
 		},
 		input.files,
 	)
-	await persistPublishedSourceSnapshot({
-		env,
-		userId,
-		source,
-		snapshot: { files: sourceFiles },
-	})
+	await runEdge(
+		persistPublishedSourceSnapshot({
+			env,
+			userId,
+			source,
+			snapshot: { files: sourceFiles },
+		}),
+	)
 	const bundle = await runEdge(
 		buildKodyImportableModuleBundle({
 			env,
@@ -232,18 +234,20 @@ async function publishImportablePackage(input: {
 			...(input.stampRoot ? { rootPackageId: packageId } : {}),
 		}),
 	)
-	await persistPublishedBundleArtifact({
-		env,
-		userId,
-		source,
-		kind: 'importable-module',
-		artifactName: input.exportName,
-		entryPoint: input.entryPoint,
-		mainModule: bundle.mainModule,
-		modules: bundle.modules,
-		dependencies: bundle.dependencies,
-		packageContext: { packageId, kodyId: input.kodyId, sourceId },
-	})
+	await runEdge(
+		persistPublishedBundleArtifact({
+			env,
+			userId,
+			source,
+			kind: 'importable-module',
+			artifactName: input.exportName,
+			entryPoint: input.entryPoint,
+			mainModule: bundle.mainModule,
+			modules: bundle.modules,
+			dependencies: bundle.dependencies,
+			packageContext: { packageId, kodyId: input.kodyId, sourceId },
+		}),
+	)
 	return {
 		userId,
 		packageId,
@@ -293,7 +297,7 @@ export default async function run() {
 		expect(moduleSources).toContain('dependency-ok')
 		expect(moduleSources).not.toContain(`from "kleur"`)
 
-		const result = await runBundle('user-workers-test', bundle)
+		const result = await runEdge(runBundle('user-workers-test', bundle))
 		expect(result.error).toBeUndefined()
 		expect(result.result).toEqual({ formatted: 'dependency-ok' })
 	},
@@ -343,7 +347,7 @@ export default async function run() {
 		expect(moduleSources).toMatch(/from\s+["']module["']/)
 		expect(moduleSources).not.toContain(`from "fflate"`)
 
-		const result = await runBundle('user-fflate-bare-module', bundle)
+		const result = await runEdge(runBundle('user-fflate-bare-module', bundle))
 		expect(result.error).toBeUndefined()
 		expect(result.result).toEqual({
 			bytes: expect.any(Number),
@@ -357,11 +361,12 @@ test(
 	{ timeout: 40_000 },
 	async () => {
 		silenceIncidentalRuntimeWarnings()
-		const sourceFiles =
-			await createAdHocExecuteSourceFiles(`import kleur from 'kleur'
+		const sourceFiles = await runEdge(
+			createAdHocExecuteSourceFiles(`import kleur from 'kleur'
 export default function main() {
 	return { formatted: kleur.green('ad-hoc-dependency-ok') }
-}`)
+}`),
+		)
 		expect(JSON.parse(sourceFiles['package.json'] ?? '{}')).toEqual({
 			dependencies: { kleur: 'latest' },
 		})
@@ -375,7 +380,7 @@ export default function main() {
 				bundleContext: 'ad-hoc-execute',
 			}),
 		)
-		const result = await runBundle('user-ad-hoc-npm-test', bundle)
+		const result = await runEdge(runBundle('user-ad-hoc-npm-test', bundle))
 		expect(result.error).toBeUndefined()
 		expect(result.result).toEqual({ formatted: 'ad-hoc-dependency-ok' })
 	},
@@ -414,7 +419,7 @@ ${namedOnlySource}`,
 					rootPackageId: packageId,
 				}),
 			)
-			const invoked = await runBundle(callerContext, callableBundle)
+			const invoked = await runEdge(runBundle(callerContext, callableBundle))
 			expect(invoked.result).toBeUndefined()
 			expect(String(invoked.error)).toContain(
 				'Kody execute modules must default export a function; "src/index.ts" has no default export.',
@@ -428,7 +433,7 @@ export default async function main() {
 	return { doubled: double(21) }
 }`,
 		)
-		const imported = await runBundle(callerContext, callerBundle)
+		const imported = await runEdge(runBundle(callerContext, callerBundle))
 		expect(imported.error).toBeUndefined()
 		expect(imported.result).toEqual({ doubled: 42 })
 	},
@@ -472,10 +477,12 @@ export default async function main() {
 	}
 }`,
 		)
-		const result = await runBundle(callerContext, callerBundle, undefined, {
-			// Gate 2: computed import works with `packages` unbound.
-			packageContext: null,
-		})
+		const result = await runEdge(
+			runBundle(callerContext, callerBundle, undefined, {
+				// Gate 2: computed import works with `packages` unbound.
+				packageContext: null,
+			}),
+		)
 
 		expect(result.error).toBeUndefined()
 		expect(result.result).toEqual({

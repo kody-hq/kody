@@ -60,21 +60,21 @@ export const withAccountRequestWriteLease = Effect.fn(
 	if (user.accountDeleting) return accountDeletingResponse(409)
 	if (url.pathname.startsWith('/account/')) {
 		const held = yield* guestHoldWriteError({
-					env,
-					baseUrl: url.origin,
-					email: user.email,
-					personId: user.mcpUser.userId,
-				})
+			env,
+			baseUrl: url.origin,
+			email: user.email,
+			personId: user.mcpUser.userId,
+		})
 		if (held) return createGuestErrorResponse(held.payload)
 	}
 	return yield* Effect.gen(function* () {
 		return yield* withAccountWriteLease({
-					db: env.APP_DB,
-					stableUserId: personalOrgIdForPerson(user.mcpUser),
-					holder: `web:${request.method} ${url.pathname}`,
-					env,
-					write,
-				})
+			db: env.APP_DB,
+			stableUserId: personalOrgIdForPerson(user.mcpUser),
+			holder: `web:${request.method} ${url.pathname}`,
+			env,
+			write: () => legacy('account-write-lease-middleware.write', write),
+		})
 	}).pipe(
 		Effect.catchCause((caughtCause) =>
 			Effect.gen(function* () {

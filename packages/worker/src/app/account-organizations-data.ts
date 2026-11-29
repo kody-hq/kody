@@ -105,15 +105,15 @@ export const listPendingInvitesForViewer = Effect.fn(
 	const [invites, inviteLinks] = yield* Effect.all(
 		[
 			listPendingInvitesForPerson(env.APP_DB, {
-					email: user.email,
-					emailVerified: user.emailVerified,
-					username: user.username,
-					now,
-				}),
+				email: user.email,
+				emailVerified: user.emailVerified,
+				username: user.username,
+				now,
+			}),
 			listPendingInviteLinksForPerson(env.APP_DB, {
-					userId: user.mcpUser.userId,
-					now,
-				}),
+				userId: user.mcpUser.userId,
+				now,
+			}),
 		],
 		{ concurrency: 'unbounded' },
 	)
@@ -152,6 +152,7 @@ export const loadAccountOrganizationSnapshot = Effect.fn(
 	const [[organizations, pendingInvites], restorableOrganizations] =
 		yield* Effect.all(
 			[
+				// effect-migration: needs packages/worker/src/request-context.ts:memoizeReadPerRequest accept an Effect loader
 				legacy('account-organizations-data.memoizeReadPerRequest', () =>
 					memoizeReadPerRequest({
 						key: `account-organizations:${userId}`,
@@ -169,9 +170,9 @@ export const loadAccountOrganizationSnapshot = Effect.fn(
 				),
 				options?.includeRestorable === true
 					? listRestorableOrganizationsForPerson({
-									db: env.APP_DB,
-									actorUserId: userId,
-								})
+							db: env.APP_DB,
+							actorUserId: userId,
+						})
 					: Effect.succeed([]),
 			],
 			{ concurrency: 'unbounded' },

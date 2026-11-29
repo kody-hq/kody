@@ -199,7 +199,7 @@ test('missing personal-org membership fails closed as signed out instead of 500'
 	).resolves.toBeNull()
 	// Same-request SSR/login must see signed-out + destroy-cookie so a live
 	// person with no personal-org membership cannot redirect-loop on /login.
-	const resolved = await loadResolvedRequestAuth(request, env)
+	const resolved = await runEdge(loadResolvedRequestAuth(request, env))
 	expect(resolved.user).toBeNull()
 	expect(resolved.setCookie ?? '').toContain('kody_session=')
 	expect(resolved.setCookie ?? '').toContain('Max-Age=0')

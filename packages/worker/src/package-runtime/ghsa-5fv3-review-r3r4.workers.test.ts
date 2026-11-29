@@ -1,3 +1,4 @@
+import { runEdge } from '@kody-internal/shared/effect/edge.ts'
 import {
 	personIdFromStored,
 	ownerIdFromStored,
@@ -39,14 +40,16 @@ import {
  */
 
 async function provisionTestUser(userId: string, username: string) {
-	await ensureUsersTestSchema({ db: env.APP_DB })
+	await runEdge(ensureUsersTestSchema({ db: env.APP_DB }))
 	await env.APP_DB.prepare(
 		`INSERT INTO users (username, email, password_hash, stable_user_id, personal_org_id)
 		 VALUES (?, ?, 'hash', ?, ?)`,
 	)
 		.bind(username, `${username}@example.com`, userId, userId)
 		.run()
-	await ensurePersonalOrg(env.APP_DB, { stableUserId: userId, username })
+	await runEdge(
+		ensurePersonalOrg(env.APP_DB, { stableUserId: userId, username }),
+	)
 }
 
 afterEach(() => {
@@ -70,24 +73,28 @@ async function setupA(wakeSource: string) {
 		packageId: wake.packageId,
 		storageId: wake.packageId,
 	}
-	await saveSecret({
-		env,
-		userId: ownerIdFromStored(userId),
-		scope: 'package',
-		name: 'wakeToken',
-		value: DUMMY_SECRET,
-		storageContext,
-		audit: null,
-	})
-	await setSecretAllowedHosts({
-		env,
-		userId: ownerIdFromStored(userId),
-		scope: 'package',
-		name: 'wakeToken',
-		allowedHosts: ['upstream.example.com'],
-		storageContext,
-		audit: null,
-	})
+	await runEdge(
+		saveSecret({
+			env,
+			userId: ownerIdFromStored(userId),
+			scope: 'package',
+			name: 'wakeToken',
+			value: DUMMY_SECRET,
+			storageContext,
+			audit: null,
+		}),
+	)
+	await runEdge(
+		setSecretAllowedHosts({
+			env,
+			userId: ownerIdFromStored(userId),
+			scope: 'package',
+			name: 'wakeToken',
+			allowedHosts: ['upstream.example.com'],
+			storageContext,
+			audit: null,
+		}),
+	)
 	return { userId, wake }
 }
 
@@ -298,12 +305,14 @@ async function publishApp(userId: string, appSource: string) {
 		`UPDATE saved_packages SET has_app = 1 WHERE id = ?`,
 		savedPackage.id,
 	)
-	await persistPublishedSourceSnapshot({
-		env,
-		userId,
-		source,
-		snapshot: { files: sourceFiles },
-	})
+	await runEdge(
+		persistPublishedSourceSnapshot({
+			env,
+			userId,
+			source,
+			snapshot: { files: sourceFiles },
+		}),
+	)
 	return { savedPackage, source, sourceFiles }
 }
 
@@ -313,34 +322,38 @@ async function serveApp(userId: string, appSource: string) {
 		appSource,
 	)
 	const username = `wt-${userId.slice(-12)}`
-	const callerContext = await createPackageAppCallerContext({
-		baseUrl: 'https://kody.dev',
-		owner: {
-			userId: ownerIdFromStored(userId),
-			username,
-			email: 'worker@example.com',
-		},
-		visitor: {
-			userId: personIdFromStored(userId),
-			username,
-			role: 'owner',
-		},
-		packageId: savedPackage.id,
-	})
+	const callerContext = await runEdge(
+		createPackageAppCallerContext({
+			baseUrl: 'https://kody.dev',
+			owner: {
+				userId: ownerIdFromStored(userId),
+				username,
+				email: 'worker@example.com',
+			},
+			visitor: {
+				userId: personIdFromStored(userId),
+				username,
+				role: 'owner',
+			},
+			packageId: savedPackage.id,
+		}),
+	)
 	const seen = installFakeUpstream()
-	const appWorker = await buildPackageAppWorker({
-		env,
-		baseUrl: 'https://kody.dev',
-		userId: ownerIdFromStored(userId),
-		surface: 'app_fetch',
-		savedPackage,
-		source,
-		sourceFiles,
-		waitUntil: (promise) => {
-			void promise.catch(() => {})
-		},
-		runtime: { callerContext, servingUsername: username },
-	})
+	const appWorker = await runEdge(
+		buildPackageAppWorker({
+			env,
+			baseUrl: 'https://kody.dev',
+			userId: ownerIdFromStored(userId),
+			surface: 'app_fetch',
+			savedPackage,
+			source,
+			sourceFiles,
+			waitUntil: (promise) => {
+				void promise.catch(() => {})
+			},
+			runtime: { callerContext, servingUsername: username },
+		}),
+	)
 	const entrypoint = appWorker.stub.getEntrypoint(appWorker.entrypointName)
 	const response = await entrypoint.fetch(
 		withPackageAppVisitTicket(
@@ -399,7 +412,7 @@ function trimHookBody(path: string) {
 
 async function setupAppCase(wakeSource: string) {
 	const { userId } = await setupA(wakeSource)
-	await ensureCreditWalletTestSchema(env.APP_DB)
+	await runEdge(ensureCreditWalletTestSchema(env.APP_DB))
 	return userId
 }
 

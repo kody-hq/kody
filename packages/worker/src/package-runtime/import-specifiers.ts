@@ -1,6 +1,7 @@
 import * as Effect from 'effect/Effect'
 import {
 	describeModuleSourceParseError,
+	// effect-migration: needs packages/worker/src/module-source.ts:loadModuleSourceParser pass an Effect loader to the migrated isolate cache
 	loadModuleSourceParser,
 	moduleSourceParserPlugins,
 	parseModuleSource,

@@ -26,61 +26,69 @@ test('connect chooser includes saved connections and hides unused built-ins', as
 		...env,
 		SECRET_STORE_KEY: 'test-secret-store-key-32-chars-minimum',
 	} as Env
-	await upsertPlatformOauthApp({
-		db: env.APP_DB,
-		env: platformEnv,
-		app: {
-			slug: 'google',
-			label: 'Google',
-			clientId: 'platform-google-client',
-			clientSecret: 'platform-google-secret',
-			tokenUrl: 'https://oauth2.googleapis.com/token',
-			authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
-			flow: 'confidential',
-			defaultScopes: ['openid'],
-			allowedScopes: ['openid', 'email'],
-		},
-	})
-	await upsertPlatformOauthApp({
-		db: env.APP_DB,
-		env: platformEnv,
-		app: {
-			slug: 'github',
-			label: 'GitHub',
-			clientId: 'platform-github-client',
-			clientSecret: 'platform-github-secret',
-			tokenUrl: 'https://github.com/login/oauth/access_token',
-			authorizeUrl: 'https://github.com/login/oauth/authorize',
-			flow: 'confidential',
-			defaultScopes: ['read:user'],
-		},
-	})
-	await upsertPlatformIntegration({
-		env,
-		userId: ownerIdFromStored('user-chooser'),
-		platformAppSlug: 'github',
-		name: 'github',
-		scopes: ['read:user'],
-		audit: null,
-	})
-	await upsertIntegration({
-		env,
-		userId: ownerIdFromStored('user-chooser'),
-		config: {
-			name: 'spotify-home',
-			tokenUrl: 'https://accounts.spotify.com/api/token',
-			flow: 'pkce',
-			clientId: 'spotify-client',
-			requiredHosts: ['accounts.spotify.com'],
-			authorization: {
-				authorizeUrl: 'https://accounts.spotify.com/authorize',
-				scopes: ['user-read-email'],
-				scopeSeparator: null,
-				extraAuthorizeParams: {},
+	await runEdge(
+		upsertPlatformOauthApp({
+			db: env.APP_DB,
+			env: platformEnv,
+			app: {
+				slug: 'google',
+				label: 'Google',
+				clientId: 'platform-google-client',
+				clientSecret: 'platform-google-secret',
+				tokenUrl: 'https://oauth2.googleapis.com/token',
+				authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
+				flow: 'confidential',
+				defaultScopes: ['openid'],
+				allowedScopes: ['openid', 'email'],
 			},
-		},
-		audit: null,
-	})
+		}),
+	)
+	await runEdge(
+		upsertPlatformOauthApp({
+			db: env.APP_DB,
+			env: platformEnv,
+			app: {
+				slug: 'github',
+				label: 'GitHub',
+				clientId: 'platform-github-client',
+				clientSecret: 'platform-github-secret',
+				tokenUrl: 'https://github.com/login/oauth/access_token',
+				authorizeUrl: 'https://github.com/login/oauth/authorize',
+				flow: 'confidential',
+				defaultScopes: ['read:user'],
+			},
+		}),
+	)
+	await runEdge(
+		upsertPlatformIntegration({
+			env,
+			userId: ownerIdFromStored('user-chooser'),
+			platformAppSlug: 'github',
+			name: 'github',
+			scopes: ['read:user'],
+			audit: null,
+		}),
+	)
+	await runEdge(
+		upsertIntegration({
+			env,
+			userId: ownerIdFromStored('user-chooser'),
+			config: {
+				name: 'spotify-home',
+				tokenUrl: 'https://accounts.spotify.com/api/token',
+				flow: 'pkce',
+				clientId: 'spotify-client',
+				requiredHosts: ['accounts.spotify.com'],
+				authorization: {
+					authorizeUrl: 'https://accounts.spotify.com/authorize',
+					scopes: ['user-read-email'],
+					scopeSeparator: null,
+					extraAuthorizeParams: {},
+				},
+			},
+			audit: null,
+		}),
+	)
 
 	const chooser = await runEdge(
 		loadConnectOauthChooser({
@@ -105,11 +113,13 @@ test('connect chooser includes saved connections and hides unused built-ins', as
 		kind: 'connection',
 	})
 
-	const spotify = await getJoinedIntegration({
-		env,
-		userId: ownerIdFromStored('user-chooser'),
-		name: 'spotify-home',
-	})
+	const spotify = await runEdge(
+		getJoinedIntegration({
+			env,
+			userId: ownerIdFromStored('user-chooser'),
+			name: 'spotify-home',
+		}),
+	)
 	const grantedOnly = await runEdge(
 		loadConnectOauthChooser({
 			env,
@@ -126,33 +136,39 @@ test('connect chooser includes saved connections and hides unused built-ins', as
 
 	const publish = (app: Parameters<typeof upsertPlatformOauthApp>[0]['app']) =>
 		upsertPlatformOauthApp({ db: env.APP_DB, env: platformEnv, app })
-	await publish({
-		slug: 'google',
-		clientId: 'platform-google-client',
-		tokenUrl: 'https://oauth2.googleapis.com/token',
-		authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
-		flow: 'confidential',
-		visibility: 'published',
-	})
-	await publish({
-		slug: 'github',
-		clientId: 'platform-github-client',
-		tokenUrl: 'https://github.com/login/oauth/access_token',
-		authorizeUrl: 'https://github.com/login/oauth/authorize',
-		flow: 'confidential',
-		visibility: 'published',
-	})
-	await publish({
-		slug: 'notion',
-		label: 'Notion',
-		clientId: 'platform-notion-client',
-		clientSecret: 'platform-notion-secret',
-		tokenUrl: 'https://api.notion.com/v1/oauth/token',
-		authorizeUrl: 'https://api.notion.com/v1/oauth/authorize',
-		flow: 'confidential',
-		enabled: false,
-		visibility: 'published',
-	})
+	await runEdge(
+		publish({
+			slug: 'google',
+			clientId: 'platform-google-client',
+			tokenUrl: 'https://oauth2.googleapis.com/token',
+			authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
+			flow: 'confidential',
+			visibility: 'published',
+		}),
+	)
+	await runEdge(
+		publish({
+			slug: 'github',
+			clientId: 'platform-github-client',
+			tokenUrl: 'https://github.com/login/oauth/access_token',
+			authorizeUrl: 'https://github.com/login/oauth/authorize',
+			flow: 'confidential',
+			visibility: 'published',
+		}),
+	)
+	await runEdge(
+		publish({
+			slug: 'notion',
+			label: 'Notion',
+			clientId: 'platform-notion-client',
+			clientSecret: 'platform-notion-secret',
+			tokenUrl: 'https://api.notion.com/v1/oauth/token',
+			authorizeUrl: 'https://api.notion.com/v1/oauth/authorize',
+			flow: 'confidential',
+			enabled: false,
+			visibility: 'published',
+		}),
+	)
 
 	const published = await runEdge(
 		loadConnectOauthChooser({

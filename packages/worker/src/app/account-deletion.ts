@@ -1,6 +1,7 @@
 // effect-edge: Promise callback for a framework or external API
 import {
 	d1,
+	durableObject,
 	outboundCause,
 	kv as callKv,
 	r2,
@@ -318,7 +319,9 @@ const listUserVectorSourceRowIds = Effect.fn(
 					),
 				)
 			}
-			return yield* jobs.listJobIdsForUser({ userId })
+			return yield* durableObject('account-deletion.listJobIdsForUser', () =>
+				jobs.listJobIdsForUser({ userId }),
+			).pipe(Effect.mapError(outboundCause))
 		}
 		default: {
 			const unknownSource: never = source
@@ -372,9 +375,9 @@ const getUserBillingIdentity = Effect.fn(
 const listUserStorageIds = Effect.fn('account-deletion.listUserStorageIds')(
 	function* (env: Env, userId: OwnerId) {
 		return yield* listAccountUserStorageIds({
-				env,
-				userId,
-			})
+			env,
+			userId,
+		})
 	},
 )
 
@@ -554,10 +557,10 @@ const collectUserDeletionInventory = Effect.fn(
 				),
 			),
 			collectAccountR2Inventory({
-					env: input.env,
-					userId: input.userId,
-					dbUserId: input.dbUserId,
-				}).pipe(
+				env: input.env,
+				userId: input.userId,
+				dbUserId: input.dbUserId,
+			}).pipe(
 				Effect.catch((error) =>
 					Effect.sync(() => {
 						recordInventoryError('R2 objects', error)
@@ -681,13 +684,13 @@ function creditNoteToRefund(
 const auditSkippedRefund = Effect.fn('account-deletion.auditSkippedRefund')(
 	function* (input: { env: Env; email: string | null; reason: string }) {
 		yield* logAuditEvent({
-				db: auditDatabaseFromEnv(input.env),
-				category: 'account',
-				action: 'account_deletion_refund_skipped',
-				result: 'failure',
-				email: input.email ?? undefined,
-				reason: input.reason,
-			})
+			db: auditDatabaseFromEnv(input.env),
+			category: 'account',
+			action: 'account_deletion_refund_skipped',
+			result: 'failure',
+			email: input.email ?? undefined,
+			reason: input.reason,
+		})
 	},
 )
 
@@ -715,7 +718,10 @@ const refundUnusedSubscriptionTime = Effect.fn(
 	{ refund: AccountDeletionStripeRefund; created: boolean } | null,
 	unknown
 > {
-	const invoices = yield* listPaidInvoicesForSubscription(input.env, input.subscriptionId)
+	const invoices = yield* listPaidInvoicesForSubscription(
+		input.env,
+		input.subscriptionId,
+	)
 	const selected = selectRefundableInvoice(invoices, input.nowSeconds)
 	if (!selected) return null
 	const lines = selected.lines
@@ -780,12 +786,12 @@ const refundUnusedSubscriptionTime = Effect.fn(
 
 	return yield* Effect.gen(function* () {
 		const creditNote = yield* createProratedRefundCreditNote(input.env, {
-					invoiceId: selected.invoice.id,
-					subscriptionId: input.subscriptionId,
-					lines,
-					maxRefundMinor,
-					reason: 'order_change',
-				})
+			invoiceId: selected.invoice.id,
+			subscriptionId: input.subscriptionId,
+			lines,
+			maxRefundMinor,
+			reason: 'order_change',
+		})
 		switch (creditNote.outcome) {
 			case 'issued':
 				return {
@@ -992,13 +998,13 @@ const cancelActiveStripeSubscriptions = Effect.fn(
 				refunds.push(refunded.refund)
 				if (refunded.created) {
 					yield* logAuditEvent({
-							db: auditDatabaseFromEnv(input.env),
-							category: 'account',
-							action: 'account_deletion_refund',
-							result: 'success',
-							email: input.email ?? undefined,
-							reason: `${refunded.refund.currency}:${refunded.refund.amountMinor}`,
-						})
+						db: auditDatabaseFromEnv(input.env),
+						category: 'account',
+						action: 'account_deletion_refund',
+						result: 'success',
+						email: input.email ?? undefined,
+						reason: `${refunded.refund.currency}:${refunded.refund.amountMinor}`,
+					})
 				}
 			}
 		}
@@ -1134,9 +1140,9 @@ const cancelActiveWorkflowRuns = Effect.fn(
 }): Effect.fn.Return<boolean, unknown> {
 	return yield* Effect.gen(function* () {
 		yield* cancelActiveWorkflowRunsForUser({
-				env: input.env,
-				userId: input.userId,
-			})
+			env: input.env,
+			userId: input.userId,
+		})
 		return true
 	}).pipe(
 		Effect.catchCause((caughtCause) =>
@@ -1221,9 +1227,9 @@ const purgeStripePlanRefresh = Effect.fn(
 }): Effect.fn.Return<number, unknown> {
 	return yield* Effect.gen(function* () {
 		const result = yield* purgeStripePlanRefreshForUser({
-					env: input.env,
-					userId: input.userId,
-				})
+			env: input.env,
+			userId: input.userId,
+		})
 		if (!result.purged) {
 			input.warnings.push(
 				'STRIPE_PLAN_REFRESH binding was unavailable; the user Stripe refresh alarm was not purged.',
@@ -1278,9 +1284,9 @@ const purgeJobManager = Effect.fn('account-deletion.purgeJobManager')(
 	}): Effect.fn.Return<number, unknown> {
 		return yield* Effect.gen(function* () {
 			const result = yield* purgeJobManagerForUser({
-						env: input.env,
-						userId: input.userId,
-					})
+				env: input.env,
+				userId: input.userId,
+			})
 			if (!result.purged) {
 				input.warnings.push(
 					'JOBS service binding was unavailable; the user scheduler Durable Object was not purged.',
@@ -1459,13 +1465,13 @@ const purgePackageRealtimeSessions = Effect.fn(
 	for (const savedPackage of input.packages.filter((pkg) => pkg.hasApp)) {
 		yield* Effect.gen(function* () {
 			yield* packageRealtimeSessionRpc({
-					env: input.env,
-					userId: input.userId,
-					packageId: savedPackage.id,
-					kodyId: savedPackage.kodyId,
-					sourceId: savedPackage.sourceId,
-					baseUrl: 'https://account-deletion.invalid',
-				}).purge()
+				env: input.env,
+				userId: input.userId,
+				packageId: savedPackage.id,
+				kodyId: savedPackage.kodyId,
+				sourceId: savedPackage.sourceId,
+				baseUrl: 'https://account-deletion.invalid',
+			}).purge()
 			purged += 1
 		}).pipe(
 			Effect.catchCause((caughtCause) =>
@@ -1695,9 +1701,9 @@ const deletePackageSkillsIndexCache = Effect.fn(
 		const attempt26 = yield* Effect.exit(
 			Effect.gen(function* () {
 				return yield* deleteAllPackageSkillsIndexEntriesForUser({
-							env: input.env,
-							userId: input.userId,
-						})
+					env: input.env,
+					userId: input.userId,
+				})
 			}),
 		)
 		if (Exit.isFailure(attempt26)) {
@@ -1711,9 +1717,9 @@ const deletePackageSkillsIndexCache = Effect.fn(
 	}
 	yield* Effect.gen(function* () {
 		yield* deletePackageSubscriptionTopicCacheForUser({
-					env: input.env,
-					userId: input.userId,
-				})
+			env: input.env,
+			userId: input.userId,
+		})
 	}).pipe(
 		Effect.catchCause((caughtCause) =>
 			Effect.sync(() => {
@@ -1859,10 +1865,10 @@ export const purgeOwnerOutOfBandSurfaces = Effect.fn(
 	})
 
 	result.deletedArtifactRepos = yield* cleanupAllUserArtifactRepos({
-				env: input.env,
-				userId: input.ownerId,
-				warnings,
-			}).pipe(
+		env: input.env,
+		userId: input.ownerId,
+		warnings,
+	}).pipe(
 		Effect.catch((error) =>
 			Effect.sync(() => {
 				const message = getErrorMessage(error)
@@ -2015,9 +2021,9 @@ export const purgeOwnerOutOfBandSurfaces = Effect.fn(
 	if (input.env.OPERATOR_BACKUPS) {
 		yield* Effect.gen(function* () {
 			yield* deleteOrgTransferBackupsForOwner({
-					bucket: input.env.OPERATOR_BACKUPS,
-					ownerId: input.ownerId,
-				})
+				bucket: input.env.OPERATOR_BACKUPS,
+				ownerId: input.ownerId,
+			})
 		}).pipe(
 			Effect.catchCause((caughtCause) =>
 				Effect.sync(() => {
@@ -2133,23 +2139,23 @@ export const deleteUserAccount = Effect.fn(
 		// Every other caller must settle them first; see
 		// docs/contributing/architecture/data-storage/account-lifecycle.md.
 		yield* assertPersonHardDeleteLeavesNoTeamOrgBehind({
-					db: input.env.APP_DB,
-					userId: personUserId as OwnerId,
-					personalOrgId: input.mcpUserId,
-				})
+			db: input.env.APP_DB,
+			userId: personUserId as OwnerId,
+			personalOrgId: input.mcpUserId,
+		})
 		marked = yield* markAccountDeleting({
-				db: input.env.APP_DB,
-				dbUserId: input.dbUserId,
-				env: input.env,
-			})
+			db: input.env.APP_DB,
+			dbUserId: input.dbUserId,
+			env: input.env,
+		})
 		if (marked.leaseCount > 0) {
 			if (marked.created) {
 				yield* abortAccountDeleting({
-						db: input.env.APP_DB,
-						dbUserId: input.dbUserId,
-						env: input.env,
-						expectedDeletingAt: marked.deletingAt,
-					})
+					db: input.env.APP_DB,
+					dbUserId: input.dbUserId,
+					env: input.env,
+					expectedDeletingAt: marked.deletingAt,
+				})
 			}
 			return yield* Effect.fail(accountDeletionWritersActive(marked))
 		}
@@ -2190,11 +2196,11 @@ export const deleteUserAccount = Effect.fn(
 
 			if (error instanceof AccountDeletionInventoryError && marked.created) {
 				yield* abortAccountDeleting({
-						db: input.env.APP_DB,
-						dbUserId: input.dbUserId,
-						env: input.env,
-						expectedDeletingAt: marked.deletingAt,
-					})
+					db: input.env.APP_DB,
+					dbUserId: input.dbUserId,
+					env: input.env,
+					expectedDeletingAt: marked.deletingAt,
+				})
 			}
 			return yield* Effect.fail(error)
 		} else {
@@ -2227,11 +2233,11 @@ export const deleteUserAccount = Effect.fn(
 						})
 						if (marked.created) {
 							yield* abortAccountDeleting({
-									db: input.env.APP_DB,
-									dbUserId: input.dbUserId,
-									env: input.env,
-									expectedDeletingAt: marked.deletingAt,
-								})
+								db: input.env.APP_DB,
+								dbUserId: input.dbUserId,
+								env: input.env,
+								expectedDeletingAt: marked.deletingAt,
+							})
 						}
 					}
 					return yield* Effect.fail(error)
@@ -2260,10 +2266,10 @@ export const deleteUserAccount = Effect.fn(
 	})
 
 	result.deletedArtifactRepos = yield* cleanupAllUserArtifactRepos({
-				env: input.env,
-				userId: input.mcpUserId,
-				warnings,
-			}).pipe(
+		env: input.env,
+		userId: input.mcpUserId,
+		warnings,
+	}).pipe(
 		Effect.catch((error) =>
 			Effect.sync(() => {
 				const message = getErrorMessage(error)
@@ -2420,9 +2426,9 @@ export const deleteUserAccount = Effect.fn(
 	if (input.env.OPERATOR_BACKUPS) {
 		yield* Effect.gen(function* () {
 			yield* deleteOrgTransferBackupsForOwner({
-					bucket: input.env.OPERATOR_BACKUPS,
-					ownerId: input.mcpUserId,
-				})
+				bucket: input.env.OPERATOR_BACKUPS,
+				ownerId: input.mcpUserId,
+			})
 		}).pipe(
 			Effect.catchCause((caughtCause) =>
 				Effect.sync(() => {
@@ -2457,9 +2463,9 @@ export const deleteUserAccount = Effect.fn(
 		)
 	if (discordConnection?.provider_id) {
 		const discordRoleCleanup = yield* maybeRemoveDiscordGuildRoles({
-					env: input.env,
-					discordUserId: discordConnection.provider_id,
-				})
+			env: input.env,
+			discordUserId: discordConnection.provider_id,
+		})
 		const discordRoleResult = summarizeDiscordGuildRoleSync(discordRoleCleanup)
 		if (
 			discordRoleResult.status === 'error' ||
@@ -2476,7 +2482,9 @@ export const deleteUserAccount = Effect.fn(
 	// Outside the provider's fetch wrapper (hourly unverified-account purge via
 	// `JobsHost.runScheduledLane`, admin MCP capability on kody-platform) this
 	// builds the same helpers through the library's `getOAuthApi`.
-	const helpers: OAuthHelpersShape | undefined = yield* resolveOAuthHelpers(input.env)
+	const helpers: OAuthHelpersShape | undefined = yield* resolveOAuthHelpers(
+		input.env,
+	)
 	if (helpers) {
 		if (helpers.deleteClient) {
 			// The provider's OAuthHelpersImpl methods read `this.env`; a detached
@@ -2512,10 +2520,10 @@ export const deleteUserAccount = Effect.fn(
 		if (!input.keepOAuthGrants)
 			yield* Effect.gen(function* () {
 				result.revokedOAuthGrants = yield* revokeAllOAuthGrantsBestEffort({
-							helpers,
-							userId: input.mcpUserId,
-							warnings,
-						})
+					helpers,
+					userId: input.mcpUserId,
+					warnings,
+				})
 			}).pipe(
 				Effect.catchCause((caughtCause) =>
 					Effect.sync(() => {
@@ -2610,9 +2618,9 @@ export const deleteUserAccount = Effect.fn(
 	// so the purged object keeps no state for this stable id.
 	yield* Effect.gen(function* () {
 		yield* clearUserMeterDeletionTombstone({
-				env: input.env,
-				stableUserId: input.mcpUserId,
-			})
+			env: input.env,
+			stableUserId: input.mcpUserId,
+		})
 	}).pipe(
 		Effect.catchCause((caughtCause) =>
 			Effect.sync(() => {

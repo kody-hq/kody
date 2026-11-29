@@ -262,9 +262,9 @@ const readDeviceRow = Effect.fn('account-device-sign-in.readDeviceRow')(
 			const row = yield* Effect.gen(function* () {
 				const resolvedArgument = yield* hashDeviceCode(value)
 				return yield* findDeviceAuthorizationByDeviceCodeHash(
-							env.APP_DB,
-							resolvedArgument,
-						)
+					env.APP_DB,
+					resolvedArgument,
+				)
 			})
 			return row?.kind === 'account' ? row : null
 		}
@@ -338,13 +338,13 @@ export const startAccountDeviceSignIn = Effect.fn(
 	)
 	const ip = getRequestIp(request) ?? 'unknown'
 	const limit = yield* checkRateLimit(
-			env.APP_DB,
-			`oauth-device:account-start:ip:${ip}`,
-			accountDeviceStartRateLimit,
-		)
+		env.APP_DB,
+		`oauth-device:account-start:ip:${ip}`,
+		accountDeviceStartRateLimit,
+	)
 	if (!limit.allowed) return seeOther(devicePagePath('rate_limited'))
 
-	const now = nowSeconds()
+	const now = yield* nowSeconds()
 	yield* purgeExpiredDeviceAuthorizations(env.APP_DB, now)
 	const deviceCode = generateDeviceCode()
 	const deviceCodeHash = yield* hashDeviceCode(deviceCode)
@@ -359,19 +359,19 @@ export const startAccountDeviceSignIn = Effect.fn(
 	let inserted = false
 	for (let attempt = 0; attempt < 5 && !inserted; attempt += 1) {
 		inserted = yield* insertDeviceAuthorization(env.APP_DB, {
-					id: crypto.randomUUID(),
-					device_code_hash: deviceCodeHash,
-					user_code: generateUserCode(),
-					client_id: accountDeviceClientId,
-					scope: '',
-					resource: new URL(appOrigin).origin,
-					requested_org_slug: null,
-					interval_seconds: accountDeviceRefreshSeconds,
-					created_at: now,
-					expires_at: now + accountDeviceCodeTtlSeconds,
-					kind: 'account',
-					request_json: JSON.stringify(details),
-				})
+			id: crypto.randomUUID(),
+			device_code_hash: deviceCodeHash,
+			user_code: generateUserCode(),
+			client_id: accountDeviceClientId,
+			scope: '',
+			resource: new URL(appOrigin).origin,
+			requested_org_slug: null,
+			interval_seconds: accountDeviceRefreshSeconds,
+			created_at: now,
+			expires_at: now + accountDeviceCodeTtlSeconds,
+			kind: 'account',
+			request_json: JSON.stringify(details),
+		})
 	}
 	if (!inserted) {
 		return new Response('Could not allocate a sign-in code. Try again.', {
@@ -379,13 +379,13 @@ export const startAccountDeviceSignIn = Effect.fn(
 			headers: { 'Cache-Control': 'no-store' },
 		})
 	}
-	void logAuditEvent({
+	yield* logAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'auth',
 		action: 'account_device_authorization',
 		result: 'success',
 		ip,
-	})
+	}).pipe(Effect.forkDetach())
 	return seeOther(devicePagePath(), [
 		yield* serializeDeviceCookie({
 			env,
@@ -402,12 +402,12 @@ const saveAccountDeviceRememberMe = Effect.fn(
 	const details = row ? parseAccountDeviceRequest(row) : null
 	if (!row || !details) return false
 	return yield* updateAccountDeviceRequestJson(input.env.APP_DB, {
-				id: row.id,
-				requestJson: JSON.stringify({
-					...details,
-					rememberMe: input.rememberMe,
-				}),
-			})
+		id: row.id,
+		requestJson: JSON.stringify({
+			...details,
+			rememberMe: input.rememberMe,
+		}),
+	})
 })
 
 function startAgainUrl(details: AccountDeviceRequest | null) {
@@ -447,7 +447,7 @@ export const loadAccountDeviceSignInView = Effect.fn(
 			? input.error
 			: null
 	if (!row || row.status === 'consumed') return { kind: 'none', error }
-	const now = nowSeconds()
+	const now = yield* nowSeconds()
 	if (row.status === 'denied' || row.expires_at <= now) {
 		return {
 			kind: row.status === 'denied' ? 'denied' : 'expired',
@@ -489,7 +489,7 @@ export const handleAccountDeviceSignInDocument = Effect.fn(
 	const { request, env } = input
 	const row = yield* readDeviceRow(request, env)
 	if (!row) return { refreshSeconds: null }
-	const now = nowSeconds()
+	const now = yield* nowSeconds()
 	if (row.expires_at <= now || row.status === 'denied') {
 		return { refreshSeconds: null }
 	}
@@ -498,32 +498,30 @@ export const handleAccountDeviceSignInDocument = Effect.fn(
 	}
 	const ip = getRequestIp(request) ?? 'unknown'
 	const poll = yield* checkRateLimit(
-			env.APP_DB,
-			`oauth-device:account-poll:ip:${ip}`,
-			accountDevicePollRateLimit,
-		)
+		env.APP_DB,
+		`oauth-device:account-poll:ip:${ip}`,
+		accountDevicePollRateLimit,
+	)
 	if (!poll.allowed) return { refreshSeconds: accountDeviceSlowRefreshSeconds }
 	if (row.status === 'pending') {
 		return { refreshSeconds: accountDeviceRefreshSeconds }
 	}
-	if (
-		!(yield* consumeApprovedDeviceAuthorization(env.APP_DB, row.id, now))
-	) {
+	if (!(yield* consumeApprovedDeviceAuthorization(env.APP_DB, row.id, now))) {
 		return { refreshSeconds: null }
 	}
-	const fail = (reason: string) => {
-		void logAuditEvent({
+	const fail = Effect.fnUntraced(function* (reason: string) {
+		yield* logAuditEvent({
 			db: auditDatabaseFromEnv(env),
 			category: 'auth',
 			action: 'account_device_login',
 			result: 'failure',
 			ip,
 			reason,
-		})
+		}).pipe(Effect.forkDetach())
 		return { refreshSeconds: null }
-	}
+	})
 	const details = parseAccountDeviceRequest(row)
-	if (!details || !row.user_id) return fail('invalid_row')
+	if (!details || !row.user_id) return yield* fail('invalid_row')
 	const user = yield* outbound(
 		'account-device-sign-in.findOne',
 		() =>
@@ -532,7 +530,7 @@ export const handleAccountDeviceSignInDocument = Effect.fn(
 			}),
 		{ timeout: outboundTimeoutMs.http },
 	).pipe(Effect.mapError(outboundCause))
-	if (!user || user.deleted_at) return fail('approver_unavailable')
+	if (!user || user.deleted_at) return yield* fail('approver_unavailable')
 	const stableUserId = personIdFromStored(user.stable_user_id)
 	const secure = isSecureRequest(request)
 	const sessionCookie = yield* createAuthCookie(
@@ -540,7 +538,7 @@ export const handleAccountDeviceSignInDocument = Effect.fn(
 		secure,
 	)
 	yield* touchLastActiveAt(env.APP_DB, { stableUserId })
-	void logAuditEvent({
+	yield* logAuditEvent({
 		db: auditDatabaseFromEnv(env),
 		category: 'auth',
 		action: 'account_device_login',
@@ -548,7 +546,7 @@ export const handleAccountDeviceSignInDocument = Effect.fn(
 		email: user.email,
 		ip,
 		path: accountDeviceSignInPath,
-	})
+	}).pipe(Effect.forkDetach())
 	return seeOther(
 		resolvePostAuthLandingPath(details.redirectTo) ?? '/account',
 		[
@@ -578,7 +576,8 @@ export function describeAccountDeviceRequest(input: {
 	now?: number
 }): AccountDeviceVerificationRequest {
 	const details = parseAccountDeviceRequest(input.row)
-	const now = input.now ?? nowSeconds()
+	const now =
+		input.now ?? Math.floor(DateTime.toEpochMillis(DateTime.nowUnsafe()) / 1000)
 	const askingCountry = details?.location?.country ?? null
 	const approverCountry =
 		readRequestLocation(input.approverRequest)?.country ?? null
@@ -633,22 +632,22 @@ export const notifyAccountDeviceSignInApproved = Effect.fn(
 	})
 	yield* Effect.gen(function* () {
 		const result = yield* sendGatedTransactionalEmail({
-					db: input.env.APP_DB,
-					config: {
-						accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
-						apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
-						apiToken: input.env.CLOUDFLARE_API_TOKEN,
-					},
-					category: 'essential',
-					kind: 'account_device_sign_in',
-					message: {
-						to: input.email,
-						from: config.fromEmail,
-						subject: email.subject,
-						html: email.html,
-						text: email.text,
-					},
-				})
+			db: input.env.APP_DB,
+			config: {
+				accountId: input.env.CLOUDFLARE_ACCOUNT_ID,
+				apiBaseUrl: input.env.CLOUDFLARE_API_BASE_URL,
+				apiToken: input.env.CLOUDFLARE_API_TOKEN,
+			},
+			category: 'essential',
+			kind: 'account_device_sign_in',
+			message: {
+				to: input.email,
+				from: config.fromEmail,
+				subject: email.subject,
+				html: email.html,
+				text: email.text,
+			},
+		})
 		// `skipped` means no email API is configured here (local dev, tests).
 		if (!result.ok && !result.skipped) {
 			console.warn(
