@@ -12,7 +12,12 @@ import {
 import { createSnapshotFilesWorkspace, runRepoChecks } from './checks.ts'
 import { sourceSyncSessionIdPrefix } from './repo-session-due.ts'
 import { createRepoChecksError } from './repo-checks-failed-error.ts'
-import { getEntitySourceById, updateEntitySource } from './entity-sources.ts'
+import {
+	claimEntitySourcePublishAttempt,
+	getEntitySourceById,
+	moveEntitySourcePublishedCommit,
+} from './entity-sources.ts'
+import { PublishSupersededError } from './publish-superseded-error.ts'
 import {
 	buildRepoLargeFileMessage,
 	findOversizedRepoSourceFile,
@@ -207,6 +212,11 @@ export async function syncArtifactSourceSnapshot(
 	// session on, so every publish (first or update) writes a mock snapshot.
 	const publishThroughLoopbackSnapshot = () =>
 		pushServerTiming(input.serverTiming, 'mock-artifact-snapshot', async () => {
+			const attempt = await claimEntitySourcePublishAttempt(input.env.APP_DB, {
+				id: source.id,
+				userId: source.user_id,
+			})
+			if (attempt === null) throw new PublishSupersededError()
 			// The local-dev mock lane skips the RepoSession applyEdits gate, so
 			// enforce the per-file limit here for dev/prod parity.
 			const oversizedFile = findOversizedRepoSourceFile(
@@ -273,14 +283,19 @@ export async function syncArtifactSourceSnapshot(
 				files: input.files,
 			})
 			try {
-				await updateEntitySource(input.env.APP_DB, {
+				const moved = await moveEntitySourcePublishedCommit(input.env.APP_DB, {
 					id: source.id,
 					userId: source.user_id,
+					attempt,
+					expectedCommit: source.published_commit,
 					publishedCommit: snapshot.published_commit,
 					manifestPath: source.manifest_path,
 					sourceRoot: source.source_root,
+					externalCheckUntil: source.external_check_until,
 				})
+				if (!moved) throw new PublishSupersededError()
 			} catch (error) {
+				if (error instanceof PublishSupersededError) throw error
 				await input.env.BUNDLE_ARTIFACTS_KV.delete(
 					buildPublishedSourceSnapshotKvKey({
 						sourceId: source.id,

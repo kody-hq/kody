@@ -27,6 +27,8 @@ function mapEntitySourceRow(row: Record<string, unknown>): EntitySourceRow {
 		repo_id: String(row['repo_id']),
 		published_commit:
 			row['published_commit'] == null ? null : String(row['published_commit']),
+		publish_attempt_seq: Number(row['publish_attempt_seq'] ?? 0),
+		published_attempt: Number(row['published_attempt'] ?? 0),
 		serving_commit:
 			row['serving_commit'] == null ? null : String(row['serving_commit']),
 		held_commit: row['held_commit'] == null ? null : String(row['held_commit']),
@@ -280,12 +282,75 @@ export async function updateEntitySource(
 	return (result.meta.changes ?? 0) > 0
 }
 
+export async function claimEntitySourcePublishAttempt(
+	db: D1Database,
+	input: { id: string; userId: OwnerId },
+): Promise<number | null> {
+	const row = await runD1WithRetry(() =>
+		db
+			.prepare(
+				`UPDATE entity_sources
+				SET publish_attempt_seq = publish_attempt_seq + 1
+				WHERE id = ? AND user_id = ?${andLiveDeletedAtSql()}
+				RETURNING publish_attempt_seq`,
+			)
+			.bind(input.id, input.userId)
+			.first<{ publish_attempt_seq: number }>(),
+	)
+	return row ? Number(row.publish_attempt_seq) : null
+}
+
+/**
+ * Move the pointer only while the caller still owns the latest claimed publish attempt.
+ */
+export async function moveEntitySourcePublishedCommit(
+	db: D1Database,
+	input: {
+		id: string
+		userId: OwnerId
+		attempt: number
+		expectedCommit: string | null
+		publishedCommit: string
+		manifestPath: string
+		sourceRoot: string
+		externalCheckUntil?: string | null
+	},
+): Promise<boolean> {
+	const result = await runD1WithRetry(() =>
+		db
+			.prepare(
+				`UPDATE entity_sources
+				SET published_commit = ?, manifest_path = ?, source_root = ?,
+					external_check_until = CASE WHEN ? THEN ? ELSE external_check_until END,
+					published_attempt = ?, updated_at = ?
+				WHERE id = ? AND user_id = ? AND published_commit IS ?
+					AND published_attempt < ? AND publish_attempt_seq = ?${andLiveDeletedAtSql()}`,
+			)
+			.bind(
+				input.publishedCommit,
+				input.manifestPath,
+				input.sourceRoot,
+				input.externalCheckUntil !== undefined ? 1 : 0,
+				input.externalCheckUntil ?? null,
+				input.attempt,
+				new Date().toISOString(),
+				input.id,
+				input.userId,
+				input.expectedCommit,
+				input.attempt,
+				input.attempt,
+			)
+			.run(),
+	)
+	return (result.meta.changes ?? 0) > 0
+}
+
 export async function revertEntitySourcePublishedCommitTo(
 	db: D1Database,
 	input: {
 		id: string
 		userId: OwnerId
-		failedCommit: string
+		attempt: number
 		previousCommit: string | null
 		manifestPath: string
 		sourceRoot: string
@@ -298,7 +363,7 @@ export async function revertEntitySourcePublishedCommitTo(
 				`UPDATE entity_sources
 			SET published_commit = ?, manifest_path = ?, source_root = ?,
 				external_check_until = ?, updated_at = ?
-			WHERE id = ? AND user_id = ? AND published_commit = ?${andLiveDeletedAtSql()}`,
+			WHERE id = ? AND user_id = ? AND published_attempt = ?${andLiveDeletedAtSql()}`,
 			)
 			.bind(
 				input.previousCommit,
@@ -308,7 +373,7 @@ export async function revertEntitySourcePublishedCommitTo(
 				new Date().toISOString(),
 				input.id,
 				input.userId,
-				input.failedCommit,
+				input.attempt,
 			)
 			.run(),
 	)

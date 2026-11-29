@@ -271,6 +271,61 @@ test('a publish with no known person forgets the publisher', async () => {
 	})
 })
 
+test('an older unknown-publisher attempt cannot clear the newer publisher', async () => {
+	const t = await setup()
+	const sourceId = 'source-publisher-attempt'
+	t.sqlite
+		.prepare(
+			`INSERT INTO entity_sources (
+				id, user_id, entity_kind, entity_id, repo_id, manifest_path,
+				source_root, created_at, updated_at, publish_attempt_seq
+			) VALUES (?, ?, 'package', ?, 'repo-1', 'package.json', '/', ?, ?, 1)`,
+		)
+		.run(sourceId, t.orgId, t.scope.packageId, now, now)
+
+	expect(
+		await recordPackageAppPublisher({
+			db: t.db,
+			scope: t.scope,
+			personId: t.member,
+			attempt: { sourceId, attempt: 1 },
+			now: new Date(now),
+		}),
+	).toBe(true)
+	t.sqlite
+		.prepare('UPDATE entity_sources SET publish_attempt_seq = 2 WHERE id = ?')
+		.run(sourceId)
+	expect(
+		await recordPackageAppPublisher({
+			db: t.db,
+			scope: t.scope,
+			personId: t.owner,
+			attempt: { sourceId, attempt: 2 },
+			now: new Date(now),
+		}),
+	).toBe(true)
+
+	expect(
+		await recordPackageAppPublisherUnknown({
+			db: t.db,
+			scope: t.scope,
+			attempt: { sourceId, attempt: 1 },
+			now: new Date(now),
+		}),
+	).toBe(false)
+	expect(
+		t.sqlite
+			.prepare(
+				`SELECT published_by_person_id, publisher_unknown
+				FROM package_app_authority WHERE package_id = ?`,
+			)
+			.get(t.scope.packageId),
+	).toEqual({
+		published_by_person_id: t.owner,
+		publisher_unknown: 0,
+	})
+})
+
 test('a publish that finishes as the org itself records the latest person who asked for that commit', async () => {
 	const t = await setup()
 	await recordPackageAppPublish({

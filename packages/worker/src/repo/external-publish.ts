@@ -21,10 +21,12 @@ import {
 } from '#worker/package-runtime/published-runtime-artifacts.ts'
 import { repoRelativeSourceFiles } from './published-source-files.ts'
 import {
+	claimEntitySourcePublishAttempt,
 	getEntitySourceById,
+	moveEntitySourcePublishedCommit,
 	revertEntitySourcePublishedCommitTo,
-	updateEntitySource,
 } from './entity-sources.ts'
+import { PublishSupersededError } from './publish-superseded-error.ts'
 import { runAuthoringPublishChecks } from './authoring-publish-checks.ts'
 import type { PublishPhaseTimings } from './publish-phase-timing.ts'
 import type { EntitySourceRow, RepoExternalPublishResult } from './types.ts'
@@ -84,6 +86,8 @@ export type FinalizePublishedSourceInput = {
 	refreshAppProfile?: boolean
 }
 
+export { PublishSupersededError } from './publish-superseded-error.ts'
+
 export async function finalizePublishedEntitySource(
 	input: FinalizePublishedSourceInput,
 ) {
@@ -107,6 +111,11 @@ export async function finalizePublishedEntitySource(
 			})
 		}
 	}
+	const attempt = await claimEntitySourcePublishAttempt(input.env.APP_DB, {
+		id: input.source.id,
+		userId: input.source.user_id,
+	})
+	if (attempt === null) throw new PublishSupersededError()
 	const previousPublishedCommit = input.source.published_commit
 	let wrotePublishedSnapshot = false
 	// Persist the published source snapshot *before* flipping
@@ -159,34 +168,47 @@ export async function finalizePublishedEntitySource(
 			packageId: input.source.entity_id,
 		}
 		if (publisherId) {
-			await recordPackageAppPublisher({
+			const recorded = await recordPackageAppPublisher({
 				db: input.env.APP_DB,
 				scope,
 				personId: publisherId,
+				attempt: { sourceId: input.source.id, attempt },
 			})
+			if (!recorded) throw new PublishSupersededError()
 		} else {
-			await recordPackageAppPublisherUnknown({ db: input.env.APP_DB, scope })
+			const recorded = await recordPackageAppPublisherUnknown({
+				db: input.env.APP_DB,
+				scope,
+				attempt: { sourceId: input.source.id, attempt },
+			})
+			if (!recorded) throw new PublishSupersededError()
 		}
 	} else if (
 		!resuming &&
 		input.source.entity_kind === 'package' &&
 		input.publisherUnknown
 	) {
-		await recordPackageAppPublisherUnknown({
+		const recorded = await recordPackageAppPublisherUnknown({
 			db: input.env.APP_DB,
 			scope: { orgId: input.source.user_id, packageId: input.source.entity_id },
+			attempt: { sourceId: input.source.id, attempt },
 		})
+		if (!recorded) throw new PublishSupersededError()
 	}
 	try {
-		await updateEntitySource(input.env.APP_DB, {
+		const moved = await moveEntitySourcePublishedCommit(input.env.APP_DB, {
 			id: input.source.id,
 			userId: input.source.user_id,
+			attempt,
+			expectedCommit: input.source.published_commit,
 			publishedCommit: input.publishedCommit,
 			manifestPath: input.source.manifest_path,
 			sourceRoot: input.source.source_root,
 			externalCheckUntil: null,
 		})
+		if (!moved) throw new PublishSupersededError()
 	} catch (pointerError) {
+		if (pointerError instanceof PublishSupersededError) throw pointerError
 		// Orphan KV for a never-advertised tip is harmless but cheap to
 		// clean when the commit moved. Same-commit rewrites keep the live
 		// key. Re-read D1 first: a concurrent finalize of the same tip may
@@ -274,7 +296,7 @@ export async function finalizePublishedEntitySource(
 			await revertEntitySourcePublishedCommitTo(input.env.APP_DB, {
 				id: input.source.id,
 				userId: input.source.user_id,
-				failedCommit: input.publishedCommit,
+				attempt,
 				previousCommit: previousPublishedCommit,
 				manifestPath: input.source.manifest_path,
 				sourceRoot: input.source.source_root,

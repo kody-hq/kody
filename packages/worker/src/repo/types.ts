@@ -17,6 +17,8 @@ export const entitySourceRowSchema = z.object({
 	entity_id: z.string(),
 	repo_id: z.string(),
 	published_commit: z.string().nullable(),
+	publish_attempt_seq: z.number().default(0),
+	published_attempt: z.number().default(0),
 	/**
 	 * Last published commit whose every bundle artifact target is saved.
 	 * Runtime readers serve this commit; see `toServingSourceView`.
@@ -39,10 +41,12 @@ export const entitySourceRowSchema = z.object({
 
 export type EntitySourceRow = Omit<
 	z.infer<typeof entitySourceRowSchema>,
-	'user_id'
+	'user_id' | 'publish_attempt_seq' | 'published_attempt'
 > & {
 	/** Owner id bytes as stored. Storage keys use this value untrimmed. */
 	user_id: OwnerId
+	publish_attempt_seq?: number
+	published_attempt?: number
 }
 
 export const repoSessionStatusValues = repoSessionState.values

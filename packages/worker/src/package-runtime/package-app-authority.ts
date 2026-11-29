@@ -243,15 +243,25 @@ export async function recordPackageAppPublisher(input: {
 	db: D1Database
 	scope: PackageAppAuthorityScope
 	personId: string
+	attempt?: { sourceId: string; attempt: number }
 	now?: Date
-}) {
+}): Promise<boolean> {
 	const personId = input.personId.trim()
-	if (!personId) return
-	await input.db
-		.prepare(
-			`INSERT INTO package_app_authority
+	if (!personId) return false
+	const insert = input.attempt
+		? `INSERT INTO package_app_authority
 			 (package_id, owner_id, published_by_person_id, updated_at)
-			 VALUES (?, ?, ?, ?)
+			 SELECT ?, ?, ?, ?
+			 WHERE EXISTS (
+				SELECT 1 FROM entity_sources
+				WHERE id = ? AND publish_attempt_seq = ?
+			 )`
+		: `INSERT INTO package_app_authority
+			 (package_id, owner_id, published_by_person_id, updated_at)
+			 VALUES (?, ?, ?, ?)`
+	const result = await input.db
+		.prepare(
+			`${insert}
 			 ON CONFLICT(package_id) DO UPDATE SET
 				owner_id = excluded.owner_id,
 				published_by_person_id = excluded.published_by_person_id,
@@ -263,9 +273,12 @@ export async function recordPackageAppPublisher(input: {
 			input.scope.orgId,
 			personId,
 			(input.now ?? new Date()).toISOString(),
+			...(input.attempt ? [input.attempt.sourceId, input.attempt.attempt] : []),
 		)
 		.run()
-	forgetPackageAppRunsAs(input.scope)
+	const changed = (result.meta.changes ?? 0) > 0
+	if (changed) forgetPackageAppRunsAs(input.scope)
+	return changed
 }
 
 /**
@@ -274,13 +287,23 @@ export async function recordPackageAppPublisher(input: {
 export async function recordPackageAppPublisherUnknown(input: {
 	db: D1Database
 	scope: PackageAppAuthorityScope
+	attempt?: { sourceId: string; attempt: number }
 	now?: Date
-}) {
-	await input.db
-		.prepare(
-			`INSERT INTO package_app_authority
+}): Promise<boolean> {
+	const insert = input.attempt
+		? `INSERT INTO package_app_authority
 			 (package_id, owner_id, publisher_unknown, updated_at)
-			 VALUES (?, ?, 1, ?)
+			 SELECT ?, ?, 1, ?
+			 WHERE EXISTS (
+				SELECT 1 FROM entity_sources
+				WHERE id = ? AND publish_attempt_seq = ?
+			 )`
+		: `INSERT INTO package_app_authority
+			 (package_id, owner_id, publisher_unknown, updated_at)
+			 VALUES (?, ?, 1, ?)`
+	const result = await input.db
+		.prepare(
+			`${insert}
 			 ON CONFLICT(package_id) DO UPDATE SET
 				owner_id = excluded.owner_id,
 				published_by_person_id = NULL,
@@ -291,9 +314,12 @@ export async function recordPackageAppPublisherUnknown(input: {
 			input.scope.packageId,
 			input.scope.orgId,
 			(input.now ?? new Date()).toISOString(),
+			...(input.attempt ? [input.attempt.sourceId, input.attempt.attempt] : []),
 		)
 		.run()
-	forgetPackageAppRunsAs(input.scope)
+	const changed = (result.meta.changes ?? 0) > 0
+	if (changed) forgetPackageAppRunsAs(input.scope)
+	return changed
 }
 
 /**
