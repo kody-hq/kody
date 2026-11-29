@@ -105,6 +105,11 @@ references.
   redaction cannot corrupt JSON. The response then carries an
   `x-kody-secret-redaction-warning` header, and sandboxed runs write that
   warning to the run log.
+- Run output (returned results and logs) follows the same rule for a secret
+  value the run holds in the clear: a short or repetitive value is redacted only
+  where it stands alone, and only inside strings when the output is JSON text,
+  so ids, numbers, and timestamps stay intact. The run log then ends with a
+  warning that says so. Error messages are redacted wherever the value appears.
 - Request bodies of any size are filled as they stream; a body is never sent
   empty. If the gateway would forward a non-empty body with no bytes, the fetch
   fails with an error naming the body size instead.

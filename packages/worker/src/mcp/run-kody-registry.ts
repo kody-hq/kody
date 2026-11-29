@@ -2099,13 +2099,17 @@ function sanitizeExecuteResult(
 	result: ExecuteResult,
 	secretRedactor: ExecutionSecretRedactor,
 ): ExecuteResult {
+	const redactedResult = secretRedactor.redactUnknown(result.result)
+	const logs = Array.isArray(result.logs)
+		? result.logs.map((entry) => secretRedactor.redactLogMessage(entry))
+		: result.logs
+	const error = redactExecuteError(result.error, secretRedactor)
+	const note = secretRedactor.weakRedactionNote()
 	return {
 		...result,
-		result: secretRedactor.redactUnknown(result.result),
-		logs: Array.isArray(result.logs)
-			? result.logs.map((entry) => secretRedactor.redactErrorMessage(entry))
-			: result.logs,
-		error: redactExecuteError(result.error, secretRedactor),
+		result: redactedResult,
+		logs: note ? [...(logs ?? []), note] : logs,
+		error,
 	}
 }
 

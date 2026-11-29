@@ -3,6 +3,7 @@ import {
 	createExecutionSecretRedactor,
 	secretValueForms,
 	trackSecretValueForms,
+	weakSecretRedactionNote,
 } from './execution-secret-redactor.ts'
 
 const apiToken = `kody_at_${'a1'.repeat(10)}_${'Z'.repeat(43)}`
@@ -51,4 +52,54 @@ test('secretValueForms tracks the exact, URL-encoded, and base64 forms', () => {
 		redactor.redactErrorMessage(`a+b/c= a%2Bb%2Fc%3D ${btoa('a+b/c=')}`),
 	).toBe('[REDACTED SECRET] [REDACTED SECRET] [REDACTED SECRET]')
 	expect(secretValueForms('')).toEqual([])
+})
+
+test('a short secret is redacted from run output only where it stands alone', () => {
+	const redactor = createExecutionSecretRedactor()
+	redactor.track('4821')
+	const result = {
+		id: 'run_9482173',
+		created_at: '2026-11-28T14:48:21Z',
+		count: 4821,
+		pin: '4821',
+		note: 'door code 4821, try again',
+	}
+	expect(redactor.weakRedactionNote()).toBeNull()
+	expect(redactor.redactUnknown(result)).toEqual({
+		id: 'run_9482173',
+		created_at: '2026-11-28T14:48:21Z',
+		count: 4821,
+		pin: '[REDACTED SECRET]',
+		note: 'door code [REDACTED SECRET], try again',
+	})
+	expect(redactor.weakRedactionNote()).toBe(weakSecretRedactionNote)
+	expect(redactor.redactLogMessage('order 148210 used pin=4821')).toBe(
+		'order 148210 used pin=[REDACTED SECRET]',
+	)
+	// Errors are not parsed, so the value goes wherever it appears.
+	expect(redactor.redactErrorMessage('GET /pins/4821x failed')).toBe(
+		'GET /pins/[REDACTED SECRET]x failed',
+	)
+})
+
+test('a short secret in JSON text output is redacted only inside strings', () => {
+	const redactor = createExecutionSecretRedactor()
+	redactor.track('4821')
+	const text = JSON.stringify({ total: 4821, pin: '4821', id: 'a4821b' })
+	const redacted = redactor.redactUnknown(text)
+	expect(JSON.parse(String(redacted))).toEqual({
+		total: 4821,
+		pin: '[REDACTED SECRET]',
+		id: 'a4821b',
+	})
+})
+
+test('a strong secret is still redacted inside longer run output values', () => {
+	const redactor = createExecutionSecretRedactor()
+	const secret = 'sk_live_9fQ2xLm7Zp'
+	redactor.track(secret)
+	expect(
+		redactor.redactUnknown({ url: `https://x.test/a${secret}b`, n: 1 }),
+	).toEqual({ url: 'https://x.test/a[REDACTED SECRET]b', n: 1 })
+	expect(redactor.weakRedactionNote()).toBeNull()
 })
