@@ -43,7 +43,7 @@ export function DocsConnectRoute({
 					<p data-rise style={{ '--rise': '2' } as CSSProperties}>
 						How to connect Discord, GitHub, Google, Notion, Origin, Salesforce,
 						Slack, or Spotify to Kody. Each walkthrough is verified against the
-						real console — append <code>.md</code> to hand it to your agent.
+						real console. Append <code>.md</code> to hand it to your agent.
 					</p>
 					<p data-rise style={{ '--rise': '3' } as CSSProperties}>
 						Provider not listed? Follow{' '}

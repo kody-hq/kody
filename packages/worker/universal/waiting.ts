@@ -554,7 +554,7 @@ const waitingFirstUseCopy: Record<
 > = {
 	search: {
 		title: 'Try your first search',
-		why: 'Search is how your agent looks things up in Kody — capabilities, guides, packages, and more.',
+		why: 'Search is how your agent looks things up in Kody: capabilities, guides, packages, and more.',
 		doLabel: 'Read how search works',
 		href: routes.docDetail.href({ slug: 'search-and-execute' }),
 	},

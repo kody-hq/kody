@@ -170,7 +170,7 @@ export function ConnectSecretsRoute({
 					{fullyAllowed
 						? 'Kody can send this saved secret to the hosts below.'
 						: leftoverInvalid
-							? 'Valid hosts were allowed. Invalid hosts from this link were not written to the allowlist — copy the approval link again if it was truncated.'
+							? 'Valid hosts were allowed. Invalid hosts from this link were not written to the allowlist. Copy the approval link again if it was truncated.'
 							: onlyInvalid
 								? 'Kody did not treat these values as hosts you can allow. Copy the approval link again if it was truncated.'
 								: completed === 'reject'
@@ -283,7 +283,7 @@ export function ConnectSecretsRoute({
 											<strong css={{ color: colors.text }}>{entry.host}</strong>
 											<span css={{ color: colors.textMuted }}>
 												{' '}
-												— {entry.message}
+												: {entry.message}
 											</span>
 										</li>
 									))}

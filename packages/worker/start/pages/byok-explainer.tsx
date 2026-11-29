@@ -179,8 +179,7 @@ export function renderByokExplainer(options?: {
 						</li>
 						<li>
 							<strong>Full control when you want it.</strong> Bring-your-own
-							keeps nothing between you and the provider — your app, your
-							scopes.
+							keeps nothing between you and the provider: your app, your scopes.
 						</li>
 						<li>
 							<strong>No fixed list.</strong> If it has an API, your Kody can

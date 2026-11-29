@@ -243,7 +243,7 @@ export function renderConnectStep(input: {
 				onConfirm: input.onConfirmReplace,
 			})}
 			<p css={{ margin: 0, color: colors.text }}>
-				Connecting authorizes your agent — and any code you run or install — to
+				Connecting authorizes your agent, and any code you run or install, to
 				act as you on {input.config.provider} with the access you grant. See the{' '}
 				<SiteLink href="/terms" target="_blank" rel="noreferrer noopener">
 					Terms

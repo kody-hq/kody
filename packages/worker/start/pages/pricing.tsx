@@ -226,8 +226,8 @@ export function PricingPage({ isSignedIn }: { isSignedIn: boolean }) {
 							Teams / Enterprise
 						</h2>
 						<p css={teamsInviteCopyCss}>
-							Running Kody across a team or with higher needs? Email us -
-							we&rsquo;re shaping that offering and want to hear your needs.
+							Running Kody across a team or with higher needs? Email us.
+							We&rsquo;re shaping that offering and want to hear your needs.
 						</p>
 					</div>
 					<Button
